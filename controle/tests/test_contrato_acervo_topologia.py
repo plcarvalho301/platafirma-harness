@@ -198,3 +198,104 @@ def test_topologia_ajuda_universal():
     r = _acervo("listar", "casa", "topologia", "web", "--rotas", "--ajuda")
     assert r.returncode == 2
     assert "uso" in r.stderr.lower()
+
+
+# --- --completo: compose serializado como array JSON na coluna text (#4493) --------
+
+def test_topologia_completo_json_desdobra_compose_serializado(tmp_path):
+    import json
+
+    stacks = json.dumps([
+        {
+            "slug": "busca",
+            "papel": "busca",
+            "critico": False,
+            "repo": "platafirma-motor",
+            "compose": json.dumps([
+                "/opt/platafirma/current/motor/rag/docker-compose.yml",
+                "/opt/platafirma/current/motor/rag/docker-compose.gpu.yml",
+            ]),
+            "rotas": None,
+            "segredos": [],
+            "reversao": None,
+            "gate": None,
+            "profiles": None,
+            "nota": None,
+            "instancias": None,
+        },
+        {
+            "slug": "core",
+            "papel": "core",
+            "critico": True,
+            "repo": "platafirma-core",
+            "compose": "/opt/platafirma/current/core/docker-compose.yml",
+            "rotas": None,
+            "segredos": [],
+            "reversao": None,
+            "gate": None,
+            "profiles": None,
+            "nota": None,
+            "instancias": None,
+        },
+        {
+            "slug": "porta",
+            "papel": "porta",
+            "critico": True,
+            "repo": "platafirma-core",
+            "compose": None,
+            "rotas": None,
+            "segredos": [],
+            "reversao": None,
+            "gate": None,
+            "profiles": None,
+            "nota": None,
+            "instancias": None,
+        },
+    ])
+    docker_dir = _docker_topologia(tmp_path, stacks)
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
+           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+
+    r = _acervo("listar", "casa", "topologia", "--completo", "--json", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    por_slug = {s["slug"]: s for s in json.loads(r.stdout)}
+    assert por_slug["busca"]["compose"] == [
+        "/opt/platafirma/current/motor/rag/docker-compose.yml",
+        "/opt/platafirma/current/motor/rag/docker-compose.gpu.yml",
+    ]
+    assert por_slug["core"]["compose"] == "/opt/platafirma/current/core/docker-compose.yml"
+    assert por_slug["porta"]["compose"] is None
+
+
+def test_topologia_completo_texto_desdobra_compose_serializado(tmp_path):
+    import json
+
+    stacks = json.dumps([
+        {
+            "slug": "busca",
+            "papel": "busca",
+            "critico": False,
+            "repo": "platafirma-motor",
+            "compose": json.dumps([
+                "/opt/platafirma/current/motor/rag/docker-compose.yml",
+                "/opt/platafirma/current/motor/rag/docker-compose.gpu.yml",
+            ]),
+            "rotas": None,
+            "segredos": [],
+            "reversao": None,
+            "gate": None,
+            "profiles": None,
+            "nota": None,
+            "instancias": None,
+        },
+    ])
+    docker_dir = _docker_topologia(tmp_path, stacks)
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
+           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+
+    r = _acervo("listar", "casa", "topologia", "busca", "--completo", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (
+        "compose : /opt/platafirma/current/motor/rag/docker-compose.yml, "
+        "/opt/platafirma/current/motor/rag/docker-compose.gpu.yml"
+    ) in r.stdout

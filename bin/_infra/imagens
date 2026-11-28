@@ -168,8 +168,10 @@ def _imagens_biblioteca_protegidas() -> dict[str, str]:
     """Protege platafirma/ui:<versao> do current: usada em build (COPY --from), sem contêiner ativo."""
     raiz = Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma"))
     protegidas: dict[str, str] = {}
-    pkg = raiz / "platafirma-ui" / "current" / "src" / "base" / "package.json"
-    if pkg.is_file():
+    for base in (raiz / "platafirma-ui" / "current", raiz / "current" / "ui"):
+        pkg = base / "src" / "base" / "package.json"
+        if not pkg.is_file():
+            continue
         try:
             versao = json.loads(pkg.read_text(encoding="utf-8")).get("version")
         except (OSError, ValueError, AttributeError):
@@ -354,23 +356,17 @@ def _executar_prune(inativas: list[dict], em_uso: list[dict]) -> int:
         _anotar(resumo)
         return SAIDA_OK
 
-    # `docker image prune -a -f` apagaria imagens protegidas sem contêiner (biblioteca/sob-demanda/release).
-    tem_protegida_sem_conteiner = any(
-        c.startswith(("biblioteca:", "release:", "sob-demanda:")) for x in em_uso for c in x["conteineres"]
-    )
+    # Remove explicitamente apenas as inativas coletadas: `docker image prune -a -f`
+    # apaga imagens de build sem contêiner ativo (ex.: platafirma/ui:<versao>).
     reclaimed = ""
     try:
-        if tem_protegida_sem_conteiner:
-            alvos = [
-                x["referencia"] if x["repositorio"] != "<none>" and x["tag"] != "<none>" else x["id"]
-                for x in inativas
-            ]
-            alvos = list(dict.fromkeys(a for a in alvos if a))
-            if alvos:
-                _roda("docker", "image", "rm", "-f", *alvos, timeout=300)
-        else:
-            proc = _roda("docker", "image", "prune", "-a", "-f", timeout=300)
-            reclaimed = _extrair_reclaimed(proc.stdout)
+        alvos = [
+            x["referencia"] if x["repositorio"] != "<none>" and x["tag"] != "<none>" else x["id"]
+            for x in inativas
+        ]
+        alvos = list(dict.fromkeys(a for a in alvos if a))
+        if alvos:
+            _roda("docker", "image", "rm", "-f", *alvos, timeout=300)
     except RuntimeError as e:
         print(f"infra: erro: {e}", file=sys.stderr)
         return SAIDA_DEP

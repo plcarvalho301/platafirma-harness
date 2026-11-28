@@ -80,7 +80,7 @@ _GRAFIA_ANTIGA_VEREDITO: dict[str, str] = {
     "nao_sei": "nao-sei",
     "nao_sei_na_catraca": "nao-sei-na-catraca",
 }
-_RE_PLACEHOLDER = re.compile(r"\{([a-zA-Z0-9_-]+)\}")
+_RE_PLACEHOLDER = re.compile(r"\{([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)?)\}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,48 +221,186 @@ def _carregar_mapa_verbos(porta_yaml: Path) -> dict[str, frozenset[str]]:
     return out
 
 
-def _validar_semantica_pipeline(
+def _validar_placeholders_tokens(
     slug: str,
-    dados: Mapping[str, Any],
+    tokens: list[Any],
+    nomes_parametros: frozenset[str],
+    saidas_disponiveis: Mapping[str, frozenset[str]],
+    onde_campo: str,
 ) -> list[ErroCompilacaoItem]:
     erros: list[ErroCompilacaoItem] = []
+    for tok in tokens:
+        if not isinstance(tok, str):
+            continue
+        for m in _RE_PLACEHOLDER.finditer(tok):
+            nome = m.group(1)
+            if "." in nome:
+                passo_ref, saida_ref = nome.split(".", 1)
+                if passo_ref not in saidas_disponiveis:
+                    erros.append(
+                        ErroCompilacaoItem(
+                            slug,
+                            onde_campo,
+                            "saida-passo-anterior",
+                            f"placeholder '{{{nome}}}' referencia passo '{passo_ref}' ausente ou posterior",
+                        )
+                    )
+                elif saida_ref not in saidas_disponiveis[passo_ref]:
+                    erros.append(
+                        ErroCompilacaoItem(
+                            slug,
+                            onde_campo,
+                            "saida-declarada",
+                            f"saída '{saida_ref}' não declarada no passo '{passo_ref}'",
+                        )
+                    )
+            elif nome not in nomes_parametros:
+                erros.append(
+                    ErroCompilacaoItem(
+                        slug,
+                        onde_campo,
+                        "parametro-declarado",
+                        f"parâmetro '{nome}' não declarado em parametros",
+                    )
+                )
+    return erros
+
+
+def _coletar_saidas_instrucao(
+    slug: str,
+    inst: Mapping[str, Any],
+    onde_inst: str,
+) -> tuple[list[ErroCompilacaoItem], frozenset[str]]:
+    erros: list[ErroCompilacaoItem] = []
+    saidas_set: set[str] = set()
+    saidas_raw = inst.get("saidas")
+    if isinstance(saidas_raw, list):
+        for s in saidas_raw:
+            if not isinstance(s, str):
+                continue
+            if s in saidas_set:
+                erros.append(
+                    ErroCompilacaoItem(
+                        slug,
+                        f"{onde_inst}/saidas",
+                        "saida-unica",
+                        f"saída '{s}' declarada em duplicidade na instrução '{inst.get('id')}'",
+                    )
+                )
+            saidas_set.add(s)
+    return erros, frozenset(saidas_set)
+
+
+def _validar_guardas_semantica(
+    slug: str,
+    inst: Mapping[str, Any],
+    parametros_validos: frozenset[str],
+    saidas_para_guarda: Mapping[str, frozenset[str]],
+) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    onde_inst = f"instrucao:{inst.get('id') or '?'}"
+    for g in inst.get("guardas") or ():
+        if not isinstance(g, Mapping):
+            continue
+        onde_g = f"{onde_inst}/guarda:{g.get('id') or '?'}"
+        erros.extend(
+            _validar_placeholders_tokens(
+                slug, [g.get("substrato")], parametros_validos, saidas_para_guarda, f"{onde_g}/substrato"
+            )
+        )
+        g_args = g.get("args")
+        if isinstance(g_args, list):
+            erros.extend(
+                _validar_placeholders_tokens(slug, g_args, parametros_validos, saidas_para_guarda, f"{onde_g}/args")
+            )
+    return erros
+
+
+def _validar_instrucao_semantica(
+    slug: str,
+    inst: Mapping[str, Any],
+    parametros_validos: frozenset[str],
+    saidas_anteriores: Mapping[str, frozenset[str]],
+) -> tuple[list[ErroCompilacaoItem], frozenset[str]]:
+    id_inst = str(inst.get("id") or "?")
+    onde_inst = f"instrucao:{id_inst}"
+    erros, saidas_inst = _coletar_saidas_instrucao(slug, inst, onde_inst)
+    duto = inst.get("duto")
+    if isinstance(duto, str) and duto not in saidas_anteriores:
+        erros.append(
+            ErroCompilacaoItem(slug, f"{onde_inst}/duto", "duto-aponta-passo-anterior", f"duto '{duto}' não aponta para passo anterior")
+        )
+    erros.extend(
+        _validar_placeholders_tokens(slug, [inst.get("substrato")], parametros_validos, saidas_anteriores, f"{onde_inst}/substrato")
+    )
+    args_inst = inst.get("args")
+    if isinstance(args_inst, list):
+        erros.extend(
+            _validar_placeholders_tokens(slug, args_inst, parametros_validos, saidas_anteriores, f"{onde_inst}/args")
+        )
+    volta = inst.get("volta")
+    if isinstance(volta, Mapping) and isinstance(volta.get("args"), list):
+        erros.extend(
+            _validar_placeholders_tokens(slug, list(volta["args"]), parametros_validos, saidas_anteriores, f"{onde_inst}/volta/args")
+        )
+    saidas_para_guarda = {**saidas_anteriores, id_inst: saidas_inst}
+    erros.extend(_validar_guardas_semantica(slug, inst, parametros_validos, saidas_para_guarda))
+    return erros, saidas_inst
+
+
+def _validar_paciencia_e_grafia_guardas(slug: str, inst: Mapping[str, Any]) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    id_inst = str(inst.get("id") or "?")
+    onde_inst = f"instrucao:{id_inst}"
+    t_inst = inst.get("tempo_maximo")
+    t_inst_ok = isinstance(t_inst, int) and not isinstance(t_inst, bool)
+    for g in inst.get("guardas") or ():
+        if not isinstance(g, Mapping):
+            continue
+        gid = str(g.get("id") or "?")
+        onde_g = f"{onde_inst}/guarda:{gid}"
+        pac = g.get("paciencia")
+        if isinstance(pac, int) and not isinstance(pac, bool) and t_inst_ok and int(t_inst) <= int(pac):
+            erros.append(
+                ErroCompilacaoItem(
+                    slug,
+                    f"{onde_inst}/tempo_maximo",
+                    "tempo-maximo-acima-da-paciencia-da-guarda",
+                    (
+                        f"tempo_maximo ({t_inst}s) da instrução '{id_inst}' deve ser maior que "
+                        f"a paciência ({pac}s) da guarda '{gid}'; aumente tempo_maximo acima de {pac}"
+                    ),
+                )
+            )
+        em_ver = g.get("em_veredito")
+        if isinstance(em_ver, Mapping):
+            for antiga, nova in _GRAFIA_ANTIGA_VEREDITO.items():
+                if antiga in em_ver:
+                    erros.append(
+                        ErroCompilacaoItem(
+                            slug,
+                            f"{onde_g}/em_veredito/{antiga}",
+                            "grafia-em-veredito",
+                            f"chave '{antiga}' usa a grafia antiga; troque por '{nova}' em em_veredito",
+                        )
+                    )
+    return erros
+
+
+def _validar_semantica_pipeline(slug: str, dados: Mapping[str, Any]) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    parametros_validos = frozenset(
+        p["nome"] for p in (dados.get("parametros") or ()) if isinstance(p, Mapping) and isinstance(p.get("nome"), str)
+    )
+    saidas_anteriores: dict[str, frozenset[str]] = {}
     for inst in dados.get("instrucoes") or ():
         if not isinstance(inst, Mapping):
             continue
         id_inst = str(inst.get("id") or "?")
-        onde_inst = f"instrucao:{id_inst}"
-        t_inst = inst.get("tempo_maximo")
-        t_inst_ok = isinstance(t_inst, int) and not isinstance(t_inst, bool)
-        for g in inst.get("guardas") or ():
-            if not isinstance(g, Mapping):
-                continue
-            gid = str(g.get("id") or "?")
-            onde_g = f"{onde_inst}/guarda:{gid}"
-            pac = g.get("paciencia")
-            if isinstance(pac, int) and not isinstance(pac, bool) and t_inst_ok and int(t_inst) <= int(pac):
-                erros.append(
-                    ErroCompilacaoItem(
-                        slug,
-                        f"{onde_inst}/tempo_maximo",
-                        "tempo-maximo-acima-da-paciencia-da-guarda",
-                        (
-                            f"tempo_maximo ({t_inst}s) da instrução '{id_inst}' deve ser maior que "
-                            f"a paciência ({pac}s) da guarda '{gid}'; aumente tempo_maximo acima de {pac}"
-                        ),
-                    )
-                )
-            em_ver = g.get("em_veredito")
-            if isinstance(em_ver, Mapping):
-                for antiga, nova in _GRAFIA_ANTIGA_VEREDITO.items():
-                    if antiga in em_ver:
-                        erros.append(
-                            ErroCompilacaoItem(
-                                slug,
-                                f"{onde_g}/em_veredito/{antiga}",
-                                "grafia-em-veredito",
-                                f"chave '{antiga}' usa a grafia antiga; troque por '{nova}' em em_veredito",
-                            )
-                        )
+        erros_inst, saidas_inst = _validar_instrucao_semantica(slug, inst, parametros_validos, saidas_anteriores)
+        erros.extend(erros_inst)
+        erros.extend(_validar_paciencia_e_grafia_guardas(slug, inst))
+        saidas_anteriores[id_inst] = saidas_inst
     return erros
 
 
