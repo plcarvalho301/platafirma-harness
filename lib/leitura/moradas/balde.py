@@ -241,6 +241,9 @@ class AdaptadorBalde:
                 alvo.chave_canonica,
                 contexto=ContextoMapa(objeto_inexistente=True),
             )
+            cura = f"objeto sha256 {sha} não encontrado no balde (universo aberto)"
+            if res_prox.cura_alcance:
+                cura = f"{cura}; {res_prox.cura_alcance}"
             raise ErroMorada(
                 Recusa(
                     saida=1,
@@ -248,7 +251,7 @@ class AdaptadorBalde:
                     onde="morada:balde",
                     recebido=alvo.chave_pedida,
                     regra="objeto-existente-no-balde",
-                    cura=f"objeto sha256 {sha} não encontrado no balde (universo aberto)",
+                    cura=cura,
                     proximo=res_prox.proximo,
                 )
             )

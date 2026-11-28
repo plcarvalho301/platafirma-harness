@@ -440,8 +440,9 @@ def main(argv: list[str] | None = None) -> int:
         if not ato or ato not in _ATOS_ANALISE:
             return recusar_ato("analise", ato or "")
     except _ErroFlagParser as exc_flag:
-        ato_alvo = ato if ato in _ATOS_ANALISE else "bancos"
-        return recusar_flag("analise", ato_alvo, exc_flag.flag)
+        if not ato or ato not in _ATOS_ANALISE:
+            return recusar_ato("analise", ato or "")
+        return recusar_flag("analise", ato, exc_flag.flag)
     try:
         motor = runtime()
         if ato == "bancos":

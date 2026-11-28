@@ -217,7 +217,8 @@ def test_nenhuma_morada_aponta_busca_buscar_para_ficha_e_obra_aponta_busca_busca
     with pytest.raises(ErroMorada) as exc_balde:
         adapt_balde.ler_objeto(alvo_obj, SeletorParte(), 5000)
     assert exc_balde.value.saida == 1
-    assert exc_balde.value.recusa.proximo == f"busca consultar {SHA_FICTICIO}"
+    assert exc_balde.value.recusa.proximo == ""
+    assert "não é ficha" in exc_balde.value.recusa.cura
 
     adapt_wiki = AdaptadorWiki(cliente_http=lambda _u, _p, _t: {"query": {"pages": {"-1": {"missing": ""}}}})
     alvo_wiki = AlvoResolvido(
@@ -232,7 +233,9 @@ def test_nenhuma_morada_aponta_busca_buscar_para_ficha_e_obra_aponta_busca_busca
     with pytest.raises(ErroMorada) as exc_wiki:
         adapt_wiki.ler_objeto(alvo_wiki, SeletorParte(), 5000)
     assert exc_wiki.value.saida == 1
-    assert exc_wiki.value.recusa.proximo == "busca consultar Inexistente"
+    assert exc_wiki.value.recusa.proximo == "busca buscar Inexistente"
+    res_wiki = _rodar_proximo_busca(exc_wiki.value.recusa.proximo)
+    assert res_wiki.returncode not in (2, 4), f"proximo da wiki falhou de uso/acesso ({res_wiki.returncode}): {res_wiki.stderr}"
 
 
 def test_resolvedor_classe_fora_do_verbo_usa_mapa_e_trata_falta_no_fichario(monkeypatch: pytest.MonkeyPatch) -> None:

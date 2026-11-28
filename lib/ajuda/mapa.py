@@ -126,9 +126,14 @@ def resolver_saida_1(
 
     if ctx.objeto_inexistente:
         alvo_busca = chave_limpa.split(":", 1)[-1].strip() if ":" in chave_limpa else chave_limpa
-        if classe_limpa == "obra":
+        if classe_limpa in ("obra", "pagina-de-wiki"):
             termo = alvo_busca or "<termo>"
             return ResolucaoProximo(proximo=f"busca buscar {termo}")
+        if classe_limpa == "objeto":
+            return ResolucaoProximo(
+                proximo="",
+                cura_alcance="Objeto do balde é endereçado por sha256 imutável e não é ficha consultável por nome.",
+            )
         nome = alvo_busca or classe_limpa or "<nome>"
         return ResolucaoProximo(proximo=f"busca consultar {nome}")
 

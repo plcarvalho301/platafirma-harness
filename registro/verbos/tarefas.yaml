@@ -7,18 +7,28 @@ operacoes:
     escrita: false
     resumo: lista cards abertos no funil com filtros por cadeira, estado ou nível
     uso:
-      - "tarefas listar [--estado <e>] [--cadeira <c>] [--nivel <n>] [--pai <id>] [--limite <n>] [--json]"
+      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
     flags:
-      - flag: "--estado <slug>"
-        resumo: filtra cards pelo estado do fluxo
       - flag: "--cadeira <slug>"
         resumo: filtra cards pela cadeira responsável
+      - flag: "--estado <slug>"
+        resumo: filtra cards pelo estado do fluxo
       - flag: "--nivel <nivel>"
-        resumo: "filtra por nivel: epico, feature, story, task ou incidente"
+        resumo: "filtra por nível: epico, feature, story, task ou ideia"
+      - flag: "--originacao <tipo>"
+        resumo: "filtra por originação: negocio, tecnico ou incidente"
+      - flag: "--executor <slug>"
+        resumo: filtra cards pela cadeira executora
       - flag: "--pai <id>"
         resumo: lista apenas filhos de um card pai
-      - flag: "--limite <n>"
-        resumo: limita a quantidade de itens
+      - flag: "--paradas"
+        resumo: inclui cards despriorizados na listagem
+      - flag: "--quadro <tipo>"
+        resumo: "exibe o quadro discovery ou delivery"
+      - flag: "--campos <lista>"
+        resumo: projeta apenas os campos indicados em JSON
+      - flag: "--ultimos <n>"
+        resumo: limita a listagem aos últimos N itens
       - flag: "--json"
         resumo: emite o resultado em JSON
     exemplo: "tarefas listar --cadeira engenharia --estado em-execucao"
@@ -28,14 +38,26 @@ operacoes:
     escrita: false
     resumo: lista todos os cards do funil, inclusive encerrados e parados
     uso:
-      - "tarefas listar-tudo [--estado <e>] [--cadeira <c>] [--nivel <n>] [--limite <n>] [--json]"
+      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
     flags:
-      - flag: "--estado <slug>"
-        resumo: filtra por estado
       - flag: "--cadeira <slug>"
         resumo: filtra por cadeira
+      - flag: "--estado <slug>"
+        resumo: filtra por estado
       - flag: "--nivel <nivel>"
-        resumo: filtra por nível do card
+        resumo: "filtra por nível: epico, feature, story, task ou ideia"
+      - flag: "--originacao <tipo>"
+        resumo: "filtra por originação: negocio, tecnico ou incidente"
+      - flag: "--executor <slug>"
+        resumo: filtra por cadeira executora
+      - flag: "--pai <id>"
+        resumo: lista apenas filhos de um card pai
+      - flag: "--paradas"
+        resumo: inclui cards despriorizados
+      - flag: "--campos <lista>"
+        resumo: projeta apenas os campos indicados em JSON
+      - flag: "--ultimos <n>"
+        resumo: limita a listagem aos últimos N itens
       - flag: "--json"
         resumo: emite em JSON
     exemplo: "tarefas listar-tudo --nivel epico"

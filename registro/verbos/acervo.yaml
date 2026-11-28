@@ -7,7 +7,7 @@ operacoes:
     escrita: true
     resumo: incorpora pasta, retoma lote ou consulta job do acervo
     uso:
-      - "acervo pipeline <pasta> [--apply] [--espera <s>] [--json]"
+      - "acervo pipeline <pasta> [--apply] [--espera <s>] [--tabela] [--medida] [--parte <n>] [--json]"
       - "acervo pipeline (--lote <id> | --job <id>) [--liberar <obra>...] [--json]"
     flags:
       - flag: "--apply"
@@ -18,6 +18,12 @@ operacoes:
         resumo: consulta o estado de um job do pipeline
       - flag: "--liberar <obra>"
         resumo: libera obra estacionada como duplicata provável
+      - flag: "--tabela"
+        resumo: exibe o progresso ou plano em formato tabular
+      - flag: "--medida"
+        resumo: inclui contagens e tempos de medição do lote
+      - flag: "--parte <n>"
+        resumo: seleciona a parte do lote na consulta
       - flag: "--espera <s>"
         resumo: aguarda conclusão síncrona até o limite em segundos
       - flag: "--json"
