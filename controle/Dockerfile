@@ -50,7 +50,7 @@ COPY --from=platafirma/ui:0.24.1 /usr/share/nginx/html/versao.txt ./harness_cont
 # copiado e erro; o proximo build sobrescreve sem avisar. Vai servido pela
 # rota /estatico/pf-ui/origem.txt, para auditar de fora sem abrir a imagem.
 RUN set -eu; { \
-      echo "origem: platafirma/ui:0.24.0"; \
+      echo "origem: platafirma/ui:0.24.1"; \
       echo "sha256: $(sha256sum harness_controle/estatico/pf-ui/pf-ui.css | cut -d' ' -f1)"; \
       echo "em: $(date -Iseconds)"; \
     } > harness_controle/estatico/pf-ui/origem.txt

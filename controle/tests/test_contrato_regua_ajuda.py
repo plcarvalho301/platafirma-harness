@@ -91,6 +91,12 @@ def _extrair_recusa_ultima_linha(stderr: str) -> dict[str, str]:
 
 def _afirmar_ponteiro_ficha_coerente(verbo: str, stdout: str) -> None:
     linha_ficha = f"ficha: busca ler verbo:{verbo}"
+    artefato = RAIZ / "registro" / "ajuda" / f"{verbo}.yaml"
+    if artefato.is_file():
+        dados = yaml.safe_load(artefato.read_text(encoding="utf-8")) or {}
+        if isinstance(dados, dict) and "tem_ficha" in dados:
+            assert (linha_ficha in stdout) is bool(dados["tem_ficha"])
+            return
     esperado = ficha_verbo_legivel_na_casa(verbo)
     assert (linha_ficha in stdout) is esperado
 
