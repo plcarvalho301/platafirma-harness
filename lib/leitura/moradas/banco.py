@@ -129,6 +129,100 @@ def _normalizar(texto: str) -> str:
     return unicodedata.normalize("NFC", texto).casefold()
 
 
+_FILTROS_LISTAR_SUPORTADOS = frozenset({"prop", "sem_prop", "ligacao", "sem_ligacao", "estado"})
+
+SQL_LISTAR_CHAVE_FILTRADO = """
+WITH filtros AS (
+  SELECT tipo, nome, valor
+    FROM jsonb_to_recordset(%s::jsonb) AS x(tipo text, nome text, valor text)
+),
+casadas AS (
+  SELECT 0 AS ordem,
+         f.chave_humana AS chave,
+         coalesce(
+             sh.rotulo,
+             dc.rotulo,
+             (SELECT d.valor #>> '{}'
+                FROM casa.dado d
+                JOIN casa.restricao r ON r.id = d.restricao
+                JOIN casa.propriedade p ON p.id = r.propriedade AND p.slug = 'rotulo'
+               WHERE d.ficha = f.uuid AND d.terminou IS NULL
+               LIMIT 1),
+             f.chave_humana
+         ) AS rotulo,
+         coalesce(c.slug, '') AS resumo_curto
+    FROM casa.ficha f
+    JOIN casa.shape c ON c.uuid = f.classe
+    LEFT JOIN casa.shape sh ON sh.uuid = f.uuid
+    LEFT JOIN casa.dicionario dc ON dc.uuid = f.uuid
+   WHERE c.slug = %s
+     AND NOT EXISTS (
+       SELECT 1 FROM filtros flt
+        WHERE (flt.tipo = 'prop' AND NOT EXISTS (
+                 SELECT 1 FROM casa.dado d
+                 JOIN casa.restricao r ON r.id = d.restricao
+                 JOIN casa.propriedade p ON p.id = r.propriedade
+                WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                  AND p.slug = flt.nome
+                  AND (d.valor #>> '{}' = flt.valor OR d.valor_de_dicionario::text = flt.valor)))
+           OR (flt.tipo = 'sem_prop' AND EXISTS (
+                 SELECT 1 FROM casa.dado d
+                 JOIN casa.restricao r ON r.id = d.restricao
+                 JOIN casa.propriedade p ON p.id = r.propriedade
+                WHERE d.ficha = f.uuid AND d.terminou IS NULL AND p.slug = flt.nome))
+           OR (flt.tipo = 'ligacao' AND NOT EXISTS (
+                 SELECT 1 FROM casa.ligacao l
+                 JOIN casa.propriedade p ON p.id = l.propriedade
+                 JOIN casa.ficha t ON t.uuid = l.para
+                WHERE l."de" = f.uuid AND l.terminou IS NULL
+                  AND p.slug = flt.nome AND t.chave_humana = flt.valor))
+           OR (flt.tipo = 'sem_ligacao' AND EXISTS (
+                 SELECT 1 FROM casa.ligacao l
+                 JOIN casa.propriedade p ON p.id = l.propriedade
+                WHERE l."de" = f.uuid AND l.terminou IS NULL AND p.slug = flt.nome))
+           OR (flt.tipo = 'estado' AND NOT EXISTS (
+                 SELECT 1 FROM casa.dado d
+                 JOIN casa.restricao r ON r.id = d.restricao
+                 JOIN casa.propriedade p ON p.id = r.propriedade
+                WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                  AND p.slug = 'estado' AND d.valor #>> '{}' = flt.nome))
+     )
+)
+SELECT (SELECT count(*)::int FROM casadas) AS total,
+       k.ordem, k.chave, k.rotulo, k.resumo_curto
+  FROM casadas k
+ WHERE (%s::text IS NULL OR (k.ordem, k.chave) > (%s::int, %s::text))
+ ORDER BY k.ordem ASC, k.chave ASC
+ LIMIT %s
+"""
+
+
+def _serializar_filtros_listar(classe: str, filtros: Sequence[FiltroCatalogo]) -> str | None:
+    """Valida e serializa os filtros de `busca listar` em JSONB (ou recusa saída 2)."""
+    if not filtros:
+        return None
+    itens: list[dict[str, str | None]] = []
+    for flt in filtros:
+        if flt.tipo not in _FILTROS_LISTAR_SUPORTADOS:
+            flag = f"--{flt.tipo.replace('_', '-')}"
+            raise ErroMorada(
+                Recusa(
+                    saida=2,
+                    codigo="filtro-nao-suportado",
+                    onde=flag,
+                    recebido=f"{flt.nome}={flt.valor}" if flt.valor is not None else flt.nome,
+                    regra="filtros-suportados-no-listar",
+                    cura=(
+                        f"o filtro {flag} não é suportado em busca listar; "
+                        f"use busca consultar --classe {classe}"
+                    ),
+                    proximo=f"busca consultar --classe {classe}",
+                )
+            )
+        itens.append({"tipo": flt.tipo, "nome": flt.nome, "valor": flt.valor})
+    return json.dumps(itens, ensure_ascii=False, separators=(",", ":"))
+
+
 def _ordenar_corpo(corpo: Any) -> str:
     if isinstance(corpo, str):
         return corpo
@@ -406,7 +500,7 @@ class AdaptadorBanco:
         self, classe: str, filtros: Sequence[FiltroCatalogo], termo: str | None,
         limite: int, cursor: CursorDecodificado | None, prazo_ms: int,
     ) -> PaginaBruta:
-        del filtros  # filtros de propriedade/ligação entram por consulta específica da shape
+        filtros_json = _serializar_filtros_listar(classe, filtros)
 
         def _listar(cur: Any) -> tuple[str, str, int, list[tuple[int, str, str, str]]]:
             cur.execute(SQL_DIGEST_CLASSE, (classe,))
@@ -417,14 +511,26 @@ class AdaptadorBanco:
 
             ult_ordem = int(cursor.ultima_ordem) if cursor is not None else 0
             ult_chave = cursor.ultima_chave if cursor is not None else None
-            cur.execute(
-                SQL_LISTAR_CHAVE_CORTE,
-                (classe, ult_chave, ult_ordem, ult_chave, limite + 1),
-            )
-            linhas = [
-                (int(r[0]), str(r[1]), str(r[2] or ""), str(r[3] or ""))
-                for r in cur.fetchall()
-            ]
+            if filtros_json is None:
+                cur.execute(
+                    SQL_LISTAR_CHAVE_CORTE,
+                    (classe, ult_chave, ult_ordem, ult_chave, limite + 1),
+                )
+                linhas = [
+                    (int(r[0]), str(r[1]), str(r[2] or ""), str(r[3] or ""))
+                    for r in cur.fetchall()
+                ]
+            else:
+                cur.execute(
+                    SQL_LISTAR_CHAVE_FILTRADO,
+                    (filtros_json, classe, ult_chave, ult_ordem, ult_chave, limite + 1),
+                )
+                rows = cur.fetchall()
+                total = int(rows[0][0]) if rows else 0
+                linhas = [
+                    (int(r[1]), str(r[2]), str(r[3] or ""), str(r[4] or ""))
+                    for r in rows
+                ]
             return fornada, digest, total, linhas
 
         fornada, digest, total, linhas = self._executar_em_transacao_ro(

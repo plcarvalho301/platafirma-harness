@@ -14,7 +14,7 @@
 # regua: vocabulario lista-de-verificacao checklist-vocabulario
 # regua: alcance lista-de-verificacao checklist-alcance
 # regua: chapeu lista-de-verificacao checklist-chapeu
-# regua: organizacao lista-de-verificacao checklist-antipadroes-organizacao-documental
+# regua: organizacao gabarito antipadroes-de-organizacao-documental
 # regua: card lista-de-verificacao antipadroes-de-discovery
 # regua: prosa gabarito marcas-pt-br
 # regua: testes lista-de-verificacao checklist-testes
@@ -122,8 +122,8 @@ CLASSES_LINT = {
         "descricao": "chapeu de camada C contra TEMPLATE-chapeu.md",
     },
     "organizacao": {
-        "tipo": "lista-de-verificacao",
-        "chave": "checklist-antipadroes-organizacao-documental",
+        "tipo": "gabarito",
+        "chave": "antipadroes-de-organizacao-documental",
         "detector": "antipadroes documentais",
         "descricao": "conformidade de organizacao documental",
     },

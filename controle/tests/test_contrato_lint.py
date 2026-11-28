@@ -142,7 +142,7 @@ def acervo(tmp_path):
         stub.write_text(
             "#!/bin/sh\n"
             f'f="{d}/$4"\n'
-            '[ "$1 $2 $3" = "ler casa lista-de-verificacao" ] && [ -f "$f" ] && exec cat "$f"\n'
+            '[ "$1 $2" = "ler casa" ] && { [ "$3" = "gabarito" ] || [ "$3" = "lista-de-verificacao" ]; } && [ -f "$f" ] && exec cat "$f"\n'
             'echo "acervo casa: nada com chave $4" >&2; exit 1\n')
         stub.chmod(0o755)
         return {"PF_LINT_ACERVO": str(stub)}
@@ -153,21 +153,21 @@ def test_lint_lista_ausente_exit_5(bancada, acervo):
     p = _rodar_lint("organizacao", "platafirma-harness", env_extra={**bancada, **acervo()})
     assert p.returncode == 5, p.stdout + p.stderr
     assert "indeterminavel" in p.stderr
-    assert "checklist-antipadroes-organizacao-documental" in p.stderr
+    assert "antipadroes-de-organizacao-documental" in p.stderr
 
 
 def test_lint_lista_retirada_exit_5(bancada, acervo):
-    env = {**bancada, **acervo(retiradas=["checklist-antipadroes-organizacao-documental"])}
+    env = {**bancada, **acervo(retiradas=["antipadroes-de-organizacao-documental"])}
     p = _rodar_lint("organizacao", "platafirma-harness", env_extra=env)
     assert p.returncode == 5, p.stdout + p.stderr
 
 
 def test_lint_lista_servida_em_markdown_ancora_com_rev(bancada, acervo):
     # o acervo serve markdown; o lint le a lista e ancora na rev do documento
-    env = {**bancada, **acervo(servidas=["checklist-antipadroes-organizacao-documental"])}
+    env = {**bancada, **acervo(servidas=["antipadroes-de-organizacao-documental"])}
     p = _rodar_lint("organizacao", "platafirma-harness", env_extra=env)
     assert p.returncode in (0, 1), p.stdout + p.stderr
-    assert "checklist-antipadroes-organizacao-documental@rev7" in p.stdout.splitlines()[0]
+    assert "antipadroes-de-organizacao-documental@rev7" in p.stdout.splitlines()[0]
 
 
 def test_parse_lista_le_tabela_e_cabecalho():

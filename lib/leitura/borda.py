@@ -40,6 +40,12 @@ _PARTES_TOKEN_CURSOR = 3
 _RE_CHAVE_CANONICA = re.compile(
     r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._/-]*(?::[a-z0-9][a-z0-9._/-]*)*$"
 )
+_RE_CHAVE_RASCUNHO = re.compile(
+    r"^rascunho:[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)+$"
+)
+_RE_CAMINHO_VAR_TMP = re.compile(
+    r"(?:^|/)var/tmp/([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._/-]+)$"
+)
 _RE_SO_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*:?$")
 _RE_SLUG_CURTO = re.compile(r"^[a-z0-9][a-z0-9._/-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
@@ -269,6 +275,21 @@ def validar_chave(chave: str, *, verbo: str) -> tuple[str | None, str | None, Re
             proximo=f"{verbo} listar",
         )
     if eh_caminho_solto(chave):
+        m_tmp = _RE_CAMINHO_VAR_TMP.search(chave)
+        if m_tmp and ".." not in m_tmp.group(1).split("/"):
+            chave_sug = f"rascunho:{m_tmp.group(1)}"
+            return None, None, Recusa(
+                saida=2,
+                codigo="caminho-solto-recusado",
+                onde="chave",
+                recebido=sanitizar_recebido(chave),
+                regra="chave-logica-obrigatoria",
+                cura=(
+                    "passe a chave lógica do rascunho (rascunho:<ordem_id>/<arquivo>) "
+                    "em vez de caminho físico em var/tmp/"
+                ),
+                proximo=f"{verbo} ler {chave_sug}",
+            )
         return None, None, Recusa(
             saida=2,
             codigo="caminho-solto-recusado",
@@ -290,10 +311,19 @@ def validar_chave(chave: str, *, verbo: str) -> tuple[str | None, str | None, Re
                 recebido=sanitizar_recebido(chave),
                 regra="membro-interno-posix",
                 cura="use caminho relativo POSIX em <chave>!<membro> sem '/' inicial nem '..'",
-                proximo=f"{verbo} ler {base}" if _RE_CHAVE_CANONICA.match(base) else "",
+                proximo=(
+                    f"{verbo} ler {base}"
+                    if (_RE_CHAVE_CANONICA.match(base) or _RE_CHAVE_RASCUNHO.match(base))
+                    else ""
+                ),
             )
 
-    if _RE_CHAVE_CANONICA.match(base) or _RE_SO_CLASSE.match(base) or _RE_SLUG_CURTO.match(base):
+    if (
+        _RE_CHAVE_CANONICA.match(base)
+        or (_RE_CHAVE_RASCUNHO.match(base) and ".." not in base.split("/"))
+        or _RE_SO_CLASSE.match(base)
+        or _RE_SLUG_CURTO.match(base)
+    ):
         return base, membro, None
 
     return None, None, Recusa(
