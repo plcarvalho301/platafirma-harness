@@ -23,6 +23,7 @@ from .moradas.banco import AdaptadorBanco
 from .moradas.cofre import AdaptadorCofre
 from .moradas.fila import SUJEITO_ATUAL, AdaptadorFila
 from .moradas.git import AdaptadorGit
+from .moradas.rascunho import AdaptadorRascunho
 from .moradas.rastreador import AdaptadorRastreador
 from .moradas.wiki import AdaptadorWiki
 from .nucleo import ErroNucleo, processar_objeto
@@ -774,6 +775,7 @@ def montar_moradas_producao(
     registro.registrar("fila", AdaptadorFila())
     registro.registrar("rastreador", AdaptadorRastreador())
     registro.registrar("cofre", AdaptadorCofre())
+    registro.registrar("rascunho", AdaptadorRascunho())
     try:
         registro.registrar("banco", AdaptadorBanco(dsn=dsn_casa_db(ambiente)))
     except CredencialAusente as exc:

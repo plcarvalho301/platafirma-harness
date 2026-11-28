@@ -21,31 +21,31 @@ import pytest
 HARNESS = Path(__file__).resolve().parents[2]
 LINT = HARNESS / "bin" / "lint"
 PRE_COMMIT = HARNESS / "bin" / "_lint" / "pre_commit.py"
-CHAVE = "checklist-antipadroes-organizacao-documental"
+CHAVE = "antipadroes-de-organizacao-documental"
 
 LISTA = """\
-força não declarada · vigente — lista-de-verificacao {chave} · Checklist
-# Checklist de antipadrões de organização documental
+casa nova · platafirma-casa · instancias/gabarito/{chave}.md
+# Antipadrões de organização documental
 
-Espécie: lista-de-verificacao
+Entidade: gabarito
 Rev: 2
 
-## As doze classes
+## Critérios
 
-| # | antipadrão | lei da casa | detector | classe | cura |
+| # | antipadrão | lei da casa | detector | severidade | cura |
 |---|---|---|---|---|---|
-| AP1 | gênero misturado em `docs/` | `arq:0082` | data no nome em docs/ | bloqueante | levar ao acervo |
+| AP1 | gênero misturado em `docs/` | classe repositório | data no nome em docs/ | bloqueante | levar ao acervo |
 | AP2 | morada partida | sem lei direta | sha256 igual | aviso | apagar a cópia |
-| AP3 | fóssil vivo | `arq:0074` | marca de fita no nome | aviso | apagar |
-| AP4 | documento de casa em repositório de software | `arq:0115` | `.md` com `Espécie:` | bloqueante | levar ao platafirma-casa |
+| AP3 | fóssil vivo | cultura da casa | marca de fita no nome | aviso | apagar |
+| AP4 | documento de casa em repositório de software | classe repositório | `.md` com `Entidade:` | bloqueante | levar ao platafirma-casa |
 | AP5 | nome opaco | sem lei direta | caractere fora de [A-Za-z0-9._-] | aviso | renomear |
 | AP6 | conceito espalhado | sem lei direta | leitura | aviso | juntar |
-| AP7 | chave própria de repositório | `arq:0115` | título com série | bloqueante | tirar a série |
-| AP8 | sem porta | `arq:0035` | README ausente | bloqueante | escrever o README |
-| AP9 | render ao lado da fonte | `arq:0051` | imagem com nome da fonte | aviso | apagar o render |
+| AP7 | chave própria de repositório | classe repositório | título com série | bloqueante | tirar a série |
+| AP8 | sem porta | classe repositório | README ausente | bloqueante | escrever o README |
+| AP9 | render ao lado da fonte | classe figura | imagem com nome da fonte | aviso | apagar o render |
 | AP10 | profundidade excessiva | sem lei direta | leitura | aviso | achatar |
-| AP11 | instrumento no meio da matéria | `arq:0075` | AGENTS.md ou CLAUDE.md fora da raiz | aviso | subir para a raiz |
-| AP12 | escrita que humano não entende | `arq:0098` | ponteiro nu em prosa | aviso | rodapé |
+| AP11 | instrumento no meio da matéria | classe arranque | AGENTS.md ou CLAUDE.md fora da raiz | aviso | subir para a raiz |
+| AP12 | escrita que humano não entende | capacidade prosa | ponteiro nu em prosa | aviso | rodapé |
 """
 
 IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
@@ -66,7 +66,7 @@ def _acervo(tmp_path, servida=True):
     stub.write_text(
         "#!/bin/sh\n"
         f'f="{d}/$4"\n'
-        '[ "$1 $2 $3" = "ler casa lista-de-verificacao" ] && [ -f "$f" ] && exec cat "$f"\n'
+        '[ "$1 $2" = "ler casa" ] && { [ "$3" = "gabarito" ] || [ "$3" = "lista-de-verificacao" ]; } && [ -f "$f" ] && exec cat "$f"\n'
         "exit 1\n")
     stub.chmod(0o755)
     return str(stub)

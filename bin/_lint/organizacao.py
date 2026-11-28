@@ -1,10 +1,10 @@
 """organizacao — antipadrões de organização documental.
 
-A régua é a lista de verificação `checklist-antipadroes-organizacao-documental` do
-acervo: ela diz, por classe, o antipadrão, a severidade e a cura. Aqui mora só o
-detector mecânico de cada classe, escolhido pelo id da lista (AP1, AP2...). Classe cujo
-detector na lista é «leitura» não se roda. Classe nova na lista sem detector aqui sai
-listada como «sem detector», nunca calada.
+A régua é o gabarito `gabarito:antipadroes-de-organizacao-documental` da casa
+nova: ele diz, por classe, o antipadrão, a severidade e a cura. Aqui mora só o
+detector mecânico de cada classe, escolhido pelo id do gabarito (AP1, AP2...). Classe
+cujo detector no gabarito é «leitura» não se roda. Classe nova no gabarito sem detector
+aqui sai listada como «sem detector», nunca calada.
 
 Dois leitores do mesmo detector (spec_lint §1):
   - `lint organizacao <repo>` roda as de severidade aviso sobre o rastreado e relata;
@@ -23,7 +23,7 @@ from typing import Callable, Iterable, Optional, Tuple
 from .lista import resolver_lista
 from .resultado import Apontamento
 
-CHAVE_LISTA = "checklist-antipadroes-organizacao-documental"
+CHAVE_LISTA = "antipadroes-de-organizacao-documental"
 
 EXT_IMAGEM = (".svg", ".png", ".pdf")
 MANIFESTOS = (
@@ -102,13 +102,15 @@ def ap3(raiz, arquivos, todos):
 
 
 def ap4(raiz, arquivos, todos):
-    """.md com cabeçalho Espécie:"""
+    """.md com cabeçalho Entidade: (ou legado Espécie:)"""
     achados = []
     for a in _md(arquivos):
         texto = _ler(raiz, a) or ""
         for n, linha in enumerate(texto.splitlines()[:20], 1):
-            if re.match(r"^Esp[ée]cie:\s*\S", linha):
-                achados.append((a, n, "documento de casa (tem Espécie:) em repositório de software"))
+            m = re.match(r"^(Entidade|Esp[ée]cie):\s*\S", linha)
+            if m:
+                cab = m.group(1)
+                achados.append((a, n, f"documento de casa (tem {cab}:) em repositório de software"))
                 break
     return achados
 

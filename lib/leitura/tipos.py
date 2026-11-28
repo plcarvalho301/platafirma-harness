@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 ModoLeitura = Literal["texto", "pagina", "sumario", "visivel"]
-TipoMorada = Literal["banco", "git", "wiki", "balde", "fila", "rastreador", "cofre"]
+TipoMorada = Literal["banco", "git", "wiki", "balde", "fila", "rastreador", "cofre", "rascunho"]
 TipoFiltro = Literal["prop", "sem_prop", "ligacao", "sem_ligacao", "estado", "filhas"]
 
 CAMPOS_RECUSA = ("codigo", "onde", "recebido", "regra", "cura", "proximo")

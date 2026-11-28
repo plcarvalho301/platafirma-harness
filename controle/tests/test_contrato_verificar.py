@@ -745,15 +745,15 @@ def test_adaptador_real_card_forma_de_card_e_discovery(tmp_path: Path, monkeypat
 
 def test_adaptador_real_organizacao_retorna_bloqueante_ap1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     lista_org = (
-        "força não declarada · vigente — lista-de-verificacao checklist-antipadroes-organizacao-documental · Org\n"
-        "# Organização documental\n\nEspécie: lista-de-verificacao\nRev: 2\n\n"
-        "| # | antipadrão | detector | classe | cura |\n"
+        "força não declarada · vigente — gabarito antipadroes-de-organizacao-documental · Org\n"
+        "# Organização documental\n\nEntidade: gabarito\nRev: 2\n\n"
+        "| # | antipadrão | detector | severidade | cura |\n"
         "|---|---|---|---|---|\n"
         "| AP1 | data no nome em docs/ | data no nome em docs/ | bloqueante | remover data do nome |\n"
     )
     acervo_bin = _criar_acervo_fixture(
         tmp_path,
-        {"checklist-antipadroes-organizacao-documental": lista_org},
+        {"antipadroes-de-organizacao-documental": lista_org},
     )
     monkeypatch.setenv("PF_LINT_ACERVO", str(acervo_bin))
 

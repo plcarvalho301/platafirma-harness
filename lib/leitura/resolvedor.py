@@ -242,6 +242,9 @@ def ficha_inteira(retrato: Consulta, f: Ficha, *, com_ligacoes: bool = True) -> 
 _RE_CHAVE_CAN = re.compile(
     r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._/-]*(?::[a-z0-9][a-z0-9._/-]*)*$"
 )
+_RE_CHAVE_RASCUNHO = re.compile(
+    r"^rascunho:[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)+$"
+)
 _RE_SLUG_VALIDO = re.compile(r"^[a-z0-9][a-z0-9._/-]*$")
 _RE_CLASSE_VALIDA = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
@@ -306,6 +309,7 @@ _CLASSES_PADRAO: dict[str, ClasseAlcance] = {
     "secao": ClasseAlcance("secao", "banco", "acervo", universo_fechado=False),
     "pagina": ClasseAlcance("pagina", "wiki", "acervo", universo_fechado=False),
     "objeto": ClasseAlcance("objeto", "balde", "acervo", universo_fechado=False),
+    "rascunho": ClasseAlcance("rascunho", "rascunho", "busca", universo_fechado=False),
     "mensagem": ClasseAlcance("mensagem", "fila", "fila", universo_fechado=True),
     "lousa": ClasseAlcance("lousa", "fila", "mesa", universo_fechado=True),
     "execucao": ClasseAlcance("execucao", "fila", "analise", universo_fechado=True),
@@ -517,8 +521,11 @@ def _extrair_classe_e_slug(
     if ficha is not None:
         return ficha
 
-    # 2. Chave canônica `<classe>:<slug>`
+    # 2. Chave canônica `<classe>:<slug>` (ou `rascunho:<ordem_id>/<arquivo>`)
     if ":" in base:
+        if _RE_CHAVE_RASCUNHO.fullmatch(base) and ".." not in base.split("/"):
+            cl, sl = base.split(":", 1)
+            return cl, sl, False
         if not _RE_CHAVE_CAN.fullmatch(base):
             raise _erro_chave_mal_formada(base, "use chave canônica <classe>:<slug>")
         cl, sl = base.split(":", 1)

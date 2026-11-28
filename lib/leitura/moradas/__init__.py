@@ -18,7 +18,7 @@ from ..tipos import (
 )
 
 MORADAS_VALIDAS: frozenset[str] = frozenset(
-    {"banco", "git", "wiki", "balde", "fila", "rastreador", "cofre"}
+    {"banco", "git", "wiki", "balde", "fila", "rastreador", "cofre", "rascunho"}
 )
 
 
