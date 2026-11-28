@@ -1,0 +1,496 @@
+"""Despachante comum de ajuda (degraus 1 e 2) e de recusas de uso (saída 2).
+
+Serve o artefato compilado `registro/ajuda/<verbo>.yaml` quando presente; na falta dele
+em bancada antes da compilação, monta os degraus a partir de `registro/verbos/<verbo>.yaml`
+e `registro/atos.yaml` sem tocar rede nem banco, com aviso de uma linha em `stderr`.
+"""
+from __future__ import annotations
+
+import argparse
+import difflib
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+# Auto-reexec no Python do venv harness quando chamado pelo python3 do sistema sem PyYAML.
+try:
+    import yaml as _yaml
+except ModuleNotFoundError:  # pragma: no cover
+    _VENV_PY = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "venv" / "harness" / "bin" / "python"
+    if _VENV_PY.is_file() and Path(sys.executable).resolve() != _VENV_PY.resolve():
+        os.execv(str(_VENV_PY), [str(_VENV_PY), *sys.argv])
+    raise
+
+from leitura.recusa import Recusa, escrever_lista
+
+from .degraus import (
+    EspecificacaoAjuda,
+    carregar_especificacao_fontes,
+    montar_ajuda_ato,
+    montar_ajuda_verbo,
+)
+
+MARCAS_AJUDA_FLAG = frozenset({"--help", "--ajuda", "-h"})
+MARCAS_AJUDA_PALAVRA = frozenset({"ajuda", "help"})
+SAIDA_USO = 2
+MIN_ARGS_CLI = 2
+
+
+@dataclass(frozen=True, slots=True)
+class DetalheRecusaUso:
+    """Campos específicos ao construir uma recusa de uso (saída 2)."""
+
+    codigo: str = "forma-invalida"
+    onde: str = ""
+    recebido: str = ""
+    regra: str = ""
+    cura: str = ""
+    proximo: str = ""
+    diagnostico: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class RespostaDespacho:
+    """Desfecho de uma tentativa de atender ajuda ou recusa de uso."""
+
+    atendido: bool
+    saida: int = 0
+    stdout: str = ""
+    stderr: str = ""
+    recusa: Recusa | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ContextoVerbo:
+    raiz: Path
+    compilado: dict[str, Any] | None
+    espec: EspecificacaoAjuda
+    verbo_dados: dict[str, Any]
+    catalogo_atos: dict[str, Any]
+
+    @property
+    def aviso_offline(self) -> str:
+        if self.compilado is not None:
+            return ""
+        v = self.espec.verbo
+        return f"ajuda: aviso: artefato compilado registro/ajuda/{v}.yaml ausente; servindo das fontes locais\n"
+
+    def texto_verbo(self) -> str:
+        if self.compilado and "ajuda_verbo" in self.compilado:
+            return str(self.compilado["ajuda_verbo"])
+        return montar_ajuda_verbo(self.espec)
+
+    def texto_ato(self, nome_ato: str) -> str:
+        atos_comp = self.compilado.get("ajuda_atos") if self.compilado else None
+        if isinstance(atos_comp, Mapping) and nome_ato in atos_comp:
+            return str(atos_comp[nome_ato])
+        return montar_ajuda_ato(self.espec, nome_ato) or ""
+
+
+def _raiz_padrao() -> Path:
+    env_dir = os.environ.get("PF_HARNESS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+def _carregar_artefato_compilado(verbo: str, arvore: Path) -> dict[str, Any] | None:
+    caminho = arvore / "registro" / "ajuda" / f"{verbo}.yaml"
+    if not caminho.is_file():
+        return None
+    bruto = _yaml.safe_load(caminho.read_text(encoding="utf-8"))
+    return dict(bruto) if isinstance(bruto, Mapping) else None
+
+
+def _carregar_contexto(verbo: str, arvore: Path | None = None) -> _ContextoVerbo:
+    raiz = arvore or _raiz_padrao()
+    compilado = _carregar_artefato_compilado(verbo, raiz)
+    frase_comp = str(compilado.get("frase") or "").strip() if compilado else None
+    classes_comp = compilado.get("classes") if compilado and isinstance(compilado.get("classes"), list) else None
+    espec, verbo_dados, catalogo_atos = carregar_especificacao_fontes(
+        verbo,
+        raiz,
+        frase_override=frase_comp or None,
+        classes_override=classes_comp,
+    )
+    return _ContextoVerbo(
+        raiz=raiz,
+        compilado=compilado,
+        espec=espec,
+        verbo_dados=verbo_dados,
+        catalogo_atos=catalogo_atos,
+    )
+
+
+def _renderizar_campos_classe(verbo: str, classe: str, arvore: Path) -> tuple[str | None, str]:
+    """Delega a fatia de campos de uma classe a `ajuda.classes`, quando presente."""
+    try:
+        from . import classes as mod_classes  # type: ignore[attr-defined]
+    except ImportError:
+        return None, f"{verbo}: módulo de campos de classe indisponível para '{classe}'\n"
+    render = getattr(mod_classes, "renderizar_ajuda_classe", None)
+    if callable(render):
+        return render(verbo, classe, arvore=arvore)
+    return None, f"{verbo}: classe '{classe}' sem renderizador registrado\n"
+
+
+def _mesclar_mapa_strings(comuns: Any, proprias: Any) -> dict[str, str]:
+    mapa: dict[str, str] = {}
+    for fonte in (comuns, proprias):
+        if isinstance(fonte, Mapping):
+            for k, v in fonte.items():
+                mapa[str(k).strip()] = str(v).strip()
+    return mapa
+
+
+def _sugerir_ato(recebido: str, ctx: _ContextoVerbo) -> tuple[str, bool]:
+    """Devolve `(ato_sugerido, veio_de_variante)` pertencente ao verbo."""
+    nomes_atos = [a.nome for a in ctx.espec.atos]
+    variantes = _mesclar_mapa_strings(
+        ctx.catalogo_atos.get("variantes_comuns"),
+        ctx.verbo_dados.get("variantes"),
+    )
+    alvo_var = variantes.get(recebido)
+    if alvo_var and alvo_var in nomes_atos:
+        return alvo_var, True
+    proximos = difflib.get_close_matches(recebido, nomes_atos, n=1, cutoff=0.6)
+    if proximos:
+        return proximos[0], False
+    if ctx.espec.ato_padrao and ctx.espec.ato_padrao in nomes_atos:
+        return ctx.espec.ato_padrao, False
+    return (nomes_atos[0] if nomes_atos else "ler"), False
+
+
+def construir_recusa_ato(
+    verbo: str,
+    recebido: str,
+    *,
+    arvore: Path | None = None,
+) -> Recusa:
+    """Constrói `Recusa` (saída 2) para ato inexistente ou variante falada em escrita."""
+    ctx = _carregar_contexto(verbo, arvore)
+    nomes_atos = [a.nome for a in ctx.espec.atos]
+    sugerido, eh_variante = _sugerir_ato(recebido, ctx)
+    ato_obj = ctx.espec.ato_por_nome(sugerido)
+
+    if eh_variante and ato_obj is not None and ato_obj.escrita:
+        return Recusa(
+            codigo="variante-em-escrita",
+            onde=f"{verbo} <ato>",
+            recebido=recebido,
+            regra="Em ato de escrita o verbo exige o nome canônico e não traduz variante falada.",
+            cura=f"Substitua '{recebido}' pelo ato canônico '{sugerido}'.",
+            proximo=f"{verbo} {sugerido} --help",
+            saida=SAIDA_USO,
+        )
+
+    lista_atos = ", ".join(nomes_atos)
+    detalhe_sugestao = f" (você quis dizer '{sugerido}'?)" if eh_variante else ""
+    return Recusa(
+        codigo="ato-desconhecido",
+        onde=f"{verbo} <ato>",
+        recebido=recebido or "(ausente)",
+        regra=f"O primeiro argumento posicional precisa ser um ato declarado por {verbo}.",
+        cura=f"Escolha um ato válido de {verbo}{detalhe_sugestao}: {lista_atos}.",
+        proximo=f"{verbo} {sugerido} --help",
+        saida=SAIDA_USO,
+    )
+
+
+def _nome_curto_flag(decl_flag: str) -> str:
+    token = decl_flag.strip().split()[0]
+    return token.split("=", 1)[0] if "=" in token else token
+
+
+def construir_recusa_flag(
+    verbo: str,
+    ato: str,
+    flag_recebida: str,
+    *,
+    arvore: Path | None = None,
+) -> Recusa:
+    """Constrói `Recusa` (saída 2) para opção desconhecida num ato válido."""
+    ctx = _carregar_contexto(verbo, arvore)
+    ato_obj = ctx.espec.ato_por_nome(ato)
+    if ato_obj is None:
+        return construir_recusa_ato(verbo, ato, arvore=ctx.raiz)
+
+    flags_validas: list[str] = []
+    for item in ato_obj.flags:
+        flags_validas.append(_nome_curto_flag(item.flag))
+        flags_validas.extend(item.aliases)
+
+    variantes_f = _mesclar_mapa_strings(
+        ctx.catalogo_atos.get("variantes_flag_comuns"),
+        ctx.verbo_dados.get("variantes_flag"),
+    )
+    flag_limpa = flag_recebida.split("=", 1)[0].strip()
+    sugerida = variantes_f.get(flag_limpa)
+    if not sugerida and flags_validas:
+        proximas = difflib.get_close_matches(flag_limpa, flags_validas, n=1, cutoff=0.6)
+        if proximas:
+            sugerida = proximas[0]
+
+    if sugerida and sugerida in flags_validas:
+        cura = f"Substitua '{flag_limpa}' por '{sugerida}' (opções de {verbo} {ato}: {', '.join(flags_validas)})."
+    elif flags_validas:
+        cura = f"Use apenas opções aceitas por `{verbo} {ato}`: {', '.join(flags_validas)}."
+    else:
+        cura = f"Remova '{flag_limpa}': `{verbo} {ato}` não aceita essa opção."
+
+    return Recusa(
+        codigo="flag-desconhecida",
+        onde=f"{verbo} {ato}",
+        recebido=flag_recebida,
+        regra=f"O ato `{verbo} {ato}` só aceita as opções declaradas na sua sinopse.",
+        cura=cura,
+        proximo=f"{verbo} {ato} --help",
+        saida=SAIDA_USO,
+    )
+
+
+def _buscar_codigo_declarado(verbo_dados: Mapping[str, Any], codigo: str) -> tuple[str, str, str]:
+    for item_cod in verbo_dados.get("codigos") or ():
+        if isinstance(item_cod, Mapping) and str(item_cod.get("codigo") or "") == codigo:
+            return (
+                str(item_cod.get("regra") or ""),
+                str(item_cod.get("cura") or ""),
+                str(item_cod.get("proximo") or ""),
+            )
+    return "", "", ""
+
+
+def construir_recusa_uso(
+    verbo: str,
+    ato: str,
+    detalhe: DetalheRecusaUso | None = None,
+    *,
+    arvore: Path | None = None,
+) -> Recusa:
+    """Constrói `Recusa` (saída 2) para argumento faltante, combinação proibida ou forma inválida."""
+    det = detalhe or DetalheRecusaUso()
+    ctx = _carregar_contexto(verbo, arvore)
+    ato_obj = ctx.espec.ato_por_nome(ato)
+    regra_cfg, cura_cfg, proximo_cfg = _buscar_codigo_declarado(ctx.verbo_dados, det.codigo)
+
+    sinopse = ato_obj.uso[0] if ato_obj and ato_obj.uso else f"{verbo} {ato}"
+    ato_ref = ato if ato_obj is not None else (ctx.espec.atos[0].nome if ctx.espec.atos else "ler")
+    proximo_final = det.proximo or proximo_cfg or f"{verbo} {ato_ref} --help"
+    proibidos = (f"{verbo} --help", f"{verbo} --ajuda", f"{verbo} -h", f"{verbo} ajuda")
+    if proximo_final.strip() in proibidos:
+        proximo_final = f"{verbo} {ato_ref} --help"
+
+    return Recusa(
+        codigo=det.codigo,
+        onde=det.onde or f"{verbo} {ato}".strip(),
+        recebido=det.recebido or "(ausente)",
+        regra=det.regra or regra_cfg or f"A chamada precisa seguir a sinopse de `{verbo} {ato_ref}`.",
+        cura=det.cura or cura_cfg or f"Use a forma `{sinopse}`.",
+        proximo=proximo_final,
+        saida=SAIDA_USO,
+    )
+
+
+def _atender_ajuda_direta(ctx: _ContextoVerbo, resto: Sequence[str]) -> RespostaDespacho:
+    verbo = ctx.espec.verbo
+    alvos = [tok for tok in resto if tok not in MARCAS_AJUDA_FLAG and tok not in MARCAS_AJUDA_PALAVRA]
+    if not alvos:
+        return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_verbo(), stderr=ctx.aviso_offline)
+
+    alvo = alvos[0]
+    if ctx.espec.ato_por_nome(alvo) is not None:
+        return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_ato(alvo), stderr=ctx.aviso_offline)
+
+    if ctx.espec.multiclasse:
+        texto_c, erro_c = _renderizar_campos_classe(verbo, alvo, ctx.raiz)
+        if texto_c is not None:
+            return RespostaDespacho(atendido=True, saida=0, stdout=texto_c, stderr=ctx.aviso_offline)
+        ato_base = ctx.espec.atos[0].nome if ctx.espec.atos else "ler"
+        rec = construir_recusa_uso(
+            verbo,
+            ato_base,
+            DetalheRecusaUso(
+                codigo="classe-desconhecida",
+                onde=f"{verbo} --help <classe>",
+                recebido=alvo,
+                regra=f"A classe pedida na ajuda de {verbo} precisa estar gravada no catálogo.",
+                cura=erro_c.strip(),
+            ),
+            arvore=ctx.raiz,
+        )
+        return RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec)
+
+    return RespostaDespacho(
+        atendido=True,
+        saida=SAIDA_USO,
+        recusa=construir_recusa_ato(verbo, alvo, arvore=ctx.raiz),
+    )
+
+
+def _atender_ajuda_pos_ato(ctx: _ContextoVerbo, ato_pedido: str, resto: Sequence[str]) -> RespostaDespacho:
+    verbo = ctx.espec.verbo
+    if ctx.espec.ato_por_nome(ato_pedido) is None:
+        return RespostaDespacho(
+            atendido=True,
+            saida=SAIDA_USO,
+            recusa=construir_recusa_ato(verbo, ato_pedido, arvore=ctx.raiz),
+        )
+
+    texto_ato = ctx.texto_ato(ato_pedido)
+    posicionais_ato = [tok for tok in resto if tok not in MARCAS_AJUDA_FLAG and not tok.startswith("-")]
+    if ctx.espec.multiclasse and posicionais_ato:
+        texto_c, _ = _renderizar_campos_classe(verbo, posicionais_ato[0], ctx.raiz)
+        if texto_c is not None:
+            combinado = texto_ato.rstrip("\n") + "\n\n" + texto_c
+            return RespostaDespacho(atendido=True, saida=0, stdout=combinado, stderr=ctx.aviso_offline)
+
+    return RespostaDespacho(atendido=True, saida=0, stdout=texto_ato, stderr=ctx.aviso_offline)
+
+
+def avaliar_pedido_ajuda(
+    verbo: str,
+    argv: Sequence[str],
+    *,
+    arvore: Path | None = None,
+) -> RespostaDespacho:
+    """Avalia se `argv` pede ajuda (degrau 1, degrau 2 ou fatia de classe) e monta a resposta."""
+    ctx = _carregar_contexto(verbo, arvore)
+    args = list(argv)
+    antes_sep = args[: args.index("--")] if "--" in args else args
+
+    if not args:
+        if ctx.espec.ato_padrao:
+            return RespostaDespacho(atendido=False)
+        return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_verbo(), stderr=ctx.aviso_offline)
+
+    primeiro = antes_sep[0] if antes_sep else ""
+    resto = antes_sep[1:] if len(antes_sep) > 1 else []
+    eh_direta = primeiro in MARCAS_AJUDA_FLAG or primeiro in MARCAS_AJUDA_PALAVRA
+    tem_flag_ajuda = any(tok in MARCAS_AJUDA_FLAG for tok in antes_sep)
+
+    if eh_direta:
+        return _atender_ajuda_direta(ctx, resto)
+    if tem_flag_ajuda:
+        return _atender_ajuda_pos_ato(ctx, primeiro, resto)
+    return RespostaDespacho(atendido=False)
+
+
+def emitir_resposta(resp: RespostaDespacho, *, diagnostico_stderr: str = "") -> int:
+    """Escreve `stdout`/`stderr` e a `Recusa` final em JSON de 1 linha, devolvendo o código de saída."""
+    if resp.stderr:
+        sys.stderr.write(resp.stderr)
+    if diagnostico_stderr:
+        texto_diag = diagnostico_stderr if diagnostico_stderr.endswith("\n") else diagnostico_stderr + "\n"
+        sys.stderr.write(texto_diag)
+    if resp.stdout:
+        sys.stdout.write(resp.stdout)
+    if resp.recusa is not None:
+        escrever_lista([resp.recusa])
+    return resp.saida
+
+
+def _emitir_recusa(verbo: str, rec: Recusa, diagnostico: str = "") -> int:
+    diag = diagnostico or f"{verbo}: erro ({rec.codigo}): {rec.cura}"
+    return emitir_resposta(RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec), diagnostico_stderr=diag)
+
+
+def atender_ajuda_se_pedida(verbo: str, argv: Sequence[str], *, arvore: Path | None = None) -> int | None:
+    """Se `argv` pedir ajuda, escreve a saída correspondente e devolve o código (`0` ou `2`); senão `None`."""
+    resp = avaliar_pedido_ajuda(verbo, argv, arvore=arvore)
+    if not resp.atendido:
+        return None
+    diag = f"{verbo}: erro ({resp.recusa.codigo}): {resp.recusa.cura}" if resp.recusa is not None else ""
+    return emitir_resposta(resp, diagnostico_stderr=diag)
+
+
+def recusar_ato(verbo: str, recebido: str, *, diagnostico: str = "", arvore: Path | None = None) -> int:
+    """Emite recusa estruturada de saída 2 para ato desconhecido ou variante em escrita."""
+    return _emitir_recusa(verbo, construir_recusa_ato(verbo, recebido, arvore=arvore), diagnostico)
+
+
+def recusar_flag(
+    verbo: str,
+    ato: str,
+    flag_recebida: str,
+    *,
+    diagnostico: str = "",
+    arvore: Path | None = None,
+) -> int:
+    """Emite recusa estruturada de saída 2 para opção desconhecida."""
+    return _emitir_recusa(verbo, construir_recusa_flag(verbo, ato, flag_recebida, arvore=arvore), diagnostico)
+
+
+def recusar_uso(
+    verbo: str,
+    ato: str,
+    detalhe: DetalheRecusaUso | None = None,
+    *,
+    arvore: Path | None = None,
+) -> int:
+    """Emite recusa estruturada de saída 2 para erro de forma/argumento."""
+    det = detalhe or DetalheRecusaUso()
+    return _emitir_recusa(verbo, construir_recusa_uso(verbo, ato, det, arvore=arvore), det.diagnostico)
+
+
+def _separar_traco(argv: Sequence[str]) -> tuple[list[str], list[str]]:
+    itens = list(argv)
+    if "--" in itens:
+        idx = itens.index("--")
+        return itens[:idx], itens[idx + 1 :]
+    return itens, []
+
+
+def _parse_opcoes_recusa_uso(opcoes: Sequence[str]) -> DetalheRecusaUso:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--codigo", default="forma-invalida")
+    parser.add_argument("--onde", default="")
+    parser.add_argument("--recebido", default="")
+    parser.add_argument("--regra", default="")
+    parser.add_argument("--cura", default="")
+    parser.add_argument("--proximo", default="")
+    parser.add_argument("--diagnostico", default="")
+    ns, _ = parser.parse_known_args(list(opcoes))
+    return DetalheRecusaUso(
+        codigo=ns.codigo,
+        onde=ns.onde,
+        recebido=ns.recebido,
+        regra=ns.regra,
+        cura=ns.cura,
+        proximo=ns.proximo,
+        diagnostico=ns.diagnostico,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Interface de linha de comando invocada por `lib/ajuda/servir.sh`."""
+    bruto = list(sys.argv[1:] if argv is None else argv)
+    if len(bruto) < MIN_ARGS_CLI:
+        sys.stderr.write("ajuda.servir: uso interno: <modo> <verbo> [opções] [-- <args>...]\n")
+        return SAIDA_USO
+
+    modo, verbo = bruto[0], bruto[1]
+    cabeca, cauda = _separar_traco(bruto[2:])
+
+    if modo == "mostrar":
+        rc = atender_ajuda_se_pedida(verbo, cauda)
+        return (atender_ajuda_se_pedida(verbo, ["--help"]) or 0) if rc is None else rc
+    if modo == "recusar-ato":
+        recebido = cauda[0] if cauda else (cabeca[0] if cabeca else "")
+        return recusar_ato(verbo, recebido)
+    if modo == "recusar-flag":
+        ato = cabeca[0] if cabeca else ""
+        flag = cauda[0] if cauda else (cabeca[1] if len(cabeca) > 1 else "")
+        return recusar_flag(verbo, ato, flag)
+    if modo == "recusar-uso":
+        ato = cabeca[0] if cabeca else ""
+        return recusar_uso(verbo, ato, _parse_opcoes_recusa_uso(cabeca[1:]))
+
+    sys.stderr.write(f"ajuda.servir: modo desconhecido '{modo}'\n")
+    return SAIDA_USO
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

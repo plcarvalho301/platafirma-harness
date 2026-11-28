@@ -1,0 +1,322 @@
+"""Montagem textual da ajuda do verbo (degrau 1) e da ajuda do ato (degrau 2).
+
+O degrau 1 cabe em 4096 bytes e lista uma linha por ato com até dois exemplos.
+O degrau 2 cabe em 2048 bytes e mostra apenas a sinopse POSIX, opções e exemplo do ato pedido.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+try:
+    import yaml as _yaml
+except ModuleNotFoundError:  # pragma: no cover
+    _yaml = None  # type: ignore[assignment]
+
+TETO_VERBO_BYTES = 4096
+TETO_ATO_BYTES = 2048
+
+
+@dataclass(frozen=True, slots=True)
+class ItemFlag:
+    """Uma opção declarada na ajuda de um ato."""
+
+    flag: str
+    resumo: str
+    aliases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EntradaAto:
+    """Dados de exibição e despacho de um ato ou operação do verbo."""
+
+    nome: str
+    resumo: str
+    uso: tuple[str, ...]
+    flags: tuple[ItemFlag, ...]
+    exemplo: str
+    escrita: bool = False
+    ato_catalogo: str = ""
+    mutuamente_exclusivas: tuple[tuple[str, ...], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EspecificacaoAjuda:
+    """Insumo completo para renderizar os degraus 1 e 2 de um verbo."""
+
+    verbo: str
+    frase: str
+    atos: tuple[EntradaAto, ...]
+    exemplos: tuple[str, ...]
+    ato_padrao: str = ""
+    multiclasse: bool = False
+    classes: tuple[str, ...] = ()
+
+    def ato_por_nome(self, nome: str) -> EntradaAto | None:
+        """Localiza o ato declarado pelo nome exato, ou devolve None."""
+        for item in self.atos:
+            if item.nome == nome:
+                return item
+        return None
+
+
+def montar_ajuda_verbo(espec: EspecificacaoAjuda) -> str:
+    """Renderiza o degrau 1 (`<verbo> --help`) com resumo por ato e ponteiro para o degrau 2."""
+    linhas: list[str] = [
+        f"{espec.verbo} — {espec.frase}",
+        "",
+        f"uso: {espec.verbo} <ato> [args]      detalhe do ato: {espec.verbo} <ato> --help",
+    ]
+    if espec.atos:
+        linhas.append("")
+        largura = max(max(len(a.nome) for a in espec.atos), 10)
+        for ato in espec.atos:
+            linhas.append(f"  {ato.nome.ljust(largura)}  {ato.resumo}")
+
+    if espec.multiclasse and espec.classes:
+        linhas.append("")
+        linhas.append(f"classes: {', '.join(espec.classes)}")
+        linhas.append(f"  campos da classe: {espec.verbo} --help <classe>")
+
+    if espec.exemplos:
+        linhas.append("")
+        linhas.append("exemplos:")
+        for ex in espec.exemplos[:2]:
+            linhas.append(f"  {ex}")
+
+    linhas.append("")
+    linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
+    return "\n".join(linhas) + "\n"
+
+
+def montar_ajuda_ato(espec: EspecificacaoAjuda, nome_ato: str) -> str | None:
+    """Renderiza o degrau 2 (`<verbo> <ato> --help`) apenas para o ato pedido, ou None se ausente."""
+    ato = espec.ato_por_nome(nome_ato)
+    if ato is None:
+        return None
+
+    linhas: list[str] = []
+    for idx, forma in enumerate(ato.uso):
+        prefixo = "uso: " if idx == 0 else "     "
+        linhas.append(f"{prefixo}{forma}")
+
+    linhas.append("")
+    linhas.append(ato.resumo)
+
+    if ato.flags:
+        linhas.append("")
+        linhas.append("opções:")
+        largura = max(max(len(f.flag) for f in ato.flags), 12)
+        for item in ato.flags:
+            linhas.append(f"  {item.flag.ljust(largura)}  {item.resumo}")
+
+    linhas.append("")
+    linhas.append("exemplo:")
+    linhas.append(f"  {ato.exemplo}")
+    linhas.append("")
+    linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
+    return "\n".join(linhas) + "\n"
+
+
+def _ler_yaml(caminho: Path) -> dict[str, Any]:
+    """Lê um arquivo YAML de configuração como dicionário."""
+    if _yaml is None:
+        raise RuntimeError(f"PyYAML indisponível ao ler {caminho}")
+    bruto = _yaml.safe_load(caminho.read_text(encoding="utf-8"))
+    return dict(bruto) if isinstance(bruto, Mapping) else {}
+
+
+def extrair_frase_porta(porta_dados: Mapping[str, Any], verbo: str) -> str:
+    """Extrai a frase de ação e objeto de `registro/porta.yaml` antes do primeiro ` · `."""
+    verbos = porta_dados.get("verbos")
+    if not isinstance(verbos, Mapping):
+        return ""
+    entrada = verbos.get(verbo)
+    if not isinstance(entrada, Mapping):
+        return ""
+    descricao = str(entrada.get("descricao") or "").strip()
+    if not descricao:
+        return ""
+    return descricao.split("·", 1)[0].strip()
+
+
+def _construir_flags(lista_bruta: Any) -> tuple[ItemFlag, ...]:
+    if not isinstance(lista_bruta, Sequence) or isinstance(lista_bruta, (str, bytes)):
+        return ()
+    saida: list[ItemFlag] = []
+    for item in lista_bruta:
+        if not isinstance(item, Mapping):
+            continue
+        flag = str(item.get("flag") or "").strip()
+        resumo = str(item.get("resumo") or "").strip()
+        aliases_bruto = item.get("aliases")
+        aliases = (
+            tuple(str(a).strip() for a in aliases_bruto if str(a).strip())
+            if isinstance(aliases_bruto, Sequence) and not isinstance(aliases_bruto, (str, bytes))
+            else ()
+        )
+        if flag and resumo:
+            saida.append(ItemFlag(flag=flag, resumo=resumo, aliases=aliases))
+    return tuple(saida)
+
+
+def _expandir_atos_catalogo(
+    verbo: str,
+    atos_catalogo_decl: Any,
+    catalogo_atos: Mapping[str, Any],
+    nomes_ja_declarados: set[str],
+) -> list[EntradaAto]:
+    """Expande formas herdadas de `registro/atos.yaml` quando declaradas em `atos_catalogo`."""
+    if not isinstance(atos_catalogo_decl, Sequence) or isinstance(atos_catalogo_decl, (str, bytes)):
+        return []
+    atos_def = catalogo_atos.get("atos")
+    if not isinstance(atos_def, Mapping):
+        return []
+
+    expandidos: list[EntradaAto] = []
+    for item in atos_catalogo_decl:
+        if not isinstance(item, Mapping):
+            continue
+        chave_ato = str(item.get("ato") or "").strip()
+        bloco_ato = atos_def.get(chave_ato)
+        if not isinstance(bloco_ato, Mapping):
+            continue
+        formas_mapa = bloco_ato.get("formas")
+        if not isinstance(formas_mapa, Mapping):
+            continue
+        formas_pedidas = item.get("formas")
+        nomes_formas = (
+            [str(f).strip() for f in formas_pedidas if str(f).strip()]
+            if isinstance(formas_pedidas, Sequence) and not isinstance(formas_pedidas, (str, bytes))
+            else list(formas_mapa.keys())
+        )
+        exemplo_override = str(item.get("exemplo") or "").strip()
+        for nome_forma in nomes_formas:
+            if nome_forma in nomes_ja_declarados:
+                continue
+            dados_forma = formas_mapa.get(nome_forma)
+            if not isinstance(dados_forma, Mapping):
+                continue
+            uso_bruto = dados_forma.get("uso") or []
+            uso = tuple(str(u).format(verbo=verbo) for u in uso_bruto)
+            exemplo_padrao = str(dados_forma.get("exemplo") or f"{verbo} {nome_forma}").format(verbo=verbo)
+            expandidos.append(
+                EntradaAto(
+                    nome=nome_forma,
+                    resumo=str(dados_forma.get("resumo") or "").strip(),
+                    uso=uso,
+                    flags=_construir_flags(dados_forma.get("flags")),
+                    exemplo=exemplo_override or exemplo_padrao,
+                    escrita=bool(dados_forma.get("escrita", False)),
+                    ato_catalogo=chave_ato,
+                )
+            )
+            nomes_ja_declarados.add(nome_forma)
+    return expandidos
+
+
+def construir_especificacao(
+    verbo_dados: Mapping[str, Any],
+    catalogo_atos: Mapping[str, Any],
+    porta_dados: Mapping[str, Any] | None = None,
+    *,
+    frase_override: str | None = None,
+    classes_override: Sequence[str] | None = None,
+) -> EspecificacaoAjuda:
+    """Constrói `EspecificacaoAjuda` a partir dos dicionários já carregados."""
+    verbo = str(verbo_dados.get("verbo") or "").strip()
+    frase = (
+        (frase_override or "").strip()
+        or str(verbo_dados.get("resumo") or "").strip()
+        or (extrair_frase_porta(porta_dados, verbo) if porta_dados is not None else "")
+        or f"opera o verbo {verbo}"
+    )
+
+    operacoes_brutas = verbo_dados.get("operacoes") or []
+    entradas: list[EntradaAto] = []
+    nomes_vistos: set[str] = set()
+
+    if isinstance(operacoes_brutas, Sequence) and not isinstance(operacoes_brutas, (str, bytes)):
+        for op in operacoes_brutas:
+            if not isinstance(op, Mapping):
+                continue
+            nome = str(op.get("nome") or "").strip()
+            if not nome or nome in nomes_vistos:
+                continue
+            uso_bruto = op.get("uso") or []
+            uso = tuple(str(u).strip() for u in uso_bruto if str(u).strip())
+            mut_bruto = op.get("mutuamente_exclusivas") or []
+            mut = tuple(
+                tuple(str(x).strip() for x in grupo if str(x).strip())
+                for grupo in mut_bruto
+                if isinstance(grupo, Sequence) and not isinstance(grupo, (str, bytes))
+            )
+            entradas.append(
+                EntradaAto(
+                    nome=nome,
+                    resumo=str(op.get("resumo") or "").strip(),
+                    uso=uso,
+                    flags=_construir_flags(op.get("flags")),
+                    exemplo=str(op.get("exemplo") or "").strip(),
+                    escrita=bool(op.get("escrita", False)),
+                    ato_catalogo=str(op.get("ato_catalogo") or "").strip(),
+                    mutuamente_exclusivas=mut,
+                )
+            )
+            nomes_vistos.add(nome)
+
+    entradas.extend(
+        _expandir_atos_catalogo(verbo, verbo_dados.get("atos_catalogo"), catalogo_atos, nomes_vistos)
+    )
+
+    exemplos_brutos = verbo_dados.get("exemplos") or []
+    exemplos = (
+        tuple(str(e).strip() for e in exemplos_brutos if str(e).strip())
+        if isinstance(exemplos_brutos, Sequence) and not isinstance(exemplos_brutos, (str, bytes))
+        else ()
+    )
+
+    classes_fonte = classes_override if classes_override is not None else (verbo_dados.get("classes") or ())
+    classes = (
+        tuple(str(c).strip() for c in classes_fonte if str(c).strip())
+        if isinstance(classes_fonte, Sequence) and not isinstance(classes_fonte, (str, bytes))
+        else ()
+    )
+
+    return EspecificacaoAjuda(
+        verbo=verbo,
+        frase=frase,
+        atos=tuple(entradas),
+        exemplos=exemplos,
+        ato_padrao=str(verbo_dados.get("ato_padrao") or "").strip(),
+        multiclasse=bool(verbo_dados.get("multiclasse", False)),
+        classes=classes,
+    )
+
+
+def carregar_especificacao_fontes(
+    verbo: str,
+    arvore: Path,
+    *,
+    frase_override: str | None = None,
+    classes_override: Sequence[str] | None = None,
+) -> tuple[EspecificacaoAjuda, dict[str, Any], dict[str, Any]]:
+    """Carrega offline `registro/verbos/<verbo>.yaml`, `registro/atos.yaml` e `registro/porta.yaml`."""
+    raiz = Path(arvore)
+    verbo_path = raiz / "registro" / "verbos" / f"{verbo}.yaml"
+    atos_path = raiz / "registro" / "atos.yaml"
+    porta_path = raiz / "registro" / "porta.yaml"
+
+    verbo_dados = _ler_yaml(verbo_path)
+    catalogo_atos = _ler_yaml(atos_path) if atos_path.is_file() else {}
+    porta_dados = _ler_yaml(porta_path) if porta_path.is_file() else {}
+    espec = construir_especificacao(
+        verbo_dados,
+        catalogo_atos,
+        porta_dados,
+        frase_override=frase_override,
+        classes_override=classes_override,
+    )
+    return espec, verbo_dados, catalogo_atos

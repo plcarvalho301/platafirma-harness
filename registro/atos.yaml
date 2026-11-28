@@ -1,0 +1,264 @@
+# Catálogo operacional dos cinco atos comuns da casa, variantes faladas e códigos comuns de despacho e uso.
+# Lido pelo compilador (lib/ajuda/gerar.py) e pelo despachante comum (lib/ajuda/servir.py).
+
+atos:
+  ler:
+    ato: ler
+    resumo: devolve o estado atual do objeto sem alterá-lo
+    formas:
+      ler:
+        escrita: false
+        resumo: devolve o objeto pedido pela chave, fatiado quando grande
+        uso:
+          - "{verbo} ler <chave> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
+        flags:
+          - flag: "--linhas <inicio-fim>"
+            resumo: devolve apenas a faixa de linhas pedida (1-indexada, inclusiva)
+          - flag: "--offset <bytes>"
+            resumo: avança até o deslocamento em bytes antes de ler
+          - flag: "--max-bytes <n>"
+            resumo: limita o tamanho do trecho devolvido em bytes
+          - flag: "--inteiro"
+            resumo: devolve o conteúdo completo até o teto absoluto da leitura
+          - flag: "--json"
+            resumo: emite a resposta estruturada em JSON
+        exemplo: "{verbo} ler <chave>"
+      listar:
+        escrita: false
+        resumo: enumera chaves gravadas de uma classe ou coleção
+        uso:
+          - "{verbo} listar [<classe>] [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite a listagem estruturada em JSON
+        exemplo: "{verbo} listar"
+
+  escrever:
+    ato: escrever
+    resumo: grava estado novo ou altera estado existente sob controle de versão
+    formas:
+      gravar:
+        escrita: true
+        resumo: declara o estado desejado de um objeto de regime declarativo
+        uso:
+          - "{verbo} gravar --de-arquivo <caminho> [--pedido <id>] [--json]"
+        flags:
+          - flag: "--de-arquivo <caminho>"
+            resumo: lê o documento completo a gravar (ou '-' para entrada padrão)
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura do envio
+          - flag: "--json"
+            resumo: emite o recibo estruturado em JSON
+        exemplo: "{verbo} gravar --de-arquivo pedido.yaml"
+      criar:
+        escrita: true
+        resumo: cria objeto novo e recusa se a chave já existir
+        uso:
+          - "{verbo} criar --de-arquivo <caminho> [--pedido <id>] [--json]"
+        flags:
+          - flag: "--de-arquivo <caminho>"
+            resumo: lê o objeto novo a criar (ou '-' para entrada padrão)
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura do envio
+          - flag: "--json"
+            resumo: emite o recibo estruturado em JSON
+        exemplo: "{verbo} criar --de-arquivo novo.yaml"
+      trocar:
+        escrita: true
+        resumo: altera campos de objeto existente conferindo a versão lida
+        uso:
+          - "{verbo} trocar <chave> --versao <v> --de-arquivo <caminho> [--pedido <id>] [--json]"
+        flags:
+          - flag: "--versao <v>"
+            resumo: versão lida antes da edição para trava de concorrência
+          - flag: "--de-arquivo <caminho>"
+            resumo: lê os campos alterados (ou '-' para entrada padrão)
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura do envio
+          - flag: "--json"
+            resumo: emite o recibo estruturado em JSON
+        exemplo: "{verbo} trocar <chave> --versao <v> --de-arquivo mudanca.yaml"
+      retirar:
+        escrita: true
+        resumo: tira de circulação ativa objeto de vida controlada preservando histórico
+        uso:
+          - "{verbo} retirar <chave> --versao <v> --motivo <texto> [--pedido <id>] [--json]"
+        flags:
+          - flag: "--versao <v>"
+            resumo: versão lida antes da retirada
+          - flag: "--motivo <texto>"
+            resumo: razão registrada no histórico do objeto
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura do envio
+          - flag: "--json"
+            resumo: emite o recibo estruturado em JSON
+        exemplo: "{verbo} retirar <chave> --versao <v> --motivo \"substituído\""
+      restaurar:
+        escrita: true
+        resumo: devolve à circulação ativa objeto retirado
+        uso:
+          - "{verbo} restaurar <chave> --versao <v> --motivo <texto> [--pedido <id>] [--json]"
+        flags:
+          - flag: "--versao <v>"
+            resumo: versão lida antes da restauração
+          - flag: "--motivo <texto>"
+            resumo: razão registrada na volta à circulação
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura do envio
+          - flag: "--json"
+            resumo: emite o recibo estruturado em JSON
+        exemplo: "{verbo} restaurar <chave> --versao <v> --motivo \"reativado\""
+      ensaiar:
+        escrita: false
+        resumo: valida o pedido contra todas as réguas sem gravar
+        uso:
+          - "{verbo} ensaiar --de-arquivo <caminho> [--json]"
+        flags:
+          - flag: "--de-arquivo <caminho>"
+            resumo: lê o lote ou objeto a validar a seco
+          - flag: "--json"
+            resumo: emite o parecer de validação em JSON
+        exemplo: "{verbo} ensaiar --de-arquivo pedido.yaml"
+
+  apagar:
+    ato: apagar
+    resumo: remove objeto descartável sem referências vivas
+    formas:
+      apagar:
+        escrita: true
+        resumo: remove objeto descartável conferindo versão e referências
+        uso:
+          - "{verbo} apagar <chave> --versao <v> [--motivo <texto>] [--pedido <id>] [--json]"
+        flags:
+          - flag: "--versao <v>"
+            resumo: versão lida antes da remoção
+          - flag: "--motivo <texto>"
+            resumo: razão da remoção quando exigida pela classe
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura do envio
+          - flag: "--json"
+            resumo: emite o recibo estruturado em JSON
+        exemplo: "{verbo} apagar <chave> --versao <v>"
+      recompor:
+        escrita: true
+        resumo: substitui o corpo inteiro de objeto existente na mesma transação
+        uso:
+          - "{verbo} recompor <chave> --versao <v> --de-arquivo <caminho> [--pedido <id>] [--json]"
+        flags:
+          - flag: "--versao <v>"
+            resumo: versão lida antes da recomposição
+          - flag: "--de-arquivo <caminho>"
+            resumo: lê o corpo substituto completo
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura do envio
+          - flag: "--json"
+            resumo: emite o recibo estruturado em JSON
+        exemplo: "{verbo} recompor <chave> --versao <v> --de-arquivo corpo.yaml"
+
+  verificar:
+    ato: verificar
+    resumo: confere objeto ou escopo contra sua régua sem alterar estado
+    formas:
+      verificar:
+        escrita: false
+        resumo: confere conformidade do alvo contra as réguas aplicáveis
+        uso:
+          - "{verbo} verificar [<alvo>] [--escopo <escopo>] [--json]"
+        flags:
+          - flag: "--escopo <escopo>"
+            resumo: restringe o conjunto de objetos inspecionados
+          - flag: "--json"
+            resumo: emite o relatório de achados em JSON
+        exemplo: "{verbo} verificar"
+
+  despachar:
+    ato: despachar
+    resumo: põe em marcha uma execução nomeada e devolve seu identificador
+    formas:
+      despachar:
+        escrita: true
+        resumo: dispara operação assíncrona e devolve chave de execução para leitura
+        uso:
+          - "{verbo} despachar <operacao> [--entrada <caminho>] [--esperar [--ate <seg>]] [--pedido <id>] [--json]"
+        flags:
+          - flag: "--entrada <caminho>"
+            resumo: lê parâmetros da execução em arquivo (ou '-' para entrada padrão)
+          - flag: "--esperar"
+            resumo: aguarda o desfecho síncrono até o prazo limite
+          - flag: "--ate <seg>"
+            resumo: prazo máximo em segundos quando combinado com --esperar
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para não duplicar execução ativa
+          - flag: "--json"
+            resumo: emite o recibo da execução em JSON
+        exemplo: "{verbo} despachar <operacao>"
+
+variantes_comuns:
+  ver: ler
+  mostrar: ler
+  exibir: ler
+  detalhar: ler
+  obter: ler
+  pegar: ler
+  checar: verificar
+  validar: verificar
+  inspecionar: verificar
+  disparar: despachar
+  salvar: gravar
+  atualizar: trocar
+  modificar: trocar
+  deletar: apagar
+  excluir: apagar
+
+variantes_flag_comuns:
+  --ajuda: --help
+  -h: --help
+  --dry-run: --ensaiar
+  --arquivo: --de-arquivo
+
+codigos_comuns:
+  - codigo: ato-nao-aceito
+    saida: 1
+    regra: O verbo só executa atos declarados nas ligações da sua ficha e no seu registro.
+    cura: Use um ato aceito pelo verbo ou consulte o verbo dono da ação desejada.
+    proximo: "{verbo_dono}"
+  - codigo: classe-fora-do-verbo
+    saida: 1
+    regra: O verbo só opera sobre classes declaradas no seu alcance.
+    cura: Chame o verbo que alcança a classe pedida.
+    proximo: "{verbo_dono}"
+  - codigo: forma-fora-do-regime
+    saida: 2
+    regra: A forma de escrita usada precisa corresponder ao regime de mutabilidade e vida da classe.
+    cura: Troque pela forma compatível com o regime da classe na ajuda do ato.
+    proximo: "{verbo} {ato} --help"
+  - codigo: versao-divergente
+    saida: 1
+    regra: A versão informada em escrita precisa coincidir com a versão gravada do objeto.
+    cura: Releia o objeto para obter a versão atual antes de reenviar a alteração.
+    proximo: "{verbo} ler {chave}"
+  - codigo: morada-sem-resposta
+    saida: 3
+    regra: O serviço ou banco que guarda a classe precisa responder dentro do prazo da chamada.
+    cura: Confira a saúde da dependência antes de repetir a operação.
+    proximo: "infra saude"
+  - codigo: ato-desconhecido
+    saida: 2
+    regra: O primeiro argumento posicional precisa nomear um ato declarado pelo verbo.
+    cura: Escolha um ato válido do verbo e consulte a ajuda específica desse ato.
+    proximo: "{verbo} {ato_sugerido} --help"
+  - codigo: flag-desconhecida
+    saida: 2
+    regra: O ato só aceita as opções declaradas na sua sinopse.
+    cura: Remova ou substitua a opção inválida conforme a ajuda do ato.
+    proximo: "{verbo} {ato} --help"
+  - codigo: variante-em-escrita
+    saida: 2
+    regra: Em ato de escrita o verbo exige o nome canônico e não traduz variante falada.
+    cura: Reenvie a chamada usando o nome canônico do ato de escrita.
+    proximo: "{verbo} {ato_canonico} --help"
+  - codigo: forma-invalida
+    saida: 2
+    regra: Os argumentos posicionais e opções precisam respeitar uma das formas da sinopse do ato.
+    cura: Ajuste os argumentos conforme a sinopse na ajuda do ato.
+    proximo: "{verbo} {ato} --help"

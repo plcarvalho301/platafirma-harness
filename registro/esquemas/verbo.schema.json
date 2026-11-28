@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/verbo.schema.json",
+  "title": "Declaração operacional de verbo da casa",
+  "description": "Forma das operações próprias, exemplos, variantes e códigos de erro de um verbo em registro/verbos/<verbo>.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verbo",
+    "exemplos"
+  ],
+  "properties": {
+    "verbo": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "resumo": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ato_padrao": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "multiclasse": {
+      "type": "boolean"
+    },
+    "classes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "atos_catalogo": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ato_catalogo"
+      }
+    },
+    "operacoes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/operacao"
+      }
+    },
+    "exemplos": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "variantes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "variantes_flag": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 2
+      }
+    },
+    "codigos": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/codigo_erro"
+      }
+    }
+  },
+  "$defs": {
+    "flag_decl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flag",
+        "resumo"
+      ],
+      "properties": {
+        "flag": {
+          "type": "string",
+          "minLength": 2
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 2
+          }
+        }
+      }
+    },
+    "operacao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nome",
+        "resumo",
+        "uso",
+        "exemplo"
+      ],
+      "properties": {
+        "nome": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "ato_catalogo": {
+          "type": "string",
+          "enum": [
+            "ler",
+            "escrever",
+            "apagar",
+            "verificar",
+            "despachar"
+          ]
+        },
+        "escrita": {
+          "type": "boolean"
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uso": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag_decl"
+          }
+        },
+        "mutuamente_exclusivas": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "string",
+              "minLength": 2
+            }
+          }
+        },
+        "subcomandos": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exemplo": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ato_catalogo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ato"
+      ],
+      "properties": {
+        "ato": {
+          "type": "string",
+          "enum": [
+            "ler",
+            "escrever",
+            "apagar",
+            "verificar",
+            "despachar"
+          ]
+        },
+        "formas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "exemplo": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "codigo_erro": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "saida",
+        "regra",
+        "cura",
+        "proximo"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "saida": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "regra": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cura": {
+          "type": "string",
+          "minLength": 1
+        },
+        "proximo": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
