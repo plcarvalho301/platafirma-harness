@@ -790,13 +790,13 @@ def test_dt1460_proximos_acionaveis_em_git_classe_inexistente_e_flag_desconhecid
     """DT 1460: morada:git sugere --classe, classe inexistente não alega universo fechado, flag lista aceitas."""
     from leitura import borda as mod_borda
 
-    # 1. morada:git ausente -> proximo aponta busca consultar --classe <classe>
+    # 1. morada:git ausente -> proximo vem do mapa: busca consultar <slug>
     adapt_git = AdaptadorGit(tmp_path)
     alvo_git = AlvoResolvido("verbo:tarefa", "verbo:tarefa", "verbo", "git", "referencias/instancias/verbo/tarefa.md", True, None)
     with pytest.raises(ErroMorada) as exc_git:
         adapt_git.ler_objeto(alvo_git, SeletorParte(), 5000)
     assert exc_git.value.saida == 1
-    assert exc_git.value.recusa.proximo == "busca consultar --classe verbo"
+    assert exc_git.value.recusa.proximo == "busca consultar tarefa"
 
     # 2. classe inexistente no banco -> não alega universo fechado e sugere busca consultar <slug>
     class _CurInex:

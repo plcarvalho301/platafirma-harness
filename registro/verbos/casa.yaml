@@ -1,0 +1,157 @@
+verbo: casa
+resumo: grava e altera o catálogo e o fichário da casa (toda leitura e listagem é em busca)
+multiclasse: true
+classes:
+  - casa
+  - dicionario
+  - ficha
+  - modulo
+  - shape
+  - ciclo
+  - fluxo-de-valor
+  - instrucao
+  - laco
+  - missao
+  - parada
+  - procedimento
+  - processo
+  - capacidade
+  - componente
+  - contrato
+  - figura
+  - habilidade
+  - observacao
+  - vinculo
+  - vista-de-arquitetura
+  - ato
+  - verbo
+
+operacoes:
+  - nome: criar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: cria uma ou mais fichas ou classes a partir de YAML
+    uso:
+      - "casa criar [<classe>] <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo estruturado em JSON
+    exemplo: "casa criar verbo novo.yaml"
+
+  - nome: trocar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: substitui ficha existente conferindo a versão obtida via busca ler
+    uso:
+      - "casa trocar <classe> <chave> <versao> [<arquivo.yaml|->] [--pedido <uuid7>] [--json]"
+      - "casa trocar <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo estruturado em JSON
+    exemplo: "casa trocar verbo busca <versao> busca.yaml"
+
+  - nome: recompor
+    ato_catalogo: escrever
+    escrita: true
+    resumo: recompõe fichas a partir de um manifesto YAML completo
+    uso:
+      - "casa recompor <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo estruturado em JSON
+    exemplo: "casa recompor lote.yaml"
+
+  - nome: ensaiar
+    ato_catalogo: ler
+    escrita: false
+    resumo: valida uma mudança YAML sem gravar no fichário
+    uso:
+      - "casa ensaiar [<criar|trocar|recompor>] [<classe> <chave> [<versao>]] <arquivo.yaml|-> [--json]"
+    flags:
+      - flag: "--json"
+        resumo: devolve o diagnóstico do ensaio em JSON
+    exemplo: "casa ensaiar criar novo.yaml"
+
+  - nome: renomear
+    ato_catalogo: escrever
+    escrita: true
+    resumo: troca a chave humana de uma ficha existente
+    uso:
+      - "casa renomear <classe> <chave> <nova-chave> [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--classe <slug>"
+        resumo: informa a classe por opção nomeada
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo em JSON
+    exemplo: "casa renomear verbo antigo novo"
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: apaga definitivamente uma ficha (irreversível; exige motivo)
+    uso:
+      - "casa apagar <classe> <chave> <motivo> [--com <classe> <chave>]... [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--com <classe> <chave>"
+        resumo: inclui ficha dependente no mesmo descarte
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo em JSON
+    exemplo: "casa apagar verbo obsoleto \"removido na story\""
+
+  - nome: nomes
+    ato_catalogo: escrever
+    escrita: true
+    resumo: abre ou encerra nomes alternativos de fichas no índice
+    uso:
+      - "casa nomes abrir <termo> <chave> <origem> [--pedido <uuid7>] [--json]"
+      - "casa nomes encerrar <termo> <chave> [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo em JSON
+    subcomandos:
+      - abrir
+      - encerrar
+    exemplo: "casa nomes abrir lousa-mesa lousa uso"
+
+  - nome: gerar
+    ato_catalogo: ler
+    escrita: false
+    resumo: gera o modelo consolidado do catálogo da Olaria
+    uso:
+      - "casa gerar [--json]"
+    flags:
+      - flag: "--json"
+        resumo: devolve o resultado da geração em JSON
+    exemplo: "casa gerar"
+
+  - nome: verificar
+    ato_catalogo: verificar
+    escrita: false
+    resumo: verifica conformidade do fichário contra as regras do verificador
+    uso:
+      - "casa verificar [<alvo>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: devolve os vereditos em JSON
+    exemplo: "casa verificar"
+
+exemplos:
+  - "casa criar verbo novo.yaml"
+  - "casa --help verbo"
+
+variantes_flag:
+  --fornada: "--pedido"
+  --dry-run: "ensaiar"
+  --ensaio: "ensaiar"

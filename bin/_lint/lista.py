@@ -24,8 +24,10 @@ ESPECIES_PADRAO = ("gabarito", "lista-de-verificacao")
 COLUNAS = {
     "#": "id",
     "id": "id",
+    "alvo": "alvo",
     "antipadrao": "o_que_fere",
     "o que fere": "o_que_fere",
+    "o que confere": "o_que_fere",
     "criterio": "o_que_fere",
     "lei da casa": "fonte",
     "deriva de": "fonte",

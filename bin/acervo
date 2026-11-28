@@ -260,31 +260,11 @@ for _arg in "$@"; do
   if [ "$_arg" = --ajuda ]; then AJUDA_COMPLETA=1; fi
 done
 
-# --ajuda UNIVERSAL, sem efeito colateral. ANTES do despacho e varrendo
-# TODOS os argumentos. EXCECAO: wiki, relacionar, curar conceitos e os atos do padrao do verbo
-# respondem com a ajuda propria do ato (exit 0).
-_ajuda_propria=0
-case "${1:-}" in
-  wiki|relacionar|criar|trocar|renomear|gravar|admitir|descartar|ensaiar) _ajuda_propria=1 ;;
-  curar)
-    if [ "${2:-}" = "conceitos" ] || { [ "${2:-}" = "biblioteca" ] && [ "${3:-}" = "conceitos" ]; }; then
-      _ajuda_propria=1
-    fi ;;
-  ler|listar)
-    case "${2:-}:${3:-}" in
-      conceito:*|indicacao:*|indicacoes:*|biblioteca:conceito|biblioteca:indicacao|biblioteca:indicacoes)
-        _ajuda_propria=1 ;;
-    esac ;;
-esac
-if [ "$_ajuda_propria" = 0 ]; then
-  for _a in "$@"; do
-    case "$_a" in
-      --ajuda|--help|-h) uso ;;
-    esac
-  done
-fi
+# shellcheck source=../lib/ajuda/servir.sh
+. "$ATOS/../../lib/ajuda/servir.sh"
 
-[ $# -eq 0 ] && uso
+ajuda_atender_se_pedida acervo "$@"
+
 ATO="$1"; shift
 
 # ---- forma CONFORME: acervo <ato> <particao> <entidade> [seletor] ----
@@ -734,7 +714,15 @@ case "$ATO" in
     fi
     conforme "$ATO" "$@" ;;
   # pipeline: o ato unico (#4120, item 26). Cliente fino: incorpora a pasta, cria o job no servidor e devolve o id.
-  pipeline)             exec python3 "$ATOS/pipeline" "$@" ;;
+  pipeline)
+    for _arg in "$@"; do
+      case "$_arg" in
+        --apply|--liberar|--lote|--job|--tabela|--medida|--parte|--espera|--json) ;;
+        --*=*) ;;
+        -*) ajuda_recusar_flag acervo pipeline "$_arg" ;;
+      esac
+    done
+    exec python3 "$ATOS/pipeline" "$@" ;;
   lote)                 exec "$ATOS/lote" "$@" ;;
   ingerir)
     # conforme: ingerir <particao> <raiz>; vigente: ingerir <raiz> (alias de `ingerir --lote`)
@@ -817,9 +805,6 @@ case "$ATO" in
     echo "  $SPEC" >&2
     exit 2 ;;
 
-  -h|--help|ajuda) uso ;;
-  *)
-    echo "acervo: ato '$ATO' desconhecido. Atos canonicos: ler, listar, escrever, ingerir, curar, extrato, exportar, psql, pipeline, balde, catalogar, definir, relacionar, desrelacionar, derivar, desderivar, empacotar, espelhar, recortar, promover, julgar, converter, recolher, repor, retirar, restaurar, apagar, criar, trocar, renomear, admitir, descartar, ensaiar." >&2
-    echo "  $SPEC" >&2
-    exit 2 ;;
+  -h|--help|ajuda) ajuda_atender_se_pedida acervo --help ;;
+  *)               ajuda_recusar_ato acervo "$ATO" ;;
 esac

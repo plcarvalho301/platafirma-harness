@@ -349,9 +349,25 @@ class MotorAnalise:
                 catalogo.conn.close()
 
 
+_ATOS_ANALISE = frozenset({
+    "carregar", "preparar", "montar", "refazer", "ler",
+    "listar", "descartar", "entregar", "travar", "bancos",
+})
+
+
+class _ErroFlagParser(Exception):
+    def __init__(self, flag: str) -> None:
+        super().__init__(flag)
+        self.flag = flag
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
-        raise Falha(2, "uso-invalido", "analise --ajuda")
+        if "unrecognized arguments:" in message:
+            resto = message.split("unrecognized arguments:", 1)[1].strip().split()
+            if resto and resto[0].startswith("-"):
+                raise _ErroFlagParser(resto[0])
+        raise Falha(2, "uso-invalido", "analise --help")
 
 
 def parser() -> Parser:
@@ -374,19 +390,6 @@ def parser() -> Parser:
     p.add_argument("--formato")
     p.add_argument("--modo", default="substituir")
     return p
-
-
-AJUDA = """analise bancos [<banco>]        todo Postgres da casa; com <banco>, as tabelas e colunas que a receita declara
-analise carregar <tabela> --arquivo <caminho> [--corte <instante>] [--formato csv|tsv|json|jsonl] [--modo substituir|acrescentar]
-analise preparar <receita> [--corte <instante>] [--param nome=valor]
-analise montar <receita> --base <base_id> [--param nome=valor]
-analise refazer <execucao_id> [--reler]
-analise ler <id> [--tabela <nome>] [--linhas <a-b>] [--projecao <nome>]
-analise listar [bases|resultados|execucoes] [--receita <receita>]
-analise descartar <base_id|resultado_id>
-analise entregar <base_id|resultado_id> <sujeito|todos>
-analise travar <receita> --bancada <chave>
-analise --guia preparacao"""
 
 
 def runtime() -> MotorAnalise:
@@ -415,36 +418,32 @@ def runtime() -> MotorAnalise:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ato = None
+    import sys
+
+    from ajuda.servir import atender_ajuda_se_pedida, recusar_ato, recusar_flag
+
+    bruto = list(sys.argv[1:] if argv is None else argv)
+    rc_ajuda = atender_ajuda_se_pedida("analise", bruto)
+    if rc_ajuda is not None:
+        return rc_ajuda
+    ato = bruto[0] if bruto and not bruto[0].startswith("-") else None
     bloco = {}
     try:
-        a = parser().parse_args(argv)
+        a = parser().parse_args(bruto)
         ato = a.ato
-        if a.ajuda or (not ato and not a.guia):
-            print(AJUDA)
-            return 0
         if a.guia:
             exigir(a.guia == "preparacao", "guia-desconhecido")
             from .guia import ler
 
             print(ler(), end="")
             return 0
-        exigir(
-            ato
-            in {
-                "carregar",
-                "preparar",
-                "montar",
-                "refazer",
-                "ler",
-                "listar",
-                "descartar",
-                "entregar",
-                "travar",
-                "bancos",
-            },
-            "ato-desconhecido",
-        )
+        if not ato or ato not in _ATOS_ANALISE:
+            return recusar_ato("analise", ato or "")
+    except _ErroFlagParser as exc_flag:
+        if not ato or ato not in _ATOS_ANALISE:
+            return recusar_ato("analise", ato or "")
+        return recusar_flag("analise", ato, exc_flag.flag)
+    try:
         motor = runtime()
         if ato == "bancos":
             from .bancos import listar as listar_bancos

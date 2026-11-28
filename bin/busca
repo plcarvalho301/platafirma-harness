@@ -48,8 +48,16 @@ from leitura import casa_db, resolvedor
 from leitura.leitura import ORCAMENTO_MAX, ORCAMENTO_PADRAO
 from leitura.leitura import ler as ler_arquivo
 from leitura.morada import release_raiz
+from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
 from leitura.recusa import Recusa, Recusas, escrever, escrever_lista
 from leitura.retrato import PRAZO_CHAMADA, Retrato
+
+_FLAGS_BUSCAR = frozenset({
+    "--necessidade", "--sem-lint", "--k", "--texto", "--conceito", "--ordem-id",
+    "--origem", "--geracao", "--previa", "--rastro", "--piso", "--piso-revisor",
+    "--instrucao", "--filtro", "--juncao", "--json", "--explicar", "--sem-rerank",
+    "--rerank", "--modelo",
+})
 
 REGRA_ATOS = "interface-de-verbo:busca §Atos"
 REGRA_CHAVE = "interface-de-verbo:busca §Leitura pela chave"
@@ -112,6 +120,12 @@ def ato_buscar(
     prazo_motor: float = _PRAZO_MOTOR,
 ) -> int:
     """Repassa `rag buscar <args>` ao executável do motor sem tocar na saída nem no código."""
+    for arg in args:
+        if arg == "--":
+            break
+        if arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:
+            rec = construir_recusa_flag("busca", "buscar", arg)
+            return escrever_lista([rec], fluxo=erro)
     exe = _caminho_motor(motor)
     cmd = [str(exe), "rag", "buscar", *args] if os.access(exe, os.X_OK) else [sys.executable, str(exe), "rag", "buscar", *args]
     try:
@@ -761,15 +775,7 @@ def _recusa_ato_desconhecido(ato: str, resto: list[str], *, cabecalho_motor: Pat
             cura=f"o ato {ato} é de gestão do motor e mora no verbo motor",
             proximo=proximo,
         )
-    return Recusa(
-        2,
-        "ato-desconhecido",
-        onde="ato",
-        recebido=ato,
-        regra=REGRA_ATOS,
-        cura=f"atos do verbo busca: {', '.join(ATOS)}",
-        proximo=USO_LER,
-    )
+    return construir_recusa_ato("busca", ato)
 
 
 def _despachar_ler(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
@@ -792,6 +798,15 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
     erro = sys.stderr if erro is None else erro
     if len(argv) >= _MIN_ARGS_COM_INSTANCIA and argv[0] == "rag":
         argv = argv[1:]
+    resp_ajuda = avaliar_pedido_ajuda("busca", argv)
+    if resp_ajuda.atendido:
+        if resp_ajuda.stderr:
+            erro.write(resp_ajuda.stderr)
+        if resp_ajuda.stdout:
+            saida.write(resp_ajuda.stdout)
+        if resp_ajuda.recusa is not None:
+            escrever_lista([resp_ajuda.recusa], fluxo=erro)
+        return resp_ajuda.saida
     ato = argv[0] if argv else ""
     resto = argv[1:] if argv else []
     if ato == "buscar":

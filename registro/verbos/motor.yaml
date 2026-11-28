@@ -1,0 +1,221 @@
+verbo: motor
+resumo: acha pelo sentido o trecho do acervo e opera gerações, índices e medições do motor
+
+operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista instâncias registradas do motor e seus estados
+    uso:
+      - "motor listar [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a lista de instâncias em JSON
+    exemplo: "motor listar"
+
+  - nome: buscar
+    ato_catalogo: ler
+    escrita: false
+    resumo: busca trechos pelo sentido numa partição da instância
+    uso:
+      - "motor buscar <particao> --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--filtro <eixo=v1,v2>] [--json]"
+      - "motor <inst> buscar <particao> --necessidade \"<frase>\" [--k <n>] [--json]"
+    flags:
+      - flag: "--necessidade <frase>"
+        resumo: frase que nomeia o assunto pelo termo do acervo
+      - flag: "--k <n>"
+        resumo: quantidade máxima de resultados
+      - flag: "--texto <modo>"
+        resumo: "conteúdo retornado: secao, trecho ou nenhum"
+      - flag: "--conceito <slug>"
+        resumo: restringe ou ancora a busca num conceito
+      - flag: "--filtro <eixo=v1,v2>"
+        resumo: filtra por domínio, subdomínio, frente, coleção ou conceito
+      - flag: "--juncao <e|ou>"
+        resumo: combina conceito com os demais filtros
+      - flag: "--sem-lint"
+        resumo: pula a conferência de qualidade da frase
+      - flag: "--json"
+        resumo: devolve o JSON bruto do motor
+    exemplo: "motor rag buscar biblioteca --necessidade \"codigo de saida\" --k 5"
+
+  - nome: ajuste
+    ato_catalogo: escrever
+    escrita: true
+    resumo: lê ou altera parâmetro de busca e corte da instância
+    uso:
+      - "motor ajuste [<slug> [<valor>]] [--promover]"
+      - "motor <inst> ajuste [<slug> [<valor>]] [--promover]"
+    flags:
+      - flag: "--promover"
+        resumo: aplica o ajuste na instância servida
+    exemplo: "motor rag ajuste"
+
+  - nome: medir
+    ato_catalogo: ler
+    escrita: false
+    resumo: mede qualidade de busca contra a bateria de referência
+    uso:
+      - "motor medir <particao> [--sombra] [--geracao <id>] [--json]"
+      - "motor <inst> medir <particao> [--sombra] [--geracao <id>] [--json]"
+    flags:
+      - flag: "--sombra"
+        resumo: executa a medição sobre a geração em sombra
+      - flag: "--geracao <id>"
+        resumo: mede uma geração específica do índice
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    exemplo: "motor rag medir biblioteca"
+
+  - nome: indexar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: indexa obras pendentes numa partição do motor
+    uso:
+      - "motor indexar <particao> [--obra <id>] [--promover]"
+      - "motor <inst> indexar <particao> [--obra <id>] [--promover]"
+    flags:
+      - flag: "--obra <id>"
+        resumo: restringe a indexação a uma obra específica
+      - flag: "--promover"
+        resumo: coloca o índice gerado em serviço
+    exemplo: "motor rag indexar biblioteca"
+
+  - nome: trocar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: monta, vira ou descarta geração em sombra do embedder
+    uso:
+      - "motor trocar <particao> --embedder <modelo>"
+      - "motor <inst> trocar <particao> --virar <id> | --descartar <id>"
+    flags:
+      - flag: "--embedder <modelo>"
+        resumo: inicia geração em sombra com o modelo indicado
+      - flag: "--virar <id>"
+        resumo: promove a geração em sombra para produção
+      - flag: "--descartar <id>"
+        resumo: descarta uma geração em sombra não virada
+    exemplo: "motor rag estado"
+
+  - nome: sortear
+    ato_catalogo: escrever
+    escrita: true
+    resumo: sorteia amostra de consultas para bateria de avaliação
+    uso:
+      - "motor sortear <particao> [--n <qtd>]"
+      - "motor <inst> sortear <particao> [--n <qtd>]"
+    flags:
+      - flag: "--n <qtd>"
+        resumo: tamanho da amostra sorteada
+    exemplo: "motor rag sortear biblioteca --n 20"
+
+  - nome: lintar
+    ato_catalogo: ler
+    escrita: false
+    resumo: verifica qualidade e forma das consultas registradas no log
+    uso:
+      - "motor lintar [--limite <n>]"
+      - "motor <inst> lintar [--limite <n>]"
+    flags:
+      - flag: "--limite <n>"
+        resumo: limita a quantidade de consultas analisadas
+    exemplo: "motor rag lintar"
+
+  - nome: parear
+    ato_catalogo: escrever
+    escrita: true
+    resumo: monta pares de avaliação a partir de medições
+    uso:
+      - "motor parear <particao> [<args>...]"
+      - "motor <inst> parear <particao> [<args>...]"
+    exemplo: "motor rag parear biblioteca"
+
+  - nome: escrever
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava lote de marcação para avaliação do motor
+    uso:
+      - "motor escrever <particao> [<args>...]"
+      - "motor <inst> escrever <particao> [<args>...]"
+    exemplo: "motor rag escrever biblioteca"
+
+  - nome: julgar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: executa julgamento sobre lote de avaliação do motor
+    uso:
+      - "motor julgar <particao> [<args>...]"
+      - "motor <inst> julgar <particao> [<args>...]"
+    exemplo: "motor rag julgar biblioteca"
+
+  - nome: eleger
+    ato_catalogo: ler
+    escrita: false
+    resumo: elege consultas candidatas a partir do log do motor
+    uso:
+      - "motor eleger [<args>...]"
+      - "motor <inst> eleger [<args>...]"
+    exemplo: "motor rag eleger"
+
+  - nome: consultas
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista consultas recentes registradas pelo motor
+    uso:
+      - "motor consultas [--limite <n>] [--json]"
+      - "motor <inst> consultas [--limite <n>] [--json]"
+    flags:
+      - flag: "--limite <n>"
+        resumo: limita a quantidade de consultas listadas
+      - flag: "--json"
+        resumo: emite a listagem em JSON
+    exemplo: "motor rag consultas --limite 20"
+
+  - nome: trabalhos
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista trabalhos longos em andamento ou recentes no motor
+    uso:
+      - "motor trabalhos [--json]"
+      - "motor <inst> trabalhos [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a lista de trabalhos em JSON
+    exemplo: "motor rag trabalhos"
+
+  - nome: estado
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê o estado atual da geração ativa e de eventual troca em sombra
+    uso:
+      - "motor estado [--json]"
+      - "motor <inst> estado [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o estado em JSON
+    exemplo: "motor rag estado"
+
+  - nome: parar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: interrompe execução em sombra de benchmark em andamento
+    uso:
+      - "motor parar <id>"
+      - "motor <inst> parar <id>"
+    exemplo: "motor rag parar <id>"
+
+  - nome: limpar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: remove sobras de sombras encerradas e modelos sem uso
+    uso:
+      - "motor limpar [--apply]"
+      - "motor <inst> limpar [--apply]"
+    flags:
+      - flag: "--apply"
+        resumo: executa a limpeza de fato (sem ela, apenas mostra o plano)
+    exemplo: "motor rag limpar"
+
+exemplos:
+  - "motor listar"
+  - "motor rag buscar biblioteca --necessidade \"erro estruturado\" --k 5"

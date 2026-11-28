@@ -458,7 +458,7 @@ def _rejeitar_erros_parse(
             )], como_json=como_json, exit_code=2)
 
     dicas = dicas_nao_aplicaveis or {}
-    ajuda_cmd = f"acervo {ato} biblioteca {classe} --help"
+    ajuda_cmd = f"acervo {ato} --help"
     lista: list[dict[str, Any]] = []
     for tipo, flag in erros_parse:
         if tipo == "faltou-valor":

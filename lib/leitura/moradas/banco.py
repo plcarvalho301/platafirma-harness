@@ -14,6 +14,8 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from ajuda.mapa import ContextoMapa, resolver_saida_1
+
 from ..tipos import (
     AlvoResolvido,
     CursorDecodificado,
@@ -297,6 +299,12 @@ class AdaptadorBanco:
         cur.execute(sql, (slug,))
         row = cur.fetchone()
         if row is None:
+            res_prox = resolver_saida_1(
+                "ler",
+                alvo.classe,
+                alvo.chave_canonica,
+                contexto=ContextoMapa(objeto_inexistente=True),
+            )
             raise ErroMorada(
                 Recusa(
                     saida=1,
@@ -305,7 +313,7 @@ class AdaptadorBanco:
                     recebido=alvo.chave_pedida,
                     regra=f"{alvo.classe}-no-acervo",
                     cura=f"{alvo.classe} não encontrada no escopo varrido da biblioteca",
-                    proximo=f"busca buscar {alvo.chave_pedida}",
+                    proximo=res_prox.proximo,
                 )
             )
         return str(row[1]), _ordenar_corpo(row[2])
@@ -335,12 +343,13 @@ class AdaptadorBanco:
                 row = cur.fetchone()
             if row is None:
                 digest, classe_existe = self._conferir_digest_fechamento(cur, alvo)
+                res_prox = resolver_saida_1(
+                    "ler",
+                    alvo.classe,
+                    alvo.chave_canonica,
+                    contexto=ContextoMapa(objeto_inexistente=True),
+                )
                 if not classe_existe:
-                    slug_alvo = (
-                        alvo.chave_canonica.split(":", 1)[1]
-                        if ":" in alvo.chave_canonica
-                        else alvo.chave_canonica
-                    )
                     raise ErroMorada(
                         Recusa(
                             saida=1,
@@ -349,7 +358,7 @@ class AdaptadorBanco:
                             recebido=alvo.chave_pedida,
                             regra="existencia-da-classe-no-fichario",
                             cura=f"classe {alvo.classe!r} não existe no fichário",
-                            proximo=f"busca consultar {slug_alvo}",
+                            proximo=res_prox.proximo,
                         )
                     )
                 cura = (
@@ -366,7 +375,7 @@ class AdaptadorBanco:
                         recebido=alvo.chave_pedida,
                         regra="existencia-no-fichario",
                         cura=cura,
-                        proximo=f"busca consultar --classe {alvo.classe}",
+                        proximo=res_prox.proximo,
                     )
                 )
             return str(row[3]), _ordenar_corpo(row[4])

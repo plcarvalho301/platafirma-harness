@@ -4313,16 +4313,25 @@ def cmd_limpar(inst, argv):
         print(f"  mantidos: {', '.join(res['modelos_mantidos'])}")
 
 
+def _ajuda_servir():
+    _lib = Path(__file__).resolve().parents[1] / "lib"
+    if str(_lib) not in sys.path:
+        sys.path.insert(0, str(_lib))
+    from ajuda import servir as _s
+    return _s
+
+
 def main():
     d = reg()
     a = sys.argv[1:]
-    # --ajuda UNIVERSAL, sem efeito colateral: varre
-    # todos os argumentos antes do despacho; nenhum ato chega a rodar. uso() sai 2.
-    if any(x in ("--ajuda", "--help", "-h") for x in a):
-        uso()
     if a and a[0] == "motor":
         sys.stderr.write("motor: primeiro argumento 'motor' desduplicado com aviso\n")
         a = a[1:]
+    _aj = _ajuda_servir()
+    _a_ajuda = a[1:] if (len(a) >= 2 and a[0] in d) else a
+    _rc_aj = _aj.atender_ajuda_se_pedida("motor", _a_ajuda)
+    if _rc_aj is not None:
+        sys.exit(_rc_aj)
     if a and a[0] in _PARTICOES_REMOVIDAS:
         _recusar_particao_removida(a[0])
     if a and (a[0] in PARTICOES or a[0] in _SINONIMOS):
@@ -4340,22 +4349,17 @@ def main():
         elif len(a) >= 3 and a[2] in d:
             sys.stderr.write(f"motor: `{a[1]} {a[2]}` — instancia '{a[2]}' ja assumida pela tool; desduplicada com aviso\n")
             a = [a[2], a[1]] + a[3:]
-    if not a:
-        uso()
     if a[0] == "listar":
+        for _arg in a[1:]:
+            if _arg.startswith("-") and _arg != "--json":
+                sys.exit(_aj.recusar_flag("motor", "listar", _arg))
         return cmd_listar(d)
     if a[0] == "raciocinador":  # saiu com a ontologia velha (#4313); o raciocinador da casa e o da Olaria
         print("motor raciocinador: saiu (#4313). O raciocinio da ontologia da casa e da Olaria: "
               "conferir ontologia <estrato:slug|capacidade:slug|classe>.", file=sys.stderr)
         sys.exit(2)
     if a[0] not in d:
-        print(
-            f"nao conheco a instancia '{a[0]}'. Ha: {', '.join(d)}. Se for um ato, use: motor rag {a[0]}. "
-            f"Para buscar no acervo: motor rag buscar biblioteca \"<frase>\" "
-            f"(na tool: ato=\"rag\", args=[\"buscar\", \"biblioteca\", \"<frase>\"])",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        sys.exit(_aj.recusar_ato("motor", a[0]))
     inst = d[a[0]]
     if inst["estado"] != "ativa":
         print(f"instancia '{a[0]}' esta {inst['estado']} — nenhum ato aceito", file=sys.stderr)
@@ -4397,12 +4401,7 @@ def main():
         return cmd_parar(inst, a[2:])
     if a[1] == "limpar":
         return cmd_limpar(inst, a[2:])
-    print(
-        f"ato desconhecido '{a[1]}'. {a[0]} aceita: ajuste, buscar, consultas, eleger, escrever, estado, indexar, julgar, limpar, lintar, medir, parar, parear, sortear, trabalhos, trocar. "
-        f"Para buscar: motor {a[0]} buscar biblioteca \"<frase>\"",
-        file=sys.stderr,
-    )
-    sys.exit(1)
+    sys.exit(_aj.recusar_ato("motor", a[1]))
 
 
 main()

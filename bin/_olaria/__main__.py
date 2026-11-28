@@ -783,11 +783,12 @@ def _preparar_via_escritor(
 ) -> tuple[list[str], bytes]:
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
+        proximo_flag = f"{verbo} {ato} --help" if verbo == "casa" else f"{verbo} {ato} <arquivo.yaml>"
         raise Uso(
             f"{ato}: opção desconhecida {flag}",
             onde="flag",
             recebido=flag,
-            proximo=f"{verbo} {ato} <arquivo.yaml>",
+            proximo=proximo_flag,
         )
     arquivos = [item for item in args if _e_entrada_yaml(item)]
     pos_candidatos = [item for item in args if not _e_entrada_yaml(item)]
@@ -935,6 +936,26 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         from .cliente import preencher_do_cofre
         preencher_do_cofre(env)
     prog = prog or env.get("PF_PECA") or "ontologia"
+    if prog == "casa":
+        import io as _io
+
+        raiz_lib = Path(__file__).resolve().parents[2] / "lib"
+        if str(raiz_lib) not in sys.path:
+            sys.path.insert(0, str(raiz_lib))
+        from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato
+        from leitura.recusa import escrever_lista
+
+        def _rec_json(rec: object) -> str:
+            buf = _io.StringIO()
+            escrever_lista([rec], fluxo=buf)  # type: ignore[list-item]
+            return buf.getvalue()
+
+        resp_aj = avaliar_pedido_ajuda("casa", argv)
+        if resp_aj.atendido:
+            err_txt = resp_aj.stderr
+            if resp_aj.recusa is not None:
+                err_txt += _rec_json(resp_aj.recusa)
+            return Saida(resp_aj.saida, resp_aj.stdout, err_txt)
     if any(a in PEDIDOS_DE_AJUDA for a in argv):
         pedidas = [a for a in argv if a not in PEDIDOS_DE_AJUDA and not a.startswith("-")]
         try:
@@ -958,7 +979,10 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         return gate
     todos_atos = ATOS_LEITURA | ATOS_ESCRITA
     if ato not in todos_atos:
-        atos_visiveis = todos_atos - ATOS_LEITURA_CATALOGO if prog == "casa" else todos_atos - {"preparar"}
+        if prog == "casa":
+            rec = construir_recusa_ato("casa", ato)
+            return Saida(2, "", _rec_json(rec))
+        atos_visiveis = todos_atos - {"preparar"}
         return sd.erro_de_uso(
             "ato-inexistente", "ato", ato,
             f"Os atos de `{prog}` são {', '.join(sorted(atos_visiveis))}.",
@@ -1010,6 +1034,11 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         if ato == "nomes":
             return _nomes(cliente, args, pedido=pedido, como_json=como_json)
     except Uso as erro:
+        if prog == "casa" and erro.onde == "flag":
+            from ajuda.servir import construir_recusa_flag
+
+            rec_flag = construir_recusa_flag("casa", ato, str(erro.recebido))
+            return Saida(2, "", _rec_json(rec_flag))
         return sd.erro_de_uso(erro.codigo, erro.onde, erro.recebido, erro.regra, str(erro), erro.proximo,
                               como_json=como_json)
     except AmbienteIncompleto as erro:

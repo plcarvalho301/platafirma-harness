@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+from ajuda.servir import atender_ajuda_se_pedida  # noqa: E402
 from analise.atos import main  # noqa: E402
 
 if sys.argv[1:] == ["--coletar"]:
@@ -21,6 +22,9 @@ if sys.argv[1:] == ["--coletar"]:
 if "--_worker" in sys.argv[1:]:
     sys.argv.remove("--_worker")
     sys.exit(main())
+rc_ajuda = atender_ajuda_se_pedida("analise", sys.argv[1:])
+if rc_ajuda is not None:
+    sys.exit(rc_ajuda)
 if len(sys.argv) > 1 and sys.argv[1] in {"preparar", "montar", "refazer"}:
     from analise.processo import despachar
 

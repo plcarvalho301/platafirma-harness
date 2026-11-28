@@ -1,0 +1,331 @@
+verbo: acervo
+resumo: cuida das obras, documentos da casa e conceitos do tesauro no acervo
+
+operacoes:
+  - nome: pipeline
+    ato_catalogo: escrever
+    escrita: true
+    resumo: incorpora pasta, retoma lote ou consulta job do acervo
+    uso:
+      - "acervo pipeline <pasta> [--apply] [--espera <s>] [--json]"
+      - "acervo pipeline --lote <id> [--espera <s>] [--liberar <obra>...] [--json]"
+      - "acervo pipeline --job <id> [--espera <s>] [--tabela | --parte <n>] [--medida] [--liberar <obra>...] [--json]"
+    flags:
+      - flag: "--apply"
+        resumo: executa a incorporação e cria o job (sem ela mostra o plano)
+      - flag: "--lote <id>"
+        resumo: retoma ou inspeciona um lote existente
+      - flag: "--job <id>"
+        resumo: consulta o estado de um job do pipeline
+      - flag: "--liberar <obra>"
+        resumo: libera obra estacionada como duplicata provável
+      - flag: "--tabela"
+        resumo: devolve o job integral no formato JSON anterior (não combina com --parte)
+      - flag: "--parte <n>"
+        resumo: escolhe a página de exceções do job (não combina com --tabela)
+      - flag: "--medida"
+        resumo: compara tokens do retorno antigo e novo no mesmo job (não mede uso do modelo)
+      - flag: "--espera <s>"
+        resumo: aguarda conclusão síncrona até o limite em segundos
+      - flag: "--json"
+        resumo: emite o retorno em JSON
+    mutuamente_exclusivas:
+      - ["--tabela", "--parte"]
+    exemplo: "acervo pipeline ./lote --apply"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê documento da casa, seção, citação, impressão, arquivo ou conceito
+    uso:
+      - "acervo ler <particao> <entidade> <seletor> [--json]"
+      - "acervo ler biblioteca ficha <obra> [--json]"
+    flags:
+      - flag: "--linhas <a-b>"
+        resumo: recorta faixa de linhas do texto
+      - flag: "--paginas <a-b>"
+        resumo: recorta faixa de páginas da impressão
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    exemplo: "acervo ler biblioteca conceito codigo-de-saida"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista obras, documentos da casa, conceitos ou indicações
+    uso:
+      - "acervo listar <particao> <entidade> [--sobre <t>] [--termo <t>] [--json]"
+    flags:
+      - flag: "--termo <texto>"
+        resumo: filtra itens pelo termo informado
+      - flag: "--situacao"
+        resumo: inclui situação de serviço e transcrição
+      - flag: "--json"
+        resumo: emite a listagem em JSON
+    exemplo: "acervo listar biblioteca obra --situacao"
+
+  - nome: escrever
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava página ou registro da casa no acervo
+    uso:
+      - "acervo escrever <particao> <entidade> <seletor>"
+    exemplo: "acervo escrever casa pagina <titulo>"
+
+  - nome: ingerir
+    ato_catalogo: escrever
+    escrita: true
+    resumo: ingere repositório da casa ou relê fichas de obras da biblioteca
+    uso:
+      - "acervo ingerir casa platafirma-casa[@<rev>] [--apply]"
+      - "acervo ingerir biblioteca ficha (<obra> | --sem-ficha) [--apply]"
+    flags:
+      - flag: "--apply"
+        resumo: aplica a ingestão (sem ela exibe o plano)
+      - flag: "--sem-ficha"
+        resumo: seleciona obras sem ficha gravada
+    exemplo: "acervo ingerir casa platafirma-casa"
+
+  - nome: curar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: executa curadoria de obras, conceitos em lote ou revisões de wiki
+    uso:
+      - "acervo curar conceitos --indicacoes <lote|todas> [--apply]"
+      - "acervo curar casa revisao <revid>... --motivo <m> [--apply]"
+    flags:
+      - flag: "--apply"
+        resumo: grava as mudanças de curadoria
+      - flag: "--motivo <texto>"
+        resumo: registra justificativa da curadoria
+    exemplo: "acervo curar conceitos --indicacoes todas"
+
+  - nome: catalogar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: classifica obras de um job por domínio, frente e conceitos
+    uso:
+      - "acervo catalogar biblioteca obra --job <id> [--parte <n> | --resposta]"
+    flags:
+      - flag: "--job <id>"
+        resumo: identificador do job de catalogação
+      - flag: "--resposta"
+        resumo: envia a resposta da classificação
+    exemplo: "acervo catalogar biblioteca obra --job <id>"
+
+  - nome: definir
+    ato_catalogo: escrever
+    escrita: true
+    resumo: define conceito no tesauro do acervo
+    uso:
+      - "acervo definir <slug> [<args>...]"
+    exemplo: "acervo definir codigo-de-saida"
+
+  - nome: relacionar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: liga conceitos ou obras no tesauro do acervo
+    uso:
+      - "acervo relacionar <origem> <destino> [<args>...]"
+    exemplo: "acervo relacionar obra <id>"
+
+  - nome: desrelacionar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: desfaz relação entre conceitos ou obras no tesauro
+    uso:
+      - "acervo desrelacionar <origem> <destino> [<args>...]"
+    exemplo: "acervo desrelacionar obra <id>"
+
+  - nome: derivar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: gera derivações de classificação de obras
+    uso:
+      - "acervo derivar <alvo> [<args>...]"
+    exemplo: "acervo derivar biblioteca"
+
+  - nome: desderivar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: remove derivações de classificação de obras
+    uso:
+      - "acervo desderivar <alvo> [<args>...]"
+    exemplo: "acervo desderivar biblioteca"
+
+  - nome: empacotar
+    ato_catalogo: ler
+    escrita: false
+    resumo: empacota dados de obra para classificação ou transcrição
+    uso:
+      - "acervo empacotar <alvo> [<args>...]"
+    exemplo: "acervo empacotar biblioteca obra <id>"
+
+  - nome: espelhar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: gera espelho de leitura de obra no acervo
+    uso:
+      - "acervo espelhar <alvo> [<args>...]"
+    exemplo: "acervo espelhar biblioteca obra <id>"
+
+  - nome: recortar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: recorta seções da impressão de uma obra
+    uso:
+      - "acervo recortar <alvo> [<args>...]"
+    exemplo: "acervo recortar biblioteca obra <id>"
+
+  - nome: promover
+    ato_catalogo: escrever
+    escrita: true
+    resumo: promove impressão ou transcrição selada para serviço
+    uso:
+      - "acervo promover <alvo> [<args>...]"
+    exemplo: "acervo promover biblioteca impressao <id>"
+
+  - nome: julgar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: julga qualidade de transcrição de uma obra
+    uso:
+      - "acervo julgar <alvo> [<args>...]"
+    exemplo: "acervo julgar biblioteca impressao <id>"
+
+  - nome: converter
+    ato_catalogo: escrever
+    escrita: true
+    resumo: converte arquivo original de obra para formato de leitura
+    uso:
+      - "acervo converter <alvo> [<args>...]"
+    exemplo: "acervo converter biblioteca obra <id>"
+
+  - nome: recolher
+    ato_catalogo: escrever
+    escrita: true
+    resumo: recolhe artefatos temporários de transcrição no balde
+    uso:
+      - "acervo recolher <alvo> [<args>...]"
+    exemplo: "acervo recolher biblioteca"
+
+  - nome: repor
+    ato_catalogo: escrever
+    escrita: true
+    resumo: repõe arquivo de obra no balde de armazenamento
+    uso:
+      - "acervo repor <alvo> [<args>...]"
+    exemplo: "acervo repor biblioteca obra <id>"
+
+  - nome: retirar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: retira obra ou impressão de serviço (reversível com restaurar)
+    uso:
+      - "acervo retirar <particao> <entidade> <alvo> [--motivo <m>]"
+    exemplo: "acervo retirar biblioteca obra <id>"
+
+  - nome: restaurar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: recoloca em serviço uma obra ou impressão retirada
+    uso:
+      - "acervo restaurar <particao> <entidade> <alvo>"
+    exemplo: "acervo restaurar biblioteca obra <id>"
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: apaga definitivamente obra e seus objetos do acervo
+    uso:
+      - "acervo apagar <particao> <entidade> <alvo> --motivo <m>"
+    exemplo: "acervo apagar biblioteca obra <id> --motivo \"duplicata\""
+
+  - nome: extrato
+    ato_catalogo: ler
+    escrita: false
+    resumo: gera extrato estruturado do acervo
+    uso:
+      - "acervo extrato [<args>...]"
+    exemplo: "acervo extrato"
+
+  - nome: exportar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: exporta projeções do acervo para o repositório
+    uso:
+      - "acervo exportar [<args>...]"
+    exemplo: "acervo exportar"
+
+  - nome: psql
+    ato_catalogo: escrever
+    escrita: true
+    resumo: executa consulta SQL no banco declarado do acervo
+    uso:
+      - "acervo psql --banco <banco> --sql <query>"
+    flags:
+      - flag: "--banco <banco>"
+        resumo: nome do banco alvo
+      - flag: "--sql <query>"
+        resumo: consulta SQL a executar
+    exemplo: "acervo psql --banco rag --sql \"select 1\""
+
+  - nome: balde
+    ato_catalogo: escrever
+    escrita: true
+    resumo: opera e varre objetos no balde MinIO do acervo
+    uso:
+      - "acervo balde varrer [<args>...]"
+    exemplo: "acervo balde varrer"
+
+  - nome: criar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: cria conceito novo no tesauro com rótulo, definição e natureza
+    uso:
+      - "acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]"
+    exemplo: "acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao \"...\" --natureza modelo --estatuto doutrinario"
+
+  - nome: trocar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: atualiza atributos ou rótulos de conceito conferindo a versão
+    uso:
+      - "acervo trocar [biblioteca] conceito <slug> <versao> --motivo <m> [--json]"
+    exemplo: "acervo trocar biblioteca conceito exemplo <versao> --motivo \"ajuste\""
+
+  - nome: renomear
+    ato_catalogo: escrever
+    escrita: true
+    resumo: troca o slug de um conceito preservando o anterior como sinônimo
+    uso:
+      - "acervo renomear [biblioteca] conceito <atual> <novo> --motivo <m> [--json]"
+    exemplo: "acervo renomear biblioteca conceito velho novo --motivo \"padronizacao\""
+
+  - nome: admitir
+    ato_catalogo: escrever
+    escrita: true
+    resumo: admite indicações de conceito pendentes no tesauro
+    uso:
+      - "acervo admitir [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
+    exemplo: "acervo admitir biblioteca indicacao todas --motivo \"curadoria\""
+
+  - nome: descartar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: descarta indicações de conceito pendentes
+    uso:
+      - "acervo descartar [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
+    exemplo: "acervo descartar biblioteca indicacao todas --motivo \"fora de escopo\""
+
+  - nome: ensaiar
+    ato_catalogo: ler
+    escrita: false
+    resumo: ensaia operação de escrita do tesauro sem gravar
+    uso:
+      - "acervo ensaiar <criar|trocar|renomear|admitir|descartar> biblioteca <conceito|indicacao> [<args>...]"
+    exemplo: "acervo ensaiar criar biblioteca conceito exemplo --rotulo Exemplo"
+
+exemplos:
+  - "acervo listar biblioteca obra --situacao"
+  - "acervo ler biblioteca conceito codigo-de-saida"

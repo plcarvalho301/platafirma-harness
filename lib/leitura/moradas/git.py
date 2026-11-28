@@ -16,6 +16,8 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from ajuda.mapa import ContextoMapa, resolver_saida_1
+
 from ..morada import eh_segredo
 from ..tipos import (
     AlvoResolvido,
@@ -219,6 +221,12 @@ class AdaptadorGit:
                     avisos=avisos,
                     mudou=bruto_vivo.mudou,
                 )
+            res_prox = resolver_saida_1(
+                "ler",
+                alvo.classe,
+                alvo.chave_canonica,
+                contexto=ContextoMapa(objeto_inexistente=True),
+            )
             raise ErroMorada(
                 Recusa(
                     saida=1,
@@ -227,7 +235,7 @@ class AdaptadorGit:
                     recebido=alvo.chave_pedida,
                     regra="objeto-na-release",
                     cura=f"arquivo {alvo.endereco!r} não encontrado na árvore publicada",
-                    proximo=f"busca consultar --classe {alvo.classe}",
+                    proximo=res_prox.proximo,
                 )
             ) from None
 

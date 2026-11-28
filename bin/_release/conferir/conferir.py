@@ -2536,6 +2536,42 @@ def _conferencias_do_pacote(raiz=None, base=None):
             itens.append((nome, resultado.divergente(
                 f"copia a biblioteca em {', '.join(usadas)}; o pacote esta em {versao}")))
 
+    # R1 (consumidores externos em current) — todo Dockerfile fora de platafirma-ui que copia
+    # platafirma/ui:<versao> precisa acompanhar src/base/package.json de platafirma-ui.
+    release_raiz = os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma")
+    if os.path.isdir(release_raiz):
+        for fam in sorted(os.listdir(release_raiz)):
+            if not fam.startswith("platafirma-") or fam == UI_REPO:
+                continue
+            cur = os.path.join(release_raiz, fam, "current")
+            if not os.path.isdir(cur):
+                continue
+            for dirpath, dirnames, filenames in os.walk(cur):
+                dirnames[:] = sorted(
+                    d for d in dirnames
+                    if not d.startswith(".") and d not in ("node_modules", "__pycache__", ".venv", "venv")
+                )
+                for fn in sorted(filenames):
+                    if fn != "Dockerfile" and not fn.startswith("Dockerfile."):
+                        continue
+                    caminho_df = os.path.join(dirpath, fn)
+                    usadas = sorted(set(_RE_COPY_UI.findall(_le(caminho_df))))
+                    if not usadas:
+                        continue
+                    rel_dir = os.path.relpath(dirpath, cur)
+                    rotulo = f"{fam}/{rel_dir}" if rel_dir != "." else fam
+                    if fn != "Dockerfile":
+                        rotulo = f"{rotulo}/{fn}"
+                    nome = f"versao {rotulo}"
+                    if not versao:
+                        itens.append((nome, resultado.indeterminavel(
+                            f"nao consegui olhar: {PACOTE_JSON} sem version")))
+                    elif usadas == [versao]:
+                        itens.append((nome, resultado.conforme()))
+                    else:
+                        itens.append((nome, resultado.divergente(
+                            f"copia a biblioteca em {', '.join(usadas)}; o pacote esta em {versao}")))
+
     # R45 — retrato contra o registro servido
     nome = "retrato do dicionario de atos"
     retrato = _ler_json(os.path.join(base, RETRATO_CAMINHO))

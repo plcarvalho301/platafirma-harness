@@ -9,6 +9,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ajuda.mapa import ContextoMapa, resolver_saida_1
+
 from .. import formatos as F
 from ..extrator import ErroExtrator, extrair_em_subprocesso, extrair_via_socket
 from ..morada import eh_segredo
@@ -233,6 +235,15 @@ class AdaptadorBalde:
 
         aberto = self._abrir_fd(sha, prazo_ms)
         if aberto is None:
+            res_prox = resolver_saida_1(
+                "ler",
+                alvo.classe,
+                alvo.chave_canonica,
+                contexto=ContextoMapa(objeto_inexistente=True),
+            )
+            cura = f"objeto sha256 {sha} não encontrado no balde (universo aberto)"
+            if res_prox.cura_alcance:
+                cura = f"{cura}; {res_prox.cura_alcance}"
             raise ErroMorada(
                 Recusa(
                     saida=1,
@@ -240,8 +251,8 @@ class AdaptadorBalde:
                     onde="morada:balde",
                     recebido=alvo.chave_pedida,
                     regra="objeto-existente-no-balde",
-                    cura=f"objeto sha256 {sha} não encontrado no balde (universo aberto)",
-                    proximo="busca buscar",
+                    cura=cura,
+                    proximo=res_prox.proximo,
                 )
             )
 

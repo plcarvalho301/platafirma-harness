@@ -1,0 +1,93 @@
+verbo: busca
+resumo: acha o que a casa e o acervo têm, pelo sentido, pela consulta ou pela chave
+
+operacoes:
+  - nome: buscar
+    ato_catalogo: ler
+    escrita: false
+    resumo: busca trechos na biblioteca pelo sentido
+    uso:
+      - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--conceito <slug>] [--filtro <eixo=v1,v2>] [--json]"
+    flags:
+      - flag: "--necessidade <frase>"
+        resumo: frase que nomeia o assunto pelo termo do acervo
+      - flag: "--k <n>"
+        resumo: quantidade máxima de resultados
+      - flag: "--texto <modo>"
+        resumo: "conteúdo devolvido: secao, trecho ou nenhum"
+      - flag: "--conceito <slug>"
+        resumo: restringe ou ancora a busca num conceito do tesauro
+      - flag: "--filtro <eixo=v1,v2>"
+        resumo: "filtra por dominio, subdominio, frente, colecao ou conceito"
+      - flag: "--juncao <e|ou>"
+        resumo: combina conceito com demais filtros
+      - flag: "--sem-lint"
+        resumo: pula a validação de qualidade da frase
+      - flag: "--json"
+        resumo: devolve o retorno bruto em JSON
+    exemplo: "busca buscar biblioteca --necessidade \"erro legivel por modelo\" --k 5"
+
+  - nome: consultar
+    ato_catalogo: ler
+    escrita: false
+    resumo: consulta fichas da casa por nome, classe ou condição
+    uso:
+      - "busca consultar <nome> [--classe <classe>] [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca consultar --classe <classe> [--onde <expr>] [--limite <n>] [--json]"
+    flags:
+      - flag: "--classe <classe>"
+        resumo: restringe a consulta a uma classe de ficha
+      - flag: "--onde <expr>"
+        resumo: filtra fichas por propriedade ou ligação
+      - flag: "--limite <n>"
+        resumo: limita o número de fichas por página
+      - flag: "--cursor <tok>"
+        resumo: retoma a paginação da consulta
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    exemplo: "busca consultar lousa"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê uma ficha, obra ou documento pela chave lógica
+    uso:
+      - "busca ler <chave> [--linhas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--versao <v>] [--json]"
+    flags:
+      - flag: "--linhas <a-b>"
+        resumo: recorta faixa de linhas do conteúdo
+      - flag: "--offset <bytes>"
+        resumo: desloca o início da leitura em bytes
+      - flag: "--max-bytes <n>"
+        resumo: limita os bytes servidos
+      - flag: "--versao <v>"
+        resumo: exige versão específica do objeto
+      - flag: "--json"
+        resumo: emite cabeçalho e conteúdo em JSON
+    exemplo: "busca ler verbo:busca"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista chaves de uma classe da casa
+    uso:
+      - "busca listar <classe> [--termo <texto>] [--limite <n>] [--cursor <tok>] [--json]"
+    flags:
+      - flag: "--termo <texto>"
+        resumo: filtra chaves pelo termo informado
+      - flag: "--limite <n>"
+        resumo: limita a quantidade de itens por página
+      - flag: "--cursor <tok>"
+        resumo: retoma a listagem pela página seguinte
+      - flag: "--json"
+        resumo: emite a listagem em JSON
+    exemplo: "busca listar verbo"
+
+exemplos:
+  - "busca consultar lousa"
+  - "busca ler verbo:busca"
+
+variantes:
+  ver: ler
+  procurar: buscar
+  pesquisar: buscar

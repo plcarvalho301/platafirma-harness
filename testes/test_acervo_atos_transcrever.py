@@ -47,12 +47,9 @@ def _acervo(*argv, sessao: str):
 
 def test_ajuda_lista_os_atos_de_transcrever(tmp_path):
     r = _acervo("--ajuda", sessao=f"t-ajuda-{tmp_path.name}")
-    assert r.returncode == 2
-    for ato in ("espelhar      biblioteca obra <obra>", "espelhar      biblioteca lote",
-                "ler           biblioteca lote <lote>", "recortar      biblioteca obra <obra>",
-                "promover      biblioteca obra <obra> --impressao <id>", "julgar        biblioteca lote",
-                "converter     biblioteca obra"):
-        assert f"acervo {ato}" in r.stderr, ato
+    assert r.returncode == 0
+    for ato in ("espelhar", "ler", "recortar", "promover", "julgar", "converter"):
+        assert ato in r.stdout, ato
 
 
 def test_cabecalho_declara_a_capacidade(tmp_path):

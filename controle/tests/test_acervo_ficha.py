@@ -649,10 +649,12 @@ ROTA_FECHADA = {"MOTOR_ACERVO_URL": "http://127.0.0.1:9", "RAG_API_URL": "", "RA
 
 
 def test_a_usage_do_acervo_lista_as_duas_formas_da_ficha():
-    r = _acervo("--ajuda")
-    assert r.returncode == 2
-    assert "acervo ler      biblioteca ficha <obra> [--json]" in r.stderr
-    assert "acervo ingerir  biblioteca ficha <obra> | --sem-ficha [--apply]" in r.stderr
+    r_ler = _acervo("ler", "--help")
+    r_ing = _acervo("ingerir", "--help")
+    assert r_ler.returncode == 0
+    assert r_ing.returncode == 0
+    assert "acervo ler biblioteca ficha <obra> [--json]" in r_ler.stdout
+    assert "acervo ingerir biblioteca ficha (<obra> | --sem-ficha) [--apply]" in r_ing.stdout
 
 
 @pytest.mark.parametrize("args", [("ler", "biblioteca", "ficha"), ("ingerir", "biblioteca", "ficha")])
