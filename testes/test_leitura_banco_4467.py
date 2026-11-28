@@ -51,8 +51,11 @@ def test_sql_listar_chave_corte_nao_consulta_coluna_inexistente_em_nome_da_ficha
 
 
 def test_sql_ler_ficha_devolve_fornada_do_proprio_shape_ou_dicionario() -> None:
-    """DT 1429: busca ler shape:<classe> deve devolver s.fornada, não c.fornada da metaclasse."""
-    assert "coalesce(s.fornada::text, dc.fornada::text, c.fornada::text, '0') AS versao" in SQL_LER_FICHA
+    """DT 1429 / DT 1415: busca ler devolve s.fornada, dc.fornada ou última fornada da ficha."""
+    assert "s.fornada::text," in SQL_LER_FICHA
+    assert "dc.fornada::text," in SQL_LER_FICHA
+    assert "casa.ligacao" in SQL_LER_FICHA
+    assert "'ligacoes'" in SQL_LER_FICHA
     assert "LEFT JOIN casa.shape s ON s.uuid = f.uuid" in SQL_LER_FICHA
     assert "LEFT JOIN casa.dicionario dc ON dc.uuid = f.uuid" in SQL_LER_FICHA
 

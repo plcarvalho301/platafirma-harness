@@ -2989,6 +2989,7 @@ ato_empurrar() {
   # empurrar guarda o ramo fora do host e nada mais: quem entrega na main e o sincronizar.
   # stderr do push segue visivel: e onde o pre-push diz o que barrou
   env PATH="$PATH_FORGE" "$GIT" -C "$c" push -u origin "$ramo" >&2
+  local_sha="$("$GIT" -C "$c" rev-parse --verify -q "refs/heads/$ramo")" || morre "ramo '$ramo' nao existe em '$nome'" 1
   fsha="$(forge_sha "$c" "$ramo")"; rc=$?
   if [ "$rc" -eq 0 ] && [ "$fsha" = "$local_sha" ]; then
     printf 'empurrado: %s -> origin/%s = %s (%s) [lido do forge]\n' "$nome" "$ramo" "${fsha:0:7}" \

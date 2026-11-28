@@ -293,7 +293,7 @@ _CLASSES_PADRAO: dict[str, ClasseAlcance] = {
     "sessao": ClasseAlcance("sessao", "banco", "ontologia", universo_fechado=True),
     "ato": ClasseAlcance("ato", "git", "busca", molde="referencias/instancias/ato/<slug>.md"),
     "verbo": ClasseAlcance("verbo", "git", "busca", molde="referencias/instancias/verbo/<slug>.md"),
-    "politica": ClasseAlcance("politica", "git", "busca", molde="instancias/politica/<slug>.md"),
+    "politica": ClasseAlcance("politica", "git", "busca", molde="instancias/politica/<numero>-<trecho>.md"),
     "capacidade": ClasseAlcance("capacidade", "git", "busca", molde="referencias/instancias/capacidade/<slug>.md"),
     "persona": ClasseAlcance("persona", "git", "busca", molde="instancias/persona/<slug>.md"),
     "gabarito": ClasseAlcance("gabarito", "git", "busca", molde="instancias/gabarito/<slug>.md"),
@@ -478,6 +478,9 @@ def _validar_sem_caminho_solto(chave: str) -> None:
 
 def _montar_endereco(classe_info: ClasseAlcance, slug: str, chave_canonica: str) -> str:
     if classe_info.morada == "git" and classe_info.molde:
+        if "<numero>-<trecho>" in classe_info.molde:
+            padrao = slug if "-" in slug else f"{slug}-*"
+            return classe_info.molde.replace("<numero>-<trecho>", padrao)
         return classe_info.molde.replace("<slug>", slug)
     return chave_canonica
 

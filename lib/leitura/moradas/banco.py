@@ -36,7 +36,28 @@ _SQL_LER_FICHA_BASE = """
 SELECT f.uuid::text AS uuid,
        f.chave_humana AS chave,
        c.slug AS classe,
-       coalesce(s.fornada::text, dc.fornada::text, c.fornada::text, '0') AS versao,
+       coalesce(
+           s.fornada::text,
+           dc.fornada::text,
+           (SELECT fe.uuid::text
+              FROM (
+                  SELECT d.iniciou AS ev FROM casa.dado d WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                  UNION ALL
+                  SELECT l.iniciou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid AND l.terminou IS NULL
+                  UNION ALL
+                  SELECT e.uuid AS ev FROM casa.ficha_evento e
+                   WHERE (e.payload->'relatorio'->'gravadas') ? f.chave_humana
+                      OR e.payload->>'uuid' = f.uuid::text
+                      OR e.payload->>'ficha' = f.uuid::text
+                  UNION ALL
+                  SELECT c.fornada AS ev
+              ) cand
+              JOIN casa.ficha_evento fe ON fe.uuid = cand.ev
+             ORDER BY fe.ocorrido_em DESC, fe.uuid DESC
+             LIMIT 1),
+           c.fornada::text,
+           '0'
+       ) AS versao,
        jsonb_build_object(
            'chave', f.chave_humana,
            'classe', c.slug,
@@ -50,6 +71,26 @@ SELECT f.uuid::text AS uuid,
                          JOIN casa.propriedade p ON p.id = r.propriedade
                         WHERE d.ficha = f.uuid AND d.terminou IS NULL
                         GROUP BY p.slug) x), '{}'::jsonb),
+           'ligacoes', jsonb_build_object(
+               'saida', coalesce((
+                   SELECT jsonb_object_agg(y.slug, y.para)
+                     FROM (SELECT p.slug,
+                                  jsonb_agg(t.chave_humana ORDER BY l.posicao NULLS LAST, t.chave_humana) AS para
+                             FROM casa.ligacao l
+                             JOIN casa.propriedade p ON p.id = l.propriedade
+                             JOIN casa.ficha t ON t.uuid = l.para
+                            WHERE l."de" = f.uuid AND l.terminou IS NULL
+                            GROUP BY p.slug) y), '{}'::jsonb),
+               'chegada', coalesce((
+                   SELECT jsonb_object_agg(z.slug, z.origens)
+                     FROM (SELECT p.slug,
+                                  jsonb_agg(o.chave_humana ORDER BY l.posicao NULLS LAST, o.chave_humana) AS origens
+                             FROM casa.ligacao l
+                             JOIN casa.propriedade p ON p.id = l.propriedade
+                             JOIN casa.ficha o ON o.uuid = l."de"
+                            WHERE l.para = f.uuid AND l.terminou IS NULL
+                            GROUP BY p.slug) z), '{}'::jsonb)
+           ),
            'declaracao', CASE WHEN s.uuid IS NOT NULL
                               THEN jsonb_strip_nulls(to_jsonb(s) - 'uuid' - 'fornada')
                               ELSE NULL END

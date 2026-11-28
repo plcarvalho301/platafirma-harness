@@ -7,6 +7,7 @@ superfícies vedadas (`eh_segredo`) e calcula a versão `sha1` Git do blob.
 """
 from __future__ import annotations
 
+import dataclasses
 import errno
 import hashlib
 import os
@@ -129,6 +130,95 @@ def _abrir_sem_symlink(raiz: Path, rel_path: str) -> tuple[int, os.stat_result]:
         _fechar(dir_fd)
 
 
+def _abrir_por_prefixo_sem_symlink(
+    raiz: Path,
+    rel_path: str,
+    alvo: AlvoResolvido,
+) -> tuple[str, int, os.stat_result]:
+    """Resolve `<pasta>/<prefixo>*<sufixo>` sob `raiz` com O_NOFOLLOW; falha com saída 1 se ausente ou repetido."""
+    partes = [p for p in rel_path.split("/") if p]
+    if not partes or any(p in (".", "..") for p in partes) or "*" not in partes[-1]:
+        raise _recusa_negado_git(
+            rel_path,
+            "caminho-relativo-confinado",
+            "caminho fora da árvore publicada da release",
+        )
+
+    prefixo, sufixo = partes[-1].split("*", 1)
+    pasta = "/".join(partes[:-1])
+    dir_fd = os.open(raiz, os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_DIRECTORY", 0))
+    try:
+        for segmento in partes[:-1]:
+            proximo = _abrir_segmento(dir_fd, segmento, _FLAGS_DIR, rel_path)
+            _fechar(dir_fd)
+            dir_fd = proximo
+
+        casados = sorted(
+            nome
+            for nome in os.listdir(dir_fd)
+            if not nome.startswith(".") and nome.startswith(prefixo) and nome.endswith(sufixo)
+        )
+        if not casados:
+            res_prox = resolver_saida_1(
+                "ler",
+                alvo.classe,
+                alvo.chave_canonica,
+                contexto=ContextoMapa(objeto_inexistente=True),
+            )
+            raise ErroMorada(
+                Recusa(
+                    saida=1,
+                    codigo="chave-inexistente",
+                    onde="morada:git",
+                    recebido=alvo.chave_pedida,
+                    regra="objeto-na-release",
+                    cura=f"prefixo {prefixo!r} ausente em {pasta!r}: nenhum arquivo casa com {rel_path!r}",
+                    proximo=res_prox.proximo,
+                )
+            )
+        if len(casados) > 1:
+            res_prox = resolver_saida_1(
+                "ler",
+                alvo.classe,
+                alvo.chave_canonica,
+                contexto=ContextoMapa(objeto_inexistente=True),
+            )
+            raise ErroMorada(
+                Recusa(
+                    saida=1,
+                    codigo="chave-ambigua",
+                    onde="morada:git",
+                    recebido=alvo.chave_pedida,
+                    regra="objeto-na-release",
+                    cura=f"prefixo {prefixo!r} repetido em {pasta!r}: {', '.join(casados)}",
+                    proximo=res_prox.proximo,
+                )
+            )
+
+        escolhido = casados[0]
+        rel_real = f"{pasta}/{escolhido}" if pasta else escolhido
+        if eh_segredo(raiz / rel_real) or eh_segredo(Path(rel_real)):
+            raise ErroMorada(
+                Recusa(
+                    saida=4,
+                    codigo="segredo-fora-do-leitor",
+                    onde="morada:git",
+                    recebido=alvo.chave_pedida,
+                    regra="vedacao-de-superficies",
+                    cura="superfície vedada ao leitor geral",
+                    proximo="",
+                )
+            )
+        fd = _abrir_segmento(dir_fd, escolhido, _FLAGS_ABERTURA, rel_real)
+        try:
+            return rel_real, fd, _validar_fd_regular(dir_fd, escolhido, fd, rel_real)
+        except Exception:
+            _fechar(fd)
+            raise
+    finally:
+        _fechar(dir_fd)
+
+
 class AdaptadorGit:
     """Adaptador da morada `git` sobre a árvore publicada da release."""
 
@@ -204,10 +294,14 @@ class AdaptadorGit:
                 )
             )
 
+        endereco_real = alvo.endereco
         try:
-            fd, st_antes = _abrir_sem_symlink(self._raiz, alvo.endereco)
+            if "*" in alvo.endereco:
+                endereco_real, fd, st_antes = _abrir_por_prefixo_sem_symlink(self._raiz, alvo.endereco, alvo)
+            else:
+                fd, st_antes = _abrir_sem_symlink(self._raiz, alvo.endereco)
         except FileNotFoundError:
-            if self._fallback_banco is not None:
+            if self._fallback_banco is not None and "*" not in alvo.endereco:
                 bruto_vivo = self._fallback_banco(alvo, seletor, prazo_ms)
                 avisos = (*bruto_vivo.avisos, "arquivo aguarda promocao na release")
                 return ObjetoBruto(
@@ -256,14 +350,15 @@ class AdaptadorGit:
         if (st_antes.st_size, st_antes.st_mtime_ns) != (st_depois.st_size, st_depois.st_mtime_ns):
             avisos_lista.append("instavel")
 
+        alvo_efetivo = dataclasses.replace(alvo, endereco=endereco_real) if endereco_real != alvo.endereco else alvo
         if seletor.versao_pedida and seletor.versao_pedida != versao:
-            return self._ler_versao_git(alvo, seletor.versao_pedida, prazo_ms)
+            return self._ler_versao_git(alvo_efetivo, seletor.versao_pedida, prazo_ms)
 
         return ObjetoBruto(
-            alvo=alvo,
+            alvo=alvo_efetivo,
             versao=versao,
             dados=dados,
-            nome_arquivo=Path(alvo.endereco).name,
+            nome_arquivo=Path(endereco_real).name,
             total_bytes=len(dados),
             mtime_ns=st_depois.st_mtime_ns,
             avisos=tuple(avisos_lista),
