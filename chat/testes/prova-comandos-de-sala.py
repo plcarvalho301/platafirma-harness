@@ -188,14 +188,15 @@ def prova_plantio_de_skills():
         try:
             dot = os.path.join(tmp, ".claude")
             os.makedirs(dot)
-            bate("plantio em IA", sorted(mod.planta_skills(dot, "IA")), ["universal"])
-            bate("plantio em TI", sorted(mod.planta_skills(dot, "TI")), ["so-ti", "universal"])
+            esperadas = ["isolada", "sem-campo", "so-ti", "universal"]
+            bate("plantio em IA", sorted(mod.planta_skills(dot, "IA")), esperadas)
+            bate("plantio em TI", sorted(mod.planta_skills(dot, "TI")), esperadas)
             # replantio nao acumula: o .claude/ e reescrito a cada giro
-            bate("replantio limpa", sorted(mod.planta_skills(dot, "IA")), ["universal"])
+            bate("replantio limpa", sorted(mod.planta_skills(dot, "IA")), esperadas)
             bate(
                 "so o plantado existe em disco",
                 sorted(os.listdir(os.path.join(dot, "skills"))),
-                ["universal"],
+                esperadas,
             )
         finally:
             mod.SKILLS = antigo
