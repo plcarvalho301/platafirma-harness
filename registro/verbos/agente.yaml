@@ -1,0 +1,85 @@
+verbo: agente
+resumo: delega ação síncrona a especialista declarado com modelo, ferramentas e teto fixos
+
+operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista as declarações de especialistas disponíveis no posto
+    uso:
+      - "agente listar [--modelo <familia>] [--modo <modo>] [--json]"
+    flags:
+      - flag: "--modelo <familia>"
+        resumo: filtra pela família do modelo (claude, gemini ou qwen)
+      - flag: "--modo <modo>"
+        resumo: filtra pelo modo declarado do especialista
+      - flag: "--json"
+        resumo: emite uma linha ou lista estruturada em JSON
+    exemplo: "agente listar"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: mostra a declaração completa de um especialista
+    uso:
+      - "agente ler <slug>"
+    exemplo: "agente ler revisor"
+
+  - nome: rodar
+    ato_catalogo: despachar
+    escrita: true
+    resumo: abre sessão filha, monta a lente e executa o especialista com tarefa na entrada padrão
+    uso:
+      - "agente rodar <slug> [--cadeira <slug>] [--chapeu <slug>] [--ligacao consultado|agendado] [--peca <nome>=<arq>]... [--anexo <img >]... [--json]"
+    flags:
+      - flag: "--cadeira <slug>"
+        resumo: informa a cadeira quando o dono declarado do especialista é {cadeira}
+      - flag: "--chapeu <slug>"
+        resumo: informa o chapéu quando o especialista não traz chapéu fixo
+      - flag: "--ligacao consultado|agendado"
+        resumo: escolhe a ligação de credencial e teto (padrão consultado)
+      - flag: "--peca <nome>=<arquivo>"
+        resumo: substitui ou remove (vazio após =) uma peça da lente para ensaio de par mínimo
+      - flag: "--anexo <imagem>"
+        resumo: anexa imagem na mensagem (apenas em família claude, repetível)
+      - flag: "--json"
+        resumo: devolve retorno, aviso e uso em JSON
+    exemplo: "agente rodar revisor --cadeira engenharia"
+
+  - nome: projetar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: gera ou confere as projeções do provedor a partir das declarações de especialistas
+    uso:
+      - "agente projetar [--conferir] [--base <ref>]"
+    flags:
+      - flag: "--conferir"
+        resumo: apenas mede divergências sem gravar arquivos
+      - flag: "--base <ref>"
+        resumo: compara contra a referência git informada
+    exemplo: "agente projetar --conferir"
+
+  - nome: medir-federacao
+    ato_catalogo: verificar
+    escrita: true
+    resumo: mede o gate da federação consultada em pasta isolada sem ferramentas
+    uso:
+      - "agente medir-federacao [--espera <segundos>] [--json]"
+    flags:
+      - flag: "--espera <segundos>"
+        resumo: envia segunda mensagem após a espera e confere renovação do jti
+      - flag: "--json"
+        resumo: emite a medida em JSON compacto numa linha
+    exemplo: "agente medir-federacao --json"
+
+  - nome: medir-cache
+    ato_catalogo: verificar
+    escrita: false
+    resumo: mede leitura de cache com prefixo longo sem ferramentas em duas famílias
+    uso:
+      - "agente medir-cache"
+    exemplo: "agente medir-cache"
+
+exemplos:
+  - "agente listar"
+  - "agente ler revisor"

@@ -63,27 +63,28 @@ def _rodar_lint(*args, env_extra=None, stdin_data=None):
     )
 
 
-def test_lint_sem_argumentos_exit_2():
+def test_lint_sem_argumentos_imprime_ajuda_exit_0():
     p = _rodar_lint()
-    assert p.returncode == 2
-    saida = p.stderr + p.stdout
-    assert "uso:" in saida
-    assert "classes:" in saida
+    assert p.returncode == 0
+    assert "uso: lint <ato>" in p.stdout
     for classe in ("codigo", "repo", "organizacao", "card", "arranque", "superficie"):
-        assert classe in saida
+        assert classe in p.stdout
 
 
-def test_lint_ajuda_exit_2():
+def test_lint_ajuda_exit_0():
     p = _rodar_lint("--ajuda")
-    assert p.returncode == 2
-    assert "uso:" in p.stdout
-    assert "classes:" in p.stdout
+    assert p.returncode == 0
+    assert "uso: lint <ato>" in p.stdout
+    assert "detalhe do ato: lint <ato> --help" in p.stdout
 
 
 def test_lint_classe_desconhecida_exit_2():
     p = _rodar_lint("classe_inexistente", "platafirma-harness")
     assert p.returncode == 2
-    assert "classe desconhecida" in p.stderr
+    assert p.stdout == ""
+    recusa = json.loads(p.stderr.strip().splitlines()[-1])["erro"]
+    assert recusa["codigo"] == "ato-desconhecido"
+    assert recusa["recebido"] == "classe_inexistente"
 
 
 def test_lint_sem_bancada_exit_1_com_vizinho(tmp_path):

@@ -36,6 +36,18 @@ import subprocess
 import sys
 
 HARNESS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if os.path.join(HARNESS_DIR, "lib") not in sys.path:
+    sys.path.insert(0, os.path.join(HARNESS_DIR, "lib"))
+
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
+
+_N_ARGS_ESCREVER = 2
 SEGREDO = "harness-sessao/SESSAO_PG_PASSWORD"
 
 VOCABULARIO = {"tema": ("claro", "escuro", "sistema")}
@@ -171,17 +183,50 @@ def ato_escrever(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="preferencia",
-                                 description="Preferência da pessoa da sessão (hoje só o tema).")
-    sub = ap.add_subparsers(dest="ato", required=True)
-    ler = sub.add_parser("ler", help="o valor gravado da preferência do sujeito da sessão")
-    ler.add_argument("preferencia")
-    ler.add_argument("--json", action="store_true")
-    escrever = sub.add_parser("escrever", help="grava a preferência do sujeito da sessão")
-    escrever.add_argument("preferencia")
-    escrever.add_argument("valor")
-    args = ap.parse_args(argv)
-    return {"ler": ato_ler, "escrever": ato_escrever}[args.ato](args)
+    args_lista = list(sys.argv[1:] if argv is None else argv)
+    rc_ajuda = atender_ajuda_se_pedida("preferencia", args_lista)
+    if rc_ajuda is not None:
+        return rc_ajuda
+
+    ato = args_lista[0]
+    if ato.startswith("-"):
+        return recusar_flag("preferencia", None, ato)
+    if ato not in ("ler", "escrever"):
+        return recusar_ato("preferencia", ato)
+
+    resto = args_lista[1:]
+    como_json = False
+    pos: list[str] = []
+    for tok in resto:
+        if ato == "ler" and tok == "--json":
+            como_json = True
+        elif tok.startswith("-"):
+            return recusar_flag("preferencia", ato, tok)
+        else:
+            pos.append(tok)
+
+    if ato == "ler":
+        if len(pos) != 1:
+            return recusar_uso(
+                "preferencia",
+                "ler",
+                DetalheRecusaUso(
+                    recebido=" ".join(pos) or None,
+                    regra="preferencia ler exige <preferencia>",
+                ),
+            )
+        return ato_ler(argparse.Namespace(ato="ler", preferencia=pos[0], json=como_json))
+
+    if len(pos) != _N_ARGS_ESCREVER:
+        return recusar_uso(
+            "preferencia",
+            "escrever",
+            DetalheRecusaUso(
+                recebido=" ".join(pos) or None,
+                regra="preferencia escrever exige <preferencia> e <valor>",
+            ),
+        )
+    return ato_escrever(argparse.Namespace(ato="escrever", preferencia=pos[0], valor=pos[1]))
 
 
 if __name__ == "__main__":

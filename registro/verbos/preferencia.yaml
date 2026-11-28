@@ -1,0 +1,26 @@
+verbo: preferencia
+resumo: lê e grava a preferência da pessoa autenticada na sessão (hoje tema da tela)
+
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: devolve o valor gravado da preferência para o sujeito da sessão
+    uso:
+      - "preferencia ler <preferencia> [--json]"
+    flags:
+      - flag: "--json"
+        resumo: devolve preferência, valor e motivo estruturados em JSON
+    exemplo: "preferencia ler tema"
+
+  - nome: escrever
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava o novo valor da preferência para o sujeito da sessão e informa o anterior
+    uso:
+      - "preferencia escrever <preferencia> <valor>"
+    exemplo: "preferencia escrever tema escuro"
+
+exemplos:
+  - "preferencia ler tema"
+  - "preferencia escrever tema escuro"

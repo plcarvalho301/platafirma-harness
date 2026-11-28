@@ -1,0 +1,53 @@
+verbo: expediente
+resumo: monta o pacote de abertura da sessão (roteiro, rotinas e pauta) ou do perfil cadeirinha
+
+operacoes:
+  - nome: montar
+    ato_catalogo: ler
+    escrita: false
+    resumo: monta o pacote da cadeira ou do perfil cadeirinha (pergunta opcional na entrada padrão)
+    uso:
+      - "expediente montar [<cadeira>] [--chapeu <slug>] [--json]"
+      - "expediente montar [<cadeira>] --perfil cadeirinha [--chapeu <slug>] [--modo <slug>] [--regua <especie> <chave>] [--sem-acervo] [--json]"
+    flags:
+      - flag: "--chapeu <slug>"
+        resumo: força o chapéu da cadeira pelo slug ou nome alternativo
+      - flag: "--perfil cadeira|cadeirinha"
+        resumo: seleciona pacote completo da cadeira (padrão) ou lente enxuta de delegação
+      - flag: "--modo <slug>"
+        resumo: define o modo de operação no perfil cadeirinha
+      - flag: "--regua <especie> <chave>"
+        resumo: anexa régua do acervo nos modos revisar e avaliar
+      - flag: "--sem-acervo"
+        resumo: omite a consulta ao acervo no perfil cadeirinha
+      - flag: "--json"
+        resumo: emite o pacote estruturado em JSON
+    exemplo: "expediente montar engenharia --chapeu back-end --json"
+
+  - nome: rotear
+    ato_catalogo: ler
+    escrita: false
+    resumo: classifica a pergunta da entrada padrão num chapéu com via de resolução
+    uso:
+      - "expediente rotear [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o resultado do roteador em JSON
+    exemplo: "expediente rotear --json"
+
+  - nome: catalogo
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista as peças do catálogo de abertura e seus metadados
+    uso:
+      - "expediente catalogo [--perfil cadeira|cadeirinha] [--json]"
+    flags:
+      - flag: "--perfil cadeira|cadeirinha"
+        resumo: lista as peças aplicáveis ao perfil informado
+      - flag: "--json"
+        resumo: emite o catálogo em JSON
+    exemplo: "expediente catalogo"
+
+exemplos:
+  - "expediente montar engenharia --chapeu back-end"
+  - "expediente catalogo"

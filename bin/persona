@@ -9,11 +9,124 @@
 # escreve: a lousa da sessão na memória de trabalho (lousa:{sessao_id}:postura, ritual e cenario) e o evento de cada troca no log da porta
 # consome: a árvore da casa nova (as fichas de comportamento e a lista dos eixos), o banco da ontologia da casa (casa-db; ligações postura-preferencial e ativa), a memória de trabalho, tarefas (incidente)
 # ambiente: PF_CADEIRA e PF_SESSAO (origem: verbo `sessao abrir`, injetadas pela porta), PF_CHAPEU (opcional; sem ele, o chapéu da chave da sessão), PF_CASA_RAIZ (opcional; a raiz da árvore), MEM_REDIS_HOST[=127.0.0.1] e MEM_REDIS_PORT[=6380], CASA_PG_* / POSTGRES_* (o banco da ontologia da casa, com fallback no armário de chaves)
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
-from postura.atos import main  # noqa: E402
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
+from postura.atos import PARTES, main as _main_postura
 
-sys.exit(main())
+ATOS_PERSONA = ("ler", "trocar", "voltar", "cenario", "cultura", "apelidos")
+FLAGS_COM_VALOR: dict[str, set[str]] = {
+    "ler": {"--chapeu", "--parte", "--chave"},
+    "trocar": {"--chapeu", "--ritual", "--ocorrencia", "--card"},
+    "voltar": {"--chapeu"},
+    "cenario": {"--chapeu"},
+    "cultura": {"--chapeu"},
+    "apelidos": {"--chapeu"},
+}
+FLAGS_SEM_VALOR: dict[str, set[str]] = {
+    "ler": {"--json"},
+    "trocar": set(),
+    "voltar": {"--ritual"},
+    "cenario": {"--sai"},
+    "cultura": set(),
+    "apelidos": set(),
+}
+
+
+def _consumir_flag_com_valor(
+    ato: str,
+    opt: str,
+    tok: str,
+    resto: list[str],
+    idx: int,
+) -> tuple[int, int | None]:
+    if "=" in tok:
+        val = tok.split("=", 1)[1]
+        proximo_idx = idx + 1
+    elif idx + 1 < len(resto):
+        val = resto[idx + 1]
+        proximo_idx = idx + 2
+    else:
+        return idx, recusar_uso("persona", ato, DetalheRecusaUso(recebido=tok, regra=f"{opt} exige um valor"))
+    if opt == "--parte" and val not in PARTES:
+        return idx, recusar_uso("persona", "ler", DetalheRecusaUso(recebido=val, regra=f"--parte inválido: {val}"))
+    return proximo_idx, None
+
+
+def _extrair_posicionais_validos(ato: str, resto: list[str]) -> tuple[list[str], int | None]:
+    com_valor = FLAGS_COM_VALOR[ato]
+    sem_valor = FLAGS_SEM_VALOR[ato]
+    pos: list[str] = []
+    idx = 0
+    while idx < len(resto):
+        tok = resto[idx]
+        if not tok.startswith("-"):
+            pos.append(tok)
+            idx += 1
+            continue
+        opt = tok.split("=", 1)[0]
+        if opt in com_valor:
+            idx, erro = _consumir_flag_com_valor(ato, opt, tok, resto, idx)
+            if erro is not None:
+                return [], erro
+        elif opt in sem_valor and "=" not in tok:
+            idx += 1
+        else:
+            return [], recusar_flag("persona", ato, tok)
+    return pos, None
+
+
+def _tem_opcao(resto: list[str], nome: str) -> bool:
+    return any(tok == nome or tok.startswith(f"{nome}=") for tok in resto)
+
+
+def _validar_posicionais_persona(ato: str, pos: list[str], resto: list[str]) -> int | None:
+    if ato in ("cultura", "apelidos") and pos:
+        return recusar_uso("persona", ato, DetalheRecusaUso(recebido=" ".join(pos), regra=f"persona {ato} não aceita argumentos"))
+    if ato == "cenario" and len(pos) != 1:
+        return recusar_uso("persona", "cenario", DetalheRecusaUso(recebido=" ".join(pos) or None, regra="persona cenario exige <slug>"))
+    if ato == "ler" and len(pos) > 1:
+        return recusar_uso("persona", "ler", DetalheRecusaUso(recebido=" ".join(pos), regra="persona ler aceita no máximo [<cadeira>]"))
+    if ato == "trocar" and not pos and not _tem_opcao(resto, "--ritual"):
+        return recusar_uso("persona", "trocar", DetalheRecusaUso(regra="persona trocar exige ao menos <postura> ou --ritual <slug>"))
+    if ato == "voltar" and (len(pos) > 1 or (_tem_opcao(resto, "--ritual") and bool(pos))):
+        return recusar_uso("persona", "voltar", DetalheRecusaUso(recebido=" ".join(pos) or "--ritual", regra="persona voltar aceita no máximo um nome ou --ritual"))
+    return None
+
+
+def _despachar_entrada(argv: list[str]) -> int:
+    rc_ajuda = atender_ajuda_se_pedida("persona", argv)
+    if rc_ajuda is not None:
+        return rc_ajuda
+
+    ato = argv[0]
+    if ato.startswith("-"):
+        return recusar_flag("persona", None, ato)
+    if ato not in ATOS_PERSONA:
+        return recusar_ato("persona", ato)
+
+    resto = argv[1:]
+    pos, erro_flag = _extrair_posicionais_validos(ato, resto)
+    if erro_flag is not None:
+        return erro_flag
+
+    erro_pos = _validar_posicionais_persona(ato, pos, resto)
+    if erro_pos is not None:
+        return erro_pos
+
+    return _main_postura(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(_despachar_entrada(sys.argv[1:]))

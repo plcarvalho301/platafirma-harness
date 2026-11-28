@@ -25,28 +25,26 @@ set -euo pipefail
 # bin/_sessao/longjob: um nivel a mais que bin/, entao lib/ fica dois
 # diretorios acima -- nao um.
 . "$(dirname "$(readlink -f "$0")")/../../lib/raizes.sh"
+. "$(dirname "$(readlink -f "$0")")/../../lib/ajuda/servir.sh"
 
 LOGDIR="${LONGJOB_LOGDIR:-$PLATAFIRMA_INSTANCIA/var/log/jobs}"
 mkdir -p "$LOGDIR"
 
 uso() {
-  cat >&2 <<'FIM'
-uso: (contrato herdado -- invoque por `sessao longjob ...`)
-  sessao longjob run <nome> <comando> [args...]   dispara; devolve nome da unit e caminho do log
-  sessao longjob list                             units platafirma-job-* ativas e falhadas
-  sessao longjob logs                             arquivos de log mais recentes
-  sessao longjob status <unit>                    estado da unit + últimas linhas do log; unit já coletada lê o evento de fim
-  sessao longjob log <unit> [n]                   últimas n linhas do log (default 40)
-  sessao longjob stop <unit>                      encerra a unit
-FIM
-  exit 2
+  ajuda_recusar_uso sessao longjob
 }
 
-cmd="${1:-}"; shift || uso
+ajuda_atender_se_pedida sessao longjob "$@"
+cmd="${1:-}"
+[ -n "$cmd" ] || ajuda_recusar_uso sessao longjob --regra "sessao longjob exige run, list, logs, status, log ou stop"
+case "$cmd" in
+  -*) ajuda_recusar_flag sessao longjob "$cmd" ;;
+esac
+shift
 
 case "$cmd" in
   run)
-    [ $# -ge 2 ] || uso
+    [ $# -ge 2 ] || ajuda_recusar_uso sessao longjob --recebido "run${1:+ $1}" --regra "sessao longjob run exige <nome> e <comando>"
     nome="$1"; shift
     unit="platafirma-job-${nome}-$(date +%Y%m%dT%H%M%S)"
     log="$LOGDIR/${unit}.log"
@@ -118,7 +116,7 @@ case "$cmd" in
     ls -1t "$LOGDIR" 2>/dev/null | head -20 || true
     ;;
   status)
-    [ $# -ge 1 ] || uso
+    [ $# -ge 1 ] || ajuda_recusar_uso sessao longjob --recebido "status" --regra "sessao longjob status exige <unit>"
     unit="$1"
     base="${unit%.service}"
     carga="$(systemctl --user show "$unit" -p LoadState --value 2>/dev/null || true)"
@@ -152,12 +150,12 @@ case "$cmd" in
     tail -n 20 "$LOGDIR/${base}.log" 2>/dev/null || echo "(sem log)"
     ;;
   log)
-    [ $# -ge 1 ] || uso
+    [ $# -ge 1 ] || ajuda_recusar_uso sessao longjob --recebido "log" --regra "sessao longjob log exige <unit>"
     tail -n "${2:-40}" "$LOGDIR/${1}.log"
     ;;
   stop)
-    [ $# -ge 1 ] || uso
+    [ $# -ge 1 ] || ajuda_recusar_uso sessao longjob --recebido "stop" --regra "sessao longjob stop exige <unit>"
     systemctl --user stop "$1"
     ;;
-  *) uso ;;
+  *) ajuda_recusar_uso sessao longjob --recebido "$cmd" --regra "subcomando desconhecido: $cmd" ;;
 esac

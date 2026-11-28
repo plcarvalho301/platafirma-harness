@@ -1,0 +1,103 @@
+verbo: sessao
+resumo: cunha, consulta, lista, encerra e limpa sessões ou dispara trabalho longo (longjob)
+
+operacoes:
+  - nome: abrir
+    ato_catalogo: escrever
+    escrita: true
+    resumo: autoriza e cunha sessão para a cadeira no msg-mem e no registro durável
+    uso:
+      - "sessao abrir <cadeira> [--sessao-id <uuid>] [--origem <uuid>] [--agente <slug> --em-nome-de <cadeira> --conta <unix>] [--autorizada-por <origem>] [--dry-run] [--json]"
+    flags:
+      - flag: "--cadeira <slug>"
+        resumo: alternativa nominal ao argumento posicional <cadeira>
+      - flag: "--sessao-id <uuid>"
+        resumo: fixa o UUID da sessão em vez de gerar um novo
+      - flag: "--origem <uuid>"
+        resumo: registra a sessão pai de origem
+      - flag: "--agente <slug>"
+        resumo: identifica o especialista quando aberta por delegação
+      - flag: "--em-nome-de <cadeira>"
+        resumo: cadeira em nome da qual o especialista atua
+      - flag: "--conta <unix>"
+        resumo: conta unix onde roda o processo delegado
+      - flag: "--autorizada-por <origem>"
+        resumo: fonte explícita de autorização da abertura
+      - flag: "--dry-run"
+        resumo: valida autorização sem gravar sessão
+      - flag: "--json"
+        resumo: devolve os dados da sessão cunhada em JSON
+    exemplo: "sessao abrir engenharia --json"
+
+  - nome: ver
+    ato_catalogo: ler
+    escrita: false
+    resumo: mostra os atributos vivos e duráveis de uma sessão pelo UUID
+    uso:
+      - "sessao ver <sessao_id> [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite os campos da sessão em JSON
+    exemplo: "sessao ver 00000000-0000-0000-0000-000000000000 --json"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista sessões ativas, opcionalmente filtradas por cadeira
+    uso:
+      - "sessao listar [--cadeira <slug>] [--json]"
+    flags:
+      - flag: "--cadeira <slug>"
+        resumo: filtra sessões da cadeira informada
+      - flag: "--json"
+        resumo: emite a listagem em JSON
+    exemplo: "sessao listar --cadeira engenharia"
+
+  - nome: encerrar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: remove a chave viva da sessão preservando o histórico durável
+    uso:
+      - "sessao encerrar <sessao_id> [--json]"
+    flags:
+      - flag: "--json"
+        resumo: devolve confirmação estruturada em JSON
+    exemplo: "sessao encerrar 00000000-0000-0000-0000-000000000000"
+
+  - nome: limpar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: remove sondas órfãs ou limpa subpasta de rascunho da sessão
+    uso:
+      - "sessao limpar [--dry-run] [--json]"
+      - "sessao limpar --rascunho <subpasta> [--apply] [--json]"
+    flags:
+      - flag: "--dry-run"
+        resumo: lista o que seria removido sem apagar
+      - flag: "--rascunho <subpasta>"
+        resumo: seleciona subpasta de rascunho para plano ou limpeza
+      - flag: "--apply"
+        resumo: efetiva a remoção em --rascunho (sem --apply apenas planeja)
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    exemplo: "sessao limpar --dry-run"
+
+  - nome: longjob
+    ato_catalogo: despachar
+    escrita: true
+    resumo: dispara e acompanha trabalho longo em unit transiente do systemd --user
+    subcomandos:
+      - run
+      - list
+      - logs
+      - status
+      - log
+      - stop
+    uso:
+      - "sessao longjob run <nome> <comando> [<args>...]"
+      - "sessao longjob (list | logs | status <unit> | log <unit> [<n>] | stop <unit>)"
+    exemplo: "sessao longjob list"
+
+exemplos:
+  - "sessao listar"
+  - "sessao longjob list"

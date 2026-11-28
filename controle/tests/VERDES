@@ -84,6 +84,7 @@ testes/test_tarefas_complexidade_4492.py | bin/tarefas
 testes/test_dts_1466_1471_1488_1489.py | lib/busca/** bin/_release/stack
 tests/test_ajuda_despachante.py | lib/ajuda/** registro/atos.yaml registro/esquemas/verbo.schema.json
 tests/test_ajuda_compilador.py | lib/ajuda/** bin/_olaria/ajuda.py bin/release registro/verbos/release.yaml registro/esquemas/verbo.schema.json
-tests/test_contrato_regua_ajuda.py | lib/ajuda/** registro/verbos/** registro/atos.yaml bin/release bin/metrica bin/busca bin/casa bin/_olaria/__main__.py bin/tarefas bin/motor bin/acervo bin/_acervo/tesauro.py bin/analise lib/analise/atos.py bin/conferir
+tests/test_contrato_regua_ajuda.py | lib/ajuda/** registro/verbos/** registro/atos.yaml bin/** lib/analise/atos.py
 tests/test_contrato_proximo_saida_1.py | lib/ajuda/mapa.py lib/leitura/resolvedor.py lib/leitura/moradas/**
+tests/test_contrato_regua_ajuda_cobertura.py | registro/porta.yaml registro/verbos/** bin/** lib/ajuda/**
 testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/moradas/git.py lib/leitura/moradas/banco.py bin/repo bin/_metrica/fitas.py

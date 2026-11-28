@@ -1,0 +1,83 @@
+verbo: persona
+resumo: lê a persona e posturas em vigor na sessão, troca ou restaura postura, cenário e cultura
+
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê a composição completa da persona ou uma parte específica (chapéu, posturas, cenários, ritual)
+    uso:
+      - "persona ler [<cadeira>] [--parte tudo|persona|chapeu|posturas|cenarios|circunstancia|ritual] [--chapeu <slug>] [--chave <slug>] [--json]"
+    flags:
+      - flag: "--parte <nome>"
+        resumo: seleciona só uma parte (tudo, persona, chapeu, posturas, cenarios, circunstancia ou ritual)
+      - flag: "--chapeu <slug>"
+        resumo: informa o chapéu (sem --parte devolve a ficha desse chapéu)
+      - flag: "--chave <slug>"
+        resumo: lê diretamente uma instância específica da parte pedida
+      - flag: "--json"
+        resumo: emite a parte e metadados em JSON
+    exemplo: "persona ler engenharia --chapeu back-end"
+
+  - nome: trocar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: invoca uma ou mais posturas por eixo ou ativa um ritual na sessão
+    uso:
+      - "persona trocar [<postura>...] [--ritual <slug>] [--ocorrencia <texto>] [--card <n>] [--chapeu <slug>]"
+    flags:
+      - flag: "--ritual <slug>"
+        resumo: ativa o ritual informado na lousa da sessão
+      - flag: "--ocorrencia <texto>"
+        resumo: registra o motivo da invocação no evento de troca
+      - flag: "--card <n>"
+        resumo: associa o card ao evento de troca
+      - flag: "--chapeu <slug>"
+        resumo: chapéu de referência na composição
+    exemplo: "persona trocar cetico"
+
+  - nome: voltar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: restaura todas as posturas ao perfil preferencial, um eixo/postura ou encerra o ritual
+    uso:
+      - "persona voltar [<eixo-ou-postura> | --ritual] [--chapeu <slug>]"
+    flags:
+      - flag: "--ritual"
+        resumo: encerra o ritual ativo na sessão sem mexer nas posturas avulsas
+      - flag: "--chapeu <slug>"
+        resumo: chapéu de referência ao recompor o perfil
+    exemplo: "persona voltar"
+
+  - nome: cenario
+    ato_catalogo: escrever
+    escrita: true
+    resumo: registra entrada ou saída de um cenário na sessão
+    uso:
+      - "persona cenario <slug> [--sai] [--chapeu <slug>]"
+    flags:
+      - flag: "--sai"
+        resumo: registra saída do cenário informado
+      - flag: "--chapeu <slug>"
+        resumo: chapéu de referência ao recompor cenários
+    exemplo: "persona cenario incidente"
+
+  - nome: cultura
+    ato_catalogo: ler
+    escrita: false
+    resumo: devolve o texto da cultura comum da casa nova
+    uso:
+      - "persona cultura"
+    exemplo: "persona cultura"
+
+  - nome: apelidos
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista os apelidos das personas e seus slugs canônicos
+    uso:
+      - "persona apelidos"
+    exemplo: "persona apelidos"
+
+exemplos:
+  - "persona ler engenharia --chapeu back-end"
+  - "persona apelidos"
