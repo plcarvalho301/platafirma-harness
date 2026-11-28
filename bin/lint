@@ -4,7 +4,7 @@
 # dono: ti
 # classe: C
 # use para: ANTES de entregar código, documento ou card, «passa o lint», «confere a prosa», «o card está no padrão?»
-# atos: rodar, detectar, codigo, fossil, repo, superficie, arranque, commit, vocabulario, alcance, chapeu, organizacao, card, prosa, testes, acervo
+# atos: rodar, detectar, codigo, fossil, diagrama, repo, superficie, arranque, commit, vocabulario, alcance, chapeu, organizacao, card, prosa, testes, acervo
 # regua: codigo lista-de-verificacao antipadroes-de-codigo
 # regua: fossil repositorio
 # regua: repo lista-de-verificacao checklist-repo
@@ -35,6 +35,16 @@ if str(AQUI) not in sys.path:
     sys.path.insert(0, str(AQUI))
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
+if str(HARNESS_DIR / "lib") not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR / "lib"))
+
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
 
 from _lint.acervo import ErroAcervo, verificar_acervo
 from _lint.alcance import verificar_alcance
@@ -154,78 +164,76 @@ CLASSES_LINT = {
 }
 
 
-def imprimir_uso(stream=sys.stdout):
-    print("uso:", file=stream)
-    print("  lint <classe> <repo>[@<chave>] [<alvo>] [--staged] [--json]", file=stream)
-    print("  lint commit <arquivo>|- [--json]", file=stream)
-    print("  lint card <arquivo>|-|<n do card> [<repo>] [--json]   com o numero, le corpo e comentarios do rastreador; epico e feature pela lista antipadroes-de-discovery, story e task pelo padrao", file=stream)
-    print("  lint acervo [--resumo] [--json] [--criterio <id>[,<id>]] [--so-bloqueantes]   antipadroes de obra (firma) e conceito; exit 1 so com bloqueante", file=stream)
-    print("  lint organizacao <repo> [<alvo>] [--todas] [--resumo]   --todas inclui os bloqueantes (contagem; quem barra e o pre-commit); --resumo conta por regra", file=stream)
-    print("  lint diagrama <repo>[@<chave>] <alvo>   compila .mmd/.d2 no Kroki da casa; exit 0/1/5, Kroki fora do ar nao barra o pre-commit", file=stream)
-    print("  lint codigo <repo>[@<chave>] [<alvo>] [--leitura] [--com <repo>[,<repo>]] [--resumo]   --leitura: o modelo local julga os criterios de leitura (minutos na stack inteira); --com: outros repositorios no indice da stack\n", file=stream)
-    print("classes:", file=stream)
-    for c, info in CLASSES_LINT.items():
-        lista_desc = f"{info['tipo']} {info['chave']}" if info['tipo'] in ('lista-de-verificacao', 'gabarito') else info['tipo']
-        print(f"  {c:<12} {lista_desc:<50} {info['detector']}", file=stream)
-    print("\nbancada: PLATAFIRMA_BANCADA, senao ~/.config/platafirma/bancada", file=stream)
-    print("exit: 0 limpo · 1 apontamentos · 2 uso · 3 falha do linter · 4 alvo fora da raiz", file=stream)
-    print("      5 indeterminavel (sem lista ou linter indeterminavel)", file=stream)
-
-
 def main() -> int:
     argv = sys.argv[1:]
-    if not argv:
-        imprimir_uso(sys.stderr)
-        return 2
+    rc_ajuda = atender_ajuda_se_pedida("lint", argv)
+    if rc_ajuda is not None:
+        return rc_ajuda
 
-    # Flags globais
-    como_json = "--json" in argv
-    staged = "--staged" in argv
-    todas = "--todas" in argv
-    resumo = "--resumo" in argv
-    so_bloqueantes = "--so-bloqueantes" in argv
-    leitura = "--leitura" in argv
-    argv = [a for a in argv if a not in ("--json", "--staged", "--todas", "--resumo", "--so-bloqueantes", "--leitura")]
-    # --criterio <id>[,<id>] (ou --criterio=<id>), repetivel: so vale em `lint acervo` (#2856 linha 154)
-    # --com <repo>[,<repo>]: so vale em `lint codigo`; poe outros repositorios no indice da stack
-    criterios: list = []
-    com: list = []
-    resto: list = []
+    como_json = False
+    staged = False
+    todas = False
+    resumo = False
+    so_bloqueantes = False
+    leitura = False
+    criterios: list[str] = []
+    com: list[str] = []
+    resto: list[str] = []
+    flags_desc: list[str] = []
+    erro_valor: tuple[str, str] | None = None
+
     _it = iter(argv)
     for _a in _it:
-        if _a in ("--criterio", "--com"):
+        if _a == "--json":
+            como_json = True
+        elif _a == "--staged":
+            staged = True
+        elif _a == "--todas":
+            todas = True
+        elif _a == "--resumo":
+            resumo = True
+        elif _a == "--so-bloqueantes":
+            so_bloqueantes = True
+        elif _a == "--leitura":
+            leitura = True
+        elif _a in ("--criterio", "--com"):
             _v = next(_it, "")
             if not _v or _v.startswith("--"):
-                exemplo = ("pede o id do criterio (ex.: lint acervo --criterio T2,A1)" if _a == "--criterio"
-                           else "pede o repositorio (ex.: lint codigo platafirma-harness --com platafirma-conhecimento)")
-                print(f"lint: {_a} {exemplo}", file=sys.stderr)
-                return 2
-            (criterios if _a == "--criterio" else com).extend(_v.split(","))
+                exemplo = (
+                    "pede o id do criterio (ex.: lint acervo --criterio T2,A1)"
+                    if _a == "--criterio"
+                    else "pede o repositorio (ex.: lint codigo platafirma-harness --com platafirma-conhecimento)"
+                )
+                erro_valor = (_a, f"{_a} {exemplo}")
+            else:
+                (criterios if _a == "--criterio" else com).extend(_v.split(","))
         elif _a.startswith("--criterio="):
             criterios += _a.split("=", 1)[1].split(",")
         elif _a.startswith("--com="):
             com += _a.split("=", 1)[1].split(",")
+        elif _a.startswith("-") and _a != "-":
+            flags_desc.append(_a)
         else:
             resto.append(_a)
+
+    primeiro = resto[0] if resto else None
+    operacoes_validas = ("rodar", "detectar", *CLASSES_LINT)
+    if primeiro is not None and primeiro not in operacoes_validas:
+        return recusar_ato("lint", primeiro)
+    if flags_desc:
+        return recusar_flag("lint", primeiro, flags_desc[0])
+    if erro_valor is not None:
+        return recusar_uso("lint", primeiro or "codigo", DetalheRecusaUso(recebido=erro_valor[0], regra=erro_valor[1]))
+    if primeiro is None:
+        return recusar_uso("lint", "codigo")
+
     argv = resto
-
-    if not argv:
-        imprimir_uso(sys.stderr)
-        return 2
-
-    primeiro = argv[0]
-    if primeiro in ("--ajuda", "--help", "-h", "ajuda"):
-        imprimir_uso(sys.stdout)
-        return 2
-
-    # Trata atos legados (rodar, detectar)
     if primeiro == "rodar":
         classe = "codigo"
         args_resto = argv[1:]
     elif primeiro == "detectar":
         if len(argv) < 2:
-            print("lint: uso: lint detectar <repo>", file=sys.stderr)
-            return 2
+            return recusar_uso("lint", "detectar", DetalheRecusaUso(regra="lint detectar exige <repo>"))
         nome_repo = argv[1]
         try:
             raiz, _ = resolver_bancada(nome_repo)
@@ -242,10 +250,6 @@ def main() -> int:
     else:
         classe = primeiro
         args_resto = argv[1:]
-
-    if classe not in CLASSES_LINT:
-        print(f"lint: classe desconhecida: '{classe}' — use `lint --ajuda` para ver classes suportadas", file=sys.stderr)
-        return 2
 
     if (criterios or so_bloqueantes) and classe != "acervo":
         print(f"lint: --criterio e --so-bloqueantes so valem em `lint acervo`; a classe '{classe}' nao os le", file=sys.stderr)
@@ -311,15 +315,21 @@ def main() -> int:
 
     # Demais classes exigem <repo>
     if not args_resto:
-        print(f"lint: classe '{classe}' exige o nome do repositorio (ex: lint {classe} platafirma-harness)", file=sys.stderr)
-        return 2
+        return recusar_uso(
+            "lint",
+            primeiro,
+            DetalheRecusaUso(regra=f"lint {primeiro} exige <repo>"),
+        )
 
     nome_repo = args_resto[0]
     alvo = args_resto[1] if len(args_resto) > 1 else None
 
     if classe == "diagrama" and not alvo:
-        print("lint: classe 'diagrama' exige o alvo: lint diagrama <repo> <arquivo|pasta>", file=sys.stderr)
-        return 2
+        return recusar_uso(
+            "lint",
+            "diagrama",
+            DetalheRecusaUso(recebido=nome_repo, regra="lint diagrama exige <repo> e <alvo>"),
+        )
 
     try:
         raiz_repo, chave_bancada = resolver_bancada(nome_repo)

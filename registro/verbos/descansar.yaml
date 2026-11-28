@@ -1,0 +1,31 @@
+verbo: descansar
+resumo: encerra a sessão atual disparando coletas em segundo plano ou publica mensagem canônica
+ato_padrao: encerrar
+
+operacoes:
+  - nome: encerrar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: apaga a chave viva da sessão, dispara coletas em segundo plano e devolve a despedida
+    uso:
+      - "descansar encerrar [--json]"
+      - "descansar [--json]"
+    flags:
+      - flag: "--json"
+        resumo: devolve a despedida em JSON
+    exemplo: "descansar encerrar"
+
+  - nome: publicar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava mensagem JSON da entrada padrão na família mensagem do serviço de eventos
+    uso:
+      - "descansar publicar [--json]"
+    flags:
+      - flag: "--json"
+        resumo: devolve o recibo com chave, tipo, destinatário e correlação em JSON
+    exemplo: "descansar publicar --json"
+
+exemplos:
+  - "descansar"
+  - "descansar publicar --json"

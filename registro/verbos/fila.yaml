@@ -1,0 +1,123 @@
+verbo: fila
+resumo: lê, trata e envia cartas entre cadeiras na malha ou publica mensagem em componente:eventos
+
+operacoes:
+  - nome: status
+    ato_catalogo: ler
+    escrita: false
+    resumo: mostra a profundidade da caixa de entrada (novas, penduradas e janela de 7 dias)
+    uso:
+      - "fila status [<persona>] [--todas] [--json] [--eu <cadeira>] [--sessao-id <id>]"
+    flags:
+      - flag: "--todas"
+        resumo: mostra o resumo de todas as caixas de cadeira
+      - flag: "--json"
+        resumo: emite a contagem estruturada em JSON
+      - flag: "--eu <cadeira>"
+        resumo: identifica a cadeira chamadora quando fora da porta
+      - flag: "--sessao-id <id>"
+        resumo: informa a sessão chamadora para resolver identidade
+    exemplo: "fila status"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê cartas novas, penduradas, enviadas ou filtradas sem dar baixa automática
+    uso:
+      - "fila ler [<persona>] [--todas] [--remetente <slug>] [--para <slug>] [--ids] [--json]"
+      - "fila ler [<persona>] (--penduradas | --tudo [<remetente>] | --desde <data> [<remetente>] | --enviadas [<destinatario>] | --id <msgid>) [--ids] [--json]"
+    flags:
+      - flag: "--penduradas"
+        resumo: lista cartas ainda não tratadas sem mover o ponteiro de leitura
+      - flag: "--tudo [<remetente>]"
+        resumo: percorre o histórico de 7 dias sem mover o ponteiro
+      - flag: "--desde <data>"
+        resumo: filtra histórico a partir de AAAA-MM-DD ou AAAAMMDDTHHMMSS
+      - flag: "--enviadas"
+        resumo: lista cartas enviadas pela cadeira nos últimos 7 dias
+      - flag: "--id <msgid>"
+        resumo: abre uma carta específica pelo identificador sem mover ponteiro
+      - flag: "--remetente <slug>"
+        resumo: filtra pelo remetente (aceita --de <slug>)
+      - flag: "--para <slug>"
+        resumo: filtra pelo destinatário nas enviadas
+      - flag: "--todas"
+        resumo: lê transversalmente todas as caixas de cadeira
+      - flag: "--ids"
+        resumo: imprime apenas um msgid por linha
+      - flag: "--json"
+        resumo: emite as cartas em JSON
+    exemplo: "fila ler --penduradas"
+
+  - nome: tratar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: reconhece carta(s) como tratadas por identificador ou por seletor de remetente
+    uso:
+      - "fila tratar <msgid>... [--caixa <persona>] [--eu <cadeira>] [--sessao-id <id>]"
+      - "fila tratar --de <remetente> [--tipo <tipo>] [--assunto <trecho>] [--ate <data>] [--caixa <persona>]"
+    flags:
+      - flag: "--caixa <persona>"
+        resumo: opera sobre a caixa indicada quando autorizado
+      - flag: "--de <remetente>"
+        resumo: seleciona em lote cartas não tratadas do remetente (aceita --remetente)
+      - flag: "--tipo <tipo>"
+        resumo: restringe o lote ao tipo de carta informado
+      - flag: "--assunto <trecho>"
+        resumo: restringe o lote às cartas cujo assunto contém o trecho
+      - flag: "--ate <data>"
+        resumo: restringe o lote até AAAA-MM-DD ou AAAAMMDDTHHMMSS
+    exemplo: "fila tratar 20261128T120000-produto"
+
+  - nome: enviar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: envia carta para caixa(s) de cadeira ou grava micropublicação em componente:eventos
+    uso:
+      - "fila enviar <destinatario>... [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <ref>] [--responde <msgid>] [--de <remetente>]"
+      - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <chave>] [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
+    flags:
+      - flag: "--tipo <tipo>"
+        resumo: tipo da carta (padrão pedido na malha; afirmacao em componente:eventos)
+      - flag: "--assunto <texto>"
+        resumo: primeira linha ou assunto explícito da mensagem
+      - flag: "--corpo <texto>"
+        resumo: texto da mensagem (aceita -m, posicional final ou entrada padrão)
+      - flag: "--ref <chave>"
+        resumo: referência associada (em componente:eventos define o campo sobre quando é chave de ficha)
+      - flag: "--responde <id>"
+        resumo: msgid da carta respondida na malha ou origem do evento respondido
+      - flag: "--etiqueta <chave>"
+        resumo: chave de ficha em etiqueta para componente:eventos (repetível)
+      - flag: "--apoio <chave>"
+        resumo: evidência ou apoio em componente:eventos (repetível)
+      - flag: "--cita <chave>"
+        resumo: citação associada em componente:eventos
+      - flag: "--relacao atualiza|corrige|retrata"
+        resumo: relação com a mensagem anterior em componente:eventos (exige --responde)
+      - flag: "--de <remetente>"
+        resumo: remetente explícito (ex. automacao:<slug> dentro de automacao rodar)
+    exemplo: "fila enviar produto --tipo pedido --assunto \"revisar diff\" --corpo \"PR pronto\""
+
+  - nome: tipos
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista os tipos válidos de carta na malha
+    uso:
+      - "fila tipos"
+    exemplo: "fila tipos"
+
+  - nome: contestar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: envia contestação de indicador à cadeira que o configurou (fundamento na entrada padrão)
+    uso:
+      - "fila contestar <cadeira> --indicador <nome>"
+    flags:
+      - flag: "--indicador <nome>"
+        resumo: nome do indicador contestado
+    exemplo: "fila contestar metrica --indicador taxa-retrabalho"
+
+exemplos:
+  - "fila status"
+  - "fila ler --penduradas"

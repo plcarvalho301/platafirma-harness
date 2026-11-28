@@ -25,24 +25,22 @@ set -euo pipefail
 # bin/_sessao/longjob: um nivel a mais que bin/, entao lib/ fica dois
 # diretorios acima -- nao um.
 . "$(dirname "$(readlink -f "$0")")/../../lib/raizes.sh"
+. "$(dirname "$(readlink -f "$0")")/../../lib/ajuda/servir.sh"
 
 LOGDIR="${LONGJOB_LOGDIR:-$PLATAFIRMA_INSTANCIA/var/log/jobs}"
 mkdir -p "$LOGDIR"
 
 uso() {
-  cat >&2 <<'FIM'
-uso: (contrato herdado -- invoque por `sessao longjob ...`)
-  sessao longjob run <nome> <comando> [args...]   dispara; devolve nome da unit e caminho do log
-  sessao longjob list                             units platafirma-job-* ativas e falhadas
-  sessao longjob logs                             arquivos de log mais recentes
-  sessao longjob status <unit>                    estado da unit + últimas linhas do log; unit já coletada lê o evento de fim
-  sessao longjob log <unit> [n]                   últimas n linhas do log (default 40)
-  sessao longjob stop <unit>                      encerra a unit
-FIM
-  exit 2
+  ajuda_recusar_uso sessao longjob
 }
 
-cmd="${1:-}"; shift || uso
+ajuda_atender_se_pedida sessao longjob "$@"
+cmd="${1:-}"
+[ -n "$cmd" ] || ajuda_recusar_uso sessao longjob --regra "sessao longjob exige run, list, logs, status, log ou stop"
+case "$cmd" in
+  -*) ajuda_recusar_flag sessao longjob "$cmd" ;;
+esac
+shift
 
 case "$cmd" in
   run)

@@ -123,6 +123,8 @@ def test_release_promover_recusa_flag_sem_linha_texto_duplicada() -> None:
         ("repo", ("historico",), "historico", None),
         ("repo", ("diff",), "diff", None),
         ("repo", ("ler",), "ler", None),
+        ("repo", ("pr-ver",), "pr-ver", None),
+        ("repo", ("lock",), "lock", None),
         ("infra", ("medir", "banana"), "medir", "banana"),
         ("infra", ("limpeza", "corte-bruto"), "limpeza", "corte-bruto"),
         ("infra", ("agenda",), "agenda", None),

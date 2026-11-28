@@ -33,6 +33,15 @@ from pathlib import Path
 _REPO_REAL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_REAL / "lib"))
 
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
+
+_N_ARGS_COLETAR = 2
 from descanso import coletas, eventos  # noqa: E402
 from descanso.memoria import Fora, memoria_do_ambiente  # noqa: E402
 from descanso.publicar import Recusada, SemDestino, publicar  # noqa: E402
@@ -121,22 +130,39 @@ def ato_publicar(como_json: bool) -> int:
     return 0
 
 
-USO = "uso: descansar [encerrar] [--json] · descansar publicar [--json]  (mensagem JSON na entrada padrão)"
-
-
 def main(argv: list[str]) -> int:
+    if len(argv) == _N_ARGS_COLETAR and argv[0] == "_coletar":
+        return ato_coletar(argv[1])
+
+    rc_ajuda = atender_ajuda_se_pedida("descansar", argv)
+    if rc_ajuda is not None:
+        return rc_ajuda
+
     como_json = "--json" in argv
     args = [a for a in argv if a != "--json"]
-    if args and args[0] in ("-h", "--help", "--ajuda"):
-        print(USO)
-        return 0
-    if not args or args[0] == "encerrar":
-        return ato_encerrar(como_json) if len(args) <= 1 else _sai(USO, 2, como_json)
-    if args[0] == "publicar" and len(args) == 1:
-        return ato_publicar(como_json)
-    if args[0] == "_coletar" and len(args) == 2:
-        return ato_coletar(args[1])
-    return _sai(f"ato desconhecido: {args[0]!r}\n{USO}", 2, como_json)
+    if not args:
+        return ato_encerrar(como_json)
+
+    primeiro = args[0]
+    if primeiro.startswith("-"):
+        return recusar_flag("descansar", "encerrar", primeiro)
+
+    if primeiro in ("encerrar", "publicar"):
+        for tok in args[1:]:
+            if tok.startswith("-"):
+                return recusar_flag("descansar", primeiro, tok)
+        if len(args) > 1:
+            return recusar_uso(
+                "descansar",
+                primeiro,
+                DetalheRecusaUso(
+                    recebido=" ".join(args[1:]),
+                    regra=f"descansar {primeiro} não aceita argumentos posicionais",
+                ),
+            )
+        return ato_encerrar(como_json) if primeiro == "encerrar" else ato_publicar(como_json)
+
+    return recusar_ato("descansar", primeiro)
 
 
 if __name__ == "__main__":

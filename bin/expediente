@@ -10,9 +10,10 @@
 # escreve: registro do pacote servido (sessao.fita/pacote/peca_servida — transição, direto); no oplog, sessao_aberta e a sessao_encerrada abandonada das sessões paradas do mesmo sujeito (S4335); nada em rotear|catalogo
 # consome: sessao, persona, mesa, fila, schema casa (processos de rotina)
 # ambiente: PF_CADEIRA (opcional quando passada como argumento), PF_SESSAO e PF_ORDEM_ID (origem: verbo `sessao abrir`), PF_SUPERFICIE[=desconhecida] e PF_FITA (origem: superfície), PF_PODA[=1], PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_BIN[=bin/ da própria release] (só teste com stub), PF_ORIGEM_SESSAO (só lida no perfil cadeirinha), SESSAO_PG_PORT[=5437]; SESSAO_PG_PASSWORD entra por `seg segredo ler`
-# depende: sessao, persona, mesa, fila, seg (segredo do registro), comum/hash_servido, lib/uso, lib/abertura, lib/postura, tokenizador da casa
+# depende: sessao, persona, mesa, fila, seg (segredo do registro), comum/hash_servido, lib/ajuda, lib/abertura, lib/postura, tokenizador da casa
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -63,9 +64,15 @@ from abertura.rotinas import (
     formatar_rotinas,
     rotinas as carregar_rotinas,
 )
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
 from postura.casa import Ligacoes, SemBanco
 from postura.lousa import lousa_do_ambiente
-from uso import Uso
 
 try:
     from raizes import instancia
@@ -1099,65 +1106,87 @@ def imprime_texto(pac: dict) -> int:
 
 
 # ------------------------------------------------------------------ CLI / main
+class _ErroParseExpediente(Exception):
+    """Erro de sintaxe de argparse capturado sem despejar manual próprio."""
+
+
+class _ParserExpediente(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise _ErroParseExpediente(message)
+
+
+def _flag_desconhecida_exp(parser: argparse.ArgumentParser, tokens: list[str]) -> str | None:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            break
+        if tok.startswith("-") and tok != "-":
+            opt = tok.split("=", 1)[0]
+            acao = parser._option_string_actions.get(opt)
+            if acao is None:
+                return tok
+            if "=" not in tok and acao.nargs != 0:
+                salto = acao.nargs if isinstance(acao.nargs, int) else 1
+                idx += 1 + salto
+                continue
+        idx += 1
+    return None
+
+
 def main() -> int:
     argv = sys.argv[1:]
-    como_json = "--json" in argv
-
-    parser = Uso(
-        descricao="monta a abertura da sessão (roteiro, rotinas e pauta) e o perfil cadeirinha",
-        saidas="0 ok · 2 uso / nome fora do vocabulário · 3 sem cadeira",
-    )
-    atos = parser.atos()
-
-    p_montar = atos.novo("montar", "monta o pacote da abertura (roteiro, rotinas e pauta) ou do perfil cadeirinha")
-    p_montar.add_argument("cadeira", nargs="?", default=None, help="slug ou nome alternativo da cadeira (fallback PF_CADEIRA)")
-    p_montar.add_argument("--chapeu", metavar="<slug>", help="slug ou nome alternativo do chapéu")
-    p_montar.add_argument("--sem-acervo", action="store_true", help="omite a consulta ao acervo (perfil cadeirinha)")
-    p_montar.add_argument("--perfil", choices=PERFIS, default="cadeira",
-                          help="cadeira (o padrão) ou cadeirinha: a lente sem a conduta, para quem trabalha por delegação")
-    p_montar.add_argument("--modo", metavar="<slug>", help="o modo do agente (só com --perfil cadeirinha)")
-    p_montar.add_argument("--regua", nargs=2, metavar=("<espécie>", "<chave>"),
-                          help="a régua que o agente aplica (só em revisar e avaliar)")
-    p_montar.add_argument("--json", action="store_true", help="saída em formato JSON")
-
-    p_rotear = atos.novo("rotear", "só o roteador: pergunta → chapéu, com via (determinístico, semântico, fallback)")
-    p_rotear.add_argument("--json", action="store_true", help="saída em formato JSON")
-
-    p_catalogo = atos.novo("catalogo", "as peças do catálogo e metadados")
-    p_catalogo.add_argument("--perfil", choices=PERFIS, default="cadeira", help="as linhas do perfil")
-    p_catalogo.add_argument("--json", action="store_true", help="saída em formato JSON")
-
-    if not argv:
-        parser.error("falta o ato")
+    rc_ajuda = atender_ajuda_se_pedida("expediente", argv)
+    if rc_ajuda is not None:
+        return rc_ajuda
 
     primeiro = argv[0]
-    if primeiro in ("-h", "--help", "--ajuda"):
-        parser.print_help(sys.stdout)
-        sys.exit(0)
-
+    if primeiro.startswith("-"):
+        return recusar_flag("expediente", None, primeiro)
     if primeiro not in ("montar", "rotear", "catalogo"):
-        if como_json:
-            print(json.dumps({"erro": f"ato desconhecido: '{primeiro}'"}, ensure_ascii=False))
-            sys.exit(2)
-        parser.error(f"ato desconhecido: '{primeiro}'")
+        return recusar_ato("expediente", primeiro)
 
-    args = parser.parse_args()
+    p = _ParserExpediente(prog=f"expediente {primeiro}", add_help=False)
+    if primeiro == "montar":
+        p.add_argument("cadeira", nargs="?", default=None)
+        p.add_argument("--chapeu", default=None)
+        p.add_argument("--sem-acervo", action="store_true")
+        p.add_argument("--perfil", choices=PERFIS, default="cadeira")
+        p.add_argument("--modo", default=None)
+        p.add_argument("--regua", nargs=2, default=None)
+        p.add_argument("--json", action="store_true")
+    elif primeiro == "rotear":
+        p.add_argument("--json", action="store_true")
+    elif primeiro == "catalogo":
+        p.add_argument("--perfil", choices=PERFIS, default="cadeira")
+        p.add_argument("--json", action="store_true")
 
-    if args.ato == "catalogo":
+    resto = argv[1:]
+    flag_desc = _flag_desconhecida_exp(p, resto)
+    if flag_desc is not None:
+        return recusar_flag("expediente", primeiro, flag_desc)
+    try:
+        args, sobra = p.parse_known_args(resto)
+    except _ErroParseExpediente as exc:
+        return recusar_uso("expediente", primeiro, DetalheRecusaUso(recebido=" ".join(resto) or None, regra=str(exc)))
+    if sobra:
+        if sobra[0].startswith("-"):
+            return recusar_flag("expediente", primeiro, sobra[0])
+        return recusar_uso("expediente", primeiro, DetalheRecusaUso(recebido=sobra[0]))
+
+    if primeiro == "catalogo":
         return ato_catalogo(como_json=args.json, perfil=args.perfil)
-    elif args.ato == "rotear":
+    if primeiro == "rotear":
         return ato_rotear(como_json=args.json)
-    elif args.ato == "montar":
-        return ato_montar(
-            cadeira_arg=args.cadeira,
-            chapeu_forcado=args.chapeu,
-            sem_acervo=args.sem_acervo,
-            como_json=args.json,
-            perfil=args.perfil,
-            modo=args.modo,
-            regua=args.regua,
-        )
-    return 2
+    return ato_montar(
+        cadeira_arg=args.cadeira,
+        chapeu_forcado=args.chapeu,
+        sem_acervo=args.sem_acervo,
+        como_json=args.json,
+        perfil=args.perfil,
+        modo=args.modo,
+        regua=args.regua,
+    )
 
 
 if __name__ == "__main__":

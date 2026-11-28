@@ -2,6 +2,7 @@
 # mesa — grava e lê o trabalho da cadeira na lousa, pela chave do trabalho
 # capacidade: memoria
 # dono: gestao-estrategica
+# atos: ver (leitura, trabalho), item (escrita, trabalho), corpo (escrita, trabalho), fez (escrita, trabalho)
 """Verbo `mesa` da casa nova (story 4366, feature 4269).
 
 Expõe `item`, `corpo`, `fez` e `ver`, sem atos de caderno. Grava e lê o trabalho da
@@ -29,6 +30,13 @@ _REPO_REAL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_REAL / "lib"))
 
 from abertura.pauta import ler_estados_de_cards, sanear_itens_da_lousa
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
 from postura.lousa import (
     TETO_CORPO_CHARS,
     CorpoExcedido,
@@ -45,7 +53,35 @@ from postura.lousa import (
     validar_teto_corpo,
 )
 
-ATOS_VALIDOS = ("item", "corpo", "fez", "ver")
+ATOS_VALIDOS = ("ver", "item", "corpo", "fez")
+
+
+class _ErroParseMesa(Exception):
+    """Erro de sintaxe de argparse capturado sem imprimir uso próprio."""
+
+
+class _ParserMesa(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise _ErroParseMesa(message)
+
+
+def _flag_desconhecida_mesa(parser: argparse.ArgumentParser, tokens: list[str]) -> str | None:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            break
+        if tok.startswith("-") and tok != "-":
+            opt = tok.split("=", 1)[0]
+            acao = parser._option_string_actions.get(opt)
+            if acao is None:
+                return tok
+            if "=" not in tok and acao.nargs != 0:
+                salto = acao.nargs if isinstance(acao.nargs, int) else 1
+                idx += 1 + salto
+                continue
+        idx += 1
+    return None
 
 
 def _erro(msg: str, codigo: int, *, como_json: bool) -> int:
@@ -57,10 +93,18 @@ def _erro(msg: str, codigo: int, *, como_json: bool) -> int:
 
 
 def _parsear_e_cadeira(parser: argparse.ArgumentParser, argv: list[str]) -> tuple[argparse.Namespace | None, str, int]:
+    ato = parser.prog.split()[-1]
+    flag_desc = _flag_desconhecida_mesa(parser, argv)
+    if flag_desc is not None:
+        return None, "", recusar_flag("mesa", ato, flag_desc)
     try:
-        args = parser.parse_args(argv)
-    except SystemExit as exc:
-        return None, "", int(exc.code) if isinstance(exc.code, int) else 2
+        args, sobra = parser.parse_known_args(argv)
+    except _ErroParseMesa as exc:
+        return None, "", recusar_uso("mesa", ato, DetalheRecusaUso(recebido=" ".join(argv) or None, regra=str(exc)))
+    if sobra:
+        if sobra[0].startswith("-"):
+            return None, "", recusar_flag("mesa", ato, sobra[0])
+        return None, "", recusar_uso("mesa", ato, DetalheRecusaUso(recebido=sobra[0]))
     cadeira = (args.cadeira or os.environ.get("PF_CADEIRA") or "").strip()
     if not cadeira:
         rc = _erro("sem cadeira: informe --cadeira ou PF_CADEIRA", 2, como_json=bool(args.como_json))
@@ -208,7 +252,7 @@ def _resolver_chave_e_existente(
 
 
 def _parser_com_alvo(prog: str) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=prog, add_help=True)
+    parser = _ParserMesa(prog=prog, add_help=False)
     parser.add_argument("alvo", nargs="?")
     parser.add_argument("--card", dest="card")
     parser.add_argument("--turno", dest="turno")
@@ -228,7 +272,7 @@ def _imprimir_item(item: ItemDeTrabalho, *, como_json: bool, com_corpo: bool = F
 
 
 def _parser_item() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="mesa item", add_help=True)
+    parser = _ParserMesa(prog="mesa item", add_help=False)
     parser.add_argument("--card", dest="card")
     parser.add_argument("--turno", dest="turno")
     parser.add_argument("--estagio", dest="estagio")
@@ -464,11 +508,13 @@ def _ato_ver(argv: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    como_json = "--json" in args
-    if not args or args[0] in ("-h", "--help"):
-        print(f"uso: mesa <{'|'.join(ATOS_VALIDOS)}> [opções]")
-        return 0
+    rc_ajuda = atender_ajuda_se_pedida("mesa", args)
+    if rc_ajuda is not None:
+        return rc_ajuda
+
     ato, resto = args[0], args[1:]
+    if ato.startswith("-"):
+        return recusar_flag("mesa", None, ato)
     if ato == "item":
         return _ato_item(resto)
     if ato == "corpo":
@@ -477,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
         return _ato_fez(resto)
     if ato == "ver":
         return _ato_ver(resto)
-    return _erro(f"ato desconhecido '{ato}' (atos disponíveis: {', '.join(ATOS_VALIDOS)})", 2, como_json=como_json)
+    return recusar_ato("mesa", ato)
 
 
 if __name__ == "__main__":

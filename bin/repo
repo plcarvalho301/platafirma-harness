@@ -3153,14 +3153,20 @@ print("|".join([d.get("state") or "", ramo, (d.get("headRefOid") or "")[:7], aut
 
 ato_pr_ver() {
   local nome="${1:-}" num="${2:-}" c checks=0 log=0
-  [ -n "$num" ] || morre "falta o numero do PR" 2
-  case "$num" in *[!0-9]*) morre "numero de PR invalido: '$num'" 2 ;; esac
+  [ -n "$nome" ] || ajuda_recusar_uso repo pr-ver --regra "pr-ver exige <repo> e <num>"
+  case "$nome" in -*) ajuda_recusar_flag repo pr-ver "$nome" ;; esac
+  [ -n "$num" ] || ajuda_recusar_uso repo pr-ver --recebido "$nome" --regra "falta o número do PR"
+  case "$num" in
+    -*) ajuda_recusar_flag repo pr-ver "$num" ;;
+    *[!0-9]*) ajuda_recusar_uso repo pr-ver --recebido "$num" --regra "número de PR inválido: '$num'" ;;
+  esac
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
       --checks) checks=1; shift ;;
       --log) checks=1; log=1; shift ;;
-      *) morre "argumento nao reconhecido: '$1'" 2 ;;
+      -*) ajuda_recusar_flag repo pr-ver "$1" ;;
+      *) ajuda_recusar_uso repo pr-ver --recebido "$1" --regra "argumento excedente: '$1'" ;;
     esac
   done
   tem_gh
@@ -4732,23 +4738,23 @@ ato_lock() {
       --conferir) conferir=1; shift ;;
       --atualizar-tudo) ATUALIZAR_TUDO=1; shift ;;
       --atualizar)
-        [ $# -ge 2 ] || morre "--atualizar pede um pacote (nome ou nome@versão)" 2
+        [ $# -ge 2 ] || ajuda_recusar_uso repo lock --recebido "--atualizar" --regra "--atualizar pede um pacote (nome ou nome@versão)"
         atualizar+=("$2"); shift 2 ;;
-      -*) morre "opção desconhecida: '$1'" 2 ;;
+      -*) ajuda_recusar_flag repo lock "$1" ;;
       *)
         if [ -z "$repo" ]; then
           repo="$1"
         elif [ -z "$projeto" ]; then
           projeto="$1"
         else
-          morre "argumento excedente: '$1'" 2
+          ajuda_recusar_uso repo lock --recebido "$1" --regra "argumento excedente: '$1'"
         fi
         shift
         ;;
     esac
   done
   [ -n "$repo" ] && [ -n "$projeto" ] \
-    || morre "repo e projeto são obrigatórios para lock (ex.: repo lock platafirma-harness venvs/acervo)" 2
+    || ajuda_recusar_uso repo lock --recebido "${repo:-}" --regra "repo e projeto são obrigatórios para lock (ex.: repo lock platafirma-harness venvs/acervo)"
   if [ "$ATUALIZAR_TUDO" -eq 1 ]; then
     [ "$conferir" -eq 0 ] || morre "--atualizar-tudo e --conferir não se combinam: conferir só mede" 2
     [ "${#atualizar[@]}" -eq 0 ] || morre "--atualizar-tudo e --atualizar não se combinam: tudo já inclui o pacote" 2

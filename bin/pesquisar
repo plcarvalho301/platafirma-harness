@@ -18,6 +18,118 @@ import sys
 RAIZ = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if RAIZ not in sys.path:
     sys.path.insert(0, RAIZ)
+_LIB = os.path.join(RAIZ, "lib")
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
+
+ATOS_NOMES = (
+    "consultar",
+    "resolver",
+    "ler",
+    "percorrer",
+    "coletar",
+    "historico",
+    "manifesto",
+    "exportar",
+    "citacoes",
+    "saude",
+)
+
+
+class _ErroParsePesquisar(Exception):
+    """Erro de sintaxe de argparse capturado sem imprimir uso próprio."""
+
+
+class _ParserPesquisar(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise _ErroParsePesquisar(message)
+
+
+def _construir_parser_ato(ato: str) -> _ParserPesquisar:
+    p = _ParserPesquisar(prog=f"pesquisar {ato}", add_help=False)
+    p.add_argument("--trabalho", default=None)
+    p.add_argument("--json", action="store_true", default=True)
+    p.add_argument("--md", action="store_true")
+    p.add_argument("resto", nargs="*")
+    p.add_argument("-k", type=int, default=8)
+    p.add_argument("--cat", default="geral")
+    p.add_argument("--desde", type=int, default=None)
+    p.add_argument("--idioma", default="auto")
+    p.add_argument("--foco", default=None)
+    p.add_argument("--render", action="store_true")
+    p.add_argument("--max-chars", dest="max_chars", type=int, default=6000)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--em", default=None)
+    p.add_argument("--salvar", action="store_true")
+    p.add_argument("--imagens", action="store_true")
+    p.add_argument("--integral", action="store_true")
+    p.add_argument("--esperar", default=None)
+    p.add_argument("--rede", action="store_true")
+    p.add_argument("--para", default=None)
+    p.add_argument("--excluir", action="append", default=[])
+    p.add_argument("--juntar", default=None)
+    p.add_argument("--completo", action="store_true")
+    p.add_argument("--dominio", action="append", default=[])
+    p.add_argument("--profundidade", type=int, default=3)
+    p.add_argument("--teto", type=int, default=100)
+    p.add_argument("--intervalo", type=float, default=0.2)
+    p.add_argument("--linhas", default=None)
+    p.add_argument("--paginas", default=None)
+    p.add_argument("--max-bytes", dest="max_bytes", type=int, default=None)
+    p.add_argument("--inteiro", action="store_true")
+    p.add_argument("--modo", default=None)
+    p.add_argument("--dpi", type=int, default=None)
+    p.add_argument("--encoding", default=None)
+    return p
+
+
+def _despachar_ajuda_e_forma(argv_lista: list[str]) -> int | None:
+    rc_ajuda = atender_ajuda_se_pedida("pesquisar", argv_lista)
+    if rc_ajuda is not None:
+        return rc_ajuda
+    ato = argv_lista[0]
+    if ato.startswith("-"):
+        return recusar_flag("pesquisar", None, ato)
+    if ato == "verificar":
+        prox = f"pesquisar citacoes {' '.join(argv_lista[1:])}".strip()
+        envelope_recusa = {
+            "erro": {
+                "codigo": "ato-desconhecido",
+                "onde": "pesquisar",
+                "recebido": "verificar",
+                "regra": "politica:0011 §Atos",
+                "cura": "A operação de conferência de citações chama-se `citacoes`; `verificar` é ato do catálogo.",
+                "proximo": prox,
+            }
+        }
+        sys.stderr.write(json.dumps(envelope_recusa, ensure_ascii=False) + "\n")
+        return 2
+    if ato not in ATOS_NOMES:
+        return recusar_ato("pesquisar", ato)
+    parser = _construir_parser_ato(ato)
+    try:
+        _, sobra = parser.parse_known_args(argv_lista[1:])
+    except _ErroParsePesquisar as exc:
+        return recusar_uso("pesquisar", ato, DetalheRecusaUso(recebido=" ".join(argv_lista[1:]) or None, regra=str(exc)))
+    if sobra:
+        for tok in sobra:
+            if tok.startswith("-"):
+                return recusar_flag("pesquisar", ato, tok)
+    return None
+
+
+if __name__ == "__main__":
+    _rc_ajuda_forma = _despachar_ajuda_e_forma(sys.argv[1:])
+    if _rc_ajuda_forma is not None:
+        sys.exit(_rc_ajuda_forma)
 
 # Fora do ar por ordem do dono (27/11/2026). A coleta roda na conta claudinho, sem isolamento:
 # o navegador executa codigo de terceiro dentro dela, e a guarda de rede nao alcanca o Chromium

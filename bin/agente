@@ -26,11 +26,12 @@
 # consome: sessao, expediente, seg, ollama
 # ambiente: PF_SUJEITO (a pessoa em nome de quem o agente roda; obrigatoria em rodar; porta) · PF_SESSAO (a sessao de quem chamou; obrigatoria em rodar; porta) · PF_CADEIRA (porta) · PF_ORDEM_ID (porta) · PF_POSTO (opcional; padrao <bancada>/platafirma-posto, onde estao as declaracoes) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_CLAUDE_BIN (opcional; padrao o binario da trava em <release>/venv/claude-code, lib/claude_cli.py; so teste com stub) · PF_AGY_BIN (opcional; padrao ~/.local/bin/agy da conta; so teste com stub) · OLLAMA_BASE_URL (opcional; o ollama local) · PLATAFIRMA_INSTANCIA (opcional; padrao /srv/platafirma/casa; var/log/agente e var/log/seg)
 # escrita: projetar grava .claude/agents/<slug>.md no posto; rodar grava a chave da sessao filha (sessao abrir) e uma linha em var/log/agente/; nada em listar|ler|projetar --conferir
-# depende: sessao, expediente, lib/raizes, lib/uso, lib/transcript, pyyaml (venv harness)
+# depende: sessao, expediente, lib/raizes, lib/ajuda, lib/transcript, pyyaml (venv harness)
 # conforme: parcial — agendado espera o `automacao --roda agente:<slug>` (#3186); `sessao longjob` ja herda os atributos da chave
 #
 from __future__ import annotations
 
+import argparse
 import base64
 import contextlib
 import difflib
@@ -53,8 +54,14 @@ _AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(_AQUI.parent / "lib"))
 import raizes  # noqa: E402
 import claude_cli  # noqa: E402  (o CLI vem da trava da release, #2856 linha 248)
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
 import transcript  # noqa: E402  (a régua de tokens da fita, a mesma do descansar)
-import uso  # noqa: E402
 import yaml  # noqa: E402
 import federacao  # noqa: E402  (a ligação consultada paga pelo crédito de API)
 import modos as modos_casa  # noqa: E402
@@ -1520,46 +1527,93 @@ def medir_cache() -> int:
     return 0 if all(m["exit"] == 0 and m["usage"] and not m["is_error"] for m in medidas) else 5
 
 
+ATOS_AGENTE = ("listar", "ler", "rodar", "projetar", "medir-federacao", "medir-cache")
+
+
+class _ErroParseAgente(Exception):
+    """Erro de sintaxe de argparse capturado sem despejar uso manual."""
+
+
+class _ParserAgente(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise _ErroParseAgente(message)
+
+
+def _flag_desconhecida_agente(parser: argparse.ArgumentParser, tokens: list[str]) -> str | None:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            break
+        if tok.startswith("-") and tok != "-":
+            opt = tok.split("=", 1)[0]
+            acao = parser._option_string_actions.get(opt)
+            if acao is None:
+                return tok
+            if "=" not in tok and acao.nargs != 0:
+                salto = acao.nargs if isinstance(acao.nargs, int) else 1
+                idx += 1 + salto
+                continue
+        idx += 1
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    uso.intercepta(argv, fonte=__file__)
-    p = uso.Uso(descricao="a caixa de especialistas: lista, projeta e roda quem pensa, com modelo, ferramentas e teto fixos")
-    atos = p.atos()
-    a = atos.novo("listar", "as declarações do posto, uma por linha")
-    a.add_argument("--modelo", choices=FAMILIAS, default=None)
-    a.add_argument("--modo", default=None)
-    a.add_argument("--json", action="store_true")
-    a = atos.novo("ler", "a declaração inteira de um especialista")
-    a.add_argument("slug")
-    a = atos.novo("rodar", "abre a sessão filha, monta a lente e chama o modelo na conta dele (tarefa em stdin)")
-    a.add_argument("slug")
-    a.add_argument("--cadeira", default=None)
-    a.add_argument("--chapeu", default=None)
-    a.add_argument("--ligacao", choices=("consultado", "agendado"), default="consultado",
-                   help="por onde a tarefa entra; a automação passa agendado")
-    a.add_argument("--peca", action="append", default=None, metavar="<nome>=<arquivo>",
-                   help="troca o conteúdo da peça da lente pelo do arquivo; <nome>= tira a peça (par mínimo)")
-    a.add_argument("--anexo", action="append", default=None, metavar="<imagem>",
-                   help="põe a imagem em linha na mensagem (só Claude): no lugar de [[anexo:N]] na tarefa, ou antes do texto")
-    a.add_argument("--json", action="store_true")
-    a = atos.novo("projetar", "gera as projeções do provedor; --conferir só mede")
-    a.add_argument("--conferir", action="store_true")
-    a.add_argument("--base", default=None)
-    a = atos.novo("medir-federacao", "o gate da federação consultada: claude -p pela conta agente-consultado, sem agente")
-    a.add_argument("--espera", type=int, default=0, metavar="<segundos>",
-                   help="manda a segunda mensagem depois da espera, no mesmo processo, e confere o jti")
-    a.add_argument("--json", action="store_true")
-    atos.novo("medir-cache", "mede cache com prefixo próprio em duas famílias, sem ferramentas")
-    ns = p.parse_args(argv)
-    if ns.ato == "medir-cache":
+    rc_ajuda = atender_ajuda_se_pedida("agente", argv)
+    if rc_ajuda is not None:
+        return rc_ajuda
+
+    ato = argv[0]
+    if ato.startswith("-"):
+        return recusar_flag("agente", None, ato)
+    if ato not in ATOS_AGENTE:
+        return recusar_ato("agente", ato)
+
+    p = _ParserAgente(prog=f"agente {ato}", add_help=False)
+    if ato == "listar":
+        p.add_argument("--modelo", choices=FAMILIAS, default=None)
+        p.add_argument("--modo", default=None)
+        p.add_argument("--json", action="store_true")
+    elif ato == "ler":
+        p.add_argument("slug")
+    elif ato == "rodar":
+        p.add_argument("slug")
+        p.add_argument("--cadeira", default=None)
+        p.add_argument("--chapeu", default=None)
+        p.add_argument("--ligacao", choices=("consultado", "agendado"), default="consultado")
+        p.add_argument("--peca", action="append", default=None)
+        p.add_argument("--anexo", action="append", default=None)
+        p.add_argument("--json", action="store_true")
+    elif ato == "projetar":
+        p.add_argument("--conferir", action="store_true")
+        p.add_argument("--base", default=None)
+    elif ato == "medir-federacao":
+        p.add_argument("--espera", type=int, default=0)
+        p.add_argument("--json", action="store_true")
+
+    resto = argv[1:]
+    flag_desc = _flag_desconhecida_agente(p, resto)
+    if flag_desc is not None:
+        return recusar_flag("agente", ato, flag_desc)
+    try:
+        ns, sobra = p.parse_known_args(resto)
+    except _ErroParseAgente as exc:
+        return recusar_uso("agente", ato, DetalheRecusaUso(recebido=" ".join(resto) or None, regra=str(exc)))
+    if sobra:
+        if sobra[0].startswith("-"):
+            return recusar_flag("agente", ato, sobra[0])
+        return recusar_uso("agente", ato, DetalheRecusaUso(recebido=sobra[0]))
+
+    if ato == "medir-cache":
         return medir_cache()
-    if ns.ato == "medir-federacao":
+    if ato == "medir-federacao":
         return ato_medir_federacao(ns.espera, ns.json)
-    if ns.ato == "listar":
+    if ato == "listar":
         return ato_listar(ns.modelo, ns.modo, ns.json)
-    if ns.ato == "ler":
+    if ato == "ler":
         return ato_ler(ns.slug)
-    if ns.ato == "rodar":
+    if ato == "rodar":
         return ato_rodar(ns.slug, ns.cadeira, ns.chapeu, ns.json, ns.ligacao, ns.peca, ns.anexo)
     return ato_projetar(ns.conferir, ns.base)
 

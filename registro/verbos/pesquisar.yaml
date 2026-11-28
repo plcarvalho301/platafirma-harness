@@ -1,0 +1,178 @@
+verbo: pesquisar
+resumo: pesquisa a web aberta com procedência, lê páginas ou custódia, resolve identificadores e confere citações
+
+operacoes:
+  - nome: consultar
+    ato_catalogo: consultar
+    escrita: false
+    resumo: executa busca web categorizada e registra resultados no trabalho da sessão
+    uso:
+      - "pesquisar consultar \"<consulta>\" [-k <n>] [--cat geral|ciencia|codigo|social] [--desde <AAAA>] [--idioma pt|en|auto] [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "-k <n>"
+        resumo: número máximo de resultados devolvidos (padrão 8)
+      - flag: "--cat geral|ciencia|codigo|social"
+        resumo: categoria da busca (padrão geral)
+      - flag: "--desde <AAAA>"
+        resumo: restringe resultados a partir do ano informado
+      - flag: "--idioma pt|en|auto"
+        resumo: preferência de idioma da consulta
+      - flag: "--trabalho <slug>"
+        resumo: nome do trabalho de custódia em var/pesquisa
+      - flag: "--md"
+        resumo: formata a saída em Markdown legível
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON (padrão)
+    exemplo: "pesquisar consultar \"RFC 9110 HTTP semantics\" --cat codigo"
+
+  - nome: resolver
+    ato_catalogo: consultar
+    escrita: false
+    resumo: resolve metadados oficiais de domínio, DOI, ISBN, CNPJ ou ORCID
+    uso:
+      - "pesquisar resolver <dominio|doi|isbn|cnpj|orcid> <identificador> [--completo] [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--completo"
+        resumo: devolve todos os campos brutos retornados pela fonte oficial
+      - flag: "--trabalho <slug>"
+        resumo: nome do trabalho de custódia
+      - flag: "--md"
+        resumo: formata a saída em Markdown
+      - flag: "--json"
+        resumo: emite o envelope em JSON
+    exemplo: "pesquisar resolver doi 10.1145/3442188.3445922"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê página por URL (HTTP ou navegador) ou abre arquivo já custodiado no trabalho
+    uso:
+      - "pesquisar ler <url> [--foco \"<pergunta>\"] [--render] [--esperar \"<seletor>\"] [--rede] [--max-chars <n>] [--offset <n>] [--imagens] [--integral] [--md|--json]"
+      - "pesquisar ler <pesquisa:trabalho/arq> [--linhas <faixa>] [--paginas <faixa>] [--max-bytes <n>] [--modo texto|pagina|sumario] [--dpi <n>] [--encoding <enc>] [--inteiro]"
+    flags:
+      - flag: "--foco \"<pergunta>\""
+        resumo: orienta o recorte da página para a pergunta informada
+      - flag: "--render"
+        resumo: abre a página via navegador headless
+      - flag: "--esperar \"<seletor>\""
+        resumo: aguarda seletor CSS antes de capturar (implica --render)
+      - flag: "--rede"
+        resumo: captura requisições de dados feitas pela página (implica --render)
+      - flag: "--max-chars <n>"
+        resumo: limita caracteres devolvidos do texto extraído (padrão 6000)
+      - flag: "--offset <n>"
+        resumo: deslocamento inicial para leitura paginada
+      - flag: "--imagens"
+        resumo: preserva referências de imagens extraídas
+      - flag: "--integral"
+        resumo: devolve o Markdown completo sem poda
+      - flag: "--linhas <faixa>"
+        resumo: seleciona linhas na leitura de arquivo custodiado
+      - flag: "--paginas <faixa>"
+        resumo: seleciona páginas de PDF custodiado
+      - flag: "--inteiro"
+        resumo: lê arquivo custodiado sem corte até o teto
+    exemplo: "pesquisar ler https://www.rfc-editor.org/rfc/rfc9110"
+
+  - nome: percorrer
+    ato_catalogo: consultar
+    escrita: true
+    resumo: percorre sítio em largura por HTTP respeitando robots.txt e grava grafo.jsonl
+    uso:
+      - "pesquisar percorrer <semente> [--dominio <host>]... [--profundidade <n>] [--teto <n>] [--intervalo <s>] [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--dominio <host>"
+        resumo: restringe a travessia aos hosts permitidos (repetível)
+      - flag: "--profundidade <n>"
+        resumo: profundidade máxima de links a partir da semente (padrão 3)
+      - flag: "--teto <n>"
+        resumo: número máximo de URLs visitadas (padrão 100)
+      - flag: "--intervalo <s>"
+        resumo: espera mínima em segundos entre pedidos ao mesmo host (padrão 0.2)
+    exemplo: "pesquisar percorrer https://docs.python.org/3/ --profundidade 2 --teto 50"
+
+  - nome: coletar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: baixa e custodia bruto íntegro de uma ou mais URLs no manifesto do trabalho
+    uso:
+      - "pesquisar coletar <url>... [--imagens] [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--imagens"
+        resumo: coleta também ativos de imagem referenciados
+      - flag: "--trabalho <slug>"
+        resumo: nome do trabalho de custódia
+    exemplo: "pesquisar coletar https://example.org/relatorio.pdf"
+
+  - nome: historico
+    ato_catalogo: consultar
+    escrita: false
+    resumo: consulta capturas no Wayback Machine ou lê a captura mais próxima de uma data
+    uso:
+      - "pesquisar historico <url> [--em <AAAA-MM-DD> [--foco \"<pergunta>\"] [--max-chars <n>] [--offset <n>] [--integral]] [--salvar] [--md|--json]"
+    flags:
+      - flag: "--em <AAAA-MM-DD>"
+        resumo: lê o conteúdo da captura arquivada mais próxima da data
+      - flag: "--salvar"
+        resumo: solicita arquivamento atual da URL quando aplicável
+      - flag: "--integral"
+        resumo: devolve a captura lida sem poda
+    exemplo: "pesquisar historico https://example.org --em 2024-01-15"
+
+  - nome: manifesto
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista todos os artefatos, hashes e URLs custodiados no trabalho atual
+    uso:
+      - "pesquisar manifesto [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--trabalho <slug>"
+        resumo: seleciona o trabalho cujo manifesto será lido
+      - flag: "--md"
+        resumo: formata o manifesto em Markdown
+    exemplo: "pesquisar manifesto --md"
+
+  - nome: exportar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: exporta o último bruto íntegro de cada URL do trabalho para pasta de destino
+    uso:
+      - "pesquisar exportar [--para <rotulo>] [--excluir <regex>]... [--juntar <modo>] [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--para <rotulo>"
+        resumo: rótulo ou pasta de destino da exportação
+      - flag: "--excluir <regex>"
+        resumo: ignora URLs que casem com a expressão regular (repetível)
+      - flag: "--juntar <modo>"
+        resumo: consolida arquivos exportados conforme o modo pedido
+    exemplo: "pesquisar exportar --para dossie"
+
+  - nome: citacoes
+    ato_catalogo: verificar
+    escrita: false
+    resumo: confere citações e URLs de um relatório contra o manifesto custodiado
+    uso:
+      - "pesquisar citacoes <relatorio> [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--trabalho <slug>"
+        resumo: trabalho de custódia contra o qual conferir o relatório
+      - flag: "--md"
+        resumo: formata o parecer em Markdown
+    exemplo: "pesquisar citacoes relatorio.md"
+
+  - nome: saude
+    ato_catalogo: verificar
+    escrita: false
+    resumo: verifica disponibilidade dos motores e dependências locais de pesquisa
+    uso:
+      - "pesquisar saude [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--md"
+        resumo: formata o diagnóstico em Markdown
+      - flag: "--json"
+        resumo: emite o diagnóstico em JSON
+    exemplo: "pesquisar saude"
+
+exemplos:
+  - "pesquisar consultar \"norma técnica ABNT\" --cat geral"
+  - "pesquisar resolver doi 10.1038/nature14539"

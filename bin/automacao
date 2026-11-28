@@ -27,11 +27,12 @@
 # consome: motor_acervo@platafirma-conhecimento/rag/motor_acervo/openapi/acervo-escrita.yaml >=1.1.0, tarefas, agente
 # ambiente: MOTOR_ACERVO_URL (opcional; endereco do motor do acervo, vale a primeira entre esta, RAG_API_URL e RAG_API_BASE; sem nenhuma, vale enderecos.api_acervo do registro das instancias; verbo) · RAG_API_URL (opcional; idem; verbo) · RAG_API_BASE (opcional; idem; verbo) · RAG_TIMEOUT_S (opcional; segundos por chamada ao acervo, padrao 10; verbo) · RAG_API_TOKEN (opcional; segredo, nunca impresso; vem do EnvironmentFile do ops) · PF_CADEIRA (opcional; autor e ator quando o autor nao vem em --autor; porta) · PF_SESSAO (opcional; vira o sessao_id do evento quando e uuid; porta) · PF_ORDEM_ID (opcional; vira o ordem_id do evento; porta) · PF_SUJEITO (opcional; repassada ao agente rodar, que a exige; porta) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_UNITS_DIR (opcional; pasta das units no lugar da morada real; so teste) · XDG_DATA_HOME (opcional; onde as units caem quando ~/.config/systemd/user nao grava; padrao ~/.local/share) · PLATAFIRMA_RELEASE (opcional; padrao /opt/platafirma/current; de onde saem o sha do evento e os declarantes dos timers) · PF_RELEASE_RAIZ (opcional; raiz das releases no lugar de /opt/platafirma; lida por lib/raizes; porta) · HOME (a morada do usuario; dali saem ~/.config/systemd/user e ~/.local/share; porta) · XDG_RUNTIME_DIR (opcional; pasta do arquivo de trava de declarar, desligar e caidas; sem ela vale o tmp da conta; porta) · PF_AUTOMACAO_SLUGS (lista de slugs separada por virgula que o rodar poe no ambiente do filho; recusa a recursao; verbo)
 # escrita: declarar grava a ficha pela API do acervo e <slug>.service e <slug>.timer na morada das units, mais o link no timers.target.wants; desligar desfaz; rodar grava dois eventos pela API; caidas abre incidente por `tarefas criar`; nada em listar
-# depende: systemctl --user, systemd-analyze, tarefas, agente, lib/units, lib/raizes, lib/uso
+# depende: systemctl --user, systemd-analyze, tarefas, agente, lib/units, lib/raizes, lib/ajuda
 # conforme: parcial — evento:<tipo> fica recusado até a ligação na fila; timer com agente fica recusado até haver sujeito de máquina; parar e historico são de story nova; o .wants de ~/.config/systemd/user pode exigir o dono da máquina
 #
 from __future__ import annotations
 
+import argparse
 import contextlib
 import fcntl
 import http.client
@@ -53,9 +54,15 @@ _AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(_AQUI.parent / "lib"))
 import acervo_token  # noqa: E402
 import motor_enderecos  # noqa: E402
+from ajuda.servir import (
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_flag,
+    recusar_uso,
+)
 import raizes  # noqa: E402
 import units  # noqa: E402
-import uso  # noqa: E402
 
 ESTADOS = ("viva", "caida", "caída", "planejada")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -821,38 +828,87 @@ def _caidas() -> int:
 
 # --- a linha de comando ----------------------------------------------------------------------
 
+ATOS_AUTOMACAO = ("declarar", "listar", "rodar", "desligar", "caidas")
+
+
+class _ErroParseAutomacao(Exception):
+    """Erro de sintaxe de argparse capturado sem despejar uso manual."""
+
+
+class _ParserAutomacao(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise _ErroParseAutomacao(message)
+
+
+def _flag_desconhecida_auto(parser: argparse.ArgumentParser, tokens: list[str]) -> str | None:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            break
+        if tok.startswith("-") and tok != "-":
+            opt = tok.split("=", 1)[0]
+            acao = parser._option_string_actions.get(opt)
+            if acao is None:
+                return tok
+            if "=" not in tok and acao.nargs != 0:
+                salto = acao.nargs if isinstance(acao.nargs, int) else 1
+                idx += 1 + salto
+                continue
+        idx += 1
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    uso.intercepta(argv, fonte=__file__)
-    p = uso.Uso(descricao="a camada acima do systemd: declara, agenda, lista e audita automação",
-                saidas="0 ok · 1 negativo de mérito · 2 uso · 3 dependência fora · 4 recusa de política · "
-                       "5 indeterminável (rodar sai com o exit do que rodou)")
-    atos = p.atos()
-    a = atos.novo("declarar", "grava a ficha pelo acervo e, com timer, escreve, habilita e agenda a unit")
-    a.add_argument("slug")
-    a.add_argument("--roda", required=True, help='"<verbo> [args]" ou agente:<slug>')
-    a.add_argument("--trigger", required=True, help="timer:<calendário> ou manual")
-    a.add_argument("--dono", required=True, help="a cadeira que responde")
-    a.add_argument("--slo", default=None, help="janela máxima sem fim: 1d, 6h, 30m, 90s ou ISO 8601; obrigatório com timer")
-    a.add_argument("--autor", default=None, help="a cadeira que declara; padrão PF_CADEIRA")
-    a = atos.novo("listar", "uma linha por declaração, numa chamada ao acervo")
-    a.add_argument("--estado", choices=ESTADOS, default=None)
-    a.add_argument("--json", action="store_true")
-    a = atos.novo("rodar", "grava inicio, executa a ficha sem shell, grava fim e sai com o exit do que rodou")
-    a.add_argument("slug")
-    a = atos.novo("desligar", "para e apaga a unit, e só então retira a ficha; a volta de declarar")
-    a.add_argument("slug")
-    a.add_argument("--autor", default=None, help="a cadeira que retira; padrão PF_CADEIRA")
-    atos.novo("caidas", "unit de automação failed ou sem declarante abre incidente, sem duplicar")
-    ns = p.parse_args(argv)
+    rc_ajuda = atender_ajuda_se_pedida("automacao", argv)
+    if rc_ajuda is not None:
+        return rc_ajuda
+
+    ato = argv[0]
+    if ato.startswith("-"):
+        return recusar_flag("automacao", None, ato)
+    if ato not in ATOS_AUTOMACAO:
+        return recusar_ato("automacao", ato)
+
+    p = _ParserAutomacao(prog=f"automacao {ato}", add_help=False)
+    if ato == "declarar":
+        p.add_argument("slug")
+        p.add_argument("--roda", required=True)
+        p.add_argument("--trigger", required=True)
+        p.add_argument("--dono", required=True)
+        p.add_argument("--slo", default=None)
+        p.add_argument("--autor", default=None)
+    elif ato == "listar":
+        p.add_argument("--estado", choices=ESTADOS, default=None)
+        p.add_argument("--json", action="store_true")
+    elif ato == "rodar":
+        p.add_argument("slug")
+    elif ato == "desligar":
+        p.add_argument("slug")
+        p.add_argument("--autor", default=None)
+
+    resto = argv[1:]
+    flag_desc = _flag_desconhecida_auto(p, resto)
+    if flag_desc is not None:
+        return recusar_flag("automacao", ato, flag_desc)
     try:
-        if ns.ato == "declarar":
+        ns, sobra = p.parse_known_args(resto)
+    except _ErroParseAutomacao as exc:
+        return recusar_uso("automacao", ato, DetalheRecusaUso(recebido=" ".join(resto) or None, regra=str(exc)))
+    if sobra:
+        if sobra[0].startswith("-"):
+            return recusar_flag("automacao", ato, sobra[0])
+        return recusar_uso("automacao", ato, DetalheRecusaUso(recebido=sobra[0]))
+
+    try:
+        if ato == "declarar":
             return ato_declarar(ns.slug, ns.roda, ns.trigger, ns.dono, ns.slo, ns.autor)
-        if ns.ato == "listar":
+        if ato == "listar":
             return ato_listar(ns.estado, ns.json)
-        if ns.ato == "rodar":
+        if ato == "rodar":
             return ato_rodar(ns.slug)
-        if ns.ato == "desligar":
+        if ato == "desligar":
             return ato_desligar(ns.slug, ns.autor)
         return ato_caidas()
     except Falha as f:

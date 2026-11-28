@@ -1,0 +1,113 @@
+verbo: mesa
+resumo: grava, edita, lê e encerra itens de trabalho da cadeira na lousa
+
+operacoes:
+  - nome: ver
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê todos os itens vivos da lousa da cadeira ou um item específico com seu corpo
+    uso:
+      - "mesa ver [<alvo>] [--card <n>] [--turno <id>] [--chave <chave>] [--situacao em_curso|guardado] [--cadeira <slug>] [--json]"
+    flags:
+      - flag: "--card <n>"
+        resumo: identifica o item pela chave card:<n>
+      - flag: "--turno <id>"
+        resumo: identifica o item pela chave turno:<id>
+      - flag: "--chave <chave>"
+        resumo: informa a chave completa do item (card:<n> ou turno:<id>)
+      - flag: "--situacao em_curso|guardado"
+        resumo: filtra a listagem pela situação do item
+      - flag: "--cadeira <slug>"
+        resumo: opera na lousa da cadeira indicada (padrão PF_CADEIRA)
+      - flag: "--json"
+        resumo: emite o item ou a lista em JSON
+    exemplo: "mesa ver"
+
+  - nome: item
+    ato_catalogo: escrever
+    escrita: true
+    resumo: abre item novo na lousa ou corrige a moldura de um item existente
+    uso:
+      - "mesa item [--card <n>|--turno <id>] [--estagio <texto>] [--proxima-jogada <texto>] [--corpo <texto>] [--chapeu <slug>] [--cadeira <slug>] [--json]"
+      - "mesa item --guardar (--ocasiao-card <n> | --ocasiao-pedido <texto> | --ocasiao-chapeu <slug>) [--estado-card <e>] [--card <n>|--turno <id>] [--corrigir <chave>] [--json]"
+      - "mesa item --corrigir <chave> [--estagio <texto>] [--proxima-jogada <texto>] [--chapeu <slug>] [--cadeira <slug>] [--json]"
+    flags:
+      - flag: "--card <n>"
+        resumo: vincula o item ao card numérico (chave card:<n>)
+      - flag: "--turno <id>"
+        resumo: vincula o item ao turno (padrão PF_ORDEM_ID quando sem --card)
+      - flag: "--estagio <texto>"
+        resumo: registra o estágio atual na moldura
+      - flag: "--proxima-jogada <texto>"
+        resumo: registra o próximo passo esperado (aceita --ato)
+      - flag: "--corpo <texto>"
+        resumo: texto inicial do corpo na criação (não entra com --corrigir)
+      - flag: "--chapeu <slug>"
+        resumo: chapéu associado ao item
+      - flag: "--guardar"
+        resumo: marca o item como guardado aguardando ocasião de retomada
+      - flag: "--ocasiao-card <n>"
+        resumo: retoma quando o card indicado mudar de estado
+      - flag: "--ocasiao-pedido <texto>"
+        resumo: retoma quando o pedido corresponder ao trecho
+      - flag: "--ocasiao-chapeu <slug>"
+        resumo: retoma quando a sessão vestir o chapéu indicado
+      - flag: "--estado-card <estado>"
+        resumo: fixa estado de referência do card para detectar transição
+      - flag: "--corrigir <chave>"
+        resumo: atualiza a moldura de item já existente sem tocar no corpo
+      - flag: "--cadeira <slug>"
+        resumo: cadeira dona da lousa (padrão PF_CADEIRA)
+      - flag: "--json"
+        resumo: emite o item gravado em JSON
+    exemplo: "mesa item --card 4485 --estagio fita-4 --proxima-jogada \"fechar t10\""
+
+  - nome: corpo
+    ato_catalogo: escrever
+    escrita: true
+    resumo: edita o corpo de um item existente sem alterar a moldura
+    uso:
+      - "mesa corpo [<alvo>] [--card <n>|--turno <id>|--chave <chave>] (--anexar <texto> | --substituir <texto> | --antes <trecho> --depois <trecho> [--todos] | --limpar) [--stdin] [--cadeira <slug>] [--json]"
+    flags:
+      - flag: "--anexar <texto>"
+        resumo: acrescenta texto ao fim do corpo (aceita --acrescentar)
+      - flag: "--antes <trecho>"
+        resumo: trecho existente a localizar para troca cirúrgica
+      - flag: "--depois <trecho>"
+        resumo: novo trecho que substitui o localizado em --antes
+      - flag: "--todos"
+        resumo: aplica a troca de --antes/--depois em todas as ocorrências
+      - flag: "--substituir <texto>"
+        resumo: substitui o corpo inteiro pelo texto informado
+      - flag: "--limpar"
+        resumo: esvazia o corpo do item
+      - flag: "--stdin"
+        resumo: lê o texto da edição na entrada padrão
+      - flag: "--cadeira <slug>"
+        resumo: cadeira dona da lousa (padrão PF_CADEIRA)
+      - flag: "--json"
+        resumo: emite o item atualizado em JSON
+    exemplo: "mesa corpo card:4485 --anexar \"t9 concluída\""
+
+  - nome: fez
+    ato_catalogo: escrever
+    escrita: true
+    resumo: dá o item como concluído e o remove da lousa ativa
+    uso:
+      - "mesa fez [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
+    flags:
+      - flag: "--card <n>"
+        resumo: remove o item de chave card:<n>
+      - flag: "--turno <id>"
+        resumo: remove o item de chave turno:<id>
+      - flag: "--chave <chave>"
+        resumo: informa a chave explícita do item a remover
+      - flag: "--cadeira <slug>"
+        resumo: cadeira dona da lousa (padrão PF_CADEIRA)
+      - flag: "--json"
+        resumo: devolve confirmação estruturada em JSON
+    exemplo: "mesa fez card:4485"
+
+exemplos:
+  - "mesa ver"
+  - "mesa fez card:4485"

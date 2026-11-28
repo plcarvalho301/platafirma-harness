@@ -1481,11 +1481,23 @@ def cmd_contestar(rc, args):
                      ensure_ascii=False))
 
 
+class _ErroParseFila(Exception):
+    """Erro de sintaxe de argparse capturado sem despejar manual em inglês."""
+
+
+class _ParserFila(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise _ErroParseFila(message)
+
+
+ATOS_FILA = ("status", "ler", "tratar", "enviar", "tipos", "contestar")
+
+
 def build_parser():
-    ap = argparse.ArgumentParser(prog="fila", add_help=False)
+    ap = _ParserFila(prog="fila", add_help=False)
     ap.add_argument("--eu", default=None)
     ap.add_argument("--sessao-id", dest="sessao_id", default=None)
-    sub = ap.add_subparsers(dest="verbo")
+    sub = ap.add_subparsers(dest="verbo", parser_class=_ParserFila)
 
     p_status = sub.add_parser("status", add_help=False)
     p_status.add_argument("persona", nargs="?", default=None)
@@ -1545,40 +1557,70 @@ def build_parser():
     return ap
 
 
-def uso(codigo: int = 2):
-    out = sys.stdout if codigo == 0 else sys.stderr
-    out.write(
-        "uso:\n"
-        "  fila status [<persona>] [--todas] [--json]\n"
-        "  fila ler [<persona>] [--json]            so o que chegou desde a ultima leitura (fica pendurada ate tratar)\n"
-        "  fila ler [<persona>] --penduradas        o que nao foi tratado: lidas sem ack + nao lidas; nao move nada\n"
-        "  fila ler [<persona>] --tudo [remetente]  historico dos 7 dias, nao move o ponteiro (ou --remetente / --de <slug>)\n"
-        "  fila ler [<persona>] --desde <data> [remetente]   historico desde AAAA-MM-DD ou AAAAMMDDTHHMMSS (ou --remetente / --de <slug>)\n"
-        "  fila ler --enviadas [destinatario]       cartas que voce enviou nos 7 dias (frio; aceita --para <slug>)\n"
-        "  fila ler --id <msgid>                    le uma carta especifica (destinatario ou remetente, sem mover ponteiro)\n"
-        "  fila ler ... --ids                       so os msgids, um por linha (vale com --penduradas, --tudo, --desde)\n"
-        "  fila tratar <msgid>... [--caixa <p>]     ack: a carta virou ato (resposta, card, mesa) ou foi superada\n"
-        "  fila tratar --de <remetente> [--tipo <t>] [--assunto <trecho>] [--ate <data>] [--caixa <p>]\n"
-        "              ack em lote do que nao foi tratado e casa o seletor; --ate AAAA-MM-DD ou AAAAMMDDTHHMMSS\n"
-        "  fila enviar <destinatario>... [--tipo <t>] [--assunto <a>] [--ref <r>] [--responde <id>] [--corpo <txt>]\n"
-        "              (corpo em stdin ou posicional final `fila enviar <dest> \"<msg>\"`; default: --tipo pedido, --assunto = 1a linha)\n"
-        "              --tipo contestacao: --ref e o indicador contestado, o corpo e o fundamento\n"
-        "  fila enviar componente:eventos [--tipo <t>] [--assunto <a>] [--ref <r>] [--etiqueta <chave>]... [--apoio <chave>]... [--cita <txt>] [--responde <origem>] [--relacao <r>] [--corpo <txt>]\n"
-        "              grava micropublicacao na familia mensagem do servico de eventos, sem tocar na malha (default: --tipo afirmacao)\n"
-        "  fila tipos                               lista os tipos validos de --tipo\n"
-        "  fila contestar <cadeira> --indicador <nome>   contestacao a cadeira que configurou o indicador;\n"
-        "              o fundamento vem no stdin (pela face, no envelope da porta)\n"
-        "  opcoes comuns: --eu <cadeira> · --sessao-id <id> · --help / -h\n"
-    )
-    sys.exit(codigo)
+def _extrair_ato_candidato_fila(argv: list[str]) -> tuple[str | None, str | None]:
+    idx = 0
+    primeira_flag_desconhecida: str | None = None
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok in ("--eu", "--sessao-id"):
+            idx += 2
+            continue
+        if tok.startswith(("--eu=", "--sessao-id=")):
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            if primeira_flag_desconhecida is None:
+                primeira_flag_desconhecida = tok
+            idx += 1
+            continue
+        return tok, primeira_flag_desconhecida
+    return None, primeira_flag_desconhecida
+
+
+def uso(codigo: int = 2, ato: str | None = None):
+    _lib_ajuda = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "lib")
+    if _lib_ajuda not in sys.path:
+        sys.path.insert(0, _lib_ajuda)
+    from ajuda.servir import atender_ajuda_se_pedida, recusar_uso  # noqa: PLC0415
+
+    if codigo == 0:
+        rc = atender_ajuda_se_pedida("fila", [ato, "--help"] if ato else ["--help"])
+        sys.exit(0 if rc is None else rc)
+    sys.exit(recusar_uso("fila", ato or "status"))
 
 
 def main():
+    _lib_ajuda = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "lib")
+    if _lib_ajuda not in sys.path:
+        sys.path.insert(0, _lib_ajuda)
+    from ajuda.servir import (  # noqa: PLC0415
+        DetalheRecusaUso,
+        atender_ajuda_se_pedida,
+        recusar_ato,
+        recusar_flag,
+        recusar_uso,
+    )
+
     argv = sys.argv[1:]
-    if any(a in ("-h", "--help", "--ajuda") for a in argv) or (argv and argv[0] in ("ajuda", "help")):
-        uso(0)
+    rc_ajuda = atender_ajuda_se_pedida("fila", argv)
+    if rc_ajuda is not None:
+        sys.exit(rc_ajuda)
+
+    ato_cand, flag_antes = _extrair_ato_candidato_fila(argv)
+    if ato_cand is None:
+        if flag_antes is not None:
+            sys.exit(recusar_flag("fila", None, flag_antes))
+        sys.exit(recusar_uso("fila", "status"))
+    if flag_antes is not None:
+        sys.exit(recusar_flag("fila", ato_cand if ato_cand in ATOS_FILA else None, flag_antes))
+    if ato_cand not in ATOS_FILA:
+        sys.exit(recusar_ato("fila", ato_cand))
+
     ap = build_parser()
-    args, _resto = ap.parse_known_args()
+    try:
+        args, _resto = ap.parse_known_args(argv)
+    except _ErroParseFila as exc:
+        sys.exit(recusar_uso("fila", ato_cand, DetalheRecusaUso(recebido=" ".join(argv[1:]) or None, regra=str(exc))))
     if _resto:
         resto_limpo = []
         idx = 0
@@ -1605,13 +1647,12 @@ def main():
                 idx += 1
                 continue
             if tok.startswith("-"):
-                sys.stderr.write(f"fila: erro: opção desconhecida: '{tok}'\n")
-                uso(2)
+                sys.exit(recusar_flag("fila", ato_cand, tok))
             resto_limpo.append(tok)
             idx += 1
         _resto = resto_limpo
     if not args.verbo:
-        uso(2)
+        sys.exit(recusar_uso("fila", ato_cand))
     if args.verbo == "ler":
         if getattr(args, "remetente_opt", None):
             args.remetente = args.remetente_opt
