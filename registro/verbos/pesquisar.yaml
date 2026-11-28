@@ -3,7 +3,7 @@ resumo: pesquisa a web aberta com procedência, lê páginas ou custódia, resol
 
 operacoes:
   - nome: consultar
-    ato_catalogo: consultar
+    ato_catalogo: ler
     escrita: false
     resumo: executa busca web categorizada e registra resultados no trabalho da sessão
     uso:
@@ -26,7 +26,7 @@ operacoes:
     exemplo: "pesquisar consultar \"RFC 9110 HTTP semantics\" --cat codigo"
 
   - nome: resolver
-    ato_catalogo: consultar
+    ato_catalogo: ler
     escrita: false
     resumo: resolve metadados oficiais de domínio, DOI, ISBN, CNPJ ou ORCID
     uso:
@@ -75,7 +75,7 @@ operacoes:
     exemplo: "pesquisar ler https://www.rfc-editor.org/rfc/rfc9110"
 
   - nome: percorrer
-    ato_catalogo: consultar
+    ato_catalogo: despachar
     escrita: true
     resumo: percorre sítio em largura por HTTP respeitando robots.txt e grava grafo.jsonl
     uso:
@@ -105,7 +105,7 @@ operacoes:
     exemplo: "pesquisar coletar https://example.org/relatorio.pdf"
 
   - nome: historico
-    ato_catalogo: consultar
+    ato_catalogo: ler
     escrita: false
     resumo: consulta capturas no Wayback Machine ou lê a captura mais próxima de uma data
     uso:
