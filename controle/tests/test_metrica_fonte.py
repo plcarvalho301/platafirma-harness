@@ -869,3 +869,36 @@ def test_a_particao_nao_abre_o_bruto_por_conta_propria():
     from test_oplog_unico_leitor import achados
     caminho = RAIZ / "bin" / "_metrica" / "particao.py"
     assert achados(caminho, caminho.read_text(encoding="utf-8")) == []
+
+
+def test_ajuda_saida_0_em_verbo_migrado_separa_verbo_e_ato_e_bytes(monkeypatch, capsys, tmp_path):
+    """Verbo em `registro/verbos/` sem ato com exit 0 conta como ajuda do verbo; ato + `--help` conta como ajuda do ato."""
+    linhas = [
+        {"ts": _ts(0), "cadeira": "engenharia", "ordem_id": "o1", "sessao_id": SESSAO,
+         "tool": "release", "ato": None, "exit_code": 0, "bytes_servidos": 900},
+        {"ts": _ts(1), "cadeira": "engenharia", "ordem_id": "o1", "sessao_id": SESSAO,
+         "tool": "release", "ato": "promover", "args": "--help", "exit_code": 0, "bytes_servidos": 420},
+        {"ts": _ts(2), "cadeira": "engenharia", "ordem_id": "o1", "sessao_id": SESSAO,
+         "tool": "verbo-sem-arquivo", "ato": None, "exit_code": 0, "bytes_servidos": 500},
+        {"ts": _ts(3), "cadeira": "engenharia", "ordem_id": "o1", "sessao_id": SESSAO,
+         "tool": "verbo-sem-arquivo", "ato": None, "exit_code": 2, "bytes_servidos": 310},
+    ]
+    (tmp_path / oplog.nome_do_dia(DIA)).write_text(
+        "\n".join(json.dumps(x) for x in linhas) + "\n",
+        encoding="utf-8",
+    )
+    bruto_em(monkeypatch, tmp_path)
+
+    cod_dia, out_dia, _ = roda(monkeypatch, capsys, ApiFalsa(), "dia", DIA, "--fonte", "bruto")
+    assert cod_dia == 0
+    r_dia = json_de(out_dia)
+    assert r_dia["total"]["ajuda"] == 3
+    assert r_dia["total"]["ajuda_verbo"] == 2
+    assert r_dia["total"]["ajuda_ato"] == 1
+    assert r_dia["bytes_ajuda"] == {"verbo": 1210, "ato": 420}
+
+    cod_tat, out_tat, _ = roda(monkeypatch, capsys, ApiFalsa(), "tateio", DIA)
+    assert cod_tat == 0
+    r_tat = json_de(out_tat)
+    assert r_tat["custo"]["bytes_ajuda_verbo"] == 1210
+    assert r_tat["custo"]["bytes_ajuda_ato"] == 420

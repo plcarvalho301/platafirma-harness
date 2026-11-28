@@ -102,8 +102,7 @@ def test_degrau_1_verbo_sai_0_em_stdout_abaixo_de_4096_bytes(verbo: str) -> None
         assert f"ficha: busca ler verbo:{verbo}" in res.stdout
 
 
-@pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
-def test_degrau_2_cada_ato_sai_0_abaixo_de_2048_bytes_e_isola_ato(verbo: str) -> None:
+def _afirmar_isolamento_degrau_2(verbo: str) -> None:
     espec, _, _ = carregar_especificacao_fontes(verbo, RAIZ)
     assert espec.atos, f"{verbo} sem atos declarados"
     for ato in espec.atos:
@@ -112,9 +111,13 @@ def test_degrau_2_cada_ato_sai_0_abaixo_de_2048_bytes_e_isola_ato(verbo: str) ->
         assert len(res.stdout.encode("utf-8")) < TETO_ATO_BYTES
         assert f"uso: {verbo} {ato.nome}" in res.stdout
         for outro in espec.atos:
-            if outro.nome == ato.nome:
-                continue
-            assert f"uso: {verbo} {outro.nome}" not in res.stdout
+            if outro.nome != ato.nome:
+                assert f"uso: {verbo} {outro.nome}" not in res.stdout
+
+
+@pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
+def test_degrau_2_cada_ato_sai_0_abaixo_de_2048_bytes_e_isola_ato(verbo: str) -> None:
+    _afirmar_isolamento_degrau_2(verbo)
 
 
 @pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)

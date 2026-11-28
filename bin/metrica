@@ -55,9 +55,18 @@ import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+_RAIZ_REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(_RAIZ_REPO, "lib"))
 import oplog  # noqa: E402  (o unico que le o bruto da porta)
 import oplog_extracao as extracao  # noqa: E402  (o cliente da particao e a regra de classe e origem)
+from ajuda.servir import (  # noqa: E402
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    construir_recusa_uso,
+    recusar_ato,
+    recusar_flag,
+)
+from leitura.recusa import escrever_lista as _escrever_recusa_lista  # noqa: E402
 
 # `abertura` mora em bin/_metrica/ (auxiliar interno,
 # movido preservando historico): modulo importavel, nao verbo proprio. bin/ ja e o
@@ -97,20 +106,56 @@ LEITURA = ("ler_arquivo", "read_file")
 LOTE = ("malote", "run_command")
 SEM_ATO = (*LEITURA, "write_file", "monta_sessao", "monta-sessao", "sessao", *LOTE)
 
-def e_ajuda(reg):
-    """Verbo nu so e ajuda quando devolveu o uso (exit 2): `rag_buscar` da abertura e o
-    shell de antes de 06/09 tambem gravam ato nulo, com exit 0, e nao sao pedido de ajuda.
-    Token explicito (`--help`, `--ajuda`) e ajuda com qualquer exit."""
-    if reg.get("evento") == "sem_verbo" or reg.get("tool") in SEM_ATO:
+def _tem_registro_verbo(tool):
+    if not tool or not isinstance(tool, str):
         return False
-    ato = reg.get("ato")
-    if ato in (None, "", "-"):
-        return reg.get("exit_code") == 2
-    if str(ato) in AJUDA:
-        return True
+    raiz = os.environ.get("PF_HARNESS_DIR", "").strip() or _RAIZ_REPO
+    return os.path.isfile(os.path.join(raiz, "registro", "verbos", f"{tool}.yaml"))
+
+
+def _tokens_args(reg):
     args = reg.get("args")
-    toks = args.split() if isinstance(args, str) else (args if isinstance(args, list) else [])
-    return any(str(t) in AJUDA for t in toks)
+    if isinstance(args, str):
+        return args.split()
+    if isinstance(args, list):
+        return [str(x) for x in args]
+    return []
+
+
+def tipo_ajuda(reg):
+    """Classifica o giro de ajuda em `'verbo'`, `'ato'` ou `None`.
+
+    Quando o verbo já tem arquivo em `registro/verbos/<tool>.yaml`, chamada sem ato que sai 0
+    (além de 2 em logs anteriores) conta como ajuda do verbo; verbos ainda sem arquivo mantêm
+    a regra de ato vazio com saída 2. Chamada com ato e `--help`/`--ajuda` conta como ajuda do ato.
+    """
+    if reg.get("evento") in ("sem_verbo", "consulta") or reg.get("tool") in SEM_ATO:
+        return None
+    ato = reg.get("ato")
+    toks = _tokens_args(reg)
+    tem_token_ajuda = any(t in AJUDA for t in toks)
+
+    if ato in (None, "", "-"):
+        if tem_token_ajuda:
+            alvos = [t for t in toks if t not in AJUDA and not t.startswith("-")]
+            return "ato" if alvos else "verbo"
+        ec = reg.get("exit_code")
+        if _tem_registro_verbo(reg.get("tool")):
+            return "verbo" if ec in (0, 2) else None
+        return "verbo" if ec == 2 else None
+
+    if str(ato) in AJUDA:
+        alvos = [t for t in toks if t not in AJUDA and not t.startswith("-")]
+        return "ato" if alvos else "verbo"
+
+    if tem_token_ajuda:
+        return "ato"
+    return None
+
+
+def e_ajuda(reg):
+    """Verdadeiro quando o giro pediu ajuda do verbo ou ajuda de um ato."""
+    return tipo_ajuda(reg) is not None
 
 # PREDICADO FALSO NAO E ERRO DE CHAMADA:
 # `exit != 0` em predicado e veredito ('falhou', suite vermelha, sem match, negado),
@@ -314,7 +359,9 @@ def giros_do_dia(fonte, dia, cadeira=None, sessao=None, azp=None):
         g["classe_erro"] = reg.get("classe_erro")
         g["pos"] = pos
         g["bruto"] = reg          # so `casos` le; nunca sai no stream (CAMPOS_GIRO)
-        g["ajuda"] = e_ajuda(reg)
+        degrau_aj = tipo_ajuda(reg)
+        g["ajuda_degrau"] = degrau_aj
+        g["ajuda"] = degrau_aj is not None
         g["veredito"] = e_veredito(reg)
         g["falhou"] = falhou(reg) and not g["ajuda"] and not g["veredito"]
         g["lote"] = em_lote(reg)
@@ -485,10 +532,16 @@ def resumo_do_dia(giros, cadeias):
         "giros_de_help": dict(sorted(por_help.items(), key=lambda kv: (-kv[1], kv[0]))),
         # quem despachou o giro: malote, run_command ou `ausente` (tool chamada direto, sem lote) (#3414)
         "giros_por_via": dict(sorted(por_via.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "bytes_ajuda": {
+            "verbo": sum(g["bytes"] for g in giros if g.get("ajuda_degrau") == "verbo" and g["bytes"] is not None),
+            "ato": sum(g["bytes"] for g in giros if g.get("ajuda_degrau") == "ato" and g["bytes"] is not None),
+        },
         "total": {
             "giros": len(giros),
             "erros": sum(erros_tool.values()),
             "ajuda": sum(1 for g in giros if g["ajuda"]),
+            "ajuda_verbo": sum(1 for g in giros if g.get("ajuda_degrau") == "verbo"),
+            "ajuda_ato": sum(1 for g in giros if g.get("ajuda_degrau") == "ato"),
             "veredito": sum(1 for g in giros if g.get("veredito")),
             "help": sum(por_help.values()),
             "lotes": len({g["lote_id"] for g in giros if g["lote"]}),
@@ -668,6 +721,8 @@ def tateio(giros, par):
     com_bytes = [g for g in giros if g["bytes"] is not None]
     bytes_total = sum(g["bytes"] for g in com_bytes)
     bytes_erro = sum(g["bytes"] for g in com_bytes if g["falhou"])
+    bytes_ajuda_verbo = sum(g["bytes"] for g in com_bytes if g.get("ajuda_degrau") == "verbo")
+    bytes_ajuda_ato = sum(g["bytes"] for g in com_bytes if g.get("ajuda_degrau") == "ato")
     por_verbo_bytes = defaultdict(int)
     for g in com_bytes:
         por_verbo_bytes[g["tool"]] += g["bytes"]
@@ -677,6 +732,8 @@ def tateio(giros, par):
         "bytes_servidos": bytes_total,
         "bytes_por_giro": round(bytes_total / len(com_bytes)) if com_bytes else 0,
         "bytes_em_giro_que_falhou": bytes_erro,
+        "bytes_ajuda_verbo": bytes_ajuda_verbo,
+        "bytes_ajuda_ato": bytes_ajuda_ato,
         "por_verbo": dict(sorted(por_verbo_bytes.items(), key=lambda kv: -kv[1])[:10]),
     }
 
@@ -1263,10 +1320,26 @@ exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido · 3 a pa
     return codigo
 
 
-def erro_gracioso(oque, correcoes, codigo):
+def erro_gracioso(oque, correcoes, codigo, *, ato=""):
     sys.stderr.write(f"erro: {oque}\ncorrija:\n")
     for linha in correcoes:
         sys.stderr.write(f"  {linha}\n")
+    if codigo == 2:
+        partes = str(oque).split()
+        cand = partes[1].rstrip(":") if len(partes) > 1 and partes[0].rstrip(":") == VERBO else ""
+        ato_ref = ato or (cand if cand in ATOS else ATOS[0])
+        rec = construir_recusa_uso(
+            VERBO,
+            ato_ref,
+            DetalheRecusaUso(
+                codigo="forma-invalida",
+                onde=f"{VERBO} {ato_ref}",
+                recebido=str(oque),
+                cura="; ".join(str(c) for c in correcoes) if correcoes else str(oque),
+                proximo=f"{VERBO} {ato_ref} --help",
+            ),
+        )
+        _escrever_recusa_lista([rec])
     return codigo
 
 
@@ -1406,15 +1479,16 @@ def _da_particao(ato, args, dias, rotulo, dia, hoje):
 
 
 def main(argv):
-    if len(argv) < 2:
-        return uso()
+    rc_ajuda = atender_ajuda_se_pedida(VERBO, argv[1:])
+    if rc_ajuda is not None:
+        return rc_ajuda
     ato = argv[1]
-    if ato in ("-h", "--help", "--ajuda", "ajuda"):
-        return uso(0)
     if ato not in ATOS:
-        return erro_gracioso(
-            f"{VERBO}: ato desconhecido '{ato}'",
-            [f"os atos: {', '.join(ATOS)}", f"a forma de cada um: {VERBO} --help"], 2)
+        return recusar_ato(
+            VERBO,
+            ato,
+            diagnostico=f"erro: {VERBO}: ato desconhecido '{ato}'\ncorrija:\n  os atos: {', '.join(ATOS)}",
+        )
 
     if ato in ("fitas", "documentos"):
         from _metrica.fitas import main as fitas_main
@@ -1458,7 +1532,17 @@ def main(argv):
     p.add_argument("-h", "--help", "--ajuda", dest="ajuda", action="store_true")
     args, _sobra = p.parse_known_args(argv[2:])
     if args.ajuda:
-        return uso(0)
+        return atender_ajuda_se_pedida(VERBO, [ato, "--help"]) or 0
+    if _sobra:
+        extra = _sobra[0]
+        if extra.startswith("-"):
+            return recusar_flag(
+                VERBO,
+                ato,
+                extra,
+                diagnostico=f"erro: {VERBO} {ato}: opção desconhecida '{extra}'\ncorrija:\n  consulte {VERBO} {ato} --help",
+            )
+        return erro_gracioso(f"{VERBO} {ato}: argumento extra '{extra}'", [f"{VERBO} {ato} --help"], 2, ato=ato)
 
     # Data LOCAL, e nao UTC: o nome do arquivo do dia e escrito pelo lib/oplog com a data
     # local do host (`oplog.emitir`, `caminho_do_dia`).
