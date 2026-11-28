@@ -180,11 +180,17 @@ def test_release_migrar_sem_argumento_exit_2(path_delator):
 
 
 @pytest.mark.parametrize("args", [
-    ("--ajuda",), ("-h",), ("--help",), ("ajuda",),
+    ("--ajuda",), ("-h",), ("--help",),
     ("aplicar", "--ajuda"), ("bancos", "--ajuda"),
 ])
-def test_release_migrar_ajuda_exit_2_em_qualquer_posicao_sem_efeito(path_delator, args):
-    r = _roda(*args, path_dir=path_delator, checa_exit=2)
+def test_release_migrar_ajuda_exit_0_em_qualquer_posicao_sem_efeito(path_delator, args):
+    r = _roda(*args, path_dir=path_delator, checa_exit=0)
+    assert "uso:" in r.stdout
+    _sem_delator(r)
+
+
+def test_release_migrar_palavra_ajuda_subcomando_invalido_exit_2_sem_efeito(path_delator):
+    r = _roda("ajuda", path_dir=path_delator, checa_exit=2)
     assert "uso:" in r.stderr
     _sem_delator(r)
 

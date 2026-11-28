@@ -125,10 +125,14 @@ def _run(args: list[str], raiz: Path | None = None) -> subprocess.CompletedProce
 # --- uso e ajuda --------------------------------------------------------------
 
 
-def test_metrica_sem_arg_e_uso_incorreto_exit_2():
+def test_metrica_sem_arg_imprime_ajuda_exit_0_e_ato_invalido_exit_2():
     proc = _run([])
-    assert proc.returncode == 2
-    assert "uso" in proc.stderr.lower()
+    assert proc.returncode == 0
+    assert "uso:" in proc.stdout.lower()
+
+    invalido = _run(["ato-inexistente-4485"])
+    assert invalido.returncode == 2
+    assert "ato-desconhecido" in invalido.stderr
 
 
 def test_metrica_abertura_ajuda_imprime_uso_exit_0():
