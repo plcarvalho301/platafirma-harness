@@ -471,8 +471,11 @@ def test_lint_prosa_le_o_gabarito_da_casa_nova(bancada, tmp_path):
                     'echo "acervo casa: nada com chave $4" >&2; exit 1\n')
     stub.chmod(0o755)
     p = _rodar_lint("prosa", "platafirma-harness", env_extra={**bancada, "PF_LINT_ACERVO": str(stub)})
-    assert p.returncode == 0, p.stdout + p.stderr
-    assert "marcas-pt-br@rev1" in p.stdout.splitlines()[0]
+    assert p.returncode == 5, p.stdout + p.stderr
+    assert p.stdout == ""
+    assert "indeterminavel" in p.stderr
+    assert "marcas-pt-br@rev1" in p.stderr
+    assert "nao tem detector mecanico" in p.stderr
 
 
 def test_lint_prosa_sem_a_regua_em_nenhuma_especie_exit_5(bancada, acervo):

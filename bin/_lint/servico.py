@@ -26,7 +26,8 @@ if _LIB_DIR not in sys.path:
 from verificador.tipos import Apontamento as ApontamentoLint
 
 from .acervo import ErroAcervo, medir_acervo
-from .card import verificar_card_regua
+from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
+from .card import verificar_card_regua, verificar_forma_de_card
 from .codigo import verificar_codigo
 from .lista import resolver_lista
 from .organizacao import CHAVE_LISTA as _CHAVE_LISTA_ORG
@@ -281,13 +282,21 @@ def _adaptar_card(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _Result
     if texto is None and alvo.caminho:
         texto = (raiz / alvo.caminho).read_text(encoding="utf-8", errors="replace")
     nome_alvo = alvo.caminho or alvo.chave
-    apontamentos, _chave, rev, _avisos = verificar_card_regua(
-        alvo=nome_alvo,
-        texto=texto,
-        raiz=raiz,
-        lista=regua.lista,
-        fecha_existe=False,
-    )
+    if regua.slug == _CHAVE_FORMA_DE_CARD:
+        apontamentos, _chave, rev, _avisos = verificar_forma_de_card(
+            alvo=nome_alvo,
+            texto=texto,
+            raiz=raiz,
+            lista=regua.lista,
+        )
+    else:
+        apontamentos, _chave, rev, _avisos = verificar_card_regua(
+            alvo=nome_alvo,
+            texto=texto,
+            raiz=raiz,
+            lista=regua.lista,
+            fecha_existe=False,
+        )
     rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev_final}")
 

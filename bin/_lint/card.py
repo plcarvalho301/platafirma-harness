@@ -30,6 +30,20 @@ from .resultado import Apontamento
 CHAVE_ADR = "arq-0096"
 REV_ADR = 1
 CHAVE_DISCOVERY = "antipadroes-de-discovery"
+CHAVE_FORMA_DE_CARD = "forma-de-card"
+ORIGINACOES_VALIDAS = frozenset({"negocio", "tecnico", "incidente"})
+LIMITE_PRIMEIRA_LINHA_FC4 = 90
+RE_TIPO_FC4 = re.compile(
+    r"^(parecer|buraco|insumo|pergunta|decis[aã]o|fecho|registro de neg[oó]cio|confer[eê]ncia|registro de trabalho)( \(.+\))?[: ]",
+    re.IGNORECASE,
+)
+_FC_PADRAO: dict[str, tuple[str, str]] = {
+    "FC1": ("bloqueante", "Inclua a seção faltante na ordem da shape do nível"),
+    "FC2": ("bloqueante", "Preencha o campo com valor válido do vocabulário"),
+    "FC3": ("aviso", "Mantenha o item no inventário e retire a repetição do corpo"),
+    "FC4": ("bloqueante", "Encurte a primeira linha e abra com o tipo declarado"),
+    "FC5": ("bloqueante", "Acrescente a linha obrigatória exigida pelo tipo"),
+}
 
 CAMPOS_STORY = [
     "Negócio:",
@@ -812,6 +826,195 @@ def _carregar(alvo: str, raiz: Path | str | None) -> tuple[str, str] | Apontamen
                            severidade="bloqueante")
 
 
+def _meta_fc(itens_por_id: dict[str, dict], cid: str) -> tuple[str, str]:
+    item = itens_por_id.get(cid, {})
+    sev_padrao, cura_padrao = _FC_PADRAO[cid]
+    sev = str(item.get("severidade") or sev_padrao).strip().lower()
+    cura = str(item.get("cura") or cura_padrao).strip()
+    return ("bloqueante" if sev == "bloqueante" else "aviso"), cura
+
+
+def _linha_rotulo(linhas: list[str], rotulo: str) -> int | None:
+    rx = _re_rotulo(rotulo)
+    for idx, ln in enumerate(linhas, 1):
+        if rx.match(ln):
+            return idx
+    return None
+
+
+def _fc1_secoes(
+    nome_alvo: str, conteudo: str, nivel: str, estado: str, itens_por_id: dict[str, dict],
+) -> list[Apontamento]:
+    sev, cura = _meta_fc(itens_por_id, "FC1")
+    if nivel == "story":
+        esperados = [c.rstrip(":") for c in CAMPOS_STORY]
+    elif nivel == "task":
+        esperados = [c.rstrip(":") for c in CAMPOS_TASK]
+    elif nivel == "feature":
+        so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
+        esperados = list(ROTULOS_FEATURE_APOSTA) if so_aposta else list(ROTULOS_FEATURE_APOSTA + ROTULOS_FEATURE_FORMA)
+    else:
+        so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
+        esperados = list(ROTULOS_APOSTA) if so_aposta else list(ROTULOS_APOSTA + ROTULOS_FORMA)
+
+    linhas = conteudo.splitlines()
+    apontamentos: list[Apontamento] = []
+    ultima_linha = 0
+    for rotulo in esperados:
+        pos = _linha_rotulo(linhas, rotulo)
+        if pos is None:
+            apontamentos.append(Apontamento(
+                nome_alvo, 1,
+                f"FC1 secao obrigatoria '{rotulo}' ausente no corpo de {nivel}",
+                cura, severidade=sev, id="FC1",
+            ))
+        elif pos < ultima_linha:
+            apontamentos.append(Apontamento(
+                nome_alvo, pos,
+                f"FC1 secao '{rotulo}' fora da ordem do molde de {nivel}",
+                cura, severidade=sev, id="FC1",
+            ))
+        else:
+            ultima_linha = pos
+    return apontamentos
+
+
+def _fc2_metadados(
+    nome_alvo: str, conteudo: str, nivel: str, itens_por_id: dict[str, dict],
+) -> list[Apontamento]:
+    if nivel not in ("feature", "story"):
+        return []
+    linha_cab = ""
+    num_linha = 1
+    for idx, ln in enumerate(conteudo.splitlines()[:6], 1):
+        if RE_CABECALHO.match(ln.strip()):
+            linha_cab = ln.strip()
+            num_linha = idx
+            break
+    if not linha_cab:
+        return []
+
+    campos: dict[str, str] = {}
+    for seg in linha_cab.split("·")[3:]:
+        if ":" not in seg:
+            continue
+        k, v = seg.split(":", 1)
+        campos[_sem_acento(k.strip().lower())] = _sem_acento(v.strip().lower())
+
+    sev, cura = _meta_fc(itens_por_id, "FC2")
+    exigidos = ("cadeira", "originacao", "executor") if nivel == "story" else ("cadeira", "originacao")
+    apontamentos: list[Apontamento] = []
+    for campo in exigidos:
+        val = campos.get(campo, "")
+        if not val:
+            apontamentos.append(Apontamento(
+                nome_alvo, num_linha,
+                f"FC2 metadado obrigatorio '{campo}' ausente no cabecalho de {nivel}",
+                cura, severidade=sev, id="FC2",
+            ))
+            continue
+        validos = ORIGINACOES_VALIDAS if campo == "originacao" else CADEIRAS
+        if val not in validos:
+            apontamentos.append(Apontamento(
+                nome_alvo, num_linha,
+                f"FC2 metadado '{campo}' fora do vocabulario: '{val}'",
+                cura, severidade=sev, id="FC2",
+            ))
+    return apontamentos
+
+
+def _fc3_inventario(
+    nome_alvo: str, conteudo: str, nivel: str, itens_por_id: dict[str, dict],
+) -> list[Apontamento]:
+    if nivel != "feature" or not RE_INVENTARIO.search(conteudo):
+        return []
+    sev, cura = _meta_fc(itens_por_id, "FC3")
+    secoes = secoes_do_corpo(conteudo)
+    apontamentos: list[Apontamento] = []
+    for rotulo in ROTULOS_INVENTARIO:
+        sec = secoes.get(rotulo)
+        if sec and sec.nao_vazias():
+            apontamentos.append(Apontamento(
+                nome_alvo, sec.linha,
+                f"FC3 secao '{rotulo}' duplicada no corpo da feature com inventario",
+                cura, severidade=sev, id="FC3",
+            ))
+    return apontamentos
+
+
+def _fc4_fc5_comentarios(
+    nome_alvo: str, lista_comentarios: list[Comentario], itens_por_id: dict[str, dict],
+) -> list[Apontamento]:
+    sev4, cura4 = _meta_fc(itens_por_id, "FC4")
+    sev5, cura5 = _meta_fc(itens_por_id, "FC5")
+    obrigatoria_por_tipo = {
+        "insumo": "Traz:",
+        "buraco": "Tamanho:",
+        "decisao": "Descartado:",
+    }
+    apontamentos: list[Apontamento] = []
+    for c in lista_comentarios:
+        arq = f"{nome_alvo} comentário #{c.id}"
+        primeira = c.primeira()
+        if not primeira or len(primeira) > LIMITE_PRIMEIRA_LINHA_FC4 or not RE_TIPO_FC4.match(primeira):
+            apontamentos.append(Apontamento(
+                arq, 1,
+                f"FC4 primeira linha fora da forma (ate {LIMITE_PRIMEIRA_LINHA_FC4} chars com tipo declarado)",
+                cura4, severidade=sev4, id="FC4",
+            ))
+        tipo = _sem_acento((c.tipo() or "").lower())
+        exigida = obrigatoria_por_tipo.get(tipo)
+        if exigida and c.linha_com(exigida) is None:
+            apontamentos.append(Apontamento(
+                arq, 1,
+                f"FC5 comentario '{tipo}' sem linha obrigatoria '{exigida}'",
+                cura5, severidade=sev5, id="FC5",
+            ))
+    return apontamentos
+
+
+def verificar_forma_de_card(
+    alvo: str = "-",
+    texto: str | None = None,
+    raiz: Path | str | None = None,
+    *,
+    comentarios: str | None = None,
+    lista: dict | None = None,
+) -> tuple[list[Apontamento], str, int | None, list[str]]:
+    """Aplica os itens FC1–FC5 do gabarito `forma-de-card` sobre qualquer nível de card."""
+    alvo = alvo or "-"
+    if texto is not None:
+        conteudo, nome_alvo = texto, alvo
+    else:
+        carregado = _carregar(alvo, raiz)
+        if isinstance(carregado, Apontamento):
+            return [carregado], CHAVE_FORMA_DE_CARD, 1, []
+        conteudo, nome_alvo = carregado
+
+    if lista is None:
+        from .lista import resolver_lista
+        lista = resolver_lista(CHAVE_FORMA_DE_CARD)
+        if not lista:
+            raise ValueError(RC_INDETERMINAVEL, f"gabarito '{CHAVE_FORMA_DE_CARD}' nao servido pelo acervo")
+
+    if comentarios is None and texto is None and nome_alvo.startswith("#"):
+        comentarios = _tarefas("comentarios", nome_alvo[1:])
+
+    itens_por_id = {
+        str(it.get("id") or "").strip(): it
+        for it in (lista.get("itens") or [])
+        if str(it.get("id") or "").strip()
+    }
+    nivel = detectar_nivel(conteudo)
+    estado = ler_cabecalho(conteudo).get("estado", "")
+    apontamentos: list[Apontamento] = []
+    apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado, itens_por_id)
+    apontamentos += _fc2_metadados(nome_alvo, conteudo, nivel, itens_por_id)
+    apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
+    apontamentos += _fc4_fc5_comentarios(nome_alvo, ler_comentarios(comentarios or ""), itens_por_id)
+    return apontamentos, CHAVE_FORMA_DE_CARD, (lista.get("rev") or 1), []
+
+
 def verificar_card_regua(
     alvo: str = "-",
     texto: str | None = None,
@@ -826,6 +1029,11 @@ def verificar_card_regua(
     `alvo` e arquivo, '-' (stdin) ou numero de card (`3408` ou `#3408`): com numero, o corpo
     vem de `tarefas ler` e os comentarios de `tarefas comentarios`. Erro de fonte levanta
     ValueError(rc, msg), com rc 5 (indeterminavel), como as outras classes."""
+    if lista is not None and lista.get("id") == CHAVE_FORMA_DE_CARD:
+        return verificar_forma_de_card(
+            alvo=alvo, texto=texto, raiz=raiz, comentarios=comentarios, lista=lista,
+        )
+
     alvo = alvo or "-"
     if texto is not None:
         conteudo, nome_alvo = texto, alvo

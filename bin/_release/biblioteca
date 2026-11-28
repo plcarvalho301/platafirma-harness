@@ -196,8 +196,54 @@ def garantir(arvore: Path, anterior: Path | None) -> int:
         return 3
     os.environ.setdefault("DOCKER_HOST", f"unix:///run/user/{os.getuid()}/docker.sock")
     if docker("image", "inspect", img).returncode == 0:
-        return tag_existente(img, lock_hash)
-    return construir(arvore, versao, lock_hash, img)
+        rc = tag_existente(img, lock_hash)
+    else:
+        rc = construir(arvore, versao, lock_hash, img)
+    if rc == 0:
+        avisar_consumidores_defasados(versao)
+    return rc
+
+
+_RE_COPY_UI = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", re.MULTILINE)
+
+
+def _dockerfiles_consumidores(raiz: Path) -> list[tuple[str, Path]]:
+    try:
+        familias = sorted(p for p in raiz.iterdir() if p.is_dir() and p.name.startswith("platafirma-"))
+    except OSError:
+        return []
+    saida: list[tuple[str, Path]] = []
+    for fam in familias:
+        cur = fam / "current"
+        if fam.name == "platafirma-ui" or not cur.is_dir():
+            continue
+        for df in sorted(cur.rglob("Dockerfile*")):
+            if df.is_file() and not any(p in (".git", "node_modules", ".venv") for p in df.parts):
+                saida.append((f"{fam.name}/{df.relative_to(cur).as_posix()}", df))
+    return saida
+
+
+def avisar_consumidores_defasados(versao: str) -> list[tuple[str, list[str]]]:
+    """Lista consumidores em current fora de platafirma-ui pinados em outra versao da biblioteca."""
+    raiz = Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma"))
+    if not raiz.is_dir():
+        return []
+    defasados: list[tuple[str, list[str]]] = []
+    for rel, df in _dockerfiles_consumidores(raiz):
+        try:
+            txt = df.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        tags = sorted(set(_RE_COPY_UI.findall(txt)))
+        if tags and tags != [versao]:
+            defasados.append((rel, tags))
+    if defasados:
+        lista = ", ".join(f"{rel} ({'/'.join(tags)})" for rel, tags in defasados)
+        print(
+            f"gate:      aviso: consumidores em current fora de {versao}: {lista} "
+            "— confira em `release conferir front`"
+        )
+    return defasados
 
 
 def main(argv: list[str]) -> int:
