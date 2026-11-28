@@ -72,15 +72,15 @@ export PF_RELEASE_RAIZ PLATAFIRMA_RELEASE PLATAFIRMA_INSTANCIA
 export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}"
 
 # A topologia se le UMA vez e mora em memoria (fonte-verdade:
-# acervo.stack, servida por `acervo stack ver --json`). DEPLOY_TOPO_ARQUIVO so para diagnostico.
+# acervo.stack, servida por `acervo listar casa topologia --completo --json`). DEPLOY_TOPO_ARQUIVO so para diagnostico.
 if [ -n "${DEPLOY_TOPO_ARQUIVO:-}" ]; then
   [ -r "$DEPLOY_TOPO_ARQUIVO" ] || { echo "arquivo de topologia ilegivel: $DEPLOY_TOPO_ARQUIVO" >&2; exit 1; }
   TOPO_JSON="$(cat "$DEPLOY_TOPO_ARQUIVO")"
 else
-  TOPO_JSON="$(acervo stack ver --json 2>/dev/null \
+  TOPO_JSON="$(acervo listar casa topologia --completo --json 2>/dev/null \
     | jq '{stacks: (map({key: .slug, value: .}) | from_entries)}')"
   [ -n "$TOPO_JSON" ] && [ "$(jq -r '.stacks | length' <<<"$TOPO_JSON" 2>/dev/null)" -gt 0 ] \
-    || { echo "topologia vazia do verbo — acervo stack ver --json falhou" >&2; exit 1; }
+    || { echo "topologia vazia do verbo — acervo listar casa topologia --completo --json falhou" >&2; exit 1; }
 fi
 
 stacks()   { jq -r '.stacks | keys[]' <<<"$TOPO_JSON"; }
@@ -109,7 +109,7 @@ FIM
   cat >&2 <<FIM
 
 Ajudante interno de release/infra/motor (fora do PATH; nao e verbo da porta).
-Fonte: acervo.stack (acervo stack ver); edicao: acervo stack import|def|rm
+Fonte: acervo.stack (acervo listar casa topologia); edicao: acervo ler/escrever casa stack
 FIM
   exit 2
 }

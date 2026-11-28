@@ -308,6 +308,34 @@ def test_casa_nao_expoe_leitura_no_resolvedor_nem_na_cli() -> None:
     assert "casa listar " not in ajuda.stdout
 
 
+def test_dt1473_lote_sem_prefixo_nao_prefixa_shape_em_trocar(tmp_path: Path) -> None:
+    amb = _subir_ambiente(tmp_path / "dt1473")
+    arq_yaml = tmp_path / "lote_personas.yaml"
+    arq_yaml.write_text(
+        f"fichas:\n- classe: persona\n  chave: conhecimento\n  versao: {UUID7_VALIDO}\n"
+        f"- classe: persona\n  chave: inteligencia\n  versao: {UUID7_VALIDO}\n",
+        encoding="utf-8",
+    )
+    env = {
+        "PF_ESCRITA_CONFIG": str(RAIZ / "registro" / "escrita.yaml"),
+        "PF_ESCRITOR_SOCKET": str(amb.sock),
+        "PF_CADEIRA": "engenharia",
+        "PF_SUJEITO": "engenharia",
+        "PF_SESSAO": "sessao-1473",
+    }
+    try:
+        saida_ensaiar = olaria_main.executar(["ensaiar", "trocar", str(arq_yaml)], env=env, prog="casa")
+        assert saida_ensaiar.codigo == 0
+        saida_trocar = olaria_main.executar(["trocar", str(arq_yaml)], env=env, prog="casa")
+        assert saida_trocar.codigo == 0
+        rota, corpo = amb.chamadas[-1]
+        assert rota == "/trocar"
+        assert corpo["classe"] == "persona"
+        assert corpo["chave"] == "conhecimento"
+    finally:
+        amb.fechar()
+
+
 def test_porta_yaml_casa_sem_leitura_e_ontologia_oculta() -> None:
     dados = yaml.safe_load((RAIZ / "registro" / "porta.yaml").read_text(encoding="utf-8"))
     verbos = dados["verbos"]

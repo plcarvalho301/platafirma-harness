@@ -468,7 +468,12 @@ def _sugerir_chave_de_caminho(caminho: str) -> str:
 
 
 def _validar_chave(
-    verbo: str, forma: str, chave: str, *, exige_objeto_casa: bool
+    verbo: str,
+    forma: str,
+    chave: str,
+    *,
+    exige_objeto_casa: bool,
+    classe: str | None = None,
 ) -> str:
     if not chave or any(ord(c) < _MIN_ASCII_IMPRIMIVEL for c in chave):
         raise RecusaEscrita(
@@ -498,7 +503,7 @@ def _validar_chave(
                 proximo=f"{verbo} {forma} {chave_sug}",
             )
         )
-    if exige_objeto_casa:
+    if exige_objeto_casa and (classe is None or classe == "shape"):
         if ":" not in chave:
             return f"shape:{chave}"
         if chave.endswith(":"):
@@ -727,7 +732,13 @@ def parsear_pedido(
     pedido_id, documento, formato, permitir_vazio, como_json = _validar_flags_e_opcoes(
         forma, valores, bools
     )
-    chave = _validar_chave(verbo, forma, chave_bruta, exige_objeto_casa=ctx.exige_objeto_casa)
+    chave = _validar_chave(
+        verbo,
+        forma,
+        chave_bruta,
+        exige_objeto_casa=ctx.exige_objeto_casa,
+        classe=classe,
+    )
     conteudo, trecho, patch = _converter_conteudo(
         forma,
         formato,

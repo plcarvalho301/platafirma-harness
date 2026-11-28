@@ -33,9 +33,11 @@ class AlvoResolvido:
     bancada: BancadaConfinada | None = None
 
 
-def normalizar_chave_casa(chave: str) -> str:
+def normalizar_chave_casa(chave: str, *, classe: str | None = None) -> str:
     """Normaliza `<classe>` ou `<classe>:` para `shape:<classe>` em objetos da casa."""
     limpa = chave.strip()
+    if classe is not None and classe != "shape":
+        return limpa
     if ":" not in limpa:
         return f"shape:{limpa}"
     if limpa.endswith(":") and ":" not in limpa[:-1]:
@@ -130,7 +132,7 @@ def _resolver_documento_git(
     spec: SpecClasse,
     documento: str | None,
 ) -> AlvoResolvido:
-    chave_norm = normalizar_chave_casa(pedido.chave)
+    chave_norm = normalizar_chave_casa(pedido.chave, classe=decisao.classe)
     slug = chave_norm.split(":", 1)[1] if ":" in chave_norm else chave_norm
     molde = spec.molde_para(documento) if documento else None
     rel_bruto = molde.replace("<slug>", slug) if molde else f"{spec.classe}/{slug}.md"
@@ -174,7 +176,7 @@ def resolver_alvo(
         if decisao.classe == "componente":
             return _resolver_componente(pedido, decisao, raiz_bancadas)
         return _resolver_documento_git(pedido, decisao, spec, documento)
-    chave_norm = normalizar_chave_casa(pedido.chave)
+    chave_norm = normalizar_chave_casa(pedido.chave, classe=decisao.classe)
     alvo = AlvoEscrita(
         classe=decisao.classe,
         chave=chave_norm,
