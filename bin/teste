@@ -26,6 +26,7 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/../lib/raizes.sh"
 . "$(dirname "$(readlink -f "$0")")/../lib/venv.sh"
 . "$(dirname "$(readlink -f "$0")")/../lib/terceiros.sh"
+. "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
 PF_VENV_PREFIXO="teste"
 
 carregar_ambiente_banco() {
@@ -50,65 +51,7 @@ REG_FAMILIA=""; REG_LOCK=""; REG_SUBARVORE=""; REG_ESTEIRA=""; REG_STACK=""; REG
 CHAVE_PY=""; CHAVE_HASH=""; CHAVE_DEST=""
 
 uso() {
-  cat >&2 <<EOF
-uso:
-  $VERBO rodar <nome> [<alvo>...] [--banco] [--portao] [--arvore <caminho>] [--base <rev>] [--chave <nome>] [--prazo <s>]
-  $VERBO rodar <nome> --portao [--degrau pequeno|imagem|rodada|demanda|todos] [--base <rev>] [--prazo <s>]
-  $VERBO rodar <repositorio> --portao --origin-main [--teto-pequeno <s>]
-  $VERBO bench <nome> <script> [<args>...] [--prazo <s>]
-  $VERBO detectar <nome> [--chave <nome>]
-  $VERBO inventario [<nome>|--all] [--json]
-
-  <nome> = nome de repositório ou stack registrado em registro/venvs.json
-  <alvo> = caminho dentro da subárvore de teste, um ou mais (sem ele, a suíte da stack:
-           os globs de "testes" no registro, senão a subárvore; stack sem nenhum dos dois
-           que divide repositório sai 5)
-  --banco: roda com credenciais de leitura do banco de produção e EMBED_MODEL no ambiente
-  bench: roda script ou instrumento de medição (ex.: rag/bench/<script>.py) na bancada com
-         credenciais de leitura do banco de produção e devolve o stdout diretamente
-  --portao: roda só a lista do portão da subárvore (<sub>/tests/VERDES ou <sub>/VERDES);
-            com <nome> = repositório e sem <alvo>, toda chave dele que declara
-            subárvore de teste, e passa quando todas passam
-  --arvore <caminho>: roda a árvore materializada (exigida sob a raiz de release)
-  --base <rev>: só com --portao: roda o que o diff de <rev> até a árvore alcança.
-                Roda só: a linha "arquivo | regressivo #n"; a "arquivo | glob glob" quando algum glob
-                (relativo à raiz do repositório) casa um arquivo do diff; a cujo próprio arquivo
-                mudou; a que entrou ou mudou na lista. Linha sem raio só roda nos dois últimos casos
-                Raio total (lock, construtor do venv, conftest: o que muda o ambiente de
-                todo teste) roda a lista inteira. A linha "arquivo | preparo" (o build de que as
-                provas dependem) roda antes, só quando a seleção não é vazia, e não conta nela.
-                Sem --base, a lista inteira; base que não se lê sai 5 (não medido) e nunca vira lista
-                inteira
-  --degrau <d>: só com --portao: o degrau da lista que roda. A linha da lista é
-                '<arquivo> | <globs do raio> | degrau: imagem|rodada | regressivo #<n> | quarentena #<débito> | preparo';
-                sem 'degrau:' é pequeno. Sem --degrau o portão roda o pequeno, sob os delatores de
-                navegador e docker e sem rede (o preparo roda antes, com rede); imagem e rodada rodam
-                com o ambiente da stack. Linha em quarentena só roda no degrau rodada. Campo
-                desconhecido na linha sai 5 (não medido); 'lint testes' o aponta. Com PF_TESTE_ESTAGIO
-                (o que o verbo stack testar exporta), a prova de imagem roda dentro do estágio de teste
-                da stack, uma por contêiner, e o veredito tem chave própria. 'todos' (o da
-                rodada diária) roda os três degraus e a quarentena, cada linha no regime do seu degrau.
-                'degrau: demanda' (a prova de tela) nunca roda no portão nem na rodada,
-                nem em 'todos': só com --degrau demanda, sob pedido expresso, com o navegador do host
-  --origin-main: só com --portao, sem <alvo> e sem --arvore: busca origin/main no clone base da
-                 bancada, mede a lista inteira (os três degraus, e a quarentena, se não houver
-                 --degrau) numa árvore descartável dele e a remove (a rodada diária da automação, card
-                 #3370; não grava veredito de seleção)
-  --prazo <s>: prazo máximo de execução em segundos por suíte ou bloco (default 300s python,
-               600s node, ou PF_TESTE_TIMEOUT)
-  --chave <nome>: (deprecado) usa o ambiente de registro/venvs.json
-
-bancada: PLATAFIRMA_BANCADA, senão \$PLATAFIRMA_ARQUIVO_BANCADA (sem declaração: exit 3)
-interpretador: venv construído pelo registro
-exit: 0 suíte verde / inventário lido · 1 suíte vermelha / sem bancada
-      2 uso / nome desconhecido / nome duplicado / --ajuda · 3 dependência ausente
-      4 alvo fora da subárvore ou --arvore fora da raiz
-      5 indeterminável (nenhuma stack detectada, stack sem lock, lista de portão ausente,
-        base de --base que não se lê)
-      6 só com PF_TESTE_SO_MEMO=1: árvore ainda sem veredito gravado (nada rodou)
-      7 outra rodada em curso na mesma bancada (nada rodou; a recusa diz o pid, desde quando e o alvo)
-EOF
-  exit 2
+  ajuda_atender_se_pedida teste --help
 }
 
 morre() { printf '%s: %s\n' "$VERBO" "$1" >&2; exit "${2:-3}"; }
@@ -1332,10 +1275,11 @@ ato_detectar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --chave) shift; [ $# -gt 0 ] || morre "--chave exige um valor" 2; chave="$1"; shift ;;
+      -*) ajuda_recusar_flag teste detectar "$1" ;;
       *) [ -z "$nome" ] && nome="$1" || morre "argumento extra: $1" 2; shift ;;
     esac
   done
-  [ -n "$nome" ] || [ -n "$chave" ] || uso
+  [ -n "$nome" ] || [ -n "$chave" ] || ajuda_recusar_uso teste detectar
   if [ -n "$chave" ]; then
     avisa_deprecado "--chave está deprecado; aponte o nome da stack ou repositório no primeiro argumento" "chave"
   fi
@@ -1381,6 +1325,7 @@ ato_inventario() {
     case "$1" in
       --all) modo_all=1; shift ;;
       --json) json_out=1; shift ;;
+      -*) ajuda_recusar_flag teste inventario "$1" ;;
       *) [ -z "$nome" ] && nome="$1" || morre "argumento extra: $1" 2; shift ;;
     esac
   done
@@ -1488,6 +1433,7 @@ ato_rodar() {
       --portao) portao=1; shift ;;
       --origin-main) origem_main=1; shift ;;
       --arvore) shift; [ $# -gt 0 ] || morre "--arvore exige um caminho" 2; arvore="$1"; shift ;;
+      -*) ajuda_recusar_flag teste rodar "$1" ;;
       *)
         if [ -z "$nome" ]; then nome="$1"
         elif [ -z "$alvo" ]; then alvo="$1"
@@ -1497,7 +1443,7 @@ ato_rodar() {
     esac
   done
 
-  [ -n "$nome" ] || [ -n "$chave" ] || uso
+  [ -n "$nome" ] || [ -n "$chave" ] || ajuda_recusar_uso teste rodar
   if [ -n "$chave" ]; then
     avisa_deprecado "--chave está deprecado; aponte o nome da stack ou repositório no primeiro argumento" "chave"
   fi
@@ -1925,15 +1871,7 @@ ato_bench() {
 }
 
 # Despacho de atos
-if [ $# -eq 0 ]; then
-  uso
-fi
-
-for _a in "$@"; do
-  case "$_a" in
-    --ajuda|-h|--help|ajuda) uso ;;
-  esac
-done
+ajuda_atender_se_pedida teste "$@"
 
 ato="$1"
 shift
@@ -1965,7 +1903,7 @@ case "$ato" in
       else printf 'suite VERMELHA: %s (bash) — exit %s\n' "$ato" "$rc"; fi
       exit "$rc"
     else
-      morre "ato desconhecido: '$ato' — atos: rodar, detectar, inventario, bench" 2
+      ajuda_recusar_ato teste "$ato"
     fi
     ;;
 esac

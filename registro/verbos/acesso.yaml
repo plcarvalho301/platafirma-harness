@@ -1,0 +1,149 @@
+verbo: acesso
+resumo: grava e revoga concessões de acesso
+
+operacoes:
+  - nome: decidir
+    ato_catalogo: verificar
+    escrita: false
+    resumo: avalia se um sujeito pode executar uma ação sobre um ou mais recursos
+    uso:
+      - "acesso decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--dominio-recurso <d>] [--tema <t>] [--habilitacao <g>] [--veto <v>] [--sigilo <g>] [--json]"
+    flags:
+      - flag: "--sujeito <id>"
+        resumo: sujeito (sub UUID ou username); padrão é PF_SUJEITO
+      - flag: "--papel <p>"
+        resumo: papel sobresscrito para simulação no PDP
+      - flag: "--dominio <d>"
+        resumo: domínio do sujeito para simulação
+      - flag: "--dominio-recurso <d>"
+        resumo: domínio do recurso alvo
+      - flag: "--tema <t>"
+        resumo: tema da consulta (padrão '-')
+      - flag: "--habilitacao <g>"
+        resumo: grau de habilitação do sujeito (padrão publico)
+      - flag: "--veto <v>"
+        resumo: veto simulado na decisão
+      - flag: "--sigilo <g>"
+        resumo: grau de sigilo do recurso (padrão publico)
+      - flag: "--json"
+        resumo: emite o veredito em JSON
+    exemplo: "acesso decidir sessao_abrir sessao:fabrica"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista concessões vigentes de um sujeito ou de todos
+    uso:
+      - "acesso listar [<sujeito>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite as concessões vigentes em JSON
+    exemplo: "acesso listar G48UFN"
+
+  - nome: historico
+    ato_catalogo: ler
+    escrita: false
+    resumo: mostra o histórico de atos de concessão e revogação de um sujeito
+    uso:
+      - "acesso historico <sujeito> [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o histórico em JSON
+    exemplo: "acesso historico G48UFN"
+
+  - nome: vocabulario
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista valores do vocabulário de acesso por eixo
+    uso:
+      - "acesso vocabulario [<eixo>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o vocabulário em JSON
+    exemplo: "acesso vocabulario dominio"
+
+  - nome: politica
+    ato_catalogo: verificar
+    escrita: true
+    resumo: confere ou importa o vocabulário de politica.yaml no banco
+    uso:
+      - "acesso politica [conferir|importar]"
+    subcomandos:
+      - conferir
+      - importar
+    exemplo: "acesso politica conferir"
+
+  - nome: conceder
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava ato de concessão ou veto para um sujeito (autor via PF_SUJEITO)
+    uso:
+      - "acesso conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]"
+    flags:
+      - flag: "--sujeito <id>"
+        resumo: informa o sujeito por opção nomeada
+      - flag: "--eixo <eixo>"
+        resumo: informa o eixo por opção nomeada
+      - flag: "--valor <valor>"
+        resumo: informa o valor do eixo por opção nomeada
+      - flag: "--fundamento <texto>"
+        resumo: justificativa obrigatória (>= 10 caracteres)
+      - flag: "--ate <AAAA-MM-DD>"
+        resumo: data limite de vigência da concessão
+      - flag: "--veto"
+        resumo: grava o ato como veto em vez de concessão
+    exemplo: "acesso conceder G48UFN dominio plataforma --fundamento \"cadeira de seguranca\""
+
+  - nome: revogar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: revoga um ato de concessão pelo UUID (autor via PF_SUJEITO)
+    uso:
+      - "acesso revogar <ato-uuid> --fundamento <texto>"
+    flags:
+      - flag: "--fundamento <texto>"
+        resumo: justificativa obrigatória (>= 10 caracteres)
+    exemplo: "acesso revogar <ato-uuid> --fundamento \"fim da designacao\""
+
+  - nome: desligar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: simula ou executa o desligamento de um sujeito (revoga atos e desabilita no realm)
+    uso:
+      - "acesso desligar <sujeito> [--executar]"
+    flags:
+      - flag: "--executar"
+        resumo: aplica o desligamento (sem ela, apenas ensaio)
+    exemplo: "acesso desligar G48UFN"
+
+  - nome: orfaos
+    ato_catalogo: ler
+    escrita: false
+    resumo: varre identidades e contas órfãs entre banco e realm
+    uso:
+      - "acesso orfaos [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a lista de órfãos em JSON
+    exemplo: "acesso orfaos --json"
+
+exemplos:
+  - "acesso listar"
+  - "acesso decidir sessao_abrir sessao:fabrica"
+
+variantes:
+  importar: politica
+  verificar: decidir
+  checar: decidir
+
+codigos:
+  - codigo: flag-por-removida
+    saida: 2
+    regra: A opção `--por` foi retirada; o autor é sempre PF_SUJEITO do ambiente.
+    cura: Remova `--por` e execute com PF_SUJEITO injetado pela porta.
+    proximo: "acesso conceder --help"
+  - codigo: forma-obsoleta-decidir
+    saida: 2
+    regra: As opções `--acao`, `--recurso` e `--tipo` foram substituídas por argumentos posicionais.
+    cura: Passe `<acao>` e `<recurso>` como argumentos posicionais.
+    proximo: "acesso decidir --help"

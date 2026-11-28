@@ -1,0 +1,102 @@
+verbo: seg
+resumo: cuida dos segredos e da linha de base de segurança
+
+operacoes:
+  - nome: oscap
+    ato_catalogo: verificar
+    escrita: false
+    resumo: avalia o casco com OpenSCAP, lista falhas ou repassa argumentos via --
+    uso:
+      - "seg oscap avaliar <perfil>"
+      - "seg oscap falhas <log>"
+      - "seg oscap -- <args-nativos>..."
+    subcomandos:
+      - avaliar
+      - falhas
+    exemplo: "seg oscap avaliar cis_level1_server"
+
+  - nome: isolacao
+    ato_catalogo: verificar
+    escrita: false
+    resumo: mede no host a isolação de cada conta segregada
+    uso:
+      - "seg isolacao medir [<conta>...]"
+    subcomandos:
+      - medir
+    exemplo: "seg isolacao medir"
+
+  - nome: ssg
+    ato_catalogo: escrever
+    escrita: true
+    resumo: deriva o datastream SCAP removendo CPE de SO
+    uso:
+      - "seg ssg derivar <datastream>"
+    subcomandos:
+      - derivar
+    exemplo: "seg ssg derivar ssg-ubuntu2404-ds.xml"
+
+  - nome: keycloak
+    ato_catalogo: escrever
+    escrita: true
+    resumo: refaz a sessão kcadm no contêiner ou repassa comando nativo via --
+    uso:
+      - "seg keycloak entrar"
+      - "seg keycloak -- <args-nativos>..."
+    subcomandos:
+      - entrar
+    exemplo: "seg keycloak entrar"
+
+  - nome: openssl
+    ato_catalogo: ler
+    escrita: false
+    resumo: repassa comando nativo ao openssl carregado com oqsprovider
+    uso:
+      - "seg openssl -- <args-nativos>..."
+    exemplo: "seg openssl -- list -providers"
+
+  - nome: segredo
+    ato_catalogo: escrever
+    escrita: true
+    resumo: lê, lista, resume, grava, gera, importa, rotaciona, confere exigidos ou apaga segredos
+    uso:
+      - "seg segredo ler <stack>/<nome>|<nome>"
+      - "seg segredo listar [<stack>]"
+      - "seg segredo resumo [<stack>]"
+      - "seg segredo gravar <stack>/<nome>"
+      - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex]"
+      - "seg segredo importar <stack> --de <caminho.env>"
+      - "seg segredo rotacionar <stack>/<nome>... (--keycloak-client <id> | --postgres <banco> <papel>)"
+      - "seg segredo exigidos [<stack>]"
+      - "seg segredo apagar <stack>/<nome>|<stack>/ [--confirmar]"
+    flags:
+      - flag: "--bytes <n>"
+        resumo: tamanho em bytes aleatórios em `segredo gerar` (padrão 32)
+      - flag: "--hex"
+        resumo: grava em hexadecimal em vez de base64 em `segredo gerar`
+      - flag: "--de <caminho>"
+        resumo: arquivo .env de origem em `segredo importar`
+      - flag: "--keycloak-client <id>"
+        resumo: rotaciona client-secret do cliente no Keycloak
+      - flag: "--postgres <banco> <papel>"
+        resumo: rotaciona senha do papel no banco declarado em registro/bancos.json
+      - flag: "--confirmar"
+        resumo: aplica a destruição definitiva em `segredo apagar` (sem ela, ensaio)
+    subcomandos:
+      - ler
+      - listar
+      - resumo
+      - gravar
+      - gerar
+      - importar
+      - rotacionar
+      - exigidos
+      - apagar
+    exemplo: "seg segredo exigidos"
+
+exemplos:
+  - "seg segredo listar"
+  - "seg segredo exigidos"
+
+variantes:
+  segredos: segredo
+  kcadm: keycloak

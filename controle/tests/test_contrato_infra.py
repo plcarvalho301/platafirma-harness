@@ -403,8 +403,8 @@ def _sem_delator(r):
 
 
 def test_infra_sem_argumento_exit_2_uso(path_delator):
-    r = _roda(path_dir=path_delator, checa_exit=2)
-    assert "uso:" in r.stderr
+    r = _roda(path_dir=path_delator, checa_exit=0)
+    assert "uso: infra <ato>" in r.stdout
     _sem_delator(r)
 
 
@@ -413,15 +413,15 @@ def test_infra_sem_argumento_exit_2_uso(path_delator):
     ("estado", "--ajuda"), ("up", "--ajuda"), ("agenda", "--ajuda"),
 ])
 def test_infra_ajuda_exit_2_em_qualquer_posicao_sem_efeito(path_delator, args):
-    r = _roda(*args, path_dir=path_delator, checa_exit=2)
-    assert "uso:" in r.stderr
+    r = _roda(*args, path_dir=path_delator, checa_exit=0)
+    assert r.stdout.strip() != ""
     _sem_delator(r)
 
 
 def test_infra_ato_desconhecido_exit_2_com_lista(path_delator):
     r = _roda("bogus-ato", path_dir=path_delator, checa_exit=2)
-    assert "infra: erro: ato desconhecido: bogus-ato" in r.stderr
-    assert "atos:" in r.stderr
+    assert "bogus-ato" in r.stderr
+    assert "ato-desconhecido" in r.stderr
     assert "up" in r.stderr and "agenda" in r.stderr and "units" in r.stderr
     _sem_delator(r)
 
@@ -493,6 +493,9 @@ def arvore(tmp_path):
     shutil.copy2(INFRA, raiz / "bin" / "infra")
     (raiz / "bin" / "infra").chmod(0o755)
     shutil.copy2(REPO_RAIZ / "lib" / "raizes.sh", raiz / "lib" / "raizes.sh")
+    shutil.copytree(REPO_RAIZ / "lib" / "ajuda", raiz / "lib" / "ajuda")
+    shutil.copytree(REPO_RAIZ / "lib" / "leitura", raiz / "lib" / "leitura")
+    shutil.copytree(REPO_RAIZ / "registro", raiz / "registro")
     return raiz
 
 
@@ -662,8 +665,8 @@ def test_rodar_repassa_help_apos_duplo_traco(arvore):
         r = _roda_arvore(arvore, "rodar", "p", "--", flag,
                          env_extra={"PF_SUJEITO": "ti"}, checa_exit=0)
         assert f"RODAR_ARGS: ['rodar', 'p', '--', '{flag}']" in r.stdout
-    r_uso = _roda_arvore(arvore, "rodar", "--ajuda", checa_exit=2)
-    assert "uso:" in r_uso.stderr
+    r_uso = _roda_arvore(arvore, "rodar", "--ajuda", checa_exit=0)
+    assert "uso: infra rodar" in r_uso.stdout
 
 
 def _carrega_rodar_peca():

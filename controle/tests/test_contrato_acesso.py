@@ -238,7 +238,7 @@ def test_subcomando_desconhecido_exit_2():
     """Subcomando inválido devolve 2."""
     r = run_acesso("subcomando_inexistente")
     assert r.returncode == 2
-    assert "subcomando desconhecido" in r.stderr
+    assert "ato-desconhecido" in r.stderr
 
 
 # ==============================================================================

@@ -336,7 +336,9 @@ def test_o_ato_esta_no_cabecalho_com_o_par_de_restart_e_na_usage():
     atos = next(linha for linha in cab if linha.startswith("# atos:"))
     assert "remover (escrita, operacao)" in atos and "restart (escrita, operacao)" in atos
     assert any(linha.startswith("# escreve:") and "remover=" in linha for linha in cab)
-    r = subprocess.run([BASH, str(INFRA), "--ajuda"], capture_output=True, text=True, timeout=30,
+    r = subprocess.run([BASH, str(INFRA), "remover", "--ajuda"], capture_output=True, text=True, timeout=30,
                        check=False)
-    assert r.returncode == 2
-    assert "infra remover  <alvo> [--ver]" in r.stderr and "logs|quarentena|jobs" in r.stderr
+    assert r.returncode == 0 and "infra remover <alvo> [--ver]" in r.stdout
+    r_limp = subprocess.run([BASH, str(INFRA), "limpeza", "--ajuda"], capture_output=True, text=True, timeout=30,
+                            check=False)
+    assert r_limp.returncode == 0 and "logs|quarentena|jobs" in r_limp.stdout

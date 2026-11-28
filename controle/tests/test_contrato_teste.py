@@ -80,16 +80,16 @@ def _run_teste(env_extra: dict, *args: str) -> subprocess.CompletedProcess:
 
 def test_usage_sem_argumento_sai_2(tmp_path):
     r = _run_teste({})
-    assert r.returncode == 2, r.stdout + r.stderr
-    assert "uso:" in (r.stdout + r.stderr)
-    assert "teste rodar" in (r.stdout + r.stderr)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "uso: teste <ato>" in r.stdout
+    assert "rodar" in r.stdout
 
 
 def test_ato_desconhecido_sai_2(tmp_path):
     r = _run_teste({}, "ato_invalido")
     assert r.returncode == 2, r.stdout + r.stderr
-    assert "ato desconhecido" in (r.stdout + r.stderr)
-    assert "rodar, detectar, inventario" in (r.stdout + r.stderr)
+    assert "ato-desconhecido" in r.stderr
+    assert "rodar, detectar, inventario" in r.stderr
 
 
 def test_nome_desconhecido_sai_2(tmp_path):
@@ -300,14 +300,13 @@ def test_ajuda_sai_2_sem_efeito_colateral(tmp_path):
         "PLATAFIRMA_INSTANCIA": str(inst),
     }
     r1 = _run_teste(env, "--ajuda")
-    assert r1.returncode == 2, r1.stdout + r1.stderr
-    assert "uso:" in (r1.stdout + r1.stderr)
-    assert "teste rodar" in (r1.stdout + r1.stderr)
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    assert "uso: teste <ato>" in r1.stdout
+    assert "rodar" in r1.stdout
 
     r2 = _run_teste(env, "rodar", "--ajuda")
-    assert r2.returncode == 2, r2.stdout + r2.stderr
-    assert "uso:" in (r2.stdout + r2.stderr)
-    assert "teste rodar" in (r2.stdout + r2.stderr)
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert "uso: teste rodar" in r2.stdout
 
     assert not inst.exists()
 

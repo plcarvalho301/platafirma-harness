@@ -59,8 +59,8 @@ def test_limites_recusa_amostra_sem_numero():
 
 def test_limites_consta_do_uso_e_dos_atos():
     r = _infra("--ajuda")
-    assert r.returncode == 2
-    assert "infra limites" in r.stderr
+    assert r.returncode == 0
+    assert "limites" in r.stdout
     r = _infra("ato-que-nao-existe")
     assert r.returncode == 2
-    assert "limites" in r.stderr.splitlines()[1]
+    assert "limites" in r.stderr

@@ -105,6 +105,18 @@ def test_ha_pelo_menos_release_em_registro_verbos() -> None:
     assert "release" in VERBOS_MIGRADOS
 
 
+def test_release_promover_recusa_flag_sem_linha_texto_duplicada() -> None:
+    """Garante que `release promover --flag-inexistente` emite apenas o JSON estruturado em stderr."""
+    res = _rodar_verbo("release", "promover", "--flag-inexistente-4485")
+    assert res.returncode == SAIDA_USO
+    assert res.stdout == ""
+    linhas = [ln for ln in res.stderr.splitlines() if ln.strip()]
+    assert len(linhas) == 1, f"esperada 1 linha JSON em stderr, veio: {res.stderr!r}"
+    erro = _extrair_recusa_ultima_linha(res.stderr)
+    assert erro["codigo"] == "flag-desconhecida"
+    assert erro["proximo"] == "release promover --help"
+
+
 @pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
 def test_degrau_1_verbo_sai_0_em_stdout_abaixo_de_4096_bytes(verbo: str) -> None:
     for marca in ("--help", "--ajuda", "ajuda"):
