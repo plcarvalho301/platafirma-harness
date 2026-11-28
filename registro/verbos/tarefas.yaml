@@ -1,0 +1,288 @@
+verbo: tarefas
+resumo: conduz o card no rastreador, da demanda captada à entrega
+
+operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista cards abertos no funil com filtros por cadeira, estado ou nível
+    uso:
+      - "tarefas listar [--estado <e>] [--cadeira <c>] [--nivel <n>] [--pai <id>] [--limite <n>] [--json]"
+    flags:
+      - flag: "--estado <slug>"
+        resumo: filtra cards pelo estado do fluxo
+      - flag: "--cadeira <slug>"
+        resumo: filtra cards pela cadeira responsável
+      - flag: "--nivel <nivel>"
+        resumo: "filtra por nivel: epico, feature, story, task ou incidente"
+      - flag: "--pai <id>"
+        resumo: lista apenas filhos de um card pai
+      - flag: "--limite <n>"
+        resumo: limita a quantidade de itens
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    exemplo: "tarefas listar --cadeira engenharia --estado em-execucao"
+
+  - nome: listar-tudo
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista todos os cards do funil, inclusive encerrados e parados
+    uso:
+      - "tarefas listar-tudo [--estado <e>] [--cadeira <c>] [--nivel <n>] [--limite <n>] [--json]"
+    flags:
+      - flag: "--estado <slug>"
+        resumo: filtra por estado
+      - flag: "--cadeira <slug>"
+        resumo: filtra por cadeira
+      - flag: "--nivel <nivel>"
+        resumo: filtra por nível do card
+      - flag: "--json"
+        resumo: emite em JSON
+    exemplo: "tarefas listar-tudo --nivel epico"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê os detalhes, campos e tarefas filhas de um card
+    uso:
+      - "tarefas ler <id> [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o card em JSON
+    exemplo: "tarefas ler 4485"
+
+  - nome: criar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: cria um novo card no funil com nível, título e campos obrigatórios
+    uso:
+      - "tarefas criar --nivel <nivel> --titulo \"<texto>\" [--pai <id>] [--cadeira <c>] [--corpo <txt>]"
+    flags:
+      - flag: "--nivel <nivel>"
+        resumo: "nível do card: epico, feature, story, task ou incidente"
+      - flag: "--titulo <texto>"
+        resumo: título do card
+      - flag: "--pai <id>"
+        resumo: vincula o card a um pai
+      - flag: "--cadeira <slug>"
+        resumo: cadeira dona ou executora
+    exemplo: "tarefas criar --nivel story --titulo \"Revisar ajuda\""
+
+  - nome: editar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: altera campos, título ou corpo de um card existente
+    uso:
+      - "tarefas editar <id> [--titulo <txt>] [--corpo <txt>] [--campo <k=v>]..."
+    flags:
+      - flag: "--titulo <txt>"
+        resumo: novo título do card
+      - flag: "--corpo <txt>"
+        resumo: substitui o corpo do card
+    exemplo: "tarefas editar 4485 --titulo \"Novo título\""
+
+  - nome: modelo
+    ato_catalogo: ler
+    escrita: false
+    resumo: mostra o molde de campos para criação de card de um nível
+    uso:
+      - "tarefas modelo [<nivel>]"
+    exemplo: "tarefas modelo story"
+
+  - nome: comentar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: registra comentário estruturado (parecer, decisão, pergunta ou nota) no card
+    uso:
+      - "tarefas comentar <id> [--tipo <tipo>] <texto>"
+    flags:
+      - flag: "--tipo <tipo>"
+        resumo: "classifica o comentário (decisao, pergunta, parecer, nota)"
+    exemplo: "tarefas comentar 4485 \"Fita 2 pronta para revisão\""
+
+  - nome: comentarios
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista os comentários de um card com paginação
+    uso:
+      - "tarefas comentarios <id> [--pagina <n>] [--json]"
+    flags:
+      - flag: "--pagina <n>"
+        resumo: seleciona a página de comentários
+      - flag: "--json"
+        resumo: emite os comentários em JSON
+    exemplo: "tarefas comentarios 4485 --pagina 2"
+
+  - nome: insumo
+    ato_catalogo: escrever
+    escrita: true
+    resumo: lista, lê ou grava insumos anexados a um card
+    uso:
+      - "tarefas insumo <listar|ler|criar|editar|apagar> <card> [<slug>]"
+    subcomandos:
+      - listar
+      - ler
+      - criar
+      - editar
+      - apagar
+    exemplo: "tarefas insumo listar 4485"
+
+  - nome: mover
+    ato_catalogo: escrever
+    escrita: true
+    resumo: transita um card ou task para o próximo estado válido do fluxo
+    uso:
+      - "tarefas mover <id> <estado> [--motivo <txt>]"
+    flags:
+      - flag: "--motivo <txt>"
+        resumo: justificativa da transição quando exigida
+    exemplo: "tarefas mover 4485.t7 em-execucao"
+
+  - nome: fechar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: encerra um card com justificativa
+    uso:
+      - "tarefas fechar <id> [--motivo <txt>]"
+    flags:
+      - flag: "--motivo <txt>"
+        resumo: motivo do encerramento
+    exemplo: "tarefas fechar 4485 --motivo \"entregue\""
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: apaga card ainda no funil (com --cascata para filhos)
+    uso:
+      - "tarefas apagar <id> [--cascata]"
+    flags:
+      - flag: "--cascata"
+        resumo: apaga também os cards filhos
+    exemplo: "tarefas apagar 4500"
+
+  - nome: assinar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: registra sign-off (aprovado ou recusado) de uma cadeira no card
+    uso:
+      - "tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo <txt>]"
+    flags:
+      - flag: "--aprovador <cadeira>"
+        resumo: cadeira que assina o card
+      - flag: "--decisao <val>"
+        resumo: "aprovado ou recusado"
+      - flag: "--motivo <txt>"
+        resumo: justificativa da decisão
+    exemplo: "tarefas assinar 4485 --aprovador produto --decisao aprovado"
+
+  - nome: dt
+    ato_catalogo: escrever
+    escrita: true
+    resumo: administra débitos técnicos (listar, ler, abrir, admitir, encerrar)
+    uso:
+      - "tarefas dt <listar|ler|abrir|admitir|encerrar> [<args>...]"
+    subcomandos:
+      - listar
+      - ler
+      - abrir
+      - admitir
+      - encerrar
+    exemplo: "tarefas dt listar"
+
+  - nome: achado
+    ato_catalogo: escrever
+    escrita: true
+    resumo: administra achados de segurança no rastreador
+    uso:
+      - "tarefas achado <listar|ler|abrir|admitir|encerrar> [<args>...]"
+    exemplo: "tarefas achado listar"
+
+  - nome: desvio
+    ato_catalogo: escrever
+    escrita: true
+    resumo: administra desvios de operação no rastreador
+    uso:
+      - "tarefas desvio <listar|ler|abrir|admitir|encerrar> [<args>...]"
+    exemplo: "tarefas desvio listar"
+
+  - nome: estados
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista os estados válidos do fluxo do rastreador
+    uso:
+      - "tarefas estados"
+    exemplo: "tarefas estados"
+
+  - nome: sub
+    ato_catalogo: escrever
+    escrita: true
+    resumo: lista ou subordina um card filho a um card pai
+    uso:
+      - "tarefas sub <pai> [<filho>]"
+    exemplo: "tarefas sub 4485"
+
+  - nome: ordenar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: ajusta a ordem relativa de prioridade de um card
+    uso:
+      - "tarefas ordenar <id> (--antes-de <id> | --depois-de <id>)"
+    flags:
+      - flag: "--antes-de <id>"
+        resumo: posiciona antes do card indicado
+      - flag: "--depois-de <id>"
+        resumo: posiciona depois do card indicado
+    exemplo: "tarefas ordenar 4485 --antes-de 4488"
+
+  - nome: bloquear
+    ato_catalogo: escrever
+    escrita: true
+    resumo: registra bloqueio entre dois cards (a bloqueia b)
+    uso:
+      - "tarefas bloquear <bloqueador> <bloqueado>"
+    exemplo: "tarefas bloquear 4485 4488"
+
+  - nome: desbloquear
+    ato_catalogo: escrever
+    escrita: true
+    resumo: remove vínculo de bloqueio entre dois cards
+    uso:
+      - "tarefas desbloquear <bloqueador> <bloqueado>"
+    exemplo: "tarefas desbloquear 4485 4488"
+
+  - nome: carteira
+    ato_catalogo: ler
+    escrita: false
+    resumo: resume os cards atribuídos à cadeira atual ou informada
+    uso:
+      - "tarefas carteira [<cadeira>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a carteira em JSON
+    exemplo: "tarefas carteira engenharia"
+
+  - nome: inventario
+    ato_catalogo: escrever
+    escrita: true
+    resumo: administra o inventário de entregas de uma feature
+    uso:
+      - "tarefas inventario <listar|ler|ligar|desligar> [<args>...]"
+    exemplo: "tarefas inventario listar 4400"
+
+  - nome: espera-dono
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista cards que aguardam decisão ou validação do dono
+    uso:
+      - "tarefas espera-dono [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a lista em JSON
+    exemplo: "tarefas espera-dono"
+
+exemplos:
+  - "tarefas ler 4485"
+  - "tarefas listar --cadeira engenharia"
+
+variantes:
+  ver: ler

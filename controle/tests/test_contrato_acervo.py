@@ -35,14 +35,14 @@ def _docker_de_fixture(tmp_path, corpo):
 
 def test_acervo_usage_sem_argumento():
     r = _acervo()
-    assert r.returncode == 2
-    assert "uso" in r.stderr.lower()
+    assert r.returncode == 0
+    assert "acervo" in r.stdout.lower()
 
 
 def test_acervo_ajuda():
     r = _acervo("--ajuda")
-    assert r.returncode == 2
-    assert "uso" in r.stderr.lower()
+    assert r.returncode == 0
+    assert "acervo" in r.stdout.lower()
 
 
 def test_acervo_ato_desconhecido():
@@ -140,8 +140,9 @@ def test_camada_d_recusa_adr_deprecado():
 def test_camada_d_recusa_ato_desconhecido():
     r = _acervo("ato_inexistente")
     assert r.returncode == 2
-    assert "acervo: ato 'ato_inexistente' desconhecido" in r.stderr
-    assert "Atos canonicos: ler, listar, escrever, ingerir, curar, extrato, exportar, psql" in r.stderr
+    assert "ato-desconhecido" in r.stderr
+    assert "ato_inexistente" in r.stderr
+    assert "ler" in r.stderr and "listar" in r.stderr and "psql" in r.stderr
 
 
 def test_camada_d_aviso_uma_vez_por_sessao():

@@ -120,7 +120,8 @@ def _afirmar_isolamento_degrau_2(verbo: str) -> None:
         _afirmar_ponteiro_ficha_coerente(verbo, res.stdout)
         for outro in espec.atos:
             if outro.nome != ato.nome:
-                assert f"uso: {verbo} {outro.nome}" not in res.stdout
+                padrao_outro = re.compile(rf"uso: {re.escape(verbo)} {re.escape(outro.nome)}(?:\s|$)")
+                assert padrao_outro.search(res.stdout) is None
 
 
 @pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)

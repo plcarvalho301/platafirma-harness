@@ -16,6 +16,8 @@ from typing import Any, Protocol
 
 import yaml
 
+from ajuda.mapa import ContextoMapa, resolver_saida_1
+
 from .tipos import AlvoResolvido, Recusa, TipoMorada
 
 CLASSE_DAS_CLASSES = "shape"
@@ -590,6 +592,15 @@ def resolver_alvo(
     # Portão do verbo (estágio 4b): verbo alcança a classe (antes de abrir qualquer morada)?
     alcance = v.alcance_verbo.get(verbo, frozenset())
     if "*" not in alcance and classe not in alcance:
+        res_prox = resolver_saida_1(
+            "ler",
+            classe,
+            chave_canonica,
+            contexto=ContextoMapa(verbo_atual=verbo),
+        )
+        cura = f"o verbo {verbo!r} não alcança a classe {classe!r}"
+        if res_prox.cura_alcance:
+            cura = f"{cura}; {res_prox.cura_alcance}"
         raise ErroResolucao(
             Recusa(
                 saida=1,
@@ -597,8 +608,8 @@ def resolver_alvo(
                 onde="classe",
                 recebido=classe,
                 regra="verbo-alcanca-classe",
-                cura=f"o verbo {verbo!r} não alcança a classe {classe!r}",
-                proximo=f"{info.verbo_dono} ler {chave_canonica}",
+                cura=cura,
+                proximo=res_prox.proximo,
             )
         )
 
