@@ -156,8 +156,7 @@ cmd_conceder() {
     esac
   done
   if [ -z "$sujeito" ] || [ -z "$eixo" ] || [ -z "$valor" ]; then
-    printf 'uso: acesso conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]\n' >&2
-    exit 2
+    ajuda_recusar_uso acesso conceder --regra "acesso conceder exige <sujeito>, <eixo> e <valor>"
   fi
   if [ -z "$fundamento" ] || [ ${#fundamento} -lt 10 ]; then
     printf 'acesso: --fundamento é obrigatório e não-trivial (>= 10 caracteres)\n' >&2
@@ -202,8 +201,7 @@ cmd_revogar() {
     esac
   done
   if [ -z "$ato" ]; then
-    printf 'uso: acesso revogar <ato-uuid> --fundamento <texto>\n' >&2
-    exit 2
+    ajuda_recusar_uso acesso revogar --regra "acesso revogar exige <ato-uuid> e --fundamento"
   fi
   if ! [[ "$ato" =~ $UUID_RE ]]; then
     printf 'acesso: <ato-uuid> não é uuid: %s\n' "$ato" >&2

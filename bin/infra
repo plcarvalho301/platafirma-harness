@@ -1449,7 +1449,7 @@ cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   esac
   exigir_stack_ajudante || return $?
   local stack="${1:-}"
-  [ -n "$stack" ] || { printf 'infra: erro: %s exige <stack>\n' "$acao" >&2; uso; }
+  [ -n "$stack" ] || ajuda_recusar_uso infra "$acao" --regra "$acao exige <stack>"
   shift
   local suf=""
   [ -n "${PF_SUJEITO:-}" ] && suf=" sujeito=$PF_SUJEITO"
@@ -1465,9 +1465,9 @@ cmd_testar() {
   exigir_sujeito "infra testar" || return $?
   exigir_stack_ajudante || return $?
   local stack="${1:-}"
-  [ -n "$stack" ] || { printf 'infra: erro: testar exige <stack>\n' >&2; uso; }
+  [ -n "$stack" ] || ajuda_recusar_uso infra testar --regra "testar exige <stack>"
   shift
-  [ $# -le 1 ] || { printf 'infra: erro: testar aceita só <stack> [<rev>]\n' >&2; uso; }
+  [ $# -le 1 ] || ajuda_recusar_uso infra testar --recebido "$*" --regra "testar aceita só <stack> [<rev>]"
   printf 'stack:     %s → %s testar %s %s--agora sujeito=%s\n' "$stack" "$(basename "$STACK_AJUDANTE")" "$stack" "${1:+$1 }" "$PF_SUJEITO"
   "$STACK_AJUDANTE" testar "$stack" "$@" --agora
 }
@@ -1495,9 +1495,11 @@ cmd_medir() {
       exec "$MEDIR_CPU" "$@"
       ;;
     "")
-      printf 'infra: erro: medir exige o eixo: rede, ram, vram ou cpu\n' >&2; uso ;;
+      ajuda_recusar_uso infra medir --regra "medir exige o eixo: rede, ram, vram ou cpu" ;;
+    -*)
+      ajuda_recusar_flag infra medir "$eixo" ;;
     *)
-      printf 'infra: erro: eixo desconhecido: %s — valores válidos: rede, ram, vram, cpu\n' "$eixo" >&2; uso ;;
+      ajuda_recusar_uso infra medir --recebido "$eixo" --regra "eixo desconhecido: $eixo — valores válidos: rede, ram, vram, cpu" ;;
   esac
 }
 
@@ -1543,13 +1545,15 @@ cmd_limpeza() {
       exec "$IMAGENS_AJUDANTE" limpar "$@"
       ;;
     cache)
-      [ $# -eq 0 ] || { printf 'infra: erro: limpeza cache não aceita argumentos: %s\n' "$*" >&2; uso; }
+      [ $# -eq 0 ] || ajuda_recusar_uso infra limpeza --recebido "cache $*" --regra "limpeza cache não aceita argumentos"
       cache disco
       ;;
     "")
-      printf 'infra: erro: limpeza exige logs, quarentena, jobs, fossil, imagens ou cache\n' >&2; uso ;;
+      ajuda_recusar_uso infra limpeza --regra "limpeza exige logs, quarentena, jobs, fossil, imagens ou cache" ;;
+    -*)
+      ajuda_recusar_flag infra limpeza "$alvo" ;;
     *)
-      printf 'infra: erro: limpeza desconhecida: %s — valores válidos: logs, quarentena, jobs, fossil, imagens, cache\n' "$alvo" >&2; uso ;;
+      ajuda_recusar_uso infra limpeza --recebido "$alvo" --regra "limpeza desconhecida: $alvo — valores válidos: logs, quarentena, jobs, fossil, imagens, cache" ;;
   esac
 }
 
@@ -1566,9 +1570,11 @@ cmd_units() {
       [ -x "$UNITS_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$UNITS_SCRIPT" >&2; exit 3; }
       exec "$UNITS_SCRIPT" "$@" ;;
     "")
-      printf 'infra: erro: units exige conferir ou aplicar\n' >&2; uso ;;
+      ajuda_recusar_uso infra units --regra "units exige conferir ou aplicar" ;;
+    -*)
+      ajuda_recusar_flag infra units "$sub" ;;
     *)
-      printf 'infra: erro: units desconhecido: %s — valores válidos: conferir, aplicar\n' "$sub" >&2; uso ;;
+      ajuda_recusar_uso infra units --recebido "$sub" --regra "units desconhecido: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 
@@ -1583,9 +1589,11 @@ cmd_ambiente() {
       [ -x "$AMBIENTE_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$AMBIENTE_SCRIPT" >&2; exit 3; }
       exec "$AMBIENTE_SCRIPT" "$@" ;;
     "")
-      printf 'infra: erro: ambiente exige conferir ou aplicar\n' >&2; uso ;;
+      ajuda_recusar_uso infra ambiente --regra "ambiente exige conferir ou aplicar" ;;
+    -*)
+      ajuda_recusar_flag infra ambiente "$sub" ;;
     *)
-      printf 'infra: erro: ambiente desconhecido: %s — valores válidos: conferir, aplicar\n' "$sub" >&2; uso ;;
+      ajuda_recusar_uso infra ambiente --recebido "$sub" --regra "ambiente desconhecido: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 
@@ -1600,9 +1608,11 @@ cmd_agenda() {
       [ -x "$CRONTAB_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$CRONTAB_SCRIPT" >&2; exit 3; }
       exec "$CRONTAB_SCRIPT" "$@" ;;
     "")
-      printf 'infra: erro: agenda exige conferir ou aplicar\n' >&2; uso ;;
+      ajuda_recusar_uso infra agenda --regra "agenda exige conferir ou aplicar" ;;
+    -*)
+      ajuda_recusar_flag infra agenda "$sub" ;;
     *)
-      printf 'infra: erro: agenda desconhecida: %s — valores válidos: conferir, aplicar\n' "$sub" >&2; uso ;;
+      ajuda_recusar_uso infra agenda --recebido "$sub" --regra "agenda desconhecida: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 

@@ -117,6 +117,52 @@ def test_release_promover_recusa_flag_sem_linha_texto_duplicada() -> None:
     assert erro["proximo"] == "release promover --help"
 
 
+@pytest.mark.parametrize(
+    ("verbo", "args", "ato_esperado", "recebido_esperado"),
+    [
+        ("repo", ("historico",), "historico", None),
+        ("repo", ("diff",), "diff", None),
+        ("repo", ("ler",), "ler", None),
+        ("infra", ("medir", "banana"), "medir", "banana"),
+        ("infra", ("limpeza", "corte-bruto"), "limpeza", "corte-bruto"),
+        ("infra", ("agenda",), "agenda", None),
+        ("seg", ("oscap", "falhas"), "oscap", "falhas"),
+        ("seg", ("oscap", "banana"), "oscap", "banana"),
+        ("acesso", ("conceder",), "conceder", None),
+        ("acesso", ("revogar",), "revogar", None),
+        ("teste", ("bench",), "bench", None),
+    ],
+)
+def test_recusa_de_forma_errada_sai_2_em_json_limpo_sem_manual(
+    verbo: str,
+    args: tuple[str, ...],
+    ato_esperado: str,
+    recebido_esperado: str | None,
+) -> None:
+    """Argumento ausente ou sub-ato inválido sai 2 com JSON estruturado limpo e próximo do ato."""
+    res = _rodar_verbo(verbo, *args)
+    assert res.returncode == SAIDA_USO, f"{verbo} {args} saiu {res.returncode}: {res.stderr}"
+    assert res.stdout == ""
+    linhas = [ln for ln in res.stderr.splitlines() if ln.strip()]
+    assert len(linhas) == 1, f"{verbo} {args} imprimiu texto fora do JSON: {res.stderr!r}"
+    erro = _extrair_recusa_ultima_linha(res.stderr)
+    assert erro["proximo"] == f"{verbo} {ato_esperado} --help"
+    _conferir_proximo_sem_ajuda_nua(verbo, erro["proximo"])
+    if recebido_esperado is not None:
+        assert erro["recebido"] == recebido_esperado
+    if verbo == "seg" and args == ("oscap", "falhas"):
+        assert "oscap falhas" in erro["cura"]
+        assert "oscap avaliar" not in erro["cura"]
+
+
+def test_repo_estado_repositorio_inexistente_sai_1_com_proximo() -> None:
+    """Repositório ausente na bancada sai 1 com próximo que lista as bancadas, sem manual."""
+    res = _rodar_verbo("repo", "estado", "repo-inexistente-4485")
+    assert res.returncode == 1, f"esperado exit 1, veio {res.returncode}: {res.stderr}"
+    assert "próximo: repo estado" in res.stderr
+    assert "repo pr-abrir" not in res.stderr
+
+
 @pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
 def test_degrau_1_verbo_sai_0_em_stdout_abaixo_de_4096_bytes(verbo: str) -> None:
     for marca in ("--help", "--ajuda", "ajuda"):

@@ -1845,7 +1845,7 @@ ato_bench() {
     esac
   done
 
-  [ -n "$nome" ] && [ -n "$alvo" ] || morre "uso: $VERBO bench <nome> <script> [<args>...]" 2
+  [ -n "$nome" ] && [ -n "$alvo" ] || ajuda_recusar_uso teste bench --regra "teste bench exige <nome> e <script>"
 
   local alvo_resolver="${nome%%@*}"
   resolver_registro "$alvo_resolver"

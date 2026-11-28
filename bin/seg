@@ -720,7 +720,7 @@ case "$SUB" in
     case "$ATO" in
       -*) ajuda_recusar_flag seg oscap "$ATO" ;;
       avaliar)
-        [ -n "$ALVO" ] || { echo "seg oscap avaliar exige perfil explicito — sem default" >&2; uso; }
+        [ -n "$ALVO" ] || ajuda_recusar_uso seg oscap --recebido "avaliar" --regra "seg oscap avaliar exige perfil explicito — sem default"
         DS="$REGUA_DIR/ssg-ubuntu2404-ds-sem-cpe.xml"
         [ -f "$DS" ] || { echo "datastream derivado ausente em $DS — rode: seg ssg derivar ssg-ubuntu2404-ds.xml" >&2; exit 1; }
         STAMP="$(date +%Y%m%dT%H%M)"; mkdir -p "$OUT"
@@ -737,13 +737,13 @@ case "$SUB" in
         echo "falhas:    seg oscap falhas $OUT/eval-${ALVO}-${STAMP}.log"
         ;;
       falhas)
-        [ -n "$ALVO" ] || { echo "seg oscap falhas exige o log a ler" >&2; uso; }
+        [ -n "$ALVO" ] || ajuda_recusar_uso seg oscap --recebido "falhas" --regra "seg oscap falhas exige o log a ler"
         [ -f "$ALVO" ] || { echo "log inexistente: $ALVO" >&2; exit 1; }
         N="$(tr -d '\r' < "$ALVO" | awk -F'\t' '/^Title/{t=$2} /^Rule/{r=$2} /^Result/{if($2=="fail"){printf "%s\n    %s\n", t, r; c++}} END{exit (c?0:1)}')" \
           && printf '%s\n' "$N" \
           || echo "nenhuma regra 'fail' NESTE log ($ALVO) — nao afirma nada sobre o que o log nao avaliou"
         ;;
-      *) uso ;;
+      *) ajuda_recusar_uso seg oscap --recebido "$ATO" ;;
     esac
     ;;
 
