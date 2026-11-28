@@ -153,9 +153,10 @@ class DubleOlaria:
         if chave in self.ja_gravadas:
             erros.append({"codigo": "ficha-chave-ja-existe", "onde": f"/fichas/{idx}/chave", "recebido": chave})
         ligs = ficha.get("ligacoes") or {}
+        campo_sobre = "trata-de" if "trata-de" in ligs else "sobre"
         erros.extend(
             _validar_ligacao_duble(
-                self.fichas, f"/fichas/{idx}/ligacoes/sobre", ligs.get("sobre"), frozenset({"componente"})
+                self.fichas, f"/fichas/{idx}/ligacoes/{campo_sobre}", ligs.get(campo_sobre), frozenset({"componente"})
             )
         )
         verifica = ligs.get("verifica")

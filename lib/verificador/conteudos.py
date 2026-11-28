@@ -100,8 +100,8 @@ class FicharioBanco:
             if isinstance(dados.get("ligacoes"), Mapping)
             else {}
         )
-        sobre = tuple(str(x) for x in (ligs_saida.get("sobre") or []) if str(x).strip())
-        garantido = ligs_saida.get("garantido-por") or []
+        sobre = tuple(str(x) for x in (ligs_saida.get("trata-de") or ligs_saida.get("sobre") or []) if str(x).strip())
+        garantido = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
         garantido_por = str(garantido[0]).strip() if garantido else None
         contra = str(campos.get("contra-o-que") or "construcao").strip() or "construcao"
         versao = str(campos.get("rev") or campos.get("versao") or dados.get("fornada") or "1")
@@ -126,7 +126,7 @@ class FicharioBanco:
             if isinstance(dados.get("ligacoes"), Mapping)
             else {}
         )
-        padroes = ligs_saida.get("regua-padrao") or ligs_saida.get("verificado-por") or []
+        padroes = ligs_saida.get("regua-padrao") or ligs_saida.get("verifica-se-por") or ligs_saida.get("verificado-por") or []
         return str(padroes[0]).strip() if padroes else None
 
     def ler_alvo(self, chave: str) -> AlvoVerificado | None:

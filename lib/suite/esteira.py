@@ -520,7 +520,7 @@ def _stack_de_ficha_componente(ficha: Mapping[str, Any] | None) -> str:
     ligs = ficha.get("ligacoes")
     if not isinstance(ligs, Mapping):
         return "harness"
-    for a in _como_lista_str(ligs.get("componente-de")):
+    for a in _como_lista_str(ligs.get("faz-parte-de")) + _como_lista_str(ligs.get("componente-de")):
         if a.startswith("stack:"):
             return a.removeprefix("stack:")
         if ":" in a:
@@ -535,7 +535,7 @@ def _servicos_de_ficha_componente(ficha: Mapping[str, Any] | None, servicos_conh
     if not isinstance(ligs, Mapping):
         return []
     afetados: list[str] = []
-    for a in _como_lista_str(ligs.get("componente-de")):
+    for a in _como_lista_str(ligs.get("faz-parte-de")) + _como_lista_str(ligs.get("componente-de")):
         if a.startswith("stack:"):
             stack_slug = a.removeprefix("stack:")
             afetados.extend(srv for srv in servicos_conhecidos if srv.startswith(f"{stack_slug}:"))

@@ -54,7 +54,7 @@ _PERFIL = (
     "JOIN casa.ficha o ON o.uuid = l.de JOIN casa.shape so ON so.uuid = o.classe "
     "JOIN casa.ficha d ON d.uuid = l.para JOIN casa.shape sd ON sd.uuid = d.classe "
     "JOIN casa.propriedade p ON p.id = l.propriedade "
-    "WHERE p.slug = %s AND so.slug = %s AND sd.slug = %s AND o.chave_humana = ANY(%s) AND l.terminou IS NULL")
+    "WHERE p.slug = ANY(%s) AND so.slug = %s AND sd.slug = %s AND o.chave_humana = ANY(%s) AND l.terminou IS NULL")
 _ATIVA = (
     "SELECT o.chave_humana, d.chave_humana FROM casa.ligacao l "
     "JOIN casa.ficha o ON o.uuid = l.de JOIN casa.shape so ON so.uuid = o.classe "
@@ -84,7 +84,7 @@ _CONSTRUIDO_DE = (
     "JOIN casa.ficha o ON o.uuid = l.de JOIN casa.shape so ON so.uuid = o.classe "
     "JOIN casa.ficha d ON d.uuid = l.para JOIN casa.shape sd ON sd.uuid = d.classe "
     "JOIN casa.propriedade p ON p.id = l.propriedade "
-    "WHERE p.slug = %s AND so.slug = %s AND o.chave_humana = ANY(%s) AND l.terminou IS NULL "
+    "WHERE p.slug = ANY(%s) AND so.slug = %s AND o.chave_humana = ANY(%s) AND l.terminou IS NULL "
     "ORDER BY l.posicao NULLS LAST, sd.slug, d.chave_humana")
 
 
@@ -155,8 +155,8 @@ class Ligacoes:
             raise SemBanco(f"{type(erro).__name__}: {str(erro).splitlines()[0][:200] if str(erro) else ''}") from None
 
     def perfil(self, cadeira: str) -> str | None:
-        """O slug da postura que a ligação postura-preferencial da persona aponta, ou None quando ela não tem a ligação."""
-        linhas = self._consulta(_PERFIL, ("postura-preferencial", "persona", "postura", [cadeira, f"persona:{cadeira}"]))
+        """O slug da postura que a ligação postura-preferencial/prefere da persona aponta, ou None quando ela não tem a ligação."""
+        linhas = self._consulta(_PERFIL, (["postura-preferencial", "prefere"], "persona", "postura", [cadeira, f"persona:{cadeira}"]))
         return linhas[0][0].removeprefix("postura:") if linhas else None
 
     def ativadas(self, cenarios: list[str]) -> dict[str, str]:
@@ -189,9 +189,9 @@ class Ligacoes:
         ]
 
     def construido_de(self, roteiro: str = "porta") -> list[tuple[str, str] | tuple[str, str, int]]:
-        """As peças (classe, chave_humana[, posicao]) ligadas por `construido-de` à ficha do roteiro."""
+        """As peças (classe, chave_humana[, posicao]) ligadas por `construido-de`/`deriva-de` à ficha do roteiro."""
         slug = roteiro.removeprefix("roteiro:")
-        linhas = self._consulta(_CONSTRUIDO_DE, ("construido-de", "roteiro", [slug, f"roteiro:{slug}"]))
+        linhas = self._consulta(_CONSTRUIDO_DE, (["construido-de", "deriva-de"], "roteiro", [slug, f"roteiro:{slug}"]))
         saida: list[tuple[str, str] | tuple[str, str, int]] = []
         for linha in linhas:
             if len(linha) > 2 and linha[2] is not None:

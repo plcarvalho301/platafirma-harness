@@ -693,7 +693,7 @@ def _resolver_responsavel(leitor: Any, classe: str) -> str:
     ficha_cap = leitor.ler_ficha("capacidade", cap)
     if isinstance(ficha_cap, dict):
         ligs = ficha_cap.get("ligacoes") or {}
-        aut = _como_lista_str(ligs.get("sob-autoridade-de"))
+        aut = _como_lista_str(ligs.get("esta-sob-autoridade-de") or ligs.get("sob-autoridade-de"))
         if aut:
             return aut[0].removeprefix("persona:")
     return AUTORIDADES_PADRAO.get(cap, "engenharia")
@@ -799,7 +799,9 @@ def _determinar_lado_fronteira(leitor: Any, componente: str, alvo: str | None) -
     ficha_iface = leitor.ler_ficha("interface", alvo) or leitor.ler_ficha("contrato-da-porta", alvo)
     if isinstance(ficha_iface, dict):
         ligs_if = ficha_iface.get("ligacoes") or {}
-        garantidores = set(_como_lista_str(ligs_if.get("garantido-por")))
+        garantidores = set(_como_lista_str(ligs_if.get("apoia-se-em"))) | set(
+            _como_lista_str(ligs_if.get("garantido-por"))
+        )
         if garantidores & chaves_comp:
             return "fornece"
 
@@ -810,8 +812,10 @@ def _determinar_lado_fronteira(leitor: Any, componente: str, alvo: str | None) -
     if alvo in _como_lista_str(ligs_comp.get("consome")):
         return "consome"
 
-    servicos_do_comp = set(_como_lista_str(ligs_comp.get("componente-de"))) | set(
-        _como_lista_str(ligs_comp.get("servico"))
+    servicos_do_comp = (
+        set(_como_lista_str(ligs_comp.get("faz-parte-de")))
+        | set(_como_lista_str(ligs_comp.get("componente-de")))
+        | set(_como_lista_str(ligs_comp.get("servico")))
     )
     for srv_chave in servicos_do_comp:
         ficha_srv = leitor.ler_ficha("servico", srv_chave)
@@ -901,7 +905,11 @@ def _componentes_da_stack(leitor: Any, chave_stack: str, slug_stack: str) -> set
         if not ch_comp:
             continue
         ligs = ficha.get("ligacoes") or {}
-        alvos = _como_lista_str(ligs.get("componente-de")) + _como_lista_str(ligs.get("stack"))
+        alvos = (
+            _como_lista_str(ligs.get("faz-parte-de"))
+            + _como_lista_str(ligs.get("componente-de"))
+            + _como_lista_str(ligs.get("stack"))
+        )
         for d in alvos:
             if d in (chave_stack, slug_stack) or d.startswith(prefixo_srv):
                 pertencentes.add(ch_comp)
