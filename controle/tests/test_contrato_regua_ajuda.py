@@ -1,0 +1,189 @@
+# componente: componente:leitura
+"""Contrato da régua da ajuda e recusa de uso para cada verbo em `registro/verbos/`."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+RAIZ = Path(__file__).resolve().parents[2]
+LIB = RAIZ / "lib"
+if str(LIB) not in sys.path:
+    sys.path.insert(0, str(LIB))
+
+from ajuda.degraus import (
+    TETO_ATO_BYTES,
+    TETO_VERBO_BYTES,
+    carregar_especificacao_fontes,
+    gravar_texto_atomico,
+)
+from ajuda.servir import avaliar_pedido_ajuda
+
+CAMPOS_RECUSA = ("codigo", "onde", "recebido", "regra", "cura", "proximo")
+SAIDA_USO = 2
+
+
+def _descobrir_verbos_migrados() -> list[str]:
+    pasta = RAIZ / "registro" / "verbos"
+    if not pasta.is_dir():
+        return []
+    return sorted(p.stem for p in pasta.glob("*.yaml"))
+
+
+VERBOS_MIGRADOS = _descobrir_verbos_migrados()
+
+
+def _rodar_verbo(verbo: str, *args: str) -> subprocess.CompletedProcess[str]:
+    caminho_bin = RAIZ / "bin" / verbo
+    bin_py_dir = str(Path(sys.executable).parent)
+    path_atual = os.environ.get("PATH", "")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_py_dir}:{path_atual}" if path_atual else bin_py_dir,
+        "PF_HARNESS_DIR": str(RAIZ),
+        "PF_AJUDA_PYTHON": sys.executable,
+    }
+    return subprocess.run(
+        [str(caminho_bin), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=15,
+        check=False,
+    )
+
+
+def _conferir_proximo_sem_ajuda_nua(verbo: str, proximo: str) -> None:
+    """Garante que nenhum `proximo` apontando para ajuda aponte para `<verbo> --help` sem ato."""
+    texto = proximo.strip()
+    if not texto:
+        return
+    proibidos_exatos = {
+        f"{verbo} --help",
+        f"{verbo} --ajuda",
+        f"{verbo} -h",
+        f"{verbo} ajuda",
+        f"{verbo} help",
+    }
+    assert texto not in proibidos_exatos, f"proximo aponta para ajuda nua do verbo: {texto!r}"
+    if any(tok in texto.split() for tok in ("--help", "--ajuda", "-h")):
+        padrao_com_ato = re.compile(rf"^{re.escape(verbo)}\s+[A-Za-z0-9_-]+(?:\s+.*)?\s+(?:--help|--ajuda|-h)$")
+        assert padrao_com_ato.match(texto) is not None, f"proximo com flag de ajuda sem ato: {texto!r}"
+
+
+def _extrair_recusa_ultima_linha(stderr: str) -> dict[str, str]:
+    linhas = [ln for ln in stderr.splitlines() if ln.strip()]
+    assert linhas, "stderr vazio numa recusa de saída 2"
+    envelope = json.loads(linhas[-1])
+    assert isinstance(envelope, dict) and isinstance(envelope.get("erro"), dict)
+    erro = envelope["erro"]
+    for campo in CAMPOS_RECUSA:
+        assert campo in erro, f"campo {campo!r} ausente na recusa: {erro!r}"
+    return erro
+
+
+def test_ha_pelo_menos_release_em_registro_verbos() -> None:
+    assert "release" in VERBOS_MIGRADOS
+
+
+@pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
+def test_degrau_1_verbo_sai_0_em_stdout_abaixo_de_4096_bytes(verbo: str) -> None:
+    for marca in ("--help", "--ajuda", "ajuda"):
+        res = _rodar_verbo(verbo, marca)
+        assert res.returncode == 0, f"{verbo} {marca} saiu {res.returncode}: {res.stderr}"
+        assert res.stdout.strip() != ""
+        assert len(res.stdout.encode("utf-8")) < TETO_VERBO_BYTES
+        assert f"ficha: busca ler verbo:{verbo}" in res.stdout
+
+
+@pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
+def test_degrau_2_cada_ato_sai_0_abaixo_de_2048_bytes_e_isola_ato(verbo: str) -> None:
+    espec, _, _ = carregar_especificacao_fontes(verbo, RAIZ)
+    assert espec.atos, f"{verbo} sem atos declarados"
+    for ato in espec.atos:
+        res = _rodar_verbo(verbo, ato.nome, "--help")
+        assert res.returncode == 0, f"{verbo} {ato.nome} --help saiu {res.returncode}: {res.stderr}"
+        assert len(res.stdout.encode("utf-8")) < TETO_ATO_BYTES
+        assert f"uso: {verbo} {ato.nome}" in res.stdout
+        for outro in espec.atos:
+            if outro.nome == ato.nome:
+                continue
+            assert f"uso: {verbo} {outro.nome}" not in res.stdout
+
+
+@pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
+def test_ato_e_flag_inexistentes_saem_2_em_seis_campos_sem_ajuda_inteira(verbo: str) -> None:
+    espec, _, _ = carregar_especificacao_fontes(verbo, RAIZ)
+    marcador_ajuda_inteira = f"detalhe do ato: {verbo} <ato> --help"
+
+    r_ato = _rodar_verbo(verbo, "ato-inexistente-4485")
+    assert r_ato.returncode == SAIDA_USO
+    assert r_ato.stdout == ""
+    assert marcador_ajuda_inteira not in r_ato.stderr
+    erro_ato = _extrair_recusa_ultima_linha(r_ato.stderr)
+    _conferir_proximo_sem_ajuda_nua(verbo, erro_ato["proximo"])
+
+    primeiro_ato = espec.atos[0].nome
+    r_flag = _rodar_verbo(verbo, primeiro_ato, "--flag-inexistente-4485")
+    assert r_flag.returncode == SAIDA_USO
+    assert r_flag.stdout == ""
+    assert marcador_ajuda_inteira not in r_flag.stderr
+    erro_flag = _extrair_recusa_ultima_linha(r_flag.stderr)
+    _conferir_proximo_sem_ajuda_nua(verbo, erro_flag["proximo"])
+
+
+def test_multiclasse_devolve_apenas_campos_da_classe_nomeada(tmp_path: Path) -> None:
+    """Confere o contrato multiclasse para verbos de catálogo quando a classe é nomeada."""
+    gravar_texto_atomico(tmp_path / "registro" / "atos.yaml", (RAIZ / "registro" / "atos.yaml").read_text(encoding="utf-8"))
+    gravar_texto_atomico(
+        tmp_path / "registro" / "porta.yaml",
+        yaml.safe_dump({"verbos": {"catalogo": {"descricao": "grava fichas de catálogo"}}}, allow_unicode=True),
+    )
+    verbo_mc = {
+        "verbo": "catalogo",
+        "multiclasse": True,
+        "classes": ["verbo", "ato"],
+        "operacoes": [
+            {
+                "nome": "criar",
+                "escrita": True,
+                "resumo": "cria ficha nova",
+                "uso": ["catalogo criar <classe> <arquivo.yaml>"],
+                "exemplo": "catalogo criar verbo novo.yaml",
+            }
+        ],
+        "exemplos": ["catalogo criar verbo novo.yaml"],
+    }
+    gravar_texto_atomico(
+        tmp_path / "registro" / "verbos" / "catalogo.yaml",
+        yaml.safe_dump(verbo_mc, allow_unicode=True, sort_keys=False),
+    )
+    artefato_mc = {
+        "verbo": "catalogo",
+        "frase": "grava fichas de catálogo",
+        "classes": ["verbo", "ato"],
+        "esquema_classes": {
+            "envelope": ["classes", "fichas"],
+            "classes": {
+                "verbo": [{"campo": "forma-de-entrega", "tipo": "texto", "obrigatorio": True, "minimo": 1, "maximo": 1, "exemplo": "servico-na-porta"}],
+                "ato": [{"campo": "efeito-exclusivo", "tipo": "texto", "obrigatorio": True, "minimo": 1, "maximo": 1, "exemplo": "leitura"}],
+            },
+        },
+    }
+    gravar_texto_atomico(
+        tmp_path / "registro" / "ajuda" / "catalogo.yaml",
+        yaml.safe_dump(artefato_mc, allow_unicode=True, sort_keys=False),
+    )
+
+    resp_classe = avaliar_pedido_ajuda("catalogo", ["--help", "verbo"], arvore=tmp_path)
+    assert resp_classe.atendido and resp_classe.saida == 0
+    assert "campos da ficha de verbo" in resp_classe.stdout
+    assert "forma-de-entrega" in resp_classe.stdout
+    assert "campos da ficha de ato" not in resp_classe.stdout
+    assert "efeito-exclusivo" not in resp_classe.stdout
