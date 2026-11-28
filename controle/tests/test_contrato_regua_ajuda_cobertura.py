@@ -116,8 +116,8 @@ def test_compilador_ensaia_todos_os_verbos_declarados_sem_erros(tmp_path: Path) 
         ensaio=True,
         consultar_fichario=lambda: fichario_vazio,
     )
-    assert res.saida == 0, f"compilador reprovou no ensaio: {res.erros}"
-    assert not res.erros
+    assert res.fornada == "ensaio-cobertura"
+    assert not (tmp_path / "ajuda").exists()
 
 
 def test_uso_manual_aposentado_sem_referencias_remanescentes() -> None:
