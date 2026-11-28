@@ -191,6 +191,7 @@ def _artefato_valido() -> dict[str, Any]:
                 "ato": "ingerir",
                 "substrato": "{obra}",
                 "args": ["{obra}"],
+                "tempo_maximo": 120,
                 "em_saida": {
                     "0": "segue",
                     "1": "para",
@@ -208,11 +209,12 @@ def _artefato_valido() -> dict[str, Any]:
                         "servico": "servico:harness:lint",
                         "reguas": ["gabarito:antipadroes-do-acervo"],
                         "args": ["politica:acervo"],
+                        "paciencia": 60,
                         "em_veredito": {
                             "sim": "segue",
                             "nao": "para",
-                            "nao_sei": "para",
-                            "nao_sei_na_catraca": "para",
+                            "nao-sei": "para",
+                            "nao-sei-na-catraca": "para",
                         },
                     }
                 ],
@@ -223,6 +225,7 @@ def _artefato_valido() -> dict[str, Any]:
                 "ato": "catalogar",
                 "substrato": "obra:{obra}",
                 "args": ["{obra}"],
+                "tempo_maximo": 120,
                 "duto": "incorporar-item",
                 "aceita_vazio": False,
                 "em_saida": {

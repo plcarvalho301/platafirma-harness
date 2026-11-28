@@ -102,14 +102,25 @@ def _decodificar_ultima_linha_json(texto: str) -> dict[str, Any] | None:
 
 
 def _ident_ambiente_padrao(ident: Mapping[str, Any]) -> dict[str, Any]:
-    if ident:
-        return dict(ident)
-    return {
-        "sujeito": os.environ.get("PF_SUJEITO") or "",
-        "cadeira": os.environ.get("PF_CADEIRA") or "",
-        "sessao_id": os.environ.get("PF_SESSAO") or "-",
-        "ordem_id": os.environ.get("PF_ORDEM_ID") or "",
-    }
+    base: dict[str, Any] = (
+        dict(ident)
+        if ident
+        else {
+            "sujeito": os.environ.get("PF_SUJEITO") or "",
+            "cadeira": os.environ.get("PF_CADEIRA") or "",
+            "sessao_id": os.environ.get("PF_SESSAO") or "-",
+            "ordem_id": os.environ.get("PF_ORDEM_ID") or "",
+        }
+    )
+    for chave_ident, var_env in (
+        ("automacao_slug", "PF_AUTOMACAO_SLUG"),
+        ("declarante", "PF_AUTOMACAO_DECLARANTE"),
+        ("automacao_dono", "PF_AUTOMACAO_DONO"),
+    ):
+        val = (os.environ.get(var_env) or "").strip()
+        if val and not base.get(chave_ident):
+            base[chave_ident] = val
+    return base
 
 
 def _levantar_sem_resposta(recebido: str, cura: str, causa: BaseException | None = None) -> None:

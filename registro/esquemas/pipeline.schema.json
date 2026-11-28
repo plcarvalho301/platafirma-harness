@@ -127,7 +127,7 @@
     },
     "substrato": {
       "type": "string",
-      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9][a-z0-9._:/-]*|(?:[a-z0-9]+(?:-[a-z0-9]+)*:)?\\{[a-z][a-z0-9_]*\\}(?:[a-z0-9._:/-]|\\{[a-z][a-z0-9_]*\\})*|[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9][a-z0-9._:/-]*\\{[a-z][a-z0-9_]*\\}(?:[a-z0-9._:/-]|\\{[a-z][a-z0-9_]*\\})*)$"
+      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9][a-z0-9._:/-]*|(?:[a-z0-9]+(?:-[a-z0-9]+)*:)?\\{(?:[a-z][a-z0-9_]*|[a-z0-9]+(?:-[a-z0-9]+)*\\.[a-z][a-z0-9_]*)\\}(?:[a-z0-9._:/-]|\\{(?:[a-z][a-z0-9_]*|[a-z0-9]+(?:-[a-z0-9]+)*\\.[a-z][a-z0-9_]*)\\})*|[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9][a-z0-9._:/-]*\\{(?:[a-z][a-z0-9_]*|[a-z0-9]+(?:-[a-z0-9]+)*\\.[a-z][a-z0-9_]*)\\}(?:[a-z0-9._:/-]|\\{(?:[a-z][a-z0-9_]*|[a-z0-9]+(?:-[a-z0-9]+)*\\.[a-z][a-z0-9_]*)\\})*)$"
     },
     "reacao": {
       "type": "string",
@@ -174,8 +174,8 @@
       "required": [
         "sim",
         "nao",
-        "nao_sei",
-        "nao_sei_na_catraca"
+        "nao-sei",
+        "nao-sei-na-catraca"
       ],
       "properties": {
         "sim": {
@@ -184,10 +184,13 @@
         "nao": {
           "$ref": "#/$defs/reacao"
         },
-        "nao_sei": {
+        "nao-sei": {
           "$ref": "#/$defs/reacao"
         },
-        "nao_sei_na_catraca": {
+        "nao-sei-na-catraca": {
+          "$ref": "#/$defs/reacao"
+        },
+        "escape": {
           "$ref": "#/$defs/reacao"
         }
       }
@@ -285,6 +288,10 @@
             "type": "string"
           }
         },
+        "paciencia": {
+          "type": "integer",
+          "minimum": 1
+        },
         "em_veredito": {
           "$ref": "#/$defs/em_veredito"
         }
@@ -299,6 +306,7 @@
         "ato",
         "substrato",
         "args",
+        "tempo_maximo",
         "em_saida",
         "volta"
       ],
@@ -323,6 +331,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "saidas": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          }
+        },
+        "tempo_maximo": {
+          "type": "integer",
+          "minimum": 1
         },
         "duto": {
           "type": "string",
