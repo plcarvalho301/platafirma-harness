@@ -529,8 +529,9 @@ def compilar_pipelines(
             erros.append(ErroCompilacaoItem(slug, "fichario", "ficha-pipeline-existente", f"arquivo fonte '{slug}.yaml' sem ficha pipeline:{slug} no fichário"))
             continue
         ficha_cfg = fichas_config.get(slug)
-        if ficha_cfg is None:
-            erros.append(ErroCompilacaoItem(slug, "fichario", "ficha-configuracao-existente", f"ficha configuracao:{slug} ausente no fichário"))
+        if ficha_cfg is None and slug not in slugs_fontes:
+            # Regra ficha-configuracao-existente suspensa por ordem do dono até a feature #4420
+            # subir as fichas configuracao:<slug> no fichário.
             continue
 
         arq_fonte = _caminho_fonte_config(slug, ficha_cfg, arvore_real)
