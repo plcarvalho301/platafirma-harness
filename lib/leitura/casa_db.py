@@ -96,7 +96,6 @@ COLUNAS_SHAPE: dict[str, ColunaFixa] = {
         ColunaFixa("definicao", "shape", "texto"),
         ColunaFixa("criterio", "shape", "texto"),
         ColunaFixa("porque", "shape", "texto"),
-        ColunaFixa("canais", "shape", "lista"),
         ColunaFixa("variantes", "shape", "lista"),
         ColunaFixa("resumo", "shape", "texto"),
         ColunaFixa("inicio", "shape", "texto"),

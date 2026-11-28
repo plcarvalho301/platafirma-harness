@@ -504,3 +504,49 @@ def test_conferir_escritor_acusa_divergencia_quando_revisao_em_memoria_difere(tm
     assert rc_ok == 0
     itens_ok = {it["nome"]: it for it in dado_ok["itens"]}
     assert itens_ok["revisao em memoria"]["estado"] == "conforme"
+
+
+def test_sha_do_registro_le_retrato_ferramental_dt977(tmp_path, monkeypatch):
+    sha_esperado = "d" * 64
+    chamadas = []
+
+    def fake_sh(cmd):
+        chamadas.append(cmd)
+        return 0, json.dumps({"esquema": "retrato-ferramental/1", "sha": sha_esperado, "atos": {}}), ""
+
+    monkeypatch.setattr(conferir, "sh", fake_sh)
+    assert conferir._sha_do_registro() == sha_esperado
+    assert chamadas[0][-4:] == ["listar", "casa", "ferramental", "--retrato"] or chamadas[0][-5:] == [
+        "listar", "casa", "ferramental", "--retrato", "--json"
+    ]
+
+    ui = tmp_path / "ui"
+    (ui / "src" / "pf").mkdir(parents=True)
+    (ui / "src" / "base").mkdir(parents=True)
+    (ui / "src" / "retrato").mkdir(parents=True)
+    (ui / "exemplo").mkdir(parents=True)
+    (ui / "src" / "base" / "package.json").write_text(json.dumps({"version": "0.24.1"}), encoding="utf-8")
+    (ui / "src" / "retrato" / "atos.json").write_text(
+        json.dumps({"esquema": "retrato-ferramental/1", "sha": sha_esperado, "sha_registro": sha_esperado, "atos": {}}),
+        encoding="utf-8",
+    )
+    itens = dict(conferir._conferencias_do_pacote(base=str(ui)))
+    assert itens["retrato do dicionario de atos"].estado == "conforme"
+
+    (ui / "src" / "retrato" / "atos.json").write_text(
+        json.dumps({"esquema": "retrato-ferramental/1", "sha": "a" * 64, "sha_registro": "a" * 64, "atos": {}}),
+        encoding="utf-8",
+    )
+    itens_div = dict(conferir._conferencias_do_pacote(base=str(ui)))
+    assert itens_div["retrato do dicionario de atos"].estado == "divergente"
+
+
+def test_casa_db_colunas_shape_sem_canais_dt1368():
+    import sys
+
+    lib_str = str(Path(__file__).resolve().parents[2] / "lib")
+    if lib_str not in sys.path:
+        sys.path.insert(0, lib_str)
+    from leitura import casa_db
+
+    assert "canais" not in casa_db.COLUNAS_SHAPE
