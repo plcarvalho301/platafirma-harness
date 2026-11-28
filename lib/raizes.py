@@ -34,13 +34,34 @@ class BancadaNaoDeclarada(RuntimeError):
     """A conta nao declarou a bancada; verbo de bancada sai 3."""
 
 
+class BancadaProibida(RuntimeError):
+    """A bancada cai dentro da release ou da instancia; verbo de bancada sai 4."""
+
+    saida = 4
+
+
+def validar_bancada(caminho: Path | str) -> Path:
+    """Recusa bancada dentro de /opt, /srv, PF_RELEASE_RAIZ ou PLATAFIRMA_INSTANCIA."""
+    alvo = Path(caminho)
+    alvo_real = alvo.resolve(strict=False)
+    for proibida in (Path("/opt"), Path("/srv"), release_raiz(), instancia()):
+        if alvo.is_relative_to(proibida) or alvo_real.is_relative_to(proibida.resolve(strict=False)):
+            raise BancadaProibida(
+                f"recusa: bancada {alvo} dentro de {proibida} — a bancada fica fora da release e da instancia"
+            )
+    return alvo
+
+
 def bancada() -> Path:
     valor = os.environ.get("PLATAFIRMA_BANCADA", "").strip()
     arq = arquivo_bancada()
-    if not valor and arq.is_file():
-        linhas = arq.read_text(encoding="utf-8").splitlines()
+    if not valor:
+        try:
+            linhas = arq.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            linhas = []
         valor = linhas[0].strip() if linhas else ""
     if not valor:
         raise BancadaNaoDeclarada(
             f"bancada nao declarada: defina PLATAFIRMA_BANCADA ou escreva a raiz em {arq}")
-    return Path(valor)
+    return validar_bancada(Path(valor))

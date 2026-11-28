@@ -2058,10 +2058,12 @@ estagio_card() {  # $1=repo $2=sha_de(ou vazio) $3=sha_para
     printf 'card:      #%s já entregue — sem comentário (R22)\n' "$card"
     rc_m=-1
   else
-    # Épico e feature exigem comentário tipado na primeira linha.
+    # Épico e feature exigem comentário tipado (insumo:); story/task levam conferência:
+    # para ficar fora da contagem de mensagens vivas na guarda pós-037 (DT 1452).
     msg_c="release promover $repo: $(curto_ou "$de" '(novo)') -> ${para:0:7}, gate verde, no ar."
     case "$nivel" in
       feature|épico|epico) msg_c="insumo: $msg_c" ;;
+      *) msg_c="conferência: $msg_c" ;;
     esac
     saida_c="$("$tarefas_bin" comentar "$card" <<<"$msg_c" 2>&1)" || rc_c=$?
     case "$nivel" in

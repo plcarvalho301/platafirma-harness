@@ -12,11 +12,18 @@ from __future__ import annotations
 import functools
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+_LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+from verificador.tipos import Apontamento as ApontamentoLint
 
 from .acervo import ErroAcervo, medir_acervo
 from .card import verificar_card_regua
@@ -75,28 +82,6 @@ class AlvoLint:
     caminho: str | None = None
     texto: str | None = None
     versao: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class ApontamentoLint:
-    """Apontamento estruturado emitido pelo serviço de lint."""
-
-    item: str
-    alvo: str
-    lugar: str
-    exigencia: str
-    severidade: str
-    cura: str
-
-    def como_dict(self) -> dict[str, str]:
-        return {
-            "item": self.item,
-            "alvo": self.alvo,
-            "lugar": self.lugar,
-            "exigencia": self.exigencia,
-            "severidade": self.severidade,
-            "cura": self.cura,
-        }
 
 
 @dataclass(frozen=True, slots=True)

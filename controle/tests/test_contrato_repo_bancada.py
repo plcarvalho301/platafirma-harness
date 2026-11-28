@@ -201,6 +201,60 @@ def test_abrir_recusa_aninhar_em_plana_suja(tmp_path):
     assert not (plana / "42-x").exists()
 
 
+def test_dt1492_pf_bancada_e_raizes_py_recusam_caminho_proibido(tmp_path, monkeypatch):
+    """DT 1492: pf_bancada e raizes.bancada() recusam (saida 4) /opt, /srv, release e instancia."""
+    import sys
+
+    lib_dir = str(REPO_BIN.parents[1] / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    import raizes
+
+    rel_raiz = tmp_path / "release"
+    inst_raiz = tmp_path / "instancia"
+    proibidos = [
+        "/opt/platafirma/wt",
+        "/srv/platafirma/wt",
+        str(rel_raiz / "sub"),
+        str(inst_raiz / "sub"),
+    ]
+    for alvo in proibidos:
+        r = _repo(tmp_path, Path(alvo), "s1", "estado", "demo")
+        assert r.returncode == 4, f"env {alvo}: rc={r.returncode} stderr={r.stderr}"
+        assert "recusa: bancada" in r.stderr
+
+    arq = tmp_path / "bancada_cfg"
+    arq.write_text(f"{rel_raiz}/via-arquivo\n", encoding="utf-8")
+    r_arq = _repo(
+        tmp_path,
+        tmp_path / "nao-usado",
+        "s1",
+        "estado",
+        "demo",
+        env_extra={"PLATAFIRMA_BANCADA": "", "PLATAFIRMA_ARQUIVO_BANCADA": str(arq)},
+    )
+    assert r_arq.returncode == 4, f"arquivo: rc={r_arq.returncode} stderr={r_arq.stderr}"
+    assert "recusa: bancada" in r_arq.stderr
+
+    monkeypatch.setenv("PF_RELEASE_RAIZ", str(rel_raiz))
+    monkeypatch.setenv("PLATAFIRMA_INSTANCIA", str(inst_raiz))
+    monkeypatch.setenv("PLATAFIRMA_ARQUIVO_BANCADA", str(arq))
+    for alvo in proibidos:
+        monkeypatch.setenv("PLATAFIRMA_BANCADA", alvo)
+        try:
+            raizes.bancada()
+            raise AssertionError(f"esperava BancadaProibida para {alvo}")
+        except raizes.BancadaProibida as exc:
+            assert exc.saida == 4
+
+    monkeypatch.delenv("PLATAFIRMA_BANCADA", raising=False)
+    try:
+        raizes.bancada()
+        raise AssertionError("esperava BancadaProibida via arquivo")
+    except raizes.BancadaProibida as exc:
+        assert exc.saida == 4
+
+
 # --- marca de sessao viva: pasta de uma sessao so (card #3096) ------------------------
 
 def test_abrir_recusa_segunda_sessao_no_mesmo_card_nomeando_a_primeira(tmp_path):
