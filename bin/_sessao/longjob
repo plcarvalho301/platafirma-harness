@@ -44,7 +44,7 @@ shift
 
 case "$cmd" in
   run)
-    [ $# -ge 2 ] || uso
+    [ $# -ge 2 ] || ajuda_recusar_uso sessao longjob --recebido "run${1:+ $1}" --regra "sessao longjob run exige <nome> e <comando>"
     nome="$1"; shift
     unit="platafirma-job-${nome}-$(date +%Y%m%dT%H%M%S)"
     log="$LOGDIR/${unit}.log"
@@ -116,7 +116,7 @@ case "$cmd" in
     ls -1t "$LOGDIR" 2>/dev/null | head -20 || true
     ;;
   status)
-    [ $# -ge 1 ] || uso
+    [ $# -ge 1 ] || ajuda_recusar_uso sessao longjob --recebido "status" --regra "sessao longjob status exige <unit>"
     unit="$1"
     base="${unit%.service}"
     carga="$(systemctl --user show "$unit" -p LoadState --value 2>/dev/null || true)"
@@ -150,12 +150,12 @@ case "$cmd" in
     tail -n 20 "$LOGDIR/${base}.log" 2>/dev/null || echo "(sem log)"
     ;;
   log)
-    [ $# -ge 1 ] || uso
+    [ $# -ge 1 ] || ajuda_recusar_uso sessao longjob --recebido "log" --regra "sessao longjob log exige <unit>"
     tail -n "${2:-40}" "$LOGDIR/${1}.log"
     ;;
   stop)
-    [ $# -ge 1 ] || uso
+    [ $# -ge 1 ] || ajuda_recusar_uso sessao longjob --recebido "stop" --regra "sessao longjob stop exige <unit>"
     systemctl --user stop "$1"
     ;;
-  *) uso ;;
+  *) ajuda_recusar_uso sessao longjob --recebido "$cmd" --regra "subcomando desconhecido: $cmd" ;;
 esac

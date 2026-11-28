@@ -87,13 +87,21 @@ def _extrair_posicionais_validos(ato: str, resto: list[str]) -> tuple[list[str],
     return pos, None
 
 
-def _validar_posicionais_persona(ato: str, pos: list[str]) -> int | None:
+def _tem_opcao(resto: list[str], nome: str) -> bool:
+    return any(tok == nome or tok.startswith(f"{nome}=") for tok in resto)
+
+
+def _validar_posicionais_persona(ato: str, pos: list[str], resto: list[str]) -> int | None:
     if ato in ("cultura", "apelidos") and pos:
         return recusar_uso("persona", ato, DetalheRecusaUso(recebido=" ".join(pos), regra=f"persona {ato} não aceita argumentos"))
     if ato == "cenario" and len(pos) != 1:
         return recusar_uso("persona", "cenario", DetalheRecusaUso(recebido=" ".join(pos) or None, regra="persona cenario exige <slug>"))
     if ato == "ler" and len(pos) > 1:
         return recusar_uso("persona", "ler", DetalheRecusaUso(recebido=" ".join(pos), regra="persona ler aceita no máximo [<cadeira>]"))
+    if ato == "trocar" and not pos and not _tem_opcao(resto, "--ritual"):
+        return recusar_uso("persona", "trocar", DetalheRecusaUso(regra="persona trocar exige ao menos <postura> ou --ritual <slug>"))
+    if ato == "voltar" and (len(pos) > 1 or (_tem_opcao(resto, "--ritual") and bool(pos))):
+        return recusar_uso("persona", "voltar", DetalheRecusaUso(recebido=" ".join(pos) or "--ritual", regra="persona voltar aceita no máximo um nome ou --ritual"))
     return None
 
 
@@ -108,11 +116,12 @@ def _despachar_entrada(argv: list[str]) -> int:
     if ato not in ATOS_PERSONA:
         return recusar_ato("persona", ato)
 
-    pos, erro_flag = _extrair_posicionais_validos(ato, argv[1:])
+    resto = argv[1:]
+    pos, erro_flag = _extrair_posicionais_validos(ato, resto)
     if erro_flag is not None:
         return erro_flag
 
-    erro_pos = _validar_posicionais_persona(ato, pos)
+    erro_pos = _validar_posicionais_persona(ato, pos, resto)
     if erro_pos is not None:
         return erro_pos
 

@@ -822,10 +822,14 @@ def main(argv: list[str] | None = None) -> int:
         return ato_abrir(cad_arg, ns.sessao_id, saida, dry_run=ns.dry_run, origem=ns.origem,
                          agente=agente, autorizada_por=ns.autorizada_por)
     if ato == "ver":
+        if not ns.sessao_id and not como_json:
+            return recusar_uso("sessao", "ver", DetalheRecusaUso(regra="sessao ver exige <sessao_id> (UUID RFC-4122)"))
         return ato_ver(ns.sessao_id or "", saida)
     if ato == "listar":
         return ato_listar(ns.cadeira, saida)
     if ato == "encerrar":
+        if not ns.sessao_id and not como_json:
+            return recusar_uso("sessao", "encerrar", DetalheRecusaUso(regra="sessao encerrar exige <sessao_id> (UUID RFC-4122)"))
         return ato_encerrar(ns.sessao_id or "", saida)
     if ns.rascunho is not None:
         if ns.apply and ns.dry_run:
