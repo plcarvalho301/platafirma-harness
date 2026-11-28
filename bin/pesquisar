@@ -1,7 +1,7 @@
 #!/opt/platafirma/current/venv/harness/bin/python
 # pesquisar — pesquisa a web aberta com procedência
 # capacidade: busca
-# dono: inteligencia
+# dono: busca
 # use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; ler página por URL ou bruto custodiado; percorrer um site e extrair o grafo de links; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir as citações de um relatório
 # atos: consultar, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude
 # poda: cosmetica@consultar
