@@ -149,6 +149,7 @@ uso:
   tarefas criar "<título>" [--desc "<txt>"|--desc-stdin]
                 [--nivel épico|feature|story|task|ideia] [--cadeira <c>] [--pai <id>] [--incidente]
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
+                [--complexidade simples|medio|complexo]
                 [--estado <estado>] [--registro "<porquê>"]
                                           default: story. Débito técnico não é card: `dt admitir`.
                                           `--nivel ideia` guarda uma ideia, ou um balde de ideias
@@ -176,8 +177,9 @@ uso:
   tarefas editar <id> [--titulo "<t>"] [--desc "<txt>"|--desc-stdin]
                 [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia]
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
+                [--complexidade simples|medio|complexo]
                 [--trecho --antes "<txt>" --depois "<txt>" [--bruto]]
-                                          troca título, corpo, cadeira, nível, originação e/ou executor (o corpo é
+                                          troca título, corpo, cadeira, nível, originação, executor e/ou complexidade (o corpo é
                                           substituído inteiro); não mexe no estado — mover é
                                           `mover`. Cadeira e nível inválidos a API recusa.
                                           `--trecho` troca o corpo só num ponto: `--antes`
@@ -1076,6 +1078,7 @@ ler() {
       + " · cadeira: \(.cadeira // "—")"
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
+      + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "#\(.id) \(.titulo)"] | join(" > ")) else "" end)
       + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
@@ -1098,6 +1101,7 @@ ler() {
       + " · cadeira: \(.cadeira // "—")"
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
+      + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "#\(.id) \(.titulo)"] | join(" > ")) else "" end)
       + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
@@ -1259,18 +1263,19 @@ criar() {
   # a task é o passo da story e só nasce com `--nivel task --pai <story>`; débito técnico
   # é `tarefas dt admitir`, que não passa por aqui.
   local desc="" nivel="story" cadeira="$QUEM" pai="" classe="planejado"
-  local originacao="" executor="" registro="" estado_opt=""
+  local originacao="" executor="" complexidade="" registro="" estado_opt=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --desc)       desc="$2"; shift 2 ;;
-      --desc-stdin) desc="$(cat)"; shift ;;
-      --nivel)      nivel="$2"; shift 2 ;;
-      --cadeira)    cadeira="$2"; shift 2 ;;
+      --desc)         desc="$2"; shift 2 ;;
+      --desc-stdin)   desc="$(cat)"; shift ;;
+      --nivel)        nivel="$2"; shift 2 ;;
+      --cadeira)      cadeira="$2"; shift 2 ;;
       # Originação e executor: sem eles a API herda — a originação do pai, ou
       # negocio; o executor igual à cadeira. Valor fora do registro a API recusa (422).
-      --originacao) originacao="${2:?--originacao pede negocio, tecnico ou incidente}"; shift 2 ;;
-      --executor)   executor="${2:?--executor pede o nome da cadeira}"; shift 2 ;;
-      --pai)        pai=$(so_id "$2"); shift 2 ;;
+      --originacao)   originacao="${2:?--originacao pede negocio, tecnico ou incidente}"; shift 2 ;;
+      --executor)     executor="${2:?--executor pede o nome da cadeira}"; shift 2 ;;
+      --complexidade) complexidade="${2:?--complexidade pede simples, medio ou complexo}"; shift 2 ;;
+      --pai)          pai=$(so_id "$2"); shift 2 ;;
       --incidente)  classe="incidente"; shift ;;
       # story sem pai que vai a `priorizada` ou adiante
       # exige o comentário `registro-de-negocio` já gravado — a API grava item, transição e o
@@ -1332,7 +1337,7 @@ criar() {
   local est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
   jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson n "$n" --arg c "$cadeira" \
         --arg p "$pai" --arg cl "$classe" --arg e "$est" \
-        --arg o "$originacao" --arg x "$executor" --arg r "$registro" \
+        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --arg r "$registro" \
      '{titulo:$t, classe:$cl, estado:$e}
       + (if $cl == "incidente" then {} else {nivel:$n} end)
       + (if $tem_d == 1 then {descricao:$d} else {} end)
@@ -1340,6 +1345,7 @@ criar() {
       + (if $p == "" then {} else {pai:($p|tonumber)} end)
       + (if $o == "" then {} else {tipo_demanda:$o} end)
       + (if $x == "" then {} else {executor:$x} end)
+      + (if $cx == "" then {} else {complexidade:$cx} end)
       + (if $r == "" then {} else {registro:$r} end)' \
     | envia POST /itens \
     | jq -r "$JQ_ROT"'"item \(rotn) criado: \(.titulo)"'
@@ -1354,16 +1360,17 @@ criar() {
 # corpo por nível é da API, como em `criar` — este verbo não a duplica.
 editar() {
   local alvo="${1:?uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin]}"; shift
-  local titulo="" desc="" tem_desc="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" pai_ed=""
+  local titulo="" desc="" tem_desc="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" complexidade="" pai_ed=""
   local trecho=0 antes="" tem_antes=0 depois="" tem_depois=0 bruto=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --titulo)     titulo="${2:?--titulo pede texto}"; shift 2 ;;
-      # Originação e executor. A API confere a originação contra
-      # o registro (422) e não tem lista para o executor: este verbo não repete nenhuma das duas.
-      --originacao) originacao="${2:?--originacao pede negocio, tecnico ou incidente}"; shift 2 ;;
-      --executor)   executor="${2:?--executor pede o nome da cadeira}"; shift 2 ;;
-      --pai)        pai_ed=$(so_id "${2:?--pai pede o id da story}"); _lembra_pai "$pai_ed"; shift 2 ;;
+      --titulo)       titulo="${2:?--titulo pede texto}"; shift 2 ;;
+      # Originação, executor e complexidade. A API confere originação e complexidade contra
+      # o registro (422) e não tem lista para o executor: este verbo não repete nenhuma delas.
+      --originacao)   originacao="${2:?--originacao pede negocio, tecnico ou incidente}"; shift 2 ;;
+      --executor)     executor="${2:?--executor pede o nome da cadeira}"; shift 2 ;;
+      --complexidade) complexidade="${2:?--complexidade pede simples, medio ou complexo}"; shift 2 ;;
+      --pai)          pai_ed=$(so_id "${2:?--pai pede o id da story}"); _lembra_pai "$pai_ed"; shift 2 ;;
       --desc)       desc="${2:?--desc pede texto}"; tem_desc=1; shift 2 ;;
       --desc-stdin) desc="$(cat)"; tem_desc=1; shift ;;
       # Card #4110: o corpo por trecho. `--depois` pode ser vazio (apaga o trecho), por isso
@@ -1393,8 +1400,8 @@ editar() {
   done
   local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || exit 1
   if [ -z "$titulo" ] && [ -z "$tem_desc" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] \
-     && [ -z "$originacao" ] && [ -z "$executor" ] && [ "$trecho" -eq 0 ]; then
-    echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] — nada a editar" >&2
+     && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ]; then
+    echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] — nada a editar" >&2
     exit 2
   fi
   # Card #4110. As recusas de forma saem aqui, sem chamar a API; a contagem do `antes` no corpo
@@ -1432,7 +1439,7 @@ editar() {
   # `cadeira: null` tira a cadeira (a API trata o nulo explícito como pedido); ausente não mexe.
   local corpo_patch resp_patch err_patch rc_patch=0
   corpo_patch=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson tc "$tem_cadeira" --arg c "$cadeira" --arg n "$nivel" \
-        --arg o "$originacao" --arg x "$executor" \
+        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" \
         --argjson tr "$trecho" --arg ta "$antes_h" --arg td "$depois_h" \
      '(if $t == "" then {} else {titulo:$t} end)
       + (if $tr == 1 then {descricao_trecho:{antes:$ta, depois:$td}} else {} end)
@@ -1440,7 +1447,8 @@ editar() {
       + (if $tc == 1 then {cadeira: (if $c == "" then null else $c end)} else {} end)
       + (if $n == "" then {} else {nivel: ($n|tonumber)} end)
       + (if $o == "" then {} else {tipo_demanda:$o} end)
-      + (if $x == "" then {} else {executor:$x} end)')
+      + (if $x == "" then {} else {executor:$x} end)
+      + (if $cx == "" then {} else {complexidade:$cx} end)')
   err_patch=$(mktemp)
   resp_patch=$(printf '%s' "$corpo_patch" | envia PATCH "/itens/$id" 2>"$err_patch") || rc_patch=$?
   if [ "$rc_patch" -ne 0 ] && [ "$trecho" -eq 1 ] && [ "$bruto" -eq 0 ] && grep -q "ocorre 0 vezes" "$err_patch"; then
@@ -1460,12 +1468,13 @@ editar() {
   fi
   rm -f "$err_patch"
   printf '%s' "$resp_patch" \
-    | jq -r --argjson tc "$tem_cadeira" --arg n "$nivel" --arg o "$originacao" --arg x "$executor" "$JQ_ROT"'
+    | jq -r --argjson tc "$tem_cadeira" --arg n "$nivel" --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" "$JQ_ROT"'
         "item \(rotn) editado: \(.titulo)"
         + (if $tc == 1 then " · cadeira \(.cadeira // "nenhuma")" else "" end)
         + (if $n != "" then " · nível \(.nivel_nome // .nivel)" else "" end)
         + (if $o != "" then " · originação \(.tipo_demanda // "?")" else "" end)
         + (if $x != "" then " · executor \(.executor // "?")" else "" end)
+        + (if $cx != "" then " · complexidade \(.complexidade_nome // .complexidade // "?")" else "" end)
         + " · estado \(.estado_nome) (inalterado)"'
 }
 
