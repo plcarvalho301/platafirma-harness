@@ -276,6 +276,26 @@ def _resolve_caminho(declarado, base):
         return None
     return os.path.join(base, declarado)
 
+def _compose_valor(compose_bruto):
+    """compose e coluna text: string simples OU lista serializada em JSON (bin/_acervo/stack).
+    Devolve lista quando vier serializada como array JSON, string quando for caminho simples,
+    ou None quando vazio — mesmo contrato de `acervo stack ver --json`."""
+    if not compose_bruto:
+        return None
+    if isinstance(compose_bruto, list):
+        return compose_bruto or None
+    s = str(compose_bruto).strip()
+    if not s:
+        return None
+    if s.startswith("["):
+        try:
+            v = json.loads(s)
+            if isinstance(v, list):
+                return v or None
+        except ValueError:
+            pass
+    return s
+
 def _compose_lista(compose_bruto):
     """compose e coluna text: string simples OU lista serializada em JSON (bin/_acervo/stack)."""
     if not compose_bruto:
@@ -740,7 +760,7 @@ def listar_topologia(quero_json, completo=False, stack_alvo=None):
             "papel": row.get("papel") or None,
             "critico": bool(row.get("critico")),
             "repo": row.get("repo") or None,
-            "compose": row.get("compose") or None,
+            "compose": _compose_valor(row.get("compose")),
             "rotas": row.get("rotas"),
             "segredos": row.get("segredos"),
             "reversao": row.get("reversao"),
