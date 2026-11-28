@@ -76,7 +76,9 @@ set -uo pipefail
 # Raizes da casa: a bancada vem de pf_bancada, sem default; o log da porta
 # e o registro de familias derivam da instancia e da release.
 . "$(dirname "$(readlink -f "$0")")/../lib/raizes.sh"
+. "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
 
+ATO_ATUAL="estado"
 VERBO="$(basename "$0")"
 BANCADA=""   # preenchida por declara_bancada, depois de uso/ato validados
 GH_OWNER="plcarvalho301"
@@ -187,8 +189,7 @@ uso() {
     python3 -c 'import sys, json; print(json.dumps({"erro": sys.argv[1]}))' "uso incorreto"
     exit 2
   fi
-  uso_texto
-  exit 2
+  ajuda_recusar_uso repo "${ATO_ATUAL:-estado}"
 }
 
 morre() {
@@ -445,14 +446,11 @@ clone_de() {
       exit 1
     fi
     if [ "$COMO_JSON" -eq 1 ]; then
-      morre "repositório desconhecido: '$nome'" 2
+      morre "repositório inexistente na bancada: '$nome'" 1
     fi
-    printf '%s: repositório desconhecido: '\''%s'\''\n' "$VERBO" "$nome" >&2
-    printf 'repositórios disponíveis:\n' >&2
-    local lr; lr="$(listar_repos)"
-    if [ -n "$lr" ]; then printf '%s\n' "$lr" | sed 's/^/  /' >&2; else printf '  (nenhum)\n' >&2; fi
-    uso_texto
-    exit 2
+    printf '%s: repositório inexistente na bancada: '\''%s'\''\n' "$VERBO" "$nome" >&2
+    printf 'próximo: repo estado\n' >&2
+    exit 1
   fi
 
   local real; real="$(realpath "$alvo" 2>/dev/null)" || morre "nao resolvi '$alvo'" 4
@@ -879,7 +877,7 @@ cmd_estado() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) como_json=1; COMO_JSON=1; shift ;;
-      -*) morre "opção desconhecida: '$1'" 2 ;;
+      -*) ajuda_recusar_flag repo estado "$1" ;;
       *)
         if [ -z "$repo_alvo" ]; then
           repo_alvo="$1"
@@ -1115,7 +1113,7 @@ cmd_ler() {
         done
         break
         ;;
-      -*) morre "opção desconhecida: '$1'" 2 ;;
+      -*) ajuda_recusar_flag repo ler "$1" ;;
       *)
         if [ -z "$repo" ]; then
           repo="$1"
@@ -1132,7 +1130,7 @@ cmd_ler() {
     caminho="${repo#*:}"
     repo="${repo%%:*}"
   fi
-  [ -n "$repo" ] && [ -n "$caminho" ] || morre "repo e caminho são obrigatórios para ler" 2
+  [ -n "$repo" ] && [ -n "$caminho" ] || ajuda_recusar_uso repo ler --regra "repo e caminho são obrigatórios para ler"
 
   alvo_leitura "$repo" || exit $?
   local c="$ALVO"
@@ -1352,11 +1350,11 @@ cmd_historico() {
       --json) como_json=1; COMO_JSON=1; shift ;;
       --n)
         shift
-        [ $# -gt 0 ] || { printf '%s: erro: --n exige um número\n' "$VERBO" >&2; uso; }
+        [ $# -gt 0 ] || ajuda_recusar_uso repo historico --recebido "--n" --regra "--n exige um número"
         n_commits="$1"
         shift
         ;;
-      -*) morre "opção desconhecida: '$1'" 2 ;;
+      -*) ajuda_recusar_flag repo historico "$1" ;;
       *)
         if [ -z "$repo" ]; then
           repo="$1"
@@ -1369,7 +1367,7 @@ cmd_historico() {
         ;;
     esac
   done
-  [ -n "$repo" ] || { printf '%s: erro: repo obrigatório para historico\n' "$VERBO" >&2; uso; }
+  [ -n "$repo" ] || ajuda_recusar_uso repo historico --regra "repo obrigatório para historico"
   case "$n_commits" in *[!0-9]*) morre "número de commits inválido: '$n_commits'" 2 ;; esac
 
   alvo_leitura "$repo" || exit $?
@@ -1461,7 +1459,7 @@ cmd_diff() {
         ;;
     esac
   done
-  [ -n "$repo" ] || { printf '%s: erro: repo obrigatório para diff\n' "$VERBO" >&2; uso; }
+  [ -n "$repo" ] || ajuda_recusar_uso repo diff --regra "repo obrigatório para diff"
 
   local c; c="$(clone_de "$repo")" || exit $?
 
@@ -4907,8 +4905,12 @@ PY
 }
 
 if [ $# -eq 0 ]; then
-  uso
+  ajuda_atender_se_pedida repo
 fi
+
+case "$1" in
+  --ajuda|--help|-h|ajuda|help) ajuda_atender_se_pedida repo "$@" ;;
+esac
 
 if [ "$1" != "git" ]; then
   _skip_next=0
@@ -4921,14 +4923,15 @@ if [ "$1" != "git" ]; then
       --) break ;;
       --termo|--caminho|--linhas|--offset|--max-bytes|--n|--slug|-m|--titulo|--corpo|--base|--checks|--url|--motivo|--atualizar)
         _skip_next=1 ;;
-      --ajuda|--help|-h) uso ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida repo "$@" ;;
     esac
   done
 elif [ "${2:-}" = "--ajuda" ] || [ "${2:-}" = "--help" ] || [ "${2:-}" = "-h" ]; then
-  uso
+  ajuda_atender_se_pedida repo "$@"
 fi
 
 cmd="$1"
+ATO_ATUAL="$cmd"
 shift
 
 # valida_rel_bancada <caminho> -- rejeita caminho vazio, absoluto, '..', '.git' (exit 4).
@@ -5137,9 +5140,6 @@ case "$cmd" in
   lock)      ato_lock "$@" ;;
   git)       ato_git "$@" ;;
   *)
-    printf '%s: erro: ato desconhecido '\''%s'\''\n' "$VERBO" "$cmd" >&2
-    printf 'atos: estado · listar · ler · gravar · procurar · historico · diff · ramo · commitar · empurrar · atualizar · sincronizar · abrir · clonar · copiar · mover · sanear · descartar · pr-abrir · pr-listar · pr-ver · pr-diff · pr-revisar · pr-merge · pr-fechar · hooks-listar · hooks-apagar · lock · git\n' >&2
-    uso_texto
-    exit 2
+    ajuda_recusar_ato repo "$cmd"
     ;;
 esac

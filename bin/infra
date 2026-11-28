@@ -61,72 +61,12 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 OPS_HEALTH="${INFRA_OPS_HEALTH:-http://127.0.0.1:8010/health}"
 
+. "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
+
+ATO_ATUAL="estado"
+
 uso_texto() {
-  cat >&2 <<'FIM'
-uso:
-  infra estado   [alvo] [--json]                contêineres, units de usuário e timers, uma tela
-  infra saude    [alvo] [--json]                 /health do ops, contêiner não-saudável, disco, RAM, o bruto contra o teto
-  infra logs     <alvo> [n] [--desde|--since <data>] [--ate|--until <data>] [--grep <texto>]
-                                                contêiner ou unit; últimas n linhas após os filtros (default 50)
-  infra restart  <alvo> [--nao-esperar]          contêiner ou unit --user; confere antes de dizer ok
-  infra remover  <alvo> [--ver]                  tira contêiner avulso, rede docker vazia ou unit --user fora do declarado; --ver só mostra
-  infra unit-env <unit> [--ver | CHAVE=VALOR... | --credencial NOME=stack/segredo...]
-                                                 drop-in 0600 da unit --user (recusa segredo em Environment=; daemon-reload)
-  infra cache    [ver|vram|disco]                o que ocupa VRAM e disco; liberar é explícito
-  infra cache    modelos [--json]                revisão e digest dos pesos no cache do Hugging Face; só lê
-  infra imagens  [--json]                        separa imagens Docker em produção das fora de produção; só lê
-  infra hardware [--json]                        CPU, RAM, GPU e consumo em W agora; a fonte (PSU) não se lê
-  infra limites  [--amostrar <s>]                teto de processos e threads da conta e a memória, lidos juntos; --amostrar dá o pico em <s> segundos
-  infra gpu      [--json]                        GPU ao vivo: uso, VRAM, temperatura, W e processos
-  infra backup   [--json]                        por alvo declarado: quando rodou, gerações
-  infra backup   rodar <alvo> [--json]           dispara o script de backup declarado do alvo e confere a geração nova
-  infra backup   restaurar <alvo> [<geracao>] [--ensaio] [--json]
-                                                 repõe o alvo da geração escolhida (default: última), conferindo piso e conteúdo
-  infra up       <stack> [args compose…] [<serviço>…]  bin/_release/stack compose … up
-  infra down     <stack> [args compose…] [<serviço>…]  … down
-  infra ps       <stack> [args compose…] [<serviço>…]  … ps
-  infra config   <stack> [args compose…] [<serviço>…]  … config
-  infra pull     <stack> [args compose…] [<serviço>…]  … pull
-  infra build    <stack> [args compose…] [<serviço>…]  … build
-  infra testar   <stack> [<rev>]                 roda cada serviço do perfil teste da stack, com as dependências, e sai
-                                                com o exit do teste: 0 verde ou nada a medir · 4 reprovou · 3 não rodou
-  infra limpeza  logs|quarentena|jobs|fossil|imagens|cache [args…]
-                                                despacha limpeza de logs, quarentena, fóssil, imagens Docker fora de produção ou cache de build/uv
-  infra limpeza  fossil [--ver] [--so-jobs] [--dias N]  tira contêiner sem label de projeto com mais de 24 h e unit platafirma-job-* em failed; --ver só lista
-  infra limpeza  imagens [--ver]                 remove imagens Docker não usadas por contêiner ativo (docker image prune -a); --ver só lista
-  infra agenda   conferir|aplicar                convergência do crontab (instala-crontab.sh)
-  infra units    conferir|aplicar                convergência das units da instância (instala-units.sh)
-infra ambiente conferir|aplicar                convergência do ambiente do harness: core.hooksPath dos clones da bancada, units e arranque (deploy-harness/instalar, debito 605)
-  infra ingress  [--ver]                         copia o ingress versionado do túnel para a cópia da instância e reinicia o cloudflared
-  infra sobreposicao remover <stack> [--ver]     tira a sobreposição da instância da stack (deploy/<stack>/compose.override.yaml), guardando a cópia antes
-  infra medir    rede [--json]                   a rede do host: conexões dos três túneis com a borda, reconexões e a porta por fora; só lê
-  infra medir    ram [--json] [--janela <s>] [--sem-mortes]  a memória do host: uso real, cache e total à parte, pressão, quem consome e as mortes por limite; só lê
-  infra medir    vram [--json]                   a VRAM: a placa e, por processo, o reservado e o SM, na chave de serviço; só lê
-  infra medir    cpu  [--json]                   o processamento: a carga contra as threads, a pressão do kernel e o consumo por chave; só lê
-  infra pecas    [--json]                        as peças de código declaradas em registro/pecas.json; só lê
-  infra rodar    <peca> [--bancada <chave>] [-- <args>…]  roda a peça declarada; origem espelho só com os caminhos dela iguais a origin/main
-
-Leitura aceita alvo opcional; sem alvo, olha tudo. Mutação exige alvo explícito.
-remover recusa (4) contêiner de stack compose (é infra down), rede padrão (bridge/host/none),
-rede de stack compose ou com endpoints conectados, unit declarada no core ou no harness e
-unit fora de ~/.config/systemd/user; guarda a inspeção do contêiner ou rede antes de
-remover e move o arquivo da unit para a quarentena, de onde volta com mv.
-up, down, pull, build e remover exigem identidade: variável PF_SUJEITO (sem fallback; a
-porta a injeta pelo fluxo OAuth). agenda conferir roda com --check (0 igual, 1
-divergente); agenda aplicar aplica de fato. units conferir|aplicar, o mesmo para as units
-systemd --user declaradas em deploy/units-da-instancia.json do core (symlink e daemon-reload). Ajudante de compose localizado ao
-lado deste script (bin/_release/stack), nunca pelo PATH.
-ingress mostra a diferença entre o ingress versionado do core (release no ar) e a cópia da instância
-(deploy/core/cloudflared.yml, a que o contêiner lê) e, sem --ver, grava a cópia e reinicia o contêiner
-cloudflared. --ver só mostra: 0 igual, 1 divergente. Cópia já igual: nada gravado, nada reiniciado.
-sobreposicao remover apaga só o arquivo regular deploy/<stack>/compose.override.yaml da instância, depois de guardar a
-cópia em var/log/infra/removidos e conferi-la; não toca contêiner (o efeito entra no próximo infra up <stack>). Arquivo
-já ausente: nada a remover, exit 0. Exige identidade (PF_SUJEITO); --ver só mostra. Slug com caminho e link simbólico: exit 4.
-
-exit: 0 ok · 1 negativo de mérito (alvo/stack inexistente,
-      agenda divergente) · 2 uso · 3 dependência ausente (docker, systemctl,
-      ajudante, PF_SUJEITO) · 4 política/trava · 5 indeterminável
-FIM
+  ( ajuda_recusar_uso infra "${ATO_ATUAL:-estado}" ) || true
 }
 
 uso() {
@@ -537,6 +477,7 @@ estado() {
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;
+      -*) ajuda_recusar_flag infra estado "$a" ;;
       *) [ -z "$alvo" ] && alvo="$a" ;;
     esac
   done
@@ -583,7 +524,10 @@ _saude_json() { _json_ou_erro _saude_json_corpo; }
 saude() {
   local json=0 a
   for a in "$@"; do
-    [ "$a" = "--json" ] && json=1
+    case "$a" in
+      --json) json=1 ;;
+      -*) ajuda_recusar_flag infra saude "$a" ;;
+    esac
   done
   if [ "$json" = 1 ]; then
     _saude_json
@@ -593,7 +537,7 @@ saude() {
 }
 
 logs() {
-  [ $# -ge 1 ] || { echo "uso: infra logs <alvo> [n] [--desde|--since <data>] [--ate|--until <data>] [--grep <texto>]" >&2; return 2; }
+  [ $# -ge 1 ] || ajuda_recusar_uso infra logs
   local alvo="$1" n=50 desde="" ate="" filtro="" janela=0
   shift
   if [ $# -gt 0 ] && [[ "$1" =~ ^[0-9]+$ ]]; then n="$1"; shift; fi
@@ -607,7 +551,8 @@ logs() {
           --grep) filtro="$2"; janela=1 ;;
         esac
         shift 2 ;;
-      *) echo "infra logs: opção desconhecida: $1" >&2; return 2 ;;
+      -*) ajuda_recusar_flag infra logs "$1" ;;
+      *) ajuda_recusar_uso infra logs --recebido "$1" ;;
     esac
   done
   local tmp rc=0
@@ -1504,7 +1449,7 @@ cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   esac
   exigir_stack_ajudante || return $?
   local stack="${1:-}"
-  [ -n "$stack" ] || { printf 'infra: erro: %s exige <stack>\n' "$acao" >&2; uso; }
+  [ -n "$stack" ] || ajuda_recusar_uso infra "$acao" --regra "$acao exige <stack>"
   shift
   local suf=""
   [ -n "${PF_SUJEITO:-}" ] && suf=" sujeito=$PF_SUJEITO"
@@ -1520,9 +1465,9 @@ cmd_testar() {
   exigir_sujeito "infra testar" || return $?
   exigir_stack_ajudante || return $?
   local stack="${1:-}"
-  [ -n "$stack" ] || { printf 'infra: erro: testar exige <stack>\n' >&2; uso; }
+  [ -n "$stack" ] || ajuda_recusar_uso infra testar --regra "testar exige <stack>"
   shift
-  [ $# -le 1 ] || { printf 'infra: erro: testar aceita só <stack> [<rev>]\n' >&2; uso; }
+  [ $# -le 1 ] || ajuda_recusar_uso infra testar --recebido "$*" --regra "testar aceita só <stack> [<rev>]"
   printf 'stack:     %s → %s testar %s %s--agora sujeito=%s\n' "$stack" "$(basename "$STACK_AJUDANTE")" "$stack" "${1:+$1 }" "$PF_SUJEITO"
   "$STACK_AJUDANTE" testar "$stack" "$@" --agora
 }
@@ -1550,9 +1495,11 @@ cmd_medir() {
       exec "$MEDIR_CPU" "$@"
       ;;
     "")
-      printf 'infra: erro: medir exige o eixo: rede, ram, vram ou cpu\n' >&2; uso ;;
+      ajuda_recusar_uso infra medir --regra "medir exige o eixo: rede, ram, vram ou cpu" ;;
+    -*)
+      ajuda_recusar_flag infra medir "$eixo" ;;
     *)
-      printf 'infra: erro: eixo desconhecido: %s — valores válidos: rede, ram, vram, cpu\n' "$eixo" >&2; uso ;;
+      ajuda_recusar_uso infra medir --recebido "$eixo" --regra "eixo desconhecido: $eixo — valores válidos: rede, ram, vram, cpu" ;;
   esac
 }
 
@@ -1598,13 +1545,15 @@ cmd_limpeza() {
       exec "$IMAGENS_AJUDANTE" limpar "$@"
       ;;
     cache)
-      [ $# -eq 0 ] || { printf 'infra: erro: limpeza cache não aceita argumentos: %s\n' "$*" >&2; uso; }
+      [ $# -eq 0 ] || ajuda_recusar_uso infra limpeza --recebido "cache $*" --regra "limpeza cache não aceita argumentos"
       cache disco
       ;;
     "")
-      printf 'infra: erro: limpeza exige logs, quarentena, jobs, fossil, imagens ou cache\n' >&2; uso ;;
+      ajuda_recusar_uso infra limpeza --regra "limpeza exige logs, quarentena, jobs, fossil, imagens ou cache" ;;
+    -*)
+      ajuda_recusar_flag infra limpeza "$alvo" ;;
     *)
-      printf 'infra: erro: limpeza desconhecida: %s — valores válidos: logs, quarentena, jobs, fossil, imagens, cache\n' "$alvo" >&2; uso ;;
+      ajuda_recusar_uso infra limpeza --recebido "$alvo" --regra "limpeza desconhecida: $alvo — valores válidos: logs, quarentena, jobs, fossil, imagens, cache" ;;
   esac
 }
 
@@ -1621,9 +1570,11 @@ cmd_units() {
       [ -x "$UNITS_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$UNITS_SCRIPT" >&2; exit 3; }
       exec "$UNITS_SCRIPT" "$@" ;;
     "")
-      printf 'infra: erro: units exige conferir ou aplicar\n' >&2; uso ;;
+      ajuda_recusar_uso infra units --regra "units exige conferir ou aplicar" ;;
+    -*)
+      ajuda_recusar_flag infra units "$sub" ;;
     *)
-      printf 'infra: erro: units desconhecido: %s — valores válidos: conferir, aplicar\n' "$sub" >&2; uso ;;
+      ajuda_recusar_uso infra units --recebido "$sub" --regra "units desconhecido: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 
@@ -1638,9 +1589,11 @@ cmd_ambiente() {
       [ -x "$AMBIENTE_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$AMBIENTE_SCRIPT" >&2; exit 3; }
       exec "$AMBIENTE_SCRIPT" "$@" ;;
     "")
-      printf 'infra: erro: ambiente exige conferir ou aplicar\n' >&2; uso ;;
+      ajuda_recusar_uso infra ambiente --regra "ambiente exige conferir ou aplicar" ;;
+    -*)
+      ajuda_recusar_flag infra ambiente "$sub" ;;
     *)
-      printf 'infra: erro: ambiente desconhecido: %s — valores válidos: conferir, aplicar\n' "$sub" >&2; uso ;;
+      ajuda_recusar_uso infra ambiente --recebido "$sub" --regra "ambiente desconhecido: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 
@@ -1655,9 +1608,11 @@ cmd_agenda() {
       [ -x "$CRONTAB_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$CRONTAB_SCRIPT" >&2; exit 3; }
       exec "$CRONTAB_SCRIPT" "$@" ;;
     "")
-      printf 'infra: erro: agenda exige conferir ou aplicar\n' >&2; uso ;;
+      ajuda_recusar_uso infra agenda --regra "agenda exige conferir ou aplicar" ;;
+    -*)
+      ajuda_recusar_flag infra agenda "$sub" ;;
     *)
-      printf 'infra: erro: agenda desconhecida: %s — valores válidos: conferir, aplicar\n' "$sub" >&2; uso ;;
+      ajuda_recusar_uso infra agenda --recebido "$sub" --regra "agenda desconhecida: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 
@@ -1895,34 +1850,25 @@ limites() {
 
 # --- despacho ---------------------------------------------------------------
 
-# Sem argumento nenhum: usage, exit 2, nada executado (Q2/Q9).
-if [ $# -eq 0 ]; then
-  uso
-fi
-
-# `infra medir [<eixo>] --help` mostra a ajuda do ato de eixo (face, rótulo e volta) e sai 0, antes da ajuda
-# universal, que é o uso geral e sai 2.
-if [ "$1" = "medir" ]; then
+# `infra medir <eixo> --help` mantém a ajuda do ato de eixo (face, rótulo e volta) com saída 0.
+if [ "${1:-}" = "medir" ]; then
   _eixo_da_ajuda="${2:-}"
-  case "$_eixo_da_ajuda" in -*) _eixo_da_ajuda="" ;; esac
-  for _a in "$@"; do
-    case "$_a" in
-      --ajuda|--help|-h) ajuda_medir "$_eixo_da_ajuda"; exit 0 ;;
-    esac
-  done
+  case "$_eixo_da_ajuda" in
+    rede|ram|vram|cpu)
+      for _a in "$@"; do
+        [ "$_a" = "--" ] && break
+        case "$_a" in
+          --ajuda|--help|-h) ajuda_medir "$_eixo_da_ajuda"; exit 0 ;;
+        esac
+      done
+      ;;
+  esac
 fi
 
-# --ajuda UNIVERSAL, sem efeito colateral. ANTES do
-# despacho, varrendo TODOS os argumentos: cobre `infra --ajuda` e `infra <ato> --ajuda`
-# em qualquer posição. `uso` já sai 2.
-for _a in "$@"; do
-  [ "$_a" = "--" ] && break
-  case "$_a" in
-    --ajuda|--help|-h) uso ;;
-  esac
-done
+ajuda_atender_se_pedida infra "$@"
 
 cmd="$1"
+ATO_ATUAL="$cmd"
 shift
 
 case "$cmd" in
@@ -1957,9 +1903,6 @@ case "$cmd" in
   rodar)     exigir_sujeito "infra rodar" || exit $?
              exec python3 "$AQUI/_infra/rodar-peca.py" rodar "$@" ;;
   *)
-    printf 'infra: erro: ato desconhecido: %s\n' "$cmd" >&2
-    printf 'atos: estado, saude, logs, restart, remover, unit-env, cache, imagens, hardware, limites, gpu, backup, up, down, ps, config, pull, build, testar, limpeza, agenda, units, ambiente, ingress, sobreposicao, medir, pecas, rodar\n' >&2
-    uso_texto
-    exit 2
+    ajuda_recusar_ato infra "$cmd"
     ;;
 esac

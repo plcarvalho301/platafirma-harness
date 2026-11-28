@@ -208,6 +208,6 @@ def test_o_ato_esta_no_cabecalho_com_o_par_de_restart_e_na_usage():
     # o par (acao, tipo) que o PEP le e o mesmo de restart: nenhuma regra nova de PEP
     assert "ingress (escrita, operacao)" in atos and "restart (escrita, operacao)" in atos
     assert any(linha.startswith("# escreve:") and "ingress=" in linha for linha in cab)
-    r = subprocess.run([BASH, str(INFRA), "--ajuda"], capture_output=True, text=True, timeout=30,
+    r = subprocess.run([BASH, str(INFRA), "ingress", "--ajuda"], capture_output=True, text=True, timeout=30,
                        check=False)
-    assert r.returncode == 2 and "infra ingress  [--ver]" in r.stderr
+    assert r.returncode == 0 and "infra ingress [--ver]" in r.stdout

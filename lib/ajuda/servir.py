@@ -280,19 +280,43 @@ def construir_recusa_uso(
     ato_obj = ctx.espec.ato_por_nome(ato)
     regra_cfg, cura_cfg, proximo_cfg = _buscar_codigo_declarado(ctx.verbo_dados, det.codigo)
 
-    sinopse = ato_obj.uso[0] if ato_obj and ato_obj.uso else f"{verbo} {ato}"
     ato_ref = ato if ato_obj is not None else (ctx.espec.atos[0].nome if ctx.espec.atos else "ler")
     proximo_final = det.proximo or proximo_cfg or f"{verbo} {ato_ref} --help"
     proibidos = (f"{verbo} --help", f"{verbo} --ajuda", f"{verbo} -h", f"{verbo} ajuda")
     if proximo_final.strip() in proibidos:
         proximo_final = f"{verbo} {ato_ref} --help"
 
+    cura_padrao = f"Use a forma `{verbo} {ato_ref}`."
+    if ato_obj and ato_obj.uso:
+        if len(ato_obj.uso) == 1:
+            cura_padrao = f"Use a forma `{ato_obj.uso[0]}`."
+        else:
+            rec_tok = (det.recebido or "").strip().split()
+            sub_rec = rec_tok[0] if rec_tok else ""
+            casadas = [
+                u for u in ato_obj.uso
+                if sub_rec and u.startswith(f"{verbo} {ato_ref} {sub_rec}")
+            ]
+            if casadas:
+                cura_padrao = f"Use a forma `{casadas[0]}`."
+            else:
+                subs_lista: list[str] = []
+                for op in ctx.verbo_dados.get("operacoes") or ():
+                    if isinstance(op, Mapping) and str(op.get("nome") or "") == ato_ref:
+                        subs_lista = [str(s) for s in (op.get("subcomandos") or ()) if str(s).strip()]
+                        break
+                if subs_lista:
+                    subs = ", ".join(subs_lista)
+                    cura_padrao = f"Use um subcomando válido de `{verbo} {ato_ref}`: {subs} (veja `{verbo} {ato_ref} --help`)."
+                else:
+                    cura_padrao = f"Confira as formas aceitas em `{verbo} {ato_ref} --help`."
+
     return Recusa(
         codigo=det.codigo,
         onde=det.onde or f"{verbo} {ato}".strip(),
         recebido=det.recebido or "(ausente)",
         regra=det.regra or regra_cfg or f"A chamada precisa seguir a sinopse de `{verbo} {ato_ref}`.",
-        cura=det.cura or cura_cfg or f"Use a forma `{sinopse}`.",
+        cura=det.cura or cura_cfg or cura_padrao,
         proximo=proximo_final,
         saida=SAIDA_USO,
     )

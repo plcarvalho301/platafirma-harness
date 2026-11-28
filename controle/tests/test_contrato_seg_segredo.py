@@ -430,7 +430,7 @@ def test_exigidos_pasta_isolada_sem_travessia_nao_acusa_ausente(tmp_path):
 
 def test_exigidos_ajuda():
     res = _run_seg(["segredo", "exigidos", "--ajuda"])
-    assert res.returncode == 2
+    assert res.returncode == 0
     assert "segredo exigidos" in res.stdout
 
 

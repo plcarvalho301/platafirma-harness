@@ -2288,7 +2288,7 @@ cmd_promover() {
       --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
-      -*) FLAG_RECUSADA="$1"; printf 'release: erro: opção desconhecida: %s\n' "$1" >&2; uso_texto; exit 2 ;;
+      -*) ajuda_recusar_flag release promover "$1" ;;
       *)
         if [ -z "$repo" ]; then repo="$1"
         elif [ -z "$rev" ]; then rev="$1"

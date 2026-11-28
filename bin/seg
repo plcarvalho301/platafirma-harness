@@ -55,6 +55,7 @@
 set -euo pipefail
 
 . "$(dirname "$(readlink -f "$0")")/../lib/raizes.sh"
+. "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
 
 # Estado, trilha e cofre sao da instancia (/srv); o ferramental de terceiro e do plano host
 # (/opt/terceiros, instalado por ti com procedencia). A regua derivada e produto da casa: mora
@@ -74,52 +75,7 @@ registra() {
 }
 
 uso() {
-  cat <<'FIM'
-seg — toolkit de seguranca da PlataFirma
-
-  seg oscap avaliar <perfil>      avalia o casco contra o datastream derivado
-  seg oscap falhas <log>          lista as regras que falharam num log de avaliacao
-  seg oscap -- <nativos>          repassa cru ao openscap
-  seg isolacao medir [<conta>...] mede no host a isolacao de cada conta segregada
-                                  (uid, owner, casa, lateral, env); 0 conforme,
-                                  1 quebrada, 5 incompleta. Registra em
-                                  $SEG_LOG_DIR/isolacao-<data>.jsonl
-  seg ssg derivar <datastream>    compila a regua: remove o CPE de SO do datastream
-  seg keycloak entrar             refaz a sessao do kcadm dentro do conteiner
-  seg keycloak -- <nativos>       repassa cru ao kcadm.sh, no conteiner
-  seg openssl -- <nativos>        repassa cru ao openssl com oqsprovider
-  seg segredo ler <stack>/<nome>|<nome>
-                                  le o segredo em stdout
-  seg segredo listar [<stack>]    lista metadados dos segredos (nome, stack, bytes, mtime, modo)
-  seg segredo gravar <stack>/<nome>
-                                  grava segredo vindo de stdin (escrita atomica)
-  seg segredo gerar <stack>/<nome> [--bytes N] [--hex]
-                                  sorteia valor aleatorio e grava em 0600 sem imprimir
-  seg segredo importar <stack> --de <caminho .env>
-                                  importa segredos de arquivo .env
-  seg segredo rotacionar <stack>/<nome> --keycloak-client <clientId>
-                                  rotaciona client-secret no keycloak
-  seg segredo rotacionar <stack>/<nome> [<stack>/<nome>...] --postgres <banco> <papel>
-                                  cunha ou troca a senha do papel no banco da allowlist
-                                  (registro/bancos.json) e grava a mesma senha em cada
-                                  <stack>/<nome> (a mae e as copias deriva-de), 0600, sem
-                                  imprimir; exige PF_SUJEITO
-  seg segredo exigidos [<stack>]  exigido (acervo.stack.segredos, mesma via que
-                                  `acervo listar topologia --completo` usa) x presente em
-                                  $SEG_SECRETS_DIR — so nomes, nunca valor. Sem <stack>: todas.
-                                  Substitui o antigo `deploy <stack> segredos`.
-  seg segredo apagar <stack>/<nome>|<stack>/ --confirmar
-                                  destroi o segredo (shred) e, vazio, o diretorio da stack.
-                                  Sem volta: sem --confirmar so diz o que apagaria.
-
-Perfis de avaliacao:
-  cis_level1_server  cis_level1_workstation  cis_level2_server
-  cis_level2_workstation  stig
-
-Tudo a direita de `--` e da ferramenta e vai repassado sem interpretacao.
-Nao e gate: as ferramentas seguem alcancaveis fora deste binario. Ver cabecalho.
-FIM
-  exit 2
+  ajuda_recusar_uso seg "${SUB:-oscap}"
 }
 
 cmd_segredo_ler() {
@@ -741,18 +697,15 @@ cmd_segredo_apagar() {
 }
 
 # --- separa o que e nosso do que e repasse ---------------------------------
+ajuda_atender_se_pedida seg "$@"
+
 ARGS=(); NATIVOS=(); TEM_BARREIRA=0
 for a in "$@"; do
   if [ "$TEM_BARREIRA" -eq 1 ]; then NATIVOS+=("$a")
   elif [ "$a" = "--" ];        then TEM_BARREIRA=1
   else ARGS+=("$a"); fi
 done
-for _a in "${ARGS[@]}"; do
-  case "$_a" in
-    --ajuda|--help|-h) uso ;;
-  esac
-done
-[ "${#ARGS[@]}" -ge 1 ] || uso
+[ "${#ARGS[@]}" -ge 1 ] || ajuda_atender_se_pedida seg --help
 
 SUB="${ARGS[0]}"; ATO="${ARGS[1]:-}"; ALVO="${ARGS[2]:-}"
 registra "$SUB" "${ARGS[@]:1}" "${NATIVOS[@]:-}"
@@ -761,12 +714,13 @@ case "$SUB" in
 
   oscap)
     if [ "$TEM_BARREIRA" -eq 1 ]; then
-      [ "${#NATIVOS[@]}" -ge 1 ] || { echo "seg oscap -- exige comando nativo" >&2; uso; }
+      [ "${#NATIVOS[@]}" -ge 1 ] || ajuda_recusar_uso seg oscap --recebido "--"
       exec oscap "${NATIVOS[@]}"
     fi
     case "$ATO" in
+      -*) ajuda_recusar_flag seg oscap "$ATO" ;;
       avaliar)
-        [ -n "$ALVO" ] || { echo "seg oscap avaliar exige perfil explicito — sem default" >&2; uso; }
+        [ -n "$ALVO" ] || ajuda_recusar_uso seg oscap --recebido "avaliar" --regra "seg oscap avaliar exige perfil explicito — sem default"
         DS="$REGUA_DIR/ssg-ubuntu2404-ds-sem-cpe.xml"
         [ -f "$DS" ] || { echo "datastream derivado ausente em $DS — rode: seg ssg derivar ssg-ubuntu2404-ds.xml" >&2; exit 1; }
         STAMP="$(date +%Y%m%dT%H%M)"; mkdir -p "$OUT"
@@ -783,13 +737,13 @@ case "$SUB" in
         echo "falhas:    seg oscap falhas $OUT/eval-${ALVO}-${STAMP}.log"
         ;;
       falhas)
-        [ -n "$ALVO" ] || { echo "seg oscap falhas exige o log a ler" >&2; uso; }
+        [ -n "$ALVO" ] || ajuda_recusar_uso seg oscap --recebido "falhas" --regra "seg oscap falhas exige o log a ler"
         [ -f "$ALVO" ] || { echo "log inexistente: $ALVO" >&2; exit 1; }
         N="$(tr -d '\r' < "$ALVO" | awk -F'\t' '/^Title/{t=$2} /^Rule/{r=$2} /^Result/{if($2=="fail"){printf "%s\n    %s\n", t, r; c++}} END{exit (c?0:1)}')" \
           && printf '%s\n' "$N" \
           || echo "nenhuma regra 'fail' NESTE log ($ALVO) — nao afirma nada sobre o que o log nao avaliou"
         ;;
-      *) uso ;;
+      *) ajuda_recusar_uso seg oscap --recebido "$ATO" ;;
     esac
     ;;
 
@@ -798,14 +752,15 @@ case "$SUB" in
       medir)
         exec python3 "$(dirname "$(readlink -f "$0")")/../lib/isolacao/medir_isolacao.py" "${ARGS[@]:2}"
         ;;
-      *) uso ;;
+      -*) ajuda_recusar_flag seg isolacao "$ATO" ;;
+      *) ajuda_recusar_uso seg isolacao --recebido "$ATO" ;;
     esac
     ;;
 
   ssg)
     case "$ATO" in
       derivar)
-        [ -n "$ALVO" ] || { echo "seg ssg derivar exige o datastream de origem — mutacao nao opera sem alvo" >&2; uso; }
+        [ -n "$ALVO" ] || ajuda_recusar_uso seg ssg --recebido "derivar"
         case "$ALVO" in /*) ORIGEM="$ALVO" ;; *) ORIGEM="$DS_DIR/$ALVO" ;; esac
         [ -f "$ORIGEM" ] || { echo "datastream de origem ausente em $ORIGEM" >&2; exit 1; }
         mkdir -p "$REGUA_DIR"
@@ -814,7 +769,8 @@ case "$SUB" in
         echo "derivado: $DEST"
         echo "cpe de SO removidos, applicability de regra preservada: $(grep -c 'platform idref="#' "$DEST")"
         ;;
-      *) uso ;;
+      -*) ajuda_recusar_flag seg ssg "$ATO" ;;
+      *) ajuda_recusar_uso seg ssg --recebido "$ATO" ;;
     esac
     ;;
 
@@ -836,14 +792,21 @@ case "$SUB" in
           printf '%s\n' "$saida"
           exit "$rc"
         fi
-        echo "seg keycloak exige 'entrar' ou '--' seguido do comando nativo do kcadm.sh" >&2
-        uso
+        case "$ATO" in
+          -*) ajuda_recusar_flag seg keycloak "$ATO" ;;
+          *) ajuda_recusar_uso seg keycloak --recebido "$ATO" ;;
+        esac
         ;;
     esac
     ;;
 
   openssl)
-    [ "$TEM_BARREIRA" -eq 1 ] && [ "${#NATIVOS[@]}" -ge 1 ] || { echo "seg openssl exige -- seguido do comando nativo do openssl" >&2; uso; }
+    if [ "$TEM_BARREIRA" -ne 1 ] || [ "${#NATIVOS[@]}" -lt 1 ]; then
+      case "$ATO" in
+        -*) ajuda_recusar_flag seg openssl "$ATO" ;;
+        *) ajuda_recusar_uso seg openssl --recebido "$ATO" ;;
+      esac
+    fi
     export OPENSSL_CONF="$OQS_DIR/openssl-oqs.cnf"
     export LD_LIBRARY_PATH="$OQS_DIR/lib:${LD_LIBRARY_PATH:-}"
     exec /usr/bin/openssl "${NATIVOS[@]}"
@@ -904,11 +867,14 @@ PY
       apagar)
         cmd_segredo_apagar "${ARGS[@]:2}"
         ;;
+      -*)
+        ajuda_recusar_flag seg segredo "$ATO"
+        ;;
       *)
-        uso
+        ajuda_recusar_uso seg segredo --recebido "$ATO"
         ;;
     esac
     ;;
 
-  *) uso ;;
+  *) ajuda_recusar_ato seg "$SUB" ;;
 esac

@@ -126,35 +126,10 @@ SQL
   printf '%s' "$id"
 }
 
+. "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
+
 uso() {
-  cat <<'FIM'
-uso:
-  acesso decidir     <acao> <recurso> [--sujeito <id>]
-                                      [--papel <p> --dominio <d> [--tema <t>] [--habilitacao <g>] [--veto <d>]]
-                                      [--sigilo <g>] [--json]
-  acesso listar      [<sujeito>] [--json]
-  acesso historico   <sujeito> [--json]
-  acesso vocabulario [<eixo>] [--json]
-  acesso politica    [conferir|importar]
-  acesso conceder    <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]
-  acesso revogar     <ato-uuid> --fundamento <texto>
-  acesso desligar    <sujeito> [--executar]
-  acesso orfaos      [--json]
-
-nota sobre --sujeito: aceita sub (UUID) ou username, exatamente como chaveado em sujeitos.yaml — a mesma chave que o PEP da porta usa
-nota sobre autor: em conceder/revogar, o autor é sempre PF_SUJEITO do ambiente; --por saiu (sai 2, nada é gravado); o sub do realm resolve pela correlação keycloak vigente de pessoa em identidade.correlacao_externa
-
-exemplos:
-  acesso decidir sessao_abrir sessao:fabrica
-  acesso decidir sessao_encerrar sessao:ia/uuid --papel fornecedor --dominio plataforma
-  acesso conceder G48UFN dominio plataforma --fundamento "cadeira de seguranca"
-  acesso revogar <uuid-do-ato> --fundamento "fim da designacao"
-  acesso listar G48UFN
-  acesso politica conferir
-  acesso orfaos
-  acesso desligar <sujeito>
-  acesso desligar <sujeito> --executar
-FIM
+  ajuda_atender_se_pedida acesso --help
 }
 
 # ---------------------------------------------------------------------------
@@ -174,14 +149,14 @@ cmd_conceder() {
         exit 2;;
       --ate) ate="$2"; shift 2;;
       --veto) especie="veto"; shift;;
+      -*)
+        ajuda_recusar_flag acesso conceder "$1";;
       *)
-        printf 'acesso: opcao desconhecida em conceder: %s\n' "$1" >&2
-        exit 2;;
+        ajuda_recusar_uso acesso conceder --recebido "$1";;
     esac
   done
   if [ -z "$sujeito" ] || [ -z "$eixo" ] || [ -z "$valor" ]; then
-    printf 'uso: acesso conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]\n' >&2
-    exit 2
+    ajuda_recusar_uso acesso conceder --regra "acesso conceder exige <sujeito>, <eixo> e <valor>"
   fi
   if [ -z "$fundamento" ] || [ ${#fundamento} -lt 10 ]; then
     printf 'acesso: --fundamento é obrigatório e não-trivial (>= 10 caracteres)\n' >&2
@@ -219,14 +194,14 @@ cmd_revogar() {
       --por|--por=*)
         printf 'acesso: --por saiu; o autor é PF_SUJEITO (spec_acesso §2)\n' >&2
         exit 2;;
+      -*)
+        ajuda_recusar_flag acesso revogar "$1";;
       *)
-        printf 'acesso: opcao desconhecida em revogar: %s\n' "$1" >&2
-        exit 2;;
+        ajuda_recusar_uso acesso revogar --recebido "$1";;
     esac
   done
   if [ -z "$ato" ]; then
-    printf 'uso: acesso revogar <ato-uuid> --fundamento <texto>\n' >&2
-    exit 2
+    ajuda_recusar_uso acesso revogar --regra "acesso revogar exige <ato-uuid> e --fundamento"
   fi
   if ! [[ "$ato" =~ $UUID_RE ]]; then
     printf 'acesso: <ato-uuid> não é uuid: %s\n' "$ato" >&2
@@ -547,11 +522,7 @@ cmd_decidir() {
       --veto) veto="$2"; shift 2;;
       --sigilo) sigilo="$2"; shift 2;;
       -*)
-        printf 'acesso: opção desconhecida em decidir: %s\n' "$1" >&2
-        if [ "$como_json" -eq 1 ]; then
-          printf '{"erro": "opção desconhecida: %s"}\n' "$1"
-        fi
-        exit 2;;
+        ajuda_recusar_flag acesso decidir "$1";;
       *)
         if [ -z "$acao" ]; then
           acao="$1"
@@ -754,11 +725,7 @@ PY
 
 # ---------------------------------------------------------------------------
 # --ajuda UNIVERSAL, sem efeito colateral
-for _a in "$@"; do
-  case "$_a" in
-    --ajuda|--help|-h) uso; exit 0 ;;
-  esac
-done
+ajuda_atender_se_pedida acesso "$@"
 
 case "${1:-}" in
   conceder)    shift; cmd_conceder "$@";;
@@ -770,6 +737,5 @@ case "${1:-}" in
   decidir)     shift; cmd_decidir "$@";;
   desligar)    shift; exec python3 "$(dirname "$(readlink -f "$0")")/_acesso/desligar.py" desligar "$@";;
   orfaos)      shift; exec python3 "$(dirname "$(readlink -f "$0")")/_acesso/desligar.py" orfaos "$@";;
-  -h|--help|"") uso; exit 0;;
-  *) printf "acesso: subcomando desconhecido: %s (rode 'acesso' sem argumento)\n" "$1" >&2; exit 2;;
+  *) ajuda_recusar_ato acesso "$1";;
 esac
