@@ -30,6 +30,7 @@ operacoes:
     resumo: lê documento da casa, seção, citação, impressão, arquivo ou conceito
     uso:
       - "acervo ler <particao> <entidade> <seletor> [--json]"
+      - "acervo ler biblioteca ficha <obra> [--json]"
     flags:
       - flag: "--linhas <a-b>"
         resumo: recorta faixa de linhas do texto

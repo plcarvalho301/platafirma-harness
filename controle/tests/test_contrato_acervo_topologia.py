@@ -196,8 +196,8 @@ def test_topologia_rotas_e_acessos_juntos_e_uso():
 
 def test_topologia_ajuda_universal():
     r = _acervo("listar", "casa", "topologia", "web", "--rotas", "--ajuda")
-    assert r.returncode == 2
-    assert "uso" in r.stderr.lower()
+    assert r.returncode == 0
+    assert "uso: acervo listar" in r.stdout.lower()
 
 
 # --- --completo: compose serializado como array JSON na coluna text (#4493) --------
