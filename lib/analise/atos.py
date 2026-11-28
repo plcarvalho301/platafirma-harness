@@ -31,7 +31,7 @@ from . import (
 from .extrator import conectar, extrair, resolver_corte
 from .manifesto import fase, identidade_receita
 from .materializacao import materializar
-from .publicacao import Catalogo, novo, restricao_das_origens
+from .publicacao import Catalogo, novo
 from .receita import carregar, parametros, pre_voo
 from .supervisor import admitir
 from .unidade import executar
@@ -162,10 +162,6 @@ class MotorAnalise:
             else:
                 pre_voo(r)
                 corte = resolver_corte(r, corte)
-            # O que lê o keycloak só roda em segurança e TI, e o objeto só é lido por elas.
-            restrita = restricao_das_origens(
-                r.get("tabelas_de_origem", []), self.cadeira
-            ) or (base["manifesto"].get("restrita_a") if base else None)
             # Construção não vê origem, destino, credencial ou dado.
             amb, amb_ident = self.construtor(pasta, self.cache)
             catalogo = catalogo or self.catalogo()
@@ -210,7 +206,6 @@ class MotorAnalise:
                     "corte": str(corte) if corte else None,
                     "base_consumida": base_id,
                     "fases": {},
-                    "restrita_a": restrita,
                 }
                 catalogo.abrir_execucao(
                     ex, "refazer" if origem else ato, self.sessao, self.ordem, origem

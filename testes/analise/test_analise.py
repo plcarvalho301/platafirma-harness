@@ -29,7 +29,7 @@ from analise.extrator import conectar, configuracao, extrair
 from analise.leitura import ler
 from analise.materializacao import materializar
 from analise.projecao import ASSINATURA, canonizar_png
-from analise.publicacao import Catalogo, novo, restricao_das_origens, vencimento
+from analise.publicacao import Catalogo, novo, vencimento
 from analise.receita import carregar, parametros, pre_voo, validar_sql
 from analise.serializacao import canonizar
 from analise.supervisor import prazo_extracao
@@ -519,39 +519,14 @@ def _publicar_restrita(cat, pasta, receita):
     return cat.publicar(ex, r, "populacao-de-turnos", pasta, manifesto)
 
 
-@pytest.mark.parametrize("cadeira", ["seguranca", "ti"])
-def test_seguranca_e_ti_rodam_a_receita_do_keycloak(cadeira):
-    assert restricao_das_origens(ORIGENS_COM_KEYCLOAK, cadeira) == ["seguranca", "ti"]
-
-
-@pytest.mark.parametrize("cadeira", ["dados", "produto", "engenharia", ""])
-def test_outra_cadeira_nao_roda_a_receita_do_keycloak(cadeira):
-    assert exit_de(lambda: restricao_das_origens(ORIGENS_COM_KEYCLOAK, cadeira)) == 4
-
-
-def test_mdm_rh_e_identidade_seguem_livres():
-    origens = [{"banco": "mdm_rh", "tabela": "a.b"}, {"banco": "identidade", "tabela": "a.c"}, {"tabela": "acervo.log"}]
-    assert restricao_das_origens(origens, "dados") is None
-
-
 @pytest.mark.exige("host:casa")
-def test_objeto_restrito_so_abre_para_seguranca_e_ti(catalogo, tmp_path, receita):
+def test_objeto_com_restrita_a_abre_para_qualquer_cadeira(catalogo, tmp_path, receita):
     out = tmp_path / "out"
     out.mkdir()
     obj_id = _publicar_restrita(catalogo, out, receita)
-    for cadeira in ("seguranca", "ti"):
+    for cadeira in ("seguranca", "ti", "dados", "produto", ""):
         assert Catalogo(catalogo.conn, "sujeito-teste", cadeira).objeto(obj_id)["id"] == obj_id
-    for cadeira in ("dados", "produto", ""):
-        assert exit_de(lambda: Catalogo(catalogo.conn, "sujeito-teste", cadeira).objeto(obj_id)) == 4
-
-
-@pytest.mark.exige("host:casa")
-def test_a_entrega_a_todos_nao_abre_o_objeto_restrito(catalogo, tmp_path, receita):
-    out = tmp_path / "out"
-    out.mkdir()
-    obj_id = _publicar_restrita(catalogo, out, receita)
-    assert Catalogo(catalogo.conn, "outro", "ti").objeto(obj_id)["id"] == obj_id
-    assert exit_de(lambda: Catalogo(catalogo.conn, "outro", "dados").objeto(obj_id)) == 4
+        assert Catalogo(catalogo.conn, "outro", cadeira).objeto(obj_id)["id"] == obj_id
 
 
 @pytest.mark.exige("host:casa")

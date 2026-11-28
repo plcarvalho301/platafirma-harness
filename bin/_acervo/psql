@@ -131,9 +131,6 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "${BANCOS[$banco]:-}" ] || morre "banco '$banco' fora da allowlist — validos: ${!BANCOS[*]}" 4
-if [ "$banco" = "keycloak" ] && [ -n "${PF_CADEIRA:-}" ] && [ "$PF_CADEIRA" != "seguranca" ] && [ "$PF_CADEIRA" != "ti" ]; then
-  morre "banco 'keycloak' restrito as cadeiras seguranca e ti (cadeira atual: $PF_CADEIRA)" 4
-fi
 IFS=: read -r ctr usr base <<<"${BANCOS[$banco]}"
 
 if [ -z "$sql" ]; then

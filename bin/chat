@@ -378,56 +378,22 @@ def claude_md_da_fita(cadeira, anexos):
     )
 
 
-def destinos_da_skill(caminho):
-    """`cadeiras:` do frontmatter da skill. Devolve None quando o campo falta.
-
-    FAIL-CLOSED de proposito: skill sem destino declarado NAO e plantada. O
-    contrario faria arquivo novo no repo vazar para toda cadeira sem ninguem
-    decidir, e "toda skill serve toda cadeira" nao e premissa da casa.
-    """
-    try:
-        with open(caminho, encoding="utf-8") as f:
-            linhas = f.read().split("\n")
-    except OSError:
-        return None
-    if not linhas or linhas[0].strip() != "---":
-        return None
-    for linha in linhas[1:]:
-        if linha.strip() == "---":
-            break
-        if linha.startswith("cadeiras:"):
-            bruto = linha.split(":", 1)[1].strip().strip("[]")
-            return [x.strip().strip("'\"").lower() for x in bruto.split(",") if x.strip()]
-    return None
-
-
-def planta_skills(dot, cadeira):
+def planta_skills(dot, cadeira=""):
     """Copia as skills do repo para o `.claude/skills/` da fita.
-
-    Sem isto a cadeira tem DUAS cabecas: a mesma persona carrega a skill quando
-    o dono fala pelo claude.ai e nao carrega quando fala pela sala do Matrix.
-    Mesmo repo, conhecimento diferente, e nada na tela denuncia a diferenca.
 
     Copia, nao symlink: o `.claude/` da fita e reescrito a cada giro por
     construcao, e link para fora do cwd depende de o motor resolver symlink —
     que nao esta medido. Copia e determinstica e barata (markdown).
     """
+    del cadeira
     destino = os.path.join(dot, "skills")
     shutil.rmtree(destino, ignore_errors=True)
     plantadas = []
     if not os.path.isdir(SKILLS):
         return plantadas
-    alvo = cadeira.strip().lower()
     for nome in sorted(os.listdir(SKILLS)):
         origem = os.path.join(SKILLS, nome)
-        cadeiras = destinos_da_skill(os.path.join(origem, "SKILL.md"))
-        if not cadeiras:
-            continue
-        if "nenhuma" in cadeiras:
-            # Desligamento explicito, e por isso vence qualquer outro valor na
-            # linha: a skill que nao deve chegar a cadeira interna nenhuma.
-            continue
-        if "todas" not in cadeiras and alvo not in cadeiras:
+        if not os.path.isfile(os.path.join(origem, "SKILL.md")):
             continue
         shutil.copytree(origem, os.path.join(destino, nome), dirs_exist_ok=True)
         plantadas.append(nome)

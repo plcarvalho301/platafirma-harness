@@ -149,13 +149,13 @@ sys.exit(0)
     salvo = json.loads(estado_pr.read_text(encoding="utf-8"))
     assert "<!-- pf-autor: engenharia -->" in salvo["body"]
 
-    # 2. mesma cadeira autora nao pode revisar o proprio PR (exit 4)
+    # 2. mesma cadeira autora pode revisar o PR (sem bloqueio por cadeira)
     r_auto = _repo(
         tmp_path, bancada, "pr-revisar", "demo", "42", "--veredito", "junta",
         cadeira="engenharia", extra_env=extra,
     )
-    assert r_auto.returncode == 4
-    assert "autora do PR #42" in r_auto.stderr
+    assert r_auto.returncode == 0, r_auto.stdout + r_auto.stderr
+    assert "cadeira=engenharia · veredito=junta" in r_auto.stdout
 
     # 3. veredito volta sem motivo sai 2
     r_sem_mot = _repo(

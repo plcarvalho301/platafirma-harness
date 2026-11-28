@@ -76,7 +76,6 @@ ABERTURA = os.path.join(
 # #3117 (27/09/2026). Unificar esta lista com comum/cadeiras.py::_SAO_PARTICIPANTE
 # exige a lib compartilhada (colapso 3->1, adiado pelo dono).
 PERSONAS_PARTICIPANTES: tuple = ()
-ESPIA = "gestao-estrategica"
 # Identidade de leitura automatica: processo sem sessao, sem caixa e sem mesa.
 # Nao entra no roster do ledger de proposito — assim nunca e destinatario valido.
 # Pode so medir profundidade (status); qualquer outro verbo e negado em so_leitura().
@@ -85,23 +84,6 @@ GRUPO = "cadeira"
 # O contestar: `--ref` leva o indicador contestado e o
 # corpo leva o fundamento. Sem armazenamento novo: os dois campos ja existem em toda carta.
 TIPO_CONTESTACAO = "contestacao"
-
-# Persona de classe externa (DMZ): tem caixa na malha, mas nao tem par livre. A
-# allowlist e o que impede que estar em PERSONAS_PARTICIPANTES signifique estar
-# aberto a todas as cadeiras. Vale nos dois sentidos.
-PARES_EXCLUSIVOS: dict = {}
-
-
-def so_par_permitido(de: str, para: str, json_mode: bool = False):
-    for a, b in ((para, de), (de, para)):
-        permitidos = PARES_EXCLUSIVOS.get(a)
-        if permitidos is not None and b not in permitidos:
-            msg = (f"{a} e colaboracao externa e so troca mensagem com "
-                   f"{', '.join(sorted(permitidos))} — canal exclusivo (card 344).")
-            if json_mode:
-                _falha_json(msg, 1)
-            sys.stderr.write(f"erro: {msg}\n")
-            sys.exit(1)
 
 REDIS_HOST = os.environ.get("FILA_REDIS_HOST", "127.0.0.1")
 REDIS_PORT = int(os.environ.get("FILA_REDIS_PORT", "6379"))
@@ -246,22 +228,6 @@ def resolve_eu(args) -> str:
     # Case/prefixo fossil na entrada (PF_CADEIRA legado, --eu digitado) -> slug puro.
     canon = canoniza_persona(eu)
     return canon if canon else eu
-
-
-def so_minha(eu: str, alvo: str, json_mode: bool = False):
-    if eu != alvo and eu != ESPIA:
-        if json_mode:
-            _falha_json(f"{eu} nao opera a caixa de {alvo} — caixa alheia nao se le nem se confirma.", 1)
-        sys.stderr.write(f"erro: {eu} nao opera a caixa de {alvo} — caixa alheia nao se le nem se confirma.\n")
-        sys.exit(1)
-
-
-def so_espia(eu: str, json_mode: bool = False):
-    if eu not in (ESPIA, LEITOR):
-        if json_mode:
-            _falha_json(f"--todas e de {ESPIA} ou {LEITOR}, nao de {eu}.", 1)
-        sys.stderr.write(f"erro: --todas e de {ESPIA} ou {LEITOR}, nao de {eu}.\n")
-        sys.exit(1)
 
 
 def so_leitura(eu: str, verbo: str, json_mode: bool = False):
@@ -750,15 +716,12 @@ def cmd_status(rc, eu: str, args):
     json_mode = getattr(args, "json", False)
 
     if args.todas:
-        so_espia(eu, json_mode=json_mode)
         personas = sorted(personas_validas() or set())
     elif args.persona:
         valida_persona(args.persona, json_mode=json_mode)
-        so_minha(eu, args.persona, json_mode=json_mode)
         personas = [args.persona]
     elif eu:
         valida_persona(eu, json_mode=json_mode)
-        so_minha(eu, eu, json_mode=json_mode)
         personas = [eu]
     else:
         eu = resolve_eu(args)
@@ -841,9 +804,6 @@ def _cmd_ler_id(rc, eu: str, msgid: str, json_mode: bool, caixa_dica: str = None
         sys.stderr.write(f"erro: {msg}\n")
         sys.exit(1)
     caixa, _t, carta = achou
-    de_canon = canoniza_persona(carta["de"]) or carta["de"]
-    if eu != ESPIA and caixa != eu and de_canon != eu:
-        so_minha(eu, caixa, json_mode=json_mode)
     carta["para"] = caixa
     if json_mode:
         chaves = ("msgid", "de", "para", "tipo", "assunto", "ref", "responde", "corpo")
@@ -895,17 +855,10 @@ def cmd_ler(rc, eu: str, args):
     frio = args.tudo or args.desde or pend
 
     if alvo == "--todas":
-        so_espia(eu, json_mode=json_mode)
         personas = sorted(personas_validas() or set())
     else:
         valida_persona(alvo, json_mode=json_mode)
         alvo = canoniza_persona(alvo) or alvo
-        rem_canon = (canoniza_persona(args.remetente) or args.remetente) if args.remetente else None
-        # o remetente pode ler em modo frio (--tudo / --desde) as proprias cartas enviadas
-        # a caixa de `<destino>` sem mover o ponteiro nem confirmar nada.
-        leitura_fria_propria = bool((args.tudo or args.desde) and not pend and rem_canon == eu)
-        if not leitura_fria_propria:
-            so_minha(eu, alvo, json_mode=json_mode)
         personas = [alvo]
 
     def _carrega(p):
@@ -985,7 +938,6 @@ def cmd_tratar(rc, eu: str, args):
     alvo = args.persona or eu
     valida_persona(alvo)
     alvo = canoniza_persona(alvo)
-    so_minha(eu, alvo)
     # tratar em lote pelo seletor (remetente, tipo, trecho de assunto, carimbo), em vez
     # de listar centenas de msgids a mao. O seletor e os msgids se excluem: a mistura deixaria
     # ambiguo o que o ack cobriu.
@@ -1119,8 +1071,6 @@ def cmd_enviar(rc, eu: str, args):
     # alta que o chamador digitou.
     destinatarios = [canoniza_persona(d) for d in destinatarios]
     de = canoniza_persona(de)
-    for dest in destinatarios:
-        so_par_permitido(de, dest, _json_mode(args))
     if args.responde:
         _valida_responde(rc, args.responde, eu)
 

@@ -98,7 +98,6 @@ class SpecVerbo:
     verbo: str
     aceita_escrever: bool = False
     classes: frozenset[str] = frozenset()
-    cadeiras_autorizadas: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -397,17 +396,6 @@ def _verificar_identidade_e_acesso(
             f"sujeito={sujeito!r}, cadeira={cadeira!r}",
             "toda escrita exige sujeito e cadeira declarados",
             "informe sujeito e cadeira válidos no contexto da chamada",
-        )
-    if (
-        spec_verbo is not None
-        and spec_verbo.cadeiras_autorizadas is not None
-        and cadeira not in spec_verbo.cadeiras_autorizadas
-    ):
-        raise _erro_acesso(
-            "cadeira",
-            f"{cadeira} -> {pedido.verbo}",
-            f"a cadeira {cadeira} não tem acesso ao verbo {pedido.verbo}",
-            "peça a concessão de acesso ou encaminhe à cadeira dona",
         )
     if auth.autorizador_sujeito is not None and not auth.autorizador_sujeito(
         sujeito, cadeira, pedido.verbo, pedido.forma

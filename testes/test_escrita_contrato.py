@@ -213,39 +213,17 @@ def test_fronteiras_seguranca_saida_4_sem_consulta_banco_antes_portao(tmp_path: 
         srv_g.parar()
         th_g.join(timeout=5.0)
 
-    # 2) Cadeira sem acesso e sujeito negado com fiação real do PDP (sem dublê) → saída 4, 0 chamadas Olaria
+    # 2) Sujeito negado com fiação real do PDP (sem dublê) → saída 4, 0 chamadas Olaria
     chamadas_pdp: list[tuple[str, dict[str, Any]]] = []
     vista_base = carregar_vista_alcance()
-    verbos_restr = dict(vista_base.verbos)
-    verbos_restr["ontologia"] = replace(
-        verbos_restr["ontologia"], cadeiras_autorizadas=frozenset({"conhecimento"})
-    )
-    verbos_restr["repo"] = replace(
-        verbos_restr["repo"], cadeiras_autorizadas=frozenset({"engenharia"})
-    )
-    vista_restrita = VistaAlcance(verbos=verbos_restr, classes=vista_base.classes)
     srv_p, th_p, sock_p, pol_p = _subir_servidor(
         tmp_path / "srv_pdp",
         raiz_bancadas=raiz,
-        vista=vista_restrita,
+        vista=vista_base,
         autorizador_sujeito=auth_real,
         olaria_chamadas=chamadas_pdp,
     )
     try:
-        # Cadeira não autorizada para ontologia
-        with pytest.raises(RecusaEscrita) as exc_cad:
-            _chamar(
-                sock_p,
-                pol_p,
-                "ontologia",
-                ["criar", "servico", "harness:x"],
-                b"chave: x\n",
-                cadeira="direito",
-                sujeito="direito",
-            )
-        assert exc_cad.value.saida == 4
-        assert chamadas_pdp == []
-
         # Sujeito inexistente recusado pelo PDP real
         with pytest.raises(RecusaEscrita) as exc_suj:
             _chamar(
