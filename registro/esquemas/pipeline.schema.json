@@ -174,8 +174,8 @@
       "required": [
         "sim",
         "nao",
-        "nao_sei",
-        "nao_sei_na_catraca"
+        "nao-sei",
+        "nao-sei-na-catraca"
       ],
       "properties": {
         "sim": {
@@ -184,10 +184,10 @@
         "nao": {
           "$ref": "#/$defs/reacao"
         },
-        "nao_sei": {
+        "nao-sei": {
           "$ref": "#/$defs/reacao"
         },
-        "nao_sei_na_catraca": {
+        "nao-sei-na-catraca": {
           "$ref": "#/$defs/reacao"
         },
         "escape": {
@@ -288,6 +288,10 @@
             "type": "string"
           }
         },
+        "paciencia": {
+          "type": "integer",
+          "minimum": 1
+        },
         "em_veredito": {
           "$ref": "#/$defs/em_veredito"
         }
@@ -302,6 +306,7 @@
         "ato",
         "substrato",
         "args",
+        "tempo_maximo",
         "em_saida",
         "volta"
       ],
@@ -333,6 +338,10 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]*$"
           }
+        },
+        "tempo_maximo": {
+          "type": "integer",
+          "minimum": 1
         },
         "duto": {
           "type": "string",

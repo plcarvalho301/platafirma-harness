@@ -12,6 +12,7 @@ instrucoes:
     ato: "estado"
     substrato: "repositorio:{familia}"
     args: ["{familia}"]
+    tempo_maximo: 30
     em_saida:
       "0": "segue"
       "1": "para"
@@ -25,6 +26,7 @@ instrucoes:
     ato: "conferir"
     substrato: "repositorio:{familia}"
     args: ["servico"]
+    tempo_maximo: 30
     em_saida:
       "0": "segue"
       "1": "segue"

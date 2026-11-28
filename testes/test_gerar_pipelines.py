@@ -63,6 +63,7 @@ def _config_valida(slug: str = "conferir-ar") -> dict[str, Any]:
                 "ato": "estado",
                 "substrato": "repositorio:{familia}",
                 "args": ["{familia}"],
+                "tempo_maximo": 30,
                 "em_saida": {"0": "segue", "1": "para", "2": "para", "3": "para", "4": "para", "5": "para"},
                 "volta": "nenhuma",
                 "guardas": [
@@ -73,7 +74,8 @@ def _config_valida(slug: str = "conferir-ar") -> dict[str, Any]:
                         "servico": "servico:harness:lint",
                         "reguas": ["gabarito:antipadroes-de-codigo"],
                         "args": ["repositorio:{familia}"],
-                        "em_veredito": {"sim": "segue", "nao": "para", "nao_sei": "para", "nao_sei_na_catraca": "para"},
+                        "paciencia": 15,
+                        "em_veredito": {"sim": "segue", "nao": "para", "nao-sei": "para", "nao-sei-na-catraca": "para"},
                     }
                 ],
             }
@@ -109,12 +111,26 @@ def test_compila_artefato_completo_com_procedencia_e_digest(tmp_path: Path) -> N
     assert compilado["procedencia"]["digest"] == itens[0].digest
 
 
+def _mut_grafia_antiga_nao_sei(cfg: dict[str, Any]) -> None:
+    em_ver = cfg["instrucoes"][0]["guardas"][0]["em_veredito"]
+    em_ver.pop("nao-sei")
+    em_ver["nao_sei"] = "para"
+
+
+def _mut_tempo_instrucao_abaixo_paciencia(cfg: dict[str, Any]) -> None:
+    cfg["instrucoes"][0]["tempo_maximo"] = 10
+    cfg["instrucoes"][0]["guardas"][0]["paciencia"] = 15
+
+
 @pytest.mark.parametrize(
     ("mutador", "trecho_esperado"),
     [
         (lambda c: c.pop("tempo_maximo"), "tempo_maximo"),
+        (lambda c: c["instrucoes"][0].pop("tempo_maximo"), "tempo_maximo"),
+        (_mut_tempo_instrucao_abaixo_paciencia, "tempo-maximo-acima-da-paciencia-da-guarda"),
         (lambda c: c["instrucoes"][0]["em_saida"].pop("5"), "em_saida"),
-        (lambda c: c["instrucoes"][0]["guardas"][0]["em_veredito"].pop("nao_sei"), "nao_sei"),
+        (lambda c: c["instrucoes"][0]["guardas"][0]["em_veredito"].pop("nao-sei"), "nao-sei"),
+        (_mut_grafia_antiga_nao_sei, "troque por 'nao-sei'"),
         (lambda c: c["instrucoes"][0].update({"verbo": "verbo-inexistente"}), "verbo-registrado"),
         (lambda c: c["instrucoes"][0].update({"ato": "ato-inexistente"}), "ato-declarado-no-verbo"),
     ],
@@ -162,6 +178,7 @@ def test_compila_com_saidas_de_passo_e_escape_na_guarda(tmp_path: Path) -> None:
             "ato": "estado",
             "substrato": "repositorio:{familia}/{ler-estado.sha}",
             "args": ["{ler-estado.sha}"],
+            "tempo_maximo": 30,
             "em_saida": {"0": "segue", "1": "para", "2": "para", "3": "para", "4": "para", "5": "para"},
             "volta": "nenhuma",
         }
@@ -204,6 +221,7 @@ def test_recusa_saida_nao_declarada_ou_posterior_ou_escape_invalido(
             "substrato": "repositorio:{familia}",
             "args": ["{familia}"],
             "saidas": ["sha"],
+            "tempo_maximo": 30,
             "em_saida": {"0": "segue", "1": "para", "2": "para", "3": "para", "4": "para", "5": "para"},
             "volta": "nenhuma",
         }

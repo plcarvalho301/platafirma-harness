@@ -72,6 +72,7 @@ casa:
     - motor
     - persona
     - pipeline
+    - provedor-de-identidade
     - servico
     - verbo
 

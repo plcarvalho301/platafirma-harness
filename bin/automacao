@@ -368,6 +368,75 @@ def _escreve_units(slug: str, calendario: str) -> None:
 
 # --- atos --------------------------------------------------------------------------------------
 
+def _pasta_pipelines() -> Path:
+    h_env = (os.environ.get("PF_HARNESS_DIR") or "").strip()
+    if h_env:
+        return Path(h_env) / "registro" / "pipelines"
+    rel_p = raizes.release() / "harness" / "registro" / "pipelines"
+    if rel_p.is_dir():
+        return rel_p
+    return Path(__file__).resolve().parent.parent / "registro" / "pipelines"
+
+
+def _resolver_entra_por_pipeline(slug_pipeline: str) -> str:
+    """Resolve `entra_por` do artefato compilado `registro/pipelines/<slug>.yaml`."""
+    arq = _pasta_pipelines() / f"{slug_pipeline}.yaml"
+    if not arq.is_file():
+        raise Falha(
+            1,
+            f"pipeline {slug_pipeline!r} não tem artefato compilado em {arq}; promova o pipeline antes de declarar a automação",
+        )
+    try:
+        texto = arq.read_text(encoding="utf-8")
+    except OSError as e:
+        raise Falha(3, f"não li artefato do pipeline {slug_pipeline!r} ({arq}): {e}") from None
+    m = re.search(r"^\s*entra_por\s*:\s*[\"']?([a-z0-9]+(?:-[a-z0-9]+)*)[\"']?\s*$", texto, re.MULTILINE)
+    if not m:
+        raise Falha(2, f"artefato {arq} não declara entra_por válido")
+    return m.group(1)
+
+
+def _eh_despacho_pipeline(ficha: dict) -> bool:
+    if ficha.get("roda_tipo") == "pipeline":
+        return True
+    args = [str(a) for a in (ficha.get("roda_args") or [])]
+    return ficha.get("roda_tipo") == "verbo" and len(args) >= 3 and args[0] == "despachar" and args[1] == "pipeline"
+
+
+def _enviar_carta_parada_fallback(slug: str, ficha: dict, rc: int, detalhe: str) -> None:
+    destino = str(ficha.get("autor") or ficha.get("dono") or "").strip()
+    if not destino:
+        return
+    fila_bin = _bin() / "fila"
+    if not fila_bin.is_file():
+        return
+    corpo = (
+        f"A automação `{slug}` parou ao disparar o pipeline (exit={rc}).\n\n"
+        f"Detalhe: {detalhe}\n"
+    )
+    env_carta = {**os.environ, "PF_CADEIRA": f"automacao:{slug}"}
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            [
+                str(fila_bin),
+                "enviar",
+                destino,
+                "--tipo",
+                "recusa",
+                "--assunto",
+                f"parada da automação {slug}",
+                "--ref",
+                f"automacao:{slug}",
+            ],
+            input=corpo,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+            env=env_carta,
+        )
+
+
 def _autor(arg: str | None) -> str:
     return (arg or os.environ.get("PF_CADEIRA", "")).strip()
 
@@ -384,12 +453,18 @@ def ato_declarar(slug: str, roda: str, trigger: str, dono: str, slo: str | None,
     except ValueError as e:
         return _erro(f"--roda mal formado: {e}", 2)
     if not tokens:
-        return _erro('--roda pede "<verbo> [args]" ou agente:<slug>', 2)
+        return _erro('--roda pede "<verbo> [args]", pipeline:<slug> [args] ou agente:<slug>', 2)
     if tokens[0].startswith("agente:"):
         ref = tokens[0].split(":", 1)[1]
         if len(tokens) > 1 or not REF.fullmatch(ref):
             return _erro("--roda agente:<slug> leva só o slug do agente, sem argumentos", 2)
         roda_tipo, roda_ref, roda_args = "agente", ref, []
+    elif tokens[0].startswith("pipeline:"):
+        ref = tokens[0].split(":", 1)[1]
+        if not units.SLUG.fullmatch(ref):
+            return _erro(f"--roda pipeline:<slug> exige slug em kebab-case: {ref!r}", 2)
+        entra_por = _resolver_entra_por_pipeline(ref)
+        roda_tipo, roda_ref, roda_args = "verbo", entra_por, ["despachar", "pipeline", ref, *tokens[1:]]
     else:
         roda_tipo, roda_ref, roda_args = "verbo", tokens[0], tokens[1:]
     tipo, _, arg = trigger.partition(":")
@@ -482,14 +557,37 @@ def ato_rodar(slug: str) -> int:
     ref = str(ficha.get("roda_ref") or "")
     if not REF.fullmatch(ref):
         return _erro(f"a ficha de {slug} traz roda_ref {ref!r} fora do molde; não executo", 4)
+    eh_pipeline = _eh_despacho_pipeline(ficha)
     if ficha.get("roda_tipo") == "agente":
         if ficha.get("trigger_tipo") == "timer":
             return _erro(f"{slug} é timer que chama agente: não há sujeito de máquina, não executo", 4)
         argv = [str(_bin() / "agente"), "rodar", ref, "--ligacao", "agendado"]
+    elif ficha.get("roda_tipo") == "pipeline":
+        entra_por = _resolver_entra_por_pipeline(ref)
+        alvo = _bin() / entra_por
+        argv = [
+            str(alvo) if alvo.is_file() else entra_por,
+            "despachar",
+            "pipeline",
+            ref,
+            *[str(a) for a in ficha.get("roda_args") or []],
+        ]
     else:
         alvo = _bin() / ref
         argv = [str(alvo) if alvo.is_file() else ref, *[str(a) for a in ficha.get("roda_args") or []]]
     ambiente = {**os.environ, CADEIA: ",".join([*cadeia, slug])}   # o filho que chamar automacao de novo vê a cadeia
+    if eh_pipeline:
+        declarante = str(ficha.get("autor") or ficha.get("dono") or "").strip()
+        ambiente["PF_AUTOMACAO_SLUG"] = slug
+        ambiente["PF_AUTOMACAO_ENTE"] = f"automacao:{slug}"
+        if declarante:
+            ambiente["PF_AUTOMACAO_DECLARANTE"] = declarante
+        if ficha.get("dono"):
+            ambiente["PF_AUTOMACAO_DONO"] = str(ficha.get("dono"))
+        if not (ambiente.get("PF_SESSAO") or "").strip() or ambiente.get("PF_SESSAO") == "-":
+            ambiente["PF_SESSAO"] = ""
+            ambiente.setdefault("PF_CADEIRA", f"automacao:{slug}")
+            ambiente.setdefault("PF_SUJEITO", f"automacao:{slug}")
     recebidos: list[int] = []
     filhos: list[subprocess.Popen] = []
 
@@ -518,6 +616,8 @@ def ato_rodar(slug: str) -> int:
         except OSError as e:
             print(f"automacao: {Path(argv[0]).name}: não executou ({e})", file=sys.stderr)
             rc = 127
+            if eh_pipeline:
+                _enviar_carta_parada_fallback(slug, ficha, rc, f"{Path(argv[0]).name}: {e}")
         if recebidos:
             rc = 128 + signal.SIGTERM                               # 143
         elif rc < 0:
