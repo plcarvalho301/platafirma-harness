@@ -349,7 +349,12 @@ def _carregar_fontes_executavel(arvore: Path, verbo: str) -> tuple[str, str]:
     return texto_bin, "\n".join(partes)
 
 
-def _conferir_contra_executavel(arvore: Path, verbo: str, nomes_atos_yaml: Sequence[str]) -> list[ErroCompilacaoAjuda]:
+def _conferir_contra_executavel(
+    arvore: Path,
+    verbo: str,
+    nomes_atos_yaml: Sequence[str],
+    subcomandos_por_ato: Mapping[str, set[str]] | None = None,
+) -> list[ErroCompilacaoAjuda]:
     try:
         texto_bin, fonte_exec = _carregar_fontes_executavel(arvore, verbo)
     except OSError as exc:
@@ -358,7 +363,18 @@ def _conferir_contra_executavel(arvore: Path, verbo: str, nomes_atos_yaml: Seque
     erros: list[ErroCompilacaoAjuda] = []
     atos_cab = _extrair_atos_cabecalho_executavel(texto_bin)
     conjunto_yaml = set(nomes_atos_yaml)
+    sub_mapa = subcomandos_por_ato or {}
+    todos_subcomandos = {s for conjunto in sub_mapa.values() for s in conjunto}
     for ato_faltante in sorted(atos_cab - conjunto_yaml):
+        partes_comp = ato_faltante.split()
+        if (
+            len(partes_comp) == 2
+            and partes_comp[0] in conjunto_yaml
+            and partes_comp[1] in sub_mapa.get(partes_comp[0], set())
+        ):
+            continue
+        if len(partes_comp) == 1 and ato_faltante in todos_subcomandos:
+            continue
         erros.append(
             ErroCompilacaoAjuda(
                 verbo,
@@ -471,7 +487,13 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
         ),
     )
 
-    erros.extend(_conferir_contra_executavel(ctx.arvore, slug, [a.nome for a in espec.atos]))
+    subcomandos_por_ato: dict[str, set[str]] = {}
+    for op in bruto.get("operacoes") or ():
+        if isinstance(op, Mapping) and op.get("nome"):
+            subs = {str(s).strip() for s in (op.get("subcomandos") or ()) if str(s).strip()}
+            if subs:
+                subcomandos_por_ato[str(op["nome"])] = subs
+    erros.extend(_conferir_contra_executavel(ctx.arvore, slug, [a.nome for a in espec.atos], subcomandos_por_ato))
 
     ajuda_verbo = montar_ajuda_verbo(espec)
     bytes_verbo = len(ajuda_verbo.encode("utf-8"))
