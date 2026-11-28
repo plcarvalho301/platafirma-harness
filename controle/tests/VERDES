@@ -73,6 +73,7 @@ tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** 
 tests/test_contrato_despacho.py | lib/despacho/** lib/oplog_extracao.py lib/suite/** lib/verificador/** registro/esquemas/pipeline.schema.json
 tests/test_borda_despachar.py | lib/despacho/** registro/porta.yaml
 testes/test_gerar_pipelines.py | lib/pipelines/** bin/release registro/esquemas/pipeline.schema.json registro/pipelines/fontes/**
+testes/test_automacao_pipeline_dt1485.py | bin/automacao lib/despacho/cliente.py
 tests/test_fila_eventos.py | bin/fila bin/_fila/** lib/descanso/publicar.py
 tests/test_poda_teto.py | lib/poda/**
 tests/test_poda_aviso.py | lib/poda/**

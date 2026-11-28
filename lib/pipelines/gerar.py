@@ -76,6 +76,10 @@ SAIDA_DEPENDENCIA = 3
 SAIDA_RECUSA = 4
 VERSAO_ESQUEMA = 2
 VERBOS_SUBSTRATO_EXTERNO = frozenset({"pesquisar"})
+_GRAFIA_ANTIGA_VEREDITO: dict[str, str] = {
+    "nao_sei": "nao-sei",
+    "nao_sei_na_catraca": "nao-sei-na-catraca",
+}
 _RE_PLACEHOLDER = re.compile(r"\{([a-zA-Z0-9_-]+)\}")
 
 
@@ -215,6 +219,51 @@ def _carregar_mapa_verbos(porta_yaml: Path) -> dict[str, frozenset[str]]:
         desc = str(entrada.get("descricao") or "") if isinstance(entrada, dict) else ""
         out[str(nome)] = _extrair_atos_descricao(desc)
     return out
+
+
+def _validar_semantica_pipeline(
+    slug: str,
+    dados: Mapping[str, Any],
+) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    for inst in dados.get("instrucoes") or ():
+        if not isinstance(inst, Mapping):
+            continue
+        id_inst = str(inst.get("id") or "?")
+        onde_inst = f"instrucao:{id_inst}"
+        t_inst = inst.get("tempo_maximo")
+        t_inst_ok = isinstance(t_inst, int) and not isinstance(t_inst, bool)
+        for g in inst.get("guardas") or ():
+            if not isinstance(g, Mapping):
+                continue
+            gid = str(g.get("id") or "?")
+            onde_g = f"{onde_inst}/guarda:{gid}"
+            pac = g.get("paciencia")
+            if isinstance(pac, int) and not isinstance(pac, bool) and t_inst_ok and int(t_inst) <= int(pac):
+                erros.append(
+                    ErroCompilacaoItem(
+                        slug,
+                        f"{onde_inst}/tempo_maximo",
+                        "tempo-maximo-acima-da-paciencia-da-guarda",
+                        (
+                            f"tempo_maximo ({t_inst}s) da instrução '{id_inst}' deve ser maior que "
+                            f"a paciência ({pac}s) da guarda '{gid}'; aumente tempo_maximo acima de {pac}"
+                        ),
+                    )
+                )
+            em_ver = g.get("em_veredito")
+            if isinstance(em_ver, Mapping):
+                for antiga, nova in _GRAFIA_ANTIGA_VEREDITO.items():
+                    if antiga in em_ver:
+                        erros.append(
+                            ErroCompilacaoItem(
+                                slug,
+                                f"{onde_g}/em_veredito/{antiga}",
+                                "grafia-em-veredito",
+                                f"chave '{antiga}' usa a grafia antiga; troque por '{nova}' em em_veredito",
+                            )
+                        )
+    return erros
 
 
 def _validar_registro_verbos(
@@ -376,6 +425,7 @@ def compilar_pipelines(
         erros_item = _validar_no(slug, compilado, esquema, esquema, compilado, ())
         if compilado.get("pipeline") != slug:
             erros_item.append(ErroCompilacaoItem(slug, "pipeline", "identidade-do-pipeline", f"campo pipeline='{compilado.get('pipeline')}' diverge de '{slug}'"))
+        erros_item.extend(_validar_semantica_pipeline(slug, compilado))
         erros_item.extend(_validar_registro_verbos(slug, compilado, verbos))
 
         if erros_item:
