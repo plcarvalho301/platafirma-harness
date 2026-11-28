@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import yaml
@@ -22,6 +21,7 @@ from ajuda.degraus import (
     EntradaAto,
     EspecificacaoAjuda,
     ItemFlag,
+    gravar_texto_atomico,
     montar_ajuda_ato,
     montar_ajuda_verbo,
 )
@@ -41,27 +41,10 @@ from ajuda.servir import (
 )
 
 
-def _gravar_atomico(destino: Path, conteudo: str, *, modo: int | None = None) -> None:
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_str = tempfile.mkstemp(dir=str(destino.parent), prefix=f".{destino.name}.")
-    tmp = Path(tmp_str)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as arq:
-            arq.write(conteudo)
-            arq.flush()
-            os.fsync(arq.fileno())
-        if modo is not None:
-            tmp.chmod(modo)
-        os.replace(tmp, destino)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
 def _arvore_ficticia(tmp_path: Path, *, compilado: bool = False) -> Path:
     atos_orig = (RAIZ / "registro" / "atos.yaml").read_text(encoding="utf-8")
-    _gravar_atomico(tmp_path / "registro" / "atos.yaml", atos_orig)
-    _gravar_atomico(
+    gravar_texto_atomico(tmp_path / "registro" / "atos.yaml", atos_orig)
+    gravar_texto_atomico(
         tmp_path / "registro" / "porta.yaml",
         yaml.safe_dump(
             {"verbos": {"exemplo": {"descricao": "opera itens de demonstração · use para testes"}}},
@@ -100,7 +83,7 @@ def _arvore_ficticia(tmp_path: Path, *, compilado: bool = False) -> Path:
         "variantes": {"ver": "listar", "subir": "promover"},
         "variantes_flag": {"--formato-json": "--json"},
     }
-    _gravar_atomico(
+    gravar_texto_atomico(
         tmp_path / "registro" / "verbos" / "exemplo.yaml",
         yaml.safe_dump(verbo_cfg, allow_unicode=True, sort_keys=False),
     )
@@ -108,7 +91,7 @@ def _arvore_ficticia(tmp_path: Path, *, compilado: bool = False) -> Path:
         resp_v = avaliar_pedido_ajuda("exemplo", ["--help"], arvore=tmp_path)
         resp_l = avaliar_pedido_ajuda("exemplo", ["listar", "--help"], arvore=tmp_path)
         resp_p = avaliar_pedido_ajuda("exemplo", ["promover", "--help"], arvore=tmp_path)
-        _gravar_atomico(
+        gravar_texto_atomico(
             tmp_path / "registro" / "ajuda" / "exemplo.yaml",
             yaml.safe_dump(
                 {
@@ -237,7 +220,7 @@ def test_ponte_servir_sh_atende_ajuda_recusa_e_falha_3_sem_python(tmp_path: Path
     arvore = _arvore_ficticia(tmp_path, compilado=True)
     servir_sh = RAIZ / "lib" / "ajuda" / "servir.sh"
     script = tmp_path / "verbo_sh"
-    _gravar_atomico(
+    gravar_texto_atomico(
         script,
         f"""#!/usr/bin/env bash
 set -euo pipefail

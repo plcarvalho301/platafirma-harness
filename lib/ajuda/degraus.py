@@ -5,6 +5,8 @@ O degrau 2 cabe em 2048 bytes e mostra apenas a sinopse POSIX, opções e exempl
 """
 from __future__ import annotations
 
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -320,3 +322,21 @@ def carregar_especificacao_fontes(
         classes_override=classes_override,
     )
     return espec, verbo_dados, catalogo_atos
+
+
+def gravar_texto_atomico(destino: Path, conteudo: str, *, modo: int | None = None) -> None:
+    """Grava `conteudo` atomicamente em `destino` via temporário no mesmo diretório, `fsync` e `replace`."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_str = tempfile.mkstemp(dir=str(destino.parent), prefix=f".{destino.name}.", suffix=".tmp")
+    tmp = Path(tmp_str)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as arq:
+            arq.write(conteudo)
+            arq.flush()
+            os.fsync(arq.fileno())
+        if modo is not None:
+            tmp.chmod(modo)
+        os.replace(tmp, destino)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise

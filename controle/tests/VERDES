@@ -80,3 +80,4 @@ tests/test_poda_aviso.py | lib/poda/**
 testes/test_olaria_erros_dt1428.py | lib/escrita/moradas/olaria.py
 testes/test_tarefas_comentarios_dt1449.py | bin/tarefas
 tests/test_ajuda_despachante.py | lib/ajuda/** registro/atos.yaml registro/esquemas/verbo.schema.json
+tests/test_ajuda_compilador.py | lib/ajuda/** bin/_olaria/ajuda.py bin/release registro/verbos/release.yaml registro/esquemas/verbo.schema.json

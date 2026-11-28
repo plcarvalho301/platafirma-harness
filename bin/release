@@ -41,6 +41,7 @@ AQUI="$(dirname "$(readlink -f "$0")")"
 . "$AQUI/../lib/raizes.sh"
 . "$AQUI/../lib/venv.sh"   # resolver_uv, python_gerenciado, resolver_python, construir_venv (mesmo construtor para teste)
 . "$AQUI/../lib/terceiros.sh"   # materializar_terceiros_em, sha256_de (mesmo construtor para teste)
+. "$AQUI/../lib/ajuda/servir.sh"
 
 PROD_RAIZ="$PF_RELEASE_RAIZ"                     # <familia>/{.repo.git,<sha>,current} e venv/
 ATALHOS="$PF_RELEASE_RAIZ/current"               # DIRETÓRIO de atalhos estáveis
@@ -91,43 +92,22 @@ CLASSES_SERVIDO=(
   "fossil"
 )
 
-uso_texto() {
-  cat >&2 <<'FIM'
-uso:
-  release estado     [<repo>] [--json]
-  release listar     <repo> [<prefixo>] [--json]
-  release ler        <repo> <caminho> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar]
-  release procurar   <repo> <termo> [<prefixo>] [--json] [-E|-F|--literal] [-i]   (a forma --termo <termo> segue valendo;
-                                              --caminho <prefixo> e apelido do prefixo; regex ERE por padrao)
-  release conferir   <classe> [<alvo>] [--ref <rev>] [--json]
-  release telas      [--json]                 as telas com stack promovida (declaracao registro/telas.json)
-  release promover   <repo> [<rev>] [--ensaio] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--reconstruir]
-  release migrar     aplicar <banco>               aplica no <banco> a migracao SQL lida do STDIN
-                                                   (transacao unica, ON_ERROR_STOP; aborta inteira no 1o erro;
-                                                   exige identidade: variavel PF_SUJEITO)
-  release migrar     bancos                        lista os bancos declarados (slug -> contêiner/base)
-  release migrar     senha <banco> <role> <stack>/<nome> [<stack>/<nome>...] [--rotacionar]
-                                                   gera a senha da role, troca no banco e guarda em
-                                                   segredos/<stack>/<nome> (0600); o valor nao se imprime
+ATO_ATUAL="estado"
+FLAG_RECUSADA=""
 
-raiz servida: PF_RELEASE_RAIZ[=/opt/platafirma] · instancia: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa]
-promover: <rev> (sha ou tag) obrigatória em família com stack; sem rev, avança para origin/main
-main: promover só serve rev alcançável por origin/main; fora dela, exit 4
-volta: a volta de uma mudança é reverter o commit na main e promover (r27)
-exit: 0 achou/fez · 1 nao existe · 2 uso · 3 dependencia · 4 politica · 5 indeterminavel
-conferir: cada classe conta uma LISTA de itens com veredito de 3 estados
-          (conforme/divergente/indeterminavel, com desde e motivo); o exit agrega essa lista e so entao pisa no 0/1/5 acima: 0
-          tudo conforme, 1 ha divergente (pesa mais que indeterminavel), 5 nenhum
-          divergente e ha indeterminavel. Classe desconhecida ou uso incorreto
-          segue saindo 2 antes de existir item nenhum. Contrato completo, linha-
-          ancora e a lista de classes que ja usam o Veredito comum (e as que ainda
-          nao): bin/_release/conferir/README.md
-FIM
+uso_texto() {
+  local ato_ref="${ATO_ATUAL:-estado}"
+  if [ -n "$FLAG_RECUSADA" ]; then
+    ( ajuda_recusar_flag release "$ato_ref" "$FLAG_RECUSADA" ) || true
+    FLAG_RECUSADA=""
+    return 0
+  fi
+  ( ajuda_recusar_uso release "$ato_ref" ) || true
 }
 
 uso() {
-  uso_texto
-  exit 2
+  ajuda_atender_se_pedida release --help
+  exit 0
 }
 
 validar_slug() {
@@ -2285,10 +2265,10 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |expurgo: |pipelines: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |expurgo: |pipelines: |ajuda: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
-  { grep -E '^(release: |pipelines: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
+  { grep -E '^(release: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
       | grep -v '^release: /'; } >&2 || true
   printf 'log:       %s\n' "$PROMO_LOG"
   sha_final="$(grep -E '^[0-9a-f]{40}$' "$PROMO_LOG" | tail -n 1)" || sha_final=""
@@ -2376,6 +2356,7 @@ cmd_promover() {
         exit 0
       fi
       compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
+      compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
       gate_biblioteca "$repo" "$sha" || { rc=$?; exit "$rc"; }
       construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
       assentar_atalhos "$repo"
@@ -2512,6 +2493,7 @@ cmd_promover() {
   materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
   materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
   compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
+  compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   local rc_suite=0
   gate_suite_verdes "$repo" "$sha" "$atual" || rc_suite=$?
   if [ "$rc_suite" -eq 5 ] && [ "$aceitar_suite" -eq 1 ]; then
@@ -2633,7 +2615,7 @@ cmd_promover() {
 # ---- ato: reverter (removido) ----------------------------------------------------
 cmd_reverter() {
   printf 'release: erro: o ato reverter foi removido (política 0009) — a volta de uma mudança é reverter o commit na main e promover (release promover <família> <sha>)\n' >&2
-  exit 2
+  ajuda_recusar_uso release promover --codigo ato-reverter-removido --onde "release reverter" --recebido "reverter"
 }
 
 cmd_telas() {
@@ -2654,22 +2636,12 @@ cmd_migrar() {
   exec "${BASH:-/bin/bash}" "$impl" "$@"
 }
 
-# Se nenhum argumento passado, imprime usage e sai 2
-if [ $# -eq 0 ]; then
-  uso
-fi
+ajuda_atender_se_pedida release "$@"
 
 if [ "${1:-}" = "migrar" ]; then
   shift
   cmd_migrar "$@"
 fi
-
-# Tratamento universal de --ajuda / -h / --help
-for _a in "$@"; do
-  case "$_a" in
-    --ajuda|--help|-h) uso ;;
-  esac
-done
 
 # Fila de promocao (incidente de 27/09, 14:17): duas promocoes ao mesmo tempo se atropelam.
 # A do harness reinicia a porta, e o reinicio mata a outra no meio da recriacao da stack
@@ -2982,6 +2954,37 @@ compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   return 0
 }
 
+compilar_ajuda_release() {  # $1=repo $2=sha $3=ensaio(0|1)
+  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
+  [ "$repo" = "$FAMILIA_BIN" ] || return 0
+  [ "${PF_AJUDA_DESLIGADO:-0}" != "1" ] || return 0
+  local dest="$PROD_RAIZ/$repo/$sha"
+  local py="python3" cand
+  for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
+    if [ -x "$cand" ]; then
+      py="$cand"
+      break
+    fi
+  done
+  local gerador="$dest/lib/ajuda/gerar.py"
+  [ -f "$gerador" ] || return 0
+  local rc_aj=0
+  if [ "$modo_ensaio" -eq 1 ]; then
+    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m ajuda.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_aj=$?
+    return "$rc_aj"
+  fi
+  chmod u+w "$dest/registro" "$dest/registro/ajuda" 2>/dev/null || true
+  chmod -R u+w "$dest/registro/ajuda" 2>/dev/null || true
+  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m ajuda.gerar --arvore "$dest" --sha "$sha" || rc_aj=$?
+  chmod -R a-w "$dest/registro/ajuda" 2>/dev/null || true
+  chmod a-w "$dest/registro" 2>/dev/null || true
+  if [ "$rc_aj" -ne 0 ]; then
+    printf 'release: recusa: compilação da ajuda falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_aj" >&2
+    return "$rc_aj"
+  fi
+  return 0
+}
+
 cmd_despachar() {
   local py="$PLATAFIRMA_RELEASE/venv/harness/bin/python"
   [ -x "$py" ] || py="python3"
@@ -3013,11 +3016,13 @@ cmd_expurgar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --ver) ver=1; shift ;;
-      *) printf 'release: erro: opção desconhecida em expurgar: %s\n' "$1" >&2; uso_texto; exit 2 ;;
+      *) FLAG_RECUSADA="$1"; printf 'release: erro: opção desconhecida em expurgar: %s\n' "$1" >&2; uso_texto; exit 2 ;;
     esac
   done
   expurgar_fosseis "$ver"
 }
+
+ATO_ATUAL="$cmd"
 
 case "$cmd" in
   estado)    cmd_estado "$@" ;;
@@ -3056,7 +3061,6 @@ case "$cmd" in
   *)
     printf 'release: erro: ato desconhecido '\''%s'\''\n' "$cmd" >&2
     printf 'atos: estado · listar · ler · procurar · conferir · telas · promover · migrar\n' >&2
-    uso_texto
-    exit 2
+    ajuda_recusar_ato release "$cmd"
     ;;
 esac
