@@ -85,9 +85,9 @@ fi
 
 stacks()   { jq -r '.stacks | keys[]' <<<"$TOPO_JSON"; }
 campo()    { jq -r --arg s "$1" --arg c "$2" '.stacks[$s][$c] // empty' <<<"$TOPO_JSON"; }
-# `compose` e `profiles` aceitam string ou lista: uma linha por item, sempre.
+# `compose` e `profiles` aceitam string, lista ou lista serializada em string JSON: uma linha por item, sempre.
 lista()    { jq -r --arg s "$1" --arg c "$2" \
-               '.stacks[$s][$c] // empty | if type=="array" then .[] else . end' <<<"$TOPO_JSON"; }
+               '.stacks[$s][$c] // empty | if type=="string" and startswith("[") then (try fromjson catch .) else . end | if type=="array" then .[] else . end' <<<"$TOPO_JSON"; }
 
 uso() {
   cat >&2 <<FIM
