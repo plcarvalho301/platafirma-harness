@@ -59,7 +59,13 @@ casa:
       - levantamento
       - medicao
       - parecer
+      - repositorio
       - resenha
+      - substrato
+    distribuicoes:
+      - distribuicao
+    memoria:
+      - lousa
   classes_legadas_escrita:
     - ato
     - automacao
