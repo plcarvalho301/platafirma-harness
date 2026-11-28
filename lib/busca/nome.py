@@ -235,16 +235,72 @@ def _executar_condicao_de_corte(
     }
 
 
+def _tentar_cortes_qualificador(
+    sessao: casa_db.SessaoLeitura,
+    termo: str,
+    cortes: Sequence[CorteQualificador],
+    grupos: dict[int, list[dict]],
+    *,
+    tamanho_pagina: int,
+) -> dict[str, Any] | None:
+    for idx, corte in enumerate(cortes):
+        fichas_nuc = _fichas_do_grupo(grupos.get(2 + idx * 2, []))
+        classes_nuc = [ln for ln in fichas_nuc if ln.get("e_classe")]
+        fichas_qual = _fichas_do_grupo(grupos.get(3 + idx * 2, []))
+        if len(classes_nuc) == 1 and fichas_qual:
+            return _executar_condicao_de_corte(
+                sessao,
+                _CorteResolvido(termo, corte, str(classes_nuc[0]["chave"]), fichas_qual),
+                tamanho_pagina=tamanho_pagina,
+            )
+    return None
+
+
+def _consultar_chave_humana_exata(
+    sessao: casa_db.SessaoLeitura,
+    ped: Pedido,
+    termo: str,
+) -> dict[str, Any] | None:
+    try:
+        exata = sessao.ficha_da_chave(termo.strip())
+    except Recusa as exc:
+        raise Recusas([exc]) from None
+    if exata is None:
+        return None
+    ficha_lida: dict[str, Any] | None = None
+    if ped.origem != "leitura":
+        ficha_lida = sessao.ler_ficha(exata.chave, com_ligacoes=(ped.com_ligacoes == "com"))
+    return {
+        "tipo_resultado": "nome-casou",
+        "termo": termo,
+        "fichas": [
+            {
+                "chave": exata.chave,
+                "classe": exata.classe,
+                "rotulo": None,
+                "estado": None,
+                "caminho": None,
+                "passo": 1,
+                "definicao": None,
+            }
+        ],
+        "ficha": ficha_lida,
+    }
+
+
 def consultar_por_nome(
     sessao: casa_db.SessaoLeitura,
     ped: Pedido,
     *,
     tamanho_pagina: int = 50,
 ) -> dict[str, Any]:
-    """Resolve `ped.termo` pelos quatro passos, tenta cortes de qualificador ou monta `termo-nao-casou`."""
+    """Resolve `ped.termo` como chave humana exata primeiro, depois pelos quatro passos, cortes ou `termo-nao-casou`."""
     if ped.termo is None:
         raise ValueError("consultar_por_nome exige pedido com termo")
     termo = ped.termo
+    res_exato = _consultar_chave_humana_exata(sessao, ped, termo)
+    if res_exato is not None:
+        return res_exato
     cortes = gerar_cortes_qualificador(termo)
     termos_lote: list[str] = [termo]
     for c in cortes:
@@ -302,18 +358,9 @@ def consultar_por_nome(
         }
 
     # Nenhum casamento inteiro: tenta cortes de núcleo mais longo -> qualificador
-    for idx, corte in enumerate(cortes):
-        ord_nuc = 2 + idx * 2
-        ord_qual = 3 + idx * 2
-        fichas_nuc = _fichas_do_grupo(grupos.get(ord_nuc, []))
-        classes_nuc = [ln for ln in fichas_nuc if ln.get("e_classe")]
-        fichas_qual = _fichas_do_grupo(grupos.get(ord_qual, []))
-        if len(classes_nuc) == 1 and fichas_qual:
-            return _executar_condicao_de_corte(
-                sessao,
-                _CorteResolvido(termo, corte, str(classes_nuc[0]["chave"]), fichas_qual),
-                tamanho_pagina=tamanho_pagina,
-            )
+    res_corte = _tentar_cortes_qualificador(sessao, termo, cortes, grupos, tamanho_pagina=tamanho_pagina)
+    if res_corte is not None:
+        return res_corte
 
     # Nem termo inteiro nem corte serviu -> termo-nao-casou
     candidatos = _buscar_candidatos_aproximados(sessao, termo)
