@@ -132,6 +132,11 @@ def test_espelho_vista_alcance_cobre_seis_capacidades_e_sem_fossil() -> None:
         assert classe in vista_l.alcance_verbo["ontologia"]
         assert vista_l.classes[classe].verbo_dono == "busca"
 
+    # Incidente #4498: classes instanciáveis sem verbo escritor próprio entram no alcance de casa
+    for cls in ("modelo", "embedder", "indice", "host"):
+        assert cls in vista_e.verbos["casa"].classes
+        assert cls in vista_e.verbos["ontologia"].classes
+
     assert "casa" not in vista_l.verbos_aceitam_ler
     assert "casa" not in vista_l.alcance_verbo
     assert "ontologia" in vista_l.verbos_aceitam_ler

@@ -2267,10 +2267,10 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |expurgo: |pipelines: |ajuda: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |expurgo: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
-  { grep -E '^(release: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
+  { grep -E '^(release: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
       | grep -v '^release: /'; } >&2 || true
   printf 'log:       %s\n' "$PROMO_LOG"
   sha_final="$(grep -E '^[0-9a-f]{40}$' "$PROMO_LOG" | tail -n 1)" || sha_final=""
@@ -2357,6 +2357,7 @@ cmd_promover() {
         printf 'ensaio:    nada tocado\n'
         exit 0
       fi
+      compilar_vista_alcance_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
       compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
       compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
       gate_biblioteca "$repo" "$sha" || { rc=$?; exit "$rc"; }
@@ -2494,6 +2495,7 @@ cmd_promover() {
   exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
   materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
   materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
+  compilar_vista_alcance_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   local rc_suite=0
@@ -2923,6 +2925,36 @@ PY
       "$AQUI/_infra/imagens" limpar || true
     fi
   fi
+}
+
+compilar_vista_alcance_release() {  # $1=repo $2=sha $3=ensaio(0|1)
+  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
+  [ "$repo" = "$FAMILIA_BIN" ] || return 0
+  [ "${PF_VISTA_ALCANCE_DESLIGADO:-0}" != "1" ] || return 0
+  local dest="$PROD_RAIZ/$repo/$sha"
+  local py="python3" cand
+  for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
+    if [ -x "$cand" ]; then
+      py="$cand"
+      break
+    fi
+  done
+  local gerador="$dest/lib/vista_alcance/gerar.py"
+  [ -f "$gerador" ] || return 0
+  local rc_va=0
+  if [ "$modo_ensaio" -eq 1 ]; then
+    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m vista_alcance.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_va=$?
+    return "$rc_va"
+  fi
+  chmod u+w "$dest/registro" "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
+  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m vista_alcance.gerar --arvore "$dest" --sha "$sha" || rc_va=$?
+  chmod a-w "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
+  chmod a-w "$dest/registro" 2>/dev/null || true
+  if [ "$rc_va" -ne 0 ]; then
+    printf 'release: recusa: compilação da vista de alcance falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_va" >&2
+    return "$rc_va"
+  fi
+  return 0
 }
 
 compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1)
