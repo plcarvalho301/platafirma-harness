@@ -204,11 +204,14 @@ morre() {
 # Bancada declarada pela conta (desenho §6/§9). Sem declaracao: exit 3, nunca criacao
 # silenciosa. Nenhum ato cria diretorio aqui; so abrir e clonar criam, e so ao clonar.
 declara_bancada() {
-  if ! BANCADA="$(pf_bancada)"; then
+  local rc=0 msg="bancada nao declarada"
+  BANCADA="$(pf_bancada)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -eq 4 ] && msg="bancada em caminho proibido"
     case " $* " in
-      *" --json "*) python3 -c 'import sys, json; print(json.dumps({"erro": sys.argv[1]}))' "bancada nao declarada" ;;
+      *" --json "*) python3 -c 'import sys, json; print(json.dumps({"erro": sys.argv[1]}))' "$msg" ;;
     esac
-    exit 3
+    exit "$rc"
   fi
   case "$BANCADA" in
     /*) BANCADA="${BANCADA%/}" ;;

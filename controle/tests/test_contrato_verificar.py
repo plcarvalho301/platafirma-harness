@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
@@ -31,12 +33,14 @@ for _pasta in (HARNESS_ROOT / "lib", HARNESS_ROOT / "bin"):
     if str(_pasta) not in sys.path:
         sys.path.insert(0, str(_pasta))
 
-from _lint.resultado import Apontamento as ApontamentoBruto  # noqa: E402
-from _lint.servico import AlvoLint, ErroServicoLint, VereditoLint, julgar as julgar_lint  # noqa: E402
-from leitura.recusa import CAMPOS as CAMPOS_RECUSA  # noqa: E402
-from suite import OpcoesExecucaoTeste, julgar_laudo  # noqa: E402
-from suite.esteira import DubleExecutorIsolado  # noqa: E402
-from verificador import (  # noqa: E402
+import verificador
+from _lint.resultado import Apontamento as ApontamentoBruto
+from _lint.servico import AlvoLint, ErroServicoLint, VereditoLint
+from _lint.servico import julgar as julgar_lint
+from leitura.recusa import CAMPOS as CAMPOS_RECUSA
+from suite import OpcoesExecucaoTeste, julgar_laudo
+from suite.esteira import DubleExecutorIsolado
+from verificador import (
     VERSAO_CONTRATO,
     AlvoVerificado,
     AmbienteVerificacao,
@@ -47,7 +51,7 @@ from verificador import (  # noqa: E402
     VistaVerificar,
     executar,
 )
-from verificador.tipos import MOTOR_SUITE_TESTES, SERVICO_EXECUTOR_TESTES, SERVICO_LINT  # noqa: E402
+from verificador.tipos import MOTOR_SUITE_TESTES, SERVICO_EXECUTOR_TESTES, SERVICO_LINT
 
 
 class DubleFichario:
@@ -65,12 +69,14 @@ class DubleFichario:
         self._padroes = dict(padroes or {})
         self.leituras_regua: list[str] = []
         self.leituras_alvo: list[str] = []
+        self.leituras_padrao: list[str] = []
 
     def ler_regua(self, chave: str) -> ReguaFicha | None:
         self.leituras_regua.append(chave)
         return self._reguas.get(chave)
 
     def regua_padrao(self, classe: str) -> str | None:
+        self.leituras_padrao.append(classe)
         return self._padroes.get(classe)
 
     def ler_alvo(self, chave: str) -> AlvoVerificado | None:
@@ -243,39 +249,67 @@ def _criar_teste_em_arvore(raiz: Path, rel: str, componente: str, verifica: str 
     arq.write_text("\n".join(linhas), encoding="utf-8")
 
 
-def test_ops_componente_conforme_gabarito_codigo_json(tmp_path: Path):
-    fichario = DubleFichario(
+def _fichario_componente(
+    raiz: Path,
+    *,
+    chave: str = "componente:alfa",
+    slug: str = "alfa",
+    versao: str = "head",
+    caminho: str | None = None,
+) -> DubleFichario:
+    return DubleFichario(
         reguas=_reguas_padrao(),
         alvos={
-            "componente:verificador": AlvoVerificado(
-                chave="componente:verificador",
+            chave: AlvoVerificado(
+                chave=chave,
                 classe="componente",
-                slug="verificador",
-                versao="abc123",
-                raiz=tmp_path,
-                caminho="lib/verificador",
+                slug=slug,
+                versao=versao,
+                raiz=raiz,
+                caminho=caminho,
             )
         },
     )
 
-    def lint_ok(reguas: Sequence[str], alvos: Sequence[AlvoLint], *, prazo_s: float = 60.0):
-        return julgar_lint(
-            reguas,
-            alvos,
-            prazo_s=prazo_s,
-            executor_detector=lambda _cls, _slug, _alvo: ([], "rev1"),
-        )
 
-    amb = AmbienteVerificacao(vista=_vista_padrao(), fichario=fichario, executor_lint=lint_ok)
+def _rodar_codigo_real(repo: Path, *, versao: str = "head") -> dict[str, Any]:
+    fichario = _fichario_componente(repo, chave="componente:verificador", slug="verificador", versao=versao)
+    amb = AmbienteVerificacao(vista=_vista_padrao(), fichario=fichario)
     rc, stdout, stderr = _rodar(
         "ops",
         ["componente:verificador", "--regua", "gabarito:antipadroes-de-codigo", "--json"],
         amb,
     )
-
     assert rc == 0
     assert stderr == ""
-    dados = json.loads(stdout)
+    return json.loads(stdout)
+
+
+_LISTA_CODIGO_T11 = (
+    "força não declarada · vigente — lista-de-verificacao antipadroes-de-codigo · Código\n"
+    "# Antipadrões de código\n\nEspécie: lista-de-verificacao\nRev: 3\n\n"
+    "| # | antipadrão | detector | classe | cura |\n"
+    "|---|---|---|---|---|\n"
+    "| T11 | teste fora da lista de portão | predicado TESTE_FORA_DE_PORTAO | bloqueante | incluir em VERDES |\n"
+)
+
+
+def _ativar_lista_codigo_t11(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    acervo_bin = _criar_acervo_fixture(tmp_path, {"antipadroes-de-codigo": _LISTA_CODIGO_T11})
+    monkeypatch.setenv("PF_LINT_ACERVO", str(acervo_bin))
+
+
+def test_ops_componente_conforme_gabarito_codigo_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _ativar_lista_codigo_t11(tmp_path, monkeypatch)
+
+    repo = tmp_path / "repo_limpo"
+    (repo / "lib" / "verificador").mkdir(parents=True)
+    (repo / "lib" / "verificador" / "ok.py").write_text("def soma(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    (repo / "controle" / "tests").mkdir(parents=True)
+    (repo / "controle" / "tests" / "VERDES").write_text("tests/test_ok.py\n", encoding="utf-8")
+    (repo / "controle" / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+
+    dados = _rodar_codigo_real(repo, versao="abc123")
     assert dados["versao_contrato"] == VERSAO_CONTRATO
     assert dados["veredito"]["resultado"] == "sim"
     assert dados["veredito"]["constatacao"] == "conforme"
@@ -331,7 +365,7 @@ def test_item_de_aviso_nao_altera_veredito_conforme(tmp_path: Path):
     assert dados["apontamentos"][0]["severidade"] == "aviso"
 
 
-def test_inconclusivo_sai_0_e_multiplos_alvos_sob_retrato_unico():
+def test_inconclusivo_sai_0_e_multiplos_alvos_sob_retrato_unico(monkeypatch: pytest.MonkeyPatch):
     fichario = DubleFichario(
         reguas=_reguas_padrao(),
         alvos={
@@ -339,6 +373,29 @@ def test_inconclusivo_sai_0_e_multiplos_alvos_sob_retrato_unico():
             "politica:0012": AlvoVerificado(chave="politica:0012", classe="politica", slug="0012", texto="inc"),
         },
     )
+    retratos_abertos = 0
+    retratos_fechados = 0
+    retratos_recebidos: list[object] = []
+
+    class RetratoContado:
+        def __init__(self, *, prazo: float = 60.0) -> None:
+            self.prazo = prazo
+
+        def __enter__(self) -> Self:
+            nonlocal retratos_abertos
+            retratos_abertos += 1
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            nonlocal retratos_fechados
+            retratos_fechados += 1
+
+    def fichario_sobre_retrato(retrato: object) -> DubleFichario:
+        retratos_recebidos.append(retrato)
+        return fichario
+
+    monkeypatch.setattr(verificador, "Retrato", RetratoContado)
+    monkeypatch.setattr(verificador, "FicharioBanco", fichario_sobre_retrato)
 
     def lint_misto(_reguas: Sequence[str], alvos: Sequence[AlvoLint], *, prazo_s: float = 60.0):
         return [
@@ -355,7 +412,7 @@ def test_inconclusivo_sai_0_e_multiplos_alvos_sob_retrato_unico():
             for a in alvos
         ]
 
-    amb = AmbienteVerificacao(vista=_vista_padrao(), fichario=fichario, executor_lint=lint_misto)
+    amb = AmbienteVerificacao(vista=_vista_padrao(), fichario=None, executor_lint=lint_misto)
     rc, stdout, _ = _rodar(
         "casa",
         ["politica:0011", "politica:0012", "--regua", "gabarito:marcas-pt-br", "--json"],
@@ -367,6 +424,9 @@ def test_inconclusivo_sai_0_e_multiplos_alvos_sob_retrato_unico():
     assert dados["veredito"]["resultado"] == "nao-sei"
     assert dados["veredito"]["constatacao"] == "inconclusivo"
     assert len(dados["itens"]) == 2
+    assert retratos_abertos == 1
+    assert retratos_fechados == 1
+    assert len(retratos_recebidos) == 1
     assert fichario.leituras_alvo == ["politica:0011", "politica:0012"]
 
 
@@ -406,17 +466,7 @@ def test_concatenacao_de_gabaritos_compativeis():
 
 def test_ops_ficha_de_teste_verde_conforme_no_executor_de_testes(tmp_path: Path):
     _criar_teste_em_arvore(tmp_path, "tests/test_alfa.py", "componente:alfa", None, ["test_ok"])
-    fichario = DubleFichario(
-        reguas=_reguas_padrao(),
-        alvos={
-            "componente:alfa": AlvoVerificado(
-                chave="componente:alfa",
-                classe="componente",
-                slug="alfa",
-                raiz=tmp_path,
-            )
-        },
-    )
+    fichario = _fichario_componente(tmp_path)
     duble_exec = DubleExecutorIsolado({"tests/test_alfa.py::test_ok": True})
     amb = AmbienteVerificacao(vista=_vista_padrao(), fichario=fichario, executor_isolado=duble_exec)
 
@@ -437,17 +487,7 @@ def test_ops_ficha_de_teste_verde_conforme_no_executor_de_testes(tmp_path: Path)
 def test_ops_dois_testes_delegados_a_suite_devolvem_laudo(tmp_path: Path):
     _criar_teste_em_arvore(tmp_path, "tests/test_a1.py", "componente:alfa", None, ["test_um"])
     _criar_teste_em_arvore(tmp_path, "tests/test_a2.py", "componente:alfa", "politica:0011", ["test_dois"])
-    fichario = DubleFichario(
-        reguas=_reguas_padrao(),
-        alvos={
-            "componente:alfa": AlvoVerificado(
-                chave="componente:alfa",
-                classe="componente",
-                slug="alfa",
-                raiz=tmp_path,
-            )
-        },
-    )
+    fichario = _fichario_componente(tmp_path)
     duble_exec = DubleExecutorIsolado(
         {
             "tests/test_a1.py::test_um": True,
@@ -563,15 +603,7 @@ def _criar_acervo_fixture(tmp_path: Path, textos: dict[str, str]) -> Path:
 
 
 def test_adaptador_real_codigo_t11_teste_fora_do_verdes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    lista_codigo = (
-        "força não declarada · vigente — lista-de-verificacao antipadroes-de-codigo · Código\n"
-        "# Antipadrões de código\n\nEspécie: lista-de-verificacao\nRev: 3\n\n"
-        "| # | antipadrão | detector | classe | cura |\n"
-        "|---|---|---|---|---|\n"
-        "| T11 | teste fora da lista de portão | predicado TESTE_FORA_DE_PORTAO | bloqueante | incluir em VERDES |\n"
-    )
-    acervo_bin = _criar_acervo_fixture(tmp_path, {"antipadroes-de-codigo": lista_codigo})
-    monkeypatch.setenv("PF_LINT_ACERVO", str(acervo_bin))
+    _ativar_lista_codigo_t11(tmp_path, monkeypatch)
 
     repo = tmp_path / "repo_t11"
     (repo / "controle" / "tests").mkdir(parents=True)
@@ -579,27 +611,7 @@ def test_adaptador_real_codigo_t11_teste_fora_do_verdes(tmp_path: Path, monkeypa
     (repo / "controle" / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
     (repo / "controle" / "tests" / "test_solto.py").write_text("def test_solto():\n    assert True\n", encoding="utf-8")
 
-    fichario = DubleFichario(
-        reguas=_reguas_padrao(),
-        alvos={
-            "componente:verificador": AlvoVerificado(
-                chave="componente:verificador",
-                classe="componente",
-                slug="verificador",
-                raiz=repo,
-            )
-        },
-    )
-    amb = AmbienteVerificacao(vista=_vista_padrao(), fichario=fichario)
-    rc, stdout, stderr = _rodar(
-        "ops",
-        ["componente:verificador", "--regua", "gabarito:antipadroes-de-codigo", "--json"],
-        amb,
-    )
-
-    assert rc == 0
-    assert stderr == ""
-    dados = json.loads(stdout)
+    dados = _rodar_codigo_real(repo)
     assert dados["veredito"]["resultado"] == "nao"
     assert dados["veredito"]["constatacao"] == "divergente"
     assert dados["veredito"]["motor"] == SERVICO_LINT
@@ -626,27 +638,7 @@ def test_adaptador_real_codigo_bloqueante_nao_medido_fecha_nao_sei(tmp_path: Pat
     (repo / "lib").mkdir(parents=True)
     (repo / "lib" / "ok.py").write_text("x = 1\n", encoding="utf-8")
 
-    fichario = DubleFichario(
-        reguas=_reguas_padrao(),
-        alvos={
-            "componente:verificador": AlvoVerificado(
-                chave="componente:verificador",
-                classe="componente",
-                slug="verificador",
-                raiz=repo,
-            )
-        },
-    )
-    amb = AmbienteVerificacao(vista=_vista_padrao(), fichario=fichario)
-    rc, stdout, stderr = _rodar(
-        "ops",
-        ["componente:verificador", "--regua", "gabarito:antipadroes-de-codigo", "--json"],
-        amb,
-    )
-
-    assert rc == 0
-    assert stderr == ""
-    dados = json.loads(stdout)
+    dados = _rodar_codigo_real(repo)
     assert dados["veredito"]["resultado"] == "nao-sei"
     assert dados["veredito"]["constatacao"] == "inconclusivo"
     assert "X99" in dados["nao_julgados"]
@@ -752,9 +744,6 @@ def test_adaptador_real_card_forma_de_card_e_discovery(tmp_path: Path, monkeypat
 
 
 def test_adaptador_real_organizacao_retorna_bloqueante_ap1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    import os
-    import subprocess
-
     lista_org = (
         "força não declarada · vigente — lista-de-verificacao checklist-antipadroes-organizacao-documental · Org\n"
         "# Organização documental\n\nEspécie: lista-de-verificacao\nRev: 2\n\n"
@@ -780,7 +769,7 @@ def test_adaptador_real_organizacao_retorna_bloqueante_ap1(tmp_path: Path, monke
         "GIT_COMMITTER_EMAIL": "t@t",
     }
     for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]):
-        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, env=ident)
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, env=ident, timeout=30)
 
     fichario = DubleFichario(
         reguas=_reguas_padrao(),

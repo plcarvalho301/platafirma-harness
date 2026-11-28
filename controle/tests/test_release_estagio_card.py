@@ -310,6 +310,14 @@ def test_dt668_feature_comenta_com_insumo(amb):
     assert "STDIN: insumo: release promover fixture:" in log
 
 
+def test_dt1452_story_comenta_com_conferencia(amb):
+    r = amb.run("promover", "fixture", gh_ref="fabrica/4242-story", nivel="story", estado="Em execução (delivery)")
+    assert r.returncode == 0, r.stdout + r.stderr
+    log = amb.tarefas_log.read_text(encoding="utf-8")
+    assert "ARGS: comentar 4242" in log
+    assert "STDIN: conferência: release promover fixture:" in log
+
+
 def test_dt668_falha_ao_comentar_traz_recusa_do_rastreador(amb):
     r_err = amb.run("promover", "fixture", gh_ref="fabrica/4269-feature", nivel="feature",
                     estado="Captada (funil)", tarefas_rc=4, tarefas_erro="tipo obrigatorio em feature")

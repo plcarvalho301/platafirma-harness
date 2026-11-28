@@ -330,12 +330,7 @@ if [ -n "$DECLARAR" ]; then
       erro "--declarar invalido: '$DECLARAR' — caminho absoluto normalizado, sem espaco, fora da raiz" 2 ;;
   esac
   # bancada nunca mora na release nem na instancia (desenho #3010 §9)
-  for proibida in /opt /srv "${PF_RELEASE_RAIZ%/}" "${PLATAFIRMA_INSTANCIA%/}"; do
-    [ -n "$proibida" ] || continue
-    case "$DECLARAR/" in
-      "$proibida"/*) erro "recusa: bancada $DECLARAR dentro de $proibida — a bancada fica fora da release e da instancia" 4 ;;
-    esac
-  done
+  pf_bancada_validar "$DECLARAR" || exit 4
   # A declaracao da conta e o arquivo; PLATAFIRMA_BANCADA so vence para teste. Arquivo que existe e nao
   # declara (diretorio, ilegivel, primeira linha vazia) nao se sobrescreve: indeterminavel.
   ARQ_LIDO=""

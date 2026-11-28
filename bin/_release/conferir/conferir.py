@@ -2441,20 +2441,25 @@ _RE_COPY_UI = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", 
 
 
 def _sha_do_registro():
-    """O sha do manifesto registro/porta.yaml SERVIDO, ou None quando ausente."""
-    candidatos = [
-        os.path.join(HARNESS, "registro", "porta.yaml"),
-        os.path.join(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"),
-                     "harness", "registro", "porta.yaml"),
-    ]
-    for arq in candidatos:
-        if os.path.isfile(arq):
-            try:
-                with open(arq, "rb") as fh:
-                    return hashlib.sha256(fh.read()).hexdigest()[:12]
-            except OSError:
-                return None
-    return None
+    """O sha do registro do ferramental SERVIDO, ou None quando nao ha de onde le-lo.
+
+    O verbo e `acervo listar casa ferramental --retrato --json` (#3444): o registro guarda
+    rotulo, volta e atalho por ato e emite o retrato com o sha dele, no campo `sha`. Sai None, e
+    o item do retrato fica `nao consegui olhar`, nunca conforme, quando o verbo sai diferente de
+    0, quando a saida nao e o JSON do esquema `retrato-ferramental/1` ou quando nao traz `sha`:
+    nao ter de onde ler o sha nao e o retrato estar em dia."""
+    rc, out, _ = sh([os.path.join(BIN_IRMAOS, "acervo"), "listar", "casa", "ferramental",
+                     "--retrato", "--json"])
+    if rc != 0:
+        return None
+    try:
+        retrato = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(retrato, dict) or retrato.get("esquema") != "retrato-ferramental/1":
+        return None
+    sha = retrato.get("sha")
+    return sha.strip() if isinstance(sha, str) and sha.strip() else None
 
 
 def _ler_json(caminho):
