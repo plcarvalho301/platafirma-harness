@@ -1,0 +1,122 @@
+verbo: analise
+resumo: prepara bases e monta resultados por receita registrada
+
+operacoes:
+  - nome: bancos
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista bancos Postgres da casa ou tabelas declaradas de um banco
+    uso:
+      - "analise bancos [<banco>]"
+    exemplo: "analise bancos"
+
+  - nome: carregar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: carrega arquivo tabular na área de pouso analítica
+    uso:
+      - "analise carregar <tabela> --arquivo <caminho> [--corte <instante>] [--formato csv|tsv|json|jsonl] [--modo substituir|acrescentar]"
+    flags:
+      - flag: "--arquivo <caminho>"
+        resumo: arquivo de origem a carregar (obrigatório)
+      - flag: "--corte <instante>"
+        resumo: carimba o instante de corte da carga
+      - flag: "--formato <fmt>"
+        resumo: "formato do arquivo: csv, tsv, json ou jsonl"
+      - flag: "--modo <modo>"
+        resumo: "substituir (padrão) ou acrescentar"
+    exemplo: "analise carregar indicadores --arquivo dados.csv"
+
+  - nome: preparar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: executa receita de preparação para materializar uma base analítica
+    uso:
+      - "analise preparar <receita> [--corte <instante>] [--param nome=valor]"
+    flags:
+      - flag: "--corte <instante>"
+        resumo: fixa o corte temporal da extração
+      - flag: "--param <nome=valor>"
+        resumo: parâmetro nomeado passado à receita (repetível)
+    exemplo: "analise preparar base-vendas"
+
+  - nome: montar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: executa receita de montagem a partir de uma base pronta
+    uso:
+      - "analise montar <receita> --base <base_id> [--param nome=valor]"
+    flags:
+      - flag: "--base <base_id>"
+        resumo: identificador da base analítica de entrada
+      - flag: "--param <nome=valor>"
+        resumo: parâmetro nomeado passado à receita (repetível)
+    exemplo: "analise montar resumo-mensal --base base_01"
+
+  - nome: refazer
+    ato_catalogo: ler
+    escrita: false
+    resumo: reexecuta uma execução anterior para conferir reprodutibilidade
+    uso:
+      - "analise refazer <execucao_id> [--reler]"
+    flags:
+      - flag: "--reler"
+        resumo: relê as origens antes de comparar o manifesto
+    exemplo: "analise refazer ex_01"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê tabela ou projeção de uma base ou resultado publicado
+    uso:
+      - "analise ler <id> [--tabela <nome>] [--linhas <a-b>] [--projecao <nome>]"
+    flags:
+      - flag: "--tabela <nome>"
+        resumo: seleciona a tabela de saída a exibir
+      - flag: "--linhas <a-b>"
+        resumo: faixa de linhas a ler (padrão 1-50)
+      - flag: "--projecao <nome>"
+        resumo: seleciona a projeção gráfica gerada
+    exemplo: "analise ler base_01 --linhas 1-20"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista bases, resultados ou execuções do catálogo analítico
+    uso:
+      - "analise listar [bases|resultados|execucoes] [--receita <receita>]"
+    flags:
+      - flag: "--receita <receita>"
+        resumo: filtra itens pela receita de origem
+    exemplo: "analise listar bases"
+
+  - nome: descartar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: descarta uma base ou resultado do catálogo analítico
+    uso:
+      - "analise descartar <base_id|resultado_id>"
+    exemplo: "analise descartar base_01"
+
+  - nome: travar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: gera uv.lock da receita na bancada de conhecimento
+    uso:
+      - "analise travar <receita> --bancada <chave>"
+    flags:
+      - flag: "--bancada <chave>"
+        resumo: chave da bancada de platafirma-conhecimento
+    exemplo: "analise travar base-vendas --bancada 4400"
+
+  - nome: entregar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: publica base ou resultado para um sujeito ou para todos
+    uso:
+      - "analise entregar <base_id|resultado_id> <sujeito|todos>"
+    exemplo: "analise entregar res_01 todos"
+
+exemplos:
+  - "analise listar bases"
+  - "analise bancos"

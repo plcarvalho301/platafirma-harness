@@ -9,6 +9,8 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from ajuda.mapa import ContextoMapa, resolver_saida_1
+
 from ..tipos import (
     AlvoResolvido,
     CursorDecodificado,
@@ -127,6 +129,12 @@ class AdaptadorWiki:
         )
         par = _extrair_revisao(dados)
         if par is None:
+            res_prox = resolver_saida_1(
+                "ler",
+                alvo.classe,
+                alvo.chave_canonica or titulo,
+                contexto=ContextoMapa(objeto_inexistente=True),
+            )
             raise ErroMorada(
                 Recusa(
                     saida=1,
@@ -135,7 +143,7 @@ class AdaptadorWiki:
                     recebido=alvo.chave_pedida,
                     regra="pagina-existente-na-wiki",
                     cura=f"página {titulo!r} não encontrada na MediaWiki (universo aberto)",
-                    proximo=f"busca buscar {titulo}",
+                    proximo=res_prox.proximo,
                 )
             )
         revid, texto = par

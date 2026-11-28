@@ -92,19 +92,17 @@ avisa_deprecado_bancada() {  # uma vez por sessao
   fi
 }
 
+# shellcheck source=../lib/ajuda/servir.sh
+. "$AQUI/../lib/ajuda/servir.sh"
+
+ajuda_atender_se_pedida conferir "$@"
+
 [ -x "$IMPL" ] || [ -f "$IMPL" ] || {
   printf 'conferir: dependencia ausente: implementacao %s nao encontrada\n' "$IMPL" >&2
   exit 3
 }
 
-if [ $# -eq 0 ]; then
-  exec python3 "$IMPL"
-fi
-
 classe="$1"
-case "$classe" in
-  --ajuda|--help|-h) exec python3 "$IMPL" --ajuda ;;
-esac
 
 if [ "$classe" = "ontologia" ]; then
   PY_CONFERIR="${PLATAFIRMA_RELEASE:-/opt/platafirma/current}/venv/harness/bin/python"
@@ -126,11 +124,18 @@ done
 
 for c in $CLASSES_BANCADA; do
   if [ "$classe" = "$c" ]; then
-    if [ "$classe" != "existe" ]; then
+    if [ "$classe" = "existe" ]; then
+      for _arg in "${@:2}"; do
+        case "$_arg" in
+          --json) ;;
+          -*) ajuda_recusar_flag conferir existe "$_arg" ;;
+        esac
+      done
+    else
       avisa_deprecado_bancada "$classe"
     fi
     exec python3 "$IMPL" "$@"
   fi
 done
 
-exec python3 "$IMPL" "$@"
+ajuda_recusar_ato conferir "$classe"

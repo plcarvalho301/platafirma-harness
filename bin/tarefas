@@ -753,9 +753,7 @@ monta_query() { # monta_query "$@" -> ecoa a query string
       --ultimos) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "--ultimos exige número" >&2; exit 2; }; shift 2 ;;
       --json)    shift ;;
       *)
-        echo "opção desconhecida: $1" >&2
-        echo "uso: tarefas listar|listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--paradas] [--json] [--campos <lista>] [--ultimos <n>]" >&2
-        exit 2 ;;
+        ajuda_recusar_flag tarefas "${cmd:-listar}" "$1" ;;
     esac
   done
   printf '%s' "${q:+${q:1}}"
@@ -3749,21 +3747,12 @@ inventario() {
 
 # --- despacho ---------------------------------------------------------------
 
-# --ajuda UNIVERSAL, sem efeito colateral. ANTES do despacho e
-# varrendo TODOS os argumentos: `tarefas criar --ajuda` criava um card chamado "--ajuda"
-# porque `--ajuda` caía como título posicional. Interceptar aqui cobre tanto `tarefas
-# --ajuda` quanto `tarefas <sub> --ajuda`, e nenhum sub-ato chega a rodar. `uso` já sai 2.
-# Exceção (DT #682): `tarefas dt ...` trata `--ajuda` dentro do subcomando para imprimir
-# o uso específico de `dt` ou do sub-ato (`dt admitir --ajuda`, etc.).
-if [ "${1:-}" != "dt" ] && [ "${1:-}" != "achado" ] && [ "${1:-}" != "desvio" ]; then
-  for _a in "$@"; do
-    case "$_a" in
-      --ajuda|--help|-h) uso 0 ;;
-    esac
-  done
-fi
+# shellcheck source=../lib/ajuda/servir.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
 
-cmd="${1:-}"; shift || uso
+ajuda_atender_se_pedida tarefas "$@"
+
+cmd="${1:-}"; shift || ajuda_atender_se_pedida tarefas --help
 
 # Portão do funil: ligado em todo ato que só lê card. `sub` liga
 # só quando lista as filhas (um argumento); `api` e `api-corpo`, só em GET.
@@ -3805,5 +3794,5 @@ case "$cmd" in
   api-corpo)   envia "${1:?método}" "$(_apipath "${2:?caminho}")" ;;
   # fora da porta, de propósito (#4119): fora de `atos:`, chama-se pelo malote
   psql)        exec "$(dirname "$(readlink -f "$0")")/_tarefas/psql" "$@" ;;
-  *)           uso ;;
+  *)           ajuda_recusar_ato tarefas "$cmd" ;;
 esac

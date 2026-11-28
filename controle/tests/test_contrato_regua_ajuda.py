@@ -120,7 +120,8 @@ def _afirmar_isolamento_degrau_2(verbo: str) -> None:
         _afirmar_ponteiro_ficha_coerente(verbo, res.stdout)
         for outro in espec.atos:
             if outro.nome != ato.nome:
-                assert f"uso: {verbo} {outro.nome}" not in res.stdout
+                padrao_outro = re.compile(rf"uso: {re.escape(verbo)} {re.escape(outro.nome)}(?:\s|$)")
+                assert padrao_outro.search(res.stdout) is None
 
 
 @pytest.mark.parametrize("verbo", VERBOS_MIGRADOS)
@@ -200,3 +201,30 @@ def test_multiclasse_devolve_apenas_campos_da_classe_nomeada(tmp_path: Path) -> 
     assert "forma-de-entrega" in resp_classe.stdout
     assert "campos da ficha de ato" not in resp_classe.stdout
     assert "efeito-exclusivo" not in resp_classe.stdout
+
+
+def test_tarefas_listar_flags_declaradas_nao_geram_recusa_de_flag() -> None:
+    """Cada flag declarada em `registro/verbos/tarefas.yaml` para `listar` é aceita pelo executável."""
+    espec, _, _ = carregar_especificacao_fontes("tarefas", RAIZ)
+    ato_listar = next(a for a in espec.atos if a.nome == "listar")
+    valores_por_flag = {
+        "--cadeira": ["engenharia"],
+        "--estado": ["em-execucao"],
+        "--nivel": ["story"],
+        "--originacao": ["tecnico"],
+        "--executor": ["engenharia"],
+        "--pai": ["4485"],
+        "--paradas": [],
+        "--quadro": ["delivery"],
+        "--campos": ["id,titulo"],
+        "--ultimos": ["3"],
+        "--json": [],
+    }
+    declaradas = [f.flag.split()[0] for f in ato_listar.flags]
+    assert "--limite" not in declaradas
+    assert "--ultimos" in declaradas
+    for flag in declaradas:
+        assert flag in valores_por_flag, f"flag declarada sem valor de teste: {flag}"
+        res = _rodar_verbo("tarefas", "listar", flag, *valores_por_flag[flag])
+        assert "flag-desconhecida" not in res.stderr, f"tarefas listar {flag} recusou flag declarada: {res.stderr}"
+        assert "opção desconhecida" not in res.stderr, f"tarefas listar {flag} recusou flag declarada: {res.stderr}"
