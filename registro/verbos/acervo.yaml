@@ -7,8 +7,9 @@ operacoes:
     escrita: true
     resumo: incorpora pasta, retoma lote ou consulta job do acervo
     uso:
-      - "acervo pipeline <pasta> [--apply] [--espera <s>] [--tabela] [--medida] [--parte <n>] [--json]"
-      - "acervo pipeline (--lote <id> | --job <id>) [--liberar <obra>...] [--json]"
+      - "acervo pipeline <pasta> [--apply] [--espera <s>] [--json]"
+      - "acervo pipeline --lote <id> [--espera <s>] [--liberar <obra>...] [--json]"
+      - "acervo pipeline --job <id> [--espera <s>] [--tabela | --parte <n>] [--medida] [--liberar <obra>...] [--json]"
     flags:
       - flag: "--apply"
         resumo: executa a incorporação e cria o job (sem ela mostra o plano)
@@ -19,15 +20,17 @@ operacoes:
       - flag: "--liberar <obra>"
         resumo: libera obra estacionada como duplicata provável
       - flag: "--tabela"
-        resumo: exibe o progresso ou plano em formato tabular
-      - flag: "--medida"
-        resumo: inclui contagens e tempos de medição do lote
+        resumo: devolve o job integral no formato JSON anterior (não combina com --parte)
       - flag: "--parte <n>"
-        resumo: seleciona a parte do lote na consulta
+        resumo: escolhe a página de exceções do job (não combina com --tabela)
+      - flag: "--medida"
+        resumo: compara tokens do retorno antigo e novo no mesmo job (não mede uso do modelo)
       - flag: "--espera <s>"
         resumo: aguarda conclusão síncrona até o limite em segundos
       - flag: "--json"
         resumo: emite o retorno em JSON
+    mutuamente_exclusivas:
+      - ["--tabela", "--parte"]
     exemplo: "acervo pipeline ./lote --apply"
 
   - nome: ler
