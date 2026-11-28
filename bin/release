@@ -2948,7 +2948,7 @@ compilar_vista_alcance_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   fi
   chmod u+w "$dest/registro" "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
   PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m vista_alcance.gerar --arvore "$dest" --sha "$sha" || rc_va=$?
-  chmod a-w "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
+  chmod a+r,a-w "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
   chmod a-w "$dest/registro" 2>/dev/null || true
   if [ "$rc_va" -ne 0 ]; then
     printf 'release: recusa: compilação da vista de alcance falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_va" >&2
