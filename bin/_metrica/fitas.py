@@ -19,13 +19,27 @@ def medir(registros):
         if sid in (None, "", "-"):
             continue
         f = fitas.setdefault(sid, {"sessao_id": sid, "cadeira": r.get("cadeira"),
-                                  "abriu": None, "fechou": None, "giros": 0})
+                                  "abriu": None, "fechou": None, "desfecho": None, "giros": 0})
+        if not f["cadeira"] and r.get("cadeira"):
+            f["cadeira"] = r.get("cadeira")
         ts = r.get("ts")
-        abertura = r.get("tool") in ("monta_sessao", "monta-sessao") and not r.get("evento") and not r.get("erro")
+        ev = r.get("evento")
+        abertura = (
+            (r.get("tool") in ("monta_sessao", "monta-sessao") and not ev and not r.get("erro"))
+            or ev in ("sessao_aberta", "abertura")
+        )
         if abertura and ts:
             f["abriu"] = min(f["abriu"], ts) if f["abriu"] else ts
-        if r.get("evento") == "fecho" and ts:
+        if ev == "fecho" and ts:
             f["fechou"] = max(f["fechou"], ts) if f["fechou"] else ts
+            f["desfecho"] = f["desfecho"] or "fecho"
+        elif ev == "sessao_encerrada" and ts:
+            desfecho = r.get("desfecho") or "descanso"
+            if desfecho == "descanso":
+                f["fechou"] = max(f["fechou"], ts) if f["fechou"] else ts
+                f["desfecho"] = "descanso"
+            elif f["desfecho"] is None:
+                f["desfecho"] = desfecho
         if oplog.tipo_da_linha(r) == "giro":
             f["giros"] += 1
         if r.get("tool") == "acervo" and r.get("ato") == "ler":
@@ -35,13 +49,23 @@ def medir(registros):
             else:
                 sem_documento += 1
     for f in fitas.values():
-        f["integra"] = bool(f["abriu"] and f["fechou"] and f["fechou"] >= f["abriu"])
+        f["integra"] = False
         f["duracao_s"] = None
-        if f["integra"]:
-            f["duracao_s"] = (datetime.fromisoformat(f["fechou"]) -
-                               datetime.fromisoformat(f["abriu"])).total_seconds()
-    return {"fitas": list(fitas.values()), "total_fitas": len(fitas),
-            "fitas_integras": sum(f["integra"] for f in fitas.values()),
+        if f["abriu"] and f["fechou"]:
+            try:
+                dt_abriu = datetime.fromisoformat(f["abriu"])
+                dt_fechou = datetime.fromisoformat(f["fechou"])
+            except ValueError:
+                continue
+            if dt_fechou >= dt_abriu:
+                f["integra"] = True
+                f["duracao_s"] = (dt_fechou - dt_abriu).total_seconds()
+    fitas_lista = list(fitas.values())
+    return {"fitas": fitas_lista, "total_fitas": len(fitas_lista),
+            "fitas_integras": sum(f["integra"] for f in fitas_lista),
+            "fitas_encerradas": sum(1 for f in fitas_lista if f["fechou"] is not None),
+            "fitas_sem_encerramento": sum(1 for f in fitas_lista if f["fechou"] is None),
+            "fitas_abandonadas": sum(1 for f in fitas_lista if f["desfecho"] == "abandonada"),
             "sondas_excluidas": sondas,
             "documentos": [{"especie": k[0], "chave": k[1], "cadeira": k[2],
                              "sessao_id": k[3], "leituras": n} for k, n in docs.items()],

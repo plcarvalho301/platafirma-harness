@@ -129,6 +129,7 @@ def _gravar_texto_atomico(destino: Path, texto: str) -> None:
             arq.write(texto)
             arq.flush()
             os.fsync(arq.fileno())
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, destino)
     except BaseException:
         try:
