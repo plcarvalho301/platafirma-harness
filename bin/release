@@ -2286,7 +2286,7 @@ cmd_promover() {
       --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
-      -*) printf 'release: erro: opção desconhecida: %s\n' "$1" >&2; uso_texto; exit 2 ;;
+      -*) FLAG_RECUSADA="$1"; printf 'release: erro: opção desconhecida: %s\n' "$1" >&2; uso_texto; exit 2 ;;
       *)
         if [ -z "$repo" ]; then repo="$1"
         elif [ -z "$rev" ]; then rev="$1"
@@ -3016,7 +3016,8 @@ cmd_expurgar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --ver) ver=1; shift ;;
-      *) FLAG_RECUSADA="$1"; printf 'release: erro: opção desconhecida em expurgar: %s\n' "$1" >&2; uso_texto; exit 2 ;;
+      -*) ajuda_recusar_flag release expurgar "$1" ;;
+      *) ajuda_recusar_uso release expurgar --recebido "$1" ;;
     esac
   done
   expurgar_fosseis "$ver"
@@ -3059,8 +3060,6 @@ case "$cmd" in
     printf '%s\n' "$rc_i" > "$(imagem_marca "$1" "$2" "$3")" 2>/dev/null || true
     exit "$rc_i" ;;
   *)
-    printf 'release: erro: ato desconhecido '\''%s'\''\n' "$cmd" >&2
-    printf 'atos: estado · listar · ler · procurar · conferir · telas · promover · migrar\n' >&2
     ajuda_recusar_ato release "$cmd"
     ;;
 esac

@@ -45,7 +45,9 @@ import terceiros_olaria
 from .degraus import (
     TETO_ATO_BYTES,
     TETO_VERBO_BYTES,
+    OpcoesCarregamentoEspecificacao,
     construir_especificacao,
+    ficha_verbo_legivel_na_casa,
     gravar_texto_atomico,
     montar_ajuda_ato,
     montar_ajuda_verbo,
@@ -108,6 +110,7 @@ class ContextoCompilacao:
     catalogo_atos: Mapping[str, Any]
     porta_dados: Mapping[str, Any]
     fichario: DadosFicharioAjuda
+    casa_dir: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,12 +449,16 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
     frase_gat = _frase_do_gatilho(ctx.fichario.gatilhos, slug)
     ficha_verbo = ctx.fichario.verbos.get(slug)
     classes_ficha = _lista_ligacao(ficha_verbo, "alcanca") if ficha_verbo else None
+    tem_ficha = bool(ficha_verbo is not None and ficha_verbo_legivel_na_casa(slug, ctx.casa_dir))
     espec = construir_especificacao(
         bruto,
         ctx.catalogo_atos,
         ctx.porta_dados,
-        frase_override=frase_gat or None,
-        classes_override=classes_ficha if (bruto.get("multiclasse") and classes_ficha) else None,
+        opcoes=OpcoesCarregamentoEspecificacao(
+            frase=frase_gat or None,
+            classes=classes_ficha if (bruto.get("multiclasse") and classes_ficha) else None,
+            tem_ficha=tem_ficha,
+        ),
     )
 
     erros.extend(_conferir_contra_executavel(ctx.arvore, slug, [a.nome for a in espec.atos]))
@@ -484,6 +491,7 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
     corpo_sem_proc: dict[str, Any] = {
         "verbo": slug,
         "frase": espec.frase,
+        "tem_ficha": espec.tem_ficha,
         "classes": list(espec.classes),
         "ajuda_verbo": ajuda_verbo,
         "ajuda_atos": ajuda_atos,

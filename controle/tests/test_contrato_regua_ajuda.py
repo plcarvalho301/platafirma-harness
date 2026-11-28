@@ -21,6 +21,7 @@ from ajuda.degraus import (
     TETO_ATO_BYTES,
     TETO_VERBO_BYTES,
     carregar_especificacao_fontes,
+    ficha_verbo_legivel_na_casa,
     gravar_texto_atomico,
 )
 from ajuda.servir import avaliar_pedido_ajuda
@@ -88,6 +89,12 @@ def _extrair_recusa_ultima_linha(stderr: str) -> dict[str, str]:
     return erro
 
 
+def _afirmar_ponteiro_ficha_coerente(verbo: str, stdout: str) -> None:
+    linha_ficha = f"ficha: busca ler verbo:{verbo}"
+    esperado = ficha_verbo_legivel_na_casa(verbo)
+    assert (linha_ficha in stdout) is esperado
+
+
 def test_ha_pelo_menos_release_em_registro_verbos() -> None:
     assert "release" in VERBOS_MIGRADOS
 
@@ -99,7 +106,7 @@ def test_degrau_1_verbo_sai_0_em_stdout_abaixo_de_4096_bytes(verbo: str) -> None
         assert res.returncode == 0, f"{verbo} {marca} saiu {res.returncode}: {res.stderr}"
         assert res.stdout.strip() != ""
         assert len(res.stdout.encode("utf-8")) < TETO_VERBO_BYTES
-        assert f"ficha: busca ler verbo:{verbo}" in res.stdout
+        _afirmar_ponteiro_ficha_coerente(verbo, res.stdout)
 
 
 def _afirmar_isolamento_degrau_2(verbo: str) -> None:
@@ -110,6 +117,7 @@ def _afirmar_isolamento_degrau_2(verbo: str) -> None:
         assert res.returncode == 0, f"{verbo} {ato.nome} --help saiu {res.returncode}: {res.stderr}"
         assert len(res.stdout.encode("utf-8")) < TETO_ATO_BYTES
         assert f"uso: {verbo} {ato.nome}" in res.stdout
+        _afirmar_ponteiro_ficha_coerente(verbo, res.stdout)
         for outro in espec.atos:
             if outro.nome != ato.nome:
                 assert f"uso: {verbo} {outro.nome}" not in res.stdout
@@ -130,6 +138,7 @@ def test_ato_e_flag_inexistentes_saem_2_em_seis_campos_sem_ajuda_inteira(verbo: 
     assert r_ato.stdout == ""
     assert marcador_ajuda_inteira not in r_ato.stderr
     erro_ato = _extrair_recusa_ultima_linha(r_ato.stderr)
+    assert erro_ato["proximo"] == ""
     _conferir_proximo_sem_ajuda_nua(verbo, erro_ato["proximo"])
 
     primeiro_ato = espec.atos[0].nome
@@ -138,6 +147,7 @@ def test_ato_e_flag_inexistentes_saem_2_em_seis_campos_sem_ajuda_inteira(verbo: 
     assert r_flag.stdout == ""
     assert marcador_ajuda_inteira not in r_flag.stderr
     erro_flag = _extrair_recusa_ultima_linha(r_flag.stderr)
+    assert erro_flag["proximo"] == f"{verbo} {primeiro_ato} --help"
     _conferir_proximo_sem_ajuda_nua(verbo, erro_flag["proximo"])
 
 

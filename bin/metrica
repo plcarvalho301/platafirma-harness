@@ -106,11 +106,33 @@ LEITURA = ("ler_arquivo", "read_file")
 LOTE = ("malote", "run_command")
 SEM_ATO = (*LEITURA, "write_file", "monta_sessao", "monta-sessao", "sessao", *LOTE)
 
-def _tem_registro_verbo(tool):
+_ATO_ATUAL = ""
+_CACHE_META_VERBO = {}
+
+
+def _meta_registro_verbo(tool):
     if not tool or not isinstance(tool, str):
-        return False
+        return False, False
     raiz = os.environ.get("PF_HARNESS_DIR", "").strip() or _RAIZ_REPO
-    return os.path.isfile(os.path.join(raiz, "registro", "verbos", f"{tool}.yaml"))
+    chave = (raiz, tool)
+    if chave in _CACHE_META_VERBO:
+        return _CACHE_META_VERBO[chave]
+    caminho = os.path.join(raiz, "registro", "verbos", f"{tool}.yaml")
+    tem_reg = False
+    tem_ato_padrao = False
+    try:
+        with open(caminho, encoding="utf-8", errors="replace") as fh:
+            tem_reg = True
+            for linha in fh:
+                s = linha.strip()
+                if s.startswith("ato_padrao:"):
+                    val = s.split(":", 1)[1].strip().strip("\"'")
+                    tem_ato_padrao = bool(val)
+                    break
+    except OSError:
+        tem_reg = False
+    _CACHE_META_VERBO[chave] = (tem_reg, tem_ato_padrao)
+    return tem_reg, tem_ato_padrao
 
 
 def _tokens_args(reg):
@@ -125,9 +147,9 @@ def _tokens_args(reg):
 def tipo_ajuda(reg):
     """Classifica o giro de ajuda em `'verbo'`, `'ato'` ou `None`.
 
-    Quando o verbo já tem arquivo em `registro/verbos/<tool>.yaml`, chamada sem ato que sai 0
-    (além de 2 em logs anteriores) conta como ajuda do verbo; verbos ainda sem arquivo mantêm
-    a regra de ato vazio com saída 2. Chamada com ato e `--help`/`--ajuda` conta como ajuda do ato.
+    Quando o verbo já tem arquivo em `registro/verbos/<tool>.yaml` e não declara `ato_padrao`,
+    chamada sem ato que sai 0 (além de 2 em logs anteriores) conta como ajuda do verbo; verbos
+    com `ato_padrao` ou ainda sem arquivo contam ato vazio apenas quando saem 2 ou trazem flag.
     """
     if reg.get("evento") in ("sem_verbo", "consulta") or reg.get("tool") in SEM_ATO:
         return None
@@ -140,7 +162,8 @@ def tipo_ajuda(reg):
             alvos = [t for t in toks if t not in AJUDA and not t.startswith("-")]
             return "ato" if alvos else "verbo"
         ec = reg.get("exit_code")
-        if _tem_registro_verbo(reg.get("tool")):
+        tem_reg, tem_ato_padrao = _meta_registro_verbo(reg.get("tool"))
+        if tem_reg and not tem_ato_padrao:
             return "verbo" if ec in (0, 2) else None
         return "verbo" if ec == 2 else None
 
@@ -1325,9 +1348,12 @@ def erro_gracioso(oque, correcoes, codigo, *, ato=""):
     for linha in correcoes:
         sys.stderr.write(f"  {linha}\n")
     if codigo == 2:
-        partes = str(oque).split()
-        cand = partes[1].rstrip(":") if len(partes) > 1 and partes[0].rstrip(":") == VERBO else ""
-        ato_ref = ato or (cand if cand in ATOS else ATOS[0])
+        ato_cand = ato or _ATO_ATUAL
+        if not ato_cand:
+            partes = str(oque).split()
+            cand = partes[1].rstrip(":") if len(partes) > 1 and partes[0].rstrip(":") == VERBO else ""
+            ato_cand = cand if cand in ATOS else ""
+        ato_ref = ato_cand or ATOS[0]
         rec = construir_recusa_uso(
             VERBO,
             ato_ref,
@@ -1479,6 +1505,8 @@ def _da_particao(ato, args, dias, rotulo, dia, hoje):
 
 
 def main(argv):
+    global _ATO_ATUAL  # noqa: PLW0603
+    _ATO_ATUAL = ""
     rc_ajuda = atender_ajuda_se_pedida(VERBO, argv[1:])
     if rc_ajuda is not None:
         return rc_ajuda
@@ -1489,6 +1517,7 @@ def main(argv):
             ato,
             diagnostico=f"erro: {VERBO}: ato desconhecido '{ato}'\ncorrija:\n  os atos: {', '.join(ATOS)}",
         )
+    _ATO_ATUAL = ato
 
     if ato in ("fitas", "documentos"):
         from _metrica.fitas import main as fitas_main

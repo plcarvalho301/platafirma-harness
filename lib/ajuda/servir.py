@@ -28,6 +28,7 @@ from leitura.recusa import Recusa, escrever_lista
 
 from .degraus import (
     EspecificacaoAjuda,
+    OpcoesCarregamentoEspecificacao,
     carregar_especificacao_fontes,
     montar_ajuda_ato,
     montar_ajuda_verbo,
@@ -110,11 +111,15 @@ def _carregar_contexto(verbo: str, arvore: Path | None = None) -> _ContextoVerbo
     compilado = _carregar_artefato_compilado(verbo, raiz)
     frase_comp = str(compilado.get("frase") or "").strip() if compilado else None
     classes_comp = compilado.get("classes") if compilado and isinstance(compilado.get("classes"), list) else None
+    tem_ficha_comp = bool(compilado["tem_ficha"]) if compilado and "tem_ficha" in compilado else None
     espec, verbo_dados, catalogo_atos = carregar_especificacao_fontes(
         verbo,
         raiz,
-        frase_override=frase_comp or None,
-        classes_override=classes_comp,
+        opcoes=OpcoesCarregamentoEspecificacao(
+            frase=frase_comp or None,
+            classes=classes_comp,
+            tem_ficha=tem_ficha_comp,
+        ),
     )
     return _ContextoVerbo(
         raiz=raiz,
@@ -147,7 +152,7 @@ def _mesclar_mapa_strings(comuns: Any, proprias: Any) -> dict[str, str]:
 
 
 def _sugerir_ato(recebido: str, ctx: _ContextoVerbo) -> tuple[str, bool]:
-    """Devolve `(ato_sugerido, veio_de_variante)` pertencente ao verbo."""
+    """Devolve `(ato_sugerido, veio_de_variante)` pertencente ao verbo, ou `("", False)` sem sugestão."""
     nomes_atos = [a.nome for a in ctx.espec.atos]
     variantes = _mesclar_mapa_strings(
         ctx.catalogo_atos.get("variantes_comuns"),
@@ -159,9 +164,7 @@ def _sugerir_ato(recebido: str, ctx: _ContextoVerbo) -> tuple[str, bool]:
     proximos = difflib.get_close_matches(recebido, nomes_atos, n=1, cutoff=0.6)
     if proximos:
         return proximos[0], False
-    if ctx.espec.ato_padrao and ctx.espec.ato_padrao in nomes_atos:
-        return ctx.espec.ato_padrao, False
-    return (nomes_atos[0] if nomes_atos else "ler"), False
+    return "", False
 
 
 def construir_recusa_ato(
@@ -174,7 +177,7 @@ def construir_recusa_ato(
     ctx = _carregar_contexto(verbo, arvore)
     nomes_atos = [a.nome for a in ctx.espec.atos]
     sugerido, eh_variante = _sugerir_ato(recebido, ctx)
-    ato_obj = ctx.espec.ato_por_nome(sugerido)
+    ato_obj = ctx.espec.ato_por_nome(sugerido) if sugerido else None
 
     if eh_variante and ato_obj is not None and ato_obj.escrita:
         return Recusa(
@@ -188,14 +191,15 @@ def construir_recusa_ato(
         )
 
     lista_atos = ", ".join(nomes_atos)
-    detalhe_sugestao = f" (você quis dizer '{sugerido}'?)" if eh_variante else ""
+    detalhe_sugestao = f" (você quis dizer '{sugerido}'?)" if sugerido else ""
+    proximo = f"{verbo} {sugerido} --help" if sugerido else ""
     return Recusa(
         codigo="ato-desconhecido",
         onde=f"{verbo} <ato>",
         recebido=recebido or "(ausente)",
         regra=f"O primeiro argumento posicional precisa ser um ato declarado por {verbo}.",
         cura=f"Escolha um ato válido de {verbo}{detalhe_sugestao}: {lista_atos}.",
-        proximo=f"{verbo} {sugerido} --help",
+        proximo=proximo,
         saida=SAIDA_USO,
     )
 
@@ -392,9 +396,8 @@ def emitir_resposta(resp: RespostaDespacho, *, diagnostico_stderr: str = "") -> 
     return resp.saida
 
 
-def _emitir_recusa(verbo: str, rec: Recusa, diagnostico: str = "") -> int:
-    diag = diagnostico or f"{verbo}: erro ({rec.codigo}): {rec.cura}"
-    return emitir_resposta(RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec), diagnostico_stderr=diag)
+def _emitir_recusa(rec: Recusa, diagnostico: str = "") -> int:
+    return emitir_resposta(RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec), diagnostico_stderr=diagnostico)
 
 
 def atender_ajuda_se_pedida(verbo: str, argv: Sequence[str], *, arvore: Path | None = None) -> int | None:
@@ -402,13 +405,12 @@ def atender_ajuda_se_pedida(verbo: str, argv: Sequence[str], *, arvore: Path | N
     resp = avaliar_pedido_ajuda(verbo, argv, arvore=arvore)
     if not resp.atendido:
         return None
-    diag = f"{verbo}: erro ({resp.recusa.codigo}): {resp.recusa.cura}" if resp.recusa is not None else ""
-    return emitir_resposta(resp, diagnostico_stderr=diag)
+    return emitir_resposta(resp)
 
 
 def recusar_ato(verbo: str, recebido: str, *, diagnostico: str = "", arvore: Path | None = None) -> int:
     """Emite recusa estruturada de saída 2 para ato desconhecido ou variante em escrita."""
-    return _emitir_recusa(verbo, construir_recusa_ato(verbo, recebido, arvore=arvore), diagnostico)
+    return _emitir_recusa(construir_recusa_ato(verbo, recebido, arvore=arvore), diagnostico)
 
 
 def recusar_flag(
@@ -420,7 +422,7 @@ def recusar_flag(
     arvore: Path | None = None,
 ) -> int:
     """Emite recusa estruturada de saída 2 para opção desconhecida."""
-    return _emitir_recusa(verbo, construir_recusa_flag(verbo, ato, flag_recebida, arvore=arvore), diagnostico)
+    return _emitir_recusa(construir_recusa_flag(verbo, ato, flag_recebida, arvore=arvore), diagnostico)
 
 
 def recusar_uso(
@@ -432,7 +434,7 @@ def recusar_uso(
 ) -> int:
     """Emite recusa estruturada de saída 2 para erro de forma/argumento."""
     det = detalhe or DetalheRecusaUso()
-    return _emitir_recusa(verbo, construir_recusa_uso(verbo, ato, det, arvore=arvore), det.diagnostico)
+    return _emitir_recusa(construir_recusa_uso(verbo, ato, det, arvore=arvore), det.diagnostico)
 
 
 def _separar_traco(argv: Sequence[str]) -> tuple[list[str], list[str]]:

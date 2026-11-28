@@ -97,6 +97,7 @@ def _arvore_ficticia(tmp_path: Path, *, compilado: bool = False) -> Path:
                 {
                     "verbo": "exemplo",
                     "frase": "opera itens de demonstração",
+                    "tem_ficha": False,
                     "ajuda_verbo": resp_v.stdout,
                     "ajuda_atos": {"listar": resp_l.stdout, "promover": resp_p.stdout},
                 },
@@ -107,43 +108,56 @@ def _arvore_ficticia(tmp_path: Path, *, compilado: bool = False) -> Path:
     return tmp_path
 
 
-def test_degrau_1_e_degrau_2_respeitam_tetos_e_isolam_ato() -> None:
-    espec = EspecificacaoAjuda(
+def test_degrau_1_e_degrau_2_respeitam_tetos_isolam_ato_e_condicionam_ficha() -> None:
+    atos = (
+        EntradaAto(
+            nome="listar",
+            resumo="lista os itens gravados",
+            uso=("exemplo listar [--json]",),
+            flags=(ItemFlag(flag="--json", resumo="emite JSON"),),
+            exemplo="exemplo listar",
+        ),
+        EntradaAto(
+            nome="promover",
+            resumo="publica revisão verificada",
+            uso=("exemplo promover <alvo>", "exemplo promover --reconstruir <alvo>"),
+            flags=(ItemFlag(flag="--reconstruir", resumo="recompõe artefatos"),),
+            exemplo="exemplo promover app",
+            escrita=True,
+        ),
+    )
+    espec_com_ficha = EspecificacaoAjuda(
         verbo="exemplo",
         frase="opera itens de demonstração",
-        atos=(
-            EntradaAto(
-                nome="listar",
-                resumo="lista os itens gravados",
-                uso=("exemplo listar [--json]",),
-                flags=(ItemFlag(flag="--json", resumo="emite JSON"),),
-                exemplo="exemplo listar",
-            ),
-            EntradaAto(
-                nome="promover",
-                resumo="publica revisão verificada",
-                uso=("exemplo promover <alvo>", "exemplo promover --reconstruir <alvo>"),
-                flags=(ItemFlag(flag="--reconstruir", resumo="recompõe artefatos"),),
-                exemplo="exemplo promover app",
-                escrita=True,
-            ),
-        ),
+        atos=atos,
         exemplos=("exemplo listar", "exemplo promover app"),
+        tem_ficha=True,
     )
-    texto_v = montar_ajuda_verbo(espec)
+    texto_v = montar_ajuda_verbo(espec_com_ficha)
     assert len(texto_v.encode("utf-8")) < TETO_VERBO_BYTES
     assert "exemplo — opera itens de demonstração" in texto_v
     assert "detalhe do ato: exemplo <ato> --help" in texto_v
     assert "ficha: busca ler verbo:exemplo" in texto_v
     assert "--reconstruir" not in texto_v
 
-    texto_p = montar_ajuda_ato(espec, "promover")
+    texto_p = montar_ajuda_ato(espec_com_ficha, "promover")
     assert texto_p is not None
     assert len(texto_p.encode("utf-8")) < TETO_ATO_BYTES
     assert "uso: exemplo promover <alvo>\n     exemplo promover --reconstruir <alvo>" in texto_p
     assert "--reconstruir" in texto_p
+    assert "ficha: busca ler verbo:exemplo" in texto_p
     assert "exemplo listar" not in texto_p
-    assert montar_ajuda_ato(espec, "inexistente") is None
+    assert montar_ajuda_ato(espec_com_ficha, "inexistente") is None
+
+    espec_sem_ficha = EspecificacaoAjuda(
+        verbo="exemplo",
+        frase="opera itens de demonstração",
+        atos=atos,
+        exemplos=("exemplo listar",),
+        tem_ficha=False,
+    )
+    assert "ficha:" not in montar_ajuda_verbo(espec_sem_ficha)
+    assert "ficha:" not in (montar_ajuda_ato(espec_sem_ficha, "promover") or "")
 
 
 def test_servir_sem_artefato_monta_offline_com_aviso_e_com_artefato_cala_aviso(tmp_path: Path) -> None:
@@ -151,6 +165,7 @@ def test_servir_sem_artefato_monta_offline_com_aviso_e_com_artefato_cala_aviso(t
     sem_comp = avaliar_pedido_ajuda("exemplo", ["--help"], arvore=arvore)
     assert sem_comp.atendido and sem_comp.saida == 0
     assert "exemplo — opera itens de demonstração" in sem_comp.stdout
+    assert "ficha:" not in sem_comp.stdout
     assert "ausente; servindo das fontes locais" in sem_comp.stderr
     assert sem_comp.stderr.count("\n") == 1
 
@@ -166,7 +181,7 @@ def test_servir_sem_artefato_monta_offline_com_aviso_e_com_artefato_cala_aviso(t
     assert "exemplo listar" not in ato_comp.stdout
 
 
-def test_recusas_de_uso_saem_2_em_seis_campos_e_apontam_ajuda_do_ato(tmp_path: Path) -> None:
+def test_recusas_de_uso_deixam_proximo_vazio_sem_sugestao_e_apontam_ato_quando_proximo(tmp_path: Path) -> None:
     arvore = _arvore_ficticia(tmp_path, compilado=True)
 
     resp_inex = avaliar_pedido_ajuda("exemplo", ["banana", "--help"], arvore=arvore)
@@ -174,8 +189,13 @@ def test_recusas_de_uso_saem_2_em_seis_campos_e_apontam_ajuda_do_ato(tmp_path: P
     assert resp_inex.stdout == ""
     assert resp_inex.recusa is not None
     assert resp_inex.recusa.codigo == "ato-desconhecido"
-    assert resp_inex.recusa.proximo != "exemplo --help"
-    assert resp_inex.recusa.proximo.endswith(" --help")
+    assert resp_inex.recusa.proximo == ""
+    assert "listar, promover" in resp_inex.recusa.cura
+
+    rec_perto = construir_recusa_ato("exemplo", "lista", arvore=arvore)
+    assert rec_perto.codigo == "ato-desconhecido"
+    assert rec_perto.proximo == "exemplo listar --help"
+    assert "você quis dizer 'listar'?" in rec_perto.cura
 
     rec_var = construir_recusa_ato("exemplo", "subir", arvore=arvore)
     assert rec_var.codigo == "variante-em-escrita"
@@ -247,12 +267,14 @@ esac
 
     r_err = subprocess.run([str(script), "desconhecido"], capture_output=True, text=True, env=env_ok, timeout=10, check=False)
     assert r_err.returncode == 2
-    ultima = json.loads(r_err.stderr.strip().splitlines()[-1])
+    linhas_err = [ln for ln in r_err.stderr.splitlines() if ln.strip()]
+    assert len(linhas_err) == 1
+    ultima = json.loads(linhas_err[-1])
     erro = ultima["erro"]
     assert isinstance(erro, dict)
     for campo in ("codigo", "onde", "recebido", "regra", "cura", "proximo"):
         assert campo in erro
-    assert erro["proximo"] != "exemplo --help"
+    assert erro["proximo"] == ""
 
     env_sem_py = {**env_ok, "PF_AJUDA_PYTHON": str(tmp_path / "python-inexistente")}
     r_dep = subprocess.run([str(script), "--help"], capture_output=True, text=True, env=env_sem_py, timeout=10, check=False)

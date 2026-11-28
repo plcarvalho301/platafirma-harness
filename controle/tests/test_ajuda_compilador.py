@@ -70,30 +70,52 @@ def _montar_arvore_base(tmp_path: Path) -> Path:
             "sem-alcance": {"descricao": "verbo ainda sem alcanca · atos: ler"},
         }
     }
-    gravar_texto_atomico(arvore / "registro" / "porta.yaml", yaml.safe_dump(porta, allow_unicode=True))
+    gravar_texto_atomico(arvore / "registro/porta.yaml", yaml.safe_dump(porta, allow_unicode=True))
     return arvore
 
 
-def test_compila_release_e_mapa_listando_verbo_sem_ficha_sem_falhar(tmp_path: Path) -> None:
+def test_compila_release_e_mapa_condicionando_linha_de_ficha_a_existencia(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     arvore = _montar_arvore_base(tmp_path)
-    saida_dir = tmp_path / "saida_ajuda"
+    casa_vazia = tmp_path / "casa_sem_md"
+    casa_vazia.mkdir()
+    monkeypatch.setenv("PF_CASA_DIR", str(casa_vazia))
+
+    saida_sem_md = tmp_path / "saida_sem_md"
     res = compilar_ajuda(
         arvore=arvore,
         sha="abc1234567890",
-        saida_dir=saida_dir,
+        saida_dir=saida_sem_md,
         consultar_fichario=_fichario_falso,
     )
     assert res.verbos_compilados == ("release",)
     assert "sem-ficha" in res.sem_ficha
     assert "sem-alcance" in res.sem_alcanca
 
-    artefato = yaml.safe_load((saida_dir / "release.yaml").read_text(encoding="utf-8"))
-    assert artefato["procedencia"]["fornada"] == "01a22327-aeb7-77d4-9ab9-438f1db732be"
-    assert len(artefato["ajuda_verbo"].encode("utf-8")) <= TETO_VERBO_BYTES
-    for texto_ato in artefato["ajuda_atos"].values():
+    artefato_sem = yaml.safe_load((saida_sem_md / "release.yaml").read_text(encoding="utf-8"))
+    assert artefato_sem["procedencia"]["fornada"] == "01a22327-aeb7-77d4-9ab9-438f1db732be"
+    assert artefato_sem["tem_ficha"] is False
+    assert "ficha:" not in artefato_sem["ajuda_verbo"]
+    assert len(artefato_sem["ajuda_verbo"].encode("utf-8")) <= TETO_VERBO_BYTES
+    for texto_ato in artefato_sem["ajuda_atos"].values():
+        assert "ficha:" not in texto_ato
         assert len(texto_ato.encode("utf-8")) <= TETO_ATO_BYTES
 
-    mapa = yaml.safe_load((saida_dir / "mapa.yaml").read_text(encoding="utf-8"))
+    gravar_texto_atomico(casa_vazia / "referencias" / "instancias" / "verbo" / "release.md", "# Release\n")
+    saida_com_md = tmp_path / "saida_com_md"
+    compilar_ajuda(
+        arvore=arvore,
+        sha="abc1234567890",
+        saida_dir=saida_com_md,
+        consultar_fichario=_fichario_falso,
+    )
+    artefato_com = yaml.safe_load((saida_com_md / "release.yaml").read_text(encoding="utf-8"))
+    assert artefato_com["tem_ficha"] is True
+    assert "ficha: busca ler verbo:release" in artefato_com["ajuda_verbo"]
+
+    mapa = yaml.safe_load((saida_com_md / "mapa.yaml").read_text(encoding="utf-8"))
     assert mapa["verbos"]["release"]["alcanca"] == ["componente", "release", "repositorio"]
 
 
@@ -155,7 +177,7 @@ def test_ensaio_valida_e_sai_0_sem_gravar(tmp_path: Path, monkeypatch: pytest.Mo
     assert not saida_dir.exists()
 
 
-def test_bin_release_serve_degraus_e_recusa_estruturada() -> None:
+def test_bin_release_serve_degraus_e_recusas_sem_duplicidade() -> None:
     bin_rel = RAIZ / "bin" / "release"
     env = {**os.environ, "PF_HARNESS_DIR": str(RAIZ), "PF_AJUDA_PYTHON": sys.executable}
 
@@ -172,9 +194,21 @@ def test_bin_release_serve_degraus_e_recusa_estruturada() -> None:
 
     r_rec = subprocess.run([str(bin_rel), "banana"], capture_output=True, text=True, env=env, timeout=10, check=False)
     assert r_rec.returncode == 2
-    ultima = json.loads(r_rec.stderr.strip().splitlines()[-1])
+    linhas_rec = [ln for ln in r_rec.stderr.splitlines() if ln.strip()]
+    assert len(linhas_rec) == 1
+    assert "atos: estado · listar" not in r_rec.stderr
+    ultima = json.loads(linhas_rec[-1])
     assert ultima["erro"]["codigo"] == "ato-desconhecido"
-    assert ultima["erro"]["proximo"] != "release --help"
+    assert ultima["erro"]["proximo"] == ""
+    assert "expurgar" in ultima["erro"]["cura"] and "despachar" in ultima["erro"]["cura"]
+
+    r_exp = subprocess.run([str(bin_rel), "expurgar", "--banana"], capture_output=True, text=True, env=env, timeout=10, check=False)
+    assert r_exp.returncode == 2
+    linhas_exp = [ln for ln in r_exp.stderr.splitlines() if ln.strip()]
+    assert len(linhas_exp) == 1
+    erro_exp = json.loads(linhas_exp[-1])["erro"]
+    assert erro_exp["codigo"] == "flag-desconhecida"
+    assert erro_exp["proximo"] == "release expurgar --help"
 
 
 def test_classes_extraidas_renderizam_apenas_classe_pedida() -> None:

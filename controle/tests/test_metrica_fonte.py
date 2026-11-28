@@ -902,3 +902,21 @@ def test_ajuda_saida_0_em_verbo_migrado_separa_verbo_e_ato_e_bytes(monkeypatch, 
     r_tat = json_de(out_tat)
     assert r_tat["custo"]["bytes_ajuda_verbo"] == 1210
     assert r_tat["custo"]["bytes_ajuda_ato"] == 420
+
+
+def test_erro_gracioso_preserva_ato_atual_e_tipo_ajuda_ignora_ato_padrao(monkeypatch, capsys, tmp_path):
+    """`metrica verbos --desde 2026-13-01` aponta `metrica verbos --help`; verbo com `ato_padrao` não infla `ajuda_verbo`."""
+    cod_err, _, err_txt = roda(monkeypatch, capsys, ApiFalsa(), "verbos", "--desde", "2026-13-01")
+    assert cod_err == 2
+    rec = json.loads(err_txt.strip().splitlines()[-1])["erro"]
+    assert rec["onde"] == "metrica verbos"
+    assert rec["proximo"] == "metrica verbos --help"
+
+    raiz_falsa = tmp_path / "harness_falso"
+    verbos_dir = raiz_falsa / "registro" / "verbos"
+    verbos_dir.mkdir(parents=True)
+    (verbos_dir / "com-padrao.yaml").write_text("verbo: com-padrao\nato_padrao: ver\n", encoding="utf-8")
+    monkeypatch.setenv("PF_HARNESS_DIR", str(raiz_falsa))
+    m._CACHE_META_VERBO.clear()
+    giro_exec = {"tool": "com-padrao", "ato": None, "exit_code": 0}
+    assert m.tipo_ajuda(giro_exec) is None

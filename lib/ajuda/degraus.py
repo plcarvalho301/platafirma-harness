@@ -55,6 +55,7 @@ class EspecificacaoAjuda:
     ato_padrao: str = ""
     multiclasse: bool = False
     classes: tuple[str, ...] = ()
+    tem_ficha: bool = False
 
     def ato_por_nome(self, nome: str) -> EntradaAto | None:
         """Localiza o ato declarado pelo nome exato, ou devolve None."""
@@ -88,8 +89,9 @@ def montar_ajuda_verbo(espec: EspecificacaoAjuda) -> str:
         for ex in espec.exemplos[:2]:
             linhas.append(f"  {ex}")
 
-    linhas.append("")
-    linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
+    if espec.tem_ficha:
+        linhas.append("")
+        linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
     return "\n".join(linhas) + "\n"
 
 
@@ -117,8 +119,9 @@ def montar_ajuda_ato(espec: EspecificacaoAjuda, nome_ato: str) -> str | None:
     linhas.append("")
     linhas.append("exemplo:")
     linhas.append(f"  {ato.exemplo}")
-    linhas.append("")
-    linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
+    if espec.tem_ficha:
+        linhas.append("")
+        linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
     return "\n".join(linhas) + "\n"
 
 
@@ -128,6 +131,19 @@ def _ler_yaml(caminho: Path) -> dict[str, Any]:
         raise RuntimeError(f"PyYAML indisponível ao ler {caminho}")
     bruto = _yaml.safe_load(caminho.read_text(encoding="utf-8"))
     return dict(bruto) if isinstance(bruto, Mapping) else {}
+
+
+def ficha_verbo_legivel_na_casa(verbo: str, casa_dir: Path | None = None) -> bool:
+    """Indica se `busca ler verbo:<verbo>` resolve documento na árvore publicada da casa."""
+    base = casa_dir
+    if base is None:
+        casa_env = os.environ.get("PF_CASA_DIR", "").strip()
+        if casa_env:
+            base = Path(casa_env)
+        else:
+            release_dir = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
+            base = release_dir / "casa"
+    return (base / "referencias" / "instancias" / "verbo" / f"{verbo}.md").is_file()
 
 
 def extrair_frase_porta(porta_dados: Mapping[str, Any], verbo: str) -> str:
@@ -219,20 +235,30 @@ def _expandir_atos_catalogo(
     return expandidos
 
 
+@dataclass(frozen=True, slots=True)
+class OpcoesCarregamentoEspecificacao:
+    """Sobreposições opcionais ao construir ou carregar a especificação de um verbo."""
+
+    frase: str | None = None
+    classes: Sequence[str] | None = None
+    tem_ficha: bool | None = None
+    casa_dir: Path | None = None
+
+
 def construir_especificacao(
     verbo_dados: Mapping[str, Any],
     catalogo_atos: Mapping[str, Any],
     porta_dados: Mapping[str, Any] | None = None,
     *,
-    frase_override: str | None = None,
-    classes_override: Sequence[str] | None = None,
+    opcoes: OpcoesCarregamentoEspecificacao | None = None,
 ) -> EspecificacaoAjuda:
     """Constrói `EspecificacaoAjuda` a partir dos dicionários já carregados."""
+    cfg = opcoes or OpcoesCarregamentoEspecificacao()
     verbo = str(verbo_dados.get("verbo") or "").strip()
     frase = (
-        (frase_override or "").strip()
-        or str(verbo_dados.get("resumo") or "").strip()
+        (cfg.frase or "").strip()
         or (extrair_frase_porta(porta_dados, verbo) if porta_dados is not None else "")
+        or str(verbo_dados.get("resumo") or "").strip()
         or f"opera o verbo {verbo}"
     )
 
@@ -280,11 +306,16 @@ def construir_especificacao(
         else ()
     )
 
-    classes_fonte = classes_override if classes_override is not None else (verbo_dados.get("classes") or ())
+    classes_fonte = cfg.classes if cfg.classes is not None else (verbo_dados.get("classes") or ())
     classes = (
         tuple(str(c).strip() for c in classes_fonte if str(c).strip())
         if isinstance(classes_fonte, Sequence) and not isinstance(classes_fonte, (str, bytes))
         else ()
+    )
+    tem_ficha = (
+        bool(cfg.tem_ficha)
+        if cfg.tem_ficha is not None
+        else bool(verbo_dados.get("tem_ficha", False))
     )
 
     return EspecificacaoAjuda(
@@ -295,6 +326,7 @@ def construir_especificacao(
         ato_padrao=str(verbo_dados.get("ato_padrao") or "").strip(),
         multiclasse=bool(verbo_dados.get("multiclasse", False)),
         classes=classes,
+        tem_ficha=tem_ficha,
     )
 
 
@@ -302,10 +334,10 @@ def carregar_especificacao_fontes(
     verbo: str,
     arvore: Path,
     *,
-    frase_override: str | None = None,
-    classes_override: Sequence[str] | None = None,
+    opcoes: OpcoesCarregamentoEspecificacao | None = None,
 ) -> tuple[EspecificacaoAjuda, dict[str, Any], dict[str, Any]]:
     """Carrega offline `registro/verbos/<verbo>.yaml`, `registro/atos.yaml` e `registro/porta.yaml`."""
+    cfg = opcoes or OpcoesCarregamentoEspecificacao()
     raiz = Path(arvore)
     verbo_path = raiz / "registro" / "verbos" / f"{verbo}.yaml"
     atos_path = raiz / "registro" / "atos.yaml"
@@ -314,12 +346,20 @@ def carregar_especificacao_fontes(
     verbo_dados = _ler_yaml(verbo_path)
     catalogo_atos = _ler_yaml(atos_path) if atos_path.is_file() else {}
     porta_dados = _ler_yaml(porta_path) if porta_path.is_file() else {}
+    tem_ficha = (
+        cfg.tem_ficha
+        if cfg.tem_ficha is not None
+        else ficha_verbo_legivel_na_casa(verbo, cfg.casa_dir)
+    )
     espec = construir_especificacao(
         verbo_dados,
         catalogo_atos,
         porta_dados,
-        frase_override=frase_override,
-        classes_override=classes_override,
+        opcoes=OpcoesCarregamentoEspecificacao(
+            frase=cfg.frase,
+            classes=cfg.classes,
+            tem_ficha=tem_ficha,
+        ),
     )
     return espec, verbo_dados, catalogo_atos
 
