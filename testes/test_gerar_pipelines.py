@@ -146,3 +146,70 @@ def test_olaria_indisponivel_levanta_erro_saida_3(tmp_path: Path) -> None:
 
     with pytest.raises(gerar.OlariaIndisponivel):
         gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327", consultar_fichario=_fora_do_ar)
+
+
+def test_compila_com_saidas_de_passo_e_escape_na_guarda(tmp_path: Path) -> None:
+    gerar = _carregar_gerar()
+    cfg = copy.deepcopy(_config_valida())
+    cfg["instrucoes"][0]["saidas"] = ["sha"]
+    cfg["instrucoes"][0]["guardas"][0]["substrato"] = "repositorio:{familia}/{ler-estado.sha}"
+    cfg["instrucoes"][0]["guardas"][0]["args"] = ["repositorio:{familia}", "--sha", "{ler-estado.sha}"]
+    cfg["instrucoes"][0]["guardas"][0]["em_veredito"]["escape"] = "segue"
+    cfg["instrucoes"].append(
+        {
+            "id": "promover-final",
+            "verbo": "release",
+            "ato": "estado",
+            "substrato": "repositorio:{familia}/{ler-estado.sha}",
+            "args": ["{ler-estado.sha}"],
+            "em_saida": {"0": "segue", "1": "para", "2": "para", "3": "para", "4": "para", "5": "para"},
+            "volta": "nenhuma",
+        }
+    )
+    arvore = _montar_arvore(tmp_path, "conferir-ar", cfg)
+    itens = gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327", consultar_fichario=_fichario_valido())
+    assert len(itens) == 1
+    compilado = yaml.safe_load((arvore / "registro" / "pipelines" / "conferir-ar.yaml").read_text(encoding="utf-8"))
+    assert compilado["instrucoes"][0]["saidas"] == ["sha"]
+    assert compilado["instrucoes"][0]["guardas"][0]["em_veredito"]["escape"] == "segue"
+
+
+@pytest.mark.parametrize(
+    ("mutador", "regra_esperada"),
+    [
+        (
+            lambda c: c["instrucoes"][0]["guardas"][0]["args"].append("{ler-estado.sha}"),
+            "saida-declarada",
+        ),
+        (
+            lambda c: c["instrucoes"][0]["args"].append("{passo-futuro.sha}"),
+            "saida-passo-anterior",
+        ),
+        (
+            lambda c: c["instrucoes"][0]["guardas"][0]["em_veredito"].update({"escape": "talvez"}),
+            "enum",
+        ),
+    ],
+)
+def test_recusa_saida_nao_declarada_ou_posterior_ou_escape_invalido(
+    tmp_path: Path, mutador: Any, regra_esperada: str
+) -> None:
+    gerar = _carregar_gerar()
+    cfg = copy.deepcopy(_config_valida())
+    cfg["instrucoes"].append(
+        {
+            "id": "passo-futuro",
+            "verbo": "release",
+            "ato": "estado",
+            "substrato": "repositorio:{familia}",
+            "args": ["{familia}"],
+            "saidas": ["sha"],
+            "em_saida": {"0": "segue", "1": "para", "2": "para", "3": "para", "4": "para", "5": "para"},
+            "volta": "nenhuma",
+        }
+    )
+    mutador(cfg)
+    arvore = _montar_arvore(tmp_path, "conferir-ar", cfg)
+    with pytest.raises(gerar.ErroCompilacaoPipeline) as exc:
+        gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327", consultar_fichario=_fichario_valido())
+    assert any(regra_esperada in e.formatar() for e in exc.value.erros)
