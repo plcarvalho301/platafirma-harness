@@ -129,9 +129,36 @@ def _digest_canonicamente(dados: Mapping[str, Any]) -> str:
     return hashlib.sha256(serializado.encode("utf-8")).hexdigest()
 
 
+def _indexar_fichas_olaria(classe: str, texto_yaml: str) -> tuple[str, dict[str, dict[str, Any]]]:
+    carregado = yaml.safe_load(texto_yaml) if texto_yaml else {}
+    if isinstance(carregado, list):
+        fichas_lista: Any = carregado
+    elif isinstance(carregado, Mapping):
+        fichas_lista = carregado.get("fichas") or ()
+    else:
+        fichas_lista = ()
+
+    indice: dict[str, dict[str, Any]] = {}
+    fornada_ficha = ""
+    prefixo = f"{classe}:"
+    if not isinstance(fichas_lista, Sequence) or isinstance(fichas_lista, (str, bytes)):
+        return fornada_ficha, indice
+
+    for item in fichas_lista:
+        if not isinstance(item, Mapping):
+            continue
+        chave = str(item.get("chave") or item.get("slug") or "")
+        slug = chave.removeprefix(prefixo)
+        if slug:
+            indice[slug] = dict(item)
+            if not fornada_ficha and item.get("versao"):
+                fornada_ficha = str(item["versao"])
+    return fornada_ficha, indice
+
+
 def _ler_classe_olaria(base_url: str, segredo: str, classe: str, prazo_s: float) -> tuple[str, dict[str, dict[str, Any]]]:
     url = base_url.rstrip("/") + "/ler"
-    corpo_req = json.dumps({"classe": classe, "fichas": True}).encode("utf-8")
+    corpo_req = json.dumps({"classe": classe, "chaves": [], "fichas": True}).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=corpo_req,
@@ -160,31 +187,14 @@ def _ler_classe_olaria(base_url: str, segredo: str, classe: str, prazo_s: float)
     except json.JSONDecodeError as exc:
         raise ErroOlariaIndisponivel(f"JSON inválido da Olaria em '{classe}'") from exc
 
-    texto_yaml = str(envelope.get("yaml") or "")
-    carregado = yaml.safe_load(texto_yaml) if texto_yaml else {}
-    fichas_lista = carregado.get("fichas") if isinstance(carregado, Mapping) else ()
-    indice: dict[str, dict[str, Any]] = {}
-    fornada_ficha = ""
-    prefixo = f"{classe}:"
-    if isinstance(fichas_lista, Sequence) and not isinstance(fichas_lista, (str, bytes)):
-        for item in fichas_lista:
-            if not isinstance(item, Mapping):
-                continue
-            chave = str(item.get("chave") or item.get("slug") or "")
-            slug = chave.removeprefix(prefixo)
-            if slug:
-                indice[slug] = dict(item)
-                if not fornada_ficha and item.get("versao"):
-                    fornada_ficha = str(item["versao"])
-
-    fornada = str(envelope.get("fornada") or fornada_ficha or "")
-    return fornada, indice
+    fornada_ficha, indice = _indexar_fichas_olaria(classe, str(envelope.get("yaml") or ""))
+    return str(envelope.get("fornada") or fornada_ficha or ""), indice
 
 
 def consultar_fichario_olaria(env: Mapping[str, str] | None = None) -> DadosFicharioAjuda:
     """Consulta `verbo`, `ato` e `gatilho` no serviço HTTP da Olaria."""
-    ambiente = env if env is not None else os.environ
-    segredo = terceiros_olaria._ler_segredo(ambiente)
+    ambiente = dict(env) if env is not None else dict(os.environ)
+    segredo = terceiros_olaria._ler_segredo("OLARIA_CHAVE", ambiente)
     if not segredo:
         raise ErroOlariaIndisponivel("segredo OLARIA_CHAVE ausente no ambiente e no cofre da instância")
     base_url = str(ambiente.get("OLARIA_URL") or OLARIA_URL_PADRAO).strip()

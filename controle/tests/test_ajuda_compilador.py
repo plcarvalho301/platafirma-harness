@@ -224,3 +224,19 @@ def test_classes_extraidas_renderizam_apenas_classe_pedida() -> None:
     assert "campos da ficha de verbo" in texto
     assert "campos da ficha de ato" not in texto
     assert texto_dos_campos(corpo, ("verbo",), prog="casa").endswith("\n")
+
+
+def test_consultar_fichario_olaria_passa_nome_e_ambiente_ao_segredo(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ajuda.gerar import consultar_fichario_olaria
+
+    chamadas: list[tuple[str, str]] = []
+
+    def _ler_falso(base_url: str, segredo: str, classe: str, prazo_s: float) -> tuple[str, dict[str, dict[str, str]]]:
+        assert segredo == "chave-teste"
+        chamadas.append((base_url, classe))
+        return "fornada-123", {f"x-{classe}": {"chave": f"{classe}:x-{classe}"}}
+
+    monkeypatch.setattr("ajuda.gerar._ler_classe_olaria", _ler_falso)
+    dados = consultar_fichario_olaria({"OLARIA_CHAVE": "chave-teste", "OLARIA_URL": "http://127.0.0.1:8103"})
+    assert dados.fornada == "fornada-123"
+    assert [c for _, c in chamadas] == ["verbo", "ato", "gatilho"]
