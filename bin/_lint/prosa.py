@@ -22,4 +22,8 @@ def verificar_prosa(
                             f"(especies tentadas: {', '.join(ESPECIES_REGUA)})")
 
     rev = lista.get("rev", 1)
-    return [], CHAVE_LISTA, rev
+    raise ValueError(
+        5,
+        f"indeterminavel — regua '{CHAVE_LISTA}@rev{rev}' nao tem detector mecanico; "
+        f"julgue por leitura com a skill prosa",
+    )

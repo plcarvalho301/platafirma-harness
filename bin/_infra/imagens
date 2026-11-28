@@ -164,8 +164,36 @@ def _shas_release() -> dict[str, str]:
     return shas
 
 
+_RE_COPY_UI = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", re.MULTILINE)
+
+
+def _tags_ui_dos_consumidores(raiz: Path) -> list[tuple[str, str]]:
+    """Retorna [(tag, nome_familia)] de todo Dockerfile em platafirma-*/current que usa platafirma/ui."""
+    if not raiz.is_dir():
+        return []
+    try:
+        familias = sorted(p for p in raiz.iterdir() if p.is_dir() and p.name.startswith("platafirma-"))
+    except OSError:
+        return []
+    achados: list[tuple[str, str]] = []
+    for fam in familias:
+        cur = fam / "current"
+        if not cur.is_dir():
+            continue
+        for df in cur.rglob("Dockerfile*"):
+            if not df.is_file() or any(p in (".git", "node_modules", ".venv") for p in df.parts):
+                continue
+            try:
+                txt = df.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for tag in _RE_COPY_UI.findall(txt):
+                achados.append((tag, fam.name))
+    return achados
+
+
 def _imagens_biblioteca_protegidas() -> dict[str, str]:
-    """Protege platafirma/ui:<versao> do current: usada em build (COPY --from), sem contêiner ativo."""
+    """Protege platafirma/ui:<versao> do current e dos consumidores em current: usada em build (COPY --from)."""
     raiz = Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma"))
     protegidas: dict[str, str] = {}
     for base in (raiz / "platafirma-ui" / "current", raiz / "current" / "ui"):
@@ -178,6 +206,8 @@ def _imagens_biblioteca_protegidas() -> dict[str, str]:
             versao = None
         if versao:
             protegidas[f"platafirma/ui:{versao}"] = "biblioteca:current"
+    for tag, fam_nome in _tags_ui_dos_consumidores(raiz):
+        protegidas.setdefault(f"platafirma/ui:{tag}", f"biblioteca:consumidor:{fam_nome}")
     return protegidas
 
 
