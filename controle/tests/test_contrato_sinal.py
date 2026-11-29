@@ -657,3 +657,53 @@ def test_borda_ingress_marca_fora_em_530_ou_1033_e_no_ar_em_302(tmp_path, monkey
     ingress.unlink()
     sem = sinal.do_borda_ingress()
     assert sem["estado"] == "sem-sinal"
+
+
+# --- DT 1345: autenticacao como ti e separacao entre servico fora (1) e falha interna da sonda (3) --
+
+
+def test_dt1345_sinal_service_declara_pf_cadeira_ti():
+    unit = (SINAL_PATH.parent.parent / "deploy-harness" / "sinal.service").read_text(encoding="utf-8")
+    assert "Environment=PF_CADEIRA=ti" in unit
+
+
+def test_dt1345_env_tarefas_injeta_ti_e_preserva_cadeira_explicitada(monkeypatch):
+    monkeypatch.delenv("PF_CADEIRA", raising=False)
+    assert sinal._env_tarefas()["PF_CADEIRA"] == "ti"
+    monkeypatch.setenv("PF_CADEIRA", "seguranca")
+    assert sinal._env_tarefas()["PF_CADEIRA"] == "seguranca"
+
+
+def test_dt1345_falha_ao_abrir_incidente_retorna_exit_3_e_nao_1(tmp_path, monkeypatch):
+    saida_arq = tmp_path / "servicos.json"
+    ant = {
+        "servicos": {
+            "borda-ingress": {
+                "estado": "fora",
+                "fora_desde": "2026-11-15T12:05:00+00:00",
+                "motivo": "HTTP 502",
+            }
+        },
+        "runtime": {"estado": "no-ar"},
+    }
+    saida_arq.write_text(json.dumps(ant), encoding="utf-8")
+    monkeypatch.setattr(sinal, "SAIDA", str(saida_arq))
+    monkeypatch.setattr(sinal, "sys", type("S", (), {"argv": ["sinal"], "stderr": sinal.sys.stderr})())
+    monkeypatch.setattr(
+        sinal,
+        "coleta",
+        lambda: {
+            "servicos": {"borda-ingress": {"estado": "fora", "motivo": "HTTP 502"}},
+            "runtime": {"estado": "no-ar"},
+        },
+    )
+    monkeypatch.setattr(sinal, "abre_incidente", lambda _n, _i: None)
+    monkeypatch.setattr(sinal, "passada_de_eventos_sem_derrubar", lambda _inicio: None)
+
+    rc_erro = sinal.main()
+    assert rc_erro == 3
+
+    # Quando o incidente ja esta aberto (ou abre com sucesso), servico fora volta a sair 1
+    monkeypatch.setattr(sinal, "abre_incidente", lambda _n, _i: "9901")
+    rc_fora = sinal.main()
+    assert rc_fora == 1

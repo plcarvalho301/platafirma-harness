@@ -152,7 +152,7 @@ operacoes:
     escrita: false
     resumo: confere citações e URLs de um relatório contra o manifesto custodiado
     uso:
-      - "pesquisar citacoes <relatorio> [--trabalho <slug>] [--md|--json]"
+      - "pesquisar citacoes <relatorio|-> [--trabalho <slug>] [--md|--json]"
     flags:
       - flag: "--trabalho <slug>"
         resumo: trabalho de custódia contra o qual conferir o relatório

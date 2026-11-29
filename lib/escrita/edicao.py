@@ -61,13 +61,19 @@ def _casar_janela_linhas(
 def _reindentar_bloco(
     depois_linhas: list[str], recuo_antes: str, recuo_alvo: str
 ) -> list[str]:
+    if recuo_antes == recuo_alvo:
+        return list(depois_linhas)
     saida: list[str] = []
     for ln in depois_linhas:
         if not ln.strip():
             saida.append("")
             continue
-        corpo = ln[len(recuo_antes) :] if recuo_antes and ln.startswith(recuo_antes) else ln
-        saida.append(recuo_alvo + corpo)
+        if recuo_antes and ln.startswith(recuo_antes):
+            saida.append(recuo_alvo + ln[len(recuo_antes) :])
+        elif not recuo_antes:
+            saida.append(recuo_alvo + ln)
+        else:
+            saida.append(ln)
     return saida
 
 

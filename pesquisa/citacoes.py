@@ -55,13 +55,21 @@ def _trecho_presente(trab: "M.Trabalho", n: int, trecho: str) -> bool:
     return False
 
 
-def citacoes(relatorio: str | Path, trab: "M.Trabalho") -> dict[str, Any]:
+def _ler_relatorio(relatorio: str | Path) -> str:
+    if str(relatorio) == "-":
+        import sys
+
+        return sys.stdin.read()
     caminho = Path(relatorio)
     if not caminho.exists():
         from .envelope import UsoInvalido
 
         raise UsoInvalido(f"relatorio-inexistente:{caminho}")
-    texto = caminho.read_text(encoding="utf-8")
+    return caminho.read_text(encoding="utf-8")
+
+
+def citacoes(relatorio: str | Path, trab: "M.Trabalho") -> dict[str, Any]:
+    texto = _ler_relatorio(relatorio)
 
     linhas = trab.linhas()
     por_n = _indexa(linhas)
