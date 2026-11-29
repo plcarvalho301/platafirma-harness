@@ -92,5 +92,10 @@ testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/m
 testes/test_verbo_ops.py | bin/ops bin/_ops/** registro/verbos/ops.yaml registro/porta.yaml lib/verificador/** lib/despacho/** lib/pipelines/**
 testes/test_ops_release_variante.py | bin/ops bin/release bin/_ops/** registro/porta.yaml
 testes/test_ops_infra_variante.py | bin/ops bin/infra bin/_ops/** registro/verbos/infra.yaml registro/porta.yaml registro/pecas.json
+testes/test_esteira_catraca.py | bin/_lint/esteira.py bin/_lint/lista.py
+testes/test_esteira_admissao.py | bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/testes.py
+testes/test_esteira_release.py | bin/_lint/esteira.py bin/_lint/esteira_release.py
+testes/test_esteira_cobertura.py | bin/_lint/esteira.py bin/_lint/esteira_cobertura.py
+testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/esteira_release.py bin/_lint/esteira_cobertura.py lib/verificador/tipos.py lib/verificador/executores/gabarito.py
 tests/test_dts_1405_1407_1500_1502.py | pesquisa/citacoes.py pesquisa/atos.py bin/pesquisar skills/pesquisa/SKILL.md lib/escrita/edicao.py registro/verbos/tarefas.yaml registro/verbos/pesquisar.yaml
 tests/test_dts_838_845_1331.py | bin/automacao bin/agente bin/expediente registro/verbos/automacao.yaml
