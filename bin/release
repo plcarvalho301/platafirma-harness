@@ -27,7 +27,12 @@ shift
 # nunca por marca de ambiente.
 case "$cmd" in
   promover)
-    prox="ops promover${*:+ $*}"
+    args_ops=()
+    for a in "$@"; do
+      [ "$a" = "--ensaio" ] && continue
+      args_ops+=("$a")
+    done
+    prox="ops promover${args_ops[*]:+ ${args_ops[*]}}"
     ops_variante_recusar_escrita release promover "$prox"
     ;;
   expurgar)

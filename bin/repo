@@ -5141,16 +5141,68 @@ PY
   return 0
 }
 
+# Resolve a fonte git confiável para `repo mover` (DT 1512): prioriza o forge declarado
+# em url_forge para que `@main` acompanhe a main do forge. Se o forge declarado não responder
+# e houver clone-base em $BANCADA/<repo>, confere se o clone-base não está atrás de seu
+# remote `origin` antes de aceitá-lo.
+_resolver_fonte_mover() {  # $1=orig_repo $2=orig_sha ; imprime URL/caminho da fonte ou morre
+  local orig_repo="$1" orig_sha="$2"
+  local orig_url; orig_url="$(url_forge "$orig_repo")"
+  if "$GIT" ls-remote --exit-code "$orig_url" "$orig_sha" >/dev/null 2>&1; then
+    printf '%s' "$orig_url"
+    return 0
+  fi
+  # SHA literal não aparece em ls-remote: testa se o forge responde (HEAD) antes de cair no local.
+  if [[ "$orig_sha" =~ ^[0-9a-fA-F]{7,40}$ ]] && "$GIT" ls-remote --exit-code "$orig_url" HEAD >/dev/null 2>&1; then
+    printf '%s' "$orig_url"
+    return 0
+  fi
+  local local_repo="$BANCADA/$orig_repo"
+  if [ -e "$local_repo/.git" ]; then
+    local remote_url=""
+    remote_url="$("$GIT" -C "$local_repo" remote get-url origin 2>/dev/null || true)"
+    if [ -n "$remote_url" ]; then
+      local forge_sha="" local_sha=""
+      forge_sha="$("$GIT" ls-remote "$remote_url" "refs/heads/$orig_sha" 2>/dev/null | awk 'NR==1 {print $1}')"
+      [ -n "$forge_sha" ] || forge_sha="$("$GIT" ls-remote "$remote_url" "$orig_sha" 2>/dev/null | awk 'NR==1 {print $1}')"
+      if [ -n "$forge_sha" ]; then
+        local_sha="$("$GIT" -C "$local_repo" rev-parse --verify "$orig_sha" 2>/dev/null || true)"
+        if [ "$local_sha" != "$forge_sha" ]; then
+          morre "clone-base $orig_repo@$orig_sha (${local_sha:0:7}) está atrás do forge (${forge_sha:0:7}); sincronize ou use o forge acessível" 3
+        fi
+        printf '%s' "$remote_url"
+        return 0
+      fi
+    fi
+    printf '%s' "$local_repo"
+    return 0
+  fi
+  printf '%s' "$orig_url"
+}
+
 # traz pasta ou arquivo de <origem>[@<sha>]:<caminho> para <destino>:<caminho> na bancada,
-# pronto para commit.
+# preservando modo do arquivo; com --com-historico traz a história filtrada via git-filter-repo
+# e a junta por merge sem o histórico do resto do repositório de origem (DT 1512).
 ato_mover() {
-  local orig_spec="${1:-}" dest_spec="${2:-}"
-  [ "$#" -eq 2 ] || morre "uso: repo mover <origem>[@<sha>]:<caminho> <destino>:<caminho>" 2
+  local com_historico=0
+  local -a pos=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --com-historico) com_historico=1; shift ;;
+      --) shift; while [ $# -gt 0 ]; do pos+=("$1"); shift; done ;;
+      -*) morre "opção desconhecida em repo mover: '$1' (uso: repo mover [--com-historico] <origem>[@<sha>]:<caminho> <destino>:<caminho>)" 2 ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+  [ "${#pos[@]}" -eq 2 ] || morre "uso: repo mover [--com-historico] <origem>[@<sha>]:<caminho> <destino>:<caminho>" 2
+  local orig_spec="${pos[0]}" dest_spec="${pos[1]}"
   [[ "$orig_spec" == *:* ]] || morre "origem deve ser <repo>[@<sha>]:<caminho>" 2
   [[ "$dest_spec" == *:* ]] || morre "destino deve ser <repo>:<caminho>" 2
 
   local orig_ref="${orig_spec%%:*}" orig_path="${orig_spec#*:}"
   local dest_repo="${dest_spec%%:*}" dest_path="${dest_spec#*:}"
+  orig_path="${orig_path%/}"
+  dest_path="${dest_path%/}"
   valida_rel_bancada "$orig_path"
   valida_rel_bancada "$dest_path"
 
@@ -5181,17 +5233,59 @@ PY
 )"
   [ "$dest_real_check" != "BAD" ] || morre "destino escapa da bancada via symlink: '$dest_path'" 4
 
-  local fetched=0
-  if [ -e "$BANCADA/$orig_repo/.git" ]; then
-    if git_sem_engolir "$dest_c" fetch --depth=1 "$BANCADA/$orig_repo" "$orig_sha"; then
-      fetched=1
+  local fonte; fonte="$(_resolver_fonte_mover "$orig_repo" "$orig_sha")" || exit $?
+
+  if [ "$com_historico" -eq 1 ]; then
+    "$GIT" filter-repo --version >/dev/null 2>&1 \
+      || morre "git-filter-repo ausente no host; instale-o para usar --com-historico" 3
+    if [ -n "$("$GIT" -C "$dest_c" status --porcelain 2>/dev/null)" ]; then
+      morre "bancada $dest_repo tem alterações não commitadas — commite ou descarte antes de repo mover --com-historico" 4
     fi
+    local tmp_hist; tmp_hist="$(mktemp -d "${TMPDIR:-/tmp}/repo-mover-hist.XXXXXX")"
+    "$GIT" init -q "$tmp_hist/src" || { rm -rf "$tmp_hist"; morre "falha ao preparar área temporária" 3; }
+    if ! git_sem_engolir "$tmp_hist/src" fetch "$fonte" "$orig_sha"; then
+      rm -rf "$tmp_hist"
+      morre "falha ao buscar histórico de $orig_repo@$orig_sha ($REPLY)" 3
+    fi
+    local sha_resolvido; sha_resolvido="$("$GIT" -C "$tmp_hist/src" rev-parse FETCH_HEAD 2>/dev/null || printf '%s' "$orig_sha")"
+    if ! "$GIT" -C "$tmp_hist/src" checkout -q -b mover-origem FETCH_HEAD; then
+      rm -rf "$tmp_hist"
+      morre "falha ao posicionar $orig_repo@$orig_sha para filtrar histórico" 3
+    fi
+    if ! "$GIT" -C "$tmp_hist/src" cat-file -e "HEAD:$orig_path" 2>/dev/null; then
+      rm -rf "$tmp_hist"
+      morre "caminho não existe em $orig_repo@$orig_sha: '$orig_path'" 1
+    fi
+    local -a fr_args=(filter-repo --force --path "$orig_path")
+    if [ "$orig_path" != "$dest_path" ]; then
+      fr_args+=(--path-rename "$orig_path:$dest_path")
+    fi
+    if ! "$GIT" -C "$tmp_hist/src" "${fr_args[@]}" >/dev/null 2>&1; then
+      rm -rf "$tmp_hist"
+      morre "falha ao filtrar histórico de $orig_repo@$orig_sha:$orig_path com git-filter-repo" 3
+    fi
+    local n_commits n_files
+    n_commits="$("$GIT" -C "$tmp_hist/src" rev-list --count HEAD 2>/dev/null || echo 0)"
+    n_files="$("$GIT" -C "$tmp_hist/src" ls-tree -r --name-only HEAD -- "$dest_path" 2>/dev/null | wc -l | tr -d ' ')"
+    if ! git_sem_engolir "$dest_c" fetch "$tmp_hist/src" mover-origem; then
+      rm -rf "$tmp_hist"
+      morre "falha ao trazer histórico filtrado para $dest_repo ($REPLY)" 3
+    fi
+    if ! git_sem_engolir "$dest_c" merge --allow-unrelated-histories --no-edit \
+        -m "mover: $orig_repo@${sha_resolvido:0:7}:$orig_path -> $dest_path (com histórico)" FETCH_HEAD; then
+      "$GIT" -C "$dest_c" merge --abort >/dev/null 2>&1 || true
+      rm -rf "$tmp_hist"
+      morre "conflito ao mesclar histórico de $orig_repo:$orig_path em $dest_repo:$dest_path ($REPLY)" 4
+    fi
+    rm -rf "$tmp_hist"
+    printf 'movido (com histórico): %s@%s:%s -> %s:%s (%s commit(s), %s arquivo(s), mesclado)\n' \
+      "$orig_repo" "${sha_resolvido:0:7}" "$orig_path" "$dest_repo" "$dest_path" "$n_commits" "$n_files"
+    printf 'próximo: repo estado %s\n' "$dest_repo"
+    return 0
   fi
-  if [ "$fetched" -eq 0 ]; then
-    local orig_url; orig_url="$(url_forge "$orig_repo")"
-    git_sem_engolir "$dest_c" fetch --depth=1 "$orig_url" "$orig_sha" \
-      || morre "falha ao buscar $orig_repo@$orig_sha ($REPLY)" 3
-  fi
+
+  git_sem_engolir "$dest_c" fetch --depth=1 "$fonte" "$orig_sha" \
+    || morre "falha ao buscar $orig_repo@$orig_sha ($REPLY)" 3
 
   local obj_type n_files=0
   obj_type="$("$GIT" -C "$dest_c" cat-file -t "FETCH_HEAD:$orig_path" 2>/dev/null)" \
@@ -5204,9 +5298,22 @@ PY
     fi
     n_files="$("$GIT" -C "$dest_c" ls-tree -r --name-only "FETCH_HEAD:$orig_path" | wc -l | tr -d ' ')"
   elif [ "$obj_type" = "blob" ]; then
+    local obj_mode
+    obj_mode="$("$GIT" -C "$dest_c" ls-tree FETCH_HEAD -- "$orig_path" | awk 'NR==1 {print $1}')"
     mkdir -p "$(dirname "$dest_c/$dest_path")" || morre "falha ao criar diretório para '$dest_path'" 3
-    "$GIT" -C "$dest_c" cat-file -p "FETCH_HEAD:$orig_path" > "$dest_c/$dest_path" \
-      || morre "falha ao gravar '$dest_path'" 3
+    if [ "$obj_mode" = "120000" ]; then
+      local alvo_link; alvo_link="$("$GIT" -C "$dest_c" cat-file -p "FETCH_HEAD:$orig_path")" \
+        || morre "falha ao ler symlink '$orig_path'" 3
+      ln -snf "$alvo_link" "$dest_c/$dest_path" || morre "falha ao criar symlink '$dest_path'" 3
+    else
+      "$GIT" -C "$dest_c" cat-file -p "FETCH_HEAD:$orig_path" > "$dest_c/$dest_path" \
+        || morre "falha ao gravar '$dest_path'" 3
+      if [ "$obj_mode" = "100755" ]; then
+        chmod 755 "$dest_c/$dest_path" || morre "falha ao preservar modo executável em '$dest_path'" 3
+      else
+        chmod 644 "$dest_c/$dest_path" || true
+      fi
+    fi
     "$GIT" -C "$dest_c" add -- "$dest_path" || morre "falha ao preparar '$dest_path' no índice" 3
     n_files=1
   else
