@@ -236,3 +236,64 @@ def test_mesclar_corrida_commit_extra_e_repeticao_pos_push(tmp_path: Path) -> No
     assert not wt.exists()
     refs_forge = git_teste(bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/").splitlines()
     assert any(r.startswith("wip/engenharia/4499-") for r in refs_forge)
+
+
+def test_mesclar_bancada_sem_trabalho_nem_passe_nao_converge(tmp_path: Path) -> None:
+    bare, _, _ = criar_forge_local(tmp_path, arquivo_inicial="app.txt", conteudo_inicial="linha 1\n")
+    mud, passes = DubleMudancas(), DublePasses()
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+
+    rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
+    assert rc == SAIDA_USO
+    assert erro_json(err)["codigo"] == "veredito-ausente"
+    assert wt.exists()
+    assert mud.estado("platafirma-demo", "4499") == "escrita"
+    assert ("sincronizacao", "platafirma-demo", git_teste(wt, "rev-parse", "HEAD")) in passes.consultas
+
+
+def test_mesclar_repetido_converge_quando_outra_cadeira_andou_a_main(tmp_path: Path) -> None:
+    bare, outro, _ = criar_forge_local(tmp_path, arquivo_inicial="app.txt", conteudo_inicial="linha 1\n")
+    mud = DubleMudancas(falhar_em_juntada=True)
+    passes = DublePasses()
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    (wt / "x.txt").write_text("v1\n", encoding="utf-8")
+    _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "x.txt"], stdin_texto="feat: x")
+    passes.definir("admissao", out.splitlines()[0], "sim", repositorio="platafirma-demo")
+    _, out, _ = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
+    sha_cand = out.splitlines()[0]
+    passes.definir("sincronizacao", sha_cand, "sim", repositorio="platafirma-demo")
+    passes.definir("subida", sha_cand, "sim", repositorio="platafirma-demo")
+    rc, _, err = amb.rodar(["base", "bancada", "platafirma-demo", "4499"])
+    assert rc == 0, err
+
+    rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499", "--pedido", "p1"])
+    assert rc == SAIDA_INDETERMINAVEL
+    assert erro_json(err)["codigo"] == "juncao-incompleta"
+
+    git_teste(outro, "pull", "--ff-only", "origin", "main")
+    sha_outra = _avancar_main_remota(outro, "outra.txt", "outra cadeira\n", "chore: outra cadeira")
+    mud.falhar_em_juntada = False
+    rc, out, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499", "--pedido", "p1"])
+    assert rc == 0, err
+    assert "já juntada" in out.splitlines()[0]
+    assert sha_outra in out.splitlines()[0]
+    assert mud.estado("platafirma-demo", "4499") == "juntada"
+
+
+def test_passe_de_outro_repositorio_nao_libera(tmp_path: Path) -> None:
+    bare, _, _ = criar_forge_local(tmp_path, arquivo_inicial="app.txt", conteudo_inicial="linha 1\n")
+    mud, passes = DubleMudancas(), DublePasses()
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    (wt / "x.txt").write_text("v1\n", encoding="utf-8")
+    _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "x.txt"], stdin_texto="feat: x")
+    passes.definir("admissao", out.splitlines()[0], "sim", repositorio="platafirma-outro")
+
+    rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
+    assert rc == SAIDA_USO
+    assert erro_json(err)["codigo"] == "veredito-ausente"

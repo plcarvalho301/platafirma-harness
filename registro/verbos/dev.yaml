@@ -55,9 +55,9 @@ operacoes:
   - nome: estado
     ato_catalogo: ler
     escrita: false
-    resumo: mostra ramo, revisão e arquivos pendentes da bancada sem alterar estado
+    resumo: resume as bancadas abertas da cadeira, as de um repositório ou a pedida, com distância até origin/main e estado da mudança
     uso:
-      - "dev estado bancada <repositorio> [<card>] [--json]"
+      - "dev estado bancada [<repositorio> [<card>]] [--json]"
     flags:
       - flag: "--json"
         resumo: emite o estado da bancada em JSON
@@ -79,7 +79,7 @@ operacoes:
   - nome: diff
     ato_catalogo: ler
     escrita: false
-    resumo: exibe o diff de trabalho ou staged da bancada
+    resumo: exibe a diferença acumulada desde o ponto em que o ramo saiu da main, ou só o índice com --staged
     uso:
       - "dev diff bancada <repositorio> [<card>] [<caminho>] [--staged] [--json]"
     flags:
@@ -307,7 +307,6 @@ variantes:
   mover: trazer
   lock: travar
   copiar: gravar
-  procurar: listar
   hooks-listar: listar
   hooks-apagar: apagar
 
@@ -370,7 +369,7 @@ codigos:
   - codigo: conflito
     saida: 2
     regra: O refazer sobre a main encontrou conflito que precisa de resolução manual.
-    cura: Resolva os arquivos conflitantes, commite e repita dev sincronizar.
+    cura: Resolva os arquivos conflitantes, adicione-os e repita dev sincronizar.
     proximo: "dev sincronizar bancada <repositorio> <card>"
   - codigo: juncao-incompleta
     saida: 5

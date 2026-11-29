@@ -73,7 +73,7 @@ class ServicoCaminho:
         repositorio: str,
         card: str,
     ) -> PasseGuarda:
-        passe = self.passes.passe(guarda, sha)
+        passe = self.passes.passe(guarda, repositorio, sha)
         if passe.aprovado(hoje=self._hoje):
             return passe
         if passe.resultado == "ausente":
@@ -351,6 +351,38 @@ class ServicoCaminho:
             dados={"sha": ponta, "estado": "juntada", "ja_juntada": True},
         )
 
+    def _contido_na_main(self, wt: Path, repositorio: str, sha: str, ponta_main: str) -> bool:
+        """Diz se `sha` já está na `main` do forge, buscando a ponta quando o objeto falta no clone.
+
+        A ponta vem de `ls-remote`, que não traz objetos: se outra cadeira avançou a `main`, o
+        `merge-base` sairia 128 sem a busca e a repetição daria `main-andou` em vez de convergir.
+        """
+        if ponta_main == sha:
+            return True
+        tem_objeto = self.bancada._git_cmd(wt, ["cat-file", "-e", f"{ponta_main}^{{commit}}"]).returncode == 0
+        if not tem_objeto:
+            self.bancada.forge.buscar_main(wt, repositorio)
+        return self.bancada._git_cmd(wt, ["merge-base", "--is-ancestor", sha, ponta_main]).returncode == 0
+
+    def _houve_juncao(self, repositorio: str, limpo: str) -> bool:
+        """Evidência de junção anterior: a mudança passou pela base (`julgada`) ou já foi `juntada`."""
+        if self.bancada.mudancas is None:
+            return False
+        return self.bancada.mudancas.estado(repositorio, limpo) in ("julgada", "juntada")
+
+    def _convergir_juntada(self, alvo: _AlvoFecho, ponta_main: str) -> ResultadoOperacao:
+        ramo_resgate = self._concluir_pos_push(alvo)
+        return ResultadoOperacao(
+            primeira_linha=f"já juntada · {ponta_main}",
+            linhas=(f"resgate: {ramo_resgate}",) if ramo_resgate else (),
+            dados={
+                "sha": ponta_main,
+                "estado": "juntada",
+                "ja_juntada": True,
+                "ramo_resgate": ramo_resgate,
+            },
+        )
+
     def mesclar(
         self,
         repositorio: str,
@@ -377,25 +409,16 @@ class ServicoCaminho:
         alvo = _AlvoFecho(repositorio=repositorio, card=card, wt=wt, ramo=ramo, pedido=pedido)
 
         ponta_main_remota = self.bancada.forge.ponta_main_remota(wt, repositorio)
-        ja_na_main = (
-            ponta_main_remota == sha_ponta
-            or self.bancada._git_cmd(wt, ["merge-base", "--is-ancestor", sha_ponta, ponta_main_remota]).returncode == 0
-        )
-        if ja_na_main:
-            ramo_resgate = self._concluir_pos_push(alvo)
-            return ResultadoOperacao(
-                primeira_linha=f"já juntada · {ponta_main_remota}",
-                linhas=(f"resgate: {ramo_resgate}",) if ramo_resgate else (),
-                dados={
-                    "sha": ponta_main_remota,
-                    "estado": "juntada",
-                    "ja_juntada": True,
-                    "ramo_resgate": ramo_resgate,
-                },
-            )
+        ja_na_main = self._contido_na_main(wt, repositorio, sha_ponta, ponta_main_remota)
+        if ja_na_main and self._houve_juncao(repositorio, limpo):
+            return self._convergir_juntada(alvo, ponta_main_remota)
 
+        # Sem evidência de junção prévia (ramo sem trabalho exclusivo, sem base nem passe),
+        # o sha já contido na main não dispensa as guardas da regra 4420.r2.
         self._exigir_passe("sincronizacao", sha_ponta, repositorio, card)
         self._exigir_passe("subida", sha_ponta, repositorio, card)
+        if ja_na_main:
+            return self._convergir_juntada(alvo, ponta_main_remota)
 
         try:
             self.bancada.forge.empurrar_sha(wt, repositorio, sha_ponta, "main", forcar=False)

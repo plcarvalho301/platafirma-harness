@@ -61,17 +61,34 @@ class DublePasses:
     """Dublê em memória da porta `Passes`."""
 
     def __init__(self) -> None:
-        self._passes: dict[tuple[str, str], PasseGuarda] = {}
+        self._passes: dict[tuple[str, str], tuple[str | None, PasseGuarda]] = {}
+        self.consultas: list[tuple[str, str, str]] = []
 
-    def definir(self, guarda: str, sha: str, resultado: str, *, catraca_fim: str | None = None) -> None:
-        self._passes[(guarda, sha)] = PasseGuarda(
-            guarda=guarda,
-            resultado=resultado,  # type: ignore[arg-type]
-            catraca_fim=catraca_fim,
+    def definir(
+        self,
+        guarda: str,
+        sha: str,
+        resultado: str,
+        *,
+        catraca_fim: str | None = None,
+        repositorio: str | None = None,
+    ) -> None:
+        """Grava o passe; com `repositorio`, só responde ao alvo daquele repositório."""
+        self._passes[(guarda, sha)] = (
+            repositorio,
+            PasseGuarda(
+                guarda=guarda,
+                resultado=resultado,  # type: ignore[arg-type]
+                catraca_fim=catraca_fim,
+            ),
         )
 
-    def passe(self, guarda: str, sha: str) -> PasseGuarda:
-        return self._passes.get((guarda, sha), PasseGuarda(guarda=guarda, resultado="ausente"))
+    def passe(self, guarda: str, repositorio: str, sha: str) -> PasseGuarda:
+        self.consultas.append((guarda, repositorio, sha))
+        gravado = self._passes.get((guarda, sha))
+        if gravado is None or (gravado[0] is not None and gravado[0] != repositorio):
+            return PasseGuarda(guarda=guarda, resultado="ausente")
+        return gravado[1]
 
 
 @dataclass(frozen=True, slots=True)

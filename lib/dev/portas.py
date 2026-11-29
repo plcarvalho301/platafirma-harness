@@ -67,8 +67,13 @@ class Mudancas(Protocol):
 class Passes(Protocol):
     """Porta de leitura pela chave dos passes de guarda e decisões de escape na busca."""
 
-    def passe(self, guarda: str, sha: str) -> PasseGuarda:
-        """Consulta o veredito gravado para `(guarda, sha)` ou a decisão de `escape` do dono."""
+    def passe(self, guarda: str, repositorio: str, sha: str) -> PasseGuarda:
+        """Consulta o veredito gravado para a guarda sobre `repositorio:<repositorio>@<sha>`.
+
+        A chave de julgamento vigente (`lib/verificador/contexto.py:montar_chave_julgamento`
+        e a shape `veredito`) exige o alvo completo, e não só o sha; devolve também a
+        decisão de `escape` do dono quando ela substitui o veredito.
+        """
         ...
 
 

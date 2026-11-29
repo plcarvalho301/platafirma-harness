@@ -384,6 +384,19 @@ class Forge:
                 return implicitos
 
         proc = self._rodar_git(repo_dir, ["push", "--dry-run", "--porcelain", "--no-verify", *tokens])
+        if proc.returncode != 0:
+            # Sem o ensaio não se prova que o destino não é a main: recusa antes do push real.
+            raise ErroDev(
+                2,
+                "destino-proibido",
+                DetalheErro(
+                    onde="dev git push",
+                    recebido=_limpar_credenciais((proc.stderr or proc.stdout or "").strip())[:200],
+                    regra="O push só sai depois de o ensaio --dry-run dizer os destinos, e o ensaio falhou.",
+                    cura="Corrija os argumentos do push ou empurre o ramo do card pelo ato próprio.",
+                    proximo=f"dev empurrar bancada {repositorio} <card>",
+                ),
+            )
         destinos: list[str] = []
         for linha in proc.stdout.splitlines():
             partes = linha.split("\t")

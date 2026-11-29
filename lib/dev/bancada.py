@@ -39,6 +39,7 @@ REPOS_DIRETO_EM_MAIN = frozenset({"platafirma-casa"})
 _TIMEOUT_GIT_PADRAO_S = 60
 _TIMEOUT_SESSAO_S = 10
 _SAIDA_ACESSO = 4
+_PAR_DISTANCIA = 2  # `rev-list --left-right --count` devolve atrás e à frente
 
 SUBCOMANDOS_GIT_PERMITIDOS = frozenset({
     "add",
@@ -680,6 +681,22 @@ class ServicoBancada:
             dados={"sha": ponta_main, "ramo": ramo_casa, "bancada": str(wt), "ja_aberta": False},
         )
 
+    def _gravar_nascimento(self, repositorio: str, limpo: str, pedido: str | None) -> None:
+        """Grava a mudança em `escrita` (nascimento, ou `juntada` → `escrita` em novo lote)."""
+        if self.mudancas is None:
+            return
+        estado_atual = self.mudancas.estado(repositorio, limpo)
+        if estado_atual != "escrita":
+            self.mudancas.transitar(repositorio, limpo, estado_atual, "escrita", pedido=pedido)
+
+    def _desfazer_abertura(self, base: Path, wt: Path, ramo: str, *, ramo_novo: bool) -> None:
+        """Remove a bancada e, se nasceu nesta chamada, o ramo, sem mascarar o erro original."""
+        if self._git_cmd(base, ["worktree", "remove", "--force", str(wt)]).returncode != 0:
+            shutil.rmtree(wt, ignore_errors=True)
+            self._git_cmd(base, ["worktree", "prune"])
+        if ramo_novo:
+            self._git_cmd(base, ["branch", "-D", ramo])
+
     def _buscar_bancada_existente(self, repositorio: str, card: str) -> Path | None:
         try:
             return self.resolver_bancada(repositorio, card)
@@ -716,6 +733,9 @@ class ServicoBancada:
         existente = self._buscar_bancada_existente(repositorio, card)
         if existente is not None:
             sha, ramo, base_main, limpa = self._info_bancada(existente)
+            if self.mudancas is not None and self.mudancas.estado(repositorio, _limpar_card(card)) in (None, "juntada"):
+                # A abertura anterior criou a bancada e caiu antes de gravar `escrita`: converge.
+                self._gravar_nascimento(repositorio, _limpar_card(card), pedido)
             return ResultadoOperacao(
                 primeira_linha=f"já aberta · {sha}",
                 linhas=(f"bancada: {existente}", f"ramo: {ramo}"),
@@ -749,9 +769,12 @@ class ServicoBancada:
                 ),
             )
         self._prepara_exclude_escritor(wt)
-        if self.mudancas is not None:
-            estado_atual = self.mudancas.estado(repositorio, limpo)
-            self.mudancas.transitar(repositorio, limpo, estado_atual, "escrita", pedido=pedido)
+        try:
+            self._gravar_nascimento(repositorio, limpo, pedido)
+        except Exception:
+            # Saída 3 não deixa estado: desfaz a bancada e o ramo criados nesta chamada.
+            self._desfazer_abertura(base, wt, ramo, ramo_novo=not ja_ramo)
+            raise
         return ResultadoOperacao(
             primeira_linha=ponta_main,
             linhas=(f"bancada: {wt}", f"ramo: {ramo}"),
@@ -868,9 +891,13 @@ class ServicoBancada:
         caminho: str,
         opcoes: OpcoesLeituraArquivo | None = None,
     ) -> ResultadoOperacao:
-        """Lê arquivo da bancada ou de uma revisão delegando à camada comum `lib/leitura`."""
+        """Lê arquivo no substrato `bancada`, delegando à camada comum `lib/leitura`.
+
+        Só a área direta da casa com `--versao` lê uma revisão do clone base; o substrato
+        `repositorio:<repo>` tem a porta própria, `ler_arquivo_repositorio`.
+        """
         opts = opcoes if opcoes is not None else OpcoesLeituraArquivo()
-        if card is None and not (self.eh_direto_em_main(repositorio) and opts.versao is None):
+        if opts.versao is not None and self.eh_direto_em_main(repositorio):
             return self._ler_arquivo_revisao(repositorio, caminho, opts)
 
         wt = self.resolver_bancada(repositorio, card)
@@ -902,6 +929,15 @@ class ServicoBancada:
             linhas=tuple(corpo.splitlines()),
             dados={"sha": blob, "caminho": caminho, "conteudo": corpo},
         )
+
+    def ler_arquivo_repositorio(
+        self,
+        repositorio: str,
+        caminho: str,
+        opcoes: OpcoesLeituraArquivo | None = None,
+    ) -> ResultadoOperacao:
+        """Lê arquivo no substrato `repositorio:<repo>`: `origin/main` do clone base ou `--versao`."""
+        return self._ler_arquivo_revisao(repositorio, caminho, opcoes if opcoes is not None else OpcoesLeituraArquivo())
 
     def _listar_todas_bancadas(self) -> ResultadoOperacao:
         wt_root = self.raiz / "wt"
@@ -974,15 +1010,73 @@ class ServicoBancada:
             dados={"sha": sha, "arquivos": arquivos, "total": len(arquivos)},
         )
 
-    def estado(self, repositorio: str, card: str | None) -> ResultadoOperacao:
-        """Resume ramo, revisão e arquivos pendentes da bancada sem alterar estado."""
-        wt = self.resolver_bancada(repositorio, card)
+    def _distancia_main(self, wt: Path) -> tuple[int | None, int | None]:
+        """Commits atrás e à frente de `origin/main`, ou `(None, None)` sem a referência."""
+        proc = self._git_cmd(wt, ["rev-list", "--left-right", "--count", "origin/main...HEAD"])
+        partes = proc.stdout.split()
+        if proc.returncode != 0 or len(partes) != _PAR_DISTANCIA:
+            return None, None
+        return int(partes[0]), int(partes[1])
+
+    def _resumo_bancada(self, repositorio: str, card: str | None, wt: Path) -> dict[str, Any]:
         sha, ramo, base_main, limpa = self._info_bancada(wt)
         st = self._git_cmd(wt, ["status", "--porcelain"]).stdout.splitlines()
+        atras, a_frente = self._distancia_main(wt)
+        mudanca = (
+            self.mudancas.estado(repositorio, _limpar_card(card))
+            if self.mudancas is not None and card
+            else None
+        )
+        distancia = "sem origin/main" if atras is None else f"atrás {atras} · à frente {a_frente}"
+        arvore = "limpa" if limpa else f"{len(st)} pendente(s)"
+        rotulo = f"{repositorio} {card}" if card else repositorio
+        return {
+            "linha": f"{rotulo} · {ramo} · {sha[:12]} · {distancia} · {arvore} · mudança: {mudanca or 'sem registro'}",
+            "repositorio": repositorio,
+            "card": card,
+            "sha": sha,
+            "ramo": ramo,
+            "base_main": base_main,
+            "atras": atras,
+            "a_frente": a_frente,
+            "limpa": limpa,
+            "status": st,
+            "mudanca": mudanca,
+        }
+
+    def estado(self, repositorio: str | None = None, card: str | None = None) -> ResultadoOperacao:
+        """Resume as bancadas abertas da cadeira, as de um repositório ou a bancada pedida.
+
+        Cada bancada sai com ramo, revisão, distância até `origin/main`, árvore e o estado da
+        mudança no fichário, sem alterar nada.
+        """
+        if repositorio and (card is not None or self.eh_direto_em_main(repositorio)):
+            wt = self.resolver_bancada(repositorio, card)
+            resumo = self._resumo_bancada(repositorio, card, wt)
+            return ResultadoOperacao(
+                primeira_linha=resumo["linha"],
+                linhas=tuple(resumo["status"]),
+                dados={k: v for k, v in resumo.items() if k != "linha"},
+            )
+        raiz_wt = self.raiz / "wt"
+        repos = [repositorio] if repositorio else (
+            sorted(p.name for p in raiz_wt.iterdir() if p.is_dir() and not p.name.startswith("."))
+            if raiz_wt.is_dir()
+            else []
+        )
+        resumos: list[dict[str, Any]] = []
+        for repo in repos:
+            cad_dir = raiz_wt / repo / self.cadeira
+            if not cad_dir.is_dir():
+                continue
+            for wt in sorted(b for b in cad_dir.iterdir() if b.is_dir() and (b / ".git").exists()):
+                card_wt = None if self.eh_direto_em_main(repo) else wt.name
+                resumos.append(self._resumo_bancada(repo, card_wt, wt))
+        alvo = repositorio or self.cadeira
         return ResultadoOperacao(
-            primeira_linha=f"{repositorio} · {ramo} · {sha[:12]} · {'limpa' if limpa else f'{len(st)} pendente(s)'}",
-            linhas=tuple(st),
-            dados={"sha": sha, "ramo": ramo, "base_main": base_main, "limpa": limpa, "status": st},
+            primeira_linha=f"bancadas · {alvo} · {len(resumos)}",
+            linhas=tuple(r["linha"] for r in resumos),
+            dados={"bancadas": [{k: v for k, v in r.items() if k != "linha"} for r in resumos], "total": len(resumos)},
         )
 
     def historico(
@@ -1015,10 +1109,21 @@ class ServicoBancada:
         *,
         staged: bool = False,
     ) -> ResultadoOperacao:
-        """Devolve o diff de trabalho ou staged da bancada."""
+        """Devolve a diferença acumulada desde o ponto em que o ramo saiu da `main`.
+
+        Compara o ponto de partida (`merge-base origin/main HEAD`) com a árvore de trabalho,
+        cobrindo o que já foi commitado e o que ainda não foi; `--staged` mostra só o índice.
+        Sem `origin/main` no clone, cai no diff da árvore de trabalho.
+        """
         wt = self.resolver_bancada(repositorio, card)
         sha, ramo, _, _ = self._info_bancada(wt)
-        args = ["diff", "--cached"] if staged else ["diff"]
+        ponto = self._git_cmd(wt, ["merge-base", "origin/main", "HEAD"])
+        if staged:
+            args = ["diff", "--cached"]
+        elif ponto.returncode == 0 and ponto.stdout.strip():
+            args = ["diff", ponto.stdout.strip()]
+        else:
+            args = ["diff"]
         if caminho:
             resolver_caminho_seguro(wt, caminho)
             args.extend(["--", caminho])
@@ -1119,13 +1224,7 @@ class ServicoBancada:
 
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
-        politica = carregar_politica()
-        if eh_superficie_vedada(politica, caminho) or eh_superficie_vedada(politica, alvo):
-            raise ErroDev(
-                4,
-                "acesso-negado",
-                DetalheErro(onde="dev gravar", recebido=caminho, regra="Superfície vedada pela política de escrita."),
-            )
+        self._recusar_superficie_vedada("gravar", caminho, alvo)
 
         if opts.versao is not None:
             try:
@@ -1157,10 +1256,21 @@ class ServicoBancada:
             dados={"sha": novo_sha, "caminho": caminho, "bytes": len(dados)},
         )
 
+    def _recusar_superficie_vedada(self, ato: str, caminho: str, alvo: Path) -> None:
+        """Recusa com saída 4 o ato que muda superfície vedada pela política de escrita."""
+        politica = carregar_politica()
+        if eh_superficie_vedada(politica, caminho) or eh_superficie_vedada(politica, alvo):
+            raise ErroDev(
+                4,
+                "acesso-negado",
+                DetalheErro(onde=f"dev {ato}", recebido=caminho, regra="Superfície vedada pela política de escrita."),
+            )
+
     def retirar(self, repositorio: str, card: str | None, caminho: str) -> ResultadoOperacao:
         """Remove arquivo da árvore de trabalho da bancada."""
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
+        self._recusar_superficie_vedada("retirar", caminho, alvo)
         try:
             alvo.unlink()
         except FileNotFoundError as exc:
@@ -1182,7 +1292,8 @@ class ServicoBancada:
     def restaurar(self, repositorio: str, card: str | None, caminho: str) -> ResultadoOperacao:
         """Restaura arquivo da bancada a partir do HEAD."""
         wt = self.resolver_bancada(repositorio, card)
-        resolver_caminho_seguro(wt, caminho)
+        alvo = resolver_caminho_seguro(wt, caminho)
+        self._recusar_superficie_vedada("restaurar", caminho, alvo)
         proc = self._git_cmd(wt, ["checkout", "HEAD", "--", caminho])
         if proc.returncode != 0:
             raise ErroDev(

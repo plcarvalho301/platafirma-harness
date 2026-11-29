@@ -7,6 +7,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -28,6 +29,7 @@ from _apoio_dev import (
     git_teste,
 )
 from dev.borda import ContextoChamadaDev, executar_chamada
+from dev.portas import MoradaSemResposta
 
 
 def test_abrir_nova_ja_aberta_sem_card_e_casa(tmp_path: Path) -> None:
@@ -285,3 +287,114 @@ def test_borda_proibe_verificar_despachar_sem_bancada_e_symlink(tmp_path: Path) 
     rc, _, err = amb.rodar(["ler", "bancada", "platafirma-demo", "4499", "link.txt"])
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "caminho-fora-da-raiz"
+
+
+def _wt(amb: Any, card: str = "4499") -> Path:
+    return amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / card
+
+
+def test_retirar_e_restaurar_recusam_superficie_vedada(tmp_path: Path) -> None:
+    bare, _, _ = criar_forge_local(tmp_path)
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
+    (_wt(amb) / ".env").write_text("SEGREDO=1\n", encoding="utf-8")
+
+    for ato in ("retirar", "restaurar"):
+        rc, _, err = amb.rodar([ato, "bancada", "platafirma-demo", "4499", ".env"])
+        assert rc == SAIDA_ACESSO, (ato, err)
+        assert erro_json(err)["codigo"] == "acesso-negado"
+    assert (_wt(amb) / ".env").read_text(encoding="utf-8") == "SEGREDO=1\n"
+
+
+class _MudancasMudas(DubleMudancas):
+    """Mudanças cujo fichário não responde ao gravar `escrita` enquanto `mudo` vale."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.mudo = True
+
+    def transitar(self, repositorio: str, card: str, de: Any, para: Any, pedido: str | None = None) -> Any:
+        if self.mudo and para == "escrita":
+            raise MoradaSemResposta("fichário mudo")
+        return super().transitar(repositorio, card, de, para, pedido)
+
+
+def test_abrir_que_cai_ao_gravar_escrita_desfaz_e_repeticao_converge(tmp_path: Path) -> None:
+    bare, _, _ = criar_forge_local(tmp_path)
+    mud = _MudancasMudas()
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud)
+
+    rc, _, err = amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])
+    assert rc == SAIDA_DEP, err
+    assert not _wt(amb).exists()
+    assert mud.estado("platafirma-demo", "4499") is None
+
+    mud.mudo = False
+    rc, out, err = amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])
+    assert rc == 0, err
+    assert "já aberta" not in out
+    assert mud.estado("platafirma-demo", "4499") == "escrita"
+
+    mud.estados.clear()
+    rc, out, err = amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])
+    assert rc == 0, err
+    assert "já aberta" in out.splitlines()[0]
+    assert mud.estado("platafirma-demo", "4499") == "escrita"
+
+
+def test_estado_resume_bancadas_e_diff_acumula_desde_a_main(tmp_path: Path) -> None:
+    bare, _, _ = criar_forge_local(tmp_path)
+    mud = DubleMudancas()
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud)
+    for card in ("4499", "4500"):
+        assert amb.rodar(["abrir", "bancada", "platafirma-demo", card])[0] == 0
+    (_wt(amb) / "novo.txt").write_text("novo\n", encoding="utf-8")
+    rc, _, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "novo.txt"], stdin_texto="feat: novo")
+    assert rc == 0, err
+
+    rc, out, err = amb.rodar(["estado", "bancada"])
+    assert rc == 0, err
+    assert out.splitlines()[0] == "bancadas · engenharia · 2"
+
+    rc, out, err = amb.rodar(["estado", "bancada", "platafirma-demo"])
+    assert rc == 0, err
+    assert out.splitlines()[0] == "bancadas · platafirma-demo · 2"
+
+    rc, out, err = amb.rodar(["estado", "bancada", "platafirma-demo", "4499"])
+    assert rc == 0, err
+    assert "à frente 1" in out.splitlines()[0]
+    assert "mudança: escrita" in out.splitlines()[0]
+
+    rc, out, err = amb.rodar(["diff", "bancada", "platafirma-demo", "4499"])
+    assert rc == 0, err
+    assert "novo.txt" in out
+
+
+def test_casa_le_repositorio_pela_main_e_lista_pasta_da_bancada(tmp_path: Path) -> None:
+    bare_casa, _, _ = criar_forge_local(tmp_path, "platafirma-casa")
+    amb = criar_ambiente(tmp_path, {"platafirma-casa": str(bare_casa)})
+    assert amb.rodar(["abrir", "bancada", "platafirma-casa"])[0] == 0
+    rc, _, err = amb.rodar(["gravar", "bancada", "platafirma-casa", "README.md"], stdin_texto="local\n")
+    assert rc == 0, err
+
+    rc, out, err = amb.rodar(["ler", "repositorio:platafirma-casa", "README.md"])
+    assert rc == 0, err
+    assert "linha 2" in out
+    assert "local" not in out.splitlines()[1:]
+
+    rc, out, err = amb.rodar(["ler", "bancada", "platafirma-casa", "README.md"])
+    assert rc == 0, err
+    assert out.splitlines()[1:] == ["local"]
+
+    rc, _, err = amb.rodar(["listar", "bancada", "platafirma-casa", "docs"])
+    assert rc == 0, err
+
+
+def test_git_push_com_ensaio_que_falha_e_recusado_antes_do_push(tmp_path: Path) -> None:
+    bare, _, _ = criar_forge_local(tmp_path)
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
+
+    rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "push", "remoto-inexistente", "qualquer"])
+    assert rc == SAIDA_USO
+    assert erro_json(err)["codigo"] == "destino-proibido"

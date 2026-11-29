@@ -434,7 +434,7 @@ def _ato_ler(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     if pos[0].startswith("repositorio:"):
         if len(pos) != _EXATO_POS_LER_REPO:
             raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev ler", recebido=" ".join(pos), regra="Use 'dev ler repositorio:<repo> <caminho>'.", proximo="dev ler --help"))
-        return srv.bancada.ler_arquivo(pos[0].removeprefix("repositorio:"), None, pos[1], opts)
+        return srv.bancada.ler_arquivo_repositorio(pos[0].removeprefix("repositorio:"), pos[1], opts)
     repo, card, sobras = _extrair_bancada("ler", pos)
     if not sobras:
         return srv.bancada.ler_bancada(repo, card)
@@ -454,17 +454,27 @@ def _ato_listar(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     if pos[0] == "bancada":
         if len(pos) == 1:
             return srv.bancada.listar()
-        if len(pos) == _POS_LISTAR_REPO:
+        if pos[1] in REPOS_DIRETO_EM_MAIN:
+            # Área direta da casa não tem card: a terceira posição é o caminho.
+            repo, _, sobras = _extrair_bancada("listar", pos, exige_card_em_codigo=False)
+            if len(sobras) <= 1:
+                return srv.bancada.listar(repo, None, sobras[0] if sobras else None)
+        elif len(pos) == _POS_LISTAR_REPO:
             return srv.bancada.listar(pos[1])
-        if len(pos) == _POS_LISTAR_CARD:
+        elif len(pos) == _POS_LISTAR_CARD:
             return srv.bancada.listar(pos[1], pos[2])
-        if len(pos) == _POS_LISTAR_CAMINHO:
+        elif len(pos) == _POS_LISTAR_CAMINHO:
             return srv.bancada.listar(pos[1], pos[2], pos[3])
     raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev listar", recebido=" ".join(pos), regra="Forma inválida para dev listar.", proximo="dev listar --help"))
 
 
 def _ato_estado(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
-    repo, card, sobras = _extrair_bancada("estado", ped.posicionais)
+    pos = ped.posicionais
+    if pos == ("bancada",):
+        return srv.bancada.estado()
+    if len(pos) == _POS_LISTAR_REPO and pos[0] == "bancada":
+        return srv.bancada.estado(pos[1])
+    repo, card, sobras = _extrair_bancada("estado", pos)
     if sobras:
         raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev estado", recebido=" ".join(sobras), regra="Argumento excedente.", proximo="dev estado --help"))
     return srv.bancada.estado(repo, card)
@@ -594,7 +604,7 @@ def _ato_caminho(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     if sobras:
         raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde=f"dev {ped.ato}", recebido=" ".join(sobras), regra="Argumento excedente.", proximo=f"dev {ped.ato} --help"))
     if srv.passes is None:
-        raise ErroDev(3, "busca-indisponivel", DetalheErro(onde=f"dev {ped.ato}", recebido="passes", regra="A porta de passes precisa estar ligada.", cura="Verifique a conexão com a busca.", proximo="infra saude"))
+        raise ErroDev(3, "busca-indisponivel", DetalheErro(onde=f"dev {ped.ato}", recebido="passes", regra="A porta de passes precisa estar ligada.", cura="Verifique a conexão com a busca.", proximo="ops verificar instancia stack:busca --regua declarado"))
     sc = mod_caminho.ServicoCaminho(bancada=srv.bancada, passes=srv.passes)
     fn = getattr(sc, ped.ato)
     return fn(repo, card, pedido=ped.opcoes.get("--pedido"))
@@ -688,13 +698,13 @@ def _ler_stdin_se_necessario(argv: Sequence[str], fluxo: TextIO | None) -> str:
 
 def _traduzir_excecao_infra(exc: Exception) -> Recusa:
     if isinstance(exc, ForgeIndisponivel):
-        return Recusa(saida=3, codigo="forge-indisponivel", onde="forge", recebido=str(exc), regra="O forge precisa responder antes de efetivar a operação.", cura="Verifique a conectividade do forge antes de repetir.", proximo="infra saude")
+        return Recusa(saida=3, codigo="forge-indisponivel", onde="forge", recebido=str(exc), regra="O forge precisa responder antes de efetivar a operação.", cura="Verifique a conectividade do forge antes de repetir.", proximo="ops verificar instancia stack:harness --regua declarado")
     if isinstance(exc, MainAndou):
         return Recusa(saida=2, codigo="main-andou", onde="forge", recebido=str(exc), regra="A main no forge avançou e recusou o avanço direto.", cura="Sincronize novamente a bancada sobre a main atual.", proximo="dev sincronizar bancada <repositorio> <card>")
     if isinstance(exc, BuscaIndisponivel):
-        return Recusa(saida=3, codigo="busca-indisponivel", onde="busca", recebido=str(exc), regra="A interface da busca precisa responder para conferir os passes.", cura="Confira a saúde da busca antes de repetir.", proximo="infra saude")
+        return Recusa(saida=3, codigo="busca-indisponivel", onde="busca", recebido=str(exc), regra="A interface da busca precisa responder para conferir os passes.", cura="Confira a saúde da busca antes de repetir.", proximo="ops verificar instancia stack:busca --regua declarado")
     if isinstance(exc, MoradaSemResposta):
-        return Recusa(saida=3, codigo="morada-sem-resposta", onde="fichario", recebido=str(exc), regra="A morada do fichário precisa responder para gravar a transição.", cura="Confira a saúde da Olaria antes de repetir.", proximo="infra saude")
+        return Recusa(saida=3, codigo="morada-sem-resposta", onde="fichario", recebido=str(exc), regra="A morada do fichário precisa responder para gravar a transição.", cura="Confira a saúde da Olaria antes de repetir.", proximo="ops verificar instancia stack:harness --regua declarado")
     return Recusa(saida=5, codigo="indeterminavel", onde="forge", recebido=str(exc), regra="O servidor do forge devolveu recusa inesperada.", cura="Inspecione a resposta do servidor antes de repetir.", proximo="")
 
 

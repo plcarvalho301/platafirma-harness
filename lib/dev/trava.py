@@ -126,7 +126,7 @@ class ServicoTrava:
                     recebido=nome,
                     regra=f"O resolvedor {nome} precisa estar instalado no ambiente.",
                     cura=f"Verifique a instalação de {nome} no host.",
-                    proximo="infra saude",
+                    proximo="ops verificar instancia stack:harness --regua declarado",
                 ),
             )
         return achado
@@ -159,7 +159,7 @@ class ServicoTrava:
                     recebido=str(exc),
                     regra="O resolvedor de pacotes precisa responder dentro do prazo.",
                     cura="Confira o ambiente e a conectividade com o índice de pacotes.",
-                    proximo="infra saude",
+                    proximo="ops verificar instancia stack:harness --regua declarado",
                 ),
             ) from exc
 
@@ -182,7 +182,7 @@ class ServicoTrava:
                     recebido=err_txt,
                     regra="O índice de pacotes não respondeu durante a resolução.",
                     cura="Verifique a conectividade com o índice antes de repetir.",
-                    proximo="infra saude",
+                    proximo="ops verificar instancia stack:harness --regua declarado",
                 ),
             )
         if conferir:
