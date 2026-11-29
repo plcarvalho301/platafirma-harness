@@ -21,10 +21,9 @@ from ajuda.degraus import (
     TETO_ATO_BYTES,
     TETO_VERBO_BYTES,
     carregar_especificacao_fontes,
-    ficha_verbo_legivel_na_casa,
     gravar_texto_atomico,
 )
-from ajuda.servir import avaliar_pedido_ajuda
+from ajuda.servir import _carregar_artefato_compilado, avaliar_pedido_ajuda
 
 CAMPOS_RECUSA = ("codigo", "onde", "recebido", "regra", "cura", "proximo")
 SAIDA_USO = 2
@@ -90,15 +89,14 @@ def _extrair_recusa_ultima_linha(stderr: str) -> dict[str, str]:
 
 
 def _afirmar_ponteiro_ficha_coerente(verbo: str, stdout: str) -> None:
+    """O ponteiro da ficha segue a ajuda compilada que o servir acha (projeção `ajuda/`); sem ela, as fontes locais."""
     linha_ficha = f"ficha: busca ler verbo:{verbo}"
-    artefato = RAIZ / "registro" / "ajuda" / f"{verbo}.yaml"
-    if artefato.is_file():
-        dados = yaml.safe_load(artefato.read_text(encoding="utf-8")) or {}
-        if isinstance(dados, dict) and "tem_ficha" in dados:
-            assert (linha_ficha in stdout) is bool(dados["tem_ficha"])
-            return
-    esperado = ficha_verbo_legivel_na_casa(verbo)
-    assert (linha_ficha in stdout) is esperado
+    compilado = _carregar_artefato_compilado(verbo, RAIZ)
+    if compilado is not None and "tem_ficha" in compilado:
+        assert (linha_ficha in stdout) is bool(compilado["tem_ficha"])
+        return
+    fonte = yaml.safe_load((RAIZ / "registro" / "verbos" / f"{verbo}.yaml").read_text(encoding="utf-8")) or {}
+    assert (linha_ficha in stdout) is bool(fonte.get("tem_ficha", False))
 
 
 def test_ha_pelo_menos_release_em_registro_verbos() -> None:
