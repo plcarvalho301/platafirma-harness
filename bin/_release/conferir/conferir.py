@@ -278,7 +278,7 @@ def sh(args, cwd=None, env=None):
 def containers(filtro=None):
     """Containers de compose. `filtro` casa o nome do container, o projeto do compose
     (o nome da stack no registro: `harness-controle`), o servico compose, o slug da stack
-    (acervo.stack) ou a familia da release (curta ou completa, ex: core, platafirma-core).
+    (projeção de stacks) ou a familia da release (curta ou completa, ex: core, platafirma-core).
     Card #3150 e DT #275."""
     _, out, _ = sh(["docker", "ps", "--format", "{{.Names}}"])
     for nome in out.splitlines():
@@ -413,11 +413,14 @@ _TOPO = None
 def _topologia():
     global _TOPO
     if _TOPO is None:
-        rc, out, _ = sh([os.path.join(BIN_IRMAOS, "acervo"), "stack", "ver", "--json"])
         try:
-            _TOPO = json.loads(out) if rc == 0 and out else []
-        except ValueError:
-            _TOPO = []
+            _TOPO = topologia.carregar_topologia_projecao()
+        except Exception:
+            rc, out, _ = sh([os.path.join(BIN_IRMAOS, "acervo"), "stack", "ver", "--json"])
+            try:
+                _TOPO = json.loads(out) if rc == 0 and out else []
+            except ValueError:
+                _TOPO = []
     return _TOPO
 
 
@@ -425,7 +428,7 @@ _composes = topologia.composes_da_stack
 
 
 def stack_do_container(c, topologia_lista=None):
-    """slug da stack (acervo.stack) cujo compose declarado e o do container. Delegado a lib/topologia.py."""
+    """slug da stack (projeção de stacks) cujo compose declarado e o do container. Delegado a lib/topologia.py."""
     return topologia.stack_do_container(c, _topologia() if topologia_lista is None else topologia_lista)
 
 

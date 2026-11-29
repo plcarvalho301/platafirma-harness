@@ -12,20 +12,23 @@ set -uo pipefail
 
 VERBO="${PF_VERBO_NOME:-release migrar}"
 
-# Allowlist de bancos: slug -> "contêiner:usuario:base", lida de registro/bancos.json da
-# mesma árvore (#4185: um registro só para migrar e para o analise). Cresce por acréscimo
-# no registro, sob revisão — nunca por argumento do chamador.
-REGISTRO_BANCOS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/registro/bancos.json"
+# Allowlist de bancos: slug -> "contêiner:usuario:base", lida da projeção de bancos
+# (`$PROD_RAIZ/projecoes/current/bancos.json`, política 0012).
+REGISTRO_BANCOS="${PF_BANCOS_JSON:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/bancos.json}"
 declare -A BANCOS=()
-# Bash puro: o verbo roda com PATH mínimo. O registro tem uma chave por linha.
+# Bash puro: o verbo roda com PATH mínimo. Aceita formato da projeção (4 espaços sob "bancos") ou plano (2 espaços).
 if [ -r "$REGISTRO_BANCOS" ]; then
   _s="" _c="" _b="" _d=""
   while IFS= read -r _l || [ -n "$_l" ]; do
-    if [[ "$_l" =~ ^\ \ \"([a-z_][a-z0-9_]*)\":\ \{ ]]; then _s="${BASH_REMATCH[1]}" _c="" _b="" _d=""
-    elif [[ "$_l" =~ \"conteiner\":\ \"([^\"]+)\" ]]; then _c="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ \"base\":\ \"([^\"]+)\" ]]; then _b="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ \"dono\":\ \"([^\"]+)\" ]]; then _d="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ ^\ \ \} ]] && [ -n "$_s" ] && [ -n "$_c" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
+    if [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
+      _k="${BASH_REMATCH[1]}"
+      if [ "$_k" != "bancos" ] && [ "$_k" != "procedencia" ]; then
+        _s="$_k" _c="" _b="" _d=""
+      fi
+    elif [[ "$_l" =~ \"conteiner\":[[:space:]]*\"([^\"]+)\" ]]; then _c="${BASH_REMATCH[1]}"
+    elif [[ "$_l" =~ \"base\":[[:space:]]*\"([^\"]+)\" ]]; then _b="${BASH_REMATCH[1]}"
+    elif [[ "$_l" =~ \"dono\":[[:space:]]*\"([^\"]+)\" ]]; then _d="${BASH_REMATCH[1]}"
+    elif [[ "$_l" =~ ^[[:space:]]{2,4}\} ]] && [ -n "$_s" ] && [ -n "$_c" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
       BANCOS[$_s]="$_c:$_d:$_b"; _s=""
     fi
   done <"$REGISTRO_BANCOS"

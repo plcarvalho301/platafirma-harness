@@ -56,9 +56,13 @@ NOMES = {"banco": "banco: tabelas do schema acervo (rag)", "indice": "indice: ta
 
 import os as _os
 
-REGISTRO_BANCOS = _os.path.join(
-    _os.path.dirname(_os.path.abspath(__file__)), "..", "..", "..", "registro", "bancos.json"
-)
+def _caminho_projecao_bancos() -> str:
+    proj = _os.environ.get("PF_PROJECOES_DIR") or _os.path.join(
+        _os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma", "projecoes"
+    )
+    return _os.path.join(proj, "current", "bancos.json")
+
+
 REGISTRO_BACKUPS = _os.path.join(
     _os.path.dirname(_os.path.abspath(__file__)), "..", "..", "..", "registro", "backups.json"
 )
@@ -66,13 +70,14 @@ REGISTRO_BACKUPS = _os.path.join(
 
 def bancos_postgres_declarados(caminho_bancos: str | None = None,
                                caminho_backups: str | None = None) -> list[dict[str, Any]]:
-    """Deriva a lista dos 10 bancos PostgreSQL do inventário declarativo registro/bancos.json,
+    """Deriva a lista dos bancos PostgreSQL da casa a partir da projeção de bancos (política 0012),
     cruzando com a cobertura declarada em registro/backups.json."""
-    arq_b = caminho_bancos or _os.environ.get("PF_REGISTRO_BANCOS") or REGISTRO_BANCOS
+    arq_b = caminho_bancos or _os.environ.get("PF_REGISTRO_BANCOS") or _caminho_projecao_bancos()
     arq_k = caminho_backups or _os.environ.get("INFRA_BACKUPS") or REGISTRO_BACKUPS
     try:
         with open(arq_b, encoding="utf-8") as fh:
-            bancos = json.load(fh) or {}
+            bruto = json.load(fh) or {}
+        bancos = bruto.get("bancos") if isinstance(bruto, dict) and isinstance(bruto.get("bancos"), dict) else bruto
     except (OSError, ValueError):
         bancos = {}
     try:

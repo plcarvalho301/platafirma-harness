@@ -25,7 +25,7 @@ ops_listar_arvore_da_release() {
 
   local raiz="$PF_RELEASE_RAIZ"
   local pontos="$PLATAFIRMA_INSTANCIA/var/release"
-  local familias_json="${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}"
+  local familias_json="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-$raiz/projecoes}/current/familias.json}"
 
   if [ "${#pos[@]}" -eq 0 ] || [ "${pos[0]}" = "release" ]; then
     "$py" - "$raiz" "$pontos" "$familias_json" "$como_json" <<'PY'
@@ -40,13 +40,16 @@ como_json = sys.argv[4] == "1"
 familias = []
 if familias_arq.is_file():
     try:
-        familias = sorted(json.loads(familias_arq.read_text(encoding="utf-8")).keys())
+        bruto = json.loads(familias_arq.read_text(encoding="utf-8"))
+        if isinstance(bruto, dict):
+            mapa = bruto.get("familias") if isinstance(bruto.get("familias"), dict) else bruto
+            familias = sorted(k for k, v in mapa.items() if isinstance(k, str) and isinstance(v, str))
     except ValueError:
         familias = []
 if not familias and raiz.is_dir():
     familias = sorted(
         p.name for p in raiz.iterdir()
-        if p.is_dir() and not p.name.startswith(".") and p.name not in ("current", "venv", "terceiros")
+        if p.is_dir() and not p.name.startswith(".") and p.name not in ("current", "venv", "terceiros", "projecoes")
     )
 
 itens = []

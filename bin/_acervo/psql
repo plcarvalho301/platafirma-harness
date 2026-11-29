@@ -24,17 +24,16 @@ set -uo pipefail
 
 VERBO="acervo psql"
 
-# Allowlist carregada de registro/bancos.json (#4428): todos os Postgres da casa,
-# sempre pela role de leitura `analise_leitura` e transação somente leitura.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BANCOS_JSON="${PF_BANCOS_JSON:-$SCRIPT_DIR/../../registro/bancos.json}"
+# Allowlist carregada da projeção de bancos (`projecoes/current/bancos.json`, política 0012):
+# todos os Postgres da casa, sempre pela role de leitura `analise_leitura` e transação somente leitura.
+BANCOS_JSON="${PF_BANCOS_JSON:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/bancos.json}"
 ROLE_LEITURA="analise_leitura"
 
 morre() { printf '%s: %s\n' "$VERBO" "$1" >&2; exit "${2:-3}"; }
 
 declare -A BANCOS=()
 if [ ! -f "$BANCOS_JSON" ]; then
-  morre "registro de bancos ausente: $BANCOS_JSON" 3
+  morre "projeção de bancos ausente: $BANCOS_JSON" 3
 fi
 while IFS=$'\t' read -r _slug _ctr _base; do
   [ -n "$_slug" ] || continue
@@ -44,7 +43,11 @@ done < <(
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     dados = json.load(fh)
-for slug, info in dados.items():
+if isinstance(dados, dict) and isinstance(dados.get("procedencia"), dict):
+    if dados["procedencia"].get("versao_formato") != 1:
+        sys.exit(5)
+mapa = dados.get("bancos") if isinstance(dados, dict) and isinstance(dados.get("bancos"), dict) else dados
+for slug, info in (mapa or {}).items():
     if slug.startswith("_") or not isinstance(info, dict):
         continue
     ctr = info.get("conteiner") or ""

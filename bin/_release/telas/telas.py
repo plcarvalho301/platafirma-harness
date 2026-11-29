@@ -26,16 +26,27 @@ import sys
 
 CAMPOS_DA_CASCA = ("id", "rotulo", "href", "posicao", "face")
 AQUI = os.path.dirname(os.path.realpath(__file__))
-DECLARACAO = os.path.join(AQUI, "..", "..", "..", "registro", "telas.json")
+
+
+def _dir_projecoes():
+    return os.environ.get("PF_PROJECOES_DIR") or os.path.join(
+        os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma", "projecoes"
+    )
+
+
+DECLARACAO = os.path.join(_dir_projecoes(), "current", "telas.json")
 
 
 def carregar_declaracao(caminho):
-    """A lista de telas declaradas. Ilegivel ou fora da forma: levanta ValueError."""
+    """A lista de telas da projeção. Ilegivel ou versão desconhecida: levanta ValueError."""
     try:
         with open(caminho, encoding="utf-8") as fh:
             dado = json.load(fh)
     except (OSError, ValueError) as e:
         raise ValueError(f"declaracao das telas ilegivel em {caminho}: {type(e).__name__}") from None
+    if isinstance(dado, dict) and isinstance(dado.get("procedencia"), dict):
+        if dado["procedencia"].get("versao_formato") != 1:
+            raise ValueError(f"versao_formato desconhecida em {caminho}")
     telas = dado.get("telas") if isinstance(dado, dict) else dado
     if not isinstance(telas, list) or any(not isinstance(t, dict) for t in telas):
         raise ValueError(f"declaracao das telas fora da forma em {caminho}")
@@ -43,23 +54,29 @@ def carregar_declaracao(caminho):
 
 
 def carregar_stacks(acervo_bin):
-    """{slug: stack} do registro do acervo. Fora do ar ou ilegivel: levanta ValueError."""
+    """{slug: stack} da projeção de stacks. Fora do ar ou ilegivel: levanta ValueError."""
     arquivo = os.environ.get("PF_TELAS_STACKS")
+    proj_stacks = os.path.join(_dir_projecoes(), "current", "stacks.json")
     try:
         if arquivo:
             with open(arquivo, encoding="utf-8") as fh:
+                texto = fh.read()
+        elif os.path.isfile(proj_stacks):
+            with open(proj_stacks, encoding="utf-8") as fh:
                 texto = fh.read()
         else:
             p = subprocess.run([acervo_bin or "acervo", "ler", "casa", "stack", "telas", "--json"],
                                capture_output=True, text=True, timeout=60, check=False)
             if p.returncode != 0:
-                raise ValueError(f"acervo ler casa stack saiu {p.returncode}")
+                raise ValueError(f"projeção de stacks ausente e acervo ler casa stack saiu {p.returncode}")
             texto = p.stdout
         dado = json.loads(texto)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        raise ValueError(f"registro de stacks ilegivel: {e}") from None
+        raise ValueError(f"projeção de stacks ilegivel: {e}") from None
     if isinstance(dado, dict):
-        dado = [dado]
+        if isinstance(dado.get("procedencia"), dict) and dado["procedencia"].get("versao_formato") != 1:
+            raise ValueError("versao_formato desconhecida na projeção de stacks")
+        dado = dado["stacks"] if isinstance(dado.get("stacks"), list) else [dado]
     return {s.get("slug"): s for s in dado if isinstance(s, dict)}
 
 

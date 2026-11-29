@@ -19,7 +19,7 @@ services:
       # A declaração única das telas (registro/telas.json): a fonte das origens daqui e da lista
       # de `release telas`. Relida quando o arquivo muda; ilegível, nenhuma escrita passa. Esta instância
       # atende a tela `motor`.
-      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/current/harness/registro/telas.json}
+      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes/current/telas.json}
       BORDA_TELAS_ATENDE: motor
       # A porta de verbos. Em docker rootless o contêiner não alcança o loopback do host (medido em
       # controle/compose.yaml), então o caminho é o publicado pelo túnel.
@@ -66,7 +66,7 @@ services:
     environment:
       # A origem vem da declaração das telas (a tela `rastreador`); o que a instância soma vai aqui.
       BORDA_ORIGENS: ${BORDA_CASCA_RASTREADOR_ORIGENS:-}
-      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/current/harness/registro/telas.json}
+      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes/current/telas.json}
       BORDA_TELAS_ATENDE: rastreador
       BORDA_PORTA_URL: ${BORDA_PORTA_URL:-https://ops.platafirma.org/mcp}
       BORDA_CABECALHO_TOKEN: x-forwarded-access-token
@@ -97,7 +97,7 @@ services:
     restart: unless-stopped
     environment:
       BORDA_ORIGENS: ${BORDA_CASCA_SITE_ORIGENS:-}
-      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/current/harness/registro/telas.json}
+      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes/current/telas.json}
       BORDA_TELAS_ATENDE: casa
       BORDA_PORTA_URL: ${BORDA_PORTA_URL:-https://ops.platafirma.org/mcp}
       BORDA_CABECALHO_TOKEN: x-forwarded-access-token

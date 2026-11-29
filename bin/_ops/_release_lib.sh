@@ -48,7 +48,8 @@ PROD_RAIZ="$PF_RELEASE_RAIZ"                     # <familia>/{.repo.git,<sha>,cu
 ATALHOS="$PF_RELEASE_RAIZ/current"               # DIRETÓRIO de atalhos estáveis
 PONTOS="$PLATAFIRMA_INSTANCIA/var/release"       # registro de promoções
 BIN_DIR="$PLATAFIRMA_RELEASE/harness/bin"                # verbos irmãos servidos
-FAMILIAS="${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}"   # familia -> URL do forge
+PROJECOES_DIR="${PF_PROJECOES_DIR:-$PROD_RAIZ/projecoes}"
+FAMILIAS="${PLATAFIRMA_FAMILIAS:-$PROJECOES_DIR/current/familias.json}"   # projeção familia -> URL do forge
 VENVS="${PLATAFIRMA_VENVS:-$AQUI/../registro/venvs.json}"            # venv -> familia + lock
 # terceiros são lidos das fichas de dependência externa e ligações depende-de na Olaria (lib/terceiros_olaria.py)
 TERCEIROS_CACHE="$PF_RELEASE_RAIZ/terceiros/sha256"          # conteúdo endereçado pelo pino
@@ -893,7 +894,7 @@ cmd_conferir() {
 
 # ---- promoção: helpers -----------------------------------------------------------
 
-# stacks da família no registro (acervo.stack), só as que promovem por `bin/_release/stack promover`.
+# stacks da família na projeção de stacks (política 0012), só as que promovem por `bin/_release/stack promover`.
 # Sai em STACKS_PROMOVER (via promover), STACKS_FORA (reversao declarada por outra via: fora da promocao)
 # e STACKS_CATALOGO (registrada sem compose, como `harness` em 14/10/2026, #3551: existe para dar stack a
 # verbo, porta e documento; nao sobe em conteiner, entao nao ha o que promover, medir nem reverter).
@@ -910,39 +911,27 @@ ler_stacks_da_familia() {
   STACKS_FORA=()
   STACKS_CATALOGO=()
   STACKS_TESTE=()
-  local acervo_bin; acervo_bin="$(achar_verbo acervo || true)"
-  if [ -n "$acervo_bin" ]; then
-    json="$("$acervo_bin" ler casa stack "$repo" --json 2>/dev/null || true)"
+  local proj_stacks="${PF_PROJECOES_DIR:-$PROD_RAIZ/projecoes}/current/stacks.json"
+  if [ -r "$proj_stacks" ]; then
+    json="$(python3 -c '
+import sys, json
+from pathlib import Path
+lib_dir = Path(sys.argv[1])
+if str(lib_dir) not in sys.path:
+    sys.path.insert(0, str(lib_dir))
+from projecoes import ler_projecao_json
+dados = ler_projecao_json("stacks.json", caminho_explicito=sys.argv[2])
+print(json.dumps(dados.get("stacks", [])))
+' "$AQUI/../lib" "$proj_stacks" 2>/dev/null || true)"
   fi
   if [ -z "$json" ]; then
-    # Fallback direto em acervo.stack quando o acervo servido quebrou, para
-    # `release promover` e `release reverter` não perderem a porta de recuperação.
-    local pg="${PF_ACERVO_PG:-rag-extractor-pg}" usr="${PF_ACERVO_PG_USER:-rag}" db="${PF_ACERVO_PG_DB:-rag_extractor}"
-    local sql_tsv
-    [[ "$repo" =~ ^[A-Za-z0-9_.-]+$ ]] || { printf 'release: nome de família inválido: %s\n' "$repo" >&2; return 2; }
-    sql_tsv="$(docker exec -i "$pg" psql -U "$usr" -d "$db" -v ON_ERROR_STOP=1 -tAF'|' \
-      -c "select slug, coalesce(repo,''), coalesce(compose,''), coalesce(reversao::text,'null') from acervo.stack where repo = '$repo' order by slug" 2>/dev/null || true)"
-    if [ -n "$sql_tsv" ]; then
-      json="$(python3 -c '
-import sys, json
-out = []
-for l in sys.stdin.read().splitlines():
-    if not l.strip(): continue
-    c = l.split("|")
-    if len(c) != 4: continue
-    slug, rp, comp, rev = c
-    if comp.startswith("["):
-        try: comp = json.loads(comp)
-        except ValueError: pass
-    out.append({"slug": slug, "repo": rp, "compose": comp or None,
-                "reversao": None if rev in ("null", "") else json.loads(rev)})
-print(json.dumps(out))
-' <<<"$sql_tsv" 2>/dev/null || true)"
-      [ -z "$json" ] || printf 'aviso: acervo ler casa stack falhou; registro de stacks lido direto de acervo.stack\n' >&2
+    local acervo_bin; acervo_bin="$(achar_verbo acervo || true)"
+    if [ -n "$acervo_bin" ]; then
+      json="$("$acervo_bin" ler casa stack "$repo" --json 2>/dev/null || true)"
     fi
   fi
   if [ -z "$json" ]; then
-    printf 'release: dependência ausente: acervo ler casa stack não respondeu (registro de stacks)\n' >&2
+    printf 'release: dependência ausente: projeção de stacks indisponível (%s)\n' "$proj_stacks" >&2
     return 3
   fi
   local linhas
@@ -1011,7 +1000,7 @@ atualizar_espelho() {  # $1=esp ; fetch do origin + expurgo do fossil; 0 ok, 3 f
 # Nunca lida de clone: a bancada pode não existir, e a produção não percebe (desenho #3010 §6).
 url_da_familia() {  # $1=familia ; imprime a URL ou nada; 3 se o registro não se lê
   [ -r "$FAMILIAS" ] || return 3
-  jq -r --arg f "$1" '.[$f] // empty | select(type == "string")' "$FAMILIAS" 2>/dev/null || return 3
+  jq -r --arg f "$1" 'if has("procedencia") and (.procedencia.versao_formato // 0) != 1 then error("versao_formato desconhecida") else (.familias // .)[$f] // empty | select(type == "string") end' "$FAMILIAS" 2>/dev/null || return 3
 }
 
 # garante o espelho bare da família; primeira vez clona da URL declarada no registro de famílias
@@ -2370,11 +2359,10 @@ cmd_promover() {
         printf 'ensaio:    nada tocado\n'
         exit 0
       fi
-      compilar_vista_alcance_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-      compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-      compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
+      compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
       gate_biblioteca "$repo" "$sha" || { rc=$?; exit "$rc"; }
       construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
+      ativar_projecao_release || { rc=$?; exit "$rc"; }
       assentar_atalhos "$repo"
       exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
       local rc_st_rec=0
@@ -2481,11 +2469,9 @@ cmd_promover() {
     python3 "$AQUI/_release/lotes.py" "${lote_args[@]}" || { rc=$?; exit "$rc"; }
   fi
   exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
+  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
   materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
-  compilar_vista_alcance_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-  compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-  compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   local rc_suite=0
   gate_suite_verdes "$repo" "$sha" "$atual" || rc_suite=$?
   if [ "$rc_suite" -eq 5 ] && [ "$aceitar_suite" -eq 1 ]; then
@@ -2527,6 +2513,7 @@ cmd_promover() {
   gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
+  ativar_projecao_release || { rc=$?; exit "$rc"; }
   gravar_etapa_pendente "$repo" "$sha" "$atual" "atalhos"
   printf 'current:   %s → %s\n' "$(curto_ou "$atual" '(nenhum)')" "${sha:0:7}"
   assentar_atalhos "$repo"
@@ -2892,97 +2879,61 @@ PY
   fi
 }
 
-compilar_vista_alcance_release() {  # $1=repo $2=sha $3=ensaio(0|1)
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
-  [ "$repo" = "$FAMILIA_BIN" ] || return 0
-  [ "${PF_VISTA_ALCANCE_DESLIGADO:-0}" != "1" ] || return 0
-  local dest="$PROD_RAIZ/$repo/$sha"
-  local py="python3" cand
+PROJECAO_PENDENTE_DIGEST=""
+
+_python_compilador_projecoes() {
+  local cand
   for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
     if [ -x "$cand" ]; then
-      py="$cand"
-      break
+      printf '%s\n' "$cand"
+      return 0
     fi
   done
-  local gerador="$dest/lib/vista_alcance/gerar.py"
-  [ -f "$gerador" ] || return 0
-  local rc_va=0
-  if [ "$modo_ensaio" -eq 1 ]; then
-    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m vista_alcance.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_va=$?
-    return "$rc_va"
+  printf 'python3\n'
+}
+
+compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
+  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
+  PROJECAO_PENDENTE_DIGEST=""
+  [ "${PF_PROJECOES_DESLIGADO:-0}" != "1" ] || return 0
+  local py arvore_harness
+  py="$(_python_compilador_projecoes)"
+  if [ "$repo" = "$FAMILIA_BIN" ] && [ -d "$PROD_RAIZ/$repo/$sha/lib/projecoes" ]; then
+    arvore_harness="$PROD_RAIZ/$repo/$sha"
+  elif [ -d "$AQUI/../lib/projecoes" ]; then
+    arvore_harness="$(cd "$AQUI/.." && pwd)"
+  else
+    return 0
   fi
-  chmod u+w "$dest/registro" "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
-  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m vista_alcance.gerar --arvore "$dest" --sha "$sha" || rc_va=$?
-  chmod a+r,a-w "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
-  chmod a-w "$dest/registro" 2>/dev/null || true
-  if [ "$rc_va" -ne 0 ]; then
-    printf 'release: recusa: compilação da vista de alcance falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_va" >&2
-    return "$rc_va"
+  local args=(compilar --raiz "$PROJECOES_DIR" --arvore "$arvore_harness" --revisao "$sha" --json)
+  [ "$modo_ensaio" -eq 0 ] || args+=(--ensaio)
+  local saida rc_pr=0
+  saida="$(PYTHONPATH="$arvore_harness/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m projecoes.compilador "${args[@]}")" || rc_pr=$?
+  if [ "$rc_pr" -ne 0 ]; then
+    printf 'release: recusa: compilação de projeções falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pr" >&2
+    return "$rc_pr"
+  fi
+  local info compilada digest herdada
+  info="$("$py" -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+print("1" if d.get("compilada") else "0", "1" if d.get("herdada") else "0", d.get("digest") or "")
+' <<<"$saida" 2>/dev/null || true)"
+  read -r compilada herdada digest <<<"$info"
+  if [ "$compilada" = "1" ] && [ -n "$digest" ] && [ "$modo_ensaio" -eq 0 ]; then
+    PROJECAO_PENDENTE_DIGEST="$digest"
   fi
   return 0
 }
 
-compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1) [$4=arvore]
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}" dest="${4:-$PROD_RAIZ/$1/$2}"
-  [ "$repo" = "$FAMILIA_BIN" ] || return 0
-  [ "${PF_PIPELINES_DESLIGADO:-0}" != "1" ] || return 0
-  local py="python3" cand
-  for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
-    if [ -x "$cand" ]; then
-      py="$cand"
-      break
-    fi
-  done
-  local gerador="$dest/lib/pipelines/gerar.py"
-  [ -f "$gerador" ] || return 0
-  local rc_pip=0
-  if [ "$modo_ensaio" -eq 1 ]; then
-    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_pip=$?
-    if [ "$rc_pip" -ne 0 ]; then
-      printf 'ops promover: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2
-    fi
-    return "$rc_pip"
-  fi
-  chmod u+w "$dest/registro" "$dest/registro/pipelines" 2>/dev/null || true
-  chmod -R u+w "$dest/registro/pipelines" 2>/dev/null || true
-  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" || rc_pip=$?
-  chmod -R a+rX,a-w "$dest/registro/pipelines" 2>/dev/null || true
-  chmod a-w "$dest/registro" 2>/dev/null || true
-  if [ "$rc_pip" -ne 0 ]; then
-    printf 'release: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2
-    return "$rc_pip"
-  fi
-  return 0
-}
-
-compilar_ajuda_release() {  # $1=repo $2=sha $3=ensaio(0|1)
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
-  [ "$repo" = "$FAMILIA_BIN" ] || return 0
-  [ "${PF_AJUDA_DESLIGADO:-0}" != "1" ] || return 0
-  local dest="$PROD_RAIZ/$repo/$sha"
-  local py="python3" cand
-  for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
-    if [ -x "$cand" ]; then
-      py="$cand"
-      break
-    fi
-  done
-  local gerador="$dest/lib/ajuda/gerar.py"
-  [ -f "$gerador" ] || return 0
-  local rc_aj=0
-  if [ "$modo_ensaio" -eq 1 ]; then
-    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m ajuda.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_aj=$?
-    return "$rc_aj"
-  fi
-  chmod u+w "$dest/registro" "$dest/registro/ajuda" 2>/dev/null || true
-  chmod -R u+w "$dest/registro/ajuda" 2>/dev/null || true
-  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m ajuda.gerar --arvore "$dest" --sha "$sha" || rc_aj=$?
-  chmod -R a-w "$dest/registro/ajuda" 2>/dev/null || true
-  chmod a-w "$dest/registro" 2>/dev/null || true
-  if [ "$rc_aj" -ne 0 ]; then
-    printf 'release: recusa: compilação da ajuda falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_aj" >&2
-    return "$rc_aj"
-  fi
+ativar_projecao_release() {
+  [ -n "${PROJECAO_PENDENTE_DIGEST:-}" ] || return 0
+  local py arvore_harness
+  py="$(_python_compilador_projecoes)"
+  arvore_harness="$(cd "$AQUI/.." && pwd)"
+  PYTHONPATH="$arvore_harness/lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" -m projecoes.compilador ativar "$PROJECAO_PENDENTE_DIGEST" --raiz "$PROJECOES_DIR" || return $?
+  PROJECAO_PENDENTE_DIGEST=""
   return 0
 }
 

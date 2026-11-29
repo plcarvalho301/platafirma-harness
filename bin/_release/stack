@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bin/_release/stack — ajudante interno: liga stack (acervo.stack) e release/instancia.
+# bin/_release/stack — ajudante interno: liga stack (projeção de stacks) e release/instancia.
 # Chamado por bin/release, bin/infra e bin/motor, cada um localizando este arquivo por
 # caminho relativo a si proprio (ex.: "$(dirname "$0")/_release/stack") — nunca pelo
 # PATH: nao e verbo da porta, nao entra na whitelist, nao se chama a mao por engano.
@@ -71,16 +71,19 @@ AQUI="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 export PF_RELEASE_RAIZ PLATAFIRMA_RELEASE PLATAFIRMA_INSTANCIA
 export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}"
 
-# A topologia se le UMA vez e mora em memoria (fonte-verdade:
-# acervo.stack, servida por `acervo listar casa topologia --completo --json`). DEPLOY_TOPO_ARQUIVO so para diagnostico.
+# A topologia se lê UMA vez e mora em memória da projeção de stacks (política 0012).
+# DEPLOY_TOPO_ARQUIVO fica apenas para diagnóstico/testes.
+PROJ_STACKS="${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/stacks.json"
 if [ -n "${DEPLOY_TOPO_ARQUIVO:-}" ]; then
   [ -r "$DEPLOY_TOPO_ARQUIVO" ] || { echo "arquivo de topologia ilegivel: $DEPLOY_TOPO_ARQUIVO" >&2; exit 1; }
   TOPO_JSON="$(cat "$DEPLOY_TOPO_ARQUIVO")"
-else
-  TOPO_JSON="$(acervo listar casa topologia --completo --json 2>/dev/null \
-    | jq '{stacks: (map({key: .slug, value: .}) | from_entries)}')"
+elif [ -r "$PROJ_STACKS" ]; then
+  TOPO_JSON="$(jq 'if has("procedencia") and (.procedencia.versao_formato // 0) != 1 then error("versao_formato desconhecida") else {stacks: ((.stacks // .) | map({key: .slug, value: .}) | from_entries)} end' "$PROJ_STACKS" 2>/dev/null || true)"
   [ -n "$TOPO_JSON" ] && [ "$(jq -r '.stacks | length' <<<"$TOPO_JSON" 2>/dev/null)" -gt 0 ] \
-    || { echo "topologia vazia do verbo — acervo listar casa topologia --completo --json falhou" >&2; exit 1; }
+    || { echo "projeção de stacks vazia ou inválida em $PROJ_STACKS" >&2; exit 1; }
+else
+  echo "projeção de stacks ausente em $PROJ_STACKS" >&2
+  exit 1
 fi
 
 stacks()   { jq -r '.stacks | keys[]' <<<"$TOPO_JSON"; }
@@ -109,7 +112,7 @@ FIM
   cat >&2 <<FIM
 
 Ajudante interno de release/infra/motor (fora do PATH; nao e verbo da porta).
-Fonte: acervo.stack (acervo listar casa topologia); edicao: acervo ler/escrever casa stack
+Fonte: projeção de stacks (projecoes/current/stacks.json); edição: fichas stack na Olaria
 FIM
   exit 2
 }

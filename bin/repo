@@ -223,7 +223,7 @@ declara_bancada() {
 # URL do forge de um repo: registro de familias da release, senao a URL canonica.
 # Nunca lida de clone local (remote de clone de bancada nao e fonte).
 url_forge() {
-  local nome="$1" reg="$PLATAFIRMA_RELEASE/harness/registro/familias.json" url=""
+  local nome="$1" reg="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/familias.json}" url=""
   if [ -r "$reg" ]; then
     url="$(python3 -c '
 import sys, json
@@ -251,15 +251,12 @@ if isinstance(e, str) and e:
   printf '%s' "$url"
 }
 
-# familia_do_repo <nome> <clone_dir> -- resolve o nome da familia declarada em registro/familias.json
+# familia_do_repo <nome> <clone_dir> -- resolve o nome da familia na projeção de famílias
 # para o proximo `release promover <familia> <sha>`, mesmo quando o clone/repositorio tem outro nome
 # (ex.: platafirma-casa-espelho -> platafirma-casa).
 familia_do_repo() {
   local base="${1%%@*}" clone_dir="${2:-}"
-  local reg="${PLATAFIRMA_FAMILIAS:-$PLATAFIRMA_RELEASE/harness/registro/familias.json}"
-  if [ ! -r "$reg" ]; then
-    reg="$(dirname "$(readlink -f "$0")")/../registro/familias.json"
-  fi
+  local reg="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/familias.json}"
   [ -r "$reg" ] || { printf '%s' "$base"; return 0; }
   local origem=""
   if [ -n "$clone_dir" ] && [ -e "$clone_dir/.git" ]; then

@@ -11,7 +11,7 @@
 #     `modelo` verdadeiro), pra o oficio.md não duplicar a lista à mão.
 #     Com --tools, projeta esses verbos em tools MCP: a descrição é a coluna `descricao` do golden record
 #     (consumidores: porta, na subida, e `agente conferir`).
-# `acervo listar topologia [<stack>] [--json] [--completo]` — golden record acervo.stack (eixo
+# `acervo listar topologia [<stack>] [--json] [--completo]` — projeção de stacks (eixo
 #     irmão); com <stack>, filtra a uma só.
 # `acervo listar topologia <stack> --rotas`   — ingress do túnel que entra em cada serviço
 #     (rotas da stack).
@@ -97,38 +97,18 @@ from (
 """
 
 # topologia: uma linha por stack, com as instancias que nela rodam agregadas (M:N).
-# stack sem instancia e estado normal (recorte de deploy e arbitrario).
-SQL_TOPOLOGIA = """
-select coalesce(json_agg(row_to_json(t) order by t.slug), '[]')
-from (
-  select stk.slug, nullif(stk.papel, '') as papel, coalesce(stk.critico, false) as critico,
-         coalesce(
-           (select array_agg(distinct ins.slug order by ins.slug)
-            from acervo.instancia_roda_em_stack m
-            join acervo.ferramental_instancia ins on ins.id = m.instancia_id
-            where m.stack_id = stk.id), '{}') as instancias
-  from acervo.stack stk
-) t;
-"""
-
-# topologia --completo: TODAS as colunas que `deploy` le de stacks.json, servidas da
-# tabela. rotas/segredos/reversao/gate/profiles sao jsonb e ja saem como json aninhado
-# no row_to_json (sem ::text, sem reparse). compose e text OU lista serializada.
-SQL_TOPOLOGIA_COMPLETA = """
-select coalesce(json_agg(row_to_json(t) order by t.slug), '[]')
-from (
-  select stk.slug, nullif(stk.papel, '') as papel, coalesce(stk.critico, false) as critico,
-         nullif(stk.repo, '') as repo, stk.compose,
-         stk.rotas, stk.segredos, stk.reversao, stk.gate, stk.profiles,
-         nullif(stk.nota, '') as nota,
-         coalesce(
-           (select array_agg(distinct ins.slug order by ins.slug)
-            from acervo.instancia_roda_em_stack m
-            join acervo.ferramental_instancia ins on ins.id = m.instancia_id
-            where m.stack_id = stk.id), '{}') as instancias
-  from acervo.stack stk
-) t;
-"""
+def _carregar_stacks_projecao():
+    """Lê a lista de stacks da projeção `$PROD_RAIZ/projecoes/current/stacks.json` (política 0012)."""
+    lib_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "lib"))
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from projecoes import ErroProjecao, ler_projecao_json
+    try:
+        dados = ler_projecao_json("stacks.json")
+    except ErroProjecao as exc:
+        morre("acervo listar topologia: projeção de stacks indisponível (%s)." % exc, 3)
+    stacks = dados.get("stacks")
+    return list(stacks) if isinstance(stacks, list) else []
 
 # O método padrão de conversão por tipo real não mora aqui desde a
 # #3193: é a tabela única que o conversor aplica (conversor/conversor/padrao.py), e `acervo listar
@@ -144,7 +124,7 @@ USO = """uso:
                                                 capacidade . tool . verbo . sot . descricao . instancias
                                                 --oficio: so os verbos do nucleo de abertura
                                                 --tools: projecao do nucleo em tools MCP (JSON)
-  acervo listar topologia [<stack>] [--json] [--completo] topologia de deploy acervo.stack
+  acervo listar topologia [<stack>] [--json] [--completo] topologia de deploy (projeção de stacks)
                                                 (eixo irmao): stack . critico . instancias . papel
                                                 --completo: + repo, compose, rotas, gate,
                                                 segredos, reversao, profiles, nota (o que
@@ -363,7 +343,7 @@ def _montar_compose(stack_slug, compose_bruto, arvore, curto, repo, instancia_di
     return primeiro, args
 
 def _projeto_de(compose_path):
-    """Resolve projeto declarado: acervo.stack nao tem coluna `projeto`
+    """Resolve projeto declarado quando a ficha da stack não declara `projeto`
     (so o stacks.json antigo tinha); le `name:` do primeiro compose, como o deploy ja
     fazia quando o registro nao declarava o campo."""
     import yaml
@@ -484,11 +464,11 @@ def _extrair_acessos(cfg_texto, filtro):
     return linhas
 
 def _stack_completo(stack_slug):
-    """Uma linha de acervo.stack (via _psql_json) pelo slug, ou recusa exit 1 (nao existe)."""
-    for row in _psql_json(SQL_TOPOLOGIA_COMPLETA, "topologia --completo"):
+    """Uma linha da projeção de stacks pelo slug, ou recusa exit 1 (nao existe)."""
+    for row in _carregar_stacks_projecao():
         if row.get("slug") == stack_slug:
             return row
-    morre("acervo listar topologia: stack %r nao esta no registro (acervo.stack)." % stack_slug, 1)
+    morre("acervo listar topologia: stack %r nao esta na projeção de stacks." % stack_slug, 1)
 
 def listar_topologia_rotas(stack_slug):
     """Lista ingress do tunel por servico."""
@@ -569,7 +549,7 @@ def listar_topologia_acessos(stack_slug):
             projeto = _projeto_de(primeiro)
             if not projeto:
                 raise _Recusa(
-                    "projeto compose de %r nao declarado (acervo.stack nao tem campo dedicado; "
+                    "projeto compose de %r nao declarado (campo projeto ausente; "
                     "e sem name: em %s)." % (stack_slug, primeiro), 3)
             env_file = _materializar_env(stack_slug, str(inst))
             try:
@@ -718,25 +698,26 @@ def listar_ferramental(quero_json, so_oficio=False):
     sys.stderr.write("\n%d capacidade(s) no golden record (%s).\n" % (len(itens), rotulo))
 
 def listar_topologia(quero_json, completo=False, stack_alvo=None):
+    bruto = _carregar_stacks_projecao()
     if not completo:
-        stacks = []
-        for row in _psql_json(SQL_TOPOLOGIA, "topologia"):
-            stacks.append({
+        stacks = [
+            {
                 "slug": row["slug"],
                 "papel": row.get("papel") or None,
                 "critico": bool(row.get("critico")),
                 "instancias": row.get("instancias") or None,
-            })
+            }
+            for row in bruto
+        ]
         if stack_alvo is not None:
             stacks = [s for s in stacks if s["slug"] == stack_alvo]
             if not stacks:
-                morre("acervo listar topologia: stack %r nao esta no registro (acervo.stack)."
-                      % stack_alvo, 1)
+                morre("acervo listar topologia: stack %r nao esta na projeção de stacks." % stack_alvo, 1)
         if not stacks:
             if quero_json:
                 print("[]")
             else:
-                sys.stdout.write("motivo: nenhuma stack na topologia (acervo.stack).\n")
+                sys.stdout.write("motivo: nenhuma stack na projeção de stacks.\n")
             return
         if quero_json:
             print(json.dumps(stacks, ensure_ascii=False, indent=2))
@@ -748,14 +729,11 @@ def listar_topologia(quero_json, completo=False, stack_alvo=None):
             ins = ",".join(st["instancias"]) if st["instancias"] else "-"
             crit = "sim" if st["critico"] else "-"
             print("%-*s  %-4s  %-14s  %s" % (ws, st["slug"], crit, ins, st["papel"] or ""))
-        sys.stderr.write("\n%d stack(s) na topologia (acervo.stack); vinculo M:N em instancia_roda_em_stack.\n" % len(stacks))
+        sys.stderr.write("\n%d stack(s) na projeção de stacks.\n" % len(stacks))
         return
 
-    # --completo: todas as colunas que `deploy` le. jsonb ja vem aninhado do row_to_json;
-    # compose e string OU lista (o registro aceita os dois; lista ja chega como array json).
-    stacks = []
-    for row in _psql_json(SQL_TOPOLOGIA_COMPLETA, "topologia --completo"):
-        stacks.append({
+    stacks = [
+        {
             "slug": row["slug"],
             "papel": row.get("papel") or None,
             "critico": bool(row.get("critico")),
@@ -768,22 +746,22 @@ def listar_topologia(quero_json, completo=False, stack_alvo=None):
             "profiles": row.get("profiles"),
             "nota": row.get("nota") or None,
             "instancias": row.get("instancias") or None,
-        })
+        }
+        for row in bruto
+    ]
     if stack_alvo is not None:
         stacks = [s for s in stacks if s["slug"] == stack_alvo]
         if not stacks:
-            morre("acervo listar topologia: stack %r nao esta no registro (acervo.stack)."
-                  % stack_alvo, 1)
+            morre("acervo listar topologia: stack %r nao esta na projeção de stacks." % stack_alvo, 1)
     if not stacks:
         if quero_json:
             print("[]")
         else:
-            sys.stdout.write("motivo: nenhuma stack na topologia (acervo.stack).\n")
+            sys.stdout.write("motivo: nenhuma stack na projeção de stacks.\n")
         return
     if quero_json:
         print(json.dumps(stacks, ensure_ascii=False, indent=2))
         return
-    # forma-texto de --completo: uma stack por bloco (largura nao cabe em colunas).
     for st in stacks:
         print("== %s%s ==" % (st["slug"], "  [critico]" if st["critico"] else ""))
         print("  papel   : %s" % (st["papel"] or "-"))
@@ -802,7 +780,7 @@ def listar_topologia(quero_json, completo=False, stack_alvo=None):
             if rev.get("estado"):
                 print("            estado: %s" % rev["estado"])
         print("  instancias: %s" % (",".join(st["instancias"]) if st["instancias"] else "-"))
-    sys.stderr.write("\n%d stack(s) na topologia completa (acervo.stack) — todos os campos que `deploy` le.\n" % len(stacks))
+    sys.stderr.write("\n%d stack(s) na topologia completa (projeção de stacks).\n" % len(stacks))
 
 
 def _padrao_do_conhecimento():

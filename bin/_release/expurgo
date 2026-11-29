@@ -68,11 +68,11 @@ def _harness_raiz() -> Path:
 def _caminho_familias(prod_raiz: Path | None = None) -> Path:
     if os.environ.get("PLATAFIRMA_FAMILIAS"):
         return Path(os.environ["PLATAFIRMA_FAMILIAS"])
+    if os.environ.get("PF_PROJECOES_DIR"):
+        return Path(os.environ["PF_PROJECOES_DIR"]) / "current" / "familias.json"
     if prod_raiz:
-        cand = prod_raiz / "platafirma-harness" / "current" / "registro" / "familias.json"
-        if cand.is_file():
-            return cand
-    return _harness_raiz() / "registro" / "familias.json"
+        return prod_raiz / "projecoes" / "current" / "familias.json"
+    return Path(os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma") / "projecoes" / "current" / "familias.json"
 
 
 def _caminho_venvs(prod_raiz: Path | None = None) -> Path:
@@ -105,7 +105,8 @@ def familias_declaradas(prod_raiz: Path | None = None) -> set[str]:
         return set()
     if not isinstance(dados, dict):
         return set()
-    return {k for k, v in dados.items() if isinstance(k, str) and isinstance(v, str)}
+    mapa = dados.get("familias") if isinstance(dados.get("familias"), dict) else dados
+    return {k for k, v in mapa.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 def venvs_declarados(prod_raiz: Path | None = None) -> set[str]:
@@ -327,7 +328,7 @@ def diagnosticar_fosseis(
                 venvs_protegidos.add(_normalizar(ent))
 
     # 2. Raiz de PF_RELEASE_RAIZ
-    permitidos_raiz = {"current", "venv", "terceiros"} | fams_decl
+    permitidos_raiz = {"current", "venv", "terceiros", "projecoes"} | fams_decl
     if raiz.is_dir():
         for ent in sorted(raiz.iterdir(), key=lambda p: p.name):
             if ent.name in permitidos_raiz:
