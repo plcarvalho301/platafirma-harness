@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -117,9 +118,50 @@ def parse_lista(texto: str) -> Dict[str, Any]:
                 continue
         i += 1
 
+    catraca = _parse_catraca(linhas, itens)
+
     # corpo inteiro: classe que le dado fora de tabela (contraponto, lista de termos) le daqui
     return {"titulo": titulo, "rev": rev, "metadados": metadados,
-            "situacao": situacao, "itens": itens, "corpo": texto}
+            "situacao": situacao, "itens": itens, "catraca": catraca, "corpo": texto}
+
+
+def _parse_catraca(linhas: list[str], itens: list[dict[str, str]]) -> dict[str, Any] | None:
+    """Extrai a seção `## Cláusula da catraca`: itens entre crases presentes na tabela e data AAAA-MM-DD."""
+    inicio: int | None = None
+    for idx, ln in enumerate(linhas):
+        if ln.startswith("## ") and _norm(ln[3:]) == "clausula da catraca":
+            inicio = idx + 1
+            break
+    if inicio is None:
+        return None
+
+    bloco: list[str] = []
+    for ln in linhas[inicio:]:
+        if ln.startswith("## "):
+            break
+        bloco.append(ln)
+    secao = "\n".join(bloco)
+
+    ids_tabela = {item["id"].strip() for item in itens if item.get("id")}
+    crases = re.findall(r"`([^`]+)`", secao)
+    itens_catraca = list(dict.fromkeys(tok.strip() for tok in crases if tok.strip() in ids_tabela))
+
+    data_fim: str | None = None
+    m_data = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", secao)
+    if m_data:
+        candidata = m_data.group(1)
+        try:
+            date.fromisoformat(candidata)
+            data_fim = candidata
+        except ValueError:
+            data_fim = None
+
+    return {
+        "presente": True,
+        "itens": itens_catraca,
+        "data_fim": data_fim,
+        "valida": bool(itens_catraca and data_fim),
+    }
 
 
 def _acervo_bin() -> str:
