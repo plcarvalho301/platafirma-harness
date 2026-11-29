@@ -118,7 +118,7 @@ def _fichario_valido(slug: str = "conferir-ar") -> Any:
 
 
 @contextlib.contextmanager
-def _servidor_olaria_http(
+def _servidor_leitor_unix(
     respostas_por_classe: dict[str, dict[str, Any]],
     chave_esperada: str = CHAVE_OLARIA_TESTE,
 ) -> Iterator[str]:
@@ -404,7 +404,7 @@ def test_olaria_indisponivel_levanta_erro_saida_3(tmp_path: Path) -> None:
         gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327", consultar_fichario=_fora_do_ar)
 
 
-def test_fornada_por_pipeline_com_dois_pipelines_via_olaria_http(
+def test_fornada_por_pipeline_com_dois_pipelines_via_leitor_unix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gerar = _carregar_gerar()
@@ -435,7 +435,7 @@ def test_fornada_por_pipeline_com_dois_pipelines_via_olaria_http(
             ]
         },
     }
-    with _servidor_olaria_http(respostas_sem_fornada) as sock_path:
+    with _servidor_leitor_unix(respostas_sem_fornada) as sock_path:
         monkeypatch.setenv("PF_LEITOR_SOCKET", sock_path)
         itens = gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327")
 
@@ -449,7 +449,7 @@ def test_fornada_por_pipeline_com_dois_pipelines_via_olaria_http(
 
     respostas_com_fornada = copy.deepcopy(respostas_sem_fornada)
     respostas_com_fornada["pipeline"]["fornada"] = "01a2-fornada-da-olaria"
-    with _servidor_olaria_http(respostas_com_fornada) as sock_path:
+    with _servidor_leitor_unix(respostas_com_fornada) as sock_path:
         monkeypatch.setenv("PF_LEITOR_SOCKET", sock_path)
         itens_fornada = gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327", ensaio=True)
     assert {item.fornada for item in itens_fornada} == {"01a2-fornada-da-olaria"}
@@ -545,7 +545,7 @@ def test_promover_ensaio_recusa_configuracao_sem_tempo_maximo(tmp_path: Path) ->
     cfg.pop("tempo_maximo")
     fx = _montar_fixture_promover(tmp_path, cfg)
 
-    with _servidor_olaria_http(_respostas_olaria_conferir_ar()) as url:
+    with _servidor_leitor_unix(_respostas_olaria_conferir_ar()) as url:
         res = _rodar_promover_ops(fx, url)
 
     assert res.returncode == 4, f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
@@ -559,7 +559,7 @@ def test_promover_ensaio_valida_sem_gravar(tmp_path: Path) -> None:
     arvore_sha2 = fx.tmp_ensaio / "arvore"
     _executar_cmd("git", f"--git-dir={espelho}", "worktree", "add", "--detach", str(arvore_sha2), fx.sha2)
 
-    with _servidor_olaria_http(_respostas_olaria_conferir_ar()) as url:
+    with _servidor_leitor_unix(_respostas_olaria_conferir_ar()) as url:
         res = _rodar_gerar_ensaio(arvore_sha2, fx.sha2, fx, url)
 
     assert res.returncode == 0, f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
@@ -573,7 +573,7 @@ def test_promover_ensaio_fichario_fora_sai_3(tmp_path: Path) -> None:
     espelho = fx.repo_dir / ".repo.git"
     arvore_sha2 = fx.tmp_ensaio / "arvore"
     _executar_cmd("git", f"--git-dir={espelho}", "worktree", "add", "--detach", str(arvore_sha2), fx.sha2)
-    with _servidor_olaria_http({}) as url_encerrada:
+    with _servidor_leitor_unix({}) as url_encerrada:
         pass
 
     res = _rodar_gerar_ensaio(arvore_sha2, fx.sha2, fx, url_encerrada)
@@ -590,7 +590,7 @@ def test_promover_ensaio_usa_arvore_ja_materializada_sem_gravar(tmp_path: Path) 
     _executar_cmd("git", f"--git-dir={espelho}", "worktree", "add", "--detach", str(arvore_sha2), fx.sha2)
     _executar_cmd("chmod", "-R", "a-w", str(arvore_sha2))
 
-    with _servidor_olaria_http(_respostas_olaria_conferir_ar()) as url:
+    with _servidor_leitor_unix(_respostas_olaria_conferir_ar()) as url:
         res = _rodar_gerar_ensaio(arvore_sha2, fx.sha2, fx, url)
 
     assert res.returncode == 0, f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"

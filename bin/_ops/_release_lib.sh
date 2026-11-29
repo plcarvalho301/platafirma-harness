@@ -2896,6 +2896,11 @@ compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   local repo="$1" sha="$2" modo_ensaio="${3:-0}"
   PROJECAO_PENDENTE_DIGEST=""
   [ "${PF_PROJECOES_DESLIGADO:-0}" != "1" ] || return 0
+  if [ "${PF_VISTA_ALCANCE_DESLIGADO:-0}" = "1" ] \
+    && [ "${PF_PIPELINES_DESLIGADO:-0}" = "1" ] \
+    && [ "${PF_AJUDA_DESLIGADO:-0}" = "1" ]; then
+    return 0
+  fi
   local py arvore_harness
   py="$(_python_compilador_projecoes)"
   if [ "$repo" = "$FAMILIA_BIN" ] && [ -d "$PROD_RAIZ/$repo/$sha/lib/projecoes" ]; then
@@ -2922,32 +2927,6 @@ print("1" if d.get("compilada") else "0", "1" if d.get("herdada") else "0", d.ge
   read -r compilada herdada digest <<<"$info"
   if [ "$compilada" = "1" ] && [ -n "$digest" ] && [ "$modo_ensaio" -eq 0 ]; then
     PROJECAO_PENDENTE_DIGEST="$digest"
-  fi
-  if [ "$repo" = "$FAMILIA_BIN" ] && [ "$modo_ensaio" -eq 0 ] && [ -d "$PROD_RAIZ/$repo/$sha/registro" ]; then
-    local orig_proj=""
-    if [ -n "$digest" ] && [ -d "$PROJECOES_DIR/$digest" ]; then
-      orig_proj="$PROJECOES_DIR/$digest"
-    elif [ -d "$PROJECOES_DIR/current" ]; then
-      orig_proj="$PROJECOES_DIR/current"
-    fi
-    if [ -n "$orig_proj" ]; then
-      local dest_reg="$PROD_RAIZ/$repo/$sha/registro"
-      chmod u+w "$dest_reg" 2>/dev/null || true
-      if [ -f "$orig_proj/vista-alcance.yaml" ]; then
-        chmod u+w "$dest_reg/vista-alcance.yaml" 2>/dev/null || true
-        cp -f "$orig_proj/vista-alcance.yaml" "$dest_reg/vista-alcance.yaml"
-        chmod a+r,a-w "$dest_reg/vista-alcance.yaml" 2>/dev/null || true
-      fi
-      for sub_dir in pipelines ajuda; do
-        if [ -d "$orig_proj/$sub_dir" ]; then
-          chmod -R u+w "$dest_reg/$sub_dir" 2>/dev/null || true
-          mkdir -p "$dest_reg/$sub_dir"
-          cp -a "$orig_proj/$sub_dir/." "$dest_reg/$sub_dir/"
-          chmod -R a+rX,a-w "$dest_reg/$sub_dir" 2>/dev/null || true
-        fi
-      done
-      chmod a-w "$dest_reg" 2>/dev/null || true
-    fi
   fi
   return 0
 }

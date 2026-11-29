@@ -97,18 +97,29 @@ def _carregar_terceiros_olaria():
     return mod
 
 
-def familias_declaradas(prod_raiz: Path | None = None) -> set[str]:
+def familias_declaradas_com_erro(prod_raiz: Path | None = None) -> tuple[set[str] | None, str | None]:
     arq = _caminho_familias(prod_raiz)
     try:
         dados = json.loads(arq.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return set()
+    except FileNotFoundError:
+        return None, f"familias: projeção ausente em {arq}"
+    except (OSError, ValueError) as exc:
+        return None, f"familias: projeção ilegível em {arq} ({exc})"
     if not isinstance(dados, dict):
-        return set()
+        return None, f"familias: projeção inválida em {arq}"
     if isinstance(dados.get("procedencia"), dict) and dados["procedencia"].get("versao_formato") != 1:
-        return set()
+        v = dados["procedencia"].get("versao_formato")
+        return None, f"familias: versao_formato={v!r} desconhecida em {arq}"
     mapa = dados.get("familias") if isinstance(dados.get("familias"), dict) else dados
-    return {k for k, v in mapa.items() if isinstance(k, str) and isinstance(v, str)}
+    fams = {k for k, v in mapa.items() if isinstance(k, str) and isinstance(v, str)}
+    if not fams:
+        return None, f"familias: projeção vazia em {arq}"
+    return fams, None
+
+
+def familias_declaradas(prod_raiz: Path | None = None) -> set[str]:
+    fams, _erro = familias_declaradas_com_erro(prod_raiz)
+    return fams if fams is not None else set()
 
 
 def venvs_declarados(prod_raiz: Path | None = None) -> set[str]:
@@ -272,12 +283,16 @@ def diagnosticar_fosseis(
     """Lista todos os fósseis sob prod_raiz (e instância) e devolve (fosseis, erros_indeterminaveis)."""
     raiz = _prod_raiz(str(prod_raiz) if prod_raiz else None)
     inst = _instancia(str(instancia) if instancia else None)
-    fams_decl = familias_declaradas(raiz)
+    fams_decl, fams_erro = familias_declaradas_com_erro(raiz)
     venvs_decl = venvs_declarados(raiz)
     tercs_decl, tercs_erro = terceiros_declarados(raiz)
     em_uso = coletar_em_uso(raiz, sem_docker=sem_docker)
     fosseis: list[Fossil] = []
     indeterminaveis: list[str] = []
+    if fams_erro is not None:
+        indeterminaveis.append(fams_erro)
+        return fosseis, indeterminaveis
+    assert fams_decl is not None
     if tercs_erro is not None:
         indeterminaveis.append(tercs_erro)
 

@@ -44,6 +44,15 @@ _MODO_DIR_PUBLICO = (
 _BANCOS_FORA_DA_CASA = frozenset({"mdm_rh", "mdm-rh"})
 _CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela")
 _CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "gatilho")
+_CODIGOS_INDISPONIVEL = frozenset(
+    {
+        "morada-sem-resposta",
+        "tempo-esgotado",
+        "dependencia-indisponivel",
+        "leitor-ocupado",
+        "casa-em-carga",
+    }
+)
 
 
 class ErroProjecao(RuntimeError):
@@ -486,7 +495,7 @@ def compilar_terceiros(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[s
 
 
 def _digest_fontes_harness(arvore_harness: Path | None) -> str:
-    """Digest determinístico das fontes do harness que entram nos compostos."""
+    """Digest determinístico das fontes e geradores do harness que entram nos compostos."""
     if arvore_harness is None or not arvore_harness.is_dir():
         return ""
     h = hashlib.sha256()
@@ -494,7 +503,9 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
     for rel in (
         "registro/vista-alcance.yaml",
         "registro/porta.yaml",
+        "registro/atos.yaml",
         "registro/esquemas/pipeline.schema.json",
+        "registro/esquemas/verbo.schema.json",
     ):
         arq = arvore_harness / rel
         if arq.is_file():
@@ -503,6 +514,10 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         pasta = arvore_harness / sub
         if pasta.is_dir():
             candidatos.extend(sorted(pasta.glob("*.yaml")))
+    for pkg in ("lib/projecoes", "lib/vista_alcance", "lib/pipelines", "lib/ajuda"):
+        pasta = arvore_harness / pkg
+        if pasta.is_dir():
+            candidatos.extend(sorted(p for p in pasta.rglob("*.py") if "__pycache__" not in p.parts))
     for arq in candidatos:
         rel_str = arq.relative_to(arvore_harness).as_posix()
         h.update(rel_str.encode("utf-8"))
@@ -548,25 +563,7 @@ def _trocar_symlink_atomico(link: Path, alvo: str) -> None:
         raise
 
 
-def _abrir_cliente_leitor(*, modo_biblioteca: bool = False) -> Any:
-    if modo_biblioteca:
-        raiz_le = (os.environ.get("PF_LEITOR_ESCRITOR_RAIZ") or "").strip()
-        if not raiz_le:
-            rel = Path(
-                os.environ.get("PF_RELEASE_CURRENT")
-                or (Path(os.environ.get("PLATAFIRMA_RELEASE_RAIZ", "/opt/platafirma")) / "current")
-            )
-            cand = rel / "leitor-escritor"
-            if cand.is_dir():
-                raiz_le = str(cand)
-        if raiz_le and raiz_le not in sys.path:
-            sys.path.insert(0, raiz_le)
-        try:
-            from leitura.cliente import ClienteLeitor as ClienteBib
-        except (ImportError, OSError, RuntimeError) as exc:
-            raise ErroLeitorIndisponivel(f"modo biblioteca do leitor indisponível: {exc}") from exc
-        return ClienteBib(modo_biblioteca=True)
-
+def _abrir_cliente_leitor() -> Any:
     from cliente_io.leitor import ClienteLeitor
 
     return ClienteLeitor()
@@ -577,11 +574,30 @@ def _contexto_compilador() -> Any:
 
     return ContextoChamada(
         sujeito=os.environ.get("PF_CADEIRA") or "ti",
-        verbo="ops",
+        verbo="busca",
         origem_autenticada="compilador-projecoes",
         origem_declarada="compilador-projecoes",
         prazo_ms=30_000,
     )
+
+
+def _excecoes_transporte_leitor() -> tuple[type[BaseException], ...]:
+    """Tupla concreta de exceções de transporte/banco que autorizam herdar `current`."""
+    from cliente_io.leitor import ErroClienteLeitor
+
+    tipos: list[type[BaseException]] = [ErroClienteLeitor, OSError, TimeoutError]
+    for mod_nome, attr in (
+        ("leitura.cliente", "ErroClienteLeitor"),
+        ("leitura.moradas", "ErroMorada"),
+        ("psycopg", "Error"),
+        ("psycopg2", "Error"),
+    ):
+        mod = sys.modules.get(mod_nome)
+        if mod is not None:
+            cls = getattr(mod, attr, None)
+            if isinstance(cls, type) and issubclass(cls, BaseException):
+                tipos.append(cls)
+    return tuple(tipos)
 
 
 def _ler_classe_pelo_leitor(leitor: Any, ctx: Any, classe: str) -> tuple[str, list[dict[str, Any]]]:
@@ -592,19 +608,22 @@ def _ler_classe_pelo_leitor(leitor: Any, ctx: Any, classe: str) -> tuple[str, li
             resp = leitor.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
     except ErroProjecao:
         raise
-    except (OSError, TimeoutError, ValueError, RuntimeError) as exc:
-        raise ErroLeitorIndisponivel(f"falha ao ler classe {classe!r} no leitor: {exc}") from exc
-    except Exception as exc:
-        raise ErroLeitorIndisponivel(f"falha ao ler classe {classe!r} no leitor: {exc}") from exc
+    except _excecoes_transporte_leitor() as exc:
+        raise ErroLeitorIndisponivel(f"falha de transporte/banco ao ler classe {classe!r}: {exc}") from exc
 
     if not isinstance(resp, Mapping):
         raise ErroLeitorIndisponivel(f"resposta inválida do leitor para classe {classe!r}")
     if resp.get("ok") is False:
         rec = resp.get("recusa")
-        if isinstance(rec, Mapping) and str(rec.get("codigo") or "") == "classe-inexistente":
+        codigo = str(rec.get("codigo") or "") if isinstance(rec, Mapping) else ""
+        if codigo == "classe-inexistente":
             return str(resp.get("versao") or ""), []
-        detalhe = rec.get("cura") if isinstance(rec, Mapping) else str(resp)
-        raise ErroLeitorIndisponivel(f"leitor recusou classe {classe!r}: {detalhe}")
+        detalhe = str(rec.get("cura") or codigo) if isinstance(rec, Mapping) else str(resp)
+        if codigo in _CODIGOS_INDISPONIVEL:
+            raise ErroLeitorIndisponivel(f"leitor indisponível ao ler classe {classe!r}: {detalhe}")
+        raise ErroCompilacaoProjecao(
+            f"leitor recusou classe {classe!r} por contrato ({codigo or 'recusa'}): {detalhe}"
+        )
     versao = str(resp.get("versao") or resp.get("fornada") or "").strip()
     yaml_txt = str(resp.get("yaml") or "")
     return versao, _extrair_lista_fichas(yaml_txt)
@@ -658,15 +677,18 @@ def _compilar_artefatos_compostos(
             fornada=ctx.fornada,
             shapes=tuple(por_classe["shape"]),
         )
-        res_vista = gerar_vista.compilar_vista_alcance(
-            arvore=ctx.arvore_harness,
-            sha=ctx.revisao,
-            opcoes=gerar_vista.OpcoesCompilacaoVista(
-                saida=ctx.estagio / "vista-alcance.yaml",
-                consultar_shapes=lambda: dados_shapes,
-                compilado_em=ctx.compilado_em,
-            ),
-        )
+        try:
+            res_vista = gerar_vista.compilar_vista_alcance(
+                arvore=ctx.arvore_harness,
+                sha=ctx.revisao,
+                opcoes=gerar_vista.OpcoesCompilacaoVista(
+                    saida=ctx.estagio / "vista-alcance.yaml",
+                    consultar_shapes=lambda: dados_shapes,
+                    compilado_em=ctx.compilado_em,
+                ),
+            )
+        except gerar_vista.ErroCompilacaoVista as exc:
+            raise ErroCompilacaoProjecao(str(exc)) from exc
         extras["vista_alcance"] = {
             "arquivo": "vista-alcance.yaml",
             "ficha": ["classe:shape"],
@@ -718,17 +740,25 @@ def _compilar_artefatos_compostos(
         )
         dir_ajuda = ctx.estagio / "ajuda"
         dir_ajuda.mkdir(parents=True, exist_ok=True)
-        res_ajuda = gerar_ajuda.compilar_ajuda(
-            arvore=ctx.arvore_harness,
-            sha=ctx.revisao,
-            saida_dir=dir_ajuda,
-            consultar_fichario=lambda: dados_ajuda,
-        )
-        mapa_txt = res_ajuda.mapa_caminho.read_text(encoding="utf-8") if res_ajuda.mapa_caminho.is_file() else ""
+        try:
+            gerar_ajuda.compilar_ajuda(
+                arvore=ctx.arvore_harness,
+                sha=ctx.revisao,
+                saida_dir=dir_ajuda,
+                consultar_fichario=lambda: dados_ajuda,
+            )
+        except gerar_ajuda.FalhaCompilacaoAjuda as exc:
+            raise ErroCompilacaoProjecao(str(exc)) from exc
+        digests_ajuda: dict[str, str] = {}
+        for arq_yaml in sorted(dir_ajuda.glob("*.yaml")):
+            doc_y = _carregar_yaml(arq_yaml.read_text(encoding="utf-8"))
+            proc_y = doc_y.get("procedencia") if isinstance(doc_y, Mapping) else None
+            dig_y = str(proc_y.get("digest") or "") if isinstance(proc_y, Mapping) else ""
+            digests_ajuda[arq_yaml.stem] = dig_y
         extras["ajuda"] = {
             "arquivo": "ajuda",
             "ficha": ["classe:verbo", "classe:ato", "classe:gatilho", "classe:shape"],
-            "digest": hashlib.sha256(mapa_txt.encode("utf-8")).hexdigest(),
+            "digest": _digest_canonico(digests_ajuda),
         }
 
     return extras
@@ -963,7 +993,6 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     arvore_harness: Path | str | None = None,
     revisao: str = "local",
     leitor: Any = None,
-    modo_biblioteca: bool = False,
     ativar: bool = False,
     ensaio: bool = False,
     forcar: bool = False,
@@ -979,7 +1008,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
 
     try:
-        cliente = leitor if leitor is not None else _abrir_cliente_leitor(modo_biblioteca=modo_biblioteca)
+        cliente = leitor if leitor is not None else _abrir_cliente_leitor()
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
     except ErroLeitorIndisponivel as exc:
         return _herdar_current_ou_falhar(base, exc)
@@ -1042,7 +1071,6 @@ def _cmd_compilar(ns: argparse.Namespace) -> int:
             raiz=ns.raiz,
             arvore_harness=ns.arvore,
             revisao=ns.revisao,
-            modo_biblioteca=ns.modo_biblioteca,
             ativar=ns.ativar,
             ensaio=ns.ensaio,
             forcar=ns.forcar,
@@ -1134,7 +1162,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_comp.add_argument("--raiz", default=None)
     p_comp.add_argument("--arvore", default=None)
     p_comp.add_argument("--revisao", default="local")
-    p_comp.add_argument("--modo-biblioteca", action="store_true")
     p_comp.add_argument("--ativar", action="store_true")
     p_comp.add_argument("--ensaio", action="store_true")
     p_comp.add_argument("--forcar", action="store_true")

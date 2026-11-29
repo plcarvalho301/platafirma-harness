@@ -77,12 +77,12 @@ def bancos_postgres_declarados(caminho_bancos: str | None = None,
     try:
         with open(arq_b, encoding="utf-8") as fh:
             bruto = json.load(fh) or {}
-        if isinstance(bruto, dict) and isinstance(bruto.get("procedencia"), dict):
-            if bruto["procedencia"].get("versao_formato") != 1:
-                raise ValueError("versao_formato desconhecida")
-        bancos = bruto.get("bancos") if isinstance(bruto, dict) and isinstance(bruto.get("bancos"), dict) else bruto
-    except (OSError, ValueError):
-        bancos = {}
+    except (OSError, json.JSONDecodeError):
+        bruto = {}
+    if isinstance(bruto, dict) and isinstance(bruto.get("procedencia"), dict):
+        if bruto["procedencia"].get("versao_formato") != 1:
+            raise ValueError(f"versao_formato desconhecida em {arq_b}")
+    bancos = bruto.get("bancos") if isinstance(bruto, dict) and isinstance(bruto.get("bancos"), dict) else bruto
     try:
         with open(arq_k, encoding="utf-8") as fh:
             alvos_backup = (json.load(fh) or {}).get("alvos") or {}

@@ -356,31 +356,6 @@ def sha_current(familia):
     return alvo if len(alvo) == 40 else None
 
 
-_RE_VISTA_PROC_SHA = re.compile(r"(?m)^\s+sha:\s*['\"]?([0-9a-f]{40})['\"]?\s*$")
-_RE_VISTA_PROC_DIGEST = re.compile(r"(?m)^\s+digest:\s*['\"]?([0-9a-f]{64})['\"]?\s*$")
-
-
-def _vista_compilada_na_release(topo, linha_porcelain):
-    """DT 1501: `compilar_vista_alcance_release` grava `registro/vista-alcance.yaml`
-    somente-leitura na árvore da release com `procedencia.sha` igual ao sha da árvore."""
-    partes = linha_porcelain.strip().split(None, 1)
-    if partes != ["M", "registro/vista-alcance.yaml"]:
-        return False
-    rel = origem_release(topo)
-    if not rel or rel[0] != "platafirma-harness":
-        return False
-    arq = os.path.join(topo, "registro", "vista-alcance.yaml")
-    try:
-        if os.stat(arq).st_mode & 0o222:
-            return False
-        with open(arq, encoding="utf-8") as fh:
-            cabecalho = fh.read(2048)
-    except OSError:
-        return False
-    m_sha = _RE_VISTA_PROC_SHA.search(cabecalho)
-    return bool(m_sha and m_sha.group(1) == rel[1] and _RE_VISTA_PROC_DIGEST.search(cabecalho))
-
-
 def git_estado(caminho):
     rc, topo, _ = sh(["git", "-C", caminho, "rev-parse", "--show-toplevel"])
     if rc != 0:
@@ -390,7 +365,7 @@ def git_estado(caminho):
     linhas = [l for l in porcelain.splitlines() if l.strip()]
     # nao-rastreado e lixo de runtime; rastreado modificado e edicao que so existe aqui
     # (exceto artefato compilado pela propria promocao da release, DT 1501).
-    modificado = [l for l in linhas if not l.startswith("??") and not _vista_compilada_na_release(topo, l)]
+    modificado = [l for l in linhas if not l.startswith("??")]
     nao_rastreado = sum(1 for l in linhas if l.startswith("??"))
     _, ref, _ = sh(["git", "-C", topo, "rev-parse", "--abbrev-ref", "HEAD"])
     _, atras, _ = sh(["git", "-C", topo, "rev-list", "--count", "HEAD..origin/main"])

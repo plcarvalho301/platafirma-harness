@@ -53,15 +53,18 @@ ops_ler_fichario() {
       "ops listar fichario pipeline"
   fi
 
-  local harness_dir="${PF_HARNESS_DIR:-$AQUI/..}"
-  local arq="$harness_dir/registro/pipelines/$slug.yaml"
+  local proj_pipelines="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/pipelines"
+  local arq="$proj_pipelines/$slug.yaml"
+  if [ ! -f "$arq" ] && [ -n "${PF_HARNESS_DIR:-}" ] && [ -f "$PF_HARNESS_DIR/registro/pipelines/$slug.yaml" ]; then
+    arq="$PF_HARNESS_DIR/registro/pipelines/$slug.yaml"
+  fi
   if [ ! -f "$arq" ]; then
     ops_recusar 1 \
       "artefato-ausente" \
       "ops ler fichario" \
       "pipeline:$slug" \
-      "o artefato compilado registro/pipelines/$slug.yaml não existe nesta árvore" \
-      "corrija a configuração e promova a release para gerar o artefato" \
+      "o artefato compilado projecoes/current/pipelines/$slug.yaml não existe" \
+      "corrija a configuração e promova a release para gerar a projeção" \
       "ops listar fichario pipeline"
   fi
 

@@ -20,10 +20,16 @@ FOLGA_LEITURA = 1.0
 BLOCO_LEITURA = 65536
 SQL = Path(__file__).resolve().parents[1] / "busca" / "sql"
 def _caminho_projecao_bancos() -> Path:
-    proj = os.getenv("PF_PROJECOES_DIR") or str(
-        Path(os.getenv("PF_RELEASE_RAIZ") or "/opt/platafirma") / "projecoes"
-    )
-    return Path(proj) / "current" / "bancos.json"
+    override = (os.getenv("PF_PROJECOES_DIR") or "").strip()
+    if override:
+        return Path(override) / "current" / "bancos.json"
+    prod_raiz = (
+        os.getenv("PROD_RAIZ")
+        or os.getenv("PF_RELEASE_RAIZ")
+        or os.getenv("PLATAFIRMA_RELEASE_RAIZ")
+        or "/opt/platafirma"
+    ).strip()
+    return Path(prod_raiz) / "projecoes" / "current" / "bancos.json"
 
 
 _REGRA = "verbo:busca §A conexão e o retrato"

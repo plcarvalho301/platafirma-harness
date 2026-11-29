@@ -191,12 +191,23 @@ def renderizar_ajuda_classe(
 ) -> tuple[str | None, str]:
     """Renderiza apenas os campos da classe pedida a partir de artefato compilado ou corpo fornecido."""
     corpo = corpo_ajuda
-    if corpo is None and arvore is not None:
-        corpo = _carregar_esquema_de_arquivo(Path(arvore) / "registro" / "ajuda" / f"{verbo}.yaml")
+    if corpo is None:
+        if arvore is not None:
+            corpo = _carregar_esquema_de_arquivo(Path(arvore) / "registro" / "ajuda" / f"{verbo}.yaml")
         if corpo is None:
-            rel_base = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "harness"
-            corpo = _carregar_esquema_de_arquivo(rel_base / "registro" / "ajuda" / f"{verbo}.yaml")
-        if corpo is None:
+            override = (os.environ.get("PF_PROJECOES_DIR") or "").strip()
+            if override:
+                caminho_proj = Path(override) / "current" / "ajuda" / f"{verbo}.yaml"
+            else:
+                prod_raiz = (
+                    os.environ.get("PROD_RAIZ")
+                    or os.environ.get("PF_RELEASE_RAIZ")
+                    or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
+                    or "/opt/platafirma"
+                ).strip()
+                caminho_proj = Path(prod_raiz) / "projecoes" / "current" / "ajuda" / f"{verbo}.yaml"
+            corpo = _carregar_esquema_de_arquivo(caminho_proj)
+        if corpo is None and arvore is not None:
             corpo = _carregar_esquema_olaria_vivo()
 
     if not isinstance(corpo, Mapping):

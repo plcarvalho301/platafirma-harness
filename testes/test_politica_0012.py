@@ -4,20 +4,24 @@
 Cobre na fita 2 (tasks t3 e t4 do card #4517):
 - compilador único de projeções (`lib/projecoes`) com procedência (`versao_formato`,
   `ficha`, `fornada`, `revisao`, `digest`, `compilado_em`) e recusa de versão desconhecida;
-- compilação real dos artefatos compostos (`vista-alcance`, `pipelines`, `ajuda`) com
-  `incluir_compostos=True`, fidelidade do `--ensaio` e invalidação por mudança de fontes do harness;
+- compilação real dos três artefatos compostos (`vista-alcance`, `pipelines`, `ajuda`) com
+  `incluir_compostos=True`, digest determinístico e fidelidade `ensaio == real`;
+- contexto `verbo="busca"`, recusa por alcance (`classe-fora-do-verbo`) falhando fechado em
+  saída 4 sem herdar `current`, e invalidação por mudança em fontes ou código de gerador;
+- expurgo fail-closed quando a projeção de famílias está ausente ou tem `versao_formato` desconhecida;
 - espelhamento 1:1 com os campos reais das fichas vivas na Olaria (`endereco-clone`, `volta`, etc.);
-- herança de `projecoes/current` com aviso explícito quando leitor/banco (soquete ou biblioteca)
-  estão fora do ar;
-- reaproveitamento por fornada e troca atômica de `current` / `anterior` + reversão independente;
-- resolução de stacks, famílias, bancos, telas e terceiros pelas projeções sem banco no ar;
+- herança de `projecoes/current` com aviso explícito quando leitor/banco estão fora do ar;
+- resolução de stacks, famílias, bancos, telas, terceiros e compostos pelas projeções sem banco;
 - zero chamadas HTTP à Olaria nos quatro geradores e zero uso de `acervo.stack` nem das
   cópias manuais (`familias.json`, `bancos.json`, `telas.json`) no código de produção.
 """
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -33,8 +37,12 @@ if str(LIB_HARNESS) not in sys.path:
 
 import terceiros_olaria  # noqa: E402
 import topologia  # noqa: E402
+from cliente_io.leitor import ErroClienteLeitor  # noqa: E402
+from cliente_io.recusa import Recusa  # noqa: E402
 from projecoes import (  # noqa: E402
+    SAIDA_COMPILACAO,
     VERSAO_FORMATO,
+    ErroCompilacaoProjecao,
     ErroLeitorIndisponivel,
     ErroVersaoProjecao,
     ativar_projecao,
@@ -46,15 +54,15 @@ from projecoes import (  # noqa: E402
 
 
 class _LeitorFalso:
-    """Stub de leitor único que serve lotes YAML por classe para testes determinísticos."""
+    """Stub de leitor único que serve lotes YAML por classe e confere o verbo do contexto."""
 
     def __init__(self, fornada: str, fichas_por_classe: dict[str, list[dict[str, Any]]]) -> None:
         self.fornada = fornada
         self.fichas_por_classe = fichas_por_classe
-        self.chamadas: list[str] = []
+        self.chamadas: list[tuple[str, str]] = []
 
-    def ler_fichas_da_classe(self, _ctx: Any, classe: str) -> dict[str, Any]:
-        self.chamadas.append(classe)
+    def ler_fichas_da_classe(self, ctx: Any, classe: str) -> dict[str, Any]:
+        self.chamadas.append((str(getattr(ctx, "verbo", "")), classe))
         itens = self.fichas_por_classe.get(classe, [])
         return {
             "ok": True,
@@ -65,15 +73,38 @@ class _LeitorFalso:
         }
 
 
-class _ErroBancoBiblioteca(Exception):
-    """Simula exceção específica de banco/leitor lançada no modo biblioteca."""
+class _LeitorRecusaAlcance:
+    """Stub que simula a recusa real de `_validar_alcance_fichario` (classe-fora-do-verbo)."""
+
+    def ler_fichas_da_classe(self, _ctx: Any, classe: str) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "recusa": {
+                "codigo": "classe-fora-do-verbo",
+                "onde": "classe",
+                "recebido": classe,
+                "regra": "alcance-verbo",
+                "cura": f"verbo não alcança a classe {classe!r}",
+                "proximo": "",
+            },
+        }
 
 
 class _LeitorIndisponivel:
-    """Stub que simula leitor único / banco fora do ar (incluindo exceção de modo biblioteca)."""
+    """Stub que simula leitor único / banco fora do ar por erro de transporte."""
 
     def ler_fichas_da_classe(self, _ctx: Any, classe: str) -> dict[str, Any]:
-        raise _ErroBancoBiblioteca(f"banco indisponível para {classe}")
+        raise ErroClienteLeitor(
+            Recusa(
+                saida=3,
+                codigo="morada-sem-resposta",
+                onde="leitor",
+                recebido=classe,
+                regra="disponibilidade-do-leitor-unico",
+                cura="soquete ausente",
+                proximo="",
+            )
+        )
 
 
 def _fichas_exemplo() -> dict[str, list[dict[str, Any]]]:
@@ -168,13 +199,43 @@ def _fichas_exemplo() -> dict[str, list[dict[str, Any]]]:
                 "ligacoes": {"saida": {"faz-parte-de": ["stack:rastreador-tela"]}},
             }
         ],
+        "pipeline": [
+            {"chave": "pipeline:conferir-ar", "versao": "fornada-001"},
+        ],
+        "configuracao": [
+            {
+                "chave": "configuracao:conferir-ar",
+                "dados": {"caminho": "registro/pipelines/fontes/conferir-ar.yaml"},
+            }
+        ],
+        "verbo": [
+            {
+                "chave": "verbo:mesa",
+                "dados": {"resumo": "lousa da cadeira"},
+                "ligacoes": {
+                    "aceita": ["ato:ler", "ato:escrever"],
+                    "alcanca": ["lousa"],
+                },
+            }
+        ],
+        "ato": [
+            {"chave": "ato:ler", "dados": {"resumo": "lê"}},
+            {"chave": "ato:escrever", "dados": {"resumo": "escreve"}},
+        ],
+        "gatilho": [],
     }
 
 
-def _criar_arvore_harness_minima(base: Path) -> Path:
-    """Cria uma árvore mínima de harness com base de vista-alcance para testar compostos."""
+def _criar_arvore_harness_completa(base: Path) -> Path:
+    """Cria uma árvore de harness cobrindo os três compostos (vista-alcance, pipelines e ajuda)."""
     arvore = base / "arvore-harness"
-    (arvore / "registro").mkdir(parents=True, exist_ok=True)
+    (arvore / "bin").mkdir(parents=True, exist_ok=True)
+    (arvore / "registro" / "esquemas").mkdir(parents=True, exist_ok=True)
+    (arvore / "registro" / "verbos").mkdir(parents=True, exist_ok=True)
+    (arvore / "registro" / "pipelines" / "fontes").mkdir(parents=True, exist_ok=True)
+    (arvore / "lib" / "projecoes").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(RAIZ_HARNESS / "bin" / "mesa", arvore / "bin" / "mesa")
+
     vista_base = {
         "versao": 1,
         "casa": {
@@ -191,32 +252,93 @@ def _criar_arvore_harness_minima(base: Path) -> Path:
         "outros_verbos": {
             "tarefas": {"morada": "rastreador", "classes": ["story"]},
         },
+        "verificar": {
+            "mesa": {"aceita": True, "alcanca": ["lousa"]},
+        },
     }
     (arvore / "registro" / "vista-alcance.yaml").write_text(
         yaml.safe_dump(vista_base, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
+    shutil.copy2(RAIZ_HARNESS / "registro" / "atos.yaml", arvore / "registro" / "atos.yaml")
+    shutil.copy2(
+        RAIZ_HARNESS / "registro" / "esquemas" / "verbo.schema.json",
+        arvore / "registro" / "esquemas" / "verbo.schema.json",
+    )
+    shutil.copy2(
+        RAIZ_HARNESS / "registro" / "esquemas" / "pipeline.schema.json",
+        arvore / "registro" / "esquemas" / "pipeline.schema.json",
+    )
+    shutil.copy2(RAIZ_HARNESS / "registro" / "verbos" / "mesa.yaml", arvore / "registro" / "verbos" / "mesa.yaml")
+    shutil.copy2(RAIZ_HARNESS / "lib" / "projecoes" / "compilador.py", arvore / "lib" / "projecoes" / "compilador.py")
+
+    porta_min = {
+        "verbos": {
+            "mesa": {"descricao": "lousa · atos: ver, item, corpo, fez"},
+            "release": {"descricao": "release · atos: conferir, estado, despachar"},
+        }
+    }
+    (arvore / "registro" / "porta.yaml").write_text(
+        yaml.safe_dump(porta_min, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    pipeline_min = {
+        "pipeline": "conferir-ar",
+        "entra_por": "release",
+        "parametros": [{"nome": "familia", "tipo": "texto", "obrigatorio": True}],
+        "tempo_maximo": 60,
+        "cache_vereditos": "nenhum",
+        "instrucoes": [
+            {
+                "id": "ler-estado",
+                "verbo": "release",
+                "ato": "estado",
+                "substrato": "repositorio:{familia}",
+                "args": ["{familia}"],
+                "tempo_maximo": 30,
+                "em_saida": {"0": "segue", "1": "para", "2": "para", "3": "para", "4": "para", "5": "para"},
+                "volta": "nenhuma",
+                "guardas": [],
+            }
+        ],
+    }
+    (arvore / "registro" / "pipelines" / "fontes" / "conferir-ar.yaml").write_text(
+        yaml.safe_dump(pipeline_min, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
     return arvore
 
 
-def test_procedencia_projecoes(tmp_path: Path) -> None:
-    """Toda projeção grava versão, ficha, fornada, revisão e digest; os 4 geradores não usam HTTP à Olaria."""
-    raiz = tmp_path / "projecoes"
-    arvore = _criar_arvore_harness_minima(tmp_path)
-    leitor = _LeitorFalso("fornada-001", _fichas_exemplo())
+def _carregar_modulo_expurgo() -> Any:
+    caminho = RAIZ_HARNESS / "bin" / "_release" / "expurgo"
+    loader = importlib.machinery.SourceFileLoader("expurgo_bin_test", str(caminho))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = mod
+    loader.exec_module(mod)
+    return mod
 
-    # Ensaio valida compostos e devolve o mesmo digest da compilação real sem gravar nada em raiz
+
+def test_procedencia_projecoes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Toda projeção grava procedência; ensaio == real nos 3 compostos; 4 geradores sem HTTP à Olaria."""
+    raiz = tmp_path / "projecoes"
+    arvore = _criar_arvore_harness_completa(tmp_path)
+    leitor_ensaio = _LeitorFalso("fornada-001", _fichas_exemplo())
+
     res_ensaio = compilar_projecoes(
         raiz=raiz,
         arvore_harness=arvore,
         revisao="abc1234",
-        leitor=leitor,
+        leitor=leitor_ensaio,
         ensaio=True,
         incluir_compostos=True,
         compilado_em="2026-11-29T12:00:00Z",
     )
     assert not (raiz / "current").exists()
-    assert "vista_alcance" in res_ensaio.projecoes
+    assert {"vista_alcance", "pipelines", "ajuda"} <= set(res_ensaio.projecoes)
+    assert all(verbo == "busca" for verbo, _classe in leitor_ensaio.chamadas)
 
     res = compilar_projecoes(
         raiz=raiz,
@@ -225,12 +347,23 @@ def test_procedencia_projecoes(tmp_path: Path) -> None:
         leitor=_LeitorFalso("fornada-001", _fichas_exemplo()),
         ativar=True,
         incluir_compostos=True,
-        compilado_em="2026-11-29T12:00:00Z",
+        compilado_em="2026-11-29T12:05:00Z",
     )
     assert res.compilada is True
     assert res.ativada is True
     assert res.digest == res_ensaio.digest
     assert (raiz / "current" / "vista-alcance.yaml").is_file()
+    assert (raiz / "current" / "pipelines" / "conferir-ar.yaml").is_file()
+    assert (raiz / "current" / "ajuda" / "mapa.yaml").is_file()
+    assert (raiz / "current" / "ajuda" / "mesa.yaml").is_file()
+
+    # Leitores de compostos consomem de projecoes/current
+    monkeypatch.setenv("PF_PROJECOES_DIR", str(raiz))
+    from ajuda.mapa import carregar_mapa_vinculos
+    from verificador.portoes import carregar_vista_verificar
+
+    assert "mesa" in carregar_mapa_vinculos()
+    assert "mesa" in carregar_vista_verificar().verbos_aceitam
 
     manifesto = ler_manifesto(raiz)
     assert manifesto["versao_formato"] == VERSAO_FORMATO
@@ -285,15 +418,72 @@ def test_procedencia_projecoes(tmp_path: Path) -> None:
         assert "127.0.0.1:8103" not in txt, rel
 
 
+def test_recusa_alcance_sai_4_sem_herdar(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recusa de contrato (`classe-fora-do-verbo`) falha fechado em saída 4 mesmo com current existente."""
+    raiz = tmp_path / "projecoes"
+    compilar_projecoes(
+        raiz=raiz,
+        revisao="sha-1",
+        leitor=_LeitorFalso("fornada-viva", _fichas_exemplo()),
+        ativar=True,
+        incluir_compostos=False,
+    )
+    with pytest.raises(ErroCompilacaoProjecao, match="classe-fora-do-verbo"):
+        compilar_projecoes(
+            raiz=raiz,
+            revisao="sha-2",
+            leitor=_LeitorRecusaAlcance(),
+            ativar=True,
+            incluir_compostos=False,
+        )
+
+    from projecoes import compilador as mod_comp
+
+    monkeypatch.setattr(mod_comp, "_abrir_cliente_leitor", lambda **_kw: _LeitorRecusaAlcance())
+    rc = mod_comp.main(["compilar", "--raiz", str(raiz), "--sem-compostos"])
+    assert rc == SAIDA_COMPILACAO
+
+
+def test_expurgo_fail_closed_sem_familias_ou_versao_desconhecida(tmp_path: Path) -> None:
+    """Expurgo não declara famílias/atalhos como fósseis quando familias.json falta ou tem versao_formato != 1."""
+    expurgo = _carregar_modulo_expurgo()
+    prod = tmp_path / "prod"
+    inst = tmp_path / "inst"
+    sha = "a" * 40
+    (prod / "platafirma-harness" / sha).mkdir(parents=True)
+    os.symlink(sha, prod / "platafirma-harness" / "current")
+    (prod / "current").mkdir(parents=True)
+    os.symlink(prod / "platafirma-harness" / "current", prod / "current" / "harness")
+
+    # 1. Projeção ausente
+    fosseis_aus, indet_aus = expurgo.diagnosticar_fosseis(
+        prod_raiz=prod, instancia=inst, incluir_imagens=False, sem_docker=True
+    )
+    assert fosseis_aus == []
+    assert any("projeção ausente" in msg for msg in indet_aus)
+
+    # 2. Projeção com versao_formato=2
+    (prod / "projecoes" / "current").mkdir(parents=True)
+    (prod / "projecoes" / "current" / "familias.json").write_text(
+        json.dumps({"procedencia": {"versao_formato": 2}, "familias": {"platafirma-harness": "https://x"}}),
+        encoding="utf-8",
+    )
+    fosseis_v2, indet_v2 = expurgo.diagnosticar_fosseis(
+        prod_raiz=prod, instancia=inst, incluir_imagens=False, sem_docker=True
+    )
+    assert fosseis_v2 == []
+    assert any("versao_formato=2" in msg for msg in indet_v2)
+
+
 def test_projecao_herdada_sem_banco(tmp_path: Path) -> None:
-    """Com leitor e banco inacessíveis (inclusive modo biblioteca), herda current com aviso de fornada e data."""
+    """Com leitor e banco inacessíveis, herda current com aviso de fornada e data."""
     raiz = tmp_path / "projecoes"
     with pytest.raises(ErroLeitorIndisponivel):
         compilar_projecoes(raiz=raiz, leitor=_LeitorIndisponivel(), incluir_compostos=False)
 
     res1 = compilar_projecoes(
         raiz=raiz,
-        revisao="sha-1",
+        revisao="aaa0001",
         leitor=_LeitorFalso("fornada-viva-1", _fichas_exemplo()),
         ativar=True,
         incluir_compostos=False,
@@ -301,7 +491,7 @@ def test_projecao_herdada_sem_banco(tmp_path: Path) -> None:
     )
     res_herdada = compilar_projecoes(
         raiz=raiz,
-        revisao="sha-2",
+        revisao="aaa0002",
         leitor=_LeitorIndisponivel(),
         ativar=True,
         incluir_compostos=False,
@@ -315,13 +505,13 @@ def test_projecao_herdada_sem_banco(tmp_path: Path) -> None:
 
 
 def test_projecao_fresca_por_fornada(tmp_path: Path) -> None:
-    """Fornada e fontes iguais reaproveitam; fornada ou fonte nova recompila, troca current e permite reversão."""
+    """Fornada e fontes iguais reaproveitam; fornada, YAML ou código de gerador novo recompila e permite reversão."""
     raiz = tmp_path / "projecoes"
-    arvore = _criar_arvore_harness_minima(tmp_path)
+    arvore = _criar_arvore_harness_completa(tmp_path)
     res1 = compilar_projecoes(
         raiz=raiz,
         arvore_harness=arvore,
-        revisao="sha-1",
+        revisao="aaa0001",
         leitor=_LeitorFalso("fornada-A", _fichas_exemplo()),
         ativar=True,
         incluir_compostos=True,
@@ -332,7 +522,7 @@ def test_projecao_fresca_por_fornada(tmp_path: Path) -> None:
     res_reap = compilar_projecoes(
         raiz=raiz,
         arvore_harness=arvore,
-        revisao="sha-2",
+        revisao="aaa0002",
         leitor=_LeitorFalso("fornada-A", _fichas_exemplo()),
         ativar=True,
         incluir_compostos=True,
@@ -341,42 +531,42 @@ def test_projecao_fresca_por_fornada(tmp_path: Path) -> None:
     assert res_reap.compilada is False
     assert res_reap.digest == res1.digest
 
-    # Mesma fornada mas fonte do harness alterada -> recompila
-    vista_arq = arvore / "registro" / "vista-alcance.yaml"
-    vista_arq.write_text(vista_arq.read_text(encoding="utf-8") + "# mudanca\n", encoding="utf-8")
-    res_fonte = compilar_projecoes(
+    # Mesma fornada mas código de um gerador alterado -> recompila
+    gerador_py = arvore / "lib" / "projecoes" / "compilador.py"
+    gerador_py.write_text(gerador_py.read_text(encoding="utf-8") + "\n# ajuste-gerador\n", encoding="utf-8")
+    res_gen = compilar_projecoes(
         raiz=raiz,
         arvore_harness=arvore,
-        revisao="sha-2b",
+        revisao="aaa0003",
         leitor=_LeitorFalso("fornada-A", _fichas_exemplo()),
         ativar=True,
         incluir_compostos=True,
     )
-    assert res_fonte.compilada is True
-    assert res_fonte.digest != res1.digest
+    assert res_gen.compilada is True
+    assert res_gen.digest != res1.digest
 
     # Fornada nova -> novo digest, ativa só depois do portão, e preserva anterior
     res2 = compilar_projecoes(
         raiz=raiz,
         arvore_harness=arvore,
-        revisao="sha-3",
+        revisao="aaa0004",
         leitor=_LeitorFalso("fornada-B", _fichas_exemplo()),
         ativar=False,
         incluir_compostos=True,
     )
     assert res2.compilada is True
-    assert res2.digest != res_fonte.digest
-    assert os.readlink(raiz / "current") == res_fonte.digest
+    assert res2.digest != res_gen.digest
+    assert os.readlink(raiz / "current") == res_gen.digest
 
     ativar_projecao(res2.digest, raiz=raiz)
     assert os.readlink(raiz / "current") == res2.digest
-    assert os.readlink(raiz / "anterior") == res_fonte.digest
+    assert os.readlink(raiz / "anterior") == res_gen.digest
 
     # Volta independente da release
     antes, depois = reverter_projecao(raiz=raiz)
     assert antes == res2.digest
-    assert depois == res_fonte.digest
-    assert os.readlink(raiz / "current") == res_fonte.digest
+    assert depois == res_gen.digest
+    assert os.readlink(raiz / "current") == res_gen.digest
 
 
 def test_promocao_sem_banco(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -412,12 +602,14 @@ def test_promocao_sem_banco(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert len(tercs) == 1
     assert tercs[0]["familia"] == "platafirma-ui"
 
-    # Bancos (via analise/receita.py)
+    # Bancos (via analise/receita.py e cliente_io/retrato.py)
     from analise.receita import bancos_registrados
+    from cliente_io.retrato import registro_do_banco
 
     bancos = bancos_registrados()
     assert bancos["casa"]["conteiner"] == "casa-db"
     assert "mdm_rh" not in bancos
+    assert registro_do_banco("casa")["conteiner"] == "casa-db"
 
     # Telas (via bin/_release/telas/telas.py)
     telas_dir = RAIZ_HARNESS / "bin" / "_release" / "telas"
