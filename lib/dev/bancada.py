@@ -1,0 +1,1617 @@
+# componente: componente:verbo-repo
+"""Gestão da bancada isolada de cada card e operações fora do caminho até a `main`.
+
+Reusa diretamente as camadas comuns da casa:
+- `raizes` (`lib/raizes.py`) para resolução e confinamento da raiz da bancada;
+- `leitura.verbo` (`lib/leitura/verbo.py`) para leitura e fatiamento de arquivos e vedação de segredos;
+- `escrita` (`lib/escrita`) para edição (`inteiro`, `trecho`, `patch`), versão por `blob_sha1`
+  e proteção de superfícies vedadas;
+- `oplog` (`lib/oplog.py`) e o registro do escritor para apurar arquivos da sessão em `commitar`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import oplog
+from escrita.edicao import aplicar_patch, aplicar_trecho
+from escrita.escrita import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
+from escrita.io_atomico import blob_sha1
+from escrita.pedido import ler_token_descritor, parsear_patch_estrito, parsear_trecho
+from escrita.politica import carregar_politica, eh_superficie_vedada
+from escrita.tipos import ContextoEscrita, RecusaEscrita
+from leitura.morada import eh_segredo
+from leitura.verbo import ler_conteudo_verbo
+from raizes import BancadaProibida, validar_bancada
+
+from .forge import Forge, eh_ref_main
+from .portas import DetalheErro, ErroDev, Mudancas
+
+REPOS_DIRETO_EM_MAIN = frozenset({"platafirma-casa"})
+_TIMEOUT_GIT_PADRAO_S = 60
+_TIMEOUT_SESSAO_S = 10
+_SAIDA_ACESSO = 4
+
+SUBCOMANDOS_GIT_PERMITIDOS = frozenset({
+    "add",
+    "blame",
+    "branch",
+    "cat-file",
+    "cherry-pick",
+    "commit",
+    "describe",
+    "diff",
+    "fetch",
+    "for-each-ref",
+    "log",
+    "ls-files",
+    "merge",
+    "merge-base",
+    "mv",
+    "push",
+    "rebase",
+    "reset",
+    "restore",
+    "rev-list",
+    "rev-parse",
+    "revert",
+    "rm",
+    "shortlog",
+    "show",
+    "stash",
+    "status",
+    "tag",
+})
+
+
+def _limpar_card(card: str) -> str:
+    return card.strip().lstrip("#")
+
+
+def _erro_recusa_escrita(exc: RecusaEscrita) -> ErroDev:
+    prim = exc.erros[0]
+    return ErroDev(
+        prim.saida,
+        prim.codigo,
+        DetalheErro(
+            onde=prim.onde,
+            recebido=prim.recebido,
+            regra=prim.regra,
+            cura=prim.cura,
+            proximo=prim.proximo,
+        ),
+    )
+
+
+def resolver_raiz_bancada(env: Mapping[str, str] | None = None) -> Path:
+    """Resolve e valida a raiz da bancada a partir da conta, sem criar diretórios."""
+    e = os.environ if env is None else env
+    bruto = e.get("PLATAFIRMA_BANCADA", "").strip()
+    arq_cfg = Path(
+        e.get("PLATAFIRMA_ARQUIVO_BANCADA", "").strip()
+        or str(Path.home() / ".config" / "platafirma" / "bancada")
+    )
+    if not bruto:
+        try:
+            linhas = arq_cfg.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            linhas = []
+        bruto = linhas[0].strip() if linhas else ""
+
+    if not bruto:
+        raise ErroDev(
+            3,
+            "dependencia-indisponivel",
+            DetalheErro(
+                onde="ambiente",
+                recebido="PLATAFIRMA_BANCADA",
+                regra="A conta precisa declarar a raiz da bancada em PLATAFIRMA_BANCADA ou no arquivo de configuração.",
+                cura=f"Defina PLATAFIRMA_BANCADA ou grave a raiz em {arq_cfg}.",
+            ),
+        )
+
+    caminho = Path(bruto).expanduser()
+    try:
+        return validar_bancada(caminho)
+    except BancadaProibida as exc:
+        raise ErroDev(
+            4,
+            "acesso-negado",
+            DetalheErro(
+                onde="ambiente",
+                recebido=bruto,
+                regra="A raiz da bancada precisa ficar fora da release e da instância.",
+                cura=str(exc),
+            ),
+        ) from exc
+
+
+def resolver_caminho_seguro(bancada: Path, caminho_rel: str) -> Path:
+    """Resolve `caminho_rel` dentro de `bancada`, barrando escape lexical ou por symlink."""
+    texto = caminho_rel.strip()
+    if not texto or texto.startswith("/") or ".." in Path(texto).parts:
+        raise ErroDev(
+            2,
+            "caminho-fora-da-raiz",
+            DetalheErro(
+                onde="caminho",
+                recebido=caminho_rel,
+                regra="O caminho precisa ser relativo à raiz da bancada e não pode escapar dela.",
+                cura="Informe um caminho relativo dentro da bancada, sem '..' nem barra inicial.",
+            ),
+        )
+    raiz_real = bancada.resolve()
+    alvo = bancada / texto
+    try:
+        alvo.resolve().relative_to(raiz_real)
+    except ValueError as exc:
+        raise ErroDev(
+            2,
+            "caminho-fora-da-raiz",
+            DetalheErro(
+                onde="caminho",
+                recebido=caminho_rel,
+                regra="O caminho resolvido (inclusive por link simbólico) precisa permanecer dentro da bancada.",
+                cura="Use apenas caminhos contidos na raiz da bancada.",
+            ),
+        ) from exc
+    return alvo
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigBancada:
+    """Dependências e configurações agrupadas para `ServicoBancada`."""
+
+    raiz_bancada: Path
+    forge: Forge
+    cadeira: str = "engenharia"
+    mudancas: Mudancas | None = None
+    arquivos_sessao: Callable[[str, Path], Sequence[str]] | None = None
+    git_bin: str = "git"
+    env: Mapping[str, str] | None = None
+    timeout_git_s: int = _TIMEOUT_GIT_PADRAO_S
+
+
+@dataclass(frozen=True, slots=True)
+class OpcoesLeituraArquivo:
+    """Opções de leitura delegadas a `leitura.verbo`."""
+
+    linhas: str | None = None
+    versao: str | None = None
+    offset: int | None = None
+    max_bytes: int | None = None
+    inteiro: bool = True
+    numerar: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OpcoesGravacao:
+    """Opções de escrita de arquivo na bancada."""
+
+    versao: str | None = None
+    formato: str = "inteiro"
+    pedido: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PedidoTrazer:
+    """Parâmetros agrupados para copiar arquivo entre repositórios."""
+
+    origem_repo: str
+    revisao: str
+    caminho_origem: str
+    caminho_destino: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResultadoOperacao:
+    """Resultado padronizado de uma operação do verbo `dev`."""
+
+    primeira_linha: str
+    linhas: tuple[str, ...] = ()
+    dados: dict[str, Any] | None = None
+    saida: int = 0
+
+    def texto_stdout(self) -> str:
+        """Formata a saída padrão com a primeira linha contratual seguida das linhas extras."""
+        todas = [self.primeira_linha, *self.linhas] if self.primeira_linha else list(self.linhas)
+        return "\n".join(todas) + "\n" if todas else ""
+
+
+def _rodar_git(
+    cwd: Path,
+    args: Sequence[str],
+    *,
+    git_bin: str = "git",
+    env: Mapping[str, str] | None = None,
+    timeout_s: int = _TIMEOUT_GIT_PADRAO_S,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [git_bin, "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=dict(os.environ if env is None else env),
+        timeout=timeout_s,
+    )
+
+
+def criar_commit_resgate(
+    bancada: Path,
+    *,
+    git_bin: str = "git",
+    env: Mapping[str, str] | None = None,
+    mensagem: str = "wip: resgate automático de sobras da bancada",
+) -> str:
+    """Cria commit de resgate com rastreados e não rastreados usando índice temporário."""
+    base_env = dict(os.environ if env is None else env)
+    head_proc = _rodar_git(bancada, ["rev-parse", "--verify", "HEAD^{commit}"], git_bin=git_bin, env=base_env)
+    head_sha = head_proc.stdout.strip() if head_proc.returncode == 0 else ""
+
+    status = _rodar_git(bancada, ["status", "--porcelain"], git_bin=git_bin, env=base_env)
+    if not status.stdout.strip():
+        return head_sha
+
+    with tempfile.NamedTemporaryFile(prefix="pf-resgate-idx-", delete=False) as tmp:
+        idx_tmp = Path(tmp.name)
+    try:
+        idx_tmp.unlink(missing_ok=True)
+        env_idx = {**base_env, "GIT_INDEX_FILE": str(idx_tmp)}
+        if head_sha:
+            _rodar_git(bancada, ["read-tree", head_sha], git_bin=git_bin, env=env_idx)
+        add_p = _rodar_git(bancada, ["add", "-A"], git_bin=git_bin, env=env_idx)
+        tree_p = _rodar_git(bancada, ["write-tree"], git_bin=git_bin, env=env_idx) if add_p.returncode == 0 else add_p
+        if tree_p.returncode != 0:
+            raise ErroDev(
+                5,
+                "indeterminavel",
+                DetalheErro(
+                    onde="resgate",
+                    recebido=tree_p.stderr.strip(),
+                    regra="Sobras da bancada precisam ser preservadas antes da remoção.",
+                    cura="Verifique o estado do git na bancada antes de repetir.",
+                ),
+            )
+        tree_sha = tree_p.stdout.strip()
+        commit_args = (
+            ["commit-tree", tree_sha, "-p", head_sha, "-m", mensagem]
+            if head_sha
+            else ["commit-tree", tree_sha, "-m", mensagem]
+        )
+        commit_p = _rodar_git(bancada, commit_args, git_bin=git_bin, env=base_env)
+        if commit_p.returncode != 0:
+            raise ErroDev(
+                5,
+                "indeterminavel",
+                DetalheErro(
+                    onde="resgate",
+                    recebido=commit_p.stderr.strip(),
+                    regra="Sobras da bancada precisam ser preservadas antes da remoção.",
+                    cura="Confira user.name e user.email do git na conta.",
+                ),
+            )
+        return commit_p.stdout.strip()
+    finally:
+        idx_tmp.unlink(missing_ok=True)
+
+
+def _caminhos_do_registro_escritor(
+    repo_nome: str,
+    cadeira: str,
+    sessao_id: str,
+    env: Mapping[str, str],
+) -> set[str]:
+    reg_path = Path(env.get("PF_ESCRITA_REGISTRO", "/var/lib/platafirma-escritor/operacoes.jsonl"))
+    vistos: set[str] = set()
+    try:
+        linhas = reg_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return vistos
+    for bruto in linhas:
+        texto = bruto.strip()
+        if not texto:
+            continue
+        try:
+            item = json.loads(texto)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("morada") != "git" or int(item.get("exit_code", -1)) != 0:
+            continue
+        if item.get("repo") != repo_nome:
+            continue
+        if cadeira and item.get("cadeira") and item.get("cadeira") != cadeira:
+            continue
+        if sessao_id and item.get("sessao_id") and item.get("sessao_id") != sessao_id:
+            continue
+        rel = str(item.get("caminho_relativo") or "").strip()
+        if rel:
+            vistos.add(rel)
+    return vistos
+
+
+def _normalizar_caminho_evento(p_raw: str, wt_real: Path, bancada_raiz: Path) -> str | None:
+    p_norm = os.path.normpath(p_raw)
+    wt_str = str(wt_real)
+    if p_norm == wt_str:
+        return None
+    if os.path.isabs(p_norm):
+        if p_norm.startswith(wt_str + os.sep):
+            return os.path.relpath(p_norm, wt_str)
+        return None
+    for base in (bancada_raiz, wt_real):
+        cand = os.path.normpath(os.path.join(str(base), p_norm))
+        if cand.startswith(wt_str + os.sep) and Path(cand).exists():
+            return os.path.relpath(cand, wt_str)
+    return None
+
+
+def _dia_abertura_sessao(sessao_id: str, env: Mapping[str, str]) -> str:
+    aberto_env = env.get("PF_SESSAO_ABERTA_EM", "").strip()
+    if aberto_env:
+        return oplog.dia_local(aberto_env)
+    sessao_bin = env.get("PF_SESSAO_BIN") or str(Path(__file__).resolve().parents[2] / "bin" / "sessao")
+    try:
+        proc = subprocess.run(
+            [sessao_bin, "ver", sessao_id, "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=dict(env),
+            timeout=_TIMEOUT_SESSAO_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ErroDev(
+            3,
+            "dependencia-indisponivel",
+            DetalheErro(
+                onde="dev commitar",
+                recebido=sessao_id,
+                regra=f"Falha ao consultar abertura da sessão ({exc}).",
+                cura="Nomeie os caminhos explicitamente no dev commitar.",
+            ),
+        ) from exc
+    if proc.returncode != 0:
+        return ""
+    try:
+        dados = json.loads(proc.stdout or "{}")
+    except ValueError as exc:
+        raise ErroDev(
+            3,
+            "dependencia-indisponivel",
+            DetalheErro(
+                onde="dev commitar",
+                recebido=sessao_id,
+                regra=f"Retorno JSON inválido de sessao ver ({exc}).",
+                cura="Nomeie os caminhos explicitamente no dev commitar.",
+            ),
+        ) from exc
+    aberto_em = str(dados.get("aberto_em") or "").strip()
+    return oplog.dia_local(aberto_em) if aberto_em and aberto_em != "-" else ""
+
+
+def arquivos_gravados_na_sessao(
+    repositorio: str,
+    wt: Path,
+    *,
+    raiz_bancada: Path,
+    cadeira: str,
+    env: Mapping[str, str],
+) -> list[str]:
+    """Apura arquivos gravados pela sessão corrente via registro do escritor e `lib/oplog`."""
+    sessao_id = env.get("PF_SESSAO", "").strip()
+    if not sessao_id:
+        raise ErroDev(
+            3,
+            "dependencia-indisponivel",
+            DetalheErro(
+                onde="dev commitar",
+                recebido="PF_SESSAO",
+                regra="Commitar sem caminhos explícitos exige PF_SESSAO para consultar o log da porta.",
+                cura="Nomeie os caminhos explicitamente ou abra a sessão pela porta.",
+                proximo=f"dev commitar bancada {repositorio} <card> <caminho>",
+            ),
+        )
+
+    caminhos = _caminhos_do_registro_escritor(repositorio, cadeira, sessao_id, env)
+    dia_aberto = _dia_abertura_sessao(sessao_id, env)
+    if not dia_aberto:
+        if caminhos:
+            return sorted(caminhos)
+        raise ErroDev(
+            3,
+            "dependencia-indisponivel",
+            DetalheErro(
+                onde="dev commitar",
+                recebido=sessao_id,
+                regra="A data de abertura da sessão precisa estar disponível para varrer o log da porta.",
+                cura="Nomeie os caminhos explicitamente no dev commitar.",
+                proximo=f"dev commitar bancada {repositorio} <card> <caminho>",
+            ),
+        )
+
+    hoje_str = env.get("PF_HOJE", "").strip() or oplog.hoje_local().isoformat()
+    log_dir = Path(env["OPS_LOG_DIR"]) if env.get("OPS_LOG_DIR") else None
+    cortados = oplog.cortes_desde(dia_aberto, hoje=hoje_str, diretorio_=log_dir)
+    if cortados:
+        raise ErroDev(
+            3,
+            "dependencia-indisponivel",
+            DetalheErro(
+                onde="dev commitar",
+                recebido=cortados[0],
+                regra="Um dia da janela da sessão já foi cortado do bruto; commitar conjunto parcial é proibido.",
+                cura="Nomeie os caminhos explicitamente no dev commitar.",
+                proximo=f"dev commitar bancada {repositorio} <card> <caminho>",
+            ),
+        )
+
+    wt_real = wt.resolve()
+    bancada_real = raiz_bancada.resolve()
+    for ev in oplog.ler(dia_aberto, hoje_str, diretorio_=log_dir, sessao=sessao_id):
+        if str(ev.get("sessao_id") or "") != sessao_id:
+            continue
+        if ev.get("tool") == "write_file" and isinstance(ev.get("path"), str):
+            rel = _normalizar_caminho_evento(ev["path"], wt_real, bancada_real)
+            if rel and not rel.startswith(".."):
+                caminhos.add(rel)
+    return sorted(caminhos)
+
+
+class ServicoBancada:
+    """Camada de serviço das operações de bancada do verbo `dev`."""
+
+    def __init__(self, config: ConfigBancada) -> None:
+        self.raiz = config.raiz_bancada
+        self.forge = config.forge
+        self.cadeira = (
+            config.cadeira.removeprefix("claudinho-").removeprefix("claudinha-").strip() or "engenharia"
+        )
+        self.mudancas = config.mudancas
+        self._arquivos_sessao = config.arquivos_sessao
+        self._git = config.git_bin
+        self._env = dict(os.environ if config.env is None else config.env)
+        self._timeout_git_s = config.timeout_git_s
+
+    def _git_cmd(self, cwd: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        return _rodar_git(
+            cwd,
+            args,
+            git_bin=self._git,
+            env=self._env,
+            timeout_s=self._timeout_git_s,
+        )
+
+    def clone_base(self, repositorio: str) -> Path:
+        """Devolve o caminho do clone base (cache compartilhado de objetos) do repositório."""
+        return self.raiz / repositorio
+
+    def eh_direto_em_main(self, repositorio: str) -> bool:
+        """Indica se o repositório opera em regime direto na `main` (`platafirma-casa`)."""
+        return repositorio in REPOS_DIRETO_EM_MAIN
+
+    def _prepara_exclude_escritor(self, alvo: Path) -> None:
+        p = self._git_cmd(alvo, ["rev-parse", "--git-path", "info/exclude"])
+        if p.returncode != 0 or not p.stdout.strip():
+            return
+        exc_raw = p.stdout.strip()
+        exc_arq = Path(exc_raw) if Path(exc_raw).is_absolute() else (alvo / exc_raw)
+        try:
+            atual = exc_arq.read_text(encoding="utf-8")
+        except OSError:
+            atual = ""
+        if ".pf-esc-*.tmp" not in atual:
+            exc_arq.parent.mkdir(parents=True, exist_ok=True)
+            prefixo = "" if (not atual or atual.endswith("\n")) else "\n"
+            exc_arq.write_text(atual + prefixo + ".pf-esc-*.tmp\n", encoding="utf-8")
+
+    def _garantir_clone_base(self, repositorio: str) -> tuple[Path, str]:
+        base = self.clone_base(repositorio)
+        if not (base / ".git").exists():
+            ponta = self.forge.clonar_base(repositorio, base)
+            self._prepara_exclude_escritor(base)
+            return base, ponta
+        ponta = self.forge.buscar_main(base, repositorio)
+        return base, ponta
+
+    def _resolver_bancada_casa(self, repositorio: str, card: str | None) -> Path:
+        if card:
+            raise ErroDev(
+                2,
+                "operacao-fora-do-regime",
+                DetalheErro(
+                    onde="dev bancada",
+                    recebido=f"{repositorio} {card}",
+                    regra="Em platafirma-casa a bancada opera ligada direto à main, sem card.",
+                    cura=f"Chame o ato sobre 'bancada {repositorio}' sem informar card.",
+                    proximo=f"dev abrir bancada {repositorio}",
+                ),
+            )
+        pasta = self.raiz / "wt" / repositorio / self.cadeira / "main"
+        if (pasta / ".git").exists():
+            return pasta
+        raise ErroDev(
+            1,
+            "bancada-inexistente",
+            DetalheErro(
+                onde="bancada",
+                recebido=repositorio,
+                regra="A área de trabalho precisa estar aberta antes da operação.",
+                cura=f"Abra a área da casa com 'dev abrir bancada {repositorio}'.",
+                proximo=f"dev abrir bancada {repositorio}",
+            ),
+        )
+
+    def _resolver_bancada_codigo(self, repositorio: str, card: str | None) -> Path:
+        if not card:
+            raise ErroDev(
+                2,
+                "card-ausente",
+                DetalheErro(
+                    onde="bancada",
+                    recebido=repositorio,
+                    regra="Repositórios de código exigem a chave do card para localizar a bancada.",
+                    cura="Informe o número ou chave do card ao lado do repositório.",
+                    proximo=f"dev abrir bancada {repositorio} <card>",
+                ),
+            )
+        raiz_cadeira = self.raiz / "wt" / repositorio / self.cadeira
+        limpo = _limpar_card(card)
+        for candidato_nome in (card, limpo):
+            exata = raiz_cadeira / candidato_nome
+            if exata.is_dir() and (exata / ".git").exists():
+                return exata
+
+        candidatas = self._candidatas_por_sufixo(raiz_cadeira, card, limpo)
+        if len(candidatas) == 1:
+            return candidatas[0]
+        if len(candidatas) > 1:
+            nomes = ", ".join(c.name for c in candidatas)
+            raise ErroDev(
+                2,
+                "bancada-ambigua",
+                DetalheErro(
+                    onde="bancada",
+                    recebido=nomes,
+                    regra="Quando há mais de uma bancada para o mesmo card, é preciso nomear o sufixo completo.",
+                    cura=f"Escolha uma das bancadas abertas: {nomes}.",
+                    proximo=f"dev ler bancada {repositorio} {candidatas[0].name}",
+                ),
+            )
+        raise ErroDev(
+            1,
+            "bancada-inexistente",
+            DetalheErro(
+                onde="bancada",
+                recebido=f"{repositorio} {card}",
+                regra="A bancada do card precisa estar aberta antes da operação.",
+                cura=f"Abra a bancada com 'dev abrir bancada {repositorio} {limpo}'.",
+                proximo=f"dev abrir bancada {repositorio} {limpo}",
+            ),
+        )
+
+    @staticmethod
+    def _candidatas_por_sufixo(raiz_cadeira: Path, card: str, limpo: str) -> list[Path]:
+        if not raiz_cadeira.is_dir():
+            return []
+        vistos: set[Path] = set()
+        candidatas: list[Path] = []
+        for pref in (limpo, card):
+            for pasta in sorted(raiz_cadeira.glob(f"{pref}-*")):
+                if pasta.is_dir() and (pasta / ".git").exists() and pasta not in vistos:
+                    vistos.add(pasta)
+                    candidatas.append(pasta)
+        return candidatas
+
+    def resolver_bancada(self, repositorio: str, card: str | None) -> Path:
+        """Acha a bancada pela pasta do card ou pela única pasta `<card>-*` (como `bancada_de`)."""
+        if self.eh_direto_em_main(repositorio):
+            return self._resolver_bancada_casa(repositorio, card)
+        return self._resolver_bancada_codigo(repositorio, card)
+
+    def _info_bancada(self, bancada: Path) -> tuple[str, str, str, bool]:
+        sha = self._git_cmd(bancada, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
+        ramo_p = self._git_cmd(bancada, ["symbolic-ref", "--short", "HEAD"])
+        ramo = ramo_p.stdout.strip() if ramo_p.returncode == 0 else "HEAD"
+        base_p = self._git_cmd(bancada, ["merge-base", "HEAD", "origin/main"])
+        base_main = base_p.stdout.strip() if base_p.returncode == 0 else ""
+        limpa = not bool(self._git_cmd(bancada, ["status", "--porcelain"]).stdout.strip())
+        return sha, ramo, base_main, limpa
+
+    def _abrir_casa(self, repositorio: str, card: str | None) -> ResultadoOperacao:
+        if card:
+            raise ErroDev(
+                2,
+                "operacao-fora-do-regime",
+                DetalheErro(
+                    onde="dev abrir",
+                    recebido=f"{repositorio} {card}",
+                    regra="Em platafirma-casa não há bancada por card; a área segue direto na main.",
+                    cura=f"Chame 'dev abrir bancada {repositorio}' sem informar card.",
+                    proximo=f"dev abrir bancada {repositorio}",
+                ),
+            )
+        base, ponta_main = self._garantir_clone_base(repositorio)
+        wt = self.raiz / "wt" / repositorio / self.cadeira / "main"
+        if (wt / ".git").exists():
+            sha, ramo, base_main, limpa = self._info_bancada(wt)
+            if limpa and sha != ponta_main:
+                ff = self._git_cmd(wt, ["merge", "-q", "--ff-only", ponta_main])
+                if ff.returncode == 0:
+                    sha = ponta_main
+            return ResultadoOperacao(
+                primeira_linha=f"já aberta · {sha}",
+                linhas=(f"bancada: {wt}", f"ramo: {ramo}"),
+                dados={"sha": sha, "ramo": ramo, "bancada": str(wt), "ja_aberta": True, "base_main": base_main},
+            )
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        ramo_casa = "main"
+        existe_main = self._git_cmd(base, ["show-ref", "--verify", "--quiet", "refs/heads/main"]).returncode == 0
+        if existe_main:
+            wt_add = self._git_cmd(base, ["worktree", "add", str(wt), "main"])
+            if wt_add.returncode != 0:
+                ramo_casa = f"{self.cadeira}/main"
+                wt_add = self._git_cmd(base, ["worktree", "add", "-B", ramo_casa, str(wt), ponta_main])
+        else:
+            wt_add = self._git_cmd(base, ["worktree", "add", "-b", "main", str(wt), ponta_main])
+        if wt_add.returncode != 0:
+            raise ErroDev(
+                5,
+                "indeterminavel",
+                DetalheErro(
+                    onde="dev abrir",
+                    recebido=wt_add.stderr.strip(),
+                    regra="Não foi possível criar a área da casa.",
+                    cura="Verifique o clone base antes de repetir.",
+                    proximo=f"dev sanear {repositorio} --relatar",
+                ),
+            )
+        self._prepara_exclude_escritor(wt)
+        return ResultadoOperacao(
+            primeira_linha=ponta_main,
+            linhas=(f"bancada: {wt}", f"ramo: {ramo_casa}"),
+            dados={"sha": ponta_main, "ramo": ramo_casa, "bancada": str(wt), "ja_aberta": False},
+        )
+
+    def _buscar_bancada_existente(self, repositorio: str, card: str) -> Path | None:
+        try:
+            return self.resolver_bancada(repositorio, card)
+        except ErroDev as exc:
+            if exc.codigo != "bancada-inexistente":
+                raise
+            return None
+
+    def abrir(
+        self,
+        repositorio: str,
+        card: str | None = None,
+        *,
+        pedido: str | None = None,
+    ) -> ResultadoOperacao:
+        """Abre a bancada do card (ou da casa em regime direto) a partir de `origin/main`."""
+        if self.eh_direto_em_main(repositorio):
+            return self._abrir_casa(repositorio, card)
+        if not card:
+            raise ErroDev(
+                2,
+                "card-ausente",
+                DetalheErro(
+                    onde="dev abrir",
+                    recebido=repositorio,
+                    regra="Abrir bancada em repositório de código exige a chave do card.",
+                    cura="Informe o número ou chave do card ao chamar dev abrir.",
+                    proximo=f"dev abrir bancada {repositorio} <card>",
+                ),
+            )
+        self.forge.url_repositorio(repositorio)
+        base, ponta_main = self._garantir_clone_base(repositorio)
+
+        existente = self._buscar_bancada_existente(repositorio, card)
+        if existente is not None:
+            sha, ramo, base_main, limpa = self._info_bancada(existente)
+            return ResultadoOperacao(
+                primeira_linha=f"já aberta · {sha}",
+                linhas=(f"bancada: {existente}", f"ramo: {ramo}"),
+                dados={
+                    "sha": sha,
+                    "ramo": ramo,
+                    "bancada": str(existente),
+                    "base_main": base_main,
+                    "limpa": limpa,
+                    "ja_aberta": True,
+                },
+            )
+
+        limpo = _limpar_card(card)
+        wt = self.raiz / "wt" / repositorio / self.cadeira / limpo
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        ramo = f"{self.cadeira}/{limpo}"
+        ja_ramo = self._git_cmd(base, ["show-ref", "--verify", "--quiet", f"refs/heads/{ramo}"]).returncode == 0
+        cmd_wt = ["worktree", "add", str(wt), ramo] if ja_ramo else ["worktree", "add", "-b", ramo, str(wt), ponta_main]
+        wt_add = self._git_cmd(base, cmd_wt)
+        if wt_add.returncode != 0:
+            raise ErroDev(
+                5,
+                "indeterminavel",
+                DetalheErro(
+                    onde="dev abrir",
+                    recebido=wt_add.stderr.strip(),
+                    regra="Não foi possível criar a bancada do card.",
+                    cura="Verifique o clone base e repita a chamada.",
+                    proximo=f"dev sanear {repositorio} --relatar",
+                ),
+            )
+        self._prepara_exclude_escritor(wt)
+        if self.mudancas is not None:
+            estado_atual = self.mudancas.estado(repositorio, limpo)
+            self.mudancas.transitar(repositorio, limpo, estado_atual, "escrita", pedido=pedido)
+        return ResultadoOperacao(
+            primeira_linha=ponta_main,
+            linhas=(f"bancada: {wt}", f"ramo: {ramo}"),
+            dados={"sha": ponta_main, "ramo": ramo, "bancada": str(wt), "ja_aberta": False},
+        )
+
+    def ler_bancada(self, repositorio: str, card: str | None) -> ResultadoOperacao:
+        """Lê o sha da ponta do ramo, o ramo, a base na main e a limpeza da árvore, sem mutação."""
+        wt = self.resolver_bancada(repositorio, card)
+        sha, ramo, base_main, limpa = self._info_bancada(wt)
+        return ResultadoOperacao(
+            primeira_linha=sha,
+            linhas=(f"ramo: {ramo}", f"base_main: {base_main}", f"arvore: {'limpa' if limpa else 'suja'}"),
+            dados={"sha": sha, "ramo": ramo, "base_main": base_main, "limpa": limpa, "bancada": str(wt)},
+        )
+
+    def _delegar_leitura_comum(
+        self,
+        *,
+        caminho: Path | None = None,
+        dados: bytes | None = None,
+        caminho_logico: str,
+        opcoes: OpcoesLeituraArquivo,
+    ) -> str:
+        rc, out_b, err_s, meta = ler_conteudo_verbo(
+            caminho=caminho,
+            dados=dados,
+            caminho_logico=caminho_logico,
+            linhas=opcoes.linhas,
+            offset=opcoes.offset,
+            max_bytes=opcoes.max_bytes,
+            inteiro=opcoes.inteiro,
+            numerar=opcoes.numerar,
+            rotulo_erro="dev ler",
+            nome_memoria=Path(caminho_logico).name or "conteudo.txt",
+        )
+        if rc != 0:
+            codigo = str(meta.get("erro") or ("acesso-negado" if rc == _SAIDA_ACESSO else "forma-invalida"))
+            raise ErroDev(
+                rc,
+                codigo,
+                DetalheErro(
+                    onde="dev ler",
+                    recebido=caminho_logico,
+                    regra=err_s.strip() or "Falha na camada comum de leitura.",
+                    cura="Verifique o caminho e as opções de fatiamento.",
+                    proximo="dev ler --help",
+                ),
+            )
+        return out_b.decode("utf-8", errors="replace")
+
+    def _ler_arquivo_revisao(
+        self,
+        repositorio: str,
+        caminho: str,
+        opcoes: OpcoesLeituraArquivo,
+    ) -> ResultadoOperacao:
+        if caminho.startswith("/") or ".." in Path(caminho).parts:
+            raise ErroDev(
+                2,
+                "caminho-fora-da-raiz",
+                DetalheErro(onde="dev ler", recebido=caminho, regra="O caminho precisa ser relativo à raiz."),
+            )
+        if eh_segredo(caminho):
+            raise ErroDev(
+                4,
+                "acesso-negado",
+                DetalheErro(onde="dev ler", recebido=caminho, regra="Superfície vedada fora do leitor geral."),
+            )
+        base = self.clone_base(repositorio)
+        if not (base / ".git").exists():
+            raise ErroDev(
+                1,
+                "repositorio-inexistente",
+                DetalheErro(
+                    onde="dev ler",
+                    recebido=repositorio,
+                    regra="O clone base do repositório precisa existir localmente.",
+                    cura=f"Clone o repositório com 'dev clonar repositorio:{repositorio}'.",
+                    proximo=f"dev clonar repositorio:{repositorio}",
+                ),
+            )
+        rev = opcoes.versao or "origin/main"
+        rev_p = self._git_cmd(base, ["rev-parse", "--verify", f"{rev}^{{commit}}"])
+        if rev_p.returncode != 0:
+            raise ErroDev(
+                1,
+                "revisao-inexistente",
+                DetalheErro(onde="dev ler", recebido=rev, regra="A revisão pedida precisa existir no repositório."),
+            )
+        rev_sha = rev_p.stdout.strip()
+        show = self._git_cmd(base, ["show", f"{rev_sha}:{caminho}"])
+        if show.returncode != 0:
+            raise ErroDev(
+                1,
+                "arquivo-inexistente",
+                DetalheErro(onde="dev ler", recebido=caminho, regra="O arquivo pedido não existe nessa revisão."),
+            )
+        corpo = self._delegar_leitura_comum(
+            dados=show.stdout.encode("utf-8"),
+            caminho_logico=caminho,
+            opcoes=opcoes,
+        )
+        return ResultadoOperacao(
+            primeira_linha=rev_sha,
+            linhas=tuple(corpo.splitlines()),
+            dados={"sha": rev_sha, "caminho": caminho, "conteudo": corpo},
+        )
+
+    def ler_arquivo(
+        self,
+        repositorio: str,
+        card: str | None,
+        caminho: str,
+        opcoes: OpcoesLeituraArquivo | None = None,
+    ) -> ResultadoOperacao:
+        """Lê arquivo da bancada ou de uma revisão delegando à camada comum `lib/leitura`."""
+        opts = opcoes if opcoes is not None else OpcoesLeituraArquivo()
+        if card is None and not (self.eh_direto_em_main(repositorio) and opts.versao is None):
+            return self._ler_arquivo_revisao(repositorio, caminho, opts)
+
+        wt = self.resolver_bancada(repositorio, card)
+        alvo = resolver_caminho_seguro(wt, caminho)
+        if eh_segredo(caminho) or eh_segredo(alvo):
+            raise ErroDev(
+                4,
+                "acesso-negado",
+                DetalheErro(onde="dev ler", recebido=caminho, regra="Superfície vedada fora do leitor geral."),
+            )
+        try:
+            bruto = alvo.read_bytes()
+        except FileNotFoundError as exc:
+            raise ErroDev(
+                1,
+                "arquivo-inexistente",
+                DetalheErro(
+                    onde="dev ler",
+                    recebido=caminho,
+                    regra="O arquivo pedido precisa existir na bancada.",
+                    cura="Confira o caminho com dev listar.",
+                    proximo=f"dev listar bancada {repositorio} {card or ''}".strip(),
+                ),
+            ) from exc
+        blob = blob_sha1(bruto)
+        corpo = self._delegar_leitura_comum(caminho=alvo, caminho_logico=caminho, opcoes=opts)
+        return ResultadoOperacao(
+            primeira_linha=blob,
+            linhas=tuple(corpo.splitlines()),
+            dados={"sha": blob, "caminho": caminho, "conteudo": corpo},
+        )
+
+    def _listar_todas_bancadas(self) -> ResultadoOperacao:
+        wt_root = self.raiz / "wt"
+        achadas: list[str] = []
+        if wt_root.is_dir():
+            for repo_dir in sorted(wt_root.iterdir()):
+                if not repo_dir.is_dir() or repo_dir.name.startswith("."):
+                    continue
+                cad_dir = repo_dir / self.cadeira
+                if cad_dir.is_dir():
+                    achadas.extend(
+                        f"{repo_dir.name} {b.name}"
+                        for b in sorted(cad_dir.iterdir())
+                        if b.is_dir() and (b / ".git").exists()
+                    )
+        return ResultadoOperacao(
+            primeira_linha=f"bancadas · {self.cadeira} · {len(achadas)}",
+            linhas=tuple(achadas),
+            dados={"cadeira": self.cadeira, "bancadas": achadas, "total": len(achadas)},
+        )
+
+    def _listar_bancadas_repo(self, repositorio: str) -> ResultadoOperacao:
+        cad_dir = self.raiz / "wt" / repositorio / self.cadeira
+        achadas = (
+            [b.name for b in sorted(cad_dir.iterdir()) if b.is_dir() and (b / ".git").exists()]
+            if cad_dir.is_dir()
+            else []
+        )
+        return ResultadoOperacao(
+            primeira_linha=f"bancadas · {repositorio} · {len(achadas)}",
+            linhas=tuple(achadas),
+            dados={"repositorio": repositorio, "bancadas": achadas, "total": len(achadas)},
+        )
+
+    def listar(
+        self,
+        repositorio: str | None = None,
+        card: str | None = None,
+        caminho: str | None = None,
+        *,
+        webhook: bool = False,
+    ) -> ResultadoOperacao:
+        """Lista bancadas abertas, arquivos da bancada ou webhooks do repositório."""
+        if webhook:
+            if not repositorio:
+                raise ErroDev(2, "forma-invalida", DetalheErro(onde="dev listar", recebido="webhook", regra="Informe o repositório."))
+            hooks = self.forge.listar_webhooks(repositorio)
+            itens = [f"{h.get('id')} · {h.get('config', {}).get('url', '')}" for h in hooks]
+            return ResultadoOperacao(
+                primeira_linha=f"repositorio:{repositorio} · webhooks · {len(itens)}",
+                linhas=tuple(itens),
+                dados={"repositorio": repositorio, "webhooks": hooks, "total": len(itens)},
+            )
+        if not repositorio:
+            return self._listar_todas_bancadas()
+        if card is None and not self.eh_direto_em_main(repositorio):
+            return self._listar_bancadas_repo(repositorio)
+
+        wt = self.resolver_bancada(repositorio, card)
+        sha, _, _, _ = self._info_bancada(wt)
+        args = ["ls-files"]
+        if caminho:
+            resolver_caminho_seguro(wt, caminho)
+            args.extend(["--", caminho])
+        arquivos = [linha for linha in self._git_cmd(wt, args).stdout.splitlines() if linha.strip()]
+        alvo_lbl = f"{repositorio} {card}" if card else repositorio
+        return ResultadoOperacao(
+            primeira_linha=f"{alvo_lbl} · {sha[:12]} · {len(arquivos)}",
+            linhas=tuple(arquivos),
+            dados={"sha": sha, "arquivos": arquivos, "total": len(arquivos)},
+        )
+
+    def estado(self, repositorio: str, card: str | None) -> ResultadoOperacao:
+        """Resume ramo, revisão e arquivos pendentes da bancada sem alterar estado."""
+        wt = self.resolver_bancada(repositorio, card)
+        sha, ramo, base_main, limpa = self._info_bancada(wt)
+        st = self._git_cmd(wt, ["status", "--porcelain"]).stdout.splitlines()
+        return ResultadoOperacao(
+            primeira_linha=f"{repositorio} · {ramo} · {sha[:12]} · {'limpa' if limpa else f'{len(st)} pendente(s)'}",
+            linhas=tuple(st),
+            dados={"sha": sha, "ramo": ramo, "base_main": base_main, "limpa": limpa, "status": st},
+        )
+
+    def historico(
+        self,
+        repositorio: str,
+        card: str | None,
+        caminho: str | None = None,
+        *,
+        n: int = 20,
+    ) -> ResultadoOperacao:
+        """Lista os commits recentes da bancada ou de um caminho."""
+        wt = self.resolver_bancada(repositorio, card)
+        sha, ramo, _, _ = self._info_bancada(wt)
+        args = ["log", f"-n{n}", "--oneline"]
+        if caminho:
+            resolver_caminho_seguro(wt, caminho)
+            args.extend(["--", caminho])
+        linhas = self._git_cmd(wt, args).stdout.splitlines()
+        return ResultadoOperacao(
+            primeira_linha=f"{repositorio} · {ramo} · {sha[:12]} · {len(linhas)}",
+            linhas=tuple(linhas),
+            dados={"sha": sha, "ramo": ramo, "commits": linhas},
+        )
+
+    def diff(
+        self,
+        repositorio: str,
+        card: str | None,
+        caminho: str | None = None,
+        *,
+        staged: bool = False,
+    ) -> ResultadoOperacao:
+        """Devolve o diff de trabalho ou staged da bancada."""
+        wt = self.resolver_bancada(repositorio, card)
+        sha, ramo, _, _ = self._info_bancada(wt)
+        args = ["diff", "--cached"] if staged else ["diff"]
+        if caminho:
+            resolver_caminho_seguro(wt, caminho)
+            args.extend(["--", caminho])
+        texto = self._git_cmd(wt, args).stdout
+        linhas = texto.splitlines()
+        return ResultadoOperacao(
+            primeira_linha=f"{repositorio} · {ramo} · {sha[:12]} · {len(linhas)} linha(s)",
+            linhas=tuple(linhas),
+            dados={"sha": sha, "ramo": ramo, "diff": texto},
+        )
+
+    def _tentar_escrita_daemon(
+        self,
+        repositorio: str,
+        card: str | None,
+        caminho: str,
+        conteudo: str,
+        opts: OpcoesGravacao,
+    ) -> ResultadoOperacao | None:
+        if not verbo_esta_ligado("dev"):
+            return None
+        chave_wt = f"{repositorio}@{card}:{caminho}" if card else f"{repositorio}:{caminho}"
+        argv_esc = ["gravar", "componente", chave_wt]
+        if opts.versao:
+            argv_esc.append(opts.versao)
+        if opts.formato != "inteiro":
+            argv_esc.extend(["--formato", opts.formato])
+        if opts.pedido:
+            argv_esc.extend(["--pedido", opts.pedido])
+        try:
+            token = ler_token_descritor()
+            ctx = ContextoEscrita(
+                verbo="dev",
+                cadeira=self.cadeira,
+                sujeito=self._env.get("PF_SUJEITO") or "",
+                sessao_id=self._env.get("PF_SESSAO") or "",
+                ordem_id=self._env.get("PF_ORDEM_ID") or self._env.get("PF_SESSAO") or "",
+                card=card or "",
+                token=token,
+            )
+            res = executar_ato_escrever(
+                "dev",
+                argv_esc,
+                conteudo.encode("utf-8"),
+                opcoes=OpcoesExecucao(contexto=ctx),
+            )
+        except RecusaEscrita as exc:
+            raise _erro_recusa_escrita(exc) from exc
+        sha_novo = res.versao_completa or res.versao or ""
+        return ResultadoOperacao(
+            primeira_linha=sha_novo,
+            dados={"sha": sha_novo, "caminho": caminho, "bytes": res.bytes, "via": "escritor"},
+        )
+
+    def _transformar_conteudo(
+        self,
+        alvo: Path,
+        caminho: str,
+        conteudo: str,
+        formato: str,
+    ) -> str:
+        if formato == "inteiro":
+            return conteudo
+        try:
+            atual = alvo.read_text(encoding="utf-8")
+        except FileNotFoundError as exc:
+            raise ErroDev(
+                1,
+                "arquivo-inexistente",
+                DetalheErro(onde="dev gravar", recebido=caminho, regra="Edição por trecho/patch exige arquivo existente."),
+            ) from exc
+        try:
+            if formato == "trecho":
+                return aplicar_trecho(atual, parsear_trecho(conteudo)).texto
+            if formato == "patch":
+                return aplicar_patch(atual, caminho, parsear_patch_estrito(conteudo)).texto
+        except RecusaEscrita as exc:
+            raise _erro_recusa_escrita(exc) from exc
+        raise ErroDev(
+            2,
+            "forma-invalida",
+            DetalheErro(onde="--formato", recebido=formato, regra="Formato aceito: inteiro, trecho ou patch."),
+        )
+
+    def gravar(
+        self,
+        repositorio: str,
+        card: str | None,
+        caminho: str,
+        conteudo: str,
+        opcoes: OpcoesGravacao | None = None,
+    ) -> ResultadoOperacao:
+        """Grava arquivo na bancada usando a política e transformadores de `lib/escrita`."""
+        opts = opcoes if opcoes is not None else OpcoesGravacao()
+        via_daemon = self._tentar_escrita_daemon(repositorio, card, caminho, conteudo, opts)
+        if via_daemon is not None:
+            return via_daemon
+
+        wt = self.resolver_bancada(repositorio, card)
+        alvo = resolver_caminho_seguro(wt, caminho)
+        politica = carregar_politica()
+        if eh_superficie_vedada(politica, caminho) or eh_superficie_vedada(politica, alvo):
+            raise ErroDev(
+                4,
+                "acesso-negado",
+                DetalheErro(onde="dev gravar", recebido=caminho, regra="Superfície vedada pela política de escrita."),
+            )
+
+        if opts.versao is not None:
+            try:
+                atual_sha = blob_sha1(alvo.read_bytes())
+            except FileNotFoundError:
+                atual_sha = ""
+            if not atual_sha or not atual_sha.startswith(opts.versao):
+                raise ErroDev(
+                    1,
+                    "versao-divergente",
+                    DetalheErro(
+                        onde="dev gravar",
+                        recebido=opts.versao,
+                        regra="A versão informada precisa coincidir com o blob gravado na bancada.",
+                        cura="Releia o arquivo na bancada antes de reenviar a escrita.",
+                        proximo=f"dev ler bancada {repositorio} {card or ''} {caminho}".strip(),
+                    ),
+                )
+
+        texto_final = self._transformar_conteudo(alvo, caminho, conteudo, opts.formato)
+        dados = texto_final.encode("utf-8")
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        tmp = alvo.parent / f".pf-esc-{os.getpid()}.tmp"
+        tmp.write_bytes(dados)
+        tmp.replace(alvo)
+        novo_sha = blob_sha1(dados)
+        return ResultadoOperacao(
+            primeira_linha=novo_sha,
+            dados={"sha": novo_sha, "caminho": caminho, "bytes": len(dados)},
+        )
+
+    def retirar(self, repositorio: str, card: str | None, caminho: str) -> ResultadoOperacao:
+        """Remove arquivo da árvore de trabalho da bancada."""
+        wt = self.resolver_bancada(repositorio, card)
+        alvo = resolver_caminho_seguro(wt, caminho)
+        try:
+            alvo.unlink()
+        except FileNotFoundError as exc:
+            raise ErroDev(
+                1,
+                "arquivo-inexistente",
+                DetalheErro(
+                    onde="dev retirar",
+                    recebido=caminho,
+                    regra="O arquivo a retirar precisa existir na bancada.",
+                    cura="Confira o caminho com dev listar.",
+                ),
+            ) from exc
+        return ResultadoOperacao(
+            primeira_linha=f"retirado: {caminho}",
+            dados={"caminho": caminho, "retirado": True},
+        )
+
+    def restaurar(self, repositorio: str, card: str | None, caminho: str) -> ResultadoOperacao:
+        """Restaura arquivo da bancada a partir do HEAD."""
+        wt = self.resolver_bancada(repositorio, card)
+        resolver_caminho_seguro(wt, caminho)
+        proc = self._git_cmd(wt, ["checkout", "HEAD", "--", caminho])
+        if proc.returncode != 0:
+            raise ErroDev(
+                1,
+                "arquivo-inexistente",
+                DetalheErro(
+                    onde="dev restaurar",
+                    recebido=caminho,
+                    regra="O caminho a restaurar precisa existir no HEAD da bancada.",
+                    cura="Confira o caminho no histórico da bancada.",
+                ),
+            )
+        return ResultadoOperacao(
+            primeira_linha=f"restaurado: {caminho}",
+            dados={"caminho": caminho, "restaurado": True},
+        )
+
+    def _resolver_alvos_commit(
+        self,
+        repositorio: str,
+        card: str | None,
+        wt: Path,
+        caminhos: Sequence[str] | None,
+    ) -> list[str]:
+        if caminhos:
+            alvos: list[str] = []
+            for p in caminhos:
+                alvo = resolver_caminho_seguro(wt, p)
+                em_git = (
+                    self._git_cmd(wt, ["ls-files", "--error-unmatch", p]).returncode == 0
+                    or self._git_cmd(wt, ["cat-file", "-e", f"HEAD:{p}"]).returncode == 0
+                )
+                if not alvo.exists() and not em_git:
+                    raise ErroDev(
+                        1,
+                        "arquivo-inexistente",
+                        DetalheErro(
+                            onde="dev commitar",
+                            recebido=p,
+                            regra="Todo caminho nomeado no commit precisa existir na bancada ou no HEAD.",
+                            cura="Confira os caminhos alterados com dev estado.",
+                            proximo=f"dev estado bancada {repositorio} {card or ''}".strip(),
+                        ),
+                    )
+                alvos.append(p)
+            return alvos
+
+        if self._arquivos_sessao is not None:
+            lista = list(self._arquivos_sessao(repositorio, wt))
+        else:
+            lista = arquivos_gravados_na_sessao(
+                repositorio,
+                wt,
+                raiz_bancada=self.raiz,
+                cadeira=self.cadeira,
+                env=self._env,
+            )
+        for p in lista:
+            resolver_caminho_seguro(wt, p)
+        return lista
+
+    def commitar(
+        self,
+        repositorio: str,
+        card: str | None,
+        mensagem: str,
+        caminhos: Sequence[str] | None = None,
+    ) -> ResultadoOperacao:
+        """Fecha commit apenas com os arquivos nomeados ou gravados pela sessão, nunca a árvore inteira."""
+        msg = mensagem.strip()
+        if not msg:
+            raise ErroDev(
+                2,
+                "mensagem-vazia",
+                DetalheErro(
+                    onde="dev commitar",
+                    recebido="(vazio)",
+                    regra="A mensagem do commit vem pela entrada padrão e não pode estar vazia.",
+                    cura="Envie a mensagem do commit em stdin.",
+                    proximo=f"dev commitar bancada {repositorio} {card or ''}".strip(),
+                ),
+            )
+        wt = self.resolver_bancada(repositorio, card)
+        alvos = self._resolver_alvos_commit(repositorio, card, wt, caminhos)
+        if not alvos:
+            return ResultadoOperacao(primeira_linha="nada a commitar", dados={"sha": "", "nada_a_commitar": True})
+
+        add_p = self._git_cmd(wt, ["add", "--", *alvos])
+        if add_p.returncode != 0:
+            raise ErroDev(
+                3,
+                "dependencia-indisponivel",
+                DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
+            )
+        if self._git_cmd(wt, ["diff", "--cached", "--quiet", "--", *alvos]).returncode == 0:
+            return ResultadoOperacao(primeira_linha="nada a commitar", dados={"sha": "", "nada_a_commitar": True})
+
+        msg_final = msg
+        if card:
+            limpo = _limpar_card(card)
+            if f"#{limpo}" not in msg_final and limpo not in msg_final:
+                linhas_msg = msg_final.splitlines()
+                linhas_msg[0] = f"{linhas_msg[0]} (#{limpo})"
+                msg_final = "\n".join(linhas_msg)
+
+        commit_p = self._git_cmd(wt, ["commit", "-m", msg_final, "--only", "--", *alvos])
+        if commit_p.returncode != 0:
+            raise ErroDev(
+                3,
+                "dependencia-indisponivel",
+                DetalheErro(onde="dev commitar", recebido=commit_p.stderr.strip(), regra="git commit falhou."),
+            )
+        novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
+        return ResultadoOperacao(
+            primeira_linha=novo_sha,
+            linhas=(f"arquivos: {len(alvos)}",),
+            dados={"sha": novo_sha, "arquivos": alvos, "nada_a_commitar": False},
+        )
+
+    def _empurrar_casa(self, repositorio: str, ramo: str | None) -> ResultadoOperacao:
+        if ramo and not eh_ref_main(ramo):
+            raise ErroDev(
+                2,
+                "operacao-fora-do-regime",
+                DetalheErro(
+                    onde="dev empurrar",
+                    recebido=ramo,
+                    regra="Em platafirma-casa a publicação ocorre diretamente em main.",
+                    cura=f"Rode 'dev empurrar bancada {repositorio}'.",
+                    proximo=f"dev empurrar bancada {repositorio}",
+                ),
+            )
+        wt = self.resolver_bancada(repositorio, None)
+        ponta_main = self.forge.buscar_main(wt, repositorio)
+        st = self._git_cmd(wt, ["status", "--porcelain", "--untracked-files=no"]).stdout.strip()
+        novos = int(self._git_cmd(wt, ["rev-list", "--count", f"HEAD..{ponta_main}"]).stdout.strip() or "0")
+        if novos > 0 and st:
+            raise ErroDev(
+                2,
+                "arvore-suja",
+                DetalheErro(
+                    onde="dev empurrar",
+                    recebido=repositorio,
+                    regra="Não é possível refazer commits sobre a main remota com alteração não commitada.",
+                    cura="Commite as alterações antes de empurrar.",
+                    proximo=f"dev commitar bancada {repositorio}",
+                ),
+            )
+        if novos > 0 and self._git_cmd(wt, ["rebase", ponta_main]).returncode != 0:
+            self._git_cmd(wt, ["rebase", "--abort"])
+            raise ErroDev(
+                2,
+                "conflito",
+                DetalheErro(
+                    onde="dev empurrar",
+                    recebido=repositorio,
+                    regra="Conflito ao refazer os commits da casa sobre origin/main.",
+                    cura="Resolva os conflitos e tente novamente.",
+                    proximo=f"dev empurrar bancada {repositorio}",
+                ),
+            )
+        head = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
+        self.forge.empurrar_sha(wt, repositorio, head, "main", forcar=False)
+        return ResultadoOperacao(primeira_linha=head, dados={"sha": head, "ramo": "main"})
+
+    def empurrar(
+        self,
+        repositorio: str,
+        card: str | None = None,
+        *,
+        ramo: str | None = None,
+    ) -> ResultadoOperacao:
+        """Empurra ramo de card no código (proibindo `main`) ou publica `platafirma-casa` direto em `main`."""
+        if self.eh_direto_em_main(repositorio):
+            return self._empurrar_casa(repositorio, ramo)
+        if ramo and eh_ref_main(ramo):
+            raise ErroDev(
+                2,
+                "destino-proibido",
+                DetalheErro(
+                    onde="dev empurrar",
+                    recebido=ramo,
+                    regra="Em repositório de código, a main só anda por dev mesclar com os passes das guardas.",
+                    cura="Empurre o ramo do card ou acione a esteira pelo ops.",
+                    proximo=f"dev empurrar bancada {repositorio} {card or '<card>'}",
+                ),
+            )
+        wt = self.resolver_bancada(repositorio, card)
+        sha, ramo_atual, _, _ = self._info_bancada(wt)
+        destino = ramo or ramo_atual
+        if eh_ref_main(destino):
+            raise ErroDev(
+                2,
+                "destino-proibido",
+                DetalheErro(
+                    onde="dev empurrar",
+                    recebido=destino,
+                    regra="Em repositório de código, empurrar para a main é proibido.",
+                    cura="Use um ramo de card e integre pela esteira.",
+                    proximo=f"dev mesclar bancada {repositorio} {card or '<card>'}",
+                ),
+            )
+        self.forge.empurrar_sha(wt, repositorio, sha, destino, forcar=False)
+        return ResultadoOperacao(primeira_linha=sha, linhas=(f"ramo: {destino}",), dados={"sha": sha, "ramo": destino})
+
+    def atualizar(self, repositorio: str, card: str | None) -> ResultadoOperacao:
+        """Traz em avanço direto o que outra sessão empurrou no ramo da bancada."""
+        wt = self.resolver_bancada(repositorio, card)
+        sha_antes, ramo, _, limpa = self._info_bancada(wt)
+        if not limpa:
+            raise ErroDev(
+                2,
+                "arvore-suja",
+                DetalheErro(
+                    onde="dev atualizar",
+                    recebido=f"{repositorio} {card or ''}".strip(),
+                    regra="A bancada precisa estar limpa para atualizar em avanço direto.",
+                    cura="Commite ou guarde as alterações antes de atualizar.",
+                    proximo=f"dev commitar bancada {repositorio} {card or ''}".strip(),
+                ),
+            )
+        self.forge.buscar_main(wt, repositorio)
+        alvo_remoto = f"refs/remotes/origin/{ramo}"
+        if self._git_cmd(wt, ["rev-parse", "--verify", "--quiet", alvo_remoto]).returncode != 0:
+            return ResultadoOperacao(
+                primeira_linha=sha_antes,
+                linhas=("sem ramo remoto correspondente",),
+                dados={"sha": sha_antes, "ramo": ramo},
+            )
+        if self._git_cmd(wt, ["merge", "--ff-only", alvo_remoto]).returncode != 0:
+            raise ErroDev(
+                2,
+                "avanco-nao-linear",
+                DetalheErro(
+                    onde="dev atualizar",
+                    recebido=ramo,
+                    regra="O ramo local divergiu do remoto e não admite avanço direto.",
+                    cura="Inspecione a divergência antes de integrar.",
+                    proximo=f"dev estado bancada {repositorio} {card or ''}".strip(),
+                ),
+            )
+        novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
+        return ResultadoOperacao(primeira_linha=novo_sha, dados={"sha": novo_sha, "ramo": ramo})
+
+    def descartar(
+        self,
+        repositorio: str,
+        card: str | None,
+        *,
+        pedido: str | None = None,
+    ) -> ResultadoOperacao:
+        """Guarda eventuais sobras num ramo de resgate no forge, grava `descartada` e remove a bancada."""
+        if self.eh_direto_em_main(repositorio):
+            raise ErroDev(
+                2,
+                "operacao-fora-do-regime",
+                DetalheErro(
+                    onde="dev descartar",
+                    recebido=repositorio,
+                    regra="A área direta de platafirma-casa não se descarta como bancada de card.",
+                    cura="Mantenha a área da casa ou limpe alterações locais.",
+                    proximo=f"dev estado bancada {repositorio}",
+                ),
+            )
+        wt = self.resolver_bancada(repositorio, card)
+        base = self.clone_base(repositorio)
+        sha, ramo, _, limpa = self._info_bancada(wt)
+        exclusivos = int(self._git_cmd(wt, ["rev-list", "--count", "origin/main..HEAD"]).stdout.strip() or "0")
+
+        resgate_sha = sha
+        ramo_resgate = ""
+        if not limpa or exclusivos > 0:
+            resgate_sha = criar_commit_resgate(
+                wt,
+                git_bin=self._git,
+                env=self._env,
+                mensagem=f"wip: resgate ao descartar {repositorio} {card}",
+            )
+            carimbo = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            ramo_resgate = f"wip/{self.cadeira}/{_limpar_card(card or 'sem-card')}-{carimbo}"
+            self.forge.empurrar_resgate(wt, repositorio, resgate_sha, ramo_resgate)
+
+        if self.mudancas is not None and card:
+            limpo = _limpar_card(card)
+            self.mudancas.transitar(repositorio, limpo, self.mudancas.estado(repositorio, limpo), "descartada", pedido=pedido)
+
+        if self._git_cmd(base, ["worktree", "remove", "--force", str(wt)]).returncode != 0:
+            shutil.rmtree(wt, ignore_errors=True)
+            self._git_cmd(base, ["worktree", "prune"])
+        if ramo and ramo not in ("HEAD", "main", "master"):
+            self._git_cmd(base, ["branch", "-D", ramo])
+
+        linhas = (f"bancada: {wt}", f"resgate: {ramo_resgate}") if ramo_resgate else (f"bancada: {wt}",)
+        return ResultadoOperacao(
+            primeira_linha=resgate_sha,
+            linhas=linhas,
+            dados={"sha": resgate_sha, "ramo_resgate": ramo_resgate, "descartada": True},
+        )
+
+    def trazer(
+        self,
+        repositorio: str,
+        card: str | None,
+        pedido_trazer: PedidoTrazer,
+    ) -> ResultadoOperacao:
+        """Copia arquivo de outro repositório numa revisão direto para a bancada."""
+        wt = self.resolver_bancada(repositorio, card)
+        base_origem = self.clone_base(pedido_trazer.origem_repo)
+        if not (base_origem / ".git").exists():
+            raise ErroDev(
+                1,
+                "origem-inexistente",
+                DetalheErro(
+                    onde="dev trazer",
+                    recebido=pedido_trazer.origem_repo,
+                    regra="O repositório de origem precisa existir no cache local.",
+                    cura=f"Clone a origem com 'dev clonar repositorio:{pedido_trazer.origem_repo}'.",
+                    proximo=f"dev clonar repositorio:{pedido_trazer.origem_repo}",
+                ),
+            )
+        dst_rel = pedido_trazer.caminho_destino or pedido_trazer.caminho_origem
+        alvo = resolver_caminho_seguro(wt, dst_rel)
+        show = self._git_cmd(base_origem, ["show", f"{pedido_trazer.revisao}:{pedido_trazer.caminho_origem}"])
+        if show.returncode != 0:
+            raise ErroDev(
+                1,
+                "origem-inexistente",
+                DetalheErro(
+                    onde="dev trazer",
+                    recebido=f"{pedido_trazer.origem_repo}@{pedido_trazer.revisao}:{pedido_trazer.caminho_origem}",
+                    regra="O caminho e a revisão de origem precisam existir.",
+                    cura="Confira o caminho e a revisão na origem.",
+                ),
+            )
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        dados = show.stdout.encode("utf-8")
+        alvo.write_bytes(dados)
+        blob = blob_sha1(dados)
+        return ResultadoOperacao(primeira_linha=blob, linhas=(f"destino: {dst_rel}",), dados={"sha": blob, "destino": dst_rel})
+
+    def clonar(self, repositorio: str) -> ResultadoOperacao:
+        """Cria ou atualiza o clone base de cache no host."""
+        base, ponta = self._garantir_clone_base(repositorio)
+        return ResultadoOperacao(primeira_linha=ponta, linhas=(f"clone: {base}",), dados={"sha": ponta, "clone": str(base)})
+
+    def apagar_webhook(self, repositorio: str, webhook_id: str) -> ResultadoOperacao:
+        """Apaga webhook no forge."""
+        self.forge.apagar_webhook(repositorio, webhook_id)
+        return ResultadoOperacao(
+            primeira_linha=f"apagado: webhook:{webhook_id}",
+            dados={"repositorio": repositorio, "webhook": webhook_id, "apagado": True},
+        )
+
+    def _bloquear_destino_main_git(
+        self,
+        wt: Path,
+        repositorio: str,
+        card: str | None,
+        subcomando: str,
+        args_sub: Sequence[str],
+    ) -> None:
+        if self.eh_direto_em_main(repositorio):
+            return
+        if subcomando == "push":
+            if any(eh_ref_main(d) for d in self.forge.destinos_push(wt, repositorio, args_sub)):
+                raise ErroDev(
+                    2,
+                    "destino-proibido",
+                    DetalheErro(
+                        onde="dev git push",
+                        recebido=" ".join(args_sub) or "main",
+                        regra="Em repositório de código, nenhum push por dev git pode ter a main como destino.",
+                        cura="Empurre o ramo do card e integre à main pela esteira.",
+                        proximo=f"dev empurrar bancada {repositorio} {card or '<card>'}",
+                    ),
+                )
+        elif subcomando in ("merge", "rebase"):
+            alvo_ramo = self.forge.destino_merge_ou_rebase(wt, subcomando, args_sub)
+            if alvo_ramo and eh_ref_main(alvo_ramo):
+                raise ErroDev(
+                    2,
+                    "destino-proibido",
+                    DetalheErro(
+                        onde=f"dev git {subcomando}",
+                        recebido=alvo_ramo,
+                        regra=f"Em repositório de código, {subcomando} com a main como destino é proibido.",
+                        cura="Opere sempre no ramo do card e leve à main pela esteira.",
+                        proximo=f"dev sincronizar bancada {repositorio} {card or '<card>'}",
+                    ),
+                )
+
+    def git(
+        self,
+        repositorio: str,
+        card: str | None,
+        subcomando: str,
+        args_sub: Sequence[str],
+    ) -> ResultadoOperacao:
+        """Executa subcomando git de lista fechada na bancada, barrando destino `main` em código."""
+        if subcomando not in SUBCOMANDOS_GIT_PERMITIDOS:
+            raise ErroDev(
+                2,
+                "subcomando-proibido",
+                DetalheErro(
+                    onde="dev git",
+                    recebido=subcomando,
+                    regra="O subcomando git precisa constar na lista fechada permitida pelo verbo dev.",
+                    cura="Use um ato do verbo dev ou um subcomando git permitido.",
+                    proximo="dev git --help",
+                ),
+            )
+        wt = self.resolver_bancada(repositorio, card)
+        self._bloquear_destino_main_git(wt, repositorio, card, subcomando, args_sub)
+        proc = self._git_cmd(wt, [subcomando, *args_sub])
+        if proc.returncode != 0:
+            raise ErroDev(
+                2,
+                "forma-invalida",
+                DetalheErro(
+                    onde=f"dev git {subcomando}",
+                    recebido=(proc.stderr or proc.stdout).strip(),
+                    regra=f"O subcomando git {subcomando} retornou erro {proc.returncode}.",
+                    cura="Verifique os argumentos e o estado da bancada.",
+                    proximo=f"dev estado bancada {repositorio} {card or ''}".strip(),
+                ),
+            )
+        linhas = tuple(proc.stdout.splitlines())
+        return ResultadoOperacao(
+            primeira_linha=linhas[0] if linhas else "",
+            linhas=linhas[1:] if len(linhas) > 1 else (),
+            dados={"subcomando": subcomando, "stdout": proc.stdout},
+        )

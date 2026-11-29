@@ -1,0 +1,135 @@
+# componente: componente:verbo-repo
+"""Portas (`typing.Protocol`), tipos de retorno e exceções do verbo `dev`.
+
+Isolam o núcleo do verbo (`bancada`, `caminho`, `saneamento`) do fichário e da busca,
+permitindo injetar dublês em teste e adaptadores reais na borda.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from typing import Literal, Protocol
+
+from leitura.recusa import Recusa
+
+EstadoMudanca = Literal["escrita", "julgada", "juntada", "descartada"]
+VereditoPasse = Literal[
+    "sim",
+    "nao",
+    "nao-sei",
+    "nao-sei-na-catraca",
+    "escape",
+    "ausente",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class PasseGuarda:
+    """Resultado da consulta pela chave de um veredito de guarda (ou escape do dono)."""
+
+    guarda: str
+    resultado: VereditoPasse
+    catraca_fim: str | None = None
+    motivo: str = ""
+
+    def aprovado(self, *, hoje: date | None = None) -> bool:
+        """Indica se o passe libera a transição sem converter `escape` em `sim` (regra 4420.r21)."""
+        if self.resultado in ("sim", "escape"):
+            return True
+        if self.resultado == "nao-sei-na-catraca":
+            if not self.catraca_fim:
+                return False
+            limite = date.fromisoformat(self.catraca_fim)
+            ref = hoje if hoje is not None else datetime.now(timezone.utc).date()
+            return limite >= ref
+        return False
+
+
+class Mudancas(Protocol):
+    """Porta de leitura e transição de estado da ficha `mudanca` no fichário."""
+
+    def estado(self, repositorio: str, card: str) -> EstadoMudanca | None:
+        """Devolve o estado vigente da mudança do card no repositório, ou `None` se inexistente."""
+        ...
+
+    def transitar(
+        self,
+        repositorio: str,
+        card: str,
+        de: EstadoMudanca | None,
+        para: EstadoMudanca,
+        pedido: str | None = None,
+    ) -> EstadoMudanca:
+        """Grava a transição de estado de forma idempotente pelo `pedido` e pelo estado-alvo."""
+        ...
+
+
+class Passes(Protocol):
+    """Porta de leitura pela chave dos passes de guarda e decisões de escape na busca."""
+
+    def passe(self, guarda: str, sha: str) -> PasseGuarda:
+        """Consulta o veredito gravado para `(guarda, sha)` ou a decisão de `escape` do dono."""
+        ...
+
+
+class MoradaSemResposta(RuntimeError):
+    """O fichário (morada) não respondeu dentro do prazo antes de efetivar mutação."""
+
+
+class BuscaIndisponivel(RuntimeError):
+    """O verbo/serviço de busca não respondeu antes de efetivar mutação."""
+
+
+class ForgeIndisponivel(RuntimeError):
+    """O forge (servidor git remoto ou API de webhooks) não respondeu."""
+
+
+class MainAndou(RuntimeError):
+    """A ponta da `main` no forge avançou em relação à base esperada."""
+
+
+class ErroForgeServidor(RuntimeError):
+    """O servidor do forge recusou a operação fora dos casos conhecidos."""
+
+
+@dataclass(frozen=True, slots=True)
+class DetalheErro:
+    """Campos complementares da recusa canônica de 6 campos."""
+
+    onde: str = ""
+    recebido: str = ""
+    regra: str = ""
+    cura: str = ""
+    proximo: str = ""
+
+
+class ErroDev(Exception):
+    """Recusa estruturada do verbo `dev`, convertível para `Recusa` (6 campos canônicos)."""
+
+    def __init__(
+        self,
+        saida: int,
+        codigo: str,
+        detalhe: DetalheErro | None = None,
+    ) -> None:
+        super().__init__(codigo)
+        det = detalhe if detalhe is not None else DetalheErro()
+        self.saida = saida
+        self.codigo = codigo
+        self.onde = det.onde
+        self.recebido = det.recebido
+        self.regra = det.regra
+        self.cura = det.cura
+        self.proximo = det.proximo
+
+    def para_recusa(self) -> Recusa:
+        """Converte a exceção para `Recusa` canônica de seis campos."""
+        return Recusa(
+            saida=self.saida,
+            codigo=self.codigo,
+            onde=self.onde,
+            recebido=self.recebido,
+            regra=self.regra,
+            cura=self.cura,
+            proximo=self.proximo,
+        )

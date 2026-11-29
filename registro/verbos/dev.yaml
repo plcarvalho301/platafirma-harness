@@ -1,0 +1,379 @@
+verbo: dev
+resumo: leva a mudança de código da bancada à main, com abertura, commit, sincronização, base, mesclar e saneamento
+
+operacoes:
+  - nome: abrir
+    ato_catalogo: escrever
+    escrita: true
+    resumo: cria a bancada e o ramo do card a partir de origin/main (ou abre a área da casa)
+    uso:
+      - "dev abrir bancada <repositorio> [<card>] [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "dev abrir bancada platafirma-harness 4499"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê o sha da ponta do ramo da bancada ou lê arquivo da bancada ou de uma revisão do repositório
+    uso:
+      - "dev ler bancada <repositorio> [<card>] [<caminho>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "dev ler repositorio:<repositorio> <caminho> [--versao <rev>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+    flags:
+      - flag: "--linhas <faixa>"
+        resumo: devolve apenas a faixa de linhas pedida (1-indexada, ex. 1-80)
+      - flag: "--versao <rev>"
+        resumo: revisão git a ler em repositorio:<repositorio>
+      - flag: "--offset <bytes>"
+        resumo: avança até o deslocamento em bytes UTF-8 antes de ler
+      - flag: "--max-bytes <n>"
+        resumo: limita o tamanho do trecho devolvido em bytes
+      - flag: "--inteiro"
+        resumo: lê o conteúdo completo até o teto absoluto da leitura
+      - flag: "--numerar"
+        resumo: prefixa cada linha devolvida com seu número
+        aliases: ["-n"]
+      - flag: "--json"
+        resumo: emite a resposta estruturada em JSON
+    exemplo: "dev ler bancada platafirma-harness 4499 --json"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista bancadas abertas, arquivos da bancada ou webhooks do repositório
+    uso:
+      - "dev listar [bancada [<repositorio> [<card> [<caminho>]]]] [--json]"
+      - "dev listar repositorio:<repositorio> webhook [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a listagem estruturada em JSON
+    exemplo: "dev listar bancada platafirma-harness 4499"
+
+  - nome: estado
+    ato_catalogo: ler
+    escrita: false
+    resumo: mostra ramo, revisão e arquivos pendentes da bancada sem alterar estado
+    uso:
+      - "dev estado bancada <repositorio> [<card>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o estado da bancada em JSON
+    exemplo: "dev estado bancada platafirma-harness 4499"
+
+  - nome: historico
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista commits recentes da bancada ou de um caminho
+    uso:
+      - "dev historico bancada <repositorio> [<card>] [<caminho>] [--n <N>] [--json]"
+    flags:
+      - flag: "--n <N>"
+        resumo: limita a quantidade de commits exibidos
+      - flag: "--json"
+        resumo: emite o histórico em JSON
+    exemplo: "dev historico bancada platafirma-harness 4499 --n 10"
+
+  - nome: diff
+    ato_catalogo: ler
+    escrita: false
+    resumo: exibe o diff de trabalho ou staged da bancada
+    uso:
+      - "dev diff bancada <repositorio> [<card>] [<caminho>] [--staged] [--json]"
+    flags:
+      - flag: "--staged"
+        resumo: mostra apenas alterações no índice
+      - flag: "--json"
+        resumo: emite o diff em JSON
+    exemplo: "dev diff bancada platafirma-harness 4499"
+
+  - nome: gravar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava arquivo na bancada lendo o conteúdo exclusivamente da entrada padrão
+    uso:
+      - "dev gravar bancada <repositorio> [<card>] <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
+    flags:
+      - flag: "--formato <f>"
+        resumo: formato da entrada (inteiro, trecho ou patch)
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite o recibo estruturado em JSON
+    exemplo: "dev gravar bancada platafirma-harness 4499 lib/dev/borda.py"
+
+  - nome: retirar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: remove arquivo da árvore de trabalho da bancada
+    uso:
+      - "dev retirar bancada <repositorio> [<card>] <caminho> [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite o recibo em JSON
+    exemplo: "dev retirar bancada platafirma-harness 4499 lib/obsoleto.py"
+
+  - nome: restaurar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: restaura arquivo da bancada a partir do HEAD
+    uso:
+      - "dev restaurar bancada <repositorio> [<card>] <caminho> [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite o recibo em JSON
+    exemplo: "dev restaurar bancada platafirma-harness 4499 lib/dev/borda.py"
+
+  - nome: commitar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: fecha commit com os arquivos da sessão ou listados, lendo a mensagem da entrada padrão
+    uso:
+      - "dev commitar bancada <repositorio> [<card>] [<caminho>...] [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite o recibo do commit em JSON
+    exemplo: "dev commitar bancada platafirma-harness 4499 lib/dev/borda.py"
+
+  - nome: sincronizar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: refaz os commits da bancada sobre origin/main após aprovação da guarda da admissão
+    uso:
+      - "dev sincronizar bancada <repositorio> <card> [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite o sha candidato em JSON
+    exemplo: "dev sincronizar bancada platafirma-harness 4499 --json"
+
+  - nome: base
+    ato_catalogo: escrever
+    escrita: true
+    resumo: confirma que a main no forge coincide com a base do candidato aprovado e grava julgada
+    uso:
+      - "dev base bancada <repositorio> <card> [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a confirmação e o sha em JSON
+    exemplo: "dev base bancada platafirma-harness 4499 --json"
+
+  - nome: mesclar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: avança a main em fast-forward após passes da sincronização e da subida e limpa a bancada
+    uso:
+      - "dev mesclar bancada <repositorio> <card> [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite o sha da main em JSON
+    exemplo: "dev mesclar bancada platafirma-harness 4499 --json"
+
+  - nome: empurrar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: publica ramo de card no forge (proibindo main em código) ou publica platafirma-casa em main
+    uso:
+      - "dev empurrar bancada <repositorio> [<card>] [<ramo>] [--json]"
+      - "dev empurrar repositorio:<repositorio> [<ramo>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o sha publicado em JSON
+    exemplo: "dev empurrar bancada platafirma-harness 4499"
+
+  - nome: atualizar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: traz em avanço direto commits publicados no ramo remoto da bancada
+    uso:
+      - "dev atualizar bancada <repositorio> [<card>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o sha atualizado em JSON
+    exemplo: "dev atualizar bancada platafirma-harness 4499"
+
+  - nome: descartar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: guarda sobras em ramo de resgate no forge, grava descartada e remove a bancada
+    uso:
+      - "dev descartar bancada <repositorio> <card> [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite o sha preservado em JSON
+    exemplo: "dev descartar bancada platafirma-harness 4499"
+
+  - nome: trazer
+    ato_catalogo: escrever
+    escrita: true
+    resumo: copia arquivo de outro repositório numa revisão para a bancada
+    uso:
+      - "dev trazer bancada <repositorio> [<card>] <origem> <revisao> <caminho> [<destino>] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o sha gravado em JSON
+    exemplo: "dev trazer bancada platafirma-harness 4499 platafirma-casa origin/main README.md"
+
+  - nome: travar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: confere ou regrava o arquivo de trava de dependências de um projeto na bancada
+    uso:
+      - "dev travar bancada <repositorio> <card> <projeto> [--conferir | --atualizar <pacote> | --atualizar-tudo] [--json]"
+    flags:
+      - flag: "--conferir"
+        resumo: confere se a trava bate com o manifesto sem alterar arquivos
+      - flag: "--atualizar <pacote>"
+        resumo: atualiza um pacote específico (nome ou nome@versão)
+      - flag: "--atualizar-tudo"
+        resumo: atualiza todas as dependências permitidas pelo manifesto
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    mutuamente_exclusivas:
+      - ["--conferir", "--atualizar"]
+      - ["--conferir", "--atualizar-tudo"]
+      - ["--atualizar", "--atualizar-tudo"]
+    exemplo: "dev travar bancada platafirma-harness 4499 venvs/harness --conferir"
+
+  - nome: clonar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: cria ou atualiza o clone base de cache do repositório no host
+    uso:
+      - "dev clonar repositorio:<repositorio> [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a revisão clonada em JSON
+    exemplo: "dev clonar repositorio:platafirma-harness"
+
+  - nome: sanear
+    ato_catalogo: escrever
+    escrita: true
+    resumo: recolhe bancadas entregues ou órfãs, destaca clones base e limpa ramos remotos vencidos
+    uso:
+      - "dev sanear [<repositorio>] [--relatar] [--json]"
+    flags:
+      - flag: "--relatar"
+        resumo: apenas relata pendências sem alterar arquivos ou ramos
+      - flag: "--json"
+        resumo: emite o resumo do saneamento em JSON
+    exemplo: "dev sanear --relatar"
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: apaga webhook cadastrado no forge para o repositório
+    uso:
+      - "dev apagar repositorio:<repositorio> webhook:<id> [--pedido <id>] [--json]"
+    flags:
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura
+      - flag: "--json"
+        resumo: emite a confirmação em JSON
+    exemplo: "dev apagar repositorio:platafirma-harness webhook:12345"
+
+  - nome: git
+    ato_catalogo: escrever
+    escrita: true
+    resumo: executa subcomando git de lista fechada na bancada, bloqueando destino na main em código
+    uso:
+      - "dev git bancada <repositorio> [<card>] <subcomando> [<args>...]"
+    exemplo: "dev git bancada platafirma-harness 4499 status"
+
+exemplos:
+  - "dev ler bancada platafirma-harness 4499 --json"
+  - "dev abrir bancada platafirma-harness 4499"
+
+variantes:
+  ramo: abrir
+  pr-merge: mesclar
+  pr-fechar: descartar
+  pr-diff: diff
+  mover: trazer
+  lock: travar
+  copiar: gravar
+  procurar: listar
+  hooks-listar: listar
+  hooks-apagar: apagar
+
+codigos:
+  - codigo: bancada-inexistente
+    saida: 1
+    regra: A bancada do card precisa estar aberta antes da operação.
+    cura: Abra a bancada com dev abrir bancada <repositorio> <card>.
+    proximo: "dev abrir bancada <repositorio> <card>"
+  - codigo: bancada-ambigua
+    saida: 2
+    regra: Quando há mais de uma bancada para o mesmo card, é preciso nomear o sufixo completo.
+    cura: Repita o comando com a chave completa da bancada desejada.
+    proximo: "dev listar"
+  - codigo: card-ausente
+    saida: 2
+    regra: Repositórios de código exigem a chave do card na bancada.
+    cura: Informe a chave do card ao lado do repositório.
+    proximo: "dev abrir bancada <repositorio> <card>"
+  - codigo: repositorio-sem-ficha
+    saida: 2
+    regra: O repositório precisa constar no registro de famílias da casa.
+    cura: Confira o nome do repositório ou registre a ficha antes de abrir bancada.
+    proximo: "dev listar"
+  - codigo: operacao-fora-do-regime
+    saida: 2
+    regra: Operações por card não se aplicam ao regime direto de platafirma-casa.
+    cura: Use a forma direta da casa (abrir, commitar e empurrar sem card).
+    proximo: "dev empurrar bancada platafirma-casa"
+  - codigo: destino-proibido
+    saida: 2
+    regra: Em repositório de código a main só avança por dev mesclar com os passes das guardas.
+    cura: Empurre para o ramo do card e leve à main pela esteira.
+    proximo: "dev sincronizar bancada <repositorio> <card>"
+  - codigo: arvore-suja
+    saida: 2
+    regra: A operação exige a árvore de trabalho limpa, sem alterações fora de commit.
+    cura: Commite ou descarte as alterações antes de repetir.
+    proximo: "dev commitar bancada <repositorio> <card>"
+  - codigo: veredito-ausente
+    saida: 2
+    regra: A transição exige veredito gravado para o sha do commit na guarda correspondente.
+    cura: Acione a guarda pelo verbo ops antes de repetir a operação.
+    proximo: "ops despachar pipeline esteira"
+  - codigo: guarda-recusou
+    saida: 2
+    regra: A guarda devolveu nao para o commit avaliado.
+    cura: Corrija o apontamento da guarda e sincronize novamente.
+    proximo: "dev sincronizar bancada <repositorio> <card>"
+  - codigo: guarda-inconclusiva
+    saida: 2
+    regra: A guarda devolveu nao-sei fora da catraca e sem decisão de escape do dono.
+    cura: Restabeleça a medição da guarda ou registre decisão de escape do dono.
+    proximo: "ops verificar"
+  - codigo: main-andou
+    saida: 2
+    regra: A ponta da main no forge avançou desde a sincronização do commit candidato.
+    cura: Sincronize novamente a bancada sobre a main atual.
+    proximo: "dev sincronizar bancada <repositorio> <card>"
+  - codigo: conflito
+    saida: 2
+    regra: O refazer sobre a main encontrou conflito que precisa de resolução manual.
+    cura: Resolva os arquivos conflitantes, commite e repita dev sincronizar.
+    proximo: "dev sincronizar bancada <repositorio> <card>"
+  - codigo: juncao-incompleta
+    saida: 5
+    regra: O avanço na main ocorreu, mas a gravação ou limpeza posterior foi interrompida.
+    cura: Repita o mesmo dev mesclar com --pedido para convergir sem novo push.
+    proximo: "dev mesclar bancada <repositorio> <card>"

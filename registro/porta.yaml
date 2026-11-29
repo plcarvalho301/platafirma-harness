@@ -94,6 +94,18 @@ verbos:
       «paramos aqui», ANTES de encerrar o expediente; publicar afirmação, negativa, pedido,
       recusa, contestação ou decisão · atos: encerrar (escrita, sessao), publicar (escrita,
       mensagem)
+  dev:
+    modelo: false
+    descricao: >-
+      leva a mudança de código da bancada à main (oculto na lista até a t2 da #4499) · atos:
+      abrir (escrita, bancada), ler (leitura, bancada), listar (leitura, bancada), estado
+      (leitura, bancada), historico (leitura, bancada), diff (leitura, bancada), gravar
+      (escrita, bancada), retirar (escrita, bancada), restaurar (escrita, bancada), commitar
+      (escrita, bancada), sincronizar (escrita, bancada), base (escrita, bancada), mesclar
+      (escrita, bancada), empurrar (escrita, bancada), atualizar (escrita, bancada), descartar
+      (escrita, bancada), trazer (escrita, bancada), travar (escrita, bancada), clonar
+      (escrita, repositorio), sanear (escrita, bancada), apagar (escrita, repositorio), git
+      (escrita, bancada)
   expediente:
     descricao: >-
       monta o pacote da cadeira e veste o chapéu · use para: o catálogo de peças; vestir outro
