@@ -27,6 +27,8 @@ PADRAO = re.compile(
 EXCECOES = {
     "bin/_infra/limpeza-logs": "so conta o nome e a idade dos arquivos de var/log/ops para a linha "
                                "de vida (#3343); nao le conteudo e nao apaga (arq:0123 §12)",
+    "lib/ops_dev_implantacao.py": "so aponta OPS_LOG_DIR para um subdiretorio efemero no ambiente da "
+                                  "porta de desenvolvimento (subir-dev); nao abre nem le var/log/ops",
 }
 
 
