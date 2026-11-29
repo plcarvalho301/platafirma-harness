@@ -439,7 +439,7 @@ def arquivos_gravados_na_sessao(
         )
 
     hoje_str = env.get("PF_HOJE", "").strip() or oplog.hoje_local().isoformat()
-    log_dir = Path(env["OPS_LOG_DIR"]) if env.get("OPS_LOG_DIR") else None
+    log_dir = oplog.diretorio_do_ambiente(env)
     cortados = oplog.cortes_desde(dia_aberto, hoje=hoje_str, diretorio_=log_dir)
     if cortados:
         raise ErroDev(

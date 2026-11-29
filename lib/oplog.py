@@ -62,11 +62,18 @@ _ERRO_GRAMATICA_ABERTURA = ("cadeira desconhecida", "uso:", "--sessao-id", "--or
 def diretorio() -> Path:
     """OPS_LOG_DIR e o nome do diretorio; PF_LOG_OPS e PF_OPS_LOG_DIR seguem lidos so como
     alias antigo; sem nenhum, a instancia (`PLATAFIRMA_INSTANCIA`/var/log/ops)."""
+    return diretorio_do_ambiente(os.environ)
+
+
+def diretorio_do_ambiente(env) -> Path:
+    """A mesma resolucao de `diretorio()`, sobre o ambiente dado: o da chamada que o verbo
+    recebeu, e nao o do processo. Quem precisa do bruto passa o ambiente aqui, sem nomear
+    as variaveis do diretorio (arq:0123 §3)."""
     for nome in ("OPS_LOG_DIR", "PF_LOG_OPS", "PF_OPS_LOG_DIR"):
-        valor = os.environ.get(nome)
+        valor = env.get(nome)
         if valor:
             return Path(valor)
-    instancia = os.environ.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa"
+    instancia = env.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa"
     return Path(instancia) / "var" / "log" / "ops"
 
 
