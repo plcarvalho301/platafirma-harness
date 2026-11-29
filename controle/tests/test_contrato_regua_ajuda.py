@@ -398,3 +398,44 @@ def test_tarefas_listar_flags_declaradas_nao_geram_recusa_de_flag() -> None:
         res = _rodar_verbo("tarefas", "listar", flag, *valores_por_flag[flag])
         assert "flag-desconhecida" not in res.stderr, f"tarefas listar {flag} recusou flag declarada: {res.stderr}"
         assert "opção desconhecida" not in res.stderr, f"tarefas listar {flag} recusou flag declarada: {res.stderr}"
+
+
+def test_busca_consultar_flags_declaradas_batem_com_pedido() -> None:
+    """DT 1510: registro/verbos/busca.yaml não anuncia --limite nem --onde no consultar e bate com lib/busca/pedido.py."""
+    from busca.pedido import FILTROS_DISPONIVEIS, receber_pedido
+
+    espec, _, _ = carregar_especificacao_fontes("busca", RAIZ)
+    ato_consultar = next(a for a in espec.atos if a.nome == "consultar")
+    declaradas = {f.flag.split()[0] for f in ato_consultar.flags}
+    esperadas = set(FILTROS_DISPONIVEIS) | {"--ligacoes", "--cursor", "--json"}
+
+    assert "--limite" not in declaradas
+    assert "--onde" not in declaradas
+    assert declaradas == esperadas
+
+    res_help = _rodar_verbo("busca", "consultar", "--help")
+    assert res_help.returncode == 0
+    assert "--limite" not in res_help.stdout
+    assert "--onde" not in res_help.stdout
+    for flag in sorted(esperadas):
+        assert flag in res_help.stdout
+
+    # Toda flag declarada para modo condição é aceita por receber_pedido sem recusa de flag desconhecida.
+    ped = receber_pedido([
+        "--classe", "peca",
+        "--prop", "modulo=harness",
+        "--sem-prop", "mae",
+        "--ligacao", "confere=capacidade:ontologia",
+        "--sem-ligacao", "usa",
+        "--estado", "ativa",
+        "--filhas",
+        "--json",
+    ])
+    assert ped.modo == "classe"
+    assert ped.classe == "peca"
+    assert ped.filhas is True
+    assert ped.como_json is True
+
+    ped_nome = receber_pedido(["lousa", "--ligacoes", "sem", "--json"])
+    assert ped_nome.modo == "nome"
+    assert ped_nome.com_ligacoes == "sem"

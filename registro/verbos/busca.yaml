@@ -30,19 +30,29 @@ operacoes:
   - nome: consultar
     ato_catalogo: ler
     escrita: false
-    resumo: consulta fichas da casa por nome, classe ou condição
+    resumo: consulta fichas da casa por nome ou por condição
     uso:
-      - "busca consultar <nome> [--classe <classe>] [--limite <n>] [--cursor <tok>] [--json]"
-      - "busca consultar --classe <classe> [--onde <expr>] [--limite <n>] [--json]"
+      - "busca consultar <termo> [--ligacoes com|sem] [--json]"
+      - "busca consultar --classe <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao [saida:|chegada:]<p>[/<1..8>]=<alvo>] [--sem-ligacao [saida:|chegada:]<p>[=<alvo>]] [--estado <e>] [--filhas] [--cursor <tok>] [--json]"
     flags:
       - flag: "--classe <classe>"
-        resumo: restringe a consulta a uma classe de ficha
-      - flag: "--onde <expr>"
-        resumo: filtra fichas por propriedade ou ligação
-      - flag: "--limite <n>"
-        resumo: limita o número de fichas por página
+        resumo: consulta por condição sobre uma classe de ficha
+      - flag: "--prop <p>=<v>"
+        resumo: filtra fichas pela propriedade e valor
+      - flag: "--sem-prop <p>[=<v>]"
+        resumo: filtra fichas sem a propriedade ou sem o valor
+      - flag: "--ligacao [saida:|chegada:]<p>[/<1..8>]=<alvo>"
+        resumo: filtra fichas pela ligação com o alvo (1 a 8 passos)
+      - flag: "--sem-ligacao [saida:|chegada:]<p>[=<alvo>]"
+        resumo: filtra fichas sem a ligação (passo direto)
+      - flag: "--estado <e>"
+        resumo: filtra fichas pelo estado da classe
+      - flag: "--filhas"
+        resumo: inclui classes filhas da classe pedida
+      - flag: "--ligacoes <com|sem>"
+        resumo: inclui ou omite ligações na consulta por nome
       - flag: "--cursor <tok>"
-        resumo: retoma a paginação da consulta
+        resumo: retoma a paginação da consulta por condição
       - flag: "--json"
         resumo: emite o resultado em JSON
     exemplo: "busca consultar lousa"
