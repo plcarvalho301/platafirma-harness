@@ -29,7 +29,7 @@ from ajuda.servir import (
     construir_recusa_flag,
     construir_recusa_uso,
 )
-from leitura.recusa import Recusa, escrever_lista
+from cliente_io.recusa import Recusa, escrever_lista
 
 from .bancada import (
     REPOS_DIRETO_EM_MAIN,
@@ -158,6 +158,7 @@ class ContextoChamadaDev:
     passes: Passes | None = None
     arquivos_sessao: Any = None
     arvore: Path | None = None
+    usar_escritor: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -443,6 +444,23 @@ def _ato_ler(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev ler", recebido=" ".join(pos), regra="Argumentos excedentes em dev ler.", proximo="dev ler --help"))
 
 
+def _listar_bancada(pos: Sequence[str], srv: _ServicosDespacho) -> ResultadoOperacao | None:
+    if len(pos) == 1:
+        return srv.bancada.listar()
+    if pos[1] in REPOS_DIRETO_EM_MAIN:
+        repo, _, sobras = _extrair_bancada("listar", pos, exige_card_em_codigo=False)
+        if len(sobras) <= 1:
+            return srv.bancada.listar(repo, None, sobras[0] if sobras else None)
+        return None
+    if len(pos) == _POS_LISTAR_REPO:
+        return srv.bancada.listar(pos[1])
+    if len(pos) == _POS_LISTAR_CARD:
+        return srv.bancada.listar(pos[1], pos[2])
+    if len(pos) == _POS_LISTAR_CAMINHO:
+        return srv.bancada.listar(pos[1], pos[2], pos[3])
+    return None
+
+
 def _ato_listar(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     pos = ped.posicionais
     if not pos:
@@ -452,19 +470,9 @@ def _ato_listar(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
             return srv.bancada.listar(pos[0].removeprefix("repositorio:"), webhook=True)
         raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev listar", recebido=" ".join(pos), regra="Use 'dev listar repositorio:<repo> webhook'.", proximo="dev listar --help"))
     if pos[0] == "bancada":
-        if len(pos) == 1:
-            return srv.bancada.listar()
-        if pos[1] in REPOS_DIRETO_EM_MAIN:
-            # Área direta da casa não tem card: a terceira posição é o caminho.
-            repo, _, sobras = _extrair_bancada("listar", pos, exige_card_em_codigo=False)
-            if len(sobras) <= 1:
-                return srv.bancada.listar(repo, None, sobras[0] if sobras else None)
-        elif len(pos) == _POS_LISTAR_REPO:
-            return srv.bancada.listar(pos[1])
-        elif len(pos) == _POS_LISTAR_CARD:
-            return srv.bancada.listar(pos[1], pos[2])
-        elif len(pos) == _POS_LISTAR_CAMINHO:
-            return srv.bancada.listar(pos[1], pos[2], pos[3])
+        res = _listar_bancada(pos, srv)
+        if res is not None:
+            return res
     raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev listar", recebido=" ".join(pos), regra="Forma inválida para dev listar.", proximo="dev listar --help"))
 
 
@@ -756,6 +764,7 @@ def executar_chamada(
                 mudancas=c.mudancas,
                 arquivos_sessao=c.arquivos_sessao,
                 env=env,
+                usar_escritor=c.usar_escritor,
             )
         )
         resultado = _executar_pedido(

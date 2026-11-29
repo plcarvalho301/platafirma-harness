@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Literal, Protocol
 
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 EstadoMudanca = Literal["escrita", "julgada", "juntada", "descartada"]
 VereditoPasse = Literal[

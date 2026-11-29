@@ -3,13 +3,12 @@
 
 Reusa diretamente as camadas comuns da casa:
 - `raizes` (`lib/raizes.py`) para resolução e confinamento da raiz da bancada;
-- `leitura.verbo` (`lib/leitura/verbo.py`) para leitura e fatiamento de arquivos e vedação de segredos;
-- `escrita` (`lib/escrita`) para edição (`inteiro`, `trecho`, `patch`), versão por `blob_sha1`
-  e proteção de superfícies vedadas;
+- `cliente_io` (`lib/cliente_io`) para leitura/fatiamento, vedação, política e cliente do escritor;
 - `oplog` (`lib/oplog.py`) e o registro do escritor para apurar arquivos da sessão em `commitar`.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -22,14 +21,22 @@ from pathlib import Path
 from typing import Any
 
 import oplog
-from escrita.edicao import aplicar_patch, aplicar_trecho
-from escrita.escrita import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
-from escrita.io_atomico import blob_sha1
-from escrita.pedido import ler_token_descritor, parsear_patch_estrito, parsear_trecho
-from escrita.politica import carregar_politica, eh_superficie_vedada
-from escrita.tipos import ContextoEscrita, RecusaEscrita
-from leitura.morada import eh_segredo
-from leitura.verbo import ler_conteudo_verbo
+from cliente_io.escritor import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
+from cliente_io.escritor_borda import (
+    carregar_politica,
+    ler_token_descritor,
+    parsear_patch_estrito,
+    parsear_trecho,
+)
+from cliente_io.escritor_tipos import (
+    ContextoEscrita,
+    PatchEstrito,
+    PoliticaEscrita,
+    RecusaEscrita,
+    TrocaTrecho,
+)
+from cliente_io.fatiar import ler_conteudo_verbo
+from cliente_io.vedacao import eh_segredo
 from raizes import BancadaProibida, validar_bancada
 
 from .forge import Forge, eh_ref_main
@@ -75,6 +82,89 @@ SUBCOMANDOS_GIT_PERMITIDOS = frozenset({
 
 def _limpar_card(card: str) -> str:
     return card.strip().lstrip("#")
+
+
+def blob_sha1(dados: bytes) -> str:
+    """Calcula o SHA-1 canônico de git blob."""
+    cab = f"blob {len(dados)}\0".encode("ascii")
+    return hashlib.sha1(cab + dados).hexdigest()
+
+
+def _eh_superficie_vedada(politica: PoliticaEscrita, caminho: str | Path) -> bool:
+    bruto = str(caminho).replace("\\", "/").strip()
+    if not bruto:
+        return False
+    if eh_segredo(bruto):
+        return True
+    norm = bruto.lstrip("/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    partes = [p for p in norm.split("/") if p]
+    nome = partes[-1] if partes else ""
+    if nome in politica.nomes_vedados:
+        return True
+    if any(nome.startswith(pref) for pref in politica.prefixos_nome_vedados):
+        return True
+    if any(nome.endswith(suf) for suf in politica.sufixos_vedados):
+        return True
+    if any(seg in politica.segmentos_vedados for seg in partes):
+        return True
+    if any(bruto == pref or bruto.startswith(pref.rstrip("/") + "/") for pref in politica.prefixos_caminho_vedados):
+        return True
+    return any(norm == rel or norm.startswith(rel.rstrip("/") + "/") for rel in politica.caminhos_relativos_vedados)
+
+
+def _aplicar_trecho_local(atual: str, trecho: TrocaTrecho) -> str:
+    ocorrencias = atual.count(trecho.antes)
+    if ocorrencias == 0:
+        raise ErroDev(
+            2,
+            "trecho-nao-encontrado",
+            DetalheErro(onde="dev gravar", recebido=trecho.antes[:80], regra="O trecho 'antes' precisa existir no arquivo."),
+        )
+    if ocorrencias > 1 and not trecho.todos:
+        raise ErroDev(
+            2,
+            "trecho-ambiguo",
+            DetalheErro(onde="dev gravar", recebido=f"{ocorrencias} ocorrencias", regra="O trecho 'antes' deve ser único ou marcar todos=true."),
+        )
+    return atual.replace(trecho.antes, trecho.depois) if trecho.todos else atual.replace(trecho.antes, trecho.depois, 1)
+
+
+def _aplicar_hunk_local(linhas: list[str], pos: int, hunk_linhas: tuple[str, ...]) -> tuple[list[str], int]:
+    saida: list[str] = []
+    idx = pos
+    for raw in hunk_linhas:
+        if raw.startswith("\\"):
+            continue
+        pref, corpo = raw[0], raw[1:]
+        if pref == " ":
+            if idx >= len(linhas) or linhas[idx] != corpo:
+                raise ErroDev(2, "patch-invalido", DetalheErro(onde="dev gravar", recebido=corpo.strip(), regra="Contexto do hunk não coincide com o arquivo."))
+            saida.append(linhas[idx])
+            idx += 1
+        elif pref == "-":
+            if idx >= len(linhas) or linhas[idx] != corpo:
+                raise ErroDev(2, "patch-invalido", DetalheErro(onde="dev gravar", recebido=corpo.strip(), regra="Linha removida no hunk não coincide com o arquivo."))
+            idx += 1
+        elif pref == "+":
+            saida.append(corpo)
+    return saida, idx
+
+
+def _aplicar_patch_local(atual: str, patch: PatchEstrito) -> str:
+    linhas = atual.splitlines(keepends=True)
+    resultado: list[str] = []
+    cursor = 0
+    for hunk in patch.hunks:
+        inicio = max(0, hunk.old_start - 1)
+        if inicio < cursor or inicio > len(linhas):
+            raise ErroDev(2, "patch-invalido", DetalheErro(onde="dev gravar", recebido=f"@@ -{hunk.old_start}", regra="Hunk fora de ordem ou além do fim do arquivo."))
+        resultado.extend(linhas[cursor:inicio])
+        bloco, cursor = _aplicar_hunk_local(linhas, inicio, hunk.linhas)
+        resultado.extend(bloco)
+    resultado.extend(linhas[cursor:])
+    return "".join(resultado)
 
 
 def _erro_recusa_escrita(exc: RecusaEscrita) -> ErroDev:
@@ -179,6 +269,7 @@ class ConfigBancada:
     git_bin: str = "git"
     env: Mapping[str, str] | None = None
     timeout_git_s: int = _TIMEOUT_GIT_PADRAO_S
+    usar_escritor: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,6 +571,7 @@ class ServicoBancada:
         self._git = config.git_bin
         self._env = dict(os.environ if config.env is None else config.env)
         self._timeout_git_s = config.timeout_git_s
+        self._usar_escritor = config.usar_escritor
 
     def _git_cmd(self, cwd: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         return _rodar_git(
@@ -1143,7 +1235,7 @@ class ServicoBancada:
         conteudo: str,
         opts: OpcoesGravacao,
     ) -> ResultadoOperacao | None:
-        if not verbo_esta_ligado("dev"):
+        if not self._usar_escritor or not verbo_esta_ligado("dev"):
             return None
         chave_wt = f"{repositorio}@{card}:{caminho}" if card else f"{repositorio}:{caminho}"
         argv_esc = ["gravar", "componente", chave_wt]
@@ -1158,7 +1250,7 @@ class ServicoBancada:
             ctx = ContextoEscrita(
                 verbo="dev",
                 cadeira=self.cadeira,
-                sujeito=self._env.get("PF_SUJEITO") or "",
+                sujeito=self._env.get("PF_SUJEITO") or self.cadeira,
                 sessao_id=self._env.get("PF_SESSAO") or "",
                 ordem_id=self._env.get("PF_ORDEM_ID") or self._env.get("PF_SESSAO") or "",
                 card=card or "",
@@ -1197,9 +1289,9 @@ class ServicoBancada:
             ) from exc
         try:
             if formato == "trecho":
-                return aplicar_trecho(atual, parsear_trecho(conteudo)).texto
+                return _aplicar_trecho_local(atual, parsear_trecho(conteudo))
             if formato == "patch":
-                return aplicar_patch(atual, caminho, parsear_patch_estrito(conteudo)).texto
+                return _aplicar_patch_local(atual, parsear_patch_estrito(conteudo))
         except RecusaEscrita as exc:
             raise _erro_recusa_escrita(exc) from exc
         raise ErroDev(
@@ -1216,7 +1308,7 @@ class ServicoBancada:
         conteudo: str,
         opcoes: OpcoesGravacao | None = None,
     ) -> ResultadoOperacao:
-        """Grava arquivo na bancada usando a política e transformadores de `lib/escrita`."""
+        """Grava arquivo na bancada usando `cliente_io` (escritor único quando ligado)."""
         opts = opcoes if opcoes is not None else OpcoesGravacao()
         via_daemon = self._tentar_escrita_daemon(repositorio, card, caminho, conteudo, opts)
         if via_daemon is not None:
@@ -1259,7 +1351,7 @@ class ServicoBancada:
     def _recusar_superficie_vedada(self, ato: str, caminho: str, alvo: Path) -> None:
         """Recusa com saída 4 o ato que muda superfície vedada pela política de escrita."""
         politica = carregar_politica()
-        if eh_superficie_vedada(politica, caminho) or eh_superficie_vedada(politica, alvo):
+        if _eh_superficie_vedada(politica, caminho) or _eh_superficie_vedada(politica, alvo):
             raise ErroDev(
                 4,
                 "acesso-negado",

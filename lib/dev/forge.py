@@ -1,9 +1,9 @@
 # componente: componente:verbo-repo
 """Protocolo git e webhooks com o forge, sem expor URL nem credencial.
 
-A URL de cada repositório vem sempre de `registro/familias.json` (nunca do remote do clone).
-Todo `push` sai com `--no-verify` porque o passe das guardas substitui o gancho `pre-push`,
-e `refs/heads/main` nunca recebe push forçado (regra 4420.r4).
+A URL de cada repositório vem sempre da projeção compilada `familias.json` (Política 0012,
+nunca do remote do clone). Todo `push` sai com `--no-verify` porque o passe das guardas
+substitui o gancho `pre-push`, e `refs/heads/main` nunca recebe push forçado (regra 4420.r4).
 """
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from projecoes import ErroCompilacaoProjecao, ErroVersaoProjecao, ler_projecao_json
 
 from .portas import (
     DetalheErro,
@@ -74,14 +76,68 @@ class ConfigForge:
     timeout_s: int = 60
 
 
-def _carregar_familias(caminho: Path) -> dict[str, str]:
+def _extrair_url_item(entrada: Any) -> str:
+    if isinstance(entrada, str):
+        return entrada.strip()
+    if isinstance(entrada, Mapping):
+        for campo in ("url", "forge", "origem"):
+            val = entrada.get(campo)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
+def _extrair_mapa_familias(bruto: Mapping[str, Any]) -> dict[str, str]:
+    corpo = bruto["familias"] if isinstance(bruto.get("familias"), (Mapping, list)) else bruto
+    urls: dict[str, str] = {}
+    if isinstance(corpo, Mapping):
+        for chave, entrada in corpo.items():
+            if not isinstance(chave, str) or chave in ("procedencia", "versao_formato"):
+                continue
+            url = _extrair_url_item(entrada)
+            if url:
+                urls[chave] = url
+    elif isinstance(corpo, list):
+        for item in corpo:
+            if not isinstance(item, Mapping):
+                continue
+            nome = str(item.get("familia") or item.get("nome") or item.get("repo") or "").strip()
+            url = _extrair_url_item(item)
+            if nome and url:
+                urls[nome] = url
+    return urls
+
+
+def _carregar_familias(
+    caminho: Path | None,
+    env: Mapping[str, str],
+) -> dict[str, str]:
+    explicito = caminho
+    if explicito is None:
+        env_fam = (env.get("PLATAFIRMA_FAMILIAS") or "").strip()
+        if env_fam:
+            explicito = Path(env_fam)
     try:
-        bruto = json.loads(caminho.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise ForgeIndisponivel(f"registro de famílias ilegível em {caminho}: {exc}") from exc
-    if not isinstance(bruto, dict):
-        raise ForgeIndisponivel(f"registro de famílias inválido em {caminho}: esperado objeto JSON")
-    return {str(k): str(v) for k, v in bruto.items() if isinstance(k, str) and isinstance(v, str)}
+        bruto = ler_projecao_json(
+            "familias.json",
+            env=env,
+            caminho_explicito=explicito,
+        )
+    except ErroVersaoProjecao as exc:
+        raise ErroDev(
+            5,
+            "indeterminavel",
+            DetalheErro(
+                onde="familias.json",
+                recebido=str(exc),
+                regra="Política 0012: a projeção familias.json exige versao_formato=1.",
+                cura="Recompile a projeção de famílias antes de repetir.",
+                proximo="ops promover arvore-da-release",
+            ),
+        ) from exc
+    except ErroCompilacaoProjecao as exc:
+        raise ForgeIndisponivel(f"projeção de famílias indisponível: {exc}") from exc
+    return _extrair_mapa_familias(bruto)
 
 
 def _parece_erro_rede(stderr: str) -> bool:
@@ -159,10 +215,7 @@ class Forge:
         if cfg.urls_familias is not None:
             self._urls = {str(k): str(v) for k, v in cfg.urls_familias.items()}
         else:
-            caminho = cfg.familias_path or (
-                Path(__file__).resolve().parents[2] / "registro" / "familias.json"
-            )
-            self._urls = _carregar_familias(caminho)
+            self._urls = _carregar_familias(cfg.familias_path, self._env)
 
     def _rodar_git(
         self,
@@ -207,8 +260,8 @@ class Forge:
                 DetalheErro(
                     onde="repositorio",
                     recebido=repositorio,
-                    regra="O repositório precisa constar no registro de famílias da casa.",
-                    cura=f"Confira o nome ou registre '{repositorio}' em registro/familias.json.",
+                    regra="O repositório precisa constar na projeção de famílias da casa (Política 0012).",
+                    cura=f"Confira o nome ou fiche 'repositorio:{repositorio}' na Olaria.",
                     proximo="dev listar",
                 ),
             )
