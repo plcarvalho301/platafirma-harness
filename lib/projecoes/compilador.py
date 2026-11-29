@@ -43,7 +43,7 @@ _MODO_DIR_PUBLICO = (
 )
 _BANCOS_FORA_DA_CASA = frozenset({"mdm_rh", "mdm-rh"})
 _CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela")
-_CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "gatilho")
+_CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "gatilho", "substrato")
 _CODIGOS_INDISPONIVEL = frozenset(
     {
         "morada-sem-resposta",
@@ -680,6 +680,10 @@ def _compilar_artefatos_compostos(
             fornada=ctx.fornada,
             shapes=tuple(por_classe["shape"]),
         )
+        dados_permitido = gerar_vista.DadosPermitido(
+            verbos=tuple(por_classe.get("verbo", ())),
+            substratos=tuple(por_classe.get("substrato", ())),
+        )
         try:
             res_vista = gerar_vista.compilar_vista_alcance(
                 arvore=ctx.arvore_harness,
@@ -687,6 +691,7 @@ def _compilar_artefatos_compostos(
                 opcoes=gerar_vista.OpcoesCompilacaoVista(
                     saida=ctx.estagio / "vista-alcance.yaml",
                     consultar_shapes=lambda: dados_shapes,
+                    consultar_permitido=lambda: dados_permitido,
                     compilado_em=ctx.compilado_em,
                 ),
             )
@@ -694,7 +699,7 @@ def _compilar_artefatos_compostos(
             raise ErroCompilacaoProjecao(str(exc)) from exc
         extras["vista_alcance"] = {
             "arquivo": "vista-alcance.yaml",
-            "ficha": ["classe:shape"],
+            "ficha": ["classe:shape", "classe:verbo", "classe:substrato"],
             "digest": res_vista.digest,
         }
 

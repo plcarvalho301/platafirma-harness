@@ -6,251 +6,302 @@
 versao: 1
 procedencia:
   fonte: olaria:shape
-  fornada: 01a22420-55bd-7c9f-9eba-f93ea0e8f6ad
-  sha: 587c7dea0c94fa6d52d14edd0840a652315088e4
-  compilado_em: '2026-11-28T22:08:00Z'
+  fornada: 01a2290d-9ad2-7942-9f5e-da41c0790409
+  sha: 1c6b7cb9f08bf1e7610bbac836ef6ca1b35ed2d5
+  compilado_em: '2026-11-29T20:48:35Z'
+  digest: 0ec3ad653d66674cb307959a8a68ee12aa46f5a28036d2d6c1db6da854973dd4
 casa:
   verbo_dono: casa
   variantes:
-    - ontologia
+  - ontologia
   regime: guardada
   morada: banco
   formas_suportadas:
-    - criar
-    - trocar
-    - ensaiar
+  - criar
+  - trocar
+  - ensaiar
   capacidades:
     ontologia:
-      - casa
-      - dicionario
-      - ficha
-      - modulo
-      - shape
-      - tipo-de-ligacao
+    - casa
+    - dicionario
+    - ficha
+    - modulo
+    - shape
+    - tipo-de-ligacao
     processos:
-      - ciclo
-      - fluxo-de-valor
-      - instrucao
-      - laco
-      - missao
-      - parada
-      - procedimento
-      - processo
+    - ciclo
+    - fluxo-de-valor
+    - instrucao
+    - laco
+    - missao
+    - parada
+    - procedimento
+    - processo
     arquitetura:
-      - capacidade
-      - contrato
-      - figura
-      - habilidade
-      - observacao
-      - vinculo
-      - vista-de-arquitetura
+    - capacidade
+    - contrato
+    - figura
+    - habilidade
+    - observacao
+    - vinculo
+    - vista-de-arquitetura
     norma:
-      - design-system
-      - diretriz
-      - gabarito
-      - politica
-      - verificacao
+    - design-system
+    - diretriz
+    - gabarito
+    - politica
+    - verificacao
     tesauros:
-      - conceito
+    - conceito
     inteligencia:
-      - fenomeno
+    - fenomeno
     dados:
-      - benchmark
-      - curador
-      - custodiante
-      - levantamento
-      - medicao
-      - parecer
-      - proprietario
-      - repositorio
-      - resenha
-      - responsavel-pelo-metodo
-      - substrato
+    - benchmark
+    - curador
+    - custodiante
+    - levantamento
+    - medicao
+    - parecer
+    - proprietario
+    - repositorio
+    - resenha
+    - responsavel-pelo-metodo
+    - substrato
     distribuicoes:
-      - distribuicao
-      - vista-de-substrato
+    - distribuicao
+    - vista-de-substrato
     memoria:
-      - fita
-      - lousa
-      - memoria
-      - memoria-de-trabalho
-      - memoria-prospectiva
+    - fita
+    - lousa
+    - memoria
+    - memoria-de-trabalho
+    - memoria-prospectiva
   classes_legadas_escrita:
-    - achado
-    - alerta
-    - ambiente
-    - api
-    - arranque
-    - artefato
-    - ato
-    - autenticacao
-    - automacao
-    - bateria
-    - canal
-    - cenario
-    - chapeu
-    - circunstancia
-    - componente
-    - concessao
-    - configuracao
-    - conjunto-de-dados
-    - conta-de-sistema-operacional
-    - contrato-da-porta
-    - controle-de-seguranca
-    - conversa
-    - credencial
-    - cultura
-    - debito-tecnico
-    - decisao
-    - delegacao
-    - dependencia-externa
-    - desfecho
-    - desvio
-    - direito-de-acesso
-    - embedder
-    - ente
-    - escopo
-    - esteira
-    - evento-de-mundo
-    - execucao
-    - experiencia
-    - exploracao
-    - exposicao
-    - falha
-    - fichamento
-    - gatilho
-    - giro
-    - guarda
-    - heuristica
-    - host
-    - identidade
-    - imagem
-    - implantacao
-    - impressao
-    - incerteza
-    - indice
-    - ingestao-do-acervo
-    - instrumento
-    - insumo
-    - integracao
-    - interface
-    - interface-de-verbo
-    - job
-    - jogada
-    - jornada
-    - jurado
-    - laudo
-    - local
-    - lote-de-ingestao
-    - malote
-    - mensagem
-    - metrica
-    - modelo
-    - motor
-    - mudanca
-    - objeto
-    - obra
-    - ordem
-    - organizacao
-    - pacto-de-servico
-    - passo
-    - peca
-    - perfil-de-acesso
-    - persona
-    - pessoa
-    - pipeline
-    - plano
-    - plataforma
-    - pontual
-    - postura
-    - produto-documental
-    - prompt
-    - provedor-de-identidade
-    - quesito
-    - receita
-    - regra-de-negocio
-    - release
-    - resposta
-    - ritual
-    - roteiro
-    - servico
-    - sessao
-    - sinal
-    - stack
-    - sujeito
-    - tarefa
-    - tela
-    - teste
-    - transicao
-    - turno
-    - verbo
-    - veredito
-    - vies
-    - vista-de-canal
+  - achado
+  - alerta
+  - ambiente
+  - api
+  - arranque
+  - artefato
+  - ato
+  - autenticacao
+  - automacao
+  - bateria
+  - canal
+  - cenario
+  - chapeu
+  - circunstancia
+  - componente
+  - concessao
+  - configuracao
+  - conjunto-de-dados
+  - conta-de-sistema-operacional
+  - contrato-da-porta
+  - controle-de-seguranca
+  - conversa
+  - credencial
+  - cultura
+  - debito-tecnico
+  - decisao
+  - delegacao
+  - dependencia-externa
+  - desfecho
+  - desvio
+  - direito-de-acesso
+  - embedder
+  - ente
+  - escopo
+  - esteira
+  - evento-de-mundo
+  - execucao
+  - experiencia
+  - exploracao
+  - exposicao
+  - falha
+  - fichamento
+  - gatilho
+  - giro
+  - guarda
+  - heuristica
+  - host
+  - identidade
+  - imagem
+  - implantacao
+  - impressao
+  - incerteza
+  - indice
+  - ingestao-do-acervo
+  - instrumento
+  - insumo
+  - integracao
+  - interface
+  - interface-de-verbo
+  - job
+  - jogada
+  - jornada
+  - jurado
+  - laudo
+  - local
+  - lote-de-ingestao
+  - malote
+  - mensagem
+  - metrica
+  - modelo
+  - motor
+  - mudanca
+  - objeto
+  - obra
+  - ordem
+  - organizacao
+  - pacto-de-servico
+  - passo
+  - peca
+  - perfil-de-acesso
+  - persona
+  - pessoa
+  - pipeline
+  - plano
+  - plataforma
+  - pontual
+  - postura
+  - produto-documental
+  - prompt
+  - provedor-de-identidade
+  - quesito
+  - receita
+  - regra-de-negocio
+  - release
+  - resposta
+  - ritual
+  - roteiro
+  - servico
+  - sessao
+  - sinal
+  - stack
+  - sujeito
+  - tarefa
+  - tela
+  - teste
+  - transicao
+  - turno
+  - verbo
+  - veredito
+  - vies
+  - vista-de-canal
 outros_verbos:
   dev:
     aceita_escrever: true
     variantes:
-      - repo
+    - repo
     regime: comum
     morada: git
     formas_suportadas:
-      - gravar
+    - gravar
     classes:
-      - componente
+    - componente
     moradas:
-      - regime: comum
-        morada: git
-        formas_suportadas:
-          - gravar
-        classes:
-          - componente
-      - regime: guardada
-        morada: banco
-        formas_suportadas:
-          - criar
-          - trocar
-          - ensaiar
-        classes:
-          - mudanca
+    - regime: comum
+      morada: git
+      formas_suportadas:
+      - gravar
+      classes:
+      - componente
+    - regime: guardada
+      morada: banco
+      formas_suportadas:
+      - criar
+      - trocar
+      - ensaiar
+      classes:
+      - mudanca
   tarefas:
     aceita_escrever: false
     regime: guardada
     morada: rastreador
     formas_suportadas:
-      - criar
-      - trocar
+    - criar
+    - trocar
     classes:
-      - card
-      - epico
-      - feature
-      - story
-      - task
-      - ideia
-      - incidente
-      - comentario
+    - card
+    - epico
+    - feature
+    - story
+    - task
+    - ideia
+    - incidente
+    - comentario
   seg:
     aceita_escrever: false
     regime: guardada
     morada: cofre
     formas_suportadas:
-      - criar
-      - trocar
+    - criar
+    - trocar
     classes:
-      - segredo
+    - segredo
 verificar:
   casa:
     aceita: true
     alcanca:
-      - politica
-      - gabarito
-      - figura
-      - verificacao
+    - politica
+    - gabarito
+    - figura
+    - verificacao
   ops:
     aceita: true
     alcanca:
-      - repositorio
-      - componente
-      - release
-      - stack
-      - servico
+    - repositorio
+    - componente
+    - release
+    - stack
+    - servico
+permitido:
+  verbos:
+    acervo: todos
+    acesso: todos
+    agente: todos
+    analise: todos
+    automacao: todos
+    busca: todos
+    canal: todos
+    casa: todos
+    conferir: todos
+    dados: todos
+    descansar: todos
+    dev: todos
+    expediente: todos
+    fila: todos
+    infra: todos
+    lint: todos
+    memoria: todos
+    mesa: todos
+    metrica: todos
+    motor: todos
+    ontologia: todos
+    ops: todos
+    persona: todos
+    pesquisar: todos
+    preferencia: todos
+    release: todos
+    seg: todos
+    sessao: todos
+    tarefas: todos
+    teste: todos
+  substratos:
+    substrato:analise: todos
+    substrato:balde-acervo: todos
+    substrato:biblioteca: todos
+    substrato:cache-busca: todos
+    substrato:casa:claudinho: todos
+    substrato:estado-do-host: todos
+    substrato:eventos: todos
+    substrato:fichario: todos
+    substrato:identidade: todos
+    substrato:idp: todos
+    substrato:malha: todos
+    substrato:memoria-do-motor: todos
+    substrato:motor: todos
+    substrato:rastreador: todos
+    substrato:release: todos
+    substrato:sessao: todos
+    substrato:wiki: todos

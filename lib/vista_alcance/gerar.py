@@ -14,7 +14,12 @@ Regras de derivação:
    calculada de eventos (`calculada_de_eventos != true`) e não esteja reservada em
    `outros_verbos` entra em `casa.classes_legadas_escrita`, eliminando bloqueios classe a
    classe enquanto a capacidade dona não liga seu próprio escritor.
-4. O artefato grava metadados de procedência (`fornada`, `sha`, `compilado_em`, `digest`)
+4. A seção `permitido` sai das fichas de `verbo` e de `substrato` (incidente #4557): cada
+   ficha declara `permitido` (`todos` ou `granular`), e a vista leva o valor de cada uma. O
+   verbo com `todos` escreve e lê sem a conferência verbo × classe no leitor-escritor. O que
+   libera a escrita deixa de ser o `aceita_escrever` escrito à mão em `outros_verbos`, que
+   segue só como regime e morada de cada classe. A ficha sem o campo conta como `granular`.
+5. O artefato grava metadados de procedência (`fornada`, `sha`, `compilado_em`, `digest`)
    e troca o arquivo atomicamente; em falha, não altera o arquivo existente.
 
 Códigos de saída:
@@ -62,6 +67,8 @@ SAIDA_OK = 0
 SAIDA_USO = 2
 SAIDA_DEPENDENCIA = 3
 SAIDA_COMPILACAO = 4
+PERMITIDO_VALORES = frozenset({"todos", "granular"})
+PERMITIDO_PADRAO = "granular"
 _CABECALHO_YAML = (
     "# registro/vista-alcance.yaml — espelho derivado da vista de alcance na release (Política 0001).\n"
     "#\n"
@@ -88,12 +95,21 @@ class DadosCatalogoShapes:
 
 
 @dataclass(frozen=True, slots=True)
+class DadosPermitido:
+    """Fichas de `verbo` e de `substrato`, cada uma com o dado `permitido`."""
+
+    verbos: tuple[Mapping[str, Any], ...] = ()
+    substratos: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class OpcoesCompilacaoVista:
     """Opções de execução da compilação de `registro/vista-alcance.yaml`."""
 
     saida: Path | None = None
     ensaio: bool = False
     consultar_shapes: Callable[[], DadosCatalogoShapes] | None = None
+    consultar_permitido: Callable[[], DadosPermitido] | None = None
     compilado_em: str | None = None
 
 
@@ -193,6 +209,53 @@ def consultar_shapes_olaria(env: Mapping[str, str] | None = None) -> DadosCatalo
     return DadosCatalogoShapes(fornada=fornada or "desconhecida", shapes=tuple(shapes))
 
 
+def consultar_permitido_olaria(env: Mapping[str, str] | None = None) -> DadosPermitido:
+    """Consulta as fichas de `verbo` e de `substrato` pelo leitor único (política 0012)."""
+    del env
+    try:
+        leitor = _abrir_cliente_leitor()
+        ctx = _contexto_compilador()
+        _, verbos = _ler_classe_pelo_leitor(leitor, ctx, "verbo")
+        _, substratos = _ler_classe_pelo_leitor(leitor, ctx, "substrato")
+    except Exception as exc:  # noqa: BLE001
+        raise ErroOlariaIndisponivel(f"leitor único indisponível ao ler verbo e substrato: {exc}") from exc
+    if not verbos:
+        raise ErroOlariaIndisponivel("o leitor único não devolveu nenhuma ficha de verbo")
+    return DadosPermitido(verbos=tuple(verbos), substratos=tuple(substratos))
+
+
+def _valor_permitido(ficha: Mapping[str, Any], onde: str) -> str:
+    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
+    valor = dados.get("permitido", ficha.get("permitido"))
+    if isinstance(valor, list) and len(valor) == 1:
+        valor = valor[0]
+    if valor is None or valor == "":
+        return PERMITIDO_PADRAO
+    texto = str(valor).strip().removeprefix("permitido:")
+    if texto not in PERMITIDO_VALORES:
+        raise ErroCompilacaoVista(
+            f"{onde} declara permitido {valor!r}; valores aceitos: {', '.join(sorted(PERMITIDO_VALORES))}"
+        )
+    return texto
+
+
+def derivar_permitido(dados: DadosPermitido) -> dict[str, dict[str, str]]:
+    """Mapas `verbos` (slug) e `substratos` (chave) com o valor de `permitido`, em ordem de chave."""
+    saida: dict[str, dict[str, str]] = {}
+    for secao, prefixo, fichas in (
+        ("verbos", "verbo:", dados.verbos),
+        ("substratos", "", dados.substratos),
+    ):
+        mapa: dict[str, str] = {}
+        for ficha in fichas:
+            chave = str(ficha.get("chave") or ficha.get("slug") or "").strip()
+            if not chave:
+                continue
+            mapa[chave.removeprefix(prefixo) if prefixo else chave] = _valor_permitido(ficha, chave)
+        saida[secao] = dict(sorted(mapa.items()))
+    return saida
+
+
 def _classes_reservadas(outros_verbos: Mapping[str, Any]) -> frozenset[str]:
     """Classes reservadas a verbos de morada não-git (ex.: rastreador, cofre) + `segredo`."""
     reservadas: set[str] = {"segredo"}
@@ -262,6 +325,7 @@ def derivar_vista_alcance(
     *,
     sha: str,
     compilado_em: str | None = None,
+    permitido: DadosPermitido | None = None,
 ) -> dict[str, Any]:
     """Deriva o documento completo de `vista-alcance.yaml` preservando contratos estáticos."""
     versao, casa_base, caps_base, outros_base = _validar_base_vista(base)
@@ -289,6 +353,9 @@ def derivar_vista_alcance(
     }
     if isinstance(verificar_base, Mapping):
         corpo_sem_proc["verificar"] = dict(verificar_base)
+    permitido_out = derivar_permitido(permitido) if permitido is not None else None
+    if permitido_out is not None:
+        corpo_sem_proc["permitido"] = permitido_out
 
     digest = _digest_canonico(corpo_sem_proc)
     agora = compilado_em or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -307,6 +374,8 @@ def derivar_vista_alcance(
     }
     if isinstance(verificar_base, Mapping):
         resultado["verificar"] = dict(verificar_base)
+    if permitido_out is not None:
+        resultado["permitido"] = permitido_out
     return resultado
 
 
@@ -336,7 +405,14 @@ def compilar_vista_alcance(
 
     leitor = cfg.consultar_shapes or consultar_shapes_olaria
     catalogo = leitor()
-    derivado = derivar_vista_alcance(base, catalogo, sha=sha, compilado_em=cfg.compilado_em)
+    leitor_permitido = cfg.consultar_permitido or consultar_permitido_olaria
+    derivado = derivar_vista_alcance(
+        base,
+        catalogo,
+        sha=sha,
+        compilado_em=cfg.compilado_em,
+        permitido=leitor_permitido(),
+    )
 
     if not cfg.ensaio:
         texto = _CABECALHO_YAML + yaml.safe_dump(
