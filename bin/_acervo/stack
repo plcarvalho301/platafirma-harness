@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-# acervo stack — lê a topologia de deploy da projeção de stacks (política 0012).
+# acervo stack — lê a topologia de deploy da projeção de stacks (política 0012)
+# e resolve serviços/units das fichas de serviço.
 #
-# Os atos de escrita (`import`, `escrever`, `apagar`) foram removidos: a topologia
-# é editada nas fichas de `stack` pela Olaria (fonte única, política 0003) e servida
-# em produção pela projeção `$PROD_RAIZ/projecoes/current/stacks.json`.
+# Os atos de escrita (`import`, `definir`, `escrever`, `apagar`, `rm`) foram removidos:
+# a topologia é editada nas fichas de `stack` pela Olaria (fonte única, política 0003)
+# e servida em produção pela projeção `$PROD_RAIZ/projecoes/current/stacks.json`.
 
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -17,62 +21,138 @@ if str(_LIB) not in sys.path:
 
 from projecoes import ErroProjecao, ler_projecao_json  # noqa: E402
 
+PG_CONT = os.environ.get("PF_ACERVO_PG", "rag-extractor-pg")
+PG_USER = os.environ.get("PF_ACERVO_PG_USER", "rag")
+PG_DB = os.environ.get("PF_ACERVO_PG_DB", "rag_extractor")
+
 USO = """uso:
-  acervo stack ver [--json]   lê a topologia da projeção de stacks (política 0012)
+  acervo stack ver [<repo>] [--json]  lê a topologia da projeção de stacks (política 0012)
+  acervo stack servicos <slug> [--json]  serviços e units declarados na stack
+  acervo stack resolver <unit>        serviço dono da unit systemd (para o coletor)
 
 A escrita direta foi removida: edite as fichas `stack:<slug>` pela Olaria e promova.
 """
+
+_SERVICO_DA_STACK = (
+    "from acervo.entidade e "
+    "join acervo.entidade_relacao r on r.de_id = e.id and r.tipo = 'parte-de' "
+    "and (r.vigencia_fim is null or r.vigencia_fim > now()) "
+    "join acervo.entidade st on st.id = r.para_id and st.classe = 'stack' "
+    "and st.estado = 'ativa' "
+)
+
+
+def morre(msg: str, code: int = 2) -> None:
+    sys.stderr.write(msg.rstrip() + "\n")
+    sys.exit(code)
+
+
+def _lit_txt(s: str) -> str:
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def _psql(sql: str) -> str:
+    cmd = [
+        "docker", "exec", "-i", PG_CONT, "psql", "-U", PG_USER, "-d", PG_DB,
+        "-v", "ON_ERROR_STOP=1", "-t", "-A", "-F", "|",
+    ]
+    try:
+        r = subprocess.run(cmd, input=sql, text=True, capture_output=True, check=False)
+    except FileNotFoundError:
+        morre("acervo stack: docker não encontrado no PATH.", 3)
+    if r.returncode != 0:
+        morre("acervo stack: banco do acervo recusou a consulta:\n" + (r.stderr or "").strip(), 3)
+    return r.stdout
 
 
 def _carregar_stacks() -> list[dict]:
     try:
         dados = ler_projecao_json("stacks.json")
     except ErroProjecao as exc:
-        sys.stderr.write(f"acervo stack: projeção de stacks indisponível: {exc}\n")
-        sys.exit(3)
+        morre(f"acervo stack: projeção de stacks indisponível: {exc}", 3)
     stacks = dados.get("stacks")
     return list(stacks) if isinstance(stacks, list) else []
 
 
-def cmd_ver(args: list[str]) -> None:
-    quero_json = False
-    for a in args:
-        if a == "--json":
-            quero_json = True
-        elif a in ("-h", "--help"):
-            print(USO)
-            return
-        else:
-            sys.stderr.write(f"acervo stack ver: argumento desconhecido: {a}\n")
-            sys.exit(2)
+def cmd_ver(quero_json: bool) -> None:
     stacks = _carregar_stacks()
     if quero_json:
-        print(json.dumps(stacks, ensure_ascii=False, indent=2))
+        sys.stdout.write(json.dumps(stacks, ensure_ascii=False, indent=2) + "\n")
         return
     for s in stacks:
-        print(f"{s['slug']}{'  [critico]' if s.get('critico') else ''}")
+        sys.stdout.write(f"{s['slug']}{'  [critico]' if s.get('critico') else ''}\n")
     sys.stderr.write(f"\n{len(stacks)} stack(s) na projeção de stacks.\n")
 
 
-def main() -> None:
-    args = sys.argv[1:]
-    if not args or args[0] in ("-h", "--help"):
-        print(USO)
+def cmd_servicos(slug: str, quero_json: bool) -> None:
+    sql = (
+        "select e.chave_humana, coalesce(string_agg(su.alias, ',' order by su.alias), '') "
+        + _SERVICO_DA_STACK
+        + "left join acervo.entidade_alias su on su.entidade_id = e.id and su.origem = 'unit' "
+        f"where e.classe = 'servico' and e.estado = 'ativa' and st.chave_humana = {_lit_txt(slug)} "
+        "group by e.chave_humana order by e.chave_humana"
+    )
+    linhas = [l for l in _psql(sql).splitlines() if l.strip()]
+    if not linhas:
+        morre(f"acervo stack servicos {slug}: nenhum servico declarado na stack.", 1)
+    servicos = []
+    for l in linhas:
+        chave, _, units = l.partition("|")
+        servicos.append({"servico": chave, "units": [u for u in units.split(",") if u]})
+    if quero_json:
+        sys.stdout.write(json.dumps(servicos, ensure_ascii=False, indent=2) + "\n")
         return
-    cmd = args[0]
-    resto = args[1:]
+    for s in servicos:
+        sys.stdout.write(f"{s['servico']}  {', '.join(s['units']) or '-'}\n")
+
+
+def cmd_resolver(unit: str) -> None:
+    u = _lit_txt(unit)
+    sql = (
+        "select e.chave_humana " + _SERVICO_DA_STACK
+        + "join acervo.entidade_alias su on su.entidade_id = e.id and su.origem = 'unit' "
+        "where e.classe = 'servico' and e.estado = 'ativa' and "
+        f"(su.alias = {u} or (su.alias like '%%*' and starts_with({u}, rtrim(su.alias, '*')))) "
+        f"order by (su.alias = {u}) desc, length(su.alias) desc limit 1"
+    )
+    chave = _psql(sql).strip()
+    if not chave:
+        morre(f"unit_sem_stack: {unit}", 1)
+    sys.stdout.write(chave + "\n")
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] in ("-h", "--help", "ajuda"):
+        morre(USO, 0 if args else 2)
+    cmd, resto = args[0], args[1:]
     if cmd == "ver":
-        cmd_ver(resto)
+        # `ver <repo>` segue listando a projeção inteira (compatível com `acervo ler casa stack <repo> --json`).
+        cmd_ver("--json" in resto)
         return
-    if cmd in ("import", "escrever", "apagar"):
-        sys.stderr.write(
+    if cmd == "servicos":
+        slugs = [a for a in resto if not a.startswith("--")]
+        if not slugs:
+            morre(f"acervo stack servicos: falta a stack\n\n{USO}", 2)
+        cmd_servicos(slugs[0], "--json" in resto)
+        return
+    if cmd == "resolver":
+        if not resto:
+            morre(f"acervo stack resolver: falta a unit\n\n{USO}", 2)
+        cmd_resolver(resto[0])
+        return
+    if cmd in ("import", "definir", "escrever", "apagar", "rm"):
+        morre(
             f"acervo stack {cmd}: ato removido pela política 0012 — "
-            "edite as fichas `stack:<slug>` pela Olaria.\n"
+            "edite as fichas `stack:<slug>` pela Olaria.",
+            2,
         )
-        sys.exit(2)
-    sys.stderr.write(f"acervo stack: subcomando desconhecido: {cmd}\n{USO}")
-    sys.exit(2)
+    morre(f"acervo stack: subcomando desconhecido: {cmd}\n{USO}", 2)
 
 
 if __name__ == "__main__":
+    try:
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    except (AttributeError, ValueError):
+        pass
     main()

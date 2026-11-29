@@ -105,6 +105,8 @@ def familias_declaradas(prod_raiz: Path | None = None) -> set[str]:
         return set()
     if not isinstance(dados, dict):
         return set()
+    if isinstance(dados.get("procedencia"), dict) and dados["procedencia"].get("versao_formato") != 1:
+        return set()
     mapa = dados.get("familias") if isinstance(dados.get("familias"), dict) else dados
     return {k for k, v in mapa.items() if isinstance(k, str) and isinstance(v, str)}
 

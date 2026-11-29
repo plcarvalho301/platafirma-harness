@@ -2469,8 +2469,8 @@ cmd_promover() {
     python3 "$AQUI/_release/lotes.py" "${lote_args[@]}" || { rc=$?; exit "$rc"; }
   fi
   exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
-  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
+  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
   local rc_suite=0
   gate_suite_verdes "$repo" "$sha" "$atual" || rc_suite=$?
@@ -2922,6 +2922,32 @@ print("1" if d.get("compilada") else "0", "1" if d.get("herdada") else "0", d.ge
   read -r compilada herdada digest <<<"$info"
   if [ "$compilada" = "1" ] && [ -n "$digest" ] && [ "$modo_ensaio" -eq 0 ]; then
     PROJECAO_PENDENTE_DIGEST="$digest"
+  fi
+  if [ "$repo" = "$FAMILIA_BIN" ] && [ "$modo_ensaio" -eq 0 ] && [ -d "$PROD_RAIZ/$repo/$sha/registro" ]; then
+    local orig_proj=""
+    if [ -n "$digest" ] && [ -d "$PROJECOES_DIR/$digest" ]; then
+      orig_proj="$PROJECOES_DIR/$digest"
+    elif [ -d "$PROJECOES_DIR/current" ]; then
+      orig_proj="$PROJECOES_DIR/current"
+    fi
+    if [ -n "$orig_proj" ]; then
+      local dest_reg="$PROD_RAIZ/$repo/$sha/registro"
+      chmod u+w "$dest_reg" 2>/dev/null || true
+      if [ -f "$orig_proj/vista-alcance.yaml" ]; then
+        chmod u+w "$dest_reg/vista-alcance.yaml" 2>/dev/null || true
+        cp -f "$orig_proj/vista-alcance.yaml" "$dest_reg/vista-alcance.yaml"
+        chmod a+r,a-w "$dest_reg/vista-alcance.yaml" 2>/dev/null || true
+      fi
+      for sub_dir in pipelines ajuda; do
+        if [ -d "$orig_proj/$sub_dir" ]; then
+          chmod -R u+w "$dest_reg/$sub_dir" 2>/dev/null || true
+          mkdir -p "$dest_reg/$sub_dir"
+          cp -a "$orig_proj/$sub_dir/." "$dest_reg/$sub_dir/"
+          chmod -R a+rX,a-w "$dest_reg/$sub_dir" 2>/dev/null || true
+        fi
+      done
+      chmod a-w "$dest_reg" 2>/dev/null || true
+    fi
   fi
   return 0
 }

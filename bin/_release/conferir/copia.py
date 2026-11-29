@@ -77,6 +77,9 @@ def bancos_postgres_declarados(caminho_bancos: str | None = None,
     try:
         with open(arq_b, encoding="utf-8") as fh:
             bruto = json.load(fh) or {}
+        if isinstance(bruto, dict) and isinstance(bruto.get("procedencia"), dict):
+            if bruto["procedencia"].get("versao_formato") != 1:
+                raise ValueError("versao_formato desconhecida")
         bancos = bruto.get("bancos") if isinstance(bruto, dict) and isinstance(bruto.get("bancos"), dict) else bruto
     except (OSError, ValueError):
         bancos = {}

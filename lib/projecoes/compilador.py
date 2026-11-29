@@ -4,8 +4,8 @@ Compila as projeções operacionais diretamente das fichas lidas pelo leitor ún
 (soquete UNIX ou modo biblioteca em processo, sem chamadas HTTP à Olaria), grava
 em diretório imutável por digest (`$PROD_RAIZ/projecoes/<digest>/`), troca os
 ponteiros `current` e `anterior` de forma atômica, reaproveita quando a fornada
-não mudou e herda `current` com aviso quando o banco ou o leitor estiverem fora
-do ar.
+e as fontes do harness não mudaram e herda `current` com aviso quando o banco ou
+o leitor único estiverem fora do ar.
 
 Códigos de saída da CLI:
 - 0: compilado, reaproveitado, herdado, ativado ou revertido com sucesso
@@ -30,10 +30,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-_MODO_DIR_PUBLICO = (
-    stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH
-)
-
 VERSAO_FORMATO: int = 1
 
 SAIDA_OK = 0
@@ -42,6 +38,9 @@ SAIDA_DEPENDENCIA = 3
 SAIDA_COMPILACAO = 4
 SAIDA_VERSAO = 5
 
+_MODO_DIR_PUBLICO = (
+    stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH
+)
 _BANCOS_FORA_DA_CASA = frozenset({"mdm_rh", "mdm-rh"})
 _CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela")
 _CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "gatilho")
@@ -221,15 +220,23 @@ def _slug_da_ficha(ficha: Mapping[str, Any], prefixo: str) -> str:
 
 
 def _primeiro_campo(ficha: Mapping[str, Any], *nomes: str, padrao: Any = None) -> Any:
-    for nome in nomes:
-        if nome in ficha and ficha[nome] is not None:
-            return ficha[nome]
-    props = ficha.get("propriedades")
-    if isinstance(props, Mapping):
+    fontes: list[Mapping[str, Any]] = [ficha]
+    for sub in ("dados", "propriedades"):
+        bloco = ficha.get(sub)
+        if isinstance(bloco, Mapping):
+            fontes.append(bloco)
+    for fonte in fontes:
         for nome in nomes:
-            if nome in props and props[nome] is not None:
-                return props[nome]
+            if nome in fonte and fonte[nome] is not None:
+                return fonte[nome]
     return padrao
+
+
+def _escalar(valor: Any, padrao: Any = "") -> Any:
+    """Desembrulha valor único quando a ficha da Olaria entrega lista de 1 elemento."""
+    if isinstance(valor, list):
+        return valor[0] if valor else padrao
+    return padrao if valor is None else valor
 
 
 def _lista_texto(valor: Any) -> list[str]:
@@ -248,6 +255,8 @@ def _alvos_ligacao(ficha: Mapping[str, Any], nome_ligacao: str) -> list[str]:
     if not isinstance(ligs, Mapping):
         return []
     bruto = ligs.get(nome_ligacao)
+    if bruto is None and isinstance(ligs.get("saida"), Mapping):
+        bruto = ligs["saida"].get(nome_ligacao)
     if bruto is None:
         return []
     lista = bruto if isinstance(bruto, list) else [bruto]
@@ -262,6 +271,15 @@ def _alvos_ligacao(ficha: Mapping[str, Any], nome_ligacao: str) -> list[str]:
     return alvos
 
 
+def _normalizar_compose(valor: Any) -> Any:
+    if isinstance(valor, list):
+        itens = [str(c).strip() for c in valor if str(c).strip()]
+        if len(itens) == 1:
+            return itens[0]
+        return itens
+    return str(valor or "").strip()
+
+
 def compilar_stacks(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Compila a projeção operacional de stacks a partir das fichas de `stack`."""
     itens: list[dict[str, Any]] = []
@@ -270,33 +288,30 @@ def compilar_stacks(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[str,
         if not slug:
             continue
         repo = str(
-            _primeiro_campo(ficha, "familia-de-release", "familia_de_release", "repo", padrao="")
+            _escalar(_primeiro_campo(ficha, "familia-de-release", "familia_de_release", "repo", padrao=""))
         ).strip()
         if not repo:
             alvos_repo = _alvos_ligacao(ficha, "vem-de") or _alvos_ligacao(ficha, "repositorio")
             if alvos_repo:
                 repo = alvos_repo[0].removeprefix("repositorio:")
-        forma = str(_primeiro_campo(ficha, "forma", padrao="conteiner")).strip() or "conteiner"
-        papel = str(_primeiro_campo(ficha, "papel", "resumo", padrao="")).strip()
-        critico = bool(_primeiro_campo(ficha, "critico", padrao=False))
-        projeto = str(_primeiro_campo(ficha, "projeto", padrao="") or "").strip()
-        compose = _primeiro_campo(ficha, "compose", padrao="")
-        if isinstance(compose, list):
-            compose_val: Any = [str(c).strip() for c in compose if str(c).strip()]
-        else:
-            compose_val = str(compose or "").strip()
+        forma = str(_escalar(_primeiro_campo(ficha, "forma", padrao="conteiner"))).strip() or "conteiner"
+        papel = str(_escalar(_primeiro_campo(ficha, "papel", "resumo", padrao=""))).strip()
+        critico = bool(_escalar(_primeiro_campo(ficha, "critico", padrao=False), False))
+        projeto = str(_escalar(_primeiro_campo(ficha, "projeto", padrao="")) or "").strip()
+        compose_val = _normalizar_compose(_primeiro_campo(ficha, "compose", padrao=""))
         profiles = _lista_texto(_primeiro_campo(ficha, "profiles", "perfis"))
         via = str(
-            _primeiro_campo(ficha, "via-de-atualizacao", "via_atualizacao", "via", padrao="") or ""
+            _escalar(_primeiro_campo(ficha, "via", "via-de-atualizacao", "via_atualizacao", padrao="")) or ""
         ).strip()
-        pre_build = str(_primeiro_campo(ficha, "pre-build", "pre_build", padrao="") or "").strip()
+        pre_build = str(_escalar(_primeiro_campo(ficha, "pre-build", "pre_build", padrao="")) or "").strip()
         pre_reqs = _lista_texto(_primeiro_campo(ficha, "pre-requisitos", "pre_requisitos"))
         depois = _lista_texto(_primeiro_campo(ficha, "depois"))
-        rotas = _primeiro_campo(ficha, "rotas", padrao=[])
-        segredos = _primeiro_campo(ficha, "segredos", padrao=[])
-        reversao = _primeiro_campo(ficha, "reversao", padrao=None)
-        gate = _primeiro_campo(ficha, "gate", padrao=None)
-        nota = str(_primeiro_campo(ficha, "nota", padrao="") or "").strip()
+        rotas_bruto = _primeiro_campo(ficha, "rotas", padrao=None)
+        rotas = _escalar(rotas_bruto, None) if isinstance(rotas_bruto, list) and len(rotas_bruto) == 1 else rotas_bruto
+        segredos = _lista_texto(_primeiro_campo(ficha, "segredos", padrao=[]))
+        reversao = _escalar(_primeiro_campo(ficha, "volta", "reversao", padrao=None), None)
+        gate = _escalar(_primeiro_campo(ficha, "gate", padrao=None), None)
+        nota = str(_escalar(_primeiro_campo(ficha, "nota", padrao="")) or "").strip()
         itens.append(
             {
                 "slug": slug,
@@ -312,7 +327,7 @@ def compilar_stacks(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[str,
                 "pre_requisitos": pre_reqs,
                 "depois": depois,
                 "rotas": rotas if rotas is not None else [],
-                "segredos": segredos if segredos is not None else [],
+                "segredos": segredos,
                 "reversao": reversao,
                 "gate": gate,
                 "nota": nota,
@@ -330,7 +345,20 @@ def compilar_familias(fichas_repo: Sequence[Mapping[str, Any]]) -> dict[str, str
         if not slug:
             continue
         url = str(
-            _primeiro_campo(ficha, "url", "url-forge", "url_forge", "forge", "remoto", padrao="") or ""
+            _escalar(
+                _primeiro_campo(
+                    ficha,
+                    "endereco-clone",
+                    "endereco_clone",
+                    "url",
+                    "url-forge",
+                    "url_forge",
+                    "forge",
+                    "remoto",
+                    padrao="",
+                )
+            )
+            or ""
         ).strip()
         if url:
             familias[slug] = url
@@ -341,13 +369,13 @@ def compilar_bancos(fichas_servico: Sequence[Mapping[str, Any]]) -> dict[str, di
     """Compila o inventário de bancos da casa a partir das fichas de `servico`."""
     bancos: dict[str, dict[str, Any]] = {}
     for ficha in fichas_servico:
-        conteiner = str(_primeiro_campo(ficha, "conteiner", "container", padrao="") or "").strip()
-        base = str(_primeiro_campo(ficha, "base", "banco-base", "banco_base", padrao="") or "").strip()
-        dono = str(_primeiro_campo(ficha, "dono-banco", "dono_banco", "dono", padrao="") or "").strip()
+        conteiner = str(_escalar(_primeiro_campo(ficha, "conteiner", "container", padrao="")) or "").strip()
+        base = str(_escalar(_primeiro_campo(ficha, "base", "banco-base", "banco_base", padrao="")) or "").strip()
+        dono = str(_escalar(_primeiro_campo(ficha, "dono-banco", "dono_banco", "dono", padrao="")) or "").strip()
         if not (conteiner and base and dono):
             continue
         slug_banco = str(
-            _primeiro_campo(ficha, "banco-slug", "banco_slug", "banco", padrao="") or ""
+            _escalar(_primeiro_campo(ficha, "banco-slug", "banco_slug", "banco", padrao="")) or ""
         ).strip()
         if not slug_banco:
             slug_banco = _slug_da_ficha(ficha, "servico")
@@ -358,16 +386,16 @@ def compilar_bancos(fichas_servico: Sequence[Mapping[str, Any]]) -> dict[str, di
             "base": base,
             "dono": dono,
         }
-        porta = _primeiro_campo(ficha, "porta", "porta-banco", "porta_banco")
+        porta = _escalar(_primeiro_campo(ficha, "porta", "porta-banco", "porta_banco"), None)
         if isinstance(porta, int) and not isinstance(porta, bool):
             entrada["porta"] = porta
         elif isinstance(porta, str) and porta.strip().isdigit():
             entrada["porta"] = int(porta.strip())
-        ddl = str(_primeiro_campo(ficha, "ddl", "caminho-ddl", "caminho_ddl", padrao="") or "").strip()
+        ddl = str(_escalar(_primeiro_campo(ficha, "ddl", "caminho-ddl", "caminho_ddl", padrao="")) or "").strip()
         if ddl:
             entrada["ddl"] = ddl
         guarda = str(
-            _primeiro_campo(ficha, "o-que-guarda", "o_que_guarda", "resumo", padrao="") or ""
+            _escalar(_primeiro_campo(ficha, "o-que-guarda", "o_que_guarda", "resumo", padrao="")) or ""
         ).strip()
         if guarda:
             entrada["o_que_guarda"] = guarda
@@ -382,23 +410,23 @@ def compilar_telas(fichas_tela: Sequence[Mapping[str, Any]]) -> list[dict[str, A
         slug = _slug_da_ficha(ficha, "tela")
         if not slug:
             continue
-        origem = str(_primeiro_campo(ficha, "origem", padrao="") or "").strip()
-        href = str(_primeiro_campo(ficha, "href", padrao="") or "").strip()
+        origem = str(_escalar(_primeiro_campo(ficha, "origem", padrao="")) or "").strip()
+        href = str(_escalar(_primeiro_campo(ficha, "href", padrao="")) or "").strip()
         if not origem or not href:
             continue
-        rotulo = str(_primeiro_campo(ficha, "rotulo", "nome", padrao=slug) or slug).strip()
-        pos_bruta = _primeiro_campo(ficha, "posicao", padrao=999)
+        rotulo = str(_escalar(_primeiro_campo(ficha, "rotulo", "nome", padrao=slug)) or slug).strip()
+        pos_bruta = _escalar(_primeiro_campo(ficha, "posicao", padrao=999), 999)
         try:
             posicao = int(pos_bruta)
         except (TypeError, ValueError):
             posicao = 999
-        face = _primeiro_campo(ficha, "face", padrao=None)
+        face = _escalar(_primeiro_campo(ficha, "face", padrao=None), None)
         if face is not None:
             face = str(face).strip() or None
         familia = str(
-            _primeiro_campo(ficha, "familia-de-release", "familia_de_release", "familia", padrao="") or ""
+            _escalar(_primeiro_campo(ficha, "familia-de-release", "familia_de_release", "familia", padrao="")) or ""
         ).strip()
-        stack = str(_primeiro_campo(ficha, "stack", padrao="") or "").strip()
+        stack = str(_escalar(_primeiro_campo(ficha, "stack", padrao="")) or "").strip()
         if not stack:
             alvos_stack = _alvos_ligacao(ficha, "faz-parte-de")
             if alvos_stack:
@@ -427,6 +455,8 @@ def compilar_terceiros(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[s
         if not isinstance(ligs, Mapping):
             continue
         brutos = ligs.get("depende-de")
+        if brutos is None and isinstance(ligs.get("saida"), Mapping):
+            brutos = ligs["saida"].get("depende-de")
         if brutos is None:
             continue
         lista = brutos if isinstance(brutos, list) else [brutos]
@@ -453,6 +483,33 @@ def compilar_terceiros(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[s
             )
     itens.sort(key=lambda item: (item["familia"], item["destino"], item["nome"]))
     return itens
+
+
+def _digest_fontes_harness(arvore_harness: Path | None) -> str:
+    """Digest determinístico das fontes do harness que entram nos compostos."""
+    if arvore_harness is None or not arvore_harness.is_dir():
+        return ""
+    h = hashlib.sha256()
+    candidatos: list[Path] = []
+    for rel in (
+        "registro/vista-alcance.yaml",
+        "registro/porta.yaml",
+        "registro/esquemas/pipeline.schema.json",
+    ):
+        arq = arvore_harness / rel
+        if arq.is_file():
+            candidatos.append(arq)
+    for sub in ("registro/verbos", "registro/pipelines/fontes"):
+        pasta = arvore_harness / sub
+        if pasta.is_dir():
+            candidatos.extend(sorted(pasta.glob("*.yaml")))
+    for arq in candidatos:
+        rel_str = arq.relative_to(arvore_harness).as_posix()
+        h.update(rel_str.encode("utf-8"))
+        h.update(b"\0")
+        h.update(arq.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
 
 
 def _construir_procedencia(
@@ -506,7 +563,7 @@ def _abrir_cliente_leitor(*, modo_biblioteca: bool = False) -> Any:
             sys.path.insert(0, raiz_le)
         try:
             from leitura.cliente import ClienteLeitor as ClienteBib
-        except Exception as exc:
+        except (ImportError, OSError, RuntimeError) as exc:
             raise ErroLeitorIndisponivel(f"modo biblioteca do leitor indisponível: {exc}") from exc
         return ClienteBib(modo_biblioteca=True)
 
@@ -528,10 +585,18 @@ def _contexto_compilador() -> Any:
 
 
 def _ler_classe_pelo_leitor(leitor: Any, ctx: Any, classe: str) -> tuple[str, list[dict[str, Any]]]:
-    if hasattr(leitor, "ler_fichas_da_classe"):
-        resp = leitor.ler_fichas_da_classe(ctx, classe)
-    else:
-        resp = leitor.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
+    try:
+        if hasattr(leitor, "ler_fichas_da_classe"):
+            resp = leitor.ler_fichas_da_classe(ctx, classe)
+        else:
+            resp = leitor.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
+    except ErroProjecao:
+        raise
+    except (OSError, TimeoutError, ValueError, RuntimeError) as exc:
+        raise ErroLeitorIndisponivel(f"falha ao ler classe {classe!r} no leitor: {exc}") from exc
+    except Exception as exc:
+        raise ErroLeitorIndisponivel(f"falha ao ler classe {classe!r} no leitor: {exc}") from exc
+
     if not isinstance(resp, Mapping):
         raise ErroLeitorIndisponivel(f"resposta inválida do leitor para classe {classe!r}")
     if resp.get("ok") is False:
@@ -594,9 +659,9 @@ def _compilar_artefatos_compostos(
             shapes=tuple(por_classe["shape"]),
         )
         res_vista = gerar_vista.compilar_vista_alcance(
-            ctx.arvore_harness,
-            ctx.revisao,
-            gerar_vista.OpcoesCompilacaoVista(
+            arvore=ctx.arvore_harness,
+            sha=ctx.revisao,
+            opcoes=gerar_vista.OpcoesCompilacaoVista(
                 saida=ctx.estagio / "vista-alcance.yaml",
                 consultar_shapes=lambda: dados_shapes,
                 compilado_em=ctx.compilado_em,
@@ -614,14 +679,14 @@ def _compilar_artefatos_compostos(
 
         pips = _indexar_por_slug("pipeline", por_classe.get("pipeline", ()))
         cfgs = _indexar_por_slug("configuracao", por_classe.get("configuracao", ()))
+        fornadas_pip = {slug: ctx.fornada for slug in pips}
         dir_pip = ctx.estagio / "pipelines"
         dir_pip.mkdir(parents=True, exist_ok=True)
         res_pip = gerar_pip.compilar_pipelines(
-            ctx.arvore_harness,
-            ctx.revisao,
-            saida=dir_pip,
-            leitor_fichario=lambda: (ctx.fornada, pips, cfgs),
-            compilado_em=ctx.compilado_em,
+            arvore=ctx.arvore_harness,
+            sha=ctx.revisao,
+            saida_dir=dir_pip,
+            consultar_fichario=lambda: (fornadas_pip, pips, cfgs),
         )
         extras["pipelines"] = {
             "arquivo": "pipelines",
@@ -636,7 +701,7 @@ def _compilar_artefatos_compostos(
         verbos = _indexar_por_slug("verbo", por_classe.get("verbo", ()))
         atos = _indexar_por_slug("ato", por_classe.get("ato", ()))
         gatilhos = _indexar_por_slug("gatilho", por_classe.get("gatilho", ()))
-        esquema_classes = {
+        shapes_map = {
             _slug_da_ficha(s, "shape"): dict(s)
             for s in por_classe.get("shape", ())
             if _slug_da_ficha(s, "shape")
@@ -646,16 +711,15 @@ def _compilar_artefatos_compostos(
             verbos=verbos,
             atos=atos,
             gatilhos=gatilhos,
-            esquema_classes=esquema_classes or None,
+            esquema_classes={"classes": shapes_map} if shapes_map else None,
         )
         dir_ajuda = ctx.estagio / "ajuda"
         dir_ajuda.mkdir(parents=True, exist_ok=True)
         res_ajuda = gerar_ajuda.compilar_ajuda(
-            ctx.arvore_harness,
-            ctx.revisao,
-            saida=dir_ajuda,
-            leitor_fichario=lambda: dados_ajuda,
-            compilado_em=ctx.compilado_em,
+            arvore=ctx.arvore_harness,
+            sha=ctx.revisao,
+            saida_dir=dir_ajuda,
+            consultar_fichario=lambda: dados_ajuda,
         )
         mapa_txt = res_ajuda.mapa_caminho.read_text(encoding="utf-8") if res_ajuda.mapa_caminho.is_file() else ""
         extras["ajuda"] = {
@@ -774,49 +838,83 @@ def _montar_pacotes_json(
     return pacotes
 
 
-def _materializar_estagio(
-    *,
-    base: Path,
-    pacotes_json: Mapping[str, tuple[str, list[str], dict[str, Any]]],
-    indice_projecoes: dict[str, dict[str, Any]],
-    ctx_compostos: _ContextoCompostos | None,
-    por_classe: Mapping[str, list[dict[str, Any]]],
+def _calcular_digest_global(
+    fornada: str,
+    digest_fontes: str,
+    indice_projecoes: Mapping[str, Any],
 ) -> str:
-    base.mkdir(parents=True, exist_ok=True)
-    estagio = Path(tempfile.mkdtemp(prefix=".projecoes-estagio-", dir=str(base)))
+    return _digest_canonico(
+        {
+            "versao_formato": VERSAO_FORMATO,
+            "fornada": fornada,
+            "digest_fontes_harness": digest_fontes,
+            "projecoes": indice_projecoes,
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _PedidoEstagio:
+    base: Path
+    pacotes_json: Mapping[str, tuple[str, list[str], dict[str, Any]]]
+    indice_projecoes: dict[str, dict[str, Any]]
+    ctx_compostos: _ContextoCompostos | None
+    por_classe: Mapping[str, list[dict[str, Any]]]
+    digest_fontes: str
+    ensaio: bool = False
+
+
+def _materializar_estagio(ped: _PedidoEstagio) -> str:
+    if ped.ensaio:
+        with tempfile.TemporaryDirectory(prefix="projecoes-ensaio-") as tmp_dir:
+            estagio_ensaio = Path(tmp_dir)
+            if ped.ctx_compostos is not None:
+                ctx_tmp = _ContextoCompostos(
+                    arvore_harness=ped.ctx_compostos.arvore_harness,
+                    estagio=estagio_ensaio,
+                    fornada=ped.ctx_compostos.fornada,
+                    revisao=ped.ctx_compostos.revisao,
+                    compilado_em=ped.ctx_compostos.compilado_em,
+                )
+                ped.indice_projecoes.update(_compilar_artefatos_compostos(ctx_tmp, ped.por_classe))
+            fornada = next(iter(ped.pacotes_json.values()))[2]["procedencia"]["fornada"]
+            return _calcular_digest_global(fornada, ped.digest_fontes, ped.indice_projecoes)
+
+    ped.base.mkdir(parents=True, exist_ok=True)
+    estagio = Path(tempfile.mkdtemp(prefix=".projecoes-estagio-", dir=str(ped.base)))
     try:
         os.chmod(estagio, _MODO_DIR_PUBLICO)
-        for arq, _fichas, payload in pacotes_json.values():
+        for arq, _fichas, payload in ped.pacotes_json.values():
             _gravar_json_canonico(estagio / arq, payload)
 
-        if ctx_compostos is not None:
+        if ped.ctx_compostos is not None:
             ctx_com_estagio = _ContextoCompostos(
-                arvore_harness=ctx_compostos.arvore_harness,
+                arvore_harness=ped.ctx_compostos.arvore_harness,
                 estagio=estagio,
-                fornada=ctx_compostos.fornada,
-                revisao=ctx_compostos.revisao,
-                compilado_em=ctx_compostos.compilado_em,
+                fornada=ped.ctx_compostos.fornada,
+                revisao=ped.ctx_compostos.revisao,
+                compilado_em=ped.ctx_compostos.compilado_em,
             )
-            indice_projecoes.update(_compilar_artefatos_compostos(ctx_com_estagio, por_classe))
+            ped.indice_projecoes.update(_compilar_artefatos_compostos(ctx_com_estagio, ped.por_classe))
 
-        fornada = next(iter(pacotes_json.values()))[2]["procedencia"]["fornada"]
-        revisao = next(iter(pacotes_json.values()))[2]["procedencia"]["revisao"]
-        ts = next(iter(pacotes_json.values()))[2]["procedencia"]["compilado_em"]
-        digest_global = _digest_canonico(
-            {"versao_formato": VERSAO_FORMATO, "fornada": fornada, "projecoes": indice_projecoes}
-        )
+        proc0 = next(iter(ped.pacotes_json.values()))[2]["procedencia"]
+        fornada = proc0["fornada"]
+        revisao = proc0["revisao"]
+        ts = proc0["compilado_em"]
+        digest_global = _calcular_digest_global(fornada, ped.digest_fontes, ped.indice_projecoes)
         manifesto = {
             "versao_formato": VERSAO_FORMATO,
-            "ficha": sorted({f for meta in indice_projecoes.values() for f in meta["ficha"]}),
+            "ficha": sorted({f for meta in ped.indice_projecoes.values() for f in meta["ficha"]}),
             "fornada": fornada,
+            "digest_fontes_harness": ped.digest_fontes,
             "revisao": revisao,
             "digest": digest_global,
             "compilado_em": ts,
-            "projecoes": indice_projecoes,
+            "projecoes": ped.indice_projecoes,
         }
         _gravar_json_canonico(estagio / "manifesto.json", manifesto)
 
-        destino_final = base / digest_global
+        destino_final = ped.base / digest_global
         if destino_final.exists():
             shutil.rmtree(estagio, ignore_errors=True)
         else:
@@ -830,6 +928,7 @@ def _materializar_estagio(
 def _reaproveitar_se_mesma_fornada(
     base: Path,
     fornada: str,
+    digest_fontes: str,
     revisao: str,
     ts: str,
 ) -> ResultadoCompilacao | None:
@@ -838,6 +937,8 @@ def _reaproveitar_se_mesma_fornada(
         return None
     atual = ler_manifesto(base)
     if str(atual.get("fornada") or "") != fornada:
+        return None
+    if digest_fontes and str(atual.get("digest_fontes_harness") or "") != digest_fontes:
         return None
     return ResultadoCompilacao(
         fornada=fornada,
@@ -868,20 +969,20 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     env: Mapping[str, str] | None = None,
 ) -> ResultadoCompilacao:
     """Compila todas as projeções operacionais num diretório imutável por digest."""
-    from cliente_io.leitor import ErroClienteLeitor
-
     base = raiz_projecoes(raiz, env)
     ts = compilado_em or _agora_utc()
+    arvore_path = Path(arvore_harness) if arvore_harness is not None else None
+    digest_fontes = _digest_fontes_harness(arvore_path) if incluir_compostos else ""
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
 
     try:
         cliente = leitor if leitor is not None else _abrir_cliente_leitor(modo_biblioteca=modo_biblioteca)
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
-    except (ErroLeitorIndisponivel, ErroClienteLeitor, OSError, TimeoutError, ValueError) as exc:
+    except ErroLeitorIndisponivel as exc:
         return _herdar_current_ou_falhar(base, exc)
 
-    if not forcar:
-        reap = _reaproveitar_se_mesma_fornada(base, fornada, revisao, ts)
+    if not forcar and not ensaio:
+        reap = _reaproveitar_se_mesma_fornada(base, fornada, digest_fontes, revisao, ts)
         if reap is not None:
             return reap
 
@@ -895,40 +996,29 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
         for nome, (arq, fichas, payload) in pacotes_json.items()
     }
 
-    if ensaio:
-        digest_global = _digest_canonico(
-            {"versao_formato": VERSAO_FORMATO, "fornada": fornada, "projecoes": indice_projecoes}
-        )
-        return ResultadoCompilacao(
-            fornada=fornada,
-            digest=digest_global,
-            revisao=revisao,
-            compilado_em=ts,
-            caminho=base / digest_global,
-            compilada=True,
-            ativada=False,
-            projecoes=tuple(sorted(indice_projecoes.keys())),
-        )
-
     ctx_compostos = (
         _ContextoCompostos(
-            arvore_harness=Path(arvore_harness),
+            arvore_harness=arvore_path,
             estagio=base,
             fornada=fornada,
             revisao=revisao,
             compilado_em=ts,
         )
-        if incluir_compostos and arvore_harness is not None
+        if incluir_compostos and arvore_path is not None
         else None
     )
     digest_global = _materializar_estagio(
-        base=base,
-        pacotes_json=pacotes_json,
-        indice_projecoes=indice_projecoes,
-        ctx_compostos=ctx_compostos,
-        por_classe=por_classe,
+        _PedidoEstagio(
+            base=base,
+            pacotes_json=pacotes_json,
+            indice_projecoes=indice_projecoes,
+            ctx_compostos=ctx_compostos,
+            por_classe=por_classe,
+            digest_fontes=digest_fontes,
+            ensaio=ensaio,
+        )
     )
-    if ativar:
+    if ativar and not ensaio:
         ativar_projecao(digest_global, base)
 
     return ResultadoCompilacao(
@@ -938,7 +1028,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
         compilado_em=ts,
         caminho=base / digest_global,
         compilada=True,
-        ativada=ativar,
+        ativada=bool(ativar and not ensaio),
         projecoes=tuple(sorted(indice_projecoes.keys())),
     )
 

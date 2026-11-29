@@ -67,6 +67,9 @@ def carregar_bancos(caminho=None):
     try:
         with open(arq, encoding="utf-8") as fh:
             bruto = json.load(fh)
+        if isinstance(bruto, dict) and isinstance(bruto.get("procedencia"), dict):
+            if bruto["procedencia"].get("versao_formato") != 1:
+                raise ValueError("versao_formato desconhecida")
         dados = bruto.get("bancos") if isinstance(bruto, dict) and isinstance(bruto.get("bancos"), dict) else bruto
         for slug, info in (dados or {}).items():
             if slug.startswith("_") or not isinstance(info, dict):

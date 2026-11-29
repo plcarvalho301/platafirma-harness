@@ -23,11 +23,14 @@ _pg_senha_morre() { printf '%s: %s\n' "${PG_SENHA_VERBO:-seg segredo rotacionar}
 # Allowlist slug -> "contêiner:dono:base". Bash puro: o verbo roda com PATH mínimo, e o
 # registro tem uma chave por linha.
 _pg_senha_bancos() {
-  local reg="$1" _l _s="" _c="" _b="" _d="" _k=""
+  local reg="$1" _l _s="" _c="" _b="" _d="" _k="" _v=""
   declare -gA PG_SENHA_BANCOS=()
   [ -r "$reg" ] || return 1
   while IFS= read -r _l || [ -n "$_l" ]; do
-    if [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
+    if [[ "$_l" =~ \"versao_formato\":[[:space:]]*([0-9]+) ]]; then
+      _v="${BASH_REMATCH[1]}"
+      [ "$_v" = "1" ] || return 1
+    elif [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
       _k="${BASH_REMATCH[1]}"
       if [ "$_k" != "bancos" ] && [ "$_k" != "procedencia" ]; then
         _s="$_k" _c="" _b="" _d=""

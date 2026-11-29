@@ -18,9 +18,15 @@ REGISTRO_BANCOS="${PF_BANCOS_JSON:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/p
 declare -A BANCOS=()
 # Bash puro: o verbo roda com PATH mínimo. Aceita formato da projeção (4 espaços sob "bancos") ou plano (2 espaços).
 if [ -r "$REGISTRO_BANCOS" ]; then
-  _s="" _c="" _b="" _d=""
+  _s="" _c="" _b="" _d="" _v=""
   while IFS= read -r _l || [ -n "$_l" ]; do
-    if [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
+    if [[ "$_l" =~ \"versao_formato\":[[:space:]]*([0-9]+) ]]; then
+      _v="${BASH_REMATCH[1]}"
+      if [ "$_v" != "1" ]; then
+        printf '%s: erro: versao_formato=%s desconhecida em %s\n' "$VERBO" "$_v" "$REGISTRO_BANCOS" >&2
+        exit 5
+      fi
+    elif [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
       _k="${BASH_REMATCH[1]}"
       if [ "$_k" != "bancos" ] && [ "$_k" != "procedencia" ]; then
         _s="$_k" _c="" _b="" _d=""

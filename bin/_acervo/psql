@@ -35,10 +35,9 @@ declare -A BANCOS=()
 if [ ! -f "$BANCOS_JSON" ]; then
   morre "projeção de bancos ausente: $BANCOS_JSON" 3
 fi
-while IFS=$'\t' read -r _slug _ctr _base; do
-  [ -n "$_slug" ] || continue
-  BANCOS["$_slug"]="${_ctr}:${ROLE_LEITURA}:${_base}"
-done < <(
+_BANCOS_TSV=""
+_BANCOS_RC=0
+_BANCOS_TSV="$(
   python3 - "$BANCOS_JSON" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
@@ -55,7 +54,16 @@ for slug, info in (mapa or {}).items():
     if ctr and base:
         print(f"{slug}\t{ctr}\t{base}")
 PY
-)
+)" || _BANCOS_RC=$?
+if [ "$_BANCOS_RC" -eq 5 ]; then
+  morre "versao_formato desconhecida em $BANCOS_JSON" 5
+elif [ "$_BANCOS_RC" -ne 0 ]; then
+  morre "projeção de bancos ilegível: $BANCOS_JSON" 3
+fi
+while IFS=$'\t' read -r _slug _ctr _base; do
+  [ -n "$_slug" ] || continue
+  BANCOS["$_slug"]="${_ctr}:${ROLE_LEITURA}:${_base}"
+done <<<"$_BANCOS_TSV"
 
 uso() {
   cat >&2 <<EOF

@@ -231,6 +231,9 @@ try:
     d = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception:
     sys.exit(0)
+if isinstance(d, dict) and isinstance(d.get("procedencia"), dict):
+    if d["procedencia"].get("versao_formato") != 1:
+        sys.exit(0)
 if isinstance(d, dict) and isinstance(d.get("familias"), (dict, list)):
     d = d["familias"]
 e = None
@@ -271,6 +274,9 @@ try:
     d = json.load(open(reg, encoding="utf-8"))
 except Exception:
     sys.exit(0)
+if isinstance(d, dict) and isinstance(d.get("procedencia"), dict):
+    if d["procedencia"].get("versao_formato") != 1:
+        sys.exit(0)
 if isinstance(d, dict) and isinstance(d.get("familias"), (dict, list)):
     d = d["familias"]
 
