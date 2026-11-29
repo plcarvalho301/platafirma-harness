@@ -22,6 +22,8 @@ if _LIB not in sys.path:
 _CLASSE_DAS_CLASSES = "shape"
 _ENTREGA_ROTINA = ("entrega", "rotina")
 _LIMITE = 500
+# As classes das peças do roteiro, na ordem em que se procura a classe de uma chave humana sem prefixo.
+_CLASSES_DO_ROTEIRO = ("persona", "postura", "chapeu", "cultura", "ritual")
 
 
 class SemBanco(Exception):
@@ -69,8 +71,18 @@ def _ligacao(ficha: Mapping[str, Any], sentido: str, *nomes: str) -> list[str]:
     alvos: list[str] = []
     for nome in nomes:
         brutos = bloco.get(nome) if isinstance(bloco, Mapping) else None
+        # O lote compacta a ligação de um alvo só em texto; a de vários vem em lista.
+        if isinstance(brutos, str):
+            brutos = [brutos]
         alvos.extend(str(a) for a in brutos or ())
     return alvos
+
+
+def _tem_valor(bruto: Any, valor: str) -> bool:
+    """O atributo do lote vale `valor`: texto quando tem um valor só, lista quando tem vários."""
+    if isinstance(bruto, (list, tuple)):
+        return any(str(v) == valor for v in bruto)
+    return str(bruto) == valor if bruto is not None else False
 
 
 class Ligacoes:
@@ -78,6 +90,7 @@ class Ligacoes:
 
     def __init__(self, leitor: Any = None) -> None:
         self._leitor = leitor
+        self._lotes: dict[str, list[dict[str, Any]]] = {}
 
     def _fichas(self) -> Any:
         try:
@@ -96,16 +109,42 @@ class Ligacoes:
             raise SemBanco(f"{type(erro).__name__}: {str(erro).splitlines()[0][:200] if str(erro) else ''}") from None
 
     def _existe(self, chave: str) -> bool:
-        ficha = self._ler(chave)
-        return ficha is not None and str(ficha.get("chave") or "") in {chave, chave.split(":", 1)[-1]}
+        """A chave tem ficha? O `ler` devolve o JSON da ficha ou, na classe com documento, o documento: os dois provam."""
+        fo = self._fichas()
+        try:
+            return fo.chave_existe(chave, self._leitor)
+        except fo.LeitorIndisponivel as erro:
+            raise SemBanco(str(erro).splitlines()[0][:200]) from None
+        except Exception as erro:  # noqa: BLE001 — soquete, rede: tudo é «não consegui olhar»
+            raise SemBanco(f"{type(erro).__name__}: {str(erro).splitlines()[0][:200] if str(erro) else ''}") from None
+
+    def _lote(self, classe: str) -> list[dict[str, Any]]:
+        """As fichas da classe inteira (`ler_fichas_da_classe`): o `ler` de classe com documento devolve o documento."""
+        if classe not in self._lotes:
+            fo = self._fichas()
+            try:
+                self._lotes[classe] = fo.fichas_do_lote(classe, self._leitor)
+            except fo.LeitorIndisponivel as erro:
+                raise SemBanco(str(erro).splitlines()[0][:200]) from None
+            except Exception as erro:  # noqa: BLE001 — soquete, rede: tudo é «não consegui olhar»
+                raise SemBanco(f"{type(erro).__name__}: {str(erro).splitlines()[0][:200] if str(erro) else ''}") from None
+        return self._lotes[classe]
+
+    def _ler_da_classe(self, classe: str, nome: str) -> dict[str, Any] | None:
+        """A ficha da classe pelo nome, com ou sem o prefixo: a chave humana nem sempre leva a classe (`ti`, `vigilante`)."""
+        slug = nome.removeprefix(f"{classe}:")
+        for ficha in self._lote(classe):
+            if str(ficha.get("chave") or "").removeprefix(f"{classe}:") == slug:
+                return ficha
+        return None
 
     def perfil(self, cadeira: str) -> str | None:
         """O slug da postura que a ligação postura-preferencial/prefere da persona aponta, ou None quando ela não tem a ligação."""
-        ficha = self._ler(_chave("persona", cadeira))
+        ficha = self._ler_da_classe("persona", cadeira)
         if ficha is None:
             return None
         for alvo in _ligacao(ficha, "saida", "postura-preferencial", "prefere"):
-            if alvo.startswith("postura:"):
+            if ":" not in alvo or alvo.startswith("postura:"):
                 return alvo.removeprefix("postura:")
         return None
 
@@ -113,11 +152,11 @@ class Ligacoes:
         """cenário -> circunstância que ele ativa, para os cenários dados."""
         saida: dict[str, str] = {}
         for cenario in dict.fromkeys(c.removeprefix("cenario:") for c in cenarios):
-            ficha = self._ler(f"cenario:{cenario}")
+            ficha = self._ler_da_classe("cenario", cenario)
             if ficha is None:
                 continue
             for alvo in _ligacao(ficha, "saida", "ativa"):
-                if alvo.startswith("circunstancia:"):
+                if ":" not in alvo or alvo.startswith("circunstancia:"):
                     saida[cenario] = alvo.removeprefix("circunstancia:")
                     break
         return saida
@@ -130,23 +169,29 @@ class Ligacoes:
     def processos_de_rotina(self) -> list[FichaDeProcesso]:
         """Os processos gravados com entrega rotina, cada um com os gatilhos que o disparam e as capacidades que produz.
 
-        As classes saem da lista de fichas de classe (`listar shape`); em cada uma, `listar <classe> --prop entrega=rotina`.
-        Os gatilhos são a ligação `dispara`, de entrada no processo, e as capacidades a ligação `produz`, de saída.
+        As classes são as que declaram a propriedade `entrega` nas restrições da ficha de classe, lidas do lote de
+        `shape` (as restrições já vêm com as herdadas), porque a morada de banco do leitor não desce às classes filhas
+        (DT 1521). Em cada uma, a rotina é a ficha do lote com `entrega` igual a `rotina`, lida dos dados, porque o
+        `listar` do leitor devolve a classe inteira mesmo com o filtro de propriedade. Os gatilhos são a ligação
+        `dispara`, de entrada no processo, e as capacidades a ligação `produz`, de saída.
         """
         fo = self._fichas()
         try:
-            cli = self._leitor if self._leitor is not None else fo.abrir_leitor()
-            classes = sorted({c.split(":", 1)[-1] for c in fo.listar_chaves(_CLASSE_DAS_CLASSES, cli)})
-            achadas: list[str] = []
+            classes = self._classes_com_propriedade(_ENTREGA_ROTINA[0])
+            achadas: list[tuple[str, dict[str, Any]]] = []
             for classe in classes:
-                achadas.extend(self._listar_rotinas(fo, cli, classe))
+                for ficha in self._lote(classe):
+                    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
+                    if _tem_valor(dados.get(_ENTREGA_ROTINA[0]), _ENTREGA_ROTINA[1]):
+                        achadas.append((classe, ficha))
+            disparados = self._disparados_por_gatilho() if achadas else {}
             processos = []
-            for chave in sorted(set(achadas)):
-                ficha = fo.ler_ficha(chave, cli)
-                if ficha is None:
-                    continue
-                gatilhos = [g for g in _ligacao(ficha, "chegada", "dispara") if g.startswith("gatilho:")]
+            for classe, ficha in sorted(achadas, key=lambda par: (par[0], str(par[1].get("chave") or ""))):
+                slug = str(ficha.get("chave") or "").removeprefix(f"{classe}:")
+                gatilhos = [g for g in _ligacao(ficha, "chegada", "dispara") if ":" not in g or g.startswith("gatilho:")]
+                gatilhos += disparados.get(slug, [])
                 produz = _ligacao(ficha, "saida", "produz")
+                chave = _chave(classe, slug)
                 processos.append(
                     FichaDeProcesso(
                         chave=chave,
@@ -161,34 +206,59 @@ class Ligacoes:
         except Exception as erro:  # noqa: BLE001 — soquete, rede: tudo é «não consegui olhar»
             raise SemBanco(f"{type(erro).__name__}: {str(erro).splitlines()[0][:200] if str(erro) else ''}") from None
 
-    @staticmethod
-    def _listar_rotinas(fo: Any, cli: Any, classe: str) -> list[str]:
-        """As chaves da classe com `entrega=rotina`; classe sem a propriedade (recusa do filtro) não tem rotina."""
-        from cliente_io.leitor import FiltroCatalogo
+    def _classes_com_propriedade(self, propriedade: str) -> list[str]:
+        """Os slugs das classes cuja ficha de classe declara `propriedade` entre as restrições."""
+        classes: set[str] = set()
+        for shape in self._lote(_CLASSE_DAS_CLASSES):
+            dados = shape.get("dados") if isinstance(shape.get("dados"), Mapping) else {}
+            restricoes = dados.get("restricoes") or ()
+            if any(isinstance(r, Mapping) and r.get("propriedade") == propriedade for r in restricoes):
+                classes.add(str(shape.get("chave") or "").split(":", 1)[-1])
+        return sorted(c for c in classes if c)
 
-        nome, valor = _ENTREGA_ROTINA
-        resp = fo._chamar(  # a mesma chamada do pacote, com o filtro de propriedade
-            "listar", cli, classe, filtros=(FiltroCatalogo(tipo="prop", nome=nome, valor=valor),), limite=_LIMITE
-        )
-        if not resp.get("ok"):
-            return []
-        res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
-        chaves = []
-        for it in res.get("itens") or ():
-            chave = str(it.get("chave") if isinstance(it, Mapping) else it).strip()
-            if chave:
-                chaves.append(chave)
-        return chaves
+    def _disparados_por_gatilho(self) -> dict[str, list[str]]:
+        """processo (slug) -> gatilhos que o disparam: a ligação `dispara` sai do gatilho e chega no processo."""
+        saida: dict[str, list[str]] = {}
+        for gatilho in self._lote("gatilho"):
+            chave = str(gatilho.get("chave") or "")
+            for alvo in _ligacao(gatilho, "saida", "dispara"):
+                slug = alvo.split(":", 1)[-1]
+                saida.setdefault(slug, []).append(chave if ":" in chave else f"gatilho:{chave}")
+        return saida
 
     def construido_de(self, roteiro: str = "porta") -> list[tuple[str, str] | tuple[str, str, int]]:
-        """As peças (classe, chave_humana) ligadas por `construido-de`/`deriva-de` à ficha do roteiro, na ordem da ficha."""
+        """As peças (classe, chave_humana, posicao) ligadas por `construido-de`/`deriva-de` à ficha do roteiro.
+
+        O leitor devolve cada lista de ligações ordenada pela `posicao` da ligação, e por isso o índice na lista é a
+        posição. O alvo vem como a chave humana da ficha, que nem sempre leva a classe (`ti`, `vigilante`): a classe
+        desse alvo sai das fichas do lote de cada classe do roteiro.
+        """
         slug = roteiro.removeprefix("roteiro:")
         ficha = self._ler(f"roteiro:{slug}")
         if ficha is None:
             return []
+        alvos = _ligacao(ficha, "saida", "construido-de", "deriva-de")
+        classe_de = self._classes_das_chaves([a for a in alvos if ":" not in a])
         saida: list[tuple[str, str] | tuple[str, str, int]] = []
-        for alvo in _ligacao(ficha, "saida", "construido-de", "deriva-de"):
-            classe = alvo.split(":", 1)[0] if ":" in alvo else ""
-            saida.append((classe, alvo))
+        for posicao, alvo in enumerate(alvos):
+            classe = alvo.split(":", 1)[0] if ":" in alvo else classe_de.get(alvo, "")
+            if classe:
+                saida.append((classe, alvo, posicao))
         return saida
+
+    def _classes_das_chaves(self, chaves: list[str]) -> dict[str, str]:
+        """chave humana sem prefixo -> classe, pelas fichas do lote de cada classe do roteiro."""
+        if not chaves:
+            return {}
+        procuradas = set(chaves)
+        achadas: dict[str, str] = {}
+        for classe in _CLASSES_DO_ROTEIRO:
+            for ficha in self._lote(classe):
+                chave = str(ficha.get("chave") or "")
+                for forma in (chave, chave.removeprefix(f"{classe}:")):
+                    if forma in procuradas:
+                        achadas.setdefault(forma, classe)
+            if procuradas <= achadas.keys():
+                break
+        return achadas
 

@@ -176,6 +176,76 @@ def fichas_da_classe(classe: str, leitor: Any = None) -> list[dict[str, Any]]:
     return fichas
 
 
+def chave_existe(chave: str, leitor: Any = None) -> bool:
+    """A chave tem ficha? O `ler` devolve o JSON da ficha ou, nas classes com documento, o documento: os dois provam."""
+    from cliente_io.leitor import SeletorParte
+
+    cli = leitor if leitor is not None else abrir_leitor()
+    resp = _chamar("ler", cli, [chave], seletor=SeletorParte(max_bytes=64))
+    item = _item_da_resposta(resp)
+    if item.get("ok"):
+        return True
+    rec = _recusa_de(item)
+    if str(rec.get("saida") or "") in {"3", "5"} or str(rec.get("codigo") or "") in _CODIGOS_FORA:
+        raise _indisponivel(str(rec.get("cura") or rec.get("codigo")))
+    return False
+
+
+_CODIGOS_FORA = frozenset({"morada-sem-resposta", "tempo-esgotado", "dependencia-indisponivel", "leitor-ocupado"})
+_RESERVADAS = frozenset({"chave", "slug", "classe", "dados", "propriedades", "ligacoes", "criada_em", "declaracao"})
+
+
+def _normalizar_do_lote(item: Mapping[str, Any], classe: str) -> dict[str, Any]:
+    """A ficha do lote na forma da ficha lida: `chave`, `classe`, `dados` e `ligacoes` com `saida` e `chegada`."""
+    chave = str(item.get("chave") or "").strip()
+    if not chave:
+        slug = str(item.get("slug") or "").strip()
+        chave = f"{classe}:{slug}" if slug else ""
+    dados = item.get("dados") if isinstance(item.get("dados"), Mapping) else item.get("propriedades")
+    if not isinstance(dados, Mapping):
+        dados = {k: v for k, v in item.items() if k not in _RESERVADAS}
+    ligs = item.get("ligacoes") if isinstance(item.get("ligacoes"), Mapping) else {}
+    if "saida" in ligs or "chegada" in ligs:
+        ligacoes = {"saida": dict(ligs.get("saida") or {}), "chegada": dict(ligs.get("chegada") or {})}
+    else:
+        ligacoes = {"saida": dict(ligs), "chegada": {}}
+    return {"chave": chave, "classe": classe, "dados": dict(dados), "ligacoes": ligacoes}
+
+
+def fichas_do_lote(classe: str, leitor: Any = None) -> list[dict[str, Any]]:
+    """As fichas da classe inteira pela operacao `ler_fichas_da_classe` (a unica que serve classe com documento).
+
+    Recusa do leitor (arvore antiga, `ato-nao-aceito`, `PF_CONHECIMENTO_RAIZ`) vira `LeitorIndisponivel`, com a causa.
+    """
+    import yaml
+
+    cli = leitor if leitor is not None else abrir_leitor()
+    try:
+        if hasattr(cli, "ler_fichas_da_classe"):
+            resp = cli.ler_fichas_da_classe(_contexto(), classe)
+        else:
+            resp = cli.enviar_pedido(_contexto(), "ler_fichas_da_classe", {"classe": classe})
+    except OSError as exc:
+        raise _indisponivel(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 -- ErroClienteLeitor e afins: o leitor nao respondeu
+        if type(exc).__name__ != "ErroClienteLeitor":
+            raise
+        raise _indisponivel(f"{exc.recusa.codigo}: {exc.recusa.cura}") from exc
+    if not isinstance(resp, Mapping):
+        raise _indisponivel("resposta ilegivel")
+    if resp.get("ok") is False:
+        rec = _recusa_de(resp)
+        # Classe inexistente ou que mora fora do fichário (`card`, no rastreador) não tem lote aqui.
+        if str(rec.get("codigo") or "") in ("classe-inexistente", "classe-fora-do-verbo"):
+            return []
+        raise _indisponivel(f"ler_fichas_da_classe({classe}): {rec.get('codigo') or 'recusa'}: {rec.get('cura') or ''}")
+    corpo = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else resp
+    carregado = yaml.safe_load(str(corpo.get("yaml") or "")) or []
+    if isinstance(carregado, Mapping):
+        carregado = carregado.get("fichas") or carregado.get("classes") or []
+    return [_normalizar_do_lote(i, classe) for i in carregado if isinstance(i, Mapping)]
+
+
 def slugs_das_stacks(leitor: Any = None) -> list[str]:
     """Os slugs das fichas de `stack` (o catálogo de stacks válidas), pela forma `listar`."""
     return sorted({_slug(c) for c in listar_chaves("stack", leitor)})
@@ -272,7 +342,7 @@ def registro_instancias(leitor: Any = None) -> dict[str, dict[str, Any]]:
 def registro_cadencia(leitor: Any = None) -> dict[str, Any]:
     """A cadência da sonda das fichas de `instrumento`: `padrao_s`, `eixos`, `stacks` e `servicos`.
 
-    O eixo é o último segmento da chave do instrumento (rede, ram, vram, cpu). Instrumento ligado por `faz-parte-de`
+    O eixo é o último segmento da chave do instrumento, sem o prefixo `sinal-` (`instrumento:sinal-cpu` → cpu). Instrumento ligado por `faz-parte-de`
     a um serviço (`servico:<stack>:<serviço>`) vale para o serviço, `<stack>/<serviço>`; ligado a uma stack, para a stack.
     """
     cli = leitor if leitor is not None else abrir_leitor()
@@ -281,7 +351,7 @@ def registro_cadencia(leitor: Any = None) -> dict[str, Any]:
     servicos: dict[str, Any] = {}
     for ficha in fichas_da_classe(CLASSE_INSTRUMENTO, cli):
         padrao = _um(_dados(ficha), "padrao-s")
-        eixo = _slug(str(ficha.get("chave") or "")).rsplit(":", 1)[-1]
+        eixo = _slug(str(ficha.get("chave") or "")).rsplit(":", 1)[-1].removeprefix("sinal-")
         if padrao is None or eixo not in EIXOS:
             continue
         pai = _saida(ficha, "faz-parte-de")

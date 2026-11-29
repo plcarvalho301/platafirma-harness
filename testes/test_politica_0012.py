@@ -54,7 +54,11 @@ from projecoes import (  # noqa: E402
 
 
 class _LeitorFalso:
-    """Stub de leitor único que serve lotes YAML por classe e confere o verbo do contexto."""
+    """Stub de leitor único que serve lotes YAML por classe e confere o verbo do contexto.
+
+    A resposta tem a forma do daemon vivo: o lote vem dentro de `resultado`, com as fichas em `fichas` e, no lote de
+    `shape`, as classes em `classes`.
+    """
 
     def __init__(self, fornada: str, fichas_por_classe: dict[str, list[dict[str, Any]]]) -> None:
         self.fornada = fornada
@@ -64,12 +68,15 @@ class _LeitorFalso:
     def ler_fichas_da_classe(self, ctx: Any, classe: str) -> dict[str, Any]:
         self.chamadas.append((str(getattr(ctx, "verbo", "")), classe))
         itens = self.fichas_por_classe.get(classe, [])
+        corpo = {"classes": itens} if classe == "shape" else {"classe": classe, "fichas": itens}
         return {
             "ok": True,
-            "forma": "ler_fichas_da_classe",
-            "classe": classe,
-            "versao": self.fornada,
-            "yaml": yaml.safe_dump(itens, allow_unicode=True, sort_keys=False),
+            "exit_code": 0,
+            "resultado": {
+                "classe": classe,
+                "versao": self.fornada,
+                "yaml": yaml.safe_dump(corpo, allow_unicode=True, sort_keys=False),
+            },
         }
 
 

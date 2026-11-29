@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "lib"))
@@ -34,17 +35,41 @@ def _ficha(chave: str, dados: dict | None = None, saida: dict | None = None, che
 
 
 class LeitorFalso:
-    """`ler` por chave e `listar` por classe sobre um dicionário de fichas; `propriedades` simula o filtro `--prop`."""
+    """`ler` por chave, `listar` por classe e `ler_fichas_da_classe` por classe, na forma do leitor único vivo.
 
-    def __init__(self, fichas: list[dict], rotinas: tuple[str, ...] = ()) -> None:
+    Como o vivo, o `listar` devolve a classe inteira mesmo com filtro; o lote vem dentro de `resultado`, em YAML, com as
+    fichas em `fichas` e, no lote de `shape`, as classes em `classes`; a classe que mora fora do fichário é recusada.
+    """
+
+    def __init__(self, fichas: list[dict], lotes: dict | None = None) -> None:
         self.fichas = {f["chave"]: f for f in fichas}
-        self.rotinas = rotinas
+        # classes com documento: o `ler` devolve o documento, e as fichas so saem no lote da classe
+        self.lotes = lotes or {}
         self.chamadas: list[tuple[str, Any]] = []
+
+    def _documento(self, chave: str) -> bool:
+        nome = chave.split(":", 1)[-1]
+        return chave not in self.fichas and any(
+            nome in {f.get("chave"), f.get("slug")} for lote in self.lotes.values() for f in lote)
+
+    def ler_fichas_da_classe(self, _ctx: Any, classe: str) -> dict:
+        self.chamadas.append(("lote", classe))
+        if classe == "card":
+            return {"ok": False, "exit_code": 1, "recusa": {
+                "codigo": "classe-fora-do-verbo", "saida": 1,
+                "cura": "a classe 'card' mora em 'rastreador' e não é servida pelo fichário do banco"}}
+        corpo = {"classes": self.lotes.get(classe, [])} if classe == "shape" else {
+            "classe": classe, "fichas": self.lotes.get(classe, [])}
+        return {"ok": True, "exit_code": 0, "resultado": {
+            "classe": classe, "versao": "v1", "yaml": yaml.safe_dump(corpo, allow_unicode=True)}}
 
     def ler(self, _ctx: Any, chaves: Any, **_kw: Any) -> dict:
         self.chamadas.append(("ler", tuple(chaves)))
         itens = []
         for chave in chaves:
+            if self._documento(chave):
+                itens.append({"ok": True, "resultado": {"chave": chave, "conteudo": "# documento", "parcial": False}})
+                continue
             ficha = self.fichas.get(chave)
             if ficha is None:
                 itens.append({"ok": False, "recusa": {"codigo": "termo-nao-casou", "saida": 1}})
@@ -55,11 +80,9 @@ class LeitorFalso:
         return {"ok": True, "exit_code": 0, "resultados": itens}
 
     def listar(self, _ctx: Any, classe: str, *, filtros: Any = (), **_kw: Any) -> dict:
-        self.chamadas.append(("listar", classe))
-        if classe == "shape":
-            chaves = ["shape:motor", "shape:missao"]
-        elif filtros:
-            chaves = [c for c in self.rotinas if c.startswith(f"{classe}:")]
+        self.chamadas.append(("listar", classe, tuple(filtros)))
+        if classe in self.lotes:
+            chaves = [f.get("chave") or f.get("slug") for f in self.lotes[classe]]
         else:
             chaves = [c for c in self.fichas if c.startswith(f"{classe}:")]
         return {"ok": True, "resultado": {"classe": classe, "versao": "v1", "total": len(chaves),
@@ -71,6 +94,7 @@ class LeitorFora:
         raise _fora()
 
     listar = ler
+    ler_fichas_da_classe = ler
 
 
 def _fora() -> ErroClienteLeitor:
@@ -136,10 +160,12 @@ def test_leitor_fora_nomeia_o_leitor_e_nao_cai_para_arquivo(monkeypatch: pytest.
 
 def test_cadencia_das_fichas_de_instrumento() -> None:
     fichas = [
-        _ficha("instrumento:sonda:rede", {"padrao-s": [60]}),
-        _ficha("instrumento:sonda:ram", {"padrao-s": [120]}),
-        _ficha("instrumento:busca:ram", {"padrao-s": [300]}, saida={"faz-parte-de": ["servico:busca:motor-busca"]}),
-        _ficha("instrumento:busca:cpu", {"padrao-s": [180]}, saida={"faz-parte-de": ["stack:busca"]}),
+        # a forma das fichas vivas: instrumento:sinal-<eixo>, ligado ao componente:verbo-sinal
+        _ficha("instrumento:sinal-rede", {"padrao-s": [60]}, saida={"faz-parte-de": ["componente:verbo-sinal"]}),
+        _ficha("instrumento:sinal-ram", {"padrao-s": [120]}, saida={"faz-parte-de": ["componente:verbo-sinal"]}),
+        _ficha("instrumento:detector-morte", {"padrao-s": [60]}),
+        _ficha("instrumento:busca:sinal-ram", {"padrao-s": [300]}, saida={"faz-parte-de": ["servico:busca:motor-busca"]}),
+        _ficha("instrumento:busca:sinal-cpu", {"padrao-s": [180]}, saida={"faz-parte-de": ["stack:busca"]}),
     ]
     reg = cadencia.carregar(LeitorFalso(fichas))
     assert reg["padrao_s"] == 60
@@ -152,7 +178,7 @@ def test_cadencia_das_fichas_de_instrumento() -> None:
 
 def test_cadencia_recusa_intervalo_que_nao_e_multiplo_de_um_minuto() -> None:
     with pytest.raises(cadencia.RegistroInvalido):
-        cadencia.carregar(LeitorFalso([_ficha("instrumento:sonda:ram", {"padrao-s": [90]})]))
+        cadencia.carregar(LeitorFalso([_ficha("instrumento:sinal-ram", {"padrao-s": [90]})]))
 
 
 def test_slugs_das_stacks_vem_das_fichas_de_stack() -> None:
@@ -161,22 +187,40 @@ def test_slugs_das_stacks_vem_das_fichas_de_stack() -> None:
 
 
 def test_ligacoes_da_abertura_leem_pelo_leitor() -> None:
-    fichas = [
-        _ficha("persona:ti", saida={"postura-preferencial": ["postura:vigilante"]}),
-        _ficha("cenario:novo", saida={"ativa": ["circunstancia:inicio"]}),
-        _ficha("roteiro:porta", saida={"construido-de": ["persona:ti", "capacidade:operacao"]}),
-        _ficha("missao:ronda", chegada={"dispara": ["gatilho:manha", "persona:ti"]}, saida={"produz": ["capacidade:operacao"]}),
-    ]
-    lig = postura_casa.Ligacoes(LeitorFalso(fichas, rotinas=("missao:ronda",)))
+    # a chave humana nem sempre leva a classe: persona `ti`, postura `vigilante`; essas classes tem documento
+    # a ligação de um alvo só chega como texto, e a de vários como lista; o mesmo vale para o atributo
+    lotes = {
+        "shape": [
+            {"slug": "motor", "restricoes": [{"propriedade": "enderecos"}]},
+            {"slug": "missao", "mae": "processo", "restricoes": [{"propriedade": "entrega"}]},
+        ],
+        "persona": [{"chave": "ti", "ligacoes": {"postura-preferencial": "vigilante"}}],
+        "postura": [{"chave": "vigilante"}],
+        "cenario": [{"chave": "novo", "ligacoes": {"ativa": ["inicio"]}}],
+        "missao": [
+            {"chave": "missao:ronda", "dados": {"entrega": "rotina"}, "ligacoes": {"produz": "capacidade:operacao"}},
+            {"chave": "missao:avulsa", "dados": {"entrega": "sob-demanda"}},
+        ],
+        "gatilho": [{"chave": "manha", "ligacoes": {"saida": {"dispara": ["ronda"]}, "chegada": {}}}],
+    }
+    fichas = [_ficha("roteiro:porta", saida={"construido-de": ["ti", "vigilante"]})]
+    leitor = LeitorFalso(fichas, lotes=lotes)
+    lig = postura_casa.Ligacoes(leitor)
     assert lig.perfil("ti") == "vigilante"
     assert lig.perfil("desconhecida") is None
     assert lig.ativadas(["novo", "outro"]) == {"novo": "inicio"}
-    assert lig.fichas_existentes(["persona:ti", "persona:fantasma"]) == {"persona:ti"}
-    assert lig.construido_de("porta") == [("persona", "persona:ti"), ("capacidade", "capacidade:operacao")]
+    assert lig.fichas_existentes(["ti", "fantasma"]) == {"ti"}
+    assert lig.construido_de("porta") == [("persona", "ti", 0), ("postura", "vigilante", 1)]
     [processo] = lig.processos_de_rotina()
     assert processo.chave == "missao:ronda"
     assert processo.gatilhos == ("gatilho:manha",)
     assert processo.produz == ("capacidade:operacao",)
+    # só desce ao lote da classe que declara `entrega`: `motor` não se lê
+    assert ("lote", "motor") not in leitor.chamadas
+
+
+def test_lote_de_classe_fora_do_fichario_vem_vazio() -> None:
+    assert fo.fichas_do_lote("card", LeitorFalso([])) == []
 
 
 def test_abertura_sem_leitor_levanta_sem_banco() -> None:
