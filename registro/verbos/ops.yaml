@@ -1,0 +1,253 @@
+verbo: ops
+resumo: leva revisões da main ao ar, despacha a esteira e opera stacks e releases
+
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê release, arquivo servido, instância, telemetria, artefato de pipeline ou execução
+    uso:
+      - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> <caminho>> [--linhas <faixa>] [--json]"
+      - "ops ler instancia <alvo> [--json]"
+      - "ops ler telemetria <alvo> [--linhas <n>] [--json]"
+      - "ops ler fichario pipeline <slug> [--json]"
+      - "ops ler execucao <chave> [--json]"
+    flags:
+      - flag: "--linhas <faixa>"
+        resumo: fatia linhas da leitura de arquivo ou logs
+      - flag: "--offset <bytes>"
+        resumo: desloca o início da leitura em bytes
+      - flag: "--max-bytes <n>"
+        resumo: limita bytes devolvidos na leitura
+      - flag: "--inteiro"
+        resumo: lê o conteúdo completo até o teto
+      - flag: "--numerar"
+        resumo: prefixa cada linha com seu número
+      - flag: "--json"
+        resumo: emite o resultado estruturado em JSON
+    subcomandos:
+      - arvore-da-release
+      - instancia
+      - telemetria
+      - fichario
+      - execucao
+    exemplo: "ops ler execucao exec-123 --json"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista releases servidas, arquivos, instâncias, telemetria ou artefatos de pipeline
+    uso:
+      - "ops listar arvore-da-release [release|<familia> [<prefixo>]] [--json]"
+      - "ops listar instancia [<alvo>] [--json]"
+      - "ops listar telemetria [<eixo>] [--json]"
+      - "ops listar fichario [pipeline|job|automacao] [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite a listagem estruturada em JSON
+    subcomandos:
+      - arvore-da-release
+      - instancia
+      - telemetria
+      - fichario
+    exemplo: "ops listar arvore-da-release release"
+
+  - nome: verificar
+    ato_catalogo: verificar
+    escrita: false
+    resumo: verifica árvore, release ou instância contra régua explícita (herda leitura do ops)
+    uso:
+      - "ops verificar [<substrato>] <alvo> --regua <chave> [--regua <chave>...] [--json]"
+    flags:
+      - flag: "--regua <chave>"
+        resumo: chave da régua de verificação (gabarito:<slug> ou teste:<slug>)
+      - flag: "--json"
+        resumo: emite o veredito ou laudo estruturado em JSON
+    exemplo: "ops verificar repositorio:platafirma-harness --regua gabarito:antipadroes-de-codigo --json"
+
+  - nome: despachar
+    ato_catalogo: despachar
+    escrita: true
+    resumo: despacha pipeline compilado com pré-autorização e reações declaradas
+    uso:
+      - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
+    flags:
+      - flag: "--param <chave>=<valor>"
+        resumo: passa parâmetro nomeado ao pipeline
+      - flag: "--fan-out <n>"
+        resumo: dispara n execuções paralelas até o teto declarado
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência da execução
+      - flag: "--json"
+        resumo: emite o retorno ou envelope de parada em JSON
+    exemplo: "ops despachar pipeline esteira --param repositorio=platafirma-harness --param card=4500"
+
+  - nome: promover
+    ato_catalogo: despachar
+    escrita: true
+    resumo: promove revisão da main até a produção atualizando o current servido
+    uso:
+      - "ops promover arvore-da-release release:<stack>:<sha> [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover <familia> [<sha>] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+    flags:
+      - flag: "--reconstruir"
+        resumo: recompila artefatos, venvs e stacks sobre a revisão já em current
+      - flag: "--aceitar-suite-indisponivel"
+        resumo: autoriza promoção quando a suíte retorna saída 5 (indeterminável)
+      - flag: "--confirmar-lotes"
+        resumo: confirma lotes pendentes ao promover platafirma-conhecimento
+    exemplo: "ops promover arvore-da-release release:harness:87debb6"
+
+  - nome: subir
+    ato_catalogo: despachar
+    escrita: true
+    resumo: converge a implantação de uma stack declarada no host
+    uso:
+      - "ops subir instancia stack:<slug> [<args-compose>...]"
+      - "ops subir <stack> [<args-compose>...]"
+    exemplo: "ops subir instancia stack:core"
+
+  - nome: reiniciar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: reinicia contêiner, serviço ou unit de usuário da stack
+    uso:
+      - "ops reiniciar instancia stack:<slug> [<servico>] [--nao-esperar]"
+      - "ops reiniciar <alvo> [--nao-esperar]"
+    flags:
+      - flag: "--nao-esperar"
+        resumo: retorna sem aguardar estabilização
+    exemplo: "ops reiniciar instancia stack:core"
+
+  - nome: derrubar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: derruba os serviços de uma stack declarada no host
+    uso:
+      - "ops derrubar instancia stack:<slug> [<args-compose>...]"
+      - "ops derrubar <stack> [<args-compose>...]"
+    exemplo: "ops derrubar instancia stack:core"
+
+  - nome: limpar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: limpa sobras não declaradas de instância ou árvores de release fora de uso
+    uso:
+      - "ops limpar arvore-da-release [--ver]"
+      - "ops limpar instancia <alvo> [--ver]"
+      - "ops limpar logs|quarentena|jobs|fossil|imagens|cache [<args>...]"
+    flags:
+      - flag: "--ver"
+        resumo: lista o que seria removido sem alterar o disco
+      - flag: "--so-jobs"
+        resumo: restringe limpeza fossil às units platafirma-job-*
+      - flag: "--dias <n>"
+        resumo: idade mínima em dias na limpeza
+    subcomandos:
+      - arvore-da-release
+      - instancia
+      - logs
+      - quarentena
+      - jobs
+      - fossil
+      - imagens
+      - cache
+    exemplo: "ops limpar arvore-da-release --ver"
+
+  - nome: migrar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: aplica migração SQL transacional ou rotaciona senha de banco declarado
+    uso:
+      - "ops migrar banco:<slug> release:<stack>:<sha>"
+      - "ops migrar aplicar|bancos|senha [<args>...]"
+    flags:
+      - flag: "--rotacionar"
+        resumo: substitui senha existente no cofre e no banco
+    subcomandos:
+      - aplicar
+      - bancos
+      - senha
+    exemplo: "ops migrar bancos"
+
+  - nome: expurgar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: remove árvores de release, venvs e imagens fósseis fora do current
+    uso:
+      - "ops expurgar [--ver]"
+    flags:
+      - flag: "--ver"
+        resumo: lista o que sairia do disco sem apagar nada
+    exemplo: "ops expurgar --ver"
+
+exemplos:
+  - "ops listar arvore-da-release release"
+  - "ops despachar pipeline esteira --param repositorio=platafirma-harness --param card=4500"
+
+variantes:
+  status: listar
+  ver: ler
+  checar: verificar
+
+codigos:
+  - codigo: ato-nao-servido
+    saida: 1
+    regra: O ato foi declarado no verbo ops mas sua peça em bin/_ops/<ato>.sh ainda não foi instalada.
+    cura: Aguarde a entrega da peça ou consulte a ajuda do ato.
+    proximo: "ops listar arvore-da-release release"
+  - codigo: artefato-ausente
+    saida: 1
+    regra: O pipeline precisa ter artefato compilado em registro/pipelines/<slug>.yaml antes de rodar.
+    cura: Corrija a configuração do pipeline e promova a release para gerar o artefato.
+    proximo: "ops listar fichario pipeline"
+  - codigo: guarda-alvo-ou-regua-inexistente
+    saida: 1
+    regra: O alvo ou a régua pedidos na guarda precisam existir no catálogo ou na árvore.
+    cura: Confira a chave do alvo e da régua antes de repetir.
+    proximo: "ops verificar --help"
+  - codigo: guarda-chamada-invalida
+    saida: 2
+    regra: A chamada da guarda precisa cumprir a gramática do verificar.
+    cura: Ajuste a declaração da guarda na configuração do pipeline.
+    proximo: "ops verificar --help"
+  - codigo: guarda-servico-divergente
+    saida: 2
+    regra: O veredito precisa vir do serviço declarado na guarda.
+    cura: Confira o serviço configurado na guarda e repita.
+    proximo: "ops despachar --help"
+  - codigo: guarda-recusou
+    saida: 2
+    regra: Uma guarda devolveu veredito não sob reação para e barrou o pipeline.
+    cura: Corrija os apontamentos bloqueantes no alvo e reenvie o pipeline.
+    proximo: "ops despachar --help"
+  - codigo: guarda-inconclusiva
+    saida: 2
+    regra: Uma guarda devolveu não-sei fora da catraca sob reação para.
+    cura: Resolva a causa da inconclusão no alvo ou ambiente e repita.
+    proximo: "ops despachar --help"
+  - codigo: guarda-indisponivel
+    saida: 3
+    regra: O serviço da guarda não respondeu; nenhuma saída 1 a 5 conta como conforme.
+    cura: Restabeleça o serviço da guarda e repita com o mesmo pedido.
+    proximo: "ops listar instancia"
+  - codigo: guarda-acesso-negado
+    saida: 4
+    regra: A política de acesso negou a execução da guarda ao sujeito.
+    cura: Peça ao dono a concessão necessária no acesso.
+    proximo: "ops despachar --help"
+  - codigo: guarda-indeterminavel
+    saida: 5
+    regra: A coleta ou exigência da guarda foi interrompida antes do fim.
+    cura: Repita o pipeline com o mesmo pedido após verificar o ambiente.
+    proximo: "ops despachar --help"
+  - codigo: guarda-contrato-desconhecido
+    saida: 5
+    regra: A guarda devolveu retorno --json em versão desconhecida.
+    cura: Alinhe a versão do serviço da guarda ao contrato esperado.
+    proximo: "ops verificar --help"
+  - codigo: troca-parcial
+    saida: 5
+    regra: A convergência de produção foi interrompida no meio da promoção.
+    cura: Corrija a causa e repita a promoção pela main.
+    proximo: "ops promover --help"

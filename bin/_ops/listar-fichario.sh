@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# listar-fichario.sh — listagem de artefatos compilados de pipeline ou fichas operacionais (story #4500).
+
+ops_listar_fichario() {
+  local como_json=0
+  local -a pos=()
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      --) shift; while [ $# -gt 0 ]; do pos+=("$1"); shift; done ;;
+      -*) ajuda_recusar_flag ops listar "$1" ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+
+  local classe="${pos[0]:-pipeline}"
+  if [ "$classe" = "pipeline" ]; then
+    local harness_dir="${PF_HARNESS_DIR:-$AQUI/..}"
+    local pasta="$harness_dir/registro/pipelines"
+    local py
+    py="$(_ops_python)" || ops_recusar 3 \
+      "dependencia-sem-resposta" \
+      "ops listar fichario" \
+      "python" \
+      "listagem de pipelines exige interpretador Python" \
+      "verifique o venv do harness" \
+      "ops listar --help"
+    "$py" - "$pasta" "$como_json" <<'PY'
+import json, sys
+from pathlib import Path
+
+pasta = Path(sys.argv[1])
+como_json = sys.argv[2] == "1"
+slugs = sorted(p.stem for p in pasta.glob("*.yaml")) if pasta.is_dir() else []
+chaves = [f"pipeline:{s}" for s in slugs]
+if como_json:
+    print(json.dumps({"pipelines": chaves, "total": len(chaves)}, ensure_ascii=False))
+else:
+    for ch in chaves:
+        print(ch)
+PY
+    return 0
+  fi
+
+  if [ -x "$AQUI/busca" ]; then
+    if [ "$como_json" -eq 1 ]; then
+      exec "$AQUI/busca" listar "$classe" --json
+    fi
+    exec "$AQUI/busca" listar "$classe"
+  fi
+  ops_recusar 3 \
+    "dependencia-sem-resposta" \
+    "ops listar fichario" \
+    "$classe" \
+    "listagem da classe '$classe' depende do verbo busca" \
+    "verifique o verbo busca na release do harness" \
+    "busca listar $classe"
+}

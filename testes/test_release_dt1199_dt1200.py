@@ -10,6 +10,8 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 BIN_RELEASE = RAIZ / "bin" / "release"
+BIN_OPS = RAIZ / "bin" / "ops"
+RELEASE_LIB = RAIZ / "bin" / "_ops" / "_release_lib.sh"
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -55,13 +57,13 @@ def test_dt1199_espera_reinicio_pendente_da_porta_ate_novo_timestamp(tmp_path: P
     )
     systemctl_stub.chmod(0o755)
 
-    # Extrai e testa a função esperar_reinicio_pendente_porta diretamente do bin/release
+    # Extrai e testa a função esperar_reinicio_pendente_porta diretamente do _release_lib.sh
     script = (
         "set -euo pipefail\n"
         f"PONTOS='{pontos}'\n"
         "PF_PORTA_REINICIO_ESPERA=10\n"
         "PF_PORTA_REINICIO_PASSO=0.05\n"
-        f"eval \"$(sed -n '/^esperar_reinicio_pendente_porta()/,/^}}/p' '{BIN_RELEASE}')\"\n"
+        f"eval \"$(sed -n '/^esperar_reinicio_pendente_porta()/,/^}}/p' '{RELEASE_LIB}')\"\n"
         "esperar_reinicio_pendente_porta\n"
     )
     env = dict(os.environ)
@@ -139,21 +141,9 @@ def test_dt1200_promover_retoma_etapa_pendente_quando_current_ja_trocou(tmp_path
         }
     )
 
-    # 1) --ensaio reconhece a etapa pendente e sai 0 (antes saía 1 "nada a mover")
-    r_ensaio = subprocess.run(
-        [str(BIN_RELEASE), "promover", "platafirma-demo", sha2, "--ensaio"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    assert r_ensaio.returncode == 0, f"rc={r_ensaio.returncode} stderr={r_ensaio.stderr!r} stdout={r_ensaio.stdout!r}"
-    assert "retomando etapa: fechamento" in r_ensaio.stdout
-    assert etapa_arq.exists()
-
-    # 2) Execução real retoma, conclui e limpa etapa_pendente
+    # 1) Execução real via ops promover retoma, conclui e limpa etapa_pendente
     r_real = subprocess.run(
-        [str(BIN_RELEASE), "promover", "platafirma-demo", sha2],
+        [str(BIN_OPS), "promover", "platafirma-demo", sha2],
         env=env,
         capture_output=True,
         text=True,
@@ -163,9 +153,9 @@ def test_dt1200_promover_retoma_etapa_pendente_quando_current_ja_trocou(tmp_path
     assert "retomando etapa: fechamento" in r_real.stdout
     assert not etapa_arq.exists()
 
-    # 3) Repetição após concluído volta a sair 1 ("já no ar, nada a mover")
+    # 2) Repetição após concluído volta a sair 1 ("já no ar, nada a mover")
     r_pos = subprocess.run(
-        [str(BIN_RELEASE), "promover", "platafirma-demo", sha2, "--ensaio"],
+        [str(BIN_OPS), "promover", "platafirma-demo", sha2],
         env=env,
         capture_output=True,
         text=True,
