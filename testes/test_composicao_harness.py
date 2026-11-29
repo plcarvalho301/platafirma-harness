@@ -16,7 +16,7 @@ from suite.esteira import DubleExecutorIsolado  # noqa: E402
 from suite.executor import OpcoesExecucaoTeste  # noqa: E402
 from suite.motor import julgar_laudo  # noqa: E402
 from verificador.agregador import agregar_vereditos  # noqa: E402
-from verificador.executores.gabarito import executar_gabarito  # noqa: E402
+from verificador.executores.gabarito import _importar_servico_lint, executar_gabarito  # noqa: E402
 from verificador.executores.teste import _traduzir_veredito_teste, executar_teste  # noqa: E402
 from verificador.tipos import (  # noqa: E402
     MOTOR_SUITE_TESTES,
@@ -130,7 +130,23 @@ def test_composicao_harness_lint_executor_e_suite_no_mesmo_processo(tmp_path: Pa
         host="casa",
         stack="harness",
     )
+    servico_lint = _importar_servico_lint()
+
+    def _lint_embarcado(chaves, alvos_lint, *, prazo_s: float = 60.0):
+        return servico_lint.julgar(
+            chaves,
+            alvos_lint,
+            prazo_s=prazo_s,
+            ambiente="casa/harness",
+            listas_reguas={"antipadroes-de-codigo": {"titulo": "Antipadrões", "revisao": "rev1", "criterios": []}},
+            executor_detector=lambda _c, _s, _a: ([], "rev1"),
+            gravador_contexto=grav,
+            sujeito="engenharia",
+            sessao="sessao-comp",
+        )
+
     amb = AmbienteVerificacao(
+        executor_lint=_lint_embarcado,
         executor_isolado=duble,
         delegador_suite=_DelegadorSuiteEmProcesso(amb_base),
         gravador_contexto=grav,
