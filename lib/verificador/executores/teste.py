@@ -51,9 +51,14 @@ def _traduzir_veredito_teste(vt: VereditoTeste, versao_regua: str = "") -> Vered
         apontamentos=traduzir_apontamentos(vt.apontamentos),
         modo=vt.modo,
         quesito=vt.quesito,
+        chave=vt.chave,
         motor=vt.motor,
         versao_servico=vt.versao_servico,
         versao_regua=versao_regua,
+        contexto=vt.contexto,
+        metodo=vt.metodo,
+        reutilizavel=vt.reutilizavel,
+        motivo_sem_reuso=vt.motivo_sem_reuso,
     )
 
 
@@ -152,6 +157,12 @@ def executar_teste(
             executor_isolado=ambiente.executor_isolado,
             prazo_s=resta,
             ficha_confirmada=True,
+            versao_alvo=alvo.versao,
+            versao_ficha=regua.versao,
+            gravador_contexto=ambiente.gravador_contexto,
+            sujeito=ambiente.sujeito,
+            sessao=ambiente.sessao,
+            ambiente=ambiente.ambiente_chave,
         )
         try:
             vt = julgar_ficha(regua.chave, raiz, opcoes=opcoes)

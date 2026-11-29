@@ -552,3 +552,126 @@ def test_separa_destinatarios_e_reconcilia_pel_sem_nameerror_prefixo_bot(monkeyp
     monkeypatch.setattr(streams, "_pares_respondidos_no_stream", lambda _rc, _p, _rem: set())
     vivas = streams._reconcilia_pel_respondidas(rc, "engenharia")
     assert [m["msgid"] for m in vivas] == ["1-0", "2-0"]
+
+
+def test_quem_dono_com_cita_e_destinatario_preservados(casa_fake, malha_espia):
+    stub = _EventosStub()
+    try:
+        res = _rodar(
+            [
+                "enviar",
+                "componente:eventos",
+                "--tipo", "decisao",
+                "--quem", "dono",
+                "--cita", "conversa:sessao-4490",
+                "--destinatario", "dados",
+                "--destinatario", "produto",
+                "--destinatario", "dados",
+                "--etiqueta", "capacidade:mensageria",
+                "--corpo", "Preferência situada do dono na fita.",
+            ],
+            _Ambiente(
+                casa=casa_fake,
+                malha_port=malha_espia.port,
+                eventos_url=stub.url,
+                credencial=_credencial_fixture(),
+                cadeira="dados",
+                sessao="sessao-4490",
+            ),
+        )
+    finally:
+        stub.fechar()
+
+    assert res.returncode == 0, res.stderr
+    assert malha_espia.conexoes == 0
+    origem = res.stdout.strip()
+    m = RE_ORIGEM.fullmatch(origem)
+    assert m is not None
+    assert m.group(2) == "dados"
+    ev = stub.chamadas[0]["body"]["eventos"][0]
+    assert ev["produtor"] == "harness:fila"
+    assert ev["quem"] == "dono"
+    assert ev["cita"] == "conversa:sessao-4490"
+    assert ev["destinatarios"] == ["dados", "produto"]
+    assert ev["sobre"] == "dados"
+    assert ev["correlacao"] == "sessao-4490"
+    assert ev["tipo_de_mensagem"] == "decisao"
+
+
+def test_quem_porta_com_apoio_e_propria_cadeira_sem_cita(casa_fake, malha_espia):
+    stub = _EventosStub()
+    cred = _credencial_fixture()
+    try:
+        res_porta = _rodar(
+            [
+                "enviar",
+                "componente:eventos",
+                "--quem", "porta",
+                "--apoio", "ev-giro-1",
+                "--destinatario", "persona:busca",
+                "--ref", "sessao:sessao-4490",
+                "--corpo", "A sessão chamou ferramenta de outra cadeira.",
+            ],
+            _Ambiente(casa=casa_fake, malha_port=malha_espia.port, eventos_url=stub.url, credencial=cred),
+        )
+        res_propria = _rodar(
+            [
+                "enviar",
+                "componente:eventos",
+                "--quem", "persona:engenharia",
+                "--destinatario", "engenharia",
+                "--corpo", "Observação da própria cadeira sem citação.",
+            ],
+            _Ambiente(casa=casa_fake, malha_port=malha_espia.port, eventos_url=stub.url, credencial=cred),
+        )
+    finally:
+        stub.fechar()
+
+    assert res_porta.returncode == 0, res_porta.stderr
+    assert res_propria.returncode == 0, res_propria.stderr
+    ev_porta = stub.chamadas[0]["body"]["eventos"][0]
+    assert ev_porta["quem"] == "porta"
+    assert ev_porta["apoios"] == ["ev-giro-1"]
+    assert ev_porta["destinatarios"] == ["persona:busca"]
+    assert ev_porta["sobre"] == "sessao:sessao-4490"
+    ev_propria = stub.chamadas[1]["body"]["eventos"][0]
+    assert ev_propria["quem"] == "engenharia"
+    assert ev_propria["destinatarios"] == ["engenharia"]
+    assert ev_propria["sobre"] == "engenharia"
+    assert malha_espia.conexoes == 0
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["enviar", "componente:eventos", "--quem", "dono", "--corpo", "Sem cita."],
+        ["enviar", "componente:eventos", "--quem", "produto", "--corpo", "Outro sem cita."],
+        ["enviar", "componente:eventos", "--quem", "porta", "--corpo", "Porta sem apoio."],
+        ["enviar", "componente:eventos", "--quem", "   ", "--corpo", "Quem vazio."],
+        ["enviar", "componente:eventos", "--quem", "q" * 513, "--cita", "c", "--corpo", "Quem longo."],
+        ["enviar", "componente:eventos", "--destinatario", "   ", "--corpo", "Dest vazio."],
+        ["enviar", "componente:eventos", "--destinatario", "texto livre invalido", "--corpo", "Dest livre."],
+        ["enviar", "componente:eventos", "--destinatario", "persona:" + "x" * 510, "--corpo", "Dest longo."],
+        ["enviar", "dados", "--quem", "dono", "--cita", "c", "--corpo", "Flag em caixa Valkey."],
+        ["enviar", "dados", "--destinatario", "dados", "--corpo", "Flag dest em caixa Valkey."],
+    ],
+)
+def test_erros_de_borda_quem_e_destinatario_saem_2(casa_fake, malha_espia, args):
+    stub = _EventosStub()
+    try:
+        res = _rodar(
+            args,
+            _Ambiente(
+                casa=casa_fake,
+                malha_port=malha_espia.port,
+                eventos_url=stub.url,
+                credencial=_credencial_fixture(),
+                cadeira="engenharia",
+            ),
+        )
+    finally:
+        stub.fechar()
+
+    assert res.returncode == 2, f"esperava 2, recebi {res.returncode}: stderr={res.stderr!r}"
+    assert malha_espia.conexoes == 0
+    assert len(stub.chamadas) == 0
