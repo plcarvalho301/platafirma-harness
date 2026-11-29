@@ -1459,6 +1459,17 @@ cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   "$STACK_AJUDANTE" compose "$stack" "$acao" "$@"
 }
 
+cmd_stack_derrubar_dev() {  # $1=stack
+  exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-derrubar}" || return $?
+  exigir_stack_ajudante || return $?
+  local stack="${1:-}"
+  [ -n "$stack" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-derrubar}" --regra "derrubar exige <stack>"
+  local suf=""
+  [ -n "${PF_SUJEITO:-}" ] && suf=" sujeito=$PF_SUJEITO"
+  printf 'stack:     %s → %s derrubar-dev %s%s\n' "$stack" "$(basename "$STACK_AJUDANTE")" "$stack" "$suf"
+  "$STACK_AJUDANTE" derrubar-dev "$stack"
+}
+
 # `infra medir <eixo> [--json]` — os eixos do host lidos por ato. Cada
 # eixo é um sub-ato de bin/_infra/, chamado por exec, como a limpeza; hoje `rede`, `ram`, `vram` e `cpu`. O ato só lê (não grava
 # série, não reinicia túnel) e não exige PF_SUJEITO. O código de saída é o do eixo: 0 lido, 5 não consegui olhar.
