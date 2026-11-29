@@ -525,7 +525,15 @@ def _c5(ctx: Contexto) -> list[Achado]:
     return achados
 
 
-_RE_MEDIDA_CASO = re.compile(r"[\w.-]+@|\bspec\b", re.IGNORECASE)
+# DT #1363: vocabulário da casa nova — chaves de inventário (<feature>.<p|r|d><n>),
+# seção Fora, chave lógica (<classe>:<slug>) ou âncora de repositório (repo@...),
+# em vez dos fósseis da casa velha (`spec`, `arq:`, `org:`, `ont:`).
+_RE_CHAVE_CASA_NOVA = (
+    r"(?:\b\d+\.[prd]\d+\b"
+    r"|\bFora\b"
+    r"|(?!https?://)(?!(?:arq|org|ont):\d+\b)\b[a-z][a-z0-9-]*:[a-z0-9][a-z0-9._-]*\b)"
+)
+_RE_MEDIDA_CASO = re.compile(rf"[\w.-]+@|{_RE_CHAVE_CASA_NOVA}", re.IGNORECASE)
 
 
 def _c7(ctx: Contexto) -> list[Achado]:
@@ -535,17 +543,24 @@ def _c7(ctx: Contexto) -> list[Achado]:
             continue
         i = c.linha_com("Caso:")
         if i is None:
-            achados.append((ctx.arquivo_comentario(c), 1, "buraco sem linha «Caso:»"))
-        elif not _RE_MEDIDA_CASO.search(c.linhas[i - 1]):
-            achados.append((ctx.arquivo_comentario(c), i, "«Caso:» sem repo@ nem nome de spec"))
+            if c.linha_com("Tamanho:") is None:
+                achados.append((ctx.arquivo_comentario(c), 1, "buraco sem linha «Caso:»"))
+        else:
+            apos_caso = c.linhas[i - 1].split(":", 1)[1] if ":" in c.linhas[i - 1] else c.linhas[i - 1]
+            if not _RE_MEDIDA_CASO.search(apos_caso):
+                achados.append(
+                    (ctx.arquivo_comentario(c), i, "«Caso:» sem medida (repo@, <feature>.<p|r|d><n>, Fora ou <classe>:<slug>)")
+                )
     return achados
 
 
 # --- F · formalizacao (o que se le no card) -------------------------------
 
 _RE_DESTINO = re.compile(
-    r"\b[DR]\d+\b|\b(?:spec|adr|guia|padr[aã]o|levantamento|lista|styleguide|anexo|skill|runbook"
-    r"|benchmark|parecer)\b|\b(?:arq|org|ont):\d+", re.IGNORECASE)
+    rf"[\w.-]+@|{_RE_CHAVE_CASA_NOVA}|\b[DR]\d+\b"
+    r"|\b(?:adr|guia|padr[aã]o|levantamento|lista|styleguide|anexo|skill|runbook|benchmark|parecer)\b",
+    re.IGNORECASE,
+)
 
 
 def _f2(ctx: Contexto) -> list[Achado]:
