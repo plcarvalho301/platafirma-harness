@@ -501,7 +501,7 @@ def arvore(tmp_path):
     shutil.copytree(REPO_RAIZ / "bin" / "_ops", raiz / "bin" / "_ops")
     shutil.copy2(REPO_RAIZ / "lib" / "raizes.sh", raiz / "lib" / "raizes.sh")
     shutil.copytree(REPO_RAIZ / "lib" / "ajuda", raiz / "lib" / "ajuda")
-    shutil.copytree(REPO_RAIZ / "lib" / "leitura", raiz / "lib" / "leitura")
+    shutil.copytree(REPO_RAIZ / "lib" / "cliente_io", raiz / "lib" / "cliente_io")
     shutil.copytree(REPO_RAIZ / "registro", raiz / "registro")
     return raiz
 

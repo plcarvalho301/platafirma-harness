@@ -1,6 +1,6 @@
 """conteudos — leitura de alvos e fichário sob um único retrato de leitura (card #4454).
 
-Usa `Retrato` e `resolvedor` de `lib/leitura/` para ler fichas e réguas numa única transação
+Usa `Retrato` de `lib/cliente_io/` e `catalogo_db` de `lib/busca/` para ler fichas e réguas numa única transação
 REPEATABLE READ READ ONLY por chamada, respeitando o teto de quatro conexões do papel de leitura.
 """
 from __future__ import annotations
@@ -10,9 +10,9 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from leitura.recusa import Recusa
-from leitura.resolvedor import SQL_FICHA_INTEIRA, caminho_do_molde, ficha_da_chave
-from leitura.retrato import Retrato
+from busca.catalogo_db import SQL_FICHA_INTEIRA, caminho_do_molde, ficha_da_chave
+from cliente_io.recusa import Recusa
+from cliente_io.retrato import Retrato
 
 from .tipos import AlvoVerificado, LeitorFichario, PedidoVerificacao, ReguaFicha
 

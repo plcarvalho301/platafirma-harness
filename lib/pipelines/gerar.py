@@ -44,12 +44,12 @@ except ModuleNotFoundError:  # pragma: no cover - python do sistema sem PyYAML n
     raise
 
 try:
-    from terceiros_olaria import (
-        OLARIA_URL_PADRAO,
-        OlariaIndisponivel,
-        _consultar_classe,
-        _ler_segredo,
+    from projecoes.compilador import (
+        _abrir_cliente_leitor,
+        _contexto_compilador,
+        _ler_classe_pelo_leitor,
     )
+    from terceiros_olaria import OlariaIndisponivel
 except BaseException as _exc_imp:  # pragma: no cover
     sys.stderr.write(f"release: pipelines erro import ({sys.executable}): {type(_exc_imp).__name__}: {_exc_imp}\n")
     raise
@@ -531,17 +531,18 @@ def _extrair_mapa_fichas(resp: Mapping[str, Any], prefixo: str) -> dict[str, dic
 def _consultar_fichario_olaria(
     env: Mapping[str, str],
 ) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    amb = dict(env)
-    url = (_ler_segredo("OLARIA_URL", amb) or OLARIA_URL_PADRAO).strip()
-    chave = _ler_segredo("OLARIA_CHAVE", amb)
-    if not chave:
-        raise OlariaIndisponivel("OLARIA_CHAVE ausente no ambiente e no cofre")
-    resp_pip = _consultar_classe("pipeline", url, chave)
-    resp_cfg = _consultar_classe("configuracao", url, chave)
+    del env
+    try:
+        leitor = _abrir_cliente_leitor()
+        ctx = _contexto_compilador()
+        fornada_pip, brutos_pip = _ler_classe_pelo_leitor(leitor, ctx, "pipeline")
+        fornada_cfg, brutos_cfg = _ler_classe_pelo_leitor(leitor, ctx, "configuracao")
+    except Exception as exc:  # noqa: BLE001
+        raise OlariaIndisponivel(f"leitor único indisponível ao compilar pipelines: {exc}") from exc
 
-    pipelines = _extrair_mapa_fichas(resp_pip, "pipeline:")
-    configs = _extrair_mapa_fichas(resp_cfg, "configuracao:")
-    fornada_olaria = str(resp_pip.get("fornada") or resp_cfg.get("fornada") or "").strip()
+    pipelines = _extrair_mapa_fichas({"fichas": brutos_pip}, "pipeline:")
+    configs = _extrair_mapa_fichas({"fichas": brutos_cfg}, "configuracao:")
+    fornada_olaria = str(fornada_pip or fornada_cfg or "").strip()
 
     fornadas: dict[str, str] = {}
     for slug, ficha_pip in pipelines.items():

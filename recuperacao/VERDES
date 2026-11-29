@@ -1,8 +1,6 @@
 # Lista de portão da chave recuperacao (arq:0116 §5): caminhos relativos a recuperacao/.
-# Corte do dono (25/11/2026): 80% dos arquivos de teste saíram; o resto está no histórico do git.
+# Cortes do dono (25/11/2026 e 29/11/2026): arquivos removidos por ordem direta; o resto está no git.
 #
 # Raio (card #3370): `<arquivo> | <glob> <glob>...`, globs relativos à raiz do repositório; ver
 # controle/tests/VERDES. Todo teste desta chave lê o próprio recuperacao/.
 test_contrato_adaptadores.py | bin/acervo bin/_acervo/** bin/fila bin/_fila/** bin/infra bin/_infra/** bin/minuta bin/_minuta/** bin/repo bin/seg bin/_release/** recuperacao/** registro/**
-test_contrato_board.py | recuperacao/**
-test_contrato_cache.py | bin/acervo bin/_acervo/** bin/automacao bin/conferir bin/curar bin/fila bin/_fila/** bin/ingerir bin/minuta bin/_minuta/** bin/monta-sessao bin/motor bin/_motor/** bin/persona bin/_persona/** bin/release bin/_release/** bin/repo bin/seg bin/situacao bin/tarefas bin/teste recuperacao/**

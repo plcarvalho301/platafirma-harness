@@ -37,8 +37,18 @@ ATOS_ESCRITA = {"criar", "trocar", "recompor", "renomear", "apagar", "transitar"
 _PARTE_YAML = re.compile(r"(?m)^\s*(?:#\s*parte\b|parte\s*:\s*true\b)")
 
 
+CLASSES_CATALOGO = frozenset({"shape", "dicionario", "tipo-de-ligacao", "axioma", "tipo-de-evento"})
+
+
 def _classe_canonica(classe: str) -> str:
     return VARIANTES_CLASSE_CATALOGO.get(classe, classe)
+
+
+def _chave_posicional(classe: str, chave: str) -> str:
+    """Resolve chave curta em posição para `<classe>:<slug>` nas classes de ficha (DT 1508)."""
+    if classe in CLASSES_CATALOGO or ":" in chave:
+        return chave
+    return f"{classe}:{chave}"
 
 
 class Uso(Exception):
@@ -221,6 +231,61 @@ def _listar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_vari
     return sd.traduzir("listar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
 
 
+def _validar_uuid_ensaiar(valor: str, *, regra: str, proximo: str) -> str:
+    if not e_uuid7(valor):
+        raise Uso(
+            f"`{valor}` não é um uuid v7 de versão lida.",
+            codigo="versao-invalida",
+            onde="versao",
+            recebido=valor,
+            regra=regra,
+            proximo=proximo,
+        )
+    return valor
+
+
+def _extrair_versao_ensaiar(ato_alvo: str | None, pos: list[str], *, verbo: str) -> str | None:
+    """Valida a versão posicional em `ensaiar trocar|recompor` com a mesma régua da gravação (DT #1387)."""
+    if not pos or ato_alvo not in ("trocar", "recompor"):
+        return None
+    if ato_alvo == "trocar":
+        regra = (
+            "Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), "
+            "ou com `<versao>` que não é uuid v7, para antes da Olaria."
+        )
+        if len(pos) == 1:
+            return _validar_uuid_ensaiar(pos[0], regra=regra, proximo=f"{verbo} ensaiar trocar <classe> <chave> <versao> <arquivo.yaml>")
+        if len(pos) == _POS_TROCAR_COMPLETO:
+            cls_e = _classe_canonica(pos[0])
+            chv_e = _chave_posicional(cls_e, pos[1])
+            return _validar_uuid_ensaiar(pos[2], regra=regra, proximo=_proximo_leitura_versao(verbo, cls_e, chv_e))
+        cls_sug = _classe_canonica(pos[0])
+        chv_sug = pos[1] if len(pos) >= _POS_CLASSE_CHAVE else "<chave>"
+        raise Uso(
+            "ensaiar trocar exige `<classe> <chave> <versao> [<arquivo.yaml>]` em posição, ou `<arquivo.yaml>` com `versao` em cada item.",
+            codigo="versao-ausente",
+            onde="versao",
+            recebido=" ".join(pos),
+            regra=regra,
+            proximo=_proximo_leitura_versao(verbo, cls_sug, chv_sug),
+        )
+    regra_rec = "Chamada a `recompor` exige `<classe> <versao>` com uuid v7 válido."
+    if len(pos) == 1:
+        return _validar_uuid_ensaiar(pos[0], regra=regra_rec, proximo=f"{verbo} ler <classe> --fichas")
+    if len(pos) == _POS_CLASSE_CHAVE:
+        cls_e = _classe_canonica(pos[0])
+        return _validar_uuid_ensaiar(pos[1], regra=regra_rec, proximo=f"{verbo} ler {cls_e} --fichas")
+    cls_sug = _classe_canonica(pos[0])
+    raise Uso(
+        "ensaiar recompor exige `<classe> <versao> [<arquivo.yaml>]` em posição.",
+        codigo="versao-ausente",
+        onde="versao",
+        recebido=" ".join(pos),
+        regra=regra_rec,
+        proximo=f"{verbo} ler {cls_sug} --fichas",
+    )
+
+
 def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_variante: str = "") -> Saida:
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
@@ -252,13 +317,11 @@ def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_var
     if len(arquivos) > 1:
         raise Uso("passe apenas um arquivo `.yaml` em ensaiar", onde="args", recebido=" ".join(resto),
                   proximo="ontologia ensaiar <arquivo.yaml>")
-    if ato_alvo in ("trocar", "recompor"):
-        for a in resto:
-            if not _e_entrada_yaml(a) and e_uuid7(a):
-                versao = a
-                break
+    pos_sem_arq = [a for a in resto if not _e_entrada_yaml(a)]
+    versao = _extrair_versao_ensaiar(ato_alvo, pos_sem_arq, verbo="ontologia")
     caminho = arquivos[0] if arquivos else None
     _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia ensaiar {ato_alvo or 'criar'} <arquivo.yaml>")
+    _recusar_parte(texto, "ontologia ler <classe> --fichas")
     # ensaiar sem ato ensaia criar, para acusar ficha-chave-ja-existe como criar acusa.
     r = cliente.ensaiar(texto, ato=ato_alvo or "criar", versao=versao)
     return sd.traduzir("ensaiar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
@@ -313,7 +376,9 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                 regra="Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), ou com `<versao>` que não é uuid v7, para antes da Olaria.",
                 proximo=f"ontologia ler {classe_sug} {chave_sug}",
             )
-        classe, chave, versao = _classe_canonica(args[0]), args[1], args[2]
+        classe = _classe_canonica(args[0])
+        chave = _chave_posicional(classe, args[1])
+        versao = args[2]
         if not e_uuid7(versao):
             raise Uso(
                 f"`{versao}` não é um uuid v7 de versão lida.",
@@ -610,10 +675,9 @@ def _carregar_camada_escrita():
     if str(raiz_lib) not in sys.path:
         sys.path.insert(0, str(raiz_lib))
     try:
-        from escrita.escrita import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
-        from escrita.pedido import ler_token_descritor
-        from escrita.politica import carregar_politica
-        from escrita.tipos import ContextoEscrita, RecusaEscrita
+        from cliente_io.escritor import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
+        from cliente_io.escritor_borda import carregar_politica, ler_token_descritor
+        from cliente_io.escritor_tipos import ContextoEscrita, RecusaEscrita
     except ImportError:
         return None
     return (
@@ -658,10 +722,95 @@ def _prazo_ns_escritor(env: dict[str, str]) -> int:
     return time.monotonic_ns() + int(v * 1_000_000_000) if v > 0 else 0
 
 
-def _alvo_primario_de_lote(texto: str, *, classe_padrao: str | None = None) -> tuple[str, str]:
-    from escrita.portao import extrair_alvos_yaml_olaria
+_VARIANTES_CLASSE_OLARIA_LOTE: dict[str, str] = {
+    "classes": "shape",
+    "shapes": "shape",
+    "dicionarios": "dicionario",
+    "ligacao": "tipo-de-ligacao",
+    "ligacoes": "tipo-de-ligacao",
+    "tipos-de-ligacao": "tipo-de-ligacao",
+    "tipos_de_ligacao": "tipo-de-ligacao",
+    "axiomas": "axioma",
+    "tipos-de-evento": "tipo-de-evento",
+    "tipos_de_evento": "tipo-de-evento",
+}
+_CHAVES_ENVELOPE_OLARIA_LOTE = frozenset(
+    {"classe", "classes", "shapes", "dicionarios", "tipos_de_ligacao", "axiomas", "tipos_de_evento", "fichas"}
+)
+_SECOES_CATALOGO_OLARIA_LOTE: tuple[tuple[str, str], ...] = (
+    ("classes", "shape"),
+    ("shapes", "shape"),
+    ("dicionarios", "dicionario"),
+    ("tipos_de_ligacao", "casa"),
+    ("axiomas", "casa"),
+    ("tipos_de_evento", "casa"),
+)
 
-    alvos = extrair_alvos_yaml_olaria(texto, classe_padrao=classe_padrao)
+
+def _extrair_alvo_ficha_lote(item: dict[str, object], classe_padrao: str | None) -> tuple[str, str]:
+    chave = str(item.get("chave") or "").strip()
+    classe_raw = str(item.get("classe") or "").strip()
+    if classe_raw:
+        classe = _VARIANTES_CLASSE_OLARIA_LOTE.get(classe_raw, classe_raw)
+    elif ":" in chave:
+        pfx = chave.split(":", 1)[0]
+        classe = _VARIANTES_CLASSE_OLARIA_LOTE.get(pfx, pfx)
+    elif classe_padrao:
+        limpa = classe_padrao.strip()
+        classe = _VARIANTES_CLASSE_OLARIA_LOTE.get(limpa, limpa)
+    else:
+        classe = "ficha"
+    return classe, (chave or f"{classe}:lote")
+
+
+def _extrair_alvos_yaml_olaria(texto: str, *, classe_padrao: str | None = None) -> list[tuple[str, str]]:
+    import yaml  # type: ignore[import-not-found]
+    from cliente_io.escritor_tipos import ErroEscrita, RecusaEscrita
+
+    try:
+        docs = list(yaml.safe_load_all(texto))
+    except yaml.YAMLError as exc:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="yaml",
+                recebido=str(exc),
+                regra="o lote enviado ao escritor deve ser YAML válido",
+                cura="corrija a sintaxe YAML da entrada e repita a chamada",
+                proximo="",
+            )
+        ) from exc
+    alvos: list[tuple[str, str]] = []
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        fichas = doc.get("fichas")
+        if isinstance(fichas, list):
+            alvos.extend(
+                _extrair_alvo_ficha_lote(item, classe_padrao)
+                for item in fichas
+                if isinstance(item, dict)
+            )
+        classe_unica = doc.get("classe")
+        if isinstance(classe_unica, dict):
+            slug = str(classe_unica.get("slug") or "").strip()
+            alvos.append(("shape", f"shape:{slug}" if slug else "shape:lote"))
+        for chave_lista, classe_cat in _SECOES_CATALOGO_OLARIA_LOTE:
+            itens = doc.get(chave_lista)
+            if isinstance(itens, list):
+                for item in itens:
+                    if isinstance(item, dict):
+                        slug = str(item.get("slug") or item.get("classe") or "").strip()
+                        alvos.append((classe_cat, f"{classe_cat}:{slug}" if slug else f"{classe_cat}:lote"))
+        tem_envelope = any(k in doc for k in _CHAVES_ENVELOPE_OLARIA_LOTE)
+        if not tem_envelope and ("chave" in doc or "classe" in doc):
+            alvos.append(_extrair_alvo_ficha_lote(doc, classe_padrao))
+    return alvos
+
+
+def _alvo_primario_de_lote(texto: str, *, classe_padrao: str | None = None) -> tuple[str, str]:
+    alvos = _extrair_alvos_yaml_olaria(texto, classe_padrao=classe_padrao)
     for cls, chv in alvos:
         if cls == "segredo" or chv.startswith("segredo:"):
             return cls, chv
@@ -714,10 +863,14 @@ def _preparar_ensaiar_escritor(
             proximo=proximo,
         )
     ato_alvo = ato_alvo or "criar"
+    versao_validada = _extrair_versao_ensaiar(ato_alvo, resto_pos, verbo=verbo)
     _, texto, stdin_bytes = _extrair_yaml_para_escritor(args, "ensaiar", verbo=verbo)
+    _recusar_parte(texto, f"{verbo} ensaiar {ato_alvo} <arquivo.yaml>")
     if len(resto_pos) >= _POS_CLASSE_CHAVE:
-        return ["ensaiar", ato_alvo, _classe_canonica(resto_pos[0]), *resto_pos[1:]], stdin_bytes
-    versao_pos = resto_pos[0] if len(resto_pos) == 1 and e_uuid7(resto_pos[0]) else None
+        cls_pos = _classe_canonica(resto_pos[0])
+        chv_pos = _chave_posicional(cls_pos, resto_pos[1]) if ato_alvo == "trocar" else resto_pos[1]
+        return ["ensaiar", ato_alvo, cls_pos, chv_pos, *resto_pos[2:]], stdin_bytes
+    versao_pos = versao_validada or (resto_pos[0] if len(resto_pos) == 1 and e_uuid7(resto_pos[0]) else None)
     classe_padrao = None if versao_pos or not resto_pos else _classe_canonica(resto_pos[0])
     cls0, chv0 = _alvo_primario_de_lote(texto, classe_padrao=classe_padrao)
     argv_escritor = ["ensaiar", ato_alvo, cls0, chv0]
@@ -773,9 +926,10 @@ def _preparar_trocar_escritor(
             regra="Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), ou com `<versao>` que não é uuid v7, para antes da Olaria.",
             proximo=_proximo_leitura_versao(verbo, classe_sug, pos_candidatos[1]),
         )
+    chave_pos = _chave_posicional(classe_sug, pos_candidatos[1])
     _, texto, stdin_bytes = _extrair_yaml_para_escritor(args, "trocar", verbo=verbo)
-    _recusar_parte(texto, _proximo_leitura_versao(verbo, classe_sug, pos_candidatos[1]))
-    return ["trocar", classe_sug, pos_candidatos[1], pos_candidatos[2]], stdin_bytes
+    _recusar_parte(texto, _proximo_leitura_versao(verbo, classe_sug, chave_pos))
+    return ["trocar", classe_sug, chave_pos, pos_candidatos[2]], stdin_bytes
 
 
 def _preparar_via_escritor(
@@ -943,7 +1097,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         if str(raiz_lib) not in sys.path:
             sys.path.insert(0, str(raiz_lib))
         from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato
-        from leitura.recusa import escrever_lista
+        from cliente_io.recusa import escrever_lista
 
         def _rec_json(rec: object) -> str:
             buf = _io.StringIO()

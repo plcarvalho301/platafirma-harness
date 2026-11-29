@@ -3,8 +3,8 @@
 # arquivos de testes/ são da chave harness e estão em controle/tests/VERDES, pelo caminho a
 # partir da raiz do repositório.
 #
-# Corte do dono (25/11/2026): 80% dos arquivos de teste de todas as stacks saíram por ordem direta
-# dele; as linhas dos que saíram estão no histórico do git.
+# Cortes do dono (25/11/2026 e 29/11/2026): arquivos de teste removidos por ordem direta dele;
+# as linhas dos que saíram estão no histórico do git.
 #
 # Regra: só entra arquivo que passa INTEIRO, e entra no mesmo commit que o cria ou conserta.
 # controle/tests/test_portao_cobre_testes.py reprova o arquivo de testes/ que não estiver em
@@ -13,10 +13,6 @@
 # Raio (card #3370): `<arquivo> | <glob> <glob>...`, globs relativos à raiz do repositório.
 test_acervo_atos_classificar.py | bin/acervo bin/_acervo/** bin/curar bin/ingerir
 test_acervo_consultar.py | bin/acervo bin/_acervo/**
-test_acervo_atos_retirar.py | bin/acervo bin/_acervo/** bin/curar bin/ingerir
-test_acervo_atos_transcrever.py | bin/acervo bin/_acervo/** bin/curar bin/ingerir
-test_acervo_bancada_conversao.py | bin/acervo bin/_acervo/** bin/curar bin/ingerir
-test_acervo_exportar_pythonpath.py | bin/acervo bin/_acervo/** bin/curar bin/ingerir
-test_acervo_extrato.py | bin/acervo bin/_acervo/extrato
 test_acervo_casa_release.py | bin/acervo bin/_acervo/casa lib/raizes.py
-test_acervo_conceito_retirada.py | bin/acervo bin/_acervo/conceito_saida.py bin/_acervo/pipeline_cliente.py
+# fora: test_fronteira_tres_stacks.py — portão da chave harness em controle/tests/VERDES
+# fora: test_implantacao_desenvolvimento.py — portão da chave harness em controle/tests/VERDES

@@ -128,6 +128,8 @@ PY
       "informe um caminho relativo da árvore servida" \
       "ops listar arvore-da-release $fam"
   fi
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" -m cliente_io.fatiar --checar-vedado "$caminho" || return $?
   local base_dir="$PF_RELEASE_RAIZ/$fam/${sha_alvo:-current}"
   if [ ! -d "$base_dir" ]; then
     ops_recusar 1 \
@@ -139,6 +141,28 @@ PY
       "ops listar arvore-da-release release"
   fi
   local alvo_arq="$base_dir/$caminho"
+  local alvo_real
+  alvo_real="$("$py" - "$base_dir" "$alvo_arq" <<'PY'
+import os, sys
+raiz_real = os.path.realpath(sys.argv[1])
+alvo_r = os.path.realpath(sys.argv[2])
+if alvo_r != raiz_real and not alvo_r.startswith(raiz_real + os.sep):
+    print("ERR:4")
+else:
+    print(alvo_r)
+PY
+)"
+  if [ "$alvo_real" = "ERR:4" ]; then
+    ops_recusar 4 \
+      "caminho-fora-da-raiz" \
+      "ops ler arvore-da-release" \
+      "$caminho" \
+      "caminho escapa da raiz servida via symlink" \
+      "informe um caminho relativo dentro da árvore servida" \
+      "ops listar arvore-da-release $fam"
+  fi
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" -m cliente_io.fatiar --checar-vedado "$alvo_real" || return $?
   if [ ! -f "$alvo_arq" ]; then
     ops_recusar 1 \
       "arquivo-inexistente" \
@@ -149,7 +173,5 @@ PY
       "ops listar arvore-da-release $fam"
   fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" -m leitura.verbo --checar-vedado "$caminho" || return $?
-  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py" -m leitura.verbo --rotulo "ops: erro" --arquivo "$alvo_arq" "${ler_args[@]}"
+    "$py" -m cliente_io.fatiar --rotulo "ops: erro" --arquivo "$alvo_arq" "${ler_args[@]}"
 }

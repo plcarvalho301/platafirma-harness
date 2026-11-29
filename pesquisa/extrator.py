@@ -27,7 +27,7 @@ Derivação, transitória até o serviço de conversão (#3183 passo 4): HTML e 
 decodificados pela ordem BOM → charset HTTP → meta → UTF-8 estrito → windows-1252, com a
 origem da decisão e a contagem de U+FFFD na linha; o markdown sai do gerador da Crawl4AI
 (função pura, sem browser), fit do Pruning e, se o fit vier vazio, o raw. PDF, DOCX, XLSX,
-PPTX e EPUB saem pelo leitor de formatos da casa (`lib/leitura/formatos.py`), o mesmo do
+PPTX e EPUB saem pelo leitor de formatos da casa (`pesquisa/formatos.py`), o mesmo do
 `ler_arquivo`; os demais tipos saem `tipo-nao-permitido:<tipo>`.
 
 Piso de extração: um caractere útil. Os pisos por tipo são a C3 de inteligencia, ainda sem
@@ -46,6 +46,7 @@ import functools
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -361,6 +362,7 @@ def ler(
     derivador: Derivador | None = None,
     leitor_pdf: LeitorPdf | None = None,
     guarda_resolvedor=None,
+    prazo_s: float | None = None,
 ) -> dict[str, Any]:
     """Lê uma URL com procedência. Devolve os campos de retorno do §4.2 + `n`/`linha`.
 
@@ -369,13 +371,18 @@ def ler(
     grava derivado → manifesto. Toda saída por falha grava antes a linha de não-achado.
     """
     estrategia = "browser" if render else "http"
-    # Um prazo total para o ato inteiro (#4457 t3): o HTTP, as imagens e o navegador gastam do
-    # mesmo relógio, e o ato responde antes de a porta cortar a conexão.
-    relogio = Relogio()
-    coletor_base = coletor or _coletor_httpx
+    # Um prazo total para o ato inteiro (#4457 t3, DT #1379): DNS, HTTP, derivação, imagens e
+    # navegador gastam do mesmo relógio, e o ato responde JSON estruturado antes de a porta cortar.
+    relogio = Relogio(prazo_s=prazo_s)
 
     def _coleta(u: str, v: Callable[[str], None]) -> Resposta:
-        return com_prazo(lambda: coletor_base(u, v), relogio.resta(), onde="http")
+        resta = relogio.resta()
+        if coletor is not None:
+            return com_prazo(lambda: coletor(u, v), resta, onde="http")
+        fn = _coletor_httpx
+        if fn is _COLETOR_HTTPX_PADRAO:
+            return com_prazo(lambda: fn(u, v, prazo_s=resta), resta, onde="http")
+        return com_prazo(lambda: fn(u, v), resta, onde="http")
 
     def _rend(u: str) -> dict:
         if renderizador is not None:
@@ -392,7 +399,7 @@ def ler(
     http_barrado: dict[str, Any] | None = None
     pre_render: dict[str, Any] | None = None
     try:
-        _verifica(url)
+        com_prazo(lambda: _verifica(url), relogio.resta(), onde="dns")
         resp = _coleta(url, _verifica)
         _confere(resp)
         if _eh_google_drive(url):
@@ -472,7 +479,11 @@ def ler(
             if render and tipo not in TIPOS_PDF and tipo not in TIPOS_ESCRITORIO:
                 d = _deriva_render(trab, n, url, _rend, relogio=relogio, pronto=pre_render)
             else:
-                d = _deriva_http(resp, tipo, derivador, leitor_pdf=leitor_pdf)
+                d = com_prazo(
+                    lambda: _deriva_http(resp, tipo, derivador, leitor_pdf=leitor_pdf),
+                    relogio.resta(),
+                    onde="derivacao",
+                )
         except (FalhaFonte, _SemDerivado) as f:
             causa = f.causa
             extra = {**base, **getattr(f, "extra", {})}
@@ -632,7 +643,8 @@ def _carrega_formatos_do_disco():
     import importlib.util
     import sys
 
-    caminho = Path(__file__).resolve().parent.parent / "lib" / "leitura" / "formatos.py"
+    # Veio de pesquisa/formatos.py com a extração do leitor para platafirma-leitor-escritor (#4515).
+    caminho = Path(__file__).resolve().parent / "formatos.py"
     spec = importlib.util.spec_from_file_location("_leitura_formatos", caminho)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"leitor de formatos ausente: {caminho}")
@@ -643,7 +655,7 @@ def _carrega_formatos_do_disco():
 
 
 def _leitor_pdf_formatos(corpo: bytes) -> dict[str, Any]:
-    """Extrai texto de PDF pelo mesmo leitor do `ler_arquivo` (`lib/leitura/formatos.py`)."""
+    """Extrai texto de PDF pelo mesmo leitor do `ler_arquivo` (`pesquisa/formatos.py`)."""
     formatos = _carrega_formatos()
     try:
         doc = formatos.abre(formatos.PDF, dados=corpo)
@@ -893,19 +905,44 @@ def _retorno(*, n, url, resp, sha, bruto, tipo, estrategia, corpo, max_chars, of
 
 
 # ------------------------------------------------------------------ coletor real
-def _coletor_httpx(url: str, verifica: Callable[[str], None], *, transport=None) -> Resposta:
+def _coletor_httpx(
+    url: str,
+    verifica: Callable[[str], None],
+    *,
+    transport=None,
+    prazo_s: float | None = None,
+) -> Resposta:
     """GET com o corpo como veio. Redirecionamento à mão: cada salto passa pela guarda.
 
     `transport` é injetável (httpx.MockTransport) para a suíte testar este coletor sem rede.
+    `prazo_s` limita o tempo total (conexão + redirecionamentos + leitura em stream) para que
+    respostas lentas devolvam `FalhaFonte("timeout")` antes do corte TCP da porta MCP (DT #1379).
     """
     import httpx
 
+    orcamento = TIMEOUT_S if prazo_s is None else max(0.0, float(prazo_s))
+    if orcamento <= 0.0:
+        raise FalhaFonte("timeout", prazo_s=0.0, onde="http", url_do_erro=url, sugestao=SUGESTAO_REDE)
+    fim = time.monotonic() + orcamento
     saltos: list[dict[str, Any]] = []
     atual = url
     try:
-        with httpx.Client(timeout=httpx.Timeout(TIMEOUT_S, connect=CONEXAO_S), follow_redirects=False, transport=transport,
-                          headers={"User-Agent": M.UA, "Accept": "*/*"}) as cli:
+        t_efetivo = min(TIMEOUT_S, orcamento)
+        with httpx.Client(
+            timeout=httpx.Timeout(t_efetivo, connect=min(CONEXAO_S, t_efetivo)),
+            follow_redirects=False,
+            transport=transport,
+            headers={"User-Agent": M.UA, "Accept": "*/*"},
+        ) as cli:
             for _ in range(MAX_REDIRECIONAMENTOS + 1):
+                if time.monotonic() >= fim:
+                    raise FalhaFonte(
+                        "timeout",
+                        prazo_s=round(orcamento, 1),
+                        onde="http",
+                        url_do_erro=atual,
+                        sugestao=SUGESTAO_REDE,
+                    )
                 with cli.stream("GET", atual) as r:
                     if r.status_code in (301, 302, 303, 307, 308):
                         loc = r.headers.get("location")
@@ -925,6 +962,14 @@ def _coletor_httpx(url: str, verifica: Callable[[str], None], *, transport=None)
                     hora = M.agora_utc()
                     corpo = bytearray()
                     for pedaco in r.iter_bytes():
+                        if time.monotonic() >= fim:
+                            raise FalhaFonte(
+                                "timeout",
+                                prazo_s=round(orcamento, 1),
+                                onde="http",
+                                url_do_erro=atual,
+                                sugestao=SUGESTAO_REDE,
+                            )
                         corpo.extend(pedaco)
                         if len(corpo) > TETO_BYTES:
                             raise FalhaFonte("corpo-acima-do-teto", status=r.status_code, teto=TETO_BYTES)
@@ -933,10 +978,22 @@ def _coletor_httpx(url: str, verifica: Callable[[str], None], *, transport=None)
                         cabecalhos=list(r.headers.multi_items()),
                         url_pedida=url, url_final=str(r.url), hora=hora, redirecionamentos=saltos,
                     )
+    except httpx.TimeoutException as exc:
+        raise FalhaFonte(
+            "timeout",
+            prazo_s=round(orcamento, 1),
+            onde="http",
+            detalhe=str(exc)[:200],
+            url_do_erro=atual,
+            sugestao=SUGESTAO_REDE,
+        ) from exc
     except httpx.HTTPError as exc:
         raise FalhaFonte(f"rede:{type(exc).__name__}", detalhe=str(exc)[:200],
                          url_do_erro=atual, sugestao=SUGESTAO_REDE) from exc
     raise FalhaFonte("redirecionamentos-demais", redirecionamentos=len(saltos))
+
+
+_COLETOR_HTTPX_PADRAO = _coletor_httpx
 
 
 def _derivador_crawl4ai(html: str, base_url: str) -> dict[str, str]:
@@ -1003,10 +1060,18 @@ async def _renderiza_async(url: str, *, esperar: str | None = None,
     try:
         async with AsyncWebCrawler(crawler_strategy=AsyncPlaywrightCrawlerStrategy()) as crawler:
             r = await crawler.arun(url=url, config=cfg)
+    except TimeoutError as exc:
+        raise FalhaFonte("timeout", onde="navegador", detalhe=str(exc)[:200]) from exc
     except Exception as exc:  # noqa: BLE001
-        raise FalhaFonte(f"render:{type(exc).__name__}", detalhe=str(exc)[:200]) from exc
+        msg = str(exc)
+        if "timeout" in type(exc).__name__.lower() or "timed out" in msg.lower():
+            raise FalhaFonte("timeout", onde="navegador", detalhe=msg[:200]) from exc
+        raise FalhaFonte(f"render:{type(exc).__name__}", detalhe=msg[:200]) from exc
     if not getattr(r, "success", True):
-        raise FalhaFonte("render-falhou", detalhe=(getattr(r, "error_message", "") or "")[:160])
+        erro_msg = (getattr(r, "error_message", "") or "")[:160]
+        if "timeout" in erro_msg.lower() or "timed out" in erro_msg.lower():
+            raise FalhaFonte("timeout", onde="navegador", detalhe=erro_msg)
+        raise FalhaFonte("render-falhou", detalhe=erro_msg)
     md = r.markdown
     captura = getattr(r, "screenshot", None)
     return {

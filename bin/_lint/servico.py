@@ -27,10 +27,12 @@ _LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
-from leitura.recusa import Recusa as _RecusaLeitura
-from leitura.resolvedor import SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA
-from leitura.resolvedor import ficha_da_chave as _ficha_da_chave
-from leitura.retrato import Retrato as _RetratoLeitura
+from busca.catalogo_db import (
+    SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA,
+    ficha_da_chave as _ficha_da_chave,
+)
+from cliente_io.recusa import Recusa as _RecusaLeitura
+from cliente_io.retrato import Retrato as _RetratoLeitura
 from verificador.contexto import (
     CONTEXTO_GRAVADO,
     CONTEXTO_NAO_GRAVADO,
@@ -475,7 +477,7 @@ class _LeitorRastreadorReal:
 
 
 class _LeitorFicharioReal:
-    """Leitor real do fichário sobre `lib/leitura` (sem segredos nem escrita)."""
+    """Leitor real do fichário sobre o leitor único (sem segredos nem escrita)."""
 
     def ficha(self, chave: str) -> Mapping[str, Any] | None:
         try:

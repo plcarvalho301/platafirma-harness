@@ -1,45 +1,22 @@
 # componente: componente:verbo-metrica
-"""Contrato de `metrica abertura` (card #3145).
+"""Contrato de `metrica abertura` (card #3145, DT #1347).
 
-`abertura` e o ex-`bin/conta-abertura` (miolo `bin/_conta/conta-abertura.py`),
-movido para `bin/_metrica/abertura.py` como modulo importavel e virado ato de
-`bin/metrica`. Os args (`<cadeira>`, `--tudo`, `--json`, `--chapeu`) e o contrato de
-saida (default TEXTO, `--json` pede maquina) sao os que `conta-abertura` sempre
-teve — o INVERSO do resto de `metrica` (default JSON, `--resumo` pede texto), de
-proposito: e o contrato herdado que este ato promete manter.
-
-Isolamento: `conftest.py` ja tira toda variavel de plataforma do ambiente
-(`lib/teste_isolado.py`). Este arquivo cria, por teste, uma morada publicada
-propria (`PLATAFIRMA_INSTANCIA`/`PF_ABERTURA_DIR` hermeticos) com 1-2 cadeiras
-fixture — sem ela `monta()` (bin/monta-sessao) recusa com "morada nao publicada"
-antes mesmo de olhar a cadeira. `PF_BIN` aponta para stubs de `mesa`/`fila`/
-`minuta`/`tarefas` (as pecas-verbo do catalogo de abertura): sem eles, a suíte
-chamaria os verbos REAIS contra servicos que o isolamento redireciona para a
-porta 9 — mais lento e nao determinístico para o que este arquivo mede (contagem
-de tokens e forma do JSON, nao o comportamento desses verbos, que tem teste
-proprio).
+Mede o pacote real servido por `lib/abertura` sobre `instancias/` da casa nova
+(`PF_CASA_RAIZ`), sem depender de `MANIFEST.json` legado nem converter erro de
+leitura em `0 TOTAL (0 cadeiras)` com exit 0.
 """
 from __future__ import annotations
 
 import json
 import os
-import shutil
-import stat
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "bin" / "metrica"
-
-STUB_VERBO = """#!/bin/sh
-# stub fixture: qualquer subcomando do verbo, saida curta deterministica, exit 0 —
-# sem isso o teste chamaria mesa/fila/minuta/tarefas REAIS contra servico ausente.
-echo "stub $(basename "$0") $* -- fixture ok"
-"""
 
 
 def _escreve(base: Path, rel: str, texto: str) -> Path:
@@ -49,55 +26,29 @@ def _escreve(base: Path, rel: str, texto: str) -> Path:
     return caminho
 
 
-def _executavel(caminho: Path) -> Path:
-    caminho.chmod(caminho.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    return caminho
-
-
-def morada_de(raiz: Path) -> Path:
-    return raiz / "var" / "abertura-publicada"
-
-
-def _publica(raiz: Path, abertura_src: Path, sha: str = "0" * 40) -> None:
-    """Publica `abertura_src/` na morada, no formato que `monta-sessao` le
-    (MANIFEST.json + `current` -> `refs/<sha>/abertura`). Sem MANIFEST.json, `m["frescor"]`
-    fica `indisponivel` e `monta()` recusa TUDO com "morada nao publicada" — gate que
-    vem antes da propria validacao de cadeira (arq:0097)."""
-    ref = morada_de(raiz) / "refs" / sha
-    if ref.exists():
-        shutil.rmtree(ref)
-    ref.mkdir(parents=True)
-    shutil.copytree(abertura_src, ref / "abertura")
-    arquivos = [p for p in (ref / "abertura").rglob("*") if p.is_file()]
-    (ref / "MANIFEST.json").write_text(json.dumps({
-        "sha": sha, "sha_curto": sha[:7], "ref": "origin/main", "tree_sha": "t" * 40,
-        "publicado_em": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "publicado_por": "fixture",
-        "n_arquivos": len(arquivos),
-        "n_bytes": sum(p.stat().st_size for p in arquivos),
-    }, ensure_ascii=False) + "\n", encoding="utf-8")
-    current = morada_de(raiz) / "current"
-    if current.is_symlink() or current.exists():
-        current.unlink()
-    current.symlink_to(Path("refs") / sha)
-
-
 def _monta_raiz(tmp_path: Path) -> Path:
-    """Raiz hermetica: morada publicada com 2 cadeiras fixture + stubs de verbo."""
-    raiz = tmp_path / "raiz"
-    fonte = tmp_path / "abertura-fonte"
-    _escreve(fonte, "teste/persona.md",
-             "Você é Testildo Testonildo, a persona fixture do contrato de "
-             "`metrica abertura` (card #3145). Corpo curto de proposito: o que este "
-             "arquivo mede e a FORMA do pacote, nao o conteudo da persona.\n")
-    _escreve(fonte, "outra/persona.md",
-             "Você é Outrilda Outronildo, segunda cadeira fixture — existe so para "
-             "exercitar `--tudo` com mais de uma cadeira.\n")
-    _publica(raiz, fonte)
-
-    stubs = raiz / "stubs-bin"
-    for nome in ("mesa", "fila", "minuta", "tarefas"):
-        _executavel(_escreve(stubs, nome, STUB_VERBO))
+    """Raiz hermetica da casa nova (`instancias/`) com 2 cadeiras fixture + cultura."""
+    raiz = tmp_path / "casa-nova"
+    _escreve(
+        raiz,
+        "instancias/persona/teste.md",
+        "# Testildo Testonildo\n\nEntidade: persona\n\n"
+        "Sou Testildo Testonildo, persona fixture do contrato de `metrica abertura`.\n\n"
+        "## Nomes\n\n- cadeira **teste**: nenhum\n",
+    )
+    _escreve(
+        raiz,
+        "instancias/persona/outra.md",
+        "# Outrilda Outronildo\n\nEntidade: persona\n\n"
+        "Sou Outrilda Outronildo, segunda cadeira fixture para exercitar `--tudo`.\n\n"
+        "## Nomes\n\n- cadeira **outra**: nenhum\n",
+    )
+    _escreve(
+        raiz,
+        "instancias/cultura/da-casa.md",
+        "# Cultura da casa\n\nEntidade: cultura\n\n"
+        "## Premissas\n\nCultura fixture curta para medir abertura na casa nova.\n",
+    )
     return raiz
 
 
@@ -109,14 +60,7 @@ def raiz(tmp_path: Path) -> Path:
 def _run(args: list[str], raiz: Path | None = None) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     if raiz is not None:
-        # PLATAFIRMA_INSTANCIA guia o default de PF_ABERTURA_DIR em monta-sessao; o
-        # isolamento global (conftest.py) ja preenche PF_ABERTURA_DIR com A PROPRIA
-        # morada vazia dele, entao sobrescrever so PLATAFIRMA_INSTANCIA nao bastaria
-        # — as duas entram explicitas, para nao depender de qual delas o isolamento
-        # deixou setada por ultimo.
-        env["PLATAFIRMA_INSTANCIA"] = str(raiz)
-        env["PF_ABERTURA_DIR"] = str(morada_de(raiz))
-        env["PF_BIN"] = str(raiz / "stubs-bin")
+        env["PF_CASA_RAIZ"] = str(raiz)
     env.pop("PF_FITA", None)
     cmd = [sys.executable, str(SCRIPT), *args]
     return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, check=False)
@@ -154,9 +98,7 @@ def test_abertura_cadeira_json_sobre_fixture(raiz):
     total = dados["total"]
     assert total["cadeira"] == "teste"
     assert total["pecas"] > 0
-    assert total["tokens"] >= 0
-    # a peca `persona` existe no fixture e nao pode sair indisponivel: e o unico
-    # arquivo real que este teste escreveu de proposito.
+    assert total["tokens"] > 0
     pecas_persona = [p for p in dados["pecas"] if p["peca"] == "persona"]
     assert pecas_persona, dados["pecas"]
     assert pecas_persona[0]["frescor"] == "fresco"
@@ -164,8 +106,7 @@ def test_abertura_cadeira_json_sobre_fixture(raiz):
 
 
 def test_abertura_cadeira_texto_sem_json_tem_cabecalho_e_total(raiz):
-    """Default (sem `--json`) e TEXTO — o inverso do resto de `metrica`, contrato
-    herdado de `conta-abertura` que este ato promete manter."""
+    """Default (sem `--json`) e TEXTO — o inverso do resto de `metrica`."""
     proc = _run(["abertura", "teste"], raiz)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("# teste —")
@@ -173,7 +114,7 @@ def test_abertura_cadeira_texto_sem_json_tem_cabecalho_e_total(raiz):
         json.loads(proc.stdout)
 
 
-# --- cadeira inexistente -----------------------------------------------------
+# --- cadeira inexistente e casa ausente ---------------------------------------
 
 
 def test_abertura_cadeira_inexistente_exit_1(raiz):
@@ -185,11 +126,9 @@ def test_abertura_cadeira_inexistente_exit_1(raiz):
 
 
 def test_abertura_morada_nao_publicada_e_dependencia_ausente_exit_3(tmp_path):
-    """Gate de morada (arq:0097) vem ANTES da validacao de cadeira: sem ela, o erro
-    e "nao publicado", nunca "cadeira desconhecida" — e o exit e 3 (dependencia
-    ausente), nao 1 (o achado seria falso: nao se sabe se a cadeira existe)."""
-    raiz = tmp_path / "raiz-sem-morada"
-    (morada_de(raiz)).mkdir(parents=True)
+    """Sem `instancias/persona`, o erro e dependencia ausente (exit 3), nunca 0 TOTAL com exit 0."""
+    raiz = tmp_path / "casa-vazia"
+    raiz.mkdir(parents=True)
     proc = _run(["abertura", "teste", "--json"], raiz)
     assert proc.returncode == 3
     dados = json.loads(proc.stdout)

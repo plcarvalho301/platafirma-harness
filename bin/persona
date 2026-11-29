@@ -23,8 +23,9 @@ from ajuda.servir import (
     recusar_flag,
     recusar_uso,
 )
-from postura.atos import PARTES, main as _main_postura
+from cliente_io.porta_cli import chamar_postura_cli
 
+PARTES = ("persona", "chapeu", "cultura", "posturas", "cenario", "circunstancia", "ritual")
 ATOS_PERSONA = ("ler", "trocar", "voltar", "cenario", "cultura", "apelidos")
 FLAGS_COM_VALOR: dict[str, set[str]] = {
     "ler": {"--chapeu", "--parte", "--chave"},
@@ -125,7 +126,12 @@ def _despachar_entrada(argv: list[str]) -> int:
     if erro_pos is not None:
         return erro_pos
 
-    return _main_postura(argv)
+    rc, stdout, stderr = chamar_postura_cli(argv)
+    if stdout:
+        sys.stdout.write(stdout)
+    if stderr:
+        sys.stderr.write(stderr)
+    return rc
 
 
 if __name__ == "__main__":

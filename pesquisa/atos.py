@@ -139,8 +139,13 @@ def ler_custodia(
     opcoes: dict[str, Any] | None = None,
     raiz_pesquisa: Path | None = None,
 ) -> dict[str, Any]:
-    """Abre um arquivo custodiado em `var/pesquisa/<trabalho>/` via `lib/leitura`."""
-    from leitura.leitura import le
+    """Abre um arquivo custodiado em `var/pesquisa/<trabalho>/` via `lib/cliente_io`."""
+    import sys as _sys
+
+    _lib_dir = str(Path(__file__).resolve().parents[1] / "lib")
+    if _lib_dir not in _sys.path:
+        _sys.path.insert(0, _lib_dir)
+    from cliente_io.fatiar import le
 
     real = _resolver_caminho_custodia(alvo, raiz_pesquisa=raiz_pesquisa)
     opc = opcoes or {}

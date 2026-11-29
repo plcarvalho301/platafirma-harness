@@ -445,7 +445,7 @@ def test_conferir_escritor_acusa_divergencia_quando_revisao_em_memoria_difere(tm
     prod = tmp_path / "prod"
     alvo_harness = prod / "platafirma-harness" / sha_atual
     alvo_harness.mkdir(parents=True)
-    # link lib/ para o repositorio real para importar escrita.cliente
+    # link lib/ para o repositorio real para importar cliente_io.escritor
     raiz_repo = Path(__file__).resolve().parents[2]
     (alvo_harness / "lib").symlink_to(raiz_repo / "lib")
     (prod / "current").mkdir(parents=True)
@@ -472,7 +472,7 @@ def test_conferir_escritor_acusa_divergencia_quando_revisao_em_memoria_difere(tm
     lib_str = str(raiz_repo / "lib")
     if lib_str not in sys.path:
         sys.path.insert(0, lib_str)
-    import escrita.cliente as esc_cliente
+    import cliente_io.escritor as esc_cliente
 
     monkeypatch.setattr(esc_cliente, "consultar_saude", lambda _s, timeout_s=2.0: {"ok": True, "release": sha_antigo})
     rc_div = conferir.conferir_escritor(
@@ -503,6 +503,60 @@ def test_conferir_escritor_acusa_divergencia_quando_revisao_em_memoria_difere(tm
     dado_ok = json.loads(capsys.readouterr().out)
     assert rc_ok == 0
     itens_ok = {it["nome"]: it for it in dado_ok["itens"]}
+    assert itens_ok["revisao em memoria"]["estado"] == "conforme"
+
+
+def test_conferir_escritor_mede_contra_a_arvore_de_daemons_e_aponta_o_instalador(tmp_path, monkeypatch, capsys):
+    """#4515: com a árvore root apontada, a revisão do escritor se mede contra ela, não contra a release."""
+    sha_arvore = "9f442ab7f04ecc4bab60224cdc7118b73054e534"
+    sha_antigo = "3c9406d000000000000000000000000000000000"
+
+    daemons = tmp_path / "daemons"
+    (daemons / "leitor-escritor" / sha_arvore).mkdir(parents=True)
+    (daemons / "current").mkdir(parents=True)
+    (daemons / "current" / "leitor-escritor").symlink_to(daemons / "leitor-escritor" / sha_arvore)
+    prod = tmp_path / "prod"
+    (prod / "current").mkdir(parents=True)
+    raiz_repo = Path(__file__).resolve().parents[2]
+
+    setup = tmp_path / "setup-escritor.sh"
+    setup.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    svc = tmp_path / "escritor.service"
+    svc.write_text("\n".join(f"{k}={v}" for k, v in conferir._ESCRITOR_DIRETIVAS_SERVICE) + "\n", encoding="utf-8")
+    sock_u = tmp_path / "escritor.socket"
+    sock_u.write_text("\n".join(f"{k}={v}" for k, v in conferir._ESCRITOR_DIRETIVAS_SOCKET) + "\n", encoding="utf-8")
+
+    monkeypatch.setenv("PF_PROD_RAIZ", str(prod))
+    monkeypatch.setenv("PF_DAEMONS_RAIZ", str(daemons))
+    monkeypatch.setenv("PF_HARNESS_DIR", str(raiz_repo))
+
+    import sys
+    lib_str = str(raiz_repo / "lib")
+    if lib_str not in sys.path:
+        sys.path.insert(0, lib_str)
+    import cliente_io.escritor as esc_cliente
+
+    kwargs = {
+        "como_json": True,
+        "setup_script": setup,
+        "service_unit": svc,
+        "socket_unit": sock_u,
+        "socket_path": tmp_path / "e.sock",
+        "analyze_runner": lambda: (0, "Overall exposure level for escritor.service: 1.5 SAFE", ""),
+    }
+    monkeypatch.setattr(esc_cliente, "consultar_saude", lambda _s, timeout_s=2.0: {"ok": True, "release": sha_antigo})
+    rc_div = conferir.conferir_escritor(**kwargs)
+    itens_div = {it["nome"]: it for it in json.loads(capsys.readouterr().out)["itens"]}
+    assert rc_div == 1
+    motivo = itens_div["revisao em memoria"]["motivo"]
+    assert "árvore de daemons" in motivo
+    assert "setup-arvore-daemons.py" in motivo
+    assert "systemctl restart" not in motivo
+
+    monkeypatch.setattr(esc_cliente, "consultar_saude", lambda _s, timeout_s=2.0: {"ok": True, "release": sha_arvore})
+    rc_ok = conferir.conferir_escritor(**kwargs)
+    itens_ok = {it["nome"]: it for it in json.loads(capsys.readouterr().out)["itens"]}
+    assert rc_ok == 0
     assert itens_ok["revisao em memoria"]["estado"] == "conforme"
 
 
@@ -547,12 +601,15 @@ def test_casa_db_colunas_shape_sem_canais_dt1368():
     lib_str = str(Path(__file__).resolve().parents[2] / "lib")
     if lib_str not in sys.path:
         sys.path.insert(0, lib_str)
-    from leitura import casa_db
+    from busca import catalogo_db as casa_db
 
     assert "canais" not in casa_db.COLUNAS_SHAPE
 
 
-def test_git_estado_aceita_vista_alcance_compilada_na_release_dt1501(tmp_path, monkeypatch):
+def test_git_estado_acusa_vista_alcance_editada_na_release_sem_excecao_dt1501(tmp_path, monkeypatch):
+    """Política 0012: a vista compilada mora em projecoes/current, não em registro/ da release.
+    A exceção do DT 1501 saiu: registro/vista-alcance.yaml alterado na árvore é EDITADO, mesmo
+    somente-leitura e com procedencia compilada."""
     sha_rel = "f5527053ea34d35e4167bfbde7ed253d4de6d05e"
     prod = tmp_path / "prod"
     arvore = prod / "platafirma-harness" / sha_rel
@@ -574,10 +631,7 @@ def test_git_estado_aceita_vista_alcance_compilada_na_release_dt1501(tmp_path, m
     vista.chmod(0o444)
     monkeypatch.setattr(conferir, "PROD_RAIZ", str(prod))
 
-    estado_ok = conferir.git_estado(str(arvore))
-    assert estado_ok["modificado"] == []
-
-    # Se ficar gravavel (edicao manual na arvore) ou com outro sha, continua acusando EDITADO.
-    vista.chmod(0o644)
-    estado_gravavel = conferir.git_estado(str(arvore))
-    assert [l.strip() for l in estado_gravavel["modificado"]] == ["M registro/vista-alcance.yaml"]
+    for modo in (0o444, 0o644):
+        vista.chmod(modo)
+        estado = conferir.git_estado(str(arvore))
+        assert [l.strip() for l in estado["modificado"]] == ["M registro/vista-alcance.yaml"], oct(modo)

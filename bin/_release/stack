@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bin/_release/stack — ajudante interno: liga stack (acervo.stack) e release/instancia.
+# bin/_release/stack — ajudante interno: liga stack (projeção de stacks) e release/instancia.
 # Chamado por bin/release, bin/infra e bin/motor, cada um localizando este arquivo por
 # caminho relativo a si proprio (ex.: "$(dirname "$0")/_release/stack") — nunca pelo
 # PATH: nao e verbo da porta, nao entra na whitelist, nao se chama a mao por engano.
@@ -71,16 +71,28 @@ AQUI="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 export PF_RELEASE_RAIZ PLATAFIRMA_RELEASE PLATAFIRMA_INSTANCIA
 export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}"
 
-# A topologia se le UMA vez e mora em memoria (fonte-verdade:
-# acervo.stack, servida por `acervo listar casa topologia --completo --json`). DEPLOY_TOPO_ARQUIVO so para diagnostico.
+# A topologia se lê UMA vez e mora em memória da projeção de stacks (política 0012).
+# DEPLOY_TOPO_ARQUIVO fica apenas para diagnóstico/testes.
+PROJ_STACKS="${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/stacks.json"
 if [ -n "${DEPLOY_TOPO_ARQUIVO:-}" ]; then
   [ -r "$DEPLOY_TOPO_ARQUIVO" ] || { echo "arquivo de topologia ilegivel: $DEPLOY_TOPO_ARQUIVO" >&2; exit 1; }
   TOPO_JSON="$(cat "$DEPLOY_TOPO_ARQUIVO")"
 else
-  TOPO_JSON="$(acervo listar casa topologia --completo --json 2>/dev/null \
-    | jq '{stacks: (map({key: .slug, value: .}) | from_entries)}')"
-  [ -n "$TOPO_JSON" ] && [ "$(jq -r '.stacks | length' <<<"$TOPO_JSON" 2>/dev/null)" -gt 0 ] \
-    || { echo "topologia vazia do verbo — acervo listar casa topologia --completo --json falhou" >&2; exit 1; }
+  TOPO_JSON=""
+  if [ -r "$PROJ_STACKS" ]; then
+    TOPO_JSON="$(jq 'if has("procedencia") and (.procedencia.versao_formato // 0) != 1 then error("versao_formato desconhecida") else {stacks: ((.stacks // .) | map({key: .slug, value: .}) | from_entries)} end' "$PROJ_STACKS" 2>/dev/null || true)"
+  fi
+  if [ -z "$TOPO_JSON" ] || [ "$(jq -r '.stacks | length' <<<"$TOPO_JSON" 2>/dev/null || echo 0)" -eq 0 ]; then
+    case "${1:-}:${2:-}" in
+      subir-dev:harness|subir-dev:verbos|subir-dev:porta|subir-dev:leitor-escritor|subir-dev:platafirma-*|derrubar-dev:harness|derrubar-dev:verbos|derrubar-dev:porta|derrubar-dev:leitor-escritor|derrubar-dev:platafirma-*)
+        TOPO_JSON='{"stacks":{}}'
+        ;;
+      *)
+        echo "projeção de stacks ausente, vazia ou inválida em $PROJ_STACKS" >&2
+        exit 1
+        ;;
+    esac
+  fi
 fi
 
 stacks()   { jq -r '.stacks | keys[]' <<<"$TOPO_JSON"; }
@@ -97,6 +109,9 @@ uso:
   stack testar   <stack> <rev>                passo de teste da imagem da rev (servicos do perfil teste)
   stack testar   <stack> [<rev>] --agora      o mesmo, a pedido (infra testar): sem rev, o current; sem pular
                                               por inalterada; o teste sobe com as dependencias; exit do teste
+  stack subir-dev    <stack|familia> <rev> [--manter]
+                                              sobe a implantacao de desenvolvimento fora do trafego
+  stack derrubar-dev <stack|familia>          derruba a implantacao de desenvolvimento
 
 base: $PF_RELEASE_RAIZ/<familia>/<sha>/<compose> · sobreposicao: $PLATAFIRMA_INSTANCIA/deploy/<stack>/compose.override.yaml
 segredos: $PLATAFIRMA_INSTANCIA/segredos/<stack>/ (env-file em tmpfs, apagado na saida)
@@ -109,7 +124,7 @@ FIM
   cat >&2 <<FIM
 
 Ajudante interno de release/infra/motor (fora do PATH; nao e verbo da porta).
-Fonte: acervo.stack (acervo listar casa topologia); edicao: acervo ler/escrever casa stack
+Fonte: projeção de stacks (projecoes/current/stacks.json); edição: fichas stack na Olaria
 FIM
   exit 2
 }
@@ -122,13 +137,48 @@ case "${1:-}" in --ajuda|--help|-h) uso ;; esac
 ATO="$1"; STACK="$2"; shift 2 || true
 
 case "$ATO" in
-  promover|compose|testar|estagio) ;;
-  *) echo "erro: ato desconhecido: '$ATO' (promover|compose|testar|estagio)" >&2; uso ;;
+  promover|compose|testar|estagio|subir-dev|derrubar-dev|tem-declaracao-dev) ;;
+  *) echo "erro: ato desconhecido: '$ATO' (promover|compose|testar|estagio|subir-dev|derrubar-dev)" >&2; uso ;;
 esac
 
 case "$STACK" in
   */*|.*|*..*) echo "erro: '$STACK' e slug de stack, nao caminho" >&2; exit 4 ;;
 esac
+
+LIB_HARNESS="$(cd "$AQUI/../../lib" && pwd)"
+ENV_DIR="${DEPLOY_ENV_DIR:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/platafirma}"
+PONTOS="${DEPLOY_PONTOS:-$PLATAFIRMA_INSTANCIA/var/deploy}"
+
+# Stacks e familias de host (sem compose: porta em socket proprio com leitor em processo).
+eh_alvo_host_sem_compose() {
+  case "$1" in
+    harness|verbos|porta|leitor-escritor|platafirma-harness|platafirma-porta|platafirma-leitor-escritor|platafirma-core)
+      [ -z "$(lista "$1" compose 2>/dev/null || true)" ]
+      return $?
+      ;;
+  esac
+  return 1
+}
+
+if { [ "$ATO" = "subir-dev" ] || [ "$ATO" = "derrubar-dev" ]; } && eh_alvo_host_sem_compose "$STACK"; then
+  if [ "$ATO" = "derrubar-dev" ]; then
+    PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ops_dev_implantacao \
+      derrubar-host --alvo "$STACK" --pontos "$PONTOS"
+  fi
+  REV_HOST=""; MANTER_HOST=()
+  for a in "$@"; do
+    case "$a" in
+      --manter) MANTER_HOST=(--manter) ;;
+      -*) echo "erro: opcao desconhecida em stack subir-dev: $a" >&2; exit 2 ;;
+      *) [ -z "$REV_HOST" ] || { echo "erro: stack subir-dev $STACK aceita uma rev so" >&2; exit 2; }; REV_HOST="$a" ;;
+    esac
+  done
+  [ -n "$REV_HOST" ] || { echo "erro: rev obrigatoria: stack subir-dev $STACK <rev>" >&2; exit 2; }
+  PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ops_dev_implantacao \
+    subir-host --alvo "$STACK" --sha "$REV_HOST" --release-raiz "$PF_RELEASE_RAIZ" \
+    --instancia "$PLATAFIRMA_INSTANCIA" --pontos "$PONTOS" --env-dir "$ENV_DIR" "${MANTER_HOST[@]+"${MANTER_HOST[@]}"}"
+fi
+
 if ! jq -e --arg s "$STACK" '.stacks | has($s)' <<<"$TOPO_JSON" >/dev/null; then
   echo "erro: stack não registrada em stacks.yaml: '$STACK' (stack \"$STACK\" nao esta no registro) — nao invento caminho de compose." >&2
   echo "      registradas: $(stacks | tr '\n' ' ')" >&2
@@ -139,12 +189,16 @@ if [ -z "$(lista "$STACK" compose)" ]; then
   exit 2
 fi
 
+if [ "$ATO" = "derrubar-dev" ]; then
+  PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ops_dev_implantacao \
+    derrubar-compose --stack "$STACK" --pontos "$PONTOS"
+fi
+
 REPO="$(campo "$STACK" repo)"
 [ -n "$REPO" ] || { echo "erro: stack \"$STACK\" nao declara repo no registro — nao sei de que familia da release ela sobe." >&2; exit 3; }
 CURTO="${REPO#platafirma-}"
 OVERRIDE="$PLATAFIRMA_INSTANCIA/deploy/$STACK/compose.override.yaml"
 SEGREDOS_STACK="$PLATAFIRMA_INSTANCIA/segredos/$STACK"
-ENV_DIR="${DEPLOY_ENV_DIR:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/platafirma}"
 ENV_FILE=""; ENV_TMP=""
 # estado do passo de teste por selecao (so `testar` o cria e so ele o apaga; o `estagio`, filho, so o le)
 ESTADO_MEU=""
@@ -154,8 +208,6 @@ limpar_env() {
   [ -z "$ESTADO_MEU" ] || rm -rf "$ESTADO_MEU"
 }
 trap limpar_env EXIT
-
-PONTOS="${DEPLOY_PONTOS:-$PLATAFIRMA_INSTANCIA/var/deploy}"
 
 # --- a release: de qual arvore imutavel a stack sobe ---------------------------
 arvore_de() {  # $1=sha ou vazio ; imprime a arvore ou falha
@@ -230,9 +282,13 @@ montar_compose() {  # $1=arvore da release
 }
 
 projeto_declarado() {
-  local p; p="$(campo "$STACK" projeto)"
-  if [ -z "$p" ] && [ -n "$COMPOSE" ]; then
-    p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$COMPOSE" 2>/dev/null || true)"
+  local p c; p="$(campo "$STACK" projeto)"
+  if [ -z "$p" ]; then
+    for c in "${COMPOSE_ARGS[@]}"; do
+      [ "$c" = "-f" ] && continue
+      p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$c" 2>/dev/null || true)"
+      [ -z "$p" ] || break
+    done
   fi
   printf '%s' "$p"
 }
@@ -283,10 +339,13 @@ projeto_de() {  # $1=slug de outra stack
   local s="$1" p c
   p="$(campo "$s" projeto)"
   if [ -z "$p" ]; then
-    c="$(lista "$s" compose | head -n 1)"
-    case "$c" in "$PLATAFIRMA_RELEASE/"*|"$PF_RELEASE_RAIZ/"*) ;; *) return 0 ;; esac
-    [ -r "$c" ] || return 0
-    p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$c" 2>/dev/null || true)"
+    while read -r c; do
+      [ -n "$c" ] || continue
+      case "$c" in "$PLATAFIRMA_RELEASE/"*|"$PF_RELEASE_RAIZ/"*) ;; *) continue ;; esac
+      [ -r "$c" ] || continue
+      p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$c" 2>/dev/null || true)"
+      [ -z "$p" ] || break
+    done < <(lista "$s" compose)
   fi
   printf '%s' "$p"
 }
@@ -840,5 +899,75 @@ case "$ATO" in
       gravar_servido "$(basename "$ARVORE")"
     fi
     exit "$rc"
+    ;;
+  tem-declaracao-dev)
+    REV="${1:-}"
+    resolver_arvore "$REV"
+    montar_compose "$ARV"
+    COMPOSE_FILE_ARGS=()
+    for c in "${COMPOSE_ARGS[@]}"; do
+      [ "$c" = "-f" ] && continue
+      COMPOSE_FILE_ARGS+=(--compose-file "$c")
+    done
+    PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ops_dev_implantacao \
+      tem-declaracao "${COMPOSE_FILE_ARGS[@]}"
+    ;;
+  subir-dev)
+    REV=""; MANTER_ARGS=()
+    for a in "$@"; do
+      case "$a" in
+        --manter) MANTER_ARGS=(--manter) ;;
+        -*) echo "erro: opcao desconhecida em stack subir-dev: $a" >&2; exit 2 ;;
+        *) [ -z "$REV" ] || { echo "erro: stack subir-dev $STACK aceita uma rev so" >&2; exit 2; }; REV="$a" ;;
+      esac
+    done
+    [ -n "$REV" ] || { echo "erro: rev obrigatoria: stack subir-dev $STACK <rev>" >&2; exit 2; }
+    resolver_arvore "$REV"
+    montar_compose "$ARV"; fixar_projeto; exigir_segredos; materializar_env
+    export PF_RELEASE_SHA="$SHA"
+    cd "$(dirname "$COMPOSE")"
+    COMPOSE_FILE_ARGS=()
+    for c in "${COMPOSE_ARGS[@]}"; do
+      [ "$c" = "-f" ] && continue
+      COMPOSE_FILE_ARGS+=(--compose-file "$c")
+    done
+    # Confere declaracao x-platafirma.desenvolvimento antes de construir imagem ou subir conteiner.
+    PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" python3 -m ops_dev_implantacao \
+      tem-declaracao "${COMPOSE_FILE_ARGS[@]}" || exit $?
+    if imagem_pinada; then
+      garantir_imagens || exit $?
+    elif [ -n "$(servicos_de_build 2>/dev/null || true)" ]; then
+      garantir_biblioteca_ui || exit $?
+      # DT 1515: constrói sob projeto e tag próprios de desenvolvimento (<stack>-dev-<servico>),
+      # sem sobrescrever a tag local de produção (<projeto>-<servico> ou image: sem pin de sha).
+      DEV_BUILD_OVERRIDE="$(mktemp "${TMPDIR:-/tmp}/compose-dev-build.XXXXXX.yaml")"
+      {
+        printf 'services:\n'
+        while IFS=$'\t' read -r nome_b _img_b; do
+          [ -n "$nome_b" ] || continue
+          printf '  %s:\n    image: %s-dev-%s\n' "$nome_b" "$STACK" "$nome_b"
+        done < <(servicos_de_build)
+      } >"$DEV_BUILD_OVERRIDE"
+      rc_build=0
+      (
+        PROJETO="${STACK}-dev"
+        COMPOSE_ARGS+=(-f "$DEV_BUILD_OVERRIDE")
+        compose build
+      ) || rc_build=$?
+      rm -f "$DEV_BUILD_OVERRIDE"
+      [ "$rc_build" -eq 0 ] || exit "$rc_build"
+    fi
+    PROF_DEV_ARGS=()
+    while read -r pf_d; do
+      [ -n "$pf_d" ] || continue
+      PROF_DEV_ARGS+=(--profile "$pf_d")
+    done < <(lista "$STACK" profiles)
+    JSON_INTERPOLADO="$(config_json)" || exit 3
+    printf '%s' "$JSON_INTERPOLADO" \
+      | PYTHONPATH="$LIB_HARNESS${PYTHONPATH:+:$PYTHONPATH}" python3 -m ops_dev_implantacao \
+          subir-compose --stack "$STACK" --sha "$SHA" --instancia "$PLATAFIRMA_INSTANCIA" \
+          --pontos "$PONTOS" "${COMPOSE_FILE_ARGS[@]}" "${PROF_DEV_ARGS[@]+"${PROF_DEV_ARGS[@]}"}" \
+          "${MANTER_ARGS[@]+"${MANTER_ARGS[@]}"}"
+    exit $?
     ;;
 esac

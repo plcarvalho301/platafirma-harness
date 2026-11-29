@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 SAIDA_OK = 0
 SAIDA_DEPENDENCIA = 3
@@ -83,11 +83,22 @@ def _resolver_caminhos_core(cfg: ConfigClienteDespacho) -> tuple[Path, Path]:
         os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")
     )
     py_env = (os.environ.get("PF_PORTA_PYTHON") or "").strip()
-    core_env = (os.environ.get("PF_CORE_DIR") or "").strip()
+    core_env = (os.environ.get("PF_PORTA_DIR") or os.environ.get("PF_CORE_DIR") or "").strip()
     py_porta = cfg.python_porta or (
         Path(py_env) if py_env else (release_raiz / "venv" / "porta" / "bin" / "python")
     )
-    core_dir = cfg.core_dir or (Path(core_env) if core_env else (release_raiz / "core"))
+    if cfg.core_dir is not None:
+        core_dir = cfg.core_dir
+    elif core_env:
+        core_dir = Path(core_env)
+    else:
+        cand_porta = release_raiz / "porta"
+        cand_core = release_raiz / "core"
+        core_dir = (
+            cand_porta
+            if (cand_porta / "porta" / "despachar" / "entrada.py").is_file()
+            else cand_core
+        )
     return py_porta, core_dir
 
 

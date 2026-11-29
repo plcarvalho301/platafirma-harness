@@ -122,6 +122,9 @@ class VereditoItem:
     nao_julgados: tuple[str, ...] = ()
     marca_catraca: MarcaCatraca | None = None
     contexto: str = ""
+    metodo: str = ""
+    reutilizavel: bool | None = None
+    motivo_sem_reuso: str = ""
 
     def como_dict(self) -> dict[str, Any]:
         dados: dict[str, Any] = {
@@ -136,6 +139,12 @@ class VereditoItem:
             dados["marca_catraca"] = self.marca_catraca.como_dict()
         if self.contexto:
             dados["contexto"] = self.contexto
+        if self.metodo:
+            dados["metodo"] = self.metodo
+        if self.reutilizavel is not None:
+            dados["reutilizavel"] = self.reutilizavel
+        if self.motivo_sem_reuso:
+            dados["motivo_sem_reuso"] = self.motivo_sem_reuso
         return dados
 
 

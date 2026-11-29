@@ -11,8 +11,8 @@ from collections.abc import Sequence
 from contextlib import ExitStack
 from typing import TextIO
 
-from leitura.recusa import Recusa
-from leitura.retrato import Retrato
+from cliente_io.recusa import Recusa
+from cliente_io.retrato import Retrato
 
 from .agregador import (
     agregar_vereditos,

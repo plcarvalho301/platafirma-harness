@@ -1,44 +1,43 @@
-"""motor_enderecos — os dois endereços do motor, lidos só do registro das instâncias.
+"""motor_enderecos — os dois endereços do motor, lidos da ficha de `motor` pelo leitor único.
 
 Quem chama a BUSCA (o `/search` e as rotas `/motor/...`) e quem chama a API do ACERVO (as rotas `/acervo/...`)
-são dois grupos, e cada um lê o seu endereço de `registro/motor-instancias.json`, em `<instancia>.enderecos`:
-`busca` e `api_acervo`. Nenhum chamador do harness guarda porta literal. Desde a virada da #3844 a busca é o
-motor-busca (8101) e a API do acervo é a acervo-guarda (8102); antes, os dois eram o rag-extractor-api (8100).
+são dois grupos, e cada um lê o seu endereço da ficha do motor, no atributo `enderecos`: `busca` e `api_acervo`.
+Nenhum chamador do harness guarda porta literal. Desde a virada da #3844 a busca é o motor-busca (8101) e a API
+do acervo é a acervo-guarda (8102); antes, os dois eram o rag-extractor-api (8100).
 
-O ambiente de cada chamador (MOTOR_ACERVO_URL, RAG_API_URL, RAG_API_BASE) continua valendo mais que o registro:
+O ambiente de cada chamador (MOTOR_ACERVO_URL, RAG_API_URL, RAG_API_BASE) continua valendo mais que a ficha:
 é o degrau que o teste e a bancada usam. Este módulo só responde o último degrau, o que antes era o literal.
 
-Registro ausente, ilegível ou sem a chave: `EnderecoNaoDeclarado`, com o caminho e a chave. Nunca um default calado.
+Leitor fora do ar, ficha ausente ou sem a chave: `EnderecoNaoDeclarado`, com a causa. Nunca um default calado,
+nunca arquivo local (política 0012).
 """
 from __future__ import annotations
 
-import json
-import os
+import sys
 from pathlib import Path
 
-_ARVORE = Path(__file__).resolve().parents[1]
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fichas_operacionais  # noqa: E402  (a lib da árvore: este módulo também entra como `lib.motor_enderecos`)
+
 INSTANCIA = "rag"
 
 
 class EnderecoNaoDeclarado(RuntimeError):
-    """O registro não declara o endereço pedido: sem ele não há onde chamar."""
-
-
-def caminho_do_registro() -> Path:
-    """`PF_MOTOR_REG` (o teste aponta para um temporário) ou o registro da árvore que serve este módulo."""
-    return Path(os.environ.get("PF_MOTOR_REG") or _ARVORE / "registro" / "motor-instancias.json")
+    """A ficha do motor não declara o endereço pedido (ou o leitor está fora): sem ele não há onde chamar."""
 
 
 def _endereco(chave: str, instancia: str) -> str:
-    caminho = caminho_do_registro()
     try:
-        dados = json.loads(caminho.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise EnderecoNaoDeclarado(f"registro das instâncias ilegível em {caminho}: {e}") from e
-    inst = dados.get(instancia) if isinstance(dados, dict) else None
-    valor = ((inst or {}).get("enderecos") or {}).get(chave) if isinstance(inst, dict) else None
+        ficha = fichas_operacionais.ler_ficha(f"motor:{instancia}")
+    except fichas_operacionais.LeitorIndisponivel as e:
+        raise EnderecoNaoDeclarado(str(e)) from e
+    if ficha is None:
+        raise EnderecoNaoDeclarado(f"não há ficha motor:{instancia} no fichário")
+    inst = fichas_operacionais.instancia_do_motor(ficha)
+    valor = (inst.get("enderecos") or {}).get(chave)
     if not isinstance(valor, str) or not valor.strip():
-        raise EnderecoNaoDeclarado(f"{caminho}: a instância `{instancia}` não declara `enderecos.{chave}`")
+        raise EnderecoNaoDeclarado(f"a ficha motor:{instancia} não declara `enderecos.{chave}`")
     return valor.strip().rstrip("/")
 
 

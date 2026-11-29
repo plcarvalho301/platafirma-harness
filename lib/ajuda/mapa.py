@@ -9,6 +9,7 @@ Calcula a chamada concreta a partir de `(ato, classe, chave)` e das ligações
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,12 +86,30 @@ def cura_alcance_ausente(classe: str) -> str:
 
 
 def carregar_mapa_vinculos(arvore: Path | None = None) -> dict[str, VinculoVerbo]:
-    """Lê `registro/ajuda/mapa.yaml` quando compilado, ou devolve mapa vazio."""
+    """Lê `projecoes/current/ajuda/mapa.yaml` (ou `<arvore>/registro/ajuda/mapa.yaml` em teste), ou devolve mapa vazio."""
     if _yaml is None:
         return {}
-    raiz = Path(arvore) if arvore is not None else Path(__file__).resolve().parents[2]
-    caminho = raiz / "registro" / "ajuda" / "mapa.yaml"
-    if not caminho.is_file():
+
+    caminho: Path | None = None
+    if arvore is not None:
+        cand_local = Path(arvore) / "registro" / "ajuda" / "mapa.yaml"
+        if cand_local.is_file():
+            caminho = cand_local
+    if caminho is None:
+        override = (os.environ.get("PF_PROJECOES_DIR") or "").strip()
+        if override:
+            cand_proj = Path(override) / "current" / "ajuda" / "mapa.yaml"
+        else:
+            prod_raiz = (
+                os.environ.get("PROD_RAIZ")
+                or os.environ.get("PF_RELEASE_RAIZ")
+                or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
+                or "/opt/platafirma"
+            ).strip()
+            cand_proj = Path(prod_raiz) / "projecoes" / "current" / "ajuda" / "mapa.yaml"
+        if cand_proj.is_file():
+            caminho = cand_proj
+    if caminho is None:
         return {}
     bruto = _yaml.safe_load(caminho.read_text(encoding="utf-8"))
     if not isinstance(bruto, Mapping):

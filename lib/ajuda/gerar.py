@@ -1,7 +1,7 @@
 """Compilador da ajuda dos verbos e do mapa de alcance para `registro/ajuda/`.
 
 Invocado por `release promover` ao materializar uma revisão de `platafirma-harness`:
-1. Lê as fichas de `verbo`, `ato` e `gatilho` na Olaria (`127.0.0.1:8103`).
+1. Lê as fichas de `verbo`, `ato` e `gatilho` pelo leitor único (política 0012).
 2. Lê `registro/porta.yaml`, `registro/atos.yaml` e cada `registro/verbos/<verbo>.yaml`.
 3. Valida cada arquivo contra `registro/esquemas/verbo.schema.json` e confere as formas
    de ato contra o executável `bin/<verbo>`.
@@ -23,8 +23,6 @@ import json
 import os
 import re
 import sys
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -58,7 +56,7 @@ SAIDA_USO = 2
 SAIDA_DEPENDENCIA = 3
 SAIDA_COMPILACAO = 4
 
-OLARIA_URL_PADRAO = "http://127.0.0.1:8103"
+
 PRAZO_OLARIA_S = 10.0
 HTTP_OK = 200
 _PARES_ATO_SUBCOMANDO = 2
@@ -158,93 +156,47 @@ def _indexar_fichas_olaria(classe: str, texto_yaml: str) -> tuple[str, dict[str,
     return fornada_ficha, indice
 
 
-def _ler_classe_olaria(base_url: str, segredo: str, classe: str, prazo_s: float) -> tuple[str, dict[str, dict[str, Any]]]:
-    url = base_url.rstrip("/") + "/ler"
-    corpo_req = json.dumps({"classe": classe, "chaves": [], "fichas": True}).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=corpo_req,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "X-Olaria-Chave": segredo,
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=prazo_s) as resp:
-            status = resp.status
-            bruto = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        detalhe = exc.read().decode("utf-8", errors="replace")
-        raise ErroOlariaIndisponivel(f"Olaria HTTP {exc.code} ao ler classe '{classe}': {detalhe[:200]}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ErroOlariaIndisponivel(f"Olaria sem resposta em {base_url} ({exc})") from exc
-
-    if status != HTTP_OK:
-        raise ErroOlariaIndisponivel(f"Olaria respondeu status {status} ao ler '{classe}'")
-
-    try:
-        envelope = json.loads(bruto)
-    except json.JSONDecodeError as exc:
-        raise ErroOlariaIndisponivel(f"JSON inválido da Olaria em '{classe}'") from exc
-
-    fornada_ficha, indice = _indexar_fichas_olaria(classe, str(envelope.get("yaml") or ""))
-    return str(envelope.get("fornada") or fornada_ficha or ""), indice
-
-
-def _ler_ajuda_olaria(base_url: str, segredo: str, prazo_s: float) -> dict[str, Any]:
-    url = base_url.rstrip("/") + "/ajuda"
-    req = urllib.request.Request(
-        url,
-        method="GET",
-        headers={
-            "Accept": "application/json",
-            "X-Olaria-Chave": segredo,
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=prazo_s) as resp:
-            status = resp.status
-            bruto = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        detalhe = exc.read().decode("utf-8", errors="replace")
-        raise ErroOlariaIndisponivel(f"Olaria HTTP {exc.code} ao ler /ajuda: {detalhe[:200]}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ErroOlariaIndisponivel(f"Olaria sem resposta em {base_url}/ajuda ({exc})") from exc
-
-    if status != HTTP_OK:
-        raise ErroOlariaIndisponivel(f"Olaria respondeu status {status} em /ajuda")
-
-    try:
-        corpo = json.loads(bruto)
-    except json.JSONDecodeError as exc:
-        raise ErroOlariaIndisponivel("JSON inválido da Olaria em /ajuda") from exc
-    if not isinstance(corpo, Mapping) or not isinstance(corpo.get("classes"), Mapping):
-        raise ErroOlariaIndisponivel("resposta de /ajuda da Olaria sem mapa 'classes'")
-    return dict(corpo)
+def _indexar_lista_fichas(classe: str, fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    indice: dict[str, dict[str, Any]] = {}
+    prefixo = f"{classe}:"
+    for item in fichas:
+        chave = str(item.get("chave") or item.get("slug") or "")
+        slug = chave.removeprefix(prefixo)
+        if slug:
+            indice[slug] = dict(item)
+    return indice
 
 
 def consultar_fichario_olaria(env: Mapping[str, str] | None = None) -> DadosFicharioAjuda:
-    """Consulta `verbo`, `ato`, `gatilho` e `/ajuda` no serviço HTTP da Olaria."""
-    ambiente = dict(env) if env is not None else dict(os.environ)
-    segredo = terceiros_olaria._ler_segredo("OLARIA_CHAVE", ambiente)
-    if not segredo:
-        raise ErroOlariaIndisponivel("segredo OLARIA_CHAVE ausente no ambiente e no cofre da instância")
-    base_url = str(ambiente.get("OLARIA_URL") or OLARIA_URL_PADRAO).strip()
-    prazo = float(ambiente.get("PF_AJUDA_OLARIA_TIMEOUT_S") or PRAZO_OLARIA_S)
+    """Consulta `verbo`, `ato`, `gatilho` e `shape` pelo leitor único (política 0012)."""
+    del env
+    from projecoes.compilador import (
+        _abrir_cliente_leitor,
+        _contexto_compilador,
+        _ler_classe_pelo_leitor,
+    )
 
-    f_verbo, verbos = _ler_classe_olaria(base_url, segredo, "verbo", prazo)
-    f_ato, atos = _ler_classe_olaria(base_url, segredo, "ato", prazo)
-    f_gat, gatilhos = _ler_classe_olaria(base_url, segredo, "gatilho", prazo)
-    esquema_classes = _ler_ajuda_olaria(base_url, segredo, prazo)
-    fornada = f_verbo or f_ato or f_gat or "desconhecida"
+    try:
+        leitor = _abrir_cliente_leitor()
+        ctx = _contexto_compilador()
+        f_verbo, brutos_verbo = _ler_classe_pelo_leitor(leitor, ctx, "verbo")
+        f_ato, brutos_ato = _ler_classe_pelo_leitor(leitor, ctx, "ato")
+        f_gat, brutos_gat = _ler_classe_pelo_leitor(leitor, ctx, "gatilho")
+        f_shape, brutos_shape = _ler_classe_pelo_leitor(leitor, ctx, "shape")
+    except Exception as exc:  # noqa: BLE001
+        raise ErroOlariaIndisponivel(f"leitor único indisponível ao compilar ajuda: {exc}") from exc
+
+    verbos = _indexar_lista_fichas("verbo", brutos_verbo)
+    atos = _indexar_lista_fichas("ato", brutos_ato)
+    gatilhos = _indexar_lista_fichas("gatilho", brutos_gat)
+    shapes = _indexar_lista_fichas("shape", brutos_shape)
+    fornada = f_verbo or f_ato or f_gat or f_shape or "desconhecida"
     return DadosFicharioAjuda(
         fornada=fornada,
         verbos=verbos,
         atos=atos,
         gatilhos=gatilhos,
-        esquema_classes=esquema_classes,
+        esquema_classes={"classes": shapes} if shapes else None,
     )
 
 

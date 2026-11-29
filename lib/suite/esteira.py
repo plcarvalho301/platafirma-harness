@@ -71,6 +71,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 def _limpar_ambiente(saida_dir: Path, manter_home: bool = False):
@@ -104,7 +105,22 @@ def _montar_pythonpath(raiz: Path, casos_py: list[str]) -> str:
         caminhos.append(os.environ["PYTHONPATH"])
     return os.pathsep.join(dict.fromkeys(caminhos))
 
-def _rodar_casos_py_lote(raiz: Path, casos_py: list[str], py_path: str, saida_dir: Path) -> dict:
+def _ler_parcial_rel(rel_lote: Path) -> dict:
+    if not rel_lote.is_file():
+        return {}
+    try:
+        dados = json.loads(rel_lote.read_text(encoding="utf-8"))
+        return dados if isinstance(dados, dict) else {}
+    except Exception:
+        return {}
+
+def _rodar_casos_py_lote(
+    raiz: Path,
+    casos_py: list[str],
+    py_path: str,
+    saida_dir: Path,
+    prazo_caso_s: float | None = None,
+) -> dict:
     if not casos_py:
         return {}
     arq_lote = saida_dir / "casos_py.json"
@@ -116,48 +132,114 @@ def _rodar_casos_py_lote(raiz: Path, casos_py: list[str], py_path: str, saida_di
     env["PYTHONPATH"] = py_path
     env["ESTEIRA_LOTE_REL"] = str(rel_lote)
     env["ESTEIRA_BASETEMP"] = str(saida_dir / "pytest_tmp")
-    proc = subprocess.run(
-        [sys.executable, str(worker), str(arq_lote)],
-        cwd=str(raiz),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=max(120, min(600, len(casos_py) * 4)),
-        check=False,
-    )
+    if prazo_caso_s is not None and prazo_caso_s > 0:
+        env["ESTEIRA_PRAZO_CASO_S"] = str(prazo_caso_s)
+    prazo_sub = max(120, min(600, len(casos_py) * 4))
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(worker), str(arq_lote)],
+            cwd=str(raiz),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=prazo_sub,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        dur = round(time.monotonic() - t0, 6)
+        dados = _ler_parcial_rel(rel_lote)
+        out = {}
+        for c in casos_py:
+            item = dados.get(c)
+            if isinstance(item, dict) and item.get("parada"):
+                parada = str(item["parada"])
+                out[c] = {
+                    "aprovado": parada == "concluiu",
+                    "parada": parada,
+                    "duracao_s": float(item.get("duracao_s") or 0.0),
+                    "saida": str(item.get("saida") or "")[-2000:],
+                }
+            else:
+                out[c] = {
+                    "aprovado": False,
+                    "parada": "estourou-prazo",
+                    "duracao_s": dur,
+                    "falha_lote": True,
+                    "saida": f"lote python estourou o prazo ({prazo_sub}s)",
+                }
+        return out
     saida = ((proc.stdout or "") + "\\n" + (proc.stderr or "")).strip()
-    if rel_lote.is_file():
-        try:
-            dados = json.loads(rel_lote.read_text(encoding="utf-8"))
-            if isinstance(dados, dict):
-                out = {}
-                for c in casos_py:
-                    item = dados.get(c)
-                    if isinstance(item, dict):
-                        out[c] = {
-                            "aprovado": bool(item.get("aprovado", False)),
-                            "saida": str(item.get("saida") or saida)[-2000:],
-                        }
-                    else:
-                        out[c] = {"aprovado": False, "saida": saida[-2000:] or "caso nao coletado"}
-                return out
-        except Exception:
-            pass
-    return {c: {"aprovado": False, "falha_lote": True, "saida": saida[-2000:]} for c in casos_py}
-
-def _rodar_caso_script(raiz: Path, runner: str, id_caso: str) -> dict:
-    rel_arq = id_caso.split("::", 1)[0]
-    proc = subprocess.run(
-        [runner, str(raiz / rel_arq)],
-        cwd=str(raiz),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    saida = ((proc.stdout or "") + "\\n" + (proc.stderr or "")).strip()
+    dados = _ler_parcial_rel(rel_lote)
+    if dados:
+        out = {}
+        for c in casos_py:
+            item = dados.get(c)
+            if isinstance(item, dict):
+                parada = str(item.get("parada") or ("concluiu" if item.get("aprovado") else "falhou"))
+                out[c] = {
+                    "aprovado": parada == "concluiu",
+                    "parada": parada,
+                    "duracao_s": float(item.get("duracao_s") or 0.0),
+                    "saida": str(item.get("saida") or saida)[-2000:],
+                }
+            else:
+                out[c] = {
+                    "aprovado": False,
+                    "parada": "nao-coletado",
+                    "duracao_s": 0.0,
+                    "saida": saida[-2000:] or "caso nao coletado",
+                }
+        return out
+    if proc.returncode in (2, 3, 4):
+        return {
+            c: {
+                "aprovado": False,
+                "parada": "nao-coletado",
+                "duracao_s": 0.0,
+                "saida": saida[-2000:] or f"pytest saiu {proc.returncode} antes de rodar",
+            }
+            for c in casos_py
+        }
     return {
-        "aprovado": proc.returncode == 0,
+        c: {
+            "aprovado": False,
+            "parada": "falhou",
+            "duracao_s": round(time.monotonic() - t0, 6),
+            "falha_lote": True,
+            "saida": saida[-2000:],
+        }
+        for c in casos_py
+    }
+
+def _rodar_caso_script(raiz: Path, runner: str, id_caso: str, prazo_caso_s: float | None = None) -> dict:
+    rel_arq = id_caso.split("::", 1)[0]
+    prazo = float(prazo_caso_s) if prazo_caso_s is not None and prazo_caso_s > 0 else 60.0
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(
+            [runner, str(raiz / rel_arq)],
+            cwd=str(raiz),
+            capture_output=True,
+            text=True,
+            timeout=prazo,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        dur = round(time.monotonic() - t0, 6)
+        return {
+            "aprovado": False,
+            "parada": "estourou-prazo",
+            "duracao_s": dur,
+            "saida": f"caso estourou o prazo ({prazo:.3f}s)",
+        }
+    dur = round(time.monotonic() - t0, 6)
+    saida = ((proc.stdout or "") + "\\n" + (proc.stderr or "")).strip()
+    parada = "concluiu" if proc.returncode == 0 else "falhou"
+    return {
+        "aprovado": parada == "concluiu",
+        "parada": parada,
+        "duracao_s": dur,
         "saida": saida[-2000:],
     }
 
@@ -168,22 +250,30 @@ def main() -> int:
     pedido = json.loads(arq_pedido.read_text(encoding="utf-8"))
     casos = list(pedido.get("casos") or [])
     raiz = Path(pedido.get("raiz") or "/receita")
+    prazo_caso_s = pedido.get("prazo_caso_s")
+    if prazo_caso_s is not None:
+        prazo_caso_s = float(prazo_caso_s)
     _limpar_ambiente(saida_dir, manter_home=bool(pedido.get("raiz")))
 
     casos_py = [c for c in casos if c.split("::", 1)[0].endswith(".py")]
     py_path = _montar_pythonpath(raiz, casos_py)
 
-    resultados = _rodar_casos_py_lote(raiz, casos_py, py_path, saida_dir)
+    resultados = _rodar_casos_py_lote(raiz, casos_py, py_path, saida_dir, prazo_caso_s=prazo_caso_s)
     for id_caso in casos:
         rel_arq = id_caso.split("::", 1)[0]
         if rel_arq.endswith(".py"):
             continue
         elif rel_arq.endswith(".sh"):
-            resultados[id_caso] = _rodar_caso_script(raiz, "bash", id_caso)
+            resultados[id_caso] = _rodar_caso_script(raiz, "bash", id_caso, prazo_caso_s=prazo_caso_s)
         elif rel_arq.endswith((".mjs", ".js")):
-            resultados[id_caso] = _rodar_caso_script(raiz, "node", id_caso)
+            resultados[id_caso] = _rodar_caso_script(raiz, "node", id_caso, prazo_caso_s=prazo_caso_s)
         else:
-            resultados[id_caso] = {"aprovado": False, "saida": f"extensão não suportada: {rel_arq}"}
+            resultados[id_caso] = {
+                "aprovado": False,
+                "parada": "falhou",
+                "duracao_s": 0.0,
+                "saida": f"extensão não suportada: {rel_arq}",
+            }
 
     arq_saida.write_text(json.dumps({"casos": resultados}, ensure_ascii=False), encoding="utf-8")
     return 0
@@ -195,16 +285,32 @@ if __name__ == "__main__":
 _SCRIPT_PYTEST_WORKER = """\
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 import pytest
 
+
+class _PrazoCasoEsgotado(Exception):
+    pass
+
+
 class _PluginLote:
-    def __init__(self, pedidos: list[str]) -> None:
+    def __init__(self, pedidos: list[str], prazo_caso_s: float | None = None) -> None:
         self.pedidos = set(pedidos)
+        self.prazo_caso_s = prazo_caso_s
+        self._estourou_atual = False
+        self._alvos_atuais: list[str] = []
         self.por_arquivo = {p.split("::", 1)[0]: p for p in pedidos if p.endswith("::<arquivo>")}
         self.estado: dict[str, dict] = {
-            p: {"chamado": False, "pulado": False, "falhou": False, "mensagens": []}
+            p: {
+                "chamado": False,
+                "pulado": False,
+                "falhou": False,
+                "estourou": False,
+                "duracao_s": 0.0,
+                "mensagens": [],
+            }
             for p in pedidos
         }
 
@@ -240,16 +346,45 @@ class _PluginLote:
                     alvos.append(p)
         return alvos
 
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_call(self, item):
+        prazo = self.prazo_caso_s
+        usar_alarme = prazo is not None and prazo > 0 and hasattr(signal, "SIGALRM")
+        self._estourou_atual = False
+        self._alvos_atuais = self._alvos_do_nodeid(item.nodeid)
+        old_handler = None
+        if usar_alarme:
+            def _alarme(signum, frame):
+                self._estourou_atual = True
+                for chave in self._alvos_atuais:
+                    self.estado[chave]["estourou"] = True
+                raise _PrazoCasoEsgotado(f"caso estourou o prazo de {prazo:.3f}s")
+
+            old_handler = signal.signal(signal.SIGALRM, _alarme)
+            signal.setitimer(signal.ITIMER_REAL, prazo)
+        try:
+            yield
+        finally:
+            if usar_alarme:
+                signal.setitimer(signal.ITIMER_REAL, 0.0)
+                signal.signal(signal.SIGALRM, old_handler)
+            self._alvos_atuais = []
+
     def pytest_runtest_logreport(self, report):
         for chave in self._alvos_do_nodeid(report.nodeid):
             st = self.estado[chave]
+            st["duracao_s"] += float(getattr(report, "duration", 0.0) or 0.0)
             if report.skipped and not getattr(report, "wasxfail", None):
                 st["pulado"] = True
                 st["mensagens"].append("pulado: " + str(report.longrepr))
                 continue
             if report.when == "call":
                 st["chamado"] = True
-                if report.failed:
+                if self._estourou_atual or "_PrazoCasoEsgotado" in str(report.longrepr):
+                    st["estourou"] = True
+                    st["falhou"] = True
+                    st["mensagens"].append(str(report.longrepr))
+                elif report.failed:
                     st["falhou"] = True
                     st["mensagens"].append(str(report.longrepr))
             elif report.when in ("setup", "teardown") and report.failed:
@@ -268,7 +403,16 @@ def main() -> int:
             a = p
         if a not in alvos_pytest:
             alvos_pytest.append(a)
-    plugin = _PluginLote(pedidos)
+    prazo_bruto = os.environ.get("ESTEIRA_PRAZO_CASO_S", "").strip()
+    prazo_caso_s = None
+    if prazo_bruto:
+        try:
+            cand = float(prazo_bruto)
+            if cand > 0:
+                prazo_caso_s = cand
+        except ValueError:
+            prazo_caso_s = None
+    plugin = _PluginLote(pedidos, prazo_caso_s=prazo_caso_s)
     basetemp = os.environ.get("ESTEIRA_BASETEMP", "/saida/pytest_tmp")
     args_pytest = [
         "-p",
@@ -277,7 +421,7 @@ def main() -> int:
         "-q",
     ]
     arquivos_unicos = {a.split("::", 1)[0] for a in alvos_pytest}
-    if len(arquivos_unicos) >= 2:
+    if prazo_caso_s is None and len(arquivos_unicos) >= 2:
         try:
             import xdist  # noqa: F401
         except ImportError:
@@ -291,11 +435,31 @@ def main() -> int:
             if trab > 1:
                 args_pytest.extend(["-n", str(trab), "--dist", "loadfile"])
     args_pytest.extend(alvos_pytest)
-    pytest.main(args_pytest, plugins=[plugin])
+    rc = int(pytest.main(args_pytest, plugins=[plugin]))
+    nenhum_rodou = not any(
+        st["chamado"] or st["pulado"] or st["estourou"] for st in plugin.estado.values()
+    )
     saida = {}
     for p, st in plugin.estado.items():
-        ok = (st["chamado"] or st["pulado"]) and (not st["falhou"])
-        saida[p] = {"aprovado": ok, "saida": "\\n".join(st["mensagens"])}
+        if rc in (2, 3, 4) and nenhum_rodou:
+            parada = "nao-coletado"
+        elif st["estourou"]:
+            parada = "estourou-prazo"
+        elif st["falhou"]:
+            parada = "falhou"
+        elif st["pulado"]:
+            parada = "pulou"
+        elif st["chamado"]:
+            parada = "concluiu"
+        else:
+            parada = "nao-coletado"
+        ok = parada == "concluiu"
+        saida[p] = {
+            "aprovado": ok,
+            "parada": parada,
+            "duracao_s": round(float(st["duracao_s"]), 6),
+            "saida": "\\n".join(st["mensagens"]),
+        }
     rel = os.environ.get("ESTEIRA_LOTE_REL")
     if rel:
         Path(rel).write_text(json.dumps(saida, ensure_ascii=False), encoding="utf-8")
@@ -954,9 +1118,20 @@ class DubleExecutorIsolado:
             saida: dict[str, dict[str, Any]] = {}
             for k, v in bruto.items():
                 if isinstance(v, bool):
-                    saida[k] = {"aprovado": v, "saida": ""}
+                    saida[k] = {
+                        "aprovado": v,
+                        "parada": "concluiu" if v else "falhou",
+                        "duracao_s": 0.0,
+                        "saida": "",
+                    }
                 elif isinstance(v, dict):
-                    saida[k] = {"aprovado": bool(v.get("aprovado", False)), "saida": str(v.get("saida", ""))}
+                    parada = str(v.get("parada") or ("concluiu" if v.get("aprovado", False) else "falhou"))
+                    saida[k] = {
+                        "aprovado": parada == "concluiu",
+                        "parada": parada,
+                        "duracao_s": float(v.get("duracao_s") or 0.0),
+                        "saida": str(v.get("saida", "")),
+                    }
             return saida
 
         resultados: dict[str, dict[str, Any]] = {}
@@ -973,6 +1148,8 @@ class DubleExecutorIsolado:
                 ok = bool(regra)
             resultados[id_caso] = {
                 "aprovado": ok,
+                "parada": "concluiu" if ok else "falhou",
+                "duracao_s": 0.0,
                 "saida": "" if ok else f"falha simulada em {id_caso} (tentativa {idx + 1})",
             }
         return resultados
@@ -998,6 +1175,8 @@ def projeto_do_caso(raiz: Path, id_caso: str) -> Path | None:
         if pasta == raiz_r:
             cands.append(pasta / "venvs" / pasta.name.removeprefix("platafirma-"))
             cands.append(pasta / "venvs" / "harness")
+            if (pasta / "venvs").is_dir():
+                cands.extend(sorted(p for p in (pasta / "venvs").iterdir() if p.is_dir()))
         for cand in cands:
             if (cand / "pyproject.toml").is_file() and (cand / "uv.lock").is_file():
                 return cand
@@ -1043,7 +1222,7 @@ def venv_de_teste(projeto: Path) -> Path:
     if proc.returncode != 0 or not (tmp / "bin" / "pytest").exists():
         shutil.rmtree(tmp, ignore_errors=True)
         causa = ((proc.stderr or proc.stdout or "").strip().splitlines() or ["sem pytest no grupo dev"])[-1]
-        raise FalhaUnidade(_SAIDA_NAO_MEDIDO, f"venv-de-teste:{projeto.name}: {causa[:300]}")
+        raise FalhaUnidade(_SAIDA_NAO_MEDIDO, f"ambiente-nao-construiu: venv-de-teste:{projeto.name}: {causa[:300]}")
     try:
         os.replace(tmp, destino)
     except OSError:
@@ -1052,7 +1231,7 @@ def venv_de_teste(projeto: Path) -> Path:
 
 
 RELEASE_PADRAO = Path("/opt/platafirma/current")
-FONTES_RELEASE_RO = ("casa", "harness")
+FONTES_RELEASE_RO = ("casa", "harness", "porta", "leitor-escritor", "politica-acesso")
 
 
 def _montagens_release_ro() -> list[tuple[Path, str]]:
@@ -1094,6 +1273,54 @@ def _fatiar_casos_por_arquivo(
     return lotes
 
 
+def _ler_parcial_lote_dir(saida_dir: Path, nome_res: str) -> dict[str, Any]:
+    for cand in (saida_dir / nome_res, saida_dir / "res_py.json"):
+        if not cand.is_file():
+            continue
+        try:
+            dados = json.loads(cand.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(dados, dict):
+            if isinstance(dados.get("casos"), dict):
+                return dados["casos"]
+            return dados
+    return {}
+
+
+def _normalizar_item_lote(item: Mapping[str, Any]) -> dict[str, Any]:
+    parada = str(item.get("parada") or ("concluiu" if item.get("aprovado", False) else "falhou"))
+    return {
+        "aprovado": parada == "concluiu",
+        "parada": parada,
+        "duracao_s": float(item.get("duracao_s") or 0.0),
+        "falha_lote": bool(item.get("falha_lote", False)),
+        "saida": str(item.get("saida") or ""),
+    }
+
+
+def _fechar_lote_por_prazo(
+    ids_casos: Sequence[str],
+    parciais: Mapping[str, Any],
+    prazo: float,
+    motivo: str,
+) -> dict[str, dict[str, Any]]:
+    saida: dict[str, dict[str, Any]] = {}
+    for c in ids_casos:
+        item = parciais.get(c)
+        if isinstance(item, Mapping) and item.get("parada"):
+            saida[c] = _normalizar_item_lote(item)
+        else:
+            saida[c] = {
+                "aprovado": False,
+                "parada": "estourou-prazo",
+                "duracao_s": float(prazo),
+                "falha_lote": True,
+                "saida": motivo,
+            }
+    return saida
+
+
 class ExecutorIsoladoUnidade:
     """Executor isolado real: roda os casos em `systemd-run` com rede privada e `bwrap`."""
 
@@ -1102,10 +1329,12 @@ class ExecutorIsoladoUnidade:
         prazo_s: float | None = None,
         venv_pytest: Path | None = None,
         casos_com_exige: Iterable[str] = (),
+        prazo_caso_s: float | None = None,
     ) -> None:
         self.prazo_s = prazo_s
         self.venv_pytest = venv_pytest
         self.casos_com_exige = set(casos_com_exige)
+        self.prazo_caso_s = prazo_caso_s
 
     def _prazo_lote(self, qtd_casos: int) -> float:
         if self.prazo_s is not None:
@@ -1159,9 +1388,12 @@ class ExecutorIsoladoUnidade:
             token = uuid.uuid4().hex
             _escrever_arquivo_atomico(saida_dir / "_runner.py", _SCRIPT_RUNNER_ISOLADO)
             _escrever_arquivo_atomico(saida_dir / "_pytest_worker.py", _SCRIPT_PYTEST_WORKER)
+            pedido_payload: dict[str, Any] = {"casos": list(ids_casos), "raiz": str(arvore.resolve())}
+            if self.prazo_caso_s is not None:
+                pedido_payload["prazo_caso_s"] = self.prazo_caso_s
             _escrever_arquivo_atomico(
                 saida_dir / "pedido.json",
-                json.dumps({"casos": list(ids_casos), "raiz": str(arvore.resolve())}, ensure_ascii=False),
+                json.dumps(pedido_payload, ensure_ascii=False),
             )
             nome_res = f"res-{token}.json"
             env = {
@@ -1181,20 +1413,21 @@ class ExecutorIsoladoUnidade:
                     check=False,
                 )
             except subprocess.TimeoutExpired:
-                return {
-                    c: {
-                        "aprovado": False,
-                        "falha_lote": True,
-                        "saida": f"execução com exige estourou o prazo ({prazo:.0f}s)",
-                    }
-                    for c in ids_casos
-                }
+                parciais = _ler_parcial_lote_dir(saida_dir, nome_res)
+                return _fechar_lote_por_prazo(
+                    ids_casos,
+                    parciais,
+                    prazo,
+                    f"execução com exige estourou o prazo ({prazo:.1f}s)",
+                )
             arq_res = saida_dir / nome_res
             if proc.returncode != 0 or not arq_res.is_file():
                 det = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-500:]
                 return {
                     c: {
                         "aprovado": False,
+                        "parada": "falhou",
+                        "duracao_s": 0.0,
                         "falha_lote": True,
                         "saida": f"execução com exige terminou com status {proc.returncode}: {det}",
                     }
@@ -1204,13 +1437,15 @@ class ExecutorIsoladoUnidade:
             mapa_casos = dados.get("casos") if isinstance(dados, dict) else {}
             return {
                 c: (
-                    {
-                        "aprovado": bool(mapa_casos[c].get("aprovado", False)),
-                        "falha_lote": bool(mapa_casos[c].get("falha_lote", False)),
-                        "saida": str(mapa_casos[c].get("saida") or ""),
-                    }
+                    _normalizar_item_lote(mapa_casos[c])
                     if isinstance(mapa_casos.get(c), dict)
-                    else {"aprovado": False, "falha_lote": True, "saida": "caso sem saída no lote com exige"}
+                    else {
+                        "aprovado": False,
+                        "parada": "nao-coletado",
+                        "duracao_s": 0.0,
+                        "falha_lote": True,
+                        "saida": "caso sem saída no lote com exige",
+                    }
                 )
                 for c in ids_casos
             }
@@ -1227,9 +1462,12 @@ class ExecutorIsoladoUnidade:
             token = uuid.uuid4().hex
             _escrever_arquivo_atomico(saida_dir / "_runner.py", _SCRIPT_RUNNER_ISOLADO)
             _escrever_arquivo_atomico(saida_dir / "_pytest_worker.py", _SCRIPT_PYTEST_WORKER)
+            pedido_payload: dict[str, Any] = {"casos": list(ids_casos)}
+            if self.prazo_caso_s is not None:
+                pedido_payload["prazo_caso_s"] = self.prazo_caso_s
             _escrever_arquivo_atomico(
                 saida_dir / "pedido.json",
-                json.dumps({"casos": list(ids_casos)}, ensure_ascii=False),
+                json.dumps(pedido_payload, ensure_ascii=False),
             )
             nome_res = f"res-{token}.json"
             comando = [
@@ -1238,31 +1476,46 @@ class ExecutorIsoladoUnidade:
                 "/saida/pedido.json",
                 f"/saida/{nome_res}",
             ]
-            status, _ = executar_unidade_isolada(
-                comando,
-                pasta=arvore.resolve(),
-                entrada=None,
-                saida=saida_dir,
-                ambiente=venv,
-                montagens_ro=_montagens_release_ro(),
-                rede=False,
-                prazo=prazo,
-            )
+            try:
+                status, _ = executar_unidade_isolada(
+                    comando,
+                    pasta=arvore.resolve(),
+                    entrada=None,
+                    saida=saida_dir,
+                    ambiente=venv,
+                    montagens_ro=_montagens_release_ro(),
+                    rede=False,
+                    prazo=prazo,
+                )
+            except FalhaUnidade as exc:
+                codigo = int(getattr(exc, "exit", getattr(exc, "saida", _SAIDA_NAO_MEDIDO)))
+                texto_exc = str(exc).lower()
+                if codigo == 5 or "tempo" in texto_exc or "prazo" in texto_exc or "timeout" in texto_exc:
+                    parciais = _ler_parcial_lote_dir(saida_dir, nome_res)
+                    return _fechar_lote_por_prazo(
+                        ids_casos,
+                        parciais,
+                        prazo,
+                        f"execução isolada estourou o prazo ({prazo:.1f}s)",
+                    )
+                raise FalhaUnidade(_SAIDA_NAO_MEDIDO, f"ambiente-nao-construiu: {exc}") from exc
             arq_res = saida_dir / nome_res
             if status != 0 or not arq_res.is_file():
-                return {
-                    c: {
-                        "aprovado": False,
-                        "falha_lote": True,
-                        "saida": f"execução isolada terminou com status {status}",
-                    }
-                    for c in ids_casos
-                }
+                raise FalhaUnidade(
+                    _SAIDA_NAO_MEDIDO,
+                    f"ambiente-nao-construiu: execução isolada terminou com status {status}",
+                )
             try:
                 dados = json.loads(arq_res.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 return {
-                    c: {"aprovado": False, "falha_lote": True, "saida": "resultado isolado ilegível"}
+                    c: {
+                        "aprovado": False,
+                        "parada": "falhou",
+                        "duracao_s": 0.0,
+                        "falha_lote": True,
+                        "saida": "resultado isolado ilegível",
+                    }
                     for c in ids_casos
                 }
 
@@ -1274,24 +1527,30 @@ class ExecutorIsoladoUnidade:
             for c in ids_casos:
                 item = mapa_casos.get(c)
                 if isinstance(item, dict):
-                    saida_final[c] = {
-                        "aprovado": bool(item.get("aprovado", False)),
-                        "falha_lote": bool(item.get("falha_lote", False)),
-                        "saida": str(item.get("saida") or ""),
-                    }
+                    saida_final[c] = _normalizar_item_lote(item)
                 else:
-                    saida_final[c] = {"aprovado": False, "falha_lote": True, "saida": "caso sem saída no lote isolado"}
+                    saida_final[c] = {
+                        "aprovado": False,
+                        "parada": "nao-coletado",
+                        "duracao_s": 0.0,
+                        "falha_lote": True,
+                        "saida": "caso sem saída no lote isolado",
+                    }
             return saida_final
 
 
-def _extrair_resultado_item(item: Any) -> tuple[bool, str, bool]:
+def _extrair_resultado_item(item: Any) -> tuple[bool, str, bool, str, float]:
     if isinstance(item, dict):
+        parada = str(item.get("parada") or ("concluiu" if item.get("aprovado", False) else "falhou"))
         return (
-            bool(item.get("aprovado", False)),
+            parada == "concluiu",
             str(item.get("saida") or ""),
             bool(item.get("falha_lote", False)),
+            parada,
+            float(item.get("duracao_s") or 0.0),
         )
-    return bool(item), "", False
+    ok = bool(item)
+    return ok, "", False, ("concluiu" if ok else "falhou"), 0.0
 
 
 def _executar_com_repeticao_erratico(
@@ -1310,10 +1569,12 @@ def _executar_com_repeticao_erratico(
 
     primeira_rodada = executor(arvore, ids)
     resultados: dict[str, ResultadoBrutoCaso] = {}
-    candidatos: list[tuple[CasoSelecionado, str]] = []
+    candidatos: list[tuple[CasoSelecionado, str, str, float]] = []
 
     for caso in casos:
-        aprovado, saida, falha_lote = _extrair_resultado_item(primeira_rodada.get(caso.id_caso))
+        aprovado, saida, falha_lote, parada, duracao_s = _extrair_resultado_item(
+            primeira_rodada.get(caso.id_caso)
+        )
         if aprovado:
             resultados[caso.id_caso] = ResultadoBrutoCaso(
                 id_caso=caso.id_caso,
@@ -1321,41 +1582,53 @@ def _executar_com_repeticao_erratico(
                 tentativas=1,
                 passou_em_repeticao=False,
                 saida=saida,
+                parada="concluiu",
+                duracao_s=duracao_s,
             )
             continue
 
         est_q = estado_quarentena_caso(caso.id_caso, abertas_balde, prazo_dias=prazo_quarentena_dias)
-        if falha_lote or caso.fora_do_alcance_incidente or est_q in ("ativa", "vencida") or max_repeticoes <= 0:
+        if (
+            parada != "falhou"
+            or falha_lote
+            or caso.fora_do_alcance_incidente
+            or est_q in ("ativa", "vencida")
+            or max_repeticoes <= 0
+        ):
             resultados[caso.id_caso] = ResultadoBrutoCaso(
                 id_caso=caso.id_caso,
                 aprovado=False,
                 tentativas=1,
                 passou_em_repeticao=False,
                 saida=saida,
+                parada=parada,
+                duracao_s=duracao_s,
             )
             continue
 
-        candidatos.append((caso, saida))
+        candidatos.append((caso, saida, parada, duracao_s))
 
     if len(candidatos) > max_casos_repeticao:
-        for caso, saida in candidatos:
+        for caso, saida, parada, duracao_s in candidatos:
             resultados[caso.id_caso] = ResultadoBrutoCaso(
                 id_caso=caso.id_caso,
                 aprovado=False,
                 tentativas=1,
                 passou_em_repeticao=False,
                 saida=saida,
+                parada=parada,
+                duracao_s=duracao_s,
             )
         return resultados
 
-    for caso, saida in candidatos:
+    for caso, saida, parada, duracao_s in candidatos:
         tentativas = 1
         passou_rep = False
         for _ in range(max_repeticoes):
             tentativas += 1
             rep = executor(arvore, [caso.id_caso])
-            ok_rep, _, _ = _extrair_resultado_item(rep.get(caso.id_caso))
-            if ok_rep:
+            ok_rep, _, _, parada_rep, _ = _extrair_resultado_item(rep.get(caso.id_caso))
+            if ok_rep and parada_rep == "concluiu":
                 passou_rep = True
                 break
 
@@ -1365,6 +1638,8 @@ def _executar_com_repeticao_erratico(
             tentativas=tentativas,
             passou_em_repeticao=passou_rep,
             saida=saida,
+            parada=parada,
+            duracao_s=duracao_s,
         )
 
     return resultados

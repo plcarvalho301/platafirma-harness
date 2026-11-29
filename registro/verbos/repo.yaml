@@ -185,8 +185,11 @@ operacoes:
     escrita: true
     resumo: traz arquivo ou pasta de outro repositório para a bancada
     uso:
-      - "repo mover <origem>[@<sha>]:<caminho> <destino>:<caminho>"
-    exemplo: "repo mover platafirma-casa@main:a.md platafirma-harness@4485:b.md"
+      - "repo mover [--com-historico] <origem>[@<sha>]:<caminho> <destino>:<caminho>"
+    flags:
+      - flag: "--com-historico"
+        resumo: traz a história filtrada do caminho (via git-filter-repo) e a junta por merge
+    exemplo: "repo mover --com-historico platafirma-core@main:porta platafirma-porta@4515:porta"
 
   - nome: sanear
     ato_catalogo: apagar

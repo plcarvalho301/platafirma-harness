@@ -222,21 +222,29 @@ _PALAVRAS = set(
 
 
 def bancos_registrados() -> dict:
-    """Os Postgres da casa, de registro/bancos.json do harness (#4185)."""
+    """Os Postgres da casa, da projeção de bancos (`projecoes/current/bancos.json`, política 0012)."""
     import json
-
     import os
 
-    # PF_ANALISE_BANCOS só aponta outro registro no ensaio; a porta não o repassa.
-    arq = Path(
-        os.getenv("PF_ANALISE_BANCOS")
-        or Path(__file__).resolve().parents[2] / "registro/bancos.json"
-    )
+    override = os.getenv("PF_ANALISE_BANCOS")
+    if override:
+        arq = Path(override)
+    else:
+        proj_dir = os.getenv("PF_PROJECOES_DIR") or str(
+            Path(os.getenv("PF_RELEASE_RAIZ") or "/opt/platafirma") / "projecoes"
+        )
+        arq = Path(proj_dir) / "current" / "bancos.json"
     try:
-        dados = json.loads(arq.read_text())
+        dados = json.loads(arq.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise Falha(3, "registro-de-bancos-ausente") from None
-    return {k: v for k, v in dados.items() if not k.startswith("_")}
+    if isinstance(dados, dict) and isinstance(dados.get("procedencia"), dict):
+        if dados["procedencia"].get("versao_formato") != 1:
+            raise Falha(3, "versao-projecao-bancos-desconhecida")
+    mapa = dados.get("bancos") if isinstance(dados, dict) and isinstance(dados.get("bancos"), dict) else dados
+    if not isinstance(mapa, dict):
+        raise Falha(3, "registro-de-bancos-ausente")
+    return {k: v for k, v in mapa.items() if not k.startswith("_")}
 
 
 def origem_id(t: dict) -> str:

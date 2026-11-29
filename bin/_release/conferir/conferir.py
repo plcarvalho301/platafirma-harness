@@ -278,7 +278,7 @@ def sh(args, cwd=None, env=None):
 def containers(filtro=None):
     """Containers de compose. `filtro` casa o nome do container, o projeto do compose
     (o nome da stack no registro: `harness-controle`), o servico compose, o slug da stack
-    (acervo.stack) ou a familia da release (curta ou completa, ex: core, platafirma-core).
+    (projeção de stacks) ou a familia da release (curta ou completa, ex: core, platafirma-core).
     Card #3150 e DT #275."""
     _, out, _ = sh(["docker", "ps", "--format", "{{.Names}}"])
     for nome in out.splitlines():
@@ -356,31 +356,6 @@ def sha_current(familia):
     return alvo if len(alvo) == 40 else None
 
 
-_RE_VISTA_PROC_SHA = re.compile(r"(?m)^\s+sha:\s*['\"]?([0-9a-f]{40})['\"]?\s*$")
-_RE_VISTA_PROC_DIGEST = re.compile(r"(?m)^\s+digest:\s*['\"]?([0-9a-f]{64})['\"]?\s*$")
-
-
-def _vista_compilada_na_release(topo, linha_porcelain):
-    """DT 1501: `compilar_vista_alcance_release` grava `registro/vista-alcance.yaml`
-    somente-leitura na árvore da release com `procedencia.sha` igual ao sha da árvore."""
-    partes = linha_porcelain.strip().split(None, 1)
-    if partes != ["M", "registro/vista-alcance.yaml"]:
-        return False
-    rel = origem_release(topo)
-    if not rel or rel[0] != "platafirma-harness":
-        return False
-    arq = os.path.join(topo, "registro", "vista-alcance.yaml")
-    try:
-        if os.stat(arq).st_mode & 0o222:
-            return False
-        with open(arq, encoding="utf-8") as fh:
-            cabecalho = fh.read(2048)
-    except OSError:
-        return False
-    m_sha = _RE_VISTA_PROC_SHA.search(cabecalho)
-    return bool(m_sha and m_sha.group(1) == rel[1] and _RE_VISTA_PROC_DIGEST.search(cabecalho))
-
-
 def git_estado(caminho):
     rc, topo, _ = sh(["git", "-C", caminho, "rev-parse", "--show-toplevel"])
     if rc != 0:
@@ -390,7 +365,7 @@ def git_estado(caminho):
     linhas = [l for l in porcelain.splitlines() if l.strip()]
     # nao-rastreado e lixo de runtime; rastreado modificado e edicao que so existe aqui
     # (exceto artefato compilado pela propria promocao da release, DT 1501).
-    modificado = [l for l in linhas if not l.startswith("??") and not _vista_compilada_na_release(topo, l)]
+    modificado = [l for l in linhas if not l.startswith("??")]
     nao_rastreado = sum(1 for l in linhas if l.startswith("??"))
     _, ref, _ = sh(["git", "-C", topo, "rev-parse", "--abbrev-ref", "HEAD"])
     _, atras, _ = sh(["git", "-C", topo, "rev-list", "--count", "HEAD..origin/main"])
@@ -413,11 +388,14 @@ _TOPO = None
 def _topologia():
     global _TOPO
     if _TOPO is None:
-        rc, out, _ = sh([os.path.join(BIN_IRMAOS, "acervo"), "stack", "ver", "--json"])
         try:
-            _TOPO = json.loads(out) if rc == 0 and out else []
-        except ValueError:
-            _TOPO = []
+            _TOPO = topologia.carregar_topologia_projecao()
+        except Exception:
+            rc, out, _ = sh([os.path.join(BIN_IRMAOS, "acervo"), "stack", "ver", "--json"])
+            try:
+                _TOPO = json.loads(out) if rc == 0 and out else []
+            except ValueError:
+                _TOPO = []
     return _TOPO
 
 
@@ -425,7 +403,7 @@ _composes = topologia.composes_da_stack
 
 
 def stack_do_container(c, topologia_lista=None):
-    """slug da stack (acervo.stack) cujo compose declarado e o do container. Delegado a lib/topologia.py."""
+    """slug da stack (projeção de stacks) cujo compose declarado e o do container. Delegado a lib/topologia.py."""
     return topologia.stack_do_container(c, _topologia() if topologia_lista is None else topologia_lista)
 
 
@@ -3445,25 +3423,41 @@ def _extrair_execstart_uvicorn(linhas):
     return None
 
 
+def _resolver_arvore_porta(prod, core_dir=None):
+    from pathlib import Path as _Path
+
+    if core_dir:
+        return _Path(core_dir)
+    env_dir = os.environ.get("PF_PORTA_DIR") or os.environ.get("PF_CORE_DIR")
+    if env_dir:
+        return _Path(env_dir)
+    cand_porta = prod / "current" / "porta"
+    if (cand_porta / "porta").is_dir():
+        return cand_porta
+    return prod / "current" / "core"
+
+
 def conferir_execstart_porta(unit_path=None, core_dir=None):
-    """Confere se o ExecStart de porta.service converge com deploy/setup-ops.sh (incidente #4419)."""
+    """Confere se o ExecStart de porta.service converge com deploy/setup-porta.sh (ou setup-ops.sh)."""
     from pathlib import Path as _Path
 
     prod = _Path(os.environ.get("PF_PROD_RAIZ") or PROD_RAIZ)
     u_path = _Path(unit_path) if unit_path else (_Path.home() / ".config" / "systemd" / "user" / "porta.service")
-    core = _Path(core_dir or os.environ.get("PF_CORE_DIR") or (prod / "current" / "core"))
-    setup_path = core / "deploy" / "setup-ops.sh"
+    arvore = _resolver_arvore_porta(prod, core_dir=core_dir)
+    setup_path = arvore / "deploy" / "setup-porta.sh"
+    if not setup_path.is_file():
+        setup_path = arvore / "deploy" / "setup-ops.sh"
 
     if not u_path.is_file():
         return ("porta.service ExecStart", resultado.divergente(f"unit ausente: {u_path}"))
     if not setup_path.is_file():
-        return ("porta.service ExecStart", resultado.indeterminavel(f"setup-ops.sh ausente em {core}"))
+        return ("porta.service ExecStart", resultado.indeterminavel(f"setup da porta ausente em {arvore}"))
 
     try:
         inst = _extrair_execstart_uvicorn(u_path.read_text(encoding="utf-8", errors="replace").splitlines())
         decl = _extrair_execstart_uvicorn(setup_path.read_text(encoding="utf-8", errors="replace").splitlines())
     except OSError as exc:
-        return ("porta.service ExecStart", resultado.indeterminavel(f"nao consegui ler unit ou setup-ops.sh: {exc}"))
+        return ("porta.service ExecStart", resultado.indeterminavel(f"nao consegui ler unit ou {setup_path.name}: {exc}"))
 
     if not inst:
         return ("porta.service ExecStart", resultado.divergente(f"ExecStart uvicorn ausente em {u_path}"))
@@ -3475,40 +3469,43 @@ def conferir_execstart_porta(unit_path=None, core_dir=None):
         return (
             "porta.service ExecStart",
             resultado.divergente(
-                f"unit no ar chama '{fmt(inst)}', mas deploy/setup-ops.sh declara '{fmt(decl)}' "
-                "(converja com sudo bash /opt/platafirma/current/core/deploy/setup-ops.sh --so-units)"
+                f"unit no ar chama '{fmt(inst)}', mas deploy/{setup_path.name} declara '{fmt(decl)}' "
+                f"(converja com sudo bash {setup_path} --so-units)"
             ),
         )
     return ("porta.service ExecStart", resultado.conforme())
 
 
 def conferir_configuracao_porta(core_dir=None, python_porta=None):
-    """Confere o schema de armario-de-chaves.yaml (4406.r21) e conector-do-tunel.yaml (4406.r4).
-
-    Os dois são versionados no core (deploy/armario-de-chaves.yaml e
-    deploy/porta/conector-do-tunel.yaml). Executa `python -m porta.configuracao validar
-    <armario|conector> <arquivo>` com o validador e os arquivos da mesma árvore do core.
-    """
+    """Confere o schema de armario-de-chaves.yaml (4406.r21) e conector-do-tunel.yaml (4406.r4)."""
     from pathlib import Path as _Path
 
     prod = _Path(os.environ.get("PF_PROD_RAIZ") or PROD_RAIZ)
-    core = _Path(core_dir or os.environ.get("PF_CORE_DIR") or (prod / "current" / "core"))
-    validador = core / "porta" / "configuracao.py"
+    arvore = _resolver_arvore_porta(prod, core_dir=core_dir)
+    validador = arvore / "porta" / "configuracao.py"
     if not validador.is_file():
         return [
-            ("armario-de-chaves.yaml (4406.r21)", resultado.indeterminavel(f"validador ausente em {core}")),
-            ("conector-do-tunel.yaml (4406.r4)", resultado.indeterminavel(f"validador ausente em {core}")),
+            ("armario-de-chaves.yaml (4406.r21)", resultado.indeterminavel(f"validador ausente em {arvore}")),
+            ("conector-do-tunel.yaml (4406.r4)", resultado.indeterminavel(f"validador ausente em {arvore}")),
         ]
 
     py_cand = _Path(python_porta) if python_porta else (prod / "current" / "venv" / "porta" / "bin" / "python")
     py = str(py_cand) if py_cand.is_file() else sys.executable
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(core)
+    env["PYTHONPATH"] = str(arvore)
+
+    conector_arq = arvore / "deploy" / "conector-do-tunel.yaml"
+    if not conector_arq.is_file():
+        conector_arq = arvore / "deploy" / "porta" / "conector-do-tunel.yaml"
+
+    armario_arq = arvore / "deploy" / "armario-de-chaves.yaml"
+    if not armario_arq.is_file():
+        armario_arq = prod / "current" / "core" / "deploy" / "armario-de-chaves.yaml"
 
     itens = []
     alvos = (
-        ("armario", core / "deploy" / "armario-de-chaves.yaml", "armario-de-chaves.yaml (4406.r21)"),
-        ("conector", core / "deploy" / "porta" / "conector-do-tunel.yaml", "conector-do-tunel.yaml (4406.r4)"),
+        ("armario", armario_arq, "armario-de-chaves.yaml (4406.r21)"),
+        ("conector", conector_arq, "conector-do-tunel.yaml (4406.r4)"),
     )
     for tipo, arq, rotulo in alvos:
         try:
@@ -3824,8 +3821,24 @@ def conferir_jobs(alvo=None, como_json=False):
 
 # --- classe: unit -----------------------------------------------------------
 
+def _daemons_current():
+    """current da árvore root:root de onde o leitor e o escritor rodam (DT #1388)."""
+    return os.path.join(os.environ.get("PF_DAEMONS_RAIZ") or "/opt/platafirma-daemons", "current")
+
+
+def _usar_arvore_de_daemons(*vars_de_producao):
+    """A árvore de daemons vale quando foi apontada, ou quando ninguém apontou outra produção.
+
+    Quem aponta a release ou a produção por variável (o teste, um host montado à parte) confere
+    contra o que apontou, e não contra a árvore real deste host.
+    """
+    if os.environ.get("PF_DAEMONS_RAIZ"):
+        return True
+    return not any(os.environ.get(v) for v in vars_de_producao)
+
+
 _SETUPS_UNIT_CHECK = {
-    "leitor": ("harness", "deploy-harness/setup-leitor.sh"),
+    "leitor": ("leitor-escritor", "deploy/setup-leitor.sh"),
     "prior-secao": ("conhecimento", "rag/deploy/setup-prior-secao.sh"),
 }
 
@@ -3852,6 +3865,11 @@ def conferir_unit(alvo=None, como_json=False):
     for nome in alvos:
         familia, rel = _SETUPS_UNIT_CHECK[nome]
         script = os.path.join(release, familia, rel)
+        if nome == "leitor" and _usar_arvore_de_daemons("PLATAFIRMA_RELEASE"):
+            # Os daemons rodam da árvore root (DT #1388, #4515): confere-se o instalador dela.
+            arvore = os.path.join(_daemons_current(), "leitor-escritor", rel)
+            if os.path.isfile(arvore):
+                script = arvore
         if not os.path.isfile(script):
             itens.append((nome, resultado.indeterminavel(f"setup ausente na release: {script}")))
             continue
@@ -4092,8 +4110,18 @@ def conferir_escritor(
 
     prod = _Path(os.environ.get("PF_PROD_RAIZ") or PROD_RAIZ)
     core = _Path(os.environ.get("PF_CORE_DIR") or (prod / "current" / "core"))
+    le_dir = _Path(os.environ.get("PF_LEITOR_ESCRITOR_DIR") or (prod / "current" / "leitor-escritor"))
+    # O escritor roda da árvore root (DT #1388, #4515): instalador e revisão se conferem nela.
+    le_arvore = _Path(_daemons_current()) / "leitor-escritor"
+    if _usar_arvore_de_daemons("PF_LEITOR_ESCRITOR_DIR", "PF_PROD_RAIZ") and le_arvore.exists():
+        le_dir = le_arvore
     sys_units = _Path(os.environ.get("PF_SYSTEM_UNITS") or "/etc/systemd/system")
-    setup = _Path(setup_script) if setup_script else (core / "deploy" / "setup-escritor.sh")
+    if setup_script:
+        setup = _Path(setup_script)
+    elif (le_dir / "deploy" / "setup-escritor.sh").is_file():
+        setup = le_dir / "deploy" / "setup-escritor.sh"
+    else:
+        setup = core / "deploy" / "setup-escritor.sh"
     svc_u = _Path(service_unit) if service_unit else (sys_units / "escritor.service")
     sock_u = _Path(socket_unit) if socket_unit else (sys_units / "escritor.socket")
 
@@ -4135,22 +4163,29 @@ def conferir_escritor(
     else:
         itens.append(("exposicao systemd-analyze", resultado.conforme()))
 
-    # o cliente vem da release que serve o escritor, como o instalador acima, e não do clone em RAIZ
-    # (HARNESS aponta para ~/AI/platafirma-harness, que pode estar numa revisão sem lib/escrita/cliente.py)
     harness_rel = _Path(os.environ.get("PF_HARNESS_DIR") or (prod / "current" / "harness"))
-    lib_dir = str(harness_rel / "lib")
-    if lib_dir not in sys.path:
-        sys.path.insert(0, lib_dir)
-    from escrita.cliente import consultar_saude, socket_padrao
-    from escrita.tipos import RecusaEscrita
+    proprio_lib = _Path(__file__).resolve().parents[3] / "lib"
+    for cand_lib in (harness_rel / "lib", proprio_lib):
+        if (cand_lib / "cliente_io").is_dir() and str(cand_lib) not in sys.path:
+            sys.path.insert(0, str(cand_lib))
+            break
+    from cliente_io.escritor import consultar_saude, socket_padrao
+    from cliente_io.escritor_tipos import RecusaEscrita
 
+    alvo_rev_rel = le_dir if le_dir.exists() else harness_rel
+    if le_dir == le_arvore:
+        rotulo_rev_rel = "a árvore de daemons"
+        cura_rev = "o dono troca a árvore com deploy/setup-arvore-daemons.py --origens <clones>"
+    else:
+        rotulo_rev_rel = "current/leitor-escritor" if le_dir.exists() else "current/harness"
+        cura_rev = "sudo systemctl restart escritor.service"
     sock_alvo = _Path(socket_path) if socket_path else socket_padrao()
     try:
         resp = consultar_saude(sock_alvo, timeout_s=2.0)
         if resp.get("ok"):
             itens.append(("soquete saude", resultado.conforme()))
             rel_escritor = str(resp.get("release") or "").strip()
-            sha_current = _Path(os.path.realpath(str(harness_rel))).name if harness_rel.exists() else ""
+            sha_current = _Path(os.path.realpath(str(alvo_rev_rel))).name if alvo_rev_rel.exists() else ""
             if sha_current and rel_escritor and rel_escritor != "local":
                 if (
                     rel_escritor == sha_current
@@ -4163,7 +4198,7 @@ def conferir_escritor(
                         (
                             "revisao em memoria",
                             resultado.divergente(
-                                f"escritor serve {rel_escritor[:7]} e current/harness esta em {sha_current[:7]} — reinicie com: sudo systemctl restart escritor.service"
+                                f"escritor serve {rel_escritor[:7]} e {rotulo_rev_rel} esta em {sha_current[:7]} — {cura_rev}"
                             ),
                         )
                     )

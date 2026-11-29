@@ -485,13 +485,17 @@ def _escreve_units(slug: str, calendario: str) -> None:
 # --- atos --------------------------------------------------------------------------------------
 
 def _pasta_pipelines() -> Path:
+    from projecoes import caminho_projecao
+
+    proj_p = caminho_projecao("pipelines")
+    if proj_p.is_dir():
+        return proj_p
     h_env = (os.environ.get("PF_HARNESS_DIR") or "").strip()
     if h_env:
-        return Path(h_env) / "registro" / "pipelines"
-    rel_p = raizes.release() / "harness" / "registro" / "pipelines"
-    if rel_p.is_dir():
-        return rel_p
-    return Path(__file__).resolve().parent.parent / "registro" / "pipelines"
+        cand = Path(h_env) / "registro" / "pipelines"
+        if cand.is_dir():
+            return cand
+    return proj_p
 
 
 def _resolver_entra_por_pipeline(slug_pipeline: str) -> str:

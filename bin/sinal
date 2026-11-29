@@ -686,8 +686,8 @@ def reconcilia_com_anterior(
 
 def do_escritor(socket_path: str | Path | None = None, timeout_s: float = 2.0) -> dict:
     """Sonda periódica do escritor único pelo quadro leve `saude` no soquete AF_UNIX."""
-    from escrita.cliente import consultar_saude, socket_padrao
-    from escrita.tipos import RecusaEscrita
+    from cliente_io.escritor import consultar_saude, socket_padrao
+    from cliente_io.escritor_tipos import RecusaEscrita
 
     bruto = socket_path or os.environ.get("SINAL_ESCRITOR_SOCKET")
     caminho = Path(bruto) if bruto else socket_padrao()
@@ -960,13 +960,13 @@ def _texto_da_medida(m: dict) -> str:
 # --- a serie dos eixos -----------------------------------------------------------------------------------------------
 #
 # Depois da coleta de saude e do arquivo de sinal, a passada grava a serie dos quatro eixos do host. O registro de cadencia
-# (registro/cadencia-eixos.json) diz o que vence neste minuto. Cada eixo vencido e lido UMA vez, pelo ato
+# (as fichas de instrumento, lidas pelo leitor unico) diz o que vence neste minuto. Cada eixo vencido e lido UMA vez, pelo ato
 # `infra medir <eixo> --json`, e o total do host e a parte de cada stack e servico saem dessa mesma leitura (dono,
 # 21/10/2026: uma coleta so por evento). O JSON vira o evento da ficha (bin/_metrica/eventos.py), entra na fila local e a
 # fila sai pela rota de escrita; com o banco mudo ela guarda, e a passada seguinte repoe (R8). A morte por limite vem do
 # detector, fora da cadencia, com cursor. A passada chama a porta uma vez, por `infra medir rede`, porque a juncao do R13
 # depende disso. Erro da passada de eventos vai a stderr e NUNCA muda o exit do sinal: a unit aceita 0 e 1.
-# ambiente: SINAL_INFRA[=bin/infra] · SINAL_DETECTOR[=bin/_infra/detector-morte] · SINAL_CADENCIA[=registro/cadencia-eixos.json] ·
+# ambiente: SINAL_INFRA[=bin/infra] · SINAL_DETECTOR[=bin/_infra/detector-morte] ·
 #   SINAL_EVENTOS_URL[=http://127.0.0.1:8111] · SINAL_EVENTOS_TIMEOUT[=10] · SINAL_INSTANCIA[=nome do host]
 ATO_TIMEOUT_S = 45
 DETECTOR_TIMEOUT_S = 40
@@ -1156,6 +1156,9 @@ def _eventos_a_mao(*, ver: bool) -> int:
     except cadencia.RegistroInvalido as e:
         sys.stderr.write(f"sinal: eventos: registro de cadencia recusado: {e}\n")
         return EXIT_REGISTRO_RECUSADO
+    except cadencia.LeitorIndisponivel as e:
+        sys.stderr.write(f"sinal: eventos: dependencia-indisponivel: {e}\n")
+        return cadencia.LeitorIndisponivel.saida
     for familia, lista in (r.get("ver") or {}).items():
         for evento in lista:
             print(f"{familia} {json.dumps(evento, ensure_ascii=False, sort_keys=True)}")
@@ -1214,7 +1217,7 @@ def main():
         print("  --ver         : mostra o arquivo atual, sem coletar")
         print("  --porta       : mede a porta de fora, uma vez, com o token do cliente da sonda (nao grava o arquivo")
         print("                  de sinal); --json devolve a medida; sai 5 quando nao consegui olhar")
-        print("  --eventos     : so a passada da serie dos eixos (registro/cadencia-eixos.json); com --ver mostra o que")
+        print("  --eventos     : so a passada da serie dos eixos (fichas de instrumento); com --ver mostra o que")
         print("                  gravaria, sem fila, sem estado e sem enviar")
         print("  --serie       : le a serie do eixo pela API do banco de eventos e diz amostras e cobertura; sai 1 com")
         print("                  a cobertura incompleta, 5 quando a API nao respondeu")

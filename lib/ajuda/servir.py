@@ -24,7 +24,7 @@ except ModuleNotFoundError:  # pragma: no cover
         os.execv(str(_VENV_PY), [str(_VENV_PY), *sys.argv])
     raise
 
-from leitura.recusa import Recusa, escrever_lista
+from cliente_io.recusa import Recusa, escrever_lista
 
 from .degraus import (
     EspecificacaoAjuda,
@@ -98,17 +98,35 @@ def _raiz_padrao() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _carregar_artefato_compilado(verbo: str, arvore: Path) -> dict[str, Any] | None:
-    caminho = arvore / "registro" / "ajuda" / f"{verbo}.yaml"
-    if not caminho.is_file():
-        return None
-    bruto = _yaml.safe_load(caminho.read_text(encoding="utf-8"))
-    return dict(bruto) if isinstance(bruto, Mapping) else None
+def _caminho_projecao_ajuda(rel: str) -> Path:
+    override = (os.environ.get("PF_PROJECOES_DIR") or "").strip()
+    if override:
+        return Path(override) / "current" / rel
+    prod_raiz = (
+        os.environ.get("PROD_RAIZ")
+        or os.environ.get("PF_RELEASE_RAIZ")
+        or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
+        or "/opt/platafirma"
+    ).strip()
+    return Path(prod_raiz) / "projecoes" / "current" / rel
+
+
+def _carregar_artefato_compilado(verbo: str, arvore: Path | None) -> dict[str, Any] | None:
+    candidatos: list[Path] = []
+    if arvore is not None:
+        candidatos.append(arvore / "registro" / "ajuda" / f"{verbo}.yaml")
+    candidatos.append(_caminho_projecao_ajuda(f"ajuda/{verbo}.yaml"))
+    for caminho in candidatos:
+        if caminho.is_file():
+            bruto = _yaml.safe_load(caminho.read_text(encoding="utf-8"))
+            if isinstance(bruto, Mapping):
+                return dict(bruto)
+    return None
 
 
 def _carregar_contexto(verbo: str, arvore: Path | None = None) -> _ContextoVerbo:
     raiz = arvore or _raiz_padrao()
-    compilado = _carregar_artefato_compilado(verbo, raiz)
+    compilado = _carregar_artefato_compilado(verbo, arvore)
     frase_comp = str(compilado.get("frase") or "").strip() if compilado else None
     classes_comp = compilado.get("classes") if compilado and isinstance(compilado.get("classes"), list) else None
     tem_ficha_comp = bool(compilado["tem_ficha"]) if compilado and "tem_ficha" in compilado else None

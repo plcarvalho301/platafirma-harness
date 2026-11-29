@@ -208,7 +208,28 @@ def declarantes_de_jobs(release):
                 decl.setdefault(nome, "core@deploy/units-da-instancia.json: " + onde.split(" — ")[0])
     except (OSError, ValueError) as e:
         faltas.append(f"core@deploy/units-da-instancia.json ilegivel: {e}")
+    _declarar_instaladores_das_stacks(release, decl)
     return decl, esperados, faltas
+
+
+_INSTALADORES_DAS_STACKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "leitor-escritor",
+        "deploy/setup-leitor.sh",
+        ("leitor.socket", "leitor.service", "leitor-extrator.socket", "leitor-extrator@.service"),
+    ),
+    ("leitor-escritor", "deploy/setup-escritor.sh", ("escritor.socket", "escritor.service")),
+    ("porta", "deploy/setup-ops.sh", ("porta.socket", "porta.service", "porta-tunel.service")),
+    ("porta", "deploy/setup-ops-healthcheck.sh", ("porta-saude.service", "porta-saude.timer")),
+)
+
+
+def _declarar_instaladores_das_stacks(release: str, decl: dict[str, str]) -> None:
+    for atalho, rel_setup, nomes in _INSTALADORES_DAS_STACKS:
+        if os.path.isfile(os.path.join(release, atalho, *rel_setup.split("/"))):
+            origem = f"{atalho}@{rel_setup}"
+            for nome in nomes:
+                decl[nome] = origem
 
 
 def fichas_de_automacao(bin_irmaos):

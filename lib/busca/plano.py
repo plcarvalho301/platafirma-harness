@@ -11,8 +11,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from leitura import casa_db
-from leitura.recusa import Recusa, Recusas
+from cliente_io.recusa import Recusa, Recusas
+
+from . import catalogo_db as casa_db
 
 from .nome import resolver_alvo_ligacao
 from .pedido import FiltroLigacaoCru, FiltroPropriedadeCru, Pedido

@@ -44,13 +44,14 @@ from busca.retorno import (
     montar_retorno_nome,
     renderizar,
 )
-from leitura import casa_db, resolvedor
-from leitura.leitura import ORCAMENTO_MAX, ORCAMENTO_PADRAO
-from leitura.leitura import ler as ler_arquivo
-from leitura.morada import release_raiz
 from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
-from leitura.recusa import Recusa, Recusas, escrever, escrever_lista
-from leitura.retrato import PRAZO_CHAMADA, Retrato
+from busca import catalogo_db as casa_db
+from busca import catalogo_db as resolvedor
+from cliente_io.fatiar import ORCAMENTO_MAX, ORCAMENTO_PADRAO
+from cliente_io.fatiar import ler as ler_arquivo
+from cliente_io.recusa import Recusa, Recusas, escrever, escrever_lista
+from cliente_io.retrato import PRAZO_CHAMADA, Retrato
+from cliente_io.vedacao import release_raiz
 
 _FLAGS_BUSCAR = frozenset({
     "--necessidade", "--sem-lint", "--k", "--texto", "--conceito", "--ordem-id",
@@ -534,9 +535,13 @@ def ler_config_leitura(
         "socket": _SOCKET_LEITOR_PADRAO,
         "prazo_ms": _PRAZO_LEITOR_PADRAO_MS,
     }
-    arq = Path(amb["PF_LEITURA_CONFIG"]) if amb.get("PF_LEITURA_CONFIG") else (
-        (raiz / "registro" / "leitura.yaml") if raiz is not None else _CONFIG_LEITURA_PADRAO
-    )
+    if amb.get("PF_LEITURA_CONFIG"):
+        arq = Path(amb["PF_LEITURA_CONFIG"])
+    elif raiz is not None:
+        arq = raiz / "registro" / "leitura.yaml"
+    else:
+        cand_le = release_raiz() / "leitor-escritor" / "registro" / "leitura.yaml"
+        arq = cand_le if cand_le.is_file() else _CONFIG_LEITURA_PADRAO
     try:
         linhas = arq.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -676,7 +681,7 @@ def _extrair_cursor_bruto(resto: list[str]) -> str | None:
 
 
 def _montar_payload_local(forma: str, ctx: Any, pedido: Any, cursor_bruto: str | None) -> dict[str, Any]:
-    from leitura.cliente import _contexto_para_dict, _seletor_para_dict
+    from cliente_io.leitor import _contexto_para_dict, _seletor_para_dict
 
     base: dict[str, Any] = {
         "forma": forma,
@@ -708,9 +713,13 @@ def _executar_via_leitor_ou_local(
     erro: TextIO,
     **kw: Any,
 ) -> int:
-    from leitura.borda import ErroBorda, parsear_chamada_ler
-    from leitura.cliente import ClienteLeitor, ErroClienteLeitor
-    from leitura.daemon import CredencialChamador, DaemonLeitor
+    from cliente_io.leitor import (
+        ClienteLeitor,
+        CredencialChamador,
+        ErroBorda,
+        ErroClienteLeitor,
+        parsear_chamada_ler,
+    )
 
     env = kw.get("env")
     amb = os.environ if env is None else env
@@ -723,8 +732,9 @@ def _executar_via_leitor_ou_local(
         return exc.saida
 
     cursor_bruto = _extrair_cursor_bruto(resto) if forma == "listar" else None
+    leitor_local = kw.get("leitor_local")
     cliente = kw.get("cliente_leitor")
-    if cliente is None and cfg["leitor_unico"]:
+    if cliente is None and leitor_local is None and cfg["leitor_unico"]:
         cliente = ClienteLeitor(socket_path=cfg["socket"])
 
     if cliente is not None:
@@ -742,12 +752,20 @@ def _executar_via_leitor_ou_local(
                 )
         except ErroClienteLeitor as exc:
             return _escrever_recusa_json(exc.recusa.campos(), erro)
-    else:
-        from leitura.moradas import RegistroMoradas
-
-        leitor_local = kw.get("leitor_local") or DaemonLeitor(moradas=RegistroMoradas())
+    elif leitor_local is not None:
         cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
         resp = leitor_local.processar_pedido(_montar_payload_local(forma, ctx, pedido, cursor_bruto), cred)
+    else:
+        rec = Recusa(
+            3,
+            "leitor-indisponivel",
+            onde="socket",
+            recebido=str(cfg["socket"]),
+            regra="ato:ler §Disponibilidade do leitor único",
+            cura="ative o leitor único em registro/leitura.yaml ou verifique leitor.socket",
+            proximo="systemctl status leitor.socket leitor.service",
+        )
+        return _escrever_recusa_json(rec.campos(), erro)
 
     if forma == "ler":
         return _renderizar_resultado_leitor_ler(resp, como_json=pedido.como_json, saida=saida, erro=erro)

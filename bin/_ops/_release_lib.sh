@@ -31,7 +31,7 @@
 # python dos venvs: $PLATAFIRMA_PYTHON, default /usr/bin/python3.12, com UV_PYTHON_PREFERENCE=only-system e UV_PYTHON_DOWNLOADS=never; nunca o python gerenciado pelo uv no home da conta (caminho, caminho real ou home do venv sob $HOME ou em */uv/python/*: exit 3, override incluído). Ausente, ou lock que pede outra versão: exit 3, current intacto. PLATAFIRMA_UV e PLATAFIRMA_PYTHON só em caminho absoluto. XDG_RUNTIME_DIR herdado de outra conta (diretório existente que não é desta) é trocado pelo desta.
 # depende: git · acervo (registro de stacks) · python3 · jq · uv (venv do lock; ordem acima) · python de sistema (venvs) · sha256sum + curl (artefato de terceiro pinado; curl só quando o cache em <release>/terceiros não tem) · rede ao forge (promover) · porta (hora de arranque) · infra (restart da porta, destacado). O restart da porta e deste verbo (spec_release §2, rev 6): o observador pf-porta-watch nao disparou em 15/09, 2 de 2 promocoes
 # substitui: readlink current · git -C /opt/platafirma/<familia>/… describe|rev-parse|ls-files|show|grep · git worktree add --detach · ln -sfn + mv -T · chmod -R a-w · conferir <classe> · bin/_release/stack promover
-# leitura (ler): `release ler <repo> <caminho>` delega a `lib/leitura` (`ler_arquivo`), devolvendo o arquivo inteiro por padrão (sujeito ao teto de 200 KiB da poda, que avisa na fita quando corta) ou fatiado por `--linhas`, `--offset` e `--max-bytes`.
+# leitura (ler): `release ler <repo> <caminho>` delega a `cliente_io.fatiar`, devolvendo o arquivo inteiro por padrão (sujeito ao teto de 200 KiB da poda, que avisa na fita quando corta) ou fatiado por `--linhas`, `--offset` e `--max-bytes`.
 # conforme: parcial
 set -euo pipefail
 
@@ -48,7 +48,8 @@ PROD_RAIZ="$PF_RELEASE_RAIZ"                     # <familia>/{.repo.git,<sha>,cu
 ATALHOS="$PF_RELEASE_RAIZ/current"               # DIRETÓRIO de atalhos estáveis
 PONTOS="$PLATAFIRMA_INSTANCIA/var/release"       # registro de promoções
 BIN_DIR="$PLATAFIRMA_RELEASE/harness/bin"                # verbos irmãos servidos
-FAMILIAS="${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}"   # familia -> URL do forge
+PROJECOES_DIR="${PF_PROJECOES_DIR:-$PROD_RAIZ/projecoes}"
+FAMILIAS="${PLATAFIRMA_FAMILIAS:-$PROJECOES_DIR/current/familias.json}"   # projeção familia -> URL do forge
 VENVS="${PLATAFIRMA_VENVS:-$AQUI/../registro/venvs.json}"            # venv -> familia + lock
 # terceiros são lidos das fichas de dependência externa e ligações depende-de na Olaria (lib/terceiros_olaria.py)
 TERCEIROS_CACHE="$PF_RELEASE_RAIZ/terceiros/sha256"          # conteúdo endereçado pelo pino
@@ -482,33 +483,9 @@ cmd_listar() {
   fi
 
   local files
-  if [ -e "$TARGET_DIR/.git" ]; then
-    if [ -n "$prefixo" ]; then
-      files="$("$GIT" -C "$TARGET_DIR" ls-files -- "$prefixo" "$prefixo*" 2>/dev/null || true)"
-    else
-      files="$("$GIT" -C "$TARGET_DIR" ls-files 2>/dev/null || true)"
-    fi
-  else
-    files="$(python3 - "$TARGET_DIR" "$prefixo" "$repo" <<'PY' 2>/dev/null || true
-import os, sys
-raiz, pref, repo = sys.argv[1], sys.argv[2], sys.argv[3]
-todos = []
-for d, _, arqs in os.walk(raiz):
-    for a in arqs:
-        todos.append(os.path.relpath(os.path.join(d, a), raiz))
-todos.sort()
-if pref:
-    p = pref.rstrip("/")
-    filtrados = [f for f in todos if f == p or f.startswith(p)]
-    if not filtrados and repo == "abertura":
-        p2 = f"abertura/{p}"
-        filtrados = [f for f in todos if f == p2 or f.startswith(p2)]
-    todos = filtrados
-if todos:
-    print("\n".join(todos))
-PY
-)"
-  fi
+  local -a lis_args=(listar --raiz "$TARGET_DIR" --git "$GIT" --repo "$repo")
+  [ -n "$prefixo" ] && lis_args+=(--prefixo "$prefixo")
+  files="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$AQUI/_ops/arvore_segura.py" "${lis_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$files" ]; then
     if [ "$como_json" -eq 1 ]; then
@@ -527,7 +504,7 @@ PY
   return 0
 }
 
-# Incidente #4433: toda leitura de arquivo delega ao núcleo único `lib/leitura` (`ler_arquivo`),
+# Incidente #4433: toda leitura de arquivo delega ao núcleo único `cliente_io.fatiar`,
 # sem paginação própria de 45 KB. O retorno sai inteiro por padrão e a poda da porta governa o teto.
 cmd_ler() {
   local repo=""
@@ -624,7 +601,7 @@ cmd_ler() {
   fi
 
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m leitura.verbo --checar-vedado "$caminho" || exit $?
+    python3 -m cliente_io.fatiar --checar-vedado "$caminho" || exit $?
 
   local rc=0
   resolver_identidade "$repo" || rc=$?
@@ -649,6 +626,24 @@ cmd_ler() {
       alvo_arquivo="$TARGET_DIR/${caminho#abertura/}"
     fi
   fi
+  local verif_ler
+  verif_ler="$(python3 - "$TARGET_DIR" "$alvo_arquivo" <<'PY'
+import os, sys
+raiz_real = os.path.realpath(sys.argv[1])
+alvo_real = os.path.realpath(sys.argv[2])
+if alvo_real != raiz_real and not alvo_real.startswith(raiz_real + os.sep):
+    print("ERR:4")
+else:
+    print(alvo_real)
+PY
+)"
+  if [ "$verif_ler" = "ERR:4" ]; then
+    printf 'release: erro: caminho escapa da raiz servida via symlink: %s\n' "$caminho" >&2
+    exit 4
+  fi
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    python3 -m cliente_io.fatiar --checar-vedado "$verif_ler" || exit $?
+
   if [ ! -f "$alvo_arquivo" ]; then
     printf 'varrido: servido %s (%s, promovido %s)\n' "$repo" "$TARGET_DIR" "$QUANDO" >&2
     printf 'vizinho: repo ler %s %s\n' "$repo" "$caminho" >&2
@@ -656,7 +651,7 @@ cmd_ler() {
   fi
 
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m leitura.verbo --rotulo "release: erro" --arquivo "$alvo_arquivo" "${ler_args[@]}" || exit $?
+    python3 -m cliente_io.fatiar --rotulo "release: erro" --arquivo "$alvo_arquivo" "${ler_args[@]}" || exit $?
 
   if [ -n "$TAG" ]; then
     printf 'versão: current@%s (%s)\n' "$SHA_CURTO" "$TAG" >&2
@@ -735,9 +730,7 @@ cmd_procurar() {
   [ -n "$repo" ] || { printf 'release: erro: repo obrigatório para procurar\n' >&2; uso_texto; exit 2; }
   [ "${#termos[@]}" -gt 0 ] || { printf 'release: erro: termo obrigatório para procurar: release procurar %s <termo> [<prefixo>]\n' "$repo" >&2; uso_texto; exit 2; }
 
-  local -a padroes=()
   local t
-  for t in "${termos[@]}"; do padroes+=(-e "$t"); done
   termo="$(printf '%s | ' "${termos[@]}")"; termo="${termo% | }"
 
   validar_repo_ou_sair "$repo"
@@ -776,33 +769,18 @@ cmd_procurar() {
     done
   fi
 
-  local grep_modo="-E"
-  [ "$literal" -eq 1 ] && grep_modo="-F"
-  local -a grep_flags=(-n "$grep_modo")
-  [ "$ignore_case" -eq 1 ] && grep_flags+=(-i)
-  # Familias materializadas sem .git (geradas por git archive)
-  # precisam de --no-index para o git grep varrer a arvore publicada em $TARGET_DIR.
-  [ ! -e "$TARGET_DIR/.git" ] && grep_flags+=(--no-index)
+  local -a proc_args=(procurar --raiz "$TARGET_DIR" --git "$GIT")
+  [ "$literal" -eq 1 ] && proc_args+=(--literal)
+  [ "$ignore_case" -eq 1 ] && proc_args+=(--ignore-case)
+  for t in "${termos[@]}"; do
+    proc_args+=("--termo=$t")
+  done
+  for p in "${prefixos[@]+"${prefixos[@]}"}"; do
+    proc_args+=("--prefixo=$p")
+  done
 
   local out=""
-  if [ "${#prefixos[@]}" -gt 0 ]; then
-    out="$("$GIT" -C "$TARGET_DIR" grep "${grep_flags[@]}" "${padroes[@]}" -- "${prefixos[@]}" 2>/dev/null || true)"
-  else
-    out="$("$GIT" -C "$TARGET_DIR" grep "${grep_flags[@]}" "${padroes[@]}" 2>/dev/null || true)"
-  fi
-
-  if [ -n "$out" ]; then
-    out="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
-import sys
-from leitura.morada import eh_segredo
-for ln in sys.stdin.read().splitlines():
-    if not ln:
-        continue
-    arq = ln.split(":", 1)[0]
-    if not eh_segredo(arq):
-        print(ln)
-' <<<"$out")"
-  fi
+  out="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$AQUI/_ops/arvore_segura.py" "${proc_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$out" ]; then
     if [ "$como_json" -eq 1 ]; then
@@ -916,7 +894,7 @@ cmd_conferir() {
 
 # ---- promoção: helpers -----------------------------------------------------------
 
-# stacks da família no registro (acervo.stack), só as que promovem por `bin/_release/stack promover`.
+# stacks da família na projeção de stacks (política 0012), só as que promovem por `bin/_release/stack promover`.
 # Sai em STACKS_PROMOVER (via promover), STACKS_FORA (reversao declarada por outra via: fora da promocao)
 # e STACKS_CATALOGO (registrada sem compose, como `harness` em 14/10/2026, #3551: existe para dar stack a
 # verbo, porta e documento; nao sobe em conteiner, entao nao ha o que promover, medir nem reverter).
@@ -933,39 +911,27 @@ ler_stacks_da_familia() {
   STACKS_FORA=()
   STACKS_CATALOGO=()
   STACKS_TESTE=()
-  local acervo_bin; acervo_bin="$(achar_verbo acervo || true)"
-  if [ -n "$acervo_bin" ]; then
-    json="$("$acervo_bin" ler casa stack "$repo" --json 2>/dev/null || true)"
+  local proj_stacks="${PF_PROJECOES_DIR:-$PROD_RAIZ/projecoes}/current/stacks.json"
+  if [ -r "$proj_stacks" ]; then
+    json="$(python3 -c '
+import sys, json
+from pathlib import Path
+lib_dir = Path(sys.argv[1])
+if str(lib_dir) not in sys.path:
+    sys.path.insert(0, str(lib_dir))
+from projecoes import ler_projecao_json
+dados = ler_projecao_json("stacks.json", caminho_explicito=sys.argv[2])
+print(json.dumps(dados.get("stacks", [])))
+' "$AQUI/../lib" "$proj_stacks" 2>/dev/null || true)"
   fi
   if [ -z "$json" ]; then
-    # Fallback direto em acervo.stack quando o acervo servido quebrou, para
-    # `release promover` e `release reverter` não perderem a porta de recuperação.
-    local pg="${PF_ACERVO_PG:-rag-extractor-pg}" usr="${PF_ACERVO_PG_USER:-rag}" db="${PF_ACERVO_PG_DB:-rag_extractor}"
-    local sql_tsv
-    [[ "$repo" =~ ^[A-Za-z0-9_.-]+$ ]] || { printf 'release: nome de família inválido: %s\n' "$repo" >&2; return 2; }
-    sql_tsv="$(docker exec -i "$pg" psql -U "$usr" -d "$db" -v ON_ERROR_STOP=1 -tAF'|' \
-      -c "select slug, coalesce(repo,''), coalesce(compose,''), coalesce(reversao::text,'null') from acervo.stack where repo = '$repo' order by slug" 2>/dev/null || true)"
-    if [ -n "$sql_tsv" ]; then
-      json="$(python3 -c '
-import sys, json
-out = []
-for l in sys.stdin.read().splitlines():
-    if not l.strip(): continue
-    c = l.split("|")
-    if len(c) != 4: continue
-    slug, rp, comp, rev = c
-    if comp.startswith("["):
-        try: comp = json.loads(comp)
-        except ValueError: pass
-    out.append({"slug": slug, "repo": rp, "compose": comp or None,
-                "reversao": None if rev in ("null", "") else json.loads(rev)})
-print(json.dumps(out))
-' <<<"$sql_tsv" 2>/dev/null || true)"
-      [ -z "$json" ] || printf 'aviso: acervo ler casa stack falhou; registro de stacks lido direto de acervo.stack\n' >&2
+    local acervo_bin; acervo_bin="$(achar_verbo acervo || true)"
+    if [ -n "$acervo_bin" ]; then
+      json="$("$acervo_bin" ler casa stack "$repo" --json 2>/dev/null || true)"
     fi
   fi
   if [ -z "$json" ]; then
-    printf 'release: dependência ausente: acervo ler casa stack não respondeu (registro de stacks)\n' >&2
+    printf 'release: dependência ausente: projeção de stacks indisponível (%s)\n' "$proj_stacks" >&2
     return 3
   fi
   local linhas
@@ -1034,7 +1000,7 @@ atualizar_espelho() {  # $1=esp ; fetch do origin + expurgo do fossil; 0 ok, 3 f
 # Nunca lida de clone: a bancada pode não existir, e a produção não percebe (desenho #3010 §6).
 url_da_familia() {  # $1=familia ; imprime a URL ou nada; 3 se o registro não se lê
   [ -r "$FAMILIAS" ] || return 3
-  jq -r --arg f "$1" '.[$f] // empty | select(type == "string")' "$FAMILIAS" 2>/dev/null || return 3
+  jq -r --arg f "$1" 'if has("procedencia") and (.procedencia.versao_formato // 0) != 1 then error("versao_formato desconhecida") else (.familias // .)[$f] // empty | select(type == "string") end' "$FAMILIAS" 2>/dev/null || return 3
 }
 
 # garante o espelho bare da família; primeira vez clona da URL declarada no registro de famílias
@@ -1603,7 +1569,22 @@ reiniciar_porta() {
     fi
     return 0
   fi
-  [ "$repo" = "platafirma-core" ] || return 0
+  if [ "$repo" = "platafirma-leitor-escritor" ]; then
+    # O leitor e o escritor rodam da árvore root:root de /opt/platafirma-daemons (DT #1388,
+    # decisão do dono na #4515): a esteira promove só a release, e trocar o que os daemons
+    # rodam é ato do dono com o instalador da árvore. Aqui nada reinicia.
+    printf 'leitor-escritor: release promovida; os daemons seguem na árvore root — para trocá-la: sudo env "PATH=$PATH" python3 <clones>/platafirma-leitor-escritor/deploy/setup-arvore-daemons.py --origens <clones>\n'
+    return 0
+  fi
+  # A porta reinicia com a familia em que mora: platafirma-porta, depois da extracao (#4515.t3),
+  # ou platafirma-core, enquanto a porta ainda morar nele. Sem o ramo do core, toda promocao
+  # dele entre a subida do harness e a t3 trocaria current/core sem reiniciar a porta, e o
+  # expurgo seguinte levaria a arvore em que ela roda (incidente #4407).
+  case "$repo" in
+    platafirma-porta) [ -e "$ATALHOS/porta" ] || return 0 ;;
+    platafirma-core) [ -f "$ATALHOS/core/porta/app.py" ] || return 0 ;;
+    *) return 0 ;;
+  esac
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
   fi
@@ -1709,19 +1690,34 @@ gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
 # deploy/porta/conector-do-tunel.yaml da rev candidata, com o validador dela mesma.
 # Os dois sao versionados no core (decisao do dono, 2026-11-21).
 gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
-  local repo="$1" sha="$2" atual="$3" arvore py_porta
-  [ "$repo" = "platafirma-core" ] || return 0
+  local repo="$1" sha="$2" atual="$3" arvore py_porta py_path_porta conector_arq armario_arq alvos=()
+  [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-core" ] || return 0
   arvore="$PROD_RAIZ/$repo/$sha"
-  [ -f "$arvore/porta/configuracao.py" ] || return 0
   py_porta="${PF_PORTA_PYTHON:-$PROD_RAIZ/current/venv/porta/bin/python}"
   [ -x "$py_porta" ] || py_porta="python3"
+  if [ -f "$arvore/porta/configuracao.py" ]; then
+    py_path_porta="$arvore"
+  elif [ "$repo" = "platafirma-core" ] && [ -f "$PROD_RAIZ/current/porta/porta/configuracao.py" ]; then
+    py_path_porta="$PROD_RAIZ/current/porta"
+  else
+    return 0
+  fi
+  armario_arq="$arvore/deploy/armario-de-chaves.yaml"
+  [ -f "$armario_arq" ] || armario_arq="$PROD_RAIZ/current/core/deploy/armario-de-chaves.yaml"
+  conector_arq="$arvore/deploy/conector-do-tunel.yaml"
+  [ -f "$conector_arq" ] || conector_arq="$arvore/deploy/porta/conector-do-tunel.yaml"
+  if [ "$repo" = "platafirma-core" ] && [ ! -f "$arvore/porta/configuracao.py" ]; then
+    alvos=("armario:$armario_arq")
+  else
+    alvos=("armario:$armario_arq" "conector:$conector_arq")
+  fi
   printf 'gate:      conferir configuracao da porta (armario e conector) na rev %s\n' "${sha:0:7}"
-  local tipo arq saida rc=0
-  for par in "armario:$arvore/deploy/armario-de-chaves.yaml" "conector:$arvore/deploy/porta/conector-do-tunel.yaml"; do
+  local par tipo arq saida rc=0
+  for par in "${alvos[@]}"; do
     tipo="${par%%:*}"
     arq="${par#*:}"
     rc=0
-    saida="$(PYTHONPATH="$arvore" "$py_porta" -m porta.configuracao validar "$tipo" "$arq" 2>&1)" || rc=$?
+    saida="$(PYTHONPATH="$py_path_porta" "$py_porta" -m porta.configuracao validar "$tipo" "$arq" 2>&1)" || rc=$?
     if [ "$rc" -ne 0 ]; then
       printf 'release: recusa: rev %s reprova na configuracao da porta (%s): %s — current segue em %s\n' \
         "${sha:0:7}" "$tipo" "$saida" "$(curto_ou "$atual" '(nenhum)')" >&2
@@ -1765,7 +1761,7 @@ if attr_nome not in ns:
     sys.stderr.write(
         f"porta.service chama {alvo} ({'factory' if eh_factory else 'atributo'}), "
         f"mas {mod_nome} na rev candidata nao expoe '{attr_nome}'; "
-        f"converja a unit antes com sudo bash /opt/platafirma/current/core/deploy/setup-ops.sh --so-units\n"
+        f"converja a unit antes com sudo bash /opt/platafirma/current/porta/deploy/setup-ops.sh --so-units\n"
     )
     raise SystemExit(1)
 if eh_factory and not callable(ns[attr_nome]):
@@ -1987,123 +1983,12 @@ ler_ultimo_gate() {  # $1=repo $2=sha_no_ar ; imprime uma linha resumida, ou nad
   esac
 }
 
-# ---- estágio 4: card pelo PR do sha, cliente simples de tarefas ----
-# Trava do card: a particao promover x rastreador esta com o arquiteto (fila); SEM
-# resposta, este estagio implementa o caminho simples (release chama tarefas direto)
-# e o comentario no card diz que a particao ainda pode mudar isso depois. Nunca
-# bloqueia a promocao: gh ou tarefas ausente, ou ramo sem card (nao fabrica/<n>-...),
-# so pula o estagio com um aviso.
-resolver_card_do_sha() {  # $1=repo $2=sha ; imprime NNNN (o card) ou nada, 1 se nao achou
-  local repo="$1" sha="$2" url owner_repo ramo
-  command -v gh >/dev/null 2>&1 || return 1
-  url="$(url_da_familia "$repo" 2>/dev/null)" || return 1
-  [ -n "$url" ] || return 1
-  # so sabe ler PR de forge no github.com; outro forge sai do mesmo jeito que gh ausente
-  owner_repo="$(printf '%s' "$url" | sed -n 's#.*github\.com[:/]\([^/]*/[^/.]*\)\(\.git\)\{0,1\}/*$#\1#p')"
-  [ -n "$owner_repo" ] || return 1
-  ramo="$(gh api "repos/$owner_repo/commits/$sha/pulls" --jq '.[0].head.ref // empty' 2>/dev/null)" || return 1
-  case "$ramo" in
-    fabrica/[0-9]*-*)
-      printf '%s' "${ramo#fabrica/}" | sed -n 's/^\([0-9]\{1,\}\)-.*/\1/p'
-      return 0 ;;
-    fabrica/[0-9]*)
-      # repo abrir <repo> <card> sem --slug abre ramo fabrica/<card>; aceitar tambem.
-      local num="${ramo#fabrica/}"
-      case "$num" in
-        *[!0-9]*|"") return 1 ;;
-        *) printf '%s' "$num"; return 0 ;;
-      esac ;;
-    *) return 1 ;;
-  esac
-}
-
-pr_fecha_card() {  # $1=repo $2=sha $3=card ; 0 se o PR do sha diz `fecha #<card>` (titulo ou corpo)
-  local repo="$1" sha="$2" card="$3" url owner_repo texto
-  command -v gh >/dev/null 2>&1 || return 1
-  url="$(url_da_familia "$repo" 2>/dev/null)" || return 1
-  owner_repo="$(printf '%s' "$url" | sed -n 's#.*github\.com[:/]\([^/]*/[^/.]*\)\(\.git\)\{0,1\}/*$#\1#p')"
-  [ -n "$owner_repo" ] || return 1
-  texto="$(gh api "repos/$owner_repo/commits/$sha/pulls" --jq '.[0] | (.title // "") + "\n" + (.body // "")' 2>/dev/null)" || return 1
-  printf '%s' "$texto" | grep -qiE "(^|[^[:alnum:]])fecha #$card([^0-9]|$)"
-}
-
+# ---- estágio 4: fechamento da story é explícito pela cadeira (DT 1517) ----
+# A entrega vai direto à main sem PR no GitHub; promover não busca PR nem tenta
+# mover story para entregue. A cadeira executora fecha explicitamente via
+# `tarefas mover <story> entregue`.
 estagio_card() {  # $1=repo $2=sha_de(ou vazio) $3=sha_para
-  local repo="$1" de="$2" para="$3" card tarefas_bin release_bin
-  card="$(resolver_card_do_sha "$repo" "$para")" || {
-    printf 'card:      ramo do PR nao e fabrica/<card>-... (ou gh/registro indisponivel) — estagio 4 pulado\n'
-    return 0
-  }
-  [ -n "$card" ] || { printf 'card:      PR sem ramo fabrica/<card>-... — estagio 4 pulado\n'; return 0; }
-  tarefas_bin="$(achar_verbo tarefas)"
-  if [ -z "$tarefas_bin" ]; then
-    printf 'card:      %s promovido (%s -> %s), mas tarefas nao encontrado — comente e mova a mao\n' "$card" "$(curto_ou "$de" '(novo)')" "${para:0:7}" >&2
-    return 0
-  fi
-  # Particao de responsabilidade na movimentacao de cards:
-  # promover e cliente de tarefas e move a story DIRETO a entregue. Cada chamada ao
-  # rastreador e tolerada (|| rc): sob set -e, uma recusa do card abortava o verbo antes do
-  # restart da porta, com o codigo ja no ar.
-  # So story e task andam aqui: ramo fabrica/<feature>-... levava a feature
-  # a entregue e o rastreador encerrava as filhas em cascata. Entregue de feature e epico e
-  # ato do dono; nivel que nao se le tambem nao move.
-  # Card de varias subidas (#3260: o PR do ato novo fechou o card com a retirada por fazer):
-  # promover so move a entregue quando o PR declara que fecha o card, `fecha #<card>` no
-  # titulo ou no corpo. Sem a linha, comenta e deixa em execucao. Regra deterministica,
-  # lida do PR; quem abre o PR sabe se e a ultima subida.
-  # Card entregue não recebe comentário: o
-  # rastreador recusa com 409, então o estágio lê o estado ANTES de comentar e, com o card já
-  # entregue (promoção de outra família do mesmo card, ou ramo que cita story fechada), não comenta,
-  # não move e não falha a promoção. O cabeçalho de `tarefas ler` é `#N · nível · Estado (fase) · ...`;
-  # o estado vem em minúsculas, sem a fase. Estado que não se lê segue o caminho de antes.
-  local rc_c=0 rc_m=0 nivel estado fecha=0 cabecalho saida_m="" saida_c="" msg_c=""
-  if pr_fecha_card "$repo" "$para" "$card"; then fecha=1; fi
-  cabecalho="$("$tarefas_bin" ler "$card" 2>/dev/null)" || true
-  nivel="$(printf '%s\n' "$cabecalho" | sed -n "s/^#$card · \([^ ]*\) · .*/\1/p" | head -n 1)" || nivel=""
-  estado="$(printf '%s\n' "$cabecalho" | sed -n "s/^#$card · [^ ]* · \([^ ]*\).*/\1/p" | head -n 1 | tr '[:upper:]' '[:lower:]')" || estado=""
-  if [ "$estado" = entregue ]; then
-    printf 'card:      #%s já entregue — sem comentário (R22)\n' "$card"
-    rc_m=-1
-  else
-    # Épico e feature exigem comentário tipado (insumo:); story/task levam conferência:
-    # para ficar fora da contagem de mensagens vivas na guarda pós-037 (DT 1452).
-    msg_c="release promover $repo: $(curto_ou "$de" '(novo)') -> ${para:0:7}, gate verde, no ar."
-    case "$nivel" in
-      feature|épico|epico) msg_c="insumo: $msg_c" ;;
-      *) msg_c="conferência: $msg_c" ;;
-    esac
-    saida_c="$("$tarefas_bin" comentar "$card" <<<"$msg_c" 2>&1)" || rc_c=$?
-    case "$nivel" in
-      story|task)
-        if [ "$fecha" -eq 1 ]; then
-          # A recusa do rastreador (story com task aberta, com o
-          # título da task) vai ao aviso abaixo, em vez de morrer em /dev/null.
-          saida_m="$("$tarefas_bin" mover "$card" entregue 2>&1)" || rc_m=$?
-        else
-          printf 'card:      %s segue em execução — o PR não diz `fecha #%s`; mova a entregue quando o aceite fechar\n' "$card" "$card"
-          rc_m=-1
-        fi ;;
-      *)
-        printf 'card:      %s é %s — entregue de feature ou épico é do dono; estágio 4 só comentou\n' \
-          "$card" "${nivel:-nível ilegível}"
-        rc_m=-1 ;;
-    esac
-  fi
-  if [ "$rc_m" -eq 0 ]; then
-    printf 'card:      %s movido para entregue (estágio 4)\n' "$card"
-  elif [ "$rc_m" -gt 0 ]; then
-    printf 'card:      AVISO — %s não moveu para entregue (tarefas saiu %s); mova à mão\n' "$card" "$rc_m" >&2
-    if [ -n "$saida_m" ]; then
-      printf 'card:      recusa do rastreador: %s\n' "$(printf '%s\n' "$saida_m" | head -n 1)" >&2
-    fi
-  fi
-  if [ "$rc_c" -ne 0 ]; then
-    printf 'card:      AVISO — comentário em %s falhou (tarefas saiu %s)\n' "$card" "$rc_c" >&2
-    if [ -n "$saida_c" ]; then
-      printf 'card:      recusa do rastreador: %s\n' "$(printf '%s\n' "$saida_c" | head -n 1)" >&2
-    fi
-  fi
-  release_bin="$(achar_verbo release)"
-  if [ -n "$release_bin" ]; then "$release_bin" conferir card "$card" >/dev/null 2>&1 || true; fi
+  printf 'card:      fechamento explícito pela cadeira (tarefas mover <story> entregue)\n'
   return 0
 }
 
@@ -2219,16 +2104,6 @@ conferencia_no_ar() {  # $1=repo $2=sha ; 0 conforme ou nada a conferir · 1 ver
   return "$rc"
 }
 
-comentar_incidente_no_card() {  # $1=repo $2=sha $3=texto ; nunca derruba a promocao
-  local card tarefas_bin
-  card="$(resolver_card_do_sha "$1" "$2")" || return 0
-  [ -n "$card" ] || return 0
-  tarefas_bin="$(achar_verbo tarefas)"
-  [ -n "$tarefas_bin" ] || return 0
-  "$tarefas_bin" comentar "$card" <<<"release promover $1 ${2:0:7}: INCIDENTE — $3" >/dev/null 2>&1 || true
-  return 0
-}
-
 # ---- retorno de promover numa tela ------------------------------------------------------
 # Tela: veredito e estagio (linhas gate:/suite:), familia e sha de -> para (== / de: /
 # current:), ambiente, venvs, card, a linha da volta e a alca do log. Recusa e parada vao
@@ -2273,10 +2148,10 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |expurgo: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
-  { grep -E '^(release: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
+  { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
       | grep -v '^release: /'; } >&2 || true
   printf 'log:       %s\n' "$PROMO_LOG"
   sha_final="$(grep -E '^[0-9a-f]{40}$' "$PROMO_LOG" | tail -n 1)" || sha_final=""
@@ -2285,9 +2160,118 @@ resumo_imprime() {
   return 0
 }
 
+# Segunda instrução do promover (#4504): sobe as stacks da família (e a porta de host quando
+# aplicável) na implantação de desenvolvimento fora do tráfego, roda eventual gancho de guarda e
+# derruba tudo ao fim da guarda salvo com `--manter`. Falha 4 -> saída 2 (guarda-recusou);
+# falha 5 -> saída 5 (guarda-indeterminavel), sem tocar em `current`.
+ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
+  local repo="$1" sha="$2" atual="$3" manter_dev="${4:-0}"
+  local ajud st rc_decl=0 rc_dev=0 rc_guarda=0 tem_porta_host=0
+  local -a manter_args=() subidas=()
+  [ "$manter_dev" -eq 1 ] && manter_args=(--manter)
+
+  ajud="$(achar_deploy)"
+  [ -n "$ajud" ] || ajud="$AQUI/_release/stack"
+
+  _desmontar_subidas_dev() {
+    [ "$manter_dev" -eq 0 ] || return 0
+    local alvo_d
+    for alvo_d in "${subidas[@]+"${subidas[@]}"}"; do
+      "$ajud" derrubar-dev "$alvo_d" >/dev/null 2>&1 || true
+    done
+  }
+
+  for st in "${STACKS_PROMOVER[@]+"${STACKS_PROMOVER[@]}"}"; do
+    [ -x "$ajud" ] || {
+      printf 'release: dependência ausente: ajudante bin/_release/stack (%s)\n' "$ajud" >&2
+      return 3
+    }
+    rc_decl=0
+    "$ajud" tem-declaracao-dev "$st" "$sha" >/dev/null 2>&1 || rc_decl=$?
+    if [ "$rc_decl" -ne 0 ]; then
+      if [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
+        _desmontar_subidas_dev
+        printf 'release: guarda-indeterminavel: stack %s sem bloco x-platafirma.desenvolvimento — current segue em %s\n' \
+          "$st" "$(curto_ou "$atual" '(nenhum)')" >&2
+        return 5
+      fi
+      printf 'ensaio-dev: stack %s ainda sem x-platafirma.desenvolvimento (transição pré-pipeline)\n' "$st"
+      continue
+    fi
+    rc_dev=0
+    "$ajud" subir-dev "$st" "$sha" "${manter_args[@]+"${manter_args[@]}"}" || rc_dev=$?
+    if [ "$rc_dev" -ne 0 ]; then
+      _desmontar_subidas_dev
+      if [ "$rc_dev" -eq 4 ]; then
+        printf 'release: guarda-recusou: implantação de desenvolvimento de %s não ficou de pé — current segue em %s\n' \
+          "$st" "$(curto_ou "$atual" '(nenhum)')" >&2
+        return 2
+      fi
+      printf 'release: guarda-indeterminavel: implantação de desenvolvimento de %s sem veredito (saiu %s) — current segue em %s\n' \
+        "$st" "$rc_dev" "$(curto_ou "$atual" '(nenhum)')" >&2
+      return 5
+    fi
+    subidas+=("$st")
+  done
+
+  case "$repo" in
+    platafirma-porta)
+      if [ -f "$PROD_RAIZ/$repo/$sha/porta/app.py" ] || [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
+        tem_porta_host=1
+      else
+        printf 'ensaio-dev: %s ainda sem porta/app.py (transição pré-pipeline)\n' "$repo"
+      fi
+      ;;
+    platafirma-core)
+      if [ -f "$PROD_RAIZ/$repo/$sha/porta/app.py" ] || [ -f "$ATALHOS/porta/porta/app.py" ]; then
+        tem_porta_host=1
+      fi
+      ;;
+    platafirma-harness|platafirma-leitor-escritor)
+      if [ -f "$ATALHOS/porta/porta/app.py" ] || [ -f "$ATALHOS/core/porta/app.py" ] || [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
+        tem_porta_host=1
+      fi
+      ;;
+  esac
+
+  if [ "$tem_porta_host" -eq 1 ] && [ "${PF_PORTA_DEV:-1}" != "0" ]; then
+    [ -x "$ajud" ] || {
+      _desmontar_subidas_dev
+      printf 'release: dependência ausente: ajudante bin/_release/stack (%s)\n' "$ajud" >&2
+      return 3
+    }
+    rc_dev=0
+    "$ajud" subir-dev "$repo" "$sha" "${manter_args[@]+"${manter_args[@]}"}" || rc_dev=$?
+    if [ "$rc_dev" -ne 0 ]; then
+      _desmontar_subidas_dev
+      if [ "$rc_dev" -eq 4 ]; then
+        printf 'release: guarda-recusou: porta de desenvolvimento de %s não ficou de pé — current segue em %s\n' \
+          "$repo" "$(curto_ou "$atual" '(nenhum)')" >&2
+        return 2
+      fi
+      printf 'release: guarda-indeterminavel: porta de desenvolvimento de %s sem veredito (saiu %s) — current segue em %s\n' \
+        "$repo" "$rc_dev" "$(curto_ou "$atual" '(nenhum)')" >&2
+      return 5
+    fi
+    subidas+=("$repo")
+  fi
+
+  if [ -n "${PF_PROMOVER_GUARDA_CMD:-}" ]; then
+    "$PF_PROMOVER_GUARDA_CMD" "$repo" "$sha" || rc_guarda=$?
+  fi
+  _desmontar_subidas_dev
+  if [ "$rc_guarda" -ne 0 ]; then
+    printf 'release: guarda-recusou: guarda da promoção reprovou %s %s — current segue em %s\n' \
+      "$repo" "${sha:0:7}" "$(curto_ou "$atual" '(nenhum)')" >&2
+    [ "$rc_guarda" -eq 5 ] && return 5
+    return 2
+  fi
+  return 0
+}
+
 # ---- ato: promover [arvore-da-release] <release:<stack>:<sha>|<repo> [<rev>]> ----
 cmd_promover() {
-  local ensaio=0 repo="" rev="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0
+  local ensaio=0 repo="" rev="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0
   if [ "${1:-}" = "arvore-da-release" ]; then
     shift
   fi
@@ -2296,6 +2280,7 @@ cmd_promover() {
       --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
+      --manter) manter_dev=1; shift ;;
       -*) ajuda_recusar_flag ops promover "$1" ;;
       *)
         if [ -z "$repo" ]; then
@@ -2376,11 +2361,10 @@ cmd_promover() {
         printf 'ensaio:    nada tocado\n'
         exit 0
       fi
-      compilar_vista_alcance_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-      compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-      compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
+      compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
       gate_biblioteca "$repo" "$sha" || { rc=$?; exit "$rc"; }
       construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
+      ativar_projecao_release || { rc=$?; exit "$rc"; }
       assentar_atalhos "$repo"
       exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
       local rc_st_rec=0
@@ -2488,10 +2472,8 @@ cmd_promover() {
   fi
   exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
   materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
+  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
-  compilar_vista_alcance_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-  compilar_pipelines_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-  compilar_ajuda_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   local rc_suite=0
   gate_suite_verdes "$repo" "$sha" "$atual" || rc_suite=$?
   if [ "$rc_suite" -eq 5 ] && [ "$aceitar_suite" -eq 1 ]; then
@@ -2531,8 +2513,10 @@ cmd_promover() {
     exit "$rc_img"
   fi
   gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
+  ativar_projecao_release || { rc=$?; exit "$rc"; }
   gravar_etapa_pendente "$repo" "$sha" "$atual" "atalhos"
   printf 'current:   %s → %s\n' "$(curto_ou "$atual" '(nenhum)')" "${sha:0:7}"
   assentar_atalhos "$repo"
@@ -2573,7 +2557,7 @@ cmd_promover() {
   # por ultimo; expurgar essa arvore antes devolvia exit 127 a todo verbo ate a porta subir de novo.
   # Ela fica no disco nesta promocao; o expurgo seguinte (proxima promocao ou limpeza-fossil) a leva,
   # ja com a porta na arvore nova.
-  if [ "$repo" = "platafirma-core" ] && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
+  if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
     export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
   fi
   # Story #4500: a conferência no ar saiu da sequência do promover (vira automação na #4513).
@@ -2898,97 +2882,66 @@ PY
   fi
 }
 
-compilar_vista_alcance_release() {  # $1=repo $2=sha $3=ensaio(0|1)
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
-  [ "$repo" = "$FAMILIA_BIN" ] || return 0
-  [ "${PF_VISTA_ALCANCE_DESLIGADO:-0}" != "1" ] || return 0
-  local dest="$PROD_RAIZ/$repo/$sha"
-  local py="python3" cand
+PROJECAO_PENDENTE_DIGEST=""
+
+_python_compilador_projecoes() {
+  local cand
   for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
     if [ -x "$cand" ]; then
-      py="$cand"
-      break
+      printf '%s\n' "$cand"
+      return 0
     fi
   done
-  local gerador="$dest/lib/vista_alcance/gerar.py"
-  [ -f "$gerador" ] || return 0
-  local rc_va=0
-  if [ "$modo_ensaio" -eq 1 ]; then
-    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m vista_alcance.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_va=$?
-    return "$rc_va"
+  printf 'python3\n'
+}
+
+compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
+  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
+  PROJECAO_PENDENTE_DIGEST=""
+  [ "${PF_PROJECOES_DESLIGADO:-0}" != "1" ] || return 0
+  if [ "${PF_VISTA_ALCANCE_DESLIGADO:-0}" = "1" ] \
+    && [ "${PF_PIPELINES_DESLIGADO:-0}" = "1" ] \
+    && [ "${PF_AJUDA_DESLIGADO:-0}" = "1" ]; then
+    return 0
   fi
-  chmod u+w "$dest/registro" "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
-  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m vista_alcance.gerar --arvore "$dest" --sha "$sha" || rc_va=$?
-  chmod a+r,a-w "$dest/registro/vista-alcance.yaml" 2>/dev/null || true
-  chmod a-w "$dest/registro" 2>/dev/null || true
-  if [ "$rc_va" -ne 0 ]; then
-    printf 'release: recusa: compilação da vista de alcance falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_va" >&2
-    return "$rc_va"
+  local py arvore_harness
+  py="$(_python_compilador_projecoes)"
+  if [ "$repo" = "$FAMILIA_BIN" ] && [ -d "$PROD_RAIZ/$repo/$sha/lib/projecoes" ]; then
+    arvore_harness="$PROD_RAIZ/$repo/$sha"
+  elif [ -d "$AQUI/../lib/projecoes" ]; then
+    arvore_harness="$(cd "$AQUI/.." && pwd)"
+  else
+    return 0
+  fi
+  local args=(compilar --raiz "$PROJECOES_DIR" --arvore "$arvore_harness" --revisao "$sha" --json)
+  [ "$modo_ensaio" -eq 0 ] || args+=(--ensaio)
+  local saida rc_pr=0
+  saida="$(PYTHONPATH="$arvore_harness/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m projecoes.compilador "${args[@]}")" || rc_pr=$?
+  if [ "$rc_pr" -ne 0 ]; then
+    printf 'release: recusa: compilação de projeções falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pr" >&2
+    return "$rc_pr"
+  fi
+  local info compilada digest herdada
+  info="$("$py" -c '
+import json, sys
+d = json.loads(sys.stdin.read())
+print("1" if d.get("compilada") else "0", "1" if d.get("herdada") else "0", d.get("digest") or "")
+' <<<"$saida" 2>/dev/null || true)"
+  read -r compilada herdada digest <<<"$info"
+  if [ "$compilada" = "1" ] && [ -n "$digest" ] && [ "$modo_ensaio" -eq 0 ]; then
+    PROJECAO_PENDENTE_DIGEST="$digest"
   fi
   return 0
 }
 
-compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1) [$4=arvore]
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}" dest="${4:-$PROD_RAIZ/$1/$2}"
-  [ "$repo" = "$FAMILIA_BIN" ] || return 0
-  [ "${PF_PIPELINES_DESLIGADO:-0}" != "1" ] || return 0
-  local py="python3" cand
-  for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
-    if [ -x "$cand" ]; then
-      py="$cand"
-      break
-    fi
-  done
-  local gerador="$dest/lib/pipelines/gerar.py"
-  [ -f "$gerador" ] || return 0
-  local rc_pip=0
-  if [ "$modo_ensaio" -eq 1 ]; then
-    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_pip=$?
-    if [ "$rc_pip" -ne 0 ]; then
-      printf 'ops promover: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2
-    fi
-    return "$rc_pip"
-  fi
-  chmod u+w "$dest/registro" "$dest/registro/pipelines" 2>/dev/null || true
-  chmod -R u+w "$dest/registro/pipelines" 2>/dev/null || true
-  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" || rc_pip=$?
-  chmod -R a+rX,a-w "$dest/registro/pipelines" 2>/dev/null || true
-  chmod a-w "$dest/registro" 2>/dev/null || true
-  if [ "$rc_pip" -ne 0 ]; then
-    printf 'release: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2
-    return "$rc_pip"
-  fi
-  return 0
-}
-
-compilar_ajuda_release() {  # $1=repo $2=sha $3=ensaio(0|1)
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
-  [ "$repo" = "$FAMILIA_BIN" ] || return 0
-  [ "${PF_AJUDA_DESLIGADO:-0}" != "1" ] || return 0
-  local dest="$PROD_RAIZ/$repo/$sha"
-  local py="python3" cand
-  for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
-    if [ -x "$cand" ]; then
-      py="$cand"
-      break
-    fi
-  done
-  local gerador="$dest/lib/ajuda/gerar.py"
-  [ -f "$gerador" ] || return 0
-  local rc_aj=0
-  if [ "$modo_ensaio" -eq 1 ]; then
-    PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m ajuda.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_aj=$?
-    return "$rc_aj"
-  fi
-  chmod u+w "$dest/registro" "$dest/registro/ajuda" 2>/dev/null || true
-  chmod -R u+w "$dest/registro/ajuda" 2>/dev/null || true
-  PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m ajuda.gerar --arvore "$dest" --sha "$sha" || rc_aj=$?
-  chmod -R a-w "$dest/registro/ajuda" 2>/dev/null || true
-  chmod a-w "$dest/registro" 2>/dev/null || true
-  if [ "$rc_aj" -ne 0 ]; then
-    printf 'release: recusa: compilação da ajuda falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_aj" >&2
-    return "$rc_aj"
-  fi
+ativar_projecao_release() {
+  [ -n "${PROJECAO_PENDENTE_DIGEST:-}" ] || return 0
+  local py arvore_harness
+  py="$(_python_compilador_projecoes)"
+  arvore_harness="$(cd "$AQUI/.." && pwd)"
+  PYTHONPATH="$arvore_harness/lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" -m projecoes.compilador ativar "$PROJECAO_PENDENTE_DIGEST" --raiz "$PROJECOES_DIR" || return $?
+  PROJECAO_PENDENTE_DIGEST=""
   return 0
 }
 

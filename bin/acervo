@@ -138,7 +138,7 @@ uso (gramatica — acervo <ato> <particao> <entidade> [seletor]):
   acervo listar   casa [<especie>] --sobre <classe> <chave>   a documentacao de uma entidade
   acervo listar   casa ferramental --retrato [--json]   o retrato do dicionario de rotulos: rotulo, volta e
                   atalho de cada ato e o sha do registro (JSON)
-  acervo listar   casa topologia [<stack>] [--completo] [--json]   golden record acervo.stack
+  acervo listar   casa topologia [<stack>] [--completo] [--json]   projeção de stacks (política 0012)
   acervo listar   casa topologia <stack> --rotas|--acessos    ingress/gate da stack
                   (sucessora de \`deploy <stack> rotas|acessos\`; segredos: \`seg segredo exigidos\`)
   acervo ingerir  casa platafirma-casa[@<rev>] [--apply]      o suporte, pelo sha
@@ -328,7 +328,7 @@ conforme() {
           *" --retrato "*) exec python3 "$ATOS/ferramental-retrato" "$@" ;;
         esac
         exec "$ATOS/listar" ferramental "$@" ;;
-    # topologia (golden record acervo.stack): forma conforme da porta de `deploy <stack>
+    # topologia (projeção de stacks, política 0012): forma conforme da porta de `deploy <stack>
     # rotas|acessos|segredos`; `_acervo/listar` trata --rotas/--acessos/
     # --completo e o [<stack>] opcional.
     listar:casa:topologia)  exec "$ATOS/listar" topologia "$@" ;;

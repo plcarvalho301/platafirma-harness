@@ -1,18 +1,18 @@
-"""As três coletas que o descanso dispara em segundo plano (regra 30 da F4269, t1 da S4335).
+"""As três coletas que o descanso dispara em segundo plano (regra 30 da F4269, #4490).
 
   encerramento  o evento `sessao_encerrada`, desfecho `descanso` (substitui o carimbo mem:<cadeira> da casa velha)
-  observacoes   cada observação que a cadeira entregou ao descanso vira uma mensagem de tipo afirmacao, com a
-                própria cadeira em `destinatario` e, quando a observação não diz outro, em `quem`; emite
-                `coleta_observacoes` com quantas gravou e quantas recusou
+  observacoes   cada observação declarada pela cadeira no encerramento (quebra de jornada, preferência ou decisão
+                situada do dono, uso real de conceitos e regras) é encadeada via `fila enviar componente:eventos`,
+                descartando negativas puras analíticas já cobertas pela base analítica; emite `coleta_observacoes`
+                com `gravadas`, `recusadas` e `descartadas`
   arestas       o que a fita puxou de fora da cadeira: cada tool chamada na sessão cujo `# dono:` no cabeçalho do
-                bin é outra cadeira vira uma mensagem da porta à cadeira, com o para quê da tool no enunciado, os
-                giros em `apoio` e as pontas que têm ficha em `etiqueta`; emite `coleta_arestas`
+                bin é outra cadeira vira uma mensagem da porta (`quem=porta`) à cadeira via `fila enviar
+                componente:eventos`, com `sobre=sessao:<id>`, os giros em `apoio` e as pontas com ficha em
+                `etiqueta`; emite `coleta_arestas`
 
-A categoria do caderno (lição, preferência do dono, premissa, aresta) não se grava: não tem ficha e não é etiqueta
-(decisões 5271 e 5274). O que distingue uma coleta da outra é a forma: a preferência do dono leva o dono em `quem` e a
-conversa em `cita`, a lição leva o caso em `apoio`, a aresta leva as pontas em `etiqueta`. Os giros auto-relatados da
-casa velha não entram: giro é telemetria, não evento da árvore. Cada coleta roda sozinha: a que falha emite
-`coleta_falhou` com o nome e o erro, e as outras seguem.
+A escrita na família `mensagem` passa por `fila enviar componente:eventos` (produtor `harness:fila`), preservando
+`quem`, `destinatario`, `cita`, `apoio` e `etiqueta` sem tocar na malha Valkey. Cada coleta roda sozinha: a que
+falha emite `coleta_falhou` no oplog com o nome e o erro, e as outras seguem.
 """
 
 from __future__ import annotations
@@ -20,87 +20,250 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import defaultdict
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-import oplog  # noqa: E402
-from descanso import eventos  # noqa: E402
-from descanso.publicar import Recusada, SemDestino, fichario_do_ambiente, publicar  # noqa: E402
+import oplog
+
+from . import eventos
+from .publicar import (
+    FicharioFixtura,
+    Recusada,
+    SemDestino,
+    fichario_do_ambiente,
+)
 
 NOMES = ("encerramento", "observacoes", "arestas")
+DESTINO_EVENTOS = "componente:eventos"
 QUEM_DA_PORTA = "porta"
 TIPO_DA_COLETA = "afirmacao"
 APOIO_MAX = 20
-_CAMPO = {"dono": re.compile(r"^#\s*dono:\s*(\S+)", re.MULTILINE),
-          "use_para": re.compile(r"^#\s*use para:\s*(.+)$", re.MULTILINE)}
+TIMEOUT_FILA_S = 15.0
+EXIT_RECUSADA = 2
+JANELA_DIAS_PASSADO = 2
+JANELA_DIAS_FUTURO = 1
+CABECALHO_MAX_BYTES = 4000
+PREFIXOS_APOIO_ANALITICO = ("busca:", "evento:")
+_CAMPO = {
+    "dono": re.compile(r"^#\s*dono:\s*(\S+)", re.MULTILINE),
+    "use_para": re.compile(r"^#\s*use para:\s*(.+)$", re.MULTILINE),
+}
 
 
-def chave_da_cadeira(cadeira: str) -> str:
-    """A chave de ficha da cadeira no fichário (persona:<slug>)."""
-    return f"persona:{cadeira}"
+def chave_da_cadeira(cadeira: str, existentes: set[str] | None = None) -> str:
+    """Chave humana da persona no fichário (`<slug>` na casa atual; `persona:busca` para `busca`)."""
+    limpa = cadeira.strip()
+    if existentes is not None:
+        if limpa in existentes:
+            return limpa
+        pref = f"persona:{limpa}"
+        if pref in existentes:
+            return pref
+    if limpa == "busca":
+        return "persona:busca"
+    return limpa
 
 
 def _bin() -> Path:
     return Path(os.environ.get("PF_BIN") or (_LIB.parent / "bin"))
 
 
-def cabecalho_da_tool(tool: str, bin_dir: Path | None = None) -> dict:
+def _como_lista_texto(valor: Any) -> list[str]:
+    if valor is None or valor == "" or isinstance(valor, bool):
+        return []
+    if isinstance(valor, (str, int, float)):
+        texto = str(valor).strip()
+        return [texto] if texto else []
+    if not isinstance(valor, (list, tuple, set)):
+        return []
+    saida: list[str] = []
+    for item in valor:
+        if isinstance(item, (str, int, float)) and not isinstance(item, bool):
+            texto = str(item).strip()
+            if texto:
+                saida.append(texto)
+    return saida
+
+
+def _fichario_existentes(chaves: list[str], ctx: dict[str, Any]) -> set[str]:
+    if not chaves:
+        return set()
+    fichario = ctx.get("fichario")
+    if fichario is None:
+        env_ctx = ctx.get("env")
+        fixtura = str(env_ctx.get("PF_FICHARIO_FIXTURE") or "").strip() if isinstance(env_ctx, dict) else ""
+        fichario = FicharioFixtura(fixtura) if fixtura else fichario_do_ambiente()
+    try:
+        return set(fichario.existentes(chaves))
+    except SemDestino:
+        return set()
+
+
+def eh_negativa_analitica_pura(dado: dict[str, Any]) -> bool:
+    """Descarta negativa pura analítica sem citação nem apoio de ficha de domínio."""
+    tipo = str(dado.get("tipo-de-mensagem") or dado.get("tipo") or "").strip().lower()
+    if tipo != "negativa":
+        return False
+    cita = str(dado.get("cita") or "").strip()
+    apoios = _como_lista_texto(dado.get("apoio"))
+    tem_apoio_dominio = any(not a.lower().startswith(PREFIXOS_APOIO_ANALITICO) for a in apoios)
+    return not cita and not tem_apoio_dominio
+
+
+def _montar_cmd_fila(dado: dict[str, Any], fila_bin: Path) -> tuple[list[str], str]:
+    enunciado = str(dado.get("enunciado") or "").strip()
+    tipo = str(dado.get("tipo-de-mensagem") or dado.get("tipo") or TIPO_DA_COLETA).strip()
+    cmd = [sys.executable, str(fila_bin), "enviar", DESTINO_EVENTOS, "--tipo", tipo]
+    quem = str(dado.get("quem") or "").strip()
+    if quem:
+        cmd.extend(["--quem", quem])
+    for dest in _como_lista_texto(dado.get("destinatario")):
+        cmd.extend(["--destinatario", dest])
+    sobre = str(dado.get("sobre") or "").strip()
+    if sobre:
+        cmd.extend(["--ref", sobre])
+    for etq in _como_lista_texto(dado.get("etiqueta")):
+        cmd.extend(["--etiqueta", etq])
+    for ap in _como_lista_texto(dado.get("apoio")):
+        cmd.extend(["--apoio", ap])
+    cita = str(dado.get("cita") or "").strip()
+    if cita:
+        cmd.extend(["--cita", cita])
+    responde = str(dado.get("responde-a") or dado.get("responde") or "").strip()
+    if responde:
+        cmd.extend(["--responde", responde])
+    relacao = str(dado.get("relacao-com-a-anterior") or dado.get("relacao") or "").strip()
+    if relacao:
+        cmd.extend(["--relacao", relacao])
+    return cmd, enunciado
+
+
+def _ambiente_fila(ctx: dict[str, Any]) -> dict[str, str]:
+    base = dict(ctx["env"]) if isinstance(ctx.get("env"), dict) else dict(os.environ)
+    cadeira = str(ctx.get("cadeira") or "").strip()
+    sessao = str(ctx.get("sessao_id") or "").strip()
+    if cadeira:
+        base["PF_CADEIRA"] = cadeira
+    if sessao:
+        base["PF_SESSAO"] = sessao
+    return base
+
+
+def enviar_via_fila(dado: dict[str, Any], ctx: dict[str, Any]) -> bool:
+    """Encadeia `fila enviar componente:eventos` com PF_CADEIRA/PF_SESSAO injetados e timeout de 15 s."""
+    enviador = ctx.get("enviador")
+    if enviador is not None:
+        return bool(enviador(dado, ctx))
+    fila_bin = Path(ctx["fila_bin"]) if ctx.get("fila_bin") else (Path(ctx.get("bin") or _bin()) / "fila")
+    cmd, enunciado = _montar_cmd_fila(dado, fila_bin)
+    timeout = float(ctx.get("timeout_fila", TIMEOUT_FILA_S))
+    try:
+        res = subprocess.run(
+            cmd,
+            input=enunciado,
+            text=True,
+            capture_output=True,
+            env=_ambiente_fila(ctx),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as erro:
+        raise SemDestino(f"fila enviar componente:eventos excedeu {timeout:g}s: {erro}") from None
+    except OSError as erro:
+        raise SemDestino(f"falha ao invocar {fila_bin}: {erro}") from None
+    if res.returncode == 0:
+        return True
+    detalhe = (res.stderr or res.stdout or "").strip()
+    if res.returncode == EXIT_RECUSADA:
+        raise Recusada(detalhe or "mensagem recusada por fila enviar componente:eventos")
+    raise SemDestino(f"fila enviar componente:eventos saiu {res.returncode}: {detalhe}")
+
+
+def cabecalho_da_tool(tool: str, bin_dir: Path | None = None) -> dict[str, str]:
     """`dono` e `use_para` do cabeçalho do bin da tool; {} quando não há bin."""
     if not tool or "/" in tool or tool.startswith("."):
         return {}
-    try:
-        cabeca = (Path(bin_dir or _bin()) / tool).read_text(encoding="utf-8", errors="replace")[:4000]
-    except OSError:
+    alvo = Path(bin_dir or _bin()) / tool
+    if not alvo.is_file():
         return {}
+    cabeca = alvo.read_text(encoding="utf-8", errors="replace")[:CABECALHO_MAX_BYTES]
     return {c: m.group(1).strip() for c, rx in _CAMPO.items() if (m := rx.search(cabeca))}
 
 
-def _emitir(ctx: dict, evento: str, **campos) -> bool:
-    return oplog.emitir({"tool": eventos.TOOL, "evento": evento, "sessao_id": ctx["sessao_id"],
-                         "cadeira": ctx["cadeira"], "sobre": ctx["sessao_id"], "correlacao": ctx["sujeito"],
-                         **campos}, diretorio_=ctx.get("diretorio"))
+def _emitir(ctx: dict[str, Any], evento: str, **campos: Any) -> bool:
+    return oplog.emitir(
+        {
+            "tool": eventos.TOOL,
+            "evento": evento,
+            "sessao_id": ctx["sessao_id"],
+            "cadeira": ctx["cadeira"],
+            "sobre": ctx["sessao_id"],
+            "correlacao": ctx["sujeito"],
+            **campos,
+        },
+        diretorio_=ctx.get("diretorio"),
+    )
 
 
-def coleta_encerramento(ctx: dict) -> dict:
-    ok = eventos.emitir_encerrada(ctx["sessao_id"], sujeito=ctx["sujeito"], cadeira=ctx["cadeira"],
-                                  desfecho="descanso", diretorio_=ctx.get("diretorio"))
+def coleta_encerramento(ctx: dict[str, Any]) -> dict[str, str]:
+    """Emite o evento `sessao_encerrada` com desfecho `descanso` no oplog."""
+    ok = eventos.emitir_encerrada(
+        ctx["sessao_id"],
+        sujeito=ctx["sujeito"],
+        cadeira=ctx["cadeira"],
+        desfecho="descanso",
+        diretorio_=ctx.get("diretorio"),
+    )
     if not ok:
         raise RuntimeError("oplog não gravou a sessao_encerrada")
     return {"desfecho": "descanso"}
 
 
-def coleta_observacoes(ctx: dict) -> dict:
-    gravadas = recusadas = 0
-    propria = chave_da_cadeira(ctx["cadeira"])
+def coleta_observacoes(ctx: dict[str, Any]) -> dict[str, int]:
+    """Envia observações declaradas no descanso para `componente:eventos` via `fila`."""
+    gravadas = recusadas = descartadas = 0
+    cadeira = str(ctx.get("cadeira") or "").strip()
+    com_ficha = _fichario_existentes([cadeira, f"persona:{cadeira}"], ctx) if cadeira else set()
+    propria = chave_da_cadeira(cadeira, com_ficha) if cadeira else ""
     for obs in ctx.get("observacoes") or []:
         dado = dict(obs) if isinstance(obs, dict) else {"enunciado": str(obs)}
-        dado.setdefault("quem", propria)
-        dado.setdefault("destinatario", [propria])
-        dado.setdefault("tipo-de-mensagem", TIPO_DA_COLETA)
+        if eh_negativa_analitica_pura(dado):
+            descartadas += 1
+            continue
+        if cadeira:
+            dado.setdefault("quem", cadeira)
+            dado.setdefault("destinatario", [propria])
+        dado.setdefault("tipo-de-mensagem", dado.get("tipo") or TIPO_DA_COLETA)
         dado.setdefault("correlacao", ctx["sessao_id"])
         try:
-            _, gravou = publicar(dado, ctx.get("gravador"), ctx.get("fichario"))
+            gravou = enviar_via_fila(dado, ctx)
         except Recusada:
             recusadas += 1
             continue
         gravadas += int(gravou)
-    _emitir(ctx, "coleta_observacoes", gravadas=gravadas, recusadas=recusadas)
-    return {"gravadas": gravadas, "recusadas": recusadas}
+    _emitir(ctx, "coleta_observacoes", gravadas=gravadas, recusadas=recusadas, descartadas=descartadas)
+    return {"gravadas": gravadas, "recusadas": recusadas, "descartadas": descartadas}
 
 
-def arestas_da_sessao(ctx: dict) -> dict:
+def arestas_da_sessao(ctx: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     """(tool, dono) -> {use_para, apoio}: os giros da sessão em tool de outra cadeira, com o evento_id de cada um."""
     h = ctx.get("hoje") or oplog.hoje_local()
     # +1 dia: o arquivo do dia sai no fuso da máquina, e hoje_local é o fuso da porta
-    leitura = oplog.ler(h - timedelta(days=2), h + timedelta(days=1), diretorio_=ctx.get("diretorio"),
-                        sessao=ctx["sessao_id"])
-    arestas: dict = defaultdict(lambda: {"use_para": None, "apoio": []})
+    leitura = oplog.ler(
+        h - timedelta(days=JANELA_DIAS_PASSADO),
+        h + timedelta(days=JANELA_DIAS_FUTURO),
+        diretorio_=ctx.get("diretorio"),
+        sessao=ctx["sessao_id"],
+    )
+    arestas: dict[tuple[str, str], dict[str, Any]] = defaultdict(lambda: {"use_para": None, "apoio": []})
     for reg in leitura:
         if reg.get("evento") not in oplog.EVENTOS_DE_GIRO:
             continue
@@ -114,26 +277,36 @@ def arestas_da_sessao(ctx: dict) -> dict:
     return dict(arestas)
 
 
-def coleta_arestas(ctx: dict) -> dict:
+def coleta_arestas(ctx: dict[str, Any]) -> dict[str, int]:
+    """Envia cada aresta de uso entre cadeiras para `componente:eventos` via `fila`."""
     arestas = arestas_da_sessao(ctx)
-    fichario = ctx.get("fichario") or fichario_do_ambiente()
-    propria = chave_da_cadeira(ctx["cadeira"])
-    pontas = sorted({propria} | {chave_da_cadeira(dono) for _, dono in arestas})
-    try:
-        com_ficha = fichario.existentes(pontas) if arestas else set()
-    except SemDestino:
-        com_ficha = set()       # a etiqueta anota e não sustenta: sem fichário, a ponta fica de fora
+    cadeira = str(ctx.get("cadeira") or "").strip()
+    candidatos = sorted(
+        {k for slug in ({cadeira} | {dono for _, dono in arestas}) if slug for k in (slug, f"persona:{slug}")}
+    )
+    com_ficha = _fichario_existentes(candidatos, ctx) if arestas else set()
+    propria = chave_da_cadeira(cadeira, com_ficha) if cadeira else ""
+    sobre_sessao = f"sessao:{ctx['sessao_id']}"
     gravadas = recusadas = 0
     for (tool, dono), a in sorted(arestas.items()):
         para_que = f" para {a['use_para']}" if a["use_para"] else ""
+        chave_dono = chave_da_cadeira(dono, com_ficha)
+        etiquetas = [p for p in dict.fromkeys((propria, chave_dono)) if p and p in com_ficha]
+        apoios = a["apoio"][:APOIO_MAX] or [sobre_sessao]
+        dado = {
+            "enunciado": (
+                f"a sessão de {cadeira} chamou {tool}, de {dono},{para_que} ({len(a['apoio'])} vez(es))"
+            ),
+            "quem": QUEM_DA_PORTA,
+            "destinatario": [propria] if propria else [],
+            "tipo-de-mensagem": TIPO_DA_COLETA,
+            "correlacao": ctx["sessao_id"],
+            "sobre": sobre_sessao,
+            "apoio": apoios,
+            "etiqueta": etiquetas,
+        }
         try:
-            _, gravou = publicar({
-                "enunciado": f"a sessão de {ctx['cadeira']} chamou {tool}, de {dono},{para_que}"
-                             f" ({len(a['apoio'])} vez(es))",
-                "quem": QUEM_DA_PORTA, "destinatario": [propria], "tipo-de-mensagem": TIPO_DA_COLETA,
-                "correlacao": ctx["sessao_id"], "sobre": ctx["sessao_id"], "apoio": a["apoio"][:APOIO_MAX],
-                "etiqueta": [p for p in (propria, chave_da_cadeira(dono)) if p in com_ficha],
-            }, ctx.get("gravador"), fichario)
+            gravou = enviar_via_fila(dado, ctx)
         except Recusada:
             recusadas += 1
             continue
@@ -145,17 +318,18 @@ def coleta_arestas(ctx: dict) -> dict:
 COLETAS = {"encerramento": coleta_encerramento, "observacoes": coleta_observacoes, "arestas": coleta_arestas}
 
 
-def rodar(ctx: dict, coletas: dict | None = None) -> dict:
+def rodar(ctx: dict[str, Any], coletas: dict[str, Any] | None = None) -> dict[str, Any]:
     """Roda cada coleta sozinha. A que levanta vira `coleta_falhou` no oplog, e as outras seguem."""
-    saida = {}
+    saida: dict[str, Any] = {}
     for nome, fn in (coletas or COLETAS).items():
         try:
             saida[nome] = fn(ctx)
-        except Exception as erro:  # noqa: BLE001
+        except Exception as erro:  # noqa: BLE001 — isolamento de falha entre coletas do descanso
             saida[nome] = {"erro": repr(erro)}
             _emitir(ctx, "coleta_falhou", coleta=nome, erro=repr(erro))
     return saida
 
 
-def ler_contexto(caminho: str | Path) -> dict:
+def ler_contexto(caminho: str | Path) -> dict[str, Any]:
+    """Lê o contexto JSON gravado pelo processo pai para o filho destacado `_coletar`."""
     return json.loads(Path(caminho).read_text(encoding="utf-8"))

@@ -23,24 +23,17 @@ UV_REAL="$(command -v uv 2>/dev/null || true)"
 UID_ATUAL="$(id -u)"
 
 TMP_DIR="$(mktemp -d /tmp/pf-uv-porta.XXXXXX)"
-trap '[ -n "${OLARIA_SRV_PID:-}" ] && kill "$OLARIA_SRV_PID" 2>/dev/null || true; chmod -R u+w "$TMP_DIR" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
+trap 'chmod -R u+w "$TMP_DIR" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
 
-python3 - "$TMP_DIR/olaria.url" </dev/null >/dev/null 2>&1 <<'PY' &
-import http.server, json, sys
-arq_url = sys.argv[1]
-raw = json.dumps({"yaml": "classe: stack\nfichas: []\n"}).encode("utf-8")
-class H(http.server.BaseHTTPRequestHandler):
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
-    def log_message(self, *a): return
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-open(arq_url, "w").write(f"http://127.0.0.1:{s.server_address[1]}")
-s.serve_forever()
-PY
-OLARIA_SRV_PID=$!
-for _ in $(seq 1 50); do [ -s "$TMP_DIR/olaria.url" ] && break; sleep 0.05; done
-export OLARIA_URL="$(cat "$TMP_DIR/olaria.url")" OLARIA_CHAVE="chave-teste"
+# Politica 0012: o teste nao fala com o leitor real do host. Terceiros, stacks e bancos vem de
+# uma projecao hermetica (vazia, com procedencia) e a compilacao das projecoes fica desligada.
+PROJ_DIR="$TMP_DIR/projecoes"
+mkdir -p "$PROJ_DIR/current"
+PROC='{"versao_formato": 1, "ficha": ["classe:stack"], "fornada": "fornada-teste", "revisao": "abc1234", "digest": "0000000000000000000000000000000000000000000000000000000000000000"}'
+printf '{"procedencia": %s, "terceiros": []}\n' "$PROC" > "$PROJ_DIR/current/terceiros.json"
+printf '{"procedencia": %s, "stacks": []}\n' "$PROC" > "$PROJ_DIR/current/stacks.json"
+printf '{"procedencia": %s, "bancos": {}}\n' "$PROC" > "$PROJ_DIR/current/bancos.json"
+export PF_PROJECOES_DIR="$PROJ_DIR" PF_PROJECOES_DESLIGADO=1
 
 falha() { echo "FALHA: $*" >&2; exit 1; }
 pulado() { echo "PULADO: $*"; }
@@ -54,7 +47,8 @@ unset PLATAFIRMA_BANCADA PLATAFIRMA_RELEASE PF_ABERTURA_DIR PLATAFIRMA_TERCEIROS
   PLATAFIRMA_UV PLATAFIRMA_PYTHON XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS \
   UV_PYTHON UV_PYTHON_PREFERENCE UV_PYTHON_DOWNLOADS UV_PROJECT_ENVIRONMENT VIRTUAL_ENV
 export HOME="$CASA" PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$INSTANCIA" \
-  PLATAFIRMA_ARQUIVO_BANCADA="$TMP_DIR/sem-bancada" PF_RELEASE_PORTA=0
+  PLATAFIRMA_ARQUIVO_BANCADA="$TMP_DIR/sem-bancada" PF_RELEASE_PORTA=0 \
+  PF_PORTA_DEV=0   # o ensaio da porta de desenvolvimento (uvicorn, leitor) e da test_implantacao_desenvolvimento
 export UV_LOG="$TMP_DIR/uv.log" SYSD_LOG="$TMP_DIR/systemd.log"
 : > "$UV_LOG"; : > "$SYSD_LOG"
 PATH_BASE="$STUBS:/usr/bin:/bin"
@@ -151,8 +145,8 @@ prep_locks() {
 mk_repo platafirma-arquitetura prep_locks
 mk_repo platafirma-harness
 
-printf '{"platafirma-arquitetura": "%s", "platafirma-harness": "%s", "platafirma-core": "%s", "platafirma-motor": "%s"}\n' \
-  "$FORGE/platafirma-arquitetura.git" "$FORGE/platafirma-harness.git" "$FORGE/platafirma-core.git" "$FORGE/platafirma-motor.git" > "$TMP_DIR/familias.json"
+printf '{"platafirma-arquitetura": "%s", "platafirma-harness": "%s", "platafirma-porta": "%s", "platafirma-core": "%s", "platafirma-motor": "%s"}\n' \
+  "$FORGE/platafirma-arquitetura.git" "$FORGE/platafirma-harness.git" "$FORGE/platafirma-porta.git" "$FORGE/platafirma-core.git" "$FORGE/platafirma-motor.git" > "$TMP_DIR/familias.json"
 cat > "$TMP_DIR/venvs.json" <<'EOF'
 {"_leia": "fixture",
  "req":  {"familia": "platafirma-arquitetura", "lock": "req/requirements.txt"},
@@ -374,15 +368,31 @@ else
   echo OK
 fi
 
-echo "--- 3d: ops promover do core, sem XDG_RUNTIME_DIR, reinicia a porta pelo ops com bus (#4340)"
+echo "--- 3d: ops promover de platafirma-porta, sem XDG_RUNTIME_DIR, reinicia a porta pelo ops com bus (#4340, #4515)"
+mk_repo platafirma-porta true
 mk_repo platafirma-core true
-H1="$(novo_commit platafirma-core h1)"
+H1="$(novo_commit platafirma-porta h1)"
 : > "$SYSD_LOG"
-set +e; out="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$H1" 2>&1)"; rc=$?; set -e
-[ "$rc" -eq 0 ] || falha "promover core: rc=$rc $out"
+set +e; out="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-porta "$H1" 2>&1)"; rc=$?; set -e
+[ "$rc" -eq 0 ] || falha "promover platafirma-porta: rc=$rc $out"
 grep -q '^porta: .*despachado destacado' <<<"$out" || falha "ops promover nao relatou o restart despachado: $out"
 grep -F "systemd-run " "$SYSD_LOG" | grep -qF "systemctl --user restart porta | XDG=/run/user/$UID_ATUAL | DBUS=unix:path=/run/user/$UID_ATUAL/bus" \
   || falha "ops -> reiniciar sem bus: $(cat "$SYSD_LOG")"
+# promover platafirma-core nao reinicia mais a porta (#4515)
+C1="$(novo_commit platafirma-core c1)"
+: > "$SYSD_LOG"
+set +e; out_c="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$C1" 2>&1)"; rc_c=$?; set -e
+[ "$rc_c" -eq 0 ] || falha "promover platafirma-core: rc=$rc_c $out_c"
+! grep -q '^porta: ' <<<"$out_c" || falha "promover platafirma-core nao devia reiniciar porta: $out_c"
+! grep -q '^systemd-run ' "$SYSD_LOG" || falha "promover platafirma-core despachou restart da porta: $(cat "$SYSD_LOG")"
+# enquanto a porta morar no core (current/core/porta/app.py), promover o core ainda a reinicia (#4515)
+mkdir -p "$CLONES/platafirma-core/porta"; echo app > "$CLONES/platafirma-core/porta/app.py"
+git -C "$CLONES/platafirma-core" add porta/app.py
+C2="$(novo_commit platafirma-core c2)"
+: > "$SYSD_LOG"
+set +e; out_c2="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$C2" 2>&1)"; rc_c2=$?; set -e
+[ "$rc_c2" -eq 0 ] || falha "promover platafirma-core com a porta nele: rc=$rc_c2 $out_c2"
+grep -q '^porta: .*despachado destacado' <<<"$out_c2" || falha "promover platafirma-core com a porta nele nao reiniciou a porta: $out_c2"
 echo OK
 
 echo "--- 3g: ops promover com XDG_RUNTIME_DIR de outra conta passa ao ops o bus desta"
@@ -393,10 +403,10 @@ else
   mkdir -p "$TMP_DIR/infra-velho"
   printf '#!/usr/bin/env bash\nexec systemd-run --user --collect --quiet --unit=infra-restart-$$ systemctl --user restart "$2"\n' > "$TMP_DIR/infra-velho/ops"
   chmod +x "$TMP_DIR/infra-velho/ops"
-  H2="$(novo_commit platafirma-core h2)"
+  H2="$(novo_commit platafirma-porta h2)"
   : > "$SYSD_LOG"
-  set +e; out="$(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/usr PATH="$TMP_DIR/infra-velho:$PATH_BASE" PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$H2" 2>&1)"; rc=$?; set -e
-  [ "$rc" -eq 0 ] || falha "promover core com XDG estranho: rc=$rc $out"
+  set +e; out="$(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/usr PATH="$TMP_DIR/infra-velho:$PATH_BASE" PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-porta "$H2" 2>&1)"; rc=$?; set -e
+  [ "$rc" -eq 0 ] || falha "promover platafirma-porta com XDG estranho: rc=$rc $out"
   grep -F "systemd-run " "$SYSD_LOG" | grep -qF "XDG=/run/user/$UID_ATUAL | DBUS=unix:path=/run/user/$UID_ATUAL/bus" \
     || falha "ops passou XDG de outra conta ao reiniciar: $(cat "$SYSD_LOG")"
   echo OK

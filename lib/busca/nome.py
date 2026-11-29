@@ -12,8 +12,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from leitura import casa_db, resolvedor
-from leitura.recusa import Recusa, Recusas
+from cliente_io.recusa import Recusa, Recusas
+
+from . import catalogo_db as casa_db
+from . import catalogo_db as resolvedor
 
 from .pedido import FILTROS_DISPONIVEIS, Pedido
 

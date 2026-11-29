@@ -1,49 +1,50 @@
-"""Servidor HTTP local da Olaria para testes de release e teste (card #4417)."""
+"""Projeções locais herméticas para testes de release e teste (card #4417, política 0012).
+
+A produção lê terceiros, stacks e bancos pela projeção `projecoes/current` (ou pelo leitor
+único), nunca pela Olaria por HTTP. Teste não fala com o leitor real do host: grava a projeção
+num diretório temporário e aponta `PF_PROJECOES_DIR` para ele. `PF_PROJECOES_DESLIGADO=1`
+dispensa a compilação das projeções na promoção (que precisaria do leitor).
+"""
 from __future__ import annotations
 
-import http.server
 import json
-import threading
+from pathlib import Path
+
+_PROCEDENCIA = {
+    "versao_formato": 1,
+    "ficha": ["classe:stack"],
+    "fornada": "fornada-teste",
+    "revisao": "abc1234",
+    "digest": "0" * 64,
+}
 
 
-def _yaml_de_terceiros(terceiros: dict | None) -> str:
-    if not terceiros:
-        return "classe: stack\nfichas: []\n"
-    linhas = ["classe: stack", "fichas:", "- chave: stack:teste", "  ligacoes:", "    depende-de:"]
-    for nome, item in terceiros.items():
+def _terceiros_da_fixture(terceiros: dict | None) -> list[dict[str, str]]:
+    itens: list[dict[str, str]] = []
+    for nome, item in (terceiros or {}).items():
         if str(nome).startswith("_") or not isinstance(item, dict):
             continue
-        sha = item.get("sha256", "")
-        fam = item.get("familia", "platafirma-harness")
-        dest = item.get("destino", f"terceiros/{nome}")
-        url = item.get("url", "")
-        linhas.append(f"    - alvo: dependencia-externa:teste:{nome}")
-        linhas.append(f"      nome: {nome}")
-        linhas.append(f"      familia: {fam}")
-        linhas.append(f"      destino: {dest}")
-        linhas.append(f"      pino: sha256:{sha}")
-        if url:
-            linhas.append(f"      url: {url}")
-    return "\n".join(linhas) + "\n"
+        itens.append(
+            {
+                "nome": str(nome),
+                "familia": item.get("familia", "platafirma-harness"),
+                "destino": item.get("destino", f"terceiros/{nome}"),
+                "sha256": item.get("sha256", ""),
+                "url": item.get("url", ""),
+            }
+        )
+    return itens
 
 
-def subir_olaria_local(terceiros: dict | None = None) -> tuple[http.server.ThreadingHTTPServer, dict[str, str]]:
-    yaml_txt = _yaml_de_terceiros(terceiros)
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            tam = int(self.headers.get("Content-Length", "0"))
-            _ = self.rfile.read(tam)
-            raw = json.dumps({"yaml": yaml_txt}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
-
-        def log_message(self, *args):
-            return
-
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, {"OLARIA_URL": f"http://127.0.0.1:{srv.server_address[1]}", "OLARIA_CHAVE": "chave-teste"}
+def projecao_local(raiz: Path, terceiros: dict | None = None) -> dict[str, str]:
+    """Grava `<raiz>/current/{terceiros,stacks,bancos}.json` e devolve o ambiente que os usa."""
+    atual = Path(raiz) / "current"
+    atual.mkdir(parents=True, exist_ok=True)
+    corpos = {
+        "terceiros.json": {"terceiros": _terceiros_da_fixture(terceiros)},
+        "stacks.json": {"stacks": []},
+        "bancos.json": {"bancos": {}},
+    }
+    for nome, corpo in corpos.items():
+        (atual / nome).write_text(json.dumps({"procedencia": _PROCEDENCIA, **corpo}), encoding="utf-8")
+    return {"PF_PROJECOES_DIR": str(raiz), "PF_PROJECOES_DESLIGADO": "1"}

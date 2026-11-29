@@ -4,10 +4,11 @@
 # golden record, mora em bin/_infra/; chamado por `infra limpeza fossil [--ver] [--so-jobs] [--dias N]`, nunca direto.
 # `infra limpeza jobs` é este ato com --so-jobs: o cron do core o chama, e o job falhado tem um caminho só.
 #
-# O critério positivo. Contêiner: sem o label `com.docker.compose.project` e criado há mais de 24 h (rodando ou parado).
-# O nome não conta (acervo-api, conversor-2, motor-pg e searxng não seguem o molde projeto-serviço-n e têm o label), nem
-# o estado. Unit: `platafirma-job-*` transiente em failed. Nada fora disso sai: a unit de automação, a xdg-desktop-portal*, o
-# contêiner de stack, o contêiner de prova com menos de 24 h.
+# O critério positivo. Contêiner: sem o label `com.docker.compose.project` e criado há mais de 24 h (rodando ou parado),
+# ou projeto de desenvolvimento `<stack>-dev` (e porta de desenvolvimento transitória) sem promoção viva na fila (#4504).
+# O nome avulso não conta (acervo-api, conversor-2, motor-pg e searxng não seguem o molde projeto-serviço-n e têm o label),
+# nem o estado. Unit: `platafirma-job-*` transiente em failed. Nada fora disso sai: a unit de automação, a xdg-desktop-portal*,
+# o contêiner de stack de produção, o contêiner de prova com menos de 24 h, nem a implantação `-dev` com promoção viva na fila.
 #
 # O que grava antes de tirar (R13). Da unit do job: o evento de fim, a linha `# fim=<ts> result=<Result>
 # status=<ExecMainStatus>` no fim do log do job em var/log/jobs; o `sessao longjob status` lê essa linha quando a unit
@@ -23,10 +24,11 @@
 #
 # ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · LONGJOB_LOGDIR[=<instância>/var/log/jobs] ·
 #   INFRA_REMOVIDOS[=<instância>/var/log/infra/removidos] · INFRA_FOSSIL_IDADE_H[=24]
-# depende: docker · systemctl --user
+# depende: docker · systemctl --user · lib/ops_dev_implantacao.py
 # saída: 0 limpo (inclui nada a tirar) · 1 algum alvo não saiu · 2 uso · 4 recusa por job ativo · 5 fonte muda (nada limpo)
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -36,8 +38,17 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-PREFIXO_DO_JOB = "platafirma-job-"
+RAIZ_HARNESS = Path(__file__).resolve().parents[2]
+if str(RAIZ_HARNESS / "lib") not in sys.path:
+    sys.path.insert(0, str(RAIZ_HARNESS / "lib"))
+
+import ops_dev_implantacao  # noqa: E402
+
+PREFIXO_DO_JOB = os.environ.get("INFRA_FOSSIL_PREFIXO_JOB", "platafirma-job-")
 LABEL_DE_PROJETO = "com.docker.compose.project"
+LABEL_WORKING_DIR = "com.docker.compose.project.working_dir"
+SUFIXO_DEV = "-dev"
+RELEASE_PADRAO = "/opt/platafirma"
 IDADE_PADRAO_H = 24
 TIMEOUT_S = 60
 _RE_CARIMBO_NO_NOME = re.compile(r"-(\d{8})T(\d{6})(?:\.service)?$")
@@ -51,15 +62,19 @@ class FonteMuda(Exception):
     """A fonte não respondeu: a rodada sai 5 e nada é limpo."""
 
 
-def _roda(*cmd: str):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+def _roda(*cmd: str) -> subprocess.CompletedProcess[str] | None:
+    resultado: subprocess.CompletedProcess[str] | None = None
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        resultado = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
+    return resultado
 
 
 def _instancia() -> Path:
     return Path(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"))
+
+
+def _release_raiz() -> Path:
+    return Path(os.environ.get("PF_RELEASE_RAIZ", RELEASE_PADRAO))
 
 
 def _agora() -> str:
@@ -91,19 +106,25 @@ def idade_em_dias(unit: str) -> int | None:
         return None
     d, t = achado.groups()
     local = datetime.now(timezone.utc).astimezone()   # o longjob põe a hora local da máquina no nome
-    try:
+    quando: datetime | None = None
+    with contextlib.suppress(ValueError):
         quando = datetime.strptime(f"{d}{t}{local:%z}", "%Y%m%d%H%M%S%z")
-    except ValueError:
-        return None
-    return (local - quando).days
+    return (local - quando).days if quando is not None else None
 
 
 def inspecionar_todos() -> list[dict]:
     """O `docker inspect` de cada contêiner, parado ou não."""
-    p = _roda("docker", "ps", "-a", "--format", "{{.ID}}")
+    p = _roda("docker", "ps", "-a", "--format", "{{json .}}")
     if p is None or p.returncode != 0:
         raise FonteMuda("docker ps não respondeu")
-    ids = [i for i in p.stdout.split() if i]
+    ids: list[str] = []
+    for linha in p.stdout.splitlines():
+        if not linha.strip():
+            continue
+        with contextlib.suppress(ValueError):
+            cid = str(json.loads(linha).get("ID") or "").strip()
+            if cid:
+                ids.append(cid)
     if not ids:
         return []
     q = _roda("docker", "inspect", *ids)
@@ -118,9 +139,10 @@ def inspecionar_todos() -> list[dict]:
 
 def idade_do_conteiner_em_horas(d: dict) -> float | None:
     criado = _RE_FRACAO.sub(r"\1", str(d.get("Created") or "")).replace("Z", "+00:00")
-    try:
+    quando: datetime | None = None
+    with contextlib.suppress(ValueError):
         quando = datetime.fromisoformat(criado)
-    except ValueError:
+    if quando is None:
         return None
     if quando.tzinfo is None:
         quando = quando.replace(tzinfo=timezone.utc)
@@ -131,13 +153,33 @@ def nome_do_conteiner(d: dict) -> str:
     return str(d.get("Name") or d.get("Id") or "").lstrip("/")
 
 
+def projeto_do_conteiner(d: dict) -> str:
+    return str(((d.get("Config") or {}).get("Labels") or {}).get(LABEL_DE_PROJETO) or "")
+
+
 def sem_label_de_projeto(d: dict) -> bool:
-    return not ((d.get("Config") or {}).get("Labels") or {}).get(LABEL_DE_PROJETO)
+    return not projeto_do_conteiner(d)
+
+
+def _pertence_a_esta_raiz_dev(conts: list[dict], pontos_deploy: Path, stack: str) -> bool:
+    raiz = _release_raiz().resolve()
+    if str(raiz) == RELEASE_PADRAO:
+        return True
+    if (pontos_deploy / f".dev-compose-{stack}.json").is_file():
+        return True
+    prefixo = str(raiz)
+    for cont in conts:
+        wd = str(((cont.get("Config") or {}).get("Labels") or {}).get(LABEL_WORKING_DIR) or "")
+        if wd and (wd == prefixo or wd.startswith(f"{prefixo}/")):
+            return True
+        if not wd.startswith(RELEASE_PADRAO):
+            return True
+    return False
 
 
 def no_criterio_do_conteiner(d: dict, idade_h: float) -> tuple[bool, str]:
     """(entra, porquê). O critério é positivo: sem label de projeto E com mais idade que o mínimo. O nome não conta."""
-    projeto = ((d.get("Config") or {}).get("Labels") or {}).get(LABEL_DE_PROJETO)
+    projeto = projeto_do_conteiner(d)
     if projeto:
         return False, f"da stack compose '{projeto}'"
     idade = idade_do_conteiner_em_horas(d)
@@ -167,14 +209,12 @@ def gravar_evento_de_fim(logdir: Path, unit: str, resultado: str, status: str) -
     duplicar). Levanta OSError se não gravou: então a unit não sai."""
     log = logdir / f"{unit.removesuffix('.service')}.log"
     logdir.mkdir(parents=True, exist_ok=True)
-    try:
+    with contextlib.suppress(FileNotFoundError):
         with log.open("rb") as f:
             f.seek(0, os.SEEK_END)
             f.seek(max(f.tell() - _BYTES_DO_FIM_PARA_CONFERIR, 0))
             if any(linha.startswith(b"# fim=") for linha in f.read().splitlines()):
                 return "ja_gravado"
-    except FileNotFoundError:
-        pass
     with log.open("a", encoding="utf-8") as f:
         f.write(f"# fim={_agora()} result={resultado} status={status}\n")
         f.flush()
@@ -205,14 +245,54 @@ def _gravar_inteiro(caminho: Path, texto: str) -> None:
     os.replace(provisorio, caminho)
 
 
+def promocao_viva_na_fila(instancia: Path) -> bool:
+    """True quando `var/release/.promocao.lock` está retido por um `ops promover` ativo."""
+    arq_trava = instancia / "var" / "release" / ".promocao.lock"
+    try:
+        fd = arq_trava.open("a+", encoding="utf-8")
+    except OSError:
+        return False
+    with fd:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    return False
+
+
+def _listar_recursos_dev_soltos(subcmd: str) -> set[str]:
+    p = _roda("docker", subcmd, "ls", "--filter", "label=pf.ambiente=desenvolvimento", "--format", "{{json .}}")
+    if p is None or p.returncode != 0:
+        return set()
+    stacks: set[str] = set()
+    for linha in p.stdout.splitlines():
+        if not linha.strip():
+            continue
+        with contextlib.suppress(ValueError):
+            nome = str(json.loads(linha).get("Name") or "")
+            labels_str = str(json.loads(linha).get("Labels") or "")
+            for par in labels_str.split(","):
+                if par.startswith("pf.stack="):
+                    st = par.split("=", 1)[1].strip()
+                    if st:
+                        stacks.add(st)
+            if nome.endswith(SUFIXO_DEV):
+                stacks.add(nome[: -len(SUFIXO_DEV)])
+    return stacks
+
+
 # --- a rodada --------------------------------------------------------------------------------------
 
 class Rodada:
     def __init__(self, *, ver: bool, so_jobs: bool, dias: int, idade_h: float) -> None:
         self.ver, self.so_jobs, self.dias, self.idade_h = ver, so_jobs, dias, idade_h
         instancia = _instancia()
+        self.instancia = instancia
         self.marca = instancia / "var" / "log" / "poda.log"
         self.trava = instancia / "var" / "lock" / "limpeza-fossil.lock"
+        self.pontos_deploy = Path(os.environ.get("DEPLOY_PONTOS") or instancia / "var" / "deploy")
         self.logdir = Path(os.environ.get("LONGJOB_LOGDIR") or instancia / "var" / "log" / "jobs")
         self.removidos = Path(os.environ.get("INFRA_REMOVIDOS") or instancia / "var" / "log" / "infra" / "removidos")
         self.saiu = self.ficou = self.falhou = 0
@@ -221,20 +301,16 @@ class Rodada:
         """Uma linha na marca de poda, o `diz o que tirou` do ato. --ver não deixa marca."""
         if self.ver:
             return
-        try:
+        with contextlib.suppress(OSError):
             self.marca.parent.mkdir(parents=True, exist_ok=True)
             with self.marca.open("a", encoding="utf-8") as f:
                 f.write(f"{_agora()} limpeza-fossil: {texto}\n")
-        except OSError:
-            pass
 
     def jobs(self) -> None:
         for unit in listar_units("failed"):
-            # Cinto: o glob do systemctl já filtra, mas o critério é positivo e mora aqui. A unit de automação e a
-            # xdg-desktop-portal* em failed não são job da sessão.
             if not unit.startswith(PREFIXO_DO_JOB):
                 self.ficou += 1
-                print(f"fica: {unit} (não é platafirma-job-*)")
+                print(f"fica: {unit} (não é {PREFIXO_DO_JOB}*)")
                 continue
             if not e_transiente(unit):
                 self.ficou += 1
@@ -274,8 +350,76 @@ class Rodada:
         print(f"saiu: {unit} (result={fim[0]} status={fim[1]}, evento {gravou.replace('_', ' ')} em {self.logdir})")
         self.anotar(f"saiu unit {unit} result={fim[0]} status={fim[1]}")
 
-    def conteineres(self) -> None:
-        for d in inspecionar_todos():
+    def _recolher_projeto_dev(self, stack: str, conts: list[dict], *, viva: bool) -> None:
+        projeto = f"{stack}{SUFIXO_DEV}"
+        if viva:
+            self.ficou += 1
+            print(f"fica: {projeto} (promoção viva na fila)")
+            return
+        if self.ver:
+            self.saiu += 1
+            print(f"sairia: {projeto} (implantação de desenvolvimento órfã sem promoção viva na fila)")
+            return
+        for cont in conts:
+            try:
+                guardar_do_conteiner(self.removidos, cont)
+            except OSError as e:
+                self.falhou += 1
+                print(f"infra limpeza fossil: não guardei inspeção de {nome_do_conteiner(cont)} ({e})", file=sys.stderr)
+                return
+        ops_dev_implantacao.derrubar_compose_dev(stack, pontos_dir=self.pontos_deploy)
+        self.saiu += 1
+        print(f"saiu: {projeto} (implantação de desenvolvimento órfã sem promoção viva na fila)")
+        self.anotar(f"saiu projeto {projeto} (desenvolvimento órfão)")
+
+    def _recolher_hosts_dev(self, *, viva: bool) -> None:
+        if not self.pontos_deploy.is_dir():
+            return
+        for arq in sorted(self.pontos_deploy.glob(".dev-host-*.json")):
+            slug = arq.name.removeprefix(".dev-host-").removesuffix(".json")
+            alvo_nome = f"porta-dev-{slug}"
+            if viva:
+                self.ficou += 1
+                print(f"fica: {alvo_nome} (promoção viva na fila)")
+                continue
+            if self.ver:
+                self.saiu += 1
+                print(f"sairia: {alvo_nome} (porta de desenvolvimento órfã sem promoção viva na fila)")
+                continue
+            ops_dev_implantacao.derrubar_host_dev(slug, pontos_dir=self.pontos_deploy)
+            self.saiu += 1
+            print(f"saiu: {alvo_nome} (porta de desenvolvimento órfã sem promoção viva na fila)")
+            self.anotar(f"saiu {alvo_nome} (desenvolvimento órfão)")
+
+    def implantacoes_dev_e_conteineres(self) -> None:
+        todos = inspecionar_todos()
+        por_stack_dev: dict[str, list[dict]] = {}
+        avulsos_ou_prod: list[dict] = []
+        for cont in todos:
+            proj = projeto_do_conteiner(cont)
+            if proj.endswith(SUFIXO_DEV) and len(proj) > len(SUFIXO_DEV):
+                stack = proj[: -len(SUFIXO_DEV)]
+                por_stack_dev.setdefault(stack, []).append(cont)
+            else:
+                avulsos_ou_prod.append(cont)
+
+        if str(_release_raiz().resolve()) == RELEASE_PADRAO:
+            for st_extra in (_listar_recursos_dev_soltos("network") | _listar_recursos_dev_soltos("volume")):
+                por_stack_dev.setdefault(st_extra, [])
+        if self.pontos_deploy.is_dir():
+            for arq_c in sorted(self.pontos_deploy.glob(".dev-compose-*.json")):
+                st_arq = arq_c.name.removeprefix(".dev-compose-").removesuffix(".json")
+                if st_arq:
+                    por_stack_dev.setdefault(st_arq, [])
+
+        viva = promocao_viva_na_fila(self.instancia)
+        for stack, conts in sorted(por_stack_dev.items()):
+            if not _pertence_a_esta_raiz_dev(conts, self.pontos_deploy, stack):
+                continue
+            self._recolher_projeto_dev(stack, conts, viva=viva)
+        self._recolher_hosts_dev(viva=viva)
+
+        for d in avulsos_ou_prod:
             nome = nome_do_conteiner(d)
             entra, motivo = no_criterio_do_conteiner(d, self.idade_h)
             if not entra:
@@ -289,12 +433,11 @@ class Rodada:
 
     def _remover_conteiner(self, d: dict, motivo: str) -> None:
         nome = nome_do_conteiner(d)
-        # Cinto: relê o contêiner agora e só tira se ele ainda é do critério; nome vazio nunca sai.
         agora = _roda("docker", "inspect", nome)
-        try:
-            ainda = json.loads(agora.stdout)[0] if agora is not None and agora.returncode == 0 else None
-        except (ValueError, IndexError):
-            ainda = None
+        ainda: dict | None = None
+        if agora is not None and agora.returncode == 0:
+            with contextlib.suppress(ValueError, IndexError):
+                ainda = json.loads(agora.stdout)[0]
         if not nome or ainda is None or not no_criterio_do_conteiner(ainda, self.idade_h)[0]:
             self.ficou += 1
             print(f"RECUSADO fora do critério: {nome or '(sem nome)'}")
@@ -336,7 +479,7 @@ class Rodada:
                     return recusa
             self.jobs()
             if not self.so_jobs:
-                self.conteineres()
+                self.implantacoes_dev_e_conteineres()
         except FonteMuda as e:
             print(f"infra limpeza fossil: {e} — o que já saiu está dito acima; nada mais é limpo", file=sys.stderr)
             return SAIDA_MUDA
@@ -355,7 +498,7 @@ def _uso(texto: str = "") -> int:
     return SAIDA_USO
 
 
-def main(argv: list[str]) -> int:
+def _parsear_opcoes(argv: list[str]) -> tuple[bool, bool, int] | None:
     ver = so_jobs = False
     dias = 0
     i = 0
@@ -367,11 +510,21 @@ def main(argv: list[str]) -> int:
         elif argv[i] == "--dias":
             i += 1
             if i >= len(argv) or not argv[i].isdigit():
-                return _uso("--dias pede dias inteiros")
+                _uso("--dias pede dias inteiros")
+                return None
             dias = int(argv[i])
         else:
-            return _uso(f"não conhece {argv[i]}")
+            _uso(f"não conhece {argv[i]}")
+            return None
         i += 1
+    return ver, so_jobs, dias
+
+
+def main(argv: list[str]) -> int:
+    opcoes = _parsear_opcoes(argv)
+    if opcoes is None:
+        return SAIDA_USO
+    ver, so_jobs, dias = opcoes
     try:
         idade_h = float(os.environ.get("INFRA_FOSSIL_IDADE_H", IDADE_PADRAO_H))
     except ValueError:
@@ -386,13 +539,14 @@ def main(argv: list[str]) -> int:
     except OSError as e:
         print(f"infra limpeza fossil: não consegui a trava {rodada.trava} ({e}) — nada limpo", file=sys.stderr)
         return SAIDA_MUDA
-    try:
-        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        rodada.anotar("outra execução em curso, saindo")
-        print("limpeza-fossil: outra execução em curso, saindo")
-        return SAIDA_OK
-    return rodada.correr()
+    with trava:
+        try:
+            fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            rodada.anotar("outra execução em curso, saindo")
+            print("limpeza-fossil: outra execução em curso, saindo")
+            return SAIDA_OK
+        return rodada.correr()
 
 
 if __name__ == "__main__":

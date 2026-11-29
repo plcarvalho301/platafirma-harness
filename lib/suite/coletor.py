@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from suite.admissao import RecusaAdmissao, ResultadoAdmissao
+from suite.padroes import PRAZO_QUARENTENA_DIAS
 
-PRAZO_QUARENTENA_DIAS = 30
+PARADAS_OBSERVADAS = frozenset({"concluiu", "falhou", "pulou", "estourou-prazo", "nao-coletado"})
 ESTADOS_VEREDITO = frozenset({"verde", "vermelho", "nao-medido"})
 PREFIXO_QUARENTENA = "errático: "
 PREFIXO_QUARENTENA_ASCII = "erratico: "
@@ -66,6 +67,14 @@ class ResultadoBrutoCaso:
     tentativas: int = 1
     passou_em_repeticao: bool = False
     saida: str = ""
+    parada: str = ""
+    duracao_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not self.parada:
+            object.__setattr__(self, "parada", "concluiu" if self.aprovado else "falhou")
+        elif self.aprovado and self.parada != "concluiu":
+            object.__setattr__(self, "aprovado", False)
 
     @property
     def medido_erratico(self) -> bool:
@@ -78,6 +87,8 @@ class ResultadoBrutoCaso:
             "tentativas": self.tentativas,
             "passou_em_repeticao": self.passou_em_repeticao,
             "saida": self.saida,
+            "parada": self.parada,
+            "duracao_s": self.duracao_s,
         }
 
 

@@ -18,7 +18,7 @@ import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from leitura.recusa import Recusa, Recusas
+from cliente_io.recusa import Recusa, Recusas
 
 REGRA_PEDIDO = "verbo:busca §Como a chamada chega e vira pedido"
 REGRA_FLAGS = "verbo:busca §A escrita das flags na linha de comando"

@@ -1,8 +1,9 @@
 # BASELINE VERDE da suite de contrato — o que o `hooks/pre-push` julga.
 #
 # Corte do dono (25/11/2026): 80% dos arquivos de teste de todas as stacks saíram por ordem direta
-# dele. Ficaram os testes de contrato, as suítes críticas de produção e o teste que prende as listas
-# de portão. As linhas e os comentários dos que saíram estão no histórico do git.
+# dele. Segundo corte do dono (29/11/2026): expurgo de metade dos testes após reinflação pós-corte;
+# ficam os contratos centrais, segurança/isolação, fronteiras de stack e o teste das listas de portão.
+# As linhas dos que saíram estão no histórico do git.
 #
 # Regra: so entra arquivo que passa INTEIRO, no mesmo commit que o cria ou conserta.
 #
@@ -11,94 +12,36 @@
 # sempre. So o que muda o ambiente de todo teste roda a lista inteira: venvs/, lib/venv.sh, conftest,
 # uv.lock, requirements, pyproject (bin/teste, RAIO_TOTAL; #3535). Linha que entra ou muda nesta
 # lista roda no mesmo push, sozinha.
-tests/test_acervo_ajuda_balde.py | bin/acervo
 tests/test_contrato_conferir.py | bin/conferir bin/_conferir/** bin/_release/conferir/** skills/**
 tests/test_contrato_infra.py | bin/conferir bin/infra bin/_infra/** bin/_release/**
-tests/test_contrato_monta_sessao.py | bin/monta-sessao bin/_expediente/** lib/abertura/** registro/** recuperacao/**
-tests/test_abertura_tronco.py | lib/abertura/**
-tests/test_contrato_diagrama.py | bin/lint bin/_lint/** lib/diagrama/**
 tests/test_contrato_repo_bancada.py | bin/repo
-tests/test_contrato_repo_lock.py | bin/repo venvs/**
 tests/test_contrato_repo_veredito.py | bin/repo hooks/pre-push
-tests/test_contrato_repo_pr_fechar.py | bin/repo
-tests/test_contrato_repo_hooks.py | bin/repo lib/raizes.sh
-tests/test_contrato_repo_sanear_remotos.py | bin/repo
-tests/test_contrato_teste_bloco.py | bin/teste bin/_release/registro.py
-tests/test_contrato_repo_lock_node.py | bin/repo lib/venv.sh
-tests/test_contrato_repo_lock_atualizar.py | bin/repo lib/venv.sh
 tests/test_release_estagio_card.py | bin/release bin/_release/**
 tests/test_contrato_teste.py | bin/teste bin/_release/registro.py
 tests/test_contrato_lint.py | bin/lint bin/_lint/**
 tests/test_contrato_acesso.py | bin/acesso bin/_acesso/**
 tests/test_contrato_acervo.py | bin/acervo bin/_acervo/**
-tests/test_contrato_organizacao.py | bin/lint bin/_lint/** docs/**
 tests/test_contrato_release_migrar.py | bin/release bin/_release/**
-tests/test_contrato_metrica_abertura.py | bin/metrica bin/_metrica/** bin/monta-sessao
-tests/test_contrato_metrica_abertura_tudo.py | bin/metrica bin/_metrica/** controle/tests/test_contrato_metrica_abertura.py
-tests/test_contrato_acervo_topologia.py | bin/acervo bin/_acervo/**
+tests/test_contrato_metrica_abertura.py | bin/metrica bin/_metrica/** lib/cliente_io/porta_cli.py lib/cliente_io/nomes_casa.py
 tests/test_contrato_seg_segredo.py | bin/seg bin/acervo bin/_acervo/**
 tests/test_contrato_seg_isolacao.py |
-tests/test_contrato_lint_acervo.py | bin/lint bin/_lint/** bin/acervo bin/_acervo/**
 tests/test_contrato_casa_direto_em_main.py | bin/repo bin/minuta bin/_minuta/** registro/**
 tests/test_contrato_canonico.py | bin/repo bin/sessao bin/_sessao/** bin/_lint/** bin/_minuta/** docs/**
-tests/test_acervo_arquivo_renome.py | bin/acervo bin/_acervo/** bin/curar
-tests/test_contrato_minuta_ler.py | bin/minuta bin/_minuta/** bin/acervo bin/_acervo/**
 tests/test_contrato_casa_por_caminho.py | bin/repo bin/sessao bin/_sessao/** bin/_lint/** bin/_minuta/** docs/**
-tests/test_curar_conceito.py | bin/curar bin/_acervo/**
-tests/test_contrato_infra_backup_piso.py | bin/infra bin/_infra/** bin/_release/** registro/**
-tests/test_contrato_infra_ingress.py | bin/infra bin/_infra/** lib/raizes.sh
-tests/test_contrato_infra_sobreposicao.py | bin/infra bin/_infra/** lib/raizes.sh
-tests/test_contrato_infra_remover.py | bin/infra bin/_infra/** lib/raizes.sh
-tests/test_contrato_sinal.py | bin/sinal bin/tarefas mcp/**
-tests/test_acervo_ficha.py | bin/acervo bin/_acervo/**
 tests/test_oplog_contrato.py | lib/oplog.py mcp/** sessao/**
-tests/test_metrica_fonte.py | bin/metrica bin/_metrica/** lib/oplog.py lib/oplog_extracao.py
 tests/test_portao_cobre_testes.py | testes/**
 testes/test_release_uv_porta_suite.py | bin/release lib/venv.sh testes/test_release_uv_porta.sh
-testes/test_release_dt1199_dt1200.py | bin/release
-tests/test_acervo_exposicao_portao.py | bin/acervo bin/_acervo/curar bin/curar bin/ingerir
-tests/test_contrato_repo_pr_merge.py | bin/repo
-tests/test_repo_regressoes_lote_f.py | bin/repo bin/release
-testes/test_leitura_contratos.py | lib/leitura/** lib/oplog.py
-testes/test_escrita_contrato.py | lib/escrita/** registro/escrita.yaml
-testes/test_escrita_casa.py | lib/escrita/** lib/leitura/** registro/vista-alcance.yaml registro/escrita.yaml registro/porta.yaml bin/casa bin/_olaria/**
-testes/test_gerar_vista_alcance.py | lib/vista_alcance/** bin/release registro/vista-alcance.yaml
-testes/test_ato_ler_contrato.py | lib/leitura/** bin/busca registro/leitura.yaml
-tests/test_contrato_ontologia_remendo.py | bin/ontologia bin/_olaria/**
-tests/test_contrato_ontologia_ajuda.py | bin/ontologia bin/casa bin/_olaria/**
-tests/test_dts_clientes_servicos.py | lib/terceiros_olaria.py bin/automacao lib/postura/casa.py lib/postura/composicao.py lib/descanso/publicar.py
-testes/test_leitura_banco_4467.py | lib/leitura/moradas/banco.py
-testes/test_expurgar_fosseis_4456.py | bin/release bin/_release/expurgo
-tests/test_pesquisar_suspenso.py | bin/pesquisar
-tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** registro/vista-alcance.yaml
-testes/test_servico_lint.py | bin/_lint/** lib/verificador/**
+testes/test_politica_0012.py | lib/fichas_operacionais.py registro/pecas.json lib/projecoes/** lib/terceiros_olaria.py lib/vista_alcance/** lib/pipelines/** lib/ajuda/** lib/topologia.py lib/cliente_io/** bin/_acervo/** bin/_release/** bin/_ops/_release_lib.sh borda/**
+tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** lib/projecoes/**
 tests/test_contrato_despacho.py | lib/despacho/** lib/oplog_extracao.py lib/suite/** lib/verificador/** registro/esquemas/pipeline.schema.json
-tests/test_borda_despachar.py | lib/despacho/** registro/porta.yaml
-testes/test_gerar_pipelines.py | lib/pipelines/** bin/release registro/esquemas/pipeline.schema.json registro/pipelines/fontes/**
-testes/test_automacao_pipeline_dt1485.py | bin/automacao lib/despacho/cliente.py
 tests/test_fila_eventos.py | bin/fila bin/_fila/** lib/descanso/publicar.py
-tests/test_poda_teto.py | lib/poda/**
-tests/test_poda_aviso.py | lib/poda/**
-testes/test_olaria_erros_dt1428.py | lib/escrita/moradas/olaria.py
-testes/test_tarefas_comentarios_dt1449.py | bin/tarefas
-testes/test_tarefas_complexidade_4492.py | bin/tarefas
-testes/test_dts_1466_1471_1488_1489.py | lib/busca/** bin/_release/stack
 tests/test_ajuda_despachante.py | lib/ajuda/** registro/atos.yaml registro/esquemas/verbo.schema.json
-tests/test_ajuda_compilador.py | lib/ajuda/** bin/_olaria/ajuda.py bin/release registro/verbos/release.yaml registro/esquemas/verbo.schema.json
-tests/test_contrato_regua_ajuda.py | lib/ajuda/** registro/verbos/** registro/atos.yaml bin/** lib/analise/atos.py
-tests/test_contrato_proximo_saida_1.py | lib/ajuda/mapa.py lib/leitura/resolvedor.py lib/leitura/moradas/**
-tests/test_contrato_regua_ajuda_cobertura.py | registro/porta.yaml registro/verbos/** bin/** lib/ajuda/**
-testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/moradas/git.py lib/leitura/moradas/banco.py bin/repo bin/_metrica/fitas.py
 testes/test_dev_bancada.py | bin/dev lib/dev/** registro/verbos/dev.yaml registro/porta.yaml testes/_apoio_dev.py
 testes/test_dev_caminho.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/_apoio_dev.py
 testes/test_dev_saneamento.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/_apoio_dev.py
 testes/test_verbo_ops.py | bin/ops bin/_ops/** registro/verbos/ops.yaml registro/porta.yaml lib/verificador/** lib/despacho/** lib/pipelines/**
-testes/test_ops_release_variante.py | bin/ops bin/release bin/_ops/** registro/porta.yaml
-testes/test_ops_infra_variante.py | bin/ops bin/infra bin/_ops/** registro/verbos/infra.yaml registro/porta.yaml registro/pecas.json
-testes/test_esteira_catraca.py | bin/_lint/esteira.py bin/_lint/lista.py
-testes/test_esteira_admissao.py | bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/testes.py
-testes/test_esteira_release.py | bin/_lint/esteira.py bin/_lint/esteira_release.py
-testes/test_esteira_cobertura.py | bin/_lint/esteira.py bin/_lint/esteira_cobertura.py
 testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/esteira_release.py bin/_lint/esteira_cobertura.py lib/verificador/tipos.py lib/verificador/executores/gabarito.py
-tests/test_dts_1405_1407_1500_1502.py | pesquisa/citacoes.py pesquisa/atos.py bin/pesquisar skills/pesquisa/SKILL.md lib/escrita/edicao.py registro/verbos/tarefas.yaml registro/verbos/pesquisar.yaml
-tests/test_dts_838_845_1331.py | bin/automacao bin/agente bin/expediente registro/verbos/automacao.yaml
+testes/test_fronteira_tres_stacks.py | lib/cliente_io/** lib/busca/catalogo_db.py bin/ops bin/_ops/** bin/release bin/_release/** lib/projecoes/** registro/venvs.json
+testes/test_cada_guarda_barra.py | lib/suite/** lib/verificador/executores/** bin/_lint/** registro/gabaritos/**
+testes/test_composicao_harness.py | lib/**
+testes/test_implantacao_desenvolvimento.py | bin/ops bin/_ops/** bin/_release/stack bin/_infra/limpeza-fossil lib/ops_dev_implantacao.py registro/verbos/ops.yaml | degrau: rodada

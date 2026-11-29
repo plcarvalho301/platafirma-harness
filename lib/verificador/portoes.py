@@ -5,21 +5,38 @@ o acesso ao ato é o acesso de leitura ao verbo que o integra, já decidido pela
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 from .tipos import PedidoVerificacao, VistaVerificar
 
-_RAIZ_VISTA = Path(__file__).resolve().parents[2] / "registro" / "vista-alcance.yaml"
 _REGRA_PORTOES = "ato:verificar §Contra que régua e como ocorre o casamento?"
 
 
+def _caminho_vista_padrao() -> Path:
+    override = (os.environ.get("PF_PROJECOES_DIR") or "").strip()
+    if override:
+        proj = Path(override) / "current" / "vista-alcance.yaml"
+    else:
+        prod_raiz = (
+            os.environ.get("PROD_RAIZ")
+            or os.environ.get("PF_RELEASE_RAIZ")
+            or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
+            or "/opt/platafirma"
+        ).strip()
+        proj = Path(prod_raiz) / "projecoes" / "current" / "vista-alcance.yaml"
+    if proj.is_file():
+        return proj
+    return Path(__file__).resolve().parents[2] / "registro" / "vista-alcance.yaml"
+
+
 def carregar_vista_verificar(caminho: Path | None = None) -> VistaVerificar:
-    """Lê o bloco `verificar` da vista de alcance compilada na release."""
-    arq = caminho or _RAIZ_VISTA
+    """Lê o bloco `verificar` da vista de alcance em `projecoes/current/vista-alcance.yaml`."""
+    arq = caminho or _caminho_vista_padrao()
     try:
         bruto = yaml.safe_load(arq.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:

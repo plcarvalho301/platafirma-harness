@@ -46,7 +46,7 @@
 #   segredo importar  politica            importacao de .env
 #   segredo rotacionar politica           rotacao de client-secret no keycloak e de senha de
 #                                         papel do Postgres (debito 1343; era `release migrar senha`)
-#   segredo exigidos  politica            exigido (acervo.stack.segredos) x presente (era `deploy <stack> segredos`)
+#   segredo exigidos  politica            exigido (projeção de stacks) x presente (era `deploy <stack> segredos`)
 #   segredo apagar    politica            destruicao de segredo da instancia, com --confirmar
 #
 # NAO E GATE. Enquanto oscap, kcadm.sh e openssl seguirem alcancaveis fora deste
@@ -540,10 +540,8 @@ cmd_keycloak_entrar() {
 }
 
 # --- segredo exigidos: substitui o antigo `deploy <stack> segredos`. Exigido vem
-# de acervo.stack.segredos, pela MESMA via que `acervo listar topologia --completo`
-# ja usa (bin/acervo ao lado deste, nunca psql direto daqui — um so dono da leitura do
-# golden record). Presente e o que ja mora em $SEG_SECRETS_DIR/<stack>/<nome>. So
-# nomes: nenhuma linha abaixo le o conteudo do segredo.
+# da projeção de stacks (`projecoes/current/stacks.json`, política 0012). Presente é o que
+# já mora em $SEG_SECRETS_DIR/<stack>/<nome>. Só nomes: nenhuma linha lê o conteúdo do segredo.
 _resolve_segredo() {  # $1=declarado $2=base ; imprime caminho ou falha (fora das raizes)
   local d="$1" base="$2"
   case "$d" in
@@ -558,26 +556,31 @@ cmd_segredo_exigidos() {
   local stack="${1:-}"
   command -v jq >/dev/null 2>&1 || { echo "seg segredo exigidos: jq ausente — dependencia obrigatoria." >&2; exit 3; }
 
-  local acervo_bin
-  acervo_bin="$(dirname "$(readlink -f "$0")")/acervo"
-  local args=(listar casa topologia --completo --json)
-  [ -n "$stack" ] && args=(listar casa topologia "$stack" --completo --json)
-
-  local out err rc
-  out="$(mktemp)"; err="$(mktemp)"
-  # `set -e` mataria o script aqui no primeiro exit != 0 sem o guard: precisa do
-  # && /|| pra rc=$? ser alcancado.
-  "$acervo_bin" "${args[@]}" >"$out" 2>"$err" && rc=0 || rc=$?
-  local saida erro
-  saida="$(cat "$out")"; erro="$(cat "$err")"
-  rm -f "$out" "$err"
+  local proj_stacks="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/stacks.json"
+  local saida="" erro="" rc=0
+  if [ -r "$proj_stacks" ]; then
+    saida="$(jq -c --arg s "$stack" '
+      if has("procedencia") and (.procedencia.versao_formato // 0) != 1 then error("versao_formato desconhecida")
+      else (.stacks // .) | if $s != "" then map(select(.slug == $s)) else . end end
+    ' "$proj_stacks" 2>/dev/null)" || rc=$?
+  else
+    local acervo_bin
+    acervo_bin="$(dirname "$(readlink -f "$0")")/acervo"
+    local args=(listar casa topologia --completo --json)
+    [ -n "$stack" ] && args=(listar casa topologia "$stack" --completo --json)
+    local out err
+    out="$(mktemp)"; err="$(mktemp)"
+    "$acervo_bin" "${args[@]}" >"$out" 2>"$err" && rc=0 || rc=$?
+    saida="$(cat "$out")"; erro="$(cat "$err")"
+    rm -f "$out" "$err"
+  fi
 
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ -n "$stack" ]; then
       [ -n "$erro" ] && printf '%s\n' "$erro" >&2
       exit 1
     fi
-    echo "seg segredo exigidos: acervo indisponivel (rc=$rc) — nao posso ler acervo.stack.segredos." >&2
+    echo "seg segredo exigidos: projeção de stacks indisponível (rc=$rc)." >&2
     [ -n "$erro" ] && printf '%s\n' "$erro" >&2
     exit 3
   fi
@@ -589,10 +592,10 @@ cmd_segredo_exigidos() {
 
   if [ "${#slugs[@]}" -eq 0 ]; then
     if [ -n "$stack" ]; then
-      echo "seg segredo exigidos: stack \"$stack\" nao esta no registro (acervo.stack)." >&2
+      echo "seg segredo exigidos: stack \"$stack\" não está na projeção de stacks." >&2
       exit 1
     fi
-    echo "nenhuma stack no registro (acervo.stack)."
+    echo "nenhuma stack na projeção de stacks."
     exit 0
   fi
 

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import yaml
-from leitura.recusa import Recusa, formato_lista
+from cliente_io.recusa import Recusa, formato_lista
 
 from .cliente import (
     PRAZO_ESPERA_PADRAO_S,

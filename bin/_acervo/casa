@@ -50,7 +50,7 @@ import _spec_montada  # noqa: E402
 import _suporte  # noqa: E402
 import raizes  # noqa: E402
 from _suporte import SUPORTE  # noqa: E402
-from leitura.verbo import ler_conteudo_verbo  # noqa: E402
+from cliente_io.fatiar import ler_conteudo_verbo  # noqa: E402
 
 PG = "rag-extractor-pg"
 DB = "rag_extractor"
@@ -166,7 +166,7 @@ def _arquivos_especie_casa_nova(especie):
     return raiz, achados
 
 def _ler_casa_nova(especie, seletor, quero_json, offset=0, linhas=None, max_bytes=None, inteiro=True):
-    """Lê documento da casa nova (`platafirma-casa`) por chave exata/slug via `lib/leitura`."""
+    """Lê documento da casa nova (`platafirma-casa`) por chave exata/slug via `cliente_io`."""
     raiz, arquivos = _arquivos_especie_casa_nova(especie)
     if not arquivos:
         return None
@@ -757,7 +757,7 @@ def _fatiar_documento_casa(
     max_bytes=None,
     inteiro=True,
 ):
-    """Delega leitura/fatiamento a `lib/leitura` (`ler_arquivo`), sem paginação própria."""
+    """Delega leitura/fatiamento a `cliente_io` (`ler_arquivo`), sem paginação própria."""
     if linhas is not None and offset in (None, 0):
         efetivo_offset = None
     elif offset is not None and (offset > 0 or max_bytes is not None):
@@ -885,7 +885,7 @@ USO = """uso:
   acervo listar casa guia --mapa                          as linhas de mapa das rotinas (peça `rotinas`)
   acervo ler    casa <especie> <chave> [--situacao] [--json] [--linhas <faixa>] [--offset <bytes>]
                                        [--max-bytes <n>] [--inteiro] [--cru]
-                                                          delega a leitura a `lib/leitura` (inteiro por padrão);
+                                                          delega a leitura a `cliente_io` (inteiro por padrão);
                                                           spec: no fim, "Montado na leitura" com o que o
                                                           golden record serve; --cru tira
 

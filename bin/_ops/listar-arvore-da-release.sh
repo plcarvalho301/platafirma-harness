@@ -25,7 +25,7 @@ ops_listar_arvore_da_release() {
 
   local raiz="$PF_RELEASE_RAIZ"
   local pontos="$PLATAFIRMA_INSTANCIA/var/release"
-  local familias_json="${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}"
+  local familias_json="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-$raiz/projecoes}/current/familias.json}"
 
   if [ "${#pos[@]}" -eq 0 ] || [ "${pos[0]}" = "release" ]; then
     "$py" - "$raiz" "$pontos" "$familias_json" "$como_json" <<'PY'
@@ -40,13 +40,16 @@ como_json = sys.argv[4] == "1"
 familias = []
 if familias_arq.is_file():
     try:
-        familias = sorted(json.loads(familias_arq.read_text(encoding="utf-8")).keys())
+        bruto = json.loads(familias_arq.read_text(encoding="utf-8"))
+        if isinstance(bruto, dict):
+            mapa = bruto.get("familias") if isinstance(bruto.get("familias"), dict) else bruto
+            familias = sorted(k for k, v in mapa.items() if isinstance(k, str) and isinstance(v, str))
     except ValueError:
         familias = []
 if not familias and raiz.is_dir():
     familias = sorted(
         p.name for p in raiz.iterdir()
-        if p.is_dir() and not p.name.startswith(".") and p.name not in ("current", "venv", "terceiros")
+        if p.is_dir() and not p.name.startswith(".") and p.name not in ("current", "venv", "terceiros", "projecoes")
     )
 
 itens = []
@@ -102,9 +105,11 @@ PY
       "liste as releases servidas com ops listar arvore-da-release release" \
       "ops listar arvore-da-release release"
   fi
-  "$py" - "$base_dir" "$fam" "$prefixo" "$como_json" <<'PY'
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" - "$base_dir" "$fam" "$prefixo" "$como_json" <<'PY'
 import json, os, sys
 from pathlib import Path
+from cliente_io.vedacao import eh_segredo
 
 base = Path(sys.argv[1]).resolve()
 fam = sys.argv[2]
@@ -115,9 +120,15 @@ arqs = []
 for d, subdirs, files in os.walk(base):
     subdirs[:] = sorted(s for s in subdirs if s != ".git")
     for f in sorted(files):
-        rel = os.path.relpath(os.path.join(d, f), base)
-        if not pref or rel == pref or rel.startswith(pref + "/") or rel.startswith(pref):
-            arqs.append(rel)
+        completo = Path(d) / f
+        rel = os.path.relpath(completo, base)
+        if pref and not (rel == pref or rel.startswith(pref + "/") or rel.startswith(pref)):
+            continue
+        if eh_segredo(rel) or eh_segredo(completo):
+            continue
+        if completo.is_symlink() and eh_segredo(completo.resolve(strict=False)):
+            continue
+        arqs.append(rel)
 arqs.sort()
 if como_json:
     print(json.dumps({"familia": fam, "arquivos": arqs, "total": len(arqs)}, ensure_ascii=False))

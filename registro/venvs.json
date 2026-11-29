@@ -7,7 +7,15 @@
   "repositorios": {
     "platafirma-harness": {
       "esteira": "codigo",
-      "stack": "harness"
+      "stack": "verbos"
+    },
+    "platafirma-porta": {
+      "esteira": "codigo",
+      "stack": "porta"
+    },
+    "platafirma-leitor-escritor": {
+      "esteira": "codigo",
+      "stack": "leitor-escritor"
     },
     "platafirma-core": {
       "esteira": "codigo"
@@ -42,6 +50,15 @@
     "familia": "platafirma-harness",
     "lock": "venvs/harness/uv.lock",
     "teste": "controle"
+  },
+  "verbos": {
+    "familia": "platafirma-harness",
+    "venv": "harness"
+  },
+  "leitor-escritor": {
+    "familia": "platafirma-leitor-escritor",
+    "lock": "venvs/leitor-escritor/uv.lock",
+    "teste": "testes"
   },
   "harness-controle": {
     "familia": "platafirma-harness",
@@ -120,8 +137,8 @@
     "teste": "deploy/eventos/servico"
   },
   "porta": {
-    "familia": "platafirma-core",
-    "lock": "porta/requirements.txt",
+    "familia": "platafirma-porta",
+    "lock": "venvs/porta/uv.lock",
     "teste": "porta"
   },
   "marcacao": {

@@ -50,30 +50,37 @@ SERVIDO_CONVERSOR = os.environ.get(
 
 ROLE_LEITURA = "analise_leitura"
 PGOPTIONS_RO = "-c default_transaction_read_only=on"
-REGISTRO_BANCOS = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "registro", "bancos.json"
-)
+def _caminho_projecao_bancos():
+    proj = os.environ.get("PF_PROJECOES_DIR") or os.path.join(
+        os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma", "projecoes"
+    )
+    return os.path.join(proj, "current", "bancos.json")
 
 
 def carregar_bancos(caminho=None):
-    """Deriva {slug: (conteiner, role_leitura, base)} do inventário declarativo registro/bancos.json."""
-    arq = caminho or os.environ.get("PF_REGISTRO_BANCOS") or REGISTRO_BANCOS
+    """Deriva {slug: (conteiner, role_leitura, base)} da projeção de bancos (política 0012)."""
+    arq = caminho or os.environ.get("PF_REGISTRO_BANCOS") or _caminho_projecao_bancos()
     out = {
         "rag": ("rag-extractor-pg", ROLE_LEITURA, "rag_extractor"),
         "motor": ("motor-pg", ROLE_LEITURA, "motor"),
     }
     try:
         with open(arq, encoding="utf-8") as fh:
-            dados = json.load(fh)
-        for slug, info in (dados or {}).items():
+            bruto = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        bruto = None
+    if isinstance(bruto, dict) and isinstance(bruto.get("procedencia"), dict):
+        if bruto["procedencia"].get("versao_formato") != 1:
+            raise ValueError(f"versao_formato desconhecida em {arq}")
+    dados = bruto.get("bancos") if isinstance(bruto, dict) and isinstance(bruto.get("bancos"), dict) else bruto
+    if isinstance(dados, dict):
+        for slug, info in dados.items():
             if slug.startswith("_") or not isinstance(info, dict):
                 continue
             ctr = str(info.get("conteiner") or "").strip()
             base = str(info.get("base") or "").strip()
             if ctr and base:
                 out[slug] = (ctr, ROLE_LEITURA, base)
-    except (OSError, ValueError):
-        pass
     return out
 
 

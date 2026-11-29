@@ -1,7 +1,7 @@
 """Compilador da vista de alcance (`registro/vista-alcance.yaml`) na promoção (incidente #4498).
 
 Deriva `casa.capacidades` e `casa.classes_legadas_escrita` diretamente da fonte única
-de verdade — o catálogo vivo de `shape` na Olaria (`127.0.0.1:8103`) — mantendo intactos
+de verdade — o catálogo vivo de `shape` lido pelo leitor único — mantendo intactos
 os contratos estáticos declarados em `registro/vista-alcance.yaml` (`versao`, metadados de
 `casa`, `outros_verbos` e `verificar`), conforme Política 0001 e Política 0003.
 
@@ -31,8 +31,6 @@ import json
 import os
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -54,20 +52,20 @@ except ModuleNotFoundError:  # pragma: no cover
         os.execv(str(_VENV_PY), [str(_VENV_PY), *sys.argv])
     raise
 
-import terceiros_olaria
+from projecoes.compilador import (
+    _abrir_cliente_leitor,
+    _contexto_compilador,
+    _ler_classe_pelo_leitor,
+)
 
 SAIDA_OK = 0
 SAIDA_USO = 2
 SAIDA_DEPENDENCIA = 3
 SAIDA_COMPILACAO = 4
-
-OLARIA_URL_PADRAO = "http://127.0.0.1:8103"
-PRAZO_OLARIA_S = 10.0
-HTTP_OK = 200
 _CABECALHO_YAML = (
     "# registro/vista-alcance.yaml — espelho derivado da vista de alcance na release (Política 0001).\n"
     "#\n"
-    "# Fonte única lida por lib/escrita/portao.py, lib/leitura/resolvedor.py e lib/verificador/portoes.py\n"
+    "# Fonte única lida por platafirma-leitor-escritor@escrita/portao.py e @leitura/resolvedor.py e por lib/verificador/portoes.py\n"
     "# sem chamada de rede no arranque. Compilado do catálogo vivo de shapes da Olaria na promoção\n"
     "# (`python -m vista_alcance.gerar`); não remende classes à mão sem recompilar.\n"
 )
@@ -173,47 +171,26 @@ def _extrair_shapes_yaml(texto_yaml: str) -> tuple[str, tuple[dict[str, Any], ..
     return fornada, tuple(shapes)
 
 
-def _requisitar_envelope_shapes(base_url: str, segredo: str, prazo: float) -> Mapping[str, Any]:
-    payload = json.dumps({"classe": "shape", "chaves": [], "fichas": True}).encode()
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-Olaria-Chave": segredo,
-    }
-    req = urllib.request.Request(f"{base_url.rstrip('/')}/ler", data=payload, method="POST", headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=prazo) as resp:
-            if resp.status != HTTP_OK:
-                raise ErroOlariaIndisponivel(f"Olaria respondeu status {resp.status} ao ler shape")
-            bruto = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        detalhe = exc.read().decode("utf-8", errors="replace")
-        raise ErroOlariaIndisponivel(f"Olaria HTTP {exc.code} ao ler shape: {detalhe[:200]}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ErroOlariaIndisponivel(f"Olaria sem resposta em {base_url} ({exc})") from exc
-
-    try:
-        envelope = json.loads(bruto)
-    except json.JSONDecodeError as exc:
-        raise ErroOlariaIndisponivel(f"JSON inválido da Olaria ao ler shape: {exc}") from exc
-    if not isinstance(envelope, Mapping):
-        raise ErroOlariaIndisponivel("envelope JSON inválido da Olaria ao ler shape")
-    return envelope
-
-
 def consultar_shapes_olaria(env: Mapping[str, str] | None = None) -> DadosCatalogoShapes:
-    """Consulta todas as `shape` do catálogo vivo na Olaria."""
-    ambiente = dict(env) if env is not None else dict(os.environ)
-    segredo = terceiros_olaria._ler_segredo("OLARIA_CHAVE", ambiente)
-    if not segredo:
-        raise ErroOlariaIndisponivel("segredo OLARIA_CHAVE ausente no ambiente e no cofre da instância")
-    base_url = str(terceiros_olaria._ler_segredo("OLARIA_URL", ambiente) or OLARIA_URL_PADRAO).strip()
-    prazo = float(ambiente.get("PF_VISTA_OLARIA_TIMEOUT_S") or PRAZO_OLARIA_S)
+    """Consulta todas as `shape` do catálogo vivo pelo leitor único (política 0012)."""
+    del env
+    try:
+        leitor = _abrir_cliente_leitor()
+        fornada, brutos = _ler_classe_pelo_leitor(leitor, _contexto_compilador(), "shape")
+    except Exception as exc:  # noqa: BLE001
+        raise ErroOlariaIndisponivel(f"leitor único indisponível ao ler shape: {exc}") from exc
 
-    envelope = _requisitar_envelope_shapes(base_url, segredo, prazo)
-    fornada_yaml, shapes = _extrair_shapes_yaml(str(envelope.get("yaml") or ""))
-    fornada = str(envelope.get("fornada") or fornada_yaml or "desconhecida").strip()
-    return DadosCatalogoShapes(fornada=fornada, shapes=shapes)
+    shapes: list[dict[str, Any]] = []
+    for item in brutos:
+        slug = str(item.get("slug") or item.get("chave") or "").strip().removeprefix("shape:")
+        if not slug:
+            continue
+        normalizado = dict(item)
+        normalizado["slug"] = slug
+        shapes.append(normalizado)
+    if not shapes:
+        raise ErroOlariaIndisponivel("catálogo de shape no leitor único veio vazio")
+    return DadosCatalogoShapes(fornada=fornada or "desconhecida", shapes=tuple(shapes))
 
 
 def _classes_reservadas(outros_verbos: Mapping[str, Any]) -> frozenset[str]:

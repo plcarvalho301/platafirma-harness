@@ -10,7 +10,7 @@
 # forma: json
 # cauda: nao
 # poda: cosmetica@casa,buscar
-# consome: rag-extractor-api@platafirma-conhecimento/rag/openapi.yaml >=1.0 (buscar, medir, indexar; endpoints por instancia em motor-instancias.json)
+# consome: rag-extractor-api@platafirma-conhecimento/rag/openapi.yaml >=1.0 (buscar, medir, indexar; endpoints por instancia na ficha do motor, pelo leitor unico)
 # ambiente: PLATAFIRMA_RELEASE origem-shell [=/opt/platafirma/current] (bateria); PLATAFIRMA_INSTANCIA origem-shell [=/srv/platafirma/casa] (segredos, log, medicoes, sobreposicao do compose); OPS_LOG_DIR origem-shell [=$PLATAFIRMA_INSTANCIA/var/log/ops]; PF_BIN origem-shell (teste; ausente e o bin/ da propria arvore); PF_SESSAO porta; PF_ORDEM_ID porta; PF_CADEIRA porta; PF_CHAPEU porta; OPS_NAME porta; USER shell
 # le: listar=arquivo-local
 # le: ajuste=motor,arquivo-local,release
@@ -93,7 +93,7 @@
 #  e fica sem face.)
 # (recursos pelo enum de ferramental_recurso. Onde: o evento consulta em $PLATAFIRMA_INSTANCIA/var/log/ops/*.jsonl, best-effort;
 #  o env da ingestao na instancia, arquivo NOME-valor ou $PLATAFIRMA_INSTANCIA/segredos/<stack>/<VAR> (ajuste de corte, via
-#  motor-instancias.json); $PLATAFIRMA_INSTANCIA/deploy/<stack>/compose.override.yaml (ajuste de container);
+#  a ficha do motor); $PLATAFIRMA_INSTANCIA/deploy/<stack>/compose.override.yaml (ajuste de container);
 #  $PLATAFIRMA_INSTANCIA/var/medicoes/*.json (medir, parear, escrever); o lote e a bateria pela marcacao-api e pelo rag-api)
 # depende: docker (ajuste servido, medir banco); ajudante bin/_release/stack (ajuste que promove); rede (consome a API do rag)
 # substitui: docker exec rag-* ; curl ao endpoint de busca
@@ -109,6 +109,7 @@ from pathlib import Path
 _ARVORE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ARVORE / "lib"))
 import raizes  # noqa: E402
+import fichas_operacionais  # noqa: E402  (motor e servico pelas fichas, leitor unico, politica 0012)
 import oplog  # noqa: E402  (o unico que escreve o bruto da porta)
 sys.path.insert(0, str(_ARVORE / "bin" / "_motor"))
 import calibra  # noqa: E402  (a calibracao do sinal de abstencao sobre medicoes salvas, #3264)
@@ -128,7 +129,6 @@ import historico as historicomod  # noqa: E402  (o historico de medida com o mar
 import pendencias as pendenciasmod  # noqa: E402  (a decisao pendente do estado da troca, forma da R23, #3513)
 import limpeza as limpezamod  # noqa: E402  (limpeza de sombras encerradas e pesos de embedder sem geracao, DT-787)
 
-REG = os.environ.get("PF_MOTOR_REG") or str(_ARVORE / "registro" / "motor-instancias.json")
 BIN = os.environ.get("PF_BIN") or str(_ARVORE / "bin")
 DOCKER = {"DOCKER_HOST": "unix:///run/user/1001/docker.sock"}
 
@@ -238,9 +238,19 @@ def caminho_override(inst):
     return str(raizes.instancia() / "deploy" / inst["stack"] / "compose.override.yaml")
 
 
+_REG_CACHE = {}
+
+
 def reg():
-    with open(REG) as f:
-        return json.load(f)
+    """As instancias das fichas de motor e servico, lidas pelo leitor unico (politica 0012).
+    Leitor fora do ar: sai 3 (dependencia-indisponivel) nomeando o leitor; nao ha arquivo de copia."""
+    if "d" not in _REG_CACHE:
+        try:
+            _REG_CACHE["d"] = fichas_operacionais.registro_instancias()
+        except fichas_operacionais.LeitorIndisponivel as e:
+            sys.stderr.write(f"motor: dependencia-indisponivel: {e}\n")
+            sys.exit(fichas_operacionais.SAIDA_DEPENDENCIA_INDISPONIVEL)
+    return _REG_CACHE["d"]
 
 
 def uso(cod=2):
@@ -846,7 +856,7 @@ def _lote_indexacao(inst, tok, corpo=None, lote="", pula_ocupado=False):
     `pula_ocupado` (o ciclo `--so-faceta`, #3393): lote em andamento (409) nao e falha, o giro seguinte pega."""
     url = inst.get("indexacao") or ""
     if not url:
-        print("motor indexar: a instancia nao declara `indexacao` em motor-instancias.json",
+        print("motor indexar: a instancia nao declara `indexacao` na ficha do motor",
               file=sys.stderr)
         sys.exit(1)
     if lote:
@@ -1034,7 +1044,7 @@ def _chama_troca(inst, tok, caminho="", corpo=None):
     """POST (com corpo) ou GET na rota `troca` do registro."""
     base = inst.get("troca") or ""
     if not base:
-        print("motor trocar: a instancia nao declara `troca` em motor-instancias.json", file=sys.stderr)
+        print("motor trocar: a instancia nao declara `troca` na ficha do motor", file=sys.stderr)
         sys.exit(1)
     if corpo is not None:  # o POST da troca, da virada e do descarte escreve: credencial de escrita (#3839)
         tok = token_de_escrita(inst)
@@ -2523,7 +2533,7 @@ def cmd_sortear(inst, argv):
     semente = op.get("--semente", "escada-sentido-v1")
     b, bancos = inst.get("banco") or {}, inst.get("bancos") or {}
     if not b or "sessao" not in bancos or "motor" not in bancos:
-        print("motor sortear: a instancia nao declara banco e bancos.sessao/motor em motor-instancias.json", file=sys.stderr)
+        print("motor sortear: a instancia nao declara banco e bancos.sessao/motor na ficha do motor", file=sys.stderr)
         sys.exit(1)
     eventos = _psql_json(b, (
         "SELECT coalesce(json_agg(t ORDER BY t.criado_em, t.id), '[]'::json) FROM ("
@@ -3332,7 +3342,7 @@ def _populacao_do_log(inst, desde):
     deduplicados por necessidade. Devolve (chamadas lidas, chamadas com eleito, populacao)."""
     b, bancos = inst.get("banco") or {}, inst.get("bancos") or {}
     if not b or "sessao" not in bancos:
-        print("motor parear: a instancia nao declara banco e bancos.sessao em motor-instancias.json", file=sys.stderr)
+        print("motor parear: a instancia nao declara banco e bancos.sessao na ficha do motor", file=sys.stderr)
         sys.exit(1)
     eventos = _psql_json(b, (
         "SELECT coalesce(json_agg(t ORDER BY t.criado_em, t.id), '[]'::json) FROM ("
@@ -3538,7 +3548,7 @@ def cmd_lintar(inst, argv):
     argv = resto
     b = inst.get("banco") or {}
     if not b:
-        print("motor lintar: a instancia nao declara banco em motor-instancias.json", file=sys.stderr)
+        print("motor lintar: a instancia nao declara banco na ficha do motor", file=sys.stderr)
         sys.exit(1)
     # `pedido` saiu da consulta e do evento no #3364: nao se le mais
     eventos = _psql_json(b, (
@@ -3661,7 +3671,7 @@ def cmd_eleger(nome_inst, inst, argv):
 
     b, bancos = inst.get("banco") or {}, inst.get("bancos") or {}
     if not b or "sessao" not in bancos:
-        print("motor eleger: a instancia nao declara banco e bancos.sessao em motor-instancias.json", file=sys.stderr)
+        print("motor eleger: a instancia nao declara banco e bancos.sessao na ficha do motor", file=sys.stderr)
         sys.exit(1)
 
     eventos = _psql_json(b, (
@@ -3853,7 +3863,7 @@ def _perguntas_do_log(inst, n, particao):
     a serie diaria conta), para a comparacao rodar sobre o que as cadeiras de fato perguntam."""
     b = inst.get("banco") or {}
     if not b:
-        print("motor medir --log: a instancia nao declara `banco` em motor-instancias.json", file=sys.stderr)
+        print("motor medir --log: a instancia nao declara `banco` na ficha do motor", file=sys.stderr)
         sys.exit(1)
     sql = ("/* medir:contra-log */ SELECT coalesce(json_agg(t), '[]'::json) FROM ("
            "SELECT e.pergunta, e.particao FROM acervo.evento_recuperacao e "
@@ -4059,7 +4069,7 @@ def cmd_consultas(nome, inst, argv):
         _usa("consultas", consultasmod.USO, str(e))
     b = inst.get("banco") or {}
     if not b:
-        print("motor consultas: a instancia nao declara `banco` em motor-instancias.json", file=sys.stderr)
+        print("motor consultas: a instancia nao declara `banco` na ficha do motor", file=sys.stderr)
         sys.exit(1)
     lido_em = ajustemod.agora()
     fonte = f"acervo.evento_recuperacao (banco {b['container']})"
@@ -4113,7 +4123,7 @@ def cmd_trabalhos(nome, inst, argv):
     except SystemExit:
         cegos["rag-api"] = "o segredo do token nao abriu"
     except KeyError:
-        cegos["rag-api"] = "a instancia nao declara `trabalhos` em motor-instancias.json"
+        cegos["rag-api"] = "a instancia nao declara `trabalhos` na ficha do motor"
     except chamada_rag.Falha as e:
         cegos["rag-api"] = e.mensagem
 
@@ -4264,7 +4274,7 @@ def cmd_limpar(inst, argv):
     if limpar_modelos:
         bancos = inst.get("bancos") or {}
         if "motor" not in bancos:
-            print("motor limpar: a instancia nao declara bancos.motor em motor-instancias.json", file=sys.stderr)
+            print("motor limpar: a instancia nao declara bancos.motor na ficha do motor", file=sys.stderr)
             sys.exit(3)
         em_uso = set(_psql_json(
             bancos["motor"],

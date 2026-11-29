@@ -223,7 +223,7 @@ declara_bancada() {
 # URL do forge de um repo: registro de familias da release, senao a URL canonica.
 # Nunca lida de clone local (remote de clone de bancada nao e fonte).
 url_forge() {
-  local nome="$1" reg="$PLATAFIRMA_RELEASE/harness/registro/familias.json" url=""
+  local nome="$1" reg="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/familias.json}" url="" rc_u=0
   if [ -r "$reg" ]; then
     url="$(python3 -c '
 import sys, json
@@ -231,6 +231,9 @@ try:
     d = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception:
     sys.exit(0)
+if isinstance(d, dict) and isinstance(d.get("procedencia"), dict):
+    if d["procedencia"].get("versao_formato") != 1:
+        sys.exit(5)
 if isinstance(d, dict) and isinstance(d.get("familias"), (dict, list)):
     d = d["familias"]
 e = None
@@ -245,10 +248,100 @@ if isinstance(e, dict):
     e = e.get("url") or e.get("forge") or e.get("origem")
 if isinstance(e, str) and e:
     print(e)
-' "$reg" "$nome" 2>/dev/null)"
+' "$reg" "$nome" 2>/dev/null)" || rc_u=$?
+    if [ "$rc_u" -eq 5 ]; then
+      printf 'repo: erro: versao_formato desconhecida em %s\n' "$reg" >&2
+      exit 5
+    fi
   fi
   [ -n "$url" ] || url="https://github.com/$GH_OWNER/$nome.git"
   printf '%s' "$url"
+}
+
+# familia_do_repo <nome> <clone_dir> -- resolve o nome da familia na projeção de famílias
+# para o proximo `release promover <familia> <sha>`, mesmo quando o clone/repositorio tem outro nome
+# (ex.: platafirma-casa-espelho -> platafirma-casa).
+familia_do_repo() {
+  local base="${1%%@*}" clone_dir="${2:-}"
+  local reg="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/familias.json}"
+  [ -r "$reg" ] || { printf '%s' "$base"; return 0; }
+  local origem=""
+  if [ -n "$clone_dir" ] && [ -e "$clone_dir/.git" ]; then
+    origem="$("$GIT" -C "$clone_dir" remote get-url origin 2>/dev/null || true)"
+  fi
+  local fam="" rc_f=0
+  fam="$(python3 - "$reg" "$base" "$origem" <<'PY' 2>/dev/null
+import json, sys
+
+reg, base, origem = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    d = json.load(open(reg, encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+if isinstance(d, dict) and isinstance(d.get("procedencia"), dict):
+    if d["procedencia"].get("versao_formato") != 1:
+        sys.exit(5)
+if isinstance(d, dict) and isinstance(d.get("familias"), (dict, list)):
+    d = d["familias"]
+
+def _norm_url(u: str) -> str:
+    s = (u or "").strip().rstrip("/")
+    if s.endswith(".git"):
+        s = s[:-4]
+    return s.lower()
+
+pares: list[tuple[str, str]] = []
+if isinstance(d, dict):
+    for k, v in d.items():
+        if isinstance(v, dict):
+            u = v.get("url") or v.get("forge") or v.get("origem") or ""
+        elif isinstance(v, str):
+            u = v
+        else:
+            u = ""
+        pares.append((str(k), str(u)))
+elif isinstance(d, list):
+    for x in d:
+        if isinstance(x, dict):
+            k = x.get("familia") or x.get("nome") or x.get("repo") or ""
+            u = x.get("url") or x.get("forge") or x.get("origem") or ""
+            if k:
+                pares.append((str(k), str(u)))
+
+chaves = {k for k, _ in pares}
+if base in chaves:
+    print(base)
+    sys.exit(0)
+
+origem_n = _norm_url(origem)
+if origem_n:
+    for k, u in pares:
+        if u and _norm_url(u) == origem_n:
+            print(k)
+            sys.exit(0)
+
+base_l = base.lower()
+for k, u in pares:
+    if u:
+        ult = _norm_url(u).rsplit("/", 1)[-1]
+        if ult == base_l:
+            print(k)
+            sys.exit(0)
+
+if base.endswith("-espelho") and base[:-len("-espelho")] in chaves:
+    print(base[:-len("-espelho")])
+    sys.exit(0)
+PY
+)" || rc_f=$?
+  if [ "$rc_f" -eq 5 ]; then
+    printf 'repo: erro: versao_formato desconhecida em %s\n' "$reg" >&2
+    exit 5
+  fi
+  if [ -n "$fam" ]; then
+    printf '%s' "$fam"
+  else
+    printf '%s' "$base"
+  fi
 }
 
 # chave_de <card> <slug> -- nome da pasta sob wt/<repo>/<cadeira>/ para este card/slug,
@@ -769,24 +862,124 @@ tem_gh() {
 
 ato_git() {
   local nome="${1:-}"; shift || uso
-  if [ "${1:-}" = pull ] && [ $# -eq 1 ]; then
-    ato_atualizar "$nome"
-    return $?
-  fi
-  local c; c="$(clone_de "$nome")" || exit $?
+  [ $# -ge 1 ] || uso
 
-  # [3096] Recusa git cru add -A
-  if [ "${1:-}" = "add" ]; then
-    for arg in "$@"; do
-      if [ "$arg" = "-A" ] || [ "$arg" = "--all" ]; then
-        morre "git cru recusa add -A. Use caminhos explicitos ou 'repo commitar'." 3
+  # DT #1358: recusa flags globais antes do subcomando (-c, -C, --git-dir, --work-tree,
+  # --config-env, --no-pager, etc.), que contornavam as guardas posicionais de `repo git`.
+  case "$1" in
+    -*)
+      morre "git cru recusa flag antes do subcomando ('$1'): passe o subcomando primeiro ou use os atos do verbo repo." 4
+      ;;
+  esac
+
+  local _sub="$1"
+  # DT #1358: lista permitida de subcomandos (allowlist). Escrita remota (push/send-pack),
+  # alteracao de configuracao/hooks (config/remote/worktree/submodule) e escrita de refs
+  # (update-ref/symbolic-ref/tag) ficam bloqueados e passam pelos atos com portao.
+  case "$_sub" in
+    push|send-pack)
+      morre "git cru recusa '$_sub': entrega passa pelos atos com portão ('repo empurrar $nome' ou 'repo sincronizar $nome')." 4
+      ;;
+    pull)
+      if [ $# -eq 1 ]; then
+        ato_atualizar "$nome"
+        return $?
       fi
+      morre "git cru recusa 'pull' com argumentos extras: use 'repo atualizar $nome'." 4
+      ;;
+    status|diff|log|show|grep|blame|shortlog|describe|rev-parse|rev-list|merge-base|\
+    ls-files|ls-tree|cat-file|check-ignore|diff-tree|diff-files|diff-index|show-ref|\
+    for-each-ref|reflog|branch|fetch|\
+    add|commit|switch|checkout|apply|merge|rebase|clean|restore|reset|rm|mv|stash|cherry-pick)
+      ;;
+    *)
+      morre "git cru recusa subcomando '$_sub': fora da lista permitida de 'repo git'. Use os atos do verbo repo." 4
+      ;;
+  esac
+
+  # Recusa --no-verify em qualquer subcomando (antes de `--`)
+  local _arg _apos_dd_v=0
+  for _arg in "${@:2}"; do
+    [ "$_apos_dd_v" -eq 1 ] && break
+    case "$_arg" in
+      --) _apos_dd_v=1 ;;
+      --no-verify)
+        morre "git cru recusa '--no-verify': hooks e portões não podem ser contornados." 4
+        ;;
+    esac
+  done
+
+  # Em `branch`, permite apenas inspeção (recusa deleção, renomeação ou alteração de upstream)
+  if [ "$_sub" = "branch" ]; then
+    local _apos_dd_b=0
+    for _arg in "${@:2}"; do
+      [ "$_apos_dd_b" -eq 1 ] && break
+      case "$_arg" in
+        --) _apos_dd_b=1 ;;
+        -d|-D|--delete|-f|--force|-m|-M|--move|-c|-C|--copy|--set-upstream-to|--set-upstream-to=*|-u|--unset-upstream)
+          morre "git cru recusa 'branch $_arg': use 'repo ramo' ou 'repo abrir'." 4
+          ;;
+      esac
     done
   fi
 
-  # [3096] Recusa commit em HEAD destacado ou ramo de outra cadeira
-  # o portao de story em execucao vale tambem para `repo git commit`
-  if [ "${1:-}" = "commit" ]; then
+  # Em `rebase`, recusa -x / --exec (execução arbitrária de shell)
+  if [ "$_sub" = "rebase" ]; then
+    local _apos_dd_r=0
+    for _arg in "${@:2}"; do
+      [ "$_apos_dd_r" -eq 1 ] && break
+      case "$_arg" in
+        --) _apos_dd_r=1 ;;
+        -x|--exec|--exec=*)
+          morre "git cru recusa 'rebase $_arg': execução arbitrária bloqueada." 4
+          ;;
+      esac
+    done
+  fi
+
+  local c; c="$(clone_de "$nome")" || exit $?
+
+  # [3096] + DT #1358: recusa add amplo (-A, --all, -u, --update, ., ./, /, .., :/)
+  if [ "$_sub" = "add" ]; then
+    local _apos_dd_a=0
+    for _arg in "${@:2}"; do
+      if [ "$_apos_dd_a" -eq 0 ]; then
+        case "$_arg" in
+          --) _apos_dd_a=1; continue ;;
+          -A|--all|-u|--update)
+            morre "git cru recusa add '$_arg'. Use caminhos explicitos ou 'repo commitar'." 4
+            ;;
+          --*) ;;
+          -*[Au]*)
+            morre "git cru recusa add '$_arg'. Use caminhos explicitos ou 'repo commitar'." 4
+            ;;
+        esac
+      fi
+      case "$_arg" in
+        .|./|/|..|../*|:/|:*)
+          morre "git cru recusa add '$_arg'. Use caminhos explicitos ou 'repo commitar'." 4
+          ;;
+      esac
+    done
+  fi
+
+  # [3096] + DT #1358: recusa commit com -a/--all/-n/--no-verify/--no-gpg-sign,
+  # em HEAD destacado ou sem story em execução
+  if [ "$_sub" = "commit" ]; then
+    local _apos_dd_c=0
+    for _arg in "${@:2}"; do
+      [ "$_apos_dd_c" -eq 1 ] && break
+      case "$_arg" in
+        --) _apos_dd_c=1 ;;
+        -a|--all|-n|--no-verify|--no-gpg-sign)
+          morre "git cru recusa 'commit $_arg': use caminhos explícitos ou 'repo commitar', sem pular hooks." 4
+          ;;
+        --*) ;;
+        -*[an]*)
+          morre "git cru recusa 'commit $_arg': use caminhos explícitos ou 'repo commitar', sem pular hooks." 4
+          ;;
+      esac
+    done
     local ramo_atual
     ramo_atual="$(ramo_atual "$c")"
     _checar_ramo_commit "$nome" "$ramo_atual"
@@ -1018,14 +1211,13 @@ cmd_listar() {
     fi
   fi
 
-  local -a lista=(ls-files)
-  [ -n "$LEITURA_REF" ] && lista=(ls-tree -r --name-only "$LEITURA_REF")
+  local bin_dir_lis
+  bin_dir_lis="$(dirname "$(readlink -f "$0")")"
+  local -a lis_args=(listar --raiz "$c" --git "$GIT")
+  [ -n "$LEITURA_REF" ] && lis_args+=(--ref "$LEITURA_REF")
+  [ -n "$prefixo" ] && lis_args+=(--prefixo "$prefixo")
   local files
-  if [ -n "$prefixo" ]; then
-    files="$("$GIT" -C "$c" "${lista[@]}" -- "$prefixo" 2>/dev/null || true)"
-  else
-    files="$("$GIT" -C "$c" "${lista[@]}" 2>/dev/null || true)"
-  fi
+  files="$(PYTHONPATH="$bin_dir_lis/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$bin_dir_lis/_ops/arvore_segura.py" "${lis_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$files" ]; then
     if [ "$como_json" -eq 1 ]; then
@@ -1044,7 +1236,7 @@ cmd_listar() {
   return 0
 }
 
-# Incidente #4433: leitura delegada ao núcleo único `lib/leitura` (`ler_arquivo`), sem paginação própria.
+# Incidente #4433: leitura delegada ao fatiador único `cliente_io.fatiar`, sem paginação própria.
 cmd_ler() {
   local repo="" caminho=""
   local -a ler_args=()
@@ -1123,7 +1315,7 @@ cmd_ler() {
   local lib_dir_ved
   lib_dir_ved="$(dirname "$(readlink -f "$0")")/../lib"
   PYTHONPATH="$lib_dir_ved${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m leitura.verbo --checar-vedado "$caminho" || exit $?
+    python3 -m cliente_io.fatiar --checar-vedado "$caminho" || exit $?
 
   local alvo_arquivo="$c/$caminho"
   if [ -n "$LEITURA_REF" ]; then
@@ -1148,12 +1340,14 @@ alvo_real = os.path.realpath(sys.argv[2])
 if alvo_real != c_real and not alvo_real.startswith(c_real + os.sep):
     print("ERR:4")
 else:
-    print("OK")
+    print(alvo_real)
 PY
 )"
-    if [ "$verif_ler" != "OK" ]; then
+    if [ "$verif_ler" = "ERR:4" ]; then
       morre "caminho escapa da bancada via symlink: '$caminho'" 4
     fi
+    PYTHONPATH="$lib_dir_ved${PYTHONPATH:+:$PYTHONPATH}" \
+      python3 -m cliente_io.fatiar --checar-vedado "$verif_ler" || exit $?
   fi
   if [ ! -f "$alvo_arquivo" ]; then
     info_varrido "$c" "$repo"
@@ -1164,7 +1358,7 @@ PY
   local lib_dir
   lib_dir="$(dirname "$(readlink -f "$0")")/../lib"
   PYTHONPATH="$lib_dir${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m leitura.verbo --rotulo "repo: erro" --arquivo "$alvo_arquivo" "${ler_args[@]}" || exit $?
+    python3 -m cliente_io.fatiar --rotulo "repo: erro" --arquivo "$alvo_arquivo" "${ler_args[@]}" || exit $?
 
   local blob_sha; blob_sha="$("$GIT" hash-object "$alvo_arquivo" 2>/dev/null | cut -c1-12 || echo "")"
   if [ -n "$LEITURA_REF" ]; then
@@ -1246,9 +1440,7 @@ cmd_procurar() {
 
   [ -n "$repo" ] || morre "repo obrigatório para procurar" 2
   [ "${#termos[@]}" -gt 0 ] || morre "termo obrigatório: repo procurar <repo> <termo> [<caminho>…], ou --termo <t> repetido" 2
-  local -a padroes=()
   local t
-  for t in "${termos[@]}"; do padroes+=(-e "$t"); done
   termo="$(printf '%s | ' "${termos[@]}")"; termo="${termo% | }"
 
   alvo_leitura "$repo" || exit $?
@@ -1260,41 +1452,24 @@ cmd_procurar() {
     fi
   done
 
-  local grep_modo="-E"
-  [ "$literal" -eq 1 ] && grep_modo="-F"
-  local -a grep_flags=(-n "$grep_modo")
-  [ "$ignore_case" -eq 1 ] && grep_flags+=(-i)
-  local -a ref_arg=()
   local onde="na bancada"
-  if [ -n "$LEITURA_REF" ]; then
-    ref_arg=("$LEITURA_REF")
-    onde="em $LEITURA_REF (sem bancada)"
-  fi
+  [ -n "$LEITURA_REF" ] && onde="em $LEITURA_REF (sem bancada)"
+
+  local bin_dir_proc
+  bin_dir_proc="$(dirname "$(readlink -f "$0")")"
+  local -a proc_args=(procurar --raiz "$c" --git "$GIT")
+  [ -n "$LEITURA_REF" ] && proc_args+=(--ref "$LEITURA_REF")
+  [ "$literal" -eq 1 ] && proc_args+=(--literal)
+  [ "$ignore_case" -eq 1 ] && proc_args+=(--ignore-case)
+  for t in "${termos[@]}"; do
+    proc_args+=("--termo=$t")
+  done
+  for p in "${prefixos[@]+"${prefixos[@]}"}"; do
+    proc_args+=("--prefixo=$p")
+  done
 
   local out=""
-  if [ "${#prefixos[@]}" -gt 0 ]; then
-    out="$("$GIT" -C "$c" grep "${grep_flags[@]}" "${padroes[@]}" "${ref_arg[@]+"${ref_arg[@]}"}" -- "${prefixos[@]}" 2>/dev/null || true)"
-  else
-    out="$("$GIT" -C "$c" grep "${grep_flags[@]}" "${padroes[@]}" "${ref_arg[@]+"${ref_arg[@]}"}" 2>/dev/null || true)"
-  fi
-  if [ -n "$LEITURA_REF" ] && [ -n "$out" ]; then
-    out="$(printf '%s\n' "$out" | sed "s#^$LEITURA_REF:##")"
-  fi
-
-  if [ -n "$out" ]; then
-    local lib_dir_proc
-    lib_dir_proc="$(dirname "$(readlink -f "$0")")/../lib"
-    out="$(PYTHONPATH="$lib_dir_proc${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
-import sys
-from leitura.morada import eh_segredo
-for ln in sys.stdin.read().splitlines():
-    if not ln:
-        continue
-    arq = ln.split(":", 1)[0]
-    if not eh_segredo(arq):
-        print(ln)
-' <<<"$out")"
-  fi
+  out="$(PYTHONPATH="$bin_dir_proc/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$bin_dir_proc/_ops/arvore_segura.py" "${proc_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$out" ]; then
     if [ "$como_json" -eq 1 ]; then
@@ -1628,7 +1803,8 @@ ato_sincronizar() {
       printf 'sincronizado: main = %s (de %s); origin/main = %s [lido do forge]\n' \
         "${head:0:7}" "$ramo" "${fsha:0:7}"
     fi
-    printf 'próximo: release promover %s %s\n' "${nome%%@*}" "$head"
+    local fam_promover; fam_promover="$(familia_do_repo "${nome%%@*}" "$c")"
+    printf 'próximo: release promover %s %s\n' "$fam_promover" "$head"
     return 0
   fi
   [ "$rc" -eq 5 ] && morre "indeterminavel: empurrei? o forge nao respondeu ($fsha)" 5
@@ -2009,7 +2185,8 @@ guarda_sessao_viva() {
       printf 'assumida: pasta era da sessão %s desde %s — agora %s\n' "$dono" "$desde" "$sid" >&2
       return 0
     fi
-    morre "pasta de sessão viva: '${wt#"$BANCADA"/}' pertence à sessão $dono desde $desde — use --assumir para tomar" 4
+    local grupo="${PF_ESCRITA_GRUPO:-platafirma-escrita}"
+    morre "pasta de sessão viva: '${wt#"$BANCADA"/}' pertence à sessão $dono desde $desde (grupo $grupo e setgid já aplicados) — use --assumir para tomar" 4
   fi
   _marca_sessao_escrever "$wt" "$sid"
   return 0
@@ -2277,7 +2454,7 @@ grava_escopo_sessao() {
     return 0
   fi
   local lousa_py
-  lousa_py="$(dirname "$(readlink -f "$0")")/../lib/postura/lousa.py"
+  lousa_py="$(dirname "$(readlink -f "$0")")/../lib/cliente_io/lousa.py"
   [ -f "$lousa_py" ] || return 0
   python3 "$lousa_py" gravar-sessao escopo_atual "$escopo" >/dev/null 2>&1 || true
 }
@@ -2892,48 +3069,17 @@ fecho_commit() {
   printf 'próximo: repo sincronizar %s\n' "$nome"
 }
 
-# publica_veredito <clone> <repo> <sha> -- o veredito
-# do portao, medido pelo pre-push na rev empurrada, vira commit status `esteira/portao` no forge.
-# Nao ha workflow no forge que integre o PR: a entrega vai a main
-# por `repo sincronizar`, e o status fica so como registro do veredito. A marca vem de hooks/pre-push: `verde <chaves>` quando a suite do portao
-# foi medida (ou reaproveitada) verde, `sem-suite` quando o registro nao declara chave de teste.
-# Sem marca (vermelho, ambiente que nao mediu, hook nao instalado) nada se publica, e veredito
-# ausente nao integra. Nunca muda o exit de quem chama: o push ja esta feito.
+# publica_veredito <clone> <repo> <sha> -- DT #1359: a sessão do agente nunca auto-publica
+# commit status `esteira/portao` no forge a partir de arquivo-marca gravável pela mesma conta
+# ($PLATAFIRMA_INSTANCIA/var/pre-push/vereditos/portao-*). O veredito é produzido pela esteira
+# isolada (`infra rodar esteira`), sem confiar em marca local.
 publica_veredito() {
-  local c="$1" nome="${2%%@*}" sha="$3" v="" resto="" desc=""
-  local marca="$PLATAFIRMA_INSTANCIA/var/pre-push/vereditos/portao-$nome-$sha"
-  # debito 604: o hook so grava a marca se o clone tem core.hooksPath; clone sem ele empurrava sem
-  # medir e o PR ficava sem veredito (PR #66 do #4234). Marca ausente: mede aqui, chamando o MESMO
-  # hook deste verbo com a linha que o git poria no stdin (ref nova: base origin/main). Nao e um
-  # segundo medidor: a marca, o memo por arvore e a regra de barrar continuam so do hook. Veredito
-  # vermelho ou nao medido apaga a marca, e o teste abaixo segue valendo: nada se publica.
-  if [ ! -r "$marca" ]; then
-    local hook; hook="${PF_HOOK_PREPUSH:-$(dirname "$(readlink -f "$0")")/../hooks/pre-push}"   # PF_HOOK_PREPUSH: teste
-    if [ -x "$hook" ]; then
-      printf 'veredito: sem marca do portão para %s; medindo agora pelo hook do harness\n' "${sha:0:7}"
-      (cd "$c" && printf 'refs/heads/x %s refs/heads/x %s\n' "$sha" 0000000000000000000000000000000000000000 | "$hook") >&2 || true
-    fi
+  local c="$1" nome="${2%%@*}" sha="$3" base=""
+  base="$("$GIT" -C "$c" rev-parse --verify -q origin/main 2>/dev/null || true)"
+  if [ -n "$base" ] && [ -n "$sha" ]; then
+    dispara_esteira "$nome" "$c" "$sha" "$base"
   fi
-  if [ ! -r "$marca" ]; then
-    printf 'veredito: sem medida do portão para %s; nada publicado, e a esteira não integra PR sem veredito\n' "${sha:0:7}"
-    return 0
-  fi
-  read -r v resto < "$marca" || true
-  case "$v" in
-    verde) desc="suite do portao verde na rev empurrada (${resto:-chave nao informada})" ;;
-    sem-suite) desc="registro sem chave de teste: nada a medir" ;;
-    *) printf 'veredito: marca ilegível para %s; nada publicado\n' "${sha:0:7}"; return 0 ;;
-  esac
-  if [ -z "$GH" ] || [ ! -x "$GH" ]; then
-    printf 'veredito: sem gh nesta conta; %s medido %s e não publicado\n' "${sha:0:7}" "$v"
-    return 0
-  fi
-  if (cd "$c" && env PATH="$PATH_FORGE" "$GH" api -X POST "repos/$GH_OWNER/$nome/statuses/$sha" \
-        -f state=success -f context=esteira/portao -f description="${desc:0:140}" >/dev/null 2>&1); then
-    printf 'veredito publicado: esteira/portao verde em %s (%s) [forge]\n' "${sha:0:7}" "$v"
-  else
-    printf 'veredito: o forge recusou o status de %s; a esteira não integra este PR sozinha\n' "${sha:0:7}"
-  fi
+  printf 'veredito: status esteira/portao não é publicado pela sessão do agente (%s); verificação delegada à esteira isolada\n' "${sha:0:7}"
   return 0
 }
 
@@ -4995,16 +5141,68 @@ PY
   return 0
 }
 
+# Resolve a fonte git confiável para `repo mover` (DT 1512): prioriza o forge declarado
+# em url_forge para que `@main` acompanhe a main do forge. Se o forge declarado não responder
+# e houver clone-base em $BANCADA/<repo>, confere se o clone-base não está atrás de seu
+# remote `origin` antes de aceitá-lo.
+_resolver_fonte_mover() {  # $1=orig_repo $2=orig_sha ; imprime URL/caminho da fonte ou morre
+  local orig_repo="$1" orig_sha="$2"
+  local orig_url; orig_url="$(url_forge "$orig_repo")"
+  if "$GIT" ls-remote --exit-code "$orig_url" "$orig_sha" >/dev/null 2>&1; then
+    printf '%s' "$orig_url"
+    return 0
+  fi
+  # SHA literal não aparece em ls-remote: testa se o forge responde (HEAD) antes de cair no local.
+  if [[ "$orig_sha" =~ ^[0-9a-fA-F]{7,40}$ ]] && "$GIT" ls-remote --exit-code "$orig_url" HEAD >/dev/null 2>&1; then
+    printf '%s' "$orig_url"
+    return 0
+  fi
+  local local_repo="$BANCADA/$orig_repo"
+  if [ -e "$local_repo/.git" ]; then
+    local remote_url=""
+    remote_url="$("$GIT" -C "$local_repo" remote get-url origin 2>/dev/null || true)"
+    if [ -n "$remote_url" ]; then
+      local forge_sha="" local_sha=""
+      forge_sha="$("$GIT" ls-remote "$remote_url" "refs/heads/$orig_sha" 2>/dev/null | awk 'NR==1 {print $1}')"
+      [ -n "$forge_sha" ] || forge_sha="$("$GIT" ls-remote "$remote_url" "$orig_sha" 2>/dev/null | awk 'NR==1 {print $1}')"
+      if [ -n "$forge_sha" ]; then
+        local_sha="$("$GIT" -C "$local_repo" rev-parse --verify "$orig_sha" 2>/dev/null || true)"
+        if [ "$local_sha" != "$forge_sha" ]; then
+          morre "clone-base $orig_repo@$orig_sha (${local_sha:0:7}) está atrás do forge (${forge_sha:0:7}); sincronize ou use o forge acessível" 3
+        fi
+        printf '%s' "$remote_url"
+        return 0
+      fi
+    fi
+    printf '%s' "$local_repo"
+    return 0
+  fi
+  printf '%s' "$orig_url"
+}
+
 # traz pasta ou arquivo de <origem>[@<sha>]:<caminho> para <destino>:<caminho> na bancada,
-# pronto para commit.
+# preservando modo do arquivo; com --com-historico traz a história filtrada via git-filter-repo
+# e a junta por merge sem o histórico do resto do repositório de origem (DT 1512).
 ato_mover() {
-  local orig_spec="${1:-}" dest_spec="${2:-}"
-  [ "$#" -eq 2 ] || morre "uso: repo mover <origem>[@<sha>]:<caminho> <destino>:<caminho>" 2
+  local com_historico=0
+  local -a pos=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --com-historico) com_historico=1; shift ;;
+      --) shift; while [ $# -gt 0 ]; do pos+=("$1"); shift; done ;;
+      -*) morre "opção desconhecida em repo mover: '$1' (uso: repo mover [--com-historico] <origem>[@<sha>]:<caminho> <destino>:<caminho>)" 2 ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+  [ "${#pos[@]}" -eq 2 ] || morre "uso: repo mover [--com-historico] <origem>[@<sha>]:<caminho> <destino>:<caminho>" 2
+  local orig_spec="${pos[0]}" dest_spec="${pos[1]}"
   [[ "$orig_spec" == *:* ]] || morre "origem deve ser <repo>[@<sha>]:<caminho>" 2
   [[ "$dest_spec" == *:* ]] || morre "destino deve ser <repo>:<caminho>" 2
 
   local orig_ref="${orig_spec%%:*}" orig_path="${orig_spec#*:}"
   local dest_repo="${dest_spec%%:*}" dest_path="${dest_spec#*:}"
+  orig_path="${orig_path%/}"
+  dest_path="${dest_path%/}"
   valida_rel_bancada "$orig_path"
   valida_rel_bancada "$dest_path"
 
@@ -5035,17 +5233,59 @@ PY
 )"
   [ "$dest_real_check" != "BAD" ] || morre "destino escapa da bancada via symlink: '$dest_path'" 4
 
-  local fetched=0
-  if [ -e "$BANCADA/$orig_repo/.git" ]; then
-    if git_sem_engolir "$dest_c" fetch --depth=1 "$BANCADA/$orig_repo" "$orig_sha"; then
-      fetched=1
+  local fonte; fonte="$(_resolver_fonte_mover "$orig_repo" "$orig_sha")" || exit $?
+
+  if [ "$com_historico" -eq 1 ]; then
+    "$GIT" filter-repo --version >/dev/null 2>&1 \
+      || morre "git-filter-repo ausente no host; instale-o para usar --com-historico" 3
+    if [ -n "$("$GIT" -C "$dest_c" status --porcelain 2>/dev/null)" ]; then
+      morre "bancada $dest_repo tem alterações não commitadas — commite ou descarte antes de repo mover --com-historico" 4
     fi
+    local tmp_hist; tmp_hist="$(mktemp -d "${TMPDIR:-/tmp}/repo-mover-hist.XXXXXX")"
+    "$GIT" init -q "$tmp_hist/src" || { rm -rf "$tmp_hist"; morre "falha ao preparar área temporária" 3; }
+    if ! git_sem_engolir "$tmp_hist/src" fetch "$fonte" "$orig_sha"; then
+      rm -rf "$tmp_hist"
+      morre "falha ao buscar histórico de $orig_repo@$orig_sha ($REPLY)" 3
+    fi
+    local sha_resolvido; sha_resolvido="$("$GIT" -C "$tmp_hist/src" rev-parse FETCH_HEAD 2>/dev/null || printf '%s' "$orig_sha")"
+    if ! "$GIT" -C "$tmp_hist/src" checkout -q -b mover-origem FETCH_HEAD; then
+      rm -rf "$tmp_hist"
+      morre "falha ao posicionar $orig_repo@$orig_sha para filtrar histórico" 3
+    fi
+    if ! "$GIT" -C "$tmp_hist/src" cat-file -e "HEAD:$orig_path" 2>/dev/null; then
+      rm -rf "$tmp_hist"
+      morre "caminho não existe em $orig_repo@$orig_sha: '$orig_path'" 1
+    fi
+    local -a fr_args=(filter-repo --force --path "$orig_path")
+    if [ "$orig_path" != "$dest_path" ]; then
+      fr_args+=(--path-rename "$orig_path:$dest_path")
+    fi
+    if ! "$GIT" -C "$tmp_hist/src" "${fr_args[@]}" >/dev/null 2>&1; then
+      rm -rf "$tmp_hist"
+      morre "falha ao filtrar histórico de $orig_repo@$orig_sha:$orig_path com git-filter-repo" 3
+    fi
+    local n_commits n_files
+    n_commits="$("$GIT" -C "$tmp_hist/src" rev-list --count HEAD 2>/dev/null || echo 0)"
+    n_files="$("$GIT" -C "$tmp_hist/src" ls-tree -r --name-only HEAD -- "$dest_path" 2>/dev/null | wc -l | tr -d ' ')"
+    if ! git_sem_engolir "$dest_c" fetch "$tmp_hist/src" mover-origem; then
+      rm -rf "$tmp_hist"
+      morre "falha ao trazer histórico filtrado para $dest_repo ($REPLY)" 3
+    fi
+    if ! git_sem_engolir "$dest_c" merge --allow-unrelated-histories --no-edit \
+        -m "mover: $orig_repo@${sha_resolvido:0:7}:$orig_path -> $dest_path (com histórico)" FETCH_HEAD; then
+      "$GIT" -C "$dest_c" merge --abort >/dev/null 2>&1 || true
+      rm -rf "$tmp_hist"
+      morre "conflito ao mesclar histórico de $orig_repo:$orig_path em $dest_repo:$dest_path ($REPLY)" 4
+    fi
+    rm -rf "$tmp_hist"
+    printf 'movido (com histórico): %s@%s:%s -> %s:%s (%s commit(s), %s arquivo(s), mesclado)\n' \
+      "$orig_repo" "${sha_resolvido:0:7}" "$orig_path" "$dest_repo" "$dest_path" "$n_commits" "$n_files"
+    printf 'próximo: repo estado %s\n' "$dest_repo"
+    return 0
   fi
-  if [ "$fetched" -eq 0 ]; then
-    local orig_url; orig_url="$(url_forge "$orig_repo")"
-    git_sem_engolir "$dest_c" fetch --depth=1 "$orig_url" "$orig_sha" \
-      || morre "falha ao buscar $orig_repo@$orig_sha ($REPLY)" 3
-  fi
+
+  git_sem_engolir "$dest_c" fetch --depth=1 "$fonte" "$orig_sha" \
+    || morre "falha ao buscar $orig_repo@$orig_sha ($REPLY)" 3
 
   local obj_type n_files=0
   obj_type="$("$GIT" -C "$dest_c" cat-file -t "FETCH_HEAD:$orig_path" 2>/dev/null)" \
@@ -5058,9 +5298,22 @@ PY
     fi
     n_files="$("$GIT" -C "$dest_c" ls-tree -r --name-only "FETCH_HEAD:$orig_path" | wc -l | tr -d ' ')"
   elif [ "$obj_type" = "blob" ]; then
+    local obj_mode
+    obj_mode="$("$GIT" -C "$dest_c" ls-tree FETCH_HEAD -- "$orig_path" | awk 'NR==1 {print $1}')"
     mkdir -p "$(dirname "$dest_c/$dest_path")" || morre "falha ao criar diretório para '$dest_path'" 3
-    "$GIT" -C "$dest_c" cat-file -p "FETCH_HEAD:$orig_path" > "$dest_c/$dest_path" \
-      || morre "falha ao gravar '$dest_path'" 3
+    if [ "$obj_mode" = "120000" ]; then
+      local alvo_link; alvo_link="$("$GIT" -C "$dest_c" cat-file -p "FETCH_HEAD:$orig_path")" \
+        || morre "falha ao ler symlink '$orig_path'" 3
+      ln -snf "$alvo_link" "$dest_c/$dest_path" || morre "falha ao criar symlink '$dest_path'" 3
+    else
+      "$GIT" -C "$dest_c" cat-file -p "FETCH_HEAD:$orig_path" > "$dest_c/$dest_path" \
+        || morre "falha ao gravar '$dest_path'" 3
+      if [ "$obj_mode" = "100755" ]; then
+        chmod 755 "$dest_c/$dest_path" || morre "falha ao preservar modo executável em '$dest_path'" 3
+      else
+        chmod 644 "$dest_c/$dest_path" || true
+      fi
+    fi
     "$GIT" -C "$dest_c" add -- "$dest_path" || morre "falha ao preparar '$dest_path' no índice" 3
     n_files=1
   else
@@ -5083,7 +5336,7 @@ ato_gravar() {
   lib_pf="$(dirname "$(readlink -f "$0")")/../lib"
   local py_bin="/opt/platafirma/current/venv/harness/bin/python"
   [ -x "$py_bin" ] || py_bin="python3"
-  PYTHONPATH="$lib_pf${PYTHONPATH:+:$PYTHONPATH}" "$py_bin" -m escrita repo gravar "$@"
+  PYTHONPATH="$lib_pf${PYTHONPATH:+:$PYTHONPATH}" "$py_bin" -m cliente_io.escritor repo gravar "$@"
 }
 
 case "$cmd" in
