@@ -89,5 +89,10 @@ tests/test_contrato_regua_ajuda.py | lib/ajuda/** registro/verbos/** registro/at
 tests/test_contrato_proximo_saida_1.py | lib/ajuda/mapa.py lib/leitura/resolvedor.py lib/leitura/moradas/**
 tests/test_contrato_regua_ajuda_cobertura.py | registro/porta.yaml registro/verbos/** bin/** lib/ajuda/**
 testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/moradas/git.py lib/leitura/moradas/banco.py bin/repo bin/_metrica/fitas.py
+testes/test_esteira_catraca.py | bin/_lint/esteira.py bin/_lint/lista.py
+testes/test_esteira_admissao.py | bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/testes.py
+testes/test_esteira_release.py | bin/_lint/esteira.py bin/_lint/esteira_release.py
+testes/test_esteira_cobertura.py | bin/_lint/esteira.py bin/_lint/esteira_cobertura.py
+testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/esteira_release.py bin/_lint/esteira_cobertura.py lib/verificador/tipos.py lib/verificador/executores/gabarito.py
 tests/test_dts_1405_1407_1500_1502.py | pesquisa/citacoes.py pesquisa/atos.py bin/pesquisar skills/pesquisa/SKILL.md lib/escrita/edicao.py registro/verbos/tarefas.yaml registro/verbos/pesquisar.yaml
 tests/test_dts_838_845_1331.py | bin/automacao bin/agente bin/expediente registro/verbos/automacao.yaml
