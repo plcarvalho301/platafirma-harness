@@ -7,7 +7,7 @@ operacoes:
     escrita: true
     resumo: grava a ficha da automação e, com timer, gera e habilita service e timer
     uso:
-      - "automacao declarar <slug> --roda \"<verbo> [args]\"|agente:<slug> --trigger timer:<calendario>|manual --dono <cadeira> [--slo <duracao>] [--autor <cadeira>]"
+      - "automacao declarar <slug> --roda \"<verbo> [args]\"|agente:<slug> --trigger timer:<calendario>|manual --dono <cadeira> [--slo <duracao>] [--autor <cadeira>] [--saidas-merito <codigos>] [--mesa-para <cadeira>]"
     flags:
       - flag: "--roda <alvo>"
         resumo: comando de verbo com argumentos, pipeline:<slug> ou agente:<slug>
@@ -19,6 +19,10 @@ operacoes:
         resumo: janela máxima sem fim (ex. 1d, 6h, 30m, P1D); obrigatório com timer
       - flag: "--autor <cadeira>"
         resumo: cadeira declarante (padrão PF_CADEIRA)
+      - flag: "--saidas-merito <codigos>"
+        resumo: "códigos de saída (ex. 1,5) tratados como resultado de mérito: plantam item na mesa sem marcar caída"
+      - flag: "--mesa-para <cadeira>"
+        resumo: "cadeira cuja mesa recebe resultados de mérito (padrão --dono; exige --saidas-merito)"
     exemplo: "automacao declarar vigia-ar --roda \"pipeline:conferir-ar\" --trigger \"timer:*-*-* 03:00:00\" --dono ti --slo 1d"
 
   - nome: listar

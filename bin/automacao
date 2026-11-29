@@ -229,7 +229,13 @@ def _sha_no_ar() -> str | None:
     return nome if SHA.fullmatch(nome) else None
 
 
-def _evento(slug: str, ficha: dict, tipo: str, exit_code: int | None = None) -> None:
+def _evento(
+    slug: str,
+    ficha: dict,
+    tipo: str,
+    exit_code: int | None = None,
+    mensagem: str | None = None,
+) -> None:
     """inicio ou fim (§C4). O `ts` nunca vai do cliente; falha ao gravar é aviso e não muda o exit de `rodar`."""
     corpo = {"fonte": slug, "tipo": tipo, "unit": f"{slug}.service", "verbo": ficha.get("roda_ref"),
              "ator": os.environ.get("PF_CADEIRA", "").strip() or f"automacao:{slug}"}
@@ -244,10 +250,113 @@ def _evento(slug: str, ficha: dict, tipo: str, exit_code: int | None = None) -> 
         sha = _sha_no_ar()
         if sha:
             corpo["sha"] = sha
+        if mensagem:
+            corpo["mensagem"] = mensagem[:500]
     try:
         _chama("POST", "/acervo/registro/eventos", corpo, aceita=(201,))
     except Falha as f:
         print(f"automacao: aviso: o evento {tipo} de {slug} não foi gravado ({f.msg})", file=sys.stderr)
+
+
+# --- resultado de mérito -> mesa da cadeira dona do achado (DT 838) ---------------------------------
+
+LIMITE_CORPO_MESA = 8000
+
+
+def _dir_merito() -> Path:
+    forcado = os.environ.get("PF_AUTOMACAO_MERITO_DIR", "").strip()
+    if forcado:
+        return Path(forcado)
+    return raizes.instancia() / "var" / "automacao" / "merito"
+
+
+def _parse_saidas_merito(bruto: str | None) -> list[int]:
+    if not bruto:
+        return []
+    codigos: set[int] = set()
+    for parte in bruto.split(","):
+        tok = parte.strip()
+        if not tok or not tok.isdigit():
+            raise Falha(2, f"--saidas-merito inválido: {bruto!r} (use inteiros de 1 a 255 separados por vírgula)")
+        val = int(tok)
+        if not 1 <= val <= 255:
+            raise Falha(2, f"--saidas-merito fora da faixa 1..255: {val}")
+        codigos.add(val)
+    return sorted(codigos)
+
+
+def _ler_merito(slug: str, ficha: dict | None = None) -> dict | None:
+    if isinstance(ficha, dict) and ficha.get("saidas_merito"):
+        cods = [int(c) for c in ficha["saidas_merito"] if isinstance(c, int) and 1 <= c <= 255]
+        if cods:
+            destino = str(ficha.get("mesa_para") or ficha.get("dono") or "").strip()
+            if destino:
+                return {"saidas_merito": sorted(set(cods)), "mesa_para": destino}
+    arq = _dir_merito() / f"{slug}.json"
+    if not arq.is_file():
+        return None
+    try:
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(dados, dict):
+        return None
+    cods = [int(c) for c in (dados.get("saidas_merito") or []) if isinstance(c, int) and 1 <= c <= 255]
+    destino = str(dados.get("mesa_para") or (ficha or {}).get("dono") or "").strip()
+    if not cods or not destino:
+        return None
+    return {"saidas_merito": sorted(set(cods)), "mesa_para": destino}
+
+
+def _gravar_merito(slug: str, saidas: list[int], mesa_para: str) -> None:
+    pasta = _dir_merito()
+    pasta.mkdir(parents=True, exist_ok=True)
+    _grava(
+        pasta / f"{slug}.json",
+        json.dumps({"saidas_merito": saidas, "mesa_para": mesa_para}, ensure_ascii=False) + "\n",
+    )
+
+
+def _apagar_merito(slug: str) -> None:
+    with contextlib.suppress(OSError):
+        (_dir_merito() / f"{slug}.json").unlink()
+
+
+def _plantar_na_mesa(slug: str, cadeira: str, rc: int, saida: str, ficha: dict) -> tuple[bool, str]:
+    from datetime import datetime, timezone
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ref = str(ficha.get("roda_ref") or slug)
+    args_txt = " ".join(str(a) for a in (ficha.get("roda_args") or []))
+    cmd_txt = f"{ref} {args_txt}".strip()
+    corpo_bruto = (saida or "").strip() or "(sem saída)"
+    if len(corpo_bruto) > LIMITE_CORPO_MESA:
+        corpo_bruto = corpo_bruto[:LIMITE_CORPO_MESA] + "\n[... saída truncada]"
+    corpo = f"automacao: {slug}\ncomando: {cmd_txt}\nsaida_merito: {rc}\n\n{corpo_bruto}"
+    mesa_bin = str(_bin() / "mesa")
+    argv = [
+        mesa_bin,
+        "item",
+        "--cadeira",
+        cadeira,
+        "--turno",
+        f"automacao:{slug}:{ts}",
+        "--estagio",
+        f"merito:{rc}",
+        "--proxima-jogada",
+        f"tratar resultado de {slug} (saída {rc})",
+        "--corpo",
+        corpo,
+    ]
+    env_mesa = {**os.environ, "PF_CADEIRA": cadeira}
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False, env=env_mesa)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"{type(e).__name__}: {e}"
+    if p.returncode != 0:
+        motivo = ((p.stderr or p.stdout).strip().splitlines() or [f"exit {p.returncode}"])[0]
+        return False, motivo[:200]
+    return True, ""
 
 
 # --- as units, no disco e no systemd --------------------------------------------------------------
@@ -448,13 +557,28 @@ def _autor(arg: str | None) -> str:
     return (arg or os.environ.get("PF_CADEIRA", "")).strip()
 
 
-def ato_declarar(slug: str, roda: str, trigger: str, dono: str, slo: str | None, autor_arg: str | None) -> int:
+def ato_declarar(
+    slug: str,
+    roda: str,
+    trigger: str,
+    dono: str,
+    slo: str | None,
+    autor_arg: str | None,
+    saidas_merito: str | None = None,
+    mesa_para: str | None = None,
+) -> int:
     """Ordem fixa: valida o uso (nada toca o serviço), PUT, e só então a unit."""
     if not units.SLUG.fullmatch(slug):
         return _erro(f"slug inválido: {slug!r} (minúsculas, dígitos e hífen entre eles)", 2)
     autor = _autor(autor_arg)
     if not autor:
         return _erro("sem autor: passe --autor <cadeira> ou rode com PF_CADEIRA", 2)
+    merito_codigos = _parse_saidas_merito(saidas_merito)
+    if mesa_para and not merito_codigos:
+        return _erro("--mesa-para exige --saidas-merito <codigos>", 2)
+    destino_mesa = (mesa_para or dono).strip() if merito_codigos else None
+    if destino_mesa and not REF.fullmatch(destino_mesa):
+        return _erro(f"--mesa-para inválido: {destino_mesa!r}", 2)
     try:
         tokens = shlex.split(roda)
     except ValueError as e:
@@ -514,10 +638,22 @@ def ato_declarar(slug: str, roda: str, trigger: str, dono: str, slo: str | None,
         corpo["trigger_arg"] = arg
     if slo_iso:
         corpo["slo_janela_max"] = slo_iso
+    merito_desejado = {"saidas_merito": merito_codigos, "mesa_para": destino_mesa} if merito_codigos and destino_mesa else None
     with _trava("units"):
         if tipo == "timer":
             _guarda_unit_alheia(slug)                              # 4 ou 5, antes do PUT: a ficha não nasce
         status, _ = _chama("PUT", f"/acervo/automacoes/{slug}", corpo, aceita=(200, 201))
+        if status == 200:
+            atual = _ler_merito(slug)
+            if atual != merito_desejado:
+                return _erro(
+                    f"{slug} já está declarada com política de mérito diferente; desligue e declare de novo",
+                    1,
+                )
+        elif merito_desejado:
+            _gravar_merito(slug, merito_desejado["saidas_merito"], merito_desejado["mesa_para"])
+        else:
+            _apagar_merito(slug)
         print(f"{'declarada' if status == 201 else 'já declarada'}: {slug}")
         if tipo == "timer":
             _escreve_units(slug, arg)
@@ -565,6 +701,7 @@ def ato_rodar(slug: str) -> int:
     if not REF.fullmatch(ref):
         return _erro(f"a ficha de {slug} traz roda_ref {ref!r} fora do molde; não executo", 4)
     eh_pipeline = _eh_despacho_pipeline(ficha)
+    merito = _ler_merito(slug, ficha)
     if ficha.get("roda_tipo") == "agente":
         if ficha.get("trigger_tipo") == "timer":
             return _erro(f"{slug} é timer que chama agente: não há sujeito de máquina, não executo", 4)
@@ -611,15 +748,33 @@ def ato_rodar(slug: str) -> int:
         instalado = True
     except ValueError:                                              # fora da thread principal: sem handler
         anterior, instalado = None, False
+    saida_capturada = ""
     try:
         _evento(slug, ficha, "inicio")
         sys.stdout.flush()
         try:
-            filho = subprocess.Popen(argv, env=ambiente)             # sem shell; stdin herdado
-            filhos.append(filho)
-            if recebidos:                                           # o sinal chegou antes de o filho existir
-                repassa(recebidos[0], None)
-            rc = filho.wait()
+            if merito:
+                filho = subprocess.Popen(
+                    argv, env=ambiente, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                )
+                filhos.append(filho)
+                if recebidos:
+                    repassa(recebidos[0], None)
+                out_txt, err_txt = filho.communicate()
+                if out_txt:
+                    sys.stdout.write(out_txt)
+                    sys.stdout.flush()
+                if err_txt:
+                    sys.stderr.write(err_txt)
+                    sys.stderr.flush()
+                saida_capturada = "\n".join(p for p in (out_txt.strip(), err_txt.strip()) if p)
+                rc = filho.returncode
+            else:
+                filho = subprocess.Popen(argv, env=ambiente)         # sem shell; stdin herdado
+                filhos.append(filho)
+                if recebidos:                                       # o sinal chegou antes de o filho existir
+                    repassa(recebidos[0], None)
+                rc = filho.wait()
         except OSError as e:
             print(f"automacao: {Path(argv[0]).name}: não executou ({e})", file=sys.stderr)
             rc = 127
@@ -629,6 +784,24 @@ def ato_rodar(slug: str) -> int:
             rc = 128 + signal.SIGTERM                               # 143
         elif rc < 0:
             rc = 128 - rc
+        if merito and not recebidos and rc in merito["saidas_merito"]:
+            destino = merito["mesa_para"]
+            ok_mesa, motivo_mesa = _plantar_na_mesa(slug, destino, rc, saida_capturada, ficha)
+            if ok_mesa:
+                _evento(
+                    slug,
+                    ficha,
+                    "fim",
+                    0,
+                    mensagem=f"resultado de mérito (saída {rc}) plantado na mesa de {destino}",
+                )
+                return 0
+            print(
+                f"automacao: resultado de mérito (saída {rc}) de {slug} não foi plantado na mesa de {destino}: {motivo_mesa}",
+                file=sys.stderr,
+            )
+            _evento(slug, ficha, "fim", 3, mensagem=f"merito:{rc} falha ao plantar na mesa de {destino}: {motivo_mesa}")
+            return 3
         _evento(slug, ficha, "fim", rc)
     finally:
         if instalado:
@@ -680,6 +853,7 @@ def _desliga(slug: str, autor: str) -> int:
     caminho = f"/acervo/automacoes/{slug}"
     status, _ = _chama("GET", caminho, aceita=(200, 404))
     removidas = _desfaz_units(slug)
+    _apagar_merito(slug)
     if status == 404:
         if removidas:
             print(f"{slug}: sem ficha ativa; unit removida ({', '.join(removidas)})")
@@ -879,6 +1053,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--dono", required=True)
         p.add_argument("--slo", default=None)
         p.add_argument("--autor", default=None)
+        p.add_argument("--saidas-merito", default=None)
+        p.add_argument("--mesa-para", default=None)
     elif ato == "listar":
         p.add_argument("--estado", choices=ESTADOS, default=None)
         p.add_argument("--json", action="store_true")
@@ -903,7 +1079,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if ato == "declarar":
-            return ato_declarar(ns.slug, ns.roda, ns.trigger, ns.dono, ns.slo, ns.autor)
+            return ato_declarar(
+                ns.slug,
+                ns.roda,
+                ns.trigger,
+                ns.dono,
+                ns.slo,
+                ns.autor,
+                ns.saidas_merito,
+                ns.mesa_para,
+            )
         if ato == "listar":
             return ato_listar(ns.estado, ns.json)
         if ato == "rodar":
