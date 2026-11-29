@@ -231,6 +231,61 @@ def _listar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_vari
     return sd.traduzir("listar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
 
 
+def _validar_uuid_ensaiar(valor: str, *, regra: str, proximo: str) -> str:
+    if not e_uuid7(valor):
+        raise Uso(
+            f"`{valor}` não é um uuid v7 de versão lida.",
+            codigo="versao-invalida",
+            onde="versao",
+            recebido=valor,
+            regra=regra,
+            proximo=proximo,
+        )
+    return valor
+
+
+def _extrair_versao_ensaiar(ato_alvo: str | None, pos: list[str], *, verbo: str) -> str | None:
+    """Valida a versão posicional em `ensaiar trocar|recompor` com a mesma régua da gravação (DT #1387)."""
+    if not pos or ato_alvo not in ("trocar", "recompor"):
+        return None
+    if ato_alvo == "trocar":
+        regra = (
+            "Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), "
+            "ou com `<versao>` que não é uuid v7, para antes da Olaria."
+        )
+        if len(pos) == 1:
+            return _validar_uuid_ensaiar(pos[0], regra=regra, proximo=f"{verbo} ensaiar trocar <classe> <chave> <versao> <arquivo.yaml>")
+        if len(pos) == _POS_TROCAR_COMPLETO:
+            cls_e = _classe_canonica(pos[0])
+            chv_e = _chave_posicional(cls_e, pos[1])
+            return _validar_uuid_ensaiar(pos[2], regra=regra, proximo=_proximo_leitura_versao(verbo, cls_e, chv_e))
+        cls_sug = _classe_canonica(pos[0])
+        chv_sug = pos[1] if len(pos) >= _POS_CLASSE_CHAVE else "<chave>"
+        raise Uso(
+            "ensaiar trocar exige `<classe> <chave> <versao> [<arquivo.yaml>]` em posição, ou `<arquivo.yaml>` com `versao` em cada item.",
+            codigo="versao-ausente",
+            onde="versao",
+            recebido=" ".join(pos),
+            regra=regra,
+            proximo=_proximo_leitura_versao(verbo, cls_sug, chv_sug),
+        )
+    regra_rec = "Chamada a `recompor` exige `<classe> <versao>` com uuid v7 válido."
+    if len(pos) == 1:
+        return _validar_uuid_ensaiar(pos[0], regra=regra_rec, proximo=f"{verbo} ler <classe> --fichas")
+    if len(pos) == _POS_CLASSE_CHAVE:
+        cls_e = _classe_canonica(pos[0])
+        return _validar_uuid_ensaiar(pos[1], regra=regra_rec, proximo=f"{verbo} ler {cls_e} --fichas")
+    cls_sug = _classe_canonica(pos[0])
+    raise Uso(
+        "ensaiar recompor exige `<classe> <versao> [<arquivo.yaml>]` em posição.",
+        codigo="versao-ausente",
+        onde="versao",
+        recebido=" ".join(pos),
+        regra=regra_rec,
+        proximo=f"{verbo} ler {cls_sug} --fichas",
+    )
+
+
 def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_variante: str = "") -> Saida:
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
@@ -262,13 +317,11 @@ def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_var
     if len(arquivos) > 1:
         raise Uso("passe apenas um arquivo `.yaml` em ensaiar", onde="args", recebido=" ".join(resto),
                   proximo="ontologia ensaiar <arquivo.yaml>")
-    if ato_alvo in ("trocar", "recompor"):
-        for a in resto:
-            if not _e_entrada_yaml(a) and e_uuid7(a):
-                versao = a
-                break
+    pos_sem_arq = [a for a in resto if not _e_entrada_yaml(a)]
+    versao = _extrair_versao_ensaiar(ato_alvo, pos_sem_arq, verbo="ontologia")
     caminho = arquivos[0] if arquivos else None
     _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia ensaiar {ato_alvo or 'criar'} <arquivo.yaml>")
+    _recusar_parte(texto, "ontologia ler <classe> --fichas")
     # ensaiar sem ato ensaia criar, para acusar ficha-chave-ja-existe como criar acusa.
     r = cliente.ensaiar(texto, ato=ato_alvo or "criar", versao=versao)
     return sd.traduzir("ensaiar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
@@ -726,12 +779,14 @@ def _preparar_ensaiar_escritor(
             proximo=proximo,
         )
     ato_alvo = ato_alvo or "criar"
+    versao_validada = _extrair_versao_ensaiar(ato_alvo, resto_pos, verbo=verbo)
     _, texto, stdin_bytes = _extrair_yaml_para_escritor(args, "ensaiar", verbo=verbo)
+    _recusar_parte(texto, f"{verbo} ensaiar {ato_alvo} <arquivo.yaml>")
     if len(resto_pos) >= _POS_CLASSE_CHAVE:
         cls_pos = _classe_canonica(resto_pos[0])
         chv_pos = _chave_posicional(cls_pos, resto_pos[1]) if ato_alvo == "trocar" else resto_pos[1]
         return ["ensaiar", ato_alvo, cls_pos, chv_pos, *resto_pos[2:]], stdin_bytes
-    versao_pos = resto_pos[0] if len(resto_pos) == 1 and e_uuid7(resto_pos[0]) else None
+    versao_pos = versao_validada or (resto_pos[0] if len(resto_pos) == 1 and e_uuid7(resto_pos[0]) else None)
     classe_padrao = None if versao_pos or not resto_pos else _classe_canonica(resto_pos[0])
     cls0, chv0 = _alvo_primario_de_lote(texto, classe_padrao=classe_padrao)
     argv_escritor = ["ensaiar", ato_alvo, cls0, chv0]

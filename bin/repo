@@ -1200,14 +1200,13 @@ cmd_listar() {
     fi
   fi
 
-  local -a lista=(ls-files)
-  [ -n "$LEITURA_REF" ] && lista=(ls-tree -r --name-only "$LEITURA_REF")
+  local bin_dir_lis
+  bin_dir_lis="$(dirname "$(readlink -f "$0")")"
+  local -a lis_args=(listar --raiz "$c" --git "$GIT")
+  [ -n "$LEITURA_REF" ] && lis_args+=(--ref "$LEITURA_REF")
+  [ -n "$prefixo" ] && lis_args+=(--prefixo "$prefixo")
   local files
-  if [ -n "$prefixo" ]; then
-    files="$("$GIT" -C "$c" "${lista[@]}" -- "$prefixo" 2>/dev/null || true)"
-  else
-    files="$("$GIT" -C "$c" "${lista[@]}" 2>/dev/null || true)"
-  fi
+  files="$(PYTHONPATH="$bin_dir_lis/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$bin_dir_lis/_ops/arvore_segura.py" "${lis_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$files" ]; then
     if [ "$como_json" -eq 1 ]; then
@@ -1330,12 +1329,14 @@ alvo_real = os.path.realpath(sys.argv[2])
 if alvo_real != c_real and not alvo_real.startswith(c_real + os.sep):
     print("ERR:4")
 else:
-    print("OK")
+    print(alvo_real)
 PY
 )"
-    if [ "$verif_ler" != "OK" ]; then
+    if [ "$verif_ler" = "ERR:4" ]; then
       morre "caminho escapa da bancada via symlink: '$caminho'" 4
     fi
+    PYTHONPATH="$lib_dir_ved${PYTHONPATH:+:$PYTHONPATH}" \
+      python3 -m leitura.verbo --checar-vedado "$verif_ler" || exit $?
   fi
   if [ ! -f "$alvo_arquivo" ]; then
     info_varrido "$c" "$repo"
@@ -1428,9 +1429,7 @@ cmd_procurar() {
 
   [ -n "$repo" ] || morre "repo obrigatório para procurar" 2
   [ "${#termos[@]}" -gt 0 ] || morre "termo obrigatório: repo procurar <repo> <termo> [<caminho>…], ou --termo <t> repetido" 2
-  local -a padroes=()
   local t
-  for t in "${termos[@]}"; do padroes+=(-e "$t"); done
   termo="$(printf '%s | ' "${termos[@]}")"; termo="${termo% | }"
 
   alvo_leitura "$repo" || exit $?
@@ -1442,41 +1441,24 @@ cmd_procurar() {
     fi
   done
 
-  local grep_modo="-E"
-  [ "$literal" -eq 1 ] && grep_modo="-F"
-  local -a grep_flags=(-n "$grep_modo")
-  [ "$ignore_case" -eq 1 ] && grep_flags+=(-i)
-  local -a ref_arg=()
   local onde="na bancada"
-  if [ -n "$LEITURA_REF" ]; then
-    ref_arg=("$LEITURA_REF")
-    onde="em $LEITURA_REF (sem bancada)"
-  fi
+  [ -n "$LEITURA_REF" ] && onde="em $LEITURA_REF (sem bancada)"
+
+  local bin_dir_proc
+  bin_dir_proc="$(dirname "$(readlink -f "$0")")"
+  local -a proc_args=(procurar --raiz "$c" --git "$GIT")
+  [ -n "$LEITURA_REF" ] && proc_args+=(--ref "$LEITURA_REF")
+  [ "$literal" -eq 1 ] && proc_args+=(--literal)
+  [ "$ignore_case" -eq 1 ] && proc_args+=(--ignore-case)
+  for t in "${termos[@]}"; do
+    proc_args+=(--termo "$t")
+  done
+  for p in "${prefixos[@]+"${prefixos[@]}"}"; do
+    proc_args+=(--prefixo "$p")
+  done
 
   local out=""
-  if [ "${#prefixos[@]}" -gt 0 ]; then
-    out="$("$GIT" -C "$c" grep "${grep_flags[@]}" "${padroes[@]}" "${ref_arg[@]+"${ref_arg[@]}"}" -- "${prefixos[@]}" 2>/dev/null || true)"
-  else
-    out="$("$GIT" -C "$c" grep "${grep_flags[@]}" "${padroes[@]}" "${ref_arg[@]+"${ref_arg[@]}"}" 2>/dev/null || true)"
-  fi
-  if [ -n "$LEITURA_REF" ] && [ -n "$out" ]; then
-    out="$(printf '%s\n' "$out" | sed "s#^$LEITURA_REF:##")"
-  fi
-
-  if [ -n "$out" ]; then
-    local lib_dir_proc
-    lib_dir_proc="$(dirname "$(readlink -f "$0")")/../lib"
-    out="$(PYTHONPATH="$lib_dir_proc${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
-import sys
-from leitura.morada import eh_segredo
-for ln in sys.stdin.read().splitlines():
-    if not ln:
-        continue
-    arq = ln.split(":", 1)[0]
-    if not eh_segredo(arq):
-        print(ln)
-' <<<"$out")"
-  fi
+  out="$(PYTHONPATH="$bin_dir_proc/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$bin_dir_proc/_ops/arvore_segura.py" "${proc_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$out" ]; then
     if [ "$como_json" -eq 1 ]; then

@@ -102,9 +102,11 @@ PY
       "liste as releases servidas com ops listar arvore-da-release release" \
       "ops listar arvore-da-release release"
   fi
-  "$py" - "$base_dir" "$fam" "$prefixo" "$como_json" <<'PY'
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" - "$base_dir" "$fam" "$prefixo" "$como_json" <<'PY'
 import json, os, sys
 from pathlib import Path
+from leitura.morada import eh_segredo
 
 base = Path(sys.argv[1]).resolve()
 fam = sys.argv[2]
@@ -115,9 +117,15 @@ arqs = []
 for d, subdirs, files in os.walk(base):
     subdirs[:] = sorted(s for s in subdirs if s != ".git")
     for f in sorted(files):
-        rel = os.path.relpath(os.path.join(d, f), base)
-        if not pref or rel == pref or rel.startswith(pref + "/") or rel.startswith(pref):
-            arqs.append(rel)
+        completo = Path(d) / f
+        rel = os.path.relpath(completo, base)
+        if pref and not (rel == pref or rel.startswith(pref + "/") or rel.startswith(pref)):
+            continue
+        if eh_segredo(rel) or eh_segredo(completo):
+            continue
+        if completo.is_symlink() and eh_segredo(completo.resolve(strict=False)):
+            continue
+        arqs.append(rel)
 arqs.sort()
 if como_json:
     print(json.dumps({"familia": fam, "arquivos": arqs, "total": len(arqs)}, ensure_ascii=False))

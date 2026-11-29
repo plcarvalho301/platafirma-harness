@@ -174,25 +174,27 @@ def _nivel_canonico(bruto: str) -> str | None:
     low = _sem_acento(bruto.lower())
     if low in ("epico", "epic"):
         return "epic"
-    if low in ("feature", "story", "task"):
+    if low in ("feature", "story", "task", "ideia"):
         return low
     return None
 
 
 def detectar_nivel(texto: str) -> str:
-    """story, task, feature ou epic. O cabecalho `#N · nivel ·` decide; sem ele, o palpite
+    """story, task, feature, epic ou ideia. O cabecalho `#N · nivel ·` decide; sem ele, o palpite
     pelas primeiras linhas (o titulo pode conter a palavra, e por isso vem depois)."""
     cab = ler_cabecalho(texto)
     nivel = _nivel_canonico(cab["nivel"]) if cab else None
     if nivel:
         return nivel
     for linha in texto.splitlines()[:5]:
-        low = linha.lower()
+        low = _sem_acento(linha.lower())
+        if "ideia" in low:
+            return "ideia"
         if "task" in low:
             return "task"
         if "feature" in low:
             return "feature"
-        if "épico" in low or "epico" in low or "epic" in low:
+        if "epico" in low or "epic" in low:
             return "epic"
         if "story" in low:
             return "story"
@@ -608,8 +610,9 @@ def _prosa(ctx: Contexto) -> list[Achado]:
     argumento dos comentarios de discovery. Fora: bloco de codigo, tabela, linha fixa,
     a primeira linha do comentario e o fecho."""
     saida: list[Achado] = []
-    for s in ctx.secoes.values():
-        saida += _linhas_de_prosa(ctx.alvo, s.linhas, comentario=False)
+    if ctx.nivel != "ideia":
+        for s in ctx.secoes.values():
+            saida += _linhas_de_prosa(ctx.alvo, s.linhas, comentario=False)
     for c in ctx.discovery():
         saida += _linhas_de_prosa(ctx.arquivo_comentario(c), c.nao_vazias()[1:], comentario=True)
     return saida
@@ -810,6 +813,8 @@ def conferir_discovery(nome_alvo: str, conteudo: str, comentarios: list[Comentar
         detector_lista = _sem_acento((item.get("detector") or "").strip().lower())
         if not cid or detector_lista == "leitura" or cid in FORA_DO_CARD:
             continue
+        if ctx.nivel == "ideia" and cid.startswith("T"):
+            continue
         detector = DETECTORES.get(cid)
         if detector is None:
             avisos.append(f"{cid} tem detector na lista e nao tem no lint card: nao medido")
@@ -860,6 +865,8 @@ def _linha_rotulo(linhas: list[str], rotulo: str) -> int | None:
 def _fc1_secoes(
     nome_alvo: str, conteudo: str, nivel: str, estado: str, itens_por_id: dict[str, dict],
 ) -> list[Apontamento]:
+    if nivel == "ideia":
+        return []
     sev, cura = _meta_fc(itens_por_id, "FC1")
     if nivel == "story":
         esperados = [c.rstrip(":") for c in CAMPOS_STORY]
