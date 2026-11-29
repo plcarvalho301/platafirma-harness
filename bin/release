@@ -2354,6 +2354,7 @@ cmd_promover() {
     if [ "$reconstruir" -eq 1 ]; then
       printf '== release promover %s %s --reconstruir ==\n' "$repo" "${sha:0:7}"
       if [ "$ensaio" -eq 1 ]; then
+        ensaiar_pipelines_release "$repo" "$sha" "$esp" || { rc=$?; exit "$rc"; }
         printf 'ensaio:    nada tocado\n'
         exit 0
       fi
@@ -2483,6 +2484,7 @@ cmd_promover() {
   [ "${#STACKS_CATALOGO[@]}" -eq 0 ] || printf 'stacks:    de catálogo, sem compose — nada sobe nem se mede: %s\n' "${STACKS_CATALOGO[*]}"
   [ "${#STACKS_TESTE[@]}" -eq 0 ] || printf 'stacks:    de teste, só o passo de imagem as mede — nada sobe nem reverte: %s\n' "${STACKS_TESTE[*]}"
   if [ "$ensaio" -eq 1 ]; then
+    ensaiar_pipelines_release "$repo" "$sha" "$esp" || { rc=$?; exit "$rc"; }
     printf 'ensaio:    nada tocado\n'
     exit 0
   fi
@@ -2957,11 +2959,10 @@ compilar_vista_alcance_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   return 0
 }
 
-compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1)
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
+compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1) [$4=arvore]
+  local repo="$1" sha="$2" modo_ensaio="${3:-0}" dest="${4:-$PROD_RAIZ/$1/$2}"
   [ "$repo" = "$FAMILIA_BIN" ] || return 0
   [ "${PF_PIPELINES_DESLIGADO:-0}" != "1" ] || return 0
-  local dest="$PROD_RAIZ/$repo/$sha"
   local py="python3" cand
   for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
     if [ -x "$cand" ]; then
@@ -2974,18 +2975,43 @@ compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   local rc_pip=0
   if [ "$modo_ensaio" -eq 1 ]; then
     PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_pip=$?
+    if [ "$rc_pip" -ne 0 ]; then
+      printf 'release: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2
+    fi
     return "$rc_pip"
   fi
   chmod u+w "$dest/registro" "$dest/registro/pipelines" 2>/dev/null || true
   chmod -R u+w "$dest/registro/pipelines" 2>/dev/null || true
   PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" || rc_pip=$?
-  chmod -R a-w "$dest/registro/pipelines" 2>/dev/null || true
+  chmod -R a+rX,a-w "$dest/registro/pipelines" 2>/dev/null || true
   chmod a-w "$dest/registro" 2>/dev/null || true
   if [ "$rc_pip" -ne 0 ]; then
     printf 'release: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2
     return "$rc_pip"
   fi
   return 0
+}
+
+ensaiar_pipelines_release() {  # $1=repo $2=sha $3=espelho
+  local repo="$1" sha="$2" esp="$3"
+  [ "$repo" = "$FAMILIA_BIN" ] || return 0
+  [ "${PF_PIPELINES_DESLIGADO:-0}" != "1" ] || return 0
+  if [ -d "$PROD_RAIZ/$repo/$sha" ]; then
+    local rc_mat=0
+    compilar_pipelines_release "$repo" "$sha" 1 "$PROD_RAIZ/$repo/$sha" || rc_mat=$?
+    return "$rc_mat"
+  fi
+  local wt; wt="$(mktemp -d "${TMPDIR:-/tmp}/pf-release-ensaio.XXXXXX")"
+  if ! "$GIT" --git-dir="$esp" worktree add -q --detach "$wt/arvore" "$sha" 2>/dev/null; then
+    rm -rf "$wt"
+    printf 'release: indeterminável: não consegui materializar %s para ensaiar\n' "${sha:0:7}" >&2
+    return 5
+  fi
+  local rc_ens=0
+  compilar_pipelines_release "$repo" "$sha" 1 "$wt/arvore" || rc_ens=$?
+  "$GIT" --git-dir="$esp" worktree remove --force "$wt/arvore" 2>/dev/null || true
+  rm -rf "$wt"
+  return "$rc_ens"
 }
 
 compilar_ajuda_release() {  # $1=repo $2=sha $3=ensaio(0|1)
