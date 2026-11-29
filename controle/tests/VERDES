@@ -96,6 +96,7 @@ tests/test_dts_838_845_1331.py | bin/automacao bin/agente bin/expediente registr
 testes/test_dts_1346_1347_1353_1357.py | bin/_infra/medir-rede bin/_metrica/abertura.py bin/repo bin/release bin/_ops/_release_lib.sh
 testes/test_fronteira_tres_stacks.py | lib/cliente_io/** lib/busca/catalogo_db.py bin/ops bin/_ops/** bin/release bin/_release/** registro/familias.json registro/venvs.json
 testes/test_dts_1403_1507_1508_1509.py | bin/tarefas registro/verbos/tarefas.yaml bin/_olaria/__main__.py
+testes/test_dts_1511_1513_1514.py | bin/tarefas registro/verbos/tarefas.yaml
 testes/test_dts_1358_1359_1363_1379.py | bin/repo hooks/pre-push bin/_lint/card.py pesquisa/prazo.py pesquisa/extrator.py
 tests/test_dts_1397_1400.py | lib/abertura/__main__.py bin/repo
 testes/test_dts_1385_1387_1389.py | bin/_lint/card.py bin/_olaria/__main__.py bin/_ops/arvore_segura.py bin/_ops/_release_lib.sh bin/_ops/ler-arvore-da-release.sh bin/_ops/listar-arvore-da-release.sh bin/repo
