@@ -6,7 +6,7 @@
 # atos: existe, repo, commit, arranque, verbo, servico, skill, procedencia, superficie, front, ferramental, pdp, alcance, vocabulario, diagrama, card, jobs, unit, acervo, dependencias, sessao-orfa, copia, ontologia, escritor
 # forma: relatorio
 # cauda: sim
-# componente: docker, git
+# componente: componente:verbo-conferir
 """Classes:
 
   servico [nome]   container gerido por compose: de onde sobe, SHA e sujeira do ref,
