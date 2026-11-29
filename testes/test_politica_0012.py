@@ -748,3 +748,54 @@ def test_modo_biblioteca(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert "fornada-bib" in herdada.aviso
     assert os.readlink(raiz / "current") == res.digest
 
+
+_PAPEIS_ANTIGOS = ("casa_leitor_porta", "casa_leitor_motor")
+
+
+def _arvore_no_ar(familia: str, variavel: str, marco: str) -> Path:
+    """A árvore da família no ar (ou a de `variavel`), conferida pelo caminho `marco` dentro dela."""
+    for candidata in (os.environ.get(variavel), f"/opt/platafirma/current/{familia}"):
+        if candidata and (Path(candidata) / marco).exists():
+            return Path(candidata)
+    pytest.fail(f"árvore de {familia} ausente: defina {variavel} ou promova a família")
+
+
+def _sem_comentario_sql(texto: str) -> str:
+    return "\n".join(linha.split("--", 1)[0] for linha in texto.splitlines())
+
+
+def test_papeis_antigos_recusados() -> None:
+    """Só pf_leitor_ro lê o fichário: os papéis antigos saem do banco, dos segredos e de quem os usava."""
+    init = _arvore_no_ar("conhecimento", "PF_CONHECIMENTO_RAIZ", "casa-db/init") / "casa-db" / "init"
+    leitores = _sem_comentario_sql((init / "002_leitores.sql").read_text(encoding="utf-8"))
+    revoga = _sem_comentario_sql((init / "003_revoga_leitores_antigos.sql").read_text(encoding="utf-8"))
+    assert "pf_leitor_ro" in leitores
+    for papel in _PAPEIS_ANTIGOS:
+        assert papel not in leitores, f"002 ainda cria ou confere {papel}"
+        assert papel in revoga, f"003 não remove {papel}"
+    # o 003 tira o login, a conexão, as sessões, os privilégios e os objetos antes de remover o papel
+    for passo in ("NOLOGIN", "REVOKE CONNECT", "pg_terminate_backend", "REVOKE ALL PRIVILEGES", "DROP OWNED BY",
+                  "DROP ROLE IF EXISTS"):
+        assert passo in revoga, passo
+    # o aceite falha se algum papel antigo sobrar em pg_roles
+    assert "papel antigo ainda presente" in revoga
+
+    # o armário de chaves não guarda mais as senhas deles, e `seg segredo listar` não as mostra
+    armario = _arvore_no_ar("core", "PF_CORE_RAIZ", "deploy/armario-de-chaves.yaml") / "deploy" / "armario-de-chaves.yaml"
+    texto_armario = armario.read_text(encoding="utf-8")
+    for segredo in ("CASA_LEITOR_PORTA_PASSWORD", "CASA_LEITOR_MOTOR_PASSWORD"):
+        assert segredo not in texto_armario, f"{segredo} ainda no armário de chaves"
+
+    # e nenhum código do harness autentica com eles
+    achados: list[str] = []
+    for pasta in ("bin", "lib", "borda", "registro", "deploy"):
+        base = RAIZ_HARNESS / pasta
+        if not base.is_dir():
+            continue
+        for arq in base.rglob("*"):
+            if not arq.is_file() or "__pycache__" in arq.parts:
+                continue
+            txt = arq.read_text(encoding="utf-8", errors="ignore")
+            achados += [f"{arq.relative_to(RAIZ_HARNESS)}: {p}" for p in _PAPEIS_ANTIGOS if p in txt]
+    assert achados == [], f"papel antigo ainda referenciado: {achados}"
+
