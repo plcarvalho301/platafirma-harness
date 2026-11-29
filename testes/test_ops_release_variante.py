@@ -64,6 +64,22 @@ def test_release_escritas_saem_2_com_ops_em_proximo_com_e_sem_porta(
     assert erro["proximo"].startswith(prefixo_proximo)
 
 
+def test_dt1520_release_promover_ensaio_nao_sugere_flag_inexistente_em_ops() -> None:
+    """`release promover ... --ensaio` devolve `ops promover` sem `--ensaio` em `proximo` (DT #1520)."""
+    r = _rodar(BIN_RELEASE, "promover", "platafirma-casa", "52acdf6b", "--ensaio")
+    assert r.returncode == SAIDA_USO, (r.stdout, r.stderr)
+    assert r.stdout == ""
+    erro = _extrair_recusa(r.stderr)
+    assert erro["codigo"] == "variante-em-escrita"
+    assert erro["proximo"] == "ops promover platafirma-casa 52acdf6b"
+    assert "--ensaio" not in erro["proximo"]
+
+    r_so_ensaio = _rodar(BIN_RELEASE, "promover", "--ensaio")
+    assert r_so_ensaio.returncode == SAIDA_USO
+    erro_so = _extrair_recusa(r_so_ensaio.stderr)
+    assert erro_so["proximo"] == "ops promover"
+
+
 def test_release_leitura_executa_com_aviso_do_sucessor_em_stderr(tmp_path: Path) -> None:
     """Leituras pela variante `release` executam com saída 0, stdout íntegro e aviso em stderr."""
     rel_raiz = tmp_path / "opt"
