@@ -1225,7 +1225,7 @@ cmd_listar() {
   return 0
 }
 
-# Incidente #4433: leitura delegada ao núcleo único `lib/leitura` (`ler_arquivo`), sem paginação própria.
+# Incidente #4433: leitura delegada ao fatiador único `cliente_io.fatiar`, sem paginação própria.
 cmd_ler() {
   local repo="" caminho=""
   local -a ler_args=()

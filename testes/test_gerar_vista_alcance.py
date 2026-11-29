@@ -14,8 +14,8 @@ RAIZ = Path(__file__).resolve().parents[1]
 if str(RAIZ / "lib") not in sys.path:
     sys.path.insert(0, str(RAIZ / "lib"))
 
-from escrita.portao import carregar_vista_alcance as carregar_vista_escrita
-from leitura.resolvedor import carregar_vista_alcance as carregar_vista_leitura
+# Os carregadores do leitor e do escritor provam a vista publicada em
+# platafirma-leitor-escritor@testes/test_vista_alcance_compat.py desde a extração (#4515).
 from verificador.portoes import carregar_vista_verificar
 from vista_alcance import gerar
 
@@ -87,34 +87,15 @@ def test_compila_vista_alcance_e_mantem_compatibilidade_com_portoes(tmp_path: Pa
     assert bruto["procedencia"]["digest"] == res.digest
     assert "nova-classe-futura" in bruto["casa"]["classes_legadas_escrita"]
 
-    vista_e = carregar_vista_escrita(
-        caminho_porta_yaml=arvore / "registro" / "porta.yaml",
-        caminho_vista_yaml=arq,
-    )
-    vista_l = carregar_vista_leitura(
-        registro_porta=arvore / "registro" / "porta.yaml",
-        caminho_vista_yaml=arq,
-    )
     vista_v = carregar_vista_verificar(arq)
 
-    # Classes alvo do incidente #4498 e classe futura alcançadas em casa e ontologia
+    # Classes alvo do incidente #4498 e classe futura entram em casa; reservadas e calculadas ficam fora
+    casa = bruto["casa"]
+    em_casa = {c for lista in casa["capacidades"].values() for c in lista} | set(casa["classes_legadas_escrita"])
     for cls in ("modelo", "embedder", "indice", "host", "componente", "nova-classe-futura"):
-        assert cls in vista_e.verbos["casa"].classes
-        assert cls in vista_e.verbos["ontologia"].classes
-
-    # componente preserva morada banco em casa e git em repo
-    assert vista_e.spec_para("casa", "componente").morada == "banco"
-    assert vista_e.spec_para("repo", "componente").morada == "git"
-
-    # Classes reservadas, não-instanciáveis fora das capacidades de casa e calculadas de eventos ficam fora
+        assert cls in em_casa, cls
     for excluida in ("segredo", "card", "story", "trabalho", "deriva"):
-        assert excluida not in vista_e.verbos["casa"].classes
-    assert vista_e.verbo_dono("story") == "tarefas"
-    assert vista_e.verbo_dono("segredo") == "seg"
-
-    # Leitura de ontologia não amplia além de casa.capacidades (`ato` segue fora de ontologia ler)
-    assert "ato" not in vista_l.alcance_verbo["ontologia"]
-    assert "tipo-de-ligacao" in vista_l.alcance_verbo["ontologia"]
+        assert excluida not in em_casa, excluida
 
     # Bloco verificar preservado
     assert "casa" in vista_v.verbos_aceitam
