@@ -1,7 +1,4 @@
 # Lista de portão da chave suite: caminhos relativos a lib/suite/testes/.
+# Corte do dono (29/11/2026): removidos arquivos redundantes; o resto está no histórico do git.
 # Raio: `<arquivo> | <glob> <glob>...`, globs relativos à raiz do repositório.
-test_dt1338_portao_documento.py | lib/suite/** registro/venvs.json
-test_dt1331_veredito_sem_suite.py | lib/suite/** registro/venvs.json
 test_suite_jurado_e_laudo.py | lib/suite/**
-test_parada_do_caso.py | lib/suite/**
-test_laudo_paciencia.py | lib/suite/**
