@@ -1225,6 +1225,8 @@ def _montar_ambiente_porta_dev(
     elif (atalhos / "leitor-escritor").is_dir():
         py_paths.append(str(atalhos / "leitor-escritor"))
     py_paths.append(str(arvore_porta))
+    if (arvore_porta / "lib").is_dir():
+        py_paths.append(str(arvore_porta / "lib"))
     if core_dir.is_dir() and core_dir != arvore_porta:
         py_paths.append(str(core_dir))
     if (harness_dir / "lib").is_dir():

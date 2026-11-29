@@ -208,19 +208,28 @@ def declarantes_de_jobs(release):
                 decl.setdefault(nome, "core@deploy/units-da-instancia.json: " + onde.split(" — ")[0])
     except (OSError, ValueError) as e:
         faltas.append(f"core@deploy/units-da-instancia.json ilegivel: {e}")
-    setup_le = os.path.join(release, "leitor-escritor", "deploy", "setup-leitor.sh")
-    if os.path.isfile(setup_le):
-        for nome in ("leitor.socket", "leitor.service", "leitor-extrator.socket", "leitor-extrator@.service"):
-            decl[nome] = "leitor-escritor@deploy/setup-leitor.sh"
-    setup_esc = os.path.join(release, "leitor-escritor", "deploy", "setup-escritor.sh")
-    if os.path.isfile(setup_esc):
-        for nome in ("escritor.socket", "escritor.service"):
-            decl[nome] = "leitor-escritor@deploy/setup-escritor.sh"
-    setup_porta = os.path.join(release, "porta", "deploy", "setup-ops.sh")
-    if os.path.isfile(setup_porta):
-        for nome in ("porta.service", "cloudflared-porta.service"):
-            decl[nome] = "porta@deploy/setup-ops.sh"
+    _declarar_instaladores_das_stacks(release, decl)
     return decl, esperados, faltas
+
+
+_INSTALADORES_DAS_STACKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "leitor-escritor",
+        "deploy/setup-leitor.sh",
+        ("leitor.socket", "leitor.service", "leitor-extrator.socket", "leitor-extrator@.service"),
+    ),
+    ("leitor-escritor", "deploy/setup-escritor.sh", ("escritor.socket", "escritor.service")),
+    ("porta", "deploy/setup-ops.sh", ("porta.socket", "porta.service", "porta-tunel.service")),
+    ("porta", "deploy/setup-ops-healthcheck.sh", ("porta-saude.service", "porta-saude.timer")),
+)
+
+
+def _declarar_instaladores_das_stacks(release: str, decl: dict[str, str]) -> None:
+    for atalho, rel_setup, nomes in _INSTALADORES_DAS_STACKS:
+        if os.path.isfile(os.path.join(release, atalho, *rel_setup.split("/"))):
+            origem = f"{atalho}@{rel_setup}"
+            for nome in nomes:
+                decl[nome] = origem
 
 
 def fichas_de_automacao(bin_irmaos):
