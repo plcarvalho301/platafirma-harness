@@ -31,6 +31,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -45,6 +46,9 @@ REGISTROS_NA_BORDA = ("cloudflared_tunnel_tunnel_register_success",)
 _ENDERECOS_LOCAIS = {"0100007F", "00000000", "00000000000000000000000001000000", "00000000000000000000000000000000"}
 _ESTADO_LISTEN = "0A"
 _COLUNAS_DA_TABELA_DE_SOCKETS = 10
+_MIN_COLUNAS_UID = 2
+_INDICE_STARTTIME_STAT = 19
+_TOLERANCIA_INICIO_S = 15.0
 _REDE_ERROS = (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException, ValueError)
 TIMEOUT_DO_SYSTEMD_S = 10
 TIMEOUT_DO_DOCKER_S = 15
@@ -168,13 +172,201 @@ def portas_em_escuta(pid: int, proc: Path) -> list[int]:
     return sorted(portas)
 
 
-def ler_tunel_da_unit(unit: str, proc: Path, *, sistema: bool = False) -> dict:
-    """O túnel que roda numa unit: acha a porta pelo socket do processo e lê o cloudflared que responde nela."""
-    pid = pid_da_unit(unit, sistema=sistema)
-    ultimo = None
-    for porta in portas_em_escuta(pid, proc):
+def _uid_do_pid(pid: int, proc: Path) -> str | None:
+    """UID real do processo em /proc/<pid>/status (legível sem root)."""
+    try:
+        for linha in (proc / str(pid) / "status").read_text(encoding="utf-8").splitlines():
+            if linha.startswith("Uid:"):
+                partes = linha.split()
+                if len(partes) >= _MIN_COLUNAS_UID:
+                    return partes[1]
+    except OSError:
+        return None
+    return None
+
+
+def _inicio_do_pid(pid: int, proc: Path) -> float | None:
+    """Instante de início (epoch UTC em segundos) do processo via /proc/<pid>/stat + /proc/stat."""
+    try:
+        stat_txt = (proc / str(pid) / "stat").read_text(encoding="utf-8")
+        pos = stat_txt.rfind(")")
+        if pos < 0:
+            return None
+        campos = stat_txt[pos + 2:].split()
+        if len(campos) <= _INDICE_STARTTIME_STAT:
+            return None
+        start_ticks = int(campos[_INDICE_STARTTIME_STAT])
+        btime = None
+        for linha in (proc / "stat").read_text(encoding="utf-8").splitlines():
+            if linha.startswith("btime "):
+                btime = int(linha.split()[1])
+                break
+        if btime is None:
+            return None
+        clk = os.sysconf("SC_CLK_TCK")
+        return float(btime) + (start_ticks / float(clk))
+    except (OSError, ValueError):
+        return None
+
+
+def _metrica_na_cmdline(pid: int, proc: Path) -> str | None:
+    """Extrai `--metrics <host:porta>` da linha de comando em /proc/<pid>/cmdline, se presente."""
+    try:
+        args = [a.decode("utf-8", "replace") for a in (proc / str(pid) / "cmdline").read_bytes().split(b"\x00") if a]
+    except OSError:
+        return None
+    bruto = None
+    for i, a in enumerate(args):
+        if a == "--metrics" and i + 1 < len(args):
+            bruto = args[i + 1]
+            break
+        if a.startswith("--metrics="):
+            bruto = a.split("=", 1)[1]
+            break
+    if not bruto:
+        return None
+    host, sep, porta = bruto.rpartition(":")
+    if not sep or not porta.isdigit():
+        return None
+    if host in ("", "localhost", "0.0.0.0", "::", "[::]"):
+        host = "127.0.0.1"
+    return f"{host}:{porta}"
+
+
+def _portas_listen_por_uid(proc: Path, uid: str | None) -> list[int]:
+    """Portas TCP em LISTEN no loopback em /proc/net/tcp{,6} (legíveis sem root), filtradas por UID."""
+    portas: set[int] = set()
+    for tabela in ("net/tcp", "net/tcp6"):
         try:
-            return {**ler_cloudflared(f"127.0.0.1:{porta}"), "pid": pid}
+            linhas = (proc / tabela).read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            continue
+        for linha in linhas:
+            campos = linha.split()
+            if len(campos) < _COLUNAS_DA_TABELA_DE_SOCKETS or campos[3] != _ESTADO_LISTEN:
+                continue
+            if uid is not None and campos[7] != uid:
+                continue
+            endereco, _, porta_hex = campos[1].rpartition(":")
+            if endereco in _ENDERECOS_LOCAIS:
+                try:
+                    portas.add(int(porta_hex, 16))
+                except ValueError:
+                    continue
+    return sorted(portas)
+
+
+def _sondar_cloudflared_porta(porta: int, timeout_s: float) -> tuple[int, dict, float | None] | None:
+    """Sonda uma porta loopback para confirmar se é o servidor de métricas de um cloudflared."""
+    endereco = f"127.0.0.1:{porta}"
+    abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        try:
+            with abridor.open(f"http://{endereco}/ready", timeout=timeout_s) as r:
+                corpo = r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            corpo = e.read().decode("utf-8", "replace")
+        pronto = json.loads(corpo)
+    except _REDE_ERROS:
+        return None
+    if not isinstance(pronto, dict):
+        return None
+    try:
+        with abridor.open(f"http://{endereco}/metrics", timeout=timeout_s) as r:
+            texto = r.read().decode("utf-8", "replace")
+    except _REDE_ERROS:
+        return None
+    if "cloudflared_tunnel_" not in texto:
+        return None
+    conexoes = pronto.get("readyConnections")
+    if conexoes is None:
+        conexoes = valor_da_metrica(texto, CONEXOES_NA_BORDA)
+    if conexoes is None:
+        return None
+    registros = valor_da_metrica(texto, REGISTROS_NA_BORDA)
+    inicio_s = valor_da_metrica(texto, ("process_start_time_seconds",))
+    leitura = {
+        "conexoes_borda": int(conexoes),
+        "reconexoes_acumuladas": None if registros is None else int(registros),
+        "metrica": endereco,
+    }
+    return porta, leitura, inicio_s
+
+
+def _porta_do_endereco(endereco: str) -> int | None:
+    _, sep, porta_s = endereco.rpartition(":")
+    if sep and porta_s.isdigit():
+        return int(porta_s)
+    return None
+
+
+def _descobrir_cloudflared_sem_fd(pid: int, proc: Path, portas_excluidas: set[int]) -> dict:
+    """Descobre o endpoint de métricas do cloudflared sem ler /proc/<pid>/fd (units root)."""
+    addr_cmd = _metrica_na_cmdline(pid, proc)
+    if addr_cmd:
+        leitura = ler_cloudflared(addr_cmd)
+        p_cmd = _porta_do_endereco(addr_cmd)
+        if p_cmd is not None:
+            portas_excluidas.add(p_cmd)
+        return {**leitura, "pid": pid}
+
+    uid = _uid_do_pid(pid, proc)
+    inicio_pid = _inicio_do_pid(pid, proc)
+    candidatas = [p for p in _portas_listen_por_uid(proc, uid) if p not in portas_excluidas]
+    if not candidatas:
+        raise eixos.ErroDeLeitura("sem_porta_em_escuta", f"{proc}/{pid}")
+
+    timeout_sonda = min(_timeout(), 1.5)
+    with ThreadPoolExecutor(max_workers=min(8, len(candidatas))) as pool:
+        achados = [r for r in pool.map(lambda p: _sondar_cloudflared_porta(p, timeout_sonda), candidatas) if r is not None]
+    if not achados:
+        raise eixos.ErroDeLeitura("metrica_fora", f"cloudflared pid {pid}")
+
+    escolhido = None
+    if inicio_pid is not None:
+        com_tempo = [a for a in achados if a[2] is not None and abs(a[2] - inicio_pid) <= _TOLERANCIA_INICIO_S]
+        if com_tempo:
+            escolhido = min(com_tempo, key=lambda a: abs(a[2] - inicio_pid))
+    if escolhido is None and len(achados) == 1:
+        escolhido = achados[0]
+    if escolhido is None:
+        raise eixos.ErroDeLeitura("metrica_ambigua", f"cloudflared pid {pid}")
+
+    porta_esc, leitura_esc, _ = escolhido
+    portas_excluidas.add(porta_esc)
+    return {**leitura_esc, "pid": pid}
+
+
+def ler_tunel_da_unit(
+    unit: str,
+    proc: Path,
+    *,
+    sistema: bool = False,
+    portas_excluidas: set[int] | None = None,
+    env_metrica: str | None = None,
+) -> dict:
+    """O túnel que roda numa unit: acha a porta pelo socket do processo (ou sem /proc/<pid>/fd para root)."""
+    pid = pid_da_unit(unit, sistema=sistema)
+    excluidas = portas_excluidas if portas_excluidas is not None else set()
+    if env_metrica and os.environ.get(env_metrica):
+        addr = os.environ[env_metrica]
+        leitura = ler_cloudflared(addr)
+        p = _porta_do_endereco(addr)
+        if p is not None:
+            excluidas.add(p)
+        return {**leitura, "pid": pid}
+    try:
+        portas = portas_em_escuta(pid, proc)
+    except eixos.ErroDeLeitura as e:
+        if e.causa == "fd_ilegivel":
+            return _descobrir_cloudflared_sem_fd(pid, proc, excluidas)
+        raise
+    ultimo = None
+    for porta in portas:
+        try:
+            leitura = {**ler_cloudflared(f"127.0.0.1:{porta}"), "pid": pid}
+            excluidas.add(porta)
+            return leitura
         except eixos.ErroDeLeitura as e:
             ultimo = e
     raise ultimo or eixos.ErroDeLeitura("metrica_fora", f"cloudflared pid {pid}")
@@ -222,33 +414,73 @@ def _endereco_borda_metrica() -> str:
 
 def _ler_os_tuneis(proc: Path) -> tuple[list[tuple[str, str | None, dict]], list[dict]]:
     """(lidos, falhos): cada túnel lido como (nome, unit ou None, leitura); cada um que não leu, a linha dele."""
-    unidades = (("ops", os.environ.get("INFRA_REDE_UNIT_OPS", "porta-tunel.service"), True),
-                ("recuperacao", os.environ.get("INFRA_REDE_UNIT_RECUPERACAO", "recuperacao-tunnel.service"), True))
     lidos, falhos = [], []
-    for nome, unit, sistema in unidades:
-        try:
-            lidos.append((nome, unit, ler_tunel_da_unit(unit, proc, sistema=sistema)))
-        except eixos.ErroDeLeitura as e:
-            falhos.append({"tunel": nome, "estado_leitura": "nao_consegui_olhar", "causa": e.causa, "fonte": e.fonte})
+    portas_usadas: set[int] = set()
+
+    # Resolve o túnel da borda (wiki) primeiro para excluir a porta dele ao sondar units root.
     try:
-        lidos.append(("wiki", None, ler_cloudflared(_endereco_borda_metrica())))
+        addr_wiki = _endereco_borda_metrica()
+        porta_wiki = _porta_do_endereco(addr_wiki)
+        if porta_wiki is not None:
+            portas_usadas.add(porta_wiki)
+        lidos.append(("wiki", None, ler_cloudflared(addr_wiki)))
     except eixos.ErroDeLeitura as e:
         falhos.append({"tunel": "wiki", "estado_leitura": "nao_consegui_olhar", "causa": e.causa, "fonte": e.fonte})
+
+    unidades = (
+        ("ops", os.environ.get("INFRA_REDE_UNIT_OPS", "porta-tunel.service"), True, "INFRA_REDE_OPS_METRICA"),
+        ("recuperacao", os.environ.get("INFRA_REDE_UNIT_RECUPERACAO", "recuperacao-tunnel.service"), True, "INFRA_REDE_RECUPERACAO_METRICA"),
+    )
+    for nome, unit, sistema, env_metrica in unidades:
+        try:
+            lidos.append((
+                nome,
+                unit,
+                ler_tunel_da_unit(
+                    unit,
+                    proc,
+                    sistema=sistema,
+                    portas_excluidas=portas_usadas,
+                    env_metrica=env_metrica,
+                ),
+            ))
+        except eixos.ErroDeLeitura as e:
+            falhos.append({"tunel": nome, "estado_leitura": "nao_consegui_olhar", "causa": e.causa, "fonte": e.fonte})
     return lidos, falhos
 
 
-def _linhas_dos_tuneis(lidos: list[tuple[str, str | None, dict]], porta: dict | None) -> list[dict]:
-    """A linha de cada túnel lido, com a medida da porta no `ops` (a latência de fora é só dele)."""
+def _aplicar_porta(linha: dict, porta: dict | None) -> dict:
+    if porta is None:
+        return linha
+    if porta["estado_leitura"] == "lida":
+        linha.update(
+            latencia_externa_ms=porta["latencia_externa_ms"],
+            dur_ms_porta=porta["dur_ms_porta"],
+            erros_transporte=porta["erros_transporte"],
+            erro_verbo=porta["erro_verbo"],
+        )
+    else:
+        linha["porta_nao_lida"] = porta["causa"]
+    return linha
+
+
+def _linhas_dos_tuneis(
+    lidos: list[tuple[str, str | None, dict]],
+    falhos: list[dict],
+    porta: dict | None,
+) -> list[dict]:
+    """A linha de cada túnel (lido ou falho), aplicando a medida da porta ao `ops` mesmo se o túnel falhou."""
     linhas = []
     for nome, _, leitura in lidos:
         linha = {"tunel": nome, "estado_leitura": "lida", "causa": None, **leitura,
                  "latencia_externa_ms": None, "dur_ms_porta": None, "erros_transporte": None}
-        if nome == "ops" and porta is not None:
-            if porta["estado_leitura"] == "lida":
-                linha.update(latencia_externa_ms=porta["latencia_externa_ms"], dur_ms_porta=porta["dur_ms_porta"],
-                             erros_transporte=porta["erros_transporte"], erro_verbo=porta["erro_verbo"])
-            else:
-                linha["porta_nao_lida"] = porta["causa"]
+        if nome == "ops":
+            _aplicar_porta(linha, porta)
+        linhas.append(linha)
+    for falha in falhos:
+        linha = dict(falha)
+        if linha.get("tunel") == "ops":
+            _aplicar_porta(linha, porta)
         linhas.append(linha)
     return linhas
 
@@ -272,8 +504,8 @@ def _consumidores(lidos: list[tuple[str, str | None, dict]]) -> list[dict]:
 
 def medir() -> dict:
     lidos, falhos = _ler_os_tuneis(Path(os.environ.get("INFRA_PROC", "/proc")))
-    porta = porta_pela_sonda() if any(nome == "ops" for nome, _, _ in lidos) else None
-    tuneis = sorted([*_linhas_dos_tuneis(lidos, porta), *falhos], key=lambda t: eixos.TUNEIS.index(t["tunel"]))
+    porta = porta_pela_sonda()
+    tuneis = sorted(_linhas_dos_tuneis(lidos, falhos, porta), key=lambda t: eixos.TUNEIS.index(t["tunel"]))
     try:
         consumidores = _consumidores(lidos)
     except eixos.ErroDeLeitura as e:

@@ -251,6 +251,88 @@ if isinstance(e, str) and e:
   printf '%s' "$url"
 }
 
+# familia_do_repo <nome> <clone_dir> -- resolve o nome da familia declarada em registro/familias.json
+# para o proximo `release promover <familia> <sha>`, mesmo quando o clone/repositorio tem outro nome
+# (ex.: platafirma-casa-espelho -> platafirma-casa).
+familia_do_repo() {
+  local base="${1%%@*}" clone_dir="${2:-}"
+  local reg="${PLATAFIRMA_FAMILIAS:-$PLATAFIRMA_RELEASE/harness/registro/familias.json}"
+  if [ ! -r "$reg" ]; then
+    reg="$(dirname "$(readlink -f "$0")")/../registro/familias.json"
+  fi
+  [ -r "$reg" ] || { printf '%s' "$base"; return 0; }
+  local origem=""
+  if [ -n "$clone_dir" ] && [ -e "$clone_dir/.git" ]; then
+    origem="$("$GIT" -C "$clone_dir" remote get-url origin 2>/dev/null || true)"
+  fi
+  local fam
+  fam="$(python3 - "$reg" "$base" "$origem" <<'PY' 2>/dev/null
+import json, sys
+
+reg, base, origem = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    d = json.load(open(reg, encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+if isinstance(d, dict) and isinstance(d.get("familias"), (dict, list)):
+    d = d["familias"]
+
+def _norm_url(u: str) -> str:
+    s = (u or "").strip().rstrip("/")
+    if s.endswith(".git"):
+        s = s[:-4]
+    return s.lower()
+
+pares: list[tuple[str, str]] = []
+if isinstance(d, dict):
+    for k, v in d.items():
+        if isinstance(v, dict):
+            u = v.get("url") or v.get("forge") or v.get("origem") or ""
+        elif isinstance(v, str):
+            u = v
+        else:
+            u = ""
+        pares.append((str(k), str(u)))
+elif isinstance(d, list):
+    for x in d:
+        if isinstance(x, dict):
+            k = x.get("familia") or x.get("nome") or x.get("repo") or ""
+            u = x.get("url") or x.get("forge") or x.get("origem") or ""
+            if k:
+                pares.append((str(k), str(u)))
+
+chaves = {k for k, _ in pares}
+if base in chaves:
+    print(base)
+    sys.exit(0)
+
+origem_n = _norm_url(origem)
+if origem_n:
+    for k, u in pares:
+        if u and _norm_url(u) == origem_n:
+            print(k)
+            sys.exit(0)
+
+base_l = base.lower()
+for k, u in pares:
+    if u:
+        ult = _norm_url(u).rsplit("/", 1)[-1]
+        if ult == base_l:
+            print(k)
+            sys.exit(0)
+
+if base.endswith("-espelho") and base[:-len("-espelho")] in chaves:
+    print(base[:-len("-espelho")])
+    sys.exit(0)
+PY
+)"
+  if [ -n "$fam" ]; then
+    printf '%s' "$fam"
+  else
+    printf '%s' "$base"
+  fi
+}
+
 # chave_de <card> <slug> -- nome da pasta sob wt/<repo>/<cadeira>/ para este card/slug,
 # igual ao sufixo do ramo fabrica/<...> (card:3149 passo 3; exemplo do card: wt/demo/ti/42-x).
 chave_de() {
@@ -1628,7 +1710,8 @@ ato_sincronizar() {
       printf 'sincronizado: main = %s (de %s); origin/main = %s [lido do forge]\n' \
         "${head:0:7}" "$ramo" "${fsha:0:7}"
     fi
-    printf 'próximo: release promover %s %s\n' "${nome%%@*}" "$head"
+    local fam_promover; fam_promover="$(familia_do_repo "${nome%%@*}" "$c")"
+    printf 'próximo: release promover %s %s\n' "$fam_promover" "$head"
     return 0
   fi
   [ "$rc" -eq 5 ] && morre "indeterminavel: empurrei? o forge nao respondeu ($fsha)" 5
