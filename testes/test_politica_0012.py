@@ -54,7 +54,11 @@ from projecoes import (  # noqa: E402
 
 
 class _LeitorFalso:
-    """Stub de leitor único que serve lotes YAML por classe e confere o verbo do contexto."""
+    """Stub de leitor único que serve lotes YAML por classe e confere o verbo do contexto.
+
+    A resposta tem a forma do daemon vivo: o lote vem dentro de `resultado`, com as fichas em `fichas` e, no lote de
+    `shape`, as classes em `classes`.
+    """
 
     def __init__(self, fornada: str, fichas_por_classe: dict[str, list[dict[str, Any]]]) -> None:
         self.fornada = fornada
@@ -64,12 +68,15 @@ class _LeitorFalso:
     def ler_fichas_da_classe(self, ctx: Any, classe: str) -> dict[str, Any]:
         self.chamadas.append((str(getattr(ctx, "verbo", "")), classe))
         itens = self.fichas_por_classe.get(classe, [])
+        corpo = {"classes": itens} if classe == "shape" else {"classe": classe, "fichas": itens}
         return {
             "ok": True,
-            "forma": "ler_fichas_da_classe",
-            "classe": classe,
-            "versao": self.fornada,
-            "yaml": yaml.safe_dump(itens, allow_unicode=True, sort_keys=False),
+            "exit_code": 0,
+            "resultado": {
+                "classe": classe,
+                "versao": self.fornada,
+                "yaml": yaml.safe_dump(corpo, allow_unicode=True, sort_keys=False),
+            },
         }
 
 
@@ -630,6 +637,33 @@ def test_promocao_sem_banco(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
     origens = mod_borda.origens_das_telas(str(raiz / "current" / "telas.json"))()
     assert origens == ("https://tarefas.platafirma.org",)
+
+
+def test_leitura_banco_sem_copia() -> None:
+    """Motor, cadência, abertura de sessão e stacks leem pelo leitor: sem cópia manual e sem papel de banco próprio."""
+    copias = ("motor-instancias", "cadencia-eixos")
+    for nome in copias:
+        assert not (RAIZ_HARNESS / "registro" / f"{nome}.json").exists(), nome
+    papeis = ("casa_leitor_porta", "casa_leitor_motor", "CASA_LEITOR_PORTA")
+    achados: list[str] = []
+    for pasta in ("bin", "lib", "borda", "registro"):
+        for arq in (RAIZ_HARNESS / pasta).rglob("*"):
+            if not arq.is_file() or "__pycache__" in arq.parts:
+                continue
+            txt = arq.read_text(encoding="utf-8", errors="ignore")
+            achados += [f"{arq.relative_to(RAIZ_HARNESS)}: {t}" for t in (*copias, *papeis) if t in txt]
+    assert achados == [], f"cópia manual ou papel antigo ainda referenciados: {achados}"
+
+    # a leitura passa pelo ClienteLeitor, e leitor fora sai 3 nomeando o leitor
+    import fichas_operacionais
+
+    assert fichas_operacionais.LeitorIndisponivel.saida == 3
+    fonte = (RAIZ_HARNESS / "lib" / "fichas_operacionais.py").read_text(encoding="utf-8")
+    assert "cliente_io.leitor import ClienteLeitor" in fonte
+    peca = json.loads((RAIZ_HARNESS / "registro" / "pecas.json").read_text(encoding="utf-8"))
+    assert "ambiente" not in peca["persona"]
+    assert "ambiente" not in peca["casa-leitura"]
+    assert peca["casa"]["ambiente"] == "banco-casa"
 
 
 def test_acervo_stack_sem_uso() -> None:

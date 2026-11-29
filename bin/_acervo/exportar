@@ -11,7 +11,7 @@ A cadeia (guia de evolucao da ontologia, §7) tem dois elos e nao para no meio:
 Onde roda: o CODIGO e o da bancada de `platafirma-conhecimento` da sessao que chamou
 (wt/<repo>/<sessao>, senao wt/<repo>/<cadeira>, senao o clone), para o export sair coerente
 com o gerador da mesma versao. O PYTHON e o venv da release (venv de bancada nunca e
-runtime) e o AMBIENTE e o da ingestao declarado em registro/motor-instancias.json — o mesmo
+runtime) e o AMBIENTE e o da ingestao declarado na ficha motor:rag (leitor unico) — o mesmo
 que `motor rag indexar` usa. Nao ha plano seco: o ato so grava arquivo derivado na bancada,
 que se le e se desfaz no git; o banco nao se toca.
 
@@ -26,10 +26,10 @@ from pathlib import Path
 _ARVORE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ARVORE / "lib"))
 import raizes  # noqa: E402
+import fichas_operacionais  # noqa: E402  (a ficha do motor pelo leitor unico, politica 0012)
 
 REPO = "platafirma-conhecimento"
 ATO = "exportar"   # o nome nas mensagens
-REG = os.environ.get("PF_MOTOR_REG") or str(_ARVORE / "registro" / "motor-instancias.json")
 CANON_INSTANCIA = "/srv/platafirma/casa/"
 DOCKER_HOST = "unix:///run/user/1001/docker.sock"  # o mesmo do bin/motor
 # referência do verbo (mesmo SPEC de bin/acervo)
@@ -155,10 +155,12 @@ def ambiente_da_ingestao() -> dict:
     O banco e o publicado em 127.0.0.1:5432 pelo compose (default do settings).
     """
     try:
-        with open(REG, encoding="utf-8") as f:
-            inst = json.load(f)["rag"]
-    except (OSError, KeyError, ValueError) as e:
-        morre(f"registro de motor ilegivel ({REG}): {e}")
+        ficha = fichas_operacionais.ler_ficha("motor:rag")
+    except fichas_operacionais.LeitorIndisponivel as e:
+        morre(str(e))
+    if ficha is None:
+        morre("a ficha motor:rag nao existe no fichario")
+    inst = fichas_operacionais.instancia_do_motor(ficha)
     valor = inst.get("env_da_ingestao", "")
     caminho = (raizes.instancia() / valor[len(CANON_INSTANCIA):]
                if valor.startswith(CANON_INSTANCIA) else None)

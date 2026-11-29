@@ -1,14 +1,19 @@
 '''lib/ambiente_banco.py — resolve credenciais de leitura do banco e parâmetros de execução de stack.'''
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-_ARVORE = Path(__file__).resolve().parents[1]
 CANON_INSTANCIA = '/srv/platafirma/casa/'
+
+def _fichas():
+    try:
+        import fichas_operacionais
+    except ImportError:
+        from lib import fichas_operacionais
+    return fichas_operacionais
 
 def _obter_docker_host() -> str:
     return os.environ.get('DOCKER_HOST', 'unix:///run/user/1001/docker.sock')
@@ -48,16 +53,18 @@ def _env_do_container(container: str) -> dict[str, str]:
     except (subprocess.SubprocessError, OSError):
         return {}
 
-def _carregar_registro(reg_path: str, stack: str) -> dict:
-    if not reg_path:
-        return {}
-    caminho = Path(reg_path)
-    try:
-        with open(caminho, encoding='utf-8') as f:
-            dados = json.load(f)
-            return dados.get(stack) or dados.get('rag') or {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+def _carregar_registro(stack: str) -> dict:
+    '''A instância do motor da ficha `motor:<stack>` (ou `motor:rag`), lida pelo leitor único.
+
+    Leitor fora do ar: `LeitorIndisponivel` (saída 3), nomeando o leitor; não há arquivo de cópia.
+    '''
+    fichas_operacionais = _fichas()
+
+    for slug in dict.fromkeys((stack, 'rag')):
+        ficha = fichas_operacionais.ler_ficha(f'motor:{slug}')
+        if ficha is not None:
+            return fichas_operacionais.instancia_do_motor(ficha)
+    return {}
 
 def _resolver_env_ou_cofre(inst: dict, inst_raiz: Path, stack: str) -> dict[str, str]:
     env: dict[str, str] = {}
@@ -82,8 +89,7 @@ def _resolver_env_ou_cofre(inst: dict, inst_raiz: Path, stack: str) -> dict[str,
     return env
 
 def ambiente_da_stack(stack: str = 'rag') -> dict[str, str]:
-    reg_path = os.environ.get('PF_MOTOR_REG') or str(_ARVORE / 'registro' / 'motor-instancias.json')
-    inst = _carregar_registro(reg_path, stack)
+    inst = _carregar_registro(stack)
     inst_raiz = Path(os.environ.get('PLATAFIRMA_INSTANCIA', '/srv/platafirma/casa'))
 
     env = _resolver_env_ou_cofre(inst, inst_raiz, stack)
@@ -102,6 +108,12 @@ def ambiente_da_stack(stack: str = 'rag') -> dict[str, str]:
 
 if __name__ == '__main__':
     stack_arg = sys.argv[1] if len(sys.argv) > 1 else 'rag'
-    env_dict = ambiente_da_stack(stack_arg)
+    fichas_operacionais = _fichas()
+
+    try:
+        env_dict = ambiente_da_stack(stack_arg)
+    except fichas_operacionais.LeitorIndisponivel as e:
+        sys.stderr.write(f'ambiente_banco: {e}\n')
+        raise SystemExit(fichas_operacionais.SAIDA_DEPENDENCIA_INDISPONIVEL) from e
     for chave, val in sorted(env_dict.items()):
         sys.stdout.write(f'{chave}={val}\n')

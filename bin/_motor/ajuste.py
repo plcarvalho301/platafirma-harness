@@ -80,7 +80,7 @@ def ler_geracao(inst: dict, tok: str, particao: str = "biblioteca") -> tuple[dic
     """(resposta da rota, None) ou (None, motivo): ler a geração falhar não derruba a leitura dos ajustes."""
     url = inst.get("ajustes_da_geracao")
     if not url:
-        return None, "a instancia nao declara `ajustes_da_geracao` em motor-instancias.json"
+        return None, "a instancia nao declara `ajustes_da_geracao` na ficha do motor"
     try:
         return chamada_rag.chamar(url, tok, consulta={"particao": particao}), None
     except Falha as f:
@@ -91,7 +91,7 @@ def mudar_geracao(inst: dict, tok: str, chave: str, valor, sujeito: str, fundame
                   particao: str = "biblioteca") -> dict:
     url = inst.get("ajustes_da_geracao")
     if not url:
-        raise Falha(1, "a instancia nao declara `ajustes_da_geracao` em motor-instancias.json")
+        raise Falha(1, "a instancia nao declara `ajustes_da_geracao` na ficha do motor")
     return chamada_rag.chamar(url, tok, {"particao": particao, "chave": chave, "valor": valor,
                                          "sujeito": sujeito, "fundamento": fundamento}, metodo="PUT")
 
@@ -169,7 +169,7 @@ def trabalhos_abertos(inst: dict, tok: str) -> list[dict]:
     réplica). Parado não segura nada; o 409 da API é a rede de baixo."""
     url = inst.get("trabalhos")
     if not url:
-        raise Falha(1, "a instancia nao declara `trabalhos` em motor-instancias.json")
+        raise Falha(1, "a instancia nao declara `trabalhos` na ficha do motor")
     r = chamada_rag.chamar(url, tok)
     return [t for t in (r.get("itens") or []) if t.get("estado") in ("vivo", "indeterminavel")]
 

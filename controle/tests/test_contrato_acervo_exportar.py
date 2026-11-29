@@ -18,6 +18,23 @@ def _carrega(nome):
     return mod
 
 
+def _ficha_do_motor(monkeypatch, enderecos, banco=None):
+    """Leitor falso: a ficha motor:rag que o leitor unico serviria (um valor por atributo)."""
+    import fichas_operacionais
+
+    dados = {"enderecos": [enderecos]}
+    if banco is not None:
+        dados["bancos"] = [{"banco": banco}]
+    ficha = {"chave": "motor:rag", "classe": "motor", "dados": dados, "ligacoes": {"saida": {}, "chegada": {}}}
+    monkeypatch.setattr(fichas_operacionais, "ler_ficha", lambda chave, leitor=None: ficha)
+
+
+def test_exportar_leitor_fora_sai_3_nomeando_o_leitor(tmp_path, monkeypatch):
+    env = {**os.environ, "PF_LEITOR_SOCKET": str(tmp_path / "sem-leitor.sock"), "PLATAFIRMA_INSTANCIA": str(tmp_path)}
+    r = subprocess.run([BIN, "exportar"], capture_output=True, text=True, env=env)
+    assert r.returncode == 3
+
+
 def test_exportar_recusa_argumento():
     r = subprocess.run([BIN, "exportar", "obra"], capture_output=True, text=True)
     assert r.returncode == 2
@@ -49,12 +66,11 @@ def test_exportar_ambiente_cai_no_cofre_so_com_o_do_banco(tmp_path, monkeypatch)
     cofre.mkdir(parents=True)
     for nome, valor in (("POSTGRES_PASSWORD", "x"), ("EMBED_MODEL", "m"), ("ANTHROPIC_API_KEY", "k")):
         (cofre / nome).write_text(valor + "\n")
-    reg = tmp_path / "reg.json"
-    reg.write_text('{"rag": {"stack": "rag", "container": "",'
-                   ' "env_da_ingestao": "/srv/platafirma/casa/deploy/rag/ausente.env"}}')
     monkeypatch.setenv("PLATAFIRMA_INSTANCIA", str(tmp_path))
-    monkeypatch.setenv("PF_MOTOR_REG", str(reg))
-    env = _carrega("exportar").ambiente_da_ingestao()
+    mod = _carrega("exportar")
+    _ficha_do_motor(monkeypatch, {"stack": "rag", "container": "",
+                                  "env_da_ingestao": "/srv/platafirma/casa/deploy/rag/ausente.env"})
+    env = mod.ambiente_da_ingestao()
     assert env == {"POSTGRES_PASSWORD": "x", "EMBED_MODEL": "m"}
 
 
@@ -64,12 +80,12 @@ def test_exportar_cofre_e_o_da_stack_do_banco(tmp_path, monkeypatch):
                                ("rag", "EMBED_MODEL", "m")):
         (tmp_path / "segredos" / stack).mkdir(parents=True, exist_ok=True)
         (tmp_path / "segredos" / stack / nome).write_text(valor + "\n")
-    reg = tmp_path / "reg.json"
-    reg.write_text('{"rag": {"stack": "busca", "container": "", "banco": {"stack": "rag"},'
-                   ' "env_da_ingestao": "/srv/platafirma/casa/deploy/rag/ausente.env"}}')
     monkeypatch.setenv("PLATAFIRMA_INSTANCIA", str(tmp_path))
-    monkeypatch.setenv("PF_MOTOR_REG", str(reg))
-    env = _carrega("exportar").ambiente_da_ingestao()
+    mod = _carrega("exportar")
+    _ficha_do_motor(monkeypatch, {"stack": "busca", "container": "",
+                                  "env_da_ingestao": "/srv/platafirma/casa/deploy/rag/ausente.env"},
+                    banco={"stack": "rag"})
+    env = mod.ambiente_da_ingestao()
     assert env == {"POSTGRES_PASSWORD": "x", "EMBED_MODEL": "m"}
 
 

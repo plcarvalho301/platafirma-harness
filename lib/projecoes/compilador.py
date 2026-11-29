@@ -212,7 +212,8 @@ def _extrair_lista_fichas(texto_yaml: str) -> list[dict[str, Any]]:
     if isinstance(carregado, list):
         return [dict(item) for item in carregado if isinstance(item, Mapping)]
     if isinstance(carregado, Mapping):
-        bruto = carregado.get("fichas")
+        # O lote de `shape` vem em `classes`; o das outras classes, em `fichas`.
+        bruto = carregado.get("fichas") if "fichas" in carregado else carregado.get("classes")
         if isinstance(bruto, list):
             return [dict(item) for item in bruto if isinstance(item, Mapping)]
     return []
@@ -624,8 +625,9 @@ def _ler_classe_pelo_leitor(leitor: Any, ctx: Any, classe: str) -> tuple[str, li
         raise ErroCompilacaoProjecao(
             f"leitor recusou classe {classe!r} por contrato ({codigo or 'recusa'}): {detalhe}"
         )
-    versao = str(resp.get("versao") or resp.get("fornada") or "").strip()
-    yaml_txt = str(resp.get("yaml") or "")
+    corpo = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else resp
+    versao = str(corpo.get("versao") or corpo.get("fornada") or "").strip()
+    yaml_txt = str(corpo.get("yaml") or "")
     return versao, _extrair_lista_fichas(yaml_txt)
 
 

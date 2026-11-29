@@ -58,7 +58,8 @@ tests/test_acervo_exposicao_portao.py | bin/acervo bin/_acervo/curar bin/curar b
 tests/test_contrato_repo_pr_merge.py | bin/repo
 tests/test_repo_regressoes_lote_f.py | bin/repo bin/release
 testes/test_gerar_vista_alcance.py | lib/vista_alcance/** lib/projecoes/** bin/release bin/_ops/_release_lib.sh
-testes/test_politica_0012.py | lib/projecoes/** lib/terceiros_olaria.py lib/vista_alcance/** lib/pipelines/** lib/ajuda/** lib/topologia.py lib/cliente_io/** bin/_acervo/** bin/_release/** bin/_ops/_release_lib.sh borda/**
+testes/test_fichas_operacionais.py | lib/fichas_operacionais.py lib/motor_enderecos.py lib/ambiente_banco.py lib/descanso/publicar.py bin/_metrica/cadencia.py bin/motor bin/sinal bin/tarefas bin/_acervo/exportar registro/pecas.json
+testes/test_politica_0012.py | lib/fichas_operacionais.py registro/pecas.json lib/projecoes/** lib/terceiros_olaria.py lib/vista_alcance/** lib/pipelines/** lib/ajuda/** lib/topologia.py lib/cliente_io/** bin/_acervo/** bin/_release/** bin/_ops/_release_lib.sh borda/**
 tests/test_contrato_ontologia_remendo.py | bin/ontologia bin/_olaria/**
 tests/test_contrato_ontologia_ajuda.py | bin/ontologia bin/casa bin/_olaria/**
 tests/test_dts_clientes_servicos.py | bin/automacao lib/descanso/publicar.py
