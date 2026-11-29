@@ -80,6 +80,30 @@ SUBCOMANDOS_GIT_PERMITIDOS = frozenset({
 })
 
 
+_LINHAS_CABECALHO_COMPONENTE = 12
+
+
+def _componente_do_arquivo(arq: Path) -> str | None:
+    """Lê a linha `# componente: componente:<slug>` do cabeçalho do arquivo, se houver."""
+    try:
+        with arq.open(encoding="utf-8", errors="replace") as fh:
+            linhas = [next(fh, "") for _ in range(_LINHAS_CABECALHO_COMPONENTE)]
+    except OSError:
+        return None
+    for linha in linhas:
+        corpo = linha.strip().lstrip("#").lstrip("/").lstrip("-").strip()
+        if corpo.startswith("componente:"):
+            slug = corpo.split(":", 1)[1].strip().removeprefix("componente:").strip()
+            return f"componente:{slug}" if slug else None
+    return None
+
+
+def _componentes_dos_arquivos(wt: Path, caminhos: Sequence[str]) -> frozenset[str]:
+    """Componentes declarados no cabeçalho dos arquivos commitados (o apagado não conta)."""
+    achados = {_componente_do_arquivo(wt / c) for c in caminhos if (wt / c).is_file()}
+    return frozenset(a for a in achados if a)
+
+
 def _limpar_card(card: str) -> str:
     return card.strip().lstrip("#")
 
@@ -1483,6 +1507,25 @@ class ServicoBancada:
         if self._git_cmd(wt, ["diff", "--cached", "--quiet", "--", *alvos]).returncode == 0:
             return ResultadoOperacao(primeira_linha="nada a commitar", dados={"sha": "", "nada_a_commitar": True})
 
+        # A mudança nasce sem `altera` na abertura; o primeiro commit é que precisa dizer o componente (#4557).
+        componentes: frozenset[str] = frozenset()
+        if card and self.mudancas is not None:
+            limpo_card = _limpar_card(card)
+            componentes = _componentes_dos_arquivos(wt, alvos)
+            if not componentes and not self.mudancas.componentes(repositorio, limpo_card):
+                self._git_cmd(wt, ["reset", "-q", "--", *alvos])
+                raise ErroDev(
+                    1,
+                    "mudanca-sem-componente",
+                    DetalheErro(
+                        onde="dev commitar",
+                        recebido=", ".join(alvos),
+                        regra="O primeiro commit da mudança liga ao menos um componente pela ligação altera.",
+                        cura="Inclua no commit um arquivo com a linha '# componente: componente:<slug>' no cabeçalho.",
+                        proximo=f"dev commitar bancada {repositorio} {limpo_card}",
+                    ),
+                )
+
         msg_final = msg
         if card:
             limpo = _limpar_card(card)
@@ -1499,6 +1542,8 @@ class ServicoBancada:
                 DetalheErro(onde="dev commitar", recebido=commit_p.stderr.strip(), regra="git commit falhou."),
             )
         novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
+        if componentes and card and self.mudancas is not None:
+            self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
         return ResultadoOperacao(
             primeira_linha=novo_sha,
             linhas=(f"arquivos: {len(alvos)}",),

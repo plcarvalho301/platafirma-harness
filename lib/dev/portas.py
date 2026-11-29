@@ -63,6 +63,16 @@ class Mudancas(Protocol):
         """Grava a transição de estado de forma idempotente pelo `pedido` e pelo estado-alvo."""
         ...
 
+    def componentes(self, repositorio: str, card: str) -> frozenset[str]:
+        """Devolve os componentes que a mudança já liga por `altera` (vazio antes do primeiro commit)."""
+        ...
+
+    def ligar_componentes(
+        self, repositorio: str, card: str, componentes: frozenset[str], pedido: str | None = None
+    ) -> frozenset[str]:
+        """Soma componentes à ligação `altera` da mudança e devolve o conjunto gravado."""
+        ...
+
 
 class Passes(Protocol):
     """Porta de leitura pela chave dos passes de guarda e decisões de escape na busca."""

@@ -39,8 +39,11 @@ ENV_GIT_TESTE: dict[str, str] = {
 class DubleMudancas:
     """Dublê em memória da porta `Mudancas` com histórico e falha opcional em `juntada`."""
 
-    def __init__(self, *, falhar_em_juntada: bool = False) -> None:
+    def __init__(self, *, falhar_em_juntada: bool = False, componente_inicial: str | None = "componente:demo") -> None:
         self.estados: dict[tuple[str, str], EstadoMudanca] = {}
+        self.altera: dict[tuple[str, str], frozenset[str]] = {}
+        # Os testes que não tratam do primeiro commit partem de uma mudança já ligada a um componente.
+        self.componente_inicial = componente_inicial
         self.historico: list[tuple[str, str, EstadoMudanca | None, EstadoMudanca, str | None]] = []
         self.falhar_em_juntada = falhar_em_juntada
 
@@ -55,6 +58,18 @@ class DubleMudancas:
         self.estados[(repositorio, card)] = para
         self.historico.append((repositorio, card, de, para, pedido))
         return para
+
+    def componentes(self, repositorio: str, card: str) -> frozenset[str]:
+        padrao = frozenset({self.componente_inicial}) if self.componente_inicial else frozenset()
+        return self.altera.get((repositorio, card), padrao)
+
+    def ligar_componentes(
+        self, repositorio: str, card: str, componentes: frozenset[str], pedido: str | None = None
+    ) -> frozenset[str]:
+        del pedido
+        todos = self.componentes(repositorio, card) | componentes
+        self.altera[(repositorio, card)] = todos
+        return todos
 
 
 class DublePasses:

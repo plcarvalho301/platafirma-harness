@@ -285,14 +285,33 @@ def _chave_mudanca(repositorio: str, card: str) -> str:
     return f"mudanca:{repo_limpo}:{card_limpo}"
 
 
+def _objeto_da_ficha(resposta: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    corpo = resposta.get("conteudo") or resposta.get("ficha") or resposta.get("texto")
+    if isinstance(corpo, Mapping):
+        return corpo
+    if isinstance(corpo, str) and corpo.strip():
+        return _decodificar_objeto_json(corpo, "ficha mudanca")
+    return None
+
+
+def _extrair_altera(resposta: Mapping[str, Any]) -> frozenset[str]:
+    """Componentes que a mudança já liga por `altera` (sentido de saída)."""
+    obj = _objeto_da_ficha(resposta)
+    lig = obj.get("ligacoes") if isinstance(obj, Mapping) else None
+    if not isinstance(lig, Mapping):
+        return frozenset()
+    saida = lig.get("saida") if isinstance(lig.get("saida"), Mapping) else lig
+    alvos = saida.get("altera") if isinstance(saida, Mapping) else None
+    if isinstance(alvos, str):
+        alvos = [alvos]
+    if not isinstance(alvos, list):
+        return frozenset()
+    return frozenset(str(a).strip() for a in alvos if str(a).strip())
+
+
 def _extrair_estado_e_versao(resposta: Mapping[str, Any]) -> tuple[EstadoMudanca | None, str | None]:
     versao = str(resposta.get("versao") or "").strip() or None
-    corpo = resposta.get("conteudo") or resposta.get("ficha") or resposta.get("texto")
-    dados_obj: Mapping[str, Any] | None = None
-    if isinstance(corpo, Mapping):
-        dados_obj = corpo
-    elif isinstance(corpo, str) and corpo.strip():
-        dados_obj = _decodificar_objeto_json(corpo, "ficha mudanca")
+    dados_obj = _objeto_da_ficha(resposta)
     if dados_obj is None:
         return None, versao
     dados = dados_obj.get("dados") if isinstance(dados_obj.get("dados"), Mapping) else dados_obj
@@ -331,6 +350,12 @@ class AdaptadorMudancas:
         return bruta.removeprefix("claudinho-").removeprefix("claudinha-") or "engenharia"
 
     def _ler_ficha(self, repositorio: str, card: str) -> tuple[EstadoMudanca | None, str | None]:
+        estado, versao, _ = self._ler_ficha_completa(repositorio, card)
+        return estado, versao
+
+    def _ler_ficha_completa(
+        self, repositorio: str, card: str
+    ) -> tuple[EstadoMudanca | None, str | None, frozenset[str]]:
         chave = _chave_mudanca(repositorio, card)
         ctx = ContextoChamada(
             sujeito=_sujeito_ambiente(self._env) or self._cadeira(),
@@ -342,7 +367,7 @@ class AdaptadorMudancas:
             resp = self._leitor.ler(ctx, [chave], classe="mudanca")
         except ErroClienteLeitor as exc:
             if exc.saida == _SAIDA_NAO_ENCONTRADO:
-                return None, None
+                return None, None, frozenset()
             if exc.saida == _SAIDA_DEPENDENCIA:
                 raise MoradaSemResposta(exc.recusa.cura or exc.recusa.codigo) from exc
             raise ErroDev(
@@ -358,7 +383,8 @@ class AdaptadorMudancas:
             ) from exc
         except OSError as exc:
             raise MoradaSemResposta(f"leitor único sem resposta: {exc}") from exc
-        return _extrair_estado_e_versao(resp)
+        estado, versao = _extrair_estado_e_versao(resp)
+        return estado, versao, _extrair_altera(resp)
 
     def estado(self, repositorio: str, card: str) -> EstadoMudanca | None:
         """Lê o estado vigente da mudança do card no fichário, ou `None` se inexistente."""
@@ -370,24 +396,46 @@ class AdaptadorMudancas:
     ) -> EstadoMudanca:
         """Persiste a transição da mudança pelo escritor único (idempotente por estado e pedido)."""
         del de
-        atual, versao = self._ler_ficha(repositorio, card)
+        atual, versao, altera = self._ler_ficha_completa(repositorio, card)
         if atual == para:
             return para
+        self._gravar(repositorio, card, para, altera, versao, pedido)
+        return para
+
+    def componentes(self, repositorio: str, card: str) -> frozenset[str]:
+        """Componentes que a mudança do card já liga por `altera`."""
+        return self._ler_ficha_completa(repositorio, card)[2]
+
+    def ligar_componentes(
+        self, repositorio: str, card: str, componentes: frozenset[str], pedido: str | None = None
+    ) -> frozenset[str]:
+        """Soma `componentes` à ligação `altera` da mudança, preservando o estado gravado."""
+        atual, versao, altera = self._ler_ficha_completa(repositorio, card)
+        todos = altera | componentes
+        if todos == altera:
+            return altera
+        self._gravar(repositorio, card, atual or "escrita", todos, versao, pedido)
+        return todos
+
+    def _gravar(
+        self,
+        repositorio: str,
+        card: str,
+        para: EstadoMudanca,
+        altera: frozenset[str],
+        versao: str | None,
+        pedido: str | None,
+    ) -> None:
         chave = _chave_mudanca(repositorio, card)
         card_limpo = card.strip().lstrip("#")
-        payload_yaml = yaml.safe_dump(
-            {
-                "fichas": [
-                    {
-                        "chave": chave,
-                        "classe": "mudanca",
-                        "dados": {"estado": para, "repositorio": repositorio, "card": card_limpo},
-                    }
-                ]
-            },
-            allow_unicode=True,
-            sort_keys=False,
-        ).encode("utf-8")
+        ficha: dict[str, Any] = {
+            "chave": chave,
+            "classe": "mudanca",
+            "dados": {"estado": para, "nome-do-repositorio": repositorio, "numero-do-card": card_limpo},
+        }
+        if altera:
+            ficha["ligacoes"] = {"altera": sorted(altera)}
+        payload_yaml = yaml.safe_dump({"fichas": [ficha]}, allow_unicode=True, sort_keys=False).encode("utf-8")
 
         forma = "trocar" if versao else "criar"
         argv_esc = [forma, "mudanca", chave, *([versao] if versao else []), "--pedido", pedido or gerar_uuidv7()]
@@ -417,4 +465,3 @@ class AdaptadorMudancas:
             if exc.erros[0].saida == _SAIDA_DEPENDENCIA:
                 raise MoradaSemResposta(exc.erros[0].cura or exc.erros[0].codigo) from exc
             raise _erro_recusa_escrita(exc) from exc
-        return para
