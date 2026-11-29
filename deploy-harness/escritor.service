@@ -12,15 +12,15 @@ LimitCORE=0
 NoNewPrivileges=yes
 StateDirectory=platafirma-escritor
 StateDirectoryMode=0750
-Environment=PYTHONPATH=/opt/platafirma/current/harness/lib
+Environment=PYTHONPATH=/opt/platafirma-daemons/current/harness/lib
 Environment=PF_ESCRITOR_SOCKET=/run/platafirma/escritor.sock
 Environment=PF_BANCADAS_RAIZ=/home/claudinho/AI
 Environment=PF_ESCRITOR_ESTADO=/var/lib/platafirma-escritor
-Environment=PF_RELEASE_CURRENT=/opt/platafirma/current
-Environment=PF_PDP_DIR=/opt/platafirma/current/core/acesso
+Environment=PF_RELEASE_CURRENT=/opt/platafirma-daemons/current
+Environment=PF_PDP_DIR=/opt/platafirma-daemons/current/core/acesso
 Environment=PF_OLARIA_URL=http://127.0.0.1:8103
 LoadCredential=olaria-chave:/etc/platafirma/segredos/escritor/olaria-chave
-ExecStart=/opt/platafirma/current/venv/harness/bin/python -m escrita servidor
+ExecStart=/opt/platafirma-daemons/current/venv/harness/bin/python -m escrita servidor
 ProtectSystem=strict
 ProtectHome=tmpfs
 BindReadOnlyPaths=/home/claudinho/AI
