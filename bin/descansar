@@ -67,7 +67,7 @@ def ato_encerrar(*, como_json: bool) -> int:
         observacoes = json.loads(bruto) if bruto else []
     except ValueError:
         observacoes = [bruto]
-    if isinstance(observacoes, dict):
+    if not isinstance(observacoes, list):
         observacoes = [observacoes]
 
     try:

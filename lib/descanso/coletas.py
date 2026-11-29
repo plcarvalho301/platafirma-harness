@@ -51,7 +51,6 @@ EXIT_RECUSADA = 2
 JANELA_DIAS_PASSADO = 2
 JANELA_DIAS_FUTURO = 1
 CABECALHO_MAX_BYTES = 4000
-FONTES_ANALITICAS = frozenset({"busca", "base-analitica"})
 PREFIXOS_APOIO_ANALITICO = ("busca:", "evento:")
 _CAMPO = {
     "dono": re.compile(r"^#\s*dono:\s*(\S+)", re.MULTILINE),
@@ -78,14 +77,16 @@ def _bin() -> Path:
 
 
 def _como_lista_texto(valor: Any) -> list[str]:
-    if valor is None or valor == "":
+    if valor is None or valor == "" or isinstance(valor, bool):
         return []
-    if isinstance(valor, str):
-        texto = valor.strip()
+    if isinstance(valor, (str, int, float)):
+        texto = str(valor).strip()
         return [texto] if texto else []
+    if not isinstance(valor, (list, tuple, set)):
+        return []
     saida: list[str] = []
     for item in valor:
-        if isinstance(item, (str, int, float)):
+        if isinstance(item, (str, int, float)) and not isinstance(item, bool):
             texto = str(item).strip()
             if texto:
                 saida.append(texto)
@@ -107,17 +108,14 @@ def _fichario_existentes(chaves: list[str], ctx: dict[str, Any]) -> set[str]:
 
 
 def eh_negativa_analitica_pura(dado: dict[str, Any]) -> bool:
-    """Descarta negativa pura de busca/base analítica sem citação nem apoio de ficha de domínio."""
+    """Descarta negativa pura analítica sem citação nem apoio de ficha de domínio."""
     tipo = str(dado.get("tipo-de-mensagem") or dado.get("tipo") or "").strip().lower()
     if tipo != "negativa":
         return False
     cita = str(dado.get("cita") or "").strip()
     apoios = _como_lista_texto(dado.get("apoio"))
     tem_apoio_dominio = any(not a.lower().startswith(PREFIXOS_APOIO_ANALITICO) for a in apoios)
-    if cita or tem_apoio_dominio:
-        return False
-    fonte = str(dado.get("fonte") or dado.get("origem") or "").strip().lower()
-    return fonte in FONTES_ANALITICAS or (not cita and not tem_apoio_dominio)
+    return not cita and not tem_apoio_dominio
 
 
 def _montar_cmd_fila(dado: dict[str, Any], fila_bin: Path) -> tuple[list[str], str]:
