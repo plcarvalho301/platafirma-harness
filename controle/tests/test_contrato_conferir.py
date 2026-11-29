@@ -550,3 +550,34 @@ def test_casa_db_colunas_shape_sem_canais_dt1368():
     from leitura import casa_db
 
     assert "canais" not in casa_db.COLUNAS_SHAPE
+
+
+def test_git_estado_aceita_vista_alcance_compilada_na_release_dt1501(tmp_path, monkeypatch):
+    sha_rel = "f5527053ea34d35e4167bfbde7ed253d4de6d05e"
+    prod = tmp_path / "prod"
+    arvore = prod / "platafirma-harness" / sha_rel
+    (arvore / "registro").mkdir(parents=True)
+    _git(arvore, "init", "-q")
+    vista = arvore / "registro" / "vista-alcance.yaml"
+    vista.write_text("versao: 1\n", encoding="utf-8")
+    _git(arvore, "add", "registro/vista-alcance.yaml")
+    _git(arvore, "commit", "-q", "-m", "base")
+
+    vista.write_text(
+        "versao: 1\n"
+        "procedencia:\n"
+        "  fonte: olaria:shape\n"
+        f"  sha: {sha_rel}\n"
+        f"  digest: {'b' * 64}\n",
+        encoding="utf-8",
+    )
+    vista.chmod(0o444)
+    monkeypatch.setattr(conferir, "PROD_RAIZ", str(prod))
+
+    estado_ok = conferir.git_estado(str(arvore))
+    assert estado_ok["modificado"] == []
+
+    # Se ficar gravavel (edicao manual na arvore) ou com outro sha, continua acusando EDITADO.
+    vista.chmod(0o644)
+    estado_gravavel = conferir.git_estado(str(arvore))
+    assert [l.strip() for l in estado_gravavel["modificado"]] == ["M registro/vista-alcance.yaml"]
