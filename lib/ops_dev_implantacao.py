@@ -159,6 +159,7 @@ class _MapaIsolamentoCompose:
     redes_leitura_chaves: frozenset[str]
     redes_externas_proibidas: frozenset[str]
     volumes_externos: frozenset[str]
+    imagens_pinadas: bool = False
 
 
 def _emitir_linha(texto: str, *, erro: bool = False) -> None:
@@ -681,8 +682,9 @@ def _reescrever_um_servico(
     srv.pop("container_name", None)
     srv.pop("x-platafirma", None)
     if "build" in srv:
-        if not str(srv.get("image") or "").strip():
-            srv["image"] = f"{mapa.projeto_orig}-{nome_srv}"
+        img_orig = str(srv.get("image") or "").strip()
+        if not img_orig or not mapa.imagens_pinadas:
+            srv["image"] = f"{mapa.stack}-dev-{nome_srv}"
         srv.pop("build", None)
 
     _limpar_depends_on(srv, mapa.decl.fora)
@@ -724,6 +726,7 @@ def reescrever_composicao_desenvolvimento(
     decl: DeclaracaoDesenvolvimento,
     *,
     instancia_dir: Path,
+    sha: str = "",
 ) -> dict[str, Any]:
     """Reescreve o JSON interpolado da produção para a implantação isolada `<stack>-dev`."""
     projeto_orig = str(compose_json.get("name") or "").strip() or stack
@@ -738,6 +741,14 @@ def reescrever_composicao_desenvolvimento(
     volumes_novos, volumes_ext = _reescrever_volumes_topo(stack, vols_orig)
 
     servicos_orig = doc.get("services") if isinstance(doc.get("services"), Mapping) else {}
+    servicos_build = [
+        s for s in servicos_orig.values() if isinstance(s, Mapping) and s.get("build")
+    ]
+    imagens_pinadas = bool(
+        sha
+        and servicos_build
+        and all(str(s.get("image") or "").strip().endswith(f":{sha}") for s in servicos_build)
+    )
     mapa = _MapaIsolamentoCompose(
         stack=stack,
         projeto_orig=projeto_orig,
@@ -749,6 +760,7 @@ def reescrever_composicao_desenvolvimento(
         redes_leitura_chaves=redes_leit,
         redes_externas_proibidas=redes_proib,
         volumes_externos=volumes_ext,
+        imagens_pinadas=imagens_pinadas,
     )
 
     servicos_novos: dict[str, Any] = {}
@@ -978,6 +990,7 @@ def subir_compose_dev(
         compose_json,
         decl,
         instancia_dir=ctx.instancia_dir,
+        sha=ctx.sha,
     )
 
     memoria_necessaria = calcular_memoria_total_bytes(compose_dev, ctx.perfis_ativos)

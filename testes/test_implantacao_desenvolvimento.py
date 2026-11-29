@@ -895,12 +895,12 @@ def test_stack_de_host_sobe_porta_em_socket_proprio_com_leitor_em_processo(cenar
 
 
 def test_servico_com_build_sem_image_e_recusa_de_network_mode(cenario: CenarioOpsDev) -> None:
-    """Serviço com `build:` sem `image:` herda `<projeto_orig>-<servico>` e sobe; `network_mode` fora de `fora` barra."""
+    """Serviço com `build:` sem `image:` usa tag própria `<stack>-dev-<servico>` sem sobrescrever produção; `network_mode` fora de `fora` barra."""
     suf = uuid.uuid4().hex[:6]
     stack = f"fxbuild{suf}"
     projeto_orig = f"proj-{stack}"
     familia = f"familia-{stack}"
-    img_construida = f"{projeto_orig}-app"
+    img_construida = f"{stack}-dev-app"
 
     decl = ops_dev_implantacao.DeclaracaoDesenvolvimento(fora=frozenset(), redes_leitura=frozenset(), redes_fora=frozenset())
     reescrito = ops_dev_implantacao.reescrever_composicao_desenvolvimento(

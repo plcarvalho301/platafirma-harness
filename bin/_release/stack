@@ -928,7 +928,24 @@ case "$ATO" in
       garantir_imagens || exit $?
     elif [ -n "$(servicos_de_build 2>/dev/null || true)" ]; then
       garantir_biblioteca_ui || exit $?
-      compose build || exit $?
+      # DT 1515: constrói sob projeto e tag próprios de desenvolvimento (<stack>-dev-<servico>),
+      # sem sobrescrever a tag local de produção (<projeto>-<servico> ou image: sem pin de sha).
+      DEV_BUILD_OVERRIDE="$(mktemp "${TMPDIR:-/tmp}/compose-dev-build.XXXXXX.yaml")"
+      {
+        printf 'services:\n'
+        while IFS=$'\t' read -r nome_b _img_b; do
+          [ -n "$nome_b" ] || continue
+          printf '  %s:\n    image: %s-dev-%s\n' "$nome_b" "$STACK" "$nome_b"
+        done < <(servicos_de_build)
+      } >"$DEV_BUILD_OVERRIDE"
+      rc_build=0
+      (
+        PROJETO="${STACK}-dev"
+        COMPOSE_ARGS+=(-f "$DEV_BUILD_OVERRIDE")
+        compose build
+      ) || rc_build=$?
+      rm -f "$DEV_BUILD_OVERRIDE"
+      [ "$rc_build" -eq 0 ] || exit "$rc_build"
     fi
     PROF_DEV_ARGS=()
     while read -r pf_d; do

@@ -315,6 +315,12 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
   if [ "$exige" = "registro-de-negocio" ]; then
     erro="$erro · tarefas criar \"<título>\" --registro \"<porquê>\" (com --estado priorizada exige corpo no padrão; item existente: tarefas comentar <id> \"registro de negócio: <porquê>\" e repita o ato)"
   fi
+  if [ "$exige" = "decisao" ] || printf '%s' "$erro" | grep -qiE 'informe decis[aã]o'; then
+    case "$erro" in
+      *"--decisao"*) ;;
+      *) erro="$erro · tarefas mover <id> priorizada --decisao <n>" ;;
+    esac
+  fi
   # CARD #3526 (R23): o vínculo que fecharia ciclo volta com `caminho` (ids), e a recusa o mostra.
   # #4250: o passo do caminho que é task sai como `t<n>` quando a API manda a chave dele.
   local caminho; caminho=$(printf '%s' "$1" | jq -r '(.caminho // []) | map(if type == "object" and ((.chave // "") | tostring | test("\\.t[0-9]+$")) then (.chave | tostring | sub("^[0-9]+\\."; "")) else "#\(if type == "object" then .id else . end)" end) | join(" → ")' 2>/dev/null || true)

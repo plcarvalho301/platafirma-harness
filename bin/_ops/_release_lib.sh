@@ -1981,123 +1981,12 @@ ler_ultimo_gate() {  # $1=repo $2=sha_no_ar ; imprime uma linha resumida, ou nad
   esac
 }
 
-# ---- estágio 4: card pelo PR do sha, cliente simples de tarefas ----
-# Trava do card: a particao promover x rastreador esta com o arquiteto (fila); SEM
-# resposta, este estagio implementa o caminho simples (release chama tarefas direto)
-# e o comentario no card diz que a particao ainda pode mudar isso depois. Nunca
-# bloqueia a promocao: gh ou tarefas ausente, ou ramo sem card (nao fabrica/<n>-...),
-# so pula o estagio com um aviso.
-resolver_card_do_sha() {  # $1=repo $2=sha ; imprime NNNN (o card) ou nada, 1 se nao achou
-  local repo="$1" sha="$2" url owner_repo ramo
-  command -v gh >/dev/null 2>&1 || return 1
-  url="$(url_da_familia "$repo" 2>/dev/null)" || return 1
-  [ -n "$url" ] || return 1
-  # so sabe ler PR de forge no github.com; outro forge sai do mesmo jeito que gh ausente
-  owner_repo="$(printf '%s' "$url" | sed -n 's#.*github\.com[:/]\([^/]*/[^/.]*\)\(\.git\)\{0,1\}/*$#\1#p')"
-  [ -n "$owner_repo" ] || return 1
-  ramo="$(gh api "repos/$owner_repo/commits/$sha/pulls" --jq '.[0].head.ref // empty' 2>/dev/null)" || return 1
-  case "$ramo" in
-    fabrica/[0-9]*-*)
-      printf '%s' "${ramo#fabrica/}" | sed -n 's/^\([0-9]\{1,\}\)-.*/\1/p'
-      return 0 ;;
-    fabrica/[0-9]*)
-      # repo abrir <repo> <card> sem --slug abre ramo fabrica/<card>; aceitar tambem.
-      local num="${ramo#fabrica/}"
-      case "$num" in
-        *[!0-9]*|"") return 1 ;;
-        *) printf '%s' "$num"; return 0 ;;
-      esac ;;
-    *) return 1 ;;
-  esac
-}
-
-pr_fecha_card() {  # $1=repo $2=sha $3=card ; 0 se o PR do sha diz `fecha #<card>` (titulo ou corpo)
-  local repo="$1" sha="$2" card="$3" url owner_repo texto
-  command -v gh >/dev/null 2>&1 || return 1
-  url="$(url_da_familia "$repo" 2>/dev/null)" || return 1
-  owner_repo="$(printf '%s' "$url" | sed -n 's#.*github\.com[:/]\([^/]*/[^/.]*\)\(\.git\)\{0,1\}/*$#\1#p')"
-  [ -n "$owner_repo" ] || return 1
-  texto="$(gh api "repos/$owner_repo/commits/$sha/pulls" --jq '.[0] | (.title // "") + "\n" + (.body // "")' 2>/dev/null)" || return 1
-  printf '%s' "$texto" | grep -qiE "(^|[^[:alnum:]])fecha #$card([^0-9]|$)"
-}
-
+# ---- estágio 4: fechamento da story é explícito pela cadeira (DT 1517) ----
+# A entrega vai direto à main sem PR no GitHub; promover não busca PR nem tenta
+# mover story para entregue. A cadeira executora fecha explicitamente via
+# `tarefas mover <story> entregue`.
 estagio_card() {  # $1=repo $2=sha_de(ou vazio) $3=sha_para
-  local repo="$1" de="$2" para="$3" card tarefas_bin release_bin
-  card="$(resolver_card_do_sha "$repo" "$para")" || {
-    printf 'card:      ramo do PR nao e fabrica/<card>-... (ou gh/registro indisponivel) — estagio 4 pulado\n'
-    return 0
-  }
-  [ -n "$card" ] || { printf 'card:      PR sem ramo fabrica/<card>-... — estagio 4 pulado\n'; return 0; }
-  tarefas_bin="$(achar_verbo tarefas)"
-  if [ -z "$tarefas_bin" ]; then
-    printf 'card:      %s promovido (%s -> %s), mas tarefas nao encontrado — comente e mova a mao\n' "$card" "$(curto_ou "$de" '(novo)')" "${para:0:7}" >&2
-    return 0
-  fi
-  # Particao de responsabilidade na movimentacao de cards:
-  # promover e cliente de tarefas e move a story DIRETO a entregue. Cada chamada ao
-  # rastreador e tolerada (|| rc): sob set -e, uma recusa do card abortava o verbo antes do
-  # restart da porta, com o codigo ja no ar.
-  # So story e task andam aqui: ramo fabrica/<feature>-... levava a feature
-  # a entregue e o rastreador encerrava as filhas em cascata. Entregue de feature e epico e
-  # ato do dono; nivel que nao se le tambem nao move.
-  # Card de varias subidas (#3260: o PR do ato novo fechou o card com a retirada por fazer):
-  # promover so move a entregue quando o PR declara que fecha o card, `fecha #<card>` no
-  # titulo ou no corpo. Sem a linha, comenta e deixa em execucao. Regra deterministica,
-  # lida do PR; quem abre o PR sabe se e a ultima subida.
-  # Card entregue não recebe comentário: o
-  # rastreador recusa com 409, então o estágio lê o estado ANTES de comentar e, com o card já
-  # entregue (promoção de outra família do mesmo card, ou ramo que cita story fechada), não comenta,
-  # não move e não falha a promoção. O cabeçalho de `tarefas ler` é `#N · nível · Estado (fase) · ...`;
-  # o estado vem em minúsculas, sem a fase. Estado que não se lê segue o caminho de antes.
-  local rc_c=0 rc_m=0 nivel estado fecha=0 cabecalho saida_m="" saida_c="" msg_c=""
-  if pr_fecha_card "$repo" "$para" "$card"; then fecha=1; fi
-  cabecalho="$("$tarefas_bin" ler "$card" 2>/dev/null)" || true
-  nivel="$(printf '%s\n' "$cabecalho" | sed -n "s/^#$card · \([^ ]*\) · .*/\1/p" | head -n 1)" || nivel=""
-  estado="$(printf '%s\n' "$cabecalho" | sed -n "s/^#$card · [^ ]* · \([^ ]*\).*/\1/p" | head -n 1 | tr '[:upper:]' '[:lower:]')" || estado=""
-  if [ "$estado" = entregue ]; then
-    printf 'card:      #%s já entregue — sem comentário (R22)\n' "$card"
-    rc_m=-1
-  else
-    # Épico e feature exigem comentário tipado (insumo:); story/task levam conferência:
-    # para ficar fora da contagem de mensagens vivas na guarda pós-037 (DT 1452).
-    msg_c="release promover $repo: $(curto_ou "$de" '(novo)') -> ${para:0:7}, gate verde, no ar."
-    case "$nivel" in
-      feature|épico|epico) msg_c="insumo: $msg_c" ;;
-      *) msg_c="conferência: $msg_c" ;;
-    esac
-    saida_c="$("$tarefas_bin" comentar "$card" <<<"$msg_c" 2>&1)" || rc_c=$?
-    case "$nivel" in
-      story|task)
-        if [ "$fecha" -eq 1 ]; then
-          # A recusa do rastreador (story com task aberta, com o
-          # título da task) vai ao aviso abaixo, em vez de morrer em /dev/null.
-          saida_m="$("$tarefas_bin" mover "$card" entregue 2>&1)" || rc_m=$?
-        else
-          printf 'card:      %s segue em execução — o PR não diz `fecha #%s`; mova a entregue quando o aceite fechar\n' "$card" "$card"
-          rc_m=-1
-        fi ;;
-      *)
-        printf 'card:      %s é %s — entregue de feature ou épico é do dono; estágio 4 só comentou\n' \
-          "$card" "${nivel:-nível ilegível}"
-        rc_m=-1 ;;
-    esac
-  fi
-  if [ "$rc_m" -eq 0 ]; then
-    printf 'card:      %s movido para entregue (estágio 4)\n' "$card"
-  elif [ "$rc_m" -gt 0 ]; then
-    printf 'card:      AVISO — %s não moveu para entregue (tarefas saiu %s); mova à mão\n' "$card" "$rc_m" >&2
-    if [ -n "$saida_m" ]; then
-      printf 'card:      recusa do rastreador: %s\n' "$(printf '%s\n' "$saida_m" | head -n 1)" >&2
-    fi
-  fi
-  if [ "$rc_c" -ne 0 ]; then
-    printf 'card:      AVISO — comentário em %s falhou (tarefas saiu %s)\n' "$card" "$rc_c" >&2
-    if [ -n "$saida_c" ]; then
-      printf 'card:      recusa do rastreador: %s\n' "$(printf '%s\n' "$saida_c" | head -n 1)" >&2
-    fi
-  fi
-  release_bin="$(achar_verbo release)"
-  if [ -n "$release_bin" ]; then "$release_bin" conferir card "$card" >/dev/null 2>&1 || true; fi
+  printf 'card:      fechamento explícito pela cadeira (tarefas mover <story> entregue)\n'
   return 0
 }
 
@@ -2211,16 +2100,6 @@ conferencia_no_ar() {  # $1=repo $2=sha ; 0 conforme ou nada a conferir · 1 ver
   done
   [ "$rc" -ne 0 ] || CONF_AR_DETALHE="servico ${ok[*]} conforme"
   return "$rc"
-}
-
-comentar_incidente_no_card() {  # $1=repo $2=sha $3=texto ; nunca derruba a promocao
-  local card tarefas_bin
-  card="$(resolver_card_do_sha "$1" "$2")" || return 0
-  [ -n "$card" ] || return 0
-  tarefas_bin="$(achar_verbo tarefas)"
-  [ -n "$tarefas_bin" ] || return 0
-  "$tarefas_bin" comentar "$card" <<<"release promover $1 ${2:0:7}: INCIDENTE — $3" >/dev/null 2>&1 || true
-  return 0
 }
 
 # ---- retorno de promover numa tela ------------------------------------------------------

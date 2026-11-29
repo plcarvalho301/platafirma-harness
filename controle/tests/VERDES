@@ -103,3 +103,4 @@ testes/test_dts_1385_1387_1389.py | bin/_lint/card.py bin/_olaria/__main__.py bi
 testes/test_cada_guarda_barra.py | lib/suite/** lib/verificador/executores/** bin/_lint/** registro/gabaritos/**
 testes/test_composicao_harness.py | lib/**
 testes/test_implantacao_desenvolvimento.py | bin/ops bin/_ops/** bin/_release/stack bin/_infra/limpeza-fossil lib/ops_dev_implantacao.py registro/verbos/ops.yaml | degrau: rodada
+testes/test_dts_1512_1515_1516_1517.py | bin/repo bin/tarefas bin/_ops/_release_lib.sh bin/_release/stack lib/ops_dev_implantacao.py registro/verbos/repo.yaml registro/verbos/tarefas.yaml
