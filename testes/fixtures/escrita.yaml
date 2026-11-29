@@ -63,6 +63,9 @@ caminhos_protegidos:
     - deploy/
   platafirma-harness:
     - lib/cliente_io/
+    - lib/escrita/
+    - lib/leitura/
+    - registro/escrita.yaml
     - deploy-harness/
 
 diretorios_executaveis:
