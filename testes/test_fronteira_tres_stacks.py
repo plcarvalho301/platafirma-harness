@@ -4,16 +4,22 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import http.server
+import io
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Self
 
@@ -215,158 +221,327 @@ def test_cliente_io_satisfaz_protocolos_e_usa_somente_stdlib(tmp_path: Path) -> 
     assert not violacoes, f"dependências fora da stdlib em cliente_io: {violacoes}"
 
 
-def test_compatibilidade_cliente_n_contra_servidor_n_menos_1(tmp_path: Path) -> None:
-    """Clientes N (`versao: 1`) falam com servidores N-1 e ignoram chaves desconhecidas."""
-    sock_leitor = tmp_path / "l.sock"
-    sock_escritor = tmp_path / "e.sock"
+# O servidor da fronteira é o de platafirma-leitor-escritor numa revisão já publicada, subido como
+# processo (`python -m leitura.daemon` e `python -m escrita servidor`) a partir da árvore dela: o
+# processo é a fronteira que a trava do card permite, e este arquivo não importa código de servidor.
 
-    def handler_leitor_n_menos_1(bruto: bytes, reg: list[Any]) -> dict[str, Any]:
-        quadro = json.loads(bruto.decode("utf-8"))
-        reg.append(quadro)
-        return {
-            "ok": True,
-            "exit_code": 0,
-            "resultado": {"chave": "verbo:busca", "versao": "abc123", "parte": "inteiro", "conteudo": "ok\n"},
-            "telemetria_futura": {"latencia_us": 42},
-        }
-
-    def handler_escritor_n_menos_1(bruto: bytes, reg: list[Any]) -> dict[str, Any]:
-        quadro = json.loads(bruto.decode("utf-8"))
-        reg.append(quadro)
-        if quadro.get("tipo") == "saude":
-            return {"ok": True, "servico": "escritor", "release": "deadbeef", "extra_n_mais_1": [1, 2]}
-        return {
-            "ok": True,
-            "exit_code": 0,
-            "resultado": {
-                "chave": "platafirma-harness@4515:README.md",
-                "classe": "componente",
-                "forma": "gravar",
-                "morada": "git",
-                "release": "deadbeef",
-                "pedido": "01960000-0000-7000-8000-000000000001",
-                "alterou": True,
-                "ja_gravado": False,
-                "substituiu": True,
-                "bytes": 5,
-                "versao": "cafebabe0001",
-                "versao_completa": "cafebabe0001" + "0" * 28,
-                "campo_extra_ignorado": "futuro",
-            },
-        }
-
-    with _ServidorSoqueteTeste(sock_leitor, handler_leitor_n_menos_1) as srv_l:
-        cli_l = ClienteLeitor(sock_leitor)
-        ctx_l = ContextoChamada(verbo="busca", sujeito="ti", sessao_id="s1", ordem_id="o1", prazo_ms=3000)
-        resp_l = cli_l.ler(ctx_l, ("verbo:busca",))
-        assert resp_l["ok"] is True
-        assert resp_l["resultado"]["chave"] == "verbo:busca"
-        assert srv_l.recebidos[0]["versao"] == 1  # type: ignore[index]
-
-    with _ServidorSoqueteTeste(sock_escritor, handler_escritor_n_menos_1) as srv_e:
-        saude = consultar_saude(sock_escritor, timeout_s=2.0)
-        assert saude["ok"] is True
-        assert saude["release"] == "deadbeef"
-        assert srv_e.recebidos[0]["versao"] == 1  # type: ignore[index]
-
-        ped_e = _pedido_escrita_teste()
-        cfg = ConfigCliente(politica=_politica_teste(), socket_path=sock_escritor, folga_s=0.5)
-        res_e = enviar_escrita(ped_e, ["gravar", "componente", ped_e.chave], b"novo\n", cfg)
-        assert res_e.versao == "cafebabe0001"
-        assert srv_e.recebidos[1]["versao"] == 1  # type: ignore[index]
+_PDP_FIXTURE = (
+    "from dataclasses import dataclass\n"
+    "import yaml\n"
+    "@dataclass(frozen=True)\n"
+    "class Sujeito:\n"
+    "    id: str\n"
+    "    natureza: str | None = None\n"
+    "    papeis: tuple[str, ...] = ()\n"
+    "    dominios: tuple[str, ...] = ()\n"
+    "    habilitacao: str = 'publico'\n"
+    "@dataclass(frozen=True)\n"
+    "class Recurso:\n"
+    "    tipo: str\n"
+    "    id: str\n"
+    "    dominio: str\n"
+    "@dataclass(frozen=True)\n"
+    "class Decisao:\n"
+    "    permitido: bool\n"
+    "class Politica:\n"
+    "    def __init__(self, papel: str) -> None:\n"
+    "        self.papel = papel\n"
+    "    @classmethod\n"
+    "    def de_arquivo(cls, arq):\n"
+    "        d = yaml.safe_load(arq.read_text(encoding='utf-8')) or {}\n"
+    "        return cls(str(d.get('permitir_papel', 'operador')))\n"
+    "def decide(suj, _acao, _rec, pol):\n"
+    "    return Decisao(permitido=(pol.papel in suj.papeis))\n"
+)
 
 
-def _validar_quadro_servidor(bruto: bytes, servico: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _git(*args: str, cwd: Path | None = None) -> str:
+    return subprocess.run(
+        ["git", *(["-C", str(cwd)] if cwd else []), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout.strip()
+
+
+def _clone_leitor_escritor() -> Path | None:
+    env_repo = os.environ.get("PF_LEITOR_ESCRITOR_REPO", "").strip()
+    candidatos: list[Path] = [Path(env_repo)] if env_repo else []
     try:
-        dados = json.loads(bruto.decode("utf-8"))
-    except ValueError as exc:
-        return None, {
-            "saida": 2,
-            "codigo": "quadro-invalido",
-            "onde": "quadro",
-            "recebido": str(exc)[:80],
-            "regra": f"protocolo do {servico} exige quadro JSON UTF-8 válido",
-            "cura": "reenvie o pedido usando o cliente canônico de cliente_io",
-            "proximo": "",
+        from raizes import bancada
+
+        candidatos.append(bancada() / "platafirma-leitor-escritor")
+    except Exception:  # noqa: BLE001 -- raiz de bancadas ausente fora do host
+        pass
+    candidatos.extend(p / "platafirma-leitor-escritor" for p in RAIZ.parents)
+    for cand in candidatos:
+        if (cand / ".git").exists():
+            return cand
+    return None
+
+
+def _rev_publicada(repo: Path) -> str:
+    env_rev = os.environ.get("PF_LEITOR_ESCRITOR_REV", "").strip()
+    if env_rev:
+        return env_rev
+    refs = ["refs/remotes/origin/main"]
+    refs.extend(
+        _git("for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/remotes/origin", cwd=repo).splitlines()
+    )
+    for ref in refs:
+        achou = subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "-e", f"{ref}:leitura/daemon.py"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        if achou.returncode == 0:
+            return ref
+    pytest.fail(f"nenhuma revisão publicada de platafirma-leitor-escritor em {repo} tem leitura/daemon.py")
+
+
+def _arvore_leitor_escritor(destino: Path) -> Path:
+    """Árvore de platafirma-leitor-escritor numa revisão anterior à dos verbos desta bancada.
+
+    Ordem: `PF_LEITOR_ESCRITOR_ARVORE`; a release no ar (`current/leitor-escritor`); o clone
+    (`PF_LEITOR_ESCRITOR_REPO` ou o da raiz de bancadas), extraído por `git archive` na revisão
+    `PF_LEITOR_ESCRITOR_REV` ou na ponta publicada mais recente que traga o leitor.
+    """
+    env_arv = os.environ.get("PF_LEITOR_ESCRITOR_ARVORE", "").strip()
+    if env_arv:
+        return Path(env_arv).resolve()
+    current = Path(os.environ.get("PF_RELEASE_CURRENT") or "/opt/platafirma/current") / "leitor-escritor"
+    if (current / "leitura" / "daemon.py").is_file():
+        return current.resolve()
+    repo = _clone_leitor_escritor()
+    if repo is None:
+        pytest.fail(
+            "sem árvore de platafirma-leitor-escritor: promova-a, ou aponte PF_LEITOR_ESCRITOR_ARVORE "
+            "ou PF_LEITOR_ESCRITOR_REPO"
+        )
+    rev = _rev_publicada(repo)
+    sha = _git("rev-parse", rev, cwd=repo)
+    alvo = destino / sha
+    alvo.mkdir(parents=True)
+    bruto = subprocess.run(
+        ["git", "-C", str(repo), "archive", "--format=tar", sha], check=True, capture_output=True, timeout=60
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(bruto)) as tar:
+        tar.extractall(alvo, filter="data")
+    return alvo
+
+
+class _ProcessoServidor:
+    """Servidor real de platafirma-leitor-escritor como processo filho, pronto quando o soquete aceita."""
+
+    def __init__(self, argv: list[str], *, env: dict[str, str], cwd: Path, sock: Path, log: Path) -> None:
+        self.argv = argv
+        self.env = env
+        self.cwd = cwd
+        self.sock = sock
+        self.log = log
+        self.proc: subprocess.Popen[bytes] | None = None
+
+    def vivo(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def _saida(self) -> str:
+        try:
+            return self.log.read_text(encoding="utf-8", errors="replace")[-4000:]
+        except OSError:
+            return ""
+
+    def __enter__(self) -> Self:
+        with self.log.open("wb") as saida:
+            self.proc = subprocess.Popen(  # noqa: S603 -- argv fixo deste teste
+                self.argv, env=self.env, cwd=self.cwd, stdout=saida, stderr=subprocess.STDOUT
+            )
+        limite = time.monotonic() + 20.0
+        while time.monotonic() < limite:
+            if not self.vivo():
+                pytest.fail(f"servidor saiu antes de abrir o soquete: {' '.join(self.argv)}\n{self._saida()}")
+            if self.sock.exists():
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
+                    try:
+                        cli.connect(str(self.sock))
+                    except OSError:
+                        pass
+                    else:
+                        return self
+            time.sleep(0.05)
+        self.__exit__()
+        pytest.fail(f"soquete {self.sock} não abriu em 20 s\n{self._saida()}")
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=5)
+
+
+@pytest.fixture
+def fronteira_real(tmp_path: Path) -> Iterator[dict[str, Any]]:
+    """Leitor e escritor reais da revisão publicada de platafirma-leitor-escritor, como processos."""
+    arvore = _arvore_leitor_escritor(tmp_path / "leitor-escritor")
+    release = arvore.name
+
+    current = tmp_path / "current"
+    verbo_dir = current / "casa" / "referencias" / "instancias" / "verbo"
+    verbo_dir.mkdir(parents=True)
+    (verbo_dir / "busca.md").write_text("# Busca\n", encoding="utf-8")
+    (current / "leitor-escritor").symlink_to(arvore)
+
+    # o escritor exige o clone-base em <raiz>/<repo> e a bancada registrada nele em <raiz>/wt/<repo>/<cadeira>/<chave>
+    bancadas = tmp_path / "bancadas"
+    base = bancadas / "platafirma-harness"
+    base.mkdir(parents=True)
+    _git("init", "-q", "-b", "main", str(base))
+    _git("config", "user.email", "t@platafirma.local", cwd=base)
+    _git("config", "user.name", "Teste", cwd=base)
+    (base / "README.md").write_text("v0\n", encoding="utf-8")
+    _git("add", "README.md", cwd=base)
+    _git("commit", "-q", "-m", "v0", cwd=base)
+    wt = bancadas / "wt" / "platafirma-harness" / "ti" / "4515"
+    wt.parent.mkdir(parents=True)
+    _git("worktree", "add", "-q", "-b", "fabrica/4515", str(wt), cwd=base)
+
+    pdp = tmp_path / "pdp"
+    pdp.mkdir()
+    (pdp / "pdp.py").write_text(_PDP_FIXTURE, encoding="utf-8")
+    (pdp / "politica.yaml").write_text("permitir_papel: operador\n", encoding="utf-8")
+    (pdp / "sujeitos.yaml").write_text(
+        "sujeitos:\n  ti:\n    natureza: agente\n    papeis: [operador]\n    dominios: [plataforma-runtime]\n",
+        encoding="utf-8",
+    )
+
+    fora = {
+        "CREDENTIALS_DIRECTORY", "LISTEN_FDS", "LISTEN_PID", "PDP_DIR", "PF_PDP_DIR", "PF_ESCRITA_CONFIG",
+        "PF_LEITOR_SOCKET", "PF_ESCRITOR_SOCKET", "PF_OLARIA_URL", "PF_BALDE_RAIZ", "PYTHONPATH",
+    }
+    env = {k: v for k, v in os.environ.items() if k not in fora}
+    env.update(
+        {
+            "PYTHONPATH": str(arvore),
+            "PF_RELEASE_CURRENT": str(current),
+            "PF_RELEASE_LEITOR_ESCRITOR": release,
+            "PF_HARNESS_DIR": str(RAIZ),
+            "PF_VISTA_ALCANCE_YAML": str(RAIZ / "registro" / "vista-alcance.yaml"),
+            "PF_PORTA_YAML": str(RAIZ / "registro" / "porta.yaml"),
+            "PF_RASTREADOR_URL": "http://127.0.0.1:9",
         }
-    if not isinstance(dados, dict):
-        return None, {
-            "saida": 2,
-            "codigo": "quadro-invalido",
-            "onde": "quadro",
-            "recebido": type(dados).__name__,
-            "regra": f"protocolo do {servico} exige objeto JSON na raiz",
-            "cura": "reenvie objeto JSON válido",
-            "proximo": "",
-        }
-    versao = dados.get("versao")
-    if versao is not None and (isinstance(versao, bool) or versao != 1):
-        return None, {
-            "saida": 2,
-            "codigo": "protocolo-incompativel",
-            "onde": "versao",
-            "recebido": repr(versao),
-            "regra": f"protocolo do {servico} aceita apenas versao=1 (ou ausente para N-1)",
-            "cura": "alinhe a release do cliente e a de platafirma-leitor-escritor",
-            "proximo": "release estado",
-        }
-    return dados, None
+    )
+    socks = Path(tempfile.mkdtemp(prefix="pf-fronteira-"))
+    sock_l = socks / "leitor.sock"
+    sock_e = socks / "escritor.sock"
+    leitor = _ProcessoServidor(
+        [sys.executable, "-m", "leitura.daemon", "--socket", str(sock_l)],
+        env=env,
+        cwd=arvore,
+        sock=sock_l,
+        log=tmp_path / "leitor.log",
+    )
+    escritor = _ProcessoServidor(
+        [
+            sys.executable, "-m", "escrita", "servidor",
+            "--socket", str(sock_e),
+            "--wt", str(bancadas),
+            "--estado", str(tmp_path / "estado-escritor"),
+            "--release-link", str(current),
+            "--pdp-dir", str(pdp),
+        ],
+        env=env,
+        cwd=arvore,
+        sock=sock_e,
+        log=tmp_path / "escritor.log",
+    )
+    try:
+        with leitor, escritor:
+            yield {"leitor": leitor, "escritor": escritor, "release": release, "wt": wt}
+    finally:
+        shutil.rmtree(socks, ignore_errors=True)
+
+
+def test_compatibilidade_cliente_n_contra_servidor_n_menos_1(fronteira_real: dict[str, Any]) -> None:
+    """`ClienteLeitor` e `ClienteEscritor` desta bancada leem, listam, escrevem e consultam a saúde no servidor real N-1."""
+    leitor: _ProcessoServidor = fronteira_real["leitor"]
+    escritor: _ProcessoServidor = fronteira_real["escritor"]
+
+    cli_l = ClienteLeitor(leitor.sock)
+    ctx_l = ContextoChamada(verbo="busca", sujeito="ti", sessao_id="s1", ordem_id="o1", prazo_ms=5000)
+    lido = cli_l.ler(ctx_l, ("verbo:busca",))
+    assert lido["ok"] is True, lido
+    assert "# Busca" in lido["resultado"]["conteudo"]
+    assert lido["release"] == fronteira_real["release"]
+
+    listado = cli_l.listar(ctx_l, "verbo")
+    assert listado["ok"] is True, listado
+    assert "busca" in json.dumps(listado["resultado"]["itens"], ensure_ascii=False)
+
+    saude = consultar_saude(escritor.sock, timeout_s=5.0)
+    assert saude["ok"] is True
+    assert saude["servico"] == "escritor"
+    assert saude["versao"] == VERSAO_PROTOCOLO
+    assert saude["release"] == fronteira_real["release"]
+
+    # arquivo novo na bancada: gravar sem versão prévia, como o contrato do escritor pede para criação
+    ped = dataclasses.replace(_pedido_escrita_teste(), chave="platafirma-harness@4515:fronteira.txt")
+    cfg = ConfigCliente(politica=_politica_teste(), socket_path=escritor.sock, folga_s=0.5)
+    res = enviar_escrita(ped, ["gravar", "componente", ped.chave], b"novo\n", cfg)
+    assert res.alterou is True
+    assert (fronteira_real["wt"] / "fronteira.txt").read_text(encoding="utf-8") == "novo\n"
 
 
 def _enviar_quadro_cru(sock_path: Path, bruto: bytes) -> dict[str, Any]:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
+        cli.settimeout(5.0)
         cli.connect(str(sock_path))
         cli.sendall(struct.pack(">I", len(bruto)) + bruto)
         return json.loads(_ler_quadro_bruto(cli).decode("utf-8"))
 
 
-def test_versao_invalida_e_json_malformado_recusam_6_campos_sem_derrubar_daemon(tmp_path: Path) -> None:
-    """Versão incompatível ou quadro inválido devolve erro de 6 campos (saída 2) e mantém o daemon vivo."""
-    sock_escritor = tmp_path / "esc-v.sock"
-    sock_leitor = tmp_path / "lei-v.sock"
+def test_versao_invalida_e_json_malformado_recusam_6_campos_sem_derrubar_daemon(fronteira_real: dict[str, Any]) -> None:
+    """No servidor real N-1, versão incompatível e JSON quebrado voltam em seis campos (saída 2) e o daemon segue."""
+    leitor: _ProcessoServidor = fronteira_real["leitor"]
+    escritor: _ProcessoServidor = fronteira_real["escritor"]
 
-    def handler_esc(bruto: bytes, reg: list[Any]) -> dict[str, Any]:
-        reg.append(bruto)
-        dados, rec = _validar_quadro_servidor(bruto, "escritor")
-        if rec is not None:
-            return {"ok": False, "exit_code": 2, "payload": {"erro": rec, "erros": [rec]}}
-        assert dados is not None
-        return {"ok": True, "servico": "escritor", "release": "v1-ok"}
+    r_v99 = _enviar_quadro_cru(escritor.sock, json.dumps({"versao": 99, "tipo": "saude"}).encode("utf-8"))
+    assert r_v99["ok"] is False
+    assert r_v99["exit_code"] == 2
+    assert set(CAMPOS_SEIS) == set(r_v99["payload"]["erro"].keys())
+    assert r_v99["payload"]["erro"]["codigo"] == "protocolo-incompativel"
 
-    def handler_lei(bruto: bytes, reg: list[Any]) -> dict[str, Any]:
-        reg.append(bruto)
-        _dados, rec = _validar_quadro_servidor(bruto, "leitor")
-        if rec is not None:
-            return {"ok": False, "exit_code": 2, "recusa": rec}
-        return {"ok": True, "exit_code": 0, "resultado": {"chave": "verbo:busca", "versao": "1", "parte": "inteiro"}}
+    r_lixo = _enviar_quadro_cru(escritor.sock, b"{json-quebrado")
+    assert r_lixo["ok"] is False
+    assert r_lixo["exit_code"] == 2
+    assert set(CAMPOS_SEIS) == set(r_lixo["payload"]["erro"].keys())
+    assert r_lixo["payload"]["erro"]["codigo"] == "quadro-invalido"
 
-    with _ServidorSoqueteTeste(sock_escritor, handler_esc):
-        resp_v99 = _enviar_quadro_cru(sock_escritor, json.dumps({"versao": 99, "tipo": "saude"}).encode("utf-8"))
-        assert resp_v99["ok"] is False
-        assert resp_v99["exit_code"] == 2
-        assert set(CAMPOS_SEIS).issubset(resp_v99["payload"]["erro"].keys())
-        assert resp_v99["payload"]["erro"]["codigo"] == "protocolo-incompativel"
+    assert escritor.vivo()
+    assert consultar_saude(escritor.sock, timeout_s=5.0)["ok"] is True
 
-        resp_lixo = _enviar_quadro_cru(sock_escritor, b"{json-quebrado")
-        assert resp_lixo["ok"] is False
-        assert resp_lixo["payload"]["erro"]["codigo"] == "quadro-invalido"
-        assert set(CAMPOS_SEIS).issubset(resp_lixo["payload"]["erro"].keys())
+    r_l99 = _enviar_quadro_cru(
+        leitor.sock, json.dumps({"versao": 99, "forma": "ler", "chaves": ["verbo:busca"]}).encode("utf-8")
+    )
+    assert r_l99["ok"] is False
+    assert r_l99["exit_code"] == 2
+    assert set(CAMPOS_SEIS) == set(r_l99["recusa"].keys())
+    assert r_l99["recusa"]["codigo"] == "protocolo-incompativel"
 
-        saude_pos = consultar_saude(sock_escritor, timeout_s=2.0)
-        assert saude_pos["ok"] is True
-        assert saude_pos["release"] == "v1-ok"
+    r_llixo = _enviar_quadro_cru(leitor.sock, b"{json-quebrado")
+    assert r_llixo["ok"] is False
+    assert r_llixo["exit_code"] == 2
+    assert set(CAMPOS_SEIS) == set(r_llixo["recusa"].keys())
+    assert r_llixo["recusa"]["codigo"] == "quadro-invalido"
 
-    with _ServidorSoqueteTeste(sock_leitor, handler_lei):
-        resp_lei_v2 = _enviar_quadro_cru(
-            sock_leitor, json.dumps({"versao": 2, "forma": "ler", "chaves": ["verbo:busca"]}).encode("utf-8")
-        )
-        assert resp_lei_v2["ok"] is False
-        assert resp_lei_v2["exit_code"] == 2
-        assert set(CAMPOS_SEIS).issubset(resp_lei_v2["recusa"].keys())
-
-        cli_l = ClienteLeitor(sock_leitor)
-        ctx_l = ContextoChamada(verbo="busca", sujeito="ti", sessao_id="s1", ordem_id="o1", prazo_ms=2000)
-        assert cli_l.ler(ctx_l, ("verbo:busca",))["ok"] is True
+    assert leitor.vivo()
+    ctx_l = ContextoChamada(verbo="busca", sujeito="ti", sessao_id="s1", ordem_id="o1", prazo_ms=5000)
+    assert ClienteLeitor(leitor.sock).ler(ctx_l, ("verbo:busca",))["ok"] is True
 
 
 def test_falhas_de_soquete_mapeiam_saidas_3_4_5(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

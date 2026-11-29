@@ -1637,7 +1637,15 @@ reiniciar_porta() {
     printf 'leitor-escritor: leitor.service e escritor.service reiniciados\n'
     return 0
   fi
-  [ "$repo" = "platafirma-porta" ] && [ -e "$ATALHOS/porta" ] || return 0
+  # A porta reinicia com a familia em que mora: platafirma-porta, depois da extracao (#4515.t3),
+  # ou platafirma-core, enquanto a porta ainda morar nele. Sem o ramo do core, toda promocao
+  # dele entre a subida do harness e a t3 trocaria current/core sem reiniciar a porta, e o
+  # expurgo seguinte levaria a arvore em que ela roda (incidente #4407).
+  case "$repo" in
+    platafirma-porta) [ -e "$ATALHOS/porta" ] || return 0 ;;
+    platafirma-core) [ -f "$ATALHOS/core/porta/app.py" ] || return 0 ;;
+    *) return 0 ;;
+  esac
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
   fi

@@ -216,10 +216,10 @@ def declarantes_de_jobs(release):
     if os.path.isfile(setup_esc):
         for nome in ("escritor.socket", "escritor.service"):
             decl[nome] = "leitor-escritor@deploy/setup-escritor.sh"
-    setup_porta = os.path.join(release, "porta", "deploy", "setup-porta.sh")
+    setup_porta = os.path.join(release, "porta", "deploy", "setup-ops.sh")
     if os.path.isfile(setup_porta):
         for nome in ("porta.service", "cloudflared-porta.service"):
-            decl[nome] = "porta@deploy/setup-porta.sh"
+            decl[nome] = "porta@deploy/setup-ops.sh"
     return decl, esperados, faltas
 
 

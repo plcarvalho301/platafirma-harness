@@ -391,6 +391,14 @@ set +e; out_c="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_P
 [ "$rc_c" -eq 0 ] || falha "promover platafirma-core: rc=$rc_c $out_c"
 ! grep -q '^porta: ' <<<"$out_c" || falha "promover platafirma-core nao devia reiniciar porta: $out_c"
 ! grep -q '^systemd-run ' "$SYSD_LOG" || falha "promover platafirma-core despachou restart da porta: $(cat "$SYSD_LOG")"
+# enquanto a porta morar no core (current/core/porta/app.py), promover o core ainda a reinicia (#4515)
+mkdir -p "$CLONES/platafirma-core/porta"; echo app > "$CLONES/platafirma-core/porta/app.py"
+git -C "$CLONES/platafirma-core" add porta/app.py
+C2="$(novo_commit platafirma-core c2)"
+: > "$SYSD_LOG"
+set +e; out_c2="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$C2" 2>&1)"; rc_c2=$?; set -e
+[ "$rc_c2" -eq 0 ] || falha "promover platafirma-core com a porta nele: rc=$rc_c2 $out_c2"
+grep -q '^porta: .*despachado destacado' <<<"$out_c2" || falha "promover platafirma-core com a porta nele nao reiniciou a porta: $out_c2"
 echo OK
 
 echo "--- 3g: ops promover com XDG_RUNTIME_DIR de outra conta passa ao ops o bus desta"
