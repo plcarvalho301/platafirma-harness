@@ -52,44 +52,38 @@ case "$cmd" in
       "ops promover --help"
     ;;
   estado)
-    ops_variante_avisar_leitura release estado "ops listar arvore-da-release release"
     # shellcheck disable=SC1091
     . "$AQUI/_ops/_release_lib.sh"
-    cmd_estado "$@"
+    ops_variante_executar_leitura release estado "ops listar arvore-da-release release" cmd_estado "$@"
     ;;
   listar)
-    ops_variante_avisar_leitura release listar "ops listar arvore-da-release ${1:-<familia>}"
     # shellcheck disable=SC1091
     . "$AQUI/_ops/_release_lib.sh"
-    cmd_listar "$@"
+    ops_variante_executar_leitura release listar "ops listar arvore-da-release ${1:-<familia>}" cmd_listar "$@"
     ;;
   ler)
-    if [ "${1:-}" = "execucao" ]; then
-      ops_variante_avisar_leitura release "ler execucao" "ops ler execucao ${2:-<chave>}"
-    else
-      ops_variante_avisar_leitura release ler "ops ler arvore-da-release ${1:-<familia>} ${2:-<caminho>}"
-    fi
     # shellcheck disable=SC1091
     . "$AQUI/_ops/_release_lib.sh"
-    cmd_ler_ou_execucao "$@"
+    if [ "${1:-}" = "execucao" ]; then
+      ops_variante_executar_leitura release "ler execucao" "ops ler execucao ${2:-<chave>}" cmd_ler_ou_execucao "$@"
+    else
+      ops_variante_executar_leitura release ler "ops ler arvore-da-release ${1:-<familia>} ${2:-<caminho>}" cmd_ler_ou_execucao "$@"
+    fi
     ;;
   procurar)
-    ops_variante_avisar_leitura release procurar "ops ler arvore-da-release ${1:-<familia>}"
     # shellcheck disable=SC1091
     . "$AQUI/_ops/_release_lib.sh"
-    cmd_procurar "$@"
+    ops_variante_executar_leitura release procurar "ops ler arvore-da-release ${1:-<familia>}" cmd_procurar "$@"
     ;;
   conferir)
-    ops_variante_avisar_leitura release conferir "ops verificar"
     # shellcheck disable=SC1091
     . "$AQUI/_ops/_release_lib.sh"
-    cmd_conferir "$@"
+    ops_variante_executar_leitura release conferir "ops verificar" cmd_conferir "$@"
     ;;
   telas)
-    ops_variante_avisar_leitura release telas "ops listar instancia"
     # shellcheck disable=SC1091
     . "$AQUI/_ops/_release_lib.sh"
-    cmd_telas "$@"
+    ops_variante_executar_leitura release telas "ops listar instancia" cmd_telas "$@"
     ;;
   *)
     ajuda_recusar_ato release "$cmd"

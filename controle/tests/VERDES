@@ -90,3 +90,4 @@ tests/test_contrato_regua_ajuda_cobertura.py | registro/porta.yaml registro/verb
 testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/moradas/git.py lib/leitura/moradas/banco.py bin/repo bin/_metrica/fitas.py
 testes/test_verbo_ops.py | bin/ops bin/_ops/** registro/verbos/ops.yaml registro/porta.yaml lib/verificador/** lib/despacho/** lib/pipelines/**
 testes/test_ops_release_variante.py | bin/ops bin/release bin/_ops/** registro/porta.yaml registro/pipelines/fontes/conferir-ar.yaml
+testes/test_ops_infra_variante.py | bin/ops bin/infra bin/_ops/** registro/verbos/infra.yaml registro/porta.yaml registro/pecas.json

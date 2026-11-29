@@ -71,6 +71,31 @@ ops_variante_avisar_pendente() {
   printf '%s %s: aviso — sucessor em ops pendente (story própria); executando por %s\n' "$variante" "$ato" "$variante" >&2
 }
 
+ops_variante_executar_leitura() {
+  local variante="$1"
+  local ato="$2"
+  local sucessor="$3"
+  shift 3
+  local rc=0
+  ( "$@" ) || rc=$?
+  if [ "$rc" -ne 2 ]; then
+    ops_variante_avisar_leitura "$variante" "$ato" "$sucessor"
+  fi
+  return "$rc"
+}
+
+ops_variante_executar_pendente() {
+  local variante="$1"
+  local ato="$2"
+  shift 2
+  local rc=0
+  ( "$@" ) || rc=$?
+  if [ "$rc" -ne 2 ]; then
+    ops_variante_avisar_pendente "$variante" "$ato"
+  fi
+  return "$rc"
+}
+
 ops_variante_recusar_escrita() {
   local variante="$1"
   local ato="$2"

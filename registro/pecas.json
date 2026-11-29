@@ -83,30 +83,6 @@
     "teto_s": 120,
     "motivo": "S4276: o verbo conferir no recorte ontologia (`conferir ontologia <estrato:slug|capacidade:slug|classe>`) da casa nova em sessão de ensaio, cliente do serviço da Olaria na stack olaria"
   },
-  "suite": {
-    "dono": "engenharia",
-    "origem": "release",
-    "dir": "harness",
-    "cwd": "lib",
-    "modulo": "suite",
-    "pythonpath": ["lib"],
-    "python": "rag",
-    "ambiente": "olaria",
-    "teto_s": 600,
-    "motivo": "F4277: seleção na fita, admissão de vínculo e medida de eficácia por mutação da suíte de testes"
-  },
-  "esteira": {
-    "dono": "ti",
-    "origem": "release",
-    "dir": "harness",
-    "cwd": "lib",
-    "modulo": "suite",
-    "pythonpath": ["lib"],
-    "python": "rag",
-    "ambiente": "olaria",
-    "teto_s": 600,
-    "motivo": "S4297: rodada da esteira isolada e gravação do veredito pelo coletor da release servida"
-  },
   "despejo-caderno": {
     "dono": "dados",
     "origem": "release",

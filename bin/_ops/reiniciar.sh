@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# reiniciar.sh — ato `ops reiniciar` (reinício de serviço/unit, vindo de `infra restart`, story #4500).
+
+VERBO_ATUAL="ops"
+# shellcheck disable=SC1091
+. "$AQUI/_ops/_infra_lib.sh"
+
+ops_ato_reiniciar() {
+  ATO_ATUAL="reiniciar"
+  if [ "${1:-}" = "instancia" ]; then
+    shift
+  fi
+  if [ $# -eq 0 ]; then
+    ajuda_recusar_uso ops reiniciar --regra "reiniciar exige alvo explícito — não reinicia tudo"
+  fi
+  if [[ "$1" == -* ]]; then
+    ajuda_recusar_flag ops reiniciar "$1"
+  fi
+  local alvo="$1"
+  shift
+  if [[ "$alvo" == stack:* ]]; then
+    alvo="${alvo#stack:}"
+    if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
+      alvo="$1"
+      shift
+    fi
+  fi
+  restart "$alvo" "$@"
+}

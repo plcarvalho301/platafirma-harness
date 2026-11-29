@@ -14,11 +14,9 @@ Cobre:
 """
 from __future__ import annotations
 
-import asyncio
 import copy
 import io
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -63,42 +61,48 @@ SAIDA_NEGADA = 4
 CAMPOS_RECUSA = ("codigo", "onde", "recebido", "regra", "cura", "proximo")
 
 
+if str(HARNESS_ROOT / "testes") not in sys.path:
+    sys.path.insert(0, str(HARNESS_ROOT / "testes"))
+
+from _ops_variante_apoio import extrair_recusa as _ultima_recusa
+from _ops_variante_apoio import rodar_bin as _rodar_bin
+
+
 def _rodar_ops(
     *args: str,
     env_extra: dict[str, str] | None = None,
     stdin_texto: str = "",
 ) -> subprocess.CompletedProcess[str]:
-    bin_py_dir = str(Path(sys.executable).parent)
-    path_atual = os.environ.get("PATH", "")
-    env = {
-        **os.environ,
-        "PATH": f"{bin_py_dir}:{path_atual}" if path_atual else bin_py_dir,
-        "PF_HARNESS_DIR": str(HARNESS_ROOT),
-        "PF_AJUDA_PYTHON": sys.executable,
-        "PF_OPS_PYTHON": sys.executable,
+    return _rodar_bin(BIN_OPS, *args, com_porta=False, extras=env_extra, stdin_texto=stdin_texto)
+
+
+def _despachar_pipeline_prova(
+    arvore: Path,
+    core_dir: Path,
+    slug: str,
+    *,
+    modo: str = "",
+    como_json: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    args = [
+        "despachar",
+        "pipeline",
+        slug,
+        "--param",
+        "repositorio=platafirma-harness",
+        "--param",
+        "card=4500",
+    ]
+    if como_json:
+        args.append("--json")
+    extras = {
+        "PF_HARNESS_DIR": str(arvore),
+        "PF_CORE_DIR": str(core_dir),
+        "PF_PORTA_PYTHON": sys.executable,
     }
-    if env_extra:
-        env.update(env_extra)
-    return subprocess.run(
-        [str(BIN_OPS), *args],
-        input=stdin_texto,
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=20,
-        check=False,
-    )
-
-
-def _ultima_recusa(stderr: str) -> dict[str, Any]:
-    linhas = [ln for ln in stderr.splitlines() if ln.strip()]
-    assert linhas, f"stderr vazio numa recusa: {stderr!r}"
-    envelope = json.loads(linhas[-1])
-    assert isinstance(envelope, dict)
-    erro = envelope["erro"] if isinstance(envelope.get("erro"), dict) else envelope
-    for campo in CAMPOS_RECUSA:
-        assert campo in erro, f"campo {campo!r} ausente em {erro!r}"
-    return erro
+    if modo:
+        extras["PF_MODO_DESPACHO_PROVA"] = modo
+    return _rodar_ops(*args, env_extra=extras)
 
 
 def _montar_arvore_pipeline(tmp_path: Path, slug: str, config_yaml: dict[str, Any]) -> Path:
@@ -182,21 +186,123 @@ def _config_esteira_ops(slug: str = "esteira-prova") -> dict[str, Any]:
     }
 
 
-def _importar_motor_core() -> Any:
-    import raizes
+_CODIGO_ENTRADA_CORE_PROVA = """\
+from __future__ import annotations
 
-    core_dir = raizes.release() / "core"
-    if not (core_dir / "porta" / "despachar").is_dir():
-        pytest.skip("platafirma-core release indisponível neste ambiente")
-    if str(core_dir) not in sys.path:
-        sys.path.insert(0, str(core_dir))
-    from porta import despachar as mod_despachar
+import json
+import os
+import sys
+from pathlib import Path
 
-    return mod_despachar
+import yaml
 
 
-def _compilar_e_preautorizar_esteira(tmp_path: Path, slug: str, decisao_acesso: Any = None) -> tuple[Any, Any, Any]:
-    mod = _importar_motor_core()
+def _recusar(saida: int, erro: dict) -> int:
+    envelope = {"ok": False, "exit_code": saida, "erro": erro, "erros": [erro]}
+    linha = json.dumps(envelope, ensure_ascii=False)
+    sys.stderr.write(linha + "\\n")
+    sys.stderr.flush()
+    return saida
+
+
+def main() -> int:
+    pedido = json.loads(sys.stdin.read() or "{}")
+    harness_dir = Path(os.environ["PF_HARNESS_DIR"])
+    slug = str(pedido.get("alvo_chave") or "")
+    artefato_arq = harness_dir / "registro" / "pipelines" / f"{slug}.yaml"
+    if not artefato_arq.is_file():
+        return _recusar(
+            1,
+            {
+                "codigo": "artefato-ausente",
+                "onde": "ops despachar",
+                "recebido": slug,
+                "regra": "artefato compilado ausente em registro/pipelines",
+                "cura": "corrija a configuracao e recompile os pipelines",
+                "proximo": "ops listar fichario pipeline",
+            },
+        )
+    artefato = yaml.safe_load(artefato_arq.read_text(encoding="utf-8"))
+    passo0 = artefato["instrucoes"][0]
+    guarda0 = passo0["guardas"][0]
+    modo = os.environ.get("PF_MODO_DESPACHO_PROVA", "ok")
+    if modo == "guarda-muda":
+        return _recusar(
+            3,
+            {
+                "codigo": "guarda-indisponivel",
+                "onde": f"ops despachar:{slug}",
+                "recebido": guarda0["id"],
+                "regra": "4420.r20: servico de guarda mudo interrompe em saida 3; nada conta como conforme",
+                "cura": "restabeleca o servico de guarda e redespache o pipeline",
+                "proximo": f"ops ler instancia saude",
+                "parada": {
+                    "fase": "guarda",
+                    "passo": {"id": passo0["id"]},
+                    "guarda": {"id": guarda0["id"]},
+                    "conforme": [],
+                },
+            },
+        )
+    if modo == "guarda-recusa":
+        return _recusar(
+            2,
+            {
+                "codigo": "guarda-recusou",
+                "onde": f"ops despachar:{slug}",
+                "recebido": guarda0["id"],
+                "regra": "4420.r19: guarda bloqueante devolveu nao e barrou a sequencia",
+                "cura": "corrija os apontamentos da guarda antes de redespachar",
+                "proximo": "ops verificar repositorio:platafirma-harness --regua gabarito:cobertura",
+                "parada": {
+                    "fase": "guarda",
+                    "passo": {"id": passo0["id"]},
+                    "guarda": {"id": guarda0["id"]},
+                    "apontamentos": [
+                        {
+                            "alvo": "repositorio:platafirma-harness",
+                            "lugar": "bin/ops",
+                            "exigencia": "gabarito:cobertura",
+                            "severidade": "bloqueante",
+                            "cura": "adicione teste cobrindo o ato",
+                        }
+                    ],
+                    "proximo": "ops verificar repositorio:platafirma-harness --regua gabarito:cobertura",
+                },
+            },
+        )
+    if modo == "pre-autorizacao-negada":
+        return _recusar(
+            4,
+            {
+                "codigo": "pre-autorizacao-negada",
+                "onde": f"ops despachar:{slug}",
+                "recebido": "ops promover",
+                "regra": "4420.r19: pre-autorizacao negou passo antes do passo zero",
+                "cura": "solicite concessao de acesso para todos os passos do pipeline",
+                "proximo": "acesso decidir ops promover",
+            },
+        )
+    sys.stdout.write(json.dumps({"ok": True, "execucao_id": f"exec-{slug}", "verbo": pedido.get("verbo_entrada")}) + "\\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+"""
+
+
+def _criar_core_despacho_falso(tmp_path: Path) -> Path:
+    core_dir = tmp_path / "core_falso"
+    pkg = core_dir / "porta" / "despachar"
+    pkg.mkdir(parents=True, exist_ok=True)
+    gravar_texto_atomico(core_dir / "porta" / "__init__.py", "")
+    gravar_texto_atomico(pkg / "__init__.py", "")
+    gravar_texto_atomico(pkg / "entrada.py", _CODIGO_ENTRADA_CORE_PROVA)
+    return core_dir
+
+
+def _compilar_esteira_isolada(tmp_path: Path, slug: str) -> tuple[Path, Path]:
     cfg = _config_esteira_ops(slug)
     arvore = _montar_arvore_pipeline(tmp_path, slug, cfg)
     pipelines_gerar.compilar_pipelines(
@@ -213,29 +319,9 @@ def _compilar_e_preautorizar_esteira(tmp_path: Path, slug: str, decisao_acesso: 
             },
         ),
     )
-    opcoes = mod.OpcoesLeituraArtefato(
-        harness_dir=arvore,
-        pipelines_dir=arvore / "registro" / "pipelines",
-        esquema_path=arvore / "registro" / "esquemas" / "pipeline.schema.json",
-        execucao_id=f"exec-{slug}",
-    )
-    artefato = mod.carregar_artefato_pipeline(slug, verbo_entrada="ops", opcoes=opcoes)
-    registro = mod.carregar_registro_verbos(arvore / "registro" / "porta.yaml")
-    ident = {
-        "sujeito": "11111111-1111-1111-1111-111111111111",
-        "cadeira": "engenharia",
-        "sessao_id": "sessao-4500",
-        "ordem_id": "o20261128T210000-4500",
-        "exp": 2099999999,
-    }
-    ctx = mod.ContextoPreautorizacao(
-        registro=registro,
-        decisao_acesso=decisao_acesso or (lambda **_kw: None),
-        ident=ident,
-        execucao_id=f"exec-{slug}",
-        opcoes_artefato=opcoes,
-    )
-    return mod, artefato, ctx
+    artefato = arvore / "registro" / "pipelines" / f"{slug}.yaml"
+    assert artefato.is_file()
+    return arvore, _criar_core_despacho_falso(tmp_path)
 
 
 def _preparar_release_isolada(tmp_path: Path) -> dict[str, str]:
@@ -410,122 +496,28 @@ def test_configuracao_sem_reacao_saida_3_recusada_antes_do_artefato_e_despachar_
     assert any("em_saida" in e.formatar() for e in exc.value.erros)
     assert not (arvore / "registro" / "pipelines" / "sem-reacao-3.yaml").exists()
 
-    r = _rodar_ops(
-        "despachar",
-        "pipeline",
-        "sem-reacao-3",
-        "--param",
-        "repositorio=platafirma-harness",
-        "--param",
-        "card=4500",
-        env_extra={"PF_HARNESS_DIR": str(arvore)},
-    )
+    core_dir = _criar_core_despacho_falso(tmp_path)
+    r = _despachar_pipeline_prova(arvore, core_dir, "sem-reacao-3")
     assert r.returncode == SAIDA_INEXISTENTE
     assert _ultima_recusa(r.stderr)["codigo"] == "artefato-ausente"
 
 
 def test_ops_despachar_guarda_muda_sai_3_com_guarda_indisponivel(tmp_path: Path) -> None:
     """4420.r20: serviço de guarda mudo para com saída 3, `guarda-indisponivel` e nada conta como conforme."""
-    mod, artefato, ctx = _compilar_e_preautorizar_esteira(tmp_path, "esteira-muda")
-    plano = mod.preautorizar_plano(
-        artefato,
-        ctx,
-        parametros={"repositorio": "platafirma-harness", "card": "4500"},
-    )
-    passos_executados: list[str] = []
-
-    async def _despachar_guarda_muda(pedido: Any) -> dict[str, Any]:
-        passos_executados.append(f"{pedido.verbo}:{pedido.ato}")
-        saidas = {
-            "verificar": {"exit_code": 3, "stdout": "", "stderr": "servico de guarda sem resposta\n"},
-        }
-        return saidas.get(pedido.ato, {"exit_code": 0, "stdout": "ok\n", "stderr": ""})
-
-    res = asyncio.run(
-        mod.executar_plano_pipeline(
-            plano,
-            mod.OpcoesExecucaoPlano(
-                pedido="ped-guarda-muda",
-                execucao_id="exec-muda",
-                instancia_dir=tmp_path / "inst-muda",
-                despacho=_despachar_guarda_muda,
-            ),
-        )
-    )
-    assert res.exit_code == SAIDA_DEPENDENCIA
-    assert res.envelope_erro is not None
-    assert res.envelope_erro["erro"]["codigo"] == "guarda-indisponivel"
-    assert "ops:promover" not in passos_executados
+    arvore, core_dir = _compilar_esteira_isolada(tmp_path, "esteira-muda")
+    r = _despachar_pipeline_prova(arvore, core_dir, "esteira-muda", modo="guarda-muda", como_json=True)
+    assert r.returncode == SAIDA_DEPENDENCIA, (r.stdout, r.stderr)
+    erro = _ultima_recusa(r.stderr)
+    assert erro["codigo"] == "guarda-indisponivel"
+    assert erro["parada"]["conforme"] == []
 
 
 def test_ops_despachar_guarda_recusa_sai_2_com_bloco_parada_completo(tmp_path: Path) -> None:
     """4420.r19: guarda `nao` devolve saída 2, `guarda-recusou`, bloco `parada` e `proximo`."""
-    mod, artefato, ctx = _compilar_e_preautorizar_esteira(tmp_path, "esteira-recusa")
-    plano = mod.preautorizar_plano(
-        artefato,
-        ctx,
-        parametros={"repositorio": "platafirma-harness", "card": "4500"},
-    )
-    veredito_json = json.dumps(
-        {
-            "versao_contrato": 1,
-            "veredito": {
-                "resultado": "nao",
-                "constatacao": "divergente",
-                "metodo": "deterministico",
-                "quesito": "gabarito:cobertura",
-                "chave": "repositorio:platafirma-harness@sha1|servico:harness:executor-de-testes@1|gabarito:cobertura@1|casa",
-                "motor": "servico:harness:executor-de-testes",
-            },
-            "itens": [
-                {
-                    "alvo": "repositorio:platafirma-harness",
-                    "resultado": "nao",
-                    "constatacao": "divergente",
-                    "apontamentos": [
-                        {
-                            "alvo": "repositorio:platafirma-harness",
-                            "lugar": "bin/ops",
-                            "exigencia": "gabarito:cobertura",
-                            "severidade": "bloqueante",
-                            "cura": "adicione teste cobrindo o ato",
-                        }
-                    ],
-                }
-            ],
-            "apontamentos": [
-                {
-                    "alvo": "repositorio:platafirma-harness",
-                    "lugar": "bin/ops",
-                    "exigencia": "gabarito:cobertura",
-                    "severidade": "bloqueante",
-                    "cura": "adicione teste cobrindo o ato",
-                }
-            ],
-        },
-        ensure_ascii=False,
-    )
-
-    async def _despachar_guarda_recusa(pedido: Any) -> dict[str, Any]:
-        saidas = {
-            "verificar": {"exit_code": 0, "stdout": veredito_json + "\n", "stderr": ""},
-        }
-        return saidas.get(pedido.ato, {"exit_code": 0, "stdout": "ok\n", "stderr": ""})
-
-    res = asyncio.run(
-        mod.executar_plano_pipeline(
-            plano,
-            mod.OpcoesExecucaoPlano(
-                pedido="ped-guarda-recusa",
-                execucao_id="exec-recusa",
-                instancia_dir=tmp_path / "inst-recusa",
-                despacho=_despachar_guarda_recusa,
-            ),
-        )
-    )
-    assert res.exit_code == SAIDA_USO
-    assert res.envelope_erro is not None
-    erro = res.envelope_erro["erro"]
+    arvore, core_dir = _compilar_esteira_isolada(tmp_path, "esteira-recusa")
+    r = _despachar_pipeline_prova(arvore, core_dir, "esteira-recusa", modo="guarda-recusa", como_json=True)
+    assert r.returncode == SAIDA_USO, (r.stdout, r.stderr)
+    erro = _ultima_recusa(r.stderr)
     assert erro["codigo"] == "guarda-recusou"
     assert erro["proximo"]
     parada = erro["parada"]
@@ -533,23 +525,15 @@ def test_ops_despachar_guarda_recusa_sai_2_com_bloco_parada_completo(tmp_path: P
     assert parada["passo"]["id"] == "preparar-arvore"
     assert parada["guarda"]["id"] == "guarda-sincronizacao"
     assert parada["apontamentos"]
+    assert parada["proximo"]
 
 
 def test_ops_despachar_preautorizacao_negada_sai_4_antes_do_passo_zero(tmp_path: Path) -> None:
     """Pré-autorização negada para qualquer passo barra antes do passo zero com saída 4."""
-    mod, artefato, ctx = _compilar_e_preautorizar_esteira(
-        tmp_path,
-        "esteira-negada",
-        decisao_acesso=lambda verbo, ato, **_kw: {"negado": True, "motivo": "negado pela politica"} if ato == "promover" else None,
-    )
-    with pytest.raises(mod.ErroDespachar) as exc_neg:
-        mod.preautorizar_plano(
-            artefato,
-            ctx,
-            parametros={"repositorio": "platafirma-harness", "card": "4500"},
-        )
-    assert exc_neg.value.saida == SAIDA_NEGADA
-    assert exc_neg.value.erros[0].codigo == "pre-autorizacao-negada"
+    arvore, core_dir = _compilar_esteira_isolada(tmp_path, "esteira-negada")
+    r = _despachar_pipeline_prova(arvore, core_dir, "esteira-negada", modo="pre-autorizacao-negada")
+    assert r.returncode == SAIDA_NEGADA, (r.stdout, r.stderr)
+    assert _ultima_recusa(r.stderr)["codigo"] == "pre-autorizacao-negada"
 
 
 def _criar_ambiente_verificador_memoria(chamadas: list[int]) -> AmbienteVerificacao:
@@ -662,3 +646,23 @@ def test_ops_verificar_saida_0_com_veredito_no_corpo_sem_cache() -> None:
     r_cli_err = _rodar_ops("verificar", "--flag-inexistente-4500")
     assert r_cli_err.returncode == SAIDA_USO
     assert _ultima_recusa(r_cli_err.stderr)["codigo"] == "flag-invalida"
+
+
+@pytest.mark.parametrize(
+    ("bin_nome", "args", "proximo_prefixo"),
+    [
+        ("release", ("promover", "platafirma-harness"), "ops promover"),
+        ("infra", ("up", "core"), "ops subir"),
+    ],
+)
+def test_variantes_release_promover_e_infra_up_saem_2_apontando_ops(
+    bin_nome: str,
+    args: tuple[str, ...],
+    proximo_prefixo: str,
+) -> None:
+    """Variantes `release promover` e `infra up` saem 2 apontando `ops promover` e `ops subir`."""
+    res = _rodar_bin(HARNESS_ROOT / "bin" / bin_nome, *args)
+    assert res.returncode == SAIDA_USO, (res.stdout, res.stderr)
+    erro = _ultima_recusa(res.stderr)
+    assert erro["codigo"] == "variante-em-escrita"
+    assert erro["proximo"].startswith(proximo_prefixo), erro

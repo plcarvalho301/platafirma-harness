@@ -16,78 +16,32 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
-BIN_OPS = HARNESS_ROOT / "bin" / "ops"
-BIN_RELEASE = HARNESS_ROOT / "bin" / "release"
 
-if str(HARNESS_ROOT / "lib") not in sys.path:
-    sys.path.insert(0, str(HARNESS_ROOT / "lib"))
+for _pasta in (HARNESS_ROOT / "lib", HARNESS_ROOT / "testes"):
+    if str(_pasta) not in sys.path:
+        sys.path.insert(0, str(_pasta))
 
+from _ops_variante_apoio import (
+    BIN_OPS,
+    BIN_RELEASE,
+    SAIDA_OK,
+    SAIDA_USO,
+)
+from _ops_variante_apoio import (
+    extrair_recusa as _extrair_recusa,
+)
+from _ops_variante_apoio import (
+    rodar_bin as _rodar,
+)
 from ajuda.degraus import gravar_texto_atomico
 
-SAIDA_OK = 0
-SAIDA_USO = 2
-CAMPOS_RECUSA = ("codigo", "onde", "recebido", "regra", "cura", "proximo")
 
-
-def _env_base(*, com_porta: bool, extras: dict[str, str] | None = None) -> dict[str, str]:
-    bin_py_dir = str(Path(sys.executable).parent)
-    path_atual = os.environ.get("PATH", "")
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("PF_CADEIRA", "PF_SESSAO", "PF_PORTA_YAML", "PF_SUJEITO")
-    }
-    env.update(
-        {
-            "PATH": f"{bin_py_dir}:{path_atual}" if path_atual else bin_py_dir,
-            "PF_HARNESS_DIR": str(HARNESS_ROOT),
-            "PF_AJUDA_PYTHON": sys.executable,
-            "PF_OPS_PYTHON": sys.executable,
-        }
-    )
-    if com_porta:
-        env.update(
-            {
-                "PF_CADEIRA": "ti",
-                "PF_SESSAO": "sessao-variante-4500",
-                "PF_PORTA_YAML": str(HARNESS_ROOT / "registro" / "porta.yaml"),
-                "PF_SUJEITO": "sujeito-ti-4500",
-            }
-        )
-    if extras:
-        env.update(extras)
-    return env
-
-
-def _rodar(binario: Path, *args: str, com_porta: bool = False, extras: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [str(binario), *args],
-        capture_output=True,
-        text=True,
-        env=_env_base(com_porta=com_porta, extras=extras),
-        timeout=20,
-        check=False,
-    )
-
-
-def _extrair_recusa(stderr: str) -> dict[str, Any]:
-    linhas = [ln for ln in stderr.splitlines() if ln.strip()]
-    assert linhas, f"stderr vazio: {stderr!r}"
-    envelope = json.loads(linhas[-1])
-    assert isinstance(envelope, dict) and isinstance(envelope.get("erro"), dict)
-    erro = envelope["erro"]
-    for campo in CAMPOS_RECUSA:
-        assert campo in erro
-    return erro
-
-
-@pytest.mark.parametrize("com_porta", [False, True])
+@pytest.mark.parametrize("modo_porta", ["sem-porta", "com-porta"])
 @pytest.mark.parametrize(
     ("args_release", "prefixo_proximo"),
     [
@@ -98,12 +52,12 @@ def _extrair_recusa(stderr: str) -> dict[str, Any]:
     ],
 )
 def test_release_escritas_saem_2_com_ops_em_proximo_com_e_sem_porta(
-    com_porta: bool,
+    modo_porta: str,
     args_release: tuple[str, ...],
     prefixo_proximo: str,
 ) -> None:
     """Escrita pela variante `release` sai 2 apontando `ops` em `proximo`, com ou sem porta."""
-    r = _rodar(BIN_RELEASE, *args_release, com_porta=com_porta)
+    r = _rodar(BIN_RELEASE, *args_release, com_porta=(modo_porta == "com-porta"))
     assert r.returncode == SAIDA_USO, f"esperado 2, veio {r.returncode}: {r.stderr}"
     assert r.stdout == ""
     erro = _extrair_recusa(r.stderr)
@@ -126,11 +80,24 @@ def test_release_leitura_executa_com_aviso_do_sucessor_em_stderr(tmp_path: Path)
         "GIT_COMMITTER_EMAIL": "teste@platafirma.local",
     }
     for gcmd in (["init", "-q"], ["add", "README.md"], ["commit", "-q", "-m", "init"], ["checkout", "-q", "--detach", "HEAD"]):
-        subprocess.run(["git", "-C", str(tmp_repo), *gcmd], check=True, capture_output=True, text=True, env=git_env)
-    sha_real = subprocess.run(["git", "-C", str(tmp_repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(
+            ["git", "-C", str(tmp_repo), *gcmd],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=git_env,
+            timeout=20,
+        )
+    sha_real = subprocess.run(
+        ["git", "-C", str(tmp_repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    ).stdout.strip()
     sha_dir = rel_raiz / "platafirma-harness" / sha_real
     tmp_repo.rename(sha_dir)
-    subprocess.run(["chmod", "-R", "a-w", str(sha_dir)], check=True)
+    subprocess.run(["chmod", "-R", "a-w", str(sha_dir)], check=True, timeout=20)
     try:
         (rel_raiz / "platafirma-harness" / "current").symlink_to(sha_dir)
         gravar_texto_atomico(inst_dir / "var" / "release" / "platafirma-harness", "no_ar_desde=2026-11-28T23:36:11Z\n")
@@ -152,7 +119,7 @@ def test_release_leitura_executa_com_aviso_do_sucessor_em_stderr(tmp_path: Path)
         assert "README.md" in json.loads(r_lis.stdout)["arquivos"]
         assert "variante de ops" in r_lis.stderr
     finally:
-        subprocess.run(["chmod", "-R", "u+w", str(sha_dir)], check=False)
+        subprocess.run(["chmod", "-R", "u+w", str(sha_dir)], check=False, timeout=20)
 
 
 def test_ops_promover_recusa_ensaio_e_nao_roda_conferencia_no_ar() -> None:

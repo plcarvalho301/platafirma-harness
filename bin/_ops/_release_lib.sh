@@ -1611,10 +1611,13 @@ reiniciar_porta() {
     printf 'porta:     restart desligado (PF_RELEASE_PORTA=0) — reinicie com: infra restart porta\n'
     return 0
   fi
-  local infra_bin out rc=0
-  infra_bin="$(achar_verbo infra)"
-  if [ -z "$infra_bin" ]; then
-    printf 'porta:     AVISO — infra não encontrado; a porta segue no código anterior até: infra restart porta\n' >&2
+  local ops_bin out rc=0
+  ops_bin="$(achar_verbo ops)"
+  if [ -z "$ops_bin" ] && [ -x "$AQUI/ops" ]; then
+    ops_bin="$AQUI/ops"
+  fi
+  if [ -z "$ops_bin" ]; then
+    printf 'porta:     AVISO — ops não encontrado; a porta segue no código anterior até: ops reiniciar porta\n' >&2
     return 0
   fi
   # Sem XDG_RUNTIME_DIR (wrapper, runuser, cron) o infra não acha a unit --user e o restart não
@@ -1637,7 +1640,7 @@ reiniciar_porta() {
   fi
   out="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
     PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
-    "$infra_bin" restart porta 2>&1)" || rc=$?
+    "$ops_bin" reiniciar porta 2>&1)" || rc=$?
   if [ "$rc" -eq 0 ]; then
     mkdir -p "$PONTOS"
     {
