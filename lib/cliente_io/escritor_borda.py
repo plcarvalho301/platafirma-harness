@@ -91,12 +91,42 @@ def _parsear_lista_inline(s: str, onde: str) -> list[Any]:
     return [_desempacotar_escalar_yaml(p) for p in miolo.split(",") if p.strip()]
 
 
+def _remover_comentario_yaml(raw: str) -> str:
+    aspas: str | None = None
+    for i, ch in enumerate(raw):
+        if aspas is not None:
+            if ch == aspas:
+                aspas = None
+        elif ch in ("'", '"'):
+            aspas = ch
+        elif ch == "#" and (i == 0 or raw[i - 1].isspace()):
+            return raw[:i].rstrip()
+    return raw.rstrip()
+
+
+def _parsear_mapa_inline(s: str, onde: str) -> dict[str, Any]:
+    if not s.endswith("}"):
+        raise _erro_politica(onde, s, "feche chaves no objeto inline de registro/escrita.yaml")
+    miolo = s[1:-1].strip()
+    if not miolo:
+        return {}
+    out: dict[str, Any] = {}
+    for par in miolo.split(","):
+        if not par.strip():
+            continue
+        if ":" not in par:
+            raise _erro_politica(onde, s, "par chave:valor inválido no objeto inline de escrita.yaml")
+        k, v = par.split(":", 1)
+        out[str(_desempacotar_escalar_yaml(k))] = _desempacotar_escalar_yaml(v)
+    return out
+
+
 def _preparar_linhas_yaml(bruto: str, onde: str) -> list[tuple[int, str]]:
     linhas: list[tuple[int, str]] = []
     for raw in bruto.splitlines():
         if "\t" in raw:
             raise _erro_politica(onde, raw, "não use tabulação em registro/escrita.yaml")
-        sem_comentario = raw.split("#", 1)[0].rstrip()
+        sem_comentario = _remover_comentario_yaml(raw)
         if not sem_comentario.strip():
             continue
         indent = len(sem_comentario) - len(sem_comentario.lstrip(" "))
@@ -104,17 +134,19 @@ def _preparar_linhas_yaml(bruto: str, onde: str) -> list[tuple[int, str]]:
     return linhas
 
 
+def _eh_item_lista_yaml(txt: str) -> bool:
+    return txt.startswith("- ") or txt == "-"
+
+
 def _parsear_bloco_yaml(
     linhas: list[tuple[int, str]], idx: int, indent_base: int, onde: str
 ) -> tuple[Any, int]:
     if idx >= len(linhas):
         return {}, idx
-    if linhas[idx][1].startswith("- ") or linhas[idx][1] == "-":
+    if _eh_item_lista_yaml(linhas[idx][1]):
         itens: list[Any] = []
-        while idx < len(linhas) and linhas[idx][0] == indent_base:
+        while idx < len(linhas) and linhas[idx][0] == indent_base and _eh_item_lista_yaml(linhas[idx][1]):
             txt = linhas[idx][1]
-            if not (txt.startswith("- ") or txt == "-"):
-                raise _erro_politica(onde, txt, "item de lista mal indentado em escrita.yaml")
             val = txt[1:].strip()
             if not val:
                 raise _erro_politica(onde, txt, "item de lista vazio em escrita.yaml")
@@ -123,12 +155,12 @@ def _parsear_bloco_yaml(
         return itens, idx
 
     mapa: dict[str, Any] = {}
-    while idx < len(linhas) and linhas[idx][0] == indent_base:
+    while idx < len(linhas) and linhas[idx][0] == indent_base and not _eh_item_lista_yaml(linhas[idx][1]):
         txt = linhas[idx][1]
-        if ":" not in txt or txt.startswith("-"):
+        if ":" not in txt:
             raise _erro_politica(onde, txt, "esperada chave `nome: valor` em escrita.yaml")
         chave, resto = txt.split(":", 1)
-        chave_limpa = chave.strip()
+        chave_limpa = str(_desempacotar_escalar_yaml(chave))
         val_txt = resto.strip()
         if not chave_limpa:
             raise _erro_politica(onde, txt, "chave vazia em escrita.yaml")
@@ -137,10 +169,13 @@ def _parsear_bloco_yaml(
             if val_txt.startswith("["):
                 mapa[chave_limpa] = _parsear_lista_inline(val_txt, onde)
             elif val_txt.startswith("{"):
-                raise _erro_politica(onde, txt, "objeto inline não suportado em escrita.yaml")
+                mapa[chave_limpa] = _parsear_mapa_inline(val_txt, onde)
             else:
                 mapa[chave_limpa] = _desempacotar_escalar_yaml(val_txt)
-        elif idx < len(linhas) and linhas[idx][0] > indent_base:
+        elif idx < len(linhas) and (
+            linhas[idx][0] > indent_base
+            or (linhas[idx][0] == indent_base and _eh_item_lista_yaml(linhas[idx][1]))
+        ):
             sub, idx = _parsear_bloco_yaml(linhas, idx, linhas[idx][0], onde)
             mapa[chave_limpa] = sub
         else:
