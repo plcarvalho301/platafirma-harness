@@ -1254,6 +1254,44 @@ def _resolve_corpo_eventos(corpo_opt: str | None, corpo_pos: str | None) -> str:
     return corpo_stdin
 
 
+def _resolve_atribuicao_eventos(
+    args: argparse.Namespace, cadeira: str, cita: str | None, apoios: list[str], limite: int
+) -> str:
+    quem_raw = getattr(args, "quem", None)
+    if quem_raw is None:
+        return cadeira
+    quem_limpo = quem_raw.strip()
+    if not quem_limpo:
+        sys.stderr.write("erro: --quem não aceita valor vazio\n")
+        sys.exit(2)
+    if len(quem_limpo) > limite:
+        sys.stderr.write(f"erro: --quem passa do limite de {limite} caracteres ({len(quem_limpo)})\n")
+        sys.exit(2)
+    if quem_limpo == cadeira or canoniza_persona(quem_limpo) == cadeira or quem_limpo == f"persona:{cadeira}":
+        return cadeira
+    if quem_limpo == "porta":
+        if not apoios:
+            sys.stderr.write(f"erro: --quem porta para {DESTINO_EVENTOS} exige ao menos um --apoio\n")
+            sys.exit(2)
+        return "porta"
+    if not cita:
+        sys.stderr.write(f'erro: --quem "{quem_limpo}" diverge de PF_CADEIRA ({cadeira}) e exige --cita\n')
+        sys.exit(2)
+    return quem_limpo
+
+
+def _resolve_destinatarios_eventos(args: argparse.Namespace, limite: int) -> list[str]:
+    brutos = list(getattr(args, "destinatario_evento", None) or [])
+    if not brutos:
+        return [DESTINO_EVENTOS]
+    limpos = _dedup_lista_eventos(brutos, "--destinatario", limite)
+    for item in limpos:
+        if not _eh_chave_ficha(item):
+            sys.stderr.write(f'erro: --destinatario "{item}" não é chave de ficha (<classe>:<slug> ou persona)\n')
+            sys.exit(2)
+    return limpos
+
+
 def cmd_enviar_eventos(args):
     from descanso.publicar import (
         ENUNCIADO_MAXIMO,
@@ -1270,7 +1308,7 @@ def cmd_enviar_eventos(args):
     destinatarios = list(getattr(args, "destinatarios", None) or [args.destinatario])
     corpo_opt = getattr(args, "corpo_opt", None)
     corpo_pos = _separa_eventos_e_corpo_pos(destinatarios, corpo_opt)
-    quem = _resolve_quem_eventos(args)
+    cadeira = _resolve_quem_eventos(args)
 
     tipo_raw = (args.tipo or "").strip()
     if not tipo_raw:
@@ -1310,16 +1348,19 @@ def cmd_enviar_eventos(args):
         sys.stderr.write(f"erro: enunciado passa do limite de {ENUNCIADO_MAXIMO} caracteres ({len(enunciado)})\n")
         sys.exit(2)
 
+    etiquetas = _dedup_lista_eventos(list(getattr(args, "etiqueta", None) or []), "--etiqueta", TEXTO_MAXIMO)
+    apoios = _dedup_lista_eventos(list(getattr(args, "apoio", None) or []), "--apoio", TEXTO_MAXIMO)
+    quem = _resolve_atribuicao_eventos(args, cadeira, cita, apoios, TEXTO_MAXIMO)
+    destinatarios_msg = _resolve_destinatarios_eventos(args, TEXTO_MAXIMO)
+
     if ref_val:
         if _eh_chave_ficha(ref_val):
             sobre, payload = ref_val, None
         else:
-            sobre, payload = DESTINO_EVENTOS, {"ref": ref_val}
+            sobre, payload = destinatarios_msg[0], {"ref": ref_val}
     else:
-        sobre, payload = DESTINO_EVENTOS, None
+        sobre, payload = destinatarios_msg[0], None
 
-    etiquetas = _dedup_lista_eventos(list(getattr(args, "etiqueta", None) or []), "--etiqueta", TEXTO_MAXIMO)
-    apoios = _dedup_lista_eventos(list(getattr(args, "apoio", None) or []), "--apoio", TEXTO_MAXIMO)
     for nome, valor in (("sobre", sobre), ("--cita", cita), ("--responde", responde_a)):
         if valor is not None and len(valor) > TEXTO_MAXIMO:
             sys.stderr.write(f"erro: {nome} passa do limite de {TEXTO_MAXIMO} caracteres ({len(valor)})\n")
@@ -1328,7 +1369,7 @@ def cmd_enviar_eventos(args):
     agora = datetime.now(timezone.utc).replace(microsecond=0)
     carimbo = agora.strftime("%Y%m%dT%H%M%SZ")
     ts_iso = agora.isoformat(timespec="seconds").replace("+00:00", "Z")
-    origem = f"fila:{carimbo}-{quem}-{secrets.token_hex(4)}"
+    origem = f"fila:{carimbo}-{cadeira}-{secrets.token_hex(4)}"
     correlacao = (os.environ.get("PF_SESSAO") or "").strip() or None
     if correlacao == "-":
         correlacao = None
@@ -1336,7 +1377,7 @@ def cmd_enviar_eventos(args):
     dado: dict = {
         "enunciado": enunciado,
         "quem": quem,
-        "destinatario": [DESTINO_EVENTOS],
+        "destinatario": destinatarios_msg,
         "tipo-de-mensagem": tipo,
         "ocorrido_em": ts_iso,
         "sobre": sobre,
@@ -1523,6 +1564,8 @@ def build_parser():
     p_enviar = sub.add_parser("enviar", add_help=False)
     p_enviar.add_argument("destinatarios", nargs="+", metavar="destinatario")
     p_enviar.add_argument("--de", default=None)
+    p_enviar.add_argument("--quem", default=None)
+    p_enviar.add_argument("--destinatario", dest="destinatario_evento", action="append", default=[])
     p_enviar.add_argument("--tipo", default=None)
     p_enviar.add_argument("--assunto", default=None)
     p_enviar.add_argument("--corpo", "-m", dest="corpo_opt", default=None)
@@ -1674,13 +1717,16 @@ def main():
             or getattr(args, "apoio", None)
             or getattr(args, "cita", None)
             or getattr(args, "relacao", None)
+            or getattr(args, "quem", None) is not None
+            or getattr(args, "destinatario_evento", None)
         )
         if DESTINO_EVENTOS in destinatarios:
             cmd_enviar_eventos(args)
             return
         if tem_flag_micropub:
             sys.stderr.write(
-                f"erro: --etiqueta, --apoio, --cita e --relacao só valem com destinatário {DESTINO_EVENTOS}\n"
+                "erro: --etiqueta, --apoio, --cita, --relacao, --quem e --destinatario "
+                f"só valem com destinatário {DESTINO_EVENTOS}\n"
             )
             sys.exit(2)
         if args.tipo and args.tipo not in TIPOS_VALIDOS:

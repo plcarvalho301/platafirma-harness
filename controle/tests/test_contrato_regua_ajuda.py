@@ -135,7 +135,7 @@ def test_release_promover_recusa_flag_sem_linha_texto_duplicada() -> None:
         ("teste", ("bench",), "bench", None),
         ("agente", ("ler",), "ler", None),
         ("automacao", ("rodar",), "rodar", None),
-        ("descansar", ("publicar", "extra"), "publicar", "extra"),
+        ("descansar", ("encerrar", "extra"), "encerrar", "extra"),
         ("expediente", ("montar", "engenharia", "extra"), "montar", "extra"),
         ("expediente", ("montar", "banana"), "montar", "banana"),
         ("fila", ("enviar",), "enviar", None),

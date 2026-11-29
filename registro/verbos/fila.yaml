@@ -75,7 +75,7 @@ operacoes:
     resumo: envia carta para caixa(s) de cadeira ou grava micropublicação em componente:eventos
     uso:
       - "fila enviar <destinatario>... [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <ref>] [--responde <msgid>] [--de <remetente>]"
-      - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <chave>] [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
+      - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <chave>] [--quem <parte>] [--destinatario <chave>]... [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
     flags:
       - flag: "--tipo <tipo>"
         resumo: tipo da carta (padrão pedido na malha; afirmacao em componente:eventos)
@@ -85,6 +85,10 @@ operacoes:
         resumo: texto da mensagem (aceita -m, posicional final ou entrada padrão)
       - flag: "--ref <chave>"
         resumo: referência associada (em componente:eventos define o campo sobre quando é chave de ficha)
+      - flag: "--quem <parte>"
+        resumo: parte autora da fala em componente:eventos (quando diverge de PF_CADEIRA exige --cita, ou --apoio se porta)
+      - flag: "--destinatario <chave>"
+        resumo: chave de ficha destinatária da mensagem em componente:eventos (repetível; padrão componente:eventos)
       - flag: "--responde <id>"
         resumo: msgid da carta respondida na malha ou origem do evento respondido
       - flag: "--etiqueta <chave>"
