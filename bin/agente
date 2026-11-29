@@ -769,6 +769,13 @@ def marca_variantes(variantes: dict[str, str | None]) -> dict[str, str]:
     return {n: (hashlib.sha256(t.encode()).hexdigest()[:12] if t is not None else "fora") for n, t in variantes.items()}
 
 
+def _peca_retirada(texto: str) -> bool:
+    """Identifica aviso de peça retirada do acervo sem sucessora para nunca entrar no prompt (DT 845)."""
+    cab = (texto or "").strip().splitlines()[:3]
+    bloco = "\n".join(cab).lower()
+    return ("retirada em " in bloco and "sem sucessora" in bloco) or bloco.startswith("decisão · retirada em ")
+
+
 def monta_lente(decl: dict, cadeira: str, chapeu: str, filha: dict, origem: str, tarefa: str,
                 variantes: dict[str, str | None] | None = None) -> str:
     argv = [str(_bin() / "expediente"), "montar", "--perfil", "cadeirinha", "--chapeu", chapeu,
@@ -793,9 +800,13 @@ def monta_lente(decl: dict, cadeira: str, chapeu: str, filha: dict, origem: str,
                        f"peças servidas: {', '.join(str(x.get('peca')) for x in servidas)}")
     pecas = []
     for x in servidas:
-        conteudo = variantes[x["peca"]] if x.get("peca") in variantes else x.get("conteudo")
-        if isinstance(conteudo, str) and conteudo.strip():
-            pecas.append(conteudo)
+        nome_peca = x.get("peca")
+        conteudo = variantes[nome_peca] if nome_peca in variantes else x.get("conteudo")
+        if not isinstance(conteudo, str) or not conteudo.strip():
+            continue
+        if nome_peca == "modo" and nome_peca not in variantes and _peca_retirada(conteudo):
+            continue
+        pecas.append(conteudo)
     if not pecas:
         raise Falha(3, "a lente voltou sem peça servida")
     return "\n\n---\n\n".join(pecas)
@@ -812,9 +823,22 @@ def numera(texto: str) -> str:
 
 def _sistema(decl: dict, lente: str) -> str:
     f = decl["fecho"]
+    desc = str(decl.get("descricao") or "").strip()
+    papel = f"PAPEL do agente `{decl['slug']}` (modo `{decl.get('modo', '')}`): {desc}" if desc else ""
+    regra_tarefa = (
+        "TAREFA E ESCOPO: responda estritamente à tarefa enviada na mensagem do usuário (stdin), "
+        "usando apenas o texto recebido nela. Não cite, invente nem traga achados de outros "
+        "arquivos, sessões ou assuntos fora da mensagem recebida."
+    )
     fecho = (f"FECHO do agente `{decl['slug']}`: a resposta começa com {f['comeca_com'].strip()} "
              f"e termina com {f['termina_com'].strip()}. Quem recebe: {f['recebe'].strip()}.")
-    return f"{lente}\n\n---\n\n{fecho}" if lente.strip() else fecho      # sem lente, o prompt de sistema é só o fecho
+    # Modelo local sem ferramenta (ex.: Qwen em varredor) recebe contexto enxuto: papel + escopo + fecho,
+    # sem diluir a janela com centenas de linhas genéricas da persona (DT 845).
+    modelo = decl.get("modelo") or {}
+    if modelo.get("local") and not (decl.get("ferramentas") or []):
+        return "\n\n".join(p for p in (papel, regra_tarefa, fecho) if p)
+    bloco_final = "\n\n".join(p for p in (papel, regra_tarefa, fecho) if p)
+    return f"{lente}\n\n---\n\n{bloco_final}" if lente.strip() else bloco_final
 
 
 def chama_ollama(decl: dict, sistema: str, tarefa: str) -> dict:

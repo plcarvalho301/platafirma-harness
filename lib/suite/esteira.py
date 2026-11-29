@@ -1465,6 +1465,28 @@ def rodar(alvo: str | Path | None = None, **opcoes: Any) -> VereditoRodada:
         modo=opcoes.get("modo") or "push",
     )
 
+    if plano.sem_testes_declarados:
+        from datetime import datetime, timezone
+        from suite.portao import repositorio_sem_suite
+
+        eh_sem_suite, motivo_sem_suite = repositorio_sem_suite(
+            repositorio, caminho_venvs=opcoes.get("caminho_venvs")
+        )
+        if eh_sem_suite:
+            veredito_sem_suite = VereditoRodada(
+                repositorio=repositorio,
+                arvore_mudanca=plano.arvore_mudanca,
+                arvore_main=plano.arvore_main,
+                estado="verde",
+                casos_reprovados=(),
+                fichas_ensaiadas=(),
+                hora=opcoes.get("hora") or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                codigo_saida=0,
+                motivo=motivo_sem_suite,
+            )
+            coletor_mod.gravar_veredito(veredito_sem_suite, pasta=opcoes.get("pasta_vereditos"))
+            return veredito_sem_suite
+
     ensaiador_res = _resolver_ensaiador_admissao(raiz, opcoes.get("ensaiador"))
     res_admissao = admitir(
         raiz,

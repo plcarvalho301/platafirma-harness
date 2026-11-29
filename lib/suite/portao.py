@@ -159,8 +159,8 @@ def decidir(registros: Sequence[Mapping[str, Any]], repositorio: str, arvore_mud
     )
 
 
-def _esteira_repositorio(repositorio: str, caminho_venvs: str | Path | None = None) -> str | None:
-    """Lê a esteira declarada do repositório em `registro/venvs.json` (codigo|documento)."""
+def _ler_venvs(caminho_venvs: str | Path | None = None) -> dict[str, Any] | None:
+    """Lê o `registro/venvs.json` vigente."""
     candidatos: list[Path] = []
     if caminho_venvs is not None:
         candidatos.append(Path(caminho_venvs))
@@ -174,12 +174,51 @@ def _esteira_repositorio(repositorio: str, caminho_venvs: str | Path | None = No
             dados = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        repos = dados.get("repositorios")
-        if isinstance(repos, dict) and repositorio in repos:
-            cfg = repos[repositorio]
-            if isinstance(cfg, dict) and isinstance(cfg.get("esteira"), str):
-                return cfg["esteira"].strip()
+        if isinstance(dados, dict):
+            return dados
     return None
+
+
+def _esteira_repositorio(repositorio: str, caminho_venvs: str | Path | None = None) -> str | None:
+    """Lê a esteira declarada do repositório em `registro/venvs.json` (codigo|documento)."""
+    dados = _ler_venvs(caminho_venvs=caminho_venvs)
+    if not isinstance(dados, dict):
+        return None
+    repos = dados.get("repositorios")
+    if isinstance(repos, dict) and repositorio in repos:
+        cfg = repos[repositorio]
+        if isinstance(cfg, dict) and isinstance(cfg.get("esteira"), str):
+            return cfg["esteira"].strip()
+    return None
+
+
+def repositorio_sem_suite(repositorio: str, caminho_venvs: str | Path | None = None) -> tuple[bool, str]:
+    """Diz se o repositório não tem suíte executável declarada (esteira documento ou sem chave de teste).
+
+    Mantém um veredito único entre `hooks/pre-push`, `esteira rodar` e `portao` (DT 1331):
+    repositório sem nada que executar não é barrado por falta de teste.
+    """
+    dados = _ler_venvs(caminho_venvs=caminho_venvs)
+    if not isinstance(dados, dict):
+        return False, ""
+    repos = dados.get("repositorios")
+    cfg = repos.get(repositorio) if isinstance(repos, dict) else None
+    esteira = cfg.get("esteira").strip() if isinstance(cfg, dict) and isinstance(cfg.get("esteira"), str) else None
+    if esteira == "documento":
+        return True, f"{repositorio} é repositório de esteira documento (sem suíte de código)"
+    entradas_venv = [
+        v for k, v in dados.items()
+        if not k.startswith("_") and k != "repositorios" and isinstance(v, dict) and "familia" in v
+    ]
+    tem_teste = any(
+        v.get("familia") == repositorio and bool(str(v.get("teste") or "").strip())
+        for v in entradas_venv
+    )
+    if tem_teste:
+        return False, ""
+    if esteira != "codigo" or entradas_venv:
+        return True, f"{repositorio} não declara suíte de testes no registro (sem-suite)"
+    return False, ""
 
 
 def avaliar_portao(
@@ -194,13 +233,13 @@ def avaliar_portao(
     raiz = Path(arvore).resolve() if arvore is not None else None
     arvore_mudanca = _arvore_de(raiz, mudanca or "HEAD")
     arvore_main = _arvore_de(raiz, base or "origin/main")
-    # Repositório de esteira documento não tem suíte de código e integra sem veredito de código.
-    if _esteira_repositorio(repositorio, caminho_venvs=caminho_venvs) == "documento":
+    sem_suite, motivo_sem_suite = repositorio_sem_suite(repositorio, caminho_venvs=caminho_venvs)
+    if sem_suite:
         return DecisaoPortao(
             True,
             "verde",
             0,
-            f"portão da main: verde — {repositorio} é repositório de esteira documento (sem suíte de código)",
+            f"portão da main: verde — {motivo_sem_suite}",
             arvore_mudanca,
             arvore_main,
             None,
