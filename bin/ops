@@ -25,7 +25,7 @@ case "$cmd" in
   _medir-suite|_medir-imagem)
     peca="$AQUI/_ops/promover.sh"
     if [ ! -r "$peca" ]; then
-      ops_recusar 1 \
+      ops_recusar 3 \
         "ato-nao-servido" \
         "ops $cmd" \
         "$cmd" \
@@ -41,7 +41,7 @@ case "$cmd" in
   ler|listar|verificar|despachar|promover|subir|reiniciar|derrubar|limpar|migrar|expurgar)
     peca="$AQUI/_ops/$cmd.sh"
     if [ ! -r "$peca" ]; then
-      ops_recusar 1 \
+      ops_recusar 3 \
         "ato-nao-servido" \
         "ops $cmd" \
         "$cmd" \

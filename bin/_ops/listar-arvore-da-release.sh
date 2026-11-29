@@ -87,7 +87,7 @@ PY
   sha_alvo="${resolvido#*|}"
   [ "${#pos[@]}" -lt 2 ] || prefixo="${pos[1]}"
   if [[ "$prefixo" == /* ]] || [[ "$prefixo" == *..* ]]; then
-    ops_recusar 4 \
+    ops_recusar 2 \
       "caminho-fora-da-raiz" \
       "ops listar arvore-da-release" \
       "$prefixo" \

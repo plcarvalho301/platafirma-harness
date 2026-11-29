@@ -120,7 +120,7 @@ PY
   sha_alvo="${resolvido#*|}"
   caminho="${pos[1]}"
   if [[ "$caminho" == /* ]] || [[ "$caminho" == *..* ]]; then
-    ops_recusar 4 \
+    ops_recusar 2 \
       "caminho-fora-da-raiz" \
       "ops ler arvore-da-release" \
       "$caminho" \
@@ -147,13 +147,13 @@ import os, sys
 raiz_real = os.path.realpath(sys.argv[1])
 alvo_r = os.path.realpath(sys.argv[2])
 if alvo_r != raiz_real and not alvo_r.startswith(raiz_real + os.sep):
-    print("ERR:4")
+    print("ERR:2")
 else:
     print(alvo_r)
 PY
 )"
-  if [ "$alvo_real" = "ERR:4" ]; then
-    ops_recusar 4 \
+  if [ "$alvo_real" = "ERR:2" ]; then
+    ops_recusar 2 \
       "caminho-fora-da-raiz" \
       "ops ler arvore-da-release" \
       "$caminho" \

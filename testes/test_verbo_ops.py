@@ -447,7 +447,7 @@ def test_leitura_arvore_da_release_e_fichario_e_execucao(tmp_path: Path) -> None
     assert "linha 2" not in r_ler_arq.stdout
 
     r_escape = _rodar_ops("ler", "arvore-da-release", "platafirma-harness", "../segredo", env_extra=env)
-    assert r_escape.returncode == SAIDA_NEGADA
+    assert r_escape.returncode == SAIDA_USO
     assert _ultima_recusa(r_escape.stderr)["codigo"] == "caminho-fora-da-raiz"
 
     r_ausente = _rodar_ops("ler", "fichario", "pipeline", "nao-existe-4500")
@@ -711,3 +711,48 @@ def test_ops_ato_desconhecido_sai_2_com_a_frase_de_gatilho() -> None:
     erro = _ultima_recusa(res.stderr)
     assert erro["codigo"] == "ato-desconhecido"
     assert erro["cura"].endswith(FRASE_GATILHO), erro
+
+
+def test_dt1528_saida_compilacao_ajuda_eh_2() -> None:
+    """DT 1528: erro de compilação da ajuda sai 2 (corrigível por quem chama), não 4."""
+    from ajuda.gerar import SAIDA_COMPILACAO
+
+    assert SAIDA_COMPILACAO == SAIDA_USO
+
+
+def test_dt1537_listar_fichario_usa_ontologia_e_motor_listar_tolera_sem_estado() -> None:
+    """DT 1537: `ops listar fichario` delega a `ontologia` (não `busca`) e `motor listar` não falha sem `estado`."""
+    script = (HARNESS_ROOT / "bin" / "_ops" / "listar-fichario.sh").read_text(encoding="utf-8")
+    assert '"$AQUI/ontologia" listar' in script
+    assert '"$AQUI/busca" listar' not in script
+
+    motor_src = (HARNESS_ROOT / "bin" / "motor").read_text(encoding="utf-8")
+    assert 'i.get("estado")' in motor_src
+
+
+def test_dt1540_verificar_aceita_sha_posicional_e_usa_leitor_arvore_padrao(tmp_path: Path) -> None:
+    """DT 1540: borda aceita `<sha>` posicional após `repositorio:<repo>` e ambiente padrão injeta `LeitorArvorePadrao`."""
+    from verificador import _ambiente_padrao
+    from verificador.borda import converter_chamada
+    from verificador.conteudos import LeitorArvorePadrao
+
+    pedido = converter_chamada("ops", ["repositorio:platafirma-harness", "3da34d0", "--regua", "gabarito:admissao"])
+    assert pedido.alvos == ("repositorio:platafirma-harness",)
+    assert pedido.revisao == "3da34d0"
+
+    amb = _ambiente_padrao()
+    assert isinstance(amb.leitor_arvore, LeitorArvorePadrao)
+
+    sha_dir = tmp_path / "platafirma-harness" / "3da34d0d178bd0806faaa6a42783ad54a52a1ca2"
+    sha_dir.mkdir(parents=True)
+    (tmp_path / "platafirma-harness" / "current").symlink_to(sha_dir)
+
+    leitor = LeitorArvorePadrao(release_raiz=tmp_path)
+    alvo_cur = leitor("repositorio:platafirma-harness", None)
+    assert alvo_cur is not None
+    assert alvo_cur.raiz == sha_dir.resolve()
+    assert alvo_cur.versao == "3da34d0d178bd0806faaa6a42783ad54a52a1ca2"
+
+    alvo_sha = leitor("repositorio:platafirma-harness", None, revisao="3da34d0")
+    assert alvo_sha is not None
+    assert alvo_sha.raiz == sha_dir.resolve()

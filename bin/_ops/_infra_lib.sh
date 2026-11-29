@@ -630,7 +630,14 @@ cache_modelos() {
     case "$pesos" in *"nao lido"*) falta=1 ;; esac
     linhas+="$nome"$'\t'"$rev"$'\t'"$pesos"$'\t'"$tam"$'\n'
   done
-  [ "$achou" -eq 1 ] || { echo "infra cache modelos: nenhum modelo em $hub" >&2; exit 1; }
+  if [ "$achou" -eq 0 ]; then
+    if [ "$json" -eq 1 ]; then
+      printf '[]\n'
+    else
+      echo "infra cache modelos: nenhum modelo em $hub"
+    fi
+    return 0
+  fi
   if [ "$json" -eq 1 ]; then
     printf '%s' "$linhas" | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t")
       | {modelo: .[0], revisao: .[1],
@@ -913,10 +920,10 @@ restart() {
   if [ "$alvo" = "leitor" ] || [ "$alvo" = "leitor.service" ]; then
     if [ -n "${INFRA_LEITOR_RESTART_CMD:-}" ]; then
       "$INFRA_LEITOR_RESTART_CMD" leitor.service >/dev/null \
-        || { echo "erro: restart de leitor.service falhou — ver: infra logs leitor.service" >&2; exit 1; }
+        || { echo "erro: restart de leitor.service falhou — ver: infra logs leitor.service" >&2; exit 3; }
     else
       sudo -n /usr/bin/systemctl restart leitor.service >/dev/null \
-        || { echo "erro: sudo systemctl restart leitor.service falhou — ver: infra logs leitor.service" >&2; exit 1; }
+        || { echo "erro: sudo systemctl restart leitor.service falhou — ver: infra logs leitor.service" >&2; exit 3; }
     fi
     echo "unit leitor.service reiniciada"
     return
@@ -925,11 +932,11 @@ restart() {
   if e_conteiner "$alvo"; then
     if [ "$esperar" = 1 ]; then
       docker restart "$alvo" >/dev/null \
-        || { echo "erro: docker restart falhou em $alvo — nada garantido." >&2; exit 1; }
+        || { echo "erro: docker restart falhou em $alvo — nada garantido." >&2; exit 3; }
       echo "contêiner $alvo reiniciado: $(docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -P "^$alvo\t" | cut -f2)"
     else
       systemd-run --user --collect --quiet --unit="infra-restart-$$" docker restart "$alvo" \
-        || { echo "erro: não consegui despachar o restart de $alvo." >&2; exit 1; }
+        || { echo "erro: não consegui despachar o restart de $alvo." >&2; exit 3; }
       echo "restart do contêiner $alvo despachado destacado; conferir com: infra estado $alvo"
     fi
     return
@@ -938,11 +945,11 @@ restart() {
   if e_unit "$alvo"; then
     if [ "$(systemctl --user show -p NeedDaemonReload --value -- "$alvo" 2>/dev/null || true)" = "yes" ]; then
       systemctl --user daemon-reload \
-        || { echo "erro: systemctl --user daemon-reload falhou antes de reiniciar $alvo." >&2; exit 1; }
+        || { echo "erro: systemctl --user daemon-reload falhou antes de reiniciar $alvo." >&2; exit 3; }
     fi
     if [ "$esperar" = 1 ] && [ "${alvo%.service}" != "${INFRA_UNIT_AUTO%.service}" ]; then
       systemctl --user restart "$alvo" \
-        || { echo "erro: systemctl --user restart falhou em $alvo — ver: infra logs $alvo" >&2; exit 1; }
+        || { echo "erro: systemctl --user restart falhou em $alvo — ver: infra logs $alvo" >&2; exit 3; }
       echo "unit $alvo reiniciada: $(systemctl --user is-active -- "$alvo" || true)"
     else
       # destacar a execucao nao adia o restart. A porta precisa devolver o
@@ -953,7 +960,7 @@ restart() {
         nota="; agendado para daqui a 5 s"
       fi
       systemd-run --user --collect --quiet --unit="infra-restart-$$" "${atraso[@]}" systemctl --user restart "$alvo" \
-        || { echo "erro: não consegui despachar o restart de $alvo." >&2; exit 1; }
+        || { echo "erro: não consegui despachar o restart de $alvo." >&2; exit 3; }
       echo "restart da unit $alvo despachado destacado$nota; conferir com: infra estado $alvo"
     fi
     return
@@ -1033,8 +1040,8 @@ _remover_conteiner() {  # $1=contêiner $2=ver
   proj=$(printf '%s' "$j" | _inspecao_campo projeto)
   img=$(printf '%s' "$j" | _inspecao_campo imagem)
   if [ -n "$proj" ]; then
-    echo "infra: $c é da stack compose '$proj', não avulso — derrube por: infra down <stack> <serviço>; nada removido" >&2
-    exit 4
+    echo "infra: $c é da stack compose '$proj', não avulso — derrube por: ops derrubar instancia $proj; nada removido — corrija e tente novamente" >&2
+    exit 2
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner sai (a imagem fica)"
@@ -1043,10 +1050,10 @@ _remover_conteiner() {  # $1=contêiner $2=ver
   mkdir -p "$INFRA_REMOVIDOS" 2>/dev/null || { echo "infra: erro: não consegui criar $INFRA_REMOVIDOS — nada removido" >&2; exit 3; }
   arq="$INFRA_REMOVIDOS/$c-$(date +%Y%m%dT%H%M%S).json"
   printf '%s\n' "$j" > "$arq" 2>/dev/null || { echo "infra: erro: não consegui gravar a inspeção em $arq — nada removido" >&2; exit 3; }
-  docker rm -f -- "$c" >/dev/null || { echo "infra: erro: docker rm falhou em $c — a inspeção ficou em $arq" >&2; exit 1; }
+  docker rm -f -- "$c" >/dev/null || { echo "infra: erro: docker rm falhou em $c — a inspeção ficou em $arq" >&2; exit 3; }
   if e_conteiner "$c"; then
     echo "infra: erro: $c ainda aparece em docker ps -a depois do rm" >&2
-    exit 1
+    exit 3
   fi
   echo "removido: $c · inspeção guardada em $arq · a imagem ${img:-?} segue no disco"
 }
@@ -1080,17 +1087,17 @@ _remover_rede() {  # $1=rede $2=ver
   endpoints=$(printf '%s' "$j" | _inspecao_rede_campo endpoints)
   case "$r" in
     bridge|host|none)
-      echo "infra: $r é rede padrão do Docker — recusado; nada removido" >&2
-      exit 4
+      echo "infra: $r é rede padrão do Docker — recusado; nada removido — corrija e tente novamente" >&2
+      exit 2
       ;;
   esac
   if [ -n "$proj" ]; then
-    echo "infra: $r é da stack compose '$proj', não avulsa — derrube por: infra down $proj; nada removido" >&2
-    exit 4
+    echo "infra: $r é da stack compose '$proj', não avulsa — derrube por: ops derrubar instancia $proj; nada removido — corrija e tente novamente" >&2
+    exit 2
   fi
   if [ -n "$endpoints" ]; then
-    echo "infra: $r tem endpoints conectados ($endpoints) — desconecte ou pare os contêineres antes; nada removido" >&2
-    exit 4
+    echo "infra: $r tem endpoints conectados ($endpoints) — desconecte ou pare os contêineres antes; nada removido — corrija e tente novamente" >&2
+    exit 2
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e a rede sai"
@@ -1099,10 +1106,10 @@ _remover_rede() {  # $1=rede $2=ver
   mkdir -p "$INFRA_REMOVIDOS" 2>/dev/null || { echo "infra: erro: não consegui criar $INFRA_REMOVIDOS — nada removido" >&2; exit 3; }
   arq="$INFRA_REMOVIDOS/rede-$r-$(date +%Y%m%dT%H%M%S).json"
   printf '%s\n' "$j" > "$arq" 2>/dev/null || { echo "infra: erro: não consegui gravar a inspeção em $arq — nada removido" >&2; exit 3; }
-  docker network rm -- "$r" >/dev/null || { echo "infra: erro: docker network rm falhou em $r — a inspeção ficou em $arq" >&2; exit 1; }
+  docker network rm -- "$r" >/dev/null || { echo "infra: erro: docker network rm falhou em $r — a inspeção ficou em $arq" >&2; exit 3; }
   if e_rede "$r"; then
     echo "infra: erro: $r ainda aparece em docker network ls depois do rm" >&2
-    exit 1
+    exit 3
   fi
   echo "removida: rede $r · inspeção guardada em $arq"
 }
@@ -1118,35 +1125,35 @@ _remover_unit() {  # $1=unit (.service) $2=ver
   if [ "$transit" = yes ]; then
     case "$ativo" in
       failed|inactive) ;;
-      *) echo "infra: $u está ${ativo:-?} — pare antes (sessao longjob stop $u); nada removido" >&2; exit 4 ;;
+      *) echo "infra: $u está ${ativo:-?} — pare antes (sessao longjob stop $u); nada removido — corrija e tente novamente" >&2; exit 2 ;;
     esac
     if [ "$ver" = 1 ]; then
       echo "removível: sim — sem --ver, sai da lista de units (reset-failed); o registro segue no journal: infra logs $u"
       return 0
     fi
-    systemctl --user reset-failed -- "$u" 2>/dev/null || { echo "infra: erro: reset-failed recusado em $u" >&2; exit 1; }
+    systemctl --user reset-failed -- "$u" 2>/dev/null || { echo "infra: erro: reset-failed recusado em $u" >&2; exit 3; }
     echo "removida: $u saiu da lista de units · o registro segue no journal: infra logs $u"
     return 0
   fi
 
   if [ "${u%.service}" = "${INFRA_UNIT_AUTO%.service}" ]; then
-    echo "infra: $u é a porta de operação — não sai por aqui; nada removido" >&2
-    exit 4
+    echo "infra: $u é a porta de operação — não sai por aqui; nada removido — corrija e tente novamente" >&2
+    exit 2
   fi
   if decl=$(_declarado_em "${u%.service}"); then
-    echo "infra: $u está declarada em $decl — tirar é PR no repositório que a declara; nada removido" >&2
-    exit 4
+    echo "infra: $u está declarada em $decl — tirar é PR no repositório que a declara; nada removido — corrija e tente novamente" >&2
+    exit 2
   fi
   case "$frag" in
     "$INFRA_UNITS_DIR"/*) ;;
-    *) echo "infra: o arquivo de $u (${frag:-nenhum}) não está em $INFRA_UNITS_DIR — unit do sistema ou de pacote, não da conta; nada removido" >&2
-       exit 4 ;;
+    *) echo "infra: o arquivo de $u (${frag:-nenhum}) não está em $INFRA_UNITS_DIR — unit do sistema ou de pacote, não da conta; nada removido — corrija e tente novamente" >&2
+       exit 2 ;;
   esac
   dir="$(dirname "$frag")"
   if [ ! -w "$dir" ]; then
     dono=$(stat -c %U -- "$dir" 2>/dev/null || echo "?")
-    echo "infra: $dir é de $dono, sem escrita desta conta — a unit veio de setup com sudo; nada removido" >&2
-    exit 4
+    echo "infra: $dir é de $dono, sem escrita desta conta — a unit veio de setup com sudo; nada removido — corrija e tente novamente" >&2
+    exit 2
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, a unit para, sai do boot (disable) e o arquivo vai para uma leva de $INFRA_QUARENTENA, de onde volta com mv"
@@ -1154,9 +1161,9 @@ _remover_unit() {  # $1=unit (.service) $2=ver
   fi
   leva="$INFRA_QUARENTENA/$(date +%Y%m%dT%H%M%S)-infra-remover"
   mkdir -p "$leva" 2>/dev/null || { echo "infra: erro: não consegui criar $leva — nada removido" >&2; exit 3; }
-  systemctl --user stop -- "$u" 2>/dev/null || { echo "infra: erro: systemctl --user stop falhou em $u — nada movido" >&2; exit 1; }
+  systemctl --user stop -- "$u" 2>/dev/null || { echo "infra: erro: systemctl --user stop falhou em $u — nada movido" >&2; exit 3; }
   systemctl --user disable -- "$u" >/dev/null 2>&1 || true
-  mv -- "$frag" "$leva/" || { echo "infra: erro: não consegui mover $frag — a unit está parada e desabilitada, o arquivo ficou" >&2; exit 1; }
+  mv -- "$frag" "$leva/" || { echo "infra: erro: não consegui mover $frag — a unit está parada e desabilitada, o arquivo ficou" >&2; exit 3; }
   if [ -d "$INFRA_UNITS_DIR/$u.d" ]; then mv -- "$INFRA_UNITS_DIR/$u.d" "$leva/" || true; fi
   systemctl --user daemon-reload 2>/dev/null || true
   systemctl --user reset-failed -- "$u" >/dev/null 2>&1 || true

@@ -17,6 +17,7 @@ _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?
 _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
+_RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 
 
@@ -213,6 +214,15 @@ def converter_chamada(
         substrato = primeiro
         alvos_brutos = posicionais[1:]
 
+    revisao: str | None = None
+    if (
+        len(alvos_brutos) == min_com_substrato
+        and alvos_brutos[0].strip().startswith("repositorio:")
+        and _RE_SHA.fullmatch(alvos_brutos[1].strip())
+    ):
+        revisao = alvos_brutos[1].strip()
+        alvos_brutos = [alvos_brutos[0]]
+
     alvos = tuple(_normalizar_chave(tok, onde="alvo", verbo=verbo_limpo) for tok in alvos_brutos)
 
     return PedidoVerificacao(
@@ -222,4 +232,5 @@ def converter_chamada(
         reguas=tuple(reguas),
         como_json=como_json,
         prazo_s=prazo_s,
+        revisao=revisao,
     )

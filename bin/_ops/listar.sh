@@ -14,7 +14,7 @@ ops_ato_listar() {
     arvore-da-release|instancia|telemetria|fichario)
       local peca="$AQUI/_ops/listar-$sub.sh"
       if [ ! -r "$peca" ]; then
-        ops_recusar 1 \
+        ops_recusar 3 \
           "ato-nao-servido" \
           "ops listar $sub" \
           "$sub" \

@@ -45,17 +45,17 @@ PY
     return 0
   fi
 
-  if [ -x "$AQUI/busca" ]; then
+  if [ -x "$AQUI/ontologia" ]; then
     if [ "$como_json" -eq 1 ]; then
-      exec "$AQUI/busca" listar "$classe" --json
+      exec "$AQUI/ontologia" listar "$classe" --json
     fi
-    exec "$AQUI/busca" listar "$classe"
+    exec "$AQUI/ontologia" listar "$classe"
   fi
   ops_recusar 3 \
     "dependencia-sem-resposta" \
     "ops listar fichario" \
     "$classe" \
-    "listagem da classe '$classe' depende do verbo busca" \
-    "verifique o verbo busca na release do harness" \
-    "busca listar $classe"
+    "listagem da classe '$classe' depende do verbo ontologia" \
+    "verifique o verbo ontologia na release do harness" \
+    "ontologia listar $classe"
 }

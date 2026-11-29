@@ -163,6 +163,120 @@ class FicharioBanco:
         return any(_normalizar_nome_classe(s) == alvo_norm for s in sobre)
 
 
+class LeitorArvorePadrao:
+    """Resolve árvores de código (`repositorio:<repo> [<sha>]` e `componente:<slug>`) na raiz de releases."""
+
+    def __init__(self, release_raiz: Path | None = None) -> None:
+        self._release_raiz = release_raiz
+
+    def _raiz(self) -> Path:
+        if self._release_raiz is not None:
+            return self._release_raiz
+        return Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma"))
+
+    def _resolver_dir_repo(self, familia: str, revisao: str | None) -> tuple[Path, str] | None:
+        dir_fam = self._raiz() / familia
+        if not dir_fam.is_dir():
+            return None
+        if revisao:
+            exato = dir_fam / revisao
+            if exato.is_dir():
+                real = exato.resolve()
+                return real, real.name
+            candidatos = [
+                p
+                for p in dir_fam.iterdir()
+                if p.is_dir()
+                and p.name not in (".repo.git", "current")
+                and p.name.startswith(revisao)
+            ]
+            if len(candidatos) == 1:
+                real = candidatos[0].resolve()
+                return real, real.name
+            cur = dir_fam / "current"
+            if cur.exists():
+                real = cur.resolve()
+                if real.name.startswith(revisao):
+                    return real, real.name
+            return None
+        cur = dir_fam / "current"
+        if not cur.exists():
+            return None
+        real = cur.resolve()
+        return real, real.name
+
+    def _resolver_repositorio(
+        self,
+        chave: str,
+        slug: str,
+        revisao: str | None,
+        fichario: LeitorFichario | None,
+    ) -> AlvoVerificado | None:
+        familia = slug
+        if isinstance(fichario, FicharioBanco):
+            dados = fichario._ler_completa(chave)
+            if isinstance(dados, Mapping):
+                campos = dados.get("campos") if isinstance(dados.get("campos"), Mapping) else {}
+                fam_decl = str(campos.get("familia-de-release") or "").strip()
+                if fam_decl:
+                    familia = fam_decl
+        resolvido = self._resolver_dir_repo(familia, revisao)
+        if resolvido is None:
+            return None
+        raiz, versao = resolvido
+        return AlvoVerificado(chave=chave, classe="repositorio", slug=slug, versao=versao, raiz=raiz)
+
+    def _resolver_componente(
+        self,
+        chave: str,
+        slug: str,
+        revisao: str | None,
+        fichario: LeitorFichario | None,
+    ) -> AlvoVerificado | None:
+        if not isinstance(fichario, FicharioBanco):
+            return None
+        dados = fichario._ler_completa(chave)
+        if not isinstance(dados, Mapping):
+            return None
+        ligs = dados.get("ligacoes")
+        ligs_saida = ligs.get("saida", {}) if isinstance(ligs, Mapping) else {}
+        repos = ligs_saida.get("versiona-se-em") or []
+        if not repos:
+            return None
+        repo_chave = str(repos[0]).strip()
+        familia = repo_chave.split(":", 1)[1] if ":" in repo_chave else repo_chave
+        campos = dados.get("campos") if isinstance(dados.get("campos"), Mapping) else {}
+        caminho_comp = str(campos.get("caminho") or "").strip() or None
+        resolvido = self._resolver_dir_repo(familia, revisao)
+        if resolvido is None:
+            return None
+        raiz, versao = resolvido
+        return AlvoVerificado(
+            chave=chave,
+            classe="componente",
+            slug=slug,
+            versao=versao,
+            raiz=raiz,
+            caminho=caminho_comp,
+        )
+
+    def __call__(
+        self,
+        chave: str,
+        substrato: str | None,
+        *,
+        revisao: str | None = None,
+        fichario: LeitorFichario | None = None,
+    ) -> AlvoVerificado | None:
+        del substrato
+        classe, _, slug = chave.partition(":")
+        if classe == "repositorio":
+            return self._resolver_repositorio(chave, slug, revisao, fichario)
+        if classe == "componente":
+            return self._resolver_componente(chave, slug, revisao, fichario)
+        return None
+
+
 def carregar_alvos(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -174,9 +288,14 @@ def carregar_alvos(
     alvos: list[AlvoVerificado] = []
     for chave in pedido.alvos:
         alvo: AlvoVerificado | None = None
+        usou_leitor_padrao = False
         if classe_alvo in _CLASSES_CODIGO and leitor_arvore is not None:
-            alvo = leitor_arvore(chave, pedido.substrato)
-        if alvo is None:
+            if isinstance(leitor_arvore, LeitorArvorePadrao):
+                usou_leitor_padrao = True
+                alvo = leitor_arvore(chave, pedido.substrato, revisao=pedido.revisao, fichario=fichario)
+            else:
+                alvo = leitor_arvore(chave, pedido.substrato)
+        if alvo is None and not usou_leitor_padrao:
             alvo = fichario.ler_alvo(chave)
         if alvo is None:
             raise Recusa(

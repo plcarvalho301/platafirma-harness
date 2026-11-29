@@ -23,7 +23,12 @@ from .agregador import (
 )
 from .borda import converter_chamada
 from .casamento import casar_regua
-from .conteudos import FicharioBanco, carregar_alvos, traduzir_recusa_retrato
+from .conteudos import (
+    FicharioBanco,
+    LeitorArvorePadrao,
+    carregar_alvos,
+    traduzir_recusa_retrato,
+)
 from .executores import executar_gabarito, executar_teste
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
@@ -120,7 +125,10 @@ def _rodar_fluxo(
 def _ambiente_padrao() -> AmbienteVerificacao:
     from despacho.suite import DelegadorSuiteDespacho
 
-    return AmbienteVerificacao(delegador_suite=DelegadorSuiteDespacho())
+    return AmbienteVerificacao(
+        delegador_suite=DelegadorSuiteDespacho(),
+        leitor_arvore=LeitorArvorePadrao(),
+    )
 
 
 def executar(

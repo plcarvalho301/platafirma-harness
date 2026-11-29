@@ -261,8 +261,8 @@ validar_repo_ou_sair() {
   validar_slug "$1" || {
     local rc=$?
     if [ "$rc" -eq 4 ]; then
-      printf 'release: erro: nome de família inválido: '\''%s'\''\n' "$1" >&2
-      exit 4
+      printf 'release: erro: nome de família inválido: '\''%s'\'' — corrija e tente novamente\n' "$1" >&2
+      exit 2
     else
       uso_texto
       exit 2
@@ -2394,7 +2394,7 @@ cmd_promover() {
     ler_etapa_pendente "$repo" "$sha"
     if [ "${#STACKS_PENDENTES[@]}" -eq 0 ] && [ -z "$ETAPA_PENDENTE" ]; then
       printf 'já no ar:  %s current → %s — nada a mover\n' "$repo" "${sha:0:7}"
-      exit 1
+      exit 0
     fi
     local atual_ret="${ETAPA_ATUAL:-$atual}"
     local etapa_ret="${ETAPA_PENDENTE:-stacks}"
@@ -2492,7 +2492,7 @@ cmd_promover() {
     printf 'gate:      em andamento — %s\n' "$GATE_SUITE_DETALHE"
     printf 'release: a suite ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
       "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
-    exit 1
+    exit 0
   elif [ "$rc_suite" -ne 0 ]; then
     gravar_ultimo_gate "$repo" "$sha"
     if [ "$rc_suite" -eq 5 ]; then
@@ -2515,7 +2515,7 @@ cmd_promover() {
     printf 'gate:      imagem em andamento — %s\n' "$GATE_IMAGEM_DETALHE"
     printf 'release: o passo de imagem ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
       "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
-    exit 1
+    exit 0
   elif [ "$rc_img" -ne 0 ]; then
     exit "$rc_img"
   fi
