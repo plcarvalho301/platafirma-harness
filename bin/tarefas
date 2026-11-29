@@ -1731,8 +1731,8 @@ fechar_comentario() {
 # Sem opção, lista tudo no formato padrão (o lint de card lê esta saída); aceita filtros semânticos
 # (--indice, --busca, --arvore, --id, --desde, --ultimos) e fatiamento por linhas/bytes via lib/leitura.
 comentarios() {
-  local uso='uso: tarefas comentarios <id> [--tipo <t>|--todos-tipos] [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro]'
-  local id='' ids='[]' desde=0 ultimos=0 indice=false arvore=false historico=false busca_termo=''
+  local uso='uso: tarefas comentarios <id> [--tipo <t>|--todos-tipos] [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
+  local id='' ids='[]' desde=0 ultimos=0 indice=false arvore=false historico=false busca_termo='' como_json=false
   local tipo_filtro='' todos_tipos=false pagina=1 por_pagina=10 pagina_explicita=false inteiro_pedido=false
   local -a leitura_args=()
   local lib_harness
@@ -1744,6 +1744,7 @@ comentarios() {
       --indice) indice=true; shift ;;
       --arvore) arvore=true; shift ;;
       --todos-tipos) todos_tipos=true; shift ;;
+      --json) como_json=true; shift ;;
       --tipo)
         [ -n "${2:-}" ] || { echo "tarefas comentarios: --tipo pede um tipo" >&2; echo "$uso" >&2; exit 2; }
         tipo_filtro="$2"; shift 2 ;;
@@ -1844,7 +1845,20 @@ comentarios() {
         | map(. + {_card: \$card})")
       acumulado=$(jq -c -s '.[0] + .[1]' <(printf '%s' "$acumulado") <(printf '%s' "$sel_card"))
     done
-    if [ -n "$busca_termo" ]; then
+    if [ "$como_json" = "true" ]; then
+      printf '%s' "$acumulado" | jq \
+        --arg id "$id" --arg busca "$busca_termo" \
+        --argjson paginar "$paginar" --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" '
+        (if $busca != "" then
+           map(select(((.corpo // "") | ascii_downcase) | contains($busca | ascii_downcase)))
+         else . end) as $sel
+        | ($sel | length) as $tot
+        | (if $paginar then (($pagina - 1) * $por_pagina) else 0 end) as $ini
+        | (if $paginar then ($ini + $por_pagina) else $tot end) as $fim_raw
+        | (if $fim_raw > $tot then $tot else $fim_raw end) as $fim
+        | {item: ($id | tonumber? // $id), total: $tot, comentarios: $sel[$ini:$fim]}'
+      return 0
+    elif [ -n "$busca_termo" ]; then
       saida=$(printf '%s' "$acumulado" | BUSCA_TERMO="$busca_termo" python3 -c '
 import html, json, os, re, sys
 termo = os.environ["BUSCA_TERMO"]
@@ -1909,7 +1923,25 @@ else:
   else
     local com_j
     com_j=$(busca GET "/itens/$id/comentarios${qs}") || return 1
-    if [ "$indice" = "true" ]; then
+    if [ "$como_json" = "true" ]; then
+      printf '%s' "$com_j" | jq \
+        --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
+        --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" --arg busca "$busca_termo" \
+        --argjson paginar "$paginar" --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" \
+        --arg id "$id" "
+        .comentarios as \$todos
+        | (\$todos
+           | ($jq_filtro_tipo)
+           | (if (\$ids | length) > 0 then map(select(.id as \$i | any(\$ids[]; . == \$i))) else . end)
+           | map(select(.id >= \$desde))
+           | (if \$ultimos > 0 then .[-\$ultimos:] else . end)) as \$sel
+        | (\$sel | length) as \$tot
+        | (if \$paginar then ((\$pagina - 1) * \$por_pagina) else 0 end) as \$ini
+        | (if \$paginar then (\$ini + \$por_pagina) else \$tot end) as \$fim_raw
+        | (if \$fim_raw > \$tot then \$tot else \$fim_raw end) as \$fim
+        | {item: (\$id | tonumber? // \$id), total: \$tot, comentarios: \$sel[\$ini:\$fim]}"
+      return 0
+    elif [ "$indice" = "true" ]; then
       saida=$(printf '%s' "$com_j" | jq -c \
         --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
         --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" --arg busca "$busca_termo" "
@@ -3346,19 +3378,33 @@ FIM
   exit "$codigo"
 }
 
+_dt_recusa() {
+  local codigo="$1" onde="$2" recebido="$3" regra="$4" cura="$5" proximo="${6:-tarefas dt --help}"
+  jq -cn \
+    --arg codigo "$codigo" \
+    --arg onde "$onde" \
+    --arg recebido "$recebido" \
+    --arg regra "$regra" \
+    --arg cura "$cura" \
+    --arg proximo "$proximo" \
+    '{codigo: $codigo, onde: $onde, recebido: $recebido, regra: $regra, cura: $cura, proximo: $proximo}' >&2
+  exit 2
+}
+
 dt() {
   local sub="${1:-}"; shift || true
   case "$sub" in
     --ajuda|--help|-h) _dt_uso 0 ;;
     listar)      _dt_tem_ajuda "$@" && { echo "uso: tarefas dt listar [--stack <s>] [--desde <n>] [--curto] [--linha <n>]"; return 0; }; dt_listar "$@" ;;
-    ler)         _dt_tem_ajuda "$@" && { echo "uso: tarefas dt ler <n>"; return 0; }; [ $# -eq 1 ] && [[ "$1" =~ ^[0-9]+$ ]] || { echo "uso: tarefas dt ler <n>" >&2; return 2; }; dt_listar --linha "$1" ;;
+    ler)         _dt_tem_ajuda "$@" && { echo "uso: tarefas dt ler <n>"; return 0; }; [ $# -eq 1 ] && [[ "$1" =~ ^[0-9]+$ ]] || _dt_recusa "argumento-invalido" "argumento" "$*" "tarefas-dt-ler-exige-numero" "tarefas dt ler exige o número inteiro do débito técnico (ex.: tarefas dt ler 1509)" "tarefas dt --help"; dt_listar --linha "$1" ;;
     admitir)     dt_admitir "$@" ;;
     restack)     _dt_tem_ajuda "$@" && { echo "uso: tarefas dt restack <n> --stack <s> [--motivo \"<txt>\"]"; return 0; }; dt_restack "$@" ;;
     raio)        _dt_tem_ajuda "$@" && { echo "uso: tarefas dt raio <n> --raio <repo@caminho> [--raio ...] [--substituir]"; return 0; }; dt_raio "$@" ;;
     matar)       _dt_tem_ajuda "$@" && { echo "uso: tarefas dt matar <n> --como resolvida --commit <sha> | --como cancelada --motivo \"<txt>\" | --como englobada --card <id>"; return 0; }; dt_matar "$@" ;;
     vencidos)    _dt_tem_ajuda "$@" && { echo "uso: tarefas dt vencidos"; return 0; }; dt_vencidos "$@" ;;
     indicadores) _dt_tem_ajuda "$@" && { echo "uso: tarefas dt indicadores [--dias <n>]"; return 0; }; dt_indicadores "$@" ;;
-    ''|*)        _dt_uso 2 ;;
+    '')          _dt_recusa "subcomando-ausente" "subcomando" "" "subcomando-valido-de-tarefas-dt" "informe um subcomando válido de tarefas dt: listar, ler, admitir, matar, restack, vencidos, indicadores ou raio" "tarefas dt --help" ;;
+    *)           _dt_recusa "subcomando-desconhecido" "subcomando" "$sub" "subcomando-valido-de-tarefas-dt" "subcomando '${sub}' não existe em tarefas dt; válidos: listar, ler, admitir, matar, restack, vencidos, indicadores, raio" "tarefas dt --help" ;;
   esac
 }
 

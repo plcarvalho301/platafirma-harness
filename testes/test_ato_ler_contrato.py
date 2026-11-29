@@ -758,7 +758,14 @@ def test_dt1459_busca_ler_alcanca_ficha_gravada_so_pelo_slug(tmp_path: Path) -> 
             "banco": AdaptadorBanco(fabrica_conexao=_ConSlug),
         }
     )
-    daemon = DaemonLeitor(moradas=moradas, vista=_vista_sete_moradas(), uids_autorizados=frozenset({os.getuid()}))
+    vista_base = _vista_sete_moradas()
+    vista_com_postura = VistaAlcance(
+        verbos_aceitam_ler=vista_base.verbos_aceitam_ler,
+        alcance_verbo=vista_base.alcance_verbo,
+        classes={**vista_base.classes, "postura": ClasseAlcance("postura", "banco", "busca", universo_fechado=True)},
+        digest_release=vista_base.digest_release,
+    )
+    daemon = DaemonLeitor(moradas=moradas, vista=vista_com_postura, uids_autorizados=frozenset({os.getuid()}))
     sock_path, srv, th = _subir_daemon_em_socket(daemon)
     try:
         cliente = ClienteLeitor(sock_path)

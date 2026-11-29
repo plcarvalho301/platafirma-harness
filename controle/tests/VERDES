@@ -100,3 +100,4 @@ testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin
 tests/test_dts_1405_1407_1500_1502.py | pesquisa/citacoes.py pesquisa/atos.py bin/pesquisar skills/pesquisa/SKILL.md lib/escrita/edicao.py registro/verbos/tarefas.yaml registro/verbos/pesquisar.yaml
 tests/test_dts_838_845_1331.py | bin/automacao bin/agente bin/expediente registro/verbos/automacao.yaml
 testes/test_dts_1346_1347_1353_1357.py | bin/_infra/medir-rede bin/_metrica/abertura.py bin/repo bin/release bin/_ops/_release_lib.sh
+testes/test_dts_1403_1507_1508_1509.py | lib/leitura/resolvedor.py bin/tarefas registro/verbos/tarefas.yaml bin/_olaria/__main__.py

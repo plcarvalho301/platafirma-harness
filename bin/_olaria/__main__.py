@@ -37,8 +37,18 @@ ATOS_ESCRITA = {"criar", "trocar", "recompor", "renomear", "apagar", "transitar"
 _PARTE_YAML = re.compile(r"(?m)^\s*(?:#\s*parte\b|parte\s*:\s*true\b)")
 
 
+CLASSES_CATALOGO = frozenset({"shape", "dicionario", "tipo-de-ligacao", "axioma", "tipo-de-evento"})
+
+
 def _classe_canonica(classe: str) -> str:
     return VARIANTES_CLASSE_CATALOGO.get(classe, classe)
+
+
+def _chave_posicional(classe: str, chave: str) -> str:
+    """Resolve chave curta em posição para `<classe>:<slug>` nas classes de ficha (DT 1508)."""
+    if classe in CLASSES_CATALOGO or ":" in chave:
+        return chave
+    return f"{classe}:{chave}"
 
 
 class Uso(Exception):
@@ -313,7 +323,9 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                 regra="Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), ou com `<versao>` que não é uuid v7, para antes da Olaria.",
                 proximo=f"ontologia ler {classe_sug} {chave_sug}",
             )
-        classe, chave, versao = _classe_canonica(args[0]), args[1], args[2]
+        classe = _classe_canonica(args[0])
+        chave = _chave_posicional(classe, args[1])
+        versao = args[2]
         if not e_uuid7(versao):
             raise Uso(
                 f"`{versao}` não é um uuid v7 de versão lida.",
@@ -716,7 +728,9 @@ def _preparar_ensaiar_escritor(
     ato_alvo = ato_alvo or "criar"
     _, texto, stdin_bytes = _extrair_yaml_para_escritor(args, "ensaiar", verbo=verbo)
     if len(resto_pos) >= _POS_CLASSE_CHAVE:
-        return ["ensaiar", ato_alvo, _classe_canonica(resto_pos[0]), *resto_pos[1:]], stdin_bytes
+        cls_pos = _classe_canonica(resto_pos[0])
+        chv_pos = _chave_posicional(cls_pos, resto_pos[1]) if ato_alvo == "trocar" else resto_pos[1]
+        return ["ensaiar", ato_alvo, cls_pos, chv_pos, *resto_pos[2:]], stdin_bytes
     versao_pos = resto_pos[0] if len(resto_pos) == 1 and e_uuid7(resto_pos[0]) else None
     classe_padrao = None if versao_pos or not resto_pos else _classe_canonica(resto_pos[0])
     cls0, chv0 = _alvo_primario_de_lote(texto, classe_padrao=classe_padrao)
@@ -773,9 +787,10 @@ def _preparar_trocar_escritor(
             regra="Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), ou com `<versao>` que não é uuid v7, para antes da Olaria.",
             proximo=_proximo_leitura_versao(verbo, classe_sug, pos_candidatos[1]),
         )
+    chave_pos = _chave_posicional(classe_sug, pos_candidatos[1])
     _, texto, stdin_bytes = _extrair_yaml_para_escritor(args, "trocar", verbo=verbo)
-    _recusar_parte(texto, _proximo_leitura_versao(verbo, classe_sug, pos_candidatos[1]))
-    return ["trocar", classe_sug, pos_candidatos[1], pos_candidatos[2]], stdin_bytes
+    _recusar_parte(texto, _proximo_leitura_versao(verbo, classe_sug, chave_pos))
+    return ["trocar", classe_sug, chave_pos, pos_candidatos[2]], stdin_bytes
 
 
 def _preparar_via_escritor(
