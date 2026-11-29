@@ -137,6 +137,6 @@ def test_base_corrompida_sai_4_e_nao_grava(tmp_path: Path, monkeypatch: pytest.M
 
 def test_bin_release_chama_compilar_vista_alcance() -> None:
     texto = (RAIZ / "bin" / "_ops" / "_release_lib.sh").read_text(encoding="utf-8")
-    assert "compilar_vista_alcance_release()" in texto
-    assert 'compilar_vista_alcance_release "$repo" "$sha" 0' in texto
-    assert "-m vista_alcance.gerar" in texto
+    assert "compilar_projecoes_release()" in texto
+    assert 'compilar_projecoes_release "$repo" "$sha" 0' in texto
+    assert "-m projecoes.compilador" in texto

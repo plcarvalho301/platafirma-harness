@@ -23,24 +23,17 @@ UV_REAL="$(command -v uv 2>/dev/null || true)"
 UID_ATUAL="$(id -u)"
 
 TMP_DIR="$(mktemp -d /tmp/pf-uv-porta.XXXXXX)"
-trap '[ -n "${OLARIA_SRV_PID:-}" ] && kill "$OLARIA_SRV_PID" 2>/dev/null || true; chmod -R u+w "$TMP_DIR" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
+trap 'chmod -R u+w "$TMP_DIR" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
 
-python3 - "$TMP_DIR/olaria.url" </dev/null >/dev/null 2>&1 <<'PY' &
-import http.server, json, sys
-arq_url = sys.argv[1]
-raw = json.dumps({"yaml": "classe: stack\nfichas: []\n"}).encode("utf-8")
-class H(http.server.BaseHTTPRequestHandler):
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
-    def log_message(self, *a): return
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-open(arq_url, "w").write(f"http://127.0.0.1:{s.server_address[1]}")
-s.serve_forever()
-PY
-OLARIA_SRV_PID=$!
-for _ in $(seq 1 50); do [ -s "$TMP_DIR/olaria.url" ] && break; sleep 0.05; done
-export OLARIA_URL="$(cat "$TMP_DIR/olaria.url")" OLARIA_CHAVE="chave-teste"
+# Politica 0012: o teste nao fala com o leitor real do host. Terceiros, stacks e bancos vem de
+# uma projecao hermetica (vazia, com procedencia) e a compilacao das projecoes fica desligada.
+PROJ_DIR="$TMP_DIR/projecoes"
+mkdir -p "$PROJ_DIR/current"
+PROC='{"versao_formato": 1, "ficha": ["classe:stack"], "fornada": "fornada-teste", "revisao": "abc1234", "digest": "0000000000000000000000000000000000000000000000000000000000000000"}'
+printf '{"procedencia": %s, "terceiros": []}\n' "$PROC" > "$PROJ_DIR/current/terceiros.json"
+printf '{"procedencia": %s, "stacks": []}\n' "$PROC" > "$PROJ_DIR/current/stacks.json"
+printf '{"procedencia": %s, "bancos": {}}\n' "$PROC" > "$PROJ_DIR/current/bancos.json"
+export PF_PROJECOES_DIR="$PROJ_DIR" PF_PROJECOES_DESLIGADO=1
 
 falha() { echo "FALHA: $*" >&2; exit 1; }
 pulado() { echo "PULADO: $*"; }
@@ -54,7 +47,8 @@ unset PLATAFIRMA_BANCADA PLATAFIRMA_RELEASE PF_ABERTURA_DIR PLATAFIRMA_TERCEIROS
   PLATAFIRMA_UV PLATAFIRMA_PYTHON XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS \
   UV_PYTHON UV_PYTHON_PREFERENCE UV_PYTHON_DOWNLOADS UV_PROJECT_ENVIRONMENT VIRTUAL_ENV
 export HOME="$CASA" PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$INSTANCIA" \
-  PLATAFIRMA_ARQUIVO_BANCADA="$TMP_DIR/sem-bancada" PF_RELEASE_PORTA=0
+  PLATAFIRMA_ARQUIVO_BANCADA="$TMP_DIR/sem-bancada" PF_RELEASE_PORTA=0 \
+  PF_PORTA_DEV=0   # o ensaio da porta de desenvolvimento (uvicorn, leitor) e da test_implantacao_desenvolvimento
 export UV_LOG="$TMP_DIR/uv.log" SYSD_LOG="$TMP_DIR/systemd.log"
 : > "$UV_LOG"; : > "$SYSD_LOG"
 PATH_BASE="$STUBS:/usr/bin:/bin"

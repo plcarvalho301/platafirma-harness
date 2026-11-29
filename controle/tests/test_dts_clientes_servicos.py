@@ -15,7 +15,6 @@ RAIZ = Path(__file__).resolve().parents[2]
 if str(RAIZ / "lib") not in sys.path:
     sys.path.insert(0, str(RAIZ / "lib"))
 
-import terceiros_olaria
 from descanso.publicar import GravadorEventos, Mensagem, Recusada
 from postura import casa as postura_casa
 from postura import composicao as postura_composicao
@@ -44,40 +43,6 @@ def _montar_armario(tmp_path: Path, entradas: list[tuple[str, str, str]]) -> tup
         arq.write_text(valor + "\n", encoding="utf-8")
     armario.write_text("\n".join(linhas) + "\n", encoding="utf-8")
     return inst, release
-
-
-# --- DT #979: terceiros_olaria lê do armário e não falha com OLARIA_URL ausente -------------------
-
-
-def test_dt979_terceiros_olaria_le_chave_do_armario_e_usa_url_padrao(tmp_path, monkeypatch):
-    inst, release = _montar_armario(
-        tmp_path,
-        [("olaria/OLARIA_CHAVE", "cofre/custom/chave", "chave-do-armario")],
-    )
-    chamadas: list[tuple[str, str, str]] = []
-
-    def _fake_consultar(classe: str, url: str, chave: str, prazo_s: float = 15.0) -> dict:
-        chamadas.append((classe, url, chave))
-        return {"fichas": []}
-
-    monkeypatch.setattr(terceiros_olaria, "_consultar_classe", _fake_consultar)
-    env = {
-        "PLATAFIRMA_INSTANCIA": str(inst),
-        "PLATAFIRMA_RELEASE": str(release),
-        "OLARIA_URL": "",
-    }
-    itens = terceiros_olaria.ler_terceiros_da_olaria(env=env)
-    assert itens == []
-    assert chamadas == [("stack", terceiros_olaria.OLARIA_URL_PADRAO, "chave-do-armario")]
-
-
-def test_dt979_terceiros_olaria_sem_chave_reporta_chave_ausente_nao_url(tmp_path):
-    env = {
-        "PLATAFIRMA_INSTANCIA": str(tmp_path / "vazio"),
-        "PLATAFIRMA_RELEASE": str(tmp_path / "rel-vazio"),
-    }
-    with pytest.raises(terceiros_olaria.OlariaIndisponivel, match="OLARIA_CHAVE ausente"):
-        terceiros_olaria.ler_terceiros_da_olaria(env=env)
 
 
 # --- DT #1398: automacao usa lib/acervo_token e mapeia HTTP 401 para saída 3 ----------------------

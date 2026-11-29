@@ -36,7 +36,7 @@ for _cam in (HARNESS_ROOT / "lib", HARNESS_ROOT / "controle" / "tests"):
         sys.path.insert(0, str(_cam))
 
 import ops_dev_implantacao
-from _olaria_local import subir_olaria_local
+from _olaria_local import projecao_local
 from ajuda.degraus import gravar_texto_atomico
 
 SAIDA_OK = 0
@@ -256,10 +256,10 @@ class CenarioOpsDev:
     venvs_arq: Path = field(init=False)
     gitconfig: Path = field(init=False)
     env_base: dict[str, str] = field(init=False)
+    projecoes_dir: Path = field(init=False)
     projetos_limpar: set[str] = field(default_factory=set)
     redes_limpar: set[str] = field(default_factory=set)
     familias_host_limpar: set[str] = field(default_factory=set)
-    _olaria_srv: Any = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.opt_dir = self.tmp / "opt"
@@ -281,7 +281,8 @@ class CenarioOpsDev:
         gravar_texto_atomico(self.gitconfig, "")
 
         self._instalar_stubs()
-        self._olaria_srv, env_olaria = subir_olaria_local()
+        self.projecoes_dir = self.tmp / "projecoes"
+        env_olaria = projecao_local(self.projecoes_dir)
 
         self.env_base = dict(os.environ)
         self.env_base.update(env_olaria)
@@ -327,6 +328,14 @@ class CenarioOpsDev:
             gravar_texto_atomico(arq, "#!/usr/bin/env bash\nexit 1\n")
             arq.chmod(0o755)
 
+    def _gravar_stacks(self, lista: list[dict[str, Any]]) -> None:
+        """Grava a lista de stacks do cenário e a projeção `stacks.json` que a produção lê (0012)."""
+        gravar_texto_atomico(self.stacks_lista_arq, json.dumps(lista))
+        arq = self.projecoes_dir / "current" / "stacks.json"
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+        dados["stacks"] = lista
+        gravar_texto_atomico(arq, json.dumps(dados))
+
     def registrar_familia_e_stack(
         self,
         familia: str,
@@ -365,7 +374,7 @@ class CenarioOpsDev:
             }
             lista = [x for x in json.loads(self.stacks_lista_arq.read_text(encoding="utf-8")) if x.get("slug") != stack]
             lista.append(entrada)
-            gravar_texto_atomico(self.stacks_lista_arq, json.dumps(lista))
+            self._gravar_stacks(lista)
 
             topo = json.loads(self.topo_arq.read_text(encoding="utf-8"))
             topo["stacks"][stack] = entrada
@@ -384,7 +393,7 @@ class CenarioOpsDev:
                     "reversao": {"via": "promover"},
                 }
             )
-            gravar_texto_atomico(self.stacks_lista_arq, json.dumps(lista))
+            self._gravar_stacks(lista)
             self.familias_host_limpar.add(familia)
 
         return wt, forge
@@ -425,8 +434,6 @@ class CenarioOpsDev:
             _limpar_projeto_docker(proj)
         for rede in sorted(self.redes_limpar):
             _limpar_rede_nomeada(rede)
-        with contextlib.suppress(Exception):
-            self._olaria_srv.shutdown()
 
 
 @pytest.fixture

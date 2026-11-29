@@ -55,16 +55,18 @@ def bancada(tmp_path):
     return tmp_path, b, wt
 
 
-_OLARIA_SRV = None
-_OLARIA_ENV: dict[str, str] | None = None
+_PROJECAO_ENV: dict[str, str] | None = None
 
 
 def _olaria_env() -> dict[str, str]:
-    global _OLARIA_SRV, _OLARIA_ENV
-    if _OLARIA_ENV is None:
-        from _olaria_local import subir_olaria_local
-        _OLARIA_SRV, _OLARIA_ENV = subir_olaria_local()
-    return _OLARIA_ENV
+    """Projecao local hermetica (politica 0012): o teste nao fala com o leitor real do host."""
+    global _PROJECAO_ENV
+    if _PROJECAO_ENV is None:
+        import tempfile
+
+        from _olaria_local import projecao_local
+        _PROJECAO_ENV = projecao_local(Path(tempfile.mkdtemp(prefix="pf-projecoes-")))
+    return _PROJECAO_ENV
 
 
 def _teste(tmp_path, b, *args):

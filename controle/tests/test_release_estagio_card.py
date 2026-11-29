@@ -135,10 +135,9 @@ class Ambiente:
         self.env["PF_RELEASE_RAIZ"] = str(tmp_path / "opt")
         self.env["PLATAFIRMA_INSTANCIA"] = str(tmp_path / "srv")
         self.env["PLATAFIRMA_FAMILIAS"] = str(tmp_path / "familias.json")
-        from _olaria_local import subir_olaria_local
+        from _olaria_local import projecao_local
 
-        self._srv_olaria, env_olaria = subir_olaria_local()
-        self.env.update(env_olaria)
+        self.env.update(projecao_local(tmp_path / "projecoes"))
         self.env["PLATAFIRMA_VENVS"] = str(tmp_path / "venvs.json")
         self.env["PLATAFIRMA_PYTHON"] = python_exe
         self.env["PF_RELEASE_PORTA"] = "0"

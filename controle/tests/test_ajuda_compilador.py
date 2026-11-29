@@ -227,26 +227,39 @@ def test_classes_extraidas_renderizam_apenas_classe_pedida() -> None:
     assert texto_dos_campos(corpo, ("verbo",), prog="casa").endswith("\n")
 
 
-def test_consultar_fichario_olaria_passa_nome_e_ambiente_ao_segredo(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_consultar_fichario_le_pelo_leitor_unico_sem_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Política 0012: a ajuda lê verbo, ato, gatilho e shape pelo leitor único, sem segredo nem HTTP."""
     from ajuda.gerar import consultar_fichario_olaria
+    from projecoes import compilador
 
-    chamadas: list[tuple[str, str]] = []
-    chamadas_ajuda: list[str] = []
+    leitor_falso = object()
+    ctx_falso = object()
+    chamadas: list[str] = []
 
-    def _ler_falso(base_url: str, segredo: str, classe: str, prazo_s: float) -> tuple[str, dict[str, dict[str, str]]]:
-        assert segredo == "chave-teste"
-        chamadas.append((base_url, classe))
-        return "fornada-123", {f"x-{classe}": {"chave": f"{classe}:x-{classe}"}}
+    def _ler_falso(leitor: object, ctx: object, classe: str) -> tuple[str, list[dict[str, str]]]:
+        assert leitor is leitor_falso
+        assert ctx is ctx_falso
+        chamadas.append(classe)
+        return "fornada-123", [{"chave": f"{classe}:x-{classe}"}]
 
-    def _ler_ajuda_falso(base_url: str, segredo: str, prazo_s: float) -> dict[str, object]:
-        assert segredo == "chave-teste"
-        chamadas_ajuda.append(base_url)
-        return {"envelope": ["classes", "fichas"], "classes": {"capacidade": []}}
-
-    monkeypatch.setattr("ajuda.gerar._ler_classe_olaria", _ler_falso)
-    monkeypatch.setattr("ajuda.gerar._ler_ajuda_olaria", _ler_ajuda_falso)
-    dados = consultar_fichario_olaria({"OLARIA_CHAVE": "chave-teste", "OLARIA_URL": "http://127.0.0.1:8103"})
+    monkeypatch.setattr(compilador, "_abrir_cliente_leitor", lambda *a, **k: leitor_falso)
+    monkeypatch.setattr(compilador, "_contexto_compilador", lambda *a, **k: ctx_falso)
+    monkeypatch.setattr(compilador, "_ler_classe_pelo_leitor", _ler_falso)
+    dados = consultar_fichario_olaria()
     assert dados.fornada == "fornada-123"
-    assert [c for _, c in chamadas] == ["verbo", "ato", "gatilho"]
-    assert chamadas_ajuda == ["http://127.0.0.1:8103"]
-    assert dados.esquema_classes == {"envelope": ["classes", "fichas"], "classes": {"capacidade": []}}
+    assert chamadas == ["verbo", "ato", "gatilho", "shape"]
+    assert set(dados.verbos) == {"x-verbo"}
+    assert set(dados.gatilhos) == {"x-gatilho"}
+    assert dados.esquema_classes == {"classes": {"x-shape": {"chave": "shape:x-shape"}}}
+
+
+def test_consultar_fichario_leitor_fora_do_ar_vira_erro_de_dependencia(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ajuda.gerar import consultar_fichario_olaria
+    from projecoes import compilador
+
+    def _falha(*_a: object, **_k: object) -> object:
+        raise RuntimeError("soquete ausente")
+
+    monkeypatch.setattr(compilador, "_abrir_cliente_leitor", _falha)
+    with pytest.raises(ErroOlariaIndisponivel, match="leitor único indisponível"):
+        consultar_fichario_olaria()

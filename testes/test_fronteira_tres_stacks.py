@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import ast
-import http.server
 import json
 import os
 import re
@@ -114,38 +113,16 @@ class _ServidorSoqueteTeste:
                     _escrever_quadro_bruto(conn, resp)
 
 
-class _ServidorOlariaVazio:
-    """Servidor HTTP local hermético respondendo fichas vazias para o gate de terceiros do release."""
-
-    def __init__(self) -> None:
-        corpo = json.dumps({"yaml": "classe: stack\nfichas: []\n"}).encode("utf-8")
-
-        class _Handler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self) -> None:
-                tam = int(self.headers.get("Content-Length", "0"))
-                if tam:
-                    self.rfile.read(tam)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(corpo)))
-                self.end_headers()
-                self.wfile.write(corpo)
-
-            def log_message(self, *_args: object) -> None:
-                return
-
-        self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        self.url = f"http://127.0.0.1:{self._srv.server_address[1]}"
-        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
-
-    def __enter__(self) -> Self:
-        self._thread.start()
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        self._srv.shutdown()
-        self._srv.server_close()
-        self._thread.join(timeout=2.0)
+def _gravar_projecoes_vazias(raiz: Path) -> None:
+    """Projeção `current` hermética (política 0012) sem terceiros, stacks nem bancos: o gate de
+    terceiros do release lê daqui, sem leitor único no ar."""
+    atual = raiz / "current"
+    atual.mkdir(parents=True)
+    proc = {"versao_formato": 1, "ficha": ["classe:stack"], "fornada": "fornada-teste",
+            "revisao": "abc1234", "digest": "0" * 64}
+    for nome, corpo in (("terceiros.json", {"terceiros": []}), ("stacks.json", {"stacks": []}),
+                        ("bancos.json", {"bancos": {}})):
+        (atual / nome).write_text(json.dumps({"procedencia": proc, **corpo}), encoding="utf-8")
 
 
 def _politica_teste(prazo_max_s: int = 5) -> PoliticaEscrita:
@@ -287,7 +264,7 @@ def _novo_commit_forge(clones: Path, nome: str, marca: str) -> str:
     ).stdout.strip()
 
 
-def _montar_fixture_tres_stacks(tmp_path: Path, url_olaria: str) -> tuple[Path, Path, Path, Path, dict[str, str], dict[str, str]]:
+def _montar_fixture_tres_stacks(tmp_path: Path) -> tuple[Path, Path, Path, Path, dict[str, str], dict[str, str]]:
     forge = tmp_path / "forge"
     clones = tmp_path / "clones"
     prod = tmp_path / "opt"
@@ -306,6 +283,9 @@ def _montar_fixture_tres_stacks(tmp_path: Path, url_olaria: str) -> tuple[Path, 
     familias.write_text(json.dumps({k: str(forge / f"{k}.git") for k in shas}), encoding="utf-8")
     venvs = tmp_path / "venvs.json"
     venvs.write_text("{}", encoding="utf-8")
+
+    projecoes = tmp_path / "projecoes"
+    _gravar_projecoes_vazias(projecoes)
 
     sysd_log = tmp_path / "sysd.log"
     sysd_log.write_text("", encoding="utf-8")
@@ -338,8 +318,7 @@ def _montar_fixture_tres_stacks(tmp_path: Path, url_olaria: str) -> tuple[Path, 
         **os.environ,
         "HOME": str(casa),
         "PATH": f"{stubs}:/usr/bin:/bin",
-        "OLARIA_URL": url_olaria,
-        "OLARIA_CHAVE": "chave-teste",
+        "PF_PROJECOES_DIR": str(projecoes),
         "PF_RELEASE_RAIZ": str(prod),
         "PLATAFIRMA_RELEASE": str(prod / "current"),
         "PLATAFIRMA_INSTANCIA": str(inst),
@@ -362,64 +341,63 @@ def _montar_fixture_tres_stacks(tmp_path: Path, url_olaria: str) -> tuple[Path, 
 def test_promocao_independente_preserva_outras_stacks_e_nao_reinicia_porta(tmp_path: Path) -> None:
     """Promover `platafirma-harness` ou `platafirma-leitor-escritor` não altera `porta` nem a reinicia."""
     bin_release = str(RAIZ / "bin" / "ops")
-    with _ServidorOlariaVazio() as olaria_srv:
-        clones, prod, sysd_log, root_log, shas, env = _montar_fixture_tres_stacks(tmp_path, olaria_srv.url)
-        for repo, sha in shas.items():
-            r = subprocess.run(
-                [bin_release, "promover", repo, sha], env=env, capture_output=True, text=True, timeout=30, check=False
-            )
-            assert r.returncode == 0, f"{repo}: {r.stdout}\n{r.stderr}"
-
-        assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
-        assert (prod / "current" / "leitor-escritor").resolve().name == shas["platafirma-leitor-escritor"]
-        assert (prod / "current" / "harness").resolve().name == shas["platafirma-harness"]
-
-        sysd_log.write_text("", encoding="utf-8")
-        root_log.write_text("", encoding="utf-8")
-        sha_h2 = _novo_commit_forge(clones, "platafirma-harness", "v2")
-        r_h2 = subprocess.run(
-            [bin_release, "promover", "platafirma-harness", sha_h2],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
+    clones, prod, sysd_log, root_log, shas, env = _montar_fixture_tres_stacks(tmp_path)
+    for repo, sha in shas.items():
+        r = subprocess.run(
+            [bin_release, "promover", repo, sha], env=env, capture_output=True, text=True, timeout=30, check=False
         )
-        assert r_h2.returncode == 0, f"{r_h2.stdout}\n{r_h2.stderr}"
-        assert (prod / "current" / "harness").resolve().name == sha_h2
-        assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
-        assert (prod / "current" / "leitor-escritor").resolve().name == shas["platafirma-leitor-escritor"]
-        assert "restart porta" not in sysd_log.read_text(encoding="utf-8")
-        assert root_log.read_text(encoding="utf-8") == ""
+        assert r.returncode == 0, f"{repo}: {r.stdout}\n{r.stderr}"
 
-        sha_le2 = _novo_commit_forge(clones, "platafirma-leitor-escritor", "v2")
-        r_le2 = subprocess.run(
-            [bin_release, "promover", "platafirma-leitor-escritor", sha_le2],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert r_le2.returncode == 0, f"{r_le2.stdout}\n{r_le2.stderr}"
-        assert (prod / "current" / "leitor-escritor").resolve().name == sha_le2
-        assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
-        # Os daemons rodam da árvore root de daemons (DT #1388, decisão do dono na #4515): promover o
-        # leitor-escritor troca só a release e não reinicia nada como root.
-        assert "os daemons seguem na árvore root" in r_le2.stdout
-        assert not root_log.exists() or "restart" not in root_log.read_text(encoding="utf-8")
-        assert "restart porta" not in sysd_log.read_text(encoding="utf-8")
+    assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
+    assert (prod / "current" / "leitor-escritor").resolve().name == shas["platafirma-leitor-escritor"]
+    assert (prod / "current" / "harness").resolve().name == shas["platafirma-harness"]
 
-        sha_le3 = _novo_commit_forge(clones, "platafirma-leitor-escritor", "v3")
-        r_le3 = subprocess.run(
-            [bin_release, "promover", "platafirma-leitor-escritor", sha_le3],
-            env={**env, "FALHAR_ROOT_RESTART": "1"},
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert r_le3.returncode == 0, f"o restart como root não é mais chamado: {r_le3.returncode}\n{r_le3.stderr}"
+    sysd_log.write_text("", encoding="utf-8")
+    root_log.write_text("", encoding="utf-8")
+    sha_h2 = _novo_commit_forge(clones, "platafirma-harness", "v2")
+    r_h2 = subprocess.run(
+        [bin_release, "promover", "platafirma-harness", sha_h2],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert r_h2.returncode == 0, f"{r_h2.stdout}\n{r_h2.stderr}"
+    assert (prod / "current" / "harness").resolve().name == sha_h2
+    assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
+    assert (prod / "current" / "leitor-escritor").resolve().name == shas["platafirma-leitor-escritor"]
+    assert "restart porta" not in sysd_log.read_text(encoding="utf-8")
+    assert root_log.read_text(encoding="utf-8") == ""
+
+    sha_le2 = _novo_commit_forge(clones, "platafirma-leitor-escritor", "v2")
+    r_le2 = subprocess.run(
+        [bin_release, "promover", "platafirma-leitor-escritor", sha_le2],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert r_le2.returncode == 0, f"{r_le2.stdout}\n{r_le2.stderr}"
+    assert (prod / "current" / "leitor-escritor").resolve().name == sha_le2
+    assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
+    # Os daemons rodam da árvore root de daemons (DT #1388, decisão do dono na #4515): promover o
+    # leitor-escritor troca só a release e não reinicia nada como root.
+    assert "os daemons seguem na árvore root" in r_le2.stdout
+    assert not root_log.exists() or "restart" not in root_log.read_text(encoding="utf-8")
+    assert "restart porta" not in sysd_log.read_text(encoding="utf-8")
+
+    sha_le3 = _novo_commit_forge(clones, "platafirma-leitor-escritor", "v3")
+    r_le3 = subprocess.run(
+        [bin_release, "promover", "platafirma-leitor-escritor", sha_le3],
+        env={**env, "FALHAR_ROOT_RESTART": "1"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert r_le3.returncode == 0, f"o restart como root não é mais chamado: {r_le3.returncode}\n{r_le3.stderr}"
 
 
 def _imports_proibidos_em_arquivo_py(arq: Path) -> list[str]:
