@@ -2454,7 +2454,7 @@ grava_escopo_sessao() {
     return 0
   fi
   local lousa_py
-  lousa_py="$(dirname "$(readlink -f "$0")")/../lib/postura/lousa.py"
+  lousa_py="$(dirname "$(readlink -f "$0")")/../lib/cliente_io/lousa.py"
   [ -f "$lousa_py" ] || return 0
   python3 "$lousa_py" gravar-sessao escopo_atual "$escopo" >/dev/null 2>&1 || true
 }

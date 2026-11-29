@@ -94,10 +94,13 @@ class FicharioCasa:
     """As fichas do fichário pelo leitor único (política 0012), só leitura."""
 
     def existentes(self, chaves: list[str]) -> set[str]:
-        from postura.casa import Ligacoes, SemBanco
+        if not chaves:
+            return set()
+        import fichas_operacionais as fo
+
         try:
-            return Ligacoes().fichas_existentes(chaves)
-        except SemBanco as erro:
+            return {c for c in dict.fromkeys(chaves) if c and fo.chave_existe(c)}
+        except fo.LeitorIndisponivel as erro:
             raise SemDestino(f"o fichário não respondeu para conferir as chaves: {erro}") from None
 
 

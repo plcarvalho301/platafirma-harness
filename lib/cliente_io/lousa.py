@@ -1,36 +1,51 @@
-"""A lousa: o que a sessão tem em vigor e o trabalho da cadeira, guardados na memória de trabalho (Valkey msg-mem).
+"""lousa.py — cliente local stdlib pura da memória de trabalho (Valkey msg-mem) (#4515.t3).
 
-Fala o protocolo do Valkey direto no socket, sem biblioteca de cliente, para rodar igual no venv do harness, no do rag e no
-python do sistema.
-
-Chaves por sessão (com prazo de 4h, renovado pela porta):
-
-  lousa:{<sessao_id>}:postura   um campo por eixo invocado: {peca, sha, motivo, ocorrencia, hora}
-  lousa:{<sessao_id>}:ritual    o ritual em vigor: slug, ocorrencia, card, hora
-  lousa:{<sessao_id>}:cenario   um campo por cenário presente: {sha, hora}
-
-Chave por cadeira (sem prazo de relógio; sai quando o trabalho fecha):
-
-  lousa:trabalho:{<cadeira>}    um campo por trabalho (card:<N> ou turno:<ordem_id>): JSON de ItemDeTrabalho
-
-Perfil e ramo não se gravam: leem-se do documento a cada chamada.
+Atende `mesa`, `repo`, `tarefas` e `descanso` em `stack:verbos` sem importar `postura` nem
+`abertura` de `platafirma-porta`.
 """
-
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+import re
+import shutil
 import socket
+import subprocess
+import sys
 import tempfile
+import unicodedata
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, BinaryIO, Protocol, runtime_checkable
 
-PRAZO_S = 4 * 3600      # quatro horas sem chamada da sessão; a porta renova a cada chamada
+_LIB = Path(__file__).resolve().parents[1]
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
+PRAZO_S = 4 * 3600
+PRAZO_ITEM_LOUSA_S = 48 * 3600
 ENTIDADES = ("postura", "ritual", "cenario")
 SITUACOES_TRABALHO = frozenset({"em_curso", "guardado"})
-TETO_CORPO_CHARS = 6000  # ~duas folhas A4 de texto corrido; checado só na escrita
+TETO_CORPO_CHARS = 6000
+_CAMPOS_MIN_CABECALHO = 3
+_ARGS_GRAVAR_SESSAO = 3
+_RE_ISO_VALIDO = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+ESTADOS_TERMINAIS = frozenset(
+    {
+        "entregue",
+        "recusada",
+        "cancelada",
+        "englobada",
+        "encerrada",
+        "resolvido",
+        "descartada",
+    }
+)
+
+LeitorDeEstadoDeCard = Callable[[Iterable[str], list[str] | None], Mapping[str, object]]
 
 
 class Fora(Exception):
@@ -46,7 +61,6 @@ class CorpoExcedido(ValueError):
 
 
 def validar_teto_corpo(corpo: str, *, teto: int = TETO_CORPO_CHARS) -> None:
-    """Valida o tamanho do corpo apenas na escrita; leitura nunca falha por teto."""
     if len(corpo) > teto:
         raise CorpoExcedido(
             f"corpo excede o teto da lousa ({len(corpo)}/{teto} caracteres): "
@@ -56,8 +70,6 @@ def validar_teto_corpo(corpo: str, *, teto: int = TETO_CORPO_CHARS) -> None:
 
 @dataclass(frozen=True)
 class EdicaoDeCorpo:
-    """Operação única sobre o corpo de um item da lousa, sem tocar na moldura."""
-
     anexar: str | None = None
     antes: str | None = None
     depois: str | None = None
@@ -90,7 +102,6 @@ def _trocar_trecho_corpo(atual: str, antes: str, depois: str | None, *, todos: b
 
 
 def editar_corpo(atual: str, edicao: EdicaoDeCorpo, *, teto: int = TETO_CORPO_CHARS) -> str:
-    """Edita exclusivamente o corpo do item e valida o resultado contra o teto."""
     modos = sum(
         bool(cond)
         for cond in (
@@ -102,7 +113,6 @@ def editar_corpo(atual: str, edicao: EdicaoDeCorpo, *, teto: int = TETO_CORPO_CH
     )
     if modos != 1:
         raise ValueError("informe exatamente uma operação: --anexar, --antes/--depois, --substituir ou --limpar")
-
     if edicao.limpar:
         novo = ""
     elif edicao.substituir is not None:
@@ -111,17 +121,16 @@ def editar_corpo(atual: str, edicao: EdicaoDeCorpo, *, teto: int = TETO_CORPO_CH
         novo = _anexar_corpo(atual, edicao.anexar)
     else:
         novo = _trocar_trecho_corpo(atual, edicao.antes or "", edicao.depois, todos=edicao.todos)
-
     validar_teto_corpo(novo, teto=teto)
     return novo
 
 
 def chave(sessao_id: str, entidade: str) -> str:
-    return "lousa:{%s}:%s" % (sessao_id, entidade)
+    return f"lousa:{{{sessao_id}}}:{entidade}"
 
 
 def chave_trabalho(cadeira: str) -> str:
-    return "lousa:trabalho:{%s}" % cadeira.strip()
+    return f"lousa:trabalho:{{{cadeira.strip()}}}"
 
 
 def normalizar_card(card: int | str | None) -> str | None:
@@ -154,17 +163,14 @@ class Ocasiao:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "card", normalizar_card(self.card))
-        pedido = (self.pedido or "").strip() or None
-        chapeu = (self.chapeu or "").strip() or None
-        estado = (self.estado_card or "").strip() or None
-        object.__setattr__(self, "pedido", pedido)
-        object.__setattr__(self, "chapeu", chapeu)
-        object.__setattr__(self, "estado_card", estado)
+        object.__setattr__(self, "pedido", (self.pedido or "").strip() or None)
+        object.__setattr__(self, "chapeu", (self.chapeu or "").strip() or None)
+        object.__setattr__(self, "estado_card", (self.estado_card or "").strip() or None)
 
     def vazia(self) -> bool:
         return not (self.card or self.pedido or self.chapeu)
 
-    def como_dict(self) -> dict:
+    def como_dict(self) -> dict[str, str | None]:
         return {
             "card": self.card,
             "pedido": self.pedido,
@@ -173,7 +179,7 @@ class Ocasiao:
         }
 
     @classmethod
-    def de_dict(cls, dado: dict | None) -> Ocasiao | None:
+    def de_dict(cls, dado: object) -> Ocasiao | None:
         if not isinstance(dado, dict):
             return None
         oc = cls(
@@ -183,6 +189,19 @@ class Ocasiao:
             estado_card=dado.get("estado_card"),
         )
         return None if oc.vazia() and oc.estado_card is None else oc
+
+
+def _validar_campos_item(
+    chave_norm: str, cadeira_norm: str, situacao_norm: str, ocasiao: Ocasiao | None
+) -> None:
+    if not chave_norm:
+        raise ValueError("chave do trabalho não pode ser vazia")
+    if not cadeira_norm:
+        raise ValueError("cadeira do trabalho não pode ser vazia")
+    if situacao_norm not in SITUACOES_TRABALHO:
+        raise ValueError(f"situação inválida: {situacao_norm!r}")
+    if situacao_norm == "guardado" and (ocasiao is None or ocasiao.vazia()):
+        raise OcasiaoAusente("ocasião de voltar falta para guardar o trabalho")
 
 
 @dataclass(frozen=True)
@@ -204,21 +223,14 @@ class ItemDeTrabalho:
         chave_norm = (self.chave or "").strip()
         cadeira_norm = (self.cadeira or "").strip()
         situacao_norm = (self.situacao or "em_curso").strip()
-        if not chave_norm:
-            raise ValueError("chave do trabalho não pode ser vazia")
-        if not cadeira_norm:
-            raise ValueError("cadeira do trabalho não pode ser vazia")
-        if situacao_norm not in SITUACOES_TRABALHO:
-            raise ValueError(f"situação inválida: {situacao_norm!r}")
-        if situacao_norm == "guardado" and (self.ocasiao is None or self.ocasiao.vazia()):
-            raise OcasiaoAusente("ocasião de voltar falta para guardar o trabalho")
+        _validar_campos_item(chave_norm, cadeira_norm, situacao_norm, self.ocasiao)
 
-        card_norm = normalizar_card(self.card)
-        if card_norm is None and chave_norm.startswith("card:"):
-            card_norm = normalizar_card(chave_norm.split(":", 1)[1])
-        turno_norm = (self.turno or "").strip() or None
-        if turno_norm is None and chave_norm.startswith("turno:"):
-            turno_norm = chave_norm.split(":", 1)[1].strip() or None
+        card_norm = normalizar_card(self.card) or (
+            normalizar_card(chave_norm.split(":", 1)[1]) if chave_norm.startswith("card:") else None
+        )
+        turno_norm = (self.turno or "").strip() or (
+            chave_norm.split(":", 1)[1].strip() if chave_norm.startswith("turno:") else None
+        ) or None
 
         agora = agora_iso()
         atualizado = (self.atualizado_em or "").strip() or agora
@@ -236,7 +248,7 @@ class ItemDeTrabalho:
         object.__setattr__(self, "guardado_em", guardado)
         object.__setattr__(self, "atualizado_em", atualizado)
 
-    def como_dict(self) -> dict:
+    def como_dict(self) -> dict[str, object]:
         return {
             "chave": self.chave,
             "cadeira": self.cadeira,
@@ -253,7 +265,7 @@ class ItemDeTrabalho:
         }
 
     @classmethod
-    def de_dict(cls, dado: dict) -> ItemDeTrabalho:
+    def de_dict(cls, dado: dict[str, Any]) -> ItemDeTrabalho:
         return cls(
             chave=str(dado.get("chave") or ""),
             cadeira=str(dado.get("cadeira") or ""),
@@ -282,6 +294,79 @@ def _ordenar_itens(itens: list[ItemDeTrabalho]) -> list[ItemDeTrabalho]:
     return sorted(itens, key=lambda i: (i.atualizado_em or "", i.chave))
 
 
+def _caminho_msg_mem_no_armario(armario: Path, host: str, porta: int) -> str:
+    try:
+        texto = armario.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise Fora(f"memória de trabalho em {host}:{porta}: armário ausente em {armario}: {exc}") from None
+    em_alvo = False
+    for bruta in texto.splitlines():
+        linha = bruta.strip()
+        if linha.startswith("- nome:"):
+            em_alvo = linha.split(":", 1)[1].strip().strip("\"'") == "motor/MSG_MEM_SENHA"
+        elif em_alvo and linha.startswith("caminho:"):
+            caminho = linha.split(":", 1)[1].strip().strip("\"'")
+            if caminho:
+                return caminho
+    raise Fora(f"memória de trabalho em {host}:{porta}: motor/MSG_MEM_SENHA não declarado em {armario}")
+
+
+def _ler_senha_msg_mem_stdlib(instancia_dir: Path | None, host: str, porta: int) -> str:
+    inst = instancia_dir or Path(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"))
+    release = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
+    rel = _caminho_msg_mem_no_armario(release / "core" / "deploy" / "armario-de-chaves.yaml", host, porta)
+    arq = Path(rel) if Path(rel).is_absolute() else inst / rel
+    try:
+        valor = arq.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise Fora(f"memória de trabalho em {host}:{porta}: segredo ausente em {arq}: {exc}") from None
+    if not valor:
+        raise Fora(f"memória de trabalho em {host}:{porta}: segredo vazio em {arq}")
+    return valor
+
+
+def _ler_resp2(f: BinaryIO) -> Any:
+    linha = f.readline()
+    if not linha.endswith(b"\r\n"):
+        raise ValueError("resposta cortada")
+    tipo, resto = linha[:1], linha[1:-2]
+    if tipo == b"+":
+        return resto.decode()
+    if tipo == b"-":
+        raise ValueError(resto.decode())
+    if tipo == b":":
+        return int(resto)
+    if tipo == b"$":
+        n = int(resto)
+        if n < 0:
+            return None
+        return f.read(n + 2)[:-2].decode("utf-8", errors="replace")
+    if tipo == b"*":
+        n = int(resto)
+        return None if n < 0 else [_ler_resp2(f) for _ in range(n)]
+    raise ValueError(f"resposta desconhecida: {linha[:20]!r}")
+
+
+def _parsear_itens_json(valores: Iterable[Any], situacao: str | None) -> list[ItemDeTrabalho]:
+    itens: list[ItemDeTrabalho] = []
+    for valor in valores:
+        dado = valor
+        if isinstance(valor, str):
+            try:
+                dado = json.loads(valor)
+            except ValueError:
+                continue
+        if not isinstance(dado, dict):
+            continue
+        try:
+            item = ItemDeTrabalho.de_dict(dado)
+        except ValueError:
+            continue
+        if situacao is None or item.situacao == situacao:
+            itens.append(item)
+    return _ordenar_itens(itens)
+
+
 class Lousa:
     def __init__(
         self,
@@ -291,7 +376,7 @@ class Lousa:
         *,
         senha: str | None = None,
         instancia_dir: Path | None = None,
-    ):
+    ) -> None:
         self.host = host or os.environ.get("MEM_REDIS_HOST", "127.0.0.1")
         self.porta = int(porta or os.environ.get("MEM_REDIS_PORT", "6380"))
         self.espera_s = espera_s
@@ -301,15 +386,9 @@ class Lousa:
     def _obter_senha(self) -> str:
         if self._senha is not None:
             return self._senha
-        from pegar_chave_do_armario import SenhaIndisponivel, ler_senha_msg_mem  # noqa: PLC0415
+        return _ler_senha_msg_mem_stdlib(self._instancia_dir, self.host, self.porta)
 
-        try:
-            return ler_senha_msg_mem(self._instancia_dir)
-        except SenhaIndisponivel as erro:
-            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {erro}") from None
-
-    # --- o protocolo -------------------------------------------------------------------------------------------------
-    def _manda(self, comandos: list[tuple]) -> list:
+    def _manda(self, comandos: list[tuple[object, ...]]) -> list[Any]:
         senha = self._obter_senha()
         envio = [("AUTH", "default", senha), *comandos] if senha else list(comandos)
         carga = b""
@@ -320,115 +399,20 @@ class Lousa:
             with socket.create_connection((self.host, self.porta), timeout=self.espera_s) as s:
                 s.sendall(carga)
                 with s.makefile("rb") as f:
-                    respostas = [self._le(f) for _ in envio]
+                    respostas = [_ler_resp2(f) for _ in envio]
                     return respostas[1:] if senha else respostas
         except (OSError, ValueError) as erro:
             msg = str(erro).replace(senha, "[redigido]") if senha else str(erro)
             raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
 
-    def _le(self, f):
-        linha = f.readline()
-        if not linha.endswith(b"\r\n"):
-            raise ValueError("resposta cortada")
-        tipo, resto = linha[:1], linha[1:-2]
-        if tipo == b"+":
-            return resto.decode()
-        if tipo == b"-":
-            raise ValueError(resto.decode())
-        if tipo == b":":
-            return int(resto)
-        if tipo == b"$":
-            n = int(resto)
-            if n < 0:
-                return None
-            dado = f.read(n + 2)
-            return dado[:-2].decode("utf-8", errors="replace")
-        if tipo == b"*":
-            n = int(resto)
-            return None if n < 0 else [self._le(f) for _ in range(n)]
-        raise ValueError(f"resposta desconhecida: {linha[:20]!r}")
-
-    def _transacao(self, comandos: list[tuple]) -> list:
-        return self._manda([("MULTI",), *comandos, ("EXEC",)])[-1]
-
-    # --- leitura (sessão) --------------------------------------------------------------------------------------------
-    def _campos(self, sessao_id: str, entidade: str) -> dict:
-        plano = self._manda([("HGETALL", chave(sessao_id, entidade))])[0] or []
-        bruto = dict(zip(plano[0::2], plano[1::2]))
-        saida = {}
-        for campo, valor in bruto.items():
-            try:
-                saida[campo] = json.loads(valor)
-            except ValueError:
-                saida[campo] = valor
-        return saida
-
-    def invocacoes(self, sessao_id: str) -> dict:
-        return {k: v for k, v in self._campos(sessao_id, "postura").items() if isinstance(v, dict)}
-
-    def ritual(self, sessao_id: str) -> dict:
-        return self._campos(sessao_id, "ritual")
-
-    def cenarios(self, sessao_id: str) -> dict:
-        return {k: v for k, v in self._campos(sessao_id, "cenario").items() if isinstance(v, dict)}
-
-    def chapeu_da_sessao(self, sessao_id: str) -> str:
-        """O chapéu gravado na chave hash da sessão."""
-        return self.ler_campo_sessao(sessao_id, "chapeu")
-
     def ler_campo_sessao(self, sessao_id: str, campo: str) -> str:
-        """Lê um campo específico do hash `sessao:{sessao_id}`."""
         bruto = self._manda([("HGET", f"sessao:{sessao_id}", campo)])[0]
         return str(bruto or "").strip()
 
     def gravar_campo_sessao(self, sessao_id: str, campo: str, valor: str) -> None:
-        """Grava um campo específico do hash `sessao:{sessao_id}` por HSET atômico."""
-        if not sessao_id or not campo:
-            return
-        self._manda([("HSET", f"sessao:{sessao_id}", campo, str(valor))])
+        if sessao_id and campo:
+            self._manda([("HSET", f"sessao:{sessao_id}", campo, str(valor))])
 
-    def prazo(self, sessao_id: str) -> int:
-        """Quatro horas, e nunca além do que resta à chave da sessão."""
-        resta = self._manda([("TTL", f"sessao:{sessao_id}")])[0]
-        return min(PRAZO_S, resta) if isinstance(resta, int) and resta > 0 else PRAZO_S
-
-    # --- escrita (sessão) --------------------------------------------------------------------------------------------
-    def _renova(self, sessao_id: str, prazo: int) -> list[tuple]:
-        return [("EXPIRE", chave(sessao_id, e), prazo) for e in ENTIDADES]
-
-    def gravar_invocacoes(self, sessao_id: str, campos: dict, ritual: dict | None = None) -> None:
-        """Grava um campo por eixo e, quando a invocação vem de um ritual, o ritual, na mesma transação e com o mesmo prazo."""
-        prazo = self.prazo(sessao_id)
-        comandos: list[tuple] = []
-        for eixo, valor in campos.items():
-            comandos.append(("HSET", chave(sessao_id, "postura"), eixo, json.dumps(valor, ensure_ascii=False)))
-        if ritual:
-            comandos.append(("DEL", chave(sessao_id, "ritual")))
-            for campo, valor in ritual.items():
-                comandos.append(("HSET", chave(sessao_id, "ritual"), campo, str(valor)))
-        self._transacao(comandos + self._renova(sessao_id, prazo))
-
-    def apagar_invocacoes(self, sessao_id: str, eixos: list[str], ritual_tambem: bool = False) -> None:
-        prazo = self.prazo(sessao_id)
-        comandos: list[tuple] = [("HDEL", chave(sessao_id, "postura"), *eixos)] if eixos else []
-        if ritual_tambem:
-            comandos.append(("DEL", chave(sessao_id, "ritual")))
-        if comandos:
-            self._transacao(comandos + self._renova(sessao_id, prazo))
-
-    def entrar_cenario(self, sessao_id: str, slug: str, valor: dict) -> None:
-        prazo = self.prazo(sessao_id)
-        self._transacao([("HSET", chave(sessao_id, "cenario"), slug, json.dumps(valor, ensure_ascii=False)),
-                         *self._renova(sessao_id, prazo)])
-
-    def sair_cenario(self, sessao_id: str, slug: str) -> None:
-        self._transacao([("HDEL", chave(sessao_id, "cenario"), slug), *self._renova(sessao_id, self.prazo(sessao_id))])
-
-    def apagar_tudo(self, sessao_id: str) -> None:
-        """Some com as chaves da sessão, como faria o prazo vencido ou o reinício. Só o ensaio chama."""
-        self._manda([("DEL", *[chave(sessao_id, e) for e in ENTIDADES])])
-
-    # --- trabalho por chave (fora da chave da sessão, sem EXPIRE) ----------------------------------------------------
     def gravar_trabalho(self, cadeira: str, item: ItemDeTrabalho) -> None:
         if item.situacao == "guardado" and (item.ocasiao is None or item.ocasiao.vazia()):
             raise OcasiaoAusente("ocasião de voltar falta para guardar o trabalho")
@@ -442,30 +426,14 @@ class Lousa:
             return None
         try:
             dado = json.loads(bruto)
-        except ValueError:
-            return None
-        if not isinstance(dado, dict):
-            return None
-        return ItemDeTrabalho.de_dict(dado)
+        except ValueError as erro:
+            raise Fora(f"item {chave_item} ilegível na lousa: {erro}") from None
+        return ItemDeTrabalho.de_dict(dado) if isinstance(dado, dict) else None
 
     def listar_trabalhos(self, cadeira: str, situacao: str | None = None) -> list[ItemDeTrabalho]:
         plano = self._manda([("HGETALL", chave_trabalho(cadeira))])[0] or []
-        bruto = dict(zip(plano[0::2], plano[1::2]))
-        itens: list[ItemDeTrabalho] = []
-        for valor in bruto.values():
-            try:
-                dado = json.loads(valor)
-            except ValueError:
-                continue
-            if not isinstance(dado, dict):
-                continue
-            try:
-                item = ItemDeTrabalho.de_dict(dado)
-            except ValueError:
-                continue
-            if situacao is None or item.situacao == situacao:
-                itens.append(item)
-        return _ordenar_itens(itens)
+        bruto = dict(zip(plano[0::2], plano[1::2], strict=False))
+        return _parsear_itens_json(bruto.values(), situacao)
 
     def apagar_trabalho(self, cadeira: str, chave_item: str) -> bool:
         removidos = self._manda([("HDEL", chave_trabalho(cadeira), chave_item)])[0]
@@ -473,11 +441,9 @@ class Lousa:
 
 
 class LousaEmMemoria:
-    """Implementação em memória para testes de unidade, com o mesmo contrato de trabalho da Lousa."""
-
-    def __init__(self, *, fora: bool = False):
+    def __init__(self, *, fora: bool = False) -> None:
         self.fora = fora
-        self._trabalhos: dict[str, dict[str, dict]] = {}
+        self._trabalhos: dict[str, dict[str, dict[str, object]]] = {}
 
     def _checa(self) -> None:
         if self.fora:
@@ -497,14 +463,7 @@ class LousaEmMemoria:
 
     def listar_trabalhos(self, cadeira: str, situacao: str | None = None) -> list[ItemDeTrabalho]:
         self._checa()
-        itens = [
-            ItemDeTrabalho.de_dict(d)
-            for d in self._trabalhos.get(cadeira.strip(), {}).values()
-            if isinstance(d, dict)
-        ]
-        if situacao is not None:
-            itens = [i for i in itens if i.situacao == situacao]
-        return _ordenar_itens(itens)
+        return _parsear_itens_json(self._trabalhos.get(cadeira.strip(), {}).values(), situacao)
 
     def apagar_trabalho(self, cadeira: str, chave_item: str) -> bool:
         self._checa()
@@ -516,16 +475,10 @@ class LousaEmMemoria:
 
 
 class LousaFixtura:
-    """Fixtura em JSON (`PF_VALKEY_FIXTURE`) compartilhada com `lib/descanso/memoria.py`.
-
-    Armazena a seção `"trabalhos": {<cadeira>: {<chave>: {...}}}` preservando chaves desconhecidas
-    (como `"chaves"`) e gravando de forma atômica via arquivo temporário + `os.replace`.
-    """
-
-    def __init__(self, caminho: str | Path):
+    def __init__(self, caminho: str | Path) -> None:
         self.caminho = Path(caminho)
 
-    def _ler(self) -> dict:
+    def _ler(self) -> dict[str, Any]:
         try:
             dado = json.loads(self.caminho.read_text(encoding="utf-8"))
         except (OSError, ValueError) as erro:
@@ -536,13 +489,15 @@ class LousaFixtura:
             raise Fora("memória de trabalho fora (fixtura)")
         return dado
 
-    def _gravar(self, dado: dict) -> None:
+    def _gravar(self, dado: dict[str, Any]) -> None:
         pasta = self.caminho.parent
         pasta.mkdir(parents=True, exist_ok=True)
         fd, tmp_nome = tempfile.mkstemp(prefix=".lousa-", suffix=".json", dir=str(pasta))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as arq:
                 json.dump(dado, arq, ensure_ascii=False)
+                arq.flush()
+                os.fsync(arq.fileno())
             os.replace(tmp_nome, self.caminho)
         except OSError as erro:
             try:
@@ -570,40 +525,22 @@ class LousaFixtura:
     def ler_trabalho(self, cadeira: str, chave_item: str) -> ItemDeTrabalho | None:
         dado = self._ler()
         trabalhos = dado.get("trabalhos")
-        if not isinstance(trabalhos, dict):
-            return None
-        por_cadeira = trabalhos.get(cadeira.strip())
-        if not isinstance(por_cadeira, dict):
-            return None
-        item_dict = por_cadeira.get(chave_item)
+        por_cadeira = trabalhos.get(cadeira.strip()) if isinstance(trabalhos, dict) else None
+        item_dict = por_cadeira.get(chave_item) if isinstance(por_cadeira, dict) else None
         return ItemDeTrabalho.de_dict(item_dict) if isinstance(item_dict, dict) else None
 
     def listar_trabalhos(self, cadeira: str, situacao: str | None = None) -> list[ItemDeTrabalho]:
         dado = self._ler()
         trabalhos = dado.get("trabalhos")
-        if not isinstance(trabalhos, dict):
-            return []
-        por_cadeira = trabalhos.get(cadeira.strip())
+        por_cadeira = trabalhos.get(cadeira.strip()) if isinstance(trabalhos, dict) else None
         if not isinstance(por_cadeira, dict):
             return []
-        itens: list[ItemDeTrabalho] = []
-        for item_dict in por_cadeira.values():
-            if not isinstance(item_dict, dict):
-                continue
-            try:
-                item = ItemDeTrabalho.de_dict(item_dict)
-            except ValueError:
-                continue
-            if situacao is None or item.situacao == situacao:
-                itens.append(item)
-        return _ordenar_itens(itens)
+        return _parsear_itens_json(por_cadeira.values(), situacao)
 
     def apagar_trabalho(self, cadeira: str, chave_item: str) -> bool:
         dado = self._ler()
         trabalhos = dado.get("trabalhos")
-        if not isinstance(trabalhos, dict):
-            return False
-        por_cadeira = trabalhos.get(cadeira.strip())
+        por_cadeira = trabalhos.get(cadeira.strip()) if isinstance(trabalhos, dict) else None
         if not isinstance(por_cadeira, dict) or chave_item not in por_cadeira:
             return False
         del por_cadeira[chave_item]
@@ -614,58 +551,254 @@ class LousaFixtura:
 
     def ler_campo_sessao(self, sessao_id: str, campo: str) -> str:
         dado = self._ler()
-        sessoes = dado.get("sessoes")
-        if not isinstance(sessoes, dict):
-            return ""
-        mapa = sessoes.get(sessao_id)
-        if not isinstance(mapa, dict):
-            return ""
-        return str(mapa.get(campo) or "").strip()
+        por_sessao = dado.get("sessoes")
+        mapa = por_sessao[sessao_id] if isinstance(por_sessao, dict) and sessao_id in por_sessao else None
+        return str(mapa.get(campo) or "").strip() if isinstance(mapa, dict) else ""
 
     def gravar_campo_sessao(self, sessao_id: str, campo: str, valor: str) -> None:
         if not sessao_id or not campo:
             return
-        import fcntl
-
         lock_path = self.caminho.with_suffix(self.caminho.suffix + ".lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with lock_path.open("a+", encoding="utf-8") as lk:
             fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
             try:
                 dado = self._ler() if self.caminho.exists() else {}
-                sessoes = dado.get("sessoes")
-                if not isinstance(sessoes, dict):
-                    sessoes = {}
-                mapa = sessoes.get(sessao_id)
+                tabela = dado.get("sessoes")
+                if not isinstance(tabela, dict):
+                    tabela = {}
+                mapa = tabela.get(sessao_id)
                 if not isinstance(mapa, dict):
                     mapa = {}
                 mapa[campo] = str(valor)
-                sessoes[sessao_id] = mapa
-                dado["sessoes"] = sessoes
+                tabela[sessao_id] = mapa
+                dado["sessoes"] = tabela
                 self._gravar(dado)
             finally:
                 fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
 
 
-def lousa_do_ambiente() -> LousaDeTrabalho:
+def lousa_do_ambiente() -> Lousa | LousaFixtura:
     fixtura = (os.environ.get("PF_VALKEY_FIXTURE") or "").strip()
     return LousaFixtura(fixtura) if fixtura else Lousa()
 
 
+def _sem_acento(texto: str) -> str:
+    nfd = unicodedata.normalize("NFD", texto or "")
+    return "".join(c for c in nfd if unicodedata.category(c) != "Mn").casefold().strip()
+
+
+def _normalizar_estado(estado: str | None) -> str:
+    return _sem_acento((estado or "").split("(", 1)[0].strip())
+
+
+def _instante(valor: datetime | str | float | None) -> float | None:
+    if valor is None or isinstance(valor, bool):
+        return None
+    if isinstance(valor, (int, float)):
+        return float(valor)
+    if isinstance(valor, datetime):
+        return (valor.replace(tzinfo=timezone.utc) if valor.tzinfo is None else valor).timestamp()
+    s = valor.strip()
+    if not _RE_ISO_VALIDO.match(s):
+        return None
+    dt = datetime.fromisoformat(s[:-1] + "+00:00" if s.endswith("Z") else s)
+    return (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt).timestamp()
+
+
+def estado_eh_terminal(info: object) -> bool:
+    if info is None or isinstance(info, bool):
+        return False
+    if isinstance(info, Mapping):
+        if _sem_acento(str(info.get("estado_fase") or info.get("fase") or "")) == "terminal":
+            return True
+        return _normalizar_estado(str(info.get("estado") or info.get("estado_derivado") or "")) in ESTADOS_TERMINAIS
+    if isinstance(info, str) and not _RE_ISO_VALIDO.match(info.strip()):
+        return _normalizar_estado(info) in ESTADOS_TERMINAIS
+    return False
+
+
+def _extrair_info_json(texto: str) -> dict[str, str] | None:
+    dado: object = None
+    try:
+        dado = json.loads(texto)
+    except ValueError:
+        dado = None
+    if not isinstance(dado, dict):
+        return None
+    info: dict[str, str] = {}
+    est = dado.get("estado") or dado.get("estado_derivado")
+    if est:
+        info["estado"] = str(est).strip()
+    for campo in ("cadeira", "executor"):
+        val = dado.get(campo)
+        if val and str(val).strip() and str(val).strip().lower() != "null":
+            info[campo] = str(val).strip()
+    return info or None
+
+
+def _extrair_info_linha(linha: str) -> dict[str, str] | None:
+    partes = [p.strip() for p in linha.split("·")]
+    info: dict[str, str] = {}
+    if len(partes) >= _CAMPOS_MIN_CABECALHO and partes[2]:
+        est = partes[2].split("(", 1)[0].strip()
+        if est:
+            info["estado"] = est
+    for parte in partes[3:]:
+        if ":" not in parte:
+            continue
+        k, v = parte.split(":", 1)
+        k_norm, v_limpo = _sem_acento(k), v.strip()
+        if k_norm in ("cadeira", "executor") and v_limpo and v_limpo.lower() != "null":
+            info[k_norm] = v_limpo
+    return info or None
+
+
+def extrair_info_de_cabecalho(saida: str) -> dict[str, str] | None:
+    texto = (saida or "").strip()
+    if not texto:
+        return None
+    if texto.startswith("{"):
+        return _extrair_info_json(texto)
+    for linha in texto.splitlines():
+        s = linha.strip()
+        if s.startswith("#") and "·" in s:
+            info = _extrair_info_linha(s)
+            if info:
+                return info
+    return None
+
+
+def _achar_tarefas(pf_bin: Path | None = None) -> Path | None:
+    candidatos: list[Path] = []
+    if pf_bin is not None:
+        candidatos.append(pf_bin)
+    env_bin = (os.environ.get("PF_BIN") or "").strip()
+    if env_bin:
+        candidatos.append(Path(env_bin))
+    candidatos.append(Path(__file__).resolve().parents[2] / "bin")
+    for pasta in candidatos:
+        for nome in ("tarefas", "tarefas.py"):
+            cam = pasta / nome
+            if cam.is_file():
+                return cam
+    no_path = shutil.which("tarefas")
+    return Path(no_path) if no_path else None
+
+
+def _normalizar_transicoes(bruto: Mapping[str, object] | None) -> dict[str, object]:
+    if not bruto:
+        return {}
+    return {str(k).strip().lstrip("#"): v for k, v in bruto.items() if str(k).strip().lstrip("#")}
+
+
+def _consultar_tarefas_cards(
+    cards_unicos: list[str],
+    exe: Path,
+    avisos: list[str] | None,
+    timeout_s: float,
+) -> dict[str, object]:
+    resultado: dict[str, object] = {}
+    prefixo = [sys.executable, str(exe)] if exe.suffix == ".py" else [str(exe)]
+    for card in cards_unicos:
+        try:
+            proc = subprocess.run(
+                [*prefixo, "ler", card, "--cabecalho"],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as erro:
+            if avisos is not None:
+                avisos.append(f"rastreador indisponível ao consultar card #{card}: {erro}")
+            continue
+        if proc.returncode != 0:
+            motivo = (proc.stderr or proc.stdout).strip()[:160] or f"exit {proc.returncode}"
+            if avisos is not None:
+                avisos.append(f"rastreador não respondeu para card #{card}: {motivo}")
+            continue
+        info = extrair_info_de_cabecalho(proc.stdout)
+        if info:
+            resultado[card] = info
+    return resultado
+
+
+def ler_estados_de_cards(
+    cards: Iterable[str],
+    avisos: list[str] | None = None,
+    *,
+    pf_bin: Path | None = None,
+    timeout_s: float = 3.0,
+) -> dict[str, object]:
+    cards_unicos = sorted({str(c).strip().lstrip("#") for c in cards if c and str(c).strip()})
+    fix = (os.environ.get("PF_CARDS_FIXTURE") or "").strip()
+    if fix:
+        try:
+            bruto = json.loads(Path(fix).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as erro:
+            if avisos is not None:
+                avisos.append(f"rastreador (PF_CARDS_FIXTURE) ilegível: {erro}")
+            return {}
+        return _normalizar_transicoes(bruto) if isinstance(bruto, Mapping) else {}
+    if not cards_unicos:
+        return {}
+    exe = _achar_tarefas(pf_bin)
+    return _consultar_tarefas_cards(cards_unicos, exe, avisos, timeout_s) if exe else {}
+
+
+def _item_vencido(item: ItemDeTrabalho, *, agora_ts: float, prazo_s: int) -> bool:
+    ts = _instante(item.atualizado_em or item.guardado_em)
+    return ts is not None and (agora_ts - ts) > prazo_s
+
+
+def sanear_itens_da_lousa(
+    cadeira: str,
+    lousa: LousaDeTrabalho,
+    *,
+    situacao: str | None = None,
+    avisos: list[str] | None = None,
+    agora_ts: float | None = None,
+) -> tuple[list[ItemDeTrabalho], dict[str, object]]:
+    itens = lousa.listar_trabalhos(cadeira, situacao=situacao)
+    cards_para_checar = [
+        c
+        for item in itens
+        for c in (item.card, item.ocasiao.card if item.ocasiao else None)
+        if c
+    ]
+    estados = _normalizar_transicoes(ler_estados_de_cards(cards_para_checar, avisos))
+    agora = datetime.now(timezone.utc).timestamp() if agora_ts is None else agora_ts
+
+    vivos: list[ItemDeTrabalho] = []
+    for item in itens:
+        evictar = bool(item.card and estado_eh_terminal(estados.get(item.card))) or _item_vencido(
+            item, agora_ts=agora, prazo_s=PRAZO_ITEM_LOUSA_S
+        )
+        if not evictar:
+            vivos.append(item)
+            continue
+        try:
+            lousa.apagar_trabalho(cadeira, item.chave)
+        except Fora as erro:
+            if avisos is not None:
+                avisos.append(f"lousa indisponível ao evictar {item.chave}: {erro}")
+    return vivos, estados
+
+
 def _cli_sessao(argv: list[str]) -> int:
-    if len(argv) >= 3 and argv[0] == "gravar-sessao":
+    if len(argv) >= _ARGS_GRAVAR_SESSAO and argv[0] == "gravar-sessao":
         sessao_id = (os.environ.get("PF_SESSAO") or "").strip()
         if not sessao_id or sessao_id == "-":
             return 0
         try:
             lousa_do_ambiente().gravar_campo_sessao(sessao_id, argv[1], argv[2])
-        except Fora:
-            return 0
+        except Fora as erro:
+            sys.stderr.write(f"lousa: {erro}\n")
+            return 3
         return 0
     return 2
 
 
 if __name__ == "__main__":
-    import sys
-
     raise SystemExit(_cli_sessao(sys.argv[1:]))

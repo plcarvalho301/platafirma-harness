@@ -45,7 +45,9 @@ from cliente_io.leitor import (
 )
 from cliente_io.quadro import VERSAO_PROTOCOLO
 
-_MODULOS_PROIBIDOS_FORA_DA_PROPRIA_MORADA = frozenset({"leitura", "escrita", "porta"})
+_MODULOS_PROIBIDOS_FORA_DA_PROPRIA_MORADA = frozenset(
+    {"leitura", "escrita", "porta", "abertura", "postura"}
+)
 _RE_MODULO_SHELL_PROIBIDO = re.compile(r"\bpython3?\s+-m\s+(?:leitura|escrita)\b")
 
 
@@ -438,17 +440,32 @@ def _violacoes_em_arquivo_fronteira(arq: Path) -> list[str]:
 
 def _coletar_violacoes_fronteira_harness() -> list[str]:
     violacoes: list[str] = []
-    ignorar_prefixos = (RAIZ / "lib" / "leitura", RAIZ / "lib" / "escrita")
-    for pasta in (RAIZ / "bin", RAIZ / "lib", RAIZ / "pesquisa"):
+    pastas = (RAIZ / "bin", RAIZ / "lib", RAIZ / "pesquisa", RAIZ / "controle" / "harness_controle")
+    for pasta in pastas:
         for arq in sorted(pasta.rglob("*")) if pasta.is_dir() else ():
-            if arq.is_file() and "__pycache__" not in arq.parts and not any(
-                arq == p or p in arq.parents for p in ignorar_prefixos
-            ):
+            if arq.is_file() and "__pycache__" not in arq.parts:
                 violacoes.extend(_violacoes_em_arquivo_fronteira(arq))
     return violacoes
 
 
 def test_zero_imports_cruzados_nos_verbos_do_harness() -> None:
-    """Nenhum verbo ou biblioteca do harness fora de `lib/leitura` e `lib/escrita` importa `leitura`, `escrita` ou `porta`."""
+    """Nenhum verbo, biblioteca ou controle do harness importa leitura, escrita, porta, abertura ou postura."""
     violacoes = _coletar_violacoes_fronteira_harness()
-    assert not violacoes, "imports/chamadas diretas de leitura/escrita/porta detectadas:\n" + "\n".join(violacoes)
+    assert not violacoes, "imports/chamadas diretas entre stacks detectadas:\n" + "\n".join(violacoes)
+
+
+def test_porta_cli_recusa_com_saida_3_quando_release_porta_ausente(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quando `platafirma-porta` está ausente na release, `porta_cli`, `persona` e `expediente` saem 3."""
+    from cliente_io.porta_cli import chamar_abertura_json, chamar_postura_cli
+
+    monkeypatch.setenv("PF_PORTA_DIR", str(tmp_path / "porta-inexistente"))
+    saida, rc = chamar_abertura_json("abrir", {"cadeira": "ti", "pergunta": "oi"})
+    assert rc == 3
+    assert saida["ok"] is False
+    assert saida["codigo"] == "porta-indisponivel"
+
+    rc_p, _out_p, err_p = chamar_postura_cli(["cultura"])
+    assert rc_p == 3
+    assert "platafirma-porta indisponível" in err_p

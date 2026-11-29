@@ -545,23 +545,26 @@ def monta_pacote(cadeira, env, corpo=""):
     de chapeu (a) determinístico (#249): sem ele, monta-sessao roda escolhe() com
     pergunta vazia -> fallback (c) sempre, e o chapeu nunca e inferido nesta
     superficie. Corpo vazio nao anexa a flag: cai no fallback declarado, como antes."""
-    argv = [os.path.join(BIN, "monta-sessao"), cadeira]
-    if os.environ.get("PF_CHAT_SEM_ATUALIZAR") == "1":
-        argv.append("--sem-atualizar")
-    if (corpo or "").strip():
-        argv += ["--pergunta", corpo]
+    argv = [os.path.join(BIN, "expediente"), "montar", cadeira]
+    entrada = corpo if (corpo or "").strip() else ""
     try:
         r = subprocess.run(
-            argv, capture_output=True, text=True, timeout=PACOTE_S, env=env,
+            argv,
+            input=entrada,
+            capture_output=True,
+            text=True,
+            timeout=PACOTE_S,
+            env=env,
             cwd=os.path.expanduser("~"),
+            check=False,
         )
     except subprocess.TimeoutExpired:
-        return None, f"monta-sessao nao respondeu em {PACOTE_S}s"
+        return None, f"expediente montar nao respondeu em {PACOTE_S}s"
     except OSError as e:
-        return None, f"monta-sessao nao executou: {e}"
+        return None, f"expediente montar nao executou: {e}"
     if r.returncode != 0 or not r.stdout.strip():
         detalhe = (r.stderr or "").strip().splitlines()
-        return None, "monta-sessao falhou: " + (detalhe[-1] if detalhe else "sem saida")
+        return None, "expediente montar falhou: " + (detalhe[-1] if detalhe else "sem saida")
     return r.stdout, ""
 
 
