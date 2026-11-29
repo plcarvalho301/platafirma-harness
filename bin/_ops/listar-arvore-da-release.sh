@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# listar-arvore-da-release.sh — listagem de releases servidas ou arquivos de uma família (story #4500).
+
+ops_listar_arvore_da_release() {
+  local como_json=0
+  local -a pos=()
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      --) shift; while [ $# -gt 0 ]; do pos+=("$1"); shift; done ;;
+      -*) ajuda_recusar_flag ops listar "$1" ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+
+  local py
+  py="$(_ops_python)" || ops_recusar 3 \
+    "dependencia-sem-resposta" \
+    "ops listar arvore-da-release" \
+    "python" \
+    "listagem de arvore-da-release exige interpretador Python" \
+    "verifique o venv do harness ou PF_OPS_PYTHON" \
+    "ops listar --help"
+
+  local raiz="$PF_RELEASE_RAIZ"
+  local pontos="$PLATAFIRMA_INSTANCIA/var/release"
+  local familias_json="${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}"
+
+  if [ "${#pos[@]}" -eq 0 ] || [ "${pos[0]}" = "release" ]; then
+    "$py" - "$raiz" "$pontos" "$familias_json" "$como_json" <<'PY'
+import json, sys
+from pathlib import Path
+
+raiz = Path(sys.argv[1])
+pontos = Path(sys.argv[2])
+familias_arq = Path(sys.argv[3])
+como_json = sys.argv[4] == "1"
+
+familias = []
+if familias_arq.is_file():
+    try:
+        familias = sorted(json.loads(familias_arq.read_text(encoding="utf-8")).keys())
+    except ValueError:
+        familias = []
+if not familias and raiz.is_dir():
+    familias = sorted(
+        p.name for p in raiz.iterdir()
+        if p.is_dir() and not p.name.startswith(".") and p.name not in ("current", "venv", "terceiros")
+    )
+
+itens = []
+for fam in familias:
+    cur = raiz / fam / "current"
+    if not cur.exists():
+        itens.append({"familia": fam, "estado": "sem current", "sha": None, "no_ar_desde": None})
+        continue
+    sha = cur.resolve().name
+    desde = None
+    ponto = pontos / fam
+    if ponto.is_file():
+        for ln in ponto.read_text(encoding="utf-8", errors="replace").splitlines():
+            if ln.startswith("no_ar_desde="):
+                desde = ln.split("=", 1)[1].strip()
+                break
+    itens.append({"familia": fam, "estado": "no ar", "sha": sha, "no_ar_desde": desde})
+
+if como_json:
+    print(json.dumps({"releases": itens, "total": len(itens)}, ensure_ascii=False))
+else:
+    for it in itens:
+        if it["sha"] is None:
+            print(f"{it['familia']:<24} sem current")
+        else:
+            suf = f"  no ar desde {it['no_ar_desde']}" if it["no_ar_desde"] else ""
+            print(f"{it['familia']:<24} {it['sha'][:7]}{suf}")
+PY
+    return $?
+  fi
+
+  local resolvido fam sha_alvo prefixo=""
+  resolvido="$(ops_resolver_alvo_release "${pos[0]}")"
+  fam="${resolvido%%|*}"
+  sha_alvo="${resolvido#*|}"
+  [ "${#pos[@]}" -lt 2 ] || prefixo="${pos[1]}"
+  if [[ "$prefixo" == /* ]] || [[ "$prefixo" == *..* ]]; then
+    ops_recusar 4 \
+      "caminho-fora-da-raiz" \
+      "ops listar arvore-da-release" \
+      "$prefixo" \
+      "prefixo na árvore da release não pode ser absoluto nem conter '..'" \
+      "informe um prefixo relativo válido" \
+      "ops listar arvore-da-release $fam"
+  fi
+  local base_dir="$raiz/$fam/${sha_alvo:-current}"
+  if [ ! -d "$base_dir" ]; then
+    ops_recusar 1 \
+      "release-inexistente" \
+      "ops listar arvore-da-release" \
+      "$fam" \
+      "família '$fam' sem árvore servida em $base_dir" \
+      "liste as releases servidas com ops listar arvore-da-release release" \
+      "ops listar arvore-da-release release"
+  fi
+  "$py" - "$base_dir" "$fam" "$prefixo" "$como_json" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+base = Path(sys.argv[1]).resolve()
+fam = sys.argv[2]
+pref = sys.argv[3].rstrip("/")
+como_json = sys.argv[4] == "1"
+
+arqs = []
+for d, subdirs, files in os.walk(base):
+    subdirs[:] = sorted(s for s in subdirs if s != ".git")
+    for f in sorted(files):
+        rel = os.path.relpath(os.path.join(d, f), base)
+        if not pref or rel == pref or rel.startswith(pref + "/") or rel.startswith(pref):
+            arqs.append(rel)
+arqs.sort()
+if como_json:
+    print(json.dumps({"familia": fam, "arquivos": arqs, "total": len(arqs)}, ensure_ascii=False))
+else:
+    for a in arqs:
+        print(a)
+PY
+}

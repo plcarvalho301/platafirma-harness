@@ -56,7 +56,7 @@ REFORCO: tuple[str, ...] = (
     "antes de afirmar, decidir ou agir sobre algo da casa, conferir no ar e depois no fichário",
     "antes de nomear algo da casa, achar a classe e a instância no fichário; o termo que não existe vai À margem",
     "antes de cada linha ✅, conferir contra o que está no ar",
-    "a negação expressa se devolve ao dono com a regra que negou, e não se contorna",
+    "a negação das políticas 0, 1, 4 e 7 vai ao dono com a regra; a recusa que nenhuma delas sustenta é anomalia, que se registra antes de seguir",
 )
 
 

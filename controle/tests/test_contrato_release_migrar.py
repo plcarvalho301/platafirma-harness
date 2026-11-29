@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 REPO_RAIZ = Path(__file__).resolve().parents[2]
-RELEASE = REPO_RAIZ / "bin" / "release"
+RELEASE = REPO_RAIZ / "bin" / "ops"
 BASH = shutil.which("bash")
 
 pytestmark = pytest.mark.skipif(BASH is None, reason="sem bash no PATH — nao da pra rodar bin/release")

@@ -202,14 +202,6 @@ operacoes:
       - "infra build <stack> [<args-compose>...] [<servico>...]"
     exemplo: "infra build core"
 
-  - nome: testar
-    ato_catalogo: verificar
-    escrita: true
-    resumo: roda o perfil teste da stack compose
-    uso:
-      - "infra testar <stack> [<rev>]"
-    exemplo: "infra testar core"
-
   - nome: limpeza
     ato_catalogo: apagar
     escrita: true

@@ -942,31 +942,66 @@ def cmd_tratar(rc, eu: str, args):
     # de listar centenas de msgids a mao. O seletor e os msgids se excluem: a mistura deixaria
     # ambiguo o que o ack cobriu.
     filtros = {k: getattr(args, k, None) for k in ("de", "tipo", "assunto", "ate")}
+    from ajuda.servir import DetalheRecusaUso, recusar_uso  # noqa: PLC0415
+
     if any(filtros.values()):
         if args.msgids:
-            sys.stderr.write("erro: passe msgids OU o seletor (--de, --tipo, --assunto, --ate), "
-                             "nao os dois\n")
-            sys.exit(2)
+            sys.exit(recusar_uso(
+                "fila",
+                "tratar",
+                DetalheRecusaUso(
+                    codigo="combinacao-invalida",
+                    onde="fila tratar",
+                    recebido=" ".join(args.msgids),
+                    regra="fila tratar aceita msgids OU seletor (--de, --tipo, --assunto, --ate), não os dois juntos",
+                    cura="Passe apenas os msgids ou apenas o seletor (--de/--tipo/--assunto/--ate).",
+                ),
+            ))
         ate = None
         if filtros["ate"]:
             ate = _ate_normalizado(filtros["ate"])
             if ate is None:
-                sys.stderr.write(f"erro: --ate le AAAA-MM-DD ou AAAAMMDDTHHMMSS (recebi "
-                                 f"{filtros['ate']!r})\n")
-                sys.exit(2)
+                sys.exit(recusar_uso(
+                    "fila",
+                    "tratar",
+                    DetalheRecusaUso(
+                        codigo="valor-invalido",
+                        onde="fila tratar --ate",
+                        recebido=str(filtros["ate"]),
+                        regra="--ate exige formato AAAA-MM-DD ou AAAAMMDDTHHMMSS",
+                        cura="Informe uma data no formato AAAA-MM-DD ou AAAAMMDDTHHMMSS.",
+                    ),
+                ))
         if filtros["tipo"] and filtros["tipo"] not in TIPOS_VALIDOS:
-            sys.stderr.write(f"erro: tipo invalido: {filtros['tipo']}\n  validos: "
-                             f"{', '.join(sorted(TIPOS_VALIDOS))}\n")
-            sys.exit(2)
+            validos = ", ".join(sorted(TIPOS_VALIDOS))
+            sys.exit(recusar_uso(
+                "fila",
+                "tratar",
+                DetalheRecusaUso(
+                    codigo="valor-invalido",
+                    onde="fila tratar --tipo",
+                    recebido=str(filtros["tipo"]),
+                    regra=f"--tipo precisa ser um tipo válido ({validos})",
+                    cura=f"Use um tipo válido: {validos}.",
+                ),
+            ))
         args.msgids = selecionar(rc, alvo, de=filtros["de"], tipo=filtros["tipo"],
                                  assunto=filtros["assunto"], ate=ate)
         if not args.msgids:
             print("nenhuma carta por tratar casa o seletor · `fila ler --penduradas` mostra o que ha")
             sys.exit(1)
     if not args.msgids:
-        sys.stderr.write("erro: passe ao menos um msgid (o que `fila ler` imprime em ===MSG <id>===), "
-                         "ou o seletor --de/--tipo/--assunto/--ate\n")
-        sys.exit(2)
+        sys.exit(recusar_uso(
+            "fila",
+            "tratar",
+            DetalheRecusaUso(
+                codigo="argumento-ausente",
+                onde="fila tratar",
+                recebido="(ausente)",
+                regra="fila tratar exige ao menos um msgid ou um seletor (--de, --tipo, --assunto, --ate)",
+                cura="Passe ao menos um msgid (de `fila ler`) ou o seletor --de/--tipo/--assunto/--ate.",
+            ),
+        ))
     falhou = nao_lida = False
     for mid, res in tratar(rc, alvo, args.msgids):
         print(f"{mid}: {res}")
@@ -1666,6 +1701,20 @@ def main():
                 sys.exit(1)
             cmd_enviar_automacao(rc, args)
             return
+    if args.verbo == "tratar":
+        filtros_t = {k: getattr(args, k, None) for k in ("de", "tipo", "assunto", "ate")}
+        if not args.msgids and not any(filtros_t.values()):
+            sys.exit(recusar_uso(
+                "fila",
+                "tratar",
+                DetalheRecusaUso(
+                    codigo="argumento-ausente",
+                    onde="fila tratar",
+                    recebido="(ausente)",
+                    regra="fila tratar exige ao menos um msgid ou um seletor (--de, --tipo, --assunto, --ate)",
+                    cura="Passe ao menos um msgid (de `fila ler`) ou o seletor --de/--tipo/--assunto/--ate.",
+                ),
+            ))
     if args.verbo == "contestar":
         # a face chega sem cadeira: o remetente se resolve dentro do ato, e nao por resolve_eu
         rc = r_conn()

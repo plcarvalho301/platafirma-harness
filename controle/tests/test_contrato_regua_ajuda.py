@@ -106,15 +106,15 @@ def test_ha_pelo_menos_release_em_registro_verbos() -> None:
 
 
 def test_release_promover_recusa_flag_sem_linha_texto_duplicada() -> None:
-    """Garante que `release promover --flag-inexistente` emite apenas o JSON estruturado em stderr."""
-    res = _rodar_verbo("release", "promover", "--flag-inexistente-4485")
+    """Garante que `ops promover --flag-inexistente` emite apenas o JSON estruturado em stderr."""
+    res = _rodar_verbo("ops", "promover", "--flag-inexistente-4485")
     assert res.returncode == SAIDA_USO
     assert res.stdout == ""
     linhas = [ln for ln in res.stderr.splitlines() if ln.strip()]
     assert len(linhas) == 1, f"esperada 1 linha JSON em stderr, veio: {res.stderr!r}"
     erro = _extrair_recusa_ultima_linha(res.stderr)
     assert erro["codigo"] == "flag-desconhecida"
-    assert erro["proximo"] == "release promover --help"
+    assert erro["proximo"] == "ops promover --help"
 
 
 @pytest.mark.parametrize(
@@ -126,7 +126,7 @@ def test_release_promover_recusa_flag_sem_linha_texto_duplicada() -> None:
         ("repo", ("pr-ver",), "pr-ver", None),
         ("repo", ("lock",), "lock", None),
         ("infra", ("medir", "banana"), "medir", "banana"),
-        ("infra", ("limpeza", "corte-bruto"), "limpeza", "corte-bruto"),
+        ("ops", ("limpar", "corte-bruto"), "limpar", "corte-bruto"),
         ("infra", ("agenda",), "agenda", None),
         ("seg", ("oscap", "falhas"), "oscap", "falhas"),
         ("seg", ("oscap", "banana"), "oscap", "banana"),
@@ -137,13 +137,20 @@ def test_release_promover_recusa_flag_sem_linha_texto_duplicada() -> None:
         ("automacao", ("rodar",), "rodar", None),
         ("descansar", ("publicar", "extra"), "publicar", "extra"),
         ("expediente", ("montar", "engenharia", "extra"), "montar", "extra"),
+        ("expediente", ("montar", "banana"), "montar", "banana"),
         ("fila", ("enviar",), "enviar", None),
+        ("fila", ("tratar",), "tratar", None),
         ("lint", ("codigo",), "codigo", None),
         ("mesa", ("ver", "card:1", "extra"), "ver", "extra"),
+        ("mesa", ("corpo",), "corpo", None),
+        ("mesa", ("fez",), "fez", None),
         ("persona", ("cenario",), "cenario", None),
         ("persona", ("trocar",), "trocar", None),
         ("preferencia", ("ler",), "ler", None),
+        ("preferencia", ("ler", "banana"), "ler", "banana"),
         ("sessao", ("ver",), "ver", None),
+        ("sessao", ("ver", "banana"), "ver", "banana"),
+        ("sessao", ("encerrar", "banana"), "encerrar", "banana"),
         ("sessao", ("longjob",), "longjob", None),
         ("sessao", ("longjob", "banana"), "longjob", "banana"),
     ],
@@ -280,6 +287,90 @@ def test_multiclasse_devolve_apenas_campos_da_classe_nomeada(tmp_path: Path) -> 
     assert "forma-de-entrega" in resp_classe.stdout
     assert "campos da ficha de ato" not in resp_classe.stdout
     assert "efeito-exclusivo" not in resp_classe.stdout
+
+
+def test_casa_multiclasse_compila_esquema_classes_e_responde_por_classe(tmp_path: Path) -> None:
+    """DT 1503: `casa --help capacidade` e `casa criar capacidade --help` devolvem só os campos de `capacidade`."""
+    from ajuda.gerar import DadosFicharioAjuda, compilar_ajuda
+
+    arvore = tmp_path / "harness"
+    for rel in (
+        "registro/esquemas/verbo.schema.json",
+        "registro/atos.yaml",
+        "registro/porta.yaml",
+        "registro/verbos/casa.yaml",
+    ):
+        gravar_texto_atomico(arvore / rel, (RAIZ / rel).read_text(encoding="utf-8"))
+    (arvore / "bin").mkdir(parents=True, exist_ok=True)
+    (arvore / "bin" / "casa").symlink_to(RAIZ / "bin" / "casa")
+
+    esquema_olaria = {
+        "envelope": ["classes", "fichas"],
+        "classes": {
+            "capacidade": [
+                {"campo": "dono", "tipo": "ligacao", "obrigatorio": True, "minimo": 1, "maximo": 1, "exemplo": "cadeira:engenharia"},
+            ],
+            "processo": [
+                {"campo": "gatilho-exclusivo", "tipo": "texto", "obrigatorio": True, "minimo": 1, "maximo": 1, "exemplo": "evento"},
+            ],
+        },
+    }
+
+    def _fichario_casa() -> DadosFicharioAjuda:
+        return DadosFicharioAjuda(
+            fornada="01a22327-aeb7-77d4-9ab9-438f1db732be",
+            verbos={
+                "casa": {
+                    "chave": "verbo:casa",
+                    "ligacoes": {
+                        "aceita": ["ato:escrever", "ato:ler", "ato:apagar", "ato:verificar"],
+                        "alcanca": ["capacidade", "processo"],
+                    },
+                }
+            },
+            atos={"escrever": {"chave": "ato:escrever"}},
+            gatilhos={},
+            esquema_classes=esquema_olaria,
+        )
+
+    compilar_ajuda(arvore=arvore, sha="deadbeef", consultar_fichario=_fichario_casa)
+    artefato = yaml.safe_load((arvore / "registro" / "ajuda" / "casa.yaml").read_text(encoding="utf-8"))
+    assert "esquema_classes" in artefato
+
+    resp_direto = avaliar_pedido_ajuda("casa", ["--help", "capacidade"], arvore=arvore)
+    assert resp_direto.atendido and resp_direto.saida == 0
+    assert "campos da ficha de capacidade" in resp_direto.stdout
+    assert "dono" in resp_direto.stdout
+    assert "gatilho-exclusivo" not in resp_direto.stdout
+
+    resp_ato = avaliar_pedido_ajuda("casa", ["criar", "capacidade", "--help"], arvore=arvore)
+    assert resp_ato.atendido and resp_ato.saida == 0
+    assert "uso: casa criar" in resp_ato.stdout
+    assert "campos da ficha de capacidade" in resp_ato.stdout
+    assert "gatilho-exclusivo" not in resp_ato.stdout
+
+    casa_yaml = yaml.safe_load((RAIZ / "registro" / "verbos" / "casa.yaml").read_text(encoding="utf-8"))
+    for ex in casa_yaml.get("exemplos") or ():
+        assert " verbo" not in ex, f"exemplo de casa.yaml cita classe fora de alcanca: {ex!r}"
+
+
+def test_metrica_recusa_saida_2_em_json_limpo_e_opcoes_coerentes() -> None:
+    """DT 1505: `metrica` sai 2 só com JSON de 6 campos em stderr e `--sessao`/`--azp` constam em `verbos --help`."""
+    from datetime import datetime
+
+    hoje = datetime.now().astimezone().date().isoformat()
+    res = _rodar_verbo("metrica", "verbos", "--bytes", "--desde", hoje)
+    assert res.returncode == SAIDA_USO
+    assert res.stdout == ""
+    linhas = [ln for ln in res.stderr.splitlines() if ln.strip()]
+    assert len(linhas) == 1, f"metrica verbos imprimiu texto fora do JSON: {res.stderr!r}"
+    erro = _extrair_recusa_ultima_linha(res.stderr)
+    assert erro["proximo"] == "metrica verbos --help"
+    assert "--sessao" not in erro["recebido"] and "--azp" not in erro["recebido"]
+
+    res_help = _rodar_verbo("metrica", "verbos", "--help")
+    assert res_help.returncode == 0
+    assert "--sessao" in res_help.stdout and "--azp" in res_help.stdout
 
 
 def test_tarefas_listar_flags_declaradas_nao_geram_recusa_de_flag() -> None:

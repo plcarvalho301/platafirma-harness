@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 RAIZ_REPO = Path(__file__).resolve().parents[1]
-BIN_RELEASE = RAIZ_REPO / "bin" / "release"
+BIN_RELEASE = RAIZ_REPO / "bin" / "ops"
 SHA_ATUAL = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 SHA_EM_USO = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 SHA_LIVRE = "cccccccccccccccccccccccccccccccccccccccc"
