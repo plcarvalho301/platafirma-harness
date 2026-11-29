@@ -102,3 +102,4 @@ tests/test_dts_838_845_1331.py | bin/automacao bin/agente bin/expediente registr
 testes/test_dts_1346_1347_1353_1357.py | bin/_infra/medir-rede bin/_metrica/abertura.py bin/repo bin/release bin/_ops/_release_lib.sh
 testes/test_dts_1403_1507_1508_1509.py | lib/leitura/resolvedor.py bin/tarefas registro/verbos/tarefas.yaml bin/_olaria/__main__.py
 testes/test_dts_1358_1359_1363_1379.py | bin/repo hooks/pre-push bin/_lint/card.py pesquisa/prazo.py pesquisa/extrator.py
+tests/test_dts_1397_1400.py | lib/abertura/__main__.py bin/repo

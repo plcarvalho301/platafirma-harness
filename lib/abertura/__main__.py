@@ -468,7 +468,6 @@ def _ato_abrir(entrada: dict[str, Any]) -> tuple[dict[str, Any], int]:
         "ok": True,
         "cadeira": cadeira_slug,
         "chapeu": chapeu_slug,
-        "cadeiras": secao.como_lista(),
         "pecas": pecas,
         "roteiro": {
             "partes": partes_dict,

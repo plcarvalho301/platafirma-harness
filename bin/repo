@@ -2192,7 +2192,8 @@ guarda_sessao_viva() {
       printf 'assumida: pasta era da sessão %s desde %s — agora %s\n' "$dono" "$desde" "$sid" >&2
       return 0
     fi
-    morre "pasta de sessão viva: '${wt#"$BANCADA"/}' pertence à sessão $dono desde $desde — use --assumir para tomar" 4
+    local grupo="${PF_ESCRITA_GRUPO:-platafirma-escrita}"
+    morre "pasta de sessão viva: '${wt#"$BANCADA"/}' pertence à sessão $dono desde $desde (grupo $grupo e setgid já aplicados) — use --assumir para tomar" 4
   fi
   _marca_sessao_escrever "$wt" "$sid"
   return 0
