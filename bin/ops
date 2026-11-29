@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# ops — leva revisões da main ao ar, despacha a esteira e opera stacks e releases
+# capacidade: operacao
+# dono: ti
+# classe: B
+# use para: despachar a esteira e pipelines; promover e expurgar releases; verificar árvores e instâncias; subir, reiniciar, derrubar e limpar stacks; migrar bancos; ler releases, instâncias e telemetria
+# atos: ler (leitura, operacao), listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao), derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao), expurgar (escrita, operacao)
+# forma: texto
+# ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] porta · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] porta · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] porta · PF_HARNESS_DIR porta · PF_PORTA_YAML porta · PF_CADEIRA porta · PF_SUJEITO porta
+# depende: python3 · lib/despacho · lib/verificador · lib/ajuda · lib/leitura · bin/_release · bin/_infra
+set -euo pipefail
+
+AQUI="$(dirname "$(readlink -f "$0")")"
+. "$AQUI/../lib/raizes.sh"
+. "$AQUI/../lib/ajuda/servir.sh"
+. "$AQUI/_ops/_comum.sh"
+
+ajuda_atender_se_pedida ops "$@"
+
+cmd="$1"
+ATO_ATUAL="$cmd"
+shift
+
+case "$cmd" in
+  _medir-suite|_medir-imagem)
+    peca="$AQUI/_ops/promover.sh"
+    if [ ! -r "$peca" ]; then
+      ops_recusar 1 \
+        "ato-nao-servido" \
+        "ops $cmd" \
+        "$cmd" \
+        "gancho interno de promover ainda sem peça em bin/_ops/promover.sh" \
+        "aguarde a task que entrega ops promover" \
+        "ops promover --help"
+    fi
+    # shellcheck disable=SC1090
+    . "$peca"
+    ops_interno_promover "$cmd" "$@"
+    exit $?
+    ;;
+  ler|listar|verificar|despachar|promover|subir|reiniciar|derrubar|limpar|migrar|expurgar)
+    peca="$AQUI/_ops/$cmd.sh"
+    if [ ! -r "$peca" ]; then
+      ops_recusar 1 \
+        "ato-nao-servido" \
+        "ops $cmd" \
+        "$cmd" \
+        "ato declarado no verbo ops ainda sem peça em bin/_ops/$cmd.sh" \
+        "consulte a ajuda do ato ou aguarde a entrega da peça" \
+        "ops $cmd --help"
+    fi
+    # shellcheck disable=SC1090
+    . "$peca"
+    "ops_ato_$cmd" "$@"
+    ;;
+  *)
+    ajuda_recusar_ato ops "$cmd"
+    ;;
+esac

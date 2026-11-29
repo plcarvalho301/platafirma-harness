@@ -156,6 +156,16 @@ verbos:
       motor:
         instancia: rag
         sem_instancia: [listar]
+  ops:
+    descricao: >-
+      leva revisões da main ao ar, despacha a esteira e opera stacks e releases · use para:
+      despachar a esteira e pipelines; promover, migrar e expurgar releases; verificar árvores,
+      releases e instâncias contra réguas; subir, reiniciar, derrubar e limpar stacks; ler
+      releases, instâncias, telemetria, fichário e execuções · atos: ler (leitura, operacao),
+      listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao),
+      promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao),
+      derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao),
+      expurgar (escrita, operacao)
   ontologia:
     modelo: false
     descricao: >-
