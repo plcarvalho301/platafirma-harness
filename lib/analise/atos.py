@@ -426,19 +426,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         a = parser().parse_args(bruto)
         ato = a.ato
-        if a.guia:
-            exigir(a.guia == "preparacao", "guia-desconhecido")
-            from .guia import ler
-
-            print(ler(), end="")
-            return 0
-        if not ato or ato not in _ATOS_ANALISE:
+        if not a.guia and (not ato or ato not in _ATOS_ANALISE):
             return recusar_ato("analise", ato or "")
     except _ErroFlagParser as exc_flag:
         if not ato or ato not in _ATOS_ANALISE:
             return recusar_ato("analise", ato or "")
         return recusar_flag("analise", ato, exc_flag.flag)
     try:
+        if a.guia:
+            exigir(a.guia == "preparacao", "guia-desconhecido")
+            from .guia import ler
+
+            print(ler(), end="")
+            return 0
         motor = runtime()
         if ato == "bancos":
             from .bancos import listar as listar_bancos
