@@ -38,7 +38,7 @@ REGRA_LAUDO = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 
 
 def _veredito_como_dict(v: Any) -> dict[str, Any]:
-    return {
+    dados: dict[str, Any] = {
         "alvo": v.alvo,
         "quesito": v.quesito,
         "resultado": v.resultado,
@@ -49,7 +49,16 @@ def _veredito_como_dict(v: Any) -> dict[str, Any]:
         "casos_total": v.casos_total,
         "casos_quarentena": v.casos_quarentena,
         "apontamentos": [a.como_dict() for a in v.apontamentos],
+        "metodo": getattr(v, "metodo", "deterministico"),
+        "reutilizavel": getattr(v, "reutilizavel", True),
     }
+    if getattr(v, "chave", ""):
+        dados["chave"] = v.chave
+    if getattr(v, "motivo_sem_reuso", ""):
+        dados["motivo_sem_reuso"] = v.motivo_sem_reuso
+    if getattr(v, "contexto", ""):
+        dados["contexto"] = v.contexto
+    return dados
 
 
 def _carregar_executor_duble_env() -> Any:
@@ -82,6 +91,7 @@ def main_laudo(argv: Sequence[str]) -> int:
     parser.add_argument("--arvore", required=True)
     parser.add_argument("--alvo", default="")
     parser.add_argument("--prazo", type=float, default=PRAZO_PADRAO_LAUDO_S)
+    parser.add_argument("--paciencia", default=None)
     parser.add_argument("--json", action="store_true", dest="como_json")
     try:
         ns = parser.parse_args(list(argv))
@@ -93,6 +103,11 @@ def main_laudo(argv: Sequence[str]) -> int:
         sys.stderr.write("suite laudo: informe --json\n")
         return SAIDA_USO
 
+    paciencia_s, erro_paciencia = _parsear_paciencia(ns.paciencia)
+    if erro_paciencia:
+        sys.stderr.write(erro_paciencia)
+        return SAIDA_USO
+
     opcoes = OpcoesExecucaoTeste(
         alvo=str(ns.alvo or ""),
         executor_isolado=_carregar_executor_duble_env(),
@@ -100,35 +115,68 @@ def main_laudo(argv: Sequence[str]) -> int:
         ficha_confirmada=True,
     )
     try:
-        laudo = julgar_laudo(ns.chaves, Path(ns.arvore), opcoes=opcoes)
+        laudo = julgar_laudo(ns.chaves, Path(ns.arvore), opcoes=opcoes, paciencia_s=paciencia_s)
     except ErroLaudoSuite as exc:
-        if exc.saida == SAIDA_INDETERMINAVEL and exc.vereditos_parciais:
-            parciais = {"vereditos_parciais": [_veredito_como_dict(v) for v in exc.vereditos_parciais]}
-            sys.stdout.write(json.dumps(parciais, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
-        erro_json = {
-            "codigo": exc.codigo,
-            "onde": "suite-de-testes",
-            "recebido": ", ".join(ns.chaves),
-            "regra": REGRA_LAUDO,
-            "cura": exc.detalhe,
-            "proximo": "",
-        }
-        sys.stderr.write(json.dumps(erro_json, ensure_ascii=False) + "\n")
-        sys.stderr.flush()
-        return exc.saida
+        return _escrever_erro_laudo(exc, ns.chaves)
 
-    corpo = {
+    corpo = _laudo_como_dict(laudo)
+    sys.stdout.write(json.dumps(corpo, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+def _parsear_paciencia(bruto: str | None) -> tuple[float | None, str]:
+    if bruto is None:
+        return None, ""
+    try:
+        valor = float(bruto)
+    except ValueError:
+        return None, f"suite laudo: --paciencia inválida: {bruto!r}\n"
+    if valor <= 0:
+        return None, f"suite laudo: --paciencia deve ser positiva: {bruto!r}\n"
+    return valor, ""
+
+
+def _escrever_erro_laudo(exc: Any, chaves: Sequence[str]) -> int:
+    if exc.saida == SAIDA_INDETERMINAVEL and exc.vereditos_parciais:
+        parciais = {"vereditos_parciais": [_veredito_como_dict(v) for v in exc.vereditos_parciais]}
+        sys.stdout.write(json.dumps(parciais, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    erro_json = {
+        "codigo": exc.codigo,
+        "onde": "suite-de-testes",
+        "recebido": ", ".join(chaves),
+        "regra": REGRA_LAUDO,
+        "cura": exc.detalhe,
+        "proximo": "",
+    }
+    sys.stderr.write(json.dumps(erro_json, ensure_ascii=False) + "\n")
+    sys.stderr.flush()
+    return int(exc.saida)
+
+
+def _laudo_como_dict(laudo: Any) -> dict[str, Any]:
+    corpo: dict[str, Any] = {
         "alvo": laudo.alvo,
         "resultado": laudo.resultado,
         "constatacao": laudo.constatacao,
         "motor": laudo.motor,
         "versao_motor": laudo.versao_motor,
         "vereditos": [_veredito_como_dict(v) for v in laudo.vereditos],
+        "reutilizavel": laudo.reutilizavel,
+        "paciencia_esgotada": laudo.paciencia_esgotada,
     }
-    sys.stdout.write(json.dumps(corpo, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
-    return 0
+    if laudo.motivo_sem_reuso:
+        corpo["motivo_sem_reuso"] = laudo.motivo_sem_reuso
+    if laudo.apontamentos:
+        corpo["apontamentos"] = [a.como_dict() for a in laudo.apontamentos]
+    if laudo.casos_mais_lentos:
+        corpo["casos_mais_lentos"] = [
+            {"caso": cid, "duracao_s": dur} for cid, dur in laudo.casos_mais_lentos
+        ]
+    if laudo.marca_catraca is not None:
+        corpo["marca_catraca"] = laudo.marca_catraca.como_dict()
+    return corpo
 
 
 def _rotas_suite() -> dict[str, Callable[[list[str]], int]]:
