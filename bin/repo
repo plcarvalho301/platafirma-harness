@@ -1451,10 +1451,10 @@ cmd_procurar() {
   [ "$literal" -eq 1 ] && proc_args+=(--literal)
   [ "$ignore_case" -eq 1 ] && proc_args+=(--ignore-case)
   for t in "${termos[@]}"; do
-    proc_args+=(--termo "$t")
+    proc_args+=("--termo=$t")
   done
   for p in "${prefixos[@]+"${prefixos[@]}"}"; do
-    proc_args+=(--prefixo "$p")
+    proc_args+=("--prefixo=$p")
   done
 
   local out=""
