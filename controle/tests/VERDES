@@ -98,4 +98,4 @@ testes/test_dts_1403_1507_1508_1509.py | bin/tarefas registro/verbos/tarefas.yam
 testes/test_dts_1358_1359_1363_1379.py | bin/repo hooks/pre-push bin/_lint/card.py pesquisa/prazo.py pesquisa/extrator.py
 tests/test_dts_1397_1400.py | lib/abertura/__main__.py bin/repo
 testes/test_dts_1385_1387_1389.py | bin/_lint/card.py bin/_olaria/__main__.py bin/_ops/arvore_segura.py bin/_ops/_release_lib.sh bin/_ops/ler-arvore-da-release.sh bin/_ops/listar-arvore-da-release.sh bin/repo
-testes/test_implantacao_desenvolvimento.py | bin/ops bin/_ops/** bin/_release/stack bin/_infra/limpeza-fossil lib/ops_dev_implantacao.py registro/verbos/ops.yaml
+testes/test_implantacao_desenvolvimento.py | bin/ops bin/_ops/** bin/_release/stack bin/_infra/limpeza-fossil lib/ops_dev_implantacao.py registro/verbos/ops.yaml | degrau: rodada

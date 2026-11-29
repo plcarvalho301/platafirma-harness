@@ -1160,14 +1160,15 @@ def _resolver_arvore_porta_host(
     arvore_candidata: Path,
     atalhos: Path,
 ) -> Path | None:
-    if familia in {"platafirma-porta", "platafirma-core"}:
-        if (arvore_candidata / "porta" / "app.py").is_file():
-            return arvore_candidata
-        if familia == "platafirma-core":
-            return None
+    if familia in {"platafirma-porta", "platafirma-core"} and (
+        arvore_candidata / "porta" / "app.py"
+    ).is_file():
+        return arvore_candidata
     for cand in (atalhos / "porta", atalhos / "core"):
         if (cand / "porta" / "app.py").is_file():
             return cand
+    if familia == "platafirma-core":
+        return None
     raise ErroImplantacaoDev(
         "porta-servida-ausente",
         f"nenhuma árvore com porta/app.py encontrada em {atalhos} para ensaiar {familia}",
@@ -1184,15 +1185,16 @@ def _montar_ambiente_porta_dev(
 ) -> dict[str, str]:
     atalhos = ctx.release_raiz / "current"
     harness_dir = arvore_candidata if familia == "platafirma-harness" else (atalhos / "harness")
-    pdp_dir = (
-        (arvore_candidata / "acesso")
-        if familia == "platafirma-core" and (arvore_candidata / "acesso").is_dir()
-        else (atalhos / "core" / "acesso")
-    )
+    core_dir = arvore_candidata if familia == "platafirma-core" else (atalhos / "core")
+    pdp_dir = core_dir / "acesso"
     py_paths: list[str] = []
     if familia == "platafirma-leitor-escritor":
         py_paths.append(str(arvore_candidata))
+    elif (atalhos / "leitor-escritor").is_dir():
+        py_paths.append(str(atalhos / "leitor-escritor"))
     py_paths.append(str(arvore_porta))
+    if core_dir.is_dir() and core_dir != arvore_porta:
+        py_paths.append(str(core_dir))
     if (harness_dir / "lib").is_dir():
         py_paths.append(str(harness_dir / "lib"))
 

@@ -2335,10 +2335,16 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
 
   case "$repo" in
     platafirma-porta)
-      tem_porta_host=1
+      if [ -f "$PROD_RAIZ/$repo/$sha/porta/app.py" ] || [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
+        tem_porta_host=1
+      else
+        printf 'ensaio-dev: %s ainda sem porta/app.py (transição pré-pipeline)\n' "$repo"
+      fi
       ;;
     platafirma-core)
-      [ -f "$PROD_RAIZ/$repo/$sha/porta/app.py" ] && tem_porta_host=1
+      if [ -f "$PROD_RAIZ/$repo/$sha/porta/app.py" ] || [ -f "$ATALHOS/porta/porta/app.py" ]; then
+        tem_porta_host=1
+      fi
       ;;
     platafirma-harness|platafirma-leitor-escritor)
       if [ -f "$ATALHOS/porta/porta/app.py" ] || [ -f "$ATALHOS/core/porta/app.py" ] || [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
