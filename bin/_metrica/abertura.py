@@ -34,8 +34,8 @@ LIB_DIR = RAIZ / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from cliente_io.nomes_casa import SecaoDasCadeiras, raiz_casa_padrao  # noqa: E402
-from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
+from cliente_io.nomes_casa import SecaoDasCadeiras, raiz_casa_padrao, resolver as resolver_nomes  # noqa: E402
+from cliente_io.porta_cli import chamar_abertura_json, porta_dir  # noqa: E402
 
 TOKENIZADOR = (
     os.environ.get("PLATAFIRMA_TOKENIZADOR")
@@ -149,6 +149,49 @@ def _linhas_do_pacote(saida: dict) -> list[dict]:
     return linhas
 
 
+def _montar_pacote_estatico_local(
+    raiz: Path, cadeira: str, chapeu: str | None
+) -> tuple[dict[str, object], int]:
+    """Mede diretamente os arquivos estáticos de `instancias/` quando a suíte roda isolada sem `current/porta`."""
+    secao = SecaoDasCadeiras.de_pasta(raiz)
+    cad_slug = cadeira
+    chapeu_slug = chapeu
+    if secao.cadeiras:
+        res = resolver_nomes(cadeira, chapeu, secao=secao)
+        if res.ok and res.cadeira:
+            cad_slug = res.cadeira
+            chapeu_slug = res.chapeu
+        elif not (raiz / "instancias" / "persona" / f"{cadeira}.md").is_file():
+            return {"ok": False, "codigo": "persona-ausente", "erro": res.erro or f"persona ausente para '{cadeira}'"}, 2
+
+    arq_persona = raiz / "instancias" / "persona" / f"{cad_slug}.md"
+    if not arq_persona.is_file():
+        return {"ok": False, "codigo": "persona-ausente", "erro": f"persona ausente: {arq_persona}"}, 2
+    arq_cultura = raiz / "instancias" / "cultura" / "da-casa.md"
+    if not arq_cultura.is_file():
+        return {"ok": False, "codigo": "cultura-ausente", "erro": f"cultura 'da-casa' ausente: {arq_cultura}"}, 2
+
+    pecas: dict[str, str] = {
+        "persona": arq_persona.read_text(encoding="utf-8"),
+        "cultura": arq_cultura.read_text(encoding="utf-8"),
+    }
+    if chapeu_slug:
+        arq_chapeu = raiz / "instancias" / "chapeu" / f"{chapeu_slug}.md"
+        if not arq_chapeu.is_file():
+            return {"ok": False, "codigo": "chapeu-ausente", "erro": f"chapéu '{chapeu_slug}' ausente: {arq_chapeu}"}, 2
+        pecas["chapeu"] = arq_chapeu.read_text(encoding="utf-8")
+
+    return {
+        "ok": True,
+        "cadeira": cad_slug,
+        "chapeu": chapeu_slug,
+        "pecas": pecas,
+        "roteiro": {"partes": []},
+        "rotinas": {"conteudo": ""},
+        "pauta": {"conteudo": "lousa: 0 guardados\ncaixa: 0 cartas"},
+    }, 0
+
+
 def conta_cadeira(cadeira: str, chapeu: str | None = None, base: Path | None = None) -> tuple[dict, list[dict]]:
     """Devolve (envelope_total, linhas_por_peca) para uma cadeira, via lib/abertura sobre instancias/."""
     raiz = base or _base_casa()
@@ -168,7 +211,10 @@ def conta_cadeira(cadeira: str, chapeu: str | None = None, base: Path | None = N
     if chapeu:
         entrada["chapeu"] = chapeu
 
-    saida, rc = chamar_abertura_json("abrir", entrada, env_extra={"PF_CASA_RAIZ": str(raiz)})
+    if not os.environ.get("PF_PORTA_DIR") and not (porta_dir() / "lib" / "abertura").is_dir():
+        saida, rc = _montar_pacote_estatico_local(raiz, cadeira, chapeu)
+    else:
+        saida, rc = chamar_abertura_json("abrir", entrada, env_extra={"PF_CASA_RAIZ": str(raiz)})
     if rc != 0 or not saida.get("ok"):
         codigo = str(saida.get("codigo") or "")
         dep_ausente = rc == 3 or codigo in {
