@@ -269,19 +269,63 @@ def _ficha_retirada(ficha: Mapping[str, Any]) -> bool:
     return bool(ficha.get("retirada")) or situacao == "retirada"
 
 
+def _par_do_cabecalho(texto: str) -> tuple[str, str | None] | None:
+    cab = ler_cabecalho_teste(texto)
+    if not cab.sobres:
+        return None
+    verifica = cab.verificas[0][1] if cab.verificas else None
+    return cab.sobres[0][1], verifica
+
+
+def _cabecalhos_da_main(ctx: ContextoGuarda, coletados: set[str]) -> tuple[set[tuple[str, str | None]], bool] | None:
+    """Pares declarados nos testes da main e se a main ainda tem teste sem cabeçalho.
+
+    Os candidatos são os arquivos coletados agora e os arquivos de teste que a
+    mudança tocou (inclusive os apagados), lidos na revisão da main. Sem git ou
+    sem a revisão da main, devolve `None`, e o AD5 julga sem o resguardo.
+    """
+    if ctx.git is None or not ctx.sha_main or not ctx.sha:
+        return None
+    tocados = {
+        Path(p).as_posix()
+        for p in ctx.git.arquivos_alterados(ctx.sha_main, ctx.sha)
+        if _eh_arquivo_pytest(Path(p).name)
+    }
+    pares: set[tuple[str, str | None]] = set()
+    sem_cabecalho = False
+    for rel in sorted(coletados | tocados):
+        texto = ctx.git.conteudo(ctx.sha_main, rel)
+        if texto is None:
+            continue
+        par = _par_do_cabecalho(texto)
+        if par is None:
+            sem_cabecalho = True
+        else:
+            pares.add(par)
+    return pares, sem_cabecalho
+
+
 def ficha_sem_arquivo_coletado(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """AD5: ficha de teste do repositório não tem arquivo presente e coletado pelo pytest."""
+    """AD5: ficha de teste do repositório não tem arquivo presente e coletado pelo pytest.
+
+    Resguardo da transição de cabeçalho: a ficha sem caminho cujo par
+    `(sobre, verifica)` também falta nos cabeçalhos da main não barra enquanto a
+    main ainda tiver teste sem cabeçalho, porque o arquivo dela é um desses
+    legados, que o AD3 já acompanha. A ficha cujo par a main declarava e a
+    mudança tirou barra sempre, e o resguardo acaba quando a main migrar.
+    """
     if ctx.fichario is None or ctx.raiz is None:
         return Indeterminado("fichário ou árvore indisponíveis")
 
     coletados = set(coletar_arquivos_pytest(ctx.raiz))
     pares_coletados: set[tuple[str, str | None]] = set()
     for rel in coletados:
-        cab = ler_cabecalho_teste((ctx.raiz / rel).read_text(encoding="utf-8", errors="replace"))
-        if cab.sobres:
-            verifica = cab.verificas[0][1] if cab.verificas else None
-            pares_coletados.add((cab.sobres[0][1], verifica))
+        par = _par_do_cabecalho((ctx.raiz / rel).read_text(encoding="utf-8", errors="replace"))
+        if par is not None:
+            pares_coletados.add(par)
 
+    main: tuple[set[tuple[str, str | None]], bool] | None = None
+    main_lida = False
     achados: list[AchadoEsteira] = []
     for ficha in ctx.fichario.fichas_de_teste(ctx.familia):
         if _ficha_retirada(ficha):
@@ -301,6 +345,12 @@ def ficha_sem_arquivo_coletado(ctx: ContextoGuarda, _item: Mapping[str, Any]) ->
 
         sobre, verifica = _par_da_ficha_teste(ficha)
         if sobre and (sobre, verifica) not in pares_coletados:
+            if not main_lida:
+                main, main_lida = _cabecalhos_da_main(ctx, coletados), True
+            if main is not None:
+                pares_main, transicao_aberta = main
+                if transicao_aberta and (sobre, verifica) not in pares_main:
+                    continue
             achados.append(
                 AchadoEsteira(
                     chave,

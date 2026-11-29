@@ -1,5 +1,4 @@
 # sobre: componente:verbo-lint
-# verifica: gabarito:cobertura
 """test_esteira_cobertura — predicados CB1 a CB4 do gabarito da cobertura (card #4503)."""
 from __future__ import annotations
 

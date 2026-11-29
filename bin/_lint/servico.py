@@ -51,7 +51,7 @@ from .card import verificar_card_regua, verificar_forma_de_card
 from .codigo import verificar_codigo
 from .commit import BASE_RASTREADOR as _BASE_RASTREADOR
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
-from .esteira import ContextoGuarda, ErroCatraca, FonteIndisponivel, julgar_esteira
+from .esteira import ContextoGuarda, ErroCatraca, FonteIndisponivel, julgar_esteira, teste_da_familia
 from .esteira_admissao import PREDICADOS_ADMISSAO
 from .esteira_cobertura import PREDICADOS_COBERTURA
 from .esteira_release import PREDICADOS_RELEASE
@@ -490,7 +490,13 @@ class _LeitorFicharioReal:
             return None
         return dict(linhas[0]["ficha"])
 
-    def fichas_de_teste(self, _repositorio: str | None = None) -> Sequence[Mapping[str, Any]]:
+    def fichas_de_teste(self, repositorio: str | None = None) -> Sequence[Mapping[str, Any]]:
+        """Fichas de teste da casa; com `repositorio`, só as da família.
+
+        A ficha de teste é da família quando a construção de que ela trata
+        (`trata-de`) se versiona em `repositorio:<familia>` (`versiona-se-em`).
+        Sem o recorte, os predicados cobrariam fichas de outras famílias.
+        """
         sql = """
             SELECT f.chave_humana AS chave
               FROM casa.ficha f
@@ -500,16 +506,25 @@ class _LeitorFicharioReal:
         """
         try:
             with _RetratoLeitura() as retrato:
-                linhas = retrato.consultar(sql)
+                cache: dict[str, Mapping[str, Any] | None] = {}
+
+                def ler(chave: str) -> Mapping[str, Any] | None:
+                    if chave not in cache:
+                        f = _ficha_da_chave(retrato, chave) if chave else None
+                        det = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid) if f is not None else None
+                        cache[chave] = (
+                            dict(det[0]["ficha"]) if det and isinstance(det[0].get("ficha"), Mapping) else None
+                        )
+                    return cache[chave]
+
                 saida: list[Mapping[str, Any]] = []
-                for ln in linhas:
-                    chave = str(ln.get("chave") or "").strip()
-                    f = _ficha_da_chave(retrato, chave) if chave else None
-                    if f is None:
+                for ln in retrato.consultar(sql):
+                    ficha = ler(str(ln.get("chave") or "").strip())
+                    if ficha is None:
                         continue
-                    det = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid)
-                    if det and isinstance(det[0].get("ficha"), Mapping):
-                        saida.append(dict(det[0]["ficha"]))
+                    if repositorio and not teste_da_familia(ficha, ler, repositorio):
+                        continue
+                    saida.append(ficha)
                 return saida
         except (_RecusaLeitura, OSError) as exc:
             raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc

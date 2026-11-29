@@ -1,5 +1,4 @@
 # sobre: componente:verbo-lint
-# verifica: gabarito:release
 """test_esteira_release — predicados RL1 a RL6 do gabarito da release (card #4503)."""
 from __future__ import annotations
 

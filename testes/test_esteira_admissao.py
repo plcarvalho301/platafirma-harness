@@ -1,5 +1,4 @@
 # sobre: componente:verbo-lint
-# verifica: gabarito:admissao
 """test_esteira_admissao — predicados AD1 a AD6 do gabarito da admissão (card #4503)."""
 from __future__ import annotations
 
@@ -276,6 +275,81 @@ def test_ad5_ficha_sem_arquivo_coletado_barra(tmp_path: Path) -> None:
     fichario = DubleFichario(testes=[{"chave": "teste:sumido", "arquivo": "testes/test_sumido.py"}])
     res = _julgar(repo, sha_main, sha, fichario=fichario, rastreador=DubleRastreador({"4503": "em-execucao"}))
     assert any(a.id == "AD5" and a.severidade == "bloqueante" for a in res.apontamentos)
+
+
+def _ficha_teste_par(chave: str, sobre: str, verifica: str | None = None) -> dict[str, Any]:
+    saida: dict[str, Any] = {"trata-de": [sobre]}
+    if verifica:
+        saida["verifica"] = [verifica]
+    return {"chave": chave, "ligacoes": {"saida": saida, "chegada": {}}}
+
+
+def _ad5(res: Any) -> list[Any]:
+    return [a for a in res.apontamentos if a.id == "AD5" and a.severidade == "bloqueante"]
+
+
+def test_ad5_ficha_legada_sem_cabecalho_na_main_nao_barra_durante_a_transicao(tmp_path: Path) -> None:
+    repo, sha_main = _iniciar_repo(
+        tmp_path,
+        {"testes/test_legado.py": "def test_old():\n    assert True\n"},
+    )
+    sha = _commitar(repo, {"README.md": "toca fora\n"}, "#4503: toca outro arquivo")
+    fichario = DubleFichario(
+        testes=[_ficha_teste_par("teste:leitura--versao", "componente:leitura", "configuracao:versao-da-classe")]
+    )
+    res = _julgar(repo, sha_main, sha, fichario=fichario, rastreador=DubleRastreador({"4503": "em-execucao"}))
+    assert _ad5(res) == []
+
+
+def test_ad5_par_que_a_main_declarava_e_a_mudanca_tirou_barra(tmp_path: Path) -> None:
+    repo, sha_main = _iniciar_repo(
+        tmp_path,
+        {
+            "testes/test_legado.py": "def test_old():\n    assert True\n",
+            "testes/test_alfa.py": "# sobre: componente:alfa\ndef test_a():\n    assert True\n",
+        },
+    )
+    (repo / "testes/test_alfa.py").unlink()
+    sha = _commitar(repo, {}, "#4503: apaga teste com ficha")
+    fichario = DubleFichario(testes=[_ficha_teste_par("teste:alfa", "componente:alfa")])
+    res = _julgar(repo, sha_main, sha, fichario=fichario, rastreador=DubleRastreador({"4503": "em-execucao"}))
+    assert len(_ad5(res)) == 1
+
+
+def test_ad5_main_migrada_barra_ficha_sem_arquivo(tmp_path: Path) -> None:
+    repo, sha_main = _iniciar_repo(
+        tmp_path,
+        {"testes/test_ok.py": "# sobre: componente:alfa\ndef test_ok():\n    assert True\n"},
+    )
+    sha = _commitar(repo, {"README.md": "toca fora\n"}, "#4503: toca outro arquivo")
+    fichario = DubleFichario(
+        fichas={"componente:alfa": {}},
+        testes=[
+            _ficha_teste_par("teste:alfa", "componente:alfa"),
+            _ficha_teste_par("teste:beta", "componente:beta"),
+        ],
+    )
+    res = _julgar(repo, sha_main, sha, fichario=fichario, rastreador=DubleRastreador({"4503": "em-execucao"}))
+    ad5 = _ad5(res)
+    assert len(ad5) == 1
+    assert "teste:beta" in ad5[0].arquivo or "teste:beta" in ad5[0].detalhe
+
+
+def test_teste_da_familia_recorta_pela_construcao_versionada() -> None:
+    from _lint.esteira import teste_da_familia
+
+    construcoes = {
+        "componente:verbo-lint": {"ligacoes": {"saida": {"versiona-se-em": ["repositorio:platafirma-harness"]}}},
+        "componente:busca-api": {"ligacoes": {"saida": {"versiona-se-em": ["repositorio:platafirma-busca"]}}},
+    }
+    do_harness = _ficha_teste_par("teste:verbo-lint", "componente:verbo-lint")
+    de_fora = _ficha_teste_par("teste:busca-api", "componente:busca-api")
+    sem_construcao = _ficha_teste_par("teste:orfao", "componente:inexistente")
+    ler = construcoes.get
+    assert teste_da_familia(do_harness, ler, "platafirma-harness") is True
+    assert teste_da_familia(do_harness, ler, "repositorio:platafirma-harness") is True
+    assert teste_da_familia(de_fora, ler, "platafirma-harness") is False
+    assert teste_da_familia(sem_construcao, ler, "platafirma-harness") is False
 
 
 def test_ad6_silenciamento_barra_e_quarentena_aberta_ou_card_libera(tmp_path: Path) -> None:

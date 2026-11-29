@@ -77,6 +77,32 @@ class ResultadoEsteira:
     itens_catraca: tuple[str, ...] = ()
 
 
+def _saida_da_ficha(ficha: Mapping[str, Any]) -> Mapping[str, Any]:
+    ligs = ficha.get("ligacoes") if isinstance(ficha.get("ligacoes"), Mapping) else {}
+    saida = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else {}
+    return saida
+
+
+def teste_da_familia(
+    ficha: Mapping[str, Any],
+    ler: Callable[[str], Mapping[str, Any] | None],
+    repositorio: str,
+) -> bool:
+    """Diz se a ficha de teste trata de construção versionada em `repositorio:<familia>`.
+
+    `repositorio` aceita a família nua (`platafirma-harness`) ou a chave
+    (`repositorio:platafirma-harness`); `ler` resolve a ficha da construção.
+    """
+    alvo = repositorio if repositorio.startswith("repositorio:") else f"repositorio:{repositorio}"
+    for chave in _saida_da_ficha(ficha).get("trata-de") or ():
+        construcao = ler(str(chave).strip())
+        if construcao is None:
+            continue
+        if alvo in (_saida_da_ficha(construcao).get("versiona-se-em") or ()):
+            return True
+    return False
+
+
 class LeitorFicharioEsteira(Protocol):
     """Interface estreita de leitura do fichário consumida pelos predicados da esteira."""
 
