@@ -1,12 +1,10 @@
 # componente: componente:verbo-repo
-"""Contrato do veredito do portao depois da entrega direta na main (ordem do dono de 22/11/2026).
+"""Contrato do veredito do portao depois da entrega direta na main (ordem do dono de 22/11/2026) e DT #1359.
 
 Git real contra bare local; o forge e um `gh` de fixture (PF_GH_BIN) que anota cada chamada
-de `gh api`. A marca do portao e escrita a mao no lugar em que `hooks/pre-push` a grava
-(<instancia>/var/pre-push/vereditos/portao-<repo>-<sha>). Prova: o `empurrar` so guarda o
-ramo no origin, nao publica status no forge nem aponta pedido de integracao, mesmo com a
-marca verde; `pr-abrir`, enquanto existir, segue publicando e apontando `pr-ver`.
-Nao prova: o hook gravando a marca (os clones de teste nao tem hooksPath).
+de `gh api`. Mesmo que a sessão escreva um arquivo-marca em
+`<instancia>/var/pre-push/vereditos/portao-<repo>-<sha>`, nem `empurrar` nem `pr-abrir`
+confiam nessa marca nem publicam `esteira/portao` no forge pela conta do agente.
 """
 import os
 import subprocess
@@ -69,6 +67,7 @@ def _repo(tmp_path, bancada, *args, extra=None):
         "PF_SESSAO": "s1",
         "PF_TAREFAS_BIN": "/bin/true",
         "PF_GH_BIN": str(tmp_path / "forge" / "gh"),
+        "PF_INFRA_BIN": "/bin/true",
         # sem hook por padrao (debito 604): o hook real mediria o clone de fixture
         "PF_HOOK_PREPUSH": "/nao-existe/pre-push",
         **IDENT,
@@ -105,17 +104,21 @@ def test_empurrar_so_guarda_o_ramo_e_nao_publica_veredito(tmp_path):
     assert r.stdout.strip().splitlines()[-1] == "próximo: repo sincronizar demo"
 
 
-def test_pr_abrir_publica_e_aponta_pr_ver_no_lugar_de_pr_merge(tmp_path):
+def test_pr_abrir_nao_confia_em_marca_local_nem_publica_esteira_portao(tmp_path):
     bancada, forge = _montar(tmp_path)
     _, sha = _commit_na_bancada(tmp_path, bancada, marca="verde harness-0123456789ab")
     assert _repo(tmp_path, bancada, "empurrar", "demo").returncode == 0
     r = _repo(tmp_path, bancada, "pr-abrir", "demo", "--titulo", "t")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert f"statuses/{sha}" in (forge / "api").read_text()
+    # DT #1359: marca local gravável pela sessão nunca pode forjar status `esteira/portao` no forge
+    assert not (forge / "api").exists()
+    assert "esteira/portao não é publicado pela sessão do agente" in r.stdout
+    assert f"({sha[:7]})" in r.stdout
     assert "repo pr-ver demo 7" in r.stdout
     assert "repo pr-merge" not in r.stdout
     de_novo = _repo(tmp_path, bancada, "pr-abrir", "demo", "--titulo", "t")
     assert de_novo.returncode == 0, de_novo.stdout + de_novo.stderr
+    assert not (forge / "api").exists()
     assert "já feito: PR #7" in de_novo.stdout
     assert "repo pr-ver demo 7" in de_novo.stdout
     assert "repo pr-merge" not in de_novo.stdout

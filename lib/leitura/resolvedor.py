@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import yaml
-
 from ajuda.mapa import ContextoMapa, resolver_saida_1
 
 from .tipos import AlvoResolvido, Recusa, TipoMorada
@@ -398,7 +397,32 @@ def _carregar_alcance_casa_leitura(
                 )
             )
         classes_casa.update(c.strip() for c in lista)
-    return verbo_dono, variantes, frozenset(classes_casa)
+    classes_extras: set[str] = set()
+    legadas = casa.get("classes_legadas_escrita")
+    if isinstance(legadas, list):
+        classes_extras.update(c.strip() for c in legadas if isinstance(c, str) and c.strip())
+    outros = dados.get("outros_verbos")
+    if isinstance(outros, dict):
+        for info_v in outros.values():
+            if isinstance(info_v, dict) and isinstance(info_v.get("classes"), list):
+                classes_extras.update(c.strip() for c in info_v["classes"] if isinstance(c, str) and c.strip())
+    return verbo_dono, variantes, frozenset(classes_casa), frozenset(classes_extras)
+
+
+def _carregar_verbos_ler(arq: Path, alcance: Mapping[str, frozenset[str]], verbo_dono: str) -> frozenset[str]:
+    verbos_ler = set(alcance)
+    try:
+        dados = yaml.safe_load(arq.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        dados = {}
+    verbos = dados.get("verbos") if isinstance(dados, dict) else {}
+    if isinstance(verbos, dict):
+        for slug, info in verbos.items():
+            desc = str(info.get("descricao") or "") if isinstance(info, dict) else ""
+            if re.search(r"\bler\b", desc) or slug in alcance:
+                verbos_ler.add(str(slug))
+    verbos_ler.discard(verbo_dono)
+    return frozenset(verbos_ler)
 
 
 def carregar_vista_alcance(
@@ -407,7 +431,7 @@ def carregar_vista_alcance(
     caminho_vista_yaml: Path | None = None,
 ) -> VistaAlcance:
     """Carrega a vista de alcance a partir de `registro/vista-alcance.yaml` e `registro/porta.yaml` (sem banco)."""
-    verbo_dono, variantes, classes_casa = _carregar_alcance_casa_leitura(caminho_vista_yaml)
+    verbo_dono, variantes, classes_casa, classes_extras = _carregar_alcance_casa_leitura(caminho_vista_yaml)
     alcance = dict(_ALCANCE_PADRAO)
     # O gatilho `casa` não expõe leitura (toda leitura/listagem mora em `busca`);
     # apenas variantes de transição como `ontologia` mantêm alcance de leitura.
@@ -415,27 +439,16 @@ def carregar_vista_alcance(
         alcance[var] = classes_casa
 
     classes = dict(_CLASSES_PADRAO)
+    donos_casa = (verbo_dono, *variantes)
     for cls in classes_casa:
-        if cls not in classes:
+        if cls not in classes or (classes[cls].morada == "banco" and classes[cls].verbo_dono in donos_casa):
             classes[cls] = ClasseAlcance(cls, "banco", "busca", universo_fechado=True)
-        elif classes[cls].morada == "banco" and classes[cls].verbo_dono in (verbo_dono, *variantes):
-            classes[cls] = ClasseAlcance(cls, "banco", "busca", universo_fechado=True)
+    for cls in classes_extras:
+        classes.setdefault(cls, ClasseAlcance(cls, "banco", "busca", universo_fechado=True))
 
     arq = registro_porta if registro_porta is not None else _RAIZ_REGISTRO_PORTA
-    verbos_ler = set(alcance)
-    try:
-        dados = yaml.safe_load(arq.read_text(encoding="utf-8")) or {}
-        verbos = dados.get("verbos") if isinstance(dados, dict) else {}
-        if isinstance(verbos, dict):
-            for slug, info in verbos.items():
-                desc = str(info.get("descricao") or "") if isinstance(info, dict) else ""
-                if re.search(r"\bler\b", desc) or slug in alcance:
-                    verbos_ler.add(str(slug))
-    except (OSError, yaml.YAMLError):
-        pass
-    verbos_ler.discard(verbo_dono)
     return VistaAlcance(
-        verbos_aceitam_ler=frozenset(verbos_ler),
+        verbos_aceitam_ler=_carregar_verbos_ler(arq, alcance, verbo_dono),
         alcance_verbo=alcance,
         classes=classes,
     )
@@ -576,17 +589,10 @@ def resolver_alvo(
     classe, slug, eh_ficha_classe = _extrair_classe_e_slug(verbo, base, classe_explicita, v)
     chave_canonica = f"shape:{slug}" if eh_ficha_classe else f"{classe}:{slug}"
     info = v.classes.get(classe)
-    if info is None:
-        info = ClasseAlcance(
-            classe=classe,
-            morada="banco",
-            verbo_dono="busca",
-            universo_fechado=True,
-            digest_release=v.digest_release,
-        )
 
     # Portão do verbo (estágio 4a): verbo aceita ato:ler?
     if verbo not in v.verbos_aceitam_ler:
+        verbo_dono = info.verbo_dono if info is not None else "busca"
         raise ErroResolucao(
             Recusa(
                 saida=2,
@@ -595,7 +601,7 @@ def resolver_alvo(
                 recebido=verbo,
                 regra="verbo-aceita-ato-ler",
                 cura=f"o verbo {verbo!r} não aceita o ato ler",
-                proximo=f"{info.verbo_dono} ler {chave_canonica}",
+                proximo=f"{verbo_dono} ler {chave_canonica}",
             )
         )
 
@@ -621,6 +627,31 @@ def resolver_alvo(
                 cura=cura,
                 proximo=res_prox.proximo,
             )
+        )
+
+    # Portão do catálogo (DT 1403): prefixo desconhecido falha antes de abrir conexão na morada banco
+    if info is None:
+        if classe_explicita is None:
+            raise ErroResolucao(
+                Recusa(
+                    saida=1,
+                    codigo="chave-inexistente",
+                    onde="chave",
+                    recebido=chave,
+                    regra="prefixo-conhecido-no-catalogo",
+                    cura=(
+                        f"o prefixo {classe!r} não é classe nem morada conhecida; "
+                        f"tente pelo slug ({verbo} ler {slug}) ou com <classe>:<slug>"
+                    ),
+                    proximo=f"busca consultar {slug}",
+                )
+            )
+        info = ClasseAlcance(
+            classe=classe,
+            morada="banco",
+            verbo_dono="busca",
+            universo_fechado=True,
+            digest_release=v.digest_release,
         )
 
     endereco = _montar_endereco(info, slug, chave_canonica)

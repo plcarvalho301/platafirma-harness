@@ -16,6 +16,7 @@ CREDSTORE_DIR="${PF_CREDSTORE_DIR:-/etc/credstore}"
 SEGREDO_CASA_DB="${PF_SEGREDO_LEITOR_CASA_DB:-/srv/platafirma/casa/segredos/leitor/casa-db}"
 SUDOERS_ARQ="${PF_SUDOERS_ARQ:-/etc/sudoers.d/platafirma-leitor}"
 AJUDANTE_LOGS="${PF_AJUDANTE_LOGS:-/usr/local/libexec/platafirma/leitor-logs}"
+DAEMONS_RAIZ="${PF_DAEMONS_RAIZ:-/opt/platafirma-daemons}"
 CHECK_SEM_CONTAS="${PF_CHECK_SEM_CONTAS:-0}"
 CHECK_SEM_DONO="${PF_CHECK_SEM_DONO:-0}"
 
@@ -74,6 +75,8 @@ conferir_diretivas_unidade() {
         '^User=pf-leitor$' \
         '^Group=pf-verbos$' \
         '^UMask=0077$' \
+        "^Environment=PYTHONPATH=${DAEMONS_RAIZ}/current/harness/lib$" \
+        "^ExecStart=${DAEMONS_RAIZ}/current/venv/harness/bin/python -m leitura\\.daemon$" \
         '^NoNewPrivileges=yes$' \
         '^ProtectSystem=strict$' \
         '^ProtectHome=yes$' \

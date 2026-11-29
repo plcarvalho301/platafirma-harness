@@ -214,15 +214,18 @@ operacoes:
   - nome: dt
     ato_catalogo: escrever
     escrita: true
-    resumo: administra débitos técnicos (listar, ler, abrir, admitir, encerrar)
+    resumo: administra débitos técnicos (listar, ler, admitir, matar, restack, vencidos, indicadores, raio)
     uso:
-      - "tarefas dt <listar|ler|abrir|admitir|encerrar> [<args>...]"
+      - "tarefas dt <listar|ler|admitir|matar|restack|vencidos|indicadores|raio> [<args>...]"
     subcomandos:
       - listar
       - ler
-      - abrir
       - admitir
-      - encerrar
+      - matar
+      - restack
+      - vencidos
+      - indicadores
+      - raio
     exemplo: "tarefas dt listar"
 
   - nome: achado

@@ -482,33 +482,9 @@ cmd_listar() {
   fi
 
   local files
-  if [ -e "$TARGET_DIR/.git" ]; then
-    if [ -n "$prefixo" ]; then
-      files="$("$GIT" -C "$TARGET_DIR" ls-files -- "$prefixo" "$prefixo*" 2>/dev/null || true)"
-    else
-      files="$("$GIT" -C "$TARGET_DIR" ls-files 2>/dev/null || true)"
-    fi
-  else
-    files="$(python3 - "$TARGET_DIR" "$prefixo" "$repo" <<'PY' 2>/dev/null || true
-import os, sys
-raiz, pref, repo = sys.argv[1], sys.argv[2], sys.argv[3]
-todos = []
-for d, _, arqs in os.walk(raiz):
-    for a in arqs:
-        todos.append(os.path.relpath(os.path.join(d, a), raiz))
-todos.sort()
-if pref:
-    p = pref.rstrip("/")
-    filtrados = [f for f in todos if f == p or f.startswith(p)]
-    if not filtrados and repo == "abertura":
-        p2 = f"abertura/{p}"
-        filtrados = [f for f in todos if f == p2 or f.startswith(p2)]
-    todos = filtrados
-if todos:
-    print("\n".join(todos))
-PY
-)"
-  fi
+  local -a lis_args=(listar --raiz "$TARGET_DIR" --git "$GIT" --repo "$repo")
+  [ -n "$prefixo" ] && lis_args+=(--prefixo "$prefixo")
+  files="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$AQUI/_ops/arvore_segura.py" "${lis_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$files" ]; then
     if [ "$como_json" -eq 1 ]; then
@@ -657,13 +633,15 @@ alvo_real = os.path.realpath(sys.argv[2])
 if alvo_real != raiz_real and not alvo_real.startswith(raiz_real + os.sep):
     print("ERR:4")
 else:
-    print("OK")
+    print(alvo_real)
 PY
 )"
-  if [ "$verif_ler" != "OK" ]; then
+  if [ "$verif_ler" = "ERR:4" ]; then
     printf 'release: erro: caminho escapa da raiz servida via symlink: %s\n' "$caminho" >&2
     exit 4
   fi
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    python3 -m cliente_io.fatiar --checar-vedado "$verif_ler" || exit $?
 
   if [ ! -f "$alvo_arquivo" ]; then
     printf 'varrido: servido %s (%s, promovido %s)\n' "$repo" "$TARGET_DIR" "$QUANDO" >&2
@@ -751,9 +729,7 @@ cmd_procurar() {
   [ -n "$repo" ] || { printf 'release: erro: repo obrigatório para procurar\n' >&2; uso_texto; exit 2; }
   [ "${#termos[@]}" -gt 0 ] || { printf 'release: erro: termo obrigatório para procurar: release procurar %s <termo> [<prefixo>]\n' "$repo" >&2; uso_texto; exit 2; }
 
-  local -a padroes=()
   local t
-  for t in "${termos[@]}"; do padroes+=(-e "$t"); done
   termo="$(printf '%s | ' "${termos[@]}")"; termo="${termo% | }"
 
   validar_repo_ou_sair "$repo"
@@ -792,33 +768,18 @@ cmd_procurar() {
     done
   fi
 
-  local grep_modo="-E"
-  [ "$literal" -eq 1 ] && grep_modo="-F"
-  local -a grep_flags=(-n "$grep_modo")
-  [ "$ignore_case" -eq 1 ] && grep_flags+=(-i)
-  # Familias materializadas sem .git (geradas por git archive)
-  # precisam de --no-index para o git grep varrer a arvore publicada em $TARGET_DIR.
-  [ ! -e "$TARGET_DIR/.git" ] && grep_flags+=(--no-index)
+  local -a proc_args=(procurar --raiz "$TARGET_DIR" --git "$GIT")
+  [ "$literal" -eq 1 ] && proc_args+=(--literal)
+  [ "$ignore_case" -eq 1 ] && proc_args+=(--ignore-case)
+  for t in "${termos[@]}"; do
+    proc_args+=("--termo=$t")
+  done
+  for p in "${prefixos[@]+"${prefixos[@]}"}"; do
+    proc_args+=("--prefixo=$p")
+  done
 
   local out=""
-  if [ "${#prefixos[@]}" -gt 0 ]; then
-    out="$("$GIT" -C "$TARGET_DIR" grep "${grep_flags[@]}" "${padroes[@]}" -- "${prefixos[@]}" 2>/dev/null || true)"
-  else
-    out="$("$GIT" -C "$TARGET_DIR" grep "${grep_flags[@]}" "${padroes[@]}" 2>/dev/null || true)"
-  fi
-
-  if [ -n "$out" ]; then
-    out="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
-import sys
-from cliente_io.vedacao import eh_segredo
-for ln in sys.stdin.read().splitlines():
-    if not ln:
-        continue
-    arq = ln.split(":", 1)[0]
-    if not eh_segredo(arq):
-        print(ln)
-' <<<"$out")"
-  fi
+  out="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$AQUI/_ops/arvore_segura.py" "${proc_args[@]}" 2>/dev/null || true)"
 
   if [ -z "$out" ]; then
     if [ "$como_json" -eq 1 ]; then

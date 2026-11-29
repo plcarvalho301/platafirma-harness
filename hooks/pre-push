@@ -57,9 +57,8 @@ AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 PF_VENV_PREFIXO="pre-push"
 
 REGISTRO="$AQUI/../bin/_release/registro.py"
-VEREDITOS_DIR="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/pre-push/vereditos"
 ARVORES_DIR="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/pre-push/arvores"
-mkdir -p "$VEREDITOS_DIR" "$ARVORES_DIR" 2>/dev/null || true
+mkdir -p "$ARVORES_DIR" 2>/dev/null || true
 
 # o repositorio que se empurra, pelo origin
 URL="$(git remote get-url origin 2>/dev/null || true)"
@@ -79,22 +78,12 @@ esteira="$(printf '%s' "$res" | cut -f4)"
 chaves="$(PLATAFIRMA_VENVS="$VENVS_CLONE" python3 "$REGISTRO" --familia "$REPO" 2>/dev/null | awk -F'\t' '$3 != ""' | wc -l)"
 if [ "${chaves:-0}" -eq 0 ]; then
   printf 'pre-push: %s sem chave de teste no registro — não medido, deixando passar.\n' "$REPO" >&2
-  # incidente #4196: sem suite declarada, nada ha a medir, e a marca diz isso; `repo` a publica
-  # no forge como veredito do portao, com esse motivo escrito.
-  while read -r _ oid_marca _ _; do
-    case "$oid_marca" in ''|*[!0-9a-f]*|0000000000000000000000000000000000000000) continue ;; esac
-    printf 'sem-suite\n' > "$VEREDITOS_DIR/portao-$REPO-$oid_marca" 2>/dev/null || true
-  done
   exit 0
 fi
-# marca_do_portao <rev> <verde ...|vazio> -- incidente #4196: o veredito MEDIDO da rev empurrada
-# fica numa marca por (repositorio, sha), que `repo sincronizar|empurrar|pr-abrir` publica no
-# forge como commit status `esteira/portao`. Vermelho e nao medido apagam a marca: veredito
-# ausente nao integra PR nenhum.
+# DT #1359: não grava arquivo-marca em diretório gravável pela conta da sessão para publicação
+# de `esteira/portao` no forge; o veredito do portão pertence à esteira isolada.
 marca_do_portao() {
-  local alvo="$VEREDITOS_DIR/portao-$REPO-$1"
-  if [ -n "${2:-}" ]; then printf '%s\n' "$2" > "$alvo" 2>/dev/null || true
-  else rm -f "$alvo" 2>/dev/null || true; fi
+  :
 }
 
 # A REV A JULGAR vem do stdin do hook: "<local_ref> <local_oid> <remote_ref> <remote_oid>".

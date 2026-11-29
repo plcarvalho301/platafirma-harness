@@ -9,10 +9,10 @@ StandardInput=socket
 UMask=0077
 LimitCORE=0
 NoNewPrivileges=yes
-Environment=PYTHONPATH=/opt/platafirma/current/harness/lib
+Environment=PYTHONPATH=/opt/platafirma-daemons/current/harness/lib
 Environment=PYTHONNOUSERSITE=1
 Environment=LC_ALL=C.UTF-8
-ExecStart=/opt/platafirma/current/venv/harness/bin/python -m leitura.extrator
+ExecStart=/opt/platafirma-daemons/current/venv/harness/bin/python -m leitura.extrator
 PrivateNetwork=yes
 ProtectSystem=strict
 ProtectHome=yes

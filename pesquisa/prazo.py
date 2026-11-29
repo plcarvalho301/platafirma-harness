@@ -18,7 +18,7 @@ from typing import Any, TypeVar
 
 from .envelope import FalhaFonte
 
-PRAZO_TOTAL_S = 40.0  # abaixo dos ~45 s em que a porta corta a conexão
+PRAZO_TOTAL_S = 35.0  # abaixo dos ~45 s em que a porta/túnel MCP corta a conexão (DT #1379)
 CONEXAO_S = 10.0  # por tentativa de conexão; o resto do tempo é do prazo total
 
 T = TypeVar("T")
@@ -38,9 +38,12 @@ class Relogio:
 def com_prazo(fn: Callable[[], T], prazo_s: float | None = None, *, onde: str = "rede") -> T:
     """Roda `fn` e devolve o retorno dela, ou levanta a exceção dela, dentro do prazo.
 
-    Prazo vencido levanta `FalhaFonte("prazo-total-esgotado")`, com o prazo e o trecho no extra.
+    Prazo vencido levanta `FalhaFonte("timeout")`, com o prazo e o trecho no extra,
+    devolvendo erro estruturado antes que a porta MCP corte a conexão TCP (DT #1379).
     """
     prazo = PRAZO_TOTAL_S if prazo_s is None else max(0.0, float(prazo_s))
+    if prazo <= 0.0:
+        raise FalhaFonte("timeout", prazo_s=0.0, onde=onde, detalhe=f"prazo esgotado antes de {onde}")
     caixa: dict[str, Any] = {}
 
     def _roda() -> None:
@@ -53,7 +56,12 @@ def com_prazo(fn: Callable[[], T], prazo_s: float | None = None, *, onde: str = 
     fio.start()
     fio.join(prazo)
     if fio.is_alive():
-        raise FalhaFonte("prazo-total-esgotado", prazo_s=round(prazo, 1), onde=onde)
+        raise FalhaFonte(
+            "timeout",
+            prazo_s=round(prazo, 1),
+            onde=onde,
+            detalhe=f"tempo limite de {round(prazo, 1)}s excedido em {onde}",
+        )
     if "erro" in caixa:
         raise caixa["erro"]
     return caixa["valor"]
