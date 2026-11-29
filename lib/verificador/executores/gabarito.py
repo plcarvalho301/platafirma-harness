@@ -74,6 +74,8 @@ def executar_gabarito(
                 versao_servico=vl.versao_servico,
                 versao_regua=vl.versao_regua,
                 nao_julgados=tuple(vl.nao_julgados),
+                marca_catraca=bool(getattr(vl, "marca_catraca", False)),
+                data_fim=str(getattr(vl, "data_fim", "") or ""),
             )
             for vl in lista_vl
         )

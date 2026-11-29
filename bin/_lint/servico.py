@@ -10,12 +10,16 @@ Não grava veredito em disco, evento ou banco e não mantém cache entre chamada
 from __future__ import annotations
 
 import functools
+import json
 import os
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,12 +27,22 @@ _LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
+from leitura.recusa import Recusa as _RecusaLeitura
+from leitura.resolvedor import SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA
+from leitura.resolvedor import ficha_da_chave as _ficha_da_chave
+from leitura.retrato import Retrato as _RetratoLeitura
 from verificador.tipos import Apontamento as ApontamentoLint
 
 from .acervo import ErroAcervo, medir_acervo
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import verificar_card_regua, verificar_forma_de_card
 from .codigo import verificar_codigo
+from .commit import BASE_RASTREADOR as _BASE_RASTREADOR
+from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
+from .esteira import ContextoGuarda, ErroCatraca, FonteIndisponivel, julgar_esteira
+from .esteira_admissao import PREDICADOS_ADMISSAO
+from .esteira_cobertura import PREDICADOS_COBERTURA
+from .esteira_release import PREDICADOS_RELEASE
 from .lista import resolver_lista
 from .organizacao import CHAVE_LISTA as _CHAVE_LISTA_ORG
 from .organizacao import verificar_organizacao
@@ -38,6 +52,13 @@ from .resultado import Apontamento
 SERVICO_CHAVE = "servico:harness:lint"
 _EXIT_DETECTOR_DEPENDENCIA = 3
 _EXIT_DETECTOR_SEM_LISTA = 5
+_PRAZO_GIT_S = 30
+
+PREDICADOS_ESTEIRA = {
+    **PREDICADOS_ADMISSAO,
+    **PREDICADOS_RELEASE,
+    **PREDICADOS_COBERTURA,
+}
 
 # Mapa canônico de slug de gabarito → classe de detector do lint.
 MAPA_REGUA_CLASSE: Mapping[str, str] = {
@@ -48,6 +69,9 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "antipadroes-de-organizacao-documental": "organizacao",
     "checklist-antipadroes-organizacao-documental": "organizacao",
     "antipadroes-do-acervo": "acervo",
+    "admissao": "esteira",
+    "release": "esteira",
+    "cobertura": "esteira",
 }
 
 # Classes do lint sem nenhum detector mecânico: a régua delas se julga por leitura.
@@ -83,6 +107,11 @@ class AlvoLint:
     caminho: str | None = None
     texto: str | None = None
     versao: str = ""
+    familia: str = ""
+    card: str = ""
+    sha: str = ""
+    sha_main: str = ""
+    sha_anterior: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +127,8 @@ class VereditoLint:
     motor: str
     versao_servico: str
     versao_regua: str = ""
+    marca_catraca: bool = False
+    data_fim: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +144,8 @@ class _ResultadoDetector:
     versao_regua: str
     nao_julgados: tuple[str, ...] = ()
     inconclusivo: bool = False
+    marca_catraca: bool = False
+    data_fim: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +157,10 @@ class _ContextoRodada:
     nao_julgados: tuple[str, ...]
     tem_bloqueante_leitura: bool
     sha_servico: str
+    fichario: Any = None
+    rastreador: Any = None
+    git: Any = None
+    hoje: date | None = None
 
 
 def normalizar_chave_regua(regua: str) -> str:
@@ -322,6 +359,176 @@ def _adaptar_acervo(regua: _ReguaResolvida, _alvo: AlvoLint, _raiz: Path) -> _Re
     )
 
 
+class _LeitorGitReal:
+    """Leitor git real sobre a raiz da árvore (usado quando nenhum dublê é injetado)."""
+
+    def __init__(self, raiz: Path) -> None:
+        self._raiz = raiz
+
+    def _rodar(self, *args: str) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run(
+                ["git", *args],
+                cwd=self._raiz,
+                capture_output=True,
+                text=True,
+                timeout=_PRAZO_GIT_S,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise FonteIndisponivel(f"git indisponível: {exc}") from exc
+
+    def e_ancestral(self, sha: str, ref: str) -> bool:
+        proc = self._rodar("merge-base", "--is-ancestor", sha, ref)
+        if proc.returncode in (0, 1):
+            return proc.returncode == 0
+        raise FonteIndisponivel(proc.stderr.strip() or "git merge-base falhou")
+
+    def arquivos_alterados(self, base: str, alvo: str) -> Sequence[str]:
+        proc = self._rodar("diff", "--name-only", f"{base}..{alvo}")
+        if proc.returncode != 0:
+            raise FonteIndisponivel(proc.stderr.strip() or "git diff falhou")
+        return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+
+    def mensagens(self, base: str, alvo: str) -> Sequence[tuple[str, str]]:
+        proc = self._rodar("log", "--format=%H%x1f%B%x1e", f"{base}..{alvo}")
+        if proc.returncode != 0:
+            raise FonteIndisponivel(proc.stderr.strip() or "git log falhou")
+        saida: list[tuple[str, str]] = []
+        for reg in proc.stdout.split("\x1e"):
+            limpo = reg.strip()
+            if limpo and "\x1f" in limpo:
+                sha_c, msg = limpo.split("\x1f", 1)
+                saida.append((sha_c.strip(), msg.strip()))
+        return saida
+
+    def conteudo(self, ref: str, caminho: str) -> str | None:
+        proc = self._rodar("show", f"{ref}:{caminho}")
+        return proc.stdout if proc.returncode == 0 else None
+
+
+class _LeitorRastreadorReal:
+    """Leitor HTTP local do rastreador via `PF_RASTREADOR_BASE`."""
+
+    def __init__(self, base: str | None = None) -> None:
+        self._base = (base or os.environ.get("PF_RASTREADOR_BASE", _BASE_RASTREADOR)).rstrip("/")
+        self._cache: dict[str, Mapping[str, Any]] = {}
+
+    def _ler_item(self, card: str) -> Mapping[str, Any]:
+        num = card.strip().lstrip("#")
+        if num[:1].lower() in {"s", "f", "e"} and num[1:].isdigit():
+            num = num[1:]
+        if num in self._cache:
+            return self._cache[num]
+        req = urllib.request.Request(f"{self._base}/itens/{num}", method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=_TIMEOUT_RASTREADOR) as resp:
+                dados = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
+        if not isinstance(dados, Mapping):
+            raise FonteIndisponivel("resposta inesperada do rastreador")
+        self._cache[num] = dados
+        return dados
+
+    def estado(self, card: str) -> str | None:
+        val = self._ler_item(card).get("estado")
+        return str(val).strip() if val is not None else None
+
+    def texto_do_card(self, card: str) -> str | None:
+        item = self._ler_item(card)
+        return str(item.get("descricao") or item.get("corpo") or "")
+
+
+class _LeitorFicharioReal:
+    """Leitor real do fichário sobre `lib/leitura` (sem segredos nem escrita)."""
+
+    def ficha(self, chave: str) -> Mapping[str, Any] | None:
+        try:
+            with _RetratoLeitura() as retrato:
+                f = _ficha_da_chave(retrato, chave)
+                if f is None:
+                    return None
+                linhas = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid)
+        except (_RecusaLeitura, OSError) as exc:
+            raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
+        if not linhas or not isinstance(linhas[0].get("ficha"), Mapping):
+            return None
+        return dict(linhas[0]["ficha"])
+
+    def fichas_de_teste(self, _repositorio: str | None = None) -> Sequence[Mapping[str, Any]]:
+        sql = """
+            SELECT f.chave_humana AS chave
+              FROM casa.ficha f
+              JOIN casa.shape c ON c.uuid = f.classe
+             WHERE c.slug = 'teste'
+             ORDER BY f.chave_humana
+        """
+        try:
+            with _RetratoLeitura() as retrato:
+                linhas = retrato.consultar(sql)
+                saida: list[Mapping[str, Any]] = []
+                for ln in linhas:
+                    chave = str(ln.get("chave") or "").strip()
+                    f = _ficha_da_chave(retrato, chave) if chave else None
+                    if f is None:
+                        continue
+                    det = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid)
+                    if det and isinstance(det[0].get("ficha"), Mapping):
+                        saida.append(dict(det[0]["ficha"]))
+                return saida
+        except (_RecusaLeitura, OSError) as exc:
+            raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
+
+    def vereditos(self, _familia: str, _sha: str) -> Sequence[Mapping[str, Any]]:
+        return ()
+
+    def decisoes_do_dono(self, _familia: str, _sha: str) -> Sequence[Mapping[str, Any]]:
+        return ()
+
+
+def _adaptar_esteira(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> _ResultadoDetector:
+    if not alvo.familia:
+        raise ErroServicoLint(1, "alvo-incompleto", "alvo da esteira exige o campo 'familia'")
+    if not alvo.sha:
+        raise ErroServicoLint(1, "alvo-incompleto", "alvo da esteira exige o campo 'sha'")
+    if not regua.lista:
+        raise ErroServicoLint(1, "regua-inexistente", f"régua '{regua.slug}' não encontrada no acervo")
+
+    ctx_guarda = ContextoGuarda(
+        familia=alvo.familia,
+        hoje=ctx_rodada.hoje or datetime.now(tz=timezone.utc).date(),
+        card=alvo.card,
+        sha=alvo.sha,
+        sha_main=alvo.sha_main,
+        sha_anterior=alvo.sha_anterior,
+        raiz=raiz,
+        alvo=alvo.chave,
+        fichario=ctx_rodada.fichario if ctx_rodada.fichario is not None else _LeitorFicharioReal(),
+        rastreador=ctx_rodada.rastreador if ctx_rodada.rastreador is not None else _LeitorRastreadorReal(),
+        git=ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz),
+    )
+    try:
+        res = julgar_esteira(regua.lista, ctx_guarda, PREDICADOS_ESTEIRA)
+    except ErroCatraca as exc:
+        raise ErroServicoLint(1, "regua-inexistente", str(exc)) from exc
+
+    rev = regua.lista.get("rev") or 1
+    return _ResultadoDetector(
+        apontamentos=list(res.apontamentos),
+        versao_regua=f"rev{rev}",
+        nao_julgados=res.nao_julgados,
+        inconclusivo=res.inconclusivo,
+        marca_catraca=res.marca_catraca,
+        data_fim=res.data_fim,
+    )
+
+
 _ADAPTADORES = {
     "codigo": _adaptar_codigo,
     "prosa": _adaptar_prosa,
@@ -331,13 +538,19 @@ _ADAPTADORES = {
 }
 
 
-def _executar_detector_real(regua: _ReguaResolvida, alvo: AlvoLint) -> _ResultadoDetector:
+def _executar_detector_real(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     """Aciona o detector real da classe do lint sem saída lateral nem verde falso."""
-    adaptador = _ADAPTADORES.get(regua.classe)
-    if adaptador is None:
-        raise ErroServicoLint(5, "sem-detector", f"classe de detector desconhecida: {regua.classe}")
     raiz = alvo.raiz or Path(".")
     try:
+        if regua.classe == "esteira":
+            return _adaptar_esteira(regua, alvo, raiz, ctx)
+        adaptador = _ADAPTADORES.get(regua.classe)
+        if adaptador is None:
+            raise ErroServicoLint(5, "sem-detector", f"classe de detector desconhecida: {regua.classe}")
         return adaptador(regua, alvo, raiz)
     except ErroServicoLint:
         raise
@@ -395,7 +608,7 @@ def _acumular_apontamentos(
 
 def _executar_regua_no_alvo(regua: _ReguaResolvida, alvo: AlvoLint, ctx: _ContextoRodada) -> _ResultadoDetector:
     if ctx.usa_detector_real:
-        return _executar_detector_real(regua, alvo)
+        return _executar_detector_real(regua, alvo, ctx)
     achados, v_regua = ctx.rodar(regua.classe, regua.slug, alvo)
     return _ResultadoDetector(apontamentos=list(achados), versao_regua=str(v_regua or ""))
 
@@ -409,7 +622,9 @@ def _julgar_alvo(
     vistos: set[tuple[str, str, str]] = set()
     versoes_regua: list[str] = []
     nao_julgados_alvo: list[str] = list(ctx.nao_julgados)
-    inconclusivo = ctx.tem_bloqueante_leitura
+    inconclusivo_fora_catraca = ctx.tem_bloqueante_leitura
+    houve_catraca = False
+    datas_catraca: list[str] = []
 
     for regua in ctx.resolvidas:
         if time.monotonic() >= ctx.fim:
@@ -425,10 +640,18 @@ def _julgar_alvo(
         for nj in res.nao_julgados:
             if nj not in nao_julgados_alvo:
                 nao_julgados_alvo.append(nj)
-        inconclusivo = inconclusivo or res.inconclusivo
+        if res.marca_catraca:
+            houve_catraca = True
+            if res.data_fim:
+                datas_catraca.append(res.data_fim)
+        elif res.inconclusivo:
+            inconclusivo_fora_catraca = True
         _acumular_apontamentos(res.apontamentos, alvo.chave, apontamentos_alvo, vistos)
 
+    inconclusivo = houve_catraca or inconclusivo_fora_catraca
     resultado, constatacao = _fechar_constatacao(apontamentos_alvo, inconclusivo=inconclusivo)
+    marca_catraca = resultado == "nao-sei" and houve_catraca and not inconclusivo_fora_catraca
+    data_fim = min(datas_catraca) if marca_catraca and datas_catraca else ""
     return VereditoLint(
         alvo=alvo.chave,
         resultado=resultado,
@@ -439,7 +662,18 @@ def _julgar_alvo(
         motor=SERVICO_CHAVE,
         versao_servico=ctx.sha_servico,
         versao_regua="+".join(versoes_regua),
+        marca_catraca=marca_catraca,
+        data_fim=data_fim,
     )
+
+
+_OPCOES_ESTEIRA = frozenset({"fichario", "rastreador", "git", "hoje"})
+
+
+def _validar_opcoes_esteira(opcoes: Mapping[str, Any]) -> None:
+    desconhecidas = set(opcoes) - _OPCOES_ESTEIRA
+    if desconhecidas:
+        raise TypeError(f"julgar() recebeu argumento inesperado: '{min(desconhecidas)}'")
 
 
 def julgar(
@@ -448,15 +682,18 @@ def julgar(
     *,
     prazo_s: float = 60.0,
     executor_detector: Any = None,
+    **opcoes_esteira: Any,
 ) -> list[VereditoLint]:
     """Julga `alvos` contra a união das `reguas` (forma gabarito) e devolve um veredito por alvo.
 
+    Aceita ainda por nome os leitores injetáveis da esteira (`fichario`, `rastreador`, `git`, `hoje`).
     Sem estado: nunca lê nem grava cache de vereditos. Itens bloqueantes fecham `divergente`
     (`nao`); itens de `aviso` entram nos apontamentos sem alterar `conforme` (`sim`). Itens de
     `leitura` ficam fora do julgamento determinístico e retornam em `nao_julgados`; bloqueante
     sem medida determinística fecha `inconclusivo` (`nao-sei`), nunca verde falso. A união em
     que nenhuma régua tem detector mecânico sai 5 (`sem-detector`), sem veredito.
     """
+    _validar_opcoes_esteira(opcoes_esteira)
     if prazo_s <= 0:
         raise ErroServicoLint(5, "tempo-esgotado", "prazo esgotado antes de iniciar o serviço de lint")
     if not reguas:
@@ -491,6 +728,10 @@ def julgar(
         nao_julgados=tuple(nao_julgados_acum),
         tem_bloqueante_leitura=tem_bloqueante_leitura,
         sha_servico=versao_servico(),
+        fichario=opcoes_esteira.get("fichario"),
+        rastreador=opcoes_esteira.get("rastreador"),
+        git=opcoes_esteira.get("git"),
+        hoje=opcoes_esteira.get("hoje"),
     )
 
     vereditos: list[VereditoLint] = []

@@ -105,14 +105,20 @@ class VereditoItem:
     versao_servico: str = ""
     versao_regua: str = ""
     nao_julgados: tuple[str, ...] = ()
+    marca_catraca: bool = False
+    data_fim: str = ""
 
     def como_dict(self) -> dict[str, Any]:
-        return {
+        dados: dict[str, Any] = {
             "alvo": self.alvo,
             "resultado": self.resultado,
             "constatacao": self.constatacao,
             "apontamentos": [a.como_dict() for a in self.apontamentos],
         }
+        if self.marca_catraca:
+            dados["marca_catraca"] = True
+            dados["data_fim"] = self.data_fim
+        return dados
 
 
 @dataclass(frozen=True, slots=True)

@@ -92,3 +92,4 @@ testes/test_esteira_catraca.py | bin/_lint/esteira.py bin/_lint/lista.py
 testes/test_esteira_admissao.py | bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/testes.py
 testes/test_esteira_release.py | bin/_lint/esteira.py bin/_lint/esteira_release.py
 testes/test_esteira_cobertura.py | bin/_lint/esteira.py bin/_lint/esteira_cobertura.py
+testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/esteira_release.py bin/_lint/esteira_cobertura.py lib/verificador/tipos.py lib/verificador/executores/gabarito.py
