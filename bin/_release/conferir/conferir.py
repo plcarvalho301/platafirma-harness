@@ -3498,9 +3498,13 @@ def conferir_configuracao_porta(core_dir=None, python_porta=None):
     if not conector_arq.is_file():
         conector_arq = arvore / "deploy" / "porta" / "conector-do-tunel.yaml"
 
+    armario_arq = arvore / "deploy" / "armario-de-chaves.yaml"
+    if not armario_arq.is_file():
+        armario_arq = prod / "current" / "core" / "deploy" / "armario-de-chaves.yaml"
+
     itens = []
     alvos = (
-        ("armario", arvore / "deploy" / "armario-de-chaves.yaml", "armario-de-chaves.yaml (4406.r21)"),
+        ("armario", armario_arq, "armario-de-chaves.yaml (4406.r21)"),
         ("conector", conector_arq, "conector-do-tunel.yaml (4406.r4)"),
     )
     for tipo, arq, rotulo in alvos:

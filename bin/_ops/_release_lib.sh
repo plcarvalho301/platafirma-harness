@@ -1690,21 +1690,34 @@ gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
 # deploy/porta/conector-do-tunel.yaml da rev candidata, com o validador dela mesma.
 # Os dois sao versionados no core (decisao do dono, 2026-11-21).
 gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
-  local repo="$1" sha="$2" atual="$3" arvore py_porta conector_arq
+  local repo="$1" sha="$2" atual="$3" arvore py_porta py_path_porta conector_arq armario_arq alvos=()
   [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-core" ] || return 0
   arvore="$PROD_RAIZ/$repo/$sha"
-  [ -f "$arvore/porta/configuracao.py" ] || return 0
   py_porta="${PF_PORTA_PYTHON:-$PROD_RAIZ/current/venv/porta/bin/python}"
   [ -x "$py_porta" ] || py_porta="python3"
+  if [ -f "$arvore/porta/configuracao.py" ]; then
+    py_path_porta="$arvore"
+  elif [ "$repo" = "platafirma-core" ] && [ -f "$PROD_RAIZ/current/porta/porta/configuracao.py" ]; then
+    py_path_porta="$PROD_RAIZ/current/porta"
+  else
+    return 0
+  fi
+  armario_arq="$arvore/deploy/armario-de-chaves.yaml"
+  [ -f "$armario_arq" ] || armario_arq="$PROD_RAIZ/current/core/deploy/armario-de-chaves.yaml"
   conector_arq="$arvore/deploy/conector-do-tunel.yaml"
   [ -f "$conector_arq" ] || conector_arq="$arvore/deploy/porta/conector-do-tunel.yaml"
+  if [ "$repo" = "platafirma-core" ] && [ ! -f "$arvore/porta/configuracao.py" ]; then
+    alvos=("armario:$armario_arq")
+  else
+    alvos=("armario:$armario_arq" "conector:$conector_arq")
+  fi
   printf 'gate:      conferir configuracao da porta (armario e conector) na rev %s\n' "${sha:0:7}"
-  local tipo arq saida rc=0
-  for par in "armario:$arvore/deploy/armario-de-chaves.yaml" "conector:$conector_arq"; do
+  local par tipo arq saida rc=0
+  for par in "${alvos[@]}"; do
     tipo="${par%%:*}"
     arq="${par#*:}"
     rc=0
-    saida="$(PYTHONPATH="$arvore" "$py_porta" -m porta.configuracao validar "$tipo" "$arq" 2>&1)" || rc=$?
+    saida="$(PYTHONPATH="$py_path_porta" "$py_porta" -m porta.configuracao validar "$tipo" "$arq" 2>&1)" || rc=$?
     if [ "$rc" -ne 0 ]; then
       printf 'release: recusa: rev %s reprova na configuracao da porta (%s): %s — current segue em %s\n' \
         "${sha:0:7}" "$tipo" "$saida" "$(curto_ou "$atual" '(nenhum)')" >&2
@@ -1748,7 +1761,7 @@ if attr_nome not in ns:
     sys.stderr.write(
         f"porta.service chama {alvo} ({'factory' if eh_factory else 'atributo'}), "
         f"mas {mod_nome} na rev candidata nao expoe '{attr_nome}'; "
-        f"converja a unit antes com sudo bash /opt/platafirma/current/core/deploy/setup-ops.sh --so-units\n"
+        f"converja a unit antes com sudo bash /opt/platafirma/current/porta/deploy/setup-ops.sh --so-units\n"
     )
     raise SystemExit(1)
 if eh_factory and not callable(ns[attr_nome]):
