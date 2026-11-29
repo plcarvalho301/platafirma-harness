@@ -17,11 +17,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 _LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
 if _LIB_DIR not in sys.path:
@@ -31,7 +31,19 @@ from leitura.recusa import Recusa as _RecusaLeitura
 from leitura.resolvedor import SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA
 from leitura.resolvedor import ficha_da_chave as _ficha_da_chave
 from leitura.retrato import Retrato as _RetratoLeitura
+from verificador.contexto import (
+    CONTEXTO_GRAVADO,
+    CONTEXTO_NAO_GRAVADO,
+    EXPIRACAO_CONTEXTO_S,
+    GravadorValkey,
+    chave_contexto_veredito,
+    montar_chave_julgamento,
+    montar_registro_veredito,
+    sessao_atual,
+    sujeito_atual,
+)
 from verificador.tipos import Apontamento as ApontamentoLint
+from verificador.tipos import MarcaCatraca
 
 from .acervo import ErroAcervo, medir_acervo
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
@@ -127,15 +139,18 @@ class VereditoLint:
     motor: str
     versao_servico: str
     versao_regua: str = ""
-    marca_catraca: bool = False
-    data_fim: str = ""
+    chave: str = ""
+    marca_catraca: MarcaCatraca | None = None
+    contexto: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class _ReguaResolvida:
+    chave_canonica: str
     slug: str
     classe: str
-    lista: dict[str, Any] | None
+    lista: Mapping[str, Any] | None
+    catraca: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,8 +159,7 @@ class _ResultadoDetector:
     versao_regua: str
     nao_julgados: tuple[str, ...] = ()
     inconclusivo: bool = False
-    marca_catraca: bool = False
-    data_fim: str = ""
+    marca_catraca: MarcaCatraca | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,23 +171,43 @@ class _ContextoRodada:
     nao_julgados: tuple[str, ...]
     tem_bloqueante_leitura: bool
     sha_servico: str
+    ambiente: str
+    gravador: Any
+    relogio: Callable[[], date]
+    sujeito: str
+    sessao: str
+    stderr: TextIO
     fichario: Any = None
     rastreador: Any = None
     git: Any = None
-    hoje: date | None = None
 
 
 def normalizar_chave_regua(regua: str) -> str:
-    """Extrai o slug da régua removendo prefixo de classe (`gabarito:`, `verificacao:`)."""
+    """Extrai o slug da régua exigindo prefixo explícito `gabarito:<slug>`."""
     limpo = regua.strip()
-    if ":" in limpo:
-        return limpo.split(":", 1)[1].strip()
-    return limpo
+    if not limpo.startswith("gabarito:"):
+        raise ErroServicoLint(
+            2,
+            "regua-incompativel",
+            f"a fachada do lint aceita apenas réguas explícitas com prefixo 'gabarito:<slug>', recebido {regua!r}",
+        )
+    slug = limpo.split(":", 1)[1].strip()
+    if not slug or slug.endswith(":"):
+        raise ErroServicoLint(
+            2,
+            "regua-incompativel",
+            f"seletor implícito ou régua vazia não é aceito na fachada do lint: {regua!r}",
+        )
+    return slug
 
 
 def tem_detector(regua: str) -> bool:
     """Informa se a régua possui detector determinístico neste serviço."""
-    return normalizar_chave_regua(regua) in MAPA_REGUA_CLASSE
+    try:
+        slug = normalizar_chave_regua(regua)
+    except ErroServicoLint:
+        return False
+    return slug in MAPA_REGUA_CLASSE
 
 
 @functools.lru_cache(maxsize=1)
@@ -502,7 +536,7 @@ def _adaptar_esteira(
 
     ctx_guarda = ContextoGuarda(
         familia=alvo.familia,
-        hoje=ctx_rodada.hoje or datetime.now(tz=timezone.utc).date(),
+        hoje=ctx_rodada.relogio(),
         card=alvo.card,
         sha=alvo.sha,
         sha_main=alvo.sha_main,
@@ -519,13 +553,17 @@ def _adaptar_esteira(
         raise ErroServicoLint(1, "regua-inexistente", str(exc)) from exc
 
     rev = regua.lista.get("rev") or 1
+    marca = (
+        MarcaCatraca(itens=res.itens_catraca, data_fim=res.data_fim)
+        if res.marca_catraca and res.data_fim
+        else None
+    )
     return _ResultadoDetector(
         apontamentos=list(res.apontamentos),
         versao_regua=f"rev{rev}",
         nao_julgados=res.nao_julgados,
         inconclusivo=res.inconclusivo,
-        marca_catraca=res.marca_catraca,
-        data_fim=res.data_fim,
+        marca_catraca=marca,
     )
 
 
@@ -564,46 +602,104 @@ def _executar_detector_real(
         raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
 
 
+def _obter_lista_injetada(
+    listas_reguas: Mapping[str, Mapping[str, Any]] | None,
+    regua: str,
+    slug: str,
+) -> Mapping[str, Any] | None:
+    if not listas_reguas:
+        return None
+    for chave in (regua, f"gabarito:{slug}", slug):
+        if chave in listas_reguas:
+            return listas_reguas[chave]
+    return None
+
+
 def _resolver_reguas(
     reguas: Sequence[str],
     *,
     carregar_listas: bool,
+    listas_reguas: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[_ReguaResolvida, ...]:
     resolvidas: list[_ReguaResolvida] = []
     for regua in reguas:
         slug = normalizar_chave_regua(regua)
         classe = MAPA_REGUA_CLASSE.get(slug)
         if classe is None:
-            raise ErroServicoLint(
-                5,
-                "sem-detector",
-                f"régua '{regua}' não possui detector determinístico no serviço de lint",
+            if carregar_listas:
+                raise ErroServicoLint(
+                    5,
+                    "sem-detector",
+                    f"régua '{regua}' não possui detector determinístico no serviço de lint",
+                )
+            classe = slug
+        lista = _obter_lista_injetada(listas_reguas, regua, slug)
+        if lista is None and carregar_listas:
+            lista = _carregar_lista_regua(slug, classe)
+        catraca = lista.get("catraca") if isinstance(lista, Mapping) else None
+        resolvidas.append(
+            _ReguaResolvida(
+                chave_canonica=f"gabarito:{slug}",
+                slug=slug,
+                classe=classe,
+                lista=lista,
+                catraca=catraca if isinstance(catraca, Mapping) else None,
             )
-        lista = _carregar_lista_regua(slug, classe) if carregar_listas else None
-        resolvidas.append(_ReguaResolvida(slug=slug, classe=classe, lista=lista))
+        )
     return tuple(resolvidas)
 
 
-def _fechar_constatacao(apontamentos: Sequence[ApontamentoLint], *, inconclusivo: bool) -> tuple[str, str]:
+def _fechar_constatacao(
+    apontamentos: Sequence[ApontamentoLint],
+    *,
+    inconclusivo: bool,
+    hoje: date,
+    catracas_bloqueantes: Sequence[tuple[str, str]],
+    bloqueante_fora_catraca: bool,
+) -> tuple[str, str, MarcaCatraca | None]:
     if any(a.severidade == "bloqueante" for a in apontamentos):
-        return "nao", "divergente"
+        if not bloqueante_fora_catraca and catracas_bloqueantes:
+            todas_vigentes = all(hoje < date.fromisoformat(df) for _, df in catracas_bloqueantes)
+            if todas_vigentes:
+                itens_marca = tuple(dict.fromkeys(it for it, _ in catracas_bloqueantes))
+                data_fim = min(df for _, df in catracas_bloqueantes)
+                return "nao-sei", "inconclusivo", MarcaCatraca(itens=itens_marca, data_fim=data_fim)
+        return "nao", "divergente", None
     if inconclusivo:
-        return "nao-sei", "inconclusivo"
-    return "sim", "conforme"
+        return "nao-sei", "inconclusivo", None
+    return "sim", "conforme", None
+
+
+@dataclass(slots=True)
+class _AcumuladorAlvo:
+    chave_alvo: str
+    destino: list[ApontamentoLint]
+    vistos: set[tuple[str, str, str]]
+    catracas_bloqueantes: list[tuple[str, str]]
+    bloqueante_fora_catraca: bool = False
 
 
 def _acumular_apontamentos(
     achados: Sequence[Apontamento],
-    chave_alvo: str,
-    destino: list[ApontamentoLint],
-    vistos: set[tuple[str, str, str]],
+    catraca: Mapping[str, Any] | None,
+    acum: _AcumuladorAlvo,
 ) -> None:
+    """Acumula apontamentos traduzidos e registra se algum bloqueante caiu fora da catraca."""
+    catraca_valida = bool(catraca and catraca.get("valida"))
+    itens_catraca = set(catraca.get("itens") or ()) if catraca_valida and catraca else set()
+    data_fim = str(catraca.get("data_fim") or "") if catraca_valida and catraca else ""
+
     for ap in achados:
-        trad = _traduzir_apontamento(ap, chave_alvo)
+        trad = _traduzir_apontamento(ap, acum.chave_alvo)
         chave_dedup = (trad.item, trad.lugar, trad.exigencia)
-        if chave_dedup not in vistos:
-            vistos.add(chave_dedup)
-            destino.append(trad)
+        if chave_dedup not in acum.vistos:
+            acum.vistos.add(chave_dedup)
+            acum.destino.append(trad)
+        if trad.severidade == "bloqueante":
+            if catraca_valida and getattr(ap, "na_catraca", False) and trad.item in itens_catraca and data_fim:
+                acum.catracas_bloqueantes.append((trad.item, data_fim))
+            else:
+                acum.bloqueante_fora_catraca = True
 
 
 def _executar_regua_no_alvo(regua: _ReguaResolvida, alvo: AlvoLint, ctx: _ContextoRodada) -> _ResultadoDetector:
@@ -613,18 +709,59 @@ def _executar_regua_no_alvo(regua: _ReguaResolvida, alvo: AlvoLint, ctx: _Contex
     return _ResultadoDetector(apontamentos=list(achados), versao_regua=str(v_regua or ""))
 
 
+def _gravar_veredito_contexto(veredito: VereditoLint, ctx: _ContextoRodada) -> VereditoLint:
+    chave_ctx = chave_contexto_veredito(veredito.chave)
+    registro = montar_registro_veredito(
+        chave=veredito.chave,
+        alvo=veredito.alvo,
+        resultado=veredito.resultado,
+        constatacao=veredito.constatacao,
+        modo=veredito.modo,
+        apontamentos=veredito.apontamentos,
+        nao_julgados=veredito.nao_julgados,
+        marca_catraca=veredito.marca_catraca,
+        sessao=ctx.sessao,
+        sujeito=ctx.sujeito,
+    )
+    try:
+        ctx.gravador.gravar(
+            chave_ctx,
+            registro,
+            sujeito=ctx.sujeito,
+            expiracao_s=EXPIRACAO_CONTEXTO_S,
+        )
+        estado_ctx = CONTEXTO_GRAVADO
+    except Exception as exc:  # noqa: BLE001 — contexto indisponível não muda veredito nem saída
+        ctx.stderr.write(f"lint: contexto nao-gravado para {veredito.alvo}: {exc}\n")
+        ctx.stderr.flush()
+        estado_ctx = CONTEXTO_NAO_GRAVADO
+    return VereditoLint(
+        alvo=veredito.alvo,
+        resultado=veredito.resultado,
+        constatacao=veredito.constatacao,
+        modo=veredito.modo,
+        apontamentos=veredito.apontamentos,
+        nao_julgados=veredito.nao_julgados,
+        motor=veredito.motor,
+        versao_servico=veredito.versao_servico,
+        versao_regua=veredito.versao_regua,
+        chave=veredito.chave,
+        marca_catraca=veredito.marca_catraca,
+        contexto=estado_ctx,
+    )
+
+
 def _julgar_alvo(
     alvo: AlvoLint,
     ctx: _ContextoRodada,
     vereditos_anteriores: Sequence[VereditoLint],
 ) -> VereditoLint:
-    apontamentos_alvo: list[ApontamentoLint] = []
-    vistos: set[tuple[str, str, str]] = set()
+    acum = _AcumuladorAlvo(chave_alvo=alvo.chave, destino=[], vistos=set(), catracas_bloqueantes=[])
     versoes_regua: list[str] = []
+    reguas_chave: list[str] = []
     nao_julgados_alvo: list[str] = list(ctx.nao_julgados)
     inconclusivo_fora_catraca = ctx.tem_bloqueante_leitura
-    houve_catraca = False
-    datas_catraca: list[str] = []
+    marcas_esteira: list[MarcaCatraca] = []
 
     for regua in ctx.resolvidas:
         if time.monotonic() >= ctx.fim:
@@ -634,73 +771,135 @@ def _julgar_alvo(
                 f"prazo esgotado ao aplicar a régua '{regua.slug}' sobre '{alvo.chave}'",
                 vereditos_parciais=vereditos_anteriores,
             )
+        _anotar_catraca_invalida(regua, alvo.chave, acum, usa_detector_real=ctx.usa_detector_real)
         res = _executar_regua_no_alvo(regua, alvo, ctx)
         if res.versao_regua:
             versoes_regua.append(f"{regua.slug}@{res.versao_regua}")
+            reguas_chave.append(f"{regua.chave_canonica}@{res.versao_regua}")
+        else:
+            reguas_chave.append(regua.chave_canonica)
         for nj in res.nao_julgados:
             if nj not in nao_julgados_alvo:
                 nao_julgados_alvo.append(nj)
-        if res.marca_catraca:
-            houve_catraca = True
-            if res.data_fim:
-                datas_catraca.append(res.data_fim)
+        if res.marca_catraca is not None:
+            marcas_esteira.append(res.marca_catraca)
         elif res.inconclusivo:
             inconclusivo_fora_catraca = True
-        _acumular_apontamentos(res.apontamentos, alvo.chave, apontamentos_alvo, vistos)
+        _acumular_apontamentos(res.apontamentos, regua.catraca, acum)
 
-    inconclusivo = houve_catraca or inconclusivo_fora_catraca
-    resultado, constatacao = _fechar_constatacao(apontamentos_alvo, inconclusivo=inconclusivo)
-    marca_catraca = resultado == "nao-sei" and houve_catraca and not inconclusivo_fora_catraca
-    data_fim = min(datas_catraca) if marca_catraca and datas_catraca else ""
-    return VereditoLint(
+    inconclusivo = bool(marcas_esteira) or inconclusivo_fora_catraca
+    resultado, constatacao, marca = _fechar_constatacao(
+        acum.destino,
+        inconclusivo=inconclusivo,
+        hoje=ctx.relogio(),
+        catracas_bloqueantes=acum.catracas_bloqueantes,
+        bloqueante_fora_catraca=acum.bloqueante_fora_catraca,
+    )
+    if resultado == "nao-sei" and marca is None and marcas_esteira and not inconclusivo_fora_catraca:
+        itens_m = tuple(dict.fromkeys(it for m in marcas_esteira for it in m.itens))
+        marca = MarcaCatraca(itens=itens_m, data_fim=min(m.data_fim for m in marcas_esteira))
+    chave_julgamento = montar_chave_julgamento(
+        (alvo.chave, alvo.versao),
+        (SERVICO_CHAVE, ctx.sha_servico),
+        reguas_chave,
+        ctx.ambiente,
+    )
+    veredito = VereditoLint(
         alvo=alvo.chave,
         resultado=resultado,
         constatacao=constatacao,
         modo="enquadrou",
-        apontamentos=tuple(apontamentos_alvo),
+        apontamentos=tuple(acum.destino),
         nao_julgados=tuple(nao_julgados_alvo),
         motor=SERVICO_CHAVE,
         versao_servico=ctx.sha_servico,
         versao_regua="+".join(versoes_regua),
-        marca_catraca=marca_catraca,
-        data_fim=data_fim,
+        chave=chave_julgamento,
+        marca_catraca=marca,
     )
+    return _gravar_veredito_contexto(veredito, ctx)
 
 
-_OPCOES_ESTEIRA = frozenset({"fichario", "rastreador", "git", "hoje"})
+def _anotar_catraca_invalida(
+    regua: _ReguaResolvida,
+    chave_alvo: str,
+    acum: _AcumuladorAlvo,
+    *,
+    usa_detector_real: bool,
+) -> None:
+    if usa_detector_real and regua.classe == "esteira":
+        return
+    if not (regua.catraca and regua.catraca.get("presente") and not regua.catraca.get("valida")):
+        return
+    aviso_catraca = ApontamentoLint(
+        item="catraca",
+        alvo=chave_alvo,
+        lugar=regua.chave_canonica,
+        exigencia="seção 'Cláusula da catraca' não se leu (sem item válido da tabela ou sem data AAAA-MM-DD)",
+        severidade="aviso",
+        cura="informe na seção Cláusula da catraca itens entre crases presentes na tabela e a data de fim AAAA-MM-DD",
+    )
+    chave_av = (aviso_catraca.item, aviso_catraca.lugar, aviso_catraca.exigencia)
+    if chave_av not in acum.vistos:
+        acum.vistos.add(chave_av)
+        acum.destino.append(aviso_catraca)
 
 
-def _validar_opcoes_esteira(opcoes: Mapping[str, Any]) -> None:
-    desconhecidas = set(opcoes) - _OPCOES_ESTEIRA
-    if desconhecidas:
-        raise TypeError(f"julgar() recebeu argumento inesperado: '{min(desconhecidas)}'")
+def _resolver_relogio(hoje: date | None, relogio: Callable[[], date] | None) -> Callable[[], date]:
+    if hoje is not None:
+        return functools.partial(date, hoje.year, hoje.month, hoje.day)
+    return relogio if relogio is not None else date.today
 
 
-def julgar(
+def _coletar_itens_leitura(resolvidas: Sequence[_ReguaResolvida]) -> tuple[tuple[str, ...], bool]:
+    nao_julgados_acum: list[str] = []
+    tem_bloqueante = False
+    for r in resolvidas:
+        itens_leitura, tem_bloq = _analisar_leitura_da_lista(r.lista)
+        for item in itens_leitura:
+            if item not in nao_julgados_acum:
+                nao_julgados_acum.append(item)
+        if tem_bloq:
+            tem_bloqueante = True
+    return tuple(nao_julgados_acum), tem_bloqueante
+
+
+def julgar(  # noqa: PLR0913 -- parâmetros opcionais de injeção com padrão preservam contrato
     reguas: Sequence[str],
     alvos: Sequence[AlvoLint],
     *,
     prazo_s: float = 60.0,
     executor_detector: Any = None,
-    **opcoes_esteira: Any,
+    ambiente: str = "casa/harness",
+    gravador_contexto: Any = None,
+    relogio: Callable[[], date] | None = None,
+    sujeito: str | None = None,
+    sessao: str | None = None,
+    listas_reguas: Mapping[str, Mapping[str, Any]] | None = None,
+    stderr: TextIO | None = None,
+    fichario: Any = None,
+    rastreador: Any = None,
+    git: Any = None,
+    hoje: date | None = None,
 ) -> list[VereditoLint]:
     """Julga `alvos` contra a união das `reguas` (forma gabarito) e devolve um veredito por alvo.
 
-    Aceita ainda por nome os leitores injetáveis da esteira (`fichario`, `rastreador`, `git`, `hoje`).
-    Sem estado: nunca lê nem grava cache de vereditos. Itens bloqueantes fecham `divergente`
-    (`nao`); itens de `aviso` entram nos apontamentos sem alterar `conforme` (`sim`). Itens de
-    `leitura` ficam fora do julgamento determinístico e retornam em `nao_julgados`; bloqueante
-    sem medida determinística fecha `inconclusivo` (`nao-sei`), nunca verde falso. A união em
-    que nenhuma régua tem detector mecânico sai 5 (`sem-detector`), sem veredito.
+    Sem cache: nunca lê o contexto efêmero, apenas grava cada veredito assim que ele fecha.
+    Itens bloqueantes fecham `divergente` (`nao`), salvo quando todos caem numa cláusula da
+    catraca vigente (antes da data de fim), caso em que fecham `inconclusivo` (`nao-sei`) com
+    a marca da catraca. Itens de `aviso` entram nos apontamentos sem alterar `conforme` (`sim`).
     """
-    _validar_opcoes_esteira(opcoes_esteira)
     if prazo_s <= 0:
         raise ErroServicoLint(5, "tempo-esgotado", "prazo esgotado antes de iniciar o serviço de lint")
     if not reguas:
         raise ErroServicoLint(1, "regua-inexistente", "nenhuma régua informada ao serviço de lint")
 
     usa_real = executor_detector is None
-    resolvidas = _resolver_reguas(reguas, carregar_listas=usa_real)
+    resolvidas = _resolver_reguas(
+        reguas,
+        carregar_listas=usa_real,
+        listas_reguas=listas_reguas,
+    )
     if usa_real and all(r.classe in CLASSES_SEM_DETECTOR for r in resolvidas):
         raise ErroServicoLint(
             5,
@@ -710,15 +909,8 @@ def julgar(
             + " tem detector mecânico no serviço de lint; a régua se julga por leitura",
         )
 
-    nao_julgados_acum: list[str] = []
-    tem_bloqueante_leitura = False
-    for r in resolvidas:
-        itens_leitura, tem_bloq = _analisar_leitura_da_lista(r.lista)
-        for item in itens_leitura:
-            if item not in nao_julgados_acum:
-                nao_julgados_acum.append(item)
-        if tem_bloq:
-            tem_bloqueante_leitura = True
+    nao_julgados_acum, tem_bloqueante_leitura = _coletar_itens_leitura(resolvidas)
+    relogio_efetivo = _resolver_relogio(hoje, relogio)
 
     ctx = _ContextoRodada(
         resolvidas=resolvidas,
@@ -728,10 +920,15 @@ def julgar(
         nao_julgados=tuple(nao_julgados_acum),
         tem_bloqueante_leitura=tem_bloqueante_leitura,
         sha_servico=versao_servico(),
-        fichario=opcoes_esteira.get("fichario"),
-        rastreador=opcoes_esteira.get("rastreador"),
-        git=opcoes_esteira.get("git"),
-        hoje=opcoes_esteira.get("hoje"),
+        ambiente=ambiente,
+        gravador=gravador_contexto if gravador_contexto is not None else GravadorValkey(),
+        relogio=relogio_efetivo,
+        sujeito=sujeito if sujeito is not None else sujeito_atual(),
+        sessao=sessao if sessao is not None else sessao_atual(),
+        stderr=stderr if stderr is not None else sys.stderr,
+        fichario=fichario,
+        rastreador=rastreador,
+        git=git,
     )
 
     vereditos: list[VereditoLint] = []

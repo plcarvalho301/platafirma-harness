@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -91,6 +92,20 @@ class Apontamento:
 
 
 @dataclass(frozen=True, slots=True)
+class MarcaCatraca:
+    """Marca da cláusula da catraca gravada no veredito `nao-sei` antes da data de fim."""
+
+    itens: tuple[str, ...]
+    data_fim: str
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "itens": list(self.itens),
+            "data_fim": self.data_fim,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class VereditoItem:
     """Veredito individual de um alvo ou ficha inspecionada."""
 
@@ -105,8 +120,8 @@ class VereditoItem:
     versao_servico: str = ""
     versao_regua: str = ""
     nao_julgados: tuple[str, ...] = ()
-    marca_catraca: bool = False
-    data_fim: str = ""
+    marca_catraca: MarcaCatraca | None = None
+    contexto: str = ""
 
     def como_dict(self) -> dict[str, Any]:
         dados: dict[str, Any] = {
@@ -115,9 +130,12 @@ class VereditoItem:
             "constatacao": self.constatacao,
             "apontamentos": [a.como_dict() for a in self.apontamentos],
         }
-        if self.marca_catraca:
-            dados["marca_catraca"] = True
-            dados["data_fim"] = self.data_fim
+        if self.chave:
+            dados["chave"] = self.chave
+        if self.marca_catraca is not None:
+            dados["marca_catraca"] = self.marca_catraca.como_dict()
+        if self.contexto:
+            dados["contexto"] = self.contexto
         return dados
 
 
@@ -135,6 +153,7 @@ class VereditoEmitido:
     itens: tuple[VereditoItem, ...]
     apontamentos: tuple[Apontamento, ...]
     nao_julgados: tuple[str, ...] = ()
+    marca_catraca: MarcaCatraca | None = None
 
     def como_dict(self) -> dict[str, Any]:
         quesito_val: Any = (
@@ -142,16 +161,19 @@ class VereditoEmitido:
             if isinstance(self.quesito, tuple) and len(self.quesito) == 1
             else (list(self.quesito) if isinstance(self.quesito, tuple) else self.quesito)
         )
+        veredito_obj: dict[str, Any] = {
+            "resultado": self.resultado,
+            "constatacao": self.constatacao,
+            "modo": self.modo,
+            "quesito": quesito_val,
+            "chave": self.chave,
+            "motor": self.motor,
+        }
+        if self.marca_catraca is not None:
+            veredito_obj["marca_catraca"] = self.marca_catraca.como_dict()
         dados: dict[str, Any] = {
             "versao_contrato": self.versao_contrato,
-            "veredito": {
-                "resultado": self.resultado,
-                "constatacao": self.constatacao,
-                "modo": self.modo,
-                "quesito": quesito_val,
-                "chave": self.chave,
-                "motor": self.motor,
-            },
+            "veredito": veredito_obj,
             "itens": [item.como_dict() for item in self.itens],
             "apontamentos": [a.como_dict() for a in self.apontamentos],
         }
@@ -213,6 +235,15 @@ class AmbienteVerificacao:
     executor_isolado: Callable[[Path, list[str]], Mapping[str, Any]] | None = None
     delegador_suite: DelegadorSuite | None = None
     leitor_arvore: Callable[[str, str | None], AlvoVerificado | None] | None = None
+    gravador_contexto: Any | None = None
+    relogio: Callable[[], date] | None = None
+    sujeito: str | None = None
+    sessao: str | None = None
     prazo_s: float = 60.0
     host: str = "casa"
     stack: str = "harness"
+
+    @property
+    def ambiente_chave(self) -> str:
+        """Identificador `<host>/<stack>` usado na chave do julgamento."""
+        return f"{self.host}/{self.stack}"

@@ -25,9 +25,18 @@ from verificador.tipos import (
     SERVICO_LINT,
     AlvoVerificado,
     AmbienteVerificacao,
+    MarcaCatraca,
     ReguaCasada,
     ReguaFicha,
 )
+
+
+class _GravadorMemoria:
+    def __init__(self) -> None:
+        self.gravados: list[tuple[str, Any]] = []
+
+    def gravar(self, chave: str, registro: Any, **_kwargs: Any) -> None:
+        self.gravados.append((chave, registro))
 
 _GABARITO_ADMISSAO = """\
 # Gabarito da admissão
@@ -421,7 +430,7 @@ def test_admissao_novo_barra_legado_catraca_e_conforme_passa(tmp_path: Path, mon
         hoje=date(2026, 12, 30),
     )
     assert v_novo[0].resultado == "nao"
-    assert v_novo[0].marca_catraca is False
+    assert v_novo[0].marca_catraca is None
     assert any(a.item == "AD3" and a.severidade == "bloqueante" for a in v_novo[0].apontamentos)
 
     # (d) Arquivo legado não tocado: antes da data → nao-sei com marca; depois → nao-sei sem marca
@@ -435,11 +444,11 @@ def test_admissao_novo_barra_legado_catraca_e_conforme_passa(tmp_path: Path, mon
         fichario=DubleFichario(),
         rastreador=DubleRastreador({"4503": "em-execucao"}),
         git=GitFixture(repo_leg),
+        gravador_contexto=_GravadorMemoria(),
         hoje=date(2026, 12, 30),
     )
     assert v_antes[0].resultado == "nao-sei"
-    assert v_antes[0].marca_catraca is True
-    assert v_antes[0].data_fim == "2026-12-31"
+    assert v_antes[0].marca_catraca == MarcaCatraca(itens=("AD3",), data_fim="2026-12-31")
 
     v_depois = julgar(
         ["gabarito:admissao"],
@@ -447,11 +456,11 @@ def test_admissao_novo_barra_legado_catraca_e_conforme_passa(tmp_path: Path, mon
         fichario=DubleFichario(),
         rastreador=DubleRastreador({"4503": "em-execucao"}),
         git=GitFixture(repo_leg),
+        gravador_contexto=_GravadorMemoria(),
         hoje=date(2027, 1, 1),
     )
     assert v_depois[0].resultado == "nao-sei"
-    assert v_depois[0].marca_catraca is False
-    assert v_depois[0].data_fim == ""
+    assert v_depois[0].marca_catraca is None
 
 
 def test_admissao_barra_ad1_ad2_ad4_ad5_ad6(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -502,11 +511,11 @@ def test_cobertura_catraca_antes_e_depois_conforme_e_repasso_verificador(
         [alvo],
         fichario=DubleFichario(componentes=[comp]),
         git=GitFixture(repo),
+        gravador_contexto=_GravadorMemoria(),
         hoje=date(2026, 12, 30),
     )
     assert v_cat[0].resultado == "nao-sei"
-    assert v_cat[0].marca_catraca is True
-    assert v_cat[0].data_fim == "2026-12-31"
+    assert v_cat[0].marca_catraca == MarcaCatraca(itens=("CB1",), data_fim="2026-12-31")
 
     # Depois da data → nao-sei sem marca
     v_exp = julgar(
@@ -514,10 +523,11 @@ def test_cobertura_catraca_antes_e_depois_conforme_e_repasso_verificador(
         [alvo],
         fichario=DubleFichario(componentes=[comp]),
         git=GitFixture(repo),
+        gravador_contexto=_GravadorMemoria(),
         hoje=date(2027, 1, 1),
     )
     assert v_exp[0].resultado == "nao-sei"
-    assert v_exp[0].marca_catraca is False
+    assert v_exp[0].marca_catraca is None
 
     # Conforme → sim
     fich_ok = DubleFichario(
@@ -535,6 +545,7 @@ def test_cobertura_catraca_antes_e_depois_conforme_e_repasso_verificador(
         [alvo],
         fichario=fich_ok,
         git=GitFixture(repo),
+        gravador_contexto=_GravadorMemoria(),
         hoje=date(2026, 12, 30),
     )
     assert v_ok[0].resultado == "sim"
@@ -545,6 +556,7 @@ def test_cobertura_catraca_antes_e_depois_conforme_e_repasso_verificador(
         servico=SERVICO_LINT,
         reguas=(ReguaFicha(chave="gabarito:cobertura", forma="gabarito", garantido_por=SERVICO_LINT),),
     )
+    marca = MarcaCatraca(itens=("CB1",), data_fim="2026-12-31")
     amb = AmbienteVerificacao(
         executor_lint=lambda _reguas, _alvos, prazo_s=60.0: [
             VereditoLint(
@@ -557,8 +569,7 @@ def test_cobertura_catraca_antes_e_depois_conforme_e_repasso_verificador(
                 motor=SERVICO_LINT,
                 versao_servico="sha1",
                 versao_regua="cobertura@rev1",
-                marca_catraca=True,
-                data_fim="2026-12-31",
+                marca_catraca=marca,
             )
         ]
     )
@@ -567,11 +578,9 @@ def test_cobertura_catraca_antes_e_depois_conforme_e_repasso_verificador(
         [AlvoVerificado(chave="componente:leitura", classe="componente", slug="leitura")],
         amb,
     )
-    assert itens[0].marca_catraca is True
-    assert itens[0].data_fim == "2026-12-31"
+    assert itens[0].marca_catraca == marca
     dicionario = itens[0].como_dict()
-    assert dicionario["marca_catraca"] is True
-    assert dicionario["data_fim"] == "2026-12-31"
+    assert dicionario["marca_catraca"] == {"itens": ["CB1"], "data_fim": "2026-12-31"}
 
 
 def test_alvo_incompleto_e_catraca_mal_formada_saem_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

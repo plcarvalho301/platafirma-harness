@@ -74,6 +74,7 @@ class ResultadoEsteira:
     inconclusivo: bool
     marca_catraca: bool
     data_fim: str
+    itens_catraca: tuple[str, ...] = ()
 
 
 class LeitorFicharioEsteira(Protocol):
@@ -134,6 +135,7 @@ PredicadoEsteira = Callable[[ContextoGuarda, Mapping[str, Any]], RetornoPredicad
 class _AcumuladorJulgamento:
     apontamentos: list[Apontamento]
     nao_julgados: list[str]
+    itens_catraca: list[str]
     inconclusivo_catraca: bool = False
     inconclusivo_fora_catraca: bool = False
     tem_bloqueante: bool = False
@@ -252,6 +254,8 @@ def _julgar_item(
             acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
         elif elem.na_catraca and item_id in catraca.itens:
             acum.inconclusivo_catraca = True
+            if item_id not in acum.itens_catraca:
+                acum.itens_catraca.append(item_id)
             acum.apontamentos.append(_apontamento_do_achado(elem, item, nome_pred, severidade_forcada="aviso"))
         else:
             ap = _apontamento_do_achado(elem, item, nome_pred)
@@ -269,7 +273,7 @@ def julgar_esteira(
     corpo = str(lista.get("corpo") or "")
     catraca = ler_catraca(corpo)
     ctx_efetivo = ctx if ctx.corpo_gabarito else replace(ctx, corpo_gabarito=corpo)
-    acum = _AcumuladorJulgamento(apontamentos=[], nao_julgados=[])
+    acum = _AcumuladorJulgamento(apontamentos=[], nao_julgados=[], itens_catraca=[])
 
     for item in lista.get("itens", []):
         _julgar_item(item, ctx_efetivo, predicados, catraca, acum)
@@ -283,6 +287,7 @@ def julgar_esteira(
         and ctx_efetivo.hoje <= catraca.data_fim
     )
     data_fim_str = catraca.data_fim.isoformat() if catraca_vigente and catraca.data_fim else ""
+    itens_cat = tuple(acum.itens_catraca) if catraca_vigente else ()
 
     return ResultadoEsteira(
         apontamentos=tuple(acum.apontamentos),
@@ -290,4 +295,5 @@ def julgar_esteira(
         inconclusivo=inconclusivo,
         marca_catraca=catraca_vigente,
         data_fim=data_fim_str,
+        itens_catraca=itens_cat,
     )

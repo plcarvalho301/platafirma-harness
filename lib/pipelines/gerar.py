@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -71,6 +72,7 @@ def _extrair_atos_descricao(descricao: str) -> frozenset[str]:
         atos.add(limpo.split(" ", 1)[0])
     return frozenset(atos)
 
+
 SAIDA_OK = 0
 SAIDA_DEPENDENCIA = 3
 SAIDA_RECUSA = 4
@@ -81,6 +83,19 @@ _GRAFIA_ANTIGA_VEREDITO: dict[str, str] = {
     "nao_sei_na_catraca": "nao-sei-na-catraca",
 }
 _RE_PLACEHOLDER = re.compile(r"\{([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)?)\}")
+_CHECAR_TIPO_JSON: dict[str, Callable[[Any], bool]] = {
+    "object": lambda x: isinstance(x, dict),
+    "array": lambda x: isinstance(x, list),
+    "string": lambda x: isinstance(x, str),
+    "boolean": lambda x: isinstance(x, bool),
+    "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
+}
+
+FornadaFichario = str | Mapping[str, str]
+LeitorFichario = Callable[
+    [],
+    tuple[FornadaFichario, dict[str, dict[str, Any]], dict[str, dict[str, Any]]],
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,11 +129,37 @@ class ArtefatoCompilado:
     fornada: str
 
 
+@dataclass(frozen=True, slots=True)
+class _ContextoEsquema:
+    """Contexto imutável da validação de um documento contra o esquema JSON."""
+
+    slug: str
+    raiz_esquema: Mapping[str, Any]
+    bruto_raiz: Mapping[str, Any]
+
+    def onde(self, trilha: tuple[str | int, ...]) -> str:
+        return _onde_esquema(trilha, self.bruto_raiz)
+
+
 def _resolver_ref(raiz: Mapping[str, Any], ref: str) -> Mapping[str, Any]:
     alvo: Any = raiz
     for parte in ref.removeprefix("#/").split("/"):
         alvo = alvo[parte]
     return alvo
+
+
+def _onde_guarda_na_trilha(
+    inst: Any,
+    trilha: tuple[str | int, ...],
+    pos: int,
+) -> tuple[str | None, int]:
+    if pos + 1 < len(trilha) and trilha[pos] == "guardas" and isinstance(trilha[pos + 1], int):
+        g_idx = int(trilha[pos + 1])
+        guardas = inst.get("guardas") if isinstance(inst, dict) else None
+        g_obj = guardas[g_idx] if isinstance(guardas, list) and g_idx < len(guardas) else None
+        id_g = g_obj.get("id") if isinstance(g_obj, dict) and isinstance(g_obj.get("id"), str) else f"#{g_idx}"
+        return f"guarda:{id_g}", pos + 2
+    return None, pos
 
 
 def _onde_esquema(trilha: tuple[str | int, ...], bruto_raiz: Mapping[str, Any]) -> str:
@@ -132,80 +173,98 @@ def _onde_esquema(trilha: tuple[str | int, ...], bruto_raiz: Mapping[str, Any]) 
             inst = instrucoes[idx] if isinstance(instrucoes, list) and idx < len(instrucoes) else None
             id_inst = inst.get("id") if isinstance(inst, dict) and isinstance(inst.get("id"), str) else f"#{idx}"
             partes.append(f"instrucao:{id_inst}")
-            i += 2
-            if i + 1 < len(trilha) and trilha[i] == "guardas" and isinstance(trilha[i + 1], int):
-                g_idx = int(trilha[i + 1])
-                guardas = inst.get("guardas") if isinstance(inst, dict) else None
-                g_obj = guardas[g_idx] if isinstance(guardas, list) and g_idx < len(guardas) else None
-                id_g = g_obj.get("id") if isinstance(g_obj, dict) and isinstance(g_obj.get("id"), str) else f"#{g_idx}"
-                partes.append(f"guarda:{id_g}")
-                i += 2
+            parte_guarda, i = _onde_guarda_na_trilha(inst, trilha, i + 2)
+            if parte_guarda is not None:
+                partes.append(parte_guarda)
             continue
         partes.append(f"[{seg}]" if isinstance(seg, int) else str(seg))
         i += 1
     return "/".join(partes) if partes else "raiz"
 
 
-def _validar_no(
-    slug: str,
+def _validar_escalar_no(
+    ctx: _ContextoEsquema,
+    tipo: str,
     instancia: Any,
     sub: Mapping[str, Any],
-    raiz_esquema: Mapping[str, Any],
-    bruto_raiz: Mapping[str, Any],
+    trilha: tuple[str | int, ...],
+) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    onde = ctx.onde(trilha)
+    if "const" in sub and instancia != sub["const"]:
+        erros.append(ErroCompilacaoItem(ctx.slug, onde, f"const:{sub['const']}", f"esperado {sub['const']!r}, recebido {instancia!r}"))
+    if "enum" in sub and instancia not in sub["enum"]:
+        erros.append(ErroCompilacaoItem(ctx.slug, onde, "enum", f"valor {instancia!r} fora de {sub['enum']!r}"))
+    if tipo == "string":
+        if "minLength" in sub and len(instancia) < int(sub["minLength"]):
+            erros.append(ErroCompilacaoItem(ctx.slug, onde, f"minLength:{sub['minLength']}", f"texto muito curto: {instancia!r}"))
+        if "pattern" in sub and re.fullmatch(str(sub["pattern"]), instancia) is None:
+            erros.append(ErroCompilacaoItem(ctx.slug, onde, f"pattern:{sub['pattern']}", f"valor {instancia!r} fora do padrão"))
+    elif tipo == "integer" and "minimum" in sub and instancia < int(sub["minimum"]):
+        erros.append(ErroCompilacaoItem(ctx.slug, onde, f"minimum:{sub['minimum']}", f"inteiro {instancia} < {sub['minimum']}"))
+    return erros
+
+
+def _validar_array_no(
+    ctx: _ContextoEsquema,
+    instancia: list[Any],
+    sub: Mapping[str, Any],
+    trilha: tuple[str | int, ...],
+) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    if "minItems" in sub and len(instancia) < int(sub["minItems"]):
+        erros.append(ErroCompilacaoItem(ctx.slug, ctx.onde(trilha), f"minItems:{sub['minItems']}", f"lista vazia ou abaixo de {sub['minItems']}"))
+    esquema_item = sub.get("items")
+    if isinstance(esquema_item, Mapping):
+        for idx, elem in enumerate(instancia):
+            erros.extend(_validar_no(ctx, elem, esquema_item, (*trilha, idx)))
+    return erros
+
+
+def _validar_objeto_no(
+    ctx: _ContextoEsquema,
+    instancia: dict[str, Any],
+    sub: Mapping[str, Any],
+    trilha: tuple[str | int, ...],
+) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    props = sub.get("properties") or {}
+    for obrig in sub.get("required") or ():
+        if obrig not in instancia:
+            erros.append(ErroCompilacaoItem(ctx.slug, ctx.onde((*trilha, obrig)), f"required:{obrig}", f"campo obrigatório '{obrig}' ausente"))
+    if sub.get("additionalProperties") is False:
+        for ch in sorted(instancia):
+            if ch not in props:
+                erros.append(ErroCompilacaoItem(ctx.slug, ctx.onde((*trilha, ch)), "additionalProperties:false", f"chave não permitida '{ch}'"))
+    for ch, val in instancia.items():
+        if ch in props:
+            erros.extend(_validar_no(ctx, val, props[ch], (*trilha, ch)))
+    return erros
+
+
+def _validar_no(
+    ctx: _ContextoEsquema,
+    instancia: Any,
+    sub: Mapping[str, Any],
     trilha: tuple[str | int, ...],
 ) -> list[ErroCompilacaoItem]:
     if "$ref" in sub:
-        return _validar_no(slug, instancia, _resolver_ref(raiz_esquema, str(sub["$ref"])), raiz_esquema, bruto_raiz, trilha)
+        return _validar_no(ctx, instancia, _resolver_ref(ctx.raiz_esquema, str(sub["$ref"])), trilha)
     if "oneOf" in sub:
-        ramos = [_validar_no(slug, instancia, r, raiz_esquema, bruto_raiz, trilha) for r in sub["oneOf"]]
+        ramos = [_validar_no(ctx, instancia, r, trilha) for r in sub["oneOf"]]
         if sum(1 for r in ramos if not r) == 1:
             return []
-        return [ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), "oneOf", f"valor fora de oneOf: {instancia!r}")]
+        return [ErroCompilacaoItem(ctx.slug, ctx.onde(trilha), "oneOf", f"valor fora de oneOf: {instancia!r}")]
 
     tipo = str(sub.get("type") or "")
-    checar_tipo: dict[str, Callable[[Any], bool]] = {
-        "object": lambda x: isinstance(x, dict),
-        "array": lambda x: isinstance(x, list),
-        "string": lambda x: isinstance(x, str),
-        "boolean": lambda x: isinstance(x, bool),
-        "integer": lambda x: isinstance(x, int) and not isinstance(x, bool),
-    }
-    if tipo in checar_tipo and not checar_tipo[tipo](instancia):
-        return [ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), f"type:{tipo}", f"esperado {tipo}, recebido {type(instancia).__name__}")]
+    if tipo in _CHECAR_TIPO_JSON and not _CHECAR_TIPO_JSON[tipo](instancia):
+        return [ErroCompilacaoItem(ctx.slug, ctx.onde(trilha), f"type:{tipo}", f"esperado {tipo}, recebido {type(instancia).__name__}")]
 
-    erros: list[ErroCompilacaoItem] = []
-    if "const" in sub and instancia != sub["const"]:
-        erros.append(ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), f"const:{sub['const']}", f"esperado {sub['const']!r}, recebido {instancia!r}"))
-    if "enum" in sub and instancia not in sub["enum"]:
-        erros.append(ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), "enum", f"valor {instancia!r} fora de {sub['enum']!r}"))
-
-    if tipo == "string":
-        if "minLength" in sub and len(instancia) < int(sub["minLength"]):
-            erros.append(ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), f"minLength:{sub['minLength']}", f"texto muito curto: {instancia!r}"))
-        if "pattern" in sub and re.fullmatch(str(sub["pattern"]), instancia) is None:
-            erros.append(ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), f"pattern:{sub['pattern']}", f"valor {instancia!r} fora do padrão"))
-    elif tipo == "integer":
-        if "minimum" in sub and instancia < int(sub["minimum"]):
-            erros.append(ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), f"minimum:{sub['minimum']}", f"inteiro {instancia} < {sub['minimum']}"))
-    elif tipo == "array":
-        if "minItems" in sub and len(instancia) < int(sub["minItems"]):
-            erros.append(ErroCompilacaoItem(slug, _onde_esquema(trilha, bruto_raiz), f"minItems:{sub['minItems']}", f"lista vazia ou abaixo de {sub['minItems']}"))
-        esquema_item = sub.get("items")
-        if isinstance(esquema_item, Mapping):
-            for idx, elem in enumerate(instancia):
-                erros.extend(_validar_no(slug, elem, esquema_item, raiz_esquema, bruto_raiz, (*trilha, idx)))
+    erros = _validar_escalar_no(ctx, tipo, instancia, sub, trilha)
+    if tipo == "array":
+        erros.extend(_validar_array_no(ctx, instancia, sub, trilha))
     elif tipo == "object":
-        props = sub.get("properties") or {}
-        for obrig in sub.get("required") or ():
-            if obrig not in instancia:
-                erros.append(ErroCompilacaoItem(slug, _onde_esquema((*trilha, obrig), bruto_raiz), f"required:{obrig}", f"campo obrigatório '{obrig}' ausente"))
-        if sub.get("additionalProperties") is False:
-            for ch in sorted(instancia):
-                if ch not in props:
-                    erros.append(ErroCompilacaoItem(slug, _onde_esquema((*trilha, ch), bruto_raiz), "additionalProperties:false", f"chave não permitida '{ch}'"))
-        for ch, val in instancia.items():
-            if ch in props:
-                erros.extend(_validar_no(slug, val, props[ch], raiz_esquema, bruto_raiz, (*trilha, ch)))
+        erros.extend(_validar_objeto_no(ctx, instancia, sub, trilha))
     return erros
 
 
@@ -404,6 +463,26 @@ def _validar_semantica_pipeline(slug: str, dados: Mapping[str, Any]) -> list[Err
     return erros
 
 
+def _validar_guardas_verbos(
+    slug: str,
+    inst: Mapping[str, Any],
+    onde_inst: str,
+    verbos: Mapping[str, frozenset[str]],
+) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    for g in inst.get("guardas") or ():
+        if not isinstance(g, Mapping):
+            continue
+        gid = str(g.get("id") or "?")
+        onde_g = f"{onde_inst}/guarda:{gid}"
+        g_verbo = str(g.get("verbo") or "")
+        if g_verbo not in verbos:
+            erros.append(ErroCompilacaoItem(slug, onde_g, "verbo-registrado", f"verbo '{g_verbo}' da guarda ausente em registro/porta.yaml"))
+        elif "verificar" not in verbos[g_verbo] and "ler" not in verbos[g_verbo]:
+            erros.append(ErroCompilacaoItem(slug, onde_g, "ato-declarado-no-verbo", f"verbo '{g_verbo}' da guarda não declara 'verificar' nem 'ler'"))
+    return erros
+
+
 def _validar_registro_verbos(
     slug: str,
     dados: Mapping[str, Any],
@@ -419,8 +498,7 @@ def _validar_registro_verbos(
     for inst in dados.get("instrucoes") or ():
         if not isinstance(inst, Mapping):
             continue
-        id_inst = str(inst.get("id") or "?")
-        onde_inst = f"instrucao:{id_inst}"
+        onde_inst = f"instrucao:{inst.get('id') or '?'}"
         verbo = str(inst.get("verbo") or "")
         ato = str(inst.get("ato") or "")
         if verbo in VERBOS_SUBSTRATO_EXTERNO:
@@ -429,17 +507,7 @@ def _validar_registro_verbos(
             erros.append(ErroCompilacaoItem(slug, onde_inst, "verbo-registrado", f"verbo '{verbo}' ausente em registro/porta.yaml"))
         elif ato not in verbos[verbo]:
             erros.append(ErroCompilacaoItem(slug, onde_inst, "ato-declarado-no-verbo", f"ato '{ato}' não declarado no verbo '{verbo}'"))
-
-        for g in inst.get("guardas") or ():
-            if not isinstance(g, Mapping):
-                continue
-            gid = str(g.get("id") or "?")
-            onde_g = f"{onde_inst}/guarda:{gid}"
-            g_verbo = str(g.get("verbo") or "")
-            if g_verbo not in verbos:
-                erros.append(ErroCompilacaoItem(slug, onde_g, "verbo-registrado", f"verbo '{g_verbo}' da guarda ausente em registro/porta.yaml"))
-            elif "verificar" not in verbos[g_verbo] and "ler" not in verbos[g_verbo]:
-                erros.append(ErroCompilacaoItem(slug, onde_g, "ato-declarado-no-verbo", f"verbo '{g_verbo}' da guarda não declara 'verificar' nem 'ler'"))
+        erros.extend(_validar_guardas_verbos(slug, inst, onde_inst, verbos))
     return erros
 
 
@@ -449,7 +517,20 @@ def _calcular_digest_corpo(dados: Mapping[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(canonico).hexdigest()
 
 
-def _consultar_fichario_olaria(env: Mapping[str, str]) -> tuple[str, dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+def _extrair_mapa_fichas(resp: Mapping[str, Any], prefixo: str) -> dict[str, dict[str, Any]]:
+    mapa: dict[str, dict[str, Any]] = {}
+    for f in resp.get("fichas") or ():
+        if isinstance(f, Mapping):
+            chave_f = str(f.get("chave") or f.get("slug") or "")
+            slug = chave_f.removeprefix(prefixo)
+            if slug:
+                mapa[slug] = dict(f)
+    return mapa
+
+
+def _consultar_fichario_olaria(
+    env: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     amb = dict(env)
     url = (_ler_segredo("OLARIA_URL", amb) or OLARIA_URL_PADRAO).strip()
     chave = _ler_segredo("OLARIA_CHAVE", amb)
@@ -458,39 +539,130 @@ def _consultar_fichario_olaria(env: Mapping[str, str]) -> tuple[str, dict[str, d
     resp_pip = _consultar_classe("pipeline", url, chave)
     resp_cfg = _consultar_classe("configuracao", url, chave)
 
-    pipelines: dict[str, dict[str, Any]] = {}
-    fornada_ficha = ""
-    for f in resp_pip.get("fichas") or ():
-        if isinstance(f, Mapping):
-            chave_f = str(f.get("chave") or f.get("slug") or "")
-            slug = chave_f.removeprefix("pipeline:")
-            if slug:
-                pipelines[slug] = dict(f)
-                if not fornada_ficha and f.get("versao"):
-                    fornada_ficha = str(f["versao"])
+    pipelines = _extrair_mapa_fichas(resp_pip, "pipeline:")
+    configs = _extrair_mapa_fichas(resp_cfg, "configuracao:")
+    fornada_olaria = str(resp_pip.get("fornada") or resp_cfg.get("fornada") or "").strip()
 
-    configs: dict[str, dict[str, Any]] = {}
-    for f in resp_cfg.get("fichas") or ():
-        if isinstance(f, Mapping):
-            chave_f = str(f.get("chave") or f.get("slug") or "")
-            slug = chave_f.removeprefix("configuracao:")
-            if slug:
-                configs[slug] = dict(f)
-                if not fornada_ficha and f.get("versao"):
-                    fornada_ficha = str(f["versao"])
+    fornadas: dict[str, str] = {}
+    for slug, ficha_pip in pipelines.items():
+        versao_pip = str(ficha_pip.get("versao") or "").strip()
+        versao_cfg = str((configs.get(slug) or {}).get("versao") or "").strip()
+        fornadas[slug] = fornada_olaria or versao_pip or versao_cfg or "desconhecida"
 
-    fornada = str(resp_pip.get("fornada") or resp_cfg.get("fornada") or fornada_ficha or "desconhecida")
-    return fornada, pipelines, configs
+    return fornadas, pipelines, configs
+
+
+def _resolver_fornada_pipeline(
+    slug: str,
+    fornada_lida: FornadaFichario,
+    ficha_pip: Mapping[str, Any],
+    ficha_cfg: Mapping[str, Any] | None,
+) -> str:
+    if isinstance(fornada_lida, Mapping):
+        por_slug = str(fornada_lida.get(slug) or "").strip()
+        if por_slug:
+            return por_slug
+    elif isinstance(fornada_lida, str) and fornada_lida.strip():
+        return fornada_lida.strip()
+    versao_pip = str(ficha_pip.get("versao") or "").strip()
+    versao_cfg = str((ficha_cfg or {}).get("versao") or "").strip()
+    return versao_pip or versao_cfg or "desconhecida"
 
 
 def _caminho_fonte_config(slug: str, ficha_cfg: Mapping[str, Any] | None, arvore: Path) -> Path:
     if isinstance(ficha_cfg, Mapping):
         dados_f = ficha_cfg.get("dados") if isinstance(ficha_cfg.get("dados"), Mapping) else ficha_cfg
-        cam = str(dados_f.get("caminho") or "").strip()
+        bruto_cam = dados_f.get("caminho")
+        if isinstance(bruto_cam, list) and len(bruto_cam) == 1:
+            bruto_cam = bruto_cam[0]
+        cam = str(bruto_cam or "").strip() if not isinstance(bruto_cam, list) else ""
         if cam:
             p = Path(cam)
             return p if p.is_absolute() else (arvore / p)
     return arvore / "registro" / "pipelines" / "fontes" / f"{slug}.yaml"
+
+
+def _gravar_artefato_yaml(destino: Path, corpo: Mapping[str, Any]) -> None:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    payload = yaml.safe_dump(dict(corpo), allow_unicode=True, sort_keys=False).encode("utf-8")
+    fd, caminho_tmp = tempfile.mkstemp(dir=destino.parent, prefix=f".{destino.stem}.")
+    try:
+        os.write(fd, payload)
+        os.fsync(fd)
+        os.fchmod(fd, 0o644)
+    finally:
+        os.close(fd)
+    os.replace(caminho_tmp, destino)
+
+
+@dataclass(frozen=True, slots=True)
+class _InsumosCompilacao:
+    """Insumos compartilhados na compilação de todos os pipelines de uma árvore."""
+
+    arvore_real: Path
+    esquema: Mapping[str, Any]
+    verbos: Mapping[str, frozenset[str]]
+    fornada_lida: FornadaFichario
+    fichas_pipeline: Mapping[str, Mapping[str, Any]]
+    fichas_config: Mapping[str, Mapping[str, Any]]
+    slugs_fontes: frozenset[str]
+    sha: str
+    compilado_em: str
+
+
+def _compilar_um_pipeline(
+    slug: str,
+    insumos: _InsumosCompilacao,
+) -> tuple[list[ErroCompilacaoItem], tuple[str, dict[str, Any], str, str] | None]:
+    if slug not in insumos.fichas_pipeline:
+        return (
+            [ErroCompilacaoItem(slug, "fichario", "ficha-pipeline-existente", f"arquivo fonte '{slug}.yaml' sem ficha pipeline:{slug} no fichário")],
+            None,
+        )
+    ficha_pip = insumos.fichas_pipeline[slug]
+    ficha_cfg = insumos.fichas_config.get(slug)
+    if ficha_cfg is None and slug not in insumos.slugs_fontes:
+        # Regra ficha-configuracao-existente suspensa por ordem do dono até a feature #4420
+        # subir as fichas configuracao:<slug> no fichário.
+        return [], None
+
+    arq_fonte = _caminho_fonte_config(slug, ficha_cfg, insumos.arvore_real)
+    if not arq_fonte.is_file():
+        return (
+            [ErroCompilacaoItem(slug, "configuracao", "arquivo-configuracao-existente", f"arquivo '{arq_fonte}' não encontrado")],
+            None,
+        )
+
+    try:
+        bruto = yaml.safe_load(arq_fonte.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        return [ErroCompilacaoItem(slug, "sintaxe", "yaml-valido", str(exc))], None
+
+    if not isinstance(bruto, dict):
+        return [ErroCompilacaoItem(slug, "raiz", "type:object", "configuração de pipeline deve ser mapeamento YAML")], None
+
+    fornada_slug = _resolver_fornada_pipeline(slug, insumos.fornada_lida, ficha_pip, ficha_cfg)
+    compilado = dict(bruto)
+    compilado["versao_esquema"] = VERSAO_ESQUEMA
+    digest = _calcular_digest_corpo(compilado)
+    compilado["procedencia"] = {
+        "ficha": f"pipeline:{slug}",
+        "configuracao": f"configuracao:{slug}",
+        "fornada": fornada_slug,
+        "sha": insumos.sha,
+        "compilado_em": insumos.compilado_em,
+        "digest": digest,
+    }
+
+    ctx = _ContextoEsquema(slug=slug, raiz_esquema=insumos.esquema, bruto_raiz=compilado)
+    erros_item = _validar_no(ctx, compilado, insumos.esquema, ())
+    if compilado.get("pipeline") != slug:
+        erros_item.append(ErroCompilacaoItem(slug, "pipeline", "identidade-do-pipeline", f"campo pipeline='{compilado.get('pipeline')}' diverge de '{slug}'"))
+    erros_item.extend(_validar_semantica_pipeline(slug, compilado))
+    erros_item.extend(_validar_registro_verbos(slug, compilado, insumos.verbos))
+    if erros_item:
+        return erros_item, None
+    return [], (slug, compilado, digest, fornada_slug)
 
 
 def compilar_pipelines(
@@ -499,92 +671,47 @@ def compilar_pipelines(
     sha: str,
     saida_dir: Path | None = None,
     ensaio: bool = False,
-    agora_iso: str | None = None,
-    consultar_fichario: Callable[[], tuple[str, dict[str, dict[str, Any]], dict[str, dict[str, Any]]]] | None = None,
+    consultar_fichario: LeitorFichario | None = None,
 ) -> list[ArtefatoCompilado]:
     """Valida todas as configurações de pipeline e compila `registro/pipelines/<slug>.yaml`."""
     arvore_real = Path(arvore).resolve()
-    esquema_path = arvore_real / "registro" / "esquemas" / "pipeline.schema.json"
-    porta_yaml = arvore_real / "registro" / "porta.yaml"
-    fontes_dir = arvore_real / "registro" / "pipelines" / "fontes"
-    destino_dir = Path(saida_dir) if saida_dir is not None else (arvore_real / "registro" / "pipelines")
-
-    esquema = json.loads(esquema_path.read_text(encoding="utf-8"))
-    verbos = _carregar_mapa_verbos(porta_yaml)
+    esquema = json.loads((arvore_real / "registro" / "esquemas" / "pipeline.schema.json").read_text(encoding="utf-8"))
+    verbos = _carregar_mapa_verbos(arvore_real / "registro" / "porta.yaml")
     leitor_fichario = consultar_fichario or (lambda: _consultar_fichario_olaria(os.environ))
-    fornada, fichas_pipeline, fichas_config = leitor_fichario()
+    fornada_lida, fichas_pipeline, fichas_config = leitor_fichario()
+
+    fontes_dir = arvore_real / "registro" / "pipelines" / "fontes"
+    slugs_fontes = frozenset(p.stem for p in sorted(fontes_dir.glob("*.yaml"))) if fontes_dir.is_dir() else frozenset()
+    insumos = _InsumosCompilacao(
+        arvore_real=arvore_real,
+        esquema=esquema,
+        verbos=verbos,
+        fornada_lida=fornada_lida,
+        fichas_pipeline=fichas_pipeline,
+        fichas_config=fichas_config,
+        slugs_fontes=slugs_fontes,
+        sha=sha,
+        compilado_em=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
 
     erros: list[ErroCompilacaoItem] = []
-    slugs_fontes = (
-        {p.stem for p in sorted(fontes_dir.glob("*.yaml"))}
-        if fontes_dir.is_dir()
-        else set()
-    )
-    todos_slugs = sorted(set(fichas_pipeline) | slugs_fontes)
-    prontos: list[tuple[str, dict[str, Any], str]] = []
-    compilado_em = agora_iso or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    for slug in todos_slugs:
-        if slug not in fichas_pipeline:
-            erros.append(ErroCompilacaoItem(slug, "fichario", "ficha-pipeline-existente", f"arquivo fonte '{slug}.yaml' sem ficha pipeline:{slug} no fichário"))
-            continue
-        ficha_cfg = fichas_config.get(slug)
-        if ficha_cfg is None and slug not in slugs_fontes:
-            # Regra ficha-configuracao-existente suspensa por ordem do dono até a feature #4420
-            # subir as fichas configuracao:<slug> no fichário.
-            continue
-
-        arq_fonte = _caminho_fonte_config(slug, ficha_cfg, arvore_real)
-        if not arq_fonte.is_file():
-            erros.append(ErroCompilacaoItem(slug, "configuracao", "arquivo-configuracao-existente", f"arquivo '{arq_fonte}' não encontrado"))
-            continue
-
-        try:
-            bruto = yaml.safe_load(arq_fonte.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as exc:
-            erros.append(ErroCompilacaoItem(slug, "sintaxe", "yaml-valido", str(exc)))
-            continue
-
-        if not isinstance(bruto, dict):
-            erros.append(ErroCompilacaoItem(slug, "raiz", "type:object", "configuração de pipeline deve ser mapeamento YAML"))
-            continue
-
-        compilado = dict(bruto)
-        compilado["versao_esquema"] = VERSAO_ESQUEMA
-        digest = _calcular_digest_corpo(compilado)
-        compilado["procedencia"] = {
-            "ficha": f"pipeline:{slug}",
-            "configuracao": f"configuracao:{slug}",
-            "fornada": fornada,
-            "sha": sha,
-            "compilado_em": compilado_em,
-            "digest": digest,
-        }
-
-        erros_item = _validar_no(slug, compilado, esquema, esquema, compilado, ())
-        if compilado.get("pipeline") != slug:
-            erros_item.append(ErroCompilacaoItem(slug, "pipeline", "identidade-do-pipeline", f"campo pipeline='{compilado.get('pipeline')}' diverge de '{slug}'"))
-        erros_item.extend(_validar_semantica_pipeline(slug, compilado))
-        erros_item.extend(_validar_registro_verbos(slug, compilado, verbos))
-
-        if erros_item:
-            erros.extend(erros_item)
-        else:
-            prontos.append((slug, compilado, digest))
+    prontos: list[tuple[str, dict[str, Any], str, str]] = []
+    for slug in sorted(set(fichas_pipeline) | slugs_fontes):
+        erros_slug, pronto = _compilar_um_pipeline(slug, insumos)
+        erros.extend(erros_slug)
+        if pronto is not None:
+            prontos.append(pronto)
 
     if erros:
         raise ErroCompilacaoPipeline(erros)
 
+    destino_dir = Path(saida_dir) if saida_dir is not None else (arvore_real / "registro" / "pipelines")
     compilados: list[ArtefatoCompilado] = []
-    if not ensaio and prontos:
-        destino_dir.mkdir(parents=True, exist_ok=True)
-    for slug, corpo, digest in prontos:
+    for slug, corpo, digest, fornada_slug in prontos:
         alvo = destino_dir / f"{slug}.yaml"
         if not ensaio:
-            tmp = destino_dir / f".{slug}.yaml.tmp.{os.getpid()}"
-            tmp.write_text(yaml.safe_dump(corpo, allow_unicode=True, sort_keys=False), encoding="utf-8")
-            os.replace(tmp, alvo)
-        compilados.append(ArtefatoCompilado(slug=slug, caminho=alvo, digest=digest, fornada=fornada))
+            _gravar_artefato_yaml(alvo, corpo)
+        compilados.append(ArtefatoCompilado(slug=slug, caminho=alvo, digest=digest, fornada=fornada_slug))
     return compilados
 
 
