@@ -1,3 +1,4 @@
+# sobre: componente:verbo-release
 # verifica: politica:0012
 """Provas executáveis da Política 0012 — a produção lê pelo leitor, do banco ou da projeção.
 
@@ -24,6 +25,7 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -277,7 +279,8 @@ def _criar_arvore_harness_completa(base: Path) -> Path:
         arvore / "registro" / "esquemas" / "pipeline.schema.json",
     )
     shutil.copy2(RAIZ_HARNESS / "registro" / "verbos" / "mesa.yaml", arvore / "registro" / "verbos" / "mesa.yaml")
-    shutil.copy2(RAIZ_HARNESS / "lib" / "projecoes" / "compilador.py", arvore / "lib" / "projecoes" / "compilador.py")
+    # copyfile, e não copy2: na árvore materializada da release o arquivo é só leitura, e a cena da fornada o edita
+    shutil.copyfile(RAIZ_HARNESS / "lib" / "projecoes" / "compilador.py", arvore / "lib" / "projecoes" / "compilador.py")
 
     porta_min = {
         "verbos": {
@@ -693,3 +696,55 @@ def test_acervo_stack_sem_uso() -> None:
             check=False,
         )
         assert proc.returncode == 2, f"acervo stack {ato} deveria sair 2, saiu {proc.returncode}"
+
+
+class _ErroModoBiblioteca(Exception):
+    """O erro de transporte do cliente do leitor em modo biblioteca (`leitura.cliente.ErroClienteLeitor`)."""
+
+
+def test_modo_biblioteca(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sem soquete, o compilador lê por um leitor em processo; a queda desse modo herda current com aviso."""
+    monkeypatch.setenv("PF_LEITOR_SOCKET", str(tmp_path / "sem-soquete.sock"))
+    import socket as mod_socket
+
+    def _sem_soquete(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("o modo biblioteca não abre soquete")
+
+    monkeypatch.setattr(mod_socket, "socket", _sem_soquete)
+
+    raiz = tmp_path / "projecoes"
+    res = compilar_projecoes(
+        raiz=raiz,
+        revisao="bib-1",
+        leitor=_LeitorFalso("fornada-bib", _fichas_exemplo()),
+        ativar=True,
+        incluir_compostos=False,
+        compilado_em="2026-11-29T15:00:00Z",
+    )
+    assert res.compilada is True
+    assert res.ativada is True
+    assert ler_manifesto(raiz)["fornada"] == "fornada-bib"
+
+    # O cliente em modo biblioteca levanta o erro do pacote `leitura`: é transporte, e a promoção herda current.
+    pacote = types.ModuleType("leitura")
+    cliente = types.ModuleType("leitura.cliente")
+    cliente.ErroClienteLeitor = _ErroModoBiblioteca  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "leitura", pacote)
+    monkeypatch.setitem(sys.modules, "leitura.cliente", cliente)
+
+    class _BibliotecaSemCredencial:
+        def ler_fichas_da_classe(self, _ctx: Any, classe: str) -> dict[str, Any]:
+            raise _ErroModoBiblioteca(f"credencial de banco indisponível no modo biblioteca ({classe})")
+
+    herdada = compilar_projecoes(
+        raiz=raiz,
+        revisao="bib-2",
+        leitor=_BibliotecaSemCredencial(),
+        ativar=True,
+        incluir_compostos=False,
+    )
+    assert herdada.herdada is True
+    assert herdada.digest == res.digest
+    assert "fornada-bib" in herdada.aviso
+    assert os.readlink(raiz / "current") == res.digest
+
