@@ -19,13 +19,19 @@ PRAZO_CHAMADA = 5.0
 FOLGA_LEITURA = 1.0
 BLOCO_LEITURA = 65536
 SQL = Path(__file__).resolve().parents[1] / "busca" / "sql"
-_REGISTRO = Path(__file__).resolve().parents[2] / "registro" / "bancos.json"
+def _caminho_projecao_bancos() -> Path:
+    proj = os.getenv("PF_PROJECOES_DIR") or str(
+        Path(os.getenv("PF_RELEASE_RAIZ") or "/opt/platafirma") / "projecoes"
+    )
+    return Path(proj) / "current" / "bancos.json"
+
+
 _REGRA = "verbo:busca §A conexão e o retrato"
 
 
 def registro_do_banco(banco: str = BANCO) -> dict[str, Any]:
-    """Lê a entrada do banco em registro/bancos.json."""
-    arq = Path(os.getenv("PF_BUSCA_BANCOS") or _REGISTRO)
+    """Lê a entrada do banco na projeção `projecoes/current/bancos.json` (política 0012)."""
+    arq = Path(os.getenv("PF_BUSCA_BANCOS") or _caminho_projecao_bancos())
     try:
         dados = json.loads(arq.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -35,9 +41,20 @@ def registro_do_banco(banco: str = BANCO) -> dict[str, Any]:
             onde="registro de bancos",
             recebido=str(arq),
             regra=_REGRA,
-            cura="o registro de bancos do harness não se lê",
+            cura="a projeção de bancos do harness não se lê",
         ) from None
-    info = dados.get(banco)
+    if isinstance(dados, dict) and isinstance(dados.get("procedencia"), dict):
+        if dados["procedencia"].get("versao_formato") != 1:
+            raise Recusa(
+                3,
+                "banco-indisponivel",
+                onde="registro de bancos",
+                recebido=str(arq),
+                regra=_REGRA,
+                cura="versao_formato desconhecida na projeção de bancos",
+            )
+    mapa = dados.get("bancos") if isinstance(dados, dict) and isinstance(dados.get("bancos"), dict) else dados
+    info = mapa.get(banco) if isinstance(mapa, dict) else None
     if not isinstance(info, dict) or not info.get("conteiner") or not info.get("base"):
         raise Recusa(
             3,

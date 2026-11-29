@@ -122,36 +122,60 @@ def _servidor_olaria_http(
     respostas_por_classe: dict[str, dict[str, Any]],
     chave_esperada: str = CHAVE_OLARIA_TESTE,
 ) -> Iterator[str]:
-    class _Handler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            if self.path != "/ler" or self.headers.get("X-Olaria-Chave") != chave_esperada:
-                self.send_response(403)
-                self.end_headers()
-                return
-            tamanho = int(self.headers.get("Content-Length") or "0")
-            pedido = json.loads(self.rfile.read(tamanho).decode("utf-8"))
-            classe = str(pedido.get("classe") or "")
-            dados_yaml = respostas_por_classe.get(classe, {"fichas": []})
-            corpo = json.dumps({"yaml": yaml.safe_dump(dados_yaml, allow_unicode=True)}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(corpo)))
-            self.end_headers()
-            self.wfile.write(corpo)
+    """Servidor AF_UNIX mínimo do leitor único (`ler_fichas_da_classe`, protocolo v1)."""
+    del chave_esperada
+    import socket
+    import tempfile
 
-        def log_message(self, format: str, *args: Any) -> None:
-            return
+    if str(HARNESS_ROOT / "lib") not in sys.path:
+        sys.path.insert(0, str(HARNESS_ROOT / "lib"))
+    from cliente_io.quadro import enviar_quadro_json, receber_quadro_json
 
-    servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    porta = servidor.server_address[1]
-    fio = threading.Thread(target=servidor.serve_forever, daemon=True)
+    tmp_dir = tempfile.mkdtemp(prefix="pf-leitor-test-")
+    sock_path = os.path.join(tmp_dir, "leitor.sock")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(sock_path)
+    srv.listen(8)
+    srv.settimeout(0.1)
+    parar = threading.Event()
+
+    def _loop() -> None:
+        while not parar.is_set():
+            try:
+                conn, _ = srv.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            try:
+                pedido = receber_quadro_json(conn)
+                classe = str(pedido.get("classe") or "")
+                dados_yaml = respostas_por_classe.get(classe, {"fichas": []})
+                fornada = str(dados_yaml.get("fornada") or "")
+                enviar_quadro_json(
+                    conn,
+                    {
+                        "ok": True,
+                        "forma": "ler_fichas_da_classe",
+                        "classe": classe,
+                        "versao": fornada,
+                        "yaml": yaml.safe_dump(dados_yaml, allow_unicode=True),
+                    },
+                )
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+    fio = threading.Thread(target=_loop, daemon=True)
     fio.start()
     try:
-        yield f"http://127.0.0.1:{porta}"
+        yield sock_path
     finally:
-        servidor.shutdown()
-        servidor.server_close()
+        parar.set()
+        srv.close()
         fio.join(timeout=2)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _executar_cmd(*cmd: str) -> str:
@@ -180,6 +204,8 @@ def _popular_arvore_candidata_harness(trab: Path, config_yaml: dict[str, Any]) -
     shutil.copy2(HARNESS_ROOT / "lib" / "pipelines" / "__init__.py", trab / "lib" / "pipelines" / "__init__.py")
     shutil.copy2(HARNESS_ROOT / "lib" / "pipelines" / "gerar.py", trab / "lib" / "pipelines" / "gerar.py")
     shutil.copy2(HARNESS_ROOT / "lib" / "terceiros_olaria.py", trab / "lib" / "terceiros_olaria.py")
+    shutil.copytree(HARNESS_ROOT / "lib" / "projecoes", trab / "lib" / "projecoes", dirs_exist_ok=True)
+    shutil.copytree(HARNESS_ROOT / "lib" / "cliente_io", trab / "lib" / "cliente_io", dirs_exist_ok=True)
     shutil.copy2(ESQUEMA_SRC, trab / "registro" / "esquemas" / "pipeline.schema.json")
     _escrever_atomico(trab / "registro" / "porta.yaml", _porta_yaml_padrao())
     _escrever_atomico(
@@ -255,12 +281,12 @@ def _montar_fixture_promover(tmp_path: Path, config_yaml: dict[str, Any]) -> _Fi
     )
 
 
-def _rodar_promover_ops(fx: _FixturePromocao, olaria_url: str) -> subprocess.CompletedProcess[str]:
+def _rodar_promover_ops(fx: _FixturePromocao, leitor_sock: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(BIN_OPS), "promover", "platafirma-harness", fx.sha2],
         env={
             **fx.env_base,
-            "OLARIA_URL": olaria_url,
+            "PF_LEITOR_SOCKET": leitor_sock,
             "PF_VISTA_ALCANCE_DESLIGADA": "1",
         },
         check=False,
@@ -270,12 +296,12 @@ def _rodar_promover_ops(fx: _FixturePromocao, olaria_url: str) -> subprocess.Com
     )
 
 
-def _rodar_gerar_ensaio(arvore: Path, sha: str, fx: _FixturePromocao, olaria_url: str) -> subprocess.CompletedProcess[str]:
+def _rodar_gerar_ensaio(arvore: Path, sha: str, fx: _FixturePromocao, leitor_sock: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "pipelines.gerar", "--arvore", str(arvore), "--sha", sha, "--ensaio"],
         env={
             **fx.env_base,
-            "OLARIA_URL": olaria_url,
+            "PF_LEITOR_SOCKET": leitor_sock,
             "PYTHONPATH": str(arvore / "lib"),
         },
         check=False,
@@ -409,9 +435,8 @@ def test_fornada_por_pipeline_com_dois_pipelines_via_olaria_http(
             ]
         },
     }
-    with _servidor_olaria_http(respostas_sem_fornada) as url:
-        monkeypatch.setenv("OLARIA_URL", url)
-        monkeypatch.setenv("OLARIA_CHAVE", CHAVE_OLARIA_TESTE)
+    with _servidor_olaria_http(respostas_sem_fornada) as sock_path:
+        monkeypatch.setenv("PF_LEITOR_SOCKET", sock_path)
         itens = gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327")
 
     por_slug = {item.slug: item for item in itens}
@@ -424,9 +449,8 @@ def test_fornada_por_pipeline_com_dois_pipelines_via_olaria_http(
 
     respostas_com_fornada = copy.deepcopy(respostas_sem_fornada)
     respostas_com_fornada["pipeline"]["fornada"] = "01a2-fornada-da-olaria"
-    with _servidor_olaria_http(respostas_com_fornada) as url:
-        monkeypatch.setenv("OLARIA_URL", url)
-        monkeypatch.setenv("OLARIA_CHAVE", CHAVE_OLARIA_TESTE)
+    with _servidor_olaria_http(respostas_com_fornada) as sock_path:
+        monkeypatch.setenv("PF_LEITOR_SOCKET", sock_path)
         itens_fornada = gerar.compilar_pipelines(arvore=arvore, sha="506d5e579327", ensaio=True)
     assert {item.fornada for item in itens_fornada} == {"01a2-fornada-da-olaria"}
 

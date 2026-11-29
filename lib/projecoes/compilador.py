@@ -682,12 +682,15 @@ def _compilar_artefatos_compostos(
         fornadas_pip = {slug: ctx.fornada for slug in pips}
         dir_pip = ctx.estagio / "pipelines"
         dir_pip.mkdir(parents=True, exist_ok=True)
-        res_pip = gerar_pip.compilar_pipelines(
-            arvore=ctx.arvore_harness,
-            sha=ctx.revisao,
-            saida_dir=dir_pip,
-            consultar_fichario=lambda: (fornadas_pip, pips, cfgs),
-        )
+        try:
+            res_pip = gerar_pip.compilar_pipelines(
+                arvore=ctx.arvore_harness,
+                sha=ctx.revisao,
+                saida_dir=dir_pip,
+                consultar_fichario=lambda: (fornadas_pip, pips, cfgs),
+            )
+        except gerar_pip.ErroCompilacaoPipeline as exc:
+            raise ErroCompilacaoProjecao(str(exc)) from exc
         extras["pipelines"] = {
             "arquivo": "pipelines",
             "ficha": ["classe:pipeline", "classe:configuracao"],
