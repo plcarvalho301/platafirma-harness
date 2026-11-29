@@ -94,13 +94,17 @@ operacoes:
     escrita: false
     resumo: apura giros, taxa de erro, latência ou bytes servidos por verbo numa janela
     uso:
-      - "metrica verbos [<dia>] [--desde <data>] [--ate <data>] [--cadeira <slug>] [--fonte particao|bruto] [--por <eixos>] [--csv] [--resumo]"
+      - "metrica verbos [<dia>] [--desde <data>] [--ate <data>] [--cadeira <slug>] [--sessao <id>] [--azp <val>] [--fonte particao|bruto] [--por <eixos>] [--csv] [--resumo]"
       - "metrica verbos --desde <data> --ate <data> (--latencia | --bytes [--origem <o>]) [--por <eixos>] [--csv] [--resumo]"
     flags:
       - flag: "--desde <AAAA-MM-DD>"
         resumo: data inicial da janela consultada
       - flag: "--ate <AAAA-MM-DD>"
         resumo: data final da janela consultada
+      - flag: "--sessao <prefixo>"
+        resumo: filtra por prefixo ou id completo de sessão (apenas no bruto)
+      - flag: "--azp <cliente>"
+        resumo: filtra pelo identificador do cliente OAuth (apenas no bruto)
       - flag: "--fonte <particao|bruto>"
         resumo: escolhe entre a partição analítica e o bruto
       - flag: "--por <eixos>"

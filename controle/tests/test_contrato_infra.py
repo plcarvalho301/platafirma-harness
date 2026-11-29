@@ -40,6 +40,7 @@ import pytest
 
 REPO_RAIZ = Path(__file__).resolve().parents[2]
 INFRA = REPO_RAIZ / "bin" / "infra"
+OPS = REPO_RAIZ / "bin" / "ops"
 BASH = shutil.which("bash")
 
 pytestmark = pytest.mark.skipif(BASH is None, reason="sem bash no PATH — nao da pra rodar bin/infra")
@@ -159,13 +160,13 @@ def _monta_path(tmp_path, nome, **stubs):
     return d
 
 
-def _roda(*args, path_dir, checa_exit=None, env_extra=None):
+def _roda_bin(binario, *args, path_dir, checa_exit=None, env_extra=None):
     env = dict(os.environ)
     env["PATH"] = str(path_dir) + os.pathsep + env.get("PATH", "")
     if env_extra:
         env.update(env_extra)
     r = subprocess.run(
-        [BASH, str(INFRA), *args],
+        [BASH, str(binario), *args],
         capture_output=True, text=True, encoding="utf-8", env=env, timeout=30,
         check=False,
     )
@@ -174,6 +175,10 @@ def _roda(*args, path_dir, checa_exit=None, env_extra=None):
             f"exit {r.returncode} != {checa_exit}\nstdout={r.stdout!r}\nstderr={r.stderr!r}"
         )
     return r
+
+
+def _roda(*args, path_dir, checa_exit=None, env_extra=None):
+    return _roda_bin(INFRA, *args, path_dir=path_dir, checa_exit=checa_exit, env_extra=env_extra)
 
 
 # --- fixtures de PATH ---------------------------------------------------
@@ -371,9 +376,9 @@ def test_saude_com_a_sondagem_do_bruto_quebrada_nao_derruba_a_saude(path_ok):
 
 
 def test_o_corte_do_bruto_nao_e_ato_de_infra(path_ok):
-    """arq:0123 §12: só o timer corta. `infra limpeza` só despacha logs e quarentena."""
-    r = _roda("limpeza", "corte-bruto", path_dir=path_ok)
-    assert r.returncode == 2 and "limpeza desconhecida: corte-bruto" in r.stderr
+    """arq:0123 §12: só o timer corta. `ops limpar` não aceita corte-bruto."""
+    r = _roda_bin(OPS, "limpar", "corte-bruto", path_dir=path_ok)
+    assert r.returncode == 2 and "corte-bruto" in r.stderr
 
 
 # --- Q9: cabeçalho / dispatch (card #3145) --------------------------------
@@ -439,12 +444,12 @@ esac
 
 
 def test_infra_restart_exige_pf_sujeito(path_restart_ok):
-    # achado #1356: restart é ato de mutação e exige PF_SUJEITO (release passa automacao:release).
-    r_sem = _roda("restart", "meu-conteiner", path_dir=path_restart_ok, checa_exit=3,
-                  env_extra={"PF_SUJEITO": ""})
+    # achado #1356: restart (agora `ops reiniciar`) é ato de mutação e exige PF_SUJEITO.
+    r_sem = _roda_bin(OPS, "reiniciar", "meu-conteiner", path_dir=path_restart_ok, checa_exit=3,
+                      env_extra={"PF_SUJEITO": ""})
     assert "PF_SUJEITO" in r_sem.stderr
-    r = _roda("restart", "meu-conteiner", path_dir=path_restart_ok, checa_exit=0,
-              env_extra={"PF_SUJEITO": "automacao:release"})
+    r = _roda_bin(OPS, "reiniciar", "meu-conteiner", path_dir=path_restart_ok, checa_exit=0,
+                  env_extra={"PF_SUJEITO": "automacao:release"})
     assert "reiniciado" in r.stdout
 
 
@@ -483,15 +488,17 @@ exit 0
 
 @pytest.fixture
 def arvore(tmp_path):
-    """bin/infra copiado para uma árvore isolada, com lib/raizes.sh irmão (de quem
-    ele depende) e bin/_release/, bin/_infra/ vazios — cada teste põe o ajudante
-    fake que precisa dentro deles."""
+    """bin/infra e bin/ops copiados para uma árvore isolada, com lib/raizes.sh e bin/_ops
+    irmãos e bin/_release/, bin/_infra/ vazios — cada teste põe o ajudante fake que precisa."""
     raiz = tmp_path / "arvore"
     (raiz / "bin" / "_release").mkdir(parents=True)
     (raiz / "bin" / "_infra").mkdir(parents=True)
     (raiz / "lib").mkdir(parents=True)
     shutil.copy2(INFRA, raiz / "bin" / "infra")
     (raiz / "bin" / "infra").chmod(0o755)
+    shutil.copy2(OPS, raiz / "bin" / "ops")
+    (raiz / "bin" / "ops").chmod(0o755)
+    shutil.copytree(REPO_RAIZ / "bin" / "_ops", raiz / "bin" / "_ops")
     shutil.copy2(REPO_RAIZ / "lib" / "raizes.sh", raiz / "lib" / "raizes.sh")
     shutil.copytree(REPO_RAIZ / "lib" / "ajuda", raiz / "lib" / "ajuda")
     shutil.copytree(REPO_RAIZ / "lib" / "cliente_io", raiz / "lib" / "cliente_io")
@@ -499,13 +506,13 @@ def arvore(tmp_path):
     return raiz
 
 
-def _roda_arvore(raiz, *args, env_extra=None, checa_exit=None):
+def _roda_arvore_bin(raiz, nome_bin, *args, env_extra=None, checa_exit=None):
     env = dict(os.environ)
     env.pop("PF_SUJEITO", None)
     if env_extra:
         env.update(env_extra)
     r = subprocess.run(
-        [BASH, str(raiz / "bin" / "infra"), *args],
+        [BASH, str(raiz / "bin" / nome_bin), *args],
         capture_output=True, text=True, encoding="utf-8", env=env, timeout=30,
         check=False,
     )
@@ -514,6 +521,10 @@ def _roda_arvore(raiz, *args, env_extra=None, checa_exit=None):
             f"exit {r.returncode} != {checa_exit}\nstdout={r.stdout!r}\nstderr={r.stderr!r}"
         )
     return r
+
+
+def _roda_arvore(raiz, *args, env_extra=None, checa_exit=None):
+    return _roda_arvore_bin(raiz, "infra", *args, env_extra=env_extra, checa_exit=checa_exit)
 
 
 def test_up_sem_ajudante_dependencia_ausente_exit_3(arvore):
@@ -532,15 +543,23 @@ def test_ps_alvo_inexistente_propaga_exit_1(arvore):
 
 def test_up_sem_pf_sujeito_exit_3(arvore):
     _stub(arvore / "bin" / "_release", "stack", FAKE_STACK)
-    r = _roda_arvore(arvore, "up", "minha-stack", checa_exit=3)
+    r = _roda_arvore_bin(arvore, "ops", "subir", "minha-stack", checa_exit=3)
     assert "PF_SUJEITO" in r.stderr
 
 
-@pytest.mark.parametrize("acao", ["up", "down", "build", "pull"])
-def test_stack_mutacao_chama_ajudante_com_args_certos(arvore, acao):
+@pytest.mark.parametrize(
+    ("bin_alvo", "ato", "acao"),
+    [
+        ("ops", "subir", "up"),
+        ("ops", "derrubar", "down"),
+        ("infra", "build", "build"),
+        ("infra", "pull", "pull"),
+    ],
+)
+def test_stack_mutacao_chama_ajudante_com_args_certos(arvore, bin_alvo, ato, acao):
     _stub(arvore / "bin" / "_release", "stack", FAKE_STACK)
-    r = _roda_arvore(arvore, acao, "minha-stack", "-d", "servico1",
-                      env_extra={"PF_SUJEITO": "G48UFN"}, checa_exit=0)
+    r = _roda_arvore_bin(arvore, bin_alvo, ato, "minha-stack", "-d", "servico1",
+                         env_extra={"PF_SUJEITO": "G48UFN"}, checa_exit=0)
     assert f"STACK_ARGS: [compose] [minha-stack] [{acao}] [-d] [servico1]" in r.stdout
 
 
@@ -553,21 +572,21 @@ def test_ps_config_nao_exigem_pf_sujeito(arvore):
 
 def test_limpeza_logs_despacha_para_bin_infra(arvore):
     _stub(arvore / "bin" / "_infra", "limpeza-logs", FAKE_LIMPEZA.format(marca="LOGS"))
-    r = _roda_arvore(arvore, "limpeza", "logs", "--foo",
-                      env_extra={"PF_SUJEITO": "automacao:cron"}, checa_exit=0)
+    r = _roda_arvore_bin(arvore, "ops", "limpar", "logs", "--foo",
+                         env_extra={"PF_SUJEITO": "automacao:cron"}, checa_exit=0)
     assert "LOGS: [--foo]" in r.stdout
 
 
 def test_limpeza_quarentena_despacha_para_bin_infra(arvore):
     _stub(arvore / "bin" / "_infra", "limpeza-quarentena", FAKE_LIMPEZA.format(marca="QUAR"))
-    r = _roda_arvore(arvore, "limpeza", "quarentena",
-                      env_extra={"PF_SUJEITO": "automacao:cron"}, checa_exit=0)
+    r = _roda_arvore_bin(arvore, "ops", "limpar", "quarentena",
+                         env_extra={"PF_SUJEITO": "automacao:cron"}, checa_exit=0)
     assert "QUAR:" in r.stdout
 
 
 def test_limpeza_valor_desconhecido_exit_2(arvore):
-    r = _roda_arvore(arvore, "limpeza", "bogus", checa_exit=2)
-    assert "limpeza desconhecida" in r.stderr
+    r = _roda_arvore_bin(arvore, "ops", "limpar", "bogus", checa_exit=2)
+    assert "bogus" in r.stderr
 
 
 def test_agenda_conferir_chama_script_com_check(arvore):

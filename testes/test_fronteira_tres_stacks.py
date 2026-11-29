@@ -477,6 +477,7 @@ def _montar_fixture_tres_stacks(tmp_path: Path, url_olaria: str) -> tuple[Path, 
         arq.write_text(corpo, encoding="utf-8")
         arq.chmod(0o755)
     (stubs / "infra").symlink_to(RAIZ / "bin" / "infra")
+    (stubs / "ops").symlink_to(RAIZ / "bin" / "ops")
 
     env = {
         **os.environ,
@@ -505,7 +506,7 @@ def _montar_fixture_tres_stacks(tmp_path: Path, url_olaria: str) -> tuple[Path, 
 
 def test_promocao_independente_preserva_outras_stacks_e_nao_reinicia_porta(tmp_path: Path) -> None:
     """Promover `platafirma-harness` ou `platafirma-leitor-escritor` não altera `porta` nem a reinicia."""
-    bin_release = str(RAIZ / "bin" / "release")
+    bin_release = str(RAIZ / "bin" / "ops")
     with _ServidorOlariaVazio() as olaria_srv:
         clones, prod, sysd_log, root_log, shas, env = _montar_fixture_tres_stacks(tmp_path, olaria_srv.url)
         for repo, sha in shas.items():

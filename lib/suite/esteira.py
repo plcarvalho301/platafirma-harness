@@ -998,6 +998,8 @@ def projeto_do_caso(raiz: Path, id_caso: str) -> Path | None:
         if pasta == raiz_r:
             cands.append(pasta / "venvs" / pasta.name.removeprefix("platafirma-"))
             cands.append(pasta / "venvs" / "harness")
+            if (pasta / "venvs").is_dir():
+                cands.extend(sorted(p for p in (pasta / "venvs").iterdir() if p.is_dir()))
         for cand in cands:
             if (cand / "pyproject.toml").is_file() and (cand / "uv.lock").is_file():
                 return cand
@@ -1052,7 +1054,7 @@ def venv_de_teste(projeto: Path) -> Path:
 
 
 RELEASE_PADRAO = Path("/opt/platafirma/current")
-FONTES_RELEASE_RO = ("casa", "harness")
+FONTES_RELEASE_RO = ("casa", "harness", "porta", "leitor-escritor", "politica-acesso")
 
 
 def _montagens_release_ro() -> list[tuple[Path, str]]:

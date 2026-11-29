@@ -184,7 +184,7 @@ def test_bin_release_serve_degraus_e_recusas_sem_duplicidade() -> None:
     r_verbo = subprocess.run([str(bin_rel), "--help"], capture_output=True, text=True, env=env, timeout=10, check=False)
     assert r_verbo.returncode == 0
     assert len(r_verbo.stdout.encode("utf-8")) < TETO_VERBO_BYTES
-    assert "release — opera a release" in r_verbo.stdout
+    assert "release — variante de transição do verbo ops" in r_verbo.stdout
 
     r_ato = subprocess.run([str(bin_rel), "promover", "--help"], capture_output=True, text=True, env=env, timeout=10, check=False)
     assert r_ato.returncode == 0
@@ -202,13 +202,14 @@ def test_bin_release_serve_degraus_e_recusas_sem_duplicidade() -> None:
     assert ultima["erro"]["proximo"] == ""
     assert "expurgar" in ultima["erro"]["cura"] and "despachar" in ultima["erro"]["cura"]
 
-    r_exp = subprocess.run([str(bin_rel), "expurgar", "--banana"], capture_output=True, text=True, env=env, timeout=10, check=False)
+    bin_ops = RAIZ / "bin" / "ops"
+    r_exp = subprocess.run([str(bin_ops), "expurgar", "--banana"], capture_output=True, text=True, env=env, timeout=10, check=False)
     assert r_exp.returncode == 2
     linhas_exp = [ln for ln in r_exp.stderr.splitlines() if ln.strip()]
     assert len(linhas_exp) == 1
     erro_exp = json.loads(linhas_exp[-1])["erro"]
     assert erro_exp["codigo"] == "flag-desconhecida"
-    assert erro_exp["proximo"] == "release expurgar --help"
+    assert erro_exp["proximo"] == "ops expurgar --help"
 
 
 def test_classes_extraidas_renderizam_apenas_classe_pedida() -> None:
@@ -230,13 +231,22 @@ def test_consultar_fichario_olaria_passa_nome_e_ambiente_ao_segredo(monkeypatch:
     from ajuda.gerar import consultar_fichario_olaria
 
     chamadas: list[tuple[str, str]] = []
+    chamadas_ajuda: list[str] = []
 
     def _ler_falso(base_url: str, segredo: str, classe: str, prazo_s: float) -> tuple[str, dict[str, dict[str, str]]]:
         assert segredo == "chave-teste"
         chamadas.append((base_url, classe))
         return "fornada-123", {f"x-{classe}": {"chave": f"{classe}:x-{classe}"}}
 
+    def _ler_ajuda_falso(base_url: str, segredo: str, prazo_s: float) -> dict[str, object]:
+        assert segredo == "chave-teste"
+        chamadas_ajuda.append(base_url)
+        return {"envelope": ["classes", "fichas"], "classes": {"capacidade": []}}
+
     monkeypatch.setattr("ajuda.gerar._ler_classe_olaria", _ler_falso)
+    monkeypatch.setattr("ajuda.gerar._ler_ajuda_olaria", _ler_ajuda_falso)
     dados = consultar_fichario_olaria({"OLARIA_CHAVE": "chave-teste", "OLARIA_URL": "http://127.0.0.1:8103"})
     assert dados.fornada == "fornada-123"
     assert [c for _, c in chamadas] == ["verbo", "ato", "gatilho"]
+    assert chamadas_ajuda == ["http://127.0.0.1:8103"]
+    assert dados.esquema_classes == {"envelope": ["classes", "fichas"], "classes": {"capacidade": []}}

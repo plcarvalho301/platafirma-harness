@@ -61,6 +61,7 @@ SAIDA_COMPILACAO = 4
 OLARIA_URL_PADRAO = "http://127.0.0.1:8103"
 PRAZO_OLARIA_S = 10.0
 HTTP_OK = 200
+_PARES_ATO_SUBCOMANDO = 2
 
 _RE_ATOS_CABECALHO = re.compile(r"^#\s*atos\s*:\s*(.+)$", re.MULTILINE)
 
@@ -99,6 +100,7 @@ class DadosFicharioAjuda:
     verbos: Mapping[str, Mapping[str, Any]]
     atos: Mapping[str, Mapping[str, Any]]
     gatilhos: Mapping[str, Mapping[str, Any]]
+    esquema_classes: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,8 +193,40 @@ def _ler_classe_olaria(base_url: str, segredo: str, classe: str, prazo_s: float)
     return str(envelope.get("fornada") or fornada_ficha or ""), indice
 
 
+def _ler_ajuda_olaria(base_url: str, segredo: str, prazo_s: float) -> dict[str, Any]:
+    url = base_url.rstrip("/") + "/ajuda"
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Accept": "application/json",
+            "X-Olaria-Chave": segredo,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=prazo_s) as resp:
+            status = resp.status
+            bruto = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        detalhe = exc.read().decode("utf-8", errors="replace")
+        raise ErroOlariaIndisponivel(f"Olaria HTTP {exc.code} ao ler /ajuda: {detalhe[:200]}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ErroOlariaIndisponivel(f"Olaria sem resposta em {base_url}/ajuda ({exc})") from exc
+
+    if status != HTTP_OK:
+        raise ErroOlariaIndisponivel(f"Olaria respondeu status {status} em /ajuda")
+
+    try:
+        corpo = json.loads(bruto)
+    except json.JSONDecodeError as exc:
+        raise ErroOlariaIndisponivel("JSON inválido da Olaria em /ajuda") from exc
+    if not isinstance(corpo, Mapping) or not isinstance(corpo.get("classes"), Mapping):
+        raise ErroOlariaIndisponivel("resposta de /ajuda da Olaria sem mapa 'classes'")
+    return dict(corpo)
+
+
 def consultar_fichario_olaria(env: Mapping[str, str] | None = None) -> DadosFicharioAjuda:
-    """Consulta `verbo`, `ato` e `gatilho` no serviço HTTP da Olaria."""
+    """Consulta `verbo`, `ato`, `gatilho` e `/ajuda` no serviço HTTP da Olaria."""
     ambiente = dict(env) if env is not None else dict(os.environ)
     segredo = terceiros_olaria._ler_segredo("OLARIA_CHAVE", ambiente)
     if not segredo:
@@ -203,8 +237,15 @@ def consultar_fichario_olaria(env: Mapping[str, str] | None = None) -> DadosFich
     f_verbo, verbos = _ler_classe_olaria(base_url, segredo, "verbo", prazo)
     f_ato, atos = _ler_classe_olaria(base_url, segredo, "ato", prazo)
     f_gat, gatilhos = _ler_classe_olaria(base_url, segredo, "gatilho", prazo)
+    esquema_classes = _ler_ajuda_olaria(base_url, segredo, prazo)
     fornada = f_verbo or f_ato or f_gat or "desconhecida"
-    return DadosFicharioAjuda(fornada=fornada, verbos=verbos, atos=atos, gatilhos=gatilhos)
+    return DadosFicharioAjuda(
+        fornada=fornada,
+        verbos=verbos,
+        atos=atos,
+        gatilhos=gatilhos,
+        esquema_classes=esquema_classes,
+    )
 
 
 def _resolver_ref_esquema(raiz_esquema: Mapping[str, Any], ref: str) -> Mapping[str, Any]:
@@ -368,7 +409,7 @@ def _conferir_contra_executavel(
     for ato_faltante in sorted(atos_cab - conjunto_yaml):
         partes_comp = ato_faltante.split()
         if (
-            len(partes_comp) == 2
+            len(partes_comp) == _PARES_ATO_SUBCOMANDO
             and partes_comp[0] in conjunto_yaml
             and partes_comp[1] in sub_mapa.get(partes_comp[0], set())
         ):
@@ -487,14 +528,38 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
         ),
     )
 
-    subcomandos_por_ato: dict[str, set[str]] = {}
+    subcomandos_por_ato = _subcomandos_por_ato(bruto)
+    erros.extend(_conferir_contra_executavel(ctx.arvore, slug, [a.nome for a in espec.atos], subcomandos_por_ato))
+    ajuda_verbo, ajuda_atos, erros_teto = _montar_ajuda_e_validar_tetos(slug, espec)
+    erros.extend(erros_teto)
+    if erros:
+        return slug, None, erros
+
+    corpo_sem_proc: dict[str, Any] = {
+        "verbo": slug,
+        "frase": espec.frase,
+        "tem_ficha": espec.tem_ficha,
+        "classes": list(espec.classes),
+        "ajuda_verbo": ajuda_verbo,
+        "ajuda_atos": ajuda_atos,
+    }
+    if bruto.get("multiclasse") and isinstance(ctx.fichario.esquema_classes, Mapping):
+        corpo_sem_proc["esquema_classes"] = dict(ctx.fichario.esquema_classes)
+    return slug, corpo_sem_proc, []
+
+
+def _subcomandos_por_ato(bruto: Mapping[str, Any]) -> dict[str, set[str]]:
+    mapa: dict[str, set[str]] = {}
     for op in bruto.get("operacoes") or ():
         if isinstance(op, Mapping) and op.get("nome"):
             subs = {str(s).strip() for s in (op.get("subcomandos") or ()) if str(s).strip()}
             if subs:
-                subcomandos_por_ato[str(op["nome"])] = subs
-    erros.extend(_conferir_contra_executavel(ctx.arvore, slug, [a.nome for a in espec.atos], subcomandos_por_ato))
+                mapa[str(op["nome"])] = subs
+    return mapa
 
+
+def _montar_ajuda_e_validar_tetos(slug: str, espec: Any) -> tuple[str, dict[str, str], list[ErroCompilacaoAjuda]]:
+    erros: list[ErroCompilacaoAjuda] = []
     ajuda_verbo = montar_ajuda_verbo(espec)
     bytes_verbo = len(ajuda_verbo.encode("utf-8"))
     if bytes_verbo > TETO_VERBO_BYTES:
@@ -516,19 +581,7 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
                 )
             )
         ajuda_atos[ato.nome] = texto_ato
-
-    if erros:
-        return slug, None, erros
-
-    corpo_sem_proc: dict[str, Any] = {
-        "verbo": slug,
-        "frase": espec.frase,
-        "tem_ficha": espec.tem_ficha,
-        "classes": list(espec.classes),
-        "ajuda_verbo": ajuda_verbo,
-        "ajuda_atos": ajuda_atos,
-    }
-    return slug, corpo_sem_proc, []
+    return ajuda_verbo, ajuda_atos, erros
 
 
 def _gravar_artefatos_compilados(

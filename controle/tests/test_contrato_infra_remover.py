@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 INFRA = Path(__file__).resolve().parents[2] / "bin" / "infra"
+OPS = Path(__file__).resolve().parents[2] / "bin" / "ops"
 BASH = shutil.which("bash")
 
 pytestmark = pytest.mark.skipif(BASH is None or shutil.which("python3") is None,
@@ -140,7 +141,13 @@ class Cena:
         if sujeito:
             e["PF_SUJEITO"] = sujeito
         e.update(env)
-        return subprocess.run([BASH, str(INFRA), *args], capture_output=True, text=True,
+        if args and args[0] == "remover":
+            cmd = [BASH, str(OPS), "limpar", "instancia", *args[1:]]
+        elif args and args[0] == "limpeza":
+            cmd = [BASH, str(OPS), "limpar", *args[1:]]
+        else:
+            cmd = [BASH, str(INFRA), *args]
+        return subprocess.run(cmd, capture_output=True, text=True,
                               env=e, timeout=30, check=False)
 
 

@@ -210,6 +210,42 @@ def test_nenhuma_morada_aponta_busca_buscar_para_ficha_e_obra_aponta_busca_busca
     assert exc_secao.value.saida == 1
     assert exc_secao.value.recusa.proximo == "busca consultar abc"
 
+    # DT 1506: UndefinedTable em acervo.v_obra_leitura sai 1 chave-inexistente com proximo busca buscar
+    class _UndefinedTable(Exception):
+        sqlstate = "42P01"
+
+    class _CurSemVista:
+        def __enter__(self) -> _CurSemVista:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+        def execute(self, sql: str, _params: Any = None) -> None:
+            if "v_obra_leitura" in sql:
+                raise _UndefinedTable('relation "acervo.v_obra_leitura" does not exist')
+
+        def fetchone(self) -> tuple[Any, ...] | None:
+            return None
+
+    class _ConSemVista:
+        def cursor(self) -> _CurSemVista:
+            return _CurSemVista()
+
+        def rollback(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    adapt_sem_vista = AdaptadorBanco(fabrica_conexao=_ConSemVista)
+    alvo_inex = AlvoResolvido("obra:inexistente-xyz", "obra:inexistente-xyz", "obra", "banco", "obra:inexistente-xyz", False, None)
+    with pytest.raises(ErroMorada) as exc_inex:
+        adapt_sem_vista.ler_objeto(alvo_inex, SeletorParte(), 5000)
+    assert exc_inex.value.saida == 1
+    assert exc_inex.value.recusa.codigo == "chave-inexistente"
+    assert exc_inex.value.recusa.proximo == "busca buscar inexistente-xyz"
+
     adapt_balde = AdaptadorBalde(abridor=lambda _sha, _p: None)
     alvo_obj = AlvoResolvido(
         f"objeto:{SHA_FICTICIO}", f"objeto:{SHA_FICTICIO}", "objeto", "balde", f"objeto:{SHA_FICTICIO}", False, None

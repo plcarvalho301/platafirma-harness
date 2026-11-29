@@ -22,7 +22,7 @@ import yaml
 
 TESTS_DIR = Path(__file__).resolve().parent
 HARNESS_ROOT = TESTS_DIR.parent
-BIN_RELEASE = HARNESS_ROOT / "bin" / "release"
+BIN_OPS = HARNESS_ROOT / "bin" / "ops"
 ESQUEMA_SRC = HARNESS_ROOT / "registro" / "esquemas" / "pipeline.schema.json"
 CHAVE_OLARIA_TESTE = "segredo-teste-4472"
 
@@ -255,10 +255,14 @@ def _montar_fixture_promover(tmp_path: Path, config_yaml: dict[str, Any]) -> _Fi
     )
 
 
-def _rodar_ensaio_promover(fx: _FixturePromocao, olaria_url: str) -> subprocess.CompletedProcess[str]:
+def _rodar_promover_ops(fx: _FixturePromocao, olaria_url: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [str(BIN_RELEASE), "promover", "platafirma-harness", fx.sha2, "--ensaio"],
-        env={**fx.env_base, "OLARIA_URL": olaria_url},
+        [str(BIN_OPS), "promover", "platafirma-harness", fx.sha2],
+        env={
+            **fx.env_base,
+            "OLARIA_URL": olaria_url,
+            "PF_VISTA_ALCANCE_DESLIGADA": "1",
+        },
         check=False,
         capture_output=True,
         text=True,
@@ -266,10 +270,23 @@ def _rodar_ensaio_promover(fx: _FixturePromocao, olaria_url: str) -> subprocess.
     )
 
 
-def _afirmar_ar_intacto_no_ensaio(fx: _FixturePromocao) -> None:
+def _rodar_gerar_ensaio(arvore: Path, sha: str, fx: _FixturePromocao, olaria_url: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "pipelines.gerar", "--arvore", str(arvore), "--sha", sha, "--ensaio"],
+        env={
+            **fx.env_base,
+            "OLARIA_URL": olaria_url,
+            "PYTHONPATH": str(arvore / "lib"),
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+
+
+def _afirmar_current_intacto_sem_artefato(fx: _FixturePromocao) -> None:
     assert (fx.repo_dir / "current").resolve() == (fx.repo_dir / fx.sha1).resolve()
-    assert not (fx.repo_dir / fx.sha2).exists()
-    assert list(fx.tmp_ensaio.iterdir()) == []
     assert list(fx.prod_raiz.rglob("*/registro/pipelines/*.yaml")) == []
 
 
@@ -505,35 +522,41 @@ def test_promover_ensaio_recusa_configuracao_sem_tempo_maximo(tmp_path: Path) ->
     fx = _montar_fixture_promover(tmp_path, cfg)
 
     with _servidor_olaria_http(_respostas_olaria_conferir_ar()) as url:
-        res = _rodar_ensaio_promover(fx, url)
+        res = _rodar_promover_ops(fx, url)
 
     assert res.returncode == 4, f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
     assert "pipeline:conferir-ar · tempo_maximo · regra=required:tempo_maximo" in res.stderr
-    _afirmar_ar_intacto_no_ensaio(fx)
+    _afirmar_current_intacto_sem_artefato(fx)
 
 
 def test_promover_ensaio_valida_sem_gravar(tmp_path: Path) -> None:
     fx = _montar_fixture_promover(tmp_path, _config_valida())
+    espelho = fx.repo_dir / ".repo.git"
+    arvore_sha2 = fx.tmp_ensaio / "arvore"
+    _executar_cmd("git", f"--git-dir={espelho}", "worktree", "add", "--detach", str(arvore_sha2), fx.sha2)
 
     with _servidor_olaria_http(_respostas_olaria_conferir_ar()) as url:
-        res = _rodar_ensaio_promover(fx, url)
+        res = _rodar_gerar_ensaio(arvore_sha2, fx.sha2, fx, url)
 
     assert res.returncode == 0, f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
     assert "pipelines: ensaio conferir-ar" in res.stdout
-    assert "ensaio:    nada tocado" in res.stdout
-    _afirmar_ar_intacto_no_ensaio(fx)
+    assert not (arvore_sha2 / "registro" / "pipelines" / "conferir-ar.yaml").exists()
+    _afirmar_current_intacto_sem_artefato(fx)
 
 
 def test_promover_ensaio_fichario_fora_sai_3(tmp_path: Path) -> None:
     fx = _montar_fixture_promover(tmp_path, _config_valida())
+    espelho = fx.repo_dir / ".repo.git"
+    arvore_sha2 = fx.tmp_ensaio / "arvore"
+    _executar_cmd("git", f"--git-dir={espelho}", "worktree", "add", "--detach", str(arvore_sha2), fx.sha2)
     with _servidor_olaria_http({}) as url_encerrada:
         pass
 
-    res = _rodar_ensaio_promover(fx, url_encerrada)
+    res = _rodar_gerar_ensaio(arvore_sha2, fx.sha2, fx, url_encerrada)
 
     assert res.returncode == 3, f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
     assert "fichário" in res.stderr
-    _afirmar_ar_intacto_no_ensaio(fx)
+    _afirmar_current_intacto_sem_artefato(fx)
 
 
 def test_promover_ensaio_usa_arvore_ja_materializada_sem_gravar(tmp_path: Path) -> None:
@@ -544,7 +567,7 @@ def test_promover_ensaio_usa_arvore_ja_materializada_sem_gravar(tmp_path: Path) 
     _executar_cmd("chmod", "-R", "a-w", str(arvore_sha2))
 
     with _servidor_olaria_http(_respostas_olaria_conferir_ar()) as url:
-        res = _rodar_ensaio_promover(fx, url)
+        res = _rodar_gerar_ensaio(arvore_sha2, fx.sha2, fx, url)
 
     assert res.returncode == 0, f"rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
     assert "pipelines: ensaio conferir-ar" in res.stdout

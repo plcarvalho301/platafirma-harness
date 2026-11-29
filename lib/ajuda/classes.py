@@ -5,10 +5,18 @@ comum (`lib/ajuda/servir.py`) compartilhem uma única implementação.
 """
 from __future__ import annotations
 
+import json
+import os
 import textwrap
+import urllib.error
+import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+OLARIA_URL_PADRAO = "http://127.0.0.1:8103"
+PRAZO_OLARIA_AJUDA_S = 3.0
+HTTP_OK = 200
 
 
 def _aceita(campo: Mapping[str, Any]) -> str:
@@ -132,6 +140,48 @@ def texto_dos_campos(corpo: Mapping[str, Any], pedidas: Sequence[str] = (), *, p
     return "\n".join(saida) + "\n"
 
 
+def _carregar_esquema_de_arquivo(caminho: Path) -> Mapping[str, Any] | None:
+    try:
+        import yaml as _yaml  # noqa: PLC0415
+    except ModuleNotFoundError:
+        return None
+    try:
+        texto_arq = caminho.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if not texto_arq:
+        return None
+    lido = _yaml.safe_load(texto_arq)
+    if isinstance(lido, Mapping) and isinstance(lido.get("esquema_classes"), Mapping):
+        return lido["esquema_classes"]
+    return None
+
+
+def _carregar_esquema_olaria_vivo() -> Mapping[str, Any] | None:
+    try:
+        import terceiros_olaria  # noqa: PLC0415
+    except ImportError:
+        return None
+    segredo = terceiros_olaria._ler_segredo("OLARIA_CHAVE", os.environ)
+    if not segredo:
+        return None
+    base_url = str(os.environ.get("OLARIA_URL") or OLARIA_URL_PADRAO).strip()
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/ajuda",
+        method="GET",
+        headers={"Accept": "application/json", "X-Olaria-Chave": segredo},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=PRAZO_OLARIA_AJUDA_S) as resp:
+            if resp.status != HTTP_OK:
+                return None
+            bruto = resp.read().decode("utf-8", errors="replace")
+        corpo = json.loads(bruto)
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return None
+    return corpo if isinstance(corpo, Mapping) and isinstance(corpo.get("classes"), Mapping) else None
+
+
 def renderizar_ajuda_classe(
     verbo: str,
     classe: str,
@@ -142,20 +192,12 @@ def renderizar_ajuda_classe(
     """Renderiza apenas os campos da classe pedida a partir de artefato compilado ou corpo fornecido."""
     corpo = corpo_ajuda
     if corpo is None and arvore is not None:
-        try:
-            import yaml as _yaml
-        except ModuleNotFoundError:
-            _yaml = None  # type: ignore[assignment]
-        caminho = Path(arvore) / "registro" / "ajuda" / f"{verbo}.yaml"
-        if _yaml is not None:
-            try:
-                texto_arq = caminho.read_text(encoding="utf-8")
-            except OSError:
-                texto_arq = ""
-            if texto_arq:
-                lido = _yaml.safe_load(texto_arq)
-                if isinstance(lido, Mapping) and isinstance(lido.get("esquema_classes"), Mapping):
-                    corpo = lido["esquema_classes"]
+        corpo = _carregar_esquema_de_arquivo(Path(arvore) / "registro" / "ajuda" / f"{verbo}.yaml")
+        if corpo is None:
+            rel_base = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "harness"
+            corpo = _carregar_esquema_de_arquivo(rel_base / "registro" / "ajuda" / f"{verbo}.yaml")
+        if corpo is None:
+            corpo = _carregar_esquema_olaria_vivo()
 
     if not isinstance(corpo, Mapping):
         return None, f"esquema de classes indisponível para {verbo}"

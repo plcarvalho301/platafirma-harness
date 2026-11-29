@@ -1003,9 +1003,24 @@ def ato_montar(cadeira_arg: str | None = None, chapeu_forcado: str | None = None
     if not res_nome.ok and res_nome.recusa is not None:
         if como_json:
             print(json.dumps(res_nome.recusa.como_dict(), ensure_ascii=False))
-        else:
-            print(res_nome.recusa.mensagem, file=sys.stderr)
-        return 2
+            return 2
+        slugs_validos = ", ".join(sorted(secao.cadeiras)) if getattr(secao, "cadeiras", None) else ""
+        cura_cad = (
+            f"Escolha uma cadeira válida ({slugs_validos})."
+            if slugs_validos
+            else "Informe uma cadeira válida do vocabulário da casa."
+        )
+        return recusar_uso(
+            "expediente",
+            "montar",
+            DetalheRecusaUso(
+                codigo=getattr(res_nome.recusa, "codigo", None) or "cadeira-desconhecida",
+                onde="expediente montar <cadeira>",
+                recebido=cadeira_bruta,
+                regra="A cadeira (e o chapéu, quando informado) precisa pertencer ao vocabulário da casa.",
+                cura=cura_cad,
+            ),
+        )
 
     cadeira = res_nome.cadeira or cadeira_bruta
     chapeu_slug = res_nome.chapeu
@@ -1014,8 +1029,20 @@ def ato_montar(cadeira_arg: str | None = None, chapeu_forcado: str | None = None
     if chapeu_slug:
         valido, err_chapeu = valida_chapeu(cadeira, chapeu_slug)
         if not valido:
-            msg = f"erro: chapéu '{chapeu_slug}' fora do vocabulário da cadeira '{cadeira}' — {err_chapeu}"
-            return _erro(msg, 2, como_json)
+            if como_json:
+                msg = f"erro: chapéu '{chapeu_slug}' fora do vocabulário da cadeira '{cadeira}' — {err_chapeu}"
+                return _erro(msg, 2, como_json)
+            return recusar_uso(
+                "expediente",
+                "montar",
+                DetalheRecusaUso(
+                    codigo="chapeu-desconhecido",
+                    onde="expediente montar --chapeu",
+                    recebido=chapeu_slug,
+                    regra=f"O chapéu precisa pertencer ao vocabulário da cadeira '{cadeira}'.",
+                    cura=str(err_chapeu),
+                ),
+            )
 
     sessao_id, ordem_id, sessao_info = _abrir_sessao_se_ausente(cadeira)
     abandonadas = _fechar_abandonadas_e_abrir(cadeira, sessao_id)
