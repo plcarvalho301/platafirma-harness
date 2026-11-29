@@ -76,19 +76,33 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     escrita: true
-    resumo: cria um novo card no funil com nível, título e campos obrigatórios
+    resumo: cria um novo card no funil com título posicional, nível e campos opcionais
     uso:
-      - "tarefas criar --nivel <nivel> --titulo \"<texto>\" [--pai <id>] [--cadeira <c>] [--corpo <txt>]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--estado <estado>] [--registro \"<porquê>\"]"
     flags:
+      - flag: "--desc <txt>"
+        resumo: corpo do card em texto
+      - flag: "--desc-stdin"
+        resumo: lê o corpo do card de stdin
       - flag: "--nivel <nivel>"
-        resumo: "nível do card: epico, feature, story, task ou incidente"
-      - flag: "--titulo <texto>"
-        resumo: título do card
-      - flag: "--pai <id>"
-        resumo: vincula o card a um pai
+        resumo: "nível do card: épico, feature, story, task ou ideia (default: story)"
       - flag: "--cadeira <slug>"
-        resumo: cadeira dona ou executora
-    exemplo: "tarefas criar --nivel story --titulo \"Revisar ajuda\""
+        resumo: cadeira dona do card
+      - flag: "--pai <id>"
+        resumo: vincula o card a um pai (obrigatório em task)
+      - flag: "--incidente"
+        resumo: cria o card na classe incidente (nasce em detectado)
+      - flag: "--originacao <tipo>"
+        resumo: "originação do card: negocio, tecnico ou incidente"
+      - flag: "--executor <slug>"
+        resumo: cadeira executora do card
+      - flag: "--complexidade <nivel>"
+        resumo: "complexidade do card: simples, medio ou complexo"
+      - flag: "--estado <estado>"
+        resumo: estado inicial do card (sobrescreve default do nível)
+      - flag: "--registro <porquê>"
+        resumo: registro de negócio gravado na criação (obrigatório em story sem pai)
+    exemplo: "tarefas criar \"Revisar ajuda\" --nivel story --registro \"alinhar ajuda ao parser\""
 
   - nome: editar
     ato_catalogo: escrever
