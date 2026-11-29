@@ -137,8 +137,8 @@
     "teste": "deploy/eventos/servico"
   },
   "porta": {
-    "familia": "platafirma-core",
-    "lock": "porta/requirements.txt",
+    "familia": "platafirma-porta",
+    "lock": "venvs/porta/uv.lock",
     "teste": "porta"
   },
   "marcacao": {
