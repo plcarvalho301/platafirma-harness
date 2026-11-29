@@ -649,6 +649,22 @@ cmd_ler() {
       alvo_arquivo="$TARGET_DIR/${caminho#abertura/}"
     fi
   fi
+  local verif_ler
+  verif_ler="$(python3 - "$TARGET_DIR" "$alvo_arquivo" <<'PY'
+import os, sys
+raiz_real = os.path.realpath(sys.argv[1])
+alvo_real = os.path.realpath(sys.argv[2])
+if alvo_real != raiz_real and not alvo_real.startswith(raiz_real + os.sep):
+    print("ERR:4")
+else:
+    print("OK")
+PY
+)"
+  if [ "$verif_ler" != "OK" ]; then
+    printf 'release: erro: caminho escapa da raiz servida via symlink: %s\n' "$caminho" >&2
+    exit 4
+  fi
+
   if [ ! -f "$alvo_arquivo" ]; then
     printf 'varrido: servido %s (%s, promovido %s)\n' "$repo" "$TARGET_DIR" "$QUANDO" >&2
     printf 'vizinho: repo ler %s %s\n' "$repo" "$caminho" >&2
