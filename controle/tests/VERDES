@@ -90,5 +90,7 @@ tests/test_contrato_proximo_saida_1.py | lib/ajuda/mapa.py lib/leitura/resolvedo
 tests/test_contrato_regua_ajuda_cobertura.py | registro/porta.yaml registro/verbos/** bin/** lib/ajuda/**
 testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/moradas/git.py lib/leitura/moradas/banco.py bin/repo bin/_metrica/fitas.py
 testes/test_verbo_ops.py | bin/ops bin/_ops/** registro/verbos/ops.yaml registro/porta.yaml lib/verificador/** lib/despacho/** lib/pipelines/**
-testes/test_ops_release_variante.py | bin/ops bin/release bin/_ops/** registro/porta.yaml registro/pipelines/fontes/conferir-ar.yaml
+testes/test_ops_release_variante.py | bin/ops bin/release bin/_ops/** registro/porta.yaml
 testes/test_ops_infra_variante.py | bin/ops bin/infra bin/_ops/** registro/verbos/infra.yaml registro/porta.yaml registro/pecas.json
+tests/test_dts_1405_1407_1500_1502.py | pesquisa/citacoes.py pesquisa/atos.py bin/pesquisar skills/pesquisa/SKILL.md lib/escrita/edicao.py registro/verbos/tarefas.yaml registro/verbos/pesquisar.yaml
+tests/test_dts_838_845_1331.py | bin/automacao bin/agente bin/expediente registro/verbos/automacao.yaml

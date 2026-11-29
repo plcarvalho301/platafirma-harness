@@ -109,7 +109,39 @@ ops_variante_recusar_escrita() {
     "$proximo"
 }
 
-# Resolve `release:<stack>:<sha>`, `release:<stack>` ou `<familia>` para `<familia>|<sha>`
+# Família (repo) da stack pela topologia de deploy (acervo.stack, `acervo listar topologia`).
+# PLATAFIRMA_TOPOLOGIA aponta um JSON da topologia no lugar do verbo (teste e ensaio).
+# Sai 1 sem imprimir quando a topologia não responde ou não conhece a stack.
+ops_familia_da_stack() {
+  local stack="$1" json="" py
+  if [ -n "${PLATAFIRMA_TOPOLOGIA:-}" ]; then
+    [ -r "$PLATAFIRMA_TOPOLOGIA" ] || return 1
+    json="$(cat "$PLATAFIRMA_TOPOLOGIA")"
+  elif [ -x "$AQUI/acervo" ]; then
+    json="$("$AQUI/acervo" listar topologia "$stack" --completo --json 2>/dev/null)" || return 1
+  fi
+  [ -n "$json" ] || return 1
+  py="$(_ops_python 2>/dev/null)" || return 1
+  printf '%s' "$json" | "$py" -c '
+import json, sys
+stack = sys.argv[1]
+try:
+    dados = json.load(sys.stdin)
+except ValueError:
+    sys.exit(1)
+itens = dados if isinstance(dados, list) else [dados]
+for item in itens:
+    if isinstance(item, dict) and item.get("slug") == stack and item.get("repo"):
+        print(item["repo"])
+        sys.exit(0)
+sys.exit(1)
+' "$stack"
+}
+
+# Resolve `release:<stack>:<sha>`, `release:<stack>` ou `<familia>` para `<familia>|<sha>`.
+# A stack vira família por `platafirma-<stack>` em familias.json e, quando o slug da
+# stack difere do sufixo do repositório (olaria, eventos, casa-site, chat, harness-borda),
+# pela topologia de deploy.
 ops_resolver_alvo_release() {
   local bruto="$1"
   local fam="" sha=""
@@ -125,6 +157,9 @@ ops_resolver_alvo_release() {
       if [ -f "${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}" ] && \
          grep -q "\"platafirma-$fam\"" "${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}" 2>/dev/null; then
         fam="platafirma-$fam"
+      else
+        local da_topologia=""
+        da_topologia="$(ops_familia_da_stack "$fam")" && [ -n "$da_topologia" ] && fam="$da_topologia"
       fi
     fi
   else

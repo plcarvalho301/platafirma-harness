@@ -7,7 +7,7 @@ Cobre:
 - `release` em atos de leitura executa com saída 0, stdout limpo e aviso do sucessor em stderr;
 - `ops promover` recusa `--ensaio` (saída 2), remove `conferencia_no_ar` da sequência e mantém
   o portão `gate_suite_verdes` até a story #4512;
-- `ops expurgar` e `ops migrar` atendem pelo verbo `ops`, e `conferir-ar.yaml` entra por `ops`.
+- `ops expurgar` e `ops migrar` atendem pelo verbo `ops`.
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 
@@ -139,8 +138,51 @@ def test_ops_promover_recusa_ensaio_e_nao_roda_conferencia_no_ar() -> None:
     assert "conferencia_no_ar" not in corpo_promover
 
 
-def test_ops_expurgar_e_migrar_e_conferir_ar_entra_por_ops(tmp_path: Path) -> None:
-    """`ops expurgar`, `ops migrar` e `conferir-ar.yaml` (entra_por: ops) funcionam."""
+def _resolver_alvo(alvo: str, tmp_path: Path, topologia: object | None) -> str:
+    familias = tmp_path / "familias.json"
+    familias.write_text(json.dumps({"platafirma-harness": "x", "platafirma-conhecimento": "y"}), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "PLATAFIRMA_TOPOLOGIA"}
+    env["PLATAFIRMA_FAMILIAS"] = str(familias)
+    env["AQUI"] = str(tmp_path / "sem-bin")
+    if topologia is not None:
+        topo = tmp_path / "topologia.json"
+        topo.write_text(json.dumps(topologia), encoding="utf-8")
+        env["PLATAFIRMA_TOPOLOGIA"] = str(topo)
+    script = f'source "{HARNESS_ROOT / "bin" / "_ops" / "_comum.sh"}"; ops_resolver_alvo_release "$1"'
+    proc = subprocess.run(
+        ["bash", "-c", script, "resolver", alvo],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+
+
+def test_resolver_alvo_release_acha_familia_pela_topologia(tmp_path: Path) -> None:
+    """`release:<stack>:<sha>` com slug fora de familias.json resolve pela topologia de deploy."""
+    topologia = [
+        {"slug": "olaria", "repo": "platafirma-conhecimento"},
+        {"slug": "harness-borda", "repo": "platafirma-harness"},
+    ]
+    assert _resolver_alvo("release:olaria:abc1234", tmp_path, topologia) == "platafirma-conhecimento|abc1234"
+    assert _resolver_alvo("release:harness-borda", tmp_path, topologia) == "platafirma-harness|"
+    assert _resolver_alvo("release:harness:abc1234", tmp_path, topologia) == "platafirma-harness|abc1234"
+
+
+def test_resolver_alvo_release_sem_topologia_mantem_o_slug(tmp_path: Path) -> None:
+    """Sem topologia que conheça a stack, o slug segue como veio, e quem chama recusa adiante."""
+    assert _resolver_alvo("release:eventos:abc1234", tmp_path, [{"slug": "olaria", "repo": "platafirma-conhecimento"}]) == "eventos|abc1234"
+    assert _resolver_alvo("release:eventos:abc1234", tmp_path, None) == "eventos|abc1234"
+
+
+def test_ops_expurgar_e_migrar_atendem_pelo_ops(tmp_path: Path) -> None:
+    """`ops expurgar` e `ops migrar` funcionam.
+
+    `conferir-ar.yaml` saiu do harness pela decisão do dono (4420.d38) e volta na
+    homologação da feature; até lá nenhum teste o lê na raiz.
+    """
     rel_raiz = tmp_path / "opt"
     inst_dir = tmp_path / "srv"
     rel_raiz.mkdir()
@@ -161,6 +203,3 @@ def test_ops_expurgar_e_migrar_e_conferir_ar_entra_por_ops(tmp_path: Path) -> No
 
     r_mig = _rodar(BIN_OPS, "migrar", "bancos", extras=extras)
     assert r_mig.returncode == SAIDA_OK, r_mig.stderr
-
-    cfg_ar = yaml.safe_load((HARNESS_ROOT / "registro" / "pipelines" / "fontes" / "conferir-ar.yaml").read_text(encoding="utf-8"))
-    assert cfg_ar["entra_por"] == "ops"

@@ -290,8 +290,9 @@ def exportar(*, rotulo, excluir, trab: "M.Trabalho", juntar: str | None = None) 
 # -------------------------------------------------------------------------- citacoes
 def citacoes(relatorio, *, trab: "M.Trabalho") -> dict[str, Any]:
     r = C.citacoes(relatorio, trab)
+    origem = "<stdin>" if str(relatorio) == "-" else str(Path(relatorio))
     return envelope("citacoes", trab.slug, ok=not r["reprovou"], **r,
-                    relatorio=str(Path(relatorio)))
+                    relatorio=origem)
 
 
 # ---------------------------------------------------------------------------- saude
