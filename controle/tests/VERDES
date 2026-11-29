@@ -72,6 +72,7 @@ tests/test_borda_despachar.py | lib/despacho/** registro/porta.yaml
 testes/test_gerar_pipelines.py | lib/pipelines/** bin/release registro/esquemas/pipeline.schema.json registro/pipelines/fontes/**
 testes/test_automacao_pipeline_dt1485.py | bin/automacao lib/despacho/cliente.py
 tests/test_fila_eventos.py | bin/fila bin/_fila/** lib/descanso/publicar.py
+tests/test_descanso_coletas_fila.py | bin/descansar lib/descanso/** registro/porta.yaml registro/verbos/descansar.yaml
 tests/test_poda_teto.py | lib/poda/**
 tests/test_poda_aviso.py | lib/poda/**
 testes/test_tarefas_comentarios_dt1449.py | bin/tarefas
