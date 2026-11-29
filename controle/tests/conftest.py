@@ -10,6 +10,7 @@ próprio teste e o devolve.
 """
 from __future__ import annotations
 
+import os
 import signal
 import socketserver
 import sys
@@ -19,6 +20,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
 import teste_isolado  # noqa: E402
+
+# A política do escritor mora em platafirma-leitor-escritor desde a #4515; a suíte isolada não
+# enxerga a release servida, e o cliente dos verbos lê a cópia da fixture. Liga-se depois do
+# isolamento, que limpa o ambiente.
+_POLITICA_FIXTURE = Path(__file__).resolve().parents[2] / "testes" / "fixtures" / "escrita.yaml"
 
 _RAIZ = None
 _ORIG_SERVE_FOREVER = socketserver.BaseServer.serve_forever
@@ -33,6 +39,7 @@ def pytest_configure(config):
     global _RAIZ
     socketserver.BaseServer.serve_forever = _serve_forever_rapido
     _RAIZ = teste_isolado.isolar(config)
+    os.environ.setdefault("PF_ESCRITA_CONFIG", str(_POLITICA_FIXTURE))
 
 
 def pytest_unconfigure(config):

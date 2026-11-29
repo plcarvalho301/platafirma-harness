@@ -7,7 +7,7 @@
 # atos: ler (leitura, operacao), listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao), derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao), expurgar (escrita, operacao)
 # forma: texto
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] porta · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] porta · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] porta · PF_HARNESS_DIR porta · PF_PORTA_YAML porta · PF_CADEIRA porta · PF_SUJEITO porta
-# depende: python3 · lib/despacho · lib/verificador · lib/ajuda · lib/leitura · bin/_release · bin/_infra
+# depende: python3 · lib/despacho · lib/verificador · lib/ajuda · lib/cliente_io · bin/_release · bin/_infra
 set -euo pipefail
 
 AQUI="$(dirname "$(readlink -f "$0")")"

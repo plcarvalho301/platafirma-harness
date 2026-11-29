@@ -145,7 +145,7 @@ uso:
                                           corpo e filhas abertas em ordem de dependência (na
                                           story, as tasks dela, todas, com o estado de cada uma);
                                           com --cabecalho, devolve só o cabeçalho; fatiamento
-                                          por linhas/bytes via lib/leitura (inteiro por padrão)
+                                          por linhas/bytes via cliente_io.fatiar (inteiro por padrão)
   tarefas criar "<título>" [--desc "<txt>"|--desc-stdin]
                 [--nivel épico|feature|story|task|ideia] [--cadeira <c>] [--pai <id>] [--incidente]
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
@@ -220,7 +220,7 @@ uso:
                                           desce a subárvore inteira. --indice dá uma linha por
                                           comentário; --id lê só aquele(s); --desde <n> os de
                                           id >= n; --ultimos <k> os k mais novos; --linhas e
-                                          --offset fatiam via lib/leitura
+                                          --offset fatiam via cliente_io.fatiar
   tarefas insumo <criar|editar|listar|ler|integrar|descartar>
                                           rascunho de documento ligado a um card, com histórico de
                                           edições e destino (integrado ou descartado); `insumo`
@@ -1729,7 +1729,7 @@ fechar_comentario() {
 }
 
 # Sem opção, lista tudo no formato padrão (o lint de card lê esta saída); aceita filtros semânticos
-# (--indice, --busca, --arvore, --id, --desde, --ultimos) e fatiamento por linhas/bytes via lib/leitura.
+# (--indice, --busca, --arvore, --id, --desde, --ultimos) e fatiamento por linhas/bytes via cliente_io.fatiar.
 comentarios() {
   local uso='uso: tarefas comentarios <id> [--tipo <t>|--todos-tipos] [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
   local id='' ids='[]' desde=0 ultimos=0 indice=false arvore=false historico=false busca_termo='' como_json=false

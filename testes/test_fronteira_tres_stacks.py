@@ -207,7 +207,7 @@ def test_cliente_io_satisfaz_protocolos_e_usa_somente_stdlib(tmp_path: Path) -> 
     assert isinstance(cli_e, TransporteEscritor)
     assert VERSAO_PROTOCOLO == 1
 
-    pol_real = carregar_politica(RAIZ / "registro" / "escrita.yaml")
+    pol_real = carregar_politica(RAIZ / "testes" / "fixtures" / "escrita.yaml")
     assert "repo" in pol_real.verbos_ligados
 
     violacoes = _coletar_violacoes_stdlib(LIB / "cliente_io")
@@ -404,7 +404,10 @@ def test_promocao_independente_preserva_outras_stacks_e_nao_reinicia_porta(tmp_p
         assert r_le2.returncode == 0, f"{r_le2.stdout}\n{r_le2.stderr}"
         assert (prod / "current" / "leitor-escritor").resolve().name == sha_le2
         assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
-        assert "restart leitor.service escritor.service" in root_log.read_text(encoding="utf-8")
+        # Os daemons rodam da árvore root de daemons (DT #1388, decisão do dono na #4515): promover o
+        # leitor-escritor troca só a release e não reinicia nada como root.
+        assert "os daemons seguem na árvore root" in r_le2.stdout
+        assert not root_log.exists() or "restart" not in root_log.read_text(encoding="utf-8")
         assert "restart porta" not in sysd_log.read_text(encoding="utf-8")
 
         sha_le3 = _novo_commit_forge(clones, "platafirma-leitor-escritor", "v3")
@@ -416,7 +419,7 @@ def test_promocao_independente_preserva_outras_stacks_e_nao_reinicia_porta(tmp_p
             timeout=30,
             check=False,
         )
-        assert r_le3.returncode == 5, f"esperava exit 5 na falha de restart: {r_le3.returncode}\n{r_le3.stderr}"
+        assert r_le3.returncode == 0, f"o restart como root não é mais chamado: {r_le3.returncode}\n{r_le3.stderr}"
 
 
 def _imports_proibidos_em_arquivo_py(arq: Path) -> list[str]:

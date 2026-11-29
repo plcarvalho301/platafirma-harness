@@ -61,36 +61,8 @@ def test_dt1405_skill_pesquisa_aponta_citacoes_e_morada_gravavel() -> None:
 # ------------------------------------------------------------------ DT 1407
 
 
-def test_dt1407_trecho_preserva_indentacao_de_linhas_menos_recuadas() -> None:
-    from escrita.edicao import aplicar_trecho
-    from escrita.tipos import TrocaTrecho
-
-    cabecalho = "def extrair():\n    if True:\n"
-    antes = "        a = 1\n        b = 2"
-    depois = (
-        "        a = 1\n"
-        "        b = 2\n"
-        "    if False:\n"
-        "        c = 3\n"
-        "\n"
-        "TIPOS = (1, 2)\n"
-        "\n"
-        "def resumo_da_rede():\n"
-        "    return TIPOS\n"
-    )
-    res = aplicar_trecho(cabecalho + antes + "\n", TrocaTrecho(antes=antes, depois=depois))
-    assert res.texto == cabecalho + depois
-    assert res.ocorrencias == 1
-
-
-def test_dt1407_trecho_reindenta_quando_antes_vem_sem_recuo() -> None:
-    from escrita.edicao import aplicar_trecho
-    from escrita.tipos import TrocaTrecho
-
-    atual = "def f():\n    x = 1\n    y = 2\n"
-    trecho = TrocaTrecho(antes="x = 1\ny = 2", depois="x = 10\ny = 20")
-    res = aplicar_trecho(atual, trecho)
-    assert res.texto == "def f():\n    x = 10\n    y = 20\n"
+# A troca de trecho do DT 1407 é do escritor único e mora em
+# platafirma-leitor-escritor@testes/test_dt_1407_trecho.py desde a extração do escritor (#4515).
 
 
 # ------------------------------------------------------------------ DT 1502

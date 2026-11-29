@@ -1,3 +1,6 @@
+# Fixture da suíte: cópia de platafirma-leitor-escritor@registro/escrita.yaml para a suíte isolada,
+# que não enxerga a release servida. A política vigente é a de lá; os conftests a ligam por
+# PF_ESCRITA_CONFIG. Ao mudar a política no leitor-escritor, atualize esta cópia.
 versao: 1
 
 limites:
@@ -50,7 +53,16 @@ caminhos_protegidos:
     - acesso/pep.py
     - porta/decisao.py
     - deploy/setup-escritor.sh
+  platafirma-porta:
+    - porta/decisao.py
+    - deploy/
+  platafirma-leitor-escritor:
+    - escrita/
+    - leitura/
+    - registro/escrita.yaml
+    - deploy/
   platafirma-harness:
+    - lib/cliente_io/
     - lib/escrita/
     - lib/leitura/
     - registro/escrita.yaml
@@ -61,6 +73,10 @@ diretorios_executaveis:
     - bin/
     - hooks/
     - deploy-harness/
+  platafirma-leitor-escritor:
+    - deploy/
+  platafirma-porta:
+    - deploy/
   platafirma-posto:
     - bin/
   platafirma-core:

@@ -24,7 +24,6 @@ if str(RAIZ / "lib") not in sys.path:
 if str(RAIZ / "bin") not in sys.path:
     sys.path.insert(0, str(RAIZ / "bin"))
 
-from leitura import resolvedor
 
 
 def _carregar_olaria_main():
@@ -36,33 +35,8 @@ def _carregar_olaria_main():
     return mod
 
 
-# --- DT 1403: prefixo desconhecido em busca ler falha antes de abrir o banco ---
-
-
-@pytest.mark.parametrize(
-    ("chave", "prefixo", "slug"),
-    [
-        ("classe:lousa", "classe", "lousa"),
-        ("xyzinexistente:lousa", "xyzinexistente", "lousa"),
-    ],
-)
-def test_dt1403_prefixo_desconhecido_recusa_como_chave_inexistente(
-    chave: str, prefixo: str, slug: str
-) -> None:
-    with pytest.raises(resolvedor.ErroResolucao) as exc_info:
-        resolvedor.resolver_alvo("busca", chave)
-    rec = exc_info.value.recusa
-    assert rec.saida == 1
-    assert rec.codigo == "chave-inexistente"
-    assert prefixo in rec.cura
-    assert f"busca ler {slug}" in rec.cura
-    assert rec.proximo == f"busca consultar {slug}"
-
-
-def test_dt1403_classes_conhecidas_continuam_resolvendo() -> None:
-    for chave in ("verbo:preferencia", "motor:harness:suite-de-testes", "servico:harness:lint", "lousa"):
-        alvo, _ = resolvedor.resolver_alvo("busca", chave)
-        assert alvo.chave_canonica
+# DT 1403 (prefixo desconhecido no resolvedor do leitor) mora em
+# platafirma-leitor-escritor@testes/test_dt_1403_prefixo.py desde a extração do leitor (#4515).
 
 
 # --- DT 1507: tarefas comentarios aceita --json como anunciado na ajuda ---

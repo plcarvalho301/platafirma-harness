@@ -31,7 +31,7 @@
 # python dos venvs: $PLATAFIRMA_PYTHON, default /usr/bin/python3.12, com UV_PYTHON_PREFERENCE=only-system e UV_PYTHON_DOWNLOADS=never; nunca o python gerenciado pelo uv no home da conta (caminho, caminho real ou home do venv sob $HOME ou em */uv/python/*: exit 3, override incluído). Ausente, ou lock que pede outra versão: exit 3, current intacto. PLATAFIRMA_UV e PLATAFIRMA_PYTHON só em caminho absoluto. XDG_RUNTIME_DIR herdado de outra conta (diretório existente que não é desta) é trocado pelo desta.
 # depende: git · acervo (registro de stacks) · python3 · jq · uv (venv do lock; ordem acima) · python de sistema (venvs) · sha256sum + curl (artefato de terceiro pinado; curl só quando o cache em <release>/terceiros não tem) · rede ao forge (promover) · porta (hora de arranque) · infra (restart da porta, destacado). O restart da porta e deste verbo (spec_release §2, rev 6): o observador pf-porta-watch nao disparou em 15/09, 2 de 2 promocoes
 # substitui: readlink current · git -C /opt/platafirma/<familia>/… describe|rev-parse|ls-files|show|grep · git worktree add --detach · ln -sfn + mv -T · chmod -R a-w · conferir <classe> · bin/_release/stack promover
-# leitura (ler): `release ler <repo> <caminho>` delega a `lib/leitura` (`ler_arquivo`), devolvendo o arquivo inteiro por padrão (sujeito ao teto de 200 KiB da poda, que avisa na fita quando corta) ou fatiado por `--linhas`, `--offset` e `--max-bytes`.
+# leitura (ler): `release ler <repo> <caminho>` delega a `cliente_io.fatiar`, devolvendo o arquivo inteiro por padrão (sujeito ao teto de 200 KiB da poda, que avisa na fita quando corta) ou fatiado por `--linhas`, `--offset` e `--max-bytes`.
 # conforme: parcial
 set -euo pipefail
 
@@ -503,7 +503,7 @@ cmd_listar() {
   return 0
 }
 
-# Incidente #4433: toda leitura de arquivo delega ao núcleo único `lib/leitura` (`ler_arquivo`),
+# Incidente #4433: toda leitura de arquivo delega ao núcleo único `cliente_io.fatiar`,
 # sem paginação própria de 45 KB. O retorno sai inteiro por padrão e a poda da porta governa o teto.
 cmd_ler() {
   local repo=""
@@ -1581,21 +1581,10 @@ reiniciar_porta() {
     return 0
   fi
   if [ "$repo" = "platafirma-leitor-escritor" ]; then
-    if [ "${PF_RELEASE_LEITOR_ESCRITOR:-1}" != "1" ]; then
-      printf 'leitor-escritor: restart desligado (PF_RELEASE_LEITOR_ESCRITOR=0) — reinicie com: sudo systemctl restart leitor.service escritor.service\n'
-      return 0
-    fi
-    local rc_le=0 out_le=""
-    local -a cmd_sys_le=(sudo -n /usr/bin/systemctl)
-    if [ -n "${PF_SYSTEMCTL_ROOT:-}" ]; then
-      cmd_sys_le=("$PF_SYSTEMCTL_ROOT")
-    fi
-    out_le="$("${cmd_sys_le[@]}" restart leitor.service escritor.service 2>&1)" || rc_le=$?
-    if [ "$rc_le" -ne 0 ]; then
-      printf 'release: erro: falha ao reiniciar leitor.service e escritor.service (exit %s): %s\n' "$rc_le" "$(tail -n 1 <<<"$out_le")" >&2
-      exit 5
-    fi
-    printf 'leitor-escritor: leitor.service e escritor.service reiniciados\n'
+    # O leitor e o escritor rodam da árvore root:root de /opt/platafirma-daemons (DT #1388,
+    # decisão do dono na #4515): a esteira promove só a release, e trocar o que os daemons
+    # rodam é ato do dono com o instalador da árvore. Aqui nada reinicia.
+    printf 'leitor-escritor: release promovida; os daemons seguem na árvore root — para trocá-la: sudo env "PATH=$PATH" python3 <clones>/platafirma-leitor-escritor/deploy/setup-arvore-daemons.py --origens <clones>\n'
     return 0
   fi
   # A porta reinicia com a familia em que mora: platafirma-porta, depois da extracao (#4515.t3),

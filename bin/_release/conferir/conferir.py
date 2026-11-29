@@ -3839,6 +3839,22 @@ def conferir_jobs(alvo=None, como_json=False):
 
 # --- classe: unit -----------------------------------------------------------
 
+def _daemons_current():
+    """current da árvore root:root de onde o leitor e o escritor rodam (DT #1388)."""
+    return os.path.join(os.environ.get("PF_DAEMONS_RAIZ") or "/opt/platafirma-daemons", "current")
+
+
+def _usar_arvore_de_daemons(*vars_de_producao):
+    """A árvore de daemons vale quando foi apontada, ou quando ninguém apontou outra produção.
+
+    Quem aponta a release ou a produção por variável (o teste, um host montado à parte) confere
+    contra o que apontou, e não contra a árvore real deste host.
+    """
+    if os.environ.get("PF_DAEMONS_RAIZ"):
+        return True
+    return not any(os.environ.get(v) for v in vars_de_producao)
+
+
 _SETUPS_UNIT_CHECK = {
     "leitor": ("leitor-escritor", "deploy/setup-leitor.sh"),
     "prior-secao": ("conhecimento", "rag/deploy/setup-prior-secao.sh"),
@@ -3867,10 +3883,11 @@ def conferir_unit(alvo=None, como_json=False):
     for nome in alvos:
         familia, rel = _SETUPS_UNIT_CHECK[nome]
         script = os.path.join(release, familia, rel)
-        if nome == "leitor" and not os.path.isfile(script):
-            legado = os.path.join(release, "harness", "deploy-harness/setup-leitor.sh")
-            if os.path.isfile(legado):
-                script = legado
+        if nome == "leitor" and _usar_arvore_de_daemons("PLATAFIRMA_RELEASE"):
+            # Os daemons rodam da árvore root (DT #1388, #4515): confere-se o instalador dela.
+            arvore = os.path.join(_daemons_current(), "leitor-escritor", rel)
+            if os.path.isfile(arvore):
+                script = arvore
         if not os.path.isfile(script):
             itens.append((nome, resultado.indeterminavel(f"setup ausente na release: {script}")))
             continue
@@ -4112,6 +4129,10 @@ def conferir_escritor(
     prod = _Path(os.environ.get("PF_PROD_RAIZ") or PROD_RAIZ)
     core = _Path(os.environ.get("PF_CORE_DIR") or (prod / "current" / "core"))
     le_dir = _Path(os.environ.get("PF_LEITOR_ESCRITOR_DIR") or (prod / "current" / "leitor-escritor"))
+    # O escritor roda da árvore root (DT #1388, #4515): instalador e revisão se conferem nela.
+    le_arvore = _Path(_daemons_current()) / "leitor-escritor"
+    if _usar_arvore_de_daemons("PF_LEITOR_ESCRITOR_DIR", "PF_PROD_RAIZ") and le_arvore.exists():
+        le_dir = le_arvore
     sys_units = _Path(os.environ.get("PF_SYSTEM_UNITS") or "/etc/systemd/system")
     if setup_script:
         setup = _Path(setup_script)
@@ -4170,7 +4191,12 @@ def conferir_escritor(
     from cliente_io.escritor_tipos import RecusaEscrita
 
     alvo_rev_rel = le_dir if le_dir.exists() else harness_rel
-    rotulo_rev_rel = "current/leitor-escritor" if le_dir.exists() else "current/harness"
+    if le_dir == le_arvore:
+        rotulo_rev_rel = "a árvore de daemons"
+        cura_rev = "o dono troca a árvore com deploy/setup-arvore-daemons.py --origens <clones>"
+    else:
+        rotulo_rev_rel = "current/leitor-escritor" if le_dir.exists() else "current/harness"
+        cura_rev = "sudo systemctl restart escritor.service"
     sock_alvo = _Path(socket_path) if socket_path else socket_padrao()
     try:
         resp = consultar_saude(sock_alvo, timeout_s=2.0)
@@ -4190,7 +4216,7 @@ def conferir_escritor(
                         (
                             "revisao em memoria",
                             resultado.divergente(
-                                f"escritor serve {rel_escritor[:7]} e {rotulo_rev_rel} esta em {sha_current[:7]} — reinicie com: sudo systemctl restart escritor.service"
+                                f"escritor serve {rel_escritor[:7]} e {rotulo_rev_rel} esta em {sha_current[:7]} — {cura_rev}"
                             ),
                         )
                     )

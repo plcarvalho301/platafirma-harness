@@ -27,7 +27,7 @@ Derivação, transitória até o serviço de conversão (#3183 passo 4): HTML e 
 decodificados pela ordem BOM → charset HTTP → meta → UTF-8 estrito → windows-1252, com a
 origem da decisão e a contagem de U+FFFD na linha; o markdown sai do gerador da Crawl4AI
 (função pura, sem browser), fit do Pruning e, se o fit vier vazio, o raw. PDF, DOCX, XLSX,
-PPTX e EPUB saem pelo leitor de formatos da casa (`lib/leitura/formatos.py`), o mesmo do
+PPTX e EPUB saem pelo leitor de formatos da casa (`pesquisa/formatos.py`), o mesmo do
 `ler_arquivo`; os demais tipos saem `tipo-nao-permitido:<tipo>`.
 
 Piso de extração: um caractere útil. Os pisos por tipo são a C3 de inteligencia, ainda sem
@@ -643,7 +643,8 @@ def _carrega_formatos_do_disco():
     import importlib.util
     import sys
 
-    caminho = Path(__file__).resolve().parent.parent / "lib" / "leitura" / "formatos.py"
+    # Veio de pesquisa/formatos.py com a extração do leitor para platafirma-leitor-escritor (#4515).
+    caminho = Path(__file__).resolve().parent / "formatos.py"
     spec = importlib.util.spec_from_file_location("_leitura_formatos", caminho)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"leitor de formatos ausente: {caminho}")
@@ -654,7 +655,7 @@ def _carrega_formatos_do_disco():
 
 
 def _leitor_pdf_formatos(corpo: bytes) -> dict[str, Any]:
-    """Extrai texto de PDF pelo mesmo leitor do `ler_arquivo` (`lib/leitura/formatos.py`)."""
+    """Extrai texto de PDF pelo mesmo leitor do `ler_arquivo` (`pesquisa/formatos.py`)."""
     formatos = _carrega_formatos()
     try:
         doc = formatos.abre(formatos.PDF, dados=corpo)
