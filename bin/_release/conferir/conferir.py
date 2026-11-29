@@ -641,6 +641,108 @@ def divergencia_do_gate(args, env=None):
     return None
 
 
+_DAEMONS_LEITOR_ESCRITOR = (
+    ("leitor", "/run/platafirma/leitor/leitor.sock"),
+    ("escritor", "/run/platafirma/escritor.sock"),
+)
+
+
+def _extrair_sha_daemon(resp):
+    """Extrai o sha git (7..40 hex) declarado no quadro saude do daemon (DT #1525)."""
+    for bruto in (resp.get("sha"), resp.get("release")):
+        texto = str(bruto or "").strip().rstrip("/")
+        if not texto:
+            continue
+        cand = os.path.basename(texto)
+        if 7 <= len(cand) <= 40 and all(c in "0123456789abcdefABCDEF" for c in cand):
+            return cand.lower()
+    return ""
+
+
+def _sondar_daemon_unix(caminho_sock, timeout_s=2.0):
+    """Envia quadro `saude` (versao=1) ao soquete AF_UNIX do daemon e devolve o JSON."""
+    import socket as _socket
+    import struct as _struct
+
+    sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    sock.settimeout(timeout_s)
+    try:
+        sock.connect(str(caminho_sock))
+        payload = json.dumps({"versao": 1, "tipo": "saude"}).encode("utf-8")
+        sock.sendall(_struct.pack("!I", len(payload)) + payload)
+        cab = b""
+        while len(cab) < 4:
+            bloco = sock.recv(4 - len(cab))
+            if not bloco:
+                raise EOFError("conexao encerrada antes do cabecalho")
+            cab += bloco
+        (tam,) = _struct.unpack("!I", cab)
+        if tam <= 0 or tam > 512 * 1024:
+            raise ValueError(f"quadro de saude invalido: {tam} bytes")
+        corpo = b""
+        while len(corpo) < tam:
+            bloco = sock.recv(tam - len(corpo))
+            if not bloco:
+                raise EOFError("conexao encerrada antes do corpo")
+            corpo += bloco
+        return json.loads(corpo.decode("utf-8"))
+    finally:
+        sock.close()
+
+
+def conferir_daemons_leitor_escritor(alvo=None, *, sockets=None, sha_esperado=None):
+    """Confere o sha servido pelos daemons de host leitor e escritor contra a release (DT #1525)."""
+    mapa = dict(_DAEMONS_LEITOR_ESCRITOR)
+    if sockets:
+        mapa.update(sockets)
+    if alvo in (None, "", "leitor-escritor"):
+        nomes = ("leitor", "escritor")
+    elif alvo in mapa:
+        nomes = (alvo,)
+    else:
+        return []
+
+    atual = sha_esperado if sha_esperado is not None else sha_current("platafirma-leitor-escritor")
+    itens = []
+    for nome in nomes:
+        sock_path = mapa[nome]
+        rotulo = f"{nome}.service (servico leitor-escritor:{nome})"
+        try:
+            resp = _sondar_daemon_unix(sock_path)
+        except PermissionError as exc:
+            itens.append((rotulo, resultado.indeterminavel(f"sem permissao no soquete {sock_path}: {exc}")))
+            continue
+        except (OSError, ValueError, TypeError, EOFError) as exc:
+            itens.append((rotulo, resultado.divergente(f"daemon {nome} indisponivel em {sock_path}: {exc}")))
+            continue
+        if not isinstance(resp, dict) or not resp.get("ok"):
+            itens.append((rotulo, resultado.divergente(f"sonda saude de {nome} nao retornou ok: {resp!r}")))
+            continue
+        sha_servido = _extrair_sha_daemon(resp)
+        if not sha_servido:
+            itens.append((
+                rotulo,
+                resultado.divergente(
+                    f"daemon {nome} nao declarou sha de codigo (release={resp.get('release')!r})"
+                ),
+            ))
+            continue
+        if not atual:
+            itens.append((rotulo, resultado.indeterminavel("current de platafirma-leitor-escritor ilegivel")))
+            continue
+        atual_low = atual.lower()
+        if not (atual_low.startswith(sha_servido) or sha_servido.startswith(atual_low)):
+            itens.append((
+                rotulo,
+                resultado.divergente(
+                    f"serve {sha_servido[:7]}, current de platafirma-leitor-escritor e {atual_low[:7]}"
+                ),
+            ))
+            continue
+        itens.append((rotulo, resultado.conforme()))
+    return itens
+
+
 def conferir_servico(alvo, como_json=False):
     if alvo == "porta":
         itens_porta = conferir_stack_porta()
@@ -651,6 +753,15 @@ def conferir_servico(alvo, como_json=False):
                 print(f"    {marca}: {nome_r:<28} {ver_r.motivo or 'conforme'}")
             print()
         return resultado.relatorio("servico", alvo, itens_porta, _sha_release(), como_json=como_json)
+    if alvo in ("leitor-escritor", "leitor", "escritor"):
+        itens_le = conferir_daemons_leitor_escritor(alvo)
+        if not como_json:
+            print(f"\n## conferir servico {alvo} — daemons de host")
+            for nome_r, ver_r in itens_le:
+                marca = {"conforme": "ok ", "divergente": "NAO", "indeterminavel": "?? "}[ver_r.estado]
+                print(f"    {marca}: {nome_r:<40} {ver_r.motivo or 'conforme'}")
+            print()
+        return resultado.relatorio("servico", alvo, itens_le, _sha_release(), como_json=como_json)
     vistos = 0
     itens = []
     _SVC_DECLARADO.clear()
@@ -776,6 +887,14 @@ def conferir_servico(alvo, como_json=False):
         else:
             print(f"\n{msg}")
         return 1
+    if not alvo:
+        itens_le = conferir_daemons_leitor_escritor(None)
+        if itens_le and not como_json:
+            print("\n## daemons de host — leitor-escritor")
+            for nome_r, ver_r in itens_le:
+                marca = {"conforme": "ok ", "divergente": "NAO", "indeterminavel": "?? "}[ver_r.estado]
+                print(f"    {marca}: {nome_r:<40} {ver_r.motivo or 'conforme'}")
+        itens.extend(itens_le)
     if not como_json:
         print()
     return resultado.relatorio("servico", alvo, itens, _sha_release(), como_json=como_json)
