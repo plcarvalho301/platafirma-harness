@@ -282,9 +282,13 @@ montar_compose() {  # $1=arvore da release
 }
 
 projeto_declarado() {
-  local p; p="$(campo "$STACK" projeto)"
-  if [ -z "$p" ] && [ -n "$COMPOSE" ]; then
-    p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$COMPOSE" 2>/dev/null || true)"
+  local p c; p="$(campo "$STACK" projeto)"
+  if [ -z "$p" ]; then
+    for c in "${COMPOSE_ARGS[@]}"; do
+      [ "$c" = "-f" ] && continue
+      p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$c" 2>/dev/null || true)"
+      [ -z "$p" ] || break
+    done
   fi
   printf '%s' "$p"
 }
@@ -335,10 +339,13 @@ projeto_de() {  # $1=slug de outra stack
   local s="$1" p c
   p="$(campo "$s" projeto)"
   if [ -z "$p" ]; then
-    c="$(lista "$s" compose | head -n 1)"
-    case "$c" in "$PLATAFIRMA_RELEASE/"*|"$PF_RELEASE_RAIZ/"*) ;; *) return 0 ;; esac
-    [ -r "$c" ] || return 0
-    p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$c" 2>/dev/null || true)"
+    while read -r c; do
+      [ -n "$c" ] || continue
+      case "$c" in "$PLATAFIRMA_RELEASE/"*|"$PF_RELEASE_RAIZ/"*) ;; *) continue ;; esac
+      [ -r "$c" ] || continue
+      p="$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get("name") or "")' "$c" 2>/dev/null || true)"
+      [ -z "$p" ] || break
+    done < <(lista "$s" compose)
   fi
   printf '%s' "$p"
 }

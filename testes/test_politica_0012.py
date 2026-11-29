@@ -799,3 +799,27 @@ def test_papeis_antigos_recusados() -> None:
             achados += [f"{arq.relative_to(RAIZ_HARNESS)}: {p}" for p in _PAPEIS_ANTIGOS if p in txt]
     assert achados == [], f"papel antigo ainda referenciado: {achados}"
 
+
+def test_compilar_stacks_ordena_compose_base_antes_de_override() -> None:
+    """DT #1527: casa.dado ordena valores alfabeticamente, pondo override antes do compose base."""
+    from projecoes import compilar_stacks
+
+    stacks = compilar_stacks(
+        [
+            {
+                "chave": "stack:conhecimento",
+                "dados": {
+                    "familia-de-release": ["platafirma-conhecimento"],
+                    "compose": [
+                        "/opt/platafirma/current/conhecimento/docker-compose.override.yml",
+                        "/opt/platafirma/current/conhecimento/docker-compose.yml",
+                    ],
+                },
+            }
+        ]
+    )
+    assert stacks[0]["compose"] == [
+        "/opt/platafirma/current/conhecimento/docker-compose.yml",
+        "/opt/platafirma/current/conhecimento/docker-compose.override.yml",
+    ]
+

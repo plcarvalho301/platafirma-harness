@@ -286,7 +286,8 @@ def _normalizar_compose(valor: Any) -> Any:
         itens = [str(c).strip() for c in valor if str(c).strip()]
         if len(itens) == 1:
             return itens[0]
-        return itens
+        # Arquivos base entram antes dos overrides para que docker compose -f e `name:` respeitem a precedência.
+        return sorted(itens, key=lambda c: ("override" in Path(c).name.lower(), c))
     return str(valor or "").strip()
 
 
