@@ -104,10 +104,11 @@ O loop abaixo é como a base se cumpre com o verbo `pesquisar`.
    do nó do `percorrer`, o mesmo que `pesquisar manifesto --md` mostra; não é `manifesto.linha`,
    que conta atos. Afirmação sem `n` não entra: vira pergunta ao dono. Não-achado não tem `n`,
    e se relata com a consulta e os engines que responderam. Fonte que não é pt nem en leva o `idioma`.
-8. **`verificar`.** Grave o relatório no rascunho da fita e rode o gate:
+8. **`citacoes`.** Passe o relatório ao gate diretamente por `stdin` (sem precisar de bancada aberta):
    ```
-   pesquisar verificar /srv/platafirma/casa/var/tmp/<ordem_id>/relatorio.md
+   pesquisar citacoes -
    ```
+   Quando a fita tiver bancada aberta, também é possível gravar o relatório na bancada com `write_file` (`wt/<repo>/<cadeira>/<chave>/relatorio.md`) e passar esse caminho para `pesquisar citacoes <caminho-na-bancada>`.
    Citação literal vai como `[m:<n> «trecho»]`, curta e numa linha só: o gate procura o texto
    no Markdown guardado, no integral e no registro do `resolver`, sem ligar para quebra de linha.
    Relatório sem nenhum marcador reprova. Reprovou (`sem_marcador`, `sem_ancora`, `ancora_quebrada`, `trecho_ausente`),
