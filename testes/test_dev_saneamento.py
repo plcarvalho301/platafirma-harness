@@ -27,7 +27,7 @@ _DATA_ANTIGA_GIT = "2020-01-01T00:00:00+00:00"
 
 
 def test_caracterizacao_sanear_relatar_repo_e_dev(tmp_path: Path) -> None:
-    """Caracteriza `bin/repo sanear --relatar` e comprova paridade em `dev sanear --relatar`."""
+    """`bin/repo sanear` sai 2 apontando `dev sanear` e `dev sanear --relatar` relata a bancada viva."""
     bare, _, _ = criar_forge_local(tmp_path)
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
@@ -45,8 +45,10 @@ def test_caracterizacao_sanear_relatar_repo_e_dev(tmp_path: Path) -> None:
         env=env_repo,
         timeout=TIMEOUT_GIT_TESTE_S,
     )
-    assert proc_repo.returncode == 0
-    assert "viva" in proc_repo.stdout
+    assert proc_repo.returncode == SAIDA_USO
+    corpo_repo = erro_json(proc_repo.stderr)
+    assert corpo_repo["codigo"] == "variante-em-escrita"
+    assert corpo_repo["proximo"].startswith("dev sanear")
     assert wt_viva.exists()
 
     rc_dev, out_dev, err_dev = amb.rodar(["sanear", "platafirma-demo", "--relatar"])

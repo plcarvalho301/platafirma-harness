@@ -1,124 +1,88 @@
 # componente: componente:verbo-repo
-"""Contrato do veredito do portao depois da entrega direta na main (ordem do dono de 22/11/2026) e DT #1359.
+"""Contrato do veredito e guarda do tronco migrado para `dev` e variante `repo` (#4499).
 
-Git real contra bare local; o forge e um `gh` de fixture (PF_GH_BIN) que anota cada chamada
-de `gh api`. Mesmo que a sessão escreva um arquivo-marca em
-`<instancia>/var/pre-push/vereditos/portao-<repo>-<sha>`, nem `empurrar` nem `pr-abrir`
-confiam nessa marca nem publicam `esteira/portao` no forge pela conta do agente.
+Prova que:
+- `dev empurrar` publica apenas o ramo do card, nunca publica `esteira/portao` via `gh api`
+  e recusa `main` com `destino-proibido`;
+- `dev mesclar` recusa sem os passes gravados sem tocar na `main`, mesmo se houver marca local
+  em `var/pre-push/vereditos`;
+- `bin/repo` recusa `pr-abrir`, `pr-merge`, `empurrar` e `sincronizar` em saída 2
+  (`variante-em-escrita`) com `proximo` apontando `dev` ou `ops`.
 """
+from __future__ import annotations
+
+import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
-REPO_BIN = Path(__file__).resolve().parents[2] / "bin" / "repo"
-IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+RAIZ = Path(__file__).resolve().parents[2]
+for p in (RAIZ / "lib", RAIZ / "testes"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
 
-GH_FIXTURE = """#!/bin/sh
-d="$(dirname "$0")"
-if [ "$1" = api ]; then
-  [ -f "$d/recusa" ] && exit 1
-  echo "$*" >> "$d/api"
-  exit 0
-fi
-case "$1 $2" in
-  "pr list") [ -f "$d/pr" ] && cat "$d/pr"; exit 0 ;;
-  "pr create") echo "#7 OPEN https://forge/pr/7 (head abc1234)" > "$d/pr"; exit 0 ;;
-  "pr view") cat "$d/pr" ;;
-  *) exit 9 ;;
-esac
-"""
+from _apoio_dev import (  # noqa: E402
+    ENV_GIT_TESTE,
+    SAIDA_USO,
+    DubleMudancas,
+    DublePasses,
+    criar_ambiente,
+    criar_forge_local,
+    erro_json,
+    git_teste,
+)
 
-
-def _git(*args, cwd=None):
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
-                          env={**os.environ, **IDENT}).stdout.strip()
+REPO_BIN = RAIZ / "bin" / "repo"
 
 
-def _montar(tmp_path):
-    origem = tmp_path / "origem.git"
-    semente = tmp_path / "semente"
-    bancada = tmp_path / "bancada"
-    _git("init", "--bare", "-b", "main", str(origem))
-    _git("init", "-b", "main", str(semente))
-    (semente / "LEIA.md").write_text("x\n")
-    _git("add", "LEIA.md", cwd=semente)
-    _git("commit", "-m", "semente", cwd=semente)
-    _git("remote", "add", "origin", str(origem), cwd=semente)
-    _git("push", "origin", "main", cwd=semente)
-    bancada.mkdir()
-    _git("clone", str(origem), str(bancada / "demo"))
-    forge = tmp_path / "forge"
-    forge.mkdir()
-    gh = forge / "gh"
-    gh.write_text(GH_FIXTURE)
-    gh.chmod(0o755)
-    return bancada, forge
+def test_dev_empurrar_guarda_ramo_sem_forjar_veredito_e_mesclar_exige_passes(tmp_path: Path) -> None:
+    bare, _, sha_main = criar_forge_local(tmp_path, "demo")
+    mud = DubleMudancas()
+    passes = DublePasses()
+    amb = criar_ambiente(tmp_path, {"demo": str(bare)}, mudancas=mud, passes=passes)
+
+    assert amb.rodar(["abrir", "bancada", "demo", "42"])[0] == 0
+    wt = amb.bancada_dir / "wt" / "demo" / "engenharia" / "42"
+    (wt / "CARD.md").write_text("trabalho\n", encoding="utf-8")
+    rc, out_c, err = amb.rodar(["commitar", "bancada", "demo", "42", "CARD.md"], stdin_texto="card: CARD.md")
+    assert rc == 0, err
+    sha_card = out_c.splitlines()[0]
+
+    # Mesmo com marca local gravada em var/pre-push/vereditos, dev não confia nela
+    pasta = tmp_path / "instancia" / "var" / "pre-push" / "vereditos"
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"portao-demo-{sha_card}").write_text("verde harness-0123456789ab\n", encoding="utf-8")
+
+    rc, out_e, err = amb.rodar(["empurrar", "bancada", "demo", "42"])
+    assert rc == 0, err
+    assert out_e.splitlines()[0] == sha_card
+    assert git_teste(bare, "rev-parse", "refs/heads/engenharia/42") == sha_card
+    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
+
+    # mesclar sem passes na porta recusa com saída 2 e não toca na main
+    rc_m, _, err_m = amb.rodar(["mesclar", "bancada", "demo", "42"])
+    assert rc_m == SAIDA_USO
+    assert erro_json(err_m)["codigo"] == "veredito-ausente"
+    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
 
 
-def _repo(tmp_path, bancada, *args, extra=None):
+def test_repo_variante_recusa_pr_e_escrita_com_variante_em_escrita(tmp_path: Path) -> None:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(tmp_path),
-        "PLATAFIRMA_BANCADA": str(bancada),
-        "PF_RELEASE_RAIZ": str(tmp_path / "release"),
-        "PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
-        "PF_CADEIRA": "claudinho-ti",
-        "PF_SESSAO": "s1",
-        "PF_TAREFAS_BIN": "/bin/true",
-        "PF_GH_BIN": str(tmp_path / "forge" / "gh"),
-        "PF_INFRA_BIN": "/bin/true",
-        # sem hook por padrao (debito 604): o hook real mediria o clone de fixture
-        "PF_HOOK_PREPUSH": "/nao-existe/pre-push",
-        **IDENT,
-        **(extra or {}),
+        "PLATAFIRMA_BANCADA": str(tmp_path / "bancada"),
+        "PF_CADEIRA": "engenharia",
+        **ENV_GIT_TESTE,
     }
-    return subprocess.run([str(REPO_BIN), *args], env=env, capture_output=True, text=True)
-
-
-def _commit_na_bancada(tmp_path, bancada, marca=None):
-    """Bancada do card 42 com um commit ainda nao empurrado; grava a marca do portao, se pedida."""
-    r = _repo(tmp_path, bancada, "abrir", "demo", "42", "--slug", "x")
-    assert r.returncode == 0, r.stderr
-    wt = bancada / "wt" / "demo" / "ti" / "42-x"
-    (wt / "CARD.md").write_text("trabalho\n")
-    _git("add", "CARD.md", cwd=wt)
-    _git("commit", "-m", "card: CARD.md", cwd=wt)
-    sha = _git("rev-parse", "HEAD", cwd=wt)
-    if marca is not None:
-        pasta = tmp_path / "instancia" / "var" / "pre-push" / "vereditos"
-        pasta.mkdir(parents=True, exist_ok=True)
-        (pasta / f"portao-demo-{sha}").write_text(marca + "\n")
-    return wt, sha
-
-
-def test_empurrar_so_guarda_o_ramo_e_nao_publica_veredito(tmp_path):
-    bancada, forge = _montar(tmp_path)
-    _, sha = _commit_na_bancada(tmp_path, bancada, marca="verde harness-0123456789ab")
-    r = _repo(tmp_path, bancada, "empurrar", "demo")
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "empurrado: demo -> origin/fabrica/42-x" in r.stdout
-    assert not (forge / "api").exists()
-    assert "veredito" not in r.stdout
-    assert "pr-abrir" not in r.stdout
-    assert r.stdout.strip().splitlines()[-1] == "próximo: repo sincronizar demo"
-
-
-def test_pr_abrir_nao_confia_em_marca_local_nem_publica_esteira_portao(tmp_path):
-    bancada, forge = _montar(tmp_path)
-    _, sha = _commit_na_bancada(tmp_path, bancada, marca="verde harness-0123456789ab")
-    assert _repo(tmp_path, bancada, "empurrar", "demo").returncode == 0
-    r = _repo(tmp_path, bancada, "pr-abrir", "demo", "--titulo", "t")
-    assert r.returncode == 0, r.stdout + r.stderr
-    # DT #1359: marca local gravável pela sessão nunca pode forjar status `esteira/portao` no forge
-    assert not (forge / "api").exists()
-    assert "esteira/portao não é publicado pela sessão do agente" in r.stdout
-    assert f"({sha[:7]})" in r.stdout
-    assert "repo pr-ver demo 7" in r.stdout
-    assert "repo pr-merge" not in r.stdout
-    de_novo = _repo(tmp_path, bancada, "pr-abrir", "demo", "--titulo", "t")
-    assert de_novo.returncode == 0, de_novo.stdout + de_novo.stderr
-    assert not (forge / "api").exists()
-    assert "já feito: PR #7" in de_novo.stdout
-    assert "repo pr-ver demo 7" in de_novo.stdout
-    assert "repo pr-merge" not in de_novo.stdout
+    for argv, proximo in (
+        (["pr-abrir", "demo@42", "--titulo", "t"], "ops despachar pipeline esteira --param repositorio=demo --param card=42"),
+        (["pr-merge", "demo@42", "7"], "dev mesclar bancada demo 42"),
+        (["empurrar", "demo@42"], "dev empurrar bancada demo 42"),
+        (["sincronizar", "demo@42"], "ops despachar pipeline esteira --param repositorio=demo --param card=42"),
+    ):
+        r = subprocess.run([str(REPO_BIN), *argv], env=env, capture_output=True, text=True, check=False)
+        assert r.returncode == SAIDA_USO, (argv, r.stderr)
+        err_obj = json.loads([ln for ln in r.stderr.splitlines() if ln.strip()][-1])["erro"]
+        assert err_obj["codigo"] == "variante-em-escrita", argv
+        assert proximo in err_obj["proximo"], (argv, err_obj["proximo"])

@@ -188,14 +188,31 @@ casa:
     - vies
     - vista-de-canal
 outros_verbos:
-  repo:
+  dev:
     aceita_escrever: true
+    variantes:
+      - repo
     regime: comum
     morada: git
     formas_suportadas:
       - gravar
     classes:
       - componente
+    moradas:
+      - regime: comum
+        morada: git
+        formas_suportadas:
+          - gravar
+        classes:
+          - componente
+      - regime: guardada
+        morada: banco
+        formas_suportadas:
+          - criar
+          - trocar
+          - ensaiar
+        classes:
+          - mudanca
   tarefas:
     aceita_escrever: false
     regime: guardada

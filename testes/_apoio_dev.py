@@ -101,6 +101,7 @@ class AmbienteTesteDev:
     passes: DublePasses | None = None
     arquivos_sessao: Any = None
     usar_escritor: bool = False
+    usar_adaptadores: bool = False
 
     def rodar(
         self,
@@ -131,6 +132,7 @@ class AmbienteTesteDev:
                 arquivos_sessao=self.arquivos_sessao,
                 arvore=RAIZ,
                 usar_escritor=self.usar_escritor,
+                usar_adaptadores=self.usar_adaptadores,
             ),
         )
         return rc, out.getvalue(), err.getvalue()

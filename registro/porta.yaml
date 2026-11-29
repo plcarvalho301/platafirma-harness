@@ -97,17 +97,19 @@ verbos:
       durante a fita (use fila), agradecer («valeu», «obrigado») ou trocar de assunto · atos:
       encerrar (escrita, sessao)
   dev:
-    modelo: false
     descricao: >-
-      leva a mudança de código da bancada à main (oculto na lista até a t2 da #4499) · atos:
-      abrir (escrita, bancada), ler (leitura, bancada), listar (leitura, bancada), estado
-      (leitura, bancada), historico (leitura, bancada), diff (leitura, bancada), gravar
-      (escrita, bancada), retirar (escrita, bancada), restaurar (escrita, bancada), commitar
-      (escrita, bancada), sincronizar (escrita, bancada), base (escrita, bancada), mesclar
-      (escrita, bancada), empurrar (escrita, bancada), atualizar (escrita, bancada), descartar
-      (escrita, bancada), trazer (escrita, bancada), travar (escrita, bancada), clonar
-      (escrita, repositorio), sanear (escrita, bancada), apagar (escrita, repositorio), git
-      (escrita, bancada)
+      leva a mudança de código da bancada à main, sem pedido de integração no forge · use para:
+      abrir e ler bancada do card; gravar e commitar arquivos; sincronizar commits sobre a main,
+      confirmar base e mesclar em avanço direto sob os passes das guardas; empurrar e atualizar
+      ramo; descartar, trazer, travar dependências, clonar, sanear, gerir webhooks e rodar
+      subcomandos git permitidos · atos: abrir (escrita, bancada), ler (leitura, bancada), listar
+      (leitura, bancada), estado (leitura, bancada), historico (leitura, bancada), diff (leitura,
+      bancada), gravar (escrita, bancada), retirar (escrita, bancada), restaurar (escrita,
+      bancada), commitar (escrita, bancada), sincronizar (escrita, bancada), base (escrita,
+      bancada), mesclar (escrita, bancada), empurrar (escrita, bancada), atualizar (escrita,
+      bancada), descartar (escrita, bancada), trazer (escrita, bancada), travar (escrita,
+      bancada), clonar (escrita, repositorio), sanear (escrita, bancada), apagar (escrita,
+      repositorio), git (escrita, bancada)
   expediente:
     descricao: >-
       monta o pacote da cadeira e veste o chapéu · use para: o catálogo de peças; vestir outro
@@ -217,13 +219,11 @@ verbos:
       casca: {}
   repo:
     descricao: >-
-      opera a bancada do card, do clone ao PR integrado · use para: criar e atualizar bancada;
-      ler e procurar nela, diff e histórico; commitar, empurrar ramo, abrir, revisar e
-      integrar PR; descartar mudança; sanear bancada; procurar no que está publicado no
-      GitHub; e sempre que um card de código for posto em execução ou a esteira reprovar a
-      mudança · atos: estado, listar, ler, procurar, historico, diff, commitar, ramo,
-      atualizar, sincronizar, abrir, clonar, empurrar, pr-abrir, pr-listar, pr-ver, pr-diff,
-      pr-merge, pr-fechar, hooks-listar, hooks-apagar, sanear, lock, git
+      variante de transição do verbo dev (leituras avisam o sucessor, escritas saem 2 apontando
+      dev ou ops) · use para: compatibilidade de leitura da bancada; prefira dev · atos: estado
+      (leitura, bancada), listar (leitura, bancada), ler (leitura, bancada), procurar (leitura,
+      bancada), historico (leitura, bancada), diff (leitura, bancada), hooks-listar (leitura,
+      repositorio)
   seg:
     descricao: >-
       cuida dos segredos e da linha de base de segurança · use para: gerar, checar, rotacionar

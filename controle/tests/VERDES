@@ -14,8 +14,8 @@
 # lista roda no mesmo push, sozinha.
 tests/test_contrato_conferir.py | bin/conferir bin/_conferir/** bin/_release/conferir/** skills/**
 tests/test_contrato_infra.py | bin/conferir bin/infra bin/_infra/** bin/_release/**
-tests/test_contrato_repo_bancada.py | bin/repo
-tests/test_contrato_repo_veredito.py | bin/repo hooks/pre-push
+tests/test_contrato_repo_bancada.py | bin/repo bin/dev lib/dev/**
+tests/test_contrato_repo_veredito.py | bin/repo bin/dev lib/dev/** hooks/pre-push
 tests/test_release_estagio_card.py | bin/release bin/_release/**
 tests/test_contrato_teste.py | bin/teste bin/_release/registro.py
 tests/test_contrato_lint.py | bin/lint bin/_lint/**
@@ -25,9 +25,9 @@ tests/test_contrato_release_migrar.py | bin/release bin/_release/**
 tests/test_contrato_metrica_abertura.py | bin/metrica bin/_metrica/** lib/cliente_io/porta_cli.py lib/cliente_io/nomes_casa.py
 tests/test_contrato_seg_segredo.py | bin/seg bin/acervo bin/_acervo/**
 tests/test_contrato_seg_isolacao.py |
-tests/test_contrato_casa_direto_em_main.py | bin/repo bin/minuta bin/_minuta/** registro/**
-tests/test_contrato_canonico.py | bin/repo bin/sessao bin/_sessao/** bin/_lint/** bin/_minuta/** docs/**
-tests/test_contrato_casa_por_caminho.py | bin/repo bin/sessao bin/_sessao/** bin/_lint/** bin/_minuta/** docs/**
+tests/test_contrato_casa_direto_em_main.py | bin/repo bin/dev bin/minuta bin/_minuta/** registro/**
+tests/test_contrato_canonico.py | bin/repo bin/dev bin/sessao bin/_sessao/** bin/_lint/** bin/_minuta/** docs/**
+tests/test_contrato_casa_por_caminho.py | bin/repo bin/dev bin/sessao bin/_sessao/** bin/_lint/** bin/_minuta/** docs/**
 tests/test_oplog_contrato.py | lib/oplog.py mcp/** sessao/**
 tests/test_portao_cobre_testes.py | testes/**
 testes/test_release_uv_porta_suite.py | bin/release lib/venv.sh testes/test_release_uv_porta.sh
@@ -36,6 +36,7 @@ tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** 
 tests/test_contrato_despacho.py | lib/despacho/** lib/oplog_extracao.py lib/suite/** lib/verificador/** registro/esquemas/pipeline.schema.json
 tests/test_fila_eventos.py | bin/fila bin/_fila/** lib/descanso/publicar.py
 tests/test_ajuda_despachante.py | lib/ajuda/** registro/atos.yaml registro/esquemas/verbo.schema.json
+testes/test_verbo_dev.py | bin/dev bin/repo lib/dev/** registro/verbos/dev.yaml registro/verbos/repo.yaml registro/porta.yaml registro/vista-alcance.yaml testes/_apoio_dev.py
 testes/test_dev_bancada.py | bin/dev lib/dev/** registro/verbos/dev.yaml registro/porta.yaml testes/_apoio_dev.py
 testes/test_dev_caminho.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/_apoio_dev.py
 testes/test_dev_saneamento.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/_apoio_dev.py

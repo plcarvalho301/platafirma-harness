@@ -85,9 +85,9 @@ def worktree(ato: str) -> str:
     wt = os.path.join(str(raiz), "wt", REPO_CASA, cad, PASTA_MAIN)
     if os.path.exists(os.path.join(wt, ".git")):
         return wt
-    chamada = f"repo abrir {REPO_CASA}"
+    chamada = f"dev abrir bancada {REPO_CASA}"
     try:
-        r = subprocess.run([os.path.join(_BIN, "repo"), "abrir", REPO_CASA],
+        r = subprocess.run([os.path.join(_BIN, "dev"), "abrir", "bancada", REPO_CASA],
                            capture_output=True, text=True, env=ENV, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Falha(f"worktree de main ausente: {wt} — rode `{chamada}` antes de {ato} ({e}).", 3)
@@ -106,7 +106,7 @@ def puxar(repo: str) -> None:
         git(repo, "rebase", "--abort", check=False)
         raise Falha(
             f"pull de origin/main falhou em {repo}: {_ultima(r.stderr or r.stdout)} — "
-            f"resolva e rode `repo sincronizar {REPO_CASA}`.", 4)
+            f"resolva e rode `dev empurrar bancada {REPO_CASA}`.", 4)
 
 
 def publicar(repo: str) -> bool:
@@ -118,7 +118,7 @@ def publicar(repo: str) -> bool:
     if r.returncode != 0:
         raise Falha(
             f"push para main falhou em {repo}: {_ultima(r.stderr or r.stdout)} — o commit "
-            f"ficou local; rode `repo sincronizar {REPO_CASA}`.", 3)
+            f"ficou local; rode `dev empurrar bancada {REPO_CASA}`.", 3)
     return True
 
 

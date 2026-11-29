@@ -159,6 +159,7 @@ class ContextoChamadaDev:
     arquivos_sessao: Any = None
     arvore: Path | None = None
     usar_escritor: bool = True
+    usar_adaptadores: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -729,6 +730,28 @@ def _executar_pedido(pedido: PedidoDev, srv: _ServicosDespacho) -> ResultadoOper
     return handler(pedido, srv)
 
 
+def _resolver_adaptadores(
+    c: ContextoChamadaDev,
+    env: Mapping[str, str],
+) -> tuple[Mudancas | None, Passes | None]:
+    mudancas = c.mudancas
+    passes = c.passes
+    if not c.usar_adaptadores:
+        return mudancas, passes
+    from .adaptadores import (
+        AdaptadorMudancas,
+        AdaptadorPasses,
+        ConfigAdaptadorMudancas,
+        ConfigAdaptadorPasses,
+    )
+
+    if mudancas is None:
+        mudancas = AdaptadorMudancas(ConfigAdaptadorMudancas(env=env))
+    if passes is None:
+        passes = AdaptadorPasses(ConfigAdaptadorPasses(env=env))
+    return mudancas, passes
+
+
 def executar_chamada(
     argv: Sequence[str],
     ctx: ContextoChamadaDev | None = None,
@@ -755,13 +778,14 @@ def executar_chamada(
         pedido = parsear_pedido(argv, stdin_texto=stdin_texto, prog=c.prog, arvore=c.arvore)
         raiz = resolver_raiz_bancada(env)
         cadeira = env.get("PF_CADEIRA") or env.get("PF_SUJEITO") or "engenharia"
+        mudancas_efetivas, passes_efetivos = _resolver_adaptadores(c, env)
         forge_efetivo = c.forge if c.forge is not None else Forge(ConfigForge(env=env))
         bancada_srv = ServicoBancada(
             ConfigBancada(
                 raiz_bancada=raiz,
                 forge=forge_efetivo,
                 cadeira=cadeira,
-                mudancas=c.mudancas,
+                mudancas=mudancas_efetivas,
                 arquivos_sessao=c.arquivos_sessao,
                 env=env,
                 usar_escritor=c.usar_escritor,
@@ -769,7 +793,7 @@ def executar_chamada(
         )
         resultado = _executar_pedido(
             pedido,
-            _ServicosDespacho(bancada=bancada_srv, passes=c.passes, arvore=c.arvore),
+            _ServicosDespacho(bancada=bancada_srv, passes=passes_efetivos, arvore=c.arvore),
         )
     except ErroDev as exc:
         return _emitir_recusa(exc.para_recusa(), stderr=err, saidas_comuns=saidas_comuns)
