@@ -26,6 +26,7 @@ class PedidoVerificacao:
     reguas: tuple[str, ...]
     como_json: bool = False
     prazo_s: float = 60.0
+    revisao: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

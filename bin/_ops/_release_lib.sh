@@ -1576,10 +1576,38 @@ reiniciar_porta() {
   fi
   if [ "$repo" = "platafirma-leitor-escritor" ]; then
     # O leitor e o escritor rodam da árvore root:root de /opt/platafirma-daemons (DT #1388,
-    # decisão do dono na #4515): a esteira promove só a release, e trocar o que os daemons
-    # rodam é ato do dono com o instalador da árvore. Aqui nada reinicia.
-    printf 'leitor-escritor: release promovida; os daemons seguem na árvore root — para trocá-la: sudo env "PATH=$PATH" python3 <clones>/platafirma-leitor-escritor/deploy/setup-arvore-daemons.py --origens <clones>\n'
-    return 0
+    # decisão do dono na #4515, regra 4420.r30, políticas 0004 e 0007): a esteira promove só
+    # a release; trocar o que os daemons rodam é ato exclusivo do dono.
+    local sha_prom="${2:-}"
+    if [ -z "$sha_prom" ] && [ -e "$PROD_RAIZ/$repo/current" ]; then
+      sha_prom="$(basename "$(readlink -f "$PROD_RAIZ/$repo/current")")"
+    fi
+    local daemons_raiz="${PF_DAEMONS_RAIZ:-/opt/platafirma-daemons}"
+    local rev_viva="ausente" alvo_daemon=""
+    if [ -e "$daemons_raiz/current/leitor-escritor" ] || [ -L "$daemons_raiz/current/leitor-escritor" ]; then
+      alvo_daemon="$(readlink -f "$daemons_raiz/current/leitor-escritor" 2>/dev/null || true)"
+      [ -n "$alvo_daemon" ] && rev_viva="$(basename "$alvo_daemon")"
+    elif [ -L "$daemons_raiz/current" ]; then
+      alvo_daemon="$(readlink -f "$daemons_raiz/current" 2>/dev/null || true)"
+      [ -n "$alvo_daemon" ] && rev_viva="$(basename "$alvo_daemon")"
+    fi
+    if [ -n "$sha_prom" ] && [ "$rev_viva" != "ausente" ] && { [ "$rev_viva" = "$sha_prom" ] || [[ "$sha_prom" == "$rev_viva"* ]] || [[ "$rev_viva" == "$sha_prom"* ]]; }; then
+      printf 'leitor-escritor: daemons vivos já na revisão %s (%s/current)\n' "${sha_prom:0:7}" "$daemons_raiz"
+      return 0
+    fi
+    local origens_dir="${PF_DAEMONS_ORIGENS:-${HOME:-/home/claudinho}/platafirma}"
+    local instalador_path="$PROD_RAIZ/$repo/${sha_prom:-current}/deploy/setup-arvore-daemons.py"
+    [ -f "$instalador_path" ] || instalador_path="$origens_dir/platafirma-leitor-escritor/deploy/setup-arvore-daemons.py"
+    local cmd_sudo="sudo env \"PATH=\$PATH\" python3 ${instalador_path} --origens ${origens_dir}"
+    printf 'leitor-escritor: espera do dono — release promovida=%s · daemon vivo=%s (%s/current)\n' "${sha_prom:-desconhecida}" "$rev_viva" "$daemons_raiz"
+    printf 'leitor-escritor: para convergir a árvore root:root rode como dono: %s\n' "$cmd_sudo"
+    ops_recusar 4 \
+      "espera-do-dono" \
+      "ops promover arvore-da-release release:leitor-escritor:${sha_prom}" \
+      "release=${sha_prom} daemon=${rev_viva}" \
+      "4420.r30: árvore root:root dos daemons (${daemons_raiz}/current) em revisão ${rev_viva}, divergente da release promovida ${sha_prom}; somente o dono troca a árvore dos daemons (políticas 0004 e 0007)" \
+      "atualize a árvore dos daemons como dono: ${cmd_sudo}" \
+      "$cmd_sudo"
   fi
   # A porta reinicia com a familia em que mora: platafirma-porta, depois da extracao (#4515.t3),
   # ou platafirma-core, enquanto a porta ainda morar nele. Sem o ramo do core, toda promocao
@@ -1857,7 +1885,7 @@ gate_suite_verdes() {  # $1=repo $2=sha [$3=base: sha no ar] ; 0 verde ou n/a; 4
   # 1) só o memo (PF_TESTE_SO_MEMO): cada chave devolve o veredito gravado por (árvore,
   # chave) ou 6 ("ainda não medida"). Rev que o pre-push já mediu não roda de novo.
   local rc_memo=0
-  PF_TESTE_SO_MEMO=1 PLATAFIRMA_VENVS="$venvs" "$AQUI/teste" rodar "$repo" --portao --arvore "$arvore" \
+  PF_TESTE_SO_MEMO=1 PLATAFIRMA_VENVS="$venvs" bash "$AQUI/_ops/_teste_portao.sh" rodar "$repo" --portao --arvore "$arvore" \
     ${base_args[@]+"${base_args[@]}"} >"$saida" 2>&1 || rc_memo=$?
   case "$rc_memo" in
     0) GATE_SUITE_STATUS="verde"; GATE_SUITE_DETALHE="reaproveitado"; GATE_AMBIENTE_STATUS="reaproveitado"; return 0 ;;
@@ -1903,7 +1931,7 @@ gate_suite_verdes() {  # $1=repo $2=sha [$3=base: sha no ar] ; 0 verde ou n/a; 4
         while [ "$t" -lt "$teto" ]; do
           [ -f "$marca" ] && break
           rc_poll=0
-          PF_TESTE_SO_MEMO=1 PLATAFIRMA_VENVS="$venvs" "$AQUI/teste" rodar "$repo" --portao --arvore "$arvore" \
+          PF_TESTE_SO_MEMO=1 PLATAFIRMA_VENVS="$venvs" bash "$AQUI/_ops/_teste_portao.sh" rodar "$repo" --portao --arvore "$arvore" \
             ${base_args[@]+"${base_args[@]}"} >/dev/null 2>&1 || rc_poll=$?
           [ "$rc_poll" -eq 6 ] || break
           sleep 2; t=$((t + 2))
@@ -1926,7 +1954,7 @@ gate_suite_verdes() {  # $1=repo $2=sha [$3=base: sha no ar] ; 0 verde ou n/a; 4
 
   local rc_teste=0 t0 t1
   t0=$(date +%s 2>/dev/null || echo 0)
-  PLATAFIRMA_VENVS="$venvs" "$AQUI/teste" rodar "$repo" --portao --arvore "$arvore" ${base_args[@]+"${base_args[@]}"} >"$saida" 2>&1 || rc_teste=$?
+  PLATAFIRMA_VENVS="$venvs" bash "$AQUI/_ops/_teste_portao.sh" rodar "$repo" --portao --arvore "$arvore" ${base_args[@]+"${base_args[@]}"} >"$saida" 2>&1 || rc_teste=$?
   t1=$(date +%s 2>/dev/null || echo 0)
   GATE_AMBIENTE_SEGUNDOS=$((t1 - t0))
   grep -q ' construido (' "$saida" && GATE_AMBIENTE_STATUS="construido"
@@ -2380,13 +2408,13 @@ cmd_promover() {
         gravar_stacks_pendentes "$repo" "$sha"
         printf 'release: PROMOCAO PARCIAL — stack %s recusou; current fica em %s e nada foi expurgado; retomar: ops promover %s %s\n' \
           "$STACK_FALHOU" "${sha:0:7}" "$repo" "${sha:0:7}" >&2
-        reiniciar_porta "$repo"
+        reiniciar_porta "$repo" "$sha"
         exit "$rc_st_rec"
       fi
       limpar_stacks_pendentes "$repo"
       expurgar_release "$repo"
       printf 'no ar:     %s %s (reconstruído)\n' "$repo" "${sha:0:7}"
-      reiniciar_porta "$repo"
+      reiniciar_porta "$repo" "$sha"
       printf '%s\n' "$sha"
       exit 0
     fi
@@ -2437,7 +2465,7 @@ cmd_promover() {
           printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
           printf '=========================================================================\n'
         } >&2
-        reiniciar_porta "$repo"
+        reiniciar_porta "$repo" "$sha"
         exit "$rc_st_ret"
       fi
       limpar_stacks_pendentes "$repo"
@@ -2453,7 +2481,7 @@ cmd_promover() {
     registrar_deploy_no_rastreador "$repo" "$atual_ret" "$sha" || true
     expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: release expurgar\n' >&2
     limpar_etapa_pendente "$repo"
-    reiniciar_porta "$repo"
+    reiniciar_porta "$repo" "$sha"
     printf '%s\n' "$sha"
     exit 0
   fi
@@ -2551,7 +2579,7 @@ cmd_promover() {
       printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
       printf '=========================================================================\n'
     } >&2
-    reiniciar_porta "$repo"
+    reiniciar_porta "$repo" "$sha"
     exit "$rc_st"
   fi
   limpar_stacks_pendentes "$repo"
@@ -2582,7 +2610,7 @@ cmd_promover() {
   registrar_deploy_no_rastreador "$repo" "$atual" "$sha" || true
   expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: release expurgar\n' >&2
   limpar_etapa_pendente "$repo"
-  reiniciar_porta "$repo"
+  reiniciar_porta "$repo" "$sha"
   printf '%s\n' "$sha"
 }
 

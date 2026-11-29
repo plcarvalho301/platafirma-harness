@@ -701,7 +701,7 @@ testar_por_raio() {  # $1=servico
   local base_curta="${base:0:7}"
   [ -n "$base" ] || base_curta="nenhuma, a lista inteira"
   printf 'teste imagem: %s → provas de imagem que o raio alcanca (%s, base %s)\n' "$STACK" "${SHA:0:7}" "$base_curta"
-  "${PF_TESTE_BIN:-$AQUI/../teste}" rodar "$REPO" --portao --degrau imagem --arvore "$ARV" ${base:+--base "$base"} </dev/null || rc=$?
+  bash "${PF_TESTE_BIN:-$AQUI/../_ops/_teste_portao.sh}" rodar "$REPO" --portao --degrau imagem --arvore "$ARV" ${base:+--base "$base"} </dev/null || rc=$?
   case "$rc" in
     0) if [ -e "$ESTADO_MEU/preparado" ]; then
          printf 'teste imagem: %s verde na rev %s\n' "$STACK" "${SHA:0:7}"

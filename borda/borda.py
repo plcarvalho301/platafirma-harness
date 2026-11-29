@@ -66,11 +66,12 @@ ROTA = re.compile(r"^/api/([a-z][a-z0-9-]*)/([a-z][a-z0-9-]*)$")
 ROTA_DO_TEMA = "/api/preferencia/tema"
 # A `casca` não é face: é o componente que consome o mecanismo comum (`# mecanismo: <ato>=casca`).
 FACE_DA_CASCA = "casca"
-# As outras duas leituras da casca: a rota → o ato do verbo dono do objeto (release telas, tarefas
-# espera-dono). O nome `/api/faces` é fixo; o corpo da lista é provisório.
+# As outras duas leituras da casca: a rota → o ato do verbo dono do objeto (ops listar instancia telas,
+# tarefas espera-dono). O nome `/api/faces` é fixo; o corpo da lista é provisório.
 ROTA_DAS_TELAS = "/api/faces"
 ROTA_DA_ESPERA = "/api/espera-dono"
-LEITURAS_DA_CASCA = {ROTA_DAS_TELAS: "telas", ROTA_DA_ESPERA: "espera-dono"}
+LEITURAS_DA_CASCA = {ROTA_DAS_TELAS: "listar", ROTA_DA_ESPERA: "espera-dono"}
+ARGS_DA_CASCA = {ROTA_DAS_TELAS: ("instancia", "telas")}
 # A escrita da face exige fundamento (a porta recusa sem ele), e trocar o tema não tem texto do dono para
 # dar: o fundamento é uma frase FIXA da instância (`BORDA_TEMA_FUNDAMENTO`), posta pela borda e nunca
 # aceita do navegador. Grava no bruto da porta o que é verdade: a escolha veio da casca.
@@ -290,7 +291,7 @@ class Borda:
         if caminho == ROTA_DO_TEMA:
             return await self._tema(scope, receive, send, metodo, cab)
         if caminho in LEITURAS_DA_CASCA:
-            return await self._leitura_da_casca(scope, send, metodo, cab, LEITURAS_DA_CASCA[caminho])
+            return await self._leitura_da_casca(scope, send, metodo, cab, caminho, LEITURAS_DA_CASCA[caminho])
         achou = ROTA.match(caminho)
         # a casca e componente, nao face: so as tres rotas fixas a alcancam, nunca /api/casca/<ato>
         verbos = self.faces.get(achou.group(1)) if achou and achou.group(1) != FACE_DA_CASCA else None
@@ -406,9 +407,9 @@ class Borda:
             return await _responder(send, 503, {"erro": "o cabeçalho do verbo não carregou"})
         return await self._recusar("ato-recusado", scope, cab, "ato fora da carga da face", send)
 
-    async def _leitura_da_casca(self, scope, send, metodo, cab, ato):
-        """`GET /api/faces` (release telas) e `GET /api/espera-dono` (tarefas espera-dono): as outras duas
-        leituras da casca. Mesma disciplina da rota do tema: a escrita de outro
+    async def _leitura_da_casca(self, scope, send, metodo, cab, rota, ato):
+        """`GET /api/faces` (ops listar instancia telas) e `GET /api/espera-dono` (tarefas espera-dono): as
+        outras duas leituras da casca. Mesma disciplina da rota do tema: a escrita de outro
         site já saiu em 403; o ato só vale se o cabeçalho do verbo o põe no mecanismo da casca como leitura;
         o token do gate vai à porta como veio. O corpo é o que o verbo imprime em `--json`, sem reler."""
         if metodo != "GET":
@@ -419,11 +420,12 @@ class Borda:
         token = self._token(cab)
         if token is None:
             return await _responder(send, 401, {"erro": "sem sessão"})
-        argumentos = {"ato": ato, "args": ["--json"], "turno_fonte": FONTE_DA_FACE}
+        args_extra = list(ARGS_DA_CASCA.get(rota, ()))
+        argumentos = {"ato": ato, "args": [*args_extra, "--json"], "turno_fonte": FONTE_DA_FACE}
         status, corpo = await asyncio.to_thread(self._chamar, token, face.tool, argumentos)
         if status != 200:
             return await _responder(send, status, corpo)
-        status, corpo = _resposta_da_leitura(ato, corpo)
+        status, corpo = _resposta_da_leitura(rota, corpo)
         return await _responder(send, status, corpo)
 
     def _motivo_da_escrita(self, cab):
@@ -560,7 +562,7 @@ def _resposta_do_tema(metodo, envelope, valor):
         return 401, {"erro": "sem sessão"}
     return 502, {"erro": "as preferências não responderam"}
 
-def _resposta_da_leitura(ato, envelope):
+def _resposta_da_leitura(rota, envelope):
     """`(status, corpo)` de `GET /api/faces` e `GET /api/espera-dono`, do envelope que a porta devolveu: o corpo
     é o JSON que o verbo imprimiu. Saída 0 com JSON de objeto → 200 (na lista de telas, com a chave `telas`
     em lista); `recusado` → 403; qualquer outra coisa → 502, e o único texto que sobe é o da borda."""
@@ -574,7 +576,7 @@ def _resposta_da_leitura(ato, envelope):
         corpo = json.loads(texto)
     except (ValueError, TypeError):
         return 502, {"erro": "a porta devolveu uma resposta fora do contrato"}
-    if not isinstance(corpo, dict) or (ato == "telas" and not isinstance(corpo.get("telas"), list)):
+    if not isinstance(corpo, dict) or (rota == ROTA_DAS_TELAS and not isinstance(corpo.get("telas"), list)):
         return 502, {"erro": "a porta devolveu uma resposta fora do contrato"}
     return 200, corpo
 
@@ -1063,8 +1065,8 @@ def _autoteste_das_leituras_da_casca(saida, origem, de_fora, jwt, agora):
     chave `mecanismo:` e as origens que saem da declaração das telas."""
     import tempfile
 
-    cab_release = ("#!/usr/bin/env python3\n# release — verbo de mentira\n# atos: telas (leitura, operacao), promover (escrita, operacao)\n"
-                   "# mecanismo: telas=casca\nimport sys\n")
+    cab_ops = ("#!/usr/bin/env python3\n# ops — verbo de mentira\n# atos: listar (leitura, operacao), promover (escrita, operacao)\n"
+               "# mecanismo: listar=casca\nimport sys\n")
     cab_tarefas = ("#!/usr/bin/env python3\n# tarefas — verbo de mentira\n# atos: listar, espera-dono (leitura, trabalho)\n"
                    "# mecanismo: espera-dono=casca\nimport sys\n")
     telas = {"telas": [{"id": "rastreador", "rotulo": "Rastreador", "href": "https://tarefas.exemplo.org/",
@@ -1077,7 +1079,7 @@ def _autoteste_das_leituras_da_casca(saida, origem, de_fora, jwt, agora):
 
     def porta(token_, tool, argumentos):
         chamadas.append((token_, tool, argumentos))
-        corpo = telas if argumentos["ato"] == "telas" else espera
+        corpo = telas if argumentos["ato"] == "listar" else espera
         return 200, {"exit_code": 0, "stdout": {"texto": json.dumps(corpo)}, "cwd": "/host"}
 
     def casca(*cabecalhos, chamar=porta, **k):
@@ -1088,15 +1090,15 @@ def _autoteste_das_leituras_da_casca(saida, origem, de_fora, jwt, agora):
         return asyncio.run(_chamar(borda_, metodo, caminho, cabecalhos or {}, corpo))
 
     token = {CABECALHO_DO_GATE: jwt(auth_time=agora - 3600, sub="dono")}
-    tres = casca((cab_release, "release"), (cab_tarefas, "tarefas"))
+    tres = casca((cab_ops, "ops"), (cab_tarefas, "tarefas"))
 
     # 11a. as duas leituras chegam à porta como `--json` do verbo dono, com o token como veio e a fonte face; o
     #      corpo da resposta é o que o verbo imprimiu, sem o que é do host.
     status, cab_resp, corpo = pedir(tres, "GET", ROTA_DAS_TELAS, token)
     assert status == 200 and json.loads(corpo) == telas, (status, corpo)
     assert cab_resp["cache-control"] == "no-store" and cab_resp["x-content-type-options"] == "nosniff"
-    assert chamadas[-1] == (token[CABECALHO_DO_GATE], "release",
-                            {"ato": "telas", "args": ["--json"], "turno_fonte": "face"}), chamadas[-1]
+    assert chamadas[-1] == (token[CABECALHO_DO_GATE], "ops",
+                            {"ato": "listar", "args": ["instancia", "telas", "--json"], "turno_fonte": "face"}), chamadas[-1]
     status, _, corpo = pedir(tres, "GET", ROTA_DA_ESPERA, token)
     assert status == 200 and json.loads(corpo) == espera, (status, corpo)
     assert chamadas[-1][1:] == ("tarefas", {"ato": "espera-dono", "args": ["--json"], "turno_fonte": "face"})
@@ -1115,26 +1117,26 @@ def _autoteste_das_leituras_da_casca(saida, origem, de_fora, jwt, agora):
         assert status == 405 and cab_resp["allow"] == "GET", rota
     assert len(chamadas) == feitas, "recusa chegou à porta"
 
-    # 11c. a carga é do cabeçalho, pela chave `mecanismo:`: `face: telas=casca` não carrega nada (a casca é
+    # 11c. a carga é do cabeçalho, pela chave `mecanismo:`: `face: listar=casca` não carrega nada (a casca é
     #      componente, não face), o ato sem par de capacidade fica de fora, e o ato em dois verbos falha fechado.
-    assert ler_cabecalho(cab_release) == {} and ler_mecanismos(cab_release) == {
-        "casca": {"telas": frozenset({"leitura"})}}
-    por_face = casca((cab_release.replace("# mecanismo: telas=casca", "# face: telas=casca"), "release"))
+    assert ler_cabecalho(cab_ops) == {} and ler_mecanismos(cab_ops) == {
+        "casca": {"listar": frozenset({"leitura"})}}
+    por_face = casca((cab_ops.replace("# mecanismo: listar=casca", "# face: listar=casca"), "ops"))
     assert pedir(por_face, "GET", ROTA_DAS_TELAS, token)[0] == 403
-    sem_par = casca((cab_release.replace("telas (leitura, operacao)", "telas"), "release"))
+    sem_par = casca((cab_ops.replace("listar (leitura, operacao)", "listar"), "ops"))
     assert pedir(sem_par, "GET", ROTA_DAS_TELAS, token)[0] == 403
-    so_escrita = casca((cab_release.replace("telas (leitura", "telas (escrita"), "release"))
+    so_escrita = casca((cab_ops.replace("listar (leitura", "listar (escrita"), "ops"))
     assert pedir(so_escrita, "GET", ROTA_DAS_TELAS, token)[0] == 403, "leitura de ato de escrita"
-    duas = casca((cab_release, "release"), (cab_release, "outro"))
+    duas = casca((cab_ops, "ops"), (cab_ops, "outro"))
     assert pedir(duas, "GET", ROTA_DAS_TELAS, token)[0] == 503
-    sem_tarefas = casca((cab_release, "release"))
+    sem_tarefas = casca((cab_ops, "ops"))
     assert pedir(sem_tarefas, "GET", ROTA_DA_ESPERA, token)[0] == 403, "o ato de outro verbo não está na carga"
     assert pedir(Borda([], origens=(origem,), saida=io.StringIO()), "GET", ROTA_DAS_TELAS, token)[0] == 404
-    ilegivel = Borda([Face(FACE_DA_CASCA, verbo="/nao/existe/release")], origens=(origem,), saida=io.StringIO())
+    ilegivel = Borda([Face(FACE_DA_CASCA, verbo="/nao/existe/ops")], origens=(origem,), saida=io.StringIO())
     assert pedir(ilegivel, "GET", ROTA_DAS_TELAS, token)[0] == 503
     # o tema segue na mesma carga: um verbo a mais na casca não o tira do ar
     cab_pref = ("# atos: ler (leitura, p), escrever (escrita, p)\n# mecanismo: ler=casca\n# mecanismo: escrever=casca\n")
-    com_tema = casca((cab_release, "release"), (cab_pref, "preferencia"), (cab_tarefas, "tarefas"),
+    com_tema = casca((cab_ops, "ops"), (cab_pref, "preferencia"), (cab_tarefas, "tarefas"),
                      chamar=lambda t, tool, a: (200, {"exit_code": 0, "stdout": {"texto": json.dumps(
                          {"valor": "escuro"} if tool == "preferencia" else telas)}}))
     assert json.loads(pedir(com_tema, "GET", ROTA_DO_TEMA, token)[2]) == {"valor": "escuro"}
@@ -1143,7 +1145,7 @@ def _autoteste_das_leituras_da_casca(saida, origem, de_fora, jwt, agora):
     # 11d. a saída do verbo vira status: recusa da porta 403, saída diferente de 0 502, corpo fora da forma 502
     #      (a lista leva `telas` em lista), e o status da porta passa.
     def com_envelope(envelope):
-        return casca((cab_release, "release"), (cab_tarefas, "tarefas"),
+        return casca((cab_ops, "ops"), (cab_tarefas, "tarefas"),
                      chamar=lambda t, tool, a: (200, envelope))
 
     for envelope, esperado in (({"recusado": True, "motivo": "a fonte face só vale com o gate"}, 403),
@@ -1155,7 +1157,7 @@ def _autoteste_das_leituras_da_casca(saida, origem, de_fora, jwt, agora):
         assert pedir(com_envelope(envelope), "GET", ROTA_DAS_TELAS, token)[0] == esperado, envelope
     assert pedir(com_envelope({"exit_code": 0, "stdout": {"texto": "[]"}}), "GET", ROTA_DA_ESPERA, token)[0] == 502
     for status_porta in (401, 502, 504):
-        fora = casca((cab_release, "release"), chamar=lambda t, tool, a, s=status_porta: (s, {"erro": "x"}))
+        fora = casca((cab_ops, "ops"), chamar=lambda t, tool, a, s=status_porta: (s, {"erro": "x"}))
         assert pedir(fora, "GET", ROTA_DAS_TELAS, token)[0] == status_porta
 
     # 11e. as origens que podem escrever saem da declaração das telas, so as que a instância atende, e a borda

@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
-# ler-arvore-da-release.sh — leitura de release ou arquivo servido em arvore-da-release (story #4500).
+# ler-arvore-da-release.sh — leitura de release ou arquivo servido em arvore-da-release (stories #4500 e #4556).
 
 ops_ler_arvore_da_release() {
   local como_json=0
+  local literal=0
+  local ignore_case=0
   local -a ler_args=()
+  local -a termos=()
   local -a pos=()
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) como_json=1; shift ;;
+      --literal|-F) literal=1; shift ;;
+      --ignore-case|-i) ignore_case=1; shift ;;
+      --termo)
+        [ $# -ge 2 ] || ajuda_recusar_uso ops ler --recebido "$1" --regra "--termo exige valor"
+        [ -n "$2" ] || ajuda_recusar_uso ops ler --recebido "$1" --regra "--termo exige valor não vazio"
+        termos+=("$2")
+        shift 2
+        ;;
       --linhas|--offset|--max-bytes)
         [ $# -ge 2 ] || ajuda_recusar_uso ops ler --recebido "$1" --regra "$1 exige valor"
         ler_args+=("$1" "$2")
@@ -33,7 +44,7 @@ ops_ler_arvore_da_release() {
   done
 
   if [ "${#pos[@]}" -eq 0 ]; then
-    ajuda_recusar_uso ops ler --regra "ops ler arvore-da-release exige release:<stack>[:<sha>] ou <familia> <caminho>"
+    ajuda_recusar_uso ops ler --regra "ops ler arvore-da-release exige release:<stack>[:<sha>] ou <familia> [<caminho|prefixo>]"
   fi
 
   local py
@@ -44,6 +55,112 @@ ops_ler_arvore_da_release() {
     "leitura da árvore de release exige interpretador Python" \
     "verifique o venv do harness ou PF_OPS_PYTHON" \
     "ops ler --help"
+
+  if [ "${#termos[@]}" -gt 0 ]; then
+    local resolvido fam sha_alvo prefixo=""
+    resolvido="$(ops_resolver_alvo_release "${pos[0]}")"
+    fam="${resolvido%%|*}"
+    sha_alvo="${resolvido#*|}"
+    [ "${#pos[@]}" -lt 2 ] || prefixo="${pos[1]}"
+    if [ -z "$fam" ] || [[ "$fam" == */* ]] || [[ "$fam" == *..* ]]; then
+      ops_recusar 2 \
+        "alvo-invalido" \
+        "ops ler arvore-da-release" \
+        "$fam" \
+        "o alvo deve nomear família válida sem barras nem '..'" \
+        "informe release:<stack>[:<sha>] ou <familia>" \
+        "ops listar arvore-da-release release"
+    fi
+    local base_dir="$PF_RELEASE_RAIZ/$fam/${sha_alvo:-current}"
+    if [ ! -d "$base_dir" ]; then
+      ops_recusar 1 \
+        "release-inexistente" \
+        "ops ler arvore-da-release" \
+        "$fam" \
+        "família '$fam' sem árvore servida em $base_dir" \
+        "liste as releases servidas com ops listar arvore-da-release release" \
+        "ops listar arvore-da-release release"
+    fi
+    if [ -n "$prefixo" ]; then
+      if [[ "$prefixo" == /* ]] || [[ "$prefixo" == *..* ]]; then
+        ops_recusar 2 \
+          "caminho-fora-da-raiz" \
+          "ops ler arvore-da-release" \
+          "$prefixo" \
+          "prefixo na busca da release não pode ser absoluto nem conter '..'" \
+          "informe um prefixo relativo dentro da árvore servida" \
+          "ops listar arvore-da-release $fam"
+      fi
+      local alvo_pref="$base_dir/$prefixo"
+      if [ -e "$alvo_pref" ] || [ -L "$alvo_pref" ]; then
+        local pref_real
+        pref_real="$("$py" - "$base_dir" "$alvo_pref" <<'PY'
+import os, sys
+raiz_real = os.path.realpath(sys.argv[1])
+alvo_r = os.path.realpath(sys.argv[2])
+if alvo_r != raiz_real and not alvo_r.startswith(raiz_real + os.sep):
+    print("ERR:2")
+else:
+    print(alvo_r)
+PY
+)"
+        if [ "$pref_real" = "ERR:2" ]; then
+          ops_recusar 2 \
+            "caminho-fora-da-raiz" \
+            "ops ler arvore-da-release" \
+            "$prefixo" \
+            "prefixo escapa da raiz servida via symlink" \
+            "informe um prefixo relativo dentro da árvore servida" \
+            "ops listar arvore-da-release $fam"
+        fi
+      fi
+      if [ "$fam" = "abertura" ] && [ ! -e "$base_dir/$prefixo" ] && [ -e "$base_dir/abertura/$prefixo" ]; then
+        prefixo="abertura/$prefixo"
+      fi
+    fi
+
+    local -a proc_args=(procurar --raiz "$base_dir")
+    [ "$literal" -eq 1 ] && proc_args+=(--literal)
+    [ "$ignore_case" -eq 1 ] && proc_args+=(--ignore-case)
+    local t termo_rotulo=""
+    for t in "${termos[@]}"; do
+      proc_args+=("--termo=$t")
+      termo_rotulo="${termo_rotulo:+$termo_rotulo | }$t"
+    done
+    [ -z "$prefixo" ] || proc_args+=("--prefixo=$prefixo")
+
+    local out=""
+    out="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" "$AQUI/_ops/arvore_segura.py" "${proc_args[@]}" 2>/dev/null || true)"
+    if [ -z "$out" ]; then
+      if [ "$como_json" -eq 1 ]; then
+        "$py" -c 'import json, sys; print(json.dumps({"familia": sys.argv[1], "termo": sys.argv[2], "ocorrencias": [], "total": 0, "motivo": "termo não encontrado no servido"}, ensure_ascii=False))' "$fam" "$termo_rotulo"
+      else
+        printf "motivo: termo '%s' não encontrado no servido %s\n" "$termo_rotulo" "$fam"
+      fi
+      return 0
+    fi
+    if [ "$como_json" -eq 1 ]; then
+      "$py" - "$fam" "$termo_rotulo" <<'PY' <<<"$out"
+import json, sys
+linhas = [l for l in sys.stdin.read().splitlines() if l]
+ocorr = []
+for l in linhas:
+    partes = l.split(":", 2)
+    if len(partes) >= 3:
+        ocorr.append({
+            "caminho": partes[0],
+            "linha": int(partes[1]) if partes[1].isdigit() else partes[1],
+            "texto": partes[2],
+        })
+    else:
+        ocorr.append({"linha_crua": l})
+print(json.dumps({"familia": sys.argv[1], "termo": sys.argv[2], "ocorrencias": ocorr, "total": len(ocorr)}, ensure_ascii=False))
+PY
+    else
+      printf '%s\n' "$out"
+    fi
+    return 0
+  fi
 
   if [ "${#pos[@]}" -eq 1 ]; then
     local resolvido fam sha_alvo

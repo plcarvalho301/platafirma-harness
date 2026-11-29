@@ -173,9 +173,9 @@ medir_rev() {  # $1=rev $2=base (obrigatório: proibido rodar lista inteira sem 
   fi
 
   local venvs; venvs="$(venvs_de "$arvore")"
-  local teste_bin="$AQUI/../bin/teste"
+  local teste_bin="$AQUI/../bin/_ops/_teste_portao.sh"
   local saida="$TMP/teste-${rev:0:12}.txt" rc_teste=0
-  PLATAFIRMA_VENVS="$venvs" "$teste_bin" rodar "$REPO" --portao --arvore "$arvore" --base "$base" >"$saida" 2>&1 || rc_teste=$?
+  PLATAFIRMA_VENVS="$venvs" bash "$teste_bin" rodar "$REPO" --portao --arvore "$arvore" --base "$base" >"$saida" 2>&1 || rc_teste=$?
 
   local chaves_id
   chaves_id="$(grep -oE 'chave [A-Za-z0-9._-]+-[0-9a-f]{12}' "$saida" | sed 's/^chave //' | sort -u | tr '\n' ' ')"

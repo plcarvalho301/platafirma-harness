@@ -172,10 +172,11 @@ def carregar_alvos(
 ) -> tuple[AlvoVerificado, ...]:
     """Carrega todos os alvos da chamada sob o mesmo fichário/retrato."""
     alvos: list[AlvoVerificado] = []
+    substrato_arvore = f"revisao:{pedido.revisao}" if pedido.revisao else pedido.substrato
     for chave in pedido.alvos:
         alvo: AlvoVerificado | None = None
         if classe_alvo in _CLASSES_CODIGO and leitor_arvore is not None:
-            alvo = leitor_arvore(chave, pedido.substrato)
+            alvo = leitor_arvore(chave, substrato_arvore)
         if alvo is None:
             alvo = fichario.ler_alvo(chave)
         if alvo is None:

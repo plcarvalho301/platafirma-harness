@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# listar-instancia.sh — listagem de instâncias, imagens e peças em `ops listar instancia` (story #4500).
+# listar-instancia.sh — listagem de instâncias, imagens, telas e peças em `ops listar instancia` (stories #4500 e #4556).
 
 VERBO_ATUAL="ops"
 # shellcheck disable=SC1091
@@ -17,6 +17,28 @@ ops_listar_instancia() {
     -*) ajuda_recusar_flag ops listar "$sub" ;;
     estado) shift; estado "$@" ;;
     saude) shift; saude "$@" ;;
+    telas)
+      shift
+      local impl="$AQUI/_release/telas/telas.py"
+      [ -f "$impl" ] || ops_recusar 3 \
+        "dependencia-sem-resposta" \
+        "ops listar instancia telas" \
+        "$impl" \
+        "implementação de telas ausente em bin/_release/telas/telas.py" \
+        "verifique a release do harness" \
+        "ops listar --help"
+      local py
+      py="$(_ops_python)" || ops_recusar 3 \
+        "dependencia-sem-resposta" \
+        "ops listar instancia telas" \
+        "python" \
+        "listagem de telas exige interpretador Python" \
+        "verifique o venv do harness ou PF_OPS_PYTHON" \
+        "ops listar --help"
+      local acervo_bin=""
+      [ -x "$AQUI/acervo" ] && acervo_bin="$AQUI/acervo"
+      PF_PROD_RAIZ="${PF_PROD_RAIZ:-$PF_RELEASE_RAIZ}" PF_ACERVO_BIN="${PF_ACERVO_BIN:-$acervo_bin}" exec "$py" "$impl" "$@"
+      ;;
     imagens)
       shift
       [ -x "$IMAGENS_AJUDANTE" ] || ops_recusar 3 \

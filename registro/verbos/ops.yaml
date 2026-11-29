@@ -7,12 +7,18 @@ operacoes:
     escrita: false
     resumo: lê release, arquivo servido, instância, telemetria, artefato de pipeline ou execução
     uso:
-      - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> <caminho>> [--linhas <faixa>] [--json]"
+      - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> [<caminho|prefixo>]> [--termo <padrao>] [--linhas <faixa>] [--json]"
       - "ops ler instancia <alvo> [--json]"
       - "ops ler telemetria <alvo> [--linhas <n>] [--json]"
       - "ops ler fichario pipeline <slug> [--json]"
       - "ops ler execucao <chave> [--json]"
     flags:
+      - flag: "--termo <padrao>"
+        resumo: filtra ocorrências textuais na árvore segura da release (substitui release procurar)
+      - flag: "--literal"
+        resumo: trata --termo como texto literal em vez de expressão regular
+      - flag: "--ignore-case"
+        resumo: ignora maiúsculas e minúsculas no filtro --termo
       - flag: "--linhas <faixa>"
         resumo: fatia linhas da leitura de arquivo ou logs
       - flag: "--offset <bytes>"
@@ -39,7 +45,7 @@ operacoes:
     resumo: lista releases servidas, arquivos, instâncias, telemetria ou artefatos de pipeline
     uso:
       - "ops listar arvore-da-release [release|<familia> [<prefixo>]] [--json]"
-      - "ops listar instancia [<alvo>] [--json]"
+      - "ops listar instancia [telas|imagens|pecas|<alvo>] [--json]"
       - "ops listar telemetria [<eixo>] [--json]"
       - "ops listar fichario [pipeline|job|automacao] [--json]"
     flags:
@@ -57,6 +63,7 @@ operacoes:
     escrita: false
     resumo: verifica árvore, release ou instância contra régua explícita (herda leitura do ops)
     uso:
+      - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--json]"
       - "ops verificar [<substrato>] <alvo> --regua <chave> [--regua <chave>...] [--json]"
     flags:
       - flag: "--regua <chave>"

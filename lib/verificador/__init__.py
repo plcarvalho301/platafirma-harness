@@ -5,10 +5,17 @@ Sem cache, sem gravação de veredito em evento/trilha/banco e sem consulta pró
 """
 from __future__ import annotations
 
+import atexit
 import json
+import os
+import shutil
+import subprocess
 import sys
+import tarfile
+import tempfile
 from collections.abc import Sequence
 from contextlib import ExitStack
+from pathlib import Path
 from typing import TextIO
 
 from cliente_io.recusa import Recusa
@@ -117,10 +124,196 @@ def _rodar_fluxo(
     return veredito, pedido.como_json
 
 
+_TEMPS_ARVORE: list[Path] = []
+
+
+def _limpar_temps_arvore() -> None:
+    for pasta in _TEMPS_ARVORE:
+        shutil.rmtree(pasta, ignore_errors=True)
+
+
+atexit.register(_limpar_temps_arvore)
+
+
+def _bancada_raiz() -> Path | None:
+    env_b = (os.environ.get("PLATAFIRMA_BANCADA") or "").strip()
+    if env_b:
+        p = Path(env_b)
+        if p.is_dir():
+            return p
+    cfg = Path(os.environ.get("PLATAFIRMA_ARQUIVO_BANCADA") or (Path.home() / ".config" / "platafirma" / "bancada"))
+    try:
+        linhas = cfg.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    if linhas and linhas[0].strip():
+        p = Path(linhas[0].strip())
+        if p.is_dir():
+            return p
+    return None
+
+
+def _head_git(pasta: Path) -> str | None:
+    if not (pasta / ".git").exists():
+        return None
+    proc = subprocess.run(
+        ["git", "-C", str(pasta), "rev-parse", "--verify", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def _worktrees_em(pasta: Path) -> list[Path]:
+    if not pasta.is_dir():
+        return []
+    return [d for d in sorted(pasta.iterdir()) if (d / ".git").exists()]
+
+
+def _candidatas_bancada(repo: str) -> list[Path]:
+    out: list[Path] = []
+    harness_dir = (os.environ.get("PF_HARNESS_DIR") or "").strip()
+    if repo == "platafirma-harness" and harness_dir and Path(harness_dir).is_dir():
+        out.append(Path(harness_dir))
+    bancada = _bancada_raiz()
+    if bancada is None:
+        return out
+    wt_repo = bancada / "wt" / repo
+    cadeira = (os.environ.get("PF_CADEIRA") or "").strip().removeprefix("claudinho-").removeprefix("claudinha-")
+    if cadeira:
+        out.extend(_worktrees_em(wt_repo / cadeira))
+    if wt_repo.is_dir():
+        for sub in sorted(wt_repo.iterdir()):
+            if sub.is_dir() and sub.name != cadeira:
+                out.extend(_worktrees_em(sub))
+    return out
+
+
+def _materializar_espelho(espelho: Path, revisao: str) -> tuple[Path, str] | None:
+    if not espelho.is_dir():
+        return None
+    proc_rev = subprocess.run(
+        ["git", "--git-dir", str(espelho), "rev-parse", "--verify", f"{revisao}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if proc_rev.returncode != 0 or not proc_rev.stdout.strip():
+        return None
+    sha_full = proc_rev.stdout.strip()
+    tmp = Path(tempfile.mkdtemp(prefix=f"pf-verif-{sha_full[:8]}-"))
+    _TEMPS_ARVORE.append(tmp)
+    tar_arq = tmp / ".arvore.tar"
+    proc_arc = subprocess.run(
+        ["git", "--git-dir", str(espelho), "archive", "--format=tar", "-o", str(tar_arq), sha_full],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc_arc.returncode != 0:
+        return None
+    with tarfile.open(tar_arq, "r") as tf:
+        tf.extractall(tmp, filter="data")
+    tar_arq.unlink(missing_ok=True)
+    return tmp, sha_full
+
+
+def _achar_revisao_em_disco(dir_fam: Path, repo: str, revisao: str) -> tuple[Path, str] | None:
+    exato = dir_fam / revisao
+    if exato.is_dir():
+        return exato.resolve(), exato.name
+    if dir_fam.is_dir():
+        cands = [
+            d
+            for d in sorted(dir_fam.iterdir())
+            if d.is_dir() and not d.name.startswith(".") and d.name != "current" and d.name.startswith(revisao)
+        ]
+        if len(cands) == 1:
+            return cands[0].resolve(), cands[0].name
+    for pasta in _candidatas_bancada(repo):
+        head = _head_git(pasta)
+        if head and (head == revisao or head.startswith(revisao)):
+            return pasta.resolve(), head
+    return None
+
+
+def _resolver_revisao_explicita(dir_fam: Path, repo: str, revisao: str) -> tuple[Path, str]:
+    achado = _achar_revisao_em_disco(dir_fam, repo, revisao)
+    if achado is not None:
+        return achado
+    bancada = _bancada_raiz()
+    espelhos = [dir_fam / ".repo.git"]
+    if bancada is not None:
+        espelhos.append(bancada / "base" / f"{repo}.git")
+    for esp in espelhos:
+        mat = _materializar_espelho(esp, revisao)
+        if mat is not None:
+            return mat
+    raise Recusa(
+        1,
+        "alvo-inexistente",
+        onde="revisao",
+        recebido=f"repositorio:{repo} {revisao}",
+        regra="ato:verificar §Como o veredito se forma?",
+        cura=f"a revisão '{revisao}' não foi encontrada na release nem no espelho de '{repo}'",
+        proximo=f"ops listar arvore-da-release {repo}",
+    )
+
+
+def _resolver_arvore_repositorio(repo: str, revisao: str | None) -> tuple[Path, str]:
+    rel_raiz = Path(os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
+    dir_fam = rel_raiz / repo
+    if revisao:
+        return _resolver_revisao_explicita(dir_fam, repo, revisao)
+    atual = dir_fam / "current"
+    if atual.is_dir():
+        real = atual.resolve()
+        return real, real.name
+    cands_b = _candidatas_bancada(repo)
+    if cands_b:
+        raiz = cands_b[0].resolve()
+        return raiz, _head_git(raiz) or "head"
+    raise Recusa(
+        1,
+        "alvo-inexistente",
+        onde="alvo",
+        recebido=f"repositorio:{repo}",
+        regra="ato:verificar §Como o veredito se forma?",
+        cura=f"o repositório '{repo}' não tem árvore servida nem bancada aberta",
+        proximo="ops listar arvore-da-release release",
+    )
+
+
+def _leitor_arvore_padrao(chave: str, substrato: str | None) -> AlvoVerificado | None:
+    classe, _, slug = chave.partition(":")
+    if classe == "repositorio" and slug:
+        revisao = substrato.removeprefix("revisao:") if substrato and substrato.startswith("revisao:") else None
+        raiz, versao = _resolver_arvore_repositorio(slug, revisao)
+        return AlvoVerificado(chave=chave, classe=classe, slug=slug, versao=versao, raiz=raiz)
+    if classe == "componente" and slug:
+        harness_dir = (os.environ.get("PF_HARNESS_DIR") or "").strip()
+        if harness_dir and Path(harness_dir).is_dir():
+            raiz = Path(harness_dir).resolve()
+            return AlvoVerificado(chave=chave, classe=classe, slug=slug, versao=_head_git(raiz) or raiz.name, raiz=raiz)
+        rel_raiz = Path(os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
+        atual = rel_raiz / "platafirma-harness" / "current"
+        if atual.is_dir():
+            real = atual.resolve()
+            return AlvoVerificado(chave=chave, classe=classe, slug=slug, versao=real.name, raiz=real)
+    return None
+
+
 def _ambiente_padrao() -> AmbienteVerificacao:
     from despacho.suite import DelegadorSuiteDespacho
 
-    return AmbienteVerificacao(delegador_suite=DelegadorSuiteDespacho())
+    return AmbienteVerificacao(
+        delegador_suite=DelegadorSuiteDespacho(),
+        leitor_arvore=_leitor_arvore_padrao,
+    )
 
 
 def executar(

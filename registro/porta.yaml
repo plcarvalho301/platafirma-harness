@@ -182,6 +182,8 @@ verbos:
       promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao),
       derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao),
       expurgar (escrita, operacao)
+    faces:
+      casca: {}
   ontologia:
     modelo: false
     descricao: >-
@@ -215,8 +217,6 @@ verbos:
       (leitura, operacao), conferir (leitura, operacao), telas (leitura, operacao), promover
       (escrita, operacao), expurgar (escrita, operacao), migrar (escrita, operacao), despachar
       (escrita, operacao)
-    faces:
-      casca: {}
   repo:
     descricao: >-
       variante de transição do verbo dev (leituras avisam o sucessor, escritas saem 2 apontando

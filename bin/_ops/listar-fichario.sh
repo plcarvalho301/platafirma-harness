@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# listar-fichario.sh — listagem de artefatos compilados de pipeline ou fichas operacionais (story #4500).
+# listar-fichario.sh — listagem de artefatos compilados de pipeline ou fichas operacionais (stories #4500 e #4556).
 
 ops_listar_fichario() {
   local como_json=0
@@ -47,9 +47,9 @@ PY
 
   if [ -x "$AQUI/busca" ]; then
     if [ "$como_json" -eq 1 ]; then
-      exec "$AQUI/busca" listar "$classe" --json
+      exec "$AQUI/busca" consultar --classe "$classe" --json
     fi
-    exec "$AQUI/busca" listar "$classe"
+    exec "$AQUI/busca" consultar --classe "$classe"
   fi
   ops_recusar 3 \
     "dependencia-sem-resposta" \
@@ -57,5 +57,5 @@ PY
     "$classe" \
     "listagem da classe '$classe' depende do verbo busca" \
     "verifique o verbo busca na release do harness" \
-    "busca listar $classe"
+    "busca consultar --classe $classe"
 }

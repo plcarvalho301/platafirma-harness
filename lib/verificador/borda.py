@@ -18,6 +18,7 @@ _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
+_RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -213,6 +214,22 @@ def converter_chamada(
         substrato = primeiro
         alvos_brutos = posicionais[1:]
 
+    revisao: str | None = None
+    if len(alvos_brutos) >= min_com_substrato and alvos_brutos[0].startswith("repositorio:") and ":" not in alvos_brutos[1]:
+        cand_sha = alvos_brutos[1].strip()
+        if len(alvos_brutos) > min_com_substrato or not _RE_SHA.fullmatch(cand_sha):
+            raise Recusa(
+                2,
+                "uso-invalido",
+                onde="revisao",
+                recebido=alvos_brutos[1],
+                regra=_REGRA_BORDA,
+                cura="após repositorio:<repo>, informe uma revisão SHA hexadecimal (7 a 40 caracteres)",
+                proximo=f"{verbo_limpo} verificar {alvos_brutos[0]} <sha> --regua <regua>",
+            )
+        revisao = cand_sha
+        alvos_brutos = [alvos_brutos[0]]
+
     alvos = tuple(_normalizar_chave(tok, onde="alvo", verbo=verbo_limpo) for tok in alvos_brutos)
 
     return PedidoVerificacao(
@@ -222,4 +239,5 @@ def converter_chamada(
         reguas=tuple(reguas),
         como_json=como_json,
         prazo_s=prazo_s,
+        revisao=revisao,
     )
