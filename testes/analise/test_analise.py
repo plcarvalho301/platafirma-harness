@@ -995,7 +995,9 @@ def test_jornada_termina_no_guia(args, capsys, monkeypatch, tmp_path):
     monkeypatch.setattr("analise.atos.runtime", lambda: motor)
     rc = analise_main(args)
     assert rc == (0 if args == ["--ajuda"] else 2)
-    assert capsys.readouterr().out.rstrip().splitlines()[-1] == "analise --guia preparacao"
+    saida = capsys.readouterr().out.rstrip().splitlines()
+    esperada = "ficha: busca ler verbo:analise" if args == ["--ajuda"] else "analise --guia preparacao"
+    assert saida[-1] == esperada
 
 
 def test_guia_lido_na_chamada(monkeypatch, capsys):
