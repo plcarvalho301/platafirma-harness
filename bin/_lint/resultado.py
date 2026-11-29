@@ -25,9 +25,9 @@ from typing import Any, Iterable, Iterator, List, Optional
 
 
 class Apontamento:
-    __slots__ = ("arquivo", "linha", "o_que_fere", "cura", "severidade", "id")
+    __slots__ = ("arquivo", "cura", "id", "linha", "na_catraca", "o_que_fere", "severidade")
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 -- construtor legado de Apontamento com campo novo por nome
         self,
         arquivo: str,
         linha: int,
@@ -35,6 +35,8 @@ class Apontamento:
         cura: str,
         severidade: str = "aviso",
         id: Optional[str] = None,
+        *,
+        na_catraca: bool = False,
     ):
         self.arquivo = str(arquivo)
         self.linha = int(linha) if linha else 1
@@ -42,9 +44,10 @@ class Apontamento:
         self.cura = str(cura)
         self.severidade = str(severidade)  # 'bloqueante' ou 'aviso'
         self.id = id
+        self.na_catraca = bool(na_catraca)
 
     def dict(self) -> dict[str, Any]:
-        d = {
+        d: dict[str, Any] = {
             "arquivo": self.arquivo,
             "linha": self.linha,
             "o_que_fere": self.o_que_fere,
@@ -53,6 +56,8 @@ class Apontamento:
         }
         if self.id is not None:
             d["id"] = self.id
+        if self.na_catraca:
+            d["na_catraca"] = True
         return d
 
     def __repr__(self) -> str:

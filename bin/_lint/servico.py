@@ -14,16 +14,29 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 _LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
+from verificador.contexto import (
+    CONTEXTO_GRAVADO,
+    CONTEXTO_NAO_GRAVADO,
+    EXPIRACAO_CONTEXTO_S,
+    GravadorValkey,
+    chave_contexto_veredito,
+    montar_chave_julgamento,
+    montar_registro_veredito,
+    sessao_atual,
+    sujeito_atual,
+)
 from verificador.tipos import Apontamento as ApontamentoLint
+from verificador.tipos import MarcaCatraca
 
 from .acervo import ErroAcervo, medir_acervo
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
@@ -98,13 +111,18 @@ class VereditoLint:
     motor: str
     versao_servico: str
     versao_regua: str = ""
+    chave: str = ""
+    marca_catraca: MarcaCatraca | None = None
+    contexto: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class _ReguaResolvida:
+    chave_canonica: str
     slug: str
     classe: str
-    lista: dict[str, Any] | None
+    lista: Mapping[str, Any] | None
+    catraca: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,19 +142,40 @@ class _ContextoRodada:
     nao_julgados: tuple[str, ...]
     tem_bloqueante_leitura: bool
     sha_servico: str
+    ambiente: str
+    gravador: Any
+    relogio: Callable[[], date]
+    sujeito: str
+    sessao: str
+    stderr: TextIO
 
 
 def normalizar_chave_regua(regua: str) -> str:
-    """Extrai o slug da régua removendo prefixo de classe (`gabarito:`, `verificacao:`)."""
+    """Extrai o slug da régua exigindo prefixo explícito `gabarito:<slug>`."""
     limpo = regua.strip()
-    if ":" in limpo:
-        return limpo.split(":", 1)[1].strip()
-    return limpo
+    if not limpo.startswith("gabarito:"):
+        raise ErroServicoLint(
+            2,
+            "regua-incompativel",
+            f"a fachada do lint aceita apenas réguas explícitas com prefixo 'gabarito:<slug>', recebido {regua!r}",
+        )
+    slug = limpo.split(":", 1)[1].strip()
+    if not slug or slug.endswith(":"):
+        raise ErroServicoLint(
+            2,
+            "regua-incompativel",
+            f"seletor implícito ou régua vazia não é aceito na fachada do lint: {regua!r}",
+        )
+    return slug
 
 
 def tem_detector(regua: str) -> bool:
     """Informa se a régua possui detector determinístico neste serviço."""
-    return normalizar_chave_regua(regua) in MAPA_REGUA_CLASSE
+    try:
+        slug = normalizar_chave_regua(regua)
+    except ErroServicoLint:
+        return False
+    return slug in MAPA_REGUA_CLASSE
 
 
 @functools.lru_cache(maxsize=1)
@@ -351,46 +390,104 @@ def _executar_detector_real(regua: _ReguaResolvida, alvo: AlvoLint) -> _Resultad
         raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
 
 
+def _obter_lista_injetada(
+    listas_reguas: Mapping[str, Mapping[str, Any]] | None,
+    regua: str,
+    slug: str,
+) -> Mapping[str, Any] | None:
+    if not listas_reguas:
+        return None
+    for chave in (regua, f"gabarito:{slug}", slug):
+        if chave in listas_reguas:
+            return listas_reguas[chave]
+    return None
+
+
 def _resolver_reguas(
     reguas: Sequence[str],
     *,
     carregar_listas: bool,
+    listas_reguas: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[_ReguaResolvida, ...]:
     resolvidas: list[_ReguaResolvida] = []
     for regua in reguas:
         slug = normalizar_chave_regua(regua)
         classe = MAPA_REGUA_CLASSE.get(slug)
         if classe is None:
-            raise ErroServicoLint(
-                5,
-                "sem-detector",
-                f"régua '{regua}' não possui detector determinístico no serviço de lint",
+            if carregar_listas:
+                raise ErroServicoLint(
+                    5,
+                    "sem-detector",
+                    f"régua '{regua}' não possui detector determinístico no serviço de lint",
+                )
+            classe = slug
+        lista = _obter_lista_injetada(listas_reguas, regua, slug)
+        if lista is None and carregar_listas:
+            lista = _carregar_lista_regua(slug, classe)
+        catraca = lista.get("catraca") if isinstance(lista, Mapping) else None
+        resolvidas.append(
+            _ReguaResolvida(
+                chave_canonica=f"gabarito:{slug}",
+                slug=slug,
+                classe=classe,
+                lista=lista,
+                catraca=catraca if isinstance(catraca, Mapping) else None,
             )
-        lista = _carregar_lista_regua(slug, classe) if carregar_listas else None
-        resolvidas.append(_ReguaResolvida(slug=slug, classe=classe, lista=lista))
+        )
     return tuple(resolvidas)
 
 
-def _fechar_constatacao(apontamentos: Sequence[ApontamentoLint], *, inconclusivo: bool) -> tuple[str, str]:
+def _fechar_constatacao(
+    apontamentos: Sequence[ApontamentoLint],
+    *,
+    inconclusivo: bool,
+    hoje: date,
+    catracas_bloqueantes: Sequence[tuple[str, str]],
+    bloqueante_fora_catraca: bool,
+) -> tuple[str, str, MarcaCatraca | None]:
     if any(a.severidade == "bloqueante" for a in apontamentos):
-        return "nao", "divergente"
+        if not bloqueante_fora_catraca and catracas_bloqueantes:
+            todas_vigentes = all(hoje < date.fromisoformat(df) for _, df in catracas_bloqueantes)
+            if todas_vigentes:
+                itens_marca = tuple(dict.fromkeys(it for it, _ in catracas_bloqueantes))
+                data_fim = min(df for _, df in catracas_bloqueantes)
+                return "nao-sei", "inconclusivo", MarcaCatraca(itens=itens_marca, data_fim=data_fim)
+        return "nao", "divergente", None
     if inconclusivo:
-        return "nao-sei", "inconclusivo"
-    return "sim", "conforme"
+        return "nao-sei", "inconclusivo", None
+    return "sim", "conforme", None
+
+
+@dataclass(slots=True)
+class _AcumuladorAlvo:
+    chave_alvo: str
+    destino: list[ApontamentoLint]
+    vistos: set[tuple[str, str, str]]
+    catracas_bloqueantes: list[tuple[str, str]]
+    bloqueante_fora_catraca: bool = False
 
 
 def _acumular_apontamentos(
     achados: Sequence[Apontamento],
-    chave_alvo: str,
-    destino: list[ApontamentoLint],
-    vistos: set[tuple[str, str, str]],
+    catraca: Mapping[str, Any] | None,
+    acum: _AcumuladorAlvo,
 ) -> None:
+    """Acumula apontamentos traduzidos e registra se algum bloqueante caiu fora da catraca."""
+    catraca_valida = bool(catraca and catraca.get("valida"))
+    itens_catraca = set(catraca.get("itens") or ()) if catraca_valida and catraca else set()
+    data_fim = str(catraca.get("data_fim") or "") if catraca_valida and catraca else ""
+
     for ap in achados:
-        trad = _traduzir_apontamento(ap, chave_alvo)
+        trad = _traduzir_apontamento(ap, acum.chave_alvo)
         chave_dedup = (trad.item, trad.lugar, trad.exigencia)
-        if chave_dedup not in vistos:
-            vistos.add(chave_dedup)
-            destino.append(trad)
+        if chave_dedup not in acum.vistos:
+            acum.vistos.add(chave_dedup)
+            acum.destino.append(trad)
+        if trad.severidade == "bloqueante":
+            if catraca_valida and getattr(ap, "na_catraca", False) and trad.item in itens_catraca and data_fim:
+                acum.catracas_bloqueantes.append((trad.item, data_fim))
+            else:
+                acum.bloqueante_fora_catraca = True
 
 
 def _executar_regua_no_alvo(regua: _ReguaResolvida, alvo: AlvoLint, ctx: _ContextoRodada) -> _ResultadoDetector:
@@ -400,14 +497,56 @@ def _executar_regua_no_alvo(regua: _ReguaResolvida, alvo: AlvoLint, ctx: _Contex
     return _ResultadoDetector(apontamentos=list(achados), versao_regua=str(v_regua or ""))
 
 
+def _gravar_veredito_contexto(veredito: VereditoLint, ctx: _ContextoRodada) -> VereditoLint:
+    chave_ctx = chave_contexto_veredito(veredito.chave)
+    registro = montar_registro_veredito(
+        chave=veredito.chave,
+        alvo=veredito.alvo,
+        resultado=veredito.resultado,
+        constatacao=veredito.constatacao,
+        modo=veredito.modo,
+        apontamentos=veredito.apontamentos,
+        nao_julgados=veredito.nao_julgados,
+        marca_catraca=veredito.marca_catraca,
+        sessao=ctx.sessao,
+        sujeito=ctx.sujeito,
+    )
+    try:
+        ctx.gravador.gravar(
+            chave_ctx,
+            registro,
+            sujeito=ctx.sujeito,
+            expiracao_s=EXPIRACAO_CONTEXTO_S,
+        )
+        estado_ctx = CONTEXTO_GRAVADO
+    except Exception as exc:  # noqa: BLE001 — contexto indisponível não muda veredito nem saída
+        ctx.stderr.write(f"lint: contexto nao-gravado para {veredito.alvo}: {exc}\n")
+        ctx.stderr.flush()
+        estado_ctx = CONTEXTO_NAO_GRAVADO
+    return VereditoLint(
+        alvo=veredito.alvo,
+        resultado=veredito.resultado,
+        constatacao=veredito.constatacao,
+        modo=veredito.modo,
+        apontamentos=veredito.apontamentos,
+        nao_julgados=veredito.nao_julgados,
+        motor=veredito.motor,
+        versao_servico=veredito.versao_servico,
+        versao_regua=veredito.versao_regua,
+        chave=veredito.chave,
+        marca_catraca=veredito.marca_catraca,
+        contexto=estado_ctx,
+    )
+
+
 def _julgar_alvo(
     alvo: AlvoLint,
     ctx: _ContextoRodada,
     vereditos_anteriores: Sequence[VereditoLint],
 ) -> VereditoLint:
-    apontamentos_alvo: list[ApontamentoLint] = []
-    vistos: set[tuple[str, str, str]] = set()
+    acum = _AcumuladorAlvo(chave_alvo=alvo.chave, destino=[], vistos=set(), catracas_bloqueantes=[])
     versoes_regua: list[str] = []
+    reguas_chave: list[str] = []
     nao_julgados_alvo: list[str] = list(ctx.nao_julgados)
     inconclusivo = ctx.tem_bloqueante_leitura
 
@@ -419,43 +558,80 @@ def _julgar_alvo(
                 f"prazo esgotado ao aplicar a régua '{regua.slug}' sobre '{alvo.chave}'",
                 vereditos_parciais=vereditos_anteriores,
             )
+        if regua.catraca and regua.catraca.get("presente") and not regua.catraca.get("valida"):
+            aviso_catraca = ApontamentoLint(
+                item="catraca",
+                alvo=alvo.chave,
+                lugar=regua.chave_canonica,
+                exigencia="seção 'Cláusula da catraca' não se leu (sem item válido da tabela ou sem data AAAA-MM-DD)",
+                severidade="aviso",
+                cura="informe na seção Cláusula da catraca itens entre crases presentes na tabela e a data de fim AAAA-MM-DD",
+            )
+            chave_av = (aviso_catraca.item, aviso_catraca.lugar, aviso_catraca.exigencia)
+            if chave_av not in acum.vistos:
+                acum.vistos.add(chave_av)
+                acum.destino.append(aviso_catraca)
         res = _executar_regua_no_alvo(regua, alvo, ctx)
         if res.versao_regua:
             versoes_regua.append(f"{regua.slug}@{res.versao_regua}")
+            reguas_chave.append(f"{regua.chave_canonica}@{res.versao_regua}")
+        else:
+            reguas_chave.append(regua.chave_canonica)
         for nj in res.nao_julgados:
             if nj not in nao_julgados_alvo:
                 nao_julgados_alvo.append(nj)
         inconclusivo = inconclusivo or res.inconclusivo
-        _acumular_apontamentos(res.apontamentos, alvo.chave, apontamentos_alvo, vistos)
+        _acumular_apontamentos(res.apontamentos, regua.catraca, acum)
 
-    resultado, constatacao = _fechar_constatacao(apontamentos_alvo, inconclusivo=inconclusivo)
-    return VereditoLint(
+    resultado, constatacao, marca = _fechar_constatacao(
+        acum.destino,
+        inconclusivo=inconclusivo,
+        hoje=ctx.relogio(),
+        catracas_bloqueantes=acum.catracas_bloqueantes,
+        bloqueante_fora_catraca=acum.bloqueante_fora_catraca,
+    )
+    chave_julgamento = montar_chave_julgamento(
+        (alvo.chave, alvo.versao),
+        (SERVICO_CHAVE, ctx.sha_servico),
+        reguas_chave,
+        ctx.ambiente,
+    )
+    veredito = VereditoLint(
         alvo=alvo.chave,
         resultado=resultado,
         constatacao=constatacao,
         modo="enquadrou",
-        apontamentos=tuple(apontamentos_alvo),
+        apontamentos=tuple(acum.destino),
         nao_julgados=tuple(nao_julgados_alvo),
         motor=SERVICO_CHAVE,
         versao_servico=ctx.sha_servico,
         versao_regua="+".join(versoes_regua),
+        chave=chave_julgamento,
+        marca_catraca=marca,
     )
+    return _gravar_veredito_contexto(veredito, ctx)
 
 
-def julgar(
+def julgar(  # noqa: PLR0913 -- parâmetros opcionais de injeção com padrão preservam contrato
     reguas: Sequence[str],
     alvos: Sequence[AlvoLint],
     *,
     prazo_s: float = 60.0,
     executor_detector: Any = None,
+    ambiente: str = "casa/harness",
+    gravador_contexto: Any = None,
+    relogio: Callable[[], date] | None = None,
+    sujeito: str | None = None,
+    sessao: str | None = None,
+    listas_reguas: Mapping[str, Mapping[str, Any]] | None = None,
+    stderr: TextIO | None = None,
 ) -> list[VereditoLint]:
     """Julga `alvos` contra a união das `reguas` (forma gabarito) e devolve um veredito por alvo.
 
-    Sem estado: nunca lê nem grava cache de vereditos. Itens bloqueantes fecham `divergente`
-    (`nao`); itens de `aviso` entram nos apontamentos sem alterar `conforme` (`sim`). Itens de
-    `leitura` ficam fora do julgamento determinístico e retornam em `nao_julgados`; bloqueante
-    sem medida determinística fecha `inconclusivo` (`nao-sei`), nunca verde falso. A união em
-    que nenhuma régua tem detector mecânico sai 5 (`sem-detector`), sem veredito.
+    Sem cache: nunca lê o contexto efêmero, apenas grava cada veredito assim que ele fecha.
+    Itens bloqueantes fecham `divergente` (`nao`), salvo quando todos caem numa cláusula da
+    catraca vigente (antes da data de fim), caso em que fecham `inconclusivo` (`nao-sei`) com
+    a marca da catraca. Itens de `aviso` entram nos apontamentos sem alterar `conforme` (`sim`).
     """
     if prazo_s <= 0:
         raise ErroServicoLint(5, "tempo-esgotado", "prazo esgotado antes de iniciar o serviço de lint")
@@ -463,7 +639,11 @@ def julgar(
         raise ErroServicoLint(1, "regua-inexistente", "nenhuma régua informada ao serviço de lint")
 
     usa_real = executor_detector is None
-    resolvidas = _resolver_reguas(reguas, carregar_listas=usa_real)
+    resolvidas = _resolver_reguas(
+        reguas,
+        carregar_listas=usa_real,
+        listas_reguas=listas_reguas,
+    )
     if usa_real and all(r.classe in CLASSES_SEM_DETECTOR for r in resolvidas):
         raise ErroServicoLint(
             5,
@@ -491,6 +671,12 @@ def julgar(
         nao_julgados=tuple(nao_julgados_acum),
         tem_bloqueante_leitura=tem_bloqueante_leitura,
         sha_servico=versao_servico(),
+        ambiente=ambiente,
+        gravador=gravador_contexto if gravador_contexto is not None else GravadorValkey(),
+        relogio=relogio if relogio is not None else date.today,
+        sujeito=sujeito if sujeito is not None else sujeito_atual(),
+        sessao=sessao if sessao is not None else sessao_atual(),
+        stderr=stderr if stderr is not None else sys.stderr,
     )
 
     vereditos: list[VereditoLint] = []
