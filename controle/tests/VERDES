@@ -90,3 +90,4 @@ tests/test_contrato_regua_ajuda_cobertura.py | registro/porta.yaml registro/verb
 testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/moradas/git.py lib/leitura/moradas/banco.py bin/repo bin/_metrica/fitas.py
 testes/test_esteira_catraca.py | bin/_lint/esteira.py bin/_lint/lista.py
 testes/test_esteira_admissao.py | bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/testes.py
+testes/test_esteira_release.py | bin/_lint/esteira.py bin/_lint/esteira_release.py
