@@ -2256,10 +2256,10 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
-  { grep -E '^(release: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
+  { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
       | grep -v '^release: /'; } >&2 || true
   printf 'log:       %s\n' "$PROMO_LOG"
   sha_final="$(grep -E '^[0-9a-f]{40}$' "$PROMO_LOG" | tail -n 1)" || sha_final=""
@@ -2268,9 +2268,118 @@ resumo_imprime() {
   return 0
 }
 
+# Segunda instrução do promover (#4504): sobe as stacks da família (e a porta de host quando
+# aplicável) na implantação de desenvolvimento fora do tráfego, roda eventual gancho de guarda e
+# derruba tudo ao fim da guarda salvo com `--manter`. Falha 4 -> saída 2 (guarda-recusou);
+# falha 5 -> saída 5 (guarda-indeterminavel), sem tocar em `current`.
+ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
+  local repo="$1" sha="$2" atual="$3" manter_dev="${4:-0}"
+  local ajud st rc_decl=0 rc_dev=0 rc_guarda=0 tem_porta_host=0
+  local -a manter_args=() subidas=()
+  [ "$manter_dev" -eq 1 ] && manter_args=(--manter)
+
+  ajud="$(achar_deploy)"
+  [ -n "$ajud" ] || ajud="$AQUI/_release/stack"
+
+  _desmontar_subidas_dev() {
+    [ "$manter_dev" -eq 0 ] || return 0
+    local alvo_d
+    for alvo_d in "${subidas[@]+"${subidas[@]}"}"; do
+      "$ajud" derrubar-dev "$alvo_d" >/dev/null 2>&1 || true
+    done
+  }
+
+  for st in "${STACKS_PROMOVER[@]+"${STACKS_PROMOVER[@]}"}"; do
+    [ -x "$ajud" ] || {
+      printf 'release: dependência ausente: ajudante bin/_release/stack (%s)\n' "$ajud" >&2
+      return 3
+    }
+    rc_decl=0
+    "$ajud" tem-declaracao-dev "$st" "$sha" >/dev/null 2>&1 || rc_decl=$?
+    if [ "$rc_decl" -ne 0 ]; then
+      if [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
+        _desmontar_subidas_dev
+        printf 'release: guarda-indeterminavel: stack %s sem bloco x-platafirma.desenvolvimento — current segue em %s\n' \
+          "$st" "$(curto_ou "$atual" '(nenhum)')" >&2
+        return 5
+      fi
+      printf 'ensaio-dev: stack %s ainda sem x-platafirma.desenvolvimento (transição pré-pipeline)\n' "$st"
+      continue
+    fi
+    rc_dev=0
+    "$ajud" subir-dev "$st" "$sha" "${manter_args[@]+"${manter_args[@]}"}" || rc_dev=$?
+    if [ "$rc_dev" -ne 0 ]; then
+      _desmontar_subidas_dev
+      if [ "$rc_dev" -eq 4 ]; then
+        printf 'release: guarda-recusou: implantação de desenvolvimento de %s não ficou de pé — current segue em %s\n' \
+          "$st" "$(curto_ou "$atual" '(nenhum)')" >&2
+        return 2
+      fi
+      printf 'release: guarda-indeterminavel: implantação de desenvolvimento de %s sem veredito (saiu %s) — current segue em %s\n' \
+        "$st" "$rc_dev" "$(curto_ou "$atual" '(nenhum)')" >&2
+      return 5
+    fi
+    subidas+=("$st")
+  done
+
+  case "$repo" in
+    platafirma-porta)
+      if [ -f "$PROD_RAIZ/$repo/$sha/porta/app.py" ] || [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
+        tem_porta_host=1
+      else
+        printf 'ensaio-dev: %s ainda sem porta/app.py (transição pré-pipeline)\n' "$repo"
+      fi
+      ;;
+    platafirma-core)
+      if [ -f "$PROD_RAIZ/$repo/$sha/porta/app.py" ] || [ -f "$ATALHOS/porta/porta/app.py" ]; then
+        tem_porta_host=1
+      fi
+      ;;
+    platafirma-harness|platafirma-leitor-escritor)
+      if [ -f "$ATALHOS/porta/porta/app.py" ] || [ -f "$ATALHOS/core/porta/app.py" ] || [ "${PF_EXIGIR_BLOCO_DEV:-0}" = "1" ]; then
+        tem_porta_host=1
+      fi
+      ;;
+  esac
+
+  if [ "$tem_porta_host" -eq 1 ] && [ "${PF_PORTA_DEV:-1}" != "0" ]; then
+    [ -x "$ajud" ] || {
+      _desmontar_subidas_dev
+      printf 'release: dependência ausente: ajudante bin/_release/stack (%s)\n' "$ajud" >&2
+      return 3
+    }
+    rc_dev=0
+    "$ajud" subir-dev "$repo" "$sha" "${manter_args[@]+"${manter_args[@]}"}" || rc_dev=$?
+    if [ "$rc_dev" -ne 0 ]; then
+      _desmontar_subidas_dev
+      if [ "$rc_dev" -eq 4 ]; then
+        printf 'release: guarda-recusou: porta de desenvolvimento de %s não ficou de pé — current segue em %s\n' \
+          "$repo" "$(curto_ou "$atual" '(nenhum)')" >&2
+        return 2
+      fi
+      printf 'release: guarda-indeterminavel: porta de desenvolvimento de %s sem veredito (saiu %s) — current segue em %s\n' \
+        "$repo" "$rc_dev" "$(curto_ou "$atual" '(nenhum)')" >&2
+      return 5
+    fi
+    subidas+=("$repo")
+  fi
+
+  if [ -n "${PF_PROMOVER_GUARDA_CMD:-}" ]; then
+    "$PF_PROMOVER_GUARDA_CMD" "$repo" "$sha" || rc_guarda=$?
+  fi
+  _desmontar_subidas_dev
+  if [ "$rc_guarda" -ne 0 ]; then
+    printf 'release: guarda-recusou: guarda da promoção reprovou %s %s — current segue em %s\n' \
+      "$repo" "${sha:0:7}" "$(curto_ou "$atual" '(nenhum)')" >&2
+    [ "$rc_guarda" -eq 5 ] && return 5
+    return 2
+  fi
+  return 0
+}
+
 # ---- ato: promover [arvore-da-release] <release:<stack>:<sha>|<repo> [<rev>]> ----
 cmd_promover() {
-  local ensaio=0 repo="" rev="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0
+  local ensaio=0 repo="" rev="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0
   if [ "${1:-}" = "arvore-da-release" ]; then
     shift
   fi
@@ -2279,6 +2388,7 @@ cmd_promover() {
       --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
+      --manter) manter_dev=1; shift ;;
       -*) ajuda_recusar_flag ops promover "$1" ;;
       *)
         if [ -z "$repo" ]; then
@@ -2511,6 +2621,7 @@ cmd_promover() {
     exit "$rc_img"
   fi
   gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
   ativar_projecao_release || { rc=$?; exit "$rc"; }

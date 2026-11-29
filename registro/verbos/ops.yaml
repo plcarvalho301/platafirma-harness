@@ -87,9 +87,11 @@ operacoes:
     escrita: true
     resumo: promove revisão da main até a produção atualizando o current servido
     uso:
-      - "ops promover arvore-da-release release:<stack>:<sha> [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
-      - "ops promover <familia> [<sha>] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover arvore-da-release release:<stack>:<sha> [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover <familia> [<sha>] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
     flags:
+      - flag: "--manter"
+        resumo: mantém a implantação de desenvolvimento de pé após a guarda
       - flag: "--reconstruir"
         resumo: recompila artefatos, venvs e stacks sobre a revisão já em current
       - flag: "--aceitar-suite-indisponivel"
@@ -122,11 +124,14 @@ operacoes:
   - nome: derrubar
     ato_catalogo: escrever
     escrita: true
-    resumo: derruba os serviços de uma stack declarada no host
+    resumo: derruba os serviços ou a implantação de desenvolvimento de uma stack
     uso:
-      - "ops derrubar instancia stack:<slug> [<args-compose>...]"
-      - "ops derrubar <stack> [<args-compose>...]"
-    exemplo: "ops derrubar instancia stack:core"
+      - "ops derrubar instancia stack:<slug> [--desenvolvimento] [<args-compose>...]"
+      - "ops derrubar <stack> [--desenvolvimento] [<args-compose>...]"
+    flags:
+      - flag: "--desenvolvimento"
+        resumo: derruba apenas a implantação de desenvolvimento da stack
+    exemplo: "ops derrubar instancia stack:core --desenvolvimento"
 
   - nome: limpar
     ato_catalogo: apagar

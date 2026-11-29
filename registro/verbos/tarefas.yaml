@@ -67,8 +67,24 @@ operacoes:
     escrita: false
     resumo: lê os detalhes, campos e tarefas filhas de um card
     uso:
-      - "tarefas ler <id> [--json]"
+      - "tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
     flags:
+      - flag: "--cabecalho"
+        resumo: exibe apenas o cabeçalho do card
+      - flag: "--direto"
+        resumo: lê o item original mesmo se englobado em outro
+      - flag: "--todas-filhas"
+        resumo: inclui filhas terminais na listagem de filhas
+      - flag: "--linhas <faixa>"
+        resumo: "fatia a saída pelo intervalo de linhas (ex.: 1-80)"
+      - flag: "--offset <bytes>"
+        resumo: deslocamento em bytes na saída
+      - flag: "--max-bytes <n>"
+        resumo: limita a saída a n bytes
+      - flag: "--inteiro"
+        resumo: emite a saída inteira sem fatiamento
+      - flag: "--numerar"
+        resumo: numera as linhas da saída
       - flag: "--json"
         resumo: emite o card em JSON
     exemplo: "tarefas ler 4485"
@@ -109,12 +125,36 @@ operacoes:
     escrita: true
     resumo: altera campos, título ou corpo de um card existente
     uso:
-      - "tarefas editar <id> [--titulo <txt>] [--corpo <txt>] [--campo <k=v>]..."
+      - "tarefas editar <id> [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
       - flag: "--titulo <txt>"
         resumo: novo título do card
-      - flag: "--corpo <txt>"
-        resumo: substitui o corpo do card
+      - flag: "--desc <txt>"
+        resumo: substitui o corpo do card em texto
+      - flag: "--desc-stdin"
+        resumo: lê o corpo do card de stdin
+      - flag: "--cadeira <slug>"
+        resumo: cadeira dona do card
+      - flag: "--sem-cadeira"
+        resumo: remove a cadeira dona do card
+      - flag: "--nivel <nivel>"
+        resumo: "nível do card: épico, feature, story, task ou ideia"
+      - flag: "--originacao <tipo>"
+        resumo: "originação do card: negocio, tecnico ou incidente"
+      - flag: "--executor <slug>"
+        resumo: cadeira executora do card
+      - flag: "--complexidade <nivel>"
+        resumo: "complexidade do card: simples, medio ou complexo"
+      - flag: "--pai <id>"
+        resumo: informa a story pai para resolver task curta (t<n>)
+      - flag: "--trecho"
+        resumo: substitui apenas um trecho do corpo (exige --antes e --depois)
+      - flag: "--antes <txt>"
+        resumo: trecho atual a substituir (com --trecho)
+      - flag: "--depois <txt>"
+        resumo: novo texto para o trecho; vazio apaga (com --trecho)
+      - flag: "--bruto"
+        resumo: envia --antes e --depois em HTML bruto sem conversão (com --trecho)
     exemplo: "tarefas editar 4485 --titulo \"Novo título\""
 
   - nome: modelo
@@ -128,13 +168,37 @@ operacoes:
   - nome: comentar
     ato_catalogo: escrever
     escrita: true
-    resumo: registra comentário estruturado (parecer, decisão, pergunta ou nota) no card
+    resumo: registra comentário no card (o tipo entra como prefixo na primeira linha do texto; ver tarefas modelo comentario)
     uso:
-      - "tarefas comentar <id> [--tipo <tipo>] <texto>"
+      - "tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
+      - "tarefas comentar <id> --fecha <n> \"<resultado> — <destino>\""
+      - "tarefas comentar <id> --edita <n> [\"<texto>\"]"
     flags:
-      - flag: "--tipo <tipo>"
-        resumo: "classifica o comentário (decisao, pergunta, parecer, nota)"
-    exemplo: "tarefas comentar 4485 \"Fita 2 pronta para revisão\""
+      - flag: "--ato <ato>"
+        resumo: ato ilocucionário da micropublicação
+      - flag: "--destinatario <slug>"
+        resumo: cadeira destinatária do comentário (repetível)
+      - flag: "--alvo <txt>"
+        resumo: alvo referenciado pelo comentário
+      - flag: "--apoio <ref>"
+        resumo: referência de apoio/evidência (repetível)
+      - flag: "--etiqueta <tag>"
+        resumo: etiqueta temática do comentário (repetível)
+      - flag: "--cita <txt>"
+        resumo: trecho citado pelo comentário
+      - flag: "--responde-a <id>"
+        resumo: id do comentário ao qual este responde
+      - flag: "--revisa <id>"
+        resumo: id do comentário revisado (com --relacao)
+      - flag: "--relacao <tipo>"
+        resumo: "relação da revisão: corrige ou retrata"
+      - flag: "--stdin"
+        resumo: lê o corpo do comentário de stdin
+      - flag: "--fecha <n>"
+        resumo: "fecha o comentário n com \"<resultado> — <destino>\""
+      - flag: "--edita <n>"
+        resumo: substitui o corpo do comentário n
+    exemplo: "tarefas comentar 4485 \"parecer: fita 2 pronta para revisão\""
 
   - nome: comentarios
     ato_catalogo: ler

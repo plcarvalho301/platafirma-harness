@@ -1,16 +1,18 @@
-"""executor — serviço sem estado de execução de testes por ficha (card #4454).
+"""executor — serviço sem estado de execução de testes por ficha (cards #4454 e #4502).
 
 Julga exatamente uma ficha de teste (`teste:<componente>` ou `teste:<componente>--<alvo>`)
 sobre uma árvore da construção, reutilizando o executor isolado, a repetição de erráticos
 e a quarentena válida de `lib/suite/esteira.py` e `lib/suite/coletor.py`.
 
-Nunca lê nem grava vereditos memoizados nem a pasta de vereditos da rodada da suíte.
+Nunca lê vereditos memoizados nem mantém cache entre chamadas; grava cada veredito que fecha
+no contexto efêmero pelo mesmo gravador usado pelo lint.
 """
 from __future__ import annotations
 
 import functools
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -19,27 +21,26 @@ from typing import Any
 
 from analise import Falha as FalhaUnidade
 
+from suite.admissao import OlariaIndisponivelErro
 from suite.coletor import (
-    PRAZO_QUARENTENA_DIAS,
     CasoSelecionado,
     LinhaBalde,
+    ResultadoBrutoCaso,
     estado_quarentena_caso,
 )
 from suite.esteira import (
     ExecutorIsoladoUnidade,
     _executar_com_repeticao_erratico,
+    conferir_entidades_exigidas,
     isolamento_disponivel_no_host,
 )
+from suite.padroes import PRAZO_QUARENTENA_DIAS
 from suite.selecao import descobrir_arquivos_teste
 from suite.vinculo import ler_vinculo
 
 SERVICO_CHAVE = "servico:harness:executor-de-testes"
+METODO_DETERMINISTICO = "deterministico"
 _MAX_SAIDA_CURA = 300
-_MARCADORES_INFRA = (
-    "execução isolada terminou com status",
-    "resultado isolado ilegível",
-    "execução com exige terminou com status",
-)
 
 
 class ErroExecutorTestes(Exception):
@@ -54,7 +55,7 @@ class ErroExecutorTestes(Exception):
 
 @dataclass(frozen=True, slots=True)
 class ApontamentoTeste:
-    """Apontamento emitido para cada caso que falhou na ficha julgada."""
+    """Apontamento emitido para cada caso que não concluiu na parada declarada."""
 
     item: str
     alvo: str
@@ -62,9 +63,10 @@ class ApontamentoTeste:
     exigencia: str
     severidade: str
     cura: str
+    duracao_s: float | None = None
 
-    def como_dict(self) -> dict[str, str]:
-        return {
+    def como_dict(self) -> dict[str, Any]:
+        dados: dict[str, Any] = {
             "item": self.item,
             "alvo": self.alvo,
             "lugar": self.lugar,
@@ -72,6 +74,9 @@ class ApontamentoTeste:
             "severidade": self.severidade,
             "cura": self.cura,
         }
+        if self.duracao_s is not None:
+            dados["duracao_s"] = self.duracao_s
+        return dados
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +93,13 @@ class VereditoTeste:
     versao_servico: str
     casos_total: int = 0
     casos_quarentena: int = 0
+    chave: str = ""
+    metodo: str = METODO_DETERMINISTICO
+    reutilizavel: bool = True
+    motivo_sem_reuso: str = ""
+    contexto: str = ""
+    paciencia_esgotada: bool = False
+    duracoes_casos: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,8 +110,18 @@ class OpcoesExecucaoTeste:
     executor_isolado: Callable[[Path, list[str]], Mapping[str, Any]] | None = None
     abertas_quarentena: Sequence[LinhaBalde] = ()
     prazo_s: float = 300.0
+    prazo_caso_s: float | None = None
+    paciencia_restante_s: float | None = None
     prazo_quarentena_dias: int = PRAZO_QUARENTENA_DIAS
     ficha_confirmada: bool = False
+    versao_alvo: str = ""
+    versao_ficha: str = "1"
+    gravador_contexto: Any | None = None
+    sujeito: str | None = None
+    sessao: str | None = None
+    ambiente: str = "casa/harness"
+    sonda_entidade: Callable[[str], bool] | None = None
+    stderr: Any | None = None
 
 
 @functools.lru_cache(maxsize=1)
@@ -155,34 +177,175 @@ def _selecionar_casos_da_ficha(raiz: Path, chave_ficha: str) -> tuple[bool, list
     return achou_arquivo, selecionados
 
 
-def _resolver_executor_isolado(opcoes: OpcoesExecucaoTeste) -> Callable[[Path, list[str]], Mapping[str, Any]]:
+def _resolver_executor_isolado(
+    opcoes: OpcoesExecucaoTeste,
+    casos: Sequence[CasoSelecionado],
+) -> Callable[[Path, list[str]], Mapping[str, Any]]:
     if opcoes.executor_isolado is not None:
         return opcoes.executor_isolado
     if not isolamento_disponivel_no_host():
         raise ErroExecutorTestes(
             3,
-            "dependencia-sem-resposta",
+            "ambiente-nao-construiu",
             "isolamento ausente no host (systemd-run e bwrap são exigidos para executar testes)",
         )
-    return ExecutorIsoladoUnidade(prazo_s=opcoes.prazo_s)
+    return ExecutorIsoladoUnidade(
+        prazo_s=opcoes.prazo_s,
+        prazo_caso_s=opcoes.prazo_caso_s,
+        casos_com_exige={c.id_caso for c in casos if c.exige},
+    )
+
+
+def _montar_chave_veredito(
+    alvo_chave: str,
+    chave_ficha: str,
+    sha_servico: str,
+    opcoes: OpcoesExecucaoTeste,
+) -> str:
+    from verificador.contexto import montar_chave_julgamento
+
+    regua_ref = f"{chave_ficha}@{opcoes.versao_ficha}" if opcoes.versao_ficha else chave_ficha
+    return montar_chave_julgamento(
+        (alvo_chave, opcoes.versao_alvo),
+        (SERVICO_CHAVE, sha_servico),
+        (regua_ref,),
+        opcoes.ambiente,
+    )
+
+
+def _gravar_veredito_contexto(veredito: VereditoTeste, opcoes: OpcoesExecucaoTeste) -> VereditoTeste:
+    from verificador.contexto import (
+        CONTEXTO_GRAVADO,
+        CONTEXTO_NAO_GRAVADO,
+        EXPIRACAO_CONTEXTO_S,
+        GravadorValkey,
+        chave_contexto_veredito,
+        montar_registro_veredito,
+        sessao_atual,
+        sujeito_atual,
+    )
+    from verificador.tipos import Apontamento as ApontamentoVerificador
+
+    gravador = opcoes.gravador_contexto if opcoes.gravador_contexto is not None else GravadorValkey()
+    sujeito = opcoes.sujeito if opcoes.sujeito is not None else sujeito_atual()
+    sessao = opcoes.sessao if opcoes.sessao is not None else sessao_atual()
+    stderr = opcoes.stderr if opcoes.stderr is not None else sys.stderr
+    chave_ctx = chave_contexto_veredito(veredito.chave)
+    aponts_contrato = tuple(
+        ApontamentoVerificador(
+            item=a.item,
+            alvo=a.alvo,
+            lugar=a.lugar,
+            exigencia=a.exigencia,
+            severidade=a.severidade,
+            cura=a.cura,
+        )
+        for a in veredito.apontamentos
+    )
+    registro = montar_registro_veredito(
+        chave=veredito.chave,
+        alvo=veredito.alvo,
+        resultado=veredito.resultado,
+        constatacao=veredito.constatacao,
+        modo=veredito.modo,
+        apontamentos=aponts_contrato,
+        nao_julgados=(),
+        marca_catraca=None,
+        sessao=sessao,
+        sujeito=sujeito,
+        metodo=veredito.metodo,
+    )
+    try:
+        gravador.gravar(
+            chave_ctx,
+            registro,
+            sujeito=sujeito,
+            expiracao_s=EXPIRACAO_CONTEXTO_S,
+        )
+        estado_ctx = CONTEXTO_GRAVADO
+    except Exception as exc:  # noqa: BLE001 — contexto indisponível não muda veredito nem saída
+        stderr.write(f"executor-de-testes: contexto nao-gravado para {veredito.alvo}: {exc}\n")
+        stderr.flush()
+        estado_ctx = CONTEXTO_NAO_GRAVADO
+
+    return VereditoTeste(
+        alvo=veredito.alvo,
+        quesito=veredito.quesito,
+        resultado=veredito.resultado,
+        constatacao=veredito.constatacao,
+        modo=veredito.modo,
+        apontamentos=veredito.apontamentos,
+        motor=veredito.motor,
+        versao_servico=veredito.versao_servico,
+        casos_total=veredito.casos_total,
+        casos_quarentena=veredito.casos_quarentena,
+        chave=veredito.chave,
+        metodo=veredito.metodo,
+        reutilizavel=veredito.reutilizavel,
+        motivo_sem_reuso=veredito.motivo_sem_reuso,
+        contexto=estado_ctx,
+        paciencia_esgotada=veredito.paciencia_esgotada,
+        duracoes_casos=veredito.duracoes_casos,
+    )
+
+
+def _apontamento_para_caso(
+    alvo_chave: str,
+    chave_ficha: str,
+    caso: CasoSelecionado,
+    res: ResultadoBrutoCaso,
+) -> ApontamentoTeste:
+    saida_res = str(res.saida or "").strip()
+    if res.medido_erratico:
+        exigencia = f"caso {caso.id_caso} da ficha {chave_ficha}: errático medido"
+        cura = saida_res[:_MAX_SAIDA_CURA] if saida_res else "estabilizar caso errático ou abrir quarentena"
+    elif res.parada == "estourou-prazo":
+        exigencia = (
+            f"caso {caso.id_caso} da ficha {chave_ficha} estourou o prazo "
+            f"em {res.duracao_s:.3f}s"
+        )
+        cura = saida_res[:_MAX_SAIDA_CURA] if saida_res else f"reduzir o tempo do caso ({res.duracao_s:.3f}s)"
+    elif res.parada == "pulou":
+        exigencia = f"caso {caso.id_caso} da ficha {chave_ficha} pulou sem declaração"
+        cura = saida_res[:_MAX_SAIDA_CURA] if saida_res else "remover skip sem declaração no card"
+    else:
+        exigencia = f"caso {caso.id_caso} da ficha {chave_ficha} falhou"
+        cura = saida_res[:_MAX_SAIDA_CURA] if saida_res else "corrigir o caso que falhou na ficha"
+
+    return ApontamentoTeste(
+        item=caso.nome_caso,
+        alvo=alvo_chave,
+        lugar=caso.arquivo,
+        exigencia=exigencia,
+        severidade="bloqueante",
+        cura=cura,
+        duracao_s=res.duracao_s,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ContextoFecho:
+    alvo_chave: str
+    chave_ficha: str
+    opcoes: OpcoesExecucaoTeste
+    paciencia_esgotada: bool = False
 
 
 def _fechar_veredito(
-    alvo_chave: str,
-    chave_ficha: str,
+    ctx: _ContextoFecho,
     casos: Sequence[CasoSelecionado],
-    resultados: Mapping[str, Any],
-    opcoes: OpcoesExecucaoTeste,
+    resultados: Mapping[str, ResultadoBrutoCaso],
 ) -> VereditoTeste:
     apontamentos: list[ApontamentoTeste] = []
+    duracoes: list[tuple[str, float]] = []
     casos_ativos = 0
     casos_quarentena = 0
 
     for caso in casos:
         estado_q = estado_quarentena_caso(
             caso.id_caso,
-            opcoes.abertas_quarentena,
-            prazo_dias=opcoes.prazo_quarentena_dias,
+            ctx.opcoes.abertas_quarentena,
+            prazo_dias=ctx.opcoes.prazo_quarentena_dias,
         )
         if estado_q == "ativa":
             casos_quarentena += 1
@@ -190,59 +353,100 @@ def _fechar_veredito(
 
         casos_ativos += 1
         res = resultados.get(caso.id_caso)
-        if res is None:
-            raise ErroExecutorTestes(
-                3,
-                "dependencia-sem-resposta",
-                f"executor isolado não devolveu resultado para o caso '{caso.id_caso}'",
+        if res is None or res.parada == "nao-coletado":
+            detalhe = (
+                str(res.saida).strip()
+                if res is not None and res.saida
+                else f"pytest não coletou o caso pedido '{caso.id_caso}'"
             )
-        if res.aprovado or res.passou_em_repeticao:
+            raise ErroExecutorTestes(5, "coleta-falhou", detalhe)
+
+        duracoes.append((caso.id_caso, float(res.duracao_s)))
+        if res.parada == "concluiu" and not res.medido_erratico:
             continue
 
-        saida_res = str(res.saida or "").strip()
-        if any(m in saida_res for m in _MARCADORES_INFRA):
-            raise ErroExecutorTestes(3, "dependencia-sem-resposta", saida_res)
-
-        cura = saida_res[:_MAX_SAIDA_CURA] if saida_res else "corrigir o caso que falhou na ficha"
-        apontamentos.append(
-            ApontamentoTeste(
-                item=caso.nome_caso,
-                alvo=alvo_chave,
-                lugar=caso.arquivo,
-                exigencia=f"caso {caso.id_caso} da ficha {chave_ficha} falhou",
-                severidade="bloqueante",
-                cura=cura,
-            )
-        )
+        apontamentos.append(_apontamento_para_caso(ctx.alvo_chave, ctx.chave_ficha, caso, res))
 
     sha_servico = versao_servico()
+    chave = _montar_chave_veredito(ctx.alvo_chave, ctx.chave_ficha, sha_servico, ctx.opcoes)
+    reutilizavel = not ctx.paciencia_esgotada
+    motivo_sem_reuso = "nao-por-paciencia" if ctx.paciencia_esgotada else ""
     if casos_ativos == 0:
-        return VereditoTeste(
-            alvo=alvo_chave,
-            quesito=chave_ficha,
-            resultado="nao-sei",
-            constatacao="inconclusivo",
-            modo="enquadrou",
-            apontamentos=(),
-            motor=SERVICO_CHAVE,
-            versao_servico=sha_servico,
-            casos_total=len(casos),
-            casos_quarentena=casos_quarentena,
-        )
+        resultado, constatacao, aponts_finais = "nao-sei", "inconclusivo", ()
+    elif apontamentos:
+        resultado, constatacao, aponts_finais = "nao", "divergente", tuple(apontamentos)
+    else:
+        resultado, constatacao, aponts_finais = "sim", "conforme", ()
 
-    tem_falha = bool(apontamentos)
-    return VereditoTeste(
-        alvo=alvo_chave,
-        quesito=chave_ficha,
-        resultado="nao" if tem_falha else "sim",
-        constatacao="divergente" if tem_falha else "conforme",
+    veredito = VereditoTeste(
+        alvo=ctx.alvo_chave,
+        quesito=ctx.chave_ficha,
+        resultado=resultado,
+        constatacao=constatacao,
         modo="enquadrou",
-        apontamentos=tuple(apontamentos),
+        apontamentos=aponts_finais,
         motor=SERVICO_CHAVE,
         versao_servico=sha_servico,
         casos_total=len(casos),
         casos_quarentena=casos_quarentena,
+        chave=chave,
+        metodo=METODO_DETERMINISTICO,
+        reutilizavel=reutilizavel,
+        motivo_sem_reuso=motivo_sem_reuso,
+        paciencia_esgotada=ctx.paciencia_esgotada,
+        duracoes_casos=tuple(duracoes),
     )
+    return _gravar_veredito_contexto(veredito, ctx.opcoes)
+
+
+def _conferir_exige_antes_de_rodar(casos: Sequence[CasoSelecionado], cfg: OpcoesExecucaoTeste) -> None:
+    if not any(c.exige for c in casos):
+        return
+    if cfg.sonda_entidade is None and cfg.executor_isolado is not None:
+        return
+    faltantes = conferir_entidades_exigidas(casos, sonda_entidade=cfg.sonda_entidade)
+    if faltantes:
+        raise ErroExecutorTestes(
+            5,
+            "exige-faltou",
+            f"entidades exigidas indisponíveis antes do primeiro caso: {', '.join(faltantes)}",
+        )
+
+
+def _executar_casos_ficha(
+    raiz: Path,
+    casos: Sequence[CasoSelecionado],
+    cfg: OpcoesExecucaoTeste,
+    inicio: float,
+) -> Mapping[str, ResultadoBrutoCaso]:
+    exec_fn = _resolver_executor_isolado(cfg, casos)
+    try:
+        return _executar_com_repeticao_erratico(
+            raiz,
+            casos,
+            exec_fn,
+            cfg.abertas_quarentena,
+            prazo_quarentena_dias=cfg.prazo_quarentena_dias,
+        )
+    except TimeoutError as exc:
+        raise ErroExecutorTestes(5, "tempo-esgotado", str(exc) or "prazo esgotado na execução de testes") from exc
+    except OlariaIndisponivelErro as exc:
+        raise ErroExecutorTestes(3, "catalogo-fora", str(exc)) from exc
+    except FalhaUnidade as exc:
+        raise ErroExecutorTestes(3, "ambiente-nao-construiu", str(exc)) from exc
+    except ErroExecutorTestes:
+        raise
+    except Exception as exc:  # noqa: BLE001 — fora das 4 causas fechadas vira não com a saída no apontamento
+        return {
+            c.id_caso: ResultadoBrutoCaso(
+                id_caso=c.id_caso,
+                aprovado=False,
+                parada="falhou",
+                duracao_s=round(time.monotonic() - inicio, 6),
+                saida=f"{type(exc).__name__}: {exc}",
+            )
+            for c in casos
+        }
 
 
 def julgar_ficha(
@@ -251,14 +455,7 @@ def julgar_ficha(
     *,
     opcoes: OpcoesExecucaoTeste | None = None,
 ) -> VereditoTeste:
-    """Julga uma ficha de teste sobre `arvore` e emite o veredito sem estado.
-
-    Seleciona os arquivos cujo cabeçalho de vínculo gera `chave_ficha`, executa os casos
-    pelo executor isolado com repetição de erráticos e quarentena válida, e devolve:
-    - `sim` / `conforme` quando todo caso que conta passou;
-    - `nao` / `divergente` com apontamentos por caso que falhou;
-    - `nao-sei` / `inconclusivo` quando nenhum caso ativo julga o alvo.
-    """
+    """Julga uma ficha de teste sobre `arvore` e emite o veredito sem estado."""
     cfg = opcoes or OpcoesExecucaoTeste()
     if cfg.prazo_s <= 0:
         raise ErroExecutorTestes(5, "tempo-esgotado", "prazo esgotado antes de iniciar o executor de testes")
@@ -268,9 +465,14 @@ def julgar_ficha(
     raiz = Path(arvore).resolve()
     chave = chave_ficha.strip()
     alvo_chave = cfg.alvo or raiz.name
-    fim = time.monotonic() + cfg.prazo_s
+    inicio = time.monotonic()
+    fim = inicio + cfg.prazo_s
 
-    achou_arquivo, casos = _selecionar_casos_da_ficha(raiz, chave)
+    try:
+        achou_arquivo, casos = _selecionar_casos_da_ficha(raiz, chave)
+    except OlariaIndisponivelErro as exc:
+        raise ErroExecutorTestes(3, "catalogo-fora", str(exc)) from exc
+
     if not achou_arquivo and not cfg.ficha_confirmada:
         raise ErroExecutorTestes(
             1,
@@ -278,34 +480,20 @@ def julgar_ficha(
             f"nenhum arquivo na árvore '{raiz.name}' declara cabeçalho para '{chave}'",
         )
     if not casos:
-        return VereditoTeste(
-            alvo=alvo_chave,
-            quesito=chave,
-            resultado="nao-sei",
-            constatacao="inconclusivo",
-            modo="enquadrou",
-            apontamentos=(),
-            motor=SERVICO_CHAVE,
-            versao_servico=versao_servico(),
-            casos_total=0,
-            casos_quarentena=0,
-        )
+        return _fechar_veredito(_ContextoFecho(alvo_chave, chave, cfg), (), {})
 
-    exec_fn = _resolver_executor_isolado(cfg)
-    try:
-        resultados = _executar_com_repeticao_erratico(
-            raiz,
-            casos,
-            exec_fn,
-            cfg.abertas_quarentena,
-            prazo_quarentena_dias=cfg.prazo_quarentena_dias,
-        )
-    except TimeoutError as exc:
-        raise ErroExecutorTestes(5, "tempo-esgotado", str(exc) or "prazo esgotado na execução de testes") from exc
-    except (FalhaUnidade, OSError, RuntimeError) as exc:
-        raise ErroExecutorTestes(3, "dependencia-sem-resposta", str(exc)) from exc
+    _conferir_exige_antes_de_rodar(casos, cfg)
+    resultados = _executar_casos_ficha(raiz, casos, cfg, inicio)
 
-    if time.monotonic() >= fim:
+    agora = time.monotonic()
+    if agora >= fim:
         raise ErroExecutorTestes(5, "tempo-esgotado", f"prazo esgotado ao julgar a ficha '{chave}'")
 
-    return _fechar_veredito(alvo_chave, chave, casos, resultados, cfg)
+    paciencia_esgotada = (
+        cfg.paciencia_restante_s is not None and (agora - inicio) >= cfg.paciencia_restante_s
+    )
+    return _fechar_veredito(
+        _ContextoFecho(alvo_chave, chave, cfg, paciencia_esgotada=paciencia_esgotada),
+        casos,
+        resultados,
+    )

@@ -139,7 +139,7 @@ uso:
                                           listar, listar-tudo, ler, comentarios, sub, espera-dono,
                                           --quadro e api GET o tiram da lista, e o pedido direto
                                           dele sai recusado com exit 1
-  tarefas ler|ver <id> [--cabecalho] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro]
+  tarefas ler|ver <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]
                                           item em texto: cabeçalho (originação, executor,
                                           quem bloqueia e por quem é bloqueado), ancestrais,
                                           corpo e filhas abertas em ordem de dependência (na
@@ -1027,7 +1027,7 @@ mapa_de() { # mapa_de <id>
 # PENDENTE PRIMEIRO, e a ordem é o ponto: é ele que segura o item em `Em parecer`, e é a
 # única linha sobre a qual alguém pode agir agora. Respondido é registro; pendente é dívida.
 ler() {
-  local id="" so_cabecalho=0 direto=0 todas_filhas=0
+  local id="" so_cabecalho=0 direto=0 todas_filhas=0 como_json=0
   local -a leitura_args=()
   local lib_harness
   lib_harness="$(dirname "$(readlink -f "$0")")/../lib"
@@ -1036,6 +1036,7 @@ ler() {
       --cabecalho) so_cabecalho=1; shift ;;
       --direto) direto=1; shift ;;
       --todas-filhas) todas_filhas=1; shift ;;
+      --json) como_json=1; shift ;;
       --linhas|--offset|--max-bytes)
         [ $# -ge 2 ] || { echo "tarefas ler: $1 pede valor" >&2; exit 2; }
         leitura_args+=("$1" "$2"); shift 2 ;;
@@ -1052,7 +1053,7 @@ ler() {
         ;;
     esac
   done
-  [ -n "$id" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro]" >&2; exit 2; }
+  [ -n "$id" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]" >&2; exit 2; }
   if [ "${#leitura_args[@]}" -gt 0 ]; then
     PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas ler" "${leitura_args[@]}" || exit $?
   fi
@@ -1064,6 +1065,10 @@ ler() {
   local j; j=$(busca GET "/itens/$id$q") || return 1
   local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then .id elif .nivel == 3 then .pai else empty end' 2>/dev/null || true)
   [ -n "$p_lembrar" ] && _lembra_pai "$p_lembrar"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$j"
+    return 0
+  fi
   local term; term=$(_estados_terminais) || term='[]'
   if [ "$so_cabecalho" -eq 1 ]; then
     printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
