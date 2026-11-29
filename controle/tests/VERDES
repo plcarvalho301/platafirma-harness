@@ -89,3 +89,6 @@ tests/test_contrato_regua_ajuda.py | lib/ajuda/** registro/verbos/** registro/at
 tests/test_contrato_proximo_saida_1.py | lib/ajuda/mapa.py lib/leitura/resolvedor.py lib/leitura/moradas/**
 tests/test_contrato_regua_ajuda_cobertura.py | registro/porta.yaml registro/verbos/** bin/** lib/ajuda/**
 testes/test_dts_1412_1415_1419_1497.py | lib/leitura/resolvedor.py lib/leitura/moradas/git.py lib/leitura/moradas/banco.py bin/repo bin/_metrica/fitas.py
+testes/test_dev_bancada.py | bin/dev lib/dev/** registro/verbos/dev.yaml registro/porta.yaml testes/_apoio_dev.py
+testes/test_dev_caminho.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/_apoio_dev.py
+testes/test_dev_saneamento.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/_apoio_dev.py
