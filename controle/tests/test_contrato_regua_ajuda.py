@@ -89,9 +89,13 @@ def _extrair_recusa_ultima_linha(stderr: str) -> dict[str, str]:
 
 
 def _afirmar_ponteiro_ficha_coerente(verbo: str, stdout: str) -> None:
-    """O ponteiro da ficha segue a ajuda compilada que o servir acha (projeção `ajuda/`); sem ela, as fontes locais."""
+    """O ponteiro da ficha segue a ajuda compilada que o servir acha (projeção `ajuda/`); sem ela, as fontes locais.
+
+    O `<verbo> --help` chama o servir sem árvore, que só lê a projeção: o `registro/ajuda/` que outro teste da suíte
+    compila na árvore não conta.
+    """
     linha_ficha = f"ficha: busca ler verbo:{verbo}"
-    compilado = _carregar_artefato_compilado(verbo, RAIZ)
+    compilado = _carregar_artefato_compilado(verbo, None)
     if compilado is not None and "tem_ficha" in compilado:
         assert (linha_ficha in stdout) is bool(compilado["tem_ficha"])
         return
