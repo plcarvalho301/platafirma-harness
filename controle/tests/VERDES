@@ -65,7 +65,7 @@ tests/test_contrato_ontologia_remendo.py | bin/ontologia bin/_olaria/**
 tests/test_contrato_ontologia_ajuda.py | bin/ontologia bin/casa bin/_olaria/**
 tests/test_dts_clientes_servicos.py | bin/automacao lib/postura/casa.py lib/postura/composicao.py lib/descanso/publicar.py
 testes/test_expurgar_fosseis_4456.py | bin/release bin/_release/expurgo
-tests/test_pesquisar_suspenso.py | bin/pesquisar
+tests/test_pesquisar_despachante.py | bin/pesquisar
 tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** lib/projecoes/**
 testes/test_servico_lint.py | bin/_lint/** lib/verificador/**
 tests/test_contrato_despacho.py | lib/despacho/** lib/oplog_extracao.py lib/suite/** lib/verificador/** registro/esquemas/pipeline.schema.json
