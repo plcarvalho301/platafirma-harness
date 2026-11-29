@@ -606,7 +606,10 @@ def test_casa_db_colunas_shape_sem_canais_dt1368():
     assert "canais" not in casa_db.COLUNAS_SHAPE
 
 
-def test_git_estado_aceita_vista_alcance_compilada_na_release_dt1501(tmp_path, monkeypatch):
+def test_git_estado_acusa_vista_alcance_editada_na_release_sem_excecao_dt1501(tmp_path, monkeypatch):
+    """Política 0012: a vista compilada mora em projecoes/current, não em registro/ da release.
+    A exceção do DT 1501 saiu: registro/vista-alcance.yaml alterado na árvore é EDITADO, mesmo
+    somente-leitura e com procedencia compilada."""
     sha_rel = "f5527053ea34d35e4167bfbde7ed253d4de6d05e"
     prod = tmp_path / "prod"
     arvore = prod / "platafirma-harness" / sha_rel
@@ -628,10 +631,7 @@ def test_git_estado_aceita_vista_alcance_compilada_na_release_dt1501(tmp_path, m
     vista.chmod(0o444)
     monkeypatch.setattr(conferir, "PROD_RAIZ", str(prod))
 
-    estado_ok = conferir.git_estado(str(arvore))
-    assert estado_ok["modificado"] == []
-
-    # Se ficar gravavel (edicao manual na arvore) ou com outro sha, continua acusando EDITADO.
-    vista.chmod(0o644)
-    estado_gravavel = conferir.git_estado(str(arvore))
-    assert [l.strip() for l in estado_gravavel["modificado"]] == ["M registro/vista-alcance.yaml"]
+    for modo in (0o444, 0o644):
+        vista.chmod(modo)
+        estado = conferir.git_estado(str(arvore))
+        assert [l.strip() for l in estado["modificado"]] == ["M registro/vista-alcance.yaml"], oct(modo)

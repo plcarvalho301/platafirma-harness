@@ -223,7 +223,7 @@ declara_bancada() {
 # URL do forge de um repo: registro de familias da release, senao a URL canonica.
 # Nunca lida de clone local (remote de clone de bancada nao e fonte).
 url_forge() {
-  local nome="$1" reg="${PLATAFIRMA_FAMILIAS:-$PLATAFIRMA_RELEASE/harness/registro/familias.json}" url=""
+  local nome="$1" reg="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/familias.json}" url="" rc_u=0
   if [ -r "$reg" ]; then
     url="$(python3 -c '
 import sys, json
@@ -231,6 +231,9 @@ try:
     d = json.load(open(sys.argv[1], encoding="utf-8"))
 except Exception:
     sys.exit(0)
+if isinstance(d, dict) and isinstance(d.get("procedencia"), dict):
+    if d["procedencia"].get("versao_formato") != 1:
+        sys.exit(5)
 if isinstance(d, dict) and isinstance(d.get("familias"), (dict, list)):
     d = d["familias"]
 e = None
@@ -245,27 +248,28 @@ if isinstance(e, dict):
     e = e.get("url") or e.get("forge") or e.get("origem")
 if isinstance(e, str) and e:
     print(e)
-' "$reg" "$nome" 2>/dev/null)"
+' "$reg" "$nome" 2>/dev/null)" || rc_u=$?
+    if [ "$rc_u" -eq 5 ]; then
+      printf 'repo: erro: versao_formato desconhecida em %s\n' "$reg" >&2
+      exit 5
+    fi
   fi
   [ -n "$url" ] || url="https://github.com/$GH_OWNER/$nome.git"
   printf '%s' "$url"
 }
 
-# familia_do_repo <nome> <clone_dir> -- resolve o nome da familia declarada em registro/familias.json
+# familia_do_repo <nome> <clone_dir> -- resolve o nome da familia na projeção de famílias
 # para o proximo `release promover <familia> <sha>`, mesmo quando o clone/repositorio tem outro nome
 # (ex.: platafirma-casa-espelho -> platafirma-casa).
 familia_do_repo() {
   local base="${1%%@*}" clone_dir="${2:-}"
-  local reg="${PLATAFIRMA_FAMILIAS:-$PLATAFIRMA_RELEASE/harness/registro/familias.json}"
-  if [ ! -r "$reg" ]; then
-    reg="$(dirname "$(readlink -f "$0")")/../registro/familias.json"
-  fi
+  local reg="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/familias.json}"
   [ -r "$reg" ] || { printf '%s' "$base"; return 0; }
   local origem=""
   if [ -n "$clone_dir" ] && [ -e "$clone_dir/.git" ]; then
     origem="$("$GIT" -C "$clone_dir" remote get-url origin 2>/dev/null || true)"
   fi
-  local fam
+  local fam="" rc_f=0
   fam="$(python3 - "$reg" "$base" "$origem" <<'PY' 2>/dev/null
 import json, sys
 
@@ -274,6 +278,9 @@ try:
     d = json.load(open(reg, encoding="utf-8"))
 except Exception:
     sys.exit(0)
+if isinstance(d, dict) and isinstance(d.get("procedencia"), dict):
+    if d["procedencia"].get("versao_formato") != 1:
+        sys.exit(5)
 if isinstance(d, dict) and isinstance(d.get("familias"), (dict, list)):
     d = d["familias"]
 
@@ -325,7 +332,11 @@ if base.endswith("-espelho") and base[:-len("-espelho")] in chaves:
     print(base[:-len("-espelho")])
     sys.exit(0)
 PY
-)"
+)" || rc_f=$?
+  if [ "$rc_f" -eq 5 ]; then
+    printf 'repo: erro: versao_formato desconhecida em %s\n' "$reg" >&2
+    exit 5
+  fi
   if [ -n "$fam" ]; then
     printf '%s' "$fam"
   else

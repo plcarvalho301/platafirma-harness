@@ -1,4 +1,4 @@
-"""lib/topologia.py — resolução de contêiner para stack da topologia (acervo.stack).
+"""lib/topologia.py — resolução de contêiner para stack da topologia (projeção de stacks).
 
 Módulo canônico compartilhado entre a verificação de release (bin/_release/conferir/conferir.py)
 e a observabilidade de infraestrutura (bin/_infra/eixos.py).
@@ -10,10 +10,19 @@ import os
 import re
 from pathlib import Path
 
+from projecoes import ler_projecao_json
+
 PREFIXO_DA_FAMILIA = "platafirma-"
 _RE_SHA = re.compile(r"^[0-9a-f]{40}$")
 PORTA_MINIMA = 1
 PORTA_MAXIMA = 65535
+
+
+def carregar_topologia_projecao(raiz: Path | str | None = None) -> list[dict]:
+    """Lê a lista de stacks da projeção `projecoes/current/stacks.json` (política 0012)."""
+    dados = ler_projecao_json("stacks.json", raiz=raiz)
+    stacks = dados.get("stacks")
+    return list(stacks) if isinstance(stacks, list) else []
 
 
 def composes_da_stack(stack: dict) -> list[str]:
@@ -22,7 +31,7 @@ def composes_da_stack(stack: dict) -> list[str]:
 
 
 def stack_do_container(conteiner_ou_labels: dict, topologia: list[dict]) -> str | None:
-    """Slug da stack (acervo.stack) cujo compose declarado é o do contêiner.
+    """Slug da stack (projeção de stacks) cujo compose declarado é o do contêiner.
 
     O declarado mora sob .../current/<família curta>/<rel>; o contêiner sobe de
     .../<família>/<sha>/<rel> e casa pela família curta e pelo <rel>.

@@ -1,8 +1,11 @@
 # componente: componente:verbo-acervo
 # Contrato de `acervo listar topologia --rotas|--acessos` (card #3145 frente D) — a
 # porta de `deploy <stack> rotas|acessos` (bin/deploy, apagado nesta fita). Testa a
-# resolucao de caminho e a leitura do compose/ingress a partir de um `docker` de
-# fixture (delator sem stub, arq:0110/conftest); nunca toca psql/docker reais.
+# resolucao de caminho e a leitura do compose/ingress a partir da projeção de stacks
+# (`projecoes/current/stacks.json`, política 0012) gravada num diretório temporário e
+# apontada por PF_PROJECOES_DIR, e de um `docker` de fixture só para o `compose config`
+# (delator sem stub, arq:0110/conftest); nunca toca psql/docker reais.
+import json
 import os
 import subprocess
 
@@ -17,38 +20,29 @@ def _acervo(*args, env=None):
                           env={**os.environ, **(env or {})})
 
 
-def _docker_topologia(tmp_path, stacks_json):
-    """`docker` de fixture: responde `exec -i rag-extractor-pg psql ...` com o array
-    JSON dado (a mesma forma que `acervo stack ver` devolve) e recusa o resto — o
-    contrato de `_psql_json` (bin/_acervo/listar) e so isso: um SELECT, uma linha."""
+def _projecao_stacks(tmp_path, stacks_json):
+    """Grava `projecoes/current/stacks.json` (com procedência) e devolve o diretório raiz
+    das projeções, o que PF_PROJECOES_DIR aponta. `stacks_json` é o array JSON (texto)."""
+    raiz = tmp_path / "projecoes"
+    atual = raiz / "current"
+    atual.mkdir(parents=True)
+    dados = {"procedencia": {"versao_formato": 1, "ficha": ["classe:stack"],
+                             "fornada": "fornada-teste", "revisao": "abc1234",
+                             "digest": "0" * 64},
+             "stacks": json.loads(stacks_json)}
+    (atual / "stacks.json").write_text(json.dumps(dados), encoding="utf-8")
+    return raiz
+
+
+def _docker_compose(tmp_path, compose_yaml):
+    """`docker` de fixture: responde `compose ... config` com o YAML dado (o
+    `docker compose config` que `--acessos` roda para resolver o compose do gate) e
+    recusa o resto."""
     d = tmp_path / "bin-docker"
     d.mkdir()
     p = d / "docker"
     p.write_text(
         "#!/bin/sh\n"
-        'if [ "$1" = "exec" ]; then\n'
-        f"  cat <<'JSON'\n{stacks_json}\nJSON\n"
-        "  exit 0\n"
-        "fi\n"
-        'echo "docker-stub: comando desconhecido: $*" >&2\n'
-        "exit 1\n"
-    )
-    p.chmod(0o755)
-    return d
-
-
-def _docker_topologia_e_compose(tmp_path, stacks_json, compose_yaml):
-    """Como acima, e tambem responde `compose -f ... config` com o YAML dado (o
-    `docker compose config` que `--acessos` roda para resolver o compose do gate)."""
-    d = tmp_path / "bin-docker"
-    d.mkdir()
-    p = d / "docker"
-    p.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = "exec" ]; then\n'
-        f"  cat <<'JSON'\n{stacks_json}\nJSON\n"
-        "  exit 0\n"
-        "fi\n"
         'if [ "$1" = "compose" ]; then\n'
         f"  cat <<'YAML'\n{compose_yaml}\nYAML\n"
         "  exit 0\n"
@@ -77,9 +71,8 @@ def test_topologia_rotas_stack_fixture(tmp_path):
               '"compose":"docker-compose.yml","rotas":"%s","segredos":[],'
               '"reversao":null,"gate":null,"profiles":[],"nota":null,"instancias":null}]'
               % ingress)
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"PLATAFIRMA_INSTANCIA": str(inst),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj = _projecao_stacks(tmp_path, stacks)
+    env = {"PLATAFIRMA_INSTANCIA": str(inst), "PF_PROJECOES_DIR": str(proj)}
 
     r = _acervo("listar", "casa", "topologia", "web", "--rotas", env=env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -93,9 +86,8 @@ def test_topologia_rotas_stack_sem_ingress_declarado(tmp_path):
     stacks = ('[{"slug":"sozinha","papel":null,"critico":false,"repo":"platafirma-sozinha",'
               '"compose":"docker-compose.yml","rotas":null,"segredos":null,'
               '"reversao":null,"gate":null,"profiles":null,"nota":null,"instancias":null}]')
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj = _projecao_stacks(tmp_path, stacks)
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"), "PF_PROJECOES_DIR": str(proj)}
 
     r = _acervo("listar", "casa", "topologia", "sozinha", "--rotas", env=env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -103,13 +95,22 @@ def test_topologia_rotas_stack_sem_ingress_declarado(tmp_path):
 
 
 def test_topologia_rotas_stack_inexistente(tmp_path):
-    docker_dir = _docker_topologia(tmp_path, "[]")
-    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj = _projecao_stacks(tmp_path, "[]")
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"), "PF_PROJECOES_DIR": str(proj)}
 
     r = _acervo("listar", "casa", "topologia", "naoexiste", "--rotas", env=env)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "nao esta no registro" in r.stderr
+    assert "nao esta na projeção de stacks" in r.stderr
+
+
+def test_topologia_sem_projecao_sai_3(tmp_path):
+    """Projeção ausente: a leitura recusa com exit 3 (dependência), sem cair em outra fonte."""
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
+           "PF_PROJECOES_DIR": str(tmp_path / "projecoes-ausente")}
+
+    r = _acervo("listar", "casa", "topologia", "web", "--rotas", env=env)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "projeção de stacks indisponível" in r.stderr
 
 
 def test_topologia_rotas_forma_do_aceite_sem_particao(tmp_path):
@@ -123,9 +124,8 @@ def test_topologia_rotas_forma_do_aceite_sem_particao(tmp_path):
               '"compose":"docker-compose.yml","rotas":"%s","segredos":[],'
               '"reversao":null,"gate":null,"profiles":[],"nota":null,"instancias":null}]'
               % ingress)
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"PLATAFIRMA_INSTANCIA": str(inst),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj = _projecao_stacks(tmp_path, stacks)
+    env = {"PLATAFIRMA_INSTANCIA": str(inst), "PF_PROJECOES_DIR": str(proj)}
 
     r_conforme = _acervo("listar", "casa", "topologia", "web", "--rotas", env=env)
     r_aceite = _acervo("listar", "topologia", "web", "--rotas", env=env)
@@ -157,8 +157,9 @@ def test_topologia_acessos_com_gate_declarado(tmp_path):
         "      - source: %s\n"
         "        target: /etc/allow.txt\n" % allow
     )
-    docker_dir = _docker_topologia_e_compose(tmp_path, stacks, compose_yaml)
-    env = {"PLATAFIRMA_INSTANCIA": str(inst),
+    proj = _projecao_stacks(tmp_path, stacks)
+    docker_dir = _docker_compose(tmp_path, compose_yaml)
+    env = {"PLATAFIRMA_INSTANCIA": str(inst), "PF_PROJECOES_DIR": str(proj),
            "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
 
     r = _acervo("listar", "casa", "topologia", "gateway", "--acessos", env=env)
@@ -170,13 +171,12 @@ def test_topologia_acessos_com_gate_declarado(tmp_path):
 
 
 def test_topologia_acessos_stack_inexistente(tmp_path):
-    docker_dir = _docker_topologia(tmp_path, "[]")
-    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj = _projecao_stacks(tmp_path, "[]")
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"), "PF_PROJECOES_DIR": str(proj)}
 
     r = _acervo("listar", "casa", "topologia", "naoexiste", "--acessos", env=env)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "nao esta no registro" in r.stderr
+    assert "nao esta na projeção de stacks" in r.stderr
 
 
 # --- usage/--ajuda ------------------------------------------------------------------
@@ -203,8 +203,6 @@ def test_topologia_ajuda_universal():
 # --- --completo: compose serializado como array JSON na coluna text (#4493) --------
 
 def test_topologia_completo_json_desdobra_compose_serializado(tmp_path):
-    import json
-
     stacks = json.dumps([
         {
             "slug": "busca",
@@ -252,9 +250,8 @@ def test_topologia_completo_json_desdobra_compose_serializado(tmp_path):
             "instancias": None,
         },
     ])
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj = _projecao_stacks(tmp_path, stacks)
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"), "PF_PROJECOES_DIR": str(proj)}
 
     r = _acervo("listar", "casa", "topologia", "--completo", "--json", env=env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -268,8 +265,6 @@ def test_topologia_completo_json_desdobra_compose_serializado(tmp_path):
 
 
 def test_topologia_completo_texto_desdobra_compose_serializado(tmp_path):
-    import json
-
     stacks = json.dumps([
         {
             "slug": "busca",
@@ -289,9 +284,8 @@ def test_topologia_completo_texto_desdobra_compose_serializado(tmp_path):
             "instancias": None,
         },
     ])
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj = _projecao_stacks(tmp_path, stacks)
+    env = {"PLATAFIRMA_INSTANCIA": str(tmp_path / "instancia"), "PF_PROJECOES_DIR": str(proj)}
 
     r = _acervo("listar", "casa", "topologia", "busca", "--completo", env=env)
     assert r.returncode == 0, r.stdout + r.stderr

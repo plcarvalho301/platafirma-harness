@@ -7,6 +7,7 @@ e ensaio de migração com linha de aborto saindo 1 sem gravar).
 
 Roda bin/release migrar como subprocesso com PATH apontando para stubs controlados.
 """
+import json
 import os
 import shutil
 import stat
@@ -57,6 +58,29 @@ def _roda(*args, path_dir=None, env_extra=None, stdin_data=None, checa_exit=None
             f"exit {r.returncode} != {checa_exit}\nstdout={r.stdout!r}\nstderr={r.stderr!r}"
         )
     return r
+
+
+def _banco(conteiner, base, dono):
+    return {"conteiner": conteiner, "base": base, "dono": dono}
+
+
+@pytest.fixture(autouse=True)
+def projecao_bancos(tmp_path, monkeypatch):
+    """A allowlist vem da projeção de bancos (`projecoes/current/bancos.json`, política 0012)."""
+    atual = tmp_path / "projecoes" / "current"
+    atual.mkdir(parents=True)
+    dados = {
+        "procedencia": {"versao_formato": 1, "ficha": ["classe:servico"], "fornada": "fornada-teste",
+                        "revisao": "abc1234", "digest": "0" * 64},
+        "bancos": {
+            "rag": _banco("rag-extractor-pg", "rag", "rag"),
+            "motor": _banco("motor-pg", "motor", "motor"),
+            "sessao": _banco("sessao-pg", "sessao", "sessao"),
+        },
+    }
+    (atual / "bancos.json").write_text(json.dumps(dados, indent=2) + "\n", encoding="utf-8")
+    monkeypatch.setenv("PF_PROJECOES_DIR", str(tmp_path / "projecoes"))
+    monkeypatch.delenv("PF_BANCOS_JSON", raising=False)
 
 
 @pytest.fixture

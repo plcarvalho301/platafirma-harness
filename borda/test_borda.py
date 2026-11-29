@@ -71,12 +71,30 @@ def test_o_compose_liga_cada_instancia_a_declaracao_das_telas_e_as_tres_leituras
     declaracao tem, e a casca nelas chama os tres verbos donos das leituras."""
     yaml = pytest.importorskip("yaml")
     compose = yaml.safe_load((AQUI / "compose.yaml").read_text(encoding="utf-8"))
-    declaradas = {t["id"] for t in json.loads(
-        (AQUI.parent / "registro" / "telas.json").read_text(encoding="utf-8"))["telas"]}
+    lib_dir = str(AQUI.parent / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from projecoes import compilar_telas
+
+    telas_compiladas = compilar_telas([
+        {"chave": "tela:rastreador", "dados": {"rotulo": ["Rastreador"], "origem": ["https://tarefas.platafirma.org"],
+                                                "href": ["https://tarefas.platafirma.org/"], "posicao": [1],
+                                                "familia-de-release": ["platafirma-ui"]},
+         "ligacoes": {"saida": {"faz-parte-de": ["stack:rastreador-tela"]}}},
+        {"chave": "tela:motor", "dados": {"rotulo": ["motor"], "origem": ["https://controle.platafirma.org"],
+                                           "href": ["https://controle.platafirma.org/motor/"], "posicao": [2],
+                                           "face": ["motor"], "familia-de-release": ["platafirma-ui"]},
+         "ligacoes": {"saida": {"faz-parte-de": ["stack:face-motor-tela"]}}},
+        {"chave": "tela:casa", "dados": {"rotulo": ["Casa"], "origem": ["https://casa.platafirma.org"],
+                                          "href": ["https://casa.platafirma.org/"], "posicao": [3],
+                                          "familia-de-release": ["platafirma-conhecimento"]},
+         "ligacoes": {"saida": {"faz-parte-de": ["stack:casa-site"]}}},
+    ])
+    declaradas = {t["id"] for t in telas_compiladas}
     atendidas, faces = [], {}
     for nome, servico in compose["services"].items():
         env = servico["environment"]
-        assert "registro/telas.json" in env["BORDA_TELAS"], nome
+        assert "projecoes/current/telas.json" in env["BORDA_TELAS"], nome
         assert env["BORDA_TELAS_ATENDE"] in declaradas, nome
         atendidas.append(env["BORDA_TELAS_ATENDE"])
         # as faces saem do registro da porta (#4117); BORDA_FACES saiu do compose

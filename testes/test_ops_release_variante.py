@@ -189,13 +189,21 @@ def test_ops_expurgar_e_migrar_atendem_pelo_ops(tmp_path: Path) -> None:
     (inst_dir / "var" / "release").mkdir(parents=True)
     venvs_json = tmp_path / "venvs.json"
     gravar_texto_atomico(venvs_json, "{}\n")
-    bancos_json = tmp_path / "bancos.json"
-    gravar_texto_atomico(bancos_json, json.dumps({"bancos": {}}))
+    # Política 0012: `release migrar` lê a allowlist de projecoes/current/bancos.json.
+    proj_dir = tmp_path / "projecoes"
+    (proj_dir / "current").mkdir(parents=True)
+    procedencia = {"versao_formato": 1, "ficha": ["classe:servico"], "fornada": "fornada-teste",
+                   "revisao": "abc1234", "digest": "0" * 64}
+    banco_rag = {"conteiner": "rag-extractor-pg", "base": "rag", "dono": "rag"}
+    gravar_texto_atomico(
+        proj_dir / "current" / "bancos.json",
+        json.dumps({"procedencia": procedencia, "bancos": {"rag": banco_rag}}, indent=2) + "\n",
+    )
     extras = {
         "PF_RELEASE_RAIZ": str(rel_raiz),
         "PLATAFIRMA_INSTANCIA": str(inst_dir),
         "PLATAFIRMA_VENVS": str(venvs_json),
-        "PF_BANCOS": str(bancos_json),
+        "PF_PROJECOES_DIR": str(proj_dir),
     }
 
     r_exp = _rodar(BIN_OPS, "expurgar", "--ver", extras=extras)

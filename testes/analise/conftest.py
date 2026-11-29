@@ -72,6 +72,17 @@ def pg():
     finally:
         subprocess.run(["docker","rm","-f",nome],capture_output=True,timeout=30)
 
+@pytest.fixture(autouse=True)
+def bancos_da_projecao(tmp_path,monkeypatch):
+    """Projeção de bancos hermética (política 0012): o teste não lê a release nem o leitor do host.
+
+    O fixture `bancos` abaixo a troca pela do contêiner descartável nos testes que tocam o PostgreSQL."""
+    import json
+    proc={"versao_formato":1,"ficha":["classe:servico"],"fornada":"fornada-teste","revisao":"abc1234","digest":"0"*64}
+    bancos={s:{"conteiner":"pg-teste-"+s,"base":s,"dono":s} for s in ("rag","rastreador","analise")}
+    arq=tmp_path/"projecoes-bancos.json";arq.write_text(json.dumps({"procedencia":proc,"bancos":bancos}))
+    monkeypatch.setenv("PF_ANALISE_BANCOS",str(arq))
+
 @pytest.fixture
 def db(pg):
     from psycopg import sql

@@ -623,10 +623,9 @@ async def _lifespan(receive, send):
 
 # --- a declaração das telas ----------------------------------------------------------------------
 def origens_das_telas(caminho, ids=()):
-    """`callable() -> tuple` das origens das telas de `registro/telas.json` que esta instância atende (`ids`;
-    vazio, todas). Lê de novo quando o arquivo muda; arquivo ausente ou ilegível dá tupla vazia, e a escrita de
-    navegador fica recusada (a borda falha fechada). A declaração é a fonte única das telas (comentário #3062
-    do #3602), e também a lista de `release telas`."""
+    """`callable() -> tuple` das origens das telas da projeção `telas.json` que esta instância atende (`ids`;
+    vazio, todas). Lê de novo quando o arquivo muda; arquivo ausente, versão desconhecida ou ilegível dá tupla
+    vazia, e a escrita de navegador fica recusada (a borda falha fechada)."""
     visto = {}
 
     def origens():
@@ -635,6 +634,9 @@ def origens_das_telas(caminho, ids=()):
             if visto.get("mtime") != mtime:
                 with open(caminho, encoding="utf-8") as fh:
                     dado = json.load(fh)
+                if isinstance(dado, dict) and isinstance(dado.get("procedencia"), dict):
+                    if dado["procedencia"].get("versao_formato") != 1:
+                        return ()
                 telas = dado.get("telas", []) if isinstance(dado, dict) else dado
                 visto["mtime"] = mtime
                 visto["origens"] = tuple(

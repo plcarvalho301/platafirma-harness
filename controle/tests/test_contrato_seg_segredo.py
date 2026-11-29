@@ -317,26 +317,19 @@ def test_keycloak_entrar(tmp_path, fake_docker):
     assert "KC_BOOTSTRAP_ADMIN_USERNAME=<oculto>" in res_fail.stderr
 
 
-# --- segredo exigidos (card #3145 frente D) ----------------------------------------
-# `seg segredo exigidos` chama o `bin/acervo` REAL ao lado de `bin/seg` (mesma via que
-# o golden record usa); o que se troca por fixture aqui e so o `docker` que ESSE acervo
-# chama por baixo (bin/_acervo/listar -> docker exec ... psql). Nunca psql/docker reais.
+# --- segredo exigidos (card #3145 frente D; política 0012 / #4517) ----------------
+# `seg segredo exigidos` lê a projeção de stacks (`$PF_PROJECOES_DIR/current/stacks.json`),
+# sem banco nem docker.
 
-def _docker_topologia(tmp_path, stacks_json):
-    d = tmp_path / "bin-docker-topologia"
-    d.mkdir()
-    p = d / "docker"
-    p.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = "exec" ]; then\n'
-        f"  cat <<'JSON'\n{stacks_json}\nJSON\n"
-        "  exit 0\n"
-        "fi\n"
-        'echo "docker-stub: comando desconhecido: $*" >&2\n'
-        "exit 1\n"
+def _projecao_stacks(tmp_path, stacks_json):
+    proj_dir = tmp_path / "projecoes"
+    cur_dir = proj_dir / "current"
+    cur_dir.mkdir(parents=True, exist_ok=True)
+    (cur_dir / "stacks.json").write_text(
+        f'{{"procedencia": {{"versao_formato": 1}}, "stacks": {stacks_json}}}\n',
+        encoding="utf-8",
     )
-    p.chmod(0o755)
-    return d
+    return proj_dir
 
 def test_exigidos_todos_presentes(tmp_path):
     secrets_dir = tmp_path / "secrets"
@@ -345,9 +338,8 @@ def test_exigidos_todos_presentes(tmp_path):
     stacks = ('[{"slug":"web","segredos":["API_KEY"],"papel":null,"critico":false,'
               '"repo":null,"compose":null,"rotas":null,"reversao":null,"gate":null,'
               '"profiles":null,"nota":null,"instancias":null}]')
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"SEG_SECRETS_DIR": str(secrets_dir),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj_dir = _projecao_stacks(tmp_path, stacks)
+    env = {"SEG_SECRETS_DIR": str(secrets_dir), "PF_PROJECOES_DIR": str(proj_dir)}
 
     res = _run_seg(["segredo", "exigidos", "web"], env_extra=env)
     assert res.returncode == 0, res.stdout + res.stderr
@@ -361,9 +353,8 @@ def test_exigidos_falta_um_sem_vazar_valor(tmp_path):
     stacks = ('[{"slug":"web","segredos":["API_KEY","DB_PASS"],"papel":null,"critico":false,'
               '"repo":null,"compose":null,"rotas":null,"reversao":null,"gate":null,'
               '"profiles":null,"nota":null,"instancias":null}]')
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"SEG_SECRETS_DIR": str(secrets_dir),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj_dir = _projecao_stacks(tmp_path, stacks)
+    env = {"SEG_SECRETS_DIR": str(secrets_dir), "PF_PROJECOES_DIR": str(proj_dir)}
 
     res = _run_seg(["segredo", "exigidos", "web"], env_extra=env)
     assert res.returncode == 1
@@ -372,13 +363,12 @@ def test_exigidos_falta_um_sem_vazar_valor(tmp_path):
     assert "chave-secreta-xyz" not in res.stderr
 
 def test_exigidos_stack_inexistente(tmp_path):
-    docker_dir = _docker_topologia(tmp_path, "[]")
-    env = {"SEG_SECRETS_DIR": str(tmp_path / "secrets"),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj_dir = _projecao_stacks(tmp_path, "[]")
+    env = {"SEG_SECRETS_DIR": str(tmp_path / "secrets"), "PF_PROJECOES_DIR": str(proj_dir)}
 
     res = _run_seg(["segredo", "exigidos", "naoexiste"], env_extra=env)
     assert res.returncode == 1
-    assert "nao esta no registro" in res.stderr
+    assert "não está na projeção" in res.stderr
 
 def test_exigidos_sem_stack_confere_todas(tmp_path):
     secrets_dir = tmp_path / "secrets"
@@ -390,20 +380,23 @@ def test_exigidos_sem_stack_confere_todas(tmp_path):
               '{"slug":"gateway","segredos":[],"papel":null,"critico":true,'
               '"repo":null,"compose":null,"rotas":null,"reversao":null,"gate":null,'
               '"profiles":null,"nota":null,"instancias":null}]')
-    docker_dir = _docker_topologia(tmp_path, stacks)
-    env = {"SEG_SECRETS_DIR": str(secrets_dir),
-           "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+    proj_dir = _projecao_stacks(tmp_path, stacks)
+    env = {"SEG_SECRETS_DIR": str(secrets_dir), "PF_PROJECOES_DIR": str(proj_dir)}
 
     res = _run_seg(["segredo", "exigidos"], env_extra=env)
     assert res.returncode == 0, res.stdout + res.stderr
     assert "2 stack(s) conferida(s)" in res.stdout
 
 def test_exigidos_dependencia_ausente_sem_docker(tmp_path):
-    # Sem fixture de `docker`: o delator do isolamento (lib/teste_isolado.py) responde
-    # exit 97 pra qualquer chamada real — bin/acervo repassa isso como dependencia.
-    res = _run_seg(["segredo", "exigidos"], env_extra={"SEG_SECRETS_DIR": str(tmp_path / "secrets")})
+    res = _run_seg(
+        ["segredo", "exigidos"],
+        env_extra={
+            "SEG_SECRETS_DIR": str(tmp_path / "secrets"),
+            "PF_PROJECOES_DIR": str(tmp_path / "projecoes-ausente"),
+        },
+    )
     assert res.returncode == 3
-    assert "acervo indisponivel" in res.stderr
+    assert "projeção de stacks indisponível" in res.stderr
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root atravessa diretorio 0000")
 def test_exigidos_pasta_isolada_sem_travessia_nao_acusa_ausente(tmp_path):
@@ -416,9 +409,8 @@ def test_exigidos_pasta_isolada_sem_travessia_nao_acusa_ausente(tmp_path):
         stacks = ('[{"slug":"porta","segredos":["TUNNEL_TOKEN"],"papel":null,"critico":true,'
                   '"repo":null,"compose":null,"rotas":null,"reversao":null,"gate":null,'
                   '"profiles":null,"nota":null,"instancias":null}]')
-        docker_dir = _docker_topologia(tmp_path, stacks)
-        env = {"SEG_SECRETS_DIR": str(secrets_dir),
-               "PATH": f"{docker_dir}{os.pathsep}{os.environ['PATH']}"}
+        proj_dir = _projecao_stacks(tmp_path, stacks)
+        env = {"SEG_SECRETS_DIR": str(secrets_dir), "PF_PROJECOES_DIR": str(proj_dir)}
 
         res = _run_seg(["segredo", "exigidos", "porta"], env_extra=env)
         assert res.returncode == 0, res.stdout + res.stderr

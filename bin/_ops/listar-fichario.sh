@@ -16,8 +16,10 @@ ops_listar_fichario() {
 
   local classe="${pos[0]:-pipeline}"
   if [ "$classe" = "pipeline" ]; then
-    local harness_dir="${PF_HARNESS_DIR:-$AQUI/..}"
-    local pasta="$harness_dir/registro/pipelines"
+    local pasta="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/pipelines"
+    if [ ! -d "$pasta" ] && [ -n "${PF_HARNESS_DIR:-}" ] && [ -d "$PF_HARNESS_DIR/registro/pipelines" ]; then
+      pasta="$PF_HARNESS_DIR/registro/pipelines"
+    fi
     local py
     py="$(_ops_python)" || ops_recusar 3 \
       "dependencia-sem-resposta" \

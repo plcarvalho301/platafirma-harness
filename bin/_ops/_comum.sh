@@ -109,14 +109,17 @@ ops_variante_recusar_escrita() {
     "$proximo"
 }
 
-# Família (repo) da stack pela topologia de deploy (acervo.stack, `acervo listar topologia`).
-# PLATAFIRMA_TOPOLOGIA aponta um JSON da topologia no lugar do verbo (teste e ensaio).
-# Sai 1 sem imprimir quando a topologia não responde ou não conhece a stack.
+# Família (repo) da stack pela projeção de stacks (política 0012).
+# PLATAFIRMA_TOPOLOGIA aponta um JSON da topologia no lugar da projeção (teste e ensaio).
+# Sai 1 sem imprimir quando a projeção não responde ou não conhece a stack.
 ops_familia_da_stack() {
-  local stack="$1" json="" py
+  local stack="$1" json="" py proj_stacks
+  proj_stacks="${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/stacks.json"
   if [ -n "${PLATAFIRMA_TOPOLOGIA:-}" ]; then
     [ -r "$PLATAFIRMA_TOPOLOGIA" ] || return 1
     json="$(cat "$PLATAFIRMA_TOPOLOGIA")"
+  elif [ -r "$proj_stacks" ]; then
+    json="$(cat "$proj_stacks")"
   elif [ -x "$AQUI/acervo" ]; then
     json="$("$AQUI/acervo" listar topologia "$stack" --completo --json 2>/dev/null)" || return 1
   fi
@@ -129,7 +132,13 @@ try:
     dados = json.load(sys.stdin)
 except ValueError:
     sys.exit(1)
-itens = dados if isinstance(dados, list) else [dados]
+if isinstance(dados, dict) and "stacks" in dados:
+    proc = dados.get("procedencia")
+    if isinstance(proc, dict) and proc.get("versao_formato") != 1:
+        sys.exit(1)
+    itens = dados["stacks"]
+else:
+    itens = dados if isinstance(dados, list) else [dados]
 for item in itens:
     if isinstance(item, dict) and item.get("slug") == stack and item.get("repo"):
         print(item["repo"])
@@ -139,12 +148,12 @@ sys.exit(1)
 }
 
 # Resolve `release:<stack>:<sha>`, `release:<stack>` ou `<familia>` para `<familia>|<sha>`.
-# A stack vira família por `platafirma-<stack>` em familias.json e, quando o slug da
-# stack difere do sufixo do repositório (olaria, eventos, casa-site, chat, harness-borda),
-# pela topologia de deploy.
+# A stack vira família por `platafirma-<stack>` na projeção de famílias e, quando o slug da
+# stack difere do sufixo do repositório, pela projeção de stacks.
 ops_resolver_alvo_release() {
   local bruto="$1"
   local fam="" sha=""
+  local fam_arq="${PLATAFIRMA_FAMILIAS:-${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/familias.json}"
   if [[ "$bruto" == release:* ]]; then
     local resto="${bruto#release:}"
     if [[ "$resto" == *:* ]]; then
@@ -154,8 +163,8 @@ ops_resolver_alvo_release() {
       fam="$resto"
     fi
     if [[ "$fam" != platafirma-* ]] && [ "$fam" != "abertura" ]; then
-      if [ -f "${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}" ] && \
-         grep -q "\"platafirma-$fam\"" "${PLATAFIRMA_FAMILIAS:-$AQUI/../registro/familias.json}" 2>/dev/null; then
+      if [ -f "$fam_arq" ] && \
+         grep -q "\"platafirma-$fam\"" "$fam_arq" 2>/dev/null; then
         fam="platafirma-$fam"
       else
         local da_topologia=""

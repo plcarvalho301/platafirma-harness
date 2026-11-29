@@ -23,15 +23,22 @@ _pg_senha_morre() { printf '%s: %s\n' "${PG_SENHA_VERBO:-seg segredo rotacionar}
 # Allowlist slug -> "contêiner:dono:base". Bash puro: o verbo roda com PATH mínimo, e o
 # registro tem uma chave por linha.
 _pg_senha_bancos() {
-  local reg="$1" _l _s="" _c="" _b="" _d=""
+  local reg="$1" _l _s="" _c="" _b="" _d="" _k="" _v=""
   declare -gA PG_SENHA_BANCOS=()
   [ -r "$reg" ] || return 1
   while IFS= read -r _l || [ -n "$_l" ]; do
-    if [[ "$_l" =~ ^\ \ \"([a-z_][a-z0-9_]*)\":\ \{ ]]; then _s="${BASH_REMATCH[1]}" _c="" _b="" _d=""
-    elif [[ "$_l" =~ \"conteiner\":\ \"([^\"]+)\" ]]; then _c="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ \"base\":\ \"([^\"]+)\" ]]; then _b="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ \"dono\":\ \"([^\"]+)\" ]]; then _d="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ ^\ \ \} ]] && [ -n "$_s" ] && [ -n "$_c" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
+    if [[ "$_l" =~ \"versao_formato\":[[:space:]]*([0-9]+) ]]; then
+      _v="${BASH_REMATCH[1]}"
+      [ "$_v" = "1" ] || return 1
+    elif [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
+      _k="${BASH_REMATCH[1]}"
+      if [ "$_k" != "bancos" ] && [ "$_k" != "procedencia" ]; then
+        _s="$_k" _c="" _b="" _d=""
+      fi
+    elif [[ "$_l" =~ \"conteiner\":[[:space:]]*\"([^\"]+)\" ]]; then _c="${BASH_REMATCH[1]}"
+    elif [[ "$_l" =~ \"base\":[[:space:]]*\"([^\"]+)\" ]]; then _b="${BASH_REMATCH[1]}"
+    elif [[ "$_l" =~ \"dono\":[[:space:]]*\"([^\"]+)\" ]]; then _d="${BASH_REMATCH[1]}"
+    elif [[ "$_l" =~ ^[[:space:]]{2,4}\} ]] && [ -n "$_s" ] && [ -n "$_c" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
       PG_SENHA_BANCOS[$_s]="$_c:$_d:$_b"; _s=""
     fi
   done <"$reg"
@@ -46,7 +53,7 @@ pg_senha_trocar() {
     || _pg_senha_morre "erro: uso: <banco> <papel> <stack>/<nome> [<stack>/<nome>...]" 2
 
   local reg
-  reg="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/registro/bancos.json"
+  reg="${PF_BANCOS_JSON:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/bancos.json}"
   _pg_senha_bancos "$reg" || _pg_senha_morre "erro: registro de bancos ausente ou ilegível: $reg" 3
   [ -n "${PG_SENHA_BANCOS[$banco]:-}" ] \
     || _pg_senha_morre "erro: banco '$banco' fora da allowlist — validos: ${!PG_SENHA_BANCOS[*]}" 4

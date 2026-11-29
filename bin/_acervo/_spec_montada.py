@@ -80,14 +80,7 @@ def sql(lit, refs, casa_id):
                           from acervo.ferramental_capacidade c
                           left join acervo.ferramental_capacidade p on p.id = c.pai_id
                          where c.slug = any({caps})),
-        'stacks', (select coalesce(json_agg(json_build_object('slug', s.slug, 'papel', s.papel,
-                     'critico', s.critico, 'repo', s.repo, 'compose', s.compose,
-                     'segredos', s.segredos, 'reversao', s.reversao,
-                     'instancias', (select coalesce(json_agg(i.slug order by i.slug), '[]')
-                                      from acervo.instancia_roda_em_stack x
-                                      join acervo.ferramental_instancia i on i.id = x.instancia_id
-                                     where x.stack_id = s.id)) order by s.slug), '[]')
-                     from acervo.stack s where s.slug = any({stacks})),
+        'stacks', '[]'::json,
         'verbos', (select coalesce(json_agg(json_build_object('slug', v.slug,
                      'capacidade', c.slug, 'dono', v.dono, 'estado', v.estado,
                      'descricao', v.descricao, 'sucessor', v.sucessor,
@@ -127,9 +120,29 @@ def sql(lit, refs, casa_id):
                           where id = {cid}::uuid));"""
 
 
+def _carregar_stacks_projecao(slugs):
+    if not slugs:
+        return {}
+    import sys
+    from pathlib import Path
+    lib_dir = str(Path(__file__).resolve().parents[2] / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    try:
+        from projecoes import ler_projecao_json
+        dados = ler_projecao_json("stacks.json")
+    except Exception:
+        return {}
+    alvo = set(slugs)
+    return {
+        s["slug"]: s
+        for s in (dados.get("stacks") or [])
+        if isinstance(s, dict) and s.get("slug") in alvo
+    }
+
+
 def _lista(v):
-    """Lista de texto de um campo jsonb que pode vir como array ou como TEXTO de um array
-    (acervo.stack.compose está gravado assim: string json dentro do jsonb)."""
+    """Lista de texto de um campo que pode vir como array ou como texto de um array."""
     if isinstance(v, str):
         try:
             import json
@@ -175,6 +188,8 @@ def render(dados, refs):
     fichas = {(f["classe"], f["chave"]) for f in dados.get("fichas") or []}
     caps = {c["slug"]: c for c in dados.get("capacidades") or []}
     stacks = {s["slug"]: s for s in dados.get("stacks") or []}
+    if not stacks:
+        stacks = _carregar_stacks_projecao([k for c, k in refs if c == "stack"])
     verbos = {v["slug"]: v for v in dados.get("verbos") or []}
 
     L.append("### Onde mora no mapa")

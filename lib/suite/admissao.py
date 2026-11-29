@@ -464,6 +464,8 @@ def _conferir_vinculos_arvore(ctx: _ContextoAdmissao, com_rel: list[tuple[str, P
 def _conferir_nomes_e_apoio(ctx: _ContextoAdmissao, arquivos_teste_set: set[Path]) -> None:
     for rel, v in ctx.vinculos_lidos:
         marca_card = _marca_card_no_nome(Path(rel).stem)
+        if marca_card is not None and f"politica:{marca_card}" in getattr(v, "verifica", ()):
+            marca_card = None
         if marca_card is not None:
             sugestao = _sugerir_conjunto_alvo(rel, v, ctx.primeiro_por_par, ctx.primeiro_por_comp)
             ctx.registrar_violacao(
