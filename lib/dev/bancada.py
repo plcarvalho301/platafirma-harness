@@ -1332,11 +1332,8 @@ class ServicoBancada:
         conteudo: str,
         opcoes: OpcoesGravacao | None = None,
     ) -> ResultadoOperacao:
-        """Grava arquivo na bancada usando `cliente_io` (escritor único quando ligado)."""
+        """Grava arquivo atomicamente na bancada dentro do sandbox claudinho (Política 0007, DT #1543)."""
         opts = opcoes if opcoes is not None else OpcoesGravacao()
-        via_daemon = self._tentar_escrita_daemon(repositorio, card, caminho, conteudo, opts)
-        if via_daemon is not None:
-            return via_daemon
 
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)

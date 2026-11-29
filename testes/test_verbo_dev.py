@@ -460,3 +460,27 @@ def test_repo_variante_recusa_escrita_com_proximo_e_executa_leitura_com_aviso(tm
         env_extra={"PLATAFIRMA_BANCADA": "", "PLATAFIRMA_ARQUIVO_BANCADA": str(tmp_path / "ausente")},
     )
     assert res_sem.returncode == SAIDA_DEP
+
+
+def test_dt1543_dev_gravar_na_bancada_grava_local_sem_chamar_escritor(tmp_path: Path, monkeypatch) -> None:
+    """Política 0007 (DT #1543): escrita na bancada git fica dentro do sandbox claudinho."""
+    from dev import bancada as mod_bancada
+
+    from dataclasses import replace
+
+    bare, _, _ = criar_forge_local(tmp_path)
+    amb = replace(criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}), usar_escritor=True)
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "1543"])[0] == 0
+
+    def _proibido(*_a, **_k):
+        raise AssertionError("dev gravar em bancada git não deve chamar o daemon escritor")
+
+    monkeypatch.setattr(mod_bancada, "executar_ato_escrever", _proibido)
+    rc, out, err = amb.rodar(
+        ["gravar", "bancada", "platafirma-demo", "1543", "novo.txt"],
+        stdin_texto="dentro do sandbox\n",
+    )
+    assert rc == 0, err
+    assert out.strip()
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "1543"
+    assert (wt / "novo.txt").read_text(encoding="utf-8") == "dentro do sandbox\n"
