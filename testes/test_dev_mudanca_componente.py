@@ -2,6 +2,7 @@
 """A mudança nasce sem `altera` e o primeiro commit liga o componente (#4557)."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -84,3 +85,23 @@ def test_adaptador_grava_os_campos_da_classe_e_preserva_altera(monkeypatch) -> N
     ficha = escritor.payloads[-1]["fichas"][0]
     assert ficha["dados"] == {"estado": "julgada", "nome-do-repositorio": "platafirma-demo", "numero-do-card": "4557"}
     assert ficha["ligacoes"] == {"altera": ["componente:verbo-dev"]}
+
+
+class _LeitorEmbrulhado:
+    def ler(self, ctx: object, chaves: list[str], classe: str) -> dict:
+        del ctx, chaves, classe
+        conteudo = {
+            "chave": "mudanca:platafirma-demo:4557",
+            "dados": {"estado": ["escrita"]},
+            "ligacoes": {"chegada": {}, "saida": {"altera": ["componente:verbo-dev"]}},
+        }
+        return {"ok": True, "resultado": {"versao": "01a22940-1d63-7a0e-b0c5-6b7a690f57e6", "conteudo": json.dumps(conteudo)}}
+
+
+def test_adaptador_le_a_resposta_embrulhada_do_leitor() -> None:
+    adapt = adaptadores.AdaptadorMudancas.__new__(adaptadores.AdaptadorMudancas)
+    adapt._leitor = _LeitorEmbrulhado()
+    adapt._env = {"PF_CADEIRA": "engenharia"}
+    estado, versao, altera = adapt._ler_ficha_completa("platafirma-demo", "4557")
+    assert (estado, versao) == ("escrita", "01a22940-1d63-7a0e-b0c5-6b7a690f57e6")
+    assert altera == frozenset({"componente:verbo-dev"})

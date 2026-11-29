@@ -383,6 +383,9 @@ class AdaptadorMudancas:
             ) from exc
         except OSError as exc:
             raise MoradaSemResposta(f"leitor único sem resposta: {exc}") from exc
+        # O leitor único embrulha a leitura em `resultado`; a versão e o conteúdo moram lá (#4557).
+        if isinstance(resp, Mapping) and isinstance(resp.get("resultado"), Mapping):
+            resp = resp["resultado"]
         estado, versao = _extrair_estado_e_versao(resp)
         return estado, versao, _extrair_altera(resp)
 
