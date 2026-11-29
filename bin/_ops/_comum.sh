@@ -26,6 +26,8 @@ _ops_python() {
   return 3
 }
 
+OPS_FRASE_GATILHO="corrija e tente novamente"
+
 ops_recusar() {
   local saida="$1"
   local codigo="$2"
@@ -35,6 +37,18 @@ ops_recusar() {
   local cura="$6"
   local proximo="${7:-}"
   local py
+  # Recusa 1 e 2 é gatilho: a cura fecha com a frase, como no envelope comum (lib/cliente_io/recusa.py).
+  case "$saida" in
+    1|2)
+      case "${cura,,}" in
+        *"$OPS_FRASE_GATILHO"*) ;;
+        *)
+          cura="${cura%.}"
+          cura="${cura:+$cura — }$OPS_FRASE_GATILHO"
+          ;;
+      esac
+      ;;
+  esac
   py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
   if [ -n "$py" ]; then
     "$py" - "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" <<'PY' >&2

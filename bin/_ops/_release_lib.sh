@@ -325,6 +325,7 @@ cmd_estado() {
       elif [ "$rc" -eq 1 ]; then
         printf 'varrido: servido %s (família sem current)\n' "$repo_alvo" >&2
         printf 'vizinho: repo estado %s\n' "$repo_alvo" >&2
+        printf 'release: corrija e tente novamente\n' >&2
         exit 1
       elif [ "$rc" -eq 5 ]; then
         printf 'release: indeterminável: %s\n' "$RESOLVER_MOTIVO" >&2
@@ -472,6 +473,7 @@ cmd_listar() {
   if [ "$rc" -eq 1 ]; then
     printf 'varrido: servido %s (família sem current)\n' "$repo" >&2
     printf 'vizinho: repo listar %s %s\n' "$repo" "${prefixo:-}" >&2
+    printf 'release: corrija e tente novamente\n' >&2
     exit 1
   elif [ "$rc" -eq 2 ]; then
     recusar_familia_desconhecida "$repo"
@@ -608,6 +610,7 @@ cmd_ler() {
   if [ "$rc" -eq 1 ]; then
     printf 'varrido: servido %s (família sem current)\n' "$repo" >&2
     printf 'vizinho: repo ler %s %s\n' "$repo" "$caminho" >&2
+    printf 'release: corrija e tente novamente\n' >&2
     exit 1
   elif [ "$rc" -eq 2 ]; then
     recusar_familia_desconhecida "$repo"
@@ -647,6 +650,7 @@ PY
   if [ ! -f "$alvo_arquivo" ]; then
     printf 'varrido: servido %s (%s, promovido %s)\n' "$repo" "$TARGET_DIR" "$QUANDO" >&2
     printf 'vizinho: repo ler %s %s\n' "$repo" "$caminho" >&2
+    printf 'release: corrija e tente novamente\n' >&2
     exit 1
   fi
 
@@ -747,6 +751,7 @@ cmd_procurar() {
   if [ "$rc" -eq 1 ]; then
     printf 'varrido: servido %s (família sem current)\n' "$repo" >&2
     printf 'vizinho: repo procurar %s --termo %s\n' "$repo" "$termo" >&2
+    printf 'release: corrija e tente novamente\n' >&2
     exit 1
   elif [ "$rc" -eq 2 ]; then
     recusar_familia_desconhecida "$repo"
@@ -821,11 +826,11 @@ cmd_conferir() {
 
   case "$classe" in
     existe)
-      printf 'release: erro: '\''existe'\'' não é classe do servido — use '\''conferir existe'\''\n' >&2
+      printf 'release: erro: '\''existe'\'' não é classe do servido — use '\''conferir existe'\''; corrija e tente novamente\n' >&2
       exit 2
       ;;
     repo|commit|arranque)
-      printf 'release: erro: '\''%s'\'' é classe de bancada — use '\''lint %s'\'' ou '\''conferir %s'\''\n' "$classe" "$classe" "$classe" >&2
+      printf 'release: erro: '\''%s'\'' é classe de bancada — use '\''lint %s'\'' ou '\''conferir %s'\''; corrija e tente novamente\n' "$classe" "$classe" "$classe" >&2
       exit 2
       ;;
   esac
@@ -840,7 +845,7 @@ cmd_conferir() {
 
   if [ "$valida" -ne 1 ]; then
     printf 'release: erro: classe desconhecida: '\''%s'\''\n' "$classe" >&2
-    printf 'classes do servido: %s\n' "$(IFS=' · '; echo "${CLASSES_SERVIDO[*]}")" >&2
+    printf 'classes do servido: %s; corrija e tente novamente\n' "$(IFS=' · '; echo "${CLASSES_SERVIDO[*]}")" >&2
     exit 2
   fi
 
@@ -856,18 +861,18 @@ cmd_conferir() {
   local ref="" resto=()
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ref) shift; [ $# -gt 0 ] || { printf 'release: erro: --ref exige uma rev\n' >&2; exit 2; }; ref="$1"; shift ;;
+      --ref) shift; [ $# -gt 0 ] || { printf 'release: erro: --ref exige uma rev; corrija e tente novamente\n' >&2; exit 2; }; ref="$1"; shift ;;
       *) resto+=("$1"); shift ;;
     esac
   done
   if [ -n "$ref" ]; then
     if [ "$classe" != "verbo" ]; then
-      printf 'release: erro: --ref so mede a classe verbo nesta rev; %s mede o current\n' "$classe" >&2
+      printf 'release: erro: --ref so mede a classe verbo nesta rev; %s mede o current; corrija e tente novamente\n' "$classe" >&2
       exit 2
     fi
     local esp; esp="$(espelho_de "$FAMILIA_BIN")"
     if [ ! -d "$esp" ]; then
-      printf 'release: erro: familia %s sem espelho — promova uma vez antes de medir por --ref\n' "$FAMILIA_BIN" >&2
+      printf 'release: erro: familia %s sem espelho — promova uma vez antes de medir por --ref; corrija e tente novamente\n' "$FAMILIA_BIN" >&2
       exit 2
     fi
     atualizar_espelho "$esp" || true
@@ -1030,7 +1035,7 @@ garantir_espelho() {
     return 0
   fi
   if [ -z "$url" ]; then
-    printf 'release: erro: família fora do registro de famílias — %s não declara %s\n' "$FAMILIAS" "$repo" >&2
+    printf 'release: erro: família fora do registro de famílias — %s não declara %s; corrija e tente novamente\n' "$FAMILIAS" "$repo" >&2
     return 2
   fi
   if [ "$ensaio" -eq 1 ]; then
@@ -1091,7 +1096,7 @@ exigir_descende_de_main() {  # $1=repo(familia do espelho) $2=sha $3=ato $4=alvo
     descende_de_main "$repo" "$sha" && return 0
   else
     printf 'release: recusa: sem espelho em %s — descendência de origin/main não medida\n' "$esp" >&2
-    printf 'caminho: release promover %s <sha|tag de main> clona o espelho e mede\n' "$alvo" >&2
+    printf 'caminho: ops promover %s <sha|tag de main> clona o espelho e mede\n' "$alvo" >&2
     return 4
   fi
   printf 'release: recusa: %s não descende de origin/main — produção é checkout de origin/main\n' "${sha:0:7}" >&2
@@ -2203,7 +2208,7 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
     if [ "$rc_dev" -ne 0 ]; then
       _desmontar_subidas_dev
       if [ "$rc_dev" -eq 4 ]; then
-        printf 'release: guarda-recusou: implantação de desenvolvimento de %s não ficou de pé — current segue em %s\n' \
+        printf 'release: guarda-recusou: implantação de desenvolvimento de %s não ficou de pé — current segue em %s; corrija e tente novamente\n' \
           "$st" "$(curto_ou "$atual" '(nenhum)')" >&2
         return 2
       fi
@@ -2245,7 +2250,7 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
     if [ "$rc_dev" -ne 0 ]; then
       _desmontar_subidas_dev
       if [ "$rc_dev" -eq 4 ]; then
-        printf 'release: guarda-recusou: porta de desenvolvimento de %s não ficou de pé — current segue em %s\n' \
+        printf 'release: guarda-recusou: porta de desenvolvimento de %s não ficou de pé — current segue em %s; corrija e tente novamente\n' \
           "$repo" "$(curto_ou "$atual" '(nenhum)')" >&2
         return 2
       fi
@@ -2264,6 +2269,7 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
     printf 'release: guarda-recusou: guarda da promoção reprovou %s %s — current segue em %s\n' \
       "$repo" "${sha:0:7}" "$(curto_ou "$atual" '(nenhum)')" >&2
     [ "$rc_guarda" -eq 5 ] && return 5
+    printf 'release: corrija e tente novamente\n' >&2
     return 2
   fi
   return 0
@@ -2303,7 +2309,7 @@ cmd_promover() {
   [ -n "$repo" ] || { printf 'ops: erro: alvo obrigatório para promover\n' >&2; uso_texto; exit 2; }
   validar_repo_ou_sair "$repo"
   if [ "$repo" = "abertura" ]; then
-    printf 'release: erro: abertura não é família — a abertura lê a casa nova por lib/abertura\n' >&2
+    printf 'release: erro: abertura não é família — a abertura lê a casa nova por lib/abertura; corrija e tente novamente\n' >&2
     exit 2
   fi
 
@@ -2318,7 +2324,7 @@ cmd_promover() {
   ler_stacks_da_familia "$repo" || { rc=$?; exit "$rc"; }
   local tem_stack=$(( ${#STACKS_PROMOVER[@]} + ${#STACKS_FORA[@]} ))
   if [ "$tem_stack" -gt 0 ] && [ -z "$rev" ]; then
-    printf 'release: erro: %s é família de código (stacks: %s) e promove por rev explícita: release promover %s <sha|tag>\n' \
+    printf 'release: erro: %s é família de código (stacks: %s) e promove por rev explícita: ops promover %s <sha|tag>; corrija e tente novamente\n' \
       "$repo" "${STACKS_PROMOVER[*]} ${STACKS_FORA[*]}" "$repo" >&2
     exit 2
   fi
@@ -2340,6 +2346,7 @@ cmd_promover() {
     printf 'varrido:   %s no espelho de %s (fetch feito agora, sem achar)\n' "${rev:-origin/main}" "$repo" >&2
     printf 'tags recentes:\n' >&2
     "$GIT" --git-dir="$esp" for-each-ref --sort=-creatordate --count=5 --format='  %(refname:short)  %(objectname:short)' refs/tags 2>/dev/null >&2 || true
+    printf 'release: corrija e tente novamente\n' >&2
     exit 1
   }
   exigir_descende_de_main "$repo" "$sha" promover "$repo" || exit $?
@@ -2371,7 +2378,7 @@ cmd_promover() {
       promover_stacks "$sha" || rc_st_rec=$?
       if [ "$rc_st_rec" -ne 0 ]; then
         gravar_stacks_pendentes "$repo" "$sha"
-        printf 'release: PROMOCAO PARCIAL — stack %s recusou; current fica em %s e nada foi expurgado; retomar: release promover %s %s\n' \
+        printf 'release: PROMOCAO PARCIAL — stack %s recusou; current fica em %s e nada foi expurgado; retomar: ops promover %s %s\n' \
           "$STACK_FALHOU" "${sha:0:7}" "$repo" "${sha:0:7}" >&2
         reiniciar_porta "$repo"
         exit "$rc_st_rec"
@@ -2427,7 +2434,7 @@ cmd_promover() {
             printf '  motivo (ajudante %s):\n' "$STACK_FALHOU"
             printf '%s\n' "$STACK_MOTIVO" | sed 's/^/    /'
           fi
-          printf '  RETOMAR         : conserte a causa acima e repita  release promover %s %s  (ou infra up %s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
+          printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
           printf '=========================================================================\n'
         } >&2
         reiniciar_porta "$repo"
@@ -2483,7 +2490,7 @@ cmd_promover() {
   elif [ "$rc_suite" -eq 6 ]; then
     gravar_ultimo_gate "$repo" "$sha"
     printf 'gate:      em andamento — %s\n' "$GATE_SUITE_DETALHE"
-    printf 'release: a suite ainda esta medindo; current segue em %s — repita: release promover %s %s\n' \
+    printf 'release: a suite ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
       "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
     exit 1
   elif [ "$rc_suite" -ne 0 ]; then
@@ -2506,7 +2513,7 @@ cmd_promover() {
   gate_imagem "$repo" "$sha" || rc_img=$?
   if [ "$rc_img" -eq 6 ]; then
     printf 'gate:      imagem em andamento — %s\n' "$GATE_IMAGEM_DETALHE"
-    printf 'release: o passo de imagem ainda esta medindo; current segue em %s — repita: release promover %s %s\n' \
+    printf 'release: o passo de imagem ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
       "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
     exit 1
   elif [ "$rc_img" -ne 0 ]; then
@@ -2541,7 +2548,7 @@ cmd_promover() {
         printf '  motivo (ajudante %s):\n' "$STACK_FALHOU"
         printf '%s\n' "$STACK_MOTIVO" | sed 's/^/    /'
       fi
-      printf '  RETOMAR         : conserte a causa acima e repita  release promover %s %s  (ou infra up %s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
+      printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
       printf '=========================================================================\n'
     } >&2
     reiniciar_porta "$repo"
@@ -2581,7 +2588,7 @@ cmd_promover() {
 
 # ---- ato: reverter (removido) ----------------------------------------------------
 cmd_reverter() {
-  printf 'release: erro: o ato reverter foi removido (política 0009) — a volta de uma mudança é reverter o commit na main e promover (release promover <família> <sha>)\n' >&2
+  printf 'release: erro: o ato reverter foi removido (política 0009) — a volta de uma mudança é reverter o commit na main e promover (ops promover <família> <sha>)\n' >&2
   ajuda_recusar_uso release promover --codigo ato-reverter-removido --onde "release reverter" --recebido "reverter"
 }
 

@@ -64,8 +64,11 @@ CAMPOS_RECUSA = ("codigo", "onde", "recebido", "regra", "cura", "proximo")
 if str(HARNESS_ROOT / "testes") not in sys.path:
     sys.path.insert(0, str(HARNESS_ROOT / "testes"))
 
+from _ops_variante_apoio import env_variante as _env_variante
 from _ops_variante_apoio import extrair_recusa as _ultima_recusa
 from _ops_variante_apoio import rodar_bin as _rodar_bin
+from cliente_io.recusa import FRASE_GATILHO
+from cliente_io.recusa import Recusa as RecusaComum
 
 
 def _rodar_ops(
@@ -666,3 +669,45 @@ def test_variantes_release_promover_e_infra_up_saem_2_apontando_ops(
     erro = _ultima_recusa(res.stderr)
     assert erro["codigo"] == "variante-em-escrita"
     assert erro["proximo"].startswith(proximo_prefixo), erro
+    assert erro["cura"].endswith(FRASE_GATILHO), erro
+
+
+def test_recusa_1_e_2_fecha_a_cura_com_a_frase_de_gatilho() -> None:
+    """O envelope comum fecha a cura da recusa 1 e 2 com a frase, sem repeti-la, e deixa a 0, a 3, a 4 e a 5 como vieram."""
+    for saida in (1, 2):
+        rec = RecusaComum(saida, "codigo-teste", cura="use a forma certa.")
+        assert rec.cura == f"use a forma certa — {FRASE_GATILHO}"
+        assert rec.campos()["cura"] == rec.cura
+        assert RecusaComum(saida, "codigo-teste").cura == FRASE_GATILHO
+        ja_fechada = f"faça y; {FRASE_GATILHO}"
+        assert RecusaComum(saida, "codigo-teste", cura=ja_fechada).cura == ja_fechada
+    for saida in (0, 3, 4, 5):
+        assert RecusaComum(saida, "codigo-teste", cura="restabeleça o serviço.").cura == "restabeleça o serviço."
+
+
+@pytest.mark.parametrize("saida", [1, 2, 3, 4, 5])
+def test_ops_recusar_fecha_com_a_frase_so_a_saida_1_e_2(saida: int) -> None:
+    """`ops_recusar` fecha a cura da saída 1 e 2 com a frase e deixa a 3, a 4 e a 5 como vieram."""
+    comum = HARNESS_ROOT / "bin" / "_ops" / "_comum.sh"
+    res = subprocess.run(
+        ["bash", "-c", f'. "{comum}"; ops_recusar {saida} codigo-teste onde recebido regra "faça isto." "ops ler --help"'],
+        capture_output=True,
+        text=True,
+        env=_env_variante(com_porta=False),
+        timeout=20,
+        check=False,
+    )
+    assert res.returncode == saida, res.stderr
+    erro = _ultima_recusa(res.stderr)
+    esperada = f"faça isto — {FRASE_GATILHO}" if saida in (1, 2) else "faça isto."
+    assert erro["cura"] == esperada, erro
+    assert erro["proximo"] == "ops ler --help"
+
+
+def test_ops_ato_desconhecido_sai_2_com_a_frase_de_gatilho() -> None:
+    """O ato que não existe no ops sai 2, e a cura termina na frase."""
+    res = _rodar_bin(BIN_OPS, "promovr")
+    assert res.returncode == SAIDA_USO, (res.stdout, res.stderr)
+    erro = _ultima_recusa(res.stderr)
+    assert erro["codigo"] == "ato-desconhecido"
+    assert erro["cura"].endswith(FRASE_GATILHO), erro
