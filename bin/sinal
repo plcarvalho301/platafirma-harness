@@ -109,14 +109,31 @@ def agora():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def roda(cmd, timeout=20):
+def roda(cmd, timeout=20, env=None):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
         return p.returncode, p.stdout.strip(), p.stderr.strip()
     except subprocess.TimeoutExpired:
         return 124, "", f"timeout de {timeout}s"
     except Exception as e:                      # daemon fora, binario ausente
         return 125, "", f"{type(e).__name__}: {e}"
+
+
+_RODA_PADRAO = roda
+
+
+def _env_tarefas() -> dict[str, str]:
+    """Garante sujeito `ti` nas chamadas ao rastreador (`tarefas listar`/`criar`)."""
+    env = dict(os.environ)
+    if not env.get("PF_CADEIRA", "").strip():
+        env["PF_CADEIRA"] = "ti"
+    return env
+
+
+def _roda_tarefas(cmd, timeout=30):
+    if roda is _RODA_PADRAO:
+        return roda(cmd, timeout=timeout, env=_env_tarefas())
+    return roda(cmd, timeout=timeout)
 
 
 def do_healthcheck(nome, contendor):
@@ -480,8 +497,10 @@ def captura_contendor(nome: str) -> str:
 
 def _incidente_aberto(tarefas_bin: str, nome: str) -> str | None:
     """Procura incidente aberto para `nome:` no rastreador; falha na listagem não bloqueia abertura."""
-    rc, out, _ = roda([tarefas_bin, "listar", "--cadeira", "ti", "--json"], timeout=30)
+    rc, out, err = _roda_tarefas([tarefas_bin, "listar", "--cadeira", "ti", "--json"], timeout=30)
     if rc != 0 or not out.strip():
+        if rc != 0:
+            sys.stderr.write(f"sinal: tarefas listar falhou ao deduplicar {nome}: {err or out} (exit {rc})\n")
         return None
     try:
         dados = json.loads(out)
@@ -516,6 +535,7 @@ def _eh_unit_oneshot(nome: str, item: dict) -> bool:
 
 def _tratar_nao_fora(nome: str, item: dict, anterior_item: dict | None) -> None:
     """Limpa o rastro imediatamente, salvo em unit oneshot sob histerese de N leituras `no-ar`."""
+    item.pop("erro_incidente", None)
     if (
         not _eh_unit_oneshot(nome, item)
         or not anterior_item
@@ -570,7 +590,7 @@ def abre_incidente(nome: str, info: dict) -> str | None:
     # log e estado agora, antes de qualquer recriacao; o corpo inteiro (motivo incluso) passa por redigir
     desc = redigir(desc + "\n" + captura_contendor(nome))
     cmd = [tarefas_bin, "criar", titulo, "--incidente", "--cadeira", "ti", "--desc", desc]
-    rc, out, err = roda(cmd, timeout=30)
+    rc, out, err = _roda_tarefas(cmd, timeout=30)
     if rc != 0:
         sys.stderr.write(f"sinal: falha ao abrir incidente para {nome}: {err or out} (exit {rc})\n")
         return None
@@ -585,9 +605,11 @@ def processa_estado_item(
     item: dict,
     anterior_item: dict | None,
     agora_dt: datetime,
-    abre_incidente_fn=abre_incidente,
+    abre_incidente_fn=None,
     limiar_segundos: int = LIMIAR_INCIDENTE_SEGUNDOS,
 ) -> None:
+    if abre_incidente_fn is None:
+        abre_incidente_fn = abre_incidente
     estado = item.get("estado")
     if estado != "fora":
         _tratar_nao_fora(nome, item, anterior_item)
@@ -625,15 +647,20 @@ def processa_estado_item(
         novo_id = abre_incidente_fn(nome, item)
         if novo_id:
             item["incidente_id"] = novo_id
+            item.pop("erro_incidente", None)
+        else:
+            item["erro_incidente"] = True
 
 
 def reconcilia_com_anterior(
     dados: dict,
     anterior: dict | None,
     agora_dt: datetime | None = None,
-    abre_incidente_fn=abre_incidente,
+    abre_incidente_fn=None,
     limiar_segundos: int = LIMIAR_INCIDENTE_SEGUNDOS,
 ) -> dict:
+    if abre_incidente_fn is None:
+        abre_incidente_fn = abre_incidente
     if agora_dt is None:
         agora_dt = datetime.now(timezone.utc)
     anterior_servicos = (anterior or {}).get("servicos", {})
@@ -1231,6 +1258,9 @@ def main():
     fora = [n for n, e in dados["servicos"].items() if e["estado"] == "fora"]
     if dados["runtime"]["estado"] == "fora":
         fora.append("RUNTIME")
+    erro_interno = any(e.get("erro_incidente") for e in dados["servicos"].values()) or bool(
+        dados["runtime"].get("erro_incidente")
+    )
     for nome, e in sorted(dados["servicos"].items()):
         extra = []
         if e.get("motivo"):
@@ -1252,6 +1282,8 @@ def main():
     sufixo_r = f"  — {'; '.join(extra_r)}" if extra_r else ""
     print(f"{r['estado']:10} (runtime){sufixo_r}")
     passada_de_eventos_sem_derrubar(inicio)
+    if erro_interno:
+        return 3
     return 1 if fora else 0
 
 
