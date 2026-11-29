@@ -150,6 +150,7 @@ class _MapaIsolamentoCompose:
     """Conjuntos derivados de redes e volumes para reescrita dos serviços."""
 
     stack: str
+    projeto_orig: str
     instancia_prefixo: str
     decl: DeclaracaoDesenvolvimento
     nomes_mantidos: frozenset[str]
@@ -665,9 +666,25 @@ def _reescrever_um_servico(
     srv_bruto: Mapping[str, Any],
     mapa: _MapaIsolamentoCompose,
 ) -> tuple[dict[str, Any], bool]:
+    modo_rede = str(srv_bruto.get("network_mode") or "").strip()
+    if modo_rede:
+        raise ErroImplantacaoDev(
+            "rede-host-proibida",
+            (
+                f"serviço '{nome_srv}' declara network_mode='{modo_rede}' "
+                "fora de x-platafirma.desenvolvimento.fora"
+            ),
+            SAIDA_NAO,
+        )
+
     srv = copy.deepcopy(dict(srv_bruto))
     srv.pop("container_name", None)
     srv.pop("x-platafirma", None)
+    if "build" in srv:
+        if not str(srv.get("image") or "").strip():
+            srv["image"] = f"{mapa.projeto_orig}-{nome_srv}"
+        srv.pop("build", None)
+
     _limpar_depends_on(srv, mapa.decl.fora)
     if srv.get("ports"):
         srv["ports"] = [_reescrever_porta(p) for p in srv["ports"]]
@@ -709,6 +726,7 @@ def reescrever_composicao_desenvolvimento(
     instancia_dir: Path,
 ) -> dict[str, Any]:
     """Reescreve o JSON interpolado da produção para a implantação isolada `<stack>-dev`."""
+    projeto_orig = str(compose_json.get("name") or "").strip() or stack
     projeto_dev = f"{stack}-dev"
     doc: dict[str, Any] = copy.deepcopy(dict(compose_json))
     doc["name"] = projeto_dev
@@ -722,6 +740,7 @@ def reescrever_composicao_desenvolvimento(
     servicos_orig = doc.get("services") if isinstance(doc.get("services"), Mapping) else {}
     mapa = _MapaIsolamentoCompose(
         stack=stack,
+        projeto_orig=projeto_orig,
         instancia_prefixo=str(instancia_dir.resolve()),
         decl=decl,
         nomes_mantidos=frozenset(k for k in servicos_orig if k not in decl.fora),

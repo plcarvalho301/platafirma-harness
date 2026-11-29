@@ -35,6 +35,7 @@ for _cam in (HARNESS_ROOT / "lib", HARNESS_ROOT / "controle" / "tests"):
     if str(_cam) not in sys.path:
         sys.path.insert(0, str(_cam))
 
+import ops_dev_implantacao
 from _olaria_local import subir_olaria_local
 from ajuda.degraus import gravar_texto_atomico
 
@@ -331,6 +332,7 @@ class CenarioOpsDev:
         familia: str,
         stack: str | None,
         compose_rel: str = "docker-compose.yml",
+        projeto: str | None = None,
     ) -> tuple[Path, Path]:
         wt = self.tmp / "wt" / familia
         forge = self.tmp / "forge" / f"{familia}.git"
@@ -352,11 +354,12 @@ class CenarioOpsDev:
         _git(wt, "remote", "add", "origin", str(forge))
 
         if stack is not None:
+            proj_efetivo = projeto or stack
             entrada = {
                 "slug": stack,
                 "repo": familia,
                 "compose": compose_rel,
-                "projeto": stack,
+                "projeto": proj_efetivo,
                 "papel": "stack de teste",
                 "reversao": {"via": "promover", "janela_min": 1, "quem": "ti"},
             }
@@ -414,8 +417,6 @@ class CenarioOpsDev:
         return cur.resolve().name if cur.is_symlink() else ""
 
     def encerrar(self) -> None:
-        import ops_dev_implantacao
-
         pontos = self.srv_dir / "var" / "deploy"
         for fam in self.familias_host_limpar:
             with contextlib.suppress(Exception):
@@ -891,3 +892,67 @@ def test_stack_de_host_sobe_porta_em_socket_proprio_com_leitor_em_processo(cenar
     r_down = cenario.rodar_ops("derrubar", "instancia", "stack:porta", "--desenvolvimento")
     assert r_down.returncode == SAIDA_OK, r_down.stdout + r_down.stderr
     assert not sock_path.exists()
+
+
+def test_servico_com_build_sem_image_e_recusa_de_network_mode(cenario: CenarioOpsDev) -> None:
+    """Serviço com `build:` sem `image:` herda `<projeto_orig>-<servico>` e sobe; `network_mode` fora de `fora` barra."""
+    suf = uuid.uuid4().hex[:6]
+    stack = f"fxbuild{suf}"
+    projeto_orig = f"proj-{stack}"
+    familia = f"familia-{stack}"
+    img_construida = f"{projeto_orig}-app"
+
+    decl = ops_dev_implantacao.DeclaracaoDesenvolvimento(fora=frozenset(), redes_leitura=frozenset(), redes_fora=frozenset())
+    reescrito = ops_dev_implantacao.reescrever_composicao_desenvolvimento(
+        stack,
+        {"name": projeto_orig, "services": {"app": {"build": {"context": "."}}}},
+        decl,
+        instancia_dir=cenario.srv_dir,
+    )
+    assert reescrito["services"]["app"]["image"] == img_construida
+    assert "build" not in reescrito["services"]["app"]
+
+    wt, _ = cenario.registrar_familia_e_stack(familia, stack, projeto=projeto_orig)
+    compose_build = (
+        f"name: {projeto_orig}\n"
+        "x-platafirma:\n"
+        "  desenvolvimento:\n"
+        "    fora: []\n"
+        "services:\n"
+        "  app:\n"
+        "    build: .\n"
+        "    stop_grace_period: 0s\n"
+        '    entrypoint: ["/bin/sh", "-c"]\n'
+        '    command: ["exec sleep 300"]\n'
+        "    healthcheck:\n"
+        '      test: ["CMD-SHELL", "exit 0"]\n'
+        "      interval: 1s\n"
+        "      timeout: 1s\n"
+        "      retries: 1\n"
+        "      start_period: 0s\n"
+    )
+    sha1 = cenario.commitar_e_empurrar(
+        wt,
+        {"Dockerfile": f"FROM {cenario.imagem}\n", "docker-compose.yml": compose_build},
+        "build-sem-image",
+    )
+    try:
+        res_ok = cenario.rodar_ops("promover", familia, sha1, "--manter")
+        assert res_ok.returncode == SAIDA_OK, res_ok.stdout + res_ok.stderr
+        conts_dev = _inspecionar_projeto(f"{stack}-dev")
+        assert len(conts_dev) == 1
+        assert conts_dev[0]["Config"]["Image"] == img_construida
+
+        compose_host_net = compose_build + "    network_mode: host\n"
+        sha2 = cenario.commitar_e_empurrar(
+            wt,
+            {"Dockerfile": f"FROM {cenario.imagem}\n", "docker-compose.yml": compose_host_net},
+            "com-network-mode-host",
+        )
+        res_recusa = cenario.rodar_ops("promover", familia, sha2)
+        assert res_recusa.returncode == SAIDA_RECUSOU, res_recusa.stdout + res_recusa.stderr
+        assert "guarda-recusou" in res_recusa.stderr
+        assert cenario.current_de(familia) == sha1
+    finally:
+        _limpar_projeto_docker(f"{stack}-dev")
+        subprocess.run(["docker", "image", "rm", "-f", img_construida], capture_output=True, timeout=15, check=False)
