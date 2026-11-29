@@ -91,7 +91,7 @@ class FicharioFixtura:
 
 
 class FicharioCasa:
-    """casa.ficha no banco da casa (casa-db), só leitura."""
+    """As fichas do fichário pelo leitor único (política 0012), só leitura."""
 
     def existentes(self, chaves: list[str]) -> set[str]:
         from postura.casa import Ligacoes, SemBanco

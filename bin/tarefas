@@ -2978,22 +2978,21 @@ apagar_comentario() {
 # próprio só nasce pelo jeito `englobada`, e quem o cria é a cadeira que assume, com o verbo
 # `criar`.
 
-# O catálogo de stacks é do acervo (`acervo stack ver`, a mesma fonte do deploy), um nome por
+# O catálogo de stacks são as fichas de stack, lidas pelo leitor único (política 0012), um nome por
 # linha. Catálogo que não responde sai 5, «não deu para olhar», e não «stack inventada»: dizer
 # que a stack não existe porque a fonte está fora é a falha que a R13 proíbe para o rastreador.
 _dt_stacks() {
-  local acervo_bin="${PF_ACERVO_BIN:-$(dirname "$(readlink -f "$0")")/acervo}" j
-  if [ ! -x "$acervo_bin" ]; then
-    echo "catálogo de stacks fora do ar: verbo acervo ausente em $acervo_bin" >&2
+  local lib_bin="${PF_FICHAS_OPERACIONAIS:-$(dirname "$(readlink -f "$0")")/../lib/fichas_operacionais.py}" j
+  if [ ! -f "$lib_bin" ]; then
+    echo "catálogo de stacks fora do ar: leitor das fichas ausente em $lib_bin" >&2
     return 5
   fi
-  j=$("$acervo_bin" ler casa stack --json 2>/dev/null) || {
-    echo "catálogo de stacks fora do ar: acervo ler casa stack --json falhou" >&2
+  j=$(python3 "$lib_bin" stacks 2>/dev/null) || {
+    echo "catálogo de stacks fora do ar: o leitor único não respondeu a lista das fichas de stack" >&2
     return 5
   }
-  j=$(printf '%s' "$j" | jq -r '.[].slug' 2>/dev/null) || j=""
   if [ -z "$j" ]; then
-    echo "catálogo de stacks fora do ar: acervo ler casa stack --json voltou sem stack" >&2
+    echo "catálogo de stacks fora do ar: o leitor único voltou sem ficha de stack" >&2
     return 5
   fi
   printf '%s\n' "$j"
@@ -3209,7 +3208,7 @@ dt_admitir() {
   [ -z "$cadeira" ] || echo "aviso: --cadeira está deprecado e foi ignorado: a cadeira que admite vem do sujeito da chamada (PF_CADEIRA)" >&2
   local catalogo; catalogo=$(_dt_stacks) || exit $?
   if ! printf '%s\n' "$catalogo" | grep -Fxq -- "$stack"; then
-    printf 'recusado: a stack `%s` não está no catálogo de stacks do acervo. Stacks do catálogo: %s. (R11)\n' \
+    printf 'recusado: a stack `%s` não tem ficha de stack no fichário. Stacks do catálogo: %s. (R11)\n' \
       "$stack" "$(printf '%s' "$catalogo" | paste -sd, - | sed 's/,/, /g')" >&2
     exit 4
   fi
@@ -3309,7 +3308,7 @@ dt_restack() {
   stacks=$(_dt_stacks) || return $?
   if ! printf '%s\n' "$stacks" | grep -Fxq "$stack"; then
     local lista; lista=$(printf '%s\n' "$stacks" | paste -sd, -)
-    echo "recusado: stack '$stack' fora do catálogo do acervo (válidas: $lista). (R11)" >&2
+    echo "recusado: stack '$stack' sem ficha de stack (válidas: $lista). (R11)" >&2
     exit 4
   fi
   local r

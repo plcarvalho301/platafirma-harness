@@ -1,6 +1,6 @@
 """cadencia — o que vence a cada passada da sonda.
 
-O registro `registro/cadencia-eixos.json` diz de quanto em quanto tempo cada eixo, stack e serviço é lido. O código não
+As fichas de `instrumento` (leitor único) dizem de quanto em quanto tempo cada eixo, stack e serviço é lido. O código não
 guarda número de cadência nenhum além da definição: o intervalo é múltiplo de um minuto, porque o timer da sonda passa
 de minuto em minuto e não alcança menos. Registro que não cumpre o formato recusa, e a passada para com a causa: a
 cadência nunca vem de outro lugar.
@@ -20,14 +20,18 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-EIXOS = ("rede", "ram", "vram", "cpu")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+import fichas_operacionais  # a cadencia vem das fichas de instrumento, pelo leitor unico
+
+EIXOS = fichas_operacionais.EIXOS
+LeitorIndisponivel = fichas_operacionais.LeitorIndisponivel
 MINUTO_S = 60
 PARTES_DA_CHAVE_DE_SERVICO = 2   # `<stack>/<serviço>`
-REGISTRO = Path(__file__).resolve().parents[2] / "registro" / "cadencia-eixos.json"
 ESTADO_NOME = "cadencia.json"
 _CHAVES_DO_REGISTRO = frozenset({"padrao_s", "eixos", "stacks", "servicos"})
 
@@ -88,14 +92,12 @@ def validar(bruto: object) -> dict:
     }
 
 
-def carregar(caminho: str | Path | None = None) -> dict:
-    """Lê e valida o registro (o do harness, ou o que `SINAL_CADENCIA` aponta, para teste)."""
-    arquivo = Path(caminho or os.environ.get("SINAL_CADENCIA") or REGISTRO)
-    try:
-        bruto = json.loads(arquivo.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise RegistroInvalido(f"{arquivo}: {type(e).__name__}") from None
-    return validar(bruto)
+def carregar(leitor: object | None = None) -> dict:
+    """Lê as fichas de `instrumento` pelo leitor único e valida a cadência que elas declaram.
+
+    Leitor fora do ar: `LeitorIndisponivel` (saída 3), nomeando o leitor; a cadência não cai para arquivo local.
+    """
+    return validar(fichas_operacionais.registro_cadencia(leitor))
 
 
 # --- o intervalo de cada coisa ------------------------------------------------------------------------

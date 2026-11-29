@@ -105,32 +105,6 @@ def test_dt1398_automacao_mapeia_401_para_3_e_403_para_4(monkeypatch, http_code,
 # --- DT #1404: postura/casa lê credencial do armário e aviso nomeia banco da ontologia da casa ----
 
 
-def test_dt1404_postura_casa_dsn_le_credencial_do_armario(tmp_path):
-    inst, release = _montar_armario(
-        tmp_path,
-        [("harness/CASA_LEITOR_PORTA_PASSWORD", "segredos/harness/CASA_LEITOR_PORTA_PASSWORD", "s3nha/segura")],
-    )
-    dsn = postura_casa._dsn({
-        "PLATAFIRMA_INSTANCIA": str(inst),
-        "PLATAFIRMA_RELEASE": str(release),
-    })
-    assert dsn == "postgresql://casa_leitor_porta:s3nha%2Fsegura@127.0.0.1:5439/casa"
-
-
-def test_dt1404_postura_casa_dsn_respeita_env_explicito(tmp_path):
-    inst, release = _montar_armario(
-        tmp_path,
-        [("harness/CASA_LEITOR_PORTA_PASSWORD", "segredos/harness/CASA_LEITOR_PORTA_PASSWORD", "do-armario")],
-    )
-    dsn = postura_casa._dsn({
-        "PLATAFIRMA_INSTANCIA": str(inst),
-        "PLATAFIRMA_RELEASE": str(release),
-        "CASA_PG_USER": "outro_user",
-        "CASA_PG_PASSWORD": "senha-env",
-    })
-    assert dsn == "postgresql://outro_user:senha-env@127.0.0.1:5439/casa"
-
-
 def test_dt1404_aviso_nomeia_banco_da_ontologia_da_casa(tmp_path):
     persona_dir = tmp_path / "instancias" / "persona"
     persona_dir.mkdir(parents=True)

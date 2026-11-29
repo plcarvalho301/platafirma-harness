@@ -632,6 +632,33 @@ def test_promocao_sem_banco(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert origens == ("https://tarefas.platafirma.org",)
 
 
+def test_leitura_banco_sem_copia() -> None:
+    """Motor, cadência, abertura de sessão e stacks leem pelo leitor: sem cópia manual e sem papel de banco próprio."""
+    copias = ("motor-instancias", "cadencia-eixos")
+    for nome in copias:
+        assert not (RAIZ_HARNESS / "registro" / f"{nome}.json").exists(), nome
+    papeis = ("casa_leitor_porta", "casa_leitor_motor", "CASA_LEITOR_PORTA")
+    achados: list[str] = []
+    for pasta in ("bin", "lib", "borda", "registro"):
+        for arq in (RAIZ_HARNESS / pasta).rglob("*"):
+            if not arq.is_file() or "__pycache__" in arq.parts:
+                continue
+            txt = arq.read_text(encoding="utf-8", errors="ignore")
+            achados += [f"{arq.relative_to(RAIZ_HARNESS)}: {t}" for t in (*copias, *papeis) if t in txt]
+    assert achados == [], f"cópia manual ou papel antigo ainda referenciados: {achados}"
+
+    # a leitura passa pelo ClienteLeitor, e leitor fora sai 3 nomeando o leitor
+    import fichas_operacionais
+
+    assert fichas_operacionais.LeitorIndisponivel.saida == 3
+    fonte = (RAIZ_HARNESS / "lib" / "fichas_operacionais.py").read_text(encoding="utf-8")
+    assert "cliente_io.leitor import ClienteLeitor" in fonte
+    peca = json.loads((RAIZ_HARNESS / "registro" / "pecas.json").read_text(encoding="utf-8"))
+    assert "ambiente" not in peca["persona"]
+    assert "ambiente" not in peca["casa-leitura"]
+    assert peca["casa"]["ambiente"] == "banco-casa"
+
+
 def test_acervo_stack_sem_uso() -> None:
     """Zero referência a acervo.stack no código de produção do harness e cópias manuais removidas."""
     for manual in ("registro/familias.json", "registro/bancos.json", "registro/telas.json"):
