@@ -27,8 +27,10 @@ _LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
-from busca.catalogo_db import SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA
-from busca.catalogo_db import ficha_da_chave as _ficha_da_chave
+from busca.catalogo_db import (
+    SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA,
+    ficha_da_chave as _ficha_da_chave,
+)
 from cliente_io.recusa import Recusa as _RecusaLeitura
 from cliente_io.retrato import Retrato as _RetratoLeitura
 from verificador.contexto import (

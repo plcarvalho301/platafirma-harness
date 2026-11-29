@@ -32,8 +32,18 @@ from cliente_io.escritor import (
     enviar_escrita,
 )
 from cliente_io.escritor_borda import carregar_politica
-from cliente_io.escritor_tipos import ContextoEscrita, PedidoEscrita, PoliticaEscrita, RecusaEscrita
-from cliente_io.leitor import ClienteLeitor, ContextoChamada, ErroClienteLeitor, TransporteLeitor
+from cliente_io.escritor_tipos import (
+    ContextoEscrita,
+    PedidoEscrita,
+    PoliticaEscrita,
+    RecusaEscrita,
+)
+from cliente_io.leitor import (
+    ClienteLeitor,
+    ContextoChamada,
+    ErroClienteLeitor,
+    TransporteLeitor,
+)
 from cliente_io.quadro import VERSAO_PROTOCOLO
 from cliente_io.recusa import CAMPOS as CAMPOS_SEIS
 
