@@ -346,3 +346,16 @@ def test_descansar_encerrar_devolve_so_despedida_e_executa_coletas_em_filho_dest
     assert ev["etiquetas"] == ["capacidade:mensageria"]
     assert ev["correlacao"] == "sessao-4490-e2e"
     assert malha_espia.conexoes == 0
+
+
+def test_descansar_publicar_recusa_saida_2_apontando_fila_enviar_eventos() -> None:
+    res = subprocess.run(
+        [sys.executable, BIN_DESCANSAR, "publicar"],
+        input='{"enunciado": "teste"}',
+        text=True,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert res.returncode == 2
+    assert "fila enviar componente:eventos" in res.stderr
