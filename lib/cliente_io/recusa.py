@@ -17,6 +17,19 @@ SAIDAS = {
     5: "indeterminavel",
 }
 TETO_RECEBIDO = 200
+# A recusa 1 e 2 é gatilho: o erro é de quem chamou e se conserta no giro seguinte, e a frase
+# diz isso a quem lê. A 3 e a 4 são parada, e a 5 se repete igual: nelas a cura sai como veio.
+FRASE_GATILHO = "corrija e tente novamente"
+SAIDAS_GATILHO = frozenset({1, 2})
+
+
+def fechar_cura(saida: int, cura: object) -> str:
+    """Fecha a cura da recusa 1 e 2 com a frase de gatilho, sem repeti-la."""
+    texto = "" if cura is None else str(cura)
+    if saida not in SAIDAS_GATILHO or FRASE_GATILHO in texto.lower():
+        return texto
+    base = texto.strip().rstrip(".;: ")
+    return f"{base} — {FRASE_GATILHO}" if base else FRASE_GATILHO
 
 
 def cortar(valor: object, teto: int = TETO_RECEBIDO) -> str:
@@ -45,6 +58,7 @@ class Recusa(Exception):
             raise ValueError(f"saída {self.saida!r} fora de 0 a 5")
         Exception.__init__(self, self.codigo)
         self.recebido = cortar(self.recebido)
+        self.cura = fechar_cura(self.saida, self.cura)
 
     def _chave_igualdade(self) -> tuple[int, str, str, str, str, str, str]:
         return (
