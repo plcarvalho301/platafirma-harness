@@ -67,7 +67,7 @@ HTTP_OK = 200
 _CABECALHO_YAML = (
     "# registro/vista-alcance.yaml — espelho derivado da vista de alcance na release (Política 0001).\n"
     "#\n"
-    "# Fonte única lida por lib/escrita/portao.py, lib/leitura/resolvedor.py e lib/verificador/portoes.py\n"
+    "# Fonte única lida por platafirma-leitor-escritor@escrita/portao.py e @leitura/resolvedor.py e por lib/verificador/portoes.py\n"
     "# sem chamada de rede no arranque. Compilado do catálogo vivo de shapes da Olaria na promoção\n"
     "# (`python -m vista_alcance.gerar`); não remende classes à mão sem recompilar.\n"
 )

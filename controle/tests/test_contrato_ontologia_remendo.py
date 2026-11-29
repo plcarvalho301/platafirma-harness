@@ -48,7 +48,7 @@ def _subir_duble(handler_fn):
 
     cfg_dir = Path(tempfile.mkdtemp(prefix="pf-remendo-cfg-"))
     cfg_arq = cfg_dir / "escrita.yaml"
-    pol_dados = yaml.safe_load((RAIZ / "registro" / "escrita.yaml").read_text(encoding="utf-8"))
+    pol_dados = yaml.safe_load((RAIZ / "testes" / "fixtures" / "escrita.yaml").read_text(encoding="utf-8"))
     pol_dados["verbos_ligados"] = []
     cfg_arq.write_text(yaml.safe_dump(pol_dados, sort_keys=False), encoding="utf-8")
     env = {

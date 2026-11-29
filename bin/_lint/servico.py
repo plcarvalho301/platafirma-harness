@@ -477,7 +477,7 @@ class _LeitorRastreadorReal:
 
 
 class _LeitorFicharioReal:
-    """Leitor real do fichário sobre `lib/leitura` (sem segredos nem escrita)."""
+    """Leitor real do fichário sobre o leitor único (sem segredos nem escrita)."""
 
     def ficha(self, chave: str) -> Mapping[str, Any] | None:
         try:
