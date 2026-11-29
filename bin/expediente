@@ -39,31 +39,6 @@ except ImportError:
             texto = texto.decode("utf-8", "replace")
         return hashlib.sha256((texto or "").strip().encode("utf-8")).hexdigest()[:12]
 
-from abertura.nomes import (
-    SecaoDasCadeiras,
-    carregar_secao_das_cadeiras,
-    resolver as resolver_nomes,
-)
-from abertura.pauta import (
-    ContextoDaSessao,
-    carregar_guardados_da_lousa,
-    ler_cartas_da_fila,
-    montar_pauta,
-)
-from abertura.roteiro import (
-    LeitorDoRoteiro,
-    ParteLida,
-    PecaDoRoteiro,
-    PedidoDeRoteiro,
-    extrair_tupla,
-    montar_roteiro as montar_roteiro_ficha,
-)
-from abertura.rotinas import (
-    FichaDeProcesso,
-    LeitorDeProcessos,
-    formatar_rotinas,
-    rotinas as carregar_rotinas,
-)
 from ajuda.servir import (
     DetalheRecusaUso,
     atender_ajuda_se_pedida,
@@ -71,8 +46,13 @@ from ajuda.servir import (
     recusar_flag,
     recusar_uso,
 )
-from postura.casa import Ligacoes, SemBanco
-from postura.lousa import lousa_do_ambiente
+from cliente_io.nomes_casa import (
+    SecaoDasCadeiras,
+    carregar_secao_das_cadeiras,
+    extrair_tupla,
+    resolver as resolver_nomes,
+)
+from cliente_io.porta_cli import SAIDA_DEPENDENCIA_AUSENTE, chamar_abertura_json
 
 try:
     from raizes import instancia
@@ -665,35 +645,6 @@ def ato_rotear(como_json: bool = False) -> int:
 
 
 # ------------------------------------------------------------------ abertura (ato: montar)
-class _LeitorDeJson:
-    def __init__(self, caminho: Path) -> None:
-        self._caminho = caminho
-
-    def processos_de_rotina(self) -> list[FichaDeProcesso]:
-        dados = json.loads(self._caminho.read_text(encoding="utf-8"))
-        lista = dados.get("processos") if isinstance(dados, dict) else dados
-        return [
-            FichaDeProcesso(
-                chave=str(item.get("chave") or ""),
-                gatilhos=item.get("gatilhos") or (),
-                produz=item.get("produz") or (),
-                classe=str(item.get("classe") or ""),
-                conteudo=str(item.get("conteudo") or ""),
-            )
-            for item in (lista or [])
-            if isinstance(item, dict)
-        ]
-
-
-def _obter_leitor_de_processos(leitor: LeitorDeProcessos | None = None) -> LeitorDeProcessos:
-    if leitor is not None:
-        return leitor
-    fixture = os.environ.get("PF_ROTINAS_FIXTURE")
-    if fixture and Path(fixture).is_file():
-        return _LeitorDeJson(Path(fixture))
-    return Ligacoes()
-
-
 def _carregar_secao_abertura(cadeira_hint: str) -> SecaoDasCadeiras:
     ab_dir = Path(os.environ["PF_ABERTURA_DIR"]) if os.environ.get("PF_ABERTURA_DIR") else None
     fixture = os.environ.get("PF_NOMES_FIXTURE") or os.environ.get("PF_SECAO_CADEIRAS")
@@ -710,233 +661,106 @@ def _carregar_secao_abertura(cadeira_hint: str) -> SecaoDasCadeiras:
     return carregar_secao_das_cadeiras(abertura_dir=ab_dir)
 
 
-class _LeitorRoteiroJson:
-    def __init__(self, caminho: Path) -> None:
-        self._caminho = caminho
-
-    def construido_de(self, roteiro: str = "porta") -> list[PecaDoRoteiro]:
-        dados = json.loads(self._caminho.read_text(encoding="utf-8"))
-        if isinstance(dados, dict) and dados.get("sem_banco"):
-            raise SemBanco(str(dados.get("erro") or "Olaria indisponível"))
-        lista = dados.get("pecas") if isinstance(dados, dict) else dados
-        saida: list[PecaDoRoteiro] = []
-        for item in (lista or []):
-            if isinstance(item, dict):
-                saida.append(PecaDoRoteiro(
-                    classe=str(item.get("classe") or ""),
-                    chave=str(item.get("chave") or ""),
-                    posicao=item.get("posicao"),
-                ))
-            elif isinstance(item, list) and item[1:]:
-                saida.append(PecaDoRoteiro(classe=str(item[0]), chave=str(item[1])))
-        return saida
-
-
-def _obter_leitor_de_roteiro(leitor: LeitorDoRoteiro | None = None) -> LeitorDoRoteiro:
-    if leitor is not None:
-        return leitor
-    fixture = os.environ.get("PF_ROTEIRO_FIXTURE")
-    if fixture and Path(fixture).is_file():
-        return _LeitorRoteiroJson(Path(fixture))
-    return Ligacoes()
-
-
-_PARTE_CLI_POR_CLASSE = {
-    "postura": "posturas",
-    "cenario": "cenario",
-    "circunstancia": "circunstancia",
-    "ritual": "ritual",
-}
-
-
-class _LeitorDeParteVerbo:
-    def _comando(
-        self, classe: str, cadeira: str, chapeu: str | None, chave: str | None
-    ) -> tuple[list[str], str, bool] | None:
-        if classe == "persona":
-            alvo = chave or cadeira
-            return ["persona", "ler", alvo, "--parte", "persona"], f"verbo:persona ler {alvo} --parte persona", False
-        if classe == "chapeu":
-            alvo_ch = chave or chapeu or ""
-            return ["persona", "ler", cadeira, "--chapeu", alvo_ch], f"verbo:persona ler {cadeira} --chapeu {alvo_ch}", False
-        if classe == "cultura":
-            return ["persona", "cultura"], "verbo:persona cultura", False
-        parte_cli = _PARTE_CLI_POR_CLASSE.get(classe)
-        if not parte_cli:
-            return None
-        com_ch = ["--chapeu", chapeu] if (chapeu and classe == "postura" and not chave) else []
-        com_chave = ["--chave", chave] if chave else []
-        cmd = ["persona", "ler", cadeira, "--parte", parte_cli, *com_ch, *com_chave, "--json"]
-        ref = (
-            f"verbo:persona ler {cadeira} --parte {parte_cli}"
-            + (f" --chapeu {chapeu}" if com_ch else "")
-            + (f" --chave {chave}" if com_chave else "")
-        )
-        return cmd, ref, True
-
-    def ler(
-        self,
-        classe: str,
-        cadeira: str,
-        chapeu: str | None,
-        *,
-        chave: str | None = None,
-    ) -> ParteLida:
-        espec = self._comando(classe, cadeira, chapeu, chave)
-        if espec is None:
-            return ParteLida(
-                ok=False,
-                conteudo="",
-                ref=f"verbo:persona ({classe})",
-                erro=f"classe '{classe}' sem leitura no verbo persona",
-            )
-        cmd, ref, usa_json = espec
-        rc, stdout, stderr = executa_verbo(cmd, cadeira)
-        if rc != 0:
-            motivo = (stderr or stdout).strip()[:200] or f"exit {rc}"
-            return ParteLida(ok=False, conteudo="", ref=ref, erro=motivo)
-        if not usa_json:
-            inst = (chave or cadeira,) if classe == "persona" else (
-                (chave or chapeu,) if (classe == "chapeu" and (chave or chapeu)) else ("da-casa",)
-            )
-            return ParteLida(ok=True, conteudo=stdout.strip(), ref=ref, instancias=inst)
-        return self._interpretar_json(classe, ref, stdout)
-
-    def _interpretar_json(self, classe: str, ref: str, stdout: str) -> ParteLida:
-        try:
-            d = json.loads(stdout)
-        except (ValueError, TypeError):
-            return ParteLida(ok=True, conteudo=stdout.strip(), ref=ref)
-        if not isinstance(d, dict):
-            return ParteLida(ok=True, conteudo=stdout.strip(), ref=ref)
-        conteudo = (d.get("conteudo") or "").strip()
-        avisos_p = tuple(str(a) for a in (d.get("avisos") or []) if a)
-        instancias: tuple[str, ...] = ()
-        if classe == "postura" and d.get("perfil"):
-            instancias = (str(d["perfil"]),)
-        elif classe == "cenario":
-            instancias = tuple(str(c) for c in (d.get("cenarios") or []) if c)
-        elif classe == "circunstancia" and d.get("circunstancia"):
-            instancias = (str(d["circunstancia"]),)
-        elif classe == "ritual" and d.get("ritual"):
-            instancias = (str(d["ritual"]),)
-        return ParteLida(
-            ok=True,
-            conteudo=conteudo,
-            ref=ref,
-            instancias=instancias,
-            avisos=avisos_p,
-        )
-
-
-def _montar_roteiro(
+def _envelopes_da_abertura_porta(
     cadeira: str,
     chapeu_slug: str | None,
+    saida: dict[str, object],
     avisos: list[str],
-    *,
-    leitor_roteiro: LeitorDoRoteiro | None = None,
-    overrides: tuple[tuple[str, str], ...] = (),
-) -> dict:
-    montado = montar_roteiro_ficha(
-        PedidoDeRoteiro(cadeira=cadeira, chapeu=chapeu_slug, overrides=overrides),
-        _obter_leitor_de_roteiro(leitor_roteiro),
-        _LeitorDeParteVerbo(),
-    )
-    for av in montado.avisos:
-        if av not in avisos:
+) -> tuple[dict, dict, dict, list[dict]]:
+    pecas_base = saida.get("pecas") if isinstance(saida.get("pecas"), dict) else {}
+    roteiro_raw = saida.get("roteiro") if isinstance(saida.get("roteiro"), dict) else {}
+    rotinas_raw = saida.get("rotinas") if isinstance(saida.get("rotinas"), dict) else {}
+    pauta_raw = saida.get("pauta") if isinstance(saida.get("pauta"), dict) else {}
+
+    for av in saida.get("avisos") or []:
+        if isinstance(av, str) and av not in avisos:
             avisos.append(av)
-    partes_servidas = [
-        {
-            **p.como_dict(),
-            "tokens": conta_tokens(p.conteudo or ""),
-            "sha": sha_servido(p.conteudo) if p.conteudo else None,
-        }
-        for p in montado.partes
-    ]
-    conteudo = montado.conteudo
-    return {
+
+    blocos_roteiro: list[str] = []
+    partes_servidas: list[dict] = []
+    for nome_p, ref_p in (
+        ("persona", f"persona:{cadeira}"),
+        ("chapeu", f"chapeu:{chapeu_slug}" if chapeu_slug else ""),
+        ("cultura", "cultura:da-casa"),
+    ):
+        txt = str(pecas_base.get(nome_p) or "").strip()
+        if txt:
+            blocos_roteiro.append(txt)
+            partes_servidas.append(
+                {
+                    "parte": nome_p,
+                    "ref": ref_p,
+                    "frescor": "fresco",
+                    "motivo": None,
+                    "conteudo": txt,
+                    "tokens": conta_tokens(txt),
+                    "sha": sha_servido(txt),
+                }
+            )
+    for p in roteiro_raw.get("partes") or []:
+        if not isinstance(p, dict):
+            continue
+        txt = str(p.get("conteudo") or "").strip()
+        if txt:
+            blocos_roteiro.append(txt)
+        partes_servidas.append(
+            {
+                **p,
+                "tokens": conta_tokens(txt),
+                "sha": sha_servido(txt) if txt else None,
+            }
+        )
+    conteudo_roteiro = "\n\n".join(blocos_roteiro)
+    env_roteiro = {
         "peca": "roteiro",
         "dono": "produto",
         "ref": f"verbo:persona ler {cadeira}" + (f" --chapeu {chapeu_slug}" if chapeu_slug else ""),
-        "sha": sha_servido(conteudo) if conteudo else None,
+        "sha": sha_servido(conteudo_roteiro) if conteudo_roteiro else None,
         "regime": "valor",
         "volatilidade": "estavel",
-        "tokens": conta_tokens(conteudo),
-        "frescor": "fresco" if conteudo else "indisponivel",
-        "motivo": None if conteudo else "roteiro vazio",
-        "conteudo": conteudo,
+        "tokens": conta_tokens(conteudo_roteiro),
+        "frescor": "fresco" if conteudo_roteiro else "indisponivel",
+        "motivo": None if conteudo_roteiro else "roteiro vazio",
+        "conteudo": conteudo_roteiro,
         "partes": partes_servidas,
     }
 
-
-def _montar_rotinas(leitor: LeitorDeProcessos, avisos: list[str]) -> tuple[dict, list[dict]]:
-    erro_banco: str | None = None
-    try:
-        servidos, recusas = carregar_rotinas(leitor)
-    except SemBanco as e:
-        servidos, recusas = [], []
-        erro_banco = str(e)[:200]
-        avisos.append(f"peça `rotinas` sem banco: {erro_banco}")
-
-    for rec in recusas:
-        avisos.append(rec.mensagem or f"processo {rec.processo} recusado: {rec.codigo}")
-
-    conteudo = formatar_rotinas(servidos)
-    recusas_dicts = [r.como_dict() for r in recusas]
-    env = {
+    conteudo_rotinas = str(rotinas_raw.get("conteudo") or "")
+    recusas_rotinas = [r for r in (rotinas_raw.get("recusas") or []) if isinstance(r, dict)]
+    env_rotinas = {
         "peca": "rotinas",
         "dono": "gestao-estrategica",
         "ref": "casa:processos_de_rotina",
-        "sha": sha_servido(conteudo) if conteudo else None,
+        "sha": sha_servido(conteudo_rotinas) if conteudo_rotinas else None,
         "regime": "valor",
         "volatilidade": "estavel",
-        "tokens": conta_tokens(conteudo),
-        "frescor": "indisponivel" if erro_banco else "fresco",
-        "motivo": erro_banco,
-        "conteudo": conteudo,
-        "processos": [p.como_dict() for p in servidos],
-        "recusas": recusas_dicts,
+        "tokens": conta_tokens(conteudo_rotinas),
+        "frescor": "fresco",
+        "motivo": None,
+        "conteudo": conteudo_rotinas,
+        "processos": [p for p in (rotinas_raw.get("processos") or []) if isinstance(p, dict)],
+        "recusas": recusas_rotinas,
     }
-    return env, recusas_dicts
 
-
-def _montar_pauta(cadeira: str, chapeu_slug: str | None, pergunta: str, avisos: list[str]) -> dict:
-    guardados, transicoes = carregar_guardados_da_lousa(
-        cadeira,
-        lousa_do_ambiente(),
-        avisos=avisos,
-    )
-
-    cartas = []
-    if _acha_bin("fila") is not None:
-        rc_fila, out_fila, _ = executa_verbo("fila ler", cadeira)
-        if rc_fila == 0:
-            cartas = ler_cartas_da_fila(out_fila)
-
-    sessao_ctx = ContextoDaSessao(
-        cadeira=cadeira,
-        chapeu=chapeu_slug,
-        turno=pergunta,
-        transicoes_de_card=transicoes,
-    )
-    pauta = montar_pauta(guardados, cartas, sessao_ctx)
-    return {
+    conteudo_pauta = str(pauta_raw.get("conteudo") or "")
+    env_pauta = {
         "peca": "pauta",
         "dono": "gestao-estrategica",
         "ref": "lousa + fila ler",
-        "sha": sha_servido(pauta.conteudo) if pauta.conteudo else None,
+        "sha": sha_servido(conteudo_pauta) if conteudo_pauta else None,
         "regime": "valor",
         "volatilidade": "volatil",
-        "tokens": conta_tokens(pauta.conteudo),
+        "tokens": conta_tokens(conteudo_pauta),
         "frescor": "fresco",
         "motivo": None,
-        "conteudo": pauta.conteudo,
-        "turno": pauta.turno,
-        "guardados": [g.como_dict() for g in pauta.guardados],
-        "total_guardados": pauta.total_guardados,
-        "fora_da_ocasiao": pauta.fora_da_ocasiao,
-        "cartas": [c.como_dict() for c in pauta.cartas],
+        "conteudo": conteudo_pauta,
+        "turno": pauta_raw.get("turno"),
+        "guardados": [],
+        "total_guardados": int(pauta_raw.get("total_guardados") or 0),
+        "fora_da_ocasiao": int(pauta_raw.get("fora_da_ocasiao") or 0),
+        "cartas": [],
     }
+    return env_roteiro, env_rotinas, env_pauta, recusas_rotinas
 
 
 def _abrir_sessao_se_ausente(cadeira: str) -> tuple[str | None, str | None, dict | None]:
@@ -985,7 +809,7 @@ def ato_montar(cadeira_arg: str | None = None, chapeu_forcado: str | None = None
                sem_acervo: bool = False, como_json: bool = False,
                perfil: str = "cadeira", modo: str | None = None,
                regua: list[str] | None = None,
-               leitor_processos: LeitorDeProcessos | None = None) -> int:
+               leitor_processos: object | None = None) -> int:
     if perfil != "cadeira" or modo or regua:
         return ato_montar_cadeirinha(cadeira_arg, chapeu_forcado, modo, regua, perfil, sem_acervo,
                                      como_json)
@@ -1053,10 +877,20 @@ def ato_montar(cadeira_arg: str | None = None, chapeu_forcado: str | None = None
     roteador_info = ({"via": via_chapeu, "slug": chapeu_slug, "acertos": {}, "motivo": motivo_rot}
                      if chapeu_slug else None)
 
-    env_roteiro = _montar_roteiro(cadeira, chapeu_slug, avisos, overrides=overrides_tupla)
-    leitor = _obter_leitor_de_processos(leitor_processos)
-    env_rotinas, recusas_rotinas = _montar_rotinas(leitor, avisos)
-    env_pauta = _montar_pauta(cadeira, chapeu_slug, pergunta, avisos)
+    entrada_porta: dict[str, object] = {
+        "cadeira": cadeira,
+        "pergunta": pergunta,
+    }
+    if chapeu_slug:
+        entrada_porta["chapeu"] = chapeu_slug
+    saida_porta, rc_porta = chamar_abertura_json("abrir", entrada_porta)
+    if rc_porta == SAIDA_DEPENDENCIA_AUSENTE:
+        return _erro(str(saida_porta.get("erro") or "release de platafirma-porta indisponível"), 3, como_json)
+    if rc_porta != 0 or not saida_porta.get("ok"):
+        return _erro(str(saida_porta.get("erro") or "falha ao montar abertura"), rc_porta or 2, como_json)
+    env_roteiro, env_rotinas, env_pauta, recusas_rotinas = _envelopes_da_abertura_porta(
+        cadeira, chapeu_slug, saida_porta, avisos
+    )
 
     servidas = [env_roteiro, env_rotinas, env_pauta]
 

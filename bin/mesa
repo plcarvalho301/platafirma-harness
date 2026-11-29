@@ -29,7 +29,6 @@ from pathlib import Path
 _REPO_REAL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_REAL / "lib"))
 
-from abertura.pauta import ler_estados_de_cards, sanear_itens_da_lousa
 from ajuda.servir import (
     DetalheRecusaUso,
     atender_ajuda_se_pedida,
@@ -37,7 +36,7 @@ from ajuda.servir import (
     recusar_flag,
     recusar_uso,
 )
-from postura.lousa import (
+from cliente_io.lousa import (
     TETO_CORPO_CHARS,
     CorpoExcedido,
     EdicaoDeCorpo,
@@ -48,8 +47,10 @@ from postura.lousa import (
     agora_iso,
     chave_item_trabalho,
     editar_corpo,
+    ler_estados_de_cards,
     lousa_do_ambiente,
     normalizar_card,
+    sanear_itens_da_lousa,
     validar_teto_corpo,
 )
 

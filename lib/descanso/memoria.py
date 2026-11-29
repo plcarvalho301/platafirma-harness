@@ -19,7 +19,7 @@ _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-from postura.lousa import Fora, Lousa  # noqa: E402
+from cliente_io.lousa import Fora, Lousa  # noqa: E402
 
 __all__ = ["Fora", "Valkey", "Fixtura", "memoria_do_ambiente", "chave_da_sessao"]
 

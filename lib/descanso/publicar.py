@@ -91,13 +91,21 @@ class FicharioFixtura:
 
 
 class FicharioCasa:
-    """casa.ficha no banco da casa (casa-db), só leitura."""
+    """casa.ficha no banco da casa (casa-db), só leitura via Retrato (política 0012)."""
 
     def existentes(self, chaves: list[str]) -> set[str]:
-        from postura.casa import Ligacoes, SemBanco
+        if not chaves:
+            return set()
+        from cliente_io import Recusa, Retrato
+
         try:
-            return Ligacoes().fichas_existentes(chaves)
-        except SemBanco as erro:
+            with Retrato() as r:
+                linhas = r.consultar(
+                    "SELECT chave_humana FROM casa.ficha WHERE chave_humana = ANY($1::text[])",
+                    list(chaves),
+                )
+            return {str(ln["chave_humana"]) for ln in linhas if ln.get("chave_humana")}
+        except Recusa as erro:
             raise SemDestino(f"o fichário não respondeu para conferir as chaves: {erro}") from None
 
 

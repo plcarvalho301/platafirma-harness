@@ -83,5 +83,12 @@ testes/test_escrita_casa.py | migrado: platafirma-leitor-escritor@testes/test_es
 testes/test_ato_ler_contrato.py | migrado: platafirma-leitor-escritor@testes/test_ato_ler_contrato.py
 testes/test_leitura_banco_4467.py | migrado: platafirma-leitor-escritor@testes/test_leitura_banco_4467.py
 testes/test_olaria_erros_dt1428.py | migrado: platafirma-leitor-escritor@testes/test_olaria_erros_dt1428.py
+# Extração de abertura e postura para platafirma-porta (#4515, t3) e retirada do fóssil bin/monta-sessao.
+lib/abertura/ | migrado: platafirma-porta@lib/abertura/ (história preservada); expediente e metrica abertura chamam python -m abertura em current/porta/lib por cliente_io/porta_cli.py, e nomes de cadeiras se leem por cliente_io/nomes_casa.py
+lib/postura/ | migrado: platafirma-porta@lib/postura/ (história preservada); persona chama python -m postura.atos em current/porta/lib por cliente_io/porta_cli.py, e a lousa de trabalho fala Valkey por cliente_io/lousa.py
+bin/monta-sessao | sai: script legado sobre abertura/ da casa velha (#4515, t3); substituído por platafirma-porta@lib/abertura e bin/expediente montar
+controle/tests/test_contrato_monta_sessao.py | sai: testava bin/monta-sessao sobre abertura/ da casa velha; substituído por platafirma-porta@porta/tests/test_abertura_e_cabecalho.py e platafirma-porta@testes/test_abertura_tronco.py
+controle/tests/test_abertura_tronco.py | migrado: platafirma-porta@testes/test_abertura_tronco.py
+testes/apoio/abertura/ | sai: stubs de teste da abertura antiga; substituídos pelos testes herméticos em platafirma-porta@testes/
 testes/test_dts_1412_1415_1419_1497.py | migrado: platafirma-leitor-escritor@testes/test_dts_1412_1415_1419_1497.py
 controle/tests/test_contrato_proximo_saida_1.py | dividido: moradas, resolvedor e mapa em platafirma-leitor-escritor@testes/test_contrato_proximo_saida_1.py; a busca que executa cada proximo em controle/tests/test_proximo_saida_1_busca.py

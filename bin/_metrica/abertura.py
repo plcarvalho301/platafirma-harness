@@ -34,7 +34,8 @@ LIB_DIR = RAIZ / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from abertura import __main__ as abertura_cli  # noqa: E402
+from cliente_io.nomes_casa import SecaoDasCadeiras, raiz_casa_padrao  # noqa: E402
+from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
 
 TOKENIZADOR = (
     os.environ.get("PLATAFIRMA_TOKENIZADOR")
@@ -81,14 +82,15 @@ def conta_tokens(texto: str) -> int:
 
 
 def _base_casa() -> Path:
-    return abertura_cli._raiz_casa_padrao({})
+    return raiz_casa_padrao()
 
 
 def _listar_cadeiras(base: Path) -> tuple[list[str], str | None]:
     pasta_personas = base / "instancias" / "persona"
     if not pasta_personas.is_dir():
         return [], f"morada nao publicada: nao existe {pasta_personas}"
-    secao, slugs = abertura_cli._carregar_secao_cadeiras(base)
+    slugs = [arq.stem for arq in sorted(pasta_personas.glob("*.md"))]
+    secao = SecaoDasCadeiras.de_pasta(base)
     cadeiras = sorted(secao.cadeiras.keys()) or sorted(slugs)
     if not cadeiras:
         return [], f"morada nao publicada: nenhuma persona encontrada em {pasta_personas}"
@@ -166,10 +168,11 @@ def conta_cadeira(cadeira: str, chapeu: str | None = None, base: Path | None = N
     if chapeu:
         entrada["chapeu"] = chapeu
 
-    saida, rc = abertura_cli._ato_abrir(entrada)
+    saida, rc = chamar_abertura_json("abrir", entrada, env_extra={"PF_CASA_RAIZ": str(raiz)})
     if rc != 0 or not saida.get("ok"):
         codigo = str(saida.get("codigo") or "")
-        dep_ausente = codigo in {
+        dep_ausente = rc == 3 or codigo in {
+            "porta-indisponivel",
             "cultura-ausente",
             "tabela-harnesses-invalida",
             "registro-verbos-invalido",

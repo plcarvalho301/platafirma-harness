@@ -666,7 +666,7 @@ def _chapeus_da_cadeira(cadeira: str) -> list[str]:
     casa = Path(os.environ.get("PF_CASA_RAIZ") or str(raizes.release() / "casa"))
     if (casa / "instancias" / "persona").is_dir():
         try:
-            from abertura.nomes import SecaoDasCadeiras  # noqa: PLC0415
+            from cliente_io.nomes_casa import SecaoDasCadeiras  # noqa: PLC0415
             secao = SecaoDasCadeiras.de_pasta(casa)
             cad = secao.cadeiras.get(cadeira)
             if cad:

@@ -14,8 +14,6 @@
 tests/test_acervo_ajuda_balde.py | bin/acervo
 tests/test_contrato_conferir.py | bin/conferir bin/_conferir/** bin/_release/conferir/** skills/**
 tests/test_contrato_infra.py | bin/conferir bin/infra bin/_infra/** bin/_release/**
-tests/test_contrato_monta_sessao.py | bin/monta-sessao bin/_expediente/** lib/abertura/** registro/** recuperacao/**
-tests/test_abertura_tronco.py | lib/abertura/**
 tests/test_contrato_diagrama.py | bin/lint bin/_lint/** lib/diagrama/**
 tests/test_contrato_repo_bancada.py | bin/repo
 tests/test_contrato_repo_lock.py | bin/repo venvs/**
@@ -33,7 +31,7 @@ tests/test_contrato_acesso.py | bin/acesso bin/_acesso/**
 tests/test_contrato_acervo.py | bin/acervo bin/_acervo/**
 tests/test_contrato_organizacao.py | bin/lint bin/_lint/** docs/**
 tests/test_contrato_release_migrar.py | bin/release bin/_release/**
-tests/test_contrato_metrica_abertura.py | bin/metrica bin/_metrica/** bin/monta-sessao
+tests/test_contrato_metrica_abertura.py | bin/metrica bin/_metrica/** lib/cliente_io/porta_cli.py lib/cliente_io/nomes_casa.py
 tests/test_contrato_metrica_abertura_tudo.py | bin/metrica bin/_metrica/** controle/tests/test_contrato_metrica_abertura.py
 tests/test_contrato_acervo_topologia.py | bin/acervo bin/_acervo/**
 tests/test_contrato_seg_segredo.py | bin/seg bin/acervo bin/_acervo/**
@@ -63,7 +61,7 @@ testes/test_gerar_vista_alcance.py | lib/vista_alcance/** lib/projecoes/** bin/r
 testes/test_politica_0012.py | lib/projecoes/** lib/terceiros_olaria.py lib/vista_alcance/** lib/pipelines/** lib/ajuda/** lib/topologia.py lib/cliente_io/** bin/_acervo/** bin/_release/** bin/_ops/_release_lib.sh borda/**
 tests/test_contrato_ontologia_remendo.py | bin/ontologia bin/_olaria/**
 tests/test_contrato_ontologia_ajuda.py | bin/ontologia bin/casa bin/_olaria/**
-tests/test_dts_clientes_servicos.py | bin/automacao lib/postura/casa.py lib/postura/composicao.py lib/descanso/publicar.py
+tests/test_dts_clientes_servicos.py | bin/automacao lib/descanso/publicar.py
 testes/test_expurgar_fosseis_4456.py | bin/release bin/_release/expurgo
 tests/test_pesquisar_despachante.py | bin/pesquisar
 tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** lib/projecoes/**
@@ -99,7 +97,7 @@ testes/test_fronteira_tres_stacks.py | lib/cliente_io/** lib/busca/catalogo_db.p
 testes/test_dts_1403_1507_1508_1509.py | bin/tarefas registro/verbos/tarefas.yaml bin/_olaria/__main__.py
 testes/test_dts_1511_1513_1514.py | bin/tarefas registro/verbos/tarefas.yaml
 testes/test_dts_1358_1359_1363_1379.py | bin/repo hooks/pre-push bin/_lint/card.py pesquisa/prazo.py pesquisa/extrator.py
-tests/test_dts_1397_1400.py | lib/abertura/__main__.py bin/repo
+tests/test_dts_1397_1400.py | bin/repo
 testes/test_dts_1385_1387_1389.py | bin/_lint/card.py bin/_olaria/__main__.py bin/_ops/arvore_segura.py bin/_ops/_release_lib.sh bin/_ops/ler-arvore-da-release.sh bin/_ops/listar-arvore-da-release.sh bin/repo
 testes/test_cada_guarda_barra.py | lib/suite/** lib/verificador/executores/** bin/_lint/** registro/gabaritos/**
 testes/test_composicao_harness.py | lib/**

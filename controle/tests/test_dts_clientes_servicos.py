@@ -16,8 +16,6 @@ if str(RAIZ / "lib") not in sys.path:
     sys.path.insert(0, str(RAIZ / "lib"))
 
 from descanso.publicar import GravadorEventos, Mensagem, Recusada
-from postura import casa as postura_casa
-from postura import composicao as postura_composicao
 
 
 def _carregar_automacao():
@@ -100,55 +98,6 @@ def test_dt1398_automacao_mapeia_401_para_3_e_403_para_4(monkeypatch, http_code,
     with pytest.raises(mod.Falha) as exc:
         mod._chama("GET", "/acervo/automacoes")
     assert exc.value.codigo == exit_esperado
-
-
-# --- DT #1404: postura/casa lê credencial do armário e aviso nomeia banco da ontologia da casa ----
-
-
-def test_dt1404_postura_casa_dsn_le_credencial_do_armario(tmp_path):
-    inst, release = _montar_armario(
-        tmp_path,
-        [("harness/CASA_LEITOR_PORTA_PASSWORD", "segredos/harness/CASA_LEITOR_PORTA_PASSWORD", "s3nha/segura")],
-    )
-    dsn = postura_casa._dsn({
-        "PLATAFIRMA_INSTANCIA": str(inst),
-        "PLATAFIRMA_RELEASE": str(release),
-    })
-    assert dsn == "postgresql://casa_leitor_porta:s3nha%2Fsegura@127.0.0.1:5439/casa"
-
-
-def test_dt1404_postura_casa_dsn_respeita_env_explicito(tmp_path):
-    inst, release = _montar_armario(
-        tmp_path,
-        [("harness/CASA_LEITOR_PORTA_PASSWORD", "segredos/harness/CASA_LEITOR_PORTA_PASSWORD", "do-armario")],
-    )
-    dsn = postura_casa._dsn({
-        "PLATAFIRMA_INSTANCIA": str(inst),
-        "PLATAFIRMA_RELEASE": str(release),
-        "CASA_PG_USER": "outro_user",
-        "CASA_PG_PASSWORD": "senha-env",
-    })
-    assert dsn == "postgresql://outro_user:senha-env@127.0.0.1:5439/casa"
-
-
-def test_dt1404_aviso_nomeia_banco_da_ontologia_da_casa(tmp_path):
-    persona_dir = tmp_path / "instancias" / "persona"
-    persona_dir.mkdir(parents=True)
-    (persona_dir / "engenharia.md").write_text(
-        "# Gabriel\n\nPostura preferencial: construtivo\n",
-        encoding="utf-8",
-    )
-
-    class _LigacoesFora:
-        def perfil(self, cadeira: str) -> str | None:
-            raise postura_casa.SemBanco("OperationalError: connection refused")
-
-    avisos: list[str] = []
-    perfil = postura_composicao.perfil_da_persona(tmp_path, "engenharia", _LigacoesFora(), avisos)
-    assert perfil == "construtivo"
-    assert len(avisos) == 1
-    assert "banco da ontologia da casa fora" in avisos[0]
-    assert "banco do acervo" not in avisos[0]
 
 
 # --- DT #1377: GravadorEventos inclui recusados[] no HTTP 422 -------------------------------------
