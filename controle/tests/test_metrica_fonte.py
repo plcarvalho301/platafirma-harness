@@ -640,7 +640,10 @@ def test_turnos_serie_sem_turno_fonte_e_contrato_violado_e_nao_sai_numero(monkey
 def test_turnos_recusa_o_que_nao_filtra_com_exit_2_e_o_caminho(monkeypatch, capsys, args):
     api = ApiFalsa(erro=AssertionError("uso errado não toca a API"))
     codigo, saida, err = roda(monkeypatch, capsys, api, "turnos", "2026-10-07", *args)
-    assert codigo == 2 and saida == "" and err.startswith("erro: metrica") and "corrija:" in err
+    linhas = [ln for ln in err.splitlines() if ln.strip()]
+    assert codigo == 2 and saida == "" and len(linhas) == 1
+    rec = json.loads(linhas[0])["erro"]
+    assert rec["proximo"] == "metrica turnos --help"
 
 
 # --- os atos do bruto, e as recusas ---------------------------------------------------------------
@@ -665,7 +668,10 @@ def test_comportamento_diz_fonte_bruto_no_json_e_no_texto(monkeypatch, capsys, t
 @pytest.mark.parametrize("ato", ["eventos", "ate-acerto", "tateio", "casos", "comportamento"])
 def test_fonte_particao_nos_atos_do_bruto_e_exit_2_com_o_caminho(monkeypatch, capsys, ato):
     codigo, saida, err = roda(monkeypatch, capsys, ApiFalsa(), ato, DIA, "--fonte", "particao")
-    assert codigo == 2 and saida == "" and "a particao nao leva" in err and f"metrica {ato}" in err and "corrija:" in err
+    linhas = [ln for ln in err.splitlines() if ln.strip()]
+    assert codigo == 2 and saida == "" and len(linhas) == 1
+    rec = json.loads(linhas[0])["erro"]
+    assert "a particao nao leva" in rec["cura"] and f"metrica {ato}" in rec["cura"]
 
 
 def test_fonte_desconhecida_e_por_fora_de_turnos_sao_exit_2(monkeypatch, capsys):

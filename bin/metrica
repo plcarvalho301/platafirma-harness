@@ -1344,9 +1344,6 @@ exit: 0 ok · 1 so em investigar: nenhuma linha casa · 2 uso invalido · 3 a pa
 
 
 def erro_gracioso(oque, correcoes, codigo, *, ato=""):
-    sys.stderr.write(f"erro: {oque}\ncorrija:\n")
-    for linha in correcoes:
-        sys.stderr.write(f"  {linha}\n")
     if codigo == 2:
         ato_cand = ato or _ATO_ATUAL
         if not ato_cand:
@@ -1366,6 +1363,10 @@ def erro_gracioso(oque, correcoes, codigo, *, ato=""):
             ),
         )
         _escrever_recusa_lista([rec])
+        return codigo
+    sys.stderr.write(f"erro: {oque}\ncorrija:\n")
+    for linha in correcoes:
+        sys.stderr.write(f"  {linha}\n")
     return codigo
 
 
@@ -1512,11 +1513,7 @@ def main(argv):
         return rc_ajuda
     ato = argv[1]
     if ato not in ATOS:
-        return recusar_ato(
-            VERBO,
-            ato,
-            diagnostico=f"erro: {VERBO}: ato desconhecido '{ato}'\ncorrija:\n  os atos: {', '.join(ATOS)}",
-        )
+        return recusar_ato(VERBO, ato)
     _ATO_ATUAL = ato
 
     if ato in ("fitas", "documentos"):
@@ -1565,12 +1562,7 @@ def main(argv):
     if _sobra:
         extra = _sobra[0]
         if extra.startswith("-"):
-            return recusar_flag(
-                VERBO,
-                ato,
-                extra,
-                diagnostico=f"erro: {VERBO} {ato}: opção desconhecida '{extra}'\ncorrija:\n  consulte {VERBO} {ato} --help",
-            )
+            return recusar_flag(VERBO, ato, extra)
         return erro_gracioso(f"{VERBO} {ato}: argumento extra '{extra}'", [f"{VERBO} {ato} --help"], 2, ato=ato)
 
     # Data LOCAL, e nao UTC: o nome do arquivo do dia e escrito pelo lib/oplog com a data
@@ -1744,14 +1736,13 @@ def main(argv):
                  f"no bruto: {VERBO} {ato} ... --fonte bruto"], 2)
         if na_particao:
             return _da_particao(ato, args, dias, rotulo, dia, hoje)
+        motivo_nao_particao = "pede --sessao/--azp" if pede_identidade else "so tem o dia aberto"
         if args.latencia:
-            return erro_gracioso(f"{VERBO} verbos: --latencia le a particao (D5.7), e a janela {rotulo} so tem o "
-                                 f"dia aberto ou pede --sessao/--azp",
+            return erro_gracioso(f"{VERBO} verbos: --latencia le a particao (D5.7), e a janela {rotulo} {motivo_nao_particao}",
                                  [f"uma janela com dia fechado: {VERBO} verbos --desde AAAA-MM-DD --ate <ontem> --latencia",
                                   f"o dur_ms de cada giro de hoje: {VERBO} eventos --tipo giro"], 2)
         if args.bytes:
-            return erro_gracioso(f"{VERBO} verbos: --bytes le a particao (D5.7), e a janela {rotulo} so tem o "
-                                 f"dia aberto ou pede --sessao/--azp",
+            return erro_gracioso(f"{VERBO} verbos: --bytes le a particao (D5.7), e a janela {rotulo} {motivo_nao_particao}",
                                  [f"uma janela com dia fechado: {VERBO} verbos --desde AAAA-MM-DD --ate <ontem> --bytes"], 2)
 
     fonte = FonteJsonl()

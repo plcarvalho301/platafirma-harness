@@ -473,10 +473,38 @@ def _marca_encerrada(sids: list[str]) -> None:
 
 
 # ------------------------------------------------------------------ ato: ver
+def _recusar_uso_sessao(ato: str, codigo: str, onde: str, recebido: str, regra: str, cura: str) -> int:
+    _lib_ajuda = str(_REPO_REAL / "lib")
+    if _lib_ajuda not in sys.path:
+        sys.path.insert(0, _lib_ajuda)
+    from ajuda.servir import DetalheRecusaUso, recusar_uso  # noqa: PLC0415
+
+    return recusar_uso(
+        "sessao",
+        ato,
+        DetalheRecusaUso(
+            codigo=codigo,
+            onde=onde,
+            recebido=recebido or "(ausente)",
+            regra=regra,
+            cura=cura,
+        ),
+    )
+
+
 def ato_ver(sessao_id: str, saida: Saida) -> int:
     sid = _uuid_valido(sessao_id)
     if not sid:
-        return saida.erro("uso: sessao ver <sessao_id> — <sessao_id> e um uuid RFC-4122", 2)
+        if saida.json:
+            return saida.erro("uso: sessao ver <sessao_id> — <sessao_id> e um uuid RFC-4122", 2)
+        return _recusar_uso_sessao(
+            "ver",
+            "uuid-invalido",
+            "sessao ver <sessao_id>",
+            sessao_id,
+            "sessao ver exige <sessao_id> em formato UUID RFC-4122",
+            "Passe um UUID RFC-4122 válido ou liste as sessões vivas com `sessao listar`.",
+        )
     rc_mem, motivo = _msgmem()
     if rc_mem is None:
         return saida.erro(_cura_msgmem(motivo), 3)
@@ -573,7 +601,16 @@ def ato_listar(cadeira: str | None, saida: Saida) -> int:
 def ato_encerrar(sessao_id: str, saida: Saida) -> int:
     sid = _uuid_valido(sessao_id)
     if not sid:
-        return saida.erro("uso: sessao encerrar <sessao_id> — <sessao_id> e um uuid RFC-4122", 2)
+        if saida.json:
+            return saida.erro("uso: sessao encerrar <sessao_id> — <sessao_id> e um uuid RFC-4122", 2)
+        return _recusar_uso_sessao(
+            "encerrar",
+            "uuid-invalido",
+            "sessao encerrar <sessao_id>",
+            sessao_id,
+            "sessao encerrar exige <sessao_id> em formato UUID RFC-4122",
+            "Passe um UUID RFC-4122 válido ou liste as sessões vivas com `sessao listar`.",
+        )
     rc_mem, motivo = _msgmem()
     if rc_mem is None:
         return saida.erro(_cura_msgmem(motivo), 3)

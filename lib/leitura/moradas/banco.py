@@ -431,8 +431,17 @@ class AdaptadorBanco:
     @staticmethod
     def _ler_vista_acervo(cur: Any, alvo: AlvoResolvido, sql: str) -> tuple[str, str]:
         slug = alvo.chave_canonica.split(":", 1)[1] if ":" in alvo.chave_canonica else alvo.chave_canonica
-        cur.execute(sql, (slug,))
-        row = cur.fetchone()
+        try:
+            cur.execute(sql, (slug,))
+            row = cur.fetchone()
+        except Exception as exc:  # noqa: BLE001
+            sqlstate = str(getattr(exc, "sqlstate", "") or "")
+            nome = type(exc).__name__.lower()
+            msg = str(exc).lower()
+            if sqlstate == "42P01" or "undefinedtable" in nome or "does not exist" in msg:
+                row = None
+            else:
+                raise
         if row is None:
             res_prox = resolver_saida_1(
                 "ler",
