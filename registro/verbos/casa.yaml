@@ -38,7 +38,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa criar verbo novo.yaml"
+    exemplo: "casa criar capacidade novo.yaml"
 
   - nome: trocar
     ato_catalogo: escrever
@@ -52,7 +52,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa trocar verbo busca <versao> busca.yaml"
+    exemplo: "casa trocar capacidade arquitetura <versao> arquitetura.yaml"
 
   - nome: recompor
     ato_catalogo: escrever
@@ -91,7 +91,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo em JSON
-    exemplo: "casa renomear verbo antigo novo"
+    exemplo: "casa renomear capacidade antigo novo"
 
   - nome: apagar
     ato_catalogo: apagar
@@ -106,7 +106,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo em JSON
-    exemplo: "casa apagar verbo obsoleto \"removido na story\""
+    exemplo: "casa apagar capacidade obsoleto \"removido na story\""
 
   - nome: nomes
     ato_catalogo: escrever
@@ -148,8 +148,8 @@ operacoes:
     exemplo: "casa verificar"
 
 exemplos:
-  - "casa criar verbo novo.yaml"
-  - "casa --help verbo"
+  - "casa criar capacidade novo.yaml"
+  - "casa --help capacidade"
 
 variantes_flag:
   --fornada: "--pedido"

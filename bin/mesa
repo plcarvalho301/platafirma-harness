@@ -107,7 +107,20 @@ def _parsear_e_cadeira(parser: argparse.ArgumentParser, argv: list[str]) -> tupl
         return None, "", recusar_uso("mesa", ato, DetalheRecusaUso(recebido=sobra[0]))
     cadeira = (args.cadeira or os.environ.get("PF_CADEIRA") or "").strip()
     if not cadeira:
-        rc = _erro("sem cadeira: informe --cadeira ou PF_CADEIRA", 2, como_json=bool(args.como_json))
+        if args.como_json:
+            rc = _erro("sem cadeira: informe --cadeira ou PF_CADEIRA", 2, como_json=True)
+            return None, "", rc
+        rc = recusar_uso(
+            "mesa",
+            ato,
+            DetalheRecusaUso(
+                codigo="cadeira-ausente",
+                onde=f"mesa {ato}",
+                recebido="(ausente)",
+                regra=f"mesa {ato} exige --cadeira ou PF_CADEIRA",
+                cura="Informe --cadeira <slug> ou abra a sessão com monta_sessao.",
+            ),
+        )
         return None, "", rc
     return args, cadeira, 0
 
@@ -402,7 +415,17 @@ def _ato_corpo(argv: list[str]) -> int:
 
     chave_alvo = _extrair_chave_alvo(args)
     if not chave_alvo:
-        return _erro("informe a chave, --card ou --turno do item cujo corpo vai editar", 2, como_json=como_json)
+        return recusar_uso(
+            "mesa",
+            "corpo",
+            DetalheRecusaUso(
+                codigo="argumento-ausente",
+                onde="mesa corpo",
+                recebido="(ausente)",
+                regra="mesa corpo exige a chave, --card ou --turno do item cujo corpo vai editar",
+                cura="Informe a chave, --card ou --turno do item (ex.: `mesa corpo card:123 --anexar ...`).",
+            ),
+        )
 
     lousa = lousa_do_ambiente()
     try:
@@ -450,7 +473,17 @@ def _ato_fez(argv: list[str]) -> int:
 
     chave_alvo = _extrair_chave_alvo(args)
     if not chave_alvo:
-        return _erro("informe a chave, --card ou --turno do item feito", 2, como_json=como_json)
+        return recusar_uso(
+            "mesa",
+            "fez",
+            DetalheRecusaUso(
+                codigo="argumento-ausente",
+                onde="mesa fez",
+                recebido="(ausente)",
+                regra="mesa fez exige a chave, --card ou --turno do item feito",
+                cura="Informe a chave, --card ou --turno do item concluído (ex.: `mesa fez card:123`).",
+            ),
+        )
 
     try:
         removido = lousa_do_ambiente().apagar_trabalho(cadeira, chave_alvo)

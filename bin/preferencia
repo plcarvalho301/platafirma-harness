@@ -132,11 +132,21 @@ def _sujeito() -> str:
     return s
 
 
-def _preferencia_valida(nome: str) -> str:
+def _preferencia_valida(nome: str, ato: str = "ler") -> str:
     if nome not in VOCABULARIO:
-        sys.stderr.write(f"preferencia: '{nome}' não é preferência conhecida; hoje: "
-                         f"{', '.join(sorted(VOCABULARIO))}\n")
-        sys.exit(EXIT_USO)
+        validas = ", ".join(sorted(VOCABULARIO))
+        rc = recusar_uso(
+            "preferencia",
+            ato,
+            DetalheRecusaUso(
+                codigo="preferencia-desconhecida",
+                onde=f"preferencia {ato} <preferencia>",
+                recebido=nome,
+                regra=f"A preferência precisa pertencer ao vocabulário declarado ({validas}).",
+                cura=f"Use uma preferência válida: {validas}.",
+            ),
+        )
+        sys.exit(rc)
     return nome
 
 
@@ -146,7 +156,7 @@ def _banco_mudo(e: BancoMudo) -> None:
 
 
 def ato_ler(args: argparse.Namespace) -> int:
-    preferencia = _preferencia_valida(args.preferencia)
+    preferencia = _preferencia_valida(args.preferencia, "ler")
     sujeito = _sujeito()
     try:
         valor = le_do_banco(sujeito, preferencia)
@@ -168,11 +178,21 @@ def ato_ler(args: argparse.Namespace) -> int:
 
 
 def ato_escrever(args: argparse.Namespace) -> int:
-    preferencia = _preferencia_valida(args.preferencia)
+    preferencia = _preferencia_valida(args.preferencia, "escrever")
     if args.valor not in VOCABULARIO[preferencia]:
-        sys.stderr.write(f"preferencia: '{args.valor}' fora do vocabulário de {preferencia}; "
-                         f"vale: {', '.join(VOCABULARIO[preferencia])}\n")
-        sys.exit(EXIT_USO)
+        valores = ", ".join(VOCABULARIO[preferencia])
+        rc = recusar_uso(
+            "preferencia",
+            "escrever",
+            DetalheRecusaUso(
+                codigo="valor-fora-do-vocabulario",
+                onde=f"preferencia escrever {preferencia} <valor>",
+                recebido=args.valor,
+                regra=f"O valor de '{preferencia}' precisa pertencer ao vocabulário ({valores}).",
+                cura=f"Use um dos valores aceitos: {valores}.",
+            ),
+        )
+        sys.exit(rc)
     sujeito = _sujeito()
     try:
         anterior = grava_no_banco(sujeito, preferencia, args.valor)

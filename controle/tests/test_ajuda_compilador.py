@@ -231,13 +231,22 @@ def test_consultar_fichario_olaria_passa_nome_e_ambiente_ao_segredo(monkeypatch:
     from ajuda.gerar import consultar_fichario_olaria
 
     chamadas: list[tuple[str, str]] = []
+    chamadas_ajuda: list[str] = []
 
     def _ler_falso(base_url: str, segredo: str, classe: str, prazo_s: float) -> tuple[str, dict[str, dict[str, str]]]:
         assert segredo == "chave-teste"
         chamadas.append((base_url, classe))
         return "fornada-123", {f"x-{classe}": {"chave": f"{classe}:x-{classe}"}}
 
+    def _ler_ajuda_falso(base_url: str, segredo: str, prazo_s: float) -> dict[str, object]:
+        assert segredo == "chave-teste"
+        chamadas_ajuda.append(base_url)
+        return {"envelope": ["classes", "fichas"], "classes": {"capacidade": []}}
+
     monkeypatch.setattr("ajuda.gerar._ler_classe_olaria", _ler_falso)
+    monkeypatch.setattr("ajuda.gerar._ler_ajuda_olaria", _ler_ajuda_falso)
     dados = consultar_fichario_olaria({"OLARIA_CHAVE": "chave-teste", "OLARIA_URL": "http://127.0.0.1:8103"})
     assert dados.fornada == "fornada-123"
     assert [c for _, c in chamadas] == ["verbo", "ato", "gatilho"]
+    assert chamadas_ajuda == ["http://127.0.0.1:8103"]
+    assert dados.esquema_classes == {"envelope": ["classes", "fichas"], "classes": {"capacidade": []}}
