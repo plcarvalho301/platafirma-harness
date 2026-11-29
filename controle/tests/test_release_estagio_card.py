@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "bin" / "release"
+SCRIPT = REPO_ROOT / "bin" / "ops"
 
 LOCK_SEM_DEP = "# fixture: venv vazio, sem dependência\n"
 URL_FAKE = "https://github.com/exemplo/fixture.git"

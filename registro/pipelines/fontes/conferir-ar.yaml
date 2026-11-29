@@ -1,5 +1,5 @@
 pipeline: "conferir-ar"
-entra_por: "release"
+entra_por: "ops"
 parametros:
   - nome: "familia"
     tipo: "texto"

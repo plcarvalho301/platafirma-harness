@@ -193,12 +193,12 @@ verbos:
       casca: {}
   release:
     descricao: >-
-      opera a release, o que está no ar · use para: «que versão está no ar e desde quando?»;
-      promover release, «sobe isso», «promove»; expurgar fósseis da release; ler e procurar
-      arquivo como está servido · atos: estado (leitura, operacao), listar (leitura, operacao),
-      ler (leitura, operacao), procurar (leitura, operacao), conferir (leitura, operacao),
-      telas (leitura, operacao), promover (escrita, operacao), expurgar (escrita, operacao),
-      migrar (escrita, operacao), despachar (escrita, operacao)
+      variante de transição do verbo ops para release (leituras avisam o sucessor, escritas saem
+      2 apontando ops) · use para: compatibilidade de leitura da release; prefira ops · atos:
+      estado (leitura, operacao), listar (leitura, operacao), ler (leitura, operacao), procurar
+      (leitura, operacao), conferir (leitura, operacao), telas (leitura, operacao), promover
+      (escrita, operacao), expurgar (escrita, operacao), migrar (escrita, operacao), despachar
+      (escrita, operacao)
     faces:
       casca: {}
   repo:

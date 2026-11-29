@@ -184,7 +184,7 @@ def test_bin_release_serve_degraus_e_recusas_sem_duplicidade() -> None:
     r_verbo = subprocess.run([str(bin_rel), "--help"], capture_output=True, text=True, env=env, timeout=10, check=False)
     assert r_verbo.returncode == 0
     assert len(r_verbo.stdout.encode("utf-8")) < TETO_VERBO_BYTES
-    assert "release — opera a release" in r_verbo.stdout
+    assert "release — variante de transição do verbo ops" in r_verbo.stdout
 
     r_ato = subprocess.run([str(bin_rel), "promover", "--help"], capture_output=True, text=True, env=env, timeout=10, check=False)
     assert r_ato.returncode == 0
@@ -202,13 +202,14 @@ def test_bin_release_serve_degraus_e_recusas_sem_duplicidade() -> None:
     assert ultima["erro"]["proximo"] == ""
     assert "expurgar" in ultima["erro"]["cura"] and "despachar" in ultima["erro"]["cura"]
 
-    r_exp = subprocess.run([str(bin_rel), "expurgar", "--banana"], capture_output=True, text=True, env=env, timeout=10, check=False)
+    bin_ops = RAIZ / "bin" / "ops"
+    r_exp = subprocess.run([str(bin_ops), "expurgar", "--banana"], capture_output=True, text=True, env=env, timeout=10, check=False)
     assert r_exp.returncode == 2
     linhas_exp = [ln for ln in r_exp.stderr.splitlines() if ln.strip()]
     assert len(linhas_exp) == 1
     erro_exp = json.loads(linhas_exp[-1])["erro"]
     assert erro_exp["codigo"] == "flag-desconhecida"
-    assert erro_exp["proximo"] == "release expurgar --help"
+    assert erro_exp["proximo"] == "ops expurgar --help"
 
 
 def test_classes_extraidas_renderizam_apenas_classe_pedida() -> None:

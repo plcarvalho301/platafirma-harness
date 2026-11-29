@@ -16,7 +16,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-VERBO="$REPO_ROOT/bin/release"
+VERBO="$REPO_ROOT/bin/ops"
+RELEASE_LIB="$REPO_ROOT/bin/_ops/_release_lib.sh"
 INFRA="$REPO_ROOT/bin/infra"
 UV_REAL="$(command -v uv 2>/dev/null || true)"
 UID_ATUAL="$(id -u)"
@@ -170,10 +171,10 @@ FAM=platafirma-arquitetura
 
 # ---------------------------------------------------------------- 1. uv
 echo "--- 1: ordem do uv declarada no cabecalho e seguida no codigo"
-head -n 40 "$VERBO" | grep -qF '$PLATAFIRMA_UV, /usr/local/bin/uv, /usr/bin/uv, `command -v uv`' \
+head -n 40 "$RELEASE_LIB" | grep -qF '$PLATAFIRMA_UV, /usr/local/bin/uv, /usr/bin/uv, `command -v uv`' \
   || falha "cabecalho do release nao declara a ordem do uv"
 # a resolucao saiu do release para lib/venv.sh (resolver_uv, #3150), que o release importa
-grep -q '\. "$AQUI/../lib/venv.sh"' "$VERBO" || falha "release nao importa lib/venv.sh (resolver_uv)"
+grep -q '\. "$AQUI/../lib/venv.sh"' "$RELEASE_LIB" || falha "release nao importa lib/venv.sh (resolver_uv)"
 grep -q 'for c in /usr/local/bin/uv /usr/bin/uv; do' "$REPO_ROOT/lib/venv.sh" || falha "codigo nao segue a ordem de sistema declarada"
 echo OK
 
