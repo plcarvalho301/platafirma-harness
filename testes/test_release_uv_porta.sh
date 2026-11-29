@@ -149,8 +149,8 @@ prep_locks() {
 mk_repo platafirma-arquitetura prep_locks
 mk_repo platafirma-harness
 
-printf '{"platafirma-arquitetura": "%s", "platafirma-harness": "%s", "platafirma-core": "%s", "platafirma-motor": "%s"}\n' \
-  "$FORGE/platafirma-arquitetura.git" "$FORGE/platafirma-harness.git" "$FORGE/platafirma-core.git" "$FORGE/platafirma-motor.git" > "$TMP_DIR/familias.json"
+printf '{"platafirma-arquitetura": "%s", "platafirma-harness": "%s", "platafirma-porta": "%s", "platafirma-core": "%s", "platafirma-motor": "%s"}\n' \
+  "$FORGE/platafirma-arquitetura.git" "$FORGE/platafirma-harness.git" "$FORGE/platafirma-porta.git" "$FORGE/platafirma-core.git" "$FORGE/platafirma-motor.git" > "$TMP_DIR/familias.json"
 cat > "$TMP_DIR/venvs.json" <<'EOF'
 {"_leia": "fixture",
  "req":  {"familia": "platafirma-arquitetura", "lock": "req/requirements.txt"},
@@ -372,15 +372,23 @@ else
   echo OK
 fi
 
-echo "--- 3d: release promover do core, sem XDG_RUNTIME_DIR, reinicia a porta pelo infra com bus (#4340)"
+echo "--- 3d: release promover de platafirma-porta, sem XDG_RUNTIME_DIR, reinicia a porta pelo infra com bus (#4340, #4515)"
+mk_repo platafirma-porta true
 mk_repo platafirma-core true
-H1="$(novo_commit platafirma-core h1)"
+H1="$(novo_commit platafirma-porta h1)"
 : > "$SYSD_LOG"
-set +e; out="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$H1" 2>&1)"; rc=$?; set -e
-[ "$rc" -eq 0 ] || falha "promover core: rc=$rc $out"
+set +e; out="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-porta "$H1" 2>&1)"; rc=$?; set -e
+[ "$rc" -eq 0 ] || falha "promover platafirma-porta: rc=$rc $out"
 grep -q '^porta: .*despachado destacado' <<<"$out" || falha "release nao relatou o restart despachado: $out"
 grep -F "systemd-run " "$SYSD_LOG" | grep -qF "systemctl --user restart porta | XDG=/run/user/$UID_ATUAL | DBUS=unix:path=/run/user/$UID_ATUAL/bus" \
   || falha "release -> infra sem bus: $(cat "$SYSD_LOG")"
+# promover platafirma-core nao reinicia mais a porta (#4515)
+C1="$(novo_commit platafirma-core c1)"
+: > "$SYSD_LOG"
+set +e; out_c="$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$C1" 2>&1)"; rc_c=$?; set -e
+[ "$rc_c" -eq 0 ] || falha "promover platafirma-core: rc=$rc_c $out_c"
+! grep -q '^porta: ' <<<"$out_c" || falha "promover platafirma-core nao devia reiniciar porta: $out_c"
+! grep -q '^systemd-run ' "$SYSD_LOG" || falha "promover platafirma-core despachou restart da porta: $(cat "$SYSD_LOG")"
 echo OK
 
 echo "--- 3g: release com XDG_RUNTIME_DIR de outra conta passa ao infra o bus desta (infra de release velha)"
@@ -391,10 +399,10 @@ else
   mkdir -p "$TMP_DIR/infra-velho"
   printf '#!/usr/bin/env bash\nexec systemd-run --user --collect --quiet --unit=infra-restart-$$ systemctl --user restart "$2"\n' > "$TMP_DIR/infra-velho/infra"
   chmod +x "$TMP_DIR/infra-velho/infra"
-  H2="$(novo_commit platafirma-core h2)"
+  H2="$(novo_commit platafirma-porta h2)"
   : > "$SYSD_LOG"
-  set +e; out="$(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/usr PATH="$TMP_DIR/infra-velho:$PATH_BASE" PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-core "$H2" 2>&1)"; rc=$?; set -e
-  [ "$rc" -eq 0 ] || falha "promover core com XDG estranho: rc=$rc $out"
+  set +e; out="$(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/usr PATH="$TMP_DIR/infra-velho:$PATH_BASE" PF_RELEASE_PORTA=1 "$VERBO" promover platafirma-porta "$H2" 2>&1)"; rc=$?; set -e
+  [ "$rc" -eq 0 ] || falha "promover platafirma-porta com XDG estranho: rc=$rc $out"
   grep -F "systemd-run " "$SYSD_LOG" | grep -qF "XDG=/run/user/$UID_ATUAL | DBUS=unix:path=/run/user/$UID_ATUAL/bus" \
     || falha "release passou XDG de outra conta ao infra: $(cat "$SYSD_LOG")"
   echo OK

@@ -1054,7 +1054,7 @@ ler() {
   done
   [ -n "$id" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro]" >&2; exit 2; }
   if [ "${#leitura_args[@]}" -gt 0 ]; then
-    PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m leitura.verbo --validar-opcoes --rotulo "tarefas ler" "${leitura_args[@]}" || exit $?
+    PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas ler" "${leitura_args[@]}" || exit $?
   fi
   # UMA LEITURA SERVE A TUDO: o detalhe do item já traz o vínculo (`bloqueia`,
   # `bloqueado_por`, #3523) e, quando o item tem filha, `filhas` em ordem de dependência. Antes as
@@ -1085,7 +1085,7 @@ ler() {
          then "\n  bloqueado por: " + ([.bloqueado_por[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
          then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end))' | para_texto \
-      | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m leitura.verbo --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
+      | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
     return 0
   fi
   {
@@ -1143,7 +1143,7 @@ ler() {
     # Sem filha aberta o `[ -n ]` acima devolve 1 e, sendo o ultimo comando do bloco sob
     # `set -e`, sairia com exit 1 DEPOIS de imprimir o card inteiro.
     true
-  } | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m leitura.verbo --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
+  } | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
 }
 
 # Filhas DIRETAS ainda abertas, uma por linha (id · estado · cadeira · título), lidas do campo
@@ -1780,7 +1780,7 @@ comentarios() {
   done
   [ -n "$id" ] || { echo "$uso" >&2; exit 2; }
   if [ "${#leitura_args[@]}" -gt 0 ]; then
-    PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m leitura.verbo --validar-opcoes --rotulo "tarefas comentarios" "${leitura_args[@]}" || exit $?
+    PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas comentarios" "${leitura_args[@]}" || exit $?
   fi
   # Portão do funil: o card terminal sai recusado aqui, limpo, antes dos encadeamentos abaixo
   # (que, recusados no meio do pipe, imprimiam o traceback do conversor junto da recusa).
@@ -1980,7 +1980,7 @@ else:
     fi
   fi
   printf '%s\n' "$saida" \
-    | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m leitura.verbo --stdin --rotulo "tarefas comentarios" "${leitura_args[@]}"
+    | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas comentarios" "${leitura_args[@]}"
 }
 
 # --- insumo -----------------------------------------------------------------

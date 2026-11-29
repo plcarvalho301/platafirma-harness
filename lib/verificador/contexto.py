@@ -52,15 +52,7 @@ class ClienteValkeyEscrita(Protocol):
 
 
 def sujeito_atual() -> str:
-    """Resolve o sujeito em curso (contextvar do leitor ou variáveis de ambiente da sessão)."""
-    try:
-        from leitura.moradas.fila import SUJEITO_ATUAL
-
-        atual = SUJEITO_ATUAL.get("")
-        if atual:
-            return atual
-    except ImportError:
-        pass
+    """Resolve o sujeito em curso a partir das variáveis de ambiente da sessão."""
     for var in ("PLATAFIRMA_SUJEITO", "PF_SUJEITO", "PF_CADEIRA", "PLATAFIRMA_CADEIRA"):
         val = os.environ.get(var, "").strip()
         if val:

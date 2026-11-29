@@ -24,7 +24,7 @@ except ModuleNotFoundError:  # pragma: no cover
         os.execv(str(_VENV_PY), [str(_VENV_PY), *sys.argv])
     raise
 
-from leitura.recusa import Recusa, escrever_lista
+from cliente_io.recusa import Recusa, escrever_lista
 
 from .degraus import (
     EspecificacaoAjuda,

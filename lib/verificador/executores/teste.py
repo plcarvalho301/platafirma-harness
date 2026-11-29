@@ -10,7 +10,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 from suite.executor import ErroExecutorTestes, OpcoesExecucaoTeste, VereditoTeste, julgar_ficha
 from suite.motor import ErroLaudoSuite
 

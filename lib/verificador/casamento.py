@@ -1,7 +1,7 @@
 """casamento — seleção da régua e prova de compatibilidade estrutural `alvo × régua` (card #4454)."""
 from __future__ import annotations
 
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 from .tipos import (
     SERVICO_EXECUTOR_TESTES,

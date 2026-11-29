@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import oplog
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 SAIDA_INEXISTENTE = 1
 SAIDA_NEGADA = 4

@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 from suite.executor import ApontamentoTeste, VereditoTeste
 from suite.motor import ErroLaudoSuite
 from verificador.executores import traduzir_apontamentos

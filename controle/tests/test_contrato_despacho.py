@@ -58,8 +58,8 @@ def _extrator() -> Any:
 
 def _modulos_despacho() -> tuple[Any, Any, Any, Any]:
     _preparar_sys_path()
+    import cliente_io.recusa as mod_recusa
     import despacho
-    import leitura.recusa as mod_recusa
     import oplog
     import verificador
 

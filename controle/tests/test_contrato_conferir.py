@@ -445,7 +445,7 @@ def test_conferir_escritor_acusa_divergencia_quando_revisao_em_memoria_difere(tm
     prod = tmp_path / "prod"
     alvo_harness = prod / "platafirma-harness" / sha_atual
     alvo_harness.mkdir(parents=True)
-    # link lib/ para o repositorio real para importar escrita.cliente
+    # link lib/ para o repositorio real para importar cliente_io.escritor
     raiz_repo = Path(__file__).resolve().parents[2]
     (alvo_harness / "lib").symlink_to(raiz_repo / "lib")
     (prod / "current").mkdir(parents=True)
@@ -472,7 +472,7 @@ def test_conferir_escritor_acusa_divergencia_quando_revisao_em_memoria_difere(tm
     lib_str = str(raiz_repo / "lib")
     if lib_str not in sys.path:
         sys.path.insert(0, lib_str)
-    import escrita.cliente as esc_cliente
+    import cliente_io.escritor as esc_cliente
 
     monkeypatch.setattr(esc_cliente, "consultar_saude", lambda _s, timeout_s=2.0: {"ok": True, "release": sha_antigo})
     rc_div = conferir.conferir_escritor(
@@ -547,7 +547,7 @@ def test_casa_db_colunas_shape_sem_canais_dt1368():
     lib_str = str(Path(__file__).resolve().parents[2] / "lib")
     if lib_str not in sys.path:
         sys.path.insert(0, lib_str)
-    from leitura import casa_db
+    from busca import catalogo_db as casa_db
 
     assert "canais" not in casa_db.COLUNAS_SHAPE
 

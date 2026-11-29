@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 from ..tipos import (
     SERVICO_LINT,

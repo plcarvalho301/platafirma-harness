@@ -15,10 +15,11 @@ import pytest
 _RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_RAIZ / "lib"))
 
+from busca import catalogo_db as casa_db  # noqa: E402
+from busca import catalogo_db as resolvedor  # noqa: E402
 from busca.nome import consultar_por_nome  # noqa: E402
 from busca.pedido import receber_pedido  # noqa: E402
-from leitura import casa_db, resolvedor  # noqa: E402
-from leitura.recusa import Recusa, Recusas  # noqa: E402
+from cliente_io.recusa import Recusa, Recusas  # noqa: E402
 
 
 class _SessaoFalsa:

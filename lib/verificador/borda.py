@@ -2,14 +2,14 @@
 
 Aplica o padrão Parse, don't validate: recusa flag desconhecida, caminho solto de sistema
 de arquivos ou chave fora da gramática na saída 2, antes de abrir rede, banco ou disco.
-Reaproveita `Recusa` de `lib/leitura/recusa.py` sem cópia.
+Reaproveita `Recusa` de `lib/cliente_io/recusa.py` sem cópia.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
 
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 from .tipos import FORMAS_VERIFICACAO, PedidoVerificacao
 

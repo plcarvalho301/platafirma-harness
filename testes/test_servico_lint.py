@@ -35,7 +35,7 @@ for _pasta in (HARNESS_ROOT / "lib", HARNESS_ROOT / "bin"):
 from _lint.lista import parse_lista
 from _lint.resultado import Apontamento as ApontamentoBruto
 from _lint.servico import SERVICO_CHAVE, AlvoLint, ErroServicoLint, julgar
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 from verificador import (
     AlvoVerificado,
     AmbienteVerificacao,

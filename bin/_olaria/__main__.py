@@ -610,10 +610,9 @@ def _carregar_camada_escrita():
     if str(raiz_lib) not in sys.path:
         sys.path.insert(0, str(raiz_lib))
     try:
-        from escrita.escrita import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
-        from escrita.pedido import ler_token_descritor
-        from escrita.politica import carregar_politica
-        from escrita.tipos import ContextoEscrita, RecusaEscrita
+        from cliente_io.escritor import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
+        from cliente_io.escritor_borda import carregar_politica, ler_token_descritor
+        from cliente_io.escritor_tipos import ContextoEscrita, RecusaEscrita
     except ImportError:
         return None
     return (
@@ -658,10 +657,95 @@ def _prazo_ns_escritor(env: dict[str, str]) -> int:
     return time.monotonic_ns() + int(v * 1_000_000_000) if v > 0 else 0
 
 
-def _alvo_primario_de_lote(texto: str, *, classe_padrao: str | None = None) -> tuple[str, str]:
-    from escrita.portao import extrair_alvos_yaml_olaria
+_VARIANTES_CLASSE_OLARIA_LOTE: dict[str, str] = {
+    "classes": "shape",
+    "shapes": "shape",
+    "dicionarios": "dicionario",
+    "ligacao": "tipo-de-ligacao",
+    "ligacoes": "tipo-de-ligacao",
+    "tipos-de-ligacao": "tipo-de-ligacao",
+    "tipos_de_ligacao": "tipo-de-ligacao",
+    "axiomas": "axioma",
+    "tipos-de-evento": "tipo-de-evento",
+    "tipos_de_evento": "tipo-de-evento",
+}
+_CHAVES_ENVELOPE_OLARIA_LOTE = frozenset(
+    {"classe", "classes", "shapes", "dicionarios", "tipos_de_ligacao", "axiomas", "tipos_de_evento", "fichas"}
+)
+_SECOES_CATALOGO_OLARIA_LOTE: tuple[tuple[str, str], ...] = (
+    ("classes", "shape"),
+    ("shapes", "shape"),
+    ("dicionarios", "dicionario"),
+    ("tipos_de_ligacao", "casa"),
+    ("axiomas", "casa"),
+    ("tipos_de_evento", "casa"),
+)
 
-    alvos = extrair_alvos_yaml_olaria(texto, classe_padrao=classe_padrao)
+
+def _extrair_alvo_ficha_lote(item: dict[str, object], classe_padrao: str | None) -> tuple[str, str]:
+    chave = str(item.get("chave") or "").strip()
+    classe_raw = str(item.get("classe") or "").strip()
+    if classe_raw:
+        classe = _VARIANTES_CLASSE_OLARIA_LOTE.get(classe_raw, classe_raw)
+    elif ":" in chave:
+        pfx = chave.split(":", 1)[0]
+        classe = _VARIANTES_CLASSE_OLARIA_LOTE.get(pfx, pfx)
+    elif classe_padrao:
+        limpa = classe_padrao.strip()
+        classe = _VARIANTES_CLASSE_OLARIA_LOTE.get(limpa, limpa)
+    else:
+        classe = "ficha"
+    return classe, (chave or f"{classe}:lote")
+
+
+def _extrair_alvos_yaml_olaria(texto: str, *, classe_padrao: str | None = None) -> list[tuple[str, str]]:
+    import yaml  # type: ignore[import-not-found]
+    from cliente_io.escritor_tipos import ErroEscrita, RecusaEscrita
+
+    try:
+        docs = list(yaml.safe_load_all(texto))
+    except yaml.YAMLError as exc:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="yaml",
+                recebido=str(exc),
+                regra="o lote enviado ao escritor deve ser YAML válido",
+                cura="corrija a sintaxe YAML da entrada e repita a chamada",
+                proximo="",
+            )
+        ) from exc
+    alvos: list[tuple[str, str]] = []
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        fichas = doc.get("fichas")
+        if isinstance(fichas, list):
+            alvos.extend(
+                _extrair_alvo_ficha_lote(item, classe_padrao)
+                for item in fichas
+                if isinstance(item, dict)
+            )
+        classe_unica = doc.get("classe")
+        if isinstance(classe_unica, dict):
+            slug = str(classe_unica.get("slug") or "").strip()
+            alvos.append(("shape", f"shape:{slug}" if slug else "shape:lote"))
+        for chave_lista, classe_cat in _SECOES_CATALOGO_OLARIA_LOTE:
+            itens = doc.get(chave_lista)
+            if isinstance(itens, list):
+                for item in itens:
+                    if isinstance(item, dict):
+                        slug = str(item.get("slug") or item.get("classe") or "").strip()
+                        alvos.append((classe_cat, f"{classe_cat}:{slug}" if slug else f"{classe_cat}:lote"))
+        tem_envelope = any(k in doc for k in _CHAVES_ENVELOPE_OLARIA_LOTE)
+        if not tem_envelope and ("chave" in doc or "classe" in doc):
+            alvos.append(_extrair_alvo_ficha_lote(doc, classe_padrao))
+    return alvos
+
+
+def _alvo_primario_de_lote(texto: str, *, classe_padrao: str | None = None) -> tuple[str, str]:
+    alvos = _extrair_alvos_yaml_olaria(texto, classe_padrao=classe_padrao)
     for cls, chv in alvos:
         if cls == "segredo" or chv.startswith("segredo:"):
             return cls, chv
@@ -943,7 +1027,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         if str(raiz_lib) not in sys.path:
             sys.path.insert(0, str(raiz_lib))
         from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato
-        from leitura.recusa import escrever_lista
+        from cliente_io.recusa import escrever_lista
 
         def _rec_json(rec: object) -> str:
             buf = _io.StringIO()

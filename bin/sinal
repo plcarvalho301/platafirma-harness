@@ -659,8 +659,8 @@ def reconcilia_com_anterior(
 
 def do_escritor(socket_path: str | Path | None = None, timeout_s: float = 2.0) -> dict:
     """Sonda periódica do escritor único pelo quadro leve `saude` no soquete AF_UNIX."""
-    from escrita.cliente import consultar_saude, socket_padrao
-    from escrita.tipos import RecusaEscrita
+    from cliente_io.escritor import consultar_saude, socket_padrao
+    from cliente_io.escritor_tipos import RecusaEscrita
 
     bruto = socket_path or os.environ.get("SINAL_ESCRITOR_SOCKET")
     caminho = Path(bruto) if bruto else socket_padrao()

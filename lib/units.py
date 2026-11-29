@@ -208,6 +208,18 @@ def declarantes_de_jobs(release):
                 decl.setdefault(nome, "core@deploy/units-da-instancia.json: " + onde.split(" — ")[0])
     except (OSError, ValueError) as e:
         faltas.append(f"core@deploy/units-da-instancia.json ilegivel: {e}")
+    setup_le = os.path.join(release, "leitor-escritor", "deploy", "setup-leitor.sh")
+    if os.path.isfile(setup_le):
+        for nome in ("leitor.socket", "leitor.service", "leitor-extrator.socket", "leitor-extrator@.service"):
+            decl[nome] = "leitor-escritor@deploy/setup-leitor.sh"
+    setup_esc = os.path.join(release, "leitor-escritor", "deploy", "setup-escritor.sh")
+    if os.path.isfile(setup_esc):
+        for nome in ("escritor.socket", "escritor.service"):
+            decl[nome] = "leitor-escritor@deploy/setup-escritor.sh"
+    setup_porta = os.path.join(release, "porta", "deploy", "setup-porta.sh")
+    if os.path.isfile(setup_porta):
+        for nome in ("porta.service", "cloudflared-porta.service"):
+            decl[nome] = "porta@deploy/setup-porta.sh"
     return decl, esperados, faltas
 
 

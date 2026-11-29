@@ -1123,7 +1123,7 @@ cmd_ler() {
   local lib_dir_ved
   lib_dir_ved="$(dirname "$(readlink -f "$0")")/../lib"
   PYTHONPATH="$lib_dir_ved${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m leitura.verbo --checar-vedado "$caminho" || exit $?
+    python3 -m cliente_io.fatiar --checar-vedado "$caminho" || exit $?
 
   local alvo_arquivo="$c/$caminho"
   if [ -n "$LEITURA_REF" ]; then
@@ -1164,7 +1164,7 @@ PY
   local lib_dir
   lib_dir="$(dirname "$(readlink -f "$0")")/../lib"
   PYTHONPATH="$lib_dir${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -m leitura.verbo --rotulo "repo: erro" --arquivo "$alvo_arquivo" "${ler_args[@]}" || exit $?
+    python3 -m cliente_io.fatiar --rotulo "repo: erro" --arquivo "$alvo_arquivo" "${ler_args[@]}" || exit $?
 
   local blob_sha; blob_sha="$("$GIT" hash-object "$alvo_arquivo" 2>/dev/null | cut -c1-12 || echo "")"
   if [ -n "$LEITURA_REF" ]; then
@@ -1286,7 +1286,7 @@ cmd_procurar() {
     lib_dir_proc="$(dirname "$(readlink -f "$0")")/../lib"
     out="$(PYTHONPATH="$lib_dir_proc${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
 import sys
-from leitura.morada import eh_segredo
+from cliente_io.vedacao import eh_segredo
 for ln in sys.stdin.read().splitlines():
     if not ln:
         continue
@@ -5083,7 +5083,7 @@ ato_gravar() {
   lib_pf="$(dirname "$(readlink -f "$0")")/../lib"
   local py_bin="/opt/platafirma/current/venv/harness/bin/python"
   [ -x "$py_bin" ] || py_bin="python3"
-  PYTHONPATH="$lib_pf${PYTHONPATH:+:$PYTHONPATH}" "$py_bin" -m escrita repo gravar "$@"
+  PYTHONPATH="$lib_pf${PYTHONPATH:+:$PYTHONPATH}" "$py_bin" -m cliente_io.escritor repo gravar "$@"
 }
 
 case "$cmd" in

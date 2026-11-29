@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
-from leitura.recusa import Recusa
+from cliente_io.recusa import Recusa
 
 from .tipos import PedidoVerificacao, VistaVerificar
 

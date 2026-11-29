@@ -1,5 +1,7 @@
 {
   "platafirma-harness": "https://github.com/plcarvalho301/platafirma-harness.git",
+  "platafirma-porta": "https://github.com/plcarvalho301/platafirma-porta.git",
+  "platafirma-leitor-escritor": "https://github.com/plcarvalho301/platafirma-leitor-escritor.git",
   "platafirma-core": "https://github.com/plcarvalho301/platafirma-core.git",
   "platafirma-conhecimento": "https://github.com/plcarvalho301/platafirma-conhecimento.git",
   "platafirma-motor": "https://github.com/plcarvalho301/platafirma-motor.git",

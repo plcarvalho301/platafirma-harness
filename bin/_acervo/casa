@@ -50,7 +50,7 @@ import _spec_montada  # noqa: E402
 import _suporte  # noqa: E402
 import raizes  # noqa: E402
 from _suporte import SUPORTE  # noqa: E402
-from leitura.verbo import ler_conteudo_verbo  # noqa: E402
+from cliente_io.fatiar import ler_conteudo_verbo  # noqa: E402
 
 PG = "rag-extractor-pg"
 DB = "rag_extractor"

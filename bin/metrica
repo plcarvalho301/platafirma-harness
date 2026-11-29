@@ -66,7 +66,7 @@ from ajuda.servir import (  # noqa: E402
     recusar_ato,
     recusar_flag,
 )
-from leitura.recusa import escrever_lista as _escrever_recusa_lista  # noqa: E402
+from cliente_io.recusa import escrever_lista as _escrever_recusa_lista  # noqa: E402
 
 # `abertura` mora em bin/_metrica/ (auxiliar interno,
 # movido preservando historico): modulo importavel, nao verbo proprio. bin/ ja e o

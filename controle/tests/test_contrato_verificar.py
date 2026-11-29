@@ -37,7 +37,7 @@ import verificador
 from _lint.resultado import Apontamento as ApontamentoBruto
 from _lint.servico import AlvoLint, ErroServicoLint, VereditoLint
 from _lint.servico import julgar as julgar_lint
-from leitura.recusa import CAMPOS as CAMPOS_RECUSA
+from cliente_io.recusa import CAMPOS as CAMPOS_RECUSA
 from suite import OpcoesExecucaoTeste, julgar_laudo
 from suite.esteira import DubleExecutorIsolado
 from verificador import (
