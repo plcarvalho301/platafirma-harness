@@ -19,6 +19,7 @@ from ..tipos import (
 from . import traduzir_apontamentos
 
 _REGRA_GABARITO = "ato:verificar §Contra que régua e como ocorre o casamento?"
+_SAIDA_INDETERMINAVEL = 5
 
 
 def _importar_servico_lint() -> Any:
@@ -30,12 +31,47 @@ def _importar_servico_lint() -> Any:
     return servico
 
 
+def _validar_chamada_explicita(regua_casada: ReguaCasada) -> None:
+    """Garante uma chamada explícita por guarda, um serviço só e recusa seletor implícito."""
+    if not regua_casada.reguas:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="regua",
+            recebido="",
+            regra=_REGRA_GABARITO,
+            cura="informe ao menos uma ficha explícita gabarito:<slug> na chamada",
+        )
+    for chave in regua_casada.chaves:
+        limpo = chave.strip()
+        if not limpo.startswith("gabarito:") or limpo.endswith(":") or not limpo.split(":", 1)[1]:
+            raise Recusa(
+                2,
+                "regua-incompativel",
+                onde="regua",
+                recebido=chave,
+                regra=_REGRA_GABARITO,
+                cura="o adaptador de gabarito aceita apenas fichas explícitas gabarito:<slug>; seletores implícitos são recusados",
+            )
+    servicos_fichas = {r.garantido_por for r in regua_casada.reguas if r.garantido_por}
+    if len(servicos_fichas) > 1 or (servicos_fichas and servicos_fichas != {regua_casada.servico}):
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="servico",
+            recebido=", ".join(sorted(servicos_fichas | {regua_casada.servico})),
+            regra=_REGRA_GABARITO,
+            cura="uma chamada de gabarito aceita apenas um serviço por guarda",
+        )
+
+
 def executar_gabarito(
     regua_casada: ReguaCasada,
     alvos: Sequence[AlvoVerificado],
     ambiente: AmbienteVerificacao,
 ) -> tuple[VereditoItem, ...]:
     """Aciona o serviço de lint diretamente no processo do verbo e traduz os vereditos."""
+    _validar_chamada_explicita(regua_casada)
     if regua_casada.servico != SERVICO_LINT:
         raise Recusa(
             3,
@@ -47,7 +83,6 @@ def executar_gabarito(
         )
 
     servico = _importar_servico_lint()
-    julgar_fn = ambiente.executor_lint or servico.julgar
     alvos_lint = [
         servico.AlvoLint(
             chave=a.chave,
@@ -70,16 +105,33 @@ def executar_gabarito(
                 apontamentos=traduzir_apontamentos(vl.apontamentos),
                 modo=vl.modo,
                 quesito=quesito_str,
+                chave=getattr(vl, "chave", ""),
                 motor=vl.motor,
                 versao_servico=vl.versao_servico,
                 versao_regua=vl.versao_regua,
                 nao_julgados=tuple(vl.nao_julgados),
+                marca_catraca=getattr(vl, "marca_catraca", None),
+                contexto=getattr(vl, "contexto", ""),
             )
             for vl in lista_vl
         )
 
     try:
-        vereditos_lint = julgar_fn(regua_casada.chaves, alvos_lint, prazo_s=ambiente.prazo_s)
+        if ambiente.executor_lint is not None:
+            vereditos_lint = ambiente.executor_lint(
+                regua_casada.chaves, alvos_lint, prazo_s=ambiente.prazo_s
+            )
+        else:
+            vereditos_lint = servico.julgar(
+                regua_casada.chaves,
+                alvos_lint,
+                prazo_s=ambiente.prazo_s,
+                ambiente=ambiente.ambiente_chave,
+                gravador_contexto=ambiente.gravador_contexto,
+                relogio=ambiente.relogio,
+                sujeito=ambiente.sujeito,
+                sessao=ambiente.sessao,
+            )
     except servico.ErroServicoLint as exc:
         codigo = "sem-motor-deterministico" if exc.codigo == "sem-detector" else exc.codigo
         recusa = Recusa(
@@ -90,7 +142,7 @@ def executar_gabarito(
             regra=_REGRA_GABARITO,
             cura=exc.detalhe,
         )
-        if exc.saida == 5 and getattr(exc, "vereditos_parciais", ()):
+        if exc.saida == _SAIDA_INDETERMINAVEL and getattr(exc, "vereditos_parciais", ()):
             raise ErroVerificacaoParcial(recusa, _traduzir_itens(exc.vereditos_parciais)) from exc
         raise recusa from exc
 

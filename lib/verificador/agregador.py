@@ -14,6 +14,7 @@ from .tipos import (
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
+    MarcaCatraca,
     ReguaCasada,
     VereditoEmitido,
     VereditoItem,
@@ -62,11 +63,20 @@ def agregar_vereditos(
 
     apontamentos: list[Apontamento] = []
     nao_julgados: list[str] = []
+    marcas: list[MarcaCatraca] = []
     for item in itens:
         apontamentos.extend(item.apontamentos)
         for nj in item.nao_julgados:
             if nj not in nao_julgados:
                 nao_julgados.append(nj)
+        if item.marca_catraca is not None:
+            marcas.append(item.marca_catraca)
+
+    marca_agregada: MarcaCatraca | None = None
+    if resultado == "nao-sei" and marcas:
+        itens_marca = tuple(dict.fromkeys(it for m in marcas for it in m.itens))
+        data_fim = min(m.data_fim for m in marcas)
+        marca_agregada = MarcaCatraca(itens=itens_marca, data_fim=data_fim)
 
     quesito: str | tuple[str, ...] = (
         regua_casada.chaves[0] if len(regua_casada.chaves) == 1 else regua_casada.chaves
@@ -82,6 +92,7 @@ def agregar_vereditos(
         itens=tuple(itens),
         apontamentos=tuple(apontamentos),
         nao_julgados=tuple(nao_julgados),
+        marca_catraca=marca_agregada,
     )
 
 

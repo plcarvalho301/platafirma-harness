@@ -2928,11 +2928,10 @@ compilar_vista_alcance_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   return 0
 }
 
-compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1)
-  local repo="$1" sha="$2" modo_ensaio="${3:-0}"
+compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1) [$4=arvore]
+  local repo="$1" sha="$2" modo_ensaio="${3:-0}" dest="${4:-$PROD_RAIZ/$1/$2}"
   [ "$repo" = "$FAMILIA_BIN" ] || return 0
   [ "${PF_PIPELINES_DESLIGADO:-0}" != "1" ] || return 0
-  local dest="$PROD_RAIZ/$repo/$sha"
   local py="python3" cand
   for cand in "$ATALHOS/venv/harness/bin/python" "$ATALHOS/venv/porta/bin/python" "$PLATAFIRMA_RELEASE/venv/harness/bin/python" "$PROD_RAIZ"/venv/harness-*/bin/python; do
     if [ -x "$cand" ]; then
@@ -2945,12 +2944,15 @@ compilar_pipelines_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   local rc_pip=0
   if [ "$modo_ensaio" -eq 1 ]; then
     PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" --ensaio || rc_pip=$?
+    if [ "$rc_pip" -ne 0 ]; then
+      printf 'ops promover: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2
+    fi
     return "$rc_pip"
   fi
   chmod u+w "$dest/registro" "$dest/registro/pipelines" 2>/dev/null || true
   chmod -R u+w "$dest/registro/pipelines" 2>/dev/null || true
   PYTHONPATH="$dest/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m pipelines.gerar --arvore "$dest" --sha "$sha" || rc_pip=$?
-  chmod -R a-w "$dest/registro/pipelines" 2>/dev/null || true
+  chmod -R a+rX,a-w "$dest/registro/pipelines" 2>/dev/null || true
   chmod a-w "$dest/registro" 2>/dev/null || true
   if [ "$rc_pip" -ne 0 ]; then
     printf 'release: recusa: compilação de pipelines falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pip" >&2

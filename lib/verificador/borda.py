@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from leitura.recusa import Recusa
 
-from .tipos import PedidoVerificacao
+from .tipos import FORMAS_VERIFICACAO, PedidoVerificacao
 
 _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -58,6 +58,53 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
     )
 
 
+def _normalizar_regua(token: str, *, verbo: str) -> str:
+    """Valida e normaliza a chave de uma régua explícita (`gabarito|teste|bateria:<slug>`)."""
+    limpo = token.strip()
+    if not limpo or _eh_caminho_solto(limpo) or ".." in limpo:
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="--regua",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="informe uma ficha explícita (gabarito:<slug>, teste:<slug> ou bateria:<slug>), nunca caminho de arquivo",
+            proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
+        )
+    if limpo.endswith(":") and ":" not in limpo[:-1]:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="seletor implícito de classe não é aceito em --regua; informe uma ficha explícita (gabarito:<slug>, teste:<slug> ou bateria:<slug>)",
+            proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
+        )
+    if not _RE_CHAVE.fullmatch(limpo):
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="--regua",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="use uma chave de ficha de verificação: gabarito:<slug>, teste:<slug> ou bateria:<slug>",
+            proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
+        )
+    prefixo = limpo.split(":", 1)[0]
+    if prefixo not in FORMAS_VERIFICACAO:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="a régua deve nomear uma ficha explícita com prefixo gabarito, teste ou bateria; seletores implícitos não são aceitos",
+            proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
+        )
+    return limpo
+
+
 def _consumir_flag(
     verbo: str,
     arg: str,
@@ -79,7 +126,7 @@ def _consumir_flag(
                 cura="informe a chave da régua após --regua",
                 proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
             )
-        reguas.append(_normalizar_chave(proximo, onde="--regua", verbo=verbo))
+        reguas.append(_normalizar_regua(proximo, verbo=verbo))
         return True, False
     if arg.startswith("--regua="):
         valor = arg.split("=", 1)[1]
@@ -93,7 +140,7 @@ def _consumir_flag(
                 cura="informe a chave da régua em --regua=<chave>",
                 proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
             )
-        reguas.append(_normalizar_chave(valor, onde="--regua", verbo=verbo))
+        reguas.append(_normalizar_regua(valor, verbo=verbo))
         return False, False
     raise Recusa(
         2,
