@@ -11,7 +11,6 @@ import importlib.util
 import json
 import re
 import threading
-import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -20,142 +19,27 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[2]
 STREAMS = RAIZ / "bin" / "_fila" / "streams.py"
+TESTE_NOTIFICACAO = Path(__file__).resolve().with_name("test_fila_notificacao.py")
 PERSONAS = ("engenharia", "produto", "dados")
 CRED_FILA = "fixture-fila-4565"
 CRED_BOTAO = "fixture-botao-4565"
 CHAVE_ASSINATURA = "fixture-selo-4565"
 
 
-class MalhaEmMemoria:
-    """Dublê do Valkey com o que a fila usa: Streams com grupo/PEL, índices, chaves e conjuntos."""
+def _carregar_malha_cls():
+    spec = importlib.util.spec_from_file_location("apoio_fila_notificacao_4565", TESTE_NOTIFICACAO)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.MalhaEmMemoria
 
-    def __init__(self, redis_mod):
-        self._redis = redis_mod
-        self.streams: dict[str, list[tuple[str, dict]]] = {}
-        self.grupos: dict[tuple[str, str], dict] = {}
-        self.kv: dict[str, str] = {}
-        self.zs: dict[str, dict[str, float]] = {}
-        self.conjuntos: dict[str, set] = {}
-        self._contador = 0
 
-    @staticmethod
-    def _t(id_: str) -> tuple[int, int]:
-        ms, _, seq = id_.partition("-")
-        return int(ms), int(seq or 0)
-
-    def ping(self):
-        return True
-
-    def xadd(self, chave, campos):
-        self._contador += 1
-        id_ = f"{1_700_000_000_000 + self._contador}-0"
-        self.streams.setdefault(chave, []).append((id_, dict(campos)))
-        return id_
-
-    def xlen(self, chave):
-        return len(self.streams.get(chave, []))
-
-    def xgroup_create(self, chave, grupo, id="0", *, mkstream=False):
-        if (chave, grupo) in self.grupos:
-            raise self._redis.exceptions.ResponseError("BUSYGROUP Consumer Group name already exists")
-        if chave not in self.streams:
-            if not mkstream:
-                raise self._redis.exceptions.ResponseError("no such key")
-            self.streams[chave] = []
-        self.grupos[(chave, grupo)] = {"ponteiro": (0, 0), "pel": {}}
-
-    def xrange(self, chave, min="-", max="+"):
-        saida = []
-        for id_, campos in self.streams.get(chave, []):
-            t = self._t(id_)
-            if min != "-":
-                piso = self._t(min.lstrip("("))
-                if t < piso or (min.startswith("(") and t == piso):
-                    continue
-            if max != "+":
-                teto = self._t(max.lstrip("("))
-                if t > teto or (max.startswith("(") and t == teto):
-                    continue
-            saida.append((id_, dict(campos)))
-        return saida
-
-    def xinfo_groups(self, chave):
-        saida = []
-        for (c, grupo), est in self.grupos.items():
-            if c != chave:
-                continue
-            lag = sum(1 for id_, _ in self.streams.get(c, []) if self._t(id_) > est["ponteiro"])
-            ms, seq = est["ponteiro"]
-            saida.append({
-                "name": grupo, "consumers": 1, "pending": len(est["pel"]),
-                "last-delivered-id": f"{ms}-{seq}", "lag": lag,
-            })
-        return saida
-
-    def xreadgroup(self, grupo, consumidor, streams, count=None, **_):
-        resposta = []
-        for chave, alvo in streams.items():
-            assert alvo == ">"
-            est = self.grupos[(chave, grupo)]
-            novas = [(i, dict(c)) for i, c in self.streams.get(chave, []) if self._t(i) > est["ponteiro"]]
-            if count is not None:
-                novas = novas[:count]
-            for i, _campos in novas:
-                est["ponteiro"] = self._t(i)
-                est["pel"][i] = consumidor
-            if novas:
-                resposta.append([chave, novas])
-        return resposta
-
-    def xack(self, chave, grupo, *ids):
-        pel = self.grupos[(chave, grupo)]["pel"]
-        return sum(1 for i in ids if pel.pop(i, None) is not None)
-
-    def xpending_range(self, chave, grupo, min="-", max="+", count=None):
-        pel = self.grupos[(chave, grupo)]["pel"]
-        ids = sorted(pel, key=self._t)[:count]
-        return [{"message_id": i, "consumer": pel[i], "time_since_delivered": 0, "times_delivered": 1} for i in ids]
-
-    def set(self, chave, valor, *, nx=False, ex=None):
-        if nx and chave in self.kv:
-            return None
-        self.kv[chave] = valor
-        return True
-
-    def get(self, chave):
-        return self.kv.get(chave)
-
-    def zadd(self, chave, mapa):
-        self.zs.setdefault(chave, {}).update(mapa)
-        return len(mapa)
-
-    def zrange(self, chave, ini, fim):
-        zs = self.zs.get(chave, {})
-        ids = sorted(zs, key=lambda m: zs[m])
-        return ids if fim == -1 else ids[ini:fim + 1]
-
-    def zremrangebyscore(self, chave, minimo, maximo):
-        zs = self.zs.get(chave, {})
-        for m in [m for m, s in zs.items() if s <= float(maximo)]:
-            del zs[m]
-
-    def expire(self, chave, segundos):
-        return True
-
-    def smembers(self, chave):
-        return set(self.conjuntos.get(chave, set()))
-
-    def sadd(self, chave, *membros):
-        self.conjuntos.setdefault(chave, set()).update(membros)
-
-    def srem(self, chave, *membros):
-        self.conjuntos.get(chave, set()).difference_update(membros)
+MalhaEmMemoria = _carregar_malha_cls()
 
 
 class ServidorNtfy:
     """Servidor HTTP local que simula POST / e GET /<topico>/json?poll=1&since=... do ntfy."""
 
-    def __init__(self, *, status: int = 200, espera_s: float = 0.0, tempo_evento: int | None = None):
+    def __init__(self, *, status: int = 200, espera_s: float = 0.0, tempo_evento: int = 1_800_000_000):
         self.status = status
         self.espera_s = espera_s
         self.tempo_evento = tempo_evento
@@ -169,85 +53,84 @@ class ServidorNtfy:
 
         class _Pedido(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
-                tamanho = int(self.headers.get("Content-Length", "0"))
-                bruto = self.rfile.read(tamanho).decode("utf-8")
-                corpo = json.loads(bruto)
-                with servidor._lock:
-                    servidor._seq += 1
-                    nid = f"ntfy-{servidor._seq}"
-                    servidor.chamadas_post.append({
-                        "path": self.path,
-                        "auth": self.headers.get("Authorization"),
-                        "bruto": bruto,
-                        "corpo": corpo,
-                        "id": nid,
-                    })
-                    topico = corpo.get("topic", "")
-                    ev = {
-                        "id": nid,
-                        "time": servidor.tempo_evento if servidor.tempo_evento is not None else int(time.time()),
-                        "event": "message",
-                        "topic": topico,
-                        "title": corpo.get("title", ""),
-                        "message": corpo.get("message", ""),
-                    }
-                    if "actions" in corpo:
-                        ev["actions"] = corpo["actions"]
-                    if "sequence_id" in corpo:
-                        ev["sequence_id"] = corpo["sequence_id"]
-                    if 200 <= servidor.status < 300:
-                        servidor.mensagens.setdefault(topico, []).append(ev)
-                if servidor.espera_s:
-                    servidor._liberar.wait(servidor.espera_s)
-                resposta = json.dumps({"id": nid}).encode()
-                try:
-                    self.send_response(servidor.status)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(resposta)))
-                    self.end_headers()
-                    self.wfile.write(resposta)
-                except OSError:
-                    pass
+                servidor._tratar_post(self)
 
             def do_GET(self):
-                parsed = urllib.parse.urlparse(self.path)
-                qs = urllib.parse.parse_qs(parsed.query)
-                partes = [p for p in parsed.path.split("/") if p]
-                topico = urllib.parse.unquote(partes[0]) if partes else ""
-                since = (qs.get("since") or ["all"])[0]
-                with servidor._lock:
-                    servidor.chamadas_get.append({
-                        "path": self.path,
-                        "topico": topico,
-                        "since": since,
-                        "auth": self.headers.get("Authorization"),
-                    })
-                    lista = list(servidor.mensagens.get(topico, []))
-                if servidor.espera_s:
-                    servidor._liberar.wait(servidor.espera_s)
-                if since != "all":
-                    idx = next((i for i, m in enumerate(lista) if m["id"] == since), None)
-                    lista = lista[idx + 1:] if idx is not None else lista
-                linhas = [json.dumps({"id": "open-0", "event": "open", "topic": topico})]
-                linhas.extend(json.dumps(m, ensure_ascii=False) for m in lista)
-                resposta = ("\n".join(linhas) + "\n").encode()
-                try:
-                    self.send_response(servidor.status)
-                    self.send_header("Content-Type", "application/x-ndjson")
-                    self.send_header("Content-Length", str(len(resposta)))
-                    self.end_headers()
-                    self.wfile.write(resposta)
-                except OSError:
-                    pass
+                servidor._tratar_get(self)
 
             def log_message(self, format, *args):
                 return
 
         self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Pedido)
         self.url = f"http://127.0.0.1:{self._srv.server_address[1]}"
-        threading.Thread(target=self._srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self._srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
-    def fechar(self):
+    def _tratar_post(self, handler: http.server.BaseHTTPRequestHandler) -> None:
+        tamanho = int(handler.headers.get("Content-Length", "0"))
+        bruto = handler.rfile.read(tamanho).decode("utf-8")
+        corpo = json.loads(bruto)
+        with self._lock:
+            self._seq += 1
+            nid = f"ntfy-{self._seq}"
+            self.chamadas_post.append({
+                "path": handler.path,
+                "auth": handler.headers.get("Authorization"),
+                "bruto": bruto,
+                "corpo": corpo,
+                "id": nid,
+            })
+            topico = corpo.get("topic", "")
+            ev = {
+                "id": nid,
+                "time": self.tempo_evento,
+                "event": "message",
+                "topic": topico,
+                "title": corpo.get("title", ""),
+                "message": corpo.get("message", ""),
+            }
+            for extra in ("actions", "sequence_id"):
+                if extra in corpo:
+                    ev[extra] = corpo[extra]
+            if 200 <= self.status < 300:
+                self.mensagens.setdefault(topico, []).append(ev)
+        if self.espera_s:
+            self._liberar.wait(self.espera_s)
+        self._responder(handler, "application/json", json.dumps({"id": nid}).encode())
+
+    def _tratar_get(self, handler: http.server.BaseHTTPRequestHandler) -> None:
+        parsed = urllib.parse.urlparse(handler.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+        partes = [p for p in parsed.path.split("/") if p]
+        topico = urllib.parse.unquote(partes[0]) if partes else ""
+        since = (qs.get("since") or ["all"])[0]
+        with self._lock:
+            self.chamadas_get.append({
+                "path": handler.path,
+                "topico": topico,
+                "since": since,
+                "auth": handler.headers.get("Authorization"),
+            })
+            lista = list(self.mensagens.get(topico, []))
+        if self.espera_s:
+            self._liberar.wait(self.espera_s)
+        if since != "all":
+            idx = next((i for i, m in enumerate(lista) if m["id"] == since), None)
+            lista = lista[idx + 1:] if idx is not None else lista
+        linhas = [json.dumps({"id": "open-0", "event": "open", "topic": topico})]
+        linhas.extend(json.dumps(m, ensure_ascii=False) for m in lista)
+        self._responder(handler, "application/x-ndjson", ("\n".join(linhas) + "\n").encode())
+
+    def _responder(self, handler: http.server.BaseHTTPRequestHandler, ctype: str, corpo: bytes) -> None:
+        try:
+            handler.send_response(self.status)
+            handler.send_header("Content-Type", ctype)
+            handler.send_header("Content-Length", str(len(corpo)))
+            handler.end_headers()
+            handler.wfile.write(corpo)
+        except OSError:
+            pass
+
+    def fechar(self) -> None:
         self._liberar.set()
         self._srv.shutdown()
         self._srv.server_close()
@@ -281,6 +164,24 @@ def _publicar_no_topico(url: str, cred: str, payload: dict) -> dict:
     with abridor.open(req, timeout=2.0) as resp:
         assert resp.status == 200
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _montar_armario_tmp(tmp_path: Path, monkeypatch) -> tuple[str, str, str]:
+    valores = ("seg-fila-armario", "seg-botao-armario", "seg-selo-armario")
+    nomes = ("NTFY_FILA_TOKEN", "NTFY_BOTAO_TOKEN", "NTFY_SELO_CHAVE")
+    release = tmp_path / "release"
+    (release / "core" / "deploy").mkdir(parents=True)
+    entradas = "".join(f"  - nome: ntfy/{n}\n    caminho: segredos/ntfy/{n}\n" for n in nomes)
+    (release / "core" / "deploy" / "armario-de-chaves.yaml").write_text(f"segredos:\n{entradas}", encoding="utf-8")
+    instancia = tmp_path / "instancia"
+    (instancia / "segredos" / "ntfy").mkdir(parents=True)
+    for nome, val in zip(nomes, valores, strict=True):
+        (instancia / "segredos" / "ntfy" / nome).write_text(f"{val}\n", encoding="utf-8")
+    for var in ("FILA_NOTIFICACAO_TOKEN", "FILA_BOTAO_TOKEN", "FILA_SELO_CHAVE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("PLATAFIRMA_RELEASE", str(release))
+    monkeypatch.setenv("PLATAFIRMA_INSTANCIA", str(instancia))
+    return valores
 
 
 @pytest.fixture(scope="module")
@@ -459,34 +360,46 @@ def test_toque_apos_prazo_do_selo_nao_grava_e_acusa_prazo_vencido(fila, malha, n
     assert "prazo" in err.lower()
 
 
-@pytest.mark.parametrize("vetor", ["outro_pedido", "sim_com_selo_de_nao", "titulo_diverge_do_corpo"])
-def test_selo_forjado_nao_grava_e_acusa_selo_nao_confere(fila, malha, ntfy, capsys, vetor):
+def _forja_outro_pedido(p1: str, p2: str, corpo_sim: dict, _corpo_nao: dict) -> dict:
+    return {
+        "topic": "engenharia",
+        "title": "respondido: sim",
+        "message": corpo_sim["message"].replace(f"pedido={p1}", f"pedido={p2}"),
+    }
+
+
+def _forja_sim_com_selo_de_nao(_p1: str, _p2: str, _corpo_sim: dict, corpo_nao: dict) -> dict:
+    return {
+        "topic": "engenharia",
+        "title": "respondido: sim",
+        "message": corpo_nao["message"].replace("resposta=nao", "resposta=sim"),
+    }
+
+
+def _forja_titulo_divergente(_p1: str, _p2: str, _corpo_sim: dict, corpo_nao: dict) -> dict:
+    return {
+        "topic": "engenharia",
+        "title": "respondido: sim",
+        "message": corpo_nao["message"],
+    }
+
+
+@pytest.mark.parametrize(
+    "montar_forja",
+    [
+        pytest.param(_forja_outro_pedido, id="outro_pedido"),
+        pytest.param(_forja_sim_com_selo_de_nao, id="sim_com_selo_de_nao"),
+        pytest.param(_forja_titulo_divergente, id="titulo_diverge_do_corpo"),
+    ],
+)
+def test_selo_forjado_nao_grava_e_acusa_selo_nao_confere(fila, malha, ntfy, capsys, montar_forja):
     p1 = enviar_pedido(fila, malha, capsys, assunto="pedido 1?")
     acoes_p1 = {a["label"]: a for a in ntfy.chamadas_post[-1]["corpo"]["actions"]}
     p2 = enviar_pedido(fila, malha, capsys, assunto="pedido 2?")
-    corpo_sim_p1 = json.loads(acoes_p1["sim"]["body"])
-    corpo_nao_p1 = json.loads(acoes_p1["não"]["body"])
+    corpo_sim = json.loads(acoes_p1["sim"]["body"])
+    corpo_nao = json.loads(acoes_p1["não"]["body"])
 
-    if vetor == "outro_pedido":
-        forjado = {
-            "topic": "engenharia",
-            "title": "respondido: sim",
-            "message": corpo_sim_p1["message"].replace(f"pedido={p1}", f"pedido={p2}"),
-        }
-    elif vetor == "sim_com_selo_de_nao":
-        forjado = {
-            "topic": "engenharia",
-            "title": "respondido: sim",
-            "message": corpo_nao_p1["message"].replace("resposta=nao", "resposta=sim"),
-        }
-    else:
-        forjado = {
-            "topic": "engenharia",
-            "title": "respondido: sim",
-            "message": corpo_nao_p1["message"],
-        }
-
-    _publicar_no_topico(ntfy.url, CRED_BOTAO, forjado)
+    _publicar_no_topico(ntfy.url, CRED_BOTAO, montar_forja(p1, p2, corpo_sim, corpo_nao))
 
     cartas, err = ler_json(fila, malha, capsys)
     assert cartas == []
@@ -603,28 +516,9 @@ def test_leitura_fria_e_caixa_do_dono_nao_consultam_servidor(fila, malha, ntfy, 
 
 
 def test_segredos_do_botao_e_selo_vem_do_armario_sem_vazar(fila, malha, ntfy, capsys, monkeypatch, tmp_path):
-    release = tmp_path / "release"
-    (release / "core" / "deploy").mkdir(parents=True)
-    (release / "core" / "deploy" / "armario-de-chaves.yaml").write_text(
-        "segredos:\n"
-        "  - nome: ntfy/NTFY_FILA_TOKEN\n"
-        "    caminho: segredos/ntfy/NTFY_FILA_TOKEN\n"
-        "  - nome: ntfy/NTFY_BOTAO_TOKEN\n"
-        "    caminho: segredos/ntfy/NTFY_BOTAO_TOKEN\n"
-        "  - nome: ntfy/NTFY_SELO_CHAVE\n"
-        "    caminho: segredos/ntfy/NTFY_SELO_CHAVE\n",
-        encoding="utf-8",
-    )
-    instancia = tmp_path / "instancia"
-    (instancia / "segredos" / "ntfy").mkdir(parents=True)
-    (instancia / "segredos" / "ntfy" / "NTFY_FILA_TOKEN").write_text("seg-fila-armario\n", encoding="utf-8")
-    (instancia / "segredos" / "ntfy" / "NTFY_BOTAO_TOKEN").write_text("seg-botao-armario\n", encoding="utf-8")
-    (instancia / "segredos" / "ntfy" / "NTFY_SELO_CHAVE").write_text("seg-selo-armario\n", encoding="utf-8")
-    monkeypatch.delenv("FILA_NOTIFICACAO_TOKEN")
-    monkeypatch.delenv("FILA_BOTAO_TOKEN")
-    monkeypatch.delenv("FILA_SELO_CHAVE")
-    monkeypatch.setenv("PLATAFIRMA_RELEASE", str(release))
-    monkeypatch.setenv("PLATAFIRMA_INSTANCIA", str(instancia))
+    assert fila.BOTAO_SEGREDO_PADRAO == "ntfy/NTFY_BOTAO_TOKEN"
+    assert fila.SELO_SEGREDO_PADRAO == "ntfy/NTFY_SELO_CHAVE"
+    segredos = _montar_armario_tmp(tmp_path, monkeypatch)
 
     p1 = enviar_pedido(fila, malha, capsys, assunto="valida armário?")
     acoes = {a["label"]: a for a in ntfy.chamadas_post[-1]["corpo"]["actions"]}
@@ -635,5 +529,5 @@ def test_segredos_do_botao_e_selo_vem_do_armario_sem_vazar(fila, malha, ntfy, ca
     assert len(cartas) == 1
     assert cartas[0]["tipo"] == "recusa"
     assert cartas[0]["responde"] == p1
-    for seg in ("seg-fila-armario", "seg-botao-armario", "seg-selo-armario"):
+    for seg in segredos:
         assert seg not in tudo
