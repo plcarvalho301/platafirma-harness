@@ -1,0 +1,70 @@
+# Pipeline de teste da guarda da release (story #4511, peça 4420.p5).
+# Espelha o trecho montar-release -> guarda-release -> subir-dev de ciclo-da-release.md
+# sem alterar o .yaml real da promoção nem ligar bloqueio no caminho até o ar.
+versao_esquema: 2
+pipeline: guarda-release
+entra_por: ops
+parametros:
+  - nome: stack
+    tipo: texto
+    obrigatorio: true
+  - nome: sha
+    tipo: texto
+    obrigatorio: true
+tempo_maximo: 180
+cache_vereditos: nenhum
+instrucoes:
+  - id: montar-release
+    verbo: ops
+    ato: ler
+    substrato: release:{stack}
+    args:
+      - arvore-da-release
+      - "release:{stack}:{sha}"
+      - --json
+    saidas:
+      - familia
+      - sha
+    tempo_maximo: 60
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    guardas:
+      - id: guarda-release
+        verbo: ops
+        substrato: release:{stack}
+        servico: servico:harness:lint
+        reguas:
+          - gabarito:release
+        args:
+          - arvore-da-release
+          - "release:{stack}:{montar-release.sha}"
+        paciencia: 30
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+  - id: subir-dev
+    verbo: ops
+    ato: subir
+    substrato: stack:{stack}
+    args:
+      - "{stack}"
+      - --revisao
+      - "{montar-release.sha}"
+    tempo_maximo: 60
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma

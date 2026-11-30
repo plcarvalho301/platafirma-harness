@@ -149,31 +149,45 @@ def versao_servico() -> str:
     return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else "desenvolvimento"
 
 
+def _coletar_casos_vinculo(raiz: Path, arq: Path, vinculo: Any) -> list[CasoSelecionado]:
+    rel = arq.relative_to(raiz).as_posix() if arq.is_relative_to(raiz) else arq.name
+    return [
+        CasoSelecionado(
+            id_caso=f"{rel}::{caso.nome}",
+            arquivo=rel,
+            nome_caso=caso.nome,
+            componente=vinculo.componente or "",
+            classe=vinculo.papel or "teste-de-comportamento",
+            exige=caso.exige,
+            incidentes=caso.incidentes,
+            no_alcance=True,
+            stack="harness",
+        )
+        for caso in vinculo.casos
+    ]
+
+
 def _selecionar_casos_da_ficha(raiz: Path, chave_ficha: str) -> tuple[bool, list[CasoSelecionado]]:
-    """Seleciona os casos dos arquivos da árvore cujo cabeçalho produz `chave_ficha`."""
+    """Seleciona os casos dos arquivos da árvore vinculados a `chave_ficha`."""
     achou_arquivo = False
     selecionados: list[CasoSelecionado] = []
+    vinculos = [(arq, ler_vinculo(arq)) for arq in descobrir_arquivos_teste(raiz)]
 
-    for arq in descobrir_arquivos_teste(raiz):
-        vinculo = ler_vinculo(arq)
+    for arq, vinculo in vinculos:
         if vinculo.chave_ficha != chave_ficha:
             continue
         achou_arquivo = True
-        rel = arq.relative_to(raiz).as_posix() if arq.is_relative_to(raiz) else arq.name
-        selecionados.extend(
-            CasoSelecionado(
-                id_caso=f"{rel}::{caso.nome}",
-                arquivo=rel,
-                nome_caso=caso.nome,
-                componente=vinculo.componente or "",
-                classe=vinculo.papel or "teste-de-comportamento",
-                exige=caso.exige,
-                incidentes=caso.incidentes,
-                no_alcance=True,
-                stack="harness",
-            )
-            for caso in vinculo.casos
-        )
+        selecionados.extend(_coletar_casos_vinculo(raiz, arq, vinculo))
+
+    if not achou_arquivo and chave_ficha.startswith("teste:"):
+        slug = chave_ficha.removeprefix("teste:").strip().replace("-", "_")
+        alvos_stem = {f"test_{slug}", f"{slug}_test"}
+        for arq, vinculo in vinculos:
+            if vinculo.componente is None or arq.stem not in alvos_stem:
+                continue
+            achou_arquivo = True
+            selecionados.extend(_coletar_casos_vinculo(raiz, arq, vinculo))
+
     return achou_arquivo, selecionados
 
 
