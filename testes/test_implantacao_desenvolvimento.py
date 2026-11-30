@@ -1,4 +1,4 @@
-# componente: componente:verbo-ops
+# componente: componente:implantacao-desenvolvimento
 """Suíte de aceite da implantação de desenvolvimento fora do tráfego (story #4504).
 
 Exercita pelo verbo `ops` contra o Docker real e processos reais em raízes isoladas:
