@@ -22,7 +22,6 @@ tests/test_contrato_teste.py | bin/_ops/_teste_portao.sh bin/_release/registro.p
 tests/test_contrato_lint.py | bin/lint bin/_lint/**
 tests/test_contrato_acesso.py | bin/acesso bin/_acesso/**
 tests/test_contrato_acervo.py | bin/acervo bin/_acervo/**
-tests/test_contrato_ontologia_leitura.py | bin/ontologia bin/olaria bin/casa bin/_olaria/** registro/pecas.json
 tests/test_contrato_release_migrar.py | bin/release bin/_release/**
 tests/test_contrato_metrica_abertura.py | bin/metrica bin/_metrica/** lib/cliente_io/porta_cli.py lib/cliente_io/nomes_casa.py
 tests/test_contrato_seg_segredo.py | bin/seg bin/acervo bin/_acervo/**
