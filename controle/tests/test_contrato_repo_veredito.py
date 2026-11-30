@@ -60,10 +60,11 @@ def test_dev_empurrar_guarda_ramo_sem_forjar_veredito_e_mesclar_exige_passes(tmp
     assert git_teste(bare, "rev-parse", "refs/heads/fabrica/42") == sha_card
     assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
 
-    # mesclar sem passes na porta recusa com saída 2 e não toca na main
+    # mesclar com recusa explícita na porta recusa com saída 2 e não toca na main
+    passes.definir("subida", sha_card, "nao")
     rc_m, _, err_m = amb.rodar(["mesclar", "bancada", "demo", "42"])
     assert rc_m == SAIDA_USO
-    assert erro_json(err_m)["codigo"] == "veredito-ausente"
+    assert erro_json(err_m)["codigo"] == "guarda-recusou"
     assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
 
 
