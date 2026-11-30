@@ -30,7 +30,12 @@ from .agregador import (
 )
 from .borda import converter_chamada
 from .casamento import casar_regua
-from .conteudos import FicharioBanco, carregar_alvos, traduzir_recusa_retrato
+from .conteudos import (
+    FicharioBanco,
+    carregar_alvos,
+    extrair_arvore_limpa,
+    traduzir_recusa_retrato,
+)
 from .executores import executar_gabarito, executar_teste
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
@@ -95,11 +100,16 @@ def _rodar_fluxo(
             fichario = FicharioBanco(retrato)
 
         regua_casada = casar_regua(pedido, classe_alvo, fichario)
+        leitor_arvore = (
+            (lambda chave, sub: _leitor_arvore_padrao(chave, sub, pilha=pilha))
+            if amb.leitor_arvore is _leitor_arvore_padrao
+            else amb.leitor_arvore
+        )
         alvos = carregar_alvos(
             pedido,
             classe_alvo,
             fichario,
-            leitor_arvore=amb.leitor_arvore,
+            leitor_arvore=leitor_arvore,
         )
 
         if regua_casada.forma == "gabarito":
@@ -216,7 +226,7 @@ def _materializar_espelho(espelho: Path, revisao: str) -> tuple[Path, str] | Non
     return tmp, sha_full
 
 
-def _achar_revisao_em_disco(dir_fam: Path, repo: str, revisao: str) -> tuple[Path, str] | None:
+def _achar_revisao_em_release(dir_fam: Path, revisao: str) -> tuple[Path, str] | None:
     exato = dir_fam / revisao
     if exato.is_dir():
         return exato.resolve(), exato.name
@@ -228,22 +238,30 @@ def _achar_revisao_em_disco(dir_fam: Path, repo: str, revisao: str) -> tuple[Pat
         ]
         if len(cands) == 1:
             return cands[0].resolve(), cands[0].name
-    for pasta in _candidatas_bancada(repo):
-        head = _head_git(pasta)
-        if head and (head == revisao or head.startswith(revisao)):
-            return pasta.resolve(), head
     return None
 
 
-def _resolver_revisao_explicita(dir_fam: Path, repo: str, revisao: str) -> tuple[Path, str]:
-    achado = _achar_revisao_em_disco(dir_fam, repo, revisao)
+def _resolver_revisao_explicita(
+    dir_fam: Path,
+    repo: str,
+    revisao: str,
+    *,
+    pilha: ExitStack | None = None,
+) -> tuple[Path, str]:
+    achado = _achar_revisao_em_release(dir_fam, revisao)
     if achado is not None:
         return achado
     bancada = _bancada_raiz()
-    espelhos = [dir_fam / ".repo.git"]
+    origens: list[Path] = [*_candidatas_bancada(repo), dir_fam / ".repo.git"]
     if bancada is not None:
-        espelhos.append(bancada / "base" / f"{repo}.git")
-    for esp in espelhos:
+        origens.append(bancada / "base" / f"{repo}.git")
+    for origem in origens:
+        limpa = extrair_arvore_limpa(origem, revisao, pilha=pilha)
+        if limpa is not None:
+            if pilha is None:
+                _TEMPS_ARVORE.append(limpa[0])
+            return limpa
+    for esp in (dir_fam / ".repo.git", *((bancada / "base" / f"{repo}.git",) if bancada else ())):
         mat = _materializar_espelho(esp, revisao)
         if mat is not None:
             return mat
@@ -258,11 +276,16 @@ def _resolver_revisao_explicita(dir_fam: Path, repo: str, revisao: str) -> tuple
     )
 
 
-def _resolver_arvore_repositorio(repo: str, revisao: str | None) -> tuple[Path, str]:
+def _resolver_arvore_repositorio(
+    repo: str,
+    revisao: str | None,
+    *,
+    pilha: ExitStack | None = None,
+) -> tuple[Path, str]:
     rel_raiz = Path(os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
     dir_fam = rel_raiz / repo
     if revisao:
-        return _resolver_revisao_explicita(dir_fam, repo, revisao)
+        return _resolver_revisao_explicita(dir_fam, repo, revisao, pilha=pilha)
     atual = dir_fam / "current"
     if atual.is_dir():
         real = atual.resolve()
@@ -282,11 +305,16 @@ def _resolver_arvore_repositorio(repo: str, revisao: str | None) -> tuple[Path, 
     )
 
 
-def _leitor_arvore_padrao(chave: str, substrato: str | None) -> AlvoVerificado | None:
+def _leitor_arvore_padrao(
+    chave: str,
+    substrato: str | None,
+    *,
+    pilha: ExitStack | None = None,
+) -> AlvoVerificado | None:
     classe, _, slug = chave.partition(":")
     if classe == "repositorio" and slug:
         revisao = substrato.removeprefix("revisao:") if substrato and substrato.startswith("revisao:") else None
-        raiz, versao = _resolver_arvore_repositorio(slug, revisao)
+        raiz, versao = _resolver_arvore_repositorio(slug, revisao, pilha=pilha)
         return AlvoVerificado(chave=chave, classe=classe, slug=slug, versao=versao, raiz=raiz)
     if classe == "componente" and slug:
         harness_dir = (os.environ.get("PF_HARNESS_DIR") or "").strip()

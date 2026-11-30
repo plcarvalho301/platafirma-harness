@@ -27,6 +27,9 @@ class PedidoVerificacao:
     como_json: bool = False
     prazo_s: float = 60.0
     revisao: str | None = None
+    sha: str | None = None
+    card: str | None = None
+    sha_main: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +43,11 @@ class AlvoVerificado:
     raiz: Path | None = None
     caminho: str | None = None
     texto: str | None = None
+    familia: str = ""
+    card: str = ""
+    sha: str = ""
+    sha_main: str = ""
+    sha_anterior: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +260,10 @@ class AmbienteVerificacao:
     prazo_s: float = 60.0
     host: str = "casa"
     stack: str = "harness"
+    fichario_lint: Any | None = None
+    rastreador: Any | None = None
+    git: Any | None = None
+    listas_reguas: Mapping[str, Mapping[str, Any]] | None = None
 
     @property
     def ambiente_chave(self) -> str:

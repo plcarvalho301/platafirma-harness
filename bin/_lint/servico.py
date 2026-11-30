@@ -52,6 +52,8 @@ from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import verificar_card_regua, verificar_forma_de_card
 from .codigo import verificar_codigo
 from .commit import BASE_RASTREADOR as _BASE_RASTREADOR
+from .diagrama import EXTENSOES as _EXTENSOES_DIAGRAMA
+from .diagrama import compilar as _compilar_diagrama
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
 from .esteira import ContextoGuarda, ErroCatraca, FonteIndisponivel, julgar_esteira, teste_da_familia
 from .esteira_admissao import PREDICADOS_ADMISSAO
@@ -86,7 +88,10 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "admissao": "esteira",
     "release": "esteira",
     "cobertura": "esteira",
+    "conferir-diagramas": "diagrama",
 }
+
+_EXTENSOES_RASTER = frozenset({".png", ".jpg", ".jpeg"})
 
 # Classes do lint sem nenhum detector mecânico: a régua delas se julga por leitura.
 CLASSES_SEM_DETECTOR: frozenset[str] = frozenset({"prosa"})
@@ -584,6 +589,73 @@ def _adaptar_esteira(
     )
 
 
+def _figuras_tocadas(alvo: AlvoLint, raiz: Path, ctx_rodada: _ContextoRodada) -> list[str]:
+    extensoes = set(_EXTENSOES_DIAGRAMA) | _EXTENSOES_RASTER
+    if alvo.sha and alvo.sha_main:
+        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+        caminhos = [Path(p).as_posix() for p in git.arquivos_alterados(alvo.sha_main, alvo.sha)]
+    elif alvo.caminho:
+        caminhos = [Path(alvo.caminho).as_posix()]
+    else:
+        return []
+    return [
+        rel
+        for rel in caminhos
+        if Path(rel).suffix.lower() in extensoes and (raiz / rel).is_file()
+    ]
+
+
+def _adaptar_diagrama(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> _ResultadoDetector:
+    rev = (regua.lista.get("rev") if regua.lista else None) or 1
+    tocadas = _figuras_tocadas(alvo, raiz, ctx_rodada)
+    if not tocadas:
+        return _ResultadoDetector(apontamentos=[], versao_regua=f"rev{rev}")
+
+    apontamentos: list[Apontamento] = []
+    for rel in tocadas:
+        caminho = raiz / rel
+        ext = caminho.suffix.lower()
+        if ext in _EXTENSOES_DIAGRAMA:
+            status, apt = _compilar_diagrama(caminho)
+            if status == "kroki":
+                detalhe = apt.o_que_fere if apt is not None else f"Kroki indisponível ao compilar {rel}"
+                raise ErroServicoLint(3, "dependencia-sem-resposta", detalhe)
+            if status == "quebrado" and apt is not None:
+                apontamentos.append(
+                    Apontamento(
+                        arquivo=rel,
+                        linha=apt.linha,
+                        o_que_fere=apt.o_que_fere,
+                        cura=apt.cura,
+                        severidade="bloqueante",
+                        id=apt.id or "Diagrama",
+                    )
+                )
+        elif ext in _EXTENSOES_RASTER:
+            slide_com_svg = (
+                ext == ".png"
+                and "slide" in rel.lower()
+                and caminho.with_suffix(".svg").is_file()
+            )
+            if not slide_com_svg:
+                apontamentos.append(
+                    Apontamento(
+                        arquivo=rel,
+                        linha=1,
+                        o_que_fere=f"Raster: arquivo raster ({ext}) versionado em {rel}",
+                        cura="publique o SVG; em slide, guarde o SVG ao lado do PNG",
+                        severidade="bloqueante",
+                        id="Raster",
+                    )
+                )
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev}")
+
+
 _ADAPTADORES = {
     "codigo": _adaptar_codigo,
     "prosa": _adaptar_prosa,
@@ -603,12 +675,16 @@ def _executar_detector_real(
     try:
         if regua.classe == "esteira":
             return _adaptar_esteira(regua, alvo, raiz, ctx)
+        if regua.classe == "diagrama":
+            return _adaptar_diagrama(regua, alvo, raiz, ctx)
         adaptador = _ADAPTADORES.get(regua.classe)
         if adaptador is None:
             raise ErroServicoLint(5, "sem-detector", f"classe de detector desconhecida: {regua.classe}")
         return adaptador(regua, alvo, raiz)
     except ErroServicoLint:
         raise
+    except FonteIndisponivel as exc:
+        raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
     except ValueError as exc:
         raise _traduzir_erro_detector(exc, regua.slug) from exc
     except ErroAcervo as exc:

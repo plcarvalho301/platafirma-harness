@@ -19,6 +19,7 @@ _RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_RE_CARD = re.compile(r"^#?[sfeSFE]?\d+$")
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -106,51 +107,94 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
     return limpo
 
 
+def _normalizar_card(token: str, *, verbo: str) -> str:
+    limpo = token.strip()
+    if not limpo or not _RE_CARD.fullmatch(limpo):
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="flag --card",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="informe o número do card após --card (ex.: 4507)",
+            proximo=f"{verbo} verificar repositorio:<repo> <sha> --card 4507 --regua gabarito:admissao",
+        )
+    return limpo.lstrip("#")
+
+
+def _normalizar_sha_main(token: str, *, verbo: str) -> str:
+    limpo = token.strip()
+    if not limpo or not _RE_SHA.fullmatch(limpo):
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="flag --sha-main",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="informe um SHA hexadecimal (7 a 40 caracteres) após --sha-main",
+            proximo=f"{verbo} verificar repositorio:<repo> <sha> --sha-main <sha> --regua gabarito:admissao",
+        )
+    return limpo
+
+
+def _extrair_valor_flag(verbo: str, nome: str, arg: str, proximo: str | None) -> tuple[str, bool]:
+    if arg == nome:
+        if not proximo or proximo.startswith("-"):
+            raise Recusa(
+                2,
+                "flag-invalida",
+                onde=f"flag {nome}",
+                recebido=arg,
+                regra=_REGRA_BORDA,
+                cura=f"informe o valor após {nome}",
+                proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
+            )
+        return proximo, True
+    valor = arg.split("=", 1)[1]
+    if not valor:
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde=f"flag {nome}",
+            recebido=arg,
+            regra=_REGRA_BORDA,
+            cura=f"informe o valor em {nome}=<valor>",
+            proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
+        )
+    return valor, False
+
+
 def _consumir_flag(
     verbo: str,
     arg: str,
     proximo: str | None,
     *,
     reguas: list[str],
+    extras: dict[str, str | None],
 ) -> tuple[bool, bool]:
     """Consome uma flag conhecida. Devolve (consumiu_proximo, como_json)."""
     if arg == "--json":
         return False, True
-    if arg == "--regua":
-        if not proximo or proximo.startswith("-"):
-            raise Recusa(
-                2,
-                "flag-invalida",
-                onde="flag --regua",
-                recebido=arg,
-                regra=_REGRA_BORDA,
-                cura="informe a chave da régua após --regua",
-                proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
-            )
-        reguas.append(_normalizar_regua(proximo, verbo=verbo))
-        return True, False
-    if arg.startswith("--regua="):
-        valor = arg.split("=", 1)[1]
-        if not valor:
-            raise Recusa(
-                2,
-                "flag-invalida",
-                onde="flag --regua",
-                recebido=arg,
-                regra=_REGRA_BORDA,
-                cura="informe a chave da régua em --regua=<chave>",
-                proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
-            )
+    if arg == "--regua" or arg.startswith("--regua="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--regua", arg, proximo)
         reguas.append(_normalizar_regua(valor, verbo=verbo))
-        return False, False
+        return consumiu, False
+    if arg == "--card" or arg.startswith("--card="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--card", arg, proximo)
+        extras["card"] = _normalizar_card(valor, verbo=verbo)
+        return consumiu, False
+    if arg == "--sha-main" or arg.startswith("--sha-main="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--sha-main", arg, proximo)
+        extras["sha_main"] = _normalizar_sha_main(valor, verbo=verbo)
+        return consumiu, False
     raise Recusa(
         2,
         "flag-invalida",
         onde="argumentos",
         recebido=arg,
         regra=_REGRA_BORDA,
-        cura="flags aceitas em verificar: --regua <chave> e --json",
-        proximo=f"{verbo} verificar <alvo> [--regua <chave>] [--json]",
+        cura="flags aceitas em verificar: --regua <chave>, --card <n>, --sha-main <sha> e --json",
+        proximo=f"{verbo} verificar <alvo> [--regua <chave>] [--card <n>] [--sha-main <sha>] [--json]",
     )
 
 
@@ -174,6 +218,7 @@ def converter_chamada(
 
     posicionais: list[str] = []
     reguas: list[str] = []
+    extras: dict[str, str | None] = {"card": None, "sha_main": None}
     como_json = False
     idx = 0
     args = list(argv)
@@ -182,7 +227,9 @@ def converter_chamada(
         arg = args[idx]
         if arg.startswith("-"):
             prox = args[idx + 1] if idx + 1 < len(args) else None
-            consumiu, eh_json = _consumir_flag(verbo_limpo, arg, prox, reguas=reguas)
+            consumiu, eh_json = _consumir_flag(
+                verbo_limpo, arg, prox, reguas=reguas, extras=extras
+            )
             if eh_json:
                 como_json = True
             idx += 2 if consumiu else 1
@@ -240,4 +287,7 @@ def converter_chamada(
         como_json=como_json,
         prazo_s=prazo_s,
         revisao=revisao,
+        sha=revisao,
+        card=extras["card"],
+        sha_main=extras["sha_main"],
     )

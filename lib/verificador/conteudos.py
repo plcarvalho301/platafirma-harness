@@ -6,7 +6,12 @@ REPEATABLE READ READ ONLY por chamada, respeitando o teto de quatro conexões do
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import subprocess
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +23,7 @@ from .tipos import AlvoVerificado, LeitorFichario, PedidoVerificacao, ReguaFicha
 
 _REGRA_CONTEUDOS = "ato:verificar §Como o veredito se forma?"
 _CLASSES_CODIGO = frozenset({"componente", "repositorio"})
+_RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 
 def traduzir_recusa_retrato(exc: Recusa) -> Recusa:
@@ -163,6 +169,101 @@ class FicharioBanco:
         return any(_normalizar_nome_classe(s) == alvo_norm for s in sobre)
 
 
+def _resolver_commit_git(origem: Path, revisao: str) -> str | None:
+    if not origem.is_dir():
+        return None
+    eh_bare = (origem / "HEAD").is_file() and not (origem / ".git").exists()
+    cmd = (
+        ["git", "--git-dir", str(origem), "rev-parse", "--verify", f"{revisao}^{{commit}}"]
+        if eh_bare
+        else ["git", "-C", str(origem), "rev-parse", "--verify", f"{revisao}^{{commit}}"]
+    )
+    if not eh_bare and not (origem / ".git").exists():
+        return None
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def extrair_arvore_limpa(
+    origem: Path,
+    revisao: str,
+    *,
+    pilha: ExitStack | None = None,
+) -> tuple[Path, str] | None:
+    """Extrai árvore limpa de `revisao` a partir de `origem` (worktree ou espelho bare)."""
+    sha_full = _resolver_commit_git(origem, revisao)
+    if sha_full is None:
+        return None
+    tmp = Path(tempfile.mkdtemp(prefix=f"pf-verif-{sha_full[:8]}-"))
+    if pilha is not None:
+        pilha.callback(shutil.rmtree, tmp, True)
+    proc_clone = subprocess.run(
+        ["git", "clone", "--shared", "--no-checkout", "--quiet", str(origem), str(tmp)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc_clone.returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return None
+    proc_co = subprocess.run(
+        ["git", "-C", str(tmp), "-c", "advice.detachedHead=false", "checkout", "--detach", "--quiet", sha_full],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc_co.returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return None
+    return tmp, sha_full
+
+
+def _resolver_sha_main(raiz: Path | None) -> str:
+    if raiz is None or not (raiz / ".git").exists():
+        return ""
+    for ref in ("origin/main", "main", "refs/remotes/origin/main", "refs/heads/main"):
+        proc = subprocess.run(
+            ["git", "-C", str(raiz), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    return ""
+
+
+def _enriquecer_alvo_repositorio(
+    alvo: AlvoVerificado,
+    pedido: PedidoVerificacao,
+) -> AlvoVerificado:
+    sha_efetivo = (
+        alvo.sha
+        or (alvo.versao if _RE_SHA.fullmatch(alvo.versao) else "")
+        or pedido.sha
+        or pedido.revisao
+        or ""
+    )
+    sha_main = alvo.sha_main or pedido.sha_main or _resolver_sha_main(alvo.raiz)
+    return AlvoVerificado(
+        chave=alvo.chave,
+        classe=alvo.classe,
+        slug=alvo.slug,
+        versao=alvo.versao,
+        raiz=alvo.raiz,
+        caminho=alvo.caminho,
+        texto=alvo.texto,
+        familia=alvo.familia or alvo.slug,
+        card=alvo.card or pedido.card or "",
+        sha=sha_efetivo,
+        sha_main=sha_main,
+        sha_anterior=alvo.sha_anterior,
+    )
+
+
 def carregar_alvos(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -172,7 +273,8 @@ def carregar_alvos(
 ) -> tuple[AlvoVerificado, ...]:
     """Carrega todos os alvos da chamada sob o mesmo fichário/retrato."""
     alvos: list[AlvoVerificado] = []
-    substrato_arvore = f"revisao:{pedido.revisao}" if pedido.revisao else pedido.substrato
+    revisao = pedido.sha or pedido.revisao
+    substrato_arvore = f"revisao:{revisao}" if revisao else pedido.substrato
     for chave in pedido.alvos:
         alvo: AlvoVerificado | None = None
         if classe_alvo in _CLASSES_CODIGO and leitor_arvore is not None:
@@ -189,5 +291,7 @@ def carregar_alvos(
                 cura=f"o alvo '{chave}' não foi encontrado no substrato",
                 proximo=f"busca ler {chave}",
             )
+        if classe_alvo == "repositorio":
+            alvo = _enriquecer_alvo_repositorio(alvo, pedido)
         alvos.append(alvo)
     return tuple(alvos)

@@ -90,6 +90,11 @@ def executar_gabarito(
             caminho=a.caminho,
             texto=a.texto,
             versao=a.versao,
+            familia=a.familia,
+            card=a.card,
+            sha=a.sha,
+            sha_main=a.sha_main,
+            sha_anterior=a.sha_anterior,
         )
         for a in alvos
     ]
@@ -131,6 +136,10 @@ def executar_gabarito(
                 relogio=ambiente.relogio,
                 sujeito=ambiente.sujeito,
                 sessao=ambiente.sessao,
+                listas_reguas=ambiente.listas_reguas,
+                fichario=ambiente.fichario_lint,
+                rastreador=ambiente.rastreador,
+                git=ambiente.git,
             )
     except servico.ErroServicoLint as exc:
         codigo = "sem-motor-deterministico" if exc.codigo == "sem-detector" else exc.codigo
