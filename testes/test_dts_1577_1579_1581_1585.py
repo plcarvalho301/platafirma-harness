@@ -11,7 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
 import yaml
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -21,6 +20,7 @@ for p in (LIB, RAIZ / "bin"):
         sys.path.insert(0, str(p))
 
 from seg_fichas import main as seg_fichas_main  # noqa: E402
+from suite.esteira import DubleExecutorIsolado  # noqa: E402
 from verificador import (  # noqa: E402
     AlvoVerificado,
     AmbienteVerificacao,
@@ -216,20 +216,16 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         familia="demo-repo",
         sha=sha,
     )
-    def _exec_falso(ok: bool) -> Any:
-        def _rodar(_arvore: Any, casos: Any, *, prazo_s: float = 60.0, **_kw: Any) -> dict[str, dict[str, Any]]:
-            del prazo_s
-            return {
-                cid: {"passou": ok, "duracao_s": 0.01, "saida": "" if ok else f"AssertionError em {cid}"}
-                for cid in casos
-            }
-        return _rodar
+    class _GravadorNulo:
+        def gravar(self, *_a: Any, **_kw: Any) -> None:
+            return None
 
     amb = AmbienteVerificacao(
         vista=vista,
         fichario=_FicharioVazio(),
         leitor_arvore=lambda _ch, _sub: alvo,
-        executor_isolado=_exec_falso(True),
+        executor_isolado=DubleExecutorIsolado({"testes/test_demo.py::test_ok": True}),
+        gravador_contexto=_GravadorNulo(),
     )
 
     out, err = io.StringIO(), io.StringIO()
@@ -254,7 +250,8 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         vista=vista,
         fichario=_FicharioVazio(),
         leitor_arvore=lambda _ch, _sub: alvo,
-        executor_isolado=_exec_falso(False),
+        executor_isolado=DubleExecutorIsolado({"testes/test_demo.py::test_ok": False}),
+        gravador_contexto=_GravadorNulo(),
     )
     out_f, err_f = io.StringIO(), io.StringIO()
     rc_f = verificador_executar(

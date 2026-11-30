@@ -26,6 +26,7 @@ from suite.motor import (
     julgar_guarda_subida,
     julgar_laudo,
 )
+from suite.padroes import resolver_paciencia
 from suite.promocao import converter_veredito_lint_em_teste, selecionar_testes_promocao
 from suite.selecao import descobrir_arquivos_teste
 from suite.vinculo import ler_vinculo
@@ -359,6 +360,12 @@ def executar_suite_repositorio(
     )
     try:
         if regua_chave == "suite:subida":
+            paciencia_padrao = resolver_paciencia("subida") or 900.0
+            paciencia_efetiva = (
+                paciencia_padrao
+                if opcoes.prazo_s > paciencia_padrao
+                else max(0.01, opcoes.prazo_s * 0.85)
+            )
             arquivos_mudados = _arquivos_mudados_repositorio(alvo, raiz)
             laudo = julgar_guarda_subida(
                 raiz,
@@ -366,6 +373,7 @@ def executar_suite_repositorio(
                 sha=sha or alvo.versao,
                 arquivos_mudados=arquivos_mudados,
                 opcoes=opcoes,
+                paciencia_s=paciencia_efetiva,
             )
         else:
             chaves_fichas = _selecionar_todas_fichas_repositorio(raiz)
