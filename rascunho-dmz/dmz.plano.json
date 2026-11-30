@@ -1,0 +1,32 @@
+{
+  "pergunta": "Onde roda cada peça da coleta e por onde a casa alcança a DMZ?",
+  "pedido": "Desenha a DMZ: imagina a dmz sendo uma conta; vão ter 3 coisas lá: o serviço de pesquisa que vocês vão usar, uma instância nova de MediaWiki exposta só pelo serviço do pesquisar, e o dump de arquivo que a gente vai criar na DMZ. A guarda fica na transposição.",
+  "leitor": "dono",
+  "tipo": "alocacao",
+  "fontes": [
+    "instancias/politica/0007-isolamento-por-conta.md",
+    "instancias/politica/0001-toda-acao-passa-pela-capacidade-declarada.md",
+    "referencias/instancias/levantamento/2026-11-25-habilidade-e-verbo-pesquisar.md"
+  ],
+  "hosts": ["conta_claudinho", "conta_dmz"],
+  "fronteira": "a conta dmz não tem rota para a conta claudinho; a casa alcança a DMZ só pela API do serviço de pesquisa, através da guarda de transposição",
+  "entidades": [
+    {"id": "conta_claudinho", "nome": "Conta claudinho (a casa)", "fonte": "instancias/politica/0007-isolamento-por-conta.md", "tipo": "conta-de-sistema-operacional", "categoria": "host"},
+    {"id": "porta", "nome": "Porta", "fonte": "referencias/instancias/levantamento/2026-11-25-habilidade-e-verbo-pesquisar.md", "tipo": "servico", "categoria": "servico", "host": "conta_claudinho"},
+    {"id": "guarda", "nome": "Guarda de transposição", "fonte": "instancias/politica/0007-isolamento-por-conta.md", "tipo": "ponto de aplicação", "categoria": "servico", "host": "conta_claudinho"},
+    {"id": "acervo", "nome": "Acervo", "fonte": "referencias/instancias/levantamento/2026-11-25-habilidade-e-verbo-pesquisar.md", "tipo": "substrato", "categoria": "persistencia", "host": "conta_claudinho"},
+    {"id": "conta_dmz", "nome": "Conta dmz", "fonte": "instancias/politica/0007-isolamento-por-conta.md", "tipo": "conta-de-sistema-operacional", "categoria": "host"},
+    {"id": "servico_pesquisa", "nome": "Serviço de pesquisa", "fonte": "referencias/instancias/levantamento/2026-11-25-habilidade-e-verbo-pesquisar.md", "tipo": "servico", "categoria": "servico", "host": "conta_dmz"},
+    {"id": "mediawiki_dmz", "nome": "MediaWiki nova", "fonte": "instancias/politica/0001-toda-acao-passa-pela-capacidade-declarada.md", "tipo": "substrato externo", "categoria": "servico", "host": "conta_dmz"},
+    {"id": "deposito", "nome": "Depósito de arquivos", "fonte": "instancias/politica/0001-toda-acao-passa-pela-capacidade-declarada.md", "tipo": "substrato externo", "categoria": "persistencia", "host": "conta_dmz"},
+    {"id": "web", "nome": "Web aberta", "fonte": "referencias/instancias/levantamento/2026-11-25-habilidade-e-verbo-pesquisar.md", "tipo": "externo", "categoria": "superficie"}
+  ],
+  "relacoes": [
+    {"de": "porta", "para": "guarda", "rotulo": "pedido"},
+    {"de": "guarda", "para": "servico_pesquisa", "rotulo": "única travessia"},
+    {"de": "guarda", "para": "acervo", "rotulo": "admite"},
+    {"de": "servico_pesquisa", "para": "web", "rotulo": "coleta"},
+    {"de": "servico_pesquisa", "para": "mediawiki_dmz", "rotulo": "lê e grava"},
+    {"de": "servico_pesquisa", "para": "deposito", "rotulo": "grava"}
+  ]
+}

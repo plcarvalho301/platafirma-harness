@@ -1,0 +1,30 @@
+{
+  "tipo": "alocacao",
+  "titulo": "A casa alcança a DMZ por um ponto só, e a DMZ não alcança a casa",
+  "faixas": [
+    {"id": "casa"},
+    {"id": "dmz"},
+    {"id": "fora"}
+  ],
+  "zonas": [
+    {"id": "conta_claudinho", "nome": "Conta claudinho (a casa)", "categoria": "host", "tipo": "conta-de-sistema-operacional", "faixa": "casa"},
+    {"id": "conta_dmz", "nome": "Conta dmz, sem rota para a casa", "categoria": "host", "tipo": "conta-de-sistema-operacional", "faixa": "dmz"}
+  ],
+  "elementos": [
+    {"id": "porta", "titulo": "Porta", "subtitulo": "as cadeiras chamam o pesquisar", "categoria": "servico", "tipo": "servico", "zona": "conta_claudinho", "faixa": "casa", "coluna": 1, "ordem": 1},
+    {"id": "guarda", "titulo": "Guarda de transposição", "subtitulo": "delegada; o que volta é dado", "categoria": "servico", "tipo": "ponto de aplicação", "zona": "conta_claudinho", "faixa": "casa", "coluna": 2, "colunas": 2, "ordem": 1},
+    {"id": "acervo", "titulo": "Acervo", "subtitulo": "obra e observação", "categoria": "persistencia", "tipo": "substrato", "zona": "conta_claudinho", "faixa": "casa", "coluna": 4, "ordem": 1},
+    {"id": "mediawiki_dmz", "titulo": "MediaWiki nova", "subtitulo": "sem porta; endereço exato", "categoria": "servico", "tipo": "substrato externo", "zona": "conta_dmz", "faixa": "dmz", "coluna": 1, "ordem": 1},
+    {"id": "servico_pesquisa", "titulo": "Serviço de pesquisa", "subtitulo": "endurecido para API hostil", "categoria": "servico", "tipo": "servico", "zona": "conta_dmz", "faixa": "dmz", "coluna": 2, "colunas": 2, "ordem": 1},
+    {"id": "deposito", "titulo": "Depósito de arquivos", "subtitulo": "bruto, derivado, manifesto", "categoria": "persistencia", "tipo": "substrato externo", "zona": "conta_dmz", "faixa": "dmz", "coluna": 4, "ordem": 1},
+    {"id": "web", "titulo": "Web aberta", "subtitulo": "só o serviço a alcança", "categoria": "superficie", "tipo": "externo", "faixa": "fora", "coluna": 2, "colunas": 2, "ordem": 1}
+  ],
+  "arestas": [
+    {"de": "porta", "para": "guarda", "rotulo": "pedido", "sai": "direita", "chega": "esquerda"},
+    {"de": "guarda", "para": "acervo", "rotulo": "admite", "sai": "direita", "chega": "esquerda"},
+    {"de": "guarda", "para": "servico_pesquisa", "rotulo": "única travessia", "sai": "baixo", "chega": "cima"},
+    {"de": "servico_pesquisa", "para": "mediawiki_dmz", "rotulo": "lê e grava", "sai": "esquerda", "chega": "direita"},
+    {"de": "servico_pesquisa", "para": "deposito", "rotulo": "grava", "sai": "direita", "chega": "esquerda"},
+    {"de": "servico_pesquisa", "para": "web", "rotulo": "coleta", "sai": "baixo", "chega": "cima"}
+  ]
+}
