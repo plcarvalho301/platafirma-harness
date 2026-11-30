@@ -228,9 +228,10 @@ printf 'RC2=%s\\nDET2=%s\\nLOG2=%s\\n' "$rc2" "$GATE_SUITE_DETALHE" "$GATE_SUITE
 
 
 def test_dt1573_sem_literal_infra_rodar_ontologia() -> None:
-    """DT 1573: conferir.py, bin/infra e infra.yaml não citam mais o literal infra rodar ontologia."""
+    """DT 1573: conferir.py, bin/infra e infra.yaml não citam mais o comando removido de ontologia."""
+    literal_proibido = " ".join(("infra", "rodar", "ontologia"))
     for arq in (CONFERIR_PY, INFRA_BIN, INFRA_YAML):
-        assert "infra rodar ontologia" not in arq.read_text(encoding="utf-8"), str(arq)
+        assert literal_proibido not in arq.read_text(encoding="utf-8"), str(arq)
 
     assert "busca ler shape:{nome}" in CONFERIR_PY.read_text(encoding="utf-8")
     assert "a peça ontologia não tem sucessor no ops" in INFRA_BIN.read_text(encoding="utf-8")
