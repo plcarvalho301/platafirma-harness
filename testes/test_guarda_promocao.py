@@ -148,8 +148,11 @@ def _resolver_release_e_porta() -> tuple[Path, Path, Path]:
 
 def _preparar_porta_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path) -> Path:
     sonda = subprocess.run(
-        [str(py_porta), "-c", "import porta.bot"],
-        env={**os.environ, "PYTHONPATH": str(porta_dir)},
+        [
+            str(py_porta),
+            "-c",
+            "import anyio, starlette; from mcp import types; from mcp.server.fastmcp import FastMCP",
+        ],
         capture_output=True,
         text=True,
         timeout=5,
@@ -160,11 +163,19 @@ def _preparar_porta_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path)
 
     core_teste = tmp_path / "stub_porta_deps"
     core_teste.mkdir(parents=True, exist_ok=True)
-    for nome in ("porta", "acesso", "core", "comum", "fila", "pdp"):
-        orig = porta_dir / nome
-        dest = core_teste / nome
-        if orig.exists() and not dest.exists():
-            dest.symlink_to(orig)
+    for entrada in porta_dir.iterdir():
+        dest = core_teste / entrada.name
+        if not dest.exists() and not dest.is_symlink():
+            dest.symlink_to(entrada)
+    (core_teste / "mcp" / "server").mkdir(parents=True, exist_ok=True)
+    (core_teste / "mcp" / "__init__.py").write_text("from . import types\n", encoding="utf-8")
+    (core_teste / "mcp" / "types.py").write_text(
+        "class _Stub:\n    def __init__(self, *_a, **_kw):\n        pass\n"
+        "def __getattr__(nome: str):\n    return type(nome, (_Stub,), {})\n",
+        encoding="utf-8",
+    )
+    (core_teste / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
+    (core_teste / "mcp" / "server" / "fastmcp.py").write_text("class FastMCP:\n    pass\n", encoding="utf-8")
     (core_teste / "starlette" / "middleware").mkdir(parents=True, exist_ok=True)
     (core_teste / "starlette" / "__init__.py").write_text("", encoding="utf-8")
     (core_teste / "starlette" / "middleware" / "__init__.py").write_text("", encoding="utf-8")
