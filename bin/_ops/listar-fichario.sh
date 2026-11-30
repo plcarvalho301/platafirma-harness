@@ -20,6 +20,24 @@ ops_listar_fichario() {
     if [ ! -d "$pasta" ] && [ -n "${PF_HARNESS_DIR:-}" ] && [ -d "$PF_HARNESS_DIR/registro/pipelines" ]; then
       pasta="$PF_HARNESS_DIR/registro/pipelines"
     fi
+    if [ ! -d "$pasta" ]; then
+      ops_recusar 3 \
+        "projecao-ausente" \
+        "ops listar fichario" \
+        "$pasta" \
+        "a projeção de pipelines em projecoes/current/pipelines precisa existir para listar pipelines" \
+        "reconstrua as projeções da release antes de listar pipelines" \
+        "ops promover --reconstruir"
+    fi
+    if [ ! -r "$pasta" ]; then
+      ops_recusar 3 \
+        "projecao-sem-permissao" \
+        "ops listar fichario" \
+        "$pasta" \
+        "a projeção de pipelines em projecoes/current/pipelines precisa ser legível" \
+        "verifique as permissões de projecoes/current/pipelines" \
+        "ops verificar instancia release"
+    fi
     local py
     py="$(_ops_python)" || ops_recusar 3 \
       "dependencia-sem-resposta" \

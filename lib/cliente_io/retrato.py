@@ -39,25 +39,59 @@ def registro_do_banco(banco: str = BANCO) -> dict[str, Any]:
     """Lê a entrada do banco na projeção `projecoes/current/bancos.json` (política 0012)."""
     arq = Path(os.getenv("PF_BUSCA_BANCOS") or _caminho_projecao_bancos())
     try:
-        dados = json.loads(arq.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        bruto = arq.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise Recusa(
+            3,
+            "projecao-ausente",
+            onde="registro de bancos",
+            recebido=str(arq),
+            regra=_REGRA,
+            cura=f"a projeção de bancos não existe em {arq}; reconstrua as projeções da release",
+            proximo="ops promover --reconstruir",
+        ) from None
+    except PermissionError:
+        raise Recusa(
+            3,
+            "projecao-sem-permissao",
+            onde="registro de bancos",
+            recebido=str(arq),
+            regra=_REGRA,
+            cura=f"sem permissão para ler a projeção de bancos em {arq}; verifique permissões de projecoes/current",
+            proximo="ops verificar instancia release",
+        ) from None
+    except OSError:
         raise Recusa(
             3,
             "banco-indisponivel",
             onde="registro de bancos",
             recebido=str(arq),
             regra=_REGRA,
-            cura="a projeção de bancos do harness não se lê",
+            cura=f"a projeção de bancos em {arq} não pôde ser lida; reconstrua as projeções da release",
+            proximo="ops promover --reconstruir",
+        ) from None
+    try:
+        dados = json.loads(bruto)
+    except json.JSONDecodeError:
+        raise Recusa(
+            3,
+            "projecao-invalida",
+            onde="registro de bancos",
+            recebido=str(arq),
+            regra=_REGRA,
+            cura=f"a projeção de bancos em {arq} tem JSON inválido; reconstrua as projeções da release",
+            proximo="ops promover --reconstruir",
         ) from None
     if isinstance(dados, dict) and isinstance(dados.get("procedencia"), dict):
         if dados["procedencia"].get("versao_formato") != 1:
             raise Recusa(
                 3,
-                "banco-indisponivel",
+                "projecao-invalida",
                 onde="registro de bancos",
                 recebido=str(arq),
                 regra=_REGRA,
-                cura="versao_formato desconhecida na projeção de bancos",
+                cura="versao_formato desconhecida na projeção de bancos; reconstrua as projeções da release",
+                proximo="ops promover --reconstruir",
             )
     mapa = dados.get("bancos") if isinstance(dados, dict) and isinstance(dados.get("bancos"), dict) else dados
     info = mapa.get(banco) if isinstance(mapa, dict) else None
@@ -68,7 +102,8 @@ def registro_do_banco(banco: str = BANCO) -> dict[str, Any]:
             onde="registro de bancos",
             recebido=banco,
             regra=_REGRA,
-            cura=f"o banco {banco} não está no registro com contêiner e base",
+            cura=f"o banco {banco} não está na projeção com contêiner e base; reconstrua as projeções da release",
+            proximo="ops promover --reconstruir",
         )
     return info
 

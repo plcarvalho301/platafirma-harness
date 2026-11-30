@@ -89,6 +89,7 @@ class SeletorParte:
     encoding: str | None = None
     versao_pedida: str | None = None
     membro: str | None = None
+    termo: str | None = None
     com_decisoes_ancestrais: bool = False
 
 
@@ -420,7 +421,12 @@ def ler_config_leitura(
         cands.append(Path(amb["PF_LEITURA_CONFIG"]))
         cfg["leitor_unico"] = False
     else:
-        rel_cur = Path(amb.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
+        rel_env = (amb.get("PLATAFIRMA_RELEASE") or "").strip()
+        if rel_env:
+            rel_cur = Path(rel_env)
+        else:
+            raiz_env = (amb.get("PF_RELEASE_RAIZ") or amb.get("PLATAFIRMA_RELEASE_RAIZ") or "").strip()
+            rel_cur = (Path(raiz_env) / "current") if raiz_env else Path("/opt/platafirma/current")
         cands.append(rel_cur / "leitor-escritor" / "registro" / "leitura.yaml")
         if raiz is not None:
             cands.append(raiz / "registro" / "leitura.yaml")
@@ -765,6 +771,7 @@ class _EstadoLer:
     dpi_explicito: bool = False
     encoding: str | None = None
     versao_pedida: str | None = None
+    termo: str | None = None
     com_decisoes_ancestrais: bool = False
     como_json: bool = False
     avisos: list[str] = field(default_factory=list)
@@ -772,7 +779,17 @@ class _EstadoLer:
 
 
 _FLAGS_VALOR_LER = frozenset(
-    {"--linhas", "--paginas", "--offset", "--max-bytes", "--modo", "--dpi", "--encoding", "--versao"}
+    {
+        "--linhas",
+        "--paginas",
+        "--offset",
+        "--max-bytes",
+        "--modo",
+        "--dpi",
+        "--encoding",
+        "--versao",
+        "--termo",
+    }
 )
 _FLAGS_BOOL_LER = frozenset({"--inteiro", "--com-decisoes-ancestrais", "--json"})
 
@@ -847,6 +864,11 @@ def _aplicar_flag_extra_ler(est: _EstadoLer, flag: str, valor: str) -> None:
             est.erros.append(_recusa_flag_invalida("--versao", valor, "--versao exige identificador não vazio"))
         else:
             est.versao_pedida = valor.strip()
+    elif flag == "--termo":
+        if not valor.strip():
+            est.erros.append(_recusa_flag_invalida("--termo", valor, "--termo exige termo não vazio"))
+        else:
+            est.termo = valor.strip()
 
 
 def _validar_combinacoes_ler(est: _EstadoLer) -> None:
@@ -957,6 +979,7 @@ def _parsear_ler(argv: Sequence[str], *, verbo: str) -> PedidoLer:
         encoding=est.encoding,
         versao_pedida=est.versao_pedida,
         membro=membro,
+        termo=est.termo,
         com_decisoes_ancestrais=est.com_decisoes_ancestrais,
     )
     return PedidoLer(

@@ -1,7 +1,7 @@
 """Despachante comum de ajuda (degraus 1 e 2) e de recusas de uso (saída 2).
 
-Serve o artefato compilado `registro/ajuda/<verbo>.yaml` quando presente; na falta dele
-em bancada antes da compilação, monta os degraus a partir de `registro/verbos/<verbo>.yaml`
+Serve o artefato compilado `projecoes/current/ajuda/<verbo>.yaml` quando presente; na falta
+dele em bancada antes da compilação, monta os degraus a partir de `registro/verbos/<verbo>.yaml`
 e `registro/atos.yaml` sem tocar rede nem banco, com aviso de uma linha em `stderr`.
 """
 from __future__ import annotations
@@ -77,7 +77,7 @@ class _ContextoVerbo:
         if self.compilado is not None:
             return ""
         v = self.espec.verbo
-        return f"ajuda: aviso: artefato compilado registro/ajuda/{v}.yaml ausente; servindo das fontes locais\n"
+        return f"ajuda: aviso: artefato compilado projecoes/current/ajuda/{v}.yaml ausente; servindo das fontes locais\n"
 
     def texto_verbo(self) -> str:
         if self.compilado and "ajuda_verbo" in self.compilado:

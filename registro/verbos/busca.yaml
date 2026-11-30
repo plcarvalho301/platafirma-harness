@@ -60,30 +60,56 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê uma ficha, obra ou documento pela chave lógica
+    resumo: lê ficha, referência (referencia:<classe>), obra ou documento pela chave lógica
     uso:
-      - "busca ler <chave> [--linhas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--versao <v>] [--json]"
+      - "busca ler <chave> [--linhas <a-b>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
     flags:
       - flag: "--linhas <a-b>"
-        resumo: recorta faixa de linhas do conteúdo
+        resumo: recorta faixa de linhas (N, N-M, N- ou -N)
+      - flag: "--paginas <a-b>"
+        resumo: recorta faixa de páginas de obra ou PDF
       - flag: "--offset <bytes>"
         resumo: desloca o início da leitura em bytes
       - flag: "--max-bytes <n>"
-        resumo: limita os bytes servidos
+        resumo: limita os bytes servidos (até 200000)
+      - flag: "--modo <modo>"
+        resumo: "modo de leitura: texto, pagina, sumario ou visivel"
+      - flag: "--dpi <n>"
+        resumo: resolução da imagem em --modo pagina (36 a 300)
+      - flag: "--encoding <enc>"
+        resumo: força codificação de texto (ex. utf-8, latin-1)
+      - flag: "--termo <txt>"
+        resumo: filtra linhas do texto que contêm o termo
       - flag: "--versao <v>"
         resumo: exige versão específica do objeto
+      - flag: "--inteiro"
+        resumo: lê o objeto inteiro até o teto do leitor
+      - flag: "--com-decisoes-ancestrais"
+        resumo: inclui decisões herdadas na leitura de ficha
       - flag: "--json"
         resumo: emite cabeçalho e conteúdo em JSON
-    exemplo: "busca ler verbo:busca"
+    exemplo: "busca ler referencia:verbo --termo \"códigos de saída\""
 
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista chaves de uma classe da casa
+    resumo: lista chaves de uma classe da casa (ou referencia para referências de classe)
     uso:
-      - "busca listar <classe> [--termo <texto>] [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca listar <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao <p>=<alvo>] [--sem-ligacao <p>[=<alvo>]] [--estado <e>] [--filhas] [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
     flags:
-      - flag: "--termo <texto>"
+      - flag: "--prop <p>=<v>"
+        resumo: filtra fichas pela propriedade e valor
+      - flag: "--sem-prop <p>[=<v>]"
+        resumo: filtra fichas sem a propriedade ou valor
+      - flag: "--ligacao <p>=<alvo>"
+        resumo: filtra fichas pela ligação com o alvo
+      - flag: "--sem-ligacao <p>[=<alvo>]"
+        resumo: filtra fichas sem a ligação
+      - flag: "--estado <e>"
+        resumo: filtra fichas pelo estado da classe
+      - flag: "--filhas"
+        resumo: inclui classes filhas na listagem
+      - flag: "--termo <txt>"
         resumo: filtra chaves pelo termo informado
       - flag: "--limite <n>"
         resumo: limita a quantidade de itens por página
@@ -91,7 +117,7 @@ operacoes:
         resumo: retoma a listagem pela página seguinte
       - flag: "--json"
         resumo: emite a listagem em JSON
-    exemplo: "busca listar verbo"
+    exemplo: "busca listar referencia"
 
 exemplos:
   - "busca consultar lousa"

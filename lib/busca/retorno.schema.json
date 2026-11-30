@@ -196,6 +196,26 @@
         }
       ]
     },
+    "referencias": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["chave", "endereco", "titulo", "linha", "ler"],
+            "properties": {
+              "chave": {"type": "string"},
+              "endereco": {"type": "string"},
+              "titulo": {"type": "string"},
+              "linha": {"type": "integer", "minimum": 1},
+              "ler": {"type": "string"}
+            }
+          }
+        }
+      ]
+    },
     "proximo": {
       "oneOf": [
         {"type": "null"},

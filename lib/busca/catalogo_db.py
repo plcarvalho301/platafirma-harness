@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import unicodedata
 from typing import Any, Protocol, Self
 
 from cliente_io import PRAZO_CHAMADA, Recusa, Retrato, release_raiz
@@ -102,11 +103,195 @@ _SQL_DADOS_FICHA = """
 
 _SQL_DECLARACAO_E_FROM = """
          'declaracao', (SELECT jsonb_strip_nulls(to_jsonb(s) - 'uuid' - 'fornada')
-                          FROM casa.shape s WHERE s.uuid = f.uuid)
+                          FROM casa.shape s WHERE s.uuid = f.uuid),
+         'referencia', (SELECT jsonb_strip_nulls(jsonb_build_object(
+                          'endereco', r.endereco,
+                          'resumo', r.resumo,
+                          'chave', CASE WHEN r.endereco LIKE 'referencias/classes/%.md'
+                                        THEN 'referencia:' || regexp_replace(
+                                               r.endereco, '^referencias/classes/(.+)\\.md$', '\\1')
+                                        ELSE NULL END,
+                          'ler', CASE WHEN r.endereco LIKE 'referencias/classes/%.md'
+                                      THEN 'busca ler referencia:' || regexp_replace(
+                                             r.endereco, '^referencias/classes/(.+)\\.md$', '\\1')
+                                      ELSE NULL END))
+                          FROM casa.referencia r WHERE r.ficha = f.uuid LIMIT 1),
+         'golden', (SELECT jsonb_agg(jsonb_build_object('tipo', g.tipo, 'endereco', g.endereco)
+                                     ORDER BY g.tipo, g.endereco)
+                      FROM casa.golden g WHERE g.ficha = f.uuid)
        ) AS ficha
   FROM casa.ficha f JOIN casa.shape c ON c.uuid = f.classe
  WHERE f.uuid = $1::uuid
 """
+
+_STOPWORDS_REF = frozenset({
+    "a", "as", "o", "os", "e", "em", "de", "da", "do", "das", "dos",
+    "na", "no", "nas", "nos", "para", "por", "com", "um", "uma", "que",
+    "qual", "como", "se", "ao", "aos",
+})
+_MIN_TOKEN_LEN = 3
+
+
+def _normalizar_ref(texto: str) -> str:
+    sem_acento = "".join(
+        ch for ch in unicodedata.normalize("NFD", texto) if unicodedata.category(ch) != "Mn"
+    )
+    return re.sub(r"\s+", " ", sem_acento.lower()).strip()
+
+
+def _tokens_significativos_ref(termo: str) -> list[str]:
+    norm = _normalizar_ref(termo)
+    brutos = re.findall(r"[a-z0-9]+", norm)
+    sig = [t for t in brutos if t not in _STOPWORDS_REF and len(t) >= 2]
+    return sig if sig else brutos
+
+
+def _dir_casa_referencias(release: Path | None = None) -> Path | None:
+    candidatos: list[Path] = []
+    if release is not None:
+        candidatos.extend([release / "casa", release / "current" / "casa", release])
+    else:
+        rel_env = (os.getenv("PLATAFIRMA_RELEASE") or "").strip()
+        if rel_env:
+            candidatos.append(Path(rel_env) / "casa")
+        raiz_env = (os.getenv("PF_RELEASE_RAIZ") or os.getenv("PLATAFIRMA_RELEASE_RAIZ") or "").strip()
+        if raiz_env:
+            candidatos.append(Path(raiz_env) / "current" / "casa")
+        candidatos.append(Path("/opt/platafirma/current/casa"))
+    for pasta in candidatos:
+        if (pasta / "referencias").is_dir():
+            return pasta
+    return None
+
+
+def _pontuar_documento_ref(
+    caminho: Path,
+    casa_dir: Path,
+    chave: str,
+    eh_classe: bool,
+    frase_norm: str,
+    tokens: Sequence[str],
+) -> tuple[int, int, str, dict[str, Any]] | None:
+    try:
+        linhas = caminho.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    rel = caminho.relative_to(casa_dir).as_posix()
+    slug = caminho.stem.lower()
+    titulo = slug
+    for ln in linhas[:15]:
+        if ln.startswith("# "):
+            titulo = ln[2:].strip()
+            break
+
+    titulo_norm = _normalizar_ref(titulo)
+    slug_norm = _normalizar_ref(slug.replace("-", " "))
+    texto_norm = _normalizar_ref("\n".join(linhas))
+
+    melhor_score = 0
+    melhor_linha = 1
+    if frase_norm and (frase_norm in titulo_norm or frase_norm == slug_norm):
+        melhor_score = 100
+        melhor_linha = 1
+    else:
+        for idx, ln in enumerate(linhas, start=1):
+            if ln.startswith("#"):
+                h_norm = _normalizar_ref(ln.lstrip("#").strip())
+                if frase_norm and frase_norm in h_norm:
+                    melhor_score = 95
+                    melhor_linha = idx
+                    break
+                if tokens and all(t in h_norm for t in tokens):
+                    if melhor_score < 85:
+                        melhor_score = 85
+                        melhor_linha = idx
+        if melhor_score == 0 and tokens:
+            slug_tokens = set(re.findall(r"[a-z0-9]+", slug_norm))
+            no_slug = [t for t in tokens if t in slug_tokens]
+            restantes = [t for t in tokens if t not in slug_tokens]
+            if no_slug and all(t in texto_norm for t in restantes):
+                melhor_score = 75
+                for idx, ln in enumerate(linhas, start=1):
+                    ln_norm = _normalizar_ref(ln)
+                    if restantes and any(t in ln_norm for t in restantes):
+                        melhor_linha = idx
+                        break
+            elif frase_norm and len(frase_norm) >= _MIN_TOKEN_LEN and frase_norm in texto_norm:
+                melhor_score = 60
+                for idx, ln in enumerate(linhas, start=1):
+                    if frase_norm in _normalizar_ref(ln):
+                        melhor_linha = idx
+                        break
+            elif len(tokens) >= 2 and all(t in texto_norm for t in tokens):
+                melhor_score = 45
+                for idx, ln in enumerate(linhas, start=1):
+                    ln_norm = _normalizar_ref(ln)
+                    if all(t in ln_norm for t in tokens):
+                        melhor_linha = idx
+                        break
+                    if tokens[0] in ln_norm and melhor_linha == 1:
+                        melhor_linha = idx
+
+    if melhor_score == 0:
+        return None
+    if eh_classe:
+        melhor_score += 10
+    ler_cmd = f"busca ler {chave}" if melhor_linha <= 5 else f"busca ler {chave} --linhas {melhor_linha}-"
+    return (
+        -melhor_score,
+        0 if eh_classe else 1,
+        chave,
+        {
+            "chave": chave,
+            "endereco": rel,
+            "titulo": titulo,
+            "linha": melhor_linha,
+            "ler": ler_cmd,
+        },
+    )
+
+
+def buscar_referencias_na_release(
+    termo: str,
+    release: Path | None = None,
+    *,
+    limite: int = 8,
+) -> list[dict[str, Any]]:
+    """Procura o termo nas referências de classe e de instância da casa servida na release."""
+    frase_norm = _normalizar_ref(termo)
+    tokens = _tokens_significativos_ref(termo)
+    if not frase_norm or not tokens:
+        return []
+    casa_dir = _dir_casa_referencias(release)
+    if casa_dir is None:
+        return []
+
+    achados: list[tuple[int, int, str, dict[str, Any]]] = []
+    dir_classes = casa_dir / "referencias" / "classes"
+    if dir_classes.is_dir():
+        for arq in sorted(dir_classes.glob("*.md")):
+            item = _pontuar_documento_ref(
+                arq, casa_dir, f"referencia:{arq.stem}", True, frase_norm, tokens
+            )
+            if item is not None:
+                achados.append(item)
+
+    dir_inst = casa_dir / "referencias" / "instancias"
+    if dir_inst.is_dir():
+        for arq in sorted(dir_inst.rglob("*.md")):
+            rel_inst = arq.relative_to(dir_inst)
+            if len(rel_inst.parts) < 2:
+                continue
+            cls_nome = rel_inst.parts[0]
+            slug = ":".join([*rel_inst.parts[1:-1], arq.stem])
+            item = _pontuar_documento_ref(
+                arq, casa_dir, f"{cls_nome}:{slug}", False, frase_norm, tokens
+            )
+            if item is not None:
+                achados.append(item)
+
+    achados.sort(key=lambda x: (x[0], x[1], x[2]))
+    return [x[3] for x in achados[:limite]]
 
 _SQL_BLOCO_LIGACOES = """
          'ligacoes', jsonb_build_object(

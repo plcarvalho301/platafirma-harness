@@ -58,12 +58,14 @@ verbos:
   busca:
     descricao: >-
       acha o que a casa e o acervo têm, pelo que você já sabe · não sabe onde está: buscar,
-      pela frase, «o que a literatura diz de X?», «onde a casa fala de Y?», «tem fonte sobre
-      Z?»; sabe a classe ou o nome: consultar, pela condição ou pelo nome, «as classes cuja
-      capacidade é a busca», «gestão estratégica»; sabe a chave: ler, a ficha inteira, «abre
-      verbo:tarefas» · use para: SEMPRE ANTES de responder de cabeça sobre a casa ou a
-      literatura; subir um degrau quando o de baixo não basta · buscar devolve o que achou, e
-      não o que falta; consultar devolve o conjunto exato, e o total zero vem com os valores
+      pela frase na biblioteca, «o que a literatura diz de X?», «tem fonte sobre Z?»; sabe a
+      classe ou o nome: consultar, pela condição ou pelo nome (também aponta referências da
+      casa), «as classes cuja capacidade é a busca», «padrão do verbo»; quer listar as chaves
+      de uma classe ou das referências: listar, «busca listar verbo», «busca listar referencia»;
+      sabe a chave: ler, a ficha, a referência da classe ou o documento, «abre verbo:tarefas»,
+      «busca ler referencia:verbo» · use para: SEMPRE ANTES de responder de cabeça sobre a casa
+      ou a literatura; subir um degrau quando o de baixo não basta · buscar devolve o que achou,
+      e não o que falta; consultar devolve o conjunto exato, e o total zero vem com os valores
       que existem, para conferir a grafia · atos: buscar (leitura, busca), consultar (leitura,
       ficha), ler (leitura, ficha), listar (leitura, ficha)
   casa:
