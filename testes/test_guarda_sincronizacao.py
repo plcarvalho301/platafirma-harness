@@ -361,6 +361,39 @@ def _instalar_acervo_cobertura(tmp_path: Path) -> Path:
     return script
 
 
+def _garantir_python_porta(tmp_path: Path, py_porta: Path) -> Path:
+    """Devolve `py_porta` se já importa `mcp.types`; em venv isolado do harness, embrulha com stub mínimo."""
+    sonda = subprocess.run(
+        [str(py_porta), "-c", "import anyio; from mcp import types; from mcp.server.fastmcp import FastMCP"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if sonda.returncode == 0:
+        return py_porta
+
+    stub_dir = tmp_path / "stub_porta_deps"
+    (stub_dir / "mcp" / "server").mkdir(parents=True, exist_ok=True)
+    (stub_dir / "mcp" / "__init__.py").write_text("from . import types\n", encoding="utf-8")
+    (stub_dir / "mcp" / "types.py").write_text("class CallToolResult:\n    pass\n", encoding="utf-8")
+    (stub_dir / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
+    (stub_dir / "mcp" / "server" / "fastmcp.py").write_text("class FastMCP:\n    pass\n", encoding="utf-8")
+    (stub_dir / "anyio.py").write_text("pass\n", encoding="utf-8")
+
+    wrapper = tmp_path / "bin_sys" / "python_porta"
+    _instalar_script(
+        wrapper,
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        f"stub = {str(stub_dir)!r}\n"
+        "pp = os.environ.get('PYTHONPATH', '')\n"
+        "os.environ['PYTHONPATH'] = f'{pp}:{stub}' if pp else stub\n"
+        f"os.execv({str(py_porta)!r}, [{str(py_porta)!r}, *sys.argv[1:]])\n",
+    )
+    return wrapper
+
+
 def _instalar_shim_systemd_se_necessario(tmp_path: Path) -> Path | None:
     """Usa systemd-run --user real quando disponível; em contêiner sem barramento, roda o worker por subprocesso."""
     if shutil.which("systemd-run"):
@@ -403,6 +436,10 @@ def _instalar_shim_systemd_se_necessario(tmp_path: Path) -> Path | None:
                 m = re.search(r'_\\s+"([^"]+)"', opt)
                 if m:
                     log_path = Path(m.group(1))
+        stub_dir = Path({str(tmp_path / "stub_porta_deps")!r})
+        if stub_dir.is_dir():
+            pp = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = f"{{pp}}:{{stub_dir}}" if pp else str(stub_dir)
         proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
         if stdout_path is not None:
             stdout_path.parent.mkdir(parents=True, exist_ok=True)
@@ -448,7 +485,8 @@ def _despachar_guarda(
     paciencia_s: float = 5.0,
     executor_mudo: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, Any]], Path, str]:
-    release_dir, porta_dir, py_porta = _resolver_release_e_porta()
+    release_dir, porta_dir, py_porta_base = _resolver_release_e_porta()
+    py_porta = _garantir_python_porta(tmp_path, py_porta_base)
     repo_dir, sha_main, sha_head = _criar_repo_git_candidato(
         tmp_path,
         caminho_alterado=caminho_alterado,
@@ -631,17 +669,7 @@ def test_guarda_aprovada_segue_para_base_com_sha_sincronizado(tmp_path: Path) ->
         fichario=_fichario_componente_coberto(),
     )
 
-    if proc.returncode != SAIDA_OK:
-        _rel, _pdir, _pyp = _resolver_release_e_porta()
-        sonda = subprocess.run(
-            [str(_pyp), "-m", "porta.bot"],
-            env={**os.environ, "PYTHONPATH": str(_pdir)},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        ultima = (sonda.stderr or sonda.stdout).strip().splitlines()[-1:] or [""]
-        pytest.fail(f"rc={proc.returncode} pyp={_pyp} bot={ultima[0][:200]}", pytrace=False)
+    assert proc.returncode == SAIDA_OK, f"rc={proc.returncode} stdout={proc.stdout} stderr={proc.stderr}"
     atos_dev = [(c["ato"], c["args"]) for c in chamadas if c["verbo"] == "dev"]
     assert [a for a, _ in atos_dev] == ["sincronizar", "base"]
     assert sha in atos_dev[1][1]
