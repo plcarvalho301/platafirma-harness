@@ -2,6 +2,10 @@ name: chat
 
 x-platafirma:
   desenvolvimento:
+    # chat-recepcao: a sobreposicao da instancia ainda monta :ro o diretorio legado
+    # da abertura antiga removido no expurgo, impedindo a criacao do conteiner ate
+    # alinhar com compose.override.exemplo.yaml (/opt/platafirma:ro).
+    fora: [chat-recepcao]
     redes_fora: [conhecimento]
 
 # Superficie de conversa: homeserver Matrix, banco
