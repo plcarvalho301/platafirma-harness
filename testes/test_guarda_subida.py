@@ -26,8 +26,12 @@ for _pasta in (HARNESS_ROOT / "lib", HARNESS_ROOT / "bin", HARNESS_ROOT / "teste
         sys.path.insert(0, str(_pasta))
 
 import _apoio_dev as apoio_dev  # noqa: E402
+from despacho.suite import laudo_para_veredito_guarda  # noqa: E402
 from pipelines import gerar as pipelines_gerar  # noqa: E402
 from suite.consulta import DubleLeitorOlaria  # noqa: E402
+from suite.esteira import DubleExecutorIsolado  # noqa: E402
+from suite.executor import OpcoesExecucaoTeste  # noqa: E402
+from suite.motor import julgar_guarda_subida  # noqa: E402
 from suite.subida import calcular_raio_subida  # noqa: E402
 
 SAIDA_OK = 0
@@ -72,6 +76,11 @@ _SUJEITOS_TESTE_YAML = textwrap.dedent(
         dominios: [plataforma]
     """
 )
+
+
+class _GravadorMemoria:
+    def gravar(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
 
 
 def _resolver_release_e_porta() -> tuple[Path, Path, Path]:
@@ -707,9 +716,9 @@ def test_guarda_subida_raio_estourado_para_com_excedentes(tmp_path: Path) -> Non
     assert erro.get("codigo") == "guarda-recusou"
     apontamentos = (erro.get("parada") or {}).get("apontamentos") or []
     assert any(
-        a.get("item") == "raio-estourado" and "componente:outro" in json.dumps(a, ensure_ascii=False)
+        a.get("lugar") == "componente:outro" and "abrange" in str(a.get("exigencia") or "")
         for a in apontamentos
-    )
+    ), f"apontamentos={apontamentos}"
     assert all(c.get("ato") != "mesclar" for c in chamadas if c["verbo"] == "dev")
 
 
@@ -775,7 +784,7 @@ def test_guarda_subida_paciencia_esgotada_e_corte_tempo_maximo(tmp_path: Path) -
 
 
 def test_guarda_subida_sem_consumo_declarado_nao_entra_em_consome_e_gera_aviso(tmp_path: Path) -> None:
-    repo, _sha = _criar_repo_subida(
+    repo, sha = _criar_repo_subida(
         tmp_path / "direto",
         arquivos_extra={
             "lib/fornecedor/api.py": "from outro.mod import aux\n\ndef calcular():\n    return aux()\n",
@@ -801,22 +810,40 @@ def test_guarda_subida_sem_consumo_declarado_nao_entra_em_consome_e_gera_aviso(t
         for c in raio.consumos_ausentes
     )
 
-    proc, _chamadas, _inst, _sha2, _est = _despachar_guarda_subida(
+    laudo = julgar_guarda_subida(
+        repo,
+        alvo="repositorio:platafirma-harness",
+        sha=sha,
+        arquivos_mudados=["lib/fornecedor/api.py"],
+        abrange=["componente:fornecedor"],
+        leitor=leitor,
+        opcoes=OpcoesExecucaoTeste(
+            alvo="repositorio:platafirma-harness",
+            executor_isolado=DubleExecutorIsolado({}),
+            prazo_s=30.0,
+            gravador_contexto=_GravadorMemoria(),
+        ),
+        paciencia_s=5.0,
+    )
+    assert laudo.resultado == "sim"
+    envelope = laudo_para_veredito_guarda(laudo, ["suite:subida"])
+    assert any(
+        a.get("item") == "consumo-nao-declarado"
+        and a.get("severidade") == "aviso"
+        and "componente:outro" in str(a.get("exigencia") or "")
+        for a in envelope["apontamentos"]
+    )
+
+    proc, chamadas, _inst, _sha2, _est = _despachar_guarda_subida(
         tmp_path / "pipeline",
         arquivos_mudados=["lib/fornecedor/api.py"],
         abrange=["componente:fornecedor"],
         arquivos_extra={
             "lib/fornecedor/api.py": "from outro.mod import aux\n\ndef calcular():\n    return aux()\n",
         },
-        resultados_casos={"tests/test_consumidor.py::test_consumidor_ok": False},
     )
-    assert proc.returncode == SAIDA_USO
-    dados = _decodificar_saida(proc)
-    apontamentos = ((dados.get("erro") or {}).get("parada") or {}).get("apontamentos") or []
-    assert any(
-        a.get("item") == "consumo-nao-declarado" and a.get("severidade") == "aviso"
-        for a in apontamentos
-    )
+    assert proc.returncode == SAIDA_OK, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert [c["ato"] for c in chamadas if c["verbo"] == "dev"] == ["base", "mesclar"]
 
 
 def test_guarda_subida_incidente_dentro_reprova_e_fora_emite_debito(tmp_path: Path) -> None:
