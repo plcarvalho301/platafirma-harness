@@ -1,4 +1,5 @@
 # sobre: motor:harness:suite-de-testes
+# componente: componente:suite
 """Prova de comportamento da guarda da sincronização no pipeline compilado (#4508)."""
 from __future__ import annotations
 
