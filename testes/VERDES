@@ -23,4 +23,5 @@ test_acervo_casa_release.py | bin/acervo bin/_acervo/casa lib/raizes.py
 # fora: test_dt_1525_conferir_daemons.py — portão da chave harness em controle/tests/VERDES
 # fora: test_ops_fim_variantes_4556.py — portão da chave harness em controle/tests/VERDES
 # fora: test_guarda_admissao.py — portão da chave harness em controle/tests/VERDES
+# fora: test_guarda_subida.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dts_1556_1557_1560_1561.py — portão da chave harness em controle/tests/VERDES
