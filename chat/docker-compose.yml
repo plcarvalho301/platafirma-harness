@@ -1,8 +1,8 @@
 name: chat
 
-x-platafirma:
-  desenvolvimento:
-    redes_fora: [conhecimento]
+# Sem x-platafirma.desenvolvimento por decisao do dono (30/11/2026, card 4415): a stack esta
+# offline de proposito, e o destino dela fica para depois do epico 3650. A promocao do harness
+# nao sobe copia de teste do chat enquanto ela estiver fora do ar.
 
 # Superficie de conversa: homeserver Matrix, banco
 # proprio e Application Service registrado. O que esta stack NAO faz e tao importante
