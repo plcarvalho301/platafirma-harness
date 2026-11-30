@@ -307,11 +307,10 @@ def _compilar_pipeline_teste(tmp_path: Path) -> Path:
             },
         )
 
-    artefatos = pipelines_gerar.compilar_todos(
-        arvore,
+    artefatos = pipelines_gerar.compilar_pipelines(
+        arvore=arvore,
         sha="0123456",
-        leitor=_leitor_fichario,
-        compilado_em="2026-11-30T07:00:00Z",
+        consultar_fichario=_leitor_fichario,
     )
     assert len(artefatos) == 1
     assert artefatos[0].slug == "guarda-admissao"
