@@ -130,6 +130,42 @@ def avaliar_universo(
             proximo=prox,
         ) from None
 
+    por_uuid = _indexar_linhas_universo(linhas)
+    infos = [por_uuid[u] for u in uuids_unicos if u in por_uuid]
+    modulos = tuple(sorted({i.modulo for i in infos if i.modulo}))
+
+    if len(infos) < len(uuids_unicos):
+        return AvaliacaoUniverso(
+            modulos=modulos,
+            fechado=False,
+            cobertura_integral=False,
+            motivo_varredura="classe do plano sem declaração de módulo no fichário",
+        )
+
+    abertos = sorted({i.modulo or "desconhecido" for i in infos if i.universo_fechado is not True})
+    parciais = sorted(
+        {
+            i.modulo
+            for i in infos
+            if i.universo_fechado is True and i.modulo not in MODULOS_COBERTURA_INTEGRAL and i.modulo
+        }
+    )
+    todos_fechados = not abertos
+    cobertura_integral = todos_fechados and not parciais and all(
+        i.modulo in MODULOS_COBERTURA_INTEGRAL for i in infos
+    )
+    if cobertura_integral:
+        return AvaliacaoUniverso(modulos=modulos, fechado=True, cobertura_integral=True)
+
+    return AvaliacaoUniverso(
+        modulos=modulos,
+        fechado=todos_fechados,
+        cobertura_integral=False,
+        motivo_varredura=_motivo_varredura(modulos, abertos, parciais),
+    )
+
+
+def _indexar_linhas_universo(linhas: Sequence[Mapping[str, Any]]) -> dict[str, UniversoClasse]:
     por_uuid: dict[str, UniversoClasse] = {}
     for ln in linhas:
         uid = str(ln.get("uuid") or "")
@@ -145,50 +181,17 @@ def avaliar_universo(
             modulo=mod,
             universo_fechado=uf,
         )
+    return por_uuid
 
-    infos = [por_uuid[u] for u in uuids_unicos if u in por_uuid]
-    modulos = tuple(sorted({i.modulo for i in infos if i.modulo}))
 
-    if len(infos) < len(uuids_unicos):
-        return AvaliacaoUniverso(
-            modulos=modulos,
-            fechado=False,
-            cobertura_integral=False,
-            motivo_varredura="classe do plano sem declaração de módulo no fichário",
-        )
-
-    abertos = sorted({i.modulo or "desconhecido" for i in infos if i.universo_fechado is not True})
-    parciais = sorted(
-        {i.modulo for i in infos if i.universo_fechado is True and i.modulo not in MODULOS_COBERTURA_INTEGRAL and i.modulo}
-    )
-    todos_fechados = not abertos
-    cobertura_integral = todos_fechados and not parciais and all(
-        i.modulo in MODULOS_COBERTURA_INTEGRAL for i in infos
-    )
-
-    if cobertura_integral:
-        return AvaliacaoUniverso(
-            modulos=modulos,
-            fechado=True,
-            cobertura_integral=True,
-            motivo_varredura=None,
-        )
-
+def _motivo_varredura(modulos: Sequence[str], abertos: Sequence[str], parciais: Sequence[str]) -> str:
     if len(modulos) > 1:
-        motivo = f"módulos mistos ({', '.join(modulos)})"
-    elif abertos:
-        motivo = f"módulo aberto ({', '.join(abertos)})"
-    elif parciais:
-        motivo = f"fichas parciais no fichário (módulo {', '.join(parciais)})"
-    else:
-        motivo = "cobertura parcial no fichário"
-
-    return AvaliacaoUniverso(
-        modulos=modulos,
-        fechado=todos_fechados,
-        cobertura_integral=False,
-        motivo_varredura=motivo,
-    )
+        return f"módulos mistos ({', '.join(modulos)})"
+    if abertos:
+        return f"módulo aberto ({', '.join(abertos)})"
+    if parciais:
+        return f"fichas parciais no fichário (módulo {', '.join(parciais)})"
+    return "cobertura parcial no fichário"
 
 
 def montar_certeza(

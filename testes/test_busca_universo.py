@@ -17,10 +17,10 @@ LIB = RAIZ / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
-import oplog  # noqa: E402
-from busca.conceito import normalizar_termo  # noqa: E402
-from busca.nome import registrar_termo_nao_casou  # noqa: E402
-from busca.pedido import receber_pedido  # noqa: E402
+import oplog
+from busca.conceito import normalizar_termo
+from busca.nome import registrar_termo_nao_casou
+from busca.pedido import receber_pedido
 
 DIGEST_VALIDO = "v1:" + ("a" * 64)
 
@@ -185,15 +185,15 @@ class _ConexaoUniversoFalsa:
             return res
         if "catalogo_da_classe" in s or "FROM casa.restricao" in s:
             return [{
-                "kind": "dado",
-                "propriedade_slug": "forma-de-entrega",
-                "restricao_id": "11111111-1111-1111-1111-111111111111",
+                "classe": "verbo",
+                "propriedade": "forma-de-entrega",
+                "propriedade_id": "11111111-1111-1111-1111-111111111111",
+                "restricao": "22222222-2222-2222-2222-222222222222",
                 "tipo_de_valor": "texto",
-                "dicionario_slug": None,
                 "sentido": "saida",
-                "destinos": None,
-                "minimo": 0,
-                "maximo": 1,
+                "dicionario": None,
+                "valores": None,
+                "estados": None,
             }]
         if "consultar_fichas" in s or "FROM cabecalho h LEFT JOIN pagina p" in s:
             return [{
@@ -208,10 +208,10 @@ class _ConexaoUniversoFalsa:
                 "rotulo": None,
                 "estado": None,
             }]
-        if "valores_da_propriedade" in s or "GROUP BY 1 ORDER BY 2 DESC" in s:
+        if "valores_da_propriedade" in s or "SELECT valor, count(*) AS fichas" in s:
             return [
-                {"valor": "binario", "contagem": 12},
-                {"valor": "servico", "contagem": 4},
+                {"valor": "binario", "fichas": 12},
+                {"valor": "servico", "fichas": 4},
             ]
         return []
 

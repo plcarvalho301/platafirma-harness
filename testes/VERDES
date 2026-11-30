@@ -30,3 +30,4 @@ test_acervo_casa_release.py | bin/acervo bin/_acervo/casa lib/raizes.py
 # fora: test_dts_1559_1571_1572_1573.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dts_1574_1576_1578.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dts_1577_1579_1581_1585.py — portão da chave harness em controle/tests/VERDES
+# fora: test_busca_universo.py — portão da chave harness em controle/tests/VERDES

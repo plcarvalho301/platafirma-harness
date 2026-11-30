@@ -460,7 +460,7 @@ def _politica_log_nao_casou(
     if abrir_retrato is Retrato:
         return True, None
     if env is not None:
-        import oplog  # noqa: PLC0415
+        import oplog
 
         dir_env = oplog.diretorio_do_ambiente(env)
         if dir_env != oplog.diretorio_do_ambiente({}):

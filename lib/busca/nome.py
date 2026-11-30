@@ -579,7 +579,7 @@ def registrar_termo_nao_casou(
 ) -> bool:
     """Grava o termo sem casamento no log da porta por cadeira, sem bloquear o retorno se falhar."""
     try:
-        import oplog  # noqa: PLC0415
+        import oplog
 
         diretorio = (
             Path(diretorio_log)
@@ -600,11 +600,8 @@ def registrar_termo_nao_casou(
         }
         return bool(oplog.emitir(evento, diretorio_=diretorio))
     except Exception as exc:  # noqa: BLE001 - falha no log nunca bloqueia o retorno da consulta
-        print(
-            f"[busca] aviso: falha ao gravar termo_nao_casou no oplog: {exc!r}",
-            file=sys.stderr,
-            flush=True,
-        )
+        sys.stderr.write(f"[busca] aviso: falha ao gravar termo_nao_casou no oplog: {exc!r}\n")
+        sys.stderr.flush()
         return False
 
 
