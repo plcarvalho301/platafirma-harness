@@ -8,16 +8,19 @@ responde e propaga saída `5` (`tempo-esgotado`) quando a suíte excede o prazo 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from cliente_io.recusa import Recusa
 from suite.executor import ApontamentoTeste, VereditoTeste
-from suite.motor import ErroLaudoSuite
+from suite.motor import ErroLaudoSuite, LaudoSuite
 from verificador.executores import traduzir_apontamentos
 from verificador.tipos import (
     MOTOR_SUITE_TESTES,
     VERSAO_CONTRATO,
+    Apontamento,
+    MarcaCatraca,
     VereditoEmitido,
     VereditoItem,
 )
@@ -106,7 +109,25 @@ def _converter_laudo_em_veredito(
             )
         )
 
-    todos_apontamentos = tuple(ap for item in itens for ap in item.apontamentos)
+    todos_apontamentos_lista = [ap for item in itens for ap in item.apontamentos]
+    vistos_ap = {(ap.item, ap.alvo, ap.lugar, ap.exigencia) for ap in todos_apontamentos_lista}
+    for raw_ap in dados.get("apontamentos") or ():
+        if not isinstance(raw_ap, Mapping):
+            continue
+        ap_topo = Apontamento(
+            item=str(raw_ap.get("item") or ""),
+            alvo=str(raw_ap.get("alvo") or alvo),
+            lugar=str(raw_ap.get("lugar") or ""),
+            exigencia=str(raw_ap.get("exigencia") or ""),
+            severidade=str(raw_ap.get("severidade") or "bloqueante"),
+            cura=str(raw_ap.get("cura") or ""),
+        )
+        chave_ap = (ap_topo.item, ap_topo.alvo, ap_topo.lugar, ap_topo.exigencia)
+        if chave_ap not in vistos_ap:
+            vistos_ap.add(chave_ap)
+            todos_apontamentos_lista.append(ap_topo)
+
+    marca_catraca = _reconstruir_marca_catraca(dados.get("marca_catraca"))
     chave_veredito = (
         f"{alvo}|{motor}@{versao_motor}|{'+'.join(chaves_fichas)}|casa:harness"
     )
@@ -119,8 +140,115 @@ def _converter_laudo_em_veredito(
         chave=chave_veredito,
         motor=motor,
         itens=tuple(itens),
-        apontamentos=todos_apontamentos,
+        apontamentos=tuple(todos_apontamentos_lista),
+        marca_catraca=marca_catraca,
     )
+
+
+def _reconstruir_marca_catraca(bruto: Any) -> MarcaCatraca | None:
+    if not isinstance(bruto, Mapping):
+        return None
+    data_fim = str(bruto.get("data_fim") or "").strip()
+    itens_raw = bruto.get("itens") or ()
+    if not data_fim or not isinstance(itens_raw, (list, tuple)):
+        return None
+    itens = tuple(str(it) for it in itens_raw if str(it).strip())
+    if not itens:
+        return None
+    return MarcaCatraca(itens=itens, data_fim=data_fim)
+
+
+def _serializar_apontamento(ap: Any, alvo_padrao: str) -> dict[str, Any]:
+    if hasattr(ap, "como_dict"):
+        return dict(ap.como_dict())
+    dados: dict[str, Any] = {
+        "item": str(getattr(ap, "item", "")),
+        "alvo": str(getattr(ap, "alvo", "") or alvo_padrao),
+        "lugar": str(getattr(ap, "lugar", "")),
+        "exigencia": str(getattr(ap, "exigencia", "")),
+        "severidade": str(getattr(ap, "severidade", "bloqueante")),
+        "cura": str(getattr(ap, "cura", "")),
+    }
+    dur = getattr(ap, "duracao_s", None)
+    if dur is not None:
+        dados["duracao_s"] = float(dur)
+    return dados
+
+
+def _serializar_veredito_filho(veredito: Any, alvo_padrao: str) -> dict[str, Any]:
+    quesito = str(getattr(veredito, "quesito", "") or "")
+    if not quesito:
+        quesito = "gabarito:cobertura"
+    alvo_item = str(getattr(veredito, "alvo", "") or alvo_padrao)
+    aponts = [_serializar_apontamento(a, alvo_item) for a in (getattr(veredito, "apontamentos", ()) or ())]
+    item: dict[str, Any] = {
+        "alvo": f"{alvo_item}::{quesito}",
+        "resultado": str(getattr(veredito, "resultado", "nao-sei")),
+        "constatacao": str(getattr(veredito, "constatacao", "inconclusivo")),
+        "modo": str(getattr(veredito, "modo", "enquadrou")),
+        "quesito": quesito,
+        "motor": str(getattr(veredito, "motor", "")),
+        "versao_servico": str(getattr(veredito, "versao_servico", "")),
+        "apontamentos": aponts,
+    }
+    chave = str(getattr(veredito, "chave", "") or "")
+    if chave:
+        item["chave"] = chave
+    marca = getattr(veredito, "marca_catraca", None)
+    if marca is not None and hasattr(marca, "como_dict"):
+        item["marca_catraca"] = marca.como_dict()
+    return item
+
+
+def laudo_para_veredito_guarda(
+    laudo: LaudoSuite,
+    chaves_reguas: Sequence[str],
+    hoje: date | None = None,
+) -> dict[str, Any]:
+    """Traduz `LaudoSuite` para o envelope JSON v1 lido pelo motor de lote da guarda."""
+    del hoje  # catraca é avaliada por porta/despachar/execucao.py sobre marca_catraca.data_fim
+    reguas = [str(r) for r in chaves_reguas if str(r).strip()]
+    quesito_val: Any = reguas[0] if len(reguas) == 1 else reguas
+    chave_veredito = (
+        f"{laudo.alvo}|{laudo.motor}@{laudo.versao_motor}|{'+'.join(reguas)}|casa:harness"
+    )
+    resultado = "nao" if laudo.paciencia_esgotada else laudo.resultado
+    constatacao = "paciencia-esgotada" if laudo.paciencia_esgotada else laudo.constatacao
+
+    veredito_obj: dict[str, Any] = {
+        "resultado": resultado,
+        "constatacao": constatacao,
+        "modo": "enquadrou",
+        "metodo": "deterministico",
+        "quesito": quesito_val,
+        "chave": chave_veredito,
+        "motor": laudo.motor,
+        "reutilizavel": laudo.reutilizavel,
+    }
+    if laudo.motivo_sem_reuso:
+        veredito_obj["motivo_sem_reuso"] = laudo.motivo_sem_reuso
+    if laudo.paciencia_esgotada:
+        veredito_obj["por_paciencia"] = True
+        veredito_obj["casos_mais_lentos"] = [
+            {"caso": cid, "duracao_s": dur} for cid, dur in laudo.casos_mais_lentos
+        ]
+    elif resultado == "nao-sei" and laudo.marca_catraca is not None:
+        veredito_obj["marca_catraca"] = laudo.marca_catraca.como_dict()
+
+    itens = [_serializar_veredito_filho(v, laudo.alvo) for v in laudo.vereditos]
+    apontamentos: list[dict[str, Any]] = [
+        ap for item in itens for ap in item["apontamentos"]
+    ]
+    for ap_laudo in laudo.apontamentos:
+        apontamentos.append(_serializar_apontamento(ap_laudo, laudo.alvo))
+
+    return {
+        "versao_contrato": VERSAO_CONTRATO,
+        "reutilizavel": laudo.reutilizavel,
+        "veredito": veredito_obj,
+        "itens": itens,
+        "apontamentos": apontamentos,
+    }
 
 
 class DelegadorSuiteDespacho:
