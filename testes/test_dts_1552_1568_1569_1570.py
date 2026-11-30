@@ -68,11 +68,15 @@ def test_dt1552_registros_ops_e_dev_alinhados_a_saida_3() -> None:
 
 def test_dt1568_ops_escapar_grava_evento_aceito_por_adaptador_e_guarda_release(tmp_path: Path) -> None:
     arq_escape = tmp_path / "escapes-do-dono.jsonl"
+    bin_py_dir = str(Path(sys.executable).parent)
+    path_atual = os.environ.get("PATH", "/usr/bin:/bin")
     env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "PATH": f"{bin_py_dir}:{path_atual}" if path_atual else bin_py_dir,
         "HOME": str(tmp_path),
+        "PF_HARNESS_DIR": str(RAIZ),
         "PF_ESCAPE_REGISTRO": str(arq_escape),
         "PF_OPS_PYTHON": sys.executable,
+        "PF_AJUDA_PYTHON": sys.executable,
         "PF_SUJEITO": "dono",
         "PF_CADEIRA": "ti",
         "PF_SESSAO": "sessao-1568",
@@ -127,7 +131,7 @@ def test_dt1568_ops_escapar_grava_evento_aceito_por_adaptador_e_guarda_release(t
     # 2) Guarda da release (bin/_lint/servico.py) lê o escape gravado
     from _lint.servico import _LeitorFicharioReal  # noqa: PLC0415
 
-    leitor_f = _LeitorFicharioReal(escapes_path=arq_escape)
+    leitor_f = _LeitorFicharioReal(arquivo_escapes=arq_escape)
     decisoes = leitor_f.decisoes_do_dono("platafirma-leitor-escritor", sha)
     assert len(decisoes) == 1
     assert decisoes[0]["guarda"] == "sincronizacao"
