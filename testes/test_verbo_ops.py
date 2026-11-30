@@ -723,19 +723,19 @@ def test_ops_subir_ajuda_e_recusas_na_borda_dt_1587() -> None:
 
     sem_rev = _rodar_ops("subir", "instancia", "stack:core", "--desenvolvimento")
     assert sem_rev.returncode == SAIDA_USO, (sem_rev.stdout, sem_rev.stderr)
-    assert _ultima_recusa(sem_rev.stderr)["codigo"] == "uso-invalido"
+    assert _ultima_recusa(sem_rev.stderr)["codigo"] == "forma-invalida"
 
     flag_antes = _rodar_ops("subir", "instancia", "--flag-desconhecida-1587", "stack:core")
     assert flag_antes.returncode == SAIDA_USO, (flag_antes.stdout, flag_antes.stderr)
-    assert _ultima_recusa(flag_antes.stderr)["codigo"] == "flag-invalida"
+    assert _ultima_recusa(flag_antes.stderr)["codigo"] == "flag-desconhecida"
 
     flag_dev = _rodar_ops("subir", "instancia", "stack:core", "--desenvolvimento", "abc1234", "--flag-desconhecida-1587")
     assert flag_dev.returncode == SAIDA_USO, (flag_dev.stdout, flag_dev.stderr)
-    assert _ultima_recusa(flag_dev.stderr)["codigo"] == "flag-invalida"
+    assert _ultima_recusa(flag_dev.stderr)["codigo"] == "flag-desconhecida"
 
     so_manter = _rodar_ops("subir", "instancia", "stack:core", "--manter")
     assert so_manter.returncode == SAIDA_USO, (so_manter.stdout, so_manter.stderr)
-    assert _ultima_recusa(so_manter.stderr)["codigo"] == "uso-invalido"
+    assert _ultima_recusa(so_manter.stderr)["codigo"] == "forma-invalida"
 
 
 @pytest.mark.parametrize("rc_esperado", [0, 4, 5])
