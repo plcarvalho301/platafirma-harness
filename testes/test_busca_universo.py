@@ -38,6 +38,36 @@ def _carregar_bin_busca() -> Any:
 BIN_BUSCA = _carregar_bin_busca()
 
 
+@pytest.fixture
+def release_falsa(tmp_path: Path) -> Path:
+    arq = tmp_path / "current" / "conhecimento" / "ontologia" / "olaria" / "versao-da-classe.yaml"
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    arq.write_text(
+        "\n".join([
+            "versao: 1",
+            "fontes:",
+            "  - fornada-da-classe",
+            "  - iniciou-do-dado-vigente",
+            "  - iniciou-da-ligacao-vigente",
+            "  - evento-que-cita-a-classe",
+            "casos:",
+            "  shape:",
+            "    - fornada-de-toda-classe",
+            "  dicionario:",
+            "    - fornada-de-todo-dicionario",
+            "    - fornada-de-todo-valor",
+            "eventos:",
+            "  - fornada-gravada",
+            "mais_recente:",
+            "  - ocorrido_em desc",
+            "  - uuid desc",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
 def _validar_esquema_v1(registro: dict[str, Any]) -> None:
     arq = RAIZ / "lib" / "busca" / "retorno.schema.json"
     esquema = json.loads(arq.read_text(encoding="utf-8"))
@@ -291,7 +321,9 @@ def test_termo_nao_casou_nao_aborta_quando_oplog_falha(tmp_path: Path) -> None:
     assert ok is False
 
 
-def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_parte() -> None:
+def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_parte(
+    release_falsa: Path,
+) -> None:
     con = _ConexaoUniversoFalsa()
     out_json, err_json = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -299,6 +331,7 @@ def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_p
         saida=out_json,
         erro=err_json,
         abrir_retrato=lambda: con,
+        release=release_falsa,
     )
     assert rc == 0, err_json.getvalue()
     reg = json.loads(out_json.getvalue())
@@ -320,6 +353,7 @@ def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_p
         saida=out_txt,
         erro=err_txt,
         abrir_retrato=lambda: con,
+        release=release_falsa,
     )
     assert rc_txt == 0, err_txt.getvalue()
     texto = out_txt.getvalue()
@@ -330,7 +364,7 @@ def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_p
     assert "valor existente: binario (12)" in texto
 
 
-def test_consulta_vazia_modulo_aberto_devolve_negativa_com_varredura() -> None:
+def test_consulta_vazia_modulo_aberto_devolve_negativa_com_varredura(release_falsa: Path) -> None:
     con = _ConexaoUniversoFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -338,6 +372,7 @@ def test_consulta_vazia_modulo_aberto_devolve_negativa_com_varredura() -> None:
         saida=out,
         erro=err,
         abrir_retrato=lambda: con,
+        release=release_falsa,
     )
     assert rc == 0, err.getvalue()
     reg = json.loads(out.getvalue())
@@ -349,7 +384,9 @@ def test_consulta_vazia_modulo_aberto_devolve_negativa_com_varredura() -> None:
     assert "biblioteca" in reg["certeza"]["varredura"]
 
 
-def test_consulta_vazia_modulo_externo_parcial_rastreador_devolve_negativa() -> None:
+def test_consulta_vazia_modulo_externo_parcial_rastreador_devolve_negativa(
+    release_falsa: Path,
+) -> None:
     con = _ConexaoUniversoFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -357,6 +394,7 @@ def test_consulta_vazia_modulo_externo_parcial_rastreador_devolve_negativa() -> 
         saida=out,
         erro=err,
         abrir_retrato=lambda: con,
+        release=release_falsa,
     )
     assert rc == 0, err.getvalue()
     reg = json.loads(out.getvalue())
@@ -367,7 +405,7 @@ def test_consulta_vazia_modulo_externo_parcial_rastreador_devolve_negativa() -> 
     assert "parciais" in reg["certeza"]["varredura"]
 
 
-def test_consulta_vazia_com_filhas_modulos_mistos_devolve_negativa() -> None:
+def test_consulta_vazia_com_filhas_modulos_mistos_devolve_negativa(release_falsa: Path) -> None:
     con = _ConexaoUniversoFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -375,6 +413,7 @@ def test_consulta_vazia_com_filhas_modulos_mistos_devolve_negativa() -> None:
         saida=out,
         erro=err,
         abrir_retrato=lambda: con,
+        release=release_falsa,
     )
     assert rc == 0, err.getvalue()
     reg = json.loads(out.getvalue())
@@ -389,7 +428,10 @@ def test_consulta_vazia_com_filhas_modulos_mistos_devolve_negativa() -> None:
 
 
 @pytest.mark.parametrize("digest_ruim", ["", None, "v1:invalido", "corrompido"])
-def test_digest_ausente_ou_ilegivel_recusa_saida_5_em_seis_campos(digest_ruim: str | None) -> None:
+def test_digest_ausente_ou_ilegivel_recusa_saida_5_em_seis_campos(
+    digest_ruim: str | None,
+    release_falsa: Path,
+) -> None:
     con = _ConexaoUniversoFalsa(digest=digest_ruim)
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -397,6 +439,7 @@ def test_digest_ausente_ou_ilegivel_recusa_saida_5_em_seis_campos(digest_ruim: s
         saida=out,
         erro=err,
         abrir_retrato=lambda: con,
+        release=release_falsa,
     )
     assert rc == 5
     assert out.getvalue() == ""
@@ -405,7 +448,7 @@ def test_digest_ausente_ou_ilegivel_recusa_saida_5_em_seis_campos(digest_ruim: s
     assert set(rec.keys()) >= {"codigo", "onde", "recebido", "regra", "cura", "proximo"}
 
 
-def test_falha_ao_ler_universo_fechado_recusa_saida_3() -> None:
+def test_falha_ao_ler_universo_fechado_recusa_saida_3(release_falsa: Path) -> None:
     con = _ConexaoUniversoFalsa(falhar_universo=RuntimeError("conexao perdida"))
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -413,6 +456,7 @@ def test_falha_ao_ler_universo_fechado_recusa_saida_3() -> None:
         saida=out,
         erro=err,
         abrir_retrato=lambda: con,
+        release=release_falsa,
     )
     assert rc == 3
     assert out.getvalue() == ""
