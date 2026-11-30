@@ -63,7 +63,7 @@ operacoes:
       - "seg segredo listar [<stack>]"
       - "seg segredo resumo [<stack>]"
       - "seg segredo gravar <stack>/<nome>"
-      - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex]"
+      - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
       - "seg segredo importar <stack> --de <caminho.env>"
       - "seg segredo rotacionar <stack>/<nome>... (--keycloak-client <id> | --postgres <banco> <papel>)"
       - "seg segredo exigidos [<stack>]"
@@ -72,7 +72,11 @@ operacoes:
       - flag: "--bytes <n>"
         resumo: tamanho em bytes aleatórios em `segredo gerar` (padrão 32)
       - flag: "--hex"
-        resumo: grava em hexadecimal em vez de base64 em `segredo gerar`
+        resumo: grava em hexadecimal em `segredo gerar`
+      - flag: "--formato <f>"
+        resumo: formato em `segredo gerar` (`hex`, `token-ntfy` ou `bcrypt`)
+      - flag: "--entregar <caminho>"
+        resumo: grava a senha sorteada em 0600 em tmpfs quando `--formato bcrypt`
       - flag: "--de <caminho>"
         resumo: arquivo .env de origem em `segredo importar`
       - flag: "--keycloak-client <id>"

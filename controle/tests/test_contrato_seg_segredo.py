@@ -527,6 +527,11 @@ def test_gerar_com_bytes_e_hex(tmp_path):
         ["olaria/CHAVE", "--bytes", "-5"],
         ["olaria/CHAVE", "--bytes", "abc"],
         ["olaria/CHAVE", "--bytes"],
+        ["olaria/CHAVE", "--formato"],
+        ["olaria/CHAVE", "--formato", "invalido"],
+        ["olaria/CHAVE", "--entregar"],
+        ["olaria/CHAVE", "--formato", "hex", "--entregar", "/dev/shm/x"],
+        ["olaria/CHAVE", "--formato", "token-ntfy", "--entregar", "/dev/shm/x"],
         ["olaria/CHAVE", "--desconhecida"],
     ],
 )
@@ -534,3 +539,153 @@ def test_gerar_entradas_invalidas(tmp_path, args):
     secrets_dir = tmp_path / "secrets"
     res = _run_seg(["segredo", "gerar", *args], env_extra={"SEG_SECRETS_DIR": str(secrets_dir)})
     assert res.returncode == 2
+
+
+def test_gerar_formato_token_ntfy(tmp_path):
+    import re
+    secrets_dir = tmp_path / "secrets"
+    log_dir = tmp_path / "logs"
+    res = _run_seg(
+        ["segredo", "gerar", "ntfy/NTFY_FILA_TOKEN", "--formato", "token-ntfy"],
+        env_extra={"SEG_SECRETS_DIR": str(secrets_dir), "SEG_LOG_DIR": str(log_dir)},
+    )
+    assert res.returncode == 0, res.stderr
+    assert "gerado: ntfy/NTFY_FILA_TOKEN (32 bytes)" in res.stdout
+    assert "600" in res.stdout
+
+    target = secrets_dir / "ntfy" / "NTFY_FILA_TOKEN"
+    assert target.is_file()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    valor = target.read_text(encoding="utf-8")
+    assert len(valor) == 32
+    assert re.fullmatch(r"tk_[a-z0-9]{29}", valor), f"token invalido: {valor!r}"
+    assert valor not in res.stdout
+    assert valor not in res.stderr
+    for log_file in log_dir.glob("*.jsonl"):
+        assert valor not in log_file.read_text(encoding="utf-8")
+
+
+def _fake_docker_bcrypt(tmp_path, *, hash_out, rc=0):
+    d_dir = tmp_path / "bin_bcrypt"
+    d_dir.mkdir(parents=True, exist_ok=True)
+    log_args = tmp_path / "docker_bcrypt_args.txt"
+    log_stdin = tmp_path / "docker_bcrypt_stdin.txt"
+    docker_bin = d_dir / "docker"
+    docker_bin.write_text(
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$@" > "{log_args}"
+cat > "{log_stdin}"
+printf 'password: \\r                         \\rconfirm: \\r                         \\r' >&2
+if [ "{rc}" -ne 0 ]; then
+  exit {rc}
+fi
+printf '%s\\n' '{hash_out}'
+""",
+        encoding="utf-8",
+    )
+    docker_bin.chmod(0o755)
+    return d_dir, log_args, log_stdin
+
+
+def test_gerar_formato_bcrypt_sem_entregar_e_com_entregar_em_tmpfs(tmp_path):
+    import tempfile
+    hash_valido = "$2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C"
+    d_dir, log_args, log_stdin = _fake_docker_bcrypt(tmp_path, hash_out=hash_valido)
+    secrets_dir = tmp_path / "secrets"
+    log_dir = tmp_path / "logs"
+    env = {
+        "SEG_SECRETS_DIR": str(secrets_dir),
+        "SEG_LOG_DIR": str(log_dir),
+        "PATH": f"{d_dir}:{os.environ['PATH']}",
+    }
+
+    res = _run_seg(["segredo", "gerar", "ntfy/NTFY_FILA_HASH", "--formato", "bcrypt"], env_extra=env)
+    assert res.returncode == 0, res.stderr
+    assert "gerado: ntfy/NTFY_FILA_HASH (60 bytes)" in res.stdout
+    assert "600" in res.stdout
+
+    target = secrets_dir / "ntfy" / "NTFY_FILA_HASH"
+    assert target.read_text(encoding="utf-8") == hash_valido
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert hash_valido not in res.stdout
+    assert hash_valido not in res.stderr
+
+    args_chamados = log_args.read_text(encoding="utf-8").splitlines()
+    assert "--network" in args_chamados and "none" in args_chamados
+    assert "--rm" in args_chamados and "-i" in args_chamados
+    assert args_chamados[-2:] == ["user", "hash"]
+    linhas_stdin = log_stdin.read_text(encoding="utf-8").splitlines()
+    assert len(linhas_stdin) == 2 and linhas_stdin[0] == linhas_stdin[1]
+    senha_sorteada = linhas_stdin[0]
+    assert len(senha_sorteada) == 43
+    assert senha_sorteada not in res.stdout and senha_sorteada not in res.stderr
+    for log_file in log_dir.glob("*.jsonl"):
+        txt = log_file.read_text(encoding="utf-8")
+        assert hash_valido not in txt
+        assert senha_sorteada not in txt
+
+    # Com --entregar em tmpfs (/dev/shm)
+    fs_shm = subprocess.check_output(["stat", "-f", "-c", "%T", "/dev/shm"], text=True).strip()
+    if fs_shm == "tmpfs":
+        with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="pf-test-bcrypt-") as shm_dir:
+            dest = Path(shm_dir) / "sub" / "senha-dono"
+            res2 = _run_seg(
+                ["segredo", "gerar", "ntfy/NTFY_DONO_HASH", "--formato", "bcrypt", "--entregar", str(dest)],
+                env_extra=env,
+            )
+            assert res2.returncode == 0, res2.stderr
+            assert dest.is_file()
+            assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+            senha_entregue = dest.read_text(encoding="utf-8")
+            linhas2 = log_stdin.read_text(encoding="utf-8").splitlines()
+            assert senha_entregue == linhas2[0]
+            assert senha_entregue not in res2.stdout and senha_entregue not in res2.stderr
+            assert hash_valido not in res2.stdout and hash_valido not in res2.stderr
+
+
+@pytest.mark.parametrize(
+    "hash_ruim",
+    [
+        "nao-e-bcrypt",
+        "$1$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C",
+        "$2a$09$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C",
+        "$2b$04$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C",
+    ],
+)
+def test_gerar_bcrypt_recusa_hash_invalido_ou_custo_baixo_preservando_anterior(tmp_path, hash_ruim):
+    d_dir, _, _ = _fake_docker_bcrypt(tmp_path, hash_out=hash_ruim)
+    secrets_dir = tmp_path / "secrets"
+    _run_seg(["segredo", "gravar", "ntfy/NTFY_FILA_HASH"], stdin="anterior-intacto",
+             env_extra={"SEG_SECRETS_DIR": str(secrets_dir)})
+    env = {
+        "SEG_SECRETS_DIR": str(secrets_dir),
+        "PATH": f"{d_dir}:{os.environ['PATH']}",
+    }
+    res = _run_seg(["segredo", "gerar", "ntfy/NTFY_FILA_HASH", "--formato", "bcrypt"], env_extra=env)
+    assert res.returncode == 3
+    assert (secrets_dir / "ntfy" / "NTFY_FILA_HASH").read_text(encoding="utf-8") == "anterior-intacto"
+    assert hash_ruim not in res.stdout and hash_ruim not in res.stderr
+
+
+def test_gerar_bcrypt_recusa_entregar_fora_de_tmpfs(tmp_path):
+    # Escolhe um diretorio garantidamente fora de tmpfs (/var/tmp ou raiz do repo)
+    alvo_nao_tmpfs = None
+    for cand in (tmp_path, Path("/var/tmp"), REPO_RAIZ):
+        if cand.exists():
+            fs = subprocess.check_output(["stat", "-f", "-c", "%T", str(cand)], text=True).strip()
+            if fs != "tmpfs":
+                alvo_nao_tmpfs = cand / "nao-deve-nascer-senha-bcrypt"
+                break
+    if alvo_nao_tmpfs is None:
+        pytest.skip("nenhum filesystem fora de tmpfs disponivel")
+
+    secrets_dir = tmp_path / "secrets"
+    res = _run_seg(
+        ["segredo", "gerar", "ntfy/NTFY_DONO_HASH", "--formato", "bcrypt", "--entregar", str(alvo_nao_tmpfs)],
+        env_extra={"SEG_SECRETS_DIR": str(secrets_dir)},
+    )
+    assert res.returncode == 2
+    assert "tmpfs" in res.stderr
+    assert not alvo_nao_tmpfs.exists()
+    assert not (secrets_dir / "ntfy" / "NTFY_DONO_HASH").exists()

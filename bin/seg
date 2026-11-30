@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # seg — cuida dos segredos e da linha de base de segurança
 # capacidade: controles
-# componente: openscap, keycloak, openssl+oqsprovider
+# componente: componente:verbo-seg
 # dono: seguranca
 # classe: B
 # use para: gerar, checar, rotacionar e destruir segredo; fixar linha de base; varrer ativo, «roda a varredura»; «avalia esse risco», a régua de segurança de um serviço; e sempre que um segredo for exposto, faltar ou vencer
@@ -272,7 +272,7 @@ cmd_segredo_gravar() {
 }
 
 cmd_segredo_gerar() {
-  local alvo="" bytes="32" formato="hex"
+  local alvo="" bytes="32" formato="hex" entregar=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --bytes)
@@ -286,6 +286,24 @@ cmd_segredo_gerar() {
         ;;
       --hex)
         formato="hex"
+        shift
+        ;;
+      --formato)
+        [ $# -ge 2 ] || { echo "seg segredo gerar: --formato exige valor (hex|token-ntfy|bcrypt)" >&2; exit 2; }
+        formato="$2"
+        shift 2
+        ;;
+      --formato=*)
+        formato="${1#--formato=}"
+        shift
+        ;;
+      --entregar)
+        [ $# -ge 2 ] || { echo "seg segredo gerar: --entregar exige caminho em tmpfs" >&2; exit 2; }
+        entregar="$2"
+        shift 2
+        ;;
+      --entregar=*)
+        entregar="${1#--entregar=}"
         shift
         ;;
       --*)
@@ -305,34 +323,121 @@ cmd_segredo_gerar() {
   done
 
   if [ -z "$alvo" ] || [[ ! "$alvo" =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$ ]] || [[ "$alvo" == *..* ]]; then
-    echo "uso: seg segredo gerar <stack>/<nome> [--bytes N] [--hex]" >&2
+    echo "uso: seg segredo gerar <stack>/<nome> [--bytes N] [--hex] [--formato hex|token-ntfy|bcrypt] [--entregar <caminho-em-tmpfs>]" >&2
     exit 2
   fi
   local stack="${BASH_REMATCH[1]}"
   local nome="${BASH_REMATCH[2]}"
+
+  case "$formato" in
+    hex|token-ntfy|bcrypt) ;;
+    *)
+      echo "seg segredo gerar: formato desconhecido: $formato (aceitos: hex, token-ntfy, bcrypt)" >&2
+      exit 2
+      ;;
+  esac
 
   if [[ ! "$bytes" =~ ^[0-9]+$ ]] || [ "$bytes" -lt 1 ]; then
     echo "seg segredo gerar: --bytes deve ser inteiro >= 1 (recebido: $bytes)" >&2
     exit 2
   fi
 
-  local dir="$SEG_SECRETS_DIR/$stack"
-  mkdir -p "$dir"
-  chmod 700 "$dir"
-  chmod 700 "$SEG_SECRETS_DIR" 2>/dev/null || true
+  if [ -n "$entregar" ]; then
+    if [ "$formato" != "bcrypt" ]; then
+      echo "seg segredo gerar: --entregar so se aplica a --formato bcrypt" >&2
+      exit 2
+    fi
+    local re_dotdot='(^|/)\.\.(/|$)'
+    if [[ "$entregar" == */ ]] || [[ "$entregar" =~ $re_dotdot ]] || [ -d "$entregar" ] || [ -L "$entregar" ]; then
+      echo "seg segredo gerar: caminho de --entregar invalido: $entregar" >&2
+      exit 2
+    fi
+    local ent_anc ent_real ent_fs=""
+    ent_anc="$(dirname "$entregar")"
+    while [ ! -e "$ent_anc" ] && [ "$ent_anc" != "/" ] && [ "$ent_anc" != "." ]; do
+      ent_anc="$(dirname "$ent_anc")"
+    done
+    ent_real="$(realpath -e "$ent_anc" 2>/dev/null || true)"
+    if [ -n "$ent_real" ]; then
+      ent_fs="$(stat -f -c '%T' "$ent_real" 2>/dev/null || true)"
+    fi
+    if [ "$ent_fs" != "tmpfs" ]; then
+      echo "seg segredo gerar: --entregar exige caminho em tmpfs (fs=${ent_fs:-desconhecido}): $entregar" >&2
+      exit 2
+    fi
+  fi
 
-  local val="" esperado=0
+  local val="" senha="" esperado=0
   case "$formato" in
     hex)
       val="$(head -c "$bytes" /dev/urandom | od -An -tx1 | tr -d ' \n')"
       esperado=$((bytes * 2))
+      if [ "${#val}" -ne "$esperado" ]; then
+        unset val
+        echo "seg segredo gerar: falha ao sortear $bytes bytes aleatorios" >&2
+        exit 3
+      fi
+      ;;
+    token-ntfy)
+      val="$(python3 -c '
+import sys
+charset = "abcdefghijklmnopqrstuvwxyz0123456789"
+limit = 256 - (256 % len(charset))
+out = []
+with open("/dev/urandom", "rb") as f:
+    while len(out) < 29:
+        for b in f.read(64):
+            if b < limit:
+                out.append(charset[b % len(charset)])
+                if len(out) == 29:
+                    break
+sys.stdout.write("tk_" + "".join(out))
+' 2>/dev/null || true)"
+      local re_token='^tk_[a-z0-9]{29}$'
+      if [ "${#val}" -ne 32 ] || [[ ! "$val" =~ $re_token ]]; then
+        unset val
+        echo "seg segredo gerar: token fora do formato ^tk_[a-z0-9]{29}$" >&2
+        exit 3
+      fi
+      ;;
+    bcrypt)
+      senha="$(python3 -c '
+import base64, sys
+with open("/dev/urandom", "rb") as f:
+    raw = f.read(32)
+if len(raw) != 32:
+    sys.exit(1)
+sys.stdout.write(base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii"))
+' 2>/dev/null || true)"
+      if [ "${#senha}" -ne 43 ]; then
+        unset senha
+        echo "seg segredo gerar: falha ao sortear senha de 32 bytes" >&2
+        exit 3
+      fi
+      local img="${SEG_BCRYPT_IMAGE:-binwiederhier/ntfy@sha256:2b24c0d8d55e22e27b47417041acbd24a3f3e19f15d26085626e1922e5479138}"
+      local docker_rc=0
+      export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}"
+      export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+      val="$(printf '%s\n%s\n' "$senha" "$senha" | docker run --rm -i --network none "$img" user hash 2>/dev/null | tr -d '\r\n')" || docker_rc=$?
+      local re_bcrypt='^\$2[aby]\$([0-9]{2})\$[./A-Za-z0-9]{53}$'
+      if [ "$docker_rc" -ne 0 ] || [ "${#val}" -ne 60 ] || [[ ! "$val" =~ $re_bcrypt ]]; then
+        unset senha val
+        echo "seg segredo gerar: hash bcrypt invalido ou falha ao executar ntfy user hash" >&2
+        exit 3
+      fi
+      local custo="${BASH_REMATCH[1]}"
+      if [ "$((10#$custo))" -lt 10 ]; then
+        unset senha val
+        echo "seg segredo gerar: custo bcrypt abaixo de 10 ($custo)" >&2
+        exit 3
+      fi
       ;;
   esac
-  if [ "${#val}" -ne "$esperado" ]; then
-    unset val
-    echo "seg segredo gerar: falha ao sortear $bytes bytes aleatorios" >&2
-    exit 3
-  fi
+
+  local dir="$SEG_SECRETS_DIR/$stack"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  chmod 700 "$SEG_SECRETS_DIR" 2>/dev/null || true
 
   local tmp
   tmp="$(mktemp "$dir/tmp.XXXXXXXXXX")"
@@ -346,7 +451,22 @@ cmd_segredo_gerar() {
   mv -f "$tmp" "$dir/$nome"
   chmod 600 "$dir/$nome"
 
-  echo "gerado: $stack/$nome ($out_bytes bytes)"
+  if [ -n "$entregar" ]; then
+    local ent_dir ent_tmp
+    ent_dir="$(dirname "$entregar")"
+    ( umask 077; mkdir -p "$ent_dir" )
+    chmod 700 "$ent_dir" 2>/dev/null || true
+    ent_tmp="$(mktemp "$ent_dir/.entregar.XXXXXXXXXX")"
+    chmod 600 "$ent_tmp"
+    printf '%s' "$senha" > "$ent_tmp"
+    unset senha
+    mv -f "$ent_tmp" "$entregar"
+    chmod 600 "$entregar"
+  else
+    unset senha
+  fi
+
+  echo "gerado: $stack/$nome ($out_bytes bytes) modo 600"
 }
 
 cmd_segredo_importar() {
