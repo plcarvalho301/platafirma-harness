@@ -356,7 +356,7 @@ def _atender_ajuda_direta(ctx: _ContextoVerbo, resto: Sequence[str]) -> Resposta
 
     alvo = alvos[0]
     if ctx.espec.ato_por_nome(alvo) is not None:
-        if len(alvos) >= 2:
+        if len(alvos) >= MIN_ARGS_CLI:
             texto_sub = ctx.texto_subcomando(alvo, alvos[1])
             if texto_sub is not None:
                 return RespostaDespacho(atendido=True, saida=0, stdout=texto_sub, stderr=ctx.aviso_offline)
