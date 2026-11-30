@@ -386,7 +386,8 @@ def _preparar_core_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path) 
     (core_teste / "mcp" / "server").mkdir(parents=True, exist_ok=True)
     (core_teste / "mcp" / "__init__.py").write_text("from . import types\n", encoding="utf-8")
     (core_teste / "mcp" / "types.py").write_text(
-        "def __getattr__(nome: str):\n    return type(nome, (), {})\n",
+        "class _Stub:\n    def __init__(self, *_a, **_kw):\n        pass\n"
+        "def __getattr__(nome: str):\n    return type(nome, (_Stub,), {})\n",
         encoding="utf-8",
     )
     (core_teste / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
