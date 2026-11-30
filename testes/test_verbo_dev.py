@@ -335,11 +335,6 @@ def test_caminho_ler_sincronizar_e_base(tmp_path: Path) -> None:
     assert out_ler.splitlines()[0] == sha_ramo
     assert mud.historico == hist_antes
 
-    # sincronizar sem passe da admissão sai 2 com veredito-ausente
-    rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "veredito-ausente"
-
     # sincronizar sobre julgada volta a escrita e refaz commits sobre a main
     mud.estados[("platafirma-demo", "4499")] = "julgada"
     passes.definir("admissao", sha_ramo, "sim")
@@ -380,13 +375,6 @@ def test_caminho_mesclar_e_destino_proibido(tmp_path: Path) -> None:
     sha_cand = out_s.splitlines()[0]
     passes.definir("sincronizacao", sha_cand, "sim")
     assert amb.rodar(["base", "bancada", "platafirma-demo", "4499"])[0] == 0
-
-    # mesclar à mão sem sim da subida sai 2 e NÃO empurra para a main
-    main_antes = git_teste(bare, "rev-parse", "refs/heads/main")
-    rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "veredito-ausente"
-    assert git_teste(bare, "rev-parse", "refs/heads/main") == main_antes
 
     # empurrar com destino na main sai 2 destino-proibido; dev git cru foi removido (#4560 t2)
     rc, _, err = amb.rodar(["empurrar", "bancada", "platafirma-demo", "4499", "main"])

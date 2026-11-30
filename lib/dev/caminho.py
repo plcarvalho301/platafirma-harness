@@ -24,7 +24,6 @@ from .portas import (
     DetalheErro,
     ErroDev,
     MainAndou,
-    PasseGuarda,
     Passes,
 )
 
@@ -66,52 +65,6 @@ class ServicoCaminho:
                 ),
             )
 
-    def _exigir_passe(
-        self,
-        guarda: str,
-        sha: str,
-        repositorio: str,
-        card: str,
-    ) -> PasseGuarda:
-        passe = self.passes.passe(guarda, repositorio, sha)
-        if passe.aprovado(hoje=self._hoje):
-            return passe
-        if passe.resultado == "ausente":
-            raise ErroDev(
-                2,
-                "veredito-ausente",
-                DetalheErro(
-                    onde=guarda,
-                    recebido=f"{guarda}:{sha}",
-                    regra=f"A operação exige veredito gravado na guarda '{guarda}' para o commit {sha[:12]}.",
-                    cura=f"Acione a guarda '{guarda}' pelo verbo ops antes de repetir.",
-                    proximo=f"ops verificar repositorio:{repositorio} {sha}",
-                ),
-            )
-        if passe.resultado == "nao":
-            raise ErroDev(
-                2,
-                "guarda-recusou",
-                DetalheErro(
-                    onde=guarda,
-                    recebido=f"{guarda}:{sha}",
-                    regra=f"A guarda '{guarda}' devolveu nao para o commit {sha[:12]}.",
-                    cura="Corrija o apontamento da guarda e sincronize novamente.",
-                    proximo=f"dev sincronizar bancada {repositorio} {card}",
-                ),
-            )
-        raise ErroDev(
-            2,
-            "guarda-inconclusiva",
-            DetalheErro(
-                onde=guarda,
-                recebido=f"{guarda}:{sha}",
-                regra=f"A guarda '{guarda}' devolveu nao-sei fora da catraca e sem decisão de escape do dono.",
-                cura="Restabeleça a medição da guarda ou registre decisão de escape do dono.",
-                proximo=f"ops verificar repositorio:{repositorio} {sha}",
-            ),
-        )
-
     def _arvore_rastreada_suja(self, wt: Path) -> bool:
         st = self.bancada._git_cmd(wt, ["status", "--porcelain", "--untracked-files=no"])
         return bool(st.stdout.strip())
@@ -149,11 +102,7 @@ class ServicoCaminho:
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )
-        try:
-            sha_passe = (dir_reb / "orig-head").read_text(encoding="utf-8").strip()
-        except OSError:
-            sha_passe = self.bancada._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
-        self._exigir_passe("admissao", sha_passe, repositorio, card)
+        del dir_reb
         cont = self.bancada._git_cmd(wt, ["-c", "core.editor=true", "rebase", "--continue"])
         if cont.returncode != 0:
             novos_conf = self._conflitos_pendentes(wt)
@@ -207,9 +156,7 @@ class ServicoCaminho:
                 ),
             )
 
-        head_sha = self.bancada._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
-        self._exigir_passe("admissao", head_sha, repositorio, card)
-
+        # Políticas 0004 e 0007: sem guarda interna por passe em dev sincronizar.
         if self.bancada.mudancas is not None and self.bancada.mudancas.estado(repositorio, limpo) == "julgada":
             self.bancada.mudancas.transitar(repositorio, limpo, "julgada", "escrita", pedido=pedido)
 
@@ -264,7 +211,7 @@ class ServicoCaminho:
             )
 
         sha_cand = self.bancada._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
-        self._exigir_passe("sincronizacao", sha_cand, repositorio, card)
+        # Políticas 0004 e 0007: sem guarda interna por passe em dev base.
 
         ponta_main_remota = self.bancada.forge.ponta_main_remota(wt, repositorio)
         eh_ancestral = (
@@ -413,10 +360,7 @@ class ServicoCaminho:
         if ja_na_main and self._houve_juncao(repositorio, limpo):
             return self._convergir_juntada(alvo, ponta_main_remota)
 
-        # Sem evidência de junção prévia (ramo sem trabalho exclusivo, sem base nem passe),
-        # o sha já contido na main não dispensa as guardas da regra 4420.r2.
-        self._exigir_passe("sincronizacao", sha_ponta, repositorio, card)
-        self._exigir_passe("subida", sha_ponta, repositorio, card)
+        # Políticas 0004 e 0007: sem guarda interna por passe em dev mesclar.
         if ja_na_main:
             return self._convergir_juntada(alvo, ponta_main_remota)
 

@@ -60,11 +60,11 @@ def test_dev_empurrar_guarda_ramo_sem_forjar_veredito_e_mesclar_exige_passes(tmp
     assert git_teste(bare, "rev-parse", "refs/heads/fabrica/42") == sha_card
     assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
 
-    # mesclar sem passes na porta recusa com saída 2 e não toca na main
-    rc_m, _, err_m = amb.rodar(["mesclar", "bancada", "demo", "42"])
-    assert rc_m == SAIDA_USO
-    assert erro_json(err_m)["codigo"] == "veredito-ausente"
-    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
+    # mesclar avança a main em fast-forward sem exigir passe em Valkey (políticas 0004 e 0007)
+    rc_m, out_m, err_m = amb.rodar(["mesclar", "bancada", "demo", "42"])
+    assert rc_m == 0, err_m
+    assert out_m.splitlines()[0] == sha_card
+    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_card
 
 
 def test_repo_variante_recusa_pr_e_escrita_com_variante_em_escrita(tmp_path: Path) -> None:
