@@ -197,87 +197,63 @@ def _preparar_porta_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path)
     )
     (core_teste / "starlette" / "requests.py").write_text("class Request:\n    pass\n", encoding="utf-8")
     (core_teste / "starlette" / "responses.py").write_text(
-        "class JSONResponse:\n    pass\nclass Response:\n    pass\n", encoding="utf-8"
+        "class Response:\n    pass\nclass HTMLResponse(Response):\n    pass\n"
+        "class JSONResponse(Response):\n    pass\n",
+        encoding="utf-8",
     )
-    (core_teste / "anyio.py").write_text("", encoding="utf-8")
+    (core_teste / "anyio.py").write_text("pass\n", encoding="utf-8")
     return core_teste
 
 
 def _instalar_shim_systemd(tmp_path: Path) -> Path:
     bin_sys = tmp_path / "bin_sys"
     bin_sys.mkdir(parents=True, exist_ok=True)
-    estado_dir = tmp_path / "systemd_shim"
-    estado_dir.mkdir(parents=True, exist_ok=True)
-
     _instalar_script(
         bin_sys / "systemd-run",
         textwrap.dedent(
             f"""\
             #!{sys.executable}
-            import json, os, subprocess, sys
+            import os, re, subprocess, sys
+            from datetime import datetime, timezone
             from pathlib import Path
 
-            estado_dir = Path({str(estado_dir)!r})
             args = sys.argv[1:]
-            unit = ""
-            workdir = None
+            sep = args.index("--")
+            opts, cmd = args[:sep], args[sep + 1 :]
             env = dict(os.environ)
-            stdout_path = None
-            stderr_path = None
-            cmd_idx = 0
-            i = 0
-            while i < len(args):
-                a = args[i]
-                if a == "--":
-                    cmd_idx = i + 1
-                    break
-                if a.startswith("--unit="):
-                    unit = a.split("=", 1)[1]
-                elif a == "--unit" and i + 1 < len(args):
-                    unit = args[i + 1]; i += 1
-                elif a.startswith("--working-directory="):
-                    workdir = a.split("=", 1)[1]
-                elif a == "--working-directory" and i + 1 < len(args):
-                    workdir = args[i + 1]; i += 1
-                elif a.startswith("--setenv="):
-                    kv = a.split("=", 1)[1]
-                    if "=" in kv:
-                        k, v = kv.split("=", 1)
-                        env[k] = v
-                elif a.startswith("--property="):
-                    prop = a.split("=", 1)[1]
-                    if prop.startswith("StandardOutput=file:"):
-                        stdout_path = Path(prop.split("file:", 1)[1])
-                    elif prop.startswith("StandardError=file:"):
-                        stderr_path = Path(prop.split("file:", 1)[1])
-                elif not a.startswith("-"):
-                    cmd_idx = i
-                    break
-                i += 1
-
-            cmd = args[cmd_idx:]
-            if stdout_path:
+            cwd = None
+            stdout_path = stderr_path = log_path = None
+            for opt in opts:
+                if opt.startswith("--setenv="):
+                    k, _, v = opt[len("--setenv=") :].partition("=")
+                    env[k] = v
+                elif opt.startswith("--property=WorkingDirectory="):
+                    cwd = opt.split("=", 2)[2]
+                elif opt.startswith("--property=StandardOutput=append:"):
+                    stdout_path = Path(opt.split("append:", 1)[1])
+                elif opt.startswith("--property=StandardError=append:"):
+                    stderr_path = Path(opt.split("append:", 1)[1])
+                elif opt.startswith("--property=ExecStopPost="):
+                    m = re.search(r'_\\s+"([^"]+)"', opt)
+                    if m:
+                        log_path = Path(m.group(1))
+            stub_dir = Path({str(tmp_path / "stub_porta_deps")!r})
+            if stub_dir.is_dir():
+                pp = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = f"{{pp}}:{{stub_dir}}" if pp else str(stub_dir)
+            proc = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+            if stdout_path is not None:
                 stdout_path.parent.mkdir(parents=True, exist_ok=True)
-            if stderr_path:
-                stderr_path.parent.mkdir(parents=True, exist_ok=True)
-            proc = subprocess.run(
-                cmd,
-                cwd=workdir,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if stdout_path:
                 stdout_path.write_text(proc.stdout, encoding="utf-8")
-            if stderr_path:
+            if stderr_path is not None:
+                stderr_path.parent.mkdir(parents=True, exist_ok=True)
                 stderr_path.write_text(proc.stderr, encoding="utf-8")
-            if unit:
-                (estado_dir / f"{{unit}}.json").write_text(
-                    json.dumps({{"exit": proc.returncode}}),
-                    encoding="utf-8",
-                )
+            if log_path is not None:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                ts = datetime.now(timezone.utc).isoformat()
+                res = "success" if proc.returncode == 0 else "exit-code"
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(f"# fim={{ts}} result={{res}} status={{proc.returncode}}\\n")
             sys.exit(0)
             """
         ),
@@ -288,26 +264,12 @@ def _instalar_shim_systemd(tmp_path: Path) -> Path:
         textwrap.dedent(
             f"""\
             #!{sys.executable}
-            import json, sys
-            from pathlib import Path
-
-            estado_dir = Path({str(estado_dir)!r})
-            args = sys.argv[1:]
-            if "show" in args:
-                unit = args[-1].removesuffix(".service")
-                arq = estado_dir / f"{{unit}}.json"
-                if arq.is_file():
-                    rc = int(json.loads(arq.read_text(encoding="utf-8"))["exit"])
-                    res = "success" if rc == 0 else "exit-code"
-                    print("ActiveState=inactive")
-                    print("SubState=dead")
-                    print(f"Result={{res}}")
-                    print(f"ExecMainStatus={{rc}}")
-                else:
-                    print("ActiveState=inactive")
-                    print("SubState=dead")
-                    print("Result=success")
-                    print("ExecMainStatus=0")
+            import sys
+            print("LoadState=not-found")
+            print("ActiveState=inactive")
+            print("SubState=dead")
+            print("Result=success")
+            print("ExecMainStatus=0")
             sys.exit(0)
             """
         ),
@@ -429,6 +391,7 @@ def _preparar_ambiente(
     (harness_dir / "registro" / "pipelines" / "fontes").mkdir(parents=True, exist_ok=True)
 
     (harness_dir / "bin" / "_ops").symlink_to(HARNESS_ROOT / "bin" / "_ops")
+    (harness_dir / "bin" / "_release" / "registro.py").symlink_to(HARNESS_ROOT / "bin" / "_release" / "registro.py")
     (harness_dir / "lib").symlink_to(HARNESS_ROOT / "lib")
     (harness_dir / "registro" / "verbos").symlink_to(HARNESS_ROOT / "registro" / "verbos")
     shutil.copy2(HARNESS_ROOT / "bin" / "ops", harness_dir / "bin" / "ops-real")
@@ -442,7 +405,10 @@ def _preparar_ambiente(
     if compilar_promocao:
         shutil.copy2(PIPELINE_SRC, harness_dir / "registro" / "pipelines" / "fontes" / "promocao.yaml")
         pipelines_ficha: dict[str, dict[str, Any]] = {
-            "promocao": {"chave": "pipeline:promocao", "entra_por": "ops"},
+            "promocao": {
+                "chave": "pipeline:promocao",
+                "ligacoes": {"saida": {"entra-por": ["interface-de-verbo:ops"]}},
+            },
         }
         configs_ficha: dict[str, dict[str, Any]] = {
             "promocao": {
@@ -455,7 +421,10 @@ def _preparar_ambiente(
                 _PIPELINE_ESTEIRA_ANINHADA,
                 encoding="utf-8",
             )
-            pipelines_ficha["esteira-teste"] = {"chave": "pipeline:esteira-teste", "entra_por": "ops"}
+            pipelines_ficha["esteira-teste"] = {
+                "chave": "pipeline:esteira-teste",
+                "ligacoes": {"saida": {"entra-por": ["interface-de-verbo:ops"]}},
+            }
             configs_ficha["esteira-teste"] = {
                 "chave": "configuracao:esteira-teste",
                 "caminho": "registro/pipelines/fontes/esteira-teste.yaml",
