@@ -26,6 +26,17 @@ def _escrever_exec(caminho: Path, corpo: str) -> Path:
     return caminho
 
 
+def _rodar_bash(script: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+
+
 def _preparar_arvore_release_lib(tmp_path: Path) -> tuple[Path, Path]:
     """Copia _release_lib.sh e dependências mínimas para uma árvore isolada."""
     arvore = tmp_path / "arvore-velha"
@@ -42,17 +53,9 @@ def _preparar_arvore_release_lib(tmp_path: Path) -> tuple[Path, Path]:
     return arvore, arvore / "bin" / "_ops" / "_release_lib.sh"
 
 
-def test_dt1559_ativar_projecao_usa_arvore_que_compilou_e_precede_trocar_current(tmp_path: Path) -> None:
-    """DT 1559: ativar_projecao_release usa a árvore nova que compilou e roda antes de trocar_current."""
-    texto_lib = RELEASE_LIB.read_text(encoding="utf-8")
-    pos_ativar = texto_lib.index('ativar_projecao_release || { rc=$?; exit "$rc"; }\n  gravar_pontos')
-    pos_trocar = texto_lib.index('trocar_current "$repo" "$sha" "$atual"')
-    assert pos_ativar < pos_trocar
-
+def _montar_cenario_dt1559(tmp_path: Path) -> tuple[Path, Path, Path, str, Path]:
     arvore_velha, lib_copia = _preparar_arvore_release_lib(tmp_path)
     prod_raiz = tmp_path / "opt"
-    inst_raiz = tmp_path / "srv"
-    proj_dir = prod_raiz / "projecoes"
     sha_novo = "a" * 40
     arvore_nova = prod_raiz / "platafirma-harness" / sha_novo
     registro_chamadas = tmp_path / "chamadas.log"
@@ -75,43 +78,10 @@ if sys.argv[1] == "compilar":
 """,
         encoding="utf-8",
     )
-
-    script = f"""
-set -euo pipefail
-AQUI="{arvore_velha}/bin"
-export PF_RELEASE_RAIZ="{prod_raiz}"
-export PLATAFIRMA_RELEASE="{prod_raiz}/current"
-export PLATAFIRMA_INSTANCIA="{inst_raiz}"
-export PF_PROJECOES_DIR="{proj_dir}"
-. "{lib_copia}"
-_python_compilador_projecoes() {{ printf '%s\\n' "{sys.executable}"; }}
-compilar_projecoes_release platafirma-harness "{sha_novo}" 0
-printf 'ARV=%s\\n' "$PROJECAO_PENDENTE_ARVORE"
-printf 'DIG=%s\\n' "$PROJECAO_PENDENTE_DIGEST"
-ativar_projecao_release
-printf 'POS_ARV=%s\\n' "$PROJECAO_PENDENTE_ARVORE"
-printf 'POS_DIG=%s\\n' "$PROJECAO_PENDENTE_DIGEST"
-"""
-    res = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=30,
-    )
-    assert res.returncode == 0, (res.stdout, res.stderr)
-    assert f"ARV={arvore_nova}" in res.stdout
-    assert "DIG=dig-novo-1559" in res.stdout
-    assert "POS_ARV=\n" in res.stdout
-    assert "POS_DIG=\n" in res.stdout
-    chamadas = registro_chamadas.read_text(encoding="utf-8").splitlines()
-    assert any(c.startswith("nova:compilar ") for c in chamadas), chamadas
-    assert any(c.startswith("nova:ativar dig-novo-1559 ") for c in chamadas), chamadas
+    return arvore_velha, lib_copia, prod_raiz, sha_novo, registro_chamadas
 
 
-def test_dt1572_gate_suite_verdes_longjob_e_memo_nomeiam_teste_e_expoem_log_legivel(tmp_path: Path) -> None:
-    """DT 1572: recusa da suíte VERDES nomeia teste reprovado e publica log em log:release-gate/<...>."""
+def _montar_cenario_dt1572(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path, str, str]:
     arvore, lib_copia = _preparar_arvore_release_lib(tmp_path)
     prod_raiz = tmp_path / "opt"
     inst_raiz = tmp_path / "srv"
@@ -120,18 +90,9 @@ def test_dt1572_gate_suite_verdes_longjob_e_memo_nomeiam_teste_e_expoem_log_legi
     (arvore_rev / "registro").mkdir(parents=True)
     venvs = arvore_rev / "registro" / "venvs.json"
     venvs.write_text(
-        json.dumps(
-            {
-                "harness": {
-                    "familia": "platafirma-harness",
-                    "lock": "controle/uv.lock",
-                    "teste": "controle",
-                }
-            }
-        ),
+        json.dumps({"harness": {"familia": "platafirma-harness", "lock": "controle/uv.lock", "teste": "controle"}}),
         encoding="utf-8",
     )
-
     unit_nome = f"platafirma-job-gate-{sha[:7]}-20261130T095557"
     log_job = inst_raiz / "var" / "log" / "jobs" / f"{unit_nome}.log"
     marca_memo = tmp_path / "memo.estado"
@@ -152,7 +113,6 @@ fi
 exit 1
 """,
     )
-
     _escrever_exec(
         arvore / "bin" / "sessao",
         f"""#!/usr/bin/env bash
@@ -182,11 +142,53 @@ esac
 exit 0
 """,
     )
-
     pybin = tmp_path / "pybin"
     _escrever_exec(pybin / "python3", f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n')
+    return arvore, lib_copia, prod_raiz, inst_raiz, venvs, sha, unit_nome
 
-    script = f"""
+
+def test_dt1559_ativar_projecao_usa_arvore_que_compilou_e_precede_trocar_current(tmp_path: Path) -> None:
+    """DT 1559: ativar_projecao_release usa a árvore nova que compilou e roda antes de trocar_current."""
+    texto_lib = RELEASE_LIB.read_text(encoding="utf-8")
+    pos_ativar = texto_lib.index('ativar_projecao_release || { rc=$?; exit "$rc"; }\n  gravar_pontos')
+    pos_trocar = texto_lib.index('trocar_current "$repo" "$sha" "$atual"')
+    assert pos_ativar < pos_trocar
+
+    arvore_velha, lib_copia, prod_raiz, sha_novo, registro_chamadas = _montar_cenario_dt1559(tmp_path)
+    arvore_nova = prod_raiz / "platafirma-harness" / sha_novo
+    res = _rodar_bash(
+        f"""
+set -euo pipefail
+AQUI="{arvore_velha}/bin"
+export PF_RELEASE_RAIZ="{prod_raiz}"
+export PLATAFIRMA_RELEASE="{prod_raiz}/current"
+export PLATAFIRMA_INSTANCIA="{tmp_path}/srv"
+export PF_PROJECOES_DIR="{prod_raiz}/projecoes"
+. "{lib_copia}"
+_python_compilador_projecoes() {{ printf '%s\\n' "{sys.executable}"; }}
+compilar_projecoes_release platafirma-harness "{sha_novo}" 0
+printf 'ARV=%s\\n' "$PROJECAO_PENDENTE_ARVORE"
+printf 'DIG=%s\\n' "$PROJECAO_PENDENTE_DIGEST"
+ativar_projecao_release
+printf 'POS_ARV=%s\\n' "$PROJECAO_PENDENTE_ARVORE"
+printf 'POS_DIG=%s\\n' "$PROJECAO_PENDENTE_DIGEST"
+"""
+    )
+    assert res.returncode == 0, (res.stdout, res.stderr)
+    assert f"ARV={arvore_nova}" in res.stdout
+    assert "DIG=dig-novo-1559" in res.stdout
+    assert "POS_ARV=\n" in res.stdout
+    assert "POS_DIG=\n" in res.stdout
+    chamadas = registro_chamadas.read_text(encoding="utf-8").splitlines()
+    assert any(c.startswith("nova:compilar ") for c in chamadas), chamadas
+    assert any(c.startswith("nova:ativar dig-novo-1559 ") for c in chamadas), chamadas
+
+
+def test_dt1572_gate_suite_verdes_longjob_e_memo_nomeiam_teste_e_expoem_log_legivel(tmp_path: Path) -> None:
+    """DT 1572: recusa da suíte VERDES nomeia teste reprovado e publica log em log:release-gate/<...>."""
+    arvore, lib_copia, prod_raiz, inst_raiz, venvs, sha, unit_nome = _montar_cenario_dt1572(tmp_path)
+    res = _rodar_bash(
+        f"""
 set -euo pipefail
 AQUI="{arvore}/bin"
 export PF_RELEASE_RAIZ="{prod_raiz}"
@@ -194,7 +196,7 @@ export PLATAFIRMA_RELEASE="{prod_raiz}/current"
 export PLATAFIRMA_INSTANCIA="{inst_raiz}"
 export PLATAFIRMA_VENVS="{venvs}"
 export PF_GATE_TETO_S=10
-export PATH="{pybin}:$PATH"
+export PATH="{tmp_path}/pybin:$PATH"
 . "{lib_copia}"
 achar_verbo() {{ [ "$1" = "sessao" ] && printf '%s\\n' "{arvore}/bin/sessao"; }}
 rc1=0
@@ -204,13 +206,6 @@ rc2=0
 gate_suite_verdes platafirma-harness "{sha}" || rc2=$?
 printf 'RC2=%s\\nDET2=%s\\nLOG2=%s\\n' "$rc2" "$GATE_SUITE_DETALHE" "$GATE_SUITE_LOG"
 """
-    res = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=30,
     )
     assert res.returncode == 0, (res.stdout, res.stderr)
     linhas = dict(linha.split("=", 1) for linha in res.stdout.splitlines() if "=" in linha)
@@ -225,7 +220,6 @@ printf 'RC2=%s\\nDET2=%s\\nLOG2=%s\\n' "$rc2" "$GATE_SUITE_DETALHE" "$GATE_SUITE
     assert linhas["LOG1"] == f"log:release-gate/{sha}.txt"
     assert (inst_raiz / "var" / "log" / "release-gate" / f"{unit_nome}.log").is_file()
 
-    # Segunda chamada (memo vermelho) não sobrescreve release-gate/<sha>.txt e continua nomeando os testes.
     assert linhas["RC2"] == "4"
     assert "controle/tests/test_contrato_infra.py::test_estado_json_formato" in linhas["DET2"]
     assert f"log:release-gate/{sha}.txt" in linhas["DET2"]
@@ -238,16 +232,12 @@ def test_dt1573_sem_literal_infra_rodar_ontologia() -> None:
     for arq in (CONFERIR_PY, INFRA_BIN, INFRA_YAML):
         assert "infra rodar ontologia" not in arq.read_text(encoding="utf-8"), str(arq)
 
-    conferir_txt = CONFERIR_PY.read_text(encoding="utf-8")
-    assert "busca ler shape:{nome}" in conferir_txt
-
-    infra_txt = INFRA_BIN.read_text(encoding="utf-8")
-    assert "a peça ontologia não tem sucessor no ops" in infra_txt
+    assert "busca ler shape:{nome}" in CONFERIR_PY.read_text(encoding="utf-8")
+    assert "a peça ontologia não tem sucessor no ops" in INFRA_BIN.read_text(encoding="utf-8")
 
     infra_yaml = yaml.safe_load(INFRA_YAML.read_text(encoding="utf-8"))
     pecas = json.loads(PECAS_JSON.read_text(encoding="utf-8"))
     ato_rodar = next(a for a in infra_yaml["operacoes"] if a["nome"] == "rodar")
-    exemplo = ato_rodar["exemplo"]
-    partes = exemplo.split()
-    assert partes[:2] == ["infra", "rodar"], exemplo
-    assert partes[2] in pecas and not partes[2].startswith("_"), exemplo
+    partes = ato_rodar["exemplo"].split()
+    assert partes[:2] == ["infra", "rodar"], ato_rodar["exemplo"]
+    assert partes[2] in pecas and not partes[2].startswith("_"), ato_rodar["exemplo"]

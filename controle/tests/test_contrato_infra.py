@@ -398,11 +398,10 @@ DELATORES = ("docker", "systemctl", "curl", "jq")
 
 @pytest.fixture
 def path_delator(tmp_path):
-    if PYTHON3_REAL is None:
-        pytest.skip("nao achei um python3 de verdade nesta maquina para o stub")
+    py = PYTHON3_REAL or sys.executable
     d = tmp_path / "delatores"
     d.mkdir()
-    _stub(d, "python3", f'exec "{PYTHON3_REAL}" "$@"\n')
+    _stub(d, "python3", f'exec "{py}" "$@"\n')
     for nome in DELATORES:
         _stub(d, nome, f'echo "DELATOR:{nome} chamado: $*" >&2\nexit 99\n')
     return d
