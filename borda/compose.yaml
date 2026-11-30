@@ -8,6 +8,9 @@
 # (`gate-cubo`); sem a lista ela nega toda fonte face.
 name: harness-borda
 
+x-platafirma:
+  desenvolvimento: true
+
 services:
   borda:
     build: .

@@ -19,6 +19,9 @@
 # de outro jeito.
 name: harness-sessao
 
+x-platafirma:
+  desenvolvimento: true
+
 services:
   sessao-db:
     image: postgres:16

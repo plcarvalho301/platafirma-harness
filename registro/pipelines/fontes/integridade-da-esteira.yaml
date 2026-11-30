@@ -1,0 +1,55 @@
+# Pipeline da suíte micro de integridade da esteira (story #4415, task 4415.t3).
+# Fica fora de dev e de ops promover até autorização expressa do dono (Políticas 0004 e 0007).
+versao_esquema: 2
+pipeline: integridade-da-esteira
+entra_por: ops
+parametros:
+  - nome: repositorio
+    tipo: texto
+    obrigatorio: true
+  - nome: card
+    tipo: texto
+    obrigatorio: true
+  - nome: sha
+    tipo: texto
+    obrigatorio: true
+tempo_maximo: 120
+cache_vereditos: por_arvore
+instrucoes:
+  - id: ler-arvore
+    verbo: ops
+    ato: listar
+    substrato: "repositorio:{repositorio}"
+    args:
+      - arvore-da-release
+      - "{repositorio}"
+    tempo_maximo: 30
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    guardas:
+      - id: guarda-integridade
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
+          - "gabarito:admissao"
+          - "gabarito:cadeia-de-fornecimento"
+          - "gabarito:conferir-diagramas"
+        args:
+          - "repositorio:{repositorio}"
+          - "{sha}"
+          - "--card"
+          - "{card}"
+        paciencia: 25
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue

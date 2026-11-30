@@ -486,12 +486,24 @@ class _LeitorRastreadorReal:
             num = num[1:]
         if num in self._cache:
             return self._cache[num]
-        req = urllib.request.Request(f"{self._base}/itens/{num}", method="GET")
-        try:
-            with urllib.request.urlopen(req, timeout=_TIMEOUT_RASTREADOR) as resp:
-                dados = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
+        rotas = (
+            (f"{self._base}/itens/{num}",)
+            if self._base.endswith("/api")
+            else (f"{self._base}/api/itens/{num}", f"{self._base}/itens/{num}")
+        )
+        dados: Any = None
+        for idx, url in enumerate(rotas):
+            req = urllib.request.Request(url, method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=_TIMEOUT_RASTREADOR) as resp:
+                    dados = json.loads(resp.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404 and idx + 1 < len(rotas):
+                    continue
+                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
         if not isinstance(dados, Mapping):
             raise FonteIndisponivel("resposta inesperada do rastreador")
         self._cache[num] = dados
