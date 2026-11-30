@@ -483,15 +483,22 @@ def _despachar_guarda(
     )
     _instalar_duble_ops_verificar(harness_dir, log_path, cenario_json)
 
-    pdp_dir = tmp_path / "pdp_teste"
+    release_teste = tmp_path / "release_teste"
+    release_teste.mkdir(parents=True, exist_ok=True)
+    (release_teste / "porta").symlink_to(porta_dir)
+    if (release_dir / "venv").exists():
+        (release_teste / "venv").symlink_to(release_dir / "venv")
+    pdp_dir = release_teste / "politica-acesso"
     pdp_dir.mkdir(parents=True, exist_ok=True)
     (pdp_dir / "politica.yaml").write_text(_POLITICA_TESTE_YAML, encoding="utf-8")
     (pdp_dir / "sujeitos.yaml").write_text(_SUJEITOS_TESTE_YAML, encoding="utf-8")
+    (release_teste / "core").mkdir(parents=True, exist_ok=True)
+    (release_teste / "core" / "acesso").symlink_to(pdp_dir)
 
     env = dict(os.environ)
     env.update(
         {
-            "PLATAFIRMA_RELEASE": str(release_dir),
+            "PLATAFIRMA_RELEASE": str(release_teste),
             "PLATAFIRMA_INSTANCIA": str(instancia_dir),
             "PF_HARNESS_DIR": str(harness_dir),
             "PF_PORTA_DIR": str(porta_dir),
@@ -627,7 +634,7 @@ def test_guarda_aprovada_segue_para_base_com_sha_sincronizado(tmp_path: Path) ->
         erro_dbg = _decodificar_saida(proc).get("erro") or {}
         pytest.fail(
             f"rc={proc.returncode} cod={erro_dbg.get('codigo')} onde={erro_dbg.get('onde')} "
-            f"rec={str(erro_dbg.get('recebido'))[:160]}",
+            f"rec={str(erro_dbg.get('recebido'))[-160:]}",
             pytrace=False,
         )
     atos_dev = [(c["ato"], c["args"]) for c in chamadas if c["verbo"] == "dev"]
