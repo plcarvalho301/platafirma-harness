@@ -229,7 +229,11 @@ class _ServidorValkeyHermetico:
                     elif op == "CLIENT":
                         self.wfile.write(b"+OK\r\n")
                     elif op == "HELLO":
-                        self.wfile.write(b"-ERR unknown command\r\n")
+                        proto = cmd[1] if len(cmd) >= 2 else "2"
+                        if proto == "3":
+                            self.wfile.write(b"%2\r\n$5\r\nproto\r\n:3\r\n$6\r\nserver\r\n$6\r\nvalkey\r\n")
+                        else:
+                            self.wfile.write(b"*4\r\n$5\r\nproto\r\n:2\r\n$6\r\nserver\r\n$6\r\nvalkey\r\n")
                     elif op == "GET" and len(cmd) >= 2:
                         with dono._lock:
                             val = dono.dados.get(cmd[1])
