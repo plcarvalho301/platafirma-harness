@@ -194,11 +194,12 @@ def test_dt_1557_sql_ficha_inclui_referencia_e_busca_consultar_acha_referencias(
     assert "referencia: referencia:verbo" in texto
     assert "busca ler referencia:verbo" in texto
 
-    # No ler, _recusa_nao_casou_no_ler aponta diretamente a referência encontrada
+    # No ler, _recusa_nao_casou_no_ler inclui a referência encontrada na cura preservando proximo
     busca_mod = _carregar_bin_busca()
     rec_ler = busca_mod._recusa_nao_casou_no_ler("padrão do verbo", reg)
     assert rec_ler.saida == 1
-    assert rec_ler.proximo.startswith("busca ler referencia:verbo")
+    assert "referencia:verbo" in rec_ler.cura
+    assert "busca ler referencia:verbo" in rec_ler.cura
 
 
 # ------------------------------------------------------------------ DT 1561
