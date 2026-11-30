@@ -674,6 +674,7 @@ def test_compilacao_pipeline_guarda_promocao(tmp_path: Path) -> None:
     assert subir["verbo"] == "ops"
     assert subir["ato"] == "subir"
     assert subir["substrato"] == "instancia:stack:{stack}"
+    assert subir["args"] == ["instancia", "stack:{stack}", "--desenvolvimento", "{sha}"]
     assert subir["tempo_maximo"] == TEMPO_MAX_SUBIR_S
     assert subir["volta"] == {
         "verbo": "ops",

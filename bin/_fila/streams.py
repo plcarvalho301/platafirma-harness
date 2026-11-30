@@ -1042,7 +1042,7 @@ def cmd_tratar(rc, eu: str, args):
 # caixa do dono ja tratada quando a notificacao sai (4521.r6) e fica pendurada na PEL quando nao
 # sai, que e o canal de cartas mortas. Nova tentativa em segundo plano e do ouvinte do log.
 NOTIFICACAO_URL_PADRAO = "http://127.0.0.1:8112"
-NOTIFICACAO_SEGREDO_PADRAO = "ntfy/FILA_TOKEN"
+NOTIFICACAO_SEGREDO_PADRAO = "ntfy/NTFY_FILA_TOKEN"
 NOTIFICACAO_PRAZO_PADRAO_S = 2.5
 NOTIFICACAO_PRAZO_MAXIMO_S = 3.0
 TIPOS_QUE_NOTIFICAM = frozenset({"pedido", "handoff"})

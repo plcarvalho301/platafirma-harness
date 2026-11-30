@@ -9,12 +9,14 @@ from __future__ import annotations
 import http.server
 import importlib.util
 import json
+import os
 import socket
 import threading
 import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 RAIZ = Path(__file__).resolve().parents[2]
 STREAMS = RAIZ / "bin" / "_fila" / "streams.py"
@@ -442,10 +444,12 @@ def test_token_vem_do_armario_de_chaves_pelo_nome_e_nao_aparece_na_saida(fila, m
     release = tmp_path / "release"
     (release / "core" / "deploy").mkdir(parents=True)
     (release / "core" / "deploy" / "armario-de-chaves.yaml").write_text(
-        "segredos:\n  - nome: ntfy/FILA_TOKEN\n    caminho: segredos/ntfy/FILA_TOKEN\n", encoding="utf-8")
+        "segredos:\n  - nome: ntfy/NTFY_FILA_TOKEN\n    caminho: segredos/ntfy/NTFY_FILA_TOKEN\n",
+        encoding="utf-8",
+    )
     instancia = tmp_path / "instancia"
     (instancia / "segredos" / "ntfy").mkdir(parents=True)
-    (instancia / "segredos" / "ntfy" / "FILA_TOKEN").write_text("token-do-armario\n", encoding="utf-8")
+    (instancia / "segredos" / "ntfy" / "NTFY_FILA_TOKEN").write_text("token-do-armario\n", encoding="utf-8")
     monkeypatch.delenv("FILA_NOTIFICACAO_TOKEN")
     monkeypatch.setenv("PLATAFIRMA_RELEASE", str(release))
     monkeypatch.setenv("PLATAFIRMA_INSTANCIA", str(instancia))
@@ -455,6 +459,24 @@ def test_token_vem_do_armario_de_chaves_pelo_nome_e_nao_aparece_na_saida(fila, m
 
     assert [c["auth"] for c in aviso.chamadas] == ["Bearer token-do-armario"]
     assert "token-do-armario" not in saida.out + saida.err
+
+
+def test_segredo_padrao_bate_com_armario_de_chaves_da_casa(fila):
+    assert fila.NOTIFICACAO_SEGREDO_PADRAO == "ntfy/NTFY_FILA_TOKEN"
+    candidatos = [
+        Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "core" / "deploy" / "armario-de-chaves.yaml",
+        Path("/opt/platafirma/current/core/deploy/armario-de-chaves.yaml"),
+    ]
+    armario = next((p for p in candidatos if p.is_file()), None)
+    if armario is None:
+        return
+    dados = yaml.safe_load(armario.read_text(encoding="utf-8")) or {}
+    entradas = {e.get("nome"): e for e in dados.get("segredos") or [] if isinstance(e, dict)}
+    assert fila.NOTIFICACAO_SEGREDO_PADRAO in entradas, (
+        f"segredo padrão {fila.NOTIFICACAO_SEGREDO_PADRAO!r} ausente em {armario}"
+    )
+    leitores = entradas[fila.NOTIFICACAO_SEGREDO_PADRAO].get("leitores") or []
+    assert "fila" in leitores, f"fila ausente em leitores de {fila.NOTIFICACAO_SEGREDO_PADRAO!r}: {leitores}"
 
 
 @pytest.mark.parametrize(

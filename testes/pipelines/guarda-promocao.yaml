@@ -22,6 +22,7 @@ instrucoes:
       - instancia
       - "stack:{stack}"
       - --desenvolvimento
+      - "{sha}"
     tempo_maximo: 300
     em_saida:
       "0": segue

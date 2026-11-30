@@ -712,3 +712,87 @@ def test_ops_ato_desconhecido_sai_2_com_a_frase_de_gatilho() -> None:
     erro = _ultima_recusa(res.stderr)
     assert erro["codigo"] == "ato-desconhecido"
     assert erro["cura"].endswith(FRASE_GATILHO), erro
+
+
+def test_ops_subir_ajuda_e_recusas_na_borda_dt_1587() -> None:
+    """`ops subir` documenta `--desenvolvimento` e recusa na saída 2 revisão ausente ou flag desconhecida."""
+    ajuda = _rodar_ops("subir", "--help")
+    assert ajuda.returncode == SAIDA_OK, ajuda.stderr
+    assert "--desenvolvimento" in ajuda.stdout
+    assert "--manter" in ajuda.stdout
+
+    sem_rev = _rodar_ops("subir", "instancia", "stack:core", "--desenvolvimento")
+    assert sem_rev.returncode == SAIDA_USO, (sem_rev.stdout, sem_rev.stderr)
+    assert _ultima_recusa(sem_rev.stderr)["codigo"] == "uso-invalido"
+
+    flag_desc = _rodar_ops("subir", "instancia", "stack:core", "--flag-desconhecida-1587")
+    assert flag_desc.returncode == SAIDA_USO, (flag_desc.stdout, flag_desc.stderr)
+    assert _ultima_recusa(flag_desc.stderr)["codigo"] == "flag-invalida"
+
+    so_manter = _rodar_ops("subir", "instancia", "stack:core", "--manter")
+    assert so_manter.returncode == SAIDA_USO, (so_manter.stdout, so_manter.stderr)
+    assert _ultima_recusa(so_manter.stderr)["codigo"] == "uso-invalido"
+
+
+@pytest.mark.parametrize("rc_esperado", [0, 4, 5])
+def test_ops_subir_desenvolvimento_delega_subir_dev_e_propaga_saida_dt_1587(
+    tmp_path: Path,
+    rc_esperado: int,
+) -> None:
+    """`ops subir instancia stack:<slug> --desenvolvimento <rev>` chama `stack subir-dev` e propaga 0, 4 ou 5."""
+    log_chamada = tmp_path / "chamada.txt"
+    ajudante = tmp_path / "stack-fake"
+    ajudante.write_text(
+        f"#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > \"{log_chamada}\"\nexit {rc_esperado}\n",
+        encoding="utf-8",
+    )
+    ajudante.chmod(0o755)
+    subir_sh = HARNESS_ROOT / "bin" / "_ops" / "subir.sh"
+    script = (
+        f'AQUI="{HARNESS_ROOT / "bin"}"; '
+        f'PF_SUJEITO="engenharia"; '
+        f'. "{HARNESS_ROOT / "bin" / "_ajuda.sh"}"; '
+        f'. "{subir_sh}"; '
+        f'STACK_AJUDANTE="{ajudante}"; '
+        'ops_ato_subir instancia stack:core --desenvolvimento abc1234 --manter'
+    )
+    res = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        env=_env_variante(com_porta=False),
+        timeout=20,
+        check=False,
+    )
+    assert res.returncode == rc_esperado, (res.stdout, res.stderr)
+    assert log_chamada.read_text(encoding="utf-8").strip() == "subir-dev core abc1234 --manter"
+
+
+def test_ops_subir_duplo_hifen_repassa_extras_para_compose_dt_1587(tmp_path: Path) -> None:
+    """No modo normal, `--` separa opções do verbo de argumentos explícitos do compose."""
+    log_chamada = tmp_path / "chamada.txt"
+    ajudante = tmp_path / "stack-fake"
+    ajudante.write_text(
+        f"#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" > \"{log_chamada}\"\nexit 0\n",
+        encoding="utf-8",
+    )
+    ajudante.chmod(0o755)
+    subir_sh = HARNESS_ROOT / "bin" / "_ops" / "subir.sh"
+    script = (
+        f'AQUI="{HARNESS_ROOT / "bin"}"; '
+        f'PF_SUJEITO="engenharia"; '
+        f'. "{HARNESS_ROOT / "bin" / "_ajuda.sh"}"; '
+        f'. "{subir_sh}"; '
+        f'STACK_AJUDANTE="{ajudante}"; '
+        'ops_ato_subir instancia stack:core -- --no-recreate'
+    )
+    res = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        env=_env_variante(com_porta=False),
+        timeout=20,
+        check=False,
+    )
+    assert res.returncode == SAIDA_OK, (res.stdout, res.stderr)
+    assert log_chamada.read_text(encoding="utf-8").strip() == "compose core up --no-recreate"

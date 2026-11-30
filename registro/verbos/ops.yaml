@@ -112,10 +112,15 @@ operacoes:
   - nome: subir
     ato_catalogo: despachar
     escrita: true
-    resumo: converge a implantação de uma stack declarada no host
+    resumo: converge a implantação de uma stack declarada ou sobe a implantação de desenvolvimento
     uso:
-      - "ops subir instancia stack:<slug> [<args-compose>...]"
-      - "ops subir <stack> [<args-compose>...]"
+      - "ops subir instancia stack:<slug> [--desenvolvimento <revisão> [--manter]] [-- <args-compose>...]"
+      - "ops subir <stack> [--desenvolvimento <revisão> [--manter]] [-- <args-compose>...]"
+    flags:
+      - flag: "--desenvolvimento <revisão>"
+        resumo: sobe a implantação de desenvolvimento da stack fora do tráfego na revisão informada
+      - flag: "--manter"
+        resumo: mantém a implantação de desenvolvimento de pé após a subida (com --desenvolvimento)
     exemplo: "ops subir instancia stack:core"
 
   - nome: reiniciar

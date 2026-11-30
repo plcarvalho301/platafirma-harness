@@ -1461,6 +1461,19 @@ cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   "$STACK_AJUDANTE" compose "$stack" "$acao" "$@"
 }
 
+cmd_stack_subir_dev() {  # $1=stack $2=revisao [$3=--manter]
+  exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-subir}" || return $?
+  exigir_stack_ajudante || return $?
+  local stack="${1:-}" rev="${2:-}"
+  shift 2 2>/dev/null || true
+  [ -n "$stack" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-subir}" --regra "subir exige <stack>"
+  [ -n "$rev" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-subir}" --regra "ops subir --desenvolvimento exige <revisão>"
+  local suf=""
+  [ -n "${PF_SUJEITO:-}" ] && suf=" sujeito=$PF_SUJEITO"
+  printf 'stack:     %s → %s subir-dev %s %s%s\n' "$stack" "$(basename "$STACK_AJUDANTE")" "$stack" "$rev" "$suf"
+  "$STACK_AJUDANTE" subir-dev "$stack" "$rev" "$@"
+}
+
 cmd_stack_derrubar_dev() {  # $1=stack
   exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-derrubar}" || return $?
   exigir_stack_ajudante || return $?
