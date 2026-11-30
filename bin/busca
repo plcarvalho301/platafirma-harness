@@ -706,9 +706,13 @@ def imprimir(r: dict, fluxo: TextIO) -> None:
 # `ler_config_leitura` vem de `cliente_io.leitor` (fonte única da configuração da release, DT 1560).
 
 
-def _escrever_recusa_json(recusa: Mapping[str, Any], fluxo: TextIO) -> int:
+def _escrever_recusa_json(
+    recusa: Mapping[str, Any], fluxo: TextIO, *, saida: int | None = None
+) -> int:
     fluxo.write(json.dumps(dict(recusa), ensure_ascii=False) + "\n")
     fluxo.flush()
+    if saida is not None:
+        return int(saida)
     return int(recusa.get("saida") or 5)
 
 
@@ -902,7 +906,7 @@ def _executar_via_leitor_ou_local(
                     cursor=cursor_bruto,
                 )
         except ErroClienteLeitor as exc:
-            return _escrever_recusa_json(exc.recusa.campos(), erro)
+            return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida)
     elif leitor_local is not None:
         cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
         resp = leitor_local.processar_pedido(_montar_payload_local(forma, ctx, pedido, cursor_bruto), cred)
@@ -916,7 +920,7 @@ def _executar_via_leitor_ou_local(
             cura="ative o leitor único em registro/leitura.yaml ou verifique leitor.socket",
             proximo="systemctl status leitor.socket leitor.service",
         )
-        return _escrever_recusa_json(rec.campos(), erro)
+        return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida)
 
     if forma == "ler":
         return _renderizar_resultado_leitor_ler(resp, como_json=pedido.como_json, saida=saida, erro=erro)
