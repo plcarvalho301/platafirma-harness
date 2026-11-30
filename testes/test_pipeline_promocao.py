@@ -274,6 +274,38 @@ def _instalar_shim_systemd(tmp_path: Path) -> Path:
             """
         ),
     )
+    _instalar_script(
+        bin_sys / "python3",
+        f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n',
+    )
+    if shutil.which("jq") is None:
+        _instalar_script(
+            bin_sys / "jq",
+            textwrap.dedent(
+                f"""\
+                #!{sys.executable}
+                import json, sys
+                args = sys.argv[1:]
+                chave = ""
+                arq = ""
+                i = 0
+                while i < len(args):
+                    if args[i] == "--arg" and i + 2 < len(args):
+                        if args[i + 1] == "f":
+                            chave = args[i + 2]
+                        i += 3
+                        continue
+                    if not args[i].startswith("-"):
+                        arq = args[i]
+                    i += 1
+                dados = json.loads(open(arq, encoding="utf-8").read()) if arq else {{}}
+                fams = dados.get("familias", dados) if isinstance(dados, dict) else {{}}
+                val = fams.get(chave) if isinstance(fams, dict) else None
+                if isinstance(val, str):
+                    print(val)
+                """
+            ),
+        )
     return bin_sys
 
 
