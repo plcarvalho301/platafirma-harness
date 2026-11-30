@@ -1677,18 +1677,6 @@ class ServicoBancada:
         pedido: str | None = None,
     ) -> ResultadoOperacao:
         """Guarda eventuais sobras num ramo de resgate no forge, grava `descartada` e remove a bancada."""
-        if self.eh_direto_em_main(repositorio):
-            raise ErroDev(
-                2,
-                "operacao-fora-do-regime",
-                DetalheErro(
-                    onde="dev descartar",
-                    recebido=repositorio,
-                    regra="A área direta de platafirma-casa não se descarta como bancada de card.",
-                    cura="Mantenha a área da casa ou limpe alterações locais.",
-                    proximo=f"dev estado bancada {repositorio}",
-                ),
-            )
         wt = self.resolver_bancada(repositorio, card)
         base = self.clone_base(repositorio)
         sha, ramo, _, limpa = self._info_bancada(wt)
@@ -1697,14 +1685,15 @@ class ServicoBancada:
         resgate_sha = sha
         ramo_resgate = ""
         if not limpa or exclusivos > 0:
+            ident = _limpar_card(card) if card else (self._sessao_casa() if self.eh_direto_em_main(repositorio) else "sem-card")
             resgate_sha = criar_commit_resgate(
                 wt,
                 git_bin=self._git,
                 env=self._env,
-                mensagem=f"wip: resgate ao descartar {repositorio} {card}",
+                mensagem=f"wip: resgate ao descartar {repositorio} {ident}",
             )
             carimbo = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            ramo_resgate = f"wip/{self.cadeira}/{_limpar_card(card or 'sem-card')}-{carimbo}"
+            ramo_resgate = f"wip/{ident}-{carimbo}"
             self.forge.empurrar_resgate(wt, repositorio, resgate_sha, ramo_resgate)
 
         if self.mudancas is not None and card:

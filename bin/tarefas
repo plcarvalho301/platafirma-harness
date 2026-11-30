@@ -468,8 +468,8 @@ _funil_termos() {
 _funil_recusa() { # _funil_recusa <json do card>
   local msg
   msg=$(printf '%s' "$1" | jq -r '
-    "card \(.id // "?") é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por analise, com receita sobre o banco do rastreador"' 2>/dev/null)
-  [ -n "$msg" ] || msg="card é terminal; leia por analise, com receita sobre o banco do rastreador"
+    "card \(.id // "?") é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por analise (receita card-terminal)"' 2>/dev/null)
+  [ -n "$msg" ] || msg="card é terminal; leia por analise (receita card-terminal)"
   printf '%s\n' "$msg" >&2
   return 2
 }
@@ -480,7 +480,7 @@ _funil_confere() {
   local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then .id else empty end' 2>/dev/null || true)
   if [ -n "$englobante" ]; then
     local orig; orig=$(printf '%s' "$j" | jq -r '.resolvido_de')
-    printf 'card %s é terminal (englobada em #%s); leia por analise, com receita sobre o banco do rastreador\n' "$orig" "$englobante" >&2
+    printf 'card %s é terminal (englobada em #%s); leia por analise (receita card-terminal)\n' "$orig" "$englobante" >&2
     return 2
   fi
   if printf '%s' "$j" | jq -e --argjson t "$t" "$JQ_FUNIL"'fora($t; [])' >/dev/null 2>&1; then
@@ -978,7 +978,7 @@ so_id() {
   case "$a" in
     [0-9]*.t[0-9]*|t[0-9]*)
       [[ "$a" =~ ^([0-9]+)\.t[0-9]+$ ]] && _lembra_pai "${BASH_REMATCH[1]}"
-      local r; r=$(busca GET "/itens/chave/$a") || return 1
+      local r; r=$(busca GET "/itens/chave/$a") || return $?
       printf '%s' "$r" | jq -r '.id' ;;
     *) printf '%s' "$a" ;;
   esac
@@ -1070,7 +1070,7 @@ ler() {
   # filhas vinham de uma segunda chamada que puxava o board inteiro e peneirava por pai.
   local q=""
   [ "$direto" -eq 1 ] && q="?direto=1"
-  local j; j=$(busca GET "/itens/$id$q") || return 1
+  local j; j=$(busca GET "/itens/$id$q") || return $?
   local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then .id elif .nivel == 3 then .pai else empty end' 2>/dev/null || true)
   [ -n "$p_lembrar" ] && _lembra_pai "$p_lembrar"
   if [ "$como_json" -eq 1 ]; then
@@ -1794,7 +1794,7 @@ comentarios() {
   fi
   # Portão do funil: o card terminal sai recusado aqui, limpo, antes dos encadeamentos abaixo
   # (que, recusados no meio do pipe, imprimiam o traceback do conversor junto da recusa).
-  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$id" >/dev/null || return 1; fi
+  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$id" >/dev/null || return $?; fi
   local qs=""
   [ "$historico" = "true" ] && qs="?historico=1"
   local paginar=true
@@ -1823,7 +1823,7 @@ comentarios() {
       local card_rot=''
       if [ "$arvore" = "true" ]; then
         local item_j
-        item_j=$(busca GET "/itens/$cid") || return 1
+        item_j=$(busca GET "/itens/$cid") || return $?
         card_rot=$(printf '%s' "$item_j" | jq -r "$JQ_ROT"'rot')
         local fid
         while IFS= read -r fid; do
@@ -1837,7 +1837,7 @@ comentarios() {
         card_rot=$(rotulo_de "$cid")
       fi
       local com_j
-      com_j=$(busca GET "/itens/$cid/comentarios${qs}") || return 1
+      com_j=$(busca GET "/itens/$cid/comentarios${qs}") || return $?
       local ins_n
       ins_n=$(printf '%s' "$com_j" | jq '[.comentarios[] | select(((.tipo // "") | ascii_downcase) == "insumo")] | length')
       total_insumos_omitidos=$((total_insumos_omitidos + ins_n))
@@ -1931,7 +1931,7 @@ else:
     fi
   else
     local com_j
-    com_j=$(busca GET "/itens/$id/comentarios${qs}") || return 1
+    com_j=$(busca GET "/itens/$id/comentarios${qs}") || return $?
     if [ "$como_json" = "true" ]; then
       printf '%s' "$com_j" | jq \
         --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
@@ -2178,10 +2178,10 @@ insumo_listar() {
       *) echo "erro: tarefas insumo listar: opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
-  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return 1; fi
+  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return $?; fi
   local qs=""
   [ -n "$estado" ] && qs="?estado=$(printf '%s' "$estado" | jq -sRr @uri)"
-  local resp; resp=$(busca GET "/itens/$card/insumos${qs}") || return 1
+  local resp; resp=$(busca GET "/itens/$card/insumos${qs}") || return $?
   if [ "$como_json" = "true" ]; then
     printf '%s\n' "$resp"
     return 0
@@ -2228,8 +2228,8 @@ insumo_ler() {
       *) echo "erro: tarefas insumo ler: opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
-  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return 1; fi
-  local resp; resp=$(busca GET "/itens/$card/insumos/$iid") || return 1
+  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return $?; fi
+  local resp; resp=$(busca GET "/itens/$card/insumos/$iid") || return $?
   if [ "$como_json" = "true" ]; then
     printf '%s\n' "$resp"
     return 0
@@ -2703,7 +2703,7 @@ subtarefa() {
     return 0
   fi
   if [ -z "$a2" ]; then
-    local j; j=$(busca GET "/itens/$id") || return 1
+    local j; j=$(busca GET "/itens/$id") || return $?
     _lembra_pai "$id"
     printf '%s' "$j" | jq -r "$JQ_ROT"'
       .filhas[]? | "\(rot)\t\(.estado)\t\(.cadeira // "—")\t\(.titulo)"'
@@ -3472,7 +3472,7 @@ inv_ler() {
   if [ "$cortados" -eq 1 ]; then
     if [ -n "$q" ]; then q="$q&cortados=1"; else q="?cortados=1"; fi
   fi
-  local j; j=$(busca GET "/itens/$feature/inventario$q") || return 1
+  local j; j=$(busca GET "/itens/$feature/inventario$q") || return $?
   printf '%s' "$j" | jq -r "$JQ_INV"'
     .linha,
     (.itens

@@ -181,13 +181,7 @@ def _candidatas_bancada(repo: str) -> list[Path]:
     if bancada is None:
         return out
     wt_repo = bancada / "wt" / repo
-    cadeira = (os.environ.get("PF_CADEIRA") or "").strip().removeprefix("claudinho-").removeprefix("claudinha-")
-    if cadeira:
-        out.extend(_worktrees_em(wt_repo / cadeira))
-    if wt_repo.is_dir():
-        for sub in sorted(wt_repo.iterdir()):
-            if sub.is_dir() and sub.name != cadeira:
-                out.extend(_worktrees_em(sub))
+    out.extend(_worktrees_em(wt_repo))
     return out
 
 
