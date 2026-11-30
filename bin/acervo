@@ -316,9 +316,9 @@ conforme() {
     # o referente na forma autorizada, primeira parte da linha de Fontes (decisão do dono de
     # 11/10/2026, #3408 comentário #2085). Antes do ramo generico `ler:casa:*`.
     ler:casa:citacao|ler:biblioteca:citacao) exec python3 "$ATOS/citacao" "$particao" "$@" ;;
-    # a forma do texto de uma classe saiu (#4313): lê-se no busca (`busca ler shape:<slug>`).
+    # a forma do texto de uma classe saiu (#4313): lê-se na Olaria (`ontologia ler shape <slug>`).
     ler:casa:forma)
-        echo "acervo ler casa forma: o sub-ato saiu (#4313); a forma de uma classe é \`busca ler shape:<slug>\`." >&2
+        echo "acervo ler casa forma: o sub-ato saiu (#4313); a forma de uma classe é \`ontologia ler shape <slug>\`." >&2
         exit 2 ;;
     listar:casa:pagina)     exec "$ATOS/wiki" listar "$@" ;;
     # o retrato do dicionario de rotulos: JSON com rotulo, volta e atalho de
@@ -346,9 +346,9 @@ conforme() {
     escrever:biblioteca:*)
         echo "acervo escrever biblioteca: obra nasce fora e entra por acervo ingerir biblioteca <raiz>, nunca por escrever." >&2
         exit 2 ;;
-    # --- casa: raiz de entidades saiu (#4313): a lista de classes é `busca listar shape` ---
+    # --- casa: raiz de entidades saiu (#4313): a lista de classes é `ontologia listar shape` ---
     listar:casa:entidade|ler:casa:entidade)
-        echo "acervo $ato casa entidade: o ato saiu (#4313); a lista de classes é \`busca listar shape\`." >&2
+        echo "acervo $ato casa entidade: o ato saiu (#4313); a lista de classes é \`ontologia listar shape\`." >&2
         exit 2 ;;
     # --- biblioteca (cabeçada pela tabela acervo.obra): conceito, objeto, bancada, obra ---
     listar:biblioteca:obra)       exec "$ATOS/listar" obra "$@" ;;
@@ -675,7 +675,7 @@ case "$ATO" in
   # o atalho antes de conforme() tratar `entidade` como nome de particao (e recusar).
   ler)
     if [ "${1:-}" = "entidade" ]; then
-      echo "acervo ler entidade: o ato saiu (#4313); a lista de classes é \`busca listar shape\`." >&2
+      echo "acervo ler entidade: o ato saiu (#4313); a lista de classes é \`ontologia listar shape\`." >&2
       exit 2
     fi
     case "${1:-}" in
@@ -685,7 +685,7 @@ case "$ATO" in
 
   listar)
     if [ "${1:-}" = "entidade" ]; then
-      echo "acervo listar entidade: o ato saiu (#4313); a lista de classes é \`busca listar shape\`." >&2
+      echo "acervo listar entidade: o ato saiu (#4313); a lista de classes é \`ontologia listar shape\`." >&2
       exit 2
     fi
     case "${1:-}" in
@@ -783,9 +783,9 @@ case "$ATO" in
   # apagado no #4211, e a rota so devolvia erro de SQL. Recusa com o caminho que responde, como o adr.
   consultar)
     echo "acervo consultar: ato removido; o schema casa que ele lia foi apagado." >&2
-    echo "  onde mora e o documento de uma entidade estao na shape dela, via verbo busca:" >&2
-    echo "  busca ler shape:<slug>" >&2
-    echo "  a lista das entidades: busca listar shape" >&2
+    echo "  onde mora e o documento de uma entidade estao na shape dela, via verbo ontologia:" >&2
+    echo "  infra rodar ontologia -- ler shape <slug>   (ou ontologia ler shape <slug>)" >&2
+    echo "  a lista das entidades: infra rodar ontologia -- listar shape   (ou ontologia listar shape)" >&2
     exit 2 ;;
 
   # formas VIGENTES/DEPRECADAS com implementacao: avisam uma vez por sessao e delegam

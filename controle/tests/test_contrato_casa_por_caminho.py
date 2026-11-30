@@ -86,7 +86,7 @@ def test_forma_pega(linha):
     f"worktree <bancada>/wt/{_CASA}/<cadeira>/main",
     f"REPO = str({_REL_CASA})",
     f"DIR={_CUR_CASA}/instancias",
-    "busca ler capacidade:gatilhos",
+    "ontologia ler capacidade capacidade:gatilhos",
     'release() / "harness"',
     "/opt/platafirma/current/conhecimento/casa-db/backup-db.sh",
 ])
