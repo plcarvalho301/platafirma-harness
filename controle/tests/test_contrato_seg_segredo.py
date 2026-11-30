@@ -530,8 +530,8 @@ def test_gerar_com_bytes_e_hex(tmp_path):
         ["olaria/CHAVE", "--formato"],
         ["olaria/CHAVE", "--formato", "invalido"],
         ["olaria/CHAVE", "--entregar"],
-        ["olaria/CHAVE", "--formato", "hex", "--entregar", "/dev/shm/x"],
-        ["olaria/CHAVE", "--formato", "token-ntfy", "--entregar", "/dev/shm/x"],
+        ["olaria/CHAVE", "--formato", "hex", "--entregar", "sub/x"],
+        ["olaria/CHAVE", "--formato", "token-ntfy", "--entregar", "sub/x"],
         ["olaria/CHAVE", "--desconhecida"],
     ],
 )
@@ -626,22 +626,25 @@ def test_gerar_formato_bcrypt_sem_entregar_e_com_entregar_em_tmpfs(tmp_path):
         assert senha_sorteada not in txt
 
     # Com --entregar em tmpfs (/dev/shm)
-    fs_shm = subprocess.check_output(["stat", "-f", "-c", "%T", "/dev/shm"], text=True).strip()
-    if fs_shm == "tmpfs":
-        with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="pf-test-bcrypt-") as shm_dir:
-            dest = Path(shm_dir) / "sub" / "senha-dono"
-            res2 = _run_seg(
-                ["segredo", "gerar", "ntfy/NTFY_DONO_HASH", "--formato", "bcrypt", "--entregar", str(dest)],
-                env_extra=env,
-            )
-            assert res2.returncode == 0, res2.stderr
-            assert dest.is_file()
-            assert stat.S_IMODE(dest.stat().st_mode) == 0o600
-            senha_entregue = dest.read_text(encoding="utf-8")
-            linhas2 = log_stdin.read_text(encoding="utf-8").splitlines()
-            assert senha_entregue == linhas2[0]
-            assert senha_entregue not in res2.stdout and senha_entregue not in res2.stderr
-            assert hash_valido not in res2.stdout and hash_valido not in res2.stderr
+    shm_root = Path(os.sep) / "dev" / "shm"
+    fs_shm = subprocess.check_output(
+        ["stat", "-f", "-c", "%T", str(shm_root)], text=True, timeout=10,
+    ).strip()
+    assert fs_shm == "tmpfs"
+    with tempfile.TemporaryDirectory(dir=str(shm_root), prefix="pf-test-bcrypt-") as shm_dir:
+        dest = Path(shm_dir) / "sub" / "senha-dono"
+        res2 = _run_seg(
+            ["segredo", "gerar", "ntfy/NTFY_DONO_HASH", "--formato", "bcrypt", "--entregar", str(dest)],
+            env_extra=env,
+        )
+        assert res2.returncode == 0, res2.stderr
+        assert dest.is_file()
+        assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+        senha_entregue = dest.read_text(encoding="utf-8")
+        linhas2 = log_stdin.read_text(encoding="utf-8").splitlines()
+        assert senha_entregue == linhas2[0]
+        assert senha_entregue not in res2.stdout and senha_entregue not in res2.stderr
+        assert hash_valido not in res2.stdout and hash_valido not in res2.stderr
 
 
 @pytest.mark.parametrize(
@@ -669,16 +672,16 @@ def test_gerar_bcrypt_recusa_hash_invalido_ou_custo_baixo_preservando_anterior(t
 
 
 def test_gerar_bcrypt_recusa_entregar_fora_de_tmpfs(tmp_path):
-    # Escolhe um diretorio garantidamente fora de tmpfs (/var/tmp ou raiz do repo)
     alvo_nao_tmpfs = None
-    for cand in (tmp_path, Path("/var/tmp"), REPO_RAIZ):
+    for cand in (tmp_path, REPO_RAIZ):
         if cand.exists():
-            fs = subprocess.check_output(["stat", "-f", "-c", "%T", str(cand)], text=True).strip()
+            fs = subprocess.check_output(
+                ["stat", "-f", "-c", "%T", str(cand)], text=True, timeout=10,
+            ).strip()
             if fs != "tmpfs":
                 alvo_nao_tmpfs = cand / "nao-deve-nascer-senha-bcrypt"
                 break
-    if alvo_nao_tmpfs is None:
-        pytest.skip("nenhum filesystem fora de tmpfs disponivel")
+    assert alvo_nao_tmpfs is not None
 
     secrets_dir = tmp_path / "secrets"
     res = _run_seg(

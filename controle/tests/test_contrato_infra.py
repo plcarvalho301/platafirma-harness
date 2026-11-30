@@ -764,24 +764,24 @@ def test_rodar_recusa_fast_forward_com_arvore_suja(tmp_path):
 
 def test_stack_mascara_segredos_cobre_hash_e_auth_users():
     stack_sh = REPO_RAIZ / "bin" / "_release" / "stack"
-    amostra = "\n".join([
-        "services:",
-        "  ntfy:",
-        "    image: binwiederhier/ntfy:v2.38.3@sha256:2b24c0d8d55e22e27b47417041acbd24a3f3e19f15d26085626e1922e5479138",
-        "    environment:",
-        "      NTFY_AUTH_TOKENS: dono:tk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaa:app",
-        "      NTFY_AUTH_USERS: dono:$2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C:user",
-        "      NTFY_DONO_HASH: $2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C",
-        "      - PASSWORD_HASH=$2b$12$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNO",
-        '      "NTFY_AUTH_USERS": "dono:$2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C:user"',
-        '      "NTFY_FILA_HASH": "$2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C"',
-        "      PF_RELEASE_SHA: 230c087e4fa95a3ac5488244b3cabcbc569d0791",
-    ]) + "\n"
+    amostra = (
+        "services:\n"
+        "  ntfy:\n"
+        "    image: binwiederhier/ntfy:v2.38.3@sha256:2b24c0d8d55e22e27b47417041acbd24a3f3e19f15d26085626e1922e5479138\n"
+        "    environment:\n"
+        "      NTFY_AUTH_TOKENS: dono:tk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaa:app\n"
+        "      NTFY_AUTH_USERS: dono:$2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C:user\n"
+        "      NTFY_DONO_HASH: $2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C\n"
+        "      - PASSWORD_HASH=$2b$12$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNO\n"
+        '      "NTFY_AUTH_USERS": "dono:$2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C:user"\n'
+        '      "NTFY_FILA_HASH": "$2a$10$YLiO8U21sX1uhZamTLJXHuxgVC0Z/GKISibrKCLohPgtG7yIxSk4C"\n'
+        "      PF_RELEASE_SHA: 230c087e4fa95a3ac5488244b3cabcbc569d0791\n"
+    )
     cmd = (
         f"eval \"$(sed -n '/^mascara_segredos()/,/^}}/p' '{stack_sh}')\"\n"
         "mascara_segredos\n"
     )
-    r = subprocess.run([BASH, "-c", cmd], input=amostra, capture_output=True, text=True, check=True)
+    r = subprocess.run([BASH, "-c", cmd], input=amostra, capture_output=True, text=True, check=True, timeout=15)
     out = r.stdout
     assert "NTFY_AUTH_TOKENS: ***" in out
     assert "NTFY_AUTH_USERS: ***" in out
