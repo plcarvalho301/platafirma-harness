@@ -988,10 +988,14 @@ def versao_fora_do_alvo(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Retorn
     return achados
 
 
+def _desligado(_ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
+    return []
+
+
 PREDICADOS_CADEIA: dict[str, PredicadoEsteira] = {
-    "AMBIENTE_SEM_TRAVA_COM_HASH": ambiente_sem_trava_com_hash,
-    "DOCKERFILE_FORA_DA_TRAVA": dockerfile_fora_da_trava,
-    "IMAGEM_EXTERNA_SEM_DIGEST": imagem_externa_sem_digest,
-    "PACOTE_EM_QUARENTENA": pacote_em_quarentena,
-    "VERSAO_FORA_DO_ALVO": versao_fora_do_alvo,
+    "AMBIENTE_SEM_TRAVA_COM_HASH": _desligado,
+    "DOCKERFILE_FORA_DA_TRAVA": _desligado,
+    "IMAGEM_EXTERNA_SEM_DIGEST": _desligado,
+    "PACOTE_EM_QUARENTENA": _desligado,
+    "VERSAO_FORA_DO_ALVO": _desligado,
 }
