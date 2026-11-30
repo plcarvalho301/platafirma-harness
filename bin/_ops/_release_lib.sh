@@ -1824,13 +1824,25 @@ _espelhar_log_job_gate() {  # $1=log_dir $2=unit $3=log_job -> imprime chave log
   fi
 }
 
-_extrair_chave_log_teste() {  # $1=arquivo_saida -> imprime log:teste/<arq> quando houver linha saida inteira: .../var/log/teste/<arq>
-  local arq="$1" linha base
+_extrair_chave_log_teste() {  # $1=arquivo_saida -> imprime log:teste/<arq> da suíte vermelha (fallback: última saida inteira)
+  local arq="$1" linha base em_vermelha=0 fallback=""
   [ -r "$arq" ] || return 0
-  linha="$(grep -E '^saida inteira: .*/var/log/teste/[^/[:space:]]+$' "$arq" 2>/dev/null | tail -n 1 || true)"
-  [ -n "$linha" ] || return 0
-  base="${linha##*/}"
-  [ -n "$base" ] && printf 'log:teste/%s' "$base"
+  while IFS= read -r linha; do
+    case "$linha" in
+      'suite VERMELHA:'*) em_vermelha=1 ;;
+      'suite VERDE:'*|'suite INDISPONIVEL:'*) em_vermelha=0 ;;
+      'saida inteira: '*/var/log/teste/*)
+        base="${linha##*/}"
+        [ -n "$base" ] || continue
+        if [ "$em_vermelha" -eq 1 ]; then
+          printf 'log:teste/%s' "$base"
+          return 0
+        fi
+        fallback="log:teste/$base"
+        ;;
+    esac
+  done < "$arq"
+  [ -n "$fallback" ] && printf '%s' "$fallback"
 }
 
 _resumo_reprovados_gate() {  # $1=saida [$2=log_job] -> imprime os testes reprovados (ou linha FAILED / suite VERMELHA)
