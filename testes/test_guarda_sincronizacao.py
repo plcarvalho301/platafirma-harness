@@ -501,7 +501,7 @@ def _despachar_guarda(
             "PDP_DIR": str(pdp_dir),
             "PF_CADEIRA": "ti",
             "PF_SUJEITO": SUJEITO_TESTE,
-            "PF_SESSAO": "sessao-teste-4508",
+            "PF_SESSAO": "-",
         }
     )
     bin_sys = _instalar_shim_systemd_se_necessario(tmp_path)
@@ -623,12 +623,13 @@ def test_guarda_aprovada_segue_para_base_com_sha_sincronizado(tmp_path: Path) ->
         fichario=_fichario_componente_coberto(),
     )
 
-    erro_dbg = (_decodificar_saida(proc).get("erro") or {})
-    assert proc.returncode == SAIDA_OK, (
-        f"rc={proc.returncode} codigo={erro_dbg.get('codigo')} "
-        f"onde={erro_dbg.get('onde')} recebido={erro_dbg.get('recebido')} "
-        f"cura={erro_dbg.get('cura')}"
-    )
+    if proc.returncode != SAIDA_OK:
+        erro_dbg = _decodificar_saida(proc).get("erro") or {}
+        pytest.fail(
+            f"rc={proc.returncode} cod={erro_dbg.get('codigo')} onde={erro_dbg.get('onde')} "
+            f"rec={str(erro_dbg.get('recebido'))[:160]}",
+            pytrace=False,
+        )
     atos_dev = [(c["ato"], c["args"]) for c in chamadas if c["verbo"] == "dev"]
     assert [a for a, _ in atos_dev] == ["sincronizar", "base"]
     assert sha in atos_dev[1][1]
