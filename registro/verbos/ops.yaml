@@ -10,6 +10,7 @@ operacoes:
       - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> [<caminho|prefixo>]> [--termo <padrao>] [--linhas <faixa>] [--json]"
       - "ops ler instancia <alvo> [--json]"
       - "ops ler telemetria <alvo> [--linhas <n>] [--json]"
+      - "ops ler telemetria log:<porta|teste|release-gate>/<arquivo> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--termo <txt>] [--json]"
       - "ops ler fichario pipeline <slug> [--json]"
       - "ops ler execucao <chave> [--json]"
     flags:

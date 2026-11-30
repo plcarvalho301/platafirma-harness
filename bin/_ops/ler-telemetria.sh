@@ -5,8 +5,18 @@ VERBO_ATUAL="ops"
 # shellcheck disable=SC1091
 . "$AQUI/_ops/_infra_lib.sh"
 
+_ops_ler_log_publicado() {
+  local py
+  py="$(_ops_python 2>/dev/null || command -v python3)"
+  "$py" "$AQUI/_ops/ler_log_publicado.py" "$@"
+}
+
 _ops_logs_com_flags() {
   local alvo="$1"
+  if [[ "$alvo" == log:* ]]; then
+    _ops_ler_log_publicado "$@"
+    return $?
+  fi
   shift
   if [[ "$alvo" == stack:* ]]; then
     alvo="${alvo#stack:}"
@@ -64,6 +74,9 @@ ops_ler_telemetria() {
       ;;
     rede|ram|vram|cpu)
       cmd_medir "$@"
+      ;;
+    log:*)
+      _ops_ler_log_publicado "$@"
       ;;
     logs)
       shift

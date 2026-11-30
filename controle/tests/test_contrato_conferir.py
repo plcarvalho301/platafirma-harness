@@ -565,13 +565,19 @@ def test_sha_do_registro_le_retrato_ferramental_dt977(tmp_path, monkeypatch):
 
     def fake_sh(cmd):
         chamadas.append(cmd)
-        return 0, json.dumps({"esquema": "retrato-ferramental/1", "sha": sha_esperado, "atos": {}}), ""
+        raise AssertionError(f"não deve invocar subprocesso externo: {cmd}")
 
     monkeypatch.setattr(conferir, "sh", fake_sh)
+    proj_dir = tmp_path / "projecoes"
+    atual = proj_dir / "current"
+    atual.mkdir(parents=True)
+    (atual / "retrato-ferramental.json").write_text(
+        json.dumps({"esquema": "retrato-ferramental/1", "sha": sha_esperado, "atos": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PF_PROJECOES_DIR", str(proj_dir))
     assert conferir._sha_do_registro() == sha_esperado
-    assert chamadas[0][-4:] == ["listar", "casa", "ferramental", "--retrato"] or chamadas[0][-5:] == [
-        "listar", "casa", "ferramental", "--retrato", "--json"
-    ]
+    assert chamadas == []
 
     ui = tmp_path / "ui"
     (ui / "src" / "pf").mkdir(parents=True)

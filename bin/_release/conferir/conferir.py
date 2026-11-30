@@ -2565,25 +2565,37 @@ _RE_COPY_UI = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", 
 
 
 def _sha_do_registro():
-    """O sha do registro do ferramental SERVIDO, ou None quando nao ha de onde le-lo.
+    """O sha do registro do ferramental SERVIDO pelas projeções (política 0012 / DT 1602), ou None.
 
-    O verbo e `acervo listar casa ferramental --retrato --json` (#3444): o registro guarda
-    rotulo, volta e atalho por ato e emite o retrato com o sha dele, no campo `sha`. Sai None, e
-    o item do retrato fica `nao consegui olhar`, nunca conforme, quando o verbo sai diferente de
-    0, quando a saida nao e o JSON do esquema `retrato-ferramental/1` ou quando nao traz `sha`:
-    nao ter de onde ler o sha nao e o retrato estar em dia."""
-    rc, out, _ = sh([os.path.join(BIN_IRMAOS, "acervo"), "listar", "casa", "ferramental",
-                     "--retrato", "--json"])
-    if rc != 0:
-        return None
+    Lê de `projecoes/current` (via `lib/projecoes`): primeiro `retrato-ferramental.json`
+    (`esquema == 'retrato-ferramental/1'`, campo `sha`) e, ausente, o digest compilado dos verbos
+    em `manifesto.json` (`projecoes.ajuda.digest`). Sai None (item fica `nao consegui olhar`,
+    nunca conforme) quando as projeções estão ausentes, ilegíveis ou sem digest válido."""
+    lib_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "lib"))
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
     try:
-        retrato = json.loads(out)
-    except ValueError:
+        from projecoes import ErroProjecao, ler_manifesto, ler_projecao_json
+    except ImportError:
         return None
-    if not isinstance(retrato, dict) or retrato.get("esquema") != "retrato-ferramental/1":
+
+    try:
+        retrato = ler_projecao_json("retrato-ferramental.json")
+    except ErroProjecao:
+        retrato = None
+    if isinstance(retrato, dict) and retrato.get("esquema") == "retrato-ferramental/1":
+        sha = retrato.get("sha")
+        if isinstance(sha, str) and sha.strip():
+            return sha.strip()
+
+    try:
+        manifesto = ler_manifesto()
+    except ErroProjecao:
         return None
-    sha = retrato.get("sha")
-    return sha.strip() if isinstance(sha, str) and sha.strip() else None
+    projs = manifesto.get("projecoes") if isinstance(manifesto, dict) else None
+    ajuda = projs.get("ajuda") if isinstance(projs, dict) else None
+    digest = ajuda.get("digest") if isinstance(ajuda, dict) else None
+    return digest.strip() if isinstance(digest, str) and digest.strip() else None
 
 
 def _ler_json(caminho):

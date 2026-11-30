@@ -29,8 +29,16 @@ if _LIB not in sys.path:
 SAIDA_DEPENDENCIA_INDISPONIVEL = 3
 LEITOR = "leitor único (soquete /run/platafirma/leitor/leitor.sock)"
 CLASSE_MOTOR = "motor"
+CLASSE_AJUSTE = "ajuste"
 CLASSE_SERVICO = "servico"
 CLASSE_INSTRUMENTO = "instrumento"
+# Três ajustes vivem na geração servindo do motor (rag-api GET/PUT /motor/geracoes/servindo/ajustes).
+AJUSTES_DA_GERACAO: dict[str, str] = {
+    "aviso-de-cobertura-fraca": "aviso_de_cobertura_fraca",
+    "aviso-com-revisor": "aviso_com_revisor",
+    "veredito-por-conceito": "veredito_por_conceito",
+}
+_RE_SECAO_MD = re.compile(r"^##\s+(.+?)\s*$\n(.*?)(?=^##\s+|\Z)", re.M | re.S)
 EIXOS = ("rede", "ram", "vram", "cpu")
 PADRAO_S = 60
 _LIMITE = 500
@@ -290,12 +298,146 @@ def _slug(chave: str) -> str:
     return str(chave).split(":", 1)[-1]
 
 
-def instancia_do_motor(ficha: Mapping[str, Any]) -> dict[str, Any]:
-    """A instância do motor como os verbos a usam: `enderecos`, banco, bancos e ajustes, de dentro da ficha."""
+def _chegada(ficha: Mapping[str, Any], ligacao: str) -> list[str]:
+    ligs = ficha.get("ligacoes")
+    chegada = ligs.get("chegada") if isinstance(ligs, Mapping) else None
+    alvos = chegada.get(ligacao) if isinstance(chegada, Mapping) else None
+    return [str(a) for a in alvos or ()]
+
+
+def _secoes_do_documento_ajuste(
+    motor_chave: str, slug: str, *, release: Path | None = None
+) -> tuple[str, str]:
+    """Extrai `## Para mais` (`sobe`) e `## Custo` (`custa`) do golden da ficha `ajuste` na release."""
+    if release is not None:
+        raiz = Path(release)
+    else:
+        env_rel = (os.environ.get("PLATAFIRMA_RELEASE") or "").strip()
+        raiz = Path(env_rel) if env_rel else Path("/opt/platafirma/current")
+    dono = motor_chave.replace(":", "-")
+    arq = raiz / "casa" / "instancias" / "ajuste" / dono / f"{slug}.md"
+    if not arq.is_file():
+        return "", ""
+    try:
+        texto = arq.read_text(encoding="utf-8")
+    except OSError:
+        return "", ""
+    secoes: dict[str, str] = {}
+    for m in _RE_SECAO_MD.finditer(texto):
+        secoes[m.group(1).strip().lower()] = m.group(2).strip()
+    return secoes.get("para mais", ""), secoes.get("custo", "")
+
+
+def _separar_onde_e_var(onde_bruto: str) -> tuple[str, str]:
+    """Converte `onde` da ficha `ajuste` (ex.: `compose · MIN_SIM`) em `(onde, var)` do verbo motor."""
+    partes = [p.strip() for p in re.split(r"\s*·\s*", onde_bruto, maxsplit=1)]
+    if len(partes) == 2:
+        origem, var_nome = partes
+    else:
+        origem, var_nome = "compose", partes[0] if partes else ""
+    onde = "env" if origem.lower() == "env" else "compose"
+    return onde, var_nome
+
+
+def _normalizar_valor_codigo(valor_bruto: Any) -> str:
+    texto = str("" if valor_bruto is None else valor_bruto).strip()
+    if texto.lower().startswith("(vazio"):
+        return ""
+    return texto
+
+
+def _ajuste_de_ficha(
+    ficha_aj: Mapping[str, Any],
+    motor_chave: str,
+    *,
+    release: Path | None = None,
+) -> dict[str, Any]:
+    chave_aj = str(ficha_aj.get("chave") or "").strip()
+    slug = chave_aj.rsplit(":", 1)[-1]
+    d = _dados(ficha_aj)
+    onde, var_nome = _separar_onde_e_var(str(_um(d, "onde") or ""))
+    sobe, custa = _secoes_do_documento_ajuste(motor_chave, slug, release=release)
+    if not sobe:
+        sobe = str(_um(d, "para-mais") or _um(d, "sobe") or "").strip()
+    if not custa:
+        custa = str(_um(d, "custo") or _um(d, "custa") or "").strip()
+    item: dict[str, Any] = {
+        "slug": slug,
+        "var": var_nome,
+        "onde": onde,
+        "codigo": _normalizar_valor_codigo(_um(d, "valor")),
+        "faixa": str(_um(d, "faixa") or ""),
+        "fase": str(_um(d, "fase") or ""),
+        "medir": str(_um(d, "como-se-mede") or ""),
+        "sobe": sobe,
+        "custa": custa,
+    }
+    if slug in AJUSTES_DA_GERACAO:
+        item["geracao"] = AJUSTES_DA_GERACAO[slug]
+    return item
+
+
+def _carregar_fichas_ajuste(
+    ficha_motor: Mapping[str, Any],
+    leitor: Any,
+) -> list[dict[str, Any]]:
+    """Carrega fichas `ajuste` ligadas por `ajusta` ao motor usando apenas o leitor único."""
+    motor_chave = str(ficha_motor.get("chave") or "").strip()
+    if not motor_chave:
+        return []
+    chaves_chegada = [c for c in _chegada(ficha_motor, "ajusta") if c.startswith("ajuste:")]
+    if chaves_chegada:
+        fichas: list[dict[str, Any]] = []
+        for ch in chaves_chegada:
+            f_aj = ler_ficha(ch, leitor)
+            if f_aj is not None:
+                fichas.append(f_aj)
+        if fichas:
+            return fichas
+    if hasattr(leitor, "ler_fichas_da_classe") or hasattr(leitor, "enviar_pedido"):
+        todas = fichas_do_lote(CLASSE_AJUSTE, leitor)
+    else:
+        todas = fichas_da_classe(CLASSE_AJUSTE, leitor)
+    return [f for f in todas if motor_chave in _saida(f, "ajusta")]
+
+
+def ajustes_do_motor(
+    motor_chave: str,
+    fichas_ajuste: list[Mapping[str, Any]] | tuple[Mapping[str, Any], ...],
+    *,
+    release: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Monta a lista operacional de ajustes do motor a partir das fichas da classe `ajuste` (DT 1589)."""
+    itens = [
+        _ajuste_de_ficha(f_aj, motor_chave, release=release)
+        for f_aj in fichas_ajuste
+        if motor_chave in _saida(f_aj, "ajusta")
+    ]
+    itens.sort(key=lambda it: (it["fase"], it["slug"]))
+    return itens
+
+
+def instancia_do_motor(
+    ficha: Mapping[str, Any],
+    *,
+    ajustes: list[Mapping[str, Any]] | tuple[Mapping[str, Any], ...] | None = None,
+    leitor: Any = None,
+    release: Path | None = None,
+) -> dict[str, Any]:
+    """A instância do motor como os verbos a usam: `enderecos`, banco, bancos e ajustes (fichas `ajuste`, DT 1589)."""
     d = _dados(ficha)
+    chave_motor = str(ficha.get("chave") or "").strip()
     base = _um(d, "enderecos")
     inst: dict[str, Any] = dict(base) if isinstance(base, Mapping) else {}
-    inst["ajustes"] = [dict(a) for a in d.get("ajustes") or () if isinstance(a, Mapping)]
+    lista_ajustes: list[dict[str, Any]] = []
+    if ajustes is not None and chave_motor:
+        lista_ajustes = ajustes_do_motor(chave_motor, ajustes, release=release)
+    elif leitor is not None and chave_motor:
+        fichas_aj = _carregar_fichas_ajuste(ficha, leitor)
+        lista_ajustes = ajustes_do_motor(chave_motor, fichas_aj, release=release)
+    if not lista_ajustes:
+        lista_ajustes = [dict(a) for a in d.get("ajustes") or () if isinstance(a, Mapping)]
+    inst["ajustes"] = lista_ajustes
     bancos = _um(d, "bancos")
     if isinstance(bancos, Mapping):
         if "banco" in bancos:
@@ -324,13 +466,20 @@ def instancia_do_servico_http(ficha: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def registro_instancias(leitor: Any = None) -> dict[str, dict[str, Any]]:
-    """{instância: entrada}: os motores e o serviço HTTP da marcação, das fichas de `motor` e `servico`."""
+def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> dict[str, dict[str, Any]]:
+    """{instância: entrada}: os motores (com ajustes da classe `ajuste`) e o serviço HTTP da marcação."""
     cli = leitor if leitor is not None else abrir_leitor()
     reg: dict[str, dict[str, Any]] = {}
     servicos_do_motor: set[str] = set()
+    try:
+        if hasattr(cli, "ler_fichas_da_classe") or hasattr(cli, "enviar_pedido"):
+            fichas_ajuste = fichas_do_lote(CLASSE_AJUSTE, cli)
+        else:
+            fichas_ajuste = fichas_da_classe(CLASSE_AJUSTE, cli)
+    except LeitorIndisponivel:
+        fichas_ajuste = []
     for ficha in fichas_da_classe(CLASSE_MOTOR, cli):
-        inst = instancia_do_motor(ficha)
+        inst = instancia_do_motor(ficha, ajustes=fichas_ajuste, leitor=cli, release=release)
         servicos_do_motor.add(str(inst.get("container") or ""))
         reg[_slug(str(ficha.get("chave") or ""))] = inst
     ficha_marcacao = ler_ficha("servico:marcacao:marcacao-api", cli)

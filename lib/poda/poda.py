@@ -382,8 +382,8 @@ def _chamada_continuacao(alca: str | None, *, offset_continuacao: int | None = N
     if not alca:
         return None
     if offset_continuacao is not None and offset_continuacao > 0:
-        return f'ler_arquivo(caminho="{alca}", offset={offset_continuacao})'
-    return f'ler_arquivo(caminho="{alca}")'
+        return f"busca ler {alca} --offset {offset_continuacao}"
+    return f"busca ler {alca}"
 
 
 def _enumerar_passos_busca(
@@ -426,9 +426,9 @@ def formatar_aviso_corte(dados: DadosAvisoCorte) -> str:
         else ""
     )
     offset_ef = None if dados.recomeca_do_zero else dados.offset_proximo
-    chamada_pag = _chamada_continuacao(dados.alca, offset_continuacao=offset_ef) or f'ler_arquivo(caminho="{dados.alca}")'
-    chamada_linhas = f'ler_arquivo(caminho="{dados.alca}", linhas="1-100")'
-    chamada_termo = f'ler_arquivo(caminho="{dados.alca}", termo="…")'
+    chamada_pag = _chamada_continuacao(dados.alca, offset_continuacao=offset_ef) or f"busca ler {dados.alca}"
+    chamada_linhas = f"busca ler {dados.alca} --linhas 1-100"
+    chamada_termo = f'busca ler {dados.alca} --termo "…"'
 
     if dados.forma == "json":
         passos_j = _enumerar_passos_busca(

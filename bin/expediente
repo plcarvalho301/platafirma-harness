@@ -412,7 +412,7 @@ def valida_chapeu(cadeira: str, slug: str) -> tuple[bool, str]:
 # ------------------------------------------------------------------ perfil cadeirinha (intocado)
 MODOS = ("varrer", "revisar", "avaliar", "testar", "executar", "consultar", "vigiar", "pesquisar", "parecer")
 MODOS_COM_REGUA = ("revisar", "avaliar")
-ESPECIES_REGUA = ("lista-de-verificacao", "padrao")
+ESPECIES_REGUA = ("gabarito", "lista-de-verificacao", "padrao")
 PERFIS = ("cadeira", "cadeirinha")
 SECOES_DA_REGUA = ("critérios", "criterios", "contrapontos")
 
@@ -422,13 +422,13 @@ CATALOGO_CADEIRINHA = [
     {"peca": "chapeu", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "estavel",
      "chamada": "persona ler {cadeira} --chapeu {chapeu}", "dono": "gestao-estrategica"},
     {"peca": "modo", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "estavel",
-     "chamada": "acervo ler casa modo {modo}", "dono": "gestao-estrategica"},
+     "chamada": "busca ler modo:{modo}", "dono": "gestao-estrategica"},
     {"peca": "rotinas", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "estavel",
-     "chamada": "acervo listar casa guia --mapa", "dono": "gestao-estrategica"},
+     "chamada": "busca listar processo", "dono": "gestao-estrategica"},
     {"peca": "posturas", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "volatil",
      "chamada": "persona ler {cadeira} --parte posturas --chapeu {chapeu} --json", "dono": "produto"},
     {"peca": "regua", "gatilho": "perfil cadeirinha, com --regua", "regime": "valor",
-     "volatilidade": "estavel", "chamada": "acervo ler casa {regua}", "dono": "gestao-estrategica"},
+     "volatilidade": "estavel", "chamada": "busca ler {regua}", "dono": "gestao-estrategica"},
 ]
 
 
@@ -529,13 +529,21 @@ def ato_montar_cadeirinha(cadeira_arg: str | None, chapeu: str | None, modo: str
                      "chama sabe o que pede", 2, como_json)
     if modo not in MODOS:
         return _erro(f"modo '{modo}' fora do vocabulário — modos: {', '.join(MODOS)}", 2, como_json)
+    regua_chave: list[str] = []
     if regua:
         if modo not in MODOS_COM_REGUA:
             return _erro(f"--regua so vale em {' e '.join(MODOS_COM_REGUA)}; o modo '{modo}' nao a serve",
                          2, como_json)
-        if regua[0] not in ESPECIES_REGUA:
+        especie_regua = regua[0].split(":", 1)[0] if ":" in regua[0] else regua[0]
+        if especie_regua not in ESPECIES_REGUA:
             return _erro(f"--regua '{regua[0]}' nao serve — especies: {', '.join(ESPECIES_REGUA)}",
                          2, como_json)
+        if ":" in regua[0]:
+            regua_chave = [regua[0]]
+        elif len(regua) >= 2:
+            regua_chave = [f"{regua[0]}:{regua[1]}"]
+        else:
+            regua_chave = [regua[0]]
     if cadeira_arg:
         return _erro("a cadeira da cadeirinha vem da sessao que o agente abriu (PF_CADEIRA), nunca de "
                      "argumento: aberta na sessao de outra cadeira, a lente que sai e a dela", 2, como_json)
@@ -549,17 +557,17 @@ def ato_montar_cadeirinha(cadeira_arg: str | None, chapeu: str | None, modo: str
     if not valido:
         return _erro(f"erro: chapéu '{chapeu}' fora do vocabulário da cadeira '{cadeira}' — {err_chapeu}",
                      2, como_json)
-    rc_modo, out_modo, err_modo = executa_verbo(["acervo", "ler", "casa", "modo", modo], cadeira)
+    rc_modo, out_modo, err_modo = executa_verbo(["busca", "ler", f"modo:{modo}"], cadeira)
     modo_omitido = rc_modo != 0 or _modo_retirado(out_modo)
 
     pergunta = sys.stdin.read().strip()
     avisos: list[str] = [aviso_chapeu] if aviso_chapeu else []
     if modo_omitido:
-        avisos.append(f"peça `modo` ({modo}) omitida: modo retirado ou ausente no acervo; vale a declaração do agente")
+        avisos.append(f"peça `modo` ({modo}) omitida: modo retirado ou ausente no fichário; vale a declaração do agente")
     if not os.environ.get("PF_ORIGEM_SESSAO"):
         avisos.append("sessao sem origem_sessao: a lente e a da cadeira da sessao em curso; o agente "
                       "abre a propria (`sessao abrir <cadeira> --origem <sessao_id de quem chamou>`)")
-    valores = {"cadeira": cadeira, "chapeu": chapeu, "modo": modo, "regua": list(regua or []),
+    valores = {"cadeira": cadeira, "chapeu": chapeu, "modo": modo, "regua": regua_chave,
                "pergunta": pergunta}
     servidas: list[dict] = []
     for linha in CATALOGO_CADEIRINHA:
