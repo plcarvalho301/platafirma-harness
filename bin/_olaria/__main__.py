@@ -37,8 +37,18 @@ ATOS_ESCRITA = {"criar", "trocar", "recompor", "renomear", "apagar", "transitar"
 _PARTE_YAML = re.compile(r"(?m)^\s*(?:#\s*parte\b|parte\s*:\s*true\b)")
 
 
+CLASSES_CATALOGO = frozenset({"shape", "dicionario", "tipo-de-ligacao", "axioma", "tipo-de-evento"})
+
+
 def _classe_canonica(classe: str) -> str:
     return VARIANTES_CLASSE_CATALOGO.get(classe, classe)
+
+
+def _chave_posicional(classe: str, chave: str) -> str:
+    """Resolve chave curta em posição para `<classe>:<slug>` nas classes de ficha (DT 1508)."""
+    if classe in CLASSES_CATALOGO or ":" in chave:
+        return chave
+    return f"{classe}:{chave}"
 
 
 class Uso(Exception):
@@ -313,7 +323,9 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                 regra="Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), ou com `<versao>` que não é uuid v7, para antes da Olaria.",
                 proximo=f"ontologia ler {classe_sug} {chave_sug}",
             )
-        classe, chave, versao = _classe_canonica(args[0]), args[1], args[2]
+        classe = _classe_canonica(args[0])
+        chave = _chave_posicional(classe, args[1])
+        versao = args[2]
         if not e_uuid7(versao):
             raise Uso(
                 f"`{versao}` não é um uuid v7 de versão lida.",
