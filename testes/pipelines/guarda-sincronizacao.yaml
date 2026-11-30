@@ -1,0 +1,64 @@
+# Pipeline de teste da guarda da sincronização (story #4508, peça 4420.p3).
+# Não substitui nem altera o .yaml da esteira nem liga bloqueio no caminho real.
+versao_esquema: 2
+pipeline: guarda-sincronizacao
+entra_por: ops
+parametros:
+  - nome: repositorio
+    tipo: texto
+    obrigatorio: true
+  - nome: card
+    tipo: texto
+    obrigatorio: true
+tempo_maximo: 900
+cache_vereditos: por_arvore
+instrucoes:
+  - id: sincronizar
+    verbo: dev
+    ato: sincronizar
+    substrato: "repositorio:{repositorio}"
+    args:
+      - "{card}"
+    saidas:
+      - sha
+    tempo_maximo: 360
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    guardas:
+      - id: guarda-sincronizacao
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "motor:harness:suite-de-testes"
+        reguas:
+          - "gabarito:cobertura"
+        args:
+          - "{sincronizar.sha}"
+        paciencia: 300
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+  - id: base
+    verbo: dev
+    ato: base
+    substrato: "repositorio:{repositorio}"
+    args:
+      - "{card}"
+      - "{sincronizar.sha}"
+    tempo_maximo: 120
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
