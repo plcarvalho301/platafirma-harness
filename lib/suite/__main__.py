@@ -35,6 +35,8 @@ SAIDA_USO = 2
 SAIDA_INDETERMINAVEL = 5
 PRAZO_PADRAO_LAUDO_S = 300.0
 REGRA_LAUDO = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
+_MIN_PARTES_FAMILIA = 2
+_MIN_PARTES_RELEASE = 3
 
 
 def _veredito_como_dict(v: Any) -> dict[str, Any]:
@@ -92,8 +94,8 @@ def _construir_jurado_cobertura_cli(regua_cobertura: str) -> Any:
         def julgar_cobertura(self, alvo: str, arvore: Path, *, prazo_s: float) -> VereditoTeste:
             servico = _importar_servico_lint()
             partes = alvo.split(":")
-            familia = partes[1] if len(partes) >= 2 and partes[0] in ("release", "repositorio") else arvore.name
-            sha = partes[2] if len(partes) >= 3 and partes[0] == "release" else ""
+            familia = partes[1] if len(partes) >= _MIN_PARTES_FAMILIA and partes[0] in ("release", "repositorio") else arvore.name
+            sha = partes[2] if len(partes) >= _MIN_PARTES_RELEASE and partes[0] == "release" else ""
             alvo_lint = servico.AlvoLint(
                 chave=alvo,
                 raiz=arvore,
