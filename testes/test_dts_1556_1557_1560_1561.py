@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import pytest
 import yaml
 
@@ -189,7 +188,12 @@ def test_dt_1557_sql_ficha_inclui_referencia_e_busca_consultar_acha_referencias(
         },
     )
     esquema = json.loads((LIB_DIR / "busca" / "retorno.schema.json").read_text(encoding="utf-8"))
-    jsonschema.validate(reg, esquema)
+    assert set(esquema["required"]).issubset(reg.keys())
+    assert set(reg.keys()).issubset(esquema["properties"].keys())
+    assert "referencias" in esquema["properties"]
+    for item_ref in reg["referencias"]:
+        assert set(item_ref.keys()) == {"chave", "endereco", "titulo", "linha", "ler"}
+        assert isinstance(item_ref["linha"], int) and item_ref["linha"] >= 1
     texto = retorno.renderizar_texto(reg)
     assert "referencia: referencia:verbo" in texto
     assert "busca ler referencia:verbo" in texto
