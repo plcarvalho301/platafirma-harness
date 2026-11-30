@@ -94,9 +94,11 @@ operacoes:
     escrita: true
     resumo: promove revisão da main até a produção atualizando o current servido
     uso:
-      - "ops promover arvore-da-release release:<stack>:<sha> [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
-      - "ops promover <familia> [<sha>] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
     flags:
+      - flag: "--etapa <montar|trocar>"
+        resumo: executa apenas a fatia montar ou trocar quando chamado pelo pipeline da promoção
       - flag: "--manter"
         resumo: mantém a implantação de desenvolvimento de pé após a guarda
       - flag: "--reconstruir"
