@@ -84,11 +84,23 @@ def _eh_compose(nome: str) -> bool:
     return bool(_RE_COMPOSE.fullmatch(nome))
 
 
+_SUBPASTAS_FIXTURE = frozenset({"testes/fixtures", "tests/fixtures"})
+
+
 def _caminhos_arvore(raiz: Path) -> list[tuple[Path, str]]:
     saida: list[tuple[Path, str]] = []
     for dirpath, dirs, nomes in os.walk(raiz):
-        dirs[:] = sorted(d for d in dirs if d not in _PASTAS_FORA)
         pasta = Path(dirpath)
+        rel_dir = pasta.relative_to(raiz).as_posix()
+        filtrados: list[str] = []
+        for d in sorted(dirs):
+            if d in _PASTAS_FORA:
+                continue
+            rel_sub = d if rel_dir == "." else f"{rel_dir}/{d}"
+            if rel_sub in _SUBPASTAS_FIXTURE:
+                continue
+            filtrados.append(d)
+        dirs[:] = filtrados
         for nome in sorted(nomes):
             arq = pasta / nome
             if arq.is_symlink() and not arq.exists():
