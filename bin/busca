@@ -934,8 +934,8 @@ ATOS = {"buscar": ato_buscar, "consultar": ato_consultar, "ler": ato_ler, "lista
 
 
 def _recusa_ato_desconhecido(ato: str, resto: list[str], *, cabecalho_motor: Path | None = None) -> Recusa:
-    if ato and ato in _atos_do_motor(cabecalho_motor):
-        partes = ["listar", *resto] if ato == "listar" else ["rag", ato, *resto]
+    if ato and ato in (_atos_do_motor(cabecalho_motor) - set(ATOS)):
+        partes = ["rag", ato, *resto]
         proximo = f"motor {shlex.join(partes)}"
         return Recusa(
             2,
