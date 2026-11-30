@@ -18,7 +18,12 @@ from suite.executor import (
     VereditoTeste,
     julgar_ficha,
 )
-from suite.motor import GABARITO_COBERTURA, ErroLaudoSuite, _importar_servico_lint, julgar_laudo
+from suite.motor import (
+    GABARITO_COBERTURA,
+    ErroLaudoSuite,
+    _importar_servico_lint,
+    julgar_laudo,
+)
 from suite.promocao import converter_veredito_lint_em_teste, selecionar_testes_promocao
 
 from ..tipos import (

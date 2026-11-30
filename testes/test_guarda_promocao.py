@@ -35,8 +35,8 @@ for _pasta in (HARNESS_ROOT / "lib", HARNESS_ROOT / "bin"):
     if str(_pasta) not in sys.path:
         sys.path.insert(0, str(_pasta))
 
-from pipelines import gerar as pipelines_gerar  # noqa: E402
-from verificador.tipos import MOTOR_SUITE_TESTES, VERSAO_CONTRATO  # noqa: E402
+from pipelines import gerar as pipelines_gerar
+from verificador.tipos import MOTOR_SUITE_TESTES, VERSAO_CONTRATO
 
 SAIDA_OK = 0
 SAIDA_ENGANO = 1
@@ -817,11 +817,27 @@ def test_nao_sei_fora_da_catraca_barra_antes_da_troca(tmp_path: Path) -> None:
     assert "marca_catraca" not in ver_json["veredito"]
 
 
+def test_stack_sem_composicao_segue_na_catraca_antes_da_data_fim(tmp_path: Path) -> None:
+    proc, chamadas = _despachar_guarda_promocao(
+        tmp_path,
+        CenarioGuarda(
+            arquivos_teste={},
+            fichario_lint=_fichario_stack_sem_composicao(),
+            hoje="2026-12-30",
+        ),
+    )
+
+    assert proc.returncode == SAIDA_OK, f"stdout={proc.stdout} stderr={proc.stderr}"
+    assert [c["ato"] for c in chamadas] == ["subir", "verificar", "promover"]
+    veredito = chamadas[1]["veredito_json"]["veredito"]
+    assert veredito["resultado"] == "nao-sei"
+    assert veredito["marca_catraca"] == {"itens": ["CB4"], "data_fim": "2026-12-31"}
+
+
 @pytest.mark.parametrize(
-    ("hoje", "payload_forcado", "deve_trocar"),
+    ("hoje", "payload_forcado"),
     [
-        ("2026-12-30", None, True),
-        ("2027-01-01", None, False),
+        ("2027-01-01", None),
         (
             "2026-11-30",
             {
@@ -838,15 +854,13 @@ def test_nao_sei_fora_da_catraca_barra_antes_da_troca(tmp_path: Path) -> None:
                 "itens": [],
                 "apontamentos": [],
             },
-            False,
         ),
     ],
 )
-def test_stack_sem_composicao_respeita_data_fim_da_catraca(
+def test_stack_sem_composicao_barra_apos_data_fim_da_catraca(
     tmp_path: Path,
     hoje: str,
     payload_forcado: dict[str, Any] | None,
-    deve_trocar: bool,
 ) -> None:
     proc, chamadas = _despachar_guarda_promocao(
         tmp_path,
@@ -858,17 +872,10 @@ def test_stack_sem_composicao_respeita_data_fim_da_catraca(
         ),
     )
 
-    if deve_trocar:
-        assert proc.returncode == SAIDA_OK, f"stdout={proc.stdout} stderr={proc.stderr}"
-        assert [c["ato"] for c in chamadas] == ["subir", "verificar", "promover"]
-        veredito = chamadas[1]["veredito_json"]["veredito"]
-        assert veredito["resultado"] == "nao-sei"
-        assert veredito["marca_catraca"] == {"itens": ["CB4"], "data_fim": "2026-12-31"}
-    else:
-        assert proc.returncode == SAIDA_DEPENDENCIA, f"stdout={proc.stdout} stderr={proc.stderr}"
-        erro = _decodificar_saida(proc).get("erro") or {}
-        assert erro.get("codigo") == "guarda-inconclusiva"
-        assert [c["ato"] for c in chamadas] == ["subir", "verificar"]
+    assert proc.returncode == SAIDA_DEPENDENCIA, f"stdout={proc.stdout} stderr={proc.stderr}"
+    erro = _decodificar_saida(proc).get("erro") or {}
+    assert erro.get("codigo") == "guarda-inconclusiva"
+    assert [c["ato"] for c in chamadas] == ["subir", "verificar"]
 
 
 @pytest.mark.parametrize("entidade_ausente", ["host:casa", "servico:demo-api", "modelo:demo-llm"])
