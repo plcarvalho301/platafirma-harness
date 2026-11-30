@@ -38,10 +38,17 @@ ops_ato_subir() {
         modo_dev=1
         local val="${1#--desenvolvimento=}"
         if [ -z "$val" ]; then
+<<<<<<< HEAD
           ajuda_recusar_uso ops subir --recebido="$1" --regra "ops subir --desenvolvimento exige <revisão>"
         fi
         if [ -n "$rev_dev" ]; then
           ajuda_recusar_uso ops subir --recebido="$val" --regra "ops subir --desenvolvimento aceita uma revisão só"
+=======
+          ajuda_recusar_uso ops subir "--recebido=$1" --regra "ops subir --desenvolvimento exige <revisão>"
+        fi
+        if [ -n "$rev_dev" ]; then
+          ajuda_recusar_uso ops subir "--recebido=$val" --regra "ops subir --desenvolvimento aceita uma revisão só"
+>>>>>>> e19cb05c (fix(ops): passar --recebido=<valor> com sinal de igual em subir.sh para evitar ambiguidade de argparse (#dt-1581-check))
         fi
         rev_dev="$val"
         shift
@@ -77,10 +84,17 @@ ops_ato_subir() {
   fi
   if [ "$modo_dev" -eq 1 ]; then
     if [ -z "$rev_dev" ]; then
+<<<<<<< HEAD
       ajuda_recusar_uso ops subir --recebido=--desenvolvimento --regra "ops subir --desenvolvimento exige <revisão>"
     fi
     if [ "${#extras[@]}" -gt 0 ]; then
       ajuda_recusar_uso ops subir --recebido="${extras[*]}" --regra "ops subir --desenvolvimento não aceita argumentos extras"
+=======
+      ajuda_recusar_uso ops subir "--recebido=--desenvolvimento" --regra "ops subir --desenvolvimento exige <revisão>"
+    fi
+    if [ "${#extras[@]}" -gt 0 ]; then
+      ajuda_recusar_uso ops subir "--recebido=${extras[*]}" --regra "ops subir --desenvolvimento não aceita argumentos extras"
+>>>>>>> e19cb05c (fix(ops): passar --recebido=<valor> com sinal de igual em subir.sh para evitar ambiguidade de argparse (#dt-1581-check))
     fi
     local -a manter_args=()
     [ "$manter_dev" -eq 1 ] && manter_args=(--manter)
@@ -88,7 +102,11 @@ ops_ato_subir() {
     return $?
   fi
   if [ "$manter_dev" -eq 1 ]; then
+<<<<<<< HEAD
     ajuda_recusar_uso ops subir --recebido=--manter --regra "--manter só vale com --desenvolvimento"
+=======
+    ajuda_recusar_uso ops subir "--recebido=--manter" --regra "--manter só vale com --desenvolvimento"
+>>>>>>> e19cb05c (fix(ops): passar --recebido=<valor> com sinal de igual em subir.sh para evitar ambiguidade de argparse (#dt-1581-check))
   fi
   cmd_stack up "$alvo" "${extras[@]+"${extras[@]}"}"
 }
