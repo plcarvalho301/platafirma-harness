@@ -283,6 +283,33 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
     assert dados_f["veredito"]["resultado"] == "nao"
     assert dados_f["veredito"]["constatacao"] == "divergente"
 
+    # Guarda da subida (suite:subida) usa o leitor de fichas sem exigir OLARIA_URL
+    class _LeitorSubidaVazio:
+        def ler_fichas(self, _classe: str) -> list[dict[str, Any]]:
+            return []
+
+    amb_subida = AmbienteVerificacao(
+        vista=vista,
+        fichario=_FicharioVazio(),
+        fichario_lint=_LeitorSubidaVazio(),
+        leitor_arvore=lambda _ch, _sub: alvo,
+        executor_isolado=DubleExecutorIsolado({"testes/test_demo.py::test_ok": True}),
+        gravador_contexto=_GravadorNulo(),
+    )
+    out_s, err_s = io.StringIO(), io.StringIO()
+    rc_s = verificador_executar(
+        "ops",
+        ["repositorio:demo-repo", sha, "--regua", "suite:subida", "--json"],
+        ambiente=amb_subida,
+        stdout=out_s,
+        stderr=err_s,
+    )
+    assert rc_s == 0, err_s.getvalue()
+    dados_s = json.loads(out_s.getvalue())
+    assert dados_s["versao_contrato"] == 1
+    assert dados_s["veredito"]["quesito"] == "suite:subida"
+    assert dados_s["veredito"]["motor"] == "motor:harness:suite-de-testes"
+
     # Régua suite desconhecida sai 1 (regua-inexistente)
     out_x, err_x = io.StringIO(), io.StringIO()
     rc_x = verificador_executar(

@@ -12,7 +12,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from busca.catalogo_db import SQL_FICHA_INTEIRA
 from cliente_io.recusa import Recusa
+from cliente_io.retrato import Retrato
+from suite.admissao import OlariaIndisponivelErro
 from suite.executor import (
     ErroExecutorTestes,
     OpcoesExecucaoTeste,
@@ -251,6 +254,41 @@ def _selecionar_todas_fichas_repositorio(raiz: Path) -> tuple[str, ...]:
     return tuple(dict.fromkeys(chaves))
 
 
+class _LeitorSubidaBanco:
+    """Lê fichas de uma classe via `Retrato` no banco casa para a guarda da subida."""
+
+    def __init__(self, prazo_s: float = 30.0) -> None:
+        self._prazo_s = prazo_s
+        self._cache: dict[str, list[dict[str, Any]]] = {}
+
+    def ler_fichas(self, classe: str) -> list[dict[str, Any]]:
+        if classe in self._cache:
+            return self._cache[classe]
+        sql = """
+            SELECT f.uuid
+              FROM casa.ficha f
+              JOIN casa.shape c ON c.uuid = f.classe
+             WHERE c.slug = %s
+             ORDER BY f.chave_humana
+        """
+        try:
+            with Retrato(prazo=self._prazo_s) as retrato:
+                rows = retrato.consultar(sql, classe)
+                fichas: list[dict[str, Any]] = []
+                for row in rows:
+                    det = retrato.consultar(SQL_FICHA_INTEIRA, row["uuid"])
+                    if not det or not isinstance(det[0].get("ficha"), Mapping):
+                        continue
+                    ficha = dict(det[0]["ficha"])
+                    if "dados" not in ficha and isinstance(ficha.get("campos"), Mapping):
+                        ficha["dados"] = dict(ficha["campos"])
+                    fichas.append(ficha)
+        except (Recusa, OSError) as exc:
+            raise OlariaIndisponivelErro(f"fichário indisponível no banco casa: {exc}") from exc
+        self._cache[classe] = fichas
+        return fichas
+
+
 def _arquivos_mudados_repositorio(alvo: AlvoVerificado, raiz: Path) -> tuple[str, ...]:
     origem: Path | None = None
     if (raiz / ".git").exists() or (raiz / "HEAD").is_file():
@@ -367,12 +405,18 @@ def executar_suite_repositorio(
                 if opcoes.prazo_s > paciencia_padrao
                 else max(0.01, opcoes.prazo_s * 0.85)
             )
+            leitor_subida: Any = (
+                ambiente.fichario_lint
+                if ambiente.fichario_lint is not None and hasattr(ambiente.fichario_lint, "ler_fichas")
+                else _LeitorSubidaBanco(prazo_s=min(30.0, max(1.0, opcoes.prazo_s)))
+            )
             arquivos_mudados = _arquivos_mudados_repositorio(alvo, raiz)
             laudo = julgar_guarda_subida(
                 raiz,
                 alvo=alvo.chave,
                 sha=sha or alvo.versao,
                 arquivos_mudados=arquivos_mudados,
+                leitor=leitor_subida,
                 opcoes=opcoes,
                 paciencia_s=paciencia_efetiva,
             )
