@@ -86,7 +86,7 @@
   },
   "borda": {
     "familia": "platafirma-harness",
-    "lock": "borda/requirements.txt",
+    "lock": "borda/uv.lock",
     "teste": "borda"
   },
   "diagrama": {

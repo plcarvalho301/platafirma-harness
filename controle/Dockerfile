@@ -1,7 +1,8 @@
 # Imagem única, dois serviços (agregador e tela) no mesmo compose — ver
 # compose.yaml pro comando de cada um. Python 3.12 (decidido pelo card),
 # venv por uv.
-FROM python:3.12-slim
+FROM ghcr.io/astral-sh/uv:0.12.1@sha256:cf4eedcaa81655197f625739489effcbe71b61ceb1506f332c3facae5deceded AS uv
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
@@ -19,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # erro que aponta para o interpretador, nao para o script, e custa caro de ler.
 RUN ln -sf /usr/local/bin/python3 /usr/bin/python3
 
-RUN pip install --no-cache-dir uv
+COPY --from=uv /uv /usr/local/bin/uv
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./

@@ -11,7 +11,10 @@
 #   tokenizers  monta-sessao, expediente, recuperacao/catalogo.py e gerador.py
 #   pyyaml      monta-sessao -> recuperacao/pep.py -> politica-acesso/pdp.py
 #   httpx       pesquisar (pesquisa/historico.py, resolvedores.py, searxng.py)
-#   crawl4ai    pesquisar (pesquisa/atos.py, extrator.py); ver pesquisa/requirements.txt
+#   crawl4ai    pesquisar (pesquisa/atos.py, extrator.py); ja embute playwright, bs4 e lxml
+#               (apos promocao com playwright novo, `lib/venv.sh` garante o Chromium ou roda-se
+#               `/opt/platafirma/current/venv/harness/bin/crawl4ai-setup`)
+#   pymupdf     pesquisar (leitura de PDF)
 # controle/harness_controle/agregador.py (harness-agregador.service) nao importa terceiro.
 # Lock novo = hash novo = venv novo na proxima promocao; nunca se instala a mao no venv.
 [project]
@@ -40,6 +43,8 @@ dev = [
 # crawl4ai o puxa; o pesquisar usa DefaultMarkdownGenerator e PruningContentFilter, que nao
 # tocam nltk (prova: a segunda verificacao do README desta pasta). O exclude tira o pacote
 # da resolucao (saem junto joblib, cloudpickle e defusedxml, que so ele puxava). Havendo versao
-# corrigida e uso real, apague este bloco e rode `repo lock`.
+# corrigida e uso real, apague este bloco e rode `dev travar`.
 [tool.uv]
+required-version = ">=0.12.1"
+exclude-newer = "7 days"
 exclude-dependencies = ["nltk"]

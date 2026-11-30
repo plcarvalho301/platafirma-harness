@@ -23,7 +23,7 @@ services:
   # mdm-rh, motor e rag tem o seu). Sem porta publicada: quem fala com ele e o Synapse,
   # pela rede interna, e a rotacao do card 449 entra pela Admin API — nunca por aqui.
   chat-pg:
-    image: postgres:16
+    image: postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
     container_name: chat-pg
     restart: unless-stopped
     environment:
@@ -44,7 +44,7 @@ services:
     networks: [interna]
 
   chat-synapse:
-    image: ghcr.io/element-hq/synapse:v1.157.2
+    image: ghcr.io/element-hq/synapse:v1.157.2@sha256:097e3120b8ecf97e4f92537d7af2da41564c706e33fc740f3741c9defacc2af1
     container_name: chat-synapse
     restart: unless-stopped
     # Entrypoint proprio: o /start.py da imagem passa UM --config-path, e aqui a config
