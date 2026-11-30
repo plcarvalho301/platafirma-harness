@@ -1,0 +1,176 @@
+# Configuração da Esteira da casa (peça 4420.p1).
+# Implementa ciclo:caminho-da-mudanca (ler-ramo -> sincronizar -> base -> mesclar -> promover).
+# Desligada até o dono autorizar ligar as guardas: só roda quando uma cadeira despacha
+# `ops despachar pipeline esteira`; nenhum verbo a dispara por conta própria.
+versao_esquema: 2
+pipeline: esteira
+entra_por: ops
+parametros:
+  - nome: repositorio
+    tipo: texto
+    obrigatorio: true
+  - nome: card
+    tipo: texto
+    obrigatorio: true
+tempo_maximo: 2700
+cache_vereditos: por_arvore
+instrucoes:
+  - id: ler-ramo
+    verbo: dev
+    ato: ler
+    substrato: "repositorio:{repositorio}"
+    args:
+      - bancada
+      - "{repositorio}"
+      - "{card}"
+      - --json
+    saidas:
+      - sha
+    tempo_maximo: 60
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    guardas:
+      - id: guarda-admissao
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
+          - gabarito:admissao
+          - gabarito:antipadroes-de-codigo
+          - gabarito:conferir-diagramas
+        args:
+          - "repositorio:{repositorio}"
+          - "{ler-ramo.sha}"
+          - --card
+          - "{card}"
+        paciencia: 30
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+
+  - id: sincronizar
+    verbo: dev
+    ato: sincronizar
+    substrato: "repositorio:{repositorio}"
+    args:
+      - bancada
+      - "{repositorio}"
+      - "{card}"
+      - --json
+    saidas:
+      - sha
+    tempo_maximo: 360
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    guardas:
+      - id: guarda-sincronizacao
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "motor:harness:suite-de-testes"
+        reguas:
+          - gabarito:cobertura
+        args:
+          - "repositorio:{repositorio}"
+          - "{sincronizar.sha}"
+          - --card
+          - "{card}"
+        paciencia: 300
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+
+  - id: base
+    verbo: dev
+    ato: base
+    substrato: "repositorio:{repositorio}"
+    args:
+      - bancada
+      - "{repositorio}"
+      - "{card}"
+      - --json
+    tempo_maximo: 1080
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    guardas:
+      - id: guarda-subida
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "motor:harness:suite-de-testes"
+        reguas:
+          - suite:subida
+        args:
+          - "repositorio:{repositorio}"
+          - "{sincronizar.sha}"
+          - --card
+          - "{card}"
+        paciencia: 900
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+
+  - id: mesclar
+    verbo: dev
+    ato: mesclar
+    substrato: "repositorio:{repositorio}"
+    args:
+      - bancada
+      - "{repositorio}"
+      - "{card}"
+      - --json
+    saidas:
+      - sha
+    tempo_maximo: 120
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    # Avanço direto na main não tem compensação em passo único: desfazer é revert na main pela esteira.
+    volta: nenhuma
+
+  - id: promover
+    verbo: ops
+    ato: promover
+    substrato: "release:{repositorio}:{mesclar.sha}"
+    args:
+      - arvore-da-release
+      - "release:{repositorio}:{mesclar.sha}"
+    tempo_maximo: 900
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    # Desfazer o que subiu é revert na main promovido pela esteira, sem reversão fora do tronco.
+    volta: nenhuma

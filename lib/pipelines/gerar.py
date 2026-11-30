@@ -622,10 +622,11 @@ def _compilar_um_pipeline(
         )
     ficha_pip = insumos.fichas_pipeline[slug]
     ficha_cfg = insumos.fichas_config.get(slug)
-    if ficha_cfg is None and slug not in insumos.slugs_fontes:
-        # Regra ficha-configuracao-existente suspensa por ordem do dono até a feature #4420
-        # subir as fichas configuracao:<slug> no fichário.
-        return [], None
+    if ficha_cfg is None:
+        return (
+            [ErroCompilacaoItem(slug, "fichario", "ficha-configuracao-existente", f"pipeline:{slug} sem ficha configuracao:{slug} no fichário")],
+            None,
+        )
 
     arq_fonte = _caminho_fonte_config(slug, ficha_cfg, insumos.arvore_real)
     if not arq_fonte.is_file():
