@@ -385,7 +385,10 @@ def _preparar_core_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path) 
             destino.symlink_to(entrada)
     (core_teste / "mcp" / "server").mkdir(parents=True, exist_ok=True)
     (core_teste / "mcp" / "__init__.py").write_text("from . import types\n", encoding="utf-8")
-    (core_teste / "mcp" / "types.py").write_text("class CallToolResult:\n    pass\n", encoding="utf-8")
+    (core_teste / "mcp" / "types.py").write_text(
+        "def __getattr__(nome: str):\n    return type(nome, (), {})\n",
+        encoding="utf-8",
+    )
     (core_teste / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
     (core_teste / "mcp" / "server" / "fastmcp.py").write_text("class FastMCP:\n    pass\n", encoding="utf-8")
     (core_teste / "starlette" / "middleware").mkdir(parents=True, exist_ok=True)
@@ -683,18 +686,7 @@ def test_guarda_aprovada_segue_para_base_com_sha_sincronizado(tmp_path: Path) ->
         fichario=_fichario_componente_coberto(),
     )
 
-    if proc.returncode != SAIDA_OK:
-        _rel, _pdir, _pyp = _resolver_release_e_porta()
-        _core = tmp_path / "core_teste"
-        sonda = subprocess.run(
-            [str(_pyp), "-m", "porta.bot"],
-            env={**os.environ, "PYTHONPATH": str(_core if _core.is_dir() else _pdir)},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        ult = (sonda.stderr or sonda.stdout).strip().splitlines()[-1:] or [""]
-        pytest.fail(f"rc={proc.returncode} n={len(chamadas)} bot={ult[0][:220]}", pytrace=False)
+    assert proc.returncode == SAIDA_OK, f"rc={proc.returncode} stdout={proc.stdout} stderr={proc.stderr}"
     atos_dev = [(c["ato"], c["args"]) for c in chamadas if c["verbo"] == "dev"]
     assert [a for a, _ in atos_dev] == ["sincronizar", "base"]
     assert sha in atos_dev[1][1]
