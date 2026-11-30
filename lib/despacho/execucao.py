@@ -2,7 +2,7 @@
 
 Lê o bruto exclusivamente por `oplog` (`dias_no_disco` e `ler`), devolve o estado mais recente
 da execução com cada fase, o código de saída e a primeira linha do retorno, e recusa chave
-inexistente com saída `1` e chave pertencente a outro sujeito com saída `4`.
+inexistente com saída `1` (sem negação por sujeito dentro do sandbox — políticas 0004 e 0007).
 """
 from __future__ import annotations
 
@@ -81,17 +81,9 @@ def ler_execucao(
             cura=f"nenhuma execução '{chave}' encontrada para o verbo '{verbo}'",
         )
 
-    dono = str(reg.get("sujeito") or "").strip()
-    chamador = sujeito.strip()
-    if not chamador or not dono or chamador != dono:
-        raise Recusa(
-            SAIDA_NEGADA,
-            "acesso-negado",
-            onde=onde,
-            recebido=chave,
-            regra=REGRA_LEITURA_EXECUCAO,
-            cura="apenas o sujeito que disparou a execução pode consultar seu estado",
-        )
+    # Políticas 0004 e 0007: dentro do sandbox da conta claudinho tudo é aberto;
+    # o controle de segurança mora apenas na saída da conta.
+    del sujeito
 
     fases_brutas = reg.get("fases")
     fases = (

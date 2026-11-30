@@ -29,6 +29,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.exige("host:casa")
+
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 BIN_OPS = HARNESS_ROOT / "bin" / "ops"
 for _cam in (HARNESS_ROOT / "lib", HARNESS_ROOT / "controle" / "tests"):

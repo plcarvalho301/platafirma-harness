@@ -798,10 +798,9 @@ def test_ler_execucao_pelo_evento_oplog_respeita_sujeito_e_chave_inexistente(
     assert exc_inexistente.value.saida == SAIDA_INEXISTENTE
     assert exc_inexistente.value.codigo == "chave-inexistente"
 
-    with pytest.raises(mod_recusa.Recusa) as exc_negado:
-        despacho.ler_execucao("acervo", "exec-abc-123", sujeito=SUJEITO_OUTRO, diretorio_oplog=pasta_ops)
-    assert exc_negado.value.saida == SAIDA_NEGADA
-    assert exc_negado.value.codigo == "acesso-negado"
+    lido_outro = despacho.ler_execucao("acervo", "exec-abc-123", sujeito=SUJEITO_OUTRO, diretorio_oplog=pasta_ops)
+    assert lido_outro["estado"] == "concluida"
+    assert lido_outro["exit_code"] == SAIDA_OK
 
 
 def test_ambiente_padrao_do_verificador_carrega_delegador_da_suite() -> None:

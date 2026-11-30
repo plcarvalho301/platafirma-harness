@@ -398,3 +398,52 @@ def test_git_push_com_ensaio_que_falha_e_recusado_antes_do_push(tmp_path: Path) 
     rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "push", "remoto-inexistente", "qualquer"])
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "destino-proibido"
+
+
+def test_abrir_aplica_grupo_escrita_e_setgid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import grp
+    import stat
+    from types import SimpleNamespace
+
+    from dev.bancada import ServicoBancada
+
+    bare, _, _ = criar_forge_local(tmp_path)
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
+    chamadas_chown: list[tuple[Path, int, int]] = []
+    gid_fake = os.getgid()
+    monkeypatch.setattr(grp, "getgrnam", lambda nome: SimpleNamespace(gr_gid=gid_fake))
+    monkeypatch.setattr(os, "chown", lambda p, u, g: chamadas_chown.append((Path(p), u, g)))
+
+    rc, _, err = amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])
+    assert rc == 0, err
+    wt = _wt(amb)
+    assert (wt, -1, gid_fake) in chamadas_chown
+    modo = stat.S_IMODE(wt.stat().st_mode)
+    assert modo & stat.S_ISGID
+    assert (modo & stat.S_IRWXG) == stat.S_IRWXG
+    assert hasattr(ServicoBancada, "_aplicar_permissao_escritor")
+
+
+class _MudancasRecusaComponente(DubleMudancas):
+    def ligar_componentes(
+        self, repositorio: str, card: str, componentes: frozenset[str], pedido: str | None = None
+    ) -> frozenset[str]:
+        from dev.portas import DetalheErro, ErroDev
+
+        raise ErroDev(1, "chave-invalida", DetalheErro(onde="olaria", recebido=", ".join(sorted(componentes))))
+
+
+def test_commitar_desfaz_commit_quando_olaria_recusa_componente(tmp_path: Path) -> None:
+    bare, _, sha_main = criar_forge_local(tmp_path)
+    mud = _MudancasRecusaComponente()
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud)
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
+
+    wt = _wt(amb)
+    arq = wt / "peca.py"
+    arq.write_text("# componente: componente:inexistente\nx = 1\n", encoding="utf-8")
+    rc, _, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "peca.py"], stdin_texto="feat: peca")
+    assert rc == 1, err
+    assert erro_json(err)["codigo"] == "chave-invalida"
+    assert git_teste(wt, "rev-parse", "HEAD") == sha_main
+    assert arq.read_text(encoding="utf-8") == "# componente: componente:inexistente\nx = 1\n"
