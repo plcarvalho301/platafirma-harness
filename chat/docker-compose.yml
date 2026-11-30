@@ -131,8 +131,17 @@ services:
       # codigo e o eco junto com ele) tem card proprio; isto aqui e o desarme de
       # hoje, para a sala do dono nao rodar amanha as 11:37.
       CHAT_ROTACAO_S: "inf"
-    # volumes: TODOS na sobreposicao da instancia (fitas e journal rw, morada da abertura
-    # ro), cada um no MESMO caminho absoluto de fora. Nao e desleixo: o caminho do anexo
+      # As personas vivas (comum/cadeiras.py) sao instancias/persona/*.md da casa nova na
+      # release, e nao caminho de instancia: o padrao mora aqui, como a release da borda e do
+      # controle. A sobreposicao ainda pode trocar o valor.
+      PF_CASA_RAIZ: ${PF_CASA_RAIZ:-${PF_RELEASE_RAIZ:-/opt/platafirma}/current/casa}
+    # A raiz da release, so leitura, no MESMO caminho de fora: current/ e current/casa sao links
+    # relativos para fora de current/ (a mesma razao de controle/compose.yaml). Sem ela a recepcao
+    # nao acha as personas e reinicia em laco.
+    volumes:
+      - ${PF_RELEASE_RAIZ:-/opt/platafirma}:${PF_RELEASE_RAIZ:-/opt/platafirma}:ro
+    # Os volumes da INSTANCIA ficam na sobreposicao (fitas e journal rw), cada um no MESMO
+    # caminho absoluto de fora. Nao e desleixo: o caminho do anexo
     # atravessa a fronteira dentro do corpo da mensagem, e o worker abre esse caminho no
     # host. Traduzir prefixo aqui obrigaria a traduzir de volta la, e a primeira
     # divergencia seria silenciosa. Sem a morada montada a recepcao nao sobe — a ausencia
