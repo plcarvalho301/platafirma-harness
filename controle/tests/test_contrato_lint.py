@@ -1203,7 +1203,7 @@ def test_a_gramatica_do_lint_e_a_do_bin_teste(tmp_path):
     script = tmp_path / "campos.sh"
     script.write_text(
         "set -u\n"
-        f"source <(sed -n '/^linha_arquivo() {{/,/^}}/p;/^campos_da_linha() {{/,/^}}/p' '{HARNESS_ROOT / 'bin' / 'teste'}')\n"
+        f"source <(sed -n '/^linha_arquivo() {{/,/^}}/p;/^campos_da_linha() {{/,/^}}/p' '{HARNESS_ROOT / 'bin' / '_ops' / '_teste_portao.sh'}')\n"
         'while IFS= read -r l; do campos_da_linha "$l"; '
         'printf "%s|%s|%s|%s|%s|%s\\n" "$CAMPO_GLOBS" "$CAMPO_DEGRAU" "$CAMPO_REGR" "${CAMPO_QUAR:+1}" "$CAMPO_PREP" "${CAMPO_ERRO:+1}"; done\n',
         encoding="utf-8")
