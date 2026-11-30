@@ -31,6 +31,7 @@ from suite.executor import (
     versao_servico,
 )
 from suite.padroes import resolver_paciencia, resolver_prazo_caso
+from suite.subida import RaioSubida, calcular_raio_subida
 
 MOTOR_CHAVE = "motor:harness:suite-de-testes"
 GABARITO_COBERTURA = "gabarito:cobertura"
@@ -520,3 +521,265 @@ def julgar_guarda_sincronizacao(  # noqa: PLR0913 -- parâmetros de injeção da
         paciencia_esgotada=paciencia_esgotada,
         paciencia_s=float(paciencia_efetiva),
     )
+
+
+def _apontamentos_raio_estourado(
+    alvo_chave: str,
+    raio: RaioSubida,
+) -> list[ApontamentoTeste]:
+    return [
+        ApontamentoTeste(
+            item="raio-estourado",
+            alvo=alvo_chave,
+            lugar=comp,
+            exigencia=f"componente '{comp}' alterado fora do raio declarado em abrange da story",
+            severidade="bloqueante",
+            cura=f"incluir '{comp}' na ligação abrange da story ou retirar a alteração fora do raio",
+        )
+        for comp in raio.componentes_excedentes
+    ]
+
+
+def _apontamentos_consumo_ausente(
+    alvo_chave: str,
+    raio: RaioSubida,
+) -> list[ApontamentoTeste]:
+    return [
+        ApontamentoTeste(
+            item="consumo-nao-declarado",
+            alvo=alvo_chave,
+            lugar=ausente.arquivo,
+            exigencia=(
+                f"chamada de '{ausente.origem}' para '{ausente.destino}' ({ausente.evidencia}) "
+                "cruza componentes sem ligação consome declarada"
+            ),
+            severidade="aviso",
+            cura=(
+                f"declarar ligação consome na ficha '{ausente.origem}' "
+                f"apontando para '{ausente.destino}' ou sua interface"
+            ),
+        )
+        for ausente in raio.consumos_ausentes
+    ]
+
+
+def _enriquecer_veredito_consumidor(veredito: Any, raio: RaioSubida) -> Any:
+    if getattr(veredito, "resultado", "") != "nao":
+        return veredito
+    quesito = str(getattr(veredito, "quesito", "") or "")
+    consumidor = raio.componente_da_ficha(quesito)
+    if not consumidor:
+        return veredito
+    aponts_orig = getattr(veredito, "apontamentos", ()) or ()
+    aponts_novos: list[ApontamentoTeste] = []
+    for ap in aponts_orig:
+        exig = str(getattr(ap, "exigencia", "") or "")
+        if consumidor not in exig:
+            exig = f"{exig} (consumidor {consumidor})" if exig else f"consumidor {consumidor} falhou"
+        aponts_novos.append(replace(ap, exigencia=exig))
+    if isinstance(veredito, VereditoTeste):
+        return replace(veredito, apontamentos=tuple(aponts_novos))
+    return veredito
+
+
+def _apontamentos_incidentes_fora_do_raio(
+    alvo_chave: str,
+    vereditos_fora: Sequence[Any],
+) -> list[ApontamentoTeste]:
+    apontamentos: list[ApontamentoTeste] = []
+    for veredito in vereditos_fora:
+        if getattr(veredito, "resultado", "") != "nao":
+            continue
+        quesito = str(getattr(veredito, "quesito", "") or "")
+        aponts_v = getattr(veredito, "apontamentos", ()) or ()
+        if not aponts_v:
+            apontamentos.append(
+                ApontamentoTeste(
+                    item="incidente-fora-do-raio",
+                    alvo=alvo_chave,
+                    lugar=quesito or MOTOR_CHAVE,
+                    exigencia=f"caso de incidente em '{quesito}' (fora do raio da mudança) falhou",
+                    severidade="debito",
+                    cura="abrir débito técnico dedicado para o incidente fora do raio",
+                )
+            )
+            continue
+        for ap in aponts_v:
+            apontamentos.append(
+                ApontamentoTeste(
+                    item="incidente-fora-do-raio",
+                    alvo=alvo_chave,
+                    lugar=str(getattr(ap, "lugar", "") or quesito),
+                    exigencia=(
+                        f"caso de incidente '{ap.item}' em '{quesito}' "
+                        f"(fora do raio da mudança) falhou: {ap.exigencia}"
+                    ),
+                    severidade="debito",
+                    cura=str(getattr(ap, "cura", "") or "abrir débito técnico dedicado para o incidente fora do raio"),
+                    duracao_s=getattr(ap, "duracao_s", None),
+                )
+            )
+    return apontamentos
+
+
+def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda da subida
+    arvore: str | Path,
+    alvo: str,
+    sha: str,
+    arquivos_mudados: Sequence[str],
+    *,
+    abrange: Sequence[str] | None = None,
+    leitor: Any = None,
+    opcoes: OpcoesExecucaoTeste | None = None,
+    jurado_teste: Callable[..., VereditoTeste] | None = None,
+    paciencia_s: float | None = None,
+) -> LaudoSuite:
+    """Julga a guarda da subida: confere raio (`abrange`), consumidores não tocados e incidentes (#4509)."""
+    paciencia_efetiva = (
+        resolver_paciencia("subida") if paciencia_s is None else paciencia_s
+    )
+    if opcoes is None:
+        paciencia_num = (
+            float(paciencia_efetiva)
+            if isinstance(paciencia_efetiva, (int, float)) and not isinstance(paciencia_efetiva, bool)
+            else 900.0
+        )
+        cfg = OpcoesExecucaoTeste(prazo_s=max(1080.0, paciencia_num + 180.0))
+    else:
+        cfg = opcoes
+
+    if cfg.prazo_s <= 0:
+        raise ErroLaudoSuite(5, "tempo-esgotado", "prazo esgotado antes de iniciar a guarda da subida")
+    if (
+        paciencia_efetiva is None
+        or isinstance(paciencia_efetiva, bool)
+        or paciencia_efetiva <= 0
+        or paciencia_efetiva >= cfg.prazo_s
+    ):
+        raise ErroLaudoSuite(
+            2,
+            "regua-incompativel",
+            f"paciência ({paciencia_efetiva}s) precisa ser positiva e ficar abaixo do tempo máximo ({cfg.prazo_s}s)",
+        )
+
+    raiz = Path(arvore).resolve()
+    alvo_chave = alvo or cfg.alvo or raiz.name
+    inicio = time.monotonic()
+    fim_prazo = inicio + cfg.prazo_s
+    fim_paciencia = inicio + float(paciencia_efetiva)
+
+    try:
+        raio = calcular_raio_subida(
+            raiz,
+            arquivos_mudados,
+            abrange=abrange,
+            leitor=leitor,
+        )
+    except OlariaIndisponivelErro as exc:
+        raise ErroLaudoSuite(3, "catalogo-fora", str(exc)) from exc
+
+    aponts_aviso = _apontamentos_consumo_ausente(alvo_chave, raio)
+    if raio.componentes_excedentes:
+        aponts_excedentes = _apontamentos_raio_estourado(alvo_chave, raio)
+        return LaudoSuite(
+            alvo=alvo_chave,
+            resultado="nao",
+            constatacao="divergente",
+            vereditos=(),
+            motor=MOTOR_CHAVE,
+            versao_motor=versao_servico(),
+            apontamentos=(*aponts_excedentes, *aponts_aviso),
+            reutilizavel=True,
+            motivo_sem_reuso="",
+            paciencia_esgotada=False,
+            marca_catraca=None,
+            casos_mais_lentos=(),
+        )
+
+    chamar_teste = jurado_teste or julgar_ficha
+    fichas_bloqueantes = list(dict.fromkeys([*raio.fichas_consumidores, *raio.fichas_incidentes_no_raio]))
+    fichas_cons_set = set(raio.fichas_consumidores)
+    vereditos: list[Any] = []
+    vereditos_fora: list[Any] = []
+
+    paciencia_esgotada = time.monotonic() >= fim_paciencia
+    if not paciencia_esgotada and fichas_bloqueantes:
+        paciencia_esgotada = _executar_fichas_guarda(
+            fichas_bloqueantes,
+            raiz,
+            cfg,
+            alvo_chave=alvo_chave,
+            sha=sha,
+            prazo_caso_s=None,
+            fim_prazo=fim_prazo,
+            fim_paciencia=fim_paciencia,
+            chamar_teste=chamar_teste,
+            vereditos=vereditos,
+        )
+        vereditos = [
+            _enriquecer_veredito_consumidor(v, raio)
+            if str(getattr(v, "quesito", "")) in fichas_cons_set
+            else v
+            for v in vereditos
+        ]
+
+    if not paciencia_esgotada and raio.fichas_incidentes_fora_do_raio:
+        paciencia_esgotada = _executar_fichas_guarda(
+            raio.fichas_incidentes_fora_do_raio,
+            raiz,
+            cfg,
+            alvo_chave=alvo_chave,
+            sha=sha,
+            prazo_caso_s=None,
+            fim_prazo=fim_prazo,
+            fim_paciencia=fim_paciencia,
+            chamar_teste=chamar_teste,
+            vereditos=vereditos_fora,
+        )
+
+    aponts_debito = _apontamentos_incidentes_fora_do_raio(alvo_chave, vereditos_fora)
+    aponts_extras = (*aponts_aviso, *aponts_debito)
+
+    if paciencia_esgotada:
+        mais_lentos = _top_casos_mais_lentos([*vereditos, *vereditos_fora])
+        aponts_pac = _apontamentos_paciencia(alvo_chave, float(paciencia_efetiva), mais_lentos)
+        return LaudoSuite(
+            alvo=alvo_chave,
+            resultado="nao",
+            constatacao="divergente",
+            vereditos=tuple(vereditos),
+            motor=MOTOR_CHAVE,
+            versao_motor=versao_servico(),
+            apontamentos=(*aponts_pac, *aponts_extras),
+            reutilizavel=False,
+            motivo_sem_reuso="nao-por-paciencia",
+            paciencia_esgotada=True,
+            marca_catraca=None,
+            casos_mais_lentos=mais_lentos,
+        )
+
+    if not vereditos:
+        return LaudoSuite(
+            alvo=alvo_chave,
+            resultado="sim",
+            constatacao="conforme",
+            vereditos=(),
+            motor=MOTOR_CHAVE,
+            versao_motor=versao_servico(),
+            apontamentos=aponts_extras,
+            reutilizavel=True,
+            motivo_sem_reuso="",
+            paciencia_esgotada=False,
+            marca_catraca=None,
+            casos_mais_lentos=(),
+        )
+
+    laudo = _fechar_laudo_guarda(
+        alvo_chave,
+        vereditos,
+        paciencia_esgotada=False,
+        paciencia_s=float(paciencia_efetiva),
+    )
+    if aponts_extras:
+        return replace(laudo, apontamentos=(*laudo.apontamentos, *aponts_extras))
+    return laudo
