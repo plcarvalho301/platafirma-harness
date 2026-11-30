@@ -666,7 +666,9 @@ def test_guarda_aprovada_segue_para_base_com_sha_sincronizado(tmp_path: Path) ->
         fichario=_fichario_componente_coberto(),
     )
 
-    assert proc.returncode == SAIDA_OK, f"rc={proc.returncode} stdout={proc.stdout} stderr={proc.stderr}"
+    if proc.returncode != SAIDA_OK:
+        e = _decodificar_saida(proc).get("erro") or {}
+        pytest.fail(f"rc={proc.returncode} n={len(chamadas)} rec={str(e.get('recebido'))[-220:]}", pytrace=False)
     atos_dev = [(c["ato"], c["args"]) for c in chamadas if c["verbo"] == "dev"]
     assert [a for a, _ in atos_dev] == ["sincronizar", "base"]
     assert sha in atos_dev[1][1]
