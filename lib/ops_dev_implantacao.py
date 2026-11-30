@@ -1058,7 +1058,8 @@ def subir_compose_dev(
     )
     try:
         if res.returncode != 0:
-            detalhe = mascarar_segredos((res.stderr or res.stdout or "").strip())
+            bruto = mascarar_segredos((res.stderr or res.stdout or "").strip())
+            detalhe = " | ".join(ln.strip() for ln in bruto.splitlines() if ln.strip())
             raise ErroImplantacaoDev(
                 "servico-nao-ficou-de-pe",
                 f"docker compose up de {projeto_dev} falhou (saiu {res.returncode}): {detalhe}",
