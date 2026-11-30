@@ -265,10 +265,10 @@ class _LeitorSubidaBanco:
         if classe in self._cache:
             return self._cache[classe]
         sql = """
-            SELECT f.uuid
+            SELECT f.uuid::text AS uuid
               FROM casa.ficha f
               JOIN casa.shape c ON c.uuid = f.classe
-             WHERE c.slug = %s
+             WHERE c.slug = $1
              ORDER BY f.chave_humana
         """
         try:
