@@ -16,8 +16,8 @@ está na conduta, no cenário Tombando legado. Siga-o de lá; esta skill não o 
 
 Procure nesta ordem, e cite de qual veio a resposta:
 
-1. O catálogo gravado pela olaria no schema casa do banco (`infra rodar ontologia -- ler shape <classe>`
-   ou `infra rodar ontologia -- listar shape`). É a fonte: o que ele diz vale sobre a outra.
+1. O catálogo gravado pela olaria no schema casa do banco (`busca ler shape:<classe>`
+   ou `busca listar shape`). É a fonte: o que ele diz vale sobre a outra.
 2. Os cards da árvore do E3650: primeiro o corpo, que traz as decisões do dono já
    consolidadas, depois os comentários que seguem abertos. Guardam o que o dono decidiu e
    ainda não virou documento.
@@ -41,9 +41,9 @@ Não monte o caminho de cabeça: leia a classe na olaria.
 
 ## Ler a classe na olaria
 
-Liste as classes com `infra rodar ontologia -- listar shape` e leia a da entidade com `infra rodar ontologia -- ler shape <slug>`, que devolve o YAML da classe com a `linhagem` inteira (da filha até a raiz) e as restrições `herdadas` das ancestrais.
-Antes de concluir que algo não existe na árvore de uma classe, liste as descendentes com `infra rodar ontologia -- listar shape --filhas <slug>`; sem classe com o slug procurado, leia também as de nome parecido.
-Antes de partir, renomear ou apagar uma classe, confira quem depende dela com `infra rodar ontologia -- listar shape --aponta-para <slug>`.
+Liste as classes com `busca listar shape` e leia a da entidade com `busca ler shape:<slug>`, que devolve o YAML da classe montado pela olaria, com a `linhagem` inteira (da filha até a raiz) e as restrições `herdadas` das ancestrais.
+Antes de concluir que algo não existe na árvore de uma classe, liste as descendentes com `busca listar shape --filhas <slug>`; sem classe com o slug procurado, leia também as de nome parecido.
+Antes de partir, renomear ou apagar uma classe, confira quem depende dela com `busca listar shape --aponta-para <slug>`.
 Para saber se uma classe, uma capacidade ou um estrato já gravados seguem o framework e passam no raciocinador, rode `infra rodar conferir -- ontologia <estrato:slug|capacidade:slug|classe>` (`conferir ontologia <alvo>`). Os campos que decidem a resposta:
 
 - `golden` e `referencia`: o caminho do golden e o da referência; a classe pode

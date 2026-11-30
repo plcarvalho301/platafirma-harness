@@ -72,7 +72,7 @@ ISENTOS_TRANSICAO_E3650 = (
     "ferramentas/vault-ontologia/testes/test_vault_ontologia.py",
 )
 CURA = (
-    "ler pela Olaria (`ontologia ler <classe> <chave>`) ou pela busca da casa nova; "
+    "ler pela busca da casa nova (`busca ler <chave>`); "
     "remover referências à casa velha"
 )
 ID = "CASA_POR_CAMINHO"

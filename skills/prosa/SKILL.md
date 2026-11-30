@@ -35,11 +35,11 @@ conferem contra o texto pronto) em `gabaritos/`.
 
 ## Passos
 
-1. Leia a classe do documento no catálogo: `infra rodar ontologia -- ler <classe>`.
+1. Leia a classe do documento no catálogo: `busca ler shape:<classe>`.
    Dela saem o gênero (`genero`), as seções (as restrições de tipo `secao`, com
    rótulo, mínimo, escrita e régua) e o caminho do arquivo (`golden` ou
    `referencia`).
-2. Leia o gênero: `infra rodar ontologia -- ler dicionario genero-de-prosa`. A
+2. Leia o gênero: `busca ler dicionario:genero-de-prosa`. A
    definição de cada valor diz a combinação que ele nomeia: as funções, a ocasião e a
    densidade. O gênero da classe é o padrão, e o uso do texto pode pedir outro: o
    procedimento escrito para quem executa com o serviço fora do normal segue o runbook.
@@ -171,7 +171,7 @@ Nada mais entra em Fontes, e nada de Fontes volta para o meio do texto.
 ## Nome de arquivo
 
 O caminho do arquivo sai da classe no catálogo, no campo `golden` ou `referencia`
-(`infra rodar ontologia -- ler <classe>`): instâncias ficam em
+(`busca ler shape:<classe>`): instâncias ficam em
 `instancias/<classe>/<chave>.md` e referências ficam em
 `referencias/instancias/<classe>/<chave>.md` (observação, parecer, levantamento e
 fichamento levam a data na frente da chave, `referencias/instancias/<classe>/<AAAA-MM-DD>-<slug>.md`).

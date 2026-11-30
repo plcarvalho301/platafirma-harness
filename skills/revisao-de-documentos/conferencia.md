@@ -9,7 +9,7 @@ Sobre cada unidade decidida, antes de levá-la ao dono:
 
 | confira | se falhar |
 |---|---|
-| cada nome da casa nos documentos novos, no caminho, no cabeçalho, nas ligações e na entidade do registro está no catálogo (`infra rodar ontologia -- ler shape <classe>`), conferida por você e não lida da lista termos | delegue a unidade de novo, com o nome e a saída que ele teve |
+| cada nome da casa nos documentos novos, no caminho, no cabeçalho, nas ligações e na entidade do registro está no catálogo (`busca ler shape:<classe>`), conferida por você e não lida da lista termos | delegue a unidade de novo, com o nome e a saída que ele teve |
 | todo nome que você conferiu está na lista termos do registro, com a mesma saída | delegue de novo, com o nome que faltou ou divergiu |
 | o registro tem os campos que o estado e a destinação pedem | delegue a unidade de novo, com o campo que faltou |
 | nenhum caminho novo se repete entre unidades nem já existe em main | não grave nenhum dos dois; o par vai ao fim do recorte |

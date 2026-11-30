@@ -38,10 +38,10 @@ Todo nome da casa que você escreve vem da ontologia nova, conferido no schema c
 para o caminho, o cabeçalho, o corpo e as ligações de cada documento novo e para o
 registro, em qualquer estrato. O nome que o documento velho usa não vale por estar lá.
 
-- `infra rodar ontologia -- listar shape`
+- `busca listar shape`
   diz se o nome é de entidade: a classe está no catálogo, ou não está, e os slugs vizinhos são os
   parecidos.
-- `infra rodar ontologia -- ler shape <slug>`
+- `busca ler shape:<slug>`
   dá a definição e o caminho do documento da entidade.
 
 Com `existe:`, use o slug no caminho e no cabeçalho e o rótulo na prosa. O parecido não é

@@ -213,7 +213,7 @@ class Cliente:
 
     def ler(self, classe: str, chaves: Sequence[str] = (), fichas: bool = False) -> Resposta:
         return self._pedir("POST", "/ler", {"classe": classe, "chaves": list(chaves), "fichas": bool(fichas)},
-                           origem="ontologia ler")
+                           origem="olaria ler")
 
     def listar(self, classe: str = "", *, filhas: str | None = None, aponta_para: str | None = None,
                capacidade: str | None = None) -> Resposta:
@@ -224,7 +224,7 @@ class Cliente:
             corpo["aponta_para"] = aponta_para
         if capacidade is not None:
             corpo["capacidade"] = capacidade
-        return self._pedir("POST", "/listar", corpo, origem="ontologia listar")
+        return self._pedir("POST", "/listar", corpo, origem="olaria listar")
 
     def preparar(self, classe: str, fichas: bool | Sequence[str] = False) -> Resposta:
         return self._pedir("POST", "/preparar",

@@ -3,7 +3,7 @@
 Como se escreve o corpo do épico e da feature, os itens do inventário da feature e o
 comentário. O inventário são as três listas ligadas à feature no rastreador: peças,
 regras de negócio e produtos documentais. O que entra em cada seção está na régua dela,
-na classe do card (`infra rodar ontologia -- ler epico`, `feature` ou `comentario`), e
+na classe do card (`busca ler shape:epico`, `shape:feature` ou `shape:comentario`), e
 `tarefas modelo` serve o mesmo. Leia a régua antes de escrever. Aqui fica só o que ela
 não diz, e quando os dois brigam vale a classe.
 

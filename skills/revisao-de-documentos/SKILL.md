@@ -26,7 +26,7 @@ sub-agente, na hora de escrever, e não você.
 ## Os nomes vêm da ontologia nova
 
 Toda revisão se apoia na ontologia nova: o catálogo gravado pela olaria no schema casa do
-banco do acervo (`infra rodar ontologia -- ler shape <classe>`). Os tipos de ligação moram no
+banco do acervo (`busca ler shape:<classe>`). Os tipos de ligação moram no
 dicionário `tipo-de-ligacao` do catálogo, e cada classe declara quais ela aceita. O
 catálogo é a única fonte de nome. Mudar uma classe ou tipo de ligação pede a autorização
 do dono antes.
@@ -36,9 +36,9 @@ usado. Vale para o caminho, o cabeçalho, o corpo e as ligações de cada docume
 e para o registro da unidade, em qualquer estrato. Duas leituras fazem a
 conferência:
 
-- `infra rodar ontologia -- listar shape`:
+- `busca listar shape`:
   o nome existe se a classe está no catálogo; sem ela, os nomes parecidos são os slugs vizinhos.
-- `infra rodar ontologia -- ler shape <slug>`:
+- `busca ler shape:<slug>`:
   a definição, a mãe, a categoria e o caminho do documento da entidade.
 
 Cada saída pede uma coisa:
@@ -87,7 +87,7 @@ schema casa antes disso.
 
 2. Monte o prefixo comum da [mensagem de delegação](mensagem-de-delegacao.md),
    preenchendo os campos marcados nela:
-   - o índice das entidades, montado do catálogo (`infra rodar ontologia -- listar shape`): uma linha por entidade que se
+   - o índice das entidades, montado do catálogo (`busca listar shape`): uma linha por entidade que se
      instancia, com o slug e a definição;
    - a lista fechada de tipos de ligação, do catálogo, com as ligações que
      cada entidade candidata declara;
@@ -156,8 +156,8 @@ schema casa antes disso.
    `instancias/gatilho/<slug>.md` e a cópia em `platafirma-harness@skills/<slug>/`, com o mesmo
    corpo no SKILL.md e os arquivos de apoio no caminho relativo que a skill lê.
 
-   Se a decisão aprovada traz ligação nova, grave antes a alteração da classe pela olaria
-   (`infra rodar ontologia -- trocar shape <slug> <versao>`), com o tipo, a classe de destino e o mínimo e o máximo que o dono
+   Se a decisão aprovada traz ligação nova, grave antes a alteração da classe pelo casa
+   (`casa trocar shape <slug> <versao>`, com a versão lida em `busca ler shape:<slug>`), com o tipo, a classe de destino e o mínimo e o máximo que o dono
    aprovou. Só então passe ao passo 9: o banco recusa a
    ligação que a classe ainda não declara com essa classe ou essa quantidade.
 

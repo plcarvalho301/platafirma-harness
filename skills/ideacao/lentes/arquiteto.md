@@ -52,8 +52,8 @@ Procure o que a casa já decidiu sobre o alvo, nesta ordem:
 
 1. As decisões do dono nos cards que tocam o alvo: `tarefas listar`, depois
    `tarefas ler <card>` e `tarefas comentarios <card> --indice`.
-2. As capacidades e as classes já gravadas: `infra rodar ontologia -- listar capacidade`
-   e `infra rodar ontologia -- listar shape`.
+2. As capacidades e as classes já gravadas: `busca listar capacidade`
+   e `busca listar shape`.
 3. Os pareceres, as observações e as referências de repositório, stack e componente, em
    `referencias/instancias/parecer`, `referencias/instancias/observacao`,
    `referencias/instancias/repositorio`, `referencias/instancias/stack` e

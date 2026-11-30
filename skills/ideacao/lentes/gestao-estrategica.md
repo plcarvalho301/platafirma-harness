@@ -53,7 +53,7 @@ Procure o que a casa já decidiu sobre o alvo, nesta ordem:
 
 1. Os cards no tempo e as decisões do dono neles: `tarefas carteira`, `tarefas listar`,
    depois `tarefas ler <card>` e `tarefas comentarios <card> --indice`.
-2. Os processos, fluxos e capacidades já escritos: `infra rodar ontologia -- listar missao`,
+2. Os processos, fluxos e capacidades já escritos: `busca listar missao`,
    `procedimento`, `fluxo-de-valor` e `capacidade`.
 3. Os pareceres e as observações, em `referencias/instancias/parecer` e
    `referencias/instancias/observacao`.
