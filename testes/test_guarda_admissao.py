@@ -94,7 +94,7 @@ Rev: 1
 
 | # | alvo | o que confere | fonte | detector | severidade | cura |
 |---|---|---|---|---|---|---|
-| C1 | código | import não usado | casa | `ruff F401` | aviso | Remova o import. |
+| C1 | código | lê variável de ambiente na importação | casa | `predicado AMBIENTE_NA_IMPORTACAO` | aviso | Leia o ambiente dentro de função. |
 """
 
 _GABARITO_DIAGRAMAS = """\
