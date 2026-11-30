@@ -42,6 +42,14 @@ class EntradaAto:
     escrita: bool = False
     ato_catalogo: str = ""
     mutuamente_exclusivas: tuple[tuple[str, ...], ...] = ()
+    subcomandos: tuple[EntradaAto, ...] = ()
+
+    def subcomando_por_nome(self, nome: str) -> EntradaAto | None:
+        """Localiza um subcomando declarado deste ato pelo nome exato, ou devolve None."""
+        for item in self.subcomandos:
+            if item.nome == nome:
+                return item
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,34 +103,55 @@ def montar_ajuda_verbo(espec: EspecificacaoAjuda) -> str:
     return "\n".join(linhas) + "\n"
 
 
+def _renderizar_degrau_2(espec: EspecificacaoAjuda, entrada: EntradaAto, *, mostrar_subcomandos: bool = False) -> str:
+    linhas: list[str] = []
+    for idx, forma in enumerate(entrada.uso):
+        prefixo = "uso: " if idx == 0 else "     "
+        linhas.append(f"{prefixo}{forma}")
+
+    linhas.append("")
+    linhas.append(entrada.resumo)
+
+    if mostrar_subcomandos and entrada.subcomandos:
+        linhas.append("")
+        linhas.append(f"subcomandos (detalhe: {espec.verbo} {entrada.nome} <subcomando> --help):")
+        largura_sub = max(max(len(s.nome) for s in entrada.subcomandos), 10)
+        for sub in entrada.subcomandos:
+            linhas.append(f"  {sub.nome.ljust(largura_sub)}  {sub.resumo}")
+
+    if entrada.flags:
+        linhas.append("")
+        linhas.append("opções:")
+        largura = max(max(len(f.flag) for f in entrada.flags), 12)
+        for item in entrada.flags:
+            linhas.append(f"  {item.flag.ljust(largura)}  {item.resumo}")
+
+    linhas.append("")
+    linhas.append("exemplo:")
+    linhas.append(f"  {entrada.exemplo}")
+    if espec.tem_ficha:
+        linhas.append("")
+        linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
+    return "\n".join(linhas) + "\n"
+
+
 def montar_ajuda_ato(espec: EspecificacaoAjuda, nome_ato: str) -> str | None:
     """Renderiza o degrau 2 (`<verbo> <ato> --help`) apenas para o ato pedido, ou None se ausente."""
     ato = espec.ato_por_nome(nome_ato)
     if ato is None:
         return None
+    return _renderizar_degrau_2(espec, ato, mostrar_subcomandos=True)
 
-    linhas: list[str] = []
-    for idx, forma in enumerate(ato.uso):
-        prefixo = "uso: " if idx == 0 else "     "
-        linhas.append(f"{prefixo}{forma}")
 
-    linhas.append("")
-    linhas.append(ato.resumo)
-
-    if ato.flags:
-        linhas.append("")
-        linhas.append("opções:")
-        largura = max(max(len(f.flag) for f in ato.flags), 12)
-        for item in ato.flags:
-            linhas.append(f"  {item.flag.ljust(largura)}  {item.resumo}")
-
-    linhas.append("")
-    linhas.append("exemplo:")
-    linhas.append(f"  {ato.exemplo}")
-    if espec.tem_ficha:
-        linhas.append("")
-        linhas.append(f"ficha: busca ler verbo:{espec.verbo}")
-    return "\n".join(linhas) + "\n"
+def montar_ajuda_subcomando(espec: EspecificacaoAjuda, nome_ato: str, nome_sub: str) -> str | None:
+    """Renderiza o degrau 2 de um subcomando (`<verbo> <ato> <subcomando> --help`)."""
+    ato = espec.ato_por_nome(nome_ato)
+    if ato is None:
+        return None
+    sub = ato.subcomando_por_nome(nome_sub)
+    if sub is None:
+        return None
+    return _renderizar_degrau_2(espec, sub, mostrar_subcomandos=False)
 
 
 def _ler_yaml(caminho: Path) -> dict[str, Any]:
@@ -281,6 +310,25 @@ def construir_especificacao(
                 for grupo in mut_bruto
                 if isinstance(grupo, Sequence) and not isinstance(grupo, (str, bytes))
             )
+            subs_det: list[EntradaAto] = []
+            for sub in op.get("subcomandos_detalhe") or ():
+                if not isinstance(sub, Mapping):
+                    continue
+                sub_nome = str(sub.get("nome") or "").strip()
+                if not sub_nome:
+                    continue
+                sub_uso = tuple(str(u).strip() for u in (sub.get("uso") or ()) if str(u).strip())
+                subs_det.append(
+                    EntradaAto(
+                        nome=sub_nome,
+                        resumo=str(sub.get("resumo") or "").strip(),
+                        uso=sub_uso,
+                        flags=_construir_flags(sub.get("flags")),
+                        exemplo=str(sub.get("exemplo") or "").strip(),
+                        escrita=bool(op.get("escrita", False)),
+                        ato_catalogo=str(op.get("ato_catalogo") or "").strip(),
+                    )
+                )
             entradas.append(
                 EntradaAto(
                     nome=nome,
@@ -291,6 +339,7 @@ def construir_especificacao(
                     escrita=bool(op.get("escrita", False)),
                     ato_catalogo=str(op.get("ato_catalogo") or "").strip(),
                     mutuamente_exclusivas=mut,
+                    subcomandos=tuple(subs_det),
                 )
             )
             nomes_vistos.add(nome)

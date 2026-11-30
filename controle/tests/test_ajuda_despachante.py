@@ -280,3 +280,54 @@ esac
     r_dep = subprocess.run([str(script), "--help"], capture_output=True, text=True, env=env_sem_py, timeout=10, check=False)
     assert r_dep.returncode == 3
     assert "dependência ausente" in r_dep.stderr
+
+
+def test_tarefas_ajuda_de_subcomando_e_recusa_estruturada_dt1566_dt1567(tmp_path: Path) -> None:
+    """DT #1566 e DT #1567: ajuda de subcomando em insumo/dt e recusa de 6 campos em modelo."""
+    tarefas_bin = RAIZ / "bin" / "tarefas"
+    env = {
+        **os.environ,
+        "PF_HARNESS_DIR": str(RAIZ),
+        "PF_PROJECOES_DIR": str(tmp_path / "projecoes-vazias"),
+        "PF_AJUDA_PYTHON": sys.executable,
+    }
+
+    # DT #1566: `tarefas insumo criar --help` e `tarefas insumo criar 3952 --help`
+    for args in (["insumo", "criar", "--help"], ["insumo", "criar", "3952", "--help"]):
+        r = subprocess.run([str(tarefas_bin), *args], capture_output=True, text=True, env=env, timeout=15, check=False)
+        assert r.returncode == 0, r.stderr
+        assert "--vira" in r.stdout
+        assert "--titulo" in r.stdout
+        assert "--desc-stdin" in r.stdout
+        assert "apagar" not in r.stdout
+        assert len(r.stdout.encode("utf-8")) <= TETO_ATO_BYTES
+
+    # DT #1566: `tarefas insumo --help` lista integrar e descartar, não apagar
+    r_ins = subprocess.run([str(tarefas_bin), "insumo", "--help"], capture_output=True, text=True, env=env, timeout=15, check=False)
+    assert r_ins.returncode == 0, r_ins.stderr
+    assert "integrar" in r_ins.stdout
+    assert "descartar" in r_ins.stdout
+    assert "apagar" not in r_ins.stdout
+    assert len(r_ins.stdout.encode("utf-8")) <= TETO_ATO_BYTES
+
+    # DT #1566: `tarefas dt admitir --help` traz sinopse e flags do admitir
+    r_dt = subprocess.run([str(tarefas_bin), "dt", "admitir", "--help"], capture_output=True, text=True, env=env, timeout=15, check=False)
+    assert r_dt.returncode == 0, r_dt.stderr
+    assert "--medido-em" in r_dt.stdout
+    assert "--evidencia" in r_dt.stdout
+    assert "--raio" in r_dt.stdout
+    assert "--esperado" in r_dt.stdout
+    assert "--stack" in r_dt.stdout
+    assert len(r_dt.stdout.encode("utf-8")) <= TETO_ATO_BYTES
+
+    # DT #1567: `tarefas modelo insumo` e `tarefas modelo comentario insumo` saem 2 com 6 campos
+    for args in (["modelo", "insumo"], ["modelo", "comentario", "insumo"]):
+        r_mod = subprocess.run([str(tarefas_bin), *args], capture_output=True, text=True, env=env, timeout=15, check=False)
+        assert r_mod.returncode == 2
+        linhas_err = [ln for ln in r_mod.stderr.splitlines() if ln.strip()]
+        erro = json.loads(linhas_err[-1])["erro"]
+        for campo in ("codigo", "onde", "recebido", "regra", "cura", "proximo"):
+            assert campo in erro and erro[campo], f"campo {campo} vazio em {erro}"
+        assert "tarefas insumo criar" in erro["proximo"]
+        assert "--vira" in erro["proximo"]
+        assert "corrija e tente novamente" in erro["cura"]

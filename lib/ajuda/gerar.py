@@ -48,6 +48,7 @@ from .degraus import (
     ficha_verbo_legivel_na_casa,
     gravar_texto_atomico,
     montar_ajuda_ato,
+    montar_ajuda_subcomando,
     montar_ajuda_verbo,
 )
 
@@ -533,6 +534,20 @@ def _montar_ajuda_e_validar_tetos(slug: str, espec: Any) -> tuple[str, dict[str,
                 )
             )
         ajuda_atos[ato.nome] = texto_ato
+        for sub in ato.subcomandos:
+            chave_sub = f"{ato.nome} {sub.nome}"
+            texto_sub = montar_ajuda_subcomando(espec, ato.nome, sub.nome) or ""
+            bytes_sub = len(texto_sub.encode("utf-8"))
+            if bytes_sub > TETO_ATO_BYTES:
+                erros.append(
+                    ErroCompilacaoAjuda(
+                        slug,
+                        f"ato:{chave_sub}",
+                        "teto-ato-2048",
+                        f"ajuda do subcomando '{chave_sub}' tem {bytes_sub} bytes (teto {TETO_ATO_BYTES})",
+                    )
+                )
+            ajuda_atos[chave_sub] = texto_sub
     return ajuda_verbo, ajuda_atos, erros
 
 

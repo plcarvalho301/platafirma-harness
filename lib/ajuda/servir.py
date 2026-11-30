@@ -31,6 +31,7 @@ from .degraus import (
     OpcoesCarregamentoEspecificacao,
     carregar_especificacao_fontes,
     montar_ajuda_ato,
+    montar_ajuda_subcomando,
     montar_ajuda_verbo,
 )
 
@@ -89,6 +90,13 @@ class _ContextoVerbo:
         if isinstance(atos_comp, Mapping) and nome_ato in atos_comp:
             return str(atos_comp[nome_ato])
         return montar_ajuda_ato(self.espec, nome_ato) or ""
+
+    def texto_subcomando(self, nome_ato: str, nome_sub: str) -> str | None:
+        chave = f"{nome_ato} {nome_sub}"
+        atos_comp = self.compilado.get("ajuda_atos") if self.compilado else None
+        if isinstance(atos_comp, Mapping) and chave in atos_comp:
+            return str(atos_comp[chave])
+        return montar_ajuda_subcomando(self.espec, nome_ato, nome_sub)
 
 
 def _raiz_padrao() -> Path:
@@ -348,6 +356,10 @@ def _atender_ajuda_direta(ctx: _ContextoVerbo, resto: Sequence[str]) -> Resposta
 
     alvo = alvos[0]
     if ctx.espec.ato_por_nome(alvo) is not None:
+        if len(alvos) >= 2:
+            texto_sub = ctx.texto_subcomando(alvo, alvos[1])
+            if texto_sub is not None:
+                return RespostaDespacho(atendido=True, saida=0, stdout=texto_sub, stderr=ctx.aviso_offline)
         return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_ato(alvo), stderr=ctx.aviso_offline)
 
     if ctx.espec.multiclasse:
@@ -385,8 +397,13 @@ def _atender_ajuda_pos_ato(ctx: _ContextoVerbo, ato_pedido: str, resto: Sequence
             recusa=construir_recusa_ato(verbo, ato_pedido, arvore=ctx.raiz),
         )
 
-    texto_ato = ctx.texto_ato(ato_pedido)
     posicionais_ato = [tok for tok in resto if tok not in MARCAS_AJUDA_FLAG and not tok.startswith("-")]
+    if posicionais_ato:
+        texto_sub = ctx.texto_subcomando(ato_pedido, posicionais_ato[0])
+        if texto_sub is not None:
+            return RespostaDespacho(atendido=True, saida=0, stdout=texto_sub, stderr=ctx.aviso_offline)
+
+    texto_ato = ctx.texto_ato(ato_pedido)
     if ctx.espec.multiclasse and posicionais_ato:
         texto_c, _ = _renderizar_campos_classe(verbo, posicionais_ato[0], ctx.raiz)
         if texto_c is not None:

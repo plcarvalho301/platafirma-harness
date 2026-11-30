@@ -1614,10 +1614,39 @@ comentar() {
       printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" '"comentário #\(.id) criado no item \($it)"'
       ;;
     400)
-      printf '%s' "$body" | jq -r '
+      local err_msg err_cod err_regra err_cura err_prox diag prim_linha
+      err_msg=$(printf '%s' "$body" | jq -r '.erro // "comentário recusado pela API"' 2>/dev/null || printf 'comentário recusado pela API')
+      err_cod=$(printf '%s' "$body" | jq -r '.codigo // empty' 2>/dev/null || true)
+      err_regra=$(printf '%s' "$body" | jq -r '.regra // empty' 2>/dev/null || true)
+      err_cura=$(printf '%s' "$body" | jq -r '.cura // empty' 2>/dev/null || true)
+      err_prox=$(printf '%s' "$body" | jq -r '.proximo // empty' 2>/dev/null || true)
+      diag=$(printf '%s' "$body" | jq -r '
         .erro,
         ((.aceitos // [])[] | "  tipo aceito: \(.codigo) (\(.nome))")
-      ' >&2
+      ' 2>/dev/null || printf '%s' "$err_msg")
+      prim_linha=$(printf '%s' "$txt" | head -n 1 | cut -c1-120)
+      if [ -z "$err_prox" ]; then
+        case "$err_msg" in
+          *"insumo não é tipo de comentário"*|*"/insumos"*)
+            err_cod="${err_cod:-tipo-comentario-invalido}"
+            err_prox="tarefas insumo criar $id --vira <classe> --titulo \"<título>\" --desc-stdin"
+            ;;
+          *)
+            err_prox="tarefas comentar --help"
+            ;;
+        esac
+      fi
+      ajuda_recusar_uso tarefas comentar \
+        --codigo "${err_cod:-comentario-invalido}" \
+        --onde "tarefas comentar $id" \
+        --recebido "${prim_linha:-<corpo>}" \
+        --regra "${err_regra:-verbo:tarefas §comentar}" \
+        --cura "${err_cura:-$err_msg}" \
+        --proximo "$err_prox" \
+        --diagnostico "$diag" ;;
+    401|403)
+      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
+      printf '%s\n' "${msg:-acesso negado pelo rastreador em $BASE (status $status)}" >&2
       exit 4 ;;
     *)
       local msg; msg=$(printf '%s' "$body" | jq -r '.erro // empty' 2>/dev/null || true)
@@ -1673,7 +1702,19 @@ editar_comentario() {
       printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" '"comentário #\(.id) do item \($it) editado"'
       ;;
     400)
-      printf '%s' "$body" | jq -r '.erro // .detail // empty' >&2
+      local err_msg
+      err_msg=$(printf '%s' "$body" | jq -r '.erro // .detail // "edição recusada pela API"' 2>/dev/null || printf 'edição recusada pela API')
+      ajuda_recusar_uso tarefas comentar \
+        --codigo "edicao-comentario-invalida" \
+        --onde "tarefas comentar $id --edita $cid" \
+        --recebido "#$cid" \
+        --regra "verbo:tarefas §comentar (R13)" \
+        --cura "$err_msg" \
+        --proximo "tarefas comentar --help" \
+        --diagnostico "$err_msg" ;;
+    401|403)
+      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
+      printf '%s\n' "${msg:-acesso negado pelo rastreador em $BASE (status $status)}" >&2
       exit 4 ;;
     *)
       local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
@@ -1712,14 +1753,41 @@ fechar_comentario() {
   body="${saida%$'\n'*}"
   case "$status" in
     200)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" \
-        '"comentário #\(.id) do item \($it) fechado — fecho: \(.fecho_resultado) — \(.fecho_destino)"'
+      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" --arg cid "$cid" --arg res "$resultado" --arg dest "$destino" '
+        if .fecho_resultado != null then
+          "comentário #\(.id) do item \($it) fechado — fecho: \(.fecho_resultado) — \(.fecho_destino)"
+        else
+          "comentário #\($cid) do item \($it) fechado por conferência (#\(.id)) — \($res) — \($dest)"
+        end'
       ;;
     400)
-      printf '%s' "$body" | jq -r '
+      local err_msg err_cod err_regra err_cura err_prox diag
+      err_msg=$(printf '%s' "$body" | jq -r '.erro // "fecho recusado pela API"' 2>/dev/null || printf 'fecho recusado pela API')
+      err_cod=$(printf '%s' "$body" | jq -r '.codigo // empty' 2>/dev/null || true)
+      err_regra=$(printf '%s' "$body" | jq -r '.regra // empty' 2>/dev/null || true)
+      err_cura=$(printf '%s' "$body" | jq -r '.cura // empty' 2>/dev/null || true)
+      err_prox=$(printf '%s' "$body" | jq -r '.proximo // empty' 2>/dev/null || true)
+      diag=$(printf '%s' "$body" | jq -r '
         .erro,
         ((.aceitos // [])[] | "  resultado aceito: \(.codigo) (\(.nome))")
-      ' >&2
+      ' 2>/dev/null || printf '%s' "$err_msg")
+      if [ -z "$err_prox" ]; then
+        case "$err_cura" in
+          "tarefas "*) err_prox="$err_cura" ;;
+          *)           err_prox="tarefas comentar --help" ;;
+        esac
+      fi
+      ajuda_recusar_uso tarefas comentar \
+        --codigo "${err_cod:-fecho-invalido}" \
+        --onde "tarefas comentar $id --fecha $cid" \
+        --recebido "$resultado — $destino" \
+        --regra "${err_regra:-verbo:tarefas §comentar (R6)}" \
+        --cura "${err_cura:-$err_msg}" \
+        --proximo "$err_prox" \
+        --diagnostico "$diag" ;;
+    401|403)
+      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
+      printf '%s\n' "${msg:-acesso negado pelo rastreador em $BASE (status $status)}" >&2
       exit 4 ;;
     409)
       printf '%s' "$body" | jq -r '
@@ -2655,15 +2723,52 @@ modelo() {
         '')                                    variante=story ;;
         refinada|em-refinamento-tecnico|plano) variante=story-refinada ;;
         derivada)                              variante=story-derivada ;;
-        *) echo "uso: tarefas modelo story [refinada|derivada]   (o Plano é exigido na entrada de em-execucao)" >&2; exit 2 ;;
+        *)
+          ajuda_recusar_uso tarefas modelo \
+            --codigo "modelo-invalido" \
+            --onde "tarefas modelo story" \
+            --recebido "${2:-(ausente)}" \
+            --regra "verbo:tarefas §modelo (variantes válidas de story: refinada, derivada)" \
+            --cura "Use tarefas modelo story, tarefas modelo story refinada ou tarefas modelo story derivada" \
+            --proximo "tarefas modelo --help" ;;
       esac ;;
     comentario|comentário)
       case "${2:-}" in
         pergunta|buraco|requisito) variante="comentario-$2" ;;
         decisão|decisao)           variante=comentario-decisao ;;
-        *) echo "uso: tarefas modelo comentario <pergunta|buraco|requisito|decisão>" >&2; exit 2 ;;
+        insumo)
+          ajuda_recusar_uso tarefas modelo \
+            --codigo "tipo-modelo-invalido" \
+            --onde "tarefas modelo comentario" \
+            --recebido "insumo" \
+            --regra "verbo:tarefas §modelo (insumo não é tipo de comentário; tipos aceitos: pergunta, buraco, requisito, decisão)" \
+            --cura "Crie o insumo como rascunho de documento com tarefas insumo criar" \
+            --proximo 'tarefas insumo criar <card> --vira <classe> --titulo "<título>" --desc-stdin' ;;
+        *)
+          ajuda_recusar_uso tarefas modelo \
+            --codigo "tipo-modelo-invalido" \
+            --onde "tarefas modelo comentario" \
+            --recebido "${2:-(ausente)}" \
+            --regra "verbo:tarefas §modelo (tipos de comentário aceitos: pergunta, buraco, requisito, decisão)" \
+            --cura "Informe um tipo de comentário válido: pergunta, buraco, requisito ou decisão" \
+            --proximo "tarefas modelo --help" ;;
       esac ;;
-    *) echo "uso: tarefas modelo <épico|feature|story|task> | story refinada | story derivada | comentario <tipo>" >&2; exit 2 ;;
+    insumo)
+      ajuda_recusar_uso tarefas modelo \
+        --codigo "tipo-modelo-invalido" \
+        --onde "tarefas modelo" \
+        --recebido "insumo" \
+        --regra "verbo:tarefas §modelo (insumo não é molde de card nem tipo de comentário)" \
+        --cura "Crie o insumo como rascunho de documento com tarefas insumo criar" \
+        --proximo 'tarefas insumo criar <card> --vira <classe> --titulo "<título>" --desc-stdin' ;;
+    *)
+      ajuda_recusar_uso tarefas modelo \
+        --codigo "tipo-modelo-invalido" \
+        --onde "tarefas modelo" \
+        --recebido "${1:-(ausente)}" \
+        --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task, comentario)" \
+        --cura "Informe um molde válido: épico, feature, story, task ou comentario <tipo>" \
+        --proximo "tarefas modelo --help" ;;
   esac
   local j; j=$(busca GET "/modelo/$variante") || return 1
   if [ "$variante" = "story-refinada" ]; then

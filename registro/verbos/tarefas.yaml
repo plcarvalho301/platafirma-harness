@@ -160,9 +160,11 @@ operacoes:
   - nome: modelo
     ato_catalogo: ler
     escrita: false
-    resumo: mostra o molde de campos para criação de card de um nível
+    resumo: mostra o molde de campos para criação de card ou comentário tipado
     uso:
-      - "tarefas modelo [<nivel>]"
+      - "tarefas modelo <épico|feature|story|task>"
+      - "tarefas modelo story [refinada|derivada]"
+      - "tarefas modelo comentario <pergunta|buraco|requisito|decisão>"
     exemplo: "tarefas modelo story"
 
   - nome: comentar
@@ -216,15 +218,93 @@ operacoes:
   - nome: insumo
     ato_catalogo: escrever
     escrita: true
-    resumo: lista, lê ou grava insumos anexados a um card
+    resumo: administra rascunhos de insumo ligados a um card (criar, editar, listar, ler, integrar, descartar)
     uso:
-      - "tarefas insumo <listar|ler|criar|editar|apagar> <card> [<slug>]"
+      - "tarefas insumo <criar|editar|listar|ler|integrar|descartar> <card> [<iid>] [opções]"
     subcomandos:
-      - listar
-      - ler
       - criar
       - editar
-      - apagar
+      - listar
+      - ler
+      - integrar
+      - descartar
+    subcomandos_detalhe:
+      - nome: criar
+        resumo: cria rascunho de insumo no card (estado em-escrita); sem --desc, lê o corpo de stdin
+        uso:
+          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
+        flags:
+          - flag: "--vira <classe>"
+            resumo: classe de documento que este insumo gera (obrigatório)
+          - flag: "--titulo <txt>"
+            resumo: título do insumo (obrigatório)
+          - flag: "--desc <txt>"
+            resumo: corpo do insumo em texto
+          - flag: "--desc-stdin"
+            resumo: lê o corpo do insumo da entrada padrão
+          - flag: "--task <id>"
+            resumo: vincula o insumo a uma task aberta da story
+        exemplo: "tarefas insumo criar 4485 --vira parecer --titulo \"Análise\" --desc-stdin"
+      - nome: editar
+        resumo: edita insumo em-escrita e grava nova versão no histórico
+        uso:
+          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
+        flags:
+          - flag: "--vira <classe>"
+            resumo: altera a classe de documento alvo
+          - flag: "--titulo <txt>"
+            resumo: altera o título do insumo
+          - flag: "--desc <txt>"
+            resumo: substitui o corpo do insumo
+          - flag: "--desc-stdin"
+            resumo: lê o novo corpo da entrada padrão
+          - flag: "--task <id>"
+            resumo: vincula a uma task da story
+          - flag: "--sem-task"
+            resumo: remove o vínculo com task
+        exemplo: "tarefas insumo editar 4485 12 --titulo \"Novo título\""
+      - nome: listar
+        resumo: lista os insumos anexados a um card
+        uso:
+          - "tarefas insumo listar <card> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
+        flags:
+          - flag: "--estado <estado>"
+            resumo: "filtra por estado: em-escrita, integrado ou descartado"
+          - flag: "--pagina <n>"
+            resumo: seleciona a página da listagem
+          - flag: "--por-pagina <k>"
+            resumo: quantidade de itens por página
+          - flag: "--inteiro"
+            resumo: devolve todos os insumos sem paginação
+          - flag: "--json"
+            resumo: emite a resposta em JSON
+        exemplo: "tarefas insumo listar 4485"
+      - nome: ler
+        resumo: lê o corpo e o histórico de edições de um insumo
+        uso:
+          - "tarefas insumo ler <card> <iid> [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite o insumo em JSON
+        exemplo: "tarefas insumo ler 4485 12"
+      - nome: integrar
+        resumo: marca o insumo como integrado num documento ou task
+        uso:
+          - "tarefas insumo integrar <card> <iid> --em \"<destino>\" [--task <id>]"
+        flags:
+          - flag: "--em <destino>"
+            resumo: destino onde o insumo foi integrado (obrigatório)
+          - flag: "--task <id>"
+            resumo: task associada à integração
+        exemplo: "tarefas insumo integrar 4485 12 --em \"referencias/classes/verbo.md\""
+      - nome: descartar
+        resumo: marca o insumo como descartado com justificativa
+        uso:
+          - "tarefas insumo descartar <card> <iid> --motivo \"<txt>\""
+        flags:
+          - flag: "--motivo <txt>"
+            resumo: justificativa do descarte (obrigatório)
+        exemplo: "tarefas insumo descartar 4485 12 --motivo \"substituído por #13\""
     exemplo: "tarefas insumo listar 4485"
 
   - nome: mover
@@ -296,6 +376,99 @@ operacoes:
       - vencidos
       - indicadores
       - raio
+    subcomandos_detalhe:
+      - nome: listar
+        resumo: lista débitos técnicos abertos no balde, dos mais antigos aos mais novos
+        uso:
+          - "tarefas dt listar [--stack <s>] [--tipo debito-tecnico|achado|desvio] [--desde <n>] [--curto] [--linha <n>]"
+        flags:
+          - flag: "--stack <slug>"
+            resumo: filtra débitos pela stack
+          - flag: "--tipo <tipo>"
+            resumo: "filtra por tipo: debito-tecnico, achado ou desvio"
+          - flag: "--desde <n>"
+            resumo: lista a partir do número n
+          - flag: "--curto"
+            resumo: omite raio, esperado e onde
+          - flag: "--linha <n>"
+            resumo: exibe apenas a linha de número n
+        exemplo: "tarefas dt listar --stack rastreador"
+      - nome: ler
+        resumo: lê a linha completa de um débito técnico pelo número
+        uso:
+          - "tarefas dt ler <n>"
+        exemplo: "tarefas dt ler 1566"
+      - nome: admitir
+        resumo: admite um novo débito técnico medido no balde do rastreador
+        uso:
+          - "tarefas dt admitir \"<o que falha>\" --medido-em <AAAA-MM-DD> --evidencia \"<onde>\" --raio <repo@caminho>... --esperado \"<esperado>\" --stack <s> [--tipo debito-tecnico|achado|desvio] [--verbo <v>] [--solucao \"<txt>\"]"
+        flags:
+          - flag: "--medido-em <data>"
+            resumo: data da medição no formato AAAA-MM-DD (obrigatório)
+          - flag: "--evidencia <txt>"
+            resumo: repro, retorno colado ou arquivo:linha medido (obrigatório)
+          - flag: "--raio <repo@caminho>"
+            resumo: arquivo ou caminho tocado pelo conserto; repetível (obrigatório)
+          - flag: "--esperado <txt>"
+            resumo: comportamento verificável esperado (obrigatório)
+          - flag: "--stack <slug>"
+            resumo: stack do catálogo responsável pelo débito (obrigatório)
+          - flag: "--tipo <tipo>"
+            resumo: "tipo da linha: debito-tecnico, achado ou desvio"
+          - flag: "--verbo <slug>"
+            resumo: prefixa o texto com o verbo afetado
+          - flag: "--solucao <txt>"
+            resumo: registra proposta de solução no texto
+        exemplo: "tarefas dt admitir \"Ajuda falha\" --medido-em 2026-11-30 --evidencia \"cmd --help\" --raio platafirma-harness@bin/tarefas --esperado \"ajuda do ato\" --stack rastreador"
+      - nome: matar
+        resumo: encerra um débito técnico por um dos três jeitos com âncora obrigatória
+        uso:
+          - "tarefas dt matar <n> --como resolvida --commit <sha>"
+          - "tarefas dt matar <n> --como cancelada --motivo \"<txt>\""
+          - "tarefas dt matar <n> --como englobada --card <id>"
+        flags:
+          - flag: "--como <jeito>"
+            resumo: "jeito de saída: resolvida, cancelada ou englobada"
+          - flag: "--commit <sha>"
+            resumo: sha do commit que resolveu (com --como resolvida)
+          - flag: "--motivo <txt>"
+            resumo: evidência ou decisão do dono (com --como cancelada)
+          - flag: "--card <id>"
+            resumo: card que absorveu o débito (com --como englobada)
+        exemplo: "tarefas dt matar 1566 --como resolvida --commit abc1234"
+      - nome: restack
+        resumo: troca a stack de um débito mantendo número e idade
+        uso:
+          - "tarefas dt restack <n> --stack <s> [--motivo \"<txt>\"]"
+        flags:
+          - flag: "--stack <slug>"
+            resumo: nova stack do catálogo (obrigatório)
+          - flag: "--motivo <txt>"
+            resumo: justificativa da mudança
+        exemplo: "tarefas dt restack 1566 --stack verbos"
+      - nome: vencidos
+        resumo: lista débitos abertos com mais de 30 dias
+        uso:
+          - "tarefas dt vencidos"
+        exemplo: "tarefas dt vencidos"
+      - nome: indicadores
+        resumo: mostra abertos por stack, idade do mais velho e vazão no período
+        uso:
+          - "tarefas dt indicadores [--dias <n>]"
+        flags:
+          - flag: "--dias <n>"
+            resumo: janela de dias para entradas e saídas (padrão 7)
+        exemplo: "tarefas dt indicadores --dias 14"
+      - nome: raio
+        resumo: acrescenta ou substitui os caminhos do raio de um débito
+        uso:
+          - "tarefas dt raio <n> --raio <repo@caminho>... [--substituir]"
+        flags:
+          - flag: "--raio <repo@caminho>"
+            resumo: caminho a incluir no raio; repetível (obrigatório)
+          - flag: "--substituir"
+            resumo: substitui o raio atual em vez de acrescentar
+        exemplo: "tarefas dt raio 1566 --raio platafirma-harness@lib/ajuda/servir.py"
     exemplo: "tarefas dt listar"
 
   - nome: achado

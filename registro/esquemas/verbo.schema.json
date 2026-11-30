@@ -164,6 +164,47 @@
             "minLength": 1
           }
         },
+        "subcomandos_detalhe": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nome",
+              "resumo",
+              "uso",
+              "exemplo"
+            ],
+            "properties": {
+              "nome": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resumo": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uso": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/flag_decl"
+                }
+              },
+              "exemplo": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
         "exemplo": {
           "type": "string",
           "minLength": 1
