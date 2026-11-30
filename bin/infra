@@ -141,7 +141,7 @@ case "$cmd" in
             ;;
           *)
             ops_variante_recusar_sem_sucessor infra "rodar ontologia${sub:+ $sub}" \
-              "verbo:ops §variantes (4420.r31): infra rodar ontologia não tem sucessor no ops; escrita é em casa e leitura em busca." \
+              "verbo:ops §variantes (4420.r31): a peça ontologia não tem sucessor no ops; escrita é em casa e leitura em busca." \
               "casa --help"
             ;;
         esac

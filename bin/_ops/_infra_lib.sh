@@ -177,11 +177,19 @@ conteineres_doentes() {
     | grep -Ei 'exited|unhealthy|restarting' || echo "(nenhum)"
 }
 units_vivas() {
+  local _u _load _act _sub _rest
   systemctl --user list-units --type=service --state=running,failed \
-    --no-pager --no-legend | sed 's/^[●*] *//' | awk '{print $1"\t"$4}'
+    --no-pager --no-legend | sed 's/^[●*] *//' | while read -r _u _load _act _sub _rest || [ -n "${_u:-}" ]; do
+      [ -n "${_u:-}" ] && printf '%s\t%s\n' "$_u" "${_sub:-}"
+    done
 }
 units_falhadas()   { systemctl --user list-units --state=failed --no-pager --no-legend || true; }
-timers()           { systemctl --user list-timers --no-pager --no-legend | awk '{print $NF"\t"$1,$2,$3}'; }
+timers() {
+  local -a _f=()
+  systemctl --user list-timers --no-pager --no-legend | while read -r -a _f || [ "${#_f[@]}" -gt 0 ]; do
+    [ "${#_f[@]}" -gt 0 ] && printf '%s\t%s %s %s\n' "${_f[${#_f[@]}-1]}" "${_f[0]:-}" "${_f[1]:-}" "${_f[2]:-}"
+  done
+}
 e_conteiner()      { docker ps -a --format '{{.Names}}' | grep -qx "$1"; }
 e_rede()           { docker network ls --format '{{.Name}}' 2>/dev/null | grep -qx "$1"; }
 e_unit()           { systemctl --user cat -- "$1" >/dev/null 2>&1; }
@@ -1787,7 +1795,14 @@ sobreposicao() {
 # memória; ler os dois na mesma hora separa as causas. --amostrar <s> lê a cada 0,5 s por <s>
 # segundos e devolve o pico de threads e de memória do slice e o vale do MemAvailable.
 meminfo_kb() {  # $1=campo do /proc/meminfo; imprime o valor em kB, vazio se ausente
-  awk -v c="$1:" '$1 == c { print $2; exit }' "${INFRA_MEMINFO:-/proc/meminfo}" 2>/dev/null
+  local _k _v _rest _arq="${INFRA_MEMINFO:-/proc/meminfo}"
+  [ -r "$_arq" ] || return 0
+  while read -r _k _v _rest; do
+    if [ "$_k" = "$1:" ]; then
+      printf '%s\n' "$_v"
+      return 0
+    fi
+  done < "$_arq"
 }
 
 limites() {

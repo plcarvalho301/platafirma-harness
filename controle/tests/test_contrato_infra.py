@@ -393,13 +393,16 @@ def test_o_corte_do_bruto_nao_e_ato_de_infra(path_ok):
 # distinta) em vez de simular sucesso; se o teste ficar verde com um delator no meio,
 # a garantia "sem efeito colateral" é real, não coincidência de stub gentil.
 
-DELATORES = ("docker", "systemctl", "curl", "jq", "python3")
+DELATORES = ("docker", "systemctl", "curl", "jq")
 
 
 @pytest.fixture
 def path_delator(tmp_path):
+    if PYTHON3_REAL is None:
+        pytest.skip("nao achei um python3 de verdade nesta maquina para o stub")
     d = tmp_path / "delatores"
     d.mkdir()
+    _stub(d, "python3", f'exec "{PYTHON3_REAL}" "$@"\n')
     for nome in DELATORES:
         _stub(d, nome, f'echo "DELATOR:{nome} chamado: $*" >&2\nexit 99\n')
     return d
