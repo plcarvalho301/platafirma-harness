@@ -364,7 +364,11 @@ def _instalar_acervo_cobertura(tmp_path: Path) -> Path:
 def _preparar_core_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path) -> Path:
     """Usa `porta_dir` direto se `py_porta` já importa `mcp.types`; senão cria espelho com stub mínimo."""
     sonda = subprocess.run(
-        [str(py_porta), "-c", "import anyio; from mcp import types; from mcp.server.fastmcp import FastMCP"],
+        [
+            str(py_porta),
+            "-c",
+            "import anyio, starlette; from mcp import types; from mcp.server.fastmcp import FastMCP",
+        ],
         capture_output=True,
         text=True,
         timeout=5,
@@ -384,6 +388,19 @@ def _preparar_core_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path) 
     (core_teste / "mcp" / "types.py").write_text("class CallToolResult:\n    pass\n", encoding="utf-8")
     (core_teste / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
     (core_teste / "mcp" / "server" / "fastmcp.py").write_text("class FastMCP:\n    pass\n", encoding="utf-8")
+    (core_teste / "starlette" / "middleware").mkdir(parents=True, exist_ok=True)
+    (core_teste / "starlette" / "__init__.py").write_text("", encoding="utf-8")
+    (core_teste / "starlette" / "middleware" / "__init__.py").write_text("", encoding="utf-8")
+    (core_teste / "starlette" / "middleware" / "base.py").write_text(
+        "class BaseHTTPMiddleware:\n    pass\n",
+        encoding="utf-8",
+    )
+    (core_teste / "starlette" / "requests.py").write_text("class Request:\n    pass\n", encoding="utf-8")
+    (core_teste / "starlette" / "responses.py").write_text(
+        "class Response:\n    pass\nclass HTMLResponse(Response):\n    pass\n"
+        "class JSONResponse(Response):\n    pass\n",
+        encoding="utf-8",
+    )
     if not (core_teste / "anyio.py").exists():
         (core_teste / "anyio.py").write_text("pass\n", encoding="utf-8")
     return core_teste
