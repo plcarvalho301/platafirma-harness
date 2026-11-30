@@ -284,24 +284,34 @@ def _resolvedor_conceitos_fixo(termo: str) -> list[ConceitoDeclarado]:
 
 
 def _validar_esquema_v1(registro: dict[str, Any]) -> None:
-    for nome_arq in (RAIZ / "lib" / "busca" / "retorno.schema.json", RAIZ / "testes" / "fixtures" / "retorno.schema.v1.json"):
-        esquema = json.loads(nome_arq.read_text(encoding="utf-8"))
-        obrigatorias = set(esquema["required"])
-        assert obrigatorias.issubset(registro.keys()), f"faltam chaves em {nome_arq.name}"
-        permitidas = set(esquema["properties"].keys())
-        assert set(registro.keys()).issubset(permitidas), f"chaves extras fora de {nome_arq.name}"
-        assert registro["versao"] == 1
-        assert registro["modo"] in esquema["properties"]["modo"]["enum"]
-        assert registro["desfecho"] in esquema["properties"]["desfecho"]["enum"]
-        if registro["candidatos"] is not None:
-            for c in registro["candidatos"]:
-                assert set(c.keys()) == {"chave", "classe", "rotulo"}
-        if registro["disponiveis"] is not None:
-            assert set(registro["disponiveis"].keys()) == {"classes", "filtros"}
-        if registro["proximo"] is not None:
-            tipos_ok = set(esquema["properties"]["proximo"]["oneOf"][1]["items"]["properties"]["tipo"]["enum"])
-            for p in registro["proximo"]:
-                assert p["tipo"] in tipos_ok
+    arq = RAIZ / "lib" / "busca" / "retorno.schema.json"
+    esquema = json.loads(arq.read_text(encoding="utf-8"))
+    obrigatorias = set(esquema["required"])
+    assert obrigatorias.issubset(registro.keys()), "faltam chaves obrigatórias no retorno"
+    permitidas = set(esquema["properties"].keys())
+    assert set(registro.keys()).issubset(permitidas), "chaves extras fora de retorno.schema.json"
+    assert registro["versao"] == 1
+    assert registro["modo"] in esquema["properties"]["modo"]["enum"]
+    assert registro["desfecho"] in esquema["properties"]["desfecho"]["enum"]
+    if registro["candidatos"] is not None:
+        for c in registro["candidatos"]:
+            assert set(c.keys()) == {"chave", "classe", "rotulo"}
+    if registro["disponiveis"] is not None:
+        assert set(registro["disponiveis"].keys()) == {"classes", "filtros"}
+    if registro["proximo"] is not None:
+        tipos_ok = set(esquema["properties"]["proximo"]["oneOf"][1]["items"]["properties"]["tipo"]["enum"])
+        for p in registro["proximo"]:
+            assert p["tipo"] in tipos_ok
+
+
+def test_compatibilidade_aditiva_retorno_schema_contra_v1() -> None:
+    atual = json.loads((RAIZ / "lib" / "busca" / "retorno.schema.json").read_text(encoding="utf-8"))
+    v1 = json.loads((RAIZ / "testes" / "fixtures" / "retorno.schema.v1.json").read_text(encoding="utf-8"))
+    assert set(v1["required"]).issubset(set(atual["required"]))
+    assert set(v1["properties"]).issubset(set(atual["properties"]))
+    enum_v1 = set(v1["properties"]["proximo"]["oneOf"][1]["items"]["properties"]["tipo"]["enum"])
+    enum_atual = set(atual["properties"]["proximo"]["oneOf"][1]["items"]["properties"]["tipo"]["enum"])
+    assert enum_v1.issubset(enum_atual)
 
 
 # ============================================================ DT 1554
