@@ -1,8 +1,8 @@
 #!/opt/platafirma/current/venv/harness/bin/python
 # fila — lê e envia mensagens entre cadeiras e grava eventos de mensagem em componente:eventos
 # capacidade: mensageria
-# dono: ia
-# componente: harness
+# dono: dados
+# componente: verbo-fila
 # use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas), anotar na lousa (use mesa) ou encerrar a sessão (use descansar)
 # atos: status (leitura, mensagem) · ler (leitura, mensagem) · tratar (escrita, mensagem) · enviar (escrita, mensagem) · tipos (leitura, mensagem) · contestar (escrita, mensagem)
 # forma: status,tipos=lista · ler=texto · tratar=lista · enviar=objeto · contestar=objeto
@@ -11,8 +11,8 @@
 # volta: contestar=nao
 # cauda: nao
 # classe: B
-# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api POST /eventos/mensagem
-# ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa]
+# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api POST /eventos/mensagem, ntfy POST /
+# ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · FILA_NOTIFICACAO_URL[=http://127.0.0.1:8112] · FILA_NOTIFICACAO_TOKEN (ou o segredo FILA_NOTIFICACAO_SEGREDO[=ntfy/FILA_TOKEN] no armario de chaves) · FILA_NOTIFICACAO_TIMEOUT_S[=2.5]
 # depende: modulo redis no venv; arvore abertura/<cadeira>/persona.md (fonte de destinatario); rede ao loopback da malha
 # escreve: enviar=malha,eventos.negocio — XADD na caixa do destinatario ou POST /eventos/mensagem (componente:eventos); entrega no grupo (ler quente: move o ponteiro, carta fica pendurada); XACK (tratar); nada em status/tipos/ler frio/--penduradas
 # substitui: redis-cli XADD/XREADGROUP/XRANGE na caixa; o "cola a mensagem aqui" que a conduta do dono proibe
@@ -48,8 +48,12 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 try:
     import redis
@@ -76,6 +80,10 @@ ABERTURA = os.path.join(
 # #3117 (27/09/2026). Unificar esta lista com comum/cadeiras.py::_SAO_PARTICIPANTE
 # exige a lib compartilhada (colapso 3->1, adiado pelo dono).
 PERSONAS_PARTICIPANTES: tuple = ()
+# O dono (ente:dono) nao e cadeira e nao tem persona na arvore: e destinatario valido com caixa
+# propria, desde que a arvore tenha cadeiras (fonte vazia nao valida ninguem). Pedido e handoff
+# a ele notificam o celular (#4563).
+DONO = "dono"
 # Identidade de leitura automatica: processo sem sessao, sem caixa e sem mesa.
 # Nao entra no roster do ledger de proposito — assim nunca e destinatario valido.
 # Pode so medir profundidade (status); qualquer outro verbo e negado em so_leitura().
@@ -128,7 +136,7 @@ def personas_validas():
     # recebe como as demais). Participantes externos entram por PERSONAS_PARTICIPANTES.
     if not cadeiras:
         return None
-    return cadeiras | set(PERSONAS_PARTICIPANTES)
+    return cadeiras | set(PERSONAS_PARTICIPANTES) | {DONO}
 
 
 def _json_mode(args) -> bool:
@@ -348,6 +356,13 @@ def _eh_informativa(tipo: str) -> bool:
     return (tipo or "").strip().lower() in TIPOS_INFORMATIVOS
 
 
+def _confirma_na_entrega(persona: str, tipo: str) -> bool:
+    """Informativa recebe XACK na entrega, salvo o handoff na caixa do dono: ali ele e a notificacao que pode nao ter saido."""
+    if persona == DONO and (tipo or "").strip().lower() in TIPOS_QUE_NOTIFICAM:
+        return False
+    return _eh_informativa(tipo)
+
+
 def novas(rc, persona: str, quantas: int = 500):
     """XREADGROUP '>': so o que a cadeira ainda nao viu. Entrega e move o ponteiro.
     Cartas acionaveis ficam penduradas ate `tratar` ou `--responde`; cartas informativas
@@ -366,7 +381,7 @@ def novas(rc, persona: str, quantas: int = 500):
             if hasattr(rc, "srem"):
                 rc.srem(f"tratadas:{persona}", tecnico)
             continue
-        if _eh_informativa(plano.get("tipo", "")):
+        if _confirma_na_entrega(persona, plano.get("tipo", "")):
             rc.xack(chave, GRUPO, tecnico)
         saida.append(_campos(plano, tecnico))
     return saida
@@ -437,7 +452,7 @@ def _reconcilia_pel_respondidas(rc: object, persona: str) -> list[dict]:
             continue
         t, plano = entradas[0]
         m = _campos(plano, t)
-        if _eh_informativa(m.get("tipo", "")):
+        if _confirma_na_entrega(persona, m.get("tipo", "")):
             rc.xack(chave, GRUPO, tecnico)
             continue
         m["estado"] = "pendurada"
@@ -1019,6 +1034,127 @@ def cmd_tratar(rc, eu: str, args):
         sys.exit(1)
 
 # ---------- enviar ----------
+# ---- notificacao do dono (#4563), apoio do enviar ----
+# O dono (ente:dono) e destinatario como qualquer cadeira e tem caixa propria. Pedido e handoff a
+# ele publicam uma notificacao no topico da cadeira, no servidor de notificacao da casa (ntfy);
+# as cartas de outro tipo gravam na caixa dele e nao notificam (4521.r3). A publicacao roda
+# DEPOIS de gravar nas caixas, com prazo curto e sem nova tentativa (4521.r5): a carta entra na
+# caixa do dono ja tratada quando a notificacao sai (4521.r6) e fica pendurada na PEL quando nao
+# sai, que e o canal de cartas mortas. Nova tentativa em segundo plano e do ouvinte do log.
+NOTIFICACAO_URL_PADRAO = "http://127.0.0.1:8112"
+NOTIFICACAO_SEGREDO_PADRAO = "ntfy/FILA_TOKEN"
+NOTIFICACAO_PRAZO_PADRAO_S = 2.5
+NOTIFICACAO_PRAZO_MAXIMO_S = 3.0
+TIPOS_QUE_NOTIFICAM = frozenset({"pedido", "handoff"})
+_RE_NUMERO_DE_CARD = re.compile(
+    r"^\s*(?:(?:\[#\d+\]|#\d+|[Cc]ard\s+#?\d+)\s*[:·—–-]?\s*|\d{1,7}\s*[:·—–-]\s+)"
+)
+
+
+class _NotificacaoFalhou(Exception):
+    """A notificacao nao saiu; a mensagem diz por que e nunca leva o token."""
+
+
+def _enunciado_sem_numero_de_card(assunto: str) -> str:
+    """Enunciado sem o numero de card na frente (`#4563:`, `[#4563]`, `Card 4563 -`, `4563 ·`); data ISO e numero no meio da frase ficam."""
+    original = (assunto or "").strip()
+    limpo = _RE_NUMERO_DE_CARD.sub("", original, count=1).strip()
+    return limpo or original
+
+
+def _config_notificacao() -> tuple[str, float]:
+    url = (os.environ.get("FILA_NOTIFICACAO_URL") or NOTIFICACAO_URL_PADRAO).strip()
+    try:
+        prazo = float(os.environ.get("FILA_NOTIFICACAO_TIMEOUT_S") or NOTIFICACAO_PRAZO_PADRAO_S)
+    except ValueError:
+        prazo = NOTIFICACAO_PRAZO_PADRAO_S
+    return url, min(max(prazo, 0.05), NOTIFICACAO_PRAZO_MAXIMO_S)
+
+
+def _token_notificacao() -> str:
+    """Token da fila: FILA_NOTIFICACAO_TOKEN (teste) ou o segredo do armario de chaves, lido pelo nome."""
+    token = (os.environ.get("FILA_NOTIFICACAO_TOKEN") or "").strip()
+    if token:
+        return token
+    nome = (os.environ.get("FILA_NOTIFICACAO_SEGREDO") or NOTIFICACAO_SEGREDO_PADRAO).strip()
+    from pegar_chave_do_armario import SenhaIndisponivel, _armario, _caminho_no_armario, _instancia  # noqa: PLC0415
+    try:
+        rel = _caminho_no_armario(_armario(), nome)
+        arquivo = Path(rel) if Path(rel).is_absolute() else _instancia() / rel
+        valor = arquivo.read_text(encoding="utf-8").strip()
+    except (SenhaIndisponivel, OSError):
+        valor = ""
+    if not valor:
+        raise _NotificacaoFalhou(f"token da fila indisponivel: segredo {nome} ausente, vazio ou ilegivel no armario")
+    return valor
+
+
+def _publica_notificacao(url: str, token: str, topico: str, titulo: str, mensagem: str, prazo_s: float):
+    """POST JSON na raiz do servidor; o titulo leva `→`, que cabecalho HTTP (Latin-1) nao carrega. Sem proxy, sem nova tentativa."""
+    corpo = json.dumps({"topic": topico, "title": titulo, "message": mensagem}, ensure_ascii=False).encode("utf-8")
+    pedido = urllib.request.Request(
+        url if url.endswith("/") else url + "/", data=corpo, method="POST",
+        headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {token}"})
+    abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    resultado: dict = {}
+
+    def _vai():
+        try:
+            with abridor.open(pedido, timeout=prazo_s) as resp:
+                resultado["status"] = resp.status
+        except urllib.error.HTTPError as exc:
+            resultado["erro"] = f"servidor respondeu {exc.code}"
+        except Exception as exc:  # noqa: BLE001 - falha de rede e aviso, nunca falha do envio
+            resultado["erro"] = f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}"
+
+    fio = threading.Thread(target=_vai, daemon=True)
+    fio.start()
+    fio.join(prazo_s)
+    if fio.is_alive():
+        raise _NotificacaoFalhou(f"servidor nao respondeu em {prazo_s:g}s")
+    if "erro" in resultado:
+        raise _NotificacaoFalhou(resultado["erro"])
+    if not 200 <= resultado.get("status", 0) < 300:
+        raise _NotificacaoFalhou(f"servidor respondeu {resultado.get('status')}")
+
+
+def _avisos_da_carta(de: str, tipo: str, assunto: str, destinatarios: list) -> list:
+    """(topico, titulo, mensagem) de cada aviso: handoff no topico de cada cadeira que recebe, pedido no de quem pede."""
+    mensagem = _enunciado_sem_numero_de_card(assunto)
+    if tipo == "handoff":
+        recebem = [d for d in destinatarios if d != DONO]
+        if not recebem:
+            return [(de, f"{de} → {DONO} · handoff", mensagem)]
+        return [(d, f"{de} → {d} · handoff", mensagem) for d in recebem]
+    return [(de, f"{de} · {tipo}", mensagem)]
+
+
+def _notifica(de: str, tipo: str, assunto: str, destinatarios: list):
+    """Publica os avisos da carta dentro de um prazo so; a primeira falha para o resto, sem nova tentativa."""
+    url, prazo = _config_notificacao()
+    token = _token_notificacao()
+    limite = time.monotonic() + prazo
+    for topico, titulo, mensagem in _avisos_da_carta(de, tipo, assunto, destinatarios):
+        restante = limite - time.monotonic()
+        if restante <= 0.01:
+            raise _NotificacaoFalhou(f"prazo de {prazo:g}s esgotado")
+        _publica_notificacao(url, token, topico, titulo, mensagem, restante)
+
+
+def _fecha_carta_do_dono(rc, de: str, tipo: str, assunto: str, destinatarios: list, tecnico: str):
+    """Entrega a carta na PEL do grupo e a confirma (XACK) se nao ha aviso a dar ou se ele saiu; sem aviso, fica pendurada."""
+    garante_grupo(rc, DONO)
+    chave = stream_key(DONO)
+    rc.xreadgroup(GRUPO, DONO, {chave: ">"}, count=500)
+    if tipo in TIPOS_QUE_NOTIFICAM:
+        try:
+            _notifica(de, tipo, assunto, destinatarios)
+        except _NotificacaoFalhou as exc:
+            sys.stderr.write(f"aviso: a notificacao nao saiu ({exc}); a carta ficou pendurada na caixa do dono (`fila status dono`).\n")
+            return
+    rc.xack(chave, GRUPO, tecnico)
+
+
 def _assunto_do_corpo(corpo: str, limite: int = 120) -> str:
     """Primeira linha não vazia do corpo, normalizada e truncada ao limite."""
     for linha in corpo.splitlines():
@@ -1104,8 +1240,11 @@ def cmd_enviar(rc, eu: str, args):
     valida_persona(de)
     # Grava sempre o nome canonico: a caixa e uma so, qualquer que seja a caixa
     # alta que o chamador digitou.
-    destinatarios = [canoniza_persona(d) for d in destinatarios]
+    destinatarios = list(dict.fromkeys(canoniza_persona(d) for d in destinatarios))
     de = canoniza_persona(de)
+    # Todo handoff leva o dono, em copia unica, mesmo quando quem envia nao o nomeia (4521.r1).
+    if tipo == "handoff" and DONO not in destinatarios:
+        destinatarios.append(DONO)
     if args.responde:
         _valida_responde(rc, args.responde, eu)
 
@@ -1115,6 +1254,7 @@ def cmd_enviar(rc, eu: str, args):
         sys.exit(1)
     assunto = (args.assunto or "").strip() or _assunto_do_corpo(corpo)
 
+    tecnico_do_dono = None
     for dest in destinatarios:
         stream = stream_key(dest)
         existentes = {m["msgid"] for m in frias(rc, dest)}
@@ -1124,7 +1264,13 @@ def cmd_enviar(rc, eu: str, args):
             "ref": args.ref or "", "responde": args.responde or "", "corpo": corpo,
         })
         _registra_msgid(rc, msgid, dest, tecnico, de)
+        if dest == DONO:
+            tecnico_do_dono = tecnico
         print(msgid)
+
+    # A notificacao roda depois de gravar nas caixas (4521.r5): falha dela nao falha o envio.
+    if tecnico_do_dono is not None:
+        _fecha_carta_do_dono(rc, de, tipo, assunto, destinatarios, tecnico_do_dono)
 
     # responder uma carta da propria caixa ja a da por tratada (at-least-once: ack apos XADD).
     if args.responde:
