@@ -60,9 +60,10 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê ficha, referência (referencia:<classe>), obra ou documento pela chave lógica
+    resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), obra ou documento pela chave lógica
     uso:
       - "busca ler <chave> [--linhas <a-b>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
+      - "busca ler shape:<classe> --fichas [--json]"
     flags:
       - flag: "--linhas <a-b>"
         resumo: recorta faixa de linhas (N, N-M, N- ou -N)
@@ -86,6 +87,8 @@ operacoes:
         resumo: lê o objeto inteiro até o teto do leitor
       - flag: "--com-decisoes-ancestrais"
         resumo: inclui decisões herdadas na leitura de ficha
+      - flag: "--fichas"
+        resumo: em shape:<classe>, lê o conjunto inteiro das fichas da classe no YAML que casa recompor aceita
       - flag: "--json"
         resumo: emite cabeçalho e conteúdo em JSON
     exemplo: "busca ler referencia:verbo --termo \"códigos de saída\""
@@ -93,9 +96,10 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista chaves de uma classe da casa (ou referencia para referências de classe)
+    resumo: lista chaves de uma classe da casa, de um tipo do catálogo (tipo-de-ligacao, axioma, tipo-de-evento) ou referencia para referências de classe
     uso:
       - "busca listar <classe> [--prop <p>=<v>] [--sem-prop <p>[=<v>]] [--ligacao <p>=<alvo>] [--sem-ligacao <p>[=<alvo>]] [--estado <e>] [--filhas] [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
+      - "busca listar shape (--filhas <classe> | --aponta-para <classe> | --capacidade capacidade:<slug>) [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
     flags:
       - flag: "--prop <p>=<v>"
         resumo: filtra fichas pela propriedade e valor
@@ -108,7 +112,11 @@ operacoes:
       - flag: "--estado <e>"
         resumo: filtra fichas pelo estado da classe
       - flag: "--filhas"
-        resumo: inclui classes filhas na listagem
+        resumo: inclui classes filhas na listagem; em listar shape, --filhas <classe> lista as classes descendentes dela
+      - flag: "--aponta-para <classe>"
+        resumo: em listar shape, lista as classes com restrição que aponta para a classe
+      - flag: "--capacidade <capacidade:slug>"
+        resumo: em listar shape, lista as classes da capacidade
       - flag: "--termo <txt>"
         resumo: filtra chaves pelo termo informado
       - flag: "--limite <n>"

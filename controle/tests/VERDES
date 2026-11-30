@@ -53,5 +53,6 @@ testes/test_cada_guarda_barra.py | lib/suite/** lib/verificador/executores/** bi
 testes/test_busca_dts_1554_1555.py | bin/busca lib/busca/** testes/fixtures/retorno.schema.v1.json
 testes/test_guarda_sincronizacao.py | testes/pipelines/guarda-sincronizacao.yaml lib/suite/motor.py lib/despacho/suite.py lib/pipelines/gerar.py bin/_lint/esteira_cobertura.py
 testes/test_composicao_harness.py | lib/**
+testes/test_busca_catalogo_4488.py | bin/busca lib/cliente_io/leitor.py registro/verbos/busca.yaml
 testes/test_dts_1556_1557_1560_1561.py | bin/busca bin/_ops/listar-fichario.sh lib/cliente_io/leitor.py lib/cliente_io/retrato.py lib/ajuda/servir.py lib/busca/catalogo_db.py lib/busca/nome.py lib/busca/retorno.py lib/busca/retorno.schema.json registro/verbos/busca.yaml registro/porta.yaml
 testes/test_implantacao_desenvolvimento.py | bin/ops bin/_ops/** bin/_release/stack bin/_infra/limpeza-fossil lib/ops_dev_implantacao.py registro/verbos/ops.yaml | degrau: rodada

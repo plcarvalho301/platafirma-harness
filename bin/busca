@@ -797,10 +797,13 @@ def _renderizar_resultado_leitor_listar(
         saida.write(json.dumps(dict(res), ensure_ascii=False) + "\n")
         saida.flush()
         return exit_code
-    classe = str(res.get("classe") or "")
-    versao = str(res.get("versao") or "")
-    total = int(res.get("total") or 0)
-    saida.write(f"{classe} · versão {versao} · {total} item(ns)\n")
+    cab = str(res.get("cabecalho") or "")
+    if not cab:
+        classe = str(res.get("classe") or "")
+        versao = str(res.get("versao") or "")
+        total = int(res.get("total") or 0)
+        cab = f"{classe} · versão {versao} · {total} item(ns)"
+    saida.write(cab + "\n")
     for it in res.get("itens") or ():
         if isinstance(it, Mapping):
             rot = f" · {it['rotulo']}" if it.get("rotulo") else ""
@@ -944,7 +947,131 @@ def _recusa_ato_desconhecido(ato: str, resto: list[str], *, cabecalho_motor: Pat
     return construir_recusa_ato("busca", ato)
 
 
+def _recusa_fichas(onde: str, recebido: str, cura: str, proximo: str = "busca ler shape:<classe> --fichas") -> Recusa:
+    return Recusa(
+        2,
+        "combinacao-invalida",
+        onde=onde,
+        recebido=recebido,
+        regra="interface-de-verbo:busca §ler --fichas",
+        cura=cura,
+        proximo=proximo,
+    )
+
+
+def _classe_de_fichas(resto: list[str]) -> tuple[str, bool] | Recusa:
+    """Valida `busca ler <shape:classe|classe> --fichas [--json]` e devolve `(classe, como_json)`."""
+    como_json = False
+    posicionais: list[str] = []
+    for tok in resto:
+        if tok == "--fichas":
+            continue
+        if tok == "--json":
+            como_json = True
+        elif tok.startswith("-"):
+            return _recusa_fichas(
+                tok, tok, "--fichas lê o conjunto inteiro das fichas da classe e não se combina com recorte nem modo"
+            )
+        else:
+            posicionais.append(tok)
+    if len(posicionais) != 1:
+        return _recusa_fichas(
+            "chave", " ".join(posicionais), "--fichas pede uma chave só: shape:<classe> ou o slug da classe"
+        )
+    chave = posicionais[0]
+    if chave.startswith("shape:"):
+        classe = chave.split(":", 1)[1]
+    elif ":" in chave:
+        return _recusa_fichas("chave", chave, "--fichas só vale em chave de classe (shape:<classe>), não em ficha de instância")
+    else:
+        classe = chave
+    if not classe:
+        return _recusa_fichas("chave", chave, "informe a classe: shape:<classe>")
+    return classe, como_json
+
+
+def _executar_fichas(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
+    """`busca ler shape:<classe> --fichas`: o conjunto inteiro das fichas da classe, no YAML que `casa recompor` aceita.
+
+    Vai pela forma `ler_fichas_da_classe` do leitor único (montagem da Olaria). O cabeçalho sai como comentário
+    YAML, para que a saída inteira passe direto a `casa ensaiar recompor <classe> <versão> -`.
+    """
+    from cliente_io.leitor import (
+        ClienteLeitor,
+        CredencialChamador,
+        ErroBorda,
+        ErroClienteLeitor,
+        _contexto_para_dict,
+        parsear_chamada_ler,
+    )
+
+    validado = _classe_de_fichas(resto)
+    if isinstance(validado, Recusa):
+        return _escrever_recusa_json(validado.campos(), erro, saida=validado.saida)
+    classe, como_json = validado
+    env = kw.get("env")
+    amb = os.environ if env is None else env
+    cfg = ler_config_leitura(env=amb)
+    try:
+        ctx, _pedido = parsear_chamada_ler(["ler", f"shape:{classe}"], amb, verbo="busca")
+    except ErroBorda as exc:
+        erro.write(exc.serializar_stderr())
+        erro.flush()
+        return exc.saida
+
+    leitor_local = kw.get("leitor_local")
+    cliente = kw.get("cliente_leitor")
+    if cliente is None and leitor_local is None and cfg["leitor_unico"]:
+        cliente = ClienteLeitor(socket_path=cfg["socket"])
+    if cliente is not None:
+        try:
+            if hasattr(cliente, "ler_fichas_da_classe"):
+                resp = cliente.ler_fichas_da_classe(ctx, classe)
+            else:
+                resp = cliente.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
+        except ErroClienteLeitor as exc:
+            return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida)
+    elif leitor_local is not None:
+        cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
+        payload = {
+            "forma": "ler_fichas_da_classe",
+            "contexto": _contexto_para_dict(ctx, int(ctx.prazo_ms)),
+            "classe": classe,
+        }
+        resp = leitor_local.processar_pedido(payload, cred)
+    else:
+        rec = Recusa(
+            3,
+            "leitor-indisponivel",
+            onde="socket",
+            recebido=str(cfg["socket"]),
+            regra="ato:ler §Disponibilidade do leitor único",
+            cura="--fichas lê só pelo leitor único; ative-o em registro/leitura.yaml ou verifique leitor.socket",
+            proximo="systemctl status leitor.socket leitor.service",
+        )
+        return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida)
+
+    exit_code = int(resp.get("exit_code", 0))
+    if not resp.get("ok"):
+        rec_resp = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
+        if rec_resp:
+            _escrever_recusa_json(rec_resp, erro)
+        return exit_code or 5
+    res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
+    if como_json:
+        saida.write(json.dumps({**dict(res), "chave": f"shape:{classe}", "parcial": False}, ensure_ascii=False) + "\n")
+        saida.flush()
+        return exit_code
+    corpo = str(res.get("yaml") or "")
+    saida.write(f"# shape:{classe} · versão {res.get('versao') or ''} · fichas · inteiro\n")
+    saida.write(corpo if corpo.endswith("\n") or not corpo else corpo + "\n")
+    saida.flush()
+    return exit_code
+
+
 def _despachar_ler(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
+    if "--fichas" in resto:
+        return _executar_fichas(resto, saida=saida, erro=erro, **kw)
     cfg = ler_config_leitura(env=kw.get("env"))
     injecao_local = kw.get("abrir_retrato") is not None or kw.get("release") is not None
     if (cfg["leitor_unico"] and not injecao_local) or kw.get("cliente_leitor") is not None:

@@ -20,7 +20,9 @@ from .quadro import MAX_QUADRO_RESPOSTA, VERSAO_PROTOCOLO, enviar_quadro_json, r
 from .recusa import CAMPOS, Recusa, cortar_recebido
 
 ModoLeitura = Literal["texto", "pagina", "sumario", "visivel"]
-TipoFiltro = Literal["prop", "sem_prop", "ligacao", "sem_ligacao", "estado", "filhas"]
+TipoFiltro = Literal[
+    "prop", "sem_prop", "ligacao", "sem_ligacao", "estado", "filhas", "aponta_para", "capacidade"
+]
 
 SOCKET_LEITOR_PADRAO = Path("/run/platafirma/leitor/leitor.sock")
 ORCAMENTO_PADRAO = 40_000
@@ -791,10 +793,25 @@ _FLAGS_VALOR_LER = frozenset(
         "--termo",
     }
 )
-_FLAGS_BOOL_LER = frozenset({"--inteiro", "--com-decisoes-ancestrais", "--json"})
+_FLAGS_BOOL_LER = frozenset({"--inteiro", "--com-decisoes-ancestrais", "--fichas", "--json"})
 
 
 def _aplicar_flag_ler(est: _EstadoLer, flag: str, valor: str | None) -> None:
+    if flag == "--fichas":
+        # `busca ler shape:<classe> --fichas` vai pela forma ler_fichas_da_classe em bin/busca, antes desta borda;
+        # aqui só chega por outro verbo ou combinado com recorte, e recusa em vez de ler a ficha da classe.
+        est.erros.append(
+            Recusa(
+                saida=2,
+                codigo="combinacao-invalida",
+                onde="--fichas",
+                recebido="--fichas",
+                regra="interface-de-verbo:busca §ler --fichas",
+                cura="--fichas só vale em busca ler shape:<classe> --fichas [--json], sem recorte",
+                proximo="busca ler shape:<classe> --fichas",
+            )
+        )
+        return
     if flag == "--inteiro":
         est.inteiro = True
         return
@@ -1005,7 +1022,10 @@ class _EstadoListar:
 
 
 _FLAGS_VALOR_LISTAR = frozenset(
-    {"--prop", "--sem-prop", "--ligacao", "--sem-ligacao", "--estado", "--filhas", "--termo", "--limite", "--cursor"}
+    {
+        "--prop", "--sem-prop", "--ligacao", "--sem-ligacao", "--estado", "--filhas",
+        "--aponta-para", "--capacidade", "--termo", "--limite", "--cursor",
+    }
 )
 
 
@@ -1024,12 +1044,14 @@ def _aplicar_flag_listar(est: _EstadoListar, flag: str, valor: str | None) -> No
         tipo: TipoFiltro = "prop" if flag == "--prop" else "ligacao"
         est.filtros.append(FiltroCatalogo(tipo=tipo, nome=nome.strip(), valor=val.strip()))
         return
-    if flag in ("--sem-prop", "--sem-ligacao", "--estado", "--filhas"):
+    if flag in ("--sem-prop", "--sem-ligacao", "--estado", "--filhas", "--aponta-para", "--capacidade"):
         mapa: dict[str, TipoFiltro] = {
             "--sem-prop": "sem_prop",
             "--sem-ligacao": "sem_ligacao",
             "--estado": "estado",
             "--filhas": "filhas",
+            "--aponta-para": "aponta_para",
+            "--capacidade": "capacidade",
         }
         est.filtros.append(FiltroCatalogo(tipo=mapa[flag], nome=valor.strip(), valor=None))
         return
@@ -1064,6 +1086,14 @@ def _parsear_listar(
         if tok == "--json":
             _aplicar_flag_listar(est, tok, None)
             i += 1
+        elif tok == "--filhas":
+            # Mesma gramática da borda do leitor: valor opcional (o slug da mãe em listar shape).
+            if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+                _aplicar_flag_listar(est, tok, argv[i + 1])
+                i += 2
+            else:
+                _aplicar_flag_listar(est, tok, "sim")
+                i += 1
         elif tok in _FLAGS_VALOR_LISTAR:
             val = argv[i + 1] if i + 1 < len(argv) else None
             _aplicar_flag_listar(est, tok, val)
