@@ -530,6 +530,7 @@ def _preparar_ambiente(
         "PF_SUJEITO": SUJEITO_TESTE,
         "PF_SESSAO": "-",
         "OPS_LOG_DIR": str(inst_dir / "var" / "log" / "ops"),
+        "TMPDIR": str(tmp_path),
         "PATH": f"{bin_sys}:{os.environ.get('PATH', '/usr/bin:/bin')}",
     }
 
@@ -607,8 +608,8 @@ def _preparar_ambiente(
             CENARIO = json.loads(Path({str(cenario_json)!r}).read_text(encoding="utf-8"))
 
             for k, v in (CENARIO.get("env") or {{}}).items():
-                if k == "PATH":
-                    os.environ["PATH"] = str(v)
+                if k in ("PATH", "TMPDIR"):
+                    os.environ[k] = str(v)
                 else:
                     os.environ.setdefault(k, str(v))
 
