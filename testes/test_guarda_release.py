@@ -567,6 +567,15 @@ def _instalar_ops_wrapper(
         MARC_SUBIR = Path({str(marcador_subir)!r})
         CENARIO_JSON = Path({str(cenario_json)!r})
 
+        cfg = json.loads(CENARIO_JSON.read_text(encoding="utf-8"))
+        for chave_env, valor_env in (cfg.get("env") or {{}}).items():
+            if valor_env is None:
+                os.environ.pop(chave_env, None)
+            else:
+                os.environ[chave_env] = str(valor_env)
+        if cfg.get("bin_sys"):
+            os.environ["PATH"] = f"{{cfg['bin_sys']}}:{{os.environ.get('PATH', '/usr/bin:/bin')}}"
+
         args = sys.argv[1:]
         ato = args[0] if args else ""
 
@@ -577,7 +586,7 @@ def _instalar_ops_wrapper(
         if ato in ("ler", "despachar"):
             proc = subprocess.run(
                 [str(HARNESS_REAL / "bin" / "ops"), *args],
-                stdin=sys.stdin,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -603,8 +612,6 @@ def _instalar_ops_wrapper(
             from verificador import AmbienteVerificacao, ReguaFicha, executar as executar_verificador
             from verificador.portoes import carregar_vista_verificar
             from verificador.tipos import SERVICO_LINT
-
-            cfg = json.loads(CENARIO_JSON.read_text(encoding="utf-8"))
 
             class _FicharioVerif:
                 def ler_regua(self, chave):
@@ -752,19 +759,6 @@ def _preparar_ambiente_e_despachar(
     _compilar_pipelines_em(harness_dir, sha[:7], incluir_esteira=incluir_esteira)
     fichas, testes = _fichario_stack_conforme(stack, familia)
     cenario_json = tmp_path / "cenario.json"
-    cenario_json.write_text(
-        json.dumps(
-            {
-                "hoje": "2026-11-30",
-                "gabarito_release": _GABARITO_RELEASE,
-                "fichas": fichas,
-                "testes": testes,
-                "lint_mudo": lint_mudo,
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
     _instalar_ops_wrapper(harness_dir, log_path, marcador_subir, cenario_json)
 
     release_teste = tmp_path / "release_teste"
@@ -783,33 +777,51 @@ def _preparar_ambiente_e_despachar(
         if not (release_teste / "core").exists():
             (release_teste / "core").symlink_to(porta_dir)
 
-    with _ServidorValkeyHermetico(valkey_dados) as valkey:
-        env = dict(os.environ)
-        env.update(
-            {
-                "PLATAFIRMA_RELEASE": str(release_teste),
-                "PLATAFIRMA_INSTANCIA": str(inst_dir),
-                "PF_RELEASE_RAIZ": str(rel_raiz),
-                "PF_HARNESS_DIR": str(harness_dir),
-                "PF_PORTA_DIR": str(porta_dir),
-                "PF_CORE_DIR": str(porta_dir),
-                "PF_PORTA_PYTHON": str(py_porta),
-                "PF_OPS_PYTHON": sys.executable,
-                "PF_PORTA_YAML": str(harness_dir / "registro" / "porta.yaml"),
-                "PDP_DIR": str(pdp_dir),
-                "PF_CADEIRA": "ti",
-                "PF_SUJEITO": SUJEITO_TESTE,
-                "PF_SESSAO": "-",
-                "FILA_REDIS_HOST": valkey.host,
-                "FILA_REDIS_PORT": str(valkey.porta),
-            }
-        )
-        env.pop("PF_PROJECOES_DIR", None)
-        env.pop("PLATAFIRMA_FAMILIAS", None)
-        env.pop("PLATAFIRMA_TOPOLOGIA", None)
-        env.pop("PF_ESCAPE_REGISTRO", None)
+    bin_sys = _instalar_shim_systemd_se_necessario(tmp_path)
 
-        bin_sys = _instalar_shim_systemd_se_necessario(tmp_path)
+    with _ServidorValkeyHermetico(valkey_dados) as valkey:
+        env_hermetico: dict[str, str | None] = {
+            "PLATAFIRMA_RELEASE": str(release_teste),
+            "PLATAFIRMA_INSTANCIA": str(inst_dir),
+            "PF_RELEASE_RAIZ": str(rel_raiz),
+            "PF_HARNESS_DIR": str(harness_dir),
+            "PF_PORTA_DIR": str(porta_dir),
+            "PF_CORE_DIR": str(porta_dir),
+            "PF_PORTA_PYTHON": str(py_porta),
+            "PF_OPS_PYTHON": sys.executable,
+            "PF_PORTA_YAML": str(harness_dir / "registro" / "porta.yaml"),
+            "PDP_DIR": str(pdp_dir),
+            "PF_CADEIRA": "ti",
+            "PF_SUJEITO": SUJEITO_TESTE,
+            "PF_SESSAO": "-",
+            "FILA_REDIS_HOST": valkey.host,
+            "FILA_REDIS_PORT": str(valkey.porta),
+            "PF_PROJECOES_DIR": None,
+            "PLATAFIRMA_FAMILIAS": None,
+            "PLATAFIRMA_TOPOLOGIA": None,
+            "PF_ESCAPE_REGISTRO": None,
+        }
+        cenario_json.write_text(
+            json.dumps(
+                {
+                    "hoje": "2026-11-30",
+                    "gabarito_release": _GABARITO_RELEASE,
+                    "fichas": fichas,
+                    "testes": testes,
+                    "lint_mudo": lint_mudo,
+                    "env": env_hermetico,
+                    "bin_sys": str(bin_sys) if bin_sys is not None else "",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        env = dict(os.environ)
+        for k, v in env_hermetico.items():
+            if v is None:
+                env.pop(k, None)
+            else:
+                env[k] = v
         if bin_sys is not None:
             env["PATH"] = f"{bin_sys}:{env.get('PATH', '/usr/bin:/bin')}"
 
