@@ -5,6 +5,7 @@ REPEATABLE READ READ ONLY por chamada, respeitando o teto de quatro conexões do
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -22,7 +23,7 @@ from cliente_io.retrato import Retrato
 from .tipos import AlvoVerificado, LeitorFichario, PedidoVerificacao, ReguaFicha
 
 _REGRA_CONTEUDOS = "ato:verificar §Como o veredito se forma?"
-_CLASSES_CODIGO = frozenset({"componente", "repositorio"})
+_CLASSES_CODIGO = frozenset({"componente", "repositorio", "release"})
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 
@@ -220,12 +221,26 @@ def extrair_arvore_limpa(
     return tmp, sha_full
 
 
+def _resolver_espelho_git(raiz: Path | None) -> Path | None:
+    if raiz is None or not raiz.is_dir():
+        return None
+    if (raiz / ".git").exists() or (raiz / "HEAD").is_file():
+        return raiz
+    espelho = raiz.parent / ".repo.git"
+    if espelho.is_dir() and (espelho / "HEAD").is_file():
+        return espelho
+    return None
+
+
 def _resolver_sha_main(raiz: Path | None) -> str:
-    if raiz is None or not (raiz / ".git").exists():
+    origem = _resolver_espelho_git(raiz)
+    if origem is None:
         return ""
+    eh_bare = (origem / "HEAD").is_file() and not (origem / ".git").exists()
+    base_cmd = ["git", "--git-dir", str(origem)] if eh_bare else ["git", "-C", str(origem)]
     for ref in ("origin/main", "main", "refs/remotes/origin/main", "refs/heads/main"):
         proc = subprocess.run(
-            ["git", "-C", str(raiz), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+            [*base_cmd, "rev-parse", "--verify", f"{ref}^{{commit}}"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -234,6 +249,124 @@ def _resolver_sha_main(raiz: Path | None) -> str:
         if proc.returncode == 0 and proc.stdout.strip():
             return proc.stdout.strip()
     return ""
+
+
+def _carregar_json_arquivo(caminho: Path) -> Any:
+    if not caminho.is_file():
+        return None
+    try:
+        return json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _familia_da_stack_release(stack: str, rel_raiz: Path) -> str:
+    if stack.startswith("platafirma-") or stack == "abertura":
+        return stack
+    proj_dir = Path(os.environ.get("PF_PROJECOES_DIR") or str(rel_raiz / "projecoes")) / "current"
+
+    fam_arq = Path(os.environ.get("PLATAFIRMA_FAMILIAS") or str(proj_dir / "familias.json"))
+    dados_fam = _carregar_json_arquivo(fam_arq)
+    candidato = f"platafirma-{stack}"
+    if isinstance(dados_fam, Mapping):
+        fams = dados_fam.get("familias")
+        if isinstance(fams, Mapping) and candidato in fams:
+            return candidato
+        if isinstance(fams, list) and candidato in fams:
+            return candidato
+
+    topo_arq = Path(os.environ.get("PLATAFIRMA_TOPOLOGIA") or str(proj_dir / "stacks.json"))
+    dados_topo = _carregar_json_arquivo(topo_arq)
+    if isinstance(dados_topo, Mapping) and "stacks" in dados_topo:
+        proc = dados_topo.get("procedencia")
+        if not (isinstance(proc, Mapping) and proc.get("versao_formato") != 1):
+            itens = dados_topo.get("stacks") or []
+        else:
+            itens = []
+    elif isinstance(dados_topo, list):
+        itens = dados_topo
+    elif isinstance(dados_topo, Mapping):
+        itens = [dados_topo]
+    else:
+        itens = []
+    for item in itens:
+        if isinstance(item, Mapping) and item.get("slug") == stack and item.get("repo"):
+            return str(item["repo"]).strip()
+
+    if (rel_raiz / candidato).is_dir():
+        return candidato
+    return stack
+
+
+def _achar_diretorio_release(dir_fam: Path, sha_alvo: str) -> tuple[Path, str] | None:
+    if sha_alvo:
+        exato = dir_fam / sha_alvo
+        if exato.is_dir():
+            return exato.resolve(), exato.name
+        if dir_fam.is_dir():
+            cands = [
+                d
+                for d in sorted(dir_fam.iterdir())
+                if d.is_dir()
+                and not d.name.startswith(".")
+                and d.name != "current"
+                and d.name.startswith(sha_alvo)
+            ]
+            if len(cands) == 1:
+                return cands[0].resolve(), cands[0].name
+        return None
+    atual = dir_fam / "current"
+    if atual.is_dir():
+        real = atual.resolve()
+        return real, real.name
+    return None
+
+
+def leitor_arvore_release(chave: str, _substrato: str | None = None) -> AlvoVerificado | None:
+    """Resolve `release:<stack>[:<sha>]` na árvore montada em `PF_RELEASE_RAIZ`."""
+    if not chave.startswith("release:"):
+        return None
+    resto = chave.removeprefix("release:")
+    if not resto:
+        return None
+    stack, _, sha_alvo = resto.partition(":")
+    stack = stack.strip()
+    sha_alvo = sha_alvo.strip()
+    if not stack or "/" in stack or ".." in stack or "/" in sha_alvo or ".." in sha_alvo:
+        return None
+
+    rel_raiz = Path(os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
+    familia = _familia_da_stack_release(stack, rel_raiz)
+    dir_fam = rel_raiz / familia
+    achado = _achar_diretorio_release(dir_fam, sha_alvo)
+    if achado is None:
+        return None
+    real, sha_dir = achado
+
+    origem_git = _resolver_espelho_git(real)
+    sha_full = _resolver_commit_git(origem_git, sha_alvo or sha_dir) if origem_git is not None else None
+    sha_efetivo = sha_full or sha_dir
+    sha_main = _resolver_sha_main(real)
+
+    sha_anterior = ""
+    atual = dir_fam / "current"
+    if atual.is_dir():
+        ant_dir = atual.resolve().name
+        ant_full = (_resolver_commit_git(origem_git, ant_dir) if origem_git is not None else None) or ant_dir
+        if ant_full and ant_full != sha_efetivo and ant_dir != sha_dir:
+            sha_anterior = ant_full
+
+    return AlvoVerificado(
+        chave=chave,
+        classe="release",
+        slug=resto,
+        versao=sha_efetivo,
+        raiz=real,
+        familia=familia,
+        sha=sha_efetivo,
+        sha_main=sha_main,
+        sha_anterior=sha_anterior,
+    )
 
 
 def _enriquecer_alvo_repositorio(
@@ -257,6 +390,28 @@ def _enriquecer_alvo_repositorio(
         caminho=alvo.caminho,
         texto=alvo.texto,
         familia=alvo.familia or alvo.slug,
+        card=alvo.card or pedido.card or "",
+        sha=sha_efetivo,
+        sha_main=sha_main,
+        sha_anterior=alvo.sha_anterior,
+    )
+
+
+def _enriquecer_alvo_release(
+    alvo: AlvoVerificado,
+    pedido: PedidoVerificacao,
+) -> AlvoVerificado:
+    sha_efetivo = alvo.sha or (alvo.versao if _RE_SHA.fullmatch(alvo.versao) else "")
+    sha_main = alvo.sha_main or pedido.sha_main or _resolver_sha_main(alvo.raiz)
+    return AlvoVerificado(
+        chave=alvo.chave,
+        classe=alvo.classe,
+        slug=alvo.slug,
+        versao=alvo.versao,
+        raiz=alvo.raiz,
+        caminho=alvo.caminho,
+        texto=alvo.texto,
+        familia=alvo.familia,
         card=alvo.card or pedido.card or "",
         sha=sha_efetivo,
         sha_main=sha_main,
@@ -293,5 +448,7 @@ def carregar_alvos(
             )
         if classe_alvo == "repositorio":
             alvo = _enriquecer_alvo_repositorio(alvo, pedido)
+        elif classe_alvo == "release":
+            alvo = _enriquecer_alvo_release(alvo, pedido)
         alvos.append(alvo)
     return tuple(alvos)

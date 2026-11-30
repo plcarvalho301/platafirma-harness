@@ -941,3 +941,232 @@ def test_saida_5_por_prazo_preserva_vereditos_ja_julgados_em_stdout():
     assert len(dados["itens"]) == 1
     assert dados["itens"][0]["alvo"] == "politica:0011"
     assert dados["itens"][0]["resultado"] == "sim"
+
+
+def _criar_arvore_release_com_bare(tmp_path: Path, familia: str) -> tuple[Path, Path, str, str]:
+    ident = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    origem = tmp_path / "origem"
+    origem.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=origem, check=True, env=ident, timeout=15)
+    (origem / "app.py").write_text("VERSAO = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=origem, check=True, env=ident, timeout=15)
+    subprocess.run(["git", "commit", "-q", "-m", "base: v1"], cwd=origem, check=True, env=ident, timeout=15)
+    sha_ant = subprocess.check_output(["git", "-C", str(origem), "rev-parse", "HEAD"], text=True).strip()
+
+    (origem / "app.py").write_text("VERSAO = 2\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=origem, check=True, env=ident, timeout=15)
+    subprocess.run(["git", "commit", "-q", "-m", "feat: v2 (#4511)"], cwd=origem, check=True, env=ident, timeout=15)
+    sha_novo = subprocess.check_output(["git", "-C", str(origem), "rev-parse", "HEAD"], text=True).strip()
+
+    rel_raiz = tmp_path / "release_raiz"
+    dir_fam = rel_raiz / familia
+    dir_fam.mkdir(parents=True)
+    subprocess.run(
+        ["git", "clone", "--bare", "--quiet", str(origem), str(dir_fam / ".repo.git")],
+        check=True,
+        timeout=15,
+    )
+    arv_ant = dir_fam / sha_ant
+    arv_ant.mkdir()
+    (arv_ant / "app.py").write_text("VERSAO = 1\n", encoding="utf-8")
+    (dir_fam / "current").symlink_to(arv_ant)
+
+    arv_nova = dir_fam / sha_novo
+    arv_nova.mkdir()
+    (arv_nova / "app.py").write_text("VERSAO = 2\n", encoding="utf-8")
+    return rel_raiz, arv_nova, sha_ant, sha_novo
+
+
+def test_resolver_alvo_release_e_repasse_ao_lint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    rel_raiz, arv_nova, sha_ant, sha_novo = _criar_arvore_release_com_bare(tmp_path, "platafirma-harness")
+    proj = rel_raiz / "projecoes" / "current"
+    proj.mkdir(parents=True)
+    (proj / "familias.json").write_text(
+        json.dumps({"familias": {"platafirma-harness": "git://local"}}),
+        encoding="utf-8",
+    )
+    (proj / "stacks.json").write_text(
+        json.dumps(
+            {
+                "procedencia": {"versao_formato": 1},
+                "stacks": [{"slug": "verbos", "repo": "platafirma-harness"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PF_RELEASE_RAIZ", str(rel_raiz))
+    monkeypatch.delenv("PF_PROJECOES_DIR", raising=False)
+    monkeypatch.delenv("PLATAFIRMA_FAMILIAS", raising=False)
+    monkeypatch.delenv("PLATAFIRMA_TOPOLOGIA", raising=False)
+
+    recebidos: list[AlvoLint] = []
+
+    def lint_captura(_reguas: Sequence[str], alvos: Sequence[AlvoLint], *, prazo_s: float = 60.0):
+        recebidos.extend(alvos)
+        return tuple(
+            VereditoLint(
+                alvo=a.chave,
+                resultado="sim",
+                constatacao="conforme",
+                modo="enquadrou",
+                apontamentos=(),
+                nao_julgados=(),
+                motor=SERVICO_LINT,
+                versao_servico="sha-teste",
+            )
+            for a in alvos
+        )
+
+    vista = VistaVerificar(
+        verbos_aceitam=frozenset({"ops"}),
+        alcance_por_verbo={"ops": frozenset({"release", "repositorio", "componente", "stack", "servico"})},
+    )
+    reguas = {
+        "gabarito:release": ReguaFicha(
+            chave="gabarito:release",
+            forma="gabarito",
+            sobre=("release", "servico", "stack"),
+            contra_o_que="construcao",
+            garantido_por=SERVICO_LINT,
+            versao="1",
+        )
+    }
+    amb = AmbienteVerificacao(
+        vista=vista,
+        fichario=DubleFichario(reguas=reguas),
+        executor_lint=lint_captura,
+        leitor_arvore=verificador._leitor_arvore_padrao,
+    )
+    chave = f"release:verbos:{sha_novo[:7]}"
+    rc, stdout, stderr = _rodar(
+        "ops",
+        ["arvore-da-release", chave, "--regua", "gabarito:release", "--json"],
+        amb,
+    )
+    assert rc == 0, stderr
+    assert stderr == ""
+    assert json.loads(stdout)["veredito"]["resultado"] == "sim"
+    assert len(recebidos) == 1
+    alvo_l = recebidos[0]
+    assert alvo_l.chave == chave
+    assert alvo_l.familia == "platafirma-harness"
+    assert alvo_l.raiz == arv_nova.resolve()
+    assert alvo_l.sha == sha_novo
+    assert alvo_l.sha_main == sha_novo
+    assert alvo_l.sha_anterior == sha_ant
+
+    rc_inex, _out2, stderr2 = _rodar(
+        "ops",
+        ["arvore-da-release", "release:verbos:deadbee", "--regua", "gabarito:release", "--json"],
+        amb,
+    )
+    assert rc_inex == 1
+    assert _ler_recusa_stderr(stderr2)["codigo"] == "alvo-inexistente"
+
+
+def test_leitor_git_real_suporta_espelho_bare_em_arvore_imutavel(tmp_path: Path):
+    from _lint.servico import _LeitorGitReal
+
+    _rel_raiz, arv_nova, sha_ant, sha_novo = _criar_arvore_release_com_bare(tmp_path, "platafirma-harness")
+    assert not (arv_nova / ".git").exists()
+
+    leitor = _LeitorGitReal(arv_nova)
+    assert leitor.e_ancestral(sha_ant, sha_novo) is True
+    assert leitor.e_ancestral(sha_novo, "main") is True
+    assert list(leitor.arquivos_alterados(sha_ant, sha_novo)) == ["app.py"]
+    msgs = list(leitor.mensagens(sha_ant, sha_novo))
+    assert len(msgs) == 1 and "#4511" in msgs[0][1]
+    assert leitor.conteudo(sha_ant, "app.py") == "VERSAO = 1\n"
+
+
+def test_leitor_fichario_real_normaliza_valkey_escapes_e_falha_fechado(tmp_path: Path):
+    from _lint.esteira import FonteIndisponivel
+    from _lint.servico import _LeitorFicharioReal
+
+    sha_alvo = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+
+    class _ValkeyMemoria:
+        def __init__(self, dados: dict[str, str]) -> None:
+            self._dados = dados
+
+        def scan_iter(self, match: str = "*"):
+            assert "veredito" in match
+            return iter(self._dados.keys())
+
+        def get(self, chave: str) -> str | None:
+            return self._dados.get(chave)
+
+    class _ValkeyQuebrado:
+        def scan_iter(self, match: str = "*"):
+            raise ConnectionError("valkey fora")
+
+    vk = _ValkeyMemoria(
+        {
+            f"ti:veredito:repositorio:platafirma-harness@{sha_alvo[:7]}|servico:harness:lint@abc|gabarito:admissao@rev1|casa/harness": json.dumps(
+                {
+                    "chave": f"repositorio:platafirma-harness@{sha_alvo[:7]}|servico:harness:lint@abc|gabarito:admissao@rev1|casa/harness",
+                    "alvo": "repositorio:platafirma-harness",
+                    "resultado": "nao-sei",
+                    "marca_catraca": {"itens": ["AD3"], "data_fim": "2026-12-31"},
+                }
+            ),
+            "ti:veredito:repositorio:platafirma-harness@9999999|servico:harness:lint@abc|gabarito:subida@rev1|casa/harness": json.dumps(
+                {
+                    "chave": "repositorio:platafirma-harness@9999999|servico:harness:lint@abc|gabarito:subida@rev1|casa/harness",
+                    "alvo": "repositorio:platafirma-harness",
+                    "resultado": "sim",
+                }
+            ),
+        }
+    )
+    arq_esc = tmp_path / "escapes-do-dono.jsonl"
+    arq_esc.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "evento": "escape-do-dono",
+                        "guarda": "guarda-subida",
+                        "quadrupla": f"repositorio:platafirma-harness@{sha_alvo[:7]}|servico:harness:lint@abc|gabarito:subida@rev1|casa/harness",
+                        "motivo": "contorno autorizado na conta do agente",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "evento": "escape-do-dono",
+                        "guarda": "guarda-admissao",
+                        "familia": "platafirma-harness",
+                        "sha": sha_alvo,
+                        "motivo": "",
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    leitor = _LeitorFicharioReal(valkey=vk, arquivo_escapes=arq_esc)
+    vereditos = leitor.vereditos("platafirma-harness", sha_alvo)
+    assert len(vereditos) == 1
+    assert vereditos[0]["data_fim"] == "2026-12-31"
+    assert "admissao" in vereditos[0]["regua"]
+
+    decisoes = leitor.decisoes_do_dono("platafirma-harness", sha_alvo)
+    assert len(decisoes) == 1
+    assert decisoes[0]["tipo"] == "escape-do-dono"
+    assert decisoes[0]["guarda"] == "guarda-subida"
+
+    with pytest.raises(FonteIndisponivel):
+        _LeitorFicharioReal(valkey=_ValkeyQuebrado()).vereditos("platafirma-harness", sha_alvo)
+
+    arq_corrompido = tmp_path / "escapes-corrompido.jsonl"
+    arq_corrompido.write_text("{nao-e-json\n", encoding="utf-8")
+    with pytest.raises(FonteIndisponivel):
+        _LeitorFicharioReal(arquivo_escapes=arq_corrompido).decisoes_do_dono("platafirma-harness", sha_alvo)

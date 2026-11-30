@@ -401,16 +401,34 @@ def _adaptar_acervo(regua: _ReguaResolvida, _alvo: AlvoLint, _raiz: Path) -> _Re
 
 
 class _LeitorGitReal:
-    """Leitor git real sobre a raiz da árvore (usado quando nenhum dublê é injetado)."""
+    """Leitor git real sobre a raiz da árvore ou espelho bare `raiz.parent/.repo.git`."""
 
     def __init__(self, raiz: Path) -> None:
         self._raiz = raiz
+        self._git_dir = self._resolver_git_dir(raiz)
+
+    @staticmethod
+    def _resolver_git_dir(raiz: Path) -> Path | None:
+        if (raiz / ".git").exists():
+            return None
+        if (raiz / "HEAD").is_file():
+            return raiz
+        espelho = raiz.parent / ".repo.git"
+        if espelho.is_dir() and (espelho / "HEAD").is_file():
+            return espelho
+        return None
 
     def _rodar(self, *args: str) -> subprocess.CompletedProcess[str]:
+        cmd = (
+            ["git", "--git-dir", str(self._git_dir), *args]
+            if self._git_dir is not None
+            else ["git", *args]
+        )
+        cwd = self._git_dir if self._git_dir is not None else self._raiz
         try:
             return subprocess.run(
-                ["git", *args],
-                cwd=self._raiz,
+                cmd,
+                cwd=cwd,
                 capture_output=True,
                 text=True,
                 timeout=_PRAZO_GIT_S,
@@ -481,8 +499,127 @@ class _LeitorRastreadorReal:
         return str(item.get("descricao") or item.get("corpo") or "")
 
 
+_ARQUIVO_ESCAPES_PADRAO = "escapes-do-dono.jsonl"
+_MIN_LEN_SHA_PREFIXO = 7
+_TIMEOUT_VALKEY_LEITURA_S = 0.5
+_TIMEOUT_VALKEY_CONEXAO_S = 0.1
+_PARTES_CHAVE_MIN_REGUA = 3
+
+
+def _sha_corresponde(candidato: str, alvo_sha: str) -> bool:
+    c = candidato.strip().lower()
+    a = alvo_sha.strip().lower()
+    if not c or not a:
+        return False
+    if c == a:
+        return True
+    if min(len(c), len(a)) < _MIN_LEN_SHA_PREFIXO:
+        return False
+    return a.startswith(c) or c.startswith(a)
+
+
+def _partes_chave_veredito(chave: str) -> tuple[str, str, str, str]:
+    limpa = chave.strip()
+    if "veredito:" in limpa:
+        limpa = limpa.split("veredito:", 1)[1]
+    partes = limpa.split("|")
+    alvo_ref = partes[0].strip() if partes else ""
+    serv_ref = partes[1].strip() if len(partes) > 1 else ""
+    reguas_ref = partes[2].strip() if len(partes) >= _PARTES_CHAVE_MIN_REGUA else ""
+    alvo_parte, _, versao_parte = alvo_ref.partition("@")
+    return alvo_parte.strip(), versao_parte.strip(), serv_ref, reguas_ref
+
+
+def _registro_casa_familia_sha(reg: Mapping[str, Any], familia: str, sha: str) -> bool:
+    chave_ref = str(reg.get("chave") or reg.get("quadrupla") or reg.get("veredito_chave") or "")
+    alvo_parte, versao_parte, _, _ = _partes_chave_veredito(chave_ref)
+    alvo = str(reg.get("alvo") or alvo_parte).strip()
+    fam_reg = str(reg.get("familia") or "").strip()
+    sha_reg = str(reg.get("sha") or versao_parte).strip()
+    if not sha_reg and alvo.startswith("release:"):
+        partes_r = alvo.split(":")
+        if len(partes_r) >= _PARTES_CHAVE_MIN_REGUA:
+            sha_reg = partes_r[2].strip()
+    if not _sha_corresponde(sha_reg, sha):
+        return False
+    if fam_reg:
+        return fam_reg == familia
+    if alvo in (familia, f"repositorio:{familia}") or alvo_parte in (familia, f"repositorio:{familia}"):
+        return True
+    if alvo.startswith("release:"):
+        stack_slug = alvo.split(":", 2)[1].strip()
+        return stack_slug == familia or f"platafirma-{stack_slug}" == familia
+    return False
+
+
+def _normalizar_veredito_valkey(reg: Mapping[str, Any]) -> dict[str, Any]:
+    norm = dict(reg)
+    marca = norm.get("marca_catraca")
+    if isinstance(marca, Mapping) and not norm.get("data_fim"):
+        data_fim = str(marca.get("data_fim") or "").strip()
+        if data_fim:
+            norm["data_fim"] = data_fim
+    if not (norm.get("guarda") or norm.get("regua") or norm.get("quesito")):
+        _, _, serv_ref, reguas_ref = _partes_chave_veredito(str(norm.get("chave") or ""))
+        if reguas_ref:
+            norm["regua"] = reguas_ref
+            if "cobertura" in reguas_ref.lower() and "suite-de-testes" in serv_ref.lower():
+                norm["guarda"] = "sincronizacao"
+    return norm
+
+
+def _normalizar_decisao_escape(reg: Mapping[str, Any]) -> dict[str, Any] | None:
+    norm = dict(reg)
+    evento = str(norm.get("evento") or "").strip().lower()
+    if evento == "escape-do-dono":
+        if not str(norm.get("motivo") or "").strip():
+            return None
+        if not norm.get("tipo"):
+            norm["tipo"] = "escape-do-dono"
+        if not norm.get("guarda") and norm.get("guarda_id"):
+            norm["guarda"] = str(norm["guarda_id"]).strip()
+    return norm
+
+
 class _LeitorFicharioReal:
     """Leitor real do fichário sobre o leitor único (sem segredos nem escrita)."""
+
+    def __init__(
+        self,
+        *,
+        valkey: Any | None = None,
+        arquivo_escapes: Path | None = None,
+        instancia_dir: Path | None = None,
+    ) -> None:
+        self._valkey = valkey
+        self._arquivo_escapes = arquivo_escapes
+        self._instancia_dir = instancia_dir
+
+    def _obter_valkey(self) -> Any:
+        if self._valkey is not None:
+            return self._valkey
+        try:
+            import redis
+        except ImportError as exc:
+            raise FonteIndisponivel(f"cliente redis/valkey ausente: {exc}") from exc
+        host = os.environ.get("FILA_REDIS_HOST", "127.0.0.1")
+        porta = int(os.environ.get("FILA_REDIS_PORT", "6379"))
+        return redis.Redis(
+            host=host,
+            port=porta,
+            decode_responses=True,
+            socket_timeout=_TIMEOUT_VALKEY_LEITURA_S,
+            socket_connect_timeout=_TIMEOUT_VALKEY_CONEXAO_S,
+        )
+
+    def _caminho_escapes(self) -> Path:
+        if self._arquivo_escapes is not None:
+            return self._arquivo_escapes
+        env_reg = (os.environ.get("PF_ESCAPE_REGISTRO") or "").strip()
+        if env_reg:
+            return Path(env_reg)
+        inst = self._instancia_dir or Path(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"))
+        return inst / "var" / "esteira" / _ARQUIVO_ESCAPES_PADRAO
 
     def ficha(self, chave: str) -> Mapping[str, Any] | None:
         try:
@@ -536,11 +673,61 @@ class _LeitorFicharioReal:
         except (_RecusaLeitura, OSError) as exc:
             raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
 
-    def vereditos(self, _familia: str, _sha: str) -> Sequence[Mapping[str, Any]]:
-        return ()
+    def vereditos(self, familia: str, sha: str) -> Sequence[Mapping[str, Any]]:
+        """Lê vereditos da família/revisão no Valkey e projeta `marca_catraca.data_fim`."""
+        try:
+            cli = self._obter_valkey()
+            chaves = list(cli.scan_iter(match="*veredito:*"))
+        except FonteIndisponivel:
+            raise
+        except Exception as exc:  # noqa: BLE001 — fail closed: falha de leitura vira FonteIndisponivel
+            raise FonteIndisponivel(f"valkey indisponível ao ler vereditos: {exc}") from exc
 
-    def decisoes_do_dono(self, _familia: str, _sha: str) -> Sequence[Mapping[str, Any]]:
-        return ()
+        saida: list[Mapping[str, Any]] = []
+        for chave_vk in chaves:
+            try:
+                bruto = cli.get(chave_vk)
+            except Exception as exc:  # noqa: BLE001 — fail closed na leitura de cada chave
+                raise FonteIndisponivel(f"valkey falhou ao ler '{chave_vk}': {exc}") from exc
+            if bruto is None:
+                continue
+            try:
+                reg = json.loads(bruto) if isinstance(bruto, str) else bruto
+            except ValueError as exc:
+                raise FonteIndisponivel(f"veredito corrompido no Valkey em '{chave_vk}': {exc}") from exc
+            if not isinstance(reg, Mapping):
+                raise FonteIndisponivel(f"veredito inesperado no Valkey em '{chave_vk}'")
+            if _registro_casa_familia_sha(reg, familia, sha):
+                saida.append(_normalizar_veredito_valkey(reg))
+        return tuple(saida)
+
+    def decisoes_do_dono(self, familia: str, sha: str) -> Sequence[Mapping[str, Any]]:
+        """Lê escapes e decisões gravados em `escapes-do-dono.jsonl` (fail closed se ilegível)."""
+        arq = self._caminho_escapes()
+        if not arq.exists():
+            return ()
+        try:
+            linhas = arq.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise FonteIndisponivel(f"registro de escapes ilegível em {arq}: {exc}") from exc
+
+        saida: list[Mapping[str, Any]] = []
+        for lineno, linha in enumerate(linhas, 1):
+            txt = linha.strip()
+            if not txt:
+                continue
+            try:
+                reg = json.loads(txt)
+            except ValueError as exc:
+                raise FonteIndisponivel(f"linha {lineno} inválida em {arq}: {exc}") from exc
+            if not isinstance(reg, Mapping):
+                raise FonteIndisponivel(f"linha {lineno} fora de objeto JSON em {arq}")
+            if not _registro_casa_familia_sha(reg, familia, sha):
+                continue
+            norm = _normalizar_decisao_escape(reg)
+            if norm is not None:
+                saida.append(norm)
+        return tuple(saida)
 
 
 def _adaptar_esteira(

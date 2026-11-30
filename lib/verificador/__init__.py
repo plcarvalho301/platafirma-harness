@@ -34,6 +34,7 @@ from .conteudos import (
     FicharioBanco,
     carregar_alvos,
     extrair_arvore_limpa,
+    leitor_arvore_release,
     traduzir_recusa_retrato,
 )
 from .executores import executar_gabarito, executar_teste
@@ -312,6 +313,8 @@ def _leitor_arvore_padrao(
     pilha: ExitStack | None = None,
 ) -> AlvoVerificado | None:
     classe, _, slug = chave.partition(":")
+    if classe == "release" and slug:
+        return leitor_arvore_release(chave, substrato)
     if classe == "repositorio" and slug:
         revisao = substrato.removeprefix("revisao:") if substrato and substrato.startswith("revisao:") else None
         raiz, versao = _resolver_arvore_repositorio(slug, revisao, pilha=pilha)
