@@ -158,7 +158,7 @@ class ContextoChamadaDev:
     passes: Passes | None = None
     arquivos_sessao: Any = None
     arvore: Path | None = None
-    usar_escritor: bool = True
+    usar_escritor: bool = False
     usar_adaptadores: bool = True
 
 

@@ -20,3 +20,4 @@ test_acervo_casa_release.py | bin/acervo bin/_acervo/casa lib/raizes.py
 # fora: test_dev_bancada.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dev_caminho.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dev_saneamento.py — portão da chave harness em controle/tests/VERDES
+# fora: test_dt_1525_conferir_daemons.py — portão da chave harness em controle/tests/VERDES

@@ -4303,7 +4303,7 @@ def conferir_escritor(
         resp = consultar_saude(sock_alvo, timeout_s=2.0)
         if resp.get("ok"):
             itens.append(("soquete saude", resultado.conforme()))
-            rel_escritor = str(resp.get("release") or "").strip()
+            rel_escritor = _extrair_sha_daemon(resp) or str(resp.get("release") or "").strip()
             sha_current = _Path(os.path.realpath(str(alvo_rev_rel))).name if alvo_rev_rel.exists() else ""
             if sha_current and rel_escritor and rel_escritor != "local":
                 if (

@@ -13,6 +13,7 @@
 # uv.lock, requirements, pyproject (bin/teste, RAIO_TOTAL; #3535). Linha que entra ou muda nesta
 # lista roda no mesmo push, sozinha.
 tests/test_contrato_conferir.py | bin/conferir bin/_conferir/** bin/_release/conferir/** skills/**
+testes/test_dt_1525_conferir_daemons.py | bin/_release/conferir/conferir.py
 tests/test_contrato_infra.py | bin/conferir bin/infra bin/_infra/** bin/_release/**
 tests/test_contrato_repo_bancada.py | bin/repo bin/dev lib/dev/**
 tests/test_contrato_repo_veredito.py | bin/repo bin/dev lib/dev/** hooks/pre-push

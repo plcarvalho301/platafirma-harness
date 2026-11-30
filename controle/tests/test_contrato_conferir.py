@@ -71,6 +71,7 @@ def test_servico_json_divergente(monkeypatch, capsys):
         "config_files": "", "env": {}, "started_at": "2026-09-20T10:00:00Z",
     }
     monkeypatch.setattr(conferir, "containers", lambda alvo: [container])
+    monkeypatch.setattr(conferir, "conferir_daemons_leitor_escritor", lambda alvo=None: [])
     monkeypatch.setattr(conferir, "git_estado", lambda caminho: None)
     monkeypatch.setattr(conferir, "env_declarado", lambda c: ({"FOO": "bar"}, None))
     monkeypatch.setattr(conferir, "_sha_release", lambda: "abc1234")
@@ -100,6 +101,7 @@ def test_servico_json_indeterminavel_quando_compose_nao_renderiza(monkeypatch, c
     }
     monkeypatch.setattr(conferir, "DEPLOY", "/opt/platafirma/deploy")
     monkeypatch.setattr(conferir, "containers", lambda alvo: [container])
+    monkeypatch.setattr(conferir, "conferir_daemons_leitor_escritor", lambda alvo=None: [])
     monkeypatch.setattr(conferir, "git_estado", lambda caminho: None)
     monkeypatch.setattr(conferir, "env_declarado", lambda c: (None, "docker compose config falhou"))
     monkeypatch.setattr(conferir, "_sha_release", lambda: "abc1234")

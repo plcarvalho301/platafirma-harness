@@ -293,7 +293,7 @@ class ConfigBancada:
     git_bin: str = "git"
     env: Mapping[str, str] | None = None
     timeout_git_s: int = _TIMEOUT_GIT_PADRAO_S
-    usar_escritor: bool = True
+    usar_escritor: bool = False
 
 
 @dataclass(frozen=True, slots=True)
