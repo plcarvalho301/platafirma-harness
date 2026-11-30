@@ -19,12 +19,14 @@ for p in (LIB, RAIZ / "bin"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from seg_fichas import main as seg_fichas_main  # noqa: E402
-from suite.esteira import DubleExecutorIsolado  # noqa: E402
-from verificador import (  # noqa: E402
+from seg_fichas import main as seg_fichas_main
+from suite.esteira import DubleExecutorIsolado
+from verificador import (
     AlvoVerificado,
     AmbienteVerificacao,
     VistaVerificar,
+)
+from verificador import (
     executar as verificador_executar,
 )
 
@@ -64,12 +66,20 @@ def test_dt1577_seg_segredo_fichar_cria_troca_ensaia_e_recusa_valor() -> None:
             versao: str | None,
             pedido_id: str,
             origem: str = "",
-            *,
-            classe: str | None = None,
-            chave: str | None = None,
+            **kw: Any,
         ) -> Any:
+            del texto
             chamadas.append(
-                ("trocar", {"versao": versao, "pedido": pedido_id, "origem": origem, "classe": classe, "chave": chave})
+                (
+                    "trocar",
+                    {
+                        "versao": versao,
+                        "pedido": pedido_id,
+                        "origem": origem,
+                        "classe": kw.get("classe"),
+                        "chave": kw.get("chave"),
+                    },
+                )
             )
             return SimpleNamespace(
                 status=200,
@@ -171,7 +181,14 @@ def test_dt1579_repo_sincronizar_e_pr_apontam_dev_sem_esteira_ausente(tmp_path: 
         ["pr-abrir", "platafirma-harness@4500"],
         ["pr-revisar", "platafirma-harness@4500"],
     ):
-        proc = subprocess.run([str(repo_bin), *argv], env=env, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            [str(repo_bin), *argv],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
         assert proc.returncode == 2, (argv, proc.stderr)
         err_obj = json.loads([ln for ln in proc.stderr.splitlines() if ln.strip()][-1])["erro"]
         assert err_obj["codigo"] == "variante-em-escrita"

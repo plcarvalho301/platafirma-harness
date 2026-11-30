@@ -200,33 +200,11 @@ def executar_promocao_suite(
         ) from exc
 
     jurado_cob = _construir_jurado_cobertura_promocao(alvo, familia, sha, ambiente)
-    opcoes = OpcoesExecucaoTeste(
-        alvo=alvo.chave,
-        executor_isolado=ambiente.executor_isolado,
-        prazo_s=ambiente.prazo_s,
-        ficha_confirmada=True,
-        versao_alvo=sha or alvo.versao,
-        gravador_contexto=ambiente.gravador_contexto,
-        sujeito=ambiente.sujeito,
-        sessao=ambiente.sessao,
-        ambiente=ambiente.ambiente_chave,
-        sonda_entidade=ambiente.sonda_entidade,
-    )
+    opcoes = _montar_opcoes_suite(alvo, sha, ambiente)
     try:
         laudo = julgar_laudo(chaves_fichas, raiz, opcoes=opcoes, jurado_cobertura=jurado_cob)
     except ErroLaudoSuite as exc:
-        recusa = Recusa(
-            exc.saida,
-            exc.codigo,
-            onde="suite-de-testes",
-            recebido=alvo.chave,
-            regra=_REGRA_TESTE,
-            cura=exc.detalhe,
-        )
-        if exc.saida == _SAIDA_INDETERMINAVEL and exc.vereditos_parciais:
-            parciais = tuple(_traduzir_veredito_teste(v) for v in exc.vereditos_parciais)
-            raise ErroVerificacaoParcial(recusa, parciais) from exc
-        raise recusa from exc
+        _levantar_erro_laudo(exc, alvo)
 
     itens = tuple(_traduzir_veredito_teste(v) for v in laudo.vereditos)
     apontamentos = tuple(ap for item in itens for ap in item.apontamentos) + traduzir_apontamentos(
@@ -298,6 +276,40 @@ def _arquivos_mudados_repositorio(alvo: AlvoVerificado, raiz: Path) -> tuple[str
     return tuple(ln.strip() for ln in proc.stdout.splitlines() if ln.strip())
 
 
+def _montar_opcoes_suite(
+    alvo: AlvoVerificado,
+    sha: str,
+    ambiente: AmbienteVerificacao,
+) -> OpcoesExecucaoTeste:
+    return OpcoesExecucaoTeste(
+        alvo=alvo.chave,
+        executor_isolado=ambiente.executor_isolado,
+        prazo_s=ambiente.prazo_s,
+        ficha_confirmada=True,
+        versao_alvo=sha or alvo.versao,
+        gravador_contexto=ambiente.gravador_contexto,
+        sujeito=ambiente.sujeito,
+        sessao=ambiente.sessao,
+        ambiente=ambiente.ambiente_chave,
+        sonda_entidade=ambiente.sonda_entidade,
+    )
+
+
+def _levantar_erro_laudo(exc: ErroLaudoSuite, alvo: AlvoVerificado) -> Any:
+    recusa = Recusa(
+        exc.saida,
+        exc.codigo,
+        onde="suite-de-testes",
+        recebido=alvo.chave,
+        regra=_REGRA_TESTE,
+        cura=exc.detalhe,
+    )
+    if exc.saida == _SAIDA_INDETERMINAVEL and exc.vereditos_parciais:
+        parciais = tuple(_traduzir_veredito_teste(v) for v in exc.vereditos_parciais)
+        raise ErroVerificacaoParcial(recusa, parciais) from exc
+    raise recusa from exc
+
+
 def _laudo_para_veredito_suite(
     laudo: Any,
     alvo: AlvoVerificado,
@@ -346,18 +358,7 @@ def executar_suite_repositorio(
     raiz = _raiz_do_alvo(alvo)
     regua_chave = regua_casada.chaves[0]
     sha = (alvo.sha or alvo.versao or "").strip()
-    opcoes = OpcoesExecucaoTeste(
-        alvo=alvo.chave,
-        executor_isolado=ambiente.executor_isolado,
-        prazo_s=ambiente.prazo_s,
-        ficha_confirmada=True,
-        versao_alvo=sha or alvo.versao,
-        gravador_contexto=ambiente.gravador_contexto,
-        sujeito=ambiente.sujeito,
-        sessao=ambiente.sessao,
-        ambiente=ambiente.ambiente_chave,
-        sonda_entidade=ambiente.sonda_entidade,
-    )
+    opcoes = _montar_opcoes_suite(alvo, sha, ambiente)
     try:
         if regua_chave == "suite:subida":
             paciencia_padrao = resolver_paciencia("subida") or 900.0
@@ -400,18 +401,7 @@ def executar_suite_repositorio(
                 )
             laudo = julgar_laudo(chaves_fichas, raiz, opcoes=opcoes)
     except ErroLaudoSuite as exc:
-        recusa = Recusa(
-            exc.saida,
-            exc.codigo,
-            onde="suite-de-testes",
-            recebido=alvo.chave,
-            regra=_REGRA_TESTE,
-            cura=exc.detalhe,
-        )
-        if exc.saida == _SAIDA_INDETERMINAVEL and exc.vereditos_parciais:
-            parciais = tuple(_traduzir_veredito_teste(v) for v in exc.vereditos_parciais)
-            raise ErroVerificacaoParcial(recusa, parciais) from exc
-        raise recusa from exc
+        _levantar_erro_laudo(exc, alvo)
 
     return _laudo_para_veredito_suite(laudo, alvo, regua_chave, sha, ambiente)
 

@@ -350,6 +350,59 @@ def _validar_ficha_segredo(
     return chave or "segredo:lote"
 
 
+def _validar_doc_segredo(doc: Any, *, forma: str) -> list[str]:
+    if not isinstance(doc, Mapping):
+        raise Recusa(
+            2,
+            "yaml-invalido",
+            onde="yaml",
+            recebido=type(doc).__name__,
+            regra=_REGRA_FICHAR,
+            cura="cada documento YAML deve ser um mapeamento de ficha segredo — corrija e tente novamente",
+            proximo=f"seg segredo fichar {forma} -",
+        )
+    if any(k in doc for k in _SECOES_CATALOGO):
+        raise Recusa(
+            2,
+            "classe-fora-do-verbo",
+            onde="yaml",
+            recebido="catalogo",
+            regra="seg segredo fichar grava exclusivamente fichas da classe segredo",
+            cura="use 'casa' para alterar o catálogo — corrija e tente novamente",
+            proximo=f"casa {forma} -",
+        )
+    classe_env = str(doc.get("classe") or "").strip() or None
+    if classe_env is not None and classe_env != "segredo":
+        raise Recusa(
+            2,
+            "classe-fora-do-verbo",
+            onde="classe",
+            recebido=classe_env,
+            regra="seg segredo fichar grava exclusivamente fichas da classe segredo",
+            cura="use 'casa' para gravar fichas de outras classes — corrija e tente novamente",
+            proximo=f"casa {forma} -",
+        )
+    fichas = doc.get("fichas")
+    if isinstance(fichas, list):
+        chaves: list[str] = []
+        for item in fichas:
+            if not isinstance(item, Mapping):
+                raise Recusa(
+                    2,
+                    "yaml-invalido",
+                    onde="fichas",
+                    recebido=type(item).__name__,
+                    regra=_REGRA_FICHAR,
+                    cura="cada item em fichas deve ser um objeto YAML — corrija e tente novamente",
+                    proximo=f"seg segredo fichar {forma} -",
+                )
+            chaves.append(_validar_ficha_segredo(item, classe_env, forma))
+        return chaves
+    if "chave" in doc or "classe" in doc:
+        return [_validar_ficha_segredo(doc, classe_env, forma)]
+    return []
+
+
 def validar_yaml_segredo(texto: str, *, forma: str) -> list[str]:
     """Valida o YAML de metadados de `segredo` antes do envio à Olaria."""
     if not texto or not texto.strip():
@@ -387,53 +440,7 @@ def validar_yaml_segredo(texto: str, *, forma: str) -> list[str]:
 
     chaves: list[str] = []
     for doc in docs:
-        if not isinstance(doc, Mapping):
-            raise Recusa(
-                2,
-                "yaml-invalido",
-                onde="yaml",
-                recebido=type(doc).__name__,
-                regra=_REGRA_FICHAR,
-                cura="cada documento YAML deve ser um mapeamento de ficha segredo — corrija e tente novamente",
-                proximo=f"seg segredo fichar {forma} -",
-            )
-        if any(k in doc for k in _SECOES_CATALOGO):
-            raise Recusa(
-                2,
-                "classe-fora-do-verbo",
-                onde="yaml",
-                recebido="catalogo",
-                regra="seg segredo fichar grava exclusivamente fichas da classe segredo",
-                cura="use 'casa' para alterar o catálogo — corrija e tente novamente",
-                proximo=f"casa {forma} -",
-            )
-        classe_env = str(doc.get("classe") or "").strip() or None
-        if classe_env is not None and classe_env != "segredo":
-            raise Recusa(
-                2,
-                "classe-fora-do-verbo",
-                onde="classe",
-                recebido=classe_env,
-                regra="seg segredo fichar grava exclusivamente fichas da classe segredo",
-                cura="use 'casa' para gravar fichas de outras classes — corrija e tente novamente",
-                proximo=f"casa {forma} -",
-            )
-        fichas = doc.get("fichas")
-        if isinstance(fichas, list):
-            for item in fichas:
-                if not isinstance(item, Mapping):
-                    raise Recusa(
-                        2,
-                        "yaml-invalido",
-                        onde="fichas",
-                        recebido=type(item).__name__,
-                        regra=_REGRA_FICHAR,
-                        cura="cada item em fichas deve ser um objeto YAML — corrija e tente novamente",
-                        proximo=f"seg segredo fichar {forma} -",
-                    )
-                chaves.append(_validar_ficha_segredo(item, classe_env, forma))
-        elif "chave" in doc or "classe" in doc:
-            chaves.append(_validar_ficha_segredo(doc, classe_env, forma))
+        chaves.extend(_validar_doc_segredo(doc, forma=forma))
 
     if not chaves:
         raise Recusa(
@@ -448,8 +455,8 @@ def validar_yaml_segredo(texto: str, *, forma: str) -> list[str]:
     return chaves
 
 
-def _e_entrada_yaml(token: str) -> bool:
-    return token == "-" or token.endswith((".yaml", ".yml"))
+def _e_entrada_yaml(arg: str) -> bool:
+    return arg == "-" or arg.endswith((".yaml", ".yml"))
 
 
 def _parsear_flags_fichar(args: Sequence[str]) -> tuple[list[str], str | None, bool]:
