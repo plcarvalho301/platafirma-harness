@@ -96,8 +96,15 @@ def _validar_unidade_e_compatibilidade(
         )
     plano = next(iter(planos))
 
+    _classes_em_repositorio = frozenset({"repositorio", "componente", "servico", "stack", "tela"})
     for regua in reguas:
-        if regua.sobre and not fichario.linhagem_compativel(classe_alvo, regua.sobre):
+        if not regua.sobre:
+            continue
+        classes_sobre = tuple(s.split(":", 1)[0] if ":" in s else s for s in regua.sobre)
+        compativel = fichario.linhagem_compativel(classe_alvo, classes_sobre)
+        if not compativel and regua.forma == "teste" and classe_alvo == "repositorio":
+            compativel = any(c in _classes_em_repositorio for c in classes_sobre)
+        if not compativel:
             raise Recusa(
                 2,
                 "regua-incompativel",
