@@ -505,7 +505,12 @@ def test_guarda_aprovada_segue_para_base_com_sha_sincronizado(tmp_path: Path) ->
         fichario=_fichario_componente_coberto(),
     )
 
-    assert proc.returncode == SAIDA_OK, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    erro_dbg = (_decodificar_saida(proc).get("erro") or {})
+    assert proc.returncode == SAIDA_OK, (
+        f"rc={proc.returncode} codigo={erro_dbg.get('codigo')} "
+        f"onde={erro_dbg.get('onde')} recebido={erro_dbg.get('recebido')} "
+        f"cura={erro_dbg.get('cura')}"
+    )
     atos_dev = [(c["ato"], c["args"]) for c in chamadas if c["verbo"] == "dev"]
     assert [a for a, _ in atos_dev] == ["sincronizar", "base"]
     assert sha in atos_dev[1][1]
