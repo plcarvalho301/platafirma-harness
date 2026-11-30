@@ -414,6 +414,21 @@ def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recu
     prox = _proximo_de_retorno_nome(alvo, retorno_nome)
     referencias = retorno_nome.get("referencias") or []
     candidatos = list(retorno_nome.get("candidatos") or ())[:TETO_CANDIDATOS]
+    if candidatos:
+        chaves = ", ".join(f"{c['chave']} ({c['classe']})" for c in candidatos)
+        extra_ref = ""
+        if referencias:
+            refs_txt = ", ".join(str(r["chave"]) for r in referencias[:3])
+            extra_ref = f"; referências: {refs_txt}"
+        return Recusa(
+            1,
+            "termo-nao-casou",
+            onde="nome",
+            recebido=alvo,
+            regra=REGRA_NOME,
+            cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug; mais próximos: {chaves}{extra_ref}",
+            proximo=prox,
+        )
     if referencias:
         refs_txt = ", ".join(str(r["chave"]) for r in referencias[:4])
         return Recusa(
@@ -424,17 +439,6 @@ def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recu
             regra=REGRA_NOME,
             cura=f"«{alvo}» não nomeia ficha direta, mas aparece nas referências da casa: {refs_txt}",
             proximo=str(referencias[0]["ler"]),
-        )
-    if candidatos:
-        chaves = ", ".join(f"{c['chave']} ({c['classe']})" for c in candidatos)
-        return Recusa(
-            1,
-            "termo-nao-casou",
-            onde="nome",
-            recebido=alvo,
-            regra=REGRA_NOME,
-            cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug; mais próximos: {chaves}",
-            proximo=prox,
         )
     disp = retorno_nome.get("disponiveis") or {}
     classes_disp = list(disp.get("classes") or ())[:TETO_CLASSES_DISPONIVEIS]
