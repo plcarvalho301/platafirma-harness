@@ -880,6 +880,10 @@ def _preparar_ensaiar_escritor(
     versao_validada = _extrair_versao_ensaiar(ato_alvo, resto_pos, verbo=verbo)
     _, texto, stdin_bytes = _extrair_yaml_para_escritor(args, "ensaiar", verbo=verbo)
     _recusar_parte(texto, f"{verbo} ensaiar {ato_alvo} <arquivo.yaml>")
+    if ato_alvo == "recompor" and len(resto_pos) >= _POS_CLASSE_CHAVE and e_uuid7(resto_pos[1]):
+        cls_pos = _classe_canonica(resto_pos[0])
+        _cls0, chv0 = _alvo_primario_de_lote(texto, classe_padrao=cls_pos)
+        return ["ensaiar", ato_alvo, cls_pos, chv0, resto_pos[1], *resto_pos[2:]], stdin_bytes
     if len(resto_pos) >= _POS_CLASSE_CHAVE:
         cls_pos = _classe_canonica(resto_pos[0])
         chv_pos = _chave_posicional(cls_pos, resto_pos[1]) if ato_alvo == "trocar" else resto_pos[1]

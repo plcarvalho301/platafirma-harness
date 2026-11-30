@@ -62,6 +62,8 @@ operacoes:
       - "seg segredo ler <stack>/<nome>|<nome>"
       - "seg segredo listar [<stack>]"
       - "seg segredo resumo [<stack>]"
+      - "seg segredo fichas [--json]"
+      - "seg segredo ficha <chave|stack:nome> [--json]"
       - "seg segredo gravar <stack>/<nome>"
       - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
       - "seg segredo importar <stack> --de <caminho.env>"
@@ -89,6 +91,8 @@ operacoes:
       - ler
       - listar
       - resumo
+      - ficha
+      - fichas
       - gravar
       - gerar
       - importar

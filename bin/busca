@@ -876,7 +876,9 @@ def _executar_via_leitor_ou_local(
     amb = os.environ if env is None else env
     cfg = ler_config_leitura(env=amb)
     try:
-        ctx, pedido = parsear_chamada_ler([forma, *resto], amb, verbo="busca")
+        ctx, pedido = parsear_chamada_ler(
+            [forma, *resto], amb, verbo="busca", validar_hmac_cursor=False
+        )
     except ErroBorda as exc:
         erro.write(exc.serializar_stderr())
         erro.flush()

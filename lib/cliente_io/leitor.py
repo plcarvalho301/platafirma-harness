@@ -1078,6 +1078,7 @@ def _parsear_listar(
     *,
     ctx: ContextoChamada,
     segredo_cursor: bytes | None = None,
+    validar_hmac_cursor: bool = True,
 ) -> PedidoListar:
     est = _EstadoListar()
     i = 0
@@ -1094,6 +1095,9 @@ def _parsear_listar(
             else:
                 _aplicar_flag_listar(est, tok, "sim")
                 i += 1
+        elif tok.startswith("--cursor="):
+            _aplicar_flag_listar(est, "--cursor", tok.split("=", 1)[1])
+            i += 1
         elif tok in _FLAGS_VALOR_LISTAR:
             val = argv[i + 1] if i + 1 < len(argv) else None
             _aplicar_flag_listar(est, tok, val)
@@ -1131,19 +1135,23 @@ def _parsear_listar(
     classe = est.posicionais[0] if est.posicionais else None
     cursor_dec: CursorDecodificado | None = None
     if est.cursor_raw is not None:
-        qhash = calcular_query_hash(ctx.verbo, classe, est.filtros, est.termo)
-        res_cur = validar_cursor(
-            est.cursor_raw,
-            sujeito=ctx.sujeito,
-            verbo=ctx.verbo,
-            classe=classe or "",
-            query_hash=qhash,
-            segredo=segredo_cursor,
-        )
-        if isinstance(res_cur, Recusa):
-            est.erros.append(res_cur)
+        if not validar_hmac_cursor:
+            if not est.cursor_raw.strip():
+                est.erros.append(_recusa_cursor_ilegivel(est.cursor_raw))
         else:
-            cursor_dec = res_cur
+            qhash = calcular_query_hash(ctx.verbo, classe, est.filtros, est.termo)
+            res_cur = validar_cursor(
+                est.cursor_raw,
+                sujeito=ctx.sujeito,
+                verbo=ctx.verbo,
+                classe=classe or "",
+                query_hash=qhash,
+                segredo=segredo_cursor,
+            )
+            if isinstance(res_cur, Recusa):
+                est.erros.append(res_cur)
+            else:
+                cursor_dec = res_cur
 
     if est.erros:
         raise ErroBorda(est.erros)
@@ -1166,6 +1174,7 @@ def parsear_chamada_ler(
     *,
     verbo: str = "busca",
     segredo_cursor: bytes | None = None,
+    validar_hmac_cursor: bool = True,
 ) -> tuple[ContextoChamada, PedidoLer | PedidoListar]:
     """Converte `argv` e `env` em `ContextoChamada` + `PedidoLer|PedidoListar`."""
     ctx = extrair_contexto(env, verbo=verbo)
@@ -1202,4 +1211,9 @@ def parsear_chamada_ler(
         )
     if forma == "ler":
         return ctx, _parsear_ler(resto, verbo=verbo)
-    return ctx, _parsear_listar(resto, ctx=ctx, segredo_cursor=segredo_cursor)
+    return ctx, _parsear_listar(
+        resto,
+        ctx=ctx,
+        segredo_cursor=segredo_cursor,
+        validar_hmac_cursor=validar_hmac_cursor,
+    )
