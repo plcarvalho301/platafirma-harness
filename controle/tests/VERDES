@@ -36,6 +36,7 @@ testes/test_politica_0012.py | lib/fichas_operacionais.py registro/pecas.json li
 tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** lib/projecoes/**
 tests/test_contrato_despacho.py | lib/despacho/** lib/oplog_extracao.py lib/suite/** lib/verificador/** registro/esquemas/pipeline.schema.json
 tests/test_fila_eventos.py | bin/fila bin/_fila/** lib/descanso/publicar.py
+tests/test_fila_notificacao.py | bin/fila bin/_fila/** lib/fila_tipos.py lib/pegar_chave_do_armario.py
 tests/test_ajuda_despachante.py | lib/ajuda/** registro/atos.yaml registro/esquemas/verbo.schema.json
 testes/test_verbo_dev.py | bin/dev bin/repo lib/dev/** registro/verbos/dev.yaml registro/verbos/repo.yaml registro/porta.yaml registro/vista-alcance.yaml testes/_apoio_dev.py
 testes/test_vista_alcance_permitido.py | lib/vista_alcance/** lib/projecoes/compilador.py registro/vista-alcance.yaml
