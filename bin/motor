@@ -2,7 +2,7 @@
 # motor — acha pelo sentido o trecho do acervo que responder, filtrável por domínio e/ou conceitos
 # capacidade: motores
 # dono: ia
-# componente: platafirma-motor
+# componente: verbo-motor
 # classe: B
 # use para: SEMPRE ANTES de responder de cabeça e ANTES de abrir o acervo, consultar a biblioteca, «o que a literatura diz de X?», «tem fonte sobre Z?»; parametrizar ou ajustar as consultas do motor · forma na tool: ato="rag", args=["buscar", "biblioteca", "<frase>"] (ou ato="buscar", args=["biblioteca", "<frase>"])
 # atos: listar (leitura, texto), ajuste (leitura|escrita, config), buscar (leitura, busca), medir (leitura, medida), indexar (escrita, indice), trocar (escrita, geracao), sortear (escrita, bateria), lintar (leitura, medida), parear (escrita, lote), escrever (escrita, lote), julgar (escrita, lote), eleger (leitura, medida), consultas (leitura, medida), trabalhos (leitura, medida), estado (leitura, geracao), parar (escrita, medida), limpar (escrita, medida)
@@ -424,7 +424,7 @@ def servido(inst):
 
 def cmd_listar(d):
     for nome, i in d.items():
-        print(f"{nome:12} {i['estado']:10} {i.get('container') or '-'}")
+        print(f"{nome:12} {(i.get('estado') or '-'):10} {i.get('container') or '-'}")
         for chave, url in (i.get("enderecos") or {}).items():
             print(f"  {chave:12} {url}")
 
@@ -4371,8 +4371,9 @@ def main():
     if a[0] not in d:
         sys.exit(_aj.recusar_ato("motor", a[0]))
     inst = d[a[0]]
-    if inst["estado"] != "ativa":
-        print(f"instancia '{a[0]}' esta {inst['estado']} — nenhum ato aceito", file=sys.stderr)
+    estado = inst.get("estado") or "sem-estado"
+    if estado != "ativa":
+        print(f"instancia '{a[0]}' esta {estado} — nenhum ato aceito", file=sys.stderr)
         sys.exit(1)
     if inst.get("tipo") == "marcacao-api":
         # a marcacao-api nao e motor de busca: sem ajuste, buscar, medir. Os atos sao os do cliente dela.
@@ -4414,4 +4415,5 @@ def main():
     sys.exit(_aj.recusar_ato("motor", a[1]))
 
 
-main()
+if __name__ == "__main__":
+    main()
