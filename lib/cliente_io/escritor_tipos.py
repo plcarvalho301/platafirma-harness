@@ -176,7 +176,6 @@ class PoliticaEscrita:
     segmentos_vedados: frozenset[str] = frozenset()
     prefixos_caminho_vedados: tuple[str, ...] = ()
     caminhos_relativos_vedados: tuple[str, ...] = ()
-    caminhos_protegidos: dict[str, tuple[str, ...]] | None = None
     diretorios_executaveis: dict[str, tuple[str, ...]] | None = None
 
 

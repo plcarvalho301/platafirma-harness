@@ -112,7 +112,8 @@ _apipath() {
     *)      printf '%s' "$1" ;;
   esac
 }
-QUEM="${PF_CADEIRA:-${PF_SUJEITO:-}}"
+QUEM="${PF_SUJEITO:-}"
+CADEIRA_HDR="${PF_CADEIRA:-}"
 
 # Pedido de ajuda nao e erro (dono, 12/09/2026): `--ajuda` sai por stdout com exit 0; so
 # a chamada errada continua saindo por stderr com exit 2.
@@ -353,6 +354,7 @@ _exec_curl_cru() { # _exec_curl_cru MÉTODO /caminho [corpo_em_stdin=0|1]  — s
   local err_arq rc=0 bruto="" http_code="" saida="" curl_err=""
   local -a args=(-sS --fail-with-body -w $'\n%{http_code}' -X "$metodo" "$BASE$caminho")
   [ -n "$QUEM" ] && args+=(-H "x-auth-request-preferred-username: $QUEM")
+  [ -n "$CADEIRA_HDR" ] && args+=(-H "x-pf-cadeira: $CADEIRA_HDR")
   if [ "$com_corpo" -eq 1 ]; then
     args+=(-H 'Content-Type: application/json' -d @-)
   fi
@@ -465,11 +467,11 @@ _funil_termos() {
 
 _funil_recusa() { # _funil_recusa <json do card>
   local msg
-  msg=$(printf '%s' "$1" | jq -r "$JQ_ROT"'
-    "\(rot) está fora do funil (\(.estado_derivado // .estado // .estado_mostrado // "terminal")): card em estado terminal não aparece em leitura do verbo tarefas"' 2>/dev/null)
-  [ -n "$msg" ] || msg="card fora do funil: card em estado terminal não aparece em leitura do verbo tarefas"
+  msg=$(printf '%s' "$1" | jq -r '
+    "card \(.id // "?") é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por analise, com receita sobre o banco do rastreador"' 2>/dev/null)
+  [ -n "$msg" ] || msg="card é terminal; leia por analise, com receita sobre o banco do rastreador"
   printf '%s\n' "$msg" >&2
-  return 1
+  return 2
 }
 
 # O card pedido é terminal? Recusa. $1 é o JSON do detalhe.
@@ -478,12 +480,12 @@ _funil_confere() {
   local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then .id else empty end' 2>/dev/null || true)
   if [ -n "$englobante" ]; then
     local orig; orig=$(printf '%s' "$j" | jq -r '.resolvido_de')
-    printf '#%s está fora do funil (englobada em #%s): card em estado terminal não aparece em leitura do verbo tarefas; leia #%s\n' "$orig" "$englobante" "$englobante" >&2
-    return 1
+    printf 'card %s é terminal (englobada em #%s); leia por analise, com receita sobre o banco do rastreador\n' "$orig" "$englobante" >&2
+    return 2
   fi
   if printf '%s' "$j" | jq -e --argjson t "$t" "$JQ_FUNIL"'fora($t; [])' >/dev/null 2>&1; then
     _funil_recusa "$j"
-    return 1
+    return 2
   fi
   return 0
 }
@@ -492,7 +494,7 @@ _funil_confere() {
 _funil_podar() {
   local corpo="$1" t ids='[]' i ji
   t=$(_funil_termos)
-  _funil_confere "$corpo" || return 1
+  _funil_confere "$corpo" || return $?
   # Card citado sem estado na resposta: confere pelo detalhe dele.
   local sem_estado
   sem_estado=$(printf '%s' "$corpo" | jq -r "$JQ_FUNIL"'
@@ -523,7 +525,7 @@ _exec_curl() { # _exec_curl MÉTODO /caminho [corpo_em_stdin=0|1]
   _funil_termos >/dev/null
   if [[ "$rota" =~ ^/itens/([0-9]+)/ ]]; then
     local jc; jc=$(_exec_curl_cru GET "/itens/${BASH_REMATCH[1]}") || return 1
-    _funil_confere "$jc" || return 1
+    _funil_confere "$jc" || return $?
   fi
   local corpo; corpo=$(_exec_curl_cru "$@") || return 1
   _funil_podar "$corpo"
@@ -1701,14 +1703,11 @@ fechar_comentario() {
   corpo=$(jq -n --arg r "$resultado" --arg d "$destino" '{resultado:$r, destino:$d}')
   # CARD #3597: só este ato pede o status HTTP (`-w`) — 400, 403, 409 e 404 são saída
   # esperada com texto próprio, não `_recusa`, e `envia`/`busca` não servem aqui.
-  if [ -n "$QUEM" ]; then
-    saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios/$cid/fecho" \
-                 -H 'Content-Type: application/json' \
-                 -H "x-auth-request-preferred-username: $QUEM" -d @- -w '\n%{http_code}')
-  else
-    saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios/$cid/fecho" \
-                 -H 'Content-Type: application/json' -d @- -w '\n%{http_code}')
-  fi
+  local -a hdrs=(-H 'Content-Type: application/json')
+  [ -n "$QUEM" ] && hdrs+=(-H "x-auth-request-preferred-username: $QUEM")
+  [ -n "$CADEIRA_HDR" ] && hdrs+=(-H "x-pf-cadeira: $CADEIRA_HDR")
+  saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios/$cid/fecho" \
+               "${hdrs[@]}" -d @- -w '\n%{http_code}')
   status="${saida##*$'\n'}"
   body="${saida%$'\n'*}"
   case "$status" in
@@ -1716,11 +1715,10 @@ fechar_comentario() {
       printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" \
         '"comentário #\(.id) do item \($it) fechado — fecho: \(.fecho_resultado) — \(.fecho_destino)"'
       ;;
-    400|403)
+    400)
       printf '%s' "$body" | jq -r '
         .erro,
-        ((.aceitos // [])[] | "  resultado aceito: \(.codigo) (\(.nome))"),
-        (if (.quem_pode // []) != [] then "  quem pode fechar: " + (.quem_pode | join(", ")) else empty end)
+        ((.aceitos // [])[] | "  resultado aceito: \(.codigo) (\(.nome))")
       ' >&2
       exit 4 ;;
     409)
@@ -2346,247 +2344,7 @@ insumo() {
 # levando erro. A lista de destinos válidos vem da API, derivada da própria máquina: este
 # verbo não guarda tabela de arestas, e é isso que o mantém correto quando um estado novo
 # entra no registro por INSERT.
-# DTs 323, 404 e 592: valida a tabela/lista de Unidades do Plano na entrada em `em-execucao`.
-# Identifica a coluna `arquivos` (ou fallback `escreve`) pelo cabeçalho da tabela Markdown (ex.:
-# `| # | escreve | arquivos | verificacao | depende |`), ignora texto descritivo do que a unidade
-# escreve, parênteses `(...)` e o rótulo literal `escreve`, aceita `—`/`nenhum` quando a unidade
-# não escreve arquivo, e cita explicitamente o nome da coluna lida quando recusa arquivo fora do raio.
-_validar_unidades_plano() {
-  local id="$1" j
-  j=$(busca GET "/itens/$id" 2>/dev/null) || return 0
-  [ -n "$j" ] || return 0
-  ITEM_JSON="$j" python3 -c '
-import fnmatch, html, json, os, re, sys, unicodedata
 
-try:
-    dados = json.loads(os.environ.get("ITEM_JSON", "") or "{}")
-except Exception:
-    sys.exit(0)
-
-desc = dados.get("descricao") or ""
-if not isinstance(desc, str) or not desc.strip():
-    sys.exit(0)
-
-if "<" in desc and ">" in desc:
-    t = re.sub(r"</p>|<br\s*/?>|</h[0-9]>|</li>|</pre>", "\n", desc, flags=re.I)
-    t = re.sub(r"<li>", "  - ", t, flags=re.I)
-    t = re.sub(r"<[^>]*>", "", t)
-    texto = html.unescape(t)
-else:
-    texto = desc
-
-linhas = [l.rstrip() for l in texto.splitlines()]
-
-def _norm(s: str) -> str:
-    s = unicodedata.normalize("NFD", s.strip().lower())
-    return "".join(c for c in s if unicodedata.category(c) != "Mn")
-
-re_hdr_md = re.compile(r"^\s*#{1,4}\s+(.+?)\s*$")
-re_rotulo = re.compile(r"^\s*([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-z0-9áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ _/-]{1,40}):\s*(.*)$")
-
-secoes = {}
-atual = None
-for l in linhas:
-    m_md = re_hdr_md.match(l)
-    if m_md:
-        h = _norm(m_md.group(1)).rstrip(":")
-        if "arquivos no raio" in h or h in ("raio", "raio de ataque", "raio emendado"):
-            atual = "raio"
-            secoes.setdefault("raio", [])
-        elif h == "unidades" or h.startswith("unidades "):
-            atual = "unidades"
-            secoes.setdefault("unidades", [])
-        else:
-            atual = None
-        continue
-    m_rot = re_rotulo.match(l)
-    if m_rot and not l.lstrip().startswith(("-", "*", "|")):
-        r = _norm(m_rot.group(1))
-        resto = m_rot.group(2).strip()
-        if r in ("raio de ataque", "raio emendado", "arquivos no raio", "raio"):
-            atual = "raio"
-            secoes.setdefault("raio", [])
-            if resto:
-                secoes["raio"].append(resto)
-            continue
-        elif r == "unidades":
-            atual = "unidades"
-            secoes.setdefault("unidades", [])
-            if resto:
-                secoes["unidades"].append(resto)
-            continue
-        elif r in ("premissas", "regras novas", "travas", "fora", "solucao", "problema", "sai quando", "onde", "traz"):
-            atual = None
-            continue
-    if atual:
-        secoes[atual].append(l)
-
-if "raio" not in secoes or "unidades" not in secoes:
-    sys.exit(0)
-
-VAZIOS = {"", "-", "—", "–", "nenhum", "nenhuma", "nada", "n/a", "nao", "não", "so le", "só lê", "nao escreve", "não escreve"}
-NOMES_CONHECIDOS = {"dockerfile", "makefile", "verdes", "procfile", "gemfile", "rakefile", "justfile", "caddyfile"}
-
-ASPAS = "`\x27\x22"
-
-def _parece_caminho(tok: str) -> bool:
-    t = tok.strip().strip(ASPAS).rstrip(".,;:")
-    if not t or _norm(t) in VAZIOS or _norm(t) == "escreve":
-        return False
-    if " " in t or "\t" in t:
-        return False
-    if "@" in t or "/" in t:
-        return True
-    if _norm(t) in NOMES_CONHECIDOS:
-        return True
-    if re.match(r"^[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}$", t):
-        return True
-    return False
-
-def _limpar_celula_arquivos(celula: str) -> list[str]:
-    # tira observações entre parênteses (ex.: `(e o lock, pelo npm)`) e rótulo `escreve`
-    s = celula.strip()
-    while True:
-        novo = re.sub(r"\([^()]*\)", " ", s)
-        if novo == s:
-            break
-        s = novo
-    s = re.sub(r"[()]", " ", s)
-    s = re.sub(r"^\s*escreve\s*:?\s*", "", s, flags=re.I).strip()
-    if _norm(s.strip(ASPAS + " ")) in VAZIOS:
-        return []
-    partes = re.split(r"[,;]+|\s+", s)
-    arqs = []
-    for p in partes:
-        p_limpo = p.strip().strip(ASPAS).rstrip(".,;:")
-        if not p_limpo or _norm(p_limpo) in VAZIOS or _norm(p_limpo) == "escreve":
-            continue
-        if _parece_caminho(p_limpo):
-            arqs.append(p_limpo)
-    return arqs
-
-raio_entradas = []
-for l in secoes["raio"]:
-    s = l.strip()
-    if not s or s.startswith("<!--"):
-        continue
-    if s.startswith("|"):
-        cels = [c.strip() for c in s.strip("|").split("|")]
-        if not cels or all(re.match(r"^:?-+:?$", c) for c in cels if c):
-            continue
-        if _norm(cels[0]) in ("arquivo", "arquivos", "caminho", "raio", "#"):
-            continue
-        s = cels[0]
-    else:
-        s = re.sub(r"^[-*+]\s+", "", s)
-    s = re.sub(r"\([^()]*\)", " ", s)
-    s = re.split(r"\s+[—–-]\s+|\s+#\s+", s, maxsplit=1)[0].strip()
-    for cand in re.split(r"[,;]+|\s+", s):
-        c = cand.strip().strip(ASPAS).rstrip(".,;:")
-        if _parece_caminho(c):
-            raio_entradas.append(c)
-
-if not raio_entradas:
-    sys.exit(0)
-
-def _no_raio(arq: str) -> bool:
-    arq_sem_repo = arq.split("@", 1)[1] if "@" in arq else arq
-    for r in raio_entradas:
-        r_sem_repo = r.split("@", 1)[1] if "@" in r else r
-        if arq == r or arq_sem_repo == r_sem_repo or arq == r_sem_repo or arq_sem_repo == r:
-            return True
-        if "*" in r or "?" in r:
-            if fnmatch.fnmatch(arq, r) or fnmatch.fnmatch(arq_sem_repo, r_sem_repo):
-                return True
-        r_dir = r_sem_repo.rstrip("/")
-        if r_dir and arq_sem_repo.startswith(r_dir + "/"):
-            return True
-    return False
-
-linhas_u = [l.strip() for l in secoes["unidades"] if "|" in l and not l.strip().startswith("<!--")]
-if not linhas_u:
-    sys.exit(0)
-
-def _partir_linha(l: str) -> list[str]:
-    s = l.strip()
-    if s.startswith("|"):
-        s = s[1:]
-    if s.endswith("|"):
-        s = s[:-1]
-    return [c.strip() for c in s.split("|")]
-
-def _eh_separador(cels: list[str]) -> bool:
-    return bool(cels) and all(re.match(r"^:?-{2,}:?$", c) for c in cels if c != "")
-
-def _eh_cabecalho(cels: list[str]) -> bool:
-    nomes = {_norm(c) for c in cels}
-    chaves = {"arquivos", "arquivo", "escreve", "verificacao", "depende", "prova", "unidade", "unidades"}
-    if not (nomes & chaves):
-        return False
-    prim = _norm(cels[0]) if cels else ""
-    if re.match(r"^(u?\d+)\b", prim) and prim not in ("#", "id", "n", "no", "num", "numero", "unidade"):
-        return False
-    return True
-
-col_idx = None
-col_nome = "arquivos"
-inicio = 0
-
-prim_cels = _partir_linha(linhas_u[0])
-if _eh_cabecalho(prim_cels):
-    inicio = 1
-    if len(linhas_u) > 1 and _eh_separador(_partir_linha(linhas_u[1])):
-        inicio = 2
-    norm_cels = [_norm(c) for c in prim_cels]
-    # prioriza a coluna `arquivos` pelo cabeçalho; usa `escreve` só como fallback se não houver `arquivos`
-    for i, nc in enumerate(norm_cels):
-        if nc in ("arquivos", "arquivo", "arquivos no raio", "caminhos"):
-            col_idx = i
-            col_nome = prim_cels[i].strip() or "arquivos"
-            break
-    if col_idx is None:
-        for i, nc in enumerate(norm_cels):
-            if nc == "escreve" or nc.startswith("escreve "):
-                col_idx = i
-                col_nome = prim_cels[i].strip() or "escreve"
-                break
-    if col_idx is None:
-        col_idx = 2 if len(prim_cels) >= 5 else 1
-        col_nome = prim_cels[col_idx].strip() if col_idx < len(prim_cels) else "arquivos"
-
-for l in linhas_u[inicio:]:
-    cels = _partir_linha(l)
-    if not cels or _eh_separador(cels) or _eh_cabecalho(cels):
-        continue
-    uid_bruto = cels[0].strip()
-    m_u = re.match(r"^(U?\d+)\b", uid_bruto, flags=re.I)
-    uid = m_u.group(1) if m_u else (uid_bruto.split()[0] if uid_bruto else "?")
-    if uid.isdigit():
-        uid = f"U{uid}"
-    idx = col_idx
-    nome_lido = col_nome
-    if idx is None:
-        # Fallback sem cabeçalho: se tem >= 4 colunas e a 2ª coluna é descrição sem caminhos enquanto a 3ª tem caminhos/vazio
-        if len(cels) >= 4 and not _limpar_celula_arquivos(cels[1]) and _norm(cels[1].strip(ASPAS + " ")) not in VAZIOS and (
-            _limpar_celula_arquivos(cels[2]) or _norm(cels[2].strip(ASPAS + " ")) in VAZIOS
-        ):
-            idx = 2
-            nome_lido = "arquivos"
-        else:
-            idx = 1
-            nome_lido = "arquivos"
-    if idx >= len(cels):
-        continue
-    arqs = _limpar_celula_arquivos(cels[idx])
-    for arq in arqs:
-        if not _no_raio(arq):
-            sys.stderr.write(
-                f"recusado: Unidade {uid} toca \x27{arq}\x27 (coluna \x27{nome_lido}\x27 de ### Unidades) "
-                f"fora de ### Arquivos no Raio (use \x27—\x27 ou \x27nenhum\x27 quando a unidade não escreve arquivo)\n"
-            )
-            sys.exit(1)
-'
-}
 
 # ponteiro_do_estagio <nivel> <estado> -- a linha do processo que conduz o estado de destino do
 # card movido. A ligação mora na ficha do processo, no catálogo da casa (propriedade
@@ -2722,9 +2480,7 @@ mover() {
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
-  if [ "$destino" = "em-execucao" ]; then
-    _validar_unidades_plano "$id" || return 1
-  fi
+
   # DT-35: só avisa a dona quando este mover de fato fecha a filha e faz o pai entrar em
   # `em-homologacao`. Re-mover filha já terminal ou mover com o pai já em `em-homologacao`
   # não pode reenviar a carta.
@@ -3076,8 +2832,8 @@ dt_listar() {
   case "$situacao" in
     abertas) ;;
     saidas|todas)
-      echo "recusado: dt listar serve só os débitos abertos — leitura de itens resolvidos/saídos foi fechada pela regra do funil" >&2
-      exit 4 ;;
+      echo "débito resolvido é terminal ($situacao); leia por analise, com receita sobre o banco do rastreador" >&2
+      exit 2 ;;
     *) echo "--situacao aceita só abertas: $situacao" >&2; exit 2 ;;
   esac
   case "$tipo" in

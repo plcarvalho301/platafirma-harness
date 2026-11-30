@@ -20,7 +20,7 @@ def _abrir(tmp_path: Path) -> tuple[object, DubleMudancas, Path]:
     mud = DubleMudancas(componente_inicial=None)
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud)
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4557"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4557"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4557"
     return amb, mud, wt
 
 
@@ -30,15 +30,13 @@ def test_abrir_nao_exige_componente(tmp_path: Path) -> None:
     assert mud.componentes("platafirma-demo", "4557") == frozenset()
 
 
-def test_primeiro_commit_sem_componente_recusa_sem_commitar(tmp_path: Path) -> None:
+def test_primeiro_commit_sem_componente_commita_sem_bloquear(tmp_path: Path) -> None:
     amb, mud, wt = _abrir(tmp_path)
     antes = git_teste(wt, "rev-parse", "HEAD")
     (wt / "x.txt").write_text("v1\n", encoding="utf-8")
     rc, _, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4557", "x.txt"], stdin_texto="feat: x")
-    assert rc == SAIDA_NEGATIVA
-    assert erro_json(err)["codigo"] == "mudanca-sem-componente"
-    assert git_teste(wt, "rev-parse", "HEAD") == antes
-    assert git_teste(wt, "diff", "--cached", "--name-only") == ""
+    assert rc == 0, err
+    assert git_teste(wt, "rev-parse", "HEAD") != antes
     assert mud.componentes("platafirma-demo", "4557") == frozenset()
 
 

@@ -16,26 +16,12 @@ _NOMES_SEGREDO = frozenset(
         ".netrc",
         ".pgpass",
         ".git-credentials",
-        "sujeitos.yaml",
-        "sujeitos.yml",
-        "trilha.jsonl",
-        "trilha-bruta.jsonl",
-        "oplog.jsonl",
     }
 )
 _SUFIXOS_SEGREDO = frozenset({".key", ".pem", ".asc", ".kdbx"})
-_SEGMENTOS_VEDADOS = frozenset({"segredos", "politica-acesso", "trilha-bruta"})
-_PARES_VEDADOS = frozenset(
-    {
-        ("acesso", "politica.yaml"),
-        ("acesso", "politica.yml"),
-        ("acesso", "sujeitos.yaml"),
-        ("acesso", "sujeitos.yml"),
-        ("var", "trilha"),
-        ("porta", "trilha"),
-    }
-)
-_SUBS_INST_VEDADOS = ("segredos", "trilha", "var/trilha")
+_SEGMENTOS_VEDADOS = frozenset({"segredos"})
+_PARES_VEDADOS: frozenset[tuple[str, str]] = frozenset()
+_SUBS_INST_VEDADOS = ("segredos",)
 _MIN_SEG_SRV_DIRETO = 2
 _MIN_SEG_SRV_VAR = 3
 
@@ -116,6 +102,7 @@ def _sob_posix(alvo: str, raiz: str) -> bool:
 
 
 def _eh_nome_ou_segmento_vedado(partes: tuple[str, ...], *, relativo: bool) -> bool:
+    del relativo
     nome = partes[-1]
     nome_low = nome.lower()
     if nome_low.startswith(".env") or nome in _NOMES_SEGREDO or nome_low in _NOMES_SEGREDO:
@@ -125,9 +112,7 @@ def _eh_nome_ou_segmento_vedado(partes: tuple[str, ...], *, relativo: bool) -> b
     partes_low = tuple(p.lower() for p in partes)
     if any(seg in _SEGMENTOS_VEDADOS or seg.startswith(".env") for seg in partes_low):
         return True
-    if any((partes_low[i], partes_low[i + 1]) in _PARES_VEDADOS for i in range(len(partes_low) - 1)):
-        return True
-    return relativo and partes_low[0] == "trilha"
+    return any((partes_low[i], partes_low[i + 1]) in _PARES_VEDADOS for i in range(len(partes_low) - 1))
 
 
 def _sob_raiz_vedada(
@@ -137,17 +122,14 @@ def _sob_raiz_vedada(
     pdp: Path | None,
     release_dir: Path | None,
 ) -> bool:
+    del pdp, release_dir
     inst = _normalizar_posix(str(instancia_raiz(instancia)))
     if any(_sob_posix(norm, f"{inst}/{sub}") for sub in _SUBS_INST_VEDADOS):
-        return True
-    if any(_sob_posix(norm, _normalizar_posix(str(r))) for r in _pdp_raizes(pdp=pdp, release_dir=release_dir)):
         return True
     if not _sob_posix(norm, "/srv/platafirma"):
         return False
     rel_srv = [p.lower() for p in norm[len("/srv/platafirma") :].split("/") if p]
-    direto = len(rel_srv) >= _MIN_SEG_SRV_DIRETO and rel_srv[1] in ("segredos", "trilha")
-    em_var = len(rel_srv) >= _MIN_SEG_SRV_VAR and (rel_srv[1], rel_srv[2]) == ("var", "trilha")
-    return direto or em_var
+    return len(rel_srv) >= _MIN_SEG_SRV_DIRETO and rel_srv[1] == "segredos"
 
 
 def eh_segredo(

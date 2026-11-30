@@ -51,10 +51,11 @@ class ClienteValkeyEscrita(Protocol):
     def set(self, name: str, value: str, *, ex: int | None = None) -> Any: ...
 
 
-def sujeito_atual() -> str:
-    """Resolve o sujeito em curso a partir das variáveis de ambiente da sessão."""
-    for var in ("PLATAFIRMA_SUJEITO", "PF_SUJEITO", "PF_CADEIRA", "PLATAFIRMA_CADEIRA"):
-        val = os.environ.get(var, "").strip()
+def sujeito_atual(env: Mapping[str, str] | None = None) -> str:
+    """Resolve o sujeito em curso a partir de PLATAFIRMA_SUJEITO ou PF_SUJEITO."""
+    fonte = os.environ if env is None else env
+    for var in ("PLATAFIRMA_SUJEITO", "PF_SUJEITO"):
+        val = (fonte.get(var) or "").strip()
         if val:
             return val
     return ""

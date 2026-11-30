@@ -101,15 +101,14 @@ verbos:
       leva a mudança de código da bancada à main, sem pedido de integração no forge · use para:
       abrir e ler bancada do card; gravar e commitar arquivos; sincronizar commits sobre a main,
       confirmar base e mesclar em avanço direto sob os passes das guardas; empurrar e atualizar
-      ramo; descartar, trazer, travar dependências, clonar, sanear, gerir webhooks e rodar
-      subcomandos git permitidos · atos: abrir (escrita, bancada), ler (leitura, bancada), listar
-      (leitura, bancada), estado (leitura, bancada), historico (leitura, bancada), diff (leitura,
-      bancada), gravar (escrita, bancada), retirar (escrita, bancada), restaurar (escrita,
-      bancada), commitar (escrita, bancada), sincronizar (escrita, bancada), base (escrita,
-      bancada), mesclar (escrita, bancada), empurrar (escrita, bancada), atualizar (escrita,
-      bancada), descartar (escrita, bancada), trazer (escrita, bancada), travar (escrita,
-      bancada), clonar (escrita, repositorio), sanear (escrita, bancada), apagar (escrita,
-      repositorio), git (escrita, bancada)
+      ramo; descartar, trazer, travar dependências, clonar, sanear e gerir webhooks · atos: abrir
+      (escrita, bancada), ler (leitura, bancada), listar (leitura, bancada), estado (leitura,
+      bancada), historico (leitura, bancada), diff (leitura, bancada), gravar (escrita, bancada),
+      retirar (escrita, bancada), restaurar (escrita, bancada), commitar (escrita, bancada),
+      sincronizar (escrita, bancada), base (escrita, bancada), mesclar (escrita, bancada),
+      empurrar (escrita, bancada), atualizar (escrita, bancada), descartar (escrita, bancada),
+      trazer (escrita, bancada), travar (escrita, bancada), clonar (escrita, repositorio), sanear
+      (escrita, bancada), apagar (escrita, repositorio)
   expediente:
     descricao: >-
       monta o pacote da cadeira e veste o chapéu · use para: o catálogo de peças; vestir outro

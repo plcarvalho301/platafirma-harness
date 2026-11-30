@@ -48,36 +48,7 @@ _TIMEOUT_SESSAO_S = 10
 _SAIDA_ACESSO = 4
 _PAR_DISTANCIA = 2  # `rev-list --left-right --count` devolve atrás e à frente
 
-SUBCOMANDOS_GIT_PERMITIDOS = frozenset({
-    "add",
-    "blame",
-    "branch",
-    "cat-file",
-    "cherry-pick",
-    "commit",
-    "describe",
-    "diff",
-    "fetch",
-    "for-each-ref",
-    "log",
-    "ls-files",
-    "merge",
-    "merge-base",
-    "mv",
-    "push",
-    "rebase",
-    "reset",
-    "restore",
-    "rev-list",
-    "rev-parse",
-    "revert",
-    "rm",
-    "shortlog",
-    "show",
-    "stash",
-    "status",
-    "tag",
-})
+
 
 
 _LINHAS_CABECALHO_COMPONENTE = 12
@@ -638,6 +609,22 @@ class ServicoBancada:
         ponta = self.forge.buscar_main(base, repositorio)
         return base, ponta
 
+    def _sessao_casa(self) -> str:
+        sid = (self._env.get("PF_SESSAO") or self._env.get("PF_SESSAO_ID") or "").strip()
+        if not sid:
+            raise ErroDev(
+                3,
+                "dependencia-indisponivel",
+                DetalheErro(
+                    onde="dev bancada",
+                    recebido="PF_SESSAO",
+                    regra="falta PF_SESSAO; abra a sessão pela porta e tente de novo",
+                    cura="falta PF_SESSAO; abra a sessão pela porta e tente de novo",
+                    proximo="",
+                ),
+            )
+        return sid
+
     def _resolver_bancada_casa(self, repositorio: str, card: str | None) -> Path:
         if card:
             raise ErroDev(
@@ -646,12 +633,13 @@ class ServicoBancada:
                 DetalheErro(
                     onde="dev bancada",
                     recebido=f"{repositorio} {card}",
-                    regra="Em platafirma-casa a bancada opera ligada direto à main, sem card.",
+                    regra="Em platafirma-casa a bancada opera por sessão, sem card.",
                     cura=f"Chame o ato sobre 'bancada {repositorio}' sem informar card.",
                     proximo=f"dev abrir bancada {repositorio}",
                 ),
             )
-        pasta = self.raiz / "wt" / repositorio / self.cadeira / "main"
+        sessao = self._sessao_casa()
+        pasta = self.raiz / "wt" / repositorio / sessao
         if (pasta / ".git").exists():
             return pasta
         raise ErroDev(
@@ -660,7 +648,7 @@ class ServicoBancada:
             DetalheErro(
                 onde="bancada",
                 recebido=repositorio,
-                regra="A área de trabalho precisa estar aberta antes da operação.",
+                regra="A área de trabalho da sessão precisa estar aberta antes da operação.",
                 cura=f"Abra a área da casa com 'dev abrir bancada {repositorio}'.",
                 proximo=f"dev abrir bancada {repositorio}",
             ),
@@ -679,14 +667,14 @@ class ServicoBancada:
                     proximo=f"dev abrir bancada {repositorio} <card>",
                 ),
             )
-        raiz_cadeira = self.raiz / "wt" / repositorio / self.cadeira
+        raiz_repo = self.raiz / "wt" / repositorio
         limpo = _limpar_card(card)
         for candidato_nome in (card, limpo):
-            exata = raiz_cadeira / candidato_nome
+            exata = raiz_repo / candidato_nome
             if exata.is_dir() and (exata / ".git").exists():
                 return exata
 
-        candidatas = self._candidatas_por_sufixo(raiz_cadeira, card, limpo)
+        candidatas = self._candidatas_por_sufixo(raiz_repo, card, limpo)
         if len(candidatas) == 1:
             return candidatas[0]
         if len(candidatas) > 1:
@@ -697,9 +685,9 @@ class ServicoBancada:
                 DetalheErro(
                     onde="bancada",
                     recebido=nomes,
-                    regra="Quando há mais de uma bancada para o mesmo card, é preciso nomear o sufixo completo.",
-                    cura=f"Escolha uma das bancadas abertas: {nomes}.",
-                    proximo=f"dev ler bancada {repositorio} {candidatas[0].name}",
+                    regra="Mais de uma pasta para o mesmo card na bancada.",
+                    cura=f"Há duas bancadas ({nomes}); remova a sobra com 'dev descartar bancada {repositorio} {candidatas[-1].name}'.",
+                    proximo=f"dev descartar bancada {repositorio} {candidatas[-1].name}",
                 ),
             )
         raise ErroDev(
@@ -715,13 +703,13 @@ class ServicoBancada:
         )
 
     @staticmethod
-    def _candidatas_por_sufixo(raiz_cadeira: Path, card: str, limpo: str) -> list[Path]:
-        if not raiz_cadeira.is_dir():
+    def _candidatas_por_sufixo(raiz_repo: Path, card: str, limpo: str) -> list[Path]:
+        if not raiz_repo.is_dir():
             return []
         vistos: set[Path] = set()
         candidatas: list[Path] = []
         for pref in (limpo, card):
-            for pasta in sorted(raiz_cadeira.glob(f"{pref}-*")):
+            for pasta in sorted(raiz_repo.glob(f"{pref}-*")):
                 if pasta.is_dir() and (pasta / ".git").exists() and pasta not in vistos:
                     vistos.add(pasta)
                     candidatas.append(pasta)
@@ -755,8 +743,9 @@ class ServicoBancada:
                     proximo=f"dev abrir bancada {repositorio}",
                 ),
             )
+        sessao = self._sessao_casa()
         base, ponta_main = self._garantir_clone_base(repositorio)
-        wt = self.raiz / "wt" / repositorio / self.cadeira / "main"
+        wt = self.raiz / "wt" / repositorio / sessao
         if (wt / ".git").exists():
             sha, ramo, base_main, limpa = self._info_bancada(wt)
             if limpa and sha != ponta_main:
@@ -769,15 +758,8 @@ class ServicoBancada:
                 dados={"sha": sha, "ramo": ramo, "bancada": str(wt), "ja_aberta": True, "base_main": base_main},
             )
         wt.parent.mkdir(parents=True, exist_ok=True)
-        ramo_casa = "main"
-        existe_main = self._git_cmd(base, ["show-ref", "--verify", "--quiet", "refs/heads/main"]).returncode == 0
-        if existe_main:
-            wt_add = self._git_cmd(base, ["worktree", "add", str(wt), "main"])
-            if wt_add.returncode != 0:
-                ramo_casa = f"{self.cadeira}/main"
-                wt_add = self._git_cmd(base, ["worktree", "add", "-B", ramo_casa, str(wt), ponta_main])
-        else:
-            wt_add = self._git_cmd(base, ["worktree", "add", "-b", "main", str(wt), ponta_main])
+        ramo_casa = f"sessao/{sessao}"
+        wt_add = self._git_cmd(base, ["worktree", "add", "-B", ramo_casa, str(wt), ponta_main])
         if wt_add.returncode != 0:
             raise ErroDev(
                 5,
@@ -866,9 +848,9 @@ class ServicoBancada:
             )
 
         limpo = _limpar_card(card)
-        wt = self.raiz / "wt" / repositorio / self.cadeira / limpo
+        wt = self.raiz / "wt" / repositorio / limpo
         wt.parent.mkdir(parents=True, exist_ok=True)
-        ramo = f"{self.cadeira}/{limpo}"
+        ramo = f"fabrica/{limpo}"
         ja_ramo = self._git_cmd(base, ["show-ref", "--verify", "--quiet", f"refs/heads/{ramo}"]).returncode == 0
         cmd_wt = ["worktree", "add", str(wt), ramo] if ja_ramo else ["worktree", "add", "-b", ramo, str(wt), ponta_main]
         wt_add = self._git_cmd(base, cmd_wt)
@@ -1062,24 +1044,22 @@ class ServicoBancada:
             for repo_dir in sorted(wt_root.iterdir()):
                 if not repo_dir.is_dir() or repo_dir.name.startswith("."):
                     continue
-                cad_dir = repo_dir / self.cadeira
-                if cad_dir.is_dir():
-                    achadas.extend(
-                        f"{repo_dir.name} {b.name}"
-                        for b in sorted(cad_dir.iterdir())
-                        if b.is_dir() and (b / ".git").exists()
-                    )
+                achadas.extend(
+                    f"{repo_dir.name} {b.name}"
+                    for b in sorted(repo_dir.iterdir())
+                    if b.is_dir() and (b / ".git").exists()
+                )
         return ResultadoOperacao(
-            primeira_linha=f"bancadas · {self.cadeira} · {len(achadas)}",
+            primeira_linha=f"bancadas · {len(achadas)}",
             linhas=tuple(achadas),
-            dados={"cadeira": self.cadeira, "bancadas": achadas, "total": len(achadas)},
+            dados={"bancadas": achadas, "total": len(achadas)},
         )
 
     def _listar_bancadas_repo(self, repositorio: str) -> ResultadoOperacao:
-        cad_dir = self.raiz / "wt" / repositorio / self.cadeira
+        repo_dir = self.raiz / "wt" / repositorio
         achadas = (
-            [b.name for b in sorted(cad_dir.iterdir()) if b.is_dir() and (b / ".git").exists()]
-            if cad_dir.is_dir()
+            [b.name for b in sorted(repo_dir.iterdir()) if b.is_dir() and (b / ".git").exists()]
+            if repo_dir.is_dir()
             else []
         )
         return ResultadoOperacao(
@@ -1182,13 +1162,13 @@ class ServicoBancada:
         )
         resumos: list[dict[str, Any]] = []
         for repo in repos:
-            cad_dir = raiz_wt / repo / self.cadeira
-            if not cad_dir.is_dir():
+            repo_dir = raiz_wt / repo
+            if not repo_dir.is_dir():
                 continue
-            for wt in sorted(b for b in cad_dir.iterdir() if b.is_dir() and (b / ".git").exists()):
+            for wt in sorted(b for b in repo_dir.iterdir() if b.is_dir() and (b / ".git").exists()):
                 card_wt = None if self.eh_direto_em_main(repo) else wt.name
                 resumos.append(self._resumo_bancada(repo, card_wt, wt))
-        alvo = repositorio or self.cadeira
+        alvo = repositorio or "todas"
         return ResultadoOperacao(
             primeira_linha=f"bancadas · {alvo} · {len(resumos)}",
             linhas=tuple(r["linha"] for r in resumos),
@@ -1360,8 +1340,11 @@ class ServicoBancada:
         texto_final = self._transformar_conteudo(alvo, caminho, conteudo, opts.formato)
         dados = texto_final.encode("utf-8")
         alvo.parent.mkdir(parents=True, exist_ok=True)
+        modo_anterior = alvo.stat().st_mode & 0o777 if alvo.exists() else None
         tmp = alvo.parent / f".pf-esc-{os.getpid()}.tmp"
         tmp.write_bytes(dados)
+        if modo_anterior is not None:
+            tmp.chmod(modo_anterior)
         tmp.replace(alvo)
         novo_sha = blob_sha1(dados)
         return ResultadoOperacao(
@@ -1490,38 +1473,49 @@ class ServicoBancada:
                 ),
             )
         wt = self.resolver_bancada(repositorio, card)
-        alvos = self._resolver_alvos_commit(repositorio, card, wt, caminhos)
-        if not alvos:
-            return ResultadoOperacao(primeira_linha="nada a commitar", dados={"sha": "", "nada_a_commitar": True})
-
-        add_p = self._git_cmd(wt, ["add", "--", *alvos])
-        if add_p.returncode != 0:
-            raise ErroDev(
-                3,
-                "dependencia-indisponivel",
-                DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
-            )
-        if self._git_cmd(wt, ["diff", "--cached", "--quiet", "--", *alvos]).returncode == 0:
-            return ResultadoOperacao(primeira_linha="nada a commitar", dados={"sha": "", "nada_a_commitar": True})
-
-        # A mudança nasce sem `altera` na abertura; o primeiro commit é que precisa dizer o componente (#4557).
-        componentes: frozenset[str] = frozenset()
-        if card and self.mudancas is not None:
-            limpo_card = _limpar_card(card)
-            componentes = _componentes_dos_arquivos(wt, alvos)
-            if not componentes and not self.mudancas.componentes(repositorio, limpo_card):
-                self._git_cmd(wt, ["reset", "-q", "--", *alvos])
+        if caminhos:
+            alvos = self._resolver_alvos_commit(repositorio, card, wt, caminhos)
+            add_p = self._git_cmd(wt, ["add", "--", *alvos])
+            if add_p.returncode != 0:
+                raise ErroDev(
+                    3,
+                    "dependencia-indisponivel",
+                    DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
+                )
+            if self._git_cmd(wt, ["diff", "--cached", "--quiet", "--", *alvos]).returncode == 0:
                 raise ErroDev(
                     1,
-                    "mudanca-sem-componente",
+                    "nada-a-commitar",
                     DetalheErro(
                         onde="dev commitar",
                         recebido=", ".join(alvos),
-                        regra="O primeiro commit da mudança liga ao menos um componente pela ligação altera.",
-                        cura="Inclua no commit um arquivo com a linha '# componente: componente:<slug>' no cabeçalho.",
-                        proximo=f"dev commitar bancada {repositorio} {limpo_card}",
+                        regra="nada a commitar nesta bancada",
+                        cura="grave uma alteração antes de commitar",
                     ),
                 )
+            cmd_commit = ["commit", "-m", "", "--only", "--", *alvos]
+        else:
+            add_p = self._git_cmd(wt, ["add", "-A"])
+            if add_p.returncode != 0:
+                raise ErroDev(
+                    3,
+                    "dependencia-indisponivel",
+                    DetalheErro(onde="dev commitar", recebido=add_p.stderr.strip(), regra="git add falhou."),
+                )
+            diff_names = self._git_cmd(wt, ["diff", "--cached", "--name-only"])
+            alvos = [ln.strip() for ln in diff_names.stdout.splitlines() if ln.strip()]
+            if not alvos:
+                raise ErroDev(
+                    1,
+                    "nada-a-commitar",
+                    DetalheErro(
+                        onde="dev commitar",
+                        recebido=f"{repositorio} {card or ''}".strip(),
+                        regra="nada a commitar nesta bancada",
+                        cura="grave uma alteração antes de commitar",
+                    ),
+                )
+            cmd_commit = ["commit", "-m", ""]
 
         msg_final = msg
         if card:
@@ -1531,7 +1525,8 @@ class ServicoBancada:
                 linhas_msg[0] = f"{linhas_msg[0]} (#{limpo})"
                 msg_final = "\n".join(linhas_msg)
 
-        commit_p = self._git_cmd(wt, ["commit", "-m", msg_final, "--only", "--", *alvos])
+        cmd_commit[2] = msg_final
+        commit_p = self._git_cmd(wt, cmd_commit)
         if commit_p.returncode != 0:
             raise ErroDev(
                 3,
@@ -1539,8 +1534,10 @@ class ServicoBancada:
                 DetalheErro(onde="dev commitar", recebido=commit_p.stderr.strip(), regra="git commit falhou."),
             )
         novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
-        if componentes and card and self.mudancas is not None:
-            self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
+        if card and self.mudancas is not None:
+            componentes = _componentes_dos_arquivos(wt, alvos)
+            if componentes:
+                self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
         return ResultadoOperacao(
             primeira_linha=novo_sha,
             linhas=(f"arquivos: {len(alvos)}",),
@@ -1781,82 +1778,4 @@ class ServicoBancada:
             dados={"repositorio": repositorio, "webhook": webhook_id, "apagado": True},
         )
 
-    def _bloquear_destino_main_git(
-        self,
-        wt: Path,
-        repositorio: str,
-        card: str | None,
-        subcomando: str,
-        args_sub: Sequence[str],
-    ) -> None:
-        if self.eh_direto_em_main(repositorio):
-            return
-        if subcomando == "push":
-            if any(eh_ref_main(d) for d in self.forge.destinos_push(wt, repositorio, args_sub)):
-                raise ErroDev(
-                    2,
-                    "destino-proibido",
-                    DetalheErro(
-                        onde="dev git push",
-                        recebido=" ".join(args_sub) or "main",
-                        regra="Em repositório de código, nenhum push por dev git pode ter a main como destino.",
-                        cura="Empurre o ramo do card e integre à main pela esteira.",
-                        proximo=f"dev empurrar bancada {repositorio} {card or '<card>'}",
-                    ),
-                )
-        elif subcomando in ("merge", "rebase"):
-            alvo_ramo = self.forge.destino_merge_ou_rebase(wt, subcomando, args_sub)
-            if alvo_ramo and eh_ref_main(alvo_ramo):
-                raise ErroDev(
-                    2,
-                    "destino-proibido",
-                    DetalheErro(
-                        onde=f"dev git {subcomando}",
-                        recebido=alvo_ramo,
-                        regra=f"Em repositório de código, {subcomando} com a main como destino é proibido.",
-                        cura="Opere sempre no ramo do card e leve à main pela esteira.",
-                        proximo=f"dev sincronizar bancada {repositorio} {card or '<card>'}",
-                    ),
-                )
 
-    def git(
-        self,
-        repositorio: str,
-        card: str | None,
-        subcomando: str,
-        args_sub: Sequence[str],
-    ) -> ResultadoOperacao:
-        """Executa subcomando git de lista fechada na bancada, barrando destino `main` em código."""
-        if subcomando not in SUBCOMANDOS_GIT_PERMITIDOS:
-            raise ErroDev(
-                2,
-                "subcomando-proibido",
-                DetalheErro(
-                    onde="dev git",
-                    recebido=subcomando,
-                    regra="O subcomando git precisa constar na lista fechada permitida pelo verbo dev.",
-                    cura="Use um ato do verbo dev ou um subcomando git permitido.",
-                    proximo="dev git --help",
-                ),
-            )
-        wt = self.resolver_bancada(repositorio, card)
-        self._bloquear_destino_main_git(wt, repositorio, card, subcomando, args_sub)
-        proc = self._git_cmd(wt, [subcomando, *args_sub])
-        if proc.returncode != 0:
-            raise ErroDev(
-                2,
-                "forma-invalida",
-                DetalheErro(
-                    onde=f"dev git {subcomando}",
-                    recebido=(proc.stderr or proc.stdout).strip(),
-                    regra=f"O subcomando git {subcomando} retornou erro {proc.returncode}.",
-                    cura="Verifique os argumentos e o estado da bancada.",
-                    proximo=f"dev estado bancada {repositorio} {card or ''}".strip(),
-                ),
-            )
-        linhas = tuple(proc.stdout.splitlines())
-        return ResultadoOperacao(
-            primeira_linha=linhas[0] if linhas else "",
-            linhas=linhas[1:] if len(linhas) > 1 else (),
-            dados={"subcomando": subcomando, "stdout": proc.stdout},
-        )

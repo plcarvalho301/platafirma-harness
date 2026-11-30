@@ -333,4 +333,9 @@ def desfecho_indeterminavel(ato: str, prazo_s: float, pedido: str, *, como_json:
 
 
 def ambiente_incompleto(nome: str) -> Saida:
+    if nome == "PF_SUJEITO":
+        return Saida(
+            FORA,
+            stderr="ontologia: falta PF_SUJEITO; a sessão aberta pela porta o traz; tente de novo\n",
+        )
     return Saida(FORA, stderr=f"ontologia: {nome} não está no ambiente: o verbo não chama o serviço sem ela\n")

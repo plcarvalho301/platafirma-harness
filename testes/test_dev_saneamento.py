@@ -32,7 +32,7 @@ def test_caracterizacao_sanear_relatar_repo_e_dev(tmp_path: Path) -> None:
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "101"])[0] == 0
-    wt_viva = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "101"
+    wt_viva = amb.bancada_dir / "wt" / "platafirma-demo" / "101"
     (wt_viva / "ativo.txt").write_text("em curso\n", encoding="utf-8")
     assert amb.rodar(["commitar", "bancada", "platafirma-demo", "101", "ativo.txt"], stdin_texto="feat: ativo")[0] == 0
 
@@ -62,12 +62,12 @@ def test_sanear_preserva_viva_recolhe_entregue_com_resgate_destaca_cache_e_limpa
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "100"])[0] == 0
-    wt_viva = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "100"
+    wt_viva = amb.bancada_dir / "wt" / "platafirma-demo" / "100"
     (wt_viva / "viva.txt").write_text("trabalho ativo\n", encoding="utf-8")
     assert amb.rodar(["commitar", "bancada", "platafirma-demo", "100", "viva.txt"], stdin_texto="feat: viva")[0] == 0
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "200"])[0] == 0
-    wt_entregue = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "200"
+    wt_entregue = amb.bancada_dir / "wt" / "platafirma-demo" / "200"
     (wt_entregue / "entregue.txt").write_text("ok\n", encoding="utf-8")
     assert amb.rodar(["commitar", "bancada", "platafirma-demo", "200", "entregue.txt"], stdin_texto="feat: entregue")[0] == 0
     sha_200 = git_teste(wt_entregue, "rev-parse", "HEAD")
@@ -113,7 +113,7 @@ def test_sanear_move_orfa_e_sinaliza_corrompido(tmp_path: Path) -> None:
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "300"])[0] == 0
-    orfa = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "999-orfa"
+    orfa = amb.bancada_dir / "wt" / "platafirma-demo" / "999-orfa"
     orfa.mkdir(parents=True)
     (orfa / ".git").write_text("gitdir: /caminho/que/nao/existe\n", encoding="utf-8")
     (orfa / "nota.txt").write_text("precioso\n", encoding="utf-8")
@@ -121,7 +121,7 @@ def test_sanear_move_orfa_e_sinaliza_corrompido(tmp_path: Path) -> None:
     rc, out, err = amb.rodar(["sanear", "platafirma-demo", "--json"])
     assert rc == 0, err
     assert json.loads(out)["orfas_movidas"] == 1
-    salvas = list((amb.bancada_dir / "wt" / ".orfas").glob("platafirma-demo-engenharia-999-orfa-*"))
+    salvas = list((amb.bancada_dir / "wt" / ".orfas").glob("platafirma-demo-999-orfa-*"))
     assert len(salvas) == 1
     assert (salvas[0] / "nota.txt").read_text(encoding="utf-8") == "precioso\n"
 
@@ -138,7 +138,7 @@ def test_travar_conferir_e_validacao_de_pacote(tmp_path: Path) -> None:
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
 
     rc, _, err = amb.rodar(["travar", "bancada", "platafirma-demo", "4499", "proj", "--atualizar", "pacote invalido!!"])
     assert rc == SAIDA_USO

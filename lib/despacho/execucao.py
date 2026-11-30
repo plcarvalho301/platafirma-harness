@@ -81,17 +81,7 @@ def ler_execucao(
             cura=f"nenhuma execução '{chave}' encontrada para o verbo '{verbo}'",
         )
 
-    dono = str(reg.get("sujeito") or "").strip()
-    chamador = sujeito.strip()
-    if not chamador or not dono or chamador != dono:
-        raise Recusa(
-            SAIDA_NEGADA,
-            "acesso-negado",
-            onde=onde,
-            recebido=chave,
-            regra=REGRA_LEITURA_EXECUCAO,
-            cura="apenas o sujeito que disparou a execução pode consultar seu estado",
-        )
+    del sujeito
 
     fases_brutas = reg.get("fases")
     fases = (

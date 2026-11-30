@@ -58,7 +58,7 @@ def test_dev_abre_isola_cards_detecta_ambiguidade_e_saneia(tmp_path: Path) -> No
     rc, out, err = amb.rodar(["abrir", "bancada", "demo", "42-x"])
     assert rc == 0, err
     assert out.splitlines()[0] == sha0
-    wt42 = amb.bancada_dir / "wt" / "demo" / "engenharia" / "42-x"
+    wt42 = amb.bancada_dir / "wt" / "demo" / "42-x"
     assert (wt42 / ".git").exists()
 
     rc, out2, err = amb.rodar(["abrir", "bancada", "demo", "42-x"])
@@ -74,7 +74,7 @@ def test_dev_abre_isola_cards_detecta_ambiguidade_e_saneia(tmp_path: Path) -> No
     # Leitura pela variante repo segue funcional e emite aviso do sucessor
     r_est = _repo(tmp_path, amb.bancada_dir, "estado", "demo@42-x")
     assert r_est.returncode == 0, r_est.stderr
-    assert "engenharia/42-x" in r_est.stdout
+    assert "fabrica/42-x" in r_est.stdout
     assert "variante de dev" in r_est.stderr
 
     # Aviso de atraso contra origin/main após avanço na semente

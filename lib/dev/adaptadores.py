@@ -68,11 +68,9 @@ def _caminho_escape_padrao(env: Mapping[str, str]) -> Path:
 
 
 def _sujeito_ambiente(env: Mapping[str, str]) -> str:
-    for var in ("PLATAFIRMA_SUJEITO", "PF_SUJEITO", "PF_CADEIRA", "PLATAFIRMA_CADEIRA"):
-        val = (env.get(var) or "").strip()
-        if val:
-            return val
-    return ""
+    from verificador.contexto import sujeito_atual
+
+    return sujeito_atual(env)
 
 
 def _guarda_bate_escape(guarda: str, reg: Mapping[str, Any]) -> bool:
@@ -346,7 +344,7 @@ class AdaptadorMudancas:
         self._socket_escritor = cfg.socket_escritor
 
     def _cadeira(self) -> str:
-        bruta = (self._env.get("PF_CADEIRA") or self._env.get("PF_SUJEITO") or "engenharia").strip()
+        bruta = (_sujeito_ambiente(self._env) or "engenharia").strip()
         return bruta.removeprefix("claudinho-").removeprefix("claudinha-") or "engenharia"
 
     def _ler_ficha(self, repositorio: str, card: str) -> tuple[EstadoMudanca | None, str | None]:

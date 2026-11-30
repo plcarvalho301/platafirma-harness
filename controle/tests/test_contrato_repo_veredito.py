@@ -43,7 +43,7 @@ def test_dev_empurrar_guarda_ramo_sem_forjar_veredito_e_mesclar_exige_passes(tmp
     amb = criar_ambiente(tmp_path, {"demo": str(bare)}, mudancas=mud, passes=passes)
 
     assert amb.rodar(["abrir", "bancada", "demo", "42"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "demo" / "engenharia" / "42"
+    wt = amb.bancada_dir / "wt" / "demo" / "42"
     (wt / "CARD.md").write_text("trabalho\n", encoding="utf-8")
     rc, out_c, err = amb.rodar(["commitar", "bancada", "demo", "42", "CARD.md"], stdin_texto="card: CARD.md")
     assert rc == 0, err
@@ -57,7 +57,7 @@ def test_dev_empurrar_guarda_ramo_sem_forjar_veredito_e_mesclar_exige_passes(tmp
     rc, out_e, err = amb.rodar(["empurrar", "bancada", "demo", "42"])
     assert rc == 0, err
     assert out_e.splitlines()[0] == sha_card
-    assert git_teste(bare, "rev-parse", "refs/heads/engenharia/42") == sha_card
+    assert git_teste(bare, "rev-parse", "refs/heads/fabrica/42") == sha_card
     assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
 
     # mesclar sem passes na porta recusa com saída 2 e não toca na main

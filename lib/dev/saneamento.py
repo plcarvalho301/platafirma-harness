@@ -156,23 +156,21 @@ class ServicoSaneamento:
         wt_repo = self.bancada.raiz / "wt" / ctx.repo
         if not wt_repo.is_dir():
             return
-        for cad_dir in sorted(wt_repo.iterdir()):
-            if not cad_dir.is_dir() or cad_dir.name.startswith("."):
+        for pasta in sorted(wt_repo.iterdir()):
+            if not pasta.is_dir() or pasta.name.startswith("."):
                 continue
-            for pasta in sorted(cad_dir.iterdir()):
-                if not pasta.is_dir() or not _eh_worktree_orfa(pasta):
-                    continue
-                self._tratar_orfa(ctx, cad_dir.name, pasta)
+            if _eh_worktree_orfa(pasta):
+                self._tratar_orfa(ctx, pasta)
 
-    def _tratar_orfa(self, ctx: _ContextoRepo, cadeira_dir: str, pasta: Path) -> None:
+    def _tratar_orfa(self, ctx: _ContextoRepo, pasta: Path) -> None:
         if ctx.relatar:
-            ctx.resumo.acoes.append(f"{ctx.repo} órfã {cadeira_dir}/{pasta.name}: relataria mover para wt/.orfas")
+            ctx.resumo.acoes.append(f"{ctx.repo} órfã {pasta.name}: relataria mover para wt/.orfas")
             return
         carimbo = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        destino_orfa = self.bancada.raiz / "wt" / ".orfas" / f"{ctx.repo}-{cadeira_dir}-{pasta.name}-{carimbo}"
+        destino_orfa = self.bancada.raiz / "wt" / ".orfas" / f"{ctx.repo}-{pasta.name}-{carimbo}"
         destino_orfa.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(pasta), str(destino_orfa))
-        ramo = f"{cadeira_dir}/{pasta.name}"
+        ramo = f"sessao/{pasta.name}" if self.bancada.eh_direto_em_main(ctx.repo) else f"fabrica/{pasta.name}"
         rem_ref = f"refs/remotes/origin/{ramo}"
         origem = (
             rem_ref
@@ -181,7 +179,7 @@ class ServicoSaneamento:
         )
         self.bancada._git_cmd(ctx.base, ["worktree", "add", "-B", ramo, str(pasta), origem])
         ctx.resumo.orfas_movidas += 1
-        ctx.resumo.acoes.append(f"{ctx.repo} órfã {cadeira_dir}/{pasta.name}: movida para {destino_orfa.name} e recriada")
+        ctx.resumo.acoes.append(f"{ctx.repo} órfã {pasta.name}: movida para {destino_orfa.name} e recriada")
 
     def _remover_worktree_entregue(self, ctx: _ContextoRepo, wt_path: Path, ramo: str, *, sujo: bool) -> None:
         if ctx.relatar:
@@ -208,7 +206,7 @@ class ServicoSaneamento:
             if not ctx.relatar:
                 self.bancada._git_cmd(ctx.base, ["worktree", "prune"])
             return
-        if self.bancada.eh_direto_em_main(ctx.repo) and ramo in ("main", f"{self.bancada.cadeira}/main"):
+        if self.bancada.eh_direto_em_main(ctx.repo) and ramo == "main":
             vivos.add(ramo)
             ctx.resumo.vivas.append(f"{ctx.repo} {wt_path.name} ({ramo}): viva (direto em main)")
             return

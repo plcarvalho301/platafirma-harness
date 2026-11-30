@@ -70,19 +70,19 @@ def cadeira() -> str:
 
 
 def worktree(ato: str) -> str:
-    """MINUTA_REPO, senao <bancada>/wt/platafirma-casa/<cadeira>/main; ausente, abre-a por
-    `repo abrir platafirma-casa`. Sem cadeira: 2. Sem bancada ou sem worktree: 3."""
+    """MINUTA_REPO, senao <bancada>/wt/platafirma-casa/<PF_SESSAO>; ausente, abre-a por
+    `dev abrir bancada platafirma-casa`. Sem PF_SESSAO ou sem bancada/worktree: 3."""
     explicito = os.environ.get("MINUTA_REPO")
     if explicito:
         return explicito
-    cad = cadeira()
-    if not cad:
-        raise Falha("exporte PF_CADEIRA=<cadeira>: a minuta se edita na worktree de main da cadeira.", 2)
+    sid = os.environ.get("PF_SESSAO", "").strip()
+    if not sid:
+        raise Falha("falta PF_SESSAO; abra a sessão pela porta e tente de novo", 3)
     try:
         raiz = bancada()
     except BancadaNaoDeclarada as e:
         raise Falha(str(e), 3)
-    wt = os.path.join(str(raiz), "wt", REPO_CASA, cad, PASTA_MAIN)
+    wt = os.path.join(str(raiz), "wt", REPO_CASA, sid)
     if os.path.exists(os.path.join(wt, ".git")):
         return wt
     chamada = f"dev abrir bancada {REPO_CASA}"

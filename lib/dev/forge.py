@@ -29,20 +29,6 @@ from .portas import (
 _PADRAO_SHA = re.compile(r"^[0-9a-f]{40}$")
 _REFS_MAIN = frozenset({"main", "refs/heads/main", "origin/main"})
 _MIN_PARTES_LS_REMOTE = 2
-_MIN_PARTES_PORCELAIN = 2
-_MIN_POSICIONAIS_REBASE_ALVO = 2
-_FLAGS_REBASE_COM_VALOR = frozenset({
-    "-s",
-    "--strategy",
-    "-X",
-    "--strategy-option",
-    "-S",
-    "--gpg-sign",
-    "-x",
-    "--exec",
-    "--empty",
-    "--reapply-cherry-picks",
-})
 _ERROS_REDE_GIT = (
     "could not resolve host",
     "unable to access",
@@ -159,48 +145,6 @@ def eh_ref_main(ref: str) -> bool:
     """Indica se a referência nomeia a `main`."""
     limpa = ref.strip().lstrip("+")
     return limpa in _REFS_MAIN
-
-
-def _destinos_explicitos_push(tokens: Sequence[str]) -> list[str]:
-    """Detecta tentativas explícitas de tocar ou apagar a `main` nos argumentos de `push`."""
-    destinos: list[str] = []
-    tem_delete = any(t in ("-d", "--delete") for t in tokens)
-    for tok in tokens:
-        if tok in ("--all", "--mirror"):
-            destinos.append("refs/heads/main")
-            continue
-        if tok.startswith("-"):
-            continue
-        if ":" in tok:
-            _, dst = tok.split(":", 1)
-            if eh_ref_main(dst):
-                destinos.append("refs/heads/main")
-        elif eh_ref_main(tok):
-            destinos.append("refs/heads/main")
-    if tem_delete and any(eh_ref_main(t) for t in tokens if not t.startswith("-")):
-        destinos.append("refs/heads/main")
-    return destinos
-
-
-def _extrair_posicionais_rebase(args: Sequence[str]) -> list[str]:
-    """Extrai os argumentos posicionais de `git rebase`, pulando opções com valor."""
-    posicionais: list[str] = []
-    i = 0
-    lista = list(args)
-    while i < len(lista):
-        tok = lista[i]
-        if tok == "--":
-            posicionais.extend(lista[i + 1 :])
-            break
-        if tok == "--onto" or tok in _FLAGS_REBASE_COM_VALOR:
-            i += 2
-            continue
-        if tok.startswith("-"):
-            i += 1
-            continue
-        posicionais.append(tok)
-        i += 1
-    return posicionais
 
 
 class Forge:
@@ -408,75 +352,6 @@ class Forge:
         if _parece_erro_rede(erro_txt):
             raise ForgeIndisponivel(erro_txt)
         raise ErroForgeServidor(erro_txt)
-
-    def _destino_implicito_ramo_atual(self, repo_dir: Path) -> list[str]:
-        up = self._rodar_git(repo_dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-        if up.returncode == 0 and eh_ref_main(up.stdout.strip()):
-            return ["refs/heads/main"]
-        atual = self._rodar_git(repo_dir, ["symbolic-ref", "--short", "HEAD"])
-        if atual.returncode == 0 and eh_ref_main(atual.stdout.strip()):
-            return ["refs/heads/main"]
-        return []
-
-    def destinos_push(
-        self,
-        repo_dir: Path,
-        repositorio: str,
-        args_push: Sequence[str],
-    ) -> list[str]:
-        """Resolve os destinos efetivos de um `git push` pelo ensaio `--dry-run --porcelain`."""
-        tokens = list(args_push)
-        explicitos = _destinos_explicitos_push(tokens)
-        if explicitos:
-            return explicitos
-
-        tem_posicional = any(not t.startswith("-") for t in tokens)
-        if not tem_posicional and self._urls.get(repositorio, "").strip():
-            implicitos = self._destino_implicito_ramo_atual(repo_dir)
-            if implicitos:
-                return implicitos
-
-        proc = self._rodar_git(repo_dir, ["push", "--dry-run", "--porcelain", "--no-verify", *tokens])
-        if proc.returncode != 0:
-            # Sem o ensaio não se prova que o destino não é a main: recusa antes do push real.
-            raise ErroDev(
-                2,
-                "destino-proibido",
-                DetalheErro(
-                    onde="dev git push",
-                    recebido=_limpar_credenciais((proc.stderr or proc.stdout or "").strip())[:200],
-                    regra="O push só sai depois de o ensaio --dry-run dizer os destinos, e o ensaio falhou.",
-                    cura="Corrija os argumentos do push ou empurre o ramo do card pelo ato próprio.",
-                    proximo=f"dev empurrar bancada {repositorio} <card>",
-                ),
-            )
-        destinos: list[str] = []
-        for linha in proc.stdout.splitlines():
-            partes = linha.split("\t")
-            if len(partes) < _MIN_PARTES_PORCELAIN:
-                continue
-            refspec = partes[1]
-            _, _, dst = refspec.partition(":")
-            destinos.append((dst or refspec).strip())
-        return destinos
-
-    def destino_merge_ou_rebase(
-        self,
-        repo_dir: Path,
-        subcomando: str,
-        args: Sequence[str],
-    ) -> str | None:
-        """Resolve qual ramo `merge` ou `rebase` vai reescrever."""
-        cur = self._rodar_git(repo_dir, ["symbolic-ref", "--short", "HEAD"])
-        ramo_atual = cur.stdout.strip() if cur.returncode == 0 else None
-        if subcomando == "merge":
-            return ramo_atual
-        if subcomando == "rebase":
-            posicionais = _extrair_posicionais_rebase(args)
-            if len(posicionais) >= _MIN_POSICIONAIS_REBASE_ALVO:
-                return posicionais[1]
-            return ramo_atual
-        return None
 
     def _slug_github(self, repositorio: str) -> str:
         url = self.url_repositorio(repositorio)

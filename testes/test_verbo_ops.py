@@ -465,6 +465,7 @@ def test_leitura_arvore_da_release_e_fichario_e_execucao(tmp_path: Path) -> None
     assert r_exec.returncode == SAIDA_OK, r_exec.stderr
     assert json.loads(r_exec.stdout)["execucao_id"] == "exec-ops-4500"
 
+    # Política 0007 (#4560 t6): execução operacional é legível por outro sujeito da casa.
     r_outro = _rodar_ops(
         "ler",
         "execucao",
@@ -472,7 +473,7 @@ def test_leitura_arvore_da_release_e_fichario_e_execucao(tmp_path: Path) -> None
         "--json",
         env_extra={"PF_OPLOG_DIR": str(oplog_dir), "PF_SUJEITO": "outro-sujeito"},
     )
-    assert r_outro.returncode == SAIDA_NEGADA
+    assert r_outro.returncode == SAIDA_OK, r_outro.stderr
 
 
 def test_configuracao_sem_reacao_saida_3_recusada_antes_do_artefato_e_despachar_sai_1(tmp_path: Path) -> None:

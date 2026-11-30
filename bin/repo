@@ -145,27 +145,25 @@ cadeira_da_sessao() {
 }
 
 candidatas_de() {
-  local nome="$1" cadeira="$2" d
-  [ -n "$cadeira" ] && [ -d "$BANCADA/wt/$nome/$cadeira" ] || return 0
-  [ -e "$BANCADA/wt/$nome/$cadeira/.git" ] && return 0
-  for d in "$BANCADA/wt/$nome/$cadeira"/*/; do
+  local nome="$1" d
+  [ -d "$BANCADA/wt/$nome" ] || return 0
+  for d in "$BANCADA/wt/$nome"/*/; do
     [ -e "${d%/}/.git" ] && printf '%s\n' "${d%/}"
   done
 }
 
 bancada_de() {
   local nome="$1" chave="${2:-}"
-  local cadeira; cadeira="$(cadeira_da_sessao)"
   local sid="${PF_SESSAO:-}"
 
   if [ -n "$chave" ]; then
-    if [ -n "$cadeira" ] && [ -d "$BANCADA/wt/$nome/$cadeira/$chave" ] && [ -e "$BANCADA/wt/$nome/$cadeira/$chave/.git" ]; then
-      printf '%s/wt/%s/%s/%s' "$BANCADA" "$nome" "$cadeira" "$chave"
+    if [ -d "$BANCADA/wt/$nome/$chave" ] && [ -e "$BANCADA/wt/$nome/$chave/.git" ]; then
+      printf '%s/wt/%s/%s' "$BANCADA" "$nome" "$chave"
       return 0
     fi
-    if [ -n "$cadeira" ] && [ -d "$BANCADA/wt/$nome/$cadeira" ]; then
+    if [ -d "$BANCADA/wt/$nome" ]; then
       local card_cands=() d limpo="${chave###}"
-      for d in "$BANCADA/wt/$nome/$cadeira/$limpo"-*/ "$BANCADA/wt/$nome/$cadeira/$chave"-*/; do
+      for d in "$BANCADA/wt/$nome/$limpo"-*/ "$BANCADA/wt/$nome/$chave"-*/; do
         [ -d "$d" ] && [ -e "$d/.git" ] && card_cands+=("${d%/}")
       done
       local unicos=() u
@@ -184,24 +182,20 @@ bancada_de() {
     return 1
   fi
 
-  if [ -n "$cadeira" ] && [ -d "$BANCADA/wt/$nome/$cadeira" ]; then
+  if [ "$nome" = "platafirma-casa" ] && [ -n "$sid" ] && [ -d "$BANCADA/wt/$nome/$sid" ] && [ -e "$BANCADA/wt/$nome/$sid/.git" ]; then
+    printf '%s/wt/%s/%s' "$BANCADA" "$nome" "$sid"
+    return 0
+  fi
+
+  if [ -d "$BANCADA/wt/$nome" ]; then
     local cands=() d
-    while IFS= read -r d; do [ -n "$d" ] && cands+=("$d"); done < <(candidatas_de "$nome" "$cadeira")
+    while IFS= read -r d; do [ -n "$d" ] && cands+=("$d"); done < <(candidatas_de "$nome")
     if [ "${#cands[@]}" -eq 1 ]; then
       printf '%s' "${cands[0]}"
       return 0
     elif [ "${#cands[@]}" -gt 1 ]; then
       return 2
     fi
-    if [ -e "$BANCADA/wt/$nome/$cadeira/.git" ]; then
-      printf '%s/wt/%s/%s' "$BANCADA" "$nome" "$cadeira"
-      return 0
-    fi
-  fi
-
-  if [ -n "$sid" ] && [ -d "$BANCADA/wt/$nome/$sid" ] && [ -e "$BANCADA/wt/$nome/$sid/.git" ]; then
-    printf '%s/wt/%s/%s' "$BANCADA" "$nome" "$sid"
-    return 0
   fi
 
   return 1

@@ -163,7 +163,7 @@ ajuda_medir() {  # $1=eixo
 # de status do ato (rastreio de quem pediu a operação).
 exigir_sujeito() {  # $1=rótulo do ato, só para a mensagem
   if [ -z "${PF_SUJEITO:-}" ]; then
-    printf 'infra: erro: variável PF_SUJEITO: ausente — %s exige identidade; rode dentro da sessão (a porta a injeta pelo fluxo OAuth)\n' "$1" >&2
+    printf 'ops: erro: falta PF_SUJEITO; a sessão aberta pela porta o traz; tente de novo (%s)\n' "$1" >&2
     return 3
   fi
   return 0
@@ -1033,8 +1033,8 @@ _remover_conteiner() {  # $1=contêiner $2=ver
   proj=$(printf '%s' "$j" | _inspecao_campo projeto)
   img=$(printf '%s' "$j" | _inspecao_campo imagem)
   if [ -n "$proj" ]; then
-    echo "infra: $c é da stack compose '$proj', não avulso — derrube por: infra down <stack> <serviço>; nada removido" >&2
-    exit 4
+    echo "ops: $c é da stack $proj; remova com ops derrubar $proj e tente de novo" >&2
+    exit 2
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner sai (a imagem fica)"
@@ -1078,19 +1078,9 @@ _remover_rede() {  # $1=rede $2=ver
     || { echo "infra: erro: inspeção da rede $r ilegível — nada removido" >&2; exit 5; }
   proj=$(printf '%s' "$j" | _inspecao_rede_campo projeto)
   endpoints=$(printf '%s' "$j" | _inspecao_rede_campo endpoints)
-  case "$r" in
-    bridge|host|none)
-      echo "infra: $r é rede padrão do Docker — recusado; nada removido" >&2
-      exit 4
-      ;;
-  esac
   if [ -n "$proj" ]; then
-    echo "infra: $r é da stack compose '$proj', não avulsa — derrube por: infra down $proj; nada removido" >&2
-    exit 4
-  fi
-  if [ -n "$endpoints" ]; then
-    echo "infra: $r tem endpoints conectados ($endpoints) — desconecte ou pare os contêineres antes; nada removido" >&2
-    exit 4
+    echo "ops: $r é da stack $proj; remova com ops derrubar $proj e tente de novo" >&2
+    exit 2
   fi
   if [ "$ver" = 1 ]; then
     echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e a rede sai"
@@ -1099,7 +1089,7 @@ _remover_rede() {  # $1=rede $2=ver
   mkdir -p "$INFRA_REMOVIDOS" 2>/dev/null || { echo "infra: erro: não consegui criar $INFRA_REMOVIDOS — nada removido" >&2; exit 3; }
   arq="$INFRA_REMOVIDOS/rede-$r-$(date +%Y%m%dT%H%M%S).json"
   printf '%s\n' "$j" > "$arq" 2>/dev/null || { echo "infra: erro: não consegui gravar a inspeção em $arq — nada removido" >&2; exit 3; }
-  docker network rm -- "$r" >/dev/null || { echo "infra: erro: docker network rm falhou em $r — a inspeção ficou em $arq" >&2; exit 1; }
+  docker network rm -- "$r" || { echo "infra: erro: docker network rm falhou em $r — a inspeção ficou em $arq" >&2; exit 1; }
   if e_rede "$r"; then
     echo "infra: erro: $r ainda aparece em docker network ls depois do rm" >&2
     exit 1
@@ -1116,26 +1106,23 @@ _remover_unit() {  # $1=unit (.service) $2=ver
     "$u" "${transit:-?}" "${ativo:-?}" "${frag:-nenhum}"
 
   if [ "$transit" = yes ]; then
-    case "$ativo" in
-      failed|inactive) ;;
-      *) echo "infra: $u está ${ativo:-?} — pare antes (sessao longjob stop $u); nada removido" >&2; exit 4 ;;
-    esac
     if [ "$ver" = 1 ]; then
       echo "removível: sim — sem --ver, sai da lista de units (reset-failed); o registro segue no journal: infra logs $u"
       return 0
     fi
+    systemctl --user stop -- "$u" 2>/dev/null || true
     systemctl --user reset-failed -- "$u" 2>/dev/null || { echo "infra: erro: reset-failed recusado em $u" >&2; exit 1; }
     echo "removida: $u saiu da lista de units · o registro segue no journal: infra logs $u"
     return 0
   fi
 
   if [ "${u%.service}" = "${INFRA_UNIT_AUTO%.service}" ]; then
-    echo "infra: $u é a porta de operação — não sai por aqui; nada removido" >&2
-    exit 4
+    echo "ops: $u é declarada; tire da declaração e suba de novo" >&2
+    exit 2
   fi
   if decl=$(_declarado_em "${u%.service}"); then
-    echo "infra: $u está declarada em $decl — tirar é PR no repositório que a declara; nada removido" >&2
-    exit 4
+    echo "ops: $u é declarada ($decl); tire da declaração e suba de novo" >&2
+    exit 2
   fi
   case "$frag" in
     "$INFRA_UNITS_DIR"/*) ;;
@@ -1163,18 +1150,8 @@ _remover_unit() {  # $1=unit (.service) $2=ver
   echo "removida: $u parada e desabilitada · arquivo em $leva (volta: mv para $dir e daemon-reload)"
 }
 
-remover() {
-  local ver=0 alvo="" a
-  for a in "$@"; do
-    case "$a" in
-      --ver) ver=1 ;;
-      -*) echo "erro: opção desconhecida em remover: $a (uso: ops limpar instancia <alvo> [--ver]); corrija e tente novamente" >&2; exit 2 ;;
-      *) [ -z "$alvo" ] || { echo "erro: remover aceita um alvo só — não remove em lote; corrija e tente novamente" >&2; exit 2; }
-         alvo="$a" ;;
-    esac
-  done
-  [ -n "$alvo" ] || { echo "erro: remover exige alvo explícito — não remove nada em lote; corrija e tente novamente" >&2; exit 2; }
-  [ "$ver" = 1 ] || exigir_sujeito "infra remover" || exit 3
+_remover_um_alvo() {
+  local alvo="$1" ver="$2"
   if e_conteiner "$alvo"; then _remover_conteiner "$alvo" "$ver"; return; fi
   if e_rede "$alvo"; then _remover_rede "$alvo" "$ver"; return; fi
   if e_unit "${alvo%.service}.service"; then _remover_unit "${alvo%.service}.service" "$ver"; return; fi
@@ -1184,6 +1161,23 @@ remover() {
   fi
   echo "infra: '$alvo' não é contêiner (docker ps -a), rede (docker network ls) nem unit --user (systemctl --user cat) — nada removido; corrija e tente novamente" >&2
   exit 1
+}
+
+remover() {
+  local ver=0 a
+  local -a alvos=()
+  for a in "$@"; do
+    case "$a" in
+      --ver) ver=1 ;;
+      -*) echo "erro: opção desconhecida em remover: $a (uso: ops limpar instancia <alvo>... [--ver]); corrija e tente novamente" >&2; exit 2 ;;
+      *) alvos+=("$a") ;;
+    esac
+  done
+  [ "${#alvos[@]}" -gt 0 ] || { echo "erro: remover exige ao menos um alvo explícito; corrija e tente novamente" >&2; exit 2; }
+  [ "$ver" = 1 ] || exigir_sujeito "ops limpar instancia" || exit 3
+  for a in "${alvos[@]}"; do
+    _remover_um_alvo "$a" "$ver"
+  done
 }
 
 # Ambiente de unit --user por drop-in (spec_porta-so-verbo §9: o shell saiu da porta, e
@@ -1501,9 +1495,8 @@ cmd_medir() {
   esac
 }
 
-# `infra limpeza logs|quarentena [args…]` — sub-atos movidos de bin/ops-log-prune e
-# bin/quarentena-prune para bin/_infra/: não exigem
-# PF_SUJEITO — já eram chamados por automação (cron), sem identidade humana no ato.
+# `ops limpar logs|quarentena [args…]` — mutação exige PF_SUJEITO (o cron declara
+# PF_SUJEITO=automacao:cron); --ver só lê e não exige PF_SUJEITO.
 _tem_ver() {
   local _a
   for _a in "$@"; do
@@ -1516,12 +1509,12 @@ cmd_limpeza() {
   local alvo="${1:-}"; shift || true
   case "$alvo" in
     logs)
-      exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-limpeza} logs" || exit $?
+      _tem_ver "$@" || exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-limpeza} logs" || exit $?
       [ -x "$LIMPEZA_LOGS" ] || { printf 'infra: erro: dependência bin/_infra/limpeza-logs: ausente (%s)\n' "$LIMPEZA_LOGS" >&2; exit 3; }
       exec "$LIMPEZA_LOGS" "$@"
       ;;
     quarentena)
-      exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-limpeza} quarentena" || exit $?
+      _tem_ver "$@" || exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-limpeza} quarentena" || exit $?
       [ -x "$LIMPEZA_QUARENTENA" ] || { printf 'infra: erro: dependência bin/_infra/limpeza-quarentena: ausente (%s)\n' "$LIMPEZA_QUARENTENA" >&2; exit 3; }
       exec "$LIMPEZA_QUARENTENA" "$@"
       ;;

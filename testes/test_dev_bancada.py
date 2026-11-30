@@ -60,7 +60,12 @@ def test_abrir_nova_ja_aberta_sem_card_e_casa(tmp_path: Path) -> None:
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "operacao-fora-do-regime"
 
-    rc, out, err = amb.rodar(["abrir", "bancada", "platafirma-casa"])
+    # Sem PF_SESSAO, abrir platafirma-casa sai 3 (t1)
+    rc, _, err = amb.rodar(["abrir", "bancada", "platafirma-casa"])
+    assert rc == SAIDA_DEP
+    assert "PF_SESSAO" in erro_json(err)["regra"]
+
+    rc, out, err = amb.rodar(["abrir", "bancada", "platafirma-casa"], env_extra={"PF_SESSAO": "sess-casa-1"})
     assert rc == 0, err
     assert out.splitlines()[0] == sha_casa
 
@@ -76,7 +81,7 @@ def test_ler_bancada_e_arquivo_via_leitura_comum_sem_mutacao(tmp_path: Path) -> 
     rc, out, err = amb.rodar(["ler", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     assert out.splitlines()[0] == sha
-    assert "ramo: engenharia/4499" in out
+    assert "ramo: fabrica/4499" in out
     assert "arvore: limpa" in out
     assert mud.historico == antes
 
@@ -85,7 +90,7 @@ def test_ler_bancada_e_arquivo_via_leitura_comum_sem_mutacao(tmp_path: Path) -> 
     assert len(out_arq.splitlines()[0]) == TAM_SHA
     assert out_arq.splitlines()[1:] == ["linha 2"]
 
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
     (wt / ".env").write_text("SEGREDO=1\n", encoding="utf-8")
     rc, _, err = amb.rodar(["ler", "bancada", "platafirma-demo", "4499", ".env"])
     assert rc == SAIDA_ACESSO
@@ -103,7 +108,7 @@ def test_gravar_com_trecho_versao_divergente_e_superficie_vedada(tmp_path: Path)
     )
     assert rc == 0, err
     assert len(out.splitlines()[0]) == TAM_SHA
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
     assert "linha dois" in (wt / "README.md").read_text(encoding="utf-8")
 
     rc, _, err = amb.rodar(
@@ -139,43 +144,34 @@ def test_bancada_com_sufixo_e_ambiguidade(tmp_path: Path) -> None:
     assert "4499-outro" in erro["recebido"]
 
 
-def test_commitar_escopo_estrito_via_oplog_real_e_recusa_mensagem_arg(tmp_path: Path) -> None:
+def test_commitar_sem_caminhos_estagia_tudo_e_recusa_mensagem_arg(tmp_path: Path) -> None:
     bare, _, _ = criar_forge_local(tmp_path)
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
 
     rc, _, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "-m", "msg"])
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "forma-invalida"
 
-    (wt / "meu.txt").write_text("da sessao\n", encoding="utf-8")
-    (wt / "alheio.txt").write_text("de outra sessao\n", encoding="utf-8")
-    dia_fixo = "2026-11-28"
-    log_dir = tmp_path / "ops-log"
-    log_dir.mkdir()
-    evento = {"sessao_id": "sess-4499", "tool": "write_file", "path": str(wt / "meu.txt")}
-    arq_tmp = log_dir / ".ops-tmp.jsonl"
-    arq_tmp.write_text(json.dumps(evento) + "\n", encoding="utf-8")
-    arq_tmp.replace(log_dir / f"ops-{dia_fixo}.jsonl")
+    # Bancada limpa sai 1 "nada a commitar nesta bancada" (#4560 t1)
+    rc, _, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499"], stdin_texto="feat: vazio")
+    assert rc == SAIDA_NEGATIVA
+    assert "nada a commitar nesta bancada" in erro_json(err)["regra"]
+
+    (wt / "meu.txt").write_text("a\n", encoding="utf-8")
+    (wt / "outro.txt").write_text("b\n", encoding="utf-8")
 
     rc, out, err = amb.rodar(
         ["commitar", "bancada", "platafirma-demo", "4499"],
-        stdin_texto="feat: arquivo da sessao",
-        env_extra={
-            "PF_SESSAO": "sess-4499",
-            "PF_SESSAO_ABERTA_EM": f"{dia_fixo}T00:00:00+00:00",
-            "PF_HOJE": dia_fixo,
-            "OPS_LOG_DIR": str(log_dir),
-            "PF_ESCRITA_REGISTRO": str(tmp_path / "sem-reg.jsonl"),
-        },
+        stdin_texto="feat: tudo da bancada",
     )
     assert rc == 0, err
     commit_sha = out.splitlines()[0]
     assert len(commit_sha) == TAM_SHA
-    assert git_teste(wt, "show", "--pretty=", "--name-only", commit_sha).splitlines() == ["meu.txt"]
-    assert "?? alheio.txt" in git_teste(wt, "status", "--porcelain")
+    assert sorted(git_teste(wt, "show", "--pretty=", "--name-only", commit_sha).splitlines()) == ["meu.txt", "outro.txt"]
+    assert git_teste(wt, "status", "--porcelain") == ""
 
 
 def test_empurrar_ramo_do_card_e_descartar_com_resgate(tmp_path: Path) -> None:
@@ -184,7 +180,7 @@ def test_empurrar_ramo_do_card_e_descartar_com_resgate(tmp_path: Path) -> None:
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud)
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
     (wt / "a.txt").write_text("v1\n", encoding="utf-8")
     rc, out, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "a.txt"], stdin_texto="feat: v1")
     assert rc == 0, err
@@ -193,7 +189,7 @@ def test_empurrar_ramo_do_card_e_descartar_com_resgate(tmp_path: Path) -> None:
     rc, out, err = amb.rodar(["empurrar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     assert out.splitlines()[0] == sha_v1
-    assert git_teste(bare, "rev-parse", "refs/heads/engenharia/4499") == sha_v1
+    assert git_teste(bare, "rev-parse", "refs/heads/fabrica/4499") == sha_v1
 
     (wt / "sobra.txt").write_text("nao perder\n", encoding="utf-8")
     rc, out, err = amb.rodar(["descartar", "bancada", "platafirma-demo", "4499", "--json"])
@@ -207,47 +203,18 @@ def test_empurrar_ramo_do_card_e_descartar_com_resgate(tmp_path: Path) -> None:
     assert mud.estado("platafirma-demo", "4499") == "descartada"
 
 
-@pytest.mark.parametrize(
-    "args_git",
-    [
-        ["push", "origin", "HEAD:main"],
-        ["push", "origin", "HEAD:refs/heads/main"],
-        ["push", "--all"],
-        ["push", "--mirror"],
-        ["push", "origin", "--delete", "main"],
-        ["push", "origin", ":main"],
-        ["rebase", "origin/main", "main"],
-    ],
-)
-def test_git_com_destino_na_main_recusado(tmp_path: Path, args_git: list[str]) -> None:
+def test_git_cru_recusado_e_empurrar_main_recusado(tmp_path: Path) -> None:
     bare, _, sha_main = criar_forge_local(tmp_path)
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-    rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", *args_git])
+    rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "status"])
     assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "destino-proibido"
-    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
-
-
-def test_git_push_upstream_na_main_e_merge_na_main_recusados(tmp_path: Path) -> None:
-    bare, _, sha_main = criar_forge_local(tmp_path)
-    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
-
-    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    erro = erro_json(err)
+    assert erro["codigo"] == "ato-desconhecido"
+    assert "o dev não tem git cru" in erro["regra"]
 
     rc, _, err = amb.rodar(["empurrar", "bancada", "platafirma-demo", "4499", "main"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "destino-proibido"
-
-    git_teste(wt, "branch", "--set-upstream-to=origin/main")
-    rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "push"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "destino-proibido"
-
-    git_teste(wt, "checkout", "-B", "main")
-    rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "merge", "engenharia/4499"])
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "destino-proibido"
     assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
@@ -279,7 +246,7 @@ def test_borda_proibe_verificar_despachar_sem_bancada_e_symlink(tmp_path: Path) 
     assert not ausente.exists()
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
     fora = tmp_path / "fora.txt"
     fora.write_text("segredo\n", encoding="utf-8")
     (wt / "link.txt").symlink_to(fora)
@@ -290,7 +257,7 @@ def test_borda_proibe_verificar_despachar_sem_bancada_e_symlink(tmp_path: Path) 
 
 
 def _wt(amb: Any, card: str = "4499") -> Path:
-    return amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / card
+    return amb.bancada_dir / "wt" / "platafirma-demo" / card
 
 
 def test_retirar_e_restaurar_recusam_superficie_vedada(tmp_path: Path) -> None:
@@ -354,7 +321,7 @@ def test_estado_resume_bancadas_e_diff_acumula_desde_a_main(tmp_path: Path) -> N
 
     rc, out, err = amb.rodar(["estado", "bancada"])
     assert rc == 0, err
-    assert out.splitlines()[0] == "bancadas · engenharia · 2"
+    assert out.splitlines()[0] == "bancadas · todas · 2"
 
     rc, out, err = amb.rodar(["estado", "bancada", "platafirma-demo"])
     assert rc == 0, err
@@ -373,28 +340,19 @@ def test_estado_resume_bancadas_e_diff_acumula_desde_a_main(tmp_path: Path) -> N
 def test_casa_le_repositorio_pela_main_e_lista_pasta_da_bancada(tmp_path: Path) -> None:
     bare_casa, _, _ = criar_forge_local(tmp_path, "platafirma-casa")
     amb = criar_ambiente(tmp_path, {"platafirma-casa": str(bare_casa)})
-    assert amb.rodar(["abrir", "bancada", "platafirma-casa"])[0] == 0
-    rc, _, err = amb.rodar(["gravar", "bancada", "platafirma-casa", "README.md"], stdin_texto="local\n")
+    env_casa = {"PF_SESSAO": "sess-casa-2"}
+    assert amb.rodar(["abrir", "bancada", "platafirma-casa"], env_extra=env_casa)[0] == 0
+    rc, _, err = amb.rodar(["gravar", "bancada", "platafirma-casa", "README.md"], stdin_texto="local\n", env_extra=env_casa)
     assert rc == 0, err
 
-    rc, out, err = amb.rodar(["ler", "repositorio:platafirma-casa", "README.md"])
+    rc, out, err = amb.rodar(["ler", "repositorio:platafirma-casa", "README.md"], env_extra=env_casa)
     assert rc == 0, err
     assert "linha 2" in out
     assert "local" not in out.splitlines()[1:]
 
-    rc, out, err = amb.rodar(["ler", "bancada", "platafirma-casa", "README.md"])
+    rc, out, err = amb.rodar(["ler", "bancada", "platafirma-casa", "README.md"], env_extra=env_casa)
     assert rc == 0, err
     assert out.splitlines()[1:] == ["local"]
 
-    rc, _, err = amb.rodar(["listar", "bancada", "platafirma-casa", "docs"])
+    rc, _, err = amb.rodar(["listar", "bancada", "platafirma-casa", "docs"], env_extra=env_casa)
     assert rc == 0, err
-
-
-def test_git_push_com_ensaio_que_falha_e_recusado_antes_do_push(tmp_path: Path) -> None:
-    bare, _, _ = criar_forge_local(tmp_path)
-    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
-    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-
-    rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "push", "remoto-inexistente", "qualquer"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "destino-proibido"

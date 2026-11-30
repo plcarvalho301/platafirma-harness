@@ -112,7 +112,7 @@ class Ambiente:
             raise AmbienteIncompleto("OLARIA_URL")
         if not chave:
             raise AmbienteIncompleto("OLARIA_CHAVE")
-        return cls(url=url.rstrip("/"), chave=chave, sujeito=env.get("PF_CADEIRA", ""))
+        return cls(url=url.rstrip("/"), chave=chave, sujeito=env.get("PF_SUJEITO", ""))
 
 
 def _numero(env: Mapping, nome: str, padrao: float | None) -> float | None:

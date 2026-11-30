@@ -287,13 +287,6 @@ operacoes:
         resumo: emite a confirmação em JSON
     exemplo: "dev apagar repositorio:platafirma-harness webhook:12345"
 
-  - nome: git
-    ato_catalogo: escrever
-    escrita: true
-    resumo: executa subcomando git de lista fechada na bancada, bloqueando destino na main em código
-    uso:
-      - "dev git bancada <repositorio> [<card>] <subcomando> [<args>...]"
-    exemplo: "dev git bancada platafirma-harness 4499 status"
 
 exemplos:
   - "dev ler bancada platafirma-harness 4499 --json"

@@ -76,7 +76,6 @@ ATOS_DECLARADOS = frozenset({
     "clonar",
     "sanear",
     "apagar",
-    "git",
 })
 
 ATOS_PROIBIDOS_NA_BORDA = frozenset({"verificar", "despachar"})
@@ -113,7 +112,6 @@ _FLAGS_POR_ATO: dict[str, dict[str, bool]] = {
     "clonar": {"--json": False},
     "sanear": {"--relatar": False, "--json": False},
     "apagar": {"--pedido": True, "--json": False},
-    "git": {},
 }
 
 _FLAGS_CONTEUDO_PROIBIDAS = frozenset({"-m", "--mensagem", "--message", "--conteudo", "--content"})
@@ -282,8 +280,7 @@ def _separar_flags_e_posicionais(
     *,
     arvore: Path | None,
 ) -> tuple[list[str], dict[str, Any]]:
-    if ato == "git":
-        return list(resto), {}
+
     opcoes: dict[str, Any] = {}
     estado = _EstadoFlags(ato=ato, permitidas=_FLAGS_POR_ATO.get(ato, {}), opcoes=opcoes, arvore=arvore)
     posicionais: list[str] = []
@@ -386,6 +383,19 @@ def parsear_pedido(
                 regra="O verbo dev não aceita verificar nem despachar; julgamento e disparo pertencem ao verbo ops.",
                 cura=f"Use o verbo ops para '{ato}'.",
                 proximo=f"ops {ato} --help",
+            ),
+        )
+    if ato == "git":
+        atos_lista = ", ".join(sorted(ATOS_DECLARADOS))
+        raise ErroDev(
+            _SAIDA_USO,
+            "ato-desconhecido",
+            DetalheErro(
+                onde="dev <ato>",
+                recebido="git",
+                regra="o dev não tem git cru; use abrir, trazer, atualizar, commitar ou empurrar",
+                cura=f"o dev não tem git cru; use abrir, trazer, atualizar, commitar ou empurrar (atos: {atos_lista})",
+                proximo="dev --help",
             ),
         )
     if ato not in ATOS_DECLARADOS:
@@ -587,13 +597,6 @@ def _ato_apagar(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     return srv.bancada.apagar_webhook(pos[0].removeprefix("repositorio:"), pos[1].removeprefix("webhook:"))
 
 
-def _ato_git(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
-    repo, card, sobras = _extrair_bancada("git", ped.posicionais)
-    if not sobras:
-        raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev git", recebido="(ausente)", regra="Informe o subcomando git.", proximo="dev git --help"))
-    return srv.bancada.git(repo, card, sobras[0], sobras[1:])
-
-
 def _ato_caminho(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     try:
         from . import caminho as mod_caminho
@@ -685,7 +688,6 @@ _DESPACHO: dict[str, Callable[[PedidoDev, _ServicosDespacho], ResultadoOperacao]
     "trazer": _ato_trazer,
     "clonar": _ato_clonar,
     "apagar": _ato_apagar,
-    "git": _ato_git,
     "sincronizar": _ato_caminho,
     "base": _ato_caminho,
     "mesclar": _ato_caminho,

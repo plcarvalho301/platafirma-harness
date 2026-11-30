@@ -481,13 +481,8 @@ def main(argv: list[str] | None = None) -> int:
             exigir(
                 re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,80}", a.bancada), "bancada-invalida"
             )
-            cadeira = os.environ.get("PF_CADEIRA", "")
-            exigir(cadeira, "cadeira-ausente", 4)
-            raiz_bancada = bancada() / "wt/platafirma-conhecimento" / cadeira
+            raiz_bancada = bancada() / "wt/platafirma-conhecimento"
             candidatos = list(raiz_bancada.glob(a.bancada))
-            if not candidatos:
-                outras = list(raiz_bancada.parent.glob("*/" + a.bancada))
-                exigir(not outras, "bancada-de-outra-cadeira", 4)
             exigir(len(candidatos) == 1, "bancada-desconhecida")
             pasta = relativo(candidatos[0], "analise/" + a.alvo)
             exigir(pasta.is_dir(), "receita-ausente-na-bancada")

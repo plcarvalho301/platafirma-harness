@@ -256,7 +256,6 @@ def carregar_politica(caminho: Path | None = None) -> PoliticaEscrita:
         segmentos_vedados=frozenset(_lista_texto(vedadas.get("segmentos_caminho"), "superficies_vedadas.segmentos_caminho")),
         prefixos_caminho_vedados=_lista_texto(vedadas.get("prefixos_caminho"), "superficies_vedadas.prefixos_caminho"),
         caminhos_relativos_vedados=_lista_texto(vedadas.get("caminhos_relativos"), "superficies_vedadas.caminhos_relativos"),
-        caminhos_protegidos=_mapa_listas(dados.get("caminhos_protegidos"), "caminhos_protegidos"),
         diretorios_executaveis=_mapa_listas(dados.get("diretorios_executaveis"), "diretorios_executaveis"),
     )
 

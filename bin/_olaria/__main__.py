@@ -347,7 +347,7 @@ def _criar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = 
     _, texto = _ler_entrada_yaml(caminho, proximo="ontologia criar <arquivo.yaml>")
     _recusar_parte(texto, "ontologia ler <classe> --fichas")
     if not cliente.sujeito:
-        return sd.ambiente_incompleto("PF_CADEIRA")
+        return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
     try:
         r = cliente.criar(texto, pedido_id)
@@ -395,7 +395,7 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
         _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia trocar {classe} {chave} {versao} <arquivo.yaml>")
         _recusar_parte(texto, f"ontologia ler {classe} {chave}")
     if not cliente.sujeito:
-        return sd.ambiente_incompleto("PF_CADEIRA")
+        return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
     try:
         r = cliente.trocar(texto, versao, pedido_id, classe=classe, chave=chave)
@@ -436,7 +436,7 @@ def _recompor(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
     _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia recompor {classe} {versao} <arquivo.yaml>")
     _recusar_parte(texto, f"ontologia ler {classe} --fichas")
     if not cliente.sujeito:
-        return sd.ambiente_incompleto("PF_CADEIRA")
+        return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
     try:
         r = cliente.recompor(texto, versao, pedido_id)
@@ -473,7 +473,7 @@ def _renomear(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
                   proximo="ontologia renomear <classe> <chave> <nova_chave>")
     classe = _classe_canonica(classe)
     if not cliente.sujeito:
-        return sd.ambiente_incompleto("PF_CADEIRA")
+        return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
     try:
         r = cliente.renomear(chave, nova_chave, pedido_id, origem="ontologia renomear", classe=classe)
@@ -503,7 +503,7 @@ def _apagar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
         com.append((_classe_canonica(grupo[0]), grupo[1]))
         i += 3
     if not cliente.sujeito:
-        return sd.ambiente_incompleto("PF_CADEIRA")
+        return sd.ambiente_incompleto("PF_SUJEITO")
     classe, chave, motivo = _classe_canonica(cabeca[0]), cabeca[1], " ".join(cabeca[2:]).strip()
     pedido_id = pedido or novo_id()
     try:
@@ -522,7 +522,7 @@ def _transitar(cliente: Cliente, args: list, *, pedido: str = "", como_json: boo
         raise Uso("transitar exige `<classe> <chave> <estado>`", onde="args", recebido=" ".join(args), proximo=forma)
     classe, chave, para = _classe_canonica(args[0]), args[1], args[2]
     if not cliente.sujeito:
-        return sd.ambiente_incompleto("PF_CADEIRA")
+        return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
     try:
         r = cliente.transitar(classe, chave, para, pedido_id, origem="ontologia transitar")
@@ -1001,8 +1001,8 @@ def _tentar_via_escritor(
     prazo_ns = _prazo_ns_escritor(env)
     ctx = ContextoEscrita(
         verbo=verbo,
-        cadeira=env.get("PF_CADEIRA") or "",
-        sujeito=env.get("PF_SUJEITO") or env.get("PF_CADEIRA") or "",
+        cadeira="",
+        sujeito=env.get("PF_SUJEITO") or "",
         sessao_id=env.get("PF_SESSAO") or "",
         ordem_id=env.get("PF_ORDEM_ID") or env.get("PF_SESSAO") or "",
         card=env.get("PF_CARD") or "",

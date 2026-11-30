@@ -162,7 +162,7 @@ def _minuta(tmp_path: Path, bancada: Path, *args: str) -> subprocess.CompletedPr
 
 
 def _wt_main(bancada: Path) -> Path:
-    return bancada / "wt" / CASA / "dados" / "main"
+    return bancada / "wt" / CASA / "s1"
 
 
 def _abrir(tmp_path: Path, bancada: Path) -> Path:

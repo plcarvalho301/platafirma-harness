@@ -406,8 +406,12 @@ def _validar_banco_externo_somente_leitura(
         if host and host not in hosts_locais and usuario and not _papel_leitura_valido(usuario):
             raise ErroImplantacaoDev(
                 "escrita-em-outra-stack",
-                f"serviço '{nome_servico}' acessa banco externo '{host}' com papel sem leitura ('{usuario}')",
-                SAIDA_NAO,
+                (
+                    f"serviço '{nome_servico}' declara {ch_user}='{usuario}' para banco externo '{host}' "
+                    "(sem papel de leitura); troque para usuário leitor/*_ro ou coloque o serviço em "
+                    "x-platafirma.desenvolvimento.fora no compose; corrija e rode o mesmo comando de novo"
+                ),
+                2,
             )
 
 
@@ -426,8 +430,12 @@ def _validar_servico_outra_stack(
         if marcador in {"escrita", "fila"}:
             raise ErroImplantacaoDev(
                 "escrita-em-outra-stack",
-                f"serviço '{nome_servico}' requer {marcador} em outra stack e não está em fora",
-                SAIDA_NAO,
+                (
+                    f"serviço '{nome_servico}' declara pf.outra_stack='{marcador}' no compose; "
+                    "liste o serviço em x-platafirma.desenvolvimento.fora ou remova a chave "
+                    "no compose; corrija e rode o mesmo comando de novo"
+                ),
+                2,
             )
 
     if not usa_rede_leitura:
@@ -438,8 +446,12 @@ def _validar_servico_outra_stack(
         if valor.strip() and any(pad in chave.upper() for pad in _PADROES_ENV_ESCRITA_EXTERNA):
             raise ErroImplantacaoDev(
                 "escrita-em-outra-stack",
-                f"serviço '{nome_servico}' usa credencial/fila de outra stack ({chave}) fora da lista fora",
-                SAIDA_NAO,
+                (
+                    f"serviço '{nome_servico}' declara a chave de ambiente '{chave}' (escrita/fila em outra stack); "
+                    "remova a chave ou liste o serviço em x-platafirma.desenvolvimento.fora no compose; "
+                    "corrija e rode o mesmo comando de novo"
+                ),
+                2,
             )
     _validar_banco_externo_somente_leitura(nome_servico, env, servicos_internos)
 
@@ -639,8 +651,12 @@ def _reescrever_redes_do_servico(
         if ch_rede in mapa.redes_externas_proibidas:
             raise ErroImplantacaoDev(
                 "escrita-em-outra-stack",
-                f"serviço '{nome_srv}' conecta-se à rede externa '{ch_rede}' fora de redes_leitura",
-                SAIDA_NAO,
+                (
+                    f"serviço '{nome_srv}' declara a rede externa '{ch_rede}' fora de redes_leitura; "
+                    "retire a rede do serviço ou declare-a em x-platafirma.desenvolvimento.redes_leitura "
+                    "no compose; corrija e rode o mesmo comando de novo"
+                ),
+                2,
             )
         if ch_rede in mapa.redes_removidas:
             continue
@@ -672,10 +688,11 @@ def _reescrever_um_servico(
         raise ErroImplantacaoDev(
             "rede-host-proibida",
             (
-                f"serviço '{nome_srv}' declara network_mode='{modo_rede}' "
-                "fora de x-platafirma.desenvolvimento.fora"
+                f"serviço '{nome_srv}' declara network_mode='{modo_rede}' no compose; "
+                "remova network_mode para usar a rede isolada do ensaio -dev; "
+                "corrija e rode o mesmo comando de novo"
             ),
-            SAIDA_NAO,
+            2,
         )
 
     srv = copy.deepcopy(dict(srv_bruto))

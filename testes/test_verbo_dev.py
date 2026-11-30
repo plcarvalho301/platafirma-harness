@@ -318,7 +318,7 @@ def _preparar_bancada_com_commit(
     passes = DublePasses()
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "4499"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
     (wt / "feat.py").write_text("x = 1\n", encoding="utf-8")
     rc, out_c, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "feat.py"], stdin_texto="feat: x")
     assert rc == 0, err
@@ -388,15 +388,16 @@ def test_caminho_mesclar_e_destino_proibido(tmp_path: Path) -> None:
     assert erro_json(err)["codigo"] == "veredito-ausente"
     assert git_teste(bare, "rev-parse", "refs/heads/main") == main_antes
 
-    # push/rebase com destino na main saem 2 destino-proibido
-    for args_proib in (
-        ["empurrar", "bancada", "platafirma-demo", "4499", "main"],
-        ["git", "bancada", "platafirma-demo", "4499", "push", "origin", "HEAD:refs/heads/main"],
-        ["git", "bancada", "platafirma-demo", "4499", "rebase", "engenharia/4499", "main"],
-    ):
-        rc, _, err = amb.rodar(args_proib)
-        assert rc == SAIDA_USO, args_proib
-        assert erro_json(err)["codigo"] == "destino-proibido", args_proib
+    # empurrar com destino na main sai 2 destino-proibido; dev git cru foi removido (#4560 t2)
+    rc, _, err = amb.rodar(["empurrar", "bancada", "platafirma-demo", "4499", "main"])
+    assert rc == SAIDA_USO
+    assert erro_json(err)["codigo"] == "destino-proibido"
+
+    rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "status"])
+    assert rc == SAIDA_USO
+    erro_git = erro_json(err)
+    assert erro_git["codigo"] == "ato-desconhecido"
+    assert "o dev não tem git cru" in erro_git["regra"]
 
     # mesclar com os dois passes empurra em avanço direto, grava juntada e remove bancada
     passes.definir("subida", sha_cand, "sim")
@@ -433,7 +434,6 @@ def test_repo_variante_recusa_escrita_com_proximo_e_executa_leitura_com_aviso(tm
         (["pr-merge", "platafirma-demo@4499", "7"], "dev mesclar bancada platafirma-demo 4499"),
         (["pr-fechar", "platafirma-demo@4499", "7"], "dev descartar bancada platafirma-demo 4499"),
         (["gravar", "componente", "platafirma-demo@4499:README.md"], "dev gravar bancada"),
-        (["git", "platafirma-demo@4499", "status"], "dev git bancada platafirma-demo 4499 status"),
     ]
     for argv, proximo_esperado in casos_escrita:
         res = _rodar_bin(REPO_BIN, argv, env_extra=env_repo)
@@ -445,7 +445,7 @@ def test_repo_variante_recusa_escrita_com_proximo_e_executa_leitura_com_aviso(tm
     # Leitura executa normalmente e emite aviso do sucessor em stderr
     res_est = _rodar_bin(REPO_BIN, ["estado", "platafirma-demo@4499"], env_extra=env_repo)
     assert res_est.returncode == 0, res_est.stderr
-    assert "engenharia/4499" in res_est.stdout
+    assert "fabrica/4499" in res_est.stdout
     assert "variante de dev" in res_est.stderr
 
     res_ler = _rodar_bin(REPO_BIN, ["ler", "platafirma-demo@4499", "README.md", "--linhas", "1-1"], env_extra=env_repo)
@@ -482,5 +482,5 @@ def test_dt1543_dev_gravar_na_bancada_grava_local_sem_chamar_escritor(tmp_path: 
     )
     assert rc == 0, err
     assert out.strip()
-    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "engenharia" / "1543"
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "1543"
     assert (wt / "novo.txt").read_text(encoding="utf-8") == "dentro do sandbox\n"
