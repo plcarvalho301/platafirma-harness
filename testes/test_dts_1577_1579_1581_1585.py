@@ -233,8 +233,8 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         "ops",
         ["repositorio:demo-repo", sha, "--regua", "suite:regressivo", "--json"],
         ambiente=amb,
-        saida=out,
-        erro=err,
+        stdout=out,
+        stderr=err,
     )
     assert rc == 0, err.getvalue()
     dados = json.loads(out.getvalue())
@@ -258,8 +258,8 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         "ops",
         ["repositorio:demo-repo", sha, "--regua", "suite:regressivo", "--json"],
         ambiente=amb_falha,
-        saida=out_f,
-        erro=err_f,
+        stdout=out_f,
+        stderr=err_f,
     )
     assert rc_f == 0, err_f.getvalue()
     dados_f = json.loads(out_f.getvalue())
@@ -272,8 +272,8 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         "ops",
         ["repositorio:demo-repo", sha, "--regua", "suite:inexistente", "--json"],
         ambiente=amb,
-        saida=out_x,
-        erro=err_x,
+        stdout=out_x,
+        stderr=err_x,
     )
     assert rc_x == 1
     assert json.loads(err_x.getvalue())["codigo"] == "regua-inexistente"
@@ -284,8 +284,8 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         "ops",
         ["repositorio:demo-repo", sha, "--regua", "suite:regressivo", "--regua", "suite:subida", "--json"],
         ambiente=amb,
-        saida=out_m,
-        erro=err_m,
+        stdout=out_m,
+        stderr=err_m,
     )
     assert rc_m == 2
     assert json.loads(err_m.getvalue())["codigo"] == "regua-incompativel"
