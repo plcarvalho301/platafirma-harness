@@ -326,7 +326,7 @@ operacoes:
     flags:
       - flag: "--bancada <chave>"
         resumo: seleciona a bancada da peça em execução
-    exemplo: "infra rodar conferir -- ontologia capacidade:busca"
+    exemplo: "infra rodar ontologia -- listar shape"
 
 exemplos:
   - "infra estado"
