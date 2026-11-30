@@ -1695,7 +1695,7 @@ gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
     [ "$rc" -eq 0 ] || reprovados+=("$v")
   done
   if [ "${#reprovados[@]}" -gt 0 ]; then
-    printf 'release: recusa: rev %s reprova em conferir verbo: %s — current segue em %s; corrija o cabecalho (capacidade vigente na Olaria: ontologia listar capacidade) e promova de novo\n' \
+    printf 'release: recusa: rev %s reprova em conferir verbo: %s — current segue em %s; corrija o cabecalho (capacidade vigente: busca listar capacidade) e promova de novo\n' \
       "${sha:0:7}" "${reprovados[*]}" "${atual:0:7}" >&2
     return 4
   fi
