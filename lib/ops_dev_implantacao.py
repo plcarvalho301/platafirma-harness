@@ -13,6 +13,7 @@ import copy
 import errno
 import hashlib
 import importlib
+import ipaddress
 import json
 import os
 import random
@@ -47,6 +48,14 @@ TIMEOUT_SAUDE_PADRAO_S = 45.0
 TIMEOUT_HOST_PADRAO_S = 25.0
 ESTABILIZACAO_SEM_HEALTH_S = 0.6
 LIMITE_UNIX_SOCK = 100
+
+# Faixa das redes da implantação de desenvolvimento. O pool padrão do Docker rootless deste host
+# está esgotado pelas stacks de produção (all predefined address pools have been fully subnetted),
+# e a casa já contorna isso declarando sub-rede própria (10.203.19.0/28 e 10.203.20.0/28 no core).
+# A cópia -dev não pode herdar a sub-rede da produção, que colide, nem pedir ao pool, que não tem:
+# cada rede que ela cria ganha um bloco livre desta faixa, conferido contra o que o Docker já usa.
+FAIXA_REDES_DEV = ipaddress.ip_network("10.203.128.0/17")
+PREFIXO_REDE_DEV = 26
 
 UNIDADES_MEMORIA: dict[str, int] = {
     "": 1,
@@ -906,6 +915,78 @@ def derrubar_compose_dev(stack: str, *, pontos_dir: Path) -> int:
     return SAIDA_OK
 
 
+def subredes_em_uso_docker() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Sub-redes que as redes existentes do Docker já ocupam, lidas do IPAM de cada uma."""
+    ids = _listar_ids_docker_json(["docker", "network", "ls"], "ID")
+    if not ids:
+        return []
+    res = subprocess.run(
+        ["docker", "network", "inspect", *ids],
+        text=True,
+        capture_output=True,
+        timeout=TIMEOUT_DOCKER_CURTO_S,
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    try:
+        redes = json.loads(res.stdout or "[]")
+    except ValueError:
+        return []
+    em_uso: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for rede in redes if isinstance(redes, list) else []:
+        ipam = rede.get("IPAM") if isinstance(rede, Mapping) else None
+        for cfg in (ipam or {}).get("Config") or []:
+            sub = str((cfg or {}).get("Subnet") or "").strip()
+            if sub:
+                with contextlib.suppress(ValueError):
+                    em_uso.append(ipaddress.ip_network(sub, strict=False))
+    return em_uso
+
+
+def atribuir_subredes_dev(
+    compose_dev: dict[str, Any],
+    em_uso: Sequence[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> dict[str, str]:
+    """Dá a cada rede que o projeto -dev cria um bloco livre de FAIXA_REDES_DEV.
+
+    A rede externa (a de leitura) não nasce aqui e fica como está. A sub-rede herdada da
+    produção sai, porque colidiria com a rede servida. Devolve rede → sub-rede escolhida.
+    """
+    redes = compose_dev.get("networks")
+    if not isinstance(redes, dict) or not redes:
+        return {}
+    ocupadas = list(em_uso)
+    livres = (
+        bloco
+        for bloco in FAIXA_REDES_DEV.subnets(new_prefix=PREFIXO_REDE_DEV)
+        if not any(bloco.overlaps(o) for o in ocupadas if o.version == bloco.version)
+    )
+    escolhidas: dict[str, str] = {}
+    for chave, cfg_bruta in redes.items():
+        cfg = dict(cfg_bruta) if isinstance(cfg_bruta, Mapping) else {}
+        if bool(cfg.get("external")):
+            continue
+        bloco = next(livres, None)
+        if bloco is None:
+            raise ErroImplantacaoDev(
+                "sem-subrede-livre",
+                (
+                    f"nenhum bloco /{PREFIXO_REDE_DEV} livre em {FAIXA_REDES_DEV} para a rede '{chave}' "
+                    "da implantação de desenvolvimento; derrube implantações -dev esquecidas "
+                    "(ops derrubar <stack> --desenvolvimento) e rode o mesmo comando de novo"
+                ),
+                SAIDA_SEM_VEREDITO,
+            )
+        ipam = dict(cfg.get("ipam")) if isinstance(cfg.get("ipam"), Mapping) else {}
+        ipam["config"] = [{"subnet": str(bloco)}]
+        cfg["ipam"] = ipam
+        redes[chave] = cfg
+        ocupadas.append(bloco)
+        escolhidas[chave] = str(bloco)
+    return escolhidas
+
+
 def _inspecionar_por_servico(projeto_dev: str) -> dict[str, dict[str, Any]]:
     filtro = f"label=com.docker.compose.project={projeto_dev}"
     cids = _listar_ids_docker_json(["docker", "ps", "-a", "--filter", filtro], "ID")
@@ -1024,6 +1105,8 @@ def subir_compose_dev(
         )
 
     derrubar_compose_dev(ctx.stack, pontos_dir=ctx.pontos_dir)
+    # Depois do derrubar, para o bloco da subida anterior desta stack voltar a contar como livre.
+    atribuir_subredes_dev(compose_dev, subredes_em_uso_docker())
 
     servicos_ativos = sorted(
         nome
