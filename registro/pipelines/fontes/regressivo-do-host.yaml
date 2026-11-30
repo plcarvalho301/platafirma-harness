@@ -1,0 +1,48 @@
+# Pipeline da automação do regressivo do host (story #4513, peça 4420.p11, regra 4420.r25).
+# Fica na bancada até autorização expressa do dono na homologação (Políticas 0004 e 0007).
+versao_esquema: 2
+pipeline: regressivo-do-host
+entra_por: ops
+parametros:
+  - nome: repositorio
+    tipo: texto
+    obrigatorio: true
+  - nome: sha
+    tipo: texto
+    obrigatorio: true
+tempo_maximo: 3600
+cache_vereditos: nenhum
+instrucoes:
+  - id: servida
+    verbo: ops
+    ato: listar
+    substrato: "release:{repositorio}:{sha}"
+    args:
+      - arvore-da-release
+      - "{repositorio}"
+    tempo_maximo: 3300
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    guardas:
+      - id: regressivo
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "motor:harness:suite-de-testes"
+        reguas:
+          - "suite:regressivo"
+        args:
+          - "repositorio:{repositorio}"
+          - "{sha}"
+        paciencia: 3000
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
