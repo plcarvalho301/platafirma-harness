@@ -13,6 +13,10 @@
 # renderizar — isso já era exigência 4 da spec, agora é também topologia.
 name: harness-controle
 
+x-platafirma:
+  desenvolvimento:
+    redes_fora: [conhecimento, msg]
+
 services:
   tela:
     build: .
