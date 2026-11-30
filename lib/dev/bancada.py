@@ -631,7 +631,7 @@ class ServicoBancada:
             try:
                 os.chown(pasta, -1, gid)
                 modo = stat.S_IMODE(pasta.stat().st_mode)
-                os.chmod(pasta, modo | stat.S_ISGID | stat.S_IRWXG)
+                os.chmod(pasta, modo | stat.S_ISGID | stat.S_IRWXG)  # noqa: S103 — setgid+rwx do grupo platafirma-escrita (DT #1545)
             except OSError:
                 continue
 
@@ -1491,6 +1491,26 @@ class ServicoBancada:
             resolver_caminho_seguro(wt, p)
         return lista
 
+    def _ligar_componentes_ou_desfazer(
+        self,
+        wt: Path,
+        repositorio: str,
+        card_limpo: str,
+        componentes: frozenset[str],
+        sha_antes: str,
+    ) -> None:
+        if self.mudancas is None:
+            return
+        try:
+            self.mudancas.ligar_componentes(repositorio, card_limpo, componentes)
+        except Exception:
+            if sha_antes:
+                self._git_cmd(wt, ["reset", "--mixed", "-q", sha_antes])
+            else:
+                self._git_cmd(wt, ["update-ref", "-d", "HEAD"])
+                self._git_cmd(wt, ["reset", "-q"])
+            raise
+
     def commitar(
         self,
         repositorio: str,
@@ -1566,15 +1586,7 @@ class ServicoBancada:
             )
         novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
         if componentes and card and self.mudancas is not None:
-            try:
-                self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
-            except Exception:
-                if sha_antes:
-                    self._git_cmd(wt, ["reset", "--mixed", "-q", sha_antes])
-                else:
-                    self._git_cmd(wt, ["update-ref", "-d", "HEAD"])
-                    self._git_cmd(wt, ["reset", "-q"])
-                raise
+            self._ligar_componentes_ou_desfazer(wt, repositorio, _limpar_card(card), componentes, sha_antes)
         return ResultadoOperacao(
             primeira_linha=novo_sha,
             linhas=(f"arquivos: {len(alvos)}",),
