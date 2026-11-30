@@ -356,3 +356,28 @@ def test_casa_le_repositorio_pela_main_e_lista_pasta_da_bancada(tmp_path: Path) 
 
     rc, _, err = amb.rodar(["listar", "bancada", "platafirma-casa", "docs"], env_extra=env_casa)
     assert rc == 0, err
+
+
+class _MudancasRecusaComponente(DubleMudancas):
+    def ligar_componentes(
+        self, repositorio: str, card: str, componentes: frozenset[str], pedido: str | None = None
+    ) -> frozenset[str]:
+        from dev.portas import DetalheErro, ErroDev
+
+        raise ErroDev(1, "chave-invalida", DetalheErro(onde="olaria", recebido=", ".join(sorted(componentes))))
+
+
+def test_commitar_desfaz_commit_quando_olaria_recusa_componente(tmp_path: Path) -> None:
+    bare, _, sha_main = criar_forge_local(tmp_path)
+    mud = _MudancasRecusaComponente()
+    amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud)
+    assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
+
+    wt = _wt(amb)
+    arq = wt / "peca.py"
+    arq.write_text("# componente: componente:inexistente\nx = 1\n", encoding="utf-8")
+    rc, _, err = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "peca.py"], stdin_texto="feat: peca")
+    assert rc == 1, err
+    assert erro_json(err)["codigo"] == "chave-invalida"
+    assert git_teste(wt, "rev-parse", "HEAD") == sha_main
+    assert arq.read_text(encoding="utf-8") == "# componente: componente:inexistente\nx = 1\n"

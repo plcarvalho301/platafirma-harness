@@ -1,4 +1,5 @@
 # componente: componente:verbo-ops
+# verifica: configuracao:implantacao-desenvolvimento
 """Suíte de aceite da implantação de desenvolvimento fora do tráfego (story #4504).
 
 Exercita pelo verbo `ops` contra o Docker real e processos reais em raízes isoladas:
@@ -28,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+pytestmark = pytest.mark.exige("host:casa")
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 BIN_OPS = HARNESS_ROOT / "bin" / "ops"

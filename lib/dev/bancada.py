@@ -1525,6 +1525,9 @@ class ServicoBancada:
                 linhas_msg[0] = f"{linhas_msg[0]} (#{limpo})"
                 msg_final = "\n".join(linhas_msg)
 
+        head_antes_p = self._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"])
+        sha_antes = head_antes_p.stdout.strip() if head_antes_p.returncode == 0 else ""
+
         cmd_commit[2] = msg_final
         commit_p = self._git_cmd(wt, cmd_commit)
         if commit_p.returncode != 0:
@@ -1535,14 +1538,33 @@ class ServicoBancada:
             )
         novo_sha = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
         if card and self.mudancas is not None:
-            componentes = _componentes_dos_arquivos(wt, alvos)
-            if componentes:
-                self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
+            self._ligar_componentes_ou_desfazer(wt, repositorio, card, alvos, sha_antes)
         return ResultadoOperacao(
             primeira_linha=novo_sha,
             linhas=(f"arquivos: {len(alvos)}",),
             dados={"sha": novo_sha, "arquivos": alvos, "nada_a_commitar": False},
         )
+
+    def _ligar_componentes_ou_desfazer(
+        self,
+        wt: Path,
+        repositorio: str,
+        card: str,
+        alvos: list[str],
+        sha_antes: str,
+    ) -> None:
+        componentes = _componentes_dos_arquivos(wt, alvos)
+        if not componentes or self.mudancas is None:
+            return
+        try:
+            self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
+        except Exception:
+            if sha_antes:
+                self._git_cmd(wt, ["reset", "--mixed", "-q", sha_antes])
+            else:
+                self._git_cmd(wt, ["update-ref", "-d", "HEAD"])
+                self._git_cmd(wt, ["reset", "-q"])
+            raise
 
     def _empurrar_casa(self, repositorio: str, ramo: str | None) -> ResultadoOperacao:
         if ramo and not eh_ref_main(ramo):
