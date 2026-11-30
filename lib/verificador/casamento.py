@@ -99,32 +99,8 @@ def _validar_unidade_e_compatibilidade(
         )
     plano = next(iter(planos))
 
-    _classes_em_repositorio = frozenset({"repositorio", "componente", "servico", "stack", "tela"})
-    _classes_gabarito_em_repositorio = frozenset({"repositorio", "componente", "card", "figura"})
     for regua in reguas:
-        if not regua.sobre:
-            continue
-        compativel = fichario.linhagem_compativel(classe_alvo, regua.sobre)
-        if not compativel:
-            classes_sobre = tuple(
-                s.split(":", 1)[1] if s.startswith("classe:") else (s.split(":", 1)[0] if ":" in s else s)
-                for s in regua.sobre
-            )
-            compativel = fichario.linhagem_compativel(classe_alvo, classes_sobre)
-            if not compativel and classe_alvo == "repositorio" and regua.contra_o_que == "construcao":
-                if regua.forma == "teste":
-                    compativel = any(c in _classes_em_repositorio for c in classes_sobre)
-                elif regua.forma == "gabarito":
-                    compativel = any(c in _classes_gabarito_em_repositorio for c in classes_sobre)
-            elif (
-                not compativel
-                and classe_alvo == "release"
-                and regua.contra_o_que == "construcao"
-                and regua.chave == _CHAVE_COBERTURA
-                and any(c in _CLASSES_PROMOCAO_COBERTURA for c in classes_sobre)
-            ):
-                compativel = True
-        if not compativel:
+        if not _regua_compativel_com_alvo(classe_alvo, regua, fichario):
             raise Recusa(
                 2,
                 "regua-incompativel",
@@ -136,6 +112,37 @@ def _validar_unidade_e_compatibilidade(
             )
 
     return forma, plano
+
+
+_CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "stack", "tela"})
+_CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura"})
+
+
+def _regua_compativel_com_alvo(
+    classe_alvo: str,
+    regua: ReguaFicha,
+    fichario: LeitorFichario,
+) -> bool:
+    if not regua.sobre:
+        return True
+    if fichario.linhagem_compativel(classe_alvo, regua.sobre):
+        return True
+    classes_sobre = tuple(
+        s.split(":", 1)[1] if s.startswith("classe:") else (s.split(":", 1)[0] if ":" in s else s)
+        for s in regua.sobre
+    )
+    if fichario.linhagem_compativel(classe_alvo, classes_sobre):
+        return True
+    if regua.contra_o_que != "construcao":
+        return False
+    if classe_alvo == "repositorio":
+        permitidas = _CLASSES_EM_REPOSITORIO if regua.forma == "teste" else _CLASSES_GABARITO_EM_REPOSITORIO
+        return any(c in permitidas for c in classes_sobre)
+    return (
+        classe_alvo == "release"
+        and regua.chave == _CHAVE_COBERTURA
+        and any(c in _CLASSES_PROMOCAO_COBERTURA for c in classes_sobre)
+    )
 
 
 def _resolver_servico(

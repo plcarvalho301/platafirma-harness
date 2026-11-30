@@ -5,9 +5,9 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
-from suite.executor import ErroExecutorTestes, VereditoTeste
+from suite.executor import ApontamentoTeste, ErroExecutorTestes, VereditoTeste
 from suite.selecao import descobrir_arquivos_teste
 from suite.vinculo import VinculoArquivo, ler_vinculo
 
@@ -21,6 +21,34 @@ class JuradoCobertura(Protocol):
     """Protocolo do jurado de cobertura (`gabarito:cobertura`) acionado pela suíte."""
 
     def julgar_cobertura(self, alvo: str, arvore: Path, *, prazo_s: float) -> VereditoTeste: ...
+
+
+def converter_veredito_lint_em_teste(vl: Any, *, quesito: str = "gabarito:cobertura") -> VereditoTeste:
+    """Converte um `VereditoLint` do serviço de lint num `VereditoTeste` preservando `marca_catraca`."""
+    aponts = tuple(
+        ApontamentoTeste(
+            item=a.item,
+            alvo=a.alvo,
+            lugar=a.lugar,
+            exigencia=a.exigencia,
+            severidade=a.severidade,
+            cura=a.cura,
+        )
+        for a in vl.apontamentos
+    )
+    return VereditoTeste(
+        alvo=vl.alvo,
+        quesito=quesito,
+        resultado=vl.resultado,
+        constatacao=vl.constatacao,
+        modo=vl.modo,
+        apontamentos=aponts,
+        motor=vl.motor,
+        versao_servico=vl.versao_servico,
+        chave=getattr(vl, "chave", ""),
+        contexto=getattr(vl, "contexto", ""),
+        marca_catraca=getattr(vl, "marca_catraca", None),
+    )
 
 
 def _normalizar_alvo(valor: str, prefixo: str) -> str:

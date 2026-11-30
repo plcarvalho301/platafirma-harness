@@ -13,14 +13,13 @@ from typing import Any
 
 from cliente_io.recusa import Recusa
 from suite.executor import (
-    ApontamentoTeste,
     ErroExecutorTestes,
     OpcoesExecucaoTeste,
     VereditoTeste,
     julgar_ficha,
 )
-from suite.motor import GABARITO_COBERTURA, ErroLaudoSuite, julgar_laudo
-from suite.promocao import selecionar_testes_promocao
+from suite.motor import GABARITO_COBERTURA, ErroLaudoSuite, _importar_servico_lint, julgar_laudo
+from suite.promocao import converter_veredito_lint_em_teste, selecionar_testes_promocao
 
 from ..tipos import (
     MOTOR_SUITE_TESTES,
@@ -34,7 +33,6 @@ from ..tipos import (
     VereditoItem,
 )
 from . import traduzir_apontamentos
-from .gabarito import _importar_servico_lint
 
 _REGRA_TESTE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _MIN_TESTES_SUITE = 2
@@ -112,33 +110,6 @@ def _extrair_servicos_e_lados(
     return servicos, lados
 
 
-def _converter_veredito_lint_em_teste(vl: Any) -> VereditoTeste:
-    aponts = tuple(
-        ApontamentoTeste(
-            item=a.item,
-            alvo=a.alvo,
-            lugar=a.lugar,
-            exigencia=a.exigencia,
-            severidade=a.severidade,
-            cura=a.cura,
-        )
-        for a in vl.apontamentos
-    )
-    return VereditoTeste(
-        alvo=vl.alvo,
-        quesito=GABARITO_COBERTURA,
-        resultado=vl.resultado,
-        constatacao=vl.constatacao,
-        modo=vl.modo,
-        apontamentos=aponts,
-        motor=vl.motor,
-        versao_servico=vl.versao_servico,
-        chave=getattr(vl, "chave", ""),
-        contexto=getattr(vl, "contexto", ""),
-        marca_catraca=getattr(vl, "marca_catraca", None),
-    )
-
-
 def _construir_jurado_cobertura_promocao(
     alvo: AlvoVerificado,
     familia: str,
@@ -178,7 +149,7 @@ def _construir_jurado_cobertura_promocao(
                     rastreador=ambiente.rastreador,
                     git=ambiente.git,
                 )
-            return _converter_veredito_lint_em_teste(vereditos_lint[0])
+            return converter_veredito_lint_em_teste(vereditos_lint[0], quesito=GABARITO_COBERTURA)
 
     return _JuradoCoberturaPromocao()
 

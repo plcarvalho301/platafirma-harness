@@ -87,14 +87,19 @@ def _carregar_executor_duble_env() -> Any:
 
 
 def _construir_jurado_cobertura_cli(regua_cobertura: str) -> Any:
-    from suite.executor import ApontamentoTeste, VereditoTeste
+    from suite.executor import VereditoTeste
     from suite.motor import _importar_servico_lint
+    from suite.promocao import converter_veredito_lint_em_teste
 
     class _JuradoCoberturaCli:
         def julgar_cobertura(self, alvo: str, arvore: Path, *, prazo_s: float) -> VereditoTeste:
             servico = _importar_servico_lint()
             partes = alvo.split(":")
-            familia = partes[1] if len(partes) >= _MIN_PARTES_FAMILIA and partes[0] in ("release", "repositorio") else arvore.name
+            familia = (
+                partes[1]
+                if len(partes) >= _MIN_PARTES_FAMILIA and partes[0] in ("release", "repositorio")
+                else arvore.name
+            )
             sha = partes[2] if len(partes) >= _MIN_PARTES_RELEASE and partes[0] == "release" else ""
             alvo_lint = servico.AlvoLint(
                 chave=alvo,
@@ -104,30 +109,7 @@ def _construir_jurado_cobertura_cli(regua_cobertura: str) -> Any:
                 sha=sha or arvore.name,
             )
             vl = servico.julgar([regua_cobertura], [alvo_lint], prazo_s=prazo_s)[0]
-            aponts = tuple(
-                ApontamentoTeste(
-                    item=a.item,
-                    alvo=a.alvo,
-                    lugar=a.lugar,
-                    exigencia=a.exigencia,
-                    severidade=a.severidade,
-                    cura=a.cura,
-                )
-                for a in vl.apontamentos
-            )
-            return VereditoTeste(
-                alvo=vl.alvo,
-                quesito=regua_cobertura,
-                resultado=vl.resultado,
-                constatacao=vl.constatacao,
-                modo=vl.modo,
-                apontamentos=aponts,
-                motor=vl.motor,
-                versao_servico=vl.versao_servico,
-                chave=vl.chave,
-                contexto=vl.contexto,
-                marca_catraca=vl.marca_catraca,
-            )
+            return converter_veredito_lint_em_teste(vl, quesito=regua_cobertura)
 
     return _JuradoCoberturaCli()
 
