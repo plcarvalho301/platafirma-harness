@@ -34,6 +34,41 @@ SAIDA_DEPENDENCIA = 3
 SAIDA_TEMPO = 5
 PACIENCIA_YAML_S = 300
 TEMPO_MAX_SINCRONIZAR_S = 360
+SUJEITO_TESTE = "99999999-9999-4999-8999-999999999999"
+
+_POLITICA_TESTE_YAML = textwrap.dedent(
+    """\
+    versao: 1
+    eixos:
+      dominio:
+        plataforma: {rotulo: Admin}
+        plataforma-runtime: {rotulo: Runtime, pai: plataforma}
+        mensageria: {rotulo: Mensageria, pai: plataforma}
+      papel:
+        teste_op: {rotulo: Teste}
+      unidade-organizacional:
+        pf: {rotulo: PF}
+      tema: {}
+    regras:
+      - id: permite-teste-4508
+        efeito: permite
+        motivo: teste guarda sincronizacao 4508
+        quando: {papel: teste_op, dominio: plataforma}
+        acoes: ['*']
+        sobre: ['*']
+    """
+)
+
+_SUJEITOS_TESTE_YAML = textwrap.dedent(
+    f"""\
+    versao: 1
+    sujeitos:
+      {SUJEITO_TESTE}:
+        natureza: pessoa
+        papeis: [teste_op]
+        dominios: [plataforma]
+    """
+)
 
 _GABARITO_COBERTURA = textwrap.dedent(
     """\
@@ -324,6 +359,80 @@ def _instalar_acervo_cobertura(tmp_path: Path) -> Path:
     return script
 
 
+def _instalar_shim_systemd_se_necessario(tmp_path: Path) -> Path | None:
+    """Usa systemd-run --user real quando disponível; em contêiner sem barramento, roda o worker por subprocesso."""
+    if shutil.which("systemd-run"):
+        sonda = subprocess.run(
+            ["systemctl", "--user", "is-system-running"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if sonda.returncode == 0 or sonda.stdout.strip() in {"running", "degraded"}:
+            return None
+
+    bin_sys = tmp_path / "bin_sys"
+    bin_sys.mkdir(parents=True, exist_ok=True)
+    systemd_run_script = textwrap.dedent(
+        f"""\
+        #!{sys.executable}
+        import os, re, subprocess, sys
+        from datetime import datetime, timezone
+        from pathlib import Path
+
+        args = sys.argv[1:]
+        sep = args.index("--")
+        opts, cmd = args[:sep], args[sep + 1 :]
+        env = dict(os.environ)
+        cwd = None
+        stdout_path = stderr_path = log_path = None
+        for opt in opts:
+            if opt.startswith("--setenv="):
+                k, _, v = opt[len("--setenv=") :].partition("=")
+                env[k] = v
+            elif opt.startswith("--property=WorkingDirectory="):
+                cwd = opt.split("=", 2)[2]
+            elif opt.startswith("--property=StandardOutput=append:"):
+                stdout_path = Path(opt.split("append:", 1)[1])
+            elif opt.startswith("--property=StandardError=append:"):
+                stderr_path = Path(opt.split("append:", 1)[1])
+            elif opt.startswith("--property=ExecStopPost="):
+                m = re.search(r'_\\s+"([^"]+)"', opt)
+                if m:
+                    log_path = Path(m.group(1))
+        proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+        if stdout_path is not None:
+            stdout_path.parent.mkdir(parents=True, exist_ok=True)
+            stdout_path.write_text(proc.stdout, encoding="utf-8")
+        if stderr_path is not None:
+            stderr_path.parent.mkdir(parents=True, exist_ok=True)
+            stderr_path.write_text(proc.stderr, encoding="utf-8")
+        if log_path is not None:
+            ts = datetime.now(timezone.utc).isoformat()
+            res = "success" if proc.returncode == 0 else "exit-code"
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(f"# fim={{ts}} result={{res}} status={{proc.returncode}}\\n")
+        sys.exit(0)
+        """
+    )
+    systemctl_script = textwrap.dedent(
+        f"""\
+        #!{sys.executable}
+        import sys
+        print("LoadState=not-found")
+        print("ActiveState=inactive")
+        print("SubState=dead")
+        print("Result=success")
+        print("ExecMainStatus=0")
+        sys.exit(0)
+        """
+    )
+    _instalar_script(bin_sys / "systemd-run", systemd_run_script)
+    _instalar_script(bin_sys / "systemctl", systemctl_script)
+    return bin_sys
+
+
 def _despachar_guarda(
     tmp_path: Path,
     *,
@@ -374,6 +483,11 @@ def _despachar_guarda(
     )
     _instalar_duble_ops_verificar(harness_dir, log_path, cenario_json)
 
+    pdp_dir = tmp_path / "pdp_teste"
+    pdp_dir.mkdir(parents=True, exist_ok=True)
+    (pdp_dir / "politica.yaml").write_text(_POLITICA_TESTE_YAML, encoding="utf-8")
+    (pdp_dir / "sujeitos.yaml").write_text(_SUJEITOS_TESTE_YAML, encoding="utf-8")
+
     env = dict(os.environ)
     env.update(
         {
@@ -384,11 +498,15 @@ def _despachar_guarda(
             "PF_CORE_DIR": str(porta_dir),
             "PF_PORTA_PYTHON": str(py_porta),
             "PF_PORTA_YAML": str(harness_dir / "registro" / "porta.yaml"),
+            "PDP_DIR": str(pdp_dir),
             "PF_CADEIRA": "ti",
-            "PF_SUJEITO": "ti",
+            "PF_SUJEITO": SUJEITO_TESTE,
             "PF_SESSAO": "sessao-teste-4508",
         }
     )
+    bin_sys = _instalar_shim_systemd_se_necessario(tmp_path)
+    if bin_sys is not None:
+        env["PATH"] = f"{bin_sys}:{env.get('PATH', '/usr/bin:/bin')}"
     proc = subprocess.run(
         [str(BIN_OPS), "despachar", "pipeline", "guarda-sincronizacao", "--json"],
         input=json.dumps({"repositorio": "platafirma-harness", "card": "4508"}),
