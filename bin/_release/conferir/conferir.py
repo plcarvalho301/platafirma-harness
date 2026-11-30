@@ -1218,7 +1218,7 @@ def _atos_de_face_sem_texto(caminho):
 MECANISMOS_DA_CASCA = {
     ("preferencia", "ler"): "casca",
     ("preferencia", "escrever"): "casca",
-    ("release", "telas"): "casca",
+    ("ops", "listar"): "casca",
     ("tarefas", "espera-dono"): "casca",
 }
 _RE_MECANISMO = re.compile(r"^#\s*(face|mecanismo|rotulo|atalho)\s*:\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$")
