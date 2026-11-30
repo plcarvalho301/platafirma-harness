@@ -1524,16 +1524,24 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
     return 3
   fi
   local errf outf; errf="$(mktemp)"; outf="$(mktemp)"
-  local rc_dep
+  local rc_dep limite_s="${PF_TROCA_TEMPO_MAX_S:-}"
   for s in "${STACKS_PROMOVER[@]}"; do
     printf 'stack:     %s → bin/_release/stack promover %s %s\n' "$s" "$s" "${sha:0:7}"
     rc_dep=0
-    "$ajudante_bin" promover "$s" "$sha" >"$outf" 2>"$errf" || rc_dep=$?
+    if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
+      timeout "$limite_s" "$ajudante_bin" promover "$s" "$sha" >"$outf" 2>"$errf" || rc_dep=$?
+    else
+      "$ajudante_bin" promover "$s" "$sha" >"$outf" 2>"$errf" || rc_dep=$?
+    fi
     cat "$outf"
     cat "$errf" >&2
     if [ "$rc_dep" -ne 0 ]; then
       STACK_FALHOU="$s"
-      STACK_MOTIVO="$(tail -n 3 "$errf" 2>/dev/null || true)"
+      if [ "$rc_dep" -eq 124 ]; then
+        STACK_MOTIVO="tempo máximo (${limite_s}s) esgotado durante a convergência da stack $s"
+      else
+        STACK_MOTIVO="$(tail -n 3 "$errf" 2>/dev/null || true)"
+      fi
       STACKS_RESTANTES=("${STACKS_PROMOVER[@]:$idx}")
       rm -f "$errf" "$outf"
       return 5
@@ -2408,14 +2416,279 @@ ensaiar_implantacao_desenvolvimento() {  # $1=repo $2=sha $3=atual $4=manter_dev
   return 0
 }
 
+# ---- fatias montar/trocar, troca parcial e evento de fim da troca (story #4506) ----
+TROCA_EVENTO_EXECUCAO_ID=""
+
+_promover_salvar_estado_montar() {  # $1=repo $2=sha
+  local repo="$1" sha="$2" dir="$PONTOS/$1" v
+  mkdir -p "$dir"
+  if [ -n "${PROJECAO_PENDENTE_DIGEST:-}" ]; then
+    {
+      printf 'sha=%s\n' "$sha"
+      printf 'digest=%s\n' "$PROJECAO_PENDENTE_DIGEST"
+      printf 'arvore=%s\n' "${PROJECAO_PENDENTE_ARVORE:-}"
+    } > "$dir/projecao_pendente"
+  else
+    rm -f "$dir/projecao_pendente"
+  fi
+  if [ "${#VENVS_PRONTOS[@]}" -gt 0 ]; then
+    {
+      printf 'sha=%s\n' "$sha"
+      for v in "${VENVS_PRONTOS[@]}"; do
+        printf '%s\n' "$v"
+      done
+    } > "$dir/venvs_prontos"
+  else
+    rm -f "$dir/venvs_prontos"
+  fi
+}
+
+_promover_carregar_estado_montar() {  # $1=repo $2=sha
+  local repo="$1" sha="$2" dir="$PONTOS/$1" sha_p="" linha
+  if [ -f "$dir/projecao_pendente" ]; then
+    sha_p="$(sed -n 's/^sha=//p' "$dir/projecao_pendente" | head -n 1)"
+    if [ "$sha_p" = "$sha" ]; then
+      PROJECAO_PENDENTE_DIGEST="$(sed -n 's/^digest=//p' "$dir/projecao_pendente" | head -n 1)"
+      PROJECAO_PENDENTE_ARVORE="$(sed -n 's/^arvore=//p' "$dir/projecao_pendente" | head -n 1)"
+    fi
+  fi
+  if [ -f "$dir/venvs_prontos" ]; then
+    sha_p="$(sed -n 's/^sha=//p' "$dir/venvs_prontos" | head -n 1)"
+    if [ "$sha_p" = "$sha" ]; then
+      VENVS_PRONTOS=()
+      while IFS= read -r linha; do
+        [[ "$linha" == sha=* ]] || [ -z "$linha" ] && continue
+        VENVS_PRONTOS+=("$linha")
+      done < "$dir/venvs_prontos"
+    fi
+  fi
+}
+
+_promover_limpar_estado_montar() {  # $1=repo
+  rm -f "$PONTOS/$1/projecao_pendente" "$PONTOS/$1/venvs_prontos"
+}
+
+# Emite o evento de fim da troca (`concluida` ou `troca-parcial`) no oplog como registro
+# `evento: execucao`, lido por `ops ler execucao <chave>` (contrato consumido pela story #4513).
+emitir_evento_fim_da_troca() {  # $1=repo $2=stack_ref $3=sha $4=desfecho [$5=stack_falhou]
+  local repo="$1" stack_ref="$2" sha="$3" desfecho="$4" stack_falhou="${5:-}" py exec_id=""
+  TROCA_EVENTO_EXECUCAO_ID=""
+  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  [ -n "$py" ] || return 0
+  exec_id="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - \
+    "$repo" "$stack_ref" "$sha" "$desfecho" "$stack_falhou" <<'PY' 2>/dev/null || true
+import os
+import sys
+import time
+import uuid
+
+import oplog
+
+repo, stack_ref, sha, desfecho, stack_falhou = sys.argv[1:6]
+release_chave = f"release:{stack_ref}:{sha}"
+exec_id = (os.environ.get("PF_TROCA_EXECUCAO_ID") or "").strip()
+if not exec_id:
+    ms = int(time.time() * 1000)
+    exec_id = f"fim-troca-{stack_ref}-{sha[:7]}-{ms:x}-{uuid.uuid4().hex[:6]}"
+exit_code = 0 if desfecho == "concluida" else 5
+sufixo = f" (stack={stack_falhou})" if stack_falhou else ""
+reg = {
+    "evento": "execucao",
+    "execucao_id": exec_id,
+    "alvo_classe": "fim-da-troca",
+    "alvo_chave": release_chave,
+    "verbo_entrada": "ops",
+    "release": release_chave,
+    "familia": repo,
+    "stack": stack_ref,
+    "sha": sha,
+    "desfecho": desfecho,
+    "estado": desfecho,
+    "exit_code": exit_code,
+    "origem": "promover",
+    "cadeira": os.environ.get("PF_CADEIRA") or None,
+    "sujeito": os.environ.get("PF_SUJEITO") or None,
+    "sessao_id": os.environ.get("PF_SESSAO") or None,
+    "fases": [
+        {
+            "id": "trocar",
+            "indice": 2,
+            "verbo": "ops",
+            "ato": "promover",
+            "estado": desfecho,
+            "exit_code": exit_code,
+            "linha": f"fim-da-troca: {release_chave} {desfecho}{sufixo}",
+            "harness_sha": sha[:7],
+            "dur_ms": 0,
+        }
+    ],
+}
+oplog.emitir(reg)
+print(exec_id)
+PY
+)"
+  TROCA_EVENTO_EXECUCAO_ID="$exec_id"
+}
+
+_promover_imprimir_json_etapa() {  # $1=etapa $2=repo $3=stack_ref $4=sha [$5=desfecho] [$6=exec_id]
+  local py
+  py="$(_ops_python 2>/dev/null || command -v python3)"
+  "$py" - "$@" <<'PY'
+import json
+import sys
+
+etapa, repo, stack_ref, sha = sys.argv[1:5]
+desfecho = sys.argv[5] if len(sys.argv) > 5 else ""
+exec_id = sys.argv[6] if len(sys.argv) > 6 else ""
+dado = {
+    "etapa": etapa,
+    "familia": repo,
+    "stack": stack_ref,
+    "sha": sha,
+    "release": f"release:{stack_ref}:{sha}",
+}
+if desfecho:
+    dado["desfecho"] = desfecho
+if exec_id:
+    dado["execucao_id"] = exec_id
+print(json.dumps(dado, ensure_ascii=False))
+PY
+}
+
+_trocar_falha_parcial() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=motivo
+  local repo="$1" stack_ref="$2" sha="$3" atual="$4" motivo="$5"
+  trap - TERM
+  gravar_pontos "$repo" "$atual" "$sha"
+  gravar_stacks_pendentes "$repo" "$sha"
+  gravar_etapa_pendente "$repo" "$sha" "$atual" "stacks"
+  emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "troca-parcial" "${STACK_FALHOU:-$motivo}"
+  reiniciar_porta "$repo" "$sha"
+  local proximo_cmd="ops promover arvore-da-release release:${stack_ref}:${sha}"
+  [ -z "$TROCA_EVENTO_EXECUCAO_ID" ] || proximo_cmd="ops ler execucao ${TROCA_EVENTO_EXECUCAO_ID}"
+  ops_recusar 5 \
+    "troca-parcial" \
+    "ops promover --etapa trocar" \
+    "release:${stack_ref}:${sha}" \
+    "ciclo:ciclo-da-release §Estágios (troca-parcial)" \
+    "convergência da produção interrompeu (${motivo}); repita com o mesmo pedido ou consulte o evento da troca" \
+    "$proximo_cmd"
+}
+
+_cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
+  local repo="$1" stack_ref="$2" sha="$3" atual="$4" tag="$5" rc=0
+  if [ ! -d "$PROD_RAIZ/$repo/$sha" ]; then
+    ops_recusar 1 \
+      "release-nao-montada" \
+      "ops promover --etapa trocar" \
+      "release:${stack_ref}:${sha}" \
+      "ciclo:ciclo-da-release §Estágios (trocar exige árvore montada)" \
+      "execute --etapa montar antes de trocar" \
+      "ops promover arvore-da-release release:${stack_ref}:${sha} --etapa montar"
+  fi
+  _promover_carregar_estado_montar "$repo" "$sha"
+
+  if [ "$atual" = "$sha" ]; then
+    apurar_stacks_pendentes "$repo" "$sha"
+    ler_etapa_pendente "$repo" "$sha"
+    if [ "${#STACKS_PENDENTES[@]}" -eq 0 ] && [ -z "$ETAPA_PENDENTE" ]; then
+      emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
+      _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
+      exit 0
+    fi
+    local atual_ret="${ETAPA_ATUAL:-$atual}"
+    local etapa_ret="${ETAPA_PENDENTE:-stacks}"
+    if [ "${#STACKS_PENDENTES[@]}" -gt 0 ]; then
+      STACKS_PROMOVER=("${STACKS_PENDENTES[@]}")
+    else
+      STACKS_PROMOVER=()
+    fi
+    if [ "$etapa_ret" = "atalhos" ]; then
+      assentar_atalhos "$repo"
+      etapa_ret="stacks"
+      gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
+    fi
+    if [ "${#STACKS_PROMOVER[@]}" -gt 0 ]; then
+      exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
+      trap '_trocar_falha_parcial "$repo" "$stack_ref" "$sha" "$atual_ret" "tempo máximo esgotado (SIGTERM)"' TERM
+      local rc_st_ret=0
+      promover_stacks "$sha" || rc_st_ret=$?
+      trap - TERM
+      if [ "$rc_st_ret" -ne 0 ]; then
+        _trocar_falha_parcial "$repo" "$stack_ref" "$sha" "$atual_ret" \
+          "${STACK_MOTIVO:-stack ${STACK_FALHOU:-desconhecida} recusou (exit $rc_st_ret)}"
+      fi
+      limpar_stacks_pendentes "$repo"
+    fi
+    if [ "$etapa_ret" = "stacks" ] || [ "$etapa_ret" = "conferencia" ]; then
+      expurgar_release "$repo"
+      etapa_ret="fechamento"
+      gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
+    fi
+    printf 'no ar:     %s %s\n' "$repo" "${sha:0:7}"
+    estagio_card "$repo" "$atual_ret" "$sha" || true
+    registrar_deploy_no_rastreador "$repo" "$atual_ret" "$sha" || true
+    expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+    limpar_etapa_pendente "$repo"
+    _promover_limpar_estado_montar "$repo"
+    reiniciar_porta "$repo" "$sha"
+    emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
+    _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
+    exit 0
+  fi
+
+  ativar_projecao_release || { rc=$?; exit "$rc"; }
+  gravar_pontos "$repo" "$atual" "$sha"
+  trocar_current "$repo" "$sha" "$atual"
+  gravar_etapa_pendente "$repo" "$sha" "$atual" "atalhos"
+  printf 'current:   %s → %s\n' "$(curto_ou "$atual" '(nenhum)')" "${sha:0:7}"
+  assentar_atalhos "$repo"
+  gravar_etapa_pendente "$repo" "$sha" "$atual" "stacks"
+
+  trap '_trocar_falha_parcial "$repo" "$stack_ref" "$sha" "$atual" "tempo máximo esgotado (SIGTERM)"' TERM
+  local rc_st=0
+  promover_stacks "$sha" || rc_st=$?
+  trap - TERM
+  if [ "$rc_st" -ne 0 ]; then
+    _trocar_falha_parcial "$repo" "$stack_ref" "$sha" "$atual" \
+      "${STACK_MOTIVO:-stack ${STACK_FALHOU:-desconhecida} recusou (exit $rc_st)}"
+  fi
+  limpar_stacks_pendentes "$repo"
+  gravar_etapa_pendente "$repo" "$sha" "$atual" "conferencia"
+
+  if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
+    export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
+  fi
+  expurgar_release "$repo"
+
+  gravar_etapa_pendente "$repo" "$sha" "$atual" "fechamento"
+  printf 'no ar:     %s %s%s\n' "$repo" "${sha:0:7}" "${tag:+ ($tag)}"
+  estagio_card "$repo" "$atual" "$sha" || true
+  registrar_deploy_no_rastreador "$repo" "$atual" "$sha" || true
+  expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+  limpar_etapa_pendente "$repo"
+  _promover_limpar_estado_montar "$repo"
+  reiniciar_porta "$repo" "$sha"
+  emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
+  _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
+  exit 0
+}
+
 # ---- ato: promover [arvore-da-release] <release:<stack>:<sha>|<repo> [<rev>]> ----
 cmd_promover() {
-  local ensaio=0 repo="" rev="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0
+  local ensaio=0 repo="" rev="" stack_ref="" etapa="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0
   if [ "${1:-}" = "arvore-da-release" ]; then
     shift
   fi
   while [ $# -gt 0 ]; do
     case "$1" in
+      --etapa)
+        shift
+        [ $# -gt 0 ] || ajuda_recusar_uso ops promover --recebido "--etapa" --regra "--etapa exige montar ou trocar"
+        etapa="$1"
+        shift ;;
+      --etapa=*)
+        etapa="${1#--etapa=}"
+        shift ;;
       --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
@@ -2424,6 +2697,8 @@ cmd_promover() {
       *)
         if [ -z "$repo" ]; then
           if [[ "$1" == release:* ]]; then
+            local bruto_s="${1#release:}"
+            stack_ref="${bruto_s%%:*}"
             local resolvido
             resolvido="$(ops_resolver_alvo_release "$1")"
             repo="${resolvido%%|*}"
@@ -2439,7 +2714,18 @@ cmd_promover() {
         shift ;;
     esac
   done
+  if [ -n "$etapa" ]; then
+    case "$etapa" in
+      montar|trocar)
+        export PF_PROMOCAO_NO_PIPELINE=1
+        ;;
+      *)
+        ajuda_recusar_uso ops promover --recebido "$etapa" --regra "--etapa aceita apenas montar ou trocar"
+        ;;
+    esac
+  fi
   [ -n "$repo" ] || { printf 'ops: erro: alvo obrigatório para promover\n' >&2; uso_texto; exit 2; }
+  [ -n "$stack_ref" ] || stack_ref="$repo"
   validar_repo_ou_sair "$repo"
   if [ "$repo" = "abertura" ]; then
     printf 'release: erro: abertura não é família — a abertura lê a casa nova por lib/abertura; corrija e tente novamente\n' >&2
@@ -2450,7 +2736,10 @@ cmd_promover() {
   # conferir por extenso, atalhos, restart -- vai ao log da instancia; a tela recebe so as
   # linhas-chave, a volta e a alca do log, montadas no fim por resumo_promover (trap).
   # PF_PROMOVER_VERBOSO=1 devolve a saida inteira na tela.
-  abrir_log_promover "$repo"
+  # Nas fatias do pipeline (--etapa montar|trocar), stdout/stderr ficam diretos para o motor ler o JSON.
+  if [ -z "$etapa" ]; then
+    abrir_log_promover "$repo"
+  fi
 
   # regime: família com stack no registro promove por rev explícita
   local rc=0
@@ -2494,7 +2783,13 @@ cmd_promover() {
     *) printf 'release: indeterminável: %s — arrume antes de promover\n' "$RESOLVER_MOTIVO" >&2; exit 5 ;;
   esac
 
-  if [ "$atual" = "$sha" ]; then
+  if [ "$etapa" = "trocar" ]; then
+    local tag_tr
+    tag_tr="$("$GIT" --git-dir="$esp" describe --tags --exact-match "$sha" 2>/dev/null || echo '')"
+    _cmd_promover_etapa_trocar "$repo" "$stack_ref" "$sha" "$atual" "$tag_tr"
+  fi
+
+  if [ "$atual" = "$sha" ] && [ -z "$etapa" ]; then
     if [ "$reconstruir" -eq 1 ]; then
       printf '== release promover %s %s --reconstruir ==\n' "$repo" "${sha:0:7}"
       if [ "$ensaio" -eq 1 ]; then
@@ -2656,6 +2951,11 @@ cmd_promover() {
     exit "$rc_img"
   fi
   gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+  if [ "$etapa" = "montar" ]; then
+    _promover_salvar_estado_montar "$repo" "$sha"
+    _promover_imprimir_json_etapa "montar" "$repo" "$stack_ref" "$sha"
+    exit 0
+  fi
   ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; exit "$rc"; }
   ativar_projecao_release || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"

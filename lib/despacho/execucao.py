@@ -89,7 +89,7 @@ def ler_execucao(
         if isinstance(fases_brutas, list)
         else []
     )
-    return {
+    resultado: dict[str, Any] = {
         "execucao_id": chave,
         "alvo_classe": str(reg.get("alvo_classe") or ""),
         "alvo_chave": str(reg.get("alvo_chave") or ""),
@@ -101,3 +101,8 @@ def ler_execucao(
         "ts": str(reg.get("ts") or ""),
         "fases": fases,
     }
+    if reg.get("release"):
+        resultado["release"] = str(reg["release"])
+    if reg.get("desfecho"):
+        resultado["desfecho"] = str(reg["desfecho"])
+    return resultado
