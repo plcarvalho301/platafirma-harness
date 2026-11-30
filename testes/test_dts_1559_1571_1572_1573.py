@@ -246,7 +246,7 @@ def test_dt1573_sem_literal_infra_rodar_ontologia() -> None:
 
     infra_yaml = yaml.safe_load(INFRA_YAML.read_text(encoding="utf-8"))
     pecas = json.loads(PECAS_JSON.read_text(encoding="utf-8"))
-    ato_rodar = next(a for a in infra_yaml["atos"] if a["nome"] == "rodar")
+    ato_rodar = next(a for a in infra_yaml["operacoes"] if a["nome"] == "rodar")
     exemplo = ato_rodar["exemplo"]
     partes = exemplo.split()
     assert partes[:2] == ["infra", "rodar"], exemplo
