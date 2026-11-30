@@ -8,10 +8,12 @@ Reusa diretamente as camadas comuns da casa:
 """
 from __future__ import annotations
 
+import grp
 import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -43,6 +45,7 @@ from .forge import Forge, eh_ref_main
 from .portas import DetalheErro, ErroDev, Mudancas
 
 REPOS_DIRETO_EM_MAIN = frozenset({"platafirma-casa"})
+_GRUPO_ESCRITA = "platafirma-escrita"
 _TIMEOUT_GIT_PADRAO_S = 60
 _TIMEOUT_SESSAO_S = 10
 _SAIDA_ACESSO = 4
@@ -585,6 +588,24 @@ class ServicoBancada:
         """Indica se o repositório opera em regime direto na `main` (`platafirma-casa`)."""
         return repositorio in REPOS_DIRETO_EM_MAIN
 
+    @staticmethod
+    def _aplicar_permissao_escritor(alvo: Path) -> None:
+        """Aplica grupo `platafirma-escrita` e bit setgid na bancada recém-criada (#1545)."""
+        try:
+            gid = grp.getgrnam(_GRUPO_ESCRITA).gr_gid
+        except KeyError:
+            return
+        for raiz_dir, dirs, _arqs in os.walk(alvo):
+            if ".git" in dirs:
+                dirs.remove(".git")
+            pasta = Path(raiz_dir)
+            try:
+                os.chown(pasta, -1, gid)
+                modo = stat.S_IMODE(pasta.stat().st_mode)
+                os.chmod(pasta, modo | stat.S_ISGID | stat.S_IRWXG)
+            except OSError:
+                continue
+
     def _prepara_exclude_escritor(self, alvo: Path) -> None:
         p = self._git_cmd(alvo, ["rev-parse", "--git-path", "info/exclude"])
         if p.returncode != 0 or not p.stdout.strip():
@@ -773,6 +794,7 @@ class ServicoBancada:
                 ),
             )
         self._prepara_exclude_escritor(wt)
+        self._aplicar_permissao_escritor(wt)
         return ResultadoOperacao(
             primeira_linha=ponta_main,
             linhas=(f"bancada: {wt}", f"ramo: {ramo_casa}"),
@@ -867,6 +889,7 @@ class ServicoBancada:
                 ),
             )
         self._prepara_exclude_escritor(wt)
+        self._aplicar_permissao_escritor(wt)
         try:
             self._gravar_nascimento(repositorio, limpo, pedido)
         except Exception:
@@ -1525,6 +1548,9 @@ class ServicoBancada:
                 linhas_msg[0] = f"{linhas_msg[0]} (#{limpo})"
                 msg_final = "\n".join(linhas_msg)
 
+        head_antes_p = self._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"])
+        sha_antes = head_antes_p.stdout.strip() if head_antes_p.returncode == 0 else ""
+
         cmd_commit[2] = msg_final
         commit_p = self._git_cmd(wt, cmd_commit)
         if commit_p.returncode != 0:
@@ -1537,7 +1563,15 @@ class ServicoBancada:
         if card and self.mudancas is not None:
             componentes = _componentes_dos_arquivos(wt, alvos)
             if componentes:
-                self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
+                try:
+                    self.mudancas.ligar_componentes(repositorio, _limpar_card(card), componentes)
+                except Exception:
+                    if sha_antes:
+                        self._git_cmd(wt, ["reset", "--mixed", "-q", sha_antes])
+                    else:
+                        self._git_cmd(wt, ["update-ref", "-d", "HEAD"])
+                        self._git_cmd(wt, ["reset", "-q"])
+                    raise
         return ResultadoOperacao(
             primeira_linha=novo_sha,
             linhas=(f"arquivos: {len(alvos)}",),
