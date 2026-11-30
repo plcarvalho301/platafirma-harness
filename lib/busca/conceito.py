@@ -205,8 +205,11 @@ def buscar_conceitos_por_nome(
     if not norm:
         return []
 
-    if _RE_SLUG_OU_UUID.fullmatch(limpo):
-        direto = ler_conceito(limpo, bin_acervo=bin_acervo, prazo=prazo)
+    slug_norm = norm.replace(" ", "-")
+    for cand_slug in dict.fromkeys(
+        s for s in (limpo, slug_norm) if s and _RE_SLUG_OU_UUID.fullmatch(s)
+    ):
+        direto = ler_conceito(cand_slug, bin_acervo=bin_acervo, prazo=prazo)
         if direto is not None:
             passo = _passo_casamento(norm, direto) or 4
             return [replace(direto, passo=passo)]

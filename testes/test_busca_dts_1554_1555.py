@@ -588,8 +588,12 @@ def test_dt1555_adaptador_subprocesso_acervo_casamento_estrito_e_falha_alta(tmp_
         "        sys.exit(3)\n"
         "    sys.exit(1)\n"
         "if args[:3] == ['listar', 'biblioteca', 'conceito']:\n"
+        "    termo = args[args.index('--termo') + 1] if '--termo' in args else ''\n"
+        "    if termo == 'codigo de saida':\n"
+        "        print(json.dumps({'versao': '1', 'total': 0, 'itens': []}))\n"
+        "        sys.exit(0)\n"
         "    print(json.dumps({'versao': '1', 'total': 2, 'itens': [\n"
-        "        {'slug': 'codigo-de-saida', 'id': 'd76a5ca9-9b69-4ccd-84af-cbe25a2ea9b2', 'rotulo': 'Código de saída', 'outros_rotulos': None},\n"
+        "        {'slug': 'codigo-de-saida', 'id': 'd76a5ca9-9b69-4ccd-84af-cbe25a2ea9b2', 'rotulo': 'Código de saída', 'outros_rotulos': ['exit code']},\n"
         "        {'slug': 'codigo-de-saida-estendido', 'id': '00000000-0000-0000-0000-000000000009', 'rotulo': 'Código de saída estendido', 'outros_rotulos': None},\n"
         "    ]}))\n"
         "    sys.exit(0)\n"
@@ -609,4 +613,8 @@ def test_dt1555_adaptador_subprocesso_acervo_casamento_estrito_e_falha_alta(tmp_
 
     achados = buscar_conceitos_por_nome("código de saída", bin_acervo=stub)
     assert [a.slug for a in achados] == ["codigo-de-saida"]
+    sem_acento = buscar_conceitos_por_nome("codigo de saida", bin_acervo=stub)
+    assert [a.slug for a in sem_acento] == ["codigo-de-saida"]
+    variante = buscar_conceitos_por_nome("exit code", bin_acervo=stub)
+    assert [a.slug for a in variante] == ["codigo-de-saida"]
     assert buscar_conceitos_por_nome("código de", bin_acervo=stub) == []
