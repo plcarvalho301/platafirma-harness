@@ -51,7 +51,11 @@ ops_ato_subir() {
         shift
         ;;
       -*)
-        ajuda_recusar_flag ops subir "$1"
+        if [ -z "$alvo" ] || [ "$modo_dev" -eq 1 ]; then
+          ajuda_recusar_flag ops subir "$1"
+        fi
+        extras+=("$1")
+        shift
         ;;
       *)
         if [ -z "$alvo" ]; then

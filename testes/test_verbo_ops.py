@@ -725,9 +725,13 @@ def test_ops_subir_ajuda_e_recusas_na_borda_dt_1587() -> None:
     assert sem_rev.returncode == SAIDA_USO, (sem_rev.stdout, sem_rev.stderr)
     assert _ultima_recusa(sem_rev.stderr)["codigo"] == "uso-invalido"
 
-    flag_desc = _rodar_ops("subir", "instancia", "stack:core", "--flag-desconhecida-1587")
-    assert flag_desc.returncode == SAIDA_USO, (flag_desc.stdout, flag_desc.stderr)
-    assert _ultima_recusa(flag_desc.stderr)["codigo"] == "flag-invalida"
+    flag_antes = _rodar_ops("subir", "instancia", "--flag-desconhecida-1587", "stack:core")
+    assert flag_antes.returncode == SAIDA_USO, (flag_antes.stdout, flag_antes.stderr)
+    assert _ultima_recusa(flag_antes.stderr)["codigo"] == "flag-invalida"
+
+    flag_dev = _rodar_ops("subir", "instancia", "stack:core", "--desenvolvimento", "abc1234", "--flag-desconhecida-1587")
+    assert flag_dev.returncode == SAIDA_USO, (flag_dev.stdout, flag_dev.stderr)
+    assert _ultima_recusa(flag_dev.stderr)["codigo"] == "flag-invalida"
 
     so_manter = _rodar_ops("subir", "instancia", "stack:core", "--manter")
     assert so_manter.returncode == SAIDA_USO, (so_manter.stdout, so_manter.stderr)

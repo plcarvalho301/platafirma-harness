@@ -114,8 +114,8 @@ operacoes:
     escrita: true
     resumo: converge a implantação de uma stack declarada ou sobe a implantação de desenvolvimento
     uso:
-      - "ops subir instancia stack:<slug> [--desenvolvimento <revisão> [--manter]] [-- <args-compose>...]"
-      - "ops subir <stack> [--desenvolvimento <revisão> [--manter]] [-- <args-compose>...]"
+      - "ops subir instancia stack:<slug> [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
+      - "ops subir <stack> [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
     flags:
       - flag: "--desenvolvimento <revisão>"
         resumo: sobe a implantação de desenvolvimento da stack fora do tráfego na revisão informada
