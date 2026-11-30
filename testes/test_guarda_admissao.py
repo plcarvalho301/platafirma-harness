@@ -696,7 +696,7 @@ def test_arquivo_legado_na_catraca_segue_antes_e_barra_apos_data_fim(tmp_path: P
         proc_depois = _despachar(env_depois)
         assert proc_depois.returncode == SAIDA_USO
         err_depois = _extrair_json_linha(proc_depois.stderr)
-        assert err_depois["erro"]["codigo"] == "guarda-recusou"
+        assert err_depois["erro"]["codigo"] == "guarda-inconclusiva"
         assert not marc_depois.exists()
 
 
