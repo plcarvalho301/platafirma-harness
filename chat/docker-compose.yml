@@ -2,8 +2,10 @@ name: chat
 
 x-platafirma:
   desenvolvimento:
-    # chat-synapse: exige segredos do cofre de producao e egresso OIDC fora da rede interna.
-    fora: [chat-synapse]
+    # chat-synapse: exige cofre da instancia e egresso OIDC fora da rede interna.
+    # chat-recepcao: a sobreposicao da instancia monta :ro o diretorio legado da abertura
+    # removido no expurgo da casa nova (a imagem ainda e construida no ensaio de desenvolvimento).
+    fora: [chat-synapse, chat-recepcao]
     redes_fora: [conhecimento]
 
 # Superficie de conversa: homeserver Matrix, banco
