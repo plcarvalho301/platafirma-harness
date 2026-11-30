@@ -11,8 +11,8 @@
 # volta: contestar=nao
 # cauda: nao
 # classe: B
-# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api POST /eventos/mensagem, ntfy POST /
-# ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · FILA_NOTIFICACAO_URL[=http://127.0.0.1:8112] · FILA_NOTIFICACAO_TOKEN (ou o segredo FILA_NOTIFICACAO_SEGREDO[=ntfy/FILA_TOKEN] no armario de chaves) · FILA_NOTIFICACAO_TIMEOUT_S[=2.5]
+# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api POST /eventos/mensagem, ntfy POST /, ntfy GET /<topico>/json
+# ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · FILA_NOTIFICACAO_URL[=http://127.0.0.1:8112] · FILA_NOTIFICACAO_PUBLICA_URL[=https://fila.platafirma.org] · FILA_NOTIFICACAO_TOKEN (ou o segredo FILA_NOTIFICACAO_SEGREDO[=ntfy/NTFY_FILA_TOKEN] no armario de chaves) · FILA_BOTAO_TOKEN (ou o segredo FILA_BOTAO_SEGREDO[=ntfy/NTFY_BOTAO_TOKEN] no armario de chaves) · FILA_SELO_CHAVE (ou o segredo FILA_SELO_SEGREDO[=ntfy/NTFY_SELO_CHAVE] no armario de chaves) · FILA_SELO_PRAZO_S[=604800] · FILA_NOTIFICACAO_TIMEOUT_S[=2.5]
 # depende: modulo redis no venv; arvore abertura/<cadeira>/persona.md (fonte de destinatario); rede ao loopback da malha
 # escreve: enviar=malha,eventos.negocio — XADD na caixa do destinatario ou POST /eventos/mensagem (componente:eventos); entrega no grupo (ler quente: move o ponteiro, carta fica pendurada); XACK (tratar); nada em status/tipos/ler frio/--penduradas
 # substitui: redis-cli XADD/XREADGROUP/XRANGE na caixa; o "cola a mensagem aqui" que a conduta do dono proibe
@@ -43,6 +43,8 @@
 # `descansar` avisa a pendurada com mais de 5 dias. Mensagem e consumo curto; o
 # que tem permanencia vira card, commit ou wiki antes de vencer.
 import argparse
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -51,6 +53,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -879,7 +882,11 @@ def cmd_ler(rc, eu: str, args):
     def _carrega(p):
         if pend:
             return penduradas(rc, p)
-        return frias(rc, p, args.desde) if (args.tudo or args.desde) else novas(rc, p)
+        if args.tudo or args.desde:
+            return frias(rc, p, args.desde)
+        if p != DONO:
+            _colher_respostas_do_dono(rc, p)
+        return novas(rc, p)
 
     if args.remetente and not frio:
         if json_mode:
@@ -1034,25 +1041,40 @@ def cmd_tratar(rc, eu: str, args):
         sys.exit(1)
 
 # ---------- enviar ----------
-# ---- notificacao do dono (#4563), apoio do enviar ----
+# ---- notificacao e resposta do dono (#4563, #4565) ----
 # O dono (ente:dono) e destinatario como qualquer cadeira e tem caixa propria. Pedido e handoff a
 # ele publicam uma notificacao no topico da cadeira, no servidor de notificacao da casa (ntfy);
 # as cartas de outro tipo gravam na caixa dele e nao notificam (4521.r3). A publicacao roda
 # DEPOIS de gravar nas caixas, com prazo curto e sem nova tentativa (4521.r5): a carta entra na
 # caixa do dono ja tratada quando a notificacao sai (4521.r6) e fica pendurada na PEL quando nao
-# sai, que e o canal de cartas mortas. Nova tentativa em segundo plano e do ouvinte do log.
+# sai, que e o canal de cartas mortas. No pedido, os botoes fixos sim e nao levam selo HMAC
+# calculado com chave propria (4521.r10, r11); na leitura quente, a cadeira colhe toques e
+# textos do dono no proprio topico (4521.r12, r15).
 NOTIFICACAO_URL_PADRAO = "http://127.0.0.1:8112"
+NOTIFICACAO_PUBLICA_URL_PADRAO = "https://fila.platafirma.org"
 NOTIFICACAO_SEGREDO_PADRAO = "ntfy/NTFY_FILA_TOKEN"
+BOTAO_SEGREDO_PADRAO = "ntfy/NTFY_BOTAO_TOKEN"
+SELO_SEGREDO_PADRAO = "ntfy/NTFY_SELO_CHAVE"
+FILA_SELO_PRAZO_S = 604800
 NOTIFICACAO_PRAZO_PADRAO_S = 2.5
 NOTIFICACAO_PRAZO_MAXIMO_S = 3.0
 TIPOS_QUE_NOTIFICAM = frozenset({"pedido", "handoff"})
+CODIGO_CURTO_ALFABETO = "bcdfghjkmnpqrstvwxyz23456789"
+CODIGO_CURTO_TAMANHO = 4
 _RE_NUMERO_DE_CARD = re.compile(
     r"^\s*(?:(?:\[#\d+\]|#\d+|[Cc]ard\s+#?\d+)\s*[:·—–-]?\s*|\d{1,7}\s*[:·—–-]\s+)"
 )
+_RE_SELO_CORPO = re.compile(
+    r"^fila-selo:v1\s+pedido=(\S+)\s+resposta=(sim|nao)\s+prazo=(\d+)\s+selo=([0-9a-fA-F]{64})$"
+)
+_TITULOS_RESPOSTA_BOTAO = {
+    "sim": ("respondido: sim",),
+    "nao": ("respondido: não", "respondido: nao"),
+}
 
 
 class _NotificacaoFalhou(Exception):
-    """A notificacao nao saiu; a mensagem diz por que e nunca leva o token."""
+    """A notificacao ou colheita falhou; a mensagem diz por que e nunca leva segredo."""
 
 
 def _enunciado_sem_numero_de_card(assunto: str) -> str:
@@ -1071,12 +1093,27 @@ def _config_notificacao() -> tuple[str, float]:
     return url, min(max(prazo, 0.05), NOTIFICACAO_PRAZO_MAXIMO_S)
 
 
-def _token_notificacao() -> str:
-    """Token da fila: FILA_NOTIFICACAO_TOKEN (teste) ou o segredo do armario de chaves, lido pelo nome."""
-    token = (os.environ.get("FILA_NOTIFICACAO_TOKEN") or "").strip()
-    if token:
-        return token
-    nome = (os.environ.get("FILA_NOTIFICACAO_SEGREDO") or NOTIFICACAO_SEGREDO_PADRAO).strip()
+def _url_publica_notificacao() -> str:
+    url = (os.environ.get("FILA_NOTIFICACAO_PUBLICA_URL") or NOTIFICACAO_PUBLICA_URL_PADRAO).strip()
+    return url if url.endswith("/") else url + "/"
+
+
+def _prazo_selo_s() -> int:
+    bruto = (os.environ.get("FILA_SELO_PRAZO_S") or "").strip()
+    if not bruto:
+        return FILA_SELO_PRAZO_S
+    try:
+        return int(float(bruto))
+    except ValueError:
+        return FILA_SELO_PRAZO_S
+
+
+def _ler_segredo_notificacao(var_env: str, var_segredo: str, segredo_padrao: str, papel: str) -> str:
+    """Le segredo da variavel de ambiente (teste) ou do armario de chaves pelo nome, sem nunca imprimir o valor."""
+    valor = (os.environ.get(var_env) or "").strip()
+    if valor:
+        return valor
+    nome = (os.environ.get(var_segredo) or segredo_padrao).strip()
     from pegar_chave_do_armario import SenhaIndisponivel, _armario, _caminho_no_armario, _instancia  # noqa: PLC0415
     try:
         rel = _caminho_no_armario(_armario(), nome)
@@ -1085,13 +1122,156 @@ def _token_notificacao() -> str:
     except (SenhaIndisponivel, OSError):
         valor = ""
     if not valor:
-        raise _NotificacaoFalhou(f"token da fila indisponivel: segredo {nome} ausente, vazio ou ilegivel no armario")
+        raise _NotificacaoFalhou(f"{papel} indisponivel: segredo {nome} ausente, vazio ou ilegivel no armario")
     return valor
 
 
-def _publica_notificacao(url: str, token: str, topico: str, titulo: str, mensagem: str, prazo_s: float):
-    """POST JSON na raiz do servidor; o titulo leva `→`, que cabecalho HTTP (Latin-1) nao carrega. Sem proxy, sem nova tentativa."""
-    corpo = json.dumps({"topic": topico, "title": titulo, "message": mensagem}, ensure_ascii=False).encode("utf-8")
+def _token_notificacao() -> str:
+    """Token da fila: FILA_NOTIFICACAO_TOKEN (teste) ou o segredo do armario de chaves, lido pelo nome."""
+    return _ler_segredo_notificacao("FILA_NOTIFICACAO_TOKEN", "FILA_NOTIFICACAO_SEGREDO", NOTIFICACAO_SEGREDO_PADRAO, "token da fila")
+
+
+def _token_botao() -> str:
+    """Token do botao: FILA_BOTAO_TOKEN (teste) ou ntfy/NTFY_BOTAO_TOKEN no armario de chaves."""
+    return _ler_segredo_notificacao("FILA_BOTAO_TOKEN", "FILA_BOTAO_SEGREDO", BOTAO_SEGREDO_PADRAO, "token do botao")
+
+
+def _chave_selo() -> str:
+    """Chave HMAC do selo: FILA_SELO_CHAVE (teste) ou ntfy/NTFY_SELO_CHAVE no armario de chaves."""
+    return _ler_segredo_notificacao("FILA_SELO_CHAVE", "FILA_SELO_SEGREDO", SELO_SEGREDO_PADRAO, "chave do selo")
+
+
+def _calcula_selo(chave: str, topico: str, pedido: str, resposta: str, prazo: int) -> str:
+    """HMAC-SHA256 em hexadecimal sobre v1\n<topico>\n<pedido>\n<resposta>\n<prazo>."""
+    carga = f"v1\n{topico}\n{pedido}\n{resposta}\n{prazo}".encode("utf-8")
+    return hmac.new(chave.encode("utf-8"), carga, hashlib.sha256).hexdigest()
+
+
+def _acoes_botao_pedido(topico: str, pedido: str, token_botao: str, chave_selo: str, prazo: int) -> list[dict]:
+    """Botoes fixos sim e nao com acao http POST / JSON UTF-8 e clear: true (evita ã em cabecalho OkHttp)."""
+    url_pub = _url_publica_notificacao()
+    acoes = []
+    for label, resposta, titulo_conf in (
+        ("sim", "sim", "respondido: sim"),
+        ("não", "nao", "respondido: não"),
+    ):
+        selo = _calcula_selo(chave_selo, topico, pedido, resposta, prazo)
+        corpo_selo = f"fila-selo:v1 pedido={pedido} resposta={resposta} prazo={prazo} selo={selo}"
+        body = json.dumps(
+            {"topic": topico, "title": titulo_conf, "message": corpo_selo},
+            ensure_ascii=False,
+        )
+        acoes.append({
+            "action": "http",
+            "label": label,
+            "url": url_pub,
+            "method": "POST",
+            "headers": {
+                "Authorization": f"Bearer {token_botao}",
+                "Content-Type": "application/json; charset=utf-8",
+            },
+            "body": body,
+            "clear": True,
+        })
+    return acoes
+
+
+def _codigo_curto_base(msgid: str, tentativa: int = 0) -> str:
+    """Quatro caracteres sem vogais nem letras ambiguas, derivado deterministicamente do msgid."""
+    semente = msgid if tentativa == 0 else f"{msgid}#{tentativa}"
+    digest = hashlib.sha256(semente.encode("utf-8")).digest()
+    valor = int.from_bytes(digest[:4], "big")
+    base = len(CODIGO_CURTO_ALFABETO)
+    chars = []
+    for _ in range(CODIGO_CURTO_TAMANHO):
+        chars.append(CODIGO_CURTO_ALFABETO[valor % base])
+        valor //= base
+    return "".join(chars)
+
+
+def _codigos_pedidos_abertos(abertos: list[dict]) -> dict[str, str]:
+    """Mapa msgid -> codigo curto sem colisao entre os pedidos abertos da cadeira."""
+    usados: set[str] = set()
+    por_msgid: dict[str, str] = {}
+    for m in abertos:
+        mid = m["msgid"]
+        tentativa = 0
+        while True:
+            cod = _codigo_curto_base(mid, tentativa)
+            if cod not in usados:
+                usados.add(cod)
+                por_msgid[mid] = cod
+                break
+            tentativa += 1
+    return por_msgid
+
+
+def _texto_cita_codigo(texto: str, codigo: str) -> bool:
+    """Casa o codigo curto como palavra inteira, sem caixa, com ou sem # ou colchetes."""
+    return bool(re.search(rf"(?<!\w){re.escape(codigo)}(?!\w)", texto, flags=re.IGNORECASE))
+
+
+def _pedidos_abertos_da_cadeira(rc, cadeira: str) -> list[dict]:
+    """Pedidos de `cadeira` em caixa:dono ainda sem resposta do dono em caixa:<cadeira>."""
+    respondidos: set[str] = set()
+    for m in frias(rc, cadeira):
+        de_c = canoniza_persona(m["de"]) or m["de"]
+        resp = (m.get("responde") or "").strip()
+        if de_c == DONO and resp:
+            respondidos.add(resp)
+    abertos = []
+    for m in frias(rc, DONO):
+        de_c = canoniza_persona(m["de"]) or m["de"]
+        tipo_m = (m.get("tipo") or "").strip().lower()
+        if de_c == cadeira and tipo_m == "pedido" and m["msgid"] not in respondidos:
+            abertos.append(m)
+    return abertos
+
+
+def _registra_conjunto_ntfy(rc, chave: str, valor: str | None):
+    if not valor or not hasattr(rc, "sadd"):
+        return
+    rc.sadd(chave, valor)
+    if hasattr(rc, "expire"):
+        rc.expire(chave, RETENCAO_INDICE_SEG)
+
+
+def _registra_publicado(rc, topico: str, ntfy_id: str | None):
+    _registra_conjunto_ntfy(rc, f"ntfy:publicados:{topico}", ntfy_id)
+
+
+def _marca_visto(rc, topico: str, ntfy_id: str | None):
+    _registra_conjunto_ntfy(rc, f"ntfy:vistos:{topico}", ntfy_id)
+
+
+def _marca_com_codigo(rc, cadeira: str, msgid: str):
+    _registra_conjunto_ntfy(rc, f"ntfy:com_codigo:{cadeira}", msgid)
+
+
+def _salva_cursor(rc, topico: str, ntfy_id: str | None):
+    if not ntfy_id or not hasattr(rc, "set"):
+        return
+    rc.set(f"ntfy:cursor:{topico}", ntfy_id, ex=RETENCAO_INDICE_SEG)
+
+
+def _publica_notificacao(
+    url: str,
+    token: str,
+    topico: str,
+    titulo: str,
+    mensagem: str,
+    prazo_s: float,
+    *,
+    actions: list[dict] | None = None,
+    sequence_id: str | None = None,
+) -> str | None:
+    """POST JSON na raiz do servidor; devolve o id retornado pelo ntfy. Sem proxy, sem nova tentativa."""
+    payload: dict = {"topic": topico, "title": titulo, "message": mensagem}
+    if actions:
+        payload["actions"] = actions
+    if sequence_id:
+        payload["sequence_id"] = sequence_id
+    corpo = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     pedido = urllib.request.Request(
         url if url.endswith("/") else url + "/", data=corpo, method="POST",
         headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {token}"})
@@ -1102,6 +1282,7 @@ def _publica_notificacao(url: str, token: str, topico: str, titulo: str, mensage
         try:
             with abridor.open(pedido, timeout=prazo_s) as resp:
                 resultado["status"] = resp.status
+                resultado["corpo"] = resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             resultado["erro"] = f"servidor respondeu {exc.code}"
         except Exception as exc:  # noqa: BLE001 - falha de rede e aviso, nunca falha do envio
@@ -1116,6 +1297,63 @@ def _publica_notificacao(url: str, token: str, topico: str, titulo: str, mensage
         raise _NotificacaoFalhou(resultado["erro"])
     if not 200 <= resultado.get("status", 0) < 300:
         raise _NotificacaoFalhou(f"servidor respondeu {resultado.get('status')}")
+    bruto = (resultado.get("corpo") or "").strip()
+    if bruto:
+        try:
+            dado = json.loads(bruto)
+            if isinstance(dado, dict):
+                nid = str(dado.get("id") or "").strip()
+                if nid:
+                    return nid
+        except json.JSONDecodeError:
+            pass
+    return None
+
+
+def _busca_mensagens_ntfy(url: str, token: str, topico: str, cursor: str | None, prazo_s: float) -> list[dict]:
+    """GET /<topico>/json?poll=1&since=<cursor|all>, sem proxy e sem nova tentativa."""
+    since = cursor if cursor else "all"
+    destino = (
+        f"{url.rstrip('/')}/{urllib.parse.quote(topico, safe='')}/json"
+        f"?poll=1&since={urllib.parse.quote(since, safe='')}"
+    )
+    pedido = urllib.request.Request(
+        destino, method="GET", headers={"Authorization": f"Bearer {token}"}
+    )
+    abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    resultado: dict = {}
+
+    def _vai():
+        try:
+            with abridor.open(pedido, timeout=prazo_s) as resp:
+                resultado["status"] = resp.status
+                resultado["corpo"] = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            resultado["erro"] = f"servidor respondeu {exc.code}"
+        except Exception as exc:  # noqa: BLE001 - falha de rede e aviso, nunca falha do ler
+            resultado["erro"] = f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}"
+
+    fio = threading.Thread(target=_vai, daemon=True)
+    fio.start()
+    fio.join(prazo_s)
+    if fio.is_alive():
+        raise _NotificacaoFalhou(f"servidor nao respondeu em {prazo_s:g}s")
+    if "erro" in resultado:
+        raise _NotificacaoFalhou(resultado["erro"])
+    if not 200 <= resultado.get("status", 0) < 300:
+        raise _NotificacaoFalhou(f"servidor respondeu {resultado.get('status')}")
+    eventos = []
+    for linha in (resultado.get("corpo") or "").splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        try:
+            dado = json.loads(linha)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(dado, dict):
+            eventos.append(dado)
+    return eventos
 
 
 def _avisos_da_carta(de: str, tipo: str, assunto: str, destinatarios: list) -> list:
@@ -1129,26 +1367,197 @@ def _avisos_da_carta(de: str, tipo: str, assunto: str, destinatarios: list) -> l
     return [(de, f"{de} · {tipo}", mensagem)]
 
 
-def _notifica(de: str, tipo: str, assunto: str, destinatarios: list):
+def _notifica(rc, de: str, tipo: str, assunto: str, destinatarios: list, msgid: str = ""):
     """Publica os avisos da carta dentro de um prazo so; a primeira falha para o resto, sem nova tentativa."""
     url, prazo = _config_notificacao()
     token = _token_notificacao()
     limite = time.monotonic() + prazo
+    if tipo == "pedido":
+        token_botao = _token_botao()
+        chave_selo = _chave_selo()
+        prazo_selo = int(time.time()) + _prazo_selo_s()
+        abertos = _pedidos_abertos_da_cadeira(rc, de)
+        codigos = _codigos_pedidos_abertos(abertos) if len(abertos) >= 2 else {}
+        if len(abertos) >= 2:
+            com_codigo = set(rc.smembers(f"ntfy:com_codigo:{de}") or ()) if hasattr(rc, "smembers") else set()
+            for ant in abertos:
+                ant_mid = ant["msgid"]
+                if ant_mid == msgid or ant_mid in com_codigo:
+                    continue
+                restante = limite - time.monotonic()
+                if restante <= 0.01:
+                    raise _NotificacaoFalhou(f"prazo de {prazo:g}s esgotado")
+                acoes_ant = _acoes_botao_pedido(de, ant_mid, token_botao, chave_selo, prazo_selo)
+                nid_ant = _publica_notificacao(
+                    url, token, de,
+                    f"{de} · pedido [{codigos[ant_mid]}]",
+                    _enunciado_sem_numero_de_card(ant["assunto"]),
+                    restante,
+                    actions=acoes_ant,
+                    sequence_id=ant_mid,
+                )
+                _registra_publicado(rc, de, nid_ant)
+                _marca_com_codigo(rc, de, ant_mid)
+        restante = limite - time.monotonic()
+        if restante <= 0.01:
+            raise _NotificacaoFalhou(f"prazo de {prazo:g}s esgotado")
+        titulo = f"{de} · pedido [{codigos[msgid]}]" if msgid in codigos else f"{de} · pedido"
+        acoes = _acoes_botao_pedido(de, msgid, token_botao, chave_selo, prazo_selo)
+        nid = _publica_notificacao(
+            url, token, de, titulo, _enunciado_sem_numero_de_card(assunto), restante,
+            actions=acoes, sequence_id=msgid or None,
+        )
+        _registra_publicado(rc, de, nid)
+        if msgid in codigos:
+            _marca_com_codigo(rc, de, msgid)
+        return
     for topico, titulo, mensagem in _avisos_da_carta(de, tipo, assunto, destinatarios):
         restante = limite - time.monotonic()
         if restante <= 0.01:
             raise _NotificacaoFalhou(f"prazo de {prazo:g}s esgotado")
-        _publica_notificacao(url, token, topico, titulo, mensagem, restante)
+        nid = _publica_notificacao(url, token, topico, titulo, mensagem, restante)
+        _registra_publicado(rc, topico, nid)
 
 
-def _fecha_carta_do_dono(rc, de: str, tipo: str, assunto: str, destinatarios: list, tecnico: str):
+def _grava_carta_do_dono(rc, persona: str, tipo: str, assunto: str, corpo: str, responde: str = "") -> str:
+    """Grava carta remetida pelo dono na caixa da cadeira e atualiza o indice de msgids."""
+    existentes = {m["msgid"] for m in frias(rc, persona)}
+    msgid = gerar_msgid(DONO, existentes, rc)
+    tecnico = rc.xadd(stream_key(persona), {
+        "id": msgid, "de": DONO, "tipo": tipo, "assunto": assunto,
+        "ref": "", "responde": responde, "corpo": corpo,
+    })
+    _registra_msgid(rc, msgid, persona, tecnico, DONO)
+    return msgid
+
+
+def _colher_respostas_do_dono(rc, persona: str):
+    """Colhe toques de botao e textos livres do dono no topico da cadeira antes da leitura quente."""
+    url, prazo = _config_notificacao()
+    limite = time.monotonic() + prazo
+    try:
+        token = _token_notificacao()
+        cursor = rc.get(f"ntfy:cursor:{persona}") if hasattr(rc, "get") else None
+        eventos = _busca_mensagens_ntfy(url, token, persona, cursor, prazo)
+    except _NotificacaoFalhou as exc:
+        sys.stderr.write(f"aviso: nao colhi as respostas do dono ({exc}); entregando as cartas ja na caixa.\n")
+        return
+
+    publicados = set(rc.smembers(f"ntfy:publicados:{persona}") or ()) if hasattr(rc, "smembers") else set()
+    vistos = set(rc.smembers(f"ntfy:vistos:{persona}") or ()) if hasattr(rc, "smembers") else set()
+    chave_selo_cache: str | None = None
+
+    for ev in eventos:
+        if ev.get("event") != "message":
+            continue
+        ev_id = str(ev.get("id") or "").strip()
+        if not ev_id:
+            continue
+        if ev_id in publicados or ev_id in vistos:
+            _salva_cursor(rc, persona, ev_id)
+            continue
+        titulo = str(ev.get("title") or "").strip()
+        mensagem = str(ev.get("message") or "").strip()
+        eh_botao = ("fila-selo:" in mensagem) or titulo.lower().startswith("respondido:")
+        if eh_botao:
+            casou = _RE_SELO_CORPO.match(mensagem)
+            if not casou:
+                sys.stderr.write("aviso: toque descartado: selo nao confere (formato invalido).\n")
+                _marca_visto(rc, persona, ev_id)
+                vistos.add(ev_id)
+                _salva_cursor(rc, persona, ev_id)
+                continue
+            pedido, resposta, prazo_txt, selo = casou.groups()
+            prazo_ts = int(prazo_txt)
+            if titulo.lower() not in _TITULOS_RESPOSTA_BOTAO[resposta]:
+                sys.stderr.write("aviso: toque descartado: selo nao confere (titulo diverge da resposta).\n")
+                _marca_visto(rc, persona, ev_id)
+                vistos.add(ev_id)
+                _salva_cursor(rc, persona, ev_id)
+                continue
+            if chave_selo_cache is None:
+                try:
+                    chave_selo_cache = _chave_selo()
+                except _NotificacaoFalhou as exc:
+                    sys.stderr.write(f"aviso: nao colhi as respostas do dono ({exc}); entregando as cartas ja na caixa.\n")
+                    return
+            esperado = _calcula_selo(chave_selo_cache, persona, pedido, resposta, prazo_ts)
+            if not hmac.compare_digest(selo.lower(), esperado):
+                sys.stderr.write("aviso: toque descartado: selo nao confere.\n")
+                _marca_visto(rc, persona, ev_id)
+                vistos.add(ev_id)
+                _salva_cursor(rc, persona, ev_id)
+                continue
+            if time.time() > prazo_ts:
+                sys.stderr.write("aviso: toque descartado: prazo do selo venceu.\n")
+                _marca_visto(rc, persona, ev_id)
+                vistos.add(ev_id)
+                _salva_cursor(rc, persona, ev_id)
+                continue
+            chave_toque = f"ntfy:toque:{pedido}:{resposta}"
+            if not hasattr(rc, "set") or rc.set(chave_toque, ev_id, nx=True, ex=RETENCAO_INDICE_SEG):
+                tipo_resp = "resposta" if resposta == "sim" else "recusa"
+                assunto_resp = "respondido: sim" if resposta == "sim" else "respondido: não"
+                corpo_resp = "sim" if resposta == "sim" else "não"
+                _grava_carta_do_dono(rc, persona, tipo_resp, assunto_resp, corpo_resp, responde=pedido)
+            _marca_visto(rc, persona, ev_id)
+            vistos.add(ev_id)
+            _salva_cursor(rc, persona, ev_id)
+            continue
+
+        if not mensagem and not titulo:
+            _marca_visto(rc, persona, ev_id)
+            vistos.add(ev_id)
+            _salva_cursor(rc, persona, ev_id)
+            continue
+        corpo_txt = mensagem or titulo
+        assunto_txt = titulo or _assunto_do_corpo(corpo_txt)
+        texto_busca = f"{titulo}\n{mensagem}" if (titulo and mensagem) else corpo_txt
+        abertos = _pedidos_abertos_da_cadeira(rc, persona)
+        if not abertos:
+            _grava_carta_do_dono(rc, persona, "pedido", assunto_txt, corpo_txt, responde="")
+        elif len(abertos) == 1:
+            _grava_carta_do_dono(rc, persona, "resposta", assunto_txt, corpo_txt, responde=abertos[0]["msgid"])
+        else:
+            codigos = _codigos_pedidos_abertos(abertos)
+            casados = [mid for mid, cod in codigos.items() if _texto_cita_codigo(texto_busca, cod)]
+            if len(casados) == 1:
+                _grava_carta_do_dono(rc, persona, "resposta", assunto_txt, corpo_txt, responde=casados[0])
+            else:
+                restante = limite - time.monotonic()
+                if restante <= 0.01:
+                    sys.stderr.write(
+                        f"aviso: nao colhi as respostas do dono (prazo de {prazo:g}s esgotado); entregando as cartas ja na caixa.\n"
+                    )
+                    return
+                linhas = [
+                    f"[{codigos[item['msgid']]}] {_enunciado_sem_numero_de_card(item['assunto'])}"
+                    for item in abertos
+                ]
+                corpo_perg = "Qual pedido? Responda citando o código curto:\n" + "\n".join(linhas)
+                try:
+                    nid = _publica_notificacao(url, token, persona, f"{persona} · qual pedido?", corpo_perg, restante)
+                except _NotificacaoFalhou as exc:
+                    sys.stderr.write(
+                        f"aviso: nao colhi as respostas do dono ({exc}); entregando as cartas ja na caixa.\n"
+                    )
+                    return
+                _registra_publicado(rc, persona, nid)
+                if nid:
+                    publicados.add(nid)
+        _marca_visto(rc, persona, ev_id)
+        vistos.add(ev_id)
+        _salva_cursor(rc, persona, ev_id)
+
+
+def _fecha_carta_do_dono(rc, de: str, tipo: str, assunto: str, destinatarios: list, tecnico: str, msgid: str = ""):
     """Entrega a carta na PEL do grupo e a confirma (XACK) se nao ha aviso a dar ou se ele saiu; sem aviso, fica pendurada."""
     garante_grupo(rc, DONO)
     chave = stream_key(DONO)
     rc.xreadgroup(GRUPO, DONO, {chave: ">"}, count=500)
     if tipo in TIPOS_QUE_NOTIFICAM:
         try:
-            _notifica(de, tipo, assunto, destinatarios)
+            _notifica(rc, de, tipo, assunto, destinatarios, msgid=msgid)
         except _NotificacaoFalhou as exc:
             sys.stderr.write(f"aviso: a notificacao nao saiu ({exc}); a carta ficou pendurada na caixa do dono (`fila status dono`).\n")
             return
@@ -1255,6 +1664,7 @@ def cmd_enviar(rc, eu: str, args):
     assunto = (args.assunto or "").strip() or _assunto_do_corpo(corpo)
 
     tecnico_do_dono = None
+    msgid_do_dono = ""
     for dest in destinatarios:
         stream = stream_key(dest)
         existentes = {m["msgid"] for m in frias(rc, dest)}
@@ -1266,11 +1676,12 @@ def cmd_enviar(rc, eu: str, args):
         _registra_msgid(rc, msgid, dest, tecnico, de)
         if dest == DONO:
             tecnico_do_dono = tecnico
+            msgid_do_dono = msgid
         print(msgid)
 
     # A notificacao roda depois de gravar nas caixas (4521.r5): falha dela nao falha o envio.
     if tecnico_do_dono is not None:
-        _fecha_carta_do_dono(rc, de, tipo, assunto, destinatarios, tecnico_do_dono)
+        _fecha_carta_do_dono(rc, de, tipo, assunto, destinatarios, tecnico_do_dono, msgid_do_dono)
 
     # responder uma carta da propria caixa ja a da por tratada (at-least-once: ack apos XADD).
     if args.responde:

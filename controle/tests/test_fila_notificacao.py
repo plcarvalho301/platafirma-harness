@@ -22,6 +22,8 @@ RAIZ = Path(__file__).resolve().parents[2]
 STREAMS = RAIZ / "bin" / "_fila" / "streams.py"
 BIN_FILA = RAIZ / "bin" / "fila"
 TOKEN = "fixture-token-4563"
+BOTAO_TOKEN = "fixture-botao-4563"
+SELO_CHAVE = "fixture-selo-4563"
 PERSONAS = ("engenharia", "produto", "dados")
 
 
@@ -221,6 +223,9 @@ def casa(fila, tmp_path, monkeypatch):
         (personas / f"{slug}.md").write_text(f"# {slug}\n", encoding="utf-8")
     monkeypatch.setattr(fila, "ABERTURA", str(personas))
     monkeypatch.setenv("FILA_NOTIFICACAO_TOKEN", TOKEN)
+    monkeypatch.setenv("FILA_BOTAO_TOKEN", BOTAO_TOKEN)
+    monkeypatch.setenv("FILA_SELO_CHAVE", SELO_CHAVE)
+    monkeypatch.setenv("FILA_NOTIFICACAO_PUBLICA_URL", "https://fila.platafirma.org")
     monkeypatch.setenv("FILA_NOTIFICACAO_TIMEOUT_S", "1.0")
     return personas
 
@@ -338,9 +343,12 @@ def test_pedido_ao_dono_notifica_sem_numero_de_card_sem_corpo_e_entra_tratado(fi
     pedido_ao_dono(fila, malha, assunto="Card 4563 - posso subir a mudança?")
 
     assert len(cartas(malha, "dono")) == 1
-    assert [c["corpo"] for c in aviso.chamadas] == [
-        {"topic": "engenharia", "title": "engenharia · pedido", "message": "posso subir a mudança?"},
-    ]
+    assert len(aviso.chamadas) == 1
+    corpo = aviso.chamadas[0]["corpo"]
+    assert corpo["topic"] == "engenharia"
+    assert corpo["title"] == "engenharia · pedido"
+    assert corpo["message"] == "posso subir a mudança?"
+    assert [a["label"] for a in corpo["actions"]] == ["sim", "não"]
     assert "corpo do pedido" not in aviso.chamadas[0]["bruto"]
     assert "caixa em dia" in status(fila, malha, "dono", capsys)
 
@@ -444,13 +452,23 @@ def test_token_vem_do_armario_de_chaves_pelo_nome_e_nao_aparece_na_saida(fila, m
     release = tmp_path / "release"
     (release / "core" / "deploy").mkdir(parents=True)
     (release / "core" / "deploy" / "armario-de-chaves.yaml").write_text(
-        "segredos:\n  - nome: ntfy/NTFY_FILA_TOKEN\n    caminho: segredos/ntfy/NTFY_FILA_TOKEN\n",
+        "segredos:\n"
+        "  - nome: ntfy/NTFY_FILA_TOKEN\n"
+        "    caminho: segredos/ntfy/NTFY_FILA_TOKEN\n"
+        "  - nome: ntfy/NTFY_BOTAO_TOKEN\n"
+        "    caminho: segredos/ntfy/NTFY_BOTAO_TOKEN\n"
+        "  - nome: ntfy/NTFY_SELO_CHAVE\n"
+        "    caminho: segredos/ntfy/NTFY_SELO_CHAVE\n",
         encoding="utf-8",
     )
     instancia = tmp_path / "instancia"
     (instancia / "segredos" / "ntfy").mkdir(parents=True)
     (instancia / "segredos" / "ntfy" / "NTFY_FILA_TOKEN").write_text("token-do-armario\n", encoding="utf-8")
+    (instancia / "segredos" / "ntfy" / "NTFY_BOTAO_TOKEN").write_text("botao-do-armario\n", encoding="utf-8")
+    (instancia / "segredos" / "ntfy" / "NTFY_SELO_CHAVE").write_text("selo-do-armario\n", encoding="utf-8")
     monkeypatch.delenv("FILA_NOTIFICACAO_TOKEN")
+    monkeypatch.delenv("FILA_BOTAO_TOKEN")
+    monkeypatch.delenv("FILA_SELO_CHAVE")
     monkeypatch.setenv("PLATAFIRMA_RELEASE", str(release))
     monkeypatch.setenv("PLATAFIRMA_INSTANCIA", str(instancia))
 
@@ -458,7 +476,8 @@ def test_token_vem_do_armario_de_chaves_pelo_nome_e_nao_aparece_na_saida(fila, m
     saida = capsys.readouterr()
 
     assert [c["auth"] for c in aviso.chamadas] == ["Bearer token-do-armario"]
-    assert "token-do-armario" not in saida.out + saida.err
+    for segredo in ("token-do-armario", "botao-do-armario", "selo-do-armario"):
+        assert segredo not in saida.out + saida.err
 
 
 def test_segredo_padrao_bate_com_armario_de_chaves_da_casa(fila):
