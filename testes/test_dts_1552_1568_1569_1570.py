@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 RAIZ = Path(__file__).resolve().parents[1]
-for p in (RAIZ / "lib", RAIZ / "bin" / "_lint", RAIZ / "testes"):
+for p in (RAIZ / "lib", RAIZ / "bin", RAIZ / "testes"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -125,9 +125,9 @@ def test_dt1568_ops_escapar_grava_evento_aceito_por_adaptador_e_guarda_release(t
     assert passe.aprovado() is True
 
     # 2) Guarda da release (bin/_lint/servico.py) lê o escape gravado
-    import servico as mod_lint_servico  # noqa: PLC0415
+    from _lint.servico import _LeitorFicharioReal  # noqa: PLC0415
 
-    leitor_f = mod_lint_servico._LeitorFicharioReal(escapes_path=arq_escape)
+    leitor_f = _LeitorFicharioReal(escapes_path=arq_escape)
     decisoes = leitor_f.decisoes_do_dono("platafirma-leitor-escritor", sha)
     assert len(decisoes) == 1
     assert decisoes[0]["guarda"] == "sincronizacao"

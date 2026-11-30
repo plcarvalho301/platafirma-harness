@@ -335,15 +335,9 @@ def test_caminho_ler_sincronizar_e_base(tmp_path: Path) -> None:
     assert out_ler.splitlines()[0] == sha_ramo
     assert mud.historico == hist_antes
 
-    # sincronizar com recusa explícita sai 2 com guarda-recusou
-    passes.definir("admissao", sha_ramo, "nao")
-    rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
-
-    # sincronizar sobre julgada volta a escrita e refaz commits sobre a main
+    # sincronizar sobre julgada volta a escrita e refaz commits sobre a main (sem portão embutido)
     mud.estados[("platafirma-demo", "4499")] = "julgada"
-    passes.definir("admissao", sha_ramo, "sim")
+    passes.definir("admissao", sha_ramo, "nao")
     rc, out_s, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     sha_cand = out_s.splitlines()[0]
