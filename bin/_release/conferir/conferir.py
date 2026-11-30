@@ -3140,7 +3140,7 @@ def conferir_existe(tipo, nome, como_json=False):
         # A fonte anterior (`acervo consultar casa termo`) foi removida: o schema
         # casa que ele lia foi apagado no #4211. Sem fonte, indeterminavel, nunca negativa.
         return indeterminavel("fonte removida (acervo consultar saiu em 13/11/2026); a entidade se confere "
-                              f"no catalogo via busca: busca ler shape:{nome}")
+                              f"no catalogo via ontologia: infra rodar ontologia -- ler shape {nome}")
 
     return 2
 
