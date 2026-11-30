@@ -527,7 +527,9 @@ def _despachar_guarda(
     pdp_dir.mkdir(parents=True, exist_ok=True)
     (pdp_dir / "politica.yaml").write_text(_POLITICA_TESTE_YAML, encoding="utf-8")
     (pdp_dir / "sujeitos.yaml").write_text(_SUJEITOS_TESTE_YAML, encoding="utf-8")
-    # Não cria release_teste/core vazio para que criar_despacho_release_viva resolva porta_dir.
+    if porta_dir != porta_dir_real:
+        (porta_dir / "acesso").symlink_to(pdp_dir)
+        (release_teste / "core").symlink_to(porta_dir)
 
     env = dict(os.environ)
     env.update(
