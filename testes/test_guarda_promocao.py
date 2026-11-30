@@ -1,4 +1,4 @@
-# sobre: motor:harness:suite-de-testes
+# componente: componente:suite
 """Prova ponta a ponta da guarda da promoção no pipeline compilado (#4512).
 
 Exercita o pipeline real `testes/pipelines/guarda-promocao.yaml` compilado por
