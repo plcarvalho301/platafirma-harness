@@ -1,0 +1,3 @@
+# lista solta que nenhum ambiente nem Dockerfile instala
+crawl4ai>=0.9
+httpx>=0.27

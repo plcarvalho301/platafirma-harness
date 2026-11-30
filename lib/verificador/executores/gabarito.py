@@ -127,6 +127,8 @@ def executar_gabarito(
                 nao_julgados=tuple(vl.nao_julgados),
                 marca_catraca=getattr(vl, "marca_catraca", None),
                 contexto=getattr(vl, "contexto", ""),
+                reutilizavel=getattr(vl, "reutilizavel", None),
+                motivo_sem_reuso=getattr(vl, "motivo_sem_reuso", ""),
             )
             for vl in lista_vl
         )

@@ -10,7 +10,6 @@ Implementa os seis detectores mecânicos nomeados em `gabarito:release`:
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -41,7 +40,6 @@ _RE_SECAO_FAMILIAS = re.compile(
 )
 _RE_PROXIMA_SECAO = re.compile(r"^##\s+", re.MULTILINE)
 _RE_FAMILIA_ITEM = re.compile(r"^\s*-\s*`([a-z0-9][a-z0-9_-]*)`")
-_RE_COMPOSE_IMAGE = re.compile(r"^\s*image\s*:\s*([^\s#]+)")
 _RE_DIGEST_SHA256 = re.compile(r"^(?:sha256:)?[0-9a-f]{64}$")
 
 _RE_DROP_COL = re.compile(
@@ -175,61 +173,6 @@ def arvore_sem_tres_sins(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Retor
 # ------------------------------------------------------------------ RL3
 
 
-def _checar_compose(arq: Path, rel: str) -> list[AchadoEsteira]:
-    achados: list[AchadoEsteira] = []
-    try:
-        linhas = arq.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return achados
-    for lineno, linha in enumerate(linhas, 1):
-        match = _RE_COMPOSE_IMAGE.match(linha)
-        if not match:
-            continue
-        imagem = match.group(1).strip("\"'")
-        if "@sha256:" not in imagem:
-            achados.append(AchadoEsteira(rel, lineno, f"imagem de compose sem digest @sha256: ({imagem})"))
-    return achados
-
-
-def _checar_package_lock(texto: str, rel: str) -> list[AchadoEsteira]:
-    try:
-        dados = json.loads(texto)
-    except ValueError:
-        return [AchadoEsteira(rel, 1, "package-lock.json inválido")]
-    pkgs = dados.get("packages") if isinstance(dados, Mapping) else {}
-    if not isinstance(pkgs, Mapping):
-        return []
-    for chave, meta in pkgs.items():
-        if chave and isinstance(meta, Mapping) and not meta.get("integrity"):
-            return [AchadoEsteira(rel, 1, f"dependência '{chave}' sem campo integrity")]
-    return []
-
-
-def _checar_requirements(texto: str, rel: str) -> list[AchadoEsteira]:
-    for lineno, ln in enumerate(texto.splitlines(), 1):
-        limpa = ln.strip()
-        if limpa and not limpa.startswith(("#", "-r", "-c", "--")) and "--hash=" not in limpa:
-            return [AchadoEsteira(rel, lineno, f"requisito sem --hash fixado ({limpa})")]
-    return []
-
-
-def _checar_trava(arq: Path, rel: str) -> list[AchadoEsteira]:
-    try:
-        texto = arq.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        return [AchadoEsteira(rel, 1, f"trava de dependência ilegível: {exc}")]
-    nome = arq.name
-    if nome == "uv.lock":
-        if "[[package]]" in texto and "source = { registry =" in texto and "sha256:" not in texto:
-            return [AchadoEsteira(rel, 1, "trava uv.lock com pacote de registro sem hash sha256")]
-        return []
-    if nome == "package-lock.json":
-        return _checar_package_lock(texto, rel)
-    if nome.startswith("requirements") and nome.endswith(".txt"):
-        return _checar_requirements(texto, rel)
-    return []
-
-
 def _checar_pipeline_compilado(arq: Path, rel: str) -> list[AchadoEsteira]:
     try:
         dados = yaml.safe_load(arq.read_text(encoding="utf-8", errors="replace"))
@@ -254,10 +197,6 @@ def _checar_registro_verbo(arq: Path, rel: str) -> list[AchadoEsteira]:
 
 def _checar_arquivo_rl3(arq: Path, rel: str) -> list[AchadoEsteira]:
     nome = arq.name
-    if re.fullmatch(r"(?:docker-)?compose.*\.ya?ml", nome):
-        return _checar_compose(arq, rel)
-    if nome in ("uv.lock", "package-lock.json") or (nome.startswith("requirements") and nome.endswith(".txt")):
-        return _checar_trava(arq, rel)
     if rel.startswith("registro/pipelines/") and "/fontes/" not in rel and nome.endswith((".yaml", ".yml")):
         return _checar_pipeline_compilado(arq, rel)
     if rel.startswith("registro/verbos/") and nome.endswith((".yaml", ".yml")):
@@ -266,7 +205,7 @@ def _checar_arquivo_rl3(arq: Path, rel: str) -> list[AchadoEsteira]:
 
 
 def parte_sem_digest_ou_hash(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """RL3: imagem, trava de dependência ou artefato de pipeline sem digest/hash, ou verbo inválido."""
+    """RL3: artefato compilado de pipeline sem digest ou registro de verbo inválido."""
     if ctx.raiz is None:
         return Indeterminado("árvore da release indisponível")
 

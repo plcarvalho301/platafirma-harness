@@ -1,0 +1,110 @@
+{
+  "hoje": "2026-11-30",
+  "casos": [
+    {
+      "arvore": "conforme",
+      "resultado": "sim",
+      "bloqueantes": [],
+      "avisos": []
+    },
+    {
+      "arvore": "cf1-pacote-sem-hash",
+      "resultado": "nao",
+      "bloqueantes": [
+        {"item": "CF1", "lugar": "venvs/app/uv.lock:7"}
+      ]
+    },
+    {
+      "arvore": "cf1-requirements-instalado",
+      "resultado": "nao",
+      "bloqueantes": [
+        {"item": "CF1", "lugar": "borda/requirements.txt:2"},
+        {"item": "CF1", "lugar": "borda/requirements.txt:3"}
+      ]
+    },
+    {
+      "arvore": "cf2-dockerfile-fora-da-trava",
+      "resultado": "nao",
+      "bloqueantes": [
+        {"item": "CF2", "lugar": "app/Dockerfile:2"}
+      ]
+    },
+    {
+      "arvore": "cf3-compose-sem-digest",
+      "resultado": "nao",
+      "bloqueantes": [
+        {"item": "CF3", "lugar": "chat/docker-compose.yml:4"}
+      ]
+    },
+    {
+      "arvore": "cf3-dockerfile-sem-digest",
+      "resultado": "nao",
+      "bloqueantes": [
+        {"item": "CF3", "lugar": "ui/Dockerfile:1"}
+      ]
+    },
+    {
+      "arvore": "cf4-quarentena-3-dias",
+      "resultado": "nao",
+      "reutilizavel": false,
+      "trecho_exigencia": "2026-12-04",
+      "bloqueantes": [
+        {"item": "CF4", "lugar": "venvs/app/uv.lock:7"}
+      ]
+    },
+    {
+      "arvore": "cf4-excecao-vencida",
+      "resultado": "nao",
+      "reutilizavel": false,
+      "bloqueantes": [
+        {"item": "CF4", "lugar": "venvs/app/uv.lock:7"}
+      ]
+    },
+    {
+      "arvore": "cf5-python-fora-do-alvo",
+      "resultado": "nao",
+      "bloqueantes": [
+        {"item": "CF5", "lugar": "borda/Dockerfile:1"}
+      ]
+    },
+    {
+      "arvore": "cf5-uv-sem-versao",
+      "resultado": "nao",
+      "bloqueantes": [
+        {"item": "CF5", "lugar": "controle/Dockerfile:2"}
+      ]
+    },
+    {
+      "arvore": "contraponto-compose-construido",
+      "resultado": "sim",
+      "bloqueantes": [],
+      "avisos": []
+    },
+    {
+      "arvore": "contraponto-estagio-anterior",
+      "resultado": "sim",
+      "bloqueantes": [],
+      "avisos": []
+    },
+    {
+      "arvore": "contraponto-excecao-vigente",
+      "resultado": "sim",
+      "bloqueantes": [],
+      "avisos": [
+        {"item": "CF4", "lugar": "venvs/app/uv.lock:7"}
+      ]
+    },
+    {
+      "arvore": "contraponto-sete-dias-exatos",
+      "resultado": "sim",
+      "bloqueantes": [],
+      "avisos": []
+    },
+    {
+      "arvore": "contraponto-requirements-nao-instalado",
+      "resultado": "sim",
+      "bloqueantes": [],
+      "avisos": []
+    }
+  ]
+}

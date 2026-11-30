@@ -363,12 +363,12 @@ def test_release_barra_rl1_rl3_rl4_rl5_rl6_e_passa_conforme(tmp_path: Path, monk
     assert v_rl5[0].resultado == "nao"
     assert any(a.item == "RL5" for a in v_rl5[0].apontamentos)
 
-    # RL1 (revisão fora da main) + RL3 (imagem sem digest) + RL6 (ficha retirada)
+    # RL1 (revisão fora da main) + RL3 (artefato compilado de pipeline sem digest) + RL6 (ficha retirada)
     subprocess.run(["git", "checkout", "-b", "fora-main"], cwd=repo, check=True, capture_output=True)
     sha_fora = _commitar(
         repo,
-        {"compose.yml": "services:\n  app:\n    image: python:3.12\n"},
-        "#4503: sem digest",
+        {"registro/pipelines/quebrado.yaml": "pipeline: quebrado\n"},
+        "#4503: pipeline sem digest",
     )
     fichario_retirada = DubleFichario(
         fichas={"stack:harness": {"dados": {"volta": "revert na main"}}},

@@ -1,0 +1,13 @@
+version = 1
+revision = 3
+requires-python = ">=3.12"
+
+# pacote sem hash
+
+[[package]]
+name = "sem-hash"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/sem_hash-1.0.0-py3-none-any.whl", size = 1000, upload-time = "2026-10-01T00:00:00Z" },
+]

@@ -51,6 +51,8 @@ class AchadoEsteira:
     detalhe: str
     na_catraca: bool = False
     severidade: str | None = None
+    reutilizavel: bool = True
+    motivo_sem_reuso: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +77,8 @@ class ResultadoEsteira:
     marca_catraca: bool
     data_fim: str
     itens_catraca: tuple[str, ...] = ()
+    reutilizavel: bool | None = None
+    motivo_sem_reuso: str = ""
 
 
 def _saida_da_ficha(ficha: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -165,6 +169,8 @@ class _AcumuladorJulgamento:
     inconclusivo_catraca: bool = False
     inconclusivo_fora_catraca: bool = False
     tem_bloqueante: bool = False
+    reutilizavel: bool | None = None
+    motivo_sem_reuso: str = ""
 
     def marcar_nao_julgado(self, ident: str, *, eh_bloqueante: bool) -> None:
         if ident and ident not in self.nao_julgados:
@@ -288,6 +294,10 @@ def _julgar_item(
             acum.apontamentos.append(ap)
             if ap.severidade == "bloqueante":
                 acum.tem_bloqueante = True
+                if not elem.reutilizavel:
+                    acum.reutilizavel = False
+                    if not acum.motivo_sem_reuso:
+                        acum.motivo_sem_reuso = elem.motivo_sem_reuso or "veredito-nao-reutilizavel"
 
 
 def julgar_esteira(
@@ -322,4 +332,6 @@ def julgar_esteira(
         marca_catraca=catraca_vigente,
         data_fim=data_fim_str,
         itens_catraca=itens_cat,
+        reutilizavel=acum.reutilizavel,
+        motivo_sem_reuso=acum.motivo_sem_reuso,
     )

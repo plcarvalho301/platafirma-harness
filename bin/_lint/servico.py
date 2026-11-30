@@ -57,6 +57,7 @@ from .diagrama import compilar as _compilar_diagrama
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
 from .esteira import ContextoGuarda, ErroCatraca, FonteIndisponivel, julgar_esteira, teste_da_familia
 from .esteira_admissao import PREDICADOS_ADMISSAO
+from .esteira_cadeia import PREDICADOS_CADEIA
 from .esteira_cobertura import PREDICADOS_COBERTURA
 from .esteira_release import PREDICADOS_RELEASE
 from .lista import resolver_lista
@@ -72,6 +73,7 @@ _PRAZO_GIT_S = 30
 
 PREDICADOS_ESTEIRA = {
     **PREDICADOS_ADMISSAO,
+    **PREDICADOS_CADEIA,
     **PREDICADOS_RELEASE,
     **PREDICADOS_COBERTURA,
 }
@@ -86,6 +88,7 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "checklist-antipadroes-organizacao-documental": "organizacao",
     "antipadroes-do-acervo": "acervo",
     "admissao": "esteira",
+    "cadeia-de-fornecimento": "esteira",
     "release": "esteira",
     "cobertura": "esteira",
     "conferir-diagramas": "diagrama",
@@ -149,6 +152,8 @@ class VereditoLint:
     chave: str = ""
     marca_catraca: MarcaCatraca | None = None
     contexto: str = ""
+    reutilizavel: bool | None = None
+    motivo_sem_reuso: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +172,8 @@ class _ResultadoDetector:
     nao_julgados: tuple[str, ...] = ()
     inconclusivo: bool = False
     marca_catraca: MarcaCatraca | None = None
+    reutilizavel: bool | None = None
+    motivo_sem_reuso: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -773,6 +780,8 @@ def _adaptar_esteira(
         nao_julgados=res.nao_julgados,
         inconclusivo=res.inconclusivo,
         marca_catraca=marca,
+        reutilizavel=res.reutilizavel,
+        motivo_sem_reuso=res.motivo_sem_reuso,
     )
 
 
@@ -1002,6 +1011,8 @@ def _gravar_veredito_contexto(veredito: VereditoLint, ctx: _ContextoRodada) -> V
         marca_catraca=veredito.marca_catraca,
         sessao=ctx.sessao,
         sujeito=ctx.sujeito,
+        reutilizavel=veredito.reutilizavel,
+        motivo_sem_reuso=veredito.motivo_sem_reuso,
     )
     try:
         ctx.gravador.gravar(
@@ -1028,6 +1039,8 @@ def _gravar_veredito_contexto(veredito: VereditoLint, ctx: _ContextoRodada) -> V
         chave=veredito.chave,
         marca_catraca=veredito.marca_catraca,
         contexto=estado_ctx,
+        reutilizavel=veredito.reutilizavel,
+        motivo_sem_reuso=veredito.motivo_sem_reuso,
     )
 
 
@@ -1042,6 +1055,8 @@ def _julgar_alvo(
     nao_julgados_alvo: list[str] = list(ctx.nao_julgados)
     inconclusivo_fora_catraca = ctx.tem_bloqueante_leitura
     marcas_esteira: list[MarcaCatraca] = []
+    reutilizavel_alvo: bool | None = None
+    motivo_sem_reuso_alvo = ""
 
     for regua in ctx.resolvidas:
         if time.monotonic() >= ctx.fim:
@@ -1065,6 +1080,10 @@ def _julgar_alvo(
             marcas_esteira.append(res.marca_catraca)
         elif res.inconclusivo:
             inconclusivo_fora_catraca = True
+        if res.reutilizavel is False:
+            reutilizavel_alvo = False
+            if not motivo_sem_reuso_alvo:
+                motivo_sem_reuso_alvo = res.motivo_sem_reuso
         _acumular_apontamentos(res.apontamentos, regua.catraca, acum)
 
     inconclusivo = bool(marcas_esteira) or inconclusivo_fora_catraca
@@ -1096,6 +1115,8 @@ def _julgar_alvo(
         versao_regua="+".join(versoes_regua),
         chave=chave_julgamento,
         marca_catraca=marca,
+        reutilizavel=reutilizavel_alvo,
+        motivo_sem_reuso=motivo_sem_reuso_alvo,
     )
     return _gravar_veredito_contexto(veredito, ctx)
 

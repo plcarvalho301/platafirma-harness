@@ -105,6 +105,8 @@ def montar_registro_veredito(  # noqa: PLR0913 -- payload contratual de todos os
     sessao: str = "",
     sujeito: str = "",
     metodo: str = "deterministico",
+    reutilizavel: bool | None = None,
+    motivo_sem_reuso: str = "",
 ) -> dict[str, Any]:
     """Constrói o valor serializável gravado no contexto efêmero para um veredito."""
     registro: dict[str, Any] = {
@@ -121,6 +123,10 @@ def montar_registro_veredito(  # noqa: PLR0913 -- payload contratual de todos os
     }
     if marca_catraca is not None:
         registro["marca_catraca"] = marca_catraca.como_dict()
+    if reutilizavel is not None:
+        registro["reutilizavel"] = reutilizavel
+    if motivo_sem_reuso:
+        registro["motivo_sem_reuso"] = motivo_sem_reuso
     return registro
 
 

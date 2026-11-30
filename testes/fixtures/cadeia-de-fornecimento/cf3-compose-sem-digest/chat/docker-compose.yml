@@ -1,0 +1,4 @@
+name: chat
+services:
+  chat-pg:
+    image: postgres:16
