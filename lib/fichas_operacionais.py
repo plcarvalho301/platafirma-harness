@@ -287,11 +287,23 @@ def _dados(ficha: Mapping[str, Any]) -> Mapping[str, Any]:
     return d if isinstance(d, Mapping) else {}
 
 
+def _lista_alvos(valor: Any) -> list[str]:
+    if valor is None:
+        return []
+    if isinstance(valor, str):
+        texto = valor.strip()
+        return [texto] if texto else []
+    if isinstance(valor, (list, tuple)):
+        return [str(a).strip() for a in valor if str(a).strip()]
+    texto = str(valor).strip()
+    return [texto] if texto else []
+
+
 def _saida(ficha: Mapping[str, Any], ligacao: str) -> list[str]:
     ligs = ficha.get("ligacoes")
     saida = ligs.get("saida") if isinstance(ligs, Mapping) else None
     alvos = saida.get(ligacao) if isinstance(saida, Mapping) else None
-    return [str(a) for a in alvos or ()]
+    return _lista_alvos(alvos)
 
 
 def _slug(chave: str) -> str:
@@ -302,7 +314,7 @@ def _chegada(ficha: Mapping[str, Any], ligacao: str) -> list[str]:
     ligs = ficha.get("ligacoes")
     chegada = ligs.get("chegada") if isinstance(ligs, Mapping) else None
     alvos = chegada.get(ligacao) if isinstance(chegada, Mapping) else None
-    return [str(a) for a in alvos or ()]
+    return _lista_alvos(alvos)
 
 
 def _secoes_do_documento_ajuste(
@@ -381,10 +393,17 @@ def _carregar_fichas_ajuste(
     ficha_motor: Mapping[str, Any],
     leitor: Any,
 ) -> list[dict[str, Any]]:
-    """Carrega fichas `ajuste` ligadas por `ajusta` ao motor usando apenas o leitor único."""
+    """Carrega fichas `ajuste` ligadas por `ajusta` ao motor usando apenas o leitor único.
+
+    `ajuste` é classe com documento: `ler` por chave devolve o documento markdown, enquanto
+    `ler_fichas_da_classe` (`fichas_do_lote`) devolve os dados estruturados e ligações.
+    """
     motor_chave = str(ficha_motor.get("chave") or "").strip()
     if not motor_chave:
         return []
+    if hasattr(leitor, "ler_fichas_da_classe") or hasattr(leitor, "enviar_pedido"):
+        todas = fichas_do_lote(CLASSE_AJUSTE, leitor)
+        return [f for f in todas if motor_chave in _saida(f, "ajusta")]
     chaves_chegada = [c for c in _chegada(ficha_motor, "ajusta") if c.startswith("ajuste:")]
     if chaves_chegada:
         fichas: list[dict[str, Any]] = []
@@ -394,10 +413,7 @@ def _carregar_fichas_ajuste(
                 fichas.append(f_aj)
         if fichas:
             return fichas
-    if hasattr(leitor, "ler_fichas_da_classe") or hasattr(leitor, "enviar_pedido"):
-        todas = fichas_do_lote(CLASSE_AJUSTE, leitor)
-    else:
-        todas = fichas_da_classe(CLASSE_AJUSTE, leitor)
+    todas = fichas_da_classe(CLASSE_AJUSTE, leitor)
     return [f for f in todas if motor_chave in _saida(f, "ajusta")]
 
 

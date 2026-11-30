@@ -109,7 +109,16 @@ def test_dt1589_instancia_do_motor_le_fichas_ajuste_sem_lista_duplicada(tmp_path
             "enderecos": [{"endpoint": "http://127.0.0.1:8101/search", "stack": "busca"}],
             "nao-e-ajuste": [{"RAG_API_TOKEN": "credencial"}],
         },
-        "ligacoes": {"saida": {}, "chegada": {}},
+        "ligacoes": {
+            "saida": {},
+            "chegada": {
+                "ajusta": [
+                    "ajuste:motor-rag:aviso-de-cobertura-fraca",
+                    "ajuste:motor-rag:minimo-de-secao",
+                    "ajuste:motor-rag:revisor",
+                ]
+            },
+        },
     }
     ajustes = [
         {
