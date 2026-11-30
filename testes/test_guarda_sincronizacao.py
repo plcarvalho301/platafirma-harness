@@ -406,6 +406,17 @@ def _preparar_core_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path) 
     )
     if not (core_teste / "anyio.py").exists():
         (core_teste / "anyio.py").write_text("pass\n", encoding="utf-8")
+    sonda_bot = subprocess.run(
+        [str(py_porta), "-c", "import porta.bot"],
+        env={**os.environ, "PYTHONPATH": str(core_teste)},
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if sonda_bot.returncode != 0:
+        ult = (sonda_bot.stderr or sonda_bot.stdout).strip().splitlines()[-1:] or [""]
+        pytest.fail(f"import porta.bot falhou: {ult[0][:220]}", pytrace=False)
     return core_teste
 
 
