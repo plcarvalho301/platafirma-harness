@@ -103,9 +103,11 @@ def _resolver_release_e_porta() -> tuple[Path, Path, Path]:
             f"platafirma-porta ausente em '{porta_dir}' "
             "(defina PLATAFIRMA_RELEASE ou PF_PORTA_DIR com a release servida)"
         )
-    py_porta = release_dir / "venv" / "porta" / "bin" / "python"
-    if not py_porta.is_file():
-        py_porta = Path(sys.executable)
+    candidatos_py = [
+        release_dir / "venv" / "porta" / "bin" / "python",
+        *sorted((release_dir.parent / "venv").glob("porta-*/bin/python")),
+    ]
+    py_porta = next((p for p in candidatos_py if p.is_file()), Path(sys.executable))
     return release_dir, porta_dir, py_porta
 
 
@@ -492,8 +494,7 @@ def _despachar_guarda(
     pdp_dir.mkdir(parents=True, exist_ok=True)
     (pdp_dir / "politica.yaml").write_text(_POLITICA_TESTE_YAML, encoding="utf-8")
     (pdp_dir / "sujeitos.yaml").write_text(_SUJEITOS_TESTE_YAML, encoding="utf-8")
-    (release_teste / "core").mkdir(parents=True, exist_ok=True)
-    (release_teste / "core" / "acesso").symlink_to(pdp_dir)
+    # Não cria release_teste/core vazio para que criar_despacho_release_viva resolva porta_dir.
 
     env = dict(os.environ)
     env.update(
