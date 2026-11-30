@@ -7,11 +7,11 @@ operacoes:
     escrita: false
     resumo: confere se recurso, verbo, skill ou arquivo existe antes de afirmar ausência
     uso:
-      - "conferir existe <alvo> [--json]"
+      - "conferir existe <tipo> <nome> [--json]"
     flags:
       - flag: "--json"
         resumo: emite o resultado em JSON
-    exemplo: "conferir existe verbo:release"
+    exemplo: "conferir existe verbo busca"
 
   - nome: repo
     ato_catalogo: verificar
@@ -176,7 +176,7 @@ operacoes:
     flags:
       - flag: "--json"
         resumo: emite o resultado em JSON
-    exemplo: "conferir card 4485"
+    exemplo: "conferir card 3650"
 
   - nome: jobs
     ato_catalogo: verificar

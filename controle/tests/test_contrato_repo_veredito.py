@@ -77,10 +77,11 @@ def test_repo_variante_recusa_pr_e_escrita_com_variante_em_escrita(tmp_path: Pat
         **ENV_GIT_TESTE,
     }
     for argv, proximo in (
-        (["pr-abrir", "demo@42", "--titulo", "t"], "ops despachar pipeline esteira --param repositorio=demo --param card=42"),
+        (["pr-abrir", "demo@42", "--titulo", "t"], "dev sincronizar bancada demo 42"),
+        (["pr-revisar", "demo@42"], "dev sincronizar bancada demo 42"),
         (["pr-merge", "demo@42", "7"], "dev mesclar bancada demo 42"),
         (["empurrar", "demo@42"], "dev empurrar bancada demo 42"),
-        (["sincronizar", "demo@42"], "ops despachar pipeline esteira --param repositorio=demo --param card=42"),
+        (["sincronizar", "demo@42"], "dev sincronizar bancada demo 42"),
     ):
         r = subprocess.run([str(REPO_BIN), *argv], env=env, capture_output=True, text=True, check=False)
         assert r.returncode == SAIDA_USO, (argv, r.stderr)

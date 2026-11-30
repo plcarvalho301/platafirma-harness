@@ -61,7 +61,7 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
 
 
 def _normalizar_regua(token: str, *, verbo: str) -> str:
-    """Valida e normaliza a chave de uma régua explícita (`gabarito|teste|bateria:<slug>`)."""
+    """Valida e normaliza a chave de uma régua explícita (`gabarito|teste|bateria|suite:<slug>`)."""
     limpo = token.strip()
     if not limpo or _eh_caminho_solto(limpo) or ".." in limpo:
         raise Recusa(
@@ -70,7 +70,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             onde="--regua",
             recebido=token,
             regra=_REGRA_BORDA,
-            cura="informe uma ficha explícita (gabarito:<slug>, teste:<slug> ou bateria:<slug>), nunca caminho de arquivo",
+            cura="informe uma régua explícita (gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>), nunca caminho de arquivo",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     if limpo.endswith(":") and ":" not in limpo[:-1]:
@@ -80,7 +80,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             onde="--regua",
             recebido=token,
             regra=_REGRA_BORDA,
-            cura="seletor implícito de classe não é aceito em --regua; informe uma ficha explícita (gabarito:<slug>, teste:<slug> ou bateria:<slug>)",
+            cura="seletor implícito de classe não é aceito em --regua; informe uma régua explícita (gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>)",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     if not _RE_CHAVE.fullmatch(limpo):
@@ -90,7 +90,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             onde="--regua",
             recebido=token,
             regra=_REGRA_BORDA,
-            cura="use uma chave de ficha de verificação: gabarito:<slug>, teste:<slug> ou bateria:<slug>",
+            cura="use uma chave de régua de verificação: gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     prefixo = limpo.split(":", 1)[0]
@@ -101,7 +101,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             onde="--regua",
             recebido=token,
             regra=_REGRA_BORDA,
-            cura="a régua deve nomear uma ficha explícita com prefixo gabarito, teste ou bateria; seletores implícitos não são aceitos",
+            cura="a régua deve nomear uma ficha ou suíte explícita com prefixo gabarito, teste, bateria ou suite; seletores implícitos não são aceitos",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     return limpo

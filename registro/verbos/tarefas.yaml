@@ -87,7 +87,7 @@ operacoes:
         resumo: numera as linhas da saída
       - flag: "--json"
         resumo: emite o card em JSON
-    exemplo: "tarefas ler 4485"
+    exemplo: "tarefas ler 3650"
 
   - nome: criar
     ato_catalogo: escrever
@@ -213,7 +213,7 @@ operacoes:
         resumo: seleciona a página de comentários
       - flag: "--json"
         resumo: emite os comentários em JSON
-    exemplo: "tarefas comentarios 4485 --pagina 2"
+    exemplo: "tarefas comentarios 3650 --pagina 2"
 
   - nome: insumo
     ato_catalogo: escrever
@@ -278,7 +278,7 @@ operacoes:
             resumo: devolve todos os insumos sem paginação
           - flag: "--json"
             resumo: emite a resposta em JSON
-        exemplo: "tarefas insumo listar 4485"
+        exemplo: "tarefas insumo listar 3650"
       - nome: ler
         resumo: lê o corpo e o histórico de edições de um insumo
         uso:
@@ -305,7 +305,7 @@ operacoes:
           - flag: "--motivo <txt>"
             resumo: justificativa do descarte (obrigatório)
         exemplo: "tarefas insumo descartar 4485 12 --motivo \"substituído por #13\""
-    exemplo: "tarefas insumo listar 4485"
+    exemplo: "tarefas insumo listar 3650"
 
   - nome: mover
     ato_catalogo: escrever
@@ -501,7 +501,7 @@ operacoes:
     resumo: lista ou subordina um card filho a um card pai
     uso:
       - "tarefas sub <pai> [<filho>]"
-    exemplo: "tarefas sub 4485"
+    exemplo: "tarefas sub 3650"
 
   - nome: ordenar
     ato_catalogo: escrever
@@ -535,21 +535,21 @@ operacoes:
   - nome: carteira
     ato_catalogo: ler
     escrita: false
-    resumo: resume os cards atribuídos à cadeira atual ou informada
+    resumo: resume a fatia por originação das stories entregues e as paradas desde a data informada
     uso:
-      - "tarefas carteira [<cadeira>] [--json]"
+      - "tarefas carteira [--desde <AAAA-MM-DD>]"
     flags:
-      - flag: "--json"
-        resumo: emite a carteira em JSON
-    exemplo: "tarefas carteira engenharia"
+      - flag: "--desde <AAAA-MM-DD>"
+        resumo: data inicial da janela (padrão segunda-feira da semana atual)
+    exemplo: "tarefas carteira"
 
   - nome: inventario
     ato_catalogo: escrever
     escrita: true
     resumo: administra o inventário de entregas de uma feature
     uso:
-      - "tarefas inventario <listar|ler|ligar|desligar> [<args>...]"
-    exemplo: "tarefas inventario listar 4400"
+      - "tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar> [<args>...]"
+    exemplo: "tarefas inventario ler 4420"
 
   - nome: espera-dono
     ato_catalogo: ler
@@ -563,7 +563,7 @@ operacoes:
     exemplo: "tarefas espera-dono"
 
 exemplos:
-  - "tarefas ler 4485"
+  - "tarefas ler 3650"
   - "tarefas listar --cadeira engenharia"
 
 variantes:

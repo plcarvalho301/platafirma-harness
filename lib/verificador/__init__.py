@@ -37,7 +37,12 @@ from .conteudos import (
     leitor_arvore_release,
     traduzir_recusa_retrato,
 )
-from .executores import executar_gabarito, executar_promocao_suite, executar_teste
+from .executores import (
+    executar_gabarito,
+    executar_promocao_suite,
+    executar_suite_repositorio,
+    executar_teste,
+)
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
     VERSAO_CONTRATO,
@@ -119,6 +124,8 @@ def _rodar_fluxo(
             and pedido.substrato in (None, "arvore-da-release")
         ):
             veredito = executar_promocao_suite(alvos, amb)
+        elif regua_casada.forma == "suite":
+            veredito = executar_suite_repositorio(regua_casada, alvos, amb)
         elif regua_casada.forma == "gabarito":
             itens = executar_gabarito(regua_casada, alvos, amb)
             veredito = agregar_vereditos(regua_casada, alvos, itens, amb)

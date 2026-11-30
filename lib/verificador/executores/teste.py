@@ -6,6 +6,7 @@ no processo do verbo. Com duas ou mais fichas, delega à suíte de testes pela i
 """
 from __future__ import annotations
 
+import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -22,9 +23,12 @@ from suite.motor import (
     GABARITO_COBERTURA,
     ErroLaudoSuite,
     _importar_servico_lint,
+    julgar_guarda_subida,
     julgar_laudo,
 )
 from suite.promocao import converter_veredito_lint_em_teste, selecionar_testes_promocao
+from suite.selecao import descobrir_arquivos_teste
+from suite.vinculo import ler_vinculo
 
 from ..tipos import (
     MOTOR_SUITE_TESTES,
@@ -32,6 +36,7 @@ from ..tipos import (
     VERSAO_CONTRATO,
     AlvoVerificado,
     AmbienteVerificacao,
+    Apontamento,
     ErroVerificacaoParcial,
     ReguaCasada,
     VereditoEmitido,
@@ -242,6 +247,165 @@ def executar_promocao_suite(
         apontamentos=apontamentos,
         marca_catraca=laudo.marca_catraca,
     )
+
+
+def _selecionar_todas_fichas_repositorio(raiz: Path) -> tuple[str, ...]:
+    try:
+        arquivos = descobrir_arquivos_teste(raiz)
+    except OSError as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="suite-de-testes",
+            recebido=str(raiz),
+            regra=_REGRA_TESTE,
+            cura=f"falha ao percorrer árvore do repositório '{raiz}': {exc}",
+        ) from exc
+    chaves: list[str] = []
+    for arq in arquivos:
+        try:
+            vinculo = ler_vinculo(arq)
+        except OSError:
+            continue
+        if vinculo.chave_ficha:
+            chaves.append(vinculo.chave_ficha)
+    return tuple(dict.fromkeys(chaves))
+
+
+def _arquivos_mudados_repositorio(alvo: AlvoVerificado, raiz: Path) -> tuple[str, ...]:
+    origem: Path | None = None
+    if (raiz / ".git").exists() or (raiz / "HEAD").is_file():
+        origem = raiz
+    elif (raiz.parent / ".repo.git" / "HEAD").is_file():
+        origem = raiz.parent / ".repo.git"
+    if origem is None:
+        return ()
+    eh_bare = (origem / "HEAD").is_file() and not (origem / ".git").exists()
+    base_cmd = ["git", "--git-dir", str(origem)] if eh_bare else ["git", "-C", str(origem)]
+    faixa = f"{alvo.sha_main}..{alvo.sha}" if alvo.sha_main and alvo.sha else ""
+    if not faixa:
+        return ()
+    proc = subprocess.run(
+        [*base_cmd, "diff", "--name-only", faixa],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return ()
+    return tuple(ln.strip() for ln in proc.stdout.splitlines() if ln.strip())
+
+
+def _laudo_para_veredito_suite(
+    laudo: Any,
+    alvo: AlvoVerificado,
+    regua_chave: str,
+    sha: str,
+    ambiente: AmbienteVerificacao,
+) -> VereditoEmitido:
+    itens = tuple(_traduzir_veredito_teste(v) for v in laudo.vereditos)
+    apontamentos = tuple(ap for item in itens for ap in item.apontamentos) + traduzir_apontamentos(
+        laudo.apontamentos
+    )
+    chave = (
+        f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{laudo.versao_motor}"
+        f"|{regua_chave}|{ambiente.host}:{ambiente.stack}"
+    )
+    return VereditoEmitido(
+        versao_contrato=VERSAO_CONTRATO,
+        resultado=laudo.resultado,
+        constatacao=laudo.constatacao,
+        modo="enquadrou",
+        quesito=regua_chave,
+        chave=chave,
+        motor=MOTOR_SUITE_TESTES,
+        itens=itens,
+        apontamentos=apontamentos,
+        marca_catraca=laudo.marca_catraca,
+    )
+
+
+def executar_suite_repositorio(
+    regua_casada: ReguaCasada,
+    alvos: Sequence[AlvoVerificado],
+    ambiente: AmbienteVerificacao,
+) -> VereditoEmitido:
+    """Executa a suíte inteira (`suite:regressivo`) ou guarda da subida (`suite:subida`) via motor."""
+    if len(alvos) != 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="alvo",
+            recebido=", ".join(a.chave for a in alvos),
+            regra=_REGRA_TESTE,
+            cura="a régua de suíte aceita exatamente um alvo repositorio:<repo> por chamada",
+        )
+    alvo = alvos[0]
+    raiz = _raiz_do_alvo(alvo)
+    regua_chave = regua_casada.chaves[0]
+    sha = (alvo.sha or alvo.versao or "").strip()
+    opcoes = OpcoesExecucaoTeste(
+        alvo=alvo.chave,
+        executor_isolado=ambiente.executor_isolado,
+        prazo_s=ambiente.prazo_s,
+        ficha_confirmada=True,
+        versao_alvo=sha or alvo.versao,
+        gravador_contexto=ambiente.gravador_contexto,
+        sujeito=ambiente.sujeito,
+        sessao=ambiente.sessao,
+        ambiente=ambiente.ambiente_chave,
+        sonda_entidade=ambiente.sonda_entidade,
+    )
+    try:
+        if regua_chave == "suite:subida":
+            arquivos_mudados = _arquivos_mudados_repositorio(alvo, raiz)
+            laudo = julgar_guarda_subida(
+                raiz,
+                alvo=alvo.chave,
+                sha=sha or alvo.versao,
+                arquivos_mudados=arquivos_mudados,
+                opcoes=opcoes,
+            )
+        else:
+            chaves_fichas = _selecionar_todas_fichas_repositorio(raiz)
+            if not chaves_fichas:
+                return VereditoEmitido(
+                    versao_contrato=VERSAO_CONTRATO,
+                    resultado="nao-sei",
+                    constatacao="inconclusivo",
+                    modo="enquadrou",
+                    quesito=regua_chave,
+                    chave=f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}|{regua_chave}|{ambiente.host}:{ambiente.stack}",
+                    motor=MOTOR_SUITE_TESTES,
+                    itens=(),
+                    apontamentos=(
+                        Apontamento(
+                            item="sem-fichas-de-teste",
+                            alvo=alvo.chave,
+                            lugar=str(raiz),
+                            exigencia="nenhuma ficha de teste encontrada na árvore do repositório",
+                            severidade="aviso",
+                            cura="declare cabeçalho componente: nos arquivos de teste do repositório",
+                        ),
+                    ),
+                )
+            laudo = julgar_laudo(chaves_fichas, raiz, opcoes=opcoes)
+    except ErroLaudoSuite as exc:
+        recusa = Recusa(
+            exc.saida,
+            exc.codigo,
+            onde="suite-de-testes",
+            recebido=alvo.chave,
+            regra=_REGRA_TESTE,
+            cura=exc.detalhe,
+        )
+        if exc.saida == _SAIDA_INDETERMINAVEL and exc.vereditos_parciais:
+            parciais = tuple(_traduzir_veredito_teste(v) for v in exc.vereditos_parciais)
+            raise ErroVerificacaoParcial(recusa, parciais) from exc
+        raise recusa from exc
+
+    return _laudo_para_veredito_suite(laudo, alvo, regua_chave, sha, ambiente)
 
 
 def _executar_suite(

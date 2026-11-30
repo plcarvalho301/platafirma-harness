@@ -5,6 +5,7 @@ from cliente_io.recusa import Recusa
 
 from .tipos import (
     MOTOR_SUITE_TESTES,
+    REGUAS_SUITE_CANONICAS,
     SERVICO_EXECUTOR_TESTES,
     LeitorFichario,
     PedidoVerificacao,
@@ -41,6 +42,18 @@ def _carregar_reguas(
 
     reguas: list[ReguaFicha] = []
     for chave in chaves:
+        if chave in REGUAS_SUITE_CANONICAS:
+            reguas.append(
+                ReguaFicha(
+                    chave=chave,
+                    forma="suite",
+                    sobre=("repositorio",),
+                    contra_o_que="construcao",
+                    garantido_por=MOTOR_SUITE_TESTES,
+                    versao="1",
+                )
+            )
+            continue
         ficha = fichario.ler_regua(chave)
         if ficha is None:
             raise Recusa(
@@ -50,7 +63,7 @@ def _carregar_reguas(
                 recebido=chave,
                 regra=_REGRA_CASAMENTO,
                 cura=f"a régua '{chave}' não existe no fichário",
-                proximo=f"busca consultar --classe gabarito",
+                proximo="busca consultar --classe gabarito",
             )
         reguas.append(ficha)
     return reguas
@@ -75,14 +88,14 @@ def _validar_unidade_e_compatibilidade(
         )
     forma = next(iter(formas))
 
-    if forma == "bateria" and len(reguas) > 1:
+    if forma in ("bateria", "suite") and len(reguas) > 1:
         raise Recusa(
             2,
             "regua-incompativel",
             onde="regua",
             recebido=", ".join(r.chave for r in reguas),
             regra=_REGRA_UNIDADE,
-            cura="não é permitido repetir baterias distintas na mesma chamada",
+            cura=f"não é permitido repetir réguas de {forma} distintas na mesma chamada",
             proximo=f"{pedido.verbo} verificar {pedido.alvos[0]} --regua {reguas[0].chave}",
         )
 
@@ -161,6 +174,8 @@ def _resolver_servico(
             regra=_REGRA_CASAMENTO,
             cura="o executor contra produção entra na story #4397",
         )
+    if forma == "suite":
+        return MOTOR_SUITE_TESTES
     if forma == "bateria":
         raise Recusa(
             3,

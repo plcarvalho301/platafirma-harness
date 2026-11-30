@@ -61,7 +61,7 @@ uso (variante de transição de dev — somente leitura):
   repo historico    <repo> [<caminho>] [--n <N>] [--json]
   repo diff         <repo> [<caminho>] [--staged]
   repo hooks-listar [<repo>|--todos] [--url <t>] [--json]
-escrita: use `dev` (ou `ops despachar pipeline esteira` para sincronizar código até a main).
+escrita: use `dev` (sincronizar, base e mesclar na bancada do card).
 EOF
 }
 
@@ -942,8 +942,8 @@ case "$cmd" in
         "no repositório da casa, publique direto com dev empurrar bancada $R_REPO"
     else
       _repo_variante_recusar_escrita sincronizar \
-        "ops despachar pipeline esteira --param repositorio=$R_REPO --param card=$R_CARD" \
-        "para levar código até a main, dispare a esteira pelo verbo ops"
+        "dev sincronizar bancada $R_REPO $R_CARD" \
+        "use o verbo dev na bancada do card (sincronizar, base, mesclar)"
     fi ;;
   empurrar)
     _repo_separar_alvo "${1:-}" ""
@@ -986,7 +986,7 @@ case "$cmd" in
   pr-merge)
     _repo_separar_alvo "${1:-}" ""
     _repo_variante_recusar_escrita pr-merge "dev mesclar bancada $R_REPO $R_CARD" \
-      "pedidos de integração saíram do verbo; avance a main por dev mesclar após as guardas da esteira" ;;
+      "pedidos de integração saíram do verbo; avance a main por dev mesclar na bancada do card" ;;
   pr-fechar)
     _repo_separar_alvo "${1:-}" ""
     _repo_variante_recusar_escrita pr-fechar "dev descartar bancada $R_REPO $R_CARD" \
@@ -994,8 +994,8 @@ case "$cmd" in
   pr-abrir|pr-revisar)
     _repo_separar_alvo "${1:-}" ""
     _repo_variante_recusar_escrita "$cmd" \
-      "ops despachar pipeline esteira --param repositorio=$R_REPO --param card=$R_CARD" \
-      "pedidos de integração saíram do verbo; dispare a esteira pelo verbo ops" ;;
+      "dev sincronizar bancada $R_REPO $R_CARD" \
+      "pedidos de integração saíram do verbo; use o caminho dev em vigor (dev sincronizar, dev base, dev mesclar)" ;;
   pr-diff)
     _repo_separar_alvo "${1:-}" ""
     _repo_variante_recusar_escrita pr-diff "dev diff bancada $R_REPO $R_CARD" \

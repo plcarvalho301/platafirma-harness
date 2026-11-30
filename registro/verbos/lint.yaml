@@ -173,12 +173,12 @@ operacoes:
     flags:
       - flag: "--json"
         resumo: emite o relatório em JSON
-    exemplo: "lint card 4485"
+    exemplo: "lint card 3650"
 
   - nome: prosa
     ato_catalogo: verificar
     escrita: false
-    resumo: verifica marcas de prosa em português segundo marcas-pt-br
+    resumo: consulta a régua marcas-pt-br (sem detector mecânico; sai 5 orientando leitura pela skill prosa)
     uso:
       - "lint prosa <repo> [<alvo>] [--json]"
     flags:
@@ -195,7 +195,7 @@ operacoes:
     flags:
       - flag: "--json"
         resumo: emite o relatório em JSON
-    exemplo: "lint testes platafirma-harness controle/tests/test_contrato_regua_ajuda.py"
+    exemplo: "lint testes platafirma-harness controle/tests/test_ajuda_despachante.py"
 
   - nome: acervo
     ato_catalogo: verificar
@@ -216,4 +216,11 @@ operacoes:
 
 exemplos:
   - "lint codigo platafirma-harness lib/ajuda"
-  - "lint prosa platafirma-casa referencias/classes/verbo.md"
+  - "lint organizacao platafirma-casa"
+
+codigos:
+  - codigo: sem-detector-mecanico
+    saida: 5
+    regra: marcas-pt-br não possui detector mecânico em lint prosa
+    cura: julgue o texto por leitura seguindo a skill prosa
+    proximo: lint organizacao platafirma-casa

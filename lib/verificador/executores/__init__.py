@@ -23,6 +23,16 @@ def traduzir_apontamentos(itens: Iterable[Any]) -> tuple[Apontamento, ...]:
 
 
 from .gabarito import executar_gabarito  # noqa: E402
-from .teste import executar_promocao_suite, executar_teste  # noqa: E402
+from .teste import (  # noqa: E402
+    executar_promocao_suite,
+    executar_suite_repositorio,
+    executar_teste,
+)
 
-__all__ = ["executar_gabarito", "executar_promocao_suite", "executar_teste", "traduzir_apontamentos"]
+__all__ = [
+    "executar_gabarito",
+    "executar_promocao_suite",
+    "executar_suite_repositorio",
+    "executar_teste",
+    "traduzir_apontamentos",
+]

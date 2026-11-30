@@ -12,7 +12,8 @@ SERVICO_LINT = "servico:harness:lint"
 SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
 
-FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria"})
+FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite"})
+REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:subida"})
 PLANOS_VERIFICACAO = frozenset({"construcao", "producao"})
 
 

@@ -64,6 +64,7 @@ operacoes:
       - "seg segredo resumo [<stack>]"
       - "seg segredo fichas [--json]"
       - "seg segredo ficha <chave|stack:nome> [--json]"
+      - "seg segredo fichar <criar|trocar|ensaiar> [<chave>] [<versao>] [-|<arquivo.yaml>] [--pedido <uuid7>] [--json]"
       - "seg segredo gravar <stack>/<nome>"
       - "seg segredo gerar <stack>/<nome> [--bytes <n>] [--hex] [--formato <hex|token-ntfy|bcrypt>] [--entregar <caminho>]"
       - "seg segredo importar <stack> --de <caminho.env>"
@@ -87,12 +88,15 @@ operacoes:
         resumo: rotaciona senha do papel no banco declarado em registro/bancos.json
       - flag: "--confirmar"
         resumo: aplica a destruição definitiva em `segredo apagar` (sem ela, ensaio)
+      - flag: "--pedido <uuid7>"
+        resumo: identificador de repetição segura em `segredo fichar`
     subcomandos:
       - ler
       - listar
       - resumo
       - ficha
       - fichas
+      - fichar
       - gravar
       - gerar
       - importar

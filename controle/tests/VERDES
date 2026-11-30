@@ -60,3 +60,4 @@ testes/test_dts_1552_1568_1569_1570.py | bin/ops bin/_ops/escapar.sh lib/dev/cam
 testes/test_dts_1559_1571_1572_1573.py | bin/_ops/_release_lib.sh bin/_ops/_infra_lib.sh bin/infra bin/_release/conferir/conferir.py registro/verbos/infra.yaml controle/tests/test_contrato_infra.py
 testes/test_dts_1574_1576_1578.py | bin/busca bin/seg bin/_olaria/__main__.py lib/cliente_io/leitor.py lib/seg_fichas.py registro/verbos/seg.yaml registro/porta.yaml
 testes/test_lint_cadeia_de_fornecimento.py | bin/_lint/esteira_cadeia.py bin/_lint/esteira.py testes/fixtures/cadeia-de-fornecimento/**
+testes/test_dts_1577_1579_1581_1585.py | bin/seg bin/repo lib/seg_fichas.py lib/verificador/** registro/verbos/seg.yaml registro/verbos/tarefas.yaml registro/verbos/conferir.yaml registro/verbos/lint.yaml registro/porta.yaml registro/vista-alcance.yaml
