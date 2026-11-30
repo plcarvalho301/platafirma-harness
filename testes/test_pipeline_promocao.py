@@ -395,6 +395,15 @@ def _criar_origem_e_release(
         ),
         encoding="utf-8",
     )
+    (proj / "terceiros.json").write_text(
+        json.dumps(
+            {
+                "procedencia": {"versao_formato": 1},
+                "terceiros": [],
+            }
+        ),
+        encoding="utf-8",
+    )
     return rel_raiz, proj, sha_v1, sha_v2, sha_v3
 
 
@@ -598,7 +607,10 @@ def _preparar_ambiente(
             CENARIO = json.loads(Path({str(cenario_json)!r}).read_text(encoding="utf-8"))
 
             for k, v in (CENARIO.get("env") or {{}}).items():
-                os.environ.setdefault(k, str(v))
+                if k == "PATH":
+                    os.environ["PATH"] = str(v)
+                else:
+                    os.environ.setdefault(k, str(v))
 
             args = sys.argv[1:]
             ato = args[0] if args else ""
