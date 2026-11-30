@@ -684,8 +684,17 @@ def test_guarda_aprovada_segue_para_base_com_sha_sincronizado(tmp_path: Path) ->
     )
 
     if proc.returncode != SAIDA_OK:
-        e = _decodificar_saida(proc).get("erro") or {}
-        pytest.fail(f"rc={proc.returncode} n={len(chamadas)} rec={str(e.get('recebido'))[-220:]}", pytrace=False)
+        _rel, _pdir, _pyp = _resolver_release_e_porta()
+        _core = tmp_path / "core_teste"
+        sonda = subprocess.run(
+            [str(_pyp), "-m", "porta.bot"],
+            env={**os.environ, "PYTHONPATH": str(_core if _core.is_dir() else _pdir)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        ult = (sonda.stderr or sonda.stdout).strip().splitlines()[-1:] or [""]
+        pytest.fail(f"rc={proc.returncode} n={len(chamadas)} bot={ult[0][:220]}", pytrace=False)
     atos_dev = [(c["ato"], c["args"]) for c in chamadas if c["verbo"] == "dev"]
     assert [a for a, _ in atos_dev] == ["sincronizar", "base"]
     assert sha in atos_dev[1][1]
