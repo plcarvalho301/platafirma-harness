@@ -196,7 +196,7 @@ def test_empurrar_ramo_do_card_e_descartar_com_resgate(tmp_path: Path) -> None:
     assert rc == 0, err
     dados = json.loads(out)
     assert dados["descartada"] is True
-    assert dados["ramo_resgate"].startswith("wip/engenharia/4499-")
+    assert dados["ramo_resgate"].startswith("wip/4499-")
     assert git_teste(bare, "rev-parse", f"refs/heads/{dados['ramo_resgate']}") == dados["sha"]
     assert "sobra.txt" in git_teste(bare, "ls-tree", "-r", "--name-only", dados["sha"])
     assert not wt.exists()

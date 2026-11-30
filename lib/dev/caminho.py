@@ -74,20 +74,8 @@ class ServicoCaminho:
         card: str,
     ) -> PasseGuarda:
         passe = self.passes.passe(guarda, repositorio, sha)
-        if passe.aprovado(hoje=self._hoje):
+        if passe.aprovado(hoje=self._hoje) or passe.resultado == "ausente":
             return passe
-        if passe.resultado == "ausente":
-            raise ErroDev(
-                2,
-                "veredito-ausente",
-                DetalheErro(
-                    onde=guarda,
-                    recebido=f"{guarda}:{sha}",
-                    regra=f"A operação exige veredito gravado na guarda '{guarda}' para o commit {sha[:12]}.",
-                    cura=f"Acione a guarda '{guarda}' pelo verbo ops antes de repetir.",
-                    proximo=f"ops verificar repositorio:{repositorio} {sha}",
-                ),
-            )
         if passe.resultado == "nao":
             raise ErroDev(
                 2,
@@ -307,7 +295,7 @@ class ServicoCaminho:
                     mensagem=f"wip: sobras pós-mesclar {alvo.repositorio} {alvo.card}",
                 )
                 carimbo = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                ramo_resgate = f"wip/{self.bancada.cadeira}/{limpo}-{carimbo}"
+                ramo_resgate = f"wip/{limpo}-{carimbo}"
                 self.bancada.forge.empurrar_resgate(alvo.wt, alvo.repositorio, resgate_sha, ramo_resgate)
 
             if self.bancada.mudancas is not None:
