@@ -6,9 +6,9 @@
 versao: 1
 procedencia:
   fonte: olaria:shape
-  fornada: 01a2290d-9ad2-7942-9f5e-da41c0790409
-  sha: 1c6b7cb9f08bf1e7610bbac836ef6ca1b35ed2d5
-  compilado_em: '2026-11-29T20:48:35Z'
+  fornada: 01a22dc7-7b33-7241-a923-8a0a4efa514a
+  sha: 8490dac2a5656fac7c037ad00439b5250e374260
+  compilado_em: '2026-11-30T19:10:00Z'
   digest: 0ec3ad653d66674cb307959a8a68ee12aa46f5a28036d2d6c1db6da854973dd4
 casa:
   verbo_dono: casa
@@ -78,6 +78,8 @@ casa:
     - memoria-prospectiva
   classes_legadas_escrita:
   - achado
+  - ajuste
+  - alavanca
   - alerta
   - ambiente
   - api
