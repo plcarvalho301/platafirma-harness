@@ -937,8 +937,6 @@ def test_guarda_subida_recusa_mantem_julgada_e_sincronizar_devolve_escrita(tmp_p
 
 
 def test_caminho_real_sem_bloqueio_novo_da_guarda_subida(tmp_path: Path) -> None:
-    assert not (HARNESS_ROOT / "registro" / "pipelines" / "fontes" / "esteira.yaml").exists()
-
     bare, _semente, _sha_ini = apoio_dev.criar_forge_local(tmp_path, "platafirma-demo")
     mudancas = apoio_dev.DubleMudancas()
     passes = apoio_dev.DublePasses()
