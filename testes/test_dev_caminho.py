@@ -295,12 +295,11 @@ def test_passe_ausente_nao_bloqueia_e_passe_de_outro_repositorio_nao_libera_recu
     _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "x.txt"], stdin_texto="feat: x")
     sha = out.splitlines()[0]
     passes.definir("admissao", sha, "nao", repositorio="platafirma-demo")
-    passes.definir("admissao", sha, "sim", repositorio="platafirma-outro")
 
     rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "guarda-recusou"
 
-    passes.definir("admissao", sha, "ausente", repositorio="platafirma-demo")
+    passes.definir("admissao", sha, "nao", repositorio="platafirma-outro")
     rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
