@@ -1,4 +1,4 @@
-# sobre: componente:verificador
+# componente: componente:verbo-ops
 """test_guarda_admissao — prova ponta a ponta da guarda da admissão em pipeline de teste (card #4507).
 
 Cobre em ambiente hermético (sem importar o core nem tocar banco Olaria, rastreador ou Kroki vivos):
