@@ -15,6 +15,10 @@
 #   descricao  toolstring servida em `tools/list`.
 #   faces      mapa face -> {instancia, sem_instancia}. A borda chama o verbo na face. `instancia` entra antes do
 #              ato na linha do verbo (`motor rag ajuste`), menos nos atos de `sem_instancia` (`motor listar`).
+#   sempre_carregada  booleano, padrão false. true = a porta serve a tool com `_meta` `anthropic/alwaysLoad`, e o
+#              cliente que faz busca de tools a põe na janela em todo turno, em vez de adiá-la. Cada tool marcada
+#              ocupa contexto em todo turno: marque só o verbo que precisa disparar sem pedido. Vale também em
+#              `transporte`.
 verbos:
   acervo:
     descricao: >-
@@ -56,6 +60,7 @@ verbos:
       declarar (escrita, agendamento), listar (leitura, agendamento), rodar (escrita,
       agendamento), desligar (escrita, agendamento), caidas (escrita, agendamento)
   busca:
+    sempre_carregada: true
     descricao: >-
       acha o que a casa e o acervo têm, pelo que você já sabe · não sabe onde está: buscar,
       pela frase na biblioteca, «o que a literatura diz de X?», «tem fonte sobre Z?»; sabe a
