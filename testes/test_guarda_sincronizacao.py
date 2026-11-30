@@ -98,6 +98,11 @@ def _resolver_release_e_porta() -> tuple[Path, Path, Path]:
     release_dir = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
     porta_env = (os.environ.get("PF_PORTA_DIR") or "").strip()
     porta_dir = Path(porta_env) if porta_env else (release_dir / "porta")
+    if not porta_env and not (porta_dir / "porta" / "despachar" / "entrada.py").is_file():
+        padrao = Path("/opt/platafirma/current")
+        if (padrao / "porta" / "porta" / "despachar" / "entrada.py").is_file():
+            release_dir = padrao
+            porta_dir = padrao / "porta"
     if not (porta_dir / "porta" / "despachar" / "entrada.py").is_file():
         pytest.fail(
             f"platafirma-porta ausente em '{porta_dir}' "
