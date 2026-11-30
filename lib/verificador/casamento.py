@@ -4,6 +4,7 @@ from __future__ import annotations
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    MOTOR_SUITE_TESTES,
     SERVICO_EXECUTOR_TESTES,
     LeitorFichario,
     PedidoVerificacao,
@@ -14,6 +15,8 @@ from .tipos import (
 _REGRA_CASAMENTO = "ato:verificar §Contra que régua e como ocorre o casamento?"
 _REGRA_UNIDADE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _CHAVE_ONTOLOGIA = "gabarito:framework-da-ontologia"
+_CHAVE_COBERTURA = "gabarito:cobertura"
+_CLASSES_PROMOCAO_COBERTURA = frozenset({"stack", "servico"})
 
 
 def _carregar_reguas(
@@ -113,6 +116,14 @@ def _validar_unidade_e_compatibilidade(
                     compativel = any(c in _classes_em_repositorio for c in classes_sobre)
                 elif regua.forma == "gabarito":
                     compativel = any(c in _classes_gabarito_em_repositorio for c in classes_sobre)
+            elif (
+                not compativel
+                and classe_alvo == "release"
+                and regua.contra_o_que == "construcao"
+                and regua.chave == _CHAVE_COBERTURA
+                and any(c in _CLASSES_PROMOCAO_COBERTURA for c in classes_sobre)
+            ):
+                compativel = True
         if not compativel:
             raise Recusa(
                 2,
@@ -127,7 +138,13 @@ def _validar_unidade_e_compatibilidade(
     return forma, plano
 
 
-def _resolver_servico(reguas: list[ReguaFicha], forma: str, plano: str) -> str:
+def _resolver_servico(
+    reguas: list[ReguaFicha],
+    forma: str,
+    plano: str,
+    *,
+    classe_alvo: str = "",
+) -> str:
     if plano == "producao":
         raise Recusa(
             3,
@@ -155,6 +172,8 @@ def _resolver_servico(reguas: list[ReguaFicha], forma: str, plano: str) -> str:
             regra=_REGRA_CASAMENTO,
             cura="o executor do framework da ontologia entra na story #4398",
         )
+    if classe_alvo == "release" and len(reguas) == 1 and reguas[0].chave == _CHAVE_COBERTURA:
+        return MOTOR_SUITE_TESTES
 
     if forma == "teste":
         servicos = {r.garantido_por or SERVICO_EXECUTOR_TESTES for r in reguas}
@@ -195,7 +214,7 @@ def casar_regua(
     """Resolve as réguas do pedido, valida compatibilidade estrutural e devolve `ReguaCasada`."""
     reguas = _carregar_reguas(pedido, classe_alvo, fichario)
     forma, plano = _validar_unidade_e_compatibilidade(pedido, classe_alvo, reguas, fichario)
-    servico = _resolver_servico(reguas, forma, plano)
+    servico = _resolver_servico(reguas, forma, plano, classe_alvo=classe_alvo)
     return ReguaCasada(
         forma=forma,
         servico=servico,

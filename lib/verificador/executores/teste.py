@@ -7,15 +7,25 @@ no processo do verbo. Com duas ou mais fichas, delega à suíte de testes pela i
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from cliente_io.recusa import Recusa
-from suite.executor import ErroExecutorTestes, OpcoesExecucaoTeste, VereditoTeste, julgar_ficha
-from suite.motor import ErroLaudoSuite
+from suite.executor import (
+    ApontamentoTeste,
+    ErroExecutorTestes,
+    OpcoesExecucaoTeste,
+    VereditoTeste,
+    julgar_ficha,
+)
+from suite.motor import GABARITO_COBERTURA, ErroLaudoSuite, julgar_laudo
+from suite.promocao import selecionar_testes_promocao
 
 from ..tipos import (
+    MOTOR_SUITE_TESTES,
     SERVICO_EXECUTOR_TESTES,
+    VERSAO_CONTRATO,
     AlvoVerificado,
     AmbienteVerificacao,
     ErroVerificacaoParcial,
@@ -24,6 +34,7 @@ from ..tipos import (
     VereditoItem,
 )
 from . import traduzir_apontamentos
+from .gabarito import _importar_servico_lint
 
 _REGRA_TESTE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _MIN_TESTES_SUITE = 2
@@ -55,10 +66,205 @@ def _traduzir_veredito_teste(vt: VereditoTeste, versao_regua: str = "") -> Vered
         motor=vt.motor,
         versao_servico=vt.versao_servico,
         versao_regua=versao_regua,
+        marca_catraca=getattr(vt, "marca_catraca", None),
         contexto=vt.contexto,
         metodo=vt.metodo,
         reutilizavel=vt.reutilizavel,
         motivo_sem_reuso=vt.motivo_sem_reuso,
+    )
+
+
+def _extrair_servicos_e_lados(
+    stack_slug: str,
+    familia: str,
+    ambiente: AmbienteVerificacao,
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    fichario = ambiente.fichario_lint
+    if fichario is None:
+        if ambiente.executor_lint is not None:
+            return (), {}
+        servico = _importar_servico_lint()
+        fichario = servico._LeitorFicharioReal()
+
+    from _lint.esteira import FonteIndisponivel
+    from _lint.esteira_cobertura import _eh_fronteira_consumidor, _servicos_da_stack
+
+    try:
+        servicos = tuple(_servicos_da_stack(fichario, f"stack:{stack_slug}"))
+        fichas_teste = fichario.fichas_de_teste(familia) if hasattr(fichario, "fichas_de_teste") else ()
+    except FonteIndisponivel as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="fichario",
+            recebido=f"stack:{stack_slug}",
+            regra=_REGRA_TESTE,
+            cura=str(exc),
+        ) from exc
+
+    lados: dict[str, str] = {}
+    for ficha in fichas_teste:
+        if not isinstance(ficha, Mapping):
+            continue
+        chave_f = str(ficha.get("chave") or "").strip()
+        if chave_f and _eh_fronteira_consumidor(ficha):
+            lados[chave_f] = "consumidor"
+    return servicos, lados
+
+
+def _converter_veredito_lint_em_teste(vl: Any) -> VereditoTeste:
+    aponts = tuple(
+        ApontamentoTeste(
+            item=a.item,
+            alvo=a.alvo,
+            lugar=a.lugar,
+            exigencia=a.exigencia,
+            severidade=a.severidade,
+            cura=a.cura,
+        )
+        for a in vl.apontamentos
+    )
+    return VereditoTeste(
+        alvo=vl.alvo,
+        quesito=GABARITO_COBERTURA,
+        resultado=vl.resultado,
+        constatacao=vl.constatacao,
+        modo=vl.modo,
+        apontamentos=aponts,
+        motor=vl.motor,
+        versao_servico=vl.versao_servico,
+        chave=getattr(vl, "chave", ""),
+        contexto=getattr(vl, "contexto", ""),
+        marca_catraca=getattr(vl, "marca_catraca", None),
+    )
+
+
+def _construir_jurado_cobertura_promocao(
+    alvo: AlvoVerificado,
+    familia: str,
+    sha: str,
+    ambiente: AmbienteVerificacao,
+) -> Any:
+    servico = _importar_servico_lint()
+
+    class _JuradoCoberturaPromocao:
+        def julgar_cobertura(self, alvo_chave: str, arvore: Path, *, prazo_s: float) -> VereditoTeste:
+            alvo_lint = servico.AlvoLint(
+                chave=alvo_chave,
+                raiz=arvore,
+                versao=sha or alvo.versao,
+                familia=familia,
+                card=alvo.card,
+                sha=sha,
+                sha_main=alvo.sha_main,
+                sha_anterior=alvo.sha_anterior,
+            )
+            if ambiente.executor_lint is not None:
+                vereditos_lint = ambiente.executor_lint(
+                    (GABARITO_COBERTURA,), [alvo_lint], prazo_s=prazo_s
+                )
+            else:
+                vereditos_lint = servico.julgar(
+                    (GABARITO_COBERTURA,),
+                    [alvo_lint],
+                    prazo_s=prazo_s,
+                    ambiente=ambiente.ambiente_chave,
+                    gravador_contexto=ambiente.gravador_contexto,
+                    relogio=ambiente.relogio,
+                    sujeito=ambiente.sujeito,
+                    sessao=ambiente.sessao,
+                    listas_reguas=ambiente.listas_reguas,
+                    fichario=ambiente.fichario_lint,
+                    rastreador=ambiente.rastreador,
+                    git=ambiente.git,
+                )
+            return _converter_veredito_lint_em_teste(vereditos_lint[0])
+
+    return _JuradoCoberturaPromocao()
+
+
+def executar_promocao_suite(
+    alvos: Sequence[AlvoVerificado],
+    ambiente: AmbienteVerificacao,
+) -> VereditoEmitido:
+    """Executa a guarda da promoção (`release:<stack>:<sha>` × `gabarito:cobertura`) na suíte."""
+    if len(alvos) != 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="alvo",
+            recebido=", ".join(a.chave for a in alvos),
+            regra=_REGRA_TESTE,
+            cura="a guarda da promoção aceita exatamente um alvo release:<stack>:<sha> por chamada",
+        )
+    alvo = alvos[0]
+    raiz = _raiz_do_alvo(alvo)
+    stack_raw, _, sha_slug = alvo.slug.partition(":")
+    stack_slug = stack_raw.strip()
+    sha = (alvo.sha or sha_slug or alvo.versao or "").strip()
+    familia = (alvo.familia or stack_slug).strip()
+
+    servicos, lados = _extrair_servicos_e_lados(stack_slug, familia, ambiente)
+    try:
+        chaves_fichas = selecionar_testes_promocao(raiz, stack_slug, servicos, lados_por_ficha=lados)
+    except ErroExecutorTestes as exc:
+        raise Recusa(
+            exc.saida,
+            exc.codigo,
+            onde="executor-de-testes",
+            recebido=alvo.chave,
+            regra=_REGRA_TESTE,
+            cura=exc.detalhe,
+        ) from exc
+
+    jurado_cob = _construir_jurado_cobertura_promocao(alvo, familia, sha, ambiente)
+    opcoes = OpcoesExecucaoTeste(
+        alvo=alvo.chave,
+        executor_isolado=ambiente.executor_isolado,
+        prazo_s=ambiente.prazo_s,
+        ficha_confirmada=True,
+        versao_alvo=sha or alvo.versao,
+        gravador_contexto=ambiente.gravador_contexto,
+        sujeito=ambiente.sujeito,
+        sessao=ambiente.sessao,
+        ambiente=ambiente.ambiente_chave,
+        sonda_entidade=ambiente.sonda_entidade,
+    )
+    try:
+        laudo = julgar_laudo(chaves_fichas, raiz, opcoes=opcoes, jurado_cobertura=jurado_cob)
+    except ErroLaudoSuite as exc:
+        recusa = Recusa(
+            exc.saida,
+            exc.codigo,
+            onde="suite-de-testes",
+            recebido=alvo.chave,
+            regra=_REGRA_TESTE,
+            cura=exc.detalhe,
+        )
+        if exc.saida == _SAIDA_INDETERMINAVEL and exc.vereditos_parciais:
+            parciais = tuple(_traduzir_veredito_teste(v) for v in exc.vereditos_parciais)
+            raise ErroVerificacaoParcial(recusa, parciais) from exc
+        raise recusa from exc
+
+    itens = tuple(_traduzir_veredito_teste(v) for v in laudo.vereditos)
+    apontamentos = tuple(ap for item in itens for ap in item.apontamentos) + traduzir_apontamentos(
+        laudo.apontamentos
+    )
+    chave = (
+        f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{laudo.versao_motor}"
+        f"|{GABARITO_COBERTURA}|{ambiente.host}:{ambiente.stack}"
+    )
+    return VereditoEmitido(
+        versao_contrato=VERSAO_CONTRATO,
+        resultado=laudo.resultado,
+        constatacao=laudo.constatacao,
+        modo="enquadrou",
+        quesito=GABARITO_COBERTURA,
+        chave=chave,
+        motor=MOTOR_SUITE_TESTES,
+        itens=itens,
+        apontamentos=apontamentos,
+        marca_catraca=laudo.marca_catraca,
     )
 
 

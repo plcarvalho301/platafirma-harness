@@ -327,15 +327,35 @@ def leitor_arvore_release(chave: str, _substrato: str | None = None) -> AlvoVeri
     if not chave.startswith("release:"):
         return None
     resto = chave.removeprefix("release:")
-    if not resto:
-        return None
-    stack, _, sha_alvo = resto.partition(":")
+    stack, sep, sha_alvo = resto.partition(":")
     stack = stack.strip()
     sha_alvo = sha_alvo.strip()
-    if not stack or "/" in stack or ".." in stack or "/" in sha_alvo or ".." in sha_alvo:
-        return None
+    invalido = (
+        not resto
+        or not stack
+        or (sep and not sha_alvo)
+        or ":" in sha_alvo
+        or "/" in stack
+        or ".." in stack
+        or "/" in sha_alvo
+        or ".." in sha_alvo
+    )
+    if invalido:
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="alvo",
+            recebido=chave,
+            regra=_REGRA_CONTEUDOS,
+            cura="use release:<stack> ou release:<stack>:<sha> sem '..' nem separadores de caminho",
+            proximo="ops listar arvore-da-release release",
+        )
 
-    rel_raiz = Path(os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
+    rel_raiz = Path(
+        os.environ.get("PF_RELEASE_RAIZ")
+        or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
+        or "/opt/platafirma"
+    )
     familia = _familia_da_stack_release(stack, rel_raiz)
     dir_fam = rel_raiz / familia
     achado = _achar_diretorio_release(dir_fam, sha_alvo)

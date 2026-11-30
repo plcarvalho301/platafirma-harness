@@ -82,22 +82,32 @@ def executar_gabarito(
             cura=f"o serviço '{regua_casada.servico}' não possui adaptador determinístico nesta story",
         )
 
+    def _familia_e_sha(a: AlvoVerificado) -> tuple[str, str]:
+        if a.classe == "release":
+            stack_r, _, sha_r = a.slug.partition(":")
+            return a.familia or stack_r.strip(), a.sha or sha_r.strip() or a.versao
+        if a.classe == "repositorio":
+            return a.familia or a.slug, a.sha or a.versao
+        return a.familia, a.sha
+
     servico = _importar_servico_lint()
-    alvos_lint = [
-        servico.AlvoLint(
-            chave=a.chave,
-            raiz=a.raiz,
-            caminho=a.caminho,
-            texto=a.texto,
-            versao=a.versao,
-            familia=a.familia,
-            card=a.card,
-            sha=a.sha,
-            sha_main=a.sha_main,
-            sha_anterior=a.sha_anterior,
+    alvos_lint = []
+    for a in alvos:
+        familia_a, sha_a = _familia_e_sha(a)
+        alvos_lint.append(
+            servico.AlvoLint(
+                chave=a.chave,
+                raiz=a.raiz,
+                caminho=a.caminho,
+                texto=a.texto,
+                versao=a.versao,
+                familia=familia_a,
+                card=a.card,
+                sha=sha_a,
+                sha_main=a.sha_main,
+                sha_anterior=a.sha_anterior,
+            )
         )
-        for a in alvos
-    ]
 
     quesito_str = ", ".join(regua_casada.chaves)
 

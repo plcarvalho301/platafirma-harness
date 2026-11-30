@@ -264,6 +264,7 @@ class AmbienteVerificacao:
     rastreador: Any | None = None
     git: Any | None = None
     listas_reguas: Mapping[str, Mapping[str, Any]] | None = None
+    sonda_entidade: Callable[[str], bool] | None = None
 
     @property
     def ambiente_chave(self) -> str:
