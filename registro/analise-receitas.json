@@ -58,5 +58,10 @@
     "tipo": "analise",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/aposta-e-stories"
+  },
+  "card-terminal": {
+    "tipo": "preparacao",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/card-terminal"
   }
 }
