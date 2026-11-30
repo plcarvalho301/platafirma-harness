@@ -60,6 +60,7 @@ from busca import catalogo_db as casa_db
 from busca import catalogo_db as resolvedor
 from cliente_io.fatiar import ORCAMENTO_MAX, ORCAMENTO_PADRAO
 from cliente_io.fatiar import ler as ler_arquivo
+from cliente_io.leitor import ler_config_leitura
 from cliente_io.recusa import Recusa, Recusas, escrever, escrever_lista
 from cliente_io.retrato import PRAZO_CHAMADA, Retrato
 from cliente_io.vedacao import release_raiz
@@ -68,14 +69,14 @@ _FLAGS_BUSCAR = frozenset({
     "--necessidade", "--sem-lint", "--k", "--texto", "--conceito", "--ordem-id",
     "--origem", "--geracao", "--previa", "--rastro", "--piso", "--piso-revisor",
     "--instrucao", "--filtro", "--juncao", "--json", "--explicar", "--sem-rerank",
-    "--rerank", "--modelo",
+    "--rerank", "--modelo", "--particao",
 })
 
 REGRA_ATOS = "interface-de-verbo:busca §Atos"
 REGRA_CHAVE = "interface-de-verbo:busca §Leitura pela chave"
 REGRA_NOME = "verbo:busca §O que o ler faz com a consulta por nome"
-USO = "busca <buscar|consultar|ler> ..."
-USO_LER = "busca ler <chave|nome> [--offset <bytes>] [--max-bytes <n>] [--versao <v>] [--json]"
+USO = "busca <buscar|consultar|ler|listar> ..."
+USO_LER = "busca ler <chave|nome> [--linhas <a-b>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo <m>] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
 _FLAGS_VALOR = {"--offset": "offset", "--max-bytes": "max_bytes", "--versao": "versao"}
 _PARTES_COM_PASTA = 2                    # o caminho solto tem ao menos uma pasta e o arquivo
 _CONTINUACAO_UTF8 = range(0x80, 0xC0)    # byte de continuação de um caractere UTF-8
@@ -123,6 +124,68 @@ def _escrever_fluxo(fluxo: TextIO, dados: bytes) -> None:
         fluxo.flush()
 
 
+def _normalizar_args_buscar(args: list[str]) -> tuple[list[str] | None, Recusa | None]:
+    """Valida flags de `busca buscar` e traduz `--particao` para o contrato vigente do motor (#4425)."""
+    limpos: list[str] = []
+    particao_pedida: str | None = None
+    i = 0
+    fim_flags = False
+    while i < len(args):
+        arg = args[i]
+        if not fim_flags and arg == "--":
+            fim_flags = True
+            limpos.append(arg)
+            i += 1
+            continue
+        if not fim_flags and (arg == "--particao" or arg.startswith("--particao=")):
+            if "=" in arg:
+                val = arg.split("=", 1)[1].strip()
+                i += 1
+            else:
+                val = args[i + 1].strip() if i + 1 < len(args) else ""
+                i += 2 if i + 1 < len(args) else 1
+            if not val:
+                return None, Recusa(
+                    2,
+                    "flag-sem-valor",
+                    onde="--particao",
+                    recebido=arg,
+                    regra=REGRA_ATOS,
+                    cura="--particao exige valor (apenas 'biblioteca' segue no motor)",
+                    proximo='busca buscar biblioteca --necessidade "termo"',
+                )
+            if val in {"biblioteca", "obra"}:
+                particao_pedida = "biblioteca"
+                continue
+            if val == "casa":
+                return None, Recusa(
+                    2,
+                    "flag-invalida",
+                    onde="--particao",
+                    recebido=val,
+                    regra=REGRA_ATOS,
+                    cura="a partição 'casa' saiu do motor (#4425); consulte fichas e referências com busca consultar ou busca ler",
+                    proximo="busca consultar --classe shape",
+                )
+            return None, Recusa(
+                2,
+                "flag-invalida",
+                onde="--particao",
+                recebido=val,
+                regra=REGRA_ATOS,
+                cura="busca buscar opera na partição biblioteca; passe 'biblioteca' como primeiro argumento",
+                proximo='busca buscar biblioteca --necessidade "termo"',
+            )
+        if not fim_flags and arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:
+            return None, construir_recusa_flag("busca", "buscar", arg)
+        limpos.append(arg)
+        i += 1
+
+    if particao_pedida and (not limpos or limpos[0] != particao_pedida):
+        limpos = [particao_pedida, *limpos]
+    return limpos, None
+
+
 def ato_buscar(
     args: list[str],
     *,
@@ -132,14 +195,11 @@ def ato_buscar(
     prazo_motor: float = _PRAZO_MOTOR,
 ) -> int:
     """Repassa `rag buscar <args>` ao executável do motor sem tocar na saída nem no código."""
-    for arg in args:
-        if arg == "--":
-            break
-        if arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:
-            rec = construir_recusa_flag("busca", "buscar", arg)
-            return escrever_lista([rec], fluxo=erro)
+    args_norm, rec = _normalizar_args_buscar(args)
+    if rec is not None or args_norm is None:
+        return escrever_lista([rec] if rec is not None else [], fluxo=erro)
     exe = _caminho_motor(motor)
-    cmd = [str(exe), "rag", "buscar", *args] if os.access(exe, os.X_OK) else [sys.executable, str(exe), "rag", "buscar", *args]
+    cmd = [str(exe), "rag", "buscar", *args_norm] if os.access(exe, os.X_OK) else [sys.executable, str(exe), "rag", "buscar", *args_norm]
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=prazo_motor, check=False)
     except subprocess.TimeoutExpired:
@@ -352,7 +412,19 @@ def _ler_conceito(conceito: ConceitoDeclarado, ficha_casa: Mapping[str, Any] | N
 
 def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recusa:
     prox = _proximo_de_retorno_nome(alvo, retorno_nome)
+    referencias = retorno_nome.get("referencias") or []
     candidatos = list(retorno_nome.get("candidatos") or ())[:TETO_CANDIDATOS]
+    if referencias:
+        refs_txt = ", ".join(str(r["chave"]) for r in referencias[:4])
+        return Recusa(
+            1,
+            "termo-nao-casou",
+            onde="nome",
+            recebido=alvo,
+            regra=REGRA_NOME,
+            cura=f"«{alvo}» não nomeia ficha direta, mas aparece nas referências da casa: {refs_txt}",
+            proximo=str(referencias[0]["ler"]),
+        )
     if candidatos:
         chaves = ", ".join(f"{c['chave']} ({c['classe']})" for c in candidatos)
         return Recusa(
@@ -631,49 +703,7 @@ def imprimir(r: dict, fluxo: TextIO) -> None:
 
 
 # ==================================================================== leitor único e listar
-_CONFIG_LEITURA_PADRAO = _RAIZ / "registro" / "leitura.yaml"
-_SOCKET_LEITOR_PADRAO = "/run/platafirma/leitor/leitor.sock"
-_PRAZO_LEITOR_PADRAO_MS = 15_000
-
-
-def ler_config_leitura(
-    raiz: Path | None = None,
-    env: Mapping[str, str] | None = None,
-) -> dict[str, Any]:
-    """Lê `registro/leitura.yaml` (chave `leitor_unico`, `socket` e `prazo_ms`)."""
-    amb = os.environ if env is None else env
-    cfg: dict[str, Any] = {
-        "leitor_unico": False,
-        "socket": _SOCKET_LEITOR_PADRAO,
-        "prazo_ms": _PRAZO_LEITOR_PADRAO_MS,
-    }
-    if amb.get("PF_LEITURA_CONFIG"):
-        arq = Path(amb["PF_LEITURA_CONFIG"])
-    elif raiz is not None:
-        arq = raiz / "registro" / "leitura.yaml"
-    else:
-        cand_le = release_raiz() / "leitor-escritor" / "registro" / "leitura.yaml"
-        arq = cand_le if cand_le.is_file() else _CONFIG_LEITURA_PADRAO
-    try:
-        linhas = arq.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        linhas = []
-    for linha in linhas:
-        limpa = linha.split("#", 1)[0].strip()
-        if ":" not in limpa:
-            continue
-        chave, val = (p.strip() for p in limpa.split(":", 1))
-        if chave == "leitor_unico":
-            cfg["leitor_unico"] = val.lower() in {"true", "1", "sim", "yes"}
-        elif chave == "socket" and val:
-            cfg["socket"] = val.strip("'\"")
-        elif chave == "prazo_ms" and val.isdigit():
-            cfg["prazo_ms"] = int(val)
-    if amb.get("PF_LEITOR_UNICO"):
-        cfg["leitor_unico"] = amb["PF_LEITOR_UNICO"].strip().lower() in {"true", "1", "sim", "yes"}
-    if amb.get("PF_LEITOR_SOCKET"):
-        cfg["socket"] = amb["PF_LEITOR_SOCKET"].strip()
-    return cfg
+# `ler_config_leitura` vem de `cliente_io.leitor` (fonte única da configuração da release, DT 1560).
 
 
 def _escrever_recusa_json(recusa: Mapping[str, Any], fluxo: TextIO) -> int:
@@ -733,6 +763,15 @@ def _renderizar_item_ler_texto(res: Mapping[str, Any], saida: TextIO) -> None:
     conteudo = str(res.get("conteudo") or "")
     if conteudo:
         saida.write(conteudo if conteudo.endswith("\n") else conteudo + "\n")
+    elif res.get("sumario") is not None:
+        sumario = res["sumario"]
+        texto_sum = (
+            json.dumps(sumario, ensure_ascii=False, indent=2)
+            if isinstance(sumario, (Mapping, list))
+            else str(sumario)
+        )
+        if texto_sum:
+            saida.write(texto_sum if texto_sum.endswith("\n") else texto_sum + "\n")
     avisos = list(res.get("avisos") or ())
     if res.get("com_perda") and not any("perda" in a.lower() for a in avisos):
         avisos.append("decodificação com perda de caracteres (com_perda=true)")
@@ -968,9 +1007,7 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
     if ato == "ler":
         return _despachar_ler(resto, saida=saida, erro=erro, **kw)
     if ato == "listar":
-        cfg = ler_config_leitura(env=kw.get("env"))
-        if cfg["leitor_unico"] or kw.get("cliente_leitor") is not None or kw.get("leitor_local") is not None:
-            return ato_listar(resto, saida=saida, erro=erro, **kw)
+        return ato_listar(resto, saida=saida, erro=erro, **kw)
     return escrever_lista([_recusa_ato_desconhecido(ato, resto)], fluxo=erro)
 
 

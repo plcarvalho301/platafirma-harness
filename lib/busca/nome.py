@@ -648,6 +648,12 @@ def consultar_por_nome(
 
     candidatos = _buscar_candidatos_aproximados(sessao, termo)
     classes_todas: list[str] = []
+    try:
+        referencias = casa_db.buscar_referencias_na_release(
+            termo, release=getattr(sessao, "_release", None)
+        )
+    except OSError:
+        referencias = []
     disponiveis: dict[str, Any] | None = None
     if not candidatos:
         classes_todas = sessao.classes_disponiveis()
@@ -655,10 +661,13 @@ def consultar_por_nome(
             "classes": rankear_classes_proximas(termo, classes_todas),
             "filtros": list(FILTROS_DISPONIVEIS),
         }
-    return {
+    saida_nao_casou: dict[str, Any] = {
         "tipo_resultado": "termo-nao-casou",
         "termo": termo,
         "candidatos": candidatos if candidatos else None,
         "disponiveis": disponiveis,
         "proximo": proximo_termo_nao_casou(termo, candidatos, classes_todas),
     }
+    if referencias:
+        saida_nao_casou["referencias"] = referencias
+    return saida_nao_casou
