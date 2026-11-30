@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from .nome import TETO_CLASSES_DISPONIVEIS
 from .pedido import Pedido, codificar_cursor
 
 VERSAO_RETORNO = 1
@@ -101,7 +102,8 @@ def _renderizar_nao_casou(reg: Mapping[str, Any]) -> str:
         linhas.append(f"candidato: {c['chave']} ({c['classe']}){rot}")
     disp = reg.get("disponiveis")
     if isinstance(disp, Mapping):
-        linhas.append("classes: " + ", ".join(disp.get("classes") or ()))
+        classes = list(disp.get("classes") or ())[:TETO_CLASSES_DISPONIVEIS]
+        linhas.append("classes: " + ", ".join(classes))
         linhas.append("filtros: " + ", ".join(disp.get("filtros") or ()))
     for pr in reg.get("proximo") or ():
         if pr.get("tipo") == "busca" and pr.get("chamada"):

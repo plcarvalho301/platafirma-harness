@@ -1,4 +1,4 @@
-"""nome.py — resolução de nome, cortes com qualificador, candidatos e alvos de ligação (story 4427, t9 e t10).
+"""nome.py — resolução de nome, cortes com qualificador, candidatos, conceitos e alvos (story 4427, DTs 1554 e 1555).
 
 Contratos:
 - platafirma-casa@referencias/instancias/verbo/busca.md, «Como um nome vira ficha»,
@@ -8,28 +8,96 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from cliente_io.recusa import Recusa, Recusas
 
 from . import catalogo_db as casa_db
 from . import catalogo_db as resolvedor
-
+from .conceito import (
+    ConceitoDeclarado,
+    ErroDependenciaConceito,
+    ResolvedorConceito,
+    buscar_conceitos_por_nome,
+    montar_ficha_conceito,
+    normalizar_termo,
+)
 from .pedido import FILTROS_DISPONIVEIS, Pedido
 
 REGRA_NOME = "verbo:busca §Como um nome vira ficha"
 REGRA_PLANO = "verbo:busca §Como a condição vira plano"
 _PREPOSICOES = frozenset({"de", "da", "do", "das", "dos"})
+_STOPWORDS_PT = frozenset({
+    "a", "ao", "aos", "as", "com", "da", "das", "de", "do", "dos", "e", "em",
+    "na", "nas", "no", "nos", "o", "os", "ou", "para", "pela", "pelas", "pelo",
+    "pelos", "por", "que", "se", "sem", "um", "uma", "umas", "uns",
+})
+_CLASSES_BIBLIOTECA = frozenset({"obra", "secao"})
 _RE_PALAVRA_ESPACO = re.compile(r"\S+")
-# A partição casa saiu do motor; a busca pelo sentido atende a partição biblioteca.
+
+# A partição casa saiu do motor (#4425); o motor atende a partição biblioteca,
+# enquanto a busca textual na casa passa por `ops ler arvore-da-release`.
 PARTICAO_BUSCA_PELO_SENTIDO = "biblioteca"
+TETO_CANDIDATOS = 10
+TETO_CLASSES_DISPONIVEIS = 10
+_PISO_CANDIDATO = 0.50
+_PISO_RATIO_NOME = 0.62
+_PISO_RATIO_TOKEN = 0.80
+_MIN_LEN_SUBSTRING = 3
+_MIN_LEN_FRASE_TEXTO = 4
+_MIN_LEN_TOKEN_FUZZY = 4
 
 
 def chamada_busca_pelo_sentido(termo: str) -> str:
-    """A chamada pronta da busca pelo sentido para o termo que a tabela de nomes não resolveu."""
-    return f"busca buscar {PARTICAO_BUSCA_PELO_SENTIDO} {shlex.quote(termo)}"
+    """Chamada pronta da busca pelo sentido na biblioteca para pergunta de literatura."""
+    return f"busca buscar {PARTICAO_BUSCA_PELO_SENTIDO} --necessidade {shlex.quote(termo)}"
+
+
+def chamada_busca_na_casa(termo: str) -> str:
+    """Chamada pronta para procurar o termo nas referências publicadas da casa."""
+    return f"ops ler arvore-da-release platafirma-casa referencias --termo {shlex.quote(termo)} --literal --ignore-case"
+
+
+def tokens_significativos(termo: str) -> list[str]:
+    """Tokens normalizados do termo sem palavras funcionais curtas."""
+    partes = [p for p in normalizar_termo(termo).split() if len(p) >= 2]
+    filtrados = [p for p in partes if p not in _STOPWORDS_PT]
+    return filtrados or partes
+
+
+def eh_termo_da_casa(
+    termo: str,
+    candidatos: Sequence[Mapping[str, Any]],
+    classes_disponiveis: Sequence[str] = (),
+) -> bool:
+    """Decide de forma determinística se o termo sem casamento é da casa ou de literatura."""
+    limpo = (termo or "").strip()
+    if ":" in limpo:
+        prefixo = normalizar_termo(limpo.split(":", 1)[0]).replace(" ", "-")
+        if prefixo and prefixo not in _CLASSES_BIBLIOTECA:
+            if not classes_disponiveis or prefixo in classes_disponiveis:
+                return True
+    return bool(candidatos)
+
+
+def proximo_termo_nao_casou(
+    termo: str,
+    candidatos: Sequence[Mapping[str, Any]],
+    classes_disponiveis: Sequence[str] = (),
+) -> list[dict[str, str]]:
+    """Monta `proximo` apontando a busca na casa quando o termo é da casa, e biblioteca para literatura."""
+    chamada = (
+        chamada_busca_na_casa(termo)
+        if eh_termo_da_casa(termo, candidatos, classes_disponiveis)
+        else chamada_busca_pelo_sentido(termo)
+    )
+    return [
+        {"tipo": "busca", "chamada": chamada},
+        {"tipo": "nome-candidato", "termo": termo},
+    ]
 
 
 @dataclass(frozen=True)
@@ -53,7 +121,7 @@ def gerar_cortes_qualificador(termo: str) -> list[CorteQualificador]:
 
 
 def gerar_subtermos_aproximados(termo: str) -> list[str]:
-    """Extrai cada par de palavras vizinhas e cada palavra do termo, sem repetir o termo inteiro."""
+    """Extrai pares de palavras vizinhas e palavras significativas do termo, sem repetir o termo inteiro."""
     palavras = re.findall(r"\w+", termo)
     termo_limpo = " ".join(palavras).lower()
     vistos: set[str] = {termo_limpo, termo.strip().lower()}
@@ -68,11 +136,94 @@ def gerar_subtermos_aproximados(termo: str) -> list[str]:
 
     for p in palavras:
         k = p.lower()
+        if k in _STOPWORDS_PT or len(k) < 2:
+            continue
         if k not in vistos and any(ch.isalnum() for ch in p):
             vistos.add(k)
             subtermos.append(p)
 
     return subtermos
+
+
+def _pontuar_nome(norm_termo: str, tokens: set[str], nm: str) -> float:
+    if not nm or not norm_termo:
+        return 0.0
+    if nm == norm_termo:
+        return 1.0
+    melhor = 0.0
+    if norm_termo in nm or (len(nm) >= _MIN_LEN_SUBSTRING and nm in norm_termo):
+        melhor = max(melhor, 0.86)
+    nm_tokens = {p for p in nm.split() if len(p) >= 2 and p not in _STOPWORDS_PT}
+    if tokens and nm_tokens:
+        comuns = len(tokens & nm_tokens)
+        if comuns > 0:
+            cobertura_pedido = comuns / len(tokens)
+            cobertura_nome = comuns / len(nm_tokens)
+            if cobertura_pedido >= 0.5 or cobertura_nome == 1.0:
+                melhor = max(melhor, 0.52 + 0.32 * min(1.0, (cobertura_pedido + cobertura_nome) / 2.0))
+        else:
+            for t in tokens:
+                if len(t) < _MIN_LEN_TOKEN_FUZZY:
+                    continue
+                for nt in nm_tokens:
+                    if len(nt) >= _MIN_LEN_TOKEN_FUZZY and SequenceMatcher(None, t, nt).ratio() >= _PISO_RATIO_TOKEN:
+                        melhor = max(melhor, 0.56)
+    ratio = SequenceMatcher(None, norm_termo, nm).ratio()
+    if ratio >= _PISO_RATIO_NOME:
+        melhor = max(melhor, 0.40 + 0.40 * ratio)
+    return melhor
+
+
+def _pontuar_texto(norm_termo: str, tokens: set[str], texto_norm: str) -> float:
+    if not texto_norm or not norm_termo:
+        return 0.0
+    if len(norm_termo) >= _MIN_LEN_FRASE_TEXTO and norm_termo in texto_norm:
+        return 0.78
+    if not tokens:
+        return 0.0
+    palavras_txt = set(texto_norm.split())
+    comuns = sum(1 for t in tokens if t in palavras_txt)
+    if comuns == 0:
+        return 0.0
+    if len(tokens) >= 2 and comuns == len(tokens):
+        return 0.72
+    frac = comuns / len(tokens)
+    if len(tokens) >= 2 and frac > 0.5:
+        return 0.52 + 0.16 * frac
+    return 0.0
+
+
+def pontuar_proximidade(
+    norm_termo: str,
+    tokens: Sequence[str],
+    nomes_norm: Sequence[str],
+    texto_norm: str,
+) -> float:
+    """Calcula pontuação determinística [0..1] de proximidade entre `termo` e uma classe ou ficha."""
+    tok_set = set(tokens)
+    melhor_nome = max((_pontuar_nome(norm_termo, tok_set, nm) for nm in nomes_norm if nm), default=0.0)
+    melhor_texto = _pontuar_texto(norm_termo, tok_set, texto_norm)
+    return max(melhor_nome, melhor_texto)
+
+
+def rankear_classes_proximas(
+    termo: str,
+    classes: Sequence[str],
+    *,
+    limite: int = TETO_CLASSES_DISPONIVEIS,
+) -> list[str]:
+    """Ordena slugs de classes por proximidade com `termo` e corta no teto."""
+    norm_termo = normalizar_termo(termo)
+    tokens = set(tokens_significativos(termo))
+    unicas = list(dict.fromkeys(str(c) for c in classes if c))
+
+    def _chave(slug: str) -> tuple[float, float, int, str]:
+        nm = normalizar_termo(slug)
+        score = _pontuar_nome(norm_termo, tokens, nm)
+        ratio = SequenceMatcher(None, norm_termo, nm).ratio() if norm_termo else 0.0
+        return (-score, -ratio, len(slug), slug)
+
+    return sorted(unicas, key=_chave)[:limite]
 
 
 def _agrupar_por_ord(linhas: Sequence[dict]) -> dict[int, list[dict]]:
@@ -93,18 +244,31 @@ def _fichas_do_grupo(grupo: Sequence[dict]) -> list[dict]:
     return saida
 
 
+def _resolver_alvo_conceito(
+    sessao: casa_db.SessaoLeitura,
+    alvo_txt: str,
+    *,
+    resolvedor_conceito: ResolvedorConceito | None = None,
+) -> resolvedor.Ficha | None:
+    fn = resolvedor_conceito or buscar_conceitos_por_nome
+    try:
+        conceitos = fn(alvo_txt)
+    except ErroDependenciaConceito:
+        return None
+    if len(conceitos) != 1 or not conceitos[0].chave_casa:
+        return None
+    return sessao.ficha_da_chave(conceitos[0].chave_casa)
+
+
 def resolver_alvo_ligacao(
     sessao: casa_db.SessaoLeitura,
     alvo_txt: str,
     *,
     onde: str,
     classe_restrita: str | None = None,
+    resolvedor_conceito: ResolvedorConceito | None = None,
 ) -> tuple[resolvedor.Ficha | None, Recusa | None]:
-    """Resolve um alvo como chave humana exata primeiro e depois pelos quatro passos do nome.
-
-    Quando `classe_restrita` vem (como em coluna `capacidade` -> classe `capacidade`),
-    filtra as fichas candidatas pelas daquela classe.
-    """
+    """Resolve um alvo como chave humana exata primeiro, depois pelos quatro passos do nome e tesauro."""
     exata = sessao.ficha_da_chave(alvo_txt)
     if exata is not None and (classe_restrita is None or exata.classe == classe_restrita):
         return exata, None
@@ -123,6 +287,11 @@ def resolver_alvo_ligacao(
     achadas = _fichas_do_grupo(res.linhas)
     if classe_restrita is not None:
         achadas = [ln for ln in achadas if ln.get("classe") == classe_restrita]
+
+    if not achadas and classe_restrita in (None, "conceito"):
+        f_conc = _resolver_alvo_conceito(sessao, alvo_txt, resolvedor_conceito=resolvedor_conceito)
+        if f_conc is not None:
+            return f_conc, None
 
     if not achadas:
         sugestao = f"busca consultar --classe {shlex.quote(classe_restrita or 'shape')}"
@@ -163,23 +332,62 @@ def resolver_alvo_ligacao(
     return ficha_unica, None
 
 
-def _buscar_candidatos_aproximados(sessao: casa_db.SessaoLeitura, termo: str) -> list[dict[str, Any]]:
+def _buscar_candidatos_aproximados(
+    sessao: casa_db.SessaoLeitura,
+    termo: str,
+    *,
+    limite: int = TETO_CANDIDATOS,
+) -> list[dict[str, Any]]:
+    norm_termo = normalizar_termo(termo)
+    tokens = tokens_significativos(termo)
+    melhor_por_chave: dict[str, tuple[float, bool, dict[str, Any]]] = {}
+
+    def _registrar(chave: str, classe: str, rotulo: Any, score: float, *, e_classe: bool) -> None:
+        if score < _PISO_CANDIDATO:
+            return
+        atual = melhor_por_chave.get(chave)
+        if atual is None or score > atual[0]:
+            melhor_por_chave[chave] = (
+                score,
+                e_classe,
+                {"chave": chave, "classe": classe, "rotulo": rotulo},
+            )
+
     subtermos = gerar_subtermos_aproximados(termo)
-    if not subtermos:
-        return []
-    res = sessao.resolver_nomes(subtermos)
-    vistos: set[str] = set()
-    candidatos: list[dict[str, Any]] = []
-    for ln in res.linhas:
-        ch = ln.get("chave")
-        if ch and str(ch) not in vistos:
-            vistos.add(str(ch))
-            candidatos.append({
-                "chave": str(ch),
-                "classe": str(ln["classe"]),
-                "rotulo": ln.get("rotulo"),
-            })
-    return candidatos
+    if subtermos:
+        res = sessao.resolver_nomes(subtermos)
+        for ln in res.linhas:
+            ch = ln.get("chave")
+            if not ch:
+                continue
+            ord_idx = int(ln.get("ord") or 1) - 1
+            sub = subtermos[ord_idx] if 0 <= ord_idx < len(subtermos) else ""
+            eh_par = " " in sub
+            score_sub = 0.92 if eh_par else 0.76
+            _registrar(
+                str(ch),
+                str(ln["classe"]),
+                ln.get("rotulo"),
+                score_sub,
+                e_classe=bool(ln.get("e_classe")),
+            )
+
+    if hasattr(sessao, "candidatos_proximos"):
+        for ln in sessao.candidatos_proximos(tokens):
+            ch = str(ln.get("chave") or "")
+            cls = str(ln.get("classe") or "")
+            if not ch or not cls:
+                continue
+            nomes = ln.get("nomes_norm") or [normalizar_termo(ch)]
+            texto = str(ln.get("texto_norm") or "")
+            score = pontuar_proximidade(norm_termo, tokens, nomes, texto)
+            _registrar(ch, cls, ln.get("rotulo"), score, e_classe=bool(ln.get("e_classe")))
+
+    ordenados = sorted(
+        melhor_por_chave.values(),
+        key=lambda item: (-item[0], not item[1], len(item[2]["chave"]), item[2]["chave"]),
+    )
+    return [item[2] for item in ordenados[:limite]]
 
 
 @dataclass(frozen=True)
@@ -199,9 +407,11 @@ def _executar_condicao_de_corte(
     classe_slug = resolvido.classe_slug
     classe_uuid = sessao.uuid_da_classe(classe_slug)
     if classe_uuid is None:
-        raise Recusa(5, "falha-interna", onde="classe", recebido=classe_slug, regra=REGRA_NOME,
-                     cura=f"a classe {classe_slug} sumiu do catálogo no retrato",
-                     proximo="busca consultar --classe shape")
+        raise Recusa(
+            5, "falha-interna", onde="classe", recebido=classe_slug, regra=REGRA_NOME,
+            cura=f"a classe {classe_slug} sumiu do catálogo no retrato",
+            proximo="busca consultar --classe shape",
+        )
     sessao.exigir_autorizacao(classe_slug)
 
     alvos_uuids: list[str] = []
@@ -290,13 +500,80 @@ def _consultar_chave_humana_exata(
     }
 
 
+def _consultar_conceito_declarado(
+    sessao: casa_db.SessaoLeitura,
+    ped: Pedido,
+    termo: str,
+    *,
+    resolvedor_conceito: ResolvedorConceito | None = None,
+) -> dict[str, Any] | None:
+    fn = resolvedor_conceito or buscar_conceitos_por_nome
+    try:
+        conceitos = fn(termo)
+    except ErroDependenciaConceito as exc:
+        if termo.strip().lower().startswith("conceito:"):
+            raise Recusas([Recusa(
+                exc.saida,
+                exc.codigo,
+                onde="termo",
+                recebido=termo,
+                regra=REGRA_NOME,
+                cura=exc.cura,
+                proximo=f"busca consultar {shlex.quote(termo)}",
+            )]) from None
+        return None
+    if not conceitos:
+        return None
+    if not sessao.autorizar("conceito"):
+        raise Recusas([Recusa(
+            4,
+            "acesso-negado",
+            onde="termo",
+            recebido=termo,
+            regra=REGRA_NOME,
+            cura=f"acesso negado para ler a classe conceito nomeada por «{termo}»",
+            proximo="busca consultar --classe shape",
+        )])
+
+    ficha_lida: dict[str, Any] | None = None
+    if len(conceitos) == 1 and ped.origem != "leitura":
+        c0 = conceitos[0]
+        com_ligs = ped.com_ligacoes == "com"
+        f_casa_dict: dict[str, Any] | None = None
+        if c0.chave_casa:
+            f_obj = sessao.ficha_da_chave(c0.chave_casa)
+            if f_obj is not None:
+                f_casa_dict = sessao.ficha_inteira(f_obj, com_ligacoes=com_ligs)
+        ficha_lida = montar_ficha_conceito(c0, ficha_casa=f_casa_dict, com_ligacoes=com_ligs)
+
+    return {
+        "tipo_resultado": "nome-casou",
+        "termo": termo,
+        "fichas": [
+            {
+                "chave": c.chave,
+                "classe": "conceito",
+                "rotulo": c.rotulo,
+                "estado": None,
+                "caminho": None,
+                "passo": c.passo,
+                "definicao": c.definicao or None,
+            }
+            for c in conceitos
+        ],
+        "ficha": ficha_lida,
+        "conceitos": list(conceitos),
+    }
+
+
 def consultar_por_nome(
     sessao: casa_db.SessaoLeitura,
     ped: Pedido,
     *,
     tamanho_pagina: int = 50,
+    resolvedor_conceito: ResolvedorConceito | None = None,
 ) -> dict[str, Any]:
-    """Resolve `ped.termo` como chave humana exata primeiro, depois pelos quatro passos, cortes ou `termo-nao-casou`."""
+    """Resolve `ped.termo` como chave humana exata, quatro passos, cortes, tesauro ou `termo-nao-casou`."""
     if ped.termo is None:
         raise ValueError("consultar_por_nome exige pedido com termo")
     termo = ped.termo
@@ -359,17 +636,23 @@ def consultar_por_nome(
             "ficha": ficha_lida,
         }
 
-    # Nenhum casamento inteiro: tenta cortes de núcleo mais longo -> qualificador
     res_corte = _tentar_cortes_qualificador(sessao, termo, cortes, grupos, tamanho_pagina=tamanho_pagina)
     if res_corte is not None:
         return res_corte
 
-    # Nem termo inteiro nem corte serviu -> termo-nao-casou
+    res_conceito = _consultar_conceito_declarado(
+        sessao, ped, termo, resolvedor_conceito=resolvedor_conceito,
+    )
+    if res_conceito is not None:
+        return res_conceito
+
     candidatos = _buscar_candidatos_aproximados(sessao, termo)
+    classes_todas: list[str] = []
     disponiveis: dict[str, Any] | None = None
     if not candidatos:
+        classes_todas = sessao.classes_disponiveis()
         disponiveis = {
-            "classes": sessao.classes_disponiveis(),
+            "classes": rankear_classes_proximas(termo, classes_todas),
             "filtros": list(FILTROS_DISPONIVEIS),
         }
     return {
@@ -377,11 +660,5 @@ def consultar_por_nome(
         "termo": termo,
         "candidatos": candidatos if candidatos else None,
         "disponiveis": disponiveis,
-        # Decisão do dono (23/11, card 4427, comentário 5591): o termo que a tabela de nomes não
-        # resolve vai à busca pelo sentido. O verbo só sugere a chamada; não a roda nem mistura
-        # trechos com fichas no retorno.
-        "proximo": [
-            {"tipo": "busca", "chamada": chamada_busca_pelo_sentido(termo)},
-            {"tipo": "nome-candidato", "termo": termo},
-        ],
+        "proximo": proximo_termo_nao_casou(termo, candidatos, classes_todas),
     }

@@ -34,7 +34,18 @@ _LIB = _RAIZ / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-from busca.nome import chamada_busca_pelo_sentido, consultar_por_nome
+from busca.conceito import (
+    ConceitoDeclarado,
+    ErroDependenciaConceito,
+    ler_conceito,
+    montar_ficha_conceito,
+)
+from busca.nome import (
+    TETO_CANDIDATOS,
+    TETO_CLASSES_DISPONIVEIS,
+    chamada_busca_pelo_sentido,
+    consultar_por_nome,
+)
 from busca.pedido import ler_contexto, receber_pedido
 from busca.plano import montar_plano
 from busca.retorno import (
@@ -305,24 +316,57 @@ def _coluna(alvo: str, fichas: list[dict]) -> dict:
 
 
 # ==================================================================== o ato ler (pela consulta por nome)
+def _proximo_de_retorno_nome(alvo: str, retorno_nome: Mapping[str, Any]) -> str:
+    for item in retorno_nome.get("proximo") or ():
+        if isinstance(item, Mapping) and item.get("tipo") == "busca" and item.get("chamada"):
+            return str(item["chamada"])
+    return chamada_busca_pelo_sentido(alvo)
+
+
+def _ler_conceito(conceito: ConceitoDeclarado, ficha_casa: Mapping[str, Any] | None, ped: dict) -> dict:
+    corpo = montar_ficha_conceito(conceito, ficha_casa=ficha_casa, com_ligacoes=True)
+    dados = (json.dumps(corpo, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    pedaco, ini, fim = _fatia_texto(dados, ped["offset"], ped["max_bytes"] or ORCAMENTO_PADRAO)
+    chave = conceito.chave
+    parcial = fim < len(dados)
+    parte = _parte(ini, fim, len(dados))
+    versao = conceito.versao
+    return {
+        "cabecalho": f"{chave} · versão {versao} · {parte}",
+        "chave": chave,
+        "classe": "conceito",
+        "ficha_da_classe": False,
+        "versao": versao,
+        "parte": parte,
+        "parcial": parcial,
+        "avisos": [],
+        "objeto": "ficha",
+        "documento": None,
+        "motivo": "tesauro",
+        "conteudo": pedaco.decode("utf-8", "replace"),
+        "bytes": [ini, fim],
+        "total": len(dados),
+        "proximo": _proximo(chave, fim, versao, ped["max_bytes"]) if parcial else "fim",
+    }
+
+
 def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recusa:
-    # Decisão do dono (23/11, card 4427, comentário 5591): o nome que não casa vai à busca pelo
-    # sentido. Os candidatos e as classes seguem na cura; o proximo é a chamada da busca.
-    candidatos = retorno_nome.get("candidatos") or []
+    prox = _proximo_de_retorno_nome(alvo, retorno_nome)
+    candidatos = list(retorno_nome.get("candidatos") or ())[:TETO_CANDIDATOS]
     if candidatos:
-        chaves = ", ".join(str(c["chave"]) for c in candidatos)
+        chaves = ", ".join(f"{c['chave']} ({c['classe']})" for c in candidatos)
         return Recusa(
             1,
             "termo-nao-casou",
             onde="nome",
             recebido=alvo,
             regra=REGRA_NOME,
-            cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug; candidatos: {chaves}",
-            proximo=chamada_busca_pelo_sentido(alvo),
+            cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug; mais próximos: {chaves}",
+            proximo=prox,
         )
     disp = retorno_nome.get("disponiveis") or {}
-    classes_disp = disp.get("classes") or []
-    classes = f"; classes: {', '.join(str(c) for c in classes_disp)}" if classes_disp else ""
+    classes_disp = list(disp.get("classes") or ())[:TETO_CLASSES_DISPONIVEIS]
+    classes = f"; classes mais próximas: {', '.join(str(c) for c in classes_disp)}" if classes_disp else ""
     return Recusa(
         1,
         "termo-nao-casou",
@@ -330,14 +374,20 @@ def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recu
         recebido=alvo,
         regra=REGRA_NOME,
         cura=f"«{alvo}» não nomeia ficha pela tabela de nomes, rótulo, variantes nem slug{classes}",
-        proximo=chamada_busca_pelo_sentido(alvo),
+        proximo=prox,
     )
 
 
-def _por_nome(sessao: casa_db.SessaoLeitura, alvo: str, env: Mapping[str, str] | None = None) -> resolvedor.Ficha | list[dict]:
+def _por_nome(
+    sessao: casa_db.SessaoLeitura,
+    alvo: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    resolvedor_conceito: Any = None,
+) -> resolvedor.Ficha | ConceitoDeclarado | list[dict]:
     try:
         ped_nome = receber_pedido([alvo], env=env, origem_forca="leitura")
-        res_bruto = consultar_por_nome(sessao, ped_nome)
+        res_bruto = consultar_por_nome(sessao, ped_nome, resolvedor_conceito=resolvedor_conceito)
         ret = montar_retorno_nome(ped_nome, res_bruto)
     except Recusas as exc:
         prim = exc.primeiro
@@ -362,6 +412,9 @@ def _por_nome(sessao: casa_db.SessaoLeitura, alvo: str, env: Mapping[str, str] |
         )
     if len(fichas) > 1:
         return fichas
+    conceitos_res = res_bruto.get("conceitos")
+    if isinstance(conceitos_res, list) and len(conceitos_res) == 1 and isinstance(conceitos_res[0], ConceitoDeclarado):
+        return conceitos_res[0]
     achada = sessao.ficha_da_chave(str(fichas[0]["chave"]))
     if achada is None:
         raise Recusa(5, "falha-interna", onde="nome", recebido=alvo, regra=REGRA_NOME,
@@ -402,6 +455,51 @@ def _abrir_sessao_leitura(
     )
 
 
+def _resolver_conceito_chave(
+    sessao: casa_db.SessaoLeitura,
+    alvo_txt: str,
+    *,
+    resolvedor_conceito: Any = None,
+    bin_acervo: Path | None = None,
+) -> ConceitoDeclarado | None:
+    if not alvo_txt.lower().startswith("conceito:"):
+        return None
+    sessao.exigir_autorizacao("conceito")
+    try:
+        if resolvedor_conceito is not None:
+            achados = resolvedor_conceito(alvo_txt)
+            return achados[0] if len(achados) == 1 else None
+        return ler_conceito(alvo_txt, bin_acervo=bin_acervo)
+    except ErroDependenciaConceito as exc:
+        raise Recusa(
+            exc.saida,
+            exc.codigo,
+            onde="chave",
+            recebido=alvo_txt,
+            regra=REGRA_CHAVE,
+            cura=exc.cura,
+            proximo=f"busca ler {shlex.quote(alvo_txt)}",
+        ) from None
+
+
+def _finalizar_ler_conceito(
+    sessao: casa_db.SessaoLeitura,
+    conceito: ConceitoDeclarado,
+    ped: dict,
+) -> dict:
+    ficha_casa: dict[str, Any] | None = None
+    if conceito.chave_casa:
+        f_obj = sessao.ficha_da_chave(conceito.chave_casa)
+        if f_obj is not None:
+            ficha_casa = sessao.ficha_inteira(f_obj)
+    r = _ler_conceito(conceito, ficha_casa, ped)
+    if ped["versao"] and ped["versao"] != r["versao"]:
+        r["avisos"].append(f"mudou: a versão lida é {r['versao']}, a pedida era {ped['versao']}")
+        r["mudou"] = True
+    r["json"] = ped["json"]
+    return r
+
+
 def ato_ler(
     args: list[str],
     *,
@@ -412,6 +510,8 @@ def ato_ler(
     release = opcoes.get("release")
     env = opcoes.get("env")
     bin_acesso = opcoes.get("bin_acesso")
+    resolvedor_conceito = opcoes.get("resolvedor_conceito")
+    bin_acervo = opcoes.get("bin_acervo")
     ped = pedido(args)
     alvo_txt = ped["alvo"]
     if "/" in alvo_txt:
@@ -424,7 +524,14 @@ def ato_ler(
     ) as sessao:
         achada = sessao.ficha_da_chave(alvo_txt)
         if achada is None:
-            res_nome = _por_nome(sessao, alvo_txt, env=env)
+            conc_direto = _resolver_conceito_chave(
+                sessao, alvo_txt, resolvedor_conceito=resolvedor_conceito, bin_acervo=bin_acervo,
+            )
+            if conc_direto is not None:
+                return _finalizar_ler_conceito(sessao, conc_direto, ped)
+            res_nome = _por_nome(sessao, alvo_txt, env=env, resolvedor_conceito=resolvedor_conceito)
+            if isinstance(res_nome, ConceitoDeclarado):
+                return _finalizar_ler_conceito(sessao, res_nome, ped)
             if isinstance(res_nome, list):
                 return {**_coluna(alvo_txt, res_nome), "json": ped["json"]}
             achada = res_nome
@@ -466,7 +573,12 @@ def ato_consultar(
         relogio=opcoes.get("relogio"),
     ) as sessao:
         if ped.modo == "nome":
-            res_nome = consultar_por_nome(sessao, ped, tamanho_pagina=tamanho_pagina)
+            res_nome = consultar_por_nome(
+                sessao,
+                ped,
+                tamanho_pagina=tamanho_pagina,
+                resolvedor_conceito=opcoes.get("resolvedor_conceito"),
+            )
             reg = montar_retorno_nome(ped, res_nome, teto_bytes=teto_bytes)
         else:
             plano = montar_plano(sessao, ped)

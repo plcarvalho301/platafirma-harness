@@ -15,11 +15,11 @@ from cliente_io.recusa import Recusa, Recusas
 
 from . import catalogo_db as casa_db
 
-from .nome import resolver_alvo_ligacao
+from .nome import TETO_CLASSES_DISPONIVEIS, rankear_classes_proximas, resolver_alvo_ligacao
 from .pedido import FiltroLigacaoCru, FiltroPropriedadeCru, Pedido
 
 REGRA_PLANO = "verbo:busca §Como a condição vira plano"
-_AMOSTRA_CLASSES_CURA = 15
+_AMOSTRA_CLASSES_CURA = TETO_CLASSES_DISPONIVEIS
 
 
 @dataclass(frozen=True)
@@ -98,8 +98,9 @@ def _resolver_classe_principal(
 
     if not classes_achadas:
         disp = sessao.classes_disponiveis()
-        amostra = ", ".join(disp[:_AMOSTRA_CLASSES_CURA]) + ("…" if len(disp) > _AMOSTRA_CLASSES_CURA else "")
-        cands = [c for c in disp if c != nome_classe]
+        proximas = rankear_classes_proximas(nome_classe, disp, limite=_AMOSTRA_CLASSES_CURA)
+        amostra = ", ".join(proximas)
+        cands = [c for c in proximas if c != nome_classe]
         sugestao_cls = cands[0] if cands else ("gabarito" if nome_classe == "shape" else "shape")
         raise Recusas([Recusa(
             2,
@@ -107,7 +108,7 @@ def _resolver_classe_principal(
             onde="--classe",
             recebido=nome_classe,
             regra=REGRA_PLANO,
-            cura=f"nenhuma classe tem o nome «{nome_classe}»; classes disponíveis: {amostra}",
+            cura=f"nenhuma classe tem o nome «{nome_classe}»; classes mais próximas: {amostra}",
             proximo=f"busca consultar --classe {shlex.quote(sugestao_cls)}",
         )])
 

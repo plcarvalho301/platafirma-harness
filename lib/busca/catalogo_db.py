@@ -696,6 +696,37 @@ class SessaoLeitura:
         self.autorizar_lote(slugs)
         return [s for s in slugs if self.autorizar(s)]
 
+    def candidatos_proximos(self, tokens: Sequence[str]) -> list[dict[str, Any]]:
+        """Devolve classes e fichas candidatas autorizadas para ordenação por proximidade (DT 1554)."""
+        lista_tokens = [str(t) for t in tokens if str(t).strip()]
+        if hasattr(self._con, "candidatos_proximos"):
+            brutas = list(self._con.candidatos_proximos(lista_tokens))
+        else:
+            brutas = self._con.consultar(_sql_arquivo("catalogo_proximidade.sql"), lista_tokens)
+        if not brutas:
+            return []
+        slugs_aut: list[str] = []
+        for ln in brutas:
+            cls = str(ln.get("classe") or "")
+            if cls:
+                slugs_aut.append(cls)
+            if ln.get("e_classe") and ln.get("chave"):
+                slugs_aut.append(str(ln["chave"]))
+        if slugs_aut:
+            self.autorizar_lote(slugs_aut)
+        autorizadas: list[dict[str, Any]] = []
+        for ln in brutas:
+            cls = str(ln.get("classe") or "")
+            chave = str(ln.get("chave") or "")
+            if not chave or not cls:
+                continue
+            if ln.get("e_classe"):
+                if self.autorizar(cls) and self.autorizar(chave):
+                    autorizadas.append(ln)
+            elif self.autorizar(cls):
+                autorizadas.append(ln)
+        return autorizadas
+
     def valores_do_dicionario(self, dicionario_slug: str) -> list[dict[str, Any]]:
         linhas = self._con.consultar(SQL_VALORES_DO_DICIONARIO, dicionario_slug)
         return [{"slug": str(ln["slug"]), "rotulo": ln.get("rotulo")} for ln in linhas]
