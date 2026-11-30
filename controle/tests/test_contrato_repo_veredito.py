@@ -60,12 +60,12 @@ def test_dev_empurrar_guarda_ramo_sem_forjar_veredito_e_mesclar_exige_passes(tmp
     assert git_teste(bare, "rev-parse", "refs/heads/fabrica/42") == sha_card
     assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
 
-    # mesclar com recusa explícita na porta recusa com saída 2 e não toca na main
+    # Políticas 0004/0007 e referencia:esteira: dev mesclar não embute portão de guarda
     passes.definir("subida", sha_card, "nao")
-    rc_m, _, err_m = amb.rodar(["mesclar", "bancada", "demo", "42"])
-    assert rc_m == SAIDA_USO
-    assert erro_json(err_m)["codigo"] == "guarda-recusou"
-    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
+    rc_m, out_m, err_m = amb.rodar(["mesclar", "bancada", "demo", "42"])
+    assert rc_m == 0, err_m
+    assert out_m.splitlines()[0] == sha_card
+    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_card
 
 
 def test_repo_variante_recusa_pr_e_escrita_com_variante_em_escrita(tmp_path: Path) -> None:

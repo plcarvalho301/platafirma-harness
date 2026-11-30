@@ -40,9 +40,18 @@ from cliente_io.vedacao import eh_segredo
 from raizes import BancadaProibida, validar_bancada
 
 from .forge import Forge, eh_ref_main
-from .portas import DetalheErro, ErroDev, Mudancas
+from .portas import DetalheErro, ErroDev, MainAndou, Mudancas
 
 REPOS_DIRETO_EM_MAIN = frozenset({"platafirma-casa"})
+_MARCADORES_CONFLITO = ("<<<<<<<", "=======", ">>>>>>>", "|||||||")
+
+
+def tem_marcadores_conflito(texto: str) -> bool:
+    """Indica se o texto ainda contém marcadores de conflito de merge/rebase do git."""
+    for linha in texto.splitlines():
+        if linha.startswith(_MARCADORES_CONFLITO):
+            return True
+    return False
 _TIMEOUT_GIT_PADRAO_S = 60
 _TIMEOUT_SESSAO_S = 10
 _SAIDA_ACESSO = 4
@@ -1346,11 +1355,36 @@ class ServicoBancada:
         if modo_anterior is not None:
             tmp.chmod(modo_anterior)
         tmp.replace(alvo)
+        if not tem_marcadores_conflito(texto_final):
+            self._marcar_conflito_resolvido_se_em_rebase(wt, caminho)
         novo_sha = blob_sha1(dados)
         return ResultadoOperacao(
             primeira_linha=novo_sha,
             dados={"sha": novo_sha, "caminho": caminho, "bytes": len(dados)},
         )
+
+    def _em_rebase(self, wt: Path) -> bool:
+        for nome in ("rebase-merge", "rebase-apply"):
+            p = self._git_cmd(wt, ["rev-parse", "--git-path", nome]).stdout.strip()
+            if p:
+                caminho_dir = Path(p) if Path(p).is_absolute() else (wt / p)
+                if caminho_dir.is_dir():
+                    return True
+        return False
+
+    def _marcar_conflito_resolvido_se_em_rebase(
+        self, wt: Path, caminho: str, *, removido: bool = False
+    ) -> None:
+        """Durante rebase, marca no índice o caminho UU resolvido via dev gravar/retirar (DT #1570)."""
+        if not self._em_rebase(wt):
+            return
+        unmerged = self._git_cmd(wt, ["ls-files", "-u", "--", caminho]).stdout.strip()
+        if not unmerged:
+            return
+        if removido:
+            self._git_cmd(wt, ["rm", "-f", "--", caminho])
+        else:
+            self._git_cmd(wt, ["add", "--", caminho])
 
     def _recusar_superficie_vedada(self, ato: str, caminho: str, alvo: Path) -> None:
         """Recusa com saída 4 o ato que muda superfície vedada pela política de escrita."""
@@ -1380,6 +1414,7 @@ class ServicoBancada:
                     cura="Confira o caminho com dev listar.",
                 ),
             ) from exc
+        self._marcar_conflito_resolvido_se_em_rebase(wt, caminho, removido=True)
         return ResultadoOperacao(
             primeira_linha=f"retirado: {caminho}",
             dados={"caminho": caminho, "retirado": True},
@@ -1619,37 +1654,26 @@ class ServicoBancada:
         *,
         ramo: str | None = None,
     ) -> ResultadoOperacao:
-        """Empurra ramo de card no código (proibindo `main`) ou publica `platafirma-casa` direto em `main`."""
+        """Empurra ramo da bancada em avanço direto (inclusive `main`, sem portão embutido) ou publica `platafirma-casa`."""
         if self.eh_direto_em_main(repositorio):
             return self._empurrar_casa(repositorio, ramo)
-        if ramo and eh_ref_main(ramo):
-            raise ErroDev(
-                2,
-                "destino-proibido",
-                DetalheErro(
-                    onde="dev empurrar",
-                    recebido=ramo,
-                    regra="Em repositório de código, a main só anda por dev mesclar com os passes das guardas.",
-                    cura="Empurre o ramo do card ou acione a esteira pelo ops.",
-                    proximo=f"dev empurrar bancada {repositorio} {card or '<card>'}",
-                ),
-            )
         wt = self.resolver_bancada(repositorio, card)
         sha, ramo_atual, _, _ = self._info_bancada(wt)
         destino = ramo or ramo_atual
-        if eh_ref_main(destino):
+        try:
+            self.forge.empurrar_sha(wt, repositorio, sha, destino, forcar=False)
+        except MainAndou as exc:
             raise ErroDev(
                 2,
-                "destino-proibido",
+                "main-andou",
                 DetalheErro(
                     onde="dev empurrar",
-                    recebido=destino,
-                    regra="Em repositório de código, empurrar para a main é proibido.",
-                    cura="Use um ramo de card e integre pela esteira.",
-                    proximo=f"dev mesclar bancada {repositorio} {card or '<card>'}",
+                    recebido=str(exc),
+                    regra="A main no forge avançou e recusou o avanço direto.",
+                    cura="Sincronize a bancada sobre a main atual e tente novamente — corrija e tente novamente",
+                    proximo=f"dev sincronizar bancada {repositorio} {card or '<card>'}",
                 ),
-            )
-        self.forge.empurrar_sha(wt, repositorio, sha, destino, forcar=False)
+            ) from exc
         return ResultadoOperacao(primeira_linha=sha, linhas=(f"ramo: {destino}",), dados={"sha": sha, "ramo": destino})
 
     def atualizar(self, repositorio: str, card: str | None) -> ResultadoOperacao:

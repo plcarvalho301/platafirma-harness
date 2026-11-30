@@ -182,6 +182,23 @@ operacoes:
       - senha
     exemplo: "ops migrar bancos"
 
+  - nome: escapar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: grava o escape do dono para uma guarda, repositório e sha com motivo obrigatório
+    uso:
+      - "ops escapar <guarda> <repositorio> <sha> --motivo \"<motivo>\" [--quadrupla <chave>] [--pedido <id>] [--json]"
+    flags:
+      - flag: "--motivo <texto>"
+        resumo: motivo obrigatório do escape (ou via entrada padrão)
+      - flag: "--quadrupla <chave>"
+        resumo: quádrupla ou chave do veredito contornado
+      - flag: "--pedido <id>"
+        resumo: identificador do pedido de integração
+      - flag: "--json"
+        resumo: emite o evento gravado em JSON
+    exemplo: "ops escapar sincronizacao platafirma-harness 0123456 --motivo \"teste fora do ar\""
+
   - nome: expurgar
     ato_catalogo: apagar
     escrita: true
@@ -234,10 +251,10 @@ codigos:
     cura: Corrija os apontamentos bloqueantes no alvo e reenvie o pipeline.
     proximo: "ops despachar --help"
   - codigo: guarda-inconclusiva
-    saida: 2
-    regra: Uma guarda devolveu não-sei fora da catraca sob reação para.
-    cura: Resolva a causa da inconclusão no alvo ou ambiente e repita.
-    proximo: "ops despachar --help"
+    saida: 3
+    regra: Uma guarda devolveu não-sei fora da catraca sob reação para (nenhuma política vigente sustenta bloqueio por guarda inconclusiva).
+    cura: Restabeleça a medição da guarda ou registre o escape do dono com ops escapar.
+    proximo: "ops escapar <guarda> <repositorio> <sha> --motivo \"<motivo>\""
   - codigo: guarda-indisponivel
     saida: 3
     regra: O serviço da guarda não respondeu; nenhuma saída 1 a 5 conta como conforme.

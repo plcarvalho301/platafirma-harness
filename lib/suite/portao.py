@@ -413,10 +413,75 @@ def gravar_evento_escape(evento: Mapping[str, Any], registro: str | Path | None 
     return arq
 
 
+def _commit_de(raiz: Path | None, rev: str) -> str:
+    """Resolve a revisão para o hash do commit; sem git ou revisão desconhecida, vale o texto dado."""
+    if raiz is not None and (raiz / ".git").exists():
+        r = subprocess.run(
+            ["git", "-C", str(raiz), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    return rev
+
+
+def gravar_escape_guarda(
+    guarda: str,
+    repositorio: str,
+    sha: str,
+    *,
+    motivo: str | None,
+    quadrupla: str | None = None,
+    pedido: str | None = None,
+    registro: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Grava evento `escape-do-dono` para `(guarda, repositorio, sha)` aceito por dev, esteira e guarda da release (DT #1568)."""
+    guarda_limpa = (guarda or "").strip().removeprefix("guarda:").removeprefix("gabarito:")
+    if not guarda_limpa:
+        raise ValueError("escape do dono: informe a guarda (ex.: admissao, sincronizacao, subida, release, promocao)")
+    repo_limpo = (repositorio or "").strip().removeprefix("repositorio:")
+    if not repo_limpo:
+        raise ValueError("escape do dono: informe o repositório")
+    sha_limpo = (sha or "").strip()
+    if not sha_limpo:
+        raise ValueError("escape do dono: informe o sha do commit")
+    motivo_limpo = exigir_motivo(motivo)
+    env_efetivo = os.environ if env is None else env
+    chave_ref = (quadrupla or "").strip() or f"repositorio:{repo_limpo}@{sha_limpo}"
+    evento: dict[str, Any] = {
+        "evento": "escape-do-dono",
+        "tipo": "escape-do-dono",
+        "guarda_anos": GUARDA_ESCAPE_ANOS,
+        "evento_id": _novo_pedido(),
+        "ocorrido_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "sujeito": env_efetivo.get("PF_SUJEITO") or None,
+        "cadeira": env_efetivo.get("PF_CADEIRA") or None,
+        "sessao": env_efetivo.get("PF_SESSAO") or None,
+        "guarda": guarda_limpa,
+        "repositorio": repo_limpo,
+        "familia": repo_limpo,
+        "alvo": f"repositorio:{repo_limpo}",
+        "sha": sha_limpo,
+        "arvore_mudanca": sha_limpo,
+        "quadrupla": chave_ref,
+        "chave": chave_ref,
+        "pedido": pedido,
+        "motivo": motivo_limpo,
+    }
+    evento["registro"] = str(gravar_evento_escape(evento, registro))
+    return evento
+
+
 def escapar_do_portao(
     repositorio: str,
     *,
     motivo: str | None,
+    guarda: str | None = None,
+    sha: str | None = None,
+    quadrupla: str | None = None,
     pedido: str | None = None,
     arvore: str | Path | None = None,
     mudanca: str | None = None,
@@ -432,28 +497,40 @@ def escapar_do_portao(
     """
     motivo = exigir_motivo(motivo)
     env = os.environ if env is None else env
+    repo_limpo = repositorio.strip().removeprefix("repositorio:")
     raiz = Path(arvore).resolve() if arvore is not None else None
     arvore_mudanca = _arvore_de(raiz, mudanca or "HEAD")
     arvore_main = _arvore_de(raiz, base or "origin/main")
+    sha_efetivo = (sha or "").strip() or _commit_de(raiz, mudanca or "HEAD")
+    guarda_efetiva = (guarda or "").strip().removeprefix("guarda:") or None
+    chave_ref = (quadrupla or "").strip() or f"repositorio:{repo_limpo}@{sha_efetivo}"
     try:
-        categoria: str = decidir(_listar_vereditos(repositorio, pasta_vereditos), repositorio, arvore_mudanca, arvore_main).categoria
+        categoria: str = decidir(_listar_vereditos(repo_limpo, pasta_vereditos), repo_limpo, arvore_mudanca, arvore_main).categoria
     except Exception:  # noqa: BLE001 - o escape não depende do coletor que ele contorna
         categoria = "indeterminada"
-    evento = {
+    evento: dict[str, Any] = {
         "evento": "escape-do-dono",
+        "tipo": "escape-do-dono",
         "guarda_anos": GUARDA_ESCAPE_ANOS,
         "evento_id": _novo_pedido(),
         "ocorrido_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "sujeito": env.get("PF_SUJEITO") or None,
         "cadeira": env.get("PF_CADEIRA") or None,
         "sessao": env.get("PF_SESSAO") or None,
-        "repositorio": repositorio,
+        "repositorio": repo_limpo,
+        "familia": repo_limpo,
+        "alvo": f"repositorio:{repo_limpo}",
+        "sha": sha_efetivo,
         "pedido": pedido,
         "arvore_mudanca": arvore_mudanca,
         "arvore_main": arvore_main,
+        "quadrupla": chave_ref,
+        "chave": chave_ref,
         "categoria_da_recusa": categoria,
         "motivo": motivo,
     }
+    if guarda_efetiva:
+        evento["guarda"] = guarda_efetiva
     evento["registro"] = str(gravar_evento_escape(evento, registro))
     return evento
 
@@ -470,6 +547,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--gravar-fichas", action="store_true", help="com verde, grava na Olaria as fichas ensaiadas")
     p.add_argument("--escape", default=None, metavar="MOTIVO",
                    help="escape do dono: não cobra o veredito, exige o motivo e grava o evento antes de o chamador integrar")
+    p.add_argument("--guarda", default=None, help="guarda contornada pelo escape (ex.: admissao, sincronizacao, subida, release)")
+    p.add_argument("--sha", default=None, help="sha do commit contornado pelo escape (padrão: commit de --mudanca/HEAD)")
+    p.add_argument("--quadrupla", default=None, help="chave/quádrupla explícita do veredito contornado")
     p.add_argument("--pedido", default=None, help="número do pedido de integração, que o evento do escape carrega")
     p.add_argument("--json", action="store_true", dest="como_json", help="emite a decisão em JSON")
     return p
@@ -486,7 +566,15 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("escape do dono: não grava fichas da esteira (--gravar-fichas); sem verde não há ficha ensaiada\n")
             return 2
         try:
-            evento = escapar_do_portao(args.repositorio, motivo=args.escape, pedido=args.pedido, **kw)
+            evento = escapar_do_portao(
+                args.repositorio,
+                motivo=args.escape,
+                guarda=args.guarda,
+                sha=args.sha,
+                quadrupla=args.quadrupla,
+                pedido=args.pedido,
+                **kw,
+            )
         except EscapeSemMotivo as exc:
             sys.stderr.write(f"{exc}\n")
             return 1
@@ -533,6 +621,7 @@ __all__ = [
     "decidir",
     "escapar_do_portao",
     "exigir_motivo",
+    "gravar_escape_guarda",
     "gravar_evento_escape",
     "gravar_fichas_veredito",
     "integrar_com_portao",

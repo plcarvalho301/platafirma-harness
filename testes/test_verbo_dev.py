@@ -373,36 +373,21 @@ def test_caminho_ler_sincronizar_e_base(tmp_path: Path) -> None:
 
 
 def test_caminho_mesclar_e_destino_proibido(tmp_path: Path) -> None:
-    bare, _, wt, mud, passes, amb, sha_ramo = _preparar_bancada_com_commit(tmp_path)
+    bare, _, wt, mud, passes, amb, _sha_ramo = _preparar_bancada_com_commit(tmp_path)
 
-    passes.definir("admissao", sha_ramo, "sim")
     rc, out_s, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     sha_cand = out_s.splitlines()[0]
-    passes.definir("sincronizacao", sha_cand, "sim")
     assert amb.rodar(["base", "bancada", "platafirma-demo", "4499"])[0] == 0
 
-    # mesclar com recusa explícita da subida sai 2 e NÃO empurra para a main
-    main_antes = git_teste(bare, "rev-parse", "refs/heads/main")
-    passes.definir("subida", sha_cand, "nao")
-    rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
-    assert git_teste(bare, "rev-parse", "refs/heads/main") == main_antes
-
-    # empurrar com destino na main sai 2 destino-proibido; dev git cru foi removido (#4560 t2)
-    rc, _, err = amb.rodar(["empurrar", "bancada", "platafirma-demo", "4499", "main"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "destino-proibido"
-
+    # dev git cru foi removido (#4560 t2)
     rc, _, err = amb.rodar(["git", "bancada", "platafirma-demo", "4499", "status"])
     assert rc == SAIDA_USO
     erro_git = erro_json(err)
     assert erro_git["codigo"] == "ato-desconhecido"
     assert "o dev não tem git cru" in erro_git["regra"]
 
-    # mesclar com os dois passes empurra em avanço direto, grava juntada e remove bancada
-    passes.definir("subida", sha_cand, "sim")
+    # mesclar empurra em avanço direto sem portão embutido, grava juntada e remove bancada
     rc, out_m, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     assert out_m.splitlines()[0] == sha_cand

@@ -473,7 +473,8 @@ def main() -> int:
             vereditos_guardas.append({"id": guarda["id"], "resultado_bruto": veredito["resultado"], "resultado": res_norm, "marca_catraca": veredito.get("marca_catraca")})
             if guarda["em_veredito"][res_norm] == "para":
                 cod = "guarda-recusou" if res_norm == "nao" else "guarda-inconclusiva"
-                return _recusar(2, {"codigo": cod, "onde": f"pipeline:{slug}/instrucao:{inst['id']}/guarda:{guarda['id']}", "recebido": res_norm, "regra": f"em_veredito.{res_norm}==para", "cura": "corrija os apontamentos bloqueantes", "proximo": "", "parada": {"fase": "guarda", "passo": {"id": inst["id"]}, "guarda": {"id": guarda["id"], "resultado": res_norm}, "apontamentos": [a for a in dados_g.get("apontamentos", []) if a.get("severidade") != "aviso"]}})
+                saida_g = 2 if res_norm == "nao" else 3
+                return _recusar(saida_g, {"codigo": cod, "onde": f"pipeline:{slug}/instrucao:{inst['id']}/guarda:{guarda['id']}", "recebido": res_norm, "regra": f"em_veredito.{res_norm}==para", "cura": "corrija os apontamentos bloqueantes", "proximo": "", "parada": {"fase": "guarda", "passo": {"id": inst["id"]}, "guarda": {"id": guarda["id"], "resultado": res_norm}, "apontamentos": [a for a in dados_g.get("apontamentos", []) if a.get("severidade") != "aviso"]}})
 
     saida = {"execucao_id": "exec-prova-4507", "pipeline": slug, "estado": "concluida", "exit_code": 0, "passos": passos_res, "guardas": vereditos_guardas, "conteudo": ""}
     sys.stdout.write(json.dumps(saida, ensure_ascii=False) + "\\n")
@@ -694,7 +695,7 @@ def test_arquivo_legado_na_catraca_segue_antes_e_barra_apos_data_fim(tmp_path: P
             hoje_iso="2027-01-01",
         )
         proc_depois = _despachar(env_depois)
-        assert proc_depois.returncode == SAIDA_USO
+        assert proc_depois.returncode == SAIDA_DEPENDENCIA
         err_depois = _extrair_json_linha(proc_depois.stderr)
         assert err_depois["erro"]["codigo"] == "guarda-inconclusiva"
         assert not marc_depois.exists()

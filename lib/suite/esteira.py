@@ -1486,6 +1486,7 @@ class ExecutorIsoladoUnidade:
                     montagens_ro=_montagens_release_ro(),
                     rede=False,
                     prazo=prazo,
+                    _tasks_max=256,
                 )
             except FalhaUnidade as exc:
                 codigo = int(getattr(exc, "exit", getattr(exc, "saida", _SAIDA_NAO_MEDIDO)))

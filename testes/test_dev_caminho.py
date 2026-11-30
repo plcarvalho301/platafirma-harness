@@ -32,7 +32,7 @@ def _avancar_main_remota(outro: Path, arquivo: str, conteudo: str, msg: str) -> 
     return git_teste(outro, "rev-parse", "HEAD")
 
 
-def test_sincronizar_recusa_arvore_suja_passes_invalidos_e_catraca_vencida(tmp_path: Path) -> None:
+def test_sincronizar_recusa_arvore_suja_e_nao_embute_portao_de_guarda(tmp_path: Path) -> None:
     bare, outro, _ = criar_forge_local(tmp_path, arquivo_inicial="app.txt", conteudo_inicial="linha 1\n")
     mud, passes = DubleMudancas(), DublePasses()
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
@@ -53,19 +53,9 @@ def test_sincronizar_recusa_arvore_suja_passes_invalidos_e_catraca_vencida(tmp_p
     assert git_teste(wt, "rev-parse", "HEAD") == sha_ramo
     (wt / "feat.txt").write_text("novo\n", encoding="utf-8")
 
+    # Políticas 0004/0007 e referencia:esteira: dev não embute portão de guarda
     passes.definir("admissao", sha_ramo, "nao")
-    rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
-    assert erro_json(err)["onde"] == "admissao"
-
-    passes.definir("admissao", sha_ramo, "nao-sei-na-catraca", catraca_fim="2020-01-01")
-    rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-inconclusiva"
-
     (wt / "rascunho-solto.txt").write_text("fora do commit\n", encoding="utf-8")
-    passes.definir("admissao", sha_ramo, "nao-sei-na-catraca", catraca_fim="2099-12-31")
     rc, out, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499", "--json"])
     assert rc == 0, err
     sha_cand = json.loads(out)["sha"]
@@ -85,28 +75,20 @@ def test_sincronizar_julgada_e_base_com_main_andada_e_idempotencia(tmp_path: Pat
     sha_v1 = out.splitlines()[0]
 
     mud.estados[("platafirma-demo", "4499")] = "julgada"
-    passes.definir("admissao", sha_v1, "sim")
     rc, out, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     sha_cand = out.splitlines()[0]
     assert mud.estado("platafirma-demo", "4499") == "escrita"
 
-    passes.definir("sincronizacao", sha_cand, "nao")
-    rc, _, err = amb.rodar(["base", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
-
-    passes.definir("sincronizacao", sha_cand, "sim")
     _avancar_main_remota(outro, "paralelo.txt", "concorrente\n", "chore: concorrente")
     rc, _, err = amb.rodar(["base", "bancada", "platafirma-demo", "4499"])
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "main-andou"
     assert mud.estado("platafirma-demo", "4499") == "escrita"
 
-    passes.definir("admissao", sha_cand, "sim")
     _, out, _ = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     sha_cand2 = out.splitlines()[0]
-    passes.definir("sincronizacao", sha_cand2, "sim")
+    passes.definir("sincronizacao", sha_cand2, "nao-sei")
 
     rc, out, err = amb.rodar(["base", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
@@ -117,7 +99,7 @@ def test_sincronizar_julgada_e_base_com_main_andada_e_idempotencia(tmp_path: Pat
     assert len(mud.historico) == n_hist
 
 
-def test_mesclar_recusa_sem_subida_e_atravessa_pre_push_hostil(tmp_path: Path) -> None:
+def test_mesclar_avanca_main_sem_portao_embutido_e_atravessa_pre_push_hostil(tmp_path: Path) -> None:
     bare, _, _ = criar_forge_local(tmp_path, arquivo_inicial="app.txt", conteudo_inicial="linha 1\n")
     mud, passes = DubleMudancas(), DublePasses()
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
@@ -135,16 +117,8 @@ def test_mesclar_recusa_sem_subida_e_atravessa_pre_push_hostil(tmp_path: Path) -
     (wt / "m.py").write_text("y = 2\n", encoding="utf-8")
     _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "m.py"], stdin_texto="feat: m")
     sha_cand = out.splitlines()[0]
-    passes.definir("sincronizacao", sha_cand, "sim")
 
-    main_antes = git_teste(bare, "rev-parse", "refs/heads/main")
     passes.definir("subida", sha_cand, "nao")
-    rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
-    assert git_teste(bare, "rev-parse", "refs/heads/main") == main_antes
-
-    passes.definir("subida", sha_cand, "sim")
     rc, out, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     assert out.splitlines()[0] == sha_cand
@@ -163,10 +137,9 @@ def test_conflito_e_retomada_no_sincronizar(tmp_path: Path) -> None:
 
     (wt / "app.txt").write_text("versao da bancada\n", encoding="utf-8")
     _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "app.txt"], stdin_texto="feat: bancada")
-    sha_ramo = out.splitlines()[0]
+    assert out.splitlines()[0]
 
     sha_main_nova = _avancar_main_remota(outro, "app.txt", "versao da main\n", "chore: main")
-    passes.definir("admissao", sha_ramo, "sim")
 
     rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     assert rc == SAIDA_USO
@@ -175,8 +148,17 @@ def test_conflito_e_retomada_no_sincronizar(tmp_path: Path) -> None:
     assert "app.txt" in erro["recebido"]
     assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main_nova
 
-    (wt / "app.txt").write_text("versao combinada\n", encoding="utf-8")
-    git_teste(wt, "add", "app.txt")
+    # Ainda com marcadores de conflito: segue saindo 2 conflito
+    rc_still, _, err_still = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
+    assert rc_still == SAIDA_USO
+    assert erro_json(err_still)["codigo"] == "conflito"
+
+    # DT 1570: resolver via dev gravar (sem git add manual) e retomar dev sincronizar
+    rc_g, _, err_g = amb.rodar(
+        ["gravar", "bancada", "platafirma-demo", "4499", "app.txt"],
+        stdin_texto="versao combinada\n",
+    )
+    assert rc_g == 0, err_g
     rc, out, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
     assert len(out.splitlines()[0]) == TAM_SHA
@@ -192,33 +174,21 @@ def test_mesclar_corrida_commit_extra_e_repeticao_pos_push(tmp_path: Path) -> No
     wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
     (wt / "x.txt").write_text("v1\n", encoding="utf-8")
     _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "x.txt"], stdin_texto="feat: x")
-    sha1 = out.splitlines()[0]
-    passes.definir("admissao", sha1, "sim")
+    assert out.splitlines()[0]
     _, out, _ = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    sha_cand = out.splitlines()[0]
-    passes.definir("sincronizacao", sha_cand, "sim")
-    passes.definir("subida", sha_cand, "sim")
+    assert out.splitlines()[0]
 
     (wt / "y.txt").write_text("extra\n", encoding="utf-8")
     _, out_y, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "y.txt"], stdin_texto="feat: extra")
-    sha_extra = out_y.splitlines()[0]
-    passes.definir("sincronizacao", sha_extra, "nao")
-    rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
+    assert out_y.splitlines()[0]
 
-    passes.definir("sincronizacao", sha_extra, "sim")
-    passes.definir("subida", sha_extra, "sim")
     _avancar_main_remota(outro, "corrida.txt", "ganhou\n", "chore: corrida")
     rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
     assert rc == SAIDA_USO
     assert erro_json(err)["codigo"] == "main-andou"
 
-    passes.definir("admissao", sha_extra, "sim")
     _, out, _ = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
     sha_final = out.splitlines()[0]
-    passes.definir("sincronizacao", sha_final, "sim")
-    passes.definir("subida", sha_final, "escape")
     (wt / "sobra-final.txt").write_text("guardar no resgate\n", encoding="utf-8")
 
     rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499", "--pedido", "p1"])
@@ -237,21 +207,18 @@ def test_mesclar_corrida_commit_extra_e_repeticao_pos_push(tmp_path: Path) -> No
     assert any(r.startswith("wip/4499-") for r in refs_forge)
 
 
-def test_mesclar_bancada_sem_trabalho_com_recusa_nao_converge(tmp_path: Path) -> None:
+def test_mesclar_bancada_sem_trabalho_converge_limpo(tmp_path: Path) -> None:
     bare, _, _ = criar_forge_local(tmp_path, arquivo_inicial="app.txt", conteudo_inicial="linha 1\n")
     mud, passes = DubleMudancas(), DublePasses()
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
     wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
 
-    head = git_teste(wt, "rev-parse", "HEAD")
-    passes.definir("sincronizacao", head, "nao")
-    rc, _, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
-    assert wt.exists()
-    assert mud.estado("platafirma-demo", "4499") == "escrita"
-    assert ("sincronizacao", "platafirma-demo", head) in passes.consultas
+    rc, out, err = amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])
+    assert rc == 0, err
+    assert "já juntada" in out.splitlines()[0]
+    assert not wt.exists()
+    assert mud.estado("platafirma-demo", "4499") == "juntada"
 
 
 def test_mesclar_repetido_converge_quando_outra_cadeira_andou_a_main(tmp_path: Path) -> None:
@@ -263,11 +230,7 @@ def test_mesclar_repetido_converge_quando_outra_cadeira_andou_a_main(tmp_path: P
     wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
     (wt / "x.txt").write_text("v1\n", encoding="utf-8")
     _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "x.txt"], stdin_texto="feat: x")
-    passes.definir("admissao", out.splitlines()[0], "sim", repositorio="platafirma-demo")
     _, out, _ = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    sha_cand = out.splitlines()[0]
-    passes.definir("sincronizacao", sha_cand, "sim", repositorio="platafirma-demo")
-    passes.definir("subida", sha_cand, "sim", repositorio="platafirma-demo")
     rc, _, err = amb.rodar(["base", "bancada", "platafirma-demo", "4499"])
     assert rc == 0, err
 
@@ -285,7 +248,7 @@ def test_mesclar_repetido_converge_quando_outra_cadeira_andou_a_main(tmp_path: P
     assert mud.estado("platafirma-demo", "4499") == "juntada"
 
 
-def test_passe_ausente_nao_bloqueia_e_passe_de_outro_repositorio_nao_libera_recusa(tmp_path: Path) -> None:
+def test_dev_nao_consulta_portao_de_guarda_em_sincronizar_base_mesclar(tmp_path: Path) -> None:
     bare, _, _ = criar_forge_local(tmp_path, arquivo_inicial="app.txt", conteudo_inicial="linha 1\n")
     mud, passes = DubleMudancas(), DublePasses()
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
@@ -295,11 +258,10 @@ def test_passe_ausente_nao_bloqueia_e_passe_de_outro_repositorio_nao_libera_recu
     _, out, _ = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "x.txt"], stdin_texto="feat: x")
     sha = out.splitlines()[0]
     passes.definir("admissao", sha, "nao", repositorio="platafirma-demo")
+    passes.definir("sincronizacao", sha, "nao-sei", repositorio="platafirma-demo")
+    passes.definir("subida", sha, "nao", repositorio="platafirma-demo")
 
-    rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "guarda-recusou"
-
-    passes.definir("admissao", sha, "nao", repositorio="platafirma-outro")
-    rc, _, err = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])
-    assert rc == 0, err
+    assert amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4499"])[0] == 0
+    assert amb.rodar(["base", "bancada", "platafirma-demo", "4499"])[0] == 0
+    assert amb.rodar(["mesclar", "bancada", "platafirma-demo", "4499"])[0] == 0
+    assert passes.consultas == []

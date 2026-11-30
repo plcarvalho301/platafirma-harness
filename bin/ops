@@ -5,7 +5,7 @@
 # dono: ti
 # classe: B
 # use para: despachar a esteira e pipelines; promover e expurgar releases; verificar árvores e instâncias; subir, reiniciar, derrubar e limpar stacks; migrar bancos; ler releases, instâncias e telemetria
-# atos: ler (leitura, operacao), listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao), derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao), expurgar (escrita, operacao)
+# atos: ler (leitura, operacao), listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao), escapar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao), derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao), expurgar (escrita, operacao)
 # mecanismo: listar=casca
 # forma: texto
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] porta · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] porta · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] porta · PF_HARNESS_DIR porta · PF_PORTA_YAML porta · PF_CADEIRA porta · PF_SUJEITO porta
@@ -40,7 +40,7 @@ case "$cmd" in
     ops_interno_promover "$cmd" "$@"
     exit $?
     ;;
-  ler|listar|verificar|despachar|promover|subir|reiniciar|derrubar|limpar|migrar|expurgar)
+  ler|listar|verificar|despachar|escapar|promover|subir|reiniciar|derrubar|limpar|migrar|expurgar)
     peca="$AQUI/_ops/$cmd.sh"
     if [ ! -r "$peca" ]; then
       ops_recusar 1 \

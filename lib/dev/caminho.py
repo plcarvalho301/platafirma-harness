@@ -2,10 +2,12 @@
 """Caminho da mudança até a `main`: `sincronizar`, `base` e `mesclar` (#4499.t4).
 
 Regras cumpridas:
-- Nenhuma operação chama `ops verificar` (regra 4420.r2): os passes vêm apenas pela porta `Passes`.
-- Mesmos códigos de barreira da esteira (regra 4420.r20): `veredito-ausente`, `guarda-recusou`, `guarda-inconclusiva`.
+- Nenhum portão de guarda embutido no verbo `dev` (referência da esteira, Políticas 0004 e 0007):
+  o julgamento pertence exclusivamente às guardas nos laços do pipeline `esteira` via `ops`.
 - `base` e `mesclar` leem sempre o `sha` do commit na ponta da bancada (regra 4420.r29).
 - A `main` anda somente em avanço direto (`fast-forward`), e a repetição converge de forma idempotente.
+- Conflitos de rebase resolvidos com `dev gravar` ou `dev retirar` são marcados automaticamente
+  no índice na retomada de `dev sincronizar` (DT #1570).
 """
 from __future__ import annotations
 
@@ -19,12 +21,12 @@ from .bancada import (
     ServicoBancada,
     _limpar_card,
     criar_commit_resgate,
+    tem_marcadores_conflito,
 )
 from .portas import (
     DetalheErro,
     ErroDev,
     MainAndou,
-    PasseGuarda,
     Passes,
 )
 
@@ -45,7 +47,7 @@ class ServicoCaminho:
         self,
         *,
         bancada: ServicoBancada,
-        passes: Passes,
+        passes: Passes | None = None,
         hoje: date | None = None,
     ) -> None:
         self.bancada = bancada
@@ -66,40 +68,6 @@ class ServicoCaminho:
                 ),
             )
 
-    def _exigir_passe(
-        self,
-        guarda: str,
-        sha: str,
-        repositorio: str,
-        card: str,
-    ) -> PasseGuarda:
-        passe = self.passes.passe(guarda, repositorio, sha)
-        if passe.aprovado(hoje=self._hoje) or passe.resultado == "ausente":
-            return passe
-        if passe.resultado == "nao":
-            raise ErroDev(
-                2,
-                "guarda-recusou",
-                DetalheErro(
-                    onde=guarda,
-                    recebido=f"{guarda}:{sha}",
-                    regra=f"A guarda '{guarda}' devolveu nao para o commit {sha[:12]}.",
-                    cura="Corrija o apontamento da guarda e sincronize novamente.",
-                    proximo=f"dev sincronizar bancada {repositorio} {card}",
-                ),
-            )
-        raise ErroDev(
-            2,
-            "guarda-inconclusiva",
-            DetalheErro(
-                onde=guarda,
-                recebido=f"{guarda}:{sha}",
-                regra=f"A guarda '{guarda}' devolveu nao-sei fora da catraca e sem decisão de escape do dono.",
-                cura="Restabeleça a medição da guarda ou registre decisão de escape do dono.",
-                proximo=f"ops verificar repositorio:{repositorio} {sha}",
-            ),
-        )
-
     def _arvore_rastreada_suja(self, wt: Path) -> bool:
         st = self.bancada._git_cmd(wt, ["status", "--porcelain", "--untracked-files=no"])
         return bool(st.stdout.strip())
@@ -117,6 +85,22 @@ class ServicoCaminho:
         out = self.bancada._git_cmd(wt, ["diff", "--name-only", "--diff-filter=U"]).stdout
         return [linha.strip() for linha in out.splitlines() if linha.strip()]
 
+    def _marcar_conflitos_resolvidos(self, wt: Path) -> list[str]:
+        """Marca no índice arquivos UU/DD/UD/DU já resolvidos (sem marcadores ou removidos, DT #1570)."""
+        pendentes = self._conflitos_pendentes(wt)
+        for rel in pendentes:
+            alvo = wt / rel
+            if not alvo.exists():
+                self.bancada._git_cmd(wt, ["rm", "-f", "--", rel])
+                continue
+            try:
+                texto = alvo.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if not tem_marcadores_conflito(texto):
+                self.bancada._git_cmd(wt, ["add", "--", rel])
+        return self._conflitos_pendentes(wt)
+
     def _retomar_sincronizar(
         self,
         repositorio: str,
@@ -124,7 +108,8 @@ class ServicoCaminho:
         wt: Path,
         dir_reb: Path,
     ) -> ResultadoOperacao:
-        conflitos = self._conflitos_pendentes(wt)
+        del dir_reb
+        conflitos = self._marcar_conflitos_resolvidos(wt)
         if conflitos:
             raise ErroDev(
                 2,
@@ -132,16 +117,11 @@ class ServicoCaminho:
                 DetalheErro(
                     onde="dev sincronizar",
                     recebido=", ".join(conflitos),
-                    regra="Ainda há arquivos com conflito não resolvido na bancada.",
-                    cura="Resolva os conflitos, adicione os arquivos e repita dev sincronizar.",
+                    regra="Ainda há arquivos com marcadores de conflito não resolvidos na bancada.",
+                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar — corrija e tente novamente",
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )
-        try:
-            sha_passe = (dir_reb / "orig-head").read_text(encoding="utf-8").strip()
-        except OSError:
-            sha_passe = self.bancada._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
-        self._exigir_passe("admissao", sha_passe, repositorio, card)
         cont = self.bancada._git_cmd(wt, ["-c", "core.editor=true", "rebase", "--continue"])
         if cont.returncode != 0:
             novos_conf = self._conflitos_pendentes(wt)
@@ -152,7 +132,7 @@ class ServicoCaminho:
                     onde="dev sincronizar",
                     recebido=", ".join(novos_conf) or cont.stderr.strip(),
                     regra="Novo conflito ao retomar o refazer sobre a main.",
-                    cura="Resolva os arquivos conflitantes, adicione-os e repita dev sincronizar.",
+                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar — corrija e tente novamente",
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )
@@ -171,7 +151,7 @@ class ServicoCaminho:
         *,
         pedido: str | None = None,
     ) -> ResultadoOperacao:
-        """Refaz os commits do ramo sobre `origin/main` após aprovação da guarda da admissão."""
+        """Refaz os commits do ramo sobre `origin/main` (sem portão embutido no verbo)."""
         self._garantir_regime_codigo("sincronizar", repositorio)
         if not card:
             raise ErroDev(2, "card-ausente", DetalheErro(onde="dev sincronizar", recebido=repositorio, regra="Informe o card."))
@@ -195,9 +175,6 @@ class ServicoCaminho:
                 ),
             )
 
-        head_sha = self.bancada._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
-        self._exigir_passe("admissao", head_sha, repositorio, card)
-
         if self.bancada.mudancas is not None and self.bancada.mudancas.estado(repositorio, limpo) == "julgada":
             self.bancada.mudancas.transitar(repositorio, limpo, "julgada", "escrita", pedido=pedido)
 
@@ -212,7 +189,7 @@ class ServicoCaminho:
                     onde="dev sincronizar",
                     recebido=", ".join(conflitos) or reb.stderr.strip(),
                     regra="Conflito ao refazer os commits sobre origin/main; marcas preservadas na bancada.",
-                    cura="Resolva os arquivos conflitantes, adicione-os e repita dev sincronizar.",
+                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar — corrija e tente novamente",
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )
@@ -231,7 +208,7 @@ class ServicoCaminho:
         *,
         pedido: str | None = None,
     ) -> ResultadoOperacao:
-        """Confirma o passe da sincronização e que a `main` remota é ancestral do candidato; grava `julgada`."""
+        """Confirma que a `main` remota é ancestral do candidato e grava `julgada`."""
         self._garantir_regime_codigo("base", repositorio)
         if not card:
             raise ErroDev(2, "card-ausente", DetalheErro(onde="dev base", recebido=repositorio, regra="Informe o card."))
@@ -252,7 +229,6 @@ class ServicoCaminho:
             )
 
         sha_cand = self.bancada._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
-        self._exigir_passe("sincronizacao", sha_cand, repositorio, card)
 
         ponta_main_remota = self.bancada.forge.ponta_main_remota(wt, repositorio)
         eh_ancestral = (
@@ -401,10 +377,6 @@ class ServicoCaminho:
         if ja_na_main and self._houve_juncao(repositorio, limpo):
             return self._convergir_juntada(alvo, ponta_main_remota)
 
-        # Sem evidência de junção prévia (ramo sem trabalho exclusivo, sem base nem passe),
-        # o sha já contido na main não dispensa as guardas da regra 4420.r2.
-        self._exigir_passe("sincronizacao", sha_ponta, repositorio, card)
-        self._exigir_passe("subida", sha_ponta, repositorio, card)
         if ja_na_main:
             return self._convergir_juntada(alvo, ponta_main_remota)
 

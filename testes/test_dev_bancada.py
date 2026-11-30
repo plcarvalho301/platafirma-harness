@@ -203,8 +203,8 @@ def test_empurrar_ramo_do_card_e_descartar_com_resgate(tmp_path: Path) -> None:
     assert mud.estado("platafirma-demo", "4499") == "descartada"
 
 
-def test_git_cru_recusado_e_empurrar_main_recusado(tmp_path: Path) -> None:
-    bare, _, sha_main = criar_forge_local(tmp_path)
+def test_git_cru_recusado_e_empurrar_main_avanco_direto(tmp_path: Path) -> None:
+    bare, _, _ = criar_forge_local(tmp_path)
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)})
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4499"])[0] == 0
@@ -214,10 +214,17 @@ def test_git_cru_recusado_e_empurrar_main_recusado(tmp_path: Path) -> None:
     assert erro["codigo"] == "ato-desconhecido"
     assert "o dev não tem git cru" in erro["regra"]
 
-    rc, _, err = amb.rodar(["empurrar", "bancada", "platafirma-demo", "4499", "main"])
-    assert rc == SAIDA_USO
-    assert erro_json(err)["codigo"] == "destino-proibido"
-    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_main
+    wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4499"
+    (wt / "ff.txt").write_text("avanco direto\n", encoding="utf-8")
+    rc_c, out_c, err_c = amb.rodar(["commitar", "bancada", "platafirma-demo", "4499", "ff.txt"], stdin_texto="feat: ff")
+    assert rc_c == 0, err_c
+    sha_ff = out_c.splitlines()[0]
+
+    # Políticas 0004/0007: dev empurrar em avanço direto para main não embute portão
+    rc, out_e, err = amb.rodar(["empurrar", "bancada", "platafirma-demo", "4499", "main"])
+    assert rc == 0, err
+    assert out_e.splitlines()[0] == sha_ff
+    assert git_teste(bare, "rev-parse", "refs/heads/main") == sha_ff
 
 
 def test_borda_proibe_verificar_despachar_sem_bancada_e_symlink(tmp_path: Path) -> None:

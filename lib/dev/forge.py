@@ -291,13 +291,13 @@ class Forge:
 
         if forcar and eh_ref_main(ref_completa):
             raise ErroDev(
-                2,
+                3,
                 "destino-proibido",
                 DetalheErro(
                     onde="forge empurrar",
                     recebido=ref_completa,
-                    regra="A main anda apenas em avanço direto e nunca aceita push forçado (regra 4420.r4).",
-                    cura="Refaça a mudança sobre a main atual antes de mesclar.",
+                    regra="politica:0009-uma-release-montada-da-main: a main anda apenas em avanço direto e nunca aceita push forçado.",
+                    cura="Refaça a mudança sobre a main atual antes de mesclar ou reverta por novo commit na main.",
                     proximo=f"dev sincronizar bancada {repositorio} <card>",
                 ),
             )
@@ -332,12 +332,12 @@ class Forge:
         limpo = ramo.strip().removeprefix("refs/heads/").removeprefix("origin/")
         if limpo in ("main", "master", ""):
             raise ErroDev(
-                2,
+                3,
                 "destino-proibido",
                 DetalheErro(
                     onde="forge apagar-ramo",
                     recebido=ramo,
-                    regra="A referência principal nunca pode ser apagada no forge.",
+                    regra="politica:0009-uma-release-montada-da-main: a referência principal nunca pode ser apagada no forge.",
                     cura="Informe um ramo de card ou de resgate.",
                 ),
             )

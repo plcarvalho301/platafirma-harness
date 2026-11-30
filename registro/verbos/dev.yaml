@@ -146,7 +146,7 @@ operacoes:
   - nome: sincronizar
     ato_catalogo: escrever
     escrita: true
-    resumo: refaz os commits da bancada sobre origin/main após aprovação da guarda da admissão
+    resumo: refaz os commits da bancada sobre origin/main e retoma após conflitos resolvidos
     uso:
       - "dev sincronizar bancada <repositorio> <card> [--pedido <id>] [--json]"
     flags:
@@ -159,7 +159,7 @@ operacoes:
   - nome: base
     ato_catalogo: escrever
     escrita: true
-    resumo: confirma que a main no forge coincide com a base do candidato aprovado e grava julgada
+    resumo: confirma que a main no forge coincide com a base do candidato e grava julgada
     uso:
       - "dev base bancada <repositorio> <card> [--pedido <id>] [--json]"
     flags:
@@ -172,7 +172,7 @@ operacoes:
   - nome: mesclar
     ato_catalogo: escrever
     escrita: true
-    resumo: avança a main em fast-forward após passes da sincronização e da subida e limpa a bancada
+    resumo: avança a main em fast-forward e limpa a bancada
     uso:
       - "dev mesclar bancada <repositorio> <card> [--pedido <id>] [--json]"
     flags:
@@ -185,7 +185,7 @@ operacoes:
   - nome: empurrar
     ato_catalogo: escrever
     escrita: true
-    resumo: publica ramo de card no forge (proibindo main em código) ou publica platafirma-casa em main
+    resumo: publica ramo da bancada em avanço direto no forge ou publica platafirma-casa em main
     uso:
       - "dev empurrar bancada <repositorio> [<card>] [<ramo>] [--json]"
       - "dev empurrar repositorio:<repositorio> [<ramo>] [--json]"
@@ -330,30 +330,15 @@ codigos:
     cura: Use a forma direta da casa (abrir, commitar e empurrar sem card).
     proximo: "dev empurrar bancada platafirma-casa"
   - codigo: destino-proibido
-    saida: 2
-    regra: Em repositório de código a main só avança por dev mesclar com os passes das guardas.
-    cura: Empurre para o ramo do card e leve à main pela esteira.
+    saida: 3
+    regra: "politica:0009-uma-release-montada-da-main: a main não aceita push forçado nem remoção no forge."
+    cura: Refaça a mudança sobre a main atual ou reverta por novo commit na main.
     proximo: "dev sincronizar bancada <repositorio> <card>"
   - codigo: arvore-suja
     saida: 2
     regra: A operação exige a árvore de trabalho limpa, sem alterações fora de commit.
     cura: Commite ou descarte as alterações antes de repetir.
     proximo: "dev commitar bancada <repositorio> <card>"
-  - codigo: veredito-ausente
-    saida: 2
-    regra: A transição exige veredito gravado para o sha do commit na guarda correspondente.
-    cura: Acione a guarda pelo verbo ops antes de repetir a operação.
-    proximo: "ops despachar pipeline esteira"
-  - codigo: guarda-recusou
-    saida: 2
-    regra: A guarda devolveu nao para o commit avaliado.
-    cura: Corrija o apontamento da guarda e sincronize novamente.
-    proximo: "dev sincronizar bancada <repositorio> <card>"
-  - codigo: guarda-inconclusiva
-    saida: 2
-    regra: A guarda devolveu nao-sei fora da catraca e sem decisão de escape do dono.
-    cura: Restabeleça a medição da guarda ou registre decisão de escape do dono.
-    proximo: "ops verificar"
   - codigo: main-andou
     saida: 2
     regra: A ponta da main no forge avançou desde a sincronização do commit candidato.
@@ -362,7 +347,7 @@ codigos:
   - codigo: conflito
     saida: 2
     regra: O refazer sobre a main encontrou conflito que precisa de resolução manual.
-    cura: Resolva os arquivos conflitantes, adicione-os e repita dev sincronizar.
+    cura: Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar.
     proximo: "dev sincronizar bancada <repositorio> <card>"
   - codigo: juncao-incompleta
     saida: 5

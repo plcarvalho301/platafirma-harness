@@ -102,7 +102,7 @@ verbos:
     descricao: >-
       leva a mudança de código da bancada à main, sem pedido de integração no forge · use para:
       abrir e ler bancada do card; gravar e commitar arquivos; sincronizar commits sobre a main,
-      confirmar base e mesclar em avanço direto sob os passes das guardas; empurrar e atualizar
+      confirmar base e mesclar em avanço direto; empurrar e atualizar
       ramo; descartar, trazer, travar dependências, clonar, sanear e gerir webhooks · atos: abrir
       (escrita, bancada), ler (leitura, bancada), listar (leitura, bancada), estado (leitura,
       bancada), historico (leitura, bancada), diff (leitura, bancada), gravar (escrita, bancada),
@@ -180,7 +180,8 @@ verbos:
       releases e instâncias contra réguas; subir, reiniciar, derrubar e limpar stacks; ler
       releases, instâncias, telemetria, fichário e execuções · atos: ler (leitura, operacao),
       listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao),
-      promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao),
+      escapar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao),
+      reiniciar (escrita, operacao),
       derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao),
       expurgar (escrita, operacao)
     faces:

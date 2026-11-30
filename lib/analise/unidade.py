@@ -172,6 +172,7 @@ def executar(
     rede: bool = False,
     prazo: float = PRAZO_CALCULO,
     _tetos_memoria: tuple[int, int] | None = None,
+    _tasks_max: int | None = None,
 ) -> tuple[int, dict]:
     """Unidade transiente limitada; bwrap expõe somente arquivos enumerados."""
     import time
@@ -185,12 +186,13 @@ def executar(
     saida = Path(saida).resolve()
     unit = "platafirma-analise-" + uuid.uuid4().hex
     memoria_high, memoria_max = _tetos_memoria or (MEMORY_HIGH, MEMORY_MAX)
+    tasks_max = int(_tasks_max) if _tasks_max is not None else TASKS_MAX
     props = [
         f"MemoryHigh={memoria_high}",
         f"MemoryMax={memoria_max}",
         "MemorySwapMax=0",
         "CPUQuota=200%",
-        "TasksMax=64",
+        f"TasksMax={tasks_max}",
         "RuntimeMaxSec=" + str(prazo),
         "KillMode=control-group",
         "OOMPolicy=kill",
@@ -355,7 +357,7 @@ def executar(
             and estado.get("MemoryMax") == str(memoria_max)
             and estado.get("MemoryHigh") == str(memoria_high)
             and estado.get("MemorySwapMax") == "0"
-            and estado.get("TasksMax") == str(TASKS_MAX),
+            and estado.get("TasksMax") == str(tasks_max),
             "limites-nao-conferidos",
             5,
         )
