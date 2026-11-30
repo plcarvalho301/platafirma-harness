@@ -1,0 +1,72 @@
+# Pipeline de teste da guarda da promoção (story #4512, peça 4420.p6).
+# Espelha o trecho subir-desenvolvimento -> guarda-promocao -> trocar de ciclo-da-release.md
+# sem alterar o .yaml real da promoção nem ligar bloqueio no caminho até o ar (Trava 1).
+versao_esquema: 2
+pipeline: guarda-promocao
+entra_por: ops
+parametros:
+  - nome: stack
+    tipo: texto
+    obrigatorio: true
+  - nome: sha
+    tipo: texto
+    obrigatorio: true
+tempo_maximo: 600
+cache_vereditos: nenhum
+instrucoes:
+  - id: subir-desenvolvimento
+    verbo: ops
+    ato: subir
+    substrato: "instancia:stack:{stack}"
+    args:
+      - instancia
+      - "stack:{stack}"
+      - --desenvolvimento
+    tempo_maximo: 300
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta:
+      verbo: ops
+      ato: derrubar
+      args:
+        - instancia
+        - "stack:{stack}"
+        - --desenvolvimento
+    guardas:
+      - id: guarda-promocao
+        verbo: ops
+        substrato: "release:{stack}:{sha}"
+        servico: "motor:harness:suite-de-testes"
+        reguas:
+          - gabarito:cobertura
+        args:
+          - arvore-da-release
+          - "release:{stack}:{sha}"
+        paciencia: 240
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+  - id: trocar
+    verbo: ops
+    ato: promover
+    substrato: "release:{stack}:{sha}"
+    args:
+      - arvore-da-release
+      - "release:{stack}:{sha}"
+    tempo_maximo: 300
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
