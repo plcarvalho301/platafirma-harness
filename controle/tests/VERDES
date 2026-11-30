@@ -63,3 +63,5 @@ testes/test_dts_1574_1576_1578.py | bin/busca bin/seg bin/_olaria/__main__.py li
 testes/test_lint_cadeia_de_fornecimento.py | bin/_lint/esteira_cadeia.py bin/_lint/esteira.py testes/fixtures/cadeia-de-fornecimento/**
 testes/test_dts_1577_1579_1581_1585.py | bin/seg bin/repo lib/seg_fichas.py lib/verificador/** registro/verbos/seg.yaml registro/verbos/tarefas.yaml registro/verbos/conferir.yaml registro/verbos/lint.yaml registro/porta.yaml registro/vista-alcance.yaml
 testes/test_dts_1589_1598_1602_1604.py | registro/porta.yaml registro/verbos/ops.yaml registro/verbos/acervo.yaml lib/fichas_operacionais.py lib/poda/** bin/_ops/** bin/_minuta/ler bin/_release/conferir/conferir.py bin/expediente
+testes/test_motor_listar_4570.py | bin/motor
+testes/test_busca_paridade_4570.py | bin/busca registro/porta.yaml registro/verbos/busca.yaml

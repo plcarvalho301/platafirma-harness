@@ -32,3 +32,15 @@ test_acervo_casa_release.py | bin/acervo bin/_acervo/casa lib/raizes.py
 # fora: test_dts_1577_1579_1581_1585.py — portão da chave harness em controle/tests/VERDES
 # fora: test_busca_universo.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dts_1589_1598_1602_1604.py — portão da chave harness em controle/tests/VERDES
+# fora: test_busca_catalogo_4488.py — portão da chave harness em controle/tests/VERDES
+# fora: test_busca_dts_1554_1555.py — portão da chave harness em controle/tests/VERDES
+# fora: test_cada_guarda_barra.py — portão da chave harness em controle/tests/VERDES
+# fora: test_dev_mudanca_componente.py — portão da chave harness em controle/tests/VERDES
+# fora: test_gabaritos_esteira.py — portão da chave harness em controle/tests/VERDES
+# fora: test_lint_cadeia_de_fornecimento.py — portão da chave harness em controle/tests/VERDES
+# fora: test_politica_0012.py — portão da chave harness em controle/tests/VERDES
+# fora: test_release_uv_porta_suite.py — portão da chave harness em controle/tests/VERDES
+# fora: test_verbo_ops.py — portão da chave harness em controle/tests/VERDES
+# fora: test_vista_alcance_permitido.py — portão da chave harness em controle/tests/VERDES
+# fora: test_motor_listar_4570.py — portão da chave harness em controle/tests/VERDES
+# fora: test_busca_paridade_4570.py — portão da chave harness em controle/tests/VERDES
