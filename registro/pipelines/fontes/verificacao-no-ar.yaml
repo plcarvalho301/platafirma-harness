@@ -1,0 +1,31 @@
+# Pipeline da automação de verificação no ar (story #4513, peça 4420.p10, regra 4420.r24).
+# Fica na bancada até autorização expressa do dono na homologação (Políticas 0004 e 0007).
+versao_esquema: 2
+pipeline: verificacao-no-ar
+entra_por: ops
+parametros:
+  - nome: repositorio
+    tipo: texto
+    obrigatorio: true
+  - nome: sha
+    tipo: texto
+    obrigatorio: true
+tempo_maximo: 900
+cache_vereditos: nenhum
+instrucoes:
+  - id: conferir-servico
+    verbo: release
+    ato: conferir
+    substrato: "release:{repositorio}:{sha}"
+    args:
+      - servico
+      - --json
+    tempo_maximo: 600
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
