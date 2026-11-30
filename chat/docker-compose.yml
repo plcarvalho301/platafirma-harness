@@ -1,13 +1,5 @@
 name: chat
 
-x-platafirma:
-  desenvolvimento:
-    # chat-synapse: exige cofre da instancia e egresso OIDC fora da rede interna.
-    # chat-recepcao: a sobreposicao da instancia monta :ro o diretorio legado da abertura
-    # removido no expurgo da casa nova (a imagem ainda e construida no ensaio de desenvolvimento).
-    fora: [chat-pg, chat-synapse, chat-recepcao]
-    redes_fora: [conhecimento]
-
 # Superficie de conversa: homeserver Matrix, banco
 # proprio e Application Service registrado. O que esta stack NAO faz e tao importante
 # quanto o que faz: nao fala com pf:msg (o chat e superficie, a malha continua sendo a
