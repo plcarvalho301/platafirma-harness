@@ -218,6 +218,15 @@ def extrair_arvore_limpa(
     if proc_co.returncode != 0:
         shutil.rmtree(tmp, ignore_errors=True)
         return None
+    sha_main_origem = _resolver_sha_main(origem)
+    if sha_main_origem:
+        subprocess.run(
+            ["git", "-C", str(tmp), "update-ref", "refs/remotes/origin/main", sha_main_origem],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
     return tmp, sha_full
 
 
