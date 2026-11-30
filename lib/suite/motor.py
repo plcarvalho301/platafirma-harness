@@ -176,15 +176,42 @@ def _apontamentos_paciencia(
     )
 
 
-def julgar_laudo(
+def _executar_jurado_cobertura_laudo(
+    jurado_cobertura: Any,
+    alvo_chave: str,
+    raiz: Path,
+    *,
+    prazo_s: float,
+    vereditos: Sequence[VereditoTeste],
+) -> VereditoTeste:
+    try:
+        if hasattr(jurado_cobertura, "julgar_cobertura") and callable(jurado_cobertura.julgar_cobertura):
+            return jurado_cobertura.julgar_cobertura(alvo_chave, raiz, prazo_s=prazo_s)
+        return jurado_cobertura(alvo_chave, raiz, prazo_s=prazo_s)
+    except ErroExecutorTestes as exc:
+        raise ErroLaudoSuite(
+            exc.saida,
+            exc.codigo,
+            exc.detalhe,
+            vereditos_parciais=vereditos,
+        ) from exc
+    except Exception as exc:
+        trad = _traduzir_erro_cobertura(exc, vereditos)
+        if trad is not None:
+            raise trad from exc
+        raise
+
+
+def julgar_laudo(  # noqa: PLR0913 -- parâmetros de injeção do laudo da suíte
     chaves_fichas: Sequence[str],
     arvore: str | Path,
     *,
     opcoes: OpcoesExecucaoTeste | None = None,
     jurado_fn: Callable[..., VereditoTeste] | None = None,
+    jurado_cobertura: Any | None = None,
     paciencia_s: float | None = None,
 ) -> LaudoSuite:
-    """Aciona o executor de testes para cada ficha em `chaves_fichas` e devolve o laudo."""
+    """Aciona o executor de testes e, quando informado, o jurado de cobertura, devolvendo o laudo."""
     cfg = opcoes or OpcoesExecucaoTeste()
     if cfg.prazo_s <= 0:
         raise ErroLaudoSuite(5, "tempo-esgotado", "prazo esgotado antes de iniciar a suíte de testes")
@@ -194,7 +221,7 @@ def julgar_laudo(
             "regua-incompativel",
             f"paciência ({paciencia_s}s) precisa ser positiva e ficar abaixo do tempo máximo ({cfg.prazo_s}s)",
         )
-    if not chaves_fichas:
+    if not chaves_fichas and jurado_cobertura is None:
         raise ErroLaudoSuite(1, "regua-inexistente", "nenhuma ficha de teste informada à suíte")
 
     raiz = Path(arvore).resolve()
@@ -243,6 +270,30 @@ def julgar_laudo(
         ):
             paciencia_esgotada = True
             break
+
+    if jurado_cobertura is not None and not paciencia_esgotada:
+        agora = time.monotonic()
+        resta_prazo = fim_prazo - agora
+        if resta_prazo <= 0:
+            raise ErroLaudoSuite(
+                5,
+                "tempo-esgotado",
+                "prazo esgotado antes do jurado de cobertura",
+                vereditos_parciais=vereditos,
+            )
+        if fim_paciencia is not None and agora >= fim_paciencia:
+            paciencia_esgotada = True
+        else:
+            veredito_cob = _executar_jurado_cobertura_laudo(
+                jurado_cobertura,
+                alvo_chave,
+                raiz,
+                prazo_s=resta_prazo,
+                vereditos=vereditos,
+            )
+            vereditos.append(veredito_cob)
+            if fim_paciencia is not None and time.monotonic() >= fim_paciencia:
+                paciencia_esgotada = True
 
     if paciencia_esgotada:
         mais_lentos = _top_casos_mais_lentos(vereditos)

@@ -45,6 +45,7 @@ def _reconstruir_veredito_teste(bruto: Mapping[str, Any]) -> VereditoTeste:
         for a in (bruto.get("apontamentos") or ())
         if isinstance(a, Mapping)
     )
+    marca_catraca = _reconstruir_marca_catraca(bruto.get("marca_catraca"))
     return VereditoTeste(
         alvo=str(bruto.get("alvo") or ""),
         quesito=str(bruto.get("quesito") or ""),
@@ -56,6 +57,7 @@ def _reconstruir_veredito_teste(bruto: Mapping[str, Any]) -> VereditoTeste:
         versao_servico=str(bruto.get("versao_servico") or ""),
         casos_total=int(bruto.get("casos_total") or 0),
         casos_quarentena=int(bruto.get("casos_quarentena") or 0),
+        marca_catraca=marca_catraca,
     )
 
 
@@ -106,6 +108,7 @@ def _converter_laudo_em_veredito(
                 quesito=vt.quesito,
                 motor=vt.motor,
                 versao_servico=vt.versao_servico,
+                marca_catraca=vt.marca_catraca,
             )
         )
 
@@ -146,15 +149,59 @@ def _converter_laudo_em_veredito(
 
 
 def _reconstruir_marca_catraca(bruto: Any) -> MarcaCatraca | None:
+    if bruto is None:
+        return None
     if not isinstance(bruto, Mapping):
-        return None
-    data_fim = str(bruto.get("data_fim") or "").strip()
-    itens_raw = bruto.get("itens") or ()
-    if not data_fim or not isinstance(itens_raw, (list, tuple)):
-        return None
-    itens = tuple(str(it) for it in itens_raw if str(it).strip())
+        raise Recusa(
+            SAIDA_DEPENDENCIA,
+            "dependencia-sem-resposta",
+            onde="suite-de-testes",
+            recebido=str(bruto),
+            regra=REGRA_DELEGACAO_SUITE,
+            cura="marca_catraca mal formada no payload da suíte (esperado objeto com itens e data_fim ISO)",
+        )
+    data_fim_raw = bruto.get("data_fim")
+    if not isinstance(data_fim_raw, str) or not data_fim_raw.strip():
+        raise Recusa(
+            SAIDA_DEPENDENCIA,
+            "dependencia-sem-resposta",
+            onde="suite-de-testes",
+            recebido=str(bruto),
+            regra=REGRA_DELEGACAO_SUITE,
+            cura="marca_catraca sem data_fim em texto ISO no payload da suíte",
+        )
+    data_fim = data_fim_raw.strip()
+    try:
+        date.fromisoformat(data_fim)
+    except ValueError as exc:
+        raise Recusa(
+            SAIDA_DEPENDENCIA,
+            "dependencia-sem-resposta",
+            onde="suite-de-testes",
+            recebido=data_fim,
+            regra=REGRA_DELEGACAO_SUITE,
+            cura="marca_catraca com data_fim fora do formato ISO AAAA-MM-DD",
+        ) from exc
+    itens_raw = bruto.get("itens")
+    if not isinstance(itens_raw, (list, tuple)):
+        raise Recusa(
+            SAIDA_DEPENDENCIA,
+            "dependencia-sem-resposta",
+            onde="suite-de-testes",
+            recebido=str(bruto),
+            regra=REGRA_DELEGACAO_SUITE,
+            cura="marca_catraca com campo itens não iterável no payload da suíte",
+        )
+    itens = tuple(str(it).strip() for it in itens_raw if str(it).strip())
     if not itens:
-        return None
+        raise Recusa(
+            SAIDA_DEPENDENCIA,
+            "dependencia-sem-resposta",
+            onde="suite-de-testes",
+            recebido=str(bruto),
+            regra=REGRA_DELEGACAO_SUITE,
+            cura="marca_catraca sem itens válidos no payload da suíte",
+        )
     return MarcaCatraca(itens=itens, data_fim=data_fim)
 
 

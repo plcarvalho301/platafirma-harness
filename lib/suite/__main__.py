@@ -58,6 +58,9 @@ def _veredito_como_dict(v: Any) -> dict[str, Any]:
         dados["motivo_sem_reuso"] = v.motivo_sem_reuso
     if getattr(v, "contexto", ""):
         dados["contexto"] = v.contexto
+    marca = getattr(v, "marca_catraca", None)
+    if marca is not None and hasattr(marca, "como_dict"):
+        dados["marca_catraca"] = marca.como_dict()
     return dados
 
 
@@ -81,17 +84,64 @@ def _carregar_executor_duble_env() -> Any:
     return _com_atraso
 
 
+def _construir_jurado_cobertura_cli(regua_cobertura: str) -> Any:
+    from suite.executor import ApontamentoTeste, VereditoTeste
+    from suite.motor import _importar_servico_lint
+
+    class _JuradoCoberturaCli:
+        def julgar_cobertura(self, alvo: str, arvore: Path, *, prazo_s: float) -> VereditoTeste:
+            servico = _importar_servico_lint()
+            partes = alvo.split(":")
+            familia = partes[1] if len(partes) >= 2 and partes[0] in ("release", "repositorio") else arvore.name
+            sha = partes[2] if len(partes) >= 3 and partes[0] == "release" else ""
+            alvo_lint = servico.AlvoLint(
+                chave=alvo,
+                raiz=arvore,
+                versao=sha or arvore.name,
+                familia=familia,
+                sha=sha or arvore.name,
+            )
+            vl = servico.julgar([regua_cobertura], [alvo_lint], prazo_s=prazo_s)[0]
+            aponts = tuple(
+                ApontamentoTeste(
+                    item=a.item,
+                    alvo=a.alvo,
+                    lugar=a.lugar,
+                    exigencia=a.exigencia,
+                    severidade=a.severidade,
+                    cura=a.cura,
+                )
+                for a in vl.apontamentos
+            )
+            return VereditoTeste(
+                alvo=vl.alvo,
+                quesito=regua_cobertura,
+                resultado=vl.resultado,
+                constatacao=vl.constatacao,
+                modo=vl.modo,
+                apontamentos=aponts,
+                motor=vl.motor,
+                versao_servico=vl.versao_servico,
+                chave=vl.chave,
+                contexto=vl.contexto,
+                marca_catraca=vl.marca_catraca,
+            )
+
+    return _JuradoCoberturaCli()
+
+
 def main_laudo(argv: Sequence[str]) -> int:
-    """Executa `suite laudo <chave>... --arvore <caminho> [--alvo <alvo>] [--prazo <s>] --json`."""
+    """Executa `suite laudo [<chave>...] --arvore <caminho> [--cobertura [regua]] [--alvo <alvo>] [--prazo <s>] --json`."""
     from suite.executor import OpcoesExecucaoTeste
     from suite.motor import ErroLaudoSuite, julgar_laudo
 
     parser = argparse.ArgumentParser(prog="suite laudo", add_help=False)
-    parser.add_argument("chaves", nargs="+")
+    parser.add_argument("chaves", nargs="*")
     parser.add_argument("--arvore", required=True)
     parser.add_argument("--alvo", default="")
     parser.add_argument("--prazo", type=float, default=PRAZO_PADRAO_LAUDO_S)
     parser.add_argument("--paciencia", default=None)
+    parser.add_argument("--cobertura", nargs="?", const="gabarito:cobertura", default=None)
     parser.add_argument("--json", action="store_true", dest="como_json")
     try:
         ns = parser.parse_args(list(argv))
@@ -101,6 +151,10 @@ def main_laudo(argv: Sequence[str]) -> int:
 
     if not ns.como_json:
         sys.stderr.write("suite laudo: informe --json\n")
+        return SAIDA_USO
+
+    if not ns.chaves and not ns.cobertura:
+        sys.stderr.write(USO)
         return SAIDA_USO
 
     paciencia_s, erro_paciencia = _parsear_paciencia(ns.paciencia)
@@ -114,10 +168,17 @@ def main_laudo(argv: Sequence[str]) -> int:
         prazo_s=float(ns.prazo),
         ficha_confirmada=True,
     )
+    jurado_cob = _construir_jurado_cobertura_cli(str(ns.cobertura)) if ns.cobertura else None
     try:
-        laudo = julgar_laudo(ns.chaves, Path(ns.arvore), opcoes=opcoes, paciencia_s=paciencia_s)
+        laudo = julgar_laudo(
+            ns.chaves,
+            Path(ns.arvore),
+            opcoes=opcoes,
+            jurado_cobertura=jurado_cob,
+            paciencia_s=paciencia_s,
+        )
     except ErroLaudoSuite as exc:
-        return _escrever_erro_laudo(exc, ns.chaves)
+        return _escrever_erro_laudo(exc, ns.chaves or ([str(ns.cobertura)] if ns.cobertura else []))
 
     corpo = _laudo_como_dict(laudo)
     sys.stdout.write(json.dumps(corpo, ensure_ascii=False) + "\n")

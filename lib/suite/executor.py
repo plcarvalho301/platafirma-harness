@@ -100,6 +100,7 @@ class VereditoTeste:
     contexto: str = ""
     paciencia_esgotada: bool = False
     duracoes_casos: tuple[tuple[str, float], ...] = ()
+    marca_catraca: Any | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,7 +265,7 @@ def _gravar_veredito_contexto(veredito: VereditoTeste, opcoes: OpcoesExecucaoTes
         modo=veredito.modo,
         apontamentos=aponts_contrato,
         nao_julgados=(),
-        marca_catraca=None,
+        marca_catraca=veredito.marca_catraca,
         sessao=sessao,
         sujeito=sujeito,
         metodo=veredito.metodo,
@@ -300,6 +301,7 @@ def _gravar_veredito_contexto(veredito: VereditoTeste, opcoes: OpcoesExecucaoTes
         contexto=estado_ctx,
         paciencia_esgotada=veredito.paciencia_esgotada,
         duracoes_casos=veredito.duracoes_casos,
+        marca_catraca=veredito.marca_catraca,
     )
 
 

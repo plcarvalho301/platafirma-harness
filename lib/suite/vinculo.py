@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 _RE_COMENTARIO = re.compile(r"^\s*(?:#|//)\s*(.*?)\s*$")
-_RE_CAMPO_CABECALHO = re.compile(r"^(componente|verifica)\s*:\s*(.+?)\s*$", re.IGNORECASE)
+_RE_CAMPO_CABECALHO = re.compile(r"^(sobre|componente|verifica)\s*:\s*(.+?)\s*$", re.IGNORECASE)
 _RE_MARCA_LINHA = re.compile(r"^\s*(?:#|//)\s*(exige|incidente)\s*:\s*(.+?)\s*$", re.IGNORECASE)
 _RE_CASO_SH = re.compile(r"^\s*(?:function\s+)?(test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test)\s*\(\s*\)")
 _RE_CASO_JS = re.compile(r"""^\s*(?:test|it)\s*\(\s*['"`]([^'"`]+)['"`]""")
@@ -106,6 +106,8 @@ def deduzir_papel(componente: str | None, verifica: str | None) -> str | None:
     if componente is None:
         return None
     if verifica is None:
+        if componente.strip().lower().startswith(("stack:", "servico:")):
+            return "teste-de-composicao"
         return "teste-de-comportamento"
     alvo = verifica.strip().lower()
     if alvo.startswith(PREFIXOS_REGRA):
@@ -122,7 +124,7 @@ def deduzir_classe(componente: str | None, verifica: str | None) -> str | None:
 
 
 def ler_cabecalho(texto: str) -> tuple[str | None, str | None]:
-    """Lê `componente:` e `verifica:` do bloco inicial de comentários do arquivo."""
+    """Lê `sobre:` (ou `componente:`) e `verifica:` do bloco inicial de comentários do arquivo."""
     componente_bruto: str | None = None
     verifica: str | None = None
     iniciou_comentarios = False
@@ -144,7 +146,7 @@ def ler_cabecalho(texto: str) -> tuple[str | None, str | None]:
             continue
         chave = m_campo.group(1).lower()
         valor = m_campo.group(2).strip()
-        if chave == "componente" and componente_bruto is None:
+        if chave in ("sobre", "componente") and componente_bruto is None:
             componente_bruto = valor
         elif chave == "verifica" and verifica is None:
             verifica = valor
