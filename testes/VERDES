@@ -15,7 +15,6 @@ test_acervo_atos_classificar.py | bin/acervo bin/_acervo/** bin/curar bin/ingeri
 test_acervo_consultar.py | bin/acervo bin/_acervo/**
 test_acervo_casa_release.py | bin/acervo bin/_acervo/casa lib/raizes.py
 # fora: test_fronteira_tres_stacks.py — portão da chave harness em controle/tests/VERDES
-# fora: test_implantacao_desenvolvimento.py — portão da chave harness em controle/tests/VERDES
 # fora: test_verbo_dev.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dev_bancada.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dev_caminho.py — portão da chave harness em controle/tests/VERDES
