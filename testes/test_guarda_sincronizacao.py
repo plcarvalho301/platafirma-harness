@@ -361,8 +361,8 @@ def _instalar_acervo_cobertura(tmp_path: Path) -> Path:
     return script
 
 
-def _garantir_python_porta(tmp_path: Path, py_porta: Path) -> Path:
-    """Devolve `py_porta` se já importa `mcp.types`; em venv isolado do harness, embrulha com stub mínimo."""
+def _preparar_core_para_python(tmp_path: Path, porta_dir: Path, py_porta: Path) -> Path:
+    """Usa `porta_dir` direto se `py_porta` já importa `mcp.types`; senão cria espelho com stub mínimo."""
     sonda = subprocess.run(
         [str(py_porta), "-c", "import anyio; from mcp import types; from mcp.server.fastmcp import FastMCP"],
         capture_output=True,
@@ -371,27 +371,22 @@ def _garantir_python_porta(tmp_path: Path, py_porta: Path) -> Path:
         check=False,
     )
     if sonda.returncode == 0:
-        return py_porta
+        return porta_dir
 
-    stub_dir = tmp_path / "stub_porta_deps"
-    (stub_dir / "mcp" / "server").mkdir(parents=True, exist_ok=True)
-    (stub_dir / "mcp" / "__init__.py").write_text("from . import types\n", encoding="utf-8")
-    (stub_dir / "mcp" / "types.py").write_text("class CallToolResult:\n    pass\n", encoding="utf-8")
-    (stub_dir / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
-    (stub_dir / "mcp" / "server" / "fastmcp.py").write_text("class FastMCP:\n    pass\n", encoding="utf-8")
-    (stub_dir / "anyio.py").write_text("pass\n", encoding="utf-8")
-
-    wrapper = tmp_path / "bin_sys" / "python_porta"
-    _instalar_script(
-        wrapper,
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        f"stub = {str(stub_dir)!r}\n"
-        "pp = os.environ.get('PYTHONPATH', '')\n"
-        "os.environ['PYTHONPATH'] = f'{pp}:{stub}' if pp else stub\n"
-        f"os.execv({str(py_porta)!r}, [{str(py_porta)!r}, *sys.argv[1:]])\n",
-    )
-    return wrapper
+    core_teste = tmp_path / "core_teste"
+    core_teste.mkdir(parents=True, exist_ok=True)
+    for entrada in porta_dir.iterdir():
+        destino = core_teste / entrada.name
+        if not destino.exists() and not destino.is_symlink():
+            destino.symlink_to(entrada)
+    (core_teste / "mcp" / "server").mkdir(parents=True, exist_ok=True)
+    (core_teste / "mcp" / "__init__.py").write_text("from . import types\n", encoding="utf-8")
+    (core_teste / "mcp" / "types.py").write_text("class CallToolResult:\n    pass\n", encoding="utf-8")
+    (core_teste / "mcp" / "server" / "__init__.py").write_text("", encoding="utf-8")
+    (core_teste / "mcp" / "server" / "fastmcp.py").write_text("class FastMCP:\n    pass\n", encoding="utf-8")
+    if not (core_teste / "anyio.py").exists():
+        (core_teste / "anyio.py").write_text("pass\n", encoding="utf-8")
+    return core_teste
 
 
 def _instalar_shim_systemd_se_necessario(tmp_path: Path) -> Path | None:
@@ -485,8 +480,8 @@ def _despachar_guarda(
     paciencia_s: float = 5.0,
     executor_mudo: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, Any]], Path, str]:
-    release_dir, porta_dir, py_porta_base = _resolver_release_e_porta()
-    py_porta = _garantir_python_porta(tmp_path, py_porta_base)
+    release_dir, porta_dir_real, py_porta = _resolver_release_e_porta()
+    porta_dir = _preparar_core_para_python(tmp_path, porta_dir_real, py_porta)
     repo_dir, sha_main, sha_head = _criar_repo_git_candidato(
         tmp_path,
         caminho_alterado=caminho_alterado,
