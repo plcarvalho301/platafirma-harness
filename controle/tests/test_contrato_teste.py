@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-TESTE_BIN = Path(__file__).resolve().parents[2] / "bin" / "teste"
+TESTE_BIN = Path(__file__).resolve().parents[2] / "bin" / "_ops" / "_teste_portao.sh"
 IDENT = {
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@t",

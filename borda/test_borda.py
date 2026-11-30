@@ -28,9 +28,9 @@ def test_a_casca_alcanca_dos_tres_verbos_reais_so_o_ato_do_mecanismo():
     """#3899: as tres leituras da casca (arq:0124 §3) saem do cabeçalho real de cada verbo, pela chave
     `mecanismo:`, e nenhum deles põe a casca em `face:`."""
     bin_ = AQUI.parent / "bin"
-    assert borda.Face("casca", verbo=str(bin_ / "release")).atos() == {"telas": {"leitura"}}
+    assert borda.Face("casca", verbo=str(bin_ / "ops")).atos() == {"listar": {"leitura"}}
     assert borda.Face("casca", verbo=str(bin_ / "tarefas")).atos() == {"espera-dono": {"leitura"}}
-    for verbo in ("preferencia", "release", "tarefas"):
+    for verbo in ("ops", "preferencia", "tarefas"):
         texto = (bin_ / verbo).read_text(encoding="utf-8")
         assert "casca" not in borda.ler_cabecalho(texto), verbo
 
@@ -62,7 +62,7 @@ def test_a_configuracao_da_borda_da_casca_sobe_do_ambiente_da_instancia():
            "BORDA_ORIGENS": "https://tarefas.exemplo.org", "BORDA_LOGIN_MAX_S": "0"}
     app = borda.criar_app(env)
     assert list(app.faces) == ["casca"] and app.login_max_s == 0
-    assert [Path(f.verbo).name for f in app.faces["casca"]] == ["preferencia", "release", "tarefas"]
+    assert [Path(f.verbo).name for f in app.faces["casca"]] == ["ops", "preferencia", "tarefas"]
     assert asyncio.run(borda._chamar(app, "GET", borda.ROTA_DO_TEMA, {}))[0] == 401
 
 
@@ -100,7 +100,7 @@ def test_o_compose_liga_cada_instancia_a_declaracao_das_telas_e_as_tres_leituras
         # as faces saem do registro da porta (#4117); BORDA_FACES saiu do compose
         assert "BORDA_FACES" not in env and "/current/harness/registro/porta.yaml" in env["BORDA_REGISTRO"], nome
         app = borda.criar_app({"BORDA_REGISTRO": str(REGISTRO), "BORDA_FACES_ATENDE": env["BORDA_FACES_ATENDE"]})
-        assert [Path(f.verbo).name for f in app.faces["casca"]] == ["preferencia", "release", "tarefas"], nome
+        assert [Path(f.verbo).name for f in app.faces["casca"]] == ["ops", "preferencia", "tarefas"], nome
         faces[nome] = sorted(app.faces)
     assert faces == {"borda": ["casca", "motor"], "borda-casca-rastreador": ["casca"],
                      "borda-casca-site": ["casca"]}, "o cubo atende a face motor e a casca; as outras so a casca"
@@ -166,7 +166,7 @@ def test_as_faces_do_cubo_saem_do_registro_da_porta():
     motor = sorted((Path(f.verbo).name, f.instancia, sorted(f.sem_instancia)) for f in app.faces["motor"])
     assert motor == [("fila", None, []), ("motor", "rag", ["listar"])]
     assert {Path(f.verbo).parent for fs in app.faces.values() for f in fs} == {AQUI.parent / "bin"}
-    assert sorted(Path(f.verbo).name for f in app.faces["casca"]) == ["preferencia", "release", "tarefas"]
+    assert sorted(Path(f.verbo).name for f in app.faces["casca"]) == ["ops", "preferencia", "tarefas"]
     assert borda.criar_app({"BORDA_REGISTRO": str(REGISTRO), "BORDA_FACES_ATENDE": "casca"}).faces.keys() == {"casca"}
 
 

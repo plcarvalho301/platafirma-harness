@@ -1,5 +1,5 @@
 verbo: teste
-resumo: roda a suíte do repositório
+resumo: verbo encerrado (todos os atos saem 2 apontando ops verificar, busca ou dev)
 
 operacoes:
   - nome: rodar

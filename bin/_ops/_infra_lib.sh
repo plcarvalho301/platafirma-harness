@@ -2,7 +2,7 @@
 # infra — OPERA o serviço e a máquina em que ele roda
 # capacidade: operacao
 # dono: ti
-# componente: docker, systemd --user, cron
+# componente: componente:verbo-ops
 # use para: SEMPRE que for subir, reiniciar, derrubar ou remover serviço, «reinicia a unit», «sobe a stack»; construir e baixar imagem; alterar configuração; fazer backup; limpar disco; logs do contêiner, cron, VRAM e disco, «os logs do contêiner», «quanto de VRAM está ocupado?»
 # atos: estado (leitura, operacao), saude (leitura, operacao), logs (leitura, operacao), restart (escrita, operacao), remover (escrita, operacao), unit-env (escrita, operacao), cache (escrita, operacao), imagens (leitura, operacao), hardware (leitura, operacao), limites (leitura, operacao), gpu (leitura, operacao), backup (leitura, operacao), up (escrita, operacao), down (escrita, operacao), ps (leitura, operacao), config (leitura, operacao), pull (escrita, operacao), build (escrita, operacao), testar (escrita, operacao), limpeza (escrita, operacao), agenda (escrita, operacao), units (escrita, operacao), ambiente (escrita, operacao), ingress (escrita, operacao), sobreposicao (escrita, operacao), medir (leitura, operacao), pecas (leitura, operacao), rodar (escrita, operacao)
 # forma: log
@@ -1785,7 +1785,7 @@ sobreposicao() {
   fi
   rm -f -- "$arq" || { printf 'infra: erro: rm de %s falhou (a cópia ficou em %s)\n' "$arq" "$copia" >&2; exit 3; }
   printf 'removida: %s (cópia guardada em %s, pedida por %s)\n' "$arq" "$copia" "$PF_SUJEITO"
-  printf 'a stack no ar não foi tocada; o efeito entra no próximo: infra up %s -d\n' "$stack"
+  printf 'a stack no ar não foi tocada; o efeito entra no próximo: ops subir %s -d\n' "$stack"
 }
 
 # limites: o teto de processos e threads da conta e a memória, lidos juntos, para medir
@@ -1881,17 +1881,15 @@ infra_variante_pendente() {
   local cmd="$1"
   shift
   case "$cmd" in
-    cache)        ops_variante_executar_pendente infra cache _infra_cache "$@" ;;
-    backup)       ops_variante_executar_pendente infra backup backup "$@" ;;
-    unit-env)     ops_variante_executar_pendente infra unit-env unit_env "$@" ;;
-    instalar)     ops_variante_executar_pendente infra instalar instalar "$@" ;;
-    pull|build)   ops_variante_executar_pendente infra "$cmd" cmd_stack "$cmd" "$@" ;;
-    agenda)       ops_variante_executar_pendente infra agenda cmd_agenda "$@" ;;
-    units)        ops_variante_executar_pendente infra units cmd_units "$@" ;;
-    ambiente)     ops_variante_executar_pendente infra ambiente cmd_ambiente "$@" ;;
-    ingress)      ops_variante_executar_pendente infra ingress ingress "$@" ;;
-    sobreposicao) ops_variante_executar_pendente infra sobreposicao sobreposicao "$@" ;;
-    rodar)        ops_variante_executar_pendente infra rodar _infra_rodar "$@" ;;
+    cache)        ops_variante_executar_com_destino infra cache "ops ler telemetria cache (story própria)" _infra_cache "$@" ;;
+    backup)       ops_variante_executar_com_destino infra backup "ops respaldar (story própria)" backup "$@" ;;
+    unit-env)     ops_variante_executar_com_destino infra unit-env "ops aplicar / ops ler instancia (story própria)" unit_env "$@" ;;
+    agenda)       ops_variante_executar_com_destino infra agenda "ops aplicar agenda (story própria)" cmd_agenda "$@" ;;
+    units)        ops_variante_executar_com_destino infra units "ops aplicar units (story própria)" cmd_units "$@" ;;
+    ambiente)     ops_variante_executar_com_destino infra ambiente "ops aplicar ambiente (story própria)" cmd_ambiente "$@" ;;
+    ingress)      ops_variante_executar_com_destino infra ingress "ops aplicar ingress (story própria)" ingress "$@" ;;
+    sobreposicao) ops_variante_executar_com_destino infra sobreposicao "ops limpar instancia sobreposicao (story própria)" sobreposicao "$@" ;;
+    rodar)        ops_variante_executar_com_destino infra rodar "verbo próprio da peça (verbo:ops §infra-rodar)" _infra_rodar "$@" ;;
   esac
 }
 

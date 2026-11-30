@@ -1,5 +1,5 @@
 verbo: infra
-resumo: opera o serviço e a máquina em que ele roda
+resumo: variante em encerramento de ops (atos cobertos e sem sucessor saem 2 apontando ops)
 
 operacoes:
   - nome: estado

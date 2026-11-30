@@ -364,7 +364,7 @@ exigir_de_pe() {
   done < <(jq -r --arg s "$STACK" '.stacks[$s].reversao.exige // empty | if type == "array" then .[] else . end' <<<"$TOPO_JSON")
   [ "${#falta[@]}" -eq 0 ] || {
     echo "recusa: \"$STACK\" exige de pe: ${falta[*]} (nenhum conteiner rodando no projeto compose dela)." >&2
-    echo "        suba a exigida antes (release promover <familia> ou infra up <stack>) e repita." >&2
+    echo "        suba a exigida antes (ops promover arvore-da-release release:<familia>:<sha> ou ops subir <stack>) e repita." >&2
     exit 1; }
 }
 

@@ -178,6 +178,10 @@ def _roda_bin(binario, *args, path_dir, checa_exit=None, env_extra=None):
 
 
 def _roda(*args, path_dir, checa_exit=None, env_extra=None):
+    if args and args[0] == "estado" and not any(a in ("--ajuda", "--help", "-h") for a in args):
+        return _roda_bin(OPS, "listar", "instancia", *args[1:], path_dir=path_dir, checa_exit=checa_exit, env_extra=env_extra)
+    if args and args[0] == "saude" and not any(a in ("--ajuda", "--help", "-h") for a in args):
+        return _roda_bin(OPS, "ler", "instancia", "saude", *args[1:], path_dir=path_dir, checa_exit=checa_exit, env_extra=env_extra)
     return _roda_bin(INFRA, *args, path_dir=path_dir, checa_exit=checa_exit, env_extra=env_extra)
 
 
@@ -530,14 +534,14 @@ def _roda_arvore(raiz, *args, env_extra=None, checa_exit=None):
 def test_up_sem_ajudante_dependencia_ausente_exit_3(arvore):
     # ato de leitura (ps) na mesma família de compose: nem chega a pedir identidade —
     # prova a dependência isolada do resto da regra (arq:0110 §4: dependência = 3).
-    r = _roda_arvore(arvore, "ps", "minha-stack", checa_exit=3)
+    r = _roda_arvore_bin(arvore, "ops", "ler", "instancia", "ps", "minha-stack", checa_exit=3)
     assert "dependência" in r.stderr
     assert "bin/_release/stack" in r.stderr
 
 
 def test_ps_alvo_inexistente_propaga_exit_1(arvore):
     _stub(arvore / "bin" / "_release", "stack", FAKE_STACK)
-    r = _roda_arvore(arvore, "ps", "nao-existe", checa_exit=1)
+    r = _roda_arvore_bin(arvore, "ops", "ler", "instancia", "ps", "nao-existe", checa_exit=1)
     assert "STACK_ARGS: [compose] [nao-existe] [ps]" in r.stdout
 
 
@@ -552,8 +556,6 @@ def test_up_sem_pf_sujeito_exit_3(arvore):
     [
         ("ops", "subir", "up"),
         ("ops", "derrubar", "down"),
-        ("infra", "build", "build"),
-        ("infra", "pull", "pull"),
     ],
 )
 def test_stack_mutacao_chama_ajudante_com_args_certos(arvore, bin_alvo, ato, acao):
@@ -566,7 +568,7 @@ def test_stack_mutacao_chama_ajudante_com_args_certos(arvore, bin_alvo, ato, aca
 def test_ps_config_nao_exigem_pf_sujeito(arvore):
     _stub(arvore / "bin" / "_release", "stack", FAKE_STACK)
     for acao in ("ps", "config"):
-        r = _roda_arvore(arvore, acao, "minha-stack", checa_exit=0)
+        r = _roda_arvore_bin(arvore, "ops", "ler", "instancia", acao, "minha-stack", checa_exit=0)
         assert f"[{acao}]" in r.stdout
 
 
@@ -681,9 +683,9 @@ def test_rodar_repassa_help_apos_duplo_traco(arvore):
                     encoding="utf-8")
     alvo.chmod(0o755)
     for flag in ("--help", "--ajuda"):
-        r = _roda_arvore(arvore, "rodar", "p", "--", flag,
+        r = _roda_arvore(arvore, "rodar", "diagrama", "--", flag,
                          env_extra={"PF_SUJEITO": "ti"}, checa_exit=0)
-        assert f"RODAR_ARGS: ['rodar', 'p', '--', '{flag}']" in r.stdout
+        assert f"RODAR_ARGS: ['rodar', 'diagrama', '--', '{flag}']" in r.stdout
     r_uso = _roda_arvore(arvore, "rodar", "--ajuda", checa_exit=0)
     assert "uso: infra rodar" in r_uso.stdout
 

@@ -140,7 +140,7 @@ PY
       return 0
     fi
     if [ "$como_json" -eq 1 ]; then
-      "$py" - "$fam" "$termo_rotulo" <<'PY' <<<"$out"
+      "$py" -c '
 import json, sys
 linhas = [l for l in sys.stdin.read().splitlines() if l]
 ocorr = []
@@ -155,7 +155,7 @@ for l in linhas:
     else:
         ocorr.append({"linha_crua": l})
 print(json.dumps({"familia": sys.argv[1], "termo": sys.argv[2], "ocorrencias": ocorr, "total": len(ocorr)}, ensure_ascii=False))
-PY
+' "$fam" "$termo_rotulo" <<<"$out"
     else
       printf '%s\n' "$out"
     fi

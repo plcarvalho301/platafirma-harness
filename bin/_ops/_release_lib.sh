@@ -1100,7 +1100,7 @@ exigir_descende_de_main() {  # $1=repo(familia do espelho) $2=sha $3=ato $4=alvo
     return 4
   fi
   printf 'release: recusa: %s não descende de origin/main — produção é checkout de origin/main\n' "${sha:0:7}" >&2
-  printf 'caminho: release %s %s <sha|tag de main>  ·  release estado %s diz o que está no ar\n' "$ato" "$alvo" "$alvo" >&2
+  printf 'caminho: ops %s arvore-da-release release:%s:<sha>  ·  ops listar arvore-da-release release diz o que está no ar\n' "$ato" "$alvo" >&2
   return 4
 }
 
@@ -1622,7 +1622,7 @@ reiniciar_porta() {
     systemctl --user daemon-reload >/dev/null 2>&1 || true
   fi
   if [ "${PF_RELEASE_PORTA:-1}" != "1" ]; then
-    printf 'porta:     restart desligado (PF_RELEASE_PORTA=0) — reinicie com: infra restart porta\n'
+    printf 'porta:     restart desligado (PF_RELEASE_PORTA=0) — reinicie com: ops reiniciar porta\n'
     return 0
   fi
   local ops_bin out rc=0
@@ -1663,7 +1663,7 @@ reiniciar_porta() {
     } > "$PONTOS/.porta.reinicio_pendente"
     printf 'porta:     %s\n' "$(tail -n 1 <<<"$out")"
   else
-    printf 'porta:     AVISO — infra restart porta saiu %s: %s\n' "$rc" "$(tail -n 1 <<<"$out")" >&2
+    printf 'porta:     AVISO — ops reiniciar porta saiu %s: %s\n' "$rc" "$(tail -n 1 <<<"$out")" >&2
   fi
   return 0
 }
@@ -2156,7 +2156,7 @@ abrir_log_promover() {  # $1=repo
 }
 
 resumo_promover_term() {
-  printf 'release: aviso — processo interrompido por reinício da porta (SIGTERM); conferir com: release estado; repetir é seguro\n' >&2
+  printf 'release: aviso — processo interrompido por reinício da porta (SIGTERM); conferir com: ops listar arvore-da-release release; repetir é seguro\n' >&2
   resumo_promover 143
 }
 
@@ -2421,6 +2421,9 @@ cmd_promover() {
     apurar_stacks_pendentes "$repo" "$sha"
     ler_etapa_pendente "$repo" "$sha"
     if [ "${#STACKS_PENDENTES[@]}" -eq 0 ] && [ -z "$ETAPA_PENDENTE" ]; then
+      if [ "$repo" = "platafirma-leitor-escritor" ]; then
+        reiniciar_porta "$repo" "$sha"
+      fi
       printf 'já no ar:  %s current → %s — nada a mover\n' "$repo" "${sha:0:7}"
       exit 1
     fi
@@ -2479,7 +2482,7 @@ cmd_promover() {
     local rc_card_ret=0
     estagio_card "$repo" "$atual_ret" "$sha" || rc_card_ret=$?
     registrar_deploy_no_rastreador "$repo" "$atual_ret" "$sha" || true
-    expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: release expurgar\n' >&2
+    expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
     limpar_etapa_pendente "$repo"
     reiniciar_porta "$repo" "$sha"
     printf '%s\n' "$sha"
@@ -2608,7 +2611,7 @@ cmd_promover() {
   estagio_card "$repo" "$atual" "$sha" || rc_card=$?
   [ "$rc_card" -eq 0 ] || printf 'card:      AVISO — estágio 4 saiu %s; código no ar em %s, mova o card à mão\n' "$rc_card" "${sha:0:7}" >&2
   registrar_deploy_no_rastreador "$repo" "$atual" "$sha" || true
-  expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: release expurgar\n' >&2
+  expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
   limpar_etapa_pendente "$repo"
   reiniciar_porta "$repo" "$sha"
   printf '%s\n' "$sha"
@@ -2673,7 +2676,7 @@ entrar_na_fila_de_promocao() {  # $1=ato ; resto = args do ato
   esperar_reinicio_pendente_porta
 }
 
-# DT 1199: o promover do core agenda `infra restart porta` destacado para 5 s depois e sai,
+# DT 1199: o promover do core agenda `ops reiniciar porta` destacado para 5 s depois e sai,
 # soltando o flock antes de o reinício acontecer. A promoção seguinte espera o reinício
 # concluir antes de tocar o current, evitando morrer com SIGTERM (143) no meio do caminho.
 esperar_reinicio_pendente_porta() {

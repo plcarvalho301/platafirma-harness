@@ -131,12 +131,12 @@ verbos:
       motor: {}
   infra:
     descricao: >-
-      variante de transição do verbo ops para operação de host (leituras avisam o sucessor; up,
-      down, restart, limpeza e remover saem 2 apontando ops; atos ainda sem par em ops seguem
-      com aviso) · use para: compatibilidade de leitura e atos sem par em ops (backup, agenda,
-      unit-env, ingress, sobreposicao, cache, pull, build, rodar); prefira ops · atos: estado,
-      saude, logs, restart, remover, unit-env, cache, hardware, limites, gpu, backup, up, down,
-      ps, config, pull, build, limpeza, agenda, units, ingress, medir, pecas, rodar
+      variante de transição do verbo ops em encerramento (4420.r31: leituras e escritas cobertas,
+      pull, build, instalar, cache disco/vram e rodar sem peça saem 2 apontando ops; apenas atos
+      pendentes de story própria seguem com aviso) · use para: atos ainda sem par em ops (backup,
+      agenda, units, unit-env, ambiente, ingress, sobreposicao, cache ver/modelos e peças
+      pendentes de rodar); prefira ops · atos: backup, unit-env, cache, agenda, units, ambiente,
+      ingress, sobreposicao, rodar
   lint:
     descricao: >-
       aponta desvio de padrão · use para: ANTES de entregar código, documento ou card, «passa
@@ -211,12 +211,9 @@ verbos:
       casca: {}
   release:
     descricao: >-
-      variante de transição do verbo ops para release (leituras avisam o sucessor, escritas saem
-      2 apontando ops) · use para: compatibilidade de leitura da release; prefira ops · atos:
-      estado (leitura, operacao), listar (leitura, operacao), ler (leitura, operacao), procurar
-      (leitura, operacao), conferir (leitura, operacao), telas (leitura, operacao), promover
-      (escrita, operacao), expurgar (escrita, operacao), migrar (escrita, operacao), despachar
-      (escrita, operacao)
+      variante de transição do verbo ops em encerramento (4420.r31: leituras e escritas saem 2
+      apontando ops; apenas conferir segue com aviso sob 4420.r24) · use para: compatibilidade
+      transitória de release conferir; prefira ops · atos: conferir (leitura, operacao)
   repo:
     descricao: >-
       variante de transição do verbo dev (leituras avisam o sucessor, escritas saem 2 apontando
@@ -250,9 +247,9 @@ verbos:
     faces:
       casca: {}
   teste:
+    modelo: false
     descricao: >-
-      roda a suíte do repositório · use para: ANTES de entregar código, «roda os testes», «a
-      suíte passa?»
+      verbo encerrado (4420.r31); todos os atos saem 2 apontando ops verificar, busca ou dev
 
 transporte:
   malote:

@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# release — variante de transição do verbo ops para operações de release (story #4500)
+# release — variante de transição do verbo ops para operações de release (stories #4500 e #4556)
 # capacidade: operacao
 # dono: ti
 # classe: B
-# use para: variante de ops; leituras executam com aviso do sucessor, escritas saem 2 apontando ops
+# use para: variante de ops em encerramento; leituras e escritas cobertas saem 2 apontando ops, mantendo só conferir (4420.r24)
 # atos: estado (leitura, operacao), listar (leitura, operacao), ler (leitura, operacao), procurar (leitura, operacao), conferir (leitura, operacao), telas (leitura, operacao), promover (escrita, operacao), expurgar (escrita, operacao), migrar (escrita, operacao), despachar (escrita, operacao)
-# mecanismo: telas=casca
 # forma: texto
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] porta · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] porta · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] porta
 # depende: bin/ops · bin/_ops/_release_lib.sh · lib/ajuda/servir.sh
@@ -23,28 +22,45 @@ ATO_ATUAL="$cmd"
 VERBO_ATUAL="release"
 shift
 
-# A casca de variante decide leitura e escrita estritamente pelo ato chamado,
-# nunca por marca de ambiente.
+# 4420.r31: todos os atos cobertos pelo ops saem 2 sem executar; apenas conferir
+# segue vivo com aviso sob 4420.r24 até a verificação no ar assumir.
 case "$cmd" in
-  promover)
+  promover|subir|publicar)
     args_ops=()
     for a in "$@"; do
       [ "$a" = "--ensaio" ] && continue
       args_ops+=("$a")
     done
-    prox="ops promover${args_ops[*]:+ ${args_ops[*]}}"
-    ops_variante_recusar_escrita release promover "$prox"
+    if [ "${#args_ops[@]}" -eq 0 ]; then
+      prox="ops promover arvore-da-release release:<stack>:<sha>"
+    elif [[ "${args_ops[0]}" == release:* ]]; then
+      prox="ops promover arvore-da-release ${args_ops[*]}"
+    else
+      stack="${args_ops[0]#platafirma-}"
+      sha="${args_ops[1]:-<sha>}"
+      prox="ops promover arvore-da-release release:${stack}:${sha}"
+    fi
+    ops_variante_recusar_escrita release "$cmd" "$prox"
     ;;
-  expurgar)
-    prox="ops expurgar${*:+ $*}"
-    ops_variante_recusar_escrita release expurgar "$prox"
+  expurgar|limpar)
+    prox="ops limpar arvore-da-release${*:+ $*}"
+    ops_variante_recusar_escrita release "$cmd" "$prox"
     ;;
   migrar)
-    prox="ops migrar${*:+ $*}"
-    ops_variante_recusar_escrita release migrar "$prox"
+    case "${1:-}" in
+      bancos)
+        ops_variante_recusar_escrita release "migrar bancos" "ops listar instancia bancos"
+        ;;
+      senha)
+        ops_variante_recusar_escrita release "migrar senha" "seg segredo rotacionar${2:+ $2}"
+        ;;
+      *)
+        ops_variante_recusar_escrita release migrar "ops migrar banco:${1:-<slug>} release:<stack>:<sha>"
+        ;;
+    esac
     ;;
   despachar)
-    prox="ops despachar${*:+ $*}"
+    prox="ops despachar pipeline${*:+ $*}"
     ops_variante_recusar_escrita release despachar "$prox"
     ;;
   reverter)
@@ -53,42 +69,44 @@ case "$cmd" in
       "release reverter" \
       "reverter" \
       "O ato reverter foi removido; reverta o commit na main e promova com ops promover." \
-      "Reverta o commit em main e chame ops promover <familia> <sha>." \
+      "Reverta o commit em main e chame ops promover arvore-da-release release:<stack>:<sha>." \
       "ops promover --help"
     ;;
-  estado)
-    # shellcheck disable=SC1091
-    . "$AQUI/_ops/_release_lib.sh"
-    ops_variante_executar_leitura release estado "ops listar arvore-da-release release" cmd_estado "$@"
+  estado|status)
+    if [ $# -eq 0 ] || [[ "${1:-}" == -* ]]; then
+      prox="ops listar arvore-da-release release"
+    else
+      stack="${1#platafirma-}"
+      prox="ops ler arvore-da-release release:${stack}"
+    fi
+    ops_variante_recusar_desativada release "$cmd" "$prox"
     ;;
   listar)
-    # shellcheck disable=SC1091
-    . "$AQUI/_ops/_release_lib.sh"
-    ops_variante_executar_leitura release listar "ops listar arvore-da-release ${1:-<familia>}" cmd_listar "$@"
+    fam="${1:-<familia>}"
+    pref="${2:-}"
+    prox="ops listar arvore-da-release ${fam}${pref:+ $pref}"
+    ops_variante_recusar_desativada release listar "$prox"
     ;;
-  ler)
-    # shellcheck disable=SC1091
-    . "$AQUI/_ops/_release_lib.sh"
+  ler|ver)
     if [ "${1:-}" = "execucao" ]; then
-      ops_variante_executar_leitura release "ler execucao" "ops ler execucao ${2:-<chave>}" cmd_ler_ou_execucao "$@"
+      ops_variante_recusar_desativada release "ler execucao" "ops ler execucao ${2:-<chave>}"
     else
-      ops_variante_executar_leitura release ler "ops ler arvore-da-release ${1:-<familia>} ${2:-<caminho>}" cmd_ler_ou_execucao "$@"
+      ops_variante_recusar_desativada release "$cmd" "ops ler arvore-da-release ${1:-<familia>} ${2:-<caminho>}"
     fi
     ;;
-  procurar)
-    # shellcheck disable=SC1091
-    . "$AQUI/_ops/_release_lib.sh"
-    ops_variante_executar_leitura release procurar "ops ler arvore-da-release ${1:-<familia>}" cmd_procurar "$@"
+  procurar|buscar|grep)
+    fam="${1:-<familia>}"
+    termo="${2:-<termo>}"
+    pref="${3:-}"
+    ops_variante_recusar_desativada release "$cmd" "ops ler arvore-da-release ${fam}${pref:+ $pref} --termo ${termo}"
+    ;;
+  telas)
+    ops_variante_recusar_desativada release telas "ops listar instancia telas${*:+ $*}"
     ;;
   conferir)
     # shellcheck disable=SC1091
     . "$AQUI/_ops/_release_lib.sh"
     ops_variante_executar_leitura release conferir "ops verificar" cmd_conferir "$@"
-    ;;
-  telas)
-    # shellcheck disable=SC1091
-    . "$AQUI/_ops/_release_lib.sh"
-    ops_variante_executar_leitura release telas "ops listar instancia" cmd_telas "$@"
     ;;
   *)
     ajuda_recusar_ato release "$cmd"

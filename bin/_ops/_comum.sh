@@ -110,6 +110,19 @@ ops_variante_executar_pendente() {
   return "$rc"
 }
 
+ops_variante_executar_com_destino() {
+  local variante="$1"
+  local ato="$2"
+  local destino="$3"
+  shift 3
+  local rc=0
+  ( "$@" ) || rc=$?
+  if [ "$rc" -ne 2 ]; then
+    printf '%s %s: aviso — variante de transição; destino canônico futuro: %s; executando por %s\n' "$variante" "$ato" "$destino" "$variante" >&2
+  fi
+  return "$rc"
+}
+
 ops_variante_recusar_escrita() {
   local variante="$1"
   local ato="$2"
@@ -120,6 +133,46 @@ ops_variante_recusar_escrita() {
     "$variante $ato" \
     "verbo:ops §variantes: $variante é variante de transição e recusa atos de escrita em saída 2" \
     "use a forma canônica no verbo ops" \
+    "$proximo"
+}
+
+ops_variante_recusar_desativada() {
+  local variante="$1"
+  local ato="$2"
+  local proximo="$3"
+  ops_recusar 2 \
+    "variante-desativada" \
+    "$variante $ato" \
+    "$variante $ato" \
+    "verbo:ops §variantes (4420.r31): $variante é variante de transição e o ato $ato já está servido no verbo ops" \
+    "use a forma canônica no verbo ops" \
+    "$proximo"
+}
+
+ops_variante_recusar_sem_sucessor() {
+  local variante="$1"
+  local ato="$2"
+  local regra="$3"
+  local proximo="${4:-ops --help}"
+  ops_recusar 2 \
+    "ato-sem-sucessor" \
+    "$variante $ato" \
+    "$variante $ato" \
+    "$regra" \
+    "use o destino canônico em $proximo" \
+    "$proximo"
+}
+
+ops_verbo_teste_recusar() {
+  local ato="$1"
+  local regra="$2"
+  local proximo="$3"
+  ops_recusar 2 \
+    "verbo-encerrado" \
+    "teste $ato" \
+    "teste $ato" \
+    "$regra" \
+    "use o destino canônico em $proximo" \
     "$proximo"
 }
 

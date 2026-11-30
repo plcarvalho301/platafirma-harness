@@ -1,5 +1,5 @@
 verbo: release
-resumo: opera a release, o que está no ar
+resumo: variante em encerramento de ops (atos cobertos saem 2 apontando ops; só conferir segue ativo)
 
 operacoes:
   - nome: estado
