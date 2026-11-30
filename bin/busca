@@ -55,6 +55,12 @@ from busca.retorno import (
     montar_retorno_nome,
     renderizar,
 )
+from busca.universo import (
+    avaliar_universo,
+    descrever_condicao_pedido,
+    montar_certeza,
+    validar_digest_legivel,
+)
 from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
 from busca import catalogo_db as casa_db
 from busca import catalogo_db as resolvedor
@@ -443,16 +449,44 @@ def _recusa_nao_casou_no_ler(alvo: str, retorno_nome: Mapping[str, Any]) -> Recu
     )
 
 
+def _politica_log_nao_casou(
+    *,
+    abrir_retrato: Callable[[], Any],
+    env: Mapping[str, str] | None,
+    diretorio_log: Path | str | None,
+) -> tuple[bool, Path | str | None]:
+    if diretorio_log is not None:
+        return True, diretorio_log
+    if abrir_retrato is Retrato:
+        return True, None
+    if env is not None:
+        import oplog  # noqa: PLC0415
+
+        dir_env = oplog.diretorio_do_ambiente(env)
+        if dir_env != oplog.diretorio_do_ambiente({}):
+            return True, dir_env
+    return False, None
+
+
 def _por_nome(
     sessao: casa_db.SessaoLeitura,
     alvo: str,
     env: Mapping[str, str] | None = None,
     *,
     resolvedor_conceito: Any = None,
+    registrar_log: bool = False,
+    diretorio_log: Path | str | None = None,
 ) -> resolvedor.Ficha | ConceitoDeclarado | list[dict]:
     try:
         ped_nome = receber_pedido([alvo], env=env, origem_forca="leitura")
-        res_bruto = consultar_por_nome(sessao, ped_nome, resolvedor_conceito=resolvedor_conceito)
+        res_bruto = consultar_por_nome(
+            sessao,
+            ped_nome,
+            resolvedor_conceito=resolvedor_conceito,
+            registrar_log=registrar_log,
+            diretorio_log=diretorio_log,
+            env=env,
+        )
         ret = montar_retorno_nome(ped_nome, res_bruto)
     except Recusas as exc:
         prim = exc.primeiro
@@ -637,13 +671,40 @@ def ato_consultar(
         bin_acesso=opcoes.get("bin_acesso"),
         relogio=opcoes.get("relogio"),
     ) as sessao:
+        registrar_log, dir_log = _politica_log_nao_casou(
+            abrir_retrato=abrir_retrato,
+            env=env,
+            diretorio_log=opcoes.get("diretorio_log"),
+        )
         if ped.modo == "nome":
             res_nome = consultar_por_nome(
                 sessao,
                 ped,
                 tamanho_pagina=tamanho_pagina,
                 resolvedor_conceito=opcoes.get("resolvedor_conceito"),
+                registrar_log=registrar_log,
+                diretorio_log=dir_log,
+                env=env,
             )
+            if res_nome.get("tipo_resultado") == "condicao-por-nome":
+                consulta_nome = res_nome["consulta"]
+                classe_nome = str(res_nome["classe"])
+                digest_ok = validar_digest_legivel(consulta_nome.get("digest"), classe=classe_nome)
+                aval = avaliar_universo(
+                    sessao,
+                    res_nome.get("classes_uuids") or (),
+                    classe_slug=classe_nome,
+                )
+                cond_txt = descrever_condicao_pedido(ped, condicao_nome=res_nome.get("condicao"))
+                res_nome = dict(res_nome)
+                res_nome["universo"] = aval.como_dict()
+                res_nome["certeza"] = montar_certeza(
+                    aval,
+                    total=int(consulta_nome["total"]),
+                    classe=classe_nome,
+                    condicao=cond_txt,
+                    digest=digest_ok,
+                )
             reg = montar_retorno_nome(ped, res_nome, teto_bytes=teto_bytes)
         else:
             plano = montar_plano(sessao, ped)
@@ -652,6 +713,20 @@ def ato_consultar(
                 plano.filtro_db,
                 cursor_par,
                 tamanho_pagina=tamanho_pagina,
+            )
+            digest_ok = validar_digest_legivel(res_db.get("digest"), classe=plano.classe_slug)
+            aval = avaliar_universo(
+                sessao,
+                plano.classes_uuids,
+                classe_slug=plano.classe_slug,
+            )
+            cond_txt = descrever_condicao_pedido(ped)
+            certeza = montar_certeza(
+                aval,
+                total=int(res_db["total"]),
+                classe=plano.classe_slug,
+                condicao=cond_txt,
+                digest=digest_ok,
             )
             valores_vz: list[dict[str, Any]] | None = None
             if int(res_db["total"]) == 0 and plano.propriedades_vazio:
@@ -674,6 +749,8 @@ def ato_consultar(
                 valores_vz,
                 teto_bytes=teto_bytes,
                 ligacoes_opostas=ligs_opostas,
+                universo=aval.como_dict(),
+                certeza=certeza,
             )
     saida.write(renderizar(reg, como_json=ped.como_json))
     saida.flush()

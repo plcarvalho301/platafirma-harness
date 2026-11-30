@@ -216,6 +216,45 @@
         }
       ]
     },
+    "universo": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["modulos", "fechado", "cobertura_integral"],
+          "properties": {
+            "modulos": {
+              "type": "array",
+              "items": {"type": "string"}
+            },
+            "fechado": {"type": "boolean"},
+            "cobertura_integral": {"type": "boolean"}
+          }
+        }
+      ]
+    },
+    "certeza": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tipo", "classe", "condicao", "digest", "varredura", "mensagem"],
+          "properties": {
+            "tipo": {
+              "type": "string",
+              "enum": ["afirmativa-de-inexistencia", "negativa-com-varredura"]
+            },
+            "classe": {"type": "string"},
+            "condicao": {"type": "string"},
+            "digest": {"type": "string"},
+            "varredura": {"type": ["string", "null"]},
+            "mensagem": {"type": "string"}
+          }
+        }
+      ]
+    },
     "proximo": {
       "oneOf": [
         {"type": "null"},

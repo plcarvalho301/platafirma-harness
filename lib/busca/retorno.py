@@ -155,6 +155,9 @@ def renderizar_texto(reg: Mapping[str, Any]) -> str:
         )
 
     linhas = [primeira]
+    certeza = reg.get("certeza")
+    if isinstance(certeza, Mapping) and certeza.get("mensagem"):
+        linhas.append(str(certeza["mensagem"]))
     for f in reg["fichas"]:
         rot = f" · {f['rotulo']}" if f.get("rotulo") else ""
         linhas.append(f"{f['chave']}{rot}")
@@ -206,7 +209,14 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
             ped=ped, modo="condicao", classe=str(res_nome["classe"]),
             termo=termo, condicao=dict(res_nome["condicao"]),
         )
-        return _montar_paginado(moldura, res_nome["consulta"], None, teto_bytes=teto_bytes)
+        return _montar_paginado(
+            moldura,
+            res_nome["consulta"],
+            None,
+            teto_bytes=teto_bytes,
+            universo=res_nome.get("universo"),
+            certeza=res_nome.get("certeza"),
+        )
 
     fichas = list(res_nome["fichas"])
     total = len(fichas)
@@ -238,6 +248,8 @@ def _montar_candidato_pagina(
     fatia_crua: Sequence[Mapping[str, Any]],
     valores_existentes: list[dict[str, Any]] | None,
     ligacoes_opostas: list[dict[str, Any]] | None = None,
+    universo: dict[str, Any] | None = None,
+    certeza: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ped = moldura.ped
     total = int(resultado_db["total"])
@@ -274,6 +286,10 @@ def _montar_candidato_pagina(
     reg["valores_existentes"] = valores_existentes if total == 0 else None
     if total == 0 and ligacoes_opostas:
         reg["ligacoes_opostas"] = ligacoes_opostas
+    if universo is not None:
+        reg["universo"] = universo
+    if total == 0 and certeza is not None:
+        reg["certeza"] = certeza
     reg["proximo"] = proximo
     return reg
 
@@ -285,17 +301,31 @@ def _montar_paginado(
     *,
     teto_bytes: int,
     ligacoes_opostas: list[dict[str, Any]] | None = None,
+    universo: dict[str, Any] | None = None,
+    certeza: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     brutas: list[Mapping[str, Any]] = list(resultado_db.get("fichas") or [])
     if not brutas:
         return _montar_candidato_pagina(
-            moldura, resultado_db, [], valores_existentes, ligacoes_opostas=ligacoes_opostas,
+            moldura,
+            resultado_db,
+            [],
+            valores_existentes,
+            ligacoes_opostas=ligacoes_opostas,
+            universo=universo,
+            certeza=certeza,
         )
 
     melhor: dict[str, Any] | None = None
     for qtd in range(1, len(brutas) + 1):
         cand = _montar_candidato_pagina(
-            moldura, resultado_db, brutas[:qtd], valores_existentes, ligacoes_opostas=ligacoes_opostas,
+            moldura,
+            resultado_db,
+            brutas[:qtd],
+            valores_existentes,
+            ligacoes_opostas=ligacoes_opostas,
+            universo=universo,
+            certeza=certeza,
         )
         if _cabe_no_teto(cand, como_json=moldura.ped.como_json, teto_bytes=teto_bytes):
             melhor = cand
@@ -317,9 +347,17 @@ def montar_retorno_condicao(
     *,
     teto_bytes: int = TETO_PAGINA_BYTES,
     ligacoes_opostas: list[dict[str, Any]] | None = None,
+    universo: dict[str, Any] | None = None,
+    certeza: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Monta o registro único v1 para a consulta por condição, fechando por bytes antes do teto."""
     moldura = _MolduraPagina(ped=ped, modo="classe", classe=classe_slug)
     return _montar_paginado(
-        moldura, resultado_db, valores_existentes, teto_bytes=teto_bytes, ligacoes_opostas=ligacoes_opostas,
+        moldura,
+        resultado_db,
+        valores_existentes,
+        teto_bytes=teto_bytes,
+        ligacoes_opostas=ligacoes_opostas,
+        universo=universo,
+        certeza=certeza,
     )

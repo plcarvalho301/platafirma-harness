@@ -917,6 +917,15 @@ class SessaoLeitura:
     def catalogo_da_classe(self, classes_uuids: Sequence[str]) -> list[dict[str, Any]]:
         return self._con.consultar(_sql_arquivo("catalogo_da_classe.sql"), list(classes_uuids))
 
+    def universo_das_classes(self, classes_uuids: Sequence[str]) -> list[dict[str, Any]]:
+        """Lê `modulo` e `universo_fechado` das classes do plano pelo Retrato."""
+        lista = [str(u) for u in classes_uuids if u]
+        if not lista:
+            return []
+        if hasattr(self._con, "universo_das_classes"):
+            return list(self._con.universo_das_classes(lista))
+        return self._con.consultar(_sql_arquivo("universo_modulo.sql"), lista)
+
     def caminhar_ligacao(self, pred: PredicadoLigacao) -> dict[str, NoAlcance]:
         sql = _sql_arquivo("alcance_nivel.sql")
         visitadas: set[str] = set(pred.alvos)

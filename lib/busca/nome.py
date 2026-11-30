@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import re
 import shlex
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any
 
 from cliente_io.recusa import Recusa, Recusas
@@ -438,6 +440,7 @@ def _executar_condicao_de_corte(
         "tipo_resultado": "condicao-por-nome",
         "termo": resolvido.termo,
         "classe": classe_slug,
+        "classes_uuids": [classe_uuid],
         "condicao": {
             "nucleo": resolvido.corte.nucleo,
             "qualificador": resolvido.corte.qualificador,
@@ -566,12 +569,54 @@ def _consultar_conceito_declarado(
     }
 
 
+def registrar_termo_nao_casou(
+    termo: str,
+    ped: Pedido,
+    *,
+    candidatos_n: int,
+    diretorio_log: Path | str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Grava o termo sem casamento no log da porta por cadeira, sem bloquear o retorno se falhar."""
+    try:
+        import oplog  # noqa: PLC0415
+
+        diretorio = (
+            Path(diretorio_log)
+            if diretorio_log is not None
+            else (oplog.diretorio_do_ambiente(env) if env is not None else None)
+        )
+        ato = "ler" if ped.origem == "leitura" else "consultar"
+        evento = {
+            "evento": "termo_nao_casou",
+            "tool": "busca",
+            "ato": ato,
+            "cadeira": ped.contexto.cadeira,
+            "sessao_id": ped.contexto.sessao,
+            "ordem_id": ped.contexto.ordem,
+            "sujeito": ped.contexto.sujeito,
+            "termo": termo,
+            "candidatos_n": int(candidatos_n),
+        }
+        return bool(oplog.emitir(evento, diretorio_=diretorio))
+    except Exception as exc:  # noqa: BLE001 - falha no log nunca bloqueia o retorno da consulta
+        print(
+            f"[busca] aviso: falha ao gravar termo_nao_casou no oplog: {exc!r}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False
+
+
 def consultar_por_nome(
     sessao: casa_db.SessaoLeitura,
     ped: Pedido,
     *,
     tamanho_pagina: int = 50,
     resolvedor_conceito: ResolvedorConceito | None = None,
+    registrar_log: bool = True,
+    diretorio_log: Path | str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Resolve `ped.termo` como chave humana exata, quatro passos, cortes, tesauro ou `termo-nao-casou`."""
     if ped.termo is None:
@@ -661,6 +706,14 @@ def consultar_por_nome(
             "classes": rankear_classes_proximas(termo, classes_todas),
             "filtros": list(FILTROS_DISPONIVEIS),
         }
+    if registrar_log:
+        registrar_termo_nao_casou(
+            termo,
+            ped,
+            candidatos_n=len(candidatos),
+            diretorio_log=diretorio_log,
+            env=env,
+        )
     saida_nao_casou: dict[str, Any] = {
         "tipo_resultado": "termo-nao-casou",
         "termo": termo,
