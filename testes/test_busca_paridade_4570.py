@@ -95,13 +95,15 @@ def test_recusa_ato_desconhecido_nunca_sugere_motor_listar_e_preserva_motor_rag(
     assert rc_desc == 2
     assert out_desc.getvalue() == ""
     dados_desc = json.loads(err_desc.getvalue().strip())
-    assert dados_desc["codigo"] == "ato-desconhecido"
-    assert "motor listar" not in dados_desc["proximo"]
+    erro_desc = dados_desc["erro"]
+    assert erro_desc["codigo"] == "ato-desconhecido"
+    assert "motor listar" not in erro_desc["proximo"]
 
     out_aj, err_aj = io.StringIO(), io.StringIO()
     rc_aj = busca_mod.main(["ajuste"], saida=out_aj, erro=err_aj, env={})
     assert rc_aj == 2
     assert out_aj.getvalue() == ""
     dados_aj = json.loads(err_aj.getvalue().strip())
-    assert dados_aj["codigo"] == "ato-desconhecido"
-    assert dados_aj["proximo"] == "motor rag ajuste"
+    erro_aj = dados_aj["erro"]
+    assert erro_aj["codigo"] == "ato-desconhecido"
+    assert erro_aj["proximo"] == "motor rag ajuste"
