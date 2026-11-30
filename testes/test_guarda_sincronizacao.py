@@ -787,7 +787,7 @@ def test_componente_legado_sem_teste_segue_na_catraca_e_barra_apos_data_fim(tmp_
         fichario=_fichario_componente_legado_sem_teste(),
         hoje="2027-01-05",
     )
-    assert proc_depois.returncode in (SAIDA_DEPENDENCIA, SAIDA_USO), f"stdout={proc_depois.stdout}\nstderr={proc_depois.stderr}"
+    assert proc_depois.returncode == SAIDA_DEPENDENCIA, f"stdout={proc_depois.stdout}\nstderr={proc_depois.stderr}"
     dados_depois = _decodificar_saida(proc_depois)
     assert (dados_depois.get("erro") or {}).get("codigo") == "guarda-inconclusiva"
     assert all(c.get("ato") != "base" for c in chamadas_depois if c["verbo"] == "dev")
