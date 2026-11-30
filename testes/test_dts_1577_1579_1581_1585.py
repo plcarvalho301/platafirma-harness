@@ -21,7 +21,6 @@ for p in (LIB, RAIZ / "bin"):
         sys.path.insert(0, str(p))
 
 from seg_fichas import main as seg_fichas_main  # noqa: E402
-from suite.duble import DubleExecutorIsolado  # noqa: E402
 from verificador import (  # noqa: E402
     AlvoVerificado,
     AmbienteVerificacao,
@@ -217,11 +216,20 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         familia="demo-repo",
         sha=sha,
     )
+    def _exec_falso(ok: bool) -> Any:
+        def _rodar(_arvore: Any, casos: Any, *, prazo_s: float = 60.0, **_kw: Any) -> dict[str, dict[str, Any]]:
+            del prazo_s
+            return {
+                cid: {"passou": ok, "duracao_s": 0.01, "saida": "" if ok else f"AssertionError em {cid}"}
+                for cid in casos
+            }
+        return _rodar
+
     amb = AmbienteVerificacao(
         vista=vista,
         fichario=_FicharioVazio(),
         leitor_arvore=lambda _ch, _sub: alvo,
-        executor_isolado=DubleExecutorIsolado({"testes/test_demo.py::test_ok": True}),
+        executor_isolado=_exec_falso(True),
     )
 
     out, err = io.StringIO(), io.StringIO()
@@ -246,7 +254,7 @@ def test_dt1581_ops_verificar_aceita_suite_regressivo_e_devolve_veredito_v1(tmp_
         vista=vista,
         fichario=_FicharioVazio(),
         leitor_arvore=lambda _ch, _sub: alvo,
-        executor_isolado=DubleExecutorIsolado({"testes/test_demo.py::test_ok": False}),
+        executor_isolado=_exec_falso(False),
     )
     out_f, err_f = io.StringIO(), io.StringIO()
     rc_f = verificador_executar(
