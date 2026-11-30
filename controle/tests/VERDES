@@ -46,6 +46,7 @@ testes/test_dev_saneamento.py | bin/dev lib/dev/** registro/verbos/dev.yaml test
 testes/test_verbo_ops.py | bin/ops bin/_ops/** registro/verbos/ops.yaml registro/porta.yaml lib/verificador/** lib/despacho/** lib/pipelines/**
 testes/test_ops_fim_variantes_4556.py | bin/ops bin/_ops/** bin/release bin/infra bin/teste registro/porta.yaml registro/verbos/** borda/borda.py lib/verificador/**
 testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/esteira_release.py bin/_lint/esteira_cobertura.py lib/verificador/tipos.py lib/verificador/executores/gabarito.py
+testes/test_guarda_admissao.py | lib/verificador/** bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/diagrama.py testes/pipelines/guarda-admissao.yaml
 testes/test_fronteira_tres_stacks.py | lib/cliente_io/** lib/busca/catalogo_db.py bin/ops bin/_ops/** bin/release bin/_release/** lib/projecoes/** registro/venvs.json
 testes/test_cada_guarda_barra.py | lib/suite/** lib/verificador/executores/** bin/_lint/** registro/gabaritos/**
 testes/test_busca_dts_1554_1555.py | bin/busca lib/busca/** testes/fixtures/retorno.schema.v1.json
