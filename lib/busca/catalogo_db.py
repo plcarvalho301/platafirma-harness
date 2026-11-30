@@ -222,15 +222,13 @@ def _pontuar_documento_ref(
                     if frase_norm in _normalizar_ref(ln):
                         melhor_linha = idx
                         break
-            elif len(tokens) >= 2 and all(t in texto_norm for t in tokens):
-                melhor_score = 45
+            elif len(tokens) >= 2:
                 for idx, ln in enumerate(linhas, start=1):
                     ln_norm = _normalizar_ref(ln)
                     if all(t in ln_norm for t in tokens):
+                        melhor_score = 45
                         melhor_linha = idx
                         break
-                    if tokens[0] in ln_norm and melhor_linha == 1:
-                        melhor_linha = idx
 
     if melhor_score == 0:
         return None
