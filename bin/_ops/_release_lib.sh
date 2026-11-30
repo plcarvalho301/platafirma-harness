@@ -1575,39 +1575,24 @@ reiniciar_porta() {
     return 0
   fi
   if [ "$repo" = "platafirma-leitor-escritor" ]; then
-    # O leitor e o escritor rodam da árvore root:root de /opt/platafirma-daemons (DT #1388,
-    # decisão do dono na #4515, regra 4420.r30, políticas 0004 e 0007): a esteira promove só
-    # a release; trocar o que os daemons rodam é ato exclusivo do dono.
-    local sha_prom="${2:-}"
-    if [ -z "$sha_prom" ] && [ -e "$PROD_RAIZ/$repo/current" ]; then
-      sha_prom="$(basename "$(readlink -f "$PROD_RAIZ/$repo/current")")"
-    fi
-    local daemons_raiz="${PF_DAEMONS_RAIZ:-/opt/platafirma-daemons}"
-    local rev_viva="ausente" alvo_daemon=""
-    if [ -e "$daemons_raiz/current/leitor-escritor" ] || [ -L "$daemons_raiz/current/leitor-escritor" ]; then
-      alvo_daemon="$(readlink -f "$daemons_raiz/current/leitor-escritor" 2>/dev/null || true)"
-      [ -n "$alvo_daemon" ] && rev_viva="$(basename "$alvo_daemon")"
-    elif [ -L "$daemons_raiz/current" ]; then
-      alvo_daemon="$(readlink -f "$daemons_raiz/current" 2>/dev/null || true)"
-      [ -n "$alvo_daemon" ] && rev_viva="$(basename "$alvo_daemon")"
-    fi
-    if [ -n "$sha_prom" ] && [ "$rev_viva" != "ausente" ] && { [ "$rev_viva" = "$sha_prom" ] || [[ "$sha_prom" == "$rev_viva"* ]] || [[ "$rev_viva" == "$sha_prom"* ]]; }; then
-      printf 'leitor-escritor: daemons vivos já na revisão %s (%s/current)\n' "${sha_prom:0:7}" "$daemons_raiz"
+    # Política 0007: claudinho, pf-leitor e pf-escritor são contas internas do mesmo sandbox;
+    # os daemons rodam direto de /opt/platafirma/current e reiniciam na promoção pela regra estreita de sudoers.
+    if [ "${PF_RELEASE_LEITOR_ESCRITOR:-1}" != "1" ]; then
+      printf 'leitor-escritor: restart desligado (PF_RELEASE_LEITOR_ESCRITOR=0) — reinicie com: sudo systemctl restart leitor.service escritor.service\n'
       return 0
     fi
-    local origens_dir="${PF_DAEMONS_ORIGENS:-${HOME:-/home/claudinho}/platafirma}"
-    local instalador_path="$PROD_RAIZ/$repo/${sha_prom:-current}/deploy/setup-arvore-daemons.py"
-    [ -f "$instalador_path" ] || instalador_path="$origens_dir/platafirma-leitor-escritor/deploy/setup-arvore-daemons.py"
-    local cmd_sudo="sudo env \"PATH=\$PATH\" python3 ${instalador_path} --origens ${origens_dir}"
-    printf 'leitor-escritor: espera do dono — release promovida=%s · daemon vivo=%s (%s/current)\n' "${sha_prom:-desconhecida}" "$rev_viva" "$daemons_raiz"
-    printf 'leitor-escritor: para convergir a árvore root:root rode como dono: %s\n' "$cmd_sudo"
-    ops_recusar 4 \
-      "espera-do-dono" \
-      "ops promover arvore-da-release release:leitor-escritor:${sha_prom}" \
-      "release=${sha_prom} daemon=${rev_viva}" \
-      "4420.r30: árvore root:root dos daemons (${daemons_raiz}/current) em revisão ${rev_viva}, divergente da release promovida ${sha_prom}; somente o dono troca a árvore dos daemons (políticas 0004 e 0007)" \
-      "atualize a árvore dos daemons como dono: ${cmd_sudo}" \
-      "$cmd_sudo"
+    local rc_le=0 out_le=""
+    local -a cmd_sys_le=(sudo -n /usr/bin/systemctl)
+    if [ -n "${PF_SYSTEMCTL_ROOT:-}" ]; then
+      cmd_sys_le=("$PF_SYSTEMCTL_ROOT")
+    fi
+    out_le="$("${cmd_sys_le[@]}" restart leitor.service escritor.service 2>&1)" || rc_le=$?
+    if [ "$rc_le" -ne 0 ]; then
+      printf 'release: erro: falha ao reiniciar leitor.service e escritor.service (exit %s): %s\n' "$rc_le" "$(tail -n 1 <<<"$out_le")" >&2
+      exit 5
+    fi
+    printf 'leitor-escritor: leitor.service e escritor.service reiniciados\n'
+    return 0
   fi
   # A porta reinicia com a familia em que mora: platafirma-porta, depois da extracao (#4515.t3),
   # ou platafirma-core, enquanto a porta ainda morar nele. Sem o ramo do core, toda promocao

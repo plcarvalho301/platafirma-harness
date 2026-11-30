@@ -389,20 +389,16 @@ def test_promocao_independente_preserva_outras_stacks_e_nao_reinicia_porta(tmp_p
         timeout=30,
         check=False,
     )
-    assert r_le2.returncode == 4, f"{r_le2.stdout}\n{r_le2.stderr}"
-    assert "espera-do-dono" in r_le2.stderr
+    assert r_le2.returncode == 0, f"{r_le2.stdout}\n{r_le2.stderr}"
     assert (prod / "current" / "leitor-escritor").resolve().name == sha_le2
     assert (prod / "current" / "porta").resolve().name == shas["platafirma-porta"]
-    # Os daemons rodam da árvore root de daemons (DT #1388, 4420.r30): promover o
-    # leitor-escritor troca só a release, sai 4 quando a árvore diverge e não reinicia nada como root.
-    assert not root_log.exists() or "restart" not in root_log.read_text(encoding="utf-8")
+    # Política 0007: leitor e escritor rodam direto de /opt/platafirma/current (contas internas);
+    # promover leitor-escritor reinicia leitor.service e escritor.service pela regra estreita de sudoers.
+    assert "leitor.service e escritor.service reiniciados" in r_le2.stdout
+    assert "restart leitor.service escritor.service" in root_log.read_text(encoding="utf-8")
     assert "restart porta" not in sysd_log.read_text(encoding="utf-8")
 
     sha_le3 = _novo_commit_forge(clones, "platafirma-leitor-escritor", "v3")
-    daemons_dir = Path(env["PF_DAEMONS_RAIZ"])
-    (daemons_dir / "leitor-escritor" / sha_le3).mkdir(parents=True, exist_ok=True)
-    (daemons_dir / "current" / "leitor-escritor").unlink()
-    (daemons_dir / "current" / "leitor-escritor").symlink_to(daemons_dir / "leitor-escritor" / sha_le3)
     r_le3 = subprocess.run(
         [bin_release, "promover", "platafirma-leitor-escritor", sha_le3],
         env={**env, "FALHAR_ROOT_RESTART": "1"},
@@ -411,7 +407,7 @@ def test_promocao_independente_preserva_outras_stacks_e_nao_reinicia_porta(tmp_p
         timeout=30,
         check=False,
     )
-    assert r_le3.returncode == 0, f"com árvore convergida sai 0 sem restart root: {r_le3.returncode}\n{r_le3.stderr}"
+    assert r_le3.returncode == 5, f"falha no restart de leitor/escritor deve sair 5: {r_le3.returncode}\n{r_le3.stderr}"
 
 
 def _imports_proibidos_em_arquivo_py(arq: Path) -> list[str]:

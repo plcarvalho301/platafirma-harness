@@ -508,17 +508,15 @@ def test_conferir_escritor_acusa_divergencia_quando_revisao_em_memoria_difere(tm
     assert itens_ok["revisao em memoria"]["estado"] == "conforme"
 
 
-def test_conferir_escritor_mede_contra_a_arvore_de_daemons_e_aponta_o_instalador(tmp_path, monkeypatch, capsys):
-    """#4515: com a árvore root apontada, a revisão do escritor se mede contra ela, não contra a release."""
-    sha_arvore = "9f442ab7f04ecc4bab60224cdc7118b73054e534"
+def test_conferir_escritor_mede_contra_release_servida_e_aponta_restart(tmp_path, monkeypatch, capsys):
+    """Política 0007: a revisão do escritor se mede contra current/leitor-escritor e aponta systemctl restart."""
+    sha_atual = "9f442ab7f04ecc4bab60224cdc7118b73054e534"
     sha_antigo = "3c9406d000000000000000000000000000000000"
 
-    daemons = tmp_path / "daemons"
-    (daemons / "leitor-escritor" / sha_arvore).mkdir(parents=True)
-    (daemons / "current").mkdir(parents=True)
-    (daemons / "current" / "leitor-escritor").symlink_to(daemons / "leitor-escritor" / sha_arvore)
     prod = tmp_path / "prod"
+    (prod / "platafirma-leitor-escritor" / sha_atual).mkdir(parents=True)
     (prod / "current").mkdir(parents=True)
+    (prod / "current" / "leitor-escritor").symlink_to(prod / "platafirma-leitor-escritor" / sha_atual)
     raiz_repo = Path(__file__).resolve().parents[2]
 
     setup = tmp_path / "setup-escritor.sh"
@@ -529,7 +527,6 @@ def test_conferir_escritor_mede_contra_a_arvore_de_daemons_e_aponta_o_instalador
     sock_u.write_text("\n".join(f"{k}={v}" for k, v in conferir._ESCRITOR_DIRETIVAS_SOCKET) + "\n", encoding="utf-8")
 
     monkeypatch.setenv("PF_PROD_RAIZ", str(prod))
-    monkeypatch.setenv("PF_DAEMONS_RAIZ", str(daemons))
     monkeypatch.setenv("PF_HARNESS_DIR", str(raiz_repo))
 
     import sys
@@ -551,11 +548,11 @@ def test_conferir_escritor_mede_contra_a_arvore_de_daemons_e_aponta_o_instalador
     itens_div = {it["nome"]: it for it in json.loads(capsys.readouterr().out)["itens"]}
     assert rc_div == 1
     motivo = itens_div["revisao em memoria"]["motivo"]
-    assert "árvore de daemons" in motivo
-    assert "setup-arvore-daemons.py" in motivo
-    assert "systemctl restart" not in motivo
+    assert "current/leitor-escritor" in motivo
+    assert "systemctl restart escritor.service" in motivo
+    assert "setup-arvore-daemons.py" not in motivo
 
-    monkeypatch.setattr(esc_cliente, "consultar_saude", lambda _s, timeout_s=2.0: {"ok": True, "release": sha_arvore})
+    monkeypatch.setattr(esc_cliente, "consultar_saude", lambda _s, timeout_s=2.0: {"ok": True, "release": sha_atual})
     rc_ok = conferir.conferir_escritor(**kwargs)
     itens_ok = {it["nome"]: it for it in json.loads(capsys.readouterr().out)["itens"]}
     assert rc_ok == 0

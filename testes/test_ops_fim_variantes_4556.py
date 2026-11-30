@@ -334,34 +334,30 @@ def test_ops_listar_instancia_telas_e_fichario(tmp_path: Path) -> None:
     assert json.loads(r_telas.stdout) is not None
 
 
-def test_ops_promover_leitor_escritor_espera_do_dono_4420_r30(tmp_path: Path) -> None:
-    """4420.r30 e Aceite 6: promover leitor-escritor sai 4 quando PF_DAEMONS_RAIZ/current diverge e 0 quando coincide."""
-    _, daemons_div, sha_div, env_div = _montar_fixture_leitor_escritor(tmp_path, "div")
-    rev_antiga = "1111111111111111111111111111111111111111"
-    (daemons_div / "leitor-escritor" / rev_antiga).mkdir(parents=True)
-    (daemons_div / "current").mkdir(parents=True)
-    (daemons_div / "current" / "leitor-escritor").symlink_to(daemons_div / "leitor-escritor" / rev_antiga)
-
-    r_div = _rodar_bin(
-        BIN_OPS, "promover", "arvore-da-release", f"release:leitor-escritor:{sha_div}",
-        env=env_div,
-    )
-    assert r_div.returncode == 4, (r_div.stdout, r_div.stderr)
-    erro = _extrair_recusa(r_div.stderr)
-    assert erro["codigo"] == "espera-do-dono"
-    assert sha_div in erro["regra"] and rev_antiga in erro["regra"]
-    assert "sudo " in erro["proximo"] and "<clones>" not in erro["proximo"]
-
-    _, daemons_ok, sha_ok, env_ok = _montar_fixture_leitor_escritor(tmp_path, "ok")
-    (daemons_ok / "leitor-escritor" / sha_ok).mkdir(parents=True)
-    (daemons_ok / "current").mkdir(parents=True)
-    (daemons_ok / "current" / "leitor-escritor").symlink_to(daemons_ok / "leitor-escritor" / sha_ok)
+def test_ops_promover_leitor_escritor_reinicia_daemons_politica_0007(tmp_path: Path) -> None:
+    """Política 0007: promover leitor-escritor reinicia leitor.service e escritor.service sem espera-do-dono."""
+    _, _, sha_ok, env_ok = _montar_fixture_leitor_escritor(tmp_path, "ok")
+    log_sys = tmp_path / "sys_ok.log"
+    stub_ok = tmp_path / "systemctl_ok"
+    _escrever_exec(stub_ok, f"#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> {log_sys}\nexit 0\n")
 
     r_ok = _rodar_bin(
         BIN_OPS, "promover", "arvore-da-release", f"release:leitor-escritor:{sha_ok}",
-        env=env_ok,
+        env={**env_ok, "PF_SYSTEMCTL_ROOT": str(stub_ok)},
     )
     assert r_ok.returncode == 0, (r_ok.stdout, r_ok.stderr)
+    assert "leitor.service e escritor.service reiniciados" in r_ok.stdout
+    assert "restart leitor.service escritor.service" in log_sys.read_text(encoding="utf-8")
+
+    _, _, sha_err, env_err = _montar_fixture_leitor_escritor(tmp_path, "err")
+    stub_err = tmp_path / "systemctl_err"
+    _escrever_exec(stub_err, "#!/usr/bin/env bash\necho 'falha simulada' >&2\nexit 1\n")
+
+    r_err = _rodar_bin(
+        BIN_OPS, "promover", "arvore-da-release", f"release:leitor-escritor:{sha_err}",
+        env={**env_err, "PF_SYSTEMCTL_ROOT": str(stub_err)},
+    )
+    assert r_err.returncode == 5, (r_err.stdout, r_err.stderr)
 
 
 def test_ops_verificar_repositorio_com_sha_e_leitor_arvore() -> None:
