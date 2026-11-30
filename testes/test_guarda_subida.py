@@ -1,5 +1,12 @@
 # componente: componente:suite
-"""Prova de comportamento da guarda da subida no pipeline compilado (#4509)."""
+"""Prova de comportamento da guarda da subida no pipeline compilado (#4509).
+
+Cobre em ambiente hermético os dez quesitos funcionais da peça 4420.p4 (regras 4420.r15 e 4420.r18):
+compilação/invariantes v2, consumidor intacto, raio estourado fora de abrange, consumidor quebrado,
+paciência esgotada fora do cache vs corte por tempo_maximo (saída 5), chamada sem consome declarado,
+incidente dentro/fora do raio, catálogo indisponível (saída 3), permanência em julgada com volta a
+escrita no sincronizar e ausência de bloqueio novo no caminho real até o ar (Políticas 0004 e 0007).
+"""
 from __future__ import annotations
 
 import json
