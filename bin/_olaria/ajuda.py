@@ -22,8 +22,6 @@ from ajuda.classes import texto_dos_campos
 from .saida import Saida
 
 USAGE = """\
-ontologia ler <classe> [<chave>...] [--fichas] [--json]
-ontologia listar [<classe>] [--filhas <slug> | --aponta-para <slug> | --capacidade <slug>] [--json]
 ontologia criar [<classe>] [<arquivo.yaml>] [--pedido <id>] [--json]
 ontologia trocar <classe> <chave> <versao> [<arquivo.yaml>] [--pedido <id>] [--json]
 ontologia trocar <arquivo.yaml> [--pedido <id>] [--json]
@@ -63,16 +61,16 @@ SAIDAS = (
 )
 
 NOTAS = (
-    "Leia antes de mudar com `ontologia ler <classe> <chave>` ou `ontologia ler <classe> --fichas` para obter a versão (fornada <id>).",
+    "O verbo `ontologia` não lê nem lista (#4488): `ler`, `listar` e `preparar` saem 2 com `proximo` em `busca`. Leia antes de mudar com `busca ler <classe>:<chave>` ou `busca ler shape:<classe> --fichas` para obter a versão.",
     "Em `trocar` de lote com versões distintas, coloque `versao: <uuid7>` em cada item de `classes`, `fichas` ou catálogo no YAML e chame `ontologia trocar <arquivo.yaml>` (ou passe uma `<versao>` em posição como padrão para os itens sem `versao`).",
     "Para remendo parcial em lote, marque o item existente com `_remendo: true` e `versao: <uuid7>` e envie só os campos alterados (ausente fica como está, `null` remove o campo; listas com chave — `restricoes` por propriedade/sentido, `valores` e `estados` por slug — mesclam pela chave e removem com `_remover: true`; demais listas trocam inteiras). Use `ontologia ensaiar trocar <arquivo.yaml>` para validar antes de gravar.",
-    "Em `shape`, `ler shape <slug>` traz a linhagem e as restrições herdadas, e `listar shape` aceita `--filhas <slug>`, `--aponta-para <slug>` ou `--capacidade <slug>`.",
-    "Os itens do catálogo leem-se e listam-se por `shape`, `dicionario`, `tipo-de-ligacao` (ou `ligacao`), `axioma` e `tipo-de-evento`.",
+    "Em `shape`, `busca ler shape:<slug>` traz a linhagem e as restrições herdadas, e `busca listar shape` aceita `--filhas <slug>`, `--aponta-para <slug>` ou `--capacidade <slug>`.",
+    "Os itens do catálogo leem-se por `busca ler <tipo>:<slug>` e listam-se por `busca listar <tipo>`, com `shape`, `dicionario`, `tipo-de-ligacao`, `axioma` e `tipo-de-evento`.",
     "Para conferir o que já está gravado (estrato, capacidade ou classe), use `conferir ontologia <estrato:slug|capacidade:slug|classe>`.",
     "Escritas (`criar`, `trocar`, `recompor`, `renomear`, `apagar`, `transitar`) aceitam `--pedido <uuid7>` para repetição idempotente após saída 5.",
     "Fichas que só se apontam entre si saem num pedido só: `apagar <classe> <chave> <motivo> --com <classe> <chave>`, uma fornada e uma transação; ficha apontada por quem está fora do conjunto recusa com `ficha-apontada`.",
     "O YAML pode entrar como caminho `.yaml` (ou `.yml`) ou pela entrada padrão (`-`).",
-    "A variante `olaria` (ou `preparar`) só roda em leitura com aviso; na escrita e em `gravar`, sai 2 com `proximo` em `ontologia`.",
+    "A variante `olaria` não lê nem lista, como `ontologia`; na escrita e em `gravar`, sai 2 com `proximo` em `ontologia`.",
 )
 
 NOTAS_CASA = (

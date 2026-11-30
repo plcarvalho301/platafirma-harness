@@ -163,25 +163,25 @@ def _e_entrada_yaml(argumento: str) -> bool:
 def _ler(cliente: Cliente, args: list, *, como_json: bool = False, aviso_variante: str = "") -> Saida:
     if not args or args[0].startswith("--"):
         raise Uso("ler exige a classe como primeiro argumento", onde="classe", recebido=args[0] if args else "",
-                  proximo="ontologia listar")
+                  proximo="busca listar")
     classe, resto = _classe_canonica(args[0]), args[1:]
     fichas = "--fichas" in resto
     chaves = [a for a in resto if a != "--fichas"]
     if any(c.startswith("--") for c in chaves):
         ruins = next(c for c in chaves if c.startswith("--"))
-        raise Uso(f"opção desconhecida: {ruins}", onde="flag", recebido=ruins, proximo=f"ontologia ler {classe} --help")
+        raise Uso(f"opção desconhecida: {ruins}", onde="flag", recebido=ruins, proximo="busca ler --help")
     if fichas and chaves:
         raise Uso("use `--fichas` sem chaves, ou passe as chaves para ler", onde="args", recebido=" ".join(resto),
-                  proximo=f"ontologia ler {classe} --fichas")
+                  proximo=f"busca ler shape:{classe} --fichas")
     r = cliente.ler(classe, chaves, fichas)
     return sd.traduzir("ler", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
 
 
 def _preparar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_variante: str = "") -> Saida:
     if not args or args[0].startswith("--"):
-        raise Uso("preparar exige a classe como primeiro argumento", onde="classe", recebido="", proximo="ontologia listar")
+        raise Uso("preparar exige a classe como primeiro argumento", onde="classe", recebido="", proximo="busca listar")
     classe = _classe_canonica(args[0])
-    nota = aviso_variante or f"aviso: forma canônica ontologia ler {classe}"
+    nota = aviso_variante or f"aviso: forma canônica busca ler shape:{classe}"
     return _ler(cliente, [classe, *args[1:]], como_json=como_json, aviso_variante=nota)
 
 
@@ -189,14 +189,14 @@ def _listar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_vari
     flags_validas = ("--filhas", "--aponta-para", "--capacidade")
     for a in args:
         if a.startswith("--") and a not in flags_validas:
-            raise Uso(f"opção desconhecida: {a}", onde="flag", recebido=a, proximo="ontologia listar")
+            raise Uso(f"opção desconhecida: {a}", onde="flag", recebido=a, proximo="busca listar")
     usadas = [f for f in flags_validas if f in args]
     if len(usadas) > 1:
         raise Uso(
             "use `--filhas <slug>`, `--aponta-para <slug>` ou `--capacidade <slug>`, não mais de uma na mesma chamada",
             onde="flag",
             recebido=" ".join(args),
-            proximo="ontologia listar shape --filhas <slug>",
+            proximo="busca listar shape --filhas <slug>",
         )
     if usadas:
         flag = usadas[0]
@@ -206,16 +206,16 @@ def _listar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_vari
                 f"`{flag}` exige o slug",
                 onde=flag,
                 recebido=" ".join(args),
-                proximo=f"ontologia listar shape {flag} <slug>",
+                proximo=f"busca listar shape {flag} <slug>",
             )
         alvo = args[idx + 1]
         resto = [_classe_canonica(r) for r in (args[:idx] + args[idx + 2:])]
         if len(resto) != 1 or resto[0] != "shape":
             raise Uso(
-                f"`{flag}` só vale em `ontologia listar shape`",
+                f"`{flag}` só vale em `busca listar shape`",
                 onde="classe",
                 recebido=" ".join(args),
-                proximo=f"ontologia listar shape {flag} {alvo}",
+                proximo=f"busca listar shape {flag} {alvo}",
             )
         r = cliente.listar(
             "shape",
@@ -225,7 +225,7 @@ def _listar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_vari
         )
         return sd.traduzir("listar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
     if len(args) > 1:
-        raise Uso("listar aceita no máximo a classe", onde="args", recebido=" ".join(args), proximo="ontologia listar")
+        raise Uso("listar aceita no máximo a classe", onde="args", recebido=" ".join(args), proximo="busca listar")
     classe = _classe_canonica(args[0]) if args else ""
     r = cliente.listar(classe)
     return sd.traduzir("listar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
@@ -321,7 +321,7 @@ def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_var
     versao = _extrair_versao_ensaiar(ato_alvo, pos_sem_arq, verbo="ontologia")
     caminho = arquivos[0] if arquivos else None
     _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia ensaiar {ato_alvo or 'criar'} <arquivo.yaml>")
-    _recusar_parte(texto, "ontologia ler <classe> --fichas")
+    _recusar_parte(texto, "busca ler shape:<classe> --fichas")
     # ensaiar sem ato ensaia criar, para acusar ficha-chave-ja-existe como criar acusa.
     r = cliente.ensaiar(texto, ato=ato_alvo or "criar", versao=versao)
     return sd.traduzir("ensaiar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
@@ -345,7 +345,7 @@ def _criar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = 
                       proximo=f"ontologia criar {_classe_canonica(args[0])} <arquivo.yaml>")
         caminho = args[1]
     _, texto = _ler_entrada_yaml(caminho, proximo="ontologia criar <arquivo.yaml>")
-    _recusar_parte(texto, "ontologia ler <classe> --fichas")
+    _recusar_parte(texto, "busca ler shape:<classe> --fichas")
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
@@ -374,7 +374,7 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                 onde="versao",
                 recebido=" ".join(args) or "(vazio)",
                 regra="Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-                proximo=f"ontologia ler {classe_sug} {chave_sug}",
+                proximo=_proximo_leitura_versao("ontologia", classe_sug, chave_sug),
             )
         classe = _classe_canonica(args[0])
         chave = _chave_posicional(classe, args[1])
@@ -386,14 +386,14 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                 onde="versao",
                 recebido=versao,
                 regra="Chamada a `trocar` sem `<versao>` em posição, ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-                proximo=f"ontologia ler {classe} {chave}",
+                proximo=_proximo_leitura_versao("ontologia", classe, chave),
             )
         caminho = args[3] if len(args) == 4 else None
         if caminho is not None and not _e_entrada_yaml(caminho):
             raise Uso("o caminho da mudança em trocar precisa ser `.yaml`", onde="arquivo", recebido=caminho,
                       proximo=f"ontologia trocar {classe} {chave} {versao} <arquivo.yaml>")
         _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia trocar {classe} {chave} {versao} <arquivo.yaml>")
-        _recusar_parte(texto, f"ontologia ler {classe} {chave}")
+        _recusar_parte(texto, _proximo_leitura_versao("ontologia", classe, chave))
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
@@ -417,7 +417,7 @@ def _recompor(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
             onde="versao",
             recebido=" ".join(args) or "(vazio)",
             regra="Chamada a `recompor` sem `<versao>` em posição, ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-            proximo=f"ontologia ler {classe_sug} --fichas",
+            proximo=f"busca ler shape:{classe_sug} --fichas",
         )
     classe, versao = _classe_canonica(args[0]), args[1]
     if not e_uuid7(versao):
@@ -427,14 +427,14 @@ def _recompor(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
             onde="versao",
             recebido=versao,
             regra="Chamada a `recompor` sem `<versao>` em posição, ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-            proximo=f"ontologia ler {classe} --fichas",
+            proximo=f"busca ler shape:{classe} --fichas",
         )
     caminho = args[2] if len(args) == 3 else None
     if caminho is not None and not _e_entrada_yaml(caminho):
         raise Uso("o caminho da mudança em recompor precisa ser `.yaml`", onde="arquivo", recebido=caminho,
                   proximo=f"ontologia recompor {classe} {versao} <arquivo.yaml>")
     _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia recompor {classe} {versao} <arquivo.yaml>")
-    _recusar_parte(texto, f"ontologia ler {classe} --fichas")
+    _recusar_parte(texto, f"busca ler shape:{classe} --fichas")
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
@@ -553,13 +553,34 @@ def _proximo_para_gravar(args: list, env: dict) -> str:
     return f"ontologia criar {arq}  |  ontologia trocar <classe> <chave> <versao> {arq}"
 
 
+RECORTES_LISTAR = ("--filhas", "--aponta-para", "--capacidade")
+PROGS_SEM_LEITURA = {"casa", "ontologia", "olaria"}
+
+
 def _proximo_busca_para_leitura(ato: str, args: list) -> str:
-    """Monta o comando em `busca` para quem tentou ler ou listar por `casa`."""
-    limpos = [a for a in args if not a.startswith("--")]
+    """Monta o comando em `busca` para quem tentou ler ou listar por `casa` ou `ontologia` (#4488).
+
+    Leva o recorte de `listar shape` (`--filhas`, `--aponta-para`, `--capacidade`, com o slug) e
+    troca `ler <classe> --fichas` por `busca ler shape:<classe> --fichas`, o conjunto que o recompor aceita.
+    """
+    limpos: list[str] = []
+    recorte: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in RECORTES_LISTAR:
+            recorte.append(a)
+            if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                recorte.append(args[i + 1])
+                i += 1
+        elif not a.startswith("--"):
+            limpos.append(a)
+        i += 1
     if ato == "listar":
-        if limpos:
-            return f"busca listar {_classe_canonica(limpos[0])}"
-        return "busca listar"
+        base = f"busca listar {_classe_canonica(limpos[0])}" if limpos else "busca listar"
+        return " ".join([base, *recorte])
+    if "--fichas" in args and limpos:
+        return f"busca ler shape:{_classe_canonica(limpos[0])} --fichas"
     if len(limpos) >= 2:
         chave = limpos[1] if ":" in limpos[1] else f"{_classe_canonica(limpos[0])}:{limpos[1]}"
         return f"busca ler {chave}"
@@ -570,24 +591,18 @@ def _proximo_busca_para_leitura(ato: str, args: list) -> str:
     return "busca ler <chave>"
 
 
-def _proximo_para_destruicao(args: list, *, prog: str = "ontologia") -> str:
+def _proximo_para_destruicao(args: list) -> str:
     """O verbo não tem `retirar`: a palavra de destruição leva à leitura do objeto, nunca a `apagar`."""
     limpos = [a for a in args if not a.startswith("--") and not _e_entrada_yaml(a)
               and a.lower() not in VARIANTES_DESTRUICAO]
-    if prog == "casa":
-        return _proximo_busca_para_leitura("ler" if len(limpos) >= 2 else "listar", limpos)
-    if len(limpos) >= 2:
-        return f"ontologia ler {_classe_canonica(limpos[0])} {limpos[1]}"
-    if limpos:
-        return f"ontologia listar {_classe_canonica(limpos[0])}"
-    return "ontologia listar"
+    return _proximo_busca_para_leitura("ler" if len(limpos) >= 2 else "listar", limpos)
 
 
 def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, env: dict) -> Saida | None:
-    if prog == "casa" and ato in ATOS_LEITURA_CATALOGO:
+    if prog in PROGS_SEM_LEITURA and ato in ATOS_LEITURA_CATALOGO:
         return sd.erro_de_uso(
             "ato-recusado", "ato", ato,
-            "O verbo `casa` não expõe leitura nem listagem; toda leitura, consulta e listagem mora em `busca`.",
+            f"O verbo `{prog}` não expõe leitura nem listagem; toda leitura, consulta e listagem mora em `busca` (#4488).",
             "Use `busca` para ler, consultar ou listar fichas e catálogo.",
             _proximo_busca_para_leitura(ato, args),
             como_json=como_json,
@@ -598,7 +613,7 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
             "termo-de-destruicao", "ato", ruim,
             "O verbo ontologia não tem `retirar`: palavra de destruição não executa e leva à leitura do objeto, nunca a `apagar`.",
             "Leia o objeto antes de decidir; tirar a ficha de vez é `apagar`, escrita que não volta e que vai ao dono antes do ato.",
-            _proximo_para_destruicao(args, prog=prog),
+            _proximo_para_destruicao(args),
             como_json=como_json,
         )
     if any(f in FLAGS_DE_ENSAIO for f in args):
@@ -821,9 +836,8 @@ def _alvo_primario_de_lote(texto: str, *, classe_padrao: str | None = None) -> t
 
 
 def _proximo_leitura_versao(verbo: str, classe: str, chave: str) -> str:
-    if verbo == "casa":
-        return f"busca ler {chave}" if ":" in chave else f"busca ler {classe}:{chave}"
-    return f"ontologia ler {classe} {chave}"
+    """A releitura da versão é do `busca` para todo verbo de escrita (#4488)."""
+    return f"busca ler {chave}" if ":" in chave else f"busca ler {classe}:{chave}"
 
 
 _POS_CLASSE_CHAVE = 2
