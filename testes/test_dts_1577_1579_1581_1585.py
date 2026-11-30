@@ -1,4 +1,4 @@
-# componente: componente:verbo-seg
+# componente: componente:verbo-ops
 """Provas de contrato dos DTs 1577, 1579, 1581 e 1585 em `platafirma-harness`."""
 from __future__ import annotations
 

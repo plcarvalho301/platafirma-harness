@@ -407,7 +407,7 @@ def test_repo_variante_recusa_escrita_com_proximo_e_executa_leitura_com_aviso(tm
         (["commitar", "platafirma-demo@4499", "-m", "x"], "dev commitar bancada platafirma-demo 4499"),
         (
             ["sincronizar", "platafirma-demo@4499"],
-            "ops despachar pipeline esteira --param repositorio=platafirma-demo --param card=4499",
+            "dev sincronizar bancada platafirma-demo 4499",
         ),
         (["sincronizar", "platafirma-casa"], "dev empurrar bancada platafirma-casa"),
         (["empurrar", "platafirma-casa"], "dev empurrar bancada platafirma-casa"),

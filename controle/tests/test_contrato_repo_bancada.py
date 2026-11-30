@@ -101,7 +101,7 @@ def test_repo_variante_recusa_escrita_de_bancada_com_proximo_dev(tmp_path: Path)
         (["abrir", "demo", "42"], "dev abrir bancada demo 42"),
         (["ramo", "demo", "42"], "dev abrir bancada demo 42"),
         (["commitar", "demo@42-x", "-m", "msg", "LEIA.md"], "dev commitar bancada demo 42-x"),
-        (["sincronizar", "demo@42-x"], "ops despachar pipeline esteira --param repositorio=demo --param card=42-x"),
+        (["sincronizar", "demo@42-x"], "dev sincronizar bancada demo 42-x"),
         (["empurrar", "demo@42-x"], "dev empurrar bancada demo 42-x"),
         (["atualizar", "demo@42-x"], "dev atualizar bancada demo 42-x"),
         (["descartar", "demo@42-x"], "dev descartar bancada demo 42-x"),
