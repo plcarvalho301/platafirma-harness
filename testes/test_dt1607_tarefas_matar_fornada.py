@@ -8,7 +8,7 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
@@ -27,7 +27,7 @@ class _ServidorBaldeFalso:
         chamadas = self.chamadas
 
         class _Handler(BaseHTTPRequestHandler):
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None:
                 tamanho = int(self.headers.get("Content-Length", "0"))
                 corpo_bruto = self.rfile.read(tamanho).decode("utf-8") if tamanho else "{}"
                 corpo = json.loads(corpo_bruto)
@@ -47,14 +47,14 @@ class _ServidorBaldeFalso:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: Any) -> None:
                 del format, args
 
         self._srv = HTTPServer(("127.0.0.1", 0), _Handler)
         self.porta = self._srv.server_address[1]
         self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
 
-    def __enter__(self) -> _ServidorBaldeFalso:
+    def __enter__(self) -> Self:
         self._thread.start()
         return self
 
@@ -91,7 +91,7 @@ def _extrair_recusa(stderr: str) -> dict[str, Any]:
     doc = json.loads(linhas[-1])
     erro = doc["erro"]
     for campo in ("codigo", "onde", "recebido", "regra", "cura", "proximo"):
-        assert campo in erro and erro[campo], f"campo {campo} ausente em {erro}"
+        assert erro.get(campo), f"campo {campo} ausente em {erro}"
     assert "corrija e tente novamente" in erro["cura"]
     return erro
 
