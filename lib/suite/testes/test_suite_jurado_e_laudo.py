@@ -563,3 +563,55 @@ def test_dt1596_verificador_e_executor_propagam_repositorio_ao_executor_isolado(
     assert len(itens) == 1 and itens[0].resultado == "sim"
     assert capturado["repositorio"] == "platafirma-conhecimento"
     assert capturado["exec_repositorio"] == "platafirma-conhecimento"
+
+
+def test_dt1596_pytest_worker_fixa_rootdir_quando_lote_mistura_subprojetos(tmp_path: Path):
+    """Lote com arquivos fora e dentro de subprojeto com pyproject.toml preserva nodeids relativos à raiz."""
+    import json
+    import os
+    import subprocess
+
+    from suite.esteira import _SCRIPT_PYTEST_WORKER
+
+    arvore = tmp_path / "repo"
+    (arvore / "ontologia" / "tests").mkdir(parents=True)
+    (arvore / "ontologia" / "tests" / "test_fora.py").write_text(
+        "def test_fora_ok():\n    assert True\n",
+        encoding="utf-8",
+    )
+    (arvore / "rag" / "tests").mkdir(parents=True)
+    (arvore / "rag" / "pyproject.toml").write_text("[project]\nname = 'rag'\n", encoding="utf-8")
+    (arvore / "rag" / "tests" / "test_dentro.py").write_text(
+        "def test_dentro_ok():\n    assert True\n",
+        encoding="utf-8",
+    )
+
+    saida_dir = tmp_path / "saida"
+    saida_dir.mkdir()
+    worker = saida_dir / "_pytest_worker.py"
+    worker.write_text(_SCRIPT_PYTEST_WORKER, encoding="utf-8")
+    pedidos = [
+        "ontologia/tests/test_fora.py::test_fora_ok",
+        "rag/tests/test_dentro.py::test_dentro_ok",
+    ]
+    arq_lote = saida_dir / "casos.json"
+    arq_lote.write_text(json.dumps(pedidos), encoding="utf-8")
+    rel_lote = saida_dir / "res.json"
+
+    env = dict(os.environ)
+    env["ESTEIRA_LOTE_REL"] = str(rel_lote)
+    env["ESTEIRA_BASETEMP"] = str(saida_dir / "pytest_tmp")
+    proc = subprocess.run(
+        [sys.executable, str(worker), str(arq_lote)],
+        cwd=str(arvore),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    res = json.loads(rel_lote.read_text(encoding="utf-8"))
+    for cid in pedidos:
+        assert res[cid]["parada"] == "concluiu", f"{cid}: {res[cid]}"
+        assert res[cid]["aprovado"] is True

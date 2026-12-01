@@ -423,6 +423,17 @@ def main() -> int:
         "-q",
     ]
     arquivos_unicos = {a.split("::", 1)[0] for a in alvos_pytest}
+    def _ini_mais_proximo(rel: str) -> str:
+        cwd = Path.cwd().resolve()
+        pasta = (cwd / rel).resolve().parent
+        while True:
+            if any((pasta / m).is_file() for m in ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")):
+                return str(pasta)
+            if pasta == cwd or cwd not in pasta.parents:
+                return ""
+            pasta = pasta.parent
+    if len({_ini_mais_proximo(a) for a in arquivos_unicos}) > 1:
+        args_pytest.insert(0, f"--rootdir={Path.cwd().resolve()}")
     if prazo_caso_s is None and len(arquivos_unicos) >= 2:
         try:
             import xdist  # noqa: F401
