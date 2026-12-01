@@ -200,3 +200,65 @@ def test_dt1570_conflito_rebase_retoma_apos_dev_gravar_e_dev_retirar_sem_git_add
     assert rc_ok == 0, err_ok
     assert len(out_ok.splitlines()[0]) == TAM_SHA
     assert (wt / "VERDES").read_text(encoding="utf-8") == "linha 1\nlinha main\nlinha card\n"
+
+
+def test_dt1609_venv_de_teste_aceita_projeto_sem_grupo_dev(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Projeto sem `[dependency-groups].dev` (como `testes/analise`) sincroniza sem `--group dev`."""
+    from suite import esteira as esteira_mod
+
+    proj_sem_dev = tmp_path / "analise"
+    proj_sem_dev.mkdir()
+    (proj_sem_dev / "pyproject.toml").write_text(
+        '[project]\nname = "testes-analise"\nversion = "1"\ndependencies = ["pytest>=8"]\n',
+        encoding="utf-8",
+    )
+    (proj_sem_dev / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+
+    proj_com_dev = tmp_path / "harness"
+    proj_com_dev.mkdir()
+    (proj_com_dev / "pyproject.toml").write_text(
+        '[project]\nname = "venv-harness"\nversion = "0"\n[dependency-groups]\ndev = ["pytest>=8"]\n',
+        encoding="utf-8",
+    )
+    (proj_com_dev / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+
+    cache_venvs = tmp_path / "venvs-cache"
+    monkeypatch.setenv("PF_ESTEIRA_VENVS", str(cache_venvs))
+    monkeypatch.setattr(esteira_mod.shutil, "which", lambda _n: "/usr/local/bin/uv")
+
+    cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], *, env: dict[str, str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        cmds.append(list(cmd))
+        venv_tmp = Path(env["UV_PROJECT_ENVIRONMENT"])
+        (venv_tmp / "bin").mkdir(parents=True, exist_ok=True)
+        (venv_tmp / "bin" / "pytest").write_text("#!/bin/sh\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(esteira_mod.subprocess, "run", _fake_run)
+
+    dest_sem = esteira_mod.venv_de_teste(proj_sem_dev)
+    assert (dest_sem / "bin" / "pytest").exists()
+    assert "--group" not in cmds[0]
+
+    dest_com = esteira_mod.venv_de_teste(proj_com_dev)
+    assert (dest_com / "bin" / "pytest").exists()
+    assert "--group" in cmds[1] and "dev" in cmds[1]
+
+    # Projeto sem grupo dev cujo venv sincronizado nao produz pytest ainda falha como nao medido.
+    proj_sem_pytest = tmp_path / "sem-pytest"
+    proj_sem_pytest.mkdir()
+    (proj_sem_pytest / "pyproject.toml").write_text(
+        '[project]\nname = "sem-pytest"\nversion = "1"\ndependencies = []\n',
+        encoding="utf-8",
+    )
+    (proj_sem_pytest / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    monkeypatch.setattr(
+        esteira_mod.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    with pytest.raises(esteira_mod.FalhaUnidade, match="venv-de-teste:sem-pytest"):
+        esteira_mod.venv_de_teste(proj_sem_pytest)

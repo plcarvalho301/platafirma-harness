@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -1185,8 +1186,18 @@ def projeto_do_caso(raiz: Path, id_caso: str) -> Path | None:
         pasta = pasta.parent
 
 
+def _projeto_declara_grupo_dev(projeto: Path) -> bool:
+    """Indica se o pyproject.toml do projeto declara `[dependency-groups].dev`."""
+    try:
+        dados = tomllib.loads((projeto / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    grupos = dados.get("dependency-groups")
+    return isinstance(grupos, Mapping) and "dev" in grupos
+
+
 def venv_de_teste(projeto: Path) -> Path:
-    """O venv de teste do projeto: dependências mais o grupo dev, do lock, sem rede no teste.
+    """O venv de teste do projeto: dependências mais o grupo dev (se declarado), do lock, sem rede no teste.
 
     Monta-se fora do isolamento, uma vez por lock, com o python do sistema (que o isolamento
     monta em /usr) e arquivos copiados para dentro do venv, que é a única pasta extra montada.
@@ -1211,8 +1222,12 @@ def venv_de_teste(projeto: Path) -> Path:
     )
     env.pop("VIRTUAL_ENV", None)
     uv_bin = shutil.which("uv") or "/usr/local/bin/uv"
+    cmd = [uv_bin, "sync", "--frozen"]
+    if _projeto_declara_grupo_dev(projeto):
+        cmd.extend(["--group", "dev"])
+    cmd.extend(["--no-install-project", "--project", str(projeto)])
     proc = subprocess.run(
-        [uv_bin, "sync", "--frozen", "--group", "dev", "--no-install-project", "--project", str(projeto)],
+        cmd,
         env=env,
         capture_output=True,
         text=True,
@@ -1221,7 +1236,7 @@ def venv_de_teste(projeto: Path) -> Path:
     )
     if proc.returncode != 0 or not (tmp / "bin" / "pytest").exists():
         shutil.rmtree(tmp, ignore_errors=True)
-        causa = ((proc.stderr or proc.stdout or "").strip().splitlines() or ["sem pytest no grupo dev"])[-1]
+        causa = ((proc.stderr or proc.stdout or "").strip().splitlines() or ["sem pytest no venv do projeto"])[-1]
         raise FalhaUnidade(_SAIDA_NAO_MEDIDO, f"ambiente-nao-construiu: venv-de-teste:{projeto.name}: {causa[:300]}")
     try:
         os.replace(tmp, destino)
