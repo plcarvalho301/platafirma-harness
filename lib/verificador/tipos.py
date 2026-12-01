@@ -9,6 +9,8 @@ from typing import Any, Protocol
 
 VERSAO_CONTRATO = 1
 SERVICO_LINT = "servico:harness:lint"
+SERVICO_OLARIA = "olaria:olaria"
+CHAVE_GABARITO_ONTOLOGIA = "gabarito:framework-da-ontologia"
 SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
 SERVICO_OPS = "servico:harness:ops"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
@@ -256,6 +258,7 @@ class AmbienteVerificacao:
     caminho_vista: Path | None = None
     fichario: LeitorFichario | None = None
     executor_lint: Callable[..., Any] | None = None
+    executor_olaria: Callable[..., Any] | None = None
     executor_isolado: Callable[[Path, list[str]], Mapping[str, Any]] | None = None
     delegador_suite: DelegadorSuite | None = None
     leitor_arvore: Callable[[str, str | None], AlvoVerificado | None] | None = None

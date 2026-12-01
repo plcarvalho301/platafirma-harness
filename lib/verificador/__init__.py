@@ -39,6 +39,7 @@ from .conteudos import (
 )
 from .executores import (
     executar_gabarito,
+    executar_ontologia,
     executar_producao,
     executar_promocao_suite,
     executar_suite_repositorio,
@@ -47,6 +48,7 @@ from .executores import (
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
     REGUA_DECLARADO,
+    SERVICO_OLARIA,
     VERSAO_CONTRATO,
     AlvoVerificado,
     AmbienteVerificacao,
@@ -169,6 +171,9 @@ def _rodar_fluxo(
             veredito = executar_promocao_suite(alvos, amb)
         elif regua_casada.forma == "suite":
             veredito = executar_suite_repositorio(regua_casada, alvos, amb)
+        elif regua_casada.forma == "gabarito" and regua_casada.servico == SERVICO_OLARIA:
+            itens = executar_ontologia(regua_casada, alvos, amb)
+            veredito = agregar_vereditos(regua_casada, alvos, itens, amb)
         elif regua_casada.forma == "gabarito":
             itens = executar_gabarito(regua_casada, alvos, amb)
             veredito = agregar_vereditos(regua_casada, alvos, itens, amb)

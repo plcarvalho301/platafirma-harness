@@ -898,6 +898,200 @@ def test_teste_julga_multiplos_alvos_e_recusa_dois_alvos_na_suite(tmp_path: Path
     assert _ler_recusa_stderr(stderr2)["codigo"] == "regua-incompativel"
 
 
+def _vista_com_shape() -> VistaVerificar:
+    return VistaVerificar(
+        verbos_aceitam=frozenset({"casa", "ops"}),
+        alcance_por_verbo={
+            "casa": frozenset({"politica", "gabarito", "figura", "verificacao", "shape"}),
+            "ops": frozenset({"componente", "repositorio"}),
+        },
+    )
+
+
+def _fichario_ontologia(*, com_shape: bool = True) -> DubleFichario:
+    reguas = {
+        "gabarito:framework-da-ontologia": ReguaFicha(
+            chave="gabarito:framework-da-ontologia",
+            forma="gabarito",
+            sobre=(),
+            contra_o_que="construcao",
+            garantido_por="olaria:olaria",
+            versao="1",
+        ),
+        "gabarito:perguntas-de-competencia-da-ontologia": ReguaFicha(
+            chave="gabarito:perguntas-de-competencia-da-ontologia",
+            forma="gabarito",
+            sobre=(),
+            contra_o_que="construcao",
+            garantido_por=None,
+            versao="1",
+        ),
+    }
+    alvos = (
+        {"shape:pessoa": AlvoVerificado(chave="shape:pessoa", classe="shape", slug="pessoa", versao="v1")}
+        if com_shape
+        else {}
+    )
+    return DubleFichario(reguas=reguas, alvos=alvos)
+
+
+def test_ontologia_conforme_devolve_saida_0_sem_apontamentos() -> None:
+    chamadas: list[tuple[str, float]] = []
+
+    def _olaria_ok(alvo: str, *, prazo_s: float) -> tuple[int, dict[str, Any]]:
+        chamadas.append((alvo, prazo_s))
+        return 200, {
+            "estado": "conforme",
+            "pronto": True,
+            "versao": "019a0000-0000-7000-8000-000000000001",
+            "alvo": alvo,
+            "classes": ["pessoa"],
+            "total": 0,
+            "erros": [],
+        }
+
+    amb = AmbienteVerificacao(
+        vista=_vista_com_shape(),
+        fichario=_fichario_ontologia(),
+        executor_olaria=_olaria_ok,
+        prazo_s=15.0,
+    )
+    rc, stdout, stderr = _rodar(
+        "casa",
+        ["shape:pessoa", "--regua", "gabarito:framework-da-ontologia", "--json"],
+        amb,
+    )
+    assert rc == 0
+    assert stderr == ""
+    assert chamadas == [("shape:pessoa", 15.0)]
+    dados = json.loads(stdout)
+    assert dados["versao_contrato"] == VERSAO_CONTRATO
+    assert dados["veredito"]["resultado"] == "sim"
+    assert dados["veredito"]["constatacao"] == "conforme"
+    assert dados["veredito"]["motor"] == "olaria:olaria"
+    assert dados["apontamentos"] == []
+
+
+def test_ontologia_divergente_cita_apenas_ancora_sem_texto_da_regra() -> None:
+    ancora = "referencias/classes/shape.md#rd-uma-categoria"
+    texto_regra = "Toda shape de entidade compõe a forma da ficha e exatamente uma das categorias declaradas."
+
+    def _olaria_divergente(alvo: str, *, prazo_s: float) -> tuple[int, dict[str, Any]]:
+        return 422, {
+            "estado": "divergente",
+            "pronto": True,
+            "versao": "019a0000-0000-7000-8000-000000000001",
+            "alvo": alvo,
+            "classes": ["pessoa"],
+            "total": 1,
+            "erros": [
+                {
+                    "codigo": "shape-sem-categoria-valida",
+                    "onde": "/classes/pessoa/categoria",
+                    "recebido": "invalida",
+                    "regra": f"{texto_regra} ({ancora})",
+                    "ancora": ancora,
+                    "cura": "Declare uma categoria só.",
+                    "proximo": "busca ler shape:pessoa",
+                    "classe": "pessoa",
+                }
+            ],
+        }
+
+    amb = AmbienteVerificacao(
+        vista=_vista_com_shape(),
+        fichario=_fichario_ontologia(),
+        executor_olaria=_olaria_divergente,
+    )
+    rc, stdout, stderr = _rodar(
+        "casa",
+        ["shape:pessoa", "--regua", "gabarito:framework-da-ontologia", "--json"],
+        amb,
+    )
+    assert rc == 0
+    assert stderr == ""
+    dados = json.loads(stdout)
+    assert dados["veredito"]["resultado"] == "nao"
+    assert dados["veredito"]["constatacao"] == "divergente"
+    assert dados["veredito"]["motor"] == "olaria:olaria"
+    assert len(dados["apontamentos"]) == 1
+    ap = dados["apontamentos"][0]
+    assert ap["item"] == "shape-sem-categoria-valida"
+    assert ap["exigencia"] == ancora
+    assert texto_regra not in ap["exigencia"]
+
+
+def test_ontologia_fora_do_ar_ou_503_e_url_inalcancavel_devolvem_saida_3(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _olaria_503(alvo: str, *, prazo_s: float) -> tuple[int, dict[str, Any]]:
+        return 503, {"estado": "fora-do-ar", "motivos": ["banco fora"], "alvo": alvo}
+
+    amb_503 = AmbienteVerificacao(
+        vista=_vista_com_shape(),
+        fichario=_fichario_ontologia(),
+        executor_olaria=_olaria_503,
+    )
+    rc, stdout, stderr = _rodar(
+        "casa",
+        ["shape:pessoa", "--regua", "gabarito:framework-da-ontologia", "--json"],
+        amb_503,
+    )
+    assert rc == 3
+    assert stdout == ""
+    recusa = _ler_recusa_stderr(stderr)
+    assert recusa["codigo"] == "dependencia-sem-resposta"
+
+    monkeypatch.setenv("OLARIA_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("OLARIA_CHAVE", "chave-teste")
+    amb_real = AmbienteVerificacao(
+        vista=_vista_com_shape(),
+        fichario=_fichario_ontologia(),
+        prazo_s=2.0,
+    )
+    rc2, stdout2, stderr2 = _rodar(
+        "casa",
+        ["shape:pessoa", "--regua", "gabarito:framework-da-ontologia", "--json"],
+        amb_real,
+    )
+    assert rc2 == 3
+    assert stdout2 == ""
+    recusa2 = _ler_recusa_stderr(stderr2)
+    assert recusa2["codigo"] == "dependencia-sem-resposta"
+
+
+def test_ontologia_alvo_inexistente_devolve_saida_1_sem_veredito() -> None:
+    amb = AmbienteVerificacao(
+        vista=_vista_com_shape(),
+        fichario=_fichario_ontologia(com_shape=False),
+        executor_olaria=lambda _alvo, *, prazo_s: (200, {"estado": "conforme", "erros": []}),
+    )
+    rc, stdout, stderr = _rodar(
+        "casa",
+        ["shape:nao-existe", "--regua", "gabarito:framework-da-ontologia", "--json"],
+        amb,
+    )
+    assert rc == 1
+    assert stdout == ""
+    assert _ler_recusa_stderr(stderr)["codigo"] == "alvo-inexistente"
+
+
+def test_ontologia_perguntas_de_competencia_devolve_saida_5() -> None:
+    amb = AmbienteVerificacao(
+        vista=_vista_com_shape(),
+        fichario=_fichario_ontologia(),
+        executor_olaria=lambda _alvo, *, prazo_s: (200, {"estado": "conforme", "erros": []}),
+    )
+    rc, stdout, stderr = _rodar(
+        "casa",
+        ["shape:pessoa", "--regua", "gabarito:perguntas-de-competencia-da-ontologia", "--json"],
+        amb,
+    )
+    assert rc == 5
+    assert stdout == ""
+    assert _ler_recusa_stderr(stderr)["codigo"] == "sem-motor-deterministico"
+
+
 def test_saida_5_por_prazo_preserva_vereditos_ja_julgados_em_stdout():
     fichario = DubleFichario(
         reguas=_reguas_padrao(),

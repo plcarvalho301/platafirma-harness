@@ -250,6 +250,7 @@ verificar:
     - gabarito
     - figura
     - verificacao
+    - shape
   ops:
     aceita: true
     alcanca:

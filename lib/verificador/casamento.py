@@ -17,7 +17,6 @@ from .tipos import (
 
 _REGRA_CASAMENTO = "ato:verificar §Contra que régua e como ocorre o casamento?"
 _REGRA_UNIDADE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
-_CHAVE_ONTOLOGIA = "gabarito:framework-da-ontologia"
 _CHAVE_COBERTURA = "gabarito:cobertura"
 _CLASSES_PROMOCAO_COBERTURA = frozenset({"stack", "servico"})
 _CLASSES_PRODUCAO = frozenset({"servico", "stack", "release"})
@@ -206,15 +205,6 @@ def _resolver_servico(
             recebido=reguas[0].chave,
             regra=_REGRA_CASAMENTO,
             cura="o executor de bateria ainda não está ligado nesta story",
-        )
-    if any(r.chave == _CHAVE_ONTOLOGIA for r in reguas):
-        raise Recusa(
-            3,
-            "dependencia-sem-resposta",
-            onde="regua",
-            recebido=_CHAVE_ONTOLOGIA,
-            regra=_REGRA_CASAMENTO,
-            cura="o executor do framework da ontologia entra na story #4398",
         )
     if classe_alvo == "release" and len(reguas) == 1 and reguas[0].chave == _CHAVE_COBERTURA:
         return MOTOR_SUITE_TESTES
