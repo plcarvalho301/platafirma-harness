@@ -1,3 +1,4 @@
+# componente: componente:verbo-acervo
 """Provas executáveis dos DTs 1589, 1598, 1602 e 1604 em platafirma-harness."""
 from __future__ import annotations
 
