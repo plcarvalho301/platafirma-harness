@@ -10,8 +10,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import yaml
-
 RAIZ = Path(__file__).resolve().parents[1]
 BIN_ACERVO = RAIZ / "bin" / "acervo"
 BIN_STACK = RAIZ / "bin" / "_acervo" / "stack"
@@ -81,7 +79,7 @@ def test_acervo_stack_servicos_e_resolver_usam_projecao_e_leitor_unico(tmp_path:
         json.dumps({"procedencia": {"versao_formato": 1}, "stacks": [{"slug": "leitor-escritor", "critico": True}]}),
         encoding="utf-8",
     )
-    fichas_yaml = yaml.safe_dump(
+    fichas_yaml = json.dumps(
         {
             "classe": "servico",
             "fichas": [
@@ -97,7 +95,7 @@ def test_acervo_stack_servicos_e_resolver_usam_projecao_e_leitor_unico(tmp_path:
                 },
             ],
         },
-        allow_unicode=True,
+        ensure_ascii=False,
     )
     stub = _criar_busca_stub(
         tmp_path,

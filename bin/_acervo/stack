@@ -131,12 +131,15 @@ def _carregar_servicos() -> list[dict[str, Any]]:
     conteudo = envelope.get("conteudo") if isinstance(envelope, Mapping) else None
     if not isinstance(conteudo, str):
         morre("acervo stack: payload de fichas de servico ausente.", 3)
-    import yaml  # noqa: PLC0415
-
     try:
-        lote = yaml.safe_load(conteudo) or {}
-    except yaml.YAMLError as exc:
-        morre(f"acervo stack: YAML de fichas de servico ilegível: {exc}", 3)
+        lote = json.loads(conteudo)
+    except ValueError:
+        import yaml  # noqa: PLC0415
+
+        try:
+            lote = yaml.safe_load(conteudo) or {}
+        except yaml.YAMLError as exc:
+            morre(f"acervo stack: YAML de fichas de servico ilegível: {exc}", 3)
     bruto = lote.get("fichas") if isinstance(lote, Mapping) else lote
     if not isinstance(bruto, list):
         return []
