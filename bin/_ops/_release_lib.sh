@@ -2670,9 +2670,9 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
   fi
 
   if [ -z "${PROJECAO_PENDENTE_DIGEST:-}" ]; then
-    compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
+    compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   fi
-  ativar_projecao_release || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
+  ativar_projecao_release || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "atalhos"
