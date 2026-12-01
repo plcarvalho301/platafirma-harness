@@ -1,19 +1,17 @@
 """Executor de produção: confronta estado servido no host × declarado no fichário (story #4397).
 
-Lê o lado servido em processo pela morada `servido` (`platafirma-leitor-escritor@leitura/moradas/servido.py`)
-sem depender do banco `casa-db`, do daemon `leitor.service` nem do verbo `ops`, e confronta com o lado
-declarado no fichário e na projeção de topologia (`lib/topologia.py`).
+Lê o lado servido em processo pelas sondas locais de host (`lib/verificador/sondas_host.py`),
+sem cruzar a fronteira de stacks importando `leitura` nem depender do banco `casa-db`, do daemon
+`leitor.service` ou do verbo `ops`, e confronta com o lado declarado no fichário e na projeção
+de topologia (`lib/topologia.py`).
 """
 from __future__ import annotations
 
 import json
-import os
 import re
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from busca.catalogo_db import SQL_FICHA_INTEIRA
@@ -22,6 +20,7 @@ from topologia import carregar_topologia_projecao, stack_do_container
 
 from ..agregador import agregar_vereditos
 from ..conteudos import traduzir_recusa_retrato
+from ..sondas_host import AlvoSonda, SeletorSonda, SondasHost
 from ..tipos import (
     AlvoVerificado,
     AmbienteVerificacao,
@@ -102,73 +101,23 @@ def normalizar_chave_servico(chave: str) -> tuple[str, str]:
     return "", limpo
 
 
-def _garantir_caminho_leitor_escritor() -> None:
-    candidatos: list[Path] = []
-    env_dir = (os.environ.get("PF_LEITOR_ESCRITOR_DIR") or "").strip()
-    if env_dir:
-        candidatos.append(Path(env_dir))
-    rel_cur = Path(os.environ.get("PLATAFIRMA_RELEASE") or "/opt/platafirma/current")
-    candidatos.append(rel_cur / "leitor-escritor")
-    rel_raiz = Path(
-        os.environ.get("PF_RELEASE_RAIZ")
-        or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
-        or "/opt/platafirma"
-    )
-    candidatos.append(rel_raiz / "platafirma-leitor-escritor" / "current")
-    for pasta in candidatos:
-        if (pasta / "leitura" / "moradas" / "servido.py").is_file():
-            texto = str(pasta)
-            if texto not in sys.path:
-                sys.path.insert(0, texto)
-            return
-
-
 def _obter_adaptador_servido(ambiente: AmbienteVerificacao) -> Any:
     if ambiente.adaptador_servido is not None:
         return ambiente.adaptador_servido
-    _garantir_caminho_leitor_escritor()
-    try:
-        from leitura.moradas.servido import AdaptadorServido
-    except ImportError as exc:
-        raise Recusa(
-            3,
-            "dependencia-sem-resposta",
-            onde="morada:servido",
-            recebido="leitura.moradas.servido",
-            regra=_REGRA_PRODUCAO,
-            cura=f"morada servido indisponível no ambiente Python ({exc})",
-        ) from exc
-    return AdaptadorServido()
+    return SondasHost()
 
 
-def _criar_alvo_morada(classe: str, chave: str, endereco: str) -> tuple[Any, Any]:
-    _garantir_caminho_leitor_escritor()
-    try:
-        from leitura.tipos import AlvoResolvido, SeletorParte
-
-        alvo = AlvoResolvido(
-            chave_pedida=chave,
-            chave_canonica=chave,
-            classe=classe,
-            morada="servido",
-            endereco=endereco,
-            universo_fechado=False,
-            digest_release=None,
-        )
-        return alvo, SeletorParte()
-    except ImportError:
-        from types import SimpleNamespace
-
-        alvo = SimpleNamespace(
-            chave_pedida=chave,
-            chave_canonica=chave,
-            classe=classe,
-            morada="servido",
-            endereco=endereco,
-            universo_fechado=False,
-            digest_release=None,
-        )
-        return alvo, SimpleNamespace()
+def _criar_alvo_morada(classe: str, chave: str, endereco: str) -> tuple[AlvoSonda, SeletorSonda]:
+    alvo = AlvoSonda(
+        chave_pedida=chave,
+        chave_canonica=chave,
+        classe=classe,
+        morada="servido",
+        endereco=endereco,
+        universo_fechado=False,
+        digest_release=None,
+    )
+    return alvo, SeletorSonda()
 
 
 def _ler_servido_json(
@@ -181,6 +130,8 @@ def _ler_servido_json(
     alvo, seletor = _criar_alvo_morada(classe, chave, endereco)
     try:
         obj = adaptador.ler_objeto(alvo, seletor, max(200, int(prazo_ms)))
+    except Recusa:
+        raise
     except Exception as exc:
         rec = getattr(exc, "recusa", None)
         if rec is not None:
@@ -199,7 +150,7 @@ def _ler_servido_json(
             onde="morada:servido",
             recebido=chave,
             regra=_REGRA_PRODUCAO,
-            cura=f"falha na morada servido ao ler {chave}: {exc}",
+            cura=f"falha nas sondas locais de host ao ler {chave}: {exc}",
         ) from exc
     if not obj.dados:
         return {}
