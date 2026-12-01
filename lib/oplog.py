@@ -218,9 +218,12 @@ def classificar(desfecho: dict, *, declara_exit: bool | None = None) -> dict:
     return r("ok")
 
 
+_EVENTOS_NAO_GIRO = frozenset({"http_req", "termo_nao_casou"})
+
+
 def _e_giro(reg: dict) -> bool:
     tool = reg.get("tool")
-    return reg.get("evento") != "http_req" and tool not in (None, "", "-")
+    return reg.get("evento") not in _EVENTOS_NAO_GIRO and tool not in (None, "", "-")
 
 
 # --- origem ---------------------------------------------------------------------------
@@ -272,6 +275,7 @@ CONTRATO = {
     "escopo": ("tool", "evento", "sessao_id", "escopo") + IDENTIDADE,
     "turno": ("tool", "evento", "sessao_id", "turno_id", "turno_fonte") + IDENTIDADE,
     "consulta": ("tool", "evento", "origem_consulta", "particao"),
+    "termo_nao_casou": ("tool", "ato", "evento", "termo", "candidatos_n"),
     # A leitura da linha inteira: quem leu, de que incidente, de onde e quanto saiu. O CONTEUDO nao
     # entra aqui: o evento e o rastro, a linha citada e que vai a particao (D5.10).
     "leitura": ("tool", "ato", "evento", "sessao_id", "incidente", "dia", "origem_leitura", "linhas_devolvidas",
@@ -298,7 +302,7 @@ PROIBIDOS = {"abertura": ("resposta", "pacote", "pecas", "conteudo"),
 def tipo_da_linha(reg: dict) -> str:
     """Que linha do contrato e esta. `outro` nao tem campo obrigatorio alem de `toda`."""
     evento = reg.get("evento")
-    if evento in ("auth_negada", "http_req", "escopo", "consulta", "fecho"):
+    if evento in ("auth_negada", "http_req", "escopo", "consulta", "fecho", "termo_nao_casou"):
         return evento
     if evento == "turno":
         return "turno"

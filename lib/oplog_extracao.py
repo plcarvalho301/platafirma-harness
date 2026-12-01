@@ -200,18 +200,20 @@ _TIPOS_LEGADOS_FORA_DA_PARTICAO = frozenset({"ficha-execucao-escrita"})
 
 def fora_da_particao(reg: dict) -> bool:
     """Linha legível de diagnóstico operacional da porta que não atravessa para a partição `log`."""
+    evento = reg.get("evento")
+    if evento == "termo_nao_casou":
+        return True
     if reg.get("tool") not in _VAZIO:
         return False
-    evento = reg.get("evento")
     if evento in EVENTOS_FORA_DA_PARTICAO:
         return True
     return evento in _VAZIO and reg.get("tipo") in _TIPOS_LEGADOS_FORA_DA_PARTICAO
 
 
 def _e_chamada(reg: dict) -> bool:
-    """Linha de chamada de ferramenta: tem `tool` e não é o transporte. É a mesma regra de `oplog._e_giro` e
+    """Linha de chamada de ferramenta: tem `tool` e não é o transporte nem evento auxiliar. É a mesma regra de `oplog._e_giro` e
     de `metrica.e_giro`, para a contagem de giros bater com a que `metrica` dava do bruto."""
-    return reg.get("evento") != "http_req" and reg.get("tool") not in _VAZIO
+    return reg.get("evento") not in ("http_req", "termo_nao_casou") and reg.get("tool") not in _VAZIO
 
 
 def tipo_particao(reg: dict) -> str:

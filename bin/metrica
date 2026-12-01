@@ -90,7 +90,7 @@ ATOS = ("eventos", "dia", "ate-acerto", "tateio", "casos", "verbos", "comportame
 # Os atos que leem o que a particao nao leva (argumento, erro, a ordem das chamadas): ficam no bruto (D5.9).
 ATOS_DO_BRUTO = ("eventos", "ate-acerto", "tateio", "casos", "comportamento")
 # `turno` so sai com `--tipo turno` (a linha de turno ja conta como giro no stream sem tipo), sem o texto do dono.
-TIPOS = ("giro", "erro", "ajuda", "help", "acerto", "cadeia", "lote", "veredito", "turno")
+TIPOS = ("giro", "erro", "ajuda", "help", "acerto", "cadeia", "lote", "veredito", "turno", "termo_nao_casou")
 
 # PEDIDO DE AJUDA NAO E ERRO (dono, 12/09/2026): verbo chamado sem ato lista os atos por
 # contrato (oficio.md), e `--help`/`--ajuda` devolvem o uso. Que o uso saia por stderr com
@@ -304,10 +304,44 @@ def _nulo(v):
     return v in (None, "", "-")
 
 
+_EVENTOS_NAO_GIRO = frozenset({"http_req", "termo_nao_casou"})
+
+
 def e_giro(reg):
-    """Um giro e uma chamada de verbo. Fora: `http_req`, que e o transporte e nao o
-    uso, e `tool: "-"`, a linha que nem chegou a resolver qual verbo era."""
-    return reg.get("evento") != "http_req" and not _nulo(reg.get("tool"))
+    """Um giro e uma chamada de verbo. Fora: `http_req` (transporte), `termo_nao_casou`
+    (evento auxiliar da busca) e `tool: "-"`, a linha que nem chegou a resolver qual verbo era."""
+    return reg.get("evento") not in _EVENTOS_NAO_GIRO and not _nulo(reg.get("tool"))
+
+
+def termos_nao_casaram_do_dia(fonte, dia, cadeira=None, sessao=None, azp=None):
+    """Eventos `termo_nao_casou` do dia sem o texto do termo (conteudo fica so em `investigar`)."""
+    saida = []
+    for pos, reg in enumerate(fonte.linhas(dia)):
+        if reg.get("evento") != "termo_nao_casou":
+            continue
+        if cadeira and reg.get("cadeira") != cadeira:
+            continue
+        if not _casa_origem(reg, sessao, azp):
+            continue
+        cand_n = reg.get("candidatos_n")
+        saida.append({
+            "tipo": "termo_nao_casou",
+            "ts": reg.get("ts"),
+            "cadeira": reg.get("cadeira"),
+            "ordem_id": reg.get("ordem_id"),
+            "sessao_id": reg.get("sessao_id"),
+            "tool": reg.get("tool"),
+            "ato": reg.get("ato"),
+            "candidatos_n": cand_n if isinstance(cand_n, int) and not isinstance(cand_n, bool) else None,
+            "evento_id": reg.get("evento_id"),
+            "schema_v": reg.get("schema_v"),
+            "origem": reg.get("origem"),
+            "_pos": pos,
+        })
+    saida.sort(key=lambda e: (e["ts"] or "", e["_pos"]))
+    for e in saida:
+        e.pop("_pos", None)
+    return saida
 
 
 def falhou(reg):
@@ -1768,7 +1802,18 @@ def main(argv):
     par = _por_par(giros)
 
     if ato == "eventos":
-        evs = stream_eventos(giros, cadeias, args.tipo or None)
+        if args.tipo == "termo_nao_casou":
+            evs = []
+            for d in dias:
+                if d in sem_log:
+                    continue
+                evs.extend(
+                    termos_nao_casaram_do_dia(
+                        fonte, d, args.cadeira or None, args.sessao or None, args.azp or None
+                    )
+                )
+        else:
+            evs = stream_eventos(giros, cadeias, args.tipo or None)
         inicio = 0
         cursor_val = (args.cursor or "").strip()
         if cursor_val:

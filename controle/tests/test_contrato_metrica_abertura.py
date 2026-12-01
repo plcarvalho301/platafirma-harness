@@ -134,3 +134,83 @@ def test_abertura_morada_nao_publicada_e_dependencia_ausente_exit_3(tmp_path):
     dados = json.loads(proc.stdout)
     assert "nao publicad" in dados["erro"]
     assert "desconhecida" not in dados["erro"]
+
+
+def test_dt1614_metrica_eventos_exclui_termo_nao_casou_dos_giros(tmp_path):
+    """DT 1614: `termo_nao_casou` não entra como giro e sai sob `--tipo termo_nao_casou` sem expor o termo."""
+    log_dir = tmp_path / "ops-log"
+    log_dir.mkdir()
+    linhas = [
+        {
+            "ts": "2026-11-30T21:19:15.013-03:00",
+            "evento_id": "019a0000-0000-7000-8000-000000000001",
+            "schema_v": 1,
+            "evento": "termo_nao_casou",
+            "tool": "busca",
+            "ato": "consultar",
+            "cadeira": "engenharia",
+            "sessao_id": "b629c70c-1111-4000-8000-000000000001",
+            "ordem_id": "o1",
+            "termo": "motorzinho",
+            "candidatos_n": 0,
+            "origem": "cadeira",
+        },
+        {
+            "ts": "2026-11-30T21:19:15.050-03:00",
+            "evento_id": "019a0000-0000-7000-8000-000000000002",
+            "schema_v": 1,
+            "tool": "busca",
+            "ato": "consultar",
+            "cadeira": "engenharia",
+            "sessao_id": "b629c70c-1111-4000-8000-000000000001",
+            "ordem_id": "o1",
+            "exit_code": 0,
+            "dur_ms": 42,
+            "classe": "ok",
+            "origem": "cadeira",
+        },
+    ]
+    (log_dir / "ops-2026-11-30.jsonl").write_text(
+        "\n".join(json.dumps(x, ensure_ascii=False) for x in linhas) + "\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["OPS_LOG_DIR"] = str(log_dir)
+
+    proc_giros = subprocess.run(
+        [sys.executable, str(SCRIPT), "eventos", "2026-11-30", "--sessao", "b629c70c"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc_giros.returncode == 0, proc_giros.stderr
+    dados_giros = json.loads(proc_giros.stdout)
+    assert dados_giros["casaram"] == 1
+    assert len(dados_giros["eventos"]) == 1
+    assert dados_giros["eventos"][0]["tipo"] == "giro"
+    assert dados_giros["eventos"][0]["exit_code"] == 0
+    assert dados_giros["eventos"][0]["dur_ms"] == 42
+
+    proc_tnc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "eventos",
+            "2026-11-30",
+            "--sessao",
+            "b629c70c",
+            "--tipo",
+            "termo_nao_casou",
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc_tnc.returncode == 0, proc_tnc.stderr
+    dados_tnc = json.loads(proc_tnc.stdout)
+    assert dados_tnc["casaram"] == 1
+    assert dados_tnc["eventos"][0]["tipo"] == "termo_nao_casou"
+    assert dados_tnc["eventos"][0]["candidatos_n"] == 0
+    assert "motorzinho" not in proc_tnc.stdout

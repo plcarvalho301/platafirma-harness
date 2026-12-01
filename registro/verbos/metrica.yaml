@@ -10,7 +10,7 @@ operacoes:
       - "metrica eventos [<dia>] [--tipo <tipo>] [--cadeira <slug>] [--sessao <id>] [--azp <val>] [--limite <n>] [--cursor <tok>] [--resumo]"
     flags:
       - flag: "--tipo <tipo>"
-        resumo: "filtra por giro, erro, ajuda, help, acerto, cadeia, lote, veredito ou turno"
+        resumo: "filtra por giro, erro, ajuda, help, acerto, cadeia, lote, veredito, turno ou termo_nao_casou"
       - flag: "--cadeira <slug>"
         resumo: restringe aos eventos de uma cadeira
       - flag: "--sessao <prefixo>"

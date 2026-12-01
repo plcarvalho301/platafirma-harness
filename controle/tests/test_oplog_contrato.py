@@ -195,3 +195,46 @@ def test_o_vocabulario_cumpre_os_check_do_schema_fisico_da_particao_log():
 def test_escrita_recusada_e_gramatica_e_erro_sem_classe_segue_execucao():
     assert oplog.classificar({"tool": "write_file", "evento": "escrita_recusada"})["classe"] == "gramatica"
     assert oplog.classificar({"tool": "ler_arquivo", "erro": "disco cheio"})["classe"] == "execucao"
+
+
+def test_dt1614_termo_nao_casou_e_tipo_proprio_fora_de_giro(tmp_path):
+    import json
+    from datetime import datetime, timezone
+    import oplog_extracao
+
+    ev = {
+        **TODA,
+        "evento": "termo_nao_casou",
+        "tool": "busca",
+        "ato": "consultar",
+        "cadeira": "engenharia",
+        "sessao_id": "sid",
+        "ordem_id": "o1",
+        "termo": "motorzinho",
+        "candidatos_n": 0,
+    }
+    assert oplog.tipo_da_linha(ev) == "termo_nao_casou"
+    assert oplog._e_giro(ev) is False
+    assert oplog.validar(ev) == []
+    assert oplog_extracao.fora_da_particao(ev) is True
+    assert oplog_extracao._e_chamada(ev) is False
+
+    agora = datetime.fromisoformat("2026-11-30T12:00:00+00:00").astimezone(timezone.utc)
+    oplog.emitir(
+        {
+            "evento": "termo_nao_casou",
+            "tool": "busca",
+            "ato": "consultar",
+            "cadeira": "engenharia",
+            "sessao_id": "sid",
+            "ordem_id": "o1",
+            "termo": "motorzinho",
+            "candidatos_n": 1,
+        },
+        diretorio_=tmp_path,
+        agora=agora,
+    )
+    (gravado,) = [json.loads(l) for l in (tmp_path / "ops-2026-11-30.jsonl").read_text().splitlines()]
+    assert gravado["evento"] == "termo_nao_casou"
+    assert "classe" not in gravado
+    assert oplog.validar(gravado) == []
