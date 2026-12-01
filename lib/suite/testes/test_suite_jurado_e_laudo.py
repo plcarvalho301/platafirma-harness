@@ -615,3 +615,94 @@ def test_dt1596_pytest_worker_fixa_rootdir_quando_lote_mistura_subprojetos(tmp_p
     for cid in pedidos:
         assert res[cid]["parada"] == "concluiu", f"{cid}: {res[cid]}"
         assert res[cid]["aprovado"] is True
+
+
+def test_dt1622_resolver_venv_pytest_usa_stack_declarada_no_registro_para_requirements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Repositórios com requirements-teste.txt (ex.: rastreador) usam o venv da própria stack, não registros-*."""
+    import json
+
+    from suite.esteira import ExecutorIsoladoUnidade, _resolver_venv_pytest
+
+    arvore = tmp_path / "pf-verif-rastreador-tmp"
+    (arvore / "api" / "tests").mkdir(parents=True)
+    (arvore / "api" / "requirements-teste.txt").write_text("pytest\npsycopg\n", encoding="utf-8")
+    (arvore / "api" / "tests" / "test_rastreador_api.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+
+    rel_raiz = tmp_path / "opt" / "current"
+    pool = tmp_path / "opt" / "venv"
+    for nome, hash_id in (("registros", "zzzz9999"), ("rastreador", "aaaa1111"), ("eventos", "bbbb2222")):
+        vdir = pool / f"{nome}-{hash_id}"
+        (vdir / "bin").mkdir(parents=True)
+        (vdir / "bin" / "pytest").write_text("#!/bin/sh\n", encoding="utf-8")
+        (vdir / "bin" / "python").write_text("#!/bin/sh\n", encoding="utf-8")
+        (rel_raiz / "venv").mkdir(parents=True, exist_ok=True)
+        (rel_raiz / "venv" / nome).symlink_to(vdir)
+
+    venvs = tmp_path / "venvs.json"
+    venvs.write_text(
+        json.dumps(
+            {
+                "repositorios": {
+                    "platafirma-rastreador": {"esteira": "codigo", "stack": "rastreador"},
+                    "platafirma-core": {"esteira": "codigo"},
+                },
+                "rastreador": {
+                    "familia": "platafirma-rastreador",
+                    "lock": "api/requirements-teste.txt",
+                    "teste": "api",
+                },
+                "registros": {
+                    "familia": "platafirma-core",
+                    "lock": "registros/requirements-teste.txt",
+                    "teste": "registros",
+                },
+                "eventos": {
+                    "familia": "platafirma-core",
+                    "lock": "deploy/eventos/servico/requirements-teste.txt",
+                    "teste": "deploy/eventos/servico",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("PF_ESTEIRA_VENV_PYTEST", raising=False)
+    monkeypatch.setenv("PLATAFIRMA_RELEASE", str(rel_raiz))
+    monkeypatch.setenv("PF_RELEASE_RAIZ", str(tmp_path / "opt"))
+
+    escolhido = _resolver_venv_pytest(
+        arvore,
+        "api/tests/test_rastreador_api.py",
+        repositorio="platafirma-rastreador",
+        caminho_venvs=venvs,
+    )
+    assert escolhido == (pool / "rastreador-aaaa1111").resolve()
+
+    # Multi-stack sem uv.lock: deploy/eventos/servico resolve eventos, não registros.
+    assert (
+        _resolver_venv_pytest(
+            tmp_path / "core",
+            "deploy/eventos/servico/tests/test_ev.py",
+            repositorio="platafirma-core",
+            caminho_venvs=venvs,
+        )
+        == (pool / "eventos-bbbb2222").resolve()
+    )
+
+    # ExecutorIsoladoUnidade propaga repositorio/caminho_venvs ao resolver venv sem uv.lock.
+    chamados: list[tuple[Path, list[str]]] = []
+    exec_iso = ExecutorIsoladoUnidade(repositorio="platafirma-rastreador", caminho_venvs=venvs)
+    monkeypatch.setattr(
+        exec_iso,
+        "_executar_em_lotes",
+        lambda _arv, ids, venv, *, usar_host: (
+            chamados.append((venv, list(ids))) or {c: {"aprovado": True, "parada": "concluiu"} for c in ids}
+        ),
+    )
+    res = exec_iso(arvore, ["api/tests/test_rastreador_api.py::test_ok"])
+    assert res["api/tests/test_rastreador_api.py::test_ok"]["aprovado"] is True
+    assert chamados == [((pool / "rastreador-aaaa1111").resolve(), ["api/tests/test_rastreador_api.py::test_ok"])]

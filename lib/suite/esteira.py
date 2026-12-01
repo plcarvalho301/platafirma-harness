@@ -1094,10 +1094,74 @@ def conferir_entidades_exigidas(
     return [ex for ex in exigidas if not verificar(ex)]
 
 
-def _resolver_venv_pytest() -> Path:
+def _resolver_nome_venv_stack(dados: Mapping[str, Any], stack: str) -> str:
+    vistos: set[str] = set()
+    atual = stack.strip()
+    while atual and atual not in vistos:
+        vistos.add(atual)
+        decl = dados.get(atual)
+        if not isinstance(decl, Mapping):
+            return atual
+        alias = str(decl.get("venv") or "").strip()
+        if not alias:
+            return atual
+        atual = alias
+    return atual
+
+
+def _venv_pelo_registro_venvs(
+    raiz_r: Path,
+    rel_arq: str,
+    *,
+    repositorio: str | None = None,
+    caminho_venvs: Path | None = None,
+    release_raiz: Path | None = None,
+    venv_pool: Path | None = None,
+) -> Path | None:
+    """Resolve o venv já promovido da stack declarada em `registro/venvs.json` (DT #1622)."""
+    from suite.portao import _ler_venvs
+
+    dados = _ler_venvs(caminho_venvs=caminho_venvs)
+    if not isinstance(dados, Mapping):
+        return None
+    repo = _inferir_repo_no_registro(raiz_r, dados, repositorio)
+    if not repo:
+        return None
+    rel_raiz = release_raiz or Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
+    pool = venv_pool or (Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma")) / "venv")
+    for nome_stack in _stacks_candidatas_registro(dados, repo, rel_arq):
+        nome_venv = _resolver_nome_venv_stack(dados, nome_stack)
+        if not nome_venv:
+            continue
+        cand = rel_raiz / "venv" / nome_venv
+        if (cand / "bin" / "pytest").exists():
+            return cand.resolve()
+        if pool.is_dir():
+            for p in sorted(pool.glob(f"{nome_venv}-*"), reverse=True):
+                if (p / "bin" / "pytest").exists():
+                    return p.resolve()
+    return None
+
+
+def _resolver_venv_pytest(
+    raiz: Path | None = None,
+    rel_arq: str | None = None,
+    *,
+    repositorio: str | None = None,
+    caminho_venvs: Path | None = None,
+) -> Path:
     env_venv = os.environ.get("PF_ESTEIRA_VENV_PYTEST")
     if env_venv and (Path(env_venv) / "bin" / "python").exists():
         return Path(env_venv).resolve()
+    if raiz is not None or repositorio:
+        pelo_reg = _venv_pelo_registro_venvs(
+            raiz.resolve() if raiz is not None else Path.cwd().resolve(),
+            rel_arq or "",
+            repositorio=repositorio,
+            caminho_venvs=caminho_venvs,
+        )
+        if pelo_reg is not None:
+            return pelo_reg
     release_raiz = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
     for nome in ("analise", "suite", "harness", "posto-gerador", "porta"):
         cand = release_raiz / "venv" / nome
@@ -1530,7 +1594,8 @@ class ExecutorIsoladoUnidade:
             if self.venv_pytest is not None:
                 resultados.update(self._executar_em_lotes(arvore, grupo, self.venv_pytest, usar_host=usar_host))
                 continue
-            por_projeto: dict[Path | None, list[str]] = {}
+            por_venv: dict[Path, list[str]] = {}
+            venvs_projetos: dict[Path, Path] = {}
             for id_caso in grupo:
                 proj = projeto_do_caso(
                     arvore,
@@ -1538,9 +1603,21 @@ class ExecutorIsoladoUnidade:
                     repositorio=self.repositorio,
                     caminho_venvs=self.caminho_venvs,
                 )
-                por_projeto.setdefault(proj, []).append(id_caso)
-            for projeto, ids in por_projeto.items():
-                venv = venv_de_teste(projeto) if projeto is not None else _resolver_venv_pytest()
+                if proj is not None:
+                    venv = venvs_projetos.get(proj)
+                    if venv is None:
+                        venv = venv_de_teste(proj)
+                        venvs_projetos[proj] = venv
+                else:
+                    rel_arq = id_caso.split("::", 1)[0]
+                    venv = _resolver_venv_pytest(
+                        arvore,
+                        rel_arq,
+                        repositorio=self.repositorio,
+                        caminho_venvs=self.caminho_venvs,
+                    )
+                por_venv.setdefault(venv, []).append(id_caso)
+            for venv, ids in por_venv.items():
                 resultados.update(self._executar_em_lotes(arvore, ids, venv, usar_host=usar_host))
         return resultados
 
