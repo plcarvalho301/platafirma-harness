@@ -823,3 +823,23 @@ def test_compilar_stacks_ordena_compose_base_antes_de_override() -> None:
         "/opt/platafirma/current/conhecimento/docker-compose.override.yml",
     ]
 
+
+def test_porta_yaml_retira_write_file_e_alinha_mesa_e_acervo() -> None:
+    """4268.r10 e DT #1598: write_file sai de transporte, vai a retirados e mesa/acervo ficam alinhados."""
+    porta = yaml.safe_load((RAIZ_HARNESS / "registro" / "porta.yaml").read_text(encoding="utf-8"))
+    transporte = porta["transporte"]
+    assert "write_file" not in transporte
+    assert {"malote", "ler_arquivo", "monta_sessao"} <= set(transporte)
+    assert porta.get("retirados", {}).get("write_file") == "dev"
+    assert "lint" in porta["verbos"] and "conferir" in porta["verbos"]
+
+    desc_mesa = str(porta["verbos"]["mesa"]["descricao"])
+    assert "rascunho" in desc_mesa
+
+    desc_acervo = str(porta["verbos"]["acervo"]["descricao"])
+    assert "documento da casa" not in desc_acervo
+    atos_bloco = desc_acervo.split("atos:", 1)[1]
+    atos_acervo = {a.strip() for a in atos_bloco.split(",") if a.strip()}
+    for retirado in ("psql", "consultar", "medir", "gerar", "gerador"):
+        assert retirado not in atos_acervo
+

@@ -22,10 +22,10 @@
 verbos:
   acervo:
     descricao: >-
-      cuida do item do acervo, obra ou documento da casa, da incorporação à retirada ·
-      use para: incorporar item, «põe essa obra no acervo», «ingere o repo de docs»;
-      classificar item, «cataloga essa obra»; definir e relacionar conceitos no tesauro;
-      selar impressão, pôr em serviço, retirar e restaurar item; publicar página de wiki ·
+      cuida da biblioteca do acervo, do tesauro e da wiki, da incorporação à retirada ·
+      use para: incorporar obra, «põe essa obra no acervo»; classificar obra, «cataloga essa obra»;
+      definir e relacionar conceitos no tesauro; selar impressão, pôr obra em serviço, retirar e
+      restaurar obra; publicar página de wiki ·
       atos: pipeline, ler, listar, escrever, ingerir, curar, catalogar, definir, relacionar,
       desrelacionar, derivar, desderivar, empacotar, espelhar, recortar, promover, julgar,
       converter, recolher, repor, retirar, restaurar, apagar, extrato, exportar,
@@ -150,10 +150,11 @@ verbos:
       card, prosa, testes, acervo
   mesa:
     descricao: >-
-      guarda na lousa o que fica de uma fita para outra · use para: ler a lousa, «o que ficou
-      na mesa?»; abrir ou atualizar item de trabalho, «anota isso»; editar ou apagar trechos do
-      corpo do item sem tocar na moldura; dar item como feito, «já fiz o item» · atos: ver,
-      item, corpo, fez
+      guarda na lousa o que fica de uma fita para outra e rascunhos efêmeros na memória de
+      trabalho · use para: ler a lousa, «o que ficou na mesa?»; abrir ou atualizar item de
+      trabalho, «anota isso»; editar ou apagar trechos do corpo do item sem tocar na moldura;
+      dar item como feito, «já fiz o item»; escrever, ler, listar ou apagar rascunhos de
+      trabalho · atos: ver, item, corpo, fez, rascunho
   metrica:
     descricao: >-
       mede o uso da porta · use para: «quantas chamadas deram erro?», «quem pediu help?», giro
@@ -268,11 +269,10 @@ transporte:
     descricao: >-
       lê arquivo pelo caminho · use para: texto por linhas, PDF, EPUB, DOCX, planilha ou
       imagem; o retorno grande que a porta guardou; o arquivo de uma obra pelo caminho
-  write_file:
-    descricao: >-
-      grava arquivo na bancada ou no rascunho da fita · use para: escrever mudança, o arquivo
-      inteiro ou a troca de um trecho
   monta_sessao:
     descricao: >-
       abre o expediente da cadeira · use para: PRIMEIRA AÇÃO DA CONVERSA, ANTES de ler ou
       responder o pedido
+
+retirados:
+  write_file: dev
