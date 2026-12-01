@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import copy
 import errno
+import fcntl
 import hashlib
 import importlib
 import ipaddress
@@ -25,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,7 @@ TIMEOUT_COMPOSE_S = 180
 TIMEOUT_DOCKER_CURTO_S = 30
 TIMEOUT_SAUDE_PADRAO_S = 45.0
 TIMEOUT_HOST_PADRAO_S = 25.0
+TIMEOUT_IPAM_LOCK_PADRAO_S = 120.0
 ESTABILIZACAO_SEM_HEALTH_S = 0.6
 LIMITE_UNIX_SOCK = 100
 
@@ -1077,6 +1079,58 @@ def _aguardar_saude_projeto(
     )
 
 
+def _ler_prazo_ipam_lock_s(prazo_s: float | None = None) -> float:
+    if prazo_s is not None:
+        return max(float(prazo_s), 0.0)
+    bruto = os.environ.get("PF_DEV_IPAM_LOCK_S", "").strip()
+    if not bruto:
+        return TIMEOUT_IPAM_LOCK_PADRAO_S
+    try:
+        return max(float(bruto), 0.0)
+    except ValueError:
+        return TIMEOUT_IPAM_LOCK_PADRAO_S
+
+
+@contextlib.contextmanager
+def _travar_ipam_dev(pontos_dir: Path, *, prazo_s: float | None = None) -> Iterator[None]:
+    """Serializa alocação de sub-rede /26 e `docker compose up` sob `.dev-ipam.lock` (lock folha)."""
+    prazo = _ler_prazo_ipam_lock_s(prazo_s)
+    pontos_dir.mkdir(parents=True, exist_ok=True)
+    lock_arq = pontos_dir / ".dev-ipam.lock"
+    fd = os.open(lock_arq, os.O_CREAT | os.O_RDWR, 0o644)
+    limite = time.monotonic() + prazo
+    passo = 0.05
+    travado = False
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                travado = True
+                break
+            except OSError as exc:
+                if exc.errno not in {errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES}:
+                    raise
+                restante = limite - time.monotonic()
+                if restante <= 0:
+                    raise ErroImplantacaoDev(
+                        "ipam-ocupado",
+                        (
+                            f"lock .dev-ipam.lock ocupado há mais de {prazo:g}s em {lock_arq}; "
+                            "aguarde a subida de desenvolvimento em curso e tente novamente"
+                        ),
+                        SAIDA_SEM_VEREDITO,
+                    ) from exc
+                time.sleep(min(passo, restante))
+                passo = min(passo * 1.4, 0.5)
+        yield
+    finally:
+        if travado:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
 def subir_compose_dev(
     ctx: ContextoComposeDev,
     compose_json: Mapping[str, Any],
@@ -1104,10 +1158,6 @@ def subir_compose_dev(
             SAIDA_SEM_VEREDITO,
         )
 
-    derrubar_compose_dev(ctx.stack, pontos_dir=ctx.pontos_dir)
-    # Depois do derrubar, para o bloco da subida anterior desta stack voltar a contar como livre.
-    atribuir_subredes_dev(compose_dev, subredes_em_uso_docker())
-
     servicos_ativos = sorted(
         nome
         for nome, srv in (compose_dev.get("services") or {}).items()
@@ -1115,27 +1165,32 @@ def subir_compose_dev(
     )
     projeto_dev = f"{ctx.stack}-dev"
     estado_arq = _arquivo_estado_dev(ctx.pontos_dir, "compose", ctx.stack)
-    _gravar_estado_compose(estado_arq, ctx, servicos_ativos)
-
-    if not servicos_ativos:
-        _emitir_linha(f"ensaio-dev: {projeto_dev} sem serviços ativos após filtro ({ctx.sha[:7]})")
-        if not ctx.manter:
-            estado_arq.unlink(missing_ok=True)
-        return SAIDA_OK
 
     cmd = ["docker", "compose", "-p", projeto_dev, "-f", "-"]
     for pf in sorted(ctx.perfis_ativos):
         cmd.extend(["--profile", pf])
     cmd.extend(["up", "-d", "--no-build", "--force-recreate"])
 
-    res = subprocess.run(
-        cmd,
-        input=json.dumps(compose_dev, ensure_ascii=False),
-        text=True,
-        capture_output=True,
-        timeout=TIMEOUT_COMPOSE_S,
-        check=False,
-    )
+    with _travar_ipam_dev(ctx.pontos_dir):
+        derrubar_compose_dev(ctx.stack, pontos_dir=ctx.pontos_dir)
+        # Depois do derrubar, para o bloco da subida anterior desta stack voltar a contar como livre.
+        atribuir_subredes_dev(compose_dev, subredes_em_uso_docker())
+        _gravar_estado_compose(estado_arq, ctx, servicos_ativos)
+
+        if not servicos_ativos:
+            _emitir_linha(f"ensaio-dev: {projeto_dev} sem serviços ativos após filtro ({ctx.sha[:7]})")
+            if not ctx.manter:
+                estado_arq.unlink(missing_ok=True)
+            return SAIDA_OK
+
+        res = subprocess.run(
+            cmd,
+            input=json.dumps(compose_dev, ensure_ascii=False),
+            text=True,
+            capture_output=True,
+            timeout=TIMEOUT_COMPOSE_S,
+            check=False,
+        )
     prazo_efetivo = ctx.prazo_s if ctx.prazo_s is not None else float(
         os.environ.get("PF_DEV_TIMEOUT_S", str(TIMEOUT_SAUDE_PADRAO_S))
     )

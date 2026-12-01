@@ -259,6 +259,49 @@ def _sha_current_da_familia(fam_dir: Path) -> str | None:
         return None
 
 
+def _carregar_ops_promocao_reservas():
+    caminho = Path(__file__).resolve().parents[2] / "lib" / "ops_promocao_reservas.py"
+    if not caminho.is_file():
+        caminho = _harness_raiz() / "lib" / "ops_promocao_reservas.py"
+    if not caminho.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("ops_promocao_reservas", caminho)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _coletar_protegidos_promocao(inst: Path):
+    pontos_dir = inst / "var" / "release"
+    mod = _carregar_ops_promocao_reservas()
+    if mod is None:
+        print(
+            "expurgo: aviso: módulo lib/ops_promocao_reservas.py indisponível; "
+            "preservando árvores e venvs fora do current em modo seguro",
+            file=sys.stderr,
+        )
+        return None, True
+    try:
+        return mod.coletar_protegidos(pontos_dir), False
+    except Exception as exc:
+        print(
+            f"expurgo: aviso: falha ao ler reservas em {pontos_dir / '.em-promocao'} ({exc}); "
+            "preservando árvores e venvs fora do current em modo seguro",
+            file=sys.stderr,
+        )
+        return None, True
+
+
+def _marcar_uso_exato(mapa: dict[str, list[str]], caminho: Path, quem: str) -> None:
+    real = _normalizar(caminho)
+    lista = mapa.setdefault(real, [])
+    if quem not in lista:
+        lista.append(quem)
+
+
 def _carregar_modulo_imagens():
     caminho = Path(__file__).resolve().parents[1] / "_infra" / "imagens"
     if not caminho.is_file():
@@ -287,6 +330,13 @@ def diagnosticar_fosseis(
     venvs_decl = venvs_declarados(raiz)
     tercs_decl, tercs_erro = terceiros_declarados(raiz)
     em_uso = coletar_em_uso(raiz, sem_docker=sem_docker)
+    protegidos_promo, promo_modo_seguro = _coletar_protegidos_promocao(inst)
+    if protegidos_promo is not None:
+        for arv in protegidos_promo.arvores:
+            _marcar_uso_exato(em_uso, raiz / arv, "em promoção")
+        for venv_ref in protegidos_promo.venvs:
+            p_venv = Path(venv_ref) if Path(venv_ref).is_absolute() else (raiz / "venv" / venv_ref)
+            _marcar_uso_exato(em_uso, p_venv, "em promoção")
     fosseis: list[Fossil] = []
     indeterminaveis: list[str] = []
     if fams_erro is not None:
@@ -387,7 +437,12 @@ def diagnosticar_fosseis(
                 ))
                 continue
             real = _normalizar(ent)
-            usadores = em_uso.get(real, [])
+            usadores = list(em_uso.get(real, []))
+            if (
+                promo_modo_seguro
+                or (protegidos_promo is not None and fam in protegidos_promo.familias_seguras)
+            ) and "em promoção" not in usadores:
+                usadores.append("em promoção")
             if usadores:
                 motivo = f"árvore fora do current de {fam} em uso por {', '.join(usadores)}"
             else:
@@ -432,7 +487,16 @@ def diagnosticar_fosseis(
             real = _normalizar(ent)
             if real in venvs_protegidos:
                 continue
-            usadores = em_uso.get(real, [])
+            usadores = list(em_uso.get(real, []))
+            venv_em_fam_segura = bool(
+                protegidos_promo is not None
+                and any(
+                    ent.name.startswith((f"{f.removeprefix('platafirma-')}-", f"{f}-"))
+                    for f in protegidos_promo.familias_seguras
+                )
+            )
+            if (promo_modo_seguro or venv_em_fam_segura) and "em promoção" not in usadores:
+                usadores.append("em promoção")
             if usadores:
                 motivo = f"venv não declarado em uso por {', '.join(usadores)}"
             else:
@@ -464,7 +528,7 @@ def diagnosticar_fosseis(
         mod = _carregar_modulo_imagens()
         if mod is not None:
             try:
-                _em_uso_img, inativas = mod._coletar()
+                _em_uso_img, inativas = mod._coletar(instancia=inst)
                 for img in inativas:
                     fosseis.append(Fossil(
                         categoria="imagem",
@@ -594,7 +658,7 @@ def executar_expurgo(
         mod = _carregar_modulo_imagens()
         if mod is not None:
             try:
-                em_uso_img, inativas = mod._coletar()
+                em_uso_img, inativas = mod._coletar(instancia=inst)
                 if inativas:
                     rc_img = mod._executar_prune(inativas, em_uso_img)
                     if rc_img == 0:
