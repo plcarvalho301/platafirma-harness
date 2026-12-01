@@ -10,7 +10,9 @@ from typing import Any, Protocol
 VERSAO_CONTRATO = 1
 SERVICO_LINT = "servico:harness:lint"
 SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
+SERVICO_OPS = "servico:harness:ops"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
+REGUA_DECLARADO = "gabarito:declarado"
 
 FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite"})
 REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:subida"})
@@ -135,6 +137,7 @@ class VereditoItem:
     metodo: str = ""
     reutilizavel: bool | None = None
     motivo_sem_reuso: str = ""
+    servido: Mapping[str, Any] | None = None
 
     def como_dict(self) -> dict[str, Any]:
         dados: dict[str, Any] = {
@@ -155,6 +158,8 @@ class VereditoItem:
             dados["reutilizavel"] = self.reutilizavel
         if self.motivo_sem_reuso:
             dados["motivo_sem_reuso"] = self.motivo_sem_reuso
+        if self.servido is not None:
+            dados["servido"] = dict(self.servido)
         return dados
 
 
@@ -266,6 +271,9 @@ class AmbienteVerificacao:
     git: Any | None = None
     listas_reguas: Mapping[str, Mapping[str, Any]] | None = None
     sonda_entidade: Callable[[str], bool] | None = None
+    adaptador_servido: Any | None = None
+    topologia: Sequence[Mapping[str, Any]] | None = None
+    fichario_producao: Any | None = None
 
     @property
     def ambiente_chave(self) -> str:

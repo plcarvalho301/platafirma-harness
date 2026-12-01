@@ -5,8 +5,10 @@ from cliente_io.recusa import Recusa
 
 from .tipos import (
     MOTOR_SUITE_TESTES,
+    REGUA_DECLARADO,
     REGUAS_SUITE_CANONICAS,
     SERVICO_EXECUTOR_TESTES,
+    SERVICO_OPS,
     LeitorFichario,
     PedidoVerificacao,
     ReguaCasada,
@@ -18,6 +20,16 @@ _REGRA_UNIDADE = "ato:verificar §Qual é a forma e a regra de unidade da chamad
 _CHAVE_ONTOLOGIA = "gabarito:framework-da-ontologia"
 _CHAVE_COBERTURA = "gabarito:cobertura"
 _CLASSES_PROMOCAO_COBERTURA = frozenset({"stack", "servico"})
+_CLASSES_PRODUCAO = frozenset({"servico", "stack", "release"})
+
+REGUA_DECLARADO_CANONICA = ReguaFicha(
+    chave=REGUA_DECLARADO,
+    forma="gabarito",
+    sobre=("shape:servico", "shape:stack"),
+    contra_o_que="producao",
+    garantido_por=SERVICO_OPS,
+    versao="1",
+)
 
 
 def _carregar_reguas(
@@ -146,6 +158,12 @@ def _regua_compativel_com_alvo(
     )
     if fichario.linhagem_compativel(classe_alvo, classes_sobre):
         return True
+    if regua.contra_o_que == "producao":
+        return (
+            classe_alvo == "release"
+            and regua.chave == REGUA_DECLARADO
+            and any(c in _CLASSES_PRODUCAO for c in classes_sobre)
+        )
     if regua.contra_o_que != "construcao":
         return False
     if classe_alvo == "repositorio":
@@ -166,14 +184,18 @@ def _resolver_servico(
     classe_alvo: str = "",
 ) -> str:
     if plano == "producao":
-        raise Recusa(
-            3,
-            "dependencia-sem-resposta",
-            onde="plano",
-            recebido="producao",
-            regra=_REGRA_CASAMENTO,
-            cura="o executor contra produção entra na story #4397",
-        )
+        servicos_prod = {r.garantido_por or SERVICO_OPS for r in reguas}
+        if len(servicos_prod) > 1:
+            raise Recusa(
+                2,
+                "regua-incompativel",
+                onde="regua",
+                recebido=", ".join(sorted(servicos_prod)),
+                regra=_REGRA_UNIDADE,
+                cura="não é permitido combinar réguas de serviços distintos na mesma chamada",
+                proximo=f"busca ler {reguas[0].chave}",
+            )
+        return next(iter(servicos_prod))
     if forma == "suite":
         return MOTOR_SUITE_TESTES
     if forma == "bateria":
@@ -226,6 +248,40 @@ def _resolver_servico(
         )
 
     return next(iter(servicos))
+
+
+def casar_regua_producao_offline(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+) -> ReguaCasada:
+    """Resolve `gabarito:declarado` por definição canônica local quando `casa-db` está fora."""
+    chaves = pedido.reguas or (REGUA_DECLARADO,)
+    if any(ch != REGUA_DECLARADO for ch in chaves):
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="regua",
+            recebido=", ".join(chaves),
+            regra=_REGRA_CASAMENTO,
+            cura="com o banco fora, apenas a régua gabarito:declarado possui fallback local de produção",
+            proximo=f"{pedido.verbo} verificar instancia {pedido.alvos[0]} --regua declarado",
+        )
+    if classe_alvo not in _CLASSES_PRODUCAO:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="regua",
+            recebido=f"{classe_alvo} × {REGUA_DECLARADO}",
+            regra=_REGRA_CASAMENTO,
+            cura=f"a régua '{REGUA_DECLARADO}' se aplica a servico, stack e release, não a '{classe_alvo}'",
+            proximo=f"busca ler {REGUA_DECLARADO}",
+        )
+    return ReguaCasada(
+        forma="gabarito",
+        servico=SERVICO_OPS,
+        reguas=(REGUA_DECLARADO_CANONICA,),
+        contra_o_que="producao",
+    )
 
 
 def casar_regua(

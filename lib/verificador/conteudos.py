@@ -101,7 +101,14 @@ class FicharioBanco:
         forma = str(dados.get("classe") or "").strip()
         if forma not in ("gabarito", "teste", "bateria"):
             return None
-        campos = dados.get("campos") if isinstance(dados.get("campos"), Mapping) else {}
+        bruto_campos = dados.get("campos") or dados.get("dados")
+        campos = bruto_campos if isinstance(bruto_campos, Mapping) else {}
+
+        def _primeiro(val: object) -> str:
+            if isinstance(val, list):
+                return str(val[0]).strip() if val else ""
+            return str(val).strip() if val is not None else ""
+
         ligs_saida = (
             dados.get("ligacoes", {}).get("saida", {})
             if isinstance(dados.get("ligacoes"), Mapping)
@@ -110,8 +117,8 @@ class FicharioBanco:
         sobre = tuple(str(x) for x in (ligs_saida.get("trata-de") or ligs_saida.get("sobre") or []) if str(x).strip())
         garantido = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
         garantido_por = str(garantido[0]).strip() if garantido else None
-        contra = str(campos.get("contra-o-que") or "construcao").strip() or "construcao"
-        versao = str(campos.get("rev") or campos.get("versao") or dados.get("fornada") or "1")
+        contra = _primeiro(campos.get("contra-o-que")) or "construcao"
+        versao = _primeiro(campos.get("rev")) or _primeiro(campos.get("versao")) or str(dados.get("fornada") or "1")
         verifica_list = ligs_saida.get("verifica") or []
         verifica = str(verifica_list[0]).strip() if verifica_list else None
         return ReguaFicha(

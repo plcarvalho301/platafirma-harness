@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from cliente_io.recusa import Recusa
 
-from .tipos import FORMAS_VERIFICACAO, PedidoVerificacao
+from .tipos import FORMAS_VERIFICACAO, REGUA_DECLARADO, PedidoVerificacao
 
 _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -73,6 +73,8 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             cura="informe uma régua explícita (gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>), nunca caminho de arquivo",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
+    if limpo == "declarado":
+        return REGUA_DECLARADO
     if limpo.endswith(":") and ":" not in limpo[:-1]:
         raise Recusa(
             2,

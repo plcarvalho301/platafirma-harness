@@ -44,3 +44,4 @@ test_acervo_casa_release.py | bin/acervo bin/_acervo/**
 # fora: test_vista_alcance_permitido.py — portão da chave harness em controle/tests/VERDES
 # fora: test_motor_listar_4570.py — portão da chave harness em controle/tests/VERDES
 # fora: test_busca_paridade_4570.py — portão da chave harness em controle/tests/VERDES
+# fora: test_verificador_producao.py — portão da chave harness em controle/tests/VERDES

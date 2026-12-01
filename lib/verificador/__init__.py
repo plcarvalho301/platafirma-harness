@@ -29,7 +29,7 @@ from .agregador import (
     formatar_texto,
 )
 from .borda import converter_chamada
-from .casamento import casar_regua
+from .casamento import casar_regua, casar_regua_producao_offline
 from .conteudos import (
     FicharioBanco,
     carregar_alvos,
@@ -39,12 +39,14 @@ from .conteudos import (
 )
 from .executores import (
     executar_gabarito,
+    executar_producao,
     executar_promocao_suite,
     executar_suite_repositorio,
     executar_teste,
 )
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
+    REGUA_DECLARADO,
     VERSAO_CONTRATO,
     AlvoVerificado,
     AmbienteVerificacao,
@@ -94,18 +96,59 @@ def _rodar_fluxo(
     vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
     classe_alvo = conferir_portoes(pedido, vista)
 
+    eh_plano_producao = REGUA_DECLARADO in pedido.reguas or (
+        pedido.substrato == "instancia"
+        and not pedido.reguas
+        and classe_alvo in ("servico", "stack", "release")
+    )
+
     with ExitStack() as pilha:
-        fichario: LeitorFichario
-        if amb.fichario is not None:
-            fichario = amb.fichario
+        retrato_aberto: Retrato | None = None
+        erro_banco: Recusa | None = None
+        fichario: LeitorFichario | None = amb.fichario
+
+        if fichario is None and not (eh_plano_producao and amb.fichario_producao is not None):
+            try:
+                retrato_aberto = pilha.enter_context(Retrato(prazo=amb.prazo_s))
+                fichario = FicharioBanco(retrato_aberto)
+            except Recusa as exc:
+                traduzida = traduzir_recusa_retrato(exc)
+                if not eh_plano_producao:
+                    raise traduzida from exc
+                erro_banco = traduzida
+
+        if fichario is None:
+            regua_casada = casar_regua_producao_offline(pedido, classe_alvo)
         else:
             try:
-                retrato = pilha.enter_context(Retrato(prazo=amb.prazo_s))
+                regua_casada = casar_regua(pedido, classe_alvo, fichario)
             except Recusa as exc:
-                raise traduzir_recusa_retrato(exc) from exc
-            fichario = FicharioBanco(retrato)
+                if eh_plano_producao and exc.saida in (3, 5):
+                    erro_banco = exc
+                    regua_casada = casar_regua_producao_offline(pedido, classe_alvo)
+                else:
+                    raise
 
-        regua_casada = casar_regua(pedido, classe_alvo, fichario)
+        if regua_casada.contra_o_que == "producao":
+            veredito = executar_producao(
+                pedido,
+                classe_alvo,
+                regua_casada,
+                retrato=retrato_aberto,
+                erro_banco=erro_banco,
+                ambiente=amb,
+            )
+            return veredito, pedido.como_json
+
+        if fichario is None:
+            raise Recusa(
+                3,
+                "dependencia-sem-resposta",
+                onde="fichario",
+                recebido=",".join(pedido.alvos),
+                regra="ato:verificar §Como o veredito se forma?",
+                cura="fichário indisponível para o plano construção",
+            )
         leitor_arvore = (
             (lambda chave, sub: _leitor_arvore_padrao(chave, sub, pilha=pilha))
             if amb.leitor_arvore is _leitor_arvore_padrao
