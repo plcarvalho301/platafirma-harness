@@ -3092,7 +3092,7 @@ dt_admitir() {
 
 # `matar` É A SAÍDA DO RITO (§3, R12): três jeitos, nenhum silencioso, cada um com a âncora que
 # lhe cabe. A API confere a forma da âncora e que o card englobador existe; segunda saída é 409.
-#   resolvida  consertada; --commit <sha> do commit que consertou
+#   resolvida  consertada; --commit <sha> do commit git ou --fornada <uuid7> da fornada da Olaria
 #   cancelada  o objeto não existe mais, ou existe e custa mais do que dói; --motivo com o
 #              retorno colado que prova, ou a decisão do dono (quem assina é ele)
 #   englobada  ganhou dor e virou card, ou foi absorvida por card maior; --card <id>
@@ -3100,25 +3100,60 @@ dt_admitir() {
 # seguem aceitas, com aviso, até o guia defeito sair da tabela «a porta antiga».
 dt_matar() {
   local n="${1:-}"; shift || true
-  local como="" commit="" motivo="" card="" porta="" ancora=""
+  local como="" commit="" fornada="" motivo="" card="" porta="" ancora=""
+  local flag_atual=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --como)   como="${2:-}";   shift 2 ;;
-      --commit) commit="${2:-}"; shift 2 ;;
-      --motivo) motivo="${2:-}"; shift 2 ;;
-      --card)   card="${2:-}";   shift 2 ;;
-      --porta)  porta="${2:-}";  shift 2 ;;
-      --ancora) ancora="${2:-}"; shift 2 ;;
-      *) echo "opção desconhecida: $1" >&2; exit 2 ;;
+      --como|--commit|--fornada|--motivo|--card|--porta|--ancora)
+        flag_atual="$1"
+        if [ $# -lt 2 ]; then
+          ajuda_recusar_uso tarefas dt \
+            --codigo "valor-ausente" \
+            --onde "tarefas dt matar $flag_atual" \
+            --recebido "$flag_atual" \
+            --regra "verbo:tarefas §dt matar ($flag_atual exige valor)" \
+            --cura "Informe o valor após $flag_atual" \
+            --proximo "tarefas dt matar --help"
+        fi
+        case "$flag_atual" in
+          --como)    como="$2" ;;
+          --commit)  commit="$2" ;;
+          --fornada) fornada="$2" ;;
+          --motivo)  motivo="$2" ;;
+          --card)    card="$2" ;;
+          --porta)   porta="$2" ;;
+          --ancora)  ancora="$2" ;;
+        esac
+        shift 2 ;;
+      *)
+        ajuda_recusar_uso tarefas dt \
+          --codigo "flag-desconhecida" \
+          --onde "tarefas dt matar" \
+          --recebido "$1" \
+          --regra "verbo:tarefas §dt matar (opções aceitas: --como, --commit, --fornada, --motivo, --card)" \
+          --cura "Use apenas opções aceitas por tarefas dt matar: --como, --commit, --fornada, --motivo, --card" \
+          --proximo "tarefas dt matar --help" ;;
     esac
   done
   case "$n" in
-    ''|*[!0-9]*) echo "uso: tarefas dt matar <n> --como resolvida --commit <sha> | --como cancelada --motivo \"<txt>\" | --como englobada --card <id>" >&2; exit 2 ;;
+    ''|*[!0-9]*)
+      ajuda_recusar_uso tarefas dt \
+        --codigo "argumento-invalido" \
+        --onde "tarefas dt matar" \
+        --recebido "${n:-(ausente)}" \
+        --regra "verbo:tarefas §dt matar (o primeiro argumento precisa ser o número inteiro do débito técnico)" \
+        --cura "Informe o número inteiro do débito técnico antes das opções" \
+        --proximo "tarefas dt matar --help" ;;
   esac
   if [ -n "$porta" ]; then
     if [ -n "$como" ]; then
-      echo "recusado: --porta é a forma antiga e não vai junto com --como; use só --como resolvida|cancelada|englobada" >&2
-      exit 2
+      ajuda_recusar_uso tarefas dt \
+        --codigo "opcoes-conflitantes" \
+        --onde "tarefas dt matar" \
+        --recebido "--porta $porta --como $como" \
+        --regra "verbo:tarefas §dt matar (--porta é a forma deprecada e não vai junto com --como)" \
+        --cura "Remova --porta e use apenas --como resolvida|cancelada|englobada" \
+        --proximo "tarefas dt matar --help"
     fi
     case "$porta" in
       card|englobado) como=englobada ;;
@@ -3130,28 +3165,113 @@ dt_matar() {
         fi ;;
       decisao) como=cancelada; motivo="$ancora" ;;
       *)
-        echo "recusado: --porta é card, obsoleto, decisao ou englobado (forma antiga); use --como resolvida|cancelada|englobada" >&2
-        exit 2 ;;
+        ajuda_recusar_uso tarefas dt \
+          --codigo "valor-invalido" \
+          --onde "tarefas dt matar --porta" \
+          --recebido "$porta" \
+          --regra "verbo:tarefas §dt matar (--porta aceita card, obsoleto, decisao ou englobado; forma deprecada)" \
+          --cura "Use a forma vigente --como resolvida|cancelada|englobada" \
+          --proximo "tarefas dt matar --help" ;;
     esac
     echo "aviso: --porta está deprecado (guia defeito, Matar): use --como $como" >&2
   fi
   local ancora_api
+  local re_commit='^[0-9a-f]{7,40}$'
+  local re_fornada='^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
   case "$como" in
     resolvida)
-      [ -n "$commit" ] || { echo "recusado: resolvida exige --commit <sha>, o commit que consertou. (R12)" >&2; exit 2; }
-      ancora_api="$commit" ;;
+      if [ -n "$commit" ] && [ -n "$fornada" ]; then
+        ajuda_recusar_uso tarefas dt \
+          --codigo "ancoras-conflitantes" \
+          --onde "tarefas dt matar" \
+          --recebido "--commit $commit --fornada $fornada" \
+          --regra "verbo:tarefas §dt matar (R12: resolvida aceita --commit <sha> ou --fornada <uuid7>, não ambos)" \
+          --cura "Informe apenas --commit <sha> ou --fornada <uuid7>, não ambos" \
+          --proximo "tarefas dt matar --help"
+      fi
+      if [ -n "$fornada" ]; then
+        if [[ "$fornada" =~ $re_fornada ]]; then
+          ancora_api="$fornada"
+        elif [[ "$fornada" =~ $re_commit ]]; then
+          ajuda_recusar_uso tarefas dt \
+            --codigo "fornada-invalida" \
+            --onde "tarefas dt matar --fornada" \
+            --recebido "$fornada" \
+            --regra "verbo:tarefas §dt matar (R12: --fornada exige UUIDv7 da fornada da Olaria; SHA de commit git vai em --commit)" \
+            --cura "O valor recebido é um SHA de commit git; passe-o em --commit <sha>" \
+            --proximo "tarefas dt matar $n --como resolvida --commit $fornada"
+        else
+          ajuda_recusar_uso tarefas dt \
+            --codigo "fornada-invalida" \
+            --onde "tarefas dt matar --fornada" \
+            --recebido "$fornada" \
+            --regra "verbo:tarefas §dt matar (R12: --fornada exige UUIDv7 da fornada da Olaria em minúsculas)" \
+            --cura "Informe um UUIDv7 válido de fornada da Olaria em --fornada <uuid7>" \
+            --proximo "tarefas dt matar --help"
+        fi
+      elif [ -n "$commit" ]; then
+        if [[ "$commit" =~ $re_commit ]]; then
+          ancora_api="$commit"
+        elif [[ "$commit" =~ $re_fornada ]]; then
+          ajuda_recusar_uso tarefas dt \
+            --codigo "commit-invalido" \
+            --onde "tarefas dt matar --commit" \
+            --recebido "$commit" \
+            --regra "verbo:tarefas §dt matar (R12: --commit exige SHA git de 7 a 40 hexadecimais; fornada da Olaria vai em --fornada)" \
+            --cura "O valor recebido é um UUIDv7 de fornada da Olaria; passe-o em --fornada <uuid7>" \
+            --proximo "tarefas dt matar $n --como resolvida --fornada $commit"
+        else
+          ajuda_recusar_uso tarefas dt \
+            --codigo "commit-invalido" \
+            --onde "tarefas dt matar --commit" \
+            --recebido "$commit" \
+            --regra "verbo:tarefas §dt matar (R12: --commit exige SHA git de 7 a 40 hexadecimais em minúsculas)" \
+            --cura "Informe um SHA de commit git válido (7 a 40 hexadecimais) em --commit <sha> ou uma fornada em --fornada <uuid7>" \
+            --proximo "tarefas dt matar --help"
+        fi
+      else
+        ajuda_recusar_uso tarefas dt \
+          --codigo "ancora-ausente" \
+          --onde "tarefas dt matar" \
+          --recebido "--como resolvida" \
+          --regra "verbo:tarefas §dt matar (R12: resolvida exige --commit <sha> ou --fornada <uuid7>)" \
+          --cura "Informe --commit <sha> (commit git) ou --fornada <uuid7> (fornada da Olaria)" \
+          --proximo "tarefas dt matar --help"
+      fi ;;
     cancelada)
-      [ -n "$motivo" ] || { echo "recusado: cancelada exige --motivo: o retorno colado que mostra que o objeto não existe mais, ou a decisão do dono. Memória não ancora. (R12)" >&2; exit 2; }
+      [ -n "$motivo" ] || ajuda_recusar_uso tarefas dt \
+        --codigo "ancora-ausente" \
+        --onde "tarefas dt matar" \
+        --recebido "--como cancelada" \
+        --regra "verbo:tarefas §dt matar (R12: cancelada exige --motivo com evidência ou decisão do dono)" \
+        --cura "Informe --motivo \"<txt>\" com o retorno colado ou a decisão do dono" \
+        --proximo "tarefas dt matar --help"
       ancora_api="$motivo" ;;
     englobada)
-      [ -n "$card" ] || { echo "recusado: englobada exige --card <id>, o card que assume ou engloba a linha. (R12)" >&2; exit 2; }
+      [ -n "$card" ] || ajuda_recusar_uso tarefas dt \
+        --codigo "ancora-ausente" \
+        --onde "tarefas dt matar" \
+        --recebido "--como englobada" \
+        --regra "verbo:tarefas §dt matar (R12: englobada exige --card <id>)" \
+        --cura "Informe --card <id> do card que absorveu o débito" \
+        --proximo "tarefas dt matar --help"
       ancora_api=$(so_id "$card") ;;
     '')
-      echo "uso: tarefas dt matar <n> --como resolvida --commit <sha> | --como cancelada --motivo \"<txt>\" | --como englobada --card <id>" >&2
-      exit 2 ;;
+      ajuda_recusar_uso tarefas dt \
+        --codigo "jeito-ausente" \
+        --onde "tarefas dt matar" \
+        --recebido "(ausente)" \
+        --regra "verbo:tarefas §dt matar (R12: --como é obrigatório: resolvida, cancelada ou englobada)" \
+        --cura "Informe --como resolvida|cancelada|englobada com a respectiva âncora" \
+        --proximo "tarefas dt matar --help" ;;
     *)
-      echo "recusado: --como é resolvida, cancelada ou englobada, os três jeitos de sair do balde. (R12)" >&2
-      exit 2 ;;
+      ajuda_recusar_uso tarefas dt \
+        --codigo "jeito-invalido" \
+        --onde "tarefas dt matar --como" \
+        --recebido "$como" \
+        --regra "verbo:tarefas §dt matar (R12: os três jeitos de saída são resolvida, cancelada e englobada)" \
+        --cura "Use --como resolvida, --como cancelada ou --como englobada" \
+        --proximo "tarefas dt matar --help" ;;
   esac
   local r
   r=$(jq -nc --arg jeito "$como" --arg ancora "$ancora_api" '{jeito: $jeito, ancora: $ancora}' \
@@ -3228,7 +3348,7 @@ uso:
                                           esperado ou stack, RECUSA (sai 2), e stack fora do
                                           catálogo do acervo sai 4 com a lista — teste de admissão
                                           (rito §1, R11)
-  tarefas dt matar <n> --como resolvida --commit <sha>
+  tarefas dt matar <n> --como resolvida --commit <sha> | --fornada <uuid7>
                        --como cancelada --motivo "<txt>"
                        --como englobada --card <id>
                                           tira a linha por um dos três jeitos (rito §3, R12) e a
@@ -3271,7 +3391,7 @@ dt() {
     admitir)     dt_admitir "$@" ;;
     restack)     _dt_tem_ajuda "$@" && { echo "uso: tarefas dt restack <n> --stack <s> [--motivo \"<txt>\"]"; return 0; }; dt_restack "$@" ;;
     raio)        _dt_tem_ajuda "$@" && { echo "uso: tarefas dt raio <n> --raio <repo@caminho> [--raio ...] [--substituir]"; return 0; }; dt_raio "$@" ;;
-    matar)       _dt_tem_ajuda "$@" && { echo "uso: tarefas dt matar <n> --como resolvida --commit <sha> | --como cancelada --motivo \"<txt>\" | --como englobada --card <id>"; return 0; }; dt_matar "$@" ;;
+    matar)       _dt_tem_ajuda "$@" && { echo "uso: tarefas dt matar <n> --como resolvida --commit <sha> | --fornada <uuid7> | --como cancelada --motivo \"<txt>\" | --como englobada --card <id>"; return 0; }; dt_matar "$@" ;;
     vencidos)    _dt_tem_ajuda "$@" && { echo "uso: tarefas dt vencidos"; return 0; }; dt_vencidos "$@" ;;
     indicadores) _dt_tem_ajuda "$@" && { echo "uso: tarefas dt indicadores [--dias <n>]"; return 0; }; dt_indicadores "$@" ;;
     '')          _dt_recusa "subcomando-ausente" "subcomando" "" "subcomando-valido-de-tarefas-dt" "informe um subcomando válido de tarefas dt: listar, ler, admitir, matar, restack, vencidos, indicadores ou raio" "tarefas dt --help" ;;

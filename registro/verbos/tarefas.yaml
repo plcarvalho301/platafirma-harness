@@ -424,6 +424,7 @@ operacoes:
         resumo: encerra um débito técnico por um dos três jeitos com âncora obrigatória
         uso:
           - "tarefas dt matar <n> --como resolvida --commit <sha>"
+          - "tarefas dt matar <n> --como resolvida --fornada <uuid7>"
           - "tarefas dt matar <n> --como cancelada --motivo \"<txt>\""
           - "tarefas dt matar <n> --como englobada --card <id>"
         flags:
@@ -431,6 +432,8 @@ operacoes:
             resumo: "jeito de saída: resolvida, cancelada ou englobada"
           - flag: "--commit <sha>"
             resumo: sha do commit que resolveu (com --como resolvida)
+          - flag: "--fornada <uuid7>"
+            resumo: UUIDv7 da fornada da Olaria que resolveu (com --como resolvida)
           - flag: "--motivo <txt>"
             resumo: evidência ou decisão do dono (com --como cancelada)
           - flag: "--card <id>"
