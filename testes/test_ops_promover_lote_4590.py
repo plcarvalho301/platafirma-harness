@@ -91,12 +91,27 @@ def _preparar_ambiente_ops(tmp_path: Path, familias: Sequence[str]) -> tuple[dic
         shas[fam] = _criar_repo_git_minimo(origem, mensagem=f"base-{fam}")
         fams_map[fam] = str(origem)
 
+    proc_meta = {
+        "versao_formato": 1,
+        "ficha": ["classe:stack"],
+        "fornada": "fornada-teste-4590",
+        "revisao": "abc1234",
+        "digest": "0" * 64,
+    }
     (proj_dir / "familias.json").write_text(
-        json.dumps({"procedencia": {"versao_formato": 1}, "familias": fams_map}),
+        json.dumps({"procedencia": proc_meta, "familias": fams_map}),
         encoding="utf-8",
     )
     (proj_dir / "stacks.json").write_text(
-        json.dumps({"procedencia": {"versao_formato": 1}, "stacks": []}),
+        json.dumps({"procedencia": proc_meta, "stacks": []}),
+        encoding="utf-8",
+    )
+    (proj_dir / "terceiros.json").write_text(
+        json.dumps({"procedencia": proc_meta, "terceiros": []}),
+        encoding="utf-8",
+    )
+    (proj_dir / "bancos.json").write_text(
+        json.dumps({"procedencia": proc_meta, "bancos": {}}),
         encoding="utf-8",
     )
     venvs_vazio = tmp_path / "venvs.json"
@@ -288,8 +303,9 @@ def test_lote_paralelo_locks_expurgo_troca_e_ipam(tmp_path: Path, monkeypatch: p
         try:
             fcntl.flock(fd_global, fcntl.LOCK_SH)
             fcntl.flock(fd_fam, fcntl.LOCK_EX)
-            # Ambas as famílias precisam chegar aqui juntas (prova concorrência real da preparação).
-            barreira_prep.wait()
+            # Ambas as famílias da Onda 1 precisam chegar aqui juntas (prova concorrência real da preparação).
+            if alvo.familia in {"platafirma-casa", "platafirma-posto"}:
+                barreira_prep.wait()
             # Enquanto LOCK_SH está ativo, LOCK_EX | LOCK_NB (limpeza-fossil) precisa ver ocupado.
             fd_probe = os.open(pontos / ".promocao.lock", os.O_RDWR)
             try:
