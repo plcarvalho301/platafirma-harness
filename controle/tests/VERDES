@@ -69,3 +69,4 @@ testes/test_motor_listar_4570.py | bin/motor
 testes/test_busca_paridade_4570.py | bin/busca registro/porta.yaml registro/verbos/busca.yaml
 testes/test_verificador_producao.py | lib/verificador/** lib/topologia.py
 testes/test_dt1607_tarefas_matar_fornada.py | bin/tarefas registro/verbos/tarefas.yaml
+testes/test_dts_1594_1596_1599_1606.py | bin/_ops/_infra_lib.sh lib/suite/esteira.py lib/verificador/tipos.py lib/verificador/executores/teste.py bin/_lint/servico.py registro/pipelines/fontes/esteira.yaml

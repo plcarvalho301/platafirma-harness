@@ -419,6 +419,7 @@ def main() -> int:
     args_pytest = [
         "-p",
         "no:cacheprovider",
+        f"--rootdir={Path.cwd().resolve()}",
         f"--basetemp={basetemp}",
         "-q",
     ]

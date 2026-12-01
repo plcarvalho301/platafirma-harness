@@ -17,7 +17,7 @@ MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
 REGUA_DECLARADO = "gabarito:declarado"
 
 FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite"})
-REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:subida"})
+REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:sincronizacao", "suite:subida"})
 PLANOS_VERIFICACAO = frozenset({"construcao", "producao"})
 
 

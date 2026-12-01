@@ -590,10 +590,14 @@ def _normalizar_veredito_valkey(reg: Mapping[str, Any]) -> dict[str, Any]:
         _, _, serv_ref, reguas_ref = _partes_chave_veredito(str(norm.get("chave") or ""))
         if reguas_ref:
             norm["regua"] = reguas_ref
-            if "cobertura" in reguas_ref.lower() and (
-                "suite-de-testes" in serv_ref.lower() or "lint" in serv_ref.lower()
+            reg_low = reguas_ref.lower()
+            serv_low = serv_ref.lower()
+            if "sincronizacao" in reg_low or (
+                "cobertura" in reg_low and ("suite-de-testes" in serv_low or "lint" in serv_low)
             ):
                 norm["guarda"] = "sincronizacao"
+            elif "subida" in reg_low:
+                norm["guarda"] = "subida"
     return norm
 
 

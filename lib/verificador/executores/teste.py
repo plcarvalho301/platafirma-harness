@@ -26,12 +26,18 @@ from suite.motor import (
     GABARITO_COBERTURA,
     ErroLaudoSuite,
     _importar_servico_lint,
+    julgar_guarda_sincronizacao,
     julgar_guarda_subida,
     julgar_laudo,
 )
-from suite.padroes import resolver_paciencia
+from suite.padroes import resolver_paciencia, resolver_prazo_caso
 from suite.promocao import converter_veredito_lint_em_teste, selecionar_testes_promocao
 from suite.selecao import descobrir_arquivos_teste
+from suite.subida import (
+    _coletar_vinculos_arvore,
+    _indexar_fichas_componentes,
+    _mapear_arquivos_mudados,
+)
 from suite.vinculo import ler_vinculo
 
 from ..tipos import (
@@ -357,6 +363,50 @@ def _levantar_erro_laudo(exc: ErroLaudoSuite, alvo: AlvoVerificado) -> Any:
     raise recusa from exc
 
 
+def _gravar_veredito_suite_contexto(
+    veredito: VereditoEmitido,
+    alvo_chave: str,
+    laudo: Any,
+    ambiente: AmbienteVerificacao,
+) -> None:
+    from ..contexto import (
+        EXPIRACAO_CONTEXTO_S,
+        GravadorValkey,
+        chave_contexto_veredito,
+        montar_registro_veredito,
+        sessao_atual,
+        sujeito_atual,
+    )
+
+    gravador = ambiente.gravador_contexto if ambiente.gravador_contexto is not None else GravadorValkey()
+    sujeito = ambiente.sujeito if ambiente.sujeito is not None else sujeito_atual()
+    sessao = ambiente.sessao if ambiente.sessao is not None else sessao_atual()
+    registro = montar_registro_veredito(
+        chave=veredito.chave,
+        alvo=alvo_chave,
+        resultado=veredito.resultado,
+        constatacao=veredito.constatacao,
+        modo=veredito.modo,
+        apontamentos=veredito.apontamentos,
+        nao_julgados=veredito.nao_julgados,
+        marca_catraca=veredito.marca_catraca,
+        sessao=sessao,
+        sujeito=sujeito,
+        metodo="deterministico",
+        reutilizavel=getattr(laudo, "reutilizavel", None),
+        motivo_sem_reuso=str(getattr(laudo, "motivo_sem_reuso", "") or ""),
+    )
+    try:
+        gravador.gravar(
+            chave_contexto_veredito(veredito.chave),
+            registro,
+            sujeito=sujeito,
+            expiracao_s=EXPIRACAO_CONTEXTO_S,
+        )
+    except Exception:  # noqa: BLE001 — contexto indisponível não muda veredito nem saída
+        return
+
+
 def _laudo_para_veredito_suite(
     laudo: Any,
     alvo: AlvoVerificado,
@@ -372,7 +422,7 @@ def _laudo_para_veredito_suite(
         f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{laudo.versao_motor}"
         f"|{regua_chave}|{ambiente.host}:{ambiente.stack}"
     )
-    return VereditoEmitido(
+    emitido = VereditoEmitido(
         versao_contrato=VERSAO_CONTRATO,
         resultado=laudo.resultado,
         constatacao=laudo.constatacao,
@@ -384,6 +434,124 @@ def _laudo_para_veredito_suite(
         apontamentos=apontamentos,
         marca_catraca=laudo.marca_catraca,
     )
+    _gravar_veredito_suite_contexto(emitido, alvo.chave, laudo, ambiente)
+    return emitido
+
+
+def _selecionar_fichas_sincronizacao(
+    raiz: Path,
+    arquivos_mudados: Sequence[str],
+    leitor: Any,
+) -> tuple[str, ...]:
+    """Seleciona as fichas `teste:<slug>` sem exigência cuja construção ou arquivo mudou."""
+    if not arquivos_mudados:
+        return ()
+    try:
+        fichas_comp = leitor.ler_fichas("componente")
+        fichas_iface = leitor.ler_fichas("interface")
+    except OlariaIndisponivelErro as exc:
+        raise ErroLaudoSuite(3, "catalogo-fora", str(exc)) from exc
+
+    prefixos_por_comp, _, _ = _indexar_fichas_componentes(fichas_comp, fichas_iface)
+    vinculo_por_arquivo, fichas_por_chave = _coletar_vinculos_arvore(raiz)
+    componentes_alterados, _, _ = _mapear_arquivos_mudados(
+        arquivos_mudados, prefixos_por_comp, vinculo_por_arquivo
+    )
+    mudados_set = {a.strip("/") for a in arquivos_mudados if a.strip("/")}
+    fichas_por_arquivo = {
+        vinculo.chave_ficha
+        for rel, vinculo in vinculo_por_arquivo.items()
+        if rel.strip("/") in mudados_set and vinculo.chave_ficha
+    }
+    return tuple(
+        chave
+        for chave in sorted(fichas_por_chave)
+        if fichas_por_chave[chave].tem_caso_sem_exige
+        and (
+            fichas_por_chave[chave].componente in componentes_alterados
+            or chave in fichas_por_arquivo
+        )
+    )
+
+
+def _construir_jurado_cobertura_sincronizacao(
+    alvo: AlvoVerificado,
+    familia: str,
+    sha: str,
+    ambiente: AmbienteVerificacao,
+) -> Any:
+    servico = _importar_servico_lint()
+
+    def _julgar(alvo_lint: Any, *, prazo_s: float) -> VereditoTeste:
+        alvo_efetivo = servico.AlvoLint(
+            chave=alvo_lint.chave,
+            raiz=alvo_lint.raiz,
+            versao=sha or alvo_lint.versao,
+            familia=familia or alvo_lint.familia,
+            card=alvo.card,
+            sha=sha or alvo_lint.sha,
+            sha_main=alvo.sha_main or alvo_lint.sha_main,
+            sha_anterior=alvo.sha_anterior,
+        )
+        if ambiente.executor_lint is not None:
+            vereditos_lint = ambiente.executor_lint(
+                (GABARITO_COBERTURA,), [alvo_efetivo], prazo_s=prazo_s
+            )
+        else:
+            vereditos_lint = servico.julgar(
+                (GABARITO_COBERTURA,),
+                [alvo_efetivo],
+                prazo_s=prazo_s,
+                ambiente=ambiente.ambiente_chave,
+                gravador_contexto=ambiente.gravador_contexto,
+                relogio=ambiente.relogio,
+                sujeito=ambiente.sujeito,
+                sessao=ambiente.sessao,
+                listas_reguas=ambiente.listas_reguas,
+                fichario=ambiente.fichario_lint,
+                rastreador=ambiente.rastreador,
+                git=ambiente.git,
+            )
+        return converter_veredito_lint_em_teste(vereditos_lint[0], quesito=GABARITO_COBERTURA)
+
+    return _julgar
+
+
+def _executar_laudo_sincronizacao(
+    alvo: AlvoVerificado,
+    raiz: Path,
+    sha: str,
+    opcoes: OpcoesExecucaoTeste,
+    ambiente: AmbienteVerificacao,
+) -> Any:
+    paciencia_padrao = resolver_paciencia("sincronizacao") or 300.0
+    paciencia_efetiva = (
+        paciencia_padrao
+        if opcoes.prazo_s > paciencia_padrao
+        else max(0.01, opcoes.prazo_s * 0.85)
+    )
+    prazo_caso_efetivo = resolver_prazo_caso("sincronizacao")
+    leitor_sinc: Any = (
+        ambiente.fichario_lint
+        if ambiente.fichario_lint is not None and hasattr(ambiente.fichario_lint, "ler_fichas")
+        else _LeitorSubidaBanco(prazo_s=min(30.0, max(1.0, opcoes.prazo_s)))
+    )
+    arquivos_mudados = _arquivos_mudados_repositorio(alvo, raiz)
+    chaves_fichas = _selecionar_fichas_sincronizacao(raiz, arquivos_mudados, leitor_sinc)
+    familia = (alvo.familia or alvo.slug).strip()
+    jurado_cob = _construir_jurado_cobertura_sincronizacao(alvo, familia, sha, ambiente)
+    return julgar_guarda_sincronizacao(
+        chaves_fichas,
+        raiz,
+        alvo=alvo.chave,
+        sha=sha or alvo.versao,
+        sha_main=alvo.sha_main,
+        familia=familia,
+        opcoes=opcoes,
+        jurado_cobertura=jurado_cob,
+        paciencia_s=paciencia_efetiva,
+        prazo_caso_s=prazo_caso_efetivo,
+    )
 
 
 def executar_suite_repositorio(
@@ -391,7 +559,7 @@ def executar_suite_repositorio(
     alvos: Sequence[AlvoVerificado],
     ambiente: AmbienteVerificacao,
 ) -> VereditoEmitido:
-    """Executa a suíte inteira (`suite:regressivo`) ou guarda da subida (`suite:subida`) via motor."""
+    """Executa a suíte inteira (`suite:regressivo`), sincronização (`suite:sincronizacao`) ou subida (`suite:subida`)."""
     if len(alvos) != 1:
         raise Recusa(
             2,
@@ -407,7 +575,9 @@ def executar_suite_repositorio(
     sha = (alvo.sha or alvo.versao or "").strip()
     opcoes = _montar_opcoes_suite(alvo, sha, ambiente)
     try:
-        if regua_chave == "suite:subida":
+        if regua_chave == "suite:sincronizacao":
+            laudo = _executar_laudo_sincronizacao(alvo, raiz, sha, opcoes, ambiente)
+        elif regua_chave == "suite:subida":
             paciencia_padrao = resolver_paciencia("subida") or 900.0
             paciencia_efetiva = (
                 paciencia_padrao

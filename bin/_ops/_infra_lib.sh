@@ -192,6 +192,7 @@ timers() {
 }
 e_conteiner()      { docker ps -a --format '{{.Names}}' | grep -qx "$1"; }
 e_rede()           { docker network ls --format '{{.Name}}' 2>/dev/null | grep -qx "$1"; }
+e_volume()         { docker volume ls --format '{{.Name}}' 2>/dev/null | grep -qx "$1"; }
 e_unit()           { systemctl --user cat -- "$1" >/dev/null 2>&1; }
 
 # --- apoio a --json -----------------------------------------------------
@@ -1033,25 +1034,118 @@ print("stack:     %s" % (proj or "nenhuma (avulso)"))
 ' "$1"
 }
 
+# Confere se o projeto compose `$1` pertence a uma stack declarada na projeção de stacks
+# (DEPLOY_TOPO_ARQUIVO em testes ou $PF_PROJECOES_DIR/current/stacks.json no ar).
+# Imprime o slug da stack e sai 0 quando registrada — ou quando a projeção está ausente/ilegível
+# (fail-closed: nunca remove contêiner de stack se não puder provar que o projeto não é declarado).
+# Sai 1 somente quando a projeção é lida com sucesso e nenhuma stack declara esse projeto.
+_stack_do_projeto_compose() {  # $1=projeto compose
+  local proj="$1" arq
+  arq="${DEPLOY_TOPO_ARQUIVO:-${PF_PROJECOES_DIR:-$PF_RELEASE_RAIZ/projecoes}/current/stacks.json}"
+  python3 - "$proj" "$arq" <<'PY'
+import json, pathlib, re, sys
+
+proj = sys.argv[1].strip()
+arq = pathlib.Path(sys.argv[2])
+if not proj:
+    raise SystemExit(1)
+try:
+    dados = json.loads(arq.read_text(encoding="utf-8"))
+except Exception:
+    print(proj)
+    raise SystemExit(0)
+
+bruto = dados.get("stacks") if isinstance(dados, dict) and "stacks" in dados else dados
+itens = []
+if isinstance(bruto, list):
+    for s in bruto:
+        if isinstance(s, dict):
+            slug = str(s.get("slug") or "").strip()
+            if slug:
+                itens.append((slug, s))
+elif isinstance(bruto, dict):
+    for k, s in bruto.items():
+        if isinstance(s, dict):
+            slug = str(s.get("slug") or k).strip()
+            if slug:
+                itens.append((slug, s))
+else:
+    print(proj)
+    raise SystemExit(0)
+
+if not itens and not (isinstance(bruto, (list, dict)) and "stacks" in dados):
+    print(proj)
+    raise SystemExit(0)
+
+def _compose_lista(val):
+    if isinstance(val, str):
+        s = val.strip()
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    return [str(x).strip() for x in parsed if str(x).strip()]
+            except Exception:
+                pass
+        return [s] if s else []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    return []
+
+def _nome_topo_compose(caminho: pathlib.Path) -> str:
+    try:
+        texto = caminho.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    for ln in texto.splitlines():
+        m = re.match(r'^name\s*:\s*["\']?([A-Za-z0-9_.-]+)["\']?\s*(?:#.*)?$', ln)
+        if m:
+            return m.group(1)
+    return ""
+
+for slug, info in itens:
+    if proj == slug:
+        print(slug)
+        raise SystemExit(0)
+    proj_decl = str(info.get("projeto") or "").strip()
+    if proj_decl and proj == proj_decl:
+        print(slug)
+        raise SystemExit(0)
+    for c in _compose_lista(info.get("compose")):
+        cp = pathlib.Path(c)
+        if cp.is_file() and _nome_topo_compose(cp) == proj:
+            print(slug)
+            raise SystemExit(0)
+
+raise SystemExit(1)
+PY
+}
+
 _remover_conteiner() {  # $1=contêiner $2=ver
-  local c="$1" ver="$2" j proj img arq
+  local c="$1" ver="$2" j proj img arq stack_reg
   j=$(docker inspect -- "$c" 2>/dev/null) || { echo "infra: erro: docker inspect falhou em $c — nada removido" >&2; exit 5; }
   printf '%s' "$j" | _inspecao_campo resumo \
     || { echo "infra: erro: inspeção de $c ilegível — nada removido" >&2; exit 5; }
   proj=$(printf '%s' "$j" | _inspecao_campo projeto)
   img=$(printf '%s' "$j" | _inspecao_campo imagem)
   if [ -n "$proj" ]; then
-    echo "ops: $c é da stack $proj; remova com ops derrubar $proj e tente de novo" >&2
-    exit 2
+    if stack_reg=$(_stack_do_projeto_compose "$proj"); then
+      echo "ops: $c é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
+      exit 2
+    fi
   fi
   if [ "$ver" = 1 ]; then
-    echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner sai (a imagem fica)"
+    if [ -n "$proj" ]; then
+      echo "removível: sim — projeto compose '$proj' não está em stacks.yaml; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner e eventuais volumes anônimos saem (a imagem e volumes nomeados ficam)"
+    else
+      echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o contêiner e eventuais volumes anônimos saem (a imagem fica)"
+    fi
     return 0
   fi
   mkdir -p "$INFRA_REMOVIDOS" 2>/dev/null || { echo "infra: erro: não consegui criar $INFRA_REMOVIDOS — nada removido" >&2; exit 3; }
   arq="$INFRA_REMOVIDOS/$c-$(date +%Y%m%dT%H%M%S).json"
   printf '%s\n' "$j" > "$arq" 2>/dev/null || { echo "infra: erro: não consegui gravar a inspeção em $arq — nada removido" >&2; exit 3; }
-  docker rm -f -- "$c" >/dev/null || { echo "infra: erro: docker rm falhou em $c — a inspeção ficou em $arq" >&2; exit 1; }
+  docker rm -f -v -- "$c" >/dev/null || { echo "infra: erro: docker rm falhou em $c — a inspeção ficou em $arq" >&2; exit 1; }
   if e_conteiner "$c"; then
     echo "infra: erro: $c ainda aparece em docker ps -a depois do rm" >&2
     exit 1
@@ -1080,18 +1174,24 @@ print("stack:     %s" % (proj or "nenhuma (avulsa)"))
 }
 
 _remover_rede() {  # $1=rede $2=ver
-  local r="$1" ver="$2" j proj endpoints arq
+  local r="$1" ver="$2" j proj endpoints arq stack_reg
   j=$(docker network inspect -- "$r" 2>/dev/null) || { echo "infra: erro: docker network inspect falhou em $r — nada removido" >&2; exit 5; }
   printf '%s' "$j" | _inspecao_rede_campo resumo \
     || { echo "infra: erro: inspeção da rede $r ilegível — nada removido" >&2; exit 5; }
   proj=$(printf '%s' "$j" | _inspecao_rede_campo projeto)
   endpoints=$(printf '%s' "$j" | _inspecao_rede_campo endpoints)
   if [ -n "$proj" ]; then
-    echo "ops: $r é da stack $proj; remova com ops derrubar $proj e tente de novo" >&2
-    exit 2
+    if stack_reg=$(_stack_do_projeto_compose "$proj"); then
+      echo "ops: $r é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
+      exit 2
+    fi
   fi
   if [ "$ver" = 1 ]; then
-    echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e a rede sai"
+    if [ -n "$proj" ]; then
+      echo "removível: sim — projeto compose '$proj' não está em stacks.yaml; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e a rede sai"
+    else
+      echo "removível: sim — sem --ver, a inspeção vai para $INFRA_REMOVIDOS e a rede sai"
+    fi
     return 0
   fi
   mkdir -p "$INFRA_REMOVIDOS" 2>/dev/null || { echo "infra: erro: não consegui criar $INFRA_REMOVIDOS — nada removido" >&2; exit 3; }
@@ -1103,6 +1203,64 @@ _remover_rede() {  # $1=rede $2=ver
     exit 1
   fi
   echo "removida: rede $r · inspeção guardada em $arq"
+}
+
+_inspecao_volume_campo() {  # stdin=docker volume inspect; $1=resumo|projeto|anonimo
+  python3 -c '
+import json, re, sys
+d = json.load(sys.stdin)[0]
+nome = str(d.get("Name") or "")
+labels = d.get("Labels") or {}
+proj = labels.get("com.docker.compose.project") or ""
+eh_anonimo = ("com.docker.volume.anonymous" in labels) or (
+    bool(re.fullmatch(r"[0-9a-f]{64}", nome)) and not labels.get("com.docker.compose.volume")
+)
+if sys.argv[1] == "projeto":
+    print(proj); raise SystemExit(0)
+if sys.argv[1] == "anonimo":
+    print("sim" if eh_anonimo else "nao"); raise SystemExit(0)
+print("volume:    %s" % (nome or "-"))
+print("driver:    %s" % (d.get("Driver") or "-"))
+print("criado:    %s" % (d.get("CreatedAt") or "-"))
+print("tipo:      %s" % ("anônimo" if eh_anonimo else "nomeado"))
+print("stack:     %s" % (proj or "nenhuma (avulso)"))
+' "$1"
+}
+
+_remover_volume() {  # $1=volume $2=ver
+  local v="$1" ver="$2" j proj anonimo arq stack_reg
+  j=$(docker volume inspect -- "$v" 2>/dev/null) || { echo "infra: erro: docker volume inspect falhou em $v — nada removido" >&2; exit 5; }
+  printf '%s' "$j" | _inspecao_volume_campo resumo \
+    || { echo "infra: erro: inspeção do volume $v ilegível — nada removido" >&2; exit 5; }
+  proj=$(printf '%s' "$j" | _inspecao_volume_campo projeto)
+  anonimo=$(printf '%s' "$j" | _inspecao_volume_campo anonimo)
+  if [ -n "$proj" ]; then
+    if stack_reg=$(_stack_do_projeto_compose "$proj"); then
+      echo "ops: $v é da stack $stack_reg; remova com ops derrubar $stack_reg e tente de novo" >&2
+      exit 2
+    fi
+  fi
+  if [ "$anonimo" != "sim" ]; then
+    echo "ops: $v é volume nomeado; volumes nomeados guardam dado e não saem por ops limpar instancia" >&2
+    exit 2
+  fi
+  if [ "$ver" = 1 ]; then
+    if [ -n "$proj" ]; then
+      echo "removível: sim — volume anônimo de projeto compose '$proj' fora de stacks.yaml; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o volume sai"
+    else
+      echo "removível: sim — volume anônimo avulso; sem --ver, a inspeção vai para $INFRA_REMOVIDOS e o volume sai"
+    fi
+    return 0
+  fi
+  mkdir -p "$INFRA_REMOVIDOS" 2>/dev/null || { echo "infra: erro: não consegui criar $INFRA_REMOVIDOS — nada removido" >&2; exit 3; }
+  arq="$INFRA_REMOVIDOS/volume-$v-$(date +%Y%m%dT%H%M%S).json"
+  printf '%s\n' "$j" > "$arq" 2>/dev/null || { echo "infra: erro: não consegui gravar a inspeção em $arq — nada removido" >&2; exit 3; }
+  docker volume rm -- "$v" >/dev/null || { echo "infra: erro: docker volume rm falhou em $v — a inspeção ficou em $arq" >&2; exit 1; }
+  if e_volume "$v"; then
+    echo "infra: erro: $v ainda aparece em docker volume ls depois do rm" >&2
+    exit 1
+  fi
+  echo "removido: volume $v · inspeção guardada em $arq"
 }
 
 _remover_unit() {  # $1=unit (.service) $2=ver
@@ -1162,12 +1320,13 @@ _remover_um_alvo() {
   local alvo="$1" ver="$2"
   if e_conteiner "$alvo"; then _remover_conteiner "$alvo" "$ver"; return; fi
   if e_rede "$alvo"; then _remover_rede "$alvo" "$ver"; return; fi
+  if e_volume "$alvo"; then _remover_volume "$alvo" "$ver"; return; fi
   if e_unit "${alvo%.service}.service"; then _remover_unit "${alvo%.service}.service" "$ver"; return; fi
   if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "erro: sem bus do systemd --user (XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR) — '$alvo' não foi achado nem removido" >&2
     exit 3
   fi
-  echo "infra: '$alvo' não é contêiner (docker ps -a), rede (docker network ls) nem unit --user (systemctl --user cat) — nada removido; corrija e tente novamente" >&2
+  echo "infra: '$alvo' não é contêiner (docker ps -a), rede (docker network ls), volume (docker volume ls) nem unit --user (systemctl --user cat) — nada removido; corrija e tente novamente" >&2
   exit 1
 }
 

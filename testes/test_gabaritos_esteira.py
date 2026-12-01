@@ -716,7 +716,7 @@ def test_dt1612_guarda_sincronizacao_declara_lint_e_rl2_reconhece() -> None:
 
     from _lint.servico import _normalizar_veredito_valkey
     from verificador.casamento import casar_regua
-    from verificador.tipos import PedidoVerificacao
+    from verificador.tipos import MOTOR_SUITE_TESTES, PedidoVerificacao
 
     esteira_doc = yaml.safe_load(
         (HARNESS_ROOT / "registro" / "pipelines" / "fontes" / "esteira.yaml").read_text(encoding="utf-8")
@@ -727,22 +727,14 @@ def test_dt1612_guarda_sincronizacao_declara_lint_e_rl2_reconhece() -> None:
         for g in inst.get("guardas") or ()
         if g.get("id") == "guarda-sincronizacao"
     )
-    assert guarda_sinc["reguas"] == ["gabarito:cobertura"]
-    assert guarda_sinc["servico"] == SERVICO_LINT
+    assert guarda_sinc["reguas"] == ["suite:sincronizacao"]
+    assert guarda_sinc["servico"] == MOTOR_SUITE_TESTES
 
     class _FicharioCasamento:
         def regua_padrao(self, _classe: str) -> str | None:
             return None
 
-        def ler_regua(self, chave: str) -> ReguaFicha | None:
-            if chave == "gabarito:cobertura":
-                return ReguaFicha(
-                    chave="gabarito:cobertura",
-                    forma="gabarito",
-                    sobre=("componente",),
-                    contra_o_que="construcao",
-                    garantido_por=SERVICO_LINT,
-                )
+        def ler_regua(self, _chave: str) -> ReguaFicha | None:
             return None
 
         def linhagem_compativel(self, classe: str, sobre: Sequence[str]) -> bool:
@@ -753,18 +745,27 @@ def test_dt1612_guarda_sincronizacao_declara_lint_e_rl2_reconhece() -> None:
             verbo="ops",
             substrato="repositorio",
             alvos=("repositorio:platafirma-harness",),
-            reguas=("gabarito:cobertura",),
+            reguas=("suite:sincronizacao",),
         ),
         "repositorio",
         _FicharioCasamento(),
     )
     assert casada.servico == guarda_sinc["servico"]
 
-    norm = _normalizar_veredito_valkey(
+    norm_suite = _normalizar_veredito_valkey(
+        {
+            "chave": "repositorio:platafirma-harness@1234567|motor:harness:suite-de-testes@abc|suite:sincronizacao|casa:harness",
+            "alvo": "repositorio:platafirma-harness",
+            "resultado": "sim",
+        }
+    )
+    assert norm_suite.get("guarda") == "sincronizacao"
+
+    norm_legado = _normalizar_veredito_valkey(
         {
             "chave": "repositorio:platafirma-harness@1234567|servico:harness:lint@abc|gabarito:cobertura@rev1|casa/harness",
             "alvo": "repositorio:platafirma-harness",
             "resultado": "sim",
         }
     )
-    assert norm.get("guarda") == "sincronizacao"
+    assert norm_legado.get("guarda") == "sincronizacao"
