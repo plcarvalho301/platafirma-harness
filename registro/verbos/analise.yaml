@@ -10,6 +10,19 @@ operacoes:
       - "analise bancos [<banco>]"
     exemplo: "analise bancos"
 
+  - nome: consultar
+    ato_catalogo: ler
+    escrita: false
+    resumo: executa consulta SQL somente de leitura em um banco Postgres declarado
+    uso:
+      - "analise consultar <banco> [--sql <query>] [--limite <n>]"
+    flags:
+      - flag: "--sql <query>"
+        resumo: consulta SQL somente de leitura (se omitida, lê de stdin)
+      - flag: "--limite <n>"
+        resumo: "teto de linhas devolvidas (padrão 200, máximo 1000)"
+    exemplo: "analise consultar rag --sql \"SELECT count(*) FROM acervo.obra\""
+
   - nome: carregar
     ato_catalogo: escrever
     escrita: true

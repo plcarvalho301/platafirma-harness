@@ -345,7 +345,7 @@ class MotorAnalise:
 
 
 _ATOS_ANALISE = frozenset({
-    "carregar", "preparar", "montar", "refazer", "ler",
+    "consultar", "carregar", "preparar", "montar", "refazer", "ler",
     "listar", "descartar", "entregar", "travar", "bancos",
 })
 
@@ -384,6 +384,8 @@ def parser() -> Parser:
     p.add_argument("--arquivo")
     p.add_argument("--formato")
     p.add_argument("--modo", default="substituir")
+    p.add_argument("--sql")
+    p.add_argument("--limite", type=int)
     return p
 
 
@@ -445,6 +447,20 @@ def main(argv: list[str] | None = None) -> int:
 
             motor.autorizar(motor.sujeito, "listar", "analise:bancos/" + (a.alvo or "*"))
             rc, bloco = listar_bancos(a.alvo)
+        elif ato == "consultar":
+            from .consulta import TETO_LINHAS_PADRAO, consultar as consultar_sql
+
+            exigir(a.alvo, "banco-ausente")
+            sql_texto = a.sql
+            if sql_texto is None and not sys.stdin.isatty():
+                sql_texto = sys.stdin.read()
+            exigir(bool(sql_texto and sql_texto.strip()), "sql-ausente")
+            motor.autorizar(motor.sujeito, "consultar", "analise:bancos/" + a.alvo)
+            rc, bloco = consultar_sql(
+                a.alvo,
+                sql_texto,
+                limite=a.limite if a.limite is not None else TETO_LINHAS_PADRAO,
+            )
         elif ato == "carregar":
             from .pouso import carregar as carregar_pouso, normalizar_tabela
 

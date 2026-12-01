@@ -47,11 +47,13 @@ verbos:
       especialista), rodar (escrita, especialista), projetar (escrita, especialista)
   analise:
     descricao: >-
-      prepara bases e monta resultados por receita registrada · use para: preparar uma base
-      analítica, montar um resultado ou refazer uma execução · atos: preparar (escrita,
+      prepara bases, monta resultados por receita registrada e consulta bancos em SQL somente
+      de leitura · use para: consultar bancos declarados em SQL somente de leitura, preparar
+      uma base analítica, montar um resultado ou refazer uma execução · atos: bancos (leitura,
+      operacao), consultar (leitura, operacao), carregar (escrita, operacao), preparar (escrita,
       operacao), montar (escrita, operacao), refazer (leitura, operacao), ler (leitura,
       operacao), listar (leitura, operacao), descartar (escrita, operacao), travar (escrita,
-      operacao)
+      operacao), entregar (escrita, operacao)
   automacao:
     modelo: false
     descricao: >-

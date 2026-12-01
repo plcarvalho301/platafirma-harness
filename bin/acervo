@@ -794,8 +794,8 @@ case "$ATO" in
   psql)
     _recusar_json 2 "ato-retirado" "acervo psql" "$*" \
       "verbo:acervo §O que sai do verbo" \
-      "acervo psql saiu; consulte bancos declarados pelo verbo analise" \
-      "analise bancos" ;;
+      "acervo psql saiu; consulte bancos declarados por analise consultar (somente leitura via analise_leitura)" \
+      "analise consultar <banco> --sql \"SELECT ...\"" ;;
   consultar)
     _recusar_json 2 "ato-retirado" "acervo consultar" "$*" \
       "verbo:acervo §O que sai do verbo (#4211)" \

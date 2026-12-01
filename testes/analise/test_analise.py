@@ -1197,3 +1197,121 @@ def test_receita_desconhecida_sem_abrir_banco(tmp_path):
     )
     rc, r = m.rodar("preparar", "inexistente")
     assert rc == 2 and r["causa"] == "receita-fora-do-registro"
+
+
+def test_dt1601_consultar_sql_somente_leitura_via_flag_e_limite(monkeypatch, capsys):
+    from analise import atos, consulta
+
+    chamadas = []
+
+    def fake_run(cmd, *, input, capture_output, text, timeout, check):
+        chamadas.append((cmd, input))
+        linhas_in = input.splitlines()
+        marca_ini = next(ln.split(" ", 1)[1] for ln in linhas_in if ln.startswith("\\echo --analise-ini-"))
+        marca_fim = next(ln.split(" ", 1)[1] for ln in linhas_in if ln.startswith("\\echo --analise-fim-"))
+        stdout = "\n".join([marca_ini, "id,nome", "1,alfa", "2,beta", "3,gama", marca_fim]) + "\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(consulta, "bancos_registrados", lambda: {"rag": {"conteiner": "rag-pg", "base": "rag"}})
+    monkeypatch.setattr(consulta.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        atos,
+        "runtime",
+        lambda: MotorAnalise(
+            raiz=RAIZ, conhecimento=RAIZ, registro={}, instancia=RAIZ,
+            sujeito="dono", sessao="s", ordem="o",
+            autorizar=lambda sujeito, ato, rec: {"sujeito": sujeito, "ato": ato, "recurso": rec},
+        ),
+    )
+
+    rc = analise_main(["consultar", "rag", "--sql", "SELECT id, nome FROM acervo.obra", "--limite", "2"])
+    assert rc == 0
+    bloco = json.loads(capsys.readouterr().out)
+    assert bloco["ato"] == "consultar"
+    assert bloco["estado"] == "pronta"
+    assert bloco["banco"] == "rag"
+    assert bloco["colunas"] == ["id", "nome"]
+    assert bloco["linhas"] == [["1", "alfa"], ["2", "beta"]]
+    assert bloco["total_linhas"] == 2
+    assert bloco["truncado"] is True
+
+    cmd, roteiro = chamadas[0]
+    assert "PGOPTIONS=-c default_transaction_read_only=on" in cmd
+    assert "analise_leitura" in cmd
+    assert "BEGIN TRANSACTION READ ONLY;" in roteiro
+
+
+def test_dt1601_consultar_sql_recusas_de_borda(monkeypatch, capsys):
+    from analise import atos, consulta
+
+    monkeypatch.setattr(consulta, "bancos_registrados", lambda: {"rag": {"conteiner": "rag-pg", "base": "rag"}})
+    monkeypatch.setattr(
+        atos,
+        "runtime",
+        lambda: MotorAnalise(
+            raiz=RAIZ, conhecimento=RAIZ, registro={}, instancia=RAIZ,
+            sujeito="dono", sessao="s", ordem="o",
+            autorizar=lambda *_a: {"ok": True},
+        ),
+    )
+
+    # Banco fora do registro -> exit 2 com apontamento para analise bancos.
+    assert analise_main(["consultar", "desconhecido", "--sql", "SELECT 1"]) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["causa"] == "banco-fora-do-registro:desconhecido"
+    assert out["correcao"] == "analise bancos"
+
+    # Escrita recusada pelo Postgres em transação READ ONLY -> exit 4.
+    monkeypatch.setattr(
+        consulta.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(
+            cmd, 1, stdout="", stderr="ERROR:  cannot execute INSERT in a read-only transaction\n"
+        ),
+    )
+    assert analise_main(["consultar", "rag", "--sql", "INSERT INTO x VALUES (1)"]) == 4
+    out = json.loads(capsys.readouterr().out)
+    assert out["causa"] == "consulta-recusada:rag"
+
+    # Erro de sintaxe SQL -> exit 2 com causa sql-invalido.
+    monkeypatch.setattr(
+        consulta.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(
+            cmd, 1, stdout="", stderr="ERROR:  syntax error at or near \"SELEC\"\n"
+        ),
+    )
+    assert analise_main(["consultar", "rag", "--sql", "SELEC 1"]) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["causa"] == "sql-invalido:rag"
+
+    # Limite fora da faixa -> exit 2.
+    assert analise_main(["consultar", "rag", "--sql", "SELECT 1", "--limite", "5000"]) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["causa"] == "limite-invalido"
+
+
+def test_dt1601_contrato_analise_consultar_e_acervo_psql():
+    import re
+
+    from analise import atos
+
+    assert "consultar" in atos._ATOS_ANALISE
+
+    reg = yaml.safe_load((RAIZ / "registro" / "verbos" / "analise.yaml").read_text(encoding="utf-8"))
+    nomes_reg = [str(op["nome"]) for op in reg["operacoes"]]
+    assert "consultar" in nomes_reg
+
+    cab = (RAIZ / "bin" / "analise").read_text(encoding="utf-8").splitlines()[:15]
+    linha_atos = next(ln for ln in cab if ln.startswith("# atos:"))
+    atos_bin = [a.strip() for a in re.sub(r"\([^)]*\)", "", linha_atos.split(":", 1)[1]).split(",") if a.strip()]
+    assert set(atos_bin) == set(nomes_reg) == set(atos._ATOS_ANALISE)
+
+    porta = yaml.safe_load((RAIZ / "registro" / "porta.yaml").read_text(encoding="utf-8"))
+    assert "consultar (leitura, operacao)" in str(porta["verbos"]["analise"]["descricao"])
+
+    proc = subprocess.run([str(RAIZ / "bin" / "acervo"), "psql", "rag"], capture_output=True, text=True, check=False)
+    assert proc.returncode == 2
+    erro = json.loads(proc.stderr.strip().splitlines()[-1])["erro"]
+    assert erro["codigo"] == "ato-retirado"
+    assert "analise consultar" in erro["proximo"]
