@@ -92,7 +92,7 @@ operacoes:
   - nome: fez
     ato_catalogo: escrever
     escrita: true
-    resumo: dá o item como concluído e o remove da lousa ativa
+    resumo: dá o item como concluído, remove-o da lousa ativa e limpa os rascunhos do trabalho
     uso:
       - "mesa fez [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
     flags:
@@ -108,6 +108,29 @@ operacoes:
         resumo: devolve confirmação estruturada em JSON
     exemplo: "mesa fez card:4485"
 
+  - nome: rascunho
+    ato_catalogo: escrever
+    escrita: true
+    resumo: escreve, lê, lista ou apaga rascunhos efêmeros na memória de trabalho (sem gravar em disco)
+    uso:
+      - "mesa rascunho escrever <trabalho> <nome> [--versao <v>] [--pedido <id>] [--json]"
+      - "mesa rascunho ler <trabalho> <nome> [--linhas <a-b>] [--json]"
+      - "mesa rascunho listar [<trabalho>] [--json]"
+      - "mesa rascunho apagar <trabalho> <nome> --versao <v> [--json]"
+    flags:
+      - flag: "--versao <v>"
+        resumo: versão lida exigida para atualizar ou apagar rascunho existente
+      - flag: "--pedido <id>"
+        resumo: chave de idempotência para repetição segura da escrita
+      - flag: "--linhas <a-b>"
+        resumo: recorta faixa de linhas na leitura do rascunho (N, N-M, N- ou -N)
+      - flag: "--cadeira <slug>"
+        resumo: cadeira autora carimbada no rascunho (padrão PF_CADEIRA)
+      - flag: "--json"
+        resumo: emite a saída estruturada em JSON
+    exemplo: "mesa rascunho escrever 4395 nota-plano"
+
 exemplos:
   - "mesa ver"
   - "mesa fez card:4485"
+  - "mesa rascunho listar"

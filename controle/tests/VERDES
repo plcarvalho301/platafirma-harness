@@ -32,7 +32,8 @@ tests/test_contrato_casa_por_caminho.py | bin/repo bin/dev bin/sessao bin/_sessa
 tests/test_oplog_contrato.py | lib/oplog.py mcp/** sessao/**
 tests/test_portao_cobre_testes.py | testes/**
 testes/test_release_uv_porta_suite.py | bin/release lib/venv.sh testes/test_release_uv_porta.sh
-testes/test_politica_0012.py | lib/fichas_operacionais.py registro/pecas.json lib/projecoes/** lib/terceiros_olaria.py lib/vista_alcance/** lib/pipelines/** lib/ajuda/** lib/topologia.py lib/cliente_io/** bin/_acervo/** bin/_release/** bin/_ops/_release_lib.sh borda/**
+tests/test_contrato_mesa_rascunho.py | bin/mesa bin/descansar lib/cliente_io/lousa.py registro/verbos/mesa.yaml
+testes/test_politica_0012.py | lib/fichas_operacionais.py registro/pecas.json registro/porta.yaml lib/projecoes/** lib/terceiros_olaria.py lib/vista_alcance/** lib/pipelines/** lib/ajuda/** lib/topologia.py lib/cliente_io/** bin/_acervo/** bin/_release/** bin/_ops/_release_lib.sh borda/**
 tests/test_contrato_verificar.py | lib/verificador/** bin/_lint/** lib/suite/** lib/projecoes/**
 tests/test_contrato_despacho.py | lib/despacho/** lib/oplog_extracao.py lib/suite/** lib/verificador/** registro/esquemas/pipeline.schema.json
 tests/test_fila_eventos.py | bin/fila bin/_fila/** lib/descanso/publicar.py

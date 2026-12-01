@@ -37,6 +37,8 @@ from ajuda.servir import (
     recusar_flag,
     recusar_uso,
 )
+from cliente_io.lousa import Fora as LousaFora
+from cliente_io.lousa import lousa_do_ambiente
 from descanso import coletas, eventos
 from descanso.memoria import Fora, memoria_do_ambiente
 
@@ -74,6 +76,17 @@ def ato_encerrar(*, como_json: bool) -> int:
         memoria_do_ambiente().apagar(sessao_id)
     except Fora:
         pass  # a chave vence sozinha em 48 h; o evento sessao_encerrada é que diz que a sessão acabou
+
+    lousa_trab = lousa_do_ambiente()
+    ordem_id = (os.environ.get("PF_ORDEM_ID") or "").strip()
+    trabalhos_fita = [f"sessao:{sessao_id}"]
+    if ordem_id and ordem_id != "-":
+        trabalhos_fita.append(f"turno:{ordem_id}")
+    for trab in trabalhos_fita:
+        try:
+            lousa_trab.apagar_rascunhos_trabalho(trab)
+        except LousaFora:
+            pass
 
     ctx = {
         "sessao_id": sessao_id,

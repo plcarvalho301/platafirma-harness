@@ -2,7 +2,7 @@
 # mesa — grava e lê o trabalho da cadeira na lousa, pela chave do trabalho
 # capacidade: memoria
 # dono: gestao-estrategica
-# atos: ver (leitura, trabalho), item (escrita, trabalho), corpo (escrita, trabalho), fez (escrita, trabalho)
+# atos: ver (leitura, trabalho), item (escrita, trabalho), corpo (escrita, trabalho), fez (escrita, trabalho), rascunho (escrita, trabalho)
 """Verbo `mesa` da casa nova (story 4366, feature 4269).
 
 Expõe `item`, `corpo`, `fez` e `ver`, sem atos de caderno. Grava e lê o trabalho da
@@ -38,23 +38,33 @@ from ajuda.servir import (
 )
 from cliente_io.lousa import (
     TETO_CORPO_CHARS,
+    CaminhoRecusado,
+    ConflitoDeVersao,
     CorpoExcedido,
     EdicaoDeCorpo,
     Fora,
     ItemDeTrabalho,
     Ocasiao,
     OcasiaoAusente,
+    PedidoDivergente,
+    RascunhoExcedido,
+    RascunhoInexistente,
     agora_iso,
     chave_item_trabalho,
     editar_corpo,
     ler_estados_de_cards,
     lousa_do_ambiente,
     normalizar_card,
+    normalizar_trabalho_rascunho,
     sanear_itens_da_lousa,
+    sanear_rascunhos_abertos,
+    validar_nome_rascunho,
     validar_teto_corpo,
 )
+from cliente_io.recusa import Recusa, escrever_lista
 
-ATOS_VALIDOS = ("ver", "item", "corpo", "fez")
+ATOS_VALIDOS = ("ver", "item", "corpo", "fez", "rascunho")
+SUBATOS_RASCUNHO = ("escrever", "ler", "listar", "apagar")
 
 
 class _ErroParseMesa(Exception):
@@ -486,16 +496,31 @@ def _ato_fez(argv: list[str]) -> int:
             ),
         )
 
+    lousa = lousa_do_ambiente()
     try:
-        removido = lousa_do_ambiente().apagar_trabalho(cadeira, chave_alvo)
+        removido = lousa.apagar_trabalho(cadeira, chave_alvo)
+        rascunhos_removidos = lousa.apagar_rascunhos_trabalho(chave_alvo)
+    except CaminhoRecusado:
+        rascunhos_removidos = 0
     except Fora as erro:
         return _erro(str(erro), 3, como_json=como_json)
 
     if como_json:
-        print(json.dumps({"ok": True, "chave": chave_alvo, "removido": removido}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "chave": chave_alvo,
+                    "removido": removido,
+                    "rascunhos_removidos": rascunhos_removidos,
+                },
+                ensure_ascii=False,
+            )
+        )
     else:
         estado = "removido" if removido else "não encontrado"
-        print(f"{chave_alvo}: {estado}")
+        extra = f" ({rascunhos_removidos} rascunho(s) apagado(s))" if rascunhos_removidos else ""
+        print(f"{chave_alvo}: {estado}{extra}")
     return 0
 
 
@@ -540,6 +565,459 @@ def _ato_ver(argv: list[str]) -> int:
     return 0
 
 
+def _recusar_rascunho(
+    saida: int,
+    codigo: str,
+    onde: str,
+    recebido: str,
+    regra: str,
+    cura: str,
+    proximo: str,
+) -> int:
+    return escrever_lista(
+        [
+            Recusa(
+                saida=saida,
+                codigo=codigo,
+                onde=onde,
+                recebido=recebido,
+                regra=regra,
+                cura=cura,
+                proximo=proximo,
+            )
+        ]
+    )
+
+
+def _recortar_linhas(conteudo: str, faixa: str | None) -> tuple[str, int, int, int]:
+    linhas = conteudo.splitlines()
+    total = len(linhas)
+    if not faixa:
+        return conteudo, (1 if total else 0), total, total
+    texto = faixa.strip()
+    if "-" not in texto:
+        if not texto.isdigit() or int(texto) < 1:
+            raise ValueError(f"faixa de linhas inválida: {faixa!r}")
+        ini = fim = int(texto)
+    else:
+        p_ini, p_fim = texto.split("-", 1)
+        if (p_ini and not p_ini.isdigit()) or (p_fim and not p_fim.isdigit()) or (not p_ini and not p_fim):
+            raise ValueError(f"faixa de linhas inválida: {faixa!r}")
+        ini = int(p_ini) if p_ini else 1
+        fim = int(p_fim) if p_fim else total
+        if ini < 1 or (p_fim and fim < ini):
+            raise ValueError(f"faixa de linhas inválida: {faixa!r}")
+    recorte = linhas[ini - 1 : fim]
+    fim_efetivo = min(fim, total) if recorte else 0
+    ini_efetivo = ini if recorte else 0
+    return "\n".join(recorte), ini_efetivo, fim_efetivo, total
+
+
+def _parsear_subato_rascunho(
+    parser: argparse.ArgumentParser,
+    subato: str,
+    argv: list[str],
+    proximo_uso: str,
+) -> tuple[argparse.Namespace | None, int]:
+    flag_desc = _flag_desconhecida_mesa(parser, argv)
+    if flag_desc is not None:
+        return None, _recusar_rascunho(
+            2,
+            "flag-desconhecida",
+            f"mesa rascunho {subato}",
+            flag_desc,
+            "verbo:memoria §O ato rascunho",
+            f"flag desconhecida {flag_desc!r} em mesa rascunho {subato}",
+            proximo_uso,
+        )
+    try:
+        args, sobra = parser.parse_known_args(argv)
+    except _ErroParseMesa as exc:
+        return None, _recusar_rascunho(
+            2,
+            "forma-invalida",
+            f"mesa rascunho {subato}",
+            " ".join(argv) or "(ausente)",
+            str(exc),
+            f"argumentos inválidos em mesa rascunho {subato}",
+            proximo_uso,
+        )
+    if sobra:
+        cod = "flag-desconhecida" if sobra[0].startswith("-") else "forma-invalida"
+        return None, _recusar_rascunho(
+            2,
+            cod,
+            f"mesa rascunho {subato}",
+            sobra[0],
+            "verbo:memoria §O ato rascunho",
+            f"argumento inesperado {sobra[0]!r} em mesa rascunho {subato}",
+            proximo_uso,
+        )
+    return args, 0
+
+
+def _rascunho_escrever(argv: list[str]) -> int:
+    parser = _ParserMesa(prog="mesa rascunho escrever", add_help=False)
+    parser.add_argument("trabalho")
+    parser.add_argument("nome")
+    parser.add_argument("--versao", dest="versao")
+    parser.add_argument("--pedido", dest="pedido")
+    parser.add_argument("--cadeira", dest="cadeira")
+    parser.add_argument("--json", dest="como_json", action="store_true")
+    args, rc = _parsear_subato_rascunho(
+        parser, "escrever", argv, "mesa rascunho escrever <trabalho> <nome>"
+    )
+    if args is None:
+        return rc
+    try:
+        trab_norm = normalizar_trabalho_rascunho(args.trabalho)
+        nome_norm = validar_nome_rascunho(args.nome)
+    except CaminhoRecusado as exc:
+        return _recusar_rascunho(
+            2,
+            "caminho-recusado",
+            "mesa rascunho escrever",
+            f"{args.trabalho} {args.nome}",
+            "verbo:memoria §Regras do rascunho (4268.r11)",
+            f"{exc}; use <trabalho> <nome> sem caminho físico",
+            "mesa rascunho escrever <trabalho> <nome>",
+        )
+
+    conteudo = "" if sys.stdin is None else sys.stdin.read()
+    if not conteudo.strip():
+        return _recusar_rascunho(
+            2,
+            "conteudo-vazio",
+            "mesa rascunho escrever",
+            "(stdin vazio)",
+            "verbo:memoria §Códigos de saída e recusa",
+            "conteúdo do rascunho deve vir por stdin e não pode ser vazio",
+            f"mesa rascunho escrever {trab_norm} {nome_norm}",
+        )
+
+    autor_cadeira = (
+        args.cadeira or os.environ.get("PF_CADEIRA") or os.environ.get("PF_SUJEITO") or "sessao"
+    ).strip()
+    autor_sessao = (os.environ.get("PF_SESSAO") or "-").strip()
+
+    try:
+        res = lousa_do_ambiente().gravar_rascunho(
+            trab_norm,
+            nome_norm,
+            conteudo,
+            autor_cadeira=autor_cadeira,
+            autor_sessao=autor_sessao,
+            versao=args.versao,
+            pedido=args.pedido,
+        )
+    except RascunhoExcedido as exc:
+        return _recusar_rascunho(
+            2,
+            "rascunho-excedido",
+            "mesa rascunho escrever",
+            f"{trab_norm}/{nome_norm}",
+            "verbo:memoria §O ato rascunho",
+            str(exc),
+            f"mesa rascunho escrever {trab_norm} {nome_norm}",
+        )
+    except ConflitoDeVersao as exc:
+        return _recusar_rascunho(
+            1,
+            "conflito-de-versao",
+            "mesa rascunho escrever",
+            args.versao or "(ausente)",
+            "verbo:memoria §Regras do rascunho (4268.r11)",
+            str(exc),
+            f"mesa rascunho ler {trab_norm} {nome_norm}",
+        )
+    except PedidoDivergente as exc:
+        return _recusar_rascunho(
+            1,
+            "pedido-divergente",
+            "mesa rascunho escrever",
+            args.pedido or "",
+            "verbo:memoria §Regras do rascunho",
+            str(exc),
+            f"mesa rascunho ler {trab_norm} {nome_norm}",
+        )
+    except Fora as exc:
+        return _recusar_rascunho(
+            3,
+            "memoria-fora",
+            "mesa rascunho escrever",
+            f"{trab_norm}/{nome_norm}",
+            "verbo:memoria §Códigos de saída e recusa",
+            str(exc),
+            "ops listar instancia",
+        )
+
+    r = res.rascunho
+    status = "já gravado" if res.ja_gravado else ("criado" if res.criado else "atualizado")
+    if args.como_json:
+        print(
+            json.dumps(
+                {
+                    "chave": r.chave,
+                    "trabalho": r.trabalho,
+                    "nome": r.nome,
+                    "versao": r.versao,
+                    "autor_cadeira": r.autor_cadeira,
+                    "autor_sessao": r.autor_sessao,
+                    "status": status,
+                    "ja_gravado": res.ja_gravado,
+                    "atualizado_em": r.atualizado_em,
+                },
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(f"{r.chave} · versão {r.versao} · autor {r.autor_cadeira} ({r.autor_sessao}) · {status}")
+    return 0
+
+
+def _rascunho_ler(argv: list[str]) -> int:
+    parser = _ParserMesa(prog="mesa rascunho ler", add_help=False)
+    parser.add_argument("trabalho")
+    parser.add_argument("nome")
+    parser.add_argument("--linhas", dest="linhas")
+    parser.add_argument("--json", dest="como_json", action="store_true")
+    args, rc = _parsear_subato_rascunho(
+        parser, "ler", argv, "mesa rascunho ler <trabalho> <nome>"
+    )
+    if args is None:
+        return rc
+    try:
+        trab_norm = normalizar_trabalho_rascunho(args.trabalho)
+        nome_norm = validar_nome_rascunho(args.nome)
+    except CaminhoRecusado as exc:
+        return _recusar_rascunho(
+            2,
+            "caminho-recusado",
+            "mesa rascunho ler",
+            f"{args.trabalho} {args.nome}",
+            "verbo:memoria §Regras do rascunho (4268.r11)",
+            f"{exc}; use <trabalho> <nome> sem caminho físico",
+            "mesa rascunho ler <trabalho> <nome>",
+        )
+    try:
+        rasc = lousa_do_ambiente().ler_rascunho(trab_norm, nome_norm)
+    except Fora as exc:
+        return _recusar_rascunho(
+            3,
+            "memoria-fora",
+            "mesa rascunho ler",
+            f"{trab_norm}/{nome_norm}",
+            "verbo:memoria §Códigos de saída e recusa",
+            str(exc),
+            "ops listar instancia",
+        )
+    if rasc is None:
+        return _recusar_rascunho(
+            1,
+            "rascunho-inexistente",
+            "mesa rascunho ler",
+            f"{trab_norm}/{nome_norm}",
+            "verbo:memoria §Códigos de saída e recusa",
+            f"rascunho {trab_norm}/{nome_norm} não encontrado na memória de trabalho",
+            f"mesa rascunho listar {trab_norm}",
+        )
+    try:
+        texto, ini, fim, total = _recortar_linhas(rasc.conteudo, args.linhas)
+    except ValueError as exc:
+        return _recusar_rascunho(
+            2,
+            "faixa-invalida",
+            "mesa rascunho ler",
+            args.linhas or "",
+            "verbo:memoria §O ato rascunho",
+            str(exc),
+            f"mesa rascunho ler {trab_norm} {nome_norm}",
+        )
+    if args.como_json:
+        print(
+            json.dumps(
+                {
+                    "chave": rasc.chave,
+                    "trabalho": rasc.trabalho,
+                    "nome": rasc.nome,
+                    "versao": rasc.versao,
+                    "autor_cadeira": rasc.autor_cadeira,
+                    "autor_sessao": rasc.autor_sessao,
+                    "linhas": [ini, fim],
+                    "linhas_total": total,
+                    "conteudo": texto,
+                },
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(
+            f"{rasc.trabalho} · {rasc.nome} · versão {rasc.versao} · "
+            f"autor {rasc.autor_cadeira} ({rasc.autor_sessao}) · linhas {ini}-{fim} de {total}"
+        )
+        if texto:
+            print(texto)
+    return 0
+
+
+def _rascunho_listar(argv: list[str]) -> int:
+    parser = _ParserMesa(prog="mesa rascunho listar", add_help=False)
+    parser.add_argument("trabalho", nargs="?")
+    parser.add_argument("--json", dest="como_json", action="store_true")
+    args, rc = _parsear_subato_rascunho(
+        parser, "listar", argv, "mesa rascunho listar [<trabalho>]"
+    )
+    if args is None:
+        return rc
+    trab_norm: str | None = None
+    if args.trabalho is not None:
+        try:
+            trab_norm = normalizar_trabalho_rascunho(args.trabalho)
+        except CaminhoRecusado as exc:
+            return _recusar_rascunho(
+                2,
+                "caminho-recusado",
+                "mesa rascunho listar",
+                args.trabalho,
+                "verbo:memoria §Regras do rascunho (4268.r11)",
+                f"{exc}; informe <trabalho> sem caminho físico",
+                "mesa rascunho listar [<trabalho>]",
+            )
+    try:
+        itens = sanear_rascunhos_abertos(lousa_do_ambiente(), trabalho=trab_norm)
+    except Fora as exc:
+        return _recusar_rascunho(
+            3,
+            "memoria-fora",
+            "mesa rascunho listar",
+            trab_norm or "*",
+            "verbo:memoria §Códigos de saída e recusa",
+            str(exc),
+            "ops listar instancia",
+        )
+    if args.como_json:
+        print(
+            json.dumps(
+                {
+                    "total": len(itens),
+                    "rascunhos": [r.como_dict(incluir_conteudo=False) for r in itens],
+                },
+                ensure_ascii=False,
+            )
+        )
+    elif not itens:
+        print("0 rascunhos")
+    else:
+        print(f"{len(itens)} rascunho(s)")
+        for r in itens:
+            print(f"{r.chave} · versão {r.versao} · autor {r.autor_cadeira} · {r.atualizado_em}")
+    return 0
+
+
+def _rascunho_apagar(argv: list[str]) -> int:
+    parser = _ParserMesa(prog="mesa rascunho apagar", add_help=False)
+    parser.add_argument("trabalho")
+    parser.add_argument("nome")
+    parser.add_argument("--versao", dest="versao")
+    parser.add_argument("--json", dest="como_json", action="store_true")
+    args, rc = _parsear_subato_rascunho(
+        parser, "apagar", argv, "mesa rascunho apagar <trabalho> <nome> --versao <versao>"
+    )
+    if args is None:
+        return rc
+    try:
+        trab_norm = normalizar_trabalho_rascunho(args.trabalho)
+        nome_norm = validar_nome_rascunho(args.nome)
+    except CaminhoRecusado as exc:
+        return _recusar_rascunho(
+            2,
+            "caminho-recusado",
+            "mesa rascunho apagar",
+            f"{args.trabalho} {args.nome}",
+            "verbo:memoria §Regras do rascunho (4268.r11)",
+            f"{exc}; use <trabalho> <nome> sem caminho físico",
+            "mesa rascunho apagar <trabalho> <nome> --versao <versao>",
+        )
+    if not args.versao:
+        return _recusar_rascunho(
+            2,
+            "versao-ausente",
+            "mesa rascunho apagar",
+            f"{trab_norm}/{nome_norm}",
+            "verbo:memoria §O ato rascunho (4268.r11)",
+            "mesa rascunho apagar exige --versao com a versão lida",
+            f"mesa rascunho ler {trab_norm} {nome_norm}",
+        )
+    try:
+        lousa_do_ambiente().apagar_rascunho(trab_norm, nome_norm, versao=args.versao)
+    except RascunhoInexistente as exc:
+        return _recusar_rascunho(
+            1,
+            "rascunho-inexistente",
+            "mesa rascunho apagar",
+            f"{trab_norm}/{nome_norm}",
+            "verbo:memoria §Códigos de saída e recusa",
+            str(exc),
+            f"mesa rascunho listar {trab_norm}",
+        )
+    except ConflitoDeVersao as exc:
+        return _recusar_rascunho(
+            1,
+            "conflito-de-versao",
+            "mesa rascunho apagar",
+            args.versao,
+            "verbo:memoria §Regras do rascunho (4268.r11)",
+            str(exc),
+            f"mesa rascunho ler {trab_norm} {nome_norm}",
+        )
+    except Fora as exc:
+        return _recusar_rascunho(
+            3,
+            "memoria-fora",
+            "mesa rascunho apagar",
+            f"{trab_norm}/{nome_norm}",
+            "verbo:memoria §Códigos de saída e recusa",
+            str(exc),
+            "ops listar instancia",
+        )
+    if args.como_json:
+        print(json.dumps({"ok": True, "chave": f"{trab_norm}/{nome_norm}", "removido": True}, ensure_ascii=False))
+    else:
+        print(f"{trab_norm}/{nome_norm}: apagado")
+    return 0
+
+
+def _ato_rascunho(argv: list[str]) -> int:
+    if not argv:
+        return _recusar_rascunho(
+            2,
+            "subato-ausente",
+            "mesa rascunho",
+            "(ausente)",
+            "verbo:memoria §O ato rascunho",
+            f"informe um subato de rascunho: {', '.join(SUBATOS_RASCUNHO)}",
+            "mesa rascunho --help",
+        )
+    subato, resto = argv[0], argv[1:]
+    if subato == "escrever":
+        return _rascunho_escrever(resto)
+    if subato == "ler":
+        return _rascunho_ler(resto)
+    if subato == "listar":
+        return _rascunho_listar(resto)
+    if subato == "apagar":
+        return _rascunho_apagar(resto)
+    return _recusar_rascunho(
+        2,
+        "subato-desconhecido",
+        "mesa rascunho",
+        subato,
+        "verbo:memoria §O ato rascunho (4268.r13)",
+        f"subato desconhecido {subato!r}; aceitos: {', '.join(SUBATOS_RASCUNHO)} (golden só pelo verbo casa)",
+        "mesa rascunho --help",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     rc_ajuda = atender_ajuda_se_pedida("mesa", args)
@@ -557,6 +1035,8 @@ def main(argv: list[str] | None = None) -> int:
         return _ato_fez(resto)
     if ato == "ver":
         return _ato_ver(resto)
+    if ato == "rascunho":
+        return _ato_rascunho(resto)
     return recusar_ato("mesa", ato)
 
 

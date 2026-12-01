@@ -6,6 +6,7 @@ Atende `mesa`, `repo`, `tarefas` e `descanso` em `stack:verbos` sem importar `po
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,6 +32,12 @@ PRAZO_ITEM_LOUSA_S = 48 * 3600
 ENTIDADES = ("postura", "ritual", "cenario")
 SITUACOES_TRABALHO = frozenset({"em_curso", "guardado"})
 TETO_CORPO_CHARS = 6000
+TETO_RASCUNHO_BYTES = 256 * 1024
+LIMITE_PEDIDOS_RASCUNHO = 20
+CHAVE_RASCUNHOS_TRABALHOS = "lousa:rascunhos:trabalhos"
+_RE_NOME_RASCUNHO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+_RE_TRABALHO_RASCUNHO = re.compile(r"^(?:card:[0-9]+|(?:turno|sessao):[A-Za-z0-9][A-Za-z0-9._:-]{0,119})$")
+_RE_TRABALHO_SOLTO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _CAMPOS_MIN_CABECALHO = 3
 _ARGS_GRAVAR_SESSAO = 3
 _RE_ISO_VALIDO = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
@@ -58,6 +66,273 @@ class OcasiaoAusente(ValueError):
 
 class CorpoExcedido(ValueError):
     """Corpo do item excede o teto permitido na escrita."""
+
+
+class CaminhoRecusado(ValueError):
+    """Trabalho ou nome de rascunho contém caminho físico ou forma inválida."""
+
+
+class ConflitoDeVersao(ValueError):
+    """Escrita ou remoção de rascunho com versão ausente ou divergente da vigente."""
+
+    def __init__(
+        self,
+        trabalho: str,
+        nome: str,
+        *,
+        versao_atual: str | None,
+        versao_informada: str | None,
+    ) -> None:
+        self.trabalho = trabalho
+        self.nome = nome
+        self.versao_atual = versao_atual
+        self.versao_informada = versao_informada
+        super().__init__(
+            f"conflito de versão em {trabalho}/{nome}: informada={versao_informada!r}, atual={versao_atual!r}"
+        )
+
+
+class RascunhoInexistente(LookupError):
+    """Rascunho solicitado não existe na memória de trabalho."""
+
+    def __init__(self, trabalho: str, nome: str) -> None:
+        self.trabalho = trabalho
+        self.nome = nome
+        super().__init__(f"rascunho inexistente: {trabalho}/{nome}")
+
+
+class PedidoDivergente(ValueError):
+    """Mesmo --pedido repetido com conteúdo de SHA-256 diferente."""
+
+    def __init__(self, trabalho: str, nome: str, pedido: str) -> None:
+        self.trabalho = trabalho
+        self.nome = nome
+        self.pedido = pedido
+        super().__init__(f"--pedido {pedido!r} já usado em {trabalho}/{nome} com outro conteúdo")
+
+
+class RascunhoExcedido(ValueError):
+    """Conteúdo do rascunho excede o teto de 256 KiB."""
+
+
+def _contem_caminho_proibido(valor: str) -> bool:
+    if not valor:
+        return True
+    if any(tok in valor for tok in ("/", "\\", "..", "~")):
+        return True
+    return valor.startswith("platafirma-")
+
+
+def chave_rascunhos_trabalho(trabalho: str) -> str:
+    """Chave Valkey do hash de rascunhos pertencentes a `<trabalho>`."""
+    return f"lousa:rascunho:{trabalho}"
+
+
+def normalizar_trabalho_rascunho(trabalho: int | str) -> str:
+    """Normaliza `<trabalho>` para `card:<N>`, `turno:<id>` ou `sessao:<id>` recusando caminho físico."""
+    bruto = str(trabalho or "").strip()
+    if _contem_caminho_proibido(bruto):
+        raise CaminhoRecusado(f"trabalho inválido para rascunho: {bruto!r}")
+    if bruto.lstrip("#").isdigit():
+        return f"card:{bruto.lstrip('#')}"
+    if bruto.startswith("card:"):
+        num = bruto[5:].lstrip("#").strip()
+        if num.isdigit():
+            return f"card:{num}"
+        raise CaminhoRecusado(f"trabalho inválido para rascunho: {bruto!r}")
+    if bruto.startswith(("turno:", "sessao:")):
+        if _RE_TRABALHO_RASCUNHO.match(bruto):
+            return bruto
+        raise CaminhoRecusado(f"trabalho inválido para rascunho: {bruto!r}")
+    if ":" in bruto or not _RE_TRABALHO_SOLTO.match(bruto):
+        raise CaminhoRecusado(f"trabalho inválido para rascunho: {bruto!r}")
+    return f"turno:{bruto}"
+
+
+def validar_nome_rascunho(nome: str) -> str:
+    """Valida `<nome>` lógico de rascunho recusando caminho físico."""
+    limpo = str(nome or "").strip()
+    if _contem_caminho_proibido(limpo) or not _RE_NOME_RASCUNHO.match(limpo):
+        raise CaminhoRecusado(f"nome inválido para rascunho: {limpo!r}")
+    return limpo
+
+
+def validar_teto_rascunho(conteudo: str, *, teto_bytes: int = TETO_RASCUNHO_BYTES) -> None:
+    """Garante que o conteúdo do rascunho não ultrapasse 256 KiB em UTF-8."""
+    tamanho = len(conteudo.encode("utf-8"))
+    if tamanho > teto_bytes:
+        raise RascunhoExcedido(
+            f"rascunho excede o teto da memória de trabalho ({tamanho}/{teto_bytes} bytes)"
+        )
+
+
+@dataclass(frozen=True)
+class RascunhoDeTrabalho:
+    """Rascunho efêmero guardado na memória de trabalho sob `<trabalho>/<nome>`."""
+
+    trabalho: str
+    nome: str
+    conteudo: str
+    versao: str
+    autor_cadeira: str
+    autor_sessao: str
+    criado_em: str
+    atualizado_em: str
+    sha256: str
+    pedidos: tuple[tuple[str, str, str], ...] = ()
+
+    @property
+    def chave(self) -> str:
+        return f"{self.trabalho}/{self.nome}"
+
+    def mapa_pedidos(self) -> dict[str, tuple[str, str]]:
+        return {pid: (dig, ver) for pid, dig, ver in self.pedidos}
+
+    def como_dict(self, *, incluir_conteudo: bool = True, incluir_pedidos: bool = False) -> dict[str, Any]:
+        dado: dict[str, Any] = {
+            "chave": self.chave,
+            "trabalho": self.trabalho,
+            "nome": self.nome,
+            "versao": self.versao,
+            "autor_cadeira": self.autor_cadeira,
+            "autor_sessao": self.autor_sessao,
+            "criado_em": self.criado_em,
+            "atualizado_em": self.atualizado_em,
+            "sha256": self.sha256,
+        }
+        if incluir_conteudo:
+            dado["conteudo"] = self.conteudo
+        if incluir_pedidos:
+            dado["pedidos"] = [
+                {"pedido": pid, "sha256": dig, "versao": ver} for pid, dig, ver in self.pedidos
+            ]
+        return dado
+
+    @classmethod
+    def de_dict(cls, dado: Mapping[str, Any]) -> RascunhoDeTrabalho:
+        pedidos_raw = dado.get("pedidos")
+        pedidos: list[tuple[str, str, str]] = []
+        if isinstance(pedidos_raw, list):
+            for item in pedidos_raw:
+                if isinstance(item, Mapping) and item.get("pedido"):
+                    pedidos.append(
+                        (str(item["pedido"]), str(item.get("sha256") or ""), str(item.get("versao") or ""))
+                    )
+        conteudo = str(dado.get("conteudo") or "")
+        return cls(
+            trabalho=str(dado.get("trabalho") or ""),
+            nome=str(dado.get("nome") or ""),
+            conteudo=conteudo,
+            versao=str(dado.get("versao") or ""),
+            autor_cadeira=str(dado.get("autor_cadeira") or ""),
+            autor_sessao=str(dado.get("autor_sessao") or ""),
+            criado_em=str(dado.get("criado_em") or ""),
+            atualizado_em=str(dado.get("atualizado_em") or ""),
+            sha256=str(dado.get("sha256") or hashlib.sha256(conteudo.encode("utf-8")).hexdigest()),
+            pedidos=tuple(pedidos[-LIMITE_PEDIDOS_RASCUNHO:]),
+        )
+
+
+@dataclass(frozen=True)
+class ResultadoGravacaoRascunho:
+    """Resultado de gravação de rascunho na memória de trabalho."""
+
+    rascunho: RascunhoDeTrabalho
+    ja_gravado: bool = False
+    criado: bool = False
+
+
+@runtime_checkable
+class LousaDeRascunho(Protocol):
+    """Protocolo da camada de rascunho na memória de trabalho."""
+
+    def gravar_rascunho(
+        self,
+        trabalho: str,
+        nome: str,
+        conteudo: str,
+        *,
+        autor_cadeira: str,
+        autor_sessao: str,
+        versao: str | None = None,
+        pedido: str | None = None,
+    ) -> ResultadoGravacaoRascunho: ...
+    def ler_rascunho(self, trabalho: str, nome: str) -> RascunhoDeTrabalho | None: ...
+    def listar_rascunhos(self, trabalho: str | None = None) -> list[RascunhoDeTrabalho]: ...
+    def apagar_rascunho(self, trabalho: str, nome: str, *, versao: str) -> bool: ...
+    def apagar_rascunhos_trabalho(self, trabalho: str) -> int: ...
+
+
+def _aplicar_escrita_rascunho(
+    existente: RascunhoDeTrabalho | None,
+    *,
+    trabalho: str,
+    nome: str,
+    conteudo: str,
+    autor_cadeira: str,
+    autor_sessao: str,
+    versao: str | None,
+    pedido: str | None,
+) -> ResultadoGravacaoRascunho:
+    validar_teto_rascunho(conteudo)
+    digest = hashlib.sha256(conteudo.encode("utf-8")).hexdigest()
+    pedido_limpo = (pedido or "").strip() or None
+    versao_limpa = (versao or "").strip() or None
+
+    if existente is not None:
+        if pedido_limpo:
+            registro = existente.mapa_pedidos().get(pedido_limpo)
+            if registro is not None:
+                dig_prev, ver_prev = registro
+                if dig_prev == digest:
+                    return ResultadoGravacaoRascunho(
+                        rascunho=RascunhoDeTrabalho(
+                            trabalho=existente.trabalho,
+                            nome=existente.nome,
+                            conteudo=existente.conteudo,
+                            versao=ver_prev or existente.versao,
+                            autor_cadeira=existente.autor_cadeira,
+                            autor_sessao=existente.autor_sessao,
+                            criado_em=existente.criado_em,
+                            atualizado_em=existente.atualizado_em,
+                            sha256=existente.sha256,
+                            pedidos=existente.pedidos,
+                        ),
+                        ja_gravado=True,
+                        criado=False,
+                    )
+                raise PedidoDivergente(trabalho, nome, pedido_limpo)
+        if versao_limpa is None or versao_limpa != existente.versao:
+            raise ConflitoDeVersao(
+                trabalho, nome, versao_atual=existente.versao, versao_informada=versao_limpa
+            )
+    elif versao_limpa is not None:
+        raise ConflitoDeVersao(trabalho, nome, versao_atual=None, versao_informada=versao_limpa)
+
+    agora = agora_iso()
+    nova_versao = f"v-{uuid.uuid4().hex[:12]}"
+    pedidos_lista = list(existente.pedidos) if existente is not None else []
+    if pedido_limpo:
+        pedidos_lista = [item for item in pedidos_lista if item[0] != pedido_limpo]
+        pedidos_lista.append((pedido_limpo, digest, nova_versao))
+        pedidos_lista = pedidos_lista[-LIMITE_PEDIDOS_RASCUNHO:]
+    novo = RascunhoDeTrabalho(
+        trabalho=trabalho,
+        nome=nome,
+        conteudo=conteudo,
+        versao=nova_versao,
+        autor_cadeira=autor_cadeira.strip() or "sessao",
+        autor_sessao=autor_sessao.strip() or "-",
+        criado_em=existente.criado_em if existente is not None else agora,
+        atualizado_em=agora,
+        sha256=digest,
+        pedidos=tuple(pedidos_lista),
+    )
+    return ResultadoGravacaoRascunho(rascunho=novo, ja_gravado=False, criado=(existente is None))
+
+
+def _ordenar_rascunhos(itens: Iterable[RascunhoDeTrabalho]) -> list[RascunhoDeTrabalho]:
+    return sorted(itens, key=lambda r: (r.trabalho, r.nome))
 
 
 def validar_teto_corpo(corpo: str, *, teto: int = TETO_CORPO_CHARS) -> None:
@@ -439,11 +714,165 @@ class Lousa:
         removidos = self._manda([("HDEL", chave_trabalho(cadeira), chave_item)])[0]
         return bool(removidos)
 
+    @staticmethod
+    def _codificar_comando(comando: tuple[object, ...]) -> bytes:
+        partes = [str(p).encode("utf-8") for p in comando]
+        return b"*%d\r\n" % len(partes) + b"".join(b"$%d\r\n%s\r\n" % (len(p), p) for p in partes)
+
+    def _enviar_no_socket(self, sock: socket.socket, leitor: BinaryIO, comando: tuple[object, ...]) -> Any:
+        sock.sendall(self._codificar_comando(comando))
+        return _ler_resp2(leitor)
+
+    def _executar_transacao_rascunho(
+        self,
+        chave_hash: str,
+        nome: str,
+        transformar: Callable[[RascunhoDeTrabalho | None], tuple[Any, list[tuple[object, ...]]]],
+    ) -> Any:
+        senha = self._obter_senha()
+        try:
+            with socket.create_connection((self.host, self.porta), timeout=self.espera_s) as sock:
+                with sock.makefile("rb") as leitor:
+                    if senha:
+                        self._enviar_no_socket(sock, leitor, ("AUTH", "default", senha))
+                    self._enviar_no_socket(sock, leitor, ("WATCH", chave_hash))
+                    bruto = self._enviar_no_socket(sock, leitor, ("HGET", chave_hash, nome))
+                    atual = self._decodificar_rascunho(bruto)
+                    try:
+                        resultado, comandos = transformar(atual)
+                    except Exception:
+                        self._enviar_no_socket(sock, leitor, ("UNWATCH",))
+                        raise
+                    if not comandos:
+                        self._enviar_no_socket(sock, leitor, ("UNWATCH",))
+                        return resultado
+                    self._enviar_no_socket(sock, leitor, ("MULTI",))
+                    for cmd in comandos:
+                        self._enviar_no_socket(sock, leitor, cmd)
+                    exec_resp = self._enviar_no_socket(sock, leitor, ("EXEC",))
+                    if exec_resp is None:
+                        bruto_pos = self._enviar_no_socket(sock, leitor, ("HGET", chave_hash, nome))
+                        atual_pos = self._decodificar_rascunho(bruto_pos)
+                        raise ConflitoDeVersao(
+                            chave_hash.removeprefix("lousa:rascunho:"),
+                            nome,
+                            versao_atual=atual_pos.versao if atual_pos else None,
+                            versao_informada=atual.versao if atual else None,
+                        )
+                    return resultado
+        except (CaminhoRecusado, ConflitoDeVersao, RascunhoInexistente, PedidoDivergente, RascunhoExcedido):
+            raise
+        except (OSError, ValueError) as erro:
+            msg = str(erro).replace(senha, "[redigido]") if senha else str(erro)
+            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
+
+    @staticmethod
+    def _decodificar_rascunho(bruto: Any) -> RascunhoDeTrabalho | None:
+        if not bruto:
+            return None
+        try:
+            dado = json.loads(bruto) if isinstance(bruto, str) else bruto
+        except ValueError as erro:
+            raise Fora(f"rascunho ilegível na lousa: {erro}") from None
+        return RascunhoDeTrabalho.de_dict(dado) if isinstance(dado, Mapping) else None
+
+    def gravar_rascunho(
+        self,
+        trabalho: str,
+        nome: str,
+        conteudo: str,
+        *,
+        autor_cadeira: str,
+        autor_sessao: str,
+        versao: str | None = None,
+        pedido: str | None = None,
+    ) -> ResultadoGravacaoRascunho:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        chave_hash = chave_rascunhos_trabalho(trab_norm)
+
+        def _passo(atual: RascunhoDeTrabalho | None) -> tuple[ResultadoGravacaoRascunho, list[tuple[object, ...]]]:
+            res = _aplicar_escrita_rascunho(
+                atual,
+                trabalho=trab_norm,
+                nome=nome_norm,
+                conteudo=conteudo,
+                autor_cadeira=autor_cadeira,
+                autor_sessao=autor_sessao,
+                versao=versao,
+                pedido=pedido,
+            )
+            if res.ja_gravado:
+                return res, []
+            carga = json.dumps(res.rascunho.como_dict(incluir_conteudo=True, incluir_pedidos=True), ensure_ascii=False)
+            return res, [
+                ("HSET", chave_hash, nome_norm, carga),
+                ("SADD", CHAVE_RASCUNHOS_TRABALHOS, trab_norm),
+            ]
+
+        return self._executar_transacao_rascunho(chave_hash, nome_norm, _passo)
+
+    def ler_rascunho(self, trabalho: str, nome: str) -> RascunhoDeTrabalho | None:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        bruto = self._manda([("HGET", chave_rascunhos_trabalho(trab_norm), nome_norm)])[0]
+        return self._decodificar_rascunho(bruto)
+
+    def listar_rascunhos(self, trabalho: str | None = None) -> list[RascunhoDeTrabalho]:
+        if trabalho is not None:
+            trabalhos = [normalizar_trabalho_rascunho(trabalho)]
+        else:
+            membros = self._manda([("SMEMBERS", CHAVE_RASCUNHOS_TRABALHOS)])[0] or []
+            trabalhos = sorted(str(m) for m in membros if m)
+        if not trabalhos:
+            return []
+        respostas = self._manda([("HGETALL", chave_rascunhos_trabalho(t)) for t in trabalhos])
+        itens: list[RascunhoDeTrabalho] = []
+        for plano in respostas:
+            if not plano:
+                continue
+            bruto = dict(zip(plano[0::2], plano[1::2], strict=False))
+            for val in bruto.values():
+                rasc = self._decodificar_rascunho(val)
+                if rasc is not None:
+                    itens.append(rasc)
+        return _ordenar_rascunhos(itens)
+
+    def apagar_rascunho(self, trabalho: str, nome: str, *, versao: str) -> bool:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        chave_hash = chave_rascunhos_trabalho(trab_norm)
+        versao_limpa = (versao or "").strip()
+
+        def _passo(atual: RascunhoDeTrabalho | None) -> tuple[bool, list[tuple[object, ...]]]:
+            if atual is None:
+                raise RascunhoInexistente(trab_norm, nome_norm)
+            if not versao_limpa or versao_limpa != atual.versao:
+                raise ConflitoDeVersao(
+                    trab_norm, nome_norm, versao_atual=atual.versao, versao_informada=versao_limpa or None
+                )
+            return True, [("HDEL", chave_hash, nome_norm)]
+
+        removido = bool(self._executar_transacao_rascunho(chave_hash, nome_norm, _passo))
+        if removido:
+            restantes = self._manda([("HLEN", chave_hash)])[0]
+            if not restantes:
+                self._manda([("SREM", CHAVE_RASCUNHOS_TRABALHOS, trab_norm)])
+        return removido
+
+    def apagar_rascunhos_trabalho(self, trabalho: str) -> int:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        chave_hash = chave_rascunhos_trabalho(trab_norm)
+        qtd = int(self._manda([("HLEN", chave_hash)])[0] or 0)
+        self._manda([("DEL", chave_hash), ("SREM", CHAVE_RASCUNHOS_TRABALHOS, trab_norm)])
+        return qtd
+
 
 class LousaEmMemoria:
     def __init__(self, *, fora: bool = False) -> None:
         self.fora = fora
         self._trabalhos: dict[str, dict[str, dict[str, object]]] = {}
+        self._rascunhos: dict[str, dict[str, dict[str, Any]]] = {}
 
     def _checa(self) -> None:
         if self.fora:
@@ -472,6 +901,86 @@ class LousaEmMemoria:
             return False
         del mapa[chave_item]
         return True
+
+    def gravar_rascunho(
+        self,
+        trabalho: str,
+        nome: str,
+        conteudo: str,
+        *,
+        autor_cadeira: str,
+        autor_sessao: str,
+        versao: str | None = None,
+        pedido: str | None = None,
+    ) -> ResultadoGravacaoRascunho:
+        self._checa()
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        atual_dict = self._rascunhos.get(trab_norm, {}).get(nome_norm)
+        atual = RascunhoDeTrabalho.de_dict(atual_dict) if isinstance(atual_dict, Mapping) else None
+        res = _aplicar_escrita_rascunho(
+            atual,
+            trabalho=trab_norm,
+            nome=nome_norm,
+            conteudo=conteudo,
+            autor_cadeira=autor_cadeira,
+            autor_sessao=autor_sessao,
+            versao=versao,
+            pedido=pedido,
+        )
+        if not res.ja_gravado:
+            self._rascunhos.setdefault(trab_norm, {})[nome_norm] = res.rascunho.como_dict(
+                incluir_conteudo=True, incluir_pedidos=True
+            )
+        return res
+
+    def ler_rascunho(self, trabalho: str, nome: str) -> RascunhoDeTrabalho | None:
+        self._checa()
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        dado = self._rascunhos.get(trab_norm, {}).get(nome_norm)
+        return RascunhoDeTrabalho.de_dict(dado) if isinstance(dado, Mapping) else None
+
+    def listar_rascunhos(self, trabalho: str | None = None) -> list[RascunhoDeTrabalho]:
+        self._checa()
+        if trabalho is not None:
+            trab_norm = normalizar_trabalho_rascunho(trabalho)
+            mapa = self._rascunhos.get(trab_norm, {})
+            return _ordenar_rascunhos(
+                RascunhoDeTrabalho.de_dict(d) for d in mapa.values() if isinstance(d, Mapping)
+            )
+        itens = [
+            RascunhoDeTrabalho.de_dict(d)
+            for mapa in self._rascunhos.values()
+            for d in mapa.values()
+            if isinstance(d, Mapping)
+        ]
+        return _ordenar_rascunhos(itens)
+
+    def apagar_rascunho(self, trabalho: str, nome: str, *, versao: str) -> bool:
+        self._checa()
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        mapa = self._rascunhos.get(trab_norm)
+        atual_dict = mapa.get(nome_norm) if isinstance(mapa, dict) else None
+        if not isinstance(atual_dict, Mapping):
+            raise RascunhoInexistente(trab_norm, nome_norm)
+        atual = RascunhoDeTrabalho.de_dict(atual_dict)
+        versao_limpa = (versao or "").strip()
+        if not versao_limpa or versao_limpa != atual.versao:
+            raise ConflitoDeVersao(
+                trab_norm, nome_norm, versao_atual=atual.versao, versao_informada=versao_limpa or None
+            )
+        del mapa[nome_norm]
+        if not mapa:
+            del self._rascunhos[trab_norm]
+        return True
+
+    def apagar_rascunhos_trabalho(self, trabalho: str) -> int:
+        self._checa()
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        mapa = self._rascunhos.pop(trab_norm, None)
+        return len(mapa) if isinstance(mapa, dict) else 0
 
 
 class LousaFixtura:
@@ -576,6 +1085,129 @@ class LousaFixtura:
                 self._gravar(dado)
             finally:
                 fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+
+    def _com_lock(self, acao: Callable[[dict[str, Any]], Any]) -> Any:
+        lock_path = self.caminho.with_suffix(self.caminho.suffix + ".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+", encoding="utf-8") as lk:
+            fcntl.flock(lk.fileno(), fcntl.LOCK_EX)
+            try:
+                dado = self._ler()
+                return acao(dado)
+            finally:
+                fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
+
+    def gravar_rascunho(
+        self,
+        trabalho: str,
+        nome: str,
+        conteudo: str,
+        *,
+        autor_cadeira: str,
+        autor_sessao: str,
+        versao: str | None = None,
+        pedido: str | None = None,
+    ) -> ResultadoGravacaoRascunho:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+
+        def _acao(dado: dict[str, Any]) -> ResultadoGravacaoRascunho:
+            rascunhos = dado.get("rascunhos")
+            if not isinstance(rascunhos, dict):
+                rascunhos = {}
+            por_trab = rascunhos.get(trab_norm)
+            if not isinstance(por_trab, dict):
+                por_trab = {}
+            atual_dict = por_trab.get(nome_norm)
+            atual = RascunhoDeTrabalho.de_dict(atual_dict) if isinstance(atual_dict, Mapping) else None
+            res = _aplicar_escrita_rascunho(
+                atual,
+                trabalho=trab_norm,
+                nome=nome_norm,
+                conteudo=conteudo,
+                autor_cadeira=autor_cadeira,
+                autor_sessao=autor_sessao,
+                versao=versao,
+                pedido=pedido,
+            )
+            if not res.ja_gravado:
+                por_trab[nome_norm] = res.rascunho.como_dict(incluir_conteudo=True, incluir_pedidos=True)
+                rascunhos[trab_norm] = por_trab
+                dado["rascunhos"] = rascunhos
+                self._gravar(dado)
+            return res
+
+        return self._com_lock(_acao)
+
+    def ler_rascunho(self, trabalho: str, nome: str) -> RascunhoDeTrabalho | None:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        dado = self._ler()
+        rascunhos = dado.get("rascunhos")
+        por_trab = rascunhos.get(trab_norm) if isinstance(rascunhos, dict) else None
+        item = por_trab.get(nome_norm) if isinstance(por_trab, dict) else None
+        return RascunhoDeTrabalho.de_dict(item) if isinstance(item, Mapping) else None
+
+    def listar_rascunhos(self, trabalho: str | None = None) -> list[RascunhoDeTrabalho]:
+        dado = self._ler()
+        rascunhos = dado.get("rascunhos")
+        if not isinstance(rascunhos, dict):
+            return []
+        if trabalho is not None:
+            trab_norm = normalizar_trabalho_rascunho(trabalho)
+            por_trab = rascunhos.get(trab_norm)
+            if not isinstance(por_trab, dict):
+                return []
+            return _ordenar_rascunhos(
+                RascunhoDeTrabalho.de_dict(v) for v in por_trab.values() if isinstance(v, Mapping)
+            )
+        itens = [
+            RascunhoDeTrabalho.de_dict(v)
+            for por_trab in rascunhos.values()
+            if isinstance(por_trab, dict)
+            for v in por_trab.values()
+            if isinstance(v, Mapping)
+        ]
+        return _ordenar_rascunhos(itens)
+
+    def apagar_rascunho(self, trabalho: str, nome: str, *, versao: str) -> bool:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        versao_limpa = (versao or "").strip()
+
+        def _acao(dado: dict[str, Any]) -> bool:
+            rascunhos = dado.get("rascunhos")
+            por_trab = rascunhos.get(trab_norm) if isinstance(rascunhos, dict) else None
+            atual_dict = por_trab.get(nome_norm) if isinstance(por_trab, dict) else None
+            if not isinstance(atual_dict, Mapping):
+                raise RascunhoInexistente(trab_norm, nome_norm)
+            atual = RascunhoDeTrabalho.de_dict(atual_dict)
+            if not versao_limpa or versao_limpa != atual.versao:
+                raise ConflitoDeVersao(
+                    trab_norm, nome_norm, versao_atual=atual.versao, versao_informada=versao_limpa or None
+                )
+            del por_trab[nome_norm]
+            if not por_trab:
+                del rascunhos[trab_norm]
+            dado["rascunhos"] = rascunhos
+            self._gravar(dado)
+            return True
+
+        return bool(self._com_lock(_acao))
+
+    def apagar_rascunhos_trabalho(self, trabalho: str) -> int:
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+
+        def _acao(dado: dict[str, Any]) -> int:
+            rascunhos = dado.get("rascunhos")
+            if not isinstance(rascunhos, dict) or trab_norm not in rascunhos:
+                return 0
+            por_trab = rascunhos.pop(trab_norm)
+            dado["rascunhos"] = rascunhos
+            self._gravar(dado)
+            return len(por_trab) if isinstance(por_trab, dict) else 0
+
+        return int(self._com_lock(_acao))
 
 
 def lousa_do_ambiente() -> Lousa | LousaFixtura:
@@ -784,6 +1416,32 @@ def sanear_itens_da_lousa(
             if avisos is not None:
                 avisos.append(f"lousa indisponível ao evictar {item.chave}: {erro}")
     return vivos, estados
+
+
+def sanear_rascunhos_abertos(
+    lousa: LousaDeRascunho,
+    *,
+    trabalho: str | None = None,
+    avisos: list[str] | None = None,
+) -> list[RascunhoDeTrabalho]:
+    """Remove rascunhos de cards em estado terminal e devolve os rascunhos de trabalhos abertos."""
+    itens = lousa.listar_rascunhos(trabalho=trabalho)
+    cards = sorted(
+        {
+            item.trabalho.split(":", 1)[1]
+            for item in itens
+            if item.trabalho.startswith("card:")
+        }
+    )
+    estados = _normalizar_transicoes(ler_estados_de_cards(cards, avisos)) if cards else {}
+    trabalhos_fechados = {f"card:{card}" for card in cards if estado_eh_terminal(estados.get(card))}
+    for trab in sorted(trabalhos_fechados):
+        try:
+            lousa.apagar_rascunhos_trabalho(trab)
+        except Fora as erro:
+            if avisos is not None:
+                avisos.append(f"lousa indisponível ao limpar rascunhos de {trab}: {erro}")
+    return [item for item in itens if item.trabalho not in trabalhos_fechados]
 
 
 def _cli_sessao(argv: list[str]) -> int:
