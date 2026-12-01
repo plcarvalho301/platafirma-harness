@@ -3266,7 +3266,7 @@ abrir_reserva_promocao() {  # $1=repo $2=sha
     --sha "$sha" \
     --arquivo-pronto "$pronto" \
     --esperar-stdin \
-    <"$PF_RESERVA_DIR/in" >/dev/null 7>&- 8>&- 9>&- &
+    <"$PF_RESERVA_DIR/in" >/dev/null 3>&- 4>&- 7>&- 8>&- 9>&- &
   PF_RESERVA_PID=$!
   exec 10>"$PF_RESERVA_DIR/in"
   PF_RESERVA_FD_ABERTO=1
@@ -3327,7 +3327,7 @@ _registrar_artefatos_reserva() {  # $1=repo $2=sha
 
 fechar_reserva_promocao() {
   if [ "${PF_RESERVA_FD_ABERTO:-0}" -eq 1 ]; then
-    exec 10>&- 2>/dev/null || true
+    exec 10>&- || true
     PF_RESERVA_FD_ABERTO=0
   fi
   if [ -n "${PF_RESERVA_PID:-}" ]; then
@@ -3356,7 +3356,7 @@ entrar_na_fila_de_troca() {  # $1=repo $2=sha
     if ! flock -x -w "$espera" 7; then
       printf 'release: troca no host em andamento há mais de %ss (%s) — current intacto; rode de novo depois\n' \
         "$espera" "$(cat "$dono" 2>/dev/null || printf 'dono desconhecido')" >&2
-      exec 7>&- 2>/dev/null || true
+      exec 7>&- || true
       exit 3
     fi
     printf 'fila:      vez da troca para %s chegou\n' "$repo" >&2
@@ -3367,7 +3367,7 @@ entrar_na_fila_de_troca() {  # $1=repo $2=sha
 
 sair_da_fila_de_troca() {
   if [ "${PF_NA_FILA_DE_TROCA:-0}" -eq 1 ]; then
-    exec 7>&- 2>/dev/null || true
+    exec 7>&- || true
     PF_NA_FILA_DE_TROCA=0
   fi
   return 0
