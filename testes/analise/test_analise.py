@@ -1100,6 +1100,40 @@ def test_listar_bases_e_resultados_com_receita_corte_guarda_e_estado(catalogo, t
     assert it_r["estado"] == "pronta"
 
 
+def test_dt1605_admitir_fila_memoria_devolve_causa_acionavel(tmp_path, monkeypatch):
+    from analise import supervisor
+
+    monkeypatch.setattr(supervisor, "_memoria_disponivel_bytes", lambda: int(4.5 * 1024**3))
+    with pytest.raises(Falha) as exc_info:
+        with supervisor.admitir(tmp_path / "controle"):
+            pass
+    err = exc_info.value
+    assert err.exit == 5
+    assert err.causa == "fila-memoria"
+    assert "4.50 GiB" in err.correcao
+    assert "6.00 GiB" in err.correcao
+    assert "1.50 GiB" in err.correcao
+    assert "ops ler telemetria hardware" in err.correcao
+
+
+def test_dt1605_admitir_fila_disco_devolve_causa_acionavel(tmp_path, monkeypatch):
+    from collections import namedtuple
+
+    from analise import supervisor
+
+    Uso = namedtuple("Uso", ["total", "used", "free"])
+    monkeypatch.setattr(supervisor, "_memoria_disponivel_bytes", lambda: 8 * 1024**3)
+    monkeypatch.setattr(supervisor.shutil, "disk_usage", lambda _p: Uso(10 * 1024**3, 9 * 1024**3, 1 * 1024**3))
+    with pytest.raises(Falha) as exc_info:
+        with supervisor.admitir(tmp_path / "controle"):
+            pass
+    err = exc_info.value
+    assert err.exit == 5
+    assert err.causa == "fila-disco"
+    assert "1.00 GiB" in err.correcao
+    assert "2.00 GiB" in err.correcao
+
+
 @pytest.fixture
 def motor(db, bancos, tmp_path):
     cfg, admin = db

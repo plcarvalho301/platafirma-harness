@@ -17,6 +17,25 @@ from contextlib import contextmanager
 from . import Falha, exigir
 
 
+MEM_MIN_BYTES = 6 * 1024**3
+DISCO_LIVRE_MIN_BYTES = 2 * 1024**3
+DISCO_RESERVA_BYTES = 2 * 1024**3
+DISCO_TOTAL_MAX_BYTES = 10 * 1024**3
+
+
+def _gib(n_bytes: int) -> str:
+    return f"{n_bytes / 1024**3:.2f} GiB"
+
+
+def _memoria_disponivel_bytes(meminfo: Path = Path("/proc/meminfo")) -> int:
+    mem = dict(
+        linha.split(":", 1)
+        for linha in meminfo.read_text(encoding="utf-8").splitlines()
+        if ":" in linha
+    )
+    return int(mem["MemAvailable"].split()[0]) * 1024
+
+
 @contextmanager
 def admitir(raiz: Path, temporarios: Path | None = None) -> Iterator[None]:
     raiz.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -27,14 +46,24 @@ def admitir(raiz: Path, temporarios: Path | None = None) -> Iterator[None]:
             raise Falha(
                 5, "fila-ocupada", "tente novamente após a execução ativa"
             ) from None
-        mem = dict(
-            linha.split(":", 1)
-            for linha in Path("/proc/meminfo").read_text().splitlines()
-        )
-        exigir(
-            int(mem["MemAvailable"].split()[0]) * 1024 >= 6 * 1024**3, "fila-memoria", 5
-        )
-        exigir(shutil.disk_usage(raiz).free >= 2 * 1024**3, "fila-disco", 5)
+        mem_disp = _memoria_disponivel_bytes()
+        if mem_disp < MEM_MIN_BYTES:
+            falta = MEM_MIN_BYTES - mem_disp
+            raise Falha(
+                5,
+                "fila-memoria",
+                f"MemAvailable {_gib(mem_disp)} abaixo do mínimo de {_gib(MEM_MIN_BYTES)} "
+                f"(faltam {_gib(falta)}); libere memória no host, confira com "
+                "`ops ler telemetria hardware` e repita a chamada",
+            )
+        disco_livre = shutil.disk_usage(raiz).free
+        if disco_livre < DISCO_LIVRE_MIN_BYTES:
+            raise Falha(
+                5,
+                "fila-disco",
+                f"disco livre {_gib(disco_livre)} abaixo do mínimo de "
+                f"{_gib(DISCO_LIVRE_MIN_BYTES)} em {raiz}; libere espaço e repita a chamada",
+            )
         total = sum(
             p.stat().st_size
             for p in raiz.rglob("*")
@@ -43,7 +72,14 @@ def admitir(raiz: Path, temporarios: Path | None = None) -> Iterator[None]:
         if temporarios is not None:
             from .unidade import bytes_regulares
             total += sum(bytes_regulares(p) for p in temporarios.glob("*/analise") if p.is_dir())
-        exigir(total + 2 * 1024**3 <= 10 * 1024**3, "fila-disco-total", 5)
+        if total + DISCO_RESERVA_BYTES > DISCO_TOTAL_MAX_BYTES:
+            raise Falha(
+                5,
+                "fila-disco-total",
+                f"uso analítico {_gib(total)} + reserva {_gib(DISCO_RESERVA_BYTES)} "
+                f"excede o teto de {_gib(DISCO_TOTAL_MAX_BYTES)}; descarte bases antigas "
+                "com `analise descartar` e repita a chamada",
+            )
         try:
             yield
         finally:
