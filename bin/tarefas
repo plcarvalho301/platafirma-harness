@@ -551,7 +551,7 @@ _exec_curl() { # _exec_curl MÉTODO /caminho [corpo_em_stdin=0|1]
 para_html() {
   local texto resp html
   texto=$(cat)
-  resp=$(jq -Rn --arg t "$texto" '{texto: $t}' | envia POST /para-html) \
+  resp=$(printf '%s' "$texto" | jq -Rs '{texto: .}' | envia POST /para-html) \
     || { echo "erro ao converter corpo na API (POST /para-html no rastreador)" >&2; return 1; }
   html=$(printf '%s' "$resp" | jq -r '.html // empty' 2>/dev/null)
   if [ -z "$html" ] && [ -n "$(printf '%s' "$texto" | tr -d '[:space:]')" ]; then
@@ -1574,8 +1574,7 @@ comentar() {
   fi
   local html; html=$(printf '%s' "$txt" | para_html)
   local corpo saida status body
-  corpo=$(jq -n \
-    --arg c "$html" \
+  corpo=$(printf '%s' "$html" | jq -Rs \
     --arg ato "$ato" \
     --argjson dest "$dest" \
     --arg alvo "$alvo" \
@@ -1585,7 +1584,7 @@ comentar() {
     --arg resp "$responde_a" \
     --arg rev "$revisa" \
     --arg rel "$relacao" \
-    '{corpo: $c}
+    '{corpo: .}
      + (if $ato != "" then {ato: $ato} else {} end)
      + (if ($dest | length) > 0 then {destinatario: $dest} else {} end)
      + (if $alvo != "" then {alvo: $alvo} else {} end)
@@ -1599,13 +1598,18 @@ comentar() {
   # da fase aceita) traz `aceitos` — mesmo campo e mesmo estilo que `fechar_comentario`
   # já imprime para o fecho fora do vocabulário; `_recusa`, genérico a todo verbo, não
   # sabe rotular «tipo aceito».
+  local curl_rc=0
   if [ -n "$QUEM" ]; then
     saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios" \
                  -H 'Content-Type: application/json' \
-                 -H "x-auth-request-preferred-username: $QUEM" -d @- -w '\n%{http_code}')
+                 -H "x-auth-request-preferred-username: $QUEM" -d @- -w '\n%{http_code}') || curl_rc=$?
   else
     saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios" \
-                 -H 'Content-Type: application/json' -d @- -w '\n%{http_code}')
+                 -H 'Content-Type: application/json' -d @- -w '\n%{http_code}') || curl_rc=$?
+  fi
+  if [ "$curl_rc" -ne 0 ]; then
+    printf 'erro: falha de transporte ao falar com o rastreador em %s (curl exit %s)\n' "$BASE" "$curl_rc" >&2
+    exit 3
   fi
   status="${saida##*$'\n'}"
   body="${saida%$'\n'*}"
@@ -1624,7 +1628,9 @@ comentar() {
         .erro,
         ((.aceitos // [])[] | "  tipo aceito: \(.codigo) (\(.nome))")
       ' 2>/dev/null || printf '%s' "$err_msg")
-      prim_linha=$(printf '%s' "$txt" | head -n 1 | cut -c1-120)
+      prim_linha="${txt%%$'\n'*}"
+      prim_linha="${prim_linha%$'\r'}"
+      prim_linha="${prim_linha:0:120}"
       if [ -z "$err_prox" ]; then
         case "$err_msg" in
           *"insumo não é tipo de comentário"*|*"/insumos"*)
@@ -1637,13 +1643,13 @@ comentar() {
         esac
       fi
       ajuda_recusar_uso tarefas comentar \
-        --codigo "${err_cod:-comentario-invalido}" \
-        --onde "tarefas comentar $id" \
-        --recebido "${prim_linha:-<corpo>}" \
-        --regra "${err_regra:-verbo:tarefas §comentar}" \
-        --cura "${err_cura:-$err_msg}" \
-        --proximo "$err_prox" \
-        --diagnostico "$diag" ;;
+        --codigo="${err_cod:-comentario-invalido}" \
+        --onde="tarefas comentar $id" \
+        --recebido="${prim_linha:-<corpo>}" \
+        --regra="${err_regra:-verbo:tarefas §comentar}" \
+        --cura="${err_cura:-$err_msg}" \
+        --proximo="$err_prox" \
+        --diagnostico="$diag" ;;
     401|403)
       local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
       printf '%s\n' "${msg:-acesso negado pelo rastreador em $BASE (status $status)}" >&2
