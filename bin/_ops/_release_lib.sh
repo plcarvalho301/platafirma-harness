@@ -1191,7 +1191,7 @@ assentar_atalhos() {  # $1=repo
     trocar_link "../../venv/$v" "$ATALHOS/venv/$nome"
     printf 'atalho:    %s -> ../../venv/%s\n' "$ATALHOS/venv/$nome" "$v"
   done
-  if declare -F expurgar_release >/dev/null 2>&1; then
+  if [ "${PROMOVER_SEM_EXPURGO:-0}" -ne 1 ] && declare -F expurgar_release >/dev/null 2>&1; then
     expurgar_release "" --so-atalhos
   fi
 }
@@ -1355,7 +1355,7 @@ gate_imagem_teste() {  # $1=repo $2=sha $3=stack ; 0 verde · 4 vermelho · 3 na
     printf 'gate:      a medicao de imagem desta rev ja roda no job %s — anexo a ele\n' "$unit" >&2
   elif [ -z "$(find "$marca" -mmin -30 2>/dev/null)" ]; then
     rm -f "$marca"
-    out_job="$(PF_GATE_SINCRONO=1 "$sessao_bin" longjob run "imagem-${sha:0:7}" "$AQUI/ops" _medir-imagem "$repo" "$sha" "$s" 2>&1 8>&-)" || out_job=""
+    out_job="$(PF_GATE_SINCRONO=1 "$sessao_bin" longjob run "imagem-${sha:0:7}" "$AQUI/ops" _medir-imagem "$repo" "$sha" "$s" 2>&1 7>&- 8>&- 9>&- 10>&-)" || out_job=""
     unit="$(printf '%s\n' "$out_job" | grep -oE 'platafirma-job-[A-Za-z0-9_.@-]+' | head -n 1)"
     log_job="$(printf '%s\n' "$out_job" | grep -oE '/[^ ]+\.log' | head -n 1)"
     if [ -z "$unit" ]; then   # sem longjob (conta sem systemd --user): mede aqui, sincrono
@@ -1611,6 +1611,10 @@ reiniciar_porta() {
     platafirma-core) [ -f "$ATALHOS/core/porta/app.py" ] || return 0 ;;
     *) return 0 ;;
   esac
+  if [ "${PROMOVER_SEM_REINICIAR_PORTA:-0}" -eq 1 ]; then
+    printf 'porta:     restart adiado (--sem-reiniciar-porta)\n'
+    return 0
+  fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
   fi
@@ -1647,7 +1651,7 @@ reiniciar_porta() {
   fi
   out="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
     PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
-    "$ops_bin" reiniciar porta 2>&1)" || rc=$?
+    "$ops_bin" reiniciar porta 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc=$?
   if [ "$rc" -eq 0 ]; then
     mkdir -p "$PONTOS"
     {
@@ -2026,7 +2030,7 @@ gate_suite_verdes() {  # $1=repo $2=sha [$3=base: sha no ar] ; 0 verde ou n/a; 4
         log_job="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/log/jobs/${unit}.log"
         printf 'gate:      a medicao desta rev ja roda no job %s — anexo a ele\n' "$unit" >&2
       else
-        out_job="$(PF_GATE_SINCRONO=1 "$sessao_bin" longjob run "gate-${sha:0:7}" "$AQUI/ops" _medir-suite "$repo" "$sha" ${base:+"$base"} 2>&1 8>&-)" || out_job=""
+        out_job="$(PF_GATE_SINCRONO=1 "$sessao_bin" longjob run "gate-${sha:0:7}" "$AQUI/ops" _medir-suite "$repo" "$sha" ${base:+"$base"} 2>&1 7>&- 8>&- 9>&- 10>&-)" || out_job=""
         unit="$(printf '%s\n' "$out_job" | grep -oE 'platafirma-job-[A-Za-z0-9_.@-]+' | head -n 1)"
         log_job="$(printf '%s\n' "$out_job" | grep -oE '/[^ ]+\.log' | head -n 1)"
       fi
@@ -2280,6 +2284,15 @@ abrir_log_promover() {  # $1=repo
   trap 'resumo_promover $?' EXIT
 }
 
+_promover_sair_limpo() {  # $1=exit
+  local rc="$1"
+  trap - EXIT
+  fechar_reserva_promocao || true
+  sair_da_fila_de_troca || true
+  resumo_imprime || true
+  exit "$rc"
+}
+
 resumo_promover_term() {
   printf 'release: aviso — processo interrompido por reinício da porta (SIGTERM); conferir com: ops listar arvore-da-release release; repetir é seguro\n' >&2
   resumo_promover 143
@@ -2287,6 +2300,8 @@ resumo_promover_term() {
 
 resumo_promover() {  # $1=exit
   local rc="$1"
+  fechar_reserva_promocao || true
+  sair_da_fila_de_troca || true
   resumo_imprime
   exit "$rc"
 }
@@ -2570,6 +2585,7 @@ PY
 _trocar_falha_parcial() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=motivo
   local repo="$1" stack_ref="$2" sha="$3" atual="$4" motivo="$5"
   trap - TERM
+  sair_da_fila_de_troca || true
   gravar_pontos "$repo" "$atual" "$sha"
   gravar_stacks_pendentes "$repo" "$sha"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "stacks"
@@ -2598,11 +2614,13 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
       "ops promover arvore-da-release release:${stack_ref}:${sha} --etapa montar"
   fi
   _promover_carregar_estado_montar "$repo" "$sha"
+  entrar_na_fila_de_troca "$repo" "$sha"
 
   if [ "$atual" = "$sha" ]; then
     apurar_stacks_pendentes "$repo" "$sha"
     ler_etapa_pendente "$repo" "$sha"
     if [ "${#STACKS_PENDENTES[@]}" -eq 0 ] && [ -z "$ETAPA_PENDENTE" ]; then
+      sair_da_fila_de_troca
       emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
       _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
       exit 0
@@ -2620,7 +2638,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
     if [ "${#STACKS_PROMOVER[@]}" -gt 0 ]; then
-      exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
+      exigir_deploy_se_stack || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       trap '_trocar_falha_parcial "$repo" "$stack_ref" "$sha" "$atual_ret" "tempo máximo esgotado (SIGTERM)"' TERM
       local rc_st_ret=0
       promover_stacks "$sha" || rc_st_ret=$?
@@ -2631,15 +2649,18 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
       fi
       limpar_stacks_pendentes "$repo"
     fi
+    sair_da_fila_de_troca
     if [ "$etapa_ret" = "stacks" ] || [ "$etapa_ret" = "conferencia" ]; then
-      expurgar_release "$repo"
+      [ "${PROMOVER_SEM_EXPURGO:-0}" -eq 1 ] || expurgar_release "$repo"
       etapa_ret="fechamento"
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
     printf 'no ar:     %s %s\n' "$repo" "${sha:0:7}"
     estagio_card "$repo" "$atual_ret" "$sha" || true
     registrar_deploy_no_rastreador "$repo" "$atual_ret" "$sha" || true
-    expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+    if [ "${PROMOVER_SEM_EXPURGO:-0}" -ne 1 ]; then
+      expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+    fi
     limpar_etapa_pendente "$repo"
     _promover_limpar_estado_montar "$repo"
     reiniciar_porta "$repo" "$sha"
@@ -2648,7 +2669,10 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     exit 0
   fi
 
-  ativar_projecao_release || { rc=$?; exit "$rc"; }
+  if [ -z "${PROJECAO_PENDENTE_DIGEST:-}" ]; then
+    compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
+  fi
+  ativar_projecao_release || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "atalhos"
@@ -2665,18 +2689,21 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
       "${STACK_MOTIVO:-stack ${STACK_FALHOU:-desconhecida} recusou (exit $rc_st)}"
   fi
   limpar_stacks_pendentes "$repo"
+  sair_da_fila_de_troca
   gravar_etapa_pendente "$repo" "$sha" "$atual" "conferencia"
 
   if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
     export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
   fi
-  expurgar_release "$repo"
+  [ "${PROMOVER_SEM_EXPURGO:-0}" -eq 1 ] || expurgar_release "$repo"
 
   gravar_etapa_pendente "$repo" "$sha" "$atual" "fechamento"
   printf 'no ar:     %s %s%s\n' "$repo" "${sha:0:7}" "${tag:+ ($tag)}"
   estagio_card "$repo" "$atual" "$sha" || true
   registrar_deploy_no_rastreador "$repo" "$atual" "$sha" || true
-  expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+  if [ "${PROMOVER_SEM_EXPURGO:-0}" -ne 1 ]; then
+    expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+  fi
   limpar_etapa_pendente "$repo"
   _promover_limpar_estado_montar "$repo"
   reiniciar_porta "$repo" "$sha"
@@ -2687,7 +2714,9 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
 
 # ---- ato: promover [arvore-da-release] <release:<stack>:<sha>|<repo> [<rev>]> ----
 cmd_promover() {
-  local ensaio=0 repo="" rev="" stack_ref="" etapa="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0
+  local ensaio=0 repo="" rev="" stack_ref="" etapa="" fase="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0
+  PROMOVER_SEM_EXPURGO=0
+  PROMOVER_SEM_REINICIAR_PORTA=0
   if [ "${1:-}" = "arvore-da-release" ]; then
     shift
   fi
@@ -2701,6 +2730,16 @@ cmd_promover() {
       --etapa=*)
         etapa="${1#--etapa=}"
         shift ;;
+      --fase)
+        shift
+        [ $# -gt 0 ] || ajuda_recusar_uso ops promover --recebido "--fase" --regra "--fase exige preparar ou trocar"
+        fase="$1"
+        shift ;;
+      --fase=*)
+        fase="${1#--fase=}"
+        shift ;;
+      --sem-expurgo) PROMOVER_SEM_EXPURGO=1; shift ;;
+      --sem-reiniciar-porta) PROMOVER_SEM_REINICIAR_PORTA=1; shift ;;
       --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
@@ -2715,6 +2754,9 @@ cmd_promover() {
             resolvido="$(ops_resolver_alvo_release "$1")"
             repo="${resolvido%%|*}"
             [ -n "${resolvido#*|}" ] && rev="${resolvido#*|}"
+          elif [[ "$1" == *@* ]]; then
+            repo="${1%%@*}"
+            rev="${1#*@}"
           else
             repo="$1"
           fi
@@ -2733,6 +2775,14 @@ cmd_promover() {
         ;;
       *)
         ajuda_recusar_uso ops promover --recebido "$etapa" --regra "--etapa aceita apenas montar ou trocar"
+        ;;
+    esac
+  fi
+  if [ -n "$fase" ]; then
+    case "$fase" in
+      preparar|trocar) ;;
+      *)
+        ajuda_recusar_uso ops promover --recebido "$fase" --regra "--fase aceita apenas preparar ou trocar"
         ;;
     esac
   fi
@@ -2808,14 +2858,18 @@ cmd_promover() {
         printf 'ensaio:    nada tocado\n'
         exit 0
       fi
-      compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
+      abrir_reserva_promocao "$repo" "$sha"
       gate_biblioteca "$repo" "$sha" || { rc=$?; exit "$rc"; }
       construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
-      ativar_projecao_release || { rc=$?; exit "$rc"; }
+      _registrar_artefatos_reserva "$repo" "$sha"
+      entrar_na_fila_de_troca "$repo" "$sha"
+      compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
+      ativar_projecao_release || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       assentar_atalhos "$repo"
-      exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
+      exigir_deploy_se_stack || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       local rc_st_rec=0
       promover_stacks "$sha" || rc_st_rec=$?
+      sair_da_fila_de_troca
       if [ "$rc_st_rec" -ne 0 ]; then
         gravar_stacks_pendentes "$repo" "$sha"
         printf 'release: PROMOCAO PARCIAL — stack %s recusou; current fica em %s e nada foi expurgado; retomar: ops promover %s %s\n' \
@@ -2824,9 +2878,10 @@ cmd_promover() {
         exit "$rc_st_rec"
       fi
       limpar_stacks_pendentes "$repo"
-      expurgar_release "$repo"
+      [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
       printf 'no ar:     %s %s (reconstruído)\n' "$repo" "${sha:0:7}"
       reiniciar_porta "$repo" "$sha"
+      fechar_reserva_promocao
       printf '%s\n' "$sha"
       exit 0
     fi
@@ -2854,16 +2909,18 @@ cmd_promover() {
       printf 'ensaio:    nada tocado\n'
       exit 0
     fi
+    entrar_na_fila_de_troca "$repo" "$sha"
     if [ "$etapa_ret" = "atalhos" ]; then
       assentar_atalhos "$repo"
       etapa_ret="stacks"
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
     if [ "${#STACKS_PROMOVER[@]}" -gt 0 ]; then
-      exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
+      exigir_deploy_se_stack || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
       local rc_st_ret=0
       promover_stacks "$sha" || rc_st_ret=$?
       if [ "$rc_st_ret" -ne 0 ]; then
+        sair_da_fila_de_troca
         gravar_stacks_pendentes "$repo" "$sha"
         gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "stacks"
         {
@@ -2885,8 +2942,9 @@ cmd_promover() {
       fi
       limpar_stacks_pendentes "$repo"
     fi
+    sair_da_fila_de_troca
     if [ "$etapa_ret" = "stacks" ] || [ "$etapa_ret" = "conferencia" ]; then
-      expurgar_release "$repo"
+      [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
       etapa_ret="fechamento"
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
@@ -2894,7 +2952,9 @@ cmd_promover() {
     local rc_card_ret=0
     estagio_card "$repo" "$atual_ret" "$sha" || rc_card_ret=$?
     registrar_deploy_no_rastreador "$repo" "$atual_ret" "$sha" || true
-    expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+    if [ "$PROMOVER_SEM_EXPURGO" -ne 1 ]; then
+      expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+    fi
     limpar_etapa_pendente "$repo"
     reiniciar_porta "$repo" "$sha"
     printf '%s\n' "$sha"
@@ -2915,61 +2975,83 @@ cmd_promover() {
     exit 0
   fi
 
-  if [ "$repo" = "platafirma-conhecimento" ]; then
-    local lote_args=()
-    [ "$confirmar_lotes" -eq 0 ] || lote_args+=(--confirmar)
-    python3 "$AQUI/_release/lotes.py" "${lote_args[@]}" || { rc=$?; exit "$rc"; }
-  fi
-  exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
-  materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
-  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
-  materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
-  local rc_suite=0
-  gate_suite_verdes "$repo" "$sha" "$atual" || rc_suite=$?
-  if [ "$rc_suite" -eq 5 ] && [ "$aceitar_suite" -eq 1 ]; then
-    GATE_SUITE_STATUS="nao-medida"
-    GATE_SUITE_DETALHE="subiu por --aceitar-suite-indisponivel: $GATE_SUITE_DETALHE"
-    printf 'suite:     NAO MEDIDA — %s\n' "$GATE_SUITE_DETALHE" >&2
-  elif [ "$rc_suite" -eq 6 ]; then
-    gravar_ultimo_gate "$repo" "$sha"
-    printf 'gate:      em andamento — %s\n' "$GATE_SUITE_DETALHE"
-    printf 'release: a suite ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
-      "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
-    exit 1
-  elif [ "$rc_suite" -ne 0 ]; then
-    gravar_ultimo_gate "$repo" "$sha"
-    if [ "$rc_suite" -eq 5 ]; then
-      printf 'release: recusa: nao consegui medir a suite VERDES da rev %s: %s — current segue em %s; conserte e promova de novo, ou suba declarando --aceitar-suite-indisponivel\n' \
-        "${sha:0:7}" "$GATE_SUITE_DETALHE" "$(curto_ou "$atual" '(nenhum)')" >&2
-    else
-      printf 'release: recusa: rev %s reprova na suite VERDES: %s — current segue em %s\n' \
-        "${sha:0:7}" "$GATE_SUITE_DETALHE" "$(curto_ou "$atual" '(nenhum)')" >&2
+  if [ "$fase" != "trocar" ]; then
+    if [ "$repo" = "platafirma-conhecimento" ]; then
+      local lote_args=()
+      [ "$confirmar_lotes" -eq 0 ] || lote_args+=(--confirmar)
+      python3 "$AQUI/_release/lotes.py" "${lote_args[@]}" || { rc=$?; exit "$rc"; }
     fi
-    [ -n "$GATE_SUITE_LOG" ] && printf 'saida inteira: %s\n' "$GATE_SUITE_LOG" >&2
-    exit "$rc_suite"
+    exigir_deploy_se_stack || { rc=$?; exit "$rc"; }
+    abrir_reserva_promocao "$repo" "$sha"
+    materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
+    materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
+    local rc_suite=0
+    gate_suite_verdes "$repo" "$sha" "$atual" || rc_suite=$?
+    if [ "$rc_suite" -eq 5 ] && [ "$aceitar_suite" -eq 1 ]; then
+      GATE_SUITE_STATUS="nao-medida"
+      GATE_SUITE_DETALHE="subiu por --aceitar-suite-indisponivel: $GATE_SUITE_DETALHE"
+      printf 'suite:     NAO MEDIDA — %s\n' "$GATE_SUITE_DETALHE" >&2
+    elif [ "$rc_suite" -eq 6 ]; then
+      gravar_ultimo_gate "$repo" "$sha"
+      printf 'gate:      em andamento — %s\n' "$GATE_SUITE_DETALHE"
+      printf 'release: a suite ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
+        "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
+      exit 1
+    elif [ "$rc_suite" -ne 0 ]; then
+      gravar_ultimo_gate "$repo" "$sha"
+      if [ "$rc_suite" -eq 5 ]; then
+        printf 'release: recusa: nao consegui medir a suite VERDES da rev %s: %s — current segue em %s; conserte e promova de novo, ou suba declarando --aceitar-suite-indisponivel\n' \
+          "${sha:0:7}" "$GATE_SUITE_DETALHE" "$(curto_ou "$atual" '(nenhum)')" >&2
+      else
+        printf 'release: recusa: rev %s reprova na suite VERDES: %s — current segue em %s\n' \
+          "${sha:0:7}" "$GATE_SUITE_DETALHE" "$(curto_ou "$atual" '(nenhum)')" >&2
+      fi
+      [ -n "$GATE_SUITE_LOG" ] && printf 'saida inteira: %s\n' "$GATE_SUITE_LOG" >&2
+      exit "$rc_suite"
+    fi
+    gravar_ultimo_gate "$repo" "$sha"
+    gate_conferir_verbo "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+    gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+    construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
+    _registrar_artefatos_reserva "$repo" "$sha"
+    local rc_img=0
+    gate_imagem "$repo" "$sha" || rc_img=$?
+    if [ "$rc_img" -eq 6 ]; then
+      printf 'gate:      imagem em andamento — %s\n' "$GATE_IMAGEM_DETALHE"
+      printf 'release: o passo de imagem ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
+        "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
+      exit 1
+    elif [ "$rc_img" -ne 0 ]; then
+      exit "$rc_img"
+    fi
+    gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+    _registrar_artefatos_reserva "$repo" "$sha"
+    if [ "$etapa" = "montar" ]; then
+      _promover_salvar_estado_montar "$repo" "$sha"
+      _promover_imprimir_json_etapa "montar" "$repo" "$stack_ref" "$sha"
+      fechar_reserva_promocao
+      exit 0
+    fi
+    if [ "$fase" = "preparar" ]; then
+      _promover_salvar_estado_montar "$repo" "$sha"
+      fechar_reserva_promocao
+      printf 'preparado: %s %s\n' "$repo" "${sha:0:7}"
+      exit 0
+    fi
+  else
+    if [ ! -d "$PROD_RAIZ/$repo/$sha" ]; then
+      printf 'release: erro: árvore %s/%s/%s não preparada antes de --fase trocar\n' "$PROD_RAIZ" "$repo" "$sha" >&2
+      exit 1
+    fi
+    _promover_carregar_estado_montar "$repo" "$sha"
+    abrir_reserva_promocao "$repo" "$sha"
+    _registrar_artefatos_reserva "$repo" "$sha"
   fi
-  gravar_ultimo_gate "$repo" "$sha"
-  gate_conferir_verbo "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-  gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-  construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
-  local rc_img=0
-  gate_imagem "$repo" "$sha" || rc_img=$?
-  if [ "$rc_img" -eq 6 ]; then
-    printf 'gate:      imagem em andamento — %s\n' "$GATE_IMAGEM_DETALHE"
-    printf 'release: o passo de imagem ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
-      "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
-    exit 1
-  elif [ "$rc_img" -ne 0 ]; then
-    exit "$rc_img"
-  fi
-  gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-  if [ "$etapa" = "montar" ]; then
-    _promover_salvar_estado_montar "$repo" "$sha"
-    _promover_imprimir_json_etapa "montar" "$repo" "$stack_ref" "$sha"
-    exit 0
-  fi
-  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; exit "$rc"; }
-  ativar_projecao_release || { rc=$?; exit "$rc"; }
+
+  entrar_na_fila_de_troca "$repo" "$sha"
+  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
+  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
+  ativar_projecao_release || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "atalhos"
@@ -2979,6 +3061,7 @@ cmd_promover() {
 
   local rc_st=0
   promover_stacks "$sha" || rc_st=$?
+  sair_da_fila_de_troca
   if [ "$rc_st" -ne 0 ]; then
     gravar_pontos "$repo" "$atual" "$sha"
     gravar_stacks_pendentes "$repo" "$sha"
@@ -3016,7 +3099,7 @@ cmd_promover() {
     export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
   fi
   # Story #4500: a conferência no ar saiu da sequência do promover (vira automação na #4513).
-  expurgar_release "$repo"
+  [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
 
   gravar_etapa_pendente "$repo" "$sha" "$atual" "fechamento"
   printf 'no ar:     %s %s%s\n' "$repo" "${sha:0:7}" "${tag:+ ($tag)}"
@@ -3028,9 +3111,13 @@ cmd_promover() {
   estagio_card "$repo" "$atual" "$sha" || rc_card=$?
   [ "$rc_card" -eq 0 ] || printf 'card:      AVISO — estágio 4 saiu %s; código no ar em %s, mova o card à mão\n' "$rc_card" "${sha:0:7}" >&2
   registrar_deploy_no_rastreador "$repo" "$atual" "$sha" || true
-  expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+  if [ "$PROMOVER_SEM_EXPURGO" -ne 1 ]; then
+    expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
+  fi
   limpar_etapa_pendente "$repo"
+  _promover_limpar_estado_montar "$repo"
   reiniciar_porta "$repo" "$sha"
+  fechar_reserva_promocao
   printf '%s\n' "$sha"
 }
 
@@ -3066,6 +3153,58 @@ cmd_migrar() {
 # UM lock da instancia: a segunda ESPERA a primeira terminar, em vez de recusar ou atropelar.
 # Quem espera nao tocou nada; se a porta reiniciar enquanto espera, morre sem estado partido.
 # --ensaio nao toca nada e nao entra na fila. Espera maxima: PF_PROMOCAO_ESPERA (s, default 900).
+PROMOVER_SEM_EXPURGO="${PROMOVER_SEM_EXPURGO:-0}"
+PROMOVER_SEM_REINICIAR_PORTA="${PROMOVER_SEM_REINICIAR_PORTA:-0}"
+PF_NA_FILA_DE_TROCA=0
+PF_RESERVA_PID=""
+PF_RESERVA_DIR=""
+PF_RESERVA_FD_ABERTO=0
+PF_LOCK_FAMILIA=""
+
+_extrair_familia_da_chamada() {
+  local pular_val=0 arg alvo="" fam="" resolvido=""
+  for arg in "$@"; do
+    if [ "$pular_val" -eq 1 ]; then
+      pular_val=0
+      continue
+    fi
+    case "$arg" in
+      arvore-da-release) continue ;;
+      --etapa|--fase) pular_val=1; continue ;;
+      -*) continue ;;
+      *)
+        alvo="$arg"
+        break
+        ;;
+    esac
+  done
+  [ -n "$alvo" ] || return 0
+  if [[ "$alvo" == release:* ]]; then
+    if declare -F ops_resolver_alvo_release >/dev/null 2>&1; then
+      resolvido="$(ops_resolver_alvo_release "$alvo" 2>/dev/null || true)"
+    fi
+    if [ -n "$resolvido" ]; then
+      fam="${resolvido%%|*}"
+    else
+      local bruto="${alvo#release:}"
+      fam="${bruto%%:*}"
+    fi
+  elif [[ "$alvo" == *@* ]]; then
+    fam="${alvo%%@*}"
+  else
+    fam="$alvo"
+  fi
+  if validar_slug "$fam" 2>/dev/null; then
+    printf '%s' "$fam"
+  fi
+}
+
+# Hierarquia estrita de locks (story #4590):
+#   1. $PONTOS/.promocao.lock (LOCK_SH, fd 8) — sinaliza promocao viva para bin/_infra/limpeza-fossil
+#   2. $PONTOS/<familia>/.promocao.lock (LOCK_EX, fd 9) — serializa promocoes da mesma familia
+#   3. $PONTOS/.em-promocao/<familia>.<pid>.json (LOCK_EX) — reserva artefatos em voo contra expurgo
+#   4. $PONTOS/.troca.lock (LOCK_EX, fd 7) — serializa -dev, projecoes, current e stacks
+#   5. $PONTOS/.dev-ipam.lock (LOCK_EX, folha) — serializa IPAM /26 dentro de ops_dev_implantacao.py
 entrar_na_fila_de_promocao() {  # $1=ato ; resto = args do ato
   local ato="$1"; shift
   local a
@@ -3078,19 +3217,160 @@ entrar_na_fila_de_promocao() {  # $1=ato ; resto = args do ato
   local lock="$PONTOS/.promocao.lock" dono="$PONTOS/.promocao.dono"
   mkdir -p "$PONTOS"
   exec 8>>"$lock"
-  if ! flock -n 8; then
+  if ! flock -s -n 8; then
     printf 'fila:      promoção em andamento (%s) — aguardando a vez, até %ss\n' \
       "$(cat "$dono" 2>/dev/null || printf 'dono desconhecido')" "$espera" >&2
-    if ! flock -w "$espera" 8; then
+    if ! flock -s -w "$espera" 8; then
       printf 'release: promoção em andamento há mais de %ss (%s) — nada tocado; rode de novo depois\n' \
         "$espera" "$(cat "$dono" 2>/dev/null || printf 'dono desconhecido')" >&2
       exit 3
     fi
     printf 'fila:      a vez chegou\n' >&2
   fi
-  printf '%s %s · pid %s · cadeira %s · desde %s\n' "$ato" "$*" "$$" "${CADEIRA:-?}" "$(date -Is)" > "$dono"
+  local fam
+  fam="$(_extrair_familia_da_chamada "$@")"
+  if [ -n "$fam" ]; then
+    local lock_fam="$PONTOS/$fam/.promocao.lock" dono_fam="$PONTOS/$fam/.promocao.dono"
+    mkdir -p "$PONTOS/$fam"
+    exec 9>>"$lock_fam"
+    if ! flock -x -n 9; then
+      printf 'fila:      promoção de %s em andamento (%s) — aguardando a vez, até %ss\n' \
+        "$fam" "$(cat "$dono_fam" 2>/dev/null || printf 'dono desconhecido')" "$espera" >&2
+      if ! flock -x -w "$espera" 9; then
+        printf 'release: promoção de %s em andamento há mais de %ss (%s) — nada tocado; rode de novo depois\n' \
+          "$fam" "$espera" "$(cat "$dono_fam" 2>/dev/null || printf 'dono desconhecido')" >&2
+        exit 3
+      fi
+      printf 'fila:      a vez de %s chegou\n' "$fam" >&2
+    fi
+    printf '%s %s · pid %s · cadeira %s · desde %s\n' "$ato" "$*" "$$" "${CADEIRA:-?}" "$(date -Is)" > "$dono_fam"
+    PF_LOCK_FAMILIA="$fam"
+  fi
+  printf '%s %s · pid %s · cadeira %s · desde %s\n' "$ato" "$*" "$$" "${CADEIRA:-?}" "$(date -Is)" > "$dono" 2>/dev/null || true
   export PF_PROMOCAO_NA_FILA="$$"
   esperar_reinicio_pendente_porta
+}
+
+abrir_reserva_promocao() {  # $1=repo $2=sha
+  local repo="$1" sha="$2" mod="$AQUI/../lib/ops_promocao_reservas.py"
+  fechar_reserva_promocao || true
+  [ -f "$mod" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  mkdir -p "$PONTOS"
+  PF_RESERVA_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pf-reserva.XXXXXX")"
+  mkfifo "$PF_RESERVA_DIR/in"
+  local pronto="$PF_RESERVA_DIR/pronto"
+  python3 "$mod" segurar \
+    --pontos "$PONTOS" \
+    --familia "$repo" \
+    --sha "$sha" \
+    --arquivo-pronto "$pronto" \
+    --esperar-stdin \
+    <"$PF_RESERVA_DIR/in" >/dev/null 7>&- 8>&- 9>&- &
+  PF_RESERVA_PID=$!
+  exec 10>"$PF_RESERVA_DIR/in"
+  PF_RESERVA_FD_ABERTO=1
+  if [ -z "${PROMO_LOG:-}" ]; then
+    trap '_promover_sair_limpo $?' EXIT
+    trap '_promover_sair_limpo 143' TERM
+  fi
+  local i=0
+  while [ ! -f "$pronto" ] && [ "$i" -lt 250 ]; do
+    if ! kill -0 "$PF_RESERVA_PID" 2>/dev/null; then
+      break
+    fi
+    sleep 0.02
+    i=$((i + 1))
+  done
+  return 0
+}
+
+atualizar_reserva_promocao() {  # [--venv <v>]... [--imagem <img>]...
+  [ "$PF_RESERVA_FD_ABERTO" -eq 1 ] || return 0
+  [ -n "$PF_RESERVA_PID" ] && kill -0 "$PF_RESERVA_PID" 2>/dev/null || return 0
+  local linha
+  linha="$(python3 - "$@" <<'PY' 2>/dev/null || true
+import json, sys
+venvs, imagens = [], []
+args = sys.argv[1:]
+i = 0
+while i < len(args):
+    if args[i] == "--venv" and i + 1 < len(args):
+        venvs.append(args[i + 1])
+        i += 2
+    elif args[i] == "--imagem" and i + 1 < len(args):
+        imagens.append(args[i + 1])
+        i += 2
+    else:
+        i += 1
+if venvs or imagens:
+    print(json.dumps({"venvs": venvs, "imagens": imagens, "acrescentar": True}, ensure_ascii=False))
+PY
+)"
+  [ -n "$linha" ] && printf '%s\n' "$linha" >&10 2>/dev/null || true
+  return 0
+}
+
+_registrar_artefatos_reserva() {  # $1=repo $2=sha
+  local repo="$1" sha="$2" v pkg="$PROD_RAIZ/$1/$2/src/base/package.json" ver_ui=""
+  local -a rargs=()
+  for v in "${VENVS_PRONTOS[@]+"${VENVS_PRONTOS[@]}"}"; do
+    [ -n "$v" ] && rargs+=(--venv "$v")
+  done
+  if [ -f "$pkg" ]; then
+    ver_ui="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("version") or "")' "$pkg" 2>/dev/null || true)"
+    [ -n "$ver_ui" ] && rargs+=(--imagem "platafirma/ui:$ver_ui")
+  fi
+  [ "${#rargs[@]}" -gt 0 ] && atualizar_reserva_promocao "${rargs[@]}"
+  return 0
+}
+
+fechar_reserva_promocao() {
+  if [ "${PF_RESERVA_FD_ABERTO:-0}" -eq 1 ]; then
+    exec 10>&- 2>/dev/null || true
+    PF_RESERVA_FD_ABERTO=0
+  fi
+  if [ -n "${PF_RESERVA_PID:-}" ]; then
+    kill "$PF_RESERVA_PID" 2>/dev/null || true
+    wait "$PF_RESERVA_PID" 2>/dev/null || true
+    PF_RESERVA_PID=""
+  fi
+  if [ -n "${PF_RESERVA_DIR:-}" ]; then
+    rm -rf "$PF_RESERVA_DIR" 2>/dev/null || true
+    PF_RESERVA_DIR=""
+  fi
+  return 0
+}
+
+entrar_na_fila_de_troca() {  # $1=repo $2=sha
+  local repo="$1" sha="$2"
+  [ "${PF_NA_FILA_DE_TROCA:-0}" -eq 0 ] || return 0
+  command -v flock >/dev/null || { printf 'release: dependência ausente: flock (util-linux) — a fila de troca precisa dele\n' >&2; exit 3; }
+  local espera="${PF_TROCA_ESPERA:-900}"
+  local lock="$PONTOS/.troca.lock" dono="$PONTOS/.troca.dono"
+  mkdir -p "$PONTOS"
+  exec 7>>"$lock"
+  if ! flock -x -n 7; then
+    printf 'fila:      troca no host em andamento (%s) — aguardando .troca.lock, até %ss\n' \
+      "$(cat "$dono" 2>/dev/null || printf 'dono desconhecido')" "$espera" >&2
+    if ! flock -x -w "$espera" 7; then
+      printf 'release: troca no host em andamento há mais de %ss (%s) — current intacto; rode de novo depois\n' \
+        "$espera" "$(cat "$dono" 2>/dev/null || printf 'dono desconhecido')" >&2
+      exec 7>&- 2>/dev/null || true
+      exit 3
+    fi
+    printf 'fila:      vez da troca para %s chegou\n' "$repo" >&2
+  fi
+  printf 'trocar %s %s · pid %s · cadeira %s · desde %s\n' "$repo" "${sha:0:7}" "$$" "${CADEIRA:-?}" "$(date -Is)" > "$dono"
+  PF_NA_FILA_DE_TROCA=1
+}
+
+sair_da_fila_de_troca() {
+  if [ "${PF_NA_FILA_DE_TROCA:-0}" -eq 1 ]; then
+    exec 7>&- 2>/dev/null || true
+    PF_NA_FILA_DE_TROCA=0
+  fi
+  return 0
 }
 
 # DT 1199: o promover do core agenda `ops reiniciar porta` destacado para 5 s depois e sai,
@@ -3149,7 +3429,7 @@ esperar_reinicio_pendente_porta() {
 # Deixa em $PROD_RAIZ e Docker só o que a release no ar (current) usa.
 expurgar_fosseis() {  # $1=ver (0=apaga, 1=mostra o que sairia)
   local ver="${1:-0}" ab_dir="${PF_ABERTURA_DIR:-$PLATAFIRMA_INSTANCIA/var/abertura-""publicada}"
-  python3 - "$PROD_RAIZ" "$PONTOS" "$ab_dir" "$VENVS" "$ver" "$AQUI/_release/expurgo" <<'PY'
+  python3 - "$PROD_RAIZ" "$PONTOS" "$ab_dir" "$VENVS" "$ver" "$AQUI/_release/expurgo" "$AQUI/../lib/ops_promocao_reservas.py" <<'PY'
 import importlib.machinery
 import importlib.util
 import json
@@ -3166,6 +3446,7 @@ abertura_dir = Path(sys.argv[3])
 venvs_reg = Path(sys.argv[4])
 ver = sys.argv[5] == "1"
 expurgo_path = Path(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else None
+reservas_path = Path(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7] else None
 
 removidos = []
 
@@ -3211,6 +3492,26 @@ if expurgo_path is not None and expurgo_path.is_file():
     except Exception as exc:
         print(f"expurgo:   AVISO — nao li uso de conteineres/processos ({exc})", file=sys.stderr)
         EM_USO = {}
+
+FAMILIAS_EM_PROMOCAO_SEGURA: frozenset[str] = frozenset()
+if reservas_path is not None and reservas_path.is_file():
+    try:
+        _rspec = importlib.util.spec_from_file_location("ops_promocao_reservas", str(reservas_path))
+        if _rspec is not None and _rspec.loader is not None:
+            _rmod = importlib.util.module_from_spec(_rspec)
+            sys.modules[_rspec.name] = _rmod
+            _rspec.loader.exec_module(_rmod)
+            _prot = _rmod.coletar_protegidos(pontos)
+            FAMILIAS_EM_PROMOCAO_SEGURA = _prot.familias_seguras
+            for _arv in _prot.arvores:
+                _real_arv = os.path.realpath(prod_raiz / _arv)
+                EM_USO.setdefault(_real_arv, []).append("em promoção")
+            for _vref in _prot.venvs:
+                _pv = Path(_vref) if Path(_vref).is_absolute() else (prod_raiz / "venv" / _vref)
+                _real_v = os.path.realpath(_pv)
+                EM_USO.setdefault(_real_v, []).append("em promoção")
+    except Exception as exc:
+        print(f"expurgo:   AVISO — falha ao ler reservas em .em-promocao ({exc})", file=sys.stderr)
 
 def _apagar(alvo: Path, rotulo: str) -> None:
     if not alvo.exists() and not alvo.is_symlink():
@@ -3260,6 +3561,9 @@ if prod_raiz.is_dir():
         try:
             cur_real = cur.resolve()
         except OSError:
+            continue
+        if nome in FAMILIAS_EM_PROMOCAO_SEGURA:
+            print(f"mantido:   familia:{nome} (em promoção — modo seguro)")
             continue
         for filho in sorted(entry.iterdir()):
             if filho.name in ("current", ".repo.git", "anterior"):
@@ -3315,6 +3619,12 @@ if prod_raiz.is_dir():
             except OSError:
                 real = entry
             if real not in venvs_em_uso:
+                if any(
+                    entry.name.startswith((f"{f.removeprefix('platafirma-')}-", f"{f}-"))
+                    for f in FAMILIAS_EM_PROMOCAO_SEGURA
+                ):
+                    print(f"mantido:   venv:{entry.name} (em promoção — modo seguro)")
+                    continue
                 _apagar(entry, f"venv:{entry.name}")
 
 # 5. Abertura publicada (fóssil após migração para a casa nova)
