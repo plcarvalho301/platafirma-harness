@@ -114,7 +114,16 @@ class FicharioBanco:
             if isinstance(dados.get("ligacoes"), Mapping)
             else {}
         )
-        sobre = tuple(str(x) for x in (ligs_saida.get("trata-de") or ligs_saida.get("sobre") or []) if str(x).strip())
+        sobre = tuple(
+            str(x)
+            for x in (
+                ligs_saida.get("trata-de")
+                or ligs_saida.get("sobre")
+                or ligs_saida.get("usa")
+                or []
+            )
+            if str(x).strip()
+        )
         garantido = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
         garantido_por = str(garantido[0]).strip() if garantido else None
         contra = _primeiro(campos.get("contra-o-que")) or "construcao"

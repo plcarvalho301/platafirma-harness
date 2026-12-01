@@ -1364,3 +1364,99 @@ def test_leitor_fichario_real_normaliza_valkey_escapes_e_falha_fechado(tmp_path:
     arq_corrompido.write_text("{nao-e-json\n", encoding="utf-8")
     with pytest.raises(FonteIndisponivel):
         _LeitorFicharioReal(arquivo_escapes=arq_corrompido).decisoes_do_dono("platafirma-harness", sha_alvo)
+
+
+def test_dt1626_gabarito_ontologia_com_usa_recusa_alvo_fora_de_shape(monkeypatch: pytest.MonkeyPatch):
+    """DT #1626: gabarito:framework-da-ontologia liga shape via usa; alvo fora de shape sai 2 sem ir à Olaria."""
+    from types import SimpleNamespace
+
+    from verificador.conteudos import FicharioBanco
+    from verificador.tipos import CHAVE_GABARITO_ONTOLOGIA, SERVICO_OLARIA
+
+    fichas_banco = {
+        CHAVE_GABARITO_ONTOLOGIA: {
+            "chave": CHAVE_GABARITO_ONTOLOGIA,
+            "classe": "gabarito",
+            "fornada": "019a0000-0000-7000-8000-000000000001",
+            "dados": {},
+            "ligacoes": {
+                "saida": {
+                    "apoia-se-em": [SERVICO_OLARIA],
+                    "confere": ["capacidade:ontologia"],
+                    "usa": ["shape"],
+                }
+            },
+        },
+        "gabarito:admissao": {
+            "chave": "gabarito:admissao",
+            "classe": "gabarito",
+            "fornada": "019a0000-0000-7000-8000-000000000002",
+            "dados": {"contra-o-que": ["construcao"]},
+            "ligacoes": {
+                "saida": {
+                    "apoia-se-em": [SERVICO_LINT],
+                    "trata-de": ["card", "componente"],
+                    "usa": ["teste"],
+                }
+            },
+        },
+    }
+
+    class _RetratoFalso:
+        def consultar(self, _sql: str, uid: str) -> list[dict[str, Any]]:
+            return [{"ficha": fichas_banco[uid]}]
+
+    monkeypatch.setattr(
+        "verificador.conteudos.ficha_da_chave",
+        lambda _retrato, chave: SimpleNamespace(uuid=chave, chave=chave, chave_lida=chave, classe="gabarito")
+        if chave in fichas_banco
+        else None,
+    )
+
+    fb = FicharioBanco(_RetratoFalso())  # type: ignore[arg-type]
+    regua_ont = fb.ler_regua(CHAVE_GABARITO_ONTOLOGIA)
+    assert regua_ont is not None
+    assert regua_ont.sobre == ("shape",)
+
+    regua_adm = fb.ler_regua("gabarito:admissao")
+    assert regua_adm is not None
+    assert regua_adm.sobre == ("card", "componente")
+
+    chamadas_olaria: list[str] = []
+
+    def olaria_nao_deve_rodar(alvo: str, *, prazo_s: float = 60.0):
+        chamadas_olaria.append(alvo)
+        return (200, {"estado": "conforme", "erros": [], "versao": "v1"})
+
+    vista = VistaVerificar(
+        verbos_aceitam=frozenset({"casa"}),
+        alcance_por_verbo={"casa": frozenset({"politica", "shape"})},
+    )
+    fichario = DubleFichario(
+        reguas={CHAVE_GABARITO_ONTOLOGIA: regua_ont},
+        alvos={
+            "politica:0011": AlvoVerificado(chave="politica:0011", classe="politica", slug="0011"),
+            "shape:politica": AlvoVerificado(chave="shape:politica", classe="shape", slug="politica"),
+        },
+    )
+    amb = AmbienteVerificacao(vista=vista, fichario=fichario, executor_olaria=olaria_nao_deve_rodar)
+
+    rc, stdout, stderr = _rodar(
+        "casa",
+        ["politica:0011", "--regua", CHAVE_GABARITO_ONTOLOGIA, "--json"],
+        amb,
+    )
+    assert rc == 2
+    assert stdout == ""
+    assert _ler_recusa_stderr(stderr)["codigo"] == "regua-incompativel"
+    assert chamadas_olaria == []
+
+    rc_ok, stdout_ok, stderr_ok = _rodar(
+        "casa",
+        ["shape:politica", "--regua", CHAVE_GABARITO_ONTOLOGIA, "--json"],
+        amb,
+    )
+    assert rc_ok == 0
+    assert stderr_ok == ""
+    assert json.loads(stdout_ok)["veredito"]["resultado"] == "sim"
+    assert chamadas_olaria == ["shape:politica"]
