@@ -628,7 +628,19 @@ def ato_ler(
             )
             if conc_direto is not None:
                 return _finalizar_ler_conceito(sessao, conc_direto, ped)
-            res_nome = _por_nome(sessao, alvo_txt, env=env, resolvedor_conceito=resolvedor_conceito)
+            registrar_log, dir_log = _politica_log_nao_casou(
+                abrir_retrato=abrir_retrato,
+                env=env,
+                diretorio_log=opcoes.get("diretorio_log"),
+            )
+            res_nome = _por_nome(
+                sessao,
+                alvo_txt,
+                env=env,
+                resolvedor_conceito=resolvedor_conceito,
+                registrar_log=registrar_log,
+                diretorio_log=dir_log,
+            )
             if isinstance(res_nome, ConceitoDeclarado):
                 return _finalizar_ler_conceito(sessao, res_nome, ped)
             if isinstance(res_nome, list):

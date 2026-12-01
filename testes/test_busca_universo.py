@@ -652,3 +652,42 @@ def test_consultar_chave_humana_exata_e_texto_modo_nome_devolvem_digest() -> Non
         )
         assert rc_txt == 0, err_txt.getvalue()
         assert f"digest {DIGEST_VALIDO}" in out_txt.getvalue()
+
+
+def test_ler_por_nome_termo_nao_casou_grava_oplog_com_ato_ler(tmp_path: Path) -> None:
+    con = _ConexaoUniversoFalsa()
+    out, err = io.StringIO(), io.StringIO()
+    env = {
+        "PF_CADEIRA": "engenharia",
+        "PF_SESSAO": "sessao-1619",
+        "PF_ORDEM_ID": "ordem-1619",
+        "PF_SUJEITO": "engenharia",
+        "OPS_LOG_DIR": str(tmp_path),
+    }
+    rc = BIN_BUSCA.main(
+        ["ler", "motorzinho", "--json"],
+        saida=out,
+        erro=err,
+        abrir_retrato=lambda: con,
+        env=env,
+        resolvedor_conceito=lambda _t: [],
+    )
+    assert rc == 1
+    assert out.getvalue() == ""
+    rec = json.loads(err.getvalue())
+    assert rec["codigo"] == "termo-nao-casou"
+
+    arquivos = sorted(tmp_path.glob("ops-*.jsonl"))
+    assert len(arquivos) == 1
+    eventos = [json.loads(ln) for ln in arquivos[0].read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(eventos) == 1
+    ev = eventos[0]
+    assert ev["evento"] == "termo_nao_casou"
+    assert ev["tool"] == "busca"
+    assert ev["ato"] == "ler"
+    assert ev["cadeira"] == "engenharia"
+    assert ev["sessao_id"] == "sessao-1619"
+    assert ev["ordem_id"] == "ordem-1619"
+    assert ev["termo"] == "motorzinho"
+    assert ev["candidatos_n"] == 1
+    assert oplog.validar(ev) == []
