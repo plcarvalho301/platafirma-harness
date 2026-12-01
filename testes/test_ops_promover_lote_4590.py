@@ -453,6 +453,19 @@ def test_lote_paralelo_locks_expurgo_troca_e_ipam(tmp_path: Path, monkeypatch: p
         helper.terminate()
         helper.wait(timeout=5)
 
+    # 2b) Reserva travada com JSON corrompido ativa modo seguro para a família sem apagar.
+    corrupto = pontos / ".em-promocao" / "platafirma-rastreador.88888.json"
+    fd_cor = os.open(corrupto, os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+    try:
+        fcntl.flock(fd_cor, fcntl.LOCK_EX)
+        os.write(fd_cor, b"{invalido")
+        prot = reservas.coletar_protegidos(pontos)
+        assert "platafirma-rastreador" in prot.familias_seguras
+    finally:
+        fcntl.flock(fd_cor, fcntl.LOCK_UN)
+        os.close(fd_cor)
+        corrupto.unlink(missing_ok=True)
+
     # 3) .dev-ipam.lock em lib/ops_dev_implantacao.py falha com ErroImplantacaoDev("ipam-ocupado", ..., 5) se ocupado.
     ipam_lock = pontos / ".dev-ipam.lock"
     fd_ipam = os.open(ipam_lock, os.O_CREAT | os.O_RDWR, 0o644)
