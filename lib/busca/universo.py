@@ -8,6 +8,7 @@ Contratos:
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -49,14 +50,24 @@ class AvaliacaoUniverso:
         }
 
 
-def validar_digest_legivel(digest: str | None, *, classe: str | None = None) -> str:
+def validar_digest_legivel(
+    digest: str | None,
+    *,
+    classe: str | None = None,
+    termo: str | None = None,
+) -> str:
     """Confere se o digest do universo está presente e legível (`v1:<sha256>`).
 
     Sem digest legível, recusa com saída 5 (indeterminável), nunca vazio nem afirmativa.
     """
     bruto = "" if digest is None else str(digest).strip()
     if not bruto or not _RE_DIGEST_V1.match(bruto):
-        prox = f"busca consultar --classe {classe}" if classe else "busca consultar --classe shape"
+        if classe:
+            prox = f"busca consultar --classe {classe}"
+        elif termo:
+            prox = f"busca consultar {shlex.quote(termo)}"
+        else:
+            prox = "busca consultar --classe shape"
         raise Recusa(
             5,
             "digest-ilegivel",

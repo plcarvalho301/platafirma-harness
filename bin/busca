@@ -705,6 +705,10 @@ def ato_consultar(
                     condicao=cond_txt,
                     digest=digest_ok,
                 )
+            else:
+                digest_ok = validar_digest_legivel(res_nome.get("digest"), termo=ped.termo)
+                res_nome = dict(res_nome)
+                res_nome["digest"] = digest_ok
             reg = montar_retorno_nome(ped, res_nome, teto_bytes=teto_bytes)
         else:
             plano = montar_plano(sessao, ped)

@@ -165,7 +165,11 @@ class _ConexaoCasaFalsa:
     def resta(self) -> float:
         return 5.0
 
+    def digest_universo(self) -> str:
+        return "v1:" + ("b" * 64)
+
     def resolver_nomes(self, termos: list[str]) -> list[dict[str, Any]]:
+        digest = self.digest_universo()
         saida: list[dict[str, Any]] = []
         for idx, cru in enumerate(termos, start=1):
             norm = normalizar_termo(cru)
@@ -180,6 +184,7 @@ class _ConexaoCasaFalsa:
                 saida.append({
                     "ord": idx, "norm": norm, "passo": None, "chave": None,
                     "classe": None, "e_classe": None, "rotulo": None, "definicao": None,
+                    "digest": digest,
                 })
             else:
                 for meta in achados:
@@ -188,6 +193,7 @@ class _ConexaoCasaFalsa:
                         "chave": meta["chave"], "classe": meta["classe"],
                         "e_classe": meta["classe"] == "shape",
                         "rotulo": meta.get("rotulo"), "definicao": meta.get("definicao"),
+                        "digest": digest,
                     })
         return saida
 

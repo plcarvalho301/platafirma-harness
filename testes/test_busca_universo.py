@@ -153,6 +153,9 @@ class _ConexaoUniversoFalsa:
         }
         self._por_uuid = {v["uuid"]: (k, v) for k, v in self._shapes.items()}
 
+    def digest_universo(self) -> str | None:
+        return self.digest
+
     def resolver_nomes(self, termos: list[str]) -> list[dict[str, Any]]:
         linhas: list[dict[str, Any]] = []
         for idx, termo in enumerate(termos, start=1):
@@ -167,6 +170,7 @@ class _ConexaoUniversoFalsa:
                     "e_classe": False,
                     "rotulo": "gestão estratégica",
                     "definicao": "Capacidade de governar processos e estratégia da firma.",
+                    "digest": self.digest,
                 })
                 linhas.append({
                     "ord": idx,
@@ -177,6 +181,7 @@ class _ConexaoUniversoFalsa:
                     "e_classe": False,
                     "rotulo": "gestão estratégica",
                     "definicao": "Persona responsável pela gestão estratégica da casa.",
+                    "digest": self.digest,
                 })
             else:
                 linhas.append({
@@ -188,6 +193,7 @@ class _ConexaoUniversoFalsa:
                     "e_classe": None,
                     "rotulo": None,
                     "definicao": None,
+                    "digest": self.digest,
                 })
         return linhas
 
@@ -205,6 +211,27 @@ class _ConexaoUniversoFalsa:
 
     def consultar(self, sql: str, *parametros: Any) -> list[dict[str, Any]]:
         s = " ".join(sql.split())
+        if "WHERE f.chave_humana = $1" in s:
+            ch = str(parametros[0])
+            if ch == "verbo:busca":
+                return [{
+                    "uuid": "00000000-0000-0000-0000-000000000101",
+                    "chave": "verbo:busca",
+                    "classe": "verbo",
+                    "classe_uuid": self._shapes["verbo"]["uuid"],
+                }]
+            return []
+        if "SELECT jsonb_build_object(" in s:
+            return [{
+                "ficha": {
+                    "chave": "verbo:busca",
+                    "classe": "verbo",
+                    "criada_em": "2026-11-30T00:00:00+00:00",
+                    "dados": {},
+                    "ligacoes": {"saida": {}, "chegada": {}},
+                    "declaracao": None,
+                }
+            }]
         if "FROM casa.shape WHERE slug = $1" in s:
             slug = str(parametros[0])
             info = self._shapes.get(slug)
@@ -301,6 +328,7 @@ def test_nome_ambiguo_devolve_todas_ordenadas_por_passo_e_chave() -> None:
     reg = json.loads(out.getvalue())
     _validar_esquema_v1(reg)
     assert reg["modo"] == "nome"
+    assert reg["digest"] == DIGEST_VALIDO
     assert reg["total"] == 2
     assert [(f["chave"], f["classe"], f["passo"]) for f in reg["fichas"]] == [
         ("capacidade:processos", "capacidade", 1),
@@ -331,6 +359,7 @@ def test_termo_nao_casou_grava_oplog_por_cadeira_sem_buscar_sentido(tmp_path: Pa
     reg = json.loads(out.getvalue())
     _validar_esquema_v1(reg)
     assert reg["desfecho"] == "termo-nao-casou"
+    assert reg["digest"] == DIGEST_VALIDO
     assert reg["candidatos"] and reg["candidatos"][0]["chave"] == "verbo:motor"
 
     arquivos = sorted(tmp_path.glob("ops-*.jsonl"))
@@ -570,3 +599,56 @@ def test_falha_ao_ler_universo_fechado_recusa_saida_3(release_falsa: Path) -> No
     assert rec["codigo"] == "banco-indisponivel"
     assert rec["onde"] == "universo_fechado"
     assert set(rec.keys()) >= {"codigo", "onde", "recebido", "regra", "cura", "proximo"}
+
+
+@pytest.mark.parametrize("termo", ["gestão estratégica", "motorzinho", "verbo:busca"])
+@pytest.mark.parametrize("digest_ruim", ["", None, "v1:invalido", "corrompido"])
+def test_consultar_modo_nome_digest_ausente_ou_ilegivel_recusa_saida_5(
+    termo: str,
+    digest_ruim: str | None,
+) -> None:
+    con = _ConexaoUniversoFalsa(digest=digest_ruim)
+    out, err = io.StringIO(), io.StringIO()
+    rc = BIN_BUSCA.main(
+        ["consultar", termo, "--json"],
+        saida=out,
+        erro=err,
+        abrir_retrato=lambda: con,
+        resolvedor_conceito=lambda _t: [],
+    )
+    assert rc == 5
+    assert out.getvalue() == ""
+    rec = json.loads(err.getvalue())["erro"]
+    assert rec["codigo"] == "digest-ilegivel"
+    assert rec["onde"] == "digest"
+    assert set(rec.keys()) >= {"codigo", "onde", "recebido", "regra", "cura", "proximo"}
+
+
+def test_consultar_chave_humana_exata_e_texto_modo_nome_devolvem_digest() -> None:
+    con = _ConexaoUniversoFalsa()
+    out_ex, err_ex = io.StringIO(), io.StringIO()
+    rc_ex = BIN_BUSCA.main(
+        ["consultar", "verbo:busca", "--json"],
+        saida=out_ex,
+        erro=err_ex,
+        abrir_retrato=lambda: con,
+        resolvedor_conceito=lambda _t: [],
+    )
+    assert rc_ex == 0, err_ex.getvalue()
+    reg_ex = json.loads(out_ex.getvalue())
+    _validar_esquema_v1(reg_ex)
+    assert reg_ex["modo"] == "nome"
+    assert reg_ex["digest"] == DIGEST_VALIDO
+    assert reg_ex["fichas"][0]["chave"] == "verbo:busca"
+
+    for termo in ("gestão estratégica", "motorzinho"):
+        out_txt, err_txt = io.StringIO(), io.StringIO()
+        rc_txt = BIN_BUSCA.main(
+            ["consultar", termo],
+            saida=out_txt,
+            erro=err_txt,
+            abrir_retrato=lambda: con,
+            resolvedor_conceito=lambda _t: [],
+        )
+        assert rc_txt == 0, err_txt.getvalue()
+        assert f"digest {DIGEST_VALIDO}" in out_txt.getvalue()

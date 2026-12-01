@@ -488,6 +488,7 @@ def _consultar_chave_humana_exata(
     return {
         "tipo_resultado": "nome-casou",
         "termo": termo,
+        "digest": sessao.digest_universo(),
         "fichas": [
             {
                 "chave": exata.chave,
@@ -663,6 +664,7 @@ def consultar_por_nome(
         return {
             "tipo_resultado": "nome-casou",
             "termo": termo,
+            "digest": res.digest,
             "fichas": [
                 {
                     "chave": str(ln["chave"]),
@@ -686,6 +688,8 @@ def consultar_por_nome(
         sessao, ped, termo, resolvedor_conceito=resolvedor_conceito,
     )
     if res_conceito is not None:
+        res_conceito = dict(res_conceito)
+        res_conceito["digest"] = res.digest
         return res_conceito
 
     candidatos = _buscar_candidatos_aproximados(sessao, termo)
@@ -714,6 +718,7 @@ def consultar_por_nome(
     saida_nao_casou: dict[str, Any] = {
         "tipo_resultado": "termo-nao-casou",
         "termo": termo,
+        "digest": res.digest,
         "candidatos": candidatos if candidatos else None,
         "disponiveis": disponiveis,
         "proximo": proximo_termo_nao_casou(termo, candidatos, classes_todas),

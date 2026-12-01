@@ -96,7 +96,8 @@ def _registro_base(
 
 
 def _renderizar_nao_casou(reg: Mapping[str, Any]) -> str:
-    linhas = [f"nome «{reg['termo']}» não casou · 0 fichas"]
+    dig_suf = f" · digest {reg['digest']}" if reg.get("digest") else ""
+    linhas = [f"nome «{reg['termo']}» não casou · 0 fichas{dig_suf}"]
     for ref in reg.get("referencias") or ():
         tit = f" · {ref['titulo']}" if ref.get("titulo") else ""
         linhas.append(
@@ -120,7 +121,8 @@ def _renderizar_nao_casou(reg: Mapping[str, Any]) -> str:
 
 def _renderizar_modo_nome(reg: Mapping[str, Any]) -> str:
     fichas = reg["fichas"]
-    linhas = [f"nome «{reg['termo']}» · {reg['total']} fichas"]
+    dig_suf = f" · digest {reg['digest']}" if reg.get("digest") else ""
+    linhas = [f"nome «{reg['termo']}» · {reg['total']} fichas{dig_suf}"]
     if reg["total"] == 1 and len(fichas) == 1:
         f0 = fichas[0]
         rot = f" · {f0['rotulo']}" if f0.get("rotulo") else ""
@@ -194,8 +196,10 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
     """Monta o registro único v1 para a consulta por nome (casada, condição ou `termo-nao-casou`)."""
     tipo = res_nome["tipo_resultado"]
     termo = str(res_nome["termo"])
+    digest = res_nome.get("digest")
     if tipo == "termo-nao-casou":
         reg = _registro_base(modo="nome", desfecho="termo-nao-casou", termo=termo)
+        reg["digest"] = digest
         reg["candidatos"] = res_nome.get("candidatos")
         reg["disponiveis"] = res_nome.get("disponiveis")
         refs = res_nome.get("referencias")
@@ -223,6 +227,7 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
     melhor: dict[str, Any] | None = None
     for qtd in range(1, total + 1):
         cand = _registro_base(modo="nome", termo=termo)
+        cand["digest"] = digest
         cand["total"] = total
         cand["de"] = 1
         cand["ate"] = qtd
@@ -238,6 +243,7 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
     if melhor is not None:
         return melhor
     reg_vazio = _registro_base(modo="nome", termo=termo)
+    reg_vazio["digest"] = digest
     reg_vazio["ficha"] = res_nome.get("ficha")
     return reg_vazio
 

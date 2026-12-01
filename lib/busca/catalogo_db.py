@@ -51,6 +51,13 @@ SQL_CLASSES_DISPONIVEIS = """
 SELECT DISTINCT classe FROM casa_leitura.linhagem_das_classes ORDER BY classe
 """
 
+SQL_DIGEST_UNIVERSO = """
+SELECT 'v1:' || encode(sha256(convert_to(
+         coalesce(jsonb_agg(u.chave_humana ORDER BY u.chave_humana COLLATE "C")::text, '[]'),
+         'UTF8')), 'hex') AS digest
+  FROM casa.ficha u
+"""
+
 SQL_FILHAS_DA_CLASSE = """
 SELECT DISTINCT classe_uuid::text AS uuid, classe
   FROM casa_leitura.linhagem_das_classes
@@ -553,6 +560,7 @@ class ResultadoNome:
 
     linhas: list[dict[str, Any]]
     ords_negados: frozenset[int]
+    digest: str | None = None
 
 
 def _falha_versao(detalhe: str) -> Recusa:
@@ -804,6 +812,13 @@ class SessaoLeitura:
         if todas_classes:
             self.autorizar_lote(todas_classes)
 
+        digest: str | None = None
+        for ln in brutas:
+            if "digest" in ln:
+                val = ln.get("digest")
+                digest = str(val) if val is not None else None
+                break
+
         filtradas: list[dict[str, Any]] = []
         negados: set[int] = set()
         for ord_n, grupo in sorted(por_ord.items()):
@@ -829,7 +844,18 @@ class SessaoLeitura:
                 )
             else:
                 filtradas.extend(autorizadas)
-        return ResultadoNome(filtradas, frozenset(negados))
+        return ResultadoNome(filtradas, frozenset(negados), digest=digest)
+
+    def digest_universo(self) -> str | None:
+        """Calcula o digest `v1:<sha256>` do universo de fichas no retrato atual."""
+        if hasattr(self._con, "digest_universo"):
+            val = self._con.digest_universo()
+            return str(val) if val is not None else None
+        linhas = self._con.consultar(SQL_DIGEST_UNIVERSO)
+        if not linhas:
+            return None
+        val = linhas[0].get("digest")
+        return str(val) if val is not None else None
 
     def ficha_da_chave(self, chave: str) -> Ficha | None:
         f = ficha_da_chave(self._con, chave)

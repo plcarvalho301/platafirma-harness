@@ -18,6 +18,12 @@ achadas AS (            -- cada ficha uma vez por termo, com o primeiro passo qu
     FROM pedido q JOIN nomes n ON n.norm = q.norm
    WHERE q.norm <> ''
    ORDER BY q.ord, n.ficha, n.passo
+),
+universo AS (
+  SELECT 'v1:' || encode(sha256(convert_to(
+           coalesce(jsonb_agg(u.chave_humana ORDER BY u.chave_humana COLLATE "C")::text, '[]'),
+           'UTF8')), 'hex') AS digest
+    FROM casa.ficha u
 )
 SELECT q.ord, q.norm, a.passo,
        f.chave_humana AS chave,
@@ -30,8 +36,10 @@ SELECT q.ord, q.norm, a.passo,
          nullif(btrim(ref.resumo), ''),
          nullif(btrim(c.resumo), ''),
          nullif(btrim(c.definicao), '')
-       ) AS definicao
+       ) AS definicao,
+       u.digest       AS digest
   FROM pedido q
+  CROSS JOIN universo u
   LEFT JOIN achadas a ON a.ord = q.ord
   LEFT JOIN casa.ficha f        ON f.uuid = a.ficha
   LEFT JOIN casa.shape c        ON c.uuid = f.classe
