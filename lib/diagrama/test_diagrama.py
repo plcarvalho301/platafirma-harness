@@ -32,7 +32,17 @@ from diagrama.renderizar import (
 )
 
 HARNESS_RAIZ = Path(__file__).resolve().parents[2]
-RAIZ_ESPELHO = Path(__file__).resolve().parents[4]
+
+
+def _raiz_espelho() -> Path:
+    casa = juizes.raiz_da_casa()
+    if casa.is_dir():
+        return casa
+    pais = Path(__file__).resolve().parents
+    return pais[4] if len(pais) > 4 else HARNESS_RAIZ
+
+
+RAIZ_ESPELHO = _raiz_espelho()
 BASE_SKILL = HARNESS_RAIZ / "skills" / "diagrama"
 BASE_EXEMPLOS = BASE_SKILL / "exemplo"
 TIPOS = ["alocacao", "camada", "modulo", "componente-e-conector", "fluxo"]
@@ -1080,6 +1090,11 @@ def test_recorta_gabarito_com_o_geral_e_a_secao_do_tipo():
     r = juizes.recortar_gabarito(GABARITO_FIGURA, "alocacao")
     assert "Abertura do gabarito." in r and "ITENS-GERAIS" in r and "ITENS-ALOCACAO" in r
     assert "ITENS-CAMADA" not in r and "ITENS-MODULO" not in r and "ITENS-COMPONENTE" not in r
+
+
+def test_raiz_espelho_resolve_sem_index_error_em_arvore_rasa(tmp_path, monkeypatch):
+    monkeypatch.setattr(juizes, "raiz_da_casa", lambda: tmp_path / "inexistente")
+    assert isinstance(_raiz_espelho(), Path)
 
 
 def test_gabarito_do_espelho_tem_a_secao_de_cada_tipo():

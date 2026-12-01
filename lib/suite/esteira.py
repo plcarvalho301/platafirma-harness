@@ -1246,7 +1246,7 @@ def venv_de_teste(projeto: Path) -> Path:
 
 
 RELEASE_PADRAO = Path("/opt/platafirma/current")
-FONTES_RELEASE_RO = ("casa", "harness", "porta", "leitor-escritor", "politica-acesso")
+FONTES_RELEASE_RO = ("casa", "harness", "porta", "leitor-escritor", "politica-acesso", "ui")
 
 
 def _montagens_release_ro() -> list[tuple[Path, str]]:
