@@ -68,3 +68,4 @@ testes/test_dts_1589_1598_1602_1604.py | registro/porta.yaml registro/verbos/ops
 testes/test_motor_listar_4570.py | bin/motor
 testes/test_busca_paridade_4570.py | bin/busca registro/porta.yaml registro/verbos/busca.yaml
 testes/test_verificador_producao.py | lib/verificador/** lib/topologia.py
+testes/test_dt1607_tarefas_matar_fornada.py | bin/tarefas registro/verbos/tarefas.yaml
