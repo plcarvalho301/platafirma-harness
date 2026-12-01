@@ -47,7 +47,7 @@ testes/test_dev_caminho.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/
 testes/test_dev_saneamento.py | bin/dev lib/dev/** registro/verbos/dev.yaml testes/_apoio_dev.py
 testes/test_verbo_ops.py | bin/ops bin/_ops/** registro/verbos/ops.yaml registro/porta.yaml lib/verificador/** lib/despacho/** lib/pipelines/**
 testes/test_ops_fim_variantes_4556.py | bin/ops bin/_ops/** bin/release bin/infra bin/teste registro/porta.yaml registro/verbos/** borda/borda.py lib/verificador/**
-testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/esteira_release.py bin/_lint/esteira_cobertura.py lib/verificador/tipos.py lib/verificador/executores/gabarito.py
+testes/test_gabaritos_esteira.py | bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/esteira_release.py bin/_lint/esteira_cobertura.py lib/verificador/tipos.py lib/verificador/executores/gabarito.py registro/pipelines/fontes/esteira.yaml
 testes/test_guarda_admissao.py | lib/verificador/** bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_admissao.py bin/_lint/diagrama.py testes/pipelines/guarda-admissao.yaml
 testes/test_guarda_release.py | lib/verificador/** bin/_lint/servico.py bin/_lint/esteira.py bin/_lint/esteira_release.py bin/_ops/ler-arvore-da-release.sh bin/_ops/_comum.sh testes/pipelines/guarda-release.yaml
 testes/test_guarda_promocao.py | testes/pipelines/guarda-promocao.yaml lib/suite/ lib/verificador/ lib/despacho/suite.py bin/_lint/esteira.py bin/_lint/esteira_cobertura.py bin/_lint/servico.py

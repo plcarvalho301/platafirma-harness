@@ -81,7 +81,7 @@ instrucoes:
       - id: guarda-sincronizacao
         verbo: ops
         substrato: "repositorio:{repositorio}"
-        servico: "motor:harness:suite-de-testes"
+        servico: "servico:harness:lint"
         reguas:
           - gabarito:cobertura
         args:

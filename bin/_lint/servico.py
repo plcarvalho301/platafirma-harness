@@ -450,6 +450,14 @@ class _LeitorGitReal:
             return proc.returncode == 0
         raise FonteIndisponivel(proc.stderr.strip() or "git merge-base falhou")
 
+    def base_comum(self, base: str, alvo: str) -> str | None:
+        proc = self._rodar("merge-base", base, alvo)
+        if proc.returncode == 0:
+            return proc.stdout.strip() or None
+        if proc.returncode == 1:
+            return None
+        raise FonteIndisponivel(proc.stderr.strip() or "git merge-base falhou")
+
     def arquivos_alterados(self, base: str, alvo: str) -> Sequence[str]:
         proc = self._rodar("diff", "--name-only", f"{base}..{alvo}")
         if proc.returncode != 0:
@@ -582,7 +590,9 @@ def _normalizar_veredito_valkey(reg: Mapping[str, Any]) -> dict[str, Any]:
         _, _, serv_ref, reguas_ref = _partes_chave_veredito(str(norm.get("chave") or ""))
         if reguas_ref:
             norm["regua"] = reguas_ref
-            if "cobertura" in reguas_ref.lower() and "suite-de-testes" in serv_ref.lower():
+            if "cobertura" in reguas_ref.lower() and (
+                "suite-de-testes" in serv_ref.lower() or "lint" in serv_ref.lower()
+            ):
                 norm["guarda"] = "sincronizacao"
     return norm
 

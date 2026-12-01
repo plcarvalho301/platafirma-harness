@@ -614,3 +614,157 @@ def test_alvo_incompleto_e_catraca_mal_formada_saem_1(tmp_path: Path, monkeypatc
             hoje=date(2026, 12, 30),
         )
     assert exc_cat.value.saida == 1
+
+
+def test_dt1613_ad6_usa_merge_base_quando_main_avanca(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _instalar_acervo_fixture(tmp_path, monkeypatch)
+    repo, _sha_base = _iniciar_repo(
+        tmp_path / "repo_ad6_mb",
+        {
+            "app.py": "VAL = 1\n",
+            "testes/test_app.py": (
+                "# sobre: componente:app\n"
+                "def test_ok():\n"
+                "    assert 1 == 1\n"
+            ),
+        },
+    )
+    # Ramo do card nasce na base e altera apenas app.py
+    subprocess.run(["git", "checkout", "-b", "fabrica/4503"], cwd=repo, check=True, capture_output=True)
+    sha_ramo = _commitar(repo, {"app.py": "VAL = 2\n"}, "#4503: ajusta app")
+
+    # Enquanto isso, main avança acrescentando asserções em test_app.py e novo teste
+    subprocess.run(["git", "checkout", "main"], cwd=repo, check=True, capture_output=True)
+    sha_main_avancada = _commitar(
+        repo,
+        {
+            "testes/test_app.py": (
+                "# sobre: componente:app\n"
+                "def test_ok():\n"
+                "    assert 1 == 1\n"
+                "    assert 2 == 2\n"
+            ),
+            "testes/test_outro.py": (
+                "# sobre: componente:app\n"
+                "def test_outro():\n"
+                "    assert True\n"
+            ),
+        },
+        "#4504: avanca main",
+    )
+    subprocess.run(["git", "checkout", "fabrica/4503"], cwd=repo, check=True, capture_output=True)
+
+    fich = DubleFichario(fichas={"componente:app": {"chave": "componente:app"}})
+    rast = DubleRastreador({"4503": "em-execucao"})
+    alvo = AlvoLint(
+        chave="repositorio:platafirma-harness",
+        raiz=repo,
+        familia="platafirma-harness",
+        card="4503",
+        sha=sha_ramo,
+        sha_main=sha_main_avancada,
+    )
+    vereditos = julgar(
+        ["gabarito:admissao"],
+        [alvo],
+        fichario=fich,
+        rastreador=rast,
+        git=GitFixture(repo),
+        gravador_contexto=_GravadorMemoria(),
+        hoje=date(2026, 12, 30),
+    )
+    assert vereditos[0].resultado == "sim", vereditos[0].apontamentos
+    assert not any(a.item == "AD6" for a in vereditos[0].apontamentos)
+
+    # Silenciamento real no ramo continua bloqueado por AD6
+    sha_silencio = _commitar(
+        repo,
+        {
+            "testes/test_app.py": (
+                "# sobre: componente:app\n"
+                "def test_ok():\n"
+                "    pass\n"
+            ),
+        },
+        "#4503: remove assert",
+    )
+    alvo_sil = AlvoLint(
+        chave="repositorio:platafirma-harness",
+        raiz=repo,
+        familia="platafirma-harness",
+        card="4503",
+        sha=sha_silencio,
+        sha_main=sha_main_avancada,
+    )
+    vereditos_sil = julgar(
+        ["gabarito:admissao"],
+        [alvo_sil],
+        fichario=fich,
+        rastreador=rast,
+        git=GitFixture(repo),
+        gravador_contexto=_GravadorMemoria(),
+        hoje=date(2026, 12, 30),
+    )
+    assert vereditos_sil[0].resultado == "nao"
+    assert any(a.item == "AD6" for a in vereditos_sil[0].apontamentos)
+
+
+def test_dt1612_guarda_sincronizacao_declara_lint_e_rl2_reconhece() -> None:
+    import yaml
+
+    from _lint.servico import _normalizar_veredito_valkey
+    from verificador.casamento import casar_regua
+    from verificador.tipos import PedidoVerificacao
+
+    esteira_doc = yaml.safe_load(
+        (HARNESS_ROOT / "registro" / "pipelines" / "fontes" / "esteira.yaml").read_text(encoding="utf-8")
+    )
+    guarda_sinc = next(
+        g
+        for inst in esteira_doc["instrucoes"]
+        for g in inst.get("guardas") or ()
+        if g.get("id") == "guarda-sincronizacao"
+    )
+    assert guarda_sinc["reguas"] == ["gabarito:cobertura"]
+    assert guarda_sinc["servico"] == SERVICO_LINT
+
+    class _FicharioCasamento:
+        def regua_padrao(self, _classe: str) -> str | None:
+            return None
+
+        def ler_regua(self, chave: str) -> ReguaFicha | None:
+            if chave == "gabarito:cobertura":
+                return ReguaFicha(
+                    chave="gabarito:cobertura",
+                    forma="gabarito",
+                    sobre=("componente",),
+                    contra_o_que="construcao",
+                    garantido_por=SERVICO_LINT,
+                )
+            return None
+
+        def linhagem_compativel(self, classe: str, sobre: Sequence[str]) -> bool:
+            return classe in sobre
+
+    casada = casar_regua(
+        PedidoVerificacao(
+            verbo="ops",
+            substrato="repositorio",
+            alvos=("repositorio:platafirma-harness",),
+            reguas=("gabarito:cobertura",),
+        ),
+        "repositorio",
+        _FicharioCasamento(),
+    )
+    assert casada.servico == guarda_sinc["servico"]
+
+    norm = _normalizar_veredito_valkey(
+        {
+            "chave": "repositorio:platafirma-harness@1234567|servico:harness:lint@abc|gabarito:cobertura@rev1|casa/harness",
+            "alvo": "repositorio:platafirma-harness",
+            "resultado": "sim",
+        }
+    )
+    assert norm.get("guarda") == "sincronizacao"

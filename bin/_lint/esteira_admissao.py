@@ -176,12 +176,25 @@ def commit_sem_card(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPre
     return achados
 
 
+def _base_do_ramo(ctx: ContextoGuarda) -> str:
+    """Resolve o merge-base entre `sha_main` e `sha` para isolar o diff real do ramo."""
+    if ctx.git is None or not ctx.sha_main or not ctx.sha:
+        return ctx.sha_main
+    fn = getattr(ctx.git, "base_comum", None)
+    if callable(fn):
+        comum = fn(ctx.sha_main, ctx.sha)
+        if comum:
+            return comum
+    return ctx.sha_main
+
+
 def teste_sem_ficha(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
     """AD3: arquivo coletado pelo pytest sem cabeçalho de vínculo resolvido no catálogo."""
     if ctx.fichario is None or ctx.git is None or ctx.raiz is None or not ctx.sha_main or not ctx.sha:
         return Indeterminado("fichário, git ou árvore indisponíveis")
 
-    alterados = {Path(p).as_posix() for p in ctx.git.arquivos_alterados(ctx.sha_main, ctx.sha)}
+    base_ramo = _base_do_ramo(ctx)
+    alterados = {Path(p).as_posix() for p in ctx.git.arquivos_alterados(base_ramo, ctx.sha)}
     achados: list[AchadoEsteira] = []
 
     for rel in coletar_arquivos_pytest(ctx.raiz):
@@ -195,7 +208,7 @@ def teste_sem_ficha(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPre
         if valido:
             continue
 
-        eh_legado = rel not in alterados and ctx.git.conteudo(ctx.sha_main, rel) is not None
+        eh_legado = rel not in alterados and ctx.git.conteudo(base_ramo, rel) is not None
         detalhe = (
             "arquivo de teste legado sem cabeçalho de vínculo resolvido"
             if eh_legado
@@ -286,15 +299,16 @@ def _cabecalhos_da_main(ctx: ContextoGuarda, coletados: set[str]) -> tuple[set[t
     """
     if ctx.git is None or not ctx.sha_main or not ctx.sha:
         return None
+    base_ramo = _base_do_ramo(ctx)
     tocados = {
         Path(p).as_posix()
-        for p in ctx.git.arquivos_alterados(ctx.sha_main, ctx.sha)
+        for p in ctx.git.arquivos_alterados(base_ramo, ctx.sha)
         if _eh_arquivo_pytest(Path(p).name)
     }
     pares: set[tuple[str, str | None]] = set()
     sem_cabecalho = False
     for rel in sorted(coletados | tocados):
-        texto = ctx.git.conteudo(ctx.sha_main, rel)
+        texto = ctx.git.conteudo(base_ramo, rel)
         if texto is None:
             continue
         par = _par_do_cabecalho(texto)
@@ -453,15 +467,16 @@ def teste_silenciado_calado(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Re
 
     quarentenas = _quarentenas_vigentes(ctx)
     achados: list[AchadoEsteira] = []
+    base_ramo = _base_do_ramo(ctx)
 
-    for bruto in ctx.git.arquivos_alterados(ctx.sha_main, ctx.sha):
+    for bruto in ctx.git.arquivos_alterados(base_ramo, ctx.sha):
         rel = Path(bruto).as_posix()
         if not _eh_arquivo_pytest(Path(rel).name):
             continue
         if _citado_no_card(rel, texto_card) or rel in quarentenas:
             continue
 
-        antes = ctx.git.conteudo(ctx.sha_main, rel) or ""
+        antes = ctx.git.conteudo(base_ramo, rel) or ""
         depois = ctx.git.conteudo(ctx.sha, rel)
         if depois is None and ctx.raiz is not None:
             try:
