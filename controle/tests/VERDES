@@ -71,3 +71,4 @@ testes/test_verificador_producao.py | lib/verificador/** lib/topologia.py
 testes/test_dt1607_tarefas_matar_fornada.py | bin/tarefas registro/verbos/tarefas.yaml
 testes/test_dts_1594_1596_1599_1606.py | bin/_ops/_infra_lib.sh lib/suite/esteira.py lib/verificador/tipos.py lib/verificador/executores/teste.py bin/_lint/servico.py registro/pipelines/fontes/esteira.yaml
 testes/test_dt1631_tarefas_comentar_insumo.py | bin/tarefas
+testes/test_ops_promover_lote_4590.py | bin/ops bin/_ops/promover.sh bin/_ops/_release_lib.sh bin/_release/expurgo bin/_infra/imagens lib/ops_promocao_reservas.py lib/ops_promover_lote.py lib/ops_dev_implantacao.py registro/verbos/ops.yaml

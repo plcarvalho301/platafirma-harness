@@ -78,8 +78,72 @@ _promover_despachar_pipeline() {
   ops_ato_despachar "${desp_args[@]}"
 }
 
+_promover_eh_familia_conhecida() {
+  local cand="$1"
+  [ -n "$cand" ] || return 1
+  if [ -r "$FAMILIAS" ] && jq -e --arg f "$cand" '(.familias // .) | has($f)' "$FAMILIAS" >/dev/null 2>&1; then
+    return 0
+  fi
+  [ -d "$PROD_RAIZ/$cand" ] && [ "$cand" != "current" ] && [ "$cand" != "venv" ] && [ "$cand" != "terceiros" ] && [ "$cand" != "projecoes" ]
+}
+
+_promover_eh_multi_alvo() {
+  [ "${PF_PROMOVER_LOTE_FILHO:-0}" != "1" ] || return 1
+  local -a pos=()
+  local pular_val=0 arg
+  for arg in "$@"; do
+    if [ "$pular_val" -eq 1 ]; then
+      pular_val=0
+      continue
+    fi
+    case "$arg" in
+      --etapa|--fase) return 1 ;;
+      --etapa=*|--fase=*|--sem-expurgo|--sem-reiniciar-porta) return 1 ;;
+      arvore-da-release)
+        [ "${#pos[@]}" -eq 0 ] && continue
+        pos+=("$arg")
+        ;;
+      -*) continue ;;
+      *) pos+=("$arg") ;;
+    esac
+  done
+  [ "${#pos[@]}" -ge 2 ] || return 1
+  if [ "${#pos[@]}" -eq 2 ]; then
+    local p1="${pos[0]}" p2="${pos[1]}"
+    if [[ "$p1" != *@* ]] && [[ "$p1" != release:* ]] \
+      && [[ "$p2" != *@* ]] && [[ "$p2" != release:* ]] \
+      && ! _promover_eh_familia_conhecida "$p2"; then
+      if [[ "$p2" =~ ^[0-9a-fA-F]{7,40}$ ]] \
+        || [[ "$p2" =~ ^(main|HEAD|origin/.+|v[0-9][0-9A-Za-z._-]*)$ ]]; then
+        return 1
+      fi
+    fi
+  fi
+  return 0
+}
+
 ops_ato_promover() {
   ATO_ATUAL="promover"
+  if _promover_eh_multi_alvo "$@"; then
+    local py pip_ativo=0
+    py="$(_ops_python)" || ops_recusar 3 \
+      "dependencia-sem-resposta" \
+      "ops promover" \
+      "python" \
+      "a promoção multi-alvo exige interpretador Python da release" \
+      "verifique o venv do harness ou PF_OPS_PYTHON" \
+      "ops promover --help"
+    _promover_pipeline_ativo "$@" && pip_ativo=1
+    PF_HARNESS_DIR="${PF_HARNESS_DIR:-$AQUI/..}" \
+    PF_RELEASE_RAIZ="$PROD_RAIZ" \
+    PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
+    PF_PROJECOES_DIR="$PROJECOES_DIR" \
+    PLATAFIRMA_FAMILIAS="$FAMILIAS" \
+    PF_PROMOVER_PIPELINE_ATIVO="$pip_ativo" \
+    PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" -m ops_promover_lote "$@"
+    return $?
+  fi
   if _promover_pipeline_ativo "$@"; then
     _promover_despachar_pipeline "$@"
     return $?

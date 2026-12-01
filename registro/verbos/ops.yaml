@@ -93,10 +93,11 @@ operacoes:
   - nome: promover
     ato_catalogo: despachar
     escrita: true
-    resumo: promove revisão da main até a produção atualizando o current servido
+    resumo: promove uma ou mais revisões da main ao ar (PF_PROMOCAO_PARALELO=2 em lote)
     uso:
       - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
       - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover <alvo1> <alvo2> [...] [--json] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
     flags:
       - flag: "--etapa <montar|trocar>"
         resumo: executa apenas a fatia montar ou trocar quando chamado pelo pipeline da promoção
@@ -108,7 +109,9 @@ operacoes:
         resumo: autoriza promoção quando a suíte retorna saída 5 (indeterminável)
       - flag: "--confirmar-lotes"
         resumo: confirma lotes pendentes ao promover platafirma-conhecimento
-    exemplo: "ops promover arvore-da-release release:harness:87debb6"
+      - flag: "--json"
+        resumo: emite o resultado estruturado do lote ou do pipeline em JSON
+    exemplo: "ops promover platafirma-casa platafirma-porta"
 
   - nome: subir
     ato_catalogo: despachar
