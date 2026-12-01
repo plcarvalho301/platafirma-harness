@@ -42,6 +42,8 @@ from suite.vinculo import ler_vinculo
 
 from ..tipos import (
     MOTOR_SUITE_TESTES,
+    PRAZO_PADRAO_S,
+    PRAZO_PADRAO_TESTE_S,
     SERVICO_EXECUTOR_TESTES,
     VERSAO_CONTRATO,
     AlvoVerificado,
@@ -328,15 +330,30 @@ def _repositorio_do_alvo(alvo: AlvoVerificado) -> str:
     return ""
 
 
+def _prazo_efetivo_suite(regua_chave: str, ambiente: AmbienteVerificacao) -> float:
+    """Respeita prazo explícito no ambiente; quando no padrão de 60s, aplica o teto da guarda/suíte."""
+    if ambiente.prazo_s != PRAZO_PADRAO_S:
+        return ambiente.prazo_s
+    if regua_chave in ("suite:subida", "suite:regressivo"):
+        paciencia = resolver_paciencia("subida") or 900.0
+        return max(1080.0, paciencia + 180.0)
+    if regua_chave == "suite:sincronizacao":
+        paciencia = resolver_paciencia("sincronizacao") or 300.0
+        return max(360.0, paciencia + 60.0)
+    return PRAZO_PADRAO_TESTE_S
+
+
 def _montar_opcoes_suite(
     alvo: AlvoVerificado,
     sha: str,
     ambiente: AmbienteVerificacao,
+    *,
+    regua_chave: str = "",
 ) -> OpcoesExecucaoTeste:
     return OpcoesExecucaoTeste(
         alvo=alvo.chave,
         executor_isolado=ambiente.executor_isolado,
-        prazo_s=ambiente.prazo_s,
+        prazo_s=_prazo_efetivo_suite(regua_chave, ambiente),
         ficha_confirmada=True,
         versao_alvo=sha or alvo.versao,
         gravador_contexto=ambiente.gravador_contexto,
@@ -573,7 +590,7 @@ def executar_suite_repositorio(
     raiz = _raiz_do_alvo(alvo)
     regua_chave = regua_casada.chaves[0]
     sha = (alvo.sha or alvo.versao or "").strip()
-    opcoes = _montar_opcoes_suite(alvo, sha, ambiente)
+    opcoes = _montar_opcoes_suite(alvo, sha, ambiente, regua_chave=regua_chave)
     try:
         if regua_chave == "suite:sincronizacao":
             laudo = _executar_laudo_sincronizacao(alvo, raiz, sha, opcoes, ambiente)
@@ -659,7 +676,7 @@ def _executar_suite(
             regua_casada.chaves,
             raiz,
             alvo=alvo.chave,
-            prazo_s=ambiente.prazo_s,
+            prazo_s=_prazo_efetivo_suite("", ambiente),
         )
     except ErroLaudoSuite as exc:
         recusa = Recusa(
@@ -702,7 +719,7 @@ def executar_teste(
         return _executar_suite(regua_casada, alvos, ambiente)
 
     regua = regua_casada.reguas[0]
-    fim = time.monotonic() + ambiente.prazo_s
+    fim = time.monotonic() + _prazo_efetivo_suite(regua.chave, ambiente)
     itens: list[VereditoItem] = []
 
     for alvo in alvos:

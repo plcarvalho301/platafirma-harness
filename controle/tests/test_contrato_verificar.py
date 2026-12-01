@@ -1460,3 +1460,20 @@ def test_dt1626_gabarito_ontologia_com_usa_recusa_alvo_fora_de_shape(monkeypatch
     assert stderr_ok == ""
     assert json.loads(stdout_ok)["veredito"]["resultado"] == "sim"
     assert chamadas_olaria == ["shape:politica"]
+
+
+def test_dt1628_suite_subida_e_teste_respeitam_orcamento_da_guarda_no_ambiente_padrao():
+    """DT #1628: no ambiente padrão (prazo_s=60s), suite:subida usa o teto da guarda (1080s) e não 60s."""
+    from verificador.executores.teste import _prazo_efetivo_suite
+    from verificador.tipos import PRAZO_PADRAO_TESTE_S
+
+    amb_padrao = AmbienteVerificacao()
+    assert _prazo_efetivo_suite("suite:subida", amb_padrao) == 1080.0
+    assert _prazo_efetivo_suite("suite:sincronizacao", amb_padrao) == 360.0
+    assert _prazo_efetivo_suite("suite:regressivo", amb_padrao) == 1080.0
+    assert _prazo_efetivo_suite("teste:verbo-lint", amb_padrao) == PRAZO_PADRAO_TESTE_S
+
+    # Prazo explícito menor ou maior continua sendo obedecido à risca
+    amb_curto = AmbienteVerificacao(prazo_s=12.5)
+    assert _prazo_efetivo_suite("suite:subida", amb_curto) == 12.5
+    assert _prazo_efetivo_suite("teste:verbo-lint", amb_curto) == 12.5

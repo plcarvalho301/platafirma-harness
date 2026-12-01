@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 VERSAO_CONTRATO = 1
+PRAZO_PADRAO_S = 60.0
+PRAZO_PADRAO_TESTE_S = 300.0
 SERVICO_LINT = "servico:harness:lint"
 SERVICO_OLARIA = "olaria:olaria"
 CHAVE_GABARITO_ONTOLOGIA = "gabarito:framework-da-ontologia"
