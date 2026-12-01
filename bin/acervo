@@ -4,15 +4,14 @@
 # dono: dados
 # classe: B
 # use para: incorporar item, «põe essa obra no acervo», «ingere o repo de docs»; classificar item, «cataloga essa obra», «de que domínio ela é?»; definir e relacionar conceitos no tesauro, «o que é o conceito X?», «como X se liga a Y?»; selar impressão, pôr item em serviço, retirar e restaurar item; publicar página de wiki
-# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), extrato (leitura, acervo), exportar (escrita, acervo), psql (escrita, acervo), balde (escrita, acervo), criar (escrita, tesauro), trocar (escrita, tesauro), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, tesauro)
+# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), extrato (leitura, acervo), exportar (escrita, acervo), balde (escrita, acervo), criar (escrita, tesauro), trocar (escrita, tesauro), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, tesauro)
 # forma: texto
-# poda: cosmetica@psql
 # le: pipeline=repo,acervo.obra
-# le: ler=acervo.casa,acervo.obra,acervo.registro,repo
-# le: listar=acervo.casa,acervo.obra,acervo.registro,repo,arquivo-local
+# le: ler=acervo.obra,acervo.registro,repo
+# le: listar=acervo.obra,acervo.registro,repo,arquivo-local
 # le: escrever=nada
 # le: ingerir=repo
-# le: curar=acervo.obra,acervo.casa
+# le: curar=acervo.obra
 # le: catalogar=acervo.obra
 # le: definir=acervo.obra
 # le: relacionar=acervo.obra
@@ -27,12 +26,11 @@
 # le: converter=acervo.obra,minio
 # le: recolher=acervo.obra,minio
 # le: repor=acervo.obra,minio
-# le: retirar=acervo.obra,acervo.casa
-# le: restaurar=acervo.obra,acervo.casa
+# le: retirar=acervo.obra
+# le: restaurar=acervo.obra
 # le: apagar=acervo.obra,minio
 # le: extrato=acervo.*
 # le: exportar=acervo.*,repo
-# le: psql=acervo.*
 # le: balde=acervo.*,minio
 # le: criar=acervo.obra
 # le: trocar=acervo.obra
@@ -43,9 +41,9 @@
 # escreve: pipeline=acervo.obra,acervo.registro,motor
 # escreve: ler=nada
 # escreve: listar=acervo.obra
-# escreve: escrever=acervo.casa
-# escreve: ingerir=acervo.casa,acervo.obra,acervo.registro,motor,repo
-# escreve: curar=acervo.obra,acervo.casa,arquivo-local
+# escreve: escrever=wiki
+# escreve: ingerir=acervo.obra,acervo.registro,motor,repo
+# escreve: curar=acervo.obra,arquivo-local
 # escreve: catalogar=acervo.obra
 # escreve: definir=acervo.obra
 # escreve: relacionar=acervo.obra
@@ -60,12 +58,11 @@
 # escreve: converter=arquivo-local
 # escreve: recolher=minio
 # escreve: repor=minio
-# escreve: retirar=acervo.obra,acervo.casa,motor,repo
-# escreve: restaurar=acervo.obra,acervo.casa,repo
+# escreve: retirar=acervo.obra,motor,repo
+# escreve: restaurar=acervo.obra,repo
 # escreve: apagar=acervo.obra,motor,minio
 # escreve: extrato=arquivo-local
 # escreve: exportar=repo
-# escreve: psql=acervo.*
 # escreve: balde=acervo.obra,minio
 # escreve: criar=acervo.obra
 # escreve: trocar=acervo.obra
@@ -82,7 +79,7 @@
 # capacidade-ato: ler=leitura
 # capacidade-ato: listar=descoberta
 # consome: motor_acervo_rest, rag_extractor_pg
-# ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] (ingerir casa le o suporte platafirma-casa pelo sha no espelho bare <instancia>/var/acervo/suporte/platafirma-casa.git, com a credencial da conta; nunca release, nunca clone de bancada; ler/listar casa so leem o origin/main ja buscado dele, para o campo servido), PF_SUPORTE_ESPELHO (opcional, override do espelho), PF_SUPORTE_URL[=https://github.com/plcarvalho301/platafirma-casa.git] (opcional, forge do suporte), RAG_API_BASE (opcional, url do motor), RAG_API_TOKEN (opcional, auth do motor), MOTOR_ACERVO_URL e RAG_API_URL (opcionais, url do motor; valem mais que RAG_API_BASE; a ficha as le nesta ordem), PF_CADEIRA e PF_CONTA (opcionais, o autor de `ingerir biblioteca ficha`; --autor vale mais), PF_SUJEITO e PF_SESSAO (opcionais, so assinam a varredura de `balde varrer`), DOCKER_HOST (opcional; o padrao e o socket do usuario, de onde `balde varrer` le a credencial do MinIO e fala com o rag-extractor-pg)
+# ambiente: PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_BUSCA_BIN (opcional, caminho do leitor único busca), RAG_API_BASE (opcional, url do motor), RAG_API_TOKEN (opcional, auth do motor), MOTOR_ACERVO_URL e RAG_API_URL (opcionais, url do motor; valem mais que RAG_API_BASE; a ficha as le nesta ordem), PF_CADEIRA e PF_CONTA (opcionais, o autor de `ingerir biblioteca ficha`; --autor vale mais), PF_SUJEITO e PF_SESSAO (opcionais, so assinam a varredura de `balde varrer`), DOCKER_HOST (opcional; o padrao e o socket do usuario, de onde `balde varrer` le a credencial do MinIO e fala com o rag-extractor-pg)
 # depende: docker, git, psql
 # substitui: situacao, escada, descobrir, bancada
 #
@@ -129,19 +126,15 @@ uso (gramatica — acervo <ato> <particao> <entidade> [seletor]):
                   --guardar grava em acervo.retrato e acervo.retrato_obra (banco rag), a linha de base do gate
   acervo escrever <particao> <entidade> <seletor>
   acervo ingerir  <particao> <raiz> [--apply]
-  acervo ler      casa <especie> <chave> [--linhas <faixa>] [--offset <bytes>] [--inteiro]   pela chave
+  acervo ler      casa <classe> <chave> [--linhas <faixa>] [--offset <bytes>] [--inteiro]   delega ao leitor único (busca)
   acervo ler      casa|biblioteca secao <secao_id> [<secao_id> ...] [--json]
                   o texto da secao pelo endereco que a busca devolve (motor ... --texto nenhum)
-  acervo ler      casa citacao <especie> <chave> [--secao <§>] [--json]  ·  biblioteca citacao <obra> [--json]
+  acervo ler      biblioteca citacao <obra> [--json]
                   o referente na forma autorizada, primeira parte da linha de Fontes (#3408 comentário #2085)
-  acervo listar   casa [<especie>] [--todas]          sem especie: o catalogo (projecao, regime, contagem)
-  acervo listar   casa [<especie>] --sobre <classe> <chave>   a documentacao de uma entidade
-  acervo listar   casa ferramental --retrato [--json]   o retrato do dicionario de rotulos: rotulo, volta e
-                  atalho de cada ato e o sha do registro (JSON)
+  acervo listar   casa [<classe>]                     delega ao leitor único (busca)
   acervo listar   casa topologia [<stack>] [--completo] [--json]   projeção de stacks (política 0012)
   acervo listar   casa topologia <stack> --rotas|--acessos    ingress/gate da stack
                   (sucessora de \`deploy <stack> rotas|acessos\`; segredos: \`seg segredo exigidos\`)
-  acervo ingerir  casa platafirma-casa[@<rev>] [--apply]      o suporte, pelo sha
   acervo ingerir  biblioteca ficha <obra> | --sem-ficha [--apply] [--paralelo <n>] [--limite <n>] [--autor <slug>]
                   le o arquivo nos bytes e grava a ficha (cliente de POST /acervo/obras/{id}/ficha/releitura, #3305);
                   plano sem --apply; --sem-ficha pega as obras nao retiradas com arquivo e sem ficha
@@ -221,8 +214,7 @@ uso (gramatica — acervo <ato> <particao> <entidade> [seletor]):
   acervo restaurar     casa revisao <revid>... --motivo <m> [--apply]   devolve ao historico
   acervo extrato  --todas [dest]
   acervo exportar [--bancada <chave>] regera ontologia/acervo/*.jsonl e vocabulario.json na bancada
-  (medir, gerar e gerador sairam com as shapes, #4313: a ontologia da casa se le e se muda pelo verbo ontologia)
-  acervo psql     [--banco <banco>]    <SQL por stdin>  (bancos de registro/bancos.json, leitura por analise_leitura)
+  (medir, gerar, gerador e psql sairam: a casa se le em busca, se muda em casa e consultas de banco vao em analise)
   acervo balde    listar|ler|copiar|mover|apagar <bucket|sha256> [...] [--apply]
   acervo balde    varrer <bucket> [--limite <n>] [--retomar] [--prefixo <p>] [--teto-s <n>] [--json]
                   SO LEITURA, um objeto por vez: le cada objeto do balde e compara o sha256 do conteudo com a chave
@@ -263,6 +255,40 @@ done
 # shellcheck source=../lib/ajuda/servir.sh
 . "$ATOS/../../lib/ajuda/servir.sh"
 
+RAIZ_HARNESS="$(cd "$ATOS/../.." && pwd)"
+BIN_BUSCA="${PF_BUSCA_BIN:-$RAIZ_HARNESS/bin/busca}"
+
+_recusar_json() {
+  local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="$7"
+  local py
+  py="$(_pf_ajuda_python)" || exit $?
+  PYTHONPATH="$RAIZ_HARNESS/lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - \
+    "$saida" "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" <<'PY'
+import sys
+from cliente_io.recusa import Recusa, escrever_lista
+
+saida = int(sys.argv[1])
+codigo, onde, recebido, regra, cura, proximo = sys.argv[2:8]
+sys.exit(escrever_lista([Recusa(
+    saida=saida,
+    codigo=codigo,
+    onde=onde,
+    recebido=recebido,
+    regra=regra,
+    cura=cura,
+    proximo=proximo,
+)]))
+PY
+}
+
+_exec_busca() {
+  if [ ! -x "$BIN_BUSCA" ]; then
+    _recusar_json 3 "dependencia-indisponivel" "acervo" "$*" "politica:0012 (4268.r5)" \
+      "leitor único ($BIN_BUSCA) indisponível" "busca --help"
+  fi
+  exec "$BIN_BUSCA" "$@"
+}
+
 ajuda_atender_se_pedida acervo "$@"
 
 ATO="$1"; shift
@@ -296,60 +322,52 @@ conforme() {
        echo "  $SPEC" >&2; exit 2 ;;
   esac
   if [ $# -lt 2 ]; then
-    # `listar casa` sem especie e o catalogo das especies de casa
-    [ "$ato:$particao" = "listar:casa" ] && exec "$ATOS/casa" listar
+    # `listar casa` sem classe delega ao leitor único (`busca listar shape`)
+    [ "$ato:$particao" = "listar:casa" ] && _exec_busca listar shape
     echo "acervo $ato $particao: falta a entidade." >&2; echo "  $SPEC" >&2; exit 2
   fi
   shift 2
   case "$ato:$particao:$entidade" in
-    # --- casa: wiki, adr, golden records ---
+    # --- casa: wiki (MediaWiki), projeção de stack e delegação ao leitor único (busca) ---
     ler:casa:pagina)        exec "$ATOS/wiki" ler "$@" ;;
-    # ADR vive em acervo.casa (especie 'adr') como qualquer especie da tabela: cai no ramo
-    # generico `ler:casa:*` abaixo, que le a chave via _acervo/casa. O sub-ato
-    # _acervo/adr, que varria o repo por caminho, esta MORTO (`acervo adr` proscrito).
-    ler:casa:ferramental)   exec "$ATOS/ferramenta" "$@" ;;
+    ler:casa:ferramental)
+        _recusar_json 2 "ato-retirado" "acervo ler casa ferramental" "$*" \
+          "verbo:acervo §O que sai do verbo (4268.r5)" \
+          "ferramental saiu do acervo; leia o verbo pelo leitor único" \
+          "busca ler verbo:<slug>" ;;
     ler:casa:stack)         exec "$ATOS/stack" ver "$@" ;;
     ler:casa:cargo)         exec "$ATOS/wiki" cargo "$@" ;;
-    # o texto da seção pelo endereço que a busca devolve: o motor
-    # acha o secao_id, o acervo entrega o texto. Antes do ramo generico `ler:casa:*`.
     ler:casa:secao|ler:biblioteca:secao) exec python3 "$ATOS/secao" "$particao" "$@" ;;
-    # o referente na forma autorizada, primeira parte da linha de Fontes (decisão do dono de
-    # 11/10/2026, #3408 comentário #2085). Antes do ramo generico `ler:casa:*`.
     ler:casa:citacao|ler:biblioteca:citacao) exec python3 "$ATOS/citacao" "$particao" "$@" ;;
-    # a forma do texto de uma classe saiu (#4313): lê-se no busca (`busca ler shape:<slug>`).
     ler:casa:forma)
-        echo "acervo ler casa forma: o sub-ato saiu (#4313); a forma de uma classe é \`busca ler shape:<slug>\`." >&2
-        exit 2 ;;
+        _recusar_json 2 "ato-retirado" "acervo ler casa forma" "$*" \
+          "verbo:acervo §O que sai do verbo (#4313)" \
+          "o sub-ato saiu (#4313); a forma de uma classe se lê no leitor único" \
+          "busca ler shape:<slug>" ;;
     listar:casa:pagina)     exec "$ATOS/wiki" listar "$@" ;;
-    # o retrato do dicionario de rotulos: JSON com rotulo, volta e atalho de
-    # cada ato e o sha do registro; guardado em platafirma-ui. Antes do ramo de listar.
     listar:casa:ferramental)
-        case " $* " in
-          *" --retrato "*) exec python3 "$ATOS/ferramental-retrato" "$@" ;;
-        esac
-        exec "$ATOS/listar" ferramental "$@" ;;
-    # topologia (projeção de stacks, política 0012): forma conforme da porta de `deploy <stack>
-    # rotas|acessos|segredos`; `_acervo/listar` trata --rotas/--acessos/
-    # --completo e o [<stack>] opcional.
+        _recusar_json 2 "ato-retirado" "acervo listar casa ferramental" "$*" \
+          "verbo:acervo §O que sai do verbo (4268.r5)" \
+          "ferramental saiu do acervo; liste os verbos pelo leitor único" \
+          "busca listar verbo" ;;
     listar:casa:topologia)  exec "$ATOS/listar" topologia "$@" ;;
     escrever:casa:pagina)   exec "$ATOS/wiki" editar "$@" ;;
     escrever:casa:arquivo)  exec "$ATOS/wiki" subir "$@" ;;
-    escrever:casa:ferramental) exec "$ATOS/registrar" "$@" ;;
-    escrever:casa:stack)
-        case "${1:-}" in
-          --rm) shift; exec "$ATOS/stack" rm "$@" ;;
-          *)    exec "$ATOS/stack" import "$@" ;;
-        esac ;;
     escrever:casa:*)
-        echo "acervo escrever casa $entidade: $entidade nasce em git, não se escreve no acervo. Caminho: write_file na bancada de platafirma-casa → PR → merge em main. escrever grava só: pagina, arquivo, ferramental, stack." >&2
-        exit 2 ;;
+        _recusar_json 2 "ato-retirado" "acervo escrever casa $entidade" "escrever casa $entidade $*" \
+          "verbo:acervo §O que sai do verbo (4268.r5)" \
+          "objetos da casa se gravam pelo escritor único (casa); escrever no acervo grava só página e arquivo da wiki" \
+          "casa criar $entidade:<chave>" ;;
     escrever:biblioteca:*)
-        echo "acervo escrever biblioteca: obra nasce fora e entra por acervo ingerir biblioteca <raiz>, nunca por escrever." >&2
-        exit 2 ;;
-    # --- casa: raiz de entidades saiu (#4313): a lista de classes é `busca listar shape` ---
+        _recusar_json 2 "ato-retirado" "acervo escrever biblioteca" "$entidade $*" \
+          "verbo:acervo §escrever" \
+          "obra nasce fora e entra por acervo ingerir biblioteca <raiz>, nunca por escrever" \
+          "acervo ingerir biblioteca <raiz>" ;;
     listar:casa:entidade|ler:casa:entidade)
-        echo "acervo $ato casa entidade: o ato saiu (#4313); a lista de classes é \`busca listar shape\`." >&2
-        exit 2 ;;
+        _recusar_json 2 "ato-retirado" "acervo $ato casa entidade" "$*" \
+          "verbo:acervo §O que sai do verbo (#4313)" \
+          "o ato saiu (#4313); a lista de classes está no leitor único" \
+          "busca listar shape" ;;
     # --- biblioteca (cabeçada pela tabela acervo.obra): conceito, objeto, bancada, obra ---
     listar:biblioteca:obra)       exec "$ATOS/listar" obra "$@" ;;
     listar:biblioteca:metodos)    exec "$ATOS/listar" obra metodos "$@" ;;
@@ -410,9 +428,10 @@ conforme() {
                             forma_velha_retirar "$entidade" "$@"
                             exec "$ATOS/curar" obra "$entidade" "$@" ;;
     curar:casa:alias)
-        echo "acervo curar casa alias: removido — apelidos da casa vivem em casa.nome." >&2
-        echo "  Para registrar apelido ou variante de ficha, use \`ontologia nomes abrir <termo> <chave> <origem>\`." >&2
-        exit 2 ;;
+        _recusar_json 2 "ato-retirado" "acervo curar casa alias" "$*" \
+          "verbo:acervo §O que sai do verbo" \
+          "apelidos da casa vivem em casa.nome; use casa nomes" \
+          "casa nomes abrir <termo> <chave> <origem>" ;;
     # revisao antiga de pagina da wiki fora do historico publico (revisiondelete)
     curar:casa:revisao)     avisa "acervo curar casa revisao" "acervo retirar casa revisao <revid>" "gramatica"
                             exec "$ATOS/wiki" ocultar-revisao "$@" ;;
@@ -424,10 +443,7 @@ conforme() {
                               exec python3 "$ATOS/ficha" ingerir "$@" ;;
     # --- ingerir por particao ---
     # Biblioteca e registro seguem no cliente de obra (objeto-por-sha, MinIO, OCR, bancada).
-    # Casa NAO: doc de casa e texto de git — identidade (repo,path), corpo no payload, sem
-    # objeto e sem OCR — e o servidor separa os dois caminhos desde o #3027
-    # (POST /acervo/casa/lotes). Deixar casa cair aqui SUBIA o .md da casa ao MinIO e criava
-    # uma OBRA no lugar de uma linha em acervo.casa: falha silenciosa, que e pior que recusa.
+    # A partição casa entra exclusivamente pelo escritor único (casa).
     ingerir:biblioteca:*|ingerir:registro:*)
         if [[ "$entidade" == --* ]]; then
             exec "$ATOS/../ingerir" "$entidade" "$@"
@@ -435,17 +451,26 @@ conforme() {
             exec "$ATOS/../ingerir" --lote "$entidade" "$@"
         fi ;;
     ingerir:casa:*)
-        echo "acervo ingerir casa: removido (#4425) — a partição casa saiu do motor." >&2
-        echo "  Para consultar e ler documentos da casa, use \`busca consultar\` e \`busca ler\`." >&2
-        exit 2 ;;
-    # --- casa generico: especies que vivem na TABELA acervo.casa ---
-    # As entidades com fonte propria (pagina, ferramental, stack, cargo, entidade) ja foram
-    # capturadas acima. O que sobra em ler/listar casa <especie> vai ao sub-ato casa,
-    # que valida a especie contra acervo.especie_tipo e le de acervo.casa PELA CHAVE
-    # `listar casa --sobre <classe>
-    # <chave>` chega aqui com --sobre no lugar da especie, e o sub-ato o trata.
-    ler:casa:*)             exec "$ATOS/casa" ler "$entidade" "$@" ;;
-    listar:casa:*)          exec "$ATOS/casa" listar "$entidade" "$@" ;;
+        _recusar_json 2 "ato-retirado" "acervo ingerir casa" "$entidade $*" \
+          "verbo:acervo §O que sai do verbo (4268.r5)" \
+          "a partição casa saiu do motor; grave pelo escritor único (casa) e leia por busca" \
+          "busca listar" ;;
+    # --- casa generico: delega exclusivamente ao leitor único (busca), sem acesso direto ---
+    ler:casa:*)
+        if [ $# -lt 1 ]; then
+          _recusar_json 2 "argumento-faltando" "acervo ler casa $entidade" "ler casa $entidade" \
+            "verbo:acervo §ler" "falta a chave do objeto a ler" "busca ler $entidade:<chave>"
+        fi
+        _chave="$1"; shift
+        if [[ "$_chave" != "${entidade}:"* ]]; then
+          _chave="${entidade}:${_chave}"
+        fi
+        _exec_busca ler "$_chave" "$@" ;;
+    listar:casa:*)
+        if [ "$entidade" = "--sobre" ]; then
+          _exec_busca consultar --ligacao "sobre=${1:-}:${2:-}"
+        fi
+        _exec_busca listar "$entidade" "$@" ;;
     *) echo "acervo $ato $particao $entidade: combinacao nao servida." >&2
        echo "  entidades de $particao e formas validas: $SPEC" >&2; exit 2 ;;
   esac
@@ -661,22 +686,18 @@ case "$ATO" in
   espelhar|recortar|promover|julgar|converter) transcrever "$ATO" "$@" ;;
   retirar|restaurar|apagar|recolher|repor) retirada "$ATO" "$@" ;;
 
-  # resolver: ato extinto. Traduzia
-  # nome em uuid, so conhecia a serie arq e dava negativa falsa em documento servido. A
-  # biblioteca _acervo/_identidade fica (curar alias, conferir capacidade); o ato nao volta.
   resolver)
-    echo "acervo resolver: ato extinto: confirmar documento é \`acervo ler casa <espécie> <chave>\`; listar uma espécie é \`acervo listar casa <espécie>\`." >&2
-    echo "  $SPEC" >&2
-    exit 2 ;;
+    _recusar_json 2 "ato-retirado" "acervo resolver" "$*" \
+      "verbo:acervo §O que sai do verbo (#3259)" \
+      "acervo resolver: ato extinto; leia e liste objetos da casa pelo leitor único" \
+      "busca ler <classe>:<chave>" ;;
 
-  # listar/ler com alvo `entidade` SEM particao explicita: atalho para a raiz.
-  # `listar entidade [--especie|--dona]` e a forma que a ordem de 0108 pediu; a
-  # conforme e `listar casa entidade`, roteada no conforme() acima. Aqui capturamos
-  # o atalho antes de conforme() tratar `entidade` como nome de particao (e recusar).
   ler)
     if [ "${1:-}" = "entidade" ]; then
-      echo "acervo ler entidade: o ato saiu (#4313); a lista de classes é \`busca listar shape\`." >&2
-      exit 2
+      _recusar_json 2 "ato-retirado" "acervo ler entidade" "$*" \
+        "verbo:acervo §O que sai do verbo (#4313)" \
+        "o ato saiu (#4313); a lista de classes está no leitor único" \
+        "busca listar shape"
     fi
     case "${1:-}" in
       conceito|conceitos|indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" ler "$@" ;;
@@ -685,8 +706,10 @@ case "$ATO" in
 
   listar)
     if [ "${1:-}" = "entidade" ]; then
-      echo "acervo listar entidade: o ato saiu (#4313); a lista de classes é \`busca listar shape\`." >&2
-      exit 2
+      _recusar_json 2 "ato-retirado" "acervo listar entidade" "$*" \
+        "verbo:acervo §O que sai do verbo (#4313)" \
+        "o ato saiu (#4313); a lista de classes está no leitor único" \
+        "busca listar shape"
     fi
     case "${1:-}" in
       indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" listar "$@" ;;
@@ -756,14 +779,12 @@ case "$ATO" in
   # exportar: a cadeia derivada do vocabulario (export -> vocabulario.json) na bancada da
   # sessao. Contrato do export e de dados; o ato so expoe (pedido 20260922T220127-dados).
   exportar)        exec python3 "$ATOS/exportar" "$@" ;;
-  # medir, gerar e gerador sairam com as shapes, o gerador e a medida (#4313): so a Olaria muda a ontologia.
   medir|gerar|gerador)
-    echo "acervo $ATO: o ato saiu (#4313). A ontologia da casa se le e se muda pelo verbo ontologia (a Olaria): ontologia --help; para conferir o que esta gravado, conferir ontologia <estrato:slug|capacidade:slug|classe>." >&2
-    exit 2 ;;
-  # balde: braco do curador sobre o store MinIO (#3126, pedido 20260922T180117-dados) --
-  # listar/ler/copiar/mover/apagar objeto de bucket, plano seco por padrao e --apply pra gravar.
-  # `balde varrer` (#3468): a varredura le os bytes do MinIO por boto3, que so o venv acervo da release tem
-  # (como `ler biblioteca objeto`); os demais atos do balde seguem no cliente fino da rota do motor.
+    _recusar_json 2 "ato-retirado" "acervo $ATO" "$*" \
+      "verbo:acervo §O que sai do verbo (#4313)" \
+      "acervo $ATO: ato removido (#4313); a ontologia da casa se muda pelo verbo casa" \
+      "casa --help" ;;
+  # balde: braco do curador sobre o store MinIO (#3126, pedido 20260922T180117-dados)
   balde)
     if [ "${1:-}" = "varrer" ]; then
       shift
@@ -771,39 +792,34 @@ case "$ATO" in
     fi
     exec python3 "$ATOS/balde" "$@" ;;
   psql)
-    case "${1:-}" in
-      --banco|--sql) ;;
-      "") ;;
-      -h|--help|ajuda) ;;
-      rag|motor|casa|analise|sessao|rastreador|eventos|identidade|keycloak|mdm_rh) avisa "acervo psql <banco>" "acervo psql --banco <banco>" ;;
-      *) ;;
-    esac
-    exec bash "$ATOS/psql" "$@" ;;
-  # consultar saiu: o schema casa antigo, que as perguntas liam, foi
-  # apagado no #4211, e a rota so devolvia erro de SQL. Recusa com o caminho que responde, como o adr.
+    _recusar_json 2 "ato-retirado" "acervo psql" "$*" \
+      "verbo:acervo §O que sai do verbo" \
+      "acervo psql saiu; consulte bancos declarados pelo verbo analise" \
+      "analise bancos" ;;
   consultar)
-    echo "acervo consultar: ato removido; o schema casa que ele lia foi apagado." >&2
-    echo "  onde mora e o documento de uma entidade estao na shape dela, via verbo busca:" >&2
-    echo "  busca ler shape:<slug>" >&2
-    echo "  a lista das entidades: busca listar shape" >&2
-    exit 2 ;;
-
-  # formas VIGENTES/DEPRECADAS com implementacao: avisam uma vez por sessao e delegam
-  registrar)       avisa "acervo registrar <verbo>" "acervo escrever casa ferramental <verbo>"
-                   exec "$ATOS/registrar" "$@" ;;
-  stack)           avisa "acervo stack <ato>" "acervo ler/escrever casa stack"
+    _recusar_json 2 "ato-retirado" "acervo consultar" "$*" \
+      "verbo:acervo §O que sai do verbo (#4211)" \
+      "acervo consultar: ato removido; leia a shape em busca ler shape:<slug> e liste com busca listar shape" \
+      "busca ler shape:<slug>" ;;
+  registrar)
+    _recusar_json 2 "ato-retirado" "acervo registrar" "$*" \
+      "verbo:acervo §O que sai do verbo (4268.r5)" \
+      "ferramental saiu do acervo; consulte verbos pelo leitor único" \
+      "busca listar verbo" ;;
+  stack)           avisa "acervo stack <ato>" "acervo ler casa stack"
                    exec "$ATOS/stack"   "$@" ;;
-  ferramenta)      avisa "acervo ferramenta <nome>" "acervo ler casa ferramental <nome>"
-                   exec "$ATOS/ferramenta" "$@" ;;
+  ferramenta)
+    _recusar_json 2 "ato-retirado" "acervo ferramenta" "$*" \
+      "verbo:acervo §O que sai do verbo (4268.r5)" \
+      "ferramental saiu do acervo; leia o verbo pelo leitor único" \
+      "busca ler verbo:<slug>" ;;
   wiki)            avisa "acervo wiki <ato>" "acervo ler/listar/escrever casa pagina|arquivo|cargo"
                    exec "$ATOS/wiki"    "$@" ;;
-
-  # `acervo adr` esta proscrito e o atalho supunha a serie arq para numero nu:
-  # recusa com a forma certa.
   adr)
-    echo "acervo adr: ato deprecado e removido. Use \`acervo ler casa adr <chave>\` ou \`acervo listar casa adr\`." >&2
-    echo "  $SPEC" >&2
-    exit 2 ;;
+    _recusar_json 2 "ato-retirado" "acervo adr" "$*" \
+      "verbo:acervo §O que sai do verbo" \
+      "acervo adr: ato deprecado e removido; leia ADRs pelo leitor único" \
+      "busca ler adr:<chave>" ;;
 
   -h|--help|ajuda) ajuda_atender_se_pedida acervo --help ;;
   *)               ajuda_recusar_ato acervo "$ATO" ;;

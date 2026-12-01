@@ -1,77 +1,128 @@
 # componente: componente:verbo-acervo
-"""Prova de que `acervo ler casa` lê a casa nova da release no ar, nunca da bancada (DT 963)."""
+"""Provas de remoção do acesso direto à casa em bin/acervo e bin/_acervo/ (4268.r5, política 0012)."""
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import json
+import os
+import re
+import stat
+import subprocess
+import sys
 from pathlib import Path
 
+import yaml
+
 RAIZ = Path(__file__).resolve().parents[1]
+BIN_ACERVO = RAIZ / "bin" / "acervo"
+BIN_STACK = RAIZ / "bin" / "_acervo" / "stack"
+
+_PROIBIDO_CASA = re.compile(r"acervo\.casa|acervo\.ferramental|acervo\.entidade|platafirma-casa")
 
 
-def _carregar_casa(nome: str):
-    caminho = RAIZ / "bin" / "_acervo" / "casa"
-    loader = importlib.machinery.SourceFileLoader(nome, str(caminho))
-    spec = importlib.util.spec_from_loader(nome, loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+def _criar_busca_stub(tmp_path: Path, corpo: str) -> Path:
+    stub = tmp_path / "busca-stub"
+    stub.write_text(f"#!{sys.executable}\n{corpo}", encoding="utf-8")
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    return stub
 
 
-def test_dt963_casa_nova_le_da_release_e_ignora_bancada(tmp_path: Path, monkeypatch, capsys) -> None:
-    casa = _carregar_casa("_acervo_casa_dt963_release")
-
-    release_dir = tmp_path / "release"
-    doc_release = release_dir / "casa" / "instancias" / "controle-de-seguranca" / "borda-da-porta.md"
-    doc_release.parent.mkdir(parents=True)
-    doc_release.write_text("# Borda da porta\n\nTexto novo da release no ar (faces-da-borda.yaml).\n", encoding="utf-8")
-
-    bancada_dir = tmp_path / "bancada"
-    doc_bancada = bancada_dir / "platafirma-casa" / "instancias" / "controle-de-seguranca" / "borda-da-porta.md"
-    doc_bancada.parent.mkdir(parents=True)
-    doc_bancada.write_text("# Borda da porta\n\nTexto antigo da bancada.\n", encoding="utf-8")
-
-    monkeypatch.delenv("PF_CASA_ESPELHO", raising=False)
-    monkeypatch.delenv("PF_CASA_RAIZ", raising=False)
-    monkeypatch.setenv("PLATAFIRMA_RELEASE", str(release_dir))
-    monkeypatch.setenv("PLATAFIRMA_BANCADA", str(bancada_dir))
-    monkeypatch.setattr(casa, "_q", lambda sql, alvo="consulta", falhar=True: None)
-
-    rc = casa.ler("controle-de-seguranca", "borda-da-porta", True, cru=True)
-    assert rc == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["repo"] == "platafirma-casa"
-    assert payload["path"] == "instancias/controle-de-seguranca/borda-da-porta.md"
-    assert "faces-da-borda.yaml" in payload["corpo"]
-    assert "Texto antigo da bancada" not in payload["corpo"]
+def test_zero_acesso_direto_a_casa_em_bin_acervo() -> None:
+    """Zero referências a acervo.casa, acervo.ferramental*, acervo.entidade* ou platafirma-casa em bin/acervo*."""
+    alvos = [BIN_ACERVO, *(p for p in (RAIZ / "bin" / "_acervo").rglob("*") if p.is_file() and "__pycache__" not in p.parts)]
+    achados: list[str] = []
+    for arq in alvos:
+        for num, linha in enumerate(arq.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if _PROIBIDO_CASA.search(linha):
+                achados.append(f"{arq.relative_to(RAIZ)}:{num}: {linha.strip()}")
+    assert achados == [], f"acesso direto residual à casa encontrado:\n" + "\n".join(achados)
 
 
-def test_dt963_casa_nova_nao_cai_na_bancada_sem_release(tmp_path: Path, monkeypatch) -> None:
-    casa = _carregar_casa("_acervo_casa_dt963_sem_release")
+def test_acervo_ler_e_listar_casa_delegam_ao_leitor_unico(tmp_path: Path) -> None:
+    """`acervo ler casa` e `acervo listar casa` delegam ao leitor único (`busca`) e propagam saída 3/5."""
+    stub = _criar_busca_stub(
+        tmp_path,
+        "import json, sys\n"
+        "args = sys.argv[1:]\n"
+        "if args == ['ler', 'politica:0012', '--json']:\n"
+        "    print(json.dumps({'delegado': args}))\n"
+        "    sys.exit(0)\n"
+        "if args == ['listar', 'politica']:\n"
+        "    print('politica:0012')\n"
+        "    sys.exit(0)\n"
+        "if args == ['listar', 'shape']:\n"
+        "    print('shape:politica')\n"
+        "    sys.exit(0)\n"
+        "sys.stderr.write('leitor fora do ar\\n')\n"
+        "sys.exit(3)\n",
+    )
+    env = {**os.environ, "PF_BUSCA_BIN": str(stub)}
 
-    bancada_dir = tmp_path / "bancada"
-    (bancada_dir / "platafirma-casa" / "instancias" / "controle-de-seguranca").mkdir(parents=True)
+    r_ler = subprocess.run([str(BIN_ACERVO), "ler", "casa", "politica", "0012", "--json"], capture_output=True, text=True, env=env, check=False)
+    assert r_ler.returncode == 0, r_ler.stderr
+    assert json.loads(r_ler.stdout) == {"delegado": ["ler", "politica:0012", "--json"]}
 
-    monkeypatch.delenv("PF_CASA_ESPELHO", raising=False)
-    monkeypatch.delenv("PF_CASA_RAIZ", raising=False)
-    monkeypatch.setenv("PLATAFIRMA_RELEASE", str(tmp_path / "release-inexistente"))
-    monkeypatch.setenv("PLATAFIRMA_BANCADA", str(bancada_dir))
+    r_listar = subprocess.run([str(BIN_ACERVO), "listar", "casa", "politica"], capture_output=True, text=True, env=env, check=False)
+    assert r_listar.returncode == 0, r_listar.stderr
+    assert "politica:0012" in r_listar.stdout
 
-    assert casa._raiz_casa_nova() is None
+    r_catalogo = subprocess.run([str(BIN_ACERVO), "listar", "casa"], capture_output=True, text=True, env=env, check=False)
+    assert r_catalogo.returncode == 0, r_catalogo.stderr
+    assert "shape:politica" in r_catalogo.stdout
+
+    r_fora = subprocess.run([str(BIN_ACERVO), "ler", "casa", "regra", "inexistente"], capture_output=True, text=True, env=env, check=False)
+    assert r_fora.returncode == 3
 
 
-def test_dt963_casa_nova_aceita_overrides_de_teste(tmp_path: Path, monkeypatch) -> None:
-    casa = _carregar_casa("_acervo_casa_dt963_override")
+def test_acervo_stack_servicos_e_resolver_usam_projecao_e_leitor_unico(tmp_path: Path) -> None:
+    """`bin/_acervo/stack` atende `ver`, `servicos` e `resolver` sem SQL nem `acervo.entidade*`."""
+    proj_dir = tmp_path / "projecoes" / "current"
+    proj_dir.mkdir(parents=True)
+    (proj_dir / "stacks.json").write_text(
+        json.dumps({"procedencia": {"versao_formato": 1}, "stacks": [{"slug": "leitor-escritor", "critico": True}]}),
+        encoding="utf-8",
+    )
+    fichas_yaml = yaml.safe_dump(
+        {
+            "classe": "servico",
+            "fichas": [
+                {
+                    "chave": "servico:leitor-escritor:leitor",
+                    "dados": {"unidade": ["leitor.service"]},
+                    "ligacoes": {"saida": {"faz-parte-de": ["stack:leitor-escritor"]}},
+                },
+                {
+                    "chave": "servico:leitor-escritor:leitor-extrator",
+                    "dados": {"unidade": ["leitor-extrator@.service"]},
+                    "ligacoes": {"saida": {"faz-parte-de": ["stack:leitor-escritor"]}},
+                },
+            ],
+        },
+        allow_unicode=True,
+    )
+    stub = _criar_busca_stub(
+        tmp_path,
+        f"import json, sys\nprint(json.dumps({{'conteudo': {fichas_yaml!r}}}))\n",
+    )
+    env = {**os.environ, "PF_PROJECOES_DIR": str(tmp_path / "projecoes"), "PF_BUSCA_BIN": str(stub)}
 
-    override_espelho = tmp_path / "espelho"
-    override_espelho.mkdir()
-    override_raiz = tmp_path / "raiz"
-    override_raiz.mkdir()
+    r_sv = subprocess.run([sys.executable, str(BIN_STACK), "servicos", "leitor-escritor", "--json"], capture_output=True, text=True, env=env, check=False)
+    assert r_sv.returncode == 0, r_sv.stderr
+    payload = json.loads(r_sv.stdout)
+    assert {s["servico"] for s in payload} == {"leitor-escritor/leitor", "leitor-escritor/leitor-extrator"}
 
-    monkeypatch.setenv("PF_CASA_ESPELHO", str(override_espelho))
-    monkeypatch.setenv("PF_CASA_RAIZ", str(override_raiz))
-    assert casa._raiz_casa_nova() == str(override_espelho)
+    r_res = subprocess.run([sys.executable, str(BIN_STACK), "resolver", "leitor.service"], capture_output=True, text=True, env=env, check=False)
+    assert r_res.returncode == 0, r_res.stderr
+    assert r_res.stdout.strip() == "leitor-escritor/leitor"
 
-    monkeypatch.delenv("PF_CASA_ESPELHO")
-    assert casa._raiz_casa_nova() == str(override_raiz)
+    r_tpl = subprocess.run([sys.executable, str(BIN_STACK), "resolver", "leitor-extrator@2.service"], capture_output=True, text=True, env=env, check=False)
+    assert r_tpl.returncode == 0, r_tpl.stderr
+    assert r_tpl.stdout.strip() == "leitor-escritor/leitor-extrator"
+
+    r_sem = subprocess.run([sys.executable, str(BIN_STACK), "resolver", "desconhecida.service"], capture_output=True, text=True, env=env, check=False)
+    assert r_sem.returncode == 1
+    assert "unit_sem_stack: desconhecida.service" in r_sem.stderr
+
+    # Projeção ausente -> saída 3 (nunca lista vazia)
+    env_sem_proj = {**env, "PF_PROJECOES_DIR": str(tmp_path / "nao-existe")}
+    r_aus = subprocess.run([sys.executable, str(BIN_STACK), "ver", "--json"], capture_output=True, text=True, env=env_sem_proj, check=False)
+    assert r_aus.returncode == 3

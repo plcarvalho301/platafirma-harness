@@ -13,7 +13,7 @@
 # Raio (card #3370): `<arquivo> | <glob> <glob>...`, globs relativos à raiz do repositório.
 test_acervo_atos_classificar.py | bin/acervo bin/_acervo/** bin/curar bin/ingerir
 test_acervo_consultar.py | bin/acervo bin/_acervo/**
-test_acervo_casa_release.py | bin/acervo bin/_acervo/casa lib/raizes.py
+test_acervo_casa_release.py | bin/acervo bin/_acervo/**
 # fora: test_fronteira_tres_stacks.py — portão da chave harness em controle/tests/VERDES
 # fora: test_verbo_dev.py — portão da chave harness em controle/tests/VERDES
 # fora: test_dev_bancada.py — portão da chave harness em controle/tests/VERDES

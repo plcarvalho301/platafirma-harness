@@ -1,5 +1,5 @@
 verbo: acervo
-resumo: cuida das obras, documentos da casa e conceitos do tesauro no acervo
+resumo: cuida das obras da biblioteca, conceitos do tesauro e páginas da wiki no acervo
 
 operacoes:
   - nome: pipeline
@@ -67,24 +67,25 @@ operacoes:
   - nome: escrever
     ato_catalogo: escrever
     escrita: true
-    resumo: grava página ou registro da casa no acervo
+    resumo: grava página ou arquivo na wiki pelo acervo
     uso:
-      - "acervo escrever <particao> <entidade> <seletor>"
+      - "acervo escrever casa pagina <titulo>"
+      - "acervo escrever casa arquivo <caminho>"
     exemplo: "acervo escrever casa pagina <titulo>"
 
   - nome: ingerir
     ato_catalogo: escrever
     escrita: true
-    resumo: ingere repositório da casa ou relê fichas de obras da biblioteca
+    resumo: incorpora lote na biblioteca ou relê fichas de obras
     uso:
-      - "acervo ingerir casa platafirma-casa[@<rev>] [--apply]"
+      - "acervo ingerir biblioteca <raiz> [--apply]"
       - "acervo ingerir biblioteca ficha (<obra> | --sem-ficha) [--apply]"
     flags:
       - flag: "--apply"
         resumo: aplica a ingestão (sem ela exibe o plano)
       - flag: "--sem-ficha"
         resumo: seleciona obras sem ficha gravada
-    exemplo: "acervo ingerir casa platafirma-casa"
+    exemplo: "acervo ingerir biblioteca ficha --sem-ficha"
 
   - nome: curar
     ato_catalogo: escrever
@@ -256,19 +257,6 @@ operacoes:
     uso:
       - "acervo exportar [<args>...]"
     exemplo: "acervo exportar"
-
-  - nome: psql
-    ato_catalogo: escrever
-    escrita: true
-    resumo: executa consulta SQL no banco declarado do acervo
-    uso:
-      - "acervo psql --banco <banco> --sql <query>"
-    flags:
-      - flag: "--banco <banco>"
-        resumo: nome do banco alvo
-      - flag: "--sql <query>"
-        resumo: consulta SQL a executar
-    exemplo: "acervo psql --banco rag --sql \"select 1\""
 
   - nome: balde
     ato_catalogo: escrever

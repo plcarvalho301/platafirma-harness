@@ -28,7 +28,7 @@ verbos:
       selar impressão, pôr em serviço, retirar e restaurar item; publicar página de wiki ·
       atos: pipeline, ler, listar, escrever, ingerir, curar, catalogar, definir, relacionar,
       desrelacionar, derivar, desderivar, empacotar, espelhar, recortar, promover, julgar,
-      converter, recolher, repor, retirar, restaurar, apagar, extrato, exportar, psql,
+      converter, recolher, repor, retirar, restaurar, apagar, extrato, exportar,
       balde, criar, trocar, renomear, admitir, descartar, ensaiar
   acesso:
     descricao: >-

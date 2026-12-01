@@ -23,7 +23,7 @@ from poda import poda as poda_mod  # noqa: E402
 
 # ------------------------------------------------------------------ DT 1598
 def test_dt1598_porta_yaml_acervo_casa_com_executavel_e_registro() -> None:
-    """A descrição do acervo em registro/porta.yaml lista exatamente os 33 atos do executável."""
+    """A descrição do acervo em registro/porta.yaml lista exatamente os 32 atos do executável."""
     porta = yaml.safe_load((HARNESS / "registro" / "porta.yaml").read_text(encoding="utf-8"))
     desc = str(porta["verbos"]["acervo"]["descricao"])
     m = re.search(r"atos:\s*(.+)$", desc, re.S)
@@ -39,8 +39,8 @@ def test_dt1598_porta_yaml_acervo_casa_com_executavel_e_registro() -> None:
     atos_bin = [a.strip() for a in sem_par.split(",") if a.strip()]
 
     assert set(atos_porta) == set(atos_reg) == set(atos_bin)
-    assert len(atos_porta) == len(atos_reg) == 33
-    for fantasma in ("consultar", "medir", "gerar", "gerador"):
+    assert len(atos_porta) == len(atos_reg) == 32
+    for fantasma in ("consultar", "medir", "gerar", "gerador", "psql"):
         assert fantasma not in atos_porta
     for faltava in ("pipeline", "criar", "trocar", "renomear", "admitir", "descartar", "ensaiar"):
         assert faltava in atos_porta

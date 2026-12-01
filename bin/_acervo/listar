@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
-# acervo listar — referências do acervo. Hoje: conceitos, ferramental e topologia (golden records).
+# acervo listar — referências do acervo. Hoje: conceitos, topologia (projeção) e biblioteca obra.
 # capacidade: conhecimento
 # dono: dados
 #   (matéria/semântica: dados · dono; mecanismo/harness: ti · construcao)
 #
 # `acervo listar conceitos [--json]`   — golden record acervo.conceito (rag-extractor-pg).
-# `acervo listar ferramental [--json] [--oficio] [--tools]` — golden record acervo.ferramental
-#     (3 níveis: capacidade → verbo → instância).
-#     Com --oficio, filtra pelos verbos que o modelo vê (registro da porta, registro/porta.yaml,
-#     `modelo` verdadeiro), pra o oficio.md não duplicar a lista à mão.
-#     Com --tools, projeta esses verbos em tools MCP: a descrição é a coluna `descricao` do golden record
-#     (consumidores: porta, na subida, e `agente conferir`).
 # `acervo listar topologia [<stack>] [--json] [--completo]` — projeção de stacks (eixo
 #     irmão); com <stack>, filtra a uma só.
 # `acervo listar topologia <stack> --rotas`   — ingress do túnel que entra em cada serviço
@@ -80,22 +74,6 @@ from (
 ) t;
 """
 
-# ferramental: uma linha por par capacidade→verbo, com as instâncias agregadas.
-# O 1:1 capacidade↔verbo é constraint no schema; o join reflete isso (inner).
-SQL_FERRAMENTAL = """
-select coalesce(json_agg(row_to_json(t) order by t.capacidade, t.verbo), '[]')
-from (
-  select cap.slug as capacidade, vb.slug as verbo,
-         nullif(vb.sot, '') as sot, nullif(vb.descricao, '') as descricao,
-         coalesce(
-           (select array_agg(distinct ins.slug order by ins.slug)
-            from acervo.ferramental_instancia ins where ins.verbo_id = vb.id),
-           '{}') as instancias
-  from acervo.ferramental_capacidade cap
-  join acervo.ferramental_verbo vb on vb.capacidade_id = cap.id
-) t;
-"""
-
 # topologia: uma linha por stack, com as instancias que nela rodam agregadas (M:N).
 def _carregar_stacks_projecao():
     """Lê a lista de stacks da projeção `$PROD_RAIZ/projecoes/current/stacks.json` (política 0012)."""
@@ -120,10 +98,6 @@ USO = """uso:
                                                 slug . rotulo . outros rotulos . origem . obras-ancora
                                                 [prefixo]: filtra por slug ou rotulo; --desde: slug >= <slug>
                                                 --origem: filtra por dominio da obra-ancora
-  acervo listar ferramental [--json] [--oficio] [--tools] golden record acervo.ferramental:
-                                                capacidade . tool . verbo . sot . descricao . instancias
-                                                --oficio: so os verbos do nucleo de abertura
-                                                --tools: projecao do nucleo em tools MCP (JSON)
   acervo listar topologia [<stack>] [--json] [--completo] topologia de deploy (projeção de stacks)
                                                 (eixo irmao): stack . critico . instancias . papel
                                                 --completo: + repo, compose, rotas, gate,
@@ -186,22 +160,23 @@ def morre(msg, code=2):
 def _lit(s):
     return "'" + str(s).replace("'", "''") + "'"
 
-def _registro_da_porta():
-    sys.path.insert(0, os.path.join(RAIZ_HARNESS, "lib"))
-    import registro_porta
-    try:
-        return registro_porta.carrega(registro_porta.caminho_do(RAIZ_HARNESS))
-    except registro_porta.RegistroIlegivel as e:
-        morre("acervo listar ferramental: registro da porta ilegivel — %s" % e, 3)
-
-def _visiveis_da_porta():
-    """Slugs dos verbos que o modelo vê, do registro da porta (registro/porta.yaml): `modelo` verdadeiro; o
-    retido (`retido: true`) entra, porque quem o segura é a porta, por PF_TOOLS_LEVA2. Registro ausente ou
-    ilegível é erro duro: --oficio e --tools sem ele serviriam a lista inteira (ou nenhuma) e mentiriam
-    sobre o que a porta mostra. Devolve a lista na ordem do registro."""
-    sys.path.insert(0, os.path.join(RAIZ_HARNESS, "lib"))
-    import registro_porta
-    return registro_porta.visiveis(_registro_da_porta())
+def _recusar_ferramental(resto):
+    lib_dir = os.path.join(RAIZ_HARNESS, "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from cliente_io.recusa import Recusa, escrever_lista
+    rc = escrever_lista([
+        Recusa(
+            saida=2,
+            codigo="ato-retirado",
+            onde="acervo listar ferramental",
+            recebido=" ".join(["ferramental", *resto]),
+            regra="verbo:acervo §O que sai do verbo (4268.r5)",
+            cura="ferramental saiu do acervo; consulte verbos pelo leitor único",
+            proximo="busca listar verbo",
+        )
+    ])
+    sys.exit(rc)
 
 def _psql_json(sql, alvo):
     """Roda o SELECT (que devolve UMA linha: um array JSON) e desserializa.
@@ -616,86 +591,6 @@ from (
     rotulo = " (%s)" % (", ".join(filter(None, [prefixo and ("filtro=%s" % prefixo), desde and ("desde=%s" % desde), origem and ("origem=%s" % origem)]))) if (prefixo or desde or origem) else ""
     sys.stderr.write("\n%d conceito(s) no golden record (acervo.conceito)%s.\n" % (len(conceitos), rotulo))
 
-def listar_ferramental_tools():
-    """Projecao do que o modelo ve, em tools MCP (spec_capsula-de-verbos §3.2; registro da porta, #4117).
-
-    Um slug = uma tool; nome = slug, sem traducao (salvo se o registro declarar `nome`). A identidade e vb.slug —
-    coluna cravada do golden record. Slug sem binario em bin/ sai da lista com aviso em
-    stderr — a porta nunca aborta por isso. Sem o campo `leva`: quem retem e a porta, pelo registro
-    (`retido`). Sempre JSON: os consumidores sao a porta e o `agente conferir`.
-    """
-    sys.path.insert(0, os.path.join(RAIZ_HARNESS, "lib"))
-    import registro_porta
-    reg = _registro_da_porta()
-    whitelist = set(registro_porta.visiveis(reg))
-    # Binario e o que o PATH da porta resolve: a porta injeta o bin/ da release no ar
-    # (<release>/harness/bin, estavel entre promocoes). Depois, o bin/ desta arvore e o
-    # PATH herdado — nao ha mais diretorio de symlinks de verbos.
-    import shutil
-    sys.path.insert(0, os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib"))
-    from raizes import release
-    caminho = ":".join([str(release() / "harness" / "bin"),
-                        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        os.environ.get("PATH", "")])
-    itens = []
-    vistos = set()
-    for row in _psql_json(SQL_FERRAMENTAL, "ferramental"):
-        verbo = row["verbo"]
-        if verbo not in whitelist:
-            continue
-        vistos.add(verbo)
-        binario = shutil.which(verbo, path=caminho)
-        if not binario:
-            sys.stderr.write("aviso: o registro cita %r sem binario executavel no PATH — tool ausente\n" % verbo)
-            continue
-        desc = (row.get("descricao") or "").strip()
-        itens.append({
-            "tool": registro_porta.exibido(reg, verbo), "verbo": verbo, "capacidade": row["capacidade"],
-            "descricao": desc or ("verbo %s (sem descricao no golden record)" % verbo),
-            "binario": binario,
-        })
-    faltam = whitelist - vistos
-    for v in sorted(faltam):
-        sys.stderr.write("aviso: o registro cita %r ausente no golden record — tool ausente\n" % v)
-    print(json.dumps(itens, ensure_ascii=False, indent=2))
-
-def listar_ferramental(quero_json, so_oficio=False):
-    sys.path.insert(0, os.path.join(RAIZ_HARNESS, "lib"))
-    import registro_porta
-    reg = _registro_da_porta()
-    itens = []
-    for row in _psql_json(SQL_FERRAMENTAL, "ferramental"):
-        verbo = row["verbo"]
-        itens.append({
-            "capacidade": row["capacidade"], "tool": registro_porta.exibido(reg, verbo), "verbo": verbo,
-            "sot": row.get("sot") or None,
-            "descricao": row.get("descricao") or None,
-            "instancias": row.get("instancias") or None,
-        })
-    if so_oficio:
-        whitelist = set(registro_porta.visiveis(reg))
-        itens = [i for i in itens if i["verbo"] in whitelist]
-        # O registro aponta verbo que o golden record nao tem: nucleo mente. Denuncia.
-        faltam = whitelist - {i["verbo"] for i in itens}
-        if faltam:
-            morre("acervo listar ferramental --oficio: whitelist cita verbo(s) "
-                  "ausente(s) no golden record: %s" % ", ".join(sorted(faltam)), 3)
-    if quero_json:
-        print(json.dumps(itens, ensure_ascii=False, indent=2))
-        return
-    wc = max((len(i["capacidade"]) for i in itens), default=10)
-    wt = max((len(i["tool"]) for i in itens), default=4)
-    wv = max((len(i["verbo"]) for i in itens), default=5)
-    def _ins(i):
-        return ",".join(i["instancias"]) if i["instancias"] else "-"
-    wi = max([len(_ins(i)) for i in itens] + [len("instancias")])
-    print("%-*s  %-*s  %-*s  %-*s  %s" % (wc, "capacidade", wt, "tool", wv, "verbo", wi, "instancias", "descricao"))
-    print("%s  %s  %s  %s  %s" % ("-" * wc, "-" * wt, "-" * wv, "-" * wi, "-" * 9))
-    for i in itens:
-        print("%-*s  %-*s  %-*s  %-*s  %s" % (wc, i["capacidade"], wt, i["tool"], wv, i["verbo"], wi, _ins(i), i["descricao"] or "-"))
-    rotulo = "acervo.ferramental, nucleo de abertura" if so_oficio else "acervo.ferramental"
-    sys.stderr.write("\n%d capacidade(s) no golden record (%s).\n" % (len(itens), rotulo))
 
 def listar_topologia(quero_json, completo=False, stack_alvo=None):
     bruto = _carregar_stacks_projecao()
@@ -1249,8 +1144,10 @@ def main(argv):
         morre(USO, 0 if argv else 2)
 
     alvo, resto = argv[0], argv[1:]
-    if alvo not in ("conceitos", "ferramental", "topologia", "obra"):
-        morre("acervo listar: alvo desconhecido %r (hoje 'conceitos', 'ferramental', 'topologia' e 'obra')\n\n%s"
+    if alvo == "ferramental":
+        _recusar_ferramental(resto)
+    if alvo not in ("conceitos", "topologia", "obra"):
+        morre("acervo listar: alvo desconhecido %r (hoje 'conceitos', 'topologia' e 'obra')\n\n%s"
               % (alvo, USO))
 
     quero_json = False
@@ -1440,10 +1337,7 @@ def main(argv):
         else:
             listar_obra(termo, eixo, situacao, quero_json,
                         autor=autor_obra, titulo=titulo_obra, formato=formato_obra)
-    elif so_tools:
-        listar_ferramental_tools()
-    else:
-        listar_ferramental(quero_json, so_oficio)
+
 
 
 if __name__ == "__main__":

@@ -15,20 +15,57 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-PSQL_BIN = Path(os.environ.get("PF_ACERVO_PSQL") or (Path(__file__).resolve().parent / "psql"))
+PG_CONT = os.environ.get("PF_ACERVO_PG", "rag-extractor-pg")
+PG_USER = os.environ.get("PF_ACERVO_PG_USER", "rag")
+PG_DB = os.environ.get("PF_ACERVO_PG_DB", "rag_extractor")
 
 USO = """uso:
   acervo lote <id> [--pendentes | --curadas] [--json]
 """
 
 
+def _psql_rag(sql: str) -> str | None:
+    """Executa consulta somente leitura no schema acervo (banco rag) via docker exec psql."""
+    env = dict(os.environ)
+    env.setdefault("DOCKER_HOST", "unix:///run/user/1001/docker.sock")
+    try:
+        r = subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                "-e",
+                "PGOPTIONS=-c default_transaction_read_only=on",
+                PG_CONT,
+                "psql",
+                "-U",
+                PG_USER,
+                "-d",
+                PG_DB,
+                "-P",
+                "pager=off",
+                "-A",
+                "-t",
+            ],
+            input=sql,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip()
+
+
 def _consultar_lote_no_banco(lote_id: str) -> dict[str, Any] | None:
-    """Consulta acervo.lote, acervo.lote_obra e contagem de acervo.obra_trata_de via acervo psql."""
+    """Consulta acervo.lote, acervo.lote_obra e contagem de acervo.obra_trata_de no banco rag."""
     try:
         lote_uuid = str(uuid.UUID(lote_id))
     except ValueError:
-        return None
-    if not PSQL_BIN.is_file():
         return None
 
     sql = f"""
@@ -63,20 +100,7 @@ FROM acervo.lote l
 WHERE l.id = '{lote_uuid}';
 """.strip()
 
-    try:
-        r = subprocess.run(
-            ["bash", str(PSQL_BIN), "--banco", "rag", "-A", "-t"],
-            input=sql,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if r.returncode != 0:
-        return None
-    bruto = r.stdout.strip()
+    bruto = _psql_rag(sql)
     if not bruto:
         return None
     try:
@@ -140,6 +164,7 @@ def _montar_recorte(lote: dict[str, Any], filtro: str | None) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Ponto de entrada de `acervo lote`."""
     parser = argparse.ArgumentParser(prog="acervo lote", add_help=True)
     parser.add_argument("lote_id", help="UUID do lote")
     grupo = parser.add_mutually_exclusive_group()

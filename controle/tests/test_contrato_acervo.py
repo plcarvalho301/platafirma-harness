@@ -1,151 +1,147 @@
 # componente: componente:verbo-acervo
-# Contrato de `acervo` (bin/acervo) — arq:0110 / spec_acervo
-#
-# Só o que o cliente decide sozinho: gramática, recusas, cabeçalho, aviso de deprecado,
-# e a resposta honesta quando o registro não responde. Nada aqui lê o banco nem o cânone
-# reais (conftest: teste não lê estado real). O que o acervo SERVE — schema migrado,
-# quantas ADRs há, que obra existe, qual chave está retirada — é estado de produção e
-# se confere, não se testa.
+"""Contrato de `acervo` (bin/acervo) — 4268.r5, política 0011 e política 0012.
+
+Prova gramática, recusas no envelope de seis campos para atos retirados da partição casa e `psql`,
+delegação da leitura da casa ao leitor único (`busca`) e resposta honesta quando a dependência falha.
+"""
+from __future__ import annotations
+
+import json
 import os
 import shutil
+import stat
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
-# `teste <verbo>` mede a REV (arq:0110 §9): o bin do repo, nao a copia servida no PATH.
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BIN = os.path.join(REPO, "bin", "acervo")
+REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin" / "acervo"
+CAMPOS_RECUSA = {"codigo", "onde", "recebido", "regra", "cura", "proximo"}
 
 
-def _acervo(*args, env=None):
-    return subprocess.run([BIN, *args], capture_output=True, text=True,
-                          env={**os.environ, **(env or {})})
+def _acervo(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(BIN), *args],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **(env or {})},
+        check=False,
+    )
 
 
-def _docker_de_fixture(tmp_path, corpo):
+def _docker_de_fixture(tmp_path: Path, corpo: str) -> dict[str, str]:
     d = tmp_path / "bin-docker"
-    d.mkdir()
+    d.mkdir(exist_ok=True)
     p = d / "docker"
-    p.write_text("#!/bin/sh\n" + corpo)
+    p.write_text("#!/bin/sh\n" + corpo, encoding="utf-8")
     p.chmod(0o755)
     return {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}"}
 
 
-# --- gramática e recusas -------------------------------------------------------
+def _parse_recusa(stderr: str) -> dict[str, str]:
+    linhas = [ln for ln in stderr.strip().splitlines() if ln.strip()]
+    assert linhas, f"stderr vazio: {stderr!r}"
+    envelope = json.loads(linhas[-1])
+    assert "erro" in envelope, envelope
+    erro = envelope["erro"]
+    assert set(erro.keys()) == CAMPOS_RECUSA
+    return erro
 
-def test_acervo_usage_sem_argumento():
+
+# --- gramática e ajuda --------------------------------------------------------
+
+def test_acervo_usage_e_ajuda() -> None:
     r = _acervo()
     assert r.returncode == 0
     assert "acervo" in r.stdout.lower()
 
-
-def test_acervo_ajuda():
-    r = _acervo("--ajuda")
-    assert r.returncode == 0
-    assert "acervo" in r.stdout.lower()
+    r_aj = _acervo("--ajuda")
+    assert r_aj.returncode == 0
+    assert "acervo" in r_aj.stdout.lower()
 
 
-def test_acervo_ato_desconhecido():
-    r = _acervo("ato_inventado_xyz")
-    assert r.returncode == 2
-    assert "desconhecido" in r.stderr.lower()
-
-
-def test_identidade_adr_forma_invalida():
-    # arq:11O tem 'O' maiúsculo no lugar de zero: o cliente recusa pela forma, antes do banco
-    r = _acervo("ler", "casa", "adr", "arq:11O")
-    assert r.returncode == 2
-    assert "invalido" in r.stderr
-    assert "Forma esperada" in r.stderr
-
-
-def test_resolver_e_ato_extinto():
-    # #3259: o ato morreu inteiro; a recusa ensina a leitura pela chave
-    r = _acervo("resolver", "adr", "arq:0002")
-    assert r.returncode == 2
-    assert "acervo resolver: ato extinto" in r.stderr
-    assert "acervo ler casa <espécie> <chave>" in r.stderr
-    assert "acervo listar casa <espécie>" in r.stderr
-
-
-def test_casa_forma_e_entidade_sairam_e_apontam_busca():
-    # #4313: a ontologia velha saiu do banco; #4488: forma e entidade apontam a leitura do catálogo no busca
-    r = _acervo("ler", "casa", "forma", "parecer")
-    assert r.returncode == 2 and "busca ler shape:<slug>" in r.stderr
-    for argv in (("listar", "entidade"), ("ler", "entidade"),
-                 ("listar", "casa", "entidade"), ("ler", "casa", "entidade")):
-        r = _acervo(*argv)
-        assert r.returncode == 2 and "busca listar shape" in r.stderr, argv
-
-
-def test_escrever_recusa_de_fronteira():
-    r = _acervo("escrever", "casa", "adr", "x")
-    assert r.returncode == 2
-    assert "adr nasce em git, não se escreve no acervo." in r.stderr
-    assert "Caminho: write_file na bancada de platafirma-casa → PR → merge em main." in r.stderr
-    assert "escrever grava só: pagina, arquivo, ferramental, stack." in r.stderr
-
-
-# --- registro fora do ar: nunca «0 linhas», nunca conforme ---------------------
-
-@pytest.mark.parametrize("args", [
-    ("ler", "casa", "adr", "arq:0110"),
-    ("listar", "casa", "adr"),
-    ("listar", "biblioteca", "obra", "--sobre", "qualquer"),
-])
-def test_registro_fora_do_ar_nao_responde_vazio(tmp_path, args):
-    env = _docker_de_fixture(tmp_path, 'echo "Error: No such container" >&2; exit 1\n')
-    r = _acervo(*args, env=env)
-    assert r.returncode in (3, 5), r.stdout + r.stderr
-    assert "0 linha" not in r.stdout
-
-
-# --- despachante, cabeçalho Q1 e conferência -----------------------------------
-
-def test_camada_d_cabecalho_q1():
-    with open(BIN, "r", encoding="utf-8") as f:
-        lines = [f.readline() for _ in range(15)]
-    text = "".join(lines)
-    assert "# capacidade: acervo" in text
-    assert "# dono: dados" in text
-    assert "# classe: B" in text
-    with open(BIN, "r", encoding="utf-8") as f:
-        # 110: o cabecalho cresceu com os atos de Transcrever (#3297), Retirar (#3298) e Tesauro/Indicacao (DTs 805/806)
-        text = "".join(f.readline() for _ in range(110))
-    # acesso e POR ATO: uma linha `# le:`/`# escreve:` para cada um destes atos
-    for ato in ("ler", "listar", "escrever", "ingerir", "curar", "extrato", "psql"):
-        assert f"# le: {ato}=" in text
-        assert f"# escreve: {ato}=" in text
-    # ato extinto (#3259) nao declara acesso nem aparece em `atos:`
-    assert "# le: resolver=" not in text and "resolver (leitura" not in text
-    # ato que escreve declara escrita (Q12): psql escreve, logo nao e 'leitura'
-    assert "psql (escrita, acervo)" in text
-    assert "# escreve: ler=nada" in text
-    assert "# consome: motor_acervo_rest, rag_extractor_pg" in text
-    # #3465: ler e listar declaram a capacidade da arq:0119 §4 em chave propria; o par que o ato manda
-    # ao PEP (acao, tipo) fica como estava, porque o segundo campo vai a ferramental_ato.tipo (Q1, Q12)
-    assert "ler (leitura, casa)" in text and "listar (leitura, casa)" in text
-    assert "# capacidade-ato: ler=leitura" in text
-    assert "# capacidade-ato: listar=descoberta" in text
-    assert "leitura, leitura" not in text and "leitura, descoberta" not in text
-
-
-def test_camada_d_recusa_adr_deprecado():
-    r = _acervo("adr", "0110")
-    assert r.returncode == 2
-    assert "acervo adr: ato deprecado e removido" in r.stderr
-    assert "acervo ler casa adr" in r.stderr
-
-
-def test_camada_d_recusa_ato_desconhecido():
+def test_acervo_ato_desconhecido() -> None:
     r = _acervo("ato_inexistente")
     assert r.returncode == 2
     assert "ato-desconhecido" in r.stderr
     assert "ato_inexistente" in r.stderr
-    assert "ler" in r.stderr and "listar" in r.stderr and "psql" in r.stderr
+    assert "ler" in r.stderr and "listar" in r.stderr and "psql" not in r.stderr
 
 
-def test_camada_d_aviso_uma_vez_por_sessao():
+# --- recusas em envelope de seis campos (4268.r5 / verbo:acervo) --------------
+
+@pytest.mark.parametrize(
+    ("args", "proximo_esperado"),
+    [
+        (("psql", "--banco", "casa", "--sql", "select 1"), "analise"),
+        (("escrever", "casa", "adr", "x"), "casa"),
+        (("escrever", "casa", "ferramental", "dev"), "casa"),
+        (("escrever", "casa", "stack", "core"), "casa"),
+        (("ingerir", "casa", "origem"), "busca"),
+        (("curar", "casa", "alias", "x"), "casa nomes"),
+        (("registrar", "dev"), "busca listar verbo"),
+        (("ferramenta", "dev"), "busca ler verbo"),
+        (("ler", "casa", "ferramental", "dev"), "busca ler verbo"),
+        (("listar", "casa", "ferramental"), "busca listar verbo"),
+        (("listar", "casa", "ferramental", "--retrato"), "busca listar verbo"),
+        (("ler", "casa", "citacao", "politica", "0012"), "busca ler politica:0012"),
+        (("ler", "casa", "forma", "parecer"), "busca ler shape:<slug>"),
+        (("listar", "entidade"), "busca listar shape"),
+        (("ler", "casa", "entidade"), "busca listar shape"),
+        (("resolver", "adr", "arq:0002"), "busca ler"),
+        (("adr", "0110"), "busca ler adr"),
+    ],
+)
+def test_atos_retirados_recusam_com_saida_2_e_seis_campos(args: tuple[str, ...], proximo_esperado: str) -> None:
+    r = _acervo(*args)
+    assert r.returncode == 2, (args, r.stderr)
+    erro = _parse_recusa(r.stderr)
+    assert erro["codigo"] == "ato-retirado"
+    assert proximo_esperado in erro["proximo"], (args, erro)
+
+
+# --- dependência fora do ar: nunca «0 linhas», nunca conforme -----------------
+
+def test_dependencia_fora_do_ar_nao_responde_vazio(tmp_path: Path) -> None:
+    busca_fora = tmp_path / "busca-fora"
+    busca_fora.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('fora\\n')\nsys.exit(3)\n", encoding="utf-8")
+    busca_fora.chmod(busca_fora.stat().st_mode | stat.S_IXUSR)
+
+    env_busca = {"PF_BUSCA_BIN": str(busca_fora)}
+    for args in (("ler", "casa", "politica", "0012"), ("listar", "casa", "politica")):
+        r = _acervo(*args, env=env_busca)
+        assert r.returncode in (3, 5), r.stdout + r.stderr
+        assert "0 linha" not in r.stdout
+
+    env_docker = _docker_de_fixture(tmp_path, 'echo "Error: No such container" >&2; exit 1\n')
+    r_bib = _acervo("listar", "biblioteca", "obra", "--sobre", "qualquer", env=env_docker)
+    assert r_bib.returncode in (3, 5), r_bib.stdout + r_bib.stderr
+    assert "0 linha" not in r_bib.stdout
+
+
+# --- cabeçalho, aviso por sessão e atos de biblioteca preservados -------------
+
+def test_camada_d_cabecalho_q1() -> None:
+    linhas = BIN.read_text(encoding="utf-8").splitlines()
+    text = "\n".join(linhas[:110])
+    assert "# capacidade: acervo" in text
+    assert "# dono: dados" in text
+    assert "# classe: B" in text
+    for ato in ("ler", "listar", "escrever", "ingerir", "curar", "extrato"):
+        assert f"# le: {ato}=" in text
+        assert f"# escreve: {ato}=" in text
+    assert "# le: psql=" not in text and "psql (" not in text
+    assert "# le: resolver=" not in text and "resolver (leitura" not in text
+    assert "# escreve: ler=nada" in text
+    assert "# consome: motor_acervo_rest, rag_extractor_pg" in text
+    assert "ler (leitura, casa)" in text and "listar (leitura, casa)" in text
+    assert "# capacidade-ato: ler=leitura" in text
+    assert "# capacidade-ato: listar=descoberta" in text
+
+
+def test_camada_d_aviso_uma_vez_por_sessao() -> None:
     sess_id = f"test-sess-{os.getpid()}"
     env = {"PF_SESSAO_ID": sess_id}
     r1 = _acervo("bancada", "biblioteca", "lote", env=env)
@@ -155,7 +151,7 @@ def test_camada_d_aviso_uma_vez_por_sessao():
     shutil.rmtree(f"/tmp/platafirma-avisos-{sess_id}", ignore_errors=True)
 
 
-def test_listar_conceitos_filtros_sql_valido(tmp_path):
+def test_listar_conceitos_filtros_sql_valido(tmp_path: Path) -> None:
     env = _docker_de_fixture(tmp_path, 'echo "[]"\n')
     r = _acervo("listar", "biblioteca", "conceito", "res", "--desde", "r", "--origem", "diretrizes", env=env)
     assert r.returncode == 0
