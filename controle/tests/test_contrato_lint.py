@@ -54,6 +54,11 @@ def bancada(tmp_path):
 
 def _rodar_lint(*args, env_extra=None, stdin_data=None):
     env = {**os.environ, **(env_extra or {})}
+    if not env_extra or "PATH" not in env_extra:
+        venv_bin = str(Path(sys.executable).parent)
+        partes = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+        if venv_bin not in partes:
+            env["PATH"] = os.pathsep.join([venv_bin, *partes])
     return subprocess.run(
         [str(LINT_BIN), *args],
         capture_output=True,
@@ -219,8 +224,13 @@ def _wt(tmp_path, nome="mono"):
     return wt, env
 
 
+def _ruff_no_venv() -> Path | None:
+    cand = Path(sys.executable).parent / "ruff"
+    return cand if cand.is_file() and os.access(cand, os.X_OK) else None
+
+
 def _precisa_ruff():
-    if not (shutil.which("ruff") or shutil.which("uvx")):
+    if not (_ruff_no_venv() or shutil.which("ruff") or shutil.which("uvx")):
         pytest.skip("ruff/uvx ausente no ambiente")
 
 
@@ -242,6 +252,22 @@ def test_lint_linter_ausente_exit_3(tmp_path, acervo):
     p = _rodar_lint("codigo", "mono", env_extra=env)
     assert p.returncode == 3, p.stdout + p.stderr
     assert "ruff" in p.stderr
+
+
+def test_lint_binario_prefere_irmao_do_interpretador_ao_uvx(tmp_path, monkeypatch):
+    sys.path.insert(0, str(HARNESS_ROOT / "bin"))
+    from _lint import codigo as mod_codigo
+
+    fake_bin = tmp_path / "venv" / "bin"
+    fake_bin.mkdir(parents=True)
+    fake_py = fake_bin / "python"
+    fake_ruff = fake_bin / "ruff"
+    fake_py.write_text("#!/bin/sh\n")
+    fake_ruff.write_text("#!/bin/sh\n")
+    fake_ruff.chmod(0o755)
+    monkeypatch.setattr(mod_codigo.sys, "executable", str(fake_py))
+    monkeypatch.setattr(mod_codigo.shutil, "which", lambda n: "/usr/local/bin/uvx" if n == "uvx" else None)
+    assert mod_codigo._binario("ruff", mod_codigo.RUFF_UVX) == [str(fake_ruff)]
 
 
 def test_lint_codigo_ancora_na_lista(tmp_path, acervo):

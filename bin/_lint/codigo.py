@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -180,6 +181,9 @@ def _binario(nome: str, via_uvx: list[str]) -> list[str] | None:
     achado = shutil.which(nome)
     if achado:
         return [achado]
+    irmao = Path(sys.executable).parent / nome
+    if irmao.is_file() and os.access(irmao, os.X_OK):
+        return [str(irmao)]
     uvx = shutil.which("uvx")
     if uvx:
         return [uvx, *via_uvx[1:]]
