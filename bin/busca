@@ -719,6 +719,7 @@ def ato_consultar(
                 sessao,
                 plano.classes_uuids,
                 classe_slug=plano.classe_slug,
+                classes_omitidas=plano.classes_omitidas_por_acesso,
             )
             cond_txt = descrever_condicao_pedido(ped)
             certeza = montar_certeza(

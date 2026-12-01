@@ -36,6 +36,7 @@ class PlanoConsulta:
     classes_uuids: tuple[str, ...]
     filtro_db: dict[str, Any]
     propriedades_vazio: tuple[PropriedadeParaVazio, ...]
+    classes_omitidas_por_acesso: tuple[str, ...] = ()
 
 
 @dataclass
@@ -54,14 +55,21 @@ def _autorizar_classe_e_filhas(
     slug: str,
     *,
     com_filhas: bool,
-) -> list[tuple[str, str]]:
+) -> tuple[list[tuple[str, str]], tuple[str, ...]]:
     if not com_filhas:
         sessao.exigir_autorizacao(slug)
-        return [(uid, slug)]
+        return [(uid, slug)], ()
     brutas = sessao.filhas_da_classe_brutas(uid)
     sessao.autorizar_lote([slug, *(s for _, s in brutas)])
     sessao.exigir_autorizacao(slug)
-    return [(u, s) for u, s in brutas if sessao.autorizar(s)]
+    autorizadas: list[tuple[str, str]] = []
+    omitidas: list[str] = []
+    for u, s in brutas:
+        if sessao.autorizar(s):
+            autorizadas.append((u, s))
+        else:
+            omitidas.append(s)
+    return autorizadas, tuple(omitidas)
 
 
 def _resolver_classe_principal(
@@ -69,12 +77,12 @@ def _resolver_classe_principal(
     nome_classe: str,
     *,
     com_filhas: bool = False,
-) -> tuple[str, str, list[tuple[str, str]]]:
+) -> tuple[str, str, list[tuple[str, str]], tuple[str, ...]]:
     slug_limpo = nome_classe.strip()
     uid_exato = sessao.uuid_da_classe(slug_limpo)
     if uid_exato is not None:
-        pares = _autorizar_classe_e_filhas(sessao, uid_exato, slug_limpo, com_filhas=com_filhas)
-        return uid_exato, slug_limpo, pares
+        pares, omitidas = _autorizar_classe_e_filhas(sessao, uid_exato, slug_limpo, com_filhas=com_filhas)
+        return uid_exato, slug_limpo, pares, omitidas
 
     res = sessao.resolver_nomes([nome_classe])
     if 1 in res.ords_negados:
@@ -139,8 +147,8 @@ def _resolver_classe_principal(
             cura=f"a classe {slug} não foi encontrada em casa.shape",
             proximo="busca consultar --classe shape",
         )])
-    pares = _autorizar_classe_e_filhas(sessao, uid, slug, com_filhas=com_filhas)
-    return uid, slug, pares
+    pares, omitidas = _autorizar_classe_e_filhas(sessao, uid, slug, com_filhas=com_filhas)
+    return uid, slug, pares, omitidas
 
 
 def _indexar_catalogo(
@@ -244,10 +252,14 @@ def _traduzir_prop_coluna(
         if rec_dic is not None:
             erros.append(rec_dic)
             return None, None
+        meta_vazio = (
+            None if fp.sem
+            else PropriedadeParaVazio(slug=fp.propriedade, fonte=col.fonte, restricoes=(), coluna=col.nome)
+        )
         return {
             "fonte": col.fonte, "restricoes": [], "coluna": col.nome,
             "valor": slug_dic, "alvo": None, "sem": fp.sem, "_slug": fp.propriedade,
-        }, None
+        }, meta_vazio
 
     if col.tipo == "ficha" and col.classe_alvo is not None:
         ficha_alvo, rec = resolver_alvo_ligacao(
@@ -293,10 +305,14 @@ def _traduzir_prop(
             if rec is not None:
                 erros.append(rec)
                 return None, None
+            meta_vazio = (
+                None if fp.sem
+                else PropriedadeParaVazio(slug=fp.propriedade, fonte="dado", restricoes=tuple(restricoes), coluna=None)
+            )
             return {
                 "fonte": "dado", "restricoes": restricoes, "coluna": None,
                 "valor": slug_dic, "alvo": None, "sem": fp.sem, "_slug": fp.propriedade,
-            }, None
+            }, meta_vazio
 
         val_conv = _converter_valor_escalar(fp.valor, tipo_val)
         meta_vazio = (
@@ -461,7 +477,7 @@ def montar_plano(sessao: casa_db.SessaoLeitura, ped: Pedido) -> PlanoConsulta:
     if ped.classe is None:
         raise ValueError("montar_plano exige pedido de modo classe")
 
-    _classe_uuid, classe_slug, classes_pares = _resolver_classe_principal(
+    _classe_uuid, classe_slug, classes_pares, classes_omitidas = _resolver_classe_principal(
         sessao, ped.classe, com_filhas=ped.filhas,
     )
     linhas_cat = sessao.catalogo_da_classe([u for u, _ in classes_pares])
@@ -514,4 +530,5 @@ def montar_plano(sessao: casa_db.SessaoLeitura, ped: Pedido) -> PlanoConsulta:
             "estado": ped.estado,
         },
         propriedades_vazio=_deduplicar_vazio(ac.vazio_candidatas),
+        classes_omitidas_por_acesso=classes_omitidas,
     )

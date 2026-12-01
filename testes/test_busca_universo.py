@@ -103,6 +103,7 @@ class _ConexaoUniversoFalsa:
     ) -> None:
         self.digest = digest
         self.falhar_universo = falhar_universo
+        self.chamadas_valores: list[tuple[Any, ...]] = []
         self._shapes: dict[str, dict[str, Any]] = {
             "verbo": {
                 "uuid": "00000000-0000-0000-0000-000000000001",
@@ -133,6 +134,21 @@ class _ConexaoUniversoFalsa:
                 "modulo": "casa",
                 "universo_fechado": True,
                 "filhas": [],
+            },
+            "shape": {
+                "uuid": "00000000-0000-0000-0000-000000000006",
+                "modulo": "casa",
+                "universo_fechado": True,
+                "filhas": [],
+            },
+            "coisa-fechada": {
+                "uuid": "00000000-0000-0000-0000-000000000007",
+                "modulo": "casa",
+                "universo_fechado": True,
+                "filhas": [
+                    ("00000000-0000-0000-0000-000000000001", "verbo"),
+                    ("00000000-0000-0000-0000-000000000005", "motor"),
+                ],
             },
         }
         self._por_uuid = {v["uuid"]: (k, v) for k, v in self._shapes.items()}
@@ -213,18 +229,37 @@ class _ConexaoUniversoFalsa:
                     "universo_fechado": info["universo_fechado"],
                 })
             return res
+        if "FROM casa.valor v JOIN casa.dicionario d" in s:
+            dic_slug = str(parametros[0])
+            if dic_slug == "modulo":
+                return [
+                    {"slug": "casa", "rotulo": "casa"},
+                    {"slug": "rastreador", "rotulo": "rastreador"},
+                    {"slug": "biblioteca", "rotulo": "biblioteca"},
+                    {"slug": "inteligencia", "rotulo": "inteligência"},
+                    {"slug": "mundo", "rotulo": "mundo"},
+                ]
+            return []
         if "catalogo_da_classe" in s or "FROM casa.restricao" in s:
-            return [{
-                "classe": "verbo",
-                "propriedade": "forma-de-entrega",
-                "propriedade_id": "11111111-1111-1111-1111-111111111111",
-                "restricao": "22222222-2222-2222-2222-222222222222",
-                "tipo_de_valor": "texto",
-                "sentido": "saida",
-                "dicionario": None,
-                "valores": None,
-                "estados": None,
-            }]
+            uuids = set(parametros[0])
+            if self._shapes["verbo"]["uuid"] in uuids:
+                return [{
+                    "classe": "verbo",
+                    "propriedade": "forma-de-entrega",
+                    "propriedade_id": "11111111-1111-1111-1111-111111111111",
+                    "restricao": "22222222-2222-2222-2222-222222222222",
+                    "tipo_de_valor": "dicionario",
+                    "sentido": "saida",
+                    "dicionario": "33333333-3333-3333-3333-333333333333",
+                    "valores": [
+                        {"slug": "ato-do-catalogo", "rotulo": "ato do catálogo"},
+                        {"slug": "ciclo", "rotulo": "ciclo"},
+                        {"slug": "habilidade", "rotulo": "habilidade"},
+                        {"slug": "servico-na-porta", "rotulo": "serviço na porta"},
+                    ],
+                    "estados": None,
+                }]
+            return []
         if "consultar_fichas" in s or "FROM cabecalho h LEFT JOIN pagina p" in s:
             return [{
                 "total": 0,
@@ -239,9 +274,15 @@ class _ConexaoUniversoFalsa:
                 "estado": None,
             }]
         if "valores_da_propriedade" in s or "SELECT valor, count(*) AS fichas" in s:
+            self.chamadas_valores.append(parametros)
+            fonte, _restricoes, coluna, _classes = parametros
+            if fonte == "shape" and coluna == "modulo":
+                return [
+                    {"valor": "casa", "fichas": 120},
+                    {"valor": "biblioteca", "fichas": 5},
+                ]
             return [
-                {"valor": "binario", "fichas": 12},
-                {"valor": "servico", "fichas": 4},
+                {"valor": "servico-na-porta", "fichas": 28},
             ]
         return []
 
@@ -327,7 +368,7 @@ def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_p
     con = _ConexaoUniversoFalsa()
     out_json, err_json = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
-        ["consultar", "--classe", "verbo", "--prop", "forma-de-entrega=inexistente", "--json"],
+        ["consultar", "--classe", "verbo", "--prop", "forma-de-entrega=habilidade", "--json"],
         saida=out_json,
         erro=err_json,
         abrir_retrato=lambda: con,
@@ -340,16 +381,18 @@ def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_p
     assert reg["universo"] == {"modulos": ["casa"], "fechado": True, "cobertura_integral": True}
     assert reg["certeza"]["tipo"] == "afirmativa-de-inexistencia"
     assert reg["certeza"]["classe"] == "verbo"
-    assert "forma-de-entrega=inexistente" in reg["certeza"]["condicao"]
+    assert "forma-de-entrega=habilidade" in reg["certeza"]["condicao"]
     assert reg["certeza"]["digest"] == DIGEST_VALIDO
     assert reg["valores_existentes"] == [
-        {"valor": "binario", "contagem": 12},
-        {"valor": "servico", "contagem": 4},
+        {"valor": "servico-na-porta", "contagem": 28},
     ]
+    assert len(con.chamadas_valores) == 1
+    assert con.chamadas_valores[0][0] == "dado"
+    assert con.chamadas_valores[0][1] == ["22222222-2222-2222-2222-222222222222"]
 
     out_txt, err_txt = io.StringIO(), io.StringIO()
     rc_txt = BIN_BUSCA.main(
-        ["consultar", "--classe", "verbo", "--prop", "forma-de-entrega=inexistente"],
+        ["consultar", "--classe", "verbo", "--prop", "forma-de-entrega=habilidade"],
         saida=out_txt,
         erro=err_txt,
         abrir_retrato=lambda: con,
@@ -359,9 +402,72 @@ def test_consulta_vazia_modulo_fechado_integral_emite_afirmativa_com_valores_a_p
     texto = out_txt.getvalue()
     assert "afirmativa de inexistência" in texto
     assert "verbo" in texto
-    assert "forma-de-entrega=inexistente" in texto
+    assert "forma-de-entrega=habilidade" in texto
     assert DIGEST_VALIDO in texto
-    assert "valor existente: binario (12)" in texto
+    assert "valor existente: servico-na-porta (28)" in texto
+
+    out_inv, err_inv = io.StringIO(), io.StringIO()
+    rc_inv = BIN_BUSCA.main(
+        ["consultar", "--classe", "verbo", "--prop", "forma-de-entrega=inexistente", "--json"],
+        saida=out_inv,
+        erro=err_inv,
+        abrir_retrato=lambda: con,
+        release=release_falsa,
+    )
+    assert rc_inv == 2
+    assert json.loads(err_inv.getvalue())["erro"]["codigo"] == "valor-fora-do-dicionario"
+
+
+def test_consulta_vazia_coluna_fixa_dicionario_popula_valores_existentes(
+    release_falsa: Path,
+) -> None:
+    con = _ConexaoUniversoFalsa()
+    out, err = io.StringIO(), io.StringIO()
+    rc = BIN_BUSCA.main(
+        ["consultar", "--classe", "shape", "--prop", "modulo=mundo", "--json"],
+        saida=out,
+        erro=err,
+        abrir_retrato=lambda: con,
+        release=release_falsa,
+    )
+    assert rc == 0, err.getvalue()
+    reg = json.loads(out.getvalue())
+    _validar_esquema_v1(reg)
+    assert reg["total"] == 0
+    assert reg["certeza"]["tipo"] == "afirmativa-de-inexistencia"
+    assert reg["valores_existentes"] == [
+        {"valor": "casa", "contagem": 120},
+        {"valor": "biblioteca", "contagem": 5},
+    ]
+    assert len(con.chamadas_valores) == 1
+    assert con.chamadas_valores[0][0] == "shape"
+    assert con.chamadas_valores[0][2] == "modulo"
+
+
+def test_consulta_vazia_com_filhas_parcial_por_acesso_devolve_negativa(
+    release_falsa: Path,
+) -> None:
+    con = _ConexaoUniversoFalsa()
+    out, err = io.StringIO(), io.StringIO()
+    rc = BIN_BUSCA.main(
+        ["consultar", "--classe", "coisa-fechada", "--filhas", "--json"],
+        saida=out,
+        erro=err,
+        abrir_retrato=lambda: con,
+        autorizador=lambda cls, _s: cls != "motor",
+        release=release_falsa,
+    )
+    assert rc == 0, err.getvalue()
+    reg = json.loads(out.getvalue())
+    _validar_esquema_v1(reg)
+    assert reg["universo"] == {
+        "modulos": ["casa"],
+        "fechado": True,
+        "cobertura_integral": False,
+    }
+    assert reg["certeza"]["tipo"] == "negativa-com-varredura"
+    assert "afirmativa" not in reg["certeza"]["mensagem"]
+    assert "acesso" in reg["certeza"]["varredura"]
 
 
 def test_consulta_vazia_modulo_aberto_devolve_negativa_com_varredura(release_falsa: Path) -> None:

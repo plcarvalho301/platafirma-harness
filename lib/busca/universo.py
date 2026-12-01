@@ -103,9 +103,11 @@ def avaliar_universo(
     classes_uuids: Sequence[str],
     *,
     classe_slug: str | None = None,
+    classes_omitidas: Sequence[str] = (),
 ) -> AvaliacaoUniverso:
     """Lê `modulo` e `universo_fechado` das classes no Retrato e decide cobertura integral."""
     uuids_unicos = list(dict.fromkeys(str(u) for u in classes_uuids if u))
+    omitidas = tuple(dict.fromkeys(str(c) for c in classes_omitidas if c))
     if not uuids_unicos:
         return AvaliacaoUniverso(
             modulos=(),
@@ -151,7 +153,7 @@ def avaliar_universo(
         }
     )
     todos_fechados = not abertos
-    cobertura_integral = todos_fechados and not parciais and all(
+    cobertura_integral = todos_fechados and not parciais and not omitidas and all(
         i.modulo in MODULOS_COBERTURA_INTEGRAL for i in infos
     )
     if cobertura_integral:
@@ -161,7 +163,7 @@ def avaliar_universo(
         modulos=modulos,
         fechado=todos_fechados,
         cobertura_integral=False,
-        motivo_varredura=_motivo_varredura(modulos, abertos, parciais),
+        motivo_varredura=_motivo_varredura(modulos, abertos, parciais, omitidas),
     )
 
 
@@ -184,13 +186,20 @@ def _indexar_linhas_universo(linhas: Sequence[Mapping[str, Any]]) -> dict[str, U
     return por_uuid
 
 
-def _motivo_varredura(modulos: Sequence[str], abertos: Sequence[str], parciais: Sequence[str]) -> str:
+def _motivo_varredura(
+    modulos: Sequence[str],
+    abertos: Sequence[str],
+    parciais: Sequence[str],
+    omitidas: Sequence[str] = (),
+) -> str:
     if len(modulos) > 1:
         return f"módulos mistos ({', '.join(modulos)})"
     if abertos:
         return f"módulo aberto ({', '.join(abertos)})"
     if parciais:
         return f"fichas parciais no fichário (módulo {', '.join(parciais)})"
+    if omitidas:
+        return "cobertura parcial por acesso (classes filhas fora do escopo)"
     return "cobertura parcial no fichário"
 
 
