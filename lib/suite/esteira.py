@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -1162,28 +1163,161 @@ def _escrever_arquivo_atomico(destino: Path, conteudo: str) -> None:
     tmp.replace(destino)
 
 
-def projeto_do_caso(raiz: Path, id_caso: str) -> Path | None:
+def _eh_projeto_uv(cand: Path) -> bool:
+    return (cand / "pyproject.toml").is_file() and (cand / "uv.lock").is_file()
+
+
+def _resolver_lock_stack(dados: Mapping[str, Any], stack: str) -> str:
+    vistos: set[str] = set()
+    atual = stack.strip()
+    while atual and atual not in vistos:
+        vistos.add(atual)
+        decl = dados.get(atual)
+        if not isinstance(decl, Mapping):
+            return ""
+        lock = str(decl.get("lock") or "").strip()
+        if lock:
+            return lock
+        atual = str(decl.get("venv") or "").strip()
+    return ""
+
+
+def _inferir_repo_no_registro(
+    raiz_r: Path,
+    dados: Mapping[str, Any],
+    repositorio: str | None,
+) -> str | None:
+    repos_raw = dados.get("repositorios")
+    conhecidos = set(repos_raw.keys()) if isinstance(repos_raw, Mapping) else set()
+    for chave, val in dados.items():
+        if not chave.startswith("_") and chave != "repositorios" and isinstance(val, Mapping):
+            fam = str(val.get("familia") or "").strip()
+            if fam:
+                conhecidos.add(fam)
+
+    candidatos: list[str] = []
+    if repositorio:
+        limpo = repositorio.strip().removeprefix("repositorio:").strip()
+        if limpo:
+            candidatos.append(limpo)
+    candidatos.extend([_deduzir_repositorio_de_caminho(raiz_r), raiz_r.name, raiz_r.parent.name])
+    for cand in candidatos:
+        if cand in conhecidos:
+            return cand
+    return None
+
+
+def _casa_stack_com_caminho(decl: Mapping[str, Any], rel_arq: str) -> int:
+    sub = str(decl.get("teste") or "").strip().strip("/")
+    if not sub or not _arquivo_sob_prefixo(rel_arq, sub):
+        return 0
+    globs = decl.get("testes")
+    if isinstance(globs, list) and globs:
+        rel_sub = rel_arq.strip("/").removeprefix(f"{sub}/")
+        if not any(fnmatch.fnmatch(rel_sub, str(g)) for g in globs if isinstance(g, str) and g):
+            return 0
+    return len(sub)
+
+
+def _stacks_candidatas_registro(
+    dados: Mapping[str, Any],
+    repo: str,
+    rel_arq: str,
+) -> list[str]:
+    stacks_fam: list[tuple[str, Mapping[str, Any]]] = [
+        (nome, decl)
+        for nome, decl in dados.items()
+        if not nome.startswith("_")
+        and nome != "repositorios"
+        and isinstance(decl, Mapping)
+        and str(decl.get("familia") or "").strip() == repo
+    ]
+    por_prefixo = [
+        (tam, nome)
+        for nome, decl in stacks_fam
+        if (tam := _casa_stack_com_caminho(decl, rel_arq)) > 0
+    ]
+    por_prefixo.sort(key=lambda item: (-item[0], item[1]))
+
+    ordem: list[str] = [nome for _, nome in por_prefixo]
+    repos_raw = dados.get("repositorios")
+    if isinstance(repos_raw, Mapping) and isinstance(repos_raw.get(repo), Mapping):
+        padrao = str(repos_raw[repo].get("stack") or "").strip()
+        if padrao:
+            ordem.append(padrao)
+    ordem.extend(nome for nome, _ in sorted(stacks_fam, key=lambda item: item[0]))
+    return list(dict.fromkeys(ordem))
+
+
+def _projeto_pelo_registro_venvs(
+    raiz_r: Path,
+    rel_arq: str,
+    *,
+    repositorio: str | None = None,
+    caminho_venvs: Path | None = None,
+) -> Path | None:
+    """Resolve o manifesto uv do caso pelo registro autoritativo `registro/venvs.json`."""
+    from suite.portao import _ler_venvs
+
+    dados = _ler_venvs(caminho_venvs=caminho_venvs)
+    if not isinstance(dados, Mapping):
+        return None
+    repo = _inferir_repo_no_registro(raiz_r, dados, repositorio)
+    if not repo:
+        return None
+    for nome_stack in _stacks_candidatas_registro(dados, repo, rel_arq):
+        lock = _resolver_lock_stack(dados, nome_stack)
+        if not lock or Path(lock).name != "uv.lock":
+            continue
+        cand = (raiz_r / lock).parent.resolve()
+        if (cand == raiz_r or raiz_r in cand.parents) and _eh_projeto_uv(cand):
+            return cand
+    return None
+
+
+def projeto_do_caso(
+    raiz: Path,
+    id_caso: str,
+    *,
+    repositorio: str | None = None,
+    caminho_venvs: Path | None = None,
+) -> Path | None:
     """O manifesto (pyproject.toml com uv.lock) do repositório onde mora o caso.
 
-    Sobe da pasta do arquivo de teste até a raiz da árvore; em cada nível vale a pasta
-    mesma ou `venvs/<nome>` (no harness o manifesto mora em venvs/harness mesmo quando
-    o diretório da árvore se chama `platafirma-harness` ou tem o slug de uma worktree).
+    Sobe primeiro da pasta do arquivo de teste até a raiz da árvore; se o teste mora fora
+    da pasta do manifesto (como `ontologia/tests/` em `platafirma-conhecimento`), consulta
+    `registro/venvs.json` antes de recorrer a `venvs/` na raiz da árvore.
     """
     raiz_r = raiz.resolve()
-    pasta = (raiz_r / id_caso.split("::", 1)[0]).parent
+    rel_arq = id_caso.split("::", 1)[0]
+    pasta = (raiz_r / rel_arq).parent
     while True:
-        cands = [pasta, pasta / "venvs" / pasta.name]
-        if pasta == raiz_r:
-            cands.append(pasta / "venvs" / pasta.name.removeprefix("platafirma-"))
-            cands.append(pasta / "venvs" / "harness")
-            if (pasta / "venvs").is_dir():
-                cands.extend(sorted(p for p in (pasta / "venvs").iterdir() if p.is_dir()))
-        for cand in cands:
-            if (cand / "pyproject.toml").is_file() and (cand / "uv.lock").is_file():
-                return cand
+        if _eh_projeto_uv(pasta):
+            return pasta
         if pasta == raiz_r or raiz_r not in pasta.parents:
-            return None
+            break
         pasta = pasta.parent
+
+    pelo_registro = _projeto_pelo_registro_venvs(
+        raiz_r,
+        rel_arq,
+        repositorio=repositorio,
+        caminho_venvs=caminho_venvs,
+    )
+    if pelo_registro is not None:
+        return pelo_registro
+
+    cands = [
+        raiz_r / "venvs" / raiz_r.name,
+        raiz_r / "venvs" / raiz_r.name.removeprefix("platafirma-"),
+        raiz_r / "venvs" / "harness",
+    ]
+    if (raiz_r / "venvs").is_dir():
+        cands.extend(sorted(p for p in (raiz_r / "venvs").iterdir() if p.is_dir()))
+    for cand in cands:
+        if _eh_projeto_uv(cand):
+            return cand
+    return None
 
 
 def _projeto_declara_grupo_dev(projeto: Path) -> bool:
@@ -1345,11 +1479,15 @@ class ExecutorIsoladoUnidade:
         venv_pytest: Path | None = None,
         casos_com_exige: Iterable[str] = (),
         prazo_caso_s: float | None = None,
+        repositorio: str | None = None,
+        caminho_venvs: Path | None = None,
     ) -> None:
         self.prazo_s = prazo_s
         self.venv_pytest = venv_pytest
         self.casos_com_exige = set(casos_com_exige)
         self.prazo_caso_s = prazo_caso_s
+        self.repositorio = repositorio
+        self.caminho_venvs = caminho_venvs
 
     def _prazo_lote(self, qtd_casos: int) -> float:
         if self.prazo_s is not None:
@@ -1382,7 +1520,13 @@ class ExecutorIsoladoUnidade:
                 continue
             por_projeto: dict[Path | None, list[str]] = {}
             for id_caso in grupo:
-                por_projeto.setdefault(projeto_do_caso(arvore, id_caso), []).append(id_caso)
+                proj = projeto_do_caso(
+                    arvore,
+                    id_caso,
+                    repositorio=self.repositorio,
+                    caminho_venvs=self.caminho_venvs,
+                )
+                por_projeto.setdefault(proj, []).append(id_caso)
             for projeto, ids in por_projeto.items():
                 venv = venv_de_teste(projeto) if projeto is not None else _resolver_venv_pytest()
                 resultados.update(self._executar_em_lotes(arvore, ids, venv, usar_host=usar_host))
@@ -1810,7 +1954,9 @@ def rodar(alvo: str | Path | None = None, **opcoes: Any) -> VereditoRodada:
         cliente_balde = coletor_mod.resolver_balde(balde)
         abertas = cliente_balde.listar_abertas()
         exec_fn = executor_isolado or ExecutorIsoladoUnidade(
-            casos_com_exige={c.id_caso for c in plano.casos if c.exige}
+            casos_com_exige={c.id_caso for c in plano.casos if c.exige},
+            repositorio=repositorio,
+            caminho_venvs=opcoes.get("caminho_venvs"),
         )
         try:
             resultados_brutos = _executar_com_repeticao_erratico(

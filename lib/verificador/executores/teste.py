@@ -314,6 +314,14 @@ def _arquivos_mudados_repositorio(alvo: AlvoVerificado, raiz: Path) -> tuple[str
     return tuple(ln.strip() for ln in proc.stdout.splitlines() if ln.strip())
 
 
+def _repositorio_do_alvo(alvo: AlvoVerificado) -> str:
+    if alvo.familia:
+        return alvo.familia.strip()
+    if alvo.classe == "repositorio":
+        return alvo.slug.strip()
+    return ""
+
+
 def _montar_opcoes_suite(
     alvo: AlvoVerificado,
     sha: str,
@@ -330,6 +338,7 @@ def _montar_opcoes_suite(
         sessao=ambiente.sessao,
         ambiente=ambiente.ambiente_chave,
         sonda_entidade=ambiente.sonda_entidade,
+        repositorio=_repositorio_do_alvo(alvo),
     )
 
 
@@ -551,6 +560,7 @@ def executar_teste(
             sujeito=ambiente.sujeito,
             sessao=ambiente.sessao,
             ambiente=ambiente.ambiente_chave,
+            repositorio=_repositorio_do_alvo(alvo),
         )
         try:
             vt = julgar_ficha(regua.chave, raiz, opcoes=opcoes)

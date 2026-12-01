@@ -123,6 +123,7 @@ class OpcoesExecucaoTeste:
     ambiente: str = "casa/harness"
     sonda_entidade: Callable[[str], bool] | None = None
     stderr: Any | None = None
+    repositorio: str = ""
 
 
 @functools.lru_cache(maxsize=1)
@@ -192,6 +193,15 @@ def _selecionar_casos_da_ficha(raiz: Path, chave_ficha: str) -> tuple[bool, list
     return achou_arquivo, selecionados
 
 
+def _repositorio_das_opcoes(opcoes: OpcoesExecucaoTeste) -> str | None:
+    repo = opcoes.repositorio.strip()
+    if repo:
+        return repo.removeprefix("repositorio:").strip() or None
+    if opcoes.alvo.startswith("repositorio:"):
+        return opcoes.alvo.removeprefix("repositorio:").strip() or None
+    return None
+
+
 def _resolver_executor_isolado(
     opcoes: OpcoesExecucaoTeste,
     casos: Sequence[CasoSelecionado],
@@ -208,6 +218,7 @@ def _resolver_executor_isolado(
         prazo_s=opcoes.prazo_s,
         prazo_caso_s=opcoes.prazo_caso_s,
         casos_com_exige={c.id_caso for c in casos if c.exige},
+        repositorio=_repositorio_das_opcoes(opcoes),
     )
 
 

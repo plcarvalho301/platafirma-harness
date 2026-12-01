@@ -408,3 +408,158 @@ def test_executor_gravador_que_falha_nao_muda_veredito(tmp_path: Path):
     assert veredito.constatacao == "conforme"
     assert veredito.contexto == "nao-gravado"
     assert "contexto nao-gravado" in buf.getvalue()
+
+
+def test_dt1596_projeto_do_caso_consulta_registro_venvs_para_teste_fora_da_pasta_do_lock(tmp_path: Path):
+    """Caso fora do subdiretório do lock (ex.: ontologia/tests em conhecimento) resolve o projeto pelo registro."""
+    import json
+
+    from suite.esteira import projeto_do_caso
+
+    arvore = tmp_path / "pf-verif-a3c789a8-tmp"
+    (arvore / "ontologia" / "tests").mkdir(parents=True)
+    (arvore / "ontologia" / "tests" / "test_olaria_leitura.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+    (arvore / "rag").mkdir(parents=True)
+    (arvore / "rag" / "pyproject.toml").write_text("[project]\nname = 'rag'\n", encoding="utf-8")
+    (arvore / "rag" / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (arvore / "conversor").mkdir(parents=True)
+    (arvore / "conversor" / "pyproject.toml").write_text("[project]\nname = 'conv'\n", encoding="utf-8")
+    (arvore / "conversor" / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    (arvore / "conversor" / "tests").mkdir(parents=True)
+    (arvore / "conversor" / "tests" / "test_c.py").write_text("def test_c(): pass\n", encoding="utf-8")
+
+    venvs = tmp_path / "venvs.json"
+    venvs.write_text(
+        json.dumps(
+            {
+                "repositorios": {
+                    "platafirma-conhecimento": {"esteira": "codigo", "stack": "rag"},
+                    "platafirma-harness": {"esteira": "codigo", "stack": "verbos"},
+                },
+                "rag": {"familia": "platafirma-conhecimento", "lock": "rag/uv.lock", "teste": "rag"},
+                "conversor": {"familia": "platafirma-conhecimento", "lock": "conversor/uv.lock", "teste": "conversor"},
+                "harness": {"familia": "platafirma-harness", "lock": "venvs/harness/uv.lock", "teste": "controle"},
+                "verbos": {"familia": "platafirma-harness", "venv": "harness"},
+                "acervo": {
+                    "familia": "platafirma-harness",
+                    "lock": "venvs/acervo/uv.lock",
+                    "teste": "testes",
+                    "testes": ["test_acervo_*.py"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. Caso fora da pasta do lock resolve para rag/ via stack padrão do repositório no registro.
+    assert (
+        projeto_do_caso(
+            arvore,
+            "ontologia/tests/test_olaria_leitura.py::test_ok",
+            repositorio="platafirma-conhecimento",
+            caminho_venvs=venvs,
+        )
+        == (arvore / "rag").resolve()
+    )
+    # 2. Subprojeto local mais próximo continua vencendo (conversor/tests -> conversor/).
+    assert (
+        projeto_do_caso(
+            arvore,
+            "conversor/tests/test_c.py::test_c",
+            repositorio="platafirma-conhecimento",
+            caminho_venvs=venvs,
+        )
+        == (arvore / "conversor").resolve()
+    )
+
+    # 3. Globs em `testes` filtram a stack: test_acervo_* vai para venvs/acervo, outros caem na stack padrão.
+    arv_h = tmp_path / "pf-verif-harness-tmp"
+    for sub in ("testes", "venvs/harness", "venvs/acervo"):
+        (arv_h / sub).mkdir(parents=True)
+    for nome in ("harness", "acervo"):
+        (arv_h / "venvs" / nome / "pyproject.toml").write_text(f"[project]\nname = '{nome}'\n", encoding="utf-8")
+        (arv_h / "venvs" / nome / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    assert (
+        projeto_do_caso(
+            arv_h,
+            "testes/test_acervo_x.py::test_1",
+            repositorio="platafirma-harness",
+            caminho_venvs=venvs,
+        )
+        == (arv_h / "venvs" / "acervo").resolve()
+    )
+    assert (
+        projeto_do_caso(
+            arv_h,
+            "testes/test_verbo_ops.py::test_1",
+            repositorio="platafirma-harness",
+            caminho_venvs=venvs,
+        )
+        == (arv_h / "venvs" / "harness").resolve()
+    )
+
+
+def test_dt1596_verificador_e_executor_propagam_repositorio_ao_executor_isolado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """executar_teste propaga repositorio do alvo ao OpcoesExecucaoTeste e ao ExecutorIsoladoUnidade."""
+    from suite.executor import _resolver_executor_isolado
+    from verificador.executores.teste import _repositorio_do_alvo, executar_teste
+    from verificador.tipos import (
+        SERVICO_EXECUTOR_TESTES,
+        AlvoVerificado,
+        AmbienteVerificacao,
+        ReguaCasada,
+        ReguaFicha,
+    )
+
+    alvo_repo = AlvoVerificado(
+        chave="repositorio:platafirma-conhecimento",
+        classe="repositorio",
+        slug="platafirma-conhecimento",
+        versao="a3c789a8",
+        raiz=tmp_path,
+        familia="platafirma-conhecimento",
+    )
+    alvo_rel = AlvoVerificado(
+        chave="release:rag:a3c789a8",
+        classe="release",
+        slug="rag:a3c789a8",
+        versao="a3c789a8",
+        raiz=tmp_path,
+        familia="platafirma-conhecimento",
+    )
+    assert _repositorio_do_alvo(alvo_repo) == "platafirma-conhecimento"
+    assert _repositorio_do_alvo(alvo_rel) == "platafirma-conhecimento"
+
+    capturado: dict[str, object] = {}
+
+    def _fake_julgar(chave_ficha: str, arvore: Path, *, opcoes: OpcoesExecucaoTeste):
+        capturado["repositorio"] = opcoes.repositorio
+        capturado["alvo"] = opcoes.alvo
+        monkeypatch.setattr("suite.executor.isolamento_disponivel_no_host", lambda: True)
+        exec_real = _resolver_executor_isolado(opcoes, ())
+        capturado["exec_repositorio"] = getattr(exec_real, "repositorio", None)
+        from suite.executor import VereditoTeste
+
+        return VereditoTeste(
+            alvo=opcoes.alvo,
+            quesito=chave_ficha,
+            resultado="sim",
+            constatacao="conforme",
+            modo="enquadrou",
+            apontamentos=(),
+            motor=SERVICO_EXECUTOR_TESTES,
+            versao_servico="teste",
+        )
+
+    monkeypatch.setattr("verificador.executores.teste.julgar_ficha", _fake_julgar)
+    regua = ReguaCasada(
+        forma="teste",
+        servico=SERVICO_EXECUTOR_TESTES,
+        reguas=(ReguaFicha(chave="teste:olaria", forma="teste", sobre=("repositorio",), versao="1"),),
+    )
+    itens = executar_teste(regua, (alvo_repo,), AmbienteVerificacao())
+    assert len(itens) == 1 and itens[0].resultado == "sim"
+    assert capturado["repositorio"] == "platafirma-conhecimento"
+    assert capturado["exec_repositorio"] == "platafirma-conhecimento"
