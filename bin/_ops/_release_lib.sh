@@ -3049,9 +3049,9 @@ cmd_promover() {
   fi
 
   entrar_na_fila_de_troca "$repo" "$sha"
-  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
-  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
-  ativar_projecao_release || { rc=$?; sair_da_fila_de_troca; exit "$rc"; }
+  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; exit "$rc"; }
+  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
+  ativar_projecao_release || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "atalhos"
