@@ -1,28 +1,39 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# expediente — monta a abertura da sessão (roteiro, rotinas e pauta) e o perfil cadeirinha
+# expediente — conduz o ciclo completo da sessão da cadeira (abrir, ler, trocar chapéu e descansar)
 # capacidade: comportamento
-# dono: gestao-estrategica
-# classe: B
-# forma: objeto (montar, rotear) / lista (catalogo)
-# use para: montar a abertura da sessão (roteiro, rotinas e pauta); o catálogo de peças; o pacote do perfil cadeirinha
-# atos: montar (leitura, expediente), rotear (leitura, expediente), catalogo (leitura, expediente)
-# folhas: montar -> expediente/pacote · rotear -> expediente/chapeu · catalogo -> expediente/catalogo
-# escreve: registro do pacote servido (sessao.fita/pacote/peca_servida — transição, direto); no oplog, sessao_aberta e a sessao_encerrada abandonada das sessões paradas do mesmo sujeito (S4335); nada em rotear|catalogo
-# consome: sessao, persona, mesa, fila, schema casa (processos de rotina)
-# ambiente: PF_CADEIRA (opcional quando passada como argumento), PF_SESSAO e PF_ORDEM_ID (origem: verbo `sessao abrir`), PF_SUPERFICIE[=desconhecida] e PF_FITA (origem: superfície), PF_PODA[=1], PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_BIN[=bin/ da própria release] (só teste com stub), PF_ORIGEM_SESSAO (só lida no perfil cadeirinha), SESSAO_PG_PORT[=5437]; SESSAO_PG_PASSWORD entra por `seg segredo ler`
-# depende: sessao, persona, mesa, fila, seg (segredo do registro), comum/hash_servido, lib/ajuda, lib/abertura, lib/postura, tokenizador da casa
+# dono: produto
+# classe: A
+# forma: objeto (abrir, ler, trocar-chapeu, descansar)
+# use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta (ler), trocar chapéu na fita (trocar-chapeu) e encerrar o expediente na despedida do dono (descansar)
+# atos: abrir (escrita, sessao), ler (leitura, sessao), trocar-chapeu (escrita, sessao), descansar (escrita, sessao)
+# folhas: abrir -> expediente/sessao · ler -> expediente/sessao · trocar-chapeu -> expediente/chapeu · descansar -> expediente/encerramento
+# escreve: sessao:<id>, lousa:{<id>}:roteiro e lousa:{<id>}:sessao (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara bin/descansar _coletar
+# consome: lousa, nomes_casa, porta_cli (abertura), descanso
+# ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
+# depende: lib/ajuda, lib/cliente_io, lib/descanso, bin/descansar
+"""Verbo `expediente`: ciclo completo de sessão da cadeira na casa nova (#4622).
+
+Expõe quatro atos na borda de linha de comando:
+  - abrir (alias chegar): abre sessão nova sem exigir sessao_id prévio e grava roteiro e sessao (48 h)
+  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa
+  - trocar-chapeu: troca o chapéu da sessão aberta, incrementa revisao_roteiro e devolve só o delta
+  - descansar: valida observacoes JSON em stdin, apaga roteiro/sessao e rascunhos da fita preservando trabalho
+"""
+
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
-import re
-import shlex
 import subprocess
 import sys
-import time
+import tempfile
+import uuid
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 _REPO_REAL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_REAL / "lib"))
@@ -31,959 +42,32 @@ for _extra in (Path("/opt/platafirma/current/harness/lib"), Path("/opt/platafirm
     if _extra.is_dir() and str(_extra) not in sys.path:
         sys.path.append(str(_extra))
 
-try:
-    from hash_servido import sha_servido
-except ImportError:
-    def sha_servido(texto: str) -> str:
-        if isinstance(texto, bytes):
-            texto = texto.decode("utf-8", "replace")
-        return hashlib.sha256((texto or "").strip().encode("utf-8")).hexdigest()[:12]
-
-from ajuda.servir import (
+from ajuda.servir import (  # noqa: E402
     DetalheRecusaUso,
     atender_ajuda_se_pedida,
     recusar_ato,
     recusar_flag,
     recusar_uso,
 )
-from cliente_io.nomes_casa import (
+from cliente_io.lousa import Fora as LousaFora  # noqa: E402
+from cliente_io.lousa import lousa_do_ambiente  # noqa: E402
+from cliente_io.nomes_casa import (  # noqa: E402
     SecaoDasCadeiras,
     carregar_secao_das_cadeiras,
-    extrair_tupla,
     resolver as resolver_nomes,
 )
-from cliente_io.porta_cli import SAIDA_DEPENDENCIA_AUSENTE, chamar_abertura_json
+from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
+from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
+from descanso import eventos  # noqa: E402
+from descanso.memoria import Fora as MemoriaFora  # noqa: E402
+from descanso.memoria import memoria_do_ambiente  # noqa: E402
 
-try:
-    from raizes import instancia
-except ImportError:
-    def instancia() -> Path:
-        return Path(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"))
+DESPEDIDA = "sessão encerrada; até a próxima."
+_ATOS_VALIDOS = frozenset({"abrir", "chegar", "ler", "trocar-chapeu", "descansar"})
+_SAIDA_CHAVE_INEXISTENTE = 1
+_SAIDA_MORADA_FORA = 3
 
-# Catálogo da abertura da sessão (F4269 / S4334): roteiro, rotinas e pauta, sem peça da casa velha e sem marca de cache.
-CATALOGO = [
-    {
-        "peca": "roteiro",
-        "gatilho": "abertura",
-        "regime": "valor",
-        "volatilidade": "estavel",
-        "chamada": "persona ler {cadeira} [--chapeu {chapeu}] + persona cultura",
-        "dono": "produto",
-    },
-    {
-        "peca": "rotinas",
-        "gatilho": "abertura",
-        "regime": "valor",
-        "volatilidade": "estavel",
-        "chamada": "casa:processos_de_rotina",
-        "dono": "gestao-estrategica",
-    },
-    {
-        "peca": "pauta",
-        "gatilho": "abertura",
-        "regime": "valor",
-        "volatilidade": "volatil",
-        "chamada": "lousa + fila ler",
-        "dono": "gestao-estrategica",
-    },
-]
 
-TOKENIZADOR = (os.environ.get("PLATAFIRMA_TOKENIZADOR")
-               or str(_REPO_REAL / "terceiros" / "tokenizers" / "qwen2.5.json"))
-BIN = Path(os.environ.get("PF_BIN") or (_REPO_REAL / "bin"))
-_MEDIDOR = {"fn": None, "metodo": None}
-
-
-def medidor():
-    """Mesmo tokenizador de conferir sessao (qwen2.5). Fallback bytes/4 declarado."""
-    if _MEDIDOR["fn"]:
-        return _MEDIDOR["fn"], _MEDIDOR["metodo"]
-    try:
-        from tokenizers import Tokenizer
-        if os.path.isfile(TOKENIZADOR):
-            tk = Tokenizer.from_file(TOKENIZADOR)
-            _MEDIDOR.update(fn=lambda s: len(tk.encode(s).ids), metodo="tokenizador qwen2.5")
-            return _MEDIDOR["fn"], _MEDIDOR["metodo"]
-        motivo = f"tokenizador ausente: {TOKENIZADOR}"
-    except ImportError:
-        motivo = "modulo `tokenizers` ausente"
-    _MEDIDOR.update(fn=lambda s: max(1, len(s.encode("utf-8")) // 4),
-                    metodo=f"ESTIMATIVA por bytes/4 ({motivo})")
-    return _MEDIDOR["fn"], _MEDIDOR["metodo"]
-
-
-def conta_tokens(texto: str) -> int:
-    if not texto:
-        return 0
-    fn, _ = medidor()
-    return fn(texto)
-
-
-def env_verbo(cadeira: str) -> dict[str, str]:
-    """Env da peça-verbo: PF_CADEIRA canônico + PATH explícito."""
-    casa = os.path.expanduser("~")
-    e = dict(os.environ)
-    e["PF_CADEIRA"] = cadeira
-    e["PATH"] = f"{BIN}:{casa}/.local/bin:" + os.environ.get("PATH", "")
-    return e
-
-
-def resolve_montador_sha() -> str:
-    casa = Path(os.environ.get("PF_CASA_RAIZ") or str(Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "casa"))
-    try:
-        nome = casa.resolve().name
-        if len(nome) >= 7:
-            return nome[:7]
-    except OSError:
-        pass
-    return "casa-nova"
-
-
-def _acha_bin(nome: str) -> Path | None:
-    for cand in (BIN / nome, BIN / f"{nome}.py"):
-        if cand.is_file():
-            return cand
-    return None
-
-
-def executa_verbo(cmd_linha: str | list[str], cadeira: str, timeout: int = 30) -> tuple[int, str, str]:
-    """Executa um comando de verbo no ambiente env_verbo."""
-    try:
-        args = list(cmd_linha) if isinstance(cmd_linha, list) else shlex.split(cmd_linha)
-        if args:
-            candidato = _acha_bin(args[0])
-            if candidato is not None:
-                if candidato.suffix == ".py" or not os.access(candidato, os.X_OK):
-                    args = [sys.executable, str(candidato), *args[1:]]
-                else:
-                    args = [str(candidato), *args[1:]]
-        p = subprocess.run(
-            args,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=env_verbo(cadeira),
-            check=False,
-        )
-        return p.returncode, p.stdout or "", p.stderr or ""
-    except (OSError, subprocess.SubprocessError) as e:
-        return 1, "", f"{type(e).__name__}: {e}"
-
-
-def acha_roteador() -> Path | None:
-    candidatos = []
-    if os.environ.get("PF_BIN"):
-        candidatos.append(BIN / "_expediente" / "rotear")
-    candidatos.append(_REPO_REAL / "bin" / "_expediente" / "rotear")
-    for c in candidatos:
-        if c.is_file() and os.access(c, os.X_OK):
-            return c
-    return None
-
-
-def executa_roteador(pergunta: str, cadeira: str) -> tuple[dict, str | None, int]:
-    p_rot = acha_roteador()
-    if not p_rot:
-        return {
-            "via": "fallback",
-            "slug": None,
-            "acertos": {},
-            "motivo": "roteador ausente: bin/_expediente/rotear",
-        }, "roteador ausente: bin/_expediente/rotear", 0
-
-    try:
-        p = subprocess.run(
-            [str(p_rot), "--json"],
-            input=pergunta,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            env=env_verbo(cadeira),
-            check=False,
-        )
-        if p.returncode == 3:
-            motivo = (p.stderr or p.stdout).strip() or "conceitos do golden record mudos"
-            return {
-                "via": "fallback",
-                "slug": None,
-                "acertos": {},
-                "motivo": motivo,
-            }, motivo, 3
-        elif p.returncode == 0:
-            d = json.loads(p.stdout)
-            via_map = {
-                "deterministico": "determinístico",
-                "semantico": "semântico",
-                "comando": "comando",
-                "fallback": "fallback",
-            }
-            via = via_map.get(d.get("via", "fallback"), d.get("via", "fallback"))
-            return {
-                "via": via,
-                "slug": d.get("slug"),
-                "acertos": d.get("acertos") or {},
-                "motivo": d.get("motivo"),
-            }, None, 0
-        else:
-            motivo = (p.stderr or p.stdout).strip() or f"exit {p.returncode}"
-            return {
-                "via": "fallback",
-                "slug": None,
-                "acertos": {},
-                "motivo": motivo,
-            }, f"roteador falhou: {motivo}", 0
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        return {
-            "via": "fallback",
-            "slug": None,
-            "acertos": {},
-            "motivo": f"{type(e).__name__}: {e}",
-        }, f"roteador falhou: {type(e).__name__}: {e}", 0
-
-
-# ------------------------------------------------------------------ acervo / cobertura (usado pelo perfil cadeirinha)
-PODA = os.environ.get("PF_PODA", "1") != "0"
-
-
-def _formata_acervo(d: dict, pergunta: str) -> str:
-    fontes = d.get("fontes") or []
-    if not fontes:
-        return (f"CONSULTA AO ACERVO - {pergunta[:80]}\n"
-                "Sem cobertura no acervo para esta ordem. Nao responda pelo vizinho: "
-                "se o acervo nao cobre, diga que nao cobre.")
-    cab = (f"CONSULTA AO ACERVO - {pergunta[:80]} ({len(fontes)} trechos, "
-           f"cobertura {d.get('cobertura') or '?'})")
-    fita = (d.get("contexto") or "").strip()
-    rodape = "(consultar nao e usar - cite [n] so onde a resposta aplicar; #2947)"
-    if fita:
-        return f"{cab}\n\n{fita}\n\n{rodape}"
-    linhas = [cab]
-    for f in fontes:
-        linhas.append(f"[{f.get('n', '?')}] {f.get('obra', '?')} ({f.get('section_id', '?')})")
-    linhas.append(rodape)
-    return "\n".join(linhas)
-
-
-def _portao_cobertura(d: dict, pergunta: str, env: dict) -> str:
-    sinal = d.get("sinal") or {}
-    valor, piso = sinal.get("valor"), sinal.get("piso")
-    tem_medida = isinstance(valor, (int, float)) and isinstance(piso, (int, float))
-    if not PODA or not tem_medida or valor >= piso:
-        return _formata_acervo(d, pergunta)
-    env["motivo"] = (f"portao de cobertura: sinal {valor} < piso {piso} "
-                     f"[{sinal.get('medida', '?')}]")
-    return (f"CONSULTA AO ACERVO - {pergunta[:80]}\n"
-            f"NAO SERVIDA: sinal {valor} abaixo do piso {piso} (cobertura {d.get('cobertura') or '?'}), "
-            f"{len(d.get('fontes') or [])} trechos retidos. O acervo nao cobre esta "
-            "ordem — nao responda pelo vizinho. Por ato, se precisar: "
-            f"`motor rag buscar \"{pergunta}\"`.")
-
-
-# ------------------------------------------------------------------ registro
-def obtem_senha_sessao(cadeira: str) -> str:
-    rc, out, _ = executa_verbo("seg segredo ler harness-sessao/SESSAO_PG_PASSWORD", cadeira, timeout=5)
-    if rc == 0 and out.strip():
-        return out.strip()
-    return (os.environ.get("SESSAO_PG_PASSWORD") or "").strip()
-
-
-def registra_pacote(cadeira: str, envelopes: list[dict], montador_sha: str,
-                    sid: str | None = None, oid: str | None = None) -> dict:
-    fid = (os.environ.get("PF_FITA") or "").strip()
-    if not fid:
-        return {"registrado": False, "motivo": "sem PF_FITA — sessao de mao nao tem fita"}
-
-    senha = obtem_senha_sessao(cadeira)
-    if not senha:
-        return {"registrado": False, "motivo": "sem senha SESSAO_PG_PASSWORD"}
-
-    try:
-        import psycopg
-    except ImportError:
-        return {"registrado": False, "motivo": "psycopg ausente neste venv"}
-
-    porta = os.environ.get("SESSAO_PG_PORT", "5437")
-    dsn = f"host=127.0.0.1 port={porta} dbname=sessao user=sessao password={senha}"
-    sup = os.environ.get("PF_SUPERFICIE", "").strip() or "desconhecida"
-    if sup not in ("claude.ai", "chat", "code", "desconhecida"):
-        sup = "desconhecida"
-    try:
-        with psycopg.connect(dsn, connect_timeout=3) as con, con.cursor() as cur:
-            cur.execute("INSERT INTO sessao.fita (id, persona, superficie, sessao_id) "
-                        "VALUES (%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE SET "
-                        "sessao_id = COALESCE(EXCLUDED.sessao_id, sessao.fita.sessao_id)",
-                        (fid, cadeira, sup, sid))
-            cur.execute("INSERT INTO sessao.pacote (fita_id, montador_sha, tokens) "
-                        "VALUES (%s,%s,%s) ON CONFLICT (fita_id) DO UPDATE SET "
-                        "montado_em = now(), montador_sha = EXCLUDED.montador_sha, "
-                        "tokens = EXCLUDED.tokens",
-                        (fid, montador_sha, sum(e["tokens"] for e in envelopes)))
-            cur.executemany(
-                "INSERT INTO sessao.peca_servida (fita_id, peca, ordem, ref, sha, regime, "
-                "tokens, frescor) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
-                "ON CONFLICT (fita_id, peca) DO UPDATE SET ordem = EXCLUDED.ordem, "
-                "ref = EXCLUDED.ref, sha = EXCLUDED.sha, tokens = EXCLUDED.tokens, "
-                "frescor = EXCLUDED.frescor",
-                [(fid, e["peca"], i, e["ref"], e["sha"], e["regime"], e["tokens"], e["frescor"])
-                 for i, e in enumerate(envelopes)])
-            con.commit()
-        return {"registrado": True, "fita": fid}
-    except Exception as e:  # noqa: BLE001
-        return {"registrado": False, "motivo": f"{type(e).__name__}: {e}"}
-
-
-# ------------------------------------------------------------------ validações
-def valida_cadeira(cadeira_arg: str | None = None) -> tuple[str | None, str | None]:
-    cad = (cadeira_arg or os.environ.get("PF_CADEIRA") or "").strip()
-    if not cad:
-        return None, "sem cadeira: a porta não injetou"
-    cad_lower = cad.lower()
-    for pref in ("claudinho-", "claudinha-"):
-        if cad_lower.startswith(pref):
-            if cadeira_arg:
-                cad = cad[len(pref):]
-                cad_lower = cad.lower()
-            else:
-                return None, "sem cadeira: a porta não injetou (cadeira não é slug puro)"
-    if not re.match(r"^[a-z0-9-]+$", cad):
-        return None, "sem cadeira: a porta não injetou (cadeira não é slug puro)"
-    return cad, None
-
-
-def chapeus_de(cadeira: str) -> list[str]:
-    morada = os.environ.get("PF_ABERTURA_DIR")
-    if morada:
-        base = Path(morada) / "current" / "abertura" / cadeira
-        if base.is_dir():
-            achados = sorted(p.name for p in base.iterdir() if p.is_dir() and (p / "chapeu.md").is_file())
-            if achados:
-                return achados
-    secao = carregar_secao_das_cadeiras()
-    if cadeira in secao.cadeiras:
-        return list(secao.cadeiras[cadeira].chapeus.keys())
-    return []
-
-
-def _sem_acento(s: str) -> str:
-    import unicodedata
-    return "".join(c for c in unicodedata.normalize("NFD", s)
-                   if unicodedata.category(c) != "Mn").lower().strip().replace(" ", "-")
-
-
-def apelidos_de(cadeira: str) -> dict[str, str]:
-    secao = carregar_secao_das_cadeiras()
-    mapa: dict[str, str] = {}
-    cad = secao.cadeiras.get(cadeira)
-    if not cad:
-        return mapa
-    for slug, nomes in cad.chapeus.items():
-        for apelido in nomes:
-            chave = _sem_acento(apelido)
-            if chave:
-                mapa.setdefault(chave, slug)
-    return mapa
-
-
-def resolve_chapeu(cadeira: str, dado: str) -> tuple[str, str | None, str | None]:
-    validos = chapeus_de(cadeira)
-    alvo = _sem_acento(dado)
-    if not validos or alvo in validos:
-        return (alvo if alvo in validos else dado), None, None
-    apelido = apelidos_de(cadeira).get(alvo)
-    if apelido:
-        return apelido, f"chapéu '{dado}' resolvido para '{apelido}'", None
-    casam = [c for c in validos if alvo and alvo in c]
-    if len(casam) == 1:
-        return casam[0], f"chapéu '{dado}' resolvido para '{casam[0]}'", None
-    if len(casam) > 1:
-        return dado, None, (f"erro: chapéu '{dado}' ambíguo na cadeira '{cadeira}' — "
-                            f"casa com {', '.join(casam)}")
-    return dado, None, None
-
-
-def valida_chapeu(cadeira: str, slug: str) -> tuple[bool, str]:
-    rc, stdout, stderr = executa_verbo(f"persona ler {cadeira} --chapeu {slug}", cadeira)
-    if rc != 0:
-        detalhe = (stderr or stdout).strip()
-        return False, detalhe
-    return True, ""
-
-
-# ------------------------------------------------------------------ perfil cadeirinha (intocado)
-MODOS = ("varrer", "revisar", "avaliar", "testar", "executar", "consultar", "vigiar", "pesquisar", "parecer")
-MODOS_COM_REGUA = ("revisar", "avaliar")
-ESPECIES_REGUA = ("gabarito", "lista-de-verificacao", "padrao")
-PERFIS = ("cadeira", "cadeirinha")
-SECOES_DA_REGUA = ("critérios", "criterios", "contrapontos")
-
-CATALOGO_CADEIRINHA = [
-    {"peca": "persona", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "estavel",
-     "chamada": "persona ler {cadeira} --parte persona", "dono": "gestao-estrategica"},
-    {"peca": "chapeu", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "estavel",
-     "chamada": "persona ler {cadeira} --chapeu {chapeu}", "dono": "gestao-estrategica"},
-    {"peca": "modo", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "estavel",
-     "chamada": "busca ler modo:{modo}", "dono": "gestao-estrategica"},
-    {"peca": "rotinas", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "estavel",
-     "chamada": "busca listar processo", "dono": "gestao-estrategica"},
-    {"peca": "posturas", "gatilho": "perfil cadeirinha", "regime": "valor", "volatilidade": "volatil",
-     "chamada": "persona ler {cadeira} --parte posturas --chapeu {chapeu} --json", "dono": "produto"},
-    {"peca": "regua", "gatilho": "perfil cadeirinha, com --regua", "regime": "valor",
-     "volatilidade": "estavel", "chamada": "busca ler {regua}", "dono": "gestao-estrategica"},
-]
-
-
-def _erro(msg: str, codigo: int, como_json: bool) -> int:
-    if como_json:
-        print(json.dumps({"erro": msg}, ensure_ascii=False))
-    else:
-        print(msg, file=sys.stderr)
-    return codigo
-
-
-def _argv_da_linha(chamada: str, valores: dict) -> list[str]:
-    argv: list[str] = []
-    for tok in shlex.split(chamada):
-        if tok.startswith("{") and tok.endswith("}") and tok[1:-1] in valores:
-            v = valores[tok[1:-1]]
-            argv.extend(v if isinstance(v, list) else [v])
-        else:
-            argv.append(tok)
-    return argv
-
-
-def _ref_da_linha(chamada: str, valores: dict) -> str:
-    ref = chamada
-    for campo, v in valores.items():
-        ref = ref.replace("{%s}" % campo, " ".join(v) if isinstance(v, list) else v)
-    return f"verbo:{ref}"
-
-
-def _recorta_regua(texto: str, especie: str) -> str | None:
-    if especie != "lista-de-verificacao":
-        return texto
-    saida: list[str] = []
-    dentro = False
-    for linha in texto.splitlines():
-        m = re.match(r"^##\s+(.+?)\s*$", linha)
-        if m:
-            dentro = m.group(1).strip().lower() in SECOES_DA_REGUA
-        if dentro:
-            saida.append(linha)
-    return "\n".join(saida).strip() or None
-
-
-def _conteudo_do_verbo_persona(stdout: str, avisos: list[str]) -> str:
-    try:
-        d = json.loads(stdout)
-    except (ValueError, TypeError):
-        return stdout.strip()
-    if not isinstance(d, dict):
-        return stdout.strip()
-    avisos.extend(a for a in d.get("avisos") or [] if a not in avisos)
-    return (d.get("conteudo") or "").strip()
-
-
-def _peca_da_linha(linha: dict, ref: str, rc: int, stdout: str, stderr: str, pergunta: str,
-                   avisos: list[str], regua: list[str] | None) -> dict | None:
-    peca_id = linha["peca"]
-    env = {"peca": peca_id, "dono": linha["dono"], "ref": ref, "sha": None, "regime": linha["regime"],
-           "volatilidade": linha["volatilidade"], "tokens": 0, "frescor": "indisponivel",
-           "motivo": None, "conteudo": None}
-
-    def indisponivel(motivo: str) -> dict:
-        env["motivo"] = motivo[:200]
-        avisos.append(f"peça `{peca_id}` indisponível: {env['motivo']}")
-        return env
-
-    if rc != 0:
-        return indisponivel((stderr or stdout).strip() or f"exit {rc}")
-    conteudo = stdout.strip()
-    if peca_id == "regua":
-        conteudo = _recorta_regua(conteudo, (regua or [""])[0])
-        if not conteudo:
-            return indisponivel("regua sem `## Critérios` nem `## Contrapontos`")
-    elif peca_id == "posturas":
-        conteudo = _conteudo_do_verbo_persona(stdout, avisos)
-        if not conteudo:
-            return None
-    env.update(frescor="fresco", conteudo=conteudo, tokens=conta_tokens(conteudo),
-               sha=sha_servido(conteudo))
-    return env
-
-
-def _modo_retirado(texto: str) -> bool:
-    """Detecta stub de documento retirado do acervo para não envenenar a lente da cadeirinha (DT 845)."""
-    cab = (texto or "").strip().splitlines()[:3]
-    bloco = "\n".join(cab).lower()
-    return ("retirada em " in bloco and "sem sucessora" in bloco) or bloco.startswith("decisão · retirada em ")
-
-
-def ato_montar_cadeirinha(cadeira_arg: str | None, chapeu: str | None, modo: str | None,
-                          regua: list[str] | None, perfil: str, sem_acervo: bool,
-                          como_json: bool) -> int:
-    if perfil != "cadeirinha":
-        return _erro("--modo e --regua so valem com --perfil cadeirinha", 2, como_json)
-    falta = [f for f, v in (("--chapeu", chapeu), ("--modo", modo)) if not v]
-    if falta:
-        return _erro(f"--perfil cadeirinha exige {' e '.join(falta)}: o roteador nao roda, quem "
-                     "chama sabe o que pede", 2, como_json)
-    if modo not in MODOS:
-        return _erro(f"modo '{modo}' fora do vocabulário — modos: {', '.join(MODOS)}", 2, como_json)
-    regua_chave: list[str] = []
-    if regua:
-        if modo not in MODOS_COM_REGUA:
-            return _erro(f"--regua so vale em {' e '.join(MODOS_COM_REGUA)}; o modo '{modo}' nao a serve",
-                         2, como_json)
-        especie_regua = regua[0].split(":", 1)[0] if ":" in regua[0] else regua[0]
-        if especie_regua not in ESPECIES_REGUA:
-            return _erro(f"--regua '{regua[0]}' nao serve — especies: {', '.join(ESPECIES_REGUA)}",
-                         2, como_json)
-        if ":" in regua[0]:
-            regua_chave = [regua[0]]
-        elif len(regua) >= 2:
-            regua_chave = [f"{regua[0]}:{regua[1]}"]
-        else:
-            regua_chave = [regua[0]]
-    if cadeira_arg:
-        return _erro("a cadeira da cadeirinha vem da sessao que o agente abriu (PF_CADEIRA), nunca de "
-                     "argumento: aberta na sessao de outra cadeira, a lente que sai e a dela", 2, como_json)
-    cadeira, erro_cad = valida_cadeira(None)
-    if not cadeira:
-        return _erro(erro_cad or "sem cadeira: a porta não injetou", 3, como_json)
-    chapeu, aviso_chapeu, erro_res = resolve_chapeu(cadeira, chapeu)
-    if erro_res:
-        return _erro(erro_res, 2, como_json)
-    valido, err_chapeu = valida_chapeu(cadeira, chapeu)
-    if not valido:
-        return _erro(f"erro: chapéu '{chapeu}' fora do vocabulário da cadeira '{cadeira}' — {err_chapeu}",
-                     2, como_json)
-    rc_modo, out_modo, err_modo = executa_verbo(["busca", "ler", f"modo:{modo}"], cadeira)
-    modo_omitido = rc_modo != 0 or _modo_retirado(out_modo)
-
-    pergunta = sys.stdin.read().strip()
-    avisos: list[str] = [aviso_chapeu] if aviso_chapeu else []
-    if modo_omitido:
-        avisos.append(f"peça `modo` ({modo}) omitida: modo retirado ou ausente no fichário; vale a declaração do agente")
-    if not os.environ.get("PF_ORIGEM_SESSAO"):
-        avisos.append("sessao sem origem_sessao: a lente e a da cadeira da sessao em curso; o agente "
-                      "abre a propria (`sessao abrir <cadeira> --origem <sessao_id de quem chamou>`)")
-    valores = {"cadeira": cadeira, "chapeu": chapeu, "modo": modo, "regua": regua_chave,
-               "pergunta": pergunta}
-    servidas: list[dict] = []
-    for linha in CATALOGO_CADEIRINHA:
-        peca_id = linha["peca"]
-        if peca_id == "regua" and not regua:
-            continue
-        if peca_id == "modo" and modo_omitido:
-            continue
-        ref = _ref_da_linha(linha["chamada"], {**valores, "pergunta": pergunta[:40]})
-        if peca_id == "modo":
-            rc, out, err = rc_modo, out_modo, err_modo
-        else:
-            rc, out, err = executa_verbo(_argv_da_linha(linha["chamada"], valores), cadeira)
-        servida = _peca_da_linha(linha, ref, rc, out, err, pergunta, avisos, regua)
-        if servida is not None:
-            servidas.append(servida)
-
-    montador_sha = resolve_montador_sha()
-    sessao_id = os.environ.get("PF_SESSAO") or None
-    ordem_id = os.environ.get("PF_ORDEM_ID") or None
-    reg_pacote = registra_pacote(cadeira, servidas, montador_sha, sid=sessao_id, oid=ordem_id)
-    if os.environ.get("PF_FITA") and not reg_pacote.get("registrado"):
-        avisos.append(f"registro do pacote não gravado: {reg_pacote.get('motivo')}")
-    resultado = {
-        "cadeira": cadeira, "nome_canonico": cadeira, "sessao_id": sessao_id, "ordem_id": ordem_id,
-        "perfil": "cadeirinha", "modo": modo, "regua": list(regua) if regua else None,
-        "chapeu": chapeu, "chapeus": chapeus_de(cadeira),
-        "roteador": {"via": "comando", "slug": chapeu, "acertos": {},
-                     "motivo": "perfil cadeirinha: chapéu dado por quem chama"},
-        "pacote": {"pecas": len(servidas), "tokens": sum(e["tokens"] for e in servidas),
-                   "metodo_tokens": medidor()[1], "montador_sha": montador_sha,
-                   "montado_em": int(time.time()), "registro": reg_pacote},
-        "pecas": servidas, "avisos": avisos,
-    }
-    if como_json:
-        print(json.dumps(resultado, ensure_ascii=False))
-        return 0
-    return imprime_texto(resultado)
-
-
-# ------------------------------------------------------------------ ato: catalogo
-def ato_catalogo(como_json: bool = False, perfil: str = "cadeira") -> int:
-    linhas = CATALOGO_CADEIRINHA if perfil == "cadeirinha" else CATALOGO
-    if como_json:
-        print(json.dumps(linhas, ensure_ascii=False, indent=2))
-        return 0
-
-    print("# catálogo de peças")
-    print(f"{'peça':<18} {'gatilho':<25} {'regime':<8} {'volatilidade':<12} {'dono':<20} chamada")
-    print("-" * 110)
-    for p in linhas:
-        print(f"{p.get('peca', ''):<18} {p.get('gatilho', ''):<25} {p.get('regime', ''):<8} "
-              f"{p.get('volatilidade', ''):<12} {p.get('dono', ''):<20} {p.get('chamada', '')}")
-    return 0
-
-
-# ------------------------------------------------------------------ ato: rotear
-def ato_rotear(como_json: bool = False) -> int:
-    cadeira, erro_cad = valida_cadeira()
-    if not cadeira:
-        if como_json:
-            print(json.dumps({"erro": erro_cad}, ensure_ascii=False))
-        else:
-            print(erro_cad, file=sys.stderr)
-        return 3
-
-    pergunta = sys.stdin.read().strip()
-    dec, erro_rot, rc_rot = executa_roteador(pergunta, cadeira)
-    if rc_rot == 3:
-        if como_json:
-            print(json.dumps({"erro": erro_rot}, ensure_ascii=False))
-        else:
-            print(erro_rot, file=sys.stderr)
-        return 3
-
-    if como_json:
-        print(json.dumps(dec, ensure_ascii=False))
-    else:
-        print(f"chapeu: {dec.get('slug') or 'null'}   roteador: {dec.get('via')}")
-        if dec.get("motivo"):
-            print(f"motivo: {dec.get('motivo')}")
-    return 0
-
-
-# ------------------------------------------------------------------ abertura (ato: montar)
-def _carregar_secao_abertura(cadeira_hint: str) -> SecaoDasCadeiras:
-    ab_dir = Path(os.environ["PF_ABERTURA_DIR"]) if os.environ.get("PF_ABERTURA_DIR") else None
-    fixture = os.environ.get("PF_NOMES_FIXTURE") or os.environ.get("PF_SECAO_CADEIRAS")
-    if fixture and Path(fixture).is_file():
-        return carregar_secao_das_cadeiras(abertura_dir=ab_dir)
-    if _acha_bin("persona") is not None:
-        rc, out, _ = executa_verbo(["persona", "nomes"], cadeira_hint or "engenharia")
-        if rc == 0 and out.strip():
-            secao = SecaoDasCadeiras.de_texto(out)
-            if ab_dir:
-                secao = secao.com_abertura_dir(ab_dir)
-            if secao.cadeiras:
-                return secao
-    return carregar_secao_das_cadeiras(abertura_dir=ab_dir)
-
-
-def _envelopes_da_abertura_porta(
-    cadeira: str,
-    chapeu_slug: str | None,
-    saida: dict[str, object],
-    avisos: list[str],
-) -> tuple[dict, dict, dict, list[dict]]:
-    pecas_base = saida.get("pecas") if isinstance(saida.get("pecas"), dict) else {}
-    roteiro_raw = saida.get("roteiro") if isinstance(saida.get("roteiro"), dict) else {}
-    rotinas_raw = saida.get("rotinas") if isinstance(saida.get("rotinas"), dict) else {}
-    pauta_raw = saida.get("pauta") if isinstance(saida.get("pauta"), dict) else {}
-
-    for av in saida.get("avisos") or []:
-        if isinstance(av, str) and av not in avisos:
-            avisos.append(av)
-
-    blocos_roteiro: list[str] = []
-    partes_servidas: list[dict] = []
-    for nome_p, ref_p in (
-        ("persona", f"persona:{cadeira}"),
-        ("chapeu", f"chapeu:{chapeu_slug}" if chapeu_slug else ""),
-        ("cultura", "cultura:da-casa"),
-    ):
-        txt = str(pecas_base.get(nome_p) or "").strip()
-        if txt:
-            blocos_roteiro.append(txt)
-            partes_servidas.append(
-                {
-                    "parte": nome_p,
-                    "ref": ref_p,
-                    "frescor": "fresco",
-                    "motivo": None,
-                    "conteudo": txt,
-                    "tokens": conta_tokens(txt),
-                    "sha": sha_servido(txt),
-                }
-            )
-    for p in roteiro_raw.get("partes") or []:
-        if not isinstance(p, dict):
-            continue
-        txt = str(p.get("conteudo") or "").strip()
-        if txt:
-            blocos_roteiro.append(txt)
-        partes_servidas.append(
-            {
-                **p,
-                "tokens": conta_tokens(txt),
-                "sha": sha_servido(txt) if txt else None,
-            }
-        )
-    conteudo_roteiro = "\n\n".join(blocos_roteiro)
-    env_roteiro = {
-        "peca": "roteiro",
-        "dono": "produto",
-        "ref": f"verbo:persona ler {cadeira}" + (f" --chapeu {chapeu_slug}" if chapeu_slug else ""),
-        "sha": sha_servido(conteudo_roteiro) if conteudo_roteiro else None,
-        "regime": "valor",
-        "volatilidade": "estavel",
-        "tokens": conta_tokens(conteudo_roteiro),
-        "frescor": "fresco" if conteudo_roteiro else "indisponivel",
-        "motivo": None if conteudo_roteiro else "roteiro vazio",
-        "conteudo": conteudo_roteiro,
-        "partes": partes_servidas,
-    }
-
-    conteudo_rotinas = str(rotinas_raw.get("conteudo") or "")
-    recusas_rotinas = [r for r in (rotinas_raw.get("recusas") or []) if isinstance(r, dict)]
-    env_rotinas = {
-        "peca": "rotinas",
-        "dono": "gestao-estrategica",
-        "ref": "casa:processos_de_rotina",
-        "sha": sha_servido(conteudo_rotinas) if conteudo_rotinas else None,
-        "regime": "valor",
-        "volatilidade": "estavel",
-        "tokens": conta_tokens(conteudo_rotinas),
-        "frescor": "fresco",
-        "motivo": None,
-        "conteudo": conteudo_rotinas,
-        "processos": [p for p in (rotinas_raw.get("processos") or []) if isinstance(p, dict)],
-        "recusas": recusas_rotinas,
-    }
-
-    conteudo_pauta = str(pauta_raw.get("conteudo") or "")
-    env_pauta = {
-        "peca": "pauta",
-        "dono": "gestao-estrategica",
-        "ref": "lousa + fila ler",
-        "sha": sha_servido(conteudo_pauta) if conteudo_pauta else None,
-        "regime": "valor",
-        "volatilidade": "volatil",
-        "tokens": conta_tokens(conteudo_pauta),
-        "frescor": "fresco",
-        "motivo": None,
-        "conteudo": conteudo_pauta,
-        "turno": pauta_raw.get("turno"),
-        "guardados": [],
-        "total_guardados": int(pauta_raw.get("total_guardados") or 0),
-        "fora_da_ocasiao": int(pauta_raw.get("fora_da_ocasiao") or 0),
-        "cartas": [],
-    }
-    return env_roteiro, env_rotinas, env_pauta, recusas_rotinas
-
-
-def _abrir_sessao_se_ausente(cadeira: str) -> tuple[str | None, str | None, dict | None]:
-    sessao_id = (os.environ.get("PF_SESSAO") or "").strip() or None
-    ordem_id = (os.environ.get("PF_ORDEM_ID") or "").strip() or None
-    if sessao_id or _acha_bin("sessao") is None:
-        return sessao_id, ordem_id, None
-    rc_ses, out_ses, _ = executa_verbo(["sessao", "abrir", cadeira, "--json"], cadeira)
-    if rc_ses != 0 or not out_ses.strip():
-        return sessao_id, ordem_id, None
-    d_ses = json.loads(out_ses)
-    if not isinstance(d_ses, dict):
-        return sessao_id, ordem_id, None
-    return d_ses.get("sessao_id") or sessao_id, d_ses.get("ordem_id") or ordem_id, d_ses
-
-
-def _fechar_abandonadas_e_abrir(cadeira: str, sessao_id: str | None):
-    """S4335 t2: fecha como abandonadas as sessões do mesmo sujeito que pararam sem descanso e emite a sessão
-    aberta desta. Nunca derruba a abertura: o que falhar aqui vira aviso."""
-    try:
-        from descanso import eventos as ev_descanso
-        from descanso.abandono import fechar_abandonadas
-        from descanso.memoria import memoria_do_ambiente
-    except ImportError:
-        return None
-    sujeito = ev_descanso.sujeito_do_ambiente(cadeira)
-    fech = fechar_abandonadas(sujeito, memoria_do_ambiente(), sessao_atual=sessao_id)
-    if sessao_id:
-        ev_descanso.emitir_aberta(sessao_id, sujeito=sujeito, cadeira=cadeira)
-    return fech
-
-
-def _entrada_da_abertura(
-    cadeira_arg: str | None, chapeu_forcado: str | None, pergunta: str
-) -> tuple[str, str | None, tuple[tuple[str, str], ...], list[str], str]:
-    tupla = extrair_tupla(pergunta)
-    if tupla is not None:
-        chapeu_efetivo = tupla.chapeu if tupla.chapeu is not None else chapeu_forcado
-        via = "tupla" if tupla.chapeu is not None else "comando"
-        return tupla.cadeira.strip(), chapeu_efetivo, tupla.overrides, list(tupla.avisos), via
-    cadeira_bruta = (cadeira_arg or os.environ.get("PF_CADEIRA") or "").strip()
-    return cadeira_bruta, chapeu_forcado, (), [], "comando"
-
-
-def ato_montar(cadeira_arg: str | None = None, chapeu_forcado: str | None = None,
-               sem_acervo: bool = False, como_json: bool = False,
-               perfil: str = "cadeira", modo: str | None = None,
-               regua: list[str] | None = None,
-               leitor_processos: object | None = None) -> int:
-    if perfil != "cadeira" or modo or regua:
-        return ato_montar_cadeirinha(cadeira_arg, chapeu_forcado, modo, regua, perfil, sem_acervo,
-                                     como_json)
-
-    pergunta = sys.stdin.read().strip() if not sys.stdin.isatty() else ""
-    cadeira_bruta, chapeu_efetivo, overrides_tupla, avisos_tupla, via_chapeu = _entrada_da_abertura(
-        cadeira_arg, chapeu_forcado, pergunta
-    )
-
-    if not cadeira_bruta:
-        return _erro("sem cadeira: a porta não injetou", 3, como_json)
-
-    secao = _carregar_secao_abertura(cadeira_bruta)
-    res_nome = resolver_nomes(cadeira_bruta, chapeu_efetivo, secao)
-    if not res_nome.ok and res_nome.recusa is not None:
-        if como_json:
-            print(json.dumps(res_nome.recusa.como_dict(), ensure_ascii=False))
-            return 2
-        slugs_validos = ", ".join(sorted(secao.cadeiras)) if getattr(secao, "cadeiras", None) else ""
-        cura_cad = (
-            f"Escolha uma cadeira válida ({slugs_validos})."
-            if slugs_validos
-            else "Informe uma cadeira válida do vocabulário da casa."
-        )
-        return recusar_uso(
-            "expediente",
-            "montar",
-            DetalheRecusaUso(
-                codigo=getattr(res_nome.recusa, "codigo", None) or "cadeira-desconhecida",
-                onde="expediente montar <cadeira>",
-                recebido=cadeira_bruta,
-                regra="A cadeira (e o chapéu, quando informado) precisa pertencer ao vocabulário da casa.",
-                cura=cura_cad,
-            ),
-        )
-
-    cadeira = res_nome.cadeira or cadeira_bruta
-    chapeu_slug = res_nome.chapeu
-    avisos: list[str] = [*res_nome.avisos, *avisos_tupla]
-
-    if chapeu_slug:
-        valido, err_chapeu = valida_chapeu(cadeira, chapeu_slug)
-        if not valido:
-            if como_json:
-                msg = f"erro: chapéu '{chapeu_slug}' fora do vocabulário da cadeira '{cadeira}' — {err_chapeu}"
-                return _erro(msg, 2, como_json)
-            return recusar_uso(
-                "expediente",
-                "montar",
-                DetalheRecusaUso(
-                    codigo="chapeu-desconhecido",
-                    onde="expediente montar --chapeu",
-                    recebido=chapeu_slug,
-                    regra=f"O chapéu precisa pertencer ao vocabulário da cadeira '{cadeira}'.",
-                    cura=str(err_chapeu),
-                ),
-            )
-
-    sessao_id, ordem_id, sessao_info = _abrir_sessao_se_ausente(cadeira)
-    abandonadas = _fechar_abandonadas_e_abrir(cadeira, sessao_id)
-    if abandonadas is not None and (abandonadas.fechadas or not abandonadas.olhou):
-        avisos.append(abandonadas.linha())
-
-    motivo_rot = "chapéu declarado na tupla da primeira linha" if via_chapeu == "tupla" else "chapéu forçado por argumento"
-    roteador_info = ({"via": via_chapeu, "slug": chapeu_slug, "acertos": {}, "motivo": motivo_rot}
-                     if chapeu_slug else None)
-
-    entrada_porta: dict[str, object] = {
-        "cadeira": cadeira,
-        "pergunta": pergunta,
-    }
-    if chapeu_slug:
-        entrada_porta["chapeu"] = chapeu_slug
-    saida_porta, rc_porta = chamar_abertura_json("abrir", entrada_porta)
-    if rc_porta == SAIDA_DEPENDENCIA_AUSENTE:
-        return _erro(str(saida_porta.get("erro") or "release de platafirma-porta indisponível"), 3, como_json)
-    if rc_porta != 0 or not saida_porta.get("ok"):
-        return _erro(str(saida_porta.get("erro") or "falha ao montar abertura"), rc_porta or 2, como_json)
-    env_roteiro, env_rotinas, env_pauta, recusas_rotinas = _envelopes_da_abertura_porta(
-        cadeira, chapeu_slug, saida_porta, avisos
-    )
-
-    servidas = [env_roteiro, env_rotinas, env_pauta]
-
-    montador_sha = resolve_montador_sha()
-    reg_pacote = registra_pacote(cadeira, servidas, montador_sha, sid=sessao_id, oid=ordem_id)
-    if os.environ.get("PF_FITA") and not reg_pacote.get("registrado"):
-        avisos.append(f"registro do pacote não gravado: {reg_pacote.get('motivo')}")
-
-    total_tokens = sum(e["tokens"] for e in servidas)
-    pacote_info = {
-        "pecas": len(servidas),
-        "tokens": total_tokens,
-        "metodo_tokens": medidor()[1],
-        "montador_sha": montador_sha,
-        "montado_em": int(time.time()),
-        "registro": reg_pacote,
-    }
-
-    chapeus_validos = (
-        list(secao.cadeiras[cadeira].chapeus.keys())
-        if cadeira in secao.cadeiras
-        else chapeus_de(cadeira)
-    )
-
-    resultado = {
-        "cadeira": cadeira,
-        "nome_canonico": cadeira,
-        "sessao_id": sessao_id,
-        "ordem_id": ordem_id,
-        **({"sessao": sessao_info} if sessao_info else {}),
-        **({"chapeu": chapeu_slug} if chapeu_slug else {}),
-        "chapeus": chapeus_validos,
-        **({"roteador": roteador_info} if roteador_info else {}),
-        "roteiro": env_roteiro,
-        "rotinas": env_rotinas,
-        "pauta": env_pauta,
-        "recusas": recusas_rotinas,
-        **({"abandonadas": abandonadas.como_dict()} if abandonadas is not None else {}),
-        "pacote": pacote_info,
-        "pecas": servidas,
-        "avisos": avisos,
-    }
-
-    if como_json:
-        print(json.dumps(resultado, ensure_ascii=False))
-        return 0
-    return imprime_texto(resultado)
-
-
-def imprime_texto(pac: dict) -> int:
-    cad = pac.get("cadeira", "?")
-    sid = pac.get("sessao_id") or "-"
-    oid = pac.get("ordem_id") or "-"
-    pacote = pac.get("pacote") or {}
-    n_pecas = pacote.get("pecas", 0)
-    tokens = pacote.get("tokens", 0)
-    metodo_tk = pacote.get("metodo_tokens", "qwen2.5")
-
-    print(f"cadeira: {cad}   sessao_id: {sid}   ordem_id: {oid}")
-    if "roteador" in pac:
-        print(f"chapeu: {pac.get('chapeu') or 'null'}   roteador: {pac['roteador'].get('via', 'fallback')}")
-    if pac.get("perfil"):
-        print(f"perfil: {pac['perfil']}   modo: {pac.get('modo')}"
-              + (f"   regua: {' '.join(pac['regua'])}" if pac.get("regua") else ""))
-    print(f"pacote: {n_pecas} peças · {tokens} tokens · {metodo_tk}")
-
-    for e in pac.get("pecas", []):
-        sha = f" @{e['sha']}" if e.get("sha") else ""
-        print(f"===== {e['peca']}: {e['ref']}{sha} ({e['frescor']}, {e['tokens']} tokens) =====")
-        if e.get("conteudo") is not None:
-            print(e["conteudo"])
-        else:
-            print(f"(INDISPONÍVEL — {e.get('motivo')})")
-        print()
-
-    avisos = pac.get("avisos") or []
-    if avisos:
-        print("avisos:")
-        for a in avisos:
-            print(f"  (aviso: {a})")
-
-    return 0
-
-
-# ------------------------------------------------------------------ CLI / main
 class _ErroParseExpediente(Exception):
     """Erro de sintaxe de argparse capturado sem despejar manual próprio."""
 
@@ -993,7 +77,659 @@ class _ParserExpediente(argparse.ArgumentParser):
         raise _ErroParseExpediente(message)
 
 
-def _flag_desconhecida_exp(parser: argparse.ArgumentParser, tokens: list[str]) -> str | None:
+def _bin_dir() -> Path:
+    return Path(os.environ.get("PF_BIN") or (_REPO_REAL / "bin"))
+
+
+def _casa_dir() -> Path:
+    for var in ("PF_CASA_DIR", "PF_CASA_RAIZ"):
+        val = (os.environ.get(var) or "").strip()
+        if val:
+            return Path(val)
+    release = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
+    return release / "casa"
+
+
+def _sha_curto(texto: str) -> str:
+    return hashlib.sha256((texto or "").strip().encode("utf-8")).hexdigest()[:12]
+
+
+def _sessao_do_pedido(sessao_arg: str | None) -> str:
+    bruto = (sessao_arg if sessao_arg is not None else os.environ.get("PF_SESSAO") or "").strip()
+    return "" if bruto == "-" else bruto
+
+
+def _emitir_recusa_saida(
+    *,
+    saida: int,
+    codigo: str,
+    onde: str,
+    recebido: str,
+    regra: str,
+    cura: str,
+    proximo: str = "",
+) -> int:
+    rec = Recusa(
+        saida=saida,
+        codigo=codigo,
+        onde=onde,
+        recebido=recebido,
+        regra=regra,
+        cura=cura,
+        proximo=proximo,
+    )
+    return escrever_lista([rec])
+
+
+def _recusar_morada_fora(ato: str, erro: Exception) -> int:
+    return _emitir_recusa_saida(
+        saida=_SAIDA_MORADA_FORA,
+        codigo="morada-sem-resposta",
+        onde=f"expediente {ato}",
+        recebido=str(erro),
+        regra="A memória de trabalho (Valkey/lousa) precisa responder para ler ou gravar estado da sessão.",
+        cura="Aguarde a memória de trabalho voltar antes de repetir a operação.",
+        proximo="",
+    )
+
+
+def _recusar_sem_sessao(ato: str, recebido: str = "") -> int:
+    return recusar_uso(
+        "expediente",
+        ato,
+        DetalheRecusaUso(
+            codigo="sem-sessao",
+            onde=f"expediente {ato} --sessao-id",
+            recebido=recebido or "(ausente)",
+            regra=f"O ato `expediente {ato}` exige sessão aberta (informe --sessao-id ou PF_SESSAO).",
+            cura=f"O ato {ato} exige sessão aberta; abra a sessão antes com expediente abrir.",
+            proximo="expediente abrir --help",
+        ),
+    )
+
+
+def _recusar_chave_inexistente(ato: str, sessao_id: str) -> int:
+    return _emitir_recusa_saida(
+        saida=_SAIDA_CHAVE_INEXISTENTE,
+        codigo="chave-inexistente",
+        onde=f"expediente {ato} --sessao-id",
+        recebido=sessao_id,
+        regra="O sessao_id informado precisa existir na memória de trabalho da lousa.",
+        cura="Confira o sessao_id retornado na abertura ou abra uma sessão nova com expediente abrir.",
+        proximo="expediente abrir --help",
+    )
+
+
+def _carregar_secao_abertura() -> SecaoDasCadeiras:
+    ab_dir = Path(os.environ["PF_ABERTURA_DIR"]) if os.environ.get("PF_ABERTURA_DIR") else None
+    fixture = os.environ.get("PF_NOMES_FIXTURE") or os.environ.get("PF_SECAO_CADEIRAS")
+    if fixture and Path(fixture).is_file():
+        return carregar_secao_das_cadeiras(abertura_dir=ab_dir)
+    casa_base = _casa_dir()
+    if (casa_base / "instancias" / "persona").is_dir():
+        return carregar_secao_das_cadeiras(base=casa_base, abertura_dir=ab_dir)
+    return carregar_secao_das_cadeiras(abertura_dir=ab_dir)
+
+
+def _ler_arquivo_se_existe(caminho: Path) -> str:
+    try:
+        if caminho.is_file():
+            return caminho.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return ""
+
+
+def _ler_chapeu_local(slug_chapeu: str) -> str:
+    base = _casa_dir()
+    candidatos = (
+        base / "instancias" / "chapeu" / f"{slug_chapeu}.md",
+        base / "referencias" / "instancias" / "chapeu" / f"{slug_chapeu}.md",
+    )
+    for cand in candidatos:
+        texto = _ler_arquivo_se_existe(cand)
+        if texto:
+            return texto
+    return ""
+
+
+def _ler_persona_local(cadeira: str) -> str:
+    base = _casa_dir()
+    candidatos = (
+        base / "instancias" / "persona" / f"{cadeira}.md",
+        base / "referencias" / "instancias" / "persona" / f"{cadeira}.md",
+    )
+    for cand in candidatos:
+        texto = _ler_arquivo_se_existe(cand)
+        if texto:
+            return texto
+    return ""
+
+
+def _projetar_pauta_trabalho(cadeira: str, avisos: list[str]) -> dict[str, Any]:
+    itens_fmt: list[dict[str, Any]] = []
+    linhas: list[str] = []
+    try:
+        trabalhos = lousa_do_ambiente().listar_trabalhos(cadeira)
+    except LousaFora as exc:
+        avisos.append(f"pauta indisponível na lousa: {exc}")
+        return {
+            "total_trabalhos": 0,
+            "trabalhos": [],
+            "conteudo": "lousa: indisponível",
+        }
+    for item in trabalhos:
+        itens_fmt.append(
+            {
+                "chave": item.chave,
+                "titulo": item.titulo,
+                "situacao": item.situacao,
+            }
+        )
+        linhas.append(f"- {item.chave} ({item.situacao}): {item.titulo}")
+    conteudo = f"lousa: {len(itens_fmt)} item(ns) de trabalho"
+    if linhas:
+        conteudo = conteudo + "\n" + "\n".join(linhas)
+    return {
+        "total_trabalhos": len(itens_fmt),
+        "trabalhos": itens_fmt,
+        "conteudo": conteudo,
+    }
+
+
+def _montar_contexto_sessao(
+    *,
+    cadeira: str,
+    chapeu: str | None,
+    pergunta: str = "",
+    carimbo: str | None = None,
+    tem_project: bool = False,
+    modo_leitura: bool = False,
+    roteiro_salvo: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Núcleo único de montagem de roteiro e pauta compartilhado por `abrir` e `ler`."""
+    avisos: list[str] = []
+    pauta = _projetar_pauta_trabalho(cadeira, avisos)
+
+    if modo_leitura and roteiro_salvo is not None:
+        conteudo_salvo = str(roteiro_salvo.get("conteudo") or "")
+        roteiro_out: dict[str, Any] = {
+            "cadeira": cadeira,
+            "chapeu": chapeu,
+            "revisao": int(roteiro_salvo.get("revisao") or 1),
+            "sha": _sha_curto(conteudo_salvo) if conteudo_salvo else None,
+            "conteudo": conteudo_salvo,
+            "atualizado_em": str(roteiro_salvo.get("atualizado_em") or ""),
+        }
+        return roteiro_out, pauta, avisos
+
+    entrada_porta: dict[str, object] = {"cadeira": cadeira, "pergunta": pergunta}
+    if chapeu:
+        entrada_porta["chapeu"] = chapeu
+    if carimbo:
+        entrada_porta["carimbo"] = carimbo
+    if tem_project:
+        entrada_porta["tem_project"] = True
+
+    saida_porta, rc_porta = chamar_abertura_json("abrir", entrada_porta)
+    if rc_porta == 0 and saida_porta.get("ok"):
+        for av in saida_porta.get("avisos") or []:
+            if isinstance(av, str) and av not in avisos:
+                avisos.append(av)
+        pecas_base = saida_porta.get("pecas") if isinstance(saida_porta.get("pecas"), Mapping) else {}
+        roteiro_raw = saida_porta.get("roteiro") if isinstance(saida_porta.get("roteiro"), Mapping) else {}
+        blocos: list[str] = []
+        for chave_peca in ("persona", "chapeu", "cultura"):
+            txt = str(pecas_base.get(chave_peca) or "").strip()
+            if txt:
+                blocos.append(txt)
+        txt_rot = str(roteiro_raw.get("conteudo") or "").strip()
+        if txt_rot:
+            blocos.append(txt_rot)
+        conteudo_roteiro = "\n\n".join(blocos)
+        roteiro_ok: dict[str, Any] = {
+            "cadeira": cadeira,
+            "chapeu": chapeu,
+            "revisao": 1,
+            "sha": _sha_curto(conteudo_roteiro) if conteudo_roteiro else None,
+            "conteudo": conteudo_roteiro,
+        }
+        return roteiro_ok, pauta, avisos
+
+    motivo_dep = str(saida_porta.get("erro") or f"exit {rc_porta}")
+    avisos.append(f"peça abertura indisponível ({motivo_dep}); usando montagem local degradada")
+    blocos_locais: list[str] = []
+    persona_txt = _ler_persona_local(cadeira)
+    if persona_txt:
+        blocos_locais.append(persona_txt)
+    if chapeu:
+        chapeu_txt = _ler_chapeu_local(chapeu)
+        if chapeu_txt:
+            blocos_locais.append(chapeu_txt)
+    conteudo_local = "\n\n".join(blocos_locais)
+    roteiro_deg: dict[str, Any] = {
+        "cadeira": cadeira,
+        "chapeu": chapeu,
+        "revisao": 1,
+        "sha": _sha_curto(conteudo_local) if conteudo_local else None,
+        "conteudo": conteudo_local,
+    }
+    return roteiro_deg, pauta, avisos
+
+
+def _ler_stdin_opcional() -> str:
+    if sys.stdin is None or sys.stdin.isatty():
+        return ""
+    return sys.stdin.read().strip()
+
+
+def _validar_observacoes_stdin(bruto: str) -> tuple[list[Any] | None, str | None]:
+    if not bruto:
+        return [], None
+    try:
+        carregado = json.loads(bruto)
+    except ValueError as exc:
+        return None, f"JSON malformado em observacoes: {exc}"
+    if isinstance(carregado, list):
+        return carregado, None
+    if isinstance(carregado, dict):
+        return [carregado], None
+    return None, "observacoes em stdin deve ser um objeto ou lista JSON"
+
+
+def _emitir_saida(payload: Mapping[str, Any], linhas_texto: Sequence[str], *, como_json: bool) -> int:
+    if como_json:
+        print(json.dumps(dict(payload), ensure_ascii=False))
+    else:
+        print("\n".join(linhas_texto))
+    return 0
+
+
+def ato_abrir(
+    *,
+    cadeira_arg: str | None,
+    pergunta: str | None,
+    chapeu_arg: str | None,
+    carimbo: str | None,
+    tem_project: bool,
+    sessao_arg: str | None,
+    como_json: bool,
+) -> int:
+    """Abre sessão nova (atos `abrir` e alias `chegar`), grava roteiro e sessao e devolve roteiro + pauta."""
+    mem = memoria_do_ambiente()
+    sid_existente = _sessao_do_pedido(sessao_arg)
+    if sid_existente:
+        try:
+            ativa = mem.existe(sid_existente)
+        except MemoriaFora as exc:
+            return _recusar_morada_fora("abrir", exc)
+        if ativa:
+            return recusar_uso(
+                "expediente",
+                "abrir",
+                DetalheRecusaUso(
+                    codigo="sessao-ja-aberta",
+                    onde="expediente abrir --sessao-id",
+                    recebido=sid_existente,
+                    regra="A abertura ocorre uma vez por conversa e não cria segunda sessão sobre sessão ativa.",
+                    cura="A sessão já está aberta; use expediente ler para remontar o contexto ou expediente trocar-chapeu para mudar de chapéu.",
+                    proximo="expediente ler --help",
+                ),
+            )
+
+    cadeira_bruta = (cadeira_arg or "").strip()
+    pergunta_limpa = (pergunta or "").strip()
+    if not cadeira_bruta:
+        return recusar_uso(
+            "expediente",
+            "abrir",
+            DetalheRecusaUso(
+                codigo="forma-invalida",
+                onde="expediente abrir --cadeira",
+                recebido="(ausente)",
+                regra="O ato abrir exige --cadeira e --pergunta.",
+                cura="Informe --cadeira <slug> e --pergunta \"<texto>\" para abrir a sessão.",
+                proximo="expediente abrir --help",
+            ),
+        )
+    if not pergunta_limpa:
+        return recusar_uso(
+            "expediente",
+            "abrir",
+            DetalheRecusaUso(
+                codigo="forma-invalida",
+                onde="expediente abrir --pergunta",
+                recebido="(ausente)",
+                regra="O ato abrir exige --cadeira e --pergunta.",
+                cura="Informe --pergunta \"<texto literal do primeiro turno>\" para abrir a sessão.",
+                proximo="expediente abrir --help",
+            ),
+        )
+
+    secao = _carregar_secao_abertura()
+    res_cad = resolver_nomes(cadeira_bruta, None, secao)
+    if not res_cad.ok or not res_cad.cadeira:
+        slugs_validos = ", ".join(sorted(secao.cadeiras)) if secao.cadeiras else ""
+        cura_cad = (
+            f"Escolha uma cadeira declarada ({slugs_validos})."
+            if slugs_validos
+            else "Informe uma cadeira declarada nas fichas da casa."
+        )
+        return recusar_uso(
+            "expediente",
+            "abrir",
+            DetalheRecusaUso(
+                codigo="cadeira-desconhecida",
+                onde="expediente abrir --cadeira",
+                recebido=cadeira_bruta,
+                regra="A cadeira informada na abertura precisa constar nas fichas de cadeira da casa.",
+                cura=cura_cad,
+                proximo="expediente abrir --help",
+            ),
+        )
+
+    cadeira = res_cad.cadeira
+    avisos: list[str] = list(res_cad.avisos)
+    chapeu_efetivo: str | None = None
+    chapeu_pedido = (chapeu_arg or "").strip()
+    if chapeu_pedido:
+        res_ch = resolver_nomes(cadeira, chapeu_pedido, secao)
+        if res_ch.ok and res_ch.chapeu:
+            chapeu_efetivo = res_ch.chapeu
+            avisos.extend(res_ch.avisos)
+        else:
+            avisos.append(
+                f"chapéu '{chapeu_pedido}' não casou com a cadeira '{cadeira}': abrindo sem chapéu"
+            )
+
+    sessao_id = str(uuid.uuid4())
+    agora_utc = datetime.now(timezone.utc)
+    ordem_id = f"o{agora_utc.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    superficie = (os.environ.get("PF_SUPERFICIE") or "cli").strip() or "cli"
+
+    roteiro, pauta, avisos_ctx = _montar_contexto_sessao(
+        cadeira=cadeira,
+        chapeu=chapeu_efetivo,
+        pergunta=pergunta_limpa,
+        carimbo=carimbo,
+        tem_project=tem_project,
+        modo_leitura=False,
+    )
+    for av in avisos_ctx:
+        if av not in avisos:
+            avisos.append(av)
+
+    try:
+        mem.gravar_abertura(
+            sessao_id,
+            roteiro={
+                "cadeira": cadeira,
+                "chapeu": chapeu_efetivo,
+                "revisao": 1,
+                "conteudo": roteiro.get("conteudo", ""),
+            },
+            sessao={
+                "ordem_id": ordem_id,
+                "superficie": superficie,
+                "carimbo": carimbo,
+            },
+        )
+    except MemoriaFora as exc:
+        return _recusar_morada_fora("abrir", exc)
+
+    payload: dict[str, Any] = {
+        "sessao_id": sessao_id,
+        "ordem_id": ordem_id,
+        "cadeira": cadeira,
+        "chapeu": chapeu_efetivo,
+        "superficie": superficie,
+        "revisao_roteiro": 1,
+        "carimbo": carimbo,
+        "avisos": avisos,
+        "roteiro": roteiro,
+        "pauta": pauta,
+    }
+    linhas = [
+        f"sessao_id: {sessao_id} · ordem_id: {ordem_id} · cadeira: {cadeira} · chapeu: {chapeu_efetivo or 'nenhum'}",
+        f"roteiro: revisao 1 · {len(str(roteiro.get('conteudo') or ''))} caracteres",
+        f"pauta: {pauta.get('conteudo', '')}",
+    ]
+    if avisos:
+        linhas.append("avisos: " + "; ".join(avisos))
+    return _emitir_saida(payload, linhas, como_json=como_json)
+
+
+def ato_ler(*, sessao_arg: str | None, como_json: bool) -> int:
+    """Lê e remonta roteiro e pauta de uma sessão já aberta sem alterar a lousa."""
+    sessao_id = _sessao_do_pedido(sessao_arg)
+    if not sessao_id:
+        return _recusar_sem_sessao("ler", sessao_arg or "")
+
+    mem = memoria_do_ambiente()
+    try:
+        reg = mem.ler_sessao(sessao_id)
+    except MemoriaFora as exc:
+        return _recusar_morada_fora("ler", exc)
+    if reg is None:
+        return _recusar_chave_inexistente("ler", sessao_id)
+
+    cadeira = str(reg.get("cadeira") or "")
+    chapeu = reg.get("chapeu")
+    revisao = int(reg.get("revisao_roteiro") or 1)
+    roteiro, pauta, avisos = _montar_contexto_sessao(
+        cadeira=cadeira,
+        chapeu=chapeu,
+        modo_leitura=True,
+        roteiro_salvo=reg.get("roteiro"),
+    )
+    payload: dict[str, Any] = {
+        "sessao_id": sessao_id,
+        "cadeira": cadeira,
+        "chapeu": chapeu,
+        "revisao_roteiro": revisao,
+        "sessao": reg.get("sessao") or {},
+        "avisos": avisos,
+        "roteiro": roteiro,
+        "pauta": pauta,
+    }
+    linhas = [
+        f"sessao_id: {sessao_id} · cadeira: {cadeira} · chapeu: {chapeu or 'nenhum'} · revisao: {revisao}",
+        f"pauta: {pauta.get('conteudo', '')}",
+    ]
+    return _emitir_saida(payload, linhas, como_json=como_json)
+
+
+def ato_trocar_chapeu(*, sessao_arg: str | None, chapeu_arg: str | None, como_json: bool) -> int:
+    """Troca o chapéu da sessão aberta, atualiza a revisão na lousa e devolve só o delta."""
+    sessao_id = _sessao_do_pedido(sessao_arg)
+    if not sessao_id:
+        return _recusar_sem_sessao("trocar-chapeu", sessao_arg or "")
+
+    chapeu_pedido = (chapeu_arg or "").strip()
+    if not chapeu_pedido:
+        return recusar_uso(
+            "expediente",
+            "trocar-chapeu",
+            DetalheRecusaUso(
+                codigo="forma-invalida",
+                onde="expediente trocar-chapeu --chapeu",
+                recebido="(ausente)",
+                regra="O ato trocar-chapeu exige --chapeu <slug>.",
+                cura="Informe --chapeu <slug> com um chapéu da cadeira da sessão.",
+                proximo="expediente trocar-chapeu --help",
+            ),
+        )
+
+    mem = memoria_do_ambiente()
+    try:
+        reg = mem.ler_sessao(sessao_id)
+    except MemoriaFora as exc:
+        return _recusar_morada_fora("trocar-chapeu", exc)
+    if reg is None:
+        return _recusar_chave_inexistente("trocar-chapeu", sessao_id)
+
+    cadeira = str(reg.get("cadeira") or "")
+    chapeu_anterior = reg.get("chapeu")
+    revisao_atual = int(reg.get("revisao_roteiro") or 1)
+    secao = _carregar_secao_abertura()
+    res_ch = resolver_nomes(cadeira, chapeu_pedido, secao)
+
+    if not res_ch.ok or not res_ch.chapeu:
+        aviso = f"chapéu '{chapeu_pedido}' não casou com a cadeira '{cadeira}': mantendo chapéu atual"
+        payload_sem = {
+            "sessao_id": sessao_id,
+            "status": "sem-mudanca",
+            "chapeu_anterior": chapeu_anterior,
+            "chapeu_efetivo": chapeu_anterior,
+            "revisao_roteiro": revisao_atual,
+            "delta": "",
+            "avisos": [aviso],
+        }
+        return _emitir_saida(payload_sem, [aviso], como_json=como_json)
+
+    chapeu_novo = res_ch.chapeu
+    if chapeu_novo == chapeu_anterior:
+        aviso = f"chapéu '{chapeu_novo}' já está vestido na sessão"
+        payload_igual = {
+            "sessao_id": sessao_id,
+            "status": "sem-mudanca",
+            "chapeu_anterior": chapeu_anterior,
+            "chapeu_efetivo": chapeu_novo,
+            "revisao_roteiro": revisao_atual,
+            "delta": "",
+            "avisos": [aviso],
+        }
+        return _emitir_saida(payload_igual, [aviso], como_json=como_json)
+
+    delta_txt = _ler_chapeu_local(chapeu_novo)
+    avisos = list(res_ch.avisos)
+    if not delta_txt:
+        avisos.append(f"texto local do chapéu '{chapeu_novo}' indisponível em {_casa_dir()}")
+
+    try:
+        upd = mem.atualizar_roteiro(sessao_id, chapeu=chapeu_novo, conteudo_delta=delta_txt)
+    except KeyError:
+        return _recusar_chave_inexistente("trocar-chapeu", sessao_id)
+    except MemoriaFora as exc:
+        return _recusar_morada_fora("trocar-chapeu", exc)
+
+    payload_ok = {
+        "sessao_id": sessao_id,
+        "status": "ok",
+        "chapeu_anterior": upd["chapeu_anterior"],
+        "chapeu_efetivo": upd["chapeu_efetivo"],
+        "revisao_roteiro": upd["revisao_roteiro"],
+        "delta": delta_txt,
+        "avisos": avisos,
+    }
+    linhas = [
+        f"sessao_id: {sessao_id} · chapeu: {upd['chapeu_anterior'] or 'nenhum'} -> {upd['chapeu_efetivo']} · revisao: {upd['revisao_roteiro']}",
+    ]
+    if delta_txt:
+        linhas.append(delta_txt)
+    return _emitir_saida(payload_ok, linhas, como_json=como_json)
+
+
+def _despachar_coleta_assincrona(
+    *,
+    sessao_id: str,
+    cadeira: str,
+    observacoes: Sequence[Any],
+) -> bool:
+    descansar_bin = _bin_dir() / "descansar"
+    if not descansar_bin.is_file():
+        descansar_bin = _REPO_REAL / "bin" / "descansar"
+    if not descansar_bin.is_file():
+        return False
+
+    ctx = {
+        "sessao_id": sessao_id,
+        "cadeira": cadeira or None,
+        "sujeito": eventos.sujeito_do_ambiente(cadeira),
+        "observacoes": list(observacoes),
+    }
+    fd, caminho = tempfile.mkstemp(prefix="descanso-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as arq:
+        json.dump(ctx, arq, ensure_ascii=False)
+    filho = subprocess.Popen(
+        [sys.executable, str(descansar_bin.resolve()), "_coletar", caminho],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        close_fds=True,
+    )
+    pidfile = (os.environ.get("PF_DESCANSO_PIDFILE") or "").strip()
+    if pidfile:
+        Path(pidfile).write_text(str(filho.pid), encoding="utf-8")
+    return True
+
+
+def ato_descansar(*, sessao_arg: str | None, como_json: bool) -> int:
+    """Encerra a sessão ativa, limpa roteiro/sessao e rascunhos da fita preservando trabalho e despacha coleta."""
+    sessao_id = _sessao_do_pedido(sessao_arg)
+    if not sessao_id:
+        return _recusar_sem_sessao("descansar", sessao_arg or "")
+
+    bruto_stdin = _ler_stdin_opcional()
+    observacoes, erro_obs = _validar_observacoes_stdin(bruto_stdin)
+    if erro_obs is not None or observacoes is None:
+        return recusar_uso(
+            "expediente",
+            "descansar",
+            DetalheRecusaUso(
+                codigo="observacoes-invalidas",
+                onde="expediente descansar stdin",
+                recebido=bruto_stdin,
+                regra="As observações enviadas em stdin no descanso precisam ser objeto ou lista JSON válido.",
+                cura=f"{erro_obs}. Envie JSON válido em stdin ou deixe stdin vazio.",
+                proximo="expediente descansar --help",
+            ),
+        )
+
+    mem = memoria_do_ambiente()
+    try:
+        reg = mem.ler_sessao(sessao_id)
+    except MemoriaFora as exc:
+        return _recusar_morada_fora("descansar", exc)
+    if reg is None:
+        return _recusar_chave_inexistente("descansar", sessao_id)
+
+    try:
+        mem.apagar(sessao_id)
+    except MemoriaFora as exc:
+        return _recusar_morada_fora("descansar", exc)
+
+    cadeira = str(reg.get("cadeira") or (os.environ.get("PF_CADEIRA") or "").strip())
+    sessao_sec = reg.get("sessao") if isinstance(reg.get("sessao"), Mapping) else {}
+    ordem_id = str(sessao_sec.get("ordem_id") or (os.environ.get("PF_ORDEM_ID") or "").strip())
+
+    lousa_trab = lousa_do_ambiente()
+    trabalhos_fita = [f"sessao:{sessao_id}"]
+    if ordem_id and ordem_id != "-":
+        trabalhos_fita.append(f"turno:{ordem_id}")
+    for trab in trabalhos_fita:
+        try:
+            lousa_trab.apagar_rascunhos_trabalho(trab)
+        except LousaFora:
+            pass
+
+    coleta_ok = _despachar_coleta_assincrona(
+        sessao_id=sessao_id,
+        cadeira=cadeira,
+        observacoes=observacoes,
+    )
+    payload = {
+        "sessao_id": sessao_id,
+        "encerrada": True,
+        "trabalho_preservado": True,
+        "coleta_despachada": coleta_ok,
+        "despedida": DESPEDIDA,
+    }
+    return _emitir_saida(payload, [DESPEDIDA], como_json=como_json)
+
+
+def _flag_desconhecida(parser: argparse.ArgumentParser, tokens: Sequence[str]) -> str | None:
     idx = 0
     while idx < len(tokens):
         tok = tokens[idx]
@@ -1012,59 +748,72 @@ def _flag_desconhecida_exp(parser: argparse.ArgumentParser, tokens: list[str]) -
     return None
 
 
-def main() -> int:
-    argv = sys.argv[1:]
-    rc_ajuda = atender_ajuda_se_pedida("expediente", argv)
+def _montar_parser(ato: str) -> _ParserExpediente:
+    p = _ParserExpediente(prog=f"expediente {ato}", add_help=False)
+    p.add_argument("--sessao-id", default=None)
+    p.add_argument("--json", action="store_true")
+    if ato in ("abrir", "chegar"):
+        p.add_argument("--cadeira", default=None)
+        p.add_argument("--pergunta", default=None)
+        p.add_argument("--chapeu", default=None)
+        p.add_argument("--carimbo", default=None)
+        p.add_argument("--tem-project", action="store_true")
+    elif ato == "trocar-chapeu":
+        p.add_argument("--chapeu", default=None)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Ponto de entrada de linha de comando do verbo `expediente`."""
+    args_in = list(sys.argv[1:] if argv is None else argv)
+    rc_ajuda = atender_ajuda_se_pedida("expediente", args_in)
     if rc_ajuda is not None:
         return rc_ajuda
 
-    primeiro = argv[0]
+    primeiro = args_in[0]
     if primeiro.startswith("-"):
-        return recusar_flag("expediente", None, primeiro)
-    if primeiro not in ("montar", "rotear", "catalogo"):
+        return recusar_ato("expediente", primeiro)
+    if primeiro not in _ATOS_VALIDOS:
         return recusar_ato("expediente", primeiro)
 
-    p = _ParserExpediente(prog=f"expediente {primeiro}", add_help=False)
-    if primeiro == "montar":
-        p.add_argument("cadeira", nargs="?", default=None)
-        p.add_argument("--chapeu", default=None)
-        p.add_argument("--sem-acervo", action="store_true")
-        p.add_argument("--perfil", choices=PERFIS, default="cadeira")
-        p.add_argument("--modo", default=None)
-        p.add_argument("--regua", nargs=2, default=None)
-        p.add_argument("--json", action="store_true")
-    elif primeiro == "rotear":
-        p.add_argument("--json", action="store_true")
-    elif primeiro == "catalogo":
-        p.add_argument("--perfil", choices=PERFIS, default="cadeira")
-        p.add_argument("--json", action="store_true")
-
-    resto = argv[1:]
-    flag_desc = _flag_desconhecida_exp(p, resto)
+    parser = _montar_parser(primeiro)
+    resto = args_in[1:]
+    flag_desc = _flag_desconhecida(parser, resto)
     if flag_desc is not None:
         return recusar_flag("expediente", primeiro, flag_desc)
+
     try:
-        args, sobra = p.parse_known_args(resto)
+        ns, sobra = parser.parse_known_args(resto)
     except _ErroParseExpediente as exc:
-        return recusar_uso("expediente", primeiro, DetalheRecusaUso(recebido=" ".join(resto) or None, regra=str(exc)))
+        return recusar_uso(
+            "expediente",
+            primeiro,
+            DetalheRecusaUso(recebido=" ".join(resto) or "(ausente)", regra=str(exc)),
+        )
     if sobra:
         if sobra[0].startswith("-"):
             return recusar_flag("expediente", primeiro, sobra[0])
         return recusar_uso("expediente", primeiro, DetalheRecusaUso(recebido=sobra[0]))
 
-    if primeiro == "catalogo":
-        return ato_catalogo(como_json=args.json, perfil=args.perfil)
-    if primeiro == "rotear":
-        return ato_rotear(como_json=args.json)
-    return ato_montar(
-        cadeira_arg=args.cadeira,
-        chapeu_forcado=args.chapeu,
-        sem_acervo=args.sem_acervo,
-        como_json=args.json,
-        perfil=args.perfil,
-        modo=args.modo,
-        regua=args.regua,
-    )
+    if primeiro in ("abrir", "chegar"):
+        return ato_abrir(
+            cadeira_arg=ns.cadeira,
+            pergunta=ns.pergunta,
+            chapeu_arg=ns.chapeu,
+            carimbo=ns.carimbo,
+            tem_project=bool(ns.tem_project),
+            sessao_arg=ns.sessao_id,
+            como_json=bool(ns.json),
+        )
+    if primeiro == "ler":
+        return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
+    if primeiro == "trocar-chapeu":
+        return ato_trocar_chapeu(
+            sessao_arg=ns.sessao_id,
+            chapeu_arg=ns.chapeu,
+            como_json=bool(ns.json),
+        )
+    return ato_descansar(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
 
 
 if __name__ == "__main__":

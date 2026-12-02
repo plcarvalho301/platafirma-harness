@@ -1,53 +1,189 @@
 verbo: expediente
-resumo: monta o pacote de abertura da sessão (roteiro, rotinas e pauta) ou do perfil cadeirinha
+resumo: conduz o ciclo completo da sessão da cadeira (abrir, ler, trocar chapéu e descansar)
+
+esquema_entrada:
+  plano: true
+  campos:
+    ato:
+      tipo: string
+      enum:
+        - abrir
+        - chegar
+        - ler
+        - trocar-chapeu
+        - descansar
+      obrigatorio_em:
+        - abrir
+        - ler
+        - trocar-chapeu
+        - descansar
+      descricao: ato do ciclo da sessão; chegar é alias canônico de abrir
+    sessao_id:
+      tipo: string
+      formato: uuid
+      obrigatorio_em:
+        - ler
+        - trocar-chapeu
+        - descansar
+      opcional_em:
+        - abrir
+      descricao: identificador UUID da sessão ativa devolvido na abertura
+    cadeira:
+      tipo: string
+      obrigatorio_em:
+        - abrir
+      descricao: slug ou nome alternativo da cadeira conferido na ficha da cadeira
+    chapeu:
+      tipo: string
+      obrigatorio_em:
+        - trocar-chapeu
+      opcional_em:
+        - abrir
+      descricao: slug ou nome alternativo do chapéu da cadeira
+    pergunta:
+      tipo: string
+      obrigatorio_em:
+        - abrir
+      descricao: texto literal do primeiro turno do dono
+    carimbo:
+      tipo: string
+      opcional_em:
+        - abrir
+      descricao: versão do posto ou do Project carregado na superfície
+    tem_project:
+      tipo: boolean
+      opcional_em:
+        - abrir
+      descricao: indica se a conversa roda dentro de Project no claude.ai
+    observacoes:
+      tipo: object
+      opcional_em:
+        - descansar
+      descricao: sinais estruturados da fita enviados para coleta assíncrona no descanso
 
 operacoes:
-  - nome: montar
+  - nome: abrir
+    aliases:
+      - chegar
+    ato_catalogo: escrever
+    escrita: true
+    exige_sessao: false
+    resumo: abre sessão nova (alias chegar), grava roteiro e sessão na lousa e devolve roteiro e pauta
+    uso:
+      - "expediente abrir --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--sessao-id <uuid>] [--json]"
+      - "expediente chegar --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--sessao-id <uuid>] [--json]"
+    flags:
+      - flag: "--cadeira <slug>"
+        resumo: slug ou nome alternativo da cadeira
+      - flag: "--pergunta <txt>"
+        resumo: texto literal do primeiro turno do dono
+      - flag: "--chapeu <slug>"
+        resumo: chapéu pedido na abertura (nome não casado abre sem chapéu com aviso)
+      - flag: "--carimbo <versao>"
+        resumo: versão do posto ou do Project carregado na superfície
+      - flag: "--tem-project"
+        resumo: marca que a conversa roda dentro de Project no claude.ai
+      - flag: "--sessao-id <uuid>"
+        resumo: sessão já aberta (quando ativa na lousa, recusa com sessao-ja-aberta)
+      - flag: "--json"
+        resumo: emite a abertura estruturada em JSON
+    exemplo: "expediente abrir --cadeira engenharia --chapeu interfaces --pergunta \"Executar 4622\" --json"
+
+  - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: monta o pacote da cadeira ou do perfil cadeirinha (pergunta opcional na entrada padrão)
+    exige_sessao: true
+    resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa
     uso:
-      - "expediente montar [<cadeira>] [--chapeu <slug>] [--json]"
-      - "expediente montar [<cadeira>] --perfil cadeirinha [--chapeu <slug>] [--modo <slug>] [--regua <especie> <chave>] [--sem-acervo] [--json]"
+      - "expediente ler [--sessao-id <uuid>] [--json]"
+    flags:
+      - flag: "--sessao-id <uuid>"
+        resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
+      - flag: "--json"
+        resumo: emite roteiro e pauta estruturados em JSON
+    exemplo: "expediente ler --sessao-id <uuid> --json"
+
+  - nome: trocar-chapeu
+    ato_catalogo: escrever
+    escrita: true
+    exige_sessao: true
+    resumo: troca o chapéu da sessão aberta, incrementa a revisão do roteiro e devolve só o delta
+    uso:
+      - "expediente trocar-chapeu --chapeu <slug> [--sessao-id <uuid>] [--json]"
     flags:
       - flag: "--chapeu <slug>"
-        resumo: força o chapéu da cadeira pelo slug ou nome alternativo
-      - flag: "--perfil cadeira|cadeirinha"
-        resumo: seleciona pacote completo da cadeira (padrão) ou lente enxuta de delegação
-      - flag: "--modo <slug>"
-        resumo: define o modo de operação no perfil cadeirinha
-      - flag: "--regua <especie> <chave>"
-        resumo: anexa régua do acervo nos modos revisar e avaliar
-      - flag: "--sem-acervo"
-        resumo: omite a consulta ao acervo no perfil cadeirinha
+        resumo: slug ou nome alternativo do novo chapéu da cadeira
+      - flag: "--sessao-id <uuid>"
+        resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
       - flag: "--json"
-        resumo: emite o pacote estruturado em JSON
-    exemplo: "expediente montar engenharia --chapeu back-end --json"
+        resumo: emite o resultado e o delta em JSON
+    exemplo: "expediente trocar-chapeu --sessao-id <uuid> --chapeu back-end --json"
 
-  - nome: rotear
-    ato_catalogo: ler
-    escrita: false
-    resumo: classifica a pergunta da entrada padrão num chapéu com via de resolução
+  - nome: descansar
+    ato_catalogo: apagar
+    escrita: true
+    exige_sessao: true
+    resumo: encerra a sessão ativa, despacha coleta assíncrona e limpa roteiro e sessão preservando trabalho
     uso:
-      - "expediente rotear [--json]"
+      - "expediente descansar [--sessao-id <uuid>] [--json]"
     flags:
+      - flag: "--sessao-id <uuid>"
+        resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
       - flag: "--json"
-        resumo: emite o resultado do roteador em JSON
-    exemplo: "expediente rotear --json"
-
-  - nome: catalogo
-    ato_catalogo: ler
-    escrita: false
-    resumo: lista as peças do catálogo de abertura e seus metadados
-    uso:
-      - "expediente catalogo [--perfil cadeira|cadeirinha] [--json]"
-    flags:
-      - flag: "--perfil cadeira|cadeirinha"
-        resumo: lista as peças aplicáveis ao perfil informado
-      - flag: "--json"
-        resumo: emite o catálogo em JSON
-    exemplo: "expediente catalogo"
+        resumo: emite o recibo estruturado do encerramento em JSON
+    exemplo: "expediente descansar --sessao-id <uuid> --json"
 
 exemplos:
-  - "expediente montar engenharia --chapeu back-end"
-  - "expediente catalogo"
+  - "expediente abrir --cadeira engenharia --chapeu interfaces --pergunta \"Executar 4622\" --json"
+  - "expediente descansar --sessao-id <uuid> --json"
+
+variantes:
+  montar: ler
+  encerrar: descansar
+
+codigos:
+  - codigo: sem-sessao
+    saida: 2
+    regra: Os atos ler, trocar-chapeu e descansar exigem sessao_id de uma sessão aberta.
+    cura: Informe um --sessao-id ativo ou abra uma sessão antes com expediente abrir.
+    proximo: "expediente abrir --help"
+  - codigo: sessao-ja-aberta
+    saida: 2
+    regra: A abertura ocorre uma vez por conversa e não cria segunda sessão sobre sessão ativa.
+    cura: Use expediente ler para remontar o contexto ou expediente trocar-chapeu para mudar de chapéu.
+    proximo: "expediente ler --help"
+  - codigo: cadeira-desconhecida
+    saida: 2
+    regra: A cadeira informada na abertura precisa constar nas fichas de cadeira da casa.
+    cura: Escolha uma cadeira declarada na casa e informe o slug em --cadeira.
+    proximo: "expediente abrir --help"
+  - codigo: observacoes-invalidas
+    saida: 2
+    regra: As observações enviadas em stdin no descanso precisam ser objeto ou lista JSON válido.
+    cura: Envie um JSON bem formado em stdin ou deixe stdin vazio no descanso.
+    proximo: "expediente descansar --help"
+  - codigo: chave-inexistente
+    saida: 1
+    regra: O sessao_id informado precisa existir na memória de trabalho da lousa.
+    cura: Confira o sessao_id retornado na abertura ou abra uma sessão nova com expediente abrir.
+    proximo: "expediente abrir --help"
+  - codigo: morada-sem-resposta
+    saida: 3
+    regra: A memória de trabalho (Valkey/lousa) precisa responder para ler ou gravar estado da sessão.
+    cura: Aguarde a memória de trabalho voltar antes de repetir a operação.
+    proximo: ""
+  - codigo: dependencia-indisponivel
+    saida: 3
+    regra: Dependência obrigatória da operação do expediente não respondeu dentro do prazo.
+    cura: Confira a disponibilidade da dependência de sessão antes de repetir.
+    proximo: ""
+  - codigo: acesso-negado
+    saida: 4
+    regra: O sujeito ou cliente OAuth não possui permissão para o par verbo e ato solicitado.
+    cura: Solicite concessão de acesso ao dono antes de chamar este ato.
+    proximo: ""
+  - codigo: tempo-esgotado
+    saida: 5
+    regra: A operação ultrapassou o prazo máximo após iniciar a escrita da sessão.
+    cura: Repita a operação com o mesmo identificador de pedido para convergir o estado.
+    proximo: "expediente ler --help"
