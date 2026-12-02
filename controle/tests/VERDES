@@ -73,4 +73,3 @@ testes/test_dts_1594_1596_1599_1606.py | bin/_ops/_infra_lib.sh lib/suite/esteir
 testes/test_dt1631_tarefas_comentar_insumo.py | bin/tarefas
 testes/test_dts_1634_1635.py | bin/tarefas bin/busca lib/busca/**
 testes/test_ops_promover_lote_4590.py | bin/ops bin/_ops/promover.sh bin/_ops/_release_lib.sh bin/_release/expurgo bin/_infra/imagens lib/ops_promocao_reservas.py lib/ops_promover_lote.py lib/ops_dev_implantacao.py registro/verbos/ops.yaml
-testes/test_dt_1657_retrato_leitor_unico.py | lib/cliente_io/retrato.py

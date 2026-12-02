@@ -297,3 +297,103 @@ def test_dt_1561_ajuda_aviso_offline_aponta_projecoes_current(
     assert resp.atendido and resp.saida == 0
     assert "projecoes/current/ajuda/prova.yaml" in resp.stderr
     assert "registro/ajuda/" not in resp.stderr
+
+
+# ------------------------------------------------------------------ DT 1657
+def _iterar_literais_executaveis(arvore: Any) -> list[str]:
+    import ast
+
+    docstrings: set[int] = set()
+    for no in ast.walk(arvore):
+        if isinstance(no, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and no.body:
+            prim = no.body[0]
+            if isinstance(prim, ast.Expr) and isinstance(prim.value, ast.Constant) and isinstance(prim.value.value, str):
+                docstrings.add(id(prim.value))
+    return [
+        no.value
+        for no in ast.walk(arvore)
+        if isinstance(no, ast.Constant) and isinstance(no.value, str) and id(no) not in docstrings
+    ]
+
+
+def test_dt_1657_retrato_sem_docker_psql_subprocess_nem_analise_leitura() -> None:
+    """DT 1657: cliente_io.retrato não abre subprocesso docker/psql nem usa analise_leitura."""
+    import ast
+    import inspect
+
+    fonte = inspect.getsource(cliente_retrato)
+    arvore = ast.parse(fonte)
+    imports = {
+        alias.name.split(".", 1)[0]
+        for no in ast.walk(arvore)
+        if isinstance(no, ast.Import)
+        for alias in no.names
+    } | {
+        no.module.split(".", 1)[0]
+        for no in ast.walk(arvore)
+        if isinstance(no, ast.ImportFrom) and no.module
+    }
+    literais = "\n".join(_iterar_literais_executaveis(arvore)).lower()
+
+    assert cliente_retrato.ROLE_LEITURA == "pf_leitor_ro"
+    assert "subprocess" not in imports
+    assert "selectors" not in imports
+    assert "analise_leitura" not in literais
+    assert "docker" not in literais
+    assert "psql" not in literais
+    assert not hasattr(cliente_retrato, "comando_padrao")
+
+
+def test_dt_1657_retrato_sessao_af_unix_e_falha_fechada(tmp_path: Path) -> None:
+    """DT 1657: Retrato conversa sobre AF_UNIX na forma retrato e falha fechado sem leitor."""
+    import socket as mod_socket
+    import threading
+
+    from cliente_io.quadro import enviar_quadro_json, receber_quadro_json
+
+    sock_path = tmp_path / "leitor.sock"
+    recebidos: list[dict[str, Any]] = []
+    srv = mod_socket.socket(mod_socket.AF_UNIX, mod_socket.SOCK_STREAM)
+    srv.bind(str(sock_path))
+    srv.listen(2)
+
+    def _atender() -> None:
+        conn, _ = srv.accept()
+        try:
+            recebidos.append(receber_quadro_json(conn))
+            enviar_quadro_json(conn, {"ok": True, "exit_code": 0, "operacao": "abrir"})
+            while True:
+                msg = receber_quadro_json(conn)
+                recebidos.append(msg)
+                if msg.get("operacao") == "fechar":
+                    enviar_quadro_json(conn, {"ok": True, "exit_code": 0, "operacao": "fechar"})
+                    break
+                enviar_quadro_json(
+                    conn,
+                    {"ok": True, "exit_code": 0, "linhas": [{"n": len(recebidos) - 1, "params": msg["parametros"]}]},
+                )
+        finally:
+            conn.close()
+
+    t = threading.Thread(target=_atender, daemon=True)
+    t.start()
+    try:
+        with cliente_retrato.Retrato(prazo=5.0, socket_path=sock_path) as ret:
+            r1 = ret.consultar("SELECT $1, $2", "verbo:busca", None)
+            r2 = ret.consultar("SELECT $1", ["a", "b"])
+    finally:
+        t.join(timeout=2)
+        srv.close()
+
+    assert r1 == [{"n": 1, "params": ["verbo:busca", None]}]
+    assert r2 == [{"n": 2, "params": [["a", "b"]]}]
+    assert recebidos[0]["forma"] == "retrato"
+    assert recebidos[0]["operacao"] == "abrir"
+    assert recebidos[-1]["operacao"] == "fechar"
+
+    ausente = tmp_path / "sem-leitor.sock"
+    with pytest.raises(Recusa) as exc_off, cliente_retrato.Retrato(prazo=1.0, socket_path=ausente):
+        pass
+    assert exc_off.value.saida == 3
+    assert exc_off.value.codigo == "banco-indisponivel"
+    assert "leitor" in exc_off.value.cura.lower()
