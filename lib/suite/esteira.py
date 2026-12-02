@@ -83,7 +83,7 @@ def _limpar_ambiente(saida_dir: Path, manter_home: bool = False):
     os.makedirs(saida_dir / "pytest_tmp", exist_ok=True)
     os.makedirs(saida_dir / "pytest_cache", exist_ok=True)
     for k in list(os.environ):
-        if k.startswith(("PF_", "OLARIA_", "CASA_PG_", "POSTGRES_")):
+        if k.startswith(("PF_", "OLARIA_", "CASA_PG_", "POSTGRES_", "FILA_REDIS_")):
             os.environ.pop(k, None)
     if not manter_home:
         os.environ["TMPDIR"] = str(tmp_dir)
