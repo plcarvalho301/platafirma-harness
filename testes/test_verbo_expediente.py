@@ -359,6 +359,11 @@ def test_atos_legados_e_desconhecidos_recusam_sem_tocar_lousa(
     assert proc.returncode == 2
     err = _erro_stderr(proc)
     assert err["codigo"] == codigo_esperado
+    if ato_legado == "montar":
+        assert err["proximo"] == "expediente ler --help"
+        p_flag = _rodar_exp(["abrir", "--perfil", "cadeirinha"], env)
+        assert p_flag.returncode == 2
+        assert _erro_stderr(p_flag)["codigo"] == "flag-desconhecida"
     assert fixtura.read_text(encoding="utf-8") == antes
 
 
