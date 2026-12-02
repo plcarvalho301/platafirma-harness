@@ -3597,6 +3597,7 @@ def peca:
 def documento:
   "  \(.chave) · \(.ato_documental // "—")/\(.natureza // "—") · \(.descricao)"
   + (if .classe_declarada then " · classe: \(.classe_declarada)" else "" end)
+  + (if (.escrito_por // "") != "" then " · escrito por: \(.escrito_por)" else "" end)
   + (if .sobre then " · sobre: \(.sobre)" else "" end)
   + (if .cortada then " · cortada" else "" end);
 '

@@ -471,6 +471,33 @@ def _tentar_cortes_qualificador(
     return None
 
 
+def _proximo_shape_instanciavel(
+    sessao: casa_db.SessaoLeitura,
+    ficha: Mapping[str, Any] | None,
+) -> list[dict[str, Any]] | None:
+    """Sugere `busca consultar --classe <slug>` com contagem quando a ficha casada é shape instanciável."""
+    if not isinstance(ficha, Mapping) or ficha.get("classe") != "shape":
+        return None
+    decl = ficha.get("declaracao")
+    if not isinstance(decl, Mapping) or decl.get("instanciavel") is not True:
+        return None
+    slug = str(decl.get("slug") or "").strip()
+    if not slug:
+        slug = str(ficha.get("chave") or "").removeprefix("shape:").strip()
+    if not slug or not hasattr(sessao, "contar_instancias"):
+        return None
+    contagem = sessao.contar_instancias(slug)
+    if contagem is None:
+        return None
+    return [
+        {
+            "tipo": "instancias",
+            "chamada": f"busca consultar --classe {shlex.quote(slug)}",
+            "contagem": int(contagem),
+        }
+    ]
+
+
 def _consultar_chave_humana_exata(
     sessao: casa_db.SessaoLeitura,
     ped: Pedido,
@@ -501,6 +528,7 @@ def _consultar_chave_humana_exata(
             }
         ],
         "ficha": ficha_lida,
+        "proximo": _proximo_shape_instanciavel(sessao, ficha_lida),
     }
 
 
@@ -678,6 +706,7 @@ def consultar_por_nome(
                 for ln in achadas
             ],
             "ficha": ficha_lida,
+            "proximo": _proximo_shape_instanciavel(sessao, ficha_lida),
         }
 
     res_corte = _tentar_cortes_qualificador(sessao, termo, cortes, grupos, tamanho_pagina=tamanho_pagina)

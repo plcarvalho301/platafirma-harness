@@ -267,10 +267,11 @@
             "properties": {
               "tipo": {
                 "type": "string",
-                "enum": ["pagina", "nome-candidato", "busca"]
+                "enum": ["pagina", "nome-candidato", "busca", "instancias"]
               },
               "chamada": {"type": "string"},
-              "termo": {"type": "string"}
+              "termo": {"type": "string"},
+              "contagem": {"type": "integer", "minimum": 0}
             }
           }
         }

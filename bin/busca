@@ -192,6 +192,35 @@ def _normalizar_args_buscar(args: list[str]) -> tuple[list[str] | None, Recusa |
     return limpos, None
 
 
+AVISO_PARTICAO_BIBLIOTECA = (
+    "apenas a partição biblioteca foi varrida; "
+    "fichário e documentos da casa ficam fora "
+    "(use busca consultar para fichas e ops ler arvore-da-release para referências da casa)"
+)
+
+
+def _anotar_aviso_particao_buscar(dados: bytes) -> bytes:
+    """Declara na saída de `busca buscar` que apenas a partição biblioteca foi varrida (DT 1635)."""
+    if not dados or not dados.strip():
+        return dados
+    texto = dados.decode("utf-8", "replace")
+    try:
+        parsed = json.loads(texto)
+    except json.JSONDecodeError:
+        if AVISO_PARTICAO_BIBLIOTECA in texto:
+            return dados
+        return (texto.rstrip("\n") + f"\naviso: {AVISO_PARTICAO_BIBLIOTECA}\n").encode("utf-8")
+    if not isinstance(parsed, dict):
+        return dados
+    aviso_atual = parsed.get("aviso")
+    if isinstance(aviso_atual, str) and aviso_atual.strip():
+        if AVISO_PARTICAO_BIBLIOTECA not in aviso_atual:
+            parsed["aviso"] = f"{aviso_atual.strip()} · {AVISO_PARTICAO_BIBLIOTECA}"
+    else:
+        parsed["aviso"] = AVISO_PARTICAO_BIBLIOTECA
+    return (json.dumps(parsed, ensure_ascii=False) + "\n").encode("utf-8")
+
+
 def ato_buscar(
     args: list[str],
     *,
@@ -200,7 +229,7 @@ def ato_buscar(
     motor: Path | None = None,
     prazo_motor: float = _PRAZO_MOTOR,
 ) -> int:
-    """Repassa `rag buscar <args>` ao executável do motor sem tocar na saída nem no código."""
+    """Repassa `rag buscar <args>` ao executável do motor e declara na saída que só a biblioteca foi varrida."""
     args_norm, rec = _normalizar_args_buscar(args)
     if rec is not None or args_norm is None:
         return escrever_lista([rec] if rec is not None else [], fluxo=erro)
@@ -219,7 +248,8 @@ def ato_buscar(
             proximo='busca buscar "termo"',
         )
         return escrever_lista([recusa], fluxo=erro)
-    _escrever_fluxo(saida, proc.stdout)
+    stdout_final = _anotar_aviso_particao_buscar(proc.stdout) if proc.returncode == 0 else proc.stdout
+    _escrever_fluxo(saida, stdout_final)
     _escrever_fluxo(erro, proc.stderr)
     return proc.returncode
 

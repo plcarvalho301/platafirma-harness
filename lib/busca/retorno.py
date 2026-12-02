@@ -129,6 +129,14 @@ def _renderizar_modo_nome(reg: Mapping[str, Any]) -> str:
         linhas.append(f"{f0['chave']}{rot}")
         if reg.get("ficha") is not None:
             linhas.append(json.dumps(reg["ficha"], ensure_ascii=False, indent=2))
+        for pr in reg.get("proximo") or ():
+            if pr.get("tipo") == "instancias" and pr.get("chamada"):
+                n = pr.get("contagem")
+                if isinstance(n, int):
+                    rot_n = "instância" if n == 1 else "instâncias"
+                    linhas.append(f"proximo: {pr['chamada']} ({n} {rot_n})")
+                else:
+                    linhas.append(f"proximo: {pr['chamada']}")
         return "\n".join(linhas) + "\n"
     for f in fichas:
         defin = " ".join(str(f.get("definicao") or "").split())
@@ -224,6 +232,7 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
 
     fichas = list(res_nome["fichas"])
     total = len(fichas)
+    proximo_nome = res_nome.get("proximo")
     melhor: dict[str, Any] | None = None
     for qtd in range(1, total + 1):
         cand = _registro_base(modo="nome", termo=termo)
@@ -233,6 +242,7 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
         cand["ate"] = qtd
         cand["fichas"] = fichas[:qtd]
         cand["ficha"] = res_nome.get("ficha") if total == 1 else None
+        cand["proximo"] = proximo_nome if total == 1 else None
         if _cabe_no_teto(cand, como_json=ped.como_json, teto_bytes=teto_bytes):
             melhor = cand
         elif melhor is not None:
@@ -245,6 +255,7 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
     reg_vazio = _registro_base(modo="nome", termo=termo)
     reg_vazio["digest"] = digest
     reg_vazio["ficha"] = res_nome.get("ficha")
+    reg_vazio["proximo"] = proximo_nome
     return reg_vazio
 
 

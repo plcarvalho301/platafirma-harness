@@ -69,6 +69,13 @@ SQL_UUID_DA_CLASSE = """
 SELECT uuid::text AS uuid, slug AS classe FROM casa.shape WHERE slug = $1
 """
 
+SQL_CONTAR_INSTANCIAS = """
+SELECT count(*) AS total
+  FROM casa.ficha f
+  JOIN casa.shape s ON s.uuid = f.classe
+ WHERE s.slug = $1
+"""
+
 SQL_VALORES_DO_DICIONARIO = """
 SELECT v.slug, v.rotulo
   FROM casa.valor v
@@ -889,6 +896,17 @@ class SessaoLeitura:
     def uuid_da_classe(self, slug: str) -> str | None:
         linhas = self._con.consultar(SQL_UUID_DA_CLASSE, slug)
         return str(linhas[0]["uuid"]) if linhas else None
+
+    def contar_instancias(self, classe_slug: str) -> int | None:
+        """Conta instâncias gravadas de `classe_slug`, respeitando autorização da classe."""
+        if not self.autorizar(classe_slug):
+            return None
+        if hasattr(self._con, "contar_instancias"):
+            return int(self._con.contar_instancias(classe_slug))
+        linhas = self._con.consultar(SQL_CONTAR_INSTANCIAS, classe_slug)
+        if not linhas or "total" not in linhas[0]:
+            return None
+        return int(linhas[0]["total"])
 
     def filhas_da_classe_brutas(self, classe_uuid: str) -> list[tuple[str, str]]:
         linhas = self._con.consultar(SQL_FILHAS_DA_CLASSE, classe_uuid)
