@@ -183,37 +183,39 @@ class _ConexaoShapesFalsa:
                 info = self._instancias[chave]
                 return [{"uuid": f"uuid-{chave}", "chave": chave, "classe": info["classe"], "classe_uuid": f"uuid-{info['classe']}"}]
             return []
-        if "FROM casa.ficha f" in sql and "LEFT JOIN casa.shape s" in sql:
+        if sql in (catalogo_db.SQL_FICHA_INTEIRA, catalogo_db.SQL_FICHA_SEM_LIGACOES):
             uid = str(parametros[0])
             if uid.startswith("uuid-shape-"):
                 slug = uid.removeprefix("uuid-shape-")
                 st = self._shapes[slug]
                 return [{
-                    "chave": slug,
-                    "classe": "shape",
-                    "criada_em": "2026-11-14T11:51:02.088352+00:00",
-                    "dados": {},
-                    "saida": {},
-                    "chegada": {},
-                    "declaracao": {
-                        "slug": slug,
-                        "rotulo": st["rotulo"],
-                        "definicao": st["definicao"],
-                        "instanciavel": st["instanciavel"],
-                    },
-                    "golden": None,
-                    "referencia": None,
+                    "ficha": {
+                        "chave": slug,
+                        "classe": "shape",
+                        "criada_em": "2026-11-14T11:51:02.088352+00:00",
+                        "dados": {},
+                        "ligacoes": {"saida": {}, "chegada": {}},
+                        "declaracao": {
+                            "slug": slug,
+                            "rotulo": st["rotulo"],
+                            "definicao": st["definicao"],
+                            "instanciavel": st["instanciavel"],
+                        },
+                        "golden": None,
+                        "referencia": None,
+                    }
                 }]
             return [{
-                "chave": "verbo:busca",
-                "classe": "verbo",
-                "criada_em": "2026-11-14T11:51:02.088352+00:00",
-                "dados": {"rotulo": "busca"},
-                "saida": {},
-                "chegada": {},
-                "declaracao": None,
-                "golden": None,
-                "referencia": None,
+                "ficha": {
+                    "chave": "verbo:busca",
+                    "classe": "verbo",
+                    "criada_em": "2026-11-14T11:51:02.088352+00:00",
+                    "dados": {"rotulo": "busca"},
+                    "ligacoes": {"saida": {}, "chegada": {}},
+                    "declaracao": None,
+                    "golden": None,
+                    "referencia": None,
+                }
             }]
         if "resolver_nomes" in sql or "WITH termos" in sql:
             termos = list(parametros[0])
