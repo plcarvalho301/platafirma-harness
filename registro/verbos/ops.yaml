@@ -68,7 +68,7 @@ operacoes:
       - "ops verificar [<substrato>] <alvo> --regua <chave> [--regua <chave>...] [--json]"
     flags:
       - flag: "--regua <chave>"
-        resumo: chave da régua de verificação (gabarito:<slug> ou teste:<slug>)
+        resumo: chave da régua de verificação (gabarito:<slug>, teste:<slug> ou suite:<sincronizacao|subida|regressivo>)
       - flag: "--json"
         resumo: emite o veredito ou laudo estruturado em JSON
     exemplo: "ops verificar repositorio:platafirma-harness --regua gabarito:antipadroes-de-codigo --json"
@@ -238,7 +238,7 @@ codigos:
     proximo: "ops listar arvore-da-release release"
   - codigo: artefato-ausente
     saida: 1
-    regra: O pipeline precisa ter artefato compilado em registro/pipelines/<slug>.yaml antes de rodar.
+    regra: O pipeline precisa ter artefato compilado em projecoes/current/pipelines/<slug>.yaml antes de rodar.
     cura: Corrija a configuração do pipeline e promova a release para gerar o artefato.
     proximo: "ops listar fichario pipeline"
   - codigo: guarda-alvo-ou-regua-inexistente
