@@ -24,7 +24,7 @@ if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
 from busca import catalogo_db, retorno  # noqa: E402
-from busca.borda import Pedido  # noqa: E402
+from busca.pedido import Pedido  # noqa: E402
 from vista_alcance import gerar as vista_gerar  # noqa: E402
 
 _BASE_VISTA: dict[str, Any] = {
