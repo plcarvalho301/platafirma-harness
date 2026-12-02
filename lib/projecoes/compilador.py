@@ -643,7 +643,7 @@ def _coletar_classes_pelo_leitor(
     por_classe: dict[str, list[dict[str, Any]]] = {}
     for classe in classes:
         versao, fichas = _ler_classe_pelo_leitor(leitor, ctx, classe)
-        if not fornada and versao:
+        if versao and (not fornada or versao > fornada):
             fornada = versao
         por_classe[classe] = fichas
     return fornada or "desconhecida", por_classe
@@ -968,12 +968,24 @@ def _materializar_estagio(ped: _PedidoEstagio) -> str:
         raise
 
 
+def _digests_base_iguais(
+    atual: Mapping[str, Any],
+    indice_projecoes: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    atuais = atual.get("projecoes")
+    if not isinstance(atuais, Mapping):
+        return False
+    return all(
+        isinstance(atuais.get(nome), Mapping) and atuais[nome].get("digest") == meta.get("digest")
+        for nome, meta in indice_projecoes.items()
+    )
+
+
 def _reaproveitar_se_mesma_fornada(
     base: Path,
     fornada: str,
     digest_fontes: str,
-    revisao: str,
-    ts: str,
+    indice_projecoes: Mapping[str, Mapping[str, Any]],
 ) -> ResultadoCompilacao | None:
     arq = caminho_projecao("manifesto.json", base)
     if not arq.is_file():
@@ -983,11 +995,13 @@ def _reaproveitar_se_mesma_fornada(
         return None
     if digest_fontes and str(atual.get("digest_fontes_harness") or "") != digest_fontes:
         return None
+    if not _digests_base_iguais(atual, indice_projecoes):
+        return None
     return ResultadoCompilacao(
         fornada=fornada,
         digest=str(atual.get("digest") or ""),
-        revisao=str(atual.get("revisao") or revisao),
-        compilado_em=str(atual.get("compilado_em") or ts),
+        revisao=str(atual.get("revisao") or ""),
+        compilado_em=str(atual.get("compilado_em") or ""),
         caminho=base / "current",
         compilada=False,
         reaproveitada=True,
@@ -1023,11 +1037,6 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     except ErroLeitorIndisponivel as exc:
         return _herdar_current_ou_falhar(base, exc)
 
-    if not forcar and not ensaio:
-        reap = _reaproveitar_se_mesma_fornada(base, fornada, digest_fontes, revisao, ts)
-        if reap is not None:
-            return reap
-
     pacotes_json = _montar_pacotes_json(por_classe, fornada=fornada, revisao=revisao, ts=ts)
     indice_projecoes: dict[str, dict[str, Any]] = {
         nome: {
@@ -1037,6 +1046,11 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
         }
         for nome, (arq, fichas, payload) in pacotes_json.items()
     }
+
+    if not forcar and not ensaio:
+        reap = _reaproveitar_se_mesma_fornada(base, fornada, digest_fontes, indice_projecoes)
+        if reap is not None:
+            return reap
 
     ctx_compostos = (
         _ContextoCompostos(
