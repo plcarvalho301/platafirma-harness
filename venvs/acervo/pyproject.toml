@@ -22,11 +22,6 @@ dependencies = [
     "rdflib>=7.0",
 ]
 
-[dependency-groups]
-dev = [
-    "pytest>=8.0",
-]
-
 [tool.uv]
 required-version = ">=0.12.1"
 exclude-newer = "7 days"
