@@ -80,16 +80,21 @@ def test_o_compose_liga_cada_instancia_a_declaracao_das_telas_e_as_tres_leituras
         {"chave": "tela:rastreador", "dados": {"rotulo": ["Rastreador"], "origem": ["https://tarefas.platafirma.org"],
                                                 "href": ["https://tarefas.platafirma.org/"], "posicao": [1],
                                                 "familia-de-release": ["platafirma-ui"]},
-         "ligacoes": {"saida": {"faz-parte-de": ["stack:rastreador-tela"]}}},
+         "ligacoes": {"saida": {"faz-parte-de": ["canal:hub-da-casa"], "mora-em": ["stack:rastreador-tela"]}}},
         {"chave": "tela:motor", "dados": {"rotulo": ["motor"], "origem": ["https://controle.platafirma.org"],
                                            "href": ["https://controle.platafirma.org/motor/"], "posicao": [2],
                                            "face": ["motor"], "familia-de-release": ["platafirma-ui"]},
-         "ligacoes": {"saida": {"faz-parte-de": ["stack:face-motor-tela"]}}},
+         "ligacoes": {"saida": {"faz-parte-de": ["canal:hub-da-casa"], "mora-em": ["stack:face-motor-tela"]}}},
         {"chave": "tela:casa", "dados": {"rotulo": ["Casa"], "origem": ["https://casa.platafirma.org"],
                                           "href": ["https://casa.platafirma.org/"], "posicao": [3],
                                           "familia-de-release": ["platafirma-conhecimento"]},
-         "ligacoes": {"saida": {"faz-parte-de": ["stack:casa-site"]}}},
+         "ligacoes": {"saida": {"faz-parte-de": ["canal:hub-da-casa"], "mora-em": ["stack:casa-site"]}}},
     ])
+    assert {t["id"]: t["stack"] for t in telas_compiladas} == {
+        "rastreador": "rastreador-tela",
+        "motor": "face-motor-tela",
+        "casa": "casa-site",
+    }
     declaradas = {t["id"] for t in telas_compiladas}
     atendidas, faces = [], {}
     for nome, servico in compose["services"].items():
@@ -107,6 +112,32 @@ def test_o_compose_liga_cada_instancia_a_declaracao_das_telas_e_as_tres_leituras
     assert sorted(atendidas) == ["casa", "motor", "rastreador"], "uma instancia por tela, sem repetir"
     redes = {n for s in compose["services"].values() for n in s["networks"] if n != "default"}
     assert redes <= set(compose["networks"]) and "casca-site" in redes
+
+
+def test_compilar_telas_le_stack_por_mora_em_sem_sobrescrever_com_canal():
+    """#4390 (4390.r12): tela->stack migrou para mora-em e faz-parte-de aponta canal."""
+    lib_dir = str(AQUI.parent / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from projecoes import compilar_telas
+
+    telas = compilar_telas([
+        {"chave": "tela:rastreador", "dados": {"rotulo": ["Rastreador"], "origem": ["https://tarefas.platafirma.org"],
+                                                "href": ["https://tarefas.platafirma.org/"], "posicao": [1]},
+         "ligacoes": {"saida": {"faz-parte-de": ["canal:hub-da-casa"], "mora-em": ["stack:rastreador-tela"]}}},
+        {"chave": "tela:landing", "dados": {"rotulo": ["Landing"], "origem": ["https://platafirma.org"],
+                                            "href": ["https://platafirma.org/"], "posicao": [2]},
+         "ligacoes": {"saida": {"faz-parte-de": ["canal:web-publica"]}}},
+        {"chave": "tela:legada", "dados": {"rotulo": ["Legada"], "origem": ["https://legada.platafirma.org"],
+                                           "href": ["https://legada.platafirma.org/"], "posicao": [3]},
+         "ligacoes": {"saida": {"faz-parte-de": ["stack:legada-tela"]}}},
+    ])
+    por_id = {t["id"]: t["stack"] for t in telas}
+    assert por_id == {
+        "rastreador": "rastreador-tela",
+        "landing": "",
+        "legada": "legada-tela",
+    }
 
 
 def test_a_lista_de_atos_da_face_motor_e_a_do_cabecalho_do_verbo_real():

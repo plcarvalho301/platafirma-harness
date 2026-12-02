@@ -439,7 +439,9 @@ def compilar_telas(fichas_tela: Sequence[Mapping[str, Any]]) -> list[dict[str, A
         ).strip()
         stack = str(_escalar(_primeiro_campo(ficha, "stack", padrao="")) or "").strip()
         if not stack:
-            alvos_stack = _alvos_ligacao(ficha, "faz-parte-de")
+            alvos_stack = _alvos_ligacao(ficha, "mora-em") or [
+                alvo for alvo in _alvos_ligacao(ficha, "faz-parte-de") if alvo.startswith("stack:")
+            ]
             if alvos_stack:
                 stack = alvos_stack[0].removeprefix("stack:")
         telas.append(
