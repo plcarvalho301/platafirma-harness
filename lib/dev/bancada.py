@@ -41,6 +41,12 @@ from raizes import BancadaProibida, validar_bancada
 
 from .forge import Forge, eh_ref_main
 from .portas import DetalheErro, ErroDev, MainAndou, Mudancas
+from .trava_testes import (
+    parsear_name_status,
+    validar_abertura_modo,
+    validar_escrita_caminho,
+    validar_mudancas_ramo,
+)
 
 REPOS_DIRETO_EM_MAIN = frozenset({"platafirma-casa"})
 _MARCADORES_CONFLITO = ("<<<<<<<", "=======", ">>>>>>>", "|||||||")
@@ -818,6 +824,7 @@ class ServicoBancada:
         card: str | None = None,
         *,
         pedido: str | None = None,
+        modo_teste: bool = False,
     ) -> ResultadoOperacao:
         """Abre a bancada do card (ou da casa em regime direto) a partir de `origin/main`."""
         if self.eh_direto_em_main(repositorio):
@@ -857,9 +864,10 @@ class ServicoBancada:
             )
 
         limpo = _limpar_card(card)
+        validar_abertura_modo(self.raiz, limpo, modo_teste=modo_teste, env=self._env)
         wt = self.raiz / "wt" / repositorio / limpo
         wt.parent.mkdir(parents=True, exist_ok=True)
-        ramo = f"fabrica/{limpo}"
+        ramo = f"teste/{limpo}" if modo_teste else f"fabrica/{limpo}"
         ja_ramo = self._git_cmd(base, ["show-ref", "--verify", "--quiet", f"refs/heads/{ramo}"]).returncode == 0
         cmd_wt = ["worktree", "add", str(wt), ramo] if ja_ramo else ["worktree", "add", "-b", ramo, str(wt), ponta_main]
         wt_add = self._git_cmd(base, cmd_wt)
@@ -1327,6 +1335,9 @@ class ServicoBancada:
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("gravar", caminho, alvo)
+        if not self.eh_direto_em_main(repositorio):
+            _, ramo, _, _ = self._info_bancada(wt)
+            validar_escrita_caminho(ramo, caminho, "gravar", env=self._env)
 
         if opts.versao is not None:
             try:
@@ -1559,6 +1570,22 @@ class ServicoBancada:
                 linhas_msg = msg_final.splitlines()
                 linhas_msg[0] = f"{linhas_msg[0]} (#{limpo})"
                 msg_final = "\n".join(linhas_msg)
+
+        if not self.eh_direto_em_main(repositorio):
+            _, ramo_commit, _, _ = self._info_bancada(wt)
+            ns_args = ["diff", "--cached", "--name-status", "--", *alvos] if caminhos else ["diff", "--cached", "--name-status"]
+            ns_p = self._git_cmd(wt, ns_args)
+            try:
+                validar_mudancas_ramo(
+                    ramo_commit,
+                    parsear_name_status(ns_p.stdout),
+                    "commitar",
+                    card=card,
+                    env=self._env,
+                )
+            except ErroDev:
+                self._git_cmd(wt, ["reset", "HEAD", "--", *alvos] if caminhos else ["reset", "HEAD"])
+                raise
 
         head_antes_p = self._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"])
         sha_antes = head_antes_p.stdout.strip() if head_antes_p.returncode == 0 else ""

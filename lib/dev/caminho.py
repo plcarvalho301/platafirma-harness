@@ -29,6 +29,7 @@ from .portas import (
     MainAndou,
     Passes,
 )
+from .trava_testes import parsear_name_status, validar_mudancas_ramo
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,6 +380,15 @@ class ServicoCaminho:
 
         if ja_na_main:
             return self._convergir_juntada(alvo, ponta_main_remota)
+
+        ns = self.bancada._git_cmd(wt, ["diff", "--name-status", f"{ponta_main_remota}..{sha_ponta}"])
+        validar_mudancas_ramo(
+            ramo,
+            parsear_name_status(ns.stdout),
+            "mesclar",
+            card=limpo,
+            env=self.bancada._env,
+        )
 
         try:
             self.bancada.forge.empurrar_sha(wt, repositorio, sha_ponta, "main", forcar=False)

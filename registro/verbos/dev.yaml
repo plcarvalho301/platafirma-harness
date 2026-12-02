@@ -7,8 +7,10 @@ operacoes:
     escrita: true
     resumo: cria a bancada e o ramo do card a partir de origin/main (ou abre a área da casa)
     uso:
-      - "dev abrir bancada <repositorio> [<card>] [--pedido <id>] [--json]"
+      - "dev abrir bancada <repositorio> [<card>] [--teste] [--pedido <id>] [--json]"
     flags:
+      - flag: "--teste"
+        resumo: abre branch dedicada de criação de testes (exige liberação do dono e card de teste aprovado)
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
       - flag: "--json"

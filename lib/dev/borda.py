@@ -82,7 +82,7 @@ ATOS_PROIBIDOS_NA_BORDA = frozenset({"verificar", "despachar"})
 ATOS_COM_STDIN = frozenset({"gravar", "commitar"})
 
 _FLAGS_POR_ATO: dict[str, dict[str, bool]] = {
-    "abrir": {"--pedido": True, "--json": False},
+    "abrir": {"--pedido": True, "--teste": False, "--json": False},
     "ler": {
         "--linhas": True,
         "--versao": True,
@@ -428,7 +428,12 @@ def _ato_abrir(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
             ),
         )
     card = pos[_MIN_POS_BANCADA] if len(pos) == _MAX_POS_ABRIR else None
-    return srv.bancada.abrir(pos[1], card, pedido=ped.opcoes.get("--pedido"))
+    return srv.bancada.abrir(
+        pos[1],
+        card,
+        pedido=ped.opcoes.get("--pedido"),
+        modo_teste=bool(ped.opcoes.get("--teste", False)),
+    )
 
 
 def _ato_ler(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
