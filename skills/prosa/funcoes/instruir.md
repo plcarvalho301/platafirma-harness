@@ -1,23 +1,27 @@
 # Instruir
 
 A seção que instrui leva quem executa de uma entrada a um resultado que se confere, ou a
-um achado. Vale só na vez de cada passo, e acaba no resultado. É a função do
-procedimento, da missão, da exploração e da instrução, e a regra de conduta só no
-procedimento adotado, em que desviar da ordem escrita é falta.
+um achado. Vale só na vez de cada passo, e acaba no resultado. É a função do gênero
+`processo` (procedimento, missão, exploração, instrução e laço) e do `runbook`, e a
+regra de conduta só no processo adotado, em que desviar da ordem escrita é falta.
 
 Três leitores chegam ao texto. O primeiro é quem executa, no meio do trabalho, com a
-coisa na mão: chegou porque um gatilho disparou, e lê o passo em que está. O segundo é
-quem recebe o resultado e precisa saber o que vem pronto. O terceiro é o dono, que volta
-quando o processo travou, para achar o passo que faltou ou a passagem mal definida.
+coisa na mão: chegou porque um gatilho ou a pauta disparou, e lê o passo em que está. O
+segundo é quem recebe o resultado e precisa saber o que vem pronto. O terceiro é o dono,
+que volta quando o processo travou, para achar o passo que faltou ou a passagem mal
+definida.
 
 ## O que o texto de um processo cobre
 
 A shape diz as seções. Quando ela não as declara, o texto cobre estes pontos.
 
-### Quando serve
+### Quando serve e inclinação
 
 - **A situação que pede o processo, e a entrada pronta.** O que aconteceu e o que
   precisa estar na mão para começar.
+- **Inclinação no topo, quando o processo pede um jeito próprio de julgar.** O que antes
+  morava em ritual entra no topo do processo como uma frase de inclinação («diante de X,
+  prefiro Y em vez de W, porque Z»), valendo só enquanto o processo corre.
 - **O vizinho que se confunde,** e o que separa os dois.
 - **Quando não serve.** A situação que parece pedir o processo e não pede.
 
@@ -68,20 +72,24 @@ busca e pelo verbo, e não se copiam. Fica só o que é deste processo e de nenh
 O teste de cada linha: se ela vale para qualquer processo que toque aquela classe, mora
 na classe e chega pela busca. Se vale só para este, fica.
 
-Na missão, as etapas seguem a régua dos passos, menos a ordem, que fica com quem
-executa, e cada etapa leva o critério que a fecha. Na exploração, o texto diz por onde
-procurar, quando parar e o que fazer com o que se achou. A instrução é uma etapa só: o
-que ler antes do comando, e o comando, de modo que quem a siga chegue ao mesmo
-resultado.
+Variantes do gênero `processo`:
 
-O marco que fecha o processo é da função conferir.
+- **Missão:** as etapas seguem a régua dos passos, menos a ordem, que fica com quem
+  executa, e cada etapa leva o critério que a fecha.
+- **Exploração:** diz por onde procurar, quando parar e o que fazer com o que se achou.
+- **Instrução:** uma etapa só, com o que ler antes do comando e o comando pronto para
+  chegar ao mesmo resultado.
+- **Laço:** circuito de trabalho que volta até fechar, cobrindo o que entra, o que faz
+  voltar a cada volta, o que conta como avanço e o que fecha o laço.
+
+O marco que fecha o processo é da função `conferir`.
 
 Exemplo:
 
 - Ruim: «Verificar o estado do serviço e tomar as providências necessárias.»
-- Bom: «Rode `release conferir servico <nome>`. Saída 0: siga. Saída 1: o serviço
-  diverge do que o compose declara; abra o incidente. Saída 5: não deu para olhar, e
-  isso não autoriza promover.»
+- Bom: «Rode `ops verificar servico <nome>`. Saída 0: siga. Saída 1: o serviço diverge
+  do declarado; abra o incidente. Saída 5: não deu para olhar, e isso não autoriza
+  promover.»
 
 ## Como escrever
 

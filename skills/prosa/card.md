@@ -1,11 +1,12 @@
 # Card
 
-Como se escreve o corpo do épico e da feature, os itens do inventário da feature e o
-comentário. O inventário são as três listas ligadas à feature no rastreador: peças,
-regras de negócio e produtos documentais. O que entra em cada seção está na régua dela,
-na classe do card (`busca ler shape:epico`, `shape:feature` ou `shape:comentario`), e
-`tarefas modelo` serve o mesmo. Leia a régua antes de escrever. Aqui fica só o que ela
-não diz, e quando os dois brigam vale a classe.
+Como se escreve o gênero `trabalho`: o corpo do épico, da feature e da story, os itens do
+inventário da feature e o comentário. O inventário são as três listas ligadas à feature
+no rastreador: peças, regras de negócio e produtos documentais. O que entra em cada seção
+está na régua dela, na classe do card (`busca ler shape:epico`, `shape:feature` ou
+`shape:comentario`), e `tarefas modelo` serve o mesmo (inclusive para story e task, onde
+o critério de aceite vem separado do comando que o prova). Leia a régua antes de
+escrever. Aqui fica só o que ela não diz, e quando os dois brigam vale a classe.
 
 O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga o card
 quando trava num termo que não conhece ou num mecanismo que não é dele. Quem constrói lê

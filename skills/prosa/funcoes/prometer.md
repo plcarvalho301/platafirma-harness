@@ -1,9 +1,16 @@
 # Prometer
 
 A seção que promete fixa o que cada lado de um acordo deve ao outro, enquanto o acordo
-durar: o que quem chama se obriga a fazer, e o que recebe em troca. É a função do
-contrato e das filhas dele: a interface, a integração, o plano, o pacto de serviço e o
-contrato da porta. Não é regra: é compromisso.
+durar: o que quem chama se obriga a fazer, e o que recebe em troca. É a função dos dois
+gêneros de contrato de borda — `interface` (o nosso lado, chamada a chamada: interface
+de verbo, API, contrato da porta e arranque) e `integracao` (o outro lado, acordo
+continuado no tempo: integração externa, plano e pacto de serviço). Não é regra: é
+compromisso.
+
+O que separa os dois gêneros é de qual lado da borda o leitor está e em que unidade o
+combinado vale: na `interface`, a casa oferece operações e erros chamada a chamada; na
+`integracao`, a casa depende de um serviço ou fornecedor sob nível prometido, limites e
+termos ao longo da vigência.
 
 O que separa a promessa das outras funções é que ela pode ser descumprida por um dos
 lados, e mudá-la quebra quem contava com ela. Por isso cada frase é algo que alguém de
@@ -53,8 +60,8 @@ Exemplo:
 - **O porquê da escolha que surpreende, numa oração.** Sem ele, quem presta desfaz a
   escolha achando que é descuido.
 - **O que está em retirada se diz assim,** com o que o substitui.
-- **Nível com número e com a medida,** e com a janela em que vale. Promessa de nível sem
-  número não se quebra, e por isso não promete.
+- **Nível com número e com a medida,** e com a janela em que vale (essencial em
+  `integracao`). Promessa de nível sem número não se quebra, e por isso não promete.
 
 Exemplo:
 
@@ -65,15 +72,19 @@ Exemplo:
 ## Como escrever
 
 - **Mudança que quebra é outro acordo.** Se a revisão quebra quem chama, o texto não se
-  reescreve no lugar: nasce outro documento.
-- **Lista para o que se enumera:** rotas, campos e códigos, um item por linha, aberto
-  pelo nome ou pelo código, na seção a que pertencem. Cada código mora num lugar só.
-- **Fica fora:** o mecanismo interno, onde o serviço responde e a versão em uso.
+  reescreve no lugar: nasce outro documento (ou expande antes de contrair).
+- **Lista ou tabela para o que se enumera:** rotas, atos, campos e códigos, um item por
+  linha, aberto pelo nome ou pelo código, na seção a que pertencem. Cada código mora num
+  lugar só.
+- **Fica fora:** o mecanismo interno (mora na `spec` do serviço), onde o serviço
+  responde e a versão em uso.
 
 ## Antes de gravar
 
-1. Quem chama, lendo só o objeto, sabe o que pode pedir e o que não faz parte?
-2. As obrigações dizem o que quem chama faz, e o que acontece se não fizer?
-3. Cada promessa é algo que quem chama consegue ver se recebeu? O texto diz o que volta
+1. Está claro se o acordo é `interface` (nosso lado, chamada a chamada) ou `integracao`
+   (o outro lado, nível e termos continuados)?
+2. Quem chama, lendo só o objeto, sabe o que pode pedir e o que não faz parte?
+3. As obrigações dizem o que quem chama faz, e o que acontece se não fizer?
+4. Cada promessa é algo que quem chama consegue ver se recebeu? O texto diz o que volta
    na falha?
-4. Esta revisão quebra quem já conta com o acordo? Se quebra, é outro documento.
+5. Esta revisão quebra quem já conta com o acordo? Se quebra, é outro documento.
