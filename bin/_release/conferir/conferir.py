@@ -2561,7 +2561,6 @@ PECAS_DIR = os.path.join("src", "pf")
 PAGINAS_DIR = "exemplo"
 PACOTE_JSON = os.path.join("src", "base", "package.json")
 RETRATO_CAMINHO = os.path.join("src", "retrato", "atos.json")
-_RE_COPY_UI = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", re.M)
 
 
 def _sha_do_registro():
@@ -2650,63 +2649,30 @@ def _conferencias_do_pacote(raiz=None, base=None):
                 itens.append((nome, resultado.divergente(
                     f"sem pagina com a peca montada: nenhum .html de {PAGINAS_DIR}/ traz <{tag}>")))
 
-    # R1 — versao da tela contra a do pacote
-    pacote = _ler_json(os.path.join(base, PACOTE_JSON))
-    versao = pacote.get("version") if isinstance(pacote, dict) else None
-    app_dir = os.path.join(base, "app")
-    telas = sorted(d for d in (os.listdir(app_dir) if os.path.isdir(app_dir) else [])
-                   if os.path.isfile(os.path.join(app_dir, d, "Dockerfile")))
-    for tela in telas:
-        nome = f"versao app/{tela}"
-        if not versao:
-            itens.append((nome, resultado.indeterminavel(
-                f"nao consegui olhar: {PACOTE_JSON} sem version")))
-            continue
-        usadas = sorted(set(_RE_COPY_UI.findall(_le(os.path.join(app_dir, tela, "Dockerfile")))))
-        if not usadas:
-            itens.append((nome, resultado.indeterminavel(
-                "nao consegui olhar: o Dockerfile nao tem COPY --from=platafirma/ui:<versao>")))
-        elif usadas == [versao]:
-            itens.append((nome, resultado.conforme()))
-        else:
-            itens.append((nome, resultado.divergente(
-                f"copia a biblioteca em {', '.join(usadas)}; o pacote esta em {versao}")))
+    # R1 — versao dos consumidores da Taipa sobre a lista declarada (bin/_lint/front.py)
+    from pathlib import Path
+    bin_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    if bin_dir not in sys.path:
+        sys.path.insert(0, bin_dir)
+    from _lint import front as lint_front
 
-    # R1 (consumidores externos em current) — todo Dockerfile fora de platafirma-ui que copia
-    # platafirma/ui:<versao> precisa acompanhar src/base/package.json de platafirma-ui.
-    release_raiz = os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma")
-    if os.path.isdir(release_raiz):
-        for fam in sorted(os.listdir(release_raiz)):
-            if not fam.startswith("platafirma-") or fam == UI_REPO:
-                continue
-            cur = os.path.join(release_raiz, fam, "current")
-            if not os.path.isdir(cur):
-                continue
-            for dirpath, dirnames, filenames in os.walk(cur):
-                dirnames[:] = sorted(
-                    d for d in dirnames
-                    if not d.startswith(".") and d not in ("node_modules", "__pycache__", ".venv", "venv")
-                )
-                for fn in sorted(filenames):
-                    if fn != "Dockerfile" and not fn.startswith("Dockerfile."):
-                        continue
-                    caminho_df = os.path.join(dirpath, fn)
-                    usadas = sorted(set(_RE_COPY_UI.findall(_le(caminho_df))))
-                    if not usadas:
-                        continue
-                    rel_dir = os.path.relpath(dirpath, cur)
-                    rotulo = f"{fam}/{rel_dir}" if rel_dir != "." else fam
-                    if fn != "Dockerfile":
-                        rotulo = f"{rotulo}/{fn}"
-                    nome = f"versao {rotulo}"
-                    if not versao:
-                        itens.append((nome, resultado.indeterminavel(
-                            f"nao consegui olhar: {PACOTE_JSON} sem version")))
-                    elif usadas == [versao]:
-                        itens.append((nome, resultado.conforme()))
-                    else:
-                        itens.append((nome, resultado.divergente(
-                            f"copia a biblioteca em {', '.join(usadas)}; o pacote esta em {versao}")))
+    raizes_front = lint_front.raizes_release_padrao()
+    raizes_front[UI_REPO] = Path(base)
+    try:
+        res_front = lint_front.conferir_consumidores(raizes=raizes_front)
+    except lint_front.ErroListaConsumidores as exc:
+        itens.append(("consumidores-taipa", resultado.indeterminavel(f"nao consegui olhar: {exc}")))
+    else:
+        for item_c in res_front.itens:
+            nome = f"versao {item_c.id}"
+            if item_c.estado == lint_front.ESTADO_CONFORME:
+                itens.append((nome, resultado.conforme()))
+            elif item_c.estado == lint_front.ESTADO_DIVERGENTE:
+                itens.append((nome, resultado.divergente(item_c.detalhe)))
+            else:
+                itens.append((nome, resultado.indeterminavel(item_c.detalhe)))
+        for nm in res_front.nao_medidos:
+            itens.append((f"versao {nm.id}", resultado.indeterminavel(f"nao medido: {nm.detalhe}")))
 
     # R45 — retrato contra o registro servido
     nome = "retrato do dicionario de atos"
