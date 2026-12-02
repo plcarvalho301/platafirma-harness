@@ -163,17 +163,17 @@ def test_dt1568_portao_escapar_inclui_guarda_e_sha(tmp_path: Path) -> None:
 
 
 def test_dt1570_conflito_rebase_retoma_apos_dev_gravar_e_dev_retirar_sem_git_add(tmp_path: Path) -> None:
-    bare, outro, _ = criar_forge_local(tmp_path, arquivo_inicial="VERDES", conteudo_inicial="linha 1\n")
+    bare, outro, _ = criar_forge_local(tmp_path, arquivo_inicial="notas.txt", conteudo_inicial="linha 1\n")
     mud, passes = DubleMudancas(), DublePasses()
     amb = criar_ambiente(tmp_path, {"platafirma-demo": str(bare)}, mudancas=mud, passes=passes)
 
     assert amb.rodar(["abrir", "bancada", "platafirma-demo", "4511"])[0] == 0
     wt = amb.bancada_dir / "wt" / "platafirma-demo" / "4511"
-    (wt / "VERDES").write_text("linha 1\nlinha card\n", encoding="utf-8")
-    assert amb.rodar(["commitar", "bancada", "platafirma-demo", "4511", "VERDES"], stdin_texto="feat: card")[0] == 0
+    (wt / "notas.txt").write_text("linha 1\nlinha card\n", encoding="utf-8")
+    assert amb.rodar(["commitar", "bancada", "platafirma-demo", "4511", "notas.txt"], stdin_texto="feat: card")[0] == 0
 
-    (outro / "VERDES").write_text("linha 1\nlinha main\n", encoding="utf-8")
-    git_teste(outro, "add", "VERDES")
+    (outro / "notas.txt").write_text("linha 1\nlinha main\n", encoding="utf-8")
+    git_teste(outro, "add", "notas.txt")
     git_teste(outro, "commit", "-m", "chore: main")
     git_teste(outro, "push", "origin", "main")
 
@@ -184,7 +184,7 @@ def test_dt1570_conflito_rebase_retoma_apos_dev_gravar_e_dev_retirar_sem_git_add
 
     # Editar mantendo marcador ainda recusa em dev sincronizar
     assert amb.rodar(
-        ["gravar", "bancada", "platafirma-demo", "4511", "VERDES"],
+        ["gravar", "bancada", "platafirma-demo", "4511", "notas.txt"],
         stdin_texto="<<<<<<< HEAD\nlinha main\n=======\nlinha card\n>>>>>>> card\n",
     )[0] == 0
     rc_m, _, err_m = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4511"])
@@ -193,13 +193,13 @@ def test_dt1570_conflito_rebase_retoma_apos_dev_gravar_e_dev_retirar_sem_git_add
 
     # Remover marcadores via dev gravar (sem git add manual!) destrava dev sincronizar
     assert amb.rodar(
-        ["gravar", "bancada", "platafirma-demo", "4511", "VERDES"],
+        ["gravar", "bancada", "platafirma-demo", "4511", "notas.txt"],
         stdin_texto="linha 1\nlinha main\nlinha card\n",
     )[0] == 0
     rc_ok, out_ok, err_ok = amb.rodar(["sincronizar", "bancada", "platafirma-demo", "4511"])
     assert rc_ok == 0, err_ok
     assert len(out_ok.splitlines()[0]) == TAM_SHA
-    assert (wt / "VERDES").read_text(encoding="utf-8") == "linha 1\nlinha main\nlinha card\n"
+    assert (wt / "notas.txt").read_text(encoding="utf-8") == "linha 1\nlinha main\nlinha card\n"
 
 
 def test_dt1609_venv_de_teste_aceita_projeto_sem_grupo_dev(
