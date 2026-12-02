@@ -1,0 +1,50 @@
+{
+  "esquema": "consumidores-taipa/1",
+  "consumidores": [
+    {
+      "id": "platafirma-ui/app/rastreador/Dockerfile",
+      "repositorio": "platafirma-ui",
+      "dockerfile": "app/rastreador/Dockerfile"
+    },
+    {
+      "id": "platafirma-ui/app/face-motor/Dockerfile",
+      "repositorio": "platafirma-ui",
+      "dockerfile": "app/face-motor/Dockerfile"
+    },
+    {
+      "id": "platafirma-ui/app/marcacao/Dockerfile",
+      "repositorio": "platafirma-ui",
+      "dockerfile": "app/marcacao/Dockerfile"
+    },
+    {
+      "id": "platafirma-conhecimento/acervo-api/Dockerfile",
+      "repositorio": "platafirma-conhecimento",
+      "dockerfile": "acervo-api/Dockerfile"
+    },
+    {
+      "id": "platafirma-conhecimento/casa-site/Dockerfile",
+      "repositorio": "platafirma-conhecimento",
+      "dockerfile": "casa-site/Dockerfile"
+    },
+    {
+      "id": "platafirma-conhecimento/wiki/Dockerfile",
+      "repositorio": "platafirma-conhecimento",
+      "dockerfile": "wiki/Dockerfile"
+    },
+    {
+      "id": "platafirma-core/landing/Dockerfile",
+      "repositorio": "platafirma-core",
+      "dockerfile": "landing/Dockerfile"
+    },
+    {
+      "id": "platafirma-core/keycloak/Dockerfile",
+      "repositorio": "platafirma-core",
+      "dockerfile": "keycloak/Dockerfile"
+    },
+    {
+      "id": "platafirma-harness/controle/Dockerfile",
+      "repositorio": "platafirma-harness",
+      "dockerfile": "controle/Dockerfile"
+    }
+  ]
+}
