@@ -56,8 +56,10 @@ def _preparar_ambiente(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
                     "engenharia": {
                         "card:4622": {
                             "chave": "card:4622",
-                            "titulo": "Consolidar ciclo do expediente",
+                            "cadeira": "engenharia",
                             "situacao": "em_curso",
+                            "estagio": "em-execucao",
+                            "proxima_jogada": "Consolidar ciclo do expediente",
                             "corpo": "execução da story",
                         }
                     }

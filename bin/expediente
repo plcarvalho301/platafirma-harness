@@ -219,14 +219,18 @@ def _projetar_pauta_trabalho(cadeira: str, avisos: list[str]) -> dict[str, Any]:
             "conteudo": "lousa: indisponível",
         }
     for item in trabalhos:
+        primeira_linha = item.corpo.splitlines()[0].strip() if item.corpo else ""
+        resumo = item.proxima_jogada or item.estagio or primeira_linha or item.chave
         itens_fmt.append(
             {
                 "chave": item.chave,
-                "titulo": item.titulo,
                 "situacao": item.situacao,
+                "estagio": item.estagio,
+                "proxima_jogada": item.proxima_jogada,
+                "chapeu": item.chapeu,
             }
         )
-        linhas.append(f"- {item.chave} ({item.situacao}): {item.titulo}")
+        linhas.append(f"- {item.chave} ({item.situacao}): {resumo}")
     conteudo = f"lousa: {len(itens_fmt)} item(ns) de trabalho"
     if linhas:
         conteudo = conteudo + "\n" + "\n".join(linhas)
