@@ -896,58 +896,66 @@ def test_dt_1654_guarda_admissao_julga_entrega_pequena_encadeada(
     """DT 1654: gabarito:admissao consulta /api/balde/<n> para dt-<n1>-<n2>, aprova aberto e barra fechado ou sem citação."""
     import io
 
-    bancada, _repo, _sha_main, sha_ok = _criar_repo_efemero(
-        tmp_path / "ok",
-        arquivos_main={"lib/ok.py": "VALOR = 1\n"},
-        arquivos_ramo={"lib/ok.py": "VALOR = 2\n"},
-        mensagem_ramo="rastreador: corrige dt-1640-1642",
-    )
-    _, _, _, sha_sem_dt = _criar_repo_efemero(
-        tmp_path / "sem-dt",
-        arquivos_main={"lib/ok.py": "VALOR = 1\n"},
-        arquivos_ramo={"lib/ok.py": "VALOR = 2\n"},
-        mensagem_ramo="rastreador: ajuste sem referencia",
-    )
+    class _GitMemoria:
+        def __init__(self, msg: str) -> None:
+            self._msg = msg
 
-    def _rodar(pasta_bancada: Path, sha: str, balde: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-        monkeypatch.setenv("PLATAFIRMA_BANCADA", str(pasta_bancada))
-        monkeypatch.setenv("PF_RELEASE_RAIZ", str(tmp_path / "release-vazia"))
-        with _criar_servidor_balde(balde) as srv:
-            monkeypatch.setenv("PF_RASTREADOR_BASE", srv.url)
-            amb = AmbienteVerificacao(
-                vista=carregar_vista_verificar(VISTA_ALCANCE_REAL),
-                fichario=_DubleFicharioVerificador(),
-                fichario_lint=_DubleFicharioEsteira(),
-                gravador_contexto=_GravadorMemoria(),
-                relogio=lambda: date(2026, 11, 30),
-                listas_reguas={"admissao": parse_lista(_GABARITO_ADMISSAO)},
-                leitor_arvore=__import__("verificador")._leitor_arvore_padrao,
-            )
-            out, err = io.StringIO(), io.StringIO()
-            rc = executar_verificador(
-                "ops",
-                ["repositorio:platafirma-harness", sha, "--card", "dt-1640-1642", "--regua", "gabarito:admissao", "--json"],
-                ambiente=amb,
-                stdout=out,
-                stderr=err,
-            )
-            assert rc == SAIDA_OK, err.getvalue()
-            return json.loads(out.getvalue())
+        def base_comum(self, a: str, _b: str) -> str:
+            return a
 
-    abertos = {
+        def arquivos_alterados(self, _a: str, _b: str) -> list[str]:
+            return ["lib/ok.py"]
+
+        def mensagens(self, _a: str, _b: str) -> list[tuple[str, str]]:
+            return [("1111111", self._msg)]
+
+        def conteudo(self, _ref: str, _caminho: str) -> str | None:
+            return "VALOR = 1\n"
+
+    arvore = tmp_path / "arvore"
+    (arvore / "lib").mkdir(parents=True)
+    (arvore / "lib" / "ok.py").write_text("VALOR = 2\n", encoding="utf-8")
+    balde: dict[str, dict[str, Any]] = {
         "1640": {"numero": 1640, "texto": "dt 1640", "saida_jeito": None},
         "1642": {"numero": 1642, "texto": "dt 1642", "saida_jeito": None},
     }
-    assert _rodar(bancada, sha_ok, abertos)["veredito"]["resultado"] == "sim"
+    monkeypatch.setenv("PF_RELEASE_RAIZ", str(tmp_path / "release-vazia"))
 
-    fechado = {
-        "1640": {"numero": 1640, "texto": "dt 1640", "saida_jeito": "resolvida"},
-        "1642": {"numero": 1642, "texto": "dt 1642", "saida_jeito": None},
-    }
-    res_fechado = _rodar(bancada, sha_ok, fechado)
-    assert res_fechado["veredito"]["resultado"] == "nao"
-    assert any(a["item"] == "AD1" for a in res_fechado["apontamentos"])
+    def _rodar(msg: str) -> dict[str, Any]:
+        amb = AmbienteVerificacao(
+            vista=carregar_vista_verificar(VISTA_ALCANCE_REAL),
+            fichario=_DubleFicharioVerificador(),
+            fichario_lint=_DubleFicharioEsteira(),
+            git=_GitMemoria(msg),
+            gravador_contexto=_GravadorMemoria(),
+            relogio=lambda: date(2026, 11, 30),
+            listas_reguas={"admissao": parse_lista(_GABARITO_ADMISSAO)},
+            leitor_arvore=lambda ch, _sub: AlvoVerificado(
+                chave=ch, classe="repositorio", slug="platafirma-harness",
+                versao="1111111", raiz=arvore, familia="platafirma-harness",
+                sha="1111111", sha_main="0000000",
+            ),
+        )
+        out, err = io.StringIO(), io.StringIO()
+        rc = executar_verificador(
+            "ops",
+            ["repositorio:platafirma-harness", "1111111", "--card", "dt-1640-1642", "--regua", "gabarito:admissao", "--json"],
+            ambiente=amb,
+            stdout=out,
+            stderr=err,
+        )
+        assert rc == SAIDA_OK, err.getvalue()
+        return json.loads(out.getvalue())
 
-    res_sem_cit = _rodar(tmp_path / "sem-dt", sha_sem_dt, abertos)
-    assert res_sem_cit["veredito"]["resultado"] == "nao"
-    assert any(a["item"] == "AD2" for a in res_sem_cit["apontamentos"])
+    with _criar_servidor_balde(balde) as srv:
+        monkeypatch.setenv("PF_RASTREADOR_BASE", srv.url)
+        assert _rodar("rastreador: corrige dt-1640-1642")["veredito"]["resultado"] == "sim"
+
+        res_sem_cit = _rodar("rastreador: ajuste sem referencia")
+        assert res_sem_cit["veredito"]["resultado"] == "nao"
+        assert any(a["item"] == "AD2" for a in res_sem_cit["apontamentos"])
+
+        balde["1640"] = {"numero": 1640, "texto": "dt 1640", "saida_jeito": "resolvida"}
+        res_fechado = _rodar("rastreador: corrige dt-1640-1642")
+        assert res_fechado["veredito"]["resultado"] == "nao"
+        assert any(a["item"] == "AD1" for a in res_fechado["apontamentos"])
