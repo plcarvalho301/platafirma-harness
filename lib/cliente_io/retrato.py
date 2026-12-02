@@ -1,24 +1,39 @@
-"""retrato.py — conexão de leitura do banco casa num retrato único por chamada (stdlib pura)."""
+"""retrato.py — sessão de leitura do banco casa pelo leitor único sobre AF_UNIX (stdlib pura, DT 1657; política 0012).
+
+Contrato: toda consulta de catálogo do verbo `busca`, do `verificador`, do `lint` e de `seg`
+passa pelo daemon do leitor único (`/run/platafirma/leitor/leitor.sock`), que executa sobre o
+banco casa pelo papel `pf_leitor_ro` (sem `BYPASSRLS`) numa única transação
+`REPEATABLE READ READ ONLY` por chamada, sem abrir subprocesso nem autenticar direto no banco.
+"""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
-import selectors
-import subprocess
+import socket
 import time
-import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self
 
+from .leitor import (
+    ContextoChamada,
+    _contexto_para_dict,
+    extrair_contexto,
+    ler_config_leitura,
+)
+from .quadro import MAX_QUADRO_RESPOSTA, VERSAO_PROTOCOLO, enviar_quadro_json, receber_quadro_json
 from .recusa import Recusa
 
-ROLE_LEITURA = "analise_leitura"
+ROLE_LEITURA = "pf_leitor_ro"
 BANCO = "casa"
 PRAZO_CHAMADA = 5.0
 FOLGA_LEITURA = 1.0
-BLOCO_LEITURA = 65536
+_TIMEOUT_FECHO_S = 0.5
 SQL = Path(__file__).resolve().parents[1] / "busca" / "sql"
+_REGRA = "verbo:busca §A conexão e o retrato"
+
+
 def _caminho_projecao_bancos() -> Path:
     override = (os.getenv("PF_PROJECOES_DIR") or "").strip()
     if override:
@@ -30,9 +45,6 @@ def _caminho_projecao_bancos() -> Path:
         or "/opt/platafirma"
     ).strip()
     return Path(prod_raiz) / "projecoes" / "current" / "bancos.json"
-
-
-_REGRA = "verbo:busca §A conexão e o retrato"
 
 
 def registro_do_banco(banco: str = BANCO) -> dict[str, Any]:
@@ -108,252 +120,199 @@ def registro_do_banco(banco: str = BANCO) -> dict[str, Any]:
     return info
 
 
-def comando_padrao(banco: str = BANCO) -> list[str]:
-    """Monta a linha de comando padrão do psql em somente-leitura."""
-    info = registro_do_banco(banco)
-    return [
-        os.getenv("PF_BUSCA_DOCKER", "docker"),
-        "exec",
-        "-i",
-        str(info["conteiner"]),
-        "psql",
-        "-X",
-        "-q",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-U",
-        ROLE_LEITURA,
-        "-d",
-        str(info["base"]),
-    ]
+def _resolver_socket(socket_path: Path | str | None) -> Path:
+    if socket_path is not None:
+        return Path(socket_path)
+    env_sock = (os.environ.get("PF_LEITOR_SOCKET") or "").strip()
+    if env_sock:
+        return Path(env_sock)
+    return Path(ler_config_leitura()["socket"])
 
 
-def literal(valor: Any) -> str:
-    """Formata um parâmetro ligado do `\\bind` do psql; nulo vira texto vazio."""
+def _adaptar_parametro(valor: Any) -> Any:
     if valor is None:
-        return "''"
+        return None
     if isinstance(valor, (list, tuple)):
-        itens = (str(v).replace("\\", "\\\\").replace('"', '\\"') for v in valor)
-        valor = "{" + ",".join(f'"{i}"' for i in itens) + "}"
-    s = str(valor)
-    for de, para in (("\\", "\\\\"), ("'", "\\'"), ("\n", "\\n"), ("\r", "\\r"), ("\t", "\\t")):
-        s = s.replace(de, para)
-    return f"'{s}'"
+        return [None if v is None else str(v) for v in valor]
+    return str(valor)
 
 
-def _causa(err: str) -> Recusa:
-    e = err.lower()
-    if "statement timeout" in e or "canceling statement" in e:
-        return Recusa(
-            5,
-            "prazo-estourado",
-            onde="banco casa",
-            regra=_REGRA,
-            cura="a chamada passou do prazo; tente de novo ou leia pela chave exata",
-        )
-    if "permission denied" in e or "read-only transaction" in e:
+def _recusa_de_resposta(resp: Mapping[str, Any], caminho: Path) -> Recusa:
+    saida_raw = resp.get("exit_code", 5)
+    saida = int(saida_raw) if isinstance(saida_raw, int) and saida_raw in (1, 2, 3, 4, 5) else 5
+    rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
+    return Recusa(
+        saida,
+        str(rec.get("codigo") or "falha-interna"),
+        onde=str(rec.get("onde") or "leitor"),
+        recebido=str(rec.get("recebido") or str(caminho)),
+        regra=str(rec.get("regra") or _REGRA),
+        cura=str(rec.get("cura") or "a sessão de leitura no leitor único falhou"),
+        proximo=str(rec.get("proximo") or ""),
+    )
+
+
+def _recusa_transporte(exc: Exception, caminho: Path) -> Recusa:
+    if isinstance(exc, PermissionError):
         return Recusa(
             4,
             "acesso-negado",
-            onde="banco casa",
+            onde="leitor",
+            recebido=str(caminho),
             regra=_REGRA,
-            cura="o papel de leitura não alcança a tabela; abra incidente",
+            cura=f"sem permissão para acessar o soquete do leitor único em {caminho}",
         )
-    if (
-        "too many connections for role" in e
-        or "too many clients already" in e
-        or "remaining connection slots" in e
-    ):
+    if isinstance(exc, TimeoutError):
         return Recusa(
-            3,
-            "conexoes-esgotadas",
-            onde="banco casa",
+            5,
+            "prazo-estourado",
+            onde="leitor",
+            recebido=str(caminho),
             regra=_REGRA,
-            cura="as quatro conexões do papel de leitura estão ocupadas; tente de novo em instantes",
-        )
-    indisp = (
-        "no such container",
-        "is not running",
-        "cannot connect to the docker",
-        f'role "{ROLE_LEITURA}" does not exist',
-        "not permitted to log in",
-        "could not connect",
-        "connection to server",
-        "the database system is starting up",
-        "the database system is shutting down",
-    )
-    if any(tok in e for tok in indisp):
-        return Recusa(
-            3,
-            "banco-indisponivel",
-            onde="banco casa",
-            regra=_REGRA,
-            cura="não consegui olhar o banco casa; confira com infra estado",
+            cura="o leitor único não respondeu no prazo da chamada",
         )
     return Recusa(
-        5,
-        "falha-interna",
-        onde="banco casa",
+        3,
+        "banco-indisponivel",
+        onde="leitor",
+        recebido=str(caminho),
         regra=_REGRA,
-        cura="a sessão de leitura do banco casa falhou; veja o log da porta",
+        cura=f"leitor único indisponível em {caminho}; confira leitor.service",
     )
 
 
 class Retrato:
-    """Sessão psql em transação REPEATABLE READ READ ONLY com controle de prazo."""
+    """Sessão de leitura em transação REPEATABLE READ READ ONLY via leitor único (`pf_leitor_ro`)."""
 
-    def __init__(self, *, prazo: float = PRAZO_CHAMADA, comando: Sequence[str] | None = None) -> None:
-        self._prazo = prazo
-        self._comando = list(comando) if comando is not None else None
+    def __init__(
+        self,
+        *,
+        prazo: float = PRAZO_CHAMADA,
+        socket_path: Path | str | None = None,
+        contexto: ContextoChamada | None = None,
+    ) -> None:
+        self._prazo = float(prazo)
+        self._socket_path = _resolver_socket(socket_path)
+        self._contexto = contexto
         self._inicio = 0.0
-        self._proc: subprocess.Popen[bytes] | None = None
-        self._buf = b""
-        self._err = b""
-        self._marca = f"__pf_fim_{uuid.uuid4().hex}__"
+        self._sock: socket.socket | None = None
 
     def __enter__(self) -> Self:
         self._inicio = time.monotonic()
-        cmd = self._comando if self._comando is not None else comando_padrao()
+        ctx = self._contexto or extrair_contexto(os.environ, verbo="busca")
+        prazo_ms = max(50, int(max(self._prazo, 0.05) * 1000))
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            self._proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+            sock.settimeout(max(0.05, self._prazo + FOLGA_LEITURA))
+            sock.connect(str(self._socket_path))
+            enviar_quadro_json(
+                sock,
+                {
+                    "versao": VERSAO_PROTOCOLO,
+                    "forma": "retrato",
+                    "operacao": "abrir",
+                    "prazo_s": self._prazo,
+                    "contexto": _contexto_para_dict(ctx, prazo_ms),
+                },
             )
-        except OSError:
-            raise Recusa(
-                3,
-                "banco-indisponivel",
-                onde="banco casa",
-                regra=_REGRA,
-                cura="não consegui abrir o cliente do banco casa",
-            ) from None
-        self._enviar(
-            "\\pset tuples_only on\n"
-            "\\pset format unaligned\n"
-            "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\n"
-        )
-        self._ate_marca()
+            resp = receber_quadro_json(sock, max_bytes=MAX_QUADRO_RESPOSTA)
+        except (
+            PermissionError,
+            TimeoutError,
+            EOFError,
+            BrokenPipeError,
+            ConnectionResetError,
+            ConnectionRefusedError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            sock.close()
+            raise _recusa_transporte(exc, self._socket_path) from None
+        if not resp.get("ok"):
+            sock.close()
+            raise _recusa_de_resposta(resp, self._socket_path)
+        self._sock = sock
         return self
 
     def __exit__(self, *_exc: object) -> None:
-        proc, self._proc = self._proc, None
-        if proc is None:
+        sock, self._sock = self._sock, None
+        if sock is None:
             return
         try:
-            if proc.poll() is None and proc.stdin:
-                proc.stdin.write(b"ROLLBACK;\n\\q\n")
-                proc.stdin.close()
-            proc.wait(timeout=2)
-        except (OSError, subprocess.TimeoutExpired):
-            proc.kill()
-            proc.wait()
+            sock.settimeout(_TIMEOUT_FECHO_S)
+            enviar_quadro_json(sock, {"operacao": "fechar"})
+            with contextlib.suppress(
+                TimeoutError,
+                EOFError,
+                OSError,
+                ValueError,
+                TypeError,
+                json.JSONDecodeError,
+            ):
+                receber_quadro_json(sock, max_bytes=MAX_QUADRO_RESPOSTA)
+        except OSError:
+            pass
         finally:
-            for fh in (proc.stdout, proc.stderr):
-                if fh:
-                    fh.close()
+            sock.close()
 
     def resta(self) -> float:
         return self._prazo - (time.monotonic() - self._inicio)
 
     def consultar(self, sql: str, *parametros: Any) -> list[dict[str, Any]]:
-        """Executa `sql` com `$1…$n` ligados a `parametros`."""
-        if self._proc is None:
+        """Executa `sql` com `$1…$n` ligados a `parametros` na transação aberta do leitor único."""
+        if self._sock is None:
             raise RuntimeError("retrato fechado")
-        ms = int(self.resta() * 1000)
-        if ms <= 0:
+        resta = self.resta()
+        if int(resta * 1000) <= 0:
             raise Recusa(
                 5,
                 "prazo-estourado",
-                onde="banco casa",
+                onde="leitor",
+                recebido=str(self._socket_path),
                 regra=_REGRA,
                 cura="o prazo da chamada acabou antes da consulta",
             )
-        corpo = sql.strip().rstrip(";").strip()
-        ligados = " ".join(literal(p) for p in parametros)
-        self._enviar(
-            f"SET LOCAL statement_timeout = {ms};\n"
-            "SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text FROM (\n"
-            f"{corpo}\n) t\n"
-            f"\\bind {ligados} \\g\n"
-        )
-        linhas = [ln for ln in self._ate_marca() if ln.strip()]
-        if len(linhas) != 1:
+        payload = {
+            "operacao": "consultar",
+            "sql": sql,
+            "parametros": [_adaptar_parametro(p) for p in parametros],
+        }
+        try:
+            self._sock.settimeout(max(0.05, resta + FOLGA_LEITURA))
+            enviar_quadro_json(self._sock, payload)
+            resp = receber_quadro_json(self._sock, max_bytes=MAX_QUADRO_RESPOSTA)
+        except (
+            PermissionError,
+            TimeoutError,
+            EOFError,
+            BrokenPipeError,
+            ConnectionResetError,
+            ConnectionRefusedError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            raise _recusa_transporte(exc, self._socket_path) from None
+        if not resp.get("ok"):
+            raise _recusa_de_resposta(resp, self._socket_path)
+        linhas = resp.get("linhas")
+        if not isinstance(linhas, list):
             raise Recusa(
                 5,
                 "falha-interna",
-                onde="banco casa",
+                onde="leitor",
+                recebido=str(self._socket_path),
                 regra=_REGRA,
-                cura="a consulta não voltou numa linha só; abra incidente",
+                cura="a consulta do retrato não voltou em lista JSON; abra incidente",
             )
-        return json.loads(linhas[0])
+        return linhas
 
     def resolver_nomes(self, termos: Sequence[str]) -> list[dict[str, Any]]:
         """Resolve que fichas cada termo nomeia pela consulta `resolver_nomes.sql`."""
         sql = (SQL / "resolver_nomes.sql").read_text(encoding="utf-8")
         return self.consultar(sql, list(termos))
-
-    def _enviar(self, texto: str) -> None:
-        if self._proc is None or self._proc.stdin is None:
-            raise RuntimeError("retrato fechado")
-        try:
-            self._proc.stdin.write(texto.encode("utf-8"))
-            self._proc.stdin.flush()
-        except OSError:
-            raise self._falha() from None
-
-    def _ate_marca(self) -> list[str]:
-        if self._proc is None or self._proc.stdout is None or self._proc.stderr is None:
-            raise RuntimeError("retrato fechado")
-        self._enviar(f"\\echo {self._marca}\n")
-        limite = time.monotonic() + max(self.resta(), 0) + FOLGA_LEITURA
-        marca = self._marca.encode()
-        sel = selectors.DefaultSelector()
-        sel.register(self._proc.stdout, selectors.EVENT_READ, "out")
-        sel.register(self._proc.stderr, selectors.EVENT_READ, "err")
-        try:
-            return self._ler_ate_marca(sel, marca, limite)
-        finally:
-            sel.close()
-
-    def _ler_ate_marca(self, sel: selectors.BaseSelector, marca: bytes, limite: float) -> list[str]:
-        while True:
-            linhas = self._buf.split(b"\n")
-            if marca in linhas[:-1]:
-                i = linhas.index(marca)
-                self._buf = b"\n".join(linhas[i + 1 :])
-                return [ln.decode("utf-8", "replace") for ln in linhas[:i]]
-            falta = limite - time.monotonic()
-            if falta <= 0:
-                if self._proc is not None:
-                    self._proc.kill()
-                raise Recusa(
-                    5,
-                    "prazo-estourado",
-                    onde="banco casa",
-                    regra=_REGRA,
-                    cura="o banco casa não respondeu no prazo da chamada",
-                )
-            for chave, _ in sel.select(timeout=falta):
-                dado = os.read(chave.fileobj.fileno(), BLOCO_LEITURA)
-                if not dado:
-                    sel.unregister(chave.fileobj)
-                    if chave.data == "out":
-                        raise self._falha()
-                    continue
-                if chave.data == "out":
-                    self._buf += dado
-                else:
-                    self._err += dado
-
-    def _falha(self) -> Recusa:
-        proc = self._proc
-        if proc is not None:
-            try:
-                proc.wait(timeout=1)
-                if proc.stderr:
-                    self._err += proc.stderr.read() or b""
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                pass
-        return _causa(self._err.decode("utf-8", "replace"))
