@@ -126,6 +126,17 @@ def _classe_da_chave(chave: str) -> str:
     return chave.split(":", 1)[0].strip() if ":" in chave else ""
 
 
+_RE_CHAVE_DT = re.compile(r"^dt-((?:\d+)(?:-\d+)*)(?:-|$)", re.IGNORECASE)
+
+
+def extrair_dts_da_chave(card: str) -> tuple[str, ...]:
+    """Extrai os números de entrega pequena de `dt-<n>` ou `dt-<n1>-<n2>[-<slug>]`."""
+    achado = _RE_CHAVE_DT.match(card.strip())
+    if achado is None:
+        return ()
+    return tuple(achado.group(1).split("-"))
+
+
 def _normalizar_numero_card(card: str) -> str:
     limpo = card.strip().lstrip("#")
     if limpo[:1].lower() in {"s", "f", "e"} and limpo[1:].isdigit():
@@ -133,13 +144,39 @@ def _normalizar_numero_card(card: str) -> str:
     return limpo
 
 
+def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
+    dts = extrair_dts_da_chave(card)
+    if dts:
+        alts = "|".join(re.escape(n) for n in dts)
+        rotulo = f"dt-{'-'.join(dts)}"
+        padrao = re.compile(
+            rf"(?i)(?:(?<!\w)#(?:{alts})\b|\bdts?\b(?:[-#\s,/]+(?:{alts}))+\b)"
+        )
+        return padrao, rotulo
+    num = _normalizar_numero_card(card)
+    return re.compile(rf"(?<!\w)#{re.escape(num)}\b"), f"#{num}"
+
+
 def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """AD1: o card vinculado ao ramo não está no estágio `em-execucao`."""
+    """AD1: o card vinculado ao ramo não está em `em-execucao` (ou linha aberta no balde para `dt-<n>`)."""
     if ctx.rastreador is None:
         return Indeterminado("rastreador indisponível")
     if not ctx.card:
         return [AchadoEsteira("card", 1, "card não informado na guarda da admissão")]
+    dts = extrair_dts_da_chave(ctx.card)
     estado = ctx.rastreador.estado(ctx.card)
+    if dts:
+        if estado is None:
+            return Indeterminado(f"estado da entrega pequena {ctx.card} não lido no rastreador")
+        if estado.strip().lower() not in {"aberta", "em-execucao"}:
+            return [
+                AchadoEsteira(
+                    f"dt:{ctx.card}",
+                    1,
+                    f"entrega pequena {ctx.card} está em '{estado}' (esperado 'aberta')",
+                )
+            ]
+        return []
     if estado is None:
         return Indeterminado(f"estado do card #{ctx.card} não lido no rastreador")
     if estado.strip().lower() != "em-execucao":
@@ -154,14 +191,13 @@ def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Reto
 
 
 def commit_sem_card(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """AD2: commit exclusivo do ramo não cita o número do card na mensagem."""
+    """AD2: commit exclusivo do ramo não cita o número do card ou da entrega pequena na mensagem."""
     if ctx.git is None or not ctx.sha_main or not ctx.sha:
         return Indeterminado("git ou revisões main/ramo indisponíveis")
     if not ctx.card:
         return [AchadoEsteira("git", 1, "card não informado para verificar mensagens de commit")]
 
-    num = _normalizar_numero_card(ctx.card)
-    padrao = re.compile(rf"(?<!\w)#{re.escape(num)}\b")
+    padrao, rotulo = _padrao_citacao_card(ctx.card)
     achados: list[AchadoEsteira] = []
     for commit_sha, mensagem in ctx.git.mensagens(ctx.sha_main, ctx.sha):
         if not padrao.search(mensagem):
@@ -170,7 +206,7 @@ def commit_sem_card(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPre
                 AchadoEsteira(
                     f"commit:{curto}",
                     1,
-                    f"commit {curto} não cita #{num} na mensagem",
+                    f"commit {curto} não cita {rotulo} na mensagem",
                 )
             )
     return achados

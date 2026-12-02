@@ -842,3 +842,112 @@ def test_borda_e_extracao_limpa_nao_vazam_arquivo_sujo_da_bancada(tmp_path: Path
     assert rc == SAIDA_OK, err.getvalue()
     veredito = json.loads(out.getvalue())["veredito"]
     assert veredito["resultado"] == "sim"
+
+
+def _criar_servidor_balde(linhas: Mapping[str, Mapping[str, Any]]) -> _ServidorLocal:
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            partes = self.path.strip("/").split("/")
+            if len(partes) >= 2 and partes[-2] == "balde" and partes[-1] in linhas:
+                corpo = json.dumps(dict(linhas[partes[-1]])).encode("utf-8")
+                self.send_response(200)
+            else:
+                corpo = json.dumps({"erro": "nao-encontrado"}).encode("utf-8")
+                self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
+        def log_message(self, _fmt: str, *_args: Any) -> None:
+            return None
+
+    return _ServidorLocal(_Handler)
+
+
+def test_dt_1654_borda_aceita_chave_entrega_pequena_e_recusa_invalida() -> None:
+    """DT 1654: --card aceita chaves dt-<n> (simples, encadeada ou com slug) e recusa forma inválida."""
+    from cliente_io.recusa import Recusa
+
+    for entrada, esperado in (
+        ("dt-1654", "dt-1654"),
+        ("dt-1640-1642", "dt-1640-1642"),
+        ("DT-1527-stack-compose", "dt-1527-stack-compose"),
+    ):
+        ped = converter_chamada(
+            "ops",
+            ["repositorio:platafirma-harness", "abcdef1", "--card", entrada, "--regua", "gabarito:admissao"],
+        )
+        assert ped.card == esperado
+
+    for invalida in ("dt-", "dt-sem-numero", "dt-1654-", "../dt-1654"):
+        with pytest.raises(Recusa) as exc:
+            converter_chamada(
+                "ops",
+                ["repositorio:platafirma-harness", "abcdef1", "--card", invalida, "--regua", "gabarito:admissao"],
+            )
+        assert exc.value.saida == SAIDA_USO
+        assert exc.value.codigo == "flag-invalida"
+
+
+def test_dt_1654_guarda_admissao_julga_entrega_pequena_encadeada(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DT 1654: gabarito:admissao consulta /api/balde/<n> para dt-<n1>-<n2>, aprova aberto e barra fechado ou sem citação."""
+    import io
+
+    bancada, _repo, _sha_main, sha_ok = _criar_repo_efemero(
+        tmp_path / "ok",
+        arquivos_main={"lib/ok.py": "VALOR = 1\n"},
+        arquivos_ramo={"lib/ok.py": "VALOR = 2\n"},
+        mensagem_ramo="rastreador: corrige dt-1640-1642",
+    )
+    _, _, _, sha_sem_dt = _criar_repo_efemero(
+        tmp_path / "sem-dt",
+        arquivos_main={"lib/ok.py": "VALOR = 1\n"},
+        arquivos_ramo={"lib/ok.py": "VALOR = 2\n"},
+        mensagem_ramo="rastreador: ajuste sem referencia",
+    )
+
+    def _rodar(pasta_bancada: Path, sha: str, balde: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+        monkeypatch.setenv("PLATAFIRMA_BANCADA", str(pasta_bancada))
+        monkeypatch.setenv("PF_RELEASE_RAIZ", str(tmp_path / "release-vazia"))
+        with _criar_servidor_balde(balde) as srv:
+            monkeypatch.setenv("PF_RASTREADOR_BASE", srv.url)
+            amb = AmbienteVerificacao(
+                vista=carregar_vista_verificar(VISTA_ALCANCE_REAL),
+                fichario=_DubleFicharioVerificador(),
+                fichario_lint=_DubleFicharioEsteira(),
+                gravador_contexto=_GravadorMemoria(),
+                relogio=lambda: date(2026, 11, 30),
+                listas_reguas={"admissao": parse_lista(_GABARITO_ADMISSAO)},
+                leitor_arvore=__import__("verificador")._leitor_arvore_padrao,
+            )
+            out, err = io.StringIO(), io.StringIO()
+            rc = executar_verificador(
+                "ops",
+                ["repositorio:platafirma-harness", sha, "--card", "dt-1640-1642", "--regua", "gabarito:admissao", "--json"],
+                ambiente=amb,
+                stdout=out,
+                stderr=err,
+            )
+            assert rc == SAIDA_OK, err.getvalue()
+            return json.loads(out.getvalue())
+
+    abertos = {
+        "1640": {"numero": 1640, "texto": "dt 1640", "saida_jeito": None},
+        "1642": {"numero": 1642, "texto": "dt 1642", "saida_jeito": None},
+    }
+    assert _rodar(bancada, sha_ok, abertos)["veredito"]["resultado"] == "sim"
+
+    fechado = {
+        "1640": {"numero": 1640, "texto": "dt 1640", "saida_jeito": "resolvida"},
+        "1642": {"numero": 1642, "texto": "dt 1642", "saida_jeito": None},
+    }
+    res_fechado = _rodar(bancada, sha_ok, fechado)
+    assert res_fechado["veredito"]["resultado"] == "nao"
+    assert any(a["item"] == "AD1" for a in res_fechado["apontamentos"])
+
+    res_sem_cit = _rodar(tmp_path / "sem-dt", sha_sem_dt, abertos)
+    assert res_sem_cit["veredito"]["resultado"] == "nao"
+    assert any(a["item"] == "AD2" for a in res_sem_cit["apontamentos"])

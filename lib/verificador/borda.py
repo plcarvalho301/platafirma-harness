@@ -20,6 +20,7 @@ _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _RE_CARD = re.compile(r"^#?[sfeSFE]?\d+$")
+_RE_CARD_DT = re.compile(r"^[dD][tT]-\d+(?:-\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$")
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -111,17 +112,19 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
 
 def _normalizar_card(token: str, *, verbo: str) -> str:
     limpo = token.strip()
-    if not limpo or not _RE_CARD.fullmatch(limpo):
-        raise Recusa(
-            2,
-            "flag-invalida",
-            onde="flag --card",
-            recebido=token,
-            regra=_REGRA_BORDA,
-            cura="informe o número do card após --card (ex.: 4507)",
-            proximo=f"{verbo} verificar repositorio:<repo> <sha> --card 4507 --regua gabarito:admissao",
-        )
-    return limpo.lstrip("#")
+    if limpo and _RE_CARD.fullmatch(limpo):
+        return limpo.lstrip("#")
+    if limpo and _RE_CARD_DT.fullmatch(limpo):
+        return limpo.lower()
+    raise Recusa(
+        2,
+        "flag-invalida",
+        onde="flag --card",
+        recebido=token,
+        regra=_REGRA_BORDA,
+        cura="informe o número do card (ex.: 4507) ou a chave de entrega pequena (ex.: dt-1654 ou dt-1640-1642) após --card",
+        proximo=f"{verbo} verificar repositorio:<repo> <sha> --card 4507 --regua gabarito:admissao",
+    )
 
 
 def _normalizar_sha_main(token: str, *, verbo: str) -> str:

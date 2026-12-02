@@ -517,11 +517,72 @@ class _LeitorRastreadorReal:
         self._cache[num] = dados
         return dados
 
+    def _ler_linha_balde(self, num: str) -> Mapping[str, Any]:
+        chave_cache = f"dt:{num}"
+        if chave_cache in self._cache:
+            return self._cache[chave_cache]
+        rotas = (
+            (f"{self._base}/balde/{num}",)
+            if self._base.endswith("/api")
+            else (f"{self._base}/api/balde/{num}", f"{self._base}/balde/{num}")
+        )
+        dados: Any = None
+        for idx, url in enumerate(rotas):
+            req = urllib.request.Request(url, method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=_TIMEOUT_RASTREADOR) as resp:
+                    dados = json.loads(resp.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    if idx + 1 < len(rotas):
+                        continue
+                    dados = {"_inexistente": True}
+                    break
+                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
+        if not isinstance(dados, Mapping):
+            raise FonteIndisponivel("resposta inesperada do rastreador")
+        self._cache[chave_cache] = dados
+        return dados
+
     def estado(self, card: str) -> str | None:
+        from .esteira_admissao import extrair_dts_da_chave
+
+        dts = extrair_dts_da_chave(card)
+        if dts:
+            for num in dts:
+                linha = self._ler_linha_balde(num)
+                if linha.get("_inexistente"):
+                    return "inexistente"
+                jeito = str(linha.get("saida_jeito") or "").strip()
+                if jeito:
+                    return jeito
+            return "aberta"
         val = self._ler_item(card).get("estado")
         return str(val).strip() if val is not None else None
 
     def texto_do_card(self, card: str) -> str | None:
+        from .esteira_admissao import extrair_dts_da_chave
+
+        dts = extrair_dts_da_chave(card)
+        if dts:
+            partes: list[str] = []
+            for num in dts:
+                linha = self._ler_linha_balde(num)
+                if linha.get("_inexistente"):
+                    continue
+                for campo in ("texto", "esperado", "onde"):
+                    val = str(linha.get(campo) or "").strip()
+                    if val:
+                        partes.append(val)
+                raio = linha.get("raio")
+                if isinstance(raio, list):
+                    partes.extend(str(r).strip() for r in raio if str(r).strip())
+                elif isinstance(raio, str) and raio.strip():
+                    partes.append(raio.strip())
+            return "\n".join(partes)
         item = self._ler_item(card)
         return str(item.get("descricao") or item.get("corpo") or "")
 
