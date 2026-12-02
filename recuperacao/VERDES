@@ -1,5 +1,0 @@
-# Lista de portão da chave recuperacao (arq:0116 §5): caminhos relativos a recuperacao/.
-# Cortes do dono (25/11/2026 e 29/11/2026): arquivos removidos por ordem direta; o resto está no git.
-#
-# Raio (card #3370): `<arquivo> | <glob> <glob>...`, globs relativos à raiz do repositório; ver
-# controle/tests/VERDES. Todo teste desta chave lê o próprio recuperacao/.
