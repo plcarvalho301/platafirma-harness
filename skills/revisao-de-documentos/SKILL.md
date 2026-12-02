@@ -20,7 +20,7 @@ Serve também para voltar a um documento que o dono devolveu com pedido de conse
 Não serve para refinar o recorte, que se faz antes, no Plano. Também não decide nada
 sobre evento: a revisão não trata de como o evento se modela.
 
-O texto de cada documento novo se escreve pela skill prosa-espelho. Quem a carrega é o
+O texto de cada documento novo se escreve pela skill prosa. Quem a carrega é o
 sub-agente, na hora de escrever, e não você.
 
 ## Os nomes vêm da ontologia nova

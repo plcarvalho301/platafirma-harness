@@ -29,7 +29,7 @@ Antes de tudo, abra a sua sessão: `monta_sessao` no perfil cadeirinha, com a or
    faixa é candidato a outra revisão: diga qual, com a evidência.
 4. Confira cada nome da casa que você vai usar, pela parte Os nomes, abaixo, antes de
    escrever o registro e os documentos novos.
-5. Se a destinação for reescrito, partido ou fundido, carregue a skill prosa-espelho e
+5. Se a destinação for reescrito, partido ou fundido, carregue a skill prosa e
    escreva os documentos novos por ela. Em validado e apagado, não carregue.
 
 ### Os nomes
@@ -61,7 +61,7 @@ ponha no registro toda troca nova que fizer.
   cabeçalho novo e no caminho novo. Nome da casa que não passa na conferência impede o
   validado, e o documento vai a reescrito; a observação é a exceção (bloco da unidade).
 - **reescrito:** a matéria vale, mas o texto não segue a régua do tipo. O documento novo
-  é um só, reescrito pela prosa-espelho.
+  é um só, reescrito pela prosa.
 - **partido:** o velho trata de mais de uma coisa, e cada uma vira um documento novo.
   Diga qual parte fica com a linha de origem; as outras ligam-se a ela por cinde-de.
 - **fundido:** o velho e outro documento tratam da mesma coisa. Declare a fusão no
