@@ -60,6 +60,7 @@ from .esteira_admissao import PREDICADOS_ADMISSAO
 from .esteira_cadeia import PREDICADOS_CADEIA
 from .esteira_cobertura import PREDICADOS_COBERTURA
 from .esteira_release import PREDICADOS_RELEASE
+from . import front as _front
 from .lista import resolver_lista
 from .organizacao import CHAVE_LISTA as _CHAVE_LISTA_ORG
 from .organizacao import verificar_organizacao
@@ -92,6 +93,7 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "release": "esteira",
     "cobertura": "esteira",
     "conferir-diagramas": "diagrama",
+    "front": "front",
 }
 
 _EXTENSOES_RASTER = frozenset({".png", ".jpg", ".jpeg"})
@@ -939,12 +941,241 @@ def _adaptar_diagrama(
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev}")
 
 
+_CURA_PADRAO_FR1 = (
+    "Alinhe a referência de platafirma/ui no Dockerfile à versão publicada em "
+    "platafirma-ui/src/base/package.json."
+)
+_CURA_PADRAO_FR2 = (
+    "Restaure o arquivo legível com COPY --from=platafirma/ui:<versao>[@sha256:<digest>] "
+    "ou estágio FROM platafirma/ui:<versao>[@sha256:<digest>] AS <alias> pareado com "
+    "COPY --from=<alias>."
+)
+_CURA_PADRAO_FR3 = (
+    "Inclua o consumidor em registro/consumidores-taipa.json ou remova a cópia não "
+    "declarada de platafirma/ui."
+)
+
+
+def _curas_front(lista: Mapping[str, Any]) -> dict[str, str]:
+    curas = {"FR1": _CURA_PADRAO_FR1, "FR2": _CURA_PADRAO_FR2, "FR3": _CURA_PADRAO_FR3}
+    for item in lista.get("itens", []):
+        ident = str(item.get("id", "")).strip()
+        cura = str(item.get("cura", "")).strip()
+        if ident in curas and cura:
+            curas[ident] = cura
+    return curas
+
+
+def _montar_raizes_front(alvo: AlvoLint) -> dict[str, Path]:
+    raizes = _front.raizes_release_padrao()
+    familia = alvo.familia or (alvo.chave.split(":", 1)[1] if ":" in alvo.chave else "")
+    if alvo.raiz is not None and familia:
+        raizes[familia] = Path(alvo.raiz)
+    return raizes
+
+
+def _conferir_front_do_alvo(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+) -> tuple[_front.ResultadoFront, str, dict[str, str]]:
+    if not regua.lista:
+        raise ErroServicoLint(
+            1,
+            "regua-inexistente",
+            f"régua '{regua.chave_canonica}' não encontrada no acervo",
+        )
+    rev = regua.lista.get("rev") or 1
+    try:
+        res = _front.conferir_consumidores(raizes=_montar_raizes_front(alvo))
+    except _front.ErroListaConsumidores as exc:
+        raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
+    return res, f"rev{rev}", _curas_front(regua.lista)
+
+
+def _adaptar_front(regua: _ReguaResolvida, alvo: AlvoLint, _raiz: Path) -> _ResultadoDetector:
+    res, versao_regua, curas = _conferir_front_do_alvo(regua, alvo)
+    apontamentos: list[Apontamento] = []
+    nao_julgados: list[str] = []
+    inconclusivo = False
+    for item in res.itens:
+        if item.estado == _front.ESTADO_DIVERGENTE:
+            apontamentos.append(
+                Apontamento(
+                    arquivo=item.id,
+                    linha=item.linha or 1,
+                    o_que_fere=item.detalhe,
+                    cura=curas["FR1"],
+                    severidade="bloqueante",
+                    id="FR1",
+                )
+            )
+        elif item.estado == _front.ESTADO_NAO_CONSEGUI_OLHAR:
+            apontamentos.append(
+                Apontamento(
+                    arquivo=item.id,
+                    linha=item.linha or 1,
+                    o_que_fere=item.detalhe,
+                    cura=curas["FR2"],
+                    severidade="aviso",
+                    id="FR2",
+                )
+            )
+            if "FR2" not in nao_julgados:
+                nao_julgados.append("FR2")
+            inconclusivo = True
+    for nm in res.nao_medidos:
+        apontamentos.append(
+            Apontamento(
+                arquivo=nm.id,
+                linha=nm.linha or 1,
+                o_que_fere=nm.detalhe,
+                cura=curas["FR3"],
+                severidade="aviso",
+                id="FR3",
+            )
+        )
+        if "FR3" not in nao_julgados:
+            nao_julgados.append("FR3")
+        inconclusivo = True
+    return _ResultadoDetector(
+        apontamentos=apontamentos,
+        versao_regua=versao_regua,
+        nao_julgados=tuple(nao_julgados),
+        inconclusivo=inconclusivo,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _MetaFront:
+    regua_ref: str
+    versao_regua_str: str
+    curas: Mapping[str, str]
+
+
+def _veredito_consumidor_front(
+    item: _front.ItemConsumidor,
+    alvo: AlvoLint,
+    meta: _MetaFront,
+    ctx: _ContextoRodada,
+) -> VereditoLint:
+    lugar = f"{item.id}:{item.linha}" if item.linha else item.id
+    if item.estado == _front.ESTADO_CONFORME:
+        res_it, const_it, apts_it, nj_it = "sim", "conforme", (), ()
+    elif item.estado == _front.ESTADO_DIVERGENTE:
+        res_it, const_it, nj_it = "nao", "divergente", ()
+        apts_it = (
+            ApontamentoLint(
+                item="FR1",
+                alvo=item.id,
+                lugar=lugar,
+                exigencia=item.detalhe,
+                severidade="bloqueante",
+                cura=meta.curas["FR1"],
+            ),
+        )
+    else:
+        res_it, const_it, nj_it = "nao-sei", "inconclusivo", ("FR2",)
+        apts_it = (
+            ApontamentoLint(
+                item="FR2",
+                alvo=item.id,
+                lugar=lugar,
+                exigencia=item.detalhe,
+                severidade="aviso",
+                cura=meta.curas["FR2"],
+            ),
+        )
+    chave_it = montar_chave_julgamento(
+        (item.id, alvo.versao),
+        (SERVICO_CHAVE, ctx.sha_servico),
+        [meta.regua_ref],
+        ctx.ambiente,
+    )
+    return _gravar_veredito_contexto(
+        VereditoLint(
+            alvo=item.id,
+            resultado=res_it,
+            constatacao=const_it,
+            modo="enquadrou",
+            apontamentos=apts_it,
+            nao_julgados=nj_it,
+            motor=SERVICO_CHAVE,
+            versao_servico=ctx.sha_servico,
+            versao_regua=meta.versao_regua_str,
+            chave=chave_it,
+        ),
+        ctx,
+    )
+
+
+def _veredito_nao_medido_front(
+    nm: _front.ConsumidorNaoMedido,
+    alvo: AlvoLint,
+    meta: _MetaFront,
+    ctx: _ContextoRodada,
+) -> VereditoLint:
+    lugar = f"{nm.id}:{nm.linha}" if nm.linha else nm.id
+    chave_nm = montar_chave_julgamento(
+        (nm.id, alvo.versao),
+        (SERVICO_CHAVE, ctx.sha_servico),
+        [meta.regua_ref],
+        ctx.ambiente,
+    )
+    return _gravar_veredito_contexto(
+        VereditoLint(
+            alvo=nm.id,
+            resultado="nao-sei",
+            constatacao="inconclusivo",
+            modo="enquadrou",
+            apontamentos=(
+                ApontamentoLint(
+                    item="FR3",
+                    alvo=nm.id,
+                    lugar=lugar,
+                    exigencia=nm.detalhe,
+                    severidade="aviso",
+                    cura=meta.curas["FR3"],
+                ),
+            ),
+            nao_julgados=("FR3",),
+            motor=SERVICO_CHAVE,
+            versao_servico=ctx.sha_servico,
+            versao_regua=meta.versao_regua_str,
+            chave=chave_nm,
+        ),
+        ctx,
+    )
+
+
+def _julgar_alvo_front(
+    alvo: AlvoLint,
+    regua: _ReguaResolvida,
+    ctx: _ContextoRodada,
+) -> list[VereditoLint]:
+    res, versao_regua, curas = _conferir_front_do_alvo(regua, alvo)
+    meta = _MetaFront(
+        regua_ref=f"{regua.chave_canonica}@{versao_regua}",
+        versao_regua_str=f"{regua.slug}@{versao_regua}",
+        curas=curas,
+    )
+    vereditos_alvo = [
+        _veredito_consumidor_front(item, alvo, meta, ctx)
+        for item in res.itens
+    ]
+    vereditos_alvo.extend(
+        _veredito_nao_medido_front(nm, alvo, meta, ctx)
+        for nm in res.nao_medidos
+    )
+    return vereditos_alvo
+
+
 _ADAPTADORES = {
     "codigo": _adaptar_codigo,
     "prosa": _adaptar_prosa,
     "card": _adaptar_card,
     "organizacao": _adaptar_organizacao,
     "acervo": _adaptar_acervo,
+    "front": _adaptar_front,
 }
 
 
@@ -1320,6 +1551,9 @@ def julgar(  # noqa: PLR0913 -- parâmetros opcionais de injeção com padrão p
     )
 
     vereditos: list[VereditoLint] = []
+    front_isolada = (
+        ctx.usa_detector_real and len(ctx.resolvidas) == 1 and ctx.resolvidas[0].classe == "front"
+    )
     for alvo in alvos:
         if time.monotonic() >= ctx.fim:
             raise ErroServicoLint(
@@ -1328,5 +1562,8 @@ def julgar(  # noqa: PLR0913 -- parâmetros opcionais de injeção com padrão p
                 f"prazo esgotado ao julgar o alvo '{alvo.chave}' no serviço de lint",
                 vereditos_parciais=vereditos,
             )
-        vereditos.append(_julgar_alvo(alvo, ctx, vereditos))
+        if front_isolada:
+            vereditos.extend(_julgar_alvo_front(alvo, ctx.resolvidas[0], ctx))
+        else:
+            vereditos.append(_julgar_alvo(alvo, ctx, vereditos))
     return vereditos

@@ -74,3 +74,4 @@ testes/test_dt1631_tarefas_comentar_insumo.py | bin/tarefas
 testes/test_dts_1634_1635.py | bin/tarefas bin/busca lib/busca/**
 testes/test_ops_promover_lote_4590.py | bin/ops bin/_ops/promover.sh bin/_ops/_release_lib.sh bin/_release/expurgo bin/_infra/imagens lib/ops_promocao_reservas.py lib/ops_promover_lote.py lib/ops_dev_implantacao.py registro/verbos/ops.yaml
 testes/test_dts_1636_1656.py | lib/vista_alcance/** lib/busca/catalogo_db.py lib/busca/retorno.py bin/_olaria/__main__.py registro/vista-alcance.yaml
+testes/test_lint_front.py | registro/consumidores-taipa.json bin/_lint/front.py bin/_lint/servico.py bin/_release/conferir/conferir.py bin/_release/biblioteca
