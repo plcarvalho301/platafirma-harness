@@ -228,7 +228,7 @@ def test_ops_verificar_front_conforme_nove_consumidores_com_digest_e_estagio(
     assert rc == 0
     assert dado["veredito"]["resultado"] == "sim"
     assert dado["veredito"]["constatacao"] == "conforme"
-    itens = dado["veredito"]["itens"]
+    itens = dado["itens"]
     assert len(itens) == 9
     alvos = [it["alvo"] for it in itens]
     assert "platafirma-core/keycloak/Dockerfile" in alvos
@@ -264,7 +264,7 @@ def test_ops_verificar_front_divergente_com_versao_lida_e_esperada(
     assert rc == 0
     assert dado["veredito"]["resultado"] == "nao"
     assert dado["veredito"]["constatacao"] == "divergente"
-    itens = {it["alvo"]: it for it in dado["veredito"]["itens"]}
+    itens = {it["alvo"]: it for it in dado["itens"]}
     assert len(itens) == 9
     site = itens["platafirma-conhecimento/casa-site/Dockerfile"]
     assert site["resultado"] == "nao"
@@ -315,12 +315,12 @@ def test_ops_verificar_front_nao_consegui_olhar_nunca_conforme(
     assert rc == 0
     assert dado["veredito"]["resultado"] == "nao-sei"
     assert dado["veredito"]["constatacao"] == "inconclusivo"
-    itens = {it["alvo"]: it for it in dado["veredito"]["itens"]}
+    itens = {it["alvo"]: it for it in dado["itens"]}
     assert len(itens) == 9
     item = itens[alvo_esperado]
     assert item["resultado"] == "nao-sei"
     assert item["constatacao"] == "inconclusivo"
-    assert "FR2" in item["nao_julgados"]
+    assert "FR2" in item.get("nao_julgados", [])
     if espera_todos:
         assert all(it["resultado"] == "nao-sei" for it in itens.values())
 
@@ -347,12 +347,12 @@ def test_ops_verificar_front_detecta_nao_medido_e_ignora_fixtures(
 
     assert rc == 0
     assert dado["veredito"]["resultado"] == "nao-sei"
-    itens = {it["alvo"]: it for it in dado["veredito"]["itens"]}
+    itens = {it["alvo"]: it for it in dado["itens"]}
     assert len(itens) == 10
     nm = itens["platafirma-core/portal-novo/Dockerfile"]
     assert nm["resultado"] == "nao-sei"
     assert nm["constatacao"] == "inconclusivo"
-    assert "FR3" in nm["nao_julgados"]
+    assert "FR3" in nm.get("nao_julgados", [])
     assert nm["apontamentos"][0]["item"] == "FR3"
     assert "platafirma-harness/testes/fixtures/ui-fake/Dockerfile" not in itens
     assert "platafirma-ui/node_modules/pkg/Dockerfile" not in itens
@@ -378,7 +378,7 @@ def test_ops_verificar_front_sobrescreve_familia_alvo_e_agrega_quando_combinada(
     )
     assert rc == 0
     assert dado["veredito"]["resultado"] == "nao"
-    itens = {it["alvo"]: it for it in dado["veredito"]["itens"]}
+    itens = {it["alvo"]: it for it in dado["itens"]}
     assert itens["platafirma-harness/controle/Dockerfile"]["constatacao"] == "divergente"
 
     alvo_lint = AlvoLint(
