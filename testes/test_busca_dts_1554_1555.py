@@ -321,8 +321,11 @@ def test_compatibilidade_aditiva_retorno_schema_contra_v1() -> None:
 
 
 # ============================================================ DT 1554
+# DT 1658: os testes passam `release=tmp_path` para não varrer
+# `/opt/platafirma/current/casa/referencias` no disco do host (o que estourava
+# o teto de 1.000s por caso em `suite:sincronizacao`).
 
-def test_dt1554_consultar_termo_da_casa_nao_despeja_170_classes_e_aponta_casa() -> None:
+def test_dt1554_consultar_termo_da_casa_nao_despeja_170_classes_e_aponta_casa(tmp_path: Path) -> None:
     con = _ConexaoCasaFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -331,6 +334,7 @@ def test_dt1554_consultar_termo_da_casa_nao_despeja_170_classes_e_aponta_casa() 
         erro=err,
         abrir_retrato=lambda: con,
         resolvedor_conceito=lambda _t: [],
+        release=tmp_path,
     )
     assert rc == 0, err.getvalue()
     reg = json.loads(out.getvalue())
@@ -350,7 +354,7 @@ def test_dt1554_consultar_termo_da_casa_nao_despeja_170_classes_e_aponta_casa() 
     assert reg["proximo"][1] == {"tipo": "nome-candidato", "termo": "tabela de saída"}
 
 
-def test_dt1554_consultar_literatura_limita_classes_e_aponta_biblioteca() -> None:
+def test_dt1554_consultar_literatura_limita_classes_e_aponta_biblioteca(tmp_path: Path) -> None:
     con = _ConexaoCasaFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -359,6 +363,7 @@ def test_dt1554_consultar_literatura_limita_classes_e_aponta_biblioteca() -> Non
         erro=err,
         abrir_retrato=lambda: con,
         resolvedor_conceito=lambda _t: [],
+        release=tmp_path,
     )
     assert rc == 0, err.getvalue()
     reg = json.loads(out.getvalue())
@@ -374,7 +379,7 @@ def test_dt1554_consultar_literatura_limita_classes_e_aponta_biblioteca() -> Non
     }
 
 
-def test_dt1554_consultar_texto_nao_despeja_170_classes_e_ordena_typo() -> None:
+def test_dt1554_consultar_texto_nao_despeja_170_classes_e_ordena_typo(tmp_path: Path) -> None:
     con = _ConexaoCasaFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -383,6 +388,7 @@ def test_dt1554_consultar_texto_nao_despeja_170_classes_e_ordena_typo() -> None:
         erro=err,
         abrir_retrato=lambda: con,
         resolvedor_conceito=lambda _t: [],
+        release=tmp_path,
     )
     assert rc == 0, err.getvalue()
     texto = out.getvalue()
@@ -392,7 +398,7 @@ def test_dt1554_consultar_texto_nao_despeja_170_classes_e_ordena_typo() -> None:
     assert chamada_busca_na_casa("gabrito") in texto
 
 
-def test_dt1554_ler_recusa_saida_1_com_proximos_e_proximo_da_casa_ou_biblioteca() -> None:
+def test_dt1554_ler_recusa_saida_1_com_proximos_e_proximo_da_casa_ou_biblioteca(tmp_path: Path) -> None:
     con = _ConexaoCasaFalsa()
 
     out_casa, err_casa = io.StringIO(), io.StringIO()
@@ -402,6 +408,7 @@ def test_dt1554_ler_recusa_saida_1_com_proximos_e_proximo_da_casa_ou_biblioteca(
         erro=err_casa,
         abrir_retrato=lambda: con,
         resolvedor_conceito=lambda _t: [],
+        release=tmp_path,
     )
     assert rc_casa == 1
     rec_casa = json.loads(err_casa.getvalue())
@@ -418,6 +425,7 @@ def test_dt1554_ler_recusa_saida_1_com_proximos_e_proximo_da_casa_ou_biblioteca(
         erro=err_lit,
         abrir_retrato=lambda: con,
         resolvedor_conceito=lambda _t: [],
+        release=tmp_path,
     )
     assert rc_lit == 1
     rec_lit = json.loads(err_lit.getvalue())
@@ -427,7 +435,7 @@ def test_dt1554_ler_recusa_saida_1_com_proximos_e_proximo_da_casa_ou_biblioteca(
     assert len(rec_lit["cura"]) < 600
 
 
-def test_dt1554_classe_desconhecida_ordena_por_proximidade() -> None:
+def test_dt1554_classe_desconhecida_ordena_por_proximidade(tmp_path: Path) -> None:
     con = _ConexaoCasaFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -435,6 +443,7 @@ def test_dt1554_classe_desconhecida_ordena_por_proximidade() -> None:
         saida=out,
         erro=err,
         abrir_retrato=lambda: con,
+        release=tmp_path,
     )
     assert rc == 2
     rec = json.loads(err.getvalue())["erro"]
@@ -444,7 +453,7 @@ def test_dt1554_classe_desconhecida_ordena_por_proximidade() -> None:
     assert rec["proximo"] == "busca consultar --classe gabarito"
 
 
-def test_dt1554_autorizacao_filtra_candidatos_proximos() -> None:
+def test_dt1554_autorizacao_filtra_candidatos_proximos(tmp_path: Path) -> None:
     con = _ConexaoCasaFalsa()
     out, err = io.StringIO(), io.StringIO()
     rc = BIN_BUSCA.main(
@@ -454,6 +463,7 @@ def test_dt1554_autorizacao_filtra_candidatos_proximos() -> None:
         abrir_retrato=lambda: con,
         autorizador=lambda cls, _suj: cls not in {"desfecho", "dicionario"},
         resolvedor_conceito=lambda _t: [],
+        release=tmp_path,
     )
     assert rc == 0, err.getvalue()
     reg = json.loads(out.getvalue())
