@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -1546,6 +1547,65 @@ def _fechar_lote_por_prazo(
     return saida
 
 
+_DEGRAUS_PORTAO_SCRIPT = frozenset({"imagem", "rodada"})
+_EXTENSOES_SCRIPT = (".mjs", ".js", ".sh")
+_IGNORAR_COPIA_PORTAO = shutil.ignore_patterns(".git", "node_modules", "dist", "__pycache__", ".pytest_cache")
+
+
+def _degraus_verdes_arvore(arvore: Path) -> dict[str, str]:
+    """Mapeia caminhos relativos sob `provas/` para degraus `imagem`/`rodada` em `provas/VERDES`."""
+    verdes = arvore / "provas" / "VERDES"
+    if not verdes.is_file():
+        return {}
+    mapa: dict[str, str] = {}
+    try:
+        linhas = verdes.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+    for bruta in linhas:
+        linha = bruta.strip()
+        if not linha or linha.startswith("#"):
+            continue
+        partes = [p.strip() for p in linha.split("|")]
+        arq = partes[0]
+        if not arq:
+            continue
+        for campo in partes[1:]:
+            if campo.lower().startswith("degrau:"):
+                degrau = campo.split(":", 1)[1].strip().lower()
+                if degrau in _DEGRAUS_PORTAO_SCRIPT:
+                    mapa[f"provas/{arq}"] = degrau
+                break
+    return mapa
+
+
+def _tornar_arvore_gravavel(raiz: Path) -> None:
+    for dirpath, _dirnames, filenames in os.walk(raiz):
+        pdir = Path(dirpath)
+        try:
+            os.chmod(pdir, pdir.stat().st_mode | 0o200)
+        except OSError:
+            pass
+        for fn in filenames:
+            arq = pdir / fn
+            if arq.is_symlink():
+                continue
+            try:
+                os.chmod(arq, arq.stat().st_mode | 0o200)
+            except OSError:
+                pass
+
+
+def _ambiente_portao_script() -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k == "PF_RELEASE_RAIZ" or not k.startswith(("PF_", "OLARIA_", "CASA_PG_", "POSTGRES_"))
+    }
+    env.setdefault("DOCKER_HOST", f"unix:///run/user/{os.getuid()}/docker.sock")
+    return env
+
+
 class ExecutorIsoladoUnidade:
     """Executor isolado real: roda os casos em `systemd-run` com rede privada e `bwrap`."""
 
@@ -1582,12 +1642,96 @@ class ExecutorIsoladoUnidade:
             )
         return saida
 
+    def _resolver_repo_portao(self, arvore: Path) -> str:
+        if self.repositorio:
+            limpo = self.repositorio.strip().removeprefix("repositorio:").strip()
+            if limpo:
+                return limpo
+        nome = arvore.name
+        if len(nome) == 40 and all(c in "0123456789abcdefABCDEF" for c in nome):
+            return arvore.parent.name
+        return nome
+
+    def _rodar_degrau_portao_script(
+        self,
+        arvore: Path,
+        degrau: str,
+        ids_casos: list[str],
+    ) -> dict[str, dict[str, Any]]:
+        script = LIB_RAIZ.parent / "bin" / "_ops" / "_teste_portao.sh"
+        if not script.is_file():
+            return {
+                c: {
+                    "aprovado": False,
+                    "parada": "falhou",
+                    "duracao_s": 0.0,
+                    "saida": f"ajudante de portão ausente: {script}",
+                }
+                for c in ids_casos
+            }
+        repo = self._resolver_repo_portao(arvore)
+        prazo = self._prazo_lote(len(ids_casos))
+        instancia = Path(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"))
+        base_pre_push = instancia / "var" / "pre-push"
+        base_pre_push.mkdir(parents=True, exist_ok=True)
+        t0 = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="suite-portao-", dir=str(base_pre_push)) as tmp_dir:
+            copia = Path(tmp_dir) / repo
+            shutil.copytree(arvore, copia, symlinks=True, ignore=_IGNORAR_COPIA_PORTAO)
+            _tornar_arvore_gravavel(copia)
+            try:
+                proc = subprocess.run(
+                    ["bash", str(script), "rodar", repo, "--portao", "--degrau", degrau, "--arvore", str(copia)],
+                    cwd=str(copia),
+                    env=_ambiente_portao_script(),
+                    capture_output=True,
+                    text=True,
+                    timeout=prazo,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                dur = round(time.monotonic() - t0, 6)
+                return {
+                    c: {
+                        "aprovado": False,
+                        "parada": "estourou-prazo",
+                        "duracao_s": dur,
+                        "saida": f"portão degrau {degrau} de {repo} estourou o prazo ({prazo:.1f}s)",
+                    }
+                    for c in ids_casos
+                }
+        dur = round(time.monotonic() - t0, 6)
+        saida = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-2000:]
+        ok = proc.returncode == 0
+        parada = "concluiu" if ok else "falhou"
+        return {
+            c: {
+                "aprovado": ok,
+                "parada": parada,
+                "duracao_s": dur,
+                "saida": saida,
+            }
+            for c in ids_casos
+        }
+
     def __call__(self, arvore: Path, ids_casos: list[str]) -> dict[str, dict[str, Any]]:
         if not ids_casos:
             return {}
-        sem_exige = [c for c in ids_casos if c not in self.casos_com_exige]
-        com_exige = [c for c in ids_casos if c in self.casos_com_exige]
+        degraus = _degraus_verdes_arvore(arvore)
+        por_degrau: dict[str, list[str]] = {}
+        restantes: list[str] = []
+        for id_caso in ids_casos:
+            rel_arq = id_caso.split("::", 1)[0]
+            degrau = degraus.get(rel_arq) if rel_arq.endswith(_EXTENSOES_SCRIPT) else None
+            if degrau:
+                por_degrau.setdefault(degrau, []).append(id_caso)
+            else:
+                restantes.append(id_caso)
+        sem_exige = [c for c in restantes if c not in self.casos_com_exige]
+        com_exige = [c for c in restantes if c in self.casos_com_exige]
         resultados: dict[str, dict[str, Any]] = {}
+        for degrau, grupo_deg in por_degrau.items():
+            resultados.update(self._rodar_degrau_portao_script(arvore, degrau, grupo_deg))
         for grupo, usar_host in ((sem_exige, False), (com_exige, True)):
             if not grupo:
                 continue

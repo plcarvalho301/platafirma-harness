@@ -36,11 +36,12 @@ from suite.esteira import (
 )
 from suite.padroes import PRAZO_QUARENTENA_DIAS
 from suite.selecao import descobrir_arquivos_teste
-from suite.vinculo import ler_vinculo
+from suite.vinculo import CasoTeste, ler_vinculo
 
 SERVICO_CHAVE = "servico:harness:executor-de-testes"
 METODO_DETERMINISTICO = "deterministico"
 _MAX_SAIDA_CURA = 300
+_EXTENSOES_SCRIPT_CASO_UNICO = frozenset({".mjs", ".js", ".sh"})
 
 
 class ErroExecutorTestes(Exception):
@@ -153,6 +154,16 @@ def versao_servico() -> str:
 
 def _coletar_casos_vinculo(raiz: Path, arq: Path, vinculo: Any) -> list[CasoSelecionado]:
     rel = arq.relative_to(raiz).as_posix() if arq.is_relative_to(raiz) else arq.name
+    casos_vinculo = vinculo.casos
+    if not casos_vinculo and arq.suffix.lower() in _EXTENSOES_SCRIPT_CASO_UNICO:
+        casos_vinculo = (
+            CasoTeste(
+                nome="<arquivo>",
+                linha=1,
+                exige=vinculo.exige,
+                incidentes=vinculo.incidentes,
+            ),
+        )
     return [
         CasoSelecionado(
             id_caso=f"{rel}::{caso.nome}",
@@ -165,7 +176,7 @@ def _coletar_casos_vinculo(raiz: Path, arq: Path, vinculo: Any) -> list[CasoSele
             no_alcance=True,
             stack="harness",
         )
-        for caso in vinculo.casos
+        for caso in casos_vinculo
     ]
 
 
