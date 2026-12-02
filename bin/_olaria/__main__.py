@@ -231,10 +231,18 @@ def _listar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_vari
     return sd.traduzir("listar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
 
 
+def _mensagem_versao_invalida(valor: str) -> str:
+    return (
+        f"`{valor}` não é um uuid v7 de versão lida da ficha "
+        "(em ficha com documento no git, use `versao_ficha` de `busca ler <chave>` "
+        "ou `ficha.versao` de `busca consultar <chave> --json`, não o sha do documento)."
+    )
+
+
 def _validar_uuid_ensaiar(valor: str, *, regra: str, proximo: str) -> str:
     if not e_uuid7(valor):
         raise Uso(
-            f"`{valor}` não é um uuid v7 de versão lida.",
+            _mensagem_versao_invalida(valor),
             codigo="versao-invalida",
             onde="versao",
             recebido=valor,
@@ -381,7 +389,7 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
         versao = args[2]
         if not e_uuid7(versao):
             raise Uso(
-                f"`{versao}` não é um uuid v7 de versão lida.",
+                _mensagem_versao_invalida(versao),
                 codigo="versao-invalida",
                 onde="versao",
                 recebido=versao,
@@ -937,7 +945,7 @@ def _preparar_trocar_escritor(
     classe_sug = _classe_canonica(pos_candidatos[0])
     if not e_uuid7(pos_candidatos[2]):
         raise Uso(
-            f"`{pos_candidatos[2]}` não é um uuid v7 de versão lida.",
+            _mensagem_versao_invalida(pos_candidatos[2]),
             codigo="versao-invalida",
             onde="versao",
             recebido=pos_candidatos[2],

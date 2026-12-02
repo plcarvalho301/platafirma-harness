@@ -34,6 +34,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -319,6 +320,59 @@ def _classificar_shapes(
     return capacidades_out, sorted(elegiveis_legadas - em_capacidades - reservadas)
 
 
+_CLASSES_CATALOGO_BANCO = frozenset(
+    {"shape", "dicionario", "tipo-de-ligacao", "axioma", "tipo-de-evento"}
+)
+_RE_MARCADORES_MOLDE = re.compile(r"<[^<>/]+>(?:[/-]<[^<>/]+>)*")
+
+
+def _normalizar_molde_casa(raw: object, slug: str) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    molde = raw.split(",", 1)[0].strip()
+    prefixos = (f"instancias/{slug}/", f"referencias/instancias/{slug}/")
+    if not molde.startswith(prefixos) or not molde.endswith(".md") or "<" not in molde:
+        return None
+    fixo = molde[: molde.index("<")]
+    resto = molde[len(fixo) : -len(".md")]
+    if not fixo.endswith(f"/{slug}/") or not _RE_MARCADORES_MOLDE.fullmatch(resto):
+        return None
+    return molde
+
+
+def _molde_de_shape(shape: Mapping[str, Any], slug: str) -> str | None:
+    golden_raw = shape.get("golden")
+    entradas_golden: list[Mapping[str, Any]] = []
+    if isinstance(golden_raw, Mapping):
+        entradas_golden.append(golden_raw)
+    elif isinstance(golden_raw, list):
+        entradas_golden.extend(it for it in golden_raw if isinstance(it, Mapping))
+    for item in entradas_golden:
+        molde = _normalizar_molde_casa(item.get("endereco"), slug)
+        if molde is not None:
+            return molde
+    ref = shape.get("referencia")
+    if isinstance(ref, Mapping):
+        return _normalizar_molde_casa(ref.get("endereco"), slug)
+    return None
+
+
+def derivar_moldes_documento(
+    shapes: Sequence[Mapping[str, Any]],
+    reservadas: frozenset[str],
+) -> dict[str, str]:
+    """Deriva o mapa ordenado `classe -> molde .md em platafirma-casa` a partir das shapes (DT 1636)."""
+    moldes: dict[str, str] = {}
+    for shape in shapes:
+        slug = str(shape.get("slug") or "").strip()
+        if not slug or slug in reservadas or slug in _CLASSES_CATALOGO_BANCO:
+            continue
+        molde = _molde_de_shape(shape, slug)
+        if molde is not None:
+            moldes[slug] = molde
+    return dict(sorted(moldes.items()))
+
+
 def derivar_vista_alcance(
     base: Mapping[str, Any],
     catalogo: DadosCatalogoShapes,
@@ -332,6 +386,7 @@ def derivar_vista_alcance(
     reservadas = _classes_reservadas(outros_base)
     caps_nomes = [str(c) for c in caps_base]
     capacidades_out, legadas_out = _classificar_shapes(catalogo.shapes, caps_nomes, reservadas)
+    documentos_out = derivar_moldes_documento(catalogo.shapes, reservadas)
 
     casa_out: dict[str, Any] = {
         "verbo_dono": str(casa_base.get("verbo_dono") or "").strip(),
@@ -356,6 +411,8 @@ def derivar_vista_alcance(
     permitido_out = derivar_permitido(permitido) if permitido is not None else None
     if permitido_out is not None:
         corpo_sem_proc["permitido"] = permitido_out
+    if documentos_out:
+        corpo_sem_proc["documentos"] = documentos_out
 
     digest = _digest_canonico(corpo_sem_proc)
     agora = compilado_em or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -376,6 +433,8 @@ def derivar_vista_alcance(
         resultado["verificar"] = dict(verificar_base)
     if permitido_out is not None:
         resultado["permitido"] = permitido_out
+    if documentos_out:
+        resultado["documentos"] = documentos_out
     return resultado
 
 

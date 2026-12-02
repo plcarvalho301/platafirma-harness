@@ -104,6 +104,28 @@ SELECT 'estrutura', e.regime, e.morada
 _SQL_DADOS_FICHA = """
          'chave', f.chave_humana,
          'classe', c.slug,
+         'versao', coalesce(
+            (SELECT s.fornada::text FROM casa.shape s WHERE s.uuid = f.uuid),
+            (SELECT dc.fornada::text FROM casa.dicionario dc WHERE dc.uuid = f.uuid),
+            (SELECT fe.uuid::text
+               FROM (
+                   SELECT d.iniciou AS ev FROM casa.dado d WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                   UNION ALL
+                   SELECT l.iniciou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid AND l.terminou IS NULL
+                   UNION ALL
+                   SELECT e.uuid AS ev FROM casa.ficha_evento e
+                    WHERE (e.payload->'relatorio'->'gravadas') ? f.chave_humana
+                       OR e.payload->>'uuid' = f.uuid::text
+                       OR e.payload->>'ficha' = f.uuid::text
+                   UNION ALL
+                   SELECT c.fornada AS ev
+               ) cand
+               JOIN casa.ficha_evento fe ON fe.uuid = cand.ev
+              ORDER BY fe.ocorrido_em DESC, fe.uuid DESC
+              LIMIT 1),
+            c.fornada::text,
+            '0'
+         ),
          'criada_em', f.criada_em,
          'dados', coalesce((
             SELECT jsonb_object_agg(x.slug, x.valores)
@@ -446,7 +468,7 @@ def _ordenar_ficha(crua: dict[str, Any], *, com_ligacoes: bool) -> dict[str, Any
     decl_bruta = crua.get("declaracao")
     decl = dict(sorted(decl_bruta.items())) if isinstance(decl_bruta, dict) else decl_bruta
     ordenada: dict[str, Any] = {}
-    for ch in ("chave", "classe", "criada_em"):
+    for ch in ("chave", "classe", "versao", "criada_em"):
         if ch in crua:
             ordenada[ch] = crua[ch]
     ordenada["dados"] = dados

@@ -233,15 +233,22 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
     fichas = list(res_nome["fichas"])
     total = len(fichas)
     proximo_nome = res_nome.get("proximo")
+    ficha_unica = res_nome.get("ficha") if total == 1 else None
+    fornada_unica = (
+        str(ficha_unica["versao"])
+        if isinstance(ficha_unica, Mapping) and ficha_unica.get("versao")
+        else None
+    )
     melhor: dict[str, Any] | None = None
     for qtd in range(1, total + 1):
         cand = _registro_base(modo="nome", termo=termo)
+        cand["fornada"] = fornada_unica
         cand["digest"] = digest
         cand["total"] = total
         cand["de"] = 1
         cand["ate"] = qtd
         cand["fichas"] = fichas[:qtd]
-        cand["ficha"] = res_nome.get("ficha") if total == 1 else None
+        cand["ficha"] = ficha_unica
         cand["proximo"] = proximo_nome if total == 1 else None
         if _cabe_no_teto(cand, como_json=ped.como_json, teto_bytes=teto_bytes):
             melhor = cand
@@ -253,6 +260,7 @@ def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes:
     if melhor is not None:
         return melhor
     reg_vazio = _registro_base(modo="nome", termo=termo)
+    reg_vazio["fornada"] = fornada_unica
     reg_vazio["digest"] = digest
     reg_vazio["ficha"] = res_nome.get("ficha")
     reg_vazio["proximo"] = proximo_nome
