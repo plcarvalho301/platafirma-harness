@@ -90,8 +90,8 @@ class _DubleFichario:
                 chave="gabarito:front",
                 forma="gabarito",
                 contra_o_que="construcao",
-                sobre=("componente", "tela"),
-                servico=SERVICO_LINT,
+                sobre=("shape:componente", "shape:tela"),
+                garantido_por=SERVICO_LINT,
                 versao="rev1",
             )
         }
@@ -201,10 +201,14 @@ def _rodar_ops_verificar(
         vista=vista,
         gravador_contexto=_GravadorMemoria(),
         listas_reguas={"gabarito:front": _GABARITO_FRONT},
+    )
+    rc = executar(
+        "ops",
+        [chave_alvo, "--regua", "gabarito:front", "--json"],
+        ambiente=amb,
         stdout=out,
         stderr=err,
     )
-    rc = executar(["ops", "verificar", chave_alvo, "--regua", "gabarito:front", "--json"], amb)
     assert err.getvalue() == "", f"stderr inesperado: {err.getvalue()}"
     return rc, json.loads(out.getvalue())
 
