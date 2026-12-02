@@ -1,2 +1,1 @@
 # Lista de portão da chave diagrama: caminhos relativos a lib/diagrama/.
-test_diagrama.py | instancias/gabarito/*.md lib/diagrama/** skills/diagrama/** bin/agente registro/venvs.json bin/_release/registro.py

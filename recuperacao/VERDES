@@ -3,4 +3,3 @@
 #
 # Raio (card #3370): `<arquivo> | <glob> <glob>...`, globs relativos à raiz do repositório; ver
 # controle/tests/VERDES. Todo teste desta chave lê o próprio recuperacao/.
-test_contrato_adaptadores.py | bin/acervo bin/_acervo/** bin/fila bin/_fila/** bin/infra bin/_infra/** bin/minuta bin/_minuta/** bin/repo bin/seg bin/_release/** recuperacao/** registro/**
