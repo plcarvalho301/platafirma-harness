@@ -10,7 +10,6 @@
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -20,11 +19,13 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 LIB = RAIZ / "lib"
-if str(LIB) not in sys.path:
-    sys.path.insert(0, str(LIB))
+BIN = RAIZ / "bin"
+for _p in (str(LIB), str(BIN)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from busca import catalogo_db, retorno  # noqa: E402
-from busca.pedido import Pedido  # noqa: E402
+from _olaria import __main__ as olaria_main  # noqa: E402
+from busca import catalogo_db, pedido, retorno  # noqa: E402
 from vista_alcance import gerar as vista_gerar  # noqa: E402
 
 _BASE_VISTA: dict[str, Any] = {
@@ -44,21 +45,6 @@ _BASE_VISTA: dict[str, Any] = {
         "tarefas": {"morada": "rastreador", "classes": ["card"]},
     },
 }
-
-
-def _carregar_olaria_main() -> Any:
-    bin_dir = str(RAIZ / "bin")
-    if bin_dir not in sys.path:
-        sys.path.insert(0, bin_dir)
-    spec = importlib.util.spec_from_file_location(
-        "_olaria_main_dt1656",
-        RAIZ / "bin" / "_olaria" / "__main__.py",
-        submodule_search_locations=[str(RAIZ / "bin" / "_olaria")],
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def test_dt1636_derivar_moldes_documento_projeta_shapes_e_preserva_catalogo_e_reservadas() -> None:
@@ -98,7 +84,9 @@ def test_dt1636_derivar_moldes_documento_projeta_shapes_e_preserva_catalogo_e_re
         {"slug": "card", "golden": {"tipo": "banco", "endereco": "rastreador.item"}},
     )
     catalogo = vista_gerar.DadosCatalogoShapes(fornada="01a2361e-a3ee-7f77-9a68-e76986e08405", shapes=shapes)
-    derivado = vista_gerar.derivar_vista_alcance(_BASE_VISTA, catalogo, sha="abc1234", compilado_em="2026-12-02T00:00:00Z")
+    derivado = vista_gerar.derivar_vista_alcance(
+        _BASE_VISTA, catalogo, sha="abc1234", compilado_em="2026-12-02T00:00:00Z"
+    )
 
     assert derivado["documentos"] == {
         "ajuste": "instancias/ajuste/<dono>/<slug>.md",
@@ -117,7 +105,9 @@ def test_dt1636_derivar_vista_omite_documentos_quando_nenhuma_shape_declara_mold
         {"slug": "levantamento", "capacidade": "capacidade:dados"},
     )
     catalogo = vista_gerar.DadosCatalogoShapes(fornada="01a2361e-a3ee-7f77-9a68-e76986e08405", shapes=shapes)
-    derivado = vista_gerar.derivar_vista_alcance(_BASE_VISTA, catalogo, sha="abc1234", compilado_em="2026-12-02T00:00:00Z")
+    derivado = vista_gerar.derivar_vista_alcance(
+        _BASE_VISTA, catalogo, sha="abc1234", compilado_em="2026-12-02T00:00:00Z"
+    )
     assert "documentos" not in derivado
 
 
@@ -139,7 +129,7 @@ def test_dt1656_busca_consultar_expoe_versao_da_ficha_e_fornada() -> None:
     )
     assert list(ficha_ord.keys())[:4] == ["chave", "classe", "versao", "criada_em"]
 
-    ped = Pedido(modo="nome", termo="gabarito:marcas-pt-br", como_json=True)
+    ped = pedido.receber_pedido(["gabarito:marcas-pt-br", "--json"])
     reg = retorno.montar_retorno_nome(
         ped,
         {
@@ -153,16 +143,14 @@ def test_dt1656_busca_consultar_expoe_versao_da_ficha_e_fornada() -> None:
     )
     assert reg["fornada"] == vf
     assert reg["ficha"]["versao"] == vf
-    # Garante serialização JSON limpa sem campos extras proibidos pelo contrato v1
     schema = json.loads((RAIZ / "lib" / "busca" / "retorno.schema.json").read_text(encoding="utf-8"))
     assert set(reg.keys()) <= set(schema["properties"].keys())
 
 
 def test_dt1656_olaria_versao_invalida_com_sha_git_orienta_versao_ficha() -> None:
-    olaria_mod = _carregar_olaria_main()
     sha_doc = "9bdb90d4843e9440a0327f9e4ad9e7de11f10845"
-    with pytest.raises(olaria_mod.Uso) as exc_info:
-        olaria_mod._preparar_trocar_escritor(
+    with pytest.raises(olaria_main.Uso) as exc_info:
+        olaria_main._preparar_trocar_escritor(
             ["gabarito", "marcas-pt-br", sha_doc, "-"],
             ["gabarito", "marcas-pt-br", sha_doc],
             ["-"],
