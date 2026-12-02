@@ -263,6 +263,8 @@ def _gravar_veredito_contexto(veredito: VereditoTeste, opcoes: OpcoesExecucaoTes
     )
     from verificador.tipos import Apontamento as ApontamentoVerificador
 
+    if opcoes.gravador_contexto is None and opcoes.executor_isolado is not None:
+        return veredito
     gravador = opcoes.gravador_contexto if opcoes.gravador_contexto is not None else GravadorValkey()
     sujeito = opcoes.sujeito if opcoes.sujeito is not None else sujeito_atual()
     sessao = opcoes.sessao if opcoes.sessao is not None else sessao_atual()
