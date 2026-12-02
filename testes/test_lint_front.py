@@ -90,7 +90,7 @@ class _DubleFichario:
                 chave="gabarito:front",
                 forma="gabarito",
                 contra_o_que="construcao",
-                sobre=("shape:componente", "shape:tela"),
+                sobre=("componente", "tela"),
                 garantido_por=SERVICO_LINT,
                 versao="rev1",
             )
@@ -319,12 +319,13 @@ def test_ops_verificar_front_nao_consegui_olhar_nunca_conforme(
     assert rc == 0
     assert dado["veredito"]["resultado"] == "nao-sei"
     assert dado["veredito"]["constatacao"] == "inconclusivo"
+    assert "FR2" in dado.get("nao_julgados", [])
     itens = {it["alvo"]: it for it in dado["itens"]}
     assert len(itens) == 9
     item = itens[alvo_esperado]
     assert item["resultado"] == "nao-sei"
     assert item["constatacao"] == "inconclusivo"
-    assert "FR2" in item.get("nao_julgados", [])
+    assert item["apontamentos"][0]["item"] == "FR2"
     if espera_todos:
         assert all(it["resultado"] == "nao-sei" for it in itens.values())
 
@@ -351,12 +352,12 @@ def test_ops_verificar_front_detecta_nao_medido_e_ignora_fixtures(
 
     assert rc == 0
     assert dado["veredito"]["resultado"] == "nao-sei"
+    assert "FR3" in dado.get("nao_julgados", [])
     itens = {it["alvo"]: it for it in dado["itens"]}
     assert len(itens) == 10
     nm = itens["platafirma-core/portal-novo/Dockerfile"]
     assert nm["resultado"] == "nao-sei"
     assert nm["constatacao"] == "inconclusivo"
-    assert "FR3" in nm.get("nao_julgados", [])
     assert nm["apontamentos"][0]["item"] == "FR3"
     assert "platafirma-harness/testes/fixtures/ui-fake/Dockerfile" not in itens
     assert "platafirma-ui/node_modules/pkg/Dockerfile" not in itens
