@@ -118,10 +118,14 @@ verbos:
       trazer (escrita, bancada), travar (escrita, bancada), clonar (escrita, repositorio), sanear
       (escrita, bancada), apagar (escrita, repositorio)
   expediente:
+    sempre_carregada: true
     descricao: >-
-      monta o pacote da cadeira e veste o chapéu · use para: o catálogo de peças; vestir outro
-      chapéu quando a matéria do pedido muda, «agora é recuperação» · atos: montar (leitura,
-      expediente), rotear (leitura, expediente), catalogo (leitura, expediente)
+      conduz o ciclo completo da sessão da cadeira (abrir, ler, trocar chapéu e descansar) ·
+      use para: abrir sessão nova uma vez por conversa com abrir ou chegar, sem sessao_id prévio;
+      ler contexto e pauta da sessão aberta com ler; trocar o chapéu na fita com trocar-chapeu;
+      encerrar a sessão só na despedida do dono com descansar preservando o trabalho · atos:
+      abrir (escrita, sessao), ler (leitura, sessao), trocar-chapeu (escrita, sessao), descansar
+      (escrita, sessao)
   fila:
     descricao: >-
       lê e envia mensagens entre cadeiras e grava eventos de mensagem em componente:eventos ·
