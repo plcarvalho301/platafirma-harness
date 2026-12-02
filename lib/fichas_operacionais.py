@@ -118,6 +118,20 @@ def _item_da_resposta(resp: Mapping[str, Any]) -> Mapping[str, Any]:
     raise _indisponivel("resposta sem resultado")
 
 
+def _suporta_lote(cli: Any) -> bool:
+    return hasattr(cli, "ler_fichas_da_classe") or hasattr(cli, "enviar_pedido")
+
+
+def _ficha_do_lote_por_chave(chave: str, cli: Any) -> dict[str, Any] | None:
+    if ":" not in chave or not _suporta_lote(cli):
+        return None
+    classe = chave.split(":", 1)[0]
+    for ficha in fichas_do_lote(classe, cli):
+        if ficha.get("chave") == chave:
+            return ficha
+    return None
+
+
 def ler_ficha(chave: str, leitor: Any = None) -> dict[str, Any] | None:
     """A ficha inteira (`dados` e `ligacoes`) da chave, ou None se a chave não existe."""
     from cliente_io.leitor import INTEIRO_MAX, SeletorParte
@@ -140,6 +154,12 @@ def ler_ficha(chave: str, leitor: Any = None) -> dict[str, Any] | None:
         res = item.get("resultado")
         if not isinstance(res, Mapping):
             raise _indisponivel(f"ficha {chave} sem resultado")
+        # Classe com documento publicado no git devolve markdown no `ler`: os dados estruturados
+        # vêm do lote `ler_fichas_da_classe` (DT 1664).
+        if res.get("morada") == "git" or res.get("referencia"):
+            achada = _ficha_do_lote_por_chave(chave, cli)
+            if achada is not None:
+                return achada
         pedaco += str(res.get("conteudo") or "")
         if not res.get("parcial"):
             return _ficha_json(pedaco, chave)
@@ -174,8 +194,12 @@ def listar_chaves(classe: str, leitor: Any = None) -> list[str]:
 
 
 def fichas_da_classe(classe: str, leitor: Any = None) -> list[dict[str, Any]]:
-    """Todas as fichas vigentes da classe (listar + ler por chave)."""
+    """Todas as fichas vigentes da classe (lote `ler_fichas_da_classe` quando suportado; senão listar + ler)."""
     cli = leitor if leitor is not None else abrir_leitor()
+    if _suporta_lote(cli):
+        lote = fichas_do_lote(classe, cli)
+        if lote:
+            return lote
     fichas: list[dict[str, Any]] = []
     for chave in listar_chaves(classe, cli):
         ficha = ler_ficha(chave, cli)
