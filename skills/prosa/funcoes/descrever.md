@@ -1,9 +1,12 @@
 # Descrever
 
 A seção que descreve diz como uma coisa é hoje: para que serve, de que é feita e por que
-é assim. É a função do texto de uma peça construída (serviço, stack, host, motor, verbo,
-automação, delegação, repositório, conjunto de dados), da referência de capacidade e de
-qualquer instância que existe e se confere.
+é assim. É a função do gênero `spec` (serviço — inclusive o serviço por trás de cada
+verbo, `servico:harness:<verbo>` —, stack, host, motor, componente, canal, experiência,
+tela, lousa, roteiro, habilidade, pipeline, automação, delegação e repositório), do
+gênero `recorte` (capacidade, casa, conjunto de dados) e de qualquer instância que
+existe e se confere. O contrato de chamada de um verbo (`interface:<verbo>`) não se
+descreve aqui: promete-se em `funcoes/prometer.md`.
 
 Descrever não promete: a frase só pode estar errada, e se confere contra a coisa, no
 que está declarado e no que está rodando. A declaração da coisa (o compose, a unit, o
@@ -52,7 +55,8 @@ Exemplos:
   código ou o arquivo mora. O que, não como: quem quiser o como abre o código.
 - **O que quem usa a parte não precisa saber,** dito pelo lado de fora, sem explicar.
 - **Lista quando são três ou mais,** um item por parte, aberto pelo nome dela, com a
-  responsabilidade e a morada. A prosa fica com como as partes se juntam.
+  responsabilidade e a morada (ou tabela quando cruza bloco, papel e morada). A prosa
+  fica com como as partes se juntam.
 - **A peça sem documento próprio mora aqui.** Componente, substrato, configuração,
   lousa e memória de um serviço se descrevem no documento dele; o que é parte direta da
   stack, no documento dela. Biblioteca que constitui mais de uma peça se cita pelo nome
@@ -88,7 +92,7 @@ Exemplo:
 - Bom: «A geração nova do índice sobe em sombra e só vira depois de medida; virar sem
   medir apaga a geração que servia, e não há volta sem reindexar.»
 
-Como se olha se a peça está como o texto diz é da função conferir.
+Como se olha se a peça está como o texto diz é da função `conferir`.
 
 ## Como escrever
 

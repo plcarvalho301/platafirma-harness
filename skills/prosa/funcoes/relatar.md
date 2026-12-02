@@ -1,8 +1,9 @@
 # Relatar
 
 A seção que relata diz o que se fez, leu, mediu ou viu, quando e por quem. É a função
-do levantamento, do fichamento, da observação, da matéria do parecer e do método e dos
-resultados do artigo e do estudo comparado.
+do gênero `observacao` (observação, levantamento, fichamento, resenha, medição), da
+matéria do `parecer` e do método e dos resultados do `artigo-academico` e do
+`estudo-comparado`.
 
 O relato vale para a data em que foi feito. Quando o mundo muda, ele não se reescreve:
 faz-se outro.
@@ -17,15 +18,15 @@ conseguir refazer o caminho.
   onde o achado vale.
 - **No passado, com quem fez e quando,** quando o ato importa; no presente da data,
   quando o achado é um estado.
-- **O achado afirma, sem se comentar.** A procedência (medida, lida ou relatada, de quem
-  e de quão perto) mora na ficha e em Fontes, e não na frase.
+- **O achado afirma, sem se comentar.** Não espalhe qualificadores («declarado, não
+  medido», «tudo indica») no meio da frase; a fonte e a versão moram no bloco de fontes
+  do relato.
 - **O que se conclui é outra frase.** A hipótese que muda o que o leitor faz vira frase
   própria, uma vez, com o que a confirmaria. O juízo é de outra função: argumentar ou
   contestar, na seção que a classe dá para isso.
-- **A evidência pela chave e pela versão lida, em Fontes.** O documento pelo commit, a
-  planilha pela revisão, a página pela data do acesso, o evento pela chave. Cada uma
-  entra como ligação de citação da ficha, com a versão no dado da ligação. Sem a versão,
-  quem confere depois lê outra coisa e acha que o achado está errado.
+- **A evidência pela chave e pela versão lida.** O documento pelo commit, a planilha pela
+  revisão, a página pela data do acesso, o evento pela chave. Sem a versão, quem confere
+  depois lê outra coisa e acha que o achado está errado.
 - **O vazio em dois casos.** Procurar e não haver é um achado. Não ter conseguido olhar
   (a fonte fora do ar, sem acesso, a partição não indexada) é outro, e não prova que a
   coisa não existe. Os dois se dizem, separados, com o que se procurou e onde.
@@ -38,6 +39,6 @@ conseguir refazer o caminho.
 
 1. Quem decide com base nisso sabe o que foi olhado, como, e o que ficou de fora?
 2. Cada frase se lê como achado ou como hipótese, sem dúvida de qual?
-3. Cada evidência está em Fontes com a chave e a versão lida?
+3. Cada evidência leva a chave e a versão lida?
 4. O que não se achou está dito, separado do que não se conseguiu olhar?
 5. Se o relato corrige outro, ele aponta o anterior como superado?
