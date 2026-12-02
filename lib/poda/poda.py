@@ -895,8 +895,8 @@ def podar_envelope(
     constitutiva = eh_constitutiva(perf, ato_ef) or (ato_ef == "ler")
     escrita = eh_escrita(verbo, binario, ato_ef)
     ledger = (
-        LedgerSessao(Path(ledger_dir) / f"{sessao_id or 'sem-sessao'}.json")
-        if ledger_dir is not None
+        LedgerSessao(Path(ledger_dir) / f"{sessao_id.strip()}.json")
+        if ledger_dir is not None and tem_sessao
         else None
     )
 

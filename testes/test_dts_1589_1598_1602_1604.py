@@ -333,3 +333,49 @@ def test_dt1604_ops_ler_telemetria_serve_logs_publicados(tmp_path: Path) -> None
     assert r_inval.returncode == 2
     err_inval = json.loads(r_inval.stderr.strip().splitlines()[-1])
     assert err_inval["erro"]["codigo"] == "chave-mal-formada"
+
+
+# ------------------------------------------------------------------ Incidente 4645
+def test_4645_podar_envelope_sem_sessao_nao_deduplica_no_ledger(tmp_path: Path) -> None:
+    """Sem sessão aberta (`-` ou vazio, como chamadas da face), a poda não usa ledger."""
+    derrame_dir = tmp_path / "derrames"
+    ledger_dir = tmp_path / "ledger"
+    corpo = '{"preferencia": "tema", "valor": "escuro", "motivo": null}\n'
+    base = {
+        "exit_code": 0,
+        "stdout": {"texto": corpo, "truncado": False, "bytes_total": len(corpo)},
+        "stderr": {"texto": "", "truncado": False, "bytes_total": 0},
+    }
+
+    for sid in ("-", ""):
+        for _ in range(2):
+            res = poda_mod.podar_envelope(
+                base,
+                verbo="preferencia",
+                argv=["preferencia", "ler", "tema", "--json"],
+                binario=None,
+                sessao_id=sid,
+                alca="preferencia ler tema --json",
+                derrame_dir=derrame_dir,
+                ledger_dir=ledger_dir,
+            )
+            assert json.loads(res["stdout"]["texto"])["valor"] == "escuro"
+            assert res["poda"].get("modo") != "igual"
+
+    assert not (ledger_dir / "-.json").exists()
+    assert not (ledger_dir / "sem-sessao.json").exists()
+
+    # Com sessão aberta, a deduplicação normal no ledger segue ativa.
+    kwargs = {
+        "verbo": "preferencia",
+        "argv": ["preferencia", "ler", "tema", "--json"],
+        "binario": None,
+        "sessao_id": "sessao-4645",
+        "alca": "preferencia ler tema --json",
+        "derrame_dir": derrame_dir,
+        "ledger_dir": ledger_dir,
+    }
+    r1 = poda_mod.podar_envelope(base, **kwargs)
+    r2 = poda_mod.podar_envelope(base, **kwargs)
+    assert json.loads(r1["stdout"]["texto"])["valor"] == "escuro"
+    assert r2["poda"].get("modo") == "igual"
