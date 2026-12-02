@@ -87,15 +87,25 @@ class _ContextoVerbo:
 
     def texto_ato(self, nome_ato: str) -> str:
         atos_comp = self.compilado.get("ajuda_atos") if self.compilado else None
-        if isinstance(atos_comp, Mapping) and nome_ato in atos_comp:
-            return str(atos_comp[nome_ato])
+        if isinstance(atos_comp, Mapping):
+            if nome_ato in atos_comp:
+                return str(atos_comp[nome_ato])
+            ato_obj = self.espec.ato_por_nome(nome_ato)
+            if ato_obj is not None and ato_obj.nome in atos_comp:
+                return str(atos_comp[ato_obj.nome])
         return montar_ajuda_ato(self.espec, nome_ato) or ""
 
     def texto_subcomando(self, nome_ato: str, nome_sub: str) -> str | None:
-        chave = f"{nome_ato} {nome_sub}"
         atos_comp = self.compilado.get("ajuda_atos") if self.compilado else None
-        if isinstance(atos_comp, Mapping) and chave in atos_comp:
-            return str(atos_comp[chave])
+        if isinstance(atos_comp, Mapping):
+            chave = f"{nome_ato} {nome_sub}"
+            if chave in atos_comp:
+                return str(atos_comp[chave])
+            ato_obj = self.espec.ato_por_nome(nome_ato)
+            if ato_obj is not None:
+                chave_can = f"{ato_obj.nome} {nome_sub}"
+                if chave_can in atos_comp:
+                    return str(atos_comp[chave_can])
         return montar_ajuda_subcomando(self.espec, nome_ato, nome_sub)
 
 
@@ -247,6 +257,7 @@ def construir_recusa_flag(
     ato_obj = ctx.espec.ato_por_nome(ato)
     if ato_obj is None:
         return construir_recusa_ato(verbo, ato, arvore=ctx.raiz)
+    ato = ato_obj.nome
 
     flags_validas: list[str] = []
     for item in ato_obj.flags:
@@ -306,7 +317,7 @@ def construir_recusa_uso(
     ato_obj = ctx.espec.ato_por_nome(ato)
     regra_cfg, cura_cfg, proximo_cfg = _buscar_codigo_declarado(ctx.verbo_dados, det.codigo)
 
-    ato_ref = ato if ato_obj is not None else (ctx.espec.atos[0].nome if ctx.espec.atos else "ler")
+    ato_ref = ato_obj.nome if ato_obj is not None else (ctx.espec.atos[0].nome if ctx.espec.atos else "ler")
     proximo_final = det.proximo or proximo_cfg or f"{verbo} {ato_ref} --help"
     proibidos = (f"{verbo} --help", f"{verbo} --ajuda", f"{verbo} -h", f"{verbo} ajuda")
     if proximo_final.strip() in proibidos:

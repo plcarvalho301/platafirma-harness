@@ -534,6 +534,9 @@ def _montar_ajuda_e_validar_tetos(slug: str, espec: Any) -> tuple[str, dict[str,
                 )
             )
         ajuda_atos[ato.nome] = texto_ato
+        for alias in ato.aliases:
+            if alias and alias not in ajuda_atos:
+                ajuda_atos[alias] = texto_ato
         for sub in ato.subcomandos:
             chave_sub = f"{ato.nome} {sub.nome}"
             texto_sub = montar_ajuda_subcomando(espec, ato.nome, sub.nome) or ""

@@ -43,6 +43,8 @@ class EntradaAto:
     ato_catalogo: str = ""
     mutuamente_exclusivas: tuple[tuple[str, ...], ...] = ()
     subcomandos: tuple[EntradaAto, ...] = ()
+    aliases: tuple[str, ...] = ()
+    exige_sessao: bool | None = None
 
     def subcomando_por_nome(self, nome: str) -> EntradaAto | None:
         """Localiza um subcomando declarado deste ato pelo nome exato, ou devolve None."""
@@ -66,9 +68,9 @@ class EspecificacaoAjuda:
     tem_ficha: bool = False
 
     def ato_por_nome(self, nome: str) -> EntradaAto | None:
-        """Localiza o ato declarado pelo nome exato, ou devolve None."""
+        """Localiza o ato declarado pelo nome exato ou alias canônico, ou devolve None."""
         for item in self.atos:
-            if item.nome == nome:
+            if item.nome == nome or nome in item.aliases:
                 return item
         return None
 
@@ -329,6 +331,14 @@ def construir_especificacao(
                         ato_catalogo=str(op.get("ato_catalogo") or "").strip(),
                     )
                 )
+            aliases_bruto = op.get("aliases")
+            aliases = (
+                tuple(str(a).strip() for a in aliases_bruto if str(a).strip())
+                if isinstance(aliases_bruto, Sequence) and not isinstance(aliases_bruto, (str, bytes))
+                else ()
+            )
+            exige_sessao_bruto = op.get("exige_sessao")
+            exige_sessao = exige_sessao_bruto if isinstance(exige_sessao_bruto, bool) else None
             entradas.append(
                 EntradaAto(
                     nome=nome,
@@ -340,6 +350,8 @@ def construir_especificacao(
                     ato_catalogo=str(op.get("ato_catalogo") or "").strip(),
                     mutuamente_exclusivas=mut,
                     subcomandos=tuple(subs_det),
+                    aliases=aliases,
+                    exige_sessao=exige_sessao,
                 )
             )
             nomes_vistos.add(nome)
