@@ -172,7 +172,7 @@ class _ConexaoShapesFalsa:
     def consultar(self, sql: str, *parametros: Any) -> list[dict[str, Any]]:
         if "SELECT 'v1:'" in sql:
             return [{"digest": self._DIGEST}]
-        if "FROM casa.ficha f JOIN casa.shape c ON c.uuid = f.classe" in sql:
+        if "WHERE f.chave_humana = $1" in sql:
             chave = str(parametros[0])
             if chave in self._shapes:
                 return [{"uuid": f"uuid-shape-{chave}", "chave": chave, "classe": "shape", "classe_uuid": "uuid-shape"}]
