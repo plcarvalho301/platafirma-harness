@@ -163,4 +163,3 @@ operacoes:
 exemplos:
   - "mesa ver"
   - "mesa corpo card:4632 --afirmar \"decisão vigente\" --tipo decisao --assunto escopo"
-  - "mesa rascunho listar"
