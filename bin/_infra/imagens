@@ -164,18 +164,64 @@ def _shas_release() -> dict[str, str]:
     return shas
 
 
-_RE_COPY_UI = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", re.MULTILINE)
+def _importar_front_lint():
+    bin_dir = Path(__file__).resolve().parents[1]
+    if not (bin_dir / "_lint" / "front.py").is_file():
+        env_h = os.environ.get("PF_HARNESS_DIR", "").strip()
+        bin_dir = Path(env_h) / "bin" if env_h else bin_dir
+    if not (bin_dir / "_lint" / "front.py").is_file():
+        return None
+    if str(bin_dir) not in sys.path:
+        sys.path.insert(0, str(bin_dir))
+    from _lint import front
+
+    return front
 
 
-def _tags_ui_dos_consumidores(raiz: Path) -> list[tuple[str, str]]:
-    """Retorna [(tag, nome_familia)] de todo Dockerfile em platafirma-*/current que usa platafirma/ui."""
+def _separar_tag_digest_taipa(ref: str, imagem_taipa: str) -> tuple[str, str] | None:
+    limpo = ref.strip()
+    if limpo.startswith(f"{imagem_taipa}@"):
+        dig = limpo.split("@", 1)[1].strip()
+        return ("", dig) if dig else None
+    if not limpo.startswith(f"{imagem_taipa}:"):
+        return None
+    tag_p, sep, dig_p = limpo[len(imagem_taipa) + 1 :].partition("@")
+    tag_limpa = tag_p.strip()
+    dig_limpo = dig_p.strip() if sep else ""
+    return (tag_limpa, dig_limpo) if (tag_limpa or dig_limpo) else None
+
+
+def _extrair_refs_taipa(texto: str) -> list[tuple[str, str]]:
+    """Separa `(tag, digest)` de cópias de `platafirma/ui` (COPY --from e FROM ... AS)."""
+    front = _importar_front_lint()
+    if front is None:
+        return []
+    estagios: dict[str, str] = {}
+    pares: list[tuple[str, str]] = []
+    for _, instr in front._linhas_logicas(texto):
+        m_from = front._RE_FROM_AS.match(instr)
+        if m_from:
+            estagios[m_from.group(2).lower()] = m_from.group(1)
+            continue
+        m_copy = front._RE_COPY.match(instr)
+        alvo = front._extrair_flag_from_copy(m_copy.group(1)) if m_copy else None
+        if not alvo:
+            continue
+        par = _separar_tag_digest_taipa(estagios.get(alvo.lower(), alvo), front.IMAGEM_TAIPA)
+        if par is not None:
+            pares.append(par)
+    return pares
+
+
+def _refs_ui_dos_consumidores(raiz: Path) -> list[tuple[str, str, str]]:
+    """Retorna [(tag, digest, nome_familia)] de todo Dockerfile em platafirma-*/current que usa platafirma/ui."""
     if not raiz.is_dir():
         return []
     try:
         familias = sorted(p for p in raiz.iterdir() if p.is_dir() and p.name.startswith("platafirma-"))
     except OSError:
         return []
-    achados: list[tuple[str, str]] = []
+    achados: list[tuple[str, str, str]] = []
     for fam in familias:
         cur = fam / "current"
         if not cur.is_dir():
@@ -187,9 +233,14 @@ def _tags_ui_dos_consumidores(raiz: Path) -> list[tuple[str, str]]:
                 txt = df.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for tag in _RE_COPY_UI.findall(txt):
-                achados.append((tag, fam.name))
+            for tag, digest in _extrair_refs_taipa(txt):
+                achados.append((tag, digest, fam.name))
     return achados
+
+
+def _tags_ui_dos_consumidores(raiz: Path) -> list[tuple[str, str]]:
+    """Retorna [(tag, nome_familia)] (sem digest) dos consumidores de platafirma/ui em current."""
+    return [(tag, fam_nome) for tag, _digest, fam_nome in _refs_ui_dos_consumidores(raiz) if tag]
 
 
 def _imagens_biblioteca_protegidas() -> dict[str, str]:
@@ -206,8 +257,11 @@ def _imagens_biblioteca_protegidas() -> dict[str, str]:
             versao = None
         if versao:
             protegidas[f"platafirma/ui:{versao}"] = "biblioteca:current"
-    for tag, fam_nome in _tags_ui_dos_consumidores(raiz):
-        protegidas.setdefault(f"platafirma/ui:{tag}", f"biblioteca:consumidor:{fam_nome}")
+    for tag, digest, fam_nome in _refs_ui_dos_consumidores(raiz):
+        if tag:
+            protegidas.setdefault(f"platafirma/ui:{tag}", f"biblioteca:consumidor:{fam_nome}")
+        if digest:
+            protegidas.setdefault(digest, f"biblioteca:consumidor:{fam_nome}")
     return protegidas
 
 
@@ -335,8 +389,11 @@ def _coletar(instancia: Path | None = None) -> tuple[list[dict], list[dict]]:
         tam_str = (d.get("Size") or "0B").strip()
         ref = f"{repo}:{tag}" if repo != "<none>" and tag != "<none>" else (repo if repo != "<none>" else img_id)
         conteineres = _associar_conteineres(_chaves_imagem(ref, img_id, digest), refs)
-        if not conteineres and ref in protegidas:
-            conteineres = [protegidas[ref]]
+        if not conteineres:
+            for chave_prot in (ref, img_id, digest):
+                if chave_prot and chave_prot != "<none>" and chave_prot in protegidas:
+                    conteineres = [protegidas[chave_prot]]
+                    break
         if not conteineres and tag != "<none>":
             motivo = _motivo_release(tag, shas)
             if motivo:

@@ -489,12 +489,57 @@ imagem_pinada() {
 # Garante que toda imagem `platafirma/ui:<versao>` referenciada em COPY --from dos Dockerfiles
 # da stack existe no daemon Docker local antes de `compose build` (DTs 1471 e 1488). Se faltar,
 # reconstroi via bin/_release/biblioteca a partir de platafirma-ui/current quando a versao bater.
+# Separa tag e digest `@sha256:...` como `bin/_lint/front.py` (DT #4673): confere o digest quando
+# pinado e recusa reconstrução se o digest pinado não existe mais no host.
+_digest_imagem_bate() {  # $1=ref_imagem $2=digest (sha256:...) ; 0 bate, 1 nao bate
+  local ref="$1" esp="$2"
+  docker image inspect --format '{{.Id}} {{range .RepoDigests}}{{.}} {{end}}' "$ref" 2>/dev/null \
+    | python3 -c '
+import sys
+esperado = sys.argv[1].strip()
+tokens = sys.stdin.read().split()
+ok = any(t == esperado or t.endswith("@" + esperado) for t in tokens)
+sys.exit(0 if ok else 1)
+' "$esp"
+}
+
 garantir_biblioteca_ui() {  # [--profile teste] ; 0 pronta ou nao usa, 3 falhou
-  local tags tag ui_dir ui_ver ajud="$AQUI/biblioteca"
-  tags="$(config_json "$@" | python3 -c '
-import json, os, re, sys
+  local refs tag digest ui_dir ui_ver ajud="$AQUI/biblioteca" bin_dir
+  bin_dir="$(cd "$AQUI/.." && pwd)"
+  refs="$(config_json "$@" | python3 -c '
+import json, os, sys
+bin_dir = sys.argv[1]
+if bin_dir not in sys.path:
+    sys.path.insert(0, bin_dir)
+from _lint import front
+
+def extrair_refs(texto):
+    estagios = {}
+    pares = []
+    for _, instr in front._linhas_logicas(texto):
+        m_from = front._RE_FROM_AS.match(instr)
+        if m_from:
+            estagios[m_from.group(2).lower()] = m_from.group(1)
+            continue
+        m_copy = front._RE_COPY.match(instr)
+        if not m_copy:
+            continue
+        alvo = front._extrair_flag_from_copy(m_copy.group(1))
+        if not alvo:
+            continue
+        ref = estagios.get(alvo.lower(), alvo).strip()
+        if ref == front.IMAGEM_TAIPA:
+            continue
+        if ref.startswith(front.IMAGEM_TAIPA + "@"):
+            dig = ref.split("@", 1)[1].strip()
+            pares.append(("", dig))
+        elif ref.startswith(front.IMAGEM_TAIPA + ":"):
+            resto = ref[len(front.IMAGEM_TAIPA) + 1:]
+            tag_p, sep, dig_p = resto.partition("@")
+            pares.append((tag_p.strip(), dig_p.strip() if sep else ""))
+    return pares
+
 d = json.load(sys.stdin)
-pat = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", re.M)
 vistas = []
 for s in (d.get("services") or {}).values():
     b = s.get("build") or {}
@@ -507,18 +552,32 @@ for s in (d.get("services") or {}).values():
         txt = open(cam, encoding="utf-8", errors="replace").read()
     except OSError:
         continue
-    for m in pat.finditer(txt):
-        v = m.group(1)
-        if v not in vistas:
-            vistas.append(v)
-for v in vistas:
-    print(v)
-' 2>/dev/null || true)"
-  [ -n "$tags" ] || return 0
-  while IFS= read -r tag; do
-    [ -n "$tag" ] || continue
+    for par in extrair_refs(txt):
+        if par not in vistas:
+            vistas.append(par)
+for t, dg in vistas:
+    print(f"{t}\t{dg}")
+' "$bin_dir" 2>/dev/null || true)"
+  [ -n "$refs" ] || return 0
+  while IFS=$'\t' read -r tag digest; do
+    [ -n "$tag" ] || [ -n "$digest" ] || continue
+    if [ -z "$tag" ]; then
+      if docker image inspect "$digest" >/dev/null 2>&1 || docker image inspect "platafirma/ui@$digest" >/dev/null 2>&1; then
+        continue
+      fi
+      echo "erro: imagem base platafirma/ui@$digest ausente no Docker local — digest pinado não existe mais no host e reconstrução local não o recria" >&2
+      return 3
+    fi
     if docker image inspect "platafirma/ui:$tag" >/dev/null 2>&1; then
+      if [ -n "$digest" ] && ! _digest_imagem_bate "platafirma/ui:$tag" "$digest"; then
+        echo "erro: imagem base platafirma/ui:$tag existe no Docker local, mas o digest não corresponde ao pinado ($digest)" >&2
+        return 3
+      fi
       continue
+    fi
+    if [ -n "$digest" ]; then
+      echo "erro: imagem base platafirma/ui:$tag@$digest ausente no Docker local — digest pinado não existe mais no host e reconstrução local não o recria" >&2
+      return 3
     fi
     ui_dir=""
     for cand in "$PF_RELEASE_RAIZ/platafirma-ui/current" "$PF_RELEASE_RAIZ/current/ui"; do
@@ -535,7 +594,7 @@ for v in vistas:
       return 3
     fi
     "$ajud" garantir "$ui_dir" || return 3
-  done <<<"$tags"
+  done <<<"$refs"
   return 0
 }
 

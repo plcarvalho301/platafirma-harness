@@ -39,7 +39,6 @@ FAMILIA_CORE = "platafirma-core"
 
 _RE_SHA_HEX = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _RE_REV_SIMPLES = re.compile(r"^(?:main|HEAD|origin/.+|v[0-9][0-9A-Za-z._-]*)$")
-_RE_COPY_UI = re.compile(r"^\s*COPY\s+(?:--\S+\s+)*--from=platafirma/ui:(\S+)", re.MULTILINE)
 _RE_LINHA_DE = re.compile(r"^de:\s*(\S+)", re.MULTILINE)
 _RE_LINHA_NO_AR = re.compile(r"^no ar:\s+\S+\s+([0-9a-fA-F]{7,40})\b", re.MULTILINE)
 _RE_LINHA_CURRENT = re.compile(r"^current:\s+\S+\s+→\s+([0-9a-fA-F]{7,40})\b", re.MULTILINE)
@@ -642,6 +641,19 @@ def _carregar_familias_e_stacks(
     return familias, stacks_por_slug
 
 
+def _analisar_taipa_dockerfile(texto: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    base = Path(os.environ.get("PF_HARNESS_DIR") or Path(__file__).resolve().parents[1]) / "bin"
+    if not (base / "_lint" / "front.py").is_file():
+        base = Path(__file__).resolve().parents[1] / "bin"
+    if not (base / "_lint" / "front.py").is_file():
+        return [], []
+    if str(base) not in sys.path:
+        sys.path.insert(0, str(base))
+    from _lint.front import analisar_dockerfile_taipa
+
+    return analisar_dockerfile_taipa(texto)
+
+
 def _detectar_consumidores_ui(prod_raiz: Path) -> frozenset[str]:
     if not prod_raiz.is_dir():
         return frozenset()
@@ -661,7 +673,8 @@ def _detectar_consumidores_ui(prod_raiz: Path) -> frozenset[str]:
                 txt = df.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            if _RE_COPY_UI.search(txt):
+            versoes, sem_tag = _analisar_taipa_dockerfile(txt)
+            if versoes or sem_tag:
                 achados.add(fam.name)
                 break
     return frozenset(achados)
