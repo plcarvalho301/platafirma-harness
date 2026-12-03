@@ -32,29 +32,36 @@ COPY harness_controle ./harness_controle
 # O front entra na imagem em tempo de build, sem depender de bind mount do host
 # nem de resolucao em runtime, deixando explicita a versao servida pela tela.
 #
-# Agora o front vem do release platafirma/ui, por COPY --from, e a imagem passa
-# a ser autossuficiente: sem o mount do host a tela continua servindo CSS, JS e
-# fontes. pf-ui.css ja traz os tokens inteiros (as mesmas declaracoes de
-# design/tokens.css) mais Inter e Geist Mono auto-hospedadas por @font-face
-# relativo (./fontes/...) — por isso `fontes` precisa ficar irmao do CSS.
+# Agora o front vem do release platafirma/ui, por COPY --from com tag semantica
+# e digest @sha256: literais (sem ARG intermediario), e a imagem passa a ser
+# autossuficiente: sem o mount do host a tela continua servindo CSS, JS, fontes
+# e icones. pf-ui.css e pf-ui.js carregam fontes e icones por caminho relativo
+# (./fontes/... e ./icones/...) — por isso ambos ficam irmaos do CSS.
 #
 # Mora dentro do pacote (harness_controle/estatico/pf-ui) de proposito: o
 # modulo o encontra por __file__, sem variavel de ambiente e sem caminho
 # absoluto, do mesmo jeito que ja encontra estatico/tela.css.
-COPY --from=platafirma/ui:0.25.2 /usr/share/nginx/html/pf-ui.js   ./harness_controle/estatico/pf-ui/
-COPY --from=platafirma/ui:0.25.2 /usr/share/nginx/html/pf-ui.css  ./harness_controle/estatico/pf-ui/
-COPY --from=platafirma/ui:0.25.2 /usr/share/nginx/html/fontes     ./harness_controle/estatico/pf-ui/fontes
-COPY --from=platafirma/ui:0.25.2 /usr/share/nginx/html/versao.txt ./harness_controle/estatico/pf-ui/
+COPY --from=platafirma/ui:0.25.3@sha256:4682cdfb12905c59c04cfc70f6b42d61f859796726ebbe934830212b2fa7bcc6 /usr/share/nginx/html/pf-ui.js   ./harness_controle/estatico/pf-ui/
+COPY --from=platafirma/ui:0.25.3@sha256:4682cdfb12905c59c04cfc70f6b42d61f859796726ebbe934830212b2fa7bcc6 /usr/share/nginx/html/pf-ui.css  ./harness_controle/estatico/pf-ui/
+COPY --from=platafirma/ui:0.25.3@sha256:4682cdfb12905c59c04cfc70f6b42d61f859796726ebbe934830212b2fa7bcc6 /usr/share/nginx/html/fontes     ./harness_controle/estatico/pf-ui/fontes
+COPY --from=platafirma/ui:0.25.3@sha256:4682cdfb12905c59c04cfc70f6b42d61f859796726ebbe934830212b2fa7bcc6 /usr/share/nginx/html/icones     ./harness_controle/estatico/pf-ui/icones
+COPY --from=platafirma/ui:0.25.3@sha256:4682cdfb12905c59c04cfc70f6b42d61f859796726ebbe934830212b2fa7bcc6 /usr/share/nginx/html/versao.txt ./harness_controle/estatico/pf-ui/
 
 # O derivado grava a versao. Mesma forma do carimbo da casa
-# (platafirma-conhecimento/wiki/montar-wiki): origem, sha256, em. Editar o
-# copiado e erro; o proximo build sobrescreve sem avisar. Vai servido pela
-# rota /estatico/pf-ui/origem.txt, para auditar de fora sem abrir a imagem.
-RUN set -eu; { \
-      echo "origem: platafirma/ui:0.25.2"; \
-      echo "sha256: $(sha256sum harness_controle/estatico/pf-ui/pf-ui.css | cut -d' ' -f1)"; \
+# (platafirma-conhecimento/wiki/montar-wiki): origem, sha256, em. O sha256 e um
+# manifesto ordenado de todos os ativos copiados (pf-ui.js, pf-ui.css,
+# versao.txt, fontes e icones). Editar o copiado e erro; o proximo build
+# sobrescreve sem avisar. Vai servido pela rota /estatico/pf-ui/origem.txt, para
+# auditar de fora sem abrir a imagem.
+RUN set -eu; cd harness_controle/estatico/pf-ui; \
+    arquivos=$(find pf-ui.js pf-ui.css versao.txt fontes icones -type f); \
+    test -n "$arquivos"; \
+    manifesto=$(printf '%s\n' "$arquivos" | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1); \
+    { \
+      echo "origem: platafirma/ui:0.25.3@sha256:4682cdfb12905c59c04cfc70f6b42d61f859796726ebbe934830212b2fa7bcc6"; \
+      echo "sha256: ${manifesto}"; \
       echo "em: $(date -Iseconds)"; \
-    } > harness_controle/estatico/pf-ui/origem.txt
+    } > origem.txt
 
 RUN uv sync --frozen --no-dev
 
