@@ -14,6 +14,8 @@ x-platafirma:
 services:
   borda:
     build: .
+    image: platafirma/harness-borda:${PF_RELEASE_SHA:-local}
+    pull_policy: never
     restart: unless-stopped
     environment:
       # Origens que podem escrever (R31): as da declaração das telas que esta instância atende (abaixo), mais
@@ -65,6 +67,8 @@ services:
   # com a subida do gate; sem a lista a porta nega a fonte face e a casca segue no tema do sistema.
   borda-casca-rastreador:
     build: .
+    image: platafirma/harness-borda:${PF_RELEASE_SHA:-local}
+    pull_policy: never
     restart: unless-stopped
     environment:
       # A origem vem da declaração das telas (a tela `rastreador`); o que a instância soma vai aqui.
@@ -97,6 +101,8 @@ services:
   # do site segue sem tema, sem menu e sem contagem.
   borda-casca-site:
     build: .
+    image: platafirma/harness-borda:${PF_RELEASE_SHA:-local}
+    pull_policy: never
     restart: unless-stopped
     environment:
       BORDA_ORIGENS: ${BORDA_CASCA_SITE_ORIGENS:-}

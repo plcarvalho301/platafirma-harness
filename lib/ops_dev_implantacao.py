@@ -44,6 +44,7 @@ MIN_PARTES_BIND = 2
 PARTES_BIND_COM_MODO = 3
 MIN_PARTES_STATUS_HTTP = 2
 TIMEOUT_COMPOSE_S = 180
+TIMEOUT_BUILD_DEV_S = 600
 TIMEOUT_DOCKER_CURTO_S = 30
 TIMEOUT_SAUDE_PADRAO_S = 45.0
 TIMEOUT_HOST_PADRAO_S = 25.0
@@ -713,6 +714,7 @@ def _reescrever_um_servico(
         img_orig = str(srv.get("image") or "").strip()
         if not img_orig or not mapa.imagens_pinadas:
             srv["image"] = f"{mapa.stack}-dev-{nome_srv}"
+        srv["pull_policy"] = "never"
         srv.pop("build", None)
 
     _limpar_depends_on(srv, mapa.decl.fora)
@@ -1131,6 +1133,70 @@ def _travar_ipam_dev(pontos_dir: Path, *, prazo_s: float | None = None) -> Itera
             os.close(fd)
 
 
+def _imagem_local_existe(imagem: str) -> bool:
+    """Verifica se a imagem já está presente no daemon Docker local."""
+    res = subprocess.run(
+        ["docker", "image", "inspect", imagem],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_DOCKER_CURTO_S,
+        check=False,
+    )
+    return res.returncode == 0
+
+
+def _garantir_imagens_locais_dev(
+    projeto_dev: str,
+    compose_json: Mapping[str, Any],
+    compose_dev: Mapping[str, Any],
+    servicos_ativos: Sequence[str],
+) -> None:
+    """Constrói localmente imagens de serviços `build:` ainda ausentes no daemon."""
+    servs_orig = compose_json.get("services")
+    servs_dev = compose_dev.get("services")
+    if not isinstance(servs_orig, Mapping) or not isinstance(servs_dev, Mapping):
+        return
+
+    faltantes: dict[str, dict[str, Any]] = {}
+    imagens_vistas: set[str] = set()
+    for nome in servicos_ativos:
+        orig = servs_orig.get(nome)
+        dev_srv = servs_dev.get(nome)
+        if not isinstance(orig, Mapping) or not isinstance(dev_srv, Mapping):
+            continue
+        build_spec = orig.get("build")
+        img_alvo = str(dev_srv.get("image") or "").strip()
+        if not build_spec or not img_alvo or img_alvo in imagens_vistas:
+            continue
+        imagens_vistas.add(img_alvo)
+        if not _imagem_local_existe(img_alvo):
+            faltantes[nome] = {
+                "image": img_alvo,
+                "build": copy.deepcopy(build_spec),
+            }
+
+    if not faltantes:
+        return
+
+    doc_build = {"name": projeto_dev, "services": faltantes}
+    res = subprocess.run(
+        ["docker", "compose", "-p", projeto_dev, "-f", "-", "build"],
+        input=json.dumps(doc_build, ensure_ascii=False),
+        text=True,
+        capture_output=True,
+        timeout=TIMEOUT_BUILD_DEV_S,
+        check=False,
+    )
+    if res.returncode != 0:
+        bruto = mascarar_segredos((res.stderr or res.stdout or "").strip())
+        detalhe = " | ".join(ln.strip() for ln in bruto.splitlines() if ln.strip())
+        raise ErroImplantacaoDev(
+            "imagem-dev-falhou",
+            f"docker compose build de {projeto_dev} falhou (saiu {res.returncode}): {detalhe}",
+            SAIDA_NAO,
+        )
+
+
 def subir_compose_dev(
     ctx: ContextoComposeDev,
     compose_json: Mapping[str, Any],
@@ -1170,6 +1236,8 @@ def subir_compose_dev(
     for pf in sorted(ctx.perfis_ativos):
         cmd.extend(["--profile", pf])
     cmd.extend(["up", "-d", "--no-build", "--force-recreate"])
+
+    _garantir_imagens_locais_dev(projeto_dev, compose_json, compose_dev, servicos_ativos)
 
     with _travar_ipam_dev(ctx.pontos_dir):
         derrubar_compose_dev(ctx.stack, pontos_dir=ctx.pontos_dir)
