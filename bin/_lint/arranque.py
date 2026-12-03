@@ -105,9 +105,14 @@ def verificar_texto_comum_sem_primitiva(caminho: Path, rel: str) -> list[Apontam
 
 
 def _importar_modulos_gatilho(raiz: Path) -> tuple[Any, Any]:
+    # Prioriza a lib da própria árvore onde o lint roda (release vigente), evitando
+    # shadowing por cópia local antiga de `raiz/lib`.
     for cand in (raiz / "lib", Path(__file__).resolve().parents[2] / "lib"):
-        if cand.is_dir() and str(cand) not in sys.path:
-            sys.path.insert(0, str(cand))
+        if cand.is_dir():
+            caminho = str(cand)
+            if caminho in sys.path:
+                sys.path.remove(caminho)
+            sys.path.insert(0, caminho)
     import registro_porta
     from projecoes import compilador
 
