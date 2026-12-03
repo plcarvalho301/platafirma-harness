@@ -60,6 +60,61 @@ class Fora(Exception):
     """A memória de trabalho não respondeu."""
 
 
+class _ErroRESP2(Exception):
+    """Resposta de erro `-...` devolvida pelo servidor Valkey em protocolo RESP2."""
+
+
+class TipoIncompativel(Exception):
+    """Chave na memória de trabalho tem tipo diferente do esperado pela operação (WRONGTYPE)."""
+
+    def __init__(
+        self,
+        chave: str,
+        *,
+        tipo_encontrado: str,
+        tipo_esperado: str,
+        origem: str = "",
+    ) -> None:
+        self.chave = chave
+        self.tipo_encontrado = tipo_encontrado
+        self.tipo_esperado = tipo_esperado
+        self.origem = origem
+        origem_txt = f" ({origem})" if origem else ""
+        super().__init__(
+            f"chave {chave!r} tem tipo {tipo_encontrado!r}, esperado {tipo_esperado!r}{origem_txt}"
+        )
+
+
+_TIPO_ESPERADO_POR_COMANDO: dict[str, str] = {
+    "GET": "string",
+    "SET": "string",
+    "GETSET": "string",
+    "APPEND": "string",
+    "STRLEN": "string",
+    "INCR": "string",
+    "DECR": "string",
+    "HGET": "hash",
+    "HSET": "hash",
+    "HGETALL": "hash",
+    "HDEL": "hash",
+    "HEXISTS": "hash",
+    "HKEYS": "hash",
+    "HVALS": "hash",
+    "HLEN": "hash",
+    "SADD": "set",
+    "SREM": "set",
+    "SMEMBERS": "set",
+    "SISMEMBER": "set",
+    "SCARD": "set",
+    "LPUSH": "list",
+    "RPUSH": "list",
+    "LRANGE": "list",
+    "LLEN": "list",
+    "ZADD": "zset",
+    "ZRANGE": "zset",
+}
+
+
 class OcasiaoAusente(ValueError):
     """Tentativa de guardar trabalho na lousa sem ocasião de voltar."""
 
@@ -608,7 +663,7 @@ def _ler_resp2(f: BinaryIO) -> Any:
     if tipo == b"+":
         return resto.decode()
     if tipo == b"-":
-        raise ValueError(resto.decode())
+        raise _ErroRESP2(resto.decode("utf-8", errors="replace"))
     if tipo == b":":
         return int(resto)
     if tipo == b"$":
@@ -663,22 +718,61 @@ class Lousa:
             return self._senha
         return _ler_senha_msg_mem_stdlib(self._instancia_dir, self.host, self.porta)
 
+    def _consultar_tipo_chave(self, chave_alvo: str) -> str:
+        if not chave_alvo:
+            return "desconhecido"
+        senha = self._obter_senha()
+        envio: list[tuple[object, ...]] = ([
+            ("AUTH", "default", senha),
+            ("TYPE", chave_alvo),
+        ] if senha else [("TYPE", chave_alvo)])
+        carga = b"".join(self._codificar_comando(cmd) for cmd in envio)
+        try:
+            with socket.create_connection((self.host, self.porta), timeout=self.espera_s) as s, s.makefile("rb") as f:
+                s.sendall(carga)
+                respostas = [_ler_resp2(f) for _ in envio]
+            tipo = respostas[-1]
+            return str(tipo).strip() or "desconhecido"
+        except (OSError, ValueError, _ErroRESP2):
+            return "desconhecido"
+
+    def _construir_tipo_incompativel(self, cmd_nome: str, chave_alvo: str) -> TipoIncompativel:
+        nome_cmd = cmd_nome.upper()
+        return TipoIncompativel(
+            chave_alvo,
+            tipo_encontrado=self._consultar_tipo_chave(chave_alvo),
+            tipo_esperado=_TIPO_ESPERADO_POR_COMANDO.get(nome_cmd, "desconhecido"),
+            origem=f"{nome_cmd} em {self.host}:{self.porta}",
+        )
+
     def _manda(self, comandos: list[tuple[object, ...]]) -> list[Any]:
         senha = self._obter_senha()
         envio = [("AUTH", "default", senha), *comandos] if senha else list(comandos)
-        carga = b""
-        for comando in envio:
-            partes = [str(p).encode("utf-8") for p in comando]
-            carga += b"*%d\r\n" % len(partes) + b"".join(b"$%d\r\n%s\r\n" % (len(p), p) for p in partes)
+        carga = b"".join(self._codificar_comando(comando) for comando in envio)
+        wrongtype: tuple[str, str] | None = None
         try:
-            with socket.create_connection((self.host, self.porta), timeout=self.espera_s) as s:
+            with socket.create_connection((self.host, self.porta), timeout=self.espera_s) as s, s.makefile("rb") as f:
                 s.sendall(carga)
-                with s.makefile("rb") as f:
-                    respostas = [_ler_resp2(f) for _ in envio]
-                    return respostas[1:] if senha else respostas
+                respostas: list[Any] = []
+                for cmd in envio:
+                    try:
+                        respostas.append(_ler_resp2(f))
+                    except _ErroRESP2 as erro:
+                        texto = str(erro)
+                        if texto.startswith("WRONGTYPE"):
+                            if wrongtype is None:
+                                cmd_nome = str(cmd[0]).upper() if cmd else ""
+                                chave_alvo = str(cmd[1]) if len(cmd) > 1 else ""
+                                wrongtype = (cmd_nome, chave_alvo)
+                            respostas.append(None)
+                            continue
+                        raise ValueError(texto) from None
         except (OSError, ValueError) as erro:
             msg = str(erro).replace(senha, "[redigido]") if senha else str(erro)
             raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
+        if wrongtype is not None:
+            raise self._construir_tipo_incompativel(wrongtype[0], wrongtype[1])
+        return respostas[1:] if senha else respostas
 
     def ler_campo_sessao(self, sessao_id: str, campo: str) -> str:
         bruto = self._manda([("HGET", f"sessao:{sessao_id}", campo)])[0]
@@ -762,6 +856,12 @@ class Lousa:
                     return resultado
         except (CaminhoRecusado, ConflitoDeVersao, RascunhoInexistente, PedidoDivergente, RascunhoExcedido):
             raise
+        except _ErroRESP2 as erro:
+            texto = str(erro)
+            if texto.startswith("WRONGTYPE"):
+                raise self._construir_tipo_incompativel("HGET", chave_hash) from None
+            msg = texto.replace(senha, "[redigido]") if senha else texto
+            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
         except (OSError, ValueError) as erro:
             msg = str(erro).replace(senha, "[redigido]") if senha else str(erro)
             raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None

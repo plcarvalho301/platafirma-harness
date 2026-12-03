@@ -182,6 +182,11 @@ codigos:
     regra: O sujeito ou cliente OAuth não possui permissão para o par verbo e ato solicitado.
     cura: Solicite concessão de acesso ao dono antes de chamar este ato.
     proximo: ""
+  - codigo: tipo-incompativel-na-memoria
+    saida: 5
+    regra: Cada chave da memória de trabalho precisa ter o tipo Valkey declarado pelo contrato (hash em sessao:<id> e string JSON nas seções de roteiro e sessão).
+    cura: Inspecione a chave e o tipo relatados na recusa e corrija ou remova a chave incompatível na memória de trabalho antes de repetir.
+    proximo: ""
   - codigo: tempo-esgotado
     saida: 5
     regra: A operação ultrapassou o prazo máximo após iniciar a escrita da sessão.

@@ -26,20 +26,21 @@ _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-from cliente_io.lousa import Fora, Lousa  # noqa: E402
+from cliente_io.lousa import Fora, Lousa, TipoIncompativel
 
 PRAZO_SESSAO_S = 172800  # 48 horas (regra 4596.r52)
 
 __all__ = [
     "PRAZO_SESSAO_S",
+    "Fixtura",
     "Fora",
     "MemoriaSessao",
+    "TipoIncompativel",
     "Valkey",
-    "Fixtura",
-    "memoria_do_ambiente",
     "chave_da_sessao",
     "chave_roteiro",
     "chave_secao_sessao",
+    "memoria_do_ambiente",
 ]
 
 
@@ -90,6 +91,45 @@ def _decodificar_json_mapa(bruto: Any) -> dict[str, Any]:
     except ValueError:
         return {}
     return dict(carregado) if isinstance(carregado, Mapping) else {}
+
+
+def _serializar_campos_hash(mapa: Mapping[str, Any]) -> list[str]:
+    """Converte mapa de sessão em pares `[campo, valor, ...]` compatíveis com `porta/sessao_mem.py` e `bin/sessao`."""
+    pares: list[str] = []
+    for chave, valor in mapa.items():
+        if valor is None:
+            continue
+        if isinstance(valor, bool):
+            texto = "true" if valor else "false"
+        elif isinstance(valor, (dict, list)):
+            texto = json.dumps(valor, ensure_ascii=False)
+        else:
+            texto = str(valor)
+        pares.extend((str(chave), texto))
+    return pares
+
+
+def _decodificar_hash_mapa(plano: Any) -> dict[str, Any]:
+    """Converte resposta plana de `HGETALL` (ou mapa) em dicionário de sessão."""
+    if isinstance(plano, Mapping):
+        return dict(plano)
+    if not isinstance(plano, list) or not plano:
+        return {}
+    saida: dict[str, Any] = {}
+    for campo, valor in zip(plano[0::2], plano[1::2], strict=False):
+        chave = campo.decode("utf-8", "replace") if isinstance(campo, bytes) else str(campo)
+        texto = valor.decode("utf-8", "replace") if isinstance(valor, bytes) else str(valor)
+        if chave == "canonizada" and texto in ("true", "false"):
+            saida[chave] = texto == "true"
+            continue
+        if texto.startswith(("{", "[")):
+            try:
+                saida[chave] = json.loads(texto)
+                continue
+            except ValueError:
+                pass
+        saida[chave] = texto
+    return saida
 
 
 def _montar_registros_abertura(
@@ -202,27 +242,34 @@ class Valkey:
     ) -> None:
         sessao_base, roteiro_reg, sessao_reg = _montar_registros_abertura(sessao_id, roteiro, sessao)
         ttl = str(PRAZO_SESSAO_S)
-        self._lousa._manda(
+        chave_sessao = chave_da_sessao(sessao_id)
+        pares = _serializar_campos_hash(sessao_base)
+        comandos: list[tuple[object, ...]] = []
+        if pares:
+            comandos.append(("HSET", chave_sessao, *pares))
+            comandos.append(("EXPIRE", chave_sessao, ttl))
+        comandos.extend(
             [
-                ("SET", chave_da_sessao(sessao_id), json.dumps(sessao_base, ensure_ascii=False), "EX", ttl),
                 ("SET", chave_roteiro(sessao_id), json.dumps(roteiro_reg, ensure_ascii=False), "EX", ttl),
                 ("SET", chave_secao_sessao(sessao_id), json.dumps(sessao_reg, ensure_ascii=False), "EX", ttl),
             ]
         )
+        self._lousa._manda(comandos)
 
     def ler_sessao(self, sessao_id: str) -> dict[str, Any] | None:
         res = self._lousa._manda(
             [
-                ("GET", chave_da_sessao(sessao_id)),
+                ("HGETALL", chave_da_sessao(sessao_id)),
                 ("GET", chave_roteiro(sessao_id)),
                 ("GET", chave_secao_sessao(sessao_id)),
             ]
         )
-        if all(item is None for item in res):
+        sessao_base = _decodificar_hash_mapa(res[0])
+        if not sessao_base and res[1] is None and res[2] is None:
             return None
         return _consolidar_sessao(
             sessao_id,
-            _decodificar_json_mapa(res[0]),
+            sessao_base,
             _decodificar_json_mapa(res[1]),
             _decodificar_json_mapa(res[2]),
         )
@@ -254,13 +301,21 @@ class Valkey:
             "aberto_em": atual["sessao"].get("aberto_em", ""),
         }
         ttl = str(PRAZO_SESSAO_S)
-        self._lousa._manda(
+        chave_sessao = chave_da_sessao(sessao_id)
+        pares = _serializar_campos_hash(sessao_base)
+        comandos: list[tuple[object, ...]] = []
+        if pares:
+            comandos.append(("HSET", chave_sessao, *pares))
+        if chapeu is None:
+            comandos.append(("HDEL", chave_sessao, "chapeu"))
+        comandos.extend(
             [
-                ("SET", chave_da_sessao(sessao_id), json.dumps(sessao_base, ensure_ascii=False), "EX", ttl),
+                ("EXPIRE", chave_sessao, ttl),
                 ("SET", chave_roteiro(sessao_id), json.dumps(roteiro_atual, ensure_ascii=False), "EX", ttl),
                 ("EXPIRE", chave_secao_sessao(sessao_id), ttl),
             ]
         )
+        self._lousa._manda(comandos)
         return {
             "chapeu_anterior": chapeu_anterior,
             "chapeu_efetivo": chapeu,

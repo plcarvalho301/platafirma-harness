@@ -59,13 +59,14 @@ from cliente_io.nomes_casa import (  # noqa: E402
 from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
 from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
 from descanso import eventos  # noqa: E402
-from descanso.memoria import Fora as MemoriaFora  # noqa: E402
-from descanso.memoria import memoria_do_ambiente  # noqa: E402
+from descanso.memoria import Fora as MemoriaFora
+from descanso.memoria import TipoIncompativel, memoria_do_ambiente
 
 DESPEDIDA = "sessão encerrada; até a próxima."
 _ATOS_VALIDOS = frozenset({"abrir", "chegar", "ler", "trocar-chapeu", "descansar"})
 _SAIDA_CHAVE_INEXISTENTE = 1
 _SAIDA_MORADA_FORA = 3
+_SAIDA_TIPO_INCOMPATIVEL = 5
 
 
 class _ErroParseExpediente(Exception):
@@ -131,6 +132,27 @@ def _recusar_morada_fora(ato: str, erro: Exception) -> int:
         cura="Aguarde a memória de trabalho voltar antes de repetir a operação.",
         proximo="",
     )
+
+
+def _recusar_tipo_incompativel(ato: str, erro: TipoIncompativel) -> int:
+    return _emitir_recusa_saida(
+        saida=_SAIDA_TIPO_INCOMPATIVEL,
+        codigo="tipo-incompativel-na-memoria",
+        onde=f"expediente {ato} ({erro.chave})",
+        recebido=f"chave={erro.chave} tipo={erro.tipo_encontrado} esperado={erro.tipo_esperado}",
+        regra="Cada chave da memória de trabalho precisa ter o tipo declarado pelo contrato (hash em sessao:<id> e string JSON nas seções de roteiro e sessão).",
+        cura=(
+            f"A chave '{erro.chave}' na memória de trabalho tem tipo '{erro.tipo_encontrado}' "
+            f"em vez de '{erro.tipo_esperado}'; inspecione ou remova a chave incompatível antes de repetir."
+        ),
+        proximo="",
+    )
+
+
+def _recusar_erro_memoria(ato: str, erro: Exception) -> int:
+    if isinstance(erro, TipoIncompativel):
+        return _recusar_tipo_incompativel(ato, erro)
+    return _recusar_morada_fora(ato, erro)
 
 
 def _recusar_sem_sessao(ato: str, recebido: str = "") -> int:
@@ -365,8 +387,8 @@ def ato_abrir(
     if sid_existente:
         try:
             ativa = mem.existe(sid_existente)
-        except MemoriaFora as exc:
-            return _recusar_morada_fora("abrir", exc)
+        except (TipoIncompativel, MemoriaFora) as exc:
+            return _recusar_erro_memoria("abrir", exc)
         if ativa:
             return recusar_uso(
                 "expediente",
@@ -478,8 +500,8 @@ def ato_abrir(
                 "carimbo": carimbo,
             },
         )
-    except MemoriaFora as exc:
-        return _recusar_morada_fora("abrir", exc)
+    except (TipoIncompativel, MemoriaFora) as exc:
+        return _recusar_erro_memoria("abrir", exc)
 
     payload: dict[str, Any] = {
         "sessao_id": sessao_id,
@@ -512,8 +534,8 @@ def ato_ler(*, sessao_arg: str | None, como_json: bool) -> int:
     mem = memoria_do_ambiente()
     try:
         reg = mem.ler_sessao(sessao_id)
-    except MemoriaFora as exc:
-        return _recusar_morada_fora("ler", exc)
+    except (TipoIncompativel, MemoriaFora) as exc:
+        return _recusar_erro_memoria("ler", exc)
     if reg is None:
         return _recusar_chave_inexistente("ler", sessao_id)
 
@@ -567,8 +589,8 @@ def ato_trocar_chapeu(*, sessao_arg: str | None, chapeu_arg: str | None, como_js
     mem = memoria_do_ambiente()
     try:
         reg = mem.ler_sessao(sessao_id)
-    except MemoriaFora as exc:
-        return _recusar_morada_fora("trocar-chapeu", exc)
+    except (TipoIncompativel, MemoriaFora) as exc:
+        return _recusar_erro_memoria("trocar-chapeu", exc)
     if reg is None:
         return _recusar_chave_inexistente("trocar-chapeu", sessao_id)
 
@@ -614,8 +636,8 @@ def ato_trocar_chapeu(*, sessao_arg: str | None, chapeu_arg: str | None, como_js
         upd = mem.atualizar_roteiro(sessao_id, chapeu=chapeu_novo, conteudo_delta=delta_txt)
     except KeyError:
         return _recusar_chave_inexistente("trocar-chapeu", sessao_id)
-    except MemoriaFora as exc:
-        return _recusar_morada_fora("trocar-chapeu", exc)
+    except (TipoIncompativel, MemoriaFora) as exc:
+        return _recusar_erro_memoria("trocar-chapeu", exc)
 
     payload_ok = {
         "sessao_id": sessao_id,
@@ -694,15 +716,15 @@ def ato_descansar(*, sessao_arg: str | None, como_json: bool) -> int:
     mem = memoria_do_ambiente()
     try:
         reg = mem.ler_sessao(sessao_id)
-    except MemoriaFora as exc:
-        return _recusar_morada_fora("descansar", exc)
+    except (TipoIncompativel, MemoriaFora) as exc:
+        return _recusar_erro_memoria("descansar", exc)
     if reg is None:
         return _recusar_chave_inexistente("descansar", sessao_id)
 
     try:
         mem.apagar(sessao_id)
-    except MemoriaFora as exc:
-        return _recusar_morada_fora("descansar", exc)
+    except (TipoIncompativel, MemoriaFora) as exc:
+        return _recusar_erro_memoria("descansar", exc)
 
     cadeira = str(reg.get("cadeira") or (os.environ.get("PF_CADEIRA") or "").strip())
     sessao_sec = reg.get("sessao") if isinstance(reg.get("sessao"), Mapping) else {}
@@ -715,6 +737,8 @@ def ato_descansar(*, sessao_arg: str | None, como_json: bool) -> int:
     for trab in trabalhos_fita:
         try:
             lousa_trab.apagar_rascunhos_trabalho(trab)
+        except TipoIncompativel as exc:
+            return _recusar_tipo_incompativel("descansar", exc)
         except LousaFora:
             pass
 
