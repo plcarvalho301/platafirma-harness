@@ -8,6 +8,7 @@ from typing import Any
 
 from cliente_io.recusa import Recusa
 
+from ..avisos_desfechos import coletar_apontamentos_desfechos
 from ..tipos import (
     SERVICO_LINT,
     AlvoVerificado,
@@ -167,4 +168,44 @@ def executar_gabarito(
             raise ErroVerificacaoParcial(recusa, _traduzir_itens(exc.vereditos_parciais)) from exc
         raise recusa from exc
 
-    return _traduzir_itens(vereditos_lint)
+    return _juntar_avisos_desfechos(_traduzir_itens(vereditos_lint), alvos)
+
+
+def _juntar_avisos_desfechos(
+    itens: tuple[VereditoItem, ...],
+    alvos: Sequence[AlvoVerificado],
+) -> tuple[VereditoItem, ...]:
+    alvos_por_chave = {a.chave: a for a in alvos}
+    saida: list[VereditoItem] = []
+    for idx, item in enumerate(itens):
+        alvo = alvos_por_chave.get(item.alvo) or (alvos[idx] if idx < len(alvos) else None)
+        if alvo is None:
+            saida.append(item)
+            continue
+        extras = coletar_apontamentos_desfechos(alvo)
+        if not extras:
+            saida.append(item)
+            continue
+        tem_bloq = any(ap.severidade == "bloqueante" for ap in extras)
+        saida.append(
+            VereditoItem(
+                alvo=item.alvo,
+                resultado="nao" if tem_bloq else item.resultado,
+                constatacao="divergente" if tem_bloq else item.constatacao,
+                apontamentos=(*item.apontamentos, *extras),
+                modo=item.modo,
+                quesito=item.quesito,
+                chave=item.chave,
+                motor=item.motor,
+                versao_servico=item.versao_servico,
+                versao_regua=item.versao_regua,
+                nao_julgados=item.nao_julgados,
+                marca_catraca=item.marca_catraca,
+                contexto=item.contexto,
+                metodo=item.metodo,
+                reutilizavel=item.reutilizavel,
+                motivo_sem_reuso=item.motivo_sem_reuso,
+                servido=item.servido,
+            )
+        )
+    return tuple(saida)
