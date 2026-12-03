@@ -1,47 +1,189 @@
 #!/usr/bin/env python3
-# porta-sessao — a fita do Claude Code PORTA o sessao_id em toda chamada.
+# porta-sessao — hook base de sessão: porte de sessao_id, contadores em tokens, deltas e remontagem.
 # capacidade: porte-de-sessao-no-cliente
 # dono: ti
-#
-# FONTE: platafirma-harness/agente/hooks/porta-sessao.py. O posto NAO carrega copia: a mudanca
-# que o faria porta de entrada humana, com o hook no proprio repo, foi revertida em e2ddecb
-# (platafirma-posto, 20/09/2026), e o settings do posto nao registra este script. Se uma copia
-# voltar ao posto, ela e byte a byte desta e `cmp` entre as duas e o aceite. Por isso este
-# arquivo nao depende de nada do host: so stdlib, e todo caminho do host e opcional.
-#
-# Quatro eventos, um script:
-#  - UserPromptSubmit: guarda o contador do turno (T0, T1, ...) e a mensagem do dono,
-#    e marca o turno pendente. NAO imprime nada: o que este evento imprime entra no contexto do
-#    modelo. O PreToolUse seguinte leva `turno` e, na primeira chamada, `turno_texto` a porta.
-#  - PostToolUse em monta_sessao: extrai sessao_id e cadeira do RETORNO e grava por fita do Code.
-#  - PreToolUse nas tools da porta: se a chamada nao traz sessao_id, injeta o
-#    gravado via `updatedInput` (nunca sobrescreve um id que o agente ja pos).
-#  - SessionStart com source compact|resume (ia, 20/09/2026): a compactacao do Code apaga
-#    retorno antigo de tool, e persona e conduta chegam como retorno de `monta_sessao`.
-import json, sys, re, os, time
-from pathlib import Path
-from urllib import error as _url_error, request as _url_request
+"""Hook base de sessão em biblioteca padrão Python (#4632).
 
-DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("TMPDIR") or "/tmp") / "pf-sessao-code"
+Opera sobre os eventos de ciclo de vida do harness (SessionStart, UserPromptSubmit,
+PreToolUse, PostToolUse e PostToolBatch) com falha aberta (500 ms no cabeçalho e na lousa):
+  - suporta a transição aditiva entre `expediente` (abrir/chegar) e `monta_sessao`;
+  - atualiza em silêncio na seção `sessao` os contadores em tokens, giros e erros seguidos;
+  - injeta contexto na fita longa apenas quando há incremento de revisão do roteiro (delta);
+  - remonta pós-compactação via `/sessao/remontar` com orçamento em tokens, sem truncar frases;
+  - não conta nem bloqueia paciência em PreToolUse (trava #4632 / Premissa 2).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib import error as _url_error
+from urllib import request as _url_request
+
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
-# `\\?"` porque o retorno pode chegar como string JSON dentro de JSON (aspas escapadas).
 CADEIRA = re.compile(r'\\?"cadeira\\?"\s*:\s*\\?"([a-z0-9][a-z0-9-]{0,40})\\?"')
-CASA_NOVA = Path(os.environ.get("PF_CASA_RAIZ") or str(Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "casa"))
-TETO_CONTEXTO = 9_500          # o Code corta cada string de hook em 10.000 caracteres
-JANELA_DEDUP_S = 30            # conta + projeto podem declarar o mesmo hook: fala um so
-TETO_TURNO_TEXTO = 16_000      # caracteres da mensagem do dono que o hook entrega a porta
-PRAZO_CABECALHO_S = 0.5        # prazo curto com falha aberta no UserPromptSubmit
-PRAZO_REMONTAGEM_S = 3.0       # prazo de remontagem pós-compactação pela porta
+REVISAO_RE = re.compile(r'\\?"(?:revisao_roteiro|revisao)\\?"\s*:\s*(\d+)')
+
+TETO_CARACTERES_HOOK_CODE = 10_000
+TETO_TOKENS_HOOK_CODE = 2_125  # int((10_000 / 4.0) * 0.85)
+JANELA_DEDUP_S = 30
+TETO_TURNO_TEXTO = 16_000
+PRAZO_CABECALHO_S = 0.5
+PRAZO_LOUSA_S = 0.5
+PRAZO_REMONTAGEM_S = 3.0
 _PREFIXOS_MALOTE = ("malote ", "run_command ")
+_TAIL_TRANSCRIPT_BYTES = 65_536
+_CHAVES_USO_DIRETAS = ("total_tokens", "context_tokens")
+_CHAVES_USO_COMPONENTES = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+_TOOLS_RECONHECIDAS = (
+    "malote",
+    "run_command",
+    "read_file",
+    "ler_arquivo",
+    "write_file",
+    "mesa",
+    "fila",
+    "tarefas",
+    "busca",
+    "descansar",
+    "monta_sessao",
+    "expediente",
+)
 
 
-def _post_porta(caminho: str, payload: dict, *, timeout_s: float) -> dict | None:
-    """Chama rota leve da porta nova em stdlib com falha aberta em erro ou timeout."""
+def _registrar_falha_aberta(onde: str, erro: BaseException) -> None:
+    if os.environ.get("PF_HOOK_DEBUG"):
+        print(f"[porta-sessao] {onde}: {erro!r}", file=sys.stderr)
+
+
+def _dir_estado() -> Path:
+    base = os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("TMPDIR") or tempfile.gettempdir()
+    return Path(base) / "pf-sessao-code"
+
+
+def _casa_nova() -> Path:
+    env_casa = (os.environ.get("PF_CASA_RAIZ") or "").strip()
+    if env_casa:
+        return Path(env_casa)
+    release = Path(os.environ.get("PLATAFIRMA_RELEASE") or "/opt/platafirma/current")
+    return release / "casa"
+
+
+def _carregar_modulos_harness() -> tuple[Any | None, Any | None]:
+    """Importa `tokenizador` e `cliente_io.lousa` de forma opcional (stdlib puro fora do host)."""
+    candidatos = (
+        Path(__file__).resolve().parents[2] / "lib",
+        Path(os.environ.get("PLATAFIRMA_RELEASE") or "/opt/platafirma/current") / "harness" / "lib",
+    )
+    for pasta in candidatos:
+        if pasta.is_dir() and str(pasta) not in sys.path:
+            sys.path.insert(0, str(pasta))
+    mod_tok = None
+    mod_lousa = None
+    try:
+        import tokenizador as _tok
+
+        mod_tok = _tok
+    except (ImportError, OSError, SyntaxError) as erro:
+        _registrar_falha_aberta("import tokenizador", erro)
+    try:
+        from cliente_io import lousa as _lousa
+
+        mod_lousa = _lousa
+    except (ImportError, OSError, SyntaxError) as erro:
+        _registrar_falha_aberta("import lousa", erro)
+    return mod_tok, mod_lousa
+
+
+def _int_nao_negativo(valor: Any) -> int | None:
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        return None
+    return valor
+
+
+def _extrair_uso_api_stdlib(uso_api: Any) -> int | None:
+    if isinstance(uso_api, int) and not isinstance(uso_api, bool) and uso_api >= 0:
+        return uso_api
+    if not isinstance(uso_api, Mapping):
+        return None
+    for chave in _CHAVES_USO_DIRETAS:
+        if chave in uso_api and uso_api[chave] is not None:
+            return _int_nao_negativo(uso_api[chave])
+    soma = 0
+    achou = False
+    for chave in _CHAVES_USO_COMPONENTES:
+        if chave in uso_api and uso_api[chave] is not None:
+            val = _int_nao_negativo(uso_api[chave])
+            if val is None:
+                return None
+            soma += val
+            achou = True
+    return soma if achou else None
+
+
+def _medir_tokens(texto: str, *, uso_api: Any = None) -> tuple[int, str]:
+    mod_tok, _ = _carregar_modulos_harness()
+    if mod_tok is not None:
+        try:
+            med = mod_tok.medir_tokens(texto, uso_api=uso_api)
+            return int(med.tokens), str(med.origem)
+        except (AttributeError, TypeError, ValueError, OSError) as erro:
+            _registrar_falha_aberta("medir_tokens", erro)
+    tokens_api = _extrair_uso_api_stdlib(uso_api)
+    if tokens_api is not None:
+        return tokens_api, "api"
+    est = (len(texto.encode("utf-8")) + 3) // 4 if texto else 0
+    return est, "estimativa_bytes"
+
+
+def _cabe_no_orcamento(texto: str, teto_tokens: int, teto_caracteres: int) -> bool:
+    if len(texto) > teto_caracteres:
+        return False
+    tokens, _ = _medir_tokens(texto)
+    return tokens <= teto_tokens
+
+
+def _abrir_lousa_curta() -> tuple[Any | None, tuple[type[BaseException], ...]]:
+    _, mod_lousa = _carregar_modulos_harness()
+    if mod_lousa is None:
+        return None, (OSError, ValueError, KeyError, TypeError)
+    erros: tuple[type[BaseException], ...] = (
+        mod_lousa.Fora,
+        mod_lousa.TipoIncompativel,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+    )
+    try:
+        fix = (os.environ.get("PF_VALKEY_FIXTURE") or "").strip()
+        cliente = mod_lousa.LousaFixtura(fix) if fix else mod_lousa.Lousa(espera_s=PRAZO_LOUSA_S)
+    except erros as erro:
+        _registrar_falha_aberta("abrir_lousa", erro)
+        return None, erros
+    return cliente, erros
+
+
+def _post_porta(caminho: str, payload: Mapping[str, Any], *, timeout_s: float) -> dict[str, Any] | None:
+    """Chama rota leve da porta em stdlib com falha aberta em erro ou timeout."""
     base = (os.environ.get("PF_PORTA_URL") or "").strip().rstrip("/")
     if not base:
         return None
-    corpo = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    corpo = json.dumps(dict(payload), ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     token = (os.environ.get("PF_PORTA_TOKEN") or "").strip()
     if token:
@@ -52,68 +194,58 @@ def _post_porta(caminho: str, payload: dict, *, timeout_s: float) -> dict | None
             bruto = resp.read().decode("utf-8", errors="replace").strip()
             dado = json.loads(bruto) if bruto else {}
             return dado if isinstance(dado, dict) else None
-    except (_url_error.URLError, TimeoutError, OSError, ValueError):
+    except (_url_error.URLError, TimeoutError, OSError, ValueError) as erro:
+        _registrar_falha_aberta(f"post {caminho}", erro)
         return None
 
-
-def pedir_cabecalho(sid_code: str, turno: str) -> str | None:
-    """Pede o cabeçalho do turno à porta nova com prazo curto (500 ms) e falha aberta."""
-    sid = le(sid_code)
-    if not sid:
-        return None
-    try:
-        prazo = float(os.environ.get("PF_CABECALHO_PRAZO_S") or PRAZO_CABECALHO_S)
-    except ValueError:
-        prazo = PRAZO_CABECALHO_S
-    resp = _post_porta("/turno/cabecalho", {"sessao_id": sid, "turno": turno}, timeout_s=prazo)
-    if not resp or not resp.get("ok"):
-        return None
-    cab = resp.get("cabecalho")
-    return str(cab).strip() if isinstance(cab, str) and cab.strip() else None
 
 def arquivo(sid_code: str, sufixo: str = "sid") -> Path:
     seguro = re.sub(r"[^0-9a-zA-Z_-]", "_", sid_code or "sem")
-    return DIR / f"{seguro}.{sufixo}"
+    return _dir_estado() / f"{seguro}.{sufixo}"
 
-def le(sid_code, sufixo="sid"):
+
+def le(sid_code: str, sufixo: str = "sid") -> str | None:
     try:
         return arquivo(sid_code, sufixo).read_text(encoding="utf-8", errors="replace").strip() or None
-    except Exception:
+    except OSError as erro:
+        _registrar_falha_aberta(f"le {sufixo}", erro)
         return None
 
-def grava(sid_code, valor, sufixo="sid"):
-    """Arquivo 0600 numa pasta 0700: a mensagem do dono fica em disco ate a proxima."""
+
+def grava(sid_code: str, valor: str, sufixo: str = "sid") -> None:
+    """Arquivo 0600 numa pasta 0700: estado efêmero do cliente local."""
     try:
-        DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        pasta = _dir_estado()
+        pasta.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
-            os.chmod(DIR, 0o700)
-        except OSError:
-            pass                           # pasta de outro dono: segue com o que ha
+            os.chmod(pasta, 0o700)
+        except OSError as erro:
+            _registrar_falha_aberta("chmod dir", erro)
         alvo = arquivo(sid_code, sufixo)
         fd = os.open(str(alvo), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(valor)
-        os.chmod(alvo, 0o600)              # arquivo que ja existia com outro modo
-    except Exception as e:
+        os.chmod(alvo, 0o600)
+    except OSError as e:
         print(f"[porta-sessao] grava falhou: {e!r}", file=sys.stderr)
 
-def apaga(sid_code, sufixo):
+
+def apaga(sid_code: str, sufixo: str) -> None:
     try:
         arquivo(sid_code, sufixo).unlink()
-    except Exception:
-        pass
+    except OSError as erro:
+        _registrar_falha_aberta(f"apaga {sufixo}", erro)
+
 
 def proximo_turno(sid_code: str) -> str:
-    """O contador do turno: T0 na primeira mensagem do dono da fita, T1 na segunda, e assim por diante."""
     m = re.fullmatch(r"T(\d+)", le(sid_code, "turno") or "")
     return f"T{int(m.group(1)) + 1}" if m else "T0"
 
-def com_turno(sid_code: str, ti: dict) -> dict:
-    """Poe `turno` na chamada da porta e, na primeira depois da mensagem do dono, `turno_texto` e
-    limpa o pendente. Chamada que ja traz `turno` segue como veio. Sem mensagem guardada, nada."""
+
+def com_turno(sid_code: str, ti: Mapping[str, Any]) -> dict[str, Any]:
     turno = le(sid_code, "turno")
     if not turno or ti.get("turno"):
-        return ti
+        return dict(ti)
     novo = dict(ti, turno=turno)
     if le(sid_code, "pendente"):
         texto = le(sid_code, "texto")
@@ -122,216 +254,499 @@ def com_turno(sid_code: str, ti: dict) -> dict:
         apaga(sid_code, "pendente")
     return novo
 
+
 def _da_casa_nova(*partes: str) -> str | None:
     try:
-        return CASA_NOVA.joinpath(*partes).read_text(
-            encoding="utf-8", errors="replace").strip() or None
-    except Exception:
+        return _casa_nova().joinpath(*partes).read_text(encoding="utf-8", errors="replace").strip() or None
+    except OSError as erro:
+        _registrar_falha_aberta("casa_nova", erro)
         return None
 
+
 def _do_projeto(*partes: str) -> str | None:
-    """Copia local do posto (quando fora do host). `CLAUDE_PROJECT_DIR` vem do Code."""
     raiz = os.environ.get("CLAUDE_PROJECT_DIR")
     if not raiz:
         return None
     try:
-        return Path(raiz).joinpath(*partes).read_text(
-            encoding="utf-8", errors="replace").strip() or None
-    except Exception:
+        return Path(raiz).joinpath(*partes).read_text(encoding="utf-8", errors="replace").strip() or None
+    except OSError as erro:
+        _registrar_falha_aberta("projeto", erro)
         return None
+
 
 def persona_publicada(cadeira: str) -> str | None:
     if not SLUG.match(cadeira or ""):
         return None
     return _da_casa_nova("instancias", "persona", f"{cadeira}.md") or _do_projeto("abertura", cadeira, "persona.md")
 
+
 def conduta_importada() -> bool:
-    """A conduta chega pelo arranque do posto ou da casa nova."""
     return (_da_casa_nova("instancias", "cultura", "da-casa.md") or _do_projeto("AGENTS.md")) is not None
 
+
 def primeiro_a_falar(sid_code: str, origem: str) -> bool:
-    """O mesmo hook pode estar declarado na conta e no projeto (posto aberto no host): os
-    dois disparam juntos. Quem cria o marcador da janela fala; o outro se cala."""
     try:
-        DIR.mkdir(parents=True, exist_ok=True)
+        _dir_estado().mkdir(parents=True, exist_ok=True)
         balde = int(time.time() // JANELA_DEDUP_S)
         if arquivo(sid_code, f"{origem}-{balde - 1}.dito").exists():
-            return False                   # o par disparou na virada do balde
+            return False
         marca = arquivo(sid_code, f"{origem}-{balde}.dito")
         os.close(os.open(str(marca), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         return True
     except FileExistsError:
         return False
-    except Exception:
-        return True                        # na duvida, fala: repetir custa menos que calar
+    except OSError as erro:
+        _registrar_falha_aberta("primeiro_a_falar", erro)
+        return True
+
+
+def _revisao_local(chave: str) -> int:
+    bruto = le(chave, "rev")
+    if bruto and bruto.isdigit():
+        return int(bruto)
+    return 0
+
+
+def _registrar_revisao_entregue(chave: str, sid: str | None, revisao: int) -> None:
+    if revisao > 0:
+        grava(chave, str(revisao), "rev")
+    if not sid or revisao <= 0:
+        return
+    lousa, erros = _abrir_lousa_curta()
+    if lousa is None:
+        return
+    try:
+        lousa.atualizar_sessao(sid, cursores={"revisao_roteiro_entregue": revisao})
+    except erros as erro:
+        _registrar_falha_aberta("registrar_revisao_entregue", erro)
+
+
+def _formatar_delta_roteiro(rot: Any) -> str | None:
+    delta = getattr(rot, "ultimo_delta", None)
+    if isinstance(delta, Mapping) and delta.get("conteudo_delta"):
+        return str(delta["conteudo_delta"]).strip() or None
+    partes: list[str] = [f"[delta roteiro rev {rot.revisao}]"]
+    if isinstance(delta, Mapping):
+        for campo in ("chapeu", "postura_suspensa_por", "ordem_ativa", "postura", "cenario"):
+            if campo in delta:
+                partes.append(f"{campo}: {delta[campo]}")
+    elif getattr(rot, "chapeu", None):
+        partes.append(f"chapeu: {rot.chapeu}")
+    return " · ".join(partes) if len(partes) > 1 else None
+
+
+def _consultar_delta_lousa(chave: str, sid: str, revisao_entregue: int) -> str | None:
+    lousa, erros = _abrir_lousa_curta()
+    if lousa is None:
+        return None
+    try:
+        rot = lousa.ler_roteiro(sid)
+    except erros as erro:
+        _registrar_falha_aberta("consultar_delta_lousa", erro)
+        return None
+    if rot is None or int(rot.revisao) <= revisao_entregue:
+        return None
+    texto = _formatar_delta_roteiro(rot)
+    if texto:
+        _registrar_revisao_entregue(chave, sid, int(rot.revisao))
+    return texto
+
+
+def _extrair_delta_resposta_porta(
+    resp: Mapping[str, Any], revisao_entregue: int
+) -> tuple[str | None, int]:
+    rev_resp = _int_nao_negativo(resp.get("revisao_roteiro") or resp.get("revisao")) or 0
+    mudou = bool(resp.get("mudou")) or (rev_resp > revisao_entregue)
+    if not mudou:
+        return None, revisao_entregue
+    texto = resp.get("delta") or resp.get("cabecalho")
+    if isinstance(texto, str) and texto.strip():
+        return texto.strip(), max(rev_resp, revisao_entregue + 1)
+    return None, revisao_entregue
+
+
+def pedir_delta_cabecalho(chave: str, turno: str) -> str | None:
+    """Consulta delta de mudança de revisão via `/turno/cabecalho` ou lousa (500 ms, falha aberta)."""
+    sid = le(chave)
+    if not sid:
+        return None
+    rev_entregue = _revisao_local(chave)
+    try:
+        prazo = float(os.environ.get("PF_CABECALHO_PRAZO_S") or PRAZO_CABECALHO_S)
+    except ValueError:
+        prazo = PRAZO_CABECALHO_S
+    resp = _post_porta(
+        "/turno/cabecalho",
+        {"sessao_id": sid, "turno": turno, "revisao_entregue": rev_entregue},
+        timeout_s=prazo,
+    )
+    if resp and resp.get("ok"):
+        texto, nova_rev = _extrair_delta_resposta_porta(resp, rev_entregue)
+        if texto:
+            _registrar_revisao_entregue(chave, sid, nova_rev)
+            return texto
+        return None
+    return _consultar_delta_lousa(chave, sid, rev_entregue)
+
+
+def _extrair_uso_de_objeto(obj: Any) -> Mapping[str, Any] | int | None:
+    if not isinstance(obj, Mapping):
+        return None
+    for chave in ("usage", "token_usage"):
+        if obj.get(chave) is not None:
+            val = obj[chave]
+            if isinstance(val, (Mapping, int)) and not isinstance(val, bool):
+                return val
+    msg = obj.get("message")
+    if isinstance(msg, Mapping) and isinstance(msg.get("usage"), Mapping):
+        return msg["usage"]
+    if any(k in obj for k in (*_CHAVES_USO_DIRETAS, *_CHAVES_USO_COMPONENTES)):
+        return obj
+    return None
+
+
+def _ler_uso_do_transcript(caminho: str | None) -> Mapping[str, Any] | int | None:
+    if not caminho:
+        return None
+    arq = Path(caminho)
+    if not arq.is_file():
+        return None
+    try:
+        tam = arq.stat().st_size
+        with arq.open("rb") as f:
+            if tam > _TAIL_TRANSCRIPT_BYTES:
+                f.seek(tam - _TAIL_TRANSCRIPT_BYTES)
+            linhas = f.read().decode("utf-8", errors="replace").splitlines()
+    except OSError as erro:
+        _registrar_falha_aberta("ler_transcript", erro)
+        return None
+    for linha in reversed(linhas):
+        s = linha.strip()
+        if not s.startswith("{"):
+            continue
+        try:
+            dado = json.loads(s)
+        except ValueError:
+            continue
+        uso = _extrair_uso_de_objeto(dado)
+        if uso is not None:
+            return uso
+    return None
+
+
+def _detectar_erro_tool(ev: Mapping[str, Any]) -> bool:
+    if ev.get("is_error") or ev.get("error"):
+        return True
+    resp = ev.get("tool_response") or ev.get("toolResponse")
+    if isinstance(resp, Mapping):
+        ec = resp.get("exit_code")
+        return isinstance(ec, int) and ec != 0
+    return False
+
+
+def _atualizar_contadores_sessao(chave: str, ev: Mapping[str, Any]) -> None:
+    """Atualiza em silêncio giros, erros_seguidos e tokens_acumulados na seção `sessao`."""
+    sid = le(chave)
+    if not sid:
+        return
+    lousa, erros = _abrir_lousa_curta()
+    if lousa is None:
+        return
+    uso_api = _extrair_uso_de_objeto(ev) or _ler_uso_do_transcript(
+        ev.get("transcript_path") or ev.get("transcriptPath")
+    )
+    resp_bruto = ev.get("tool_response") or ev.get("toolResponse") or ""
+    texto_resp = resp_bruto if isinstance(resp_bruto, str) else json.dumps(resp_bruto, ensure_ascii=False)
+    tokens, origem = _medir_tokens(texto_resp, uso_api=uso_api)
+    teve_erro = _detectar_erro_tool(ev)
+    try:
+        sec = lousa.ler_secao_sessao(sid)
+        if sec is None:
+            return
+        cont = dict(sec.contadores)
+        giros = int(cont.get("giros") or 0) + 1
+        erros_seg = (int(cont.get("erros_seguidos") or 0) + 1) if teve_erro else 0
+        tok_prev = int(cont.get("tokens_acumulados") or 0)
+        tok_novo = max(tok_prev, tokens) if origem == "api" else (tok_prev + tokens)
+        lousa.atualizar_sessao(
+            sid,
+            contadores={
+                "giros": giros,
+                "erros_seguidos": erros_seg,
+                "tokens_acumulados": tok_novo,
+                "origem_tokens": origem,
+            },
+        )
+    except erros as erro:
+        _registrar_falha_aberta("atualizar_contadores", erro)
+
+
+def _marcar_pos_compactacao(sid: str | None) -> None:
+    if not sid:
+        return
+    lousa, erros = _abrir_lousa_curta()
+    if lousa is None:
+        return
+    try:
+        lousa.atualizar_sessao(
+            sid,
+            cursores={"pos_compactacao_em": datetime.now(timezone.utc).isoformat()},
+        )
+    except erros as erro:
+        _registrar_falha_aberta("marcar_pos_compactacao", erro)
+
 
 def contexto_de_retomada(sid_code: str, origem: str) -> str | None:
-    """O que volta a janela depois de compactar ou retomar via rota `/sessao/remontar` da porta."""
+    """Remonta contexto após compactação via `/sessao/remontar` em tokens sem truncar texto no meio."""
     cadeira, sid = le(sid_code, "cadeira"), le(sid_code)
     if not cadeira and not sid:
         return None
+    _marcar_pos_compactacao(sid)
     resp = _post_porta(
         "/sessao/remontar",
-        {"sessao_id": sid or "", "cadeira": cadeira or ""},
+        {
+            "sessao_id": sid or "",
+            "cadeira": cadeira or "",
+            "teto_tokens": TETO_TOKENS_HOOK_CODE,
+            "teto_caracteres": TETO_CARACTERES_HOOK_CODE,
+        },
         timeout_s=PRAZO_REMONTAGEM_S,
     )
     if resp and resp.get("ok") and isinstance(resp.get("texto"), str) and resp["texto"].strip():
-        texto = resp["texto"].strip()
-        if len(texto) > TETO_CONTEXTO:
-            texto = texto[:TETO_CONTEXTO]
-        return texto
+        rev = _int_nao_negativo(resp.get("revisao_roteiro") or resp.get("revisao")) or 0
+        if rev > 0:
+            _registrar_revisao_entregue(sid_code, sid, rev)
+        return resp["texto"].strip()
     if not cadeira:
         return None
     oque = "compactou" if origem == "compact" else "foi retomada"
-    chamada = f"monta_sessao(cadeira=\"{cadeira}\"" + (f", sessao_id=\"{sid}\"" if sid else "") + ")"
-    cab = (f"[porta-sessao] A fita {oque}. Retorno antigo de tool pode ter saido da janela. "
-           f"Voce segue sendo a cadeira `{cadeira}`" + (f", sessao `{sid}`" if sid else "") + ".\n"
-           f"Se a remontagem pela porta nao chegou, reabra com {chamada}.\n")
+    chamada = (
+        f'expediente(ato="ler", sessao_id="{sid}")'
+        if sid
+        else f'expediente(ato="abrir", cadeira="{cadeira}")'
+    )
+    cab = (
+        f"[porta-sessao] A fita {oque}. Retorno antigo de tool pode ter saído da janela. "
+        f"Você segue na cadeira `{cadeira}`" + (f", sessão `{sid}`" if sid else "") + ".\n"
+        f"Se a remontagem pela porta não chegou, recupere com {chamada}.\n"
+    )
     persona = persona_publicada(cadeira)
-    corpo = cab + ("\n" + persona if persona else "")
-    if len(corpo) > TETO_CONTEXTO:
-        corpo = corpo[:TETO_CONTEXTO]
-    return corpo
+    if persona:
+        candidato = f"{cab}\n{persona}"
+        if _cabe_no_orcamento(candidato, TETO_TOKENS_HOOK_CODE, TETO_CARACTERES_HOOK_CODE):
+            return candidato
+    return cab
+
 
 def _base(tool: str) -> str:
     return tool.rsplit("__", 1)[-1]
 
-def _com_origem(args, origem: str) -> list:
-    args = list(args or [])
-    if any(str(a) == "--origem" or str(a).startswith("--origem=") for a in args):
-        return args                        # o que o agente ja pos vale
-    return args + ["--origem", origem]
+
+def _eh_abertura_sessao_tool(tool: str, ti: Mapping[str, Any] | None) -> bool:
+    base = _base(tool)
+    if base == "monta_sessao":
+        return True
+    if base != "expediente" or not isinstance(ti, Mapping):
+        return False
+    ato = str(ti.get("ato") or "").strip().lower()
+    if ato in ("abrir", "chegar"):
+        return True
+    args = ti.get("args")
+    return not ato and isinstance(args, list) and bool(args) and str(args[0]).strip().lower() in ("abrir", "chegar")
+
+
+def _tool_da_porta(tool: str) -> bool:
+    if "claudinho-mcp" in tool or "platafirma-ops" in tool:
+        return True
+    return any(tool.endswith(nome) for nome in _TOOLS_RECONHECIDAS)
+
+
+def _com_origem(args: Any, origem: str) -> list[Any]:
+    lista = list(args or [])
+    if any(str(a) == "--origem" or str(a).startswith("--origem=") for a in lista):
+        return lista
+    return [*lista, "--origem", origem]
+
 
 def _normaliza_texto_malote(texto: str) -> str:
     s = texto.lstrip()
     for pref in _PREFIXOS_MALOTE:
         if s.startswith(pref):
-            return s[len(pref):].lstrip()
+            return s[len(pref) :].lstrip()
     return s
 
-def _eh_abertura_sessao_dict(x: dict) -> bool:
+
+def _eh_abertura_sessao_dict(x: Mapping[str, Any]) -> bool:
     verbo = str(x.get("verbo") or "").strip()
     ato = str(x.get("ato") or "").strip()
     args = x.get("args")
+    primeiro_eh_abrir = isinstance(args, list) and bool(args) and str(args[0]) == "abrir"
     if verbo == "sessao":
-        if ato == "abrir":
-            return True
-        if not ato and isinstance(args, list) and args and str(args[0]) == "abrir":
-            return True
-    if verbo in ("malote", "run_command") and ato == "sessao":
-        if isinstance(args, list) and args and str(args[0]) == "abrir":
-            return True
-    return False
+        return ato == "abrir" or (not ato and primeiro_eh_abrir)
+    return verbo in ("malote", "run_command") and ato == "sessao" and primeiro_eh_abrir
 
-def liga_origem(tool: str, ti: dict, origem: str) -> dict:
-    """Sub-agente abrindo a PROPRIA sessao: `sessao abrir ... --origem <sessao do orquestrador>`.
-    Posto aqui para a linhagem nao depender de o modelo lembrar.
-    So toca abertura de sessao; o resto da chamada segue como veio."""
+
+def _reescrever_item_malote(x: Any, origem: str) -> Any:
+    if isinstance(x, str):
+        norm = _normaliza_texto_malote(x)
+        if norm.startswith("sessao abrir") and "--origem" not in x:
+            return f"{x} --origem {origem}"
+        return x
+    if isinstance(x, dict) and _eh_abertura_sessao_dict(x):
+        return dict(x, args=_com_origem(x.get("args"), origem))
+    return x
+
+
+def liga_origem(tool: str, ti: Mapping[str, Any], origem: str) -> dict[str, Any]:
+    """Sub-agente abrindo a própria sessão recebe `--origem <sessao do orquestrador>`."""
     novo = dict(ti)
     base = _base(tool)
     if base == "sessao":
         if novo.get("ato") == "abrir":
             novo["args"] = _com_origem(novo.get("args"), origem)
         if isinstance(novo.get("lote"), list):
-            novo["lote"] = [dict(i, args=_com_origem(i.get("args"), origem))
-                            if isinstance(i, dict) and i.get("ato") == "abrir" else i
-                            for i in novo["lote"]]
-    elif base in ("malote", "run_command"):            # run_command: apelido de malote (#3270)
-        def item(x):
-            if isinstance(x, str):
-                norm = _normaliza_texto_malote(x)
-                if norm.startswith("sessao abrir") and "--origem" not in x:
-                    return f"{x} --origem {origem}"
-                return x
-            if isinstance(x, dict) and _eh_abertura_sessao_dict(x):
-                return dict(x, args=_com_origem(x.get("args"), origem))
-            return x
-        if isinstance(novo.get("itens"), list):
-            novo["itens"] = [item(x) for x in novo["itens"]]
-        if isinstance(novo.get("commands"), list):
-            novo["commands"] = [item(x) for x in novo["commands"]]
+            novo["lote"] = [
+                dict(i, args=_com_origem(i.get("args"), origem))
+                if isinstance(i, dict) and i.get("ato") == "abrir"
+                else i
+                for i in novo["lote"]
+            ]
+    elif base in ("malote", "run_command"):
+        for chave_lista in ("itens", "commands"):
+            if isinstance(novo.get(chave_lista), list):
+                novo[chave_lista] = [_reescrever_item_malote(x, origem) for x in novo[chave_lista]]
         if isinstance(novo.get("command"), str):
-            novo["command"] = item(novo["command"])
+            novo["command"] = _reescrever_item_malote(novo["command"], origem)
     return novo
 
-def main():
+
+def _capturar_abertura(chave: str, ev: Mapping[str, Any]) -> None:
+    resp = ev.get("tool_response") or ev.get("toolResponse") or ""
+    texto = resp if isinstance(resp, str) else json.dumps(resp, ensure_ascii=False)
+    m = re.search(r'"sessao_id"\s*:\s*"(' + UUID.pattern + r')"', texto) or UUID.search(texto)
+    if m:
+        grava(chave, m.group(1) if m.lastindex else m.group(0))
+    c = CADEIRA.search(texto)
+    if c:
+        grava(chave, c.group(1), "cadeira")
+    r = REVISAO_RE.search(texto)
+    rev = int(r.group(1)) if r else 1
+    grava(chave, str(rev), "rev")
+
+
+def _tratar_session_start(sid_code: str, ev: Mapping[str, Any]) -> None:
+    origem = str(ev.get("source") or "")
+    if origem not in ("compact", "resume"):
+        return
+    ctx = contexto_de_retomada(sid_code, origem)
+    if ctx and primeiro_a_falar(sid_code, origem):
+        print(
+            json.dumps(
+                {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}},
+                ensure_ascii=False,
+            )
+        )
+
+
+def _tratar_user_prompt(sid_code: str, agente: Any, ev: Mapping[str, Any]) -> None:
+    prompt = ev.get("prompt")
+    if agente or not isinstance(prompt, str) or not prompt.strip():
+        return
+    turno = proximo_turno(sid_code)
+    grava(sid_code, turno, "turno")
+    grava(sid_code, prompt, "texto")
+    grava(sid_code, "1", "pendente")
+    delta = pedir_delta_cabecalho(sid_code, turno)
+    if delta:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit",
+                        "additionalContext": delta,
+                    }
+                },
+                ensure_ascii=False,
+            )
+        )
+
+
+def _tratar_post_tool_batch(chave: str, sid_code: str, ev: Mapping[str, Any]) -> None:
+    _atualizar_contadores_sessao(chave, ev)
+    turno = le(sid_code, "turno") or "T0"
+    delta = pedir_delta_cabecalho(chave, turno)
+    if delta:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PostToolBatch",
+                        "additionalContext": delta,
+                    }
+                },
+                ensure_ascii=False,
+            )
+        )
+
+
+def _tratar_pre_tool(chave: str, sid_code: str, agente: Any, tool: str, ev: Mapping[str, Any]) -> None:
+    ti = ev.get("tool_input") or ev.get("toolInput") or {}
+    if not isinstance(ti, dict):
+        return
+    novo = dict(ti)
+    if agente:
+        origem = le(sid_code)
+        if origem:
+            novo = liga_origem(tool, novo, origem)
+    if not novo.get("sessao_id") and not _eh_abertura_sessao_tool(tool, novo):
+        sid = (le(chave) if agente else None) or le(sid_code)
+        if sid:
+            novo["sessao_id"] = sid
+    if not agente:
+        novo = com_turno(sid_code, novo)
+    if novo == ti:
+        return
+    out: dict[str, Any] = {"hookEventName": "PreToolUse", "updatedInput": novo}
+    if ev.get("permission_mode") != "plan":
+        out["permissionDecision"] = "allow"
+    print(json.dumps({"hookSpecificOutput": out}))
+
+
+def _ler_evento_stdin() -> Mapping[str, Any] | None:
     try:
         ev = json.load(sys.stdin)
-    except Exception:
-        sys.exit(0)                        # entrada ma: nao atrapalha a fita
-    evento = ev.get("hook_event_name") or ev.get("hookEventName") or ""
-    tool = ev.get("tool_name") or ev.get("toolName") or ""
-    sid_code = ev.get("session_id") or ev.get("sessionId") or "sem"
+    except (ValueError, OSError) as erro:
+        _registrar_falha_aberta("stdin", erro)
+        return None
+    return ev if isinstance(ev, Mapping) else None
+
+
+def main() -> None:
+    ev = _ler_evento_stdin()
+    if ev is None:
+        sys.exit(0)
+
+    evento = str(ev.get("hook_event_name") or ev.get("hookEventName") or "")
+    tool = str(ev.get("tool_name") or ev.get("toolName") or "")
+    sid_code = str(ev.get("session_id") or ev.get("sessionId") or "sem")
     agente = ev.get("agent_id") or ev.get("agentId")
     chave = f"{sid_code}__{agente}" if agente else sid_code
 
     if evento == "SessionStart":
-        origem = ev.get("source") or ""
-        if origem not in ("compact", "resume"):
-            sys.exit(0)                    # startup/clear: quem abre e o monta_sessao
-        ctx = contexto_de_retomada(sid_code, origem)
-        if ctx and primeiro_a_falar(sid_code, origem):
-            print(json.dumps({"hookSpecificOutput": {
-                "hookEventName": "SessionStart", "additionalContext": ctx}}, ensure_ascii=False))
-        sys.exit(0)
-
-    if evento == "UserPromptSubmit":
-        prompt = ev.get("prompt")
-        if not agente and isinstance(prompt, str) and prompt.strip():
-            turno = proximo_turno(sid_code)
-            grava(sid_code, turno, "turno")
-            grava(sid_code, prompt, "texto")
-            grava(sid_code, "1", "pendente")
-            cab = pedir_cabecalho(sid_code, turno)
-            if cab:
-                print(json.dumps({
-                    "hookSpecificOutput": {
-                        "hookEventName": "UserPromptSubmit",
-                        "additionalContext": cab,
-                    }
-                }, ensure_ascii=False))
-        sys.exit(0)
-
-    if not (tool.endswith("malote") or tool.endswith("run_command") or tool.endswith("read_file") or tool.endswith("ler_arquivo") or
-            tool.endswith("write_file") or tool.endswith("mesa") or tool.endswith("fila") or
-            tool.endswith("tarefas") or tool.endswith("busca") or tool.endswith("descansar") or
-            tool.endswith("monta_sessao") or ("claudinho-mcp" in tool) or ("platafirma-ops" in tool)):
-        sys.exit(0)
-
-    if evento == "PostToolUse" and tool.endswith("monta_sessao"):
-        resp = ev.get("tool_response") or ev.get("toolResponse") or ""
-        texto = resp if isinstance(resp, str) else json.dumps(resp, ensure_ascii=False)
-        m = re.search(r'"sessao_id"\s*:\s*"(' + UUID.pattern + r')"', texto) or UUID.search(texto)
-        if m:
-            grava(chave, m.group(1) if m.lastindex else m.group(0))
-        c = CADEIRA.search(texto)
-        if c:
-            grava(chave, c.group(1), "cadeira")
-        sys.exit(0)
-
-    if evento == "PreToolUse":
-        ti = ev.get("tool_input") or ev.get("toolInput") or {}
-        if not isinstance(ti, dict):
-            sys.exit(0)
-        novo = dict(ti)
-        if agente:                         # sub-agente abrindo a propria sessao: liga a do orquestrador
-            origem = le(sid_code)
-            if origem:
-                novo = liga_origem(tool, novo, origem)
-        if not novo.get("sessao_id") and not tool.endswith("monta_sessao"):
-            sid = (le(chave) if agente else None) or le(sid_code)
-            if sid:
-                novo["sessao_id"] = sid
-        if not agente:                     # sub-agente nao recebe o turno do orquestrador (#3356)
-            novo = com_turno(sid_code, novo)
-        if novo == ti:
-            sys.exit(0)                    # o agente ja portou — respeita
-        out = {"hookEventName": "PreToolUse", "updatedInput": novo}
-        if ev.get("permission_mode") != "plan":
-            out["permissionDecision"] = "allow"
-        print(json.dumps({"hookSpecificOutput": out}))
-        sys.exit(0)
+        _tratar_session_start(sid_code, ev)
+    elif evento == "UserPromptSubmit":
+        _tratar_user_prompt(sid_code, agente, ev)
+    elif evento == "PostToolBatch":
+        _tratar_post_tool_batch(chave, sid_code, ev)
+    elif evento == "PostToolUse":
+        ti = ev.get("tool_input") or ev.get("toolInput")
+        if _eh_abertura_sessao_tool(tool, ti if isinstance(ti, Mapping) else None):
+            _capturar_abertura(chave, ev)
+        _atualizar_contadores_sessao(chave, ev)
+    elif evento == "PreToolUse" and _tool_da_porta(tool):
+        _tratar_pre_tool(chave, sid_code, agente, tool, ev)
     sys.exit(0)
+
 
 if __name__ == "__main__":
     main()
