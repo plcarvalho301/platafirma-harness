@@ -356,3 +356,38 @@ codigos:
     regra: O avanço na main ocorreu, mas a gravação ou limpeza posterior foi interrompida.
     cura: Repita o mesmo dev mesclar com --pedido para convergir sem novo push.
     proximo: "dev mesclar bancada <repositorio> <card>"
+  - codigo: teste-proibido-em-story
+    saida: 4
+    regra: É proibido criar, alterar, remover ou renomear testes, listas de portão ou configs de runner fora de branch de teste aprovada.
+    cura: Remova as alterações de teste/portão da branch de story.
+    proximo: "dev estado bancada"
+  - codigo: testes-suspensos
+    saida: 4
+    regra: A criação de testes está suspensa por decisão do dono até liberação expressa no host.
+    cura: Trabalhe sem criar testes até liberação do dono.
+    proximo: "dev estado bancada"
+  - codigo: aprovacao-dono-ausente
+    saida: 4
+    regra: Branch de teste exige selo individual de aprovação explícita do dono no host.
+    cura: Aguarde o dono gravar o selo do card vinculado a uma story entregue.
+    proximo: "dev estado bancada"
+  - codigo: aprovacao-dono-invalida
+    saida: 4
+    regra: O selo do dono no host precisa pertencer a root sem escrita de grupo/outros e declarar card, story_pronta e dono.
+    cura: Solicite ao dono a gravação válida do selo no host.
+    proximo: "dev estado bancada"
+  - codigo: story-nao-pronta-para-teste
+    saida: 4
+    regra: Nenhum teste novo pode ser criado sem a story de código vinculada em estado entregue.
+    cura: Conclua e entregue a story de código antes de operar a branch de teste.
+    proximo: "dev estado bancada"
+  - codigo: modo-bancada-divergente
+    saida: 4
+    regra: A bancada já está aberta em outro modo (story vs teste) e não pode ser reaberta com flag divergente.
+    cura: Feche ou descarte a bancada aberta antes de trocar de modo.
+    proximo: "dev estado bancada"
+  - codigo: ramo-destino-divergente
+    saida: 4
+    regra: Em repositório de código, dev empurrar só pode publicar no próprio ramo da bancada.
+    cura: Empurre sem sobrescrever o ramo de destino.
+    proximo: "dev estado bancada"

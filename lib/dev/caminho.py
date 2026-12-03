@@ -29,7 +29,7 @@ from .portas import (
     MainAndou,
     Passes,
 )
-from .trava_testes import parsear_name_status, validar_mudancas_ramo
+from .trava_testes import exigir_diff_ok, validar_mudancas_ramo
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +139,14 @@ class ServicoCaminho:
             )
         sha_cand = self.bancada._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
         ponta_main = self.bancada._git_cmd(wt, ["rev-parse", "origin/main"]).stdout.strip()
+        _, ramo, _, _ = self.bancada._info_bancada(wt)
+        ns = self.bancada._git_cmd(wt, ["diff", "--name-status", f"{ponta_main}..{sha_cand}"])
+        validar_mudancas_ramo(
+            ramo,
+            exigir_diff_ok(ns, "sincronizar", f"{repositorio} {card}"),
+            "sincronizar",
+            card=_limpar_card(card),
+        )
         return ResultadoOperacao(
             primeira_linha=sha_cand,
             linhas=(f"base_main: {ponta_main}",),
@@ -196,6 +204,14 @@ class ServicoCaminho:
             )
 
         sha_cand = self.bancada._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
+        _, ramo, _, _ = self.bancada._info_bancada(wt)
+        ns = self.bancada._git_cmd(wt, ["diff", "--name-status", f"{ponta_main}..{sha_cand}"])
+        validar_mudancas_ramo(
+            ramo,
+            exigir_diff_ok(ns, "sincronizar", f"{repositorio} {card}"),
+            "sincronizar",
+            card=limpo,
+        )
         return ResultadoOperacao(
             primeira_linha=sha_cand,
             linhas=(f"base_main: {ponta_main}",),
@@ -384,10 +400,9 @@ class ServicoCaminho:
         ns = self.bancada._git_cmd(wt, ["diff", "--name-status", f"{ponta_main_remota}..{sha_ponta}"])
         validar_mudancas_ramo(
             ramo,
-            parsear_name_status(ns.stdout),
+            exigir_diff_ok(ns, "mesclar", f"{repositorio} {card}"),
             "mesclar",
             card=limpo,
-            env=self.bancada._env,
         )
 
         try:

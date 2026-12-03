@@ -2,18 +2,22 @@
 """Trava de testes no verbo `dev`: separa branches de story de branches de teste.
 
 Regras impostas:
-- Em branch de story (`fabrica/*`), é proibido criar ou alterar arquivos de teste e listas
-  de portão (`VERDES`, `AUTOTESTES`) em `dev gravar`, `dev commitar` e `dev mesclar`.
-- Abertura de branch de teste (`teste/<card>` via `dev abrir --teste`) nasce fechada por
-  padrão até liberação expressa no host (`testes-liberados.ativo`).
-- Quando liberada, `dev abrir --teste` exige card dedicado de teste aprovado no rastreador
-  e exclusão mútua com bancadas de story (nos dois sentidos), e `teste/<card>` só aceita
-  arquivos de teste e portão.
+- Em branch de story (`fabrica/*`) e no regime direto (`platafirma-casa`), é proibido
+  criar, alterar, remover, renomear ou copiar arquivos de teste, listas de portão e configs
+  dedicadas de runner em qualquer ato de escrita do verbo `dev`.
+- Abertura e uso de branch de teste (`teste/<card>` via `dev abrir --teste`) exigem:
+  (1) trava global aberta no host (`testes-liberados.ativo`), pertencente a `root` e sem
+      escrita para grupo/outros;
+  (2) selo individual do dono no host (`testes-aprovados/<card>.aprovado`), pertencente a
+      `root` e sem escrita para grupo/outros, apontando o card de teste e a story pronta;
+  (3) no rastreador, o card de teste como story (`nivel=2`) em `em-execucao` dedicado a
+      teste, e a story de código vinculada no selo como story (`nivel=2`) em `entregue`;
+  (4) exclusão mútua com bancadas de story (`fabrica/*`).
 """
 from __future__ import annotations
 
 import json
-import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -24,16 +28,52 @@ from typing import Any
 from .portas import DetalheErro, ErroDev
 
 _SAIDA_ACESSO = 4
-_ARQUIVO_LIBERACAO_PADRAO = "/srv/platafirma/casa/var/run/pontos/testes-liberados.ativo"
+_SAIDA_INDETERMINAVEL = 5
+_NIVEL_STORY = 2
+_UID_ROOT = 0
+_MASCARA_ESCRITA_TERCEIROS = 0o022
+_COLUNAS_MINIMAS_STATUS = 2
+_COLUNAS_RENOMEACAO = 3
+_ARQUIVO_LIBERACAO_PADRAO = Path("/srv/platafirma/casa/var/run/pontos/testes-liberados.ativo")
+_DIR_APROVACOES_PADRAO = Path("/srv/platafirma/casa/var/run/pontos/testes-aprovados")
 _TAREFAS_BASE_PADRAO = "http://127.0.0.1:8120/api"
-_DIRS_TESTE = frozenset({"testes", "tests", "__tests__", "test"})
-_NOMES_PORTAO = frozenset({"VERDES", "AUTOTESTES", "conftest.py"})
-_PREFIXOS_TESTE = ("test_", "prova_")
+_RE_CARD_SEGURO = re.compile(r"^[A-Za-z0-9._-]+$")
+_DIRS_TESTE = frozenset({
+    "testes",
+    "tests",
+    "__tests__",
+    "test",
+    "spec",
+    "specs",
+    "e2e",
+    "provas",
+    "suites",
+})
+_NOMES_PORTAO = frozenset({
+    "verdes",
+    "autotestes",
+    "conftest.py",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "tests.py",
+    "test.py",
+    "testes.py",
+})
+_PREFIXOS_CONFIG_TESTE = ("jest.config.", "vitest.config.", "playwright.config.")
+_PREFIXOS_TESTE = ("test_", "tests_", "prova_", "spec_")
 _SUFIXOS_TESTE = (
     "_test.py",
+    "_tests.py",
+    "_spec.py",
+    ".test.py",
+    ".spec.py",
     "_test.go",
     "_test.ts",
+    "_test.tsx",
     "_test.js",
+    "_test.jsx",
+    "_test.mjs",
     ".test.ts",
     ".test.tsx",
     ".test.js",
@@ -44,8 +84,12 @@ _SUFIXOS_TESTE = (
     ".spec.js",
     ".spec.jsx",
     ".spec.mjs",
+    "_test.sh",
+    ".bats",
+    "_test.rs",
 )
-_ESTADOS_CARD_TESTE = frozenset({"em-execucao", "priorizada"})
+_ESTADO_CARD_TESTE = "em-execucao"
+_ESTADO_STORY_PRONTA = "entregue"
 
 
 def eh_ramo_teste(ramo: str) -> bool:
@@ -54,11 +98,13 @@ def eh_ramo_teste(ramo: str) -> bool:
 
 
 def eh_caminho_de_teste(caminho: str) -> bool:
-    """Indica se o caminho pertence a testes ou listas de portão de testes."""
-    norm = caminho.replace("\\", "/").lstrip("./")
+    """Indica se o caminho pertence a testes, listas de portão ou configs de runner."""
+    norm = caminho.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
     if not norm:
         return False
-    partes = [p for p in norm.split("/") if p]
+    partes = [p.lower() for p in norm.split("/") if p and p != "."]
     if not partes:
         return False
     nome = partes[-1]
@@ -66,20 +112,149 @@ def eh_caminho_de_teste(caminho: str) -> bool:
         return True
     if nome in _NOMES_PORTAO:
         return True
+    if any(nome.startswith(pref) for pref in _PREFIXOS_CONFIG_TESTE):
+        return True
     if any(nome.startswith(pref) for pref in _PREFIXOS_TESTE):
         return True
     return any(nome.endswith(suf) for suf in _SUFIXOS_TESTE)
 
 
-def testes_suspensos(env: Mapping[str, str] | None = None) -> bool:
+def _validar_selo_host(caminho: Path, *, exigir_root: bool, onde: str) -> None:
+    """Confirma que o arquivo de selo no host não é symlink e pertence a root sem escrita aberta."""
+    if caminho.is_symlink():
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "aprovacao-dono-invalida",
+            DetalheErro(
+                onde=onde,
+                recebido=str(caminho),
+                regra="O selo do dono no host não pode ser link simbólico.",
+                cura="Solicite ao dono a gravação direta do arquivo de selo no host como root.",
+                proximo="dev estado bancada",
+            ),
+        )
+    if not exigir_root:
+        return
+    try:
+        st = caminho.stat()
+    except OSError as exc:
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "aprovacao-dono-invalida",
+            DetalheErro(
+                onde=onde,
+                recebido=str(caminho),
+                regra="Não foi possível conferir a propriedade do selo do dono no host.",
+                cura="Verifique o arquivo de selo no host.",
+                proximo="dev estado bancada",
+            ),
+        ) from exc
+    if st.st_uid != _UID_ROOT or (st.st_mode & _MASCARA_ESCRITA_TERCEIROS) != 0:
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "aprovacao-dono-invalida",
+            DetalheErro(
+                onde=onde,
+                recebido=str(caminho),
+                regra="O selo do dono precisa pertencer a root sem permissão de escrita para grupo ou outros.",
+                cura="O selo deve ser gravado pelo dono como root com modo 0644 ou 0444.",
+                proximo="dev estado bancada",
+            ),
+        )
+
+
+def testes_suspensos(
+    *,
+    arquivo_liberacao: Path | None = None,
+    exigir_root: bool = True,
+) -> bool:
     """Retorna True enquanto a criação de testes estiver suspensa por decisão do dono."""
-    fonte = env if env is not None else os.environ
-    if fonte.get("PF_TESTES_LIBERADOS") == "0":
+    alvo = arquivo_liberacao if arquivo_liberacao is not None else _ARQUIVO_LIBERACAO_PADRAO
+    if not alvo.exists() and not alvo.is_symlink():
         return True
-    caminho = fonte.get("PF_TESTES_LIBERADOS_ARQUIVO", _ARQUIVO_LIBERACAO_PADRAO).strip()
-    if not caminho:
-        return True
-    return not Path(caminho).is_file()
+    _validar_selo_host(alvo, exigir_root=exigir_root, onde="dev trava-testes")
+    return not alvo.is_file()
+
+
+def _parsear_selo_kv(texto: str) -> dict[str, str]:
+    campos: dict[str, str] = {}
+    for bruta in texto.splitlines():
+        linha = bruta.strip()
+        if not linha or linha.startswith("#") or "=" not in linha:
+            continue
+        chave, valor = linha.split("=", 1)
+        chave_limpa = chave.strip().lower()
+        valor_limpo = valor.strip()
+        if chave_limpa and valor_limpo:
+            campos[chave_limpa] = valor_limpo
+    return campos
+
+
+def ler_selo_aprovacao_dono(
+    card: str,
+    *,
+    dir_aprovacoes: Path | None = None,
+    exigir_root: bool = True,
+) -> dict[str, str]:
+    """Lê e valida o selo individual de aprovação do dono no host para o card de teste."""
+    limpo = card.strip().lstrip("#")
+    if not limpo or not _RE_CARD_SEGURO.match(limpo):
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "aprovacao-dono-invalida",
+            DetalheErro(
+                onde="dev trava-testes",
+                recebido=card,
+                regra="Identificador de card inválido para verificação do selo do dono.",
+                cura="Informe um número de card válido.",
+                proximo="dev estado bancada",
+            ),
+        )
+    pasta = dir_aprovacoes if dir_aprovacoes is not None else _DIR_APROVACOES_PADRAO
+    alvo = pasta / f"{limpo}.aprovado"
+    if not alvo.exists() and not alvo.is_symlink():
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "aprovacao-dono-ausente",
+            DetalheErro(
+                onde="dev trava-testes",
+                recebido=limpo,
+                regra="Branch de teste exige selo individual de aprovação explícita do dono no host.",
+                cura=f"Aguarde o dono gravar {alvo} vinculando o card de teste a uma story entregue.",
+                proximo=f"tarefas ler {limpo}",
+            ),
+        )
+    _validar_selo_host(alvo, exigir_root=exigir_root, onde="dev trava-testes")
+    try:
+        campos = _parsear_selo_kv(alvo.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "aprovacao-dono-invalida",
+            DetalheErro(
+                onde="dev trava-testes",
+                recebido=str(alvo),
+                regra="Não foi possível ler o arquivo de selo de aprovação do dono.",
+                cura="Confira as permissões de leitura do selo no host.",
+                proximo="dev estado bancada",
+            ),
+        ) from exc
+    card_selo = campos.get("card", "").lstrip("#")
+    story_pronta = campos.get("story_pronta", "").lstrip("#")
+    dono = campos.get("dono", "")
+    if card_selo != limpo or not story_pronta or not _RE_CARD_SEGURO.match(story_pronta) or not dono:
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "aprovacao-dono-invalida",
+            DetalheErro(
+                onde="dev trava-testes",
+                recebido=limpo,
+                regra="Selo do dono precisa declarar card=<card>, story_pronta=<story> e dono=<nome>.",
+                cura="Peça ao dono para gravar o selo completo no host.",
+                proximo=f"tarefas ler {limpo}",
+            ),
+        )
+    return {"card": card_selo, "story_pronta": story_pronta, "dono": dono}
 
 
 def _ramo_de_wt(wt: Path) -> str:
@@ -125,11 +300,8 @@ def _card_eh_dedicado_a_teste(dados: Mapping[str, Any]) -> bool:
     return "[teste]" in titulo or "modo: teste" in descricao
 
 
-def verificar_card_de_teste(card: str, env: Mapping[str, str] | None = None) -> None:
-    """Confere no rastreador que o card existe e está autorizado como card dedicado de teste."""
-    fonte = env if env is not None else os.environ
-    base = fonte.get("TAREFAS_BASE", _TAREFAS_BASE_PADRAO).rstrip("/")
-    url = f"{base}/itens/{card}"
+def _buscar_item_rastreador(item_id: str, base: str) -> dict[str, Any]:
+    url = f"{base.rstrip('/')}/itens/{item_id}"
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -140,23 +312,67 @@ def verificar_card_de_teste(card: str, env: Mapping[str, str] | None = None) -> 
             "card-nao-autorizado-para-teste",
             DetalheErro(
                 onde="dev trava-testes",
-                recebido=card,
-                regra="Branch de teste exige conferência de card dedicado de teste no rastreador.",
-                cura="Confirme o número do card de teste e a disponibilidade do rastreador.",
-                proximo=f"tarefas ler {card}",
+                recebido=item_id,
+                regra="Branch de teste exige conferência no rastreador em falha fechada.",
+                cura="Confirme o número do card e a disponibilidade do rastreador.",
+                proximo=f"tarefas ler {item_id}",
             ),
         ) from exc
-    estado = str(dados.get("estado") or "").strip().lower()
-    if estado not in _ESTADOS_CARD_TESTE or not _card_eh_dedicado_a_teste(dados):
+    if not isinstance(dados, dict):
         raise ErroDev(
             _SAIDA_ACESSO,
             "card-nao-autorizado-para-teste",
             DetalheErro(
                 onde="dev trava-testes",
-                recebido=f"card {card} (estado={estado or '?'})",
-                regra="Branch de teste só pode abrir e mesclar para card dedicado de teste aprovado pelo dono em execução.",
-                cura="Use um card de teste aprovado (com tipo_demanda=teste ou marcador [teste]); story de código não abre branch de teste.",
-                proximo=f"tarefas ler {card}",
+                recebido=item_id,
+                regra="Resposta inválida do rastreador ao conferir card de teste.",
+                cura="Confira o card no rastreador.",
+                proximo=f"tarefas ler {item_id}",
+            ),
+        )
+    return dados
+
+
+def verificar_card_de_teste(
+    card: str,
+    *,
+    dir_aprovacoes: Path | None = None,
+    tarefas_base: str | None = None,
+    exigir_root: bool = True,
+) -> None:
+    """Confere selo do dono no host, card dedicado de teste em execução e story pronta entregue."""
+    selo = ler_selo_aprovacao_dono(card, dir_aprovacoes=dir_aprovacoes, exigir_root=exigir_root)
+    base = tarefas_base if tarefas_base is not None else _TAREFAS_BASE_PADRAO
+
+    dados_teste = _buscar_item_rastreador(selo["card"], base)
+    nivel_teste = dados_teste.get("nivel")
+    estado_teste = str(dados_teste.get("estado") or "").strip().lower()
+    if nivel_teste != _NIVEL_STORY or estado_teste != _ESTADO_CARD_TESTE or not _card_eh_dedicado_a_teste(dados_teste):
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "card-nao-autorizado-para-teste",
+            DetalheErro(
+                onde="dev trava-testes",
+                recebido=f"card {selo['card']} (nivel={nivel_teste}, estado={estado_teste or '?'})",
+                regra="Branch de teste exige story dedicada de teste (nivel=2) em estado em-execucao.",
+                cura="Use uma story dedicada de teste em execução aprovada pelo dono.",
+                proximo=f"tarefas ler {selo['card']}",
+            ),
+        )
+
+    dados_story = _buscar_item_rastreador(selo["story_pronta"], base)
+    nivel_story = dados_story.get("nivel")
+    estado_story = str(dados_story.get("estado") or "").strip().lower()
+    if nivel_story != _NIVEL_STORY or estado_story != _ESTADO_STORY_PRONTA:
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "story-nao-pronta-para-teste",
+            DetalheErro(
+                onde="dev trava-testes",
+                recebido=f"story {selo['story_pronta']} (nivel={nivel_story}, estado={estado_story or '?'})",
+                regra="Nenhum teste novo pode ser criado sem a story de código vinculada em estado entregue.",
+                cura="Conclua e entregue a story de código antes de abrir ou alterar branch de teste.",
+                proximo=f"tarefas ler {selo['story_pronta']}",
             ),
         )
 
@@ -166,23 +382,41 @@ def validar_abertura_modo(
     card: str,
     *,
     modo_teste: bool,
-    env: Mapping[str, str] | None = None,
+    ramo_existente: str | None = None,
+    arquivo_liberacao: Path | None = None,
+    dir_aprovacoes: Path | None = None,
+    tarefas_base: str | None = None,
+    exigir_root: bool = True,
 ) -> None:
-    """Valida a abertura de bancada contra a trava global, autorização do card e exclusão mútua."""
+    """Valida abertura ou reabertura de bancada contra trava global, selo, story pronta e exclusão mútua."""
+    if modo_teste and testes_suspensos(arquivo_liberacao=arquivo_liberacao, exigir_root=exigir_root):
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "testes-suspensos",
+            DetalheErro(
+                onde="dev abrir",
+                recebido=f"--teste {card}",
+                regra="A criação de testes está suspensa por decisão do dono; nenhuma cadeira pode abrir branch de teste.",
+                cura="Trabalhe sem criar testes até liberação expressa do dono.",
+                proximo="dev estado bancada",
+            ),
+        )
+
+    if ramo_existente is not None and eh_ramo_teste(ramo_existente) != modo_teste:
+        raise ErroDev(
+            _SAIDA_ACESSO,
+            "modo-bancada-divergente",
+            DetalheErro(
+                onde="dev abrir",
+                recebido=f"{ramo_existente} (modo_teste={modo_teste})",
+                regra="A bancada já está aberta em outro modo (story vs teste) e não pode ser reaberta com flag divergente.",
+                cura="Feche ou descarte a bancada existente antes de trocar de modo.",
+                proximo="dev estado bancada",
+            ),
+        )
+
     stories, testes = listar_bancadas_por_modo(raiz)
     if modo_teste:
-        if testes_suspensos(env):
-            raise ErroDev(
-                _SAIDA_ACESSO,
-                "testes-suspensos",
-                DetalheErro(
-                    onde="dev abrir",
-                    recebido=f"--teste {card}",
-                    regra="A criação de testes está suspensa por decisão do dono; nenhuma cadeira pode abrir branch de teste.",
-                    cura="Trabalhe sem criar testes até liberação expressa do dono.",
-                    proximo="dev estado bancada",
-                ),
-            )
         if stories:
             raise ErroDev(
                 _SAIDA_ACESSO,
@@ -195,7 +429,12 @@ def validar_abertura_modo(
                     proximo="dev estado bancada",
                 ),
             )
-        verificar_card_de_teste(card, env)
+        verificar_card_de_teste(
+            card,
+            dir_aprovacoes=dir_aprovacoes,
+            tarefas_base=tarefas_base,
+            exigir_root=exigir_root,
+        )
         return
 
     if testes:
@@ -217,12 +456,16 @@ def validar_escrita_caminho(
     caminho: str,
     ato: str,
     *,
-    env: Mapping[str, str] | None = None,
+    card: str | None = None,
+    arquivo_liberacao: Path | None = None,
+    dir_aprovacoes: Path | None = None,
+    tarefas_base: str | None = None,
+    exigir_root: bool = True,
 ) -> None:
-    """Impede gravar teste em branch de story e impede gravar código de produção em branch de teste."""
+    """Impede mutar teste em branch de story/main e impede mutar código de produção em branch de teste."""
     eh_teste = eh_caminho_de_teste(caminho)
     if eh_ramo_teste(ramo):
-        if testes_suspensos(env):
+        if testes_suspensos(arquivo_liberacao=arquivo_liberacao, exigir_root=exigir_root):
             raise ErroDev(
                 _SAIDA_ACESSO,
                 "testes-suspensos",
@@ -234,6 +477,13 @@ def validar_escrita_caminho(
                     proximo="dev estado bancada",
                 ),
             )
+        if card:
+            verificar_card_de_teste(
+                card,
+                dir_aprovacoes=dir_aprovacoes,
+                tarefas_base=tarefas_base,
+                exigir_root=exigir_root,
+            )
         if not eh_teste:
             raise ErroDev(
                 _SAIDA_ACESSO,
@@ -241,7 +491,7 @@ def validar_escrita_caminho(
                 DetalheErro(
                     onde=f"dev {ato}",
                     recebido=caminho,
-                    regra="Branch de teste (teste/*) só pode alterar arquivos de teste e listas de portão.",
+                    regra="Branch de teste (teste/*) só pode alterar arquivos de teste, listas de portão e configs de runner.",
                     cura="Mantenha mudanças de código de produção numa branch de story (fabrica/*).",
                     proximo="dev estado bancada",
                 ),
@@ -255,8 +505,8 @@ def validar_escrita_caminho(
             DetalheErro(
                 onde=f"dev {ato}",
                 recebido=caminho,
-                regra="É proibido criar ou alterar arquivos de teste e listas de portão (VERDES, AUTOTESTES) em branch de story.",
-                cura="Não crie nem pendure testes em branch de story; testes só entram em branch dedicada após liberação do dono.",
+                regra="É proibido criar, alterar ou remover arquivos de teste, listas de portão e configs de runner fora de branch de teste aprovada.",
+                cura="Remova qualquer alteração em testes/portão desta branch de story.",
                 proximo="dev estado bancada",
             ),
         )
@@ -268,11 +518,14 @@ def validar_mudancas_ramo(
     ato: str,
     *,
     card: str | None = None,
-    env: Mapping[str, str] | None = None,
+    arquivo_liberacao: Path | None = None,
+    dir_aprovacoes: Path | None = None,
+    tarefas_base: str | None = None,
+    exigir_root: bool = True,
 ) -> None:
-    """Valida a lista `(status, caminho)` em `dev commitar` e `dev mesclar`."""
+    """Valida a lista `(status, caminho)` em `commitar`, `sincronizar`, `empurrar` e `mesclar`."""
     if eh_ramo_teste(ramo):
-        if testes_suspensos(env):
+        if testes_suspensos(arquivo_liberacao=arquivo_liberacao, exigir_root=exigir_root):
             raise ErroDev(
                 _SAIDA_ACESSO,
                 "testes-suspensos",
@@ -280,12 +533,17 @@ def validar_mudancas_ramo(
                     onde=f"dev {ato}",
                     recebido=ramo,
                     regra="A criação de testes está suspensa por decisão do dono.",
-                    cura="Aguarde liberação expressa do dono antes de commitar ou mesclar branch de teste.",
+                    cura="Aguarde liberação expressa do dono antes de operar branch de teste.",
                     proximo="dev estado bancada",
                 ),
             )
-        if ato == "mesclar" and card:
-            verificar_card_de_teste(card, env)
+        if card:
+            verificar_card_de_teste(
+                card,
+                dir_aprovacoes=dir_aprovacoes,
+                tarefas_base=tarefas_base,
+                exigir_root=exigir_root,
+            )
         fora = [cam for _st, cam in mudancas if not eh_caminho_de_teste(cam)]
         if fora:
             raise ErroDev(
@@ -294,14 +552,14 @@ def validar_mudancas_ramo(
                 DetalheErro(
                     onde=f"dev {ato}",
                     recebido=", ".join(fora[:5]),
-                    regra="Branch de teste (teste/*) só pode conter arquivos de teste e listas de portão.",
+                    regra="Branch de teste (teste/*) só pode conter arquivos de teste, listas de portão e configs de runner.",
                     cura="Remova arquivos fora de testes/portão desta branch antes de prosseguir.",
                     proximo="dev estado bancada",
                 ),
             )
         return
 
-    proibidos = [cam for st, cam in mudancas if not st.startswith("D") and eh_caminho_de_teste(cam)]
+    proibidos = [cam for _st, cam in mudancas if eh_caminho_de_teste(cam)]
     if proibidos:
         raise ErroDev(
             _SAIDA_ACESSO,
@@ -309,22 +567,51 @@ def validar_mudancas_ramo(
             DetalheErro(
                 onde=f"dev {ato}",
                 recebido=", ".join(proibidos[:5]),
-                regra="É proibido criar ou alterar arquivos de teste e listas de portão (VERDES, AUTOTESTES) em branch de story.",
-                cura="Remova os arquivos de teste desta branch de story antes de commitar ou mesclar.",
+                regra="É proibido criar, alterar, remover ou renomear arquivos de teste, listas de portão ou configs de runner fora de branch de teste aprovada.",
+                cura="Remova os arquivos de teste desta branch de story antes de prosseguir.",
                 proximo="dev estado bancada",
             ),
         )
 
 
 def parsear_name_status(saida_git: str) -> list[tuple[str, str]]:
-    """Converte saída de `git diff --name-status` em pares `(status, caminho)`."""
+    """Converte saída de `git diff --name-status` em pares `(status, caminho)` cobrindo renomeações e cópias."""
     pares: list[tuple[str, str]] = []
     for linha in saida_git.splitlines():
         partes = linha.strip().split("\t")
-        if len(partes) < 2:
+        if len(partes) < _COLUNAS_MINIMAS_STATUS:
             continue
         status = partes[0].strip()
+        if len(partes) >= _COLUNAS_RENOMEACAO and (status.startswith("R") or status.startswith("C")):
+            origem = partes[1].strip()
+            destino = partes[2].strip()
+            if origem:
+                pares.append((status, origem))
+            if destino:
+                pares.append((status, destino))
+            continue
         caminho = partes[-1].strip()
         if caminho:
             pares.append((status, caminho))
     return pares
+
+
+def exigir_diff_ok(
+    proc: subprocess.CompletedProcess[str],
+    ato: str,
+    alvo: str,
+) -> list[tuple[str, str]]:
+    """Falha fechado quando `git diff --name-status` retorna erro, devolvendo os pares quando bem-sucedido."""
+    if proc.returncode != 0:
+        raise ErroDev(
+            _SAIDA_INDETERMINAVEL,
+            "indeterminavel",
+            DetalheErro(
+                onde=f"dev {ato}",
+                recebido=(proc.stderr or alvo).strip(),
+                regra="Falha ao inspecionar arquivos alterados para a trava de testes; operação recusada em falha fechada.",
+                cura="Verifique o estado git da bancada antes de repetir.",
+                proximo="dev estado bancada",
+            ),
+        )
+    return parsear_name_status(proc.stdout)

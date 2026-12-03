@@ -42,7 +42,7 @@ from raizes import BancadaProibida, validar_bancada
 from .forge import Forge, eh_ref_main
 from .portas import DetalheErro, ErroDev, MainAndou, Mudancas
 from .trava_testes import (
-    parsear_name_status,
+    exigir_diff_ok,
     validar_abertura_modo,
     validar_escrita_caminho,
     validar_mudancas_ramo,
@@ -844,12 +844,14 @@ class ServicoBancada:
         self.forge.url_repositorio(repositorio)
         base, ponta_main = self._garantir_clone_base(repositorio)
 
+        limpo = _limpar_card(card)
         existente = self._buscar_bancada_existente(repositorio, card)
         if existente is not None:
             sha, ramo, base_main, limpa = self._info_bancada(existente)
-            if self.mudancas is not None and self.mudancas.estado(repositorio, _limpar_card(card)) in (None, "juntada"):
+            validar_abertura_modo(self.raiz, limpo, modo_teste=modo_teste, ramo_existente=ramo)
+            if self.mudancas is not None and self.mudancas.estado(repositorio, limpo) in (None, "juntada"):
                 # A abertura anterior criou a bancada e caiu antes de gravar `escrita`: converge.
-                self._gravar_nascimento(repositorio, _limpar_card(card), pedido)
+                self._gravar_nascimento(repositorio, limpo, pedido)
             return ResultadoOperacao(
                 primeira_linha=f"já aberta · {sha}",
                 linhas=(f"bancada: {existente}", f"ramo: {ramo}"),
@@ -863,8 +865,7 @@ class ServicoBancada:
                 },
             )
 
-        limpo = _limpar_card(card)
-        validar_abertura_modo(self.raiz, limpo, modo_teste=modo_teste, env=self._env)
+        validar_abertura_modo(self.raiz, limpo, modo_teste=modo_teste)
         wt = self.raiz / "wt" / repositorio / limpo
         wt.parent.mkdir(parents=True, exist_ok=True)
         ramo = f"teste/{limpo}" if modo_teste else f"fabrica/{limpo}"
@@ -1335,9 +1336,8 @@ class ServicoBancada:
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("gravar", caminho, alvo)
-        if not self.eh_direto_em_main(repositorio):
-            _, ramo, _, _ = self._info_bancada(wt)
-            validar_escrita_caminho(ramo, caminho, "gravar", env=self._env)
+        _, ramo, _, _ = self._info_bancada(wt)
+        validar_escrita_caminho(ramo, caminho, "gravar", card=_limpar_card(card) if card else None)
 
         if opts.versao is not None:
             try:
@@ -1412,6 +1412,8 @@ class ServicoBancada:
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("retirar", caminho, alvo)
+        _, ramo, _, _ = self._info_bancada(wt)
+        validar_escrita_caminho(ramo, caminho, "retirar", card=_limpar_card(card) if card else None)
         try:
             alvo.unlink()
         except FileNotFoundError as exc:
@@ -1436,6 +1438,8 @@ class ServicoBancada:
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("restaurar", caminho, alvo)
+        _, ramo, _, _ = self._info_bancada(wt)
+        validar_escrita_caminho(ramo, caminho, "restaurar", card=_limpar_card(card) if card else None)
         proc = self._git_cmd(wt, ["checkout", "HEAD", "--", caminho])
         if proc.returncode != 0:
             raise ErroDev(
@@ -1571,21 +1575,7 @@ class ServicoBancada:
                 linhas_msg[0] = f"{linhas_msg[0]} (#{limpo})"
                 msg_final = "\n".join(linhas_msg)
 
-        if not self.eh_direto_em_main(repositorio):
-            _, ramo_commit, _, _ = self._info_bancada(wt)
-            ns_args = ["diff", "--cached", "--name-status", "--", *alvos] if caminhos else ["diff", "--cached", "--name-status"]
-            ns_p = self._git_cmd(wt, ns_args)
-            try:
-                validar_mudancas_ramo(
-                    ramo_commit,
-                    parsear_name_status(ns_p.stdout),
-                    "commitar",
-                    card=card,
-                    env=self._env,
-                )
-            except ErroDev:
-                self._git_cmd(wt, ["reset", "HEAD", "--", *alvos] if caminhos else ["reset", "HEAD"])
-                raise
+        self._validar_staged_contra_trava(wt, repositorio, card, alvos if caminhos else None)
 
         head_antes_p = self._git_cmd(wt, ["rev-parse", "--verify", "HEAD^{commit}"])
         sha_antes = head_antes_p.stdout.strip() if head_antes_p.returncode == 0 else ""
@@ -1606,6 +1596,32 @@ class ServicoBancada:
             linhas=(f"arquivos: {len(alvos)}",),
             dados={"sha": novo_sha, "arquivos": alvos, "nada_a_commitar": False},
         )
+
+    def _validar_staged_contra_trava(
+        self,
+        wt: Path,
+        repositorio: str,
+        card: str | None,
+        alvos_filtrados: Sequence[str] | None,
+    ) -> None:
+        _, ramo_commit, _, _ = self._info_bancada(wt)
+        ns_args = (
+            ["diff", "--cached", "--name-status", "--", *alvos_filtrados]
+            if alvos_filtrados
+            else ["diff", "--cached", "--name-status"]
+        )
+        ns_p = self._git_cmd(wt, ns_args)
+        try:
+            validar_mudancas_ramo(
+                ramo_commit,
+                exigir_diff_ok(ns_p, "commitar", repositorio),
+                "commitar",
+                card=_limpar_card(card) if card else None,
+            )
+        except ErroDev:
+            reset_args = ["reset", "HEAD", "--", *alvos_filtrados] if alvos_filtrados else ["reset", "HEAD"]
+            self._git_cmd(wt, reset_args)
+            raise
 
     def _ligar_componentes_ou_desfazer(
         self,
@@ -1671,6 +1687,8 @@ class ServicoBancada:
                 ),
             )
         head = self._git_cmd(wt, ["rev-parse", "HEAD"]).stdout.strip()
+        ns_casa = self._git_cmd(wt, ["diff", "--name-status", f"{ponta_main}..{head}"])
+        validar_mudancas_ramo("main", exigir_diff_ok(ns_casa, "empurrar", repositorio), "empurrar")
         self.forge.empurrar_sha(wt, repositorio, head, "main", forcar=False)
         return ResultadoOperacao(primeira_linha=head, dados={"sha": head, "ramo": "main"})
 
@@ -1681,12 +1699,45 @@ class ServicoBancada:
         *,
         ramo: str | None = None,
     ) -> ResultadoOperacao:
-        """Empurra ramo da bancada em avanço direto (inclusive `main`, sem portão embutido) ou publica `platafirma-casa`."""
+        """Empurra o próprio ramo da bancada em avanço direto (recusando `main` em código) ou publica `platafirma-casa`."""
         if self.eh_direto_em_main(repositorio):
             return self._empurrar_casa(repositorio, ramo)
         wt = self.resolver_bancada(repositorio, card)
         sha, ramo_atual, _, _ = self._info_bancada(wt)
         destino = ramo or ramo_atual
+        if eh_ref_main(destino):
+            raise ErroDev(
+                3,
+                "destino-proibido",
+                DetalheErro(
+                    onde="dev empurrar",
+                    recebido=destino,
+                    regra="Em repositório de código, dev empurrar nunca publica na main; avance a main somente por dev mesclar.",
+                    cura="Use dev sincronizar, dev base e dev mesclar para levar a mudança à main.",
+                    proximo=f"dev mesclar bancada {repositorio} {card or '<card>'}",
+                ),
+            )
+        destino_norm = destino.strip().removeprefix("refs/heads/")
+        if destino_norm != ramo_atual:
+            raise ErroDev(
+                _SAIDA_ACESSO,
+                "ramo-destino-divergente",
+                DetalheErro(
+                    onde="dev empurrar",
+                    recebido=destino,
+                    regra="Em repositório de código, dev empurrar só pode publicar no próprio ramo da bancada.",
+                    cura=f"Empurre para '{ramo_atual}' sem informar outro ramo de destino.",
+                    proximo=f"dev empurrar bancada {repositorio} {card or '<card>'}",
+                ),
+            )
+        ponta_main = self.forge.buscar_main(wt, repositorio)
+        ns_emp = self._git_cmd(wt, ["diff", "--name-status", f"{ponta_main}..{sha}"])
+        validar_mudancas_ramo(
+            ramo_atual,
+            exigir_diff_ok(ns_emp, "empurrar", repositorio),
+            "empurrar",
+            card=_limpar_card(card) if card else None,
+        )
         try:
             self.forge.empurrar_sha(wt, repositorio, sha, destino, forcar=False)
         except MainAndou as exc:
@@ -1809,6 +1860,9 @@ class ServicoBancada:
             )
         dst_rel = pedido_trazer.caminho_destino or pedido_trazer.caminho_origem
         alvo = resolver_caminho_seguro(wt, dst_rel)
+        self._recusar_superficie_vedada("trazer", dst_rel, alvo)
+        _, ramo, _, _ = self._info_bancada(wt)
+        validar_escrita_caminho(ramo, dst_rel, "trazer", card=_limpar_card(card) if card else None)
         show = self._git_cmd(base_origem, ["show", f"{pedido_trazer.revisao}:{pedido_trazer.caminho_origem}"])
         if show.returncode != 0:
             raise ErroDev(
