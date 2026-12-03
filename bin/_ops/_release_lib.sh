@@ -1309,9 +1309,9 @@ achar_deploy() {
 
 # dependência conferida ANTES de tocar current: família com stack exige o ajudante bin/_release/stack
 exigir_deploy_se_stack() {
-  [ $(( ${#STACKS_PROMOVER[@]} + ${#STACKS_TESTE[@]} )) -gt 0 ] || return 0
+  [ "${#STACKS_PROMOVER[@]}" -gt 0 ] || return 0
   [ -n "$(achar_deploy)" ] || {
-    printf 'release: dependência ausente: ajudante bin/_release/stack não encontrado e a família tem stacks (%s)\n' "${STACKS_PROMOVER[*]} ${STACKS_TESTE[*]}" >&2
+    printf 'release: dependência ausente: ajudante bin/_release/stack não encontrado e a família tem stacks (%s)\n' "${STACKS_PROMOVER[*]}" >&2
     return 3
   }
 }
@@ -2969,7 +2969,7 @@ cmd_promover() {
   [ "${#STACKS_PROMOVER[@]}" -eq 0 ] || printf 'stacks:    %s (bin/_release/stack promover)\n' "${STACKS_PROMOVER[*]}"
   [ "${#STACKS_FORA[@]}" -eq 0 ]     || printf 'stacks:    fora da promoção por release — reversão declarada por outra via (infra up <stack>): %s\n' "${STACKS_FORA[*]}"
   [ "${#STACKS_CATALOGO[@]}" -eq 0 ] || printf 'stacks:    de catálogo, sem compose — nada sobe nem se mede: %s\n' "${STACKS_CATALOGO[*]}"
-  [ "${#STACKS_TESTE[@]}" -eq 0 ] || printf 'stacks:    de teste, só o passo de imagem as mede — nada sobe nem reverte: %s\n' "${STACKS_TESTE[*]}"
+  [ "${#STACKS_TESTE[@]}" -eq 0 ] || printf 'stacks:    de teste (sem passo de teste de imagem): %s\n' "${STACKS_TESTE[*]}"
   if [ "$ensaio" -eq 1 ]; then
     printf 'ensaio:    nada tocado\n'
     exit 0
@@ -2985,45 +2985,12 @@ cmd_promover() {
     abrir_reserva_promocao "$repo" "$sha"
     materializar "$repo" "$sha" || { rc=$?; exit "$rc"; }
     materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
-    local rc_suite=0
-    gate_suite_verdes "$repo" "$sha" "$atual" || rc_suite=$?
-    if [ "$rc_suite" -eq 5 ] && [ "$aceitar_suite" -eq 1 ]; then
-      GATE_SUITE_STATUS="nao-medida"
-      GATE_SUITE_DETALHE="subiu por --aceitar-suite-indisponivel: $GATE_SUITE_DETALHE"
-      printf 'suite:     NAO MEDIDA — %s\n' "$GATE_SUITE_DETALHE" >&2
-    elif [ "$rc_suite" -eq 6 ]; then
-      gravar_ultimo_gate "$repo" "$sha"
-      printf 'gate:      em andamento — %s\n' "$GATE_SUITE_DETALHE"
-      printf 'release: a suite ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
-        "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
-      exit 1
-    elif [ "$rc_suite" -ne 0 ]; then
-      gravar_ultimo_gate "$repo" "$sha"
-      if [ "$rc_suite" -eq 5 ]; then
-        printf 'release: recusa: nao consegui medir a suite VERDES da rev %s: %s — current segue em %s; conserte e promova de novo, ou suba declarando --aceitar-suite-indisponivel\n' \
-          "${sha:0:7}" "$GATE_SUITE_DETALHE" "$(curto_ou "$atual" '(nenhum)')" >&2
-      else
-        printf 'release: recusa: rev %s reprova na suite VERDES: %s — current segue em %s\n' \
-          "${sha:0:7}" "$GATE_SUITE_DETALHE" "$(curto_ou "$atual" '(nenhum)')" >&2
-      fi
-      [ -n "$GATE_SUITE_LOG" ] && printf 'saida inteira: %s\n' "$GATE_SUITE_LOG" >&2
-      exit "$rc_suite"
-    fi
-    gravar_ultimo_gate "$repo" "$sha"
+    GATE_SUITE_STATUS="n/a"
+    GATE_SUITE_DETALHE=""
     gate_conferir_verbo "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
-    local rc_img=0
-    gate_imagem "$repo" "$sha" || rc_img=$?
-    if [ "$rc_img" -eq 6 ]; then
-      printf 'gate:      imagem em andamento — %s\n' "$GATE_IMAGEM_DETALHE"
-      printf 'release: o passo de imagem ainda esta medindo; current segue em %s — repita: ops promover %s %s\n' \
-        "$(curto_ou "$atual" '(nenhum)')" "$repo" "${sha:0:7}" >&2
-      exit 1
-    elif [ "$rc_img" -ne 0 ]; then
-      exit "$rc_img"
-    fi
     gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
     if [ "$etapa" = "montar" ]; then

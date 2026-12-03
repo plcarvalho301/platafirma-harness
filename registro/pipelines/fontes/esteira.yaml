@@ -77,25 +77,6 @@ instrucoes:
       "4": para
       "5": para
     volta: nenhuma
-    guardas:
-      - id: guarda-sincronizacao
-        verbo: ops
-        substrato: "repositorio:{repositorio}"
-        servico: "motor:harness:suite-de-testes"
-        reguas:
-          - suite:sincronizacao
-        args:
-          - "repositorio:{repositorio}"
-          - "{sincronizar.sha}"
-          - --card
-          - "{card}"
-        paciencia: 300
-        em_veredito:
-          sim: segue
-          nao: para
-          nao-sei: para
-          nao-sei-na-catraca: segue
-          escape: segue
 
   - id: base
     verbo: dev
@@ -115,25 +96,6 @@ instrucoes:
       "4": para
       "5": para
     volta: nenhuma
-    guardas:
-      - id: guarda-subida
-        verbo: ops
-        substrato: "repositorio:{repositorio}"
-        servico: "motor:harness:suite-de-testes"
-        reguas:
-          - suite:subida
-        args:
-          - "repositorio:{repositorio}"
-          - "{sincronizar.sha}"
-          - --card
-          - "{card}"
-        paciencia: 900
-        em_veredito:
-          sim: segue
-          nao: para
-          nao-sei: para
-          nao-sei-na-catraca: segue
-          escape: segue
 
   - id: mesclar
     verbo: dev

@@ -371,7 +371,7 @@ class ServicoCaminho:
         *,
         pedido: str | None = None,
     ) -> ResultadoOperacao:
-        """Avança a `main` em avanço direto após passes da sincronização e da subida e limpa a bancada."""
+        """Avança a `main` em avanço direto e limpa a bancada."""
         self._garantir_regime_codigo("mesclar", repositorio)
         if not card:
             raise ErroDev(2, "card-ausente", DetalheErro(onde="dev mesclar", recebido=repositorio, regra="Informe o card."))

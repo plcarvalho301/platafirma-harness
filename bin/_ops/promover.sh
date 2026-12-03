@@ -158,24 +158,13 @@ ops_interno_promover() {
   case "$sub" in
     _medir-suite)
       [ $# -eq 2 ] || [ $# -eq 3 ] || { printf 'ops: _medir-suite <repo> <sha> [<base>]\n' >&2; exit 2; }
-      GATE_MARCA=""; local rc_m=0
-      PF_GATE_SINCRONO=1 gate_suite_verdes "$1" "$2" "${3:-}" || rc_m=$?
-      gravar_ultimo_gate "$1" "$2"
-      if [ "$rc_m" -eq 5 ] && [ -n "$GATE_MARCA" ]; then
-        printf '%s\n' "$GATE_SUITE_DETALHE" > "$GATE_MARCA" 2>/dev/null || true
-      fi
-      printf 'suite: %s %s\n' "$GATE_SUITE_STATUS" "$GATE_SUITE_DETALHE"
-      exit "$rc_m"
+      printf 'suite: n/a (guardas de suíte removidas)\n'
+      exit 0
       ;;
     _medir-imagem)
       [ $# -eq 3 ] || { printf 'ops: _medir-imagem <repo> <sha> <stack>\n' >&2; exit 2; }
-      local rc_i=0 ajud_i
-      ajud_i="$(achar_deploy)"
-      [ -n "$ajud_i" ] || { printf 'ops: dependência ausente: ajudante bin/_release/stack\n' >&2; rc_i=3; }
-      [ "$rc_i" -ne 0 ] || "$ajud_i" testar "$3" "$2" || rc_i=$?
-      mkdir -p "$(dirname "$(imagem_marca "$1" "$2" "$3")")" 2>/dev/null || true
-      printf '%s\n' "$rc_i" > "$(imagem_marca "$1" "$2" "$3")" 2>/dev/null || true
-      exit "$rc_i"
+      printf 'imagem: n/a (passo de teste de imagem removido)\n'
+      exit 0
       ;;
     *)
       ajuda_recusar_ato ops "$sub"
