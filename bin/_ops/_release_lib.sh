@@ -1563,17 +1563,41 @@ reiniciar_porta() {
   resumo_imprime
   local repo="$1"
   if [ "$repo" = "$FAMILIA_BIN" ]; then
-    # Promover o harness converge clones e units, sem reiniciar a porta.
+    # Promover o harness converge clones e units e reinicia o agregador (#4693), sem reiniciar a porta.
     local inst="$PLATAFIRMA_RELEASE/harness/deploy-harness/instalar" saida_i rc_i=0
+    local xdg="${XDG_RUNTIME_DIR:-}" dbus="${DBUS_SESSION_BUS_ADDRESS:-}"
+    if [ -n "$xdg" ] && [ -d "$xdg" ] && [ ! -O "$xdg" ]; then
+      case "$dbus" in *"$xdg"*) dbus="" ;; esac
+      xdg=""
+    fi
+    xdg="${xdg:-/run/user/$(id -u)}"
+    dbus="${dbus:-unix:path=$xdg/bus}"
     if [ -x "$inst" ]; then
-      saida_i="$("$inst" 2>&1)" || rc_i=$?
+      saida_i="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" "$inst" 2>&1)" || rc_i=$?
       printf 'instalar:  %s\n' "$(grep -E '^resumo:' <<<"$saida_i" | tail -n 1)"
       grep -E '^ +(corrigido|divergente) ' <<<"$saida_i" | sed 's/^ */instalar:    /' >&2 || true
     else
       printf 'instalar:  AVISO — %s ausente ou sem execucao; clones e units nao foram convergidos\n' "$inst" >&2
     fi
     if command -v systemctl >/dev/null 2>&1; then
-      systemctl --user daemon-reload >/dev/null 2>&1 || true
+      XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+      if [ "${PF_RELEASE_AGREGADOR:-1}" != "1" ]; then
+        printf 'agregador: restart desligado (PF_RELEASE_AGREGADOR=0) — reinicie com: ops reiniciar harness-agregador\n'
+      elif XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+        systemctl --user cat harness-agregador.service >/dev/null 2>&1; then
+        local out_ag="" rc_ag=0 st_ag=""
+        out_ag="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+          systemctl --user restart harness-agregador.service 2>&1)" || rc_ag=$?
+        if [ "$rc_ag" -eq 0 ]; then
+          st_ag="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+            systemctl --user is-active harness-agregador.service 2>/dev/null || true)"
+          printf 'agregador: harness-agregador.service reiniciada (%s)\n' "${st_ag:-?}"
+        else
+          printf 'agregador: AVISO — systemctl --user restart harness-agregador.service saiu %s: %s\n' \
+            "$rc_ag" "$(tail -n 1 <<<"$out_ag")" >&2
+        fi
+      fi
     fi
     return 0
   fi
@@ -2686,7 +2710,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
   sair_da_fila_de_troca
   gravar_etapa_pendente "$repo" "$sha" "$atual" "conferencia"
 
-  if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
+  if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ] || [ "$repo" = "$FAMILIA_BIN" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
     export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
   fi
   [ "${PROMOVER_SEM_EXPURGO:-0}" -eq 1 ] || expurgar_release "$repo"
@@ -3055,7 +3079,7 @@ cmd_promover() {
   # por ultimo; expurgar essa arvore antes devolvia exit 127 a todo verbo ate a porta subir de novo.
   # Ela fica no disco nesta promocao; o expurgo seguinte (proxima promocao ou limpeza-fossil) a leva,
   # ja com a porta na arvore nova.
-  if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
+  if { [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-leitor-escritor" ] || [ "$repo" = "platafirma-core" ] || [ "$repo" = "$FAMILIA_BIN" ]; } && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
     export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
   fi
   # Story #4500: a conferência no ar saiu da sequência do promover (vira automação na #4513).
