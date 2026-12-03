@@ -20,17 +20,22 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 VERSAO_FORMATO: int = 1
+TETO_GATILHO_CHARS: int = 1024
+VERBOS_COM_GATILHO: frozenset[str] = frozenset(
+    {"acervo", "busca", "casa", "dev", "expediente", "fila", "ops", "seg", "tarefas"}
+)
 
 SAIDA_OK = 0
 SAIDA_USO = 2
@@ -42,8 +47,17 @@ _MODO_DIR_PUBLICO = (
     stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH
 )
 _BANCOS_FORA_DA_CASA = frozenset({"mdm_rh", "mdm-rh"})
-_CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela")
-_CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "gatilho", "substrato")
+_VIAS_GATILHO: frozenset[str] = frozenset({"tool-na-porta", "skill-no-harness"})
+_RE_BIBLIOTECA = re.compile(r"\bbiblioteca\b", re.IGNORECASE)
+_RE_CASA = re.compile(r"\bcasa\b", re.IGNORECASE)
+_RE_ESCADA_BUSCA = (
+    ("buscar", re.compile(r"\bbuscar\b", re.IGNORECASE)),
+    ("consultar", re.compile(r"\bconsultar\b", re.IGNORECASE)),
+    ("listar", re.compile(r"\blistar\b", re.IGNORECASE)),
+    ("ler", re.compile(r"\bler\b", re.IGNORECASE)),
+)
+_CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela", "gatilho")
+_CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "substrato")
 _CODIGOS_INDISPONIVEL = frozenset(
     {
         "morada-sem-resposta",
@@ -498,6 +512,256 @@ def compilar_terceiros(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[s
     return itens
 
 
+def _validar_substrato_busca(chave_ficha: str, texto: str) -> None:
+    """Garante que `gatilho:busca` separa biblioteca e casa na primeira linha antes da escadinha."""
+    primeira_linha = texto.splitlines()[0] if texto else ""
+    m_bib = _RE_BIBLIOTECA.search(primeira_linha)
+    m_casa = _RE_CASA.search(primeira_linha)
+    if m_bib is None or m_casa is None:
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: primeira linha deve separar substrato (biblioteca e casa) antes da escadinha"
+        )
+    posicoes: list[int] = []
+    for nome_ato, padrao in _RE_ESCADA_BUSCA:
+        achado = padrao.search(texto)
+        if achado is None:
+            raise ErroCompilacaoProjecao(
+                f"{chave_ficha}: escadinha incompleta (ato {nome_ato!r} ausente no texto)"
+            )
+        posicoes.append(achado.start())
+    inicio_escada = min(posicoes)
+    if m_bib.start() >= inicio_escada or m_casa.start() >= inicio_escada:
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: separação de substrato (biblioteca e casa) deve vir antes da escadinha "
+            "(buscar, consultar, listar, ler)"
+        )
+
+
+def _extrair_campos_gatilho(ficha: Mapping[str, Any], chave_ficha: str) -> tuple[str, str, bool]:
+    texto_bruto = _escalar(_primeiro_campo(ficha, "texto", padrao=None), None)
+    if not isinstance(texto_bruto, str) or not texto_bruto.strip():
+        raise ErroCompilacaoProjecao(f"{chave_ficha}: campo canônico `texto` ausente ou vazio")
+    chars = len(texto_bruto)
+    if chars > TETO_GATILHO_CHARS:
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: texto excede o teto de {TETO_GATILHO_CHARS} caracteres ({chars} caracteres)"
+        )
+    via_bruto = _escalar(_primeiro_campo(ficha, "via", padrao=None), None)
+    via = via_bruto.strip() if isinstance(via_bruto, str) else ""
+    if via not in _VIAS_GATILHO:
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: via inválida {via_bruto!r}; esperado uma de {sorted(_VIAS_GATILHO)}"
+        )
+    perm_bruto = _escalar(_primeiro_campo(ficha, "permanente", padrao=False), False)
+    if not isinstance(perm_bruto, bool):
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: campo `permanente` deve ser booleano (recebido {perm_bruto!r})"
+        )
+    return texto_bruto, via, perm_bruto
+
+
+def _validar_destino_porta_gatilho(
+    ficha: Mapping[str, Any],
+    chave_ficha: str,
+    verbos_porta_set: set[str] | None,
+) -> str:
+    anuncia = _alvos_ligacao(ficha, "anuncia")
+    if len(anuncia) != 1 or not anuncia[0].startswith("verbo:"):
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: gatilho tool-na-porta sem ligação `anuncia` para verbo:<slug> (recebido {anuncia!r})"
+        )
+    verbo_slug = anuncia[0].removeprefix("verbo:").strip()
+    if not verbo_slug or verbo_slug not in VERBOS_COM_GATILHO:
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: destino de porta inválido {anuncia[0]!r}; "
+            f"permitidos: {sorted(VERBOS_COM_GATILHO)}"
+        )
+    if verbos_porta_set is not None and verbo_slug not in verbos_porta_set:
+        raise ErroCompilacaoProjecao(
+            f"{chave_ficha}: destino de porta {verbo_slug!r} ausente em registro/porta.yaml"
+        )
+    return verbo_slug
+
+
+def compilar_gatilhos(
+    fichas_gatilho: Sequence[Mapping[str, Any]],
+    verbos_porta: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Compila as fichas `gatilho:*` em estrutura canônica de verbos da porta e skills do harness."""
+    verbos_porta_set = set(verbos_porta) if verbos_porta is not None else None
+    verbos: dict[str, dict[str, Any]] = {}
+    skills: dict[str, dict[str, Any]] = {}
+    permanentes: set[str] = set()
+
+    for ficha in fichas_gatilho:
+        slug = _slug_da_ficha(ficha, "gatilho")
+        if not slug:
+            continue
+        chave_ficha = str(ficha.get("chave") or f"gatilho:{slug}").strip()
+        texto, via, permanente = _extrair_campos_gatilho(ficha, chave_ficha)
+        chars = len(texto)
+        if via == "tool-na-porta":
+            verbo_slug = _validar_destino_porta_gatilho(ficha, chave_ficha, verbos_porta_set)
+            if verbo_slug in verbos:
+                raise ErroCompilacaoProjecao(
+                    f"{chave_ficha}: destino de porta duplicado {verbo_slug!r}"
+                )
+            if verbo_slug == "busca" or slug == "busca":
+                _validar_substrato_busca(chave_ficha, texto)
+            verbos[verbo_slug] = {
+                "ficha": chave_ficha,
+                "verbo": verbo_slug,
+                "texto": texto,
+                "permanente": permanente,
+                "via": via,
+                "chars": chars,
+            }
+            if permanente:
+                permanentes.add(verbo_slug)
+        else:
+            if slug in skills:
+                raise ErroCompilacaoProjecao(f"{chave_ficha}: skill duplicada {slug!r}")
+            skills[slug] = {
+                "ficha": chave_ficha,
+                "skill": slug,
+                "texto": texto,
+                "permanente": permanente,
+                "via": via,
+                "chars": chars,
+            }
+            if permanente:
+                permanentes.add(slug)
+
+    return {
+        "teto_chars": TETO_GATILHO_CHARS,
+        "permanentes": sorted(permanentes),
+        "verbos": dict(sorted(verbos.items())),
+        "skills": dict(sorted(skills.items())),
+    }
+
+
+def _carregar_porta_base(porta: Path | str | Mapping[str, Any]) -> Mapping[str, Any]:
+    if isinstance(porta, Mapping):
+        doc: Any = porta
+    else:
+        caminho = Path(porta)
+        try:
+            doc = _carregar_yaml(caminho.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise ErroCompilacaoProjecao(f"registro da porta ilegível em {caminho}: {exc}") from exc
+    if not isinstance(doc, Mapping) or not isinstance(doc.get("verbos"), Mapping):
+        raise ErroCompilacaoProjecao("registro da porta inválido: mapa `verbos` ausente")
+    return doc
+
+
+def _normalizar_transporte_manifesto(bruto: Any) -> dict[str, dict[str, Any]]:
+    if isinstance(bruto, Mapping):
+        saida: dict[str, dict[str, Any]] = {}
+        for nome, atr_raw in bruto.items():
+            atr = atr_raw if isinstance(atr_raw, Mapping) else {}
+            entrada: dict[str, Any] = {
+                "modelo": bool(atr.get("modelo", True)),
+                "sempre_carregada": bool(atr.get("sempre_carregada", False)),
+            }
+            if isinstance(atr.get("descricao"), str):
+                entrada["descricao"] = atr["descricao"]
+            saida[str(nome)] = entrada
+        return saida
+    if isinstance(bruto, Sequence) and not isinstance(bruto, (str, bytes)):
+        return {
+            str(nome): {"modelo": True, "sempre_carregada": False}
+            for nome in bruto
+            if str(nome).strip()
+        }
+    return {}
+
+
+def _normalizar_verbo_manifesto(atr_raw: Any) -> dict[str, Any]:
+    atr = atr_raw if isinstance(atr_raw, Mapping) else {}
+    faces_raw = atr.get("faces")
+    entrada: dict[str, Any] = {
+        "modelo": bool(atr.get("modelo", True)),
+        "retido": bool(atr.get("retido", False)),
+        "sempre_carregada": bool(atr.get("sempre_carregada", False)),
+        "faces": dict(faces_raw) if isinstance(faces_raw, Mapping) else {},
+    }
+    if isinstance(atr.get("nome"), str) and atr["nome"]:
+        entrada["nome"] = atr["nome"]
+    if isinstance(atr.get("env"), list):
+        entrada["env"] = [str(v) for v in atr["env"]]
+    if isinstance(atr.get("descricao"), str):
+        entrada["descricao"] = atr["descricao"]
+    return entrada
+
+
+def compilar_manifesto_porta(
+    porta: Path | str | Mapping[str, Any],
+    gatilhos: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compila `porta.json` cruzando `registro/porta.yaml` com o resultado de `compilar_gatilhos`."""
+    doc_porta = _carregar_porta_base(porta)
+    verbos_brutos: Mapping[str, Any] = doc_porta["verbos"]
+    bloco_gat = gatilhos.get("gatilhos") if isinstance(gatilhos.get("gatilhos"), Mapping) else gatilhos
+    gatilhos_verbos = bloco_gat.get("verbos") if isinstance(bloco_gat, Mapping) else None
+    if not isinstance(gatilhos_verbos, Mapping):
+        raise ErroCompilacaoProjecao("projeção de gatilhos inválida: mapa `verbos` ausente")
+
+    for slug in sorted(VERBOS_COM_GATILHO):
+        if slug not in gatilhos_verbos:
+            raise ErroCompilacaoProjecao(
+                f"verbo com gatilho obrigatório ausente em gatilhos.json: {slug!r}"
+            )
+        if slug not in verbos_brutos:
+            raise ErroCompilacaoProjecao(
+                f"verbo com gatilho obrigatório ausente em registro/porta.yaml: {slug!r}"
+            )
+    for slug in sorted(gatilhos_verbos):
+        if slug not in VERBOS_COM_GATILHO:
+            raise ErroCompilacaoProjecao(
+                f"gatilho de porta fora dos nove verbos permitidos: {slug!r}"
+            )
+        if slug not in verbos_brutos:
+            raise ErroCompilacaoProjecao(
+                f"gatilho de porta aponta verbo ausente em registro/porta.yaml: {slug!r}"
+            )
+
+    verbos_out: dict[str, dict[str, Any]] = {}
+    for slug, atr_raw in verbos_brutos.items():
+        entrada = _normalizar_verbo_manifesto(atr_raw)
+        if slug in VERBOS_COM_GATILHO:
+            info = gatilhos_verbos[slug]
+            texto = info.get("texto") if isinstance(info, Mapping) else None
+            if not isinstance(texto, str) or not texto.strip():
+                raise ErroCompilacaoProjecao(f"gatilho:{slug}: texto ausente na projeção de gatilhos")
+            if len(texto) > TETO_GATILHO_CHARS:
+                raise ErroCompilacaoProjecao(
+                    f"gatilho:{slug}: texto excede o teto de {TETO_GATILHO_CHARS} caracteres ({len(texto)} caracteres)"
+                )
+            entrada["descricao"] = texto
+            entrada["sempre_carregada"] = bool(info.get("permanente", False))
+        elif slug == "pesquisar":
+            entrada["modelo"] = False
+            entrada["sempre_carregada"] = False
+        verbos_out[str(slug)] = entrada
+
+    transporte_out = _normalizar_transporte_manifesto(doc_porta.get("transporte"))
+    retirados_bruto = doc_porta.get("retirados")
+    retirados_out = (
+        {str(k): str(v) for k, v in retirados_bruto.items()}
+        if isinstance(retirados_bruto, Mapping)
+        else {}
+    )
+    return {
+        "teto_chars": TETO_GATILHO_CHARS,
+        "permanentes": sorted(
+            slug for slug, v in verbos_out.items() if v.get("sempre_carregada")
+        ),
+        "verbos": verbos_out,
+        "transporte": transporte_out,
+        "retirados": retirados_out,
+    }
+
+
 def _digest_fontes_harness(arvore_harness: Path | None) -> str:
     """Digest determinístico das fontes e geradores do harness que entram nos compostos."""
     if arvore_harness is None or not arvore_harness.is_dir():
@@ -771,7 +1035,41 @@ def _compilar_artefatos_compostos(
             "digest": _digest_canonico(digests_ajuda),
         }
 
+    extras.update(_compilar_porta_composto(ctx, por_classe))
     return extras
+
+
+def _compilar_porta_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    base_porta = ctx.arvore_harness / "registro" / "porta.yaml"
+    fichas_gatilho = por_classe.get("gatilho", ())
+    if not base_porta.is_file() or not fichas_gatilho:
+        return {}
+    doc_porta = _carregar_porta_base(base_porta)
+    gatilhos_comp = compilar_gatilhos(fichas_gatilho, verbos_porta=doc_porta["verbos"].keys())
+    manifesto_porta = compilar_manifesto_porta(doc_porta, gatilhos_comp)
+    proc_porta = _construir_procedencia(
+        fichas=["classe:gatilho"],
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=manifesto_porta,
+    )
+    payload_porta = {
+        "versao_formato": VERSAO_FORMATO,
+        "procedencia": proc_porta,
+        **manifesto_porta,
+    }
+    _gravar_json_canonico(ctx.estagio / "porta.json", payload_porta)
+    return {
+        "porta": {
+            "arquivo": "porta.json",
+            "ficha": ["classe:gatilho"],
+            "digest": proc_porta["digest"],
+        }
+    }
 
 
 def ativar_projecao(
@@ -861,6 +1159,7 @@ def _montar_pacotes_json(
         ("bancos", "bancos.json", ["classe:servico"], compilar_bancos(por_classe.get("servico", ()))),
         ("telas", "telas.json", ["classe:tela"], compilar_telas(por_classe.get("tela", ()))),
         ("terceiros", "terceiros.json", ["classe:stack"], compilar_terceiros(por_classe.get("stack", ()))),
+        ("gatilhos", "gatilhos.json", ["classe:gatilho"], compilar_gatilhos(por_classe.get("gatilho", ()))),
     )
     pacotes: dict[str, tuple[str, list[str], dict[str, Any]]] = {}
     for nome, arq, fichas, conteudo in specs:
