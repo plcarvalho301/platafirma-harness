@@ -1,16 +1,17 @@
-"""O leitor único do registro da porta (registro/porta.yaml).
+"""O leitor e validador do registro da porta (`registro/porta.yaml`).
 
-O registro diz quais verbos a porta executa e quais o modelo vê na lista de tools. Quem precisa dele importa
-este módulo: a porta (`core/porta`), `acervo listar casa ferramental` e `acervo registrar --todos`.
-A borda das telas lê só as faces, em borda/borda.py, porque a imagem dela leva só a biblioteca padrão e o
-pyyaml. O bloco cercado de abertura/oficio-ferramental.md, que tinha três leitores à mão, saiu.
+O registro diz quais verbos a porta executa e quais o modelo vê na lista de tools. O consumidor ativo
+no harness é a auditoria de arranque (`bin/_lint/arranque.py`), alinhada ao esquema servido pela porta
+(`platafirma-porta@porta/catalogo.py`).
 
 Forma: chaves `verbos` (slug -> atributos), `transporte` (nome da tool -> atributos opcionais) e,
 opcionalmente, `retirados` (nome retirado -> sucessor). Atributos de verbo, todos opcionais: `nome` (slug
 opcional: nome exibido na lista de tools), `modelo` (booleano, padrão true), `retido` (booleano, padrão
-false: só serve com PF_TOOLS_LEVA2=1), `sempre_carregada` (booleano, padrão false), `descricao` (texto) e
-`faces` (face -> {instancia, sem_instancia}). Chave fora desta lista é erro, e o registro inteiro passa a
-ilegível: a porta falha fechada, sobe só com as tools de transporte e diz o motivo no journal.
+false: só serve com PF_TOOLS_LEVA2=1), `sempre_carregada` (booleano, padrão false), `descricao` (texto),
+`env` (lista de variáveis de ambiente declaradas) e `faces` (face -> {instancia, sem_instancia}).
+Atributos de `transporte`: `descricao` (texto), `modelo` (booleano, padrão true) e `sempre_carregada`
+(booleano, padrão false), preservados em `transporte_atributos` no retorno de `carrega`. Chave fora
+desta lista é erro, e o registro inteiro passa a ilegível.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from typing import Any
 import yaml
 
 SLUG = re.compile(r"^[a-z][a-z0-9_-]*$")
-ATRIBUTOS = frozenset({"modelo", "retido", "faces", "nome", "descricao", "sempre_carregada"})
+ATRIBUTOS = frozenset({"modelo", "retido", "faces", "nome", "descricao", "sempre_carregada", "env"})
 ATRIBUTOS_DA_FACE = frozenset({"instancia", "sem_instancia"})
 ATRIBUTOS_TRANSPORTE = frozenset({"descricao", "modelo", "sempre_carregada"})
 CHAVES_TOPO_OBRIGATORIAS = frozenset({"verbos", "transporte"})
@@ -105,8 +106,9 @@ def _ler_retirados(bruto: Any, arquivo: Path) -> dict[str, str]:
     return saida
 
 
-def _ler_transporte(bruto: Any, arquivo: Path) -> list[str]:
+def _ler_transporte(bruto: Any, arquivo: Path) -> tuple[list[str], dict[str, dict[str, Any]]]:
     transporte: list[str] = []
+    atributos: dict[str, dict[str, Any]] = {}
     for nome, atr_t in _mapa(bruto, arquivo, "transporte").items():
         atr_t = {} if atr_t is None else atr_t
         if not isinstance(atr_t, dict) or set(atr_t) - ATRIBUTOS_TRANSPORTE:
@@ -118,8 +120,16 @@ def _ler_transporte(bruto: Any, arquivo: Path) -> list[str]:
         for chave in ("modelo", "sempre_carregada"):
             if chave in atr_t and not isinstance(atr_t[chave], bool):
                 raise RegistroIlegivel(f"{arquivo}: `transporte.{nome}.{chave}` tem de ser booleano")
-        transporte.append(_slug(nome, arquivo))
-    return transporte
+        slug = _slug(nome, arquivo)
+        transporte.append(slug)
+        cfg: dict[str, Any] = {
+            "modelo": atr_t.get("modelo", True),
+            "sempre_carregada": atr_t.get("sempre_carregada", False),
+        }
+        if "descricao" in atr_t:
+            cfg["descricao"] = atr_t["descricao"]
+        atributos[slug] = cfg
+    return transporte, atributos
 
 
 def _validar_nomes_verbos(
@@ -174,14 +184,19 @@ def carrega(
         _slug(slug, arquivo): _verbo(slug, atr, arquivo)
         for slug, atr in _mapa(doc["verbos"], arquivo, "verbos").items()
     }
-    transporte = _ler_transporte(doc["transporte"], arquivo)
+    transporte, transporte_atributos = _ler_transporte(doc["transporte"], arquivo)
     retirados = _ler_retirados(doc.get("retirados"), arquivo)
     _validar_nomes_verbos(verbos, transporte, arquivo)
 
     if projecao_gatilhos is not None:
         _aplicar_gatilhos(verbos, projecao_gatilhos, arquivo)
 
-    return {"verbos": verbos, "transporte": transporte, "retirados": retirados}
+    return {
+        "verbos": verbos,
+        "transporte": transporte,
+        "transporte_atributos": transporte_atributos,
+        "retirados": retirados,
+    }
 
 
 def visiveis(registro: dict) -> list[str]:
@@ -201,6 +216,13 @@ def sempre_carregadas(registro: Mapping[str, Any]) -> set[str]:
         for slug, v in registro.get("verbos", {}).items()
         if isinstance(v, Mapping) and v.get("sempre_carregada") is True
     }
+    transp_atr = registro.get("transporte_atributos")
+    if isinstance(transp_atr, Mapping):
+        marcadas.update(
+            nome
+            for nome, cfg in transp_atr.items()
+            if isinstance(cfg, Mapping) and cfg.get("sempre_carregada") is True
+        )
     transp = registro.get("transporte")
     if isinstance(transp, Mapping):
         marcadas.update(
@@ -231,15 +253,9 @@ def _slug(slug: object, arquivo: Path) -> str:
     return slug
 
 
-def _verbo(slug: str, atr: object, arquivo: Path) -> dict:
-    atr = {} if atr is None else atr
-    if not isinstance(atr, dict) or set(atr) - ATRIBUTOS:
-        raise RegistroIlegivel(f"{arquivo}: `verbos.{slug}` com atributo fora de {sorted(ATRIBUTOS)}")
-    for chave in ("modelo", "retido", "sempre_carregada"):
-        if chave in atr and not isinstance(atr[chave], bool):
-            raise RegistroIlegivel(f"{arquivo}: `verbos.{slug}.{chave}` tem de ser booleano")
-    faces = {}
-    for face, cfg in (atr.get("faces") or {}).items():
+def _ler_faces(slug: str, bruto: object, arquivo: Path) -> dict[str, dict[str, Any]]:
+    faces: dict[str, dict[str, Any]] = {}
+    for face, cfg in (bruto or {}).items():
         cfg = {} if cfg is None else cfg
         if not isinstance(cfg, dict) or set(cfg) - ATRIBUTOS_DA_FACE:
             raise RegistroIlegivel(
@@ -251,11 +267,21 @@ def _verbo(slug: str, atr: object, arquivo: Path) -> dict:
         if "instancia" in cfg and not isinstance(cfg["instancia"], str):
             raise RegistroIlegivel(f"{arquivo}: `verbos.{slug}.faces.{face}.instancia` tem de ser texto")
         faces[_slug(face, arquivo)] = {k: cfg[k] for k in ("instancia", "sem_instancia") if k in cfg}
+    return faces
+
+
+def _verbo(slug: str, atr: object, arquivo: Path) -> dict:
+    atr = {} if atr is None else atr
+    if not isinstance(atr, dict) or set(atr) - ATRIBUTOS:
+        raise RegistroIlegivel(f"{arquivo}: `verbos.{slug}` com atributo fora de {sorted(ATRIBUTOS)}")
+    for chave in ("modelo", "retido", "sempre_carregada"):
+        if chave in atr and not isinstance(atr[chave], bool):
+            raise RegistroIlegivel(f"{arquivo}: `verbos.{slug}.{chave}` tem de ser booleano")
     res = {
         "modelo": atr.get("modelo", True),
         "retido": atr.get("retido", False),
         "sempre_carregada": atr.get("sempre_carregada", False),
-        "faces": faces,
+        "faces": _ler_faces(slug, atr.get("faces"), arquivo),
     }
     if "nome" in atr:
         nome = atr["nome"]
@@ -267,4 +293,9 @@ def _verbo(slug: str, atr: object, arquivo: Path) -> dict:
         if not isinstance(desc, str):
             raise RegistroIlegivel(f"{arquivo}: `verbos.{slug}.descricao` tem de ser texto")
         res["descricao"] = desc
+    if "env" in atr:
+        env = atr["env"]
+        if not isinstance(env, list) or not all(isinstance(v, str) and v.strip() for v in env):
+            raise RegistroIlegivel(f"{arquivo}: `verbos.{slug}.env` tem de ser lista de nomes não vazios")
+        res["env"] = [v.strip() for v in env]
     return res
