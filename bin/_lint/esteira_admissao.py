@@ -158,7 +158,7 @@ def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
 
 
 def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """AD1: o card vinculado ao ramo não está em `em-execucao` (ou linha aberta no balde para `dt-<n>`)."""
+    """AD1: o card vinculado ao ramo não está em `em-execucao`/`em-mitigacao`/`mitigado` (ou `aberta` para `dt-<n>`)."""
     if ctx.rastreador is None:
         return Indeterminado("rastreador indisponível")
     if not ctx.card:
@@ -179,12 +179,12 @@ def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Reto
         return []
     if estado is None:
         return Indeterminado(f"estado do card #{ctx.card} não lido no rastreador")
-    if estado.strip().lower() != "em-execucao":
+    if estado.strip().lower() not in {"em-execucao", "em-mitigacao", "mitigado"}:
         return [
             AchadoEsteira(
                 f"card:{ctx.card}",
                 1,
-                f"card #{ctx.card} está em '{estado}' (esperado 'em-execucao')",
+                f"card #{ctx.card} está em '{estado}' (esperado 'em-execucao' ou 'em-mitigacao')",
             )
         ]
     return []
