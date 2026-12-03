@@ -123,7 +123,9 @@ class ServicoCaminho:
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )
-        cont = self.bancada._git_cmd(wt, ["-c", "core.editor=true", "rebase", "--continue"])
+        cont = self.bancada._git_cmd(
+            wt, ["-c", "core.editor=true", "-c", "commit.cleanup=scissors", "rebase", "--continue"]
+        )
         if cont.returncode != 0:
             novos_conf = self._conflitos_pendentes(wt)
             raise ErroDev(
