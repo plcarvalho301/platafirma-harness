@@ -5,8 +5,9 @@ inventário da feature e o comentário. O inventário são as três listas ligad
 no rastreador: peças, regras de negócio e produtos documentais. O que entra em cada seção
 está na régua dela, na classe do card (`busca ler shape:epico`, `shape:feature` ou
 `shape:comentario`), e `tarefas modelo` serve o mesmo (inclusive para story e task, onde
-o critério de aceite vem separado do comando que o prova). Leia a régua antes de
-escrever. Aqui fica só o que ela não diz, e quando os dois brigam vale a classe.
+o Aceite diz só condições de entrega de negócio em linguagem comum, sem comando, script
+nem resultado de máquina). Leia a régua antes de escrever. Aqui fica só o que ela não
+diz, e quando os dois brigam vale a classe.
 
 O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga o card
 quando trava num termo que não conhece ou num mecanismo que não é dele. Quem constrói lê
@@ -135,8 +136,9 @@ A regra guarda quatro partes separadas, e cada uma tem um leitor.
   dele que quem constrói tira o caso vizinho.
 - **Os casos**, de um a três, na forma «caso → resultado», na língua de quem usa. A
   seta liga a situação ao resultado, e não faz as vezes do verbo da regra.
-- **O mecanismo** diz como a máquina cumpre a regra: campo, formato, prazo, lugar do
-  código. É de quem constrói, e não vai ao dono.
+- **O mecanismo** diz como o código cumpre a regra: campo, formato, prazo ou módulo. É
+  de quem constrói, não vai ao dono e não carrega teste, lint, prova automática nem
+  portão que o dono não pediu com todas as letras no card.
 
 Exemplo:
 

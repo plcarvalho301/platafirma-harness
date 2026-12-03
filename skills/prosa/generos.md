@@ -75,7 +75,7 @@ Se `busca ler shape:<classe>` devolver um valor legado de transição, ou vier s
 *Corpo de épico, feature e story, inventário da feature e comentário ligado a card.* · Funções: `propor`, `obrigar`, `conferir`, `contestar`, `relatar` · Ocasião: consulta de um ponto · Densidade: corrente.
 - **Pergunta do leitor:** que dor isto resolve, o que se promete entregar dentro do apetite e como se confere que entregou?
 - **Mínimo:** siga `card.md` e confira por `gabaritos/card.md` (Problema com dor e custo; Solução como troca; Uso em cenas humanas; Sai quando conferível; regra de negócio em quatro partes no inventário; comentário com conclusão na primeira linha e metadados em campos estruturados).
-- **Ganchos:** forma própria de story e task em `tarefas modelo` (na story, critério de aceite separado do comando que o prova).
+- **Ganchos:** forma própria de story e task em `tarefas modelo` (na story, Aceite só com condições de negócio em linguagem comum, sem comando nem resultado de máquina).
 
 ## Norma
 
