@@ -51,12 +51,15 @@ def resolver_bancada(nome_repo: str) -> Tuple[Path, Optional[str]]:
     cadeira = os.environ.get("PF_CADEIRA", "").strip()
     cadeira = cadeira.removeprefix("claudinho-").removeprefix("claudinha-")
 
-    # 1. Se chave explicita foi passada: wt/<nome>/<cadeira>/<chave>
+    # 1. Se chave explicita foi passada: wt/<nome>/<cadeira>/<chave> ou wt/<nome>/<chave> (verbo dev)
     if chave:
         if cadeira:
             cand = raiz_bancada / "wt" / nome_repo / cadeira / chave
             if (cand / ".git").exists():
                 return cand.resolve(), chave
+        cand_dev = raiz_bancada / "wt" / nome_repo / chave
+        if (cand_dev / ".git").exists():
+            return cand_dev.resolve(), chave
         raise ErroBancada(
             f"sem bancada '{nome_repo}@{chave}' nesta cadeira — vizinho: repo abrir {nome_repo} <card> --slug <s>",
             1,
