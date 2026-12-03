@@ -171,6 +171,16 @@ def _raiz_arvore(arvore: Path | None) -> Path:
     return arvore if arvore is not None else Path(__file__).resolve().parents[2]
 
 
+_CLASSE_PARA_SAIDA: dict[str, int] = {
+    "fez": 0,
+    "engano": 1,
+    "erro": 2,
+    "quebra": 3,
+    "bloqueio": 4,
+    "indeterminavel": 5,
+}
+
+
 def _saidas_catalogo_comum(arvore: Path | None) -> dict[str, int]:
     caminho = _raiz_arvore(arvore) / "registro" / "atos.yaml"
     try:
@@ -183,7 +193,12 @@ def _saidas_catalogo_comum(arvore: Path | None) -> dict[str, int]:
         ) from exc
     saidas: dict[str, int] = {}
     for item in bruto.get("codigos_comuns") or ():
-        if isinstance(item, Mapping) and item.get("codigo") and item.get("saida") is not None:
+        if not isinstance(item, Mapping) or not item.get("codigo"):
+            continue
+        classe = item.get("classe_saida")
+        if isinstance(classe, str) and classe in _CLASSE_PARA_SAIDA:
+            saidas[str(item["codigo"])] = _CLASSE_PARA_SAIDA[classe]
+        elif item.get("saida") is not None:
             saidas[str(item["codigo"])] = int(item["saida"])
     return saidas
 

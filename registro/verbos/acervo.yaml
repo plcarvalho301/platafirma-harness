@@ -317,3 +317,77 @@ operacoes:
 exemplos:
   - "acervo listar biblioteca obra --situacao"
   - "acervo ler biblioteca conceito codigo-de-saida"
+
+codigos:
+  - codigo: obra-inexistente
+    classe_saida: engano
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A obra {obra} não existe na biblioteca do acervo."
+    cura: "Liste as obras da biblioteca ou busque pelo assunto."
+    proximo: "acervo listar biblioteca obra"
+  - codigo: impressao-inexistente
+    classe_saida: engano
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A impressão {impressao} não existe para a obra informada."
+    cura: "Confira as impressões disponíveis da obra antes de repetir."
+    proximo: "acervo listar biblioteca obra --situacao"
+  - codigo: lote-inexistente
+    classe_saida: engano
+    atos: [pipeline]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "O lote {lote} não foi encontrado no pipeline do acervo."
+    cura: "Confira o identificador do lote antes de retomar."
+    proximo: "acervo pipeline --help"
+  - codigo: job-inexistente
+    classe_saida: engano
+    atos: [pipeline, catalogar]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "O job {job} não existe no acervo."
+    cura: "Confira o identificador do job devolvido na incorporação."
+    proximo: "acervo pipeline --help"
+  - codigo: arquivo-inexistente
+    classe_saida: engano
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "O arquivo {caminho} não foi encontrado na entrada ou no balde."
+    cura: "Confira o caminho do arquivo antes de repetir."
+    proximo: "acervo listar --help"
+  - codigo: ato-retirado
+    classe_saida: erro
+    regra: "verbo:acervo#o-que-sai-do-verbo"
+    diagnostico: "O ato {ato} saiu do verbo acervo."
+    cura: "Use o verbo vigente para esta operação (busca, casa ou analise)."
+    proximo: "busca ler verbo:acervo"
+  - codigo: motivo-ausente
+    classe_saida: erro
+    atos: [retirar, restaurar, apagar, curar, trocar, renomear, admitir, descartar]
+    regra: "verbo:acervo#o-que-expoe"
+    diagnostico: "O ato {ato} exige --motivo preenchido."
+    cura: "Informe uma justificativa em --motivo e reenvie."
+    proximo: "acervo retirar --help"
+  - codigo: obra-sem-procedencia
+    classe_saida: erro
+    atos: [ingerir, pipeline]
+    regra: "referencia:ato#como-o-verbo-aceita-um-ato"
+    diagnostico: "A obra {obra} não declara procedência obrigatória."
+    cura: "Preencha a procedência da obra antes de incorporar."
+    proximo: "acervo ingerir --help"
+  - codigo: combinacao-invalida
+    classe_saida: erro
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A combinação de opções informada não é permitida em acervo {ato}."
+    cura: "Escolha apenas uma das opções mutuamente exclusivas."
+    proximo: "acervo pipeline --help"
+  - codigo: referencia-ativa
+    classe_saida: erro
+    atos: [apagar]
+    regra: "verbo:acervo#atos-do-plano-de-dados-e-distribuicoes"
+    diagnostico: "O item {chave} possui referências ativas e não pode ser apagado."
+    cura: "Desligue as referências ativas ou retire o item de serviço antes de apagar."
+    proximo: "acervo retirar --help"
+  - codigo: dependencia-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "O serviço ou balde do acervo não respondeu."
+    cura: "Confira a saúde da stack do acervo antes de repetir."
+    proximo: "ops listar instancia"

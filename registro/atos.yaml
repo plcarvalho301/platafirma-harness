@@ -1,5 +1,5 @@
-# Catálogo operacional dos cinco atos comuns da casa, variantes faladas e códigos comuns de despacho e uso.
-# Lido pelo compilador (lib/ajuda/gerar.py) e pelo despachante comum (lib/ajuda/servir.py).
+# Catálogo operacional dos cinco atos comuns da casa, variantes faladas e códigos comuns de desfecho.
+# Lido pelo compilador (lib/projecoes/desfechos.py, lib/ajuda/gerar.py) e pela borda comum.
 
 atos:
   ler:
@@ -217,48 +217,118 @@ variantes_flag_comuns:
   --arquivo: --de-arquivo
 
 codigos_comuns:
-  - codigo: ato-nao-aceito
-    saida: 1
-    regra: O verbo só executa atos declarados nas ligações da sua ficha e no seu registro.
-    cura: Use um ato aceito pelo verbo ou consulte o verbo dono da ação desejada.
-    proximo: "{verbo_dono}"
+  - codigo: ok
+    classe_saida: fez
+    regra: "referencia:verbo#o-retorno-de-sucesso"
+    diagnostico: "Operação concluída."
+    cura: "Siga o fluxo com o resultado devolvido."
+    proximo: ""
+  - codigo: ja-feito
+    classe_saida: fez
+    regra: "referencia:ato#quando-repetir-e-seguro"
+    diagnostico: "O pedido {pedido} já havia sido aplicado."
+    cura: "Siga o fluxo aproveitando o resultado já gravado."
+    proximo: ""
+  - codigo: sem-mudanca
+    classe_saida: fez
+    regra: "referencia:verbo#o-retorno-de-sucesso"
+    diagnostico: "O estado de {chave} já coincide com o solicitado."
+    cura: "Nenhuma escrita adicional é necessária."
+    proximo: ""
+  - codigo: em-andamento
+    classe_saida: fez
+    regra: "referencia:verbo#o-executor"
+    diagnostico: "A execução {execucao} segue em andamento além do prazo de espera."
+    cura: "Acompanhe a execução pela chave devolvida até concluir."
+    proximo: "{verbo} ler execucao {execucao}"
+  - codigo: parcial
+    classe_saida: fez
+    regra: "referencia:verbo#o-retorno-de-sucesso"
+    diagnostico: "A operação concluiu em parte para {chave}."
+    cura: "Siga pela continuação devolvida ou revise os itens pendentes."
+    proximo: ""
+  - codigo: chave-inexistente
+    classe_saida: engano
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "A chave {chave} não existe neste verbo."
+    cura: "Procure o objeto no fichário ou na biblioteca e repita com a chave certa."
+    proximo: "busca consultar {chave}"
   - codigo: classe-fora-do-verbo
-    saida: 1
-    regra: O verbo só opera sobre classes declaradas no seu alcance.
-    cura: Chame o verbo que alcança a classe pedida.
+    classe_saida: engano
+    regra: "referencia:ato#classe-fora-do-verbo"
+    diagnostico: "A classe {classe} não faz parte do alcance do verbo {verbo}."
+    cura: "Chame o verbo que alcança a classe pedida."
     proximo: "{verbo_dono}"
-  - codigo: forma-fora-do-regime
-    saida: 2
-    regra: A forma de escrita usada precisa corresponder ao regime de mutabilidade e vida da classe.
-    cura: Troque pela forma compatível com o regime da classe na ajuda do ato.
-    proximo: "{verbo} {ato} --help"
-  - codigo: versao-divergente
-    saida: 1
-    regra: A versão informada em escrita precisa coincidir com a versão gravada do objeto.
-    cura: Releia o objeto para obter a versão atual antes de reenviar a alteração.
-    proximo: "{verbo} ler {chave}"
-  - codigo: morada-sem-resposta
-    saida: 3
-    regra: O serviço ou banco que guarda a classe precisa responder dentro do prazo da chamada.
-    cura: Confira a saúde da dependência antes de repetir a operação.
-    proximo: "infra saude"
+  - codigo: ato-nao-aceito
+    classe_saida: erro
+    regra: "referencia:ato#ato-nao-aceito"
+    diagnostico: "O verbo {verbo} não aceita o ato {ato}."
+    cura: "Use um ato aceito pelo verbo ou consulte o verbo dono da ação."
+    proximo: "{verbo_dono}"
   - codigo: ato-desconhecido
-    saida: 2
-    regra: O primeiro argumento posicional precisa nomear um ato declarado pelo verbo.
-    cura: Escolha um ato válido do verbo e consulte a ajuda específica desse ato.
+    classe_saida: erro
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "O ato {ato} não está declarado no verbo {verbo}."
+    cura: "Escolha um ato declarado pelo verbo e consulte a ajuda dele."
     proximo: "{verbo} {ato_sugerido} --help"
   - codigo: flag-desconhecida
-    saida: 2
-    regra: O ato só aceita as opções declaradas na sua sinopse.
-    cura: Remova ou substitua a opção inválida conforme a ajuda do ato.
+    classe_saida: erro
+    regra: "referencia:verbo#ato-ou-flag"
+    diagnostico: "A opção {flag} não está declarada em {verbo} {ato}."
+    cura: "Remova ou substitua a opção conforme a ajuda do ato."
+    proximo: "{verbo} {ato} --help"
+  - codigo: forma-invalida
+    classe_saida: erro
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "Os argumentos enviados não cumprem a sinopse de {verbo} {ato}."
+    cura: "Ajuste os argumentos conforme a sinopse na ajuda do ato."
+    proximo: "{verbo} {ato} --help"
+  - codigo: forma-fora-do-regime
+    classe_saida: erro
+    regra: "referencia:ato#forma-fora-do-regime"
+    diagnostico: "A forma {forma} não corresponde ao regime da classe {classe}."
+    cura: "Use a forma de escrita compatível com o regime da classe."
     proximo: "{verbo} {ato} --help"
   - codigo: variante-em-escrita
-    saida: 2
-    regra: Em ato de escrita o verbo exige o nome canônico e não traduz variante falada.
-    cura: Reenvie a chamada usando o nome canônico do ato de escrita.
+    classe_saida: erro
+    regra: "referencia:verbo#as-variantes"
+    diagnostico: "A variante {variante} não é aceita em ato de escrita."
+    cura: "Reenvie a chamada usando o nome canônico {ato_canonico}."
     proximo: "{verbo} {ato_canonico} --help"
-  - codigo: forma-invalida
-    saida: 2
-    regra: Os argumentos posicionais e opções precisam respeitar uma das formas da sinopse do ato.
-    cura: Ajuste os argumentos conforme a sinopse na ajuda do ato.
-    proximo: "{verbo} {ato} --help"
+  - codigo: versao-divergente
+    classe_saida: erro
+    regra: "referencia:ato#versao-divergente"
+    diagnostico: "A versão enviada ({versao_enviada}) diverge da gravada ({versao_atual})."
+    cura: "Releia o objeto para obter a versão atual antes de reenviar a alteração."
+    proximo: "{verbo} ler {chave}"
+  - codigo: nao-declarado
+    classe_saida: erro
+    regra: "configuracao:catalogo-de-atos#precedencia-fixa-e-normalizacao-de-borda"
+    diagnostico: "O código {codigo_original} não está declarado na tabela de desfechos de {verbo}."
+    cura: "Consulte o diagnóstico devolvido e declare o código no registro do verbo quando aplicável."
+    proximo: ""
+  - codigo: morada-sem-resposta
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "referencia:ato#morada-sem-resposta"
+    diagnostico: "A morada {morada} não respondeu dentro do prazo da chamada."
+    cura: "Confira a saúde da dependência antes de repetir a operação."
+    proximo: "ops listar instancia"
+  - codigo: acesso-negado
+    classe_saida: bloqueio
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "A política de acesso negou {verbo} {ato} ao sujeito da chamada."
+    cura: "A política negou esta ação para a conta atual; devolva a decisão ao dono."
+    proximo: ""
+  - codigo: tempo-esgotado
+    classe_saida: indeterminavel
+    regra: "referencia:verbo#o-executor"
+    diagnostico: "A execução de {verbo} {ato} ultrapassou o prazo máximo."
+    cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
+    proximo: ""
+  - codigo: indeterminavel
+    classe_saida: indeterminavel
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "A execução de {verbo} {ato} parou antes de devolver resultado conclusivo."
+    cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
+    proximo: ""

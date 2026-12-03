@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/atos.schema.json",
+  "title": "Catálogo comum de atos e desfechos",
+  "description": "Esquema estrito de registro/atos.yaml (configuracao:catalogo-de-atos).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "atos",
+    "variantes_comuns",
+    "variantes_flag_comuns",
+    "codigos_comuns"
+  ],
+  "properties": {
+    "atos": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ler",
+        "escrever",
+        "apagar",
+        "verificar",
+        "despachar"
+      ],
+      "properties": {
+        "ler": {
+          "$ref": "#/$defs/ato_comum"
+        },
+        "escrever": {
+          "$ref": "#/$defs/ato_comum"
+        },
+        "apagar": {
+          "$ref": "#/$defs/ato_comum"
+        },
+        "verificar": {
+          "$ref": "#/$defs/ato_comum"
+        },
+        "despachar": {
+          "$ref": "#/$defs/ato_comum"
+        }
+      }
+    },
+    "variantes_comuns": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "variantes_flag_comuns": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 2
+      }
+    },
+    "codigos_comuns": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/codigo_comum"
+      }
+    }
+  },
+  "$defs": {
+    "flag_decl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flag",
+        "resumo"
+      ],
+      "properties": {
+        "flag": {
+          "type": "string",
+          "minLength": 2
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 2
+          }
+        }
+      }
+    },
+    "forma_ato": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "escrita",
+        "resumo",
+        "uso",
+        "exemplo"
+      ],
+      "properties": {
+        "escrita": {
+          "type": "boolean"
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uso": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag_decl"
+          }
+        },
+        "exemplo": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ato_comum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ato",
+        "resumo",
+        "formas"
+      ],
+      "properties": {
+        "ato": {
+          "type": "string",
+          "enum": [
+            "ler",
+            "escrever",
+            "apagar",
+            "verificar",
+            "despachar"
+          ]
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "formas": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/forma_ato"
+          }
+        }
+      }
+    },
+    "codigo_comum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "classe_saida",
+        "regra",
+        "diagnostico",
+        "cura"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "classe_saida": {
+          "type": "string",
+          "enum": [
+            "fez",
+            "engano",
+            "erro",
+            "quebra",
+            "bloqueio",
+            "indeterminavel"
+          ]
+        },
+        "dispara": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^parada:[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "regra": {
+          "type": "string",
+          "minLength": 1
+        },
+        "diagnostico": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cura": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "[cC][oO][rR][rR][iI][jJ][aA]\\s+[eE]\\s+[tT][eE][nN][tT][eE]\\s+[nN][oO][vV][aA][mM][eE][nN][tT][eE]"
+          }
+        },
+        "proximo": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -587,3 +587,126 @@ exemplos:
 
 variantes:
   ver: ler
+
+codigos:
+  - codigo: card-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:tarefas#codigos-de-saida"
+    diagnostico: "O card {card} não foi encontrado no rastreador."
+    cura: "Liste os cards abertos para conferir o número."
+    proximo: "tarefas listar"
+  - codigo: card-terminal
+    classe_saida: engano
+    regra: "interface-de-verbo:tarefas#contrapartida"
+    diagnostico: "O card {card} está em estado terminal e barrado pelo portão do funil em leitura."
+    cura: "Use o card englobante indicado ou consulte a listagem aberta."
+    proximo: "tarefas listar"
+  - codigo: insumo-inexistente
+    classe_saida: engano
+    atos: [insumo]
+    regra: "interface-de-verbo:tarefas#comentarios-e-insumos"
+    diagnostico: "O insumo {insumo} não existe no card {card}."
+    cura: "Liste os insumos do card para conferir o identificador."
+    proximo: "tarefas insumo listar {card}"
+  - codigo: rodada-aceite-ausente
+    classe_saida: engano
+    atos: [aceite]
+    regra: "interface-de-verbo:tarefas#veredito-do-aceite"
+    diagnostico: "O card {card} não tem rodada de aceite aberta ou a linha {linha} está fora do intervalo."
+    cura: "Leia o aceite do card para conferir a rodada e os números de linha."
+    proximo: "tarefas aceite ler {card}"
+  - codigo: combinacao-invalida
+    classe_saida: erro
+    regra: "interface-de-verbo:tarefas#codigos-de-saida"
+    diagnostico: "A combinação de opções enviada não é permitida em tarefas {ato}."
+    cura: "Remova a opção conflitante conforme a ajuda do ato."
+    proximo: "tarefas {ato} --help"
+  - codigo: trecho-invalido
+    classe_saida: erro
+    atos: [editar]
+    regra: "interface-de-verbo:tarefas#obrigacoes"
+    diagnostico: "O trecho --antes não existe ou ocorre mais de uma vez no corpo do card {card}."
+    cura: "Releia o card e informe um trecho --antes único no corpo."
+    proximo: "tarefas ler {card}"
+  - codigo: pai-ausente
+    classe_saida: erro
+    atos: [criar]
+    regra: "interface-de-verbo:tarefas#obrigacoes"
+    diagnostico: "Task exige --pai apontando uma story."
+    cura: "Informe --pai <story> ao criar a task."
+    proximo: "tarefas criar --help"
+  - codigo: registro-ausente
+    classe_saida: erro
+    atos: [criar]
+    regra: "interface-de-verbo:tarefas#obrigacoes"
+    diagnostico: "Story sem pai exige --registro justificando o negócio."
+    cura: "Informe --registro com o motivo de negócio ou vincule a um pai com --pai."
+    proximo: "tarefas criar --help"
+  - codigo: motivo-ausente
+    classe_saida: erro
+    atos: [mover, fechar, assinar, dt, achado, desvio, insumo]
+    regra: "interface-de-verbo:tarefas#obrigacoes"
+    diagnostico: "A operação {ato} exige --motivo preenchido."
+    cura: "Informe o motivo exigido em --motivo e reenvie."
+    proximo: "tarefas {ato} --help"
+  - codigo: cascata-exigida
+    classe_saida: erro
+    atos: [mover, fechar, apagar]
+    regra: "interface-de-verbo:tarefas#obrigacoes"
+    diagnostico: "O card {card} possui filhas abertas e exige confirmação com --cascata."
+    cura: "Revise a subárvore afetada e repita com --cascata quando intencional."
+    proximo: "tarefas ler {card}"
+  - codigo: ciclo-de-bloqueio
+    classe_saida: erro
+    atos: [bloquear]
+    regra: "interface-de-verbo:tarefas#ciclo-de-vida-e-estrutura-do-card"
+    diagnostico: "O bloqueio pedido fecharia um ciclo entre cards."
+    cura: "Remova ou inverta o vínculo que fecha o ciclo."
+    proximo: "tarefas bloquear --help"
+  - codigo: transicao-invalida
+    classe_saida: erro
+    atos: [mover]
+    regra: "interface-de-verbo:tarefas#erros"
+    diagnostico: "A transição para {estado} não é permitida a partir do estado atual do card {card}."
+    cura: "Escolha um dos estados de destino permitidos devolvidos no diagnóstico."
+    proximo: "tarefas estados"
+  - codigo: item-inventario-nao-validavel
+    classe_saida: erro
+    atos: [inventario]
+    regra: "interface-de-verbo:tarefas#inventario-de-feature"
+    diagnostico: "O item {chave} não é regra de negócio e não aceita validar."
+    cura: "Chame validar apenas sobre chaves de regra (<feature>.r<n>)."
+    proximo: "tarefas inventario --help"
+  - codigo: veredito-invalido
+    classe_saida: erro
+    atos: [aceite]
+    regra: "interface-de-verbo:tarefas#veredito-do-aceite"
+    diagnostico: "O veredito {veredito} não está entre sim, nao e inconclusivo."
+    cura: "Informe sim, nao ou inconclusivo como veredito."
+    proximo: "tarefas aceite --help"
+  - codigo: ato-retirado
+    classe_saida: erro
+    regra: "interface-de-verbo:tarefas#o-que-trava-o-contrato"
+    diagnostico: "O ato {ato} foi retirado do modelo de tarefas."
+    cura: "Use o recorte por eixo em tarefas listar."
+    proximo: "tarefas listar --help"
+  - codigo: rastreador-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:tarefas#erros"
+    diagnostico: "A API do rastreador não respondeu na rota {rota}."
+    cura: "Confira a saúde da stack do rastreador antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: sujeito-ausente
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:tarefas#obrigacoes"
+    diagnostico: "A escrita no rastreador exige sujeito autenticado em PF_SUJEITO."
+    cura: "A conta não tem sujeito autenticado para gravar; devolva ao dono."
+    proximo: ""
+  - codigo: estagio-proibido
+    classe_saida: bloqueio
+    atos: [criar, mover]
+    regra: "interface-de-verbo:tarefas#obrigacoes"
+    diagnostico: "Story ou task não aceita estado anterior a priorizada."
+    cura: "Crie ou mova o card a partir de priorizada."
+    proximo: ""

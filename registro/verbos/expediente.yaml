@@ -143,52 +143,43 @@ variantes:
 
 codigos:
   - codigo: sem-sessao
-    saida: 2
-    regra: Os atos ler, trocar-chapeu e descansar exigem sessao_id de uma sessão aberta.
-    cura: Informe um --sessao-id ativo ou abra uma sessão antes com expediente abrir.
+    classe_saida: erro
+    atos: [ler, trocar-chapeu, descansar]
+    regra: "interface-de-verbo:expediente#guarda-por-ato"
+    diagnostico: "O ato {ato} exige sessão aberta."
+    cura: "Informe um --sessao-id ativo ou abra a sessão antes com expediente abrir."
     proximo: "expediente abrir --help"
   - codigo: sessao-ja-aberta
-    saida: 2
-    regra: A abertura ocorre uma vez por conversa e não cria segunda sessão sobre sessão ativa.
-    cura: Use expediente ler para remontar o contexto ou expediente trocar-chapeu para mudar de chapéu.
+    classe_saida: erro
+    atos: [abrir]
+    regra: "interface-de-verbo:expediente#guarda-por-ato"
+    diagnostico: "A sessão {sessao_id} já está aberta nesta conversa."
+    cura: "Use expediente ler para remontar o contexto ou expediente trocar-chapeu para mudar de chapéu."
     proximo: "expediente ler --help"
   - codigo: cadeira-desconhecida
-    saida: 2
-    regra: A cadeira informada na abertura precisa constar nas fichas de cadeira da casa.
-    cura: Escolha uma cadeira declarada na casa e informe o slug em --cadeira.
-    proximo: "expediente abrir --help"
+    classe_saida: erro
+    atos: [abrir]
+    regra: "interface-de-verbo:expediente#resolucao-pelas-fichas-de-cadeira"
+    diagnostico: "A cadeira {cadeira} não consta nas fichas de cadeira da casa."
+    cura: "Informe um slug de cadeira declarado na casa em --cadeira."
+    proximo: "busca listar cadeira"
   - codigo: observacoes-invalidas
-    saida: 2
-    regra: As observações enviadas em stdin no descanso precisam ser objeto ou lista JSON válido.
-    cura: Envie um JSON bem formado em stdin ou deixe stdin vazio no descanso.
+    classe_saida: erro
+    atos: [descansar]
+    regra: "interface-de-verbo:expediente#descansar"
+    diagnostico: "As observações enviadas no descanso não são JSON válido."
+    cura: "Envie um objeto JSON válido em stdin ou deixe stdin vazio no descanso."
     proximo: "expediente descansar --help"
-  - codigo: chave-inexistente
-    saida: 1
-    regra: O sessao_id informado precisa existir na memória de trabalho da lousa.
-    cura: Confira o sessao_id retornado na abertura ou abra uma sessão nova com expediente abrir.
-    proximo: "expediente abrir --help"
-  - codigo: morada-sem-resposta
-    saida: 3
-    regra: A memória de trabalho (Valkey/lousa) precisa responder para ler ou gravar estado da sessão.
-    cura: Aguarde a memória de trabalho voltar antes de repetir a operação.
-    proximo: ""
   - codigo: dependencia-indisponivel
-    saida: 3
-    regra: Dependência obrigatória da operação do expediente não respondeu dentro do prazo.
-    cura: Confira a disponibilidade da dependência de sessão antes de repetir.
-    proximo: ""
-  - codigo: acesso-negado
-    saida: 4
-    regra: O sujeito ou cliente OAuth não possui permissão para o par verbo e ato solicitado.
-    cura: Solicite concessão de acesso ao dono antes de chamar este ato.
-    proximo: ""
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:expediente#codigos-de-saida"
+    diagnostico: "A dependência {dependencia} do expediente não respondeu."
+    cura: "Confira a saúde da dependência de sessão antes de repetir."
+    proximo: "ops listar instancia"
   - codigo: tipo-incompativel-na-memoria
-    saida: 5
-    regra: Cada chave da memória de trabalho precisa ter o tipo Valkey declarado pelo contrato (hash em sessao:<id> e string JSON nas seções de roteiro e sessão).
-    cura: Inspecione a chave e o tipo relatados na recusa e corrija ou remova a chave incompatível na memória de trabalho antes de repetir.
+    classe_saida: indeterminavel
+    regra: "interface-de-verbo:expediente#preservacao-do-trabalho-no-descanso"
+    diagnostico: "A chave {chave} na memória de trabalho está com tipo incompatível ({tipo})."
+    cura: "Inspecione a chave incompatível na memória de trabalho antes de repetir."
     proximo: ""
-  - codigo: tempo-esgotado
-    saida: 5
-    regra: A operação ultrapassou o prazo máximo após iniciar a escrita da sessão.
-    cura: Repita a operação com o mesmo identificador de pedido para convergir o estado.
-    proximo: "expediente ler --help"

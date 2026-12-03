@@ -155,3 +155,514 @@ variantes_flag:
   --fornada: "--pedido"
   --dry-run: "ensaiar"
   --ensaio: "ensaiar"
+
+codigos:
+  - codigo: ja-gravada
+    classe_saida: fez
+    atos: [criar, trocar, recompor, renomear, apagar, nomes]
+    regra: "servico:olaria:olaria#a-fornada"
+    diagnostico: "A fornada {pedido} já havia sido aplicada com o mesmo conteúdo."
+    cura: "Aproveite o recibo já gravado da fornada."
+    proximo: ""
+  - codigo: gravada-em-parte
+    classe_saida: fez
+    atos: [criar, trocar]
+    regra: "servico:olaria:olaria#o-lote"
+    diagnostico: "A fornada {pedido} gravou parte das fichas e recusou as demais."
+    cura: "Corrija as fichas recusadas listadas no retorno e reenvie em novo lote."
+    proximo: ""
+  - codigo: ficha-inexistente
+    classe_saida: engano
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ficha {chave} não existe no fichário."
+    cura: "Corrija a chave ou grave a ficha de destino antes."
+    proximo: "busca listar {classe}"
+  - codigo: classe-inexistente
+    classe_saida: engano
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A classe {classe} não existe no catálogo."
+    cura: "Confira as classes gravadas no catálogo."
+    proximo: "busca listar shape"
+  - codigo: capacidade-inexistente
+    classe_saida: engano
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A capacidade {capacidade} não existe no fichário."
+    cura: "Use a chave humana capacidade:<slug> de uma capacidade gravada."
+    proximo: "busca listar capacidade"
+  - codigo: uso-invalido
+    classe_saida: erro
+    regra: "verbo:ontologia#o-retorno-e-os-codigos-de-saida"
+    diagnostico: "Os argumentos enviados para casa {ato} são inválidos."
+    cura: "Ajuste a chamada conforme a ajuda do ato."
+    proximo: "casa {ato} --help"
+  - codigo: ato-recusado
+    classe_saida: erro
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O ato {ato} não é servido pelo verbo casa."
+    cura: "Use o verbo busca para leitura e listagem do fichário."
+    proximo: "busca ler --help"
+  - codigo: variante-de-flag
+    classe_saida: erro
+    regra: "verbo:ontologia#o-que-trava"
+    diagnostico: "A flag variante {flag} não é aceita em escrita."
+    cura: "Reenvie usando a forma canônica da flag ou casa ensaiar."
+    proximo: "casa ensaiar --help"
+  - codigo: pedido-invalido
+    classe_saida: erro
+    regra: "verbo:ontologia#a-chamada"
+    diagnostico: "O identificador --pedido {pedido} não é um UUIDv7 válido."
+    cura: "Informe um UUIDv7 válido em --pedido ou omita a flag."
+    proximo: "casa {ato} --help"
+  - codigo: arquivo-ilegivel
+    classe_saida: erro
+    regra: "verbo:ontologia#o-retorno-e-os-codigos-de-saida"
+    diagnostico: "O arquivo {caminho} não pôde ser lido."
+    cura: "Confira o caminho e as permissões do arquivo YAML."
+    proximo: "casa {ato} --help"
+  - codigo: yaml-ausente
+    classe_saida: erro
+    atos: [criar, trocar, recompor, ensaiar]
+    regra: "verbo:ontologia#a-chamada"
+    diagnostico: "Nenhum conteúdo YAML foi enviado na chamada."
+    cura: "Envie o envelope YAML pela entrada padrão ou por arquivo."
+    proximo: "casa {ato} --help"
+  - codigo: recorte-parcial
+    classe_saida: erro
+    atos: [criar, trocar, recompor, ensaiar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O YAML enviado está marcado como recorte parcial."
+    cura: "Leia a ficha ou classe inteira com busca ler antes de gravar."
+    proximo: "busca ler {chave}"
+  - codigo: versao-ausente
+    classe_saida: erro
+    atos: [trocar, recompor, ensaiar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A operação {ato} exige a versão lida (fornada UUIDv7)."
+    cura: "Leia a versão atual com busca ler e informe-a na chamada."
+    proximo: "busca ler {chave}"
+  - codigo: versao-invalida
+    classe_saida: erro
+    atos: [trocar, recompor, ensaiar]
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "A versão informada ({versao}) não é um UUIDv7 válido."
+    cura: "Use o identificador de fornada devolvido por busca ler."
+    proximo: "busca ler {chave}"
+  - codigo: chave-invalida
+    classe_saida: erro
+    regra: "verbo:ontologia#a-chamada"
+    diagnostico: "A chave {chave} não respeita a gramática da classe."
+    cura: "Informe a chave humana no formato esperado pela classe."
+    proximo: "casa {ato} --help"
+  - codigo: ficha-chave-ja-existe
+    classe_saida: erro
+    atos: [criar, ensaiar]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A chave {chave} já existe no fichário ou no catálogo."
+    cura: "Escolha outra chave humana ou use casa trocar com a versão lida."
+    proximo: "busca ler {chave}"
+  - codigo: ficha-apontada
+    classe_saida: erro
+    atos: [apagar]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A ficha {chave} ainda é apontada por outra ficha fora do conjunto."
+    cura: "Inclua a ficha que aponta em --com ou desligue a ligação antes de apagar."
+    proximo: "casa apagar --help"
+  - codigo: versao-diferente
+    classe_saida: erro
+    atos: [trocar, recompor, ensaiar]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A versão lida diverge da última fornada gravada no banco."
+    cura: "Releia o objeto ou a classe com busca ler e reaplique sobre a versão atual."
+    proximo: "busca ler {chave}"
+  - codigo: pedido-com-conteudo-diferente
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "O pedido {pedido} já foi gravado com conteúdo diferente."
+    cura: "Gere um novo --pedido para outra mudança ou reenvie o YAML original."
+    proximo: ""
+  - codigo: classe-insatisfazivel
+    classe_saida: erro
+    atos: [criar, trocar, recompor, ensaiar, verificar]
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "O raciocinador apontou a classe {classe} como insatisfazível."
+    cura: "Corrija a mãe ou a restrição contraditória da classe acusada."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-dado-fora-da-shape
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O campo {campo} não é declarado pela shape da ficha."
+    cura: "Use só os campos que a classe da ficha declara, com o tipo que ela declara."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-valor-de-outro-dicionario
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O valor {valor} pertence a outro dicionário."
+    cura: "Troque o valor por um do dicionário que a classe aponta para o campo."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-valor-inexistente
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O valor {valor} não existe no dicionário do campo."
+    cura: "Use um valor que exista no dicionário do campo ou grave o valor antes."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-valor-de-tipo-errado
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O campo {campo} recebeu valor de tipo incompatível."
+    cura: "Dê ao campo um valor do tipo que a classe declara."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-ligacao-fora-da-shape
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ligação {ligacao} não é declarada pela shape da ficha."
+    cura: "Use só as ligações que a classe da ficha declara."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-dado-repetido
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O campo {campo} repete valor na mesma ficha."
+    cura: "Informe cada valor uma vez só."
+    proximo: ""
+  - codigo: ficha-ligacao-destino-nao-permitido
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O destino {destino} não é aceito pela ligação {ligacao}."
+    cura: "Ligue apenas a ficha de uma das classes aceitas pela shape de origem."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-ligacao-repetida
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ligação {ligacao} repete destino na mesma ficha."
+    cura: "Informe cada ligação uma vez só."
+    proximo: ""
+  - codigo: ficha-abaixo-do-minimo
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O campo ou ligação {propriedade} está abaixo do mínimo exigido pela classe."
+    cura: "Preencha o campo ou a ligação até o mínimo que a classe declara."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-acima-do-maximo
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O campo ou ligação {propriedade} excede o máximo permitido pela classe."
+    cura: "Reduza valores ou ligações até o máximo que a classe declara."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-identidade-repetida
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "Já existe ficha com a mesma identidade na linhagem."
+    cura: "Troque a ficha existente em vez de criar outra."
+    proximo: "busca listar {classe}"
+  - codigo: ficha-troca-de-classe
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ficha {chave} não pode trocar de classe."
+    cura: "Crie a ficha nova na classe desejada e apague a antiga."
+    proximo: "casa criar --help"
+  - codigo: ficha-troca-de-identidade
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ficha {chave} não pode alterar campos do critério de identidade."
+    cura: "Crie uma ficha nova para o novo indivíduo e apague a antiga."
+    proximo: "casa criar --help"
+  - codigo: ficha-sem-chave-humana
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ficha não informa chave humana."
+    cura: "Informe a chave humana da ficha no YAML."
+    proximo: ""
+  - codigo: ficha-chave-repetida
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A chave humana {chave} já está em uso por outra ficha."
+    cura: "Escolha uma chave humana única no fichário."
+    proximo: "busca consultar {chave}"
+  - codigo: ficha-sem-classe-unica
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A ficha não declara exatamente uma classe válida."
+    cura: "Informe uma única classe existente para a ficha."
+    proximo: "busca listar shape"
+  - codigo: ficha-em-classe-nao-instanciavel
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A classe {classe} não é instanciável."
+    cura: "Grave a ficha numa classe filha instanciável ou declare instanciavel: true."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-estado-fora-da-transicao
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A passagem para o estado {estado} não consta nas transições da classe."
+    cura: "Passe para um estado alcançado por transição declarada a partir do estado atual."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ficha-rotulo-repetido
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O rótulo {rotulo} já existe na classe {classe} após normalização."
+    cura: "Escolha um rótulo único dentro da classe ou troque a ficha existente."
+    proximo: "busca listar {classe}"
+  - codigo: ficha-chave-estruturada-repetida
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "O campo estruturado repete chave normalizada na mesma ficha."
+    cura: "Deixe cada entrada do campo estruturado com chave única na ficha."
+    proximo: ""
+  - codigo: componente-caminho-sobreposto
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "Dois componentes cobrem caminhos sobrepostos no mesmo repositório."
+    cura: "Ajuste os caminhos dos componentes para que não se sobreponham."
+    proximo: "busca listar componente"
+  - codigo: classe-do-framework-sem-shape
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "As classes shape e dicionario precisam ter shape própria."
+    cura: "Declare a shape de shape e a de dicionario no mesmo lote."
+    proximo: ""
+  - codigo: shape-sem-categoria-valida
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe {classe} não declara uma categoria válida."
+    cura: "Declare exatamente uma categoria: coisa, conteudo, papel, disposicao ou acontecimento."
+    proximo: ""
+  - codigo: shape-sem-declaracao-obrigatoria
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe {classe} omite campo obrigatório da shape."
+    cura: "Preencha definição, critério de identidade, rigidez, capacidade e estrato."
+    proximo: ""
+  - codigo: shape-com-duas-capacidades
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe {classe} declara mais de uma capacidade."
+    cura: "Vincule a classe a exatamente uma capacidade."
+    proximo: ""
+  - codigo: shape-liga-a-casa
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe {classe} declara ligação proibida com a classe casa."
+    cura: "Remova a ligação e situe a classe pelo campo estrato."
+    proximo: ""
+  - codigo: shape-lista-fechada-sem-dicionario
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A restrição usa lista fechada inline em vez de dicionário."
+    cura: "Declare um dicionário e aponte-o na restrição."
+    proximo: "busca listar dicionario"
+  - codigo: shape-valor-de-dicionario-inexistente
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O valor {valor} declarado na shape não existe no dicionário do framework."
+    cura: "Use um valor existente no dicionário ou grave o valor antes."
+    proximo: "busca listar dicionario"
+  - codigo: dicionario-sem-declaracao-da-lista
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O dicionário {dicionario} omite módulo, capacidade ou disjunção."
+    cura: "Declare módulo, capacidade e disjuntas no dicionário."
+    proximo: ""
+  - codigo: disposicao-sem-portador
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe de disposição {classe} não declara restrição inere-em com mínimo 1."
+    cura: "Declare a ligação inere-em com mínimo 1 na classe."
+    proximo: ""
+  - codigo: papel-com-vigencia
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe de papel {classe} declara restrição de vigência."
+    cura: "Remova a vigência; início e fim do papel vêm de eventos."
+    proximo: ""
+  - codigo: shape-de-telemetria-na-arvore-de-eventos
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe de telemetria {classe} não pode entrar na árvore de eventos."
+    cura: "Remova a classe da árvore de eventos."
+    proximo: ""
+  - codigo: slug-fora-da-regra
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O slug {slug} não segue o formato em minúsculas, sem acento e com hífen."
+    cura: "Derive o slug em minúsculas, sem acento e separado por hífen."
+    proximo: ""
+  - codigo: secao-sem-escrita
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A restrição de seção não declara o campo escrita."
+    cura: "Declare escrita como prosa ou derivado na seção."
+    proximo: ""
+  - codigo: criterio-por-nome
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O critério de identidade usa nome, slug ou título."
+    cura: "Troque o campo do critério por um atributo estável de identidade."
+    proximo: ""
+  - codigo: criterio-com-termo-inexistente
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O critério de identidade cita termo não declarado na classe."
+    cura: "Declare o campo ou a ligação citada na classe ou remova-o do critério."
+    proximo: ""
+  - codigo: criterio-da-filha-nao-acrescenta
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O critério de identidade da filha não preserva os termos da mãe."
+    cura: "Repita os campos do critério da mãe e acrescente apenas os da filha."
+    proximo: ""
+  - codigo: ligacao-de-identidade
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A lista de tipos de ligação não aceita ligação de identidade."
+    cura: "Remova o tipo de ligação de identidade do catálogo."
+    proximo: ""
+  - codigo: shape-com-mae-sem-relacao
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe {classe} declara mãe sem informar relacao_com_mae."
+    cura: "Declare relacao_com_mae como generica, restritiva, composicao ou mais-amplo."
+    proximo: ""
+  - codigo: shape-afrouxa-a-mae
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe filha afrouxa mínimo ou máximo herdado da mãe."
+    cura: "Mantenha ou aperte os limites herdados da mãe."
+    proximo: ""
+  - codigo: shape-herda-alem-do-tipo
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe filha declara restrição não autorizada pelo tipo de relação com a mãe."
+    cura: "Ajuste as restrições ou o tipo de relação com a mãe."
+    proximo: ""
+  - codigo: shape-com-duas-maes-genericas
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe {classe} declara mais de uma mãe genérica."
+    cura: "Deixe uma única mãe genérica e passe a outra para composição."
+    proximo: ""
+  - codigo: ligacao-fora-da-lista
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O tipo de ligação {ligacao} não está gravado nem declarado no lote."
+    cura: "Declare o tipo em tipos_de_ligacao ou use um tipo existente."
+    proximo: "busca listar tipo-de-ligacao"
+  - codigo: ligacao-com-valor-na-ponta
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A ligação aponta para valor de dicionário em vez de ficha."
+    cura: "Troque a ligação por um campo de dicionário."
+    proximo: ""
+  - codigo: tipo-de-ligacao-sem-categoria-valida
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O tipo de ligação {ligacao} não declara origem e destino com categorias válidas."
+    cura: "Declare categorias válidas (coisa, conteudo, papel, disposicao ou acontecimento)."
+    proximo: ""
+  - codigo: ligacao-com-vigencia
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A ligação declara vigência proibida pelo framework."
+    cura: "Remova a vigência; início e fim da ligação vêm de eventos."
+    proximo: ""
+  - codigo: propriedade-com-slug-de-classe
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A propriedade {propriedade} colide com o slug de uma classe."
+    cura: "Escolha um slug de propriedade distinto de qualquer classe."
+    proximo: "busca listar shape"
+  - codigo: maquina-de-estados-incompleta
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A máquina de estados da classe {classe} está incompleta."
+    cura: "Declare as transições cobrindo todos e apenas os estados da classe."
+    proximo: ""
+  - codigo: transicao-sem-tipo-de-evento
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A transição não aponta o tipo de evento que a registra."
+    cura: "Informe o tipo de evento da transição."
+    proximo: "busca listar tipo-de-evento"
+  - codigo: duradoura-sem-inicio-e-fim
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe duradoura {classe} não declara início e fim."
+    cura: "Declare os eventos de início e fim na definição da classe."
+    proximo: ""
+  - codigo: axioma-sem-caso-negativo
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "O axioma {axioma} não declara caso_negativo."
+    cura: "Informe o exemplo negativo que o raciocinador precisa recusar."
+    proximo: ""
+  - codigo: documento-incompleto
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A classe com documento omite caminho, regime ou morada."
+    cura: "Declare caminho, regime e morada no golden da classe."
+    proximo: ""
+  - codigo: restricao-estruturada-invalida
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-de-classe-e-de-catalogo"
+    diagnostico: "A restrição de campo estruturado tem subcampos ou chave inválidos."
+    cura: "Declare campos não vazio com tipos válidos e garanta que toda coluna de chave seja obrigatória."
+    proximo: ""
+  - codigo: ficha-de-evento-sem-tipo
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A ficha de evento não informa tipo de evento."
+    cura: "Informe exatamente um tipo de evento gravado."
+    proximo: "busca listar tipo-de-evento"
+  - codigo: ficha-de-evento-sem-esfera
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A ficha de evento não declara esfera válida."
+    cura: "Informe esfera negocio ou plataforma."
+    proximo: ""
+  - codigo: ficha-de-evento-fora-da-forma
+    classe_saida: erro
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "O payload da ficha de evento omite chaves obrigatórias da classe."
+    cura: "Inclua todas as chaves obrigatórias declaradas na shape do evento."
+    proximo: ""
+  - codigo: construcao-sem-correspondencia
+    classe_saida: quebra
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A construção do catálogo não tem correspondência no gerador do modelo."
+    cura: "Adicione a construção à tabela de correspondência da Olaria ou remova-a da receita."
+    proximo: ""
+  - codigo: modelo-editado-a-mao
+    classe_saida: quebra
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "O arquivo modelo.ttl servido diverge do grafo gerado pelo catálogo."
+    cura: "Regere o modelo pela Olaria sem editar o arquivo à mão."
+    proximo: "casa gerar"
+  - codigo: ficha-de-classe-sem-shape
+    classe_saida: quebra
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "Inconsistência no banco: ficha de classe sem linha correspondente em casa.shape."
+    cura: "Abra incidente com a fornada para reparar a integridade no catálogo."
+    proximo: ""
+  - codigo: shape-so-de-ficha-de-classe
+    classe_saida: quebra
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "Inconsistência no banco: casa.shape aponta ficha cuja classe não é shape."
+    cura: "Abra incidente com a fornada para reparar a integridade no catálogo."
+    proximo: ""
+  - codigo: defeito-de-escrita
+    classe_saida: quebra
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "O banco recusou uma restrição de integridade da Olaria."
+    cura: "Abra incidente informando a restrição e o identificador da fornada."
+    proximo: ""
+  - codigo: olaria-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "verbo:ontologia#o-retorno-e-os-codigos-de-saida"
+    diagnostico: "O serviço da Olaria ou o banco da casa não respondeu."
+    cura: "Confira a saúde da Olaria antes de repetir."
+    proximo: "ops ler instancia olaria"
+  - codigo: fornada-passou-do-teto
+    classe_saida: indeterminavel
+    regra: "servico:olaria:olaria#erros-que-outra-peca-emite"
+    diagnostico: "A fornada {pedido} excedeu o teto de tempo e foi desfeita."
+    cura: "Divida o lote se for grande ou abra incidente com o id da fornada."
+    proximo: "casa verificar"

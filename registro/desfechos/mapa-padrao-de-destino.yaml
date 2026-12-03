@@ -1,0 +1,10 @@
+# Mapa padrão de destino por classe de saída (dicionario:classe-de-saida).
+# Piso da precedência fixa: mapa padrão -> catálogo comum -> registro do verbo -> ato.
+versao: 1
+destinos_por_classe:
+  fez: null
+  engano: null
+  erro: null
+  quebra: parada:anomalia
+  bloqueio: parada:negacao-expressa
+  indeterminavel: null

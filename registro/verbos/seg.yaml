@@ -112,3 +112,109 @@ exemplos:
 variantes:
   segredos: segredo
   kcadm: keycloak
+
+codigos:
+  - codigo: segredo-inexistente
+    classe_saida: engano
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "O segredo {alvo} não existe no cofre."
+    cura: "Liste os segredos disponíveis para conferir stack e nome."
+    proximo: "seg segredo listar"
+  - codigo: arquivo-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "O arquivo {caminho} não foi encontrado."
+    cura: "Confira o caminho do arquivo informado antes de repetir."
+    proximo: "seg segredo --help"
+  - codigo: stack-inexistente
+    classe_saida: engano
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A stack {stack} não consta no registro."
+    cura: "Confira os nomes das stacks declaradas antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: segredo-exigido-ausente
+    classe_saida: engano
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "Faltam segredos exigidos pelas stacks no cofre."
+    cura: "Gere ou grave os segredos ausentes apontados na lista."
+    proximo: "seg segredo exigidos"
+  - codigo: cliente-keycloak-inexistente
+    classe_saida: engano
+    atos: [segredo, keycloak]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "O cliente {cliente} não foi encontrado no Keycloak."
+    cura: "Confira o clientId cadastrado no Keycloak antes de rotacionar."
+    proximo: "seg keycloak --help"
+  - codigo: alvo-invalido
+    classe_saida: erro
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "O alvo {alvo} foge do formato <stack>/<nome> ou contém '..'."
+    cura: "Informe um alvo relativo no formato <stack>/<nome>."
+    proximo: "seg segredo --help"
+  - codigo: nome-ambiguo
+    classe_saida: erro
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#erros"
+    diagnostico: "O nome de segredo {nome} aparece em mais de uma stack."
+    cura: "Qualifique o segredo informando <stack>/<nome>."
+    proximo: "seg segredo listar"
+  - codigo: entrada-vazia
+    classe_saida: erro
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "A entrada padrão está vazia ao gravar o segredo {alvo}."
+    cura: "Envie o valor do segredo pela entrada padrão."
+    proximo: "seg segredo --help"
+  - codigo: permissao-insegura
+    classe_saida: erro
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "O diretório ou arquivo {caminho} está fora das permissões 0700/0600."
+    cura: "Ajuste as permissões do cofre para 0700 no diretório e 0600 no arquivo."
+    proximo: "seg segredo listar"
+  - codigo: isolamento-quebrado
+    classe_saida: erro
+    atos: [isolacao]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A medição de isolamento acusou quebra na conta {conta}."
+    cura: "Inspecione a evidência de isolamento e corrija a permissão da conta."
+    proximo: "seg isolacao medir"
+  - codigo: perfil-ausente
+    classe_saida: erro
+    atos: [oscap]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "Falta o perfil explícito ou o datastream derivado para avaliar o casco."
+    cura: "Derive o datastream com seg ssg derivar e informe o perfil em seg oscap avaliar."
+    proximo: "seg oscap --help"
+  - codigo: dependencia-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A dependência {dependencia} necessária para seg {ato} está indisponível."
+    cura: "Confira a disponibilidade da dependência antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: leitura-em-tty-proibida
+    classe_saida: bloqueio
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "A leitura de segredo em terminal interativo (TTY) é proibida."
+    cura: "Chame seg segredo ler apenas de dentro do processo consumidor fora de TTY."
+    proximo: ""
+  - codigo: leitura-pela-porta-proibida
+    classe_saida: bloqueio
+    atos: [segredo]
+    regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
+    diagnostico: "A leitura de segredo diretamente pela porta é proibida."
+    cura: "Credenciais não cruzam a borda da porta; use seg segredo listar ou resumo."
+    proximo: "seg segredo listar"
+  - codigo: medicao-incompleta
+    classe_saida: indeterminavel
+    atos: [isolacao]
+    regra: "interface-de-verbo:seg#codigos-de-saida"
+    diagnostico: "A medição de isolamento de contas não chegou ao fim."
+    cura: "Repita seg isolacao medir para concluir a evidência."
+    proximo: "seg isolacao medir"

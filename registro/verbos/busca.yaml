@@ -135,3 +135,116 @@ variantes:
   ver: ler
   procurar: buscar
   pesquisar: buscar
+
+codigos:
+  - codigo: termo-nao-casou
+    classe_saida: fez
+    atos: [consultar]
+    regra: "interface-de-verbo:busca#consulta-exata-e-busca-por-nome"
+    diagnostico: "O termo {termo} não casou com nenhuma ficha do cadastro."
+    cura: "Consulte os candidatos próximos ou busque nas referências da casa ou na biblioteca."
+    proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
+  - codigo: termo-nao-casou
+    classe_saida: engano
+    atos: [ler]
+    regra: "interface-de-verbo:busca#erros"
+    diagnostico: "O termo {termo} não casou com nenhuma ficha ao tentar ler."
+    cura: "Confira os candidatos mais próximos ou procure nas referências da casa."
+    proximo: "ops ler arvore-da-release platafirma-casa referencias --termo '{termo}' --literal --ignore-case"
+  - codigo: classe-desconhecida
+    classe_saida: erro
+    regra: "interface-de-verbo:busca#erros"
+    diagnostico: "A classe {classe} não existe no catálogo da casa."
+    cura: "Liste as classes gravadas e informe um slug válido."
+    proximo: "busca listar shape"
+  - codigo: propriedade-desconhecida
+    classe_saida: erro
+    regra: "interface-de-verbo:busca#erros"
+    diagnostico: "A propriedade {propriedade} não existe na classe {classe}."
+    cura: "Leia a shape da classe para conferir os nomes de propriedades válidos."
+    proximo: "busca ler shape:{classe}"
+  - codigo: ligacao-desconhecida
+    classe_saida: erro
+    regra: "interface-de-verbo:busca#erros"
+    diagnostico: "A ligação {ligacao} não está declarada no catálogo."
+    cura: "Liste os tipos de ligação válidos antes de filtrar."
+    proximo: "busca listar tipo-de-ligacao"
+  - codigo: valor-fora-do-dicionario
+    classe_saida: erro
+    regra: "interface-de-verbo:busca#erros"
+    diagnostico: "O valor {valor} não pertence ao dicionário {dicionario}."
+    cura: "Leia o dicionário para consultar os valores aceitos."
+    proximo: "busca ler dicionario:{dicionario}"
+  - codigo: condicao-mal-formada
+    classe_saida: erro
+    atos: [consultar, listar]
+    regra: "interface-de-verbo:busca#erros"
+    diagnostico: "A condição de consulta está mal formada."
+    cura: "Ajuste os filtros conforme a sinopse do ato."
+    proximo: "busca consultar --help"
+  - codigo: caminho-solto-recusado
+    classe_saida: erro
+    atos: [ler]
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "Caminho solto de arquivo ({caminho}) não é aceito em busca ler."
+    cura: "Use a chave lógica do objeto em vez do caminho de arquivo."
+    proximo: "busca ler --help"
+  - codigo: combinacao-invalida
+    classe_saida: erro
+    atos: [ler, listar]
+    regra: "interface-de-verbo:busca#listagem-de-chaves"
+    diagnostico: "A combinação de opções enviada não é permitida neste ato."
+    cura: "Use apenas um recorte compatível por chamada."
+    proximo: "busca listar --help"
+  - codigo: flag-invalida
+    classe_saida: erro
+    regra: "interface-de-verbo:busca#codigos-de-saida"
+    diagnostico: "O valor da opção {flag} é inválido."
+    cura: "Informe um valor compatível com o formato da opção."
+    proximo: "busca ler --help"
+  - codigo: flag-sem-valor
+    classe_saida: erro
+    regra: "interface-de-verbo:busca#codigos-de-saida"
+    diagnostico: "A opção {flag} exige um valor."
+    cura: "Informe o valor imediatamente após a opção."
+    proximo: "busca ler --help"
+  - codigo: chave-ausente
+    classe_saida: erro
+    atos: [ler]
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "Nenhuma chave foi informada em busca ler."
+    cura: "Informe a chave lógica do objeto a ler."
+    proximo: "busca ler --help"
+  - codigo: leitura-recusada
+    classe_saida: erro
+    atos: [ler]
+    regra: "interface-de-verbo:busca#leitura-pela-chave"
+    diagnostico: "A leitura da chave {chave} foi recusada na validação."
+    cura: "Revise a chave e as opções de fatiamento antes de repetir."
+    proximo: "busca ler --help"
+  - codigo: dependencia-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:busca#codigos-de-saida"
+    diagnostico: "A fonte {fonte} da busca está fora do ar."
+    cura: "Aguarde a recuperação da dependência antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: caminho-protegido
+    classe_saida: bloqueio
+    atos: [ler]
+    regra: "interface-de-verbo:busca#o-que-trava-o-contrato"
+    diagnostico: "O alvo aponta caminho vedado de segredo, fila ou política."
+    cura: "O leitor bloqueia caminhos vedados por política; devolva ao dono."
+    proximo: ""
+  - codigo: digest-ilegivel
+    classe_saida: indeterminavel
+    regra: "interface-de-verbo:busca#o-que-trava-o-contrato"
+    diagnostico: "O digest do universo de busca está ausente ou ilegível."
+    cura: "Repita a leitura após conferir a publicação do universo de busca."
+    proximo: "ops verificar instancia stack:busca --regua declarado"
+  - codigo: falha-interna
+    classe_saida: indeterminavel
+    regra: "interface-de-verbo:busca#codigos-de-saida"
+    diagnostico: "A busca sofreu falha inesperada antes de concluir."
+    cura: "Repita a chamada; se persistir, inspecione a saúde da stack busca."
+    proximo: "ops verificar instancia stack:busca --regua declarado"

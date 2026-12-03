@@ -307,87 +307,267 @@ variantes:
 
 codigos:
   - codigo: bancada-inexistente
-    saida: 1
-    regra: A bancada do card precisa estar aberta antes da operação.
-    cura: Abra a bancada com dev abrir bancada <repositorio> <card>.
-    proximo: "dev abrir bancada <repositorio> <card>"
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A bancada de {repositorio} para o card {card} não está aberta."
+    cura: "Abra a bancada antes de operar sobre ela."
+    proximo: "dev abrir bancada {repositorio} {card}"
+  - codigo: repositorio-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O repositório {repositorio} não existe no registro ou no forge."
+    cura: "Confira o nome do repositório na lista de repositórios da casa."
+    proximo: "busca listar repositorio"
+  - codigo: arquivo-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O arquivo {caminho} não existe na bancada ou revisão pedida."
+    cura: "Liste os arquivos da bancada para conferir o caminho exato."
+    proximo: "dev listar bancada {repositorio} {card}"
+  - codigo: revisao-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A revisão {revisao} não existe no repositório {repositorio}."
+    cura: "Informe um sha ou referência existente no repositório."
+    proximo: "dev historico bancada {repositorio} {card}"
+  - codigo: ramo-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O ramo {ramo} não existe no repositório {repositorio}."
+    cura: "Confira o ramo da bancada antes de repetir."
+    proximo: "dev estado bancada {repositorio} {card}"
+  - codigo: webhook-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O webhook {webhook} não existe em {repositorio}."
+    cura: "Liste os webhooks do repositório para obter o identificador correto."
+    proximo: "dev listar repositorio:{repositorio} webhook"
+  - codigo: origem-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O caminho de origem {caminho} não existe em {origem} na revisão {revisao}."
+    cura: "Confira o repositório, a revisão e o caminho de origem."
+    proximo: "dev trazer --help"
+  - codigo: ficha-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A ficha {chave} não existe no fichário."
+    cura: "Procure a ficha no fichário antes de repetir."
+    proximo: "busca consultar {chave}"
+  - codigo: trava-desatualizada
+    classe_saida: engano
+    atos: [travar]
+    regra: "interface-de-verbo:dev#apoio-a-bancada-e-ao-repositorio"
+    diagnostico: "A trava de dependências de {projeto} está ausente ou desatualizada."
+    cura: "Regere a trava de dependências do projeto na bancada."
+    proximo: "dev travar bancada {repositorio} {card} {projeto}"
   - codigo: bancada-ambigua
-    saida: 2
-    regra: Quando há mais de uma bancada para o mesmo card, é preciso nomear o sufixo completo.
-    cura: Repita o comando com a chave completa da bancada desejada.
+    classe_saida: erro
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Há mais de uma bancada aberta para o card {card}."
+    cura: "Repita o comando informando a chave completa da bancada desejada."
     proximo: "dev listar"
   - codigo: card-ausente
-    saida: 2
-    regra: Repositórios de código exigem a chave do card na bancada.
-    cura: Informe a chave do card ao lado do repositório.
-    proximo: "dev abrir bancada <repositorio> <card>"
+    classe_saida: erro
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "O repositório de código {repositorio} exige a chave do card."
+    cura: "Informe a chave do card ao lado do repositório."
+    proximo: "dev abrir bancada {repositorio} {card}"
   - codigo: repositorio-sem-ficha
-    saida: 2
-    regra: O repositório precisa constar no registro de famílias da casa.
-    cura: Confira o nome do repositório ou registre a ficha antes de abrir bancada.
-    proximo: "dev listar"
+    classe_saida: erro
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "O repositório {repositorio} não possui ficha no fichário da casa."
+    cura: "Confira o nome do repositório ou registre a ficha antes de abrir bancada."
+    proximo: "busca listar repositorio"
   - codigo: operacao-fora-do-regime
-    saida: 2
-    regra: Operações por card não se aplicam ao regime direto de platafirma-casa.
-    cura: Use a forma direta da casa (abrir, commitar e empurrar sem card).
+    classe_saida: erro
+    atos: [abrir, sincronizar, base, mesclar]
+    regra: "interface-de-verbo:dev#obrigacoes"
+    diagnostico: "A operação {ato} não se aplica ao regime direto de {repositorio}."
+    cura: "Use a forma direta da casa (abrir, commitar e empurrar sem card)."
     proximo: "dev empurrar bancada platafirma-casa"
-  - codigo: destino-proibido
-    saida: 3
-    regra: "politica:0009-uma-release-montada-da-main: a main não aceita push forçado nem remoção no forge."
-    cura: Refaça a mudança sobre a main atual ou reverta por novo commit na main.
-    proximo: "dev sincronizar bancada <repositorio> <card>"
   - codigo: arvore-suja
-    saida: 2
-    regra: A operação exige a árvore de trabalho limpa, sem alterações fora de commit.
-    cura: Commite ou descarte as alterações antes de repetir.
-    proximo: "dev commitar bancada <repositorio> <card>"
+    classe_saida: erro
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "A bancada de {repositorio} para o card {card} tem alterações sem commit."
+    cura: "Commite ou descarte as alterações antes de repetir."
+    proximo: "dev commitar bancada {repositorio} {card}"
   - codigo: main-andou
-    saida: 2
-    regra: A ponta da main no forge avançou desde a sincronização do commit candidato.
-    cura: Sincronize novamente a bancada sobre a main atual.
-    proximo: "dev sincronizar bancada <repositorio> <card>"
+    classe_saida: erro
+    atos: [base, mesclar]
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A ponta da main no forge avançou desde a sincronização do candidato."
+    cura: "Sincronize novamente a bancada sobre a main atual."
+    proximo: "dev sincronizar bancada {repositorio} {card}"
   - codigo: conflito
-    saida: 2
-    regra: O refazer sobre a main encontrou conflito que precisa de resolução manual.
-    cura: Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar.
-    proximo: "dev sincronizar bancada <repositorio> <card>"
-  - codigo: juncao-incompleta
-    saida: 5
-    regra: O avanço na main ocorreu, mas a gravação ou limpeza posterior foi interrompida.
-    cura: Repita o mesmo dev mesclar com --pedido para convergir sem novo push.
-    proximo: "dev mesclar bancada <repositorio> <card>"
+    classe_saida: erro
+    atos: [sincronizar]
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O refazer sobre a main encontrou conflito em {repositorio} ({card})."
+    cura: "Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar."
+    proximo: "dev sincronizar bancada {repositorio} {card}"
+  - codigo: guarda-recusou
+    classe_saida: erro
+    atos: [sincronizar, base, mesclar]
+    regra: "interface-de-verbo:dev#obrigacoes"
+    diagnostico: "A guarda {guarda} devolveu veredito não para o commit {sha}."
+    cura: "Corrija os apontamentos da guarda na bancada, commite e reenvie pela esteira."
+    proximo: "ops despachar pipeline esteira --param repositorio={repositorio} --param card={card}"
+  - codigo: caminho-fora-da-raiz
+    classe_saida: erro
+    regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
+    diagnostico: "O caminho {caminho} escapa da raiz da bancada."
+    cura: "Informe um caminho relativo dentro da raiz da bancada."
+    proximo: "dev listar bancada {repositorio} {card}"
+  - codigo: patch-invalido
+    classe_saida: erro
+    atos: [gravar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O patch enviado para {caminho} não casa com o conteúdo atual."
+    cura: "Releia o arquivo na bancada e envie um patch ou trecho compatível."
+    proximo: "dev ler bancada {repositorio} {card} {caminho}"
+  - codigo: trecho-nao-encontrado
+    classe_saida: erro
+    atos: [gravar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O trecho informado em 'antes' não foi encontrado em {caminho}."
+    cura: "Releia o arquivo e informe um trecho exato existente."
+    proximo: "dev ler bancada {repositorio} {card} {caminho}"
+  - codigo: trecho-ambiguo
+    classe_saida: erro
+    atos: [gravar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O trecho informado em 'antes' ocorre mais de uma vez em {caminho}."
+    cura: "Inclua mais contexto para tornar o trecho único ou marque todos=true."
+    proximo: "dev ler bancada {repositorio} {card} {caminho}"
+  - codigo: mensagem-vazia
+    classe_saida: erro
+    atos: [commitar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "A mensagem de commit enviada em stdin está vazia."
+    cura: "Envie uma mensagem de commit não vazia pela entrada padrão."
+    proximo: "dev commitar --help"
+  - codigo: avanco-nao-linear
+    classe_saida: erro
+    atos: [empurrar, atualizar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O avanço do ramo {ramo} não é linear (fast-forward)."
+    cura: "Atualize ou sincronize a bancada antes de empurrar novamente."
+    proximo: "dev sincronizar bancada {repositorio} {card}"
+  - codigo: subcomando-proibido
+    classe_saida: erro
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O subcomando {subcomando} não é permitido no verbo dev."
+    cura: "Use apenas os atos declarados do verbo dev."
+    proximo: "dev ler --help"
+  - codigo: confirmacao-ausente
+    classe_saida: erro
+    atos: [apagar]
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "A remoção de webhook exige confirmação explícita."
+    cura: "Repita a chamada com a confirmação exigida na ajuda do ato."
+    proximo: "dev apagar --help"
+  - codigo: regra-violada
+    classe_saida: erro
+    regra: "interface-de-verbo:dev#atos-com-entrada-e-saida-de-cada-um"
+    diagnostico: "O conteúdo enviado violou uma regra de validação da classe."
+    cura: "Ajuste os campos apontados no diagnóstico e reenvie."
+    proximo: "dev ler --help"
+  - codigo: destino-proibido
+    classe_saida: quebra
+    regra: "politica:0009-uma-release-montada-da-main"
+    diagnostico: "O destino aponta para a main, proibida em {ato}."
+    cura: "A main não aceita escrita direta em código; entregue pela esteira."
+    proximo: "ops despachar pipeline esteira --param repositorio={repositorio} --param card={card}"
+  - codigo: veredito-ausente
+    classe_saida: quebra
+    atos: [sincronizar, base, mesclar]
+    regra: "interface-de-verbo:dev#obrigacoes"
+    diagnostico: "Não há veredito gravado da guarda {guarda} para o commit {sha}."
+    cura: "Acione a guarda pela esteira ou por ops verificar antes de prosseguir."
+    proximo: "ops despachar pipeline esteira --param repositorio={repositorio} --param card={card}"
+  - codigo: guarda-inconclusiva
+    classe_saida: quebra
+    atos: [sincronizar, base, mesclar]
+    regra: "interface-de-verbo:dev#obrigacoes"
+    diagnostico: "A guarda {guarda} devolveu veredito inconclusivo fora da catraca e sem escape."
+    cura: "Restabeleça a guarda ou registre o escape do dono com ops escapar."
+    proximo: "ops escapar {guarda} {repositorio} {sha} --motivo \"<motivo>\""
+  - codigo: forge-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O forge não respondeu para {repositorio}."
+    cura: "Confira a conectividade com o forge antes de repetir."
+    proximo: "ops verificar instancia stack:harness --regua declarado"
+  - codigo: busca-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A busca não respondeu ao consultar os passes da esteira."
+    cura: "Confira a saúde da stack busca antes de repetir."
+    proximo: "ops verificar instancia stack:busca --regua declarado"
+  - codigo: resolvedor-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [travar]
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O resolvedor de pacotes não respondeu ao travar {projeto}."
+    cura: "Confira a disponibilidade do resolvedor de pacotes antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: dependencia-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A dependência {dependencia} não respondeu durante {ato}."
+    cura: "Confira a saúde da dependência antes de repetir."
+    proximo: "ops listar instancia"
   - codigo: teste-proibido-em-story
-    saida: 4
-    regra: É proibido criar, alterar, remover ou renomear testes, listas de portão ou configs de runner fora de branch de teste aprovada.
-    cura: Remova as alterações de teste/portão da branch de story.
-    proximo: "dev estado bancada"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Alteração de teste ou portão bloqueada em branch de story."
+    cura: "Remova as alterações de teste ou portão da branch de story."
+    proximo: ""
   - codigo: testes-suspensos
-    saida: 4
-    regra: A criação de testes está suspensa por decisão do dono até liberação expressa no host.
-    cura: Trabalhe sem criar testes até liberação do dono.
-    proximo: "dev estado bancada"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A criação de testes está suspensa por decisão do dono."
+    cura: "Siga sem criar testes até liberação expressa do dono."
+    proximo: ""
   - codigo: aprovacao-dono-ausente
-    saida: 4
-    regra: Branch de teste exige selo individual de aprovação explícita do dono no host.
-    cura: Aguarde o dono gravar o selo do card vinculado a uma story entregue.
-    proximo: "dev estado bancada"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Falta o selo individual de aprovação do dono no host para branch de teste."
+    cura: "Aguarde o dono gravar o selo de aprovação no host."
+    proximo: ""
   - codigo: aprovacao-dono-invalida
-    saida: 4
-    regra: O selo do dono no host precisa pertencer a root sem escrita de grupo/outros e declarar card, story_pronta e dono.
-    cura: Solicite ao dono a gravação válida do selo no host.
-    proximo: "dev estado bancada"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O selo de aprovação do dono no host não atende aos requisitos de segurança."
+    cura: "Aguarde a gravação de um selo válido pelo dono."
+    proximo: ""
   - codigo: story-nao-pronta-para-teste
-    saida: 4
-    regra: Nenhum teste novo pode ser criado sem a story de código vinculada em estado entregue.
-    cura: Conclua e entregue a story de código antes de operar a branch de teste.
-    proximo: "dev estado bancada"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A story de código vinculada ainda não está entregue."
+    cura: "Entregue a story de código antes de operar branch de teste."
+    proximo: ""
   - codigo: modo-bancada-divergente
-    saida: 4
-    regra: A bancada já está aberta em outro modo (story vs teste) e não pode ser reaberta com flag divergente.
-    cura: Feche ou descarte a bancada aberta antes de trocar de modo.
-    proximo: "dev estado bancada"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "A bancada já está aberta em outro modo (story ou teste)."
+    cura: "Feche ou descarte a bancada aberta antes de trocar de modo."
+    proximo: ""
   - codigo: ramo-destino-divergente
-    saida: 4
-    regra: Em repositório de código, dev empurrar só pode publicar no próprio ramo da bancada.
-    cura: Empurre sem sobrescrever o ramo de destino.
-    proximo: "dev estado bancada"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "Em repositório de código, dev empurrar só publica no ramo da bancada."
+    cura: "Empurre apenas para o próprio ramo da bancada."
+    proximo: ""
+  - codigo: juncao-incompleta
+    classe_saida: indeterminavel
+    atos: [mesclar]
+    regra: "interface-de-verbo:dev#codigos-de-saida"
+    diagnostico: "O avanço da main ocorreu, mas o fechamento posterior foi interrompido."
+    cura: "Repita o mesmo dev mesclar com --pedido para convergir sem novo push."
+    proximo: "dev mesclar bancada {repositorio} {card} --pedido {pedido}"

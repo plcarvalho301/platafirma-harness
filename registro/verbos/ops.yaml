@@ -232,62 +232,213 @@ variantes:
 
 codigos:
   - codigo: ato-nao-servido
-    saida: 1
-    regra: O ato foi declarado no verbo ops mas sua peça em bin/_ops/<ato>.sh ainda não foi instalada.
-    cura: Aguarde a entrega da peça ou consulte a ajuda do ato.
+    classe_saida: engano
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A peça de execução do ato {ato} ainda não está instalada no ops."
+    cura: "Consulte a lista de releases servidas ou aguarde a entrega da peça."
     proximo: "ops listar arvore-da-release release"
-  - codigo: artefato-ausente
-    saida: 1
-    regra: O pipeline precisa ter artefato compilado em projecoes/current/pipelines/<slug>.yaml antes de rodar.
-    cura: Corrija a configuração do pipeline e promova a release para gerar o artefato.
+  - codigo: pipeline-inexistente
+    classe_saida: engano
+    atos: [despachar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O pipeline {pipeline} não existe no fichário ou nas projeções."
+    cura: "Liste os pipelines disponíveis e informe um slug existente."
     proximo: "ops listar fichario pipeline"
+  - codigo: artefato-ausente
+    classe_saida: engano
+    atos: [despachar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O artefato compilado do pipeline {pipeline} não está presente na projeção."
+    cura: "Corrija a configuração do pipeline e promova a release para gerar o artefato."
+    proximo: "ops listar fichario pipeline"
+  - codigo: release-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A release {alvo} não existe no disco servido."
+    cura: "Liste as releases servidas para conferir família e revisão."
+    proximo: "ops listar arvore-da-release release"
+  - codigo: stack-inexistente
+    classe_saida: engano
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A stack {stack} não existe nas declarações da casa."
+    cura: "Liste as stacks declaradas e informe um slug existente."
+    proximo: "ops listar instancia"
+  - codigo: execucao-inexistente
+    classe_saida: engano
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A execução {execucao} não foi encontrada."
+    cura: "Confira a chave da execução devolvida no despacho."
+    proximo: "ops ler --help"
+  - codigo: arquivo-inexistente
+    classe_saida: engano
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O arquivo {caminho} não existe na árvore servida."
+    cura: "Liste os arquivos da árvore servida para conferir o caminho."
+    proximo: "ops listar arvore-da-release release"
+  - codigo: alvo-inexistente
+    classe_saida: engano
+    atos: [verificar, ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O alvo {alvo} não existe no fichário nem no estado servido."
+    cura: "Confira a chave do alvo antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: regua-inexistente
+    classe_saida: engano
+    atos: [verificar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A régua {regua} não existe no fichário."
+    cura: "Informe uma chave de régua existente (gabarito, teste ou suite)."
+    proximo: "busca listar gabarito"
   - codigo: guarda-alvo-ou-regua-inexistente
-    saida: 1
-    regra: O alvo ou a régua pedidos na guarda precisam existir no catálogo ou na árvore.
-    cura: Confira a chave do alvo e da régua antes de repetir.
+    classe_saida: engano
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O alvo ou a régua pedidos na guarda não existem."
+    cura: "Confira a chave do alvo e da régua antes de repetir."
     proximo: "ops verificar --help"
+  - codigo: regua-incompativel
+    classe_saida: erro
+    atos: [verificar]
+    regra: "ato:verificar#contra-que-regua-e-como-ocorre-o-casamento"
+    diagnostico: "A régua {regua} é incompatível com o alvo ou serviço da verificação."
+    cura: "Informe uma régua explícita compatível com a classe do alvo."
+    proximo: "ops verificar --help"
+  - codigo: sem-motor-deterministico
+    classe_saida: erro
+    atos: [verificar]
+    regra: "interface-de-verbo:ops#verificar"
+    diagnostico: "A régua {regua} não possui motor determinístico disponível."
+    cura: "Escolha um gabarito ou suíte com motor determinístico registrado."
+    proximo: "ops verificar --help"
+  - codigo: variante-desativada
+    classe_saida: erro
+    regra: "interface-de-verbo:ops#objeto"
+    diagnostico: "A variante {variante} teve o ato {ato} desativado em favor de ops."
+    cura: "Chame a forma canônica diretamente no verbo ops."
+    proximo: "ops ler --help"
+  - codigo: ato-sem-sucessor
+    classe_saida: erro
+    regra: "interface-de-verbo:ops#objeto"
+    diagnostico: "O ato {ato} da variante {variante} foi encerrado sem sucessor direto em ops."
+    cura: "Use o verbo canônico indicado na ajuda."
+    proximo: "ops ler --help"
+  - codigo: verbo-encerrado
+    classe_saida: erro
+    regra: "interface-de-verbo:ops#objeto"
+    diagnostico: "O verbo {verbo_antigo} foi encerrado."
+    cura: "Use o ato correspondente no verbo ops."
+    proximo: "ops verificar --help"
+  - codigo: parametro-invalido
+    classe_saida: erro
+    atos: [despachar, promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O parâmetro {parametro} está ausente ou fora do formato esperado."
+    cura: "Informe os parâmetros no formato --param chave=valor conforme o pipeline."
+    proximo: "ops despachar --help"
+  - codigo: recurso-declarado
+    classe_saida: erro
+    atos: [limpar]
+    regra: "interface-de-verbo:ops#obrigacoes"
+    diagnostico: "O recurso {recurso} pertence a uma stack declarada e não pode ser limpo."
+    cura: "Use ops limpar apenas sobre sobras não declaradas."
+    proximo: "ops limpar --help"
+  - codigo: caminho-fora-da-raiz
+    classe_saida: erro
+    atos: [ler, listar]
+    regra: "referencia:verbo#o-erro"
+    diagnostico: "O caminho {caminho} escapa da raiz da árvore da release."
+    cura: "Informe um caminho relativo dentro da árvore servida."
+    proximo: "ops listar arvore-da-release release"
   - codigo: guarda-chamada-invalida
-    saida: 2
-    regra: A chamada da guarda precisa cumprir a gramática do verificar.
-    cura: Ajuste a declaração da guarda na configuração do pipeline.
+    classe_saida: erro
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A chamada da guarda {guarda} viola a gramática de verificar."
+    cura: "Ajuste a declaração da guarda na configuração do pipeline."
     proximo: "ops verificar --help"
   - codigo: guarda-servico-divergente
-    saida: 2
-    regra: O veredito precisa vir do serviço declarado na guarda.
-    cura: Confira o serviço configurado na guarda e repita.
+    classe_saida: erro
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O veredito veio de serviço diferente do declarado na guarda {guarda}."
+    cura: "Alinhe o serviço configurado na guarda ao serviço que julgou."
     proximo: "ops despachar --help"
   - codigo: guarda-recusou
-    saida: 2
-    regra: Uma guarda devolveu veredito não sob reação para e barrou o pipeline.
-    cura: Corrija os apontamentos bloqueantes no alvo e reenvie o pipeline.
+    classe_saida: erro
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A guarda {guarda} devolveu veredito não e parou o pipeline."
+    cura: "Corrija os apontamentos bloqueantes no alvo e reenvie o pipeline."
     proximo: "ops despachar --help"
   - codigo: guarda-inconclusiva
-    saida: 3
-    regra: Uma guarda devolveu não-sei fora da catraca sob reação para (nenhuma política vigente sustenta bloqueio por guarda inconclusiva).
-    cura: Restabeleça a medição da guarda ou registre o escape do dono com ops escapar.
-    proximo: "ops escapar <guarda> <repositorio> <sha> --motivo \"<motivo>\""
+    classe_saida: quebra
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A guarda {guarda} devolveu não-sei fora da catraca sem escape do dono."
+    cura: "Restabeleça a medição da guarda ou registre o escape do dono com ops escapar."
+    proximo: "ops escapar {guarda} {repositorio} {sha} --motivo \"<motivo>\""
   - codigo: guarda-indisponivel
-    saida: 3
-    regra: O serviço da guarda não respondeu; nenhuma saída 1 a 5 conta como conforme.
-    cura: Restabeleça o serviço da guarda e repita com o mesmo pedido.
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O serviço da guarda {guarda} não respondeu."
+    cura: "Restabeleça o serviço da guarda e repita com o mesmo pedido."
     proximo: "ops listar instancia"
+  - codigo: passo-dependencia-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [despachar, promover, subir]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Uma dependência exigida pelo passo {passo} está indisponível."
+    cura: "Restabeleça a dependência e repita o pipeline com o mesmo pedido."
+    proximo: "ops listar instancia"
+  - codigo: dependencia-sem-resposta
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A dependência {dependencia} necessária para {ato} não respondeu."
+    cura: "Confira a saúde dos serviços e dependências antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: pre-autorizacao-negada
+    classe_saida: bloqueio
+    atos: [despachar, promover, subir]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A pré-autorização do pipeline {pipeline} foi negada para o sujeito."
+    cura: "A política de acesso negou um passo do pipeline; devolva a decisão ao dono."
+    proximo: ""
+  - codigo: passo-acesso-negado
+    classe_saida: bloqueio
+    atos: [despachar, promover, subir]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O acesso ao passo {passo} foi negado pela política."
+    cura: "A política negou este passo para a conta atual; devolva a decisão ao dono."
+    proximo: ""
   - codigo: guarda-acesso-negado
-    saida: 4
-    regra: A política de acesso negou a execução da guarda ao sujeito.
-    cura: Peça ao dono a concessão necessária no acesso.
-    proximo: "ops despachar --help"
+    classe_saida: bloqueio
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A política de acesso negou a execução da guarda {guarda}."
+    cura: "A política negou esta guarda para a conta atual; devolva a decisão ao dono."
+    proximo: ""
+  - codigo: lotes-em-voo
+    classe_saida: bloqueio
+    atos: [promover]
+    regra: "procedimento:subir-uma-mudanca-para-a-release#promover-a-release"
+    diagnostico: "Há lotes de transcrição em voo bloqueando a promoção de {alvo}."
+    cura: "Aguarde os lotes terminarem ou repita com --confirmar-lotes quando autorizado."
+    proximo: "ops promover --help"
   - codigo: guarda-indeterminavel
-    saida: 5
-    regra: A coleta ou exigência da guarda foi interrompida antes do fim.
-    cura: Repita o pipeline com o mesmo pedido após verificar o ambiente.
+    classe_saida: indeterminavel
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A coleta ou exigência da guarda {guarda} foi interrompida antes do fim."
+    cura: "Repita o pipeline com o mesmo pedido após verificar o ambiente."
     proximo: "ops despachar --help"
   - codigo: guarda-contrato-desconhecido
-    saida: 5
-    regra: A guarda devolveu retorno --json em versão desconhecida.
-    cura: Alinhe a versão do serviço da guarda ao contrato esperado.
+    classe_saida: indeterminavel
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A guarda {guarda} devolveu retorno --json em versão desconhecida."
+    cura: "Alinhe a versão do serviço da guarda ao contrato esperado."
     proximo: "ops verificar --help"
   - codigo: troca-parcial
-    saida: 5
-    regra: A convergência de produção foi interrompida no meio da promoção.
-    cura: Corrija a causa e repita a promoção pela main.
-    proximo: "ops promover --help"
+    classe_saida: indeterminavel
+    atos: [promover]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A convergência de produção foi interrompida no meio da promoção."
+    cura: "Abra incidente e reverta ou conclua a convergência pela main."
+    proximo: "ops listar arvore-da-release release"

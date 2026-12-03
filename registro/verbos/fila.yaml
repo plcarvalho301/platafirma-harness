@@ -125,3 +125,90 @@ operacoes:
 exemplos:
   - "fila status"
   - "fila ler --penduradas"
+
+codigos:
+  - codigo: carta-inexistente
+    classe_saida: engano
+    atos: [ler, tratar, enviar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A carta {msgid} não existe na malha."
+    cura: "Consulte as cartas abertas para conferir o identificador."
+    proximo: "fila ler --penduradas"
+  - codigo: destinatario-inexistente
+    classe_saida: engano
+    atos: [enviar, contestar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O destinatário {destinatario} não possui caixa declarada."
+    cura: "Informe uma cadeira válida da casa ou o dono."
+    proximo: "busca listar persona"
+  - codigo: remetente-divergente
+    classe_saida: erro
+    atos: [enviar, contestar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O remetente informado ({remetente}) diverge da cadeira autenticada."
+    cura: "Envie usando a identidade autenticada da sessão ou informe a citação exigida."
+    proximo: "fila enviar --help"
+  - codigo: corpo-vazio
+    classe_saida: erro
+    atos: [enviar, contestar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O corpo da carta está vazio."
+    cura: "Envie o conteúdo da mensagem por --corpo ou pela entrada padrão."
+    proximo: "fila enviar --help"
+  - codigo: tipo-invalido
+    classe_saida: erro
+    atos: [enviar, tratar]
+    regra: "verbo:fila#o-que-expoe"
+    diagnostico: "O tipo de carta {tipo} não consta no vocabulário da malha."
+    cura: "Escolha um dos oito tipos válidos listados em fila tipos."
+    proximo: "fila tipos"
+  - codigo: ref-ausente
+    classe_saida: erro
+    atos: [enviar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "Carta do tipo contestacao exige --ref preenchido."
+    cura: "Informe a referência do alvo contestado em --ref."
+    proximo: "fila enviar --help"
+  - codigo: combinacao-invalida
+    classe_saida: erro
+    atos: [tratar, enviar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A combinação de seletores ou destinos informada é incompatível."
+    cura: "Separe seletores de lote de identificadores explícitos e não misture componente:eventos com caixas."
+    proximo: "fila tratar --help"
+  - codigo: selo-invalido
+    classe_saida: erro
+    atos: [ler]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A resposta recebida do servidor de notificação falhou na validação de selo ou prazo."
+    cura: "Descarte a resposta inválida e aguarde resposta assinada dentro do prazo."
+    proximo: "fila ler --penduradas"
+  - codigo: pedido-ambiguo
+    classe_saida: erro
+    atos: [ler]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "Há mais de um pedido aberto sem código curto para vincular a resposta."
+    cura: "Solicite ao dono a indicação do código curto do pedido respondido."
+    proximo: "fila ler --penduradas"
+  - codigo: lista-personas-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [enviar, contestar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A lista publicada de personas está ausente ou ilegível."
+    cura: "Confira a árvore servida de platafirma-casa antes de enviar cartas."
+    proximo: "ops listar arvore-da-release release"
+  - codigo: malha-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "verbo:fila#como-se-confere"
+    diagnostico: "A malha de mensagens no Valkey ou o serviço de eventos não respondeu."
+    cura: "Confira a saúde do Valkey e do serviço de eventos antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: caixa-restrita
+    classe_saida: bloqueio
+    atos: [ler, tratar, status]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A conta atual não pode ler ou confirmar a caixa de {caixa}."
+    cura: "Cada cadeira opera apenas a própria caixa; devolva ao dono se precisar de acesso."
+    proximo: ""
