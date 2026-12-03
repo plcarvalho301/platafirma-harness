@@ -62,6 +62,7 @@ _TIMEOUT_GIT_PADRAO_S = 60
 _TIMEOUT_SESSAO_S = 10
 _SAIDA_ACESSO = 4
 _PAR_DISTANCIA = 2  # `rev-list --left-right --count` devolve atrás e à frente
+_MODO_EXECUTAVEL = 0o755
 
 
 
@@ -1365,6 +1366,8 @@ class ServicoBancada:
         tmp.write_bytes(dados)
         if modo_anterior is not None:
             tmp.chmod(modo_anterior)
+        elif dados.startswith(b"#!"):
+            tmp.chmod(_MODO_EXECUTAVEL)
         tmp.replace(alvo)
         if not tem_marcadores_conflito(texto_final):
             self._marcar_conflito_resolvido_se_em_rebase(wt, caminho)
