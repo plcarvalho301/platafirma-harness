@@ -119,19 +119,24 @@ import sys
 from suite.portao import EscapeGravacaoErro, EscapeSemMotivo, gravar_escape_guarda
 
 
+from cliente_io.desfecho import PedidoDesfecho, emitir_falha, resolver_desfecho
+
+
 def _recusar(saida: int, codigo: str, onde: str, recebido: str, regra: str, cura: str, proximo: str) -> int:
-    if saida in (1, 2) and "corrija e tente novamente" not in cura.lower():
-        cura = f"{cura.rstrip('.')} — corrija e tente novamente"
-    erro = {
-        "codigo": codigo,
-        "onde": onde,
-        "recebido": recebido[:200],
-        "regra": regra,
-        "cura": cura,
-        "proximo": proximo,
-    }
-    sys.stderr.write(json.dumps({"erro": erro, "erros": [erro]}, ensure_ascii=False) + "\n")
-    return saida
+    resolvido = resolver_desfecho(
+        PedidoDesfecho(
+            codigo=codigo,
+            verbo="ops",
+            ato="escapar",
+            saida_antiga=saida,
+            onde=onde,
+            recebido=recebido,
+            regra_reserva=regra,
+            cura_reserva=cura,
+            proximo_reserva=proximo,
+        )
+    )
+    return emitir_falha(resolvido)
 
 
 guarda, repo, sha, motivo, quadrupla, pedido, como_json_str = sys.argv[1:8]

@@ -555,7 +555,7 @@ logs() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --desde|--since|--ate|--until|--grep)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-logs}: $1 exige valor; corrija e tente novamente" >&2; return 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || { echo "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-logs}: $1 exige valor" >&2; return 2; }
         case "$1" in
           --desde|--since) desde="$2"; janela=1 ;;
           --ate|--until) ate="$2"; janela=1 ;;
@@ -608,7 +608,7 @@ cache_modelos() {
   case "${1:-}" in
     "") ;;
     --json) json=1 ;;
-    *) echo "uso: infra cache modelos [--json]; corrija e tente novamente" >&2; exit 2 ;;
+    *) echo "uso: infra cache modelos [--json]" >&2; exit 2 ;;
   esac
   local raiz="${INFRA_HF_CACHE:-$HOME/.local/share/docker/volumes/edm_hf_models/_data}"
   local hub="$raiz/hub"
@@ -706,7 +706,7 @@ cache() {
       echo "cache de modelo (huggingface, ollama) nao e apagado aqui: rebaixar custa GiB de re-download."
       ;;
     modelos) shift; cache_modelos "$@" ;;
-    *) echo "uso: infra cache [ver|vram|disco|modelos [--json]]; corrija e tente novamente" >&2; exit 2 ;;
+    *) echo "uso: infra cache [ver|vram|disco|modelos [--json]]" >&2; exit 2 ;;
   esac
 }
 
@@ -736,7 +736,7 @@ hardware() {
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;
-      *) echo "uso: infra hardware [--json]; corrija e tente novamente" >&2; exit 2 ;;
+      *) echo "uso: infra hardware [--json]" >&2; exit 2 ;;
     esac
   done
   exigir_nvidia_smi || exit 3
@@ -839,7 +839,7 @@ gpu() {
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;
-      *) echo "uso: infra gpu [--json]; corrija e tente novamente" >&2; exit 2 ;;
+      *) echo "uso: infra gpu [--json]" >&2; exit 2 ;;
     esac
   done
   exigir_nvidia_smi || exit 3
@@ -911,12 +911,12 @@ restart() {
     case "$1" in
       --nao-esperar) esperar=0 ;;
       --) shift; alvo="${1:-}" ;;
-      -*) echo "erro: opção desconhecida em restart: $1; corrija e tente novamente" >&2; exit 2 ;;
+      -*) echo "erro: opção desconhecida em restart: $1" >&2; exit 2 ;;
       *)  alvo="$1" ;;
     esac
     shift
   done
-  [ -n "$alvo" ] || { echo "erro: restart exige alvo explícito — não reinicia tudo; corrija e tente novamente" >&2; exit 2; }
+  [ -n "$alvo" ] || { echo "erro: restart exige alvo explícito — não reinicia tudo" >&2; exit 2; }
   exigir_sujeito "infra restart" || exit $?
 
   if [ "$alvo" = "leitor" ] || [ "$alvo" = "leitor.service" ]; then
@@ -975,7 +975,7 @@ restart() {
     exit 3
   fi
   echo "erro: '$alvo' não é contêiner conhecido (docker ps -a) nem unit --user (systemctl --user cat)." >&2
-  echo "       nada foi reiniciado; confira o nome com: ops ler instancia estado; corrija e tente novamente" >&2
+  echo "       nada foi reiniciado; confira o nome com: ops ler instancia estado" >&2
   exit 2
 }
 
@@ -1326,7 +1326,7 @@ _remover_um_alvo() {
     echo "erro: sem bus do systemd --user (XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR) — '$alvo' não foi achado nem removido" >&2
     exit 3
   fi
-  echo "infra: '$alvo' não é contêiner (docker ps -a), rede (docker network ls), volume (docker volume ls) nem unit --user (systemctl --user cat) — nada removido; corrija e tente novamente" >&2
+  echo "infra: '$alvo' não é contêiner (docker ps -a), rede (docker network ls), volume (docker volume ls) nem unit --user (systemctl --user cat) — nada removido" >&2
   exit 1
 }
 
@@ -1336,11 +1336,11 @@ remover() {
   for a in "$@"; do
     case "$a" in
       --ver) ver=1 ;;
-      -*) echo "erro: opção desconhecida em remover: $a (uso: ops limpar instancia <alvo>... [--ver]); corrija e tente novamente" >&2; exit 2 ;;
+      -*) echo "erro: opção desconhecida em remover: $a (uso: ops limpar instancia <alvo>... [--ver])" >&2; exit 2 ;;
       *) alvos+=("$a") ;;
     esac
   done
-  [ "${#alvos[@]}" -gt 0 ] || { echo "erro: remover exige ao menos um alvo explícito; corrija e tente novamente" >&2; exit 2; }
+  [ "${#alvos[@]}" -gt 0 ] || { echo "erro: remover exige ao menos um alvo explícito" >&2; exit 2; }
   [ "$ver" = 1 ] || exigir_sujeito "ops limpar instancia" || exit 3
   for a in "${alvos[@]}"; do
     _remover_um_alvo "$a" "$ver"
@@ -1354,9 +1354,9 @@ remover() {
 # `infra restart <unit>` e ato separado, para a janela ser dita antes.
 unit_env() {
   local unit="${1:-}"; shift || true
-  [ -n "$unit" ] || { echo "uso: infra unit-env <unit> [--ver | CHAVE=VALOR...]; corrija e tente novamente" >&2; exit 2; }
+  [ -n "$unit" ] || { echo "uso: infra unit-env <unit> [--ver | CHAVE=VALOR...]" >&2; exit 2; }
   unit="${unit%.service}.service"
-  e_unit "$unit" || { echo "erro: unit --user '$unit' nao existe (systemctl --user cat); corrija e tente novamente" >&2; exit 2; }
+  e_unit "$unit" || { echo "erro: unit --user '$unit' nao existe (systemctl --user cat)" >&2; exit 2; }
   # DTs 390 e 479: ~/.config/systemd/user tem dono root de propósito; units da conta
   # moram em ~/.local/share/systemd/user, onde o systemd --user também lê drop-ins
   # <unit>.d/*.conf. Unit de root continua recusada (exit 4) abaixo.
@@ -1793,7 +1793,7 @@ cmd_agenda() {
 instalar() {
   echo "erro: \`infra instalar\` saiu — nao ha bin servido por copia." >&2
   echo "       o PATH e a release no ar: $PLATAFIRMA_RELEASE/harness/bin" >&2
-  echo "       verbo novo vai ao ar por: ops promover platafirma-harness <rev>; corrija e tente novamente" >&2
+  echo "       verbo novo vai ao ar por: ops promover platafirma-harness <rev>" >&2
   exit 2
 }
 
@@ -1810,7 +1810,7 @@ ingress() {
   for a in "$@"; do
     case "$a" in
       --ver) ver=1 ;;
-      *) echo "erro: opção desconhecida em ingress: $a (uso: infra ingress [--ver]); corrija e tente novamente" >&2; exit 2 ;;
+      *) echo "erro: opção desconhecida em ingress: $a (uso: infra ingress [--ver])" >&2; exit 2 ;;
     esac
   done
   [ "$ver" = 1 ] || exigir_sujeito "infra ingress" || exit $?
@@ -1829,7 +1829,7 @@ ingress() {
   if ! grep -Eq '^tunnel:[[:space:]]*[0-9a-f-]{36}[[:space:]]*$' "$fonte" \
      || ! grep -Eq '^ingress:[[:space:]]*$' "$fonte" \
      || ! [[ "$ultima" =~ ^[[:space:]]*-[[:space:]]+service:[[:space:]]+http_status:[0-9]+ ]]; then
-    printf 'infra: ingress versionado reprovado em %s: precisa de `tunnel:`, de `ingress:` e da regra final `- service: http_status:<n>` — nada gravado, nada reiniciado; corrija e tente novamente\n' "$fonte" >&2
+    printf 'infra: ingress versionado reprovado em %s: precisa de `tunnel:`, de `ingress:` e da regra final `- service: http_status:<n>` — nada gravado, nada reiniciado\n' "$fonte" >&2
     exit 1
   fi
 
@@ -1913,18 +1913,18 @@ ingress() {
 # --ver. --ver só mostra, sem efeito e sem identidade; sem --ver exige PF_SUJEITO (exit 3).
 sobreposicao() {
   local acao="${1:-}" stack="" ver=0 a
-  [ -n "$acao" ] || { echo "uso: infra sobreposicao remover <stack> [--ver]; corrija e tente novamente" >&2; exit 2; }
+  [ -n "$acao" ] || { echo "uso: infra sobreposicao remover <stack> [--ver]" >&2; exit 2; }
   shift
-  [ "$acao" = remover ] || { printf 'infra: erro: sobreposicao: ato desconhecido: %s (só remover); corrija e tente novamente\n' "$acao" >&2; exit 2; }
+  [ "$acao" = remover ] || { printf 'infra: erro: sobreposicao: ato desconhecido: %s (só remover)\n' "$acao" >&2; exit 2; }
   for a in "$@"; do
     case "$a" in
       --ver) ver=1 ;;
-      -*) printf 'infra: erro: opção desconhecida em sobreposicao remover: %s; corrija e tente novamente\n' "$a" >&2; exit 2 ;;
-      *) [ -z "$stack" ] || { echo "uso: infra sobreposicao remover <stack> [--ver]; corrija e tente novamente" >&2; exit 2; }
+      -*) printf 'infra: erro: opção desconhecida em sobreposicao remover: %s\n' "$a" >&2; exit 2 ;;
+      *) [ -z "$stack" ] || { echo "uso: infra sobreposicao remover <stack> [--ver]" >&2; exit 2; }
          stack="$a" ;;
     esac
   done
-  [ -n "$stack" ] || { echo "uso: infra sobreposicao remover <stack> [--ver]; corrija e tente novamente" >&2; exit 2; }
+  [ -n "$stack" ] || { echo "uso: infra sobreposicao remover <stack> [--ver]" >&2; exit 2; }
   [[ "$stack" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || {
     printf 'infra: erro: "%s" não é slug de stack (é caminho?) — recusado, nada removido\n' "$stack" >&2; exit 4; }
 
@@ -1982,9 +1982,9 @@ limites() {
   case "${1:-}" in
     --amostrar) amostrar="${2:?uso: infra limites [--amostrar <segundos>]}" ;;
     "") ;;
-    *) echo "uso: infra limites [--amostrar <segundos>]; corrija e tente novamente" >&2; exit 2 ;;
+    *) echo "uso: infra limites [--amostrar <segundos>]" >&2; exit 2 ;;
   esac
-  case "$amostrar" in *[!0-9]*) echo "infra: erro: --amostrar pede segundos inteiros; corrija e tente novamente" >&2; exit 2 ;; esac
+  case "$amostrar" in *[!0-9]*) echo "infra: erro: --amostrar pede segundos inteiros" >&2; exit 2 ;; esac
   uid="$(id -u)"
   slice="/sys/fs/cgroup/user.slice/user-${uid}.slice"
   printf 'conta: %s (uid %s)\n' "$(id -un)" "$uid"

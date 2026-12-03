@@ -152,7 +152,7 @@ def _parse_args(argv: list[str]) -> tuple[dict[str, Any] | None, int | None]:
                     onde=tok,
                     recebido=tok,
                     regra=_REGRA_FORMATO,
-                    cura=f"{tok} exige valor; corrija e tente novamente",
+                    cura=f"{tok} exige valor",
                     proximo="ops ler telemetria log:teste/<arquivo>",
                 )
                 return None, rc
@@ -168,7 +168,7 @@ def _parse_args(argv: list[str]) -> tuple[dict[str, Any] | None, int | None]:
                     onde=flag,
                     recebido=tok,
                     regra=_REGRA_FORMATO,
-                    cura=f"flag desconhecida {flag}; corrija e tente novamente",
+                    cura=f"flag desconhecida {flag}",
                     proximo="ops ler telemetria log:teste/<arquivo>",
                 )
                 return None, rc
@@ -181,7 +181,7 @@ def _parse_args(argv: list[str]) -> tuple[dict[str, Any] | None, int | None]:
                 onde=tok,
                 recebido=tok,
                 regra=_REGRA_FORMATO,
-                cura=f"flag desconhecida {tok}; corrija e tente novamente",
+                cura=f"flag desconhecida {tok}",
                 proximo="ops ler telemetria log:teste/<arquivo>",
             )
             return None, rc
@@ -195,7 +195,7 @@ def _parse_args(argv: list[str]) -> tuple[dict[str, Any] | None, int | None]:
                 onde="ops ler telemetria",
                 recebido=tok,
                 regra=_REGRA_FORMATO,
-                cura=f"argumento inesperado {tok!r}; corrija e tente novamente",
+                cura=f"argumento inesperado {tok!r}",
                 proximo=f"ops ler telemetria {chave}",
             )
             return None, rc
@@ -207,7 +207,7 @@ def _parse_args(argv: list[str]) -> tuple[dict[str, Any] | None, int | None]:
             onde="ops ler telemetria",
             recebido="",
             regra=_REGRA_FORMATO,
-            cura="informe log:<porta|teste|release-gate>/<arquivo>; corrija e tente novamente",
+            cura="informe log:<porta|teste|release-gate>/<arquivo>",
             proximo="ops ler telemetria log:teste/<arquivo>",
         )
         return None, rc
@@ -229,7 +229,7 @@ def _parse_args(argv: list[str]) -> tuple[dict[str, Any] | None, int | None]:
             onde="offset/max-bytes",
             recebido=f"offset={opcoes['offset']} max_bytes={opcoes['max_bytes']}",
             regra=_REGRA_FORMATO,
-            cura="offset (>= 0) e max-bytes (>= 1) devem ser inteiros; corrija e tente novamente",
+            cura="offset (>= 0) e max-bytes (>= 1) devem ser inteiros",
             proximo=f"ops ler telemetria {chave}",
         )
         return None, rc
@@ -256,7 +256,7 @@ def ler_log_publicado(
             "onde": "chave",
             "recebido": chave,
             "regra": "formato-chave-log",
-            "cura": "use log:<porta|teste|release-gate>/<arquivo> sem subdiretórios; corrija e tente novamente",
+            "cura": "use log:<porta|teste|release-gate>/<arquivo> sem subdiretórios",
             "proximo": "ops ler telemetria log:teste/<arquivo>",
         }
     escopo, arquivo = m.group(1), m.group(2)
@@ -266,7 +266,7 @@ def ler_log_publicado(
             "onde": "chave",
             "recebido": chave,
             "regra": "formato-chave-log",
-            "cura": "log da porta aceita apenas resultado <id>.json; corrija e tente novamente",
+            "cura": "log da porta aceita apenas resultado <id>.json",
             "proximo": "ops ler telemetria log:porta/<id>.json",
         }
     base = resolver_diretorio_log(
@@ -320,7 +320,7 @@ def ler_log_publicado(
                 "onde": "--linhas",
                 "recebido": str(linhas),
                 "regra": _REGRA_FORMATO,
-                "cura": "--linhas aceita N, N-M, N- ou -N (base 1); corrija e tente novamente",
+                "cura": "--linhas aceita N, N-M, N- ou -N (base 1)",
                 "proximo": f"ops ler telemetria {chave} --linhas 1-100",
             }
     if termo is not None and str(termo) != "":

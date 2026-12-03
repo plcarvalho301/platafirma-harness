@@ -127,7 +127,7 @@ def _validar_segmento_seguro(valor: str, recebido: str) -> str:
             2,
             "chave-invalida",
             recebido,
-            "chave fora da gramática ou caminho solto na sonda de host — corrija e tente novamente",
+            "chave fora da gramática ou caminho solto na sonda de host",
         )
     return limpo
 
@@ -845,7 +845,7 @@ class SondasHost:
                 1,
                 "classe-inexistente",
                 classe,
-                f"classe '{classe}' não existe na sonda de host — corrija e tente novamente",
+                f"classe '{classe}' não existe na sonda de host",
             )
         return fn()
 
@@ -864,7 +864,7 @@ class SondasHost:
                 1,
                 "alvo-inexistente",
                 alvo.chave_pedida,
-                f"alvo '{alvo.chave_pedida}' não encontrado no estado servido — corrija e tente novamente",
+                f"alvo '{alvo.chave_pedida}' não encontrado no estado servido",
             )
         bruto = json.dumps(dados_obj, ensure_ascii=False, sort_keys=True).encode("utf-8")
         versao = hashlib.sha256(bruto).hexdigest()[:16]

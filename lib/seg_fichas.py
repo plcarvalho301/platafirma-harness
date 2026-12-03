@@ -344,7 +344,7 @@ def _validar_ficha_segredo(
             onde="classe",
             recebido=chave or classe_raw or "(sem classe)",
             regra="seg segredo fichar grava exclusivamente fichas da classe segredo",
-            cura="use 'casa' para gravar fichas de outras classes — corrija e tente novamente",
+            cura="use 'casa' para gravar fichas de outras classes",
             proximo=f"casa {forma} -",
         )
     return chave or "segredo:lote"
@@ -358,7 +358,7 @@ def _validar_doc_segredo(doc: Any, *, forma: str) -> list[str]:
             onde="yaml",
             recebido=type(doc).__name__,
             regra=_REGRA_FICHAR,
-            cura="cada documento YAML deve ser um mapeamento de ficha segredo — corrija e tente novamente",
+            cura="cada documento YAML deve ser um mapeamento de ficha segredo",
             proximo=f"seg segredo fichar {forma} -",
         )
     if any(k in doc for k in _SECOES_CATALOGO):
@@ -368,7 +368,7 @@ def _validar_doc_segredo(doc: Any, *, forma: str) -> list[str]:
             onde="yaml",
             recebido="catalogo",
             regra="seg segredo fichar grava exclusivamente fichas da classe segredo",
-            cura="use 'casa' para alterar o catálogo — corrija e tente novamente",
+            cura="use 'casa' para alterar o catálogo",
             proximo=f"casa {forma} -",
         )
     classe_env = str(doc.get("classe") or "").strip() or None
@@ -379,7 +379,7 @@ def _validar_doc_segredo(doc: Any, *, forma: str) -> list[str]:
             onde="classe",
             recebido=classe_env,
             regra="seg segredo fichar grava exclusivamente fichas da classe segredo",
-            cura="use 'casa' para gravar fichas de outras classes — corrija e tente novamente",
+            cura="use 'casa' para gravar fichas de outras classes",
             proximo=f"casa {forma} -",
         )
     fichas = doc.get("fichas")
@@ -393,7 +393,7 @@ def _validar_doc_segredo(doc: Any, *, forma: str) -> list[str]:
                     onde="fichas",
                     recebido=type(item).__name__,
                     regra=_REGRA_FICHAR,
-                    cura="cada item em fichas deve ser um objeto YAML — corrija e tente novamente",
+                    cura="cada item em fichas deve ser um objeto YAML",
                     proximo=f"seg segredo fichar {forma} -",
                 )
             chaves.append(_validar_ficha_segredo(item, classe_env, forma))
@@ -412,7 +412,7 @@ def validar_yaml_segredo(texto: str, *, forma: str) -> list[str]:
             onde="stdin",
             recebido="(vazio)",
             regra=_REGRA_FICHAR,
-            cura="envie o YAML da ficha de segredo pela entrada padrão ou por arquivo — corrija e tente novamente",
+            cura="envie o YAML da ficha de segredo pela entrada padrão ou por arquivo",
             proximo=f"seg segredo fichar {forma} -",
         )
     if _RE_PARTE_YAML.search(texto):
@@ -422,7 +422,7 @@ def validar_yaml_segredo(texto: str, *, forma: str) -> list[str]:
             onde="yaml",
             recebido="parte",
             regra="recorte parcial de leitura não pode ser gravado como ficha inteira",
-            cura="leia a ficha inteira antes de gravar — corrija e tente novamente",
+            cura="leia a ficha inteira antes de gravar",
             proximo="seg segredo fichas",
         )
     try:
@@ -449,7 +449,7 @@ def validar_yaml_segredo(texto: str, *, forma: str) -> list[str]:
             onde="yaml",
             recebido="(sem fichas)",
             regra=_REGRA_FICHAR,
-            cura="informe ao menos uma ficha da classe segredo no YAML — corrija e tente novamente",
+            cura="informe ao menos uma ficha da classe segredo no YAML",
             proximo=f"seg segredo fichar {forma} -",
         )
     return chaves
@@ -477,7 +477,7 @@ def _parsear_flags_fichar(args: Sequence[str]) -> tuple[list[str], str | None, b
                     onde="--pedido",
                     recebido=args[i + 1] if i + 1 < len(args) else "",
                     regra=_REGRA_FICHAR,
-                    cura="--pedido exige um UUIDv7 válido — corrija e tente novamente",
+                    cura="--pedido exige um UUIDv7 válido",
                     proximo="seg segredo fichar criar -",
                 )
             pedido = args[i + 1]
@@ -491,7 +491,7 @@ def _parsear_flags_fichar(args: Sequence[str]) -> tuple[list[str], str | None, b
                     onde="--pedido",
                     recebido=val,
                     regra=_REGRA_FICHAR,
-                    cura="--pedido exige um UUIDv7 válido — corrija e tente novamente",
+                    cura="--pedido exige um UUIDv7 válido",
                     proximo="seg segredo fichar criar -",
                 )
             pedido = val
@@ -503,7 +503,7 @@ def _parsear_flags_fichar(args: Sequence[str]) -> tuple[list[str], str | None, b
                 onde=tok,
                 recebido=tok,
                 regra=_REGRA_FICHAR,
-                cura=f"flag desconhecida {tok!r}; aceita --pedido <uuid7> e --json — corrija e tente novamente",
+                cura=f"flag desconhecida {tok!r}; aceita --pedido <uuid7> e --json",
                 proximo="seg segredo fichar criar -",
             )
         else:
@@ -532,7 +532,7 @@ def _extrair_chave_versao_entrada(
                 onde="seg segredo fichar criar",
                 recebido=" ".join(tokens),
                 regra=_REGRA_FICHAR,
-                cura="use 'seg segredo fichar criar [-|<arquivo.yaml>]' — corrija e tente novamente",
+                cura="use 'seg segredo fichar criar [-|<arquivo.yaml>]'",
                 proximo="seg segredo fichar criar -",
             )
         chave = normalizar_chave_segredo(restantes[0]) if restantes else None
@@ -549,7 +549,7 @@ def _extrair_chave_versao_entrada(
             onde="versao",
             recebido=" ".join(tokens),
             regra="trocar ficha guardada exige a versão lida da Olaria",
-            cura="informe a versão lida: seg segredo fichar trocar [<chave>] <versao> - — corrija e tente novamente",
+            cura="informe a versão lida: seg segredo fichar trocar [<chave>] <versao> -",
             proximo="seg segredo fichas",
         )
     if restantes:
@@ -559,7 +559,7 @@ def _extrair_chave_versao_entrada(
             onde="seg segredo fichar ensaiar",
             recebido=" ".join(tokens),
             regra=_REGRA_FICHAR,
-            cura="use 'seg segredo fichar ensaiar <criar|trocar> [<chave>] [<versao>] [-|<arquivo.yaml>]' — corrija e tente novamente",
+            cura="use 'seg segredo fichar ensaiar <criar|trocar> [<chave>] [<versao>] [-|<arquivo.yaml>]'",
             proximo="seg segredo fichar ensaiar criar -",
         )
     return None, None, entrada
@@ -575,7 +575,7 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             onde="seg segredo fichar",
             recebido="",
             regra=_REGRA_FICHAR,
-            cura="informe a forma: criar, trocar ou ensaiar — corrija e tente novamente",
+            cura="informe a forma: criar, trocar ou ensaiar",
             proximo="seg segredo fichar ensaiar criar -",
         )
     forma = pos[0]
@@ -586,7 +586,7 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             onde="forma",
             recebido=forma,
             regra=_REGRA_FICHAR,
-            cura="formas aceitas em seg segredo fichar: criar, trocar ou ensaiar — corrija e tente novamente",
+            cura="formas aceitas em seg segredo fichar: criar, trocar ou ensaiar",
             proximo="seg segredo fichar ensaiar criar -",
         )
     resto = pos[1:]
@@ -605,7 +605,7 @@ def parsear_fichar_segredo(args: Sequence[str]) -> PedidoFicharSegredo:
             onde="versao",
             recebido="",
             regra="trocar ficha guardada exige a versão lida da Olaria",
-            cura="informe a versão lida: seg segredo fichar trocar [<chave>] <versao> - — corrija e tente novamente",
+            cura="informe a versão lida: seg segredo fichar trocar [<chave>] <versao> -",
             proximo="seg segredo fichas",
         )
     return PedidoFicharSegredo(
@@ -632,7 +632,7 @@ def _ler_texto_entrada(entrada: str | None, stdin_texto: str | None, forma: str)
                 onde="arquivo",
                 recebido=entrada,
                 regra=_REGRA_FICHAR,
-                cura=f"não foi possível ler {entrada!r}: {exc} — corrija e tente novamente",
+                cura=f"não foi possível ler {entrada!r}: {exc}",
                 proximo=f"seg segredo fichar {forma} -",
             ) from exc
     if entrada == "-" or not sys.stdin.isatty():
@@ -791,7 +791,7 @@ def fichar_segredo(
         else:
             detalhe = str(primeiro)
     detalhe = detalhe or str(corpo.get("erro") or corpo.get("mensagem") or f"Olaria respondeu {resp.status}")
-    cura = detalhe if rc >= 3 else f"{detalhe} — corrija e tente novamente"
+    cura = detalhe
     prox = "seg segredo fichas" if codigo in ("versao-divergente", "alvo-inexistente") else ""
     return _escrever_recusa(
         Recusa(

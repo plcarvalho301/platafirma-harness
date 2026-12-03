@@ -1748,7 +1748,7 @@ class ServicoBancada:
                     onde="dev empurrar",
                     recebido=str(exc),
                     regra="A main no forge avançou e recusou o avanço direto.",
-                    cura="Sincronize a bancada sobre a main atual e tente novamente — corrija e tente novamente",
+                    cura="Sincronize a bancada sobre a main atual.",
                     proximo=f"dev sincronizar bancada {repositorio} {card or '<card>'}",
                 ),
             ) from exc

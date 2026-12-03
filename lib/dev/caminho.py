@@ -119,7 +119,7 @@ class ServicoCaminho:
                     onde="dev sincronizar",
                     recebido=", ".join(conflitos),
                     regra="Ainda há arquivos com marcadores de conflito não resolvidos na bancada.",
-                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar — corrija e tente novamente",
+                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar",
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )
@@ -133,7 +133,7 @@ class ServicoCaminho:
                     onde="dev sincronizar",
                     recebido=", ".join(novos_conf) or cont.stderr.strip(),
                     regra="Novo conflito ao retomar o refazer sobre a main.",
-                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar — corrija e tente novamente",
+                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar",
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )
@@ -198,7 +198,7 @@ class ServicoCaminho:
                     onde="dev sincronizar",
                     recebido=", ".join(conflitos) or reb.stderr.strip(),
                     regra="Conflito ao refazer os commits sobre origin/main; marcas preservadas na bancada.",
-                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar — corrija e tente novamente",
+                    cura="Resolva os marcadores com dev gravar (ou remova com dev retirar) e repita dev sincronizar",
                     proximo=f"dev sincronizar bancada {repositorio} {card}",
                 ),
             )

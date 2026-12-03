@@ -26,7 +26,35 @@ _ops_python() {
   return 3
 }
 
-OPS_FRASE_GATILHO="corrija e tente novamente"
+_ops_json_escapar() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'
+'/\\n}"
+  s="${s//$''/\\r}"
+  s="${s//$'	'/\\t}"
+  printf '%s' "$s"
+}
+
+_ops_classe_saida() {
+  case "$1" in
+    0) printf 'fez' ;;
+    1) printf 'engano' ;;
+    2) printf 'erro' ;;
+    3) printf 'quebra' ;;
+    4) printf 'bloqueio' ;;
+    *) printf 'indeterminavel' ;;
+  esac
+}
+
+_ops_dispara_padrao_json() {
+  case "$1" in
+    3) printf '"parada:anomalia"' ;;
+    4) printf '"parada:negacao-expressa"' ;;
+    *) printf 'null' ;;
+  esac
+}
 
 ops_recusar() {
   local saida="$1"
@@ -36,40 +64,45 @@ ops_recusar() {
   local regra="$5"
   local cura="$6"
   local proximo="${7:-}"
-  local py
-  # Recusa 1 e 2 é gatilho: a cura fecha com a frase, como no envelope comum (lib/cliente_io/recusa.py).
-  case "$saida" in
-    1|2)
-      case "${cura,,}" in
-        *"$OPS_FRASE_GATILHO"*) ;;
-        *)
-          cura="${cura%.}"
-          cura="${cura:+$cura — }$OPS_FRASE_GATILHO"
-          ;;
-      esac
-      ;;
-  esac
-  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
-  if [ -n "$py" ]; then
-    "$py" - "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" <<'PY' >&2
-import json, sys
-codigo, onde, recebido, regra, cura, proximo = sys.argv[1:7]
-erro = {
-    "codigo": codigo,
-    "onde": onde,
-    "recebido": recebido[:200],
-    "regra": regra,
-    "cura": cura,
-    "proximo": proximo,
-}
-print(json.dumps({"erro": erro, "erros": [erro]}, ensure_ascii=False))
-PY
-  else
-    printf '{"erro":{"codigo":"%s","onde":"%s","recebido":"%s","regra":"%s","cura":"%s","proximo":"%s"},"erros":[{"codigo":"%s","onde":"%s","recebido":"%s","regra":"%s","cura":"%s","proximo":"%s"}]}\n' \
-      "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" \
-      "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" >&2
+  local py lib_dir rc
+  lib_dir="${AQUI:+$AQUI/../lib}"
+  if [ -z "$lib_dir" ] || [ ! -d "$lib_dir" ]; then
+    lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib" 2>/dev/null && pwd || true)"
   fi
-  exit "$saida"
+  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  if [ -n "$py" ] && [ -f "$lib_dir/cliente_io/desfecho.py" ]; then
+    rc=0
+    PYTHONPATH="$lib_dir${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" -m cliente_io.desfecho \
+        --verbo "${VERBO_ATUAL:-ops}" \
+        --ato "${ATO_ATUAL:-}" \
+        --codigo "$codigo" \
+        --saida "$saida" \
+        --onde "$onde" \
+        --recebido "$recebido" \
+        --regra "$regra" \
+        --cura "$cura" \
+        --proximo "$proximo" || rc=$?
+    exit "$rc"
+  fi
+  local e_cod e_onde e_rec e_reg e_cur e_prox classe dispara_json saida_num
+  case "$saida" in
+    0|1|2|3|4|5) saida_num="$saida" ;;
+    *) saida_num="5" ;;
+  esac
+  classe="$(_ops_classe_saida "$saida_num")"
+  dispara_json="$(_ops_dispara_padrao_json "$saida_num")"
+  e_cod="$(_ops_json_escapar "$codigo")"
+  e_onde="$(_ops_json_escapar "$onde")"
+  e_rec="$(_ops_json_escapar "${recebido:0:200}")"
+  e_reg="$(_ops_json_escapar "$regra")"
+  e_cur="$(_ops_json_escapar "$cura")"
+  e_prox="$(_ops_json_escapar "$proximo")"
+  printf '{"desfecho":{"saida":%s,"classe_saida":"%s","escopo":"comum","codigo":"nao-declarado","dispara":%s,"fatos":{"codigo_original":"%s","contorno":"retrato-ausente"}},"erro":{"codigo":"%s","onde":"%s","recebido":"%s","regra":"%s","cura":"%s","proximo":"%s"},"erros":[{"codigo":"%s","onde":"%s","recebido":"%s","regra":"%s","cura":"%s","proximo":"%s"}]}\n' \
+    "$saida_num" "$classe" "$dispara_json" "$e_cod" \
+    "$e_cod" "$e_onde" "$e_rec" "$e_reg" "$e_cur" "$e_prox" \
+    "$e_cod" "$e_onde" "$e_rec" "$e_reg" "$e_cur" "$e_prox" >&2
+  exit "$saida_num"
 }
 
 ops_variante_avisar_leitura() {

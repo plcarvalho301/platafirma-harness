@@ -180,7 +180,7 @@ def ler_paralelismo(valor_env: str | None = None) -> int:
             "paralelismo-invalido",
             f"PF_PROMOCAO_PARALELO inválido: '{limpo}' (exige inteiro >= 1)",
             recebido=limpo,
-            cura="defina PF_PROMOCAO_PARALELO com inteiro maior ou igual a 1 — corrija e tente novamente",
+            cura="defina PF_PROMOCAO_PARALELO com inteiro maior ou igual a 1",
         )
     return int(limpo)
 
@@ -227,7 +227,7 @@ def _resolver_token_alvo(
                 "alvo-desconhecido",
                 f"alvo desconhecido: {tok}",
                 recebido=tok,
-                cura=f"informe família ou stack conhecida em vez de '{tok}' — corrija e tente novamente",
+                cura=f"informe família ou stack conhecida em vez de '{tok}'",
             )
         return AlvoPromocao(entrada=tok, familia=familia, rev=rev, stack_ref=stack_ref)
 
@@ -240,7 +240,7 @@ def _resolver_token_alvo(
                 "alvo-desconhecido",
                 f"alvo desconhecido ou revisão ausente: {tok}",
                 recebido=tok,
-                cura=f"informe <familia>@<sha> com família conhecida em vez de '{tok}' — corrija e tente novamente",
+                cura=f"informe <familia>@<sha> com família conhecida em vez de '{tok}'",
             )
         return AlvoPromocao(entrada=tok, familia=fam, rev=rev, stack_ref=fam)
 
@@ -249,7 +249,7 @@ def _resolver_token_alvo(
             "alvo-desconhecido",
             f"alvo desconhecido: {tok}",
             recebido=tok,
-            cura=f"informe uma família conhecida em vez de '{tok}' — corrija e tente novamente",
+            cura=f"informe uma família conhecida em vez de '{tok}'",
         )
     return AlvoPromocao(entrada=tok, familia=tok, rev="", stack_ref=tok)
 
@@ -305,7 +305,7 @@ def parsear_e_validar_alvos(
                 "flag-invalida",
                 f"opção desconhecida em ops promover: {tok}",
                 recebido=tok,
-                cura="use apenas flags declaradas em ops promover --help — corrija e tente novamente",
+                cura="use apenas flags declaradas em ops promover --help",
             )
         posicionais.append(tok)
 
@@ -314,7 +314,7 @@ def parsear_e_validar_alvos(
             "alvo-ausente",
             "alvo obrigatório para ops promover",
             recebido="",
-            cura="informe uma ou mais famílias — corrija e tente novamente",
+            cura="informe uma ou mais famílias",
         )
 
     alvos: list[AlvoPromocao] = []
@@ -326,7 +326,7 @@ def parsear_e_validar_alvos(
                 "familia-repetida",
                 f"família repetida no lote: {alvo.familia}",
                 recebido=alvo.familia,
-                cura=f"informe '{alvo.familia}' apenas uma vez no lote — corrija e tente novamente",
+                cura=f"informe '{alvo.familia}' apenas uma vez no lote",
             )
         familias_vistas.add(alvo.familia)
         alvos.append(alvo)

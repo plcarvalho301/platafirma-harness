@@ -657,7 +657,7 @@ def _verificar_stack(
             onde="alvo",
             recebido=chave_stack,
             regra=_REGRA_PRODUCAO,
-            cura=f"o alvo '{chave_stack}' não existe no fichário nem no estado servido — corrija e tente novamente",
+            cura=f"o alvo '{chave_stack}' não existe no fichário nem no estado servido",
             proximo="busca listar stack",
         )
 
@@ -772,7 +772,7 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
             onde="alvo",
             recebido=chave_alvo,
             regra=_REGRA_PRODUCAO,
-            cura=f"o serviço '{chave_alvo}' não existe no fichário nem no host — corrija e tente novamente",
+            cura=f"o serviço '{chave_alvo}' não existe no fichário nem no host",
             proximo="busca listar servico",
         )
 
