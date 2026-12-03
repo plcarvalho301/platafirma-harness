@@ -1,5 +1,5 @@
 # render — HTML por bloco, fiel às classes CSS dos wireframes de produto,
-# consumindo o release platafirma/ui (que traz os tokens dentro).
+# consumindo o release platafirma/ui (que traz os tokens e a casca dentro).
 # capacidade: expediente
 # dono: ti
 """Sem framework de front, sem build, sem bundler. Revalidação de 60s é
@@ -7,11 +7,10 @@
 próprio path. As duas ações (despachar recado, reiniciar) são
 `<form method="post">` puros, POST-redirect-GET.
 
-O único JavaScript da página é o `pf-ui.js` do release, que registra os
-primitivos `pf-*` como custom elements. Nada aqui usa esses primitivos ainda:
-a tela segue em HTML nu com as classes de `tela.css`. Carregar o módulo agora
-custa um script e prova o caminho: ou o artefato veio na imagem, ou nada
-responde.
+O único JavaScript da página é o `pf-ui.js` do release, que registra a casca
+comum `pf-casca` (usada aqui em modo `sem-api`, sem chamadas `/api/*` e com
+troca de tema apenas em memória da página). O conteúdo do painel segue em HTML
+renderizado no servidor, estilizado em `tela.css` sob `@layer tela`.
 
 Princípio que governa cada função de render: ausência de dado se
 desenha como ausência, nunca como saúde. `0` e `—` nunca colapsam.
@@ -39,16 +38,19 @@ from harness_controle.md_render import (
 
 # Camada 1 — o front da PlataFirma, copiado do release platafirma/ui para
 # dentro da imagem em tempo de build (ver Dockerfile). pf-ui.css ja
-# traz os tokens inteiros, sem depender de arquivos externos. O diretorio e servido inteiro sob PF_UI_BASE porque o
-# proprio CSS pede as fontes por caminho relativo (./fontes/...).
+# traz os tokens inteiros, a casca e a ordem `@layer fornecedor, taipa, tela`,
+# sem depender de arquivos externos. O diretorio e servido inteiro sob
+# PF_UI_BASE porque o CSS e o JS pedem fontes e icones por caminho relativo
+# (./fontes/... e ./icones/...).
 PF_UI_DIR = Path(__file__).resolve().parent / "estatico" / "pf-ui"
 PF_UI_BASE = "/estatico/pf-ui"
 PF_UI_CSS_HREF = f"{PF_UI_BASE}/pf-ui.css"
 PF_UI_JS_SRC = f"{PF_UI_BASE}/pf-ui.js"
-# Camada 2: os tokens nao conhecem classe de superficie; sozinhos, renderizam
-# HTML nu. tela.css vem DEPOIS de pf-ui.css, e nao esta em @layer nenhum — ou
-# seja, continua ganhando do que o release traz em camada.
+# Camada 2: tela.css vem DEPOIS de pf-ui.css e encapsula todas as regras locais
+# em `@layer tela`, respeitando a cascata e os controles da casca da Taipa.
 TELA_HREF = "/estatico/tela.css"
+# URL canonica do hub da casa (tela:rastreador) para o botao Inicio da casca.
+HUB_INICIO_HREF = "https://tarefas.platafirma.org/"
 
 
 def _versao_ui() -> str:
@@ -223,7 +225,7 @@ _DOCS_CADEIRA = [
 # --- casca comum -------------------------------------------------------
 
 
-def _nav(ativo: str) -> str:
+def _subnav(ativo: str, direita_html: str) -> str:
     itens = [("/", "Recepção", "recepcao"), ("/feito", "Feito", "feito")]
     partes = []
     for href, rotulo, chave in itens:
@@ -233,16 +235,12 @@ def _nav(ativo: str) -> str:
     # recepção, âncora simples, sem duplicar dado.
     aria_cadeiras = ' aria-current="page"' if ativo == "cadeira" else ""
     partes.insert(1, f'<a href="/#cadeiras"{aria_cadeiras}>Cadeiras</a>')
-    return "<nav>" + "".join(partes) + "</nav>"
-
-
-def _topo(ativo: str, direita_html: str) -> str:
+    direita = f'<span class="subnav-dir">{direita_html}</span>' if direita_html else ""
     return (
-        '<header class="topo">'
-        '<span class="marca">harness.platafirma.org</span>'
-        f"{_nav(ativo)}"
-        f'<span class="dir">{direita_html}</span>'
-        "</header>"
+        '<nav class="subnav" aria-label="Navegação do harness">'
+        f'<div class="subnav-links">{"".join(partes)}</div>'
+        f"{direita}"
+        "</nav>"
     )
 
 
@@ -260,8 +258,12 @@ def pagina(titulo: str, ativo: str, direita_html: str, corpo_html: str) -> str:
 <script type="module" src="{PF_UI_JS_SRC}"></script>
 </head>
 <body>
-{_topo(ativo, direita_html)}
+<pf-casca superficie="Harness" face="harness" rotulo="Harness" inicio="{HUB_INICIO_HREF}" sem-api>
+<main>
+{_subnav(ativo, direita_html)}
 {corpo_html}
+</main>
+</pf-casca>
 </body>
 </html>
 """
