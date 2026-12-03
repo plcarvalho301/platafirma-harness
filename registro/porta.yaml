@@ -255,7 +255,7 @@ verbos:
       incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e
       sempre que o pacto quebrar ou uma execução cair · atos: listar, listar-tudo, ler, criar,
       editar, modelo, comentar, comentarios, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub,
-      ordenar, bloquear, desbloquear, carteira, espera-dono (leitura, trabalho)
+      ordenar, bloquear, desbloquear, carteira, aceite, espera-dono (leitura, trabalho)
     faces:
       casca: {}
   teste:

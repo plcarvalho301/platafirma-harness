@@ -3,7 +3,7 @@
 # capacidade: tarefas
 # dono: gestao-estrategica
 # use para: SEMPRE que o assunto for card, épico, feature, story, incidente ou débito técnico; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
-# atos: listar, listar-tudo, ler, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, espera-dono (leitura, trabalho)
+# atos: listar, listar-tudo, ler, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, espera-dono (leitura, trabalho)
 # mecanismo: espera-dono=casca
 #
 # Texto do controle. Todo ato cai na face Entrega.
@@ -35,6 +35,7 @@
 # face: desbloquear=Entrega
 # face: carteira=Entrega
 # face: inventario=Entrega
+# face: aceite=Entrega
 # rotulo: listar=Listar card aberto
 # rotulo: listar-tudo=Listar card do funil, parado inclusive
 # rotulo: ler=Abrir card
@@ -58,6 +59,7 @@
 # rotulo: desbloquear=Desbloquear card
 # rotulo: carteira=Ler carteira
 # rotulo: inventario=Administrar inventário de feature
+# rotulo: aceite=Conferir aceite de card
 # volta: listar=sim — só lê
 # volta: listar-tudo=sim — só lê
 # volta: ler=sim — só lê
@@ -81,6 +83,7 @@
 # volta: desbloquear=sim — tarefas bloquear
 # volta: carteira=sim — só lê
 # volta: inventario=nao
+# volta: aceite=nao
 # Backend: `platafirma-rastreador` (API própria).
 #
 # Loopback, e não a rota pública: `tarefas.platafirma.org` serve a superfície HUMANA
@@ -271,6 +274,9 @@ uso:
                                           documentais), dado do rastreador. A chave é
                                           <feature>.<p|r|d><n>, como 4314.r3, e o número e o evento de
                                           cada ato são do banco. `inventario` sem sub mostra o uso
+  tarefas aceite <ler|gravar>             lê as linhas do Aceite (ou Sai quando) com os vereditos
+                                          da rodada aberta ou grava o veredito (sim, nao, inconclusivo)
+                                          de uma linha; `aceite` sem sub mostra o uso
   tarefas espera-dono                     o que espera o dono: pergunta dirigida a ele, card
                                           pronto para a aposta e pai em homologação; à parte,
                                           o que está com as cadeiras — abertos por card, com a
@@ -2668,15 +2674,15 @@ avisa_dona() {
   local d out
   for d in $destinos; do
     if [ "$d" = "$eu" ]; then
-      printf '  pai #%s em em-homologacao: a conferência é sua — rode o `Sai quando:` e leve a linha ENTREGA: ao dono\n' "$pai"
+      printf '  pai #%s em em-homologacao: a conferência é sua — rode o `Sai quando:`, leia com `tarefas aceite ler #%s` e grave os vereditos com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, e leve a linha ENTREGA: ao dono\n' "$pai" "$pai" "$pai"
       continue
     fi
     if [ ! -x "$fila_bin" ]; then
       printf '  aviso de conferência (%s) NÃO enviado: verbo fila ausente em %s\n' "$d" "$fila_bin"
       continue
     fi
-    if out=$(printf 'A última filha aberta de #%s (%s: %s) fechou com %s. %s está em em-homologacao e espera a conferência (gestão estratégica, ou a cadeira dona do card): rode o `Sai quando:` (feature) ou confira a `Medida:` (épico), comente o retorno no card e leve a linha ENTREGA: ao dono. Se faltar coisa, abra a story que falta — o pai volta a em-execucao sozinho.\n' \
-          "$pai" "$nivel" "$titulo" "$nome_filha" "$([ "$nivel" = feature ] && echo "A feature" || echo "O $nivel")" \
+    if out=$(printf 'A última filha aberta de #%s (%s: %s) fechou com %s. %s está em em-homologacao e espera a conferência (gestão estratégica, ou a cadeira dona do card): rode o `Sai quando:` (feature) ou confira a `Medida:` (épico), leia com `tarefas aceite ler #%s` e grave o veredito de cada linha com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, comente o retorno no card e leve a linha ENTREGA: ao dono. Se faltar coisa, abra a story que falta — o pai volta a em-execucao sozinho.\n' \
+          "$pai" "$nivel" "$titulo" "$nome_filha" "$([ "$nivel" = feature ] && echo "A feature" || echo "O $nivel")" "$pai" "$pai" \
         | "$fila_bin" enviar "$d" --tipo pedido --assunto "#$pai em homologação: conferência antes do dono" --ref "#$pai" 2>&1); then
       printf '  aviso de conferência enviado: %s (%s)\n' "$d" "$(printf '%s' "$out" | head -1)"
     else
@@ -3789,6 +3795,169 @@ inventario() {
   esac
 }
 
+# --- aceite (veredito por linha) ---------------------------------------------
+
+_aceite_uso() {
+  local codigo="${1:-2}"
+  local txt
+  txt=$'uso:\n  tarefas aceite ler <id> [--historico] [--json]\n  tarefas aceite gravar <id> <linha> <veredito> [--obs "<txt>" | --observacao "<txt>"] [--json]\nvereditos válidos: sim, nao, inconclusivo'
+  if [ "$codigo" -eq 0 ]; then
+    printf '%s\n' "$txt"
+  else
+    printf '%s\n' "$txt" >&2
+  fi
+  exit "$codigo"
+}
+
+_aceite_id() {
+  local bruto="${1:-}"
+  local limpo="${bruto#\#}"
+  if ! [[ "$limpo" =~ ^[1-9][0-9]*$ ]]; then
+    echo "tarefas aceite: id inválido: '$bruto' (esperado inteiro positivo)" >&2
+    exit 2
+  fi
+  printf '%s' "$limpo"
+}
+
+aceite_ler() {
+  local id="" historico=0 json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help|--ajuda) _aceite_uso 0 ;;
+      --historico) historico=1; shift ;;
+      --json)      json=1; shift ;;
+      -*)          echo "tarefas aceite ler: opção desconhecida: '$1'" >&2; exit 2 ;;
+      *)
+        if [ -z "$id" ]; then
+          id=$(_aceite_id "$1"); shift
+        else
+          echo "tarefas aceite ler: argumento inesperado: '$1'" >&2; exit 2
+        fi
+        ;;
+    esac
+  done
+  [ -n "$id" ] || _aceite_uso 2
+
+  local q=""
+  [ "$historico" -eq 1 ] && q="?historico=1"
+  local j
+  j=$(busca GET "/itens/$id/aceite$q") || exit $?
+  if [ "$json" -eq 1 ]; then
+    printf '%s\n' "$j"
+    return 0
+  fi
+
+  printf '%s' "$j" | jq -r '
+    def rot_v: if . == "nao-conferida" then "não conferida" else . end;
+    def resumo_txt:
+      "sim: \(.sim // 0), nao: \(.nao // 0), inconclusivo: \(.inconclusivo // 0), não conferida: \(.nao_conferida // 0) (total: \(.total // 0))";
+    "#\(.item) · \(.secao) · "
+      + (if .rodada != null then "rodada #\(.rodada.id)" else "sem rodada aberta" end)
+      + " · " + (.resumo | resumo_txt),
+    (if ((.criterios // []) | length) == 0 then
+       "  (sem critérios)"
+     else
+       (.criterios[] |
+         "\(.linha). [\(.veredito | rot_v)] \(.criterio_texto)"
+         + (if (.observacao // "") != "" then " — \(.observacao)" else "" end))
+     end),
+    (if (.rodadas // null) != null then
+       "",
+       "histórico de rodadas:",
+       (if (.rodadas | length) == 0 then
+          "  (sem rodadas)"
+        else
+          (.rodadas[] |
+            "  rodada #\(.id) · aberta em \((.aberta_em // "")[0:19])"
+            + (if (.encerrada_em // null) != null then " · encerrada em \((.encerrada_em)[0:19])" else " · aberta" end)
+            + " · \((.vereditos // []) | length) veredito(s)",
+            ((.vereditos // [])[] |
+              "    [\(.veredito | rot_v)] \(.criterio_texto)"
+              + (if (.observacao // "") != "" then " — \(.observacao)" else "" end)))
+        end)
+     else empty end)
+  '
+}
+
+aceite_gravar() {
+  local id="" linha="" veredito="" obs="" tem_obs=0 json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help|--ajuda) _aceite_uso 0 ;;
+      --obs|--observacao)
+        [ $# -ge 2 ] || { echo "tarefas aceite gravar: $1 pede o texto da observação" >&2; exit 2; }
+        obs="$2"; tem_obs=1; shift 2
+        ;;
+      --json) json=1; shift ;;
+      -*)     echo "tarefas aceite gravar: opção desconhecida: '$1'" >&2; exit 2 ;;
+      *)
+        if [ -z "$id" ]; then
+          id=$(_aceite_id "$1")
+        elif [ -z "$linha" ]; then
+          linha="$1"
+        elif [ -z "$veredito" ]; then
+          veredito="$1"
+        else
+          echo "tarefas aceite gravar: argumento inesperado: '$1'" >&2; exit 2
+        fi
+        shift
+        ;;
+    esac
+  done
+  [ -n "$id" ] && [ -n "$linha" ] && [ -n "$veredito" ] || _aceite_uso 2
+
+  if ! [[ "$linha" =~ ^[1-9][0-9]*$ ]]; then
+    echo "tarefas aceite gravar: linha inválida: '$linha' (esperado inteiro positivo a partir de 1)" >&2
+    exit 2
+  fi
+  case "$veredito" in
+    sim|nao|inconclusivo) ;;
+    *)
+      echo "tarefas aceite gravar: veredito inválido: '$veredito' (válidos: sim, nao, inconclusivo)" >&2
+      exit 2
+      ;;
+  esac
+
+  local corpo
+  if [ "$tem_obs" -eq 1 ]; then
+    corpo=$(jq -nc --argjson linha "$linha" --arg veredito "$veredito" --arg obs "$obs" \
+      '{linha: $linha, veredito: $veredito, observacao: $obs}')
+  else
+    corpo=$(jq -nc --argjson linha "$linha" --arg veredito "$veredito" \
+      '{linha: $linha, veredito: $veredito}')
+  fi
+
+  local j
+  j=$(envia POST "/itens/$id/aceite/veredito" <<<"$corpo") || exit $?
+  if [ "$json" -eq 1 ]; then
+    printf '%s\n' "$j"
+    return 0
+  fi
+
+  printf '%s' "$j" | jq -r '
+    def rot_v: if . == "nao-conferida" then "não conferida" else . end;
+    def resumo_txt:
+      "sim: \(.sim // 0), nao: \(.nao // 0), inconclusivo: \(.inconclusivo // 0), não conferida: \(.nao_conferida // 0) (total: \(.total // 0))";
+    "#\(.item) · \(.secao) · rodada #\(.rodada.id) · " + (.resumo | resumo_txt),
+    "\(.criterio.linha). [\(.criterio.veredito | rot_v)] \(.criterio.criterio_texto)"
+      + (if (.criterio.observacao // "") != "" then " — \(.criterio.observacao)" else "" end)
+  '
+}
+
+aceite() {
+  local sub="${1:-}"
+  case "$sub" in
+    -h|--help|--ajuda) _aceite_uso 0 ;;
+    "")                _aceite_uso 2 ;;
+  esac
+  shift
+  case "$sub" in
+    ler)    aceite_ler "$@" ;;
+    gravar) aceite_gravar "$@" ;;
+    *)      _aceite_uso 2 ;;
+  esac
+}
+
 # --- despacho ---------------------------------------------------------------
 
 # shellcheck source=../lib/ajuda/servir.sh
@@ -3803,6 +3972,7 @@ cmd="${1:-}"; shift || ajuda_atender_se_pedida tarefas --help
 case "$cmd" in
   listar|listar-tudo|ler|ver|comentarios|carteira|espera-dono) _SO_FUNIL=1 ;;
   insumo) case "${1:-}" in listar|ler) _SO_FUNIL=1 ;; esac ;;
+  aceite) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
   sub) if [ $# -eq 1 ] && [ "${1:-}" != "--sem-pai" ]; then _SO_FUNIL=1; fi ;;
   api|api-corpo) _m="${1:-}"; if [ "${_m^^}" = GET ]; then _SO_FUNIL=1; fi ;;
 esac
@@ -3827,6 +3997,7 @@ case "$cmd" in
   desbloquear) desbloquear "${1:?uso: tarefas desbloquear <a> <b>}" "${2:?uso: tarefas desbloquear <a> <b>}" ;;
   carteira)    carteira "$@" ;;
   inventario)  inventario "$@" ;;
+  aceite)      aceite "$@" ;;
   espera-dono) espera_dono "$@" ;;
   modelo)      modelo "${1:-}" "${2:-}" ;;
   estados)     estados ;;

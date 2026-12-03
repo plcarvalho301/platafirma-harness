@@ -554,6 +554,22 @@ operacoes:
       - "tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar> [<args>...]"
     exemplo: "tarefas inventario ler 4420"
 
+  - nome: aceite
+    ato_catalogo: escrever
+    escrita: true
+    resumo: lê as linhas do Aceite (ou Sai quando) com os vereditos da rodada aberta e grava o veredito de cada linha
+    uso:
+      - "tarefas aceite ler <id> [--historico] [--json]"
+      - "tarefas aceite gravar <id> <linha> <veredito> [--obs \"<txt>\" | --observacao \"<txt>\"] [--json]"
+    flags:
+      - flag: "--historico"
+        resumo: inclui rodadas anteriores e seus vereditos na leitura
+      - flag: "--obs \"<txt>\""
+        resumo: observação da conferência ao gravar o veredito (sinônimo --observacao)
+      - flag: "--json"
+        resumo: emite a resposta bruta da API em JSON
+    exemplo: "tarefas aceite ler 4616"
+
   - nome: espera-dono
     ato_catalogo: ler
     escrita: false
