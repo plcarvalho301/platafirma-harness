@@ -1,2 +1,0 @@
-# S4130 e #4305: conjunto único do componente analise; casos puros na fita e com exige("host:casa") na rodada.
-test_analise.py | bin/analise lib/analise/** | degrau: rodada

@@ -1,7 +1,0 @@
-name: chat
-services:
-  chat-recepcao:
-    build:
-      context: .
-      dockerfile: recepcao/Dockerfile
-    image: platafirma/chat-recepcao:local

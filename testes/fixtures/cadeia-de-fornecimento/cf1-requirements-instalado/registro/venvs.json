@@ -1,6 +1,0 @@
-{
-  "borda": {
-    "familia": "platafirma-harness",
-    "lock": "borda/requirements.txt"
-  }
-}
