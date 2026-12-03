@@ -1427,6 +1427,21 @@ class ServicoBancada:
                     cura="Confira o caminho com dev listar.",
                 ),
             ) from exc
+        except (IsADirectoryError, PermissionError) as exc:
+            if isinstance(exc, PermissionError) and (alvo.is_symlink() or not alvo.is_dir()):
+                raise
+            proximo_partes = ["dev", "listar", "bancada", repositorio, *([card] if card else []), caminho]
+            raise ErroDev(
+                2,
+                "forma-invalida",
+                DetalheErro(
+                    onde="dev retirar",
+                    recebido=caminho,
+                    regra="dev retirar remove apenas um arquivo; o caminho informado é um diretório.",
+                    cura="Liste os arquivos do diretório com dev listar e retire cada arquivo individualmente.",
+                    proximo=" ".join(proximo_partes),
+                ),
+            ) from exc
         self._marcar_conflito_resolvido_se_em_rebase(wt, caminho, removido=True)
         return ResultadoOperacao(
             primeira_linha=f"retirado: {caminho}",
