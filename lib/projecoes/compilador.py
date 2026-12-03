@@ -57,7 +57,7 @@ _RE_ESCADA_BUSCA = (
     ("ler", re.compile(r"\bler\b", re.IGNORECASE)),
 )
 _CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela", "gatilho")
-_CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "substrato")
+_CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "substrato", "parada")
 _CODIGOS_INDISPONIVEL = frozenset(
     {
         "morada-sem-resposta",
@@ -789,6 +789,9 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/vista-alcance.yaml",
         "registro/porta.yaml",
         "registro/atos.yaml",
+        "registro/desfechos/mapa-padrao-de-destino.yaml",
+        "registro/esquemas/mapa-padrao-de-destino.schema.json",
+        "registro/esquemas/atos.schema.json",
         "registro/esquemas/pipeline.schema.json",
         "registro/esquemas/verbo.schema.json",
     ):
@@ -946,6 +949,7 @@ class _ContextoCompostos:
     fornada: str
     revisao: str
     compilado_em: str
+    base_projecoes: Path | None = None
 
 
 def _compilar_artefatos_compostos(
@@ -1052,8 +1056,82 @@ def _compilar_artefatos_compostos(
             "digest": _digest_canonico(digests_ajuda),
         }
 
+    extras.update(_compilar_desfechos_composto(ctx, por_classe))
     extras.update(_compilar_porta_composto(ctx, por_classe))
     return extras
+
+
+def _ler_desfechos_anterior(base: Path | None) -> dict[str, Any] | None:
+    if base is None:
+        return None
+    arq = base / "current" / "desfechos.json"
+    if not arq.is_file():
+        return None
+    return ler_projecao_json("desfechos.json", base)
+
+
+def _compilar_desfechos_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    if not (ctx.arvore_harness / "registro" / "atos.yaml").is_file():
+        return {}
+    from .desfechos import ErroCompilacaoDesfechos, compilar_desfechos
+
+    fichas_parada = por_classe.get("parada", ())
+    paradas_validas = (
+        frozenset(
+            f"parada:{slug}"
+            for ficha in fichas_parada
+            if (slug := _slug_da_ficha(ficha, "parada"))
+        )
+        if fichas_parada
+        else None
+    )
+    retrato_ant = _ler_desfechos_anterior(ctx.base_projecoes)
+    try:
+        conteudo = compilar_desfechos(
+            ctx.arvore_harness,
+            verbos_compilados=VERBOS_COM_GATILHO,
+            paradas_validas=paradas_validas,
+            retrato_anterior=retrato_ant,
+        )
+    except ErroCompilacaoDesfechos as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+
+    for aviso in conteudo.get("avisos") or ():
+        if isinstance(aviso, Mapping):
+            sys.stderr.write(
+                f"desfechos: aviso [{aviso.get('verbo')}/{aviso.get('codigo')}] "
+                f"{aviso.get('lugar')}: {aviso.get('detalhe')}\n"
+            )
+
+    fichas_proc = [
+        "classe:parada",
+        "configuracao:mapa-padrao-de-destino",
+        "configuracao:catalogo-de-atos",
+        "configuracao:registro-de-verbos",
+    ]
+    proc = _construir_procedencia(
+        fichas=fichas_proc,
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo,
+    )
+    payload = {
+        "versao_formato": VERSAO_FORMATO,
+        "procedencia": proc,
+        **conteudo,
+    }
+    _gravar_json_canonico(ctx.estagio / "desfechos.json", payload)
+    return {
+        "desfechos": {
+            "arquivo": "desfechos.json",
+            "ficha": fichas_proc,
+            "digest": proc["digest"],
+        }
+    }
 
 
 def _compilar_porta_composto(
@@ -1234,6 +1312,7 @@ def _materializar_estagio(ped: _PedidoEstagio) -> str:
                     fornada=ped.ctx_compostos.fornada,
                     revisao=ped.ctx_compostos.revisao,
                     compilado_em=ped.ctx_compostos.compilado_em,
+                    base_projecoes=ped.base,
                 )
                 ped.indice_projecoes.update(_compilar_artefatos_compostos(ctx_tmp, ped.por_classe))
             fornada = next(iter(ped.pacotes_json.values()))[2]["procedencia"]["fornada"]
@@ -1253,6 +1332,7 @@ def _materializar_estagio(ped: _PedidoEstagio) -> str:
                 fornada=ped.ctx_compostos.fornada,
                 revisao=ped.ctx_compostos.revisao,
                 compilado_em=ped.ctx_compostos.compilado_em,
+                base_projecoes=ped.base,
             )
             ped.indice_projecoes.update(_compilar_artefatos_compostos(ctx_com_estagio, ped.por_classe))
 
