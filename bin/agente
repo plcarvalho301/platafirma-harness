@@ -23,10 +23,10 @@
 # escreve: rodar=arquivo-local,malha
 # escreve: projetar=arquivo-local
 # escreve: medir-federacao=arquivo-local,malha
-# consome: sessao, expediente, seg, ollama
+# consome: acesso, sessao, expediente, seg, ollama
 # ambiente: PF_SUJEITO (a pessoa em nome de quem o agente roda; obrigatoria em rodar; porta) · PF_SESSAO (a sessao de quem chamou; obrigatoria em rodar; porta) · PF_CADEIRA (porta) · PF_ORDEM_ID (porta) · PF_POSTO (opcional; padrao <bancada>/platafirma-posto, onde estao as declaracoes) · PF_BIN (opcional; padrao bin/ da propria arvore; so teste com stub) · PF_CLAUDE_BIN (opcional; padrao o binario da trava em <release>/venv/claude-code, lib/claude_cli.py; so teste com stub) · PF_AGY_BIN (opcional; padrao ~/.local/bin/agy da conta; so teste com stub) · OLLAMA_BASE_URL (opcional; o ollama local) · PLATAFIRMA_INSTANCIA (opcional; padrao /srv/platafirma/casa; var/log/agente e var/log/seg)
 # escrita: projetar grava .claude/agents/<slug>.md no posto; rodar grava a chave da sessao filha (sessao abrir) e uma linha em var/log/agente/; nada em listar|ler|projetar --conferir
-# depende: sessao, expediente, lib/raizes, lib/ajuda, lib/transcript, pyyaml (venv harness)
+# depende: acesso, sessao, expediente, lib/raizes, lib/ajuda, lib/transcript, pyyaml (venv harness)
 # conforme: parcial — agendado espera o `automacao --roda agente:<slug>` (#3186); `sessao longjob` ja herda os atributos da chave
 #
 from __future__ import annotations
@@ -725,10 +725,40 @@ def _roda(argv: list[str], stdin: str | None = None, env: dict | None = None, ti
         raise Falha(3, f"{Path(argv[0]).name}: não executou ({e})")
 
 
-def abre_sessao(cadeira: str, origem: str, slug: str, conta: str) -> dict:
-    """A sessão filha, com os atributos fixados ANTES de chamar o modelo."""
+def _autorizar_sessao_filha(cadeira: str, sujeito: str) -> str:
+    """Obtém decisão explícita do PDP (`acesso decidir`) para abrir `sessao:<cadeira>` pelo sujeito."""
+    ja_autorizada = (os.environ.get("PF_SESSAO_AUTORIZADA_POR") or "").strip()
+    if ja_autorizada:
+        return ja_autorizada
+    p = _roda(
+        [str(_bin() / "acesso"), "decidir", "sessao_abrir", f"sessao:{cadeira}", "--sujeito", sujeito, "--json"],
+        timeout=15,
+    )
+    try:
+        obj = json.loads(p.stdout or "{}")
+    except ValueError:
+        obj = {}
+    if p.returncode == 0 and obj.get("permitido") is True:
+        regra = str(obj.get("regra") or "pdp").strip()
+        plano = str(obj.get("plano") or "").strip()
+        return f"{regra}@{plano}" if plano else regra
+    motivo = (
+        str(obj.get("motivo") or obj.get("erro") or "").strip()
+        or (p.stderr.strip().splitlines() or ["sem retorno"])[0]
+    )
+    if p.returncode == 1 or obj.get("permitido") is False:
+        regra = str(obj.get("regra") or "default").strip()
+        raise Falha(4, f"nao autorizado: abertura de sessao:{cadeira} negada pelo PDP (regra={regra}): {motivo}")
+    codigo = {5: 5}.get(p.returncode, 3)
+    raise Falha(codigo, f"acesso decidir sessao:{cadeira} saiu {p.returncode}: {motivo}")
+
+
+def abre_sessao(cadeira: str, origem: str, slug: str, conta: str, sujeito: str | None = None) -> dict:
+    """A sessão filha, com decisão do PDP e atributos fixados ANTES de chamar o modelo."""
+    quem = (sujeito or os.environ.get("PF_SUJEITO") or "").strip()
+    autorizada_por = _autorizar_sessao_filha(cadeira, quem)
     p = _roda([str(_bin() / "sessao"), "abrir", cadeira, "--origem", origem, "--agente", slug,
-               "--em-nome-de", cadeira, "--conta", conta, "--json"])
+               "--em-nome-de", cadeira, "--conta", conta, "--autorizada-por", autorizada_por, "--json"])
     try:
         obj = json.loads(p.stdout or "{}")
     except ValueError:
@@ -1356,7 +1386,7 @@ def ato_rodar(slug: str, cadeira_arg: str | None, chapeu_arg: str | None, como_j
             ok, motivo = isolacao_conforme(conta)
             if not ok:
                 raise Falha(4, f"a conta {conta} não está conforme na última seg isolacao medir ({motivo})")
-        filha = abre_sessao(cadeira, origem, slug, conta)
+        filha = abre_sessao(cadeira, origem, slug, conta, sujeito)
         lente = "" if sem_lente(decl) else monta_lente(decl, cadeira, chapeu, filha, origem, tarefa, variantes)
         r = chama_modelo(decl, _sistema(decl, lente), numera(tarefa) if decl["modo"] == "varrer" else tarefa, imagens, ligacao=ligacao)
     except Falha as f:
