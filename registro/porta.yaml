@@ -238,7 +238,7 @@ verbos:
       «o que está comigo?») e quando um serviço quebrar ou uma execução cair · NÃO dispare para
       mandar recado entre cadeiras (use fila) nem gravar ficha do catálogo (use casa) · atos:
       listar, listar-tudo, ler, criar, editar, modelo, comentar, comentarios, mover, fechar,
-      apagar, assinar, inventario, dt, achado, desvio, estados, sub, ordenar, bloquear,
+      apagar, assinar, inventario, aceite, dt, achado, desvio, estados, sub, ordenar, bloquear,
       desbloquear, carteira, espera-dono · contrato: interface-de-verbo:tarefas
     faces:
       casca: {}
