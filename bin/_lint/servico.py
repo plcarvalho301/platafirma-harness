@@ -50,6 +50,7 @@ from verificador.tipos import MarcaCatraca
 from .acervo import ErroAcervo, medir_acervo
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import verificar_card_regua, verificar_forma_de_card
+from . import codigo as _codigo
 from .codigo import verificar_codigo
 from .commit import BASE_RASTREADOR as _BASE_RASTREADOR
 from .diagrama import EXTENSOES as _EXTENSOES_DIAGRAMA
@@ -327,15 +328,74 @@ def _traduzir_apontamentos_acervo(medida: dict[str, Any]) -> tuple[list[Apontame
     return apontamentos, nao_julgados, bloq_sem_medida
 
 
-def _adaptar_codigo(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _arquivos_codigo_no_diff(
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> list[Path] | None:
+    """Devolve arquivos existentes alterados no diff `base..sha`, ou None fora de diff."""
+    if alvo.caminho or not (alvo.sha and alvo.sha_main) or alvo.sha == alvo.sha_main:
+        return None
+    git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+    base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
+    raiz_res = raiz.resolve()
+    arquivos: list[Path] = []
+    for rel in git.arquivos_alterados(base, alvo.sha):
+        cand = raiz_res / rel
+        if cand.is_file():
+            arquivos.append(cand)
+    return arquivos
+
+
+def _verificar_codigo_no_diff(
+    raiz: Path,
+    arquivos: list[Path],
+    lista: Mapping[str, Any] | None,
+    nao_medidos: list[dict[str, str]],
+) -> tuple[list[Apontamento], int]:
+    """Aplica ruff, shellcheck e predicados apenas aos arquivos alterados no diff."""
+    lista_ef = dict(lista) if lista is not None else resolver_lista(_codigo.CHAVE_LISTA)
+    if not lista_ef:
+        raise ValueError(5, f"indeterminavel — lista de verificacao '{_codigo.CHAVE_LISTA}' nao encontrada no acervo")
+    regua_cod = _codigo.ler_regua(lista_ef)
+    if not arquivos:
+        return [], regua_cod.rev
+    raiz_res = raiz.resolve()
+    escopo = _codigo._por_lingua(arquivos)
+    if not (escopo["python"] or escopo["shell"] or escopo["unit"]):
+        return [], regua_cod.rev
+    cruza = bool(escopo["python"] and (set(regua_cod.predicados) & _codigo.LEEM_O_REPOSITORIO))
+    py_repo = _codigo._por_lingua(_codigo._listar(raiz_res, None))["python"] if cruza else list(escopo["python"])
+    ctx_cod = _codigo.Contexto(raiz_res, escopo["python"], escopo["shell"], escopo["unit"], py_repo, {})
+    avisos: list[str] = []
+    achados = _codigo._ruff(raiz_res, escopo["python"], regua_cod, avisos, nao_medidos)
+    achados += _codigo._shellcheck(raiz_res, escopo["shell"], regua_cod, avisos, nao_medidos)
+    achados += _codigo._predicados(ctx_cod, regua_cod, avisos, nao_medidos)
+    unicos: dict[tuple[str, int, str, str], Apontamento] = {}
+    for ap in achados:
+        unicos.setdefault((ap.arquivo, ap.linha, ap.id or "", ap.o_que_fere), ap)
+    ordenados = sorted(unicos.values(), key=lambda a: (a.arquivo, a.linha, a.id or ""))
+    return ordenados, regua_cod.rev
+
+
+def _adaptar_codigo(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> _ResultadoDetector:
     nao_medidos: list[dict[str, str]] = []
-    apontamentos, _chave, rev, _avisos = verificar_codigo(
-        raiz,
-        alvo.caminho,
-        leitura=False,
-        lista=regua.lista,
-        nao_medidos=nao_medidos,
-    )
+    arquivos_diff = _arquivos_codigo_no_diff(alvo, raiz, ctx_rodada)
+    if arquivos_diff is not None:
+        apontamentos, rev = _verificar_codigo_no_diff(raiz, arquivos_diff, regua.lista, nao_medidos)
+    else:
+        apontamentos, _chave, rev, _avisos = verificar_codigo(
+            raiz,
+            alvo.caminho,
+            leitura=False,
+            lista=regua.lista,
+            nao_medidos=nao_medidos,
+        )
     nao_julgados = tuple(
         dict.fromkeys(str(x.get("id") or "").strip() for x in nao_medidos if str(x.get("id") or "").strip())
     )
@@ -1170,7 +1230,6 @@ def _julgar_alvo_front(
 
 
 _ADAPTADORES = {
-    "codigo": _adaptar_codigo,
     "prosa": _adaptar_prosa,
     "card": _adaptar_card,
     "organizacao": _adaptar_organizacao,
@@ -1191,6 +1250,8 @@ def _executar_detector_real(
             return _adaptar_esteira(regua, alvo, raiz, ctx)
         if regua.classe == "diagrama":
             return _adaptar_diagrama(regua, alvo, raiz, ctx)
+        if regua.classe == "codigo":
+            return _adaptar_codigo(regua, alvo, raiz, ctx)
         adaptador = _ADAPTADORES.get(regua.classe)
         if adaptador is None:
             raise ErroServicoLint(5, "sem-detector", f"classe de detector desconhecida: {regua.classe}")
