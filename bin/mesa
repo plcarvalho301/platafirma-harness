@@ -9,12 +9,13 @@ Expõe `item`, `corpo`, `fez` e `ver`, sem atos de caderno. Grava e lê o trabal
 cadeira na lousa (memória de trabalho) pela chave do trabalho (`card:<N>` ou
 `turno:<ordem_id>`), fora da chave da sessão e sem prazo de relógio.
 
-Cada item separa a moldura (chave, situação, estágio, próxima jogada, chapéu, ocasião)
-do corpo editável (`corpo`, limitado por `TETO_CORPO_CHARS` na escrita).
+Cada item separa a moldura (chave, situação, estágio, próxima jogada, critério de fecho,
+chapéu, ocasião, versão) do corpo editável (`corpo`, limitado a `TETO_CORPO_TOKENS` tokens)
+e das afirmações por substituição (`atualiza`, `corrige`, `retrata`).
 
 capacidade: memoria · dono: gestao-estrategica · classe: B
 atos: item (escrita, trabalho), corpo (escrita, trabalho), fez (escrita, trabalho), ver (leitura, trabalho)
-saídas: 0 ok · 2 uso, conflito ou limite excedido · 3 memória de trabalho fora do ar
+saídas: 0 ok · 1 conflito de versão · 2 uso, revisão inválida ou limite excedido · 3 memória fora do ar
 """
 
 from __future__ import annotations
@@ -37,18 +38,25 @@ from ajuda.servir import (
     recusar_uso,
 )
 from cliente_io.lousa import (
-    TETO_CORPO_CHARS,
+    RELACOES_REVISAO,
+    TETO_CORPO_TOKENS,
+    TIPOS_AFIRMACAO,
+    AfirmacaoDeTrabalho,
     CaminhoRecusado,
     ConflitoDeVersao,
     CorpoExcedido,
     EdicaoDeCorpo,
     Fora,
     ItemDeTrabalho,
+    LousaDeTrabalho,
     Ocasiao,
     OcasiaoAusente,
     PedidoDivergente,
     RascunhoExcedido,
     RascunhoInexistente,
+    RevisaoInvalida,
+    SobreposicaoDeAfirmacao,
+    afirmacoes_vigentes,
     agora_iso,
     chave_item_trabalho,
     editar_corpo,
@@ -62,6 +70,7 @@ from cliente_io.lousa import (
     validar_teto_corpo,
 )
 from cliente_io.recusa import Recusa, escrever_lista
+from tokenizador import medir_tokens
 
 ATOS_VALIDOS = ("ver", "item", "corpo", "fez", "rascunho")
 SUBATOS_RASCUNHO = ("escrever", "ler", "listar", "apagar")
@@ -187,12 +196,83 @@ def _consultar_estado_card(card: str) -> str | None:
     return estado
 
 
-def _formatar_item(item: ItemDeTrabalho, *, com_corpo: bool = False) -> str:
-    partes = [item.chave, f"({item.situacao})"]
+def _recusar_conflito_versao(onde: str, recebido: str | None, chave_alvo: str, erro: Exception) -> int:
+    return escrever_lista(
+        [
+            Recusa(
+                saida=1,
+                codigo="conflito-de-versao",
+                onde=onde,
+                recebido=recebido or "(ausente)",
+                regra="escrita otimista por versão na seção trabalho",
+                cura=f"{erro}; releia a versão atual com `mesa ver {chave_alvo}`",
+                proximo=f"mesa ver {chave_alvo}",
+            )
+        ]
+    )
+
+
+def _formatar_afirmacao(af: AfirmacaoDeTrabalho, *, estado: str = "") -> str:
+    sufixo_estado = f" [{estado}]" if estado else ""
+    if af.relacao == "retrata":
+        cab = f"  - [retrata{sufixo_estado}] {af.assunto} ({af.id}) sobre {af.responde_a}"
+        return f"{cab}\n    motivo: {af.motivo}" if af.motivo else cab
+    cab = f"  - [{af.tipo}{sufixo_estado}] {af.assunto} ({af.id}): {af.enunciado}"
+    if af.relacao in ("atualiza", "corrige") and af.responde_a:
+        detalhe = af.motivo or "sem motivo informado"
+        return f"{cab}\n    motivo ({af.relacao} {af.responde_a}): {detalhe}"
+    return cab
+
+
+def _formatar_bloco_afirmacoes(item: ItemDeTrabalho, *, com_historico: bool = False) -> list[str]:
+    if not item.afirmacoes:
+        return []
+    vigentes = afirmacoes_vigentes(item.afirmacoes)
+    ids_vigentes = {a.id for a in vigentes}
+    linhas: list[str] = []
+    if vigentes:
+        linhas.append("afirmações vigentes:")
+        linhas.extend(_formatar_afirmacao(a) for a in vigentes)
+    if com_historico:
+        linhas.append("histórico de afirmações:")
+        for af in item.afirmacoes:
+            if af.relacao == "retrata":
+                est = "retratacao"
+            elif af.id in ids_vigentes:
+                est = "vigente"
+            else:
+                est = "superada"
+            linhas.append(_formatar_afirmacao(af, estado=est))
+    return linhas
+
+
+def _item_para_json(item: ItemDeTrabalho, *, com_historico: bool = False) -> dict[str, object]:
+    corpo_tokens = medir_tokens(item.corpo).tokens
+    vigentes = afirmacoes_vigentes(item.afirmacoes)
+    dado: dict[str, object] = item.como_dict()
+    dado["corpo_tokens"] = corpo_tokens
+    dado["teto_corpo_tokens"] = TETO_CORPO_TOKENS
+    dado["teto_corpo"] = TETO_CORPO_TOKENS
+    dado["afirmacoes_vigentes"] = [a.como_dict() for a in vigentes]
+    if com_historico:
+        dado["afirmacoes_historico"] = [a.como_dict() for a in item.afirmacoes]
+    return dado
+
+
+def _formatar_item(
+    item: ItemDeTrabalho,
+    *,
+    com_corpo: bool = False,
+    com_historico: bool = False,
+) -> str:
+    corpo_tokens = medir_tokens(item.corpo).tokens
+    partes = [item.chave, f"({item.situacao})", f"v{item.versao}"]
     if item.estagio:
         partes.append(f"[{item.estagio}]")
     if item.proxima_jogada:
         partes.append(item.proxima_jogada)
+    if item.criterio_fecho:
+        partes.append(f"— fecho: {item.criterio_fecho}")
     if item.ocasiao is not None:
         oc = [
             texto
@@ -205,14 +285,16 @@ def _formatar_item(item: ItemDeTrabalho, *, com_corpo: bool = False) -> str:
         ]
         if oc:
             partes.append(f"— ocasião: {', '.join(oc)}")
-    if item.corpo:
-        partes.append(f"(corpo: {len(item.corpo)}/{TETO_CORPO_CHARS})")
+    partes.append(f"(corpo: {corpo_tokens}/{TETO_CORPO_TOKENS} tokens)")
+    qtd_vig = len(afirmacoes_vigentes(item.afirmacoes))
+    if qtd_vig:
+        partes.append(f"[{qtd_vig} afirmação(ões)]")
     linha = " ".join(partes)
-    if com_corpo:
-        if item.corpo:
-            return f"{linha}\n---\n{item.corpo}"
-        return f"{linha}\n(corpo vazio)"
-    return linha
+    if not com_corpo:
+        return linha
+    blocos = [linha, f"---\n{item.corpo}" if item.corpo else "(corpo vazio)"]
+    blocos.extend(_formatar_bloco_afirmacoes(item, com_historico=com_historico))
+    return "\n".join(blocos)
 
 
 def _montar_ocasiao(
@@ -242,7 +324,7 @@ def _montar_ocasiao(
 def _resolver_chave_e_existente(
     args: argparse.Namespace,
     cadeira: str,
-    lousa,
+    lousa: LousaDeTrabalho,
 ) -> tuple[str, ItemDeTrabalho | None, str | None, int]:
     if args.corrigir:
         chave_alvo = _normalizar_chave(args.corrigir)
@@ -286,13 +368,17 @@ def _parser_com_alvo(prog: str) -> argparse.ArgumentParser:
     return parser
 
 
-def _imprimir_item(item: ItemDeTrabalho, *, como_json: bool, com_corpo: bool = False) -> None:
+def _imprimir_item(
+    item: ItemDeTrabalho,
+    *,
+    como_json: bool,
+    com_corpo: bool = False,
+    com_historico: bool = False,
+) -> None:
     if como_json:
-        dado = item.como_dict()
-        dado["teto_corpo"] = TETO_CORPO_CHARS
-        print(json.dumps(dado, ensure_ascii=False))
+        print(json.dumps(_item_para_json(item, com_historico=com_historico), ensure_ascii=False))
     else:
-        print(_formatar_item(item, com_corpo=com_corpo))
+        print(_formatar_item(item, com_corpo=com_corpo, com_historico=com_historico))
 
 
 def _parser_item() -> argparse.ArgumentParser:
@@ -301,6 +387,7 @@ def _parser_item() -> argparse.ArgumentParser:
     parser.add_argument("--turno", dest="turno")
     parser.add_argument("--estagio", dest="estagio")
     parser.add_argument("--proxima-jogada", "--ato", dest="proxima_jogada")
+    parser.add_argument("--criterio-fecho", dest="criterio_fecho")
     parser.add_argument("--corpo", dest="corpo")
     parser.add_argument("--chapeu", dest="chapeu")
     parser.add_argument("--guardar", action="store_true")
@@ -309,6 +396,7 @@ def _parser_item() -> argparse.ArgumentParser:
     parser.add_argument("--ocasiao-chapeu", dest="ocasiao_chapeu")
     parser.add_argument("--estado-card", dest="estado_card")
     parser.add_argument("--corrigir", dest="corrigir")
+    parser.add_argument("--versao", dest="versao")
     parser.add_argument("--cadeira", dest="cadeira")
     parser.add_argument("--json", dest="como_json", action="store_true")
     return parser
@@ -345,6 +433,9 @@ def _ato_item(argv: list[str]) -> int:
     jogada_final = (
         args.proxima_jogada if args.proxima_jogada is not None else (existente.proxima_jogada if existente else "")
     )
+    criterio_final = (
+        args.criterio_fecho if args.criterio_fecho is not None else (existente.criterio_fecho if existente else "")
+    )
     corpo_final = args.corpo if args.corpo is not None else (existente.corpo if existente else "")
     chapeu_final = args.chapeu if args.chapeu is not None else (existente.chapeu if existente else None)
     situacao = "guardado" if args.guardar else (existente.situacao if (args.corrigir and existente) else "em_curso")
@@ -377,14 +468,21 @@ def _ato_item(argv: list[str]) -> int:
             ocasiao=ocasiao_final,
             guardado_em=guardado_em,
             atualizado_em=agora,
+            versao=existente.versao if existente else 1,
+            criterio_fecho=criterio_final,
+            sinais_chao_movido=existente.sinais_chao_movido if existente else (),
+            ponteiros=existente.ponteiros if existente else (),
+            afirmacoes=existente.afirmacoes if existente else (),
         )
-        lousa.gravar_trabalho(cadeira, item)
+        gravado = lousa.gravar_trabalho(cadeira, item, versao_esperada=args.versao)
+    except ConflitoDeVersao as erro:
+        return _recusar_conflito_versao("mesa item", args.versao, chave_alvo, erro)
     except (OcasiaoAusente, CorpoExcedido, ValueError) as erro:
         return _erro(str(erro), 2, como_json=como_json)
     except Fora as erro:
         return _erro(str(erro), 3, como_json=como_json)
 
-    _imprimir_item(item, como_json=como_json)
+    _imprimir_item(gravado, como_json=como_json)
     return 0
 
 
@@ -410,7 +508,7 @@ def _edicao_de_args(args: argparse.Namespace) -> EdicaoDeCorpo:
     )
 
 
-def _ato_corpo(argv: list[str]) -> int:
+def _parser_corpo() -> argparse.ArgumentParser:
     parser = _parser_com_alvo("mesa corpo")
     parser.add_argument("--anexar", "--acrescentar", dest="anexar")
     parser.add_argument("--antes", dest="antes")
@@ -419,7 +517,120 @@ def _ato_corpo(argv: list[str]) -> int:
     parser.add_argument("--substituir", dest="substituir")
     parser.add_argument("--limpar", action="store_true")
     parser.add_argument("--stdin", action="store_true")
-    args, cadeira, rc = _parsear_e_cadeira(parser, argv)
+    parser.add_argument("--versao", dest="versao")
+    parser.add_argument("--afirmar", dest="afirmar")
+    parser.add_argument("--retratar", dest="retratar")
+    parser.add_argument("--tipo", dest="tipo", choices=sorted(TIPOS_AFIRMACAO), default="afirmacao")
+    parser.add_argument("--assunto", dest="assunto")
+    parser.add_argument("--apoio", dest="apoio", action="append", default=[])
+    parser.add_argument("--etiqueta", dest="etiqueta", action="append", default=[])
+    parser.add_argument("--responde", dest="responde")
+    parser.add_argument("--relacao", dest="relacao", choices=sorted(RELACOES_REVISAO))
+    parser.add_argument("--motivo", dest="motivo")
+    parser.add_argument("--independente", action="store_true")
+    return parser
+
+
+def _montar_afirmacao_de_args(
+    args: argparse.Namespace, cadeira: str, chave_alvo: str
+) -> tuple[dict[str, object] | None, int]:
+    if args.afirmar is not None and args.retratar is not None:
+        return None, _erro(
+            "não combine --afirmar com --retratar na mesma chamada",
+            2,
+            como_json=bool(args.como_json),
+        )
+    correlacao = (os.environ.get("PF_SESSAO") or os.environ.get("PF_ORDEM_ID") or "").strip()
+    if args.retratar is not None:
+        return {
+            "assunto": args.assunto or "",
+            "tipo": args.tipo,
+            "enunciado": "",
+            "quem": cadeira,
+            "correlacao": correlacao,
+            "sobre": chave_alvo,
+            "apoio": list(args.apoio or []),
+            "etiqueta": list(args.etiqueta or []),
+            "responde_a": args.retratar,
+            "relacao": "retrata",
+            "motivo": args.motivo,
+        }, 0
+    return {
+        "assunto": args.assunto or "",
+        "tipo": args.tipo,
+        "enunciado": args.afirmar or "",
+        "quem": cadeira,
+        "correlacao": correlacao,
+        "sobre": chave_alvo,
+        "apoio": list(args.apoio or []),
+        "etiqueta": list(args.etiqueta or []),
+        "responde_a": args.responde,
+        "relacao": args.relacao,
+        "motivo": args.motivo,
+    }, 0
+
+
+def _executar_afirmacao_corpo(
+    args: argparse.Namespace, cadeira: str, chave_alvo: str, lousa: LousaDeTrabalho
+) -> int:
+    payload, rc_mont = _montar_afirmacao_de_args(args, cadeira, chave_alvo)
+    if payload is None:
+        return rc_mont
+    try:
+        atualizado, _ = lousa.registrar_afirmacao(
+            cadeira,
+            chave_alvo,
+            payload,
+            independente=bool(args.independente),
+            versao_esperada=args.versao,
+        )
+    except SobreposicaoDeAfirmacao as erro:
+        return escrever_lista(
+            [
+                Recusa(
+                    saida=2,
+                    codigo="sobreposicao-de-afirmacao",
+                    onde="mesa corpo",
+                    recebido=erro.assunto,
+                    regra="Lousa 2.0 (#4336) e regra 4596.r43: substituição explícita sem acúmulo",
+                    cura=(
+                        f"assunto {erro.assunto!r} já possui afirmação vigente ({erro.vigente_id}); "
+                        f"informe --relacao atualiza|corrige|retrata --responde {erro.vigente_id} ou --independente"
+                    ),
+                    proximo=(
+                        f'mesa corpo {chave_alvo} --afirmar "<enunciado>" '
+                        f"--relacao atualiza --responde {erro.vigente_id}"
+                    ),
+                )
+            ]
+        )
+    except RevisaoInvalida as erro:
+        return escrever_lista(
+            [
+                Recusa(
+                    saida=2,
+                    codigo="revisao-invalida",
+                    onde="mesa corpo",
+                    recebido=str(args.responde or args.retratar or args.relacao or ""),
+                    regra="referencia:evento e referencia:mensagem: relação exige alvo e retratação não se revê",
+                    cura=str(erro),
+                    proximo=f"mesa ver {chave_alvo} --historico",
+                )
+            ]
+        )
+    except ConflitoDeVersao as erro:
+        return _recusar_conflito_versao("mesa corpo", args.versao, chave_alvo, erro)
+    except (KeyError, ValueError) as erro:
+        return _erro(str(erro), 2, como_json=bool(args.como_json))
+    except Fora as erro:
+        return _erro(str(erro), 3, como_json=bool(args.como_json))
+
+    _imprimir_item(atualizado, como_json=bool(args.como_json), com_corpo=True)
+    return 0
+
+
+def _ato_corpo(argv: list[str]) -> int:
+    args, cadeira, rc = _parsear_e_cadeira(_parser_corpo(), argv)
     if args is None:
         return rc
     como_json = bool(args.como_json)
@@ -450,6 +661,22 @@ def _ato_corpo(argv: list[str]) -> int:
             como_json=como_json,
         )
 
+    tem_afirmacao = any(
+        x is not None for x in (args.afirmar, args.retratar, args.relacao, args.responde)
+    )
+    tem_texto = any(
+        bool(c)
+        for c in (args.anexar is not None, args.antes is not None, args.substituir is not None, args.limpar, args.stdin)
+    )
+    if tem_afirmacao and tem_texto:
+        return _erro(
+            "não misture edição do corpo (--anexar/--substituir/--antes/--limpar) com afirmações (--afirmar/--retratar)",
+            2,
+            como_json=como_json,
+        )
+    if tem_afirmacao:
+        return _executar_afirmacao_corpo(args, cadeira, chave_alvo, lousa)
+
     try:
         novo_corpo = editar_corpo(existente.corpo, _edicao_de_args(args))
         atualizado = ItemDeTrabalho(
@@ -465,14 +692,21 @@ def _ato_corpo(argv: list[str]) -> int:
             ocasiao=existente.ocasiao,
             guardado_em=existente.guardado_em,
             atualizado_em=agora_iso(),
+            versao=existente.versao,
+            criterio_fecho=existente.criterio_fecho,
+            sinais_chao_movido=existente.sinais_chao_movido,
+            ponteiros=existente.ponteiros,
+            afirmacoes=existente.afirmacoes,
         )
-        lousa.gravar_trabalho(cadeira, atualizado)
+        gravado = lousa.gravar_trabalho(cadeira, atualizado, versao_esperada=args.versao)
+    except ConflitoDeVersao as erro:
+        return _recusar_conflito_versao("mesa corpo", args.versao, chave_alvo, erro)
     except (CorpoExcedido, ValueError) as erro:
         return _erro(str(erro), 2, como_json=como_json)
     except Fora as erro:
         return _erro(str(erro), 3, como_json=como_json)
 
-    _imprimir_item(atualizado, como_json=como_json, com_corpo=True)
+    _imprimir_item(gravado, como_json=como_json, com_corpo=True)
     return 0
 
 
@@ -527,10 +761,12 @@ def _ato_fez(argv: list[str]) -> int:
 def _ato_ver(argv: list[str]) -> int:
     parser = _parser_com_alvo("mesa ver")
     parser.add_argument("--situacao", choices=["em_curso", "guardado"])
+    parser.add_argument("--historico", action="store_true")
     args, cadeira, rc = _parsear_e_cadeira(parser, argv)
     if args is None:
         return rc
     como_json = bool(args.como_json)
+    com_historico = bool(args.historico)
 
     chave_alvo = _extrair_chave_alvo(args)
     lousa = lousa_do_ambiente()
@@ -542,12 +778,7 @@ def _ato_ver(argv: list[str]) -> int:
         item = next((i for i in vivos if i.chave == chave_alvo), None)
         if item is None:
             return _erro(f"item {chave_alvo} não encontrado na lousa (cadeira: {cadeira})", 2, como_json=como_json)
-        if como_json:
-            dado = item.como_dict()
-            dado["teto_corpo"] = TETO_CORPO_CHARS
-            print(json.dumps(dado, ensure_ascii=False))
-        else:
-            print(_formatar_item(item, com_corpo=True))
+        _imprimir_item(item, como_json=como_json, com_corpo=True, com_historico=com_historico)
         return 0
 
     try:
@@ -556,12 +787,12 @@ def _ato_ver(argv: list[str]) -> int:
         return _erro(str(erro), 3, como_json=como_json)
 
     if como_json:
-        print(json.dumps([i.como_dict() for i in itens], ensure_ascii=False))
+        print(json.dumps([_item_para_json(i, com_historico=com_historico) for i in itens], ensure_ascii=False))
     elif not itens:
         print("lousa vazia")
     else:
         for item in itens:
-            print(_formatar_item(item))
+            print(_formatar_item(item, com_corpo=com_historico, com_historico=com_historico))
     return 0
 
 

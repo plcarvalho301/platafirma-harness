@@ -1,13 +1,13 @@
 verbo: mesa
-resumo: grava, edita, lê e encerra itens de trabalho da cadeira na lousa
+resumo: grava, edita, lê e encerra itens de trabalho da cadeira na lousa (com afirmações por substituição e teto em tokens)
 
 operacoes:
   - nome: ver
     ato_catalogo: ler
     escrita: false
-    resumo: lê todos os itens vivos da lousa da cadeira ou um item específico com seu corpo
+    resumo: lê todos os itens vivos da lousa da cadeira ou um item específico com corpo e afirmações vigentes (ou histórico sob pedido)
     uso:
-      - "mesa ver [<alvo>] [--card <n>] [--turno <id>] [--chave <chave>] [--situacao em_curso|guardado] [--cadeira <slug>] [--json]"
+      - "mesa ver [<alvo>] [--card <n>] [--turno <id>] [--chave <chave>] [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
     flags:
       - flag: "--card <n>"
         resumo: identifica o item pela chave card:<n>
@@ -17,20 +17,22 @@ operacoes:
         resumo: informa a chave completa do item (card:<n> ou turno:<id>)
       - flag: "--situacao em_curso|guardado"
         resumo: filtra a listagem pela situação do item
+      - flag: "--historico"
+        resumo: inclui a cadeia completa de afirmações superadas e retratadas além das vigentes
       - flag: "--cadeira <slug>"
         resumo: opera na lousa da cadeira indicada (padrão PF_CADEIRA)
       - flag: "--json"
-        resumo: emite o item ou a lista em JSON
+        resumo: emite o item ou a lista em JSON (com versão, critério de fecho, ocupação em tokens e afirmações vigentes)
     exemplo: "mesa ver"
 
   - nome: item
     ato_catalogo: escrever
     escrita: true
-    resumo: abre item novo na lousa ou corrige a moldura de um item existente
+    resumo: abre item novo na lousa ou corrige a moldura de um item existente (corpo limitado a 1500 tokens)
     uso:
-      - "mesa item [--card <n>|--turno <id>] [--estagio <texto>] [--proxima-jogada <texto>] [--corpo <texto>] [--chapeu <slug>] [--cadeira <slug>] [--json]"
-      - "mesa item --guardar (--ocasiao-card <n> | --ocasiao-pedido <texto> | --ocasiao-chapeu <slug>) [--estado-card <e>] [--card <n>|--turno <id>] [--corrigir <chave>] [--json]"
-      - "mesa item --corrigir <chave> [--estagio <texto>] [--proxima-jogada <texto>] [--chapeu <slug>] [--cadeira <slug>] [--json]"
+      - "mesa item [--card <n>|--turno <id>] [--estagio <texto>] [--proxima-jogada <texto>] [--criterio-fecho <texto>] [--corpo <texto>] [--chapeu <slug>] [--cadeira <slug>] [--json]"
+      - "mesa item --guardar (--ocasiao-card <n> | --ocasiao-pedido <texto> | --ocasiao-chapeu <slug>) [--estado-card <e>] [--card <n>|--turno <id>] [--corrigir <chave>] [--versao <v>] [--json]"
+      - "mesa item --corrigir <chave> [--estagio <texto>] [--proxima-jogada <texto>] [--criterio-fecho <texto>] [--chapeu <slug>] [--versao <v>] [--cadeira <slug>] [--json]"
     flags:
       - flag: "--card <n>"
         resumo: vincula o item ao card numérico (chave card:<n>)
@@ -40,8 +42,10 @@ operacoes:
         resumo: registra o estágio atual na moldura
       - flag: "--proxima-jogada <texto>"
         resumo: registra o próximo passo esperado (aceita --ato)
+      - flag: "--criterio-fecho <texto>"
+        resumo: registra a condição objetiva de encerramento do item na moldura
       - flag: "--corpo <texto>"
-        resumo: texto inicial do corpo na criação (não entra com --corrigir)
+        resumo: texto inicial do corpo na criação (até 1500 tokens; não entra com --corrigir)
       - flag: "--chapeu <slug>"
         resumo: chapéu associado ao item
       - flag: "--guardar"
@@ -56,18 +60,22 @@ operacoes:
         resumo: fixa estado de referência do card para detectar transição
       - flag: "--corrigir <chave>"
         resumo: atualiza a moldura de item já existente sem tocar no corpo
+      - flag: "--versao <v>"
+        resumo: versão esperada do item para escrita otimista (recusa com saída 1 se divergir)
       - flag: "--cadeira <slug>"
         resumo: cadeira dona da lousa (padrão PF_CADEIRA)
       - flag: "--json"
-        resumo: emite o item gravado em JSON
-    exemplo: "mesa item --card 4485 --estagio fita-4 --proxima-jogada \"fechar t10\""
+        resumo: emite o item gravado em JSON com ocupação em tokens
+    exemplo: "mesa item --card 4632 --estagio fita-2 --criterio-fecho \"lint limpo e promovido\" --proxima-jogada \"fechar t3\""
 
   - nome: corpo
     ato_catalogo: escrever
     escrita: true
-    resumo: edita o corpo de um item existente sem alterar a moldura
+    resumo: edita o corpo de um item (até 1500 tokens) ou registra, substitui e retrata afirmações sem alterar a moldura
     uso:
-      - "mesa corpo [<alvo>] [--card <n>|--turno <id>|--chave <chave>] (--anexar <texto> | --substituir <texto> | --antes <trecho> --depois <trecho> [--todos] | --limpar) [--stdin] [--cadeira <slug>] [--json]"
+      - "mesa corpo [<alvo>] [--card <n>|--turno <id>|--chave <chave>] (--anexar <texto> | --substituir <texto> | --antes <trecho> --depois <trecho> [--todos] | --limpar) [--stdin] [--versao <v>] [--cadeira <slug>] [--json]"
+      - "mesa corpo [<alvo>] [--card <n>|--turno <id>|--chave <chave>] --afirmar <enunciado> [--assunto <slug>] [--tipo afirmacao|negativa|decisao] [--apoio <chave>...] [--etiqueta <chave>...] [--responde <id> --relacao atualiza|corrige|retrata] [--motivo <texto>] [--independente] [--versao <v>] [--cadeira <slug>] [--json]"
+      - "mesa corpo [<alvo>] [--card <n>|--turno <id>|--chave <chave>] --retratar <id> [--motivo <texto>] [--versao <v>] [--cadeira <slug>] [--json]"
     flags:
       - flag: "--anexar <texto>"
         resumo: acrescenta texto ao fim do corpo (aceita --acrescentar)
@@ -83,11 +91,33 @@ operacoes:
         resumo: esvazia o corpo do item
       - flag: "--stdin"
         resumo: lê o texto da edição na entrada padrão
+      - flag: "--afirmar <enunciado>"
+        resumo: registra uma afirmação, negativa ou decisão em formato de micropublicação no item
+      - flag: "--retratar <id>"
+        resumo: retrata a afirmação informada pelo id (sem exigir enunciado; a retratação não pode ser revista)
+      - flag: "--tipo afirmacao|negativa|decisao"
+        resumo: tipo da afirmação registrada com --afirmar (padrão afirmacao)
+      - flag: "--assunto <slug>"
+        resumo: assunto da afirmação (obrigatório fora de revisão; em revisão herda o assunto do alvo se omitido)
+      - flag: "--apoio <chave>"
+        resumo: chave de evidência que sustenta a afirmação (flag repetível)
+      - flag: "--etiqueta <chave>"
+        resumo: chave de ficha adicional relacionada à afirmação (flag repetível)
+      - flag: "--responde <id>"
+        resumo: id UUIDv7 da afirmação anterior revista por esta entrada (exige --relacao)
+      - flag: "--relacao atualiza|corrige|retrata"
+        resumo: relação explícita de substituição sobre a afirmação apontada em --responde
+      - flag: "--motivo <texto>"
+        resumo: motivo da atualização, correção ou retratação exibido junto à afirmação vigente
+      - flag: "--independente"
+        resumo: declara que a nova afirmação no mesmo assunto é independente da vigente sem substituí-la
+      - flag: "--versao <v>"
+        resumo: versão esperada do item para escrita otimista (recusa com saída 1 se divergir)
       - flag: "--cadeira <slug>"
         resumo: cadeira dona da lousa (padrão PF_CADEIRA)
       - flag: "--json"
-        resumo: emite o item atualizado em JSON
-    exemplo: "mesa corpo card:4485 --anexar \"t9 concluída\""
+        resumo: emite o item atualizado em JSON com afirmações vigentes e contagem em tokens
+    exemplo: "mesa corpo card:4632 --afirmar \"teto do corpo passa a 1500 tokens\" --tipo decisao --assunto teto-corpo"
 
   - nome: fez
     ato_catalogo: escrever
@@ -132,4 +162,5 @@ operacoes:
 
 exemplos:
   - "mesa ver"
+  - "mesa corpo card:4632 --afirmar \"decisão vigente\" --tipo decisao --assunto escopo"
   - "mesa rascunho listar"
