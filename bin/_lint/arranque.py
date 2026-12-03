@@ -121,6 +121,35 @@ def _carregar_fichas_gatilho_leitor(compilador: Any) -> list[dict[str, Any]]:
     return fichas
 
 
+def _resolver_destino_porta(
+    ficha: Mapping[str, Any],
+    chave: str,
+    verbos_reg: Mapping[str, Any],
+    compilador: Any,
+) -> tuple[str | None, Apontamento | None]:
+    anuncia = compilador._alvos_ligacao(ficha, "anuncia")
+    if len(anuncia) != 1 or not anuncia[0].startswith("verbo:"):
+        return None, Apontamento(
+            chave,
+            1,
+            f"{chave}: gatilho tool-na-porta sem ligacao anuncia para verbo:<slug>",
+            "vincular anuncia -> verbo:<slug> valido ou retirar da porta",
+            severidade="bloqueante",
+            id="GATILHO_SEM_DESTINO",
+        )
+    verbo_slug = anuncia[0].removeprefix("verbo:").strip()
+    if verbo_slug not in compilador.VERBOS_COM_GATILHO or verbo_slug not in verbos_reg:
+        return None, Apontamento(
+            chave,
+            1,
+            f"{chave}: destino de porta invalido ou ausente ({verbo_slug!r})",
+            "apontar apenas um dos nove verbos com gatilho presentes em registro/porta.yaml",
+            severidade="bloqueante",
+            id="GATILHO_SEM_DESTINO",
+        )
+    return verbo_slug, None
+
+
 def _auditar_fichas_gatilho(
     fichas_gatilho: Sequence[Mapping[str, Any]],
     verbos_reg: Mapping[str, Any],
@@ -136,7 +165,6 @@ def _auditar_fichas_gatilho(
     esperados_skills: dict[str, tuple[str, str, bool]] = {}
     permanentes: set[str] = set()
     teto = compilador.TETO_GATILHO_CHARS
-    permitidos = compilador.VERBOS_COM_GATILHO
 
     for ficha in fichas_gatilho:
         slug = compilador._slug_da_ficha(ficha, "gatilho")
@@ -160,7 +188,6 @@ def _auditar_fichas_gatilho(
                 )
             )
             continue
-
         if len(texto) > teto:
             apontamentos.append(
                 Apontamento(
@@ -174,32 +201,11 @@ def _auditar_fichas_gatilho(
             )
 
         if via == "tool-na-porta":
-            anuncia = compilador._alvos_ligacao(ficha, "anuncia")
-            if len(anuncia) != 1 or not anuncia[0].startswith("verbo:"):
-                apontamentos.append(
-                    Apontamento(
-                        chave,
-                        1,
-                        f"{chave}: gatilho tool-na-porta sem ligacao anuncia para verbo:<slug>",
-                        "vincular anuncia -> verbo:<slug> valido ou retirar da porta",
-                        severidade="bloqueante",
-                        id="GATILHO_SEM_DESTINO",
-                    )
-                )
+            verbo_slug, erro = _resolver_destino_porta(ficha, chave, verbos_reg, compilador)
+            if erro is not None:
+                apontamentos.append(erro)
                 continue
-            verbo_slug = anuncia[0].removeprefix("verbo:").strip()
-            if verbo_slug not in permitidos or verbo_slug not in verbos_reg:
-                apontamentos.append(
-                    Apontamento(
-                        chave,
-                        1,
-                        f"{chave}: destino de porta invalido ou ausente ({verbo_slug!r})",
-                        "apontar apenas um dos nove verbos com gatilho presentes em registro/porta.yaml",
-                        severidade="bloqueante",
-                        id="GATILHO_SEM_DESTINO",
-                    )
-                )
-                continue
+            assert verbo_slug is not None
             esperados_verbos[verbo_slug] = (chave, texto, bool(perm))
             if perm is True:
                 permanentes.add(verbo_slug)
@@ -394,6 +400,107 @@ def _auditar_porta_json(
     return apontamentos
 
 
+def _obter_fichas_gatilho(
+    fichas_gatilho: Sequence[Mapping[str, Any]] | None,
+    compilador: Any,
+) -> tuple[list[Mapping[str, Any]], Apontamento | None]:
+    if fichas_gatilho is None:
+        try:
+            fichas: list[Mapping[str, Any]] = list(_carregar_fichas_gatilho_leitor(compilador))
+        except Exception as exc:  # noqa: BLE001
+            return [], Apontamento(
+                "registro/porta.yaml",
+                1,
+                f"leitor unico indisponivel para conferir fichas gatilho:*: {exc}",
+                "restabelecer o leitor unico antes de rodar lint arranque",
+                severidade="bloqueante",
+                id="GATILHO_FONTE_INDISPONIVEL",
+            )
+    else:
+        fichas = list(fichas_gatilho)
+    if not fichas:
+        return [], Apontamento(
+            "registro/porta.yaml",
+            1,
+            "nenhuma ficha gatilho:* encontrada para conferir o manifesto",
+            "garantir as fichas gatilho:* no fichario",
+            severidade="bloqueante",
+            id="GATILHO_FONTE_INDISPONIVEL",
+        )
+    return fichas, None
+
+
+def _auditar_porta_yaml_contra_fichas(
+    reg: Mapping[str, Any],
+    registro_porta: Any,
+    esperados_verbos: Mapping[str, tuple[str, str, bool]],
+    permanentes: set[str],
+    permitidos: frozenset[str],
+) -> list[Apontamento]:
+    apontamentos: list[Apontamento] = []
+    verbos_reg = reg["verbos"]
+    if "pesquisar" in verbos_reg and verbos_reg["pesquisar"].get("modelo", True):
+        apontamentos.append(
+            Apontamento(
+                "registro/porta.yaml",
+                1,
+                "verbo 'pesquisar' esta exposto ao modelo em registro/porta.yaml (modelo: true)",
+                "marcar verbos.pesquisar.modelo: false em registro/porta.yaml",
+                severidade="bloqueante",
+                id="GATILHO_PESQUISAR_EXPOSTO",
+            )
+        )
+    marcadas_yaml = registro_porta.sempre_carregadas(reg)
+    if marcadas_yaml != _PERMANENTES_PORTA:
+        apontamentos.append(
+            Apontamento(
+                "registro/porta.yaml",
+                1,
+                f"carga imediata em registro/porta.yaml ({sorted(marcadas_yaml)}) difere de {sorted(_PERMANENTES_PORTA)}",
+                "manter sempre_carregada: true apenas em busca e expediente",
+                severidade="bloqueante",
+                id="GATILHO_CARGA_IMEDIATA",
+            )
+        )
+    if permanentes != _PERMANENTES_PORTA:
+        apontamentos.append(
+            Apontamento(
+                "registro/porta.yaml",
+                1,
+                f"fichas gatilho:* com permanente=true ({sorted(permanentes)}) diferem de {sorted(_PERMANENTES_PORTA)}",
+                "manter permanente: true apenas em gatilho:busca e gatilho:expediente",
+                severidade="bloqueante",
+                id="GATILHO_CARGA_IMEDIATA",
+            )
+        )
+    for slug in sorted(permitidos):
+        if slug not in esperados_verbos:
+            apontamentos.append(
+                Apontamento(
+                    "registro/porta.yaml",
+                    1,
+                    f"verbo {slug!r} sem ficha gatilho:* com via tool-na-porta",
+                    f"gravar ficha gatilho:{slug} anunciando verbo:{slug}",
+                    severidade="bloqueante",
+                    id="GATILHO_SEM_DESTINO",
+                )
+            )
+            continue
+        chave, texto_ficha, _perm = esperados_verbos[slug]
+        if verbos_reg.get(slug, {}).get("descricao") != texto_ficha:
+            apontamentos.append(
+                Apontamento(
+                    "registro/porta.yaml",
+                    1,
+                    f"{chave}: descricao em registro/porta.yaml diverge literalmente da ficha",
+                    f"alinhar verbos.{slug}.descricao ao campo texto de {chave}",
+                    severidade="bloqueante",
+                    id="GATILHO_DIVERGENTE",
+                )
+            )
+    return apontamentos
+
+
 def verificar_gatilhos_manifesto(
     raiz: Path | str,
     fichas_gatilho: Sequence[Mapping[str, Any]] | None = None,
@@ -420,109 +527,24 @@ def verificar_gatilhos_manifesto(
             )
         ]
 
-    verbos_reg = reg["verbos"]
-    apontamentos: list[Apontamento] = []
+    fichas, erro_fonte = _obter_fichas_gatilho(fichas_gatilho, compilador)
+    if erro_fonte is not None:
+        return [erro_fonte]
 
-    if "pesquisar" in verbos_reg and verbos_reg["pesquisar"].get("modelo", True):
-        apontamentos.append(
-            Apontamento(
-                "registro/porta.yaml",
-                1,
-                "verbo 'pesquisar' esta exposto ao modelo em registro/porta.yaml (modelo: true)",
-                "marcar verbos.pesquisar.modelo: false em registro/porta.yaml",
-                severidade="bloqueante",
-                id="GATILHO_PESQUISAR_EXPOSTO",
-            )
-        )
-
-    marcadas_yaml = registro_porta.sempre_carregadas(reg)
-    if marcadas_yaml != _PERMANENTES_PORTA:
-        apontamentos.append(
-            Apontamento(
-                "registro/porta.yaml",
-                1,
-                f"carga imediata em registro/porta.yaml ({sorted(marcadas_yaml)}) difere de {sorted(_PERMANENTES_PORTA)}",
-                "manter sempre_carregada: true apenas em busca e expediente",
-                severidade="bloqueante",
-                id="GATILHO_CARGA_IMEDIATA",
-            )
-        )
-
-    if fichas_gatilho is None:
-        try:
-            fichas = _carregar_fichas_gatilho_leitor(compilador)
-        except Exception as exc:  # noqa: BLE001
-            apontamentos.append(
-                Apontamento(
-                    "registro/porta.yaml",
-                    1,
-                    f"leitor unico indisponivel para conferir fichas gatilho:*: {exc}",
-                    "restabelecer o leitor unico antes de rodar lint arranque",
-                    severidade="bloqueante",
-                    id="GATILHO_FONTE_INDISPONIVEL",
-                )
-            )
-            return apontamentos
-    else:
-        fichas = list(fichas_gatilho)
-
-    if not fichas:
-        apontamentos.append(
-            Apontamento(
-                "registro/porta.yaml",
-                1,
-                "nenhuma ficha gatilho:* encontrada para conferir o manifesto",
-                "garantir as fichas gatilho:* no fichario",
-                severidade="bloqueante",
-                id="GATILHO_FONTE_INDISPONIVEL",
-            )
-        )
-        return apontamentos
-
-    ach_fichas, esperados_verbos, esperados_skills, permanentes = _auditar_fichas_gatilho(
+    apontamentos, esperados_verbos, esperados_skills, permanentes = _auditar_fichas_gatilho(
         fichas,
-        verbos_reg,
+        reg["verbos"],
         compilador,
     )
-    apontamentos.extend(ach_fichas)
-
-    if permanentes != _PERMANENTES_PORTA:
-        apontamentos.append(
-            Apontamento(
-                "registro/porta.yaml",
-                1,
-                f"fichas gatilho:* com permanente=true ({sorted(permanentes)}) diferem de {sorted(_PERMANENTES_PORTA)}",
-                "manter permanente: true apenas em gatilho:busca e gatilho:expediente",
-                severidade="bloqueante",
-                id="GATILHO_CARGA_IMEDIATA",
-            )
+    apontamentos.extend(
+        _auditar_porta_yaml_contra_fichas(
+            reg,
+            registro_porta,
+            esperados_verbos,
+            permanentes,
+            compilador.VERBOS_COM_GATILHO,
         )
-
-    for slug in sorted(compilador.VERBOS_COM_GATILHO):
-        if slug not in esperados_verbos:
-            apontamentos.append(
-                Apontamento(
-                    "registro/porta.yaml",
-                    1,
-                    f"verbo {slug!r} sem ficha gatilho:* com via tool-na-porta",
-                    f"gravar ficha gatilho:{slug} anunciando verbo:{slug}",
-                    severidade="bloqueante",
-                    id="GATILHO_SEM_DESTINO",
-                )
-            )
-            continue
-        chave, texto_ficha, _perm = esperados_verbos[slug]
-        if verbos_reg.get(slug, {}).get("descricao") != texto_ficha:
-            apontamentos.append(
-                Apontamento(
-                    "registro/porta.yaml",
-                    1,
-                    f"{chave}: descricao em registro/porta.yaml diverge literalmente da ficha",
-                    f"alinhar verbos.{slug}.descricao ao campo texto de {chave}",
-                    severidade="bloqueante",
-                    id="GATILHO_DIVERGENTE",
-                )
-            )
+    )
 
     pdir = Path(projecao_dir) if projecao_dir is not None else compilador.dir_current()
     gatilhos_json = pdir / "gatilhos.json"

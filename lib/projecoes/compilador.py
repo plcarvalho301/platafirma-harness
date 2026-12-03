@@ -694,18 +694,10 @@ def _normalizar_verbo_manifesto(atr_raw: Any) -> dict[str, Any]:
     return entrada
 
 
-def compilar_manifesto_porta(
-    porta: Path | str | Mapping[str, Any],
-    gatilhos: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Compila `porta.json` cruzando `registro/porta.yaml` com o resultado de `compilar_gatilhos`."""
-    doc_porta = _carregar_porta_base(porta)
-    verbos_brutos: Mapping[str, Any] = doc_porta["verbos"]
-    bloco_gat = gatilhos.get("gatilhos") if isinstance(gatilhos.get("gatilhos"), Mapping) else gatilhos
-    gatilhos_verbos = bloco_gat.get("verbos") if isinstance(bloco_gat, Mapping) else None
-    if not isinstance(gatilhos_verbos, Mapping):
-        raise ErroCompilacaoProjecao("projeção de gatilhos inválida: mapa `verbos` ausente")
-
+def _validar_cobertura_manifesto(
+    verbos_brutos: Mapping[str, Any],
+    gatilhos_verbos: Mapping[str, Any],
+) -> None:
     for slug in sorted(VERBOS_COM_GATILHO):
         if slug not in gatilhos_verbos:
             raise ErroCompilacaoProjecao(
@@ -725,24 +717,49 @@ def compilar_manifesto_porta(
                 f"gatilho de porta aponta verbo ausente em registro/porta.yaml: {slug!r}"
             )
 
-    verbos_out: dict[str, dict[str, Any]] = {}
-    for slug, atr_raw in verbos_brutos.items():
-        entrada = _normalizar_verbo_manifesto(atr_raw)
-        if slug in VERBOS_COM_GATILHO:
-            info = gatilhos_verbos[slug]
-            texto = info.get("texto") if isinstance(info, Mapping) else None
-            if not isinstance(texto, str) or not texto.strip():
-                raise ErroCompilacaoProjecao(f"gatilho:{slug}: texto ausente na projeção de gatilhos")
-            if len(texto) > TETO_GATILHO_CHARS:
-                raise ErroCompilacaoProjecao(
-                    f"gatilho:{slug}: texto excede o teto de {TETO_GATILHO_CHARS} caracteres ({len(texto)} caracteres)"
-                )
-            entrada["descricao"] = texto
-            entrada["sempre_carregada"] = bool(info.get("permanente", False))
-        elif slug == "pesquisar":
-            entrada["modelo"] = False
-            entrada["sempre_carregada"] = False
-        verbos_out[str(slug)] = entrada
+
+def _aplicar_gatilho_verbo_manifesto(
+    slug: str,
+    entrada: dict[str, Any],
+    gatilhos_verbos: Mapping[str, Any],
+) -> dict[str, Any]:
+    if slug in VERBOS_COM_GATILHO:
+        info = gatilhos_verbos[slug]
+        texto = info.get("texto") if isinstance(info, Mapping) else None
+        if not isinstance(texto, str) or not texto.strip():
+            raise ErroCompilacaoProjecao(f"gatilho:{slug}: texto ausente na projeção de gatilhos")
+        if len(texto) > TETO_GATILHO_CHARS:
+            raise ErroCompilacaoProjecao(
+                f"gatilho:{slug}: texto excede o teto de {TETO_GATILHO_CHARS} caracteres ({len(texto)} caracteres)"
+            )
+        entrada["descricao"] = texto
+        entrada["sempre_carregada"] = bool(info.get("permanente", False))
+    elif slug == "pesquisar":
+        entrada["modelo"] = False
+        entrada["sempre_carregada"] = False
+    return entrada
+
+
+def compilar_manifesto_porta(
+    porta: Path | str | Mapping[str, Any],
+    gatilhos: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compila `porta.json` cruzando `registro/porta.yaml` com o resultado de `compilar_gatilhos`."""
+    doc_porta = _carregar_porta_base(porta)
+    verbos_brutos: Mapping[str, Any] = doc_porta["verbos"]
+    bloco_gat = gatilhos.get("gatilhos") if isinstance(gatilhos.get("gatilhos"), Mapping) else gatilhos
+    gatilhos_verbos = bloco_gat.get("verbos") if isinstance(bloco_gat, Mapping) else None
+    if not isinstance(gatilhos_verbos, Mapping):
+        raise ErroCompilacaoProjecao("projeção de gatilhos inválida: mapa `verbos` ausente")
+
+    _validar_cobertura_manifesto(verbos_brutos, gatilhos_verbos)
+
+    verbos_out: dict[str, dict[str, Any]] = {
+        str(slug): _aplicar_gatilho_verbo_manifesto(
+            str(slug), _normalizar_verbo_manifesto(atr_raw), gatilhos_verbos
+        )
+        for slug, atr_raw in verbos_brutos.items()
+    }
 
     transporte_out = _normalizar_transporte_manifesto(doc_porta.get("transporte"))
     retirados_bruto = doc_porta.get("retirados")
