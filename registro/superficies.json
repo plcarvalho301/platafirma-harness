@@ -56,7 +56,7 @@
       "conectores": [
         "claudinho-mcp"
       ],
-      "onde_declara": "~/.gemini/config/mcp_config.json da conta, gravado pelo sincroniza/agy.sh a partir de config_providers/agy_modelo_permissoes.json do platafirma-posto",
+      "onde_declara": "~/.gemini/config/mcp_config.json da conta, gravado pelo sincroniza/agy.sh a partir de gerado/agy/mcp_config.json do platafirma-posto",
       "verificavel_do_host": false,
       "porque": "o arquivo vive na home de outra conta; o host ve o azp agy-cli em cada linha do log da porta"
     },
@@ -74,7 +74,7 @@
       "conectores": [
         "claudinho-mcp"
       ],
-      "onde_declara": "~/.codex/config.toml da conta, gravado por tabela pelo sincroniza/codex.sh a partir de config_providers/codex_modelo_permissoes.toml do platafirma-posto",
+      "onde_declara": "~/.codex/config.toml da conta, gravado por tabela pelo sincroniza/codex.sh a partir de gerado/codex/config.toml do platafirma-posto",
       "verificavel_do_host": false,
       "porque": "o arquivo vive na home de outra conta; o host ve o azp codex-cli em cada linha do log da porta"
     },
