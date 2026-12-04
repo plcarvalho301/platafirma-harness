@@ -1,10 +1,10 @@
 """esteira_cobertura — predicados do gabarito da cobertura (CB1 a CB4, card #4503).
 
 Implementa os quatro detectores mecânicos nomeados em `gabarito:cobertura`:
-- CB1: COMPONENTE_SEM_TESTE_COMPORTAMENTO
-- CB2: VERBO_SEM_TESTE_FRONTEIRA
+- CB1: COMPONENTE_SEM_TESTE
+- CB2: VERBO_SEM_TESTE
 - CB3: SERVICO_SEM_TESTE_PROMOCAO
-- CB4: STACK_SEM_COBERTURA_COMPOSICAO
+- CB4: STACK_SEM_COBERTURA_TESTE
 """
 from __future__ import annotations
 
@@ -21,58 +21,30 @@ from .esteira import (
     RetornoPredicado,
 )
 from .esteira_release import _esta_retirada as _ficha_retirada
-from .esteira_release import _norm
 from .esteira_release import _sobres_da_ficha_teste as _sobres_da_ficha
+from .esteira_release import _tipos_da_ficha_teste as _tipos_da_ficha
+from .esteira_release import tipos_validos_do_dicionario
 
-_TIPOS_CANONICOS = frozenset({"comportamento", "composicao", "fronteira", "regra"})
 _LIGACOES_SUBSTRATO = ("le", "grava", "escreve", "opera", "acessa-substrato", "toca-substrato")
 _MIN_PARTES_RELEASE = 2
 
 
-def _tipos_validos_do_dicionario(fichario: LeitorFicharioEsteira) -> frozenset[str]:
-    ficha_dic = fichario.ficha("dicionario:tipo-de-teste")
-    if not isinstance(ficha_dic, Mapping):
-        return _TIPOS_CANONICOS
-    dados = ficha_dic.get("dados") if isinstance(ficha_dic.get("dados"), Mapping) else {}
-    valores = dados.get("valores") or dados.get("verbetes") or ficha_dic.get("valores") or []
-    if isinstance(valores, (list, tuple, set)):
-        lidos = frozenset(_norm(str(v)) for v in valores if str(v).strip())
-        if lidos:
-            return lidos
-    return _TIPOS_CANONICOS
-
-
-def _tipos_da_ficha(ficha: Mapping[str, Any], validos: frozenset[str]) -> set[str]:
-    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
-    bruto = dados.get("tipo-de-teste") or ficha.get("tipo-de-teste") or ficha.get("tipo") or []
-    itens = [bruto] if isinstance(bruto, str) else (list(bruto) if isinstance(bruto, (list, tuple, set)) else [])
-    return {_norm(str(x)) for x in itens if _norm(str(x)) in validos}
-
-
-def _eh_fronteira_consumidor(ficha: Mapping[str, Any]) -> bool:
-    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
-    lado = _norm(str(dados.get("lado") or ficha.get("lado") or ""))
-    return lado == "consumidor"
+def _rotulo_tipos(validos: frozenset[str]) -> str:
+    return " ou ".join(sorted(validos))
 
 
 def _avaliar_cobertura_construcao(
     fichas_teste: Sequence[Mapping[str, Any]],
     construcao: str,
-    tipos_aceitos: frozenset[str],
     validos: frozenset[str],
-    *,
-    excluir_consumidor: bool = False,
 ) -> tuple[bool, bool]:
-    """Devolve `(tem_vigente, ja_teve_retirada)` para `construcao` nos `tipos_aceitos`."""
+    """Devolve `(tem_vigente, ja_teve_retirada)` para `construcao` nos tipos vigentes."""
     tem_vigente = False
     ja_teve_retirada = False
     for ficha in fichas_teste:
         if construcao not in _sobres_da_ficha(ficha):
             continue
-        tipos = _tipos_da_ficha(ficha, validos)
-        if not (tipos & tipos_aceitos):
-            continue
-        if excluir_consumidor and tipos == {"fronteira"} and _eh_fronteira_consumidor(ficha):
+        if not _tipos_da_ficha(ficha, validos):
             continue
         if _ficha_retirada(ficha):
             ja_teve_retirada = True
@@ -215,14 +187,14 @@ def _achado_cobertura(
 # ------------------------------------------------------------------ CB1 a CB4
 
 
-def componente_sem_teste_comportamento(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """CB1: componente alterado na sincronização sem ficha de teste do tipo `comportamento`."""
+def componente_sem_teste(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
+    """CB1: componente alterado na sincronização sem ficha de teste vigente."""
     if ctx.fichario is None:
         return Indeterminado("fichário indisponível")
     if ctx.alvo.startswith(("stack:", "release:", "servico:")):
         return []
 
-    validos = _tipos_validos_do_dicionario(ctx.fichario)
+    validos = tipos_validos_do_dicionario(ctx.fichario)
     fichas_teste = ctx.fichario.fichas_de_teste(ctx.familia)
     tocados, avisos = _componentes_alterados(ctx, ctx.fichario)
 
@@ -231,12 +203,10 @@ def componente_sem_teste_comportamento(ctx: ContextoGuarda, _item: Mapping[str, 
         chave = str(comp.get("chave") or "").strip()
         if not chave:
             continue
-        tem_vigente, ja_teve = _avaliar_cobertura_construcao(
-            fichas_teste, chave, frozenset({"comportamento"}), validos
-        )
+        tem_vigente, ja_teve = _avaliar_cobertura_construcao(fichas_teste, chave, validos)
         achado = _achado_cobertura(
             chave,
-            f"componente '{chave}' sem ficha de teste do tipo comportamento",
+            f"componente '{chave}' sem ficha de teste ({_rotulo_tipos(validos)})",
             tem_vigente=tem_vigente,
             ja_teve_retirada=ja_teve,
         )
@@ -245,14 +215,14 @@ def componente_sem_teste_comportamento(ctx: ContextoGuarda, _item: Mapping[str, 
     return achados
 
 
-def verbo_sem_teste_fronteira(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """CB2: componente de verbo que toca substrato direto sem ficha de teste do tipo `fronteira`."""
+def verbo_sem_teste(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
+    """CB2: componente de verbo que toca substrato direto sem ficha de teste vigente."""
     if ctx.fichario is None:
         return Indeterminado("fichário indisponível")
     if ctx.alvo.startswith(("stack:", "release:", "servico:")):
         return []
 
-    validos = _tipos_validos_do_dicionario(ctx.fichario)
+    validos = tipos_validos_do_dicionario(ctx.fichario)
     fichas_teste = ctx.fichario.fichas_de_teste(ctx.familia)
     tocados, _ = _componentes_alterados(ctx, ctx.fichario)
 
@@ -261,12 +231,10 @@ def verbo_sem_teste_fronteira(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> 
         chave = str(comp.get("chave") or "").strip()
         if not chave or not _eh_componente_de_verbo(comp) or not _toca_substrato_direto(comp):
             continue
-        tem_vigente, ja_teve = _avaliar_cobertura_construcao(
-            fichas_teste, chave, frozenset({"fronteira"}), validos
-        )
+        tem_vigente, ja_teve = _avaliar_cobertura_construcao(fichas_teste, chave, validos)
         achado = _achado_cobertura(
             chave,
-            f"componente de verbo '{chave}' sem ficha de teste do tipo fronteira",
+            f"componente de verbo '{chave}' sem ficha de teste ({_rotulo_tipos(validos)})",
             tem_vigente=tem_vigente,
             ja_teve_retirada=ja_teve,
         )
@@ -298,7 +266,7 @@ def _servicos_da_stack(fichario: LeitorFicharioEsteira, stack_chave: str) -> lis
 
 
 def servico_sem_teste_promocao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """CB3: serviço da stack em promoção sem ficha de `composicao` nem `fronteira` fornecedora."""
+    """CB3: serviço da stack em promoção sem ficha de teste vigente."""
     if ctx.fichario is None:
         return Indeterminado("fichário indisponível")
 
@@ -310,21 +278,15 @@ def servico_sem_teste_promocao(ctx: ContextoGuarda, _item: Mapping[str, Any]) ->
             return []
         servicos = _servicos_da_stack(ctx.fichario, stack_chave)
 
-    validos = _tipos_validos_do_dicionario(ctx.fichario)
+    validos = tipos_validos_do_dicionario(ctx.fichario)
     fichas_teste = ctx.fichario.fichas_de_teste(ctx.familia)
 
     achados: list[AchadoEsteira] = []
     for srv in servicos:
-        tem_vigente, ja_teve = _avaliar_cobertura_construcao(
-            fichas_teste,
-            srv,
-            frozenset({"composicao", "fronteira"}),
-            validos,
-            excluir_consumidor=True,
-        )
+        tem_vigente, ja_teve = _avaliar_cobertura_construcao(fichas_teste, srv, validos)
         achado = _achado_cobertura(
             srv,
-            f"serviço '{srv}' sem ficha de teste de composicao nem fronteira fornecedora",
+            f"serviço '{srv}' sem ficha de teste ({_rotulo_tipos(validos)})",
             tem_vigente=tem_vigente,
             ja_teve_retirada=ja_teve,
         )
@@ -333,8 +295,8 @@ def servico_sem_teste_promocao(ctx: ContextoGuarda, _item: Mapping[str, Any]) ->
     return achados
 
 
-def stack_sem_cobertura_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """CB4: stack em promoção sem ficha de teste do tipo `composicao`."""
+def stack_sem_cobertura_teste(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
+    """CB4: stack em promoção sem ficha de teste vigente."""
     if ctx.fichario is None:
         return Indeterminado("fichário indisponível")
 
@@ -342,14 +304,12 @@ def stack_sem_cobertura_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]
     if not stack_chave:
         return []
 
-    validos = _tipos_validos_do_dicionario(ctx.fichario)
+    validos = tipos_validos_do_dicionario(ctx.fichario)
     fichas_teste = ctx.fichario.fichas_de_teste(ctx.familia)
-    tem_vigente, ja_teve = _avaliar_cobertura_construcao(
-        fichas_teste, stack_chave, frozenset({"composicao"}), validos
-    )
+    tem_vigente, ja_teve = _avaliar_cobertura_construcao(fichas_teste, stack_chave, validos)
     achado = _achado_cobertura(
         stack_chave,
-        f"stack '{stack_chave}' sem ficha de teste do tipo composicao",
+        f"stack '{stack_chave}' sem ficha de teste ({_rotulo_tipos(validos)})",
         tem_vigente=tem_vigente,
         ja_teve_retirada=ja_teve,
     )
@@ -357,8 +317,8 @@ def stack_sem_cobertura_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]
 
 
 PREDICADOS_COBERTURA: dict[str, PredicadoEsteira] = {
-    "COMPONENTE_SEM_TESTE_COMPORTAMENTO": componente_sem_teste_comportamento,
-    "VERBO_SEM_TESTE_FRONTEIRA": verbo_sem_teste_fronteira,
+    "COMPONENTE_SEM_TESTE": componente_sem_teste,
+    "VERBO_SEM_TESTE": verbo_sem_teste,
     "SERVICO_SEM_TESTE_PROMOCAO": servico_sem_teste_promocao,
-    "STACK_SEM_COBERTURA_COMPOSICAO": stack_sem_cobertura_composicao,
+    "STACK_SEM_COBERTURA_TESTE": stack_sem_cobertura_teste,
 }

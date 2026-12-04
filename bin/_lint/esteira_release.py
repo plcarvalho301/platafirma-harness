@@ -6,7 +6,7 @@ Implementa os seis detectores mecânicos nomeados em `gabarito:release`:
 - RL3: PARTE_SEM_DIGEST_OU_HASH
 - RL4: STACK_SEM_VOLTA_OU_CONFINAMENTO
 - RL5: MIGRACAO_SEM_SIM_DO_DONO
-- RL6: STACK_SEM_TESTE_COMPOSICAO (com suporte à catraca para stack sem primeira ficha)
+- RL6: STACK_SEM_TESTE (com suporte à catraca para stack sem primeira ficha)
 """
 from __future__ import annotations
 
@@ -23,12 +23,14 @@ from .esteira import (
     AchadoEsteira,
     ContextoGuarda,
     Indeterminado,
+    LeitorFicharioEsteira,
     PredicadoEsteira,
     RetornoPredicado,
 )
 
 _GUARDAS_OBRIGATORIAS = ("admissao", "sincronizacao", "subida")
 _ACENTOS = str.maketrans("áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ", "aaaaeeioooucAAAAEEIOOOUC")
+_TIPOS_TESTE_FALLBACK = frozenset({"caminho-que-funciona", "falha-desenhada"})
 _PASTAS_FORA = frozenset(
     {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist"}
 )
@@ -429,14 +431,38 @@ def migracao_sem_sim_do_dono(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> R
 # ------------------------------------------------------------------ RL6
 
 
-def _tipos_da_ficha_teste(ficha: Mapping[str, Any]) -> set[str]:
+def tipos_validos_do_dicionario(fichario: LeitorFicharioEsteira) -> frozenset[str]:
+    """Lê os slugs vigentes de `dicionario:tipo-de-teste` no fichário."""
+    ficha_dic = fichario.ficha("dicionario:tipo-de-teste")
+    if not isinstance(ficha_dic, Mapping):
+        return _TIPOS_TESTE_FALLBACK
+    dados = ficha_dic.get("dados") if isinstance(ficha_dic.get("dados"), Mapping) else {}
+    valores = dados.get("valores") or dados.get("verbetes") or ficha_dic.get("valores") or []
+    if isinstance(valores, (list, tuple, set)):
+        lidos: set[str] = set()
+        for item in valores:
+            bruto = item.get("slug") if isinstance(item, Mapping) else item
+            slug = _norm(str(bruto or ""))
+            if slug:
+                lidos.add(slug)
+        if lidos:
+            return frozenset(lidos)
+    return _TIPOS_TESTE_FALLBACK
+
+
+def _tipos_da_ficha_teste(
+    ficha: Mapping[str, Any],
+    validos: frozenset[str] | None = None,
+) -> set[str]:
     dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
     bruto = dados.get("tipo-de-teste") or ficha.get("tipo-de-teste") or ficha.get("tipo") or []
     if isinstance(bruto, str):
-        return {_norm(bruto)} if bruto.strip() else set()
-    if isinstance(bruto, (list, tuple, set)):
-        return {_norm(str(x)) for x in bruto if str(x).strip()}
-    return set()
+        itens = {_norm(bruto)} if bruto.strip() else set()
+    elif isinstance(bruto, (list, tuple, set)):
+        itens = {_norm(str(x)) for x in bruto if str(x).strip()}
+    else:
+        itens = set()
+    return itens & validos if validos is not None else itens
 
 
 def _sobres_da_ficha_teste(ficha: Mapping[str, Any]) -> set[str]:
@@ -454,8 +480,8 @@ def _esta_retirada(ficha: Mapping[str, Any]) -> bool:
     return bool(ficha.get("retirada")) or _norm(str(ficha.get("situacao") or "")) == "retirada"
 
 
-def stack_sem_teste_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """RL6: stack de família listada no gabarito sem ficha de teste do tipo `composicao`."""
+def stack_sem_teste(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
+    """RL6: stack de família listada no gabarito sem ficha de teste vigente."""
     if ctx.familia not in familias_da_esteira(ctx.corpo_gabarito):
         return []
     if ctx.fichario is None:
@@ -465,6 +491,7 @@ def stack_sem_teste_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]) ->
     if not stack_chave:
         return Indeterminado("stack não identificada no alvo")
 
+    validos = tipos_validos_do_dicionario(ctx.fichario)
     fichas = ctx.fichario.fichas_de_teste(ctx.familia)
     tem_vigente = False
     ja_teve_retirada = False
@@ -472,7 +499,7 @@ def stack_sem_teste_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]) ->
     for ficha in fichas:
         if stack_chave not in _sobres_da_ficha_teste(ficha):
             continue
-        if "composicao" not in _tipos_da_ficha_teste(ficha):
+        if not _tipos_da_ficha_teste(ficha, validos):
             continue
         if _esta_retirada(ficha):
             ja_teve_retirada = True
@@ -482,12 +509,13 @@ def stack_sem_teste_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]) ->
     if tem_vigente:
         return []
 
+    rotulo_tipos = " ou ".join(sorted(validos))
     if ja_teve_retirada:
         return [
             AchadoEsteira(
                 stack_chave,
                 1,
-                f"stack '{stack_chave}' perdeu ficha de teste de composicao (fora da catraca)",
+                f"stack '{stack_chave}' perdeu ficha de teste ({rotulo_tipos}; fora da catraca)",
                 na_catraca=False,
             )
         ]
@@ -495,7 +523,7 @@ def stack_sem_teste_composicao(ctx: ContextoGuarda, _item: Mapping[str, Any]) ->
         AchadoEsteira(
             stack_chave,
             1,
-            f"stack '{stack_chave}' ainda sem primeira ficha de teste do tipo composicao",
+            f"stack '{stack_chave}' ainda sem primeira ficha de teste ({rotulo_tipos})",
             na_catraca=True,
         )
     ]
@@ -507,5 +535,5 @@ PREDICADOS_RELEASE: dict[str, PredicadoEsteira] = {
     "PARTE_SEM_DIGEST_OU_HASH": parte_sem_digest_ou_hash,
     "STACK_SEM_VOLTA_OU_CONFINAMENTO": stack_sem_volta_ou_confinamento,
     "MIGRACAO_SEM_SIM_DO_DONO": migracao_sem_sim_do_dono,
-    "STACK_SEM_TESTE_COMPOSICAO": stack_sem_teste_composicao,
+    "STACK_SEM_TESTE": stack_sem_teste,
 }
