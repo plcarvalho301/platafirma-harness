@@ -5,24 +5,21 @@
       "id": "platafirma-ui/app/rastreador/Dockerfile",
       "repositorio": "platafirma-ui",
       "dockerfile": "app/rastreador/Dockerfile",
-      "modo": "copia",
-      "fonte_copia": "dockerfile",
+      "modo": "servico",
       "origem": "https://tarefas.platafirma.org"
     },
     {
       "id": "platafirma-ui/app/face-motor/Dockerfile",
       "repositorio": "platafirma-ui",
       "dockerfile": "app/face-motor/Dockerfile",
-      "modo": "copia",
-      "fonte_copia": "dockerfile",
+      "modo": "servico",
       "origem": "https://controle.platafirma.org"
     },
     {
       "id": "platafirma-ui/app/marcacao/Dockerfile",
       "repositorio": "platafirma-ui",
       "dockerfile": "app/marcacao/Dockerfile",
-      "modo": "copia",
-      "fonte_copia": "dockerfile",
+      "modo": "servico",
       "origem": "https://casa.platafirma.org"
     },
     {
@@ -39,8 +36,7 @@
       "id": "platafirma-conhecimento/casa-site/Dockerfile",
       "repositorio": "platafirma-conhecimento",
       "dockerfile": "casa-site/Dockerfile",
-      "modo": "copia",
-      "fonte_copia": "dockerfile",
+      "modo": "servico",
       "origem": "https://casa.platafirma.org"
     },
     {
