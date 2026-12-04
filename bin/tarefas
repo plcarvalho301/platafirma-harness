@@ -77,7 +77,7 @@
 # volta: achado=nao
 # volta: desvio=nao
 # volta: estados=sim — só lê
-# volta: sub=nao
+# volta: sub=sim — tarefas sub <filho> --sem-pai ou tarefas sub <pai-anterior> <filho>
 # volta: ordenar=sim — tarefas ordenar do card ao lado do vizinho de antes (o posto antigo não volta, o lugar sim)
 # volta: bloquear=sim — tarefas desbloquear
 # volta: desbloquear=sim — tarefas bloquear
@@ -281,8 +281,6 @@ uso:
                                           pronto para a aposta e pai em homologação; à parte,
                                           o que está com as cadeiras — abertos por card, com a
                                           marca de órfão (R30)
-  tarefas api <MÉTODO> <caminho>          escotilha, sem corpo
-  tarefas api-corpo <MÉTODO> <caminho>    escotilha, corpo JSON em stdin
 
 NÃO HÁ PROJETO neste modelo; o recorte é por eixo
 (cadeira, estado, nível). Chamada antiga com projeto no lugar do primeiro argumento
@@ -2899,13 +2897,27 @@ sys.stdout.write(t)
 # Filho declara o pai, e o pai tem de ser de nível estritamente MENOR — a restrição é do
 # banco (`pai_nivel`, escrito por subconsulta), não deste verbo. Recusa vem nomeada da API.
 subtarefa() {
+  if [ $# -eq 0 ] || [ $# -gt 2 ]; then
+    echo "uso: tarefas sub <pai> [<filho>] | tarefas sub <filho> --sem-pai" >&2
+    return 2
+  fi
   local sem_pai=0 a1="${1:-}" a2="${2:-}"
   if [ "$a1" = "--sem-pai" ]; then
     sem_pai=1; a1="$a2"; a2=""
   elif [ "$a2" = "--sem-pai" ]; then
     sem_pai=1; a2=""
   fi
-  local id; id=$(so_id "${a1:?uso: tarefas sub <pai> [<filho>] | tarefas sub <filho> --sem-pai}")
+  if [ -z "$a1" ]; then
+    echo "uso: tarefas sub <pai> [<filho>] | tarefas sub <filho> --sem-pai" >&2
+    return 2
+  fi
+  case "$a1" in
+    -*) echo "tarefas sub: opção desconhecida: '$a1' (válida: --sem-pai)" >&2; return 2 ;;
+  esac
+  case "$a2" in
+    -*) echo "tarefas sub: opção desconhecida: '$a2' (válida: --sem-pai)" >&2; return 2 ;;
+  esac
+  local id; id=$(so_id "$a1")
   if [ "$sem_pai" -eq 1 ]; then
     jq -n '{pai:null}' | envia PATCH "/itens/$id" >/dev/null
     echo "item $(rotulo_de "$id" n) agora está sem pai"
@@ -4159,7 +4171,7 @@ case "$cmd" in
   apagar)      apagar "${1:?uso: tarefas apagar <id> [--cascata]}" "${@:2}" ;;
   apagar-comentario) apagar_comentario "${1:?uso: tarefas apagar-comentario <id> <cid>}" "${2:?cid}" ;;
   assinar)     assinar "${1:?uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo \"<txt>\"]}" "${@:2}" ;;
-  sub)         subtarefa "${1:?uso: tarefas sub <pai> [<filho>]}" "${2:-}" ;;
+  sub)         subtarefa "$@" ;;
   ordenar)     ordenar "${1:?uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>}" "${@:2}" ;;
   bloquear)    bloquear "${1:?uso: tarefas bloquear <a> <b>}" "${2:?uso: tarefas bloquear <a> <b>}" ;;
   desbloquear) desbloquear "${1:?uso: tarefas desbloquear <a> <b>}" "${2:?uso: tarefas desbloquear <a> <b>}" ;;
@@ -4173,6 +4185,7 @@ case "$cmd" in
   achado)      TAREFAS_BALDE_TIPO=achado dt "$@" ;;
   desvio)      TAREFAS_BALDE_TIPO=desvio dt "$@" ;;
   projetos)    echo "não há projeto neste modelo: o recorte é por eixo (cadeira, estado, nível)." >&2; exit 2 ;;
+  # fora da porta e fora do contrato do verbo: mantido só para chamada interna em _release_lib.sh
   api)         busca "${1:?método}" "$(_apipath "${2:?caminho}")" ;;
   api-corpo)   envia "${1:?método}" "$(_apipath "${2:?caminho}")" ;;
   # fora da porta, de propósito (#4119): fora de `atos:`, chama-se pelo malote

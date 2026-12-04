@@ -501,9 +501,13 @@ operacoes:
   - nome: sub
     ato_catalogo: escrever
     escrita: true
-    resumo: lista ou subordina um card filho a um card pai
+    resumo: lista filhas, subordina um card a um pai ou desvincula o filho do pai
     uso:
       - "tarefas sub <pai> [<filho>]"
+      - "tarefas sub <filho> --sem-pai"
+    flags:
+      - flag: "--sem-pai"
+        resumo: remove o vínculo de pai do card filho
     exemplo: "tarefas sub 3650"
 
   - nome: ordenar
