@@ -2773,7 +2773,7 @@ avisa_dona() {
       printf '  aviso de conferência (%s) NÃO enviado: verbo fila ausente em %s\n' "$d" "$fila_bin"
       continue
     fi
-    if out=$(printf 'A última filha aberta de #%s (%s: %s) fechou com %s. %s está em em-homologacao e espera a conferência (gestão estratégica, ou a cadeira dona do card): rode o `Sai quando:` (feature) ou confira a `Medida:` (épico), leia com `tarefas aceite ler #%s` e grave o veredito de cada linha com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, comente o retorno no card e leve a linha ENTREGA: ao dono. Se faltar coisa, abra a story que falta — o pai volta a em-execucao sozinho.\n' \
+    if out=$(printf 'A última filha aberta de #%s (%s: %s) fechou com %s. %s está em em-homologacao e espera a conferência (gestão estratégica, ou a cadeira dona do card): rode o `Sai quando:` (feature) ou confira o `Estado futuro:` (épico), leia com `tarefas aceite ler #%s` e grave o veredito de cada linha com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, comente o retorno no card e leve a linha ENTREGA: ao dono. Se faltar coisa, abra a story que falta — o pai volta a em-execucao sozinho.\n' \
           "$pai" "$nivel" "$titulo" "$nome_filha" "$([ "$nivel" = feature ] && echo "A feature" || echo "O $nivel")" "$pai" "$pai" \
         | "$fila_bin" enviar "$d" --tipo pedido --assunto "#$pai em homologação: conferência antes do dono" --ref "#$pai" 2>&1); then
       printf '  aviso de conferência enviado: %s (%s)\n' "$d" "$(printf '%s' "$out" | head -1)"

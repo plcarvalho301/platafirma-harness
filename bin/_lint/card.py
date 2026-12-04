@@ -63,12 +63,13 @@ CAMPOS_TASK = [
     "Confere:",
 ]
 
-# no épico, a aposta e exigida na saida de captada; a forma, na saida de em-lapidacao.
+# no épico, que e diretriz, as cinco secoes sao exigidas na saida de captada, e ele nao passa
+# por lapidacao: nao ha forma de épico.
 # Na feature (molde da Olaria, fornada 01a1e62c), a API exige Problema, Serve a, Sai quando, Fora,
 # Apetite na saida de captada e Solução na saida de em-lapidacao; Peças, Regras e Produtos
 # documentais vão ao inventário, por `tarefas inventario`.
-ROTULOS_APOSTA = ["Problema", "Resultado", "Medida", "Fora"]
-ROTULOS_FORMA = ["Solução", "Peças"]
+ROTULOS_APOSTA = ["Diagnóstico", "Rumo", "Princípios", "Estado futuro", "Fora"]
+ROTULOS_FORMA: list[str] = []
 ROTULOS_FEATURE_APOSTA = ["Problema", "Serve a", "Fora", "Sai quando", "Apetite"]
 ROTULOS_FEATURE_FORMA = ["Solução"]
 ROTULOS_INVENTARIO = ("Peças", "Regras", "Produtos documentais")
@@ -80,8 +81,11 @@ RE_INVENTARIO = re.compile(
 
 # todo rotulo que abre secao no corpo, para saber onde a anterior termina
 ROTULOS_TWO_PAGER = [
+    "Diagnóstico", "Rumo", "Princípios", "Estado futuro",
     "Problema", "Serve a", "Solução", "Uso", "Peças", "Fora", "Resultado", "Medida", "Apetite",
     "Aberto", "Produtos documentais", "Regras", "Sai quando", "Quebra",
+    # do épico de antes da diretriz: corpos gravados ainda os trazem
+    "Features", "Risco aceito",
     # do esqueleto velho e dos rotulos de fonte: nao sao do molde, mas fecham a secao anterior
     "Continuidade", "Base", "Fontes",
 ]
