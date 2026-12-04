@@ -1,23 +1,22 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# expediente — conduz o ciclo completo da sessão da cadeira (abrir, ler, trocar chapéu e descansar)
+# expediente — conduz o ciclo da sessão da cadeira (abrir, ler e descansar)
 # capacidade: comportamento
 # dono: produto
 # classe: A
-# forma: objeto (abrir, ler, trocar-chapeu, descansar)
-# use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta (ler), trocar chapéu na fita (trocar-chapeu) e encerrar o expediente na despedida do dono (descansar)
-# atos: abrir (escrita, sessao), ler (leitura, sessao), trocar-chapeu (escrita, sessao), descansar (escrita, sessao)
-# folhas: abrir -> expediente/sessao · ler -> expediente/sessao · trocar-chapeu -> expediente/chapeu · descansar -> expediente/encerramento
-# escreve: sessao:<id>, lousa:{<id>}:roteiro e lousa:{<id>}:sessao (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara bin/descansar _coletar
-# consome: lousa, nomes_casa, porta_cli (abertura), descanso
+# forma: objeto (abrir, ler, descansar)
+# use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta (ler) e encerrar o expediente na despedida do dono (descansar)
+# atos: abrir (escrita, sessao), ler (leitura, sessao), descansar (escrita, sessao)
+# folhas: abrir -> expediente/sessao · ler -> expediente/sessao · descansar -> expediente/encerramento
+# escreve: sessao:<id>, lousa:{<id>}:roteiro, lousa:{<id>}:sessao e sessao:{<id>}:chapeu (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara bin/descansar _coletar
+# consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura), descanso
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
 # depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador, bin/descansar
-"""Verbo `expediente`: ciclo completo de sessão da cadeira na casa nova (#4622).
+"""Verbo `expediente`: ciclo de sessão da cadeira na casa nova (#4622, #4637).
 
-Expõe quatro atos na borda de linha de comando:
-  - abrir (alias chegar): abre sessão nova sem exigir sessao_id prévio e grava roteiro e sessao (48 h)
+Expõe três atos na borda de linha de comando:
+  - abrir (alias chegar): abre sessão nova sem exigir sessao_id prévio, grava roteiro, sessao e sessao:{<id>}:chapeu (48 h)
   - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa
-  - trocar-chapeu: troca o chapéu da sessão aberta, incrementa revisao_roteiro e devolve só o delta
-  - descansar: valida observacoes JSON em stdin, apaga roteiro/sessao e rascunhos da fita preservando trabalho
+  - descansar: valida observacoes JSON em stdin, apaga estado da sessão (inclusive sessao:{<id>}:chapeu) e rascunhos da fita preservando trabalho
 """
 
 from __future__ import annotations
@@ -49,6 +48,7 @@ from ajuda.servir import (  # noqa: E402
     recusar_flag,
     recusar_uso,
 )
+from cliente_io.copia_chapeu import montar_copia_chapeu
 from cliente_io.lousa import Fora as LousaFora  # noqa: E402
 from cliente_io.lousa import lousa_do_ambiente  # noqa: E402
 from cliente_io.nomes_casa import (  # noqa: E402
@@ -64,7 +64,7 @@ from descanso.memoria import TipoIncompativel, memoria_do_ambiente
 from tokenizador import medir_tokens
 
 DESPEDIDA = "sessão encerrada; até a próxima."
-_ATOS_VALIDOS = frozenset({"abrir", "chegar", "ler", "trocar-chapeu", "descansar"})
+_ATOS_VALIDOS = frozenset({"abrir", "chegar", "ler", "descansar"})
 _SAIDA_CHAVE_INEXISTENTE = 1
 _SAIDA_MORADA_FORA = 3
 _SAIDA_TIPO_INCOMPATIVEL = 5
@@ -189,7 +189,7 @@ def _carregar_secao_abertura() -> SecaoDasCadeiras:
     if fixture and Path(fixture).is_file():
         return carregar_secao_das_cadeiras(abertura_dir=ab_dir)
     casa_base = _casa_dir()
-    if (casa_base / "instancias" / "persona").is_dir():
+    if (casa_base / "instancias" / "cadeira").is_dir():
         return carregar_secao_das_cadeiras(base=casa_base, abertura_dir=ab_dir)
     return carregar_secao_das_cadeiras(abertura_dir=ab_dir)
 
@@ -200,19 +200,6 @@ def _ler_arquivo_se_existe(caminho: Path) -> str:
             return caminho.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
-    return ""
-
-
-def _ler_chapeu_local(slug_chapeu: str) -> str:
-    base = _casa_dir()
-    candidatos = (
-        base / "instancias" / "chapeu" / f"{slug_chapeu}.md",
-        base / "referencias" / "instancias" / "chapeu" / f"{slug_chapeu}.md",
-    )
-    for cand in candidatos:
-        texto = _ler_arquivo_se_existe(cand)
-        if texto:
-            return texto
     return ""
 
 
@@ -291,8 +278,6 @@ def _montar_contexto_sessao(
         return roteiro_out, pauta, avisos
 
     entrada_porta: dict[str, object] = {"cadeira": cadeira, "pergunta": pergunta}
-    if chapeu:
-        entrada_porta["chapeu"] = chapeu
     if carimbo:
         entrada_porta["carimbo"] = carimbo
     if tem_project:
@@ -306,13 +291,15 @@ def _montar_contexto_sessao(
         pecas_base = saida_porta.get("pecas") if isinstance(saida_porta.get("pecas"), Mapping) else {}
         roteiro_raw = saida_porta.get("roteiro") if isinstance(saida_porta.get("roteiro"), Mapping) else {}
         blocos: list[str] = []
-        for chave_peca in ("persona", "chapeu", "cultura"):
+        for chave_peca in ("persona", "cultura"):
             txt = str(pecas_base.get(chave_peca) or "").strip()
             if txt:
                 blocos.append(txt)
         txt_rot = str(roteiro_raw.get("conteudo") or "").strip()
         if txt_rot:
             blocos.append(txt_rot)
+        if chapeu:
+            blocos.append(f"chapéu vestido: {chapeu}")
         conteudo_roteiro = "\n\n".join(blocos)
         roteiro_ok: dict[str, Any] = {
             "cadeira": cadeira,
@@ -330,9 +317,7 @@ def _montar_contexto_sessao(
     if persona_txt:
         blocos_locais.append(persona_txt)
     if chapeu:
-        chapeu_txt = _ler_chapeu_local(chapeu)
-        if chapeu_txt:
-            blocos_locais.append(chapeu_txt)
+        blocos_locais.append(f"chapéu vestido: {chapeu}")
     conteudo_local = "\n\n".join(blocos_locais)
     roteiro_deg: dict[str, Any] = {
         "cadeira": cadeira,
@@ -399,7 +384,7 @@ def ato_abrir(
                     onde="expediente abrir --sessao-id",
                     recebido=sid_existente,
                     regra="A abertura ocorre uma vez por conversa e não cria segunda sessão sobre sessão ativa.",
-                    cura="A sessão já está aberta; use expediente ler para remontar o contexto ou expediente trocar-chapeu para mudar de chapéu.",
+                    cura="A sessão já está aberta; use expediente ler para remontar o contexto.",
                     proximo="expediente ler --help",
                 ),
             )
@@ -456,7 +441,7 @@ def ato_abrir(
         )
 
     cadeira = res_cad.cadeira
-    avisos: list[str] = list(res_cad.avisos)
+    avisos: list[str] = [*secao.avisos, *res_cad.avisos]
     chapeu_efetivo: str | None = None
     chapeu_pedido = (chapeu_arg or "").strip()
     if chapeu_pedido:
@@ -465,9 +450,19 @@ def ato_abrir(
             chapeu_efetivo = res_ch.chapeu
             avisos.extend(res_ch.avisos)
         else:
+            decl_cad = secao.cadeiras.get(cadeira)
+            chapeus_validos = ", ".join(sorted(decl_cad.chapeus)) if decl_cad and decl_cad.chapeus else "nenhum"
             avisos.append(
-                f"chapéu '{chapeu_pedido}' não casou com a cadeira '{cadeira}': abrindo sem chapéu"
+                f"chapéu '{chapeu_pedido}' não casou com a cadeira '{cadeira}' "
+                f"(válidos: {chapeus_validos}): abrindo sem chapéu"
             )
+
+    copia_chapeu = None
+    if chapeu_efetivo:
+        copia_chapeu, avisos_copia = montar_copia_chapeu(chapeu_efetivo, casa_raiz=_casa_dir())
+        for av in avisos_copia:
+            if av not in avisos:
+                avisos.append(av)
 
     sessao_id = str(uuid.uuid4())
     agora_utc = datetime.now(timezone.utc)
@@ -500,6 +495,7 @@ def ato_abrir(
                 "superficie": superficie,
                 "carimbo": carimbo,
             },
+            chapeu=copia_chapeu,
         )
     except (TipoIncompativel, MemoriaFora) as exc:
         return _recusar_erro_memoria("abrir", exc)
@@ -565,97 +561,6 @@ def ato_ler(*, sessao_arg: str | None, como_json: bool) -> int:
         f"pauta: {pauta.get('conteudo', '')}",
     ]
     return _emitir_saida(payload, linhas, como_json=como_json)
-
-
-def ato_trocar_chapeu(*, sessao_arg: str | None, chapeu_arg: str | None, como_json: bool) -> int:
-    """Troca o chapéu da sessão aberta, atualiza a revisão na lousa e devolve só o delta."""
-    sessao_id = _sessao_do_pedido(sessao_arg)
-    if not sessao_id:
-        return _recusar_sem_sessao("trocar-chapeu", sessao_arg or "")
-
-    chapeu_pedido = (chapeu_arg or "").strip()
-    if not chapeu_pedido:
-        return recusar_uso(
-            "expediente",
-            "trocar-chapeu",
-            DetalheRecusaUso(
-                codigo="forma-invalida",
-                onde="expediente trocar-chapeu --chapeu",
-                recebido="(ausente)",
-                regra="O ato trocar-chapeu exige --chapeu <slug>.",
-                cura="Informe --chapeu <slug> com um chapéu da cadeira da sessão.",
-                proximo="expediente trocar-chapeu --help",
-            ),
-        )
-
-    mem = memoria_do_ambiente()
-    try:
-        reg = mem.ler_sessao(sessao_id)
-    except (TipoIncompativel, MemoriaFora) as exc:
-        return _recusar_erro_memoria("trocar-chapeu", exc)
-    if reg is None:
-        return _recusar_chave_inexistente("trocar-chapeu", sessao_id)
-
-    cadeira = str(reg.get("cadeira") or "")
-    chapeu_anterior = reg.get("chapeu")
-    revisao_atual = int(reg.get("revisao_roteiro") or 1)
-    secao = _carregar_secao_abertura()
-    res_ch = resolver_nomes(cadeira, chapeu_pedido, secao)
-
-    if not res_ch.ok or not res_ch.chapeu:
-        aviso = f"chapéu '{chapeu_pedido}' não casou com a cadeira '{cadeira}': mantendo chapéu atual"
-        payload_sem = {
-            "sessao_id": sessao_id,
-            "status": "sem-mudanca",
-            "chapeu_anterior": chapeu_anterior,
-            "chapeu_efetivo": chapeu_anterior,
-            "revisao_roteiro": revisao_atual,
-            "delta": "",
-            "avisos": [aviso],
-        }
-        return _emitir_saida(payload_sem, [aviso], como_json=como_json)
-
-    chapeu_novo = res_ch.chapeu
-    if chapeu_novo == chapeu_anterior:
-        aviso = f"chapéu '{chapeu_novo}' já está vestido na sessão"
-        payload_igual = {
-            "sessao_id": sessao_id,
-            "status": "sem-mudanca",
-            "chapeu_anterior": chapeu_anterior,
-            "chapeu_efetivo": chapeu_novo,
-            "revisao_roteiro": revisao_atual,
-            "delta": "",
-            "avisos": [aviso],
-        }
-        return _emitir_saida(payload_igual, [aviso], como_json=como_json)
-
-    delta_txt = _ler_chapeu_local(chapeu_novo)
-    avisos = list(res_ch.avisos)
-    if not delta_txt:
-        avisos.append(f"texto local do chapéu '{chapeu_novo}' indisponível em {_casa_dir()}")
-
-    try:
-        upd = mem.atualizar_roteiro(sessao_id, chapeu=chapeu_novo, conteudo_delta=delta_txt)
-    except KeyError:
-        return _recusar_chave_inexistente("trocar-chapeu", sessao_id)
-    except (TipoIncompativel, MemoriaFora) as exc:
-        return _recusar_erro_memoria("trocar-chapeu", exc)
-
-    payload_ok = {
-        "sessao_id": sessao_id,
-        "status": "ok",
-        "chapeu_anterior": upd["chapeu_anterior"],
-        "chapeu_efetivo": upd["chapeu_efetivo"],
-        "revisao_roteiro": upd["revisao_roteiro"],
-        "delta": delta_txt,
-        "avisos": avisos,
-    }
-    linhas = [
-        f"sessao_id: {sessao_id} · chapeu: {upd['chapeu_anterior'] or 'nenhum'} -> {upd['chapeu_efetivo']} · revisao: {upd['revisao_roteiro']}",
-    ]
-    if delta_txt:
-        linhas.append(delta_txt)
-    return _emitir_saida(payload_ok, linhas, como_json=como_json)
 
 
 def _despachar_coleta_assincrona(
@@ -788,8 +693,6 @@ def _montar_parser(ato: str) -> _ParserExpediente:
         p.add_argument("--chapeu", default=None)
         p.add_argument("--carimbo", default=None)
         p.add_argument("--tem-project", action="store_true")
-    elif ato == "trocar-chapeu":
-        p.add_argument("--chapeu", default=None)
     return p
 
 
@@ -837,12 +740,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if primeiro == "ler":
         return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
-    if primeiro == "trocar-chapeu":
-        return ato_trocar_chapeu(
-            sessao_arg=ns.sessao_id,
-            chapeu_arg=ns.chapeu,
-            como_json=bool(ns.json),
-        )
     return ato_descansar(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
 
 

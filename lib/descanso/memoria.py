@@ -1,9 +1,9 @@
-"""Adaptador fino de memória da sessão sobre o cliente único `lib/cliente_io/lousa.py` (#4632).
+"""Adaptador fino de memória da sessão sobre o cliente único `lib/cliente_io/lousa.py` (#4632, #4637).
 
 Preserva o protocolo `MemoriaSessao` consumido por `bin/expediente` e `bin/descansar`
 delegando toda leitura e escrita no Valkey e na fixtura JSON ao cliente único da lousa
-(`Lousa` e `LousaFixtura`), sob prazo único de 48 horas e chave `sessao:<id>` em HASH
-com leitura aditiva de chaves STRING legadas.
+(`Lousa` e `LousaFixtura`), sob prazo único de 48 horas, chave `sessao:<id>` em HASH
+e parte `chapeu` em `sessao:{<id>}:chapeu`.
 """
 from __future__ import annotations
 
@@ -19,11 +19,13 @@ if str(_LIB) not in sys.path:
 
 from cliente_io.lousa import (
     PRAZO_SESSAO_S,
+    CopiaDoChapeu,
     Fora,
     Lousa,
     LousaFixtura,
     LousaUnificada,
     TipoIncompativel,
+    chave_chapeu_sessao,
     chave_da_sessao,
     chave_roteiro,
     chave_secao_sessao,
@@ -31,11 +33,13 @@ from cliente_io.lousa import (
 
 __all__ = [
     "PRAZO_SESSAO_S",
+    "CopiaDoChapeu",
     "Fixtura",
     "Fora",
     "MemoriaSessao",
     "TipoIncompativel",
     "Valkey",
+    "chave_chapeu_sessao",
     "chave_da_sessao",
     "chave_roteiro",
     "chave_secao_sessao",
@@ -45,7 +49,7 @@ __all__ = [
 
 @runtime_checkable
 class MemoriaSessao(Protocol):
-    """Protocolo tipado de leitura e escrita das seções de sessão na lousa."""
+    """Protocolo tipado de leitura e escrita das seções de sessão no Valkey da sessão."""
 
     def existe(self, sessao_id: str) -> bool: ...
 
@@ -55,17 +59,10 @@ class MemoriaSessao(Protocol):
         *,
         roteiro: Mapping[str, Any],
         sessao: Mapping[str, Any],
+        chapeu: CopiaDoChapeu | Mapping[str, Any] | None = None,
     ) -> None: ...
 
     def ler_sessao(self, sessao_id: str) -> dict[str, Any] | None: ...
-
-    def atualizar_roteiro(
-        self,
-        sessao_id: str,
-        *,
-        chapeu: str | None,
-        conteudo_delta: str = "",
-    ) -> dict[str, Any]: ...
 
     def apagar(self, sessao_id: str) -> bool: ...
 
@@ -90,38 +87,18 @@ class _AdaptadorLousa:
         *,
         roteiro: Mapping[str, Any],
         sessao: Mapping[str, Any],
+        chapeu: CopiaDoChapeu | Mapping[str, Any] | None = None,
     ) -> None:
         sid = _normalizar_sid(sessao_id)
         if not sid:
             raise ValueError("sessao_id não pode ser vazio")
         self._lousa.gravar_abertura_sessao(sid, roteiro=roteiro, sessao=sessao)
+        if chapeu is not None:
+            self._lousa.gravar_copia_chapeu(sid, chapeu)
 
     def ler_sessao(self, sessao_id: str) -> dict[str, Any] | None:
         sid = _normalizar_sid(sessao_id)
         return self._lousa.ler_sessao_completa(sid) if sid else None
-
-    def atualizar_roteiro(
-        self,
-        sessao_id: str,
-        *,
-        chapeu: str | None,
-        conteudo_delta: str = "",
-    ) -> dict[str, Any]:
-        sid = _normalizar_sid(sessao_id)
-        atual = self._lousa.ler_roteiro(sid) if sid else None
-        if atual is None:
-            raise KeyError(sessao_id)
-        chapeu_anterior = atual.chapeu
-        novo = self._lousa.atualizar_roteiro(
-            sid,
-            chapeu=chapeu,
-            conteudo_delta=conteudo_delta,
-        )
-        return {
-            "chapeu_anterior": chapeu_anterior,
-            "chapeu_efetivo": novo.chapeu,
-            "revisao_roteiro": novo.revisao,
-        }
 
     def apagar(self, sessao_id: str) -> bool:
         sid = _normalizar_sid(sessao_id)

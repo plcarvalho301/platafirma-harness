@@ -68,7 +68,7 @@ _CAMPOS_ROTEIRO_MUTAVEIS = (
     "ordem_ativa",
     "conteudo",
 )
-_CAMPOS_ROTEIRO_ACEITOS = frozenset((*_CAMPOS_ROTEIRO_MUTAVEIS, "conteudo_delta", "delta"))
+_CAMPOS_ROTEIRO_ACEITOS = frozenset((*_CAMPOS_ROTEIRO_MUTAVEIS, "delta"))
 _CAMPOS_SESSAO_ACEITOS = frozenset(
     {"foco", "pilha_processos", "leituras", "alcas", "cursores", "contadores", "carimbo"}
 )
@@ -260,6 +260,11 @@ def chave_secao_sessao(sessao_id: str) -> str:
     return f"lousa:{{{sessao_id}}}:sessao"
 
 
+def chave_chapeu_sessao(sessao_id: str) -> str:
+    """Chave da parte `chapeu` no estado da sessão viva (fora do prefixo `lousa:`)."""
+    return f"sessao:{{{sessao_id}}}:chapeu"
+
+
 def _chaves_legadas_da_sessao(sessao_id: str) -> tuple[str, ...]:
     return tuple(chave(sessao_id, ent) for ent in _ENTIDADES_LEGADAS_LIMPEZA)
 
@@ -269,6 +274,7 @@ def _chaves_para_limpar_sessao(sessao_id: str) -> tuple[str, ...]:
         chave_da_sessao(sessao_id),
         chave_roteiro(sessao_id),
         chave_secao_sessao(sessao_id),
+        chave_chapeu_sessao(sessao_id),
         *_chaves_legadas_da_sessao(sessao_id),
     )
 
@@ -429,7 +435,6 @@ class SecaoRoteiro:
     revisao: int = 1
     ultimo_delta: dict[str, Any] | None = None
     conteudo: str = ""
-    conteudo_chapeu: str = ""
     atualizado_em: str = ""
 
     def __post_init__(self) -> None:
@@ -465,11 +470,10 @@ class SecaoRoteiro:
             dict(self.ultimo_delta) if isinstance(self.ultimo_delta, Mapping) else None,
         )
         object.__setattr__(self, "conteudo", str(self.conteudo or ""))
-        object.__setattr__(self, "conteudo_chapeu", str(self.conteudo_chapeu or ""))
         object.__setattr__(self, "atualizado_em", atualizado)
 
     def como_dict(self) -> dict[str, Any]:
-        dado: dict[str, Any] = {
+        return {
             "cadeira": self.cadeira,
             "chapeu": self.chapeu,
             "postura": dict(self.postura),
@@ -483,9 +487,6 @@ class SecaoRoteiro:
             "conteudo": self.conteudo,
             "atualizado_em": self.atualizado_em,
         }
-        if self.conteudo_chapeu:
-            dado["conteudo_chapeu"] = self.conteudo_chapeu
-        return dado
 
     @classmethod
     def de_dict(cls, dado: Mapping[str, Any]) -> SecaoRoteiro:
@@ -504,8 +505,43 @@ class SecaoRoteiro:
             revisao=int(dado.get("revisao") or 1),
             ultimo_delta=dict(delta_raw) if isinstance(delta_raw, Mapping) else None,
             conteudo=str(dado.get("conteudo") or ""),
-            conteudo_chapeu=str(dado.get("conteudo_chapeu") or ""),
             atualizado_em=str(dado.get("atualizado_em") or ""),
+        )
+
+
+@dataclass(frozen=True)
+class CopiaDoChapeu:
+    """Cópia do chapéu vestido no estado da sessão (`sessao:{<sessao_id>}:chapeu`, EX 48 h)."""
+
+    chapeu: str
+    conceitos: tuple[str, ...] = ()
+    recorte_dominio: tuple[str, ...] = ()
+    versao_ficha: str = ""
+
+    def __post_init__(self) -> None:
+        chapeu_norm = (self.chapeu or "").strip()
+        if not chapeu_norm:
+            raise ValueError("chapeu da cópia de sessão não pode ser vazio")
+        object.__setattr__(self, "chapeu", chapeu_norm)
+        object.__setattr__(self, "conceitos", _tupla_textos(self.conceitos))
+        object.__setattr__(self, "recorte_dominio", _tupla_textos(self.recorte_dominio))
+        object.__setattr__(self, "versao_ficha", str(self.versao_ficha or "").strip())
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "chapeu": self.chapeu,
+            "conceitos": list(self.conceitos),
+            "recorte_dominio": list(self.recorte_dominio),
+            "versao_ficha": self.versao_ficha,
+        }
+
+    @classmethod
+    def de_dict(cls, dado: Mapping[str, Any]) -> CopiaDoChapeu:
+        return cls(
+            chapeu=str(dado.get("chapeu") or ""),
+            conceitos=_tupla_textos(dado.get("conceitos")),
+            recorte_dominio=_tupla_textos(dado.get("recorte_dominio")),
+            versao_ficha=str(dado.get("versao_ficha") or ""),
         )
 
 
@@ -1288,10 +1324,6 @@ def _aplicar_mudancas_roteiro(atual: SecaoRoteiro, mudancas: Mapping[str, Any]) 
             valor = mudancas[nome]
             dados[nome] = valor
             mudado[nome] = valor
-    conteudo_delta = str(mudancas.get("conteudo_delta") or "")
-    if conteudo_delta:
-        dados["conteudo_chapeu"] = conteudo_delta
-        mudado["conteudo_delta"] = conteudo_delta
     delta_extra = mudancas.get("delta")
     if isinstance(delta_extra, Mapping) and delta_extra:
         mudado.update(dict(delta_extra))
@@ -1409,6 +1441,10 @@ class LousaDeSessao(Protocol):
     ) -> tuple[dict[str, Any] | None, SecaoSessao]: ...
     def renovar_sessao(self, sessao_id: str, *, prazo_s: int = PRAZO_SESSAO_S) -> bool: ...
     def limpar_sessao(self, sessao_id: str) -> bool: ...
+    def gravar_copia_chapeu(
+        self, sessao_id: str, copia: CopiaDoChapeu | Mapping[str, Any]
+    ) -> CopiaDoChapeu: ...
+    def ler_copia_chapeu(self, sessao_id: str) -> CopiaDoChapeu | None: ...
     def ler_campo_sessao(self, sessao_id: str, campo: str) -> str: ...
     def gravar_campo_sessao(self, sessao_id: str, campo: str, valor: str) -> None: ...
 
@@ -1778,6 +1814,23 @@ class Lousa:
             novo = self.atualizar_sessao(sessao_id, pilha_processos=novo.pilha_processos)
         return removido, novo
 
+    def gravar_copia_chapeu(
+        self, sessao_id: str, copia: CopiaDoChapeu | Mapping[str, Any]
+    ) -> CopiaDoChapeu:
+        obj = copia if isinstance(copia, CopiaDoChapeu) else CopiaDoChapeu.de_dict(copia)
+        carga = json.dumps(obj.como_dict(), ensure_ascii=False)
+        self._manda([("SET", chave_chapeu_sessao(sessao_id), carga, "EX", str(PRAZO_SESSAO_S))])
+        return obj
+
+    def ler_copia_chapeu(self, sessao_id: str) -> CopiaDoChapeu | None:
+        bruto = self._manda([("GET", chave_chapeu_sessao(sessao_id))])[0]
+        if not bruto:
+            return None
+        mapa = _decodificar_json_mapa(bruto)
+        if not mapa or not mapa.get("chapeu"):
+            return None
+        return CopiaDoChapeu.de_dict(mapa)
+
     def renovar_sessao(self, sessao_id: str, *, prazo_s: int = PRAZO_SESSAO_S) -> bool:
         ttl = str(prazo_s)
         res = self._manda(
@@ -1785,6 +1838,7 @@ class Lousa:
                 ("EXPIRE", chave_da_sessao(sessao_id), ttl),
                 ("EXPIRE", chave_roteiro(sessao_id), ttl),
                 ("EXPIRE", chave_secao_sessao(sessao_id), ttl),
+                ("EXPIRE", chave_chapeu_sessao(sessao_id), ttl),
             ]
         )
         return any(bool(x) for x in res)
@@ -2163,7 +2217,7 @@ def _limpar_sessao_no_estado(dado: dict[str, Any], sessao_id: str) -> bool:
     if len(chaves_novas) != len(chaves_orig):
         encontrou = True
     dado["chaves"] = chaves_novas
-    for secao in ("roteiros", "sessao_sec", "sessoes"):
+    for secao in ("roteiros", "sessao_sec", "sessoes", "chapeus"):
         tab = dado.get(secao)
         if isinstance(tab, dict) and sessao_id in tab:
             del tab[sessao_id]
@@ -2320,11 +2374,32 @@ class _LousaSobreEstado:
 
         return self._alterar_estado(_acao)
 
+    def gravar_copia_chapeu(
+        self, sessao_id: str, copia: CopiaDoChapeu | Mapping[str, Any]
+    ) -> CopiaDoChapeu:
+        obj = copia if isinstance(copia, CopiaDoChapeu) else CopiaDoChapeu.de_dict(copia)
+
+        def _acao(d: dict[str, Any]) -> CopiaDoChapeu:
+            d.setdefault("chapeus", {})[sessao_id] = {**obj.como_dict(), "prazo_s": PRAZO_SESSAO_S}
+            return obj
+
+        return self._alterar_estado(_acao, criar_se_ausente=True)
+
+    def ler_copia_chapeu(self, sessao_id: str) -> CopiaDoChapeu | None:
+        dado = self._ler_estado()
+        tab = dado.get("chapeus")
+        if not isinstance(tab, Mapping) or sessao_id not in tab:
+            return None
+        mapa = _decodificar_json_mapa(tab.get(sessao_id))
+        if not mapa or not mapa.get("chapeu"):
+            return None
+        return CopiaDoChapeu.de_dict(mapa)
+
     def renovar_sessao(self, sessao_id: str, *, prazo_s: int = PRAZO_SESSAO_S) -> bool:
         def _acao(d: dict[str, Any]) -> bool:
             if not _sessao_presente_no_estado(d, sessao_id):
                 return False
-            for secao in ("sessoes", "roteiros", "sessao_sec"):
+            for secao in ("sessoes", "roteiros", "sessao_sec", "chapeus"):
                 tab = d.get(secao)
                 if isinstance(tab, dict) and isinstance(tab.get(sessao_id), dict):
                     tab[sessao_id]["prazo_s"] = prazo_s
@@ -2451,6 +2526,7 @@ class LousaEmMemoria(_LousaSobreEstado):
             "sessoes": {},
             "roteiros": {},
             "sessao_sec": {},
+            "chapeus": {},
             "legado": {},
             "trabalhos": {},
             "rascunhos": {},

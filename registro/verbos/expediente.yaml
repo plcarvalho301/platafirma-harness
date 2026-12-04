@@ -1,5 +1,5 @@
 verbo: expediente
-resumo: conduz o ciclo completo da sessão da cadeira (abrir, ler, trocar chapéu e descansar)
+resumo: conduz o ciclo da sessão da cadeira (abrir, ler e descansar)
 
 esquema_entrada:
   plano: true
@@ -10,12 +10,10 @@ esquema_entrada:
         - abrir
         - chegar
         - ler
-        - trocar-chapeu
         - descansar
       obrigatorio_em:
         - abrir
         - ler
-        - trocar-chapeu
         - descansar
       descricao: ato do ciclo da sessão; chegar é alias canônico de abrir
     sessao_id:
@@ -23,7 +21,6 @@ esquema_entrada:
       formato: uuid
       obrigatorio_em:
         - ler
-        - trocar-chapeu
         - descansar
       opcional_em:
         - abrir
@@ -35,8 +32,6 @@ esquema_entrada:
       descricao: slug ou nome alternativo da cadeira conferido na ficha da cadeira
     chapeu:
       tipo: string
-      obrigatorio_em:
-        - trocar-chapeu
       opcional_em:
         - abrir
       descricao: slug ou nome alternativo do chapéu da cadeira
@@ -68,7 +63,7 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     exige_sessao: false
-    resumo: abre sessão nova (alias chegar), grava roteiro e sessão na lousa e devolve roteiro e pauta
+    resumo: abre sessão nova (alias chegar), grava estado da sessão (incluindo cópia do chapéu vestido) e devolve roteiro e pauta
     uso:
       - "expediente abrir --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--sessao-id <uuid>] [--json]"
       - "expediente chegar --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--sessao-id <uuid>] [--json]"
@@ -103,27 +98,11 @@ operacoes:
         resumo: emite roteiro e pauta estruturados em JSON
     exemplo: "expediente ler --sessao-id <uuid> --json"
 
-  - nome: trocar-chapeu
-    ato_catalogo: escrever
-    escrita: true
-    exige_sessao: true
-    resumo: troca o chapéu da sessão aberta, incrementa a revisão do roteiro e devolve só o delta
-    uso:
-      - "expediente trocar-chapeu --chapeu <slug> [--sessao-id <uuid>] [--json]"
-    flags:
-      - flag: "--chapeu <slug>"
-        resumo: slug ou nome alternativo do novo chapéu da cadeira
-      - flag: "--sessao-id <uuid>"
-        resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
-      - flag: "--json"
-        resumo: emite o resultado e o delta em JSON
-    exemplo: "expediente trocar-chapeu --sessao-id <uuid> --chapeu back-end --json"
-
   - nome: descansar
     ato_catalogo: apagar
     escrita: true
     exige_sessao: true
-    resumo: encerra a sessão ativa, despacha coleta assíncrona e limpa roteiro e sessão preservando trabalho
+    resumo: encerra a sessão ativa, despacha coleta assíncrona e limpa estado da sessão preservando trabalho
     uso:
       - "expediente descansar [--sessao-id <uuid>] [--json]"
     flags:
@@ -144,7 +123,7 @@ variantes:
 codigos:
   - codigo: sem-sessao
     classe_saida: erro
-    atos: [ler, trocar-chapeu, descansar]
+    atos: [ler, descansar]
     regra: "interface-de-verbo:expediente#guarda-por-ato"
     diagnostico: "O ato {ato} exige sessão aberta."
     cura: "Informe um --sessao-id ativo ou abra a sessão antes com expediente abrir."
@@ -154,7 +133,7 @@ codigos:
     atos: [abrir]
     regra: "interface-de-verbo:expediente#guarda-por-ato"
     diagnostico: "A sessão {sessao_id} já está aberta nesta conversa."
-    cura: "Use expediente ler para remontar o contexto ou expediente trocar-chapeu para mudar de chapéu."
+    cura: "Use expediente ler para remontar o contexto."
     proximo: "expediente ler --help"
   - codigo: cadeira-desconhecida
     classe_saida: erro
