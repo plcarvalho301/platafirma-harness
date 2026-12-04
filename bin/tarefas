@@ -426,6 +426,7 @@ envia() { # envia MÉTODO /caminho  (corpo JSON em stdin)
 # Objeto de card sem estado na resposta (o `pai` do quadro, as linhas de espera-dono) se
 # confere pelo detalhe dele, um GET por id distinto.
 _SO_FUNIL=0
+_MANTER_FILHAS_TERMINAIS=0
 _FUNIL_TERMOS=""
 JQ_FUNIL='
 def card_id: if ((.item // null) | type) == "number" then .item else .id end;
@@ -444,10 +445,13 @@ def podar($t; $ids):
        elif type == "object" then with_entries(if ((.value | type) == "object") and (.value | fora($t; $ids)) then .value = null else . end)
        else . end);
 def sem_inventario: if type == "object" then del(.inventario) else . end;
-def podar_card($t; $ids):
+def sem_filhas($mf): if $mf == 1 and type == "object" then del(.filhas) else . end;
+def podar_card($t; $ids; $mf):
   (if type == "object" then (.inventario // null) else null end) as $inv
-  | sem_inventario | podar($t; $ids)
-  | if $inv != null then .inventario = $inv else . end;
+  | (if $mf == 1 and type == "object" and has("filhas") then .filhas else null end) as $fl
+  | sem_inventario | sem_filhas($mf) | podar($t; $ids)
+  | (if $inv != null then .inventario = $inv else . end)
+  | (if $fl != null then .filhas = $fl else . end);
 def recontar:
   (if type == "object" and has("itens") and has("total") and ((.itens | type) == "array") then .total = (.itens | length) else . end)
   | (if type == "object" and ((.do_dono // null) | type) == "object" and (.do_dono | has("total"))
@@ -498,20 +502,20 @@ _funil_confere() {
 
 # Poda a resposta de uma rota de leitura. $1 é o corpo.
 _funil_podar() {
-  local corpo="$1" t ids='[]' i ji
+  local corpo="$1" t ids='[]' i ji mf="${_MANTER_FILHAS_TERMINAIS:-0}"
   t=$(_funil_termos)
   _funil_confere "$corpo" || return $?
   # Card citado sem estado na resposta: confere pelo detalhe dele.
   local sem_estado
-  sem_estado=$(printf '%s' "$corpo" | jq -r "$JQ_FUNIL"'
-    [sem_inventario | .. | objects | select(ehcard and ((((.item // null) | type) == "number") or (temestado | not))) | card_id] | unique | .[]' 2>/dev/null || true)
+  sem_estado=$(printf '%s' "$corpo" | jq -r --argjson mf "$mf" "$JQ_FUNIL"'
+    [sem_inventario | sem_filhas($mf) | .. | objects | select(ehcard and ((((.item // null) | type) == "number") or (temestado | not))) | card_id] | unique | .[]' 2>/dev/null || true)
   for i in $sem_estado; do
     ji=$(_exec_curl_cru GET "/itens/$i" 2>/dev/null) || continue
     if printf '%s' "$ji" | jq -e --argjson t "$t" "$JQ_FUNIL"'(.resolvido_de // null) != null or fora($t; [])' >/dev/null 2>&1; then
       ids=$(jq -c --argjson n "$i" '. + [$n]' <<<"$ids")
     fi
   done
-  printf '%s' "$corpo" | jq -c --argjson t "$t" --argjson ids "$ids" "$JQ_FUNIL"'podar_card($t; $ids) | recontar'
+  printf '%s' "$corpo" | jq -c --argjson t "$t" --argjson ids "$ids" --argjson mf "$mf" "$JQ_FUNIL"'podar_card($t; $ids; $mf) | recontar'
 }
 
 # O transporte que os atos chamam. Com o portão desligado, ou fora de GET, ou fora das rotas
@@ -1074,7 +1078,7 @@ ler() {
   # UMA LEITURA SERVE A TUDO: o detalhe do item já traz o vínculo (`bloqueia`,
   # `bloqueado_por`, #3523) e, quando o item tem filha, `filhas` em ordem de dependência. Antes as
   # filhas vinham de uma segunda chamada que puxava o board inteiro e peneirava por pai.
-  local q=""
+  local q="" _MANTER_FILHAS_TERMINAIS="$todas_filhas"
   [ "$direto" -eq 1 ] && q="?direto=1"
   local j; j=$(busca GET "/itens/$id$q") || return $?
   local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then .id elif .nivel == 3 then .pai else empty end' 2>/dev/null || true)
@@ -2820,6 +2824,7 @@ subtarefa() {
     return 0
   fi
   if [ -z "$a2" ]; then
+    local _MANTER_FILHAS_TERMINAIS=1
     local j; j=$(busca GET "/itens/$id") || return $?
     _lembra_pai "$id"
     printf '%s' "$j" | jq -r "$JQ_ROT"'
