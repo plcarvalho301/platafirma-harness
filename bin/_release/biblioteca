@@ -101,6 +101,7 @@ def hash_fonte(arvore: Path) -> str:
         h.update(rel.encode() + b"\0" + arq.read_bytes() + b"\0")
     return h.hexdigest()
 
+
 def tem_biblioteca(arvore: Path) -> bool:
     base = arvore / "src" / "base"
     return (arvore / "Dockerfile").is_file() and (base / "package.json").is_file() and (base / "package-lock.json").is_file()
@@ -134,6 +135,15 @@ def regra_fonte_nova_pede_versao_nova(anterior: Path, versao: str, fonte_hash: s
         erro(CAMINHO)
         return 4
     return 0
+
+
+def digest_local_de(img: str) -> str:
+    """Lê o digest local (`sha256:...`) da imagem no daemon Docker."""
+    res = docker("image", "inspect", "-f", "{{.Id}}", img)
+    if res.returncode != 0:
+        return ""
+    return res.stdout.strip()
+
 
 def tag_existente(img: str, lock_hash: str) -> int:
     rotulo = docker("image", "inspect", "-f", '{{index .Config.Labels "pf.ui.lock"}}', img).stdout.strip()
@@ -200,6 +210,9 @@ def garantir(arvore: Path, anterior: Path | None) -> int:
     else:
         rc = construir(arvore, versao, lock_hash, img)
     if rc == 0:
+        digest = digest_local_de(img)
+        if digest:
+            print(f"gate:      biblioteca {img}@{digest}")
         avisar_consumidores_defasados(versao)
     return rc
 
@@ -218,6 +231,7 @@ def avisar_consumidores_defasados(versao: str) -> list[tuple[str, list[str]]]:
         res = lint_front.conferir_consumidores(
             versao_esperada=versao,
             varrer_nao_declarados=False,
+            consultar_origem=False,
         )
     except (lint_front.ErroListaConsumidores, OSError):
         return []
@@ -248,7 +262,3 @@ def main(argv: list[str]) -> int:
             return EXIT_USO
         anterior = Path(resto[1])
     return garantir(arvore, anterior)
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

@@ -1,26 +1,46 @@
 """front — camada de serviço única da lista declarada de consumidores da Taipa.
 
-Carrega `registro/consumidores-taipa.json`, extrai versões da imagem `platafirma/ui`
-em Dockerfiles (`COPY --from=platafirma/ui:<versao>[@sha256:<digest>]` e estágio
-`FROM platafirma/ui:<versao>[@sha256:<digest>] AS <alias>` pareado com
-`COPY --from=<alias>`), mede todos os consumidores declarados contra a versão
-publicada em `platafirma-ui/src/base/package.json` e aponta Dockerfiles fora da
-lista que copiam a Taipa.
+Carrega `registro/consumidores-taipa.json` e `registro/taipa-versao.json`, extrai
+versões da imagem `platafirma/ui` em Dockerfiles (cópia literal ou estágio via
+`ARG TAIPA_IMAGEM` / `FROM ${TAIPA_IMAGEM} AS <alias>`), consulta a versão servida
+na origem para consumidores em modo serviço, mede todos os consumidores declarados
+contra a versão publicada em `platafirma-ui/src/base/package.json` e aponta
+Dockerfiles fora da lista que copiam a Taipa.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 ESQUEMA_CONSUMIDORES = "consumidores-taipa/1"
+ESQUEMA_CONSUMIDORES_V2 = "consumidores-taipa/2"
+ESQUEMAS_CONSUMIDORES = frozenset({ESQUEMA_CONSUMIDORES, ESQUEMA_CONSUMIDORES_V2})
+ESQUEMA_TAIPA_VERSAO = "taipa-versao/1"
+
 REPOSITORIO_UI = "platafirma-ui"
+REPOSITORIO_HARNESS = "platafirma-harness"
 IMAGEM_TAIPA = "platafirma/ui"
 PACOTE_UI_REL = Path("src/base/package.json")
+
+MODO_COPIA = "copia"
+MODO_SERVICO = "servico"
+MODOS_VALIDOS = frozenset({MODO_COPIA, MODO_SERVICO})
+
+FONTE_DOCKERFILE = "dockerfile"
+FONTE_LUGAR_UNICO = "lugar-unico"
+FONTES_COPIA_VALIDAS = frozenset({FONTE_DOCKERFILE, FONTE_LUGAR_UNICO})
+
+TIMEOUT_ORIGEM_S = 5.0
+MAX_BYTES_VERSAO_TXT = 256
+MAX_PREVIA_CORPO = 60
+HTTP_OK = 200
 
 ESTADO_CONFORME = "conforme"
 ESTADO_DIVERGENTE = "divergente"
@@ -35,10 +55,30 @@ _RE_FROM_AS = re.compile(
 )
 _RE_COPY = re.compile(r"^\s*COPY\s+(.+)$", re.IGNORECASE)
 _RE_FLAG_FROM = re.compile(r"^--from=(\S+)$", re.IGNORECASE)
+_RE_ARG_TAIPA = re.compile(r"^\s*ARG\s+TAIPA_IMAGEM(?:\s*=\s*(.*))?\s*$", re.IGNORECASE)
+_RE_VAR_TAIPA_IMAGEM = re.compile(r"^\$\{?TAIPA_IMAGEM\}?$")
+_RE_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
+_RE_DIGEST_SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
+_RE_VERSAO_TXT = re.compile(r"^platafirma-ui ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)$")
+_RE_SLUG_SIMPLES = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 class ErroListaConsumidores(ValueError):
-    """Lista declarada de consumidores da Taipa ausente, ilegível ou fora do esquema."""
+    """Lista declarada de consumidores ou lugar único da Taipa ausente, ilegível ou fora do esquema."""
+
+
+@dataclass(frozen=True, slots=True)
+class TaipaVersao:
+    """Versão e digest sha256 vigentes da imagem da Taipa em `registro/taipa-versao.json`."""
+
+    imagem: str
+    versao: str
+    digest: str
+
+    @property
+    def referencia(self) -> str:
+        """Referência completa `<imagem>:<versao>@<digest>`."""
+        return f"{self.imagem}:{self.versao}@{self.digest}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +88,11 @@ class ConsumidorTaipa:
     id: str
     repositorio: str
     dockerfile: str
+    modo: str = MODO_COPIA
+    fonte_copia: str = FONTE_DOCKERFILE
+    origem: str | None = None
+    stack: str | None = None
+    servico: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,11 +140,76 @@ class RefTaipa:
     referencia: str
 
 
-def caminho_lista_padrao() -> Path:
-    """Localiza `registro/consumidores-taipa.json` a partir de `PF_HARNESS_DIR` ou do módulo."""
+@dataclass(frozen=True, slots=True)
+class AnaliseLugarUnico:
+    """Resultado da inspeção de um Dockerfile que consome a Taipa pelo lugar único."""
+
+    linha_arg: int | None
+    arg_com_valor_padrao: bool
+    linha_estagio: int | None
+    tem_copy_estagio: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _ContextoConferencia:
+    versao_esperada: str | None
+    erro_versao: str
+    raizes: Mapping[str, Path]
+    taipa_versao: TaipaVersao | None
+    consultar_origem: bool
+    leitor_origem: Callable[[str], str] | None
+
+
+class _SemRedirect(urllib.request.HTTPRedirectHandler):
+    """Recusa qualquer 3xx para evitar seguir redirecionamento a página HTML de login."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+def _item(
+    consumidor: ConsumidorTaipa,
+    estado: str,
+    detalhe: str,
+    *,
+    versoes: tuple[str, ...] = (),
+    linha: int | None = None,
+) -> ItemConsumidor:
+    return ItemConsumidor(
+        id=consumidor.id,
+        repositorio=consumidor.repositorio,
+        dockerfile=consumidor.dockerfile,
+        estado=estado,
+        versoes_lidas=versoes,
+        linha=linha,
+        detalhe=detalhe,
+    )
+
+
+def _base_registro_harness(
+    nome_arquivo: str,
+    raizes: Mapping[str, Path] | None = None,
+) -> Path:
+    """Resolve `registro/<nome_arquivo>` priorizando `raizes['platafirma-harness']` quando presente."""
+    if raizes is not None:
+        raiz_h = raizes.get(REPOSITORIO_HARNESS)
+        if raiz_h is not None:
+            cand = Path(raiz_h) / "registro" / nome_arquivo
+            if cand.is_file():
+                return cand
     env_dir = os.environ.get("PF_HARNESS_DIR", "").strip()
     base = Path(env_dir) if env_dir else Path(__file__).resolve().parents[2]
-    return base / "registro" / "consumidores-taipa.json"
+    return base / "registro" / nome_arquivo
+
+
+def caminho_lista_padrao(raizes: Mapping[str, Path] | None = None) -> Path:
+    """Localiza `registro/consumidores-taipa.json` a partir de `raizes`, `PF_HARNESS_DIR` ou do módulo."""
+    return _base_registro_harness("consumidores-taipa.json", raizes)
+
+
+def caminho_taipa_versao_padrao(raizes: Mapping[str, Path] | None = None) -> Path:
+    """Localiza `registro/taipa-versao.json` a partir de `raizes`, `PF_HARNESS_DIR` ou do módulo."""
+    return _base_registro_harness("taipa-versao.json", raizes)
 
 
 def raizes_release_padrao() -> dict[str, Path]:
@@ -121,6 +231,52 @@ def raizes_release_padrao() -> dict[str, Path]:
     return mapa
 
 
+def ler_taipa_versao(
+    caminho: Path | None = None,
+    *,
+    raizes: Mapping[str, Path] | None = None,
+) -> TaipaVersao:
+    """Lê e valida o lugar único `registro/taipa-versao.json`."""
+    alvo = caminho if caminho is not None else caminho_taipa_versao_padrao(raizes)
+    try:
+        bruto = alvo.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ErroListaConsumidores(f"não consegui ler o lugar único da Taipa em {alvo}: {exc}") from exc
+
+    try:
+        dado = json.loads(bruto)
+    except ValueError as exc:
+        raise ErroListaConsumidores(f"JSON inválido em {alvo}: {exc}") from exc
+
+    if not isinstance(dado, Mapping):
+        raise ErroListaConsumidores(f"raiz de {alvo} deve ser objeto JSON")
+    if dado.get("esquema") != ESQUEMA_TAIPA_VERSAO:
+        raise ErroListaConsumidores(
+            f"esquema inválido em {alvo}: esperado {ESQUEMA_TAIPA_VERSAO!r}, obtido {dado.get('esquema')!r}"
+        )
+
+    imagem_raw = dado.get("imagem")
+    versao_raw = dado.get("versao")
+    digest_raw = dado.get("digest")
+
+    if not isinstance(imagem_raw, str) or imagem_raw.strip() != IMAGEM_TAIPA:
+        raise ErroListaConsumidores(
+            f"campo 'imagem' inválido em {alvo}: esperado {IMAGEM_TAIPA!r}, obtido {imagem_raw!r}"
+        )
+    if not isinstance(versao_raw, str) or not _RE_SEMVER.fullmatch(versao_raw.strip()):
+        raise ErroListaConsumidores(f"campo 'versao' sem semver válido em {alvo}: {versao_raw!r}")
+    if not isinstance(digest_raw, str) or not _RE_DIGEST_SHA256.fullmatch(digest_raw.strip()):
+        raise ErroListaConsumidores(
+            f"campo 'digest' inválido em {alvo} (esperado sha256:<64 hex>): {digest_raw!r}"
+        )
+
+    return TaipaVersao(
+        imagem=imagem_raw.strip(),
+        versao=versao_raw.strip(),
+        digest=digest_raw.strip(),
+    )
+
+
 def _validar_caminho_relativo(valor: str, campo: str, indice: int) -> str:
     limpo = valor.strip()
     if not limpo:
@@ -133,9 +289,65 @@ def _validar_caminho_relativo(valor: str, campo: str, indice: int) -> str:
     return PurePosixPath(limpo).as_posix()
 
 
+def _validar_origem_opcional(valor: Any, indice: int) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str):
+        raise ErroListaConsumidores(f"consumidores[{indice}].origem deve ser string ou null")
+    limpo = valor.strip().rstrip("/")
+    if not limpo:
+        return None
+    if not limpo.startswith(("https://", "http://")):
+        raise ErroListaConsumidores(
+            f"consumidores[{indice}].origem deve iniciar por https:// ou http://: {valor!r}"
+        )
+    return limpo
+
+
+def _validar_slug_opcional(valor: Any, campo: str, indice: int) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str) or not _RE_SLUG_SIMPLES.fullmatch(valor.strip()):
+        raise ErroListaConsumidores(f"consumidores[{indice}].{campo} inválido: {valor!r}")
+    return valor.strip()
+
+
+def _validar_modo_e_fonte(entrada: Mapping[str, Any], esquema: str, indice: int) -> tuple[str, str]:
+    modo_raw = entrada.get("modo")
+    if modo_raw is None:
+        if esquema == ESQUEMA_CONSUMIDORES_V2:
+            raise ErroListaConsumidores(f"consumidores[{indice}].modo obrigatório em {esquema}")
+        modo = MODO_COPIA
+    elif isinstance(modo_raw, str) and modo_raw.strip() in MODOS_VALIDOS:
+        modo = modo_raw.strip()
+    else:
+        raise ErroListaConsumidores(f"consumidores[{indice}].modo inválido: {modo_raw!r}")
+
+    fonte_raw = entrada.get("fonte_copia")
+    if modo == MODO_COPIA:
+        if fonte_raw is None:
+            if esquema == ESQUEMA_CONSUMIDORES_V2:
+                raise ErroListaConsumidores(
+                    f"consumidores[{indice}].fonte_copia obrigatório quando modo='copia' em {esquema}"
+                )
+            fonte_copia = FONTE_DOCKERFILE
+        elif isinstance(fonte_raw, str) and fonte_raw.strip() in FONTES_COPIA_VALIDAS:
+            fonte_copia = fonte_raw.strip()
+        else:
+            raise ErroListaConsumidores(f"consumidores[{indice}].fonte_copia inválido: {fonte_raw!r}")
+    else:
+        if fonte_raw is not None:
+            raise ErroListaConsumidores(
+                f"consumidores[{indice}].fonte_copia deve ser ausente/null quando modo='servico'"
+            )
+        fonte_copia = FONTE_DOCKERFILE
+    return modo, fonte_copia
+
+
 def _validar_entrada_consumidor(
     entrada: Any,
     indice: int,
+    esquema: str,
     vistos_pares: set[tuple[str, str]],
     vistos_ids: set[str],
 ) -> ConsumidorTaipa:
@@ -157,6 +369,16 @@ def _validar_entrada_consumidor(
         raise ErroListaConsumidores(f"consumidores[{indice}].repositorio não pode conter '/': {repo_raw!r}")
     dockerfile = _validar_caminho_relativo(df_raw, "dockerfile", indice)
 
+    modo, fonte_copia = _validar_modo_e_fonte(entrada, esquema, indice)
+    origem = _validar_origem_opcional(entrada.get("origem"), indice)
+    stack = _validar_slug_opcional(entrada.get("stack"), "stack", indice)
+    servico = _validar_slug_opcional(entrada.get("servico"), "servico", indice)
+
+    if modo == MODO_COPIA and fonte_copia == FONTE_LUGAR_UNICO and (bool(stack) != bool(servico)):
+        raise ErroListaConsumidores(
+            f"consumidores[{indice}] deve informar 'stack' e 'servico' em par"
+        )
+
     par = (repo, dockerfile)
     if par in vistos_pares:
         raise ErroListaConsumidores(f"consumidor duplicado em (repositorio, dockerfile): {repo}/{dockerfile}")
@@ -164,12 +386,25 @@ def _validar_entrada_consumidor(
         raise ErroListaConsumidores(f"consumidor com id duplicado: {cid!r}")
     vistos_pares.add(par)
     vistos_ids.add(cid)
-    return ConsumidorTaipa(id=cid, repositorio=repo, dockerfile=dockerfile)
+    return ConsumidorTaipa(
+        id=cid,
+        repositorio=repo,
+        dockerfile=dockerfile,
+        modo=modo,
+        fonte_copia=fonte_copia,
+        origem=origem,
+        stack=stack,
+        servico=servico,
+    )
 
 
-def carregar_consumidores(caminho: Path | None = None) -> tuple[ConsumidorTaipa, ...]:
+def carregar_consumidores(
+    caminho: Path | None = None,
+    *,
+    raizes: Mapping[str, Path] | None = None,
+) -> tuple[ConsumidorTaipa, ...]:
     """Lê e valida a lista declarada de consumidores da Taipa."""
-    alvo = caminho if caminho is not None else caminho_lista_padrao()
+    alvo = caminho if caminho is not None else caminho_lista_padrao(raizes)
     try:
         bruto = alvo.read_text(encoding="utf-8")
     except OSError as exc:
@@ -182,9 +417,11 @@ def carregar_consumidores(caminho: Path | None = None) -> tuple[ConsumidorTaipa,
 
     if not isinstance(dado, Mapping):
         raise ErroListaConsumidores(f"raiz de {alvo} deve ser objeto JSON")
-    if dado.get("esquema") != ESQUEMA_CONSUMIDORES:
+    esquema = dado.get("esquema")
+    if not isinstance(esquema, str) or esquema not in ESQUEMAS_CONSUMIDORES:
+        esperados = ", ".join(sorted(ESQUEMAS_CONSUMIDORES))
         raise ErroListaConsumidores(
-            f"esquema inválido em {alvo}: esperado {ESQUEMA_CONSUMIDORES!r}, obtido {dado.get('esquema')!r}"
+            f"esquema inválido em {alvo}: esperado um de ({esperados}), obtido {esquema!r}"
         )
 
     itens_raw = dado.get("consumidores")
@@ -194,8 +431,21 @@ def carregar_consumidores(caminho: Path | None = None) -> tuple[ConsumidorTaipa,
     vistos_pares: set[tuple[str, str]] = set()
     vistos_ids: set[str] = set()
     return tuple(
-        _validar_entrada_consumidor(entrada, idx, vistos_pares, vistos_ids)
+        _validar_entrada_consumidor(entrada, idx, esquema, vistos_pares, vistos_ids)
         for idx, entrada in enumerate(itens_raw)
+    )
+
+
+def listar_copias_lugar_unico(
+    caminho: Path | None = None,
+    *,
+    raizes: Mapping[str, Path] | None = None,
+) -> tuple[ConsumidorTaipa, ...]:
+    """Devolve as consumidoras em modo cópia que leem a imagem da Taipa do lugar único."""
+    return tuple(
+        c
+        for c in carregar_consumidores(caminho, raizes=raizes)
+        if c.modo == MODO_COPIA and c.fonte_copia == FONTE_LUGAR_UNICO
     )
 
 
@@ -271,10 +521,15 @@ def _extrair_flag_from_copy(corpo_copy: str) -> str | None:
     return None
 
 
-def extrair_refs_taipa(texto: str) -> list[RefTaipa]:
+def extrair_refs_taipa(
+    texto: str,
+    *,
+    taipa_imagem: str | None = None,
+) -> list[RefTaipa]:
     """Extrai referências estruturadas `RefTaipa` de `COPY --from` e `FROM ... AS`.
 
     Parser único consumido pelo lint de front, limpeza de imagens e preparo de build.
+    Quando `taipa_imagem` é informado, resolve também estágios `FROM ${TAIPA_IMAGEM} AS <alias>`.
     """
     estagios: dict[str, tuple[int, str]] = {}
     refs: list[RefTaipa] = []
@@ -301,13 +556,58 @@ def extrair_refs_taipa(texto: str) -> list[RefTaipa]:
         estagio = estagios.get(alvo_from.lower())
         if estagio is not None:
             linha_from, imagem_from = estagio
-            par_est = _parsear_ref_taipa(imagem_from)
+            if taipa_imagem and _RE_VAR_TAIPA_IMAGEM.fullmatch(imagem_from.strip()):
+                imagem_resolvida = taipa_imagem.strip()
+            else:
+                imagem_resolvida = imagem_from.strip()
+            par_est = _parsear_ref_taipa(imagem_resolvida)
             if par_est is not None:
                 refs.append(
-                    RefTaipa(linha=linha_from, tag=par_est[0], digest=par_est[1], referencia=imagem_from.strip())
+                    RefTaipa(linha=linha_from, tag=par_est[0], digest=par_est[1], referencia=imagem_resolvida)
                 )
 
     return refs
+
+
+def analisar_dockerfile_lugar_unico(texto: str) -> AnaliseLugarUnico:
+    """Inspeciona se o Dockerfile declara `ARG TAIPA_IMAGEM` e `FROM ${TAIPA_IMAGEM} AS <alias>` com `COPY --from`."""
+    linha_arg: int | None = None
+    arg_com_valor_padrao = False
+    estagios_taipa: dict[str, int] = {}
+    linha_estagio: int | None = None
+    tem_copy_estagio = False
+
+    for numero, instrucao in _linhas_logicas(texto):
+        m_arg = _RE_ARG_TAIPA.match(instrucao)
+        if m_arg:
+            if linha_arg is None:
+                linha_arg = numero
+            padrao = (m_arg.group(1) or "").strip().strip("\"'")
+            if padrao:
+                arg_com_valor_padrao = True
+            continue
+
+        m_from = _RE_FROM_AS.match(instrucao)
+        if m_from:
+            imagem, alias = m_from.group(1).strip(), m_from.group(2).lower()
+            if _RE_VAR_TAIPA_IMAGEM.fullmatch(imagem):
+                estagios_taipa[alias] = numero
+                if linha_estagio is None:
+                    linha_estagio = numero
+            continue
+
+        m_copy = _RE_COPY.match(instrucao)
+        if m_copy:
+            alvo_from = _extrair_flag_from_copy(m_copy.group(1))
+            if alvo_from and alvo_from.lower() in estagios_taipa:
+                tem_copy_estagio = True
+
+    return AnaliseLugarUnico(
+        linha_arg=linha_arg,
+        arg_com_valor_padrao=arg_com_valor_padrao,
+        linha_estagio=linha_estagio,
+        tem_copy_estagio=tem_copy_estagio,
+    )
 
 
 def analisar_dockerfile_taipa(texto: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
@@ -350,108 +650,296 @@ def ler_versao_esperada(raiz_ui: Path | None) -> tuple[str | None, str]:
     return versao.strip(), ""
 
 
-def _avaliar_consumidor(
-    consumidor: ConsumidorTaipa,
-    versao_esperada: str | None,
-    erro_versao: str,
-    raizes: Mapping[str, Path],
-) -> ItemConsumidor:
-    if not versao_esperada:
-        return ItemConsumidor(
-            id=consumidor.id,
-            repositorio=consumidor.repositorio,
-            dockerfile=consumidor.dockerfile,
-            estado=ESTADO_NAO_CONSEGUI_OLHAR,
-            versoes_lidas=(),
-            linha=None,
-            detalhe=erro_versao or f"não consegui olhar: {PACOTE_UI_REL.as_posix()} sem version",
-        )
+def _ler_versao_txt_http(url: str, *, timeout: float = TIMEOUT_ORIGEM_S) -> str:
+    opener = urllib.request.build_opener(_SemRedirect())
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "platafirma-front-check/1", "Accept": "text/plain"},
+        method="GET",
+    )
+    with opener.open(req, timeout=timeout) as resp:
+        status = getattr(resp, "status", None)
+        if status is None:
+            status = resp.getcode()
+        if status != HTTP_OK:
+            raise urllib.error.HTTPError(url, int(status or 0), f"HTTP {status}", resp.headers, None)
+        return resp.read(MAX_BYTES_VERSAO_TXT).decode("utf-8", errors="replace")
 
+
+def consultar_versao_origem(
+    origem: str,
+    *,
+    leitor_origem: Callable[[str], str] | None = None,
+    timeout: float = TIMEOUT_ORIGEM_S,
+) -> tuple[str | None, str]:
+    """Lê `<origem>/taipa/versao.txt` e valida o formato estrito `platafirma-ui <versao>`."""
+    url = f"{origem.rstrip('/')}/taipa/versao.txt"
+    try:
+        corpo = (
+            leitor_origem(url)
+            if leitor_origem is not None
+            else _ler_versao_txt_http(url, timeout=timeout)
+        )
+    except urllib.error.HTTPError as exc:
+        return None, f"não consegui olhar: {url} devolveu HTTP {exc.code}"
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        return None, f"não consegui olhar: falha ao consultar {url}: {exc}"
+
+    if not isinstance(corpo, str):
+        return None, f"não consegui olhar: resposta ilegível de {url}"
+    limpo = corpo.strip()
+    m = _RE_VERSAO_TXT.fullmatch(limpo)
+    if not m:
+        previa = limpo[:MAX_PREVIA_CORPO].replace("\n", " ")
+        return None, f"não consegui olhar: {url} devolveu conteúdo fora do formato esperado ({previa!r})"
+    return m.group(1), ""
+
+
+def _ler_texto_dockerfile(
+    consumidor: ConsumidorTaipa,
+    raizes: Mapping[str, Path],
+) -> tuple[str | None, ItemConsumidor | None]:
     raiz_repo = raizes.get(consumidor.repositorio)
     if raiz_repo is None or not raiz_repo.is_dir():
-        return ItemConsumidor(
-            id=consumidor.id,
-            repositorio=consumidor.repositorio,
-            dockerfile=consumidor.dockerfile,
-            estado=ESTADO_NAO_CONSEGUI_OLHAR,
-            versoes_lidas=(),
-            linha=None,
-            detalhe=f"não consegui olhar: árvore de {consumidor.repositorio} ausente",
+        return None, _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            f"não consegui olhar: árvore de {consumidor.repositorio} ausente",
         )
 
     caminho_df = raiz_repo / consumidor.dockerfile
     if not caminho_df.is_file():
-        return ItemConsumidor(
-            id=consumidor.id,
-            repositorio=consumidor.repositorio,
-            dockerfile=consumidor.dockerfile,
-            estado=ESTADO_NAO_CONSEGUI_OLHAR,
-            versoes_lidas=(),
-            linha=None,
-            detalhe=f"não consegui olhar: {consumidor.id} ausente",
+        return None, _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            f"não consegui olhar: {consumidor.id} ausente",
         )
 
     try:
         texto = caminho_df.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        return ItemConsumidor(
-            id=consumidor.id,
-            repositorio=consumidor.repositorio,
-            dockerfile=consumidor.dockerfile,
-            estado=ESTADO_NAO_CONSEGUI_OLHAR,
-            versoes_lidas=(),
-            linha=None,
-            detalhe=f"não consegui olhar: falha ao ler {consumidor.id}: {exc}",
+        return None, _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            f"não consegui olhar: falha ao ler {consumidor.id}: {exc}",
+        )
+    return texto, None
+
+
+def _avaliar_modo_servico(
+    consumidor: ConsumidorTaipa,
+    texto: str,
+    versao_esperada: str,
+    ctx: _ContextoConferencia,
+) -> ItemConsumidor:
+    refs_literais = extrair_refs_taipa(texto)
+    if refs_literais:
+        versoes_lidas = tuple(sorted({r.tag for r in refs_literais if r.tag}))
+        return _item(
+            consumidor,
+            ESTADO_DIVERGENTE,
+            "consumidor em modo serviço ainda copia platafirma/ui no Dockerfile",
+            versoes=versoes_lidas,
+            linha=refs_literais[0].linha,
         )
 
+    analise_lu = analisar_dockerfile_lugar_unico(texto)
+    if analise_lu.tem_copy_estagio:
+        return _item(
+            consumidor,
+            ESTADO_DIVERGENTE,
+            "consumidor em modo serviço ainda copia estágio TAIPA_IMAGEM no Dockerfile",
+            linha=analise_lu.linha_estagio or analise_lu.linha_arg,
+        )
+
+    if not ctx.consultar_origem:
+        return _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            "não consegui olhar: consulta à origem desativada (modo offline)",
+        )
+    if not consumidor.origem:
+        return _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            "não consegui olhar: consumidor em modo serviço sem origem declarada",
+        )
+
+    versao_servida, erro_http = consultar_versao_origem(
+        consumidor.origem,
+        leitor_origem=ctx.leitor_origem,
+    )
+    if not versao_servida:
+        return _item(consumidor, ESTADO_NAO_CONSEGUI_OLHAR, erro_http)
+    if versao_servida != versao_esperada:
+        return _item(
+            consumidor,
+            ESTADO_DIVERGENTE,
+            f"origem {consumidor.origem} serve platafirma-ui {versao_servida}; esperado {versao_esperada}",
+            versoes=(versao_servida,),
+        )
+    return _item(
+        consumidor,
+        ESTADO_CONFORME,
+        f"origem {consumidor.origem} serve platafirma-ui {versao_servida}",
+        versoes=(versao_servida,),
+    )
+
+
+def _avaliar_copia_lugar_unico(
+    consumidor: ConsumidorTaipa,
+    texto: str,
+    versao_esperada: str,
+    taipa_versao: TaipaVersao,
+) -> ItemConsumidor:
+    refs_literais = extrair_refs_taipa(texto)
+    if refs_literais:
+        versoes_lidas = tuple(sorted({r.tag for r in refs_literais if r.tag}))
+        return _item(
+            consumidor,
+            ESTADO_DIVERGENTE,
+            f"cópia pelo lugar único ainda traz referência literal a platafirma/ui ({refs_literais[0].referencia})",
+            versoes=versoes_lidas,
+            linha=refs_literais[0].linha,
+        )
+
+    analise = analisar_dockerfile_lugar_unico(texto)
+    erro_df: tuple[str, int | None] | None = None
+    if analise.linha_arg is None:
+        erro_df = ("cópia pelo lugar único sem declaração ARG TAIPA_IMAGEM", None)
+    elif analise.arg_com_valor_padrao:
+        erro_df = ("ARG TAIPA_IMAGEM não pode declarar valor padrão escrito à mão", analise.linha_arg)
+    elif analise.linha_estagio is None or not analise.tem_copy_estagio:
+        erro_df = (
+            "cópia pelo lugar único sem estágio FROM ${TAIPA_IMAGEM} AS <alias> pareado com COPY --from=<alias>",
+            analise.linha_estagio or analise.linha_arg,
+        )
+    if erro_df is not None:
+        return _item(consumidor, ESTADO_DIVERGENTE, erro_df[0], linha=erro_df[1])
+
+    if taipa_versao.versao != versao_esperada:
+        return _item(
+            consumidor,
+            ESTADO_DIVERGENTE,
+            f"lugar único (registro/taipa-versao.json) em {taipa_versao.versao}; esperado {versao_esperada}",
+            versoes=(taipa_versao.versao,),
+            linha=analise.linha_estagio,
+        )
+    return _item(
+        consumidor,
+        ESTADO_CONFORME,
+        f"cópia pelo lugar único em platafirma/ui:{taipa_versao.versao}",
+        versoes=(taipa_versao.versao,),
+        linha=analise.linha_estagio,
+    )
+
+
+def _avaliar_copia_dockerfile(
+    consumidor: ConsumidorTaipa,
+    texto: str,
+    versao_esperada: str,
+) -> ItemConsumidor:
     versoes, sem_tag = analisar_dockerfile_taipa(texto)
     versoes_distintas = tuple(sorted({v for _, v in versoes}))
     linha_principal = versoes[0][0] if versoes else (sem_tag[0][0] if sem_tag else None)
 
     if versoes_distintas and versoes_distintas != (versao_esperada,):
-        return ItemConsumidor(
-            id=consumidor.id,
-            repositorio=consumidor.repositorio,
-            dockerfile=consumidor.dockerfile,
-            estado=ESTADO_DIVERGENTE,
-            versoes_lidas=versoes_distintas,
+        return _item(
+            consumidor,
+            ESTADO_DIVERGENTE,
+            f"copia platafirma/ui em {', '.join(versoes_distintas)}; esperado {versao_esperada}",
+            versoes=versoes_distintas,
             linha=linha_principal,
-            detalhe=f"copia platafirma/ui em {', '.join(versoes_distintas)}; esperado {versao_esperada}",
         )
-
     if sem_tag:
-        return ItemConsumidor(
-            id=consumidor.id,
-            repositorio=consumidor.repositorio,
-            dockerfile=consumidor.dockerfile,
-            estado=ESTADO_NAO_CONSEGUI_OLHAR,
-            versoes_lidas=versoes_distintas,
-            linha=sem_tag[0][0],
-            detalhe=(
+        return _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            (
                 "não consegui olhar: referência a platafirma/ui sem tag semântica de versão "
                 f"({sem_tag[0][1]}); use platafirma/ui:<versao>@sha256:<digest>"
             ),
+            versoes=versoes_distintas,
+            linha=sem_tag[0][0],
         )
-
     if not versoes_distintas:
-        return ItemConsumidor(
-            id=consumidor.id,
-            repositorio=consumidor.repositorio,
-            dockerfile=consumidor.dockerfile,
-            estado=ESTADO_NAO_CONSEGUI_OLHAR,
-            versoes_lidas=(),
-            linha=None,
-            detalhe="não consegui olhar: o Dockerfile não copia platafirma/ui:<versao>",
+        return _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            "não consegui olhar: o Dockerfile não copia platafirma/ui:<versao>",
+        )
+    return _item(
+        consumidor,
+        ESTADO_CONFORME,
+        f"copia platafirma/ui:{versao_esperada}",
+        versoes=versoes_distintas,
+        linha=linha_principal,
+    )
+
+
+def _avaliar_consumidor(
+    consumidor: ConsumidorTaipa,
+    ctx: _ContextoConferencia,
+) -> ItemConsumidor:
+    if not ctx.versao_esperada:
+        return _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            ctx.erro_versao or f"não consegui olhar: {PACOTE_UI_REL.as_posix()} sem version",
         )
 
-    return ItemConsumidor(
-        id=consumidor.id,
-        repositorio=consumidor.repositorio,
-        dockerfile=consumidor.dockerfile,
-        estado=ESTADO_CONFORME,
+    texto, erro_item = _ler_texto_dockerfile(consumidor, ctx.raizes)
+    if erro_item is not None or texto is None:
+        return erro_item if erro_item is not None else _item(
+            consumidor,
+            ESTADO_NAO_CONSEGUI_OLHAR,
+            f"não consegui olhar: {consumidor.id} ilegível",
+        )
+
+    if consumidor.modo == MODO_SERVICO:
+        return _avaliar_modo_servico(consumidor, texto, ctx.versao_esperada, ctx)
+    if consumidor.fonte_copia == FONTE_LUGAR_UNICO:
+        if ctx.taipa_versao is None:
+            return _item(
+                consumidor,
+                ESTADO_NAO_CONSEGUI_OLHAR,
+                "não consegui olhar: registro/taipa-versao.json não carregado",
+            )
+        return _avaliar_copia_lugar_unico(consumidor, texto, ctx.versao_esperada, ctx.taipa_versao)
+    return _avaliar_copia_dockerfile(consumidor, texto, ctx.versao_esperada)
+
+
+def _inspecionar_dockerfile_nao_declarado(
+    repo: str,
+    rel: str,
+    caminho_df: Path,
+) -> ConsumidorNaoMedido | None:
+    try:
+        texto = caminho_df.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    versoes, sem_tag = analisar_dockerfile_taipa(texto)
+    analise_lu = analisar_dockerfile_lugar_unico(texto)
+    if not versoes and not sem_tag and not analise_lu.tem_copy_estagio:
+        return None
+    versoes_distintas = tuple(sorted({v for _, v in versoes}))
+    linha = versoes[0][0] if versoes else (sem_tag[0][0] if sem_tag else analise_lu.linha_estagio)
+    if versoes_distintas:
+        detalhe = f"consumidor fora da lista declarada copia platafirma/ui em {', '.join(versoes_distintas)}"
+    elif sem_tag:
+        detalhe = "consumidor fora da lista declarada referencia platafirma/ui sem tag semântica de versão"
+    else:
+        detalhe = (
+            "consumidor fora da lista declarada copia estágio TAIPA_IMAGEM "
+            "sem constar em registro/consumidores-taipa.json"
+        )
+    return ConsumidorNaoMedido(
+        id=f"{repo}/{rel}",
+        repositorio=repo,
+        dockerfile=rel,
         versoes_lidas=versoes_distintas,
-        linha=linha_principal,
-        detalhe=f"copia platafirma/ui:{versao_esperada}",
+        linha=linha,
+        detalhe=detalhe,
     )
 
 
@@ -478,50 +966,40 @@ def _varrer_nao_declarados(
                 if (repo, rel) in declarados:
                     continue
                 caminho_df = Path(dirpath) / fn
-                try:
-                    texto = caminho_df.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                versoes, sem_tag = analisar_dockerfile_taipa(texto)
-                if not versoes and not sem_tag:
-                    continue
-                versoes_distintas = tuple(sorted({v for _, v in versoes}))
-                linha = versoes[0][0] if versoes else sem_tag[0][0]
-                if versoes_distintas:
-                    detalhe = (
-                        f"consumidor fora da lista declarada copia platafirma/ui em "
-                        f"{', '.join(versoes_distintas)}"
-                    )
-                else:
-                    detalhe = (
-                        "consumidor fora da lista declarada referencia platafirma/ui "
-                        "sem tag semântica de versão"
-                    )
-                encontrados.append(
-                    ConsumidorNaoMedido(
-                        id=f"{repo}/{rel}",
-                        repositorio=repo,
-                        dockerfile=rel,
-                        versoes_lidas=versoes_distintas,
-                        linha=linha,
-                        detalhe=detalhe,
-                    )
-                )
+                achado = _inspecionar_dockerfile_nao_declarado(repo, rel, caminho_df)
+                if achado is not None:
+                    encontrados.append(achado)
     return tuple(encontrados)
 
 
-def conferir_consumidores(
+def conferir_consumidores(  # noqa: PLR0913
     consumidores: Sequence[ConsumidorTaipa] | None = None,
     *,
     versao_esperada: str | None = None,
     raizes: Mapping[str, Path] | None = None,
     varrer_nao_declarados: bool = True,
     caminho_lista: Path | None = None,
+    caminho_taipa_versao: Path | None = None,
+    consultar_origem: bool = True,
+    leitor_origem: Callable[[str], str] | None = None,
 ) -> ResultadoFront:
     """Confere todos os consumidores declarados da Taipa e detecta cópias fora da lista."""
-    lista = tuple(consumidores) if consumidores is not None else carregar_consumidores(caminho_lista)
     raizes_efetivas: dict[str, Path] = (
         {k: Path(v) for k, v in raizes.items()} if raizes is not None else raizes_release_padrao()
+    )
+    lista = (
+        tuple(consumidores)
+        if consumidores is not None
+        else carregar_consumidores(caminho_lista, raizes=raizes_efetivas)
+    )
+
+    precisa_lugar_unico = any(
+        c.modo == MODO_COPIA and c.fonte_copia == FONTE_LUGAR_UNICO for c in lista
+    )
+    taipa_versao = (
+        ler_taipa_versao(caminho_taipa_versao, raizes=raizes_efetivas)
+        if precisa_lugar_unico
+        else None
     )
 
     erro_versao = ""
@@ -532,10 +1010,15 @@ def conferir_consumidores(
         if versao_efetiva is None:
             erro_versao = f"não consegui olhar: {PACOTE_UI_REL.as_posix()} sem campo version"
 
-    itens = tuple(
-        _avaliar_consumidor(consumidor, versao_efetiva, erro_versao, raizes_efetivas)
-        for consumidor in lista
+    ctx = _ContextoConferencia(
+        versao_esperada=versao_efetiva,
+        erro_versao=erro_versao,
+        raizes=raizes_efetivas,
+        taipa_versao=taipa_versao,
+        consultar_origem=consultar_origem,
+        leitor_origem=leitor_origem,
     )
+    itens = tuple(_avaliar_consumidor(consumidor, ctx) for consumidor in lista)
     declarados = {(c.repositorio, c.dockerfile) for c in lista}
     nao_medidos = _varrer_nao_declarados(declarados, raizes_efetivas) if varrer_nao_declarados else ()
     return ResultadoFront(

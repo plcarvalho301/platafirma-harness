@@ -216,6 +216,24 @@ def _tags_ui_dos_consumidores(raiz: Path) -> list[tuple[str, str]]:
     return [(tag, fam_nome) for tag, _digest, fam_nome in _refs_ui_dos_consumidores(raiz) if tag]
 
 
+def _proteger_lugar_unico(raiz: Path, protegidas: dict[str, str]) -> None:
+    """Protege a imagem e o digest declarados em `registro/taipa-versao.json`."""
+    front = _importar_front_lint()
+    if front is None:
+        return
+    raizes_h: dict[str, Path] = {}
+    cur_h = raiz / "platafirma-harness" / "current"
+    if cur_h.is_dir():
+        raizes_h["platafirma-harness"] = cur_h
+    try:
+        tv = front.ler_taipa_versao(raizes=raizes_h or None)
+    except (front.ErroListaConsumidores, OSError):
+        return
+    protegidas.setdefault(f"{tv.imagem}:{tv.versao}", "biblioteca:lugar-unico")
+    if tv.digest:
+        protegidas.setdefault(tv.digest, "biblioteca:lugar-unico")
+
+
 def _imagens_biblioteca_protegidas() -> dict[str, str]:
     """Protege platafirma/ui:<versao> do current e dos consumidores em current: usada em build (COPY --from)."""
     raiz = Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma"))
@@ -235,6 +253,7 @@ def _imagens_biblioteca_protegidas() -> dict[str, str]:
             protegidas.setdefault(f"platafirma/ui:{tag}", f"biblioteca:consumidor:{fam_nome}")
         if digest:
             protegidas.setdefault(digest, f"biblioteca:consumidor:{fam_nome}")
+    _proteger_lugar_unico(raiz, protegidas)
     return protegidas
 
 
