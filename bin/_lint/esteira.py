@@ -274,6 +274,34 @@ def _apontamento_indeterminado(
     )
 
 
+def _registrar_indeterminado(
+    item: Mapping[str, Any],
+    acum: _AcumuladorJulgamento,
+    *,
+    item_id: str,
+    nome_pred: str,
+    motivo: str,
+    eh_bloqueante: bool,
+) -> None:
+    acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
+    acum.apontamentos.append(_apontamento_indeterminado(item, nome_pred, motivo))
+
+
+def _resolver_predicado_item(
+    item: Mapping[str, Any],
+    predicados: Mapping[str, PredicadoEsteira],
+) -> tuple[str, PredicadoEsteira | None, str]:
+    detector = str(item.get("detector") or "").strip()
+    match = _RE_PREDICADO.search(detector)
+    if not match:
+        return detector or "item", None, "detector sem predicado reconhecido"
+    nome_pred = match.group(1)
+    fn = predicados.get(nome_pred)
+    if fn is None:
+        return nome_pred, None, "predicado não registrado no serviço de lint"
+    return nome_pred, fn, ""
+
+
 def _julgar_item(
     item: Mapping[str, Any],
     ctx: ContextoGuarda,
@@ -282,23 +310,11 @@ def _julgar_item(
     acum: _AcumuladorJulgamento,
 ) -> None:
     item_id = str(item.get("id") or "").strip()
-    detector = str(item.get("detector") or "").strip()
     eh_bloqueante = str(item.get("severidade") or "aviso").strip().lower() == "bloqueante"
-
-    match = _RE_PREDICADO.search(detector)
-    if not match:
-        acum.marcar_nao_julgado(item_id or detector or "item", eh_bloqueante=eh_bloqueante)
-        acum.apontamentos.append(
-            _apontamento_indeterminado(item, detector or "item", "detector sem predicado reconhecido")
-        )
-        return
-
-    nome_pred = match.group(1)
-    fn = predicados.get(nome_pred)
+    nome_pred, fn, erro_res = _resolver_predicado_item(item, predicados)
     if fn is None:
-        acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
-        acum.apontamentos.append(
-            _apontamento_indeterminado(item, nome_pred, "predicado não registrado no serviço de lint")
+        _registrar_indeterminado(
+            item, acum, item_id=item_id, nome_pred=nome_pred, motivo=erro_res, eh_bloqueante=eh_bloqueante
         )
         return
 
@@ -306,16 +322,21 @@ def _julgar_item(
         retorno = fn(ctx, item)
         elementos = [retorno] if isinstance(retorno, Indeterminado) else list(retorno)
     except (FonteIndisponivel, Exception) as exc:  # noqa: BLE001 — borda determinística: falha nunca vira conforme
-        acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
-        acum.apontamentos.append(
-            _apontamento_indeterminado(item, nome_pred, f"{type(exc).__name__}: {exc}")
+        _registrar_indeterminado(
+            item,
+            acum,
+            item_id=item_id,
+            nome_pred=nome_pred,
+            motivo=f"{type(exc).__name__}: {exc}",
+            eh_bloqueante=eh_bloqueante,
         )
         return
 
     for elem in elementos:
         if isinstance(elem, Indeterminado):
-            acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
-            acum.apontamentos.append(_apontamento_indeterminado(item, nome_pred, elem.motivo))
+            _registrar_indeterminado(
+                item, acum, item_id=item_id, nome_pred=nome_pred, motivo=elem.motivo, eh_bloqueante=eh_bloqueante
+            )
         elif elem.na_catraca and item_id in catraca.itens:
             acum.inconclusivo_catraca = True
             if item_id not in acum.itens_catraca:

@@ -799,20 +799,19 @@ class _LeitorFicharioReal:
 
     @staticmethod
     def _rodar_no_retrato(fn: Callable[[Any], Any]) -> Any:
-        ultimo: Exception | None = None
-        for tentativa in range(2):
-            try:
-                with _RetratoLeitura() as retrato:
-                    return fn(retrato)
-            except _RecusaLeitura as exc:
-                ultimo = exc
-                if exc.codigo == "conexoes-esgotadas" and tentativa == 0:
-                    time.sleep(0.2)
-                    continue
+        try:
+            with _RetratoLeitura() as retrato:
+                return fn(retrato)
+        except _RecusaLeitura as exc:
+            if exc.codigo != "conexoes-esgotadas":
                 raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
-            except OSError as exc:
-                raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
-        raise FonteIndisponivel(f"fichário indisponível: {ultimo}")
+        except OSError as exc:
+            raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
+        try:
+            with _RetratoLeitura() as retrato:
+                return fn(retrato)
+        except (_RecusaLeitura, OSError) as exc:
+            raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
 
     def ficha(self, chave: str) -> Mapping[str, Any] | None:
         def _ler(retrato: Any) -> Mapping[str, Any] | None:
