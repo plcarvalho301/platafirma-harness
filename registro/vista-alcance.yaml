@@ -92,7 +92,6 @@ casa:
   - canal
   - cenario
   - chapeu
-  - circunstancia
   - componente
   - concessao
   - configuracao
@@ -174,7 +173,6 @@ casa:
   - regra-de-negocio
   - release
   - resposta
-  - ritual
   - roteiro
   - servico
   - sessao

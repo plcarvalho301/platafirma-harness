@@ -5,12 +5,12 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê a composição completa da persona ou uma parte específica (chapéu, posturas, cenários, ritual)
+    resumo: lê a composição completa da persona ou uma parte específica (chapéu, posturas, cenários)
     uso:
-      - "persona ler [<cadeira>] [--parte tudo|persona|chapeu|posturas|cenarios|circunstancia|ritual] [--chapeu <slug>] [--chave <slug>] [--json]"
+      - "persona ler [<cadeira>] [--parte tudo|persona|chapeu|posturas|cenarios] [--chapeu <slug>] [--chave <slug>] [--json]"
     flags:
       - flag: "--parte <nome>"
-        resumo: seleciona só uma parte (tudo, persona, chapeu, posturas, cenarios, circunstancia ou ritual)
+        resumo: seleciona só uma parte (tudo, persona, chapeu, posturas ou cenarios)
       - flag: "--chapeu <slug>"
         resumo: informa o chapéu (sem --parte devolve a ficha desse chapéu)
       - flag: "--chave <slug>"
@@ -22,12 +22,10 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
-    resumo: invoca uma ou mais posturas por eixo ou ativa um ritual na sessão
+    resumo: invoca uma ou mais posturas por eixo na sessão
     uso:
-      - "persona trocar [<postura>...] [--ritual <slug>] [--ocorrencia <texto>] [--card <n>] [--chapeu <slug>]"
+      - "persona trocar <postura>... [--ocorrencia <texto>] [--card <n>] [--chapeu <slug>]"
     flags:
-      - flag: "--ritual <slug>"
-        resumo: ativa o ritual informado na lousa da sessão
       - flag: "--ocorrencia <texto>"
         resumo: registra o motivo da invocação no evento de troca
       - flag: "--card <n>"
@@ -39,12 +37,10 @@ operacoes:
   - nome: voltar
     ato_catalogo: escrever
     escrita: true
-    resumo: restaura todas as posturas ao perfil preferencial, um eixo/postura ou encerra o ritual
+    resumo: restaura todas as posturas ao perfil preferencial ou um eixo/postura
     uso:
-      - "persona voltar [<eixo-ou-postura> | --ritual] [--chapeu <slug>]"
+      - "persona voltar [<eixo-ou-postura>] [--chapeu <slug>]"
     flags:
-      - flag: "--ritual"
-        resumo: encerra o ritual ativo na sessão sem mexer nas posturas avulsas
       - flag: "--chapeu <slug>"
         resumo: chapéu de referência ao recompor o perfil
     exemplo: "persona voltar"
