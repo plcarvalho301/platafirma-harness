@@ -4,7 +4,7 @@
 # dono: ti
 # use para: 'está no ar?', saúde dos serviços, arquivo de sinal
 # atos: nenhum — roda direto, sem ato
-# componente: docker
+# componente: componente:verbo-sinal
 """sinal — coleta o estado de saude dos servicos e escreve o arquivo de sinal.
 
 Contrato com o agregador do plano de controle (#297): ele le ESTE arquivo e nao
@@ -76,9 +76,12 @@ POR_HEALTHCHECK = {
     "casa-db": "casa-db",
     "analise-db": "analise-db",
     "olaria": "olaria",
-    # a metabusca do verbo pesquisar: caiu em 25/11/2026 sem o sinal ver, porque nao estava aqui (#4456)
-    "searxng": "searxng",
+    # searxng saiu daqui para do_coleta_searxng() via ajudante coleta-sonda (#4749)
 }
+
+COLETA_SONDA_PADRAO = "/usr/local/libexec/platafirma/coleta-sonda"
+COLETA_SONDA_TIMEOUT_S = 10.0
+ESTADOS_COLETA_VALIDOS = frozenset({"no-ar", "degradado", "fora", "sem-sinal"})
 
 # Imagem sem shell: sonda de fora, pelo posto.
 # (nome, posto, url, exige-no-corpo, reprova-se-contem)
@@ -719,12 +722,51 @@ def do_escritor(socket_path: str | Path | None = None, timeout_s: float = 2.0) -
     }
 
 
+def do_coleta_searxng(
+    ajudante: str | Path | None = None,
+    timeout_s: float = COLETA_SONDA_TIMEOUT_S,
+) -> dict:
+    """Sonda a metabusca SearXNG rodando na conta isolada pf-coleta via coleta-sonda."""
+    bruto = str(ajudante) if ajudante is not None else os.environ.get("SINAL_COLETA_SONDA", COLETA_SONDA_PADRAO)
+    caminho = Path(bruto)
+    if not caminho.exists():
+        return {
+            "estado": "sem-sinal",
+            "exercitado": None,
+            "motivo": redigir(f"ajudante {caminho} ausente no host")[:300],
+        }
+    sem_sudo = os.environ.get("SINAL_COLETA_SONDA_DIRETO") == "1"
+    cmd = [str(caminho)] if sem_sudo else ["sudo", "-n", str(caminho)]
+    onde = " ".join(cmd)
+    rc, out, err = roda(cmd, timeout=timeout_s)
+    dados = None
+    if out:
+        try:
+            candidato = json.loads(out)
+            if isinstance(candidato, dict):
+                dados = candidato
+        except ValueError:
+            dados = None
+    if dados is not None and dados.get("estado") in ESTADOS_COLETA_VALIDOS:
+        estado = str(dados["estado"])
+        if estado == "no-ar" and rc == 0:
+            return {"estado": "no-ar", "exercitado": onde}
+        estado_final = "fora" if estado == "no-ar" else estado
+        motivo = str(dados.get("motivo") or f"coleta-sonda retornou {estado} (exit {rc})")
+        return {"estado": estado_final, "exercitado": onde, "motivo": redigir(motivo)[:300]}
+    motivo_bruto = (err or out or f"coleta-sonda saiu {rc}").splitlines()[0]
+    return {"estado": "fora", "exercitado": onde, "motivo": redigir(motivo_bruto)[:300]}
+
+
 def coleta():
     servicos = {}
     for nome, contendor in POR_HEALTHCHECK.items():
         e = do_healthcheck(nome, contendor)
         e["lido_em"] = agora()
         servicos[nome] = e
+    e = do_coleta_searxng()
+    e["lido_em"] = agora()
+    servicos["searxng"] = e
     for nome, posto, url, exige, proibido in POR_SONDA_EXTERNA:
         e = do_sonda_externa(nome, posto, url, exige, proibido)
         e["lido_em"] = agora()
