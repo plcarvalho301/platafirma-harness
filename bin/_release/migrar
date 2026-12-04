@@ -1,74 +1,80 @@
 #!/usr/bin/env bash
-# bin/_release/migrar — corpo do ato `migrar` do verbo `release`
-# Contencao ESTRUTURAL (porta so-verbo, #3019):
-#   1. ALVO por allowlist de contêiner (BANCOS, abaixo). Fora da lista: exit 4.
-#   2. O SQL vem por STDIN, sempre. Nao ha ato que receba caminho de arquivo do host.
-#   3. psql roda com ON_ERROR_STOP=1 e -1 (transacao unica). Aborta inteira ou nada: exit 1.
+# bin/_release/migrar — corpo do ato `migrar` do verbo `ops` (e variante `release`).
+# Contencao ESTRUTURAL (porta so-verbo, #3019; pasta da release e registro, #4736):
+#   1. ALVO por allowlist de contêiner (`projecoes/current/bancos.json`) e mapa de pastas (`registro/migracoes.json`).
+#   2. Modo padrão por pasta da release via `bin/_release/migrador.py` (registra em `public.schema_migrations`).
+#   3. Compatibilidade transitória para SQL avulso via STDIN apenas em `aplicar <banco>` sem `release:...`.
 #   4. Nenhuma flag do chamador atravessa para o psql.
-#
-# Identidade: PF_SUJEITO obrigatoria em `aplicar` (exit 3 sem ela).
-# `bancos` e leitura e nao exige.
 set -uo pipefail
 
-VERBO="${PF_VERBO_NOME:-release migrar}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AQUI="$(cd "$SCRIPT_DIR/.." && pwd)"
+VERBO="${PF_VERBO_NOME:-ops migrar}"
+export VERBO_ATUAL="${VERBO_ATUAL:-ops}"
+export ATO_ATUAL="${ATO_ATUAL:-migrar}"
+
+if [ -r "$AQUI/_ops/_comum.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$AQUI/_ops/_comum.sh"
+fi
 
 # Allowlist de bancos: slug -> "contêiner:usuario:base", lida da projeção de bancos
 # (`$PROD_RAIZ/projecoes/current/bancos.json`, política 0012).
 REGISTRO_BANCOS="${PF_BANCOS_JSON:-${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/bancos.json}"
 declare -A BANCOS=()
-# Bash puro: o verbo roda com PATH mínimo. Aceita formato da projeção (4 espaços sob "bancos") ou plano (2 espaços).
-if [ -r "$REGISTRO_BANCOS" ]; then
-  _s="" _c="" _b="" _d="" _v=""
-  while IFS= read -r _l || [ -n "$_l" ]; do
-    if [[ "$_l" =~ \"versao_formato\":[[:space:]]*([0-9]+) ]]; then
-      _v="${BASH_REMATCH[1]}"
-      if [ "$_v" != "1" ]; then
-        printf '%s: erro: versao_formato=%s desconhecida em %s\n' "$VERBO" "$_v" "$REGISTRO_BANCOS" >&2
-        exit 5
+
+carregar_bancos() {
+  BANCOS=()
+  if [ -r "$REGISTRO_BANCOS" ]; then
+    local _s="" _c="" _b="" _d="" _v="" _k="" _l=""
+    while IFS= read -r _l || [ -n "$_l" ]; do
+      if [[ "$_l" =~ \"versao_formato\":[[:space:]]*([0-9]+) ]]; then
+        _v="${BASH_REMATCH[1]}"
+        if [ "$_v" != "1" ]; then
+          printf '%s: erro: versao_formato=%s desconhecida em %s\n' "$VERBO" "$_v" "$REGISTRO_BANCOS" >&2
+          exit 5
+        fi
+      elif [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
+        _k="${BASH_REMATCH[1]}"
+        if [ "$_k" != "bancos" ] && [ "$_k" != "procedencia" ]; then
+          _s="$_k" _c="" _b="" _d=""
+        fi
+      elif [[ "$_l" =~ \"conteiner\":[[:space:]]*\"([^\"]+)\" ]]; then _c="${BASH_REMATCH[1]}"
+      elif [[ "$_l" =~ \"base\":[[:space:]]*\"([^\"]+)\" ]]; then _b="${BASH_REMATCH[1]}"
+      elif [[ "$_l" =~ \"dono\":[[:space:]]*\"([^\"]+)\" ]]; then _d="${BASH_REMATCH[1]}"
+      elif [[ "$_l" =~ ^[[:space:]]{2,4}\} ]] && [ -n "$_s" ] && [ -n "$_c" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
+        BANCOS[$_s]="$_c:$_d:$_b"; _s=""
       fi
-    elif [[ "$_l" =~ ^[[:space:]]{2,4}\"([a-z_][a-z0-9_-]*)\":[[:space:]]*\{ ]]; then
-      _k="${BASH_REMATCH[1]}"
-      if [ "$_k" != "bancos" ] && [ "$_k" != "procedencia" ]; then
-        _s="$_k" _c="" _b="" _d=""
-      fi
-    elif [[ "$_l" =~ \"conteiner\":[[:space:]]*\"([^\"]+)\" ]]; then _c="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ \"base\":[[:space:]]*\"([^\"]+)\" ]]; then _b="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ \"dono\":[[:space:]]*\"([^\"]+)\" ]]; then _d="${BASH_REMATCH[1]}"
-    elif [[ "$_l" =~ ^[[:space:]]{2,4}\} ]] && [ -n "$_s" ] && [ -n "$_c" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
-      BANCOS[$_s]="$_c:$_d:$_b"; _s=""
-    fi
-  done <"$REGISTRO_BANCOS"
-fi
-if [ "${#BANCOS[@]}" -eq 0 ]; then
-  printf '%s: erro: registro de bancos ausente ou ilegível: %s\n' "$VERBO" "$REGISTRO_BANCOS" >&2
-  exit 3
-fi
+    done <"$REGISTRO_BANCOS"
+  fi
+  if [ "${#BANCOS[@]}" -eq 0 ]; then
+    printf '%s: erro: registro de bancos ausente ou ilegível: %s\n' "$VERBO" "$REGISTRO_BANCOS" >&2
+    exit 3
+  fi
+}
 
 uso_texto() {
   cat >&2 <<EOF
 uso:
-  $VERBO aplicar <banco>     aplica no <banco> a migracao SQL lida do STDIN
-                             (transacao unica, ON_ERROR_STOP; aborta inteira no 1o erro;
-                             exige identidade: variavel PF_SUJEITO)
+  $VERBO banco:<slug> [release:<stack>[:<sha>]] [--json]
+                             aplica migrações pendentes da pasta da release no banco
+  $VERBO banco:<slug> marcar-base <ate_arquivo> [release:<stack>[:<sha>]] [--json]
+                             grava linha-de-base até <ate_arquivo> sem executar SQL
+  $VERBO banco:<slug> estado [release:<stack>[:<sha>]] [--json]
+                             mostra arquivos registrados, pendentes e divergentes
+  $VERBO aplicar <banco> [release:<stack>[:<sha>]] [--json]
+                             aplica da pasta da release (ou SQL avulso via STDIN sem release:)
+  $VERBO marcar-base <banco> <ate_arquivo> [release:<stack>[:<sha>]] [--json]
+                             grava linha-de-base em public.schema_migrations
+  $VERBO estado <banco> [release:<stack>[:<sha>]] [--json]
+                             consulta o estado de public.schema_migrations contra a release
   $VERBO bancos              lista os bancos declarados (slug -> contêiner/base)
   $VERBO senha <banco> <role> <stack>/<nome> [<stack>/<nome>...] [--rotacionar]
-                             gera a senha da <role>, troca no <banco> e guarda em
-                             cada segredos/<stack>/<nome> (0600); o valor nunca se imprime.
-                             Segredo que ja existe so se troca com --rotacionar.
+                             rotaciona senha da role no banco e nos segredos (deprecado: use seg)
   $VERBO cortar <banco> <schema> <banco-destino>|--rascunho
-                             corta o <schema> do <banco> para outro banco do registro, ou
-                             para uma base de rascunho nova no conteiner do <banco>: pg_dump
-                             -Fc a var/cortes/ da instancia (0600), pg_restore em transacao
-                             unica, e a contagem de tabelas dos dois lados (diverge: exit 1).
-                             Destino que ja tem tabela no schema recusa (exit 4). O dump
-                             nunca passa pelo stdin nem pelo stdout. Exige PF_SUJEITO.
+                             corta schema de um banco para outro ou base de rascunho
 
-bancos declarados: ${!BANCOS[*]}
-o SQL entra SEMPRE por stdin — a tool passa \`stdin=<corpo da migracao>\`.
-
-exit: 0 ok · 1 negativo de mérito (psql abortou: a migracao em si
-      falhou, transacao nao commitou) · 2 uso · 3 dependência ausente (docker, contêiner
-      fora do ar, PF_SUJEITO) · 4 política/trava (banco fora da allowlist) · 5 indeterminável
+exit: 0 ok · 1 engano/validação/migração · 2 uso · 3 dependência ausente · 4 política/trava · 5 indeterminável
 EOF
 }
 
@@ -79,10 +85,86 @@ uso() {
 
 morre() { printf '%s: %s\n' "$VERBO" "$1" >&2; exit "${2:-3}"; }
 
+recusar() {
+  local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="${7:-ops migrar --help}"
+  shift 7 2>/dev/null || true
+  if declare -F ops_recusar >/dev/null 2>&1; then
+    ops_recusar "$saida" "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" "$@"
+  fi
+  morre "erro: $regra" "$saida"
+}
+
 exigir_sujeito() {  # $1=rótulo do ato, só para a mensagem
   if [ -z "${PF_SUJEITO:-}" ]; then
-    morre "erro: variável PF_SUJEITO: ausente — $1 exige identidade; rode dentro da sessão (a porta a injeta pelo fluxo OAuth)" 3
+    recusar 3 \
+      "dependencia-sem-resposta" \
+      "$VERBO" \
+      "PF_SUJEITO" \
+      "variável PF_SUJEITO ausente — $1 exige identidade; rode dentro da sessão" \
+      "execute dentro de uma sessão autenticada com PF_SUJEITO preenchido" \
+      "ops migrar --help" \
+      "dependencia=PF_SUJEITO"
   fi
+}
+
+rodar_migrador() {
+  local migrador_py="$SCRIPT_DIR/migrador.py"
+  if [ ! -r "$migrador_py" ]; then
+    recusar 3 \
+      "dependencia-sem-resposta" \
+      "$VERBO" \
+      "$migrador_py" \
+      "módulo migrador.py não encontrado em $migrador_py" \
+      "verifique a integridade da árvore do harness" \
+      "ops migrar --help" \
+      "dependencia=$migrador_py"
+  fi
+  local py=""
+  if declare -F _ops_python >/dev/null 2>&1; then
+    py="$(_ops_python 2>/dev/null || true)"
+  else
+    py="$(command -v python3 2>/dev/null || true)"
+  fi
+  if [ -z "$py" ]; then
+    recusar 3 \
+      "dependencia-sem-resposta" \
+      "$VERBO" \
+      "python3" \
+      "interpretador Python indisponível para o aplicador de migrações" \
+      "verifique o venv do harness ou PF_OPS_PYTHON" \
+      "ops migrar --help" \
+      "dependencia=python3"
+  fi
+  exec "$py" "$migrador_py" "$@"
+}
+
+extrair_release_em_args() {
+  # Extrai release:<stack>[:<sha>] quando chamado diretamente em bin/_release/migrar.
+  ARGS_LIMPOS=()
+  local arg
+  for arg in "$@"; do
+    if [[ "$arg" == release:* ]]; then
+      if declare -F ops_resolver_alvo_release >/dev/null 2>&1; then
+        local resolvido fam sha
+        resolvido="$(ops_resolver_alvo_release "$arg")"
+        fam="${resolvido%%|*}"
+        sha="${resolvido#*|}"
+        if [ -z "$fam" ] || [[ "$fam" == */* ]] || [[ "$fam" == *..* ]] || [[ "$fam" == *:* ]]; then
+          recusar 2 "alvo-invalido" "$VERBO" "$arg" \
+            "alvo '$arg' malformado" \
+            "informe release:<stack> ou release:<stack>:<sha>" \
+            "ops migrar --help"
+        fi
+        export PF_MIGRAR_RELEASE="$arg"
+        export PF_MIGRAR_FAMILIA="$fam"
+        export PF_MIGRAR_SHA="$sha"
+      else
+        export PF_MIGRAR_RELEASE="$arg"
+      fi
+    else
+      ARGS_LIMPOS+=("$arg")
+    fi
+  done
 }
 
 # Sem argumento nenhum: usage, exit 2, nada executado (Q2/Q9).
@@ -101,51 +183,113 @@ ato="$1"; shift
 
 case "$ato" in
   bancos)
+    carregar_bancos
     printf 'bancos declarados (allowlist):\n'
     for s in "${!BANCOS[@]}"; do
       IFS=: read -r ctr usr base <<<"${BANCOS[$s]}"
       printf '  %-8s -> %s  (psql -U %s -d %s)\n' "$s" "$ctr" "$usr" "$base"
     done
     ;;
-  aplicar)
+  estado)
+    extrair_release_em_args "$@"
+    set -- "${ARGS_LIMPOS[@]}"
     banco="${1:-}"
-    [ -n "$banco" ] || morre "erro: falta o banco — \`$VERBO bancos\` lista os validos" 2
-    [ -n "${BANCOS[$banco]:-}" ] || morre "erro: banco '$banco' fora da allowlist — validos: ${!BANCOS[*]}" 4
-    exigir_sujeito "$VERBO aplicar"
-    IFS=: read -r ctr usr base <<<"${BANCOS[$banco]}"
-
-    # DT #2856 linha 252: recusa com exit 2 quando stdin vem vazio ou de terminal
-    if [ -t 0 ]; then
-      morre "erro: falta o SQL da migracao por STDIN — passe o corpo via stdin" 2
+    [ -n "$banco" ] || recusar 2 "uso-invalido" "$VERBO estado" "" \
+      "falta o banco em estado" \
+      "informe o slug do banco: ops migrar estado <banco>" \
+      "ops migrar bancos"
+    shift
+    rodar_migrador estado "$banco" "$@"
+    ;;
+  marcar-base)
+    extrair_release_em_args "$@"
+    set -- "${ARGS_LIMPOS[@]}"
+    banco="${1:-}"
+    corte="${2:-}"
+    if [ -z "$banco" ] || [ -z "$corte" ]; then
+      recusar 2 "uso-invalido" "$VERBO marcar-base" "$*" \
+        "uso: ops migrar marcar-base <banco> <ate_arquivo>" \
+        "informe o banco e o nome canônico do arquivo de corte" \
+        "ops migrar --help"
     fi
-    sql="$(cat)"    # sem `local`: este case roda no corpo do script, nao numa funcao
-    if [ -z "${sql//[[:space:]]/}" ]; then
-      morre "erro: falta o SQL da migracao por STDIN — passe o corpo via stdin" 2
+    shift 2
+    rodar_migrador marcar-base "$banco" "$corte" "$@"
+    ;;
+  aplicar)
+    extrair_release_em_args "$@"
+    set -- "${ARGS_LIMPOS[@]}"
+    banco="${1:-}"
+    [ -n "$banco" ] || recusar 2 "uso-invalido" "$VERBO aplicar" "" \
+      "falta o banco em aplicar" \
+      "informe o slug do banco: ops migrar aplicar <banco>" \
+      "ops migrar bancos"
+    shift
+
+    if [ "${PF_MIGRAR_MODO:-}" = "pasta" ]; then
+      if [ ! -t 0 ]; then
+        sql_check="$(cat)"
+        if [ -n "${sql_check//[[:space:]]/}" ]; then
+          recusar 2 "uso-invalido" "$VERBO aplicar" "$banco" \
+            "modo por pasta não aceita SQL em stdin" \
+            "remova o SQL de stdin ou use a forma transitória sem banco:<slug> nem release:" \
+            "ops migrar --help"
+        fi
+      fi
+      rodar_migrador aplicar "$banco" "$@"
     fi
 
-    command -v docker >/dev/null 2>&1 || morre "erro: dependência docker: ausente — 'docker' nao esta no PATH desta conta" 3
-    docker inspect -f '{{.State.Running}}' "$ctr" 2>/dev/null | grep -qx true \
-      || morre "erro: dependência $ctr: ausente — contêiner nao esta de pe; \`infra estado\`" 3
+    sql=""
+    if [ ! -t 0 ]; then
+      sql="$(cat)"
+    fi
 
-    # -T sem tty; -i para o stdin fluir. ON_ERROR_STOP + -1: aplica inteira ou nada.
-    # -e ecoa cada comando e -P pager=off; NOTICE dos aceites vao a stderr do psql.
-    # stdout do psql (linhas de SELECT/aceite) SOBE para o chamador: e a prova que o
-    # comentario da migracao.
-    if printf '%s\n' "$sql" | docker exec -i "$ctr" psql -U "$usr" -d "$base" -v ON_ERROR_STOP=1 -1 -P pager=off -f -; then
-      printf '%s: migracao aplicada em %s (%s/%s)%s\n' "$VERBO" "$banco" "$ctr" "$base" \
-        "${PF_SUJEITO:+ (sujeito=$PF_SUJEITO)}" >&2
+    if [ -n "${sql//[[:space:]]/}" ]; then
+      if [ -n "${PF_MIGRAR_RELEASE:-}" ] || [ -n "${PF_MIGRAR_FAMILIA:-}" ] || [ -n "${PF_MIGRAR_SHA:-}" ]; then
+        recusar 2 "uso-invalido" "$VERBO aplicar" "$banco" \
+          "não é permitido misturar SQL em stdin com argumento release:<stack>[:<sha>]" \
+          "remova o SQL de stdin para aplicar da pasta da release ou remova release: para SQL avulso" \
+          "ops migrar --help"
+      fi
+
+      # Caminho transitório de SQL avulso por STDIN (sem registro em public.schema_migrations).
+      carregar_bancos
+      [ -n "${BANCOS[$banco]:-}" ] || recusar 4 "migracao-pasta-nao-declarada" "$VERBO aplicar" "$banco" \
+        "banco '$banco' fora da allowlist — válidos: ${!BANCOS[*]}" \
+        "informe um banco listado em ops migrar bancos" \
+        "ops migrar bancos" \
+        "banco=$banco"
+      exigir_sujeito "$VERBO aplicar"
+      IFS=: read -r ctr usr base <<<"${BANCOS[$banco]}"
+
+      command -v docker >/dev/null 2>&1 || recusar 3 "dependencia-sem-resposta" "$VERBO aplicar" "docker" \
+        "dependência docker ausente no PATH desta conta" \
+        "verifique o executável docker no host" \
+        "ops listar instancia" \
+        "dependencia=docker"
+      docker inspect -f '{{.State.Running}}' "$ctr" 2>/dev/null | grep -qx true \
+        || recusar 3 "dependencia-sem-resposta" "$VERBO aplicar" "$ctr" \
+          "contêiner '$ctr' do banco '$banco' não está em execução" \
+          "suba a stack do banco antes de aplicar" \
+          "ops listar instancia" \
+          "dependencia=$ctr"
+
+      printf '%s: aviso — SQL avulso por stdin é caminho transitório e não entra em public.schema_migrations\n' "$VERBO" >&2
+      if printf '%s\n' "$sql" | docker exec -i "$ctr" psql -U "$usr" -d "$base" -v ON_ERROR_STOP=1 -1 -P pager=off -f -; then
+        printf '%s: migracao aplicada em %s (%s/%s)%s\n' "$VERBO" "$banco" "$ctr" "$base" \
+          "${PF_SUJEITO:+ (sujeito=$PF_SUJEITO)}" >&2
+      else
+        recusar 1 "migracao-falhou" "$VERBO aplicar" "$banco" \
+          "psql abortou em '$banco' — a transação não commitou" \
+          "corrija o SQL enviado em stdin e repita" \
+          "ops migrar --help" \
+          "banco=$banco" "arquivo=stdin"
+      fi
     else
-      morre "erro: psql abortou em '$banco' — a transacao nao commitou; corrija a migracao e repita" 1
+      rodar_migrador aplicar "$banco" "$@"
     fi
     ;;
   senha)
-    # Gera a senha de uma role de banco da allowlist, troca no banco e guarda como segredo
-    # da instancia. O valor nao passa pelo chamador nem pela tela: nasce aqui, vai ao psql
-    # por stdin e ao arquivo 0600 por rename atomico. A ordem protege o par:
-    # o banco aceita primeiro; recusou, o arquivo temporario some e nada muda.
-    # Mais de um destino: a mesma senha vai a cada <stack>/<nome> (o consumidor que roda em
-    # contêiner recebe a sua copia pelo env-file da propria stack). Uma geracao, um ALTER, N
-    # arquivos: rotacionar troca todas as copias juntas.
+    carregar_bancos
     banco="${1:-}"; role="${2:-}"; shift 2 2>/dev/null || true
     rotacionar=""; alvos=()
     for _x in "$@"; do
@@ -171,19 +315,14 @@ case "$ato" in
       fi
     done
     exigir_sujeito "$VERBO senha"
-    # Deprecado (débito 1343): o ciclo da senha de papel é do `seg`. Este ato guarda só a trava
-    # do --rotacionar e repassa ao mesmo corpo de `seg segredo rotacionar --postgres`.
     printf '%s: aviso: deprecado — use `seg segredo rotacionar %s --postgres %s %s`\n' \
       "$VERBO" "${alvos[*]}" "$banco" "$role" >&2
+    # shellcheck disable=SC1091
     . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/segredo/postgres.sh"
     PG_SENHA_VERBO="$VERBO" pg_senha_trocar "$banco" "$role" "${alvos[@]}"
     ;;
   cortar)
-    # o corte de um schema de um banco do registro para outro (ou para uma base de
-    # rascunho no conteiner do destino). O dump nasce no conteiner de origem (pg_dump -Fc),
-    # desce a um arquivo 0600 da instancia e entra no destino por pg_restore numa transacao
-    # unica; nunca passa pelo stdin nem pelo stdout da porta. Sai com a contagem de tabelas
-    # do schema nos dois lados, e diferenca e exit 1.
+    carregar_bancos
     origem="${1:-}"; schema="${2:-}"; destino="${3:-}"; shift 3 2>/dev/null || true
     [ $# -eq 0 ] || morre "erro: uso: $VERBO cortar <banco> <schema> <banco-destino>|--rascunho" 2
     [ -n "$origem" ] && [ -n "$schema" ] && [ -n "$destino" ] \
@@ -245,7 +384,7 @@ case "$ato" in
     ;;
   *)
     printf '%s: erro: ato desconhecido: %s\n' "$VERBO" "$ato" >&2
-    printf 'atos: aplicar, bancos, senha, cortar\n' >&2
+    printf 'atos: aplicar, marcar-base, estado, bancos, senha, cortar\n' >&2
     uso_texto
     exit 2
     ;;

@@ -180,18 +180,25 @@ operacoes:
   - nome: migrar
     ato_catalogo: escrever
     escrita: true
-    resumo: aplica migração SQL transacional ou rotaciona senha de banco declarado
+    resumo: aplica migrações da release, marca linha de base, consulta estado ou rotaciona senha de banco declarado
     uso:
-      - "ops migrar banco:<slug> release:<stack>:<sha>"
-      - "ops migrar aplicar|bancos|senha [<args>...]"
+      - "ops migrar banco:<slug> [release:<stack>[:<sha>]] [--json]"
+      - "ops migrar banco:<slug> marcar-base <ate_arquivo> [release:<stack>[:<sha>]] [--json]"
+      - "ops migrar banco:<slug> estado [release:<stack>[:<sha>]] [--json]"
+      - "ops migrar aplicar|marcar-base|estado|bancos|senha|cortar [<args>...]"
     flags:
+      - flag: "--json"
+        resumo: emite o resultado estruturado em JSON
       - flag: "--rotacionar"
         resumo: substitui senha existente no cofre e no banco
     subcomandos:
       - aplicar
+      - marcar-base
+      - estado
       - bancos
       - senha
-    exemplo: "ops migrar bancos"
+      - cortar
+    exemplo: "ops migrar banco:casa estado"
 
   - nome: escapar
     ato_catalogo: escrever
@@ -272,7 +279,7 @@ codigos:
     proximo: "ops ler --help"
   - codigo: arquivo-inexistente
     classe_saida: engano
-    atos: [ler]
+    atos: [ler, migrar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "O arquivo {caminho} não existe na árvore servida."
     cura: "Liste os arquivos da árvore servida para conferir o caminho."
@@ -442,3 +449,59 @@ codigos:
     diagnostico: "A convergência de produção foi interrompida no meio da promoção."
     cura: "Abra incidente e reverta ou conclua a convergência pela main."
     proximo: "ops listar arvore-da-release release"
+  - codigo: migracao-pasta-nao-declarada
+    classe_saida: bloqueio
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O banco {banco} não tem pasta de migrações declarada no mapa de migrações."
+    cura: "Informe um banco declarado em registro/migracoes.json e na projeção de bancos."
+    proximo: "ops migrar bancos"
+  - codigo: migracao-mapa-ilegivel
+    classe_saida: quebra
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O mapa de migrações em {caminho} está ausente ou ilegível."
+    cura: "Restaure registro/migracoes.json na release do harness antes de repetir."
+    proximo: "ops listar arvore-da-release release"
+  - codigo: migracao-corte-inexistente
+    classe_saida: engano
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O arquivo de corte {corte} não existe na pasta de migrações do banco {banco}."
+    cura: "Consulte os arquivos da pasta com ops migrar estado e informe o nome canônico exato."
+    proximo: "ops migrar estado {banco}"
+  - codigo: migracao-resumo-divergente
+    classe_saida: engano
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O arquivo {arquivo} do banco {banco} diverge do resumo sha256 já registrado."
+    cura: "Restaure o arquivo aplicado original e crie uma nova migração numerada para a mudança."
+    proximo: "ops migrar estado {banco}"
+  - codigo: migracao-prefixo-duplicado
+    classe_saida: engano
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O arquivo {arquivo} do banco {banco} usa prefixo numérico ausente ou duplicado fora do legado."
+    cura: "Renomeie o arquivo pendente para um prefixo numérico novo e exclusivo."
+    proximo: "ops migrar estado {banco}"
+  - codigo: migracao-transacao-interna
+    classe_saida: engano
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "O arquivo transacional {arquivo} do banco {banco} traz comando {comando} no nível superior SQL."
+    cura: "Retire o controle explícito de transação ou declare -- migrar:fora-de-transacao no cabeçalho."
+    proximo: "ops migrar estado {banco}"
+  - codigo: migracao-indice-invalido
+    classe_saida: engano
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A migração fora de transação {arquivo} em {banco} deixou índice inválido: {indices}."
+    cura: "Remova os índices inválidos com DROP INDEX CONCURRENTLY, ajuste o SQL e reaplique."
+    proximo: "ops migrar estado {banco}"
+  - codigo: migracao-falhou
+    classe_saida: engano
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A execução da migração {arquivo} no banco {banco} falhou no psql."
+    cura: "Inspecione o erro devolvido pelo psql, ajuste o SQL na bancada e promova nova release."
+    proximo: "ops migrar estado {banco}"
