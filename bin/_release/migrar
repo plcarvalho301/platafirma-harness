@@ -228,6 +228,11 @@ case "$ato" in
     if [ -n "$rascunho" ]; then
       docker exec "$ctr_d" createdb -U "$usr_d" "$rascunho" \
         || morre "erro: nao consegui criar a base de rascunho $rascunho em $ctr_d" 1
+      if [ "$schema" = "public" ]; then
+        docker exec "$ctr_d" psql -U "$usr_d" -d "$rascunho" -X -v ON_ERROR_STOP=1 \
+          -c "DROP SCHEMA IF EXISTS public;" >/dev/null \
+          || morre "erro: nao consegui limpar o schema public na base de rascunho $rascunho em $ctr_d" 1
+      fi
     fi
     docker exec -i "$ctr_d" pg_restore -U "$usr_d" -d "$base_d" --no-owner --no-privileges \
         --exit-on-error -1 <"$dump" \
