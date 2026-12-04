@@ -72,14 +72,14 @@ def _base_casa() -> Path:
 
 
 def _listar_cadeiras(base: Path) -> tuple[list[str], str | None]:
-    pasta_personas = base / "instancias" / "persona"
-    if not pasta_personas.is_dir():
-        return [], f"morada nao publicada: nao existe {pasta_personas}"
-    slugs = [arq.stem for arq in sorted(pasta_personas.glob("*.md"))]
+    pasta_cadeiras = base / "instancias" / "cadeira"
+    if not pasta_cadeiras.is_dir():
+        return [], f"morada nao publicada: nao existe {pasta_cadeiras}"
+    slugs = [arq.stem for arq in sorted(pasta_cadeiras.glob("*.md"))]
     secao = SecaoDasCadeiras.de_pasta(base)
     cadeiras = sorted(secao.cadeiras.keys()) or sorted(slugs)
     if not cadeiras:
-        return [], f"morada nao publicada: nenhuma persona encontrada em {pasta_personas}"
+        return [], f"morada nao publicada: nenhuma cadeira encontrada em {pasta_cadeiras}"
     return cadeiras, None
 
 
@@ -147,25 +147,24 @@ def _montar_pacote_estatico_local(
         if res.ok and res.cadeira:
             cad_slug = res.cadeira
             chapeu_slug = res.chapeu
-        elif not (raiz / "instancias" / "persona" / f"{cadeira}.md").is_file():
-            return {"ok": False, "codigo": "persona-ausente", "erro": res.erro or f"persona ausente para '{cadeira}'"}, 2
+        elif not (raiz / "instancias" / "cadeira" / f"{cadeira}.md").is_file():
+            return {"ok": False, "codigo": "cadeira-ausente", "erro": res.erro or f"cadeira ausente para '{cadeira}'"}, 2
 
+    arq_cadeira = raiz / "instancias" / "cadeira" / f"{cad_slug}.md"
     arq_persona = raiz / "instancias" / "persona" / f"{cad_slug}.md"
-    if not arq_persona.is_file():
-        return {"ok": False, "codigo": "persona-ausente", "erro": f"persona ausente: {arq_persona}"}, 2
+    if not arq_cadeira.is_file() and not arq_persona.is_file():
+        return {"ok": False, "codigo": "cadeira-ausente", "erro": f"cadeira ausente: {arq_cadeira}"}, 2
     arq_cultura = raiz / "instancias" / "cultura" / "da-casa.md"
     if not arq_cultura.is_file():
         return {"ok": False, "codigo": "cultura-ausente", "erro": f"cultura 'da-casa' ausente: {arq_cultura}"}, 2
 
     pecas: dict[str, str] = {
-        "persona": arq_persona.read_text(encoding="utf-8"),
         "cultura": arq_cultura.read_text(encoding="utf-8"),
     }
-    if chapeu_slug:
-        arq_chapeu = raiz / "instancias" / "chapeu" / f"{chapeu_slug}.md"
-        if not arq_chapeu.is_file():
-            return {"ok": False, "codigo": "chapeu-ausente", "erro": f"chapéu '{chapeu_slug}' ausente: {arq_chapeu}"}, 2
-        pecas["chapeu"] = arq_chapeu.read_text(encoding="utf-8")
+    try:
+        pecas["persona"] = arq_persona.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        pass
 
     return {
         "ok": True,

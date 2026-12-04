@@ -1,26 +1,35 @@
-"""nomes_casa.py — leitura stdlib pura da seção Nomes das personas e tupla do turno (#4515.t3).
+"""nomes_casa.py — leitura das fichas de cadeira, personas sentadas e tupla do turno (#4515, #4637).
 
-Permite que `expediente`, `agente`, `metrica abertura` e `harness_controle` resolvam slugs
-de cadeiras e chapéus diretamente sobre `instancias/persona/*.md` da casa nova, sem importar
-pacotes de `platafirma-porta`.
+Resolve cadeiras e chapéus a partir de `instancias/cadeira/*.md` (seções Gerências e Nomes),
+enriquecidos pelo leitor único (ligações `requer`, `senta-em` e `domina`) e pela seção
+`Competências` da persona sentada em cada cadeira. Nunca lê Gerências nem Nomes do texto
+da persona.
 """
 from __future__ import annotations
 
 import os
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-_RE_GERENCIA = re.compile(r"^-\s+\*\*([a-z0-9]+(?:-[a-z0-9]+)*)\*\*\s+[—\-–]")
+_PRAZO_LEITOR_MS = 3_000
+_INDENT_CAMPO_YAML = 2
+_INDENT_LIGACAO_YAML = 4
+_RE_SECAO_H2 = re.compile(r"^##\s+(.+?)\s*$")
+_RE_GERENCIA_TRACO = re.compile(r"^(?:-\s+)?(?:\*\*)?([a-z0-9]+(?:-[a-z0-9]+)*)(?:\*\*)?\s+[—\-–]")
+_RE_GERENCIA_MOLDE = re.compile(r"^(?:-\s+)?(?:\*\*)?([a-z0-9]+(?:-[a-z0-9]+)*)(?:\*\*)?\s*:")
 _RE_NOME_CADEIRA = re.compile(
-    r"^-\s+cadeira\s+\*\*([a-z0-9]+(?:-[a-z0-9]+)*)\*\*\s*:\s*(.+?)\s*$",
+    r"^-\s+cadeira\s+(?:\*\*)?([a-z0-9]+(?:-[a-z0-9]+)*)(?:\*\*)?\s*:\s*(.+?)\s*$",
     re.IGNORECASE,
 )
 _RE_NOME_CHAPEU = re.compile(
-    r"^-\s+chap[eé]u\s+\*\*([a-z0-9]+(?:-[a-z0-9]+)*)\*\*\s*:\s*(.+?)\s*$",
+    r"^-\s+chap[eé]u\s+(?:\*\*)?([a-z0-9]+(?:-[a-z0-9]+)*)(?:\*\*)?\s*:\s*(.+?)\s*$",
     re.IGNORECASE,
 )
+_RE_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _RE_TUPLA = re.compile(r"^\(([^()]+)\)$")
 _AVISO_CULTURA_FIXA = "cultura é fixa e não se troca nem se tira pela tupla: servindo cultura:da-casa"
 _INDICE_CHAPEU_POSICIONAL = 2
@@ -36,6 +45,14 @@ def _chave_slug(texto: str) -> str:
     return re.sub(r"[\s_]+", "-", _sem_acento_espaco(texto))
 
 
+def _primeira_linha(texto: str) -> str:
+    for linha in (texto or "").splitlines():
+        s = linha.strip()
+        if s:
+            return s
+    return "sem detalhe"
+
+
 def _extrair_nomes(bruto: str) -> tuple[str, ...]:
     itens: list[str] = []
     for pedaco in (bruto or "").split(","):
@@ -43,6 +60,167 @@ def _extrair_nomes(bruto: str) -> tuple[str, ...]:
         if nome and _sem_acento_espaco(nome) != "nenhum":
             itens.append(nome)
     return tuple(itens)
+
+
+def _slug_de_chave(valor: str, classe: str) -> str:
+    return (valor or "").strip().removeprefix(f"{classe}:")
+
+
+def _lista_valores_ligacao(bruto: Any) -> list[str]:
+    if isinstance(bruto, str):
+        s = bruto.strip()
+        return [s] if s else []
+    if isinstance(bruto, (list, tuple)):
+        return [str(v).strip() for v in bruto if isinstance(v, str) and v.strip()]
+    return []
+
+
+def _alvos_ligacao(ficha: Mapping[str, Any], tipo: str, *, classe_alvo: str) -> list[str]:
+    ligs = ficha.get("ligacoes")
+    if not isinstance(ligs, Mapping):
+        return []
+    origem = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else ligs
+    vistos: list[str] = []
+    for item in _lista_valores_ligacao(origem.get(tipo)):
+        slug = _slug_de_chave(item, classe_alvo)
+        if slug and slug not in vistos:
+            vistos.append(slug)
+    return vistos
+
+
+def _alvos_ligacao_chegada(ficha: Mapping[str, Any], tipo: str, *, classe_alvo: str) -> list[str]:
+    ligs = ficha.get("ligacoes")
+    if not isinstance(ligs, Mapping):
+        return []
+    chegada = ligs.get("chegada")
+    if not isinstance(chegada, Mapping):
+        return []
+    vistos: list[str] = []
+    for item in _lista_valores_ligacao(chegada.get(tipo)):
+        slug = _slug_de_chave(item, classe_alvo)
+        if slug and slug not in vistos:
+            vistos.append(slug)
+    return vistos
+
+
+@dataclass
+class _EstadoYaml:
+    fichas: list[dict[str, Any]] = field(default_factory=list)
+    atual: dict[str, Any] | None = None
+    bloco: str = ""
+    lig_atual: str = ""
+
+
+def _aplicar_linha_ligacao_yaml(s: str, est: _EstadoYaml) -> None:
+    if est.atual is None:
+        return
+    ligs = est.atual.setdefault("ligacoes", {})
+    if s.startswith("- ") and est.lig_atual:
+        val = s[2:].strip().strip("\"'")
+        if val:
+            ligs.setdefault(est.lig_atual, []).append(val)
+    elif ":" in s:
+        k, v = (p.strip() for p in s.split(":", 1))
+        est.lig_atual = k
+        ligs[k] = v.strip("\"'") if v else []
+
+
+def _aplicar_linha_yaml(bruta: str, est: _EstadoYaml) -> None:
+    indent = len(bruta) - len(bruta.lstrip(" "))
+    s = bruta.strip()
+    if indent == 0 and s.startswith("- "):
+        est.atual = {}
+        est.fichas.append(est.atual)
+        est.bloco, est.lig_atual = "", ""
+        resto = s[2:].strip()
+        if ":" in resto:
+            k, v = (p.strip() for p in resto.split(":", 1))
+            est.atual[k] = v.strip("\"'")
+        return
+    if est.atual is None:
+        return
+    if indent == _INDENT_CAMPO_YAML and s.endswith(":"):
+        est.bloco = s[:-1].strip()
+        est.lig_atual = ""
+        est.atual.setdefault(est.bloco, {})
+    elif indent == _INDENT_CAMPO_YAML and ":" in s:
+        k, v = (p.strip() for p in s.split(":", 1))
+        est.atual[k] = v.strip("\"'")
+        est.bloco, est.lig_atual = "", ""
+    elif est.bloco == "ligacoes" and indent >= _INDENT_LIGACAO_YAML:
+        _aplicar_linha_ligacao_yaml(s, est)
+
+
+def _parsear_yaml_fichas_stdlib(yaml_txt: str) -> list[dict[str, Any]]:
+    est = _EstadoYaml()
+    for bruta in (yaml_txt or "").splitlines():
+        if bruta.strip() and not bruta.lstrip().startswith("#"):
+            _aplicar_linha_yaml(bruta, est)
+    return est.fichas
+
+
+def _parsear_yaml_fichas(yaml_txt: str) -> tuple[list[dict[str, Any]], str | None]:
+    if not (yaml_txt or "").strip():
+        return [], None
+    try:
+        import yaml
+    except ImportError:
+        return _parsear_yaml_fichas_stdlib(yaml_txt), None
+    try:
+        carregado = yaml.safe_load(yaml_txt) or []
+    except yaml.YAMLError as exc:
+        return [], _primeira_linha(str(exc))
+    if isinstance(carregado, Mapping):
+        carregado = carregado.get("fichas") or carregado.get("classes") or []
+    if not isinstance(carregado, list):
+        return [], "lote de fichas fora do formato de lista"
+    return [dict(item) for item in carregado if isinstance(item, Mapping)], None
+
+
+def _abrir_cliente_leitor() -> Any:
+    from .leitor import ClienteLeitor
+
+    return ClienteLeitor()
+
+
+def _contexto_leitor() -> Any:
+    from .leitor import ContextoChamada
+
+    return ContextoChamada(
+        sujeito=(os.environ.get("PF_CADEIRA") or os.environ.get("PF_SUJEITO") or "expediente").strip(),
+        sessao_id=(os.environ.get("PF_SESSAO") or os.environ.get("PF_SESSAO_ID") or "").strip() or None,
+        ordem_id=(os.environ.get("PF_ORDEM_ID") or "").strip() or None,
+        verbo="busca",
+        origem_autenticada="nomes-casa",
+        origem_declarada="nomes-casa",
+        prazo_ms=_PRAZO_LEITOR_MS,
+    )
+
+
+def _ler_fichas_classe(leitor: Any, classe: str) -> tuple[list[dict[str, Any]], str | None]:
+    from .leitor import ErroClienteLeitor
+
+    ctx = _contexto_leitor()
+    try:
+        if hasattr(leitor, "ler_fichas_da_classe"):
+            resp = leitor.ler_fichas_da_classe(ctx, classe)
+        else:
+            resp = leitor.enviar_pedido(ctx, "ler_fichas_da_classe", {"classe": classe})
+    except ErroClienteLeitor as exc:
+        detalhe = exc.recusa.cura or exc.recusa.codigo or str(exc)
+        return [], _primeira_linha(detalhe)
+    except OSError as exc:
+        return [], _primeira_linha(str(exc))
+
+    if not isinstance(resp, Mapping):
+        return [], "resposta ilegível"
+    if resp.get("ok") is False:
+        rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
+        detalhe = str(rec.get("cura") or rec.get("codigo") or "recusa")
+        return [], _primeira_linha(detalhe)
+
+    corpo = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else resp
+    return _parsear_yaml_fichas(str(corpo.get("yaml") or ""))
 
 
 @dataclass(frozen=True)
@@ -72,50 +250,188 @@ class CadeiraDeclarada:
         }
 
 
-def _registrar_linha_persona(
-    s: str,
-    gerencias_bloco: list[str],
-    cadeira_atual: str | None,
-    nomes_por_cad: dict[str, tuple[str, ...]],
-    chapeus_por_cad: dict[str, dict[str, tuple[str, ...]]],
-) -> str | None:
-    m_ger = _RE_GERENCIA.match(s)
-    if m_ger:
-        ch_slug = m_ger.group(1)
-        if cadeira_atual:
-            chapeus_por_cad.setdefault(cadeira_atual, {}).setdefault(ch_slug, ())
-        else:
-            gerencias_bloco.append(ch_slug)
-        return cadeira_atual
-    m_cad = _RE_NOME_CADEIRA.match(s)
-    if m_cad:
-        nova_cad = m_cad.group(1)
-        nomes_por_cad[nova_cad] = _extrair_nomes(m_cad.group(2))
-        mapa_ch = chapeus_por_cad.setdefault(nova_cad, {})
-        for g in gerencias_bloco:
-            mapa_ch.setdefault(g, ())
-        gerencias_bloco.clear()
-        return nova_cad
-    m_ch = _RE_NOME_CHAPEU.match(s)
-    if m_ch and cadeira_atual:
-        chapeus_por_cad.setdefault(cadeira_atual, {})[m_ch.group(1)] = _extrair_nomes(m_ch.group(2))
-    return cadeira_atual
+def _slug_gerencia(linha: str, *, na_secao_gerencias: bool) -> str | None:
+    m_traco = _RE_GERENCIA_TRACO.match(linha)
+    if m_traco:
+        return m_traco.group(1)
+    if na_secao_gerencias:
+        m_molde = _RE_GERENCIA_MOLDE.match(linha)
+        if m_molde:
+            return m_molde.group(1)
+    return None
 
 
-def _parsear_bloco_persona(
-    bloco: str,
-) -> tuple[dict[str, tuple[str, ...]], dict[str, dict[str, tuple[str, ...]]]]:
-    gerencias_bloco: list[str] = []
+def _classificar_secao(titulo: str) -> str:
+    norm = _sem_acento_espaco(titulo)
+    if norm == "gerencias":
+        return "gerencias"
+    if norm == "nomes":
+        return "nomes"
+    return "outra"
+
+
+@dataclass
+class _EstadoBlocoCadeira:
     cadeira_atual: str | None = None
-    nomes_por_cad: dict[str, tuple[str, ...]] = {}
-    chapeus_por_cad: dict[str, dict[str, tuple[str, ...]]] = {}
+    secao: str | None = None
+    gerencias_bloco: list[str] = field(default_factory=list)
+    nomes_por_cad: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    chapeus_por_cad: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
+
+
+def _registrar_linha_cadeira(s: str, est: _EstadoBlocoCadeira) -> None:
+    if est.secao in ("gerencias", None):
+        ch_slug = _slug_gerencia(s, na_secao_gerencias=(est.secao == "gerencias"))
+        if ch_slug:
+            if est.cadeira_atual:
+                est.chapeus_por_cad.setdefault(est.cadeira_atual, {}).setdefault(ch_slug, ())
+            else:
+                est.gerencias_bloco.append(ch_slug)
+            return
+    if est.secao in ("nomes", None):
+        m_cad = _RE_NOME_CADEIRA.match(s)
+        if m_cad:
+            nova_cad = m_cad.group(1)
+            est.nomes_por_cad[nova_cad] = _extrair_nomes(m_cad.group(2))
+            mapa_ch = est.chapeus_por_cad.setdefault(nova_cad, {})
+            for g in est.gerencias_bloco:
+                mapa_ch.setdefault(g, ())
+            est.gerencias_bloco.clear()
+            est.cadeira_atual = nova_cad
+            return
+        m_ch = _RE_NOME_CHAPEU.match(s)
+        if m_ch and est.cadeira_atual:
+            est.chapeus_por_cad.setdefault(est.cadeira_atual, {})[m_ch.group(1)] = _extrair_nomes(m_ch.group(2))
+
+
+def _parsear_bloco_cadeira(
+    bloco: str, *, slug_padrao: str | None = None
+) -> tuple[dict[str, tuple[str, ...]], dict[str, dict[str, tuple[str, ...]]]]:
+    est = _EstadoBlocoCadeira(cadeira_atual=slug_padrao)
+    if slug_padrao:
+        est.nomes_por_cad.setdefault(slug_padrao, ())
+        est.chapeus_por_cad.setdefault(slug_padrao, {})
     for linha in bloco.splitlines():
         s = linha.strip()
-        if s:
-            cadeira_atual = _registrar_linha_persona(
-                s, gerencias_bloco, cadeira_atual, nomes_por_cad, chapeus_por_cad
-            )
-    return nomes_por_cad, chapeus_por_cad
+        if not s:
+            continue
+        m_sec = _RE_SECAO_H2.match(s)
+        if m_sec:
+            est.secao = _classificar_secao(m_sec.group(1))
+            continue
+        _registrar_linha_cadeira(s, est)
+    if slug_padrao and est.gerencias_bloco:
+        mapa_ch = est.chapeus_por_cad.setdefault(slug_padrao, {})
+        for g in est.gerencias_bloco:
+            mapa_ch.setdefault(g, ())
+    return est.nomes_por_cad, est.chapeus_por_cad
+
+
+def _extrair_competencias_persona(texto: str) -> tuple[str, ...]:
+    em_comp = False
+    achados: list[str] = []
+    for linha in (texto or "").splitlines():
+        s = linha.strip()
+        if not s:
+            continue
+        m_sec = _RE_SECAO_H2.match(s)
+        if m_sec:
+            em_comp = _sem_acento_espaco(m_sec.group(1)) == "competencias"
+            continue
+        if not em_comp:
+            continue
+        cand = re.sub(r"^[-*]\s+", "", s).strip()
+        cand = re.split(r"[\s—\-–:(]+", cand, maxsplit=1)[0].strip("*` ")
+        cand = _slug_de_chave(cand, "chapeu")
+        if cand and cand != "nenhum" and _RE_SLUG.match(cand) and cand not in achados:
+            achados.append(cand)
+    return tuple(achados)
+
+
+def _ler_competencias_arquivo(base: Path, persona_slug: str, avisos: list[str]) -> tuple[str, ...]:
+    arq = base / "instancias" / "persona" / f"{persona_slug}.md"
+    try:
+        texto = arq.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ()
+    except (OSError, UnicodeDecodeError) as exc:
+        avisos.append(f"arquivo de persona ilegível ({arq.name}): {_primeira_linha(str(exc))}")
+        return ()
+    return _extrair_competencias_persona(texto)
+
+
+def _acrescentar_chapeus_cadeira(
+    cadeiras: dict[str, CadeiraDeclarada], cad_slug: str, novos: list[str] | tuple[str, ...]
+) -> None:
+    if not novos or cad_slug not in cadeiras:
+        return
+    decl = cadeiras[cad_slug]
+    chapeus = dict(decl.chapeus)
+    for ch_slug in novos:
+        chapeus.setdefault(ch_slug, ())
+    cadeiras[cad_slug] = CadeiraDeclarada(
+        slug=decl.slug, nomes=decl.nomes, chapeus=chapeus, apelidos_chapeu=dict(decl.apelidos_chapeu)
+    )
+
+
+def _aplicar_fichas_cadeira(
+    fichas_cad: list[dict[str, Any]], cadeiras: dict[str, CadeiraDeclarada]
+) -> dict[str, str]:
+    chegada_persona: dict[str, str] = {}
+    for ficha in fichas_cad:
+        cad_slug = _slug_de_chave(str(ficha.get("chave") or ""), "cadeira")
+        if cad_slug not in cadeiras:
+            continue
+        _acrescentar_chapeus_cadeira(cadeiras, cad_slug, _alvos_ligacao(ficha, "requer", classe_alvo="chapeu"))
+        sentadas = _alvos_ligacao_chegada(ficha, "senta-em", classe_alvo="persona")
+        if sentadas:
+            chegada_persona[cad_slug] = sentadas[0]
+    return chegada_persona
+
+
+def _mapear_personas_sentadas(
+    fichas_per: list[dict[str, Any]],
+    cadeiras: Mapping[str, CadeiraDeclarada],
+    chegada_persona: Mapping[str, str],
+) -> dict[str, tuple[str, list[str]]]:
+    persona_por_cadeira: dict[str, tuple[str, list[str]]] = {}
+    for ficha in fichas_per:
+        alvos_cad = _alvos_ligacao(ficha, "senta-em", classe_alvo="cadeira")
+        if not alvos_cad:
+            continue
+        cad_slug = alvos_cad[0]
+        if cad_slug not in cadeiras or cad_slug in persona_por_cadeira:
+            continue
+        per_slug = _slug_de_chave(str(ficha.get("chave") or ""), "persona")
+        dominados = _alvos_ligacao(ficha, "domina", classe_alvo="chapeu")
+        persona_por_cadeira[cad_slug] = (per_slug, dominados)
+    for cad_slug, per_slug in chegada_persona.items():
+        if cad_slug in cadeiras and cad_slug not in persona_por_cadeira:
+            persona_por_cadeira[cad_slug] = (per_slug, [])
+    return persona_por_cadeira
+
+
+def _enriquecer_com_fichas_leitor(
+    base: Path,
+    cadeiras: dict[str, CadeiraDeclarada],
+    avisos: list[str],
+) -> None:
+    leitor = _abrir_cliente_leitor()
+    fichas_cad, erro_cad = _ler_fichas_classe(leitor, "cadeira")
+    if erro_cad is not None:
+        avisos.append(f"leitor único indisponível: {erro_cad}")
+        return
+    chegada_persona = _aplicar_fichas_cadeira(fichas_cad, cadeiras)
+
+    fichas_per, erro_per = _ler_fichas_classe(leitor, "persona")
+    if erro_per is not None:
+        avisos.append(f"leitor único indisponível: {erro_per}")
+        return
+
+    persona_por_cadeira = _mapear_personas_sentadas(fichas_per, cadeiras, chegada_persona)
+    for cad_slug, (per_slug, dominados) in persona_por_cadeira.items():
+        _acrescentar_chapeus_cadeira(cadeiras, cad_slug, dominados)
+        _acrescentar_chapeus_cadeira(cadeiras, cad_slug, _ler_competencias_arquivo(base, per_slug, avisos))
 
 
 def _extrair_apelidos_chapeu(ch_arq: Path, apelidos: dict[str, str]) -> None:
@@ -131,9 +447,28 @@ def _extrair_apelidos_chapeu(ch_arq: Path, apelidos: dict[str, str]) -> None:
             apelidos.setdefault(chave, ch_slug)
 
 
+def _mesclar_cadeiras(
+    destino: dict[str, CadeiraDeclarada],
+    nomes_por_cad: Mapping[str, tuple[str, ...]],
+    chapeus_por_cad: Mapping[str, Mapping[str, tuple[str, ...]]],
+) -> None:
+    for cad_slug, nomes in nomes_por_cad.items():
+        anterior = destino.get(cad_slug)
+        ch_merged = dict(anterior.chapeus) if anterior else {}
+        for ch_s, ch_n in chapeus_por_cad.get(cad_slug, {}).items():
+            ch_merged[ch_s] = ch_n or ch_merged.get(ch_s, ())
+        destino[cad_slug] = CadeiraDeclarada(
+            slug=cad_slug,
+            nomes=nomes or (anterior.nomes if anterior else ()),
+            chapeus=ch_merged,
+            apelidos_chapeu=dict(anterior.apelidos_chapeu) if anterior else {},
+        )
+
+
 @dataclass(frozen=True)
 class SecaoDasCadeiras:
     cadeiras: dict[str, CadeiraDeclarada] = field(default_factory=dict)
+    avisos: tuple[str, ...] = ()
 
     def formatar_lista(self) -> str:
         return "\n".join(c.formatar_linha() for _, c in sorted(self.cadeiras.items()))
@@ -146,25 +481,29 @@ class SecaoDasCadeiras:
         blocos = re.split(r"(?m)(?=^#\s+\S)", texto or "") or [texto or ""]
         cadeiras: dict[str, CadeiraDeclarada] = {}
         for bloco in blocos:
-            nomes_por_cad, chapeus_por_cad = _parsear_bloco_persona(bloco)
-            for cad_slug, nomes in nomes_por_cad.items():
-                anterior = cadeiras.get(cad_slug)
-                ch_merged = dict(anterior.chapeus) if anterior else {}
-                for ch_s, ch_n in chapeus_por_cad.get(cad_slug, {}).items():
-                    ch_merged[ch_s] = ch_n or ch_merged.get(ch_s, ())
-                cadeiras[cad_slug] = CadeiraDeclarada(
-                    slug=cad_slug,
-                    nomes=nomes or (anterior.nomes if anterior else ()),
-                    chapeus=ch_merged,
-                    apelidos_chapeu=dict(anterior.apelidos_chapeu) if anterior else {},
-                )
+            nomes_por_cad, chapeus_por_cad = _parsear_bloco_cadeira(bloco)
+            _mesclar_cadeiras(cadeiras, nomes_por_cad, chapeus_por_cad)
         return cls(cadeiras=cadeiras)
 
     @classmethod
     def de_pasta(cls, base: Path, abertura_dir: Path | None = None) -> SecaoDasCadeiras:
-        pasta_personas = base / "instancias" / "persona"
-        textos = [arq.read_text(encoding="utf-8") for arq in sorted(pasta_personas.glob("*.md"))]
-        secao = cls.de_texto("\n\n".join(textos))
+        pasta_cadeiras = base / "instancias" / "cadeira"
+        if not pasta_cadeiras.is_dir():
+            vazia = cls()
+            return vazia.com_abertura_dir(abertura_dir) if abertura_dir else vazia
+        cadeiras: dict[str, CadeiraDeclarada] = {}
+        avisos: list[str] = []
+        for arq in sorted(pasta_cadeiras.glob("*.md")):
+            try:
+                texto = arq.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                avisos.append(f"arquivo de cadeira ilegível ({arq.name}): {_primeira_linha(str(exc))}")
+                continue
+            nomes_por_cad, chapeus_por_cad = _parsear_bloco_cadeira(texto, slug_padrao=arq.stem)
+            _mesclar_cadeiras(cadeiras, nomes_por_cad, chapeus_por_cad)
+        if cadeiras:
+            _enriquecer_com_fichas_leitor(base, cadeiras, avisos)
+        secao = cls(cadeiras=cadeiras, avisos=tuple(avisos))
         return secao.com_abertura_dir(abertura_dir) if abertura_dir else secao
 
     def com_abertura_dir(self, abertura_dir: Path) -> SecaoDasCadeiras:
@@ -187,7 +526,7 @@ class SecaoDasCadeiras:
                 chapeus=chapeus,
                 apelidos_chapeu=apelidos,
             )
-        return SecaoDasCadeiras(cadeiras=novas)
+        return SecaoDasCadeiras(cadeiras=novas, avisos=self.avisos)
 
 
 @dataclass(frozen=True)

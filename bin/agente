@@ -657,14 +657,14 @@ def _bin() -> Path:
 
 
 def _chapeus_da_cadeira(cadeira: str) -> list[str]:
-    """Lista os slugs de chapéu da cadeira pela casa nova (lib/abertura)."""
+    """Lista os slugs de chapéu da cadeira pelas fichas de cadeira e persona sentada."""
     morada = os.environ.get("PF_ABERTURA_DIR")
     if morada:
         base_f = Path(morada) / "current" / "abertura" / cadeira
         if base_f.is_dir():
             return sorted(p.name for p in base_f.iterdir() if p.is_dir() and (p / "chapeu.md").is_file())
     casa = Path(os.environ.get("PF_CASA_RAIZ") or str(raizes.release() / "casa"))
-    if (casa / "instancias" / "persona").is_dir():
+    if (casa / "instancias" / "cadeira").is_dir():
         try:
             from cliente_io.nomes_casa import SecaoDasCadeiras  # noqa: PLC0415
             secao = SecaoDasCadeiras.de_pasta(casa)
