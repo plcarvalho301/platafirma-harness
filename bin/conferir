@@ -4,7 +4,7 @@
 # dono: ti
 # classe: C
 # use para: SEMPRE ANTES de agir sobre algo da casa e ANTES de dizer que algo dela não existe, «existe o verbo X?», «tem skill de Y?»; a régua da bancada; «o que está no ar bate com o declarado?», em serviço, verbo, skill, jobs, acervo e release
-# atos: existe (leitura, operacao), repo (leitura, operacao), commit (leitura, operacao), arranque (leitura, operacao), verbo (leitura, operacao), servico (leitura, operacao), skill (leitura, operacao), procedencia (leitura, operacao), superficie (leitura, operacao), front (leitura, operacao), ferramental (leitura, operacao), pdp (leitura, operacao), alcance (leitura, operacao), vocabulario (leitura, operacao), diagrama (leitura, operacao), card (leitura, operacao), jobs (leitura, operacao), unit (leitura, operacao), acervo (leitura, operacao), dependencias (leitura, operacao), sessao-orfa (leitura, operacao), copia (leitura, operacao), ontologia (leitura, operacao)
+# atos: existe (leitura, operacao), repo (leitura, operacao), commit (leitura, operacao), arranque (leitura, operacao), verbo (leitura, operacao), servico (leitura, operacao), skill (leitura, operacao), procedencia (leitura, operacao), superficie (leitura, operacao), front (leitura, operacao), ferramental (leitura, operacao), pdp (leitura, operacao), alcance (leitura, operacao), vocabulario (leitura, operacao), diagrama (leitura, operacao), card (leitura, operacao), jobs (leitura, operacao), unit (leitura, operacao), acervo (leitura, operacao), dependencias (leitura, operacao), sessao-orfa (leitura, operacao), copia (leitura, operacao), ontologia (leitura, operacao), conduta (leitura, operacao)
 # forma: predicado
 # le: existe=repo,rastreador,arquivo-local
 # le: repo=repo
@@ -29,6 +29,7 @@
 # le: sessao-orfa=release,acervo.casa
 # le: copia=release,acervo.casa
 # le: ontologia=release
+# le: conduta=release,acervo.casa
 # escreve: existe=nada
 # escreve: repo=nada
 # escreve: commit=nada
@@ -52,6 +53,7 @@
 # escreve: sessao-orfa=nada
 # escreve: copia=nada
 # escreve: ontologia=nada
+# escreve: conduta=nada
 # ambiente: PF_BIN_DIR[=$HOME/AI/bin] porta · PF_SESSAO porta (lida, chave do aviso de deprecado)
 # depende: python3 · release (classes do servido) · a implementacao em bin/_release/conferir/conferir.py
 # substitui: nada (despachante)
@@ -104,7 +106,7 @@ ajuda_atender_se_pedida conferir "$@"
 
 classe="$1"
 
-if [ "$classe" = "ontologia" ]; then
+if [ "$classe" = "ontologia" ] || [ "$classe" = "conduta" ]; then
   PY_CONFERIR="${PLATAFIRMA_RELEASE:-/opt/platafirma/current}/venv/harness/bin/python"
   [ -x "$PY_CONFERIR" ] || PY_CONFERIR="python3"
   exec env PYTHONPATH="$AQUI${PYTHONPATH:+:$PYTHONPATH}" "$PY_CONFERIR" -m _conferir "$@"

@@ -1,5 +1,5 @@
 verbo: conferir
-resumo: confere o servido contra o declarado em verbos, serviços, skills, acervo e ontologia
+resumo: confere o servido contra o declarado em verbos, serviços, skills, acervo, ontologia e conduta
 
 operacoes:
   - nome: existe
@@ -255,6 +255,18 @@ operacoes:
         resumo: emite o relatório de ontologia em JSON
     exemplo: "conferir ontologia verbo"
 
+  - nome: conduta
+    ato_catalogo: verificar
+    escrita: false
+    resumo: confere chaves da cultura única e completude das paradas fichadas (acusatório, sem barrar promoção)
+    uso:
+      - "conferir conduta [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite o relatório de conduta em JSON
+    exemplo: "conferir conduta"
+
 exemplos:
+  - "conferir conduta"
   - "conferir ontologia verbo"
   - "conferir existe verbo:release"
