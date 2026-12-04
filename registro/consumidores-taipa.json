@@ -1,50 +1,83 @@
 {
-  "esquema": "consumidores-taipa/1",
+  "esquema": "consumidores-taipa/2",
   "consumidores": [
     {
       "id": "platafirma-ui/app/rastreador/Dockerfile",
       "repositorio": "platafirma-ui",
-      "dockerfile": "app/rastreador/Dockerfile"
+      "dockerfile": "app/rastreador/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "dockerfile",
+      "origem": "https://tarefas.platafirma.org"
     },
     {
       "id": "platafirma-ui/app/face-motor/Dockerfile",
       "repositorio": "platafirma-ui",
-      "dockerfile": "app/face-motor/Dockerfile"
+      "dockerfile": "app/face-motor/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "dockerfile",
+      "origem": "https://controle.platafirma.org"
     },
     {
       "id": "platafirma-ui/app/marcacao/Dockerfile",
       "repositorio": "platafirma-ui",
-      "dockerfile": "app/marcacao/Dockerfile"
+      "dockerfile": "app/marcacao/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "dockerfile",
+      "origem": "https://casa.platafirma.org"
     },
     {
       "id": "platafirma-conhecimento/acervo-api/Dockerfile",
       "repositorio": "platafirma-conhecimento",
-      "dockerfile": "acervo-api/Dockerfile"
+      "dockerfile": "acervo-api/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "lugar-unico",
+      "origem": null,
+      "stack": "acervo-api",
+      "servico": "acervo-api"
     },
     {
       "id": "platafirma-conhecimento/casa-site/Dockerfile",
       "repositorio": "platafirma-conhecimento",
-      "dockerfile": "casa-site/Dockerfile"
+      "dockerfile": "casa-site/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "dockerfile",
+      "origem": "https://casa.platafirma.org"
     },
     {
       "id": "platafirma-conhecimento/wiki/Dockerfile",
       "repositorio": "platafirma-conhecimento",
-      "dockerfile": "wiki/Dockerfile"
+      "dockerfile": "wiki/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "lugar-unico",
+      "origem": "https://wiki.platafirma.org",
+      "stack": "conhecimento",
+      "servico": "mediawiki"
     },
     {
       "id": "platafirma-core/landing/Dockerfile",
       "repositorio": "platafirma-core",
-      "dockerfile": "landing/Dockerfile"
+      "dockerfile": "landing/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "dockerfile",
+      "origem": "https://platafirma.org"
     },
     {
       "id": "platafirma-core/keycloak/Dockerfile",
       "repositorio": "platafirma-core",
-      "dockerfile": "keycloak/Dockerfile"
+      "dockerfile": "keycloak/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "lugar-unico",
+      "origem": "https://auth.platafirma.org",
+      "stack": "core",
+      "servico": "keycloak"
     },
     {
       "id": "platafirma-harness/controle/Dockerfile",
       "repositorio": "platafirma-harness",
-      "dockerfile": "controle/Dockerfile"
+      "dockerfile": "controle/Dockerfile",
+      "modo": "copia",
+      "fonte_copia": "dockerfile",
+      "origem": "https://harness.platafirma.org"
     }
   ]
 }
