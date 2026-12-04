@@ -262,3 +262,7 @@ def main(argv: list[str]) -> int:
             return EXIT_USO
         anterior = Path(resto[1])
     return garantir(arvore, anterior)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
