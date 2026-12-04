@@ -570,27 +570,38 @@ class SondasHost:
             )
         return _parse_list_units_saida(out)
 
-    def _consultar_unit_systemctl(
-        self, unidade: str, env_sd: Mapping[str, str], timeout_s: float
-    ) -> dict[str, Any] | None:
-        props_arg = f"--property={','.join(_PROPS_SYSTEMD)}"
-        for escopo, base_cmd in (
-            ("user", ["systemctl", "--user", "show", unidade, props_arg]),
-            ("system", ["systemctl", "show", unidade, props_arg]),
-        ):
+    def _consultar_systemctl_escopos(
+        self,
+        args: Sequence[str],
+        env_sd: Mapping[str, str],
+        timeout_s: float,
+        parse: Callable[[str, str], Any],
+    ) -> Any:
+        for escopo, prefixo in (("user", ["systemctl", "--user"]), ("system", ["systemctl"])):
             try:
-                rc, out, _ = self._executor_cmd(base_cmd, env_sd, timeout_s)
+                rc, out, _ = self._executor_cmd([*prefixo, *args], env_sd, timeout_s)
             except Recusa:
                 if escopo == "user":
                     continue
                 raise
             if rc != 0 or not out.strip():
                 continue
+            achado = parse(escopo, out)
+            if achado is not None:
+                return achado
+        return None
+
+    def _consultar_unit_systemctl(
+        self, unidade: str, env_sd: Mapping[str, str], timeout_s: float
+    ) -> dict[str, Any] | None:
+        props_arg = f"--property={','.join(_PROPS_SYSTEMD)}"
+
+        def _parse_show(escopo: str, out: str) -> dict[str, Any] | None:
             props = _parse_systemctl_show(out)
             load = props.get("LoadState", "")
             active = props.get("ActiveState", "")
             if load in ("", "not-found") and active in ("", "inactive"):
-                continue
+                return None
             return {
                 "unidade": props.get("Id") or unidade,
                 "escopo": escopo,
@@ -603,7 +614,74 @@ class SondasHost:
                 "main_pid": props.get("MainPID", ""),
                 "unit_file_state": props.get("UnitFileState", ""),
             }
-        return None
+
+        return self._consultar_systemctl_escopos(
+            ["show", unidade, props_arg], env_sd, timeout_s, _parse_show
+        )
+
+    def _consultar_unit_file_systemctl(
+        self, unidade: str, env_sd: Mapping[str, str], timeout_s: float
+    ) -> tuple[str, str] | None:
+        def _parse_unit_files(escopo: str, out: str) -> tuple[str, str] | None:
+            for linha in out.splitlines():
+                partes = linha.split()
+                if len(partes) >= _MIN_PARTES_SERVICO and partes[0] == unidade:
+                    return escopo, partes[1]
+            return None
+
+        return self._consultar_systemctl_escopos(
+            ["list-unit-files", "--no-pager", "--no-legend", "--plain", unidade],
+            env_sd,
+            timeout_s,
+            _parse_unit_files,
+        )
+
+    def _consultar_unit_template_systemctl(
+        self, unidade: str, env_sd: Mapping[str, str], timeout_s: float
+    ) -> dict[str, Any] | None:
+        unit_file = self._consultar_unit_file_systemctl(unidade, env_sd, timeout_s)
+        unidade_soquete = f"{unidade.removesuffix('@.service')}.socket"
+        dados_soquete = self._consultar_unit_systemctl(unidade_soquete, env_sd, timeout_s)
+        if unit_file is None and dados_soquete is None:
+            return None
+        if unit_file is None or unit_file[1] in {"masked", "masked-runtime", "bad"}:
+            return {
+                "unidade": unidade,
+                "unidade_soquete": unidade_soquete,
+                "template": True,
+                "escopo": (dados_soquete or {}).get("escopo") or (unit_file[0] if unit_file else "system"),
+                "load_state": "masked" if unit_file is not None else "not-found",
+                "active_state": "inactive",
+                "sub_state": "dead",
+                "ativo": False,
+                "unit_file_state": unit_file[1] if unit_file is not None else "not-found",
+            }
+        if dados_soquete is None:
+            return {
+                "unidade": unidade,
+                "unidade_soquete": unidade_soquete,
+                "template": True,
+                "escopo": unit_file[0],
+                "load_state": "loaded",
+                "active_state": "inactive",
+                "sub_state": "dead",
+                "ativo": False,
+                "unit_file_state": unit_file[1],
+            }
+        return {
+            "unidade": unidade,
+            "unidade_soquete": dados_soquete.get("unidade") or unidade_soquete,
+            "template": True,
+            "escopo": dados_soquete.get("escopo") or unit_file[0],
+            "load_state": dados_soquete.get("load_state", "loaded"),
+            "active_state": dados_soquete.get("active_state", ""),
+            "sub_state": dados_soquete.get("sub_state", ""),
+            "ativo": bool(dados_soquete.get("ativo")),
+            "fragment_path": dados_soquete.get("fragment_path", ""),
+            "exec_start": dados_soquete.get("exec_start", ""),
+            "main_pid": dados_soquete.get("main_pid", ""),
+            "unit_file_state": unit_file[1],
+        }
 
     def inspecionar_unit(
         self,
@@ -618,7 +696,10 @@ class SondasHost:
             unidade = f"{unidade}.service"
         env_sd = derivar_ambiente_systemd(self._env, uid=self._uid)
         timeout_s = max(0.5, prazo_ms / 1000.0)
-        achado = self._consultar_unit_systemctl(unidade, env_sd, timeout_s)
+        if unidade.endswith("@.service"):
+            achado = self._consultar_unit_template_systemctl(unidade, env_sd, timeout_s)
+        else:
+            achado = self._consultar_unit_systemctl(unidade, env_sd, timeout_s)
 
         sock_alvo = soquete or self._daemons_soquete.get(unidade)
         if not sock_alvo:
