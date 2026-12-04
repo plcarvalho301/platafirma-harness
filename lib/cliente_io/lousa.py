@@ -1,12 +1,16 @@
-"""lousa.py — cliente único stdlib puro da lousa em três seções no Valkey msg-mem (#4515, #4632).
+"""lousa.py — cliente único stdlib puro da lousa e do estado da sessão no Valkey (#4515, #4632, dt-1752).
 
-Unifica leitura e escrita das três seções da lousa (regras 4596.r41, 4596.r43, 4596.r45 e 4596.r46):
-  - `roteiro` (`lousa:{<sessao_id>}:roteiro`, STRING JSON, EX 48 h): peças resolvidas e revisão monotônica;
-  - `sessao` (`lousa:{<sessao_id>}:sessao`, STRING JSON, EX 48 h + `sessao:<sessao_id>` HASH EX 48 h):
-    foco ativo, pilha de processos (teto 3), leituras, alças, cursores e contadores em tokens;
+Unifica leitura e escrita do estado da sessão e da lousa (regras 4596.r41, 4596.r43, 4596.r45 e 4596.r46):
+  - `vinculo` (`sessao:{<sessao_id>}:vinculo`, HASH, EX 48 h): cadeira, superfície, ordem e metadados;
+  - `roteiro` (`sessao:{<sessao_id>}:roteiro`, HASH, EX 48 h): peças resolvidas, revisão monotônica e deltas;
+  - `chapeu`  (`sessao:{<sessao_id>}:chapeu`, STRING JSON, EX 48 h): cópia do chapéu vestido para a busca;
+  - `estado`  (`sessao:{<sessao_id>}:estado`, HASH, EX 48 h): foco, pilha de processos (teto 3), leituras,
+    alças, cursores e contadores em tokens;
   - `trabalho` (`lousa:trabalho:{<cadeira>}`, HASH sem EXPIRE): itens contínuos com versão otimista,
     afirmações por substituição (`atualiza`, `corrige`, `retrata`) e limpeza semanal de quinta para sexta
     para itens sem card ativo.
+
+Nenhuma chave de sessão nasce sob o prefixo `lousa:`.
 """
 from __future__ import annotations
 
@@ -37,8 +41,30 @@ from tokenizador import MedicaoTokens, medir_tokens
 
 if __package__:
     from .escritor_borda import gerar_uuidv7
+    from .sessao_valkey import (
+        chave_chapeu_sessao,
+        chave_estado_sessao,
+        chave_roteiro_sessao,
+        chave_vinculo_sessao,
+        chaves_sessao_canonicas,
+        chaves_sessao_limpeza,
+    )
+    from .sessao_valkey import (
+        chave_sessao as chave_sessao_legada,
+    )
 else:
     from cliente_io.escritor_borda import gerar_uuidv7
+    from cliente_io.sessao_valkey import (
+        chave_chapeu_sessao,
+        chave_estado_sessao,
+        chave_roteiro_sessao,
+        chave_vinculo_sessao,
+        chaves_sessao_canonicas,
+        chaves_sessao_limpeza,
+    )
+    from cliente_io.sessao_valkey import (
+        chave_sessao as chave_sessao_legada,
+    )
 
 PRAZO_SESSAO_S = 172_800  # 48 horas (regras 4596.r45 e 4596.r52)
 PRAZO_S = PRAZO_SESSAO_S
@@ -245,37 +271,18 @@ def _contem_caminho_proibido(valor: str) -> bool:
     return valor.startswith("platafirma-")
 
 
-def chave_da_sessao(sessao_id: str) -> str:
-    """Chave principal de existência da sessão na memória de trabalho."""
-    return f"sessao:{sessao_id}"
-
-
-def chave_roteiro(sessao_id: str) -> str:
-    """Chave da seção `roteiro` isolada por sessão na lousa."""
-    return f"lousa:{{{sessao_id}}}:roteiro"
-
-
-def chave_secao_sessao(sessao_id: str) -> str:
-    """Chave da seção `sessao` isolada por sessão na lousa."""
-    return f"lousa:{{{sessao_id}}}:sessao"
-
-
-def chave_chapeu_sessao(sessao_id: str) -> str:
-    """Chave da parte `chapeu` no estado da sessão viva (fora do prefixo `lousa:`)."""
-    return f"sessao:{{{sessao_id}}}:chapeu"
+chave_da_sessao = chave_vinculo_sessao
+chave_roteiro = chave_roteiro_sessao
+chave_secao_sessao = chave_estado_sessao
+_chaves_para_limpar_sessao = chaves_sessao_limpeza
 
 
 def _chaves_legadas_da_sessao(sessao_id: str) -> tuple[str, ...]:
-    return tuple(chave(sessao_id, ent) for ent in _ENTIDADES_LEGADAS_LIMPEZA)
-
-
-def _chaves_para_limpar_sessao(sessao_id: str) -> tuple[str, ...]:
     return (
-        chave_da_sessao(sessao_id),
-        chave_roteiro(sessao_id),
-        chave_secao_sessao(sessao_id),
-        chave_chapeu_sessao(sessao_id),
-        *_chaves_legadas_da_sessao(sessao_id),
+        chave_sessao_legada(sessao_id),
+        chave(sessao_id, "roteiro"),
+        chave(sessao_id, "sessao"),
+        *(chave(sessao_id, ent) for ent in _ENTIDADES_LEGADAS_LIMPEZA),
     )
 
 
@@ -350,7 +357,81 @@ def _serializar_campos_hash(mapa: Mapping[str, Any]) -> list[str]:
     return pares
 
 
-def _decodificar_hash_mapa(plano: Any) -> dict[str, Any]:
+def _serializar_secao_hash(mapa: Mapping[str, Any]) -> list[str]:
+    pares: list[str] = []
+    for k, v in mapa.items():
+        nome = str(k)
+        if nome == "revisao":
+            pares.extend((nome, str(int(v))))
+        else:
+            pares.extend((nome, json.dumps(v, ensure_ascii=False)))
+    return pares
+
+
+def _decodificar_valor_hash(campo: str, texto: str, *, modo_secao: bool) -> Any:
+    if modo_secao:
+        if campo == "revisao" and texto.strip().lstrip("-").isdigit():
+            return int(texto)
+        try:
+            return json.loads(texto)
+        except ValueError:
+            return texto
+    if campo == "canonizada" and texto in ("true", "false"):
+        return texto == "true"
+    if texto.startswith(("{", "[")):
+        try:
+            return json.loads(texto)
+        except ValueError:
+            return texto
+    return texto
+
+
+def _normalizar_roteiro_lido(bruto: Mapping[str, Any]) -> dict[str, Any]:
+    dados = dict(bruto)
+    if not dados.get("ultimo_delta"):
+        deltas = dados.get("deltas")
+        if isinstance(deltas, list):
+            ultimos = [d for d in deltas if isinstance(d, Mapping)]
+            if ultimos:
+                dados["ultimo_delta"] = dict(ultimos[-1])
+    if not dados.get("postura_suspensa_por"):
+        suprime = dados.get("suprime_postura")
+        if isinstance(suprime, Mapping) and suprime.get("processo"):
+            dados["postura_suspensa_por"] = str(suprime["processo"]).strip() or None
+    if not dados.get("conteudo"):
+        pecas = dados.get("pecas")
+        if isinstance(pecas, Mapping):
+            blocos = [str(v).strip() for v in pecas.values() if isinstance(v, str) and v.strip()]
+            if blocos:
+                dados["conteudo"] = "\n\n".join(blocos)
+    return dados
+
+
+def _normalizar_estado_lido(bruto: Mapping[str, Any]) -> dict[str, Any]:
+    dados = dict(bruto)
+    if not dados.get("pilha_processos") and isinstance(dados.get("pilha"), list):
+        dados["pilha_processos"] = list(dados["pilha"])
+    rev_ent = dados.get("revisao_roteiro_entregue")
+    if isinstance(rev_ent, int) and not isinstance(rev_ent, bool):
+        cursores = dict(dados.get("cursores")) if isinstance(dados.get("cursores"), Mapping) else {}
+        cursores.setdefault("revisao_roteiro_entregue", rev_ent)
+        dados["cursores"] = cursores
+    return dados
+
+
+def _campos_estado_para_hash(
+    sec: SecaoSessao, *, revisao_inicial: int | None = None
+) -> dict[str, Any]:
+    dados = sec.como_dict()
+    dados["pilha"] = list(dados["pilha_processos"])
+    if "revisao_roteiro_entregue" in sec.cursores:
+        dados["revisao_roteiro_entregue"] = sec.cursores["revisao_roteiro_entregue"]
+    if revisao_inicial is not None:
+        dados["revisao"] = revisao_inicial
+    return dados
+
+
+def _decodificar_hash_mapa(plano: Any, *, modo_secao: bool = False) -> dict[str, Any]:
     if isinstance(plano, Mapping):
         return dict(plano)
     if not isinstance(plano, list) or not plano:
@@ -359,16 +440,7 @@ def _decodificar_hash_mapa(plano: Any) -> dict[str, Any]:
     for campo, valor in zip(plano[0::2], plano[1::2], strict=False):
         k = campo.decode("utf-8", "replace") if isinstance(campo, bytes) else str(campo)
         texto = valor.decode("utf-8", "replace") if isinstance(valor, bytes) else str(valor)
-        if k == "canonizada" and texto in ("true", "false"):
-            saida[k] = texto == "true"
-            continue
-        if texto.startswith(("{", "[")):
-            try:
-                saida[k] = json.loads(texto)
-                continue
-            except ValueError:
-                pass
-        saida[k] = texto
+        saida[k] = _decodificar_valor_hash(k, texto, modo_secao=modo_secao)
     return saida
 
 
@@ -422,7 +494,7 @@ def _extrair_opcoes_afirmacao(opcoes: Mapping[str, Any]) -> tuple[bool, int | st
 
 @dataclass(frozen=True)
 class SecaoRoteiro:
-    """Seção `roteiro` isolada por sessão (`lousa:{<sessao_id>}:roteiro`, EX 48 h)."""
+    """Parte `roteiro` isolada por sessão (`sessao:{<sessao_id>}:roteiro`, EX 48 h)."""
 
     cadeira: str
     chapeu: str | None = None
@@ -547,7 +619,7 @@ class CopiaDoChapeu:
 
 @dataclass(frozen=True)
 class SecaoSessao:
-    """Seção descartável `sessao` isolada por sessão (`lousa:{<sessao_id>}:sessao`, EX 48 h)."""
+    """Parte `estado` isolada por sessão (`sessao:{<sessao_id>}:estado`, EX 48 h)."""
 
     ordem_id: str = ""
     superficie: str = ""
@@ -1645,16 +1717,30 @@ class Lousa:
             raise self._construir_tipo_incompativel(wrongtype[0], wrongtype[1])
         return respostas[1:] if senha else respostas
 
-    def _ler_sessao_base(self, sessao_id: str) -> dict[str, Any]:
-        chave_s = chave_da_sessao(sessao_id)
+    def _ler_hash_ou_json(self, chave_alvo: str, *, como_secao: bool = False) -> dict[str, Any]:
         try:
-            plano = self._manda([("HGETALL", chave_s)])[0]
-            return _decodificar_hash_mapa(plano)
+            plano = self._manda([("HGETALL", chave_alvo)])[0]
+            return _decodificar_hash_mapa(plano, modo_secao=como_secao)
         except TipoIncompativel as erro:
             if erro.tipo_encontrado != "string":
                 raise
-            bruto = self._manda([("GET", chave_s)])[0]
+            bruto = self._manda([("GET", chave_alvo)])[0]
             return _decodificar_json_mapa(bruto)
+
+    def _ler_string_legada(self, chave_alvo: str) -> dict[str, Any]:
+        if self._consultar_tipo_chave(chave_alvo) != "string":
+            return {}
+        bruto = self._manda([("GET", chave_alvo)])[0]
+        return _decodificar_json_mapa(bruto)
+
+    def _comandos_expirar_sessao(self, sessao_id: str, ttl: str) -> list[tuple[object, ...]]:
+        return [("EXPIRE", ch, ttl) for ch in chaves_sessao_canonicas(sessao_id)]
+
+    def _ler_sessao_base(self, sessao_id: str) -> dict[str, Any]:
+        vinculo = self._ler_hash_ou_json(chave_vinculo_sessao(sessao_id))
+        if vinculo:
+            return vinculo
+        return self._ler_hash_ou_json(chave_sessao_legada(sessao_id))
 
     def _gravar_sessao_base(
         self,
@@ -1664,7 +1750,7 @@ class Lousa:
         remover_campos: Iterable[str] = (),
         prazo_s: int = PRAZO_SESSAO_S,
     ) -> None:
-        chave_s = chave_da_sessao(sessao_id)
+        chave_s = chave_vinculo_sessao(sessao_id)
         pares = _serializar_campos_hash(mapa)
         comandos: list[tuple[object, ...]] = []
         if pares:
@@ -1688,6 +1774,45 @@ class Lousa:
             conv.append(("EXPIRE", chave_s, str(prazo_s)))
             self._manda(conv)
 
+    def _gravar_hash_secao(
+        self,
+        chave_alvo: str,
+        pares: list[str],
+        sessao_id: str,
+        *,
+        substituir: bool = False,
+        prazo_s: int = PRAZO_SESSAO_S,
+    ) -> None:
+        ttl = str(prazo_s)
+        comandos: list[tuple[object, ...]] = []
+        if substituir:
+            comandos.append(("DEL", chave_alvo))
+        if pares:
+            comandos.append(("HSET", chave_alvo, *pares))
+        comandos.extend(self._comandos_expirar_sessao(sessao_id, ttl))
+        try:
+            self._manda(comandos)
+        except TipoIncompativel as erro:
+            if erro.tipo_encontrado != "string":
+                raise
+            conv: list[tuple[object, ...]] = [("DEL", chave_alvo)]
+            if pares:
+                conv.append(("HSET", chave_alvo, *pares))
+            conv.extend(self._comandos_expirar_sessao(sessao_id, ttl))
+            self._manda(conv)
+
+    def _ler_roteiro_bruto(self, sessao_id: str) -> dict[str, Any]:
+        bruto = self._ler_hash_ou_json(chave_roteiro_sessao(sessao_id), como_secao=True)
+        if not bruto:
+            bruto = self._ler_string_legada(chave(sessao_id, "roteiro"))
+        return _normalizar_roteiro_lido(bruto) if bruto else {}
+
+    def _ler_estado_bruto(self, sessao_id: str) -> dict[str, Any]:
+        bruto = self._ler_hash_ou_json(chave_estado_sessao(sessao_id), como_secao=True)
+        if not bruto:
+            bruto = self._ler_string_legada(chave(sessao_id, "sessao"))
+        return _normalizar_estado_lido(bruto) if bruto else {}
+
     def _enriquecer_roteiro_legado(self, sessao_id: str, rot: SecaoRoteiro) -> SecaoRoteiro:
         faltando = [ent for ent in ENTIDADES if not getattr(rot, ent)]
         if not faltando:
@@ -1706,13 +1831,8 @@ class Lousa:
         return SecaoRoteiro.de_dict(dados) if mudou else rot
 
     def existe_sessao(self, sessao_id: str) -> bool:
-        res = self._manda(
-            [
-                ("EXISTS", chave_da_sessao(sessao_id)),
-                ("EXISTS", chave_roteiro(sessao_id)),
-                ("EXISTS", chave_secao_sessao(sessao_id)),
-            ]
-        )
+        chaves = (*chaves_sessao_canonicas(sessao_id), chave_sessao_legada(sessao_id))
+        res = self._manda([("EXISTS", ch) for ch in chaves])
         return any(bool(x) for x in res)
 
     def gravar_abertura_sessao(
@@ -1723,39 +1843,38 @@ class Lousa:
         sessao: SecaoSessao | Mapping[str, Any],
     ) -> None:
         mapa_base, rot, sec = _montar_abertura(sessao_id, roteiro, sessao)
-        ttl = str(PRAZO_SESSAO_S)
         self._gravar_sessao_base(sessao_id, mapa_base, prazo_s=PRAZO_SESSAO_S)
+        rot_pares = _serializar_secao_hash({**rot.como_dict(), "deltas": []})
+        est_pares = _serializar_secao_hash(_campos_estado_para_hash(sec, revisao_inicial=1))
+        ttl = str(PRAZO_SESSAO_S)
         self._manda(
             [
-                ("SET", chave_roteiro(sessao_id), json.dumps(rot.como_dict(), ensure_ascii=False), "EX", ttl),
-                ("SET", chave_secao_sessao(sessao_id), json.dumps(sec.como_dict(), ensure_ascii=False), "EX", ttl),
+                ("DEL", chave_roteiro_sessao(sessao_id)),
+                ("HSET", chave_roteiro_sessao(sessao_id), *rot_pares),
+                ("DEL", chave_estado_sessao(sessao_id)),
+                ("HSET", chave_estado_sessao(sessao_id), *est_pares),
+                *self._comandos_expirar_sessao(sessao_id, ttl),
             ]
         )
 
     def ler_roteiro(self, sessao_id: str) -> SecaoRoteiro | None:
-        bruto = self._manda([("GET", chave_roteiro(sessao_id))])[0]
-        rot_mapa = _decodificar_json_mapa(bruto)
+        rot_mapa = self._ler_roteiro_bruto(sessao_id)
         mapa_base = {} if rot_mapa else self._ler_sessao_base(sessao_id)
         rot = _roteiro_de_mapas(rot_mapa, mapa_base)
         return self._enriquecer_roteiro_legado(sessao_id, rot) if rot is not None else None
 
     def ler_secao_sessao(self, sessao_id: str) -> SecaoSessao | None:
-        bruto = self._manda([("GET", chave_secao_sessao(sessao_id))])[0]
-        sec_mapa = _decodificar_json_mapa(bruto)
+        sec_mapa = self._ler_estado_bruto(sessao_id)
         mapa_base = {} if sec_mapa else self._ler_sessao_base(sessao_id)
         return _secao_de_mapas(sec_mapa, mapa_base)
 
     def ler_sessao_completa(self, sessao_id: str) -> dict[str, Any] | None:
         mapa_base = self._ler_sessao_base(sessao_id)
-        res = self._manda([("GET", chave_roteiro(sessao_id)), ("GET", chave_secao_sessao(sessao_id))])
-        if not mapa_base and res[0] is None and res[1] is None:
+        rot_mapa = self._ler_roteiro_bruto(sessao_id)
+        sec_mapa = self._ler_estado_bruto(sessao_id)
+        if not mapa_base and not rot_mapa and not sec_mapa:
             return None
-        consolidado = _consolidar_sessao(
-            sessao_id,
-            mapa_base,
-            _decodificar_json_mapa(res[0]),
-            _decodificar_json_mapa(res[1]),
-        )
+        consolidado = _consolidar_sessao(sessao_id, mapa_base, rot_mapa, sec_mapa)
         rot_enriq = self._enriquecer_roteiro_legado(sessao_id, SecaoRoteiro.de_dict(consolidado["roteiro"]))
         consolidado["roteiro"] = rot_enriq.como_dict()
         return consolidado
@@ -1765,7 +1884,6 @@ class Lousa:
         if atual is None:
             raise KeyError(sessao_id)
         novo = _aplicar_mudancas_roteiro(atual, mudancas)
-        ttl = str(PRAZO_SESSAO_S)
         mapa_base = self._ler_sessao_base(sessao_id)
         mapa_base["sessao_id"] = sessao_id
         mapa_base["cadeira"] = novo.cadeira
@@ -1773,12 +1891,8 @@ class Lousa:
         if novo.chapeu is not None:
             mapa_base["chapeu"] = novo.chapeu
         self._gravar_sessao_base(sessao_id, mapa_base, remover_campos=remover, prazo_s=PRAZO_SESSAO_S)
-        self._manda(
-            [
-                ("SET", chave_roteiro(sessao_id), json.dumps(novo.como_dict(), ensure_ascii=False), "EX", ttl),
-                ("EXPIRE", chave_secao_sessao(sessao_id), ttl),
-            ]
-        )
+        rot_pares = _serializar_secao_hash(novo.como_dict())
+        self._gravar_hash_secao(chave_roteiro_sessao(sessao_id), rot_pares, sessao_id)
         return novo
 
     def atualizar_sessao(self, sessao_id: str, **mudancas: Any) -> SecaoSessao:
@@ -1786,14 +1900,8 @@ class Lousa:
         if atual is None:
             raise KeyError(sessao_id)
         novo = _aplicar_mudancas_sessao(atual, mudancas)
-        ttl = str(PRAZO_SESSAO_S)
-        self._manda(
-            [
-                ("SET", chave_secao_sessao(sessao_id), json.dumps(novo.como_dict(), ensure_ascii=False), "EX", ttl),
-                ("EXPIRE", chave_da_sessao(sessao_id), ttl),
-                ("EXPIRE", chave_roteiro(sessao_id), ttl),
-            ]
-        )
+        est_pares = _serializar_secao_hash(_campos_estado_para_hash(novo))
+        self._gravar_hash_secao(chave_estado_sessao(sessao_id), est_pares, sessao_id)
         return novo
 
     def empilhar_processo(self, sessao_id: str, processo: Mapping[str, Any]) -> SecaoSessao:
@@ -1819,7 +1927,13 @@ class Lousa:
     ) -> CopiaDoChapeu:
         obj = copia if isinstance(copia, CopiaDoChapeu) else CopiaDoChapeu.de_dict(copia)
         carga = json.dumps(obj.como_dict(), ensure_ascii=False)
-        self._manda([("SET", chave_chapeu_sessao(sessao_id), carga, "EX", str(PRAZO_SESSAO_S))])
+        ttl = str(PRAZO_SESSAO_S)
+        self._manda(
+            [
+                ("SET", chave_chapeu_sessao(sessao_id), carga, "EX", ttl),
+                *self._comandos_expirar_sessao(sessao_id, ttl),
+            ]
+        )
         return obj
 
     def ler_copia_chapeu(self, sessao_id: str) -> CopiaDoChapeu | None:
@@ -1832,30 +1946,30 @@ class Lousa:
         return CopiaDoChapeu.de_dict(mapa)
 
     def renovar_sessao(self, sessao_id: str, *, prazo_s: int = PRAZO_SESSAO_S) -> bool:
-        ttl = str(prazo_s)
-        res = self._manda(
-            [
-                ("EXPIRE", chave_da_sessao(sessao_id), ttl),
-                ("EXPIRE", chave_roteiro(sessao_id), ttl),
-                ("EXPIRE", chave_secao_sessao(sessao_id), ttl),
-                ("EXPIRE", chave_chapeu_sessao(sessao_id), ttl),
-            ]
-        )
+        res = self._manda(self._comandos_expirar_sessao(sessao_id, str(prazo_s)))
         return any(bool(x) for x in res)
 
     def limpar_sessao(self, sessao_id: str) -> bool:
         removidas = self._manda([("DEL", *_chaves_para_limpar_sessao(sessao_id))])[0]
         return bool(removidas)
 
-    def ler_campo_sessao(self, sessao_id: str, campo: str) -> str:
+    def _ler_campo_em_chave(self, chave_alvo: str, campo: str) -> str | None:
         try:
-            bruto = self._manda([("HGET", chave_da_sessao(sessao_id), campo)])[0]
-            return str(bruto or "").strip()
+            bruto = self._manda([("HGET", chave_alvo, campo)])[0]
         except TipoIncompativel as erro:
             if erro.tipo_encontrado != "string":
                 raise
-            legado = self._ler_sessao_base(sessao_id)
-            return str(legado.get(campo) or "").strip()
+            legado = _decodificar_json_mapa(self._manda([("GET", chave_alvo)])[0])
+            val = str(legado.get(campo) or "").strip()
+            return val or None
+        return str(bruto or "").strip() if bruto is not None else None
+
+    def ler_campo_sessao(self, sessao_id: str, campo: str) -> str:
+        val = self._ler_campo_em_chave(chave_vinculo_sessao(sessao_id), campo)
+        if val is not None:
+            return val
+        leg = self._ler_campo_em_chave(chave_sessao_legada(sessao_id), campo)
+        return leg or ""
 
     def gravar_campo_sessao(self, sessao_id: str, campo: str, valor: str) -> None:
         if sessao_id and campo:
@@ -2108,7 +2222,8 @@ def _sessao_presente_no_estado(dado: Mapping[str, Any], sessao_id: str) -> bool:
     roteiros = dado.get("roteiros") if isinstance(dado.get("roteiros"), Mapping) else {}
     sec = dado.get("sessao_sec") if isinstance(dado.get("sessao_sec"), Mapping) else {}
     return (
-        chave_da_sessao(sessao_id) in chaves
+        chave_vinculo_sessao(sessao_id) in chaves
+        or chave_sessao_legada(sessao_id) in chaves
         or sessao_id in base
         or sessao_id in roteiros
         or sessao_id in sec

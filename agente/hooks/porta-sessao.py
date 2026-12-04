@@ -323,8 +323,10 @@ def _registrar_revisao_entregue(chave: str, sid: str | None, revisao: int) -> No
 
 def _formatar_delta_roteiro(rot: Any) -> str | None:
     delta = getattr(rot, "ultimo_delta", None)
-    if isinstance(delta, Mapping) and delta.get("conteudo_delta"):
-        return str(delta["conteudo_delta"]).strip() or None
+    if isinstance(delta, Mapping):
+        texto_direto = delta.get("conteudo_delta") or delta.get("texto")
+        if texto_direto:
+            return str(texto_direto).strip() or None
     partes: list[str] = [f"[delta roteiro rev {rot.revisao}]"]
     if isinstance(delta, Mapping):
         for campo in ("chapeu", "postura_suspensa_por", "ordem_ativa", "postura", "cenario"):

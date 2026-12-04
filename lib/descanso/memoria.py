@@ -1,9 +1,9 @@
-"""Adaptador fino de memória da sessão sobre o cliente único `lib/cliente_io/lousa.py` (#4632, #4637).
+"""Adaptador fino de memória da sessão sobre o cliente único `lib/cliente_io/lousa.py` (#4632, #4637, dt-1752).
 
 Preserva o protocolo `MemoriaSessao` consumido por `bin/expediente` e `bin/descansar`
 delegando toda leitura e escrita no Valkey e na fixtura JSON ao cliente único da lousa
-(`Lousa` e `LousaFixtura`), sob prazo único de 48 horas, chave `sessao:<id>` em HASH
-e parte `chapeu` em `sessao:{<id>}:chapeu`.
+(`Lousa` e `LousaFixtura`), sob prazo único de 48 horas nas quatro chaves canônicas
+`sessao:{<id>}:vinculo`, `sessao:{<id>}:roteiro`, `sessao:{<id>}:chapeu` e `sessao:{<id>}:estado`.
 """
 from __future__ import annotations
 
@@ -27,8 +27,11 @@ from cliente_io.lousa import (
     TipoIncompativel,
     chave_chapeu_sessao,
     chave_da_sessao,
+    chave_estado_sessao,
     chave_roteiro,
+    chave_roteiro_sessao,
     chave_secao_sessao,
+    chave_vinculo_sessao,
 )
 
 __all__ = [
@@ -41,8 +44,11 @@ __all__ = [
     "Valkey",
     "chave_chapeu_sessao",
     "chave_da_sessao",
+    "chave_estado_sessao",
     "chave_roteiro",
+    "chave_roteiro_sessao",
     "chave_secao_sessao",
+    "chave_vinculo_sessao",
     "memoria_do_ambiente",
 ]
 

@@ -7,7 +7,7 @@
 # use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta (ler) e encerrar o expediente na despedida do dono (descansar)
 # atos: abrir (escrita, sessao), ler (leitura, sessao), descansar (escrita, sessao)
 # folhas: abrir -> expediente/sessao · ler -> expediente/sessao · descansar -> expediente/encerramento
-# escreve: sessao:<id>, lousa:{<id>}:roteiro, lousa:{<id>}:sessao e sessao:{<id>}:chapeu (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara bin/descansar _coletar
+# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara bin/descansar _coletar
 # consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura), descanso
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
 # depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador, bin/descansar
@@ -141,7 +141,7 @@ def _recusar_tipo_incompativel(ato: str, erro: TipoIncompativel) -> int:
         codigo="tipo-incompativel-na-memoria",
         onde=f"expediente {ato} ({erro.chave})",
         recebido=f"chave={erro.chave} tipo={erro.tipo_encontrado} esperado={erro.tipo_esperado}",
-        regra="Cada chave da memória de trabalho precisa ter o tipo declarado pelo contrato (hash em sessao:<id> e string JSON nas seções de roteiro e sessão).",
+        regra="Cada chave da memória de trabalho precisa ter o tipo declarado pelo contrato (hash em sessao:{<id>}:vinculo, roteiro e estado, e string JSON em sessao:{<id>}:chapeu).",
         cura=(
             f"A chave '{erro.chave}' na memória de trabalho tem tipo '{erro.tipo_encontrado}' "
             f"em vez de '{erro.tipo_esperado}'; inspecione ou remova a chave incompatível antes de repetir."
