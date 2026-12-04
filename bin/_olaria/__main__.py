@@ -51,6 +51,45 @@ def _chave_posicional(classe: str, chave: str) -> str:
     return f"{classe}:{chave}"
 
 
+def _normalizar_chave_ficha_yaml(
+    texto: str, classe: str, chave_bruta: str, chave_canonica: str
+) -> str:
+    """Alinha chave curta `<slug>` no YAML com `<classe>:<slug>` resolvida na posição (DT 1747)."""
+    if classe in CLASSES_CATALOGO or not chave_bruta or chave_bruta == chave_canonica:
+        return texto
+    try:
+        import yaml  # type: ignore[import-not-found]
+
+        doc = yaml.safe_load(texto)
+    except (ImportError, ValueError, OSError):
+        return texto
+    if not isinstance(doc, dict):
+        return texto
+    fichas = doc.get("fichas")
+    if not isinstance(fichas, list):
+        return texto
+    classe_topo = (
+        _classe_canonica(doc["classe"].strip())
+        if isinstance(doc.get("classe"), str) and doc["classe"].strip()
+        else None
+    )
+    alterado = False
+    for item in fichas:
+        if not isinstance(item, dict) or item.get("chave") != chave_bruta:
+            continue
+        cls_item = (
+            _classe_canonica(item["classe"].strip())
+            if isinstance(item.get("classe"), str) and item["classe"].strip()
+            else classe_topo
+        )
+        if cls_item is None or cls_item == classe:
+            item["chave"] = chave_canonica
+            alterado = True
+    if not alterado:
+        return texto
+    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+
+
 class Uso(Exception):
     """Erro de forma/uso da chamada: devolve saída 2 e o próximo comando em 6 campos."""
 
@@ -330,6 +369,9 @@ def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_var
     caminho = arquivos[0] if arquivos else None
     _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia ensaiar {ato_alvo or 'criar'} <arquivo.yaml>")
     _recusar_parte(texto, "busca ler shape:<classe> --fichas")
+    if ato_alvo == "trocar" and len(pos_sem_arq) >= _POS_CLASSE_CHAVE:
+        cls_e = _classe_canonica(pos_sem_arq[0])
+        texto = _normalizar_chave_ficha_yaml(texto, cls_e, pos_sem_arq[1], _chave_posicional(cls_e, pos_sem_arq[1]))
     # ensaiar sem ato ensaia criar, para acusar ficha-chave-ja-existe como criar acusa.
     r = cliente.ensaiar(texto, ato=ato_alvo or "criar", versao=versao)
     return sd.traduzir("ensaiar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
@@ -402,6 +444,7 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                       proximo=f"ontologia trocar {classe} {chave} {versao} <arquivo.yaml>")
         _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia trocar {classe} {chave} {versao} <arquivo.yaml>")
         _recusar_parte(texto, _proximo_leitura_versao("ontologia", classe, chave))
+        texto = _normalizar_chave_ficha_yaml(texto, classe, args[1], chave)
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
@@ -808,14 +851,15 @@ def _extrair_alvos_yaml_olaria(texto: str, *, classe_padrao: str | None = None) 
     for doc in docs:
         if not isinstance(doc, dict):
             continue
+        classe_unica = doc.get("classe")
+        classe_doc = classe_unica.strip() if isinstance(classe_unica, str) and classe_unica.strip() else classe_padrao
         fichas = doc.get("fichas")
         if isinstance(fichas, list):
             alvos.extend(
-                _extrair_alvo_ficha_lote(item, classe_padrao)
+                _extrair_alvo_ficha_lote(item, classe_doc)
                 for item in fichas
                 if isinstance(item, dict)
             )
-        classe_unica = doc.get("classe")
         if isinstance(classe_unica, dict):
             slug = str(classe_unica.get("slug") or "").strip()
             alvos.append(("shape", f"shape:{slug}" if slug else "shape:lote"))
@@ -895,6 +939,9 @@ def _preparar_ensaiar_escritor(
     if len(resto_pos) >= _POS_CLASSE_CHAVE:
         cls_pos = _classe_canonica(resto_pos[0])
         chv_pos = _chave_posicional(cls_pos, resto_pos[1]) if ato_alvo == "trocar" else resto_pos[1]
+        if ato_alvo == "trocar":
+            texto_norm = _normalizar_chave_ficha_yaml(texto, cls_pos, resto_pos[1], chv_pos)
+            stdin_bytes = texto_norm.encode("utf-8")
         return ["ensaiar", ato_alvo, cls_pos, chv_pos, *resto_pos[2:]], stdin_bytes
     versao_pos = versao_validada or (resto_pos[0] if len(resto_pos) == 1 and e_uuid7(resto_pos[0]) else None)
     classe_padrao = None if versao_pos or not resto_pos else _classe_canonica(resto_pos[0])
@@ -953,9 +1000,10 @@ def _preparar_trocar_escritor(
             proximo=_proximo_leitura_versao(verbo, classe_sug, pos_candidatos[1]),
         )
     chave_pos = _chave_posicional(classe_sug, pos_candidatos[1])
-    _, texto, stdin_bytes = _extrair_yaml_para_escritor(args, "trocar", verbo=verbo)
+    _, texto, _ = _extrair_yaml_para_escritor(args, "trocar", verbo=verbo)
     _recusar_parte(texto, _proximo_leitura_versao(verbo, classe_sug, chave_pos))
-    return ["trocar", classe_sug, chave_pos, pos_candidatos[2]], stdin_bytes
+    texto = _normalizar_chave_ficha_yaml(texto, classe_sug, pos_candidatos[1], chave_pos)
+    return ["trocar", classe_sug, chave_pos, pos_candidatos[2]], texto.encode("utf-8")
 
 
 def _preparar_via_escritor(
