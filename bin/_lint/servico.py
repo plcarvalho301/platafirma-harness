@@ -588,8 +588,13 @@ class _LeitorRastreadorReal:
             return self._cache[chave_cache]
         ref_enc = urllib.parse.quote(num, safe="")
         resolvido = self._get_json(f"/itens/chave/{ref_enc}")
+        if resolvido is None and num.isdigit():
+            dados_item = self._get_json(f"/itens/{num}")
+            dados: Mapping[str, Any] = dados_item if dados_item is not None else {"_inexistente": True}
+            self._cache[chave_cache] = dados
+            return dados
         if resolvido is None or resolvido.get("origem") == "balde" or resolvido.get("id") is None:
-            dados: Mapping[str, Any] = {"_inexistente": True}
+            dados = {"_inexistente": True}
             self._cache[chave_cache] = dados
             return dados
         item_id = resolvido["id"]
@@ -792,18 +797,34 @@ class _LeitorFicharioReal:
         inst = self._instancia_dir or Path(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"))
         return inst / "var" / "esteira" / _ARQUIVO_ESCAPES_PADRAO
 
+    @staticmethod
+    def _rodar_no_retrato(fn: Callable[[Any], Any]) -> Any:
+        ultimo: Exception | None = None
+        for tentativa in range(2):
+            try:
+                with _RetratoLeitura() as retrato:
+                    return fn(retrato)
+            except _RecusaLeitura as exc:
+                ultimo = exc
+                if exc.codigo == "conexoes-esgotadas" and tentativa == 0:
+                    time.sleep(0.2)
+                    continue
+                raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
+            except OSError as exc:
+                raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
+        raise FonteIndisponivel(f"fichário indisponível: {ultimo}")
+
     def ficha(self, chave: str) -> Mapping[str, Any] | None:
-        try:
-            with _RetratoLeitura() as retrato:
-                f = _ficha_da_chave(retrato, chave)
-                if f is None:
-                    return None
-                linhas = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid)
-        except (_RecusaLeitura, OSError) as exc:
-            raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
-        if not linhas or not isinstance(linhas[0].get("ficha"), Mapping):
-            return None
-        return dict(linhas[0]["ficha"])
+        def _ler(retrato: Any) -> Mapping[str, Any] | None:
+            f = _ficha_da_chave(retrato, chave)
+            if f is None:
+                return None
+            linhas = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid)
+            if not linhas or not isinstance(linhas[0].get("ficha"), Mapping):
+                return None
+            return dict(linhas[0]["ficha"])
+
+        return self._rodar_no_retrato(_ler)
 
     def fichas_de_teste(self, repositorio: str | None = None) -> Sequence[Mapping[str, Any]]:
         """Fichas de teste da casa; com `repositorio`, só as da família.
@@ -819,30 +840,30 @@ class _LeitorFicharioReal:
              WHERE c.slug = 'teste'
              ORDER BY f.chave_humana
         """
-        try:
-            with _RetratoLeitura() as retrato:
-                cache: dict[str, Mapping[str, Any] | None] = {}
 
-                def ler(chave: str) -> Mapping[str, Any] | None:
-                    if chave not in cache:
-                        f = _ficha_da_chave(retrato, chave) if chave else None
-                        det = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid) if f is not None else None
-                        cache[chave] = (
-                            dict(det[0]["ficha"]) if det and isinstance(det[0].get("ficha"), Mapping) else None
-                        )
-                    return cache[chave]
+        def _listar(retrato: Any) -> list[Mapping[str, Any]]:
+            cache: dict[str, Mapping[str, Any] | None] = {}
 
-                saida: list[Mapping[str, Any]] = []
-                for ln in retrato.consultar(sql):
-                    ficha = ler(str(ln.get("chave") or "").strip())
-                    if ficha is None:
-                        continue
-                    if repositorio and not teste_da_familia(ficha, ler, repositorio):
-                        continue
-                    saida.append(ficha)
-                return saida
-        except (_RecusaLeitura, OSError) as exc:
-            raise FonteIndisponivel(f"fichário indisponível: {exc}") from exc
+            def ler(chave: str) -> Mapping[str, Any] | None:
+                if chave not in cache:
+                    f = _ficha_da_chave(retrato, chave) if chave else None
+                    det = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid) if f is not None else None
+                    cache[chave] = (
+                        dict(det[0]["ficha"]) if det and isinstance(det[0].get("ficha"), Mapping) else None
+                    )
+                return cache[chave]
+
+            saida: list[Mapping[str, Any]] = []
+            for ln in retrato.consultar(sql):
+                ficha = ler(str(ln.get("chave") or "").strip())
+                if ficha is None:
+                    continue
+                if repositorio and not teste_da_familia(ficha, ler, repositorio):
+                    continue
+                saida.append(ficha)
+            return saida
+
+        return self._rodar_no_retrato(_listar)
 
     def vereditos(self, familia: str, sha: str) -> Sequence[Mapping[str, Any]]:
         """Lê vereditos da família/revisão no Valkey e projeta `marca_catraca.data_fim`."""

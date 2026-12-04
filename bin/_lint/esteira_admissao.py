@@ -130,15 +130,23 @@ _RE_CHAVE_DT = re.compile(
     r"^dt-((?:(?:\d{2}\.)?\d+)(?:-(?:(?:\d{2}\.)?\d+))*)(?:-|$)",
     re.IGNORECASE,
 )
+_RE_CHAVE_DT_CANONICA = re.compile(
+    r"^(?:\d{2}|\d{4})\.(\d+)\.(?:dt|achado|desvio)$",
+    re.IGNORECASE,
+)
 _RE_ANO_NUMERO_CARD = re.compile(r"^(?:(\d{4})|(\d{2}))\.(\d+)$")
 
 
 def extrair_dts_da_chave(card: str) -> tuple[str, ...]:
-    """Extrai referências de entrega pequena de `dt-<n>`, `dt-26.<n>` ou `dt-<n1>-<n2>[-<slug>]`."""
-    achado = _RE_CHAVE_DT.match(card.strip())
-    if achado is None:
-        return ()
-    return tuple(achado.group(1).split("-"))
+    """Extrai referências de entrega pequena de `dt-<n>`, `dt-26.<n>`, `2026.<n>.dt` ou `dt-<n1>-<n2>[-<slug>]`."""
+    limpo = card.strip()
+    achado = _RE_CHAVE_DT.match(limpo)
+    if achado is not None:
+        return tuple(achado.group(1).split("-"))
+    canon = _RE_CHAVE_DT_CANONICA.match(limpo)
+    if canon is not None:
+        return (canon.group(1),)
+    return ()
 
 
 def _normalizar_numero_card(card: str) -> str:
@@ -226,8 +234,9 @@ def commit_sem_card(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPre
         return [AchadoEsteira("git", 1, "card não informado para verificar mensagens de commit")]
 
     padrao, rotulo = _padrao_citacao_card(ctx.card)
+    base_ramo = _base_do_ramo(ctx)
     achados: list[AchadoEsteira] = []
-    for commit_sha, mensagem in ctx.git.mensagens(ctx.sha_main, ctx.sha):
+    for commit_sha, mensagem in ctx.git.mensagens(base_ramo, ctx.sha):
         if not padrao.search(mensagem):
             curto = commit_sha[:8] or "HEAD"
             achados.append(

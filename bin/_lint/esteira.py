@@ -254,6 +254,26 @@ def _apontamento_do_achado(
     )
 
 
+def _apontamento_indeterminado(
+    item: Mapping[str, Any],
+    nome_predicado: str,
+    motivo: str,
+) -> Apontamento:
+    item_id = str(item.get("id") or nome_predicado).strip()
+    o_que_fere = str(item.get("o_que_fere") or "").strip()
+    cura = str(item.get("cura") or "restabeleça a medição da guarda ou corrija o alvo").strip()
+    detalhe = motivo.strip() or "fonte ou contexto indisponível"
+    desc = f"{item_id} {o_que_fere} [{nome_predicado}: indeterminado — {detalhe}]".strip()
+    return Apontamento(
+        arquivo=item_id or nome_predicado,
+        linha=1,
+        o_que_fere=desc,
+        cura=cura,
+        severidade="inconclusivo",
+        id=item_id or nome_predicado,
+    )
+
+
 def _julgar_item(
     item: Mapping[str, Any],
     ctx: ContextoGuarda,
@@ -268,24 +288,34 @@ def _julgar_item(
     match = _RE_PREDICADO.search(detector)
     if not match:
         acum.marcar_nao_julgado(item_id or detector or "item", eh_bloqueante=eh_bloqueante)
+        acum.apontamentos.append(
+            _apontamento_indeterminado(item, detector or "item", "detector sem predicado reconhecido")
+        )
         return
 
     nome_pred = match.group(1)
     fn = predicados.get(nome_pred)
     if fn is None:
         acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
+        acum.apontamentos.append(
+            _apontamento_indeterminado(item, nome_pred, "predicado não registrado no serviço de lint")
+        )
         return
 
     try:
         retorno = fn(ctx, item)
         elementos = [retorno] if isinstance(retorno, Indeterminado) else list(retorno)
-    except (FonteIndisponivel, Exception):  # noqa: BLE001 — borda determinística: falha nunca vira conforme
+    except (FonteIndisponivel, Exception) as exc:  # noqa: BLE001 — borda determinística: falha nunca vira conforme
         acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
+        acum.apontamentos.append(
+            _apontamento_indeterminado(item, nome_pred, f"{type(exc).__name__}: {exc}")
+        )
         return
 
     for elem in elementos:
         if isinstance(elem, Indeterminado):
             acum.marcar_nao_julgado(item_id or nome_pred, eh_bloqueante=eh_bloqueante)
+            acum.apontamentos.append(_apontamento_indeterminado(item, nome_pred, elem.motivo))
         elif elem.na_catraca and item_id in catraca.itens:
             acum.inconclusivo_catraca = True
             if item_id not in acum.itens_catraca:
