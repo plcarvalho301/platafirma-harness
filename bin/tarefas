@@ -1771,7 +1771,7 @@ fechar_comentario() {
     200)
       printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" --arg cid "$cid" --arg res "$resultado" --arg dest "$destino" '
         if .fecho_resultado != null then
-          "comentário #\(.id) do item \($it) fechado — fecho: \(.fecho_resultado) — \(.fecho_destino)"
+          "comentário #\($cid) do item \($it) fechado\(if (.id | tostring) != $cid then " (#\(.id))" else "" end) — fecho: \(.fecho_resultado) — \(.fecho_destino)"
         else
           "comentário #\($cid) do item \($it) fechado por conferência (#\(.id)) — \($res) — \($dest)"
         end'
@@ -2006,7 +2006,7 @@ else:
                 "(página \($pagina) fora do intervalo; total de \($tot) comentário(s) em \($tot_pags) página(s))"
               else
                 (if $paginar then ["página \($pagina) de \($tot_pags) (comentários \($ini + 1)-\($fim) de \($tot))", ""] else [] end)
-                + [$fatia[] | "--- \(._card) · #\(.id)\(if .tipo then " · \(.tipo)" else "" end) · \(.autor // "anônimo") · \(.carimbo) ---\n\(.corpo)\n"]
+                + [$fatia[] | "--- \(._card) · #\(.id)\(if .tipo then " · \(.tipo)" else "" end) · \(.autor // "anônimo") · \(.carimbo) ---\n\(.corpo)\(if .fecho_resultado != null then "\nfecho: " + (.fecho_resultado | tostring) + (if .fecho_destino then " — " + (.fecho_destino | tostring) else "" end) else "" end)\n"]
                 + (if $paginar and $pagina < $tot_pags then ["próxima: tarefas comentarios \($id) --arvore --pagina \($pagina + 1)\(if $por_pagina != 10 then " --por-pagina \($por_pagina)" else "" end)\(if $tipo != "" then " --tipo \($tipo)" else "" end)"] else [] end)
                 + (if ($tipo == "") and ($todos_tipos | not) and ($ins_n > 0) then ["insumos omitidos: \($ins_n) (leia separado com `tarefas insumo listar \($id)` ou `tarefas comentarios \($id) --arvore --tipo insumo`)"] else [] end)
                 | join("\n")
@@ -2096,7 +2096,7 @@ else:
                 \"(página \(\$pagina) fora do intervalo; total de \(\$tot) comentário(s) em \(\$tot_pags) página(s))\"
               else
                 (if \$paginar then [\"página \(\$pagina) de \(\$tot_pags) (comentários \(\$ini + 1)-\(\$fim) de \(\$tot))\", \"\"] else [] end)
-                + [\$fatia[] | \"--- #\\(.id)\\(if .tipo then \" · \\(.tipo)\" else \"\" end) · \\(.autor // \"anônimo\") · \\(.carimbo) ---\\n\\(.corpo)\\n\"]
+                + [\$fatia[] | \"--- #\\(.id)\\(if .tipo then \" · \\(.tipo)\" else \"\" end) · \\(.autor // \"anônimo\") · \\(.carimbo) ---\\n\\(.corpo)\\(if .fecho_resultado != null then \"\\nfecho: \" + (.fecho_resultado | tostring) + (if .fecho_destino then \" — \" + (.fecho_destino | tostring) else \"\" end) else \"\" end)\\n\"]
                 + (if \$paginar and \$pagina < \$tot_pags then [\"próxima: tarefas comentarios \(\$id) --pagina \(\$pagina + 1)\\(if \$por_pagina != 10 then \" --por-pagina \(\$por_pagina)\" else \"\" end)\\(if \$tipo != \"\" then \" --tipo \(\$tipo)\" else \"\" end)\"] else [] end)
                 + (if (\$tipo == \"\") and (\$todos_tipos | not) and (\$ins_n > 0) then [\"insumos omitidos: \(\$ins_n) (leia separado com \`tarefas insumo listar \(\$id)\` ou \`tarefas comentarios \(\$id) --tipo insumo\`)\"] else [] end)
                 | join(\"\\n\")
