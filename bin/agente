@@ -81,7 +81,6 @@ CABECALHO_GERADO = "# GERADO por agente — não editar"
 # A porta: o agente declara tools com o MESMO nome que o conector
 # publica à cadeira, escopadas pelo agente, e abre a sessão pela mesma tool (`monta_sessao`).
 PORTA = "mcp__claudinho-mcp__"
-PORTA_BASE = ("malote", "ler_arquivo", "write_file", "monta_sessao")   # as que a porta publica em transporte (registro/porta.yaml)
 ABRE = PORTA + "monta_sessao"
 # A mesma porta chega com outro prefixo conforme a superfície (#3255): o Code CLI publica o conector do claude.ai
 # como `claude_ai_claudinho-mcp`, e o Code Desktop pelo uuid do conector (medido 03/10/2026 no posto). A declaração
@@ -390,9 +389,14 @@ def tools_do_conector() -> set[str] | None:
     if not isinstance(doc, dict):
         return None
     transporte = doc.get("transporte")
-    base = tuple(transporte.keys()) if isinstance(transporte, dict) and transporte else PORTA_BASE
+    if transporte is not None and not isinstance(transporte, dict):
+        return None
     verbos = doc.get("verbos")
-    nomes: set[str] = {PORTA + str(t) for t in base}
+    nomes: set[str] = {
+        PORTA + t.strip()
+        for t in (transporte or {})
+        if isinstance(t, str) and t.strip()
+    }
     if isinstance(verbos, dict):
         for slug, meta in verbos.items():
             if not isinstance(slug, str) or not slug:
