@@ -76,7 +76,7 @@ PROIBIDAS = ("Bash", "Write", "Edit", "NotebookEdit")      # o posto já nega
 FORA_DO_AGENTE = ("Agent", "Workflow")
 REGUA_ESPECIES = ("lista-de-verificacao", "padrao")
 MODOS_COM_REGUA = ("revisar", "avaliar")
-CONTAS_SEGREGADAS = ("jaiminho", "quinzinho")              # as que `seg isolacao medir` mede
+CONTAS_SEGREGADAS = ()                                     # as que `seg isolacao medir` mede
 CABECALHO_GERADO = "# GERADO por agente — não editar"
 # A porta: o agente declara tools com o MESMO nome que o conector
 # publica à cadeira, escopadas pelo agente, e abre a sessão pela mesma tool (`monta_sessao`).
@@ -105,12 +105,8 @@ OLLAMA_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
 # --- a declaração ---------------------------------------------------------------------------
 
 def conta_do_modelo(modelo: dict) -> str:
-    """O modelo fixa a conta unix: Claude, Gemini e Qwen local sob claudinho, Qwen de
-    fronteira sob quinzinho. Gemini roda na conta de
-    produção com o login dele, como os agentes Claude, porque não escreve e o raio do agente é curto."""
-    familia = modelo.get("familia")
-    if familia == "qwen" and not modelo.get("local"):
-        return "quinzinho"
+    """O modelo fixa a conta unix de execução: hoje Claude, Gemini e Qwen local rodam sob
+    claudinho; futuras contas segregadas entram aqui quando aprovadas pelo dono."""
     return "claudinho"
 
 
@@ -1313,8 +1309,7 @@ def chama_modelo(decl: dict, sistema: str, tarefa: str, anexos: list[dict] | Non
         return chama_claude(decl, sistema, tarefa, anexos, ligacao=ligacao)
     if m["familia"] == "gemini":
         return chama_agy(decl, sistema, tarefa)
-    raise Falha(3, f"a ligação {m['familia']} ainda não roda pelo agente rodar: a execução sob "
-                   f"{conta_do_modelo(m)} é da ti")
+    raise Falha(3, f"a ligação {m['familia']} não tem suporte no agente rodar")
 
 
 def registra(reg: dict) -> None:

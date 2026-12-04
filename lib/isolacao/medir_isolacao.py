@@ -7,7 +7,7 @@ porque teste de codigo nao le estado real do host. A medicao e a mesma; muda o d
 de verdade, com resultado registrado.
 
 Suporta dois perfis de isolamento:
-  agente           contas de agente despachadas via `exec_conta` (ex.: jaiminho);
+  agente           contas de agente despachadas via `exec_conta`;
                    mede uid, owner, escrita negada em casa e lateral, leitura negada
                    da home da porta e de segredos/, e travessia de PF_SESSAO sem
                    XDG_RUNTIME_DIR.
@@ -34,7 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from exec_conta import argv_escrita, argv_sob_conta, env_sob_conta, erro_de_conta
 
-CONTAS_PADRAO = ("jaiminho",)
+# Contas segregadas em uso por padrao. Hoje nenhuma conta segregada esta ativa;
+# nova conta aprovada pelo dono entra aqui no mesmo ato que a admite.
+CONTAS_PADRAO: tuple[str, ...] = ()
 CONTAS_SERVICO_ISOLADO = frozenset({"pf-coleta"})
 PERFIL_AGENTE = "agente"
 PERFIL_SERVICO = "servico-isolado"
@@ -381,6 +383,15 @@ def main(argv: Sequence[str]) -> int:
         print(f"seg isolacao medir: {exc}", file=sys.stderr)
         return EXIT_USO
     contas = contas_cli or tuple(os.environ.get("SEG_CONTAS_ISOLADAS", "").split()) or CONTAS_PADRAO
+    if not contas:
+        print(
+            "isolacao de conta: SEM CONTAS SEGREGADAS · nenhuma conta segregada ativa configurada "
+            "para medir (passe contas em argumento ou defina SEG_CONTAS_ISOLADAS)"
+        )
+        aviso = _registrar([], 0, ())
+        if aviso:
+            print(aviso, file=sys.stderr)
+        return 0
     res = medir(contas, perfil=perfil)
     codigo = veredito(res)
     n = {e: sum(1 for r in res if r[0] == e) for e in (OK, FALHA, NAO_MEDIDO)}
