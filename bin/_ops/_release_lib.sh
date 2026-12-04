@@ -2460,14 +2460,15 @@ print(json.dumps({
     printf 'deploy:    AVISO — falha ao montar payload de deploy\n' >&2
     return 0
   }
-  local tentativas=1 tent=1 atraso=1
+  local tentativas=1 tent=1 atraso=1 err_dep detalhe_dep=""
+  err_dep="$(mktemp)"
   if [ "$repo" = "platafirma-rastreador" ]; then
     esperar_saude_rastreador || true
-    tentativas=3
+    tentativas=4
   fi
   while [ "$tent" -le "$tentativas" ]; do
     rc_dep=0
-    "$tarefas_bin" api-corpo POST /deploys <<<"$payload" >/dev/null 2>&1 || rc_dep=$?
+    "$tarefas_bin" api-corpo POST /deploys <<<"$payload" >/dev/null 2>"$err_dep" || rc_dep=$?
     [ "$rc_dep" -eq 0 ] && break
     if [ "$tent" -lt "$tentativas" ]; then
       sleep "$atraso"
@@ -2475,8 +2476,12 @@ print(json.dumps({
     fi
     tent=$(( tent + 1 ))
   done
+  detalhe_dep="$(head -n 1 "$err_dep" 2>/dev/null | tr '\r\n' ' ' | sed 's/[[:space:]]*$//')"
+  rm -f "$err_dep"
   if [ "$rc_dep" -eq 0 ]; then
     printf 'deploy:    registrado no rastreador (%s, %s)\n' "$ambiente" "${para:0:7}"
+  elif [ -n "$detalhe_dep" ]; then
+    printf 'deploy:    AVISO — registro no rastreador falhou (tarefas saiu %s: %s)\n' "$rc_dep" "$detalhe_dep" >&2
   else
     printf 'deploy:    AVISO — registro no rastreador falhou (tarefas saiu %s)\n' "$rc_dep" >&2
   fi
