@@ -41,11 +41,11 @@ COPY harness_controle ./harness_controle
 # Mora dentro do pacote (harness_controle/estatico/pf-ui) de proposito: o
 # modulo o encontra por __file__, sem variavel de ambiente e sem caminho
 # absoluto, do mesmo jeito que ja encontra estatico/tela.css.
-COPY --from=platafirma/ui:0.25.5@sha256:55e1d84f4014fdf1d925f631d0a2d92daaee1857ac53ff6c2408df8c2d48705e /usr/share/nginx/html/pf-ui.js   ./harness_controle/estatico/pf-ui/
-COPY --from=platafirma/ui:0.25.5@sha256:55e1d84f4014fdf1d925f631d0a2d92daaee1857ac53ff6c2408df8c2d48705e /usr/share/nginx/html/pf-ui.css  ./harness_controle/estatico/pf-ui/
-COPY --from=platafirma/ui:0.25.5@sha256:55e1d84f4014fdf1d925f631d0a2d92daaee1857ac53ff6c2408df8c2d48705e /usr/share/nginx/html/fontes     ./harness_controle/estatico/pf-ui/fontes
-COPY --from=platafirma/ui:0.25.5@sha256:55e1d84f4014fdf1d925f631d0a2d92daaee1857ac53ff6c2408df8c2d48705e /usr/share/nginx/html/icones     ./harness_controle/estatico/pf-ui/icones
-COPY --from=platafirma/ui:0.25.5@sha256:55e1d84f4014fdf1d925f631d0a2d92daaee1857ac53ff6c2408df8c2d48705e /usr/share/nginx/html/versao.txt ./harness_controle/estatico/pf-ui/
+COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/pf-ui.js   ./harness_controle/estatico/pf-ui/
+COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/pf-ui.css  ./harness_controle/estatico/pf-ui/
+COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/fontes     ./harness_controle/estatico/pf-ui/fontes
+COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/icones     ./harness_controle/estatico/pf-ui/icones
+COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/versao.txt ./harness_controle/estatico/pf-ui/
 
 # O derivado grava a versao. Mesma forma do carimbo da casa
 # (platafirma-conhecimento/wiki/montar-wiki): origem, sha256, em. O sha256 e um
@@ -58,7 +58,7 @@ RUN set -eu; cd harness_controle/estatico/pf-ui; \
     test -n "$arquivos"; \
     manifesto=$(printf '%s\n' "$arquivos" | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1); \
     { \
-      echo "origem: platafirma/ui:0.25.5@sha256:55e1d84f4014fdf1d925f631d0a2d92daaee1857ac53ff6c2408df8c2d48705e"; \
+      echo "origem: platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a"; \
       echo "sha256: ${manifesto}"; \
       echo "em: $(date -Iseconds)"; \
     } > origem.txt
