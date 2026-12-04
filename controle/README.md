@@ -9,30 +9,23 @@ Por que existe: plano de controle do harness com agregador de estado e tela de l
 ## Como sobe
 
 Pré-requisitos: as redes externas `plataforma-wiki_default` e `motor_malha` de pé (stacks de
-conhecimento e do motor), e a imagem `platafirma/ui:0.24.0` disponível, de onde o build copia o front.
+conhecimento e do motor), e a imagem da Taipa pinada no `Dockerfile` (`platafirma/ui:0.25.6`, por
+tag e digest) disponível, de onde o build copia o front.
 
 ```
-release promover platafirma-harness <sha>
-infra build harness-controle
-infra up harness-controle -d
+ops promover arvore-da-release release:platafirma-harness:<sha>
 /opt/platafirma/current/harness/deploy-harness/instalar
 ```
 
-`instalar` liga e inicia a unit do agregador (`controle/systemd/harness-agregador.service`).
-Subiu quando `infra ps harness-controle` mostra `harness-controle-tela-1` «Up» em
-`127.0.0.1:8091`, e `infra estado harness-agregador` mostra a unit ativa. A tela sem o agregador
-sobe, mas pinta todo bloco como indisponível.
+A promoção da família `platafirma-harness` converge a stack `harness-controle` e reinicia a unit
+`harness-agregador.service` quando ela já está instalada. Em host novo ou após mudança na unit
+(`controle/systemd/harness-agregador.service`), `instalar` liga e inicia o agregador. Para convergir
+apenas a stack sem nova promoção, use `ops subir instancia stack:harness-controle`; para reiniciar
+manualmente o agregador, use `ops reiniciar harness-agregador`.
 
-Armadilha: a unit do agregador não recarrega numa promoção. Depois de promover código que a toca,
-`infra restart harness-agregador`; se o restart avisar «changed on disk», falta `daemon-reload`.
+Subiu quando `ops listar instancia` mostra `harness-controle-tela-1` «Up» em `127.0.0.1:8091` e
+`ops listar instancia harness-agregador` mostra a unit ativa (`Active: active (running)`). A tela
+sem o agregador sobe, mas pinta todo bloco como indisponível.
 
-## Como se testa
-
-```
-teste rodar harness-controle --portao
-```
-
-Roda só os arquivos listados em `tests/VERDES`, o mesmo portão do `hooks/pre-push`. Passou quando
-sai `suite VERDE` e exit 0. Sem `--portao` roda `tests/` inteiro, que tem arquivos fora do portão.
-De fora da casa, o equivalente é `uv sync --locked --group dev` e `uv run pytest $(grep -v '^#' tests/VERDES)`
-a partir desta pasta.
+Armadilha: se o arquivo da unit mudou no disco sem `daemon-reload`, o reinício avisa «changed on
+disk» e pede nova execução de `instalar` (ou `systemctl --user daemon-reload`) antes de reiniciar.
