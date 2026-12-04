@@ -24,6 +24,18 @@ class ErroBancada(Exception):
         self.exit_code = exit_code
 
 
+def _resolver_release_servida(nome_repo: str) -> Path | None:
+    """Resolve a release servida (revisao promovida e imutavel) para o repositorio."""
+    curto = nome_repo.removeprefix("platafirma-")
+    dir_release = raizes.release()
+    if not dir_release.is_dir():
+        return None
+    for cand in (dir_release / curto, dir_release / nome_repo):
+        if cand.is_dir() and (cand / ".git").exists():
+            return cand.resolve()
+    return None
+
+
 def resolver_bancada(nome_repo: str) -> Tuple[Path, Optional[str]]:
     """Resolve a pasta de bancada para o repositorio.
     
@@ -103,12 +115,18 @@ def resolver_bancada(nome_repo: str) -> Tuple[Path, Optional[str]]:
         if len(cands_wt) == 1:
             return cands_wt[0].resolve(), cands_wt[0].name
 
-    # 6. Fallback direto no repo: <bancada>/<nome_repo>
+    # 6. Sem bancada aberta: avalia a release servida (revisao promovida),
+    # evitando o working tree atrasado do clone base de cache (<bancada>/<repo>).
+    cand_rel = _resolver_release_servida(nome_repo)
+    if cand_rel is not None:
+        return cand_rel, None
+
+    # 7. Fallback direto no repo: <bancada>/<nome_repo>
     cand_direto = raiz_bancada / nome_repo
     if cand_direto.is_dir() and (cand_direto / ".git").exists():
         return cand_direto.resolve(), None
 
-    # 7. Fallback com prefixo platafirma-
+    # 8. Fallback com prefixo platafirma-
     if not nome_repo.startswith("platafirma-"):
         cand_pf = raiz_bancada / f"platafirma-{nome_repo}"
         if cand_pf.is_dir() and (cand_pf / ".git").exists():
