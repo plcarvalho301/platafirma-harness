@@ -1598,6 +1598,35 @@ reiniciar_porta() {
             "$rc_ag" "$(tail -n 1 <<<"$out_ag")" >&2
         fi
       fi
+      if [ "${PF_RELEASE_CHAT_WORKER:-1}" != "1" ]; then
+        printf 'chat-worker: restart desligado (PF_RELEASE_CHAT_WORKER=0) — reinicie com: ops reiniciar chat-worker\n'
+      elif XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+        systemctl --user is-active --quiet chat-worker.service 2>/dev/null; then
+        local tasks_cw="" out_cw="" rc_cw=0 st_cw=""
+        tasks_cw="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+          systemctl --user show -p TasksCurrent --value chat-worker.service 2>/dev/null || true)"
+        if [[ "$tasks_cw" =~ ^[0-9]+$ ]] && [ "$tasks_cw" -gt 1 ]; then
+          out_cw="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+            systemctl --user kill -s SIGHUP --kill-who=main chat-worker.service 2>&1)" || rc_cw=$?
+          if [ "$rc_cw" -eq 0 ]; then
+            printf 'chat-worker: chat-worker.service em giro (%s tasks) — drenagem segura solicitada (SIGHUP)\n' "$tasks_cw"
+          else
+            printf 'chat-worker: AVISO — systemctl --user kill -s SIGHUP chat-worker.service saiu %s: %s\n' \
+              "$rc_cw" "$(tail -n 1 <<<"$out_cw")" >&2
+          fi
+        else
+          out_cw="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+            systemctl --user restart chat-worker.service 2>&1)" || rc_cw=$?
+          if [ "$rc_cw" -eq 0 ]; then
+            st_cw="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="$dbus" \
+              systemctl --user is-active chat-worker.service 2>/dev/null || true)"
+            printf 'chat-worker: chat-worker.service reiniciada (%s)\n' "${st_cw:-?}"
+          else
+            printf 'chat-worker: AVISO — systemctl --user restart chat-worker.service saiu %s: %s\n' \
+              "$rc_cw" "$(tail -n 1 <<<"$out_cw")" >&2
+          fi
+        fi
+      fi
     fi
     return 0
   fi

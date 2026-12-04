@@ -65,10 +65,10 @@ GRACA_KILL_S = 10.0
 # tenha ou nao havido compactacao. Existe porque o rotulo do evento de
 # compactacao e formato de CLI, e formato de CLI muda; contador nao.
 GIROS_POR_ANCORA = int(os.environ.get("CHAT_GIROS_POR_ANCORA", "10"))
-# O verbo `mesa` da MESMA arvore deste arquivo (a release servida), achado por realpath:
-# nunca por raiz montada a mao.
+# O verbo `mesa` pelo caminho logico (symlink `current/harness`), sem realpath:
+# assim acompanha promocoes de `platafirma-harness` sem apontar para arvore expurgada (DT 4695).
 MESA = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "bin", "mesa")
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "bin", "mesa")
 
 log_trava = threading.Lock()
 
@@ -317,11 +317,22 @@ def depois_do_giro(con, job, giro) -> None:
         log(f"sala {sala}: {quantos} giros — ancora de mesa enfileirada")
 
 
-def atende_sala(sala: str, vivas: set, trava: threading.Lock) -> None:
+def _reivindica_proximo(con: object, sala: str, parar: threading.Event | None) -> dict | None:
+    if parar is not None and parar.is_set():
+        return None
+    return journal.reivindica(con, sala)
+
+
+def atende_sala(
+    sala: str,
+    vivas: set,
+    trava: threading.Lock,
+    parar: threading.Event | None = None,
+) -> None:
     con = journal.abre()
     try:
         while True:
-            job = journal.reivindica(con, sala)
+            job = _reivindica_proximo(con, sala, parar)
             if job is None:
                 return
             log(f"giro {job['id']} tomado: sala={sala} cadeira={job['cadeira']}")
@@ -392,30 +403,57 @@ def atende_sala(sala: str, vivas: set, trava: threading.Lock) -> None:
             vivas.discard(sala)
 
 
+def _instalar_sinais_parada(parar: threading.Event) -> None:
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def _tratar_sinal(signum: int, _frame: object) -> None:
+        if not parar.is_set():
+            log(f"sinal {signum} recebido — drenando giros em voo antes de encerrar")
+            parar.set()
+
+    for sig_nome in ("SIGTERM", "SIGHUP", "SIGINT"):
+        sig = getattr(signal, sig_nome, None)
+        if sig is not None:
+            signal.signal(sig, _tratar_sinal)
+
+
+def _aguardar_vivas(vivas: set[str], trava: threading.Lock) -> None:
+    while True:
+        with trava:
+            if not vivas:
+                return
+        time.sleep(0.2)
+
+
 def ronda(uma_volta: bool = False) -> None:
     con = journal.abre()
     vivas: set[str] = set()
     trava = threading.Lock()
+    parar = threading.Event()
+    _instalar_sinais_parada(parar)
     log(f"worker de pe — verbo `{VERBO}`, stream mudo em {int(STREAM_MUDO_S)}s")
-    while True:
-        try:
-            for sala in journal.salas_pendentes(con):
-                with trava:
-                    if sala in vivas:
-                        continue
-                    vivas.add(sala)
-                threading.Thread(
-                    target=atende_sala, args=(sala, vivas, trava), daemon=True
-                ).start()
-        except Exception as erro:
-            log(f"falha na ronda: {erro!r}")
-        if uma_volta:
-            while True:
-                with trava:
-                    if not vivas:
-                        return
-                time.sleep(0.2)
-        time.sleep(INTERVALO_RONDA)
+    try:
+        while not parar.is_set():
+            try:
+                for sala in journal.salas_pendentes(con):
+                    if parar.is_set():
+                        break
+                    with trava:
+                        if sala in vivas:
+                            continue
+                        vivas.add(sala)
+                    threading.Thread(
+                        target=atende_sala, args=(sala, vivas, trava, parar), daemon=False
+                    ).start()
+            except Exception as erro:
+                log(f"falha na ronda: {erro!r}")
+            if uma_volta:
+                break
+            parar.wait(INTERVALO_RONDA)
+        _aguardar_vivas(vivas, trava)
+    finally:
+        con.close()
 
 
 if __name__ == "__main__":
