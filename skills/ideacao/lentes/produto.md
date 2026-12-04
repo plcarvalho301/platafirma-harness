@@ -53,6 +53,6 @@ Procure o que a casa já decidiu sobre o alvo, nesta ordem:
 1. As decisões do dono nos cards que tocam o alvo: `tarefas listar`, depois
    `tarefas ler <card>` e `tarefas comentarios <card> --indice`.
 2. O texto que o agente lê hoje sobre o alvo, em `instancias/persona`,
-   `instancias/gatilho`, `instancias/missao` e `instancias/ritual`.
+   `instancias/gatilho` e `instancias/missao`.
 3. As observações sobre o uso, em `referencias/instancias/observacao`.
 4. A busca pelo sentido: `busca buscar casa "<pergunta do alvo>" --texto trecho`.

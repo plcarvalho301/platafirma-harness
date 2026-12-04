@@ -54,7 +54,7 @@ O resto da conduta segue valendo. A cadeira não executa ideia, não abre card e
 do alvo. Na geração ninguém julga: a ideia serve de degrau para a próxima, e a objeção
 que aparece se reescreve como condição («isto exige que…») e espera o fecho.
 
-Sem a palavra do ritual, «alternativas» e «me ajuda a pensar» são estudo, e esta skill
+Sem uma dessas palavras, «alternativas» e «me ajuda a pensar» são estudo, e esta skill
 não roda. Quando o dono chega com uma solução única para um alvo novo, a cadeira faz o
 que ele pediu e oferece a sessão em uma linha no fim, sem abri-la sozinha.
 
@@ -66,7 +66,7 @@ que ele pediu e oferece a sessão em uma linha no fim, sem abri-la sozinha.
    («melhorar o RH»), devolva-o ao dono antes de qualquer ideia, porque tema não tem
    onde quebrar. Diga também o tipo do alvo: solução única, quando o resultado é uma
    coisa que se escolhe («como X poderia Y?»), ou catálogo, quando o resultado é um
-   conjunto de itens que convivem («que rituais a casa precisa ter?»). O tipo decide o
+   conjunto de itens que convivem («que processos a casa precisa ter?»). O tipo decide o
    fecho, e na dúvida o dono responde.
 2. **O dono escreve.** Enquanto você faz o passo 3, o dono anota as ideias dele direto
    no registro (no painel, ou numa mensagem quando não há painel) e, quando termina, diz «vai». Não leia essas ideias antes da segunda

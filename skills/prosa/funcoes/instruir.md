@@ -19,9 +19,9 @@ A shape diz as seções. Quando ela não as declara, o texto cobre estes pontos.
 
 - **A situação que pede o processo, e a entrada pronta.** O que aconteceu e o que
   precisa estar na mão para começar.
-- **Inclinação no topo, quando o processo pede um jeito próprio de julgar.** O que antes
-  morava em ritual entra no topo do processo como uma frase de inclinação («diante de X,
-  prefiro Y em vez de W, porque Z»), valendo só enquanto o processo corre.
+- **Inclinação no topo, quando o processo pede um jeito próprio de julgar.** O topo do
+  processo traz esse jeito de julgar numa frase de inclinação («diante de X, prefiro Y
+  em vez de W, porque Z»), valendo só enquanto o processo corre.
 - **O vizinho que se confunde,** e o que separa os dois.
 - **Quando não serve.** A situação que parece pedir o processo e não pede.
 
