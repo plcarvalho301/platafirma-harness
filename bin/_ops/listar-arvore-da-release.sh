@@ -93,7 +93,8 @@ PY
       "$prefixo" \
       "prefixo na árvore da release não pode ser absoluto nem conter '..'" \
       "informe um prefixo relativo válido" \
-      "ops listar arvore-da-release $fam"
+      "ops listar arvore-da-release $fam" \
+      "caminho=$prefixo"
   fi
   local base_dir="$raiz/$fam/${sha_alvo:-current}"
   if [ ! -d "$base_dir" ]; then
@@ -103,7 +104,8 @@ PY
       "$fam" \
       "família '$fam' sem árvore servida em $base_dir" \
       "liste as releases servidas com ops listar arvore-da-release release" \
-      "ops listar arvore-da-release release"
+      "ops listar arvore-da-release release" \
+      "alvo=$fam"
   fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" - "$base_dir" "$fam" "$prefixo" "$como_json" <<'PY'

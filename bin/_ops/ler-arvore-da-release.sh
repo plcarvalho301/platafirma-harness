@@ -243,7 +243,8 @@ PY
       "$caminho" \
       "caminho relativo dentro da árvore da release não pode ser absoluto nem conter '..'" \
       "informe um caminho relativo da árvore servida" \
-      "ops listar arvore-da-release $fam"
+      "ops listar arvore-da-release $fam" \
+      "caminho=$caminho"
   fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" -m cliente_io.fatiar --checar-vedado "$caminho" || return $?
@@ -255,7 +256,8 @@ PY
       "$fam" \
       "família '$fam' sem árvore servida em $base_dir" \
       "liste as releases servidas com ops listar arvore-da-release release" \
-      "ops listar arvore-da-release release"
+      "ops listar arvore-da-release release" \
+      "alvo=$fam"
   fi
   local alvo_arq="$base_dir/$caminho"
   local alvo_real
@@ -276,7 +278,8 @@ PY
       "$caminho" \
       "caminho escapa da raiz servida via symlink" \
       "informe um caminho relativo dentro da árvore servida" \
-      "ops listar arvore-da-release $fam"
+      "ops listar arvore-da-release $fam" \
+      "caminho=$caminho"
   fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" -m cliente_io.fatiar --checar-vedado "$alvo_real" || return $?
@@ -287,7 +290,8 @@ PY
       "$caminho" \
       "arquivo '$caminho' não existe na release servida de $fam" \
       "liste os arquivos da árvore com ops listar arvore-da-release $fam" \
-      "ops listar arvore-da-release $fam"
+      "ops listar arvore-da-release $fam" \
+      "caminho=$caminho"
   fi
   PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" -m cliente_io.fatiar --rotulo "ops: erro" --arquivo "$alvo_arq" "${ler_args[@]}"

@@ -32,7 +32,7 @@ _ops_json_escapar() {
   s="${s//\"/\\\"}"
   s="${s//$'
 '/\\n}"
-  s="${s//$''/\\r}"
+  s="${s//$'\r'/\\r}"
   s="${s//$'	'/\\t}"
   printf '%s' "$s"
 }
@@ -64,6 +64,14 @@ ops_recusar() {
   local regra="$5"
   local cura="$6"
   local proximo="${7:-}"
+  local -a fato_args=()
+  if [ "$#" -gt 7 ]; then
+    shift 7
+    local _fato
+    for _fato in "$@"; do
+      [ -n "$_fato" ] && fato_args+=(--fato "$_fato")
+    done
+  fi
   local py lib_dir rc
   lib_dir="${AQUI:+$AQUI/../lib}"
   if [ -z "$lib_dir" ] || [ ! -d "$lib_dir" ]; then
@@ -82,7 +90,8 @@ ops_recusar() {
         --recebido "$recebido" \
         --regra "$regra" \
         --cura "$cura" \
-        --proximo "$proximo" || rc=$?
+        --proximo "$proximo" \
+        ${fato_args[@]+"${fato_args[@]}"} || rc=$?
     exit "$rc"
   fi
   local e_cod e_onde e_rec e_reg e_cur e_prox classe dispara_json saida_num
