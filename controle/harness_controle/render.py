@@ -21,7 +21,6 @@ from __future__ import annotations
 import html
 import re
 import time
-from pathlib import Path
 from typing import Any
 
 from harness_controle.md_render import (
@@ -36,14 +35,11 @@ from harness_controle.md_render import (
 # escapa TODO o texto antes de emitir qualquer tag. Rotulo de sistema (nome, chip,
 # caminho, sha, numero) segue por `_esc()` cru.
 
-# Camada 1 — o front da PlataFirma, copiado do release platafirma/ui para
-# dentro da imagem em tempo de build (ver Dockerfile). pf-ui.css ja
-# traz os tokens inteiros, a casca e a ordem `@layer fornecedor, taipa, tela`,
-# sem depender de arquivos externos. O diretorio e servido inteiro sob
-# PF_UI_BASE porque o CSS e o JS pedem fontes e icones por caminho relativo
-# (./fontes/... e ./icones/...).
-PF_UI_DIR = Path(__file__).resolve().parent / "estatico" / "pf-ui"
-PF_UI_BASE = "/estatico/pf-ui"
+# Camada 1 — o motor de front da PlataFirma (Taipa), entregue pelo servico
+# unico em /taipa/ (stack:taipa) na propria origem. pf-ui.css ja traz os tokens
+# inteiros, a casca e a ordem `@layer fornecedor, taipa, tela`, e carrega
+# fontes e icones por caminho relativo (./fontes/... e ./icones/...).
+PF_UI_BASE = "/taipa"
 PF_UI_CSS_HREF = f"{PF_UI_BASE}/pf-ui.css"
 PF_UI_JS_SRC = f"{PF_UI_BASE}/pf-ui.js"
 # Camada 2: tela.css vem DEPOIS de pf-ui.css e encapsula todas as regras locais
@@ -51,21 +47,6 @@ PF_UI_JS_SRC = f"{PF_UI_BASE}/pf-ui.js"
 TELA_HREF = "/estatico/tela.css"
 # URL canonica do hub da casa (tela:rastreador) para o botao Inicio da casca.
 HUB_INICIO_HREF = "https://tarefas.platafirma.org/"
-
-
-def _versao_ui() -> str:
-    """Versao do release que veio na imagem, lida do versao.txt que o proprio
-    release carrega. Uma vez, no import: o arquivo e imutavel dentro da imagem,
-    e ler por requisicao so gastaria syscall. Sem o arquivo (clone de
-    desenvolvimento, sem COPY --from) diz “desconhecida” em vez de mentir uma
-    versao."""
-    try:
-        return (PF_UI_DIR / "versao.txt").read_text(encoding="utf-8").strip()
-    except OSError:
-        return "desconhecida"
-
-
-VERSAO_UI = _versao_ui()
 
 # A borda que sustenta a tela: o servico do compose, nao o nome curto. O contêiner real
 # se chama platafirma-core-cloudflared-1 ou platafirma-core-oauth2-proxy-casa-1; comparar
@@ -252,7 +233,6 @@ def pagina(titulo: str, ativo: str, direita_html: str, corpo_html: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="60">
 <title>{_esc(titulo)}</title>
-<meta name="platafirma-ui" content="{_esc(VERSAO_UI)}">
 <link rel="stylesheet" href="{PF_UI_CSS_HREF}">
 <link rel="stylesheet" href="{TELA_HREF}">
 <script type="module" src="{PF_UI_JS_SRC}"></script>

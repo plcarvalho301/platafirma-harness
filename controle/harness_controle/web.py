@@ -4,8 +4,8 @@
 # capacidade: expediente
 # dono: ti
 """Tela em Starlette + uvicorn. Sem
-framework de front e sem build: o front vem pronto do release platafirma/ui,
-copiado para dentro da imagem e servido por /estatico/pf-ui/.
+framework de front e sem build: o motor de front (Taipa) vem do servico unico
+em /taipa/ (stack:taipa), roteado pela borda antes do portao.
 
 Exclusao dura: cloudflared e oauth2-proxy nunca sao alvo aceito por
 /acoes/reiniciar, mesmo se alguem forjar o POST direto sem passar pela tela.
@@ -30,8 +30,7 @@ from pathlib import Path
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse
-from starlette.routing import Mount, Route
-from starlette.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from . import render
 from .agregador import ESTADO_PATH
@@ -168,18 +167,6 @@ async def tela_css(request):
     return PlainTextResponse(TELA_CSS_PATH.read_text(encoding="utf-8"), media_type="text/css")
 
 
-# O front da PlataFirma (pf-ui.css, pf-ui.js, fontes/, versao.txt, origem.txt)
-# nao tem handler proprio: e diretorio servido inteiro, porque as fontes sao
-# referenciadas pelo proprio CSS por caminho relativo (./fontes/...) e precisam
-# responder sob a mesma base. StaticFiles e do proprio starlette — sem stack
-# novo, sem dependencia nova.
-#
-# check_dir=False de proposito: o diretorio so existe DENTRO da imagem (o
-# Dockerfile o preenche por COPY --from do release). No clone de
-# desenvolvimento ele nao existe, e a escolha e 404 na rota em vez de derrubar
-# o app inteiro no import — o resto da tela nao depende disto pra responder.
-
-
 # --- acoes (POST) — cada uma chama o verbo e nada alem dele -----------------
 
 
@@ -273,24 +260,13 @@ async def reiniciar(request):
 # --- app -------------------------------------------------------------------
 
 
-def cria_app(pf_ui_dir: Path | None = None) -> Starlette:
-    """`pf_ui_dir` existe pro teste poder apontar um diretorio de mentira: o
-    StaticFiles resolve o diretorio no __init__, entao monkeypatch depois de
-    montado nao pega. Em producao fica no default, que e o que veio na imagem."""
+def cria_app() -> Starlette:
     rotas = [
         Route("/", recepcao),
         Route("/cadeira/{slug}", cadeira),
         Route("/cadeira", cadeira),
         Route("/feito", feito),
         Route("/estatico/tela.css", tela_css),
-        Mount(
-            render.PF_UI_BASE,
-            app=StaticFiles(
-                directory=render.PF_UI_DIR if pf_ui_dir is None else pf_ui_dir,
-                check_dir=False,
-            ),
-            name="pf-ui",
-        ),
         Route("/acoes/despachar-recado", despachar_recado, methods=["POST"]),
         Route("/acoes/reiniciar", reiniciar, methods=["POST"]),
     ]

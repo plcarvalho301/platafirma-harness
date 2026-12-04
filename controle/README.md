@@ -9,8 +9,8 @@ Por que existe: plano de controle do harness com agregador de estado e tela de l
 ## Como sobe
 
 Pré-requisitos: as redes externas `plataforma-wiki_default` e `motor_malha` de pé (stacks de
-conhecimento e do motor), e a imagem da Taipa pinada no `Dockerfile` (`platafirma/ui:0.25.6`, por
-tag e digest) disponível, de onde o build copia o front.
+conhecimento e do motor). O motor de front (Taipa) não entra nesta imagem: o painel carrega folha,
+script, fontes e ícones do serviço único em `/taipa/` (`stack:taipa`).
 
 ```
 ops promover arvore-da-release release:platafirma-harness:<sha>

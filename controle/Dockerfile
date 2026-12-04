@@ -27,42 +27,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY harness_controle ./harness_controle
 
-# --- front da PlataFirma: copia em tempo de build de imagem ------------------
-#
-# O front entra na imagem em tempo de build, sem depender de bind mount do host
-# nem de resolucao em runtime, deixando explicita a versao servida pela tela.
-#
-# Agora o front vem do release platafirma/ui, por COPY --from com tag semantica
-# e digest @sha256: literais (sem ARG intermediario), e a imagem passa a ser
-# autossuficiente: sem o mount do host a tela continua servindo CSS, JS, fontes
-# e icones. pf-ui.css e pf-ui.js carregam fontes e icones por caminho relativo
-# (./fontes/... e ./icones/...) — por isso ambos ficam irmaos do CSS.
-#
-# Mora dentro do pacote (harness_controle/estatico/pf-ui) de proposito: o
-# modulo o encontra por __file__, sem variavel de ambiente e sem caminho
-# absoluto, do mesmo jeito que ja encontra estatico/tela.css.
-COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/pf-ui.js   ./harness_controle/estatico/pf-ui/
-COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/pf-ui.css  ./harness_controle/estatico/pf-ui/
-COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/fontes     ./harness_controle/estatico/pf-ui/fontes
-COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/icones     ./harness_controle/estatico/pf-ui/icones
-COPY --from=platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a /usr/share/nginx/html/versao.txt ./harness_controle/estatico/pf-ui/
-
-# O derivado grava a versao. Mesma forma do carimbo da casa
-# (platafirma-conhecimento/wiki/montar-wiki): origem, sha256, em. O sha256 e um
-# manifesto ordenado de todos os ativos copiados (pf-ui.js, pf-ui.css,
-# versao.txt, fontes e icones). Editar o copiado e erro; o proximo build
-# sobrescreve sem avisar. Vai servido pela rota /estatico/pf-ui/origem.txt, para
-# auditar de fora sem abrir a imagem.
-RUN set -eu; cd harness_controle/estatico/pf-ui; \
-    arquivos=$(find pf-ui.js pf-ui.css versao.txt fontes icones -type f); \
-    test -n "$arquivos"; \
-    manifesto=$(printf '%s\n' "$arquivos" | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1); \
-    { \
-      echo "origem: platafirma/ui:0.25.6@sha256:b919e92f48deb3f720992ffc416d055b9185faef04a6e1583bb991a0678fed2a"; \
-      echo "sha256: ${manifesto}"; \
-      echo "em: $(date -Iseconds)"; \
-    } > origem.txt
-
+# O motor de front da PlataFirma (Taipa: pf-ui.css, pf-ui.js, fontes e icones)
+# vem do servico unico em /taipa/ (stack:taipa), roteado pela borda antes do
+# portao. Esta imagem carrega apenas a aplicacao e estatico/tela.css.
 RUN uv sync --frozen --no-dev
 
 ENV PATH="/app/.venv/bin:${PATH}"
