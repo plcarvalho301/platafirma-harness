@@ -36,12 +36,13 @@ if str(LIB_DIR) not in sys.path:
 
 from cliente_io.nomes_casa import SecaoDasCadeiras, raiz_casa_padrao, resolver as resolver_nomes  # noqa: E402
 from cliente_io.porta_cli import chamar_abertura_json, porta_dir  # noqa: E402
-
-TOKENIZADOR = (
-    os.environ.get("PLATAFIRMA_TOKENIZADOR")
-    or str(RAIZ / "terceiros" / "tokenizers" / "qwen2.5.json")
+from tokenizador import (
+    caminho_tokenizador,
+    conta_tokens as _conta_tokens_lib,
+    medidor as _medidor_lib,
 )
-_MEDIDOR: dict[str, object] = {"fn": None, "metodo": None}
+
+TOKENIZADOR = caminho_tokenizador()
 
 USO = """uso:
   metrica abertura                     todas as cadeiras, uma linha de total cada
@@ -55,30 +56,15 @@ exit: 0 ok · 1 cadeira desconhecida ou erro de leitura · 3 casa/morada indispo
 
 
 def medidor():
-    """Mesmo tokenizador qwen2.5 da abertura/expediente; fallback bytes/4 declarado."""
-    if _MEDIDOR["fn"] is not None:
-        return _MEDIDOR["fn"], _MEDIDOR["metodo"]
-    try:
-        from tokenizers import Tokenizer  # type: ignore[import-not-found]
-
-        if os.path.isfile(TOKENIZADOR):
-            tk = Tokenizer.from_file(TOKENIZADOR)
-            _MEDIDOR["fn"] = lambda s: len(tk.encode(s).ids)
-            _MEDIDOR["metodo"] = "tokenizador qwen2.5"
-            return _MEDIDOR["fn"], _MEDIDOR["metodo"]
-        motivo = f"tokenizador ausente: {TOKENIZADOR}"
-    except ImportError:
-        motivo = "modulo `tokenizers` ausente"
-    _MEDIDOR["fn"] = lambda s: max(1, len(s.encode("utf-8")) // 4)
-    _MEDIDOR["metodo"] = f"ESTIMATIVA por bytes/4 ({motivo})"
-    return _MEDIDOR["fn"], _MEDIDOR["metodo"]
+    """Delega ao tokenizador único da casa (`lib/tokenizador.py`)."""
+    return _medidor_lib()
 
 
 def conta_tokens(texto: str) -> int:
     if not texto:
         return 0
-    fn, _ = medidor()
-    return int(fn(texto))
+    tokens, _ = _conta_tokens_lib(texto)
+    return int(tokens)
 
 
 def _base_casa() -> Path:

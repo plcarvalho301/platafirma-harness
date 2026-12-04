@@ -10,7 +10,7 @@
 # escreve: sessao:<id>, lousa:{<id>}:roteiro e lousa:{<id>}:sessao (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara bin/descansar _coletar
 # consome: lousa, nomes_casa, porta_cli (abertura), descanso
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
-# depende: lib/ajuda, lib/cliente_io, lib/descanso, bin/descansar
+# depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador, bin/descansar
 """Verbo `expediente`: ciclo completo de sessão da cadeira na casa nova (#4622).
 
 Expõe quatro atos na borda de linha de comando:
@@ -61,6 +61,7 @@ from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
 from descanso import eventos  # noqa: E402
 from descanso.memoria import Fora as MemoriaFora
 from descanso.memoria import TipoIncompativel, memoria_do_ambiente
+from tokenizador import medir_tokens
 
 DESPEDIDA = "sessão encerrada; até a próxima."
 _ATOS_VALIDOS = frozenset({"abrir", "chegar", "ler", "trocar-chapeu", "descansar"})
@@ -515,9 +516,10 @@ def ato_abrir(
         "roteiro": roteiro,
         "pauta": pauta,
     }
+    medicao_roteiro = medir_tokens(str(roteiro.get("conteudo") or ""))
     linhas = [
         f"sessao_id: {sessao_id} · ordem_id: {ordem_id} · cadeira: {cadeira} · chapeu: {chapeu_efetivo or 'nenhum'}",
-        f"roteiro: revisao 1 · {len(str(roteiro.get('conteudo') or ''))} caracteres",
+        f"roteiro: revisao 1 · {medicao_roteiro.tokens} tokens ({medicao_roteiro.metodo})",
         f"pauta: {pauta.get('conteudo', '')}",
     ]
     if avisos:

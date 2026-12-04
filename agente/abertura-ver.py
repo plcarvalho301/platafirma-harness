@@ -37,11 +37,10 @@ import subprocess
 import sys
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
-TOKENIZADORES = ["terceiros/tokenizers/qwen2.5.json",
-                 "/opt/platafirma/current/harness/terceiros/tokenizers/qwen2.5.json"]
 
 
 def erro(msg: str, rc: int = 2):
@@ -71,20 +70,24 @@ def carrega_do_clone(clone: Path):
     return sha_servido
 
 
-def medidor(clone: Path):
-    try:
-        from tokenizers import Tokenizer
-    except ImportError:
-        return (lambda s: max(1, len(s.encode()) // 4) if s else 0,
-                "ESTIMATIVA por bytes/4 (modulo `tokenizers` ausente; rode com "
-                "/opt/platafirma/current/venv/harness/bin/python para o número da casa)")
-    for t in TOKENIZADORES:
-        p = Path(t) if t.startswith("/") else clone / t
-        if p.is_file():
-            tk = Tokenizer.from_file(str(p))
-            return (lambda s: len(tk.encode(s).ids) if s else 0), "tokenizador qwen2.5"
-    return (lambda s: max(1, len(s.encode()) // 4) if s else 0,
-            "ESTIMATIVA por bytes/4 (tokenizador qwen2.5.json ausente)")
+def medidor(clone: Path) -> tuple[Callable[[str], int], str]:
+    """Delega ao tokenizador único da casa (`lib/tokenizador.py`)."""
+    lib_dir = str(clone / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    import tokenizador
+
+    caminho = None
+    if not os.environ.get("PLATAFIRMA_TOKENIZADOR"):
+        for candidato in (
+            clone / "terceiros" / "tokenizers" / "qwen2.5.json",
+            Path("/opt/platafirma/current/harness/terceiros/tokenizers/qwen2.5.json"),
+        ):
+            if candidato.is_file():
+                caminho = str(candidato)
+                break
+    fn, metodo = tokenizador.medidor(caminho)
+    return (lambda s: fn(s) if s else 0), metodo
 
 
 # ------------------------------------------------------------------ vocabulário
