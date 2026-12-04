@@ -1505,13 +1505,173 @@ apurar_stacks_pendentes() {  # $1=repo $2=sha
 }
 
 STACKS_DE_PE=()
+reconstruir_copias_taipa() {  # $1=sha $2=ajudante_bin ; reconstrói cópias lugar-unico após promover platafirma-ui
+  local sha="$1" ajudante_bin="$2"
+  local ui_arv="$PROD_RAIZ/platafirma-ui/$sha"
+  local bin_dir="$AQUI"
+  local harness_cur="$PROD_RAIZ/$FAMILIA_BIN/current"
+
+  local copias=""
+  copias="$(python3 -c '
+import os, sys
+from pathlib import Path
+bin_dir, harness_cur = sys.argv[1], sys.argv[2]
+if bin_dir not in sys.path:
+    sys.path.insert(0, bin_dir)
+from _lint import front
+raizes = {"platafirma-harness": Path(harness_cur)} if os.path.isdir(harness_cur) else None
+try:
+    itens = front.listar_copias_lugar_unico(raizes=raizes)
+except (front.ErroListaConsumidores, OSError):
+    sys.exit(0)
+for c in itens:
+    if c.stack and c.servico:
+        print(f"{c.stack}\t{c.servico}\t{c.id}")
+' "$bin_dir" "$harness_cur" 2>/dev/null || true)"
+  [ -n "$copias" ] || return 0
+
+  local ver_arv=""
+  ver_arv="$(python3 -c '
+import json, sys
+try:
+    print((json.load(open(sys.argv[1], encoding="utf-8")).get("version") or "").strip())
+except (OSError, ValueError, AttributeError):
+    pass
+' "$ui_arv/src/base/package.json" 2>/dev/null || true)"
+  if [ -z "$ver_arv" ]; then
+    STACK_FALHOU="taipa-copias"
+    STACK_MOTIVO="versão da Taipa ilegível em $ui_arv/src/base/package.json"
+    return 5
+  fi
+
+  local bib_bin="$AQUI/_release/biblioteca"
+  if ! docker image inspect "platafirma/ui:$ver_arv" >/dev/null 2>&1 && [ -x "$bib_bin" ]; then
+    "$bib_bin" garantir "$ui_arv" || {
+      STACK_FALHOU="taipa-copias"
+      STACK_MOTIVO="imagem local platafirma/ui:$ver_arv ausente e não pôde ser construída"
+      return 5
+    }
+  fi
+
+  local digest_local=""
+  digest_local="$(docker image inspect --format '{{.Id}}' "platafirma/ui:$ver_arv" 2>/dev/null | tr -d '[:space:]')"
+  if [ -z "$digest_local" ]; then
+    STACK_FALHOU="taipa-copias"
+    STACK_MOTIVO="não consegui ler o digest local de platafirma/ui:$ver_arv"
+    return 5
+  fi
+
+  local tv_info="" tv_ver="" tv_dig="" tv_img=""
+  tv_info="$(python3 -c '
+import os, sys
+from pathlib import Path
+bin_dir, harness_cur = sys.argv[1], sys.argv[2]
+if bin_dir not in sys.path:
+    sys.path.insert(0, bin_dir)
+from _lint import front
+raizes = {"platafirma-harness": Path(harness_cur)} if os.path.isdir(harness_cur) else None
+try:
+    tv = front.ler_taipa_versao(raizes=raizes)
+except (front.ErroListaConsumidores, OSError) as exc:
+    print(f"ERRO\t{exc}")
+    sys.exit(0)
+print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
+' "$bin_dir" "$harness_cur" 2>/dev/null || true)"
+
+  local taipa_img="" taipa_ver="$ver_arv"
+  local tv_status="${tv_info%%$'\t'*}"
+  if [ "$tv_status" = "OK" ]; then
+    IFS=$'\t' read -r _ tv_img tv_ver tv_dig <<<"$tv_info"
+    if [ "$tv_ver" = "$ver_arv" ]; then
+      if [ "$tv_dig" != "$digest_local" ]; then
+        local repo_digs=""
+        repo_digs="$(docker image inspect --format '{{range .RepoDigests}}{{.}} {{end}}' "platafirma/ui:$ver_arv" 2>/dev/null || true)"
+        case " $repo_digs " in
+          *"@$tv_dig "*) ;;
+          *)
+            STACK_FALHOU="taipa-copias"
+            STACK_MOTIVO="digest em registro/taipa-versao.json ($tv_dig) diverge da imagem local platafirma/ui:$ver_arv ($digest_local)"
+            printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+            return 5
+            ;;
+        esac
+      fi
+      taipa_img="${tv_img}:${tv_ver}@${tv_dig}"
+      taipa_ver="$tv_ver"
+    else
+      taipa_img="platafirma/ui:${ver_arv}@${digest_local}"
+      taipa_ver="$ver_arv"
+      printf 'taipa:     AVISO — platafirma-ui %s tem versão %s, mas registro/taipa-versao.json aponta %s; reconstruindo cópias com %s — alinhe registro/taipa-versao.json (gabarito:front acusará divergência até alinhar)\n' \
+        "${sha:0:7}" "$ver_arv" "$tv_ver" "$taipa_img" >&2
+    fi
+  else
+    taipa_img="platafirma/ui:${ver_arv}@${digest_local}"
+    taipa_ver="$ver_arv"
+    printf 'taipa:     AVISO — registro/taipa-versao.json indisponível (%s); reconstruindo cópias com imagem local %s\n' \
+      "${tv_info#ERRO$'\t'}" "$taipa_img" >&2
+  fi
+
+  local st_c serv_c cid_c running_id rc_c errf outf cmd_retomar trecho_err
+  local limite_s="${PF_TROCA_TEMPO_MAX_S:-}"
+  errf="$(mktemp)"; outf="$(mktemp)"
+  while IFS=$'\t' read -r st_c serv_c cid_c; do
+    [ -n "$st_c" ] && [ -n "$serv_c" ] || continue
+    running_id="$(TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
+      "$ajudante_bin" compose "$st_c" ps -q --status running "$serv_c" 2>/dev/null || true)"
+    rc_c=0
+    if [ -n "$running_id" ]; then
+      printf 'taipa:     %s/%s → reconstruindo e reiniciando cópia (%s)\n' "$st_c" "$serv_c" "$taipa_ver"
+      if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
+        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
+          timeout "$limite_s" "$ajudante_bin" compose "$st_c" up -d --build --force-recreate --no-deps --wait "$serv_c" \
+          >"$outf" 2>"$errf" || rc_c=$?
+      else
+        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
+          "$ajudante_bin" compose "$st_c" up -d --build --force-recreate --no-deps --wait "$serv_c" \
+          >"$outf" 2>"$errf" || rc_c=$?
+      fi
+      cmd_retomar="TAIPA_IMAGEM='$taipa_img' TAIPA_VERSAO='$taipa_ver' $ajudante_bin compose $st_c up -d --build --force-recreate --no-deps --wait $serv_c"
+    else
+      printf 'taipa:     %s/%s parado → reconstruindo imagem sem iniciar (%s)\n' "$st_c" "$serv_c" "$taipa_ver"
+      if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
+        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
+          timeout "$limite_s" "$ajudante_bin" compose "$st_c" build "$serv_c" \
+          >"$outf" 2>"$errf" || rc_c=$?
+      else
+        TAIPA_IMAGEM="$taipa_img" TAIPA_VERSAO="$taipa_ver" \
+          "$ajudante_bin" compose "$st_c" build "$serv_c" \
+          >"$outf" 2>"$errf" || rc_c=$?
+      fi
+      cmd_retomar="TAIPA_IMAGEM='$taipa_img' TAIPA_VERSAO='$taipa_ver' $ajudante_bin compose $st_c build $serv_c"
+    fi
+    cat "$outf"
+    cat "$errf" >&2
+    if [ "$rc_c" -ne 0 ]; then
+      STACK_FALHOU="${st_c}/${serv_c}"
+      if [ "$rc_c" -eq 124 ]; then
+        STACK_MOTIVO="tempo máximo (${limite_s}s) esgotado ao reconstruir cópia da Taipa ${st_c}/${serv_c}; retomar: ${cmd_retomar}"
+      else
+        trecho_err="$(tail -n 3 "$errf" 2>/dev/null || true)"
+        STACK_MOTIVO="${trecho_err:+${trecho_err}; }retomar cópia: ${cmd_retomar}"
+      fi
+      STACKS_RESTANTES=("${STACKS_PROMOVER[@]}")
+      printf 'taipa:     PROMOCAO PARCIAL — falha em %s/%s; retomar: %s (ou ops promover platafirma-ui %s --reconstruir)\n' \
+        "$st_c" "$serv_c" "$cmd_retomar" "${sha:0:7}" >&2
+      rm -f "$errf" "$outf"
+      return 5
+    fi
+  done <<<"$copias"
+  rm -f "$errf" "$outf"
+  return 0
+}
+
 promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stack que recusou em STACK_FALHOU
-  local sha="$1" s idx=0
+  local sha="$1" repo_alvo="${2:-${repo:-}}" s idx=0
   STACK_FALHOU=""
   STACKS_RESTANTES=()
   STACKS_DE_PE=()
   local ajudante_bin; ajudante_bin="$(achar_deploy)"
-  if [ "${#STACKS_PROMOVER[@]}" -eq 0 ]; then
+  if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ]; then
     return 0
   fi
   if [ -z "$ajudante_bin" ]; then
@@ -1547,6 +1707,9 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
     idx=$((idx + 1))
   done
   rm -f "$errf" "$outf"
+  if [ "$repo_alvo" = "platafirma-ui" ]; then
+    reconstruir_copias_taipa "$sha" "$ajudante_bin" || return $?
+  fi
   return 0
 }
 

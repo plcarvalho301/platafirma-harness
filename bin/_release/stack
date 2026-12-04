@@ -414,10 +414,62 @@ materializar_env() {
   fi
   ENV_FILE="$ENV_DIR/$STACK.env"
   mv -f "$ENV_TMP" "$ENV_FILE"; ENV_TMP=""
+  exportar_taipa_lugar_unico
 }
 
 gravar_atual()   { mkdir -p "$PONTOS"; printf '%s\n' "$1" > "$PONTOS/$STACK.atual"; }
 gravar_servido() { mkdir -p "$PONTOS"; printf '%s\n' "$1" > "$PONTOS/$STACK.servido"; }
+
+TAIPA_LUGAR_UNICO_ERRO=""
+_stack_usa_taipa_imagem() {
+  local c
+  for c in "${COMPOSE_ARGS[@]}"; do
+    [ "$c" = "-f" ] && continue
+    if [ -r "$c" ] && grep -q 'TAIPA_IMAGEM' "$c" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Exporta TAIPA_IMAGEM e TAIPA_VERSAO de registro/taipa-versao.json quando não definidos
+# no ambiente; respeita valores já exportados pela promoção/volta da Taipa.
+exportar_taipa_lugar_unico() {
+  export TAIPA_LUGAR_UNICO_ERRO=""
+  if [ -n "${TAIPA_IMAGEM:-}" ] && [ -n "${TAIPA_VERSAO:-}" ]; then
+    export TAIPA_IMAGEM TAIPA_VERSAO
+    return 0
+  fi
+  local bin_dir saida status img ver
+  bin_dir="$(cd "$AQUI/.." && pwd)"
+  saida="$(python3 -c '
+import sys
+bin_dir = sys.argv[1]
+if bin_dir not in sys.path:
+    sys.path.insert(0, bin_dir)
+from _lint import front
+try:
+    tv = front.ler_taipa_versao()
+except (front.ErroListaConsumidores, OSError) as exc:
+    print(f"ERRO\t{exc}")
+    sys.exit(0)
+print(f"OK\t{tv.referencia}\t{tv.versao}")
+' "$bin_dir" 2>&1 || true)"
+  status="${saida%%$'\t'*}"
+  if [ "$status" = "OK" ]; then
+    IFS=$'\t' read -r _ img ver <<<"$saida"
+    [ -n "${TAIPA_IMAGEM:-}" ] || TAIPA_IMAGEM="$img"
+    [ -n "${TAIPA_VERSAO:-}" ] || TAIPA_VERSAO="$ver"
+    export TAIPA_IMAGEM TAIPA_VERSAO
+    return 0
+  fi
+  export TAIPA_LUGAR_UNICO_ERRO="${saida#ERRO$'\t'}"
+  if _stack_usa_taipa_imagem; then
+    echo "erro: lugar único da Taipa ausente ou inválido ($TAIPA_LUGAR_UNICO_ERRO)" >&2
+    exit 3
+  fi
+  return 0
+}
 
 # --- imagem pinada, stack inalterada, passo de teste -------------------------------
 # Tudo le o `docker compose config --format json` ja interpolado (depois de materializar_env e
@@ -514,6 +566,19 @@ if bin_dir not in sys.path:
 from _lint import front
 
 d = json.load(sys.stdin)
+def _arg_taipa_imagem(build_cfg):
+    args = build_cfg.get("args")
+    if isinstance(args, dict):
+        val = args.get("TAIPA_IMAGEM")
+        if val:
+            return str(val).strip()
+    elif isinstance(args, list):
+        for item in args:
+            if isinstance(item, str) and item.startswith("TAIPA_IMAGEM="):
+                val = item.split("=", 1)[1].strip()
+                if val:
+                    return val
+    return os.environ.get("TAIPA_IMAGEM", "").strip()
 vistas = []
 for s in (d.get("services") or {}).values():
     b = s.get("build") or {}
@@ -526,7 +591,13 @@ for s in (d.get("services") or {}).values():
         txt = open(cam, encoding="utf-8", errors="replace").read()
     except OSError:
         continue
-    for ref in front.extrair_refs_taipa(txt):
+    taipa_img = _arg_taipa_imagem(b)
+    analise_lu = front.analisar_dockerfile_lugar_unico(txt)
+    if (analise_lu.linha_arg is not None or analise_lu.linha_estagio is not None) and not taipa_img:
+        erro_lu = os.environ.get("TAIPA_LUGAR_UNICO_ERRO", "").strip() or "TAIPA_IMAGEM não definido"
+        print(f"ERRO|Dockerfile {cam} declara TAIPA_IMAGEM, mas lugar único falhou: {erro_lu}")
+        sys.exit(0)
+    for ref in front.extrair_refs_taipa(txt, taipa_imagem=taipa_img or None):
         par = (ref.tag, ref.digest)
         if (ref.tag or ref.digest) and par not in vistas:
             vistas.append(par)
@@ -536,6 +607,10 @@ for t, dg in vistas:
   [ -n "$refs" ] || return 0
   while IFS='|' read -r tag digest; do
     [ -n "$tag" ] || [ -n "$digest" ] || continue
+    if [ "$tag" = "ERRO" ]; then
+      echo "erro: $digest" >&2
+      return 3
+    fi
     if [ -z "$tag" ]; then
       if docker image inspect "$digest" >/dev/null 2>&1 || docker image inspect "platafirma/ui@$digest" >/dev/null 2>&1; then
         continue
