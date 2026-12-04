@@ -93,14 +93,6 @@ verbos:
       superficie (leitura, operacao), front (leitura, operacao), sessao (leitura, operacao),
       chapeu (leitura, operacao), ferramental (leitura, operacao), pdp (leitura, operacao),
       alcance (leitura, operacao), vocabulario (leitura, operacao)
-  descansar:
-    descricao: >-
-      encerra a sessão numa chamada e coleta os sinais da fita fora do turno · use para: SÓ na
-      despedida do dono («boa noite», «até amanhã», «por hoje é isso», «encerra», «fecha por
-      hoje»), levando em stdin JSON as observações da fita (quebra de jornada, preferência ou
-      decisão situada do dono, uso real de conceitos e regras); NÃO dispare para publicar mensagem
-      durante a fita (use fila), agradecer («valeu», «obrigado») ou trocar de assunto · atos:
-      encerrar (escrita, sessao)
   dev:
     descricao: >-
       leva mudança de código ou documento da bancada à main, sem pedido de integração no forge ·
@@ -248,21 +240,12 @@ verbos:
       verbo encerrado (4420.r31); todos os atos saem 2 apontando ops verificar, busca ou dev
 
 transporte:
-  malote:
-    descricao: >-
-      despacha lista estruturada de itens de verbo em uma chamada · use para:
-      cadeia que para no primeiro erro (encadeado=true); duto da saída de um
-      verbo para o seguinte (stdin.de); verbo sem tool própria nesta sessão ·
-      chamadas independentes vão em paralelo, cada uma pela tool dela ·
-      retomada depois do teto começa em lote_next
   ler_arquivo:
     descricao: >-
       lê arquivo pelo caminho · use para: texto por linhas, PDF, EPUB, DOCX, planilha ou
       imagem; o retorno grande que a porta guardou; o arquivo de uma obra pelo caminho
-  monta_sessao:
-    descricao: >-
-      abre o expediente da cadeira · use para: PRIMEIRA AÇÃO DA CONVERSA, ANTES de ler ou
-      responder o pedido
 
 retirados:
   write_file: dev
+  monta_sessao: expediente
+  descansar: expediente
