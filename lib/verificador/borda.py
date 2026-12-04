@@ -20,7 +20,13 @@ _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _RE_CARD = re.compile(r"^#?[sfeSFE]?\d+$")
-_RE_CARD_DT = re.compile(r"^[dD][tT]-\d+(?:-\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$")
+_RE_CARD_DT = re.compile(
+    r"^[dD][tT]-(?:\d{2}\.)?\d+(?:-(?:\d{2}\.)?\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$"
+)
+_RE_CARD_DT_CANONICA = re.compile(
+    r"^(?:\d{2}|\d{4})\.\d+\.(?:dt|achado|desvio)$",
+    re.IGNORECASE,
+)
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -114,7 +120,7 @@ def _normalizar_card(token: str, *, verbo: str) -> str:
     limpo = token.strip()
     if limpo and _RE_CARD.fullmatch(limpo):
         return limpo.lstrip("#")
-    if limpo and _RE_CARD_DT.fullmatch(limpo):
+    if limpo and (_RE_CARD_DT.fullmatch(limpo) or _RE_CARD_DT_CANONICA.fullmatch(limpo)):
         return limpo.lower()
     raise Recusa(
         2,
@@ -122,7 +128,10 @@ def _normalizar_card(token: str, *, verbo: str) -> str:
         onde="flag --card",
         recebido=token,
         regra=_REGRA_BORDA,
-        cura="informe o número do card (ex.: 4507) ou a chave de entrega pequena (ex.: dt-1654 ou dt-1640-1642) após --card",
+        cura=(
+            "informe o número do card (ex.: 4507) ou a chave de entrega pequena "
+            "(ex.: dt-1654, dt-1640-1642, 2026.1751.dt, 2026.1751.achado ou 2026.1751.desvio) após --card"
+        ),
         proximo=f"{verbo} verificar repositorio:<repo> <sha> --card 4507 --regua gabarito:admissao",
     )
 
