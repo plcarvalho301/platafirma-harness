@@ -6,19 +6,6 @@ import importlib
 from typing import Any
 
 from .quadro import VERSAO_PROTOCOLO, enviar_quadro_json, receber_quadro_json
-from .recusa import (
-    CAMPOS,
-    SAIDAS,
-    TETO_RECEBIDO,
-    Recusa,
-    Recusas,
-    cortar,
-    cortar_recebido,
-    escrever,
-    escrever_lista,
-    formato_lista,
-)
-from .retrato import PRAZO_CHAMADA, Retrato
 from .vedacao import bancada, eh_segredo, instancia_raiz, release_raiz
 
 _SUBMODULOS_LAZY: dict[str, str] = {
@@ -77,6 +64,18 @@ _SUBMODULOS_LAZY: dict[str, str] = {
     "ler_config_leitura": ".leitor",
     "parsear_chamada_ler": ".leitor",
     "validar_chave": ".leitor",
+    "CAMPOS": ".recusa",
+    "SAIDAS": ".recusa",
+    "TETO_RECEBIDO": ".recusa",
+    "Recusa": ".recusa",
+    "Recusas": ".recusa",
+    "cortar": ".recusa",
+    "cortar_recebido": ".recusa",
+    "escrever": ".recusa",
+    "escrever_lista": ".recusa",
+    "formato_lista": ".recusa",
+    "PRAZO_CHAMADA": ".retrato",
+    "Retrato": ".retrato",
 }
 
 
@@ -89,24 +88,12 @@ def __getattr__(nome: str) -> Any:
 
 
 __all__ = [
-    "CAMPOS",
-    "PRAZO_CHAMADA",
-    "SAIDAS",
-    "TETO_RECEBIDO",
     "VERSAO_PROTOCOLO",
-    "Recusa",
-    "Recusas",
-    "Retrato",
     "bancada",
-    "cortar",
-    "cortar_recebido",
     "eh_segredo",
     "enviar_quadro_json",
-    "escrever",
-    "escrever_lista",
-    "formato_lista",
     "instancia_raiz",
     "receber_quadro_json",
     "release_raiz",
-    *_SUBMODULOS_LAZY.keys(),
 ]
+__all__.extend(_SUBMODULOS_LAZY)
