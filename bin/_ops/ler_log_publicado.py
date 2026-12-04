@@ -3,7 +3,7 @@
 
 Serve fora e dentro da porta sem depender de `ler_arquivo`:
 - valida o formato `log:<porta|teste|release-gate>/<arquivo>` (sem subdiretórios; em `porta`, exige `.json`);
-- confina o alvo ao diretório publicado do escopo recusando escape por symlink com saída 4 (`fora-de-morada`);
+- confina o alvo ao diretório publicado do escopo recusando escape por symlink com saída 2 (`caminho-fora-da-raiz`) e aviso de depreciação de `fora-de-morada`;
 - fatia por `--linhas`, `--termo`, `--offset` e `--max-bytes` em fronteira UTF-8 segura;
 - emite texto puro (padrão) ou envelope JSON estruturado (`--json`) e recusa canônica de 6 campos em stderr.
 """
@@ -20,6 +20,10 @@ _RE_CHAVE_LOG = re.compile(r"^log:(porta|teste|release-gate)/([A-Za-z0-9][A-Za-z
 _TETO_PADRAO = 50_000
 _CONTINUACAO_UTF8 = range(0x80, 0xC0)
 _REGRA_FORMATO = "verbo:ops §Ler e listar · log:<porta|teste|release-gate>/<arquivo>"
+_AVISO_DEPRECIACAO_ESCAPE = (
+    "ops ler telemetria: aviso — código `fora-de-morada` (saída 4) depreciado; "
+    "substituído por `caminho-fora-da-raiz` (saída 2)"
+)
 
 
 def _recusar(
@@ -31,7 +35,10 @@ def _recusar(
     regra: str,
     cura: str,
     proximo: str,
+    aviso: str | None = None,
 ) -> int:
+    if aviso:
+        sys.stderr.write(f"{aviso}\n")
     erro = {
         "codigo": codigo,
         "onde": onde,
@@ -277,13 +284,22 @@ def ler_log_publicado(
         try:
             Path(os.path.realpath(arq)).relative_to(base.resolve())
         except ValueError:
-            return 4, {
-                "codigo": "fora-de-morada",
+            prox = (
+                "ops ler telemetria log:porta/<id>.json"
+                if escopo == "porta"
+                else f"ops ler telemetria log:{escopo}/<arquivo>"
+            )
+            return 2, {
+                "codigo": "caminho-fora-da-raiz",
                 "onde": "chave",
                 "recebido": chave,
-                "regra": "log-publicado-sem-escape",
-                "cura": f"link simbólico em var/log/{escopo} aponta para fora do diretório publicado",
-                "proximo": "",
+                "regra": "referencia:verbo#o-erro",
+                "cura": (
+                    f"link simbólico em var/log/{escopo} aponta para fora do diretório publicado; "
+                    f"informe um arquivo dentro de log:{escopo}/"
+                ),
+                "proximo": prox,
+                "aviso": _AVISO_DEPRECIACAO_ESCAPE,
             }
     if not arq.is_file():
         return 1, {
@@ -372,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             regra=res["regra"],
             cura=res["cura"],
             proximo=res["proximo"],
+            aviso=res.get("aviso"),
         )
     if opcoes["json"]:
         sys.stdout.write(json.dumps(res, ensure_ascii=False) + "\n")
