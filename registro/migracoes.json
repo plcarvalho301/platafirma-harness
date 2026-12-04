@@ -1,0 +1,71 @@
+{
+  "versao_formato": 1,
+  "bancos": {
+    "casa": {
+      "familia": "platafirma-conhecimento",
+      "pasta": "casa-db/init",
+      "arquivos_legados_duplicados": []
+    },
+    "rastreador": {
+      "familia": "platafirma-rastreador",
+      "pasta": "sql",
+      "arquivos_legados_duplicados": [
+        "018_balde_backfill_1.sql",
+        "018_balde_backfill_2.sql",
+        "018_balde_backfill_3.sql",
+        "018_balde_backfill_4.sql",
+        "018_balde_backfill_5.sql",
+        "018_balde_backfill_6.sql",
+        "018_balde_backfill_7.sql",
+        "018_balde_backfill_8.sql",
+        "034_balde_tipo_entrega_pequena.sql",
+        "034_retira_recusada_e_encerrada.sql"
+      ]
+    },
+    "eventos": {
+      "familia": "platafirma-core",
+      "pasta": "deploy/eventos/init",
+      "arquivos_legados_duplicados": []
+    },
+    "rag": {
+      "familia": "platafirma-conhecimento",
+      "pasta": "rag/db/init",
+      "arquivos_legados_duplicados": [
+        "031_secao.sql",
+        "031_secao_ddl.sql",
+        "052_acervo_stack_pre_build.sql",
+        "052_forma_canonica_adr_arq0111.sql",
+        "077_ferramental_sai_migrar.sql",
+        "077_verbo_capacidade_unica.sql",
+        "079_fonte_papel.sql",
+        "079_obra_vinculacao.sql",
+        "121_acervo_stack_busca_e_guarda_promover.sql",
+        "121_ficha_capacidade_risco.sql",
+        "126_fichas_dos_verbos_sem_ficha.sql",
+        "126_secao_faixa.sql",
+        "128_secao_faixa_chave_digest_busca.sql",
+        "128_secao_faixa_origem_segmentacao.sql",
+        "149_mineracao_schema.sql",
+        "149_schema_casa.sql",
+        "150_mineracao_carga_etapa1.sql",
+        "150_schema_casa_modelagem.sql",
+        "151_mineracao_automacao_registro.sql",
+        "151_versao_da_ficha.sql",
+        "152_glossario_como_classificacao.sql",
+        "152_mineracao_apaga_schema.sql",
+        "153_chegada_e_job.sql",
+        "153_gravar_ligacao.sql",
+        "154_assinatura_de_ligacao.sql",
+        "154_descricao_da_obra.sql",
+        "155_indicacao_de_conceito.sql",
+        "155_ligacao_sem_assinatura.sql",
+        "156_arquivo_sem_campos_do_acervo.sql",
+        "156_tokens_do_giro.sql",
+        "162_arquivo_por_papel.sql",
+        "162_log_argumento.sql",
+        "179_acervo_stack_analise_db.sql",
+        "179_apaga_ontologia_velha.sql"
+      ]
+    }
+  }
+}
