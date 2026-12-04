@@ -1253,11 +1253,6 @@ def formatar_plano_renomear(p: dict, varredura: dict | None, conf_slug: dict | N
         lin.append(f"  outros_rotulos: + {o['acrescenta']}  (termo de entrada, língua {o.get('lingua')})")
     else:
         lin.append(f"  outros_rotulos: o slug velho já era rótulo do conceito ({o.get('ja_era')}); nada a acrescentar")
-    f = p.get("ficha")
-    if f:
-        lin.append(f"  ficha na raiz : chave_humana {f['chave_humana']['de']} -> {f['chave_humana']['para']}; alias + {f['alias']}")
-    else:
-        lin.append("  ficha na raiz : o conceito não tem ficha em acervo.entidade; nada a mover")
     lin.append(f"  motivo : {p.get('motivo')}")
     v = p.get("varredura") or {}
     lin.append("  varredura de quem aponta, no banco (por id: segue o conceito, não muda)")
