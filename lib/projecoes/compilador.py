@@ -295,13 +295,22 @@ def _alvos_ligacao(ficha: Mapping[str, Any], nome_ligacao: str) -> list[str]:
     return alvos
 
 
+def _ordem_compose(caminho: str) -> tuple[int, str]:
+    """Base canônica primeiro (0), overlays nomeados como `.gpu.yml` depois (1) e `override` por último (2)."""
+    nome = Path(caminho).name.lower()
+    if nome in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+        return (0, caminho)
+    if "override" in nome:
+        return (2, caminho)
+    return (1, caminho)
+
+
 def _normalizar_compose(valor: Any) -> Any:
     if isinstance(valor, list):
         itens = [str(c).strip() for c in valor if str(c).strip()]
         if len(itens) == 1:
             return itens[0]
-        # Arquivos base entram antes dos overrides para que docker compose -f e `name:` respeitem a precedência.
-        return sorted(itens, key=lambda c: ("override" in Path(c).name.lower(), c))
+        return sorted(itens, key=_ordem_compose)
     return str(valor or "").strip()
 
 
