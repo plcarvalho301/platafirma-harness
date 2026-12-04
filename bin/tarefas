@@ -784,7 +784,7 @@ _tem_flag() { local f="$1" a; shift; for a in "$@"; do [ "$a" = "$f" ] && return
 # leitura da story dá (#4250); o card sai pelo id, como sempre.
 linhas() { # id (t<n> na task), marca de terminal, título
   jq -r "$JQ_ROT"'
-    def da_story: if ((.chave // "") | test("\\.t[0-9]+$")) then " · story #\(.pai)" else "" end;
+    def da_story: if ((.chave // "") | test("\\.t[0-9]+$")) then " · story #" + ((.chave | capture("^(?:[0-9]{4}\\.)?(?<n>[0-9]+)\\.t").n) // (.pai | fmt4)) else "" end;
     ([.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]
      + ["entregue", "recusada", "cancelada", "englobada", "encerrada", "resolvido"]
      | unique) as $term
@@ -795,7 +795,7 @@ linhas() { # id (t<n> na task), marca de terminal, título
 
 linhas_com_data() { # id (t<n> na task), marca de terminal, data (AAAA-MM-DD), título
   jq -r "$JQ_ROT"'
-    def da_story: if ((.chave // "") | test("\\.t[0-9]+$")) then " · story #\(.pai)" else "" end;
+    def da_story: if ((.chave // "") | test("\\.t[0-9]+$")) then " · story #" + ((.chave | capture("^(?:[0-9]{4}\\.)?(?<n>[0-9]+)\\.t").n) // (.pai | fmt4)) else "" end;
     ([.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]
      + ["entregue", "recusada", "cancelada", "englobada", "encerrada", "resolvido"]
      | unique) as $term
@@ -940,17 +940,32 @@ _arq_pai_sessao() {
   printf '/tmp/pf-tarefas-pai-%s' "$(printf '%s' "${PF_SESSAO:-}|${BASE}" | sha256sum | cut -c1-16)"
 }
 
-_lembra_pai() {
-  local p="${1:-}"
-  [[ "$p" =~ ^[0-9]+$ ]] && printf '%s' "$p" > "$(_arq_pai_sessao)" 2>/dev/null || true
+_so_num() {
+  printf '%s' "${1#\#}"
 }
 
-so_id() {
+_url_enc() {
+  jq -rn --arg s "$1" '$s | @uri'
+}
+
+_aviso_troca_antigo() {
+  printf '%s' "$1" | jq -r '
+    if .resolvido_de_antigo != null then
+      "aviso: número antigo \(.resolvido_de_antigo.numero_antigo) → \(.resolvido_de_antigo.rotulo_novo) (\(.resolvido_de_antigo.chave_nova))"
+    else empty end' 2>/dev/null || true
+}
+
+_lembra_pai() {
+  local p="${1:-}"
+  [[ "$p" =~ ^[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$p" > "$(_arq_pai_sessao)" 2>/dev/null || true
+}
+
+_resolver_ref() {
   local a="${1#\#}"
-  if [[ "$a" =~ ^[EeFfSs]?#?([0-9]+)[.-][tT]([0-9]+)$ ]]; then
-    a="${BASH_REMATCH[1]}.t${BASH_REMATCH[2]}"
-  elif [[ "$a" =~ ^[EeFfSs]#?([0-9]+)$ ]]; then
-    a="${BASH_REMATCH[1]}"
+  if [[ "$a" =~ ^[EeFfSs]?#?(([0-9]{4}|[0-9]{2})\.)?([0-9]+)[.-][tT]([0-9]+)$ ]]; then
+    a="${BASH_REMATCH[1]}${BASH_REMATCH[3]}.t${BASH_REMATCH[4]}"
+  elif [[ "$a" =~ ^[EeFfSs]#?(([0-9]{4}|[0-9]{2})\.)?([0-9]+)$ ]]; then
+    a="${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
   elif [[ "$a" =~ ^[tT]([0-9]+)$ ]]; then
     local tn="${BASH_REMATCH[1]}" p_ctx="${TAREFAS_PAI:-}" r="" id_res=""
     if [ -n "$p_ctx" ]; then
@@ -958,11 +973,11 @@ so_id() {
     else
       local arq_p; arq_p=$(_arq_pai_sessao)
       [ -f "$arq_p" ] && p_ctx=$(cat "$arq_p" 2>/dev/null || true)
-      if [[ "$p_ctx" =~ ^[0-9]+$ ]]; then
-        if r=$(_exec_curl GET "$(_apipath "/itens/chave/${p_ctx}.t${tn}")" 0 2>/dev/null); then
+      if [[ "$p_ctx" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        if r=$(_exec_curl GET "$(_apipath "/itens/chave/$(_url_enc "${p_ctx}.t${tn}")")" 0 2>/dev/null); then
           id_res=$(printf '%s' "$r" | jq -r '.id // empty' 2>/dev/null || true)
           if [ -n "$id_res" ]; then
-            printf '%s' "$id_res"
+            printf '%s' "$r"
             return 0
           fi
         fi
@@ -970,7 +985,7 @@ so_id() {
       local lj; lj=$(_exec_curl GET "$(_apipath "/itens?nivel=3")" 0 2>/dev/null || true)
       if [ -n "$lj" ]; then
         id_res=$(printf '%s' "$lj" | jq -r --arg tn "$tn" --arg q "$QUEM" '
-          [(.itens // [])[] | select((.chave // "") | test("^[0-9]+\\.t" + $tn + "$"))] as $all
+          [(.itens // [])[] | select((.chave // "") | test("(^|\\.)[0-9]+\\.t" + $tn + "$"))] as $all
           | (if ($q != "") then [$all[] | select(.executor == $q or .cadeira == $q)] else [] end) as $por_q
           | (if ($por_q | length) > 0 then $por_q else $all end) as $cand
           | [$cand[] | select([(.ancestrais // [])[]? | select(.nivel == 2 and (.estado == "em-execucao" or .estado == "em-refinamento-tecnico"))] | length > 0)] as $ativos
@@ -978,20 +993,32 @@ so_id() {
           | sort_by(.ultimo_movimento // .criado_em // "", .id) | last | .id // empty
         ' 2>/dev/null || true)
         if [ -n "$id_res" ]; then
-          printf '%s' "$id_res"
+          printf '{"id":%s,"origem":"item"}' "$id_res"
           return 0
         fi
       fi
       a="${p_ctx:+${p_ctx}.}t${tn}"
     fi
   fi
-  case "$a" in
-    [0-9]*.t[0-9]*|t[0-9]*)
-      [[ "$a" =~ ^([0-9]+)\.t[0-9]+$ ]] && _lembra_pai "${BASH_REMATCH[1]}"
-      local r; r=$(busca GET "/itens/chave/$a") || return $?
-      printf '%s' "$r" | jq -r '.id' ;;
-    *) printf '%s' "$a" ;;
-  esac
+  if [[ "$a" =~ ^(([0-9]{4}|[0-9]{2})\.)?([0-9]+)\.t[0-9]+$ ]]; then
+    _lembra_pai "${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
+  fi
+  busca GET "/itens/chave/$(_url_enc "$a")"
+}
+
+so_id() {
+  local r origem id_res aviso rot_b
+  r=$(_resolver_ref "$1") || return $?
+  aviso=$(_aviso_troca_antigo "$r")
+  [ -n "$aviso" ] && printf '%s\n' "$aviso" >&2
+  origem=$(printf '%s' "$r" | jq -r '.origem // "item"')
+  id_res=$(printf '%s' "$r" | jq -r '.id // empty')
+  if [ "$origem" = "balde" ] || [ -z "$id_res" ]; then
+    rot_b=$(printf '%s' "$r" | jq -r '.rotulo // .chave // empty')
+    printf 'item %s é entrega pequena no balde (%s), não é card em item — use tarefas dt ler/matar/restack/raio\n' "$1" "${rot_b:-balde}" >&2
+    return 1
+  fi
+  printf '%s' "$id_res"
 }
 
 # O NOME QUE SE EXIBE DA TASK É SÓ `t<n>`: a task é sempre
@@ -1005,14 +1032,51 @@ so_id() {
 # o apagado), `rotx($m)` acha a chave num mapa id → chave montado do detalhe que já está na mão; e
 # onde só se tem o id (o argumento resolvido por `so_id`, o item de um comentário), `rotulo_de`
 # pergunta ao rastreador. `mapa_chaves` monta o mapa a partir do detalhe de um item e das filhas dele.
-JQ_ROT='def rot: if ((.chave // "") | test("\\.t[0-9]+$")) then (.chave | sub("^[0-9]+\\."; "")) else "#\(.id)" end;
-def rotn: if ((.chave // "") | test("\\.t[0-9]+$")) then (.chave | sub("^[0-9]+\\."; "")) else (.id | tostring) end;
-def rotk($k): if (($k // "") | tostring | test("\\.t[0-9]+$")) then ($k | tostring | sub("^[0-9]+\\."; "")) else null end;
-def rotx($m): (if type == "object" then . else {id: .} end) as $o
-  | (rotk($o.chave // ($m[($o.id | tostring)])) // "#\($o.id)");
-def mapa_chaves: ((reduce ((.filhas // [])[], (.bloqueia // [])[], (.bloqueado_por // [])[]) as $f
-  ({}; if ($f | type) == "object" and $f.chave then .[($f.id | tostring)] = $f.chave else . end))
-  + (if .id and .chave then {(.id | tostring): .chave} else {} end));
+JQ_ROT='def fmt4: tostring | if length < 4 then ("0000"[length:] + .) else . end;
+def _rot_de_chave($k):
+  if ($k == null or $k == "") then null
+  else
+    ($k | tostring) as $s
+    | if ($s | test("\\.t[0-9]+$")) then ($s | sub("^.*\\."; ""))
+      elif ($s | test("^[0-9]{4}\\.[0-9]+\\.(dt|achado|desvio)$")) then
+        ("dt-" + ($s | capture("^[0-9]{4}\\.(?<n>[0-9]+)\\.").n | fmt4))
+      elif ($s | test("^[0-9]{4}\\.[0-9]+$")) then
+        ($s | capture("^[0-9]{4}\\.(?<n>[0-9]+)$").n | fmt4)
+      else null
+      end
+  end;
+def rotn:
+  if (.rotulo // "") != "" then .rotulo
+  elif ((.chave // "") | test("\\.t[0-9]+$")) then (.chave | sub("^.*\\."; ""))
+  elif (_rot_de_chave(.chave) != null) then _rot_de_chave(.chave)
+  elif (.numero != null) then (.numero | fmt4)
+  else (.id | fmt4)
+  end;
+def rot:
+  rotn as $r
+  | if ($r | test("^(t[0-9]+|dt-)")) then $r else "#\($r)" end;
+def rotk($k):
+  if ($k == null or $k == "") then null
+  elif (($k | tostring) | test("^(t[0-9]+|dt-)")) then ($k | tostring)
+  elif (($k | tostring) | test("^([0-9]{2}\\.)?[0-9]{4,}$")) then "#\($k)"
+  else
+    _rot_de_chave($k) as $r
+    | if $r == null then null
+      elif ($r | test("^(t[0-9]+|dt-)")) then $r
+      else "#\($r)"
+      end
+  end;
+def rotx($m):
+  (if type == "object" then . else {id: .} end) as $o
+  | (if ($o.rotulo // "") != "" then ($o | rot)
+     else (rotk($o.chave // ($m[($o.id | tostring)])) // "#\($o.id | fmt4)")
+     end);
+def mapa_chaves:
+  ((reduce ((.filhas // [])[], (.bloqueia // [])[], (.bloqueado_por // [])[]) as $f
+    ({}; if ($f | type) == "object" and (($f.rotulo // $f.chave) != null)
+         then .[($f.id | tostring)] = ($f.rotulo // $f.chave) else . end))
+   + (if .id and ((.rotulo // .chave) != null)
+      then {(.id | tostring): (.rotulo // .chave)} else {} end));
 '
 
 # O nome de exibição de um item pelo id (#4250): `t<n>` na task, `#id` no card; com `n` no segundo
@@ -1045,7 +1109,7 @@ mapa_de() { # mapa_de <id>
 # PENDENTE PRIMEIRO, e a ordem é o ponto: é ele que segura o item em `Em parecer`, e é a
 # única linha sobre a qual alguém pode agir agora. Respondido é registro; pendente é dívida.
 ler() {
-  local id="" so_cabecalho=0 direto=0 todas_filhas=0 como_json=0
+  local ref_bruta="" id="" so_cabecalho=0 direto=0 todas_filhas=0 como_json=0
   local -a leitura_args=()
   local lib_harness
   lib_harness="$(dirname "$(readlink -f "$0")")/../lib"
@@ -1061,8 +1125,8 @@ ler() {
       --inteiro|--numerar|-n)
         leitura_args+=("$1"); shift ;;
       *)
-        if [ -z "$id" ]; then
-          id=$(so_id "$1")
+        if [ -z "$ref_bruta" ]; then
+          ref_bruta="$1"
           shift
         else
           echo "tarefas ler: argumento desconhecido: $1" >&2
@@ -1071,25 +1135,47 @@ ler() {
         ;;
     esac
   done
-  [ -n "$id" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]" >&2; exit 2; }
+  [ -n "$ref_bruta" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--direto] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]" >&2; exit 2; }
   if [ "${#leitura_args[@]}" -gt 0 ]; then
     PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas ler" "${leitura_args[@]}" || exit $?
   fi
+  local res origem troca_linha
+  res=$(_resolver_ref "$ref_bruta") || return $?
+  origem=$(printf '%s' "$res" | jq -r '.origem // "item"')
+  troca_linha=$(_aviso_troca_antigo "$res")
+  if [ "$origem" = "balde" ]; then
+    local jb
+    jb=$(busca GET "/balde/$(_url_enc "$ref_bruta")") || return $?
+    if [ "$como_json" -eq 1 ]; then
+      printf '%s\n' "$jb"
+      return 0
+    fi
+    _dt_formatar_leitura "$jb" \
+      | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
+    return 0
+  fi
+  id=$(printf '%s' "$res" | jq -r '.id')
   # UMA LEITURA SERVE A TUDO: o detalhe do item já traz o vínculo (`bloqueia`,
   # `bloqueado_por`, #3523) e, quando o item tem filha, `filhas` em ordem de dependência. Antes as
   # filhas vinham de uma segunda chamada que puxava o board inteiro e peneirava por pai.
   local q="" _MANTER_FILHAS_TERMINAIS="$todas_filhas"
   [ "$direto" -eq 1 ] && q="?direto=1"
   local j; j=$(busca GET "/itens/$id$q") || return $?
-  local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then .id elif .nivel == 3 then .pai else empty end' 2>/dev/null || true)
+  local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then (.chave // (.id | tostring)) elif .nivel == 3 then ((.chave // "") | sub("\\.t[0-9]+$"; "")) else empty end' 2>/dev/null || true)
   [ -n "$p_lembrar" ] && _lembra_pai "$p_lembrar"
   if [ "$como_json" -eq 1 ]; then
-    printf '%s\n' "$j"
+    if [ -n "$troca_linha" ]; then
+      printf '%s' "$j" | jq --argjson r "$res" '. + {resolvido_de_antigo: $r.resolvido_de_antigo}'
+    else
+      printf '%s\n' "$j"
+    fi
     return 0
   fi
   local term; term=$(_estados_terminais) || term='[]'
   if [ "$so_cabecalho" -eq 1 ]; then
-    printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
+    {
+      [ -n "$troca_linha" ] && printf '%s\n' "$troca_linha"
+      printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
       "# \(.titulo)",
       "\(rot) · \(.nivel_nome) · "
       + (if .estado_derivado != null
@@ -1100,18 +1186,20 @@ ler() {
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
       + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
-      + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "#\(.id) \(.titulo)"] | join(" > ")) else "" end)
+      + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
       + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (if ((.bloqueado_por // []) | length) > 0
          then "\n  bloqueado por: " + ([.bloqueado_por[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
-         then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end))' | para_texto \
+         then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end))' | para_texto
+    } \
       | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
     return 0
   fi
   {
+    [ -n "$troca_linha" ] && printf '%s\n' "$troca_linha"
     printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
       "# \(.titulo)",
       "\(rot) · \(.nivel_nome) · "
@@ -1123,7 +1211,7 @@ ler() {
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
       + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
-      + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "#\(.id) \(.titulo)"] | join(" > ")) else "" end)
+      + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
       + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
@@ -1223,10 +1311,10 @@ tasks_do_json() {
 # Medido em 02/09/2026: 12 pais com filhas mistas no board, 10 com derivado `captada` —
 # a story fechava, o relato dizia "entregue", e a frente restante nem lapidada estava.
 pai_e_irmas() { # pai_e_irmas <id-do-pai>
-  local pai; pai=$(so_id "$1")
+  local pai="$1"
   local jp; jp=$(busca GET "/itens/$pai") || return 0
-  printf '%s' "$jp" | jq -r '
-    "  pai #\(.id) [\(.nivel_nome)]: "
+  printf '%s' "$jp" | jq -r "$JQ_ROT"'
+    "  pai \(rot) [\(.nivel_nome)]: "
     + (if .estado_derivado != null then "\(.estado_derivado) [derivado]" else .estado_nome end)
     + " — \(.titulo)"'
   local abertas; abertas=$(filhas_do_json "$jp")
@@ -1546,10 +1634,10 @@ comentar() {
         cita="$2"; shift 2 ;;
       --responde-a)
         [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --responde-a exige id de comentário" >&2; exit 2; }
-        responde_a=$(so_id "$2") || exit 2; shift 2 ;;
+        responde_a=$(_so_num "$2") || exit 2; shift 2 ;;
       --revisa)
         [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --revisa exige id de comentário" >&2; exit 2; }
-        revisa=$(so_id "$2") || exit 2; shift 2 ;;
+        revisa=$(_so_num "$2") || exit 2; shift 2 ;;
       --relacao)
         [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --relacao exige corrige ou retrata" >&2; exit 2; }
         relacao="$2"; shift 2 ;;
@@ -1743,7 +1831,7 @@ fechar_comentario() {
   local id="$1" cid="${2:-}" txt="${3:-}"
   local uso='uso: tarefas comentar <card> --fecha <n> "<resultado> — <destino>"'
   case "$cid" in ''|*[!0-9#]*) echo "$uso" >&2; exit 2 ;; esac
-  cid=$(so_id "$cid")
+  cid=$(_so_num "$cid")
   txt="$(printf '%s' "$txt" | sed -e 's/^[[:space:]]*[Ff]echo[[:space:]]*:[[:space:]]*//' \
                              -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   case "$txt" in
@@ -2192,7 +2280,7 @@ insumo_editar() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
   card=$(so_id "$card") || exit 2
-  iid=$(so_id "$iid") || exit 2
+  iid=$(_so_num "$iid") || exit 2
   shift 2
   local vira="" tem_vira=false titulo="" tem_titulo=false desc="" tem_desc=false desc_stdin=false
   local task_id="" tem_task=false sem_task=false
@@ -2302,7 +2390,7 @@ insumo_ler() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
   card=$(so_id "$card") || exit 2
-  iid=$(so_id "$iid") || exit 2
+  iid=$(_so_num "$iid") || exit 2
   shift 2
   local como_json=false
   while [ $# -gt 0 ]; do
@@ -2335,7 +2423,7 @@ insumo_integrar() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
   card=$(so_id "$card") || exit 2
-  iid=$(so_id "$iid") || exit 2
+  iid=$(_so_num "$iid") || exit 2
   shift 2
   local em="" task_id=""
   while [ $# -gt 0 ]; do
@@ -2372,7 +2460,7 @@ insumo_descartar() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
   card=$(so_id "$card") || exit 2
-  iid=$(so_id "$iid") || exit 2
+  iid=$(_so_num "$iid") || exit 2
   shift 2
   local motivo=""
   while [ $# -gt 0 ]; do
@@ -2550,7 +2638,7 @@ mover() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --motivo)       motivo="${2:?--motivo pede texto}"; shift 2 ;;
-      --englobado-em) elo="${2:?--englobado-em pede o id que absorveu}"; shift 2 ;;
+      --englobado-em) elo=$(so_id "${2:?--englobado-em pede o id que absorveu}"); shift 2 ;;
       # A APOSTA: <n> é o id do comentário de decisão do
       # PRÓPRIO pai. O verbo só leva o número — quem confere que é decisão do próprio pai, é
       # do tipo certo e sustenta a aposta é a máquina; sem ele a recusa
@@ -2660,7 +2748,7 @@ mover() {
 # um pedido de conferência pela fila. Não derruba o `mover`: o card já andou; falha do aviso
 # se declara na saída.
 avisa_dona() {
-  local pai; pai=$(so_id "$1"); local filha="$2" j
+  local pai="$1" filha="$2" j
   j=$(busca GET "/itens/$pai") || return 0
   [ "$(printf '%s' "$j" | jq -r '.estado_derivado // ""')" = "em-homologacao" ] || return 0
   local dona; dona=$(printf '%s' "$j" | jq -r '.cadeira // ""')
@@ -2713,7 +2801,7 @@ apagar() {
 }
 
 fechar() {
-  local digitado="$1" id; id=$(so_id "$1"); shift || true
+  local digitado="$1"; shift || true
   local como="entregue"
   [ "${1:-}" = "--como" ] && { como="$2"; shift 2; }
   if ! busca GET "/registro" \
@@ -2721,7 +2809,7 @@ fechar() {
        >/dev/null 2>&1; then
     echo "aviso: \`$como\` não é estado terminal — \`fechar\` fecha; para mover pelo fluxo use \`tarefas mover $digitado $como\`" >&2
   fi
-  mover "$id" "$como" "$@"
+  mover "$digitado" "$como" "$@"
 }
 
 # O MOLDE DE CARD MORA NA API: `platafirma-rastreador@
@@ -2826,7 +2914,7 @@ subtarefa() {
   if [ -z "$a2" ]; then
     local _MANTER_FILHAS_TERMINAIS=1
     local j; j=$(busca GET "/itens/$id") || return $?
-    _lembra_pai "$id"
+    _lembra_pai "$(printf '%s' "$j" | jq -r '.chave // (.id | tostring)' 2>/dev/null || true)"
     printf '%s' "$j" | jq -r "$JQ_ROT"'
       .filhas[]? | "\(rot)\t\(.estado)\t\(.cadeira // "—")\t\(.titulo)"'
     return 0
@@ -2839,7 +2927,7 @@ subtarefa() {
 apagar_comentario() {
   local id cid
   id=$(so_id "${1:?uso: tarefas apagar-comentario <id> <cid>}")
-  cid=$(so_id "${2:?uso: tarefas apagar-comentario <id> <cid>}")
+  cid=$(_so_num "${2:?uso: tarefas apagar-comentario <id> <cid>}")
   local nome; nome=$(rotulo_de "$id" n)
   busca DELETE "/itens/$id/comentarios/$cid" | jq -r --arg it "$nome" '"comentário #\(.apagado) apagado do item \($it)"'
 }
@@ -2901,17 +2989,84 @@ _dt_balde_kib() { # _dt_balde_kib <json_balde>
   fi
 }
 
+_dt_valida_ref() {
+  local ref="${1:-}"
+  ref="${ref#\#}"
+  if [[ "$ref" =~ ^([Dd][Tt]-)?0*([1-9][0-9]*)$ ]]; then
+    return 0
+  fi
+  if [[ "$ref" =~ ^([Dd][Tt]-)?[0-9]{2}\.0*([1-9][0-9]*)$ ]]; then
+    return 0
+  fi
+  if [[ "$ref" =~ ^[0-9]{2}\.[Dd][Tt]-0*([1-9][0-9]*)$ ]]; then
+    return 0
+  fi
+  if [[ "$ref" =~ ^[0-9]{4}\.0*([1-9][0-9]*)(\.(dt|achado|desvio))?$ ]]; then
+    return 0
+  fi
+  return 1
+}
+
+_dt_formatar_leitura() { # _dt_formatar_leitura <json_balde>
+  local j="$1" aviso row
+  aviso=$(_aviso_troca_antigo "$j")
+  [ -n "$aviso" ] && printf '%s\n' "$aviso"
+  row=$(printf '%s' "$j" | jq -r "$JQ_ROT"'
+    def uma: gsub("[\\t\\r\\n]+"; " ");
+    def parte($rotulo; $v): if $v == null or $v == "" then "" else " · " + $rotulo + ": " + ($v | uma) end;
+    (.texto | uma) as $t
+    | "\(.rotulo // ("dt-" + (.numero | fmt4)))\t\(.idade_dias)d\t\(.stack)\t"
+      + $t
+      + parte("Tipo"; (if .tipo != null and .tipo != "" and .tipo != "debito-tecnico" then .tipo else null end))
+      + parte("Raio"; (.raio // [] | map(uma) | map(select(. as $r | ($t | contains($r)) | not)) | join(", ")))
+      + parte("Esperado"; (.esperado as $e | if $e == null or $e == "" or ($t | contains($e | uma)) then null else $e end))
+      + parte("Onde"; (.onde as $o | if $o == null or $o == "" or ($t | contains($o | uma)) then null else $o end))
+      + (if .saida_jeito then " · saiu " + .saida_jeito + ": " + (.saida_ancora | uma) else "" end)') || return 1
+  printf 'n\tidade\tstack\tdébito\n%s\n' "$row"
+}
+
+dt_ler() {
+  local ref="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      -*) _dt_recusa "opcao-desconhecida" "opcao" "$1" "tarefas-dt-ler-opcoes" "tarefas dt ler aceita <ref> [--json] (ex.: tarefas dt ler dt-1712)" "tarefas dt --help" ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        else
+          _dt_recusa "argumento-invalido" "argumento" "$*" "tarefas-dt-ler-exige-ref" "tarefas dt ler aceita uma única referência (ex.: 1712, 0412, dt-1712, dt-26.1712, 2026.1675.dt ou 4656)" "tarefas dt --help"
+        fi ;;
+    esac
+  done
+  if [ -z "$ref" ] || ! _dt_valida_ref "$ref"; then
+    _dt_recusa "argumento-invalido" "argumento" "${ref:-(ausente)}" "tarefas-dt-ler-exige-ref" "tarefas dt ler exige referência do débito técnico (ex.: 1712, 0412, dt-1712, dt-26.1712, 2026.1675.dt ou 4656)" "tarefas dt --help"
+  fi
+  local j; j=$(busca GET "/balde/$(_url_enc "$ref")") || return $?
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$j"
+    return 0
+  fi
+  local aviso
+  aviso=$(_aviso_troca_antigo "$j")
+  [ -n "$aviso" ] && printf '%s\n' "$aviso"
+  _dt_formatar_leitura "$j" | { if [ -n "$aviso" ]; then tail -n +2; else cat; fi; } | fold -s -w 160
+}
+
 _dt_tabela() { # _dt_tabela <situacao> <stack|""> <desde> <curto 0|1> <idade-minima> [<tipo>]
   local q="situacao=$1" j rows
+  local desde_limpo="${3:-0}"
+  desde_limpo="${desde_limpo#dt-}"; desde_limpo="${desde_limpo#DT-}"
+  desde_limpo=$((10#${desde_limpo:-0}))
   [ -n "$2" ] && q="$q&stack=$2"
   [ -n "${6:-}" ] && q="$q&tipo=$6"
   j=$(busca GET "/balde?$q") || return 1
-  rows=$(printf '%s' "$j" | jq -r --argjson desde "${3:-0}" --argjson curto "$4" --argjson minima "$5" '
+  rows=$(printf '%s' "$j" | jq -r --argjson desde "$desde_limpo" --argjson curto "$4" --argjson minima "$5" "$JQ_ROT"'
     def uma: gsub("[\\t\\r\\n]+"; " ");
     def parte($rotulo; $v): if $v == null or $v == "" then "" else " · " + $rotulo + ": " + ($v | uma) end;
     .linhas[] | select(.numero >= $desde and .idade_dias > $minima)
     | (.texto | uma) as $t
-    | "\(.numero)\t\(.idade_dias)d\t\(.stack)\t"
+    | "\(.rotulo // ("dt-" + (.numero | fmt4)))\t\(.idade_dias)d\t\(.stack)\t"
       + (if $curto == 1 then ($t | if length <= 200 then . else .[0:199] + "…" end)
          else $t
               + parte("Tipo"; (if .tipo != null and .tipo != "" and .tipo != "debito-tecnico" then .tipo else null end))
@@ -2934,7 +3089,11 @@ dt_listar() {
   local desde="" curto=0 stack="" situacao=abertas linha="" tipo="${TAREFAS_BALDE_TIPO:-}"
   while [ $# -gt 0 ]; do
     case "$1" in
-      --linha) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "--linha exige um número" >&2; return 2; }; linha="$2"; shift 2 ;;
+      --linha)
+        if [ $# -lt 2 ] || ! _dt_valida_ref "$2"; then
+          echo "--linha exige referência válida (ex.: 1712, dt-1712, 2026.1675.dt)" >&2; return 2
+        fi
+        linha="$2"; shift 2 ;;
       --desde) [ $# -ge 2 ] || { echo "--desde exige o número da linha: tarefas dt listar --desde <n>" >&2; exit 2; }; desde="$2"; shift 2 ;;
       --curto) curto=1; shift ;;
       --stack) [ $# -ge 2 ] || { echo "--stack exige o nome da stack: tarefas dt listar --stack <stack>" >&2; exit 2; }; stack="$2"; shift 2 ;;
@@ -2943,7 +3102,8 @@ dt_listar() {
       *) echo "opção desconhecida: $1 (uso: tarefas dt listar [--stack <s>] [--tipo debito-tecnico|achado|desvio] [--desde <n>] [--curto])" >&2; exit 2 ;;
     esac
   done
-  case "$desde" in
+  local desde_norm="${desde#dt-}"; desde_norm="${desde_norm#DT-}"
+  case "$desde_norm" in
     '') ;;
     *[!0-9]*) echo "--desde exige o número da linha: tarefas dt listar --desde <n>" >&2; exit 2 ;;
   esac
@@ -2962,13 +3122,12 @@ dt_listar() {
     ''|debito-tecnico|achado|desvio) ;;
     *) echo "--tipo é debito-tecnico, achado ou desvio: $tipo" >&2; exit 2 ;;
   esac
-  local t
   if [ -n "$linha" ]; then
-    t=$(_dt_tabela "$situacao" "$stack" 0 0 -1 "$tipo" | awk -F '\t' -v n="$linha" 'NR == 1 || $1 == n') || return 1
-    [ "$(printf '%s\n' "$t" | wc -l)" -gt 1 ] || { echo "linha $linha não encontrada" >&2; return 1; }
-  else
-    t=$(_dt_tabela "$situacao" "$stack" "$desde" "$curto" -1 "$tipo")
-  fi || return 1
+    dt_ler "$linha"
+    return $?
+  fi
+  local t
+  t=$(_dt_tabela "$situacao" "$stack" "$desde_norm" "$curto" -1 "$tipo") || return 1
   if [ -z "$t" ]; then
     local rotulo="no balde"
     [ "$situacao" = abertas ] && rotulo="aberta"
@@ -2976,11 +3135,7 @@ dt_listar() {
     echo "(balde vazio: nenhuma linha $rotulo${stack:+ na stack $stack})"
     return 0
   fi
-  if [ -n "$linha" ]; then
-    printf '%s\n' "$t" | fold -s -w 160
-  else
-    printf '%s\n' "$t"
-  fi
+  printf '%s\n' "$t"
 }
 
 # `vencidos` É A PAUTA DA REVISÃO, GERADA (rito §2/§4): linhas acima de 30 dias pela data
@@ -3009,9 +3164,9 @@ dt_indicadores() {
     *[!0-9]*) echo "--dias exige o número de dias: tarefas dt indicadores --dias <n>" >&2; exit 2 ;;
   esac
   local j; j=$(busca GET "/balde/indicadores${dias:+?dias=$dias}") || return 1
-  printf '%s' "$j" | jq -r '
+  printf '%s' "$j" | jq -r "$JQ_ROT"'
     "stack\tabertos\tmais velho",
-    (.por_stack[] | "\(.stack)\t\(.abertos)\t\(.mais_velho_dias)d (#\(.mais_velho_numero))"),
+    (.por_stack[] | "\(.stack)\t\(.abertos)\t\(.mais_velho_dias)d (\(.mais_velho_rotulo // ("dt-" + (.mais_velho_numero | fmt4))))"),
     "semana (\(.semana.dias) dias): \(.semana.entradas) entradas, \(.semana.saidas_total) saídas"
       + (if (.semana.saidas | length) > 0
          then " (" + ([.semana.saidas | to_entries[] | "\(.key) \(.value)"] | join(", ")) + ")"
@@ -3104,7 +3259,7 @@ dt_admitir() {
             '{texto: $texto, raio: $ARGS.positional, esperado: $esperado, stack: $stack, medido_em: $medido_em, onde: $onde} + (if $tipo == "" then {} else {tipo: $tipo} end)' \
             --args "${raios[@]}")
   r=$(printf '%s' "$corpo" | envia POST /balde) || return 1
-  printf '%s' "$r" | jq -r '((if .tipo == "achado" then "achado" elif .tipo == "desvio" then "desvio" else "débito" end) + " \(.numero) admitido no balde: [\(.medido_em)] \(.texto) · stack \(.stack)")'
+  printf '%s' "$r" | jq -r "$JQ_ROT"'((if .tipo == "achado" then "achado" elif .tipo == "desvio" then "desvio" else "débito" end) + " \(.rotulo // ("dt-" + (.numero | fmt4))) admitido no balde: [\(.medido_em)] \(.texto) · stack \(.stack)")'
 }
 
 # `matar` É A SAÍDA DO RITO (§3, R12): três jeitos, nenhum silencioso, cada um com a âncora que
@@ -3152,16 +3307,15 @@ dt_matar() {
           --proximo "tarefas dt matar --help" ;;
     esac
   done
-  case "$n" in
-    ''|*[!0-9]*)
+  if ! _dt_valida_ref "$n"; then
       ajuda_recusar_uso tarefas dt \
         --codigo "argumento-invalido" \
         --onde "tarefas dt matar" \
         --recebido "${n:-(ausente)}" \
-        --regra "verbo:tarefas §dt matar (o primeiro argumento precisa ser o número inteiro do débito técnico)" \
-        --cura "Informe o número inteiro do débito técnico antes das opções" \
-        --proximo "tarefas dt matar --help" ;;
-  esac
+        --regra "verbo:tarefas §dt matar (o primeiro argumento precisa ser referência válida do débito técnico)" \
+        --cura "Informe referência válida do débito técnico antes das opções (ex.: 1712, 0412, dt-1712, dt-26.1712, 2026.1675.dt ou 4656)" \
+        --proximo "tarefas dt matar --help"
+  fi
   if [ -n "$porta" ]; then
     if [ -n "$como" ]; then
       ajuda_recusar_uso tarefas dt \
@@ -3292,13 +3446,15 @@ dt_matar() {
   esac
   local r
   r=$(jq -nc --arg jeito "$como" --arg ancora "$ancora_api" '{jeito: $jeito, ancora: $ancora}' \
-        | envia POST "/balde/$n/saida") || return 1
-  printf '%s' "$r" | jq -r '((if .tipo == "achado" then "achado" elif .tipo == "desvio" then "desvio" else "débito" end) + " \(.numero) saiu do balde: \(.saida_jeito) em \(.saida_em[0:10]): \(.saida_ancora)")'
+        | envia POST "/balde/$(_url_enc "$n")/saida") || return 1
+  local aviso; aviso=$(_aviso_troca_antigo "$r")
+  [ -n "$aviso" ] && printf '%s\n' "$aviso"
+  printf '%s' "$r" | jq -r "$JQ_ROT"'((if .tipo == "achado" then "achado" elif .tipo == "desvio" then "desvio" else "débito" end) + " \(.rotulo // ("dt-" + (.numero | fmt4))) saiu do balde: \(.saida_jeito) em \(.saida_em[0:10]): \(.saida_ancora)")'
 }
 
 dt_restack() {
   local n="${1:-}" stack="" motivo=""
-  [[ "$n" =~ ^[0-9]+$ ]] || { echo "uso: tarefas dt restack <n> --stack <s> [--motivo \"<txt>\"]" >&2; exit 2; }
+  _dt_valida_ref "$n" || { echo "uso: tarefas dt restack <ref> --stack <s> [--motivo \"<txt>\"] (ex.: 1712, dt-1712, 2026.1675.dt)" >&2; exit 2; }
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -3316,18 +3472,20 @@ dt_restack() {
     exit 4
   fi
   local r
-  r=$(jq -nc --arg stack "$stack" '{stack: $stack}' | envia PATCH "/balde/$n") || return 1
+  r=$(jq -nc --arg stack "$stack" '{stack: $stack}' | envia PATCH "/balde/$(_url_enc "$n")") || return 1
+  local aviso; aviso=$(_aviso_troca_antigo "$r")
+  [ -n "$aviso" ] && printf '%s\n' "$aviso"
   if [ -n "$motivo" ]; then
-    printf '%s' "$r" | jq -r --arg m "$motivo" '"débito \(.numero) movido para a stack \(.stack): \($m)"'
+    printf '%s' "$r" | jq -r --arg m "$motivo" "$JQ_ROT"'"débito \(.rotulo // ("dt-" + (.numero | fmt4))) movido para a stack \(.stack): \($m)"'
   else
-    printf '%s' "$r" | jq -r '"débito \(.numero) movido para a stack \(.stack)"'
+    printf '%s' "$r" | jq -r "$JQ_ROT"'"débito \(.rotulo // ("dt-" + (.numero | fmt4))) movido para a stack \(.stack)"'
   fi
 }
 
 dt_raio() {
   local n="${1:-}" substituir=0
   local raios=()
-  [[ "$n" =~ ^[0-9]+$ ]] || { echo "uso: tarefas dt raio <n> --raio <repo@caminho> [--raio ...] [--substituir]" >&2; exit 2; }
+  _dt_valida_ref "$n" || { echo "uso: tarefas dt raio <ref> --raio <repo@caminho> [--raio ...] [--substituir] (ex.: 1712, dt-1712, 2026.1675.dt)" >&2; exit 2; }
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -3340,13 +3498,15 @@ dt_raio() {
   local atual_json='[]'
   if [ "$substituir" -eq 0 ]; then
     local j
-    j=$(busca GET "/balde/$n") || return 1
+    j=$(busca GET "/balde/$(_url_enc "$n")") || return 1
     atual_json=$(printf '%s' "$j" | jq -c '.raio // []')
   fi
   local corpo r
   corpo=$(jq -nc --argjson atual "$atual_json" '{raio: ($atual + $ARGS.positional | unique)}' --args "${raios[@]}")
-  r=$(printf '%s' "$corpo" | envia PATCH "/balde/$n") || return 1
-  printf '%s' "$r" | jq -r '"débito \(.numero) raio atualizado: " + ((.raio // []) | join(", "))'
+  r=$(printf '%s' "$corpo" | envia PATCH "/balde/$(_url_enc "$n")") || return 1
+  local aviso; aviso=$(_aviso_troca_antigo "$r")
+  [ -n "$aviso" ] && printf '%s\n' "$aviso"
+  printf '%s' "$r" | jq -r "$JQ_ROT"'"débito \(.rotulo // ("dt-" + (.numero | fmt4))) raio atualizado: " + ((.raio // []) | join(", "))'
 }
 
 _dt_uso() {
@@ -3404,7 +3564,7 @@ dt() {
   case "$sub" in
     --ajuda|--help|-h) _dt_uso 0 ;;
     listar)      _dt_tem_ajuda "$@" && { echo "uso: tarefas dt listar [--stack <s>] [--desde <n>] [--curto] [--linha <n>]"; return 0; }; dt_listar "$@" ;;
-    ler)         _dt_tem_ajuda "$@" && { echo "uso: tarefas dt ler <n>"; return 0; }; [ $# -eq 1 ] && [[ "$1" =~ ^[0-9]+$ ]] || _dt_recusa "argumento-invalido" "argumento" "$*" "tarefas-dt-ler-exige-numero" "tarefas dt ler exige o número inteiro do débito técnico (ex.: tarefas dt ler 1509)" "tarefas dt --help"; dt_listar --linha "$1" ;;
+    ler)         _dt_tem_ajuda "$@" && { echo "uso: tarefas dt ler <ref> [--json]"; return 0; }; dt_ler "$@" ;;
     admitir)     dt_admitir "$@" ;;
     restack)     _dt_tem_ajuda "$@" && { echo "uso: tarefas dt restack <n> --stack <s> [--motivo \"<txt>\"]"; return 0; }; dt_restack "$@" ;;
     raio)        _dt_tem_ajuda "$@" && { echo "uso: tarefas dt raio <n> --raio <repo@caminho> [--raio ...] [--substituir]"; return 0; }; dt_raio "$@" ;;
@@ -3520,11 +3680,11 @@ carteira() { # carteira [--desde AAAA-MM-DD]
     balde="  balde"$'\t'"ilegível: o balde não se leu"
   fi
   printf '%s' "$lista" | jq -r --arg desde "$desde" --arg hoje "$hoje" --arg balde "$balde" \
-      --argjson reg "$registro" '
+      --argjson reg "$registro" "$JQ_ROT"'
     def entregue: .estado == "entregue" or .estado == "resolvido";
     def idade: ((($hoje | strptime("%Y-%m-%d") | mktime)
                  - ((.ultimo_movimento // $hoje)[0:10] | strptime("%Y-%m-%d") | mktime)) / 86400 | floor);
-    def linha: "    #\(.id)\t\(idade)d\t\(.titulo)";
+    def linha: "    \(rot)\t\(idade)d\t\(.titulo)";
     ($reg.estados | map({key: .estado, value: .ordem}) | from_entries) as $ordem
     | ($ordem.priorizada // 0) as $aposta
     | .itens as $its
@@ -3564,19 +3724,19 @@ espera_dono() {
     "") ;;
     *) echo "uso: tarefas espera-dono [--json]" >&2; exit 2 ;;
   esac
-  printf '%s' "$j" | jq -r '
+  printf '%s' "$j" | jq -r "$JQ_ROT"'
     "do dono (\(.do_dono.total)):",
     (if .do_dono.total == 0 then "  nada" else empty end),
     (.do_dono.regras_pendentes // [] | .[] |
-      "  regra pendente · #\(.id) [\(.cadeira // "—")] \(.titulo)",
+      "  regra pendente · \(rot) [\(.cadeira // "—")] \(.titulo)",
       (.regras[] | "    - \(.)")),
-    (.do_dono.perguntas[] | "  pergunta #\(.id) · #\(.item) \(.titulo) [\(.cadeira // "—")] — \(.primeira_linha)"),
-    (.do_dono.prontos_para_aposta[] | "  pronto para a aposta · #\(.id) [\(.cadeira // "—")] \(.titulo)"),
-    (.do_dono.em_homologacao[] | "  em homologação · #\(.id) [\(.cadeira // "—")] \(.titulo)"),
+    (.do_dono.perguntas[] | "  pergunta #\(.id) · \(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-)")) then .rotulo else "#\(.rotulo)" end) else "#\(.item | fmt4)" end) \(.titulo) [\(.cadeira // "—")] — \(.primeira_linha)"),
+    (.do_dono.prontos_para_aposta[] | "  pronto para a aposta · \(rot) [\(.cadeira // "—")] \(.titulo)"),
+    (.do_dono.em_homologacao[] | "  em homologação · \(rot) [\(.cadeira // "—")] \(.titulo)"),
     "",
     "com as cadeiras (\(.com_cadeiras.abertos) abertos, \(.com_cadeiras.orfaos) órfãos\(if (.com_cadeiras.parados // 0) > 0 then ", \(.com_cadeiras.parados) parados" else "" end)):",
     (if (.com_cadeiras.cards | length) == 0 then "  nada" else empty end),
-    (.com_cadeiras.cards[] | "  #\(.id) [\(.cadeira // "—")] \(.titulo)" + (if .orfao then " · órfão" else "" end),
+    (.com_cadeiras.cards[] | "  \(rot) [\(.cadeira // "—")] \(.titulo)" + (if .orfao then " · órfão" else "" end),
       (.abertos[] | "    #\(.id) \(.tipo)" + (if .parado then " · parado" elif .orfao then " · órfão" else "" end) + " — \(.primeira_linha)"))
   '
 }
@@ -3651,11 +3811,13 @@ FIM
 
 _inv_chave() { # <chave> → INV_FEATURE, INV_LETRA, INV_N e INV_LISTA
   local chave="${1:-}"
-  if ! [[ "$chave" =~ ^([0-9]+)\.([prd])([0-9]+)$ ]]; then
-    echo "tarefas inventario: chave inválida: '$chave' (esperado <feature>.<p|r|d><n>, como 4314.r3)" >&2
+  if ! [[ "$chave" =~ ^#?(([0-9]{4}|[0-9]{2})\.)?([0-9]+)\.([prd])([0-9]+)$ ]]; then
+    echo "tarefas inventario: chave inválida: '$chave' (esperado <feature>.<p|r|d><n>, como 4314.r3 ou 2026.4314.r3)" >&2
     exit 2
   fi
-  INV_FEATURE="${BASH_REMATCH[1]}"; INV_LETRA="${BASH_REMATCH[2]}"; INV_N="${BASH_REMATCH[3]}"
+  local feat_ref="${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
+  INV_FEATURE=$(so_id "$feat_ref") || exit $?
+  INV_LETRA="${BASH_REMATCH[4]}"; INV_N="${BASH_REMATCH[5]}"
   case "$INV_LETRA" in p) INV_LISTA=pecas ;; r) INV_LISTA=regras ;; d) INV_LISTA=documentos ;; esac
 }
 
@@ -3772,17 +3934,19 @@ inv_ligar() {
   [ $# -eq 2 ] || _inv_uso
   _inv_chave "$1"
   local story; story=$(_inv_story "$2")
+  local rot_s; rot_s=$(rotulo_de "$story" n)
   jq -cn --argjson s "$story" '{story: $s}' \
     | envia POST "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories" \
-    | jq -r --arg s "$story" '"\(.chave) ligada à story \($s)"'
+    | jq -r --arg s "$rot_s" '"\(.chave) ligada à story \($s)"'
 }
 
 inv_desligar() {
   [ $# -eq 2 ] || _inv_uso
   _inv_chave "$1"
   local story; story=$(_inv_story "$2")
+  local rot_s; rot_s=$(rotulo_de "$story" n)
   busca DELETE "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories/$story" \
-    | jq -r --arg s "$story" '"\(.chave) desligada da story \($s)"'
+    | jq -r --arg s "$rot_s" '"\(.chave) desligada da story \($s)"'
 }
 
 inventario() {
@@ -3816,12 +3980,11 @@ _aceite_uso() {
 
 _aceite_id() {
   local bruto="${1:-}"
-  local limpo="${bruto#\#}"
-  if ! [[ "$limpo" =~ ^[1-9][0-9]*$ ]]; then
-    echo "tarefas aceite: id inválido: '$bruto' (esperado inteiro positivo)" >&2
+  if [ -z "$bruto" ]; then
+    echo "tarefas aceite: id inválido: '$bruto' (esperado referência de card)" >&2
     exit 2
   fi
-  printf '%s' "$limpo"
+  so_id "$bruto"
 }
 
 aceite_ler() {

@@ -126,11 +126,15 @@ def _classe_da_chave(chave: str) -> str:
     return chave.split(":", 1)[0].strip() if ":" in chave else ""
 
 
-_RE_CHAVE_DT = re.compile(r"^dt-((?:\d+)(?:-\d+)*)(?:-|$)", re.IGNORECASE)
+_RE_CHAVE_DT = re.compile(
+    r"^dt-((?:(?:\d{2}\.)?\d+)(?:-(?:(?:\d{2}\.)?\d+))*)(?:-|$)",
+    re.IGNORECASE,
+)
+_RE_ANO_NUMERO_CARD = re.compile(r"^(?:(\d{4})|(\d{2}))\.(\d+)$")
 
 
 def extrair_dts_da_chave(card: str) -> tuple[str, ...]:
-    """Extrai os números de entrega pequena de `dt-<n>` ou `dt-<n1>-<n2>[-<slug>]`."""
+    """Extrai referências de entrega pequena de `dt-<n>`, `dt-26.<n>` ou `dt-<n1>-<n2>[-<slug>]`."""
     achado = _RE_CHAVE_DT.match(card.strip())
     if achado is None:
         return ()
@@ -139,21 +143,45 @@ def extrair_dts_da_chave(card: str) -> tuple[str, ...]:
 
 def _normalizar_numero_card(card: str) -> str:
     limpo = card.strip().lstrip("#")
-    if limpo[:1].lower() in {"s", "f", "e"} and limpo[1:].isdigit():
+    if len(limpo) > 1 and limpo[0].lower() in {"s", "f", "e"} and limpo[1].isdigit():
         return limpo[1:]
     return limpo
+
+
+def _regex_num_com_zeros(token: str) -> str:
+    if "." in token:
+        ano_txt, num_txt = token.split(".", 1)
+        num_int = str(int(num_txt)) if num_txt.isdigit() and int(num_txt) > 0 else num_txt
+        yy = ano_txt[-2:]
+        return rf"(?:(?:20)?{re.escape(yy)}\.)?0*{re.escape(num_int)}"
+    num_int = str(int(token)) if token.isdigit() and int(token) > 0 else token
+    return rf"(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num_int)}"
 
 
 def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
     dts = extrair_dts_da_chave(card)
     if dts:
-        alts = "|".join(re.escape(n) for n in dts)
+        alts = "|".join(_regex_num_com_zeros(n) for n in dts)
         rotulo = f"dt-{'-'.join(dts)}"
         padrao = re.compile(
-            rf"(?i)(?:(?<!\w)#(?:{alts})\b|\bdts?\b(?:[-#\s,/]+(?:{alts}))+\b)"
+            rf"(?i)(?:(?<!\w)#(?:{alts})\b|\bdts?\b(?:[-#\s,/]+(?:{alts}))+\b|\b(?:{alts})\.(?:dt|achado|desvio)\b)"
         )
         return padrao, rotulo
     num = _normalizar_numero_card(card)
+    m_ano = _RE_ANO_NUMERO_CARD.match(num)
+    if m_ano is not None:
+        yy = (m_ano.group(1) or m_ano.group(2))[-2:]
+        num_int = str(int(m_ano.group(3))) if int(m_ano.group(3)) > 0 else m_ano.group(3)
+        padrao = re.compile(
+            rf"(?i)(?:(?<!\w)#(?:(?:20)?{re.escape(yy)}\.)?0*{re.escape(num_int)}\b|\b(?:20)?{re.escape(yy)}\.0*{re.escape(num_int)}\b)"
+        )
+        return padrao, f"#{num}"
+    if num.isdigit() and int(num) > 0:
+        num_int = str(int(num))
+        padrao = re.compile(
+            rf"(?i)(?:(?<!\w)#(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num_int)}\b|\b(?:\d{{2}}|\d{{4}})\.0*{re.escape(num_int)}\b)"
+        )
+        return padrao, f"#{num}"
     return re.compile(rf"(?<!\w)#{re.escape(num)}\b"), f"#{num}"
 
 

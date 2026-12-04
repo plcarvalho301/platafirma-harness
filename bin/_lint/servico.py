@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -543,6 +544,9 @@ class _LeitorGitReal:
         return proc.stdout if proc.returncode == 0 else None
 
 
+_HTTP_NAO_ENCONTRADO = 404
+
+
 class _LeitorRastreadorReal:
     """Leitor HTTP local do rastreador via `PF_RASTREADOR_BASE`."""
 
@@ -550,62 +554,58 @@ class _LeitorRastreadorReal:
         self._base = (base or os.environ.get("PF_RASTREADOR_BASE", _BASE_RASTREADOR)).rstrip("/")
         self._cache: dict[str, Mapping[str, Any]] = {}
 
-    def _ler_item(self, card: str) -> Mapping[str, Any]:
-        num = card.strip().lstrip("#")
-        if num[:1].lower() in {"s", "f", "e"} and num[1:].isdigit():
-            num = num[1:]
-        if num in self._cache:
-            return self._cache[num]
-        rotas = (
-            (f"{self._base}/itens/{num}",)
-            if self._base.endswith("/api")
-            else (f"{self._base}/api/itens/{num}", f"{self._base}/itens/{num}")
-        )
-        dados: Any = None
+    def _rotas(self, sufixo: str) -> tuple[str, ...]:
+        if self._base.endswith("/api"):
+            return (f"{self._base}{sufixo}",)
+        return (f"{self._base}/api{sufixo}", f"{self._base}{sufixo}")
+
+    def _get_json(self, sufixo: str) -> Mapping[str, Any] | None:
+        rotas = self._rotas(sufixo)
         for idx, url in enumerate(rotas):
             req = urllib.request.Request(url, method="GET")
             try:
                 with urllib.request.urlopen(req, timeout=_TIMEOUT_RASTREADOR) as resp:
                     dados = json.loads(resp.read().decode("utf-8"))
-                break
             except urllib.error.HTTPError as exc:
-                if exc.code == 404 and idx + 1 < len(rotas):
-                    continue
+                if exc.code == _HTTP_NAO_ENCONTRADO:
+                    if idx + 1 < len(rotas):
+                        continue
+                    return None
                 raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
             except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
                 raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
-        if not isinstance(dados, Mapping):
-            raise FonteIndisponivel("resposta inesperada do rastreador")
-        self._cache[num] = dados
+            if not isinstance(dados, Mapping):
+                raise FonteIndisponivel("resposta inesperada do rastreador")
+            return dados
+        return None
+
+    def _ler_item(self, card: str) -> Mapping[str, Any]:
+        num = card.strip().lstrip("#")
+        if len(num) > 1 and num[0].lower() in {"s", "f", "e"} and num[1].isdigit():
+            num = num[1:]
+        chave_cache = f"item:{num}"
+        if chave_cache in self._cache:
+            return self._cache[chave_cache]
+        ref_enc = urllib.parse.quote(num, safe="")
+        resolvido = self._get_json(f"/itens/chave/{ref_enc}")
+        if resolvido is None or resolvido.get("origem") == "balde" or resolvido.get("id") is None:
+            dados: Mapping[str, Any] = {"_inexistente": True}
+            self._cache[chave_cache] = dados
+            return dados
+        item_id = resolvido["id"]
+        dados_item = self._get_json(f"/itens/{item_id}")
+        dados = dados_item if dados_item is not None else {"_inexistente": True}
+        self._cache[chave_cache] = dados
         return dados
 
     def _ler_linha_balde(self, num: str) -> Mapping[str, Any]:
-        chave_cache = f"dt:{num}"
+        ref = num.strip().lstrip("#")
+        chave_cache = f"dt:{ref}"
         if chave_cache in self._cache:
             return self._cache[chave_cache]
-        rotas = (
-            (f"{self._base}/balde/{num}",)
-            if self._base.endswith("/api")
-            else (f"{self._base}/api/balde/{num}", f"{self._base}/balde/{num}")
-        )
-        dados: Any = None
-        for idx, url in enumerate(rotas):
-            req = urllib.request.Request(url, method="GET")
-            try:
-                with urllib.request.urlopen(req, timeout=_TIMEOUT_RASTREADOR) as resp:
-                    dados = json.loads(resp.read().decode("utf-8"))
-                break
-            except urllib.error.HTTPError as exc:
-                if exc.code == 404:
-                    if idx + 1 < len(rotas):
-                        continue
-                    dados = {"_inexistente": True}
-                    break
-                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-                raise FonteIndisponivel(f"rastreador indisponível em {self._base}: {exc}") from exc
-        if not isinstance(dados, Mapping):
-            raise FonteIndisponivel("resposta inesperada do rastreador")
+        ref_enc = urllib.parse.quote(ref, safe="")
+        dados_linha = self._get_json(f"/balde/{ref_enc}")
+        dados: Mapping[str, Any] = dados_linha if dados_linha is not None else {"_inexistente": True}
         self._cache[chave_cache] = dados
         return dados
 
@@ -614,15 +614,28 @@ class _LeitorRastreadorReal:
 
         dts = extrair_dts_da_chave(card)
         if dts:
+            ultimo_ativo = "aberta"
             for num in dts:
                 linha = self._ler_linha_balde(num)
                 if linha.get("_inexistente"):
                     return "inexistente"
                 jeito = str(linha.get("saida_jeito") or "").strip()
-                if jeito:
+                if jeito == "despachada":
+                    ref_item = str(linha.get("chave") or f"dt-{num}").strip()
+                    item = self._ler_item(ref_item)
+                    if item.get("_inexistente"):
+                        return "despachada"
+                    est_item = str(item.get("estado") or "").strip()
+                    if est_item.lower() not in {"aberta", "em-execucao"}:
+                        return est_item or "despachada"
+                    ultimo_ativo = est_item
+                elif jeito:
                     return jeito
-            return "aberta"
-        val = self._ler_item(card).get("estado")
+            return ultimo_ativo
+        item = self._ler_item(card)
+        if item.get("_inexistente"):
+            return "inexistente"
+        val = item.get("estado")
         return str(val).strip() if val is not None else None
 
     def texto_do_card(self, card: str) -> str | None:
@@ -646,6 +659,8 @@ class _LeitorRastreadorReal:
                     partes.append(raio.strip())
             return "\n".join(partes)
         item = self._ler_item(card)
+        if item.get("_inexistente"):
+            return ""
         return str(item.get("descricao") or item.get("corpo") or "")
 
 
