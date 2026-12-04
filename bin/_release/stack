@@ -513,32 +513,6 @@ if bin_dir not in sys.path:
     sys.path.insert(0, bin_dir)
 from _lint import front
 
-def extrair_refs(texto):
-    estagios = {}
-    pares = []
-    for _, instr in front._linhas_logicas(texto):
-        m_from = front._RE_FROM_AS.match(instr)
-        if m_from:
-            estagios[m_from.group(2).lower()] = m_from.group(1)
-            continue
-        m_copy = front._RE_COPY.match(instr)
-        if not m_copy:
-            continue
-        alvo = front._extrair_flag_from_copy(m_copy.group(1))
-        if not alvo:
-            continue
-        ref = estagios.get(alvo.lower(), alvo).strip()
-        if ref == front.IMAGEM_TAIPA:
-            continue
-        if ref.startswith(front.IMAGEM_TAIPA + "@"):
-            dig = ref.split("@", 1)[1].strip()
-            pares.append(("", dig))
-        elif ref.startswith(front.IMAGEM_TAIPA + ":"):
-            resto = ref[len(front.IMAGEM_TAIPA) + 1:]
-            tag_p, sep, dig_p = resto.partition("@")
-            pares.append((tag_p.strip(), dig_p.strip() if sep else ""))
-    return pares
-
 d = json.load(sys.stdin)
 vistas = []
 for s in (d.get("services") or {}).values():
@@ -552,14 +526,15 @@ for s in (d.get("services") or {}).values():
         txt = open(cam, encoding="utf-8", errors="replace").read()
     except OSError:
         continue
-    for par in extrair_refs(txt):
-        if par not in vistas:
+    for ref in front.extrair_refs_taipa(txt):
+        par = (ref.tag, ref.digest)
+        if (ref.tag or ref.digest) and par not in vistas:
             vistas.append(par)
 for t, dg in vistas:
-    print(f"{t}\t{dg}")
+    print(f"{t}|{dg}")
 ' "$bin_dir" 2>/dev/null || true)"
   [ -n "$refs" ] || return 0
-  while IFS=$'\t' read -r tag digest; do
+  while IFS='|' read -r tag digest; do
     [ -n "$tag" ] || [ -n "$digest" ] || continue
     if [ -z "$tag" ]; then
       if docker image inspect "$digest" >/dev/null 2>&1 || docker image inspect "platafirma/ui@$digest" >/dev/null 2>&1; then

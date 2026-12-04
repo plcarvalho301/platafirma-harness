@@ -85,6 +85,16 @@ class ResultadoFront:
     erro_versao_esperada: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class RefTaipa:
+    """Referência à imagem `platafirma/ui` extraída de um Dockerfile."""
+
+    linha: int
+    tag: str
+    digest: str
+    referencia: str
+
+
 def caminho_lista_padrao() -> Path:
     """Localiza `registro/consumidores-taipa.json` a partir de `PF_HARNESS_DIR` ou do módulo."""
     env_dir = os.environ.get("PF_HARNESS_DIR", "").strip()
@@ -217,28 +227,37 @@ def _linhas_logicas(texto: str) -> list[tuple[int, str]]:
     return resultado
 
 
-def _interpretar_ref_taipa(ref: str) -> tuple[str | None, bool]:
-    """Separa `(versao, sem_tag)` de uma referência à imagem `platafirma/ui`.
+def _parsear_ref_taipa(ref: str) -> tuple[str, str] | None:
+    """Separa `(tag, digest)` de uma referência à imagem `platafirma/ui`.
 
-    Devolve `(None, False)` quando a referência não aponta para `platafirma/ui`,
-    `(None, True)` quando aponta para `platafirma/ui` sem tag semântica (por exemplo
-    `platafirma/ui@sha256:<hex>`), e `(versao, False)` quando traz tag semântica
-    com ou sem digest `@sha256:...`.
+    Devolve `None` quando não aponta para `platafirma/ui`, `("", "")` quando falta
+    tag semântica ou o digest após `@` não começa por `sha256:<hex>`,
+    `("", "sha256:...")` quando traz apenas digest, e `(tag, digest)` com tag semântica.
     """
     limpo = ref.strip()
-    if limpo == IMAGEM_TAIPA or limpo.startswith(f"{IMAGEM_TAIPA}@"):
-        return None, True
+    if limpo == IMAGEM_TAIPA:
+        return "", ""
+    if limpo.startswith(f"{IMAGEM_TAIPA}@"):
+        dig = limpo.split("@", 1)[1].strip()
+        return ("", dig) if dig.startswith("sha256:") and len(dig) > len("sha256:") else ("", "")
     prefixo = f"{IMAGEM_TAIPA}:"
     if not limpo.startswith(prefixo):
-        return None, False
+        return None
     resto = limpo[len(prefixo) :]
     tag, sep, digest = resto.partition("@")
     tag = tag.strip()
-    if not tag:
-        return None, True
-    if sep and not digest.startswith("sha256:"):
-        return None, True
-    return tag, False
+    digest = digest.strip()
+    if not tag or (sep and not (digest.startswith("sha256:") and len(digest) > len("sha256:"))):
+        return "", ""
+    return tag, digest if sep else ""
+
+
+def _interpretar_ref_taipa(ref: str) -> tuple[str | None, bool]:
+    """Separa `(versao, sem_tag)` de uma referência à imagem `platafirma/ui`."""
+    par = _parsear_ref_taipa(ref)
+    if par is None:
+        return None, False
+    return (par[0], False) if par[0] else (None, True)
 
 
 def _extrair_flag_from_copy(corpo_copy: str) -> str | None:
@@ -252,16 +271,13 @@ def _extrair_flag_from_copy(corpo_copy: str) -> str | None:
     return None
 
 
-def analisar_dockerfile_taipa(texto: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
-    """Extrai cópias legíveis da Taipa e referências sem tag semântica num Dockerfile.
+def extrair_refs_taipa(texto: str) -> list[RefTaipa]:
+    """Extrai referências estruturadas `RefTaipa` de `COPY --from` e `FROM ... AS`.
 
-    Devolve `(versoes, sem_tag)`:
-    - `versoes`: lista de `(linha, versao)` em ordem de leitura;
-    - `sem_tag`: lista de `(linha, referencia)` para referências a `platafirma/ui` sem tag semântica.
+    Parser único consumido pelo lint de front, limpeza de imagens e preparo de build.
     """
     estagios: dict[str, tuple[int, str]] = {}
-    versoes: list[tuple[int, str]] = []
-    sem_tag: list[tuple[int, str]] = []
+    refs: list[RefTaipa] = []
 
     for numero, instrucao in _linhas_logicas(texto):
         m_from = _RE_FROM_AS.match(instrucao)
@@ -277,23 +293,37 @@ def analisar_dockerfile_taipa(texto: str) -> tuple[list[tuple[int, str]], list[t
         if not alvo_from:
             continue
 
-        versao_dir, sem_tag_dir = _interpretar_ref_taipa(alvo_from)
-        if versao_dir is not None:
-            versoes.append((numero, versao_dir))
-            continue
-        if sem_tag_dir:
-            sem_tag.append((numero, alvo_from))
+        par_dir = _parsear_ref_taipa(alvo_from)
+        if par_dir is not None:
+            refs.append(RefTaipa(linha=numero, tag=par_dir[0], digest=par_dir[1], referencia=alvo_from.strip()))
             continue
 
         estagio = estagios.get(alvo_from.lower())
         if estagio is not None:
             linha_from, imagem_from = estagio
-            versao_est, sem_tag_est = _interpretar_ref_taipa(imagem_from)
-            if versao_est is not None:
-                versoes.append((linha_from, versao_est))
-            elif sem_tag_est:
-                sem_tag.append((linha_from, imagem_from))
+            par_est = _parsear_ref_taipa(imagem_from)
+            if par_est is not None:
+                refs.append(
+                    RefTaipa(linha=linha_from, tag=par_est[0], digest=par_est[1], referencia=imagem_from.strip())
+                )
 
+    return refs
+
+
+def analisar_dockerfile_taipa(texto: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """Extrai cópias legíveis da Taipa e referências sem tag semântica num Dockerfile.
+
+    Devolve `(versoes, sem_tag)`:
+    - `versoes`: lista de `(linha, versao)` em ordem de leitura;
+    - `sem_tag`: lista de `(linha, referencia)` para referências a `platafirma/ui` sem tag semântica.
+    """
+    versoes: list[tuple[int, str]] = []
+    sem_tag: list[tuple[int, str]] = []
+    for ref in extrair_refs_taipa(texto):
+        if ref.tag:
+            versoes.append((ref.linha, ref.tag))
+        else:
+            sem_tag.append((ref.linha, ref.referencia))
     return versoes, sem_tag
 
 

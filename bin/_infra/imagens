@@ -178,39 +178,12 @@ def _importar_front_lint():
     return front
 
 
-def _separar_tag_digest_taipa(ref: str, imagem_taipa: str) -> tuple[str, str] | None:
-    limpo = ref.strip()
-    if limpo.startswith(f"{imagem_taipa}@"):
-        dig = limpo.split("@", 1)[1].strip()
-        return ("", dig) if dig else None
-    if not limpo.startswith(f"{imagem_taipa}:"):
-        return None
-    tag_p, sep, dig_p = limpo[len(imagem_taipa) + 1 :].partition("@")
-    tag_limpa = tag_p.strip()
-    dig_limpo = dig_p.strip() if sep else ""
-    return (tag_limpa, dig_limpo) if (tag_limpa or dig_limpo) else None
-
-
 def _extrair_refs_taipa(texto: str) -> list[tuple[str, str]]:
-    """Separa `(tag, digest)` de cópias de `platafirma/ui` (COPY --from e FROM ... AS)."""
+    """Delega extração de `(tag, digest)` de cópias de `platafirma/ui` a `bin/_lint/front.py`."""
     front = _importar_front_lint()
     if front is None:
         return []
-    estagios: dict[str, str] = {}
-    pares: list[tuple[str, str]] = []
-    for _, instr in front._linhas_logicas(texto):
-        m_from = front._RE_FROM_AS.match(instr)
-        if m_from:
-            estagios[m_from.group(2).lower()] = m_from.group(1)
-            continue
-        m_copy = front._RE_COPY.match(instr)
-        alvo = front._extrair_flag_from_copy(m_copy.group(1)) if m_copy else None
-        if not alvo:
-            continue
-        par = _separar_tag_digest_taipa(estagios.get(alvo.lower(), alvo), front.IMAGEM_TAIPA)
-        if par is not None:
-            pares.append(par)
-    return pares
+    return [(r.tag, r.digest) for r in front.extrair_refs_taipa(texto) if r.tag or r.digest]
 
 
 def _refs_ui_dos_consumidores(raiz: Path) -> list[tuple[str, str, str]]:
