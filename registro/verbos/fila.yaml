@@ -1,5 +1,5 @@
 verbo: fila
-resumo: lê, trata e envia cartas entre cadeiras na malha ou publica mensagem em componente:eventos
+resumo: lê, trata e envia cartas entre cadeiras, opera lousa e rascunhos da cadeira ou publica mensagem em componente:eventos
 
 operacoes:
   - nome: status
@@ -22,13 +22,14 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê cartas novas, penduradas, enviadas ou filtradas sem dar baixa automática
+    resumo: lê cartas da caixa, itens da lousa ou rascunhos de trabalho
     uso:
       - "fila ler [<persona>] [--todas] [--remetente <slug>] [--para <slug>] [--ids] [--json]"
       - "fila ler [<persona>] (--penduradas | --tudo [<remetente>] | --desde <data> [<remetente>] | --enviadas [<destinatario>] | --id <msgid>) [--ids] [--json]"
+      - "fila ler (lousa [<alvo>] | rascunho <trabalho> <nome>) [opções]"
     flags:
       - flag: "--penduradas"
-        resumo: lista cartas ainda não tratadas sem mover o ponteiro de leitura
+        resumo: lista cartas ainda não tratadas sem mover o ponteiro
       - flag: "--tudo [<remetente>]"
         resumo: percorre o histórico de 7 dias sem mover o ponteiro
       - flag: "--desde <data>"
@@ -36,7 +37,7 @@ operacoes:
       - flag: "--enviadas"
         resumo: lista cartas enviadas pela cadeira nos últimos 7 dias
       - flag: "--id <msgid>"
-        resumo: abre uma carta específica pelo identificador sem mover ponteiro
+        resumo: abre uma carta específica pelo identificador
       - flag: "--remetente <slug>"
         resumo: filtra pelo remetente (aceita --de <slug>)
       - flag: "--para <slug>"
@@ -46,8 +47,235 @@ operacoes:
       - flag: "--ids"
         resumo: imprime apenas um msgid por linha
       - flag: "--json"
-        resumo: emite as cartas em JSON
+        resumo: emite a saída estruturada em JSON
+    subcomandos:
+      - lousa
+      - rascunho
+    subcomandos_detalhe:
+      - nome: lousa
+        resumo: lê itens vivos da lousa ou item específico com corpo e afirmações
+        uso:
+          - "fila ler lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
+        flags:
+          - flag: "--card <n>"
+            resumo: identifica o item por card:<n>
+          - flag: "--turno <id>"
+            resumo: identifica o item por turno:<id>
+          - flag: "--chave <chave>"
+            resumo: chave completa (card:<n> ou turno:<id>)
+          - flag: "--situacao em_curso|guardado"
+            resumo: filtra itens vivos pela situação
+          - flag: "--historico"
+            resumo: inclui afirmações superadas e retratadas
+          - flag: "--cadeira <slug>"
+            resumo: lousa da cadeira (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--json"
+            resumo: emite itens com versão, tokens e afirmações em JSON
+        exemplo: "fila ler lousa"
+      - nome: rascunho
+        resumo: lê rascunho de trabalho no Valkey da cadeira com recorte opcional de linhas
+        uso:
+          - "fila ler rascunho <trabalho> <nome> [--linhas <a-b>] [--json]"
+        flags:
+          - flag: "--linhas <a-b>"
+            resumo: recorta faixa de linhas (N, N-M, N- ou -N)
+          - flag: "--json"
+            resumo: emite metadados e conteúdo do rascunho em JSON
+        exemplo: "fila ler rascunho card:4756 nota-plano"
     exemplo: "fila ler --penduradas"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista itens vivos da lousa da cadeira ou rascunhos de trabalho abertos
+    uso:
+      - "fila listar lousa [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
+      - "fila listar rascunho [<trabalho>] [--json]"
+    subcomandos:
+      - lousa
+      - rascunho
+    subcomandos_detalhe:
+      - nome: lousa
+        resumo: lista os itens vivos saneados na lousa da cadeira
+        uso:
+          - "fila listar lousa [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
+        flags:
+          - flag: "--situacao em_curso|guardado"
+            resumo: filtra itens pela situação
+          - flag: "--historico"
+            resumo: inclui corpo e histórico de afirmações
+          - flag: "--cadeira <slug>"
+            resumo: lousa da cadeira (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--json"
+            resumo: emite a lista estruturada em JSON
+        exemplo: "fila listar lousa"
+      - nome: rascunho
+        resumo: lista rascunhos saneados por trabalho ou todos os abertos
+        uso:
+          - "fila listar rascunho [<trabalho>] [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite a lista de rascunhos em JSON
+        exemplo: "fila listar rascunho card:4756"
+    exemplo: "fila listar lousa"
+
+  - nome: criar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: cria item novo na lousa da cadeira ou rascunho novo de trabalho
+    uso:
+      - "fila criar lousa [--card <n>|--turno <id>|<alvo>] [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--corpo <t>|--stdin] [--guardar ...] [--json]"
+      - "fila criar rascunho <trabalho> <nome> [--pedido <id>] [--cadeira <slug>] [--json]"
+    subcomandos:
+      - lousa
+      - rascunho
+    subcomandos_detalhe:
+      - nome: lousa
+        resumo: cria item de trabalho na lousa (recusa chave existente; corpo até 1500 tokens)
+        uso:
+          - "fila criar lousa [--card <n>|--turno <id>|<alvo>] [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--corpo <t>|--stdin] [--chapeu <slug>] [--json]"
+          - "fila criar lousa --guardar (--ocasiao-card <n>|--ocasiao-pedido <t>|--ocasiao-chapeu <slug>) [--estado-card <e>] [--json]"
+        flags:
+          - flag: "--card <n>"
+            resumo: vincula a card:<n>
+          - flag: "--turno <id>"
+            resumo: vincula a turno:<id> (padrão PF_ORDEM_ID)
+          - flag: "--estagio <t>"
+            resumo: estágio atual na moldura
+          - flag: "--proxima-jogada <t>"
+            resumo: próximo passo esperado (aceita --ato)
+          - flag: "--criterio-fecho <t>"
+            resumo: condição objetiva de fecho na moldura
+          - flag: "--corpo <t>"
+            resumo: corpo inicial até 1500 tokens (ou --stdin)
+          - flag: "--chapeu <slug>"
+            resumo: chapéu associado ao item
+          - flag: "--guardar"
+            resumo: guarda o item aguardando ocasião de voltar
+          - flag: "--ocasiao-card <n>"
+            resumo: retoma se o card mudar de estado
+          - flag: "--ocasiao-pedido <t>"
+            resumo: retoma se o pedido casar o trecho
+          - flag: "--ocasiao-chapeu <slug>"
+            resumo: retoma ao vestir o chapéu
+          - flag: "--estado-card <e>"
+            resumo: estado de referência do card na ocasião
+          - flag: "--cadeira <slug>"
+            resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--json"
+            resumo: emite o item criado em JSON
+        exemplo: "fila criar lousa --card 4756 --estagio execucao --proxima-jogada \"fechar t3\""
+      - nome: rascunho
+        resumo: cria rascunho novo lendo conteúdo pela entrada padrão (recusa chave existente)
+        uso:
+          - "fila criar rascunho <trabalho> <nome> [--pedido <id>] [--cadeira <slug>] [--json]"
+        flags:
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura com mesmo SHA-256
+          - flag: "--cadeira <slug>"
+            resumo: cadeira autora carimbada (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--json"
+            resumo: emite chave e versão do rascunho em JSON
+        exemplo: "fila criar rascunho card:4756 nota-plano"
+    exemplo: "fila criar lousa --card 4756 --estagio execucao"
+
+  - nome: trocar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: atualiza moldura, corpo ou afirmações de item na lousa ou substitui rascunho com --versao
+    uso:
+      - "fila trocar lousa <alvo> (<moldura> | <corpo> | <afirmacao>) [--versao <v>] [--cadeira <slug>] [--json]"
+      - "fila trocar rascunho <trabalho> <nome> --versao <v> [--pedido <id>] [--cadeira <slug>] [--json]"
+    subcomandos:
+      - lousa
+      - rascunho
+    subcomandos_detalhe:
+      - nome: lousa
+        resumo: altera moldura, edita corpo (até 1500 tokens) ou registra/retrata afirmação sem misturar modos
+        uso:
+          - "fila trocar lousa <alvo> [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--chapeu <slug>] [--guardar ...] [--versao <v>] [--json]"
+          - "fila trocar lousa <alvo> (--anexar <t>|--substituir <t>|--antes <a> --depois <d> [--todos]|--limpar) [--stdin] [--versao <v>] [--json]"
+          - "fila trocar lousa <alvo> (--afirmar <t> [--assunto <s>] [--tipo <t>] [--responde <id> --relacao <r>] [--independente] | --retratar <id>) [--versao <v>] [--json]"
+        flags:
+          - flag: "--estagio <t>"
+            resumo: atualiza estágio (moldura; também --proxima-jogada, --criterio-fecho, --chapeu, --guardar, --ocasiao-*)
+          - flag: "--anexar <t>"
+            resumo: acrescenta ao fim do corpo (aceita --acrescentar)
+          - flag: "--antes <a>"
+            resumo: trecho a localizar para troca com --depois (opcional --todos)
+          - flag: "--substituir <t>"
+            resumo: substitui o corpo inteiro (ou --limpar para esvaziar)
+          - flag: "--stdin"
+            resumo: lê o texto do corpo pela entrada padrão
+          - flag: "--afirmar <t>"
+            resumo: registra afirmação, negativa ou decisão (--tipo, --assunto, --apoio, --etiqueta)
+          - flag: "--retratar <id>"
+            resumo: retrata afirmação pelo id (irreversível; opcional --motivo)
+          - flag: "--responde <id>"
+            resumo: id da afirmação revista com --relacao atualiza|corrige|retrata
+          - flag: "--independente"
+            resumo: permite coexistir afirmação no mesmo assunto
+          - flag: "--versao <v>"
+            resumo: versão otimista esperada (saída 1 se divergir)
+          - flag: "--cadeira <slug>"
+            resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--json"
+            resumo: emite o item atualizado em JSON
+        exemplo: "fila trocar lousa card:4756 --afirmar \"porta 6379 sem AUTH\" --tipo decisao --assunto valkey"
+      - nome: rascunho
+        resumo: substitui conteúdo de rascunho existente via stdin conferindo --versao
+        uso:
+          - "fila trocar rascunho <trabalho> <nome> --versao <v> [--pedido <id>] [--cadeira <slug>] [--json]"
+        flags:
+          - flag: "--versao <v>"
+            resumo: versão lida exigida para atualizar o rascunho
+          - flag: "--pedido <id>"
+            resumo: chave de idempotência para repetição segura
+          - flag: "--cadeira <slug>"
+            resumo: cadeira autora (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--json"
+            resumo: emite chave e nova versão em JSON
+        exemplo: "fila trocar rascunho card:4756 nota-plano --versao v-abc123"
+    exemplo: "fila trocar lousa card:4756 --estagio verificacao"
+
+  - nome: apagar
+    ato_catalogo: apagar
+    escrita: true
+    resumo: encerra item na lousa (limpando rascunhos do trabalho) ou apaga rascunho com --versao
+    uso:
+      - "fila apagar lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
+      - "fila apagar rascunho <trabalho> <nome> --versao <v> [--json]"
+    subcomandos:
+      - lousa
+      - rascunho
+    subcomandos_detalhe:
+      - nome: lousa
+        resumo: remove item da lousa ativa e limpa os rascunhos vinculados ao trabalho
+        uso:
+          - "fila apagar lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
+        flags:
+          - flag: "--card <n>"
+            resumo: remove o item de chave card:<n>
+          - flag: "--turno <id>"
+            resumo: remove o item de chave turno:<id>
+          - flag: "--chave <chave>"
+            resumo: informa a chave explícita do item
+          - flag: "--cadeira <slug>"
+            resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--json"
+            resumo: devolve confirmação e contagem de rascunhos apagados em JSON
+        exemplo: "fila apagar lousa card:4756"
+      - nome: rascunho
+        resumo: apaga rascunho de trabalho conferindo --versao
+        uso:
+          - "fila apagar rascunho <trabalho> <nome> --versao <v> [--json]"
+        flags:
+          - flag: "--versao <v>"
+            resumo: versão lida exigida para remover o rascunho
+          - flag: "--json"
+            resumo: devolve confirmação em JSON
+        exemplo: "fila apagar rascunho card:4756 nota-plano --versao v-abc123"
+    exemplo: "fila apagar lousa card:4756"
 
   - nome: tratar
     ato_catalogo: escrever
@@ -122,9 +350,16 @@ operacoes:
         resumo: nome do indicador contestado
     exemplo: "fila contestar metrica --indicador taxa-retrabalho"
 
+variantes:
+  ver: ler
+  item: criar
+  corpo: trocar
+  fez: apagar
+  rascunho: ler
+
 exemplos:
-  - "fila status"
   - "fila ler --penduradas"
+  - "fila ler lousa"
 
 codigos:
   - codigo: carta-inexistente
@@ -171,11 +406,11 @@ codigos:
     proximo: "fila enviar --help"
   - codigo: combinacao-invalida
     classe_saida: erro
-    atos: [tratar, enviar]
+    atos: [tratar, enviar, trocar]
     regra: "verbo:fila#o-que-trava"
-    diagnostico: "A combinação de seletores ou destinos informada é incompatível."
-    cura: "Separe seletores de lote de identificadores explícitos e não misture componente:eventos com caixas."
-    proximo: "fila tratar --help"
+    diagnostico: "A combinação de seletores, destinos ou modos informada é incompatível."
+    cura: "Separe seletores de lote de identificadores explícitos e não misture moldura, corpo e afirmação."
+    proximo: "fila trocar lousa --help"
   - codigo: selo-invalido
     classe_saida: erro
     atos: [ler]
@@ -190,6 +425,133 @@ codigos:
     diagnostico: "Há mais de um pedido aberto sem código curto para vincular a resposta."
     cura: "Solicite ao dono a indicação do código curto do pedido respondido."
     proximo: "fila ler --penduradas"
+  - codigo: classe-ausente
+    classe_saida: erro
+    atos: [listar, criar, trocar, apagar]
+    regra: "referencia:ato#como-se-chama-e-o-que-volta"
+    diagnostico: "A chamada omitiu a classe alvo (lousa ou rascunho)."
+    cura: "Informe `lousa` ou `rascunho` logo após o ato."
+    proximo: "fila ler lousa --help"
+  - codigo: classe-invalida
+    classe_saida: erro
+    atos: [listar, criar, trocar, apagar]
+    regra: "referencia:ato#como-se-chama-e-o-que-volta"
+    diagnostico: "A classe informada não é servida por fila."
+    cura: "Use `lousa` ou `rascunho` como classe alvo."
+    proximo: "fila listar --help"
+  - codigo: item-inexistente
+    classe_saida: engano
+    atos: [ler, trocar, apagar]
+    regra: "referencia:lousa"
+    diagnostico: "O item de trabalho solicitado não existe na lousa da cadeira."
+    cura: "Consulte os itens vivos na lousa antes de repetir a operação."
+    proximo: "fila ler lousa"
+  - codigo: item-existente
+    classe_saida: engano
+    atos: [criar]
+    regra: "referencia:ato"
+    diagnostico: "Já existe um item de trabalho com essa chave na lousa."
+    cura: "Use `fila trocar lousa` para alterar o item existente."
+    proximo: "fila ler lousa"
+  - codigo: conflito-de-versao
+    classe_saida: engano
+    atos: [trocar, apagar]
+    regra: "referencia:lousa"
+    diagnostico: "A versão informada diverge da versão vigente na lousa."
+    cura: "Releia o item ou rascunho atual para obter a versão vigente."
+    proximo: "fila ler lousa"
+  - codigo: ocasiao-ausente
+    classe_saida: erro
+    atos: [criar, trocar]
+    regra: "referencia:lousa"
+    diagnostico: "Guardar item na lousa exige ao menos uma ocasião de voltar."
+    cura: "Informe --ocasiao-card, --ocasiao-pedido ou --ocasiao-chapeu."
+    proximo: "fila criar lousa --help"
+  - codigo: corpo-excedido
+    classe_saida: erro
+    atos: [criar, trocar]
+    regra: "referencia:lousa"
+    diagnostico: "O corpo do item excede o teto de 1.500 tokens."
+    cura: "Reduza ou remova o que venceu no corpo antes de gravar."
+    proximo: "fila ler lousa"
+  - codigo: sobreposicao-de-afirmacao
+    classe_saida: erro
+    atos: [trocar]
+    regra: "referencia:lousa"
+    diagnostico: "Já existe afirmação vigente para o mesmo assunto."
+    cura: "Informe --relacao atualiza|corrige|retrata com --responde ou marque --independente."
+    proximo: "fila trocar lousa --help"
+  - codigo: revisao-invalida
+    classe_saida: erro
+    atos: [trocar]
+    regra: "referencia:lousa"
+    diagnostico: "Relação de revisão inválida, alvo inexistente ou retratação revista."
+    cura: "Confira os identificadores de afirmações com `--historico`."
+    proximo: "fila ler lousa --historico"
+  - codigo: rascunho-inexistente
+    classe_saida: engano
+    atos: [ler, trocar, apagar]
+    regra: "referencia:lousa"
+    diagnostico: "O rascunho solicitado não existe na memória de trabalho."
+    cura: "Liste os rascunhos abertos do trabalho para conferir o nome."
+    proximo: "fila listar rascunho"
+  - codigo: rascunho-existente
+    classe_saida: engano
+    atos: [criar]
+    regra: "referencia:ato"
+    diagnostico: "Já existe um rascunho com esse trabalho e nome."
+    cura: "Leia a versão atual e use `fila trocar rascunho --versao` para atualizar."
+    proximo: "fila listar rascunho"
+  - codigo: pedido-divergente
+    classe_saida: engano
+    atos: [criar, trocar]
+    regra: "referencia:ato"
+    diagnostico: "O mesmo --pedido foi reutilizado com conteúdo de SHA-256 diferente."
+    cura: "Use um novo --pedido para gravar conteúdo diferente."
+    proximo: "fila listar rascunho"
+  - codigo: caminho-recusado
+    classe_saida: erro
+    atos: [ler, listar, criar, trocar, apagar]
+    regra: "referencia:lousa"
+    diagnostico: "Trabalho ou nome de rascunho contém caminho físico ou forma inválida."
+    cura: "Informe apenas trabalho e nome lógicos sem barras nem caminhos."
+    proximo: "fila ler rascunho --help"
+  - codigo: conteudo-vazio
+    classe_saida: erro
+    atos: [criar, trocar]
+    regra: "referencia:lousa"
+    diagnostico: "O conteúdo do rascunho na entrada padrão está vazio."
+    cura: "Envie o conteúdo do rascunho pela entrada padrão."
+    proximo: "fila criar rascunho --help"
+  - codigo: rascunho-excedido
+    classe_saida: erro
+    atos: [criar, trocar]
+    regra: "referencia:lousa"
+    diagnostico: "O conteúdo do rascunho excede o teto de 256 KiB."
+    cura: "Reduza o tamanho do rascunho para até 256 KiB."
+    proximo: "fila criar rascunho --help"
+  - codigo: versao-ausente
+    classe_saida: erro
+    atos: [trocar, apagar]
+    regra: "referencia:ato"
+    diagnostico: "A alteração ou remoção de rascunho exige --versao lida."
+    cura: "Leia o rascunho com `fila ler rascunho` e passe `--versao`."
+    proximo: "fila ler rascunho --help"
+  - codigo: faixa-invalida
+    classe_saida: erro
+    atos: [ler]
+    regra: "referencia:lousa"
+    diagnostico: "A faixa informada em --linhas é inválida."
+    cura: "Informe --linhas no formato N, N-M, N- ou -N."
+    proximo: "fila ler rascunho --help"
+  - codigo: memoria-fora
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [ler, listar, criar, trocar, apagar]
+    regra: "verbo:fila#como-se-confere"
+    diagnostico: "O Valkey da cadeira não respondeu à operação de lousa ou rascunho."
+    cura: "Confira a saúde do Valkey da cadeira antes de repetir."
+    proximo: "ops listar instancia"
   - codigo: lista-personas-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa
@@ -201,6 +563,7 @@ codigos:
   - codigo: malha-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa
+    atos: [status, ler, tratar, enviar, contestar]
     regra: "verbo:fila#como-se-confere"
     diagnostico: "A malha de mensagens no Valkey ou o serviço de eventos não respondeu."
     cura: "Confira a saúde do Valkey e do serviço de eventos antes de repetir."
