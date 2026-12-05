@@ -35,7 +35,6 @@ from .publicacao import Catalogo, novo
 from .receita import carregar, parametros, pre_voo
 from .supervisor import admitir
 from .unidade import executar
-from .vetorizacao import vetorizar
 
 
 class MotorAnalise:
@@ -215,8 +214,6 @@ class MotorAnalise:
                 with fase(manifesto, "materializar" if base else "extrair") as medida:
                     if base:
                         entradas = materializar(catalogo, base, r, entrada)
-                        if r.get("vetorizar"):
-                            entradas.update(vetorizar(r, entrada))
                     elif original and not reler:
                         entradas = old["entradas"]
                         anterior = Path(old["trabalho"]) / "entrada"
