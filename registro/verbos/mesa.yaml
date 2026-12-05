@@ -1,11 +1,11 @@
 verbo: mesa
-resumo: grava, edita, lê e encerra itens de trabalho da cadeira na lousa (afirmações por substituição e teto em tokens)
+resumo: variante de transição do verbo fila para lousa e rascunhos (leituras avisam o sucessor; escritas saem 2 apontando fila)
 
 operacoes:
   - nome: ver
     ato_catalogo: ler
     escrita: false
-    resumo: lê itens vivos da lousa ou um item específico com corpo e afirmações vigentes (ou histórico sob pedido)
+    resumo: lê itens vivos da lousa com aviso do sucessor (prefira fila ler lousa)
     uso:
       - "mesa ver [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
     flags:
@@ -28,137 +28,43 @@ operacoes:
   - nome: item
     ato_catalogo: escrever
     escrita: true
-    resumo: abre item ou corrige moldura na lousa (corpo até 1500 tokens)
+    resumo: variante de escrita encerrada; recusa com saída 2 apontando fila criar lousa ou fila trocar lousa
     uso:
-      - "mesa item [--card <n>|--turno <id>] [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--corpo <t>] [--chapeu <slug>] [--json]"
-      - "mesa item --guardar (--ocasiao-card <n>|--ocasiao-pedido <t>|--ocasiao-chapeu <slug>) [--estado-card <e>] [--corrigir <chave>] [--versao <v>] [--json]"
-      - "mesa item --corrigir <chave> [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--chapeu <slug>] [--versao <v>] [--json]"
-    flags:
-      - flag: "--card <n>"
-        resumo: vincula a card:<n>
-      - flag: "--turno <id>"
-        resumo: vincula a turno:<id> (padrão PF_ORDEM_ID)
-      - flag: "--estagio <texto>"
-        resumo: estágio atual na moldura
-      - flag: "--proxima-jogada <texto>"
-        resumo: próximo passo esperado (aceita --ato)
-      - flag: "--criterio-fecho <texto>"
-        resumo: condição objetiva de fecho na moldura
-      - flag: "--corpo <texto>"
-        resumo: corpo inicial até 1500 tokens (sem --corrigir)
-      - flag: "--chapeu <slug>"
-        resumo: chapéu associado ao item
-      - flag: "--guardar"
-        resumo: guarda o item aguardando ocasião
-      - flag: "--ocasiao-card <n>"
-        resumo: retoma se o card mudar de estado
-      - flag: "--ocasiao-pedido <texto>"
-        resumo: retoma se o pedido casar o trecho
-      - flag: "--ocasiao-chapeu <slug>"
-        resumo: retoma ao vestir o chapéu
-      - flag: "--estado-card <estado>"
-        resumo: estado de referência do card
-      - flag: "--corrigir <chave>"
-        resumo: altera moldura existente sem tocar corpo
-      - flag: "--versao <v>"
-        resumo: versão otimista esperada (saída 1 se divergir)
-      - flag: "--cadeira <slug>"
-        resumo: cadeira dona da lousa (padrão PF_CADEIRA)
-      - flag: "--json"
-        resumo: emite item em JSON com tokens
-    exemplo: "mesa item --card 4632 --estagio fita-2 --criterio-fecho \"no ar\" --proxima-jogada \"fechar t3\""
+      - "mesa item [--card <n>|--turno <id>] [--corrigir <chave>] [...]"
+    exemplo: "fila criar lousa --card 4756 --estagio execucao"
 
   - nome: corpo
     ato_catalogo: escrever
     escrita: true
-    resumo: edita corpo (até 1500 tokens) ou registra, substitui e retrata afirmações
+    resumo: variante de escrita encerrada; recusa com saída 2 apontando fila trocar lousa
     uso:
-      - "mesa corpo <alvo> (--anexar <t>|--substituir <t>|--antes <a> --depois <d> [--todos]|--limpar) [--stdin] [--versao <v>] [--json]"
-      - "mesa corpo <alvo> (--afirmar <t> [--assunto <s>] [--tipo afirmacao|negativa|decisao] [--responde <id> --relacao atualiza|corrige|retrata] [--independente] | --retratar <id>) [--motivo <t>] [--versao <v>] [--json]"
-    flags:
-      - flag: "--anexar <texto>"
-        resumo: acrescenta ao fim do corpo (--acrescentar)
-      - flag: "--antes <trecho>"
-        resumo: trecho a localizar para troca
-      - flag: "--depois <trecho>"
-        resumo: substituto de --antes
-      - flag: "--todos"
-        resumo: troca todas as ocorrências
-      - flag: "--substituir <texto>"
-        resumo: substitui o corpo inteiro
-      - flag: "--limpar"
-        resumo: esvazia o corpo
-      - flag: "--stdin"
-        resumo: lê texto do corpo na entrada padrão
-      - flag: "--afirmar <enunciado>"
-        resumo: registra afirmação, negativa ou decisão
-      - flag: "--retratar <id>"
-        resumo: retrata afirmação pelo id (irreversível)
-      - flag: "--tipo <t>"
-        resumo: afirmacao|negativa|decisao (padrão afirmacao)
-      - flag: "--assunto <slug>"
-        resumo: assunto da afirmação (herda em revisão)
-      - flag: "--apoio <chave>"
-        resumo: evidência de apoio (repetível)
-      - flag: "--etiqueta <chave>"
-        resumo: etiqueta da ficha (repetível)
-      - flag: "--responde <id>"
-        resumo: id UUIDv7 da afirmação revista
-      - flag: "--relacao <r>"
-        resumo: atualiza|corrige|retrata (com --responde)
-      - flag: "--motivo <texto>"
-        resumo: motivo da substituição ou retratação
-      - flag: "--independente"
-        resumo: permite coexistir no mesmo assunto
-      - flag: "--versao <v>"
-        resumo: versão otimista esperada (saída 1 se divergir)
-      - flag: "--cadeira <slug>"
-        resumo: cadeira dona da lousa (padrão PF_CADEIRA)
-      - flag: "--json"
-        resumo: emite item em JSON com afirmações e tokens
-    exemplo: "mesa corpo card:4632 --afirmar \"teto em 1500 tokens\" --tipo decisao --assunto teto-corpo"
+      - "mesa corpo <alvo> [...]"
+    exemplo: "fila trocar lousa card:4756 --afirmar \"decisão vigente\" --tipo decisao --assunto escopo"
 
   - nome: fez
     ato_catalogo: escrever
     escrita: true
-    resumo: dá o item como concluído, remove-o da lousa ativa e limpa os rascunhos do trabalho
+    resumo: variante de escrita encerrada; recusa com saída 2 apontando fila apagar lousa
     uso:
-      - "mesa fez [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
-    flags:
-      - flag: "--card <n>"
-        resumo: remove o item de chave card:<n>
-      - flag: "--turno <id>"
-        resumo: remove o item de chave turno:<id>
-      - flag: "--chave <chave>"
-        resumo: informa a chave explícita do item a remover
-      - flag: "--cadeira <slug>"
-        resumo: cadeira dona da lousa (padrão PF_CADEIRA)
-      - flag: "--json"
-        resumo: devolve confirmação estruturada em JSON
-    exemplo: "mesa fez card:4485"
+      - "mesa fez [<alvo>] [--card <n>|--turno <id>|--chave <chave>]"
+    exemplo: "fila apagar lousa card:4756"
 
   - nome: rascunho
     ato_catalogo: escrever
     escrita: true
-    resumo: escreve, lê, lista ou apaga rascunhos efêmeros na memória de trabalho (sem gravar em disco)
+    resumo: ler e listar avisam e delegam a fila; escrever e apagar recusam com saída 2 apontando fila
     uso:
-      - "mesa rascunho escrever <trabalho> <nome> [--versao <v>] [--pedido <id>] [--json]"
       - "mesa rascunho ler <trabalho> <nome> [--linhas <a-b>] [--json]"
       - "mesa rascunho listar [<trabalho>] [--json]"
-      - "mesa rascunho apagar <trabalho> <nome> --versao <v> [--json]"
+      - "mesa rascunho escrever <trabalho> <nome> [--versao <v>]"
+      - "mesa rascunho apagar <trabalho> <nome> --versao <v>"
     flags:
-      - flag: "--versao <v>"
-        resumo: versão lida exigida para atualizar ou apagar rascunho existente
-      - flag: "--pedido <id>"
-        resumo: chave de idempotência para repetição segura da escrita
       - flag: "--linhas <a-b>"
         resumo: recorta faixa de linhas na leitura do rascunho (N, N-M, N- ou -N)
-      - flag: "--cadeira <slug>"
-        resumo: cadeira autora carimbada no rascunho (padrão PF_CADEIRA)
       - flag: "--json"
         resumo: emite a saída estruturada em JSON
-    exemplo: "mesa rascunho escrever 4395 nota-plano"
+    exemplo: "fila listar rascunho card:4756"
 
 exemplos:
   - "mesa ver"
-  - "mesa corpo card:4632 --afirmar \"decisão vigente\" --tipo decisao --assunto escopo"
+  - "mesa rascunho listar card:4756"
