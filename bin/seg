@@ -5,7 +5,7 @@
 # dono: seguranca
 # classe: B
 # use para: gerar, checar, rotacionar e destruir segredo; fixar linha de base; varrer ativo, «roda a varredura»; «avalia esse risco», a régua de segurança de um serviço; e sempre que um segredo for exposto, faltar ou vencer
-# atos: oscap (leitura, casco), isolacao medir (leitura, casco), ssg (escrita, regua), keycloak entrar (escrita, credencial), keycloak (escrita, realm), openssl (leitura, cripto), segredo ler (leitura, segredo), segredo listar (leitura, segredo), segredo resumo (leitura, segredo), segredo ficha (leitura, segredo), segredo fichas (leitura, segredo), segredo fichar (escrita, segredo), segredo gravar (escrita, segredo), segredo gerar (escrita, segredo), segredo importar (escrita, segredo), segredo rotacionar (escrita, segredo), segredo exigidos (leitura, segredo), segredo apagar (escrita, segredo)
+# atos: verificar (leitura, seguranca), ler (leitura, concessao), listar (leitura, concessao), ensaiar (leitura, sujeito), decidir (leitura, concessao), conceder (escrita, concessao), revogar (escrita, concessao), importar (escrita, vocabulario), desligar (escrita, sujeito), oscap (leitura, casco), isolacao medir (leitura, casco), ssg (escrita, regua), keycloak entrar (escrita, credencial), keycloak (escrita, realm), openssl (leitura, cripto), segredo ler (leitura, segredo), segredo listar (leitura, segredo), segredo resumo (leitura, segredo), segredo ficha (leitura, segredo), segredo fichas (leitura, segredo), segredo fichar (escrita, segredo), segredo gravar (escrita, segredo), segredo gerar (escrita, segredo), segredo importar (escrita, segredo), segredo rotacionar (escrita, segredo), segredo exigidos (leitura, segredo), segredo apagar (escrita, segredo)
 # folhas: oscap|ssg|isolacao -> politica/avaliacao · keycloak|openssl -> politica/acesso · segredo -> politica/segredo
 # escreve: $PLATAFIRMA_INSTANCIA/segredos/<stack>/<nome>
 # ambiente: SEG_SECRETS_DIR[=$PLATAFIRMA_INSTANCIA/segredos] · SEG_LOG_DIR[=$PLATAFIRMA_INSTANCIA/var/log/seg] · SEG_OSCAP_DIR[=$PLATAFIRMA_INSTANCIA/var/oscap] · SEG_SSG_DIR[=/opt/terceiros/ssg/current] · SEG_OQS_DIR[=/opt/terceiros/oqs/current] · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa]
@@ -54,8 +54,9 @@
 # direto. Vira controle no dia em que as ferramentas sairem do PATH do usuario.
 set -euo pipefail
 
-. "$(dirname "$(readlink -f "$0")")/../lib/raizes.sh"
-. "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
+AQUI="$(dirname "$(readlink -f "$0")")"
+. "$AQUI/../lib/raizes.sh"
+. "$AQUI/../lib/ajuda/servir.sh"
 
 # Estado, trilha e cofre sao da instancia (/srv); o ferramental de terceiro e do plano host
 # (/opt/terceiros, instalado por ti com procedencia). A regua derivada e produto da casa: mora
@@ -76,6 +77,241 @@ registra() {
 
 uso() {
   ajuda_recusar_uso seg "${SUB:-oscap}"
+}
+
+_seg_acesso_bin() {
+  if [ -x "$AQUI/acesso" ]; then
+    printf '%s\n' "$AQUI/acesso"
+    return 0
+  fi
+  printf '%s\n' "${PF_BIN:-$PLATAFIRMA_RELEASE/harness/bin}/acesso"
+}
+
+_seg_desligar_py() {
+  printf '%s\n' "$AQUI/_acesso/desligar.py"
+}
+
+_seg_recusar() {
+  local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="$7"
+  printf '{"codigo": "%s", "onde": "%s", "recebido": "%s", "regra": "%s", "cura": "%s", "proximo": "%s"}\n' \
+    "$codigo" "$onde" "$recebido" "$regra" "$cura" "$proximo" >&2
+  exit "$saida"
+}
+
+_seg_checar_sem_por() {
+  local ato="$1" a
+  shift
+  for a in "$@"; do
+    case "$a" in
+      --por|--por=*)
+        _seg_recusar 2 "flag-por-removida" "seg $ato" "$a" \
+          "A opção --por foi retirada; o autor é sempre PF_SUJEITO do ambiente." \
+          "Remova --por e execute com PF_SUJEITO injetado pela porta." \
+          "seg $ato --help"
+        ;;
+    esac
+  done
+}
+
+_seg_exigir_sujeito() {
+  local ato="$1"
+  if [ -z "${PF_SUJEITO:-}" ]; then
+    _seg_recusar 3 "sem-sujeito" "seg $ato" "" \
+      "O autor de escrita em seg é sempre PF_SUJEITO do ambiente." \
+      "Execute pela porta ou com PF_SUJEITO autenticado no ambiente." \
+      "seg $ato --help"
+  fi
+}
+
+cmd_verificar() {
+  local py
+  py="$(_pf_ajuda_python)" || exit $?
+  (
+    cd "$AQUI/.."
+    PF_HARNESS_DIR="${PF_HARNESS_DIR:-$AQUI/..}" \
+    PYTHONPATH="$AQUI/../lib:$AQUI${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" -m verificador seg verificar "$@"
+  )
+}
+
+cmd_ler_ou_listar() {
+  local modo="$1"
+  shift
+  local classe="" alvo="" historico=0 como_json=0 a
+  if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+    if [[ "$1" == *:* ]]; then
+      classe="${1%%:*}"
+      alvo="${1#*:}"
+    else
+      classe="$1"
+    fi
+    shift
+  fi
+  case "$classe" in
+    concessao)
+      while [ $# -gt 0 ]; do
+        a="$1"
+        case "$a" in
+          --historico) historico=1; shift ;;
+          --json) como_json=1; shift ;;
+          -*) ajuda_recusar_flag seg "$modo" "$a" ;;
+          *)
+            if [ -z "$alvo" ]; then
+              alvo="$a"
+            else
+              ajuda_recusar_uso seg "$modo" --recebido "$a"
+            fi
+            shift
+            ;;
+        esac
+      done
+      if [ "$modo" = "ler" ] && [ -z "$alvo" ]; then
+        ajuda_recusar_uso seg ler --regra "seg ler concessao exige <sujeito>"
+      fi
+      local acesso_bin args_out=()
+      acesso_bin="$(_seg_acesso_bin)"
+      [ -n "$alvo" ] && args_out+=("$alvo")
+      [ "$como_json" -eq 1 ] && args_out+=(--json)
+      if [ "$historico" -eq 1 ]; then
+        exec "$acesso_bin" historico "${args_out[@]}"
+      else
+        exec "$acesso_bin" listar "${args_out[@]}"
+      fi
+      ;;
+    vocabulario)
+      while [ $# -gt 0 ]; do
+        a="$1"
+        case "$a" in
+          --json) como_json=1; shift ;;
+          -*) ajuda_recusar_flag seg "$modo" "$a" ;;
+          *)
+            if [ -z "$alvo" ]; then
+              alvo="$a"
+            else
+              ajuda_recusar_uso seg "$modo" --recebido "$a"
+            fi
+            shift
+            ;;
+        esac
+      done
+      local acesso_bin args_out=()
+      acesso_bin="$(_seg_acesso_bin)"
+      [ -n "$alvo" ] && args_out+=("$alvo")
+      [ "$como_json" -eq 1 ] && args_out+=(--json)
+      exec "$acesso_bin" vocabulario "${args_out[@]}"
+      ;;
+    *)
+      _seg_recusar 2 "alvo-invalido" "seg $modo" "${classe:-}" \
+        "seg $modo aceita apenas as classes concessao e vocabulario; politica, sujeitos e cofre ficam fora de leitura genérica." \
+        "Informe concessao ou vocabulario como classe alvo em seg $modo." \
+        "seg listar concessao"
+      ;;
+  esac
+}
+
+cmd_decidir() {
+  exec "$(_seg_acesso_bin)" decidir "$@"
+}
+
+cmd_conceder() {
+  _seg_checar_sem_por conceder "$@"
+  _seg_exigir_sujeito conceder
+  exec "$(_seg_acesso_bin)" conceder "$@"
+}
+
+cmd_revogar() {
+  _seg_checar_sem_por revogar "$@"
+  _seg_exigir_sujeito revogar
+  exec "$(_seg_acesso_bin)" revogar "$@"
+}
+
+cmd_importar() {
+  _seg_checar_sem_por importar "$@"
+  local a
+  for a in "$@"; do
+    case "$a" in
+      politica|vocabulario) ;;
+      -*) ajuda_recusar_flag seg importar "$a" ;;
+      *) ajuda_recusar_uso seg importar --recebido "$a" ;;
+    esac
+  done
+  exec "$(_seg_acesso_bin)" politica importar
+}
+
+cmd_ensaiar() {
+  local classe="" sujeito="" a
+  while [ $# -gt 0 ]; do
+    a="$1"
+    case "$a" in
+      --executar)
+        _seg_recusar 2 "flag-invalida" "seg ensaiar" "$a" \
+          "seg ensaiar nunca altera estado; a execução fica no ato próprio seg desligar." \
+          "Use seg desligar <sujeito> para executar o desligamento." \
+          "seg desligar ${sujeito:-<sujeito>}"
+        ;;
+      -*) ajuda_recusar_flag seg ensaiar "$a" ;;
+      *)
+        if [ -z "$classe" ]; then
+          if [[ "$a" == *:* ]]; then
+            classe="${a%%:*}"
+            sujeito="${a#*:}"
+          else
+            classe="$a"
+          fi
+        elif [ -z "$sujeito" ]; then
+          sujeito="$a"
+        else
+          ajuda_recusar_uso seg ensaiar --recebido "$a"
+        fi
+        shift
+        ;;
+    esac
+  done
+  if [ "$classe" != "sujeito" ] || [ -z "$sujeito" ]; then
+    _seg_recusar 2 "alvo-invalido" "seg ensaiar" "${classe:-}" \
+      "seg ensaiar exige sujeito <sujeito>." \
+      "Informe o sujeito a ensaiar com seg ensaiar sujeito <sujeito>." \
+      "seg ensaiar sujeito <sujeito>"
+  fi
+  local py
+  py="$(_pf_ajuda_python)" || exit $?
+  exec "$py" "$(_seg_desligar_py)" desligar "$sujeito"
+}
+
+cmd_desligar() {
+  _seg_checar_sem_por desligar "$@"
+  local sujeito="" a
+  while [ $# -gt 0 ]; do
+    a="$1"
+    case "$a" in
+      --executar|--dry-run|--ensaio)
+        _seg_recusar 2 "flag-invalida" "seg desligar" "$a" \
+          "Flag não pode trocar o efeito do ato: ensaio é seg ensaiar sujeito <sujeito> e execução é seg desligar <sujeito>." \
+          "Use seg ensaiar sujeito <sujeito> para simular ou seg desligar <sujeito> sem flag para executar." \
+          "seg ensaiar sujeito ${sujeito:-<sujeito>}"
+        ;;
+      -*) ajuda_recusar_flag seg desligar "$a" ;;
+      *)
+        if [ -z "$sujeito" ]; then
+          if [ "$a" = "sujeito" ]; then
+            shift
+            continue
+          fi
+          sujeito="${a#sujeito:}"
+        else
+          ajuda_recusar_uso seg desligar --recebido "$a"
+        fi
+        shift
+        ;;
+    esac
+  done
+  if [ -z "$sujeito" ]; then
+    ajuda_recusar_uso seg desligar --regra "seg desligar exige <sujeito>"
+  fi
+  _seg_exigir_sujeito desligar
+  local py
+  py="$(_pf_ajuda_python)" || exit $?
+  exec "$py" "$(_seg_desligar_py)" desligar "$sujeito" --executar
 }
 
 cmd_segredo_ler() {
@@ -834,6 +1070,45 @@ SUB="${ARGS[0]}"; ATO="${ARGS[1]:-}"; ALVO="${ARGS[2]:-}"
 registra "$SUB" "${ARGS[@]:1}" "${NATIVOS[@]:-}"
 
 case "$SUB" in
+
+  verificar)
+    cmd_verificar "${ARGS[@]:1}"
+    ;;
+
+  ler|listar)
+    cmd_ler_ou_listar "$SUB" "${ARGS[@]:1}"
+    ;;
+
+  decidir)
+    cmd_decidir "${ARGS[@]:1}"
+    ;;
+
+  conceder)
+    cmd_conceder "${ARGS[@]:1}"
+    ;;
+
+  revogar)
+    cmd_revogar "${ARGS[@]:1}"
+    ;;
+
+  importar)
+    cmd_importar "${ARGS[@]:1}"
+    ;;
+
+  ensaiar)
+    cmd_ensaiar "${ARGS[@]:1}"
+    ;;
+
+  desligar)
+    cmd_desligar "${ARGS[@]:1}"
+    ;;
+
+  acesso)
+    _seg_recusar 2 "ato-desconhecido" "seg acesso" "acesso" \
+      "Não há sub-ato de repasse seg acesso; os atos diários de acesso entram pelas formas do catálogo e operações próprias de seg." \
+      "Use seg listar concessao, seg listar vocabulario, seg verificar politica|identidade, seg decidir, seg conceder, seg revogar, seg importar, seg ensaiar sujeito ou seg desligar." \
+      "seg --help"
+    ;;
 
   oscap)
     if [ "$TEM_BARREIRA" -eq 1 ]; then
