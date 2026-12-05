@@ -25,12 +25,15 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+import fichas_operacionais  # noqa: E402
 import topologia  # noqa: E402
+from projecoes import ErroProjecao  # noqa: E402
 
 SCHEMA_V = 1
 EIXOS = ("rede", "ram", "vram", "cpu")
@@ -492,8 +495,97 @@ def pressao(arquivo: str = "/proc/pressure/cpu") -> dict:
 
 # --- a chave de serviço (R4) ---------------------------------------------------------------------
 
+_PESO_UNIT_EXATA = 3
+_PESO_UNIT_PREFIXO = 2
+_PESO_UNIT_INSTANCIA = 1
+
+
+def _eh_acervo_customizado(acervo: str | Path | None) -> bool:
+    return acervo is not None and Path(acervo).resolve() != ACERVO.resolve()
+
+
+def _lista_texto(valor: Any) -> list[str]:
+    if valor is None:
+        return []
+    if isinstance(valor, str):
+        limpo = valor.strip()
+        return [limpo] if limpo else []
+    if isinstance(valor, list):
+        return [str(item).strip() for item in valor if str(item).strip()]
+    return []
+
+
+def _extrair_stack_ficha(ficha: Mapping[str, Any], chave: str) -> str:
+    ligs = ficha.get("ligacoes")
+    if isinstance(ligs, Mapping):
+        for bloco in (ligs.get("saida"), ligs):
+            if not isinstance(bloco, Mapping):
+                continue
+            alvos = _lista_texto(bloco.get("faz-parte-de"))
+            if alvos:
+                return alvos[0].removeprefix("stack:")
+    sem_prefixo = chave.removeprefix("servico:")
+    if ":" in sem_prefixo:
+        return sem_prefixo.split(":", 1)[0]
+    if "/" in sem_prefixo:
+        return sem_prefixo.split("/", 1)[0]
+    return ""
+
+
+def _extrair_units_ficha(ficha: Mapping[str, Any]) -> list[str]:
+    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
+    for campo in ("unidade", "unidades", "unit", "units"):
+        valores = _lista_texto(dados.get(campo))
+        if valores:
+            return sorted(set(valores))
+        valores = _lista_texto(ficha.get(campo))
+        if valores:
+            return sorted(set(valores))
+    return []
+
+
+def _casa_unit(padrao: str, unit: str) -> tuple[int, int] | None:
+    if padrao == unit:
+        return (_PESO_UNIT_EXATA, len(padrao))
+    if padrao.endswith("*") and unit.startswith(padrao[:-1]):
+        return (_PESO_UNIT_PREFIXO, len(padrao) - 1)
+    if "@." in padrao:
+        prefixo, sufixo = padrao.split("@.", 1)
+        if unit.startswith(f"{prefixo}@") and unit.endswith(f".{sufixo}"):
+            return (_PESO_UNIT_INSTANCIA, len(prefixo))
+    return None
+
+
+def _carregar_regras_de_units() -> list[tuple[str, str]]:
+    try:
+        fichas = fichas_operacionais.fichas_do_lote(fichas_operacionais.CLASSE_SERVICO)
+    except fichas_operacionais.LeitorIndisponivel:
+        raise ErroDeLeitura("registro_de_stack_indisponivel", "leitor unico (servico)") from None
+    regras: list[tuple[str, str]] = []
+    for ficha in fichas:
+        if not isinstance(ficha, Mapping):
+            continue
+        chave = str(ficha.get("chave") or ficha.get("slug") or "").strip()
+        if not chave:
+            continue
+        stack_slug = _extrair_stack_ficha(ficha, chave)
+        sem_prefixo = chave.removeprefix("servico:")
+        servico_slug = sem_prefixo.split(":")[-1].split("/")[-1]
+        chave_curta = f"{stack_slug}/{servico_slug}" if stack_slug else servico_slug
+        if not _RE_CHAVE.match(chave_curta):
+            continue
+        for padrao in _extrair_units_ficha(ficha):
+            regras.append((padrao, chave_curta))
+    return regras
+
+
 def carregar_topologia(acervo: str | Path | None = None, timeout: int = TIMEOUT_DO_REGISTRO_S) -> list[dict]:
-    """O registro de stacks (`acervo stack ver --json`): slug e compose declarado de cada uma."""
+    """A topologia de stacks: projeção `stacks.json` (política 0012), ou `acervo` quando injetado em teste."""
+    if not _eh_acervo_customizado(acervo):
+        try:
+            return topologia.carregar_topologia_projecao()
+        except (ErroProjecao, OSError):
+            raise ErroDeLeitura("registro_de_stack_indisponivel", "projecao stacks.json") from None
     fonte = "acervo stack ver"
     try:
         p = subprocess.run([str(acervo or ACERVO), "stack", "ver", "--json"], capture_output=True, text=True,
@@ -503,12 +595,12 @@ def carregar_topologia(acervo: str | Path | None = None, timeout: int = TIMEOUT_
     if p.returncode != 0:
         raise ErroDeLeitura("registro_de_stack_indisponivel", fonte)
     try:
-        topologia = json.loads(p.stdout)
+        topologia_lida = json.loads(p.stdout)
     except ValueError:
         raise ErroDeLeitura("registro_de_stack_ilegivel", fonte) from None
-    if not isinstance(topologia, list):
-        raise ErroDeLeitura("registro_de_stack_ilegivel", fonte)
-    return topologia
+    if not isinstance(topologia_lida, list):
+        raise ErroDeLeitura("registro_de_stack_ilegivel", fonte) from None
+    return topologia_lida
 
 
 _composes = topologia.composes_da_stack
@@ -549,7 +641,20 @@ def inspecionar_conteiner(identificador: str, timeout: int = TIMEOUT_DO_DOCKER_S
 def resolvedor_do_registro(
     acervo: str | Path | None = None, timeout: int = TIMEOUT_DO_REGISTRO_S,
 ) -> Callable[[str], str | None]:
-    """Função unit → chave (ou None, quando a unit não está no registro), pelo `acervo stack resolver`."""
+    """Função unit → chave (ou None, quando a unit não está no registro), via leitor único ou `acervo` injetado."""
+    if not _eh_acervo_customizado(acervo):
+        regras = _carregar_regras_de_units()
+
+        def resolver_ficha(unit: str) -> str | None:
+            melhor: tuple[tuple[int, int], str] | None = None
+            for padrao, servico in regras:
+                score = _casa_unit(padrao, unit)
+                if score is not None and (melhor is None or score > melhor[0]):
+                    melhor = (score, servico)
+            return melhor[1] if melhor is not None else None
+
+        return resolver_ficha
+
     fonte = "acervo stack resolver"
 
     def resolver(unit: str) -> str | None:

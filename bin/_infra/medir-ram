@@ -19,7 +19,7 @@
 #
 # ambiente: INFRA_MEMINFO[=/proc/meminfo] · INFRA_PRESSAO_MEMORIA[=/proc/pressure/memory] · INFRA_PROC[=/proc] ·
 #   INFRA_SLICE_EVENTS[=/sys/fs/cgroup/user.slice/user-<uid>.slice/memory.events] · INFRA_ACERVO[=bin/acervo]
-# depende: docker · journalctl --user · bin/acervo (registro de stacks) · bin/_infra/eixos.py
+# depende: docker · journalctl --user · bin/_infra/eixos.py (projeção de stacks e leitor único)
 # saída: 0 lido · 2 uso · 5 não consegui olhar (a fonte não respondeu)
 from __future__ import annotations
 
@@ -257,7 +257,7 @@ def medir(janela: int = JANELA_PADRAO_S, *, sem_mortes: bool = False) -> dict:
     meminfo = os.environ.get("INFRA_MEMINFO", "/proc/meminfo")
     pressao = os.environ.get("INFRA_PRESSAO_MEMORIA", "/proc/pressure/memory")
     proc = Path(os.environ.get("INFRA_PROC", "/proc"))
-    acervo = os.environ.get("INFRA_ACERVO") or str(eixos.ACERVO)
+    acervo = os.environ.get("INFRA_ACERVO") or None
     try:
         uso, cache, total = uso_cache_e_total(meminfo)
         teto, teto_fonte = eixos.teto_ram(meminfo)
