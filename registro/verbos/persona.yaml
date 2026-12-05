@@ -7,10 +7,10 @@ operacoes:
     escrita: false
     resumo: lê a composição completa da persona ou uma parte específica (chapéu, posturas, cenários)
     uso:
-      - "persona ler [<cadeira>] [--parte tudo|persona|chapeu|posturas|cenarios] [--chapeu <slug>] [--chave <slug>] [--json]"
+      - "persona ler [<cadeira>] [--parte tudo|persona|chapeu|posturas|cenarios|cenario] [--chapeu <slug>] [--chave <slug>] [--json]"
     flags:
       - flag: "--parte <nome>"
-        resumo: seleciona só uma parte (tudo, persona, chapeu, posturas ou cenarios)
+        resumo: seleciona só uma parte (tudo, persona, chapeu, posturas, cenarios ou cenario)
       - flag: "--chapeu <slug>"
         resumo: informa o chapéu (sem --parte devolve a ficha desse chapéu)
       - flag: "--chave <slug>"

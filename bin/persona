@@ -26,7 +26,7 @@ from ajuda.servir import (
 )
 from cliente_io.porta_cli import chamar_postura_cli
 
-PARTES = ("persona", "chapeu", "cultura", "posturas", "cenario")
+PARTES = ("tudo", "persona", "chapeu", "posturas", "cenarios", "cenario")
 ATOS_PERSONA = ("ler", "trocar", "voltar", "cenario", "cultura", "apelidos")
 FLAGS_COM_VALOR: dict[str, set[str]] = {
     "ler": {"--chapeu", "--parte", "--chave"},
