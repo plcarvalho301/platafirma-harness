@@ -755,6 +755,12 @@ class ServicoBancada:
         pasta = Path(raiz_env).expanduser() if raiz_env else (self.raiz / "wt" / repositorio / "main")
         if (pasta / ".git").exists():
             return pasta
+        if not raiz_env and not pasta.exists():
+            # A árvore fixa nasce do clone base na primeira chamada, como a bancada de código em `abrir`.
+            base, ponta_main = self._garantir_clone_base(repositorio)
+            pasta.parent.mkdir(parents=True, exist_ok=True)
+            if self._git_cmd(base, ["worktree", "add", "-B", "main", str(pasta), ponta_main]).returncode == 0:
+                return pasta
         raise ErroDev(
             1,
             "bancada-inexistente",
