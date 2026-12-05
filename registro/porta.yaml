@@ -5,8 +5,9 @@
 # registrado e executável por `tools/call` e pelo malote, e fora da lista. Decisão do dono no comentário 4402
 # do card 4117. As tools de transporte (as que não são verbo de bin/) entram em `transporte`.
 #
-# Decisão #5322 do dono na F4073 (18/11/2026): a descrição (toolstring) mora neste manifesto e é relida pela
-# porta por mtime sem reinício, sem consulta ao acervo da casa velha.
+# Regra 2026.4748.r3: as descrições (toolstrings) dos nove verbos finais vêm das fichas canônicas
+# gatilho:* (compiladas em projecoes/current/porta.json e lidas de gatilhos.json ou
+# instancias/gatilho/*.md no modo reserva), sem cópia mantida à mão neste manifesto.
 #
 # Atributos de verbo, todos opcionais:
 #   nome       slug opcional. O nome exibido da tool na lista da sessão; o resto da porta segue usando o slug.
@@ -20,17 +21,7 @@
 #              ocupa contexto em todo turno: marque só o verbo que precisa disparar sem pedido. Vale também em
 #              `transporte`.
 verbos:
-  acervo:
-    descricao: >-
-      cuida da biblioteca do acervo, do tesauro e da wiki, da incorporação à retirada ·
-      use para ler seção de obra achada pela busca, incorporar obra («põe essa obra no acervo»),
-      classificar («cataloga essa obra»), definir e relacionar conceitos no tesauro, selar impressão,
-      retirar ou restaurar obra e publicar página de wiki ·
-      NÃO dispare para procurar pelo sentido na biblioteca ou ler ficha da casa (use busca) ·
-      atos: pipeline, ler, listar, escrever, ingerir, curar, catalogar, definir, relacionar,
-      desrelacionar, derivar, desderivar, empacotar, espelhar, recortar, promover, julgar,
-      converter, recolher, repor, retirar, restaurar, apagar, extrato, exportar, balde ·
-      contrato: interface-de-verbo:acervo
+  acervo: {}
   acesso:
     descricao: >-
       grava e revoga concessões de acesso · use para: gravar concessão, «dá acesso a fulano»;
@@ -63,25 +54,7 @@ verbos:
       agendamento), desligar (escrita, agendamento), caidas (escrita, agendamento)
   busca:
     sempre_carregada: true
-    descricao: >-
-      procura na biblioteca (obras e literatura, pelo sentido) ou na casa (fichas, classes,
-      referências e cards, por nome, condição, lista ou chave) · escolha pelo que já sabe:
-      só o assunto na biblioteca → buscar («o que a literatura diz disso?», «tem fonte sobre
-      este assunto?»); nome aproximado, classe ou condição na casa → consultar («classes da
-      busca», «padrão do verbo»); enumerar chaves de uma classe ou das referências → listar
-      («lista os verbos»); já tem a chave → ler («abre verbo:tarefas», «lê referencia:verbo») ·
-      use SEMPRE ANTES de responder de cabeça sobre a casa ou a literatura, e como exploração
-      quando nenhum gatilho específico casa · NÃO dispare para web aberta fora do acervo (use
-      a exploração de pesquisa), gravar ficha (use casa) nem ler código em bancada (use dev) ·
-      atos: buscar, consultar, listar, ler · contrato: interface-de-verbo:busca
-  casa:
-    descricao: >-
-      grava e altera o catálogo (classes, dicionários e ligações) e o fichário (fichas) da casa ·
-      use para criar, trocar ou recompor classe ou ficha («grava a ficha», «atualiza a classe»),
-      ensaiar uma mudança ANTES de gravar («testa esse YAML»), renomear ou apagar ficha, abrir ou
-      encerrar nomes alternativos e verificar a conformidade na Olaria · NÃO dispare para ler,
-      consultar ou listar fichas e referências (use busca) · atos: criar, trocar, recompor, ensaiar,
-      renomear, apagar, nomes, gerar, verificar · contrato: interface-de-verbo:casa
+  casa: {}
   conferir:
     descricao: >-
       confere o SERVIDO contra o DECLARADO · use para: SEMPRE ANTES de agir sobre algo da casa
@@ -93,33 +66,10 @@ verbos:
       superficie (leitura, operacao), front (leitura, operacao),
       chapeu (leitura, operacao), ferramental (leitura, operacao), pdp (leitura, operacao),
       alcance (leitura, operacao), vocabulario (leitura, operacao)
-  dev:
-    descricao: >-
-      leva mudança de código ou documento da bancada à main, sem pedido de integração no forge ·
-      use para abrir, ler, listar e gravar arquivos na bancada («abre a bancada», «edita o arquivo»,
-      «mostra o diff»), commitar, sincronizar sobre a main, mesclar em avanço direto, empurrar,
-      atualizar, descartar ou travar dependências · NÃO dispare para pôr a main no ar ou verificar
-      o servido (use ops) nem para ler ficha publicada (use busca) · atos: abrir, ler, listar,
-      estado, historico, diff, gravar, retirar, restaurar, commitar, sincronizar, base, mesclar,
-      empurrar, atualizar, descartar, trazer, travar, clonar, sanear, apagar ·
-      contrato: interface-de-verbo:dev
+  dev: {}
   expediente:
     sempre_carregada: true
-    descricao: >-
-      abre a sessão da cadeira e encerra o expediente na despedida do dono · use SEMPRE para abrir
-      a sessão no primeiro turno (alias chegar), ANTES de ler ou agir sobre o pedido; e na despedida
-      explícita do dono («boa noite», «até amanhã», «por hoje é isso»), levando em stdin os sinais
-      da fita e fechando só com a despedida · NÃO dispare para reabrir sessão já aberta, agradecer
-      («valeu», «obrigado»), trocar de assunto nem publicar mensagem (use fila) · atos: abrir
-      (alias chegar), descansar · contrato: interface-de-verbo:expediente
   fila:
-    descricao: >-
-      lê e envia mensagens entre cadeiras e grava eventos de mensagem · use SEMPRE que o dono
-      disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou para ler a
-      caixa, tratar ou contestar carta, enviar pedido, parecer ou resposta a outra cadeira e
-      gravar evento de mensagem sem passar por caixa · NÃO dispare para comentar em card (use
-      tarefas) nem encerrar a sessão (use expediente descansar) · atos: status, ler, tratar,
-      enviar, tipos, contestar · contrato: interface-de-verbo:fila
     faces:
       motor: {}
   infra:
@@ -167,14 +117,6 @@ verbos:
         instancia: rag
         sem_instancia: [listar]
   ops:
-    descricao: >-
-      leva revisões da main ao ar, despacha a esteira e opera stacks e releases · use para despachar
-      esteira e pipelines, promover, migrar ou expurgar releases, verificar árvores, releases e
-      instâncias contra réguas («confere o servido», «o que está no ar?»), subir, reiniciar,
-      derrubar ou limpar stacks e ler árvore da release, instâncias ou telemetria · NÃO dispare
-      para editar ou commitar na bancada (use dev) nem para consultar o fichário (use busca) ·
-      atos: ler, listar, verificar, despachar, escapar, promover, subir, reiniciar, derrubar,
-      limpar, migrar, expurgar · contrato: interface-de-verbo:ops
     faces:
       casca: {}
   ontologia:
@@ -216,26 +158,10 @@ verbos:
       (leitura, bancada), listar (leitura, bancada), ler (leitura, bancada), procurar (leitura,
       bancada), historico (leitura, bancada), diff (leitura, bancada), hooks-listar (leitura,
       repositorio)
-  seg:
-    descricao: >-
-      cuida do perímetro de segurança, segredos e acesso da casa · use para conceder ou revogar acesso
-      («dá acesso», «tira o acesso»), consultar quem alcança o quê («quem pode entrar?»), desligar sujeito,
-      verificar o perímetro (alcance, avaliador de política, sessão órfã, identidades órfãs, casco, isolação
-      e segredos exigidos), gerar ou rotacionar segredo, varrer ativo («roda a varredura», «avalia esse
-      risco») e SEMPRE que um segredo for exposto, faltar ou vencer, ou aparecer conta órfã · NÃO dispare
-      para subir stack ou conferir release e serviços (use ops)
+  seg: {}
   sessao:
     modelo: false
   tarefas:
-    descricao: >-
-      conduz cards (épico, feature, story, incidente, débito técnico) da demanda captada à entrega ·
-      use SEMPRE que o assunto for card, carteira, inventário, parecer, aposta, formalização,
-      incidente ou débito («cria um card», «lê o card», «comenta no card», «move para refinamento»,
-      «o que está comigo?») e quando um serviço quebrar ou uma execução cair · NÃO dispare para
-      mandar recado entre cadeiras (use fila) nem gravar ficha do catálogo (use casa) · atos:
-      listar, listar-tudo, ler, criar, editar, modelo, comentar, comentarios, mover, fechar,
-      apagar, assinar, inventario, aceite, dt, achado, desvio, estados, sub, ordenar, bloquear,
-      desbloquear, carteira, espera-dono · contrato: interface-de-verbo:tarefas
     faces:
       casca: {}
   teste:
