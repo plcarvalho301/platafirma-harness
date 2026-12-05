@@ -711,6 +711,13 @@ codigos:
     diagnostico: "O veredito {veredito} não está entre sim, nao e inconclusivo."
     cura: "Informe sim, nao ou inconclusivo como veredito."
     proximo: "tarefas aceite --help"
+  - codigo: tipo-modelo-invalido
+    classe_saida: erro
+    atos: [modelo]
+    regra: "interface-de-verbo:tarefas#ciclo-de-vida-e-estrutura-do-card"
+    diagnostico: "O molde ou tipo de comentário informado não é aceito em tarefas modelo."
+    cura: "Informe um molde válido: épico, feature, story, task ou comentario <tipo>."
+    proximo: "tarefas modelo --help"
   - codigo: ato-retirado
     classe_saida: erro
     regra: "interface-de-verbo:tarefas#o-que-trava-o-contrato"
