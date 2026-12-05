@@ -32,6 +32,16 @@
         "pattern": "^[a-z][a-z0-9_-]*$"
       }
     },
+    "prazo_de_espera": {
+      "$ref": "#/$defs/duracao"
+    },
+    "tempo_maximo": {
+      "$ref": "#/$defs/duracao"
+    },
+    "teto_de_saida": {
+      "type": "integer",
+      "minimum": 1
+    },
     "esquema_entrada": {
       "$ref": "#/$defs/esquema_entrada"
     },
@@ -79,6 +89,14 @@
     }
   },
   "$defs": {
+    "duracao": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "minimum": 1,
+      "pattern": "^[1-9][0-9]*(ms|s|m|h)?$"
+    },
     "esquema_entrada": {
       "type": "object",
       "additionalProperties": false,
@@ -204,6 +222,35 @@
             "despachar"
           ]
         },
+        "modo": {
+          "type": "string",
+          "enum": [
+            "leitura",
+            "escrita"
+          ]
+        },
+        "tipos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "porque": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prazo_de_espera": {
+          "$ref": "#/$defs/duracao"
+        },
+        "tempo_maximo": {
+          "$ref": "#/$defs/duracao"
+        },
+        "teto_de_saida": {
+          "type": "integer",
+          "minimum": 1
+        },
         "escrita": {
           "type": "boolean"
         },
@@ -317,6 +364,16 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_-]*$"
           }
+        },
+        "prazo_de_espera": {
+          "$ref": "#/$defs/duracao"
+        },
+        "tempo_maximo": {
+          "$ref": "#/$defs/duracao"
+        },
+        "teto_de_saida": {
+          "type": "integer",
+          "minimum": 1
         },
         "exemplo": {
           "type": "string",
