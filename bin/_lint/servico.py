@@ -28,10 +28,8 @@ _LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
-from busca.catalogo_db import (
-    SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA,
-    ficha_da_chave as _ficha_da_chave,
-)
+from busca.catalogo_db import SQL_FICHA_INTEIRA as _SQL_FICHA_INTEIRA
+from busca.catalogo_db import ficha_da_chave as _ficha_da_chave
 from cliente_io.recusa import Recusa as _RecusaLeitura
 from cliente_io.retrato import Retrato as _RetratoLeitura
 from verificador.contexto import (
@@ -48,26 +46,36 @@ from verificador.contexto import (
 from verificador.tipos import Apontamento as ApontamentoLint
 from verificador.tipos import MarcaCatraca
 
+from . import codigo as _codigo
+from . import front as _front
 from .acervo import ErroAcervo, medir_acervo
+from .alcance import cadeia_de_alcance, politica_dir_padrao, verificar_alcance
+from .arranque import verificar_arranque
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import verificar_card_regua, verificar_forma_de_card
-from . import codigo as _codigo
+from .chapeu import verificar_chapeu
 from .codigo import verificar_codigo
 from .commit import BASE_RASTREADOR as _BASE_RASTREADOR
+from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
+from .commit import declaracao_de_commit, pergunta_ao_rastreador, verificar_commit
 from .diagrama import EXTENSOES as _EXTENSOES_DIAGRAMA
 from .diagrama import compilar as _compilar_diagrama
-from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
 from .esteira import ContextoGuarda, ErroCatraca, FonteIndisponivel, julgar_esteira, teste_da_familia
 from .esteira_admissao import PREDICADOS_ADMISSAO
 from .esteira_cadeia import PREDICADOS_CADEIA
 from .esteira_cobertura import PREDICADOS_COBERTURA
 from .esteira_release import PREDICADOS_RELEASE
-from . import front as _front
+from .fossil import verificar_fossil
 from .lista import resolver_lista
 from .organizacao import CHAVE_LISTA as _CHAVE_LISTA_ORG
 from .organizacao import verificar_organizacao
 from .prosa import ESPECIES_REGUA as _ESPECIES_PROSA
+from .repo import verificar_repo
 from .resultado import Apontamento
+from .superficie import verificar_superficie
+from .testes import CHAVE_LISTA as _CHAVE_LISTA_TESTES
+from .testes import verificar_testes
+from .vocabulario import verificar_vocabulario
 
 SERVICO_CHAVE = "servico:harness:lint"
 _EXIT_DETECTOR_DEPENDENCIA = 3
@@ -96,6 +104,24 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "cobertura": "esteira",
     "conferir-diagramas": "diagrama",
     "front": "front",
+    "fossil": "fossil",
+    "checklist-fossil": "fossil",
+    "repo": "repo",
+    "checklist-repo": "repo",
+    "superficie": "superficie",
+    "checklist-superficie": "superficie",
+    "arranque": "arranque",
+    "checklist-arranque": "arranque",
+    "commit": "commit",
+    "checklist-commit": "commit",
+    "vocabulario": "vocabulario",
+    "checklist-vocabulario": "vocabulario",
+    "alcance": "alcance",
+    "checklist-alcance": "alcance",
+    "chapeu": "chapeu",
+    "checklist-chapeu": "chapeu",
+    "testes": "testes",
+    "checklist-testes": "testes",
 }
 
 _EXTENSOES_RASTER = frozenset({".png", ".jpg", ".jpeg"})
@@ -262,6 +288,8 @@ def _carregar_lista_regua(slug: str, classe: str) -> dict[str, Any] | None:
     lista = resolver_lista(slug)
     if lista is None and classe == "organizacao" and slug != _CHAVE_LISTA_ORG:
         lista = resolver_lista(_CHAVE_LISTA_ORG)
+    if lista is None and classe == "testes" and slug != _CHAVE_LISTA_TESTES:
+        lista = resolver_lista(_CHAVE_LISTA_TESTES)
     return lista
 
 
@@ -1264,12 +1292,221 @@ def _julgar_alvo_front(
     return vereditos_alvo
 
 
+_TOKENS_ALCANCE = 2
+_ARQUIVOS_ACESSO_OBRIGATORIOS = ("sujeitos.yaml", "politica.yaml", "superficies.yaml")
+_TIMEOUT_ACERVO_SONDA_S = 15
+_EXIT_ACERVO_INDISPONIVEL = frozenset({3, 5})
+
+
+def _versao_regua_lista(regua: _ReguaResolvida) -> str:
+    rev = (regua.lista.get("rev") if regua.lista else None) or 1
+    return f"rev{rev}"
+
+
+def _adaptar_fossil(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    apontamentos = verificar_fossil(raiz, alvo=alvo.caminho)
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
+
+
+def _adaptar_repo(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    apontamentos = verificar_repo(raiz, staged=False, alvo=alvo.caminho)
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
+
+
+def _adaptar_superficie(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    apontamentos = verificar_superficie(raiz, staged=False, alvo=alvo.caminho)
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
+
+
+def _adaptar_arranque(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    apontamentos = verificar_arranque(raiz, staged=False, alvo=alvo.caminho)
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
+
+
+def _adaptar_vocabulario(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    apontamentos = verificar_vocabulario(raiz, alvo=alvo.caminho)
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
+
+
+def _adaptar_chapeu(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    apontamentos = verificar_chapeu(raiz, alvo=alvo.caminho)
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
+
+
+def _acervo_indisponivel() -> str | None:
+    """Confere se o binário `acervo` está fora do ar quando `checklist-testes` não voltou."""
+    sob = os.environ.get("PF_LINT_ACERVO")
+    local = Path(__file__).resolve().parents[1] / "acervo"
+    cmd = sob or (str(local) if local.exists() else "acervo")
+    try:
+        proc = subprocess.run(
+            [cmd, "ler", "casa", "lista-de-verificacao", _CHAVE_LISTA_TESTES],
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT_ACERVO_SONDA_S,
+            check=False,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        return f"acervo indisponível ao consultar '{_CHAVE_LISTA_TESTES}': {exc}"
+    if proc.returncode in _EXIT_ACERVO_INDISPONIVEL:
+        detalhe = proc.stderr.strip() or f"saída {proc.returncode}"
+        return f"acervo indisponível ao consultar '{_CHAVE_LISTA_TESTES}': {detalhe}"
+    return None
+
+
+def _adaptar_testes(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    try:
+        apontamentos, _chave, rev = verificar_testes(raiz, alvo=alvo.caminho)
+    except ValueError as exc:
+        codigo_num = exc.args[0] if exc.args and isinstance(exc.args[0], int) else None
+        if codigo_num == _EXIT_DETECTOR_SEM_LISTA:
+            erro_acervo = _acervo_indisponivel()
+            if erro_acervo:
+                raise ErroServicoLint(3, "dependencia-sem-resposta", erro_acervo) from exc
+        raise
+    rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev_final}")
+
+
+def _mensagens_commit_do_alvo(
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx: _ContextoRodada,
+) -> list[tuple[str, str]]:
+    if alvo.texto is not None:
+        return [(alvo.caminho or alvo.chave, alvo.texto)]
+    if alvo.sha and alvo.sha_main and alvo.sha != alvo.sha_main:
+        git = ctx.git if ctx.git is not None else _LeitorGitReal(raiz)
+        base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
+        return [(sha_c[:12], msg) for sha_c, msg in git.mensagens(base, alvo.sha)]
+    try:
+        proc = subprocess.run(
+            ["git", "show", "-s", "--format=%B", "HEAD"],
+            cwd=raiz,
+            capture_output=True,
+            text=True,
+            timeout=_PRAZO_GIT_S,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise FonteIndisponivel(f"git indisponível ao ler HEAD de {raiz}: {exc}") from exc
+    if proc.returncode == 0 and proc.stdout.strip():
+        return [("HEAD", proc.stdout)]
+    return []
+
+
+def _verificar_mensagem_commit_rigido(
+    raiz: Path,
+    rotulo: str,
+    msg: str,
+    base: str,
+    timeout: float,
+) -> list[Apontamento]:
+    achados = verificar_commit(raiz, alvo=rotulo, texto_mensagem=msg)
+    if not achados:
+        veredito, erro = pergunta_ao_rastreador(base, msg, timeout)
+        if veredito is None:
+            raise ErroServicoLint(
+                3,
+                "dependencia-sem-resposta",
+                f"rastreador indisponível em {base}: {erro}",
+            )
+    return achados
+
+
+def _adaptar_commit(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx: _ContextoRodada,
+) -> _ResultadoDetector:
+    versao = _versao_regua_lista(regua)
+    if alvo.texto is None and alvo.caminho:
+        caminho = Path(alvo.caminho) if Path(alvo.caminho).is_absolute() else (raiz / alvo.caminho)
+        if not caminho.is_file():
+            return _ResultadoDetector(apontamentos=verificar_commit(raiz, alvo=alvo.caminho), versao_regua=versao)
+        mensagens = [(alvo.caminho, caminho.read_text(encoding="utf-8", errors="replace"))]
+    else:
+        mensagens = _mensagens_commit_do_alvo(alvo, raiz, ctx)
+
+    if not mensagens:
+        return _ResultadoDetector(
+            apontamentos=[],
+            versao_regua=versao,
+            nao_julgados=("commit",),
+            inconclusivo=True,
+        )
+
+    decl = declaracao_de_commit(raiz) or {}
+    base = str(decl.get("base") or _BASE_RASTREADOR)
+    timeout = float(decl.get("timeout") or _TIMEOUT_RASTREADOR)
+    apontamentos: list[Apontamento] = []
+    for rotulo, msg in mensagens:
+        apontamentos.extend(_verificar_mensagem_commit_rigido(raiz, rotulo, msg, base, timeout))
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=versao)
+
+
+def _adaptar_alcance(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+    versao = _versao_regua_lista(regua)
+    pol_dir = Path(politica_dir_padrao())
+    faltando = [nome for nome in _ARQUIVOS_ACESSO_OBRIGATORIOS if not (pol_dir / nome).is_file()]
+    if faltando:
+        raise ErroServicoLint(
+            3,
+            "dependencia-sem-resposta",
+            f"fontes de acesso inacessíveis em {pol_dir}: faltam {', '.join(faltando)}",
+        )
+    alvo_str = (alvo.caminho or "").strip()
+    if not alvo_str:
+        return _ResultadoDetector(
+            apontamentos=[],
+            versao_regua=versao,
+            nao_julgados=("alcance",),
+            inconclusivo=True,
+        )
+    apontamentos = verificar_alcance(raiz, alvo=alvo_str)
+    tokens = alvo_str.split()
+    if len(tokens) < _TOKENS_ALCANCE:
+        return _ResultadoDetector(
+            apontamentos=apontamentos,
+            versao_regua=versao,
+            nao_julgados=("alcance",),
+            inconclusivo=True,
+        )
+    cadeia = cadeia_de_alcance(tokens[0], tokens[1], str(raiz), str(pol_dir))
+    motivo = str(cadeia.get("motivo") or "")
+    if not cadeia.get("saltos") and "ilegivel" in motivo:
+        raise ErroServicoLint(3, "dependencia-sem-resposta", motivo)
+    inconclusivo = cadeia.get("estado") == "indeterminavel"
+    return _ResultadoDetector(
+        apontamentos=apontamentos,
+        versao_regua=versao,
+        nao_julgados=("alcance",) if inconclusivo else (),
+        inconclusivo=inconclusivo,
+    )
+
+
 _ADAPTADORES = {
     "prosa": _adaptar_prosa,
     "card": _adaptar_card,
     "organizacao": _adaptar_organizacao,
     "acervo": _adaptar_acervo,
     "front": _adaptar_front,
+    "fossil": _adaptar_fossil,
+    "repo": _adaptar_repo,
+    "superficie": _adaptar_superficie,
+    "arranque": _adaptar_arranque,
+    "vocabulario": _adaptar_vocabulario,
+    "alcance": _adaptar_alcance,
+    "chapeu": _adaptar_chapeu,
+    "testes": _adaptar_testes,
+}
+
+_ADAPTADORES_CTX = {
+    "esteira": _adaptar_esteira,
+    "diagrama": _adaptar_diagrama,
+    "codigo": _adaptar_codigo,
+    "commit": _adaptar_commit,
 }
 
 
@@ -1281,12 +1518,9 @@ def _executar_detector_real(
     """Aciona o detector real da classe do lint sem saída lateral nem verde falso."""
     raiz = alvo.raiz or Path(".")
     try:
-        if regua.classe == "esteira":
-            return _adaptar_esteira(regua, alvo, raiz, ctx)
-        if regua.classe == "diagrama":
-            return _adaptar_diagrama(regua, alvo, raiz, ctx)
-        if regua.classe == "codigo":
-            return _adaptar_codigo(regua, alvo, raiz, ctx)
+        adaptador_ctx = _ADAPTADORES_CTX.get(regua.classe)
+        if adaptador_ctx is not None:
+            return adaptador_ctx(regua, alvo, raiz, ctx)
         adaptador = _ADAPTADORES.get(regua.classe)
         if adaptador is None:
             raise ErroServicoLint(5, "sem-detector", f"classe de detector desconhecida: {regua.classe}")
