@@ -1,13 +1,13 @@
 verbo: pesquisar
-resumo: pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão, com custódia sob pedido, OCR e conferência de citações
+resumo: pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão, com APIs públicas catalogadas, custódia sob pedido, OCR e conferência de citações
 
 operacoes:
   - nome: consultar
     ato_catalogo: ler
     escrita: false
-    resumo: executa metabusca web categorizada na conta isolada em texto direto por padrão
+    resumo: executa metabusca web categorizada na conta isolada com paginação e recorte de domínio em texto direto por padrão
     uso:
-      - "pesquisar consultar \"<consulta>\" [-k <n>] [--cat geral|ciencia|codigo|social] [--desde <AAAA>] [--idioma pt|en|auto] [--custodia] [--trabalho <slug>] [--md|--json]"
+      - "pesquisar consultar \"<consulta>\" [-k <n>] [--cat geral|ciencia|codigo|social] [--desde <AAAA>] [--idioma pt|en|auto] [--pagina <1..5>] [--incluir-dominio <host>]... [--excluir-dominio <host>]... [--custodia] [--trabalho <slug>] [--md|--json]"
     flags:
       - flag: "-k <n>"
         resumo: número máximo de resultados devolvidos (padrão 8)
@@ -17,6 +17,12 @@ operacoes:
         resumo: restringe resultados a partir do ano informado
       - flag: "--idioma pt|en|auto"
         resumo: preferência de idioma da consulta
+      - flag: "--pagina <1..5>"
+        resumo: página de resultados da metabusca (1 a 5, padrão 1)
+      - flag: "--incluir-dominio <host>"
+        resumo: restringe resultados ao domínio público informado (repetível, até 10)
+      - flag: "--excluir-dominio <host>"
+        resumo: remove resultados do domínio público informado (repetível, até 10)
       - flag: "--custodia"
         resumo: grava a consulta e o rastro no depósito da conta isolada
       - flag: "--trabalho <slug>"
@@ -25,7 +31,37 @@ operacoes:
         resumo: formata a saída em Markdown legível
       - flag: "--json"
         resumo: emite o envelope estruturado em JSON (padrão)
-    exemplo: "pesquisar consultar \"RFC 9110 HTTP semantics\" --cat codigo"
+    exemplo: "pesquisar consultar \"RFC 9110 HTTP semantics\" --cat codigo --pagina 2 --incluir-dominio rfc-editor.org"
+
+  - nome: api
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista o catálogo versionado ou consulta endpoint público somente-leitura pelo identificador na conta isolada
+    uso:
+      - "pesquisar api listar [--trabalho <slug>] [--md|--json]"
+      - "pesquisar api consultar <id> [--consulta \"<q>\" | --consulta-stdin | --filtro '<json>'] [--variaveis '<json>'] [--max-chars <n>] [--offset <n>] [--custodia] [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--consulta \"<q>\""
+        resumo: consulta GraphQL ou SPARQL somente-leitura
+      - flag: "--consulta-stdin"
+        resumo: lê a consulta GraphQL ou SPARQL da entrada padrão
+      - flag: "--filtro '<json>'"
+        resumo: objeto JSON de filtros validado contra o schema do endpoint
+      - flag: "--variaveis '<json>'"
+        resumo: objeto JSON de variáveis para consulta GraphQL
+      - flag: "--max-chars <n>"
+        resumo: limita caracteres devolvidos do texto da resposta (padrão 6000)
+      - flag: "--offset <n>"
+        resumo: deslocamento inicial para leitura paginada da resposta
+      - flag: "--custodia"
+        resumo: guarda bruto, derivado e linha no manifesto do depósito isolado
+      - flag: "--trabalho <slug>"
+        resumo: nome do trabalho no depósito da conta isolada
+      - flag: "--md"
+        resumo: formata a saída em Markdown legível
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON (padrão)
+    exemplo: "pesquisar api listar"
 
   - nome: resolver
     ato_catalogo: ler
@@ -180,5 +216,6 @@ operacoes:
     exemplo: "pesquisar saude"
 
 exemplos:
-  - "pesquisar consultar \"norma técnica ABNT\" --cat geral"
+  - "pesquisar consultar \"norma técnica ABNT\" --cat geral --pagina 2"
+  - "pesquisar api listar"
   - "pesquisar resolver doi 10.1038/nature14539"
