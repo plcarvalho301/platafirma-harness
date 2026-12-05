@@ -247,9 +247,10 @@ operacoes:
   - nome: travar
     ato_catalogo: escrever
     escrita: true
-    resumo: confere ou regrava o arquivo de trava de dependências de um projeto na bancada
+    resumo: confere ou regrava trava de dependências de projeto ou receita analítica na bancada
     uso:
       - "dev travar bancada <repositorio> <card> <projeto> [--conferir | --atualizar <pacote> | --atualizar-tudo] [--json]"
+      - "dev travar bancada platafirma-conhecimento <card> analise/<receita> [--conferir] [--json]"
     flags:
       - flag: "--conferir"
         resumo: confere se a trava bate com o manifesto sem alterar arquivos
