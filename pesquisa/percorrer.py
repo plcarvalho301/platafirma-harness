@@ -30,7 +30,7 @@ from . import manifesto as M
 from . import robots as R
 from .envelope import FalhaFonte, UsoInvalido
 from .guarda import ProxyLocalGuarda, RegistradorConexao, UrlRecusada, criar_transporte_guarda, verifica_url
-from .prazo import CONEXAO_S
+from .prazo import CONEXAO_S, PRAZO_TOTAL_S
 
 if TYPE_CHECKING:
     from .memoria import RegistroTrabalho
@@ -39,6 +39,13 @@ INTERVALO_PADRAO_S = 0.2
 PROFUNDIDADE_PADRAO = 3
 TETO_PADRAO = 100
 TIMEOUT_PERCURSO_S = 20.0
+# Abaixo do TIMEOUT_HTTP_S (42 s) do cliente fino em pesquisa/atos.py (DT #1796),
+# deixando folga para gravar grafo.jsonl e responder antes de o cliente desistir.
+PRAZO_TOTAL_PERCURSO_S = PRAZO_TOTAL_S
+
+
+class _PrazoPercursoEsgotado(Exception):
+    """Sinal interno para encerrar o percurso dentro do prazo total."""
 MAX_REDIRECIONAMENTOS = 10
 MAX_SITEMAPS = 8
 MAX_URLS_SITEMAP = 5_000
@@ -78,6 +85,7 @@ class ConfigPercurso:
     profundidade_max: int = PROFUNDIDADE_PADRAO
     teto: int = TETO_PADRAO
     intervalo_s: float = INTERVALO_PADRAO_S
+    prazo_total_s: float | None = PRAZO_TOTAL_PERCURSO_S
 
 
 @dataclass(frozen=True)
@@ -123,6 +131,8 @@ def _validar_config(cfg: ConfigPercurso) -> tuple[str, frozenset[str], str]:
         raise UsoInvalido("teto-invalido")
     if cfg.intervalo_s < 0:
         raise UsoInvalido("intervalo-negativo")
+    if cfg.prazo_total_s is not None and cfg.prazo_total_s <= 0:
+        raise UsoInvalido("prazo-total-invalido")
 
     semente_limpa = urldefrag((cfg.semente or "").strip())[0]
     partes = urlsplit(semente_limpa)
@@ -187,6 +197,38 @@ class _ControladorCortesia:
         self.pedidos_feitos: list[dict[str, Any]] = []
         self.retry_after_usado: set[str] = set()
         self.hosts_limite_taxa: set[str] = set()
+        self._inicio_mono = rede.relogio_mono()
+        self._prazo_fim: float | None = None
+
+    def definir_prazo(self, prazo_total_s: float | None) -> None:
+        if prazo_total_s is None:
+            self._prazo_fim = None
+            return
+        self._prazo_fim = self._inicio_mono + float(prazo_total_s)
+
+    def tempo_restante(self) -> float | None:
+        if self._prazo_fim is None:
+            return None
+        return max(0.0, self._prazo_fim - self.rede.relogio_mono())
+
+    def prazo_esgotado(self) -> bool:
+        resta = self.tempo_restante()
+        return resta is not None and resta <= 0.0
+
+    def exigir_prazo(self) -> float | None:
+        resta = self.tempo_restante()
+        if resta is not None and resta <= 0.0:
+            raise _PrazoPercursoEsgotado()
+        return resta
+
+    def _timeout_pedido(self) -> Any:
+        import httpx
+
+        resta = self.exigir_prazo()
+        if resta is None:
+            return httpx.Timeout(TIMEOUT_PERCURSO_S, connect=CONEXAO_S)
+        limite = max(0.05, min(TIMEOUT_PERCURSO_S, resta))
+        return httpx.Timeout(limite, connect=min(CONEXAO_S, limite))
 
     def fechar(self) -> None:
         for cli in self.clientes_host.values():
@@ -249,8 +291,35 @@ class _ControladorCortesia:
         exigido = self._intervalo_do_host(host)
         restante = exigido - (self.rede.relogio_mono() - anterior)
         if restante > 0:
+            resta_prazo = self.exigir_prazo()
+            if resta_prazo is not None and restante >= resta_prazo:
+                raise _PrazoPercursoEsgotado()
             self.esperas.append({"host": host, "segundos": round(restante, 4)})
             self.rede.dormir(restante)
+
+    def _ler_stream_http(
+        self, r: Any, metodo: str, url: str, max_bytes: int | None
+    ) -> extrator.Resposta:
+        hora = M.agora_utc()
+        corpo = bytearray()
+        if metodo != "HEAD" and r.status_code not in _CODIGOS_REDIRECT:
+            for pedaco in r.iter_bytes():
+                if self.prazo_esgotado():
+                    raise _PrazoPercursoEsgotado()
+                corpo.extend(pedaco)
+                if max_bytes is not None and len(corpo) >= max_bytes:
+                    del corpo[max_bytes:]
+                    break
+                if len(corpo) > extrator.TETO_BYTES:
+                    raise FalhaFonte("corpo-acima-do-teto", status=r.status_code)
+        return extrator.Resposta(
+            corpo=bytes(corpo),
+            status=r.status_code,
+            cabecalhos=list(r.headers.multi_items()),
+            url_pedida=url,
+            url_final=str(r.url),
+            hora=hora,
+        )
 
     def _um_hop(
         self,
@@ -262,10 +331,12 @@ class _ControladorCortesia:
     ) -> extrator.Resposta:
         import httpx
 
+        self.exigir_prazo()
         _, host, _ = _chave_origem(url)
         if self.rede.requisitor is not None or self.rede.transport_por_host is not None:
             self.verifica_guarda(url)
         self._aguardar_cortesia(host)
+        self.exigir_prazo()
         self.pedidos_feitos.append({"metodo": metodo, "url": url, "host": host})
         try:
             if self.rede.requisitor is not None:
@@ -282,28 +353,13 @@ class _ControladorCortesia:
                     )
             else:
                 cli = self._obter_pool_host(host)
-                with cli.stream(metodo, url, headers=headers_extra) as r:
-                    hora = M.agora_utc()
-                    corpo = bytearray()
-                    if metodo != "HEAD" and r.status_code not in _CODIGOS_REDIRECT:
-                        for pedaco in r.iter_bytes():
-                            corpo.extend(pedaco)
-                            if max_bytes is not None and len(corpo) >= max_bytes:
-                                del corpo[max_bytes:]
-                                break
-                            if len(corpo) > extrator.TETO_BYTES:
-                                raise FalhaFonte("corpo-acima-do-teto", status=r.status_code)
-                    resp = extrator.Resposta(
-                        corpo=bytes(corpo),
-                        status=r.status_code,
-                        cabecalhos=list(r.headers.multi_items()),
-                        url_pedida=url,
-                        url_final=str(r.url),
-                        hora=hora,
-                    )
+                with cli.stream(metodo, url, headers=headers_extra, timeout=self._timeout_pedido()) as r:
+                    resp = self._ler_stream_http(r, metodo, url, max_bytes)
         except UrlRecusada as rec:
             raise FalhaFonte(f"guarda-de-rede:{rec.causa}") from rec
         except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.TimeoutException) and self.prazo_esgotado():
+                raise _PrazoPercursoEsgotado() from None
             raise FalhaFonte(f"rede:{type(exc).__name__}", detalhe=str(exc)[:200]) from exc
         finally:
             self.ultimo_pedido[host] = self.rede.relogio_mono()
@@ -393,6 +449,9 @@ class _ControladorCortesia:
         espera = min(MAX_RETRY_AFTER_PERCURSO_S, retry_s if retry_s is not None else 0.0)
         self.retry_after_usado.add(host)
         if espera > 0:
+            resta_prazo = self.exigir_prazo()
+            if resta_prazo is not None and espera >= resta_prazo:
+                raise _PrazoPercursoEsgotado()
             self.esperas.append({"host": host, "segundos": round(espera, 4), "retry_after": True})
             self.rede.dormir(espera)
         return True
@@ -401,6 +460,7 @@ class _ControladorCortesia:
         """Tenta segunda tentativa pelo navegador dentro da cota; devolve (resultado, marca)."""
         if not self.navegador_habilitado():
             return None, ""
+        resta_prazo = self.exigir_prazo()
         _, host, _ = _chave_origem(url)
         prazo_render = extrator.TIMEOUT_RENDER_S
         if self.rede.cota_navegador is not None:
@@ -408,6 +468,8 @@ class _ControladorCortesia:
             if vaga is None:
                 return None, "cota-esgotada"
             prazo_render = vaga
+        if resta_prazo is not None:
+            prazo_render = min(prazo_render, max(0.1, resta_prazo))
         if self.rede.renderizador is not None:
             return self.rede.renderizador(url), "navegador"
         res = extrator._renderizador_crawl4ai(
@@ -456,6 +518,7 @@ class _EstadoGrafo:
     paginas_get: int = 0
     bateu_teto: bool = False
     bateu_profundidade: bool = False
+    bateu_prazo: bool = False
 
     def escopo_fora(self, url: str) -> int:
         return 0 if (self.prefixo_semente and url.startswith(self.prefixo_semente)) else 1
@@ -771,6 +834,9 @@ def _descobrir_sitemaps(ctx: _ContextoPercurso, semente: str) -> None:
     )
     vistos_sm: set[str] = set()
     while fila_sm and len(vistos_sm) < MAX_SITEMAPS:
+        if ctx.cortesia.prazo_esgotado():
+            ctx.est.bateu_prazo = True
+            return
         url_sm = urldefrag(fila_sm.pop(0).strip())[0]
         if not url_sm or url_sm in vistos_sm or _chave_origem(url_sm)[1] not in ctx.est.dominios:
             continue
@@ -1098,6 +1164,8 @@ def _gravar_grafo_jsonl(trab: M.Trabalho, est: _EstadoGrafo) -> tuple[Path, str,
 
 
 def _motivo_parada(est: _EstadoGrafo) -> str:
+    if est.bateu_prazo:
+        return "prazo"
     if est.bateu_teto:
         return "teto"
     if est.bateu_profundidade:
@@ -1108,6 +1176,9 @@ def _motivo_parada(est: _EstadoGrafo) -> str:
 def _drenar_fila(ctx: _ContextoPercurso) -> None:
     est = ctx.est
     while est.fila:
+        if ctx.cortesia.prazo_esgotado():
+            est.bateu_prazo = True
+            break
         origem_fila, _, _, url = heapq.heappop(est.fila)
         prof = est.melhor_prof_enfileirada.get(url) if origem_fila == 0 else None
         prof_ed = est.melhor_prof_conteudo.get(url) if origem_fila == 0 else None
@@ -1142,33 +1213,37 @@ def percorrer(
         registrar_conexao=trab.grava_conexao,
         trabalho=trab.slug,
     )
+    cortesia.definir_prazo(cfg.prazo_total_s)
     est = _EstadoGrafo(dominios=dominios, prefixo_semente=prefixo)
     ctx = _ContextoPercurso(cfg=cfg, trab=trab, cortesia=cortesia, est=est)
 
     with contextlib.redirect_stdout(sys.stderr):
         try:
             cortesia.verifica_guarda(semente)
-            _descobrir_sitemaps(ctx, semente)
-            est.enfileirar_clique(semente, 0, prof_ed=0)
+            try:
+                _descobrir_sitemaps(ctx, semente)
+                est.enfileirar_clique(semente, 0, prof_ed=0)
 
-            while True:
-                _drenar_fila(ctx)
-                if est.bateu_teto or est.paginas_get >= cfg.teto:
-                    break
-                pendentes_sm = [
-                    u
-                    for u in sorted(
-                        est.urls_sitemap,
-                        key=lambda x: 0 if (prefixo and x.startswith(prefixo)) else 1,
-                    )
-                    if u not in est.visitadas_get
-                    and u not in est.alias_para_no
-                    and u not in est.enfileiradas_sitemap
-                ]
-                if not pendentes_sm:
-                    break
-                for u_sm in pendentes_sm:
-                    est.enfileirar_sitemap(u_sm, cfg.profundidade_max + 1)
+                while not est.bateu_prazo:
+                    _drenar_fila(ctx)
+                    if est.bateu_prazo or est.bateu_teto or est.paginas_get >= cfg.teto:
+                        break
+                    pendentes_sm = [
+                        u
+                        for u in sorted(
+                            est.urls_sitemap,
+                            key=lambda x: 0 if (prefixo and x.startswith(prefixo)) else 1,
+                        )
+                        if u not in est.visitadas_get
+                        and u not in est.alias_para_no
+                        and u not in est.enfileiradas_sitemap
+                    ]
+                    if not pendentes_sm:
+                        break
+                    for u_sm in pendentes_sm:
+                        est.enfileirar_sitemap(u_sm, cfg.profundidade_max + 1)
+            except _PrazoPercursoEsgotado:
+                est.bateu_prazo = True
         finally:
             cortesia.fechar()
 
@@ -1183,7 +1258,8 @@ def percorrer(
     linha_m = trab.grava_linha(
         {
             "ato": "percorrer", "semente": semente, "dominios": sorted(dominios),
-            "profundidade_max": cfg.profundidade_max, "teto": cfg.teto, "parou_por": parou_por,
+            "profundidade_max": cfg.profundidade_max, "teto": cfg.teto,
+            "prazo_total_s": cfg.prazo_total_s, "parou_por": parou_por,
             "status": 200, "paginas": len(paginas_ok), "nos": len(nos),
             "arestas": len(est.arestas), "arestas_quebradas": len(quebradas),
             "puladas_robots": len(puladas), "arquivos_head": len(arquivos),
@@ -1194,7 +1270,7 @@ def percorrer(
     return {
         "semente": semente, "dominios": sorted(dominios),
         "profundidade_max": cfg.profundidade_max, "teto": cfg.teto,
-        "intervalo_s": cfg.intervalo_s, "parou_por": parou_por,
+        "intervalo_s": cfg.intervalo_s, "prazo_total_s": cfg.prazo_total_s, "parou_por": parou_por,
         "resumo": {
             "paginas_visitadas": len(paginas_ok), "requisicoes_get": est.paginas_get,
             "nos": len(nos), "arestas": len(est.arestas), "arestas_quebradas": len(quebradas),
