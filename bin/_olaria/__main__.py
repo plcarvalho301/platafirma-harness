@@ -689,7 +689,7 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
             proximo,
             como_json=como_json,
         )
-    if ato == "gravar":
+    if ato == "gravar" and prog != "casa":
         proximo = _proximo_para_gravar(args, env)
         return sd.erro_de_uso(
             "ato-recusado", "ato", "gravar",
@@ -1040,38 +1040,146 @@ def _preparar_via_escritor(
     return argv_escritor, stdin_bytes
 
 
-def _tentar_via_escritor(
-    ato: str,
-    args: list[str],
-    *,
-    verbo: str = "ontologia",
-    pedido: str,
-    como_json: bool,
-    env: dict[str, str],
-) -> Saida | None:
+_EXTENSOES_CAMINHO_SOLTO = (".md", ".yaml", ".yml", ".json", ".txt", ".py", ".sh")
+_DOCUMENTOS_CASA = frozenset({"golden", "referencia"})
+_POS_GRAVAR_MIN = 2
+_POS_GRAVAR_MAX = 3
+
+
+def _eh_caminho_solto(token: str) -> bool:
+    limpo = token.strip()
+    if not limpo:
+        return False
+    if "/" in limpo or "\\" in limpo or limpo.startswith((".", "~")):
+        return True
+    return limpo.lower().endswith(_EXTENSOES_CAMINHO_SOLTO)
+
+
+def _separar_flags_gravar_casa(args: list[str]) -> tuple[list[str], str | None]:
+    pos: list[str] = []
+    documento: str | None = None
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--documento":
+            if i + 1 >= len(args) or args[i + 1].startswith("--"):
+                raise Uso(
+                    "`--documento` exige `golden` ou `referencia`.",
+                    codigo="documento-invalido",
+                    onde="--documento",
+                    recebido="(ausente)",
+                    regra="Em `casa gravar`, `--documento` aceita apenas `golden` ou `referencia`.",
+                    proximo="casa gravar --help",
+                )
+            documento = args[i + 1].strip()
+            i += 2
+            continue
+        if tok.startswith("--documento="):
+            documento = tok.split("=", 1)[1].strip()
+            i += 1
+            continue
+        if tok.startswith("--"):
+            raise Uso(
+                f"gravar: opção desconhecida {tok}",
+                onde="flag",
+                recebido=tok,
+                proximo="casa gravar --help",
+            )
+        pos.append(tok)
+        i += 1
+    if documento is not None and documento not in _DOCUMENTOS_CASA:
+        raise Uso(
+            f"documento `{documento}` inválido; use `golden` ou `referencia`.",
+            codigo="documento-invalido",
+            onde="--documento",
+            recebido=documento,
+            regra="Em `casa gravar`, `--documento` aceita apenas `golden` ou `referencia`.",
+            proximo="casa gravar --help",
+        )
+    return pos, documento
+
+
+def _alvo_gravar_casa(pos: list[str], args: list[str]) -> tuple[str, str, str | None]:
+    for tok in pos:
+        if _eh_caminho_solto(tok):
+            raise Uso(
+                f"`{tok}` parece um caminho de arquivo; passe `<classe> <chave>`.",
+                codigo="caminho-solto-recusado",
+                onde="alvo",
+                recebido=tok,
+                regra="`casa gravar` escreve apenas por chave canônica de classe com molde em platafirma-casa; caminhos soltos são recusados.",
+                proximo="casa gravar --help",
+            )
+    if pos and ":" in pos[0] and len(pos) <= _POS_GRAVAR_MIN:
+        classe = _classe_canonica(pos[0].split(":", 1)[0])
+        chave = _chave_posicional(classe, pos[0])
+        versao = pos[1] if len(pos) == _POS_GRAVAR_MIN else None
+        return classe, chave, versao
+    if len(pos) < _POS_GRAVAR_MIN or len(pos) > _POS_GRAVAR_MAX:
+        raise Uso(
+            "gravar exige `<classe> <chave> [<versao>] [--documento golden|referencia]` com o Markdown em stdin.",
+            codigo="uso-invalido",
+            onde="args",
+            recebido=" ".join(args) or "(vazio)",
+            regra="`casa gravar` recebe `<classe> <chave> [<versao>]` e o documento inteiro em stdin.",
+            proximo="casa gravar --help",
+        )
+    classe = _classe_canonica(pos[0])
+    chave = _chave_posicional(classe, pos[1])
+    versao = pos[2] if len(pos) == _POS_GRAVAR_MAX else None
+    return classe, chave, versao
+
+
+def _preparar_gravar_escritor(
+    args: list[str], *, pedido: str, como_json: bool
+) -> tuple[list[str], bytes]:
+    pos, documento = _separar_flags_gravar_casa(args)
+    classe, chave, versao = _alvo_gravar_casa(pos, args)
+    texto = sys.stdin.read()
+    if not texto.strip():
+        raise Uso(
+            "conteúdo vazio em `casa gravar`; envie o documento Markdown inteiro em stdin.",
+            codigo="conteudo-vazio",
+            onde="stdin",
+            recebido="(vazio)",
+            regra="`casa gravar` exige o documento inteiro em UTF-8 na entrada padrão.",
+            proximo="casa gravar --help",
+        )
+    argv_escritor = ["gravar", classe, chave]
+    if versao:
+        argv_escritor.append(versao)
+    if documento:
+        argv_escritor.extend(["--documento", documento])
+    if pedido:
+        argv_escritor.extend(["--pedido", pedido])
+    if como_json:
+        argv_escritor.append("--json")
+    return argv_escritor, texto.encode("utf-8")
+
+
+def _carregar_escritor_ativo(verbo: str, env: dict[str, str]) -> tuple[tuple, object] | None:
     camada = _carregar_camada_escrita()
     if camada is None:
         return None
-    (
-        OpcoesExecucao,
-        executar_ato_escrever,
-        verbo_esta_ligado,
-        ler_token_descritor,
-        carregar_politica,
-        ContextoEscrita,
-        RecusaEscrita,
-    ) = camada
+    _, _, verbo_esta_ligado, _, carregar_politica, _, _ = camada
     cfg_path = env.get("PF_ESCRITA_CONFIG") or ""
     politica = carregar_politica(Path(cfg_path)) if cfg_path else carregar_politica()
     if not verbo_esta_ligado(verbo, politica=politica):
         return None
-    try:
-        argv_escritor, stdin_bytes = _preparar_via_escritor(
-            ato, args, verbo=verbo, pedido=pedido, como_json=como_json
-        )
-    except RecusaEscrita as exc:
-        return Saida(exc.saida, "", exc.como_linha_json() + "\n")
+    return camada, politica
+
+
+def _executar_escritor_unico(
+    ativo: tuple[tuple, object],
+    verbo: str,
+    argv_escritor: list[str],
+    stdin_bytes: bytes,
+    env: dict[str, str],
+) -> Saida:
     import json
+
+    camada, politica = ativo
+    OpcoesExecucao, executar_ato_escrever, _, ler_token_descritor, _, ContextoEscrita, RecusaEscrita = camada
     prazo_ns = _prazo_ns_escritor(env)
     ctx = ContextoEscrita(
         verbo=verbo,
@@ -1098,9 +1206,52 @@ def _tentar_via_escritor(
         )
     except RecusaEscrita as exc:
         return Saida(exc.saida, "", exc.como_linha_json() + "\n")
-    if como_json:
+    if "--json" in argv_escritor:
         return Saida(0, json.dumps(res.como_dict(), ensure_ascii=False) + "\n", "")
     return Saida(0, res.primeira_linha() + "\n", "")
+
+
+def _gravar_casa_via_escritor(
+    args: list[str], *, pedido: str, como_json: bool, env: dict[str, str]
+) -> Saida:
+    import json
+
+    argv_escritor, stdin_bytes = _preparar_gravar_escritor(args, pedido=pedido, como_json=como_json)
+    ativo = _carregar_escritor_ativo("casa", env)
+    if ativo is None:
+        d = sd.erro_6(
+            "dependencia-indisponivel",
+            "casa gravar",
+            "escritor",
+            "`casa gravar` opera exclusivamente pelo escritor único; sem gravação direta em disco nem fallback HTTP.",
+            "Habilite o escritor único para `casa` e repita a chamada.",
+            "casa gravar --help",
+        )
+        texto = json.dumps({"erros": [d], "total": 1}, ensure_ascii=False, indent=2) + "\n" if como_json else sd.linha_de_erro(d) + "\n"
+        return Saida(sd.FORA, texto)
+    return _executar_escritor_unico(ativo, "casa", argv_escritor, stdin_bytes, env)
+
+
+def _tentar_via_escritor(
+    ato: str,
+    args: list[str],
+    *,
+    verbo: str = "ontologia",
+    pedido: str,
+    como_json: bool,
+    env: dict[str, str],
+) -> Saida | None:
+    ativo = _carregar_escritor_ativo(verbo, env)
+    if ativo is None:
+        return None
+    RecusaEscrita = ativo[0][6]
+    try:
+        argv_escritor, stdin_bytes = _preparar_via_escritor(
+            ato, args, verbo=verbo, pedido=pedido, como_json=como_json
+        )
+    except RecusaEscrita as exc:
+        return Saida(exc.saida, "", exc.como_linha_json() + "\n")
+    return _executar_escritor_unico(ativo, verbo, argv_escritor, stdin_bytes, env)
 
 
 def _nomes(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = False) -> Saida:
@@ -1205,7 +1356,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
     gate = _checar_gates_de_uso(ato, args, prog=prog, como_json=como_json, env=env)
     if gate is not None:
         return gate
-    todos_atos = ATOS_LEITURA | ATOS_ESCRITA
+    todos_atos = ATOS_LEITURA | ATOS_ESCRITA | ({"gravar"} if prog == "casa" else set())
     if ato not in todos_atos:
         if prog == "casa":
             rec = construir_recusa_ato("casa", ato)
@@ -1224,12 +1375,14 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         aviso_var = f"aviso: forma canônica ontologia {canonico}"
     try:
         pedido = ""
-        if ato in ATOS_ESCRITA:
+        if ato in ATOS_ESCRITA or (prog == "casa" and ato == "gravar"):
             args, pedido = _extrair_pedido(args, ato)
         elif "--pedido" in args or "--fornada" in args:
             flag = "--pedido" if "--pedido" in args else "--fornada"
             raise Uso(f"`{flag}` só vale em escrita", codigo="uso-invalido", onde="flag", recebido=flag,
                       proximo=f"ontologia {ato} --help")
+        if prog == "casa" and ato == "gravar":
+            return _gravar_casa_via_escritor(args, pedido=pedido, como_json=como_json, env=env)
         if ato in ("criar", "trocar", "ensaiar"):
             via_escritor = _tentar_via_escritor(
                 ato, args, verbo=prog, pedido=pedido, como_json=como_json, env=env

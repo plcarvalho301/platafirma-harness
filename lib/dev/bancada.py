@@ -720,21 +720,23 @@ class ServicoBancada:
         ponta = self.forge.buscar_main(base, repositorio)
         return base, ponta
 
-    def _sessao_casa(self) -> str:
-        sid = (self._env.get("PF_SESSAO") or self._env.get("PF_SESSAO_ID") or "").strip()
-        if not sid:
-            raise ErroDev(
-                3,
-                "dependencia-indisponivel",
-                DetalheErro(
-                    onde="dev bancada",
-                    recebido="PF_SESSAO",
-                    regra="falta PF_SESSAO; abra a sessão pela porta e tente de novo",
-                    cura="falta PF_SESSAO; abra a sessão pela porta e tente de novo",
-                    proximo="",
+    def _recusar_mutacao_casa(self, ato: str, repositorio: str) -> None:
+        if not self.eh_direto_em_main(repositorio):
+            return
+        raise ErroDev(
+            2,
+            "operacao-fora-do-regime",
+            DetalheErro(
+                onde=f"dev {ato}",
+                recebido=repositorio,
+                regra=(
+                    "Em platafirma-casa não há bancada por sessão nem mutação direta por dev; "
+                    "documentos são escritos pela chave canônica via casa gravar."
                 ),
-            )
-        return sid
+                cura="Use casa gravar pela chave canônica da classe e depois dev commitar/empurrar em platafirma-casa.",
+                proximo="casa gravar --help",
+            ),
+        )
 
     def _resolver_bancada_casa(self, repositorio: str, card: str | None) -> Path:
         if card:
@@ -744,13 +746,13 @@ class ServicoBancada:
                 DetalheErro(
                     onde="dev bancada",
                     recebido=f"{repositorio} {card}",
-                    regra="Em platafirma-casa a bancada opera por sessão, sem card.",
+                    regra="Em platafirma-casa não há bancada por card; a árvore fixa segue direto na main.",
                     cura=f"Chame o ato sobre 'bancada {repositorio}' sem informar card.",
-                    proximo=f"dev abrir bancada {repositorio}",
+                    proximo=f"dev estado bancada {repositorio}",
                 ),
             )
-        sessao = self._sessao_casa()
-        pasta = self.raiz / "wt" / repositorio / sessao
+        raiz_env = (self._env.get("PF_CASA_RAIZ") or "").strip()
+        pasta = Path(raiz_env).expanduser() if raiz_env else (self.raiz / "wt" / repositorio / "main")
         if (pasta / ".git").exists():
             return pasta
         raise ErroDev(
@@ -758,10 +760,10 @@ class ServicoBancada:
             "bancada-inexistente",
             DetalheErro(
                 onde="bancada",
-                recebido=repositorio,
-                regra="A área de trabalho da sessão precisa estar aberta antes da operação.",
-                cura=f"Abra a área da casa com 'dev abrir bancada {repositorio}'.",
-                proximo=f"dev abrir bancada {repositorio}",
+                recebido=str(pasta),
+                regra="A árvore fixa de platafirma-casa precisa estar provisionada em PF_CASA_RAIZ.",
+                cura=f"Provisione o worktree fixo em {pasta} ou defina PF_CASA_RAIZ.",
+                proximo=f"dev estado bancada {repositorio}",
             ),
         )
 
@@ -841,55 +843,6 @@ class ServicoBancada:
         limpa = not bool(self._git_cmd(bancada, ["status", "--porcelain"]).stdout.strip())
         return sha, ramo, base_main, limpa
 
-    def _abrir_casa(self, repositorio: str, card: str | None) -> ResultadoOperacao:
-        if card:
-            raise ErroDev(
-                2,
-                "operacao-fora-do-regime",
-                DetalheErro(
-                    onde="dev abrir",
-                    recebido=f"{repositorio} {card}",
-                    regra="Em platafirma-casa não há bancada por card; a área segue direto na main.",
-                    cura=f"Chame 'dev abrir bancada {repositorio}' sem informar card.",
-                    proximo=f"dev abrir bancada {repositorio}",
-                ),
-            )
-        sessao = self._sessao_casa()
-        base, ponta_main = self._garantir_clone_base(repositorio)
-        wt = self.raiz / "wt" / repositorio / sessao
-        if (wt / ".git").exists():
-            sha, ramo, base_main, limpa = self._info_bancada(wt)
-            if limpa and sha != ponta_main:
-                ff = self._git_cmd(wt, ["merge", "-q", "--ff-only", ponta_main])
-                if ff.returncode == 0:
-                    sha = ponta_main
-            return ResultadoOperacao(
-                primeira_linha=f"já aberta · {sha}",
-                linhas=(f"bancada: {wt}", f"ramo: {ramo}"),
-                dados={"sha": sha, "ramo": ramo, "bancada": str(wt), "ja_aberta": True, "base_main": base_main},
-            )
-        wt.parent.mkdir(parents=True, exist_ok=True)
-        ramo_casa = f"sessao/{sessao}"
-        wt_add = self._git_cmd(base, ["worktree", "add", "-B", ramo_casa, str(wt), ponta_main])
-        if wt_add.returncode != 0:
-            raise ErroDev(
-                5,
-                "indeterminavel",
-                DetalheErro(
-                    onde="dev abrir",
-                    recebido=wt_add.stderr.strip(),
-                    regra="Não foi possível criar a área da casa.",
-                    cura="Verifique o clone base antes de repetir.",
-                    proximo=f"dev sanear {repositorio} --relatar",
-                ),
-            )
-        self._prepara_exclude_escritor(wt)
-        return ResultadoOperacao(
-            primeira_linha=ponta_main,
-            linhas=(f"bancada: {wt}", f"ramo: {ramo_casa}"),
-            dados={"sha": ponta_main, "ramo": ramo_casa, "bancada": str(wt), "ja_aberta": False},
-        )
-
     def _gravar_nascimento(self, repositorio: str, limpo: str, pedido: str | None) -> None:
         """Grava a mudança em `escrita` (nascimento, ou `juntada` → `escrita` em novo lote)."""
         if self.mudancas is None:
@@ -922,9 +875,8 @@ class ServicoBancada:
         pedido: str | None = None,
         modo_teste: bool = False,
     ) -> ResultadoOperacao:
-        """Abre a bancada do card (ou da casa em regime direto) a partir de `origin/main`."""
-        if self.eh_direto_em_main(repositorio):
-            return self._abrir_casa(repositorio, card)
+        """Abre a bancada do card a partir de `origin/main`."""
+        self._recusar_mutacao_casa("abrir", repositorio)
         if not card:
             raise ErroDev(
                 2,
@@ -1617,6 +1569,7 @@ class ServicoBancada:
         opcoes: OpcoesGravacao | None = None,
     ) -> ResultadoOperacao:
         """Grava arquivo atomicamente na bancada dentro do sandbox claudinho (Política 0007, DT #1543)."""
+        self._recusar_mutacao_casa("gravar", repositorio)
         opts = opcoes if opcoes is not None else OpcoesGravacao()
 
         wt = self.resolver_bancada(repositorio, card)
@@ -1697,6 +1650,7 @@ class ServicoBancada:
 
     def retirar(self, repositorio: str, card: str | None, caminho: str) -> ResultadoOperacao:
         """Remove arquivo da árvore de trabalho da bancada."""
+        self._recusar_mutacao_casa("retirar", repositorio)
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("retirar", caminho, alvo)
@@ -1738,6 +1692,7 @@ class ServicoBancada:
 
     def restaurar(self, repositorio: str, card: str | None, caminho: str) -> ResultadoOperacao:
         """Restaura arquivo da bancada a partir do HEAD."""
+        self._recusar_mutacao_casa("restaurar", repositorio)
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
         self._recusar_superficie_vedada("restaurar", caminho, alvo)
@@ -2104,6 +2059,7 @@ class ServicoBancada:
         pedido: str | None = None,
     ) -> ResultadoOperacao:
         """Guarda eventuais sobras num ramo de resgate no forge, grava `descartada` e remove a bancada."""
+        self._recusar_mutacao_casa("descartar", repositorio)
         wt = self.resolver_bancada(repositorio, card)
         base = self.clone_base(repositorio)
         sha, ramo, _, limpa = self._info_bancada(wt)
@@ -2112,7 +2068,7 @@ class ServicoBancada:
         resgate_sha = sha
         ramo_resgate = ""
         if not limpa or exclusivos > 0:
-            ident = _limpar_card(card) if card else (self._sessao_casa() if self.eh_direto_em_main(repositorio) else "sem-card")
+            ident = _limpar_card(card) if card else "sem-card"
             resgate_sha = criar_commit_resgate(
                 wt,
                 git_bin=self._git,
@@ -2147,6 +2103,7 @@ class ServicoBancada:
         pedido_trazer: PedidoTrazer,
     ) -> ResultadoOperacao:
         """Copia arquivo de outro repositório numa revisão direto para a bancada."""
+        self._recusar_mutacao_casa("trazer", repositorio)
         wt = self.resolver_bancada(repositorio, card)
         base_origem = self.clone_base(pedido_trazer.origem_repo)
         if not (base_origem / ".git").exists():

@@ -340,21 +340,31 @@ def _normalizar_molde_casa(raw: object, slug: str) -> str | None:
     return molde
 
 
-def _molde_de_shape(shape: Mapping[str, Any], slug: str) -> str | None:
-    golden_raw = shape.get("golden")
-    entradas_golden: list[Mapping[str, Any]] = []
-    if isinstance(golden_raw, Mapping):
-        entradas_golden.append(golden_raw)
-    elif isinstance(golden_raw, list):
-        entradas_golden.extend(it for it in golden_raw if isinstance(it, Mapping))
-    for item in entradas_golden:
+def _extrair_molde_secao(raw: object, slug: str) -> str | None:
+    entradas: list[Mapping[str, Any]] = []
+    if isinstance(raw, Mapping):
+        entradas.append(raw)
+    elif isinstance(raw, list):
+        entradas.extend(it for it in raw if isinstance(it, Mapping))
+    for item in entradas:
         molde = _normalizar_molde_casa(item.get("endereco"), slug)
         if molde is not None:
             return molde
-    ref = shape.get("referencia")
-    if isinstance(ref, Mapping):
-        return _normalizar_molde_casa(ref.get("endereco"), slug)
     return None
+
+
+def _molde_de_shape(shape: Mapping[str, Any], slug: str) -> str | None:
+    return _extrair_molde_secao(shape.get("golden"), slug) or _extrair_molde_secao(
+        shape.get("referencia"), slug
+    )
+
+
+def _moldes_git_de_shape(shape: Mapping[str, Any], slug: str) -> str | dict[str, str] | None:
+    molde_golden = _extrair_molde_secao(shape.get("golden"), slug)
+    molde_ref = _extrair_molde_secao(shape.get("referencia"), slug)
+    if molde_golden and molde_ref:
+        return {"golden": molde_golden, "referencia": molde_ref}
+    return molde_golden or molde_ref
 
 
 def derivar_moldes_documento(
@@ -373,6 +383,51 @@ def derivar_moldes_documento(
     return dict(sorted(moldes.items()))
 
 
+def derivar_moradas_casa(
+    casa_base: Mapping[str, Any],
+    shapes: Sequence[Mapping[str, Any]],
+    reservadas: frozenset[str],
+) -> list[dict[str, Any]]:
+    """Deriva `casa.moradas` (morada `git`, regime `comum`) a partir dos moldes das shapes (#4761)."""
+    moldes_git: dict[str, str | dict[str, str]] = {}
+    for shape in shapes:
+        slug = str(shape.get("slug") or "").strip()
+        if not slug or slug in reservadas or slug in _CLASSES_CATALOGO_BANCO:
+            continue
+        entrada = _moldes_git_de_shape(shape, slug)
+        if entrada is not None:
+            moldes_git[slug] = entrada
+
+    outras_moradas: list[dict[str, Any]] = []
+    base_git: Mapping[str, Any] = {}
+    brutas = casa_base.get("moradas")
+    if isinstance(brutas, Sequence) and not isinstance(brutas, (str, bytes)):
+        for item in brutas:
+            if not isinstance(item, Mapping):
+                continue
+            if str(item.get("morada") or "").strip() == "git":
+                base_git = item
+            else:
+                outras_moradas.append(dict(item))
+
+    if not moldes_git:
+        return outras_moradas
+
+    formas_raw = base_git.get("formas_suportadas")
+    formas = (
+        [str(f).strip() for f in formas_raw if str(f).strip()]
+        if isinstance(formas_raw, Sequence) and not isinstance(formas_raw, (str, bytes))
+        else []
+    ) or ["gravar"]
+    morada_git: dict[str, Any] = {
+        "regime": str(base_git.get("regime") or "comum").strip(),
+        "morada": "git",
+        "formas_suportadas": formas,
+        "moldes": dict(sorted(moldes_git.items())),
+    }
+    return [morada_git, *outras_moradas]
+
+
 def derivar_vista_alcance(
     base: Mapping[str, Any],
     catalogo: DadosCatalogoShapes,
@@ -387,6 +442,7 @@ def derivar_vista_alcance(
     caps_nomes = [str(c) for c in caps_base]
     capacidades_out, legadas_out = _classificar_shapes(catalogo.shapes, caps_nomes, reservadas)
     documentos_out = derivar_moldes_documento(catalogo.shapes, reservadas)
+    moradas_out = derivar_moradas_casa(casa_base, catalogo.shapes, reservadas)
 
     casa_out: dict[str, Any] = {
         "verbo_dono": str(casa_base.get("verbo_dono") or "").strip(),
@@ -397,6 +453,8 @@ def derivar_vista_alcance(
         "capacidades": capacidades_out,
         "classes_legadas_escrita": legadas_out,
     }
+    if moradas_out:
+        casa_out["moradas"] = moradas_out
     if not casa_out["verbo_dono"] or not casa_out["regime"] or not casa_out["morada"]:
         raise ErroCompilacaoVista("seção `casa` incompleta na base de vista-alcance")
 
