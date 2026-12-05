@@ -358,3 +358,38 @@ def saude(*, trab: Any = None, base_url: str | None = None) -> dict[str, Any]:
     if not env:
         return envelope("saude", _slug_de(trab), ok=False, saudavel=False, causa="servico-pesquisa-indisponivel")
     return env
+
+
+_BANCADA_TIMEOUT_PADRAO_S = 25.0
+_BANCADA_TIMEOUT_MIN_S = 1.0
+_BANCADA_TIMEOUT_MAX_S = 35.0
+_BANCADA_MAX_BYTES_MIN = 256
+_BANCADA_MAX_BYTES_MAX = 262144
+_BANCADA_MARGEM_HTTP_S = 8.0
+
+
+def bancada(
+    comando: str,
+    *,
+    timeout_s: float | None = None,
+    max_bytes: int | None = None,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    if not isinstance(comando, str) or not comando.strip():
+        raise UsoInvalido("comando-ausente")
+    prazo = _BANCADA_TIMEOUT_PADRAO_S if timeout_s is None else float(timeout_s)
+    if isinstance(timeout_s, bool) or not (_BANCADA_TIMEOUT_MIN_S <= prazo <= _BANCADA_TIMEOUT_MAX_S):
+        raise UsoInvalido("parametro-bancada-invalido")
+    payload: dict[str, Any] = {
+        "trabalho": _slug_de(trab),
+        "comando": comando,
+    }
+    if timeout_s is not None:
+        payload["timeout_s"] = prazo
+    if max_bytes is not None:
+        if isinstance(max_bytes, bool) or not (_BANCADA_MAX_BYTES_MIN <= int(max_bytes) <= _BANCADA_MAX_BYTES_MAX):
+            raise UsoInvalido("parametro-bancada-invalido")
+        payload["max_bytes"] = int(max_bytes)
+    http_timeout = max(TIMEOUT_HTTP_S, prazo + _BANCADA_MARGEM_HTTP_S)
+    return _chamar_servico("POST", "/ato/bancada", payload, timeout=http_timeout, base_url=base_url)

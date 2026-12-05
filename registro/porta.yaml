@@ -191,13 +191,15 @@ verbos:
   pesquisar:
     descricao: >-
       pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão (custódia
-      em arquivo só com --custodia), com OCR para PDF escaneado e sem coleta na conta da casa ·
+      em arquivo só com --custodia), com OCR para PDF escaneado, bancada de comando livre sem
+      saída de rede (ato bancada) e sem coleta na conta da casa ·
       use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet»,
       «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado
       (ato api); ler página ou PDF por URL ou chave pesquisa:<trabalho>/<arq>; percorrer site;
-      coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações ·
+      coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando de
+      triagem ou teste na bancada isolada (ato bancada) ·
       atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar,
-      citacoes, saude
+      citacoes, saude, bancada
   preferencia:
     modelo: false
     faces:

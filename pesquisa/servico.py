@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from . import (
     api_publica,
+    bancada,
     citacoes as C,
     exportar as X,
     extrator,
@@ -61,6 +62,7 @@ _ATOS_SERVICO = frozenset(
         "citacoes",
         "api",
         "saude",
+        "bancada",
     }
 )
 
@@ -772,6 +774,16 @@ def _executar_citacoes(srv: ServidorPesquisa, dados: dict[str, Any], slug: str) 
     return envelope("citacoes", slug, ok=not res["reprovou"], relatorio=origem, **res)
 
 
+def _executar_bancada(dados: dict[str, Any], slug: str) -> dict[str, Any]:
+    res = bancada.executar_comando(
+        dados.get("comando"),  # type: ignore[arg-type]
+        trabalho=slug,
+        timeout_s=dados.get("timeout_s", bancada.TIMEOUT_PADRAO_S),
+        max_bytes=dados.get("max_bytes", bancada.MAX_BYTES_PADRAO),
+    )
+    return envelope("bancada", slug, **res)
+
+
 def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> dict[str, Any]:
     """Despacha um ato de pesquisa no serviço isolado."""
     if nome not in _ATOS_SERVICO:
@@ -784,6 +796,8 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
         return _executar_manifesto(srv, dados, slug)
     if nome == "citacoes":
         return _executar_citacoes(srv, dados, slug)
+    if nome == "bancada":
+        return _executar_bancada(dados, slug)
     if nome == "exportar":
         trab_exp = M.Trabalho(slug, raiz=srv.raiz_deposito, custodia=False, log_conexoes=srv.log_conexoes)
         if dados.get("juntar"):
@@ -856,7 +870,12 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
             self._enviar_json(400, envelope(ato, trabalho, ok=False, causa=exc.causa))
             return
         if isinstance(exc, FalhaFonte):
-            status = 404 if exc.causa == "bruto-inexistente" else 422
+            if exc.causa == "bruto-inexistente":
+                status = 404
+            elif exc.causa == "bancada-indisponivel":
+                status = 503
+            else:
+                status = 422
             self._enviar_json(status, envelope(ato, trabalho, ok=False, causa=exc.causa, **exc.extra))
             return
         self._enviar_json(

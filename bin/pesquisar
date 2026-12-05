@@ -2,8 +2,8 @@
 # pesquisar — cliente fino do serviço isolado de pesquisa na web aberta
 # capacidade: busca
 # dono: busca
-# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações
-# atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude
+# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada)
+# atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude, bancada
 # poda: cosmetica@consultar
 # ruff: noqa: ERA001
 #
@@ -42,7 +42,11 @@ ATOS_NOMES = (
     "exportar",
     "citacoes",
     "saude",
+    "bancada",
 )
+
+_BANCADA_FLAGS_VALOR = frozenset({"--trabalho", "--timeout", "--max-bytes"})
+_BANCADA_FLAGS_BOOL = frozenset({"--comando-stdin", "--md", "--json"})
 
 
 class _ErroParsePesquisar(Exception):
@@ -97,10 +101,71 @@ def _construir_parser_ato(ato: str) -> _ParserPesquisar:
     p.add_argument("--modo", default=None)
     p.add_argument("--dpi", type=int, default=None)
     p.add_argument("--encoding", default=None)
+    p.add_argument("--timeout", type=float, default=None)
+    p.add_argument("--comando-stdin", dest="comando_stdin", action="store_true")
     return p
 
 
+def _separar_args_bancada(tokens: list[str]) -> tuple[list[str], list[str]]:
+    """Separa flags do ato `bancada` dos tokens do comando sem rejeitar flags internas do comando."""
+    flags: list[str] = []
+    cmd: list[str] = []
+    i = 0
+    total = len(tokens)
+    while i < total:
+        tok = tokens[i]
+        if tok == "--":
+            cmd.extend(tokens[i + 1 :])
+            break
+        if tok in _BANCADA_FLAGS_VALOR:
+            flags.append(tok)
+            if i + 1 < total:
+                flags.append(tokens[i + 1])
+                i += 2
+            else:
+                i += 1
+            continue
+        if any(tok.startswith(f"{f}=") for f in _BANCADA_FLAGS_VALOR):
+            flags.append(tok)
+            i += 1
+            continue
+        if tok in _BANCADA_FLAGS_BOOL:
+            flags.append(tok)
+            i += 1
+            continue
+        if not cmd and tok.startswith("-"):
+            flags.append(tok)
+            i += 1
+            continue
+        cmd.append(tok)
+        i += 1
+    return flags, cmd
+
+
+def _despachar_forma_bancada(tokens: list[str]) -> int | None:
+    flags_b, _ = _separar_args_bancada(tokens)
+    rc_ajuda = atender_ajuda_se_pedida("pesquisar", ["bancada", *flags_b])
+    if rc_ajuda is not None:
+        return rc_ajuda
+    parser = _construir_parser_ato("bancada")
+    try:
+        _, sobra = parser.parse_known_args(flags_b)
+    except _ErroParsePesquisar as exc:
+        return recusar_uso(
+            "pesquisar",
+            "bancada",
+            DetalheRecusaUso(recebido=" ".join(flags_b) or None, regra=str(exc)),
+        )
+    for tok in sobra:
+        if tok.startswith("-"):
+            return recusar_flag("pesquisar", "bancada", tok)
+    return None
+
+
 def _despachar_ajuda_e_forma(argv_lista: list[str]) -> int | None:
+    if argv_lista and argv_lista[0] == "bancada":
+        return _despachar_forma_bancada(argv_lista[1:])
+
     rc_ajuda = atender_ajuda_se_pedida("pesquisar", argv_lista)
     if rc_ajuda is not None:
         return rc_ajuda
@@ -166,7 +231,8 @@ def uso(code: int = 2) -> None:
         "  pesquisar manifesto [--md]\n"
         "  pesquisar exportar [--para <rotulo>] [--excluir <regex>]... [--juntar \"<título>\"]\n"
         "  pesquisar citacoes <relatorio.md | ->\n"
-        "  pesquisar saude\n\n"
+        "  pesquisar saude\n"
+        "  pesquisar bancada \"<comando>\" [--timeout 25] [--max-bytes 65536] | -- <comando>... | --comando-stdin\n\n"
         "comum: --trabalho <slug> (default $PF_ORDEM_ID; sem sessão, manual-<data>) · --custodia (grava no depósito isolado) · --json (default) · --md\n"
         "Por padrão devolve texto direto como dado externo sem gravar arquivo no depósito. Coleta isolada em pf-coleta.\n"
     )
@@ -182,6 +248,24 @@ def _emite(env: dict, md_render: str | None = None, use_md: bool = False) -> int
         env.pop("_md", None)
         print(json.dumps(env, ensure_ascii=False))
     return 0 if env.get("ok", True) else 1
+
+
+def _render_md_bancada(env: dict) -> str:
+    marcas = [f"código {env.get('codigo_saida')}", f"{env.get('duracao_ms', 0)} ms"]
+    if env.get("tempo_esgotado"):
+        marcas.append("TEMPO ESGOTADO")
+    if env.get("truncado"):
+        marcas.append("TRUNCADO")
+    linhas = [f"# Bancada ({env.get('trabalho', '-')}) · {' · '.join(marcas)}"]
+    if env.get("cwd"):
+        linhas.append(f"Diretório: `{env['cwd']}`")
+    saida = str(env.get("saida") or "")
+    erro = str(env.get("erro") or "")
+    if saida:
+        linhas.extend(["", "## stdout", "```", saida.rstrip("\n"), "```"])
+    if erro:
+        linhas.extend(["", "## stderr", "```", erro.rstrip("\n"), "```"])
+    return "\n".join(linhas)
 
 
 def _emite_custodia(slug: str, info_custodia: dict, *, json_explicito: bool = False) -> int:
@@ -236,13 +320,33 @@ def _executar_ato_api(args: argparse.Namespace, resto: list[str], slug: str) -> 
     raise UsoInvalido(f"acao-api-desconhecida:{acao}")
 
 
+def _executar_ato_bancada(args: argparse.Namespace, cmd_tokens: list[str], slug: str) -> dict:
+    if args.comando_stdin:
+        if cmd_tokens:
+            raise UsoInvalido("comando-duplicado")
+        comando = sys.stdin.read()
+    elif len(cmd_tokens) == 1:
+        comando = cmd_tokens[0]
+    elif cmd_tokens:
+        comando = " ".join(cmd_tokens)
+    else:
+        raise UsoInvalido("comando-ausente")
+    return atos.bancada(
+        comando,
+        timeout_s=args.timeout,
+        max_bytes=args.max_bytes,
+        trab=slug,
+    )
+
+
 def main(argv: list[str]) -> int:
-    for a in argv[1:]:
-        if a in ("-h", "--help", "--ajuda"):
-            uso(0)
     if len(argv) < 2:
         uso()
     ato = argv[1]
+    if ato != "bancada":
+        for a in argv[1:]:
+            if a in ("-h", "--help", "--ajuda"):
+                uso(0)
     if ato == "verificar":
         prox = f"pesquisar citacoes {' '.join(argv[2:])}".strip()
         recusa = {
@@ -259,11 +363,20 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(f"pesquisar: ato desconhecido '{ato}'\n")
         uso()
 
-    json_explicito = "--json" in argv[2:]
     p = _construir_parser_ato(ato)
-    args = p.parse_args(argv[2:])
+    if ato == "bancada":
+        flags_b, cmd_tokens = _separar_args_bancada(argv[2:])
+        for a in flags_b:
+            if a in ("-h", "--help", "--ajuda"):
+                uso(0)
+        json_explicito = "--json" in flags_b
+        args = p.parse_args(flags_b)
+        resto = cmd_tokens
+    else:
+        json_explicito = "--json" in argv[2:]
+        args = p.parse_args(argv[2:])
+        resto = args.resto
     slug = slug_trabalho(args.trabalho)
-    resto = args.resto
 
     try:
         if ato == "consultar":
@@ -368,6 +481,9 @@ def main(argv: list[str]) -> int:
             env = atos.citacoes(resto[0], trab=slug)
         elif ato == "saude":
             env = atos.saude(trab=slug)
+        elif ato == "bancada":
+            env = _executar_ato_bancada(args, resto, slug)
+            return _emite(env, md_render=_render_md_bancada(env), use_md=args.md)
         else:  # pragma: no cover
             uso()
     except UsoInvalido as u:

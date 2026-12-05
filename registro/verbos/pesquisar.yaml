@@ -215,6 +215,29 @@ operacoes:
         resumo: emite o diagnóstico em JSON
     exemplo: "pesquisar saude"
 
+  - nome: bancada
+    ato_catalogo: despachar
+    escrita: true
+    resumo: executa comando livre na bancada da conta isolada (pf-bancada), com leitura do depósito e sem saída de rede
+    uso:
+      - "pesquisar bancada \"<comando>\" [--trabalho <slug>] [--timeout <1..35>] [--max-bytes <256..262144>] [--md|--json]"
+      - "pesquisar bancada [--trabalho <slug>] [--timeout <1..35>] [--max-bytes <256..262144>] -- <comando> [args...]"
+      - "pesquisar bancada --comando-stdin [--trabalho <slug>] [--timeout <1..35>] [--max-bytes <256..262144>] [--md|--json]"
+    flags:
+      - flag: "--trabalho <slug>"
+        resumo: seleciona o trabalho na área de trabalho da bancada e em PF_DEPOSITO_TRABALHO
+      - flag: "--timeout <1..35>"
+        resumo: teto de tempo em segundos (padrão 25, máximo 35)
+      - flag: "--max-bytes <256..262144>"
+        resumo: teto de bytes devolvidos de saída (padrão 65536, máximo 262144)
+      - flag: "--comando-stdin"
+        resumo: lê o comando a executar da entrada padrão
+      - flag: "--md"
+        resumo: formata saída, erro, código e marca de tempo esgotado em Markdown
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON com tipo dado (padrão)
+    exemplo: "pesquisar bancada \"ls -la \\\"$PF_DEPOSITO\\\"\""
+
 exemplos:
   - "pesquisar consultar \"norma técnica ABNT\" --cat geral --pagina 2"
   - "pesquisar api listar"
