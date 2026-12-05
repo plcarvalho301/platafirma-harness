@@ -754,7 +754,7 @@ class ServicoBancada:
         raiz_env = (self._env.get("PF_CASA_RAIZ") or "").strip()
         pasta = Path(raiz_env).expanduser() if raiz_env else (self.raiz / "wt" / repositorio / "main")
         if (pasta / ".git").exists():
-            if not raiz_env and not (pasta.stat().st_mode & 0o020):
+            if not raiz_env and not self._arvore_do_grupo_escritor(pasta):
                 self._abrir_escrita_ao_grupo(pasta)
             return pasta
         if not raiz_env and not pasta.exists():
@@ -766,6 +766,18 @@ class ServicoBancada:
                 self._abrir_escrita_ao_grupo(pasta)
                 return pasta
         raise self._erro_casa_sem_arvore(pasta, repositorio)
+
+    @staticmethod
+    def _arvore_do_grupo_escritor(pasta: Path) -> bool:
+        """Diz se a raiz da árvore fixa já é do grupo do escritor, com escrita e setgid."""
+        import grp
+
+        try:
+            gid = grp.getgrnam("platafirma-escrita").gr_gid
+        except KeyError:
+            return True
+        st = pasta.stat()
+        return st.st_gid == gid and (st.st_mode & 0o2070) == 0o2070
 
     @staticmethod
     def _abrir_escrita_ao_grupo(pasta: Path) -> None:
