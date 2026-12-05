@@ -295,6 +295,12 @@ codigos_comuns:
     diagnostico: "A variante {variante} não é aceita em ato de escrita."
     cura: "Reenvie a chamada usando o nome canônico {ato_canonico}."
     proximo: "{verbo} {ato_canonico} --help"
+  - codigo: variante-desativada
+    classe_saida: erro
+    regra: "referencia:verbo#as-variantes"
+    diagnostico: "A variante {variante} teve o ato {ato} desativado em favor do verbo canônico."
+    cura: "Reenvie a chamada usando o comando correspondente no verbo canônico."
+    proximo: ""
   - codigo: versao-divergente
     classe_saida: erro
     regra: "referencia:ato#versao-divergente"
