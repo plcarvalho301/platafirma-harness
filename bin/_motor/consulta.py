@@ -206,14 +206,14 @@ def copia_chapeu_da_sessao(sessao_id: str | None = None, ambiente=None) -> dict 
         return None
     env = ambiente if ambiente is not None else os.environ
     try:
-        from cliente_io.lousa import LousaValkey
+        from cliente_io.lousa import Lousa
 
         host = env.get("MEM_REDIS_HOST")
         porta_raw = env.get("MEM_REDIS_PORT")
         porta = int(porta_raw) if porta_raw else None
         inst_raw = (env.get("PLATAFIRMA_INSTANCIA") or "").strip()
         inst_dir = Path(inst_raw) if inst_raw else None
-        lousa = LousaValkey(host=host, porta=porta, instancia_dir=inst_dir)
+        lousa = Lousa(host=host, porta=porta, instancia_dir=inst_dir)
         copia = lousa.ler_copia_chapeu(sid)
     except Exception:  # noqa: BLE001 — leitura degradada sem travar a busca
         return None
