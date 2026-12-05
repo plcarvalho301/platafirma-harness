@@ -7,14 +7,14 @@ operacoes:
     escrita: false
     resumo: busca trechos na biblioteca pelo sentido
     uso:
-      - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--conceito <slug>] [--filtro <eixo=v1,v2>] [--json]"
+      - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto trecho|secao|nenhum] [--conceito <slug>] [--filtro <eixo=v1,v2>] [--json]"
     flags:
       - flag: "--necessidade <frase>"
         resumo: frase que nomeia o assunto pelo termo do acervo
       - flag: "--k <n>"
         resumo: quantidade máxima de resultados
       - flag: "--texto <modo>"
-        resumo: "conteúdo devolvido: secao, trecho ou nenhum"
+        resumo: "conteúdo devolvido: trecho (padrão), secao (a seção inteira) ou nenhum (só ponteiros)"
       - flag: "--conceito <slug>"
         resumo: restringe ou ancora a busca num conceito do tesauro
       - flag: "--filtro <eixo=v1,v2>"

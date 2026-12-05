@@ -1544,7 +1544,7 @@ def _monta_consulta(texto, sem_lint):
 
 def cmd_buscar(nome_inst, inst, argv):
     uso = ('motor <inst> buscar <particao> --necessidade "<uma frase que nomeia o assunto pelo termo do acervo>" '
-           '[--sem-lint] [--k N] [--texto secao|trecho|nenhum] [--conceito <slug>] '
+           '[--sem-lint] [--k N] [--texto trecho|secao|nenhum (padrao: trecho)] [--conceito <slug>] '
            '[--ordem-id <id>] [--geracao <id|gN>] [--origem ' + "|".join(ORIGENS) + ']\n'
            '  filtro: [--filtro eixo=v1,v2 ...] [--juncao e|ou]; eixos: ' + ", ".join(EIXOS_FILTRO)
            + '; dois valores no mesmo eixo valem por ou, dois eixos por e; --juncao ou junta o conceito ao resto; '
@@ -1556,7 +1556,9 @@ def cmd_buscar(nome_inst, inst, argv):
         sys.exit(2)
 
     particao, resto = resolve_particao(argv, "buscar")
-    corpo = {"particao": _PARA_A_API.get(particao, particao), "texto": "nenhum"}
+    # Padrao trecho: quem busca recebe evidencia, e nao so ponteiro. O padrao nenhum
+    # (8353cc99, economia de tokens) fazia a cadeira responder pelo titulo (incidente #4791).
+    corpo = {"particao": _PARA_A_API.get(particao, particao), "texto": "trecho"}
     conceitos = []
     filtros = {}
     juncao = None
