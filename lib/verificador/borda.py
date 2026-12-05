@@ -16,6 +16,8 @@ from .tipos import (
     CLASSES_PRODUCAO_COLECAO_ACERVO,
     CLASSES_PRODUCAO_COLECAO_OPS,
     CLASSES_PRODUCAO_COLECAO_SEG,
+    CHAVE_PROSA_INLINE,
+    CLASSE_PROSA_INLINE,
     CLASSES_PRODUCAO_HOST,
     FORMAS_VERIFICACAO,
     REGUA_DECLARADO,
@@ -136,6 +138,10 @@ def _normalizar_posicionais_especiais(verbo: str, posicionais: list[str]) -> lis
             cura="substrato de cópia inválido; use balde, banco ou indice",
             proximo="acervo verificar copia:balde",
         )
+    if verbo == "casa" and len(posicionais) == 1:
+        unico = posicionais[0].strip()
+        if unico in ("-", CLASSE_PROSA_INLINE, CHAVE_PROSA_INLINE):
+            return [CHAVE_PROSA_INLINE]
     return None
 
 
@@ -379,7 +385,7 @@ def converter_chamada(
 
     while idx < len(args):
         arg = args[idx]
-        if arg.startswith("-"):
+        if arg.startswith("-") and not (verbo_limpo == "casa" and arg == "-"):
             prox = args[idx + 1] if idx + 1 < len(args) else None
             consumiu = _consumir_flag(verbo_limpo, arg, prox, estado)
             idx += 2 if consumiu else 1

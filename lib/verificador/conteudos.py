@@ -20,7 +20,16 @@ from busca.catalogo_db import SQL_FICHA_INTEIRA, caminho_do_molde, ficha_da_chav
 from cliente_io.recusa import Recusa
 from cliente_io.retrato import Retrato
 
-from .tipos import AlvoVerificado, LeitorFichario, PedidoVerificacao, ReguaFicha
+import sys
+
+from .tipos import (
+    CHAVE_PROSA_INLINE,
+    CLASSE_PROSA_INLINE,
+    AlvoVerificado,
+    LeitorFichario,
+    PedidoVerificacao,
+    ReguaFicha,
+)
 
 _REGRA_CONTEUDOS = "ato:verificar §Como o veredito se forma?"
 _CLASSES_CODIGO = frozenset({"componente", "repositorio", "release"})
@@ -535,6 +544,38 @@ def _alvo_simbolico(chave: str, classe_alvo: str) -> AlvoVerificado:
     return AlvoVerificado(chave=chave, classe=classe_alvo, slug=slug, versao="vigente")
 
 
+def _carregar_alvo_prosa_inline(chave: str) -> AlvoVerificado:
+    if sys.stdin.isatty():
+        raise Recusa(
+            2,
+            "texto-ausente",
+            onde="stdin",
+            recebido=chave,
+            regra=_REGRA_CONTEUDOS,
+            cura="envie o texto a verificar na entrada padrão (stdin) ao chamar casa verificar prosa ou casa verificar -",
+            proximo="casa verificar prosa --regua gabarito:marcas-pt-br",
+        )
+    texto = sys.stdin.read()
+    if not texto.strip():
+        raise Recusa(
+            2,
+            "texto-ausente",
+            onde="stdin",
+            recebido="",
+            regra=_REGRA_CONTEUDOS,
+            cura="envie texto não vazio em stdin ao chamar casa verificar prosa ou casa verificar -",
+            proximo="casa verificar prosa --regua gabarito:marcas-pt-br",
+        )
+    return AlvoVerificado(
+        chave=CHAVE_PROSA_INLINE,
+        classe=CLASSE_PROSA_INLINE,
+        slug="inline",
+        versao="inline",
+        caminho="stdin",
+        texto=texto,
+    )
+
+
 def carregar_alvos(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -548,6 +589,9 @@ def carregar_alvos(
     revisao = pedido.sha or pedido.revisao
     substrato_arvore = f"revisao:{revisao}" if revisao else pedido.substrato
     for chave in pedido.alvos:
+        if classe_alvo == CLASSE_PROSA_INLINE:
+            alvos.append(_carregar_alvo_prosa_inline(chave))
+            continue
         if classe_alvo in ("estrato", "acervo", "copia"):
             alvos.append(_alvo_simbolico(chave, classe_alvo))
             continue

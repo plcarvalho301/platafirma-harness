@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 from cliente_io.recusa import Recusa
 
-from .tipos import PedidoVerificacao, VistaVerificar
+from .tipos import CLASSE_PROSA_INLINE, PedidoVerificacao, VistaVerificar
 
 _REGRA_PORTOES = "ato:verificar §Contra que régua e como ocorre o casamento?"
 
@@ -191,7 +191,11 @@ def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
     classes: list[str] = []
     for alvo in pedido.alvos:
         classe = classe_da_chave(alvo)
-        if "*" not in alcance and classe not in alcance:
+        if (
+            "*" not in alcance
+            and classe not in alcance
+            and not (pedido.verbo == "casa" and classe == CLASSE_PROSA_INLINE)
+        ):
             dono = _localizar_verbo_dono(classe, pedido.verbo, vista)
             if dono:
                 cura = (

@@ -35,16 +35,11 @@ O texto da casa existe para quem chega depois ler e fazer o que ele descreve, se
    - faça o leitor entender: seção que não muda o que ele faz sai, a frase afirma sem se comentar, citação só entra quando é objeto ou vínculo normativo, termo da casa leva o nome comum ao lado na primeira vez;
    - ponha a voz da função de cada seção;
    - apare as marcas cosméticas, pela segunda parte de `gabaritos/marcas-pt-br.md`.
-7. Rode os gabaritos por leitura (não existe detector mecânico de prosa; `lint prosa` sai 5 orientando leitura):
-   - em todo texto, passe `gabaritos/marcas-pt-br.md` e confira estes seis pontos objetivos antes de fechar:
-     a) sem palavras-tique nem decalques (`ademais`, `outrossim`, `crucial`, `fundamental`, `robusto`, `vale ressaltar`, `panorama`, `endereçar`, `performar`, `mandatório`);
-     b) sem gerúndio encadeado no fim da frase fingindo consequência nem enchimento (`com o intuito de`, `devido ao fato de que`, `faz-se necessário`, `no que tange a`);
-     c) sem «não só X, mas Y», falso «de X a Y», resumo no fecho («Em suma», «Portanto») nem frase se comentando («declarado, não medido», «tudo indica»);
-     d) sem resto de máquina (`<nome>`, `[inserir]`, `utm_source=`) nem resto de conversa («segue abaixo», «espero que ajude»);
-     e) sem travessão fora de enumeração, negrito solto no meio da frase, caixa de título em cabeçalho `##` nem emoji de enfeite;
-     f) aspas da casa em `« »`, sem aspas curvas nem aspas de ênfase;
+7. Rode o verificador da casa e feche os critérios subjetivos por leitura:
+   - para os pontos objetivos de `gabaritos/marcas-pt-br.md` (palavras-tique, decalques, gerúndio encadeado, enchimento, «não só X, mas Y», resumo no fecho, resto de máquina/conversa, travessão fora de enumeração, negrito solto, caixa de título, emoji e aspas fora de `« »`), passe o texto inline em `casa verificar prosa --regua gabarito:marcas-pt-br` (enviando o rascunho em `stdin`, ou usando `casa verificar <chave> --regua gabarito:marcas-pt-br` em documento já fichado);
+   - por leitura, confira os critérios subjetivos que ficam nesta skill: clareza, voz da função, intercalação longa, trio forçado, sinônimo ciclado, falso «de X a Y», passiva que esconde quem age e fonte vaga;
    - em toda seção que induz (`disposicao`), rode `gabaritos/comportamento.md` frase a frase;
-   - no gênero `trabalho`, rode `gabaritos/card.md` (e `lint card <card>` antes de pedir parecer).
+   - no gênero `trabalho`, rode `gabaritos/card.md` e `tarefas verificar card:<card>` antes de pedir parecer.
    O que um gabarito manda para outro lugar sai com o destino anotado, e o que muda de parte se reescreve pela régua nova.
 8. Releia antes de gravar e responda duas perguntas. O texto ainda soa gerado, ou explicado só para uma IA? Ele somou ou perdeu algum fato, nome, número, data ou juízo? Se alguma resposta for sim, corrija antes de gravar.
 9. Grave pelo verbo dono do texto, no caminho declarado pela shape (seção Nome de arquivo).

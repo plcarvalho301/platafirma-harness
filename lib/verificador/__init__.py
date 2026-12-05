@@ -54,6 +54,7 @@ from .executores import (
 )
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
+    CLASSE_PROSA_INLINE,
     CLASSES_PRODUCAO_ACERVO,
     CLASSES_PRODUCAO_HOST,
     CLASSES_PRODUCAO_OPS,
@@ -62,6 +63,7 @@ from .tipos import (
     REGUA_COPIA,
     REGUA_DECLARADO,
     REGUA_ESTADO_CARD_COMMIT,
+    REGUA_MARCAS_PT_BR,
     SERVICO_ACERVO,
     SERVICO_OLARIA,
     VERSAO_CONTRATO,
@@ -129,6 +131,8 @@ def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
 def _tem_fallback_construcao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
     if classe_alvo in ("repositorio", "componente") and reguas_tem_fallback_construcao(pedido.reguas):
         return True
+    if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
+        return not pedido.reguas or all(r == REGUA_MARCAS_PT_BR for r in pedido.reguas)
     if pedido.verbo == "tarefas" and classe_alvo == "card":
         return reguas_tem_fallback_tarefas(pedido.reguas)
     if pedido.verbo == "acervo":

@@ -30,6 +30,9 @@ REGUA_ESTADO_CARD_COMMIT = "gabarito:estado-de-card-contra-commit"
 REGUA_ANTIPADROES_ACERVO = "gabarito:antipadroes-do-acervo"
 REGUA_ACERVO = "gabarito:acervo"
 REGUA_COPIA = "gabarito:copia"
+REGUA_MARCAS_PT_BR = "gabarito:marcas-pt-br"
+CLASSE_PROSA_INLINE = "prosa"
+CHAVE_PROSA_INLINE = "prosa:inline"
 REGUAS_PADRAO_CARD = (
     REGUA_FORMA_DE_CARD,
     REGUA_ANTIPADROES_DISCOVERY,

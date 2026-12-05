@@ -8,6 +8,7 @@ from cliente_io.recusa import Recusa
 
 from .tipos import (
     CHAVE_GABARITO_ONTOLOGIA,
+    CLASSE_PROSA_INLINE,
     CLASSES_ONTOLOGIA_CASA,
     CLASSES_PRODUCAO_ACERVO,
     CLASSES_PRODUCAO_HOST,
@@ -23,6 +24,7 @@ from .tipos import (
     REGUA_DECLARADO,
     REGUA_ESTADO_CARD_COMMIT,
     REGUA_FORMA_DE_CARD,
+    REGUA_MARCAS_PT_BR,
     REGUA_PDP,
     REGUA_SESSAO_ORFA,
     REGUAS_PADRAO_ACERVO,
@@ -176,8 +178,18 @@ _REGUAS_ACERVO_FALLBACK: dict[str, ReguaFicha] = {
     REGUA_ANTIPADROES_ACERVO: REGUA_ANTIPADROES_ACERVO_CANONICA,
 }
 
+REGUA_MARCAS_PT_BR_CANONICA = ReguaFicha(
+    chave=REGUA_MARCAS_PT_BR,
+    forma="gabarito",
+    sobre=(),
+    contra_o_que="construcao",
+    garantido_por=SERVICO_LINT,
+    versao="1",
+)
+
 _REGUAS_CASA_FALLBACK: dict[str, ReguaFicha] = {
     CHAVE_GABARITO_ONTOLOGIA: REGUA_ONTOLOGIA_CANONICA,
+    REGUA_MARCAS_PT_BR: REGUA_MARCAS_PT_BR_CANONICA,
 }
 
 
@@ -289,6 +301,8 @@ def _resolver_chaves_regua(
         return [REGUAS_PADRAO_SEG[classe_alvo]]
     if pedido.verbo == "tarefas" and classe_alvo == "card":
         return list(REGUAS_PADRAO_CARD)
+    if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
+        return [REGUA_MARCAS_PT_BR]
     if pedido.verbo == "acervo" and classe_alvo in REGUAS_PADRAO_ACERVO:
         return [REGUAS_PADRAO_ACERVO[classe_alvo]]
     padrao = fichario.regua_padrao(classe_alvo)
@@ -438,6 +452,11 @@ _CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card
 
 def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha) -> bool:
     if regua.chave == CHAVE_GABARITO_ONTOLOGIA and classe_alvo in CLASSES_ONTOLOGIA_CASA:
+        return True
+    if regua.chave == REGUA_MARCAS_PT_BR and (
+        classe_alvo in (CLASSE_PROSA_INLINE, "repositorio")
+        or classe_alvo in CLASSES_ONTOLOGIA_CASA
+    ):
         return True
     if regua.chave == REGUA_ANTIPADROES_ACERVO and classe_alvo in ("acervo", "obra"):
         return True

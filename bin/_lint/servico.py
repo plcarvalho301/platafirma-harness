@@ -70,6 +70,7 @@ from .lista import resolver_lista
 from .organizacao import CHAVE_LISTA as _CHAVE_LISTA_ORG
 from .organizacao import verificar_organizacao
 from .prosa import ESPECIES_REGUA as _ESPECIES_PROSA
+from .prosa import verificar_prosa_regua
 from .repo import verificar_repo
 from .resultado import Apontamento
 from .superficie import verificar_superficie
@@ -127,7 +128,7 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
 _EXTENSOES_RASTER = frozenset({".png", ".jpg", ".jpeg"})
 
 # Classes do lint sem nenhum detector mecânico: a régua delas se julga por leitura.
-CLASSES_SEM_DETECTOR: frozenset[str] = frozenset({"prosa"})
+CLASSES_SEM_DETECTOR: frozenset[str] = frozenset()
 
 
 class ErroServicoLint(Exception):
@@ -439,17 +440,28 @@ def _adaptar_codigo(
     )
 
 
-def _adaptar_prosa(regua: _ReguaResolvida, _alvo: AlvoLint, _raiz: Path) -> _ResultadoDetector:
+def _adaptar_prosa(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
     if not regua.lista:
         raise ErroServicoLint(1, "regua-inexistente", f"régua '{regua.slug}' não encontrada no acervo")
-    rev = regua.lista.get("rev") or 1
-    # A prosa não tem detector mecânico: sozinha, a régua sai 5 em `julgar`, antes daqui;
-    # na união com régua que tem detector, ela volta inteira em `nao_julgados`.
+    if alvo.texto is None and not alvo.caminho and not alvo.chave.startswith("repositorio:"):
+        raise ErroServicoLint(
+            1,
+            "alvo-inexistente",
+            f"alvo '{alvo.chave}' não trouxe texto nem documento servido para verificação de prosa",
+        )
+    apontamentos, _chave, rev, nao_julgados = verificar_prosa_regua(
+        raiz,
+        alvo.caminho,
+        texto=alvo.texto,
+        lista=regua.lista,
+        nome_alvo=alvo.caminho or alvo.chave,
+    )
+    rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
     return _ResultadoDetector(
-        apontamentos=[],
-        versao_regua=f"rev{rev}",
-        nao_julgados=(regua.slug,),
-        inconclusivo=True,
+        apontamentos=apontamentos,
+        versao_regua=f"rev{rev_final}",
+        nao_julgados=nao_julgados,
+        inconclusivo=False,
     )
 
 

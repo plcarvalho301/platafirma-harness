@@ -178,12 +178,13 @@ operacoes:
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
-    resumo: verifica conformidade de shape, capacidade, estrato ou ficha contra o framework da ontologia
+    resumo: verifica conformidade de shape, capacidade, estrato, ficha ou prosa inline (stdin)
     uso:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--json]"
+      - "casa verificar <prosa|-> [--regua gabarito:marcas-pt-br] [--json]"
     flags:
       - flag: "--regua <gabarito>"
-        resumo: régua explícita (padrão gabarito:framework-da-ontologia)
+        resumo: régua explícita (padrão gabarito:framework-da-ontologia, ou gabarito:marcas-pt-br para prosa inline)
       - flag: "--json"
         resumo: devolve os vereditos em JSON
     exemplo: "casa verificar shape:verbo"
