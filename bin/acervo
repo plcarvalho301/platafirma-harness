@@ -38,14 +38,14 @@
 # le: admitir=acervo.obra
 # le: descartar=acervo.obra
 # le: ensaiar=acervo.obra
-# le: despachar=analise
+# le: despachar=analise,acervo.obra
 # le: verificar=analise
 # le: consultar=analise
 # le: entregar=analise
 # escreve: pipeline=acervo.obra,acervo.registro,motor
 # escreve: ler=nada
 # escreve: listar=acervo.obra
-# escreve: escrever=wiki
+# escreve: escrever=wiki,acervo.obra
 # escreve: ingerir=acervo.obra,acervo.registro,motor,repo
 # escreve: curar=acervo.obra,arquivo-local
 # escreve: catalogar=acervo.obra
@@ -74,7 +74,7 @@
 # escreve: admitir=acervo.obra
 # escreve: descartar=acervo.obra
 # escreve: ensaiar=nada
-# escreve: despachar=analise
+# escreve: despachar=analise,acervo.obra
 # escreve: verificar=nada
 # escreve: consultar=nada
 # escreve: entregar=analise
@@ -366,10 +366,21 @@ conforme() {
           "verbo:acervo §O que sai do verbo (4268.r5)" \
           "objetos da casa se gravam pelo escritor único (casa); escrever no acervo grava só página e arquivo da wiki" \
           "casa criar $entidade:<chave>" ;;
+    escrever:biblioteca:obra)
+        if [ $# -eq 0 ]; then
+          echo 'uso: acervo escrever biblioteca obra "<título>" [--especie … --emitido-por … --id-canonico … --publicacao … --colecao firma] [--apply] [--json]' >&2
+          exit 2
+        fi
+        case "${1:-}" in
+          -h|--help|--ajuda)
+            echo 'uso: acervo escrever biblioteca obra "<título>" [--especie … --emitido-por … --id-canonico … --publicacao … --colecao firma] [--apply] [--json]'
+            exit 0 ;;
+        esac
+        exec "$ATOS/curar" obra --registrar-obra "$@" ;;
     escrever:biblioteca:*)
         _recusar_json 2 "ato-retirado" "acervo escrever biblioteca" "$entidade $*" \
           "verbo:acervo §escrever" \
-          "obra nasce fora e entra por acervo ingerir biblioteca <raiz>, nunca por escrever" \
+          "obra nasce fora e entra por acervo ingerir biblioteca <raiz> (ou acervo escrever biblioteca obra para obra não adquirida)" \
           "acervo ingerir biblioteca <raiz>" ;;
     listar:casa:entidade|ler:casa:entidade)
         _recusar_json 2 "ato-retirado" "acervo $ato casa entidade" "$*" \
@@ -454,9 +465,9 @@ conforme() {
     # A partição casa entra exclusivamente pelo escritor único (casa).
     ingerir:biblioteca:*|ingerir:registro:*)
         if [[ "$entidade" == --* ]]; then
-            exec "$ATOS/../ingerir" "$entidade" "$@"
+            exec python3 "$ATOS/ingestao_lote.py" "$entidade" "$@"
         else
-            exec "$ATOS/../ingerir" --lote "$entidade" "$@"
+            exec python3 "$ATOS/ingestao_lote.py" --lote "$entidade" "$@"
         fi ;;
     ingerir:casa:*)
         _recusar_json 2 "ato-retirado" "acervo ingerir casa" "$entidade $*" \
@@ -843,9 +854,13 @@ case "$ATO" in
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" despachar "$@"
     fi
+    if [ "${1:-}" = "biblioteca" ] && [ "${2:-}" = "secoes" ]; then
+      shift 2
+      exec "$ATOS/curar" obra --marcar-secoes "$@"
+    fi
     _recusar_json 2 "forma-invalida" "acervo despachar" "$*" \
       "verbo:acervo §despachar" \
-      "alvo desconhecido em acervo despachar; use acervo despachar analise <preparar|montar> <receita>" \
+      "alvo desconhecido em acervo despachar; use acervo despachar analise <preparar|montar> <receita> ou acervo despachar biblioteca secoes" \
       "acervo despachar analise preparar <receita>" ;;
   verificar)
     if [ "${1:-}" = "analise" ]; then

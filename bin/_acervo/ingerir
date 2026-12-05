@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# _acervo/ingerir — alias deprecado; use `ingerir --lote <pasta>`
-echo "Deprecation: use ingerir --lote" >&2
+# _acervo/ingerir — alias deprecado; use `acervo ingerir biblioteca <pasta>`
+echo "Deprecation: use acervo ingerir biblioteca <pasta>" >&2
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for arg in "$@"; do
     if [[ "$arg" == "--lote" || "$arg" == "--origem" || "$arg" == "--drive" ]]; then
-        exec "$DIR/../ingerir" "$@"
+        exec python3 "$DIR/ingestao_lote.py" "$@"
     fi
 done
-exec "$DIR/../ingerir" --lote "$@"
+exec python3 "$DIR/ingestao_lote.py" --lote "$@"

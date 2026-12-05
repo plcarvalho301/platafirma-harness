@@ -71,10 +71,11 @@ operacoes:
   - nome: escrever
     ato_catalogo: escrever
     escrita: true
-    resumo: grava página ou arquivo na wiki pelo acervo
+    resumo: grava página ou arquivo na wiki ou registra obra não adquirida na biblioteca
     uso:
       - "acervo escrever casa pagina <titulo>"
       - "acervo escrever casa arquivo <caminho>"
+      - "acervo escrever biblioteca obra <titulo> [--especie <e>] [--emitido-por <a;b>] [--id-canonico <id>] [--publicacao <p>] [--colecao <c>] [--apply] [--json]"
     exemplo: "acervo escrever casa pagina <titulo>"
 
   - nome: ingerir
@@ -323,10 +324,11 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    resumo: despacha preparação ou montagem de receita analítica
+    resumo: despacha preparação ou montagem de receita analítica ou marcação de seções de espelhos
     uso:
       - "acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
       - "acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]"
+      - "acervo despachar biblioteca secoes [--impressao <id>] [--obra <id>] [--so-sem-faixa] [--faixas-modelo <pasta>] [--apply] [--json]"
     exemplo: "acervo despachar analise preparar canal-dos-giros"
 
   - nome: verificar

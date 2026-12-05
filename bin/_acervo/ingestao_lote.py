@@ -17,12 +17,16 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
 
 import requests
 
-HARNESS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+HARNESS_DIR = str(Path(__file__).resolve().parents[2])
 if HARNESS_DIR not in sys.path:
     sys.path.insert(0, HARNESS_DIR)
+_BIN_DIR = os.path.join(HARNESS_DIR, "bin")
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
 sys.path.insert(0, os.path.join(HARNESS_DIR, "lib"))
 from raizes import instancia  # noqa: E402
 

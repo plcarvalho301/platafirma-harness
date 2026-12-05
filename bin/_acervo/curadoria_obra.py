@@ -18,10 +18,11 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from pathlib import Path
 
 import requests
 
-HARNESS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+HARNESS_DIR = str(Path(__file__).resolve().parents[2])
 if HARNESS_DIR not in sys.path:
     sys.path.insert(0, HARNESS_DIR)
 sys.path.insert(0, os.path.join(HARNESS_DIR, "lib"))
@@ -725,7 +726,7 @@ def _exportar(repo: str, bancada: str | None = None) -> str | None:
     # Delega a `acervo exportar` (bin/_acervo/exportar), dono unico do export: venv rag,
     # ambiente da ingestao (EMBED_MODEL, POSTGRES_*) e bancada da sessao. Chamar o cli direto
     # daqui falhava por venv e por ambiente (#3130, 27/09). `repo` fica so pela assinatura.
-    acervo = os.path.join(os.path.dirname(os.path.realpath(__file__)), "acervo")
+    acervo = os.path.join(HARNESS_DIR, "bin", "acervo")
     if not os.access(acervo, os.X_OK):
         return None
     cmd = [acervo, "exportar"]

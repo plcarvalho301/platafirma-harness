@@ -171,18 +171,17 @@ def curar_conceitos(argv):
 
 
 def curar_obra(argv):
-    """`acervo curar biblioteca ...` — repassa para bin/curar (cliente REST completo: --situacao,
-    --expurgar, --restaurar, --promover, --reclassificar, --conceito, --relacionar/--relacoes/
-    --desrelacionar). Existe aqui só porque `curar` não é verbo servido pela porta (#3126) —
-    a lógica inteira, incluindo HermiT e export, já é a de bin/curar; nada se duplica.
+    """`acervo curar biblioteca ...` — delega ao módulo interno bin/_acervo/curadoria_obra.py
+    (cliente REST completo: --situacao, --expurgar, --restaurar, --promover, --reclassificar,
+    --conceito, --relacionar/--relacoes/--desrelacionar, --marcar-secoes, --registrar-obra).
     """
     # a classificação pela sessão e a curadoria das indicações falam com o job do servidor (#4120); não passam por
-    # bin/curar, que recusaria `--job`, `--parte` e `--resposta` como flag que o verbo não lê
+    # curadoria_obra.py, que recusaria `--job`, `--parte` e `--resposta` como flag que o verbo não lê
     if argv and argv[0] == "conceitos":
         return curar_conceitos(argv[1:])
     if "--job" in argv:
         return classificar_pelo_job(argv)
-    alvo = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "curar")
+    alvo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "curadoria_obra.py")
     os.execv(sys.executable, [sys.executable, alvo, *argv])
 
 def main(argv):
@@ -219,7 +218,7 @@ def main(argv):
     sub = argv[0]
     if sub == "alias":
         morre("acervo curar casa alias: removido — apelidos da casa vivem em casa.nome.\n"
-              "  Para registrar apelido ou variante de ficha, use `ontologia nomes abrir <termo> <chave> <origem>`.", 2)
+              "  Para registrar apelido ou variante de ficha, use `casa nomes abrir <termo> <chave> <origem>`.", 2)
     if sub == "obra":
         return curar_obra(argv[1:])
     if sub == "conceitos":

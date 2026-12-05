@@ -14,7 +14,7 @@ pausa cada obra em `classificar` ate a sessao responder (`acervo catalogar bibli
 estaciona a obra com duplicata provavel (par com Jaccard de 0,8 ou mais, ou o mesmo identificador canonico)
 ate o dono liberar com `--liberar`; quem nao se liberta se retira (`acervo retirar biblioteca obra`).
 Por isso este ato devolve o id sem esperar o job inteiro: a chamada fica sempre abaixo dos 600 s da porta.
-A incorporacao reaproveita `bin/ingerir` (carga, portoes, plano guardado e --apply), sem duplicar nada.
+A incorporacao reaproveita `bin/_acervo/ingestao_lote.py` (carga, portoes, plano guardado e --apply), sem duplicar nada.
 
 Saidas: 0 o job existe (criado ou retomado) · 1 lote sem obra para o job, ou incorporacao que falhou ·
 2 uso errado · 3 servico fora ou incorporacao que passou do prazo · 4 recusa de politica ·
@@ -35,7 +35,7 @@ import pipeline_cliente as pc  # noqa: E402
 
 HARNESS_DIR = Path(__file__).resolve().parents[2]
 # PF_INGERIR só existe para o teste trocar o cliente de lote por um que não sobe arquivo a lugar nenhum
-INGERIR = Path(os.environ.get("PF_INGERIR") or HARNESS_DIR / "bin" / "ingerir")
+INGERIR = Path(os.environ.get("PF_INGERIR") or HARNESS_DIR / "bin" / "_acervo" / "ingestao_lote.py")
 # a incorporacao tem de caber na chamada da porta (600 s), com folga para criar o job e responder
 PRAZO_INGERIR_S = 500
 # ligar o conversor espera ele responder; o acordar tem o teto dele, e este é a folga da chamada
