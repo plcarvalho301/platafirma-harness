@@ -60,6 +60,7 @@ from . import traduzir_apontamentos
 
 _REGRA_TESTE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _MIN_TESTES_SUITE = 2
+_NIVEL_TASK = 3
 _SAIDA_INDETERMINAVEL = 5
 
 
@@ -633,7 +634,7 @@ def _ler_abrange_da_story(
     comps = _normalizar_lista_abrange(dados.get("componentes"))
     if comps:
         return comps
-    if dados.get("nivel") == 3 and dados.get("pai") is not None:
+    if dados.get("nivel") == _NIVEL_TASK and dados.get("pai") is not None:
         dados_pai = _consultar_abrange_via_verbo(str(dados["pai"]), prazo_s)
         if dados_pai:
             return _normalizar_lista_abrange(dados_pai.get("componentes"))
