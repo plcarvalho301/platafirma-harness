@@ -430,6 +430,7 @@ def _auditar_porta_yaml_contra_fichas(
     permitidos: frozenset[str],
 ) -> list[Apontamento]:
     apontamentos: list[Apontamento] = []
+    verbos_reg = reg["verbos"]
     marcadas_yaml = registro_porta.sempre_carregadas(reg)
     if marcadas_yaml != _PERMANENTES_PORTA:
         apontamentos.append(
