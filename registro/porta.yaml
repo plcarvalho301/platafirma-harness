@@ -189,13 +189,13 @@ verbos:
   persona:
     modelo: false
   pesquisar:
-    modelo: false
     descricao: >-
-      pesquisa a web aberta com procedência · use para: SEMPRE que a fonte estiver fora do
-      acervo, pesquisar fora, «procura na internet», «acha a página oficial»; ler página por
-      URL ou bruto custodiado; percorrer um site e extrair o grafo de links; coletar achado;
-      resolver DOI, ISBN, ORCID ou CNPJ; conferir as citações de um relatório · atos:
-      consultar, resolver, ler, percorrer, coletar, historico, manifesto, exportar,
+      pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão (custódia
+      em arquivo só com --custodia), com OCR para PDF escaneado e sem coleta na conta da casa ·
+      use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet»,
+      «acha a página oficial»; ler página ou PDF por URL ou chave pesquisa:<trabalho>/<arq>;
+      percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações ·
+      atos: consultar, resolver, ler, percorrer, coletar, historico, manifesto, exportar,
       citacoes, saude
   preferencia:
     modelo: false
