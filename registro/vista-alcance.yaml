@@ -262,6 +262,14 @@ verificar:
     - ambiente
     - ingress
     - automacao
+    - verbo
+    - skill
+    - jobs
+    - unit
+    - procedencia
+    - ferramental
+    - dependencias
+    - front
 permitido:
   verbos:
     acervo: todos

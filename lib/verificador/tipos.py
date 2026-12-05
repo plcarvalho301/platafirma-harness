@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
@@ -23,6 +23,34 @@ REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:sincronizacao", "
 PLANOS_VERIFICACAO = frozenset({"construcao", "producao"})
 CLASSES_PRODUCAO_HOST = frozenset({"agenda", "units", "ambiente", "ingress", "automacao"})
 
+CLASSES_PRODUCAO_COLECAO_OPS = frozenset(
+    {
+        "servico",
+        "verbo",
+        "skill",
+        "jobs",
+        "unit",
+        "procedencia",
+        "ferramental",
+        "dependencias",
+        "front",
+    }
+)
+CLASSES_PRODUCAO_OPS = CLASSES_PRODUCAO_COLECAO_OPS | frozenset({"stack", "release"})
+SLUGS_LINT_DETECTORES_EXTRA = frozenset(
+    {
+        "fossil",
+        "repo",
+        "superficie",
+        "arranque",
+        "commit",
+        "vocabulario",
+        "alcance",
+        "chapeu",
+        "testes",
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class PedidoVerificacao:
@@ -38,6 +66,8 @@ class PedidoVerificacao:
     sha: str | None = None
     card: str | None = None
     sha_main: str | None = None
+    servido: str | None = None
+    com_avisos: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +247,7 @@ class VistaVerificar:
 
     verbos_aceitam: frozenset[str]
     alcance_por_verbo: Mapping[str, frozenset[str]]
+    donos_por_classe: Mapping[str, str] = field(default_factory=dict)
 
 
 class LeitorFichario(Protocol):

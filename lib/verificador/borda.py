@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    CLASSES_PRODUCAO_COLECAO_OPS,
     CLASSES_PRODUCAO_HOST,
     FORMAS_VERIFICACAO,
     REGUA_DECLARADO,
@@ -20,7 +22,7 @@ from .tipos import (
 
 _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/-]*$")
+_RE_CHAVE = re.compile(r"^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9._:/@-]*$")
 _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -32,6 +34,16 @@ _RE_CARD_DT_CANONICA = re.compile(
     r"^(?:\d{2}|\d{4})\.\d+\.(?:dt|achado|desvio)$",
     re.IGNORECASE,
 )
+
+
+@dataclass(slots=True)
+class _EstadoFlags:
+    reguas: list[str] = field(default_factory=list)
+    como_json: bool = False
+    card: str | None = None
+    sha_main: str | None = None
+    servido: str | None = None
+    com_avisos: bool = False
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -55,9 +67,10 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
             cura="informe uma chave canônica <classe>:<slug>, nunca caminho de sistema de arquivos",
             proximo=f"{verbo} verificar <classe>:<slug> --regua <regua>",
         )
-    if onde == "alvo" and limpo in CLASSES_PRODUCAO_HOST:
+    classes_colecao = CLASSES_PRODUCAO_COLECAO_OPS | CLASSES_PRODUCAO_HOST
+    if onde == "alvo" and limpo in classes_colecao:
         return f"{limpo}:*"
-    if onde == "alvo" and limpo.endswith(":*") and limpo[:-2] in CLASSES_PRODUCAO_HOST:
+    if onde == "alvo" and limpo.endswith(":*") and limpo[:-2] in classes_colecao:
         return limpo
     if limpo.endswith(":") and ":" not in limpo[:-1]:
         classe = limpo[:-1]
@@ -71,7 +84,7 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
         onde=onde,
         recebido=token,
         regra=_REGRA_BORDA,
-        cura="use a gramática <classe>:<slug> ou <classe>:",
+        cura="use a gramática <classe>:<slug>, <classe>: ou uma classe de produção alcançada",
         proximo=f"{verbo} verificar <classe>:<slug> --regua <regua>",
     )
 
@@ -160,6 +173,21 @@ def _normalizar_sha_main(token: str, *, verbo: str) -> str:
     return limpo
 
 
+def _normalizar_servido(token: str, *, verbo: str) -> str:
+    limpo = token.strip()
+    if not limpo or "\x00" in limpo or "\n" in limpo or "\r" in limpo:
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="flag --servido",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="informe o carimbo ou blob servido da skill após --servido",
+            proximo=f"{verbo} verificar instancia skill:<nome> --servido <blob>",
+        )
+    return limpo
+
+
 def _extrair_valor_flag(verbo: str, nome: str, arg: str, proximo: str | None) -> tuple[str, bool]:
     if arg == nome:
         if not proximo or proximo.startswith("-"):
@@ -191,33 +219,45 @@ def _consumir_flag(
     verbo: str,
     arg: str,
     proximo: str | None,
-    *,
-    reguas: list[str],
-    extras: dict[str, str | None],
-) -> tuple[bool, bool]:
-    """Consome uma flag conhecida. Devolve (consumiu_proximo, como_json)."""
+    estado: _EstadoFlags,
+) -> bool:
+    """Consome uma flag conhecida e devolve se o argumento seguinte foi consumido."""
     if arg == "--json":
-        return False, True
+        estado.como_json = True
+        return False
+    if arg == "--avisos":
+        estado.com_avisos = True
+        return False
     if arg == "--regua" or arg.startswith("--regua="):
         valor, consumiu = _extrair_valor_flag(verbo, "--regua", arg, proximo)
-        reguas.append(_normalizar_regua(valor, verbo=verbo))
-        return consumiu, False
+        estado.reguas.append(_normalizar_regua(valor, verbo=verbo))
+        return consumiu
     if arg == "--card" or arg.startswith("--card="):
         valor, consumiu = _extrair_valor_flag(verbo, "--card", arg, proximo)
-        extras["card"] = _normalizar_card(valor, verbo=verbo)
-        return consumiu, False
+        estado.card = _normalizar_card(valor, verbo=verbo)
+        return consumiu
     if arg == "--sha-main" or arg.startswith("--sha-main="):
         valor, consumiu = _extrair_valor_flag(verbo, "--sha-main", arg, proximo)
-        extras["sha_main"] = _normalizar_sha_main(valor, verbo=verbo)
-        return consumiu, False
+        estado.sha_main = _normalizar_sha_main(valor, verbo=verbo)
+        return consumiu
+    if arg == "--servido" or arg.startswith("--servido="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--servido", arg, proximo)
+        estado.servido = _normalizar_servido(valor, verbo=verbo)
+        return consumiu
     raise Recusa(
         2,
         "flag-invalida",
         onde="argumentos",
         recebido=arg,
         regra=_REGRA_BORDA,
-        cura="flags aceitas em verificar: --regua <chave>, --card <n>, --sha-main <sha> e --json",
-        proximo=f"{verbo} verificar <alvo> [--regua <chave>] [--card <n>] [--sha-main <sha>] [--json]",
+        cura=(
+            "flags aceitas em verificar: --regua <chave>, --card <n>, "
+            "--sha-main <sha>, --servido <blob>, --avisos e --json"
+        ),
+        proximo=(
+            f"{verbo} verificar <alvo> [--regua <chave>] [--card <n>] "
+            "[--sha-main <sha>] [--servido <blob>] [--avisos] [--json]"
+        ),
     )
 
 
@@ -240,9 +280,7 @@ def converter_chamada(
         )
 
     posicionais: list[str] = []
-    reguas: list[str] = []
-    extras: dict[str, str | None] = {"card": None, "sha_main": None}
-    como_json = False
+    estado = _EstadoFlags()
     idx = 0
     args = list(argv)
 
@@ -250,11 +288,7 @@ def converter_chamada(
         arg = args[idx]
         if arg.startswith("-"):
             prox = args[idx + 1] if idx + 1 < len(args) else None
-            consumiu, eh_json = _consumir_flag(
-                verbo_limpo, arg, prox, reguas=reguas, extras=extras
-            )
-            if eh_json:
-                como_json = True
+            consumiu = _consumir_flag(verbo_limpo, arg, prox, estado)
             idx += 2 if consumiu else 1
             continue
         posicionais.append(arg)
@@ -267,7 +301,7 @@ def converter_chamada(
             onde="alvo",
             recebido="",
             regra=_REGRA_BORDA,
-            cura="informe ao menos um alvo (<classe>:<slug>) ou substrato",
+            cura="informe ao menos um alvo (<classe>:<slug>), classe de produção ou substrato",
             proximo=f"{verbo_limpo} verificar <classe>:<slug> [--regua <chave>]",
         )
 
@@ -279,6 +313,7 @@ def converter_chamada(
         len(posicionais) >= min_com_substrato
         and ":" not in primeiro
         and primeiro not in CLASSES_PRODUCAO_HOST
+        and primeiro not in CLASSES_PRODUCAO_COLECAO_OPS
         and not _eh_caminho_solto(primeiro)
         and _RE_SUBSTRATO.fullmatch(primeiro)
     ):
@@ -286,7 +321,11 @@ def converter_chamada(
         alvos_brutos = posicionais[1:]
 
     revisao: str | None = None
-    if len(alvos_brutos) >= min_com_substrato and alvos_brutos[0].startswith("repositorio:") and ":" not in alvos_brutos[1]:
+    if (
+        len(alvos_brutos) >= min_com_substrato
+        and alvos_brutos[0].startswith("repositorio:")
+        and ":" not in alvos_brutos[1]
+    ):
         cand_sha = alvos_brutos[1].strip()
         if len(alvos_brutos) > min_com_substrato or not _RE_SHA.fullmatch(cand_sha):
             raise Recusa(
@@ -307,11 +346,13 @@ def converter_chamada(
         verbo=verbo_limpo,
         substrato=substrato,
         alvos=alvos,
-        reguas=tuple(reguas),
-        como_json=como_json,
+        reguas=tuple(estado.reguas),
+        como_json=estado.como_json,
         prazo_s=prazo_s,
         revisao=revisao,
         sha=revisao,
-        card=extras["card"],
-        sha_main=extras["sha_main"],
+        card=estado.card,
+        sha_main=estado.sha_main,
+        servido=estado.servido,
+        com_avisos=estado.com_avisos,
     )

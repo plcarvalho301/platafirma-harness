@@ -34,8 +34,64 @@ def _caminho_vista_padrao() -> Path:
     return Path(__file__).resolve().parents[2] / "registro" / "vista-alcance.yaml"
 
 
+def _registrar_classes_dono(
+    donos: dict[str, str],
+    classes: object,
+    verbo: str,
+) -> None:
+    if not isinstance(classes, list):
+        return
+    for item in classes:
+        classe = str(item).strip()
+        if classe and classe != "*":
+            donos.setdefault(classe, verbo)
+
+
+def _coletar_donos_outros_verbos(donos: dict[str, str], outros: object) -> None:
+    if not isinstance(outros, Mapping):
+        return
+    for nome_verbo, cfg in outros.items():
+        if not isinstance(cfg, Mapping):
+            continue
+        verbo = str(nome_verbo).strip().lower()
+        if not verbo:
+            continue
+        _registrar_classes_dono(donos, cfg.get("classes"), verbo)
+        moradas = cfg.get("moradas")
+        if isinstance(moradas, list):
+            for morada in moradas:
+                if isinstance(morada, Mapping):
+                    _registrar_classes_dono(donos, morada.get("classes"), verbo)
+
+
+def _coletar_donos_casa(donos: dict[str, str], bloco_casa: object) -> None:
+    if not isinstance(bloco_casa, Mapping):
+        return
+    verbo_casa = str(bloco_casa.get("verbo_dono") or "casa").strip().lower() or "casa"
+    caps = bloco_casa.get("capacidades")
+    if isinstance(caps, Mapping):
+        for lista_classes in caps.values():
+            _registrar_classes_dono(donos, lista_classes, verbo_casa)
+    _registrar_classes_dono(donos, bloco_casa.get("classes_legadas_escrita"), verbo_casa)
+
+
+def _coletar_donos_da_vista(
+    bruto: Mapping[object, object],
+    verbos_aceitam: set[str],
+    alcance_por_verbo: Mapping[str, frozenset[str]],
+) -> dict[str, str]:
+    donos: dict[str, str] = {}
+    for verbo in sorted(verbos_aceitam):
+        for classe in sorted(alcance_por_verbo.get(verbo, frozenset())):
+            if classe != "*":
+                donos.setdefault(classe, verbo)
+    _coletar_donos_outros_verbos(donos, bruto.get("outros_verbos"))
+    _coletar_donos_casa(donos, bruto.get("casa"))
+    return donos
+
+
 def carregar_vista_verificar(caminho: Path | None = None) -> VistaVerificar:
-    """Lê o bloco `verificar` da vista de alcance em `projecoes/current/vista-alcance.yaml`."""
+    """Lê o bloco `verificar` e o mapa de verbos donos da vista de alcance."""
     arq = caminho or _caminho_vista_padrao()
     try:
         bruto = yaml.safe_load(arq.read_text(encoding="utf-8"))
@@ -88,15 +144,34 @@ def carregar_vista_verificar(caminho: Path | None = None) -> VistaVerificar:
             )
         alcance_por_verbo[verbo] = frozenset(str(c).strip() for c in classes if str(c).strip())
 
+    donos_por_classe = _coletar_donos_da_vista(bruto, verbos_aceitam, alcance_por_verbo)
+
     return VistaVerificar(
         verbos_aceitam=frozenset(verbos_aceitam),
         alcance_por_verbo=alcance_por_verbo,
+        donos_por_classe=donos_por_classe,
     )
 
 
 def classe_da_chave(chave: str) -> str:
     """Extrai a classe de uma chave canônica `<classe>:<slug>`."""
     return chave.split(":", 1)[0].strip()
+
+
+def _localizar_verbo_dono(
+    classe: str,
+    verbo_atual: str,
+    vista: VistaVerificar,
+) -> str | None:
+    for verbo in sorted(vista.verbos_aceitam):
+        if verbo == verbo_atual:
+            continue
+        if classe in vista.alcance_por_verbo.get(verbo, frozenset()):
+            return verbo
+    dono = vista.donos_por_classe.get(classe)
+    if dono and dono != verbo_atual:
+        return dono
+    return None
 
 
 def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
@@ -117,14 +192,24 @@ def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
     for alvo in pedido.alvos:
         classe = classe_da_chave(alvo)
         if "*" not in alcance and classe not in alcance:
+            dono = _localizar_verbo_dono(classe, pedido.verbo, vista)
+            if dono:
+                cura = (
+                    f"o verbo '{pedido.verbo}' não alcança a classe '{classe}'; "
+                    f"o verbo dono dessa classe é '{dono}'"
+                )
+                proximo = f"{dono} verificar {alvo}"
+            else:
+                cura = f"o verbo '{pedido.verbo}' não alcança a classe '{classe}'"
+                proximo = f"{pedido.verbo} verificar <alvo-alcançado>"
             raise Recusa(
                 1,
                 "classe-fora-do-verbo",
                 onde="alvo",
                 recebido=alvo,
                 regra=_REGRA_PORTOES,
-                cura=f"o verbo '{pedido.verbo}' não alcança a classe '{classe}'",
-                proximo=f"{pedido.verbo} verificar <alvo-alcançado>",
+                cura=cura,
+                proximo=proximo,
             )
         if classe not in classes:
             classes.append(classe)

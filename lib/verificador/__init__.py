@@ -29,7 +29,12 @@ from .agregador import (
     formatar_texto,
 )
 from .borda import converter_chamada
-from .casamento import casar_regua, casar_regua_producao_offline
+from .casamento import (
+    casar_regua,
+    casar_regua_construcao_offline,
+    casar_regua_producao_offline,
+    reguas_tem_fallback_construcao,
+)
 from .conteudos import (
     FicharioBanco,
     carregar_alvos,
@@ -48,6 +53,7 @@ from .executores import (
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
     CLASSES_PRODUCAO_HOST,
+    CLASSES_PRODUCAO_OPS,
     REGUA_DECLARADO,
     SERVICO_OLARIA,
     VERSAO_CONTRATO,
@@ -88,6 +94,107 @@ def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO) -> int:
     return recusa.saida
 
 
+def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
+    return (
+        REGUA_DECLARADO in pedido.reguas
+        or (not pedido.reguas and classe_alvo in CLASSES_PRODUCAO_HOST)
+        or (
+            not pedido.reguas
+            and pedido.verbo == "ops"
+            and pedido.substrato in (None, "instancia")
+            and classe_alvo in CLASSES_PRODUCAO_OPS
+        )
+    )
+
+
+def _abrir_fichario_e_casar(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    amb: AmbienteVerificacao,
+    pilha: ExitStack,
+) -> tuple[ReguaCasada, LeitorFichario | None, Retrato | None, Recusa | None]:
+    eh_plano_producao = _eh_candidato_producao(pedido, classe_alvo)
+    tem_fallback_construcao = (
+        not eh_plano_producao
+        and classe_alvo in ("repositorio", "componente")
+        and reguas_tem_fallback_construcao(pedido.reguas)
+    )
+    retrato_aberto: Retrato | None = None
+    erro_banco: Recusa | None = None
+    fichario: LeitorFichario | None = amb.fichario
+
+    if fichario is None and not (eh_plano_producao and amb.fichario_producao is not None):
+        try:
+            retrato_aberto = pilha.enter_context(Retrato(prazo=amb.prazo_s))
+            fichario = FicharioBanco(retrato_aberto)
+        except Recusa as exc:
+            traduzida = traduzir_recusa_retrato(exc)
+            if not eh_plano_producao and not tem_fallback_construcao:
+                raise traduzida from exc
+            erro_banco = traduzida
+
+    if fichario is None:
+        if tem_fallback_construcao:
+            regua_casada, fichario = casar_regua_construcao_offline(pedido, classe_alvo)
+            return regua_casada, fichario, retrato_aberto, erro_banco
+        return casar_regua_producao_offline(pedido, classe_alvo), None, retrato_aberto, erro_banco
+
+    try:
+        regua_casada = casar_regua(pedido, classe_alvo, fichario)
+    except Recusa as exc:
+        if eh_plano_producao and exc.saida in (3, 5):
+            return (
+                casar_regua_producao_offline(pedido, classe_alvo),
+                fichario,
+                retrato_aberto,
+                exc,
+            )
+        if tem_fallback_construcao and exc.saida in (3, 5):
+            regua_casada, fichario_off = casar_regua_construcao_offline(pedido, classe_alvo)
+            return regua_casada, fichario_off, retrato_aberto, erro_banco
+        raise
+
+    return regua_casada, fichario, retrato_aberto, erro_banco
+
+
+def _despachar_construcao(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    regua_casada: ReguaCasada,
+    alvos: Sequence[AlvoVerificado],
+    amb: AmbienteVerificacao,
+) -> VereditoEmitido:
+    if (
+        classe_alvo == "release"
+        and regua_casada.chaves == ("gabarito:cobertura",)
+        and pedido.substrato in (None, "arvore-da-release")
+    ):
+        return executar_promocao_suite(alvos, amb)
+    if regua_casada.forma == "suite":
+        return executar_suite_repositorio(regua_casada, alvos, amb)
+    if regua_casada.forma == "gabarito" and regua_casada.servico == SERVICO_OLARIA:
+        itens = executar_ontologia(regua_casada, alvos, amb)
+        return agregar_vereditos(regua_casada, alvos, itens, amb)
+    if regua_casada.forma == "gabarito":
+        itens = executar_gabarito(regua_casada, alvos, amb)
+        return agregar_vereditos(regua_casada, alvos, itens, amb)
+    if regua_casada.forma == "teste":
+        res = executar_teste(regua_casada, alvos, amb)
+        return (
+            res
+            if isinstance(res, VereditoEmitido)
+            else agregar_vereditos(regua_casada, alvos, res, amb)
+        )
+    raise Recusa(
+        3,
+        "dependencia-sem-resposta",
+        onde="executor",
+        recebido=regua_casada.forma,
+        regra="ato:verificar §Contra que régua e como ocorre o casamento?",
+        cura=f"forma '{regua_casada.forma}' não possui executor nesta story",
+    )
+
+
 def _rodar_fluxo(
     verbo: str,
     argv: Sequence[str],
@@ -99,43 +206,10 @@ def _rodar_fluxo(
     vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
     classe_alvo = conferir_portoes(pedido, vista)
 
-    eh_plano_producao = (
-        REGUA_DECLARADO in pedido.reguas
-        or (classe_alvo in CLASSES_PRODUCAO_HOST and not pedido.reguas)
-        or (
-            pedido.substrato == "instancia"
-            and not pedido.reguas
-            and classe_alvo in ("servico", "stack", "release")
-        )
-    )
-
     with ExitStack() as pilha:
-        retrato_aberto: Retrato | None = None
-        erro_banco: Recusa | None = None
-        fichario: LeitorFichario | None = amb.fichario
-
-        if fichario is None and not (eh_plano_producao and amb.fichario_producao is not None):
-            try:
-                retrato_aberto = pilha.enter_context(Retrato(prazo=amb.prazo_s))
-                fichario = FicharioBanco(retrato_aberto)
-            except Recusa as exc:
-                traduzida = traduzir_recusa_retrato(exc)
-                if not eh_plano_producao:
-                    raise traduzida from exc
-                erro_banco = traduzida
-
-        if fichario is None:
-            regua_casada = casar_regua_producao_offline(pedido, classe_alvo)
-        else:
-            try:
-                regua_casada = casar_regua(pedido, classe_alvo, fichario)
-            except Recusa as exc:
-                if eh_plano_producao and exc.saida in (3, 5):
-                    erro_banco = exc
-                    regua_casada = casar_regua_producao_offline(pedido, classe_alvo)
-                else:
-                    raise
-
+        regua_casada, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar(
+            pedido, classe_alvo, amb, pilha
+        )
         if regua_casada.contra_o_que == "producao":
             veredito = executar_producao(
                 pedido,
@@ -167,37 +241,7 @@ def _rodar_fluxo(
             fichario,
             leitor_arvore=leitor_arvore,
         )
-
-        if (
-            classe_alvo == "release"
-            and regua_casada.chaves == ("gabarito:cobertura",)
-            and pedido.substrato in (None, "arvore-da-release")
-        ):
-            veredito = executar_promocao_suite(alvos, amb)
-        elif regua_casada.forma == "suite":
-            veredito = executar_suite_repositorio(regua_casada, alvos, amb)
-        elif regua_casada.forma == "gabarito" and regua_casada.servico == SERVICO_OLARIA:
-            itens = executar_ontologia(regua_casada, alvos, amb)
-            veredito = agregar_vereditos(regua_casada, alvos, itens, amb)
-        elif regua_casada.forma == "gabarito":
-            itens = executar_gabarito(regua_casada, alvos, amb)
-            veredito = agregar_vereditos(regua_casada, alvos, itens, amb)
-        elif regua_casada.forma == "teste":
-            res = executar_teste(regua_casada, alvos, amb)
-            veredito = (
-                res
-                if isinstance(res, VereditoEmitido)
-                else agregar_vereditos(regua_casada, alvos, res, amb)
-            )
-        else:
-            raise Recusa(
-                3,
-                "dependencia-sem-resposta",
-                onde="executor",
-                recebido=regua_casada.forma,
-                regra="ato:verificar §Contra que régua e como ocorre o casamento?",
-                cura=f"forma '{regua_casada.forma}' não possui executor nesta story",
-            )
+        veredito = _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
     return veredito, pedido.como_json
 
 
@@ -218,7 +262,10 @@ def _bancada_raiz() -> Path | None:
         p = Path(env_b)
         if p.is_dir():
             return p
-    cfg = Path(os.environ.get("PLATAFIRMA_ARQUIVO_BANCADA") or (Path.home() / ".config" / "platafirma" / "bancada"))
+    cfg = Path(
+        os.environ.get("PLATAFIRMA_ARQUIVO_BANCADA")
+        or (Path.home() / ".config" / "platafirma" / "bancada")
+    )
     try:
         linhas = cfg.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -301,7 +348,10 @@ def _achar_revisao_em_release(dir_fam: Path, revisao: str) -> tuple[Path, str] |
         cands = [
             d
             for d in sorted(dir_fam.iterdir())
-            if d.is_dir() and not d.name.startswith(".") and d.name != "current" and d.name.startswith(revisao)
+            if d.is_dir()
+            and not d.name.startswith(".")
+            and d.name != "current"
+            and d.name.startswith(revisao)
         ]
         if len(cands) == 1:
             return cands[0].resolve(), cands[0].name
@@ -328,7 +378,10 @@ def _resolver_revisao_explicita(
             if pilha is None:
                 _TEMPS_ARVORE.append(limpa[0])
             return limpa
-    for esp in (dir_fam / ".repo.git", *((bancada / "base" / f"{repo}.git",) if bancada else ())):
+    for esp in (
+        dir_fam / ".repo.git",
+        *((bancada / "base" / f"{repo}.git",) if bancada else ()),
+    ):
         mat = _materializar_espelho(esp, revisao)
         if mat is not None:
             return mat
@@ -382,19 +435,35 @@ def _leitor_arvore_padrao(
     if classe == "release" and slug:
         return leitor_arvore_release(chave, substrato)
     if classe == "repositorio" and slug:
-        revisao = substrato.removeprefix("revisao:") if substrato and substrato.startswith("revisao:") else None
+        revisao = (
+            substrato.removeprefix("revisao:")
+            if substrato and substrato.startswith("revisao:")
+            else None
+        )
         raiz, versao = _resolver_arvore_repositorio(slug, revisao, pilha=pilha)
         return AlvoVerificado(chave=chave, classe=classe, slug=slug, versao=versao, raiz=raiz)
     if classe == "componente" and slug:
         harness_dir = (os.environ.get("PF_HARNESS_DIR") or "").strip()
         if harness_dir and Path(harness_dir).is_dir():
             raiz = Path(harness_dir).resolve()
-            return AlvoVerificado(chave=chave, classe=classe, slug=slug, versao=_head_git(raiz) or raiz.name, raiz=raiz)
+            return AlvoVerificado(
+                chave=chave,
+                classe=classe,
+                slug=slug,
+                versao=_head_git(raiz) or raiz.name,
+                raiz=raiz,
+            )
         rel_raiz = Path(os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma")
         atual = rel_raiz / "platafirma-harness" / "current"
         if atual.is_dir():
             real = atual.resolve()
-            return AlvoVerificado(chave=chave, classe=classe, slug=slug, versao=real.name, raiz=real)
+            return AlvoVerificado(
+                chave=chave,
+                classe=classe,
+                slug=slug,
+                versao=real.name,
+                raiz=real,
+            )
     return None
 
 

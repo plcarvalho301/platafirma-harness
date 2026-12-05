@@ -1,15 +1,21 @@
 """casamento — seleção da régua e prova de compatibilidade estrutural `alvo × régua` (card #4454)."""
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from cliente_io.recusa import Recusa
 
 from .tipos import (
     CLASSES_PRODUCAO_HOST,
+    CLASSES_PRODUCAO_OPS,
     MOTOR_SUITE_TESTES,
     REGUA_DECLARADO,
     REGUAS_SUITE_CANONICAS,
     SERVICO_EXECUTOR_TESTES,
+    SERVICO_LINT,
     SERVICO_OPS,
+    SLUGS_LINT_DETECTORES_EXTRA,
+    AlvoVerificado,
     LeitorFichario,
     PedidoVerificacao,
     ReguaCasada,
@@ -20,16 +26,59 @@ _REGRA_CASAMENTO = "ato:verificar §Contra que régua e como ocorre o casamento?
 _REGRA_UNIDADE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _CHAVE_COBERTURA = "gabarito:cobertura"
 _CLASSES_PROMOCAO_COBERTURA = frozenset({"stack", "servico"})
-_CLASSES_PRODUCAO = frozenset({"servico", "stack", "release"}) | CLASSES_PRODUCAO_HOST
+_CLASSES_PRODUCAO = CLASSES_PRODUCAO_OPS | CLASSES_PRODUCAO_HOST
 
 REGUA_DECLARADO_CANONICA = ReguaFicha(
     chave=REGUA_DECLARADO,
     forma="gabarito",
-    sobre=("shape:servico", "shape:stack"),
+    sobre=tuple(f"shape:{c}" for c in sorted(_CLASSES_PRODUCAO)),
     contra_o_que="producao",
     garantido_por=SERVICO_OPS,
     versao="1",
 )
+
+
+def regua_fallback_lint_extra(chave: str) -> ReguaFicha | None:
+    """Fallback determinístico para os nove detectores estáticos registrados em `servico:harness:lint`."""
+    if not chave.startswith("gabarito:"):
+        return None
+    slug = chave.removeprefix("gabarito:").strip()
+    base = slug.removeprefix("checklist-")
+    if base not in SLUGS_LINT_DETECTORES_EXTRA:
+        return None
+    return ReguaFicha(
+        chave=chave,
+        forma="gabarito",
+        sobre=("repositorio", "componente"),
+        contra_o_que="construcao",
+        garantido_por=SERVICO_LINT,
+        versao="1",
+    )
+
+
+def reguas_tem_fallback_construcao(chaves: Sequence[str]) -> bool:
+    """Informa se todas as réguas explícitas possuem fallback local no plano construção."""
+    return bool(chaves) and all(
+        c in REGUAS_SUITE_CANONICAS or regua_fallback_lint_extra(c) is not None
+        for c in chaves
+    )
+
+
+class _FicharioConstrucaoOffline:
+    """Leitor mínimo local usado quando o banco está fora e todas as réguas têm fallback local."""
+
+    def ler_regua(self, _chave: str) -> ReguaFicha | None:
+        return None
+
+    def regua_padrao(self, _classe: str) -> str | None:
+        return None
+
+    def ler_alvo(self, _chave: str) -> AlvoVerificado | None:
+        return None
+
+    def linhagem_compativel(self, classe_alvo: str, sobre: Sequence[str]) -> bool:
+        alvo = classe_alvo.removeprefix("shape:").strip()
+        return any(s.removeprefix("shape:").strip() == alvo for s in sobre)
 
 
 def _carregar_reguas(
@@ -40,7 +89,10 @@ def _carregar_reguas(
     chaves = list(pedido.reguas)
     if not chaves:
         padrao = fichario.regua_padrao(classe_alvo)
-        if not padrao and classe_alvo in CLASSES_PRODUCAO_HOST:
+        if not padrao and (
+            classe_alvo in CLASSES_PRODUCAO_HOST
+            or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
+        ):
             padrao = REGUA_DECLARADO
         if not padrao:
             raise Recusa(
@@ -71,6 +123,15 @@ def _carregar_reguas(
         ficha = fichario.ler_regua(chave)
         if ficha is None and chave == REGUA_DECLARADO and classe_alvo in CLASSES_PRODUCAO_HOST:
             ficha = REGUA_DECLARADO_CANONICA
+        if ficha is None:
+            if (
+                chave == REGUA_DECLARADO
+                and pedido.verbo == "ops"
+                and classe_alvo in _CLASSES_PRODUCAO
+            ):
+                ficha = REGUA_DECLARADO_CANONICA
+            else:
+                ficha = regua_fallback_lint_extra(chave)
         if ficha is None:
             raise Recusa(
                 1,
@@ -164,7 +225,7 @@ def _regua_compativel_com_alvo(
         return True
     if regua.contra_o_que == "producao":
         return (
-            (classe_alvo == "release" or classe_alvo in CLASSES_PRODUCAO_HOST)
+            classe_alvo in _CLASSES_PRODUCAO
             and regua.chave == REGUA_DECLARADO
             and any(c in _CLASSES_PRODUCAO for c in classes_sobre)
         )
@@ -262,13 +323,14 @@ def casar_regua_producao_offline(
             proximo=f"{pedido.verbo} verificar instancia {pedido.alvos[0]} --regua declarado",
         )
     if classe_alvo not in _CLASSES_PRODUCAO:
+        classes_txt = ", ".join(sorted(_CLASSES_PRODUCAO))
         raise Recusa(
             2,
             "regua-incompativel",
             onde="regua",
             recebido=f"{classe_alvo} × {REGUA_DECLARADO}",
             regra=_REGRA_CASAMENTO,
-            cura=f"a régua '{REGUA_DECLARADO}' se aplica a servico, stack e release, não a '{classe_alvo}'",
+            cura=f"a régua '{REGUA_DECLARADO}' se aplica às classes de produção ({classes_txt}), não a '{classe_alvo}'",
             proximo=f"busca ler {REGUA_DECLARADO}",
         )
     return ReguaCasada(
@@ -277,6 +339,15 @@ def casar_regua_producao_offline(
         reguas=(REGUA_DECLARADO_CANONICA,),
         contra_o_que="producao",
     )
+
+
+def casar_regua_construcao_offline(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+) -> tuple[ReguaCasada, LeitorFichario]:
+    """Resolve réguas estáticas com fallback local quando `casa-db` está fora."""
+    fichario = _FicharioConstrucaoOffline()
+    return casar_regua(pedido, classe_alvo, fichario), fichario
 
 
 def casar_regua(
