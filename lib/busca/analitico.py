@@ -314,11 +314,11 @@ def _buscar_item_portao(
     )
     if st_ref != HTTP_OK or not isinstance(resolved, Mapping):
         return None
-    item_id = resolved.get("id")
-    if item_id is None:
+    item_ref = resolved.get("chave") or resolved.get("id")
+    if not item_ref:
         return None
     st_item, item = _http_get_json(
-        f"{base}/itens/{urllib.parse.quote(str(item_id), safe='')}?direto=1",
+        f"{base}/itens/{urllib.parse.quote(str(item_ref), safe='')}?direto=1",
         headers,
         prazo=PRAZO_PORTAO_HTTP_S,
     )
@@ -883,7 +883,9 @@ def _renderizar_manifesto_texto(alvo: AlvoAnalitico, dados: Mapping[str, Any]) -
         ("expires_at", dados.get("expires_at") or manifesto.get("expires_at")),
     )
     linhas = [f"chave: {alvo.chave}"]
-    receita = f"{manifesto.get('slug') or ''} ({manifesto.get('ato') or ''})".strip(" ()")
+    slug_r = str(manifesto.get("slug") or "").strip()
+    ato_r = str(manifesto.get("ato") or "").strip()
+    receita = f"{slug_r} ({ato_r})" if slug_r and ato_r else (slug_r or ato_r)
     if receita:
         linhas.append(f"receita: {receita}")
     linhas.extend(f"{rot}: {val}" for rot, val in campos if val is not None and str(val))
@@ -1197,7 +1199,8 @@ def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: Text
         ped.alvo.chave,
         etapa="resolver referência do card",
     )
-    if not isinstance(resolved, Mapping) or resolved.get("id") is None:
+    item_ref = resolved.get("chave") or resolved.get("id") if isinstance(resolved, Mapping) else None
+    if not item_ref:
         raise Recusa(
             SAIDA_QUEBRA,
             "dependencia-indisponivel",
@@ -1208,7 +1211,7 @@ def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: Text
             proximo="ops listar instancia",
         )
 
-    item_id = urllib.parse.quote(str(resolved["id"]), safe="")
+    item_id = urllib.parse.quote(str(item_ref), safe="")
     item = _obter_json_rastreador(
         f"{base}/itens/{item_id}?direto=1",
         headers,
