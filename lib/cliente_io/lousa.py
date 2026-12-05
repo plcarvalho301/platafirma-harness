@@ -106,6 +106,7 @@ _RE_TRABALHO_RASCUNHO = re.compile(r"^(?:card:[0-9]+|(?:turno|sessao):[A-Za-z0-9
 _RE_TRABALHO_SOLTO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _CAMPOS_MIN_CABECALHO = 3
 _ARGS_GRAVAR_SESSAO = 3
+_SCAN_RESP_LEN = 2
 _RE_ISO_VALIDO = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 ESTADOS_TERMINAIS = frozenset(
     {
@@ -161,6 +162,7 @@ _TIPO_ESPERADO_POR_COMANDO: dict[str, str] = {
     "DECR": "string",
     "HGET": "hash",
     "HSET": "hash",
+    "HSETNX": "hash",
     "HGETALL": "hash",
     "HDEL": "hash",
     "HEXISTS": "hash",
@@ -1641,26 +1643,27 @@ def _parsear_itens_json(valores: Iterable[Any], situacao: str | None) -> list[It
     return _ordenar_itens(itens)
 
 
-class Lousa:
-    def __init__(
-        self,
-        host: str | None = None,
-        porta: int | None = None,
-        espera_s: float = 2.0,
-        *,
-        senha: str | None = None,
-        instancia_dir: Path | None = None,
-    ) -> None:
-        self.host = host or os.environ.get("MEM_REDIS_HOST", "127.0.0.1")
-        self.porta = int(porta or os.environ.get("MEM_REDIS_PORT", "6380"))
-        self.espera_s = espera_s
-        self._senha = senha
-        self._instancia_dir = instancia_dir
+class _ConexaoValkey:
+    """Transporte RESP2 stdlib puro compartilhado entre Valkey da cadeira e da sessão."""
+
+    host: str
+    porta: int
+    espera_s: float
 
     def _obter_senha(self) -> str:
-        if self._senha is not None:
-            return self._senha
-        return _ler_senha_msg_mem_stdlib(self._instancia_dir, self.host, self.porta)
+        return ""
+
+    @staticmethod
+    def _codificar_comando(comando: tuple[object, ...]) -> bytes:
+        partes = [str(p).encode("utf-8") for p in comando]
+        return b"*%d\r\n" % len(partes) + b"".join(b"$%d\r\n%s\r\n" % (len(p), p) for p in partes)
+
+    def _enviar_no_socket(self, sock: socket.socket, leitor: BinaryIO, comando: tuple[object, ...]) -> Any:
+        sock.sendall(self._codificar_comando(comando))
+        try:
+            return _ler_resp2(leitor)
+        except ValueError as erro:
+            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {erro}") from None
 
     def _consultar_tipo_chave(self, chave_alvo: str) -> str:
         if not chave_alvo:
@@ -1716,6 +1719,339 @@ class Lousa:
         if wrongtype is not None:
             raise self._construir_tipo_incompativel(wrongtype[0], wrongtype[1])
         return respostas[1:] if senha else respostas
+
+    def _executar_transacao_hash(
+        self,
+        chave_hash: str,
+        campo: str,
+        transformar: Callable[[Any], tuple[Any, list[tuple[object, ...]]]],
+        ao_conflito: Callable[[Any, Any], ConflitoDeVersao],
+    ) -> Any:
+        senha = self._obter_senha()
+        try:
+            with (
+                socket.create_connection((self.host, self.porta), timeout=self.espera_s) as sock,
+                sock.makefile("rb") as leitor,
+            ):
+                if senha:
+                    self._enviar_no_socket(sock, leitor, ("AUTH", "default", senha))
+                self._enviar_no_socket(sock, leitor, ("WATCH", chave_hash))
+                bruto = self._enviar_no_socket(sock, leitor, ("HGET", chave_hash, campo))
+                try:
+                    resultado, comandos = transformar(bruto)
+                except Exception:
+                    self._enviar_no_socket(sock, leitor, ("UNWATCH",))
+                    raise
+                if not comandos:
+                    self._enviar_no_socket(sock, leitor, ("UNWATCH",))
+                    return resultado
+                self._enviar_no_socket(sock, leitor, ("MULTI",))
+                for cmd in comandos:
+                    self._enviar_no_socket(sock, leitor, cmd)
+                exec_resp = self._enviar_no_socket(sock, leitor, ("EXEC",))
+                if exec_resp is None:
+                    bruto_pos = self._enviar_no_socket(sock, leitor, ("HGET", chave_hash, campo))
+                    raise ao_conflito(bruto, bruto_pos)
+                return resultado
+        except _ErroRESP2 as erro:
+            texto = str(erro)
+            if texto.startswith("WRONGTYPE"):
+                raise self._construir_tipo_incompativel("HGET", chave_hash) from None
+            msg = texto.replace(senha, "[redigido]") if senha else texto
+            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
+        except OSError as erro:
+            msg = str(erro).replace(senha, "[redigido]") if senha else str(erro)
+            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
+
+    def ping(self) -> bool:
+        """Confirma conectividade com a instância Valkey alvo."""
+        self._manda([("PING",)])
+        return True
+
+    def _tipo_chave(self, chave_alvo: str) -> str:
+        tipo = self._manda([("TYPE", chave_alvo)])[0]
+        return str(tipo).strip() or "none"
+
+    def _scan_chaves(self, padrao: str, *, contagem: int = 200) -> list[str]:
+        cursor = "0"
+        encontradas: set[str] = set()
+        while True:
+            resp = self._manda([("SCAN", cursor, "MATCH", padrao, "COUNT", str(contagem))])[0]
+            if not isinstance(resp, list) or len(resp) < _SCAN_RESP_LEN:
+                raise Fora(f"memória de trabalho em {self.host}:{self.porta}: resposta SCAN inválida")
+            cursor = str(resp[0])
+            lote = resp[1] if isinstance(resp[1], list) else []
+            for ch in lote:
+                if ch:
+                    encontradas.add(str(ch))
+            if cursor == "0":
+                break
+        return sorted(encontradas)
+
+    def _ler_hash_bruto(self, chave_alvo: str) -> dict[str, str]:
+        plano = self._manda([("HGETALL", chave_alvo)])[0] or []
+        return {str(k): str(v) for k, v in zip(plano[0::2], plano[1::2], strict=False)}
+
+    def _ler_set_bruto(self, chave_alvo: str) -> set[str]:
+        membros = self._manda([("SMEMBERS", chave_alvo)])[0] or []
+        return {str(m) for m in membros if m is not None}
+
+
+class _OperacoesTrabalhoRascunho:
+    """Operações de trabalho e rascunhos sobre o Valkey da cadeira devolvido por `_alvo_cadeira`."""
+
+    def _alvo_cadeira(self) -> _ConexaoValkey:
+        raise NotImplementedError
+
+    @staticmethod
+    def _decodificar_item(chave_item: str, bruto: Any) -> ItemDeTrabalho | None:
+        if not bruto:
+            return None
+        try:
+            dado = json.loads(bruto) if isinstance(bruto, str) else bruto
+        except ValueError as erro:
+            raise Fora(f"item {chave_item} ilegível na lousa: {erro}") from None
+        return ItemDeTrabalho.de_dict(dado) if isinstance(dado, Mapping) else None
+
+    @staticmethod
+    def _decodificar_rascunho(bruto: Any) -> RascunhoDeTrabalho | None:
+        if not bruto:
+            return None
+        try:
+            dado = json.loads(bruto) if isinstance(bruto, str) else bruto
+        except ValueError as erro:
+            raise Fora(f"rascunho ilegível na lousa: {erro}") from None
+        return RascunhoDeTrabalho.de_dict(dado) if isinstance(dado, Mapping) else None
+
+    def _executar_transacao_trabalho(
+        self,
+        cadeira: str,
+        chave_item: str,
+        transformar: Callable[[ItemDeTrabalho | None], tuple[Any, ItemDeTrabalho]],
+    ) -> Any:
+        chave_hash = chave_trabalho(cadeira)
+
+        def _passo(bruto: Any) -> tuple[Any, list[tuple[object, ...]]]:
+            atual = self._decodificar_item(chave_item, bruto)
+            resultado, item_final = transformar(atual)
+            carga = json.dumps(item_final.como_dict(), ensure_ascii=False)
+            return resultado, [("HSET", chave_hash, chave_item, carga)]
+
+        def _conflito(bruto: Any, bruto_pos: Any) -> ConflitoDeVersao:
+            atual = self._decodificar_item(chave_item, bruto)
+            atual_pos = self._decodificar_item(chave_item, bruto_pos)
+            return ConflitoDeVersao(
+                cadeira,
+                chave_item,
+                versao_atual=str(atual_pos.versao) if atual_pos else None,
+                versao_informada=str(atual.versao) if atual else None,
+            )
+
+        return self._alvo_cadeira()._executar_transacao_hash(chave_hash, chave_item, _passo, _conflito)
+
+    def gravar_trabalho(
+        self,
+        cadeira: str,
+        item: ItemDeTrabalho,
+        *,
+        versao_esperada: int | str | None = None,
+    ) -> ItemDeTrabalho:
+        """Grava ou atualiza item de trabalho na lousa da cadeira com versão otimista."""
+
+        def _passo(atual: ItemDeTrabalho | None) -> tuple[ItemDeTrabalho, ItemDeTrabalho]:
+            gravado = _aplicar_escrita_trabalho(atual, cadeira, item, versao_esperada=versao_esperada)
+            return gravado, gravado
+
+        return self._executar_transacao_trabalho(cadeira, item.chave, _passo)
+
+    def registrar_afirmacao(
+        self,
+        cadeira: str,
+        chave_item: str,
+        afirmacao: AfirmacaoDeTrabalho | Mapping[str, Any],
+        **opcoes: Any,
+    ) -> tuple[ItemDeTrabalho, AfirmacaoDeTrabalho]:
+        """Registra afirmação, revisão ou retratação sobre um item de trabalho."""
+
+        def _passo(atual: ItemDeTrabalho | None) -> tuple[tuple[ItemDeTrabalho, AfirmacaoDeTrabalho], ItemDeTrabalho]:
+            novo_item, nova_af = _aplicar_registro_afirmacao(atual, cadeira, chave_item, afirmacao, opcoes)
+            return (novo_item, nova_af), novo_item
+
+        return self._executar_transacao_trabalho(cadeira, chave_item, _passo)
+
+    def ler_trabalho(self, cadeira: str, chave_item: str) -> ItemDeTrabalho | None:
+        """Lê um item de trabalho pela chave no Valkey da cadeira."""
+        bruto = self._alvo_cadeira()._manda([("HGET", chave_trabalho(cadeira), chave_item)])[0]
+        return self._decodificar_item(chave_item, bruto)
+
+    def listar_trabalhos(self, cadeira: str, situacao: str | None = None) -> list[ItemDeTrabalho]:
+        """Lista itens de trabalho da cadeira, opcionalmente filtrados por situação."""
+        plano = self._alvo_cadeira()._manda([("HGETALL", chave_trabalho(cadeira))])[0] or []
+        bruto = dict(zip(plano[0::2], plano[1::2], strict=False))
+        return _parsear_itens_json(bruto.values(), situacao)
+
+    def apagar_trabalho(self, cadeira: str, chave_item: str) -> bool:
+        """Remove um item de trabalho do Valkey da cadeira."""
+        removidos = self._alvo_cadeira()._manda([("HDEL", chave_trabalho(cadeira), chave_item)])[0]
+        return bool(removidos)
+
+    def _executar_transacao_rascunho(
+        self,
+        chave_hash: str,
+        nome: str,
+        transformar: Callable[[RascunhoDeTrabalho | None], tuple[Any, list[tuple[object, ...]]]],
+    ) -> Any:
+        def _passo(bruto: Any) -> tuple[Any, list[tuple[object, ...]]]:
+            atual = self._decodificar_rascunho(bruto)
+            return transformar(atual)
+
+        def _conflito(bruto: Any, bruto_pos: Any) -> ConflitoDeVersao:
+            atual = self._decodificar_rascunho(bruto)
+            atual_pos = self._decodificar_rascunho(bruto_pos)
+            return ConflitoDeVersao(
+                chave_hash.removeprefix("lousa:rascunho:"),
+                nome,
+                versao_atual=atual_pos.versao if atual_pos else None,
+                versao_informada=atual.versao if atual else None,
+            )
+
+        return self._alvo_cadeira()._executar_transacao_hash(chave_hash, nome, _passo, _conflito)
+
+    def gravar_rascunho(
+        self,
+        trabalho: str,
+        nome: str,
+        conteudo: str,
+        **meta: Any,
+    ) -> ResultadoGravacaoRascunho:
+        """Grava ou atualiza rascunho de trabalho no Valkey da cadeira com controle otimista."""
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        chave_hash = chave_rascunhos_trabalho(trab_norm)
+
+        def _passo(atual: RascunhoDeTrabalho | None) -> tuple[ResultadoGravacaoRascunho, list[tuple[object, ...]]]:
+            res = _aplicar_escrita_rascunho(atual, trab_norm, nome_norm, conteudo, meta)
+            if res.ja_gravado:
+                return res, []
+            carga = json.dumps(res.rascunho.como_dict(incluir_conteudo=True, incluir_pedidos=True), ensure_ascii=False)
+            return res, [
+                ("HSET", chave_hash, nome_norm, carga),
+                ("SADD", CHAVE_RASCUNHOS_TRABALHOS, trab_norm),
+            ]
+
+        return self._executar_transacao_rascunho(chave_hash, nome_norm, _passo)
+
+    def ler_rascunho(self, trabalho: str, nome: str) -> RascunhoDeTrabalho | None:
+        """Lê um rascunho de trabalho pelo par trabalho/nome no Valkey da cadeira."""
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        bruto = self._alvo_cadeira()._manda([("HGET", chave_rascunhos_trabalho(trab_norm), nome_norm)])[0]
+        return self._decodificar_rascunho(bruto)
+
+    def listar_rascunhos(self, trabalho: str | None = None) -> list[RascunhoDeTrabalho]:
+        """Lista rascunhos de um trabalho ou de todos os trabalhos registrados."""
+        alvo = self._alvo_cadeira()
+        if trabalho is not None:
+            trabalhos = [normalizar_trabalho_rascunho(trabalho)]
+        else:
+            membros = alvo._manda([("SMEMBERS", CHAVE_RASCUNHOS_TRABALHOS)])[0] or []
+            trabalhos = sorted(str(m) for m in membros if m)
+        if not trabalhos:
+            return []
+        respostas = alvo._manda([("HGETALL", chave_rascunhos_trabalho(t)) for t in trabalhos])
+        itens: list[RascunhoDeTrabalho] = []
+        for plano in respostas:
+            if not plano:
+                continue
+            bruto = dict(zip(plano[0::2], plano[1::2], strict=False))
+            for val in bruto.values():
+                rasc = self._decodificar_rascunho(val)
+                if rasc is not None:
+                    itens.append(rasc)
+        return _ordenar_rascunhos(itens)
+
+    def apagar_rascunho(self, trabalho: str, nome: str, *, versao: str) -> bool:
+        """Apaga um rascunho conferindo a versão otimista informada."""
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        nome_norm = validar_nome_rascunho(nome)
+        chave_hash = chave_rascunhos_trabalho(trab_norm)
+        versao_limpa = (versao or "").strip()
+
+        def _passo(atual: RascunhoDeTrabalho | None) -> tuple[bool, list[tuple[object, ...]]]:
+            if atual is None:
+                raise RascunhoInexistente(trab_norm, nome_norm)
+            if not versao_limpa or versao_limpa != atual.versao:
+                raise ConflitoDeVersao(
+                    trab_norm, nome_norm, versao_atual=atual.versao, versao_informada=versao_limpa or None
+                )
+            return True, [("HDEL", chave_hash, nome_norm)]
+
+        removido = bool(self._executar_transacao_rascunho(chave_hash, nome_norm, _passo))
+        if removido:
+            alvo = self._alvo_cadeira()
+            restantes = alvo._manda([("HLEN", chave_hash)])[0]
+            if not restantes:
+                alvo._manda([("SREM", CHAVE_RASCUNHOS_TRABALHOS, trab_norm)])
+        return removido
+
+    def apagar_rascunhos_trabalho(self, trabalho: str) -> int:
+        """Apaga todos os rascunhos vinculados a um trabalho e devolve a contagem removida."""
+        trab_norm = normalizar_trabalho_rascunho(trabalho)
+        chave_hash = chave_rascunhos_trabalho(trab_norm)
+        alvo = self._alvo_cadeira()
+        qtd = int(alvo._manda([("HLEN", chave_hash)])[0] or 0)
+        alvo._manda([("DEL", chave_hash), ("SREM", CHAVE_RASCUNHOS_TRABALHOS, trab_norm)])
+        return qtd
+
+
+class LousaCadeira(_ConexaoValkey, _OperacoesTrabalhoRascunho):
+    """Cliente dedicado do Valkey da cadeira (motor-msg) para itens de trabalho e rascunhos.
+
+    Opera sobre `lousa:trabalho:{<cadeira>}`, `lousa:rascunho:<trabalho>` e
+    `lousa:rascunhos:trabalhos` em `FILA_REDIS_HOST:FILA_REDIS_PORT` (padrão 127.0.0.1:6379),
+    sem ler `MEM_REDIS_*` nem `motor/MSG_MEM_SENHA` e sem expor métodos de sessão.
+    """
+
+    def __init__(
+        self,
+        host: str | None = None,
+        porta: int | None = None,
+        espera_s: float = 2.0,
+    ) -> None:
+        self.host = host or os.environ.get("FILA_REDIS_HOST", "127.0.0.1")
+        self.porta = int(porta or os.environ.get("FILA_REDIS_PORT", "6379"))
+        self.espera_s = espera_s
+
+    def _alvo_cadeira(self) -> _ConexaoValkey:
+        return self
+
+
+class Lousa(_ConexaoValkey, _OperacoesTrabalhoRascunho):
+    """Cliente do estado de sessão na porta 6380 que delega trabalho e rascunhos a LousaCadeira."""
+
+    def __init__(
+        self,
+        host: str | None = None,
+        porta: int | None = None,
+        espera_s: float = 2.0,
+        *,
+        senha: str | None = None,
+        instancia_dir: Path | None = None,
+    ) -> None:
+        self.host = host or os.environ.get("MEM_REDIS_HOST", "127.0.0.1")
+        self.porta = int(porta or os.environ.get("MEM_REDIS_PORT", "6380"))
+        self.espera_s = espera_s
+        self._senha = senha
+        self._instancia_dir = instancia_dir
+        self._cadeira = LousaCadeira(espera_s=espera_s)
+
+    def _alvo_cadeira(self) -> _ConexaoValkey:
+        return self._cadeira
+
+    def _obter_senha(self) -> str:
+        if self._senha is not None:
+            return self._senha
+        return _ler_senha_msg_mem_stdlib(self._instancia_dir, self.host, self.porta)
 
     def _ler_hash_ou_json(self, chave_alvo: str, *, como_secao: bool = False) -> dict[str, Any]:
         try:
@@ -1975,245 +2311,7 @@ class Lousa:
         if sessao_id and campo:
             self._gravar_sessao_base(sessao_id, {campo: str(valor)}, prazo_s=PRAZO_SESSAO_S)
 
-    @staticmethod
-    def _decodificar_item(chave_item: str, bruto: Any) -> ItemDeTrabalho | None:
-        if not bruto:
-            return None
-        try:
-            dado = json.loads(bruto) if isinstance(bruto, str) else bruto
-        except ValueError as erro:
-            raise Fora(f"item {chave_item} ilegível na lousa: {erro}") from None
-        return ItemDeTrabalho.de_dict(dado) if isinstance(dado, Mapping) else None
 
-    def _executar_transacao_hash(
-        self,
-        chave_hash: str,
-        campo: str,
-        transformar: Callable[[Any], tuple[Any, list[tuple[object, ...]]]],
-        ao_conflito: Callable[[Any, Any], ConflitoDeVersao],
-    ) -> Any:
-        senha = self._obter_senha()
-        try:
-            with (
-                socket.create_connection((self.host, self.porta), timeout=self.espera_s) as sock,
-                sock.makefile("rb") as leitor,
-            ):
-                if senha:
-                    self._enviar_no_socket(sock, leitor, ("AUTH", "default", senha))
-                self._enviar_no_socket(sock, leitor, ("WATCH", chave_hash))
-                bruto = self._enviar_no_socket(sock, leitor, ("HGET", chave_hash, campo))
-                try:
-                    resultado, comandos = transformar(bruto)
-                except Exception:
-                    self._enviar_no_socket(sock, leitor, ("UNWATCH",))
-                    raise
-                if not comandos:
-                    self._enviar_no_socket(sock, leitor, ("UNWATCH",))
-                    return resultado
-                self._enviar_no_socket(sock, leitor, ("MULTI",))
-                for cmd in comandos:
-                    self._enviar_no_socket(sock, leitor, cmd)
-                exec_resp = self._enviar_no_socket(sock, leitor, ("EXEC",))
-                if exec_resp is None:
-                    bruto_pos = self._enviar_no_socket(sock, leitor, ("HGET", chave_hash, campo))
-                    raise ao_conflito(bruto, bruto_pos)
-                return resultado
-        except _ErroRESP2 as erro:
-            texto = str(erro)
-            if texto.startswith("WRONGTYPE"):
-                raise self._construir_tipo_incompativel("HGET", chave_hash) from None
-            msg = texto.replace(senha, "[redigido]") if senha else texto
-            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
-        except OSError as erro:
-            msg = str(erro).replace(senha, "[redigido]") if senha else str(erro)
-            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {msg}") from None
-
-    def _executar_transacao_trabalho(
-        self,
-        cadeira: str,
-        chave_item: str,
-        transformar: Callable[[ItemDeTrabalho | None], tuple[Any, ItemDeTrabalho]],
-    ) -> Any:
-        chave_hash = chave_trabalho(cadeira)
-
-        def _passo(bruto: Any) -> tuple[Any, list[tuple[object, ...]]]:
-            atual = self._decodificar_item(chave_item, bruto)
-            resultado, item_final = transformar(atual)
-            carga = json.dumps(item_final.como_dict(), ensure_ascii=False)
-            return resultado, [("HSET", chave_hash, chave_item, carga)]
-
-        def _conflito(bruto: Any, bruto_pos: Any) -> ConflitoDeVersao:
-            atual = self._decodificar_item(chave_item, bruto)
-            atual_pos = self._decodificar_item(chave_item, bruto_pos)
-            return ConflitoDeVersao(
-                cadeira,
-                chave_item,
-                versao_atual=str(atual_pos.versao) if atual_pos else None,
-                versao_informada=str(atual.versao) if atual else None,
-            )
-
-        return self._executar_transacao_hash(chave_hash, chave_item, _passo, _conflito)
-
-    def gravar_trabalho(
-        self,
-        cadeira: str,
-        item: ItemDeTrabalho,
-        *,
-        versao_esperada: int | str | None = None,
-    ) -> ItemDeTrabalho:
-        def _passo(atual: ItemDeTrabalho | None) -> tuple[ItemDeTrabalho, ItemDeTrabalho]:
-            gravado = _aplicar_escrita_trabalho(atual, cadeira, item, versao_esperada=versao_esperada)
-            return gravado, gravado
-
-        return self._executar_transacao_trabalho(cadeira, item.chave, _passo)
-
-    def registrar_afirmacao(
-        self,
-        cadeira: str,
-        chave_item: str,
-        afirmacao: AfirmacaoDeTrabalho | Mapping[str, Any],
-        **opcoes: Any,
-    ) -> tuple[ItemDeTrabalho, AfirmacaoDeTrabalho]:
-        def _passo(atual: ItemDeTrabalho | None) -> tuple[tuple[ItemDeTrabalho, AfirmacaoDeTrabalho], ItemDeTrabalho]:
-            novo_item, nova_af = _aplicar_registro_afirmacao(atual, cadeira, chave_item, afirmacao, opcoes)
-            return (novo_item, nova_af), novo_item
-
-        return self._executar_transacao_trabalho(cadeira, chave_item, _passo)
-
-    def ler_trabalho(self, cadeira: str, chave_item: str) -> ItemDeTrabalho | None:
-        bruto = self._manda([("HGET", chave_trabalho(cadeira), chave_item)])[0]
-        return self._decodificar_item(chave_item, bruto)
-
-    def listar_trabalhos(self, cadeira: str, situacao: str | None = None) -> list[ItemDeTrabalho]:
-        plano = self._manda([("HGETALL", chave_trabalho(cadeira))])[0] or []
-        bruto = dict(zip(plano[0::2], plano[1::2], strict=False))
-        return _parsear_itens_json(bruto.values(), situacao)
-
-    def apagar_trabalho(self, cadeira: str, chave_item: str) -> bool:
-        removidos = self._manda([("HDEL", chave_trabalho(cadeira), chave_item)])[0]
-        return bool(removidos)
-
-    @staticmethod
-    def _codificar_comando(comando: tuple[object, ...]) -> bytes:
-        partes = [str(p).encode("utf-8") for p in comando]
-        return b"*%d\r\n" % len(partes) + b"".join(b"$%d\r\n%s\r\n" % (len(p), p) for p in partes)
-
-    def _enviar_no_socket(self, sock: socket.socket, leitor: BinaryIO, comando: tuple[object, ...]) -> Any:
-        sock.sendall(self._codificar_comando(comando))
-        try:
-            return _ler_resp2(leitor)
-        except ValueError as erro:
-            raise Fora(f"memória de trabalho em {self.host}:{self.porta}: {erro}") from None
-
-    def _executar_transacao_rascunho(
-        self,
-        chave_hash: str,
-        nome: str,
-        transformar: Callable[[RascunhoDeTrabalho | None], tuple[Any, list[tuple[object, ...]]]],
-    ) -> Any:
-        def _passo(bruto: Any) -> tuple[Any, list[tuple[object, ...]]]:
-            atual = self._decodificar_rascunho(bruto)
-            return transformar(atual)
-
-        def _conflito(bruto: Any, bruto_pos: Any) -> ConflitoDeVersao:
-            atual = self._decodificar_rascunho(bruto)
-            atual_pos = self._decodificar_rascunho(bruto_pos)
-            return ConflitoDeVersao(
-                chave_hash.removeprefix("lousa:rascunho:"),
-                nome,
-                versao_atual=atual_pos.versao if atual_pos else None,
-                versao_informada=atual.versao if atual else None,
-            )
-
-        return self._executar_transacao_hash(chave_hash, nome, _passo, _conflito)
-
-    @staticmethod
-    def _decodificar_rascunho(bruto: Any) -> RascunhoDeTrabalho | None:
-        if not bruto:
-            return None
-        try:
-            dado = json.loads(bruto) if isinstance(bruto, str) else bruto
-        except ValueError as erro:
-            raise Fora(f"rascunho ilegível na lousa: {erro}") from None
-        return RascunhoDeTrabalho.de_dict(dado) if isinstance(dado, Mapping) else None
-
-    def gravar_rascunho(
-        self,
-        trabalho: str,
-        nome: str,
-        conteudo: str,
-        **meta: Any,
-    ) -> ResultadoGravacaoRascunho:
-        trab_norm = normalizar_trabalho_rascunho(trabalho)
-        nome_norm = validar_nome_rascunho(nome)
-        chave_hash = chave_rascunhos_trabalho(trab_norm)
-
-        def _passo(atual: RascunhoDeTrabalho | None) -> tuple[ResultadoGravacaoRascunho, list[tuple[object, ...]]]:
-            res = _aplicar_escrita_rascunho(atual, trab_norm, nome_norm, conteudo, meta)
-            if res.ja_gravado:
-                return res, []
-            carga = json.dumps(res.rascunho.como_dict(incluir_conteudo=True, incluir_pedidos=True), ensure_ascii=False)
-            return res, [
-                ("HSET", chave_hash, nome_norm, carga),
-                ("SADD", CHAVE_RASCUNHOS_TRABALHOS, trab_norm),
-            ]
-
-        return self._executar_transacao_rascunho(chave_hash, nome_norm, _passo)
-
-    def ler_rascunho(self, trabalho: str, nome: str) -> RascunhoDeTrabalho | None:
-        trab_norm = normalizar_trabalho_rascunho(trabalho)
-        nome_norm = validar_nome_rascunho(nome)
-        bruto = self._manda([("HGET", chave_rascunhos_trabalho(trab_norm), nome_norm)])[0]
-        return self._decodificar_rascunho(bruto)
-
-    def listar_rascunhos(self, trabalho: str | None = None) -> list[RascunhoDeTrabalho]:
-        if trabalho is not None:
-            trabalhos = [normalizar_trabalho_rascunho(trabalho)]
-        else:
-            membros = self._manda([("SMEMBERS", CHAVE_RASCUNHOS_TRABALHOS)])[0] or []
-            trabalhos = sorted(str(m) for m in membros if m)
-        if not trabalhos:
-            return []
-        respostas = self._manda([("HGETALL", chave_rascunhos_trabalho(t)) for t in trabalhos])
-        itens: list[RascunhoDeTrabalho] = []
-        for plano in respostas:
-            if not plano:
-                continue
-            bruto = dict(zip(plano[0::2], plano[1::2], strict=False))
-            for val in bruto.values():
-                rasc = self._decodificar_rascunho(val)
-                if rasc is not None:
-                    itens.append(rasc)
-        return _ordenar_rascunhos(itens)
-
-    def apagar_rascunho(self, trabalho: str, nome: str, *, versao: str) -> bool:
-        trab_norm = normalizar_trabalho_rascunho(trabalho)
-        nome_norm = validar_nome_rascunho(nome)
-        chave_hash = chave_rascunhos_trabalho(trab_norm)
-        versao_limpa = (versao or "").strip()
-
-        def _passo(atual: RascunhoDeTrabalho | None) -> tuple[bool, list[tuple[object, ...]]]:
-            if atual is None:
-                raise RascunhoInexistente(trab_norm, nome_norm)
-            if not versao_limpa or versao_limpa != atual.versao:
-                raise ConflitoDeVersao(
-                    trab_norm, nome_norm, versao_atual=atual.versao, versao_informada=versao_limpa or None
-                )
-            return True, [("HDEL", chave_hash, nome_norm)]
-
-        removido = bool(self._executar_transacao_rascunho(chave_hash, nome_norm, _passo))
-        if removido:
-            restantes = self._manda([("HLEN", chave_hash)])[0]
-            if not restantes:
-                self._manda([("SREM", CHAVE_RASCUNHOS_TRABALHOS, trab_norm)])
-        return removido
-
-    def apagar_rascunhos_trabalho(self, trabalho: str) -> int:
-        trab_norm = normalizar_trabalho_rascunho(trabalho)
-        chave_hash = chave_rascunhos_trabalho(trab_norm)
-        qtd = int(self._manda([("HLEN", chave_hash)])[0] or 0)
-        self._manda([("DEL", chave_hash), ("SREM", CHAVE_RASCUNHOS_TRABALHOS, trab_norm)])
-        return qtd
 
 
 def _sessao_presente_no_estado(dado: Mapping[str, Any], sessao_id: str) -> bool:
@@ -2718,7 +2816,14 @@ class LousaFixtura(_LousaSobreEstado):
                 fcntl.flock(lk.fileno(), fcntl.LOCK_UN)
 
 
+def lousa_da_cadeira() -> LousaCadeira | LousaFixtura:
+    """Devolve o cliente do Valkey da cadeira (motor-msg) ou a fixtura de teste quando configurada."""
+    fixtura = (os.environ.get("PF_VALKEY_FIXTURE") or "").strip()
+    return LousaFixtura(fixtura) if fixtura else LousaCadeira()
+
+
 def lousa_do_ambiente() -> Lousa | LousaFixtura:
+    """Devolve o cliente de sessão (6380) com delegação de lousa para a cadeira (6379) ou a fixtura."""
     fixtura = (os.environ.get("PF_VALKEY_FIXTURE") or "").strip()
     return LousaFixtura(fixtura) if fixtura else Lousa()
 
@@ -2970,7 +3075,267 @@ def sanear_rascunhos_abertos(
     return [item for item in itens if item.trabalho not in trabalhos_fechados]
 
 
+_PREFIXOS_MIGRACAO_LOUSA = ("lousa:trabalho:", "lousa:rascunho:")
+_PADROES_SCAN_MIGRACAO = ("lousa:trabalho:*", "lousa:rascunho:*", CHAVE_RASCUNHOS_TRABALHOS)
+
+
+@dataclass(frozen=True)
+class ResultadoMigracaoLousa:
+    """Resumo da cópia aditiva e conferência das chaves vivas da lousa entre 6380 e 6379."""
+
+    conferido: bool
+    somente_conferir: bool
+    origem: str
+    destino: str
+    chaves_origem: int
+    campos_origem: int
+    campos_copiados: int
+    chaves: tuple[str, ...] = ()
+    divergencias: tuple[dict[str, Any], ...] = ()
+
+    def como_dict(self) -> dict[str, Any]:
+        """Serializa o resultado da migração conferida como dicionário JSON."""
+        return {
+            "conferido": self.conferido,
+            "somente_conferir": self.somente_conferir,
+            "origem": self.origem,
+            "destino": self.destino,
+            "chaves_origem": self.chaves_origem,
+            "campos_origem": self.campos_origem,
+            "campos_copiados": self.campos_copiados,
+            "chaves": list(self.chaves),
+            "divergencias": [dict(d) for d in self.divergencias],
+        }
+
+
+def _chave_elegivel_migracao(chave_alvo: str) -> bool:
+    return chave_alvo == CHAVE_RASCUNHOS_TRABALHOS or chave_alvo.startswith(_PREFIXOS_MIGRACAO_LOUSA)
+
+
+def _tipo_esperado_migracao(chave_alvo: str) -> str:
+    return "set" if chave_alvo == CHAVE_RASCUNHOS_TRABALHOS else "hash"
+
+
+def _sha256_texto(texto: str) -> str:
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+
+def _copiar_chave_lousa(
+    origem: _ConexaoValkey,
+    destino: _ConexaoValkey,
+    chave_alvo: str,
+    tipo_esperado: str,
+) -> int:
+    tipo_orig = origem._tipo_chave(chave_alvo)
+    tipo_dest = destino._tipo_chave(chave_alvo)
+    if tipo_orig != tipo_esperado or (tipo_dest != "none" and tipo_dest != tipo_esperado):
+        return 0
+    if tipo_esperado == "hash":
+        orig_map = origem._ler_hash_bruto(chave_alvo)
+        dest_map = destino._ler_hash_bruto(chave_alvo) if tipo_dest == "hash" else {}
+        comandos: list[tuple[object, ...]] = [
+            ("HSETNX", chave_alvo, campo, orig_map[campo])
+            for campo in sorted(orig_map)
+            if campo not in dest_map
+        ]
+        if not comandos:
+            return 0
+        respostas = destino._manda(comandos)
+        return sum(1 for r in respostas if r)
+    orig_set = origem._ler_set_bruto(chave_alvo)
+    dest_set = destino._ler_set_bruto(chave_alvo) if tipo_dest == "set" else set()
+    faltantes = sorted(orig_set - dest_set)
+    if not faltantes:
+        return 0
+    return int(destino._manda([("SADD", chave_alvo, *faltantes)])[0] or 0)
+
+
+def _divergencia_tipo_destino(chave_alvo: str, tipo_orig: str, tipo_dest: str) -> dict[str, Any]:
+    motivo = "chave-ausente-no-destino" if tipo_dest == "none" else "tipo-divergente"
+    return {
+        "chave": chave_alvo,
+        "campo": None,
+        "motivo": motivo,
+        "tipo_origem": tipo_orig,
+        "tipo_destino": tipo_dest,
+    }
+
+
+def _conferir_hash_lousa(
+    origem: _ConexaoValkey,
+    destino: _ConexaoValkey,
+    chave_alvo: str,
+    tipo_dest: str,
+) -> tuple[int, list[dict[str, Any]]]:
+    orig_map = origem._ler_hash_bruto(chave_alvo)
+    if tipo_dest != "hash":
+        return len(orig_map), [_divergencia_tipo_destino(chave_alvo, "hash", tipo_dest)]
+    dest_map = destino._ler_hash_bruto(chave_alvo)
+    divs: list[dict[str, Any]] = []
+    for campo in sorted(orig_map):
+        if campo not in dest_map:
+            divs.append({"chave": chave_alvo, "campo": campo, "motivo": "campo-ausente-no-destino"})
+        elif dest_map[campo] != orig_map[campo]:
+            divs.append(
+                {
+                    "chave": chave_alvo,
+                    "campo": campo,
+                    "motivo": "valor-divergente",
+                    "sha256_origem": _sha256_texto(orig_map[campo]),
+                    "sha256_destino": _sha256_texto(dest_map[campo]),
+                }
+            )
+    return len(orig_map), divs
+
+
+def _conferir_set_lousa(
+    origem: _ConexaoValkey,
+    destino: _ConexaoValkey,
+    chave_alvo: str,
+    tipo_dest: str,
+) -> tuple[int, list[dict[str, Any]]]:
+    orig_set = origem._ler_set_bruto(chave_alvo)
+    if tipo_dest != "set":
+        return len(orig_set), [_divergencia_tipo_destino(chave_alvo, "set", tipo_dest)]
+    dest_set = destino._ler_set_bruto(chave_alvo)
+    divs = [
+        {"chave": chave_alvo, "campo": membro, "motivo": "membro-ausente-no-destino"}
+        for membro in sorted(orig_set - dest_set)
+    ]
+    return len(orig_set), divs
+
+
+def _conferir_chave_lousa(
+    origem: _ConexaoValkey,
+    destino: _ConexaoValkey,
+    chave_alvo: str,
+    tipo_esperado: str,
+) -> tuple[int, list[dict[str, Any]]]:
+    tipo_orig = origem._tipo_chave(chave_alvo)
+    tipo_dest = destino._tipo_chave(chave_alvo)
+    if tipo_orig == "none":
+        return 0, []
+    if tipo_orig != tipo_esperado:
+        return 0, [
+            {
+                "chave": chave_alvo,
+                "campo": None,
+                "motivo": "tipo-incompativel-origem",
+                "tipo_origem": tipo_orig,
+                "tipo_esperado": tipo_esperado,
+            }
+        ]
+    if tipo_orig == "hash":
+        return _conferir_hash_lousa(origem, destino, chave_alvo, tipo_dest)
+    return _conferir_set_lousa(origem, destino, chave_alvo, tipo_dest)
+
+
+def migrar_lousa_para_cadeira(
+    origem: Lousa | None = None,
+    destino: LousaCadeira | None = None,
+    *,
+    somente_conferir: bool = False,
+) -> ResultadoMigracaoLousa:
+    """Copia aditivamente e confere as chaves vivas da lousa de 6380 para 6379.
+
+    Percorre apenas `lousa:trabalho:*`, `lousa:rascunho:*` e `lousa:rascunhos:trabalhos` na origem
+    sem apagar nada em 6380 nem sobrescrever campos divergentes pré-existentes no destino.
+    """
+    cli_origem = origem if origem is not None else Lousa()
+    cli_destino = destino if destino is not None else LousaCadeira()
+    cli_origem.ping()
+    cli_destino.ping()
+
+    chaves_set: set[str] = set()
+    for padrao in _PADROES_SCAN_MIGRACAO:
+        for ch in cli_origem._scan_chaves(padrao):
+            if _chave_elegivel_migracao(ch):
+                chaves_set.add(ch)
+    chaves = tuple(sorted(chaves_set))
+
+    campos_copiados = 0
+    if not somente_conferir:
+        for ch in chaves:
+            campos_copiados += _copiar_chave_lousa(cli_origem, cli_destino, ch, _tipo_esperado_migracao(ch))
+
+    campos_origem = 0
+    divergencias: list[dict[str, Any]] = []
+    for ch in chaves:
+        total_ch, divs_ch = _conferir_chave_lousa(cli_origem, cli_destino, ch, _tipo_esperado_migracao(ch))
+        campos_origem += total_ch
+        divergencias.extend(divs_ch)
+
+    return ResultadoMigracaoLousa(
+        conferido=not divergencias,
+        somente_conferir=somente_conferir,
+        origem=f"{cli_origem.host}:{cli_origem.porta}",
+        destino=f"{cli_destino.host}:{cli_destino.porta}",
+        chaves_origem=len(chaves),
+        campos_origem=campos_origem,
+        campos_copiados=campos_copiados,
+        chaves=chaves,
+        divergencias=tuple(divergencias),
+    )
+
+
+def _parsear_args_migrar(argv: list[str]) -> tuple[bool, bool, str | None]:
+    somente_conferir = False
+    como_json = False
+    desconhecida: str | None = None
+    for arg in argv:
+        if arg == "--conferir":
+            somente_conferir = True
+        elif arg == "--json":
+            como_json = True
+        elif desconhecida is None:
+            desconhecida = arg
+    return somente_conferir, como_json, desconhecida
+
+
+def _escrever_resultado_migracao(res: ResultadoMigracaoLousa, *, como_json: bool) -> None:
+    if como_json:
+        sys.stdout.write(json.dumps(res.como_dict(), ensure_ascii=False) + "\n")
+        return
+    if res.conferido:
+        modo = "conferido (somente leitura)" if res.somente_conferir else "conferido"
+        sys.stdout.write(
+            f"migrar-cadeira: {modo} · {res.origem} → {res.destino} · "
+            f"{res.chaves_origem} chave(s) · {res.campos_origem} campo(s) · {res.campos_copiados} copiado(s)\n"
+        )
+        return
+    sys.stdout.write(
+        f"migrar-cadeira: divergente ({len(res.divergencias)} divergência(s)) · "
+        f"{res.origem} → {res.destino}\n"
+    )
+    for div in res.divergencias:
+        alvo = f"{div['chave']} [{div['campo']}]" if div.get("campo") else str(div["chave"])
+        sys.stdout.write(f"  - {alvo}: {div['motivo']}\n")
+
+
+def _cli_migrar_cadeira(argv: list[str]) -> int:
+    somente_conferir, como_json, desconhecida = _parsear_args_migrar(argv)
+    if desconhecida is not None:
+        msg = f"migrar-cadeira: opção desconhecida: {desconhecida}"
+        if como_json:
+            sys.stdout.write(json.dumps({"erro": msg, "exit_code": 2}, ensure_ascii=False) + "\n")
+        else:
+            sys.stderr.write(f"{msg}\n")
+        return 2
+    try:
+        res = migrar_lousa_para_cadeira(somente_conferir=somente_conferir)
+    except Fora as erro:
+        if como_json:
+            sys.stdout.write(json.dumps({"erro": str(erro), "exit_code": 3}, ensure_ascii=False) + "\n")
+        else:
+            sys.stderr.write(f"migrar-cadeira: {erro}\n")
+        return 3
+    _escrever_resultado_migracao(res, como_json=como_json)
+    return 0 if res.conferido else 1
+
+
 def _cli_sessao(argv: list[str]) -> int:
+    if argv and argv[0] == "migrar-cadeira":
+        return _cli_migrar_cadeira(argv[1:])
     if len(argv) >= _ARGS_GRAVAR_SESSAO and argv[0] == "gravar-sessao":
         sessao_id = (os.environ.get("PF_SESSAO") or "").strip()
         if not sessao_id or sessao_id == "-":
