@@ -954,7 +954,7 @@ while pendentes:
     pendentes.remove(pronta)
 for n in ordem:
     s = por_slug[n]
-    via = ((s.get("reversao") or {}).get("via")) or "?"
+    via = ((s.get("reversao") or {}).get("via")) or s.get("via_atualizacao") or "?"
     if "compose" in s and not s["compose"]: via = "catalogo"
     print("%s %s" % (s.get("slug"), via))
 ' "$repo" <<<"$json")" || {
@@ -967,6 +967,7 @@ for n in ordem:
     case "$via" in
       catalogo) STACKS_CATALOGO+=("$slug") ;;
       teste)    STACKS_TESTE+=("$slug") ;;
+      unit)     STACKS_FORA+=("$slug") ;;
       *)        STACKS_PROMOVER+=("$slug") ;;
     esac
   done <<<"$linhas"
@@ -1720,11 +1721,91 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
 # restart matando a conexão que emitiu o promover) já tem cura na casa: `infra restart
 # porta` despacha destacado e a chamada que o emite volta antes do restart (medido 15/09
 # pela porta). Chamado por último, depois de tudo relatado. PF_RELEASE_PORTA=0 desliga.
+_reiniciar_coleta_pesquisa() {  # $1=repo $2=sha $3=atual
+  local repo="$1" sha="${2:-}" atual="${3:-}"
+  local precisa=0
+  if [ -z "$atual" ] || [ "$atual" = "$sha" ]; then
+    if [ -n "${PF_COLETA_OPS_CMD:-}" ] || [ -d "$PROD_RAIZ/$repo/$sha/pesquisa" ] || [ -d "$PROD_RAIZ/$repo/$sha/venvs/coleta" ]; then
+      precisa=1
+    fi
+  else
+    local esp
+    esp="$(espelho_de "$repo")"
+    if [ -d "$esp" ] && "$GIT" --git-dir="$esp" cat-file -e "$atual^{commit}" 2>/dev/null \
+      && "$GIT" --git-dir="$esp" cat-file -e "$sha^{commit}" 2>/dev/null; then
+      local diff_pesq=""
+      diff_pesq="$("$GIT" --git-dir="$esp" diff --name-only "$atual" "$sha" -- pesquisa venvs/coleta 2>/dev/null || true)"
+      [ -n "$diff_pesq" ] && precisa=1
+    else
+      precisa=1
+    fi
+  fi
+  [ "$precisa" -eq 1 ] || return 0
+  if [ "${PF_RELEASE_COLETA_PESQUISA:-1}" = "0" ]; then
+    printf 'pesquisa:  restart desligado (PF_RELEASE_COLETA_PESQUISA=0) — reinicie com: ops reiniciar pf-coleta-pesquisa\n'
+    return 0
+  fi
+  local -a cmd_ops=(sudo -n /usr/local/libexec/platafirma/coleta-ops)
+  if [ -n "${PF_COLETA_OPS_CMD:-}" ]; then
+    read -r -a cmd_ops <<<"$PF_COLETA_OPS_CMD"
+  fi
+  local out_ops="" rc_ops=0
+  out_ops="$("${cmd_ops[@]}" reiniciar pf-coleta-pesquisa.service 2>&1)" || rc_ops=$?
+  if [ "$rc_ops" -ne 0 ]; then
+    printf 'release: erro: falha ao reiniciar pf-coleta-pesquisa.service via coleta-ops (exit %s): %s\n' \
+      "$rc_ops" "$(tail -n 1 <<<"$out_ops")" >&2
+    exit 5
+  fi
+  local url="${PF_PESQUISA_SAUDE_URL:-http://10.250.0.2:8890/saude}"
+  local max_tentativas=6 espera_s=2 prazo_http=30
+  local tentativa=1 body="" rc_http=0 parsed="" versao_servida=""
+  while [ "$tentativa" -le "$max_tentativas" ]; do
+    body=""
+    rc_http=0
+    if command -v curl >/dev/null 2>&1; then
+      body="$(curl -sf --max-time "$prazo_http" "$url" 2>/dev/null)" || rc_http=$?
+    elif command -v python3 >/dev/null 2>&1; then
+      body="$(python3 -c 'import sys, urllib.request; r = urllib.request.urlopen(sys.argv[1], timeout=int(sys.argv[2])); sys.stdout.write(r.read().decode("utf-8", "replace"))' "$url" "$prazo_http" 2>/dev/null)" || rc_http=$?
+    else
+      printf 'release: erro: nem curl nem python3 disponíveis para conferir saúde de pf-coleta-pesquisa em %s\n' "$url" >&2
+      exit 5
+    fi
+    if [ "$rc_http" -eq 0 ] && [ -n "$body" ]; then
+      parsed="$(python3 -c 'import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+except Exception:
+    sys.exit(1)
+if not isinstance(d, dict):
+    sys.exit(1)
+v = d.get("versao")
+print(v.strip() if isinstance(v, str) else "")
+' <<<"$body" 2>/dev/null)" && {
+        versao_servida="$parsed"
+        if [ "$versao_servida" = "$sha" ]; then
+          printf 'pesquisa:  confirmada em %s (%s)\n' "${sha:0:7}" "$url"
+          return 0
+        fi
+        printf 'release: erro: versão servida por pf-coleta-pesquisa (%s) difere da promovida (%s) em %s\n' \
+          "${versao_servida:-ausente}" "$sha" "$url" >&2
+        exit 5
+      }
+    fi
+    if [ "$tentativa" -lt "$max_tentativas" ]; then
+      sleep "$espera_s"
+    fi
+    tentativa=$(( tentativa + 1 ))
+  done
+  printf 'release: erro: pf-coleta-pesquisa não respondeu em %s após %s tentativas (servida: indisponível; esperada: %s)\n' \
+    "$url" "$max_tentativas" "$sha" >&2
+  exit 5
+}
+
 reiniciar_porta() {
   # A tela sai antes do restart. O infra desta release agenda a porta para daqui a
   # 5 s: destacar sem adiar podia matar esta chamada antes do exit 0.
   resumo_imprime
-  local repo="$1"
+  local repo="$1" sha="${2:-}" atual="${3:-}"
   if [ "$repo" = "$FAMILIA_BIN" ]; then
     # Promover o harness converge clones e units e reinicia o agregador (#4693), sem reiniciar a porta.
     local inst="$PLATAFIRMA_RELEASE/harness/deploy-harness/instalar" saida_i rc_i=0
@@ -1791,6 +1872,7 @@ reiniciar_porta() {
         fi
       fi
     fi
+    _reiniciar_coleta_pesquisa "$repo" "$sha" "$atual"
     return 0
   fi
   if [ "$repo" = "platafirma-leitor-escritor" ]; then
@@ -2599,7 +2681,7 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
   { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
@@ -2867,7 +2949,7 @@ _trocar_falha_parcial() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=motivo
   gravar_stacks_pendentes "$repo" "$sha"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "stacks"
   emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "troca-parcial" "${STACK_FALHOU:-$motivo}"
-  reiniciar_porta "$repo" "$sha"
+  reiniciar_porta "$repo" "$sha" "$atual"
   local proximo_cmd="ops promover arvore-da-release release:${stack_ref}:${sha}"
   [ -z "$TROCA_EVENTO_EXECUCAO_ID" ] || proximo_cmd="ops ler execucao ${TROCA_EVENTO_EXECUCAO_ID}"
   ops_recusar 5 \
@@ -2940,7 +3022,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     fi
     limpar_etapa_pendente "$repo"
     _promover_limpar_estado_montar "$repo"
-    reiniciar_porta "$repo" "$sha"
+    reiniciar_porta "$repo" "$sha" "$atual_ret"
     emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
     _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
     exit 0
@@ -2983,7 +3065,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
   fi
   limpar_etapa_pendente "$repo"
   _promover_limpar_estado_montar "$repo"
-  reiniciar_porta "$repo" "$sha"
+  reiniciar_porta "$repo" "$sha" "$atual"
   emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
   _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
   exit 0
@@ -3150,13 +3232,13 @@ cmd_promover() {
         gravar_stacks_pendentes "$repo" "$sha"
         printf 'release: PROMOCAO PARCIAL — stack %s recusou; current fica em %s e nada foi expurgado; retomar: ops promover %s %s\n' \
           "$STACK_FALHOU" "${sha:0:7}" "$repo" "${sha:0:7}" >&2
-        reiniciar_porta "$repo" "$sha"
+        reiniciar_porta "$repo" "$sha" "$atual"
         exit "$rc_st_rec"
       fi
       limpar_stacks_pendentes "$repo"
       [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
       printf 'no ar:     %s %s (reconstruído)\n' "$repo" "${sha:0:7}"
-      reiniciar_porta "$repo" "$sha"
+      reiniciar_porta "$repo" "$sha" "$atual"
       fechar_reserva_promocao
       printf '%s\n' "$sha"
       exit 0
@@ -3165,7 +3247,7 @@ cmd_promover() {
     ler_etapa_pendente "$repo" "$sha"
     if [ "${#STACKS_PENDENTES[@]}" -eq 0 ] && [ -z "$ETAPA_PENDENTE" ]; then
       if [ "$repo" = "platafirma-leitor-escritor" ]; then
-        reiniciar_porta "$repo" "$sha"
+        reiniciar_porta "$repo" "$sha" "$atual"
       fi
       printf 'já no ar:  %s current → %s — nada a mover\n' "$repo" "${sha:0:7}"
       exit 1
@@ -3213,7 +3295,7 @@ cmd_promover() {
           printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
           printf '=========================================================================\n'
         } >&2
-        reiniciar_porta "$repo" "$sha"
+        reiniciar_porta "$repo" "$sha" "$atual_ret"
         exit "$rc_st_ret"
       fi
       limpar_stacks_pendentes "$repo"
@@ -3232,7 +3314,7 @@ cmd_promover() {
       expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
     fi
     limpar_etapa_pendente "$repo"
-    reiniciar_porta "$repo" "$sha"
+    reiniciar_porta "$repo" "$sha" "$atual_ret"
     printf '%s\n' "$sha"
     exit 0
   fi
@@ -3243,7 +3325,7 @@ cmd_promover() {
   if [ -d "$PROD_RAIZ/$repo/$sha" ]; then printf 'checkout:  %s já materializado (imutável, não reescrito)\n' "${sha:0:7}"
   else printf 'checkout:  materializar %s/%s/%s\n' "$PROD_RAIZ" "$repo" "$sha"; fi
   [ "${#STACKS_PROMOVER[@]}" -eq 0 ] || printf 'stacks:    %s (bin/_release/stack promover)\n' "${STACKS_PROMOVER[*]}"
-  [ "${#STACKS_FORA[@]}" -eq 0 ]     || printf 'stacks:    fora da promoção por release — reversão declarada por outra via (infra up <stack>): %s\n' "${STACKS_FORA[*]}"
+  [ "${#STACKS_FORA[@]}" -eq 0 ]     || printf 'stacks:    fora da promoção por release — gestão por unidade de sistema (via=unit): %s\n' "${STACKS_FORA[*]}"
   [ "${#STACKS_CATALOGO[@]}" -eq 0 ] || printf 'stacks:    de catálogo, sem compose — nada sobe nem se mede: %s\n' "${STACKS_CATALOGO[*]}"
   [ "${#STACKS_TESTE[@]}" -eq 0 ] || printf 'stacks:    de teste (sem passo de teste de imagem): %s\n' "${STACKS_TESTE[*]}"
   if [ "$ensaio" -eq 1 ]; then
@@ -3325,7 +3407,7 @@ cmd_promover() {
       printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
       printf '=========================================================================\n'
     } >&2
-    reiniciar_porta "$repo" "$sha"
+    reiniciar_porta "$repo" "$sha" "$atual"
     exit "$rc_st"
   fi
   limpar_stacks_pendentes "$repo"
@@ -3359,7 +3441,7 @@ cmd_promover() {
   fi
   limpar_etapa_pendente "$repo"
   _promover_limpar_estado_montar "$repo"
-  reiniciar_porta "$repo" "$sha"
+  reiniciar_porta "$repo" "$sha" "$atual"
   fechar_reserva_promocao
   printf '%s\n' "$sha"
 }
