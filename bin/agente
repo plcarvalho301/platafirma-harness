@@ -62,6 +62,7 @@ from ajuda.servir import (
     recusar_flag,
     recusar_uso,
 )
+from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
 import transcript  # noqa: E402  (a régua de tokens da fita, a mesma do descansar)
 import yaml  # noqa: E402
 import federacao  # noqa: E402  (a ligação consultada paga pelo crédito de API)
@@ -807,24 +808,48 @@ def _peca_retirada(texto: str) -> bool:
     return ("retirada em " in bloco and "sem sucessora" in bloco) or bloco.startswith("decisão · retirada em ")
 
 
+def _partes_da_abertura(obj: dict) -> list[dict[str, str]]:
+    roteiro = obj.get("roteiro") if isinstance(obj.get("roteiro"), dict) else {}
+    partes_raw = roteiro.get("partes") if isinstance(roteiro.get("partes"), list) else []
+    servidas: list[dict[str, str]] = []
+    for item in partes_raw:
+        if not isinstance(item, dict):
+            continue
+        nome = str(item.get("parte") or "").strip()
+        conteudo = item.get("conteudo")
+        if nome and isinstance(conteudo, str):
+            servidas.append({"peca": nome, "conteudo": conteudo})
+    if servidas:
+        return servidas
+    conteudo_roteiro = roteiro.get("conteudo")
+    if isinstance(conteudo_roteiro, str) and conteudo_roteiro.strip():
+        return [{"peca": "roteiro", "conteudo": conteudo_roteiro}]
+    return []
+
+
 def monta_lente(decl: dict, cadeira: str, chapeu: str, filha: dict, origem: str, tarefa: str,
                 variantes: dict[str, str | None] | None = None) -> str:
-    argv = [str(_bin() / "expediente"), "montar", "--perfil", "cadeirinha", "--chapeu", chapeu,
-            "--modo", decl["modo"], "--json"]
-    if decl.get("regua"):
-        argv += ["--regua", *decl["regua"].split()]
-    env = {**os.environ, "PF_CADEIRA": cadeira, "PF_SESSAO": filha["sessao_id"], "PF_ORIGEM_SESSAO": origem,
-           "PF_ORDEM_ID": filha.get("ordem_id") or "-"}
-    p = _roda(argv, stdin=tarefa, env=env, timeout=180)
-    try:
-        obj = json.loads(p.stdout or "{}")
-    except ValueError:
-        obj = {}
-    if p.returncode != 0:
-        motivo = obj.get("erro") or (p.stderr.strip().splitlines() or ["sem retorno"])[0]
-        raise Falha(3, f"a lente não montou (expediente montar saiu {p.returncode}): {motivo[:300]}")
+    del decl
+    entrada: dict[str, object] = {
+        "cadeira": cadeira,
+        "pergunta": tarefa,
+        "sessao_id": filha["sessao_id"],
+        "familia_superficie": "com-posto",
+    }
+    if chapeu:
+        entrada["chapeu"] = chapeu
+    env_extra = {
+        "PF_CADEIRA": cadeira,
+        "PF_SESSAO": filha["sessao_id"],
+        "PF_ORIGEM_SESSAO": origem,
+        "PF_ORDEM_ID": filha.get("ordem_id") or "-",
+    }
+    obj, rc = chamar_abertura_json("abrir", entrada, timeout_s=180, env_extra=env_extra)
+    if rc != 0 or not obj.get("ok"):
+        motivo = str(obj.get("erro") or obj.get("codigo") or "sem retorno")
+        raise Falha(3, f"a lente não montou (abertura abrir saiu {rc}): {motivo[:300]}")
     variantes = variantes or {}
-    servidas = [x for x in obj.get("pecas", []) if isinstance(x, dict)]
+    servidas = _partes_da_abertura(obj)
     faltam = sorted(set(variantes) - {x.get("peca") for x in servidas})
     if faltam:
         raise Falha(2, f"--peca {', '.join(faltam)}: a lente deste agente não tem essa peça; "
