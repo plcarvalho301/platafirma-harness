@@ -3,9 +3,9 @@
 # capacidade: mensageria
 # dono: dados
 # componente: verbo-fila
-# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas), anotar na lousa (use mesa) ou encerrar a sessão (use descansar)
-# atos: status (leitura, mensagem) · ler (leitura, mensagem) · tratar (escrita, mensagem) · enviar (escrita, mensagem) · tipos (leitura, mensagem) · contestar (escrita, mensagem)
-# forma: status,tipos=lista · ler=texto · tratar=lista · enviar=objeto · contestar=objeto
+# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; ler, listar, criar, trocar e apagar lousa e rascunhos da cadeira; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas) ou encerrar a sessão (use expediente descansar)
+# atos: status (leitura, mensagem) · ler (leitura, mensagem) · listar (leitura, trabalho) · tratar (escrita, mensagem) · enviar (escrita, mensagem) · criar (escrita, trabalho) · trocar (escrita, trabalho) · apagar (escrita, trabalho) · tipos (leitura, mensagem) · contestar (escrita, mensagem)
+# forma: status,tipos,listar=lista · ler=texto · tratar=lista · enviar,criar,trocar,apagar,contestar=objeto
 # face: contestar=motor
 # rotulo: contestar=Contestar o indicador
 # volta: contestar=nao
@@ -19,14 +19,22 @@
 # depende: modulo redis no venv; personas da casa nova (instancias/persona/*.md); rede ao loopback da malha
 # le: status=malha
 # le: ler=malha
+# le: listar=malha
 # le: tratar=malha
 # le: enviar=malha,arquivo-local
+# le: criar=malha
+# le: trocar=malha
+# le: apagar=malha
 # le: tipos=nada
 # le: contestar=malha,arquivo-local
 # escreve: status=nada
 # escreve: ler=malha
+# escreve: listar=nada
 # escreve: tratar=malha
 # escreve: enviar=malha,eventos.negocio
+# escreve: criar=malha
+# escreve: trocar=malha
+# escreve: apagar=malha
 # escreve: tipos=nada
 # escreve: contestar=malha
 # (acesso: malha msg. `enviar` e `contestar` fazem XADD na caixa do destinatario e leem a persona dele em

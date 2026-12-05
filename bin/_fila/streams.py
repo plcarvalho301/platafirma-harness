@@ -3,9 +3,9 @@
 # capacidade: mensageria
 # dono: dados
 # componente: verbo-fila
-# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas), anotar na lousa (use mesa) ou encerrar a sessão (use descansar)
-# atos: status (leitura, mensagem) · ler (leitura, mensagem) · tratar (escrita, mensagem) · enviar (escrita, mensagem) · tipos (leitura, mensagem) · contestar (escrita, mensagem)
-# forma: status,tipos=lista · ler=texto · tratar=lista · enviar=objeto · contestar=objeto
+# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; ler, listar, criar, trocar e apagar lousa e rascunhos da cadeira; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas) ou encerrar a sessão (use expediente descansar)
+# atos: status (leitura, mensagem) · ler (leitura, mensagem) · listar (leitura, trabalho) · tratar (escrita, mensagem) · enviar (escrita, mensagem) · criar (escrita, trabalho) · trocar (escrita, trabalho) · apagar (escrita, trabalho) · tipos (leitura, mensagem) · contestar (escrita, mensagem)
+# forma: status,tipos,listar=lista · ler=texto · tratar=lista · enviar,criar,trocar,apagar,contestar=objeto
 # face: contestar=motor
 # rotulo: contestar=Contestar o indicador
 # volta: contestar=nao
@@ -2063,7 +2063,142 @@ class _ParserFila(argparse.ArgumentParser):
         raise _ErroParseFila(message)
 
 
-ATOS_FILA = ("status", "ler", "tratar", "enviar", "tipos", "contestar")
+ATOS_FILA = (
+    "status",
+    "ler",
+    "listar",
+    "tratar",
+    "enviar",
+    "criar",
+    "trocar",
+    "apagar",
+    "tipos",
+    "contestar",
+)
+_FORMAS_EXCLUSIVAS_LOUSA = frozenset({"listar", "criar", "trocar", "apagar"})
+_CLASSES_LOUSA = frozenset({"lousa", "rascunho"})
+
+
+def _carregar_modulo_lousa():
+    pasta_fila = os.path.dirname(os.path.realpath(__file__))
+    if pasta_fila not in sys.path:
+        sys.path.insert(0, pasta_fila)
+    import lousa as modulo_lousa
+
+    return modulo_lousa
+
+
+def _recusar_variante_escrita_lousa(onde: str, recebido: str, proximo: str) -> int:
+    from cliente_io.recusa import Recusa, escrever_lista
+
+    return escrever_lista(
+        [
+            Recusa(
+                saida=2,
+                codigo="variante-em-escrita",
+                onde=onde,
+                recebido=recebido,
+                regra="Em ato de escrita o verbo exige a forma canônica e não traduz variante antiga de mesa.",
+                cura=f"Substitua '{onde}' pela forma canônica '{proximo}'.",
+                proximo=proximo,
+            )
+        ]
+    )
+
+
+def _separar_ato_e_prefixo(argv: list[str]) -> tuple[str | None, list[str], list[str], str | None]:
+    prefixo: list[str] = []
+    primeira_flag_desconhecida: str | None = None
+    idx = 0
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok in ("--eu", "--sessao-id"):
+            prefixo.extend(argv[idx : idx + 2])
+            idx += 2
+            continue
+        if tok.startswith(("--eu=", "--sessao-id=")):
+            prefixo.append(tok)
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            if primeira_flag_desconhecida is None:
+                primeira_flag_desconhecida = tok
+            idx += 1
+            continue
+        return tok, argv[idx + 1 :], prefixo, primeira_flag_desconhecida
+    return None, [], prefixo, primeira_flag_desconhecida
+
+
+def _despachar_variante_rascunho(resto: list[str], prefixo: list[str]) -> int:
+    from ajuda.servir import DetalheRecusaUso, recusar_uso
+
+    if not resto:
+        return recusar_uso(
+            "fila",
+            "ler",
+            DetalheRecusaUso(
+                codigo="forma-invalida",
+                onde="fila rascunho",
+                recebido="(ausente)",
+                regra="rascunho é classe em fila, não ato: use ler, listar, criar, trocar ou apagar rascunho",
+                cura="Informe o ato canônico antes de rascunho (ex.: `fila ler rascunho <trabalho> <nome>`).",
+                proximo="fila ler rascunho --help",
+            ),
+        )
+    subato, subresto = resto[0], resto[1:]
+    if subato == "ler":
+        sys.stderr.write("aviso: 'fila rascunho ler' é variante de leitura; prefira 'fila ler rascunho'\n")
+        return _carregar_modulo_lousa().executar_forma_lousa("ler", ["rascunho", *prefixo, *subresto])
+    if subato == "listar":
+        sys.stderr.write("aviso: 'fila rascunho listar' é variante de leitura; prefira 'fila listar rascunho'\n")
+        return _carregar_modulo_lousa().executar_forma_lousa("listar", ["rascunho", *prefixo, *subresto])
+    if subato == "escrever":
+        tem_versao = any(tok == "--versao" or tok.startswith("--versao=") for tok in subresto)
+        prox = "fila trocar rascunho <trabalho> <nome> --versao <v>" if tem_versao else "fila criar rascunho <trabalho> <nome>"
+        return _recusar_variante_escrita_lousa("fila rascunho escrever", "rascunho escrever", prox)
+    if subato == "apagar":
+        return _recusar_variante_escrita_lousa(
+            "fila rascunho apagar",
+            "rascunho apagar",
+            "fila apagar rascunho <trabalho> <nome> --versao <v>",
+        )
+    return recusar_uso(
+        "fila",
+        "ler",
+        DetalheRecusaUso(
+            codigo="forma-invalida",
+            onde="fila rascunho",
+            recebido=subato,
+            regra="subato desconhecido para a variante rascunho",
+            cura="Use as formas canônicas: ler, listar, criar, trocar ou apagar rascunho.",
+            proximo="fila ler rascunho --help",
+        ),
+    )
+
+
+def _despachar_lousa_ou_variante(ato: str, resto: list[str], prefixo: list[str]) -> int | None:
+    if ato in _FORMAS_EXCLUSIVAS_LOUSA:
+        if resto and resto[0] in _CLASSES_LOUSA:
+            args_alvo = [resto[0], *prefixo, *resto[1:]]
+        else:
+            args_alvo = [*resto, *prefixo]
+        return _carregar_modulo_lousa().executar_forma_lousa(ato, args_alvo)
+    if ato == "ler" and resto and resto[0] in _CLASSES_LOUSA:
+        return _carregar_modulo_lousa().executar_forma_lousa("ler", [resto[0], *prefixo, *resto[1:]])
+    if ato == "ver":
+        sys.stderr.write("aviso: 'fila ver' é variante de leitura; prefira 'fila ler lousa'\n")
+        return _carregar_modulo_lousa().executar_forma_lousa("ler", ["lousa", *prefixo, *resto])
+    if ato == "rascunho":
+        return _despachar_variante_rascunho(resto, prefixo)
+    if ato == "item":
+        tem_corrigir = any(tok == "--corrigir" or tok.startswith("--corrigir=") for tok in resto)
+        prox = "fila trocar lousa --help" if tem_corrigir else "fila criar lousa --help"
+        return _recusar_variante_escrita_lousa("fila item", "item", prox)
+    if ato == "corpo":
+        return _recusar_variante_escrita_lousa("fila corpo", "corpo", "fila trocar lousa --help")
+    if ato == "fez":
+        return _recusar_variante_escrita_lousa("fila fez", "fez", "fila apagar lousa --help")
+    return None
 
 
 def build_parser():
@@ -2181,13 +2316,16 @@ def main():
     if rc_ajuda is not None:
         sys.exit(rc_ajuda)
 
-    ato_cand, flag_antes = _extrair_ato_candidato_fila(argv)
+    ato_cand, resto_ato, prefixo_global, flag_antes = _separar_ato_e_prefixo(argv)
     if ato_cand is None:
         if flag_antes is not None:
             sys.exit(recusar_flag("fila", None, flag_antes))
         sys.exit(recusar_uso("fila", "status"))
     if flag_antes is not None:
         sys.exit(recusar_flag("fila", ato_cand if ato_cand in ATOS_FILA else None, flag_antes))
+    rc_lousa = _despachar_lousa_ou_variante(ato_cand, resto_ato, prefixo_global)
+    if rc_lousa is not None:
+        sys.exit(rc_lousa)
     if ato_cand not in ATOS_FILA:
         sys.exit(recusar_ato("fila", ato_cand))
 
