@@ -179,8 +179,10 @@ def caminhos_operacao() -> dict[str, str]:
     if not harness:
         cand_ai = os.path.join(raiz, "platafirma-harness")
         harness = harness_rel if os.path.isdir(harness_rel) else cand_ai
-    bin_dir = (os.environ.get("PF_BIN_DIR") or "").strip() or os.path.join(raiz, "bin")
     bin_irmaos = os.path.join(release, "harness", "bin")
+    cand_bin = os.path.join(raiz, "bin")
+    bin_padrao = cand_bin if os.path.isdir(cand_bin) or not os.path.isdir(bin_irmaos) else bin_irmaos
+    bin_dir = (os.environ.get("PF_BIN_DIR") or "").strip() or bin_padrao
     instancia = (os.environ.get("PF_INSTANCIA_DIR") or "/srv/platafirma/casa").rstrip(os.sep)
     return {
         "raiz": raiz,
