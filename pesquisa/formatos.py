@@ -1427,3 +1427,358 @@ def membro_de(doc: Documento, nome: str, *, nivel_aninhamento: int = 0) -> bytes
         orcamento=orcamento,
         nivel_aninhamento=nivel_aninhamento,
     )
+
+
+# ============================================================== PDF isolado com OCR (2026.4473.r13)
+TETO_PAGINAS_OCR = 10
+_LIMIAR_ILEGIVEL_PDF = 0.30
+_CONVERSOR_PADRAO = "/opt/platafirma/current/conhecimento/conversor"
+
+
+class ErroLeituraPdf(RuntimeError):
+    """Erro nomeado na extração ou OCR de PDF em subprocesso isolado."""
+
+    def __init__(self, causa: str, **extra: Any) -> None:
+        super().__init__(causa)
+        self.causa = causa
+        self.extra = extra
+
+
+def _garantir_caminho_conversor() -> None:
+    import os
+    import sys
+    from pathlib import Path
+
+    candidatos = [
+        os.environ.get("PF_CONVERSOR_DIR", "").strip(),
+        _CONVERSOR_PADRAO,
+    ]
+    for cand in candidatos:
+        if cand and Path(cand).is_dir() and cand not in sys.path:
+            sys.path.append(cand)
+
+
+def parsear_faixa_paginas(
+    spec: str | None,
+    total: int,
+    *,
+    teto: int | None = None,
+) -> tuple[list[int], bool]:
+    """Interpreta `--paginas` (1-based inclusivo, ex.: `1-5`, `2,4-6`, `11-`) com teto opcional."""
+    if total < 1:
+        raise ErroLeituraPdf("pdf-invalido", detalhe="PDF sem páginas")
+    if spec is None or not str(spec).strip():
+        if teto is not None and total > teto:
+            return list(range(1, teto + 1)), True
+        return list(range(1, total + 1)), False
+
+    selecionadas: list[int] = []
+    vistas: set[int] = set()
+    for parte in str(spec).split(","):
+        tok = parte.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            ini_s, _, fim_s = tok.partition("-")
+            ini_s, fim_s = ini_s.strip(), fim_s.strip()
+            if not ini_s.isdigit() or (fim_s and not fim_s.isdigit()):
+                raise ErroLeituraPdf("paginas-invalidas", paginas=spec, paginas_total=total)
+            ini = int(ini_s)
+            fim = int(fim_s) if fim_s else total
+            if ini < 1 or fim < ini or ini > total:
+                raise ErroLeituraPdf("paginas-fora-do-intervalo", paginas=spec, paginas_total=total)
+            fim = min(fim, total)
+            faixa = range(ini, fim + 1)
+        else:
+            if not tok.isdigit():
+                raise ErroLeituraPdf("paginas-invalidas", paginas=spec, paginas_total=total)
+            num = int(tok)
+            if num < 1 or num > total:
+                raise ErroLeituraPdf("paginas-fora-do-intervalo", paginas=spec, paginas_total=total)
+            faixa = range(num, num + 1)
+        for p in faixa:
+            if p not in vistas:
+                vistas.add(p)
+                selecionadas.append(p)
+
+    if not selecionadas:
+        raise ErroLeituraPdf("paginas-invalidas", paginas=spec, paginas_total=total)
+    if teto is not None and len(selecionadas) > teto:
+        return selecionadas[:teto], True
+    return selecionadas, False
+
+
+def verificar_ocr_disponivel() -> dict[str, Any]:
+    """Verifica se tesseract (por), gs, ocrmypdf e conversor.adaptadores.ocr estão disponíveis."""
+    import importlib.util
+    import shutil
+    import subprocess
+
+    _garantir_caminho_conversor()
+    faltando: list[str] = []
+    versao_tess: str | None = None
+
+    tess = shutil.which("tesseract")
+    if not tess:
+        faltando.append("tesseract")
+    else:
+        try:
+            r_langs = subprocess.run([tess, "--list-langs"], capture_output=True, text=True, timeout=5, check=False)
+            langs = {ln.strip() for ln in (r_langs.stdout + "\n" + r_langs.stderr).splitlines() if ln.strip()}
+            if "por" not in langs:
+                faltando.append("tesseract-por")
+            r_ver = subprocess.run([tess, "--version"], capture_output=True, text=True, timeout=5, check=False)
+            primeira = (r_ver.stdout or r_ver.stderr or "").splitlines()
+            versao_tess = primeira[0].strip() if primeira else None
+        except (OSError, subprocess.TimeoutExpired):
+            faltando.append("tesseract")
+
+    if not shutil.which("gs"):
+        faltando.append("gs")
+    if importlib.util.find_spec("ocrmypdf") is None:
+        faltando.append("ocrmypdf")
+    if importlib.util.find_spec("pymupdf") is None:
+        faltando.append("pymupdf")
+    if importlib.util.find_spec("conversor.adaptadores.ocr") is None:
+        faltando.append("conversor.adaptadores.ocr")
+
+    return {
+        "disponivel": len(faltando) == 0,
+        "faltando": faltando,
+        "versao_tesseract": versao_tess,
+    }
+
+
+def _pagina_tem_texto_legivel(texto: str) -> bool:
+    limpo = re.sub(r"\s+", "", texto or "")
+    if not limpo:
+        return False
+    return (limpo.count("\ufffd") / len(limpo)) <= _LIMIAR_ILEGIVEL_PDF
+
+
+def _ler_pagina_mupdf(pagina: Any) -> str:
+    flags = pymupdf.TEXTFLAGS_TEXT & ~pymupdf.TEXT_MEDIABOX_CLIP
+    if int(pagina.rotation) % 180 == 0:
+        flags |= pymupdf.TEXT_MEDIABOX_CLIP
+    return str(pagina.get_text("text", flags=flags) or "")
+
+
+def _executar_trabalhador_pdf(
+    caminho_pdf: str,
+    dir_trab: str,
+    paginas_spec: str | None,
+    teto_ocr: int,
+) -> dict[str, Any]:
+    from pathlib import Path
+
+    if pymupdf is None:
+        return {"ok": False, "causa": "ocr-indisponivel", "faltando": ["pymupdf"]}
+
+    if hasattr(pymupdf, "TOOLS") and hasattr(pymupdf.TOOLS, "mupdf_display_errors"):
+        pymupdf.TOOLS.mupdf_display_errors(False)
+
+    try:
+        doc = pymupdf.open(caminho_pdf)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "causa": "pdf-invalido", "detalhe": f"{type(exc).__name__}: {str(exc)[:160]}"}
+
+    try:
+        if doc.needs_pass:
+            return {"ok": False, "causa": "pdf-cifrado", "detalhe": "PDF protegido por senha"}
+        total = int(doc.page_count)
+        if total < 1:
+            return {"ok": False, "causa": "pdf-invalido", "detalhe": "PDF sem páginas"}
+
+        try:
+            alvo_nativo, _ = parsear_faixa_paginas(paginas_spec, total, teto=None)
+        except ErroLeituraPdf as exc:
+            return {"ok": False, "causa": exc.causa, **exc.extra}
+
+        partes_nativas: list[str] = []
+        sem_camada: list[int] = []
+        for num in alvo_nativo:
+            txt = _ler_pagina_mupdf(doc[num - 1])
+            if not _pagina_tem_texto_legivel(txt):
+                sem_camada.append(num)
+            partes_nativas.append(f"<!-- p. {num} -->\n{txt}" if txt else f"<!-- p. {num} -->\n")
+
+        amostra = alvo_nativo[:5]
+        amostra_sem_texto = all(num in sem_camada for num in amostra)
+        if len(sem_camada) < len(alvo_nativo) and not amostra_sem_texto:
+            return {
+                "ok": True,
+                "md": "\n".join(partes_nativas).strip(),
+                "paginas": total,
+                "sem_camada": sem_camada,
+                "ocr": None,
+            }
+
+        info_ocr = verificar_ocr_disponivel()
+        if not info_ocr["disponivel"]:
+            return {
+                "ok": False,
+                "causa": "ocr-indisponivel",
+                "faltando": info_ocr["faltando"],
+                "detalhe": f"dependências de OCR ausentes: {', '.join(info_ocr['faltando'])}",
+            }
+
+        try:
+            paginas_ocr, truncado_ocr = parsear_faixa_paginas(paginas_spec, total, teto=teto_ocr)
+        except ErroLeituraPdf as exc:
+            return {"ok": False, "causa": exc.causa, **exc.extra}
+        if paginas_spec and len(paginas_ocr) < total:
+            truncado_ocr = True
+
+        recorte_path = Path(dir_trab) / "recorte.pdf"
+        sub_doc = pymupdf.open()
+        try:
+            for num in paginas_ocr:
+                sub_doc.insert_pdf(doc, from_page=num - 1, to_page=num - 1)
+            sub_doc.save(str(recorte_path))
+        finally:
+            sub_doc.close()
+    finally:
+        doc.close()
+
+    _garantir_caminho_conversor()
+    from conversor.adaptadores import ocr as ocr_mod
+
+    dir_ocr = Path(dir_trab) / "ocr"
+    dir_ocr.mkdir(parents=True, exist_ok=True)
+    try:
+        res_ocr = ocr_mod.aplicar(str(recorte_path), str(dir_ocr))
+    except ocr_mod.OcrIndisponivel as exc:
+        return {"ok": False, "causa": "ocr-indisponivel", "detalhe": str(exc)[:200]}
+    except ocr_mod.OcrFalhou as exc:
+        cod = getattr(exc, "codigo_saida", None)
+        if cod == 8:
+            causa = "pdf-cifrado"
+        elif cod == 2:
+            causa = "pdf-invalido"
+        else:
+            causa = "ocr-falhou"
+        return {"ok": False, "causa": causa, "detalhe": str(exc)[:200]}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "causa": "ocr-falhou", "detalhe": f"{type(exc).__name__}: {str(exc)[:160]}"}
+
+    doc_ocr = pymupdf.open(res_ocr.caminho_pdf_ocr)
+    try:
+        partes_ocr: list[str] = []
+        sem_camada_pos: list[int] = []
+        for idx, num in enumerate(paginas_ocr):
+            txt = _ler_pagina_mupdf(doc_ocr[idx])
+            if not _pagina_tem_texto_legivel(txt):
+                sem_camada_pos.append(num)
+            partes_ocr.append(f"<!-- p. {num} -->\n{txt}" if txt else f"<!-- p. {num} -->\n")
+    finally:
+        doc_ocr.close()
+
+    return {
+        "ok": True,
+        "md": "\n".join(partes_ocr).strip(),
+        "paginas": total,
+        "sem_camada": sem_camada_pos,
+        "ocr": {
+            "aplicado": True,
+            "motor": res_ocr.sinais.get("motor", "tesseract"),
+            "versao": res_ocr.sinais.get("versao"),
+            "paginas_ocr": paginas_ocr,
+            "paginas_total": total,
+            "truncado_ocr": truncado_ocr,
+            "confianca_media": res_ocr.sinais.get("confianca_media"),
+        },
+    }
+
+
+def extrair_pdf_isolado(
+    corpo: bytes,
+    *,
+    paginas: str | None = None,
+    teto_paginas_ocr: int = TETO_PAGINAS_OCR,
+    prazo_s: float = 30.0,
+) -> dict[str, Any]:
+    """Extrai texto de PDF (com OCR quando escaneado) em subprocesso filho com `exec` e TMPDIR descartável."""
+    import json
+    import os
+    import shutil
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="pf-pdf-"))
+    sub_tmp = tmp_dir / "tmp"
+    sub_tmp.mkdir(parents=True, exist_ok=True)
+    entrada = tmp_dir / "entrada.pdf"
+    entrada.write_bytes(corpo)
+
+    env = dict(os.environ)
+    env["TMPDIR"] = str(sub_tmp)
+    env["TEMP"] = str(sub_tmp)
+    env["TMP"] = str(sub_tmp)
+    py_paths = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    for extra_path in (str(Path(__file__).resolve().parents[1]), _CONVERSOR_PADRAO):
+        if Path(extra_path).is_dir() and extra_path not in py_paths:
+            py_paths.append(extra_path)
+    env["PYTHONPATH"] = os.pathsep.join(py_paths)
+
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--trabalhador-pdf",
+        str(entrada),
+        str(tmp_dir),
+        str(int(teto_paginas_ocr)),
+        str(paginas or ""),
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=max(1.0, float(prazo_s)))
+    except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise ErroLeituraPdf("ocr-timeout", prazo_s=round(float(prazo_s), 1)) from exc
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    linha_json = (stdout or "").strip().splitlines()
+    if not linha_json:
+        raise ErroLeituraPdf("pdf-invalido", detalhe=(stderr or "subprocesso sem saída")[:200])
+    try:
+        dados = json.loads(linha_json[-1])
+    except ValueError as exc:
+        raise ErroLeituraPdf("pdf-invalido", detalhe=(stderr or stdout)[:200]) from exc
+
+    if not dados.get("ok"):
+        causa = str(dados.get("causa") or "pdf-invalido")
+        extra = {k: v for k, v in dados.items() if k not in ("ok", "causa")}
+        raise ErroLeituraPdf(causa, **extra)
+    return dados
+
+
+if __name__ == "__main__":
+    import json as _json
+    import sys as _sys
+
+    if len(_sys.argv) >= 5 and _sys.argv[1] == "--trabalhador-pdf":
+        _pdf = _sys.argv[2]
+        _dir = _sys.argv[3]
+        _teto = int(_sys.argv[4])
+        _pags = _sys.argv[5] if len(_sys.argv) > 5 and _sys.argv[5] else None
+        _res = _executar_trabalhador_pdf(_pdf, _dir, _pags, _teto)
+        _sys.stdout.write(_json.dumps(_res, ensure_ascii=False) + "\n")
+        _sys.exit(0 if _res.get("ok") else 1)

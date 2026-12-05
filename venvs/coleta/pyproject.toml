@@ -1,0 +1,23 @@
+# Venv `coleta` da release (story #4750): /opt/platafirma/venv/coleta-<hash-do-uv.lock>,
+# atalhado em /opt/platafirma/current/venv/coleta. Construído por `ops promover` com
+#   uv sync --frozen --no-dev --no-install-project --project venvs/coleta
+# Exclusivo do serviço `pf-coleta-pesquisa.service` na conta isolada `pf-coleta`:
+# isola ocrmypdf, pymupdf, crawl4ai/playwright e httpx fora do venv `harness` da casa.
+[project]
+name = "venv-coleta"
+version = "0"
+description = "Dependências do venv coleta da release (serviço isolado de pesquisa em pf-coleta)."
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27",
+    "crawl4ai>=0.9",
+    "pymupdf==1.28.2",
+    "ocrmypdf",
+]
+
+# nltk fora do lock (#3461): 3.10.3 tem GHSA-8mgp-746c-j5xp (HIGH) e o pesquisar não o usa.
+[tool.uv]
+required-version = ">=0.12.1"
+exclude-newer = "7 days"
+exclude-dependencies = ["nltk"]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

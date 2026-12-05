@@ -68,9 +68,8 @@ def _ler_relatorio(relatorio: str | Path) -> str:
     return caminho.read_text(encoding="utf-8")
 
 
-def citacoes(relatorio: str | Path, trab: "M.Trabalho") -> dict[str, Any]:
-    texto = _ler_relatorio(relatorio)
-
+def citacoes_texto(texto: str, trab: "M.Trabalho") -> dict[str, Any]:
+    """Confere marcadores `[m:<n>]` do corpo de texto contra um trabalho custodiado."""
     linhas = trab.linhas()
     por_n = _indexa(linhas)
     # linhas que produziram artefato (candidatas a "não citado")
@@ -135,3 +134,7 @@ def citacoes(relatorio: str | Path, trab: "M.Trabalho") -> dict[str, Any]:
         "nao_citado": nao_citado,
         "reprovou": reprovou,
     }
+
+
+def citacoes(relatorio: str | Path, trab: "M.Trabalho") -> dict[str, Any]:
+    return citacoes_texto(_ler_relatorio(relatorio), trab)

@@ -51,6 +51,10 @@
     "lock": "venvs/harness/uv.lock",
     "teste": "controle"
   },
+  "coleta": {
+    "familia": "platafirma-harness",
+    "lock": "venvs/coleta/uv.lock"
+  },
   "verbos": {
     "familia": "platafirma-harness",
     "venv": "harness"
