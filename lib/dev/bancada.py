@@ -754,14 +754,34 @@ class ServicoBancada:
         raiz_env = (self._env.get("PF_CASA_RAIZ") or "").strip()
         pasta = Path(raiz_env).expanduser() if raiz_env else (self.raiz / "wt" / repositorio / "main")
         if (pasta / ".git").exists():
+            if not raiz_env and not (pasta.stat().st_mode & 0o020):
+                self._abrir_escrita_ao_grupo(pasta)
             return pasta
         if not raiz_env and not pasta.exists():
             # A árvore fixa nasce do clone base na primeira chamada, como a bancada de código em `abrir`.
             base, ponta_main = self._garantir_clone_base(repositorio)
             pasta.parent.mkdir(parents=True, exist_ok=True)
             if self._git_cmd(base, ["worktree", "add", "-B", "main", str(pasta), ponta_main]).returncode == 0:
+                self._prepara_exclude_escritor(pasta)
+                self._abrir_escrita_ao_grupo(pasta)
                 return pasta
-        raise ErroDev(
+        raise self._erro_casa_sem_arvore(pasta, repositorio)
+
+    @staticmethod
+    def _abrir_escrita_ao_grupo(pasta: Path) -> None:
+        """Dá escrita ao grupo do escritor nas pastas da árvore fixa, com setgid para herdar o grupo."""
+        for raiz, dirs, _ in os.walk(pasta):
+            dirs[:] = [d for d in dirs if d != ".git"]
+            p = Path(raiz)
+            try:
+                shutil.chown(p, group="platafirma-escrita")
+            except (LookupError, PermissionError):
+                pass
+            p.chmod(p.stat().st_mode | 0o2070)
+
+    @staticmethod
+    def _erro_casa_sem_arvore(pasta: Path, repositorio: str) -> ErroDev:
+        return ErroDev(
             1,
             "bancada-inexistente",
             DetalheErro(
