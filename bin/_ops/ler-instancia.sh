@@ -53,6 +53,8 @@ ops_ler_instancia() {
       [ $# -ge 1 ] || ajuda_recusar_uso ops ler --recebido "backup" --regra "ops ler instancia backup exige <alvo> ou backup:<alvo>"
       local alvo="$1"; shift; _ops_ler_instancia_backup "$alvo" "$@"
       ;;
+    coleta) shift; _coleta_estado_cmd 1 "$@" ;;
+    pf-coleta-*) _coleta_estado_cmd 0 "$@" ;;
     stack:*) shift; estado "${sub#stack:}" "$@" ;;
     *) estado "$@" ;;
   esac

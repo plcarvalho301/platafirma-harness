@@ -483,15 +483,266 @@ print(json.dumps({"conteineres": c, "units": u, "timers": t}))
 
 _estado_json() { _json_ou_erro _estado_json_corpo "${1:-}"; }
 
+_e_unidade_coleta() {
+  [[ "${1:-}" =~ ^pf-coleta-[a-z0-9][a-z0-9-]*(\.service)?$ ]]
+}
+
+_recusar_unidade_coleta() {
+  printf 'ops: erro: unidade recusada (%s) — este caminho alcança apenas unidades pf-coleta-*\n' "${1:-}" >&2
+  return 2
+}
+
+_executar_coleta_ops() {
+  COLETA_OPS_JSON=""
+  local -a cmd_ops=()
+  if [ -n "${INFRA_COLETA_OPS_CMD:-}" ]; then
+    read -r -a cmd_ops <<<"$INFRA_COLETA_OPS_CMD"
+  else
+    local bin_ops="/usr/local/libexec/platafirma/coleta-ops"
+    if [ ! -x "$bin_ops" ]; then
+      printf 'ops: erro: ajudante %s ausente — execute setup-coleta.sh no host (/opt/platafirma/current/core/deploy/coleta/setup-coleta.sh)\n' "$bin_ops" >&2
+      return 3
+    fi
+    cmd_ops=(sudo -n "$bin_ops")
+  fi
+  local tmp_out tmp_err rc=0
+  tmp_out=$(mktemp) || return 3
+  tmp_err=$(mktemp) || { rm -f "$tmp_out"; return 3; }
+  "${cmd_ops[@]}" "$@" >"$tmp_out" 2>"$tmp_err" || rc=$?
+  local out_txt err_txt
+  out_txt=$(cat "$tmp_out")
+  err_txt=$(cat "$tmp_err")
+  rm -f "$tmp_out" "$tmp_err"
+  if [ -n "$out_txt" ] && python3 -c 'import json, sys; d = json.loads(sys.stdin.read()); sys.exit(0 if isinstance(d, dict) and "ok" in d else 1)' <<<"$out_txt" 2>/dev/null; then
+    COLETA_OPS_JSON="$out_txt"
+    return "$rc"
+  fi
+  local det
+  det="$(printf '%s\n%s\n' "$err_txt" "$out_txt" | sed '/^$/d' | head -n 1)"
+  printf 'ops: erro: ajudante coleta-ops indisponível ou recusado pelo sudo (exit %s): %s — execute setup-coleta.sh no host\n' "$rc" "${det:-sem saída}" >&2
+  return 3
+}
+
+_coleta_extrair_motivo() {
+  python3 -c 'import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+except Exception:
+    print("falha inesperada")
+    sys.exit(0)
+print(d.get("motivo") or d.get("erro") or "falha ao operar unidade da conta isolada")
+' <<<"$1"
+}
+
+_coleta_estado_cmd() {
+  local explicito="$1"; shift
+  local unidade="" json=0 sem_log=0 linhas=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --sem-log) sem_log=1; shift ;;
+      --linhas)
+        [ $# -ge 2 ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --regra "--linhas exige um inteiro positivo"
+        linhas="$2"; shift 2 ;;
+      --linhas=*)
+        linhas="${1#--linhas=}"; shift ;;
+      -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" "$1" ;;
+      *)
+        if [ -z "$unidade" ]; then
+          unidade="$1"; shift
+        else
+          ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --recebido "$1"
+        fi ;;
+    esac
+  done
+  if [ -n "$unidade" ] && ! _e_unidade_coleta "$unidade"; then
+    _recusar_unidade_coleta "$unidade"
+    return 2
+  fi
+  local -a args_ops=(estado)
+  [ -n "$unidade" ] && args_ops+=("$unidade")
+  [ -n "$linhas" ] && args_ops+=(--linhas "$linhas")
+  [ "$sem_log" = 1 ] && args_ops+=(--sem-log)
+  local rc=0
+  _executar_coleta_ops "${args_ops[@]}" || rc=$?
+  if [ "$rc" -eq 3 ]; then return 3; fi
+  if [ "$rc" -ne 0 ]; then
+    printf 'ops: erro: %s\n' "$(_coleta_extrair_motivo "$COLETA_OPS_JSON")" >&2
+    return "$rc"
+  fi
+  if [ "$json" = 1 ]; then
+    printf '%s\n' "$COLETA_OPS_JSON"
+    return 0
+  fi
+  COLETA_OPS_JSON="$COLETA_OPS_JSON" python3 - <<'PY'
+import json, os, sys
+d = json.loads(os.environ["COLETA_OPS_JSON"])
+for u in d.get("unidades") or []:
+    nome = u.get("unidade", "?")
+    print(f"unidade: {nome}")
+    print(
+        f"  estado: {u.get('active_state', '?')} ({u.get('sub_state', '?')})"
+        f" · load={u.get('load_state', '?')} · result={u.get('result', '?')}"
+        f" · pid={u.get('exec_main_pid', '?')} · exit={u.get('exec_main_status', '?')}"
+    )
+    if u.get("active_enter_timestamp"):
+        print(f"  ativo desde: {u['active_enter_timestamp']}")
+    j = u.get("journal")
+    if isinstance(j, dict):
+        trunc = str(bool(j.get("truncado"))).lower()
+        print(
+            f"--- DADO EXTERNO (journal de {nome}; bytes={j.get('bytes_servidos', 0)}/{j.get('bytes_total', 0)}; truncado={trunc}) ---"
+        )
+        log = j.get("log") or ""
+        if log:
+            sys.stdout.write(log if log.endswith("\n") else log + "\n")
+        else:
+            print("(sem linhas no journal)")
+        print("--- FIM DADO EXTERNO ---")
+PY
+}
+
+_coleta_logs_cmd() {
+  local explicito="$1"; shift
+  local unidade="" json=0 linhas=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --linhas|-n)
+        [ $# -ge 2 ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --regra "$1 exige um inteiro positivo"
+        linhas="$2"; [[ "$linhas" == *-* ]] && linhas="${linhas##*-}"; shift 2 ;;
+      --linhas=*)
+        linhas="${1#--linhas=}"; [[ "$linhas" == *-* ]] && linhas="${linhas##*-}"; shift ;;
+      -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" "$1" ;;
+      *)
+        if [ -z "$unidade" ]; then
+          unidade="$1"; shift
+        elif [ -z "$linhas" ] && [[ "$1" =~ ^[0-9]+$ ]]; then
+          linhas="$1"; shift
+        else
+          ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-ler}" --recebido "$1"
+        fi ;;
+    esac
+  done
+  if [ -z "$unidade" ]; then
+    _recusar_unidade_coleta "(ausente)"
+    return 2
+  fi
+  if ! _e_unidade_coleta "$unidade"; then
+    _recusar_unidade_coleta "$unidade"
+    return 2
+  fi
+  local -a args_ops=(logs "$unidade")
+  [ -n "$linhas" ] && args_ops+=("$linhas")
+  local rc=0
+  _executar_coleta_ops "${args_ops[@]}" || rc=$?
+  if [ "$rc" -eq 3 ]; then return 3; fi
+  if [ "$rc" -ne 0 ]; then
+    printf 'ops: erro: %s\n' "$(_coleta_extrair_motivo "$COLETA_OPS_JSON")" >&2
+    return "$rc"
+  fi
+  if [ "$json" = 1 ]; then
+    printf '%s\n' "$COLETA_OPS_JSON"
+    return 0
+  fi
+  COLETA_OPS_JSON="$COLETA_OPS_JSON" python3 - <<'PY'
+import json, os, sys
+d = json.loads(os.environ["COLETA_OPS_JSON"])
+nome = d.get("unidade", "?")
+trunc = str(bool(d.get("truncado"))).lower()
+print(
+    f"--- DADO EXTERNO (journal de {nome}; bytes={d.get('bytes_servidos', 0)}/{d.get('bytes_total', 0)}; truncado={trunc}) ---"
+)
+log = d.get("log") or ""
+if log:
+    sys.stdout.write(log if log.endswith("\n") else log + "\n")
+else:
+    print("(sem linhas no journal)")
+print("--- FIM DADO EXTERNO ---")
+PY
+}
+
+_coleta_reiniciar_cmd() {
+  local explicito="$1"; shift
+  local unidade=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-reiniciar}" "$1" ;;
+      *)
+        if [ -z "$unidade" ]; then
+          unidade="$1"; shift
+        else
+          ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-reiniciar}" --recebido "$1"
+        fi ;;
+    esac
+  done
+  if [ -z "$unidade" ]; then
+    _recusar_unidade_coleta "(ausente)"
+    return 2
+  fi
+  if ! _e_unidade_coleta "$unidade"; then
+    _recusar_unidade_coleta "$unidade"
+    return 2
+  fi
+  exigir_sujeito "ops reiniciar" || return $?
+  local rc=0
+  _executar_coleta_ops reiniciar "$unidade" || rc=$?
+  if [ "$rc" -eq 3 ]; then return 3; fi
+  if [ "$rc" -eq 2 ]; then
+    printf 'ops: erro: %s\n' "$(_coleta_extrair_motivo "$COLETA_OPS_JSON")" >&2
+    return 2
+  fi
+  local resumo="" rc_est=0
+  resumo="$(COLETA_OPS_JSON="$COLETA_OPS_JSON" python3 - <<'PY'
+import json, os, sys
+d = json.loads(os.environ["COLETA_OPS_JSON"])
+ok = bool(d.get("ok"))
+est = d.get("estado") or {}
+ativo = est.get("active_state") or ""
+sub = est.get("sub_state") or "?"
+pid = est.get("exec_main_pid") or "?"
+nome = d.get("unidade") or est.get("unidade") or "?"
+if ok and ativo in ("active", "activating"):
+    print(f"unit {nome} reiniciada: {ativo} ({sub}, pid={pid})")
+    sys.exit(0)
+motivo = d.get("motivo") or f"estado resultante {ativo or 'desconhecido'}/{sub}"
+print(motivo)
+sys.exit(1)
+PY
+)" || rc_est=$?
+  if [ "$rc" -ne 0 ] || [ "$rc_est" -ne 0 ]; then
+    printf 'ops: erro: falha ao reiniciar %s: %s — confira com: ops ler telemetria %s\n' "$unidade" "${resumo:-falha desconhecida}" "${unidade%.service}" >&2
+    return 1
+  fi
+  printf '%s\n' "$resumo"
+  return 0
+}
+
 estado() {
+  if [ "${1:-}" = "coleta" ]; then shift; _coleta_estado_cmd 1 "$@"; return $?; fi
+  if _e_unidade_coleta "${1:-}"; then _coleta_estado_cmd 0 "$@"; return $?; fi
   local alvo="" json=0 a
+  local -a resto=()
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;
       -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-estado}" "$a" ;;
-      *) [ -z "$alvo" ] && alvo="$a" ;;
+      *)
+        if [ -z "$alvo" ]; then alvo="$a"; else resto+=("$a"); fi ;;
     esac
   done
+  if [ "$alvo" = "coleta" ]; then
+    local -a args_c=("${resto[@]}")
+    [ "$json" = 1 ] && args_c+=(--json)
+    _coleta_estado_cmd 1 "${args_c[@]}"
+    return $?
+  fi
+  if _e_unidade_coleta "$alvo"; then
+    local -a args_c=("$alvo" "${resto[@]}")
+    [ "$json" = 1 ] && args_c+=(--json)
+    _coleta_estado_cmd 0 "${args_c[@]}"
+    return $?
+  fi
   if [ "$json" = 1 ]; then
     _estado_json "$alvo"
   else
@@ -549,6 +800,8 @@ saude() {
 
 logs() {
   [ $# -ge 1 ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-logs}"
+  if [ "$1" = "coleta" ]; then shift; _coleta_logs_cmd 1 "$@"; return $?; fi
+  if _e_unidade_coleta "$1"; then _coleta_logs_cmd 0 "$@"; return $?; fi
   local alvo="$1" n=50 desde="" ate="" filtro="" janela=0
   shift
   if [ $# -gt 0 ] && [[ "$1" =~ ^[0-9]+$ ]]; then n="$1"; shift; fi
@@ -906,6 +1159,8 @@ PY
 INFRA_UNIT_AUTO="${INFRA_UNIT_AUTO:-porta}"
 
 restart() {
+  if [ "${1:-}" = "coleta" ]; then shift; _coleta_reiniciar_cmd 1 "$@"; return $?; fi
+  if _e_unidade_coleta "${1:-}"; then _coleta_reiniciar_cmd 0 "$@"; return $?; fi
   local esperar=1 alvo=""
   while [ $# -gt 0 ]; do
     case "$1" in

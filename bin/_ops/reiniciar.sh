@@ -16,6 +16,15 @@ ops_ato_reiniciar() {
   if [[ "$1" == -* ]]; then
     ajuda_recusar_flag ops reiniciar "$1"
   fi
+  if [ "$1" = "coleta" ]; then
+    shift
+    _coleta_reiniciar_cmd 1 "$@"
+    return $?
+  fi
+  if _e_unidade_coleta "$1"; then
+    _coleta_reiniciar_cmd 0 "$@"
+    return $?
+  fi
   local alvo="$1"
   shift
   if [[ "$alvo" == stack:* ]]; then

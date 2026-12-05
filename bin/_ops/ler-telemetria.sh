@@ -21,6 +21,8 @@ _ops_ler_metrica_porta() {
 _ops_logs_com_flags() {
   local alvo="$1"
   if [[ "$alvo" == log:* ]]; then _ops_ler_log_publicado "$@"; return $?; fi
+  if [ "$alvo" = "coleta" ]; then shift; _coleta_logs_cmd 1 "$@"; return $?; fi
+  if _e_unidade_coleta "$alvo"; then _coleta_logs_cmd 0 "$@"; return $?; fi
   shift
   [[ "$alvo" == stack:* ]] && alvo="${alvo#stack:}"
   local n=""
@@ -62,6 +64,13 @@ ops_ler_telemetria() {
       _ops_ler_metrica_porta "$@"
       ;;
     log:*) _ops_ler_log_publicado "$@" ;;
+    coleta)
+      shift
+      _coleta_logs_cmd 1 "$@"
+      ;;
+    pf-coleta-*)
+      _coleta_logs_cmd 0 "$@"
+      ;;
     logs)
       shift
       [ $# -ge 1 ] || ajuda_recusar_uso ops ler --regra "ler telemetria logs exige <alvo>"

@@ -19,9 +19,11 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -49,6 +51,9 @@ DEPOSITO_PADRAO = "/srv/platafirma/coleta/deposito"
 LOG_CONEXOES_PADRAO = "/run/pf-coleta-pesquisa/conexoes.jsonl"
 _MAX_CORPO_HTTP = 8 * 1024 * 1024
 _RE_TRABALHO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_RE_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+_VERSAO_CURTA_LEN = 7
+_VERSAO_DESCONHECIDA = "desconhecida"
 _ATOS_SERVICO = frozenset(
     {
         "consultar",
@@ -65,6 +70,30 @@ _ATOS_SERVICO = frozenset(
         "bancada",
     }
 )
+
+
+def _resolver_versao_servida() -> str:
+    """Resolve a versão servida uma única vez na partida do processo (2026.4473.r26)."""
+    env_versao = (os.environ.get("PF_PESQUISA_VERSAO") or "").strip()
+    if env_versao:
+        return env_versao
+    raiz = Path(__file__).resolve().parent.parent
+    if _RE_SHA40.fullmatch(raiz.name):
+        return raiz.name
+    try:
+        cp = subprocess.run(
+            ["git", "-C", str(raiz), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        cand = cp.stdout.strip()
+        if cp.returncode == 0 and _RE_SHA40.fullmatch(cand):
+            return cand
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return _VERSAO_DESCONHECIDA
 
 
 def _validar_slug_trabalho(bruto: str | None) -> str:
@@ -180,10 +209,16 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
     chromium_ok = _checar_chromium_disponivel()
     searxng_ativo = config_ok or bool(engines_ok)
     saudavel = bool(causa is None and searxng_ativo and ocr_info.get("disponivel") and chromium_ok)
+    versao = getattr(srv, "versao_servida", _VERSAO_DESCONHECIDA) or _VERSAO_DESCONHECIDA
+    versao_curta = versao[:_VERSAO_CURTA_LEN] if versao != _VERSAO_DESCONHECIDA else _VERSAO_DESCONHECIDA
+    iniciado_em = getattr(srv, "iniciado_em", None)
     return envelope(
         "saude",
         trab.slug if trab else "-",
         saudavel=saudavel,
+        versao=versao,
+        versao_curta=versao_curta,
+        iniciado_em=iniciado_em,
         searxng_ativo=searxng_ativo,
         engines_ok=engines_ok,
         engines_total=engines_total,
@@ -969,6 +1004,8 @@ class ServidorPesquisa(http.server.ThreadingHTTPServer):
         log_conexoes: Path | None = None,
         searxng_url: str | None = None,
     ) -> None:
+        self.versao_servida = _resolver_versao_servida()
+        self.iniciado_em = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.raiz_deposito = Path(raiz_deposito or os.environ.get("PF_PESQUISA_DIR", DEPOSITO_PADRAO))
         self.log_conexoes = Path(log_conexoes or os.environ.get("PF_PESQUISA_LOG_CONEXOES", LOG_CONEXOES_PADRAO))
         self.searxng_url = (searxng_url or os.environ.get("PF_SEARXNG_URL", searxng.BASE)).rstrip("/")
