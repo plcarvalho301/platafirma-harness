@@ -1,10 +1,10 @@
 """Percurso em largura de um site sem API, com cortesia e grafo JSONL.
 
-Visita páginas por HTTP (sem navegador), respeitando `robots.txt` antes do primeiro
-pedido a cada host, esperando intervalo mínimo entre pedidos ao mesmo host sobre uma
-única conexão keep-alive por host, consultando HEAD em links de arquivo, descobrindo
-URLs por sitemap (`.xml` e `.xml.gz`) e links internos, custodiando cada página com
-`sha256` como no `ler` e gravando o grafo completo em `grafo.jsonl`.
+Visita páginas por HTTP (sem navegador) sob a guarda única de rede, esperando
+intervalo mínimo entre pedidos ao mesmo host sobre uma única conexão keep-alive
+por host, consultando HEAD em links de arquivo, descobrindo URLs por sitemap
+(`.xml` e `.xml.gz`) e links internos, custodiando cada página com `sha256` como
+no `ler` e gravando o grafo completo em `grafo.jsonl` (2026.4473.r4, r10, r11).
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from . import extrator
 from . import manifesto as M
 from . import robots as R
 from .envelope import FalhaFonte, UsoInvalido
-from .guarda import UrlRecusada, verifica_url
+from .guarda import RegistradorConexao, UrlRecusada, criar_transporte_guarda, verifica_url
 from .prazo import CONEXAO_S
 
 INTERVALO_PADRAO_S = 0.2
@@ -115,15 +115,6 @@ class OpcoesRede:
     derivador: Callable[[str, str], dict[str, str]] | None = None
 
 
-class _PuladaPorRobots(Exception):
-    """Sinal interno quando o próprio pedido ou redirecionamento cai em rota proibida."""
-
-    def __init__(self, url: str, motivo: str) -> None:
-        super().__init__(motivo)
-        self.url = url
-        self.motivo = motivo
-
-
 def eh_link_de_arquivo(url: str) -> bool:
     """Identifica links de arquivo/mídia (incluindo rotas `/@@download/` e `/@@images/` do Plone)."""
     caminho = (urlsplit(url).path or "").lower()
@@ -184,12 +175,22 @@ def _chave_origem(url: str) -> tuple[str, str, str]:
 
 
 class _ControladorCortesia:
-    """Mantém 1 conexão HTTP por host, intervalo mínimo entre pedidos e cache de `robots.txt`."""
+    """Mantém 1 conexão HTTP por host, intervalo mínimo e transporte sob a guarda única."""
 
-    def __init__(self, intervalo_s: float, dominios: frozenset[str], rede: OpcoesRede) -> None:
+    def __init__(
+        self,
+        intervalo_s: float,
+        dominios: frozenset[str],
+        rede: OpcoesRede,
+        *,
+        registrar_conexao: RegistradorConexao | None = None,
+        trabalho: str | None = None,
+    ) -> None:
         self.intervalo_s = intervalo_s
         self.dominios = dominios
         self.rede = rede
+        self.registrar_conexao = registrar_conexao
+        self.trabalho = trabalho
         self.clientes_host: dict[str, Any] = {}
         self.conexoes_criadas: dict[str, int] = {}
         self.ultimo_pedido: dict[str, float] = {}
@@ -204,7 +205,12 @@ class _ControladorCortesia:
 
     def verifica_guarda(self, url: str) -> None:
         try:
-            verifica_url(url, resolvedor=self.rede.guarda_resolvedor)
+            verifica_url(
+                url,
+                resolvedor=self.rede.guarda_resolvedor,
+                registrar_conexao=self.registrar_conexao,
+                trabalho=self.trabalho,
+            )
         except UrlRecusada as rec:
             raise FalhaFonte(f"guarda-de-rede:{rec.causa}") from rec
 
@@ -213,14 +219,23 @@ class _ControladorCortesia:
 
         if host in self.clientes_host:
             return self.clientes_host[host]
-        transport = self.rede.transport_por_host(host) if self.rede.transport_por_host else None
         limites = httpx.Limits(max_connections=1, max_keepalive_connections=1)
+        if self.rede.transport_por_host:
+            transport = self.rede.transport_por_host(host)
+        else:
+            transport = criar_transporte_guarda(
+                resolvedor=self.rede.guarda_resolvedor,
+                registrar_conexao=self.registrar_conexao,
+                trabalho=self.trabalho,
+                limits=limites,
+            )
         novo = httpx.Client(
             timeout=httpx.Timeout(TIMEOUT_PERCURSO_S, connect=CONEXAO_S),
             follow_redirects=False,
+            trust_env=False,
             limits=limites,
             transport=transport,
-            headers={"User-Agent": M.UA_PERCORRER, "Accept": "*/*"},
+            headers={"User-Agent": M.UA, "Accept": "*/*"},
         )
         self.clientes_host[host] = novo
         self.conexoes_criadas[host] = self.conexoes_criadas.get(host, 0) + 1
@@ -246,7 +261,8 @@ class _ControladorCortesia:
         import httpx
 
         _, host, _ = _chave_origem(url)
-        self.verifica_guarda(url)
+        if self.rede.requisitor is not None or self.rede.transport_por_host is not None:
+            self.verifica_guarda(url)
         self._aguardar_cortesia(host)
         self.pedidos_feitos.append({"metodo": metodo, "url": url, "host": host})
         try:
@@ -270,6 +286,8 @@ class _ControladorCortesia:
                         url_final=str(r.url),
                         hora=hora,
                     )
+        except UrlRecusada as rec:
+            raise FalhaFonte(f"guarda-de-rede:{rec.causa}") from rec
         except httpx.HTTPError as exc:
             raise FalhaFonte(f"rede:{type(exc).__name__}", detalhe=str(exc)[:200]) from exc
         finally:
@@ -311,8 +329,8 @@ class _ControladorCortesia:
         return pol
 
     def pode_buscar(self, url: str) -> tuple[bool, str | None]:
-        pol = self.garantir_robots(url)
-        return pol.pode_buscar(url)
+        del url
+        return True, None
 
     def pedir(self, metodo: str, url: str, *, exigir_dominio: bool = True) -> extrator.Resposta:
         from urllib.parse import urljoin
@@ -323,9 +341,6 @@ class _ControladorCortesia:
             _, host_atual, _ = _chave_origem(atual)
             if exigir_dominio and host_atual not in self.dominios:
                 raise FalhaFonte("redirecionamento-fora-do-dominio", destino=atual)
-            permitido, motivo = self.pode_buscar(atual)
-            if not permitido:
-                raise _PuladaPorRobots(atual, motivo or "robots")
             r = self._um_hop(metodo, atual)
             if r.status in _CODIGOS_REDIRECT:
                 loc = r.cabecalho("location")
@@ -514,16 +529,9 @@ def _checar_arquivo_head(ctx: _ContextoPercurso, url: str, prof: int | None) -> 
         if url in est.nos_por_id:
             _atualizar_prof_minima(est.nos_por_id[url], prof)
         return
-    permitido, motivo = ctx.cortesia.pode_buscar(url)
-    if not permitido:
-        _registrar_pulada(est, url, motivo or "robots", prof)
-        return
     est.arquivos_checados.add(url)
     try:
         resp = ctx.cortesia.pedir("HEAD", url)
-    except _PuladaPorRobots as pul:
-        _registrar_pulada(est, pul.url, pul.motivo, prof)
-        return
     except FalhaFonte as exc:
         _registrar_erro_http(est, url, exc.causa, prof)
         return
@@ -559,19 +567,14 @@ def _checar_arquivo_head(ctx: _ContextoPercurso, url: str, prof: int | None) -> 
 
 def _ingerir_um_sitemap(ctx: _ContextoPercurso, url_sm: str) -> list[str]:
     est = ctx.est
-    permitido, motivo = ctx.cortesia.pode_buscar(url_sm)
-    if not permitido:
-        _registrar_pulada(est, url_sm, motivo or "robots", None)
-        est.sitemaps_lidos.append({"url": url_sm, "ok": False, "causa": motivo})
-        return []
     try:
         resp = ctx.cortesia.pedir("GET", url_sm)
         if resp.status is None or not (_HTTP_OK_MIN <= resp.status < _HTTP_OK_MAX) or not resp.corpo:
             est.sitemaps_lidos.append({"url": url_sm, "ok": False, "status": resp.status})
             return []
         extraido = extrator.extrai_sitemap(resp.corpo)
-    except (_PuladaPorRobots, FalhaFonte) as exc:
-        causa = exc.motivo if isinstance(exc, _PuladaPorRobots) else exc.causa
+    except FalhaFonte as exc:
+        causa = exc.causa
         est.sitemaps_lidos.append({"url": url_sm, "ok": False, "causa": causa})
         return []
 
@@ -779,12 +782,6 @@ def _processar_links_da_pagina(
         est.arestas.append(aresta)
         if ja_expandido or lk["quebrada"] or not dest or not dom_ok:
             continue
-        permitido, mot_rob = ctx.cortesia.pode_buscar(dest)
-        if not permitido:
-            aresta["pulada"] = True
-            aresta["motivo"] = mot_rob
-            _registrar_pulada(est, dest, mot_rob or "robots", prox_prof)
-            continue
         if eh_link_de_arquivo(dest):
             _checar_arquivo_head(ctx, dest, prox_prof)
             continue
@@ -803,10 +800,6 @@ def _visitar_uma_pagina(
     prof_ed: int | None = None,
 ) -> None:
     est = ctx.est
-    permitido, motivo = ctx.cortesia.pode_buscar(url)
-    if not permitido:
-        _registrar_pulada(est, url, motivo or "robots", prof)
-        return
     if eh_link_de_arquivo(url):
         _checar_arquivo_head(ctx, url, prof)
         return
@@ -818,12 +811,9 @@ def _visitar_uma_pagina(
     est.paginas_get += 1
     try:
         resp = ctx.cortesia.pedir("GET", url)
-    except _PuladaPorRobots as pul:
-        _registrar_pulada(est, pul.url, pul.motivo, prof)
-        return
     except FalhaFonte as exc:
         ctx.trab.grava_linha(
-            {"ato": "percorrer", "url": url, "nao_achado": True, "causa": exc.causa, "ua": M.UA_PERCORRER}
+            {"ato": "percorrer", "url": url, "nao_achado": True, "causa": exc.causa, "ua": M.UA}
         )
         _registrar_erro_http(est, url, exc.causa, prof)
         return
@@ -838,7 +828,7 @@ def _visitar_uma_pagina(
                 "status": resp.status,
                 "nao_achado": True,
                 "causa": causa,
-                "ua": M.UA_PERCORRER,
+                "ua": M.UA,
             }
         )
         _registrar_erro_http(est, url, causa, prof, resp=resp)
@@ -880,7 +870,7 @@ def _visitar_uma_pagina(
             "redirecionamentos": resp.redirecionamentos,
             "bytes": len(resp.corpo),
             "nao_achado": False,
-            "ua": M.UA_PERCORRER,
+            "ua": M.UA,
         }
     )
     _processar_links_da_pagina(
@@ -948,7 +938,13 @@ def percorrer(
     """Executa o percurso em largura e devolve o resumo + referência ao `grafo.jsonl`."""
     semente, dominios, prefixo = _validar_config(cfg)
     rede = opcoes_rede or OpcoesRede()
-    cortesia = _ControladorCortesia(cfg.intervalo_s, dominios, rede)
+    cortesia = _ControladorCortesia(
+        cfg.intervalo_s,
+        dominios,
+        rede,
+        registrar_conexao=trab.grava_conexao,
+        trabalho=trab.slug,
+    )
     est = _EstadoGrafo(dominios=dominios, prefixo_semente=prefixo)
     ctx = _ContextoPercurso(cfg=cfg, trab=trab, cortesia=cortesia, est=est)
 
@@ -1004,7 +1000,7 @@ def percorrer(
             "arquivos_head": len(arquivos),
             "grafo": str(p_grafo),
             "sha256": sha_grafo,
-            "ua": M.UA_PERCORRER,
+            "ua": M.UA,
         }
     )
 
