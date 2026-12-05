@@ -130,8 +130,7 @@ def _cadeira_da_chave(chave_alvo: str) -> str | None:
 def _chave_elegivel(chave_alvo: str) -> bool:
     return (
         chave_alvo == CHAVE_RASCUNHOS_TRABALHOS
-        or chave_alvo.startswith(_PREFIXO_TRABALHO)
-        or chave_alvo.startswith(_PREFIXO_RASCUNHO)
+        or chave_alvo.startswith((_PREFIXO_TRABALHO, _PREFIXO_RASCUNHO))
     )
 
 

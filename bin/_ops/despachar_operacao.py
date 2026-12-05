@@ -352,31 +352,28 @@ def main(argv: list[str] | None = None) -> int:
         return err
     if slug in SLUGS_BACKUP:
         if extra_pos:
-            return _recusar(
-                _ErroLocal(
-                    2,
-                    "argumento-extra",
-                    f"ops despachar pipeline {slug}",
-                    extra_pos[0],
-                    f"pipeline {slug} recebe parâmetros via --param chave=valor",
-                    "passe os parâmetros com --param alvo=<nome>",
-                )
-            )
+            return _recusar_extra_pos(slug, extra_pos[0], "passe os parâmetros com --param alvo=<nome>")
         return _executar_backup(slug, params, como_json=como_json)
     if slug in SLUGS_LOUSA:
         if extra_pos:
-            return _recusar(
-                _ErroLocal(
-                    2,
-                    "argumento-extra",
-                    f"ops despachar pipeline {slug}",
-                    extra_pos[0],
-                    f"pipeline {slug} recebe parâmetros via --param chave=valor",
-                    "omita argumentos posicionais ou use --param conferir=true",
-                )
+            return _recusar_extra_pos(
+                slug, extra_pos[0], "omita argumentos posicionais ou use --param conferir=true"
             )
         return _executar_copia_lousas(params, como_json=como_json)
     return _executar_peca(slug, params, extra_pos)
+
+
+def _recusar_extra_pos(slug: str, recebido: str, cura: str) -> int:
+    return _recusar(
+        _ErroLocal(
+            2,
+            "argumento-extra",
+            f"ops despachar pipeline {slug}",
+            recebido,
+            f"pipeline {slug} recebe parâmetros via --param chave=valor",
+            cura,
+        )
+    )
 
 
 if __name__ == "__main__":
