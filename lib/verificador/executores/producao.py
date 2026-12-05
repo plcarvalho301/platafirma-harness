@@ -22,6 +22,7 @@ from ..agregador import agregar_vereditos
 from ..conteudos import traduzir_recusa_retrato
 from ..sondas_host import AlvoSonda, SeletorSonda, SondasHost
 from ..tipos import (
+    CLASSES_PRODUCAO_HOST,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
@@ -31,6 +32,7 @@ from ..tipos import (
     VereditoEmitido,
     VereditoItem,
 )
+from .producao_host import executar_verificacao_host
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
 _PROFUNDIDADE_MAX = 4
@@ -962,6 +964,18 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
     ambiente: AmbienteVerificacao,
 ) -> VereditoEmitido:
     """Executa o confronto servido × declarado no plano `producao`."""
+    if classe_alvo in CLASSES_PRODUCAO_HOST:
+        itens_host = executar_verificacao_host(pedido, classe_alvo, regua_casada, ambiente)
+        alvos_host = tuple(
+            AlvoVerificado(
+                chave=chave,
+                classe=classe_alvo,
+                slug=chave.split(":", 1)[1] if ":" in chave else chave,
+                versao="producao",
+            )
+            for chave in pedido.alvos
+        )
+        return agregar_vereditos(regua_casada, alvos_host, tuple(itens_host), ambiente)
     adaptador = _obter_adaptador_servido(ambiente)
     if erro_banco is not None:
         _coletar_parciais_banco_fora(

@@ -11,7 +11,12 @@ from collections.abc import Sequence
 
 from cliente_io.recusa import Recusa
 
-from .tipos import FORMAS_VERIFICACAO, REGUA_DECLARADO, PedidoVerificacao
+from .tipos import (
+    CLASSES_PRODUCAO_HOST,
+    FORMAS_VERIFICACAO,
+    REGUA_DECLARADO,
+    PedidoVerificacao,
+)
 
 _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _RE_CLASSE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -50,6 +55,10 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
             cura="informe uma chave canônica <classe>:<slug>, nunca caminho de sistema de arquivos",
             proximo=f"{verbo} verificar <classe>:<slug> --regua <regua>",
         )
+    if onde == "alvo" and limpo in CLASSES_PRODUCAO_HOST:
+        return f"{limpo}:*"
+    if onde == "alvo" and limpo.endswith(":*") and limpo[:-2] in CLASSES_PRODUCAO_HOST:
+        return limpo
     if limpo.endswith(":") and ":" not in limpo[:-1]:
         classe = limpo[:-1]
         if _RE_CLASSE.fullmatch(classe):
@@ -269,6 +278,7 @@ def converter_chamada(
     if (
         len(posicionais) >= min_com_substrato
         and ":" not in primeiro
+        and primeiro not in CLASSES_PRODUCAO_HOST
         and not _eh_caminho_solto(primeiro)
         and _RE_SUBSTRATO.fullmatch(primeiro)
     ):

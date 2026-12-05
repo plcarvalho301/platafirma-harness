@@ -8,10 +8,10 @@ operacoes:
     resumo: lê release, arquivo servido, instância, telemetria, artefato de pipeline ou execução
     uso:
       - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> [<caminho|prefixo>]> [--termo <padrao>] [--linhas <faixa>] [--json]"
-      - "ops ler instancia <alvo> [--json]"
-      - "ops ler telemetria <alvo> [--linhas <n>] [--json]"
+      - "ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>|imagens|pecas> [--json]"
+      - "ops ler telemetria <alvo|cache|eventos|dia|ate-acerto|tateio|casos|verbos|comportamento|turnos|abertura|tokens|fitas|documentos|investigar> [<args>...] [--json]"
       - "ops ler telemetria log:<porta|teste|release-gate>/<arquivo> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--termo <txt>] [--json]"
-      - "ops ler fichario pipeline <slug> [--json]"
+      - "ops ler fichario <pipeline|automacao|job> <slug> [--json]"
       - "ops ler execucao <chave> [--json]"
     flags:
       - flag: "--termo <padrao>"
@@ -30,6 +30,28 @@ operacoes:
         resumo: lê o conteúdo completo até o teto
       - flag: "--numerar"
         resumo: prefixa cada linha com seu número
+      - flag: "--desde <data>"
+        resumo: início da janela de leitura em telemetria (AAAA-MM-DD)
+      - flag: "--ate <data>"
+        resumo: fim da janela de leitura em telemetria (AAAA-MM-DD)
+      - flag: "--resumo"
+        resumo: emite resumo textual nos recortes de telemetria da porta
+      - flag: "--csv"
+        resumo: emite saída em CSV nos recortes de telemetria da porta
+      - flag: "--cadeira <slug>"
+        resumo: filtra telemetria da porta por cadeira
+      - flag: "--fonte <particao|bruto>"
+        resumo: escolhe a fonte dos recortes de telemetria da porta
+      - flag: "--por <chaves>"
+        resumo: agrupa telemetria da porta por dimensões
+      - flag: "--latencia"
+        resumo: mede latência por verbo na partição
+      - flag: "--bytes"
+        resumo: mede bytes servidos por verbo na partição
+      - flag: "--origem <nome>"
+        resumo: filtra --bytes por origem
+      - flag: "--incidente <id>"
+        resumo: incidente aberto exigido por ops ler telemetria investigar
       - flag: "--json"
         resumo: emite o resultado estruturado em JSON
     subcomandos:
@@ -38,18 +60,20 @@ operacoes:
       - telemetria
       - fichario
       - execucao
-    exemplo: "ops ler execucao exec-123 --json"
+    exemplo: "ops ler telemetria verbos --resumo"
 
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista releases servidas, arquivos, instâncias, telemetria ou artefatos de pipeline
+    resumo: lista releases servidas, arquivos, instâncias, modelos, backups, bancos, telemetria ou declarações
     uso:
       - "ops listar arvore-da-release [release|<familia> [<prefixo>]] [--json]"
-      - "ops listar instancia [telas|imagens|pecas|<alvo>] [--json]"
+      - "ops listar instancia [telas|imagens|pecas|modelos|backups|bancos|<alvo>] [--json]"
       - "ops listar telemetria [<eixo>] [--json]"
-      - "ops listar fichario [pipeline|job|automacao] [--json]"
+      - "ops listar fichario [pipeline|job|automacao] [--estado <viva|caida|planejada>] [--json]"
     flags:
+      - flag: "--estado <viva|caida|planejada>"
+        resumo: filtra declarações de automacao ou job pelo estado
       - flag: "--json"
         resumo: emite a listagem estruturada em JSON
     subcomandos:
@@ -65,7 +89,8 @@ operacoes:
     resumo: verifica árvore, release ou instância contra régua explícita (herda leitura do ops)
     uso:
       - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--json]"
-      - "ops verificar [<substrato>] <alvo> --regua <chave> [--regua <chave>...] [--json]"
+      - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--json]"
+      - "ops verificar [instancia] <agenda|units|ambiente|ingress|automacao> [--json]"
     flags:
       - flag: "--regua <chave>"
         resumo: chave da régua de verificação (gabarito:<slug>, teste:<slug> ou suite:<sincronizacao|subida|regressivo>)
@@ -76,9 +101,10 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    resumo: despacha pipeline compilado com pré-autorização e reações declaradas
+    resumo: despacha pipeline compilado, pipeline operacional (backup, restaurar-backup, peças) ou automação
     uso:
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
+      - "ops despachar automacao <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
         resumo: passa parâmetro nomeado ao pipeline
@@ -116,9 +142,9 @@ operacoes:
   - nome: subir
     ato_catalogo: despachar
     escrita: true
-    resumo: converge a implantação de uma stack declarada ou sobe a implantação de desenvolvimento
+    resumo: converge stack, units, agenda ou ingress declarados, ou sobe implantação de desenvolvimento
     uso:
-      - "ops subir instancia stack:<slug> [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
+      - "ops subir instancia <stack:<slug>|units|agenda|ingress> [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
       - "ops subir <stack> [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
     flags:
       - flag: "--desenvolvimento <revisão>"
@@ -152,13 +178,11 @@ operacoes:
     exemplo: "ops derrubar instancia stack:core --desenvolvimento"
 
   - nome: limpar
-    ato_catalogo: apagar
     escrita: true
-    resumo: limpa sobras não declaradas de instância ou árvores de release fora de uso
+    resumo: limpa sobras não declaradas de instância, sobreposições ou árvores de release fora de uso
     uso:
       - "ops limpar arvore-da-release [--ver]"
-      - "ops limpar instancia <alvo> [--ver]"
-      - "ops limpar logs|quarentena|jobs|fossil|imagens|cache [<args>...]"
+      - "ops limpar instancia <logs|quarentena|jobs|fossil|imagens|cache|sobreposicao:<stack>|<alvo>> [--ver]"
     flags:
       - flag: "--ver"
         resumo: lista o que seria removido sem alterar o disco
@@ -180,23 +204,20 @@ operacoes:
   - nome: migrar
     ato_catalogo: escrever
     escrita: true
-    resumo: aplica migrações da release, marca linha de base, consulta estado ou rotaciona senha de banco declarado
+    resumo: aplica migrações da release, marca linha de base ou consulta estado de banco declarado
     uso:
       - "ops migrar banco:<slug> [release:<stack>[:<sha>]] [--json]"
       - "ops migrar banco:<slug> marcar-base <ate_arquivo> [release:<stack>[:<sha>]] [--json]"
       - "ops migrar banco:<slug> estado [release:<stack>[:<sha>]] [--json]"
-      - "ops migrar aplicar|marcar-base|estado|bancos|senha|cortar [<args>...]"
+      - "ops migrar aplicar|marcar-base|estado|bancos|cortar [<args>...]"
     flags:
       - flag: "--json"
         resumo: emite o resultado estruturado em JSON
-      - flag: "--rotacionar"
-        resumo: substitui senha existente no cofre e no banco
     subcomandos:
       - aplicar
       - marcar-base
       - estado
       - bancos
-      - senha
       - cortar
     exemplo: "ops migrar banco:casa estado"
 
@@ -217,16 +238,93 @@ operacoes:
         resumo: emite o evento gravado em JSON
     exemplo: "ops escapar sincronizacao platafirma-harness 0123456 --motivo \"teste fora do ar\""
 
-  - nome: expurgar
+  - nome: criar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: cria declaração operacional de automacao ou job no fichário
+    uso:
+      - "ops criar fichario <automacao:<slug>|job:<slug>> --roda \"<comando>\" --trigger <timer:<cal>|manual> --dono <cadeira> [--slo <dur>] [--autor <cadeira>]"
+    flags:
+      - flag: "--roda <comando>"
+        resumo: comando, pipeline:<slug> ou agente:<slug> disparado pela automação
+      - flag: "--trigger <gatilho>"
+        resumo: gatilho da automação (timer:<calendario> ou manual)
+      - flag: "--dono <cadeira>"
+        resumo: cadeira responsável pela automação
+      - flag: "--slo <duracao>"
+        resumo: janela máxima sem execução concluída (obrigatório com timer)
+      - flag: "--autor <cadeira>"
+        resumo: cadeira autora da declaração
+      - flag: "--saidas-merito <codigos>"
+        resumo: códigos de saída que plantam item de mérito
+      - flag: "--mesa-para <cadeira>"
+        resumo: cadeira destinatária do item de mérito
+    subcomandos:
+      - fichario
+    exemplo: "ops criar fichario automacao:checagem --roda 'ops verificar agenda' --trigger manual --dono ti"
+
+  - nome: trocar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: altera configuração de instância (unit, ingress, agenda, units) ou redeclara automacao/job
+    uso:
+      - "ops trocar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>..."
+      - "ops trocar instancia configuracao:<ingress|agenda|units>"
+      - "ops trocar fichario <automacao:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
+    flags:
+      - flag: "--credencial <spec>"
+        resumo: vincula segredo do cofre via LoadCredential= (NOME=stack/segredo)
+      - flag: "--roda <comando>"
+        resumo: comando, pipeline:<slug> ou agente:<slug> disparado pela automação
+      - flag: "--trigger <gatilho>"
+        resumo: gatilho da automação (timer:<calendario> ou manual)
+      - flag: "--dono <cadeira>"
+        resumo: cadeira responsável pela automação
+      - flag: "--slo <duracao>"
+        resumo: janela máxima sem execução concluída
+      - flag: "--autor <cadeira>"
+        resumo: cadeira autora da declaração
+    subcomandos:
+      - instancia
+      - fichario
+    exemplo: "ops trocar instancia configuracao:ingress"
+
+  - nome: ensaiar
+    ato_catalogo: escrever
+    escrita: false
+    resumo: valida sem efeito declaração de automacao/job ou configuração de instância (unit, ingress)
+    uso:
+      - "ops ensaiar fichario <automacao:<slug>|job:<slug>> --roda \"<comando>\" --trigger <gatilho> --dono <cadeira> [--slo <dur>]"
+      - "ops ensaiar instancia configuracao:<unit> <CHAVE=VALOR|--credencial NOME=stack/segredo>..."
+      - "ops ensaiar instancia configuracao:ingress"
+    flags:
+      - flag: "--credencial <spec>"
+        resumo: valida vínculo de segredo do cofre sem gravar drop-in
+      - flag: "--roda <comando>"
+        resumo: comando a validar no ensaio da automação
+      - flag: "--trigger <gatilho>"
+        resumo: gatilho a validar no ensaio da automação
+      - flag: "--dono <cadeira>"
+        resumo: cadeira responsável no ensaio da automação
+      - flag: "--slo <duracao>"
+        resumo: janela máxima no ensaio da automação
+    subcomandos:
+      - fichario
+      - instancia
+    exemplo: "ops ensaiar instancia configuracao:ingress"
+
+  - nome: retirar
     ato_catalogo: apagar
     escrita: true
-    resumo: remove árvores de release, venvs e imagens fósseis fora do current
+    resumo: desliga e remove declaração operacional de automacao ou job no fichário
     uso:
-      - "ops expurgar [--ver]"
+      - "ops retirar fichario <automacao:<slug>|job:<slug>> [--autor <cadeira>]"
     flags:
-      - flag: "--ver"
-        resumo: lista o que sairia do disco sem apagar nada
-    exemplo: "ops expurgar --ver"
+      - flag: "--autor <cadeira>"
+        resumo: cadeira autora da retirada
+    subcomandos:
+      - fichario
+    exemplo: "ops retirar fichario automacao:checagem"
 
 exemplos:
   - "ops listar arvore-da-release release"
@@ -236,6 +334,7 @@ variantes:
   status: listar
   ver: ler
   checar: verificar
+  expurgar: limpar
 
 codigos:
   - codigo: ato-nao-servido

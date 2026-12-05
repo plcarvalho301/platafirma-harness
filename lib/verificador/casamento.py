@@ -4,6 +4,7 @@ from __future__ import annotations
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    CLASSES_PRODUCAO_HOST,
     MOTOR_SUITE_TESTES,
     REGUA_DECLARADO,
     REGUAS_SUITE_CANONICAS,
@@ -19,7 +20,7 @@ _REGRA_CASAMENTO = "ato:verificar §Contra que régua e como ocorre o casamento?
 _REGRA_UNIDADE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _CHAVE_COBERTURA = "gabarito:cobertura"
 _CLASSES_PROMOCAO_COBERTURA = frozenset({"stack", "servico"})
-_CLASSES_PRODUCAO = frozenset({"servico", "stack", "release"})
+_CLASSES_PRODUCAO = frozenset({"servico", "stack", "release"}) | CLASSES_PRODUCAO_HOST
 
 REGUA_DECLARADO_CANONICA = ReguaFicha(
     chave=REGUA_DECLARADO,
@@ -39,6 +40,8 @@ def _carregar_reguas(
     chaves = list(pedido.reguas)
     if not chaves:
         padrao = fichario.regua_padrao(classe_alvo)
+        if not padrao and classe_alvo in CLASSES_PRODUCAO_HOST:
+            padrao = REGUA_DECLARADO
         if not padrao:
             raise Recusa(
                 1,
@@ -66,6 +69,8 @@ def _carregar_reguas(
             )
             continue
         ficha = fichario.ler_regua(chave)
+        if ficha is None and chave == REGUA_DECLARADO and classe_alvo in CLASSES_PRODUCAO_HOST:
+            ficha = REGUA_DECLARADO_CANONICA
         if ficha is None:
             raise Recusa(
                 1,
@@ -159,7 +164,7 @@ def _regua_compativel_com_alvo(
         return True
     if regua.contra_o_que == "producao":
         return (
-            classe_alvo == "release"
+            (classe_alvo == "release" or classe_alvo in CLASSES_PRODUCAO_HOST)
             and regua.chave == REGUA_DECLARADO
             and any(c in _CLASSES_PRODUCAO for c in classes_sobre)
         )

@@ -257,6 +257,11 @@ verificar:
     - release
     - stack
     - servico
+    - agenda
+    - units
+    - ambiente
+    - ingress
+    - automacao
 permitido:
   verbos:
     acervo: todos

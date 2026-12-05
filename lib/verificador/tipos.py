@@ -21,6 +21,7 @@ REGUA_DECLARADO = "gabarito:declarado"
 FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite"})
 REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:sincronizacao", "suite:subida"})
 PLANOS_VERIFICACAO = frozenset({"construcao", "producao"})
+CLASSES_PRODUCAO_HOST = frozenset({"agenda", "units", "ambiente", "ingress", "automacao"})
 
 
 @dataclass(frozen=True, slots=True)

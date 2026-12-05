@@ -1,46 +1,18 @@
 #!/usr/bin/env bash
-# infra — variante de transição do verbo ops para operação de host e serviços (stories #4500 e #4556)
+# infra — variante encerrada do verbo ops (story #4762, regra 2026.4748.r2)
 # capacidade: operacao
 # dono: ti
 # classe: B
-# use para: variante de ops em encerramento; leituras e escritas cobertas e atos sem sucessor saem 2 apontando ops; apenas atos pendentes de story própria seguem com aviso
-# atos: estado (leitura, operacao), saude (leitura, operacao), logs (leitura, operacao), restart (escrita, operacao), remover (escrita, operacao), unit-env (escrita, operacao), cache (escrita, operacao), imagens (leitura, operacao), hardware (leitura, operacao), limites (leitura, operacao), gpu (leitura, operacao), backup (leitura, operacao), up (escrita, operacao), down (escrita, operacao), ps (leitura, operacao), config (leitura, operacao), pull (escrita, operacao), build (escrita, operacao), limpeza (escrita, operacao), agenda (escrita, operacao), units (escrita, operacao), ambiente (escrita, operacao), ingress (escrita, operacao), sobreposicao (escrita, operacao), medir (leitura, operacao), pecas (leitura, operacao), rodar (escrita, operacao)
-# forma: log
-# cauda: sim
-# escreve: ambiente=core.hooksPath dos clones da bancada, symlinks de unit e texto de arranque nao rastreado (aplicar, por deploy-harness/instalar) · restart=movido para ops reiniciar (variante sai 2) · remover=movido para ops limpar instancia (variante sai 2) · unit-env=drop-in systemd ($HOME/.config/systemd/user/<unit>.service.d/zz-infra-env.conf) · cache=disco/vram movidos para ops (variante sai 2); ver/modelos só leem · up/down=movidos para ops subir/derrubar (variante sai 2) · pull/build=sem sucessor no ops, use ops promover --reconstruir (variante sai 2) · limpeza=movido para ops limpar (variante sai 2) · agenda=crontab do sistema (aplicar) · units=symlink das units da instância em ~/.local/share/systemd/user e daemon-reload (aplicar) · ingress=cópia da instância do ingress do túnel (deploy/core/cloudflared.yml, com a anterior ao lado em .anterior) e reinício do contêiner cloudflared · sobreposicao=compose.override.yaml da instância apagado (deploy/<stack>/, a cópia guardada antes em var/log/infra/removidos; nenhum contêiner tocado) · rodar=o que a peça pendente declarada grava; peças já migradas e chamada sem peça saem 2 · estado/saude/logs/ps/config/backup/hardware/limites/gpu/medir/imagens/pecas=nada
-# face: medir=Operação
-# rotulo: medir=Medir rede
-# volta: medir=sim — só lê
-# face: limpeza=Operação
-# rotulo: limpeza --fossil=Limpar o fóssil do host
-# volta: limpeza --fossil=nao
-# ambiente: DOCKER_HOST[=unix:///run/user/<uid>/docker.sock] porta · XDG_RUNTIME_DIR[=/run/user/<uid>] porta · DBUS_SESSION_BUS_ADDRESS[=unix:path=$XDG_RUNTIME_DIR/bus] porta · PF_SUJEITO porta · PLATAFIRMA_INSTANCIA, PF_RELEASE_RAIZ, PLATAFIRMA_RELEASE (lib/raizes.sh)
-# depende: bin/ops · bin/_ops/_infra_lib.sh · lib/ajuda/servir.sh
+# use para: variante encerrada; todos os atos recusam na saída 2 apontando ops, busca, casa ou acervo
+# atos: estado (leitura, operacao), saude (leitura, operacao), logs (leitura, operacao), restart (escrita, operacao), remover (escrita, operacao), unit-env (escrita, operacao), cache (escrita, operacao), imagens (leitura, operacao), hardware (leitura, operacao), limites (leitura, operacao), gpu (leitura, operacao), backup (leitura, operacao), up (escrita, operacao), down (escrita, operacao), ps (leitura, operacao), config (leitura, operacao), pull (escrita, operacao), build (escrita, operacao), testar (escrita, operacao), limpeza (escrita, operacao), agenda (escrita, operacao), units (escrita, operacao), ambiente (escrita, operacao), ingress (escrita, operacao), sobreposicao (escrita, operacao), medir (leitura, operacao), pecas (leitura, operacao), rodar (escrita, operacao)
+# forma: texto
+# exit: 0 ajuda · 2 variante desativada apontando ops
 set -euo pipefail
 
 AQUI="$(dirname "$(readlink -f "$0")")"
 . "$AQUI/../lib/raizes.sh"
 . "$AQUI/../lib/ajuda/servir.sh"
 . "$AQUI/_ops/_comum.sh"
-
-# `infra medir <eixo> --help` mantém a ajuda do ato de eixo (face, rótulo e volta) com saída 0.
-if [ "${1:-}" = "medir" ]; then
-  case "${2:-}" in
-    rede|ram|vram|cpu)
-      for _a in "$@"; do
-        [ "$_a" = "--" ] && break
-        case "$_a" in
-          --ajuda|--help|-h)
-            # shellcheck disable=SC1091
-            . "$AQUI/_ops/_infra_lib.sh"
-            ajuda_medir "$2"
-            exit 0
-            ;;
-        esac
-      done
-      ;;
-  esac
-fi
 
 ajuda_atender_se_pedida infra "$@"
 
@@ -49,122 +21,74 @@ ATO_ATUAL="$cmd"
 VERBO_ATUAL="infra"
 shift
 
-# 4420.r31: atos cobertos (leitura e escrita) e atos sem sucessor saem 2 sem executar;
-# apenas atos ainda sem par em ops (stories seguintes) executam com aviso do destino.
 case "$cmd" in
-  up)      ops_variante_recusar_escrita infra up "ops subir${*:+ $*}" ;;
-  down)    ops_variante_recusar_escrita infra down "ops derrubar${*:+ $*}" ;;
-  restart) ops_variante_recusar_escrita infra restart "ops reiniciar${*:+ $*}" ;;
-  limpeza) ops_variante_recusar_escrita infra limpeza "ops limpar${*:+ $*}" ;;
-  remover) ops_variante_recusar_escrita infra remover "ops limpar instancia${*:+ $*}" ;;
-
-  estado)   ops_variante_recusar_desativada infra estado "ops listar instancia${*:+ $*}" ;;
-  saude)    ops_variante_recusar_desativada infra saude "ops ler instancia saude${*:+ $*}" ;;
-  logs)     ops_variante_recusar_desativada infra logs "ops ler telemetria ${1:-<alvo>}" ;;
-  imagens)  ops_variante_recusar_desativada infra imagens "ops listar instancia imagens" ;;
+  up) ops_variante_recusar_desativada infra up "ops subir instancia stack:${1:-<slug>}" ;;
+  down) ops_variante_recusar_desativada infra down "ops derrubar instancia stack:${1:-<slug>}" ;;
+  restart) ops_variante_recusar_desativada infra restart "ops reiniciar instancia ${1:-<alvo>}" ;;
+  remover) ops_variante_recusar_desativada infra remover "ops limpar instancia ${1:-<alvo>}" ;;
+  limpeza) ops_variante_recusar_desativada infra limpeza "ops limpar instancia ${1:-<alvo>}" ;;
+  testar) ops_variante_recusar_desativada infra testar "ops verificar instancia stack:${1:-<slug>} --regua teste:<slug>" ;;
+  estado) ops_variante_recusar_desativada infra estado "ops listar instancia${*:+ $*}" ;;
+  saude) ops_variante_recusar_desativada infra saude "ops ler instancia saude${*:+ $*}" ;;
+  logs) ops_variante_recusar_desativada infra logs "ops ler telemetria ${1:-<alvo>}" ;;
+  imagens) ops_variante_recusar_desativada infra imagens "ops listar instancia imagens" ;;
   hardware) ops_variante_recusar_desativada infra hardware "ops ler telemetria hardware${*:+ $*}" ;;
-  limites)  ops_variante_recusar_desativada infra limites "ops ler telemetria limites${*:+ $*}" ;;
-  gpu)      ops_variante_recusar_desativada infra gpu "ops ler telemetria gpu${*:+ $*}" ;;
-  ps)       ops_variante_recusar_desativada infra ps "ops ler instancia ps${*:+ $*}" ;;
-  config)   ops_variante_recusar_desativada infra config "ops ler instancia config${*:+ $*}" ;;
-  medir)    ops_variante_recusar_desativada infra medir "ops ler telemetria medir${*:+ $*}" ;;
-  pecas)    ops_variante_recusar_desativada infra pecas "ops listar instancia pecas" ;;
-
+  limites) ops_variante_recusar_desativada infra limites "ops ler telemetria limites${*:+ $*}" ;;
+  gpu) ops_variante_recusar_desativada infra gpu "ops ler telemetria gpu${*:+ $*}" ;;
+  ps) ops_variante_recusar_desativada infra ps "ops ler instancia stack:${1:-<slug>}" ;;
+  config) ops_variante_recusar_desativada infra config "ops ler instancia configuracao:${1:-<slug>}" ;;
+  medir) ops_variante_recusar_desativada infra medir "ops ler telemetria medir${*:+ $*}" ;;
+  pecas) ops_variante_recusar_desativada infra pecas "ops listar instancia pecas" ;;
   instalar)
-    ops_variante_recusar_sem_sucessor infra instalar \
-      "verbo:ops §variantes (4420.r31): infra instalar não tem sucessor no ops; a entrega sobe por promoção da release." \
-      "ops promover arvore-da-release release:<stack>:<sha>"
-    ;;
-  pull)
-    ops_variante_recusar_sem_sucessor infra pull \
-      "verbo:ops §variantes (4420.r31): infra pull não tem sucessor no ops; atualização de imagem entra pela promoção da release." \
-      "ops promover arvore-da-release release:${1:-<stack>}:<sha> --reconstruir"
-    ;;
-  build)
-    ops_variante_recusar_sem_sucessor infra build \
-      "verbo:ops §variantes (4420.r31): infra build não tem sucessor no ops; construção de imagem entra pela promoção da release." \
-      "ops promover arvore-da-release release:${1:-<stack>}:<sha> --reconstruir"
-    ;;
-
+    ops_variante_recusar_sem_sucessor infra instalar "verbo:ops §variantes: infra instalar saiu; suba pela promoção da release." "ops promover arvore-da-release release:harness:<sha>" ;;
+  pull|build)
+    ops_variante_recusar_sem_sucessor infra "$cmd" "verbo:ops §variantes: imagem nasce apenas na montagem da release." "ops promover arvore-da-release release:${1:-<stack>}:<sha> --reconstruir" ;;
   cache)
     case "${1:-ver}" in
-      disco)
-        ops_variante_recusar_desativada infra "cache disco" "ops limpar instancia cache"
-        ;;
-      vram)
-        ops_variante_recusar_desativada infra "cache vram" "ops reiniciar instancia stack:<slug> <servico>"
-        ;;
-      *)
-        # shellcheck disable=SC1091
-        . "$AQUI/_ops/_infra_lib.sh"
-        infra_variante_pendente cache "$@"
-        ;;
-    esac
-    ;;
-
+      disco) ops_variante_recusar_desativada infra "cache disco" "ops limpar instancia cache" ;;
+      vram) ops_variante_recusar_desativada infra "cache vram" "ops reiniciar instancia stack:<slug> <servico>" ;;
+      modelos) shift; ops_variante_recusar_desativada infra "cache modelos" "ops listar instancia modelos${*:+ $*}" ;;
+      *) ops_variante_recusar_desativada infra "cache ${1:-ver}" "ops ler telemetria cache" ;;
+    esac ;;
+  backup)
+    case "${1:-}" in
+      rodar) ops_variante_recusar_desativada infra "backup rodar" "ops despachar pipeline backup --param alvo=${2:-<alvo>}" ;;
+      restaurar) ops_variante_recusar_desativada infra "backup restaurar" "ops despachar pipeline restaurar-backup --param alvo=${2:-<alvo>}" ;;
+      *) ops_variante_recusar_desativada infra backup "ops listar instancia backups${*:+ $*}" ;;
+    esac ;;
+  unit-env)
+    if [ $# -ge 2 ] && [ "$2" != "--ver" ]; then
+      ops_variante_recusar_desativada infra unit-env "ops trocar instancia configuracao:${1} ${*:2}"
+    else
+      ops_variante_recusar_desativada infra unit-env "ops ler instancia configuracao:${1:-<unit>}"
+    fi ;;
+  agenda|units)
+    case "${1:-conferir}" in
+      aplicar) ops_variante_recusar_desativada infra "$cmd aplicar" "ops subir instancia $cmd" ;;
+      *) ops_variante_recusar_desativada infra "$cmd ${1:-conferir}" "ops verificar $cmd" ;;
+    esac ;;
+  ambiente)
+    case "${1:-conferir}" in
+      aplicar) ops_variante_recusar_sem_sucessor infra "ambiente aplicar" "verbo:ops §variantes: ambiente converge pela promoção do harness." "ops promover arvore-da-release release:harness:<sha>" ;;
+      *) ops_variante_recusar_desativada infra "ambiente ${1:-conferir}" "ops verificar ambiente" ;;
+    esac ;;
+  ingress)
+    if [ "${1:-}" = "--ver" ]; then
+      ops_variante_recusar_desativada infra "ingress --ver" "ops verificar ingress"
+    else
+      ops_variante_recusar_desativada infra ingress "ops trocar instancia configuracao:ingress"
+    fi ;;
+  sobreposicao)
+    [ "${1:-}" = "remover" ] && shift
+    ops_variante_recusar_desativada infra sobreposicao "ops limpar instancia sobreposicao:${1:-<stack>}" ;;
   rodar)
-    if [ $# -eq 0 ]; then
-      ops_variante_recusar_sem_sucessor infra rodar \
-        "verbo:ops §variantes (4420.r31): o ato infra rodar não tem sucessor no ops; cada peça tem seu verbo próprio." \
-        "ops --help"
-    fi
-    peca="$1"
+    peca="${1:-}"
     case "$peca" in
-      conferir)
-        ops_variante_recusar_sem_sucessor infra "rodar conferir" \
-          "verbo:ops §variantes (4420.r31): a peça conferir não tem sucessor no ops; use o verbo conferir." \
-          "conferir --help"
-        ;;
-      persona)
-        ops_variante_recusar_sem_sucessor infra "rodar persona" \
-          "verbo:ops §variantes (4420.r31): a peça persona não tem sucessor no ops; consulte personas pelo verbo busca." \
-          "busca consultar --classe persona"
-        ;;
-      olaria)
-        ops_variante_recusar_sem_sucessor infra "rodar olaria" \
-          "verbo:ops §variantes (4420.r31): a peça olaria não tem sucessor no ops; use os verbos casa e busca." \
-          "casa --help"
-        ;;
-      ontologia-servida)
-        ops_variante_recusar_sem_sucessor infra "rodar ontologia-servida" \
-          "verbo:ops §variantes (4420.r31): a peça ontologia-servida não tem sucessor no ops; consulte o catálogo pelo verbo busca." \
-          "busca consultar --classe classe"
-        ;;
-      ontologia)
-        sub="${2:-}"
-        [ "$sub" = "--" ] && sub="${3:-}"
-        case "$sub" in
-          ler|listar)
-            # shellcheck disable=SC1091
-            . "$AQUI/_ops/_infra_lib.sh"
-            infra_variante_pendente rodar "$@"
-            ;;
-          *)
-            ops_variante_recusar_sem_sucessor infra "rodar ontologia${sub:+ $sub}" \
-              "verbo:ops §variantes (4420.r31): a peça ontologia não tem sucessor no ops; escrita é em casa e leitura em busca." \
-              "casa --help"
-            ;;
-        esac
-        ;;
-      diagrama|casa|casa-leitura|despejo-caderno|posto-gerador)
-        # shellcheck disable=SC1091
-        . "$AQUI/_ops/_infra_lib.sh"
-        infra_variante_pendente rodar "$@"
-        ;;
-      *)
-        ops_variante_recusar_sem_sucessor infra "rodar $peca" \
-          "verbo:ops §variantes (4420.r31): o ato infra rodar não tem sucessor no ops." \
-          "ops --help"
-        ;;
-    esac
-    ;;
-
-  backup|unit-env|agenda|units|ambiente|ingress|sobreposicao)
-    # shellcheck disable=SC1091
-    . "$AQUI/_ops/_infra_lib.sh"
-    infra_variante_pendente "$cmd" "$@"
-    ;;
-  *)
-    ajuda_recusar_ato infra "$cmd"
-    ;;
+      diagrama|despejo-caderno|posto-gerador) ops_variante_recusar_desativada infra "rodar $peca" "ops despachar pipeline $peca" ;;
+      casa-leitura|ontologia-servida|persona) ops_variante_recusar_sem_sucessor infra "rodar $peca" "verbo:ops §variantes: consulte pelo verbo busca." "busca ler <classe>:<slug>" ;;
+      olaria|ontologia) ops_variante_recusar_sem_sucessor infra "rodar $peca" "verbo:ops §variantes: leitura é em busca e escrita em casa." "casa --help" ;;
+      casa) ops_variante_recusar_sem_sucessor infra "rodar casa" "verbo:ops §variantes: use ops despachar pipeline backup ou o verbo dono." "ops despachar --help" ;;
+      *) ops_variante_recusar_sem_sucessor infra "rodar${peca:+ $peca}" "verbo:ops §variantes: infra rodar não tem sucessor no ops." "ops --help" ;;
+    esac ;;
+  *) ajuda_recusar_ato infra "$cmd" ;;
 esac

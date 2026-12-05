@@ -1,0 +1,413 @@
+"""Executor de produção de host: agenda, units, ambiente, ingress e automacao (story #4762).
+
+Todas as verificações deste módulo são estritamente somente-leitura, devolvem
+`VereditoItem` para emissão sob saída 0 pelo agregador e nunca abrem incidente.
+Falha de dependência levanta `ErroVerificacaoParcial` (saída 5, `parte-nao-olhada`).
+"""
+from __future__ import annotations
+
+import difflib
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from cliente_io.recusa import Recusa
+
+from ..tipos import (
+    AmbienteVerificacao,
+    Apontamento,
+    ErroVerificacaoParcial,
+    PedidoVerificacao,
+    ReguaCasada,
+    VereditoItem,
+)
+
+_REGRA_HOST = "ato:verificar §Como o veredito se forma?"
+_PRAZO_SCRIPT_S = 60.0
+_LIMITE_LINHAS_DIFF = 40
+_RE_TUNNEL = re.compile(r"^tunnel:\s*[0-9a-f-]{36}\s*$")
+_RE_INGRESS = re.compile(r"^ingress:\s*$")
+_RE_HTTP_STATUS = re.compile(r"^\s*-\s+service:\s+http_status:[0-9]+")
+
+
+@dataclass(frozen=True, slots=True)
+class _AlvoScript:
+    script: Path
+    frase_conforme: str
+    cura_divergente: str
+
+
+def _release_raiz() -> Path:
+    return Path(os.environ.get("PLATAFIRMA_RELEASE") or "/opt/platafirma/current")
+
+
+def _instancia_raiz() -> Path:
+    return Path(os.environ.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa")
+
+
+def _falha_parcial(chave: str, lugar: str, motivo: str, motor: str, cura: str) -> ErroVerificacaoParcial:
+    item = VereditoItem(
+        alvo=chave,
+        resultado="nao-sei",
+        constatacao="inconclusivo",
+        apontamentos=(
+            Apontamento(
+                item="H0",
+                alvo=chave,
+                lugar=lugar,
+                exigencia=motivo,
+                severidade="bloqueante",
+                cura=cura,
+            ),
+        ),
+        motor=motor,
+    )
+    return ErroVerificacaoParcial(
+        Recusa(
+            5,
+            "parte-nao-olhada",
+            onde=lugar,
+            recebido=chave,
+            regra=_REGRA_HOST,
+            cura=f"{motivo}; {cura}",
+        ),
+        (item,),
+    )
+
+
+def _veredito_divergente(
+    chave: str,
+    motor: str,
+    apontamento: Apontamento,
+    servido: dict[str, Any],
+    contexto: str = "",
+) -> VereditoItem:
+    return VereditoItem(
+        alvo=chave,
+        resultado="nao",
+        constatacao="divergente",
+        apontamentos=(apontamento,),
+        motor=motor,
+        contexto=contexto,
+        servido=servido,
+    )
+
+
+def _executar_script_check(
+    chave: str,
+    alvo: _AlvoScript,
+    motor: str,
+    prazo_s: float,
+) -> VereditoItem:
+    script = alvo.script
+    if not script.is_file() or not os.access(script, os.X_OK):
+        raise _falha_parcial(
+            chave,
+            str(script),
+            f"script de conferência ausente ou sem execução: {script}",
+            motor,
+            "confira a release promovida no host e repita a verificação",
+        )
+    try:
+        proc = subprocess.run(
+            [str(script), "--check"],
+            capture_output=True,
+            text=True,
+            timeout=max(5.0, min(prazo_s, _PRAZO_SCRIPT_S)),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise _falha_parcial(
+            chave,
+            str(script),
+            f"erro ao executar {script} --check: {exc}",
+            motor,
+            "confira o ambiente do host e repita a verificação",
+        ) from exc
+
+    saida = (proc.stdout or "").strip()
+    erro = (proc.stderr or "").strip()
+    if proc.returncode == 0:
+        primeira = saida.splitlines()[0].strip() if saida else alvo.frase_conforme
+        return VereditoItem(
+            alvo=chave,
+            resultado="sim",
+            constatacao=primeira or alvo.frase_conforme,
+            apontamentos=(),
+            motor=motor,
+            contexto=saida or alvo.frase_conforme,
+            servido={"script": str(script), "saida": saida or alvo.frase_conforme},
+        )
+    if proc.returncode == 1:
+        detalhe = saida or erro or f"{script.name} --check apontou divergência"
+        return _veredito_divergente(
+            chave,
+            motor,
+            Apontamento(
+                item="H1",
+                alvo=chave,
+                lugar=str(script),
+                exigencia=detalhe,
+                severidade="bloqueante",
+                cura=alvo.cura_divergente,
+            ),
+            {"script": str(script), "saida": detalhe},
+            contexto=detalhe,
+        )
+    detalhe = erro or saida or f"saída inesperada {proc.returncode}"
+    raise _falha_parcial(
+        chave,
+        str(script),
+        f"{script.name} --check retornou saída {proc.returncode}: {detalhe}",
+        motor,
+        "confira as dependências do script no host e repita a verificação",
+    )
+
+
+def _verificar_agenda(chave: str, motor: str, prazo_s: float) -> VereditoItem:
+    script = Path(
+        os.environ.get("INFRA_CRONTAB_SCRIPT")
+        or (_release_raiz() / "core" / "deploy" / "instala-crontab.sh")
+    )
+    return _executar_script_check(
+        chave,
+        _AlvoScript(script, "crontab conforme o declarado", "converja o crontab com `ops subir instancia agenda`"),
+        motor,
+        prazo_s,
+    )
+
+
+def _verificar_units(chave: str, motor: str, prazo_s: float) -> VereditoItem:
+    script = Path(
+        os.environ.get("INFRA_UNITS_SCRIPT")
+        or (_release_raiz() / "core" / "deploy" / "instala-units.sh")
+    )
+    return _executar_script_check(
+        chave,
+        _AlvoScript(script, "units conforme o declarado", "converja as units com `ops subir instancia units`"),
+        motor,
+        prazo_s,
+    )
+
+
+def _verificar_ambiente(chave: str, motor: str, prazo_s: float) -> VereditoItem:
+    script = Path(
+        os.environ.get("INFRA_AMBIENTE_SCRIPT")
+        or (_release_raiz() / "harness" / "deploy-harness" / "instalar")
+    )
+    return _executar_script_check(
+        chave,
+        _AlvoScript(
+            script,
+            "ambiente conforme o declarado",
+            "promova o harness com `ops promover arvore-da-release release:harness:<sha>`",
+        ),
+        motor,
+        prazo_s,
+    )
+
+
+def _validar_estrutura_ingress(texto: str) -> str | None:
+    linhas = texto.splitlines()
+    tem_tunnel = any(_RE_TUNNEL.match(ln) for ln in linhas)
+    tem_ingress = any(_RE_INGRESS.match(ln) for ln in linhas)
+    nao_vazias = [ln for ln in linhas if ln.strip() and not ln.lstrip().startswith("#")]
+    ultima = nao_vazias[-1] if nao_vazias else ""
+    if not tem_tunnel or not tem_ingress or not _RE_HTTP_STATUS.match(ultima):
+        return (
+            "ingress versionado inválido: precisa de `tunnel:`, `ingress:` e regra final "
+            "`- service: http_status:<n>`"
+        )
+    return None
+
+
+def _verificar_ingress(chave: str, motor: str) -> VereditoItem:
+    fonte = Path(
+        os.environ.get("INFRA_INGRESS_FONTE")
+        or (_release_raiz() / "core" / "deploy" / "cloudflared-config.yml")
+    )
+    copia = Path(
+        os.environ.get("INFRA_INGRESS_COPIA")
+        or (_instancia_raiz() / "deploy" / "core" / "cloudflared.yml")
+    )
+    try:
+        txt_fonte = fonte.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _falha_parcial(
+            chave,
+            str(fonte),
+            f"ingress versionado ilegível em {fonte}: {exc}",
+            motor,
+            "confira a release promovida de platafirma-core e repita",
+        ) from exc
+
+    erro_estrut = _validar_estrutura_ingress(txt_fonte)
+    if erro_estrut:
+        return _veredito_divergente(
+            chave,
+            motor,
+            Apontamento(
+                item="H2",
+                alvo=chave,
+                lugar=str(fonte),
+                exigencia=erro_estrut,
+                severidade="bloqueante",
+                cura="corrija cloudflared-config.yml em platafirma-core e promova nova release",
+            ),
+            {"fonte": str(fonte), "copia": str(copia), "existe_copia": copia.exists()},
+        )
+
+    if not copia.exists():
+        return _veredito_divergente(
+            chave,
+            motor,
+            Apontamento(
+                item="H2",
+                alvo=chave,
+                lugar=str(copia),
+                exigencia=f"cópia da instância ausente em {copia}",
+                severidade="bloqueante",
+                cura="converja o ingress com `ops trocar instancia configuracao:ingress`",
+            ),
+            {"fonte": str(fonte), "copia": str(copia), "existe_copia": False},
+        )
+
+    try:
+        txt_copia = copia.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise _falha_parcial(
+            chave,
+            str(copia),
+            f"cópia da instância ilegível em {copia}: {exc}",
+            motor,
+            "confira as permissões de deploy/core/cloudflared.yml e repita",
+        ) from exc
+
+    if txt_copia == txt_fonte:
+        return VereditoItem(
+            alvo=chave,
+            resultado="sim",
+            constatacao="ingress conforme o declarado",
+            apontamentos=(),
+            motor=motor,
+            contexto=f"versionado={fonte} igual a instancia={copia}",
+            servido={"fonte": str(fonte), "copia": str(copia), "igual": True},
+        )
+
+    diff_linhas = list(
+        difflib.unified_diff(
+            txt_copia.splitlines(),
+            txt_fonte.splitlines(),
+            fromfile=f"instancia:{copia}",
+            tofile=f"versionado:{fonte}",
+            lineterm="",
+        )
+    )
+    resumo = "\n".join(diff_linhas[:_LIMITE_LINHAS_DIFF])
+    return _veredito_divergente(
+        chave,
+        motor,
+        Apontamento(
+            item="H2",
+            alvo=chave,
+            lugar=str(copia),
+            exigencia=f"ingress da instância diverge do versionado:\n{resumo}",
+            severidade="bloqueante",
+            cura="converja com `ops trocar instancia configuracao:ingress`",
+        ),
+        {"fonte": str(fonte), "copia": str(copia), "igual": False},
+    )
+
+
+def _carregar_automacao_cli() -> Any:
+    bin_dir = str(Path(__file__).resolve().parents[3] / "bin")
+    if bin_dir not in sys.path:
+        sys.path.insert(0, bin_dir)
+    from _ops import automacao_cli
+
+    return automacao_cli
+
+
+def _verificar_automacao(chave: str, motor: str) -> VereditoItem:
+    try:
+        mod = _carregar_automacao_cli()
+        achados, informativas, n_fichas = mod.inspecionar_caidas()
+    except Exception as exc:
+        msg = getattr(exc, "msg", str(exc))
+        raise _falha_parcial(
+            chave,
+            "automacao",
+            f"não foi possível inspecionar automações no host: {msg}",
+            motor,
+            "confira systemctl --user e a API do acervo e repita",
+        ) from exc
+
+    if not achados:
+        resumo = f"{n_fichas} ficha(s) ativa(s), nenhuma unit caída ou sem declarante"
+        return VereditoItem(
+            alvo=chave,
+            resultado="sim",
+            constatacao=resumo,
+            apontamentos=(),
+            motor=motor,
+            contexto="\n".join(informativas) if informativas else resumo,
+            servido={"fichas_ativas": n_fichas, "achados": 0, "informativas": informativas},
+        )
+
+    apontamentos = tuple(
+        Apontamento(
+            item="H3",
+            alvo=chave,
+            lugar=titulo,
+            exigencia=f"{titulo} — {motivo}",
+            severidade="bloqueante",
+            cura=f"cadeira {cadeira}: inspecione com `ops ler telemetria` e `ops listar fichario automacao`",
+        )
+        for titulo, (cadeira, motivo) in sorted(achados.items())
+    )
+    return VereditoItem(
+        alvo=chave,
+        resultado="nao",
+        constatacao="divergente",
+        apontamentos=apontamentos,
+        motor=motor,
+        contexto="\n".join(informativas) if informativas else "",
+        servido={"fichas_ativas": n_fichas, "achados": len(achados), "informativas": informativas},
+    )
+
+
+def executar_verificacao_host(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    regua_casada: ReguaCasada,
+    ambiente: AmbienteVerificacao,
+) -> list[VereditoItem]:
+    """Executa uma das cinco verificações somente-leitura de host (agenda, units, ambiente, ingress, automacao)."""
+    motor = regua_casada.servico
+    prazo_s = float(ambiente.prazo_s)
+    itens: list[VereditoItem] = []
+    for chave in pedido.alvos:
+        if classe_alvo == "agenda":
+            itens.append(_verificar_agenda(chave, motor, prazo_s))
+        elif classe_alvo == "units":
+            itens.append(_verificar_units(chave, motor, prazo_s))
+        elif classe_alvo == "ambiente":
+            itens.append(_verificar_ambiente(chave, motor, prazo_s))
+        elif classe_alvo == "ingress":
+            itens.append(_verificar_ingress(chave, motor))
+        elif classe_alvo == "automacao":
+            itens.append(_verificar_automacao(chave, motor))
+        else:
+            raise Recusa(
+                2,
+                "regua-incompativel",
+                onde="alvo",
+                recebido=chave,
+                regra=_REGRA_HOST,
+                cura=f"classe de host desconhecida: '{classe_alvo}'",
+            )
+    return itens

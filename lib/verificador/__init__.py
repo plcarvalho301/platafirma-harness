@@ -47,6 +47,7 @@ from .executores import (
 )
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
+    CLASSES_PRODUCAO_HOST,
     REGUA_DECLARADO,
     SERVICO_OLARIA,
     VERSAO_CONTRATO,
@@ -98,10 +99,14 @@ def _rodar_fluxo(
     vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
     classe_alvo = conferir_portoes(pedido, vista)
 
-    eh_plano_producao = REGUA_DECLARADO in pedido.reguas or (
-        pedido.substrato == "instancia"
-        and not pedido.reguas
-        and classe_alvo in ("servico", "stack", "release")
+    eh_plano_producao = (
+        REGUA_DECLARADO in pedido.reguas
+        or (classe_alvo in CLASSES_PRODUCAO_HOST and not pedido.reguas)
+        or (
+            pedido.substrato == "instancia"
+            and not pedido.reguas
+            and classe_alvo in ("servico", "stack", "release")
+        )
     )
 
     with ExitStack() as pilha:
