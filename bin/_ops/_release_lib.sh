@@ -967,7 +967,7 @@ for n in ordem:
     case "$via" in
       catalogo) STACKS_CATALOGO+=("$slug") ;;
       teste)    STACKS_TESTE+=("$slug") ;;
-      unit)     STACKS_FORA+=("$slug") ;;
+      unit|up)  STACKS_FORA+=("$slug") ;;
       *)        STACKS_PROMOVER+=("$slug") ;;
     esac
   done <<<"$linhas"
@@ -3325,7 +3325,7 @@ cmd_promover() {
   if [ -d "$PROD_RAIZ/$repo/$sha" ]; then printf 'checkout:  %s já materializado (imutável, não reescrito)\n' "${sha:0:7}"
   else printf 'checkout:  materializar %s/%s/%s\n' "$PROD_RAIZ" "$repo" "$sha"; fi
   [ "${#STACKS_PROMOVER[@]}" -eq 0 ] || printf 'stacks:    %s (bin/_release/stack promover)\n' "${STACKS_PROMOVER[*]}"
-  [ "${#STACKS_FORA[@]}" -eq 0 ]     || printf 'stacks:    fora da promoção por release — gestão por unidade de sistema (via=unit): %s\n' "${STACKS_FORA[*]}"
+  [ "${#STACKS_FORA[@]}" -eq 0 ]     || printf 'stacks:    fora da promoção por release (via=up/unit): %s\n' "${STACKS_FORA[*]}"
   [ "${#STACKS_CATALOGO[@]}" -eq 0 ] || printf 'stacks:    de catálogo, sem compose — nada sobe nem se mede: %s\n' "${STACKS_CATALOGO[*]}"
   [ "${#STACKS_TESTE[@]}" -eq 0 ] || printf 'stacks:    de teste (sem passo de teste de imagem): %s\n' "${STACKS_TESTE[*]}"
   if [ "$ensaio" -eq 1 ]; then
