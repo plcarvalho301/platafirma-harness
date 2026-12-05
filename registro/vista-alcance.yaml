@@ -90,6 +90,7 @@ casa:
       resenha: referencias/instancias/resenha/<AAAA-MM-DD>-<slug>.md
       roteiro: referencias/instancias/roteiro/<slug>.md
       servico: referencias/instancias/servico/<stack>/<slug>.md
+      shape: referencias/classes/<slug>.md
       stack: referencias/instancias/stack/<slug>.md
       verbo: referencias/instancias/verbo/<slug>.md
       vies: instancias/vies/<slug>.md
