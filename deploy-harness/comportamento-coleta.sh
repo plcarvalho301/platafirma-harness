@@ -40,7 +40,7 @@ if [[ "$desde" > "$ontem" ]]; then
   exit 0
 fi
 
-out="$(metrica comportamento --desde "$desde" --ate "$ontem" --resumo)" || exit 1
+out="$(ops ler telemetria comportamento --desde "$desde" --ate "$ontem" --resumo)" || exit 1
 # Fora da porta nao ha sessao: a cadeira remetente vai em --eu (resolve_eu, bin/_fila).
 printf '%s\n' "$out" | fila enviar ia --eu gestao-estrategica --de gestao-estrategica --tipo handoff \
   --assunto "Coleta de comportamento das cadeiras (#3090)" --ref "#3090" || exit 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# listar-telemetria.sh — listagem de eixos e medições de telemetria em `ops listar telemetria` (story #4500).
+# listar-telemetria.sh — listagem de eixos, cache e recortes de telemetria em `ops listar telemetria` (stories #4500 e #4762).
 
 VERBO_ATUAL="ops"
 # shellcheck disable=SC1091
@@ -8,13 +8,13 @@ VERBO_ATUAL="ops"
 ops_listar_telemetria() {
   ATO_ATUAL="listar"
   if [ $# -eq 0 ]; then
-    printf 'rede\nram\nvram\ncpu\nhardware\ngpu\nlimites\nlogs\n'
+    printf 'rede\nram\nvram\ncpu\nhardware\ngpu\nlimites\nlogs\ncache\neventos\ndia\nate-acerto\ntateio\ncasos\nverbos\ncomportamento\nturnos\nabertura\ntokens\nfitas\ndocumentos\ninvestigar\n'
     return 0
   fi
   local sub="$1"
   case "$sub" in
     --json)
-      printf '{"eixos":["rede","ram","vram","cpu","hardware","gpu","limites","logs"]}\n'
+      printf '{"eixos":["rede","ram","vram","cpu","hardware","gpu","limites","logs","cache","eventos","dia","ate-acerto","tateio","casos","verbos","comportamento","turnos","abertura","tokens","fitas","documentos","investigar"]}\n'
       return 0
       ;;
     -*)

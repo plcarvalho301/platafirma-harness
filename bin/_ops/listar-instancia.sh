@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# listar-instancia.sh — listagem de instâncias, imagens, telas e peças em `ops listar instancia` (stories #4500 e #4556).
+# listar-instancia.sh — listagem de instâncias, imagens, telas, peças, modelos, backups e bancos em `ops listar instancia` (stories #4500, #4556 e #4762).
 
 VERBO_ATUAL="ops"
 # shellcheck disable=SC1091
@@ -49,6 +49,42 @@ ops_listar_instancia() {
         "verifique a release do harness" \
         "ops listar --help"
       exec "$IMAGENS_AJUDANTE" listar "$@"
+      ;;
+    modelos)
+      shift
+      cache_modelos "$@"
+      ;;
+    backups)
+      shift
+      local reg="${INFRA_BACKUPS:-$AQUI/../registro/backups.json}"
+      [ -r "$reg" ] || ops_recusar 3 \
+        "dependencia-sem-resposta" \
+        "ops listar instancia backups" \
+        "$reg" \
+        "registro de backups ausente ou ilegível" \
+        "verifique a release do harness" \
+        "ops listar --help"
+      local py
+      py="$(_ops_python)" || ops_recusar 3 \
+        "dependencia-sem-resposta" \
+        "ops listar instancia backups" \
+        "python" \
+        "listagem de backups exige interpretador Python" \
+        "verifique o venv do harness ou PF_OPS_PYTHON" \
+        "ops listar --help"
+      INFRA_BACKUPS_REG="$reg" exec "$py" "$AQUI/_infra/backup.py" "$@"
+      ;;
+    bancos)
+      shift
+      local mig="$AQUI/_release/migrar"
+      [ -x "$mig" ] || ops_recusar 3 \
+        "dependencia-sem-resposta" \
+        "ops listar instancia bancos" \
+        "$mig" \
+        "ajudante bin/_release/migrar ausente" \
+        "verifique a release do harness" \
+        "ops listar --help"
+      exec "$mig" bancos "$@"
       ;;
     ps|config) shift; cmd_stack "$sub" "$@" ;;
     pecas) shift; exec python3 "$AQUI/_infra/rodar-peca.py" pecas "$@" ;;

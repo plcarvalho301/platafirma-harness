@@ -53,8 +53,22 @@ def _h(n: float) -> str:
     return "{:.1f} GiB".format(n)
 
 
+class ErroRegistroBackup(Exception):
+    """Falha ao ler ou decodificar registro/backups.json."""
+
+
 def _carregar_registro() -> dict:
-    return json.load(open(os.environ["INFRA_BACKUPS_REG"], encoding="utf-8"))
+    caminho = os.environ.get("INFRA_BACKUPS_REG", "").strip()
+    if not caminho:
+        raise ErroRegistroBackup("variavel INFRA_BACKUPS_REG ausente")
+    try:
+        with open(caminho, encoding="utf-8") as fh:
+            dados = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ErroRegistroBackup(f"registro ilegivel em {caminho}: {exc}") from exc
+    if not isinstance(dados, dict):
+        raise ErroRegistroBackup(f"registro invalido em {caminho}: esperado objeto JSON")
+    return dados
 
 
 def _medir_alvo(nome: str, a: dict, agora: float | None = None) -> tuple[dict, bool]:
@@ -101,9 +115,43 @@ def _medir_alvo(nome: str, a: dict, agora: float | None = None) -> tuple[dict, b
     return item, ruim
 
 
-def _cmd_medir(reg: dict, como_json: bool) -> int:
-    saida, ruim, agora = [], 0, time.time()
-    for nome, a in sorted((reg.get("alvos") or {}).items()):
+def _formatar_linha_medicao(i: dict) -> str:
+    estado = i["estado"]
+    if estado in ("ok", "atrasado"):
+        det = "{} geracoes, ultima ha {}d com {} (soma {})".format(
+            i["geracoes"], i["idade_dias"], _h(i["ultimo_bytes"]), _h(i["bytes"])
+        )
+    elif estado == "abaixo-do-piso":
+        det = "ultima geracao {} com {}, abaixo do piso de {}".format(
+            i["ultimo"], _h(i["ultimo_bytes"]), _h(i["piso_bytes"])
+        )
+    elif estado == "sem-backup":
+        det = "declarado sem cobertura — nao propor rotina"
+    elif estado == "nao-medivel-daqui":
+        det = "roda em conta que este usuario nao alcanca"
+    else:
+        det = "diretorio declarado sem arquivo do padrao ou com conteudo real de 0 bytes"
+    return "{:<18} {:<16} {}".format(estado, i["alvo"], det)
+
+
+def _cmd_medir(reg: dict, como_json: bool, alvo: str | None = None) -> int:
+    alvos_reg = reg.get("alvos") or {}
+    agora = time.time()
+    if alvo is not None:
+        if alvo not in alvos_reg:
+            disp = ", ".join(sorted(alvos_reg))
+            print(f"backup: alvo desconhecido: {alvo}\nalvos declarados: {disp}", file=sys.stderr)
+            return 1
+        item, eh_ruim = _medir_alvo(alvo, alvos_reg[alvo], agora)
+        item.pop("ultimo_caminho", None)
+        item.pop("ultimo_mtime", None)
+        if como_json:
+            print(json.dumps(item, ensure_ascii=False))
+        else:
+            print(_formatar_linha_medicao(item))
+        return 1 if eh_ruim else 0
+    saida, ruim = [], 0
+    for nome, a in sorted(alvos_reg.items()):
         item, eh_ruim = _medir_alvo(nome, a, agora)
         item.pop("ultimo_caminho", None)
         item.pop("ultimo_mtime", None)
@@ -114,22 +162,7 @@ def _cmd_medir(reg: dict, como_json: bool) -> int:
         print(json.dumps({"alvos": saida}, ensure_ascii=False))
     else:
         for i in saida:
-            estado = i["estado"]
-            if estado in ("ok", "atrasado"):
-                det = "{} geracoes, ultima ha {}d com {} (soma {})".format(
-                    i["geracoes"], i["idade_dias"], _h(i["ultimo_bytes"]), _h(i["bytes"])
-                )
-            elif estado == "abaixo-do-piso":
-                det = "ultima geracao {} com {}, abaixo do piso de {}".format(
-                    i["ultimo"], _h(i["ultimo_bytes"]), _h(i["piso_bytes"])
-                )
-            elif estado == "sem-backup":
-                det = "declarado sem cobertura — nao propor rotina"
-            elif estado == "nao-medivel-daqui":
-                det = "roda em conta que este usuario nao alcanca"
-            else:
-                det = "diretorio declarado sem arquivo do padrao ou com conteudo real de 0 bytes"
-            print("{:<18} {:<16} {}".format(estado, i["alvo"], det))
+            print(_formatar_linha_medicao(i))
     return 1 if ruim else 0
 
 
@@ -543,7 +576,11 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     como_json = "--json" in argv
     args = [a for a in argv if a != "--json"]
-    reg = _carregar_registro()
+    try:
+        reg = _carregar_registro()
+    except ErroRegistroBackup as exc:
+        print(f"backup: erro: {exc}", file=sys.stderr)
+        return 3
     if not args:
         return _cmd_medir(reg, como_json)
     sub, resto = args[0], args[1:]
@@ -551,9 +588,22 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_rodar(reg, resto, como_json)
     if sub == "restaurar":
         return _cmd_restaurar(reg, resto, como_json)
+    if sub == "--alvo" or sub.startswith("--alvo="):
+        if sub == "--alvo":
+            if len(resto) != 1 or not resto[0] or resto[0].startswith("-"):
+                print("uso: ops ler instancia backup:<alvo> [--json] (--alvo exige um nome)", file=sys.stderr)
+                return 2
+            alvo_val = resto[0]
+        else:
+            alvo_val = sub.split("=", 1)[1]
+            if not alvo_val or resto:
+                print("uso: ops ler instancia backup:<alvo> [--json] (--alvo exige um nome)", file=sys.stderr)
+                return 2
+        return _cmd_medir(reg, como_json, alvo=alvo_val)
     print(
-        "uso: infra backup [--json] | infra backup rodar <alvo> [--json] | "
-        "infra backup restaurar <alvo> [<geracao>] [--ensaio] [--json]",
+        "uso: ops listar instancia backups [--json] | ops ler instancia backup:<alvo> [--json] | "
+        "ops despachar pipeline backup --param alvo=<alvo> | "
+        "ops despachar pipeline restaurar-backup --param alvo=<alvo> [--param geracao=<g>] [--param ensaio=true]",
         file=sys.stderr,
     )
     return 2
