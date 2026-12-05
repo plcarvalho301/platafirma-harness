@@ -8,7 +8,7 @@
 #           /opt/platafirma/<familia>/current aponta, e saber como chamar (platafirma <verbo>) e
 #           testar verbo; com --alias, gravar na conta o atalho de shell pf -> platafirma
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] (familias com current) · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current]
-#           (o repo chamado e $PLATAFIRMA_RELEASE/harness/bin/repo) · PLATAFIRMA_BANCADA ou a linha de
+#           (o dev chamado e $PLATAFIRMA_RELEASE/harness/bin/dev) · PLATAFIRMA_BANCADA ou a linha de
 #           PLATAFIRMA_ARQUIVO_BANCADA[=$HOME/.config/platafirma/bancada] (sem default; ausente e sem
 #           --declarar = exit 3) · PF_CADEIRA (lida; --cadeira vence; senao fabrica) ·
 #           PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] (lida so para recusar bancada dentro dela) ·
@@ -378,13 +378,13 @@ case "$DECLARADA" in
 esac
 
 # --- o verbo da release -------------------------------------------------------------------
-REPO_REL="$PLATAFIRMA_RELEASE/harness/bin/repo"
-[ -x "$REPO_REL" ] || erro "dependencia ausente: repo da release nao esta em $REPO_REL — sem release no ar nao ha sha de producao a puxar" 3
-# PLATAFIRMA_RELEASE mal apontado para dentro da bancada faria chamar o repo da bancada: recusa.
-REPO_REAL="$(realpath "$REPO_REL" 2>/dev/null)" || erro "indeterminavel: nao resolvi $REPO_REL" 5
+DEV_REL="$PLATAFIRMA_RELEASE/harness/bin/dev"
+[ -x "$DEV_REL" ] || erro "dependencia ausente: dev da release nao esta em $DEV_REL — sem release no ar nao ha sha de producao a puxar" 3
+# PLATAFIRMA_RELEASE mal apontado para dentro da bancada faria chamar o dev da bancada: recusa.
+DEV_REAL="$(realpath "$DEV_REL" 2>/dev/null)" || erro "indeterminavel: nao resolvi $DEV_REL" 5
 BANCADA_REAL="$(realpath -m "$BANCADA" 2>/dev/null)" || BANCADA_REAL="$BANCADA"
-case "$REPO_REAL/" in
-  "$BANCADA"/*|"$BANCADA_REAL"/*) erro "recusa: $REPO_REL resolve para $REPO_REAL, dentro da bancada — o repo chamado e o da release" 4 ;;
+case "$DEV_REAL/" in
+  "$BANCADA"/*|"$BANCADA_REAL"/*) erro "recusa: $DEV_REL resolve para $DEV_REAL, dentro da bancada — o dev chamado e o da release" 4 ;;
 esac
 
 # --- familias ------------------------------------------------------------------------------
@@ -407,32 +407,43 @@ sha_exibido() {
 
 linha() { printf '%s %s %s %s\n' "$1" "$2" "$3" "$4"; }
 
-# Motivo legivel da recusa do repo: a mensagem do verbo, senao o varrido, senao a ultima linha.
-motivo_de() {  # $1=stderr do repo $2=caminho do worktree (sai do motivo: ja e a ultima coluna)
+# Motivo legivel da recusa do dev: JSON estruturado, mensagem do verbo, senao a ultima linha.
+motivo_de() {  # $1=stderr do dev $2=caminho do worktree (sai do motivo: ja e a ultima coluna)
   local err="$1" m
-  m="$(printf '%s\n' "$err" | sed -n 's/^repo: //p' | tail -1)"
+  m="$(printf '%s\n' "$err" | python3 -c 'import json, sys
+linhas = [l.strip() for l in sys.stdin if l.strip()]
+for l in reversed(linhas):
+    try:
+        d = json.loads(l)
+        e = d.get("erro") if isinstance(d, dict) else None
+        if isinstance(e, dict):
+            print(e.get("regra") or e.get("cura") or e.get("codigo") or "")
+            sys.exit(0)
+    except Exception:
+        pass
+' 2>/dev/null)"
+  [ -n "$m" ] || m="$(printf '%s\n' "$err" | sed -n 's/^dev: //p' | tail -1)"
   [ -n "$m" ] || m="$(printf '%s\n' "$err" | sed -n 's/^varrido: //p' | tail -1)"
   [ -n "$m" ] || m="$(printf '%s\n' "$err" | sed '/^[[:space:]]*$/d' | tail -1)"
   m="${m%: "$2"}"
-  printf '%s' "${m:-sem motivo do repo}"
+  printf '%s' "${m:-sem motivo do dev}"
 }
 
 PIOR="$RC_ALIAS"
-# codigo fora de 0..5 (repo que nem rodou: 126, 127, sinal) conta como indeterminavel
+# codigo fora de 0..5 (dev que nem rodou: 126, 127, sinal) conta como indeterminavel
 pior() { local c="$1"; [ "$c" -le 5 ] || c=5; [ "$c" -gt "$PIOR" ] && PIOR="$c"; return 0; }
 
-ARGS_RAMO=()
-[ -z "$CARD" ] || ARGS_RAMO+=("$CARD")
-[ -z "$SLUG" ] || ARGS_RAMO+=(--slug "$SLUG")
-
-# pasta do worktree sob wt/<familia>/<cadeira>/: a mesma chave do `repo` (chave_de, card:3149
-# passo 3) -- <card>[-<slug>], sem card _avulso. Relatar outro caminho e relatar onde nada ha.
+# pasta do worktree sob wt/<familia>/: a mesma chave do `dev` -- <card>[-<slug>], sem card _avulso.
 CHAVE="_avulso"
 [ -z "$CARD" ] || CHAVE="${CARD#\#}${SLUG:+-$SLUG}"
 
 for fam in "${FAMILIAS[@]}"; do
   sha="$(sha_exibido "$fam")"
-  wt="$BANCADA/wt/$fam/$CADEIRA/$CHAVE"
+  if [ "$fam" = "platafirma-casa" ]; then
+    wt="$BANCADA/wt/$fam/main"
+  else
+    wt="$BANCADA/wt/$fam/$CHAVE"
+  fi
 
   if [ "$ENSAIO" -eq 1 ]; then
     if [ "$sha" = - ]; then
@@ -442,21 +453,26 @@ for fam in "${FAMILIAS[@]}"; do
         linha "$fam" - "impossivel: familia sem current em $PF_RELEASE_RAIZ (ensaio)" "$wt"; pior 1
       fi
     elif [ -e "$wt/.git" ]; then
-      est="$(PLATAFIRMA_BANCADA="$BANCADA" PF_CADEIRA="$CADEIRA" "$REPO_REL" estado "$fam@$CHAVE" --json 2>/dev/null \
+      if [ "$fam" = "platafirma-casa" ]; then
+        est_args=(estado bancada "$fam" --json)
+      else
+        est_args=(estado bancada "$fam" "$CHAVE" --json)
+      fi
+      est="$(PLATAFIRMA_BANCADA="$BANCADA" PF_CADEIRA="$CADEIRA" "$DEV_REL" "${est_args[@]}" 2>/dev/null \
         | python3 -c 'import sys, json
 try:
     d = json.load(sys.stdin)
-    print(d.get("sha") or "", "limpo" if d.get("limpo") else "sujo", d.get("ramo") or "")
+    print(d.get("sha") or "", "limpo" if d.get("limpa") else "sujo", d.get("ramo") or "")
 except Exception:
     print("", "ilegivel", "")' 2>/dev/null)"
       read -r sha_wt limpeza ramo_wt <<<"$est"
       if [ -z "${sha_wt:-}" ]; then
-        linha "$fam" "$sha" "impossivel: worktree ilegivel pelo repo (ensaio)" "$wt"; pior 5
+        linha "$fam" "$sha" "impossivel: worktree ilegivel pelo dev (ensaio)" "$wt"; pior 5
       elif [ "${sha_wt:0:7}" != "$sha" ]; then
         linha "$fam" "$sha" "impossivel: worktree em ${sha_wt:0:7}, nao mexeria (ensaio)" "$wt"; pior 4
       elif [ "$limpeza" != limpo ]; then
         linha "$fam" "$sha" "impossivel: worktree sujo, nao mexeria (ensaio)" "$wt"; pior 4
-      elif [ -n "$CARD" ] && [ "${ramo_wt:-}" != "fabrica/${CARD}${SLUG:+-$SLUG}" ]; then
+      elif [ -n "$CARD" ] && [ "$fam" != "platafirma-casa" ] && [ "${ramo_wt:-}" != "fabrica/${CARD}${SLUG:+-$SLUG}" ]; then
         linha "$fam" "$sha" "impossivel: worktree em ${ramo_wt:-?}, nao em fabrica/${CARD}${SLUG:+-$SLUG}, nao mexeria (ensaio)" "$wt"; pior 4
       else
         linha "$fam" "$sha" "conforme (ensaio)" "$wt"
@@ -468,13 +484,25 @@ except Exception:
   fi
 
   err_arq="$(mktemp)"
+  if [ "$fam" = "platafirma-casa" ]; then
+    out="$(PLATAFIRMA_BANCADA="$BANCADA" PF_CADEIRA="$CADEIRA" \
+      "$DEV_REL" estado bancada "$fam" 2>"$err_arq")"
+    rc=$?
+    err="$(cat "$err_arq")"; rm -f "$err_arq"
+    if [ "$rc" -eq 0 ]; then
+      linha "$fam" "$sha" conforme "$wt"
+    else
+      linha "$fam" "$sha" "impossivel: $(motivo_de "$err" "$wt")" "$wt"
+      pior "$rc"
+    fi
+    continue
+  fi
   out="$(PLATAFIRMA_BANCADA="$BANCADA" PF_CADEIRA="$CADEIRA" \
-    "$REPO_REL" abrir "$fam" --da-producao --cadeira "$CADEIRA" "${ARGS_RAMO[@]}" 2>"$err_arq")"
+    "$DEV_REL" abrir bancada "$fam" "$CHAVE" 2>"$err_arq")"
   rc=$?
   err="$(cat "$err_arq")"; rm -f "$err_arq"
   if [ "$rc" -eq 0 ]; then
-    # a linha `conforme:` em qualquer posicao: o repo fecha com `próximo: ...` depois dela
-    if printf '%s\n' "$out" | grep -q '^conforme:'; then
+    if printf '%s\n' "$out" | grep -q '^já aberta'; then
       linha "$fam" "$sha" conforme "$wt"
     else
       linha "$fam" "$sha" criado "$wt"
@@ -487,7 +515,7 @@ done
 
 # --- como chamar e como testar -------------------------------------------------------------
 printf 'verbos: platafirma <verbo> [args] em qualquer conta (platafirma sem argumento lista); na conta dos servicos, o nome direto (PATH %s/harness/bin); atalho pf na conta: puxar-bancada --alias\n' "$PLATAFIRMA_RELEASE"
-printf 'testar verbo editado: PLATAFIRMA_INSTANCIA=<tmp> PF_RELEASE_RAIZ=<tmp> %s/wt/<familia>/%s/%s/bin/<verbo> … — a producao segue servida pela release\n' "$BANCADA" "$CADEIRA" "$CHAVE"
+printf 'testar verbo editado: PLATAFIRMA_INSTANCIA=<tmp> PF_RELEASE_RAIZ=<tmp> %s/wt/<familia>/%s/bin/<verbo> … — a producao segue servida pela release\n' "$BANCADA" "$CHAVE"
 # O aviso e sobre o verbo da bancada, nao sobre o ambiente deste script: sai sempre.
 printf 'aviso: verbo da bancada chamado sem PLATAFIRMA_INSTANCIA de teste executa contra a instancia real (%s)\n' "$INSTANCIA_REAL"
 

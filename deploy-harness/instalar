@@ -234,11 +234,11 @@ else
 fi
 
 # --- texto de arranque em cwd -----------------------------------------------
-# A REGUA nao mora aqui: mora em `conferir arranque`, que o pre-commit tambem
+# A REGUA nao mora aqui: mora em `bin/_lint/arranque.py`, que o pre-commit tambem
 # chama. Duas implementacoes da mesma regua divergem no primeiro ajuste que so
-# uma das duas receber — por isso este bloco CONSULTA o verbo em vez de reimplementar.
+# uma das duas receber — por isso este bloco CONSULTA a regua em vez de reimplementar.
 #
-# As copias moram em clones e worktrees da BANCADA: o caminho que o verbo devolve e
+# As copias moram em clones e worktrees da BANCADA: o caminho devolvido e
 # relativo a ela. Sem bancada declarada, nao ha onde convergir.
 #
 # Converge so onde da: arquivo NAO rastreado em git. Copia em arquivo rastreado
@@ -250,15 +250,52 @@ fi
 # reversivel e defeito, erro irreversivel e perda.
 echo
 echo "== texto de arranque em cwd (ponteiro para abertura/arranque.md)"
-CONFERIR_BIN="${CONFERIR:-$HARNESS/bin/conferir}"
+ARRANQUE_PY="$HARNESS/bin/_lint/arranque.py"
 if [ -z "$BANCADA" ]; then
   medido impossivel "(arranque)" "bancada nao declarada — copias de arranque moram nela"
-elif [ ! -x "$CONFERIR_BIN" ] || ! command -v python3 >/dev/null 2>&1; then
-  medido impossivel "(arranque)" "conferir/python3 fora de alcance — regua nao consultavel daqui"
+elif [ ! -f "$ARRANQUE_PY" ] || ! command -v python3 >/dev/null 2>&1; then
+  medido impossivel "(arranque)" "regua bin/_lint/arranque.py ou python3 fora de alcance"
 else
-  saida_arr="$("$CONFERIR_BIN" arranque --json 2>/dev/null || true)"
+  saida_arr="$(python3 - "$HARNESS/bin" "$BANCADA" <<'PY' 2>/dev/null || true
+import json, subprocess, sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from _lint.arranque import achar_claude_mds, julgar_arranque
+
+raiz = Path(sys.argv[2])
+copias = []
+if raiz.is_dir():
+    for arq in achar_claude_mds(raiz):
+        try:
+            texto = arq.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        veredito, _ = julgar_arranque(texto)
+        if veredito != "copia":
+            continue
+        rel = str(arq.relative_to(raiz))
+        p = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", arq.name],
+            cwd=str(arq.parent),
+            capture_output=True,
+            text=True,
+        )
+        ramo = ""
+        if p.returncode == 0:
+            p2 = subprocess.run(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                cwd=str(arq.parent),
+                capture_output=True,
+                text=True,
+            )
+            ramo = p2.stdout.strip() or "HEAD"
+        copias.append({"arquivo": rel, "rastreado_em": ramo})
+print(json.dumps({"copias": copias}, ensure_ascii=False))
+PY
+)"
   if [ -z "$saida_arr" ]; then
-    medido impossivel "(arranque)" "conferir arranque nao respondeu"
+    medido impossivel "(arranque)" "regua de arranque nao respondeu"
   else
     while IFS='|' read -r arq_rel arq_branch; do
       [ -n "$arq_rel" ] || continue

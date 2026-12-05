@@ -1,5 +1,5 @@
 [Unit]
-Description=Saneamento diario da bancada da conta (repo sanear): some o entregue e o fora do eixo, salvo em wip/
+Description=Saneamento diario da bancada da conta (dev sanear): some o entregue e o fora do eixo, salvo em wip/
 Documentation=https://wiki.platafirma.org/index.php/Spec:ambiente-de-desenvolvimento
 
 [Service]
@@ -13,6 +13,6 @@ EnvironmentFile=/home/claudinho/.config/ops/env
 Environment=PF_CADEIRA=ti
 # Ramo do origin sem PR aberto e parado ha mais destes dias sai do forge, wip/ inclusive.
 Environment=PF_SANEAR_DIAS=7
-ExecStart=/opt/platafirma/current/harness/bin/repo sanear
+ExecStart=/opt/platafirma/current/harness/bin/dev sanear
 # Exit 1 e "fez, mas sobrou incidente nomeado na saida", nao falha de execucao.
 SuccessExitStatus=0 1
