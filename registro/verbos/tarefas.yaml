@@ -175,6 +175,7 @@ operacoes:
       - "tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
       - "tarefas comentar <id> --fecha <n> \"<resultado> — <destino>\""
       - "tarefas comentar <id> --edita <n> [\"<texto>\"]"
+      - "tarefas comentar <id> --apaga <n>"
     flags:
       - flag: "--ato <ato>"
         resumo: ato ilocucionário da micropublicação
@@ -200,6 +201,8 @@ operacoes:
         resumo: "fecha o comentário n com \"<resultado> — <destino>\""
       - flag: "--edita <n>"
         resumo: substitui o corpo do comentário n
+      - flag: "--apaga <n>"
+        resumo: apaga o comentário n do card (a API recusa apagar comentário aberto)
     exemplo: "tarefas comentar 4485 \"parecer: fita 2 pronta para revisão\""
 
   - nome: comentarios

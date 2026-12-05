@@ -219,6 +219,8 @@ uso:
                                           troca o corpo do comentário n (lê stdin se sem texto,
                                           converte em HTML como na criação; a API recusa trocar
                                           o tipo ou mexer no fecho, R13)
+  tarefas comentar <id> --apaga <n>       apaga o comentário n do card sem deixar linha vigente
+                                          no lugar (a API recusa apagar comentário aberto)
   tarefas comentarios <id> [--tipo <t>|--todos-tipos] [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>]
                            [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro]
                                           lista os comentários vigentes do item, em ordem;
@@ -1644,6 +1646,12 @@ comentar() {
     editar_comentario "$id" "${2:-}" "${3:-}"
     return
   fi
+  if [ "${1:-}" = "--apaga" ]; then
+    shift
+    [ $# -eq 1 ] || { echo "uso: tarefas comentar <id> --apaga <n>" >&2; exit 2; }
+    apagar_comentario "$id" "$1"
+    return
+  fi
   local ato="" alvo="" cita="" responde_a="" revisa="" relacao="" txt="" leu_txt=false
   local dest='[]' apoio='[]' etiq='[]'
   while [ $# -gt 0 ]; do
@@ -3006,11 +3014,12 @@ subtarefa() {
 }
 
 apagar_comentario() {
-  local id cid
-  id=$(so_id "${1:?uso: tarefas apagar-comentario <id> <cid>}")
-  cid=$(_so_num "${2:?uso: tarefas apagar-comentario <id> <cid>}")
-  local nome; nome=$(rotulo_de "$id" n)
-  busca DELETE "/itens/$id/comentarios/$cid" | jq -r --arg it "$nome" '"comentário #\(.apagado) apagado do item \($it)"'
+  local id cid nome resp
+  id=$(so_id "${1:?uso: tarefas comentar <id> --apaga <n>}")
+  cid=$(_so_num "${2:?uso: tarefas comentar <id> --apaga <n>}")
+  nome=$(rotulo_de "$id" n)
+  resp=$(busca DELETE "/itens/$id/comentarios/$cid") || return $?
+  printf '%s' "$resp" | jq -r --arg it "$nome" '"comentário #\(.apagado) apagado do item \($it)"'
 }
 
 # --- débito técnico ---------------------------------------------------------
