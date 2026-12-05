@@ -144,6 +144,14 @@ case "$cmd" in
         fi
         ops_variante_recusar_desativada release "conferir $classe_conf" "$prox"
         ;;
+      pdp|sessao-orfa|alcance)
+        if [ -n "$alvo_conf" ]; then
+          prox="seg verificar instancia ${classe_conf}:${alvo_conf}"
+        else
+          prox="seg verificar instancia ${classe_conf}"
+        fi
+        ops_variante_recusar_desativada release "conferir $classe_conf" "$prox"
+        ;;
       *)
         # shellcheck disable=SC1091
         . "$AQUI/_ops/_release_lib.sh"
