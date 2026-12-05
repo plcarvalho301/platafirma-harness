@@ -1,0 +1,39 @@
+# Catálogo versionado de APIs públicas somente-leitura (2026.4473.r9, r14).
+# Regra fechada: toda URL deve ser https e nenhuma entrada fora de gov.br pode declarar chave.
+versao: "2026-12-05"
+endpoints:
+  - id: wikidata-sparql
+    tipo: sparql
+    url: https://query.wikidata.org/sparql
+    metodo: POST
+    descricao: Consultas SPARQL somente-leitura ao grafo de conhecimento da Wikidata.
+
+  - id: datacite-graphql
+    tipo: graphql
+    url: https://api.datacite.org/graphql
+    metodo: POST
+    descricao: Consultas GraphQL somente-leitura sobre metadados de DOIs e obras na DataCite.
+
+  - id: dados-gov-br-conjuntos
+    tipo: json
+    url: https://dados.gov.br/dados/api/publico/conjuntos-dados
+    metodo: GET
+    descricao: Busca de conjuntos de dados abertos no portal dados.gov.br (exige chave identificada do governo federal).
+    chave:
+      cabecalho: chave-api-dados
+      credencial: dados_gov_br_api_key
+    campos:
+      nomeConjuntoDados:
+        tipo: str
+        maximo: 200
+      idOrganizacao:
+        tipo: str
+        maximo: 100
+      pagina:
+        tipo: int
+        maximo: 50
+      tamanhoPagina:
+        tipo: int
+        maximo: 50
+      isPrivado:
+        tipo: bool
