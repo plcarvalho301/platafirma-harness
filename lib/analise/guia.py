@@ -1,8 +1,10 @@
-"""Lê o documento fixo em origin/main na hora da chamada."""
+"""Lê o procedimento de preparação em origin/main na hora da chamada."""
 
 from __future__ import annotations
 
+import json
 import subprocess
+from pathlib import Path
 
 from . import Falha
 
@@ -12,32 +14,31 @@ CAMINHO = "instancias/procedimento/escrever-receita-de-preparacao.md"
 def ler() -> str:
     from raizes import release
 
-    repo = release() / "harness/bin/repo"
+    dev = Path(release()) / "harness/bin/dev"
     try:
-        fetch = subprocess.run(
-            [str(repo), "git", "platafirma-casa", "fetch", "origin", "main"],
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=30,
-        )
-        if fetch.returncode:
-            raise Falha(3, "guia-indisponivel", CAMINHO)
         p = subprocess.run(
             [
-                str(repo),
-                "git",
-                "platafirma-casa",
-                "show",
-                "origin/main:" + CAMINHO,
+                str(dev),
+                "ler",
+                "repositorio:platafirma-casa",
+                CAMINHO,
+                "--inteiro",
+                "--json",
             ],
             capture_output=True,
             check=False,
             text=True,
             timeout=30,
         )
-        if p.returncode:
-            raise Falha(3, "guia-indisponivel", CAMINHO)
-        return p.stdout
     except (OSError, subprocess.TimeoutExpired):
         raise Falha(3, "guia-indisponivel", CAMINHO) from None
+    if p.returncode:
+        raise Falha(3, "guia-indisponivel", CAMINHO)
+    try:
+        dados = json.loads(p.stdout)
+    except ValueError:
+        raise Falha(3, "guia-indisponivel", CAMINHO) from None
+    conteudo = dados.get("conteudo") if isinstance(dados, dict) else None
+    if not isinstance(conteudo, str) or not conteudo:
+        raise Falha(3, "guia-indisponivel", CAMINHO)
+    return conteudo
