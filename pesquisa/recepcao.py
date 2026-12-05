@@ -22,7 +22,7 @@ import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -91,6 +91,15 @@ class _CopiaDefensiva:
     anomalias: list[str]
 
 
+@dataclass(frozen=True)
+class _ConteudoAprovado:
+    trabalho: str
+    nome: str
+    staging_dir: Path
+    linhas_manifesto: list[dict[str, Any]]
+    arquivos_dec: dict[str, bytes]
+
+
 def _recusar_constante_json(constante: str) -> Any:
     raise ValueError(f"constante-json-invalida:{constante}")
 
@@ -130,13 +139,12 @@ def _garantir_dir_privado(pasta: Path) -> None:
 
 
 def _preparar_contexto(
-    dir_troca: Path | str | None,
-    dir_lotes_casa: Path | str | None,
-    signatarios_arq: Path | str | None,
+    caminhos: tuple[Path | str | None, Path | str | None, Path | str | None],
     principal: str,
     namespace: str,
     max_bytes_lote: int,
 ) -> tuple[_ContextoRecepcao, int]:
+    dir_troca, dir_lotes_casa, signatarios_arq = caminhos
     troca_p = Path(dir_troca or os.environ.get("PF_COLETA_TROCA_DIR") or TROCA_DIR_PADRAO)
     lotes_p = Path(dir_lotes_casa or os.environ.get("PF_COLETA_LOTES_DIR") or LOTES_DIR_PADRAO)
     sig_p = Path(signatarios_arq) if signatarios_arq else (lotes_p / SIGNATARIOS_NOME)
@@ -210,6 +218,24 @@ def _copiar_arquivo_regular_fd(dir_fd: int, nome: str, destino: Path, max_bytes:
         os.close(fd)
 
 
+def _copiar_filho_lote(lote_fd: int, sub: str, staging_dir: Path, restante: int) -> tuple[str | None, int]:
+    try:
+        sub_st = os.lstat(sub, dir_fd=lote_fd)
+    except OSError as exc:
+        return f"lstat-sub:{sub}:{exc.strerror or exc}", 0
+    if stat.S_ISLNK(sub_st.st_mode):
+        return f"link-simbolico:{sub}", 0
+    if stat.S_ISDIR(sub_st.st_mode):
+        return f"subdiretorio-proibido:{sub}", 0
+    if not stat.S_ISREG(sub_st.st_mode):
+        return f"arquivo-especial:{sub}", 0
+    ok, lidos = _copiar_arquivo_regular_fd(lote_fd, sub, staging_dir / sub, max(0, restante))
+    if not ok:
+        (staging_dir / sub).unlink(missing_ok=True)
+        return f"arquivo-acima-do-teto-ou-ilegivel:{sub}", 0
+    return None, lidos
+
+
 def _copiar_entrada_defensiva(
     troca_fd: int,
     nome: str,
@@ -240,24 +266,9 @@ def _copiar_entrada_defensiva(
     try:
         for sub in sorted(os.listdir(lote_fd)):
             nomes.append(sub)
-            try:
-                sub_st = os.lstat(sub, dir_fd=lote_fd)
-            except OSError as exc:
-                anomalias.append(f"lstat-sub:{sub}:{exc.strerror or exc}")
-                continue
-            if stat.S_ISLNK(sub_st.st_mode):
-                anomalias.append(f"link-simbolico:{sub}")
-                continue
-            if stat.S_ISDIR(sub_st.st_mode):
-                anomalias.append(f"subdiretorio-proibido:{sub}")
-                continue
-            if not stat.S_ISREG(sub_st.st_mode):
-                anomalias.append(f"arquivo-especial:{sub}")
-                continue
-            ok, lidos = _copiar_arquivo_regular_fd(lote_fd, sub, staging_dir / sub, max(0, restante))
-            if not ok:
-                anomalias.append(f"arquivo-acima-do-teto-ou-ilegivel:{sub}")
-                (staging_dir / sub).unlink(missing_ok=True)
+            anomalia, lidos = _copiar_filho_lote(lote_fd, sub, staging_dir, restante)
+            if anomalia is not None:
+                anomalias.append(anomalia)
             else:
                 restante -= lidos
     finally:
@@ -280,7 +291,7 @@ def _passo1_estrutura(
         raise _RecusaLote(_PASSO_ESTRUTURA, "nome-lote-invalido", f"nome fora do padrao: {nome}")
     data_compacta, id_lote = m.group(1), m.group(2)
     try:
-        datetime.strptime(data_compacta, "%Y%m%d")
+        date(int(data_compacta[:4]), int(data_compacta[4:6]), int(data_compacta[6:8]))
     except ValueError as exc:
         raise _RecusaLote(_PASSO_ESTRUTURA, "data-nome-lote-invalida", data_compacta, id_lote=id_lote) from exc
 
@@ -491,6 +502,28 @@ def _validar_caminho_rel(caminho_rel: Any, tipo: str, id_lote: str) -> str:
     return f"{partes[0]}/{partes[1]}"
 
 
+def _validar_linha_arquivo(obj: dict[str, Any], tipo: str, idx: int, id_lote: str) -> tuple[str, bytes]:
+    caminho = _validar_caminho_rel(obj.get("caminho_rel"), tipo, id_lote)
+    tam = obj.get("tamanho")
+    sha_esp = obj.get("sha256")
+    b64 = obj.get("conteudo_b64")
+    if (
+        not _eh_int_puro(tam)
+        or tam < 0
+        or not isinstance(sha_esp, str)
+        or not _RE_SHA256.fullmatch(sha_esp)
+        or not isinstance(b64, str)
+    ):
+        raise _RecusaLote(_PASSO_FORMATO, "metadados-arquivo-invalidos", f"linha {idx}: {caminho}", id_lote=id_lote)
+    try:
+        dec = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise _RecusaLote(_PASSO_FORMATO, "base64-invalido", f"{caminho}: {exc}", id_lote=id_lote) from exc
+    if len(dec) != tam or hashlib.sha256(dec).hexdigest() != sha_esp:
+        raise _RecusaLote(_PASSO_FORMATO, "integridade-arquivo-invalida", caminho, id_lote=id_lote)
+    return caminho, dec
+
+
 def _passo7_formato_dados(
     linhas_raw: list[bytes],
     manifesto: dict[str, Any],
@@ -520,28 +553,11 @@ def _passo7_formato_dados(
             linhas_manifesto.append(reg)
             continue
 
-        caminho = _validar_caminho_rel(obj.get("caminho_rel"), tipo, id_lote)
+        caminho, dec = _validar_linha_arquivo(obj, tipo, idx, id_lote)
         if caminho in arquivos_dec:
             raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", caminho, id_lote=id_lote)
-        tam = obj.get("tamanho")
-        sha_esp = obj.get("sha256")
-        b64 = obj.get("conteudo_b64")
-        if (
-            not _eh_int_puro(tam)
-            or tam < 0
-            or not isinstance(sha_esp, str)
-            or not _RE_SHA256.fullmatch(sha_esp)
-            or not isinstance(b64, str)
-        ):
-            raise _RecusaLote(_PASSO_FORMATO, "metadados-arquivo-invalidos", f"linha {idx}: {caminho}", id_lote=id_lote)
-        try:
-            dec = base64.b64decode(b64, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise _RecusaLote(_PASSO_FORMATO, "base64-invalido", f"{caminho}: {exc}", id_lote=id_lote) from exc
-        if len(dec) != tam or hashlib.sha256(dec).hexdigest() != sha_esp:
-            raise _RecusaLote(_PASSO_FORMATO, "integridade-arquivo-invalida", caminho, id_lote=id_lote)
         arquivos_dec[caminho] = dec
-        bytes_arqs += tam
+        bytes_arqs += len(dec)
 
     esp_cont = manifesto["contagem"]
     if por_tipo != esp_cont["por_tipo"] or len(arquivos_dec) != esp_cont["arquivos"] or bytes_arqs != esp_cont["bytes"]:
@@ -581,31 +597,24 @@ def _registrar_recebido(recebidos_arq: Path, registro: dict[str, Any]) -> None:
         os.close(fd)
 
 
-def _materializar_aprovado(
-    chegada_dir: Path,
-    trabalho: str,
-    nome: str,
-    staging_dir: Path,
-    linhas_manifesto: list[dict[str, Any]],
-    arquivos_dec: dict[str, bytes],
-) -> Path:
-    trab_dir = chegada_dir / trabalho
+def _materializar_aprovado(chegada_dir: Path, conteudo: _ConteudoAprovado) -> Path:
+    trab_dir = chegada_dir / conteudo.trabalho
     _garantir_dir_privado(trab_dir)
-    destino_final = trab_dir / nome
-    tmp_dir = Path(tempfile.mkdtemp(prefix=f".tmp_{nome}_", dir=str(trab_dir)))
+    destino_final = trab_dir / conteudo.nome
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f".tmp_{conteudo.nome}_", dir=str(trab_dir)))
     os.chmod(tmp_dir, 0o700)
     try:
         for arq_nome in ("dados.ndjson", "manifesto.json", "manifesto.json.sig"):
-            shutil.copyfile(staging_dir / arq_nome, tmp_dir / arq_nome)
+            shutil.copyfile(conteudo.staging_dir / arq_nome, tmp_dir / arq_nome)
             os.chmod(tmp_dir / arq_nome, 0o600)
-        if linhas_manifesto:
+        if conteudo.linhas_manifesto:
             conteudo_m = "\n".join(
-                json.dumps(reg, ensure_ascii=False, allow_nan=False) for reg in linhas_manifesto
+                json.dumps(reg, ensure_ascii=False, allow_nan=False) for reg in conteudo.linhas_manifesto
             ) + "\n"
             arq_m = tmp_dir / "MANIFESTO.jsonl"
             arq_m.write_text(conteudo_m, encoding="utf-8")
             os.chmod(arq_m, 0o600)
-        for caminho_rel, dados in arquivos_dec.items():
+        for caminho_rel, dados in conteudo.arquivos_dec.items():
             arq_dest = tmp_dir / caminho_rel
             arq_dest.parent.mkdir(parents=True, exist_ok=True)
             os.chmod(arq_dest.parent, 0o700)
@@ -706,11 +715,13 @@ def _processar_entrada(
         trabalho = str(manifesto["trabalho"])
         destino = _materializar_aprovado(
             ctx.chegada_dir,
-            trabalho,
-            nome,
-            staging_dir,
-            linhas_manifesto,
-            arquivos_dec,
+            _ConteudoAprovado(
+                trabalho=trabalho,
+                nome=nome,
+                staging_dir=staging_dir,
+                linhas_manifesto=linhas_manifesto,
+                arquivos_dec=arquivos_dec,
+            ),
         )
         recebido_em = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         _registrar_recebido(
@@ -759,9 +770,7 @@ def puxar_lotes(
 ) -> dict[str, Any]:
     """Busca, confere em sete passos e materializa lotes finalizados da área de troca."""
     ctx, troca_fd = _preparar_contexto(
-        dir_troca,
-        dir_lotes_casa,
-        signatarios_arq,
+        (dir_troca, dir_lotes_casa, signatarios_arq),
         principal,
         namespace,
         max_bytes_lote,

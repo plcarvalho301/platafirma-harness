@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,17 @@ _MIN_TOKENS_FP = 2
 _RE_TRABALHO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FLAGS_DIR_SEGURO = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _FLAGS_ARQ_SEGURO = os.O_RDONLY | os.O_NOFOLLOW
+
+
+@dataclass(frozen=True)
+class _PacoteTroca:
+    dir_troca: Path
+    parcial_dir: Path
+    final_dir: Path
+    dados_bytes: bytes
+    manifesto_bytes: bytes
+    chave_privada: Path
+    namespace: str
 
 
 def gerar_uuid_v7() -> str:
@@ -85,6 +97,22 @@ def _ler_arquivo_regular_fd(dir_fd: int, nome: str, max_bytes: int) -> bytes:
         os.close(fd)
 
 
+def _parsear_linhas_manifesto(texto: str) -> list[dict[str, Any]]:
+    registros: list[dict[str, Any]] = []
+    for idx, linha in enumerate(texto.splitlines(), start=1):
+        limpa = linha.strip()
+        if not limpa:
+            continue
+        try:
+            obj = json.loads(limpa, parse_constant=_recusar_constante_json)
+        except ValueError as exc:
+            raise FalhaFonte("arquivo-invalido-no-deposito", detalhe=f"MANIFESTO.jsonl linha {idx}: {exc}") from exc
+        if not isinstance(obj, dict):
+            raise FalhaFonte("arquivo-invalido-no-deposito", detalhe=f"MANIFESTO.jsonl linha {idx} nao e objeto")
+        registros.append({"tipo": "manifesto", "linha": idx, "registro": obj})
+    return registros
+
+
 def _coletar_manifesto(trab_fd: int, max_bytes_lote: int) -> list[dict[str, Any]]:
     try:
         fd = os.open("MANIFESTO.jsonl", _FLAGS_ARQ_SEGURO, dir_fd=trab_fd)
@@ -103,25 +131,11 @@ def _coletar_manifesto(trab_fd: int, max_bytes_lote: int) -> list[dict[str, Any]
             raise FalhaFonte("lote-acima-do-teto", max_bytes=max_bytes_lote)
     finally:
         os.close(fd)
-
     try:
         texto = bruto.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise FalhaFonte("arquivo-invalido-no-deposito", detalhe="MANIFESTO.jsonl nao e UTF-8 valido") from exc
-
-    registros: list[dict[str, Any]] = []
-    for idx, linha in enumerate(texto.splitlines(), start=1):
-        limpa = linha.strip()
-        if not limpa:
-            continue
-        try:
-            obj = json.loads(limpa, parse_constant=_recusar_constante_json)
-        except ValueError as exc:
-            raise FalhaFonte("arquivo-invalido-no-deposito", detalhe=f"MANIFESTO.jsonl linha {idx}: {exc}") from exc
-        if not isinstance(obj, dict):
-            raise FalhaFonte("arquivo-invalido-no-deposito", detalhe=f"MANIFESTO.jsonl linha {idx} nao e objeto")
-        registros.append({"tipo": "manifesto", "linha": idx, "registro": obj})
-    return registros
+    return _parsear_linhas_manifesto(texto)
 
 
 def _coletar_subpasta(trab_fd: int, sub: str, max_bytes_lote: int) -> tuple[list[dict[str, Any]], int]:
@@ -338,37 +352,29 @@ def _assinar_manifesto(chave_privada: Path, namespace: str, manifesto_path: Path
         os.close(fd)
 
 
-def _publicar_na_troca(
-    dir_troca: Path,
-    parcial_dir: Path,
-    final_dir: Path,
-    dados_bytes: bytes,
-    manifesto_bytes: bytes,
-    chave_privada: Path,
-    namespace: str,
-) -> None:
+def _publicar_na_troca(pacote: _PacoteTroca) -> None:
     criou_parcial = False
     try:
-        os.mkdir(parcial_dir, _MODO_DIR_HERDADO)
+        os.mkdir(pacote.parcial_dir, _MODO_DIR_HERDADO)
         criou_parcial = True
-        parcial_fd = os.open(parcial_dir, _FLAGS_DIR_SEGURO)
+        parcial_fd = os.open(pacote.parcial_dir, _FLAGS_DIR_SEGURO)
         try:
-            _gravar_arquivo_herdado(parcial_fd, "dados.ndjson", dados_bytes)
-            _gravar_arquivo_herdado(parcial_fd, "manifesto.json", manifesto_bytes)
-            _assinar_manifesto(chave_privada, namespace, parcial_dir / "manifesto.json")
+            _gravar_arquivo_herdado(parcial_fd, "dados.ndjson", pacote.dados_bytes)
+            _gravar_arquivo_herdado(parcial_fd, "manifesto.json", pacote.manifesto_bytes)
+            _assinar_manifesto(pacote.chave_privada, pacote.namespace, pacote.parcial_dir / "manifesto.json")
             os.fsync(parcial_fd)
         finally:
             os.close(parcial_fd)
-        os.rename(parcial_dir, final_dir)
+        os.rename(pacote.parcial_dir, pacote.final_dir)
         criou_parcial = False
-        _fsync_diretorio(dir_troca, ignorar_permissao=True)
+        _fsync_diretorio(pacote.dir_troca, ignorar_permissao=True)
     except FalhaFonte:
         if criou_parcial:
-            shutil.rmtree(parcial_dir, ignore_errors=True)
+            shutil.rmtree(pacote.parcial_dir, ignore_errors=True)
         raise
     except OSError as exc:
         if criou_parcial:
-            shutil.rmtree(parcial_dir, ignore_errors=True)
+            shutil.rmtree(pacote.parcial_dir, ignore_errors=True)
         raise FalhaFonte("falha-assinatura-ou-publicacao", detalhe=str(exc)[:200]) from exc
 
 
@@ -434,9 +440,16 @@ def publicar_lote(
             json.dumps(manifesto, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True) + "\n"
         ).encode("utf-8")
 
-        parcial_dir = troca_p / f".parcial_{id_lote}"
-        final_dir = troca_p / nome_lote
-        _publicar_na_troca(troca_p, parcial_dir, final_dir, dados_bytes, manifesto_bytes, chave_p, namespace)
+        pacote = _PacoteTroca(
+            dir_troca=troca_p,
+            parcial_dir=troca_p / f".parcial_{id_lote}",
+            final_dir=troca_p / nome_lote,
+            dados_bytes=dados_bytes,
+            manifesto_bytes=manifesto_bytes,
+            chave_privada=chave_p,
+            namespace=namespace,
+        )
+        _publicar_na_troca(pacote)
         _gravar_estado_lote(estado_p, id_lote, nome_lote, gerado_em)
     finally:
         try:
