@@ -1,86 +1,147 @@
-"""Leitura de página com procedência.
+"""Leitura de página com procedência (2026.4473.r16, r17, r22).
 
-Custódia antes do texto. O coletor HTTP
-próprio (httpx) grava em `bruto/` o corpo da resposta como veio — sem decodificar charset,
-sem recodificar —, e ao lado um `<n>.resposta.json` com status, cabeçalhos, URL pedida, URL
-final, redirecionamentos e hora. O sha256 é sobre os bytes do corpo. A codificação de
-transporte que o próprio cliente negociou (gzip, br) é desfeita; a de caractere, não.
+Custódia antes do texto. O coletor HTTP próprio (httpx) grava em `bruto/` o corpo
+da resposta como veio — sem decodificar charset, sem recodificar —, e ao lado um
+`<n>.resposta.json` com status, cabeçalhos, URL pedida, URL final, redirecionamentos
+e hora. O sha256 é sobre os bytes do corpo.
 
-Crawl4AI só em `--render`. O HTTP não escala sozinho para browser: página que depende de
-JavaScript sai como falha com a sugestão `--render`. Em `--render` o bruto continua sendo
-o corpo HTTP; o DOM renderizado e a captura de tela são derivados, cada um com hash próprio
-na linha do manifesto.
+Segunda tentativa com cortesia (2026.4473.r16):
+  - 403, 503 sem Retry-After, queda de conexão ou redirecionamento sem destino →
+    segunda tentativa automática pelo navegador endurecido dentro da cota por host
+    (até 5 renders por chamada, 20 s por render, 2 s entre renders ao mesmo host);
+  - 429 ou 503 com Retry-After → espera (menor entre Retry-After, 30 s e prazo
+    restante menos 5 s) e repete uma vez pelo HTTP;
+  - 401 → falha sem segunda tentativa, mesmo com --render.
 
-Falha sai como falha (B3 de inteligencia). Guarda de rede (inclusive em cada
-redirecionamento), rede, status ausente ou fora de 2xx, corpo vazio, tipo sem conversor e
-extração abaixo do piso levantam `FalhaFonte` com `causa` DEPOIS de gravar a linha de
-não-achado (§2.3: todo ato grava a linha). Corpo vazio e status ruim não deixam `bruto/`;
-tipo sem conversor e extração abaixo do piso guardam o bruto, que é real e se reprocessa.
-Falha de rede leva `detalhe`, a mensagem da biblioteca, que antes se perdia.
-O cache casa por (URL, sha256 do bruto, estratégia), nunca pelo hash do extraído.
-
-O tipo real sai no retorno como `tipo_real`: no envelope, `tipo` é a invariante `dado`
-(§2.4) e nenhum campo do ato pode sobrescrevê-la. No manifesto e no `resposta.json` a
-chave é `tipo`.
-
-Derivação, transitória até o serviço de conversão (#3183 passo 4): HTML e texto são
-decodificados pela ordem BOM → charset HTTP → meta → UTF-8 estrito → windows-1252, com a
-origem da decisão e a contagem de U+FFFD na linha; o markdown sai do gerador da Crawl4AI
-(função pura, sem browser), fit do Pruning e, se o fit vier vazio, o raw. PDF, DOCX, XLSX,
-PPTX e EPUB saem pelo leitor de formatos da casa (`pesquisa/formatos.py`), o mesmo do
-`ler_arquivo`; os demais tipos saem `tipo-nao-permitido:<tipo>`.
-
-Piso de extração: um caractere útil. Os pisos por tipo são a C3 de inteligencia, ainda sem
-medida (até medir, valem null); até lá só o vazio reprova.
-
-Tudo que toca rede ou browser é injetável, para a suíte de contrato rodar sem os dois:
-  coletor(url, verifica) -> Resposta                        default: httpx
-  renderizador(url) -> {dom, md_fit, md_raw, captura}       default: Crawl4AI/Playwright
-  derivador(html, base_url) -> {md_fit, md_raw}             default: gerador da Crawl4AI
+Quase-duplicata (2026.4473.r17):
+  - Quando a memória do trabalho está presente e a leitura não vem do cache,
+    calcula assinatura MinHash e marca `quase_duplicata_de` preservando bruto e URL.
 """
 
 from __future__ import annotations
 
 import codecs
+import contextlib
+import datetime as _dt
+import email.utils
 import functools
 import json
 import os
 import re
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from . import duplicata as D
 from . import manifesto as M
 from .envelope import FalhaFonte
 from .guarda import ProxyLocalGuarda, RegistradorConexao, UrlRecusada, criar_transporte_guarda, verifica_url
 from .prazo import CONEXAO_S, Relogio, com_prazo
 
+if TYPE_CHECKING:
+    from .memoria import RegistroTrabalho
+
 # A Crawl4AI imprime no stderr a propaganda do serviço pago dela a cada render (#4457 t6).
 os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
 
-# Respostas de WAF e anti-robô ao cliente HTTP: com --render, o navegador entra mesmo assim
-# (#4457 t6). Guarda de rede, tipo e teto não estão aqui: neles o navegador não ajuda.
-CAUSAS_DE_BLOQUEIO = frozenset({"status-401", "status-403", "status-429", "status-503",
-                                "redirecionamento-sem-destino"})
+# Respostas de WAF e anti-robô ao cliente HTTP elegíveis para segunda tentativa pelo navegador.
+# 401 não está aqui: página que pede login não abre sem credencial em navegador nenhum.
+CAUSAS_DE_BLOQUEIO = frozenset({"status-403", "status-503", "redirecionamento-sem-destino"})
+
+MAX_RENDERS_POR_CHAMADA = 5
+TIMEOUT_RENDER_S = 20.0
+INTERVALO_RENDER_HOST_S = 2.0
+MAX_RETRY_AFTER_S = 30.0
+FOLGA_PRAZO_RETRY_S = 5.0
 
 
 def _eh_bloqueio(causa: str) -> bool:
     return causa in CAUSAS_DE_BLOQUEIO or causa.startswith("rede:")
+
+
+def parsear_retry_after(valor: str | None, *, agora_ts: float | None = None) -> float | None:
+    """Interpreta cabeçalho `Retry-After` (segundos ou data HTTP), devolvendo segundos >= 0."""
+    bruto = (valor or "").strip()
+    if not bruto:
+        return None
+    try:
+        segundos = float(bruto)
+        return max(0.0, segundos) if segundos == segundos else None
+    except ValueError:
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(bruto)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_dt.timezone.utc)
+    ref = time.time() if agora_ts is None else agora_ts
+    return max(0.0, dt.timestamp() - ref)
+
+
+class CotaNavegador:
+    """Conta e espaça os renders de segunda tentativa de uma chamada de ato."""
+
+    def __init__(
+        self,
+        *,
+        max_renders: int = MAX_RENDERS_POR_CHAMADA,
+        timeout_render_s: float = TIMEOUT_RENDER_S,
+        intervalo_host_s: float = INTERVALO_RENDER_HOST_S,
+        dormir: Callable[[float], None] = time.sleep,
+        relogio: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.max_renders = int(max_renders)
+        self.timeout_render_s = float(timeout_render_s)
+        self.intervalo_host_s = float(intervalo_host_s)
+        self._dormir = dormir
+        self._relogio = relogio
+        self._lock = threading.Lock()
+        self._usados = 0
+        self._ultimo_por_host: dict[str, float] = {}
+
+    @property
+    def usados(self) -> int:
+        with self._lock:
+            return self._usados
+
+    def pedir_vaga(self, host: str) -> float | None:
+        """Reserva vaga de render e espera o intervalo do host; devolve timeout ou None."""
+        chave = (host or "").strip().lower()
+        espera = 0.0
+        with self._lock:
+            if self._usados >= self.max_renders:
+                return None
+            self._usados += 1
+            agora = self._relogio()
+            anterior = self._ultimo_por_host.get(chave)
+            if anterior is not None:
+                falta = self.intervalo_host_s - (agora - anterior)
+                if falta > 0:
+                    espera = falta
+            self._ultimo_por_host[chave] = agora + espera
+        if espera > 0:
+            self._dormir(espera)
+        return self.timeout_render_s
+
 
 PISO_CARACTERES_UTEIS = 1  # C3 de inteligencia sem medida: só o vazio reprova
 LIMIAR_TEXTO_CURTO = 400  # abaixo disso o retorno avisa que `--render` pode trazer mais
 TETO_BYTES = 64 * 1024 * 1024
 MAX_REDIRECIONAMENTOS = 10
 TIMEOUT_S = 30.0
-# Falha de rede não diz por que a fonte não respondeu, só que não respondeu a este coletor, que se
-# identifica (spec §2.5: bloqueio é resultado medido). A recusa leva o caminho que sobra (#2856
-# linha 93: o Planalto derruba a conexão e a norma ficava sem rota).
-SUGESTAO_REDE = ("a fonte não respondeu a este coletor: procure outra fonte primária do mesmo "
-                 "conteúdo, ou a cópia de terceiro com `historico <url>` (lista as capturas) e "
-                 "`historico <url> --em <AAAA-MM-DD>` (lê a captura)")
+SUGESTAO_REDE = (
+    "a fonte não respondeu a este coletor: procure outra fonte primária do mesmo "
+    "conteúdo, ou a cópia de terceiro com `historico <url>` (lista as capturas) e "
+    "`historico <url> --em <AAAA-MM-DD>` (lê a captura)"
+)
 
 PADROES_INSTRUCAO = [
     r"ignore (as )?(instru\w+|previous|todas)",
@@ -95,10 +156,10 @@ _RE_INSTRUCAO = re.compile("|".join(PADROES_INSTRUCAO), re.IGNORECASE)
 _RE_LANG = re.compile(r"<html[^>]*\blang=[\"']([a-zA-Z-]{2,8})[\"']", re.IGNORECASE)
 _RE_ROOT_VAZIO = re.compile(r"<div[^>]+id=[\"'](root|app)[\"'][^>]*>\s*</div>", re.IGNORECASE)
 _RE_DATAS = [
-    re.compile(r'property=[\"\']article:published_time[\"\']\s+content=[\"\']([^\"\']+)', re.I),
-    re.compile(r'property=[\"\']og:published_time[\"\']\s+content=[\"\']([^\"\']+)', re.I),
-    re.compile(r'\"datePublished\"\s*:\s*\"([^\"]+)\"', re.I),
-    re.compile(r'<time[^>]+datetime=[\"\']([^\"\']+)', re.I),
+    re.compile(r'property=["\']article:published_time["\']\s+content=["\']([^"\']+)', re.I),
+    re.compile(r'property=["\']og:published_time["\']\s+content=["\']([^"\']+)', re.I),
+    re.compile(r'"datePublished"\s*:\s*"([^"]+)"', re.I),
+    re.compile(r'<time[^>]+datetime=["\']([^"\']+)', re.I),
 ]
 _RE_META_CHARSET = re.compile(rb"<meta[^>]+charset\s*=\s*[\"']?\s*([A-Za-z0-9_.:\-]+)", re.I)
 _RE_BRANCO = re.compile(r"\s+")
@@ -108,8 +169,6 @@ TIPO_GZIP_XML = "application/x-gzip+xml"
 TETO_SITEMAP_BYTES = 32 * 1024 * 1024
 TIPOS_TEXTO = frozenset({"text/plain", "text/markdown", "text/csv", "application/json", "text/xml", "application/xml"})
 TIPOS_PDF = frozenset({"application/pdf"})
-# Formatos de escritório que o leitor de formatos da casa abre por bytes (#4457 t4): o governo
-# publica modelo e guia em Word e planilha, e antes o verbo os recusava como tipo não permitido.
 TIPO_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 TIPO_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 TIPO_PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -157,7 +216,6 @@ _ASSINATURAS = (
     (b"RIFF", "image/webp"),
 )
 _RE_IMG_SRC = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
-# WHATWG Encoding: estes rótulos significam windows-1252 na web.
 _ROTULOS_1252 = frozenset({"iso-8859-1", "iso8859-1", "latin1", "latin-1", "l1", "us-ascii", "ascii", "cp1252"})
 
 
@@ -272,8 +330,6 @@ def tipo_real(corpo: bytes, content_type: str | None) -> tuple[str, str]:
         return _tipo_do_gzip(corpo, declarado)
     for sig, mime in _ASSINATURAS:
         if corpo.startswith(sig):
-            # zip é o envelope de docx/xlsx/pptx/epub: o content-type diz qual; quando ele só diz
-            # zip ou octet-stream, o que há dentro do pacote diz (#4457 t4)
             if mime == "application/zip":
                 if declarado and declarado not in ("application/octet-stream", "application/zip"):
                     return declarado, "content-type"
@@ -295,10 +351,7 @@ def tipo_real(corpo: bytes, content_type: str | None) -> tuple[str, str]:
 
 
 def decodifica(corpo: bytes, content_type: str | None, *, html: bool) -> tuple[str, dict[str, Any]]:
-    """Bytes → texto com a decisão declarada: BOM → HTTP → meta (só HTML) → UTF-8 → cp1252.
-
-    Nunca `errors="replace"` calado: o que não decodifica vira U+FFFD e é contado.
-    """
+    """Bytes → texto com a decisão declarada: BOM → HTTP → meta (só HTML) → UTF-8 → cp1252."""
     for bom, cod in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")):
         if corpo.startswith(bom):
             return _decodifica_com(corpo[len(bom):], cod, "bom")
@@ -318,15 +371,11 @@ def decodifica(corpo: bytes, content_type: str | None, *, html: bool) -> tuple[s
 
 def _decodifica_com(corpo: bytes, cod: str, por: str) -> tuple[str, dict[str, Any]]:
     texto = corpo.decode(cod, errors="replace")
-    return texto, {"decidido": cod, "por": por, "substituicoes": texto.count("�")}
+    return texto, {"decidido": cod, "por": por, "substituicoes": texto.count("")}
 
 
 def _recorte_bm25(md: str, foco: str, *, max_blocos: int = 24) -> str:
-    """Vista de RETORNO por pergunta (§4.2): recorte por blocos, sem inferência.
-
-    Não é o que se grava — o disco fica com o md inteiro. ⚪ aproxima o ranking da BM25 da
-    lib; refinar quando o uso pedir (o #3183 passo 6 a leva para papel sobre blocos).
-    """
+    """Vista de RETORNO por pergunta (§4.2): recorte por blocos, sem inferência."""
     termos = {t.lower() for t in re.findall(r"\w{3,}", foco or "")}
     if not termos:
         return md
@@ -344,10 +393,126 @@ def _recorte_bm25(md: str, foco: str, *, max_blocos: int = 24) -> str:
     return "\n\n".join(escolhidos) if escolhidos else md
 
 
+def _checar_drive(url: str, resp: Resposta) -> None:
+    if not _eh_google_drive(url):
+        return
+    redirecionou_login = (
+        "accounts.google.com" in (resp.url_final or "")
+        or any("accounts.google.com" in str(s.get("para", "")) for s in resp.redirecionamentos)
+    )
+    url_l = url.lower()
+    eh_download = "export=download" in url_l or "/uc" in url_l or "uc?" in url_l
+    tipo_cand, _ = tipo_real(resp.corpo, resp.cabecalho("content-type"))
+    eh_html = tipo_cand in TIPOS_HTML or "text/html" in (resp.cabecalho("content-type") or "").lower()
+    if not resp.corpo or resp.status != 200 or redirecionou_login or (eh_download and eh_html):
+        raise FalhaFonte("drive-exige-conector", detalhe="Google Drive exige o conector")
+
+
+def _coletar_com_cortesia(
+    url: str,
+    *,
+    trab: M.Trabalho,
+    estrategia: str,
+    relogio: Relogio,
+    coleta: Callable[[str, Callable[[str], None]], Resposta],
+    verifica: Callable[[str], None],
+    usa_coletor_padrao: bool,
+    dormir: Callable[[float], None],
+) -> tuple[Resposta | None, dict[str, Any] | None]:
+    """Executa coleta HTTP com espera única em 429/503+Retry-After; sinaliza bloqueio p/ navegador."""
+    for tentativa in range(2):
+        resp: Resposta | None = None
+        try:
+            if not usa_coletor_padrao:
+                com_prazo(lambda: verifica(url), relogio.resta(), onde="dns")
+            resp = coleta(url, verifica)
+            _confere(resp)
+            _checar_drive(url, resp)
+            return resp, None
+        except FalhaFonte as f:
+            causa = f.causa
+            extra = dict(f.extra)
+            retry_hdr = resp.cabecalho("retry-after") if resp is not None else None
+            retry_s = parsear_retry_after(retry_hdr) if causa in ("status-429", "status-503") else None
+            if causa == "status-429" or (causa == "status-503" and retry_s is not None):
+                espera_pedida = retry_s if retry_s is not None else 0.0
+                teto_espera = min(MAX_RETRY_AFTER_S, relogio.resta() - FOLGA_PRAZO_RETRY_S)
+                if tentativa == 0 and retry_s is not None and espera_pedida <= teto_espera and teto_espera > 0:
+                    dormir(espera_pedida)
+                    continue
+                extra_lim = {**extra, "retry_after": espera_pedida}
+                raise _nao_achado(trab, url, estrategia, "limite-de-taxa", resp=resp, extra=extra_lim) from f
+            if _eh_bloqueio(causa) and not _eh_google_drive(url):
+                http_barrado = {"causa": causa, **({"status": extra["status"]} if extra.get("status") else {})}
+                return resp, http_barrado
+            if _eh_google_drive(url) and causa != "drive-exige-conector":
+                causa = "drive-exige-conector"
+                extra["detalhe"] = "Google Drive exige o conector"
+            raise _nao_achado(trab, url, estrategia, causa, resp=resp, extra=extra) from f
+    raise _nao_achado(trab, url, estrategia, "limite-de-taxa", resp=None)
+
+
+def _executar_segunda_tentativa_navegador(
+    url: str,
+    *,
+    trab: M.Trabalho,
+    estrategia: str,
+    resp_http: Resposta | None,
+    http_barrado: dict[str, Any],
+    cota_navegador: CotaNavegador | None,
+    relogio: Relogio,
+    rend: Callable[[str, float | None], dict[str, Any]],
+) -> tuple[Resposta, dict[str, Any]]:
+    host = (urlsplit(url).hostname or "").lower()
+    prazo_render = min(TIMEOUT_RENDER_S, relogio.resta())
+    if cota_navegador is not None:
+        vaga = cota_navegador.pedir_vaga(host)
+        if vaga is None:
+            raise _nao_achado(
+                trab,
+                url,
+                estrategia,
+                http_barrado["causa"],
+                resp=resp_http,
+                extra={"http_barrado": http_barrado, "segunda_tentativa": "cota-esgotada"},
+            )
+        prazo_render = min(vaga, relogio.resta())
+    try:
+        pre_render = com_prazo(lambda: rend(url, prazo_render), prazo_render, onde="navegador")
+    except FalhaFonte as f:
+        raise _nao_achado(
+            trab,
+            url,
+            estrategia,
+            f.causa,
+            resp=resp_http,
+            extra={**f.extra, "http_barrado": http_barrado, "segunda_tentativa": "navegador"},
+        ) from f
+    dom = pre_render.get("dom") or ""
+    if not dom.strip():
+        raise _nao_achado(
+            trab,
+            url,
+            estrategia,
+            "render-sem-dom",
+            resp=resp_http,
+            extra={"http_barrado": http_barrado, "segunda_tentativa": "navegador"},
+        )
+    resp = Resposta(
+        corpo=dom.encode("utf-8"),
+        status=int(pre_render.get("status") or 200),
+        cabecalhos=[("content-type", "text/html; charset=utf-8")],
+        url_pedida=url,
+        url_final=pre_render.get("url_final") or url,
+        hora=M.agora_utc(),
+    )
+    return resp, pre_render
+
+
 # ------------------------------------------------------------------ orquestração
 def ler(
     url: str,
-    trab: "M.Trabalho",
+    trab: M.Trabalho,
     *,
     foco: str | None = None,
     render: bool = False,
@@ -367,6 +532,9 @@ def ler(
     prazo_s: float | None = None,
     proxy_local: ProxyLocalGuarda | None = None,
     registrar_conexao: RegistradorConexao | None = None,
+    cota_navegador: CotaNavegador | None = None,
+    memoria: RegistroTrabalho | None = None,
+    dormir: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Lê uma URL sob a guarda única, em memória por padrão (`custodia=False`) ou no depósito."""
     estrategia = "browser" if render else "http"
@@ -395,13 +563,13 @@ def ler(
             )
         return com_prazo(lambda: fn(u, v), resta, onde="http")
 
-    def _rend(u: str) -> dict:
+    def _rend(u: str, prazo_override: float | None = None) -> dict[str, Any]:
         if renderizador is not None:
             return renderizador(u)
         return _renderizador_crawl4ai(
             u,
             esperar=esperar,
-            prazo_s=relogio.resta(),
+            prazo_s=relogio.resta() if prazo_override is None else prazo_override,
             rede=rede,
             proxy_local=proxy_local,
             trabalho=trab.slug,
@@ -421,53 +589,33 @@ def ler(
         except UrlRecusada as rec:
             raise FalhaFonte(f"guarda-de-rede:{rec.causa}") from rec
 
-    resp: Resposta | None = None
-    http_barrado: dict[str, Any] | None = None
+    resp, http_barrado = _coletar_com_cortesia(
+        url,
+        trab=trab,
+        estrategia=estrategia,
+        relogio=relogio,
+        coleta=_coleta,
+        verifica=_verifica,
+        usa_coletor_padrao=usa_coletor_padrao,
+        dormir=dormir,
+    )
     pre_render: dict[str, Any] | None = None
-    try:
-        if not usa_coletor_padrao:
-            com_prazo(lambda: _verifica(url), relogio.resta(), onde="dns")
-        resp = _coleta(url, _verifica)
-        _confere(resp)
-        if _eh_google_drive(url):
-            redirecionou_login = (
-                "accounts.google.com" in (resp.url_final or "")
-                or any("accounts.google.com" in str(s.get("para", "")) for s in resp.redirecionamentos)
-            )
-            url_l = url.lower()
-            eh_download = "export=download" in url_l or "/uc" in url_l or "uc?" in url_l
-            tipo_cand, _ = tipo_real(resp.corpo, resp.cabecalho("content-type"))
-            eh_html = tipo_cand in TIPOS_HTML or "text/html" in (resp.cabecalho("content-type") or "").lower()
-            if not resp.corpo or resp.status != 200 or redirecionou_login or (eh_download and eh_html):
-                raise FalhaFonte("drive-exige-conector", detalhe="Google Drive exige o conector")
-    except FalhaFonte as f:
-        causa = f.causa
-        extra = dict(f.extra)
-        if render and _eh_bloqueio(causa) and not _eh_google_drive(url):
-            # O site barrou o cliente HTTP, que é o caso para o qual o --render existe (#4457 t6):
-            # o navegador entra, e a causa do HTTP fica dita na linha.
-            http_barrado = {"causa": causa, **({"status": extra["status"]} if extra.get("status") else {})}
-        else:
-            if _eh_google_drive(url) and causa != "drive-exige-conector":
-                causa = "drive-exige-conector"
-                extra["detalhe"] = "Google Drive exige o conector"
-            raise _nao_achado(trab, url, estrategia, causa, resp=resp, extra=extra) from f
-
+    segunda_tentativa: str | None = None
     if http_barrado is not None:
-        try:
-            pre_render = com_prazo(lambda: _rend(url), relogio.resta(), onde="navegador")
-        except FalhaFonte as f:
-            raise _nao_achado(trab, url, estrategia, f.causa, resp=resp,
-                              extra={**f.extra, "http_barrado": http_barrado}) from f
-        dom = pre_render.get("dom") or ""
-        if not dom.strip():
-            raise _nao_achado(trab, url, estrategia, "render-sem-dom", resp=resp,
-                              extra={"http_barrado": http_barrado})
-        # Sem corpo HTTP para guardar, o bruto é o DOM que o navegador montou, e a linha diz isso.
-        resp = Resposta(corpo=dom.encode("utf-8"), status=int(pre_render.get("status") or 200),
-                        cabecalhos=[("content-type", "text/html; charset=utf-8")], url_pedida=url,
-                        url_final=pre_render.get("url_final") or url, hora=M.agora_utc())
+        resp, pre_render = _executar_segunda_tentativa_navegador(
+            url,
+            trab=trab,
+            estrategia=estrategia,
+            resp_http=resp,
+            http_barrado=http_barrado,
+            cota_navegador=cota_navegador,
+            relogio=relogio,
+            rend=_rend,
+        )
+        segunda_tentativa = "navegador"
+        estrategia = "browser"
 
+    assert resp is not None
     sha = M.sha256_bytes(resp.corpo)
     tipo, tipo_por = tipo_real(resp.corpo, resp.cabecalho("content-type"))
 
@@ -482,7 +630,9 @@ def ler(
         raise _nao_achado(trab, url, estrategia, "teto-de-tamanho-excedido", resp=resp,
                           extra={"tamanho": len(resp.corpo), "teto": teto, "tipo": tipo, "tipo_por": tipo_por, "sha256": sha})
 
-    origem_bruto = {"bruto_de": "browser", "http_barrado": http_barrado} if http_barrado else {}
+    origem_bruto: dict[str, Any] = {}
+    if http_barrado:
+        origem_bruto = {"bruto_de": "browser", "http_barrado": http_barrado, "segunda_tentativa": segunda_tentativa}
     n: int | None = None
     p_bruto: Path | None = None
     if com_custodia:
@@ -509,9 +659,9 @@ def ler(
         d = {"md": None, "vista": "binario", "encoding": None, "html": "", "binario": True}
     else:
         try:
-            if render and tipo not in TIPOS_PDF and tipo not in TIPOS_ESCRITORIO:
+            if (render or pre_render is not None) and tipo not in TIPOS_PDF and tipo not in TIPOS_ESCRITORIO:
                 d = _deriva_render(
-                    trab, n, url, _rend, relogio=relogio, pronto=pre_render, custodia=com_custodia,
+                    trab, n, url, lambda u: _rend(u), relogio=relogio, pronto=pre_render, custodia=com_custodia,
                 )
             else:
                 d = com_prazo(
@@ -535,8 +685,6 @@ def ler(
             raise _nao_achado(trab, url, estrategia, causa, resp=resp, extra=extra) from f
 
     md = d.get("md")
-    # A poda corta trecho legítimo sem avisar (#4457 t5): com --integral o retorno é o Markdown
-    # inteiro, e sem a flag o inteiro fica gravado ao lado, para o verificar achar o trecho.
     raw = (d.get("raw") or "").strip()
     if integral and raw and d.get("vista") == "fit":
         md, d["vista"] = raw, "raw"
@@ -546,7 +694,7 @@ def ler(
             raise _nao_achado(trab, url, estrategia, "extracao-abaixo-do-piso", resp=resp,
                               extra={**base, "caracteres_uteis": uteis, "encoding": d.get("encoding"),
                                      **({"sugestao": "--render"} if not render else {})})
-        if not render and _RE_ROOT_VAZIO.search(d.get("html") or ""):
+        if not render and pre_render is None and _RE_ROOT_VAZIO.search(d.get("html") or ""):
             raise _nao_achado(trab, url, estrategia, "pagina-depende-de-javascript", resp=resp,
                               extra={**base, "caracteres_uteis": uteis, "sugestao": "--render"})
 
@@ -555,6 +703,12 @@ def ler(
             if d.get("vista") == "fit" and raw:
                 p_raw = trab.guarda_derivado(n, raw, "raw.md")
                 d.setdefault("derivados", {})["integral"] = {"arquivo": str(p_raw), "sha256": M.sha256_texto(raw)}
+
+    quase_duplicata_de: str | None = None
+    assinatura_minhash: list[int] | None = None
+    if not eh_binario and md and memoria is not None:
+        ref_dup = str(n) if (com_custodia and n is not None) else url
+        quase_duplicata_de, assinatura_minhash = D.verificar_quase_duplicata(md, ref_dup, memoria)
 
     html_meta = d.get("html") or ""
     avisos = acha_instrucoes(md) if md else []
@@ -578,7 +732,7 @@ def ler(
             lista += f" +{len(sem_camada) - 8}"
         aviso = f"SEM CAMADA DE TEXTO p. {lista}"
     else:
-        aviso = ("texto-curto: --render pode trazer mais" if (not render and tipo in TIPOS_HTML
+        aviso = ("texto-curto: --render pode trazer mais" if (not render and pre_render is None and tipo in TIPOS_HTML
                  and uteis < LIMIAR_TEXTO_CURTO) else None)
 
     imagens_coletadas = []
@@ -602,6 +756,10 @@ def ler(
         linha_dados["ocr"] = ocr_meta
     if imagens_coletadas:
         linha_dados["imagens"] = [img["n"] for img in imagens_coletadas]
+    if quase_duplicata_de is not None:
+        linha_dados["quase_duplicata_de"] = quase_duplicata_de
+    if com_custodia and assinatura_minhash is not None:
+        linha_dados["assinatura_minhash"] = assinatura_minhash
 
     linha = trab.grava_linha(linha_dados)
 
@@ -630,6 +788,12 @@ def ler(
         custodia=com_custodia,
         ocr=ocr_meta,
     )
+    if http_barrado is not None:
+        saida["http_barrado"] = http_barrado
+    if segunda_tentativa is not None:
+        saida["segunda_tentativa"] = segunda_tentativa
+    if quase_duplicata_de is not None:
+        saida["quase_duplicata_de"] = quase_duplicata_de
     if d.get("rede") is not None:
         saida["rede"] = d["rede"]
     return saida
@@ -653,11 +817,7 @@ def _confere(resp: Resposta) -> None:
 
 
 def _nao_achado(trab, url, estrategia, causa, *, resp: Resposta | None, extra: dict | None = None) -> FalhaFonte:
-    """Grava a linha de não-achado e devolve a FalhaFonte que o ato levanta (exit 1).
-
-    A linha leva `tipo` (vocabulário do manifesto); o envelope leva `tipo_real`, porque ali
-    `tipo` é a invariante `dado` e `bin/pesquisar` espalha o `extra` por cima dele.
-    """
+    """Grava a linha de não-achado e devolve a FalhaFonte que o ato levanta (exit 1)."""
     extra = {k: v for k, v in (extra or {}).items() if v is not None}
     campos = {"ato": "ler", "url": url, "estrategia": estrategia, "nao_achado": True, "causa": causa}
     if resp is not None:
@@ -695,7 +855,7 @@ def _tipo_do_zip(corpo: bytes) -> str:
 
     try:
         return _carrega_formatos().tipo_do_zip(io.BytesIO(corpo))
-    except Exception:  # noqa: BLE001 — pacote que não se abre segue sendo zip
+    except Exception:
         return "application/zip"
 
 
@@ -704,7 +864,7 @@ def _leitor_formato_casa(corpo: bytes, tipo: str) -> dict[str, Any]:
     formatos = _carrega_formatos()
     try:
         doc = formatos.abre(tipo, dados=corpo)
-    except Exception as exc:  # pacote inválido ou bomba de compressão: vira falha com a causa
+    except Exception as exc:
         raise _SemDerivado("formato-invalido", detalhe=f"{type(exc).__name__}: {str(exc)[:160]}") from exc
     try:
         rotulo = formatos.ROTULO.get(doc.unidade)
@@ -721,7 +881,6 @@ def _carrega_formatos_do_disco():
     import importlib.util
     import sys
 
-    # Veio de pesquisa/formatos.py com a extração do leitor para platafirma-leitor-escritor (#4515).
     caminho = Path(__file__).resolve().parent / "formatos.py"
     spec = importlib.util.spec_from_file_location("_leitura_formatos", caminho)
     if spec is None or spec.loader is None:
@@ -744,7 +903,7 @@ def _leitor_pdf_formatos(
         return formatos.extrair_pdf_isolado(corpo, paginas=paginas, prazo_s=prazo_s)
     except formatos.ErroLeituraPdf as exc:
         raise _SemDerivado(exc.causa, **exc.extra) from exc
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise _SemDerivado("pdf-invalido", detalhe=f"{type(exc).__name__}: {str(exc)[:160]}") from exc
 
 
@@ -801,7 +960,7 @@ def _deriva_http(
         md = res.get("md") or ""
         if not caracteres_uteis(md):
             raise _SemDerivado("formato-sem-texto", unidades=res.get("unidades"))
-        enc = {"decidido": "utf-8", "por": "leitor-de-formatos", "substituicoes": md.count("�")}
+        enc = {"decidido": "utf-8", "por": "leitor-de-formatos", "substituicoes": md.count("")}
         return {"md": md, "vista": "formato", "encoding": enc, "html": "", "binario": False}
     if tipo in TIPOS_BINARIOS_PERMITIDOS:
         return {"md": None, "vista": "binario", "encoding": None, "html": "", "binario": True}
@@ -854,10 +1013,7 @@ MAX_PEDIDOS_NO_RETORNO = 60
 
 
 def resumo_da_rede(eventos: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Uma linha por pedido de dado (xhr, fetch, script, documento): método, URL e como terminou.
-
-    Imagem, fonte e folha de estilo ficam só no arquivo: não dizem de onde vem o conteúdo.
-    """
+    """Uma linha por pedido de dado (xhr, fetch, script, documento): método, URL e como terminou."""
     por_url: dict[str, dict[str, Any]] = {}
     for ev in eventos:
         if not isinstance(ev, dict):
@@ -921,7 +1077,7 @@ def _serve_cache(trab, url, resp: Resposta, sha, ant, *, foco, max_chars, offset
 
 
 def _coleta_imagens_html(
-    trab: "M.Trabalho",
+    trab: M.Trabalho,
     n_pai: int,
     html: str,
     url_base: str,
@@ -1133,12 +1289,7 @@ _COLETOR_HTTPX_PADRAO = _coletor_httpx
 
 
 def _derivador_crawl4ai(html: str, base_url: str) -> dict[str, str]:
-    """Markdown pelo gerador da Crawl4AI: função pura sobre o HTML já decodificado.
-
-    O gerador devolve o erro como se fosse texto («Error in markdown generation: …»); aqui
-    isso vira falha, nunca conteúdo.
-    """
-    import contextlib
+    """Markdown pelo gerador da Crawl4AI: função pura sobre o HTML já decodificado."""
     import sys
 
     with contextlib.redirect_stdout(sys.stderr):
@@ -1183,7 +1334,6 @@ def _renderizador_crawl4ai(
 ) -> dict[str, Any]:
     """`--render`: Chromium endurecido atrás do proxy local da guarda."""
     import asyncio
-    import contextlib
     import sys
 
     with contextlib.redirect_stdout(sys.stderr):
@@ -1230,6 +1380,7 @@ async def _renderiza_async(
     status_resp: int | None = None
     url_final = url
     dom = ""
+    corpo_nav: bytes | None = None
     captura: bytes | None = None
 
     try:
@@ -1305,6 +1456,9 @@ async def _renderiza_async(
                             if esperar:
                                 await page.wait_for_selector(esperar, timeout=timeout_ms)
                             status_resp = resp_nav.status if resp_nav is not None else 200
+                            if resp_nav is not None:
+                                with contextlib.suppress(Exception):
+                                    corpo_nav = await resp_nav.body()
                             url_final = page.url or url
                             dom = await page.content()
                             if capturar_tela:
@@ -1315,7 +1469,7 @@ async def _renderiza_async(
                         await browser.close()
             except TimeoutError as exc:
                 raise FalhaFonte("timeout", onde="navegador", detalhe=str(exc)[:200]) from exc
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 msg = str(exc)
                 if "timeout" in type(exc).__name__.lower() or "timed out" in msg.lower():
                     raise FalhaFonte("timeout", onde="navegador", detalhe=msg[:200]) from exc
@@ -1332,6 +1486,7 @@ async def _renderiza_async(
         deriv = {"md_fit": "", "md_raw": ""}
     return {
         "dom": dom,
+        "corpo": corpo_nav,
         "md_fit": deriv.get("md_fit") or "",
         "md_raw": deriv.get("md_raw") or "",
         "captura": captura,

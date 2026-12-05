@@ -1,11 +1,15 @@
-"""Percurso em largura de um site sem API, com cortesia e grafo JSONL.
+"""Percurso em largura de um site sem API, com cortesia, segunda tentativa e grafo JSONL.
 
-Visita páginas por HTTP (sem navegador) sob a guarda única de rede, esperando
-intervalo mínimo entre pedidos ao mesmo host sobre uma única conexão keep-alive
-por host, consultando HEAD em links de arquivo, descobrindo URLs por sitemap
-(`.xml` e `.xml.gz`) e links internos, custodiando cada página com `sha256` como
-no `ler` e gravando o grafo completo em `grafo.jsonl` (2026.4473.r4, r10, r11).
+Visita páginas por HTTP sob a guarda única de rede, esperando intervalo mínimo
+entre pedidos ao mesmo host sobre uma única conexão keep-alive por host,
+consultando HEAD em links de arquivo (com leitura parcial GET de até 4 KiB
+quando HEAD falha), descobrindo URLs por sitemap (`.xml` e `.xml.gz`) e links
+internos, tentando segunda tentativa pelo navegador quando 403/503/queda barra
+página ou sitemap (dentro da cota por host), marcando quase-duplicatas no mesmo
+trabalho e gravando o grafo completo em `grafo.jsonl` (2026.4473.r4, r10, r11,
+r16, r17).
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -17,15 +21,19 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urldefrag, urlsplit
 
+from . import duplicata as D
 from . import extrator
 from . import manifesto as M
 from . import robots as R
 from .envelope import FalhaFonte, UsoInvalido
-from .guarda import RegistradorConexao, UrlRecusada, criar_transporte_guarda, verifica_url
+from .guarda import ProxyLocalGuarda, RegistradorConexao, UrlRecusada, criar_transporte_guarda, verifica_url
 from .prazo import CONEXAO_S
+
+if TYPE_CHECKING:
+    from .memoria import RegistroTrabalho
 
 INTERVALO_PADRAO_S = 0.2
 PROFUNDIDADE_PADRAO = 3
@@ -35,55 +43,24 @@ MAX_REDIRECIONAMENTOS = 10
 MAX_SITEMAPS = 8
 MAX_URLS_SITEMAP = 5_000
 MIN_TETO_ARQUIVOS = 200
+MAX_BYTES_LEITURA_PARCIAL = 4096
+MAX_RETRY_AFTER_PERCURSO_S = 30.0
 
 _HTTP_OK_MIN = 200
 _HTTP_OK_MAX = 300
+_HTTP_REDIRECT_MAX = 400
+_HTTP_429 = 429
+_HTTP_503 = 503
 _CODIGOS_REDIRECT = frozenset({301, 302, 303, 307, 308})
+_RE_CONTENT_RANGE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
 _EXTS_ARQUIVO = frozenset(
     {
-        ".pdf",
-        ".doc",
-        ".docx",
-        ".xls",
-        ".xlsx",
-        ".ppt",
-        ".pptx",
-        ".odt",
-        ".ods",
-        ".odp",
-        ".rtf",
-        ".csv",
-        ".tsv",
-        ".zip",
-        ".rar",
-        ".7z",
-        ".tar",
-        ".gz",
-        ".bz2",
-        ".xz",
-        ".epub",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".svg",
-        ".ico",
-        ".bmp",
-        ".tif",
-        ".tiff",
-        ".mp3",
-        ".mp4",
-        ".ogg",
-        ".wav",
-        ".webm",
-        ".avi",
-        ".mov",
-        ".exe",
-        ".msi",
-        ".dmg",
-        ".apk",
-        ".iso",
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+        ".odt", ".ods", ".odp", ".rtf", ".csv", ".tsv",
+        ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".epub",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".tif", ".tiff",
+        ".mp3", ".mp4", ".ogg", ".wav", ".webm", ".avi", ".mov",
+        ".exe", ".msi", ".dmg", ".apk", ".iso",
     }
 )
 _RE_SEGMENTO_ARQUIVO_CMS = re.compile(
@@ -105,7 +82,7 @@ class ConfigPercurso:
 
 @dataclass(frozen=True)
 class OpcoesRede:
-    """Pontos de injeção para testes herméticos sem rede externa."""
+    """Pontos de injeção de rede, navegador e memória para execução e testes."""
 
     requisitor: Callable[[str, str], extrator.Resposta] | None = None
     transport_por_host: Callable[[str], Any] | None = None
@@ -113,6 +90,10 @@ class OpcoesRede:
     dormir: Callable[[float], None] = time.sleep
     relogio_mono: Callable[[], float] = time.monotonic
     derivador: Callable[[str, str], dict[str, str]] | None = None
+    proxy_local: ProxyLocalGuarda | None = None
+    cota_navegador: extrator.CotaNavegador | None = None
+    renderizador: extrator.Renderizador | None = None
+    memoria: RegistroTrabalho | None = None
 
 
 def eh_link_de_arquivo(url: str) -> bool:
@@ -174,8 +155,15 @@ def _chave_origem(url: str) -> tuple[str, str, str]:
     return esquema, host, netloc
 
 
+def _tamanho_content_range(valor: str | None) -> int | None:
+    if not valor:
+        return None
+    m = _RE_CONTENT_RANGE.search(valor)
+    return int(m.group(1)) if m else None
+
+
 class _ControladorCortesia:
-    """Mantém 1 conexão HTTP por host, intervalo mínimo e transporte sob a guarda única."""
+    """Mantém 1 conexão HTTP por host, intervalo mínimo, cota de navegador e guarda única."""
 
     def __init__(
         self,
@@ -197,11 +185,18 @@ class _ControladorCortesia:
         self.robots_por_host: dict[str, R.PoliticaRobots] = {}
         self.esperas: list[dict[str, Any]] = []
         self.pedidos_feitos: list[dict[str, Any]] = []
+        self.retry_after_usado: set[str] = set()
+        self.hosts_limite_taxa: set[str] = set()
 
     def fechar(self) -> None:
         for cli in self.clientes_host.values():
             cli.close()
         self.clientes_host.clear()
+
+    def navegador_habilitado(self) -> bool:
+        return self.rede.renderizador is not None or (
+            self.rede.proxy_local is not None and self.rede.cota_navegador is not None
+        )
 
     def verifica_guarda(self, url: str) -> None:
         try:
@@ -257,7 +252,14 @@ class _ControladorCortesia:
             self.esperas.append({"host": host, "segundos": round(restante, 4)})
             self.rede.dormir(restante)
 
-    def _um_hop(self, metodo: str, url: str) -> extrator.Resposta:
+    def _um_hop(
+        self,
+        metodo: str,
+        url: str,
+        *,
+        headers_extra: dict[str, str] | None = None,
+        max_bytes: int | None = None,
+    ) -> extrator.Resposta:
         import httpx
 
         _, host, _ = _chave_origem(url)
@@ -268,14 +270,27 @@ class _ControladorCortesia:
         try:
             if self.rede.requisitor is not None:
                 resp = self.rede.requisitor(metodo, url)
+                if max_bytes is not None and len(resp.corpo) > max_bytes:
+                    resp = extrator.Resposta(
+                        corpo=resp.corpo[:max_bytes],
+                        status=resp.status,
+                        cabecalhos=resp.cabecalhos,
+                        url_pedida=resp.url_pedida,
+                        url_final=resp.url_final,
+                        hora=resp.hora,
+                        redirecionamentos=resp.redirecionamentos,
+                    )
             else:
                 cli = self._obter_pool_host(host)
-                with cli.stream(metodo, url) as r:
+                with cli.stream(metodo, url, headers=headers_extra) as r:
                     hora = M.agora_utc()
                     corpo = bytearray()
                     if metodo != "HEAD" and r.status_code not in _CODIGOS_REDIRECT:
                         for pedaco in r.iter_bytes():
                             corpo.extend(pedaco)
+                            if max_bytes is not None and len(corpo) >= max_bytes:
+                                del corpo[max_bytes:]
+                                break
                             if len(corpo) > extrator.TETO_BYTES:
                                 raise FalhaFonte("corpo-acima-do-teto", status=r.status_code)
                     resp = extrator.Resposta(
@@ -332,7 +347,15 @@ class _ControladorCortesia:
         del url
         return True, None
 
-    def pedir(self, metodo: str, url: str, *, exigir_dominio: bool = True) -> extrator.Resposta:
+    def pedir(
+        self,
+        metodo: str,
+        url: str,
+        *,
+        exigir_dominio: bool = True,
+        headers_extra: dict[str, str] | None = None,
+        max_bytes: int | None = None,
+    ) -> extrator.Resposta:
         from urllib.parse import urljoin
 
         saltos: list[dict[str, Any]] = []
@@ -341,7 +364,7 @@ class _ControladorCortesia:
             _, host_atual, _ = _chave_origem(atual)
             if exigir_dominio and host_atual not in self.dominios:
                 raise FalhaFonte("redirecionamento-fora-do-dominio", destino=atual)
-            r = self._um_hop(metodo, atual)
+            r = self._um_hop(metodo, atual, headers_extra=headers_extra, max_bytes=max_bytes)
             if r.status in _CODIGOS_REDIRECT:
                 loc = r.cabecalho("location")
                 if not loc or not loc.strip():
@@ -360,6 +383,43 @@ class _ControladorCortesia:
                 redirecionamentos=saltos,
             )
         raise FalhaFonte("redirecionamentos-demais", redirecionamentos=len(saltos))
+
+    def tentar_retry_after(self, host: str, resp: extrator.Resposta) -> bool:
+        """Espera Retry-After até 30 s uma vez por host; na segunda marca limite-de-taxa."""
+        if host in self.retry_after_usado:
+            self.hosts_limite_taxa.add(host)
+            return False
+        retry_s = extrator.parsear_retry_after(resp.cabecalho("retry-after"))
+        espera = min(MAX_RETRY_AFTER_PERCURSO_S, retry_s if retry_s is not None else 0.0)
+        self.retry_after_usado.add(host)
+        if espera > 0:
+            self.esperas.append({"host": host, "segundos": round(espera, 4), "retry_after": True})
+            self.rede.dormir(espera)
+        return True
+
+    def renderizar_segunda_tentativa(self, url: str) -> tuple[dict[str, Any] | None, str]:
+        """Tenta segunda tentativa pelo navegador dentro da cota; devolve (resultado, marca)."""
+        if not self.navegador_habilitado():
+            return None, ""
+        _, host, _ = _chave_origem(url)
+        prazo_render = extrator.TIMEOUT_RENDER_S
+        if self.rede.cota_navegador is not None:
+            vaga = self.rede.cota_navegador.pedir_vaga(host)
+            if vaga is None:
+                return None, "cota-esgotada"
+            prazo_render = vaga
+        if self.rede.renderizador is not None:
+            return self.rede.renderizador(url), "navegador"
+        res = extrator._renderizador_crawl4ai(
+            url,
+            prazo_s=prazo_render,
+            proxy_local=self.rede.proxy_local,
+            trabalho=self.trabalho or "percorrer",
+            guarda_resolvedor=self.rede.guarda_resolvedor,
+            registrar_conexao=self.registrar_conexao,
+            capturar_tela=False,
+        )
+        return res, "navegador"
 
 
 _FATIA_FILHOS_CONTEUDO = 6
@@ -427,11 +487,7 @@ class _EstadoGrafo:
             faixa = 0 if direto_semente else (ordem_ed // _FATIA_FILHOS_CONTEUDO)
             ordem_local = 0 if direto_semente else (ordem_ed % _FATIA_FILHOS_CONTEUDO)
             nova_prio: _PrioFila = (
-                fora,
-                0,
-                ed_min + faixa,
-                faixa,
-                ed_min,
+                fora, 0, ed_min + faixa, faixa, ed_min,
                 ordem_local + ruido * _FATIA_FILHOS_CONTEUDO,
             )
         else:
@@ -475,15 +531,8 @@ def _registrar_pulada(est: _EstadoGrafo, url: str, motivo: str, prof: int | None
     no = est.nos_por_id.get(url)
     if no is None:
         est.nos_por_id[url] = {
-            "tipo": "no",
-            "id": url,
-            "tipo_no": "pulada",
-            "urls": [url],
-            "profundidade": prof,
-            "pedida": False,
-            "pulada": True,
-            "motivo": motivo,
-            "status": None,
+            "tipo": "no", "id": url, "tipo_no": "pulada", "urls": [url],
+            "profundidade": prof, "pedida": False, "pulada": True, "motivo": motivo, "status": None,
         }
         est.alias_para_no[url] = url
         return
@@ -496,6 +545,8 @@ def _registrar_erro_http(
     causa: str,
     prof: int | None,
     resp: extrator.Resposta | None = None,
+    *,
+    segunda_tentativa: str | None = None,
 ) -> None:
     chave = est.alias_para_no.get(url, url)
     existente = est.nos_por_id.get(chave)
@@ -505,21 +556,85 @@ def _registrar_erro_http(
     urls = [url]
     if resp and resp.url_final and resp.url_final not in urls:
         urls.append(resp.url_final)
-    est.nos_por_id[url] = {
-        "tipo": "no",
-        "id": url,
-        "tipo_no": "erro",
-        "url_pedida": url,
-        "url_final": resp.url_final if resp else None,
-        "urls": urls,
-        "profundidade": prof,
-        "pedida": True,
-        "pulada": False,
+    no_err: dict[str, Any] = {
+        "tipo": "no", "id": url, "tipo_no": "erro",
+        "url_pedida": url, "url_final": resp.url_final if resp else None,
+        "urls": urls, "profundidade": prof, "pedida": True, "pulada": False,
         "status": resp.status if resp else None,
         "redirecionamentos": resp.redirecionamentos if resp else [],
         "causa": causa,
     }
+    if segunda_tentativa:
+        no_err["segunda_tentativa"] = segunda_tentativa
+    est.nos_por_id[url] = no_err
     est.alias_para_no[url] = url
+
+
+def _registrar_no_arquivo(
+    est: _EstadoGrafo,
+    url: str,
+    resp: extrator.Resposta,
+    prof: int | None,
+    *,
+    info: dict[str, Any],
+) -> None:
+    formas = [url]
+    for salto in resp.redirecionamentos:
+        if salto["para"] not in formas:
+            formas.append(salto["para"])
+    if resp.url_final not in formas:
+        formas.append(resp.url_final)
+    no: dict[str, Any] = {
+        "tipo": "no", "id": url, "tipo_no": "arquivo",
+        "metodo": info["metodo"], "url_pedida": url, "url_final": resp.url_final,
+        "urls": formas, "profundidade": prof, "pedida": True, "pulada": False,
+        "status": resp.status, "redirecionamentos": resp.redirecionamentos,
+        "tipo_conteudo": info.get("ct"), "tamanho_bytes": info.get("tamanho"),
+    }
+    if info.get("segunda_tentativa"):
+        no["segunda_tentativa"] = info["segunda_tentativa"]
+    est.nos_por_id[url] = no
+    for f in formas:
+        est.alias_para_no[f] = url
+
+
+def _checar_arquivo_parcial(ctx: _ContextoPercurso, url: str, prof: int | None) -> None:
+    est = ctx.est
+    try:
+        resp = ctx.cortesia.pedir(
+            "GET",
+            url,
+            headers_extra={"Range": f"bytes=0-{MAX_BYTES_LEITURA_PARCIAL - 1}"},
+            max_bytes=MAX_BYTES_LEITURA_PARCIAL,
+        )
+    except FalhaFonte as exc:
+        _registrar_erro_http(est, url, exc.causa, prof, segunda_tentativa="get-parcial")
+        return
+
+    if resp.status is None or not (_HTTP_OK_MIN <= resp.status < _HTTP_OK_MAX):
+        causa = f"status-{resp.status}" if resp.status else "status-ausente"
+        _registrar_erro_http(est, url, causa, prof, resp=resp, segunda_tentativa="get-parcial")
+        return
+
+    tipo, _ = extrator.tipo_real(resp.corpo, resp.cabecalho("content-type"))
+    tamanho = _tamanho_content_range(resp.cabecalho("content-range"))
+    if tamanho is None:
+        tam_raw = (resp.cabecalho("content-length") or "").strip()
+        tamanho = int(tam_raw) if tam_raw.isdigit() else None
+    _registrar_no_arquivo(
+        est,
+        url,
+        resp,
+        prof,
+        info={"metodo": "GET-parcial", "ct": tipo, "tamanho": tamanho, "segunda_tentativa": "get-parcial"},
+    )
+    ctx.trab.grava_linha(
+        {
+            "ato": "percorrer", "url": url, "url_final": resp.url_final,
+            "status": resp.status, "metodo": "GET-parcial", "tipo": tipo,
+            "tamanho_bytes": tamanho, "segunda_tentativa": "get-parcial", "nao_achado": False,
+        }
+    )
 
 
 def _checar_arquivo_head(ctx: _ContextoPercurso, url: str, prof: int | None) -> None:
@@ -533,49 +648,100 @@ def _checar_arquivo_head(ctx: _ContextoPercurso, url: str, prof: int | None) -> 
     try:
         resp = ctx.cortesia.pedir("HEAD", url)
     except FalhaFonte as exc:
-        _registrar_erro_http(est, url, exc.causa, prof)
+        if exc.causa.startswith("guarda-de-rede:"):
+            _registrar_erro_http(est, url, exc.causa, prof)
+            return
+        _checar_arquivo_parcial(ctx, url, prof)
+        return
+
+    if resp.status is None or not (_HTTP_OK_MIN <= resp.status < _HTTP_REDIRECT_MAX):
+        _checar_arquivo_parcial(ctx, url, prof)
         return
 
     ct = extrator._mime(resp.cabecalho("content-type"))
     tam_raw = (resp.cabecalho("content-length") or "").strip()
     tamanho = int(tam_raw) if tam_raw.isdigit() else None
-    formas = [url]
-    for salto in resp.redirecionamentos:
-        if salto["para"] not in formas:
-            formas.append(salto["para"])
-    if resp.url_final not in formas:
-        formas.append(resp.url_final)
-    est.nos_por_id[url] = {
-        "tipo": "no",
-        "id": url,
-        "tipo_no": "arquivo",
-        "metodo": "HEAD",
-        "url_pedida": url,
-        "url_final": resp.url_final,
-        "urls": formas,
-        "profundidade": prof,
-        "pedida": True,
-        "pulada": False,
-        "status": resp.status,
-        "redirecionamentos": resp.redirecionamentos,
-        "tipo_conteudo": ct,
-        "tamanho_bytes": tamanho,
-    }
-    for f in formas:
-        est.alias_para_no[f] = url
+    _registrar_no_arquivo(est, url, resp, prof, info={"metodo": "HEAD", "ct": ct, "tamanho": tamanho})
+
+
+def _eh_retry_after(resp: extrator.Resposta | None) -> bool:
+    if resp is None:
+        return False
+    if resp.status == _HTTP_429:
+        return True
+    return resp.status == _HTTP_503 and extrator.parsear_retry_after(resp.cabecalho("retry-after")) is not None
+
+
+def _eh_bloqueio_percurso(causa: str, resp: extrator.Resposta | None) -> bool:
+    if causa.startswith("guarda-de-rede:") or causa == "status-401" or _eh_retry_after(resp):
+        return False
+    return causa in extrator.CAUSAS_DE_BLOQUEIO or causa.startswith("rede:")
+
+
+def _renderizar_sitemap_barrado(
+    ctx: _ContextoPercurso, url_sm: str, causa: str
+) -> tuple[bytes | None, str | None, str | None]:
+    if url_sm.lower().endswith(".xml.gz"):
+        ctx.trab.grava_linha(
+            {"ato": "percorrer", "url": url_sm, "nao_achado": True, "causa": "sitemap-gz-sem-navegador"}
+        )
+        return None, None, "sitemap-gz-sem-navegador"
+    try:
+        res_nav, marca = ctx.cortesia.renderizar_segunda_tentativa(url_sm)
+    except FalhaFonte as exc_nav:
+        return None, "navegador", exc_nav.causa
+    if marca == "cota-esgotada":
+        return None, "cota-esgotada", causa
+    if res_nav is None:
+        return None, None, causa
+    bruto = res_nav.get("corpo")
+    if isinstance(bruto, (bytes, bytearray)) and bruto:
+        return bytes(bruto), "navegador", None
+    dom = res_nav.get("dom") or ""
+    if dom.strip():
+        return dom.encode("utf-8"), "navegador", None
+    return None, "navegador", "render-sem-dom"
+
+
+def _obter_corpo_sitemap_com_cortesia(
+    ctx: _ContextoPercurso, url_sm: str
+) -> tuple[bytes | None, str | None, str | None]:
+    """Devolve `(corpo_xml, segunda_tentativa, causa_falha)` para um sitemap."""
+    _, host, _ = _chave_origem(url_sm)
+    for tentativa in range(2):
+        resp: extrator.Resposta | None = None
+        causa: str | None = None
+        try:
+            resp = ctx.cortesia.pedir("GET", url_sm)
+            if resp.status is not None and _HTTP_OK_MIN <= resp.status < _HTTP_OK_MAX and resp.corpo:
+                return resp.corpo, None, None
+            causa = f"status-{resp.status}" if resp.status else "corpo-vazio"
+        except FalhaFonte as exc:
+            causa = exc.causa
+
+        if _eh_retry_after(resp) and resp is not None:
+            if tentativa == 0 and ctx.cortesia.tentar_retry_after(host, resp):
+                continue
+            return None, None, "limite-de-taxa"
+        if causa and _eh_bloqueio_percurso(causa, resp):
+            return _renderizar_sitemap_barrado(ctx, url_sm, causa)
+        return None, None, causa or "sitemap-falhou"
+    return None, None, "limite-de-taxa"
 
 
 def _ingerir_um_sitemap(ctx: _ContextoPercurso, url_sm: str) -> list[str]:
     est = ctx.est
+    corpo, seg_tent, causa_falha = _obter_corpo_sitemap_com_cortesia(ctx, url_sm)
+    if corpo is None:
+        item_err: dict[str, Any] = {"url": url_sm, "ok": False, "causa": causa_falha or "sitemap-falhou"}
+        if seg_tent:
+            item_err["segunda_tentativa"] = seg_tent
+        est.sitemaps_lidos.append(item_err)
+        return []
     try:
-        resp = ctx.cortesia.pedir("GET", url_sm)
-        if resp.status is None or not (_HTTP_OK_MIN <= resp.status < _HTTP_OK_MAX) or not resp.corpo:
-            est.sitemaps_lidos.append({"url": url_sm, "ok": False, "status": resp.status})
-            return []
-        extraido = extrator.extrai_sitemap(resp.corpo)
+        extraido = extrator.extrai_sitemap(corpo)
     except FalhaFonte as exc:
-        causa = exc.causa
-        est.sitemaps_lidos.append({"url": url_sm, "ok": False, "causa": causa})
+        est.sitemaps_lidos.append({"url": url_sm, "ok": False, "causa": exc.causa})
         return []
 
     chave_ord = lambda u: 0 if (est.prefixo_semente and u.startswith(est.prefixo_semente)) else 1
@@ -588,7 +754,10 @@ def _ingerir_um_sitemap(ctx: _ContextoPercurso, url_sm: str) -> list[str]:
         if _chave_origem(u)[1] in est.dominios:
             est.urls_sitemap.add(u)
             adicionadas += 1
-    est.sitemaps_lidos.append({"url": url_sm, "ok": True, "urls": adicionadas, "sitemaps": len(subs)})
+    item_ok: dict[str, Any] = {"url": url_sm, "ok": True, "urls": adicionadas, "sitemaps": len(subs)}
+    if seg_tent:
+        item_ok["segunda_tentativa"] = seg_tent
+    est.sitemaps_lidos.append(item_ok)
     return subs
 
 
@@ -652,24 +821,13 @@ def _fundir_no_pagina(
         return chave_no
 
     novo = {
-        "tipo": "no",
-        "id": chave_no,
-        "tipo_no": "pagina",
-        "pedida": True,
-        "pulada": False,
-        "status": resp.status,
-        "url_pedida": resp.url_pedida,
-        "url_final": resp.url_final,
-        "url_base": meta["url_base"],
-        "redirecionamentos": resp.redirecionamentos,
-        "canonical": meta["canonical"],
-        "urls": formas,
-        "profundidade": prof,
-        "em_sitemap": em_sm,
-        "titulo": meta["titulo"],
-        "breadcrumb": meta["breadcrumb"],
-        "data_visivel": meta["data_visivel"],
-        "links_total": len(meta["links"]),
+        "tipo": "no", "id": chave_no, "tipo_no": "pagina",
+        "pedida": True, "pulada": False, "status": resp.status,
+        "url_pedida": resp.url_pedida, "url_final": resp.url_final,
+        "url_base": meta["url_base"], "redirecionamentos": resp.redirecionamentos,
+        "canonical": meta["canonical"], "urls": formas, "profundidade": prof,
+        "em_sitemap": em_sm, "titulo": meta["titulo"], "breadcrumb": meta["breadcrumb"],
+        "data_visivel": meta["data_visivel"], "links_total": len(meta["links"]),
         **custodia,
     }
     est.nos_por_id[chave_no] = novo
@@ -681,10 +839,12 @@ def _fundir_no_pagina(
 def _custodiar_pagina(
     trab: M.Trabalho,
     resp: extrator.Resposta,
-    tipo: str,
-    tipo_por: str,
+    tipo_info: tuple[str, str],
     derivador: Callable[[str, str], dict[str, str]] | None,
-) -> tuple[dict[str, Any], str]:
+    *,
+    memoria: RegistroTrabalho | None = None,
+) -> tuple[dict[str, Any], str, list[int] | None]:
+    tipo, tipo_por = tipo_info
     sha = M.sha256_bytes(resp.corpo)
     n = trab.proximo_n()
     ext = extrator._EXT.get(tipo, "html")
@@ -694,6 +854,7 @@ def _custodiar_pagina(
     ct = resp.cabecalho("content-type")
     html = tipo in extrator.TIPOS_HTML
     texto, _ = extrator.decodifica(resp.corpo, ct, html=html)
+    texto_derivado = ""
     if html:
         try:
             d = (derivador or extrator._derivador_crawl4ai)(texto, resp.url_final)
@@ -702,14 +863,22 @@ def _custodiar_pagina(
             md_principal = md_fit or md_raw
             if md_principal:
                 trab.guarda_derivado(n, md_principal, "md")
+                texto_derivado = md_principal
             if md_fit and md_raw:
                 trab.guarda_derivado(n, md_raw, "raw.md")
         except (FalhaFonte, extrator._SemDerivado, OSError, RuntimeError) as exc:
             sys.stderr.write(f"percorrer: aviso de derivação em {resp.url_final}: {exc}\n")
     elif texto.strip():
         trab.guarda_derivado(n, texto, "md")
+        texto_derivado = texto
 
-    return {"n": n, "sha256": sha, "bruto": str(p_bruto), "tipo_real": tipo}, (texto if html else "")
+    cust: dict[str, Any] = {"n": n, "sha256": sha, "bruto": str(p_bruto), "tipo_real": tipo}
+    assinatura: list[int] | None = None
+    if memoria is not None and texto_derivado:
+        ref_dup, assinatura = D.verificar_quase_duplicata(texto_derivado, str(n), memoria)
+        if ref_dup is not None:
+            cust["quase_duplicata_de"] = ref_dup
+    return cust, (texto if html else ""), assinatura
 
 
 def _enfileirar_destino_link(
@@ -767,17 +936,10 @@ def _processar_links_da_pagina(
         dom_ok = bool(dest and _chave_origem(dest)[1] in est.dominios)
         em_cromo = bool(lk.get("em_cromo"))
         aresta = {
-            "tipo": "aresta",
-            "de": chave_no,
-            "url_origem": url_origem,
-            "href": lk["href"],
-            "texto": lk["texto"],
-            "destino": dest,
-            "mesmo_dominio": lk["mesmo_dominio"],
-            "dominio_permitido": dom_ok,
-            "em_cromo": em_cromo,
-            "quebrada": lk["quebrada"],
-            "motivo": lk["motivo"],
+            "tipo": "aresta", "de": chave_no, "url_origem": url_origem,
+            "href": lk["href"], "texto": lk["texto"], "destino": dest,
+            "mesmo_dominio": lk["mesmo_dominio"], "dominio_permitido": dom_ok,
+            "em_cromo": em_cromo, "quebrada": lk["quebrada"], "motivo": lk["motivo"],
         }
         est.arestas.append(aresta)
         if ja_expandido or lk["quebrada"] or not dest or not dom_ok:
@@ -791,6 +953,60 @@ def _processar_links_da_pagina(
         _enfileirar_destino_link(
             est, dest, (prox_prof, prox_prof_ed), estado_ed, em_cromo=em_cromo
         )
+
+
+def _renderizar_pagina_barrada(
+    ctx: _ContextoPercurso, url: str, resp: extrator.Resposta | None, causa: str
+) -> tuple[extrator.Resposta | None, str | None, str | None]:
+    try:
+        res_nav, marca = ctx.cortesia.renderizar_segunda_tentativa(url)
+    except FalhaFonte as exc_nav:
+        return resp, "navegador", exc_nav.causa
+    if marca == "cota-esgotada":
+        return resp, "cota-esgotada", causa
+    if res_nav is None:
+        return resp, None, causa
+    dom = res_nav.get("dom") or ""
+    if not dom.strip():
+        return resp, "navegador", "render-sem-dom"
+    resp_nav = extrator.Resposta(
+        corpo=dom.encode("utf-8"),
+        status=int(res_nav.get("status") or 200),
+        cabecalhos=[("content-type", "text/html; charset=utf-8")],
+        url_pedida=url,
+        url_final=res_nav.get("url_final") or url,
+        hora=M.agora_utc(),
+    )
+    return resp_nav, "navegador", None
+
+
+def _obter_pagina_com_cortesia(
+    ctx: _ContextoPercurso, url: str
+) -> tuple[extrator.Resposta | None, str | None, str | None]:
+    """Busca página por HTTP com Retry-After único por host e segunda tentativa pelo navegador."""
+    _, host, _ = _chave_origem(url)
+    if host in ctx.cortesia.hosts_limite_taxa:
+        return None, None, "limite-de-taxa"
+
+    for tentativa in range(2):
+        resp: extrator.Resposta | None = None
+        causa: str | None = None
+        try:
+            resp = ctx.cortesia.pedir("GET", url)
+            if resp.status is not None and _HTTP_OK_MIN <= resp.status < _HTTP_OK_MAX and resp.corpo:
+                return resp, None, None
+            causa = f"status-{resp.status}" if resp.status else "corpo-vazio"
+        except FalhaFonte as exc:
+            causa = exc.causa
+
+        if _eh_retry_after(resp) and resp is not None:
+            if tentativa == 0 and ctx.cortesia.tentar_retry_after(host, resp):
+                continue
+            return resp, None, "limite-de-taxa"
+        if causa and _eh_bloqueio_percurso(causa, resp):
+            return _renderizar_pagina_barrada(ctx, url, resp, causa)
+        return resp, None, causa or "corpo-vazio"
+    return None, None, "limite-de-taxa"
 
 
 def _visitar_uma_pagina(
@@ -809,70 +1025,55 @@ def _visitar_uma_pagina(
 
     est.visitadas_get.add(url)
     est.paginas_get += 1
-    try:
-        resp = ctx.cortesia.pedir("GET", url)
-    except FalhaFonte as exc:
-        ctx.trab.grava_linha(
-            {"ato": "percorrer", "url": url, "nao_achado": True, "causa": exc.causa, "ua": M.UA}
-        )
-        _registrar_erro_http(est, url, exc.causa, prof)
-        return
-
-    if resp.status is None or not (_HTTP_OK_MIN <= resp.status < _HTTP_OK_MAX) or not resp.corpo:
-        causa = f"status-{resp.status}" if resp.status else "corpo-vazio"
-        ctx.trab.grava_linha(
-            {
-                "ato": "percorrer",
-                "url": url,
-                "url_final": resp.url_final,
-                "status": resp.status,
-                "nao_achado": True,
-                "causa": causa,
-                "ua": M.UA,
-            }
-        )
-        _registrar_erro_http(est, url, causa, prof, resp=resp)
+    resp, seg_tent, causa_falha = _obter_pagina_com_cortesia(ctx, url)
+    if causa_falha is not None or resp is None:
+        linha_err: dict[str, Any] = {
+            "ato": "percorrer", "url": url, "nao_achado": True, "causa": causa_falha or "erro", "ua": M.UA,
+        }
+        if resp is not None:
+            linha_err["url_final"] = resp.url_final
+            linha_err["status"] = resp.status
+        if seg_tent:
+            linha_err["segunda_tentativa"] = seg_tent
+        ctx.trab.grava_linha(linha_err)
+        _registrar_erro_http(est, url, causa_falha or "erro", prof, resp=resp, segunda_tentativa=seg_tent)
         return
 
     tipo, tipo_por = extrator.tipo_real(resp.corpo, resp.cabecalho("content-type"))
-    custodia, html_txt = _custodiar_pagina(
-        ctx.trab, resp, tipo, tipo_por, ctx.cortesia.rede.derivador
+    custodia, html_txt, assinatura = _custodiar_pagina(
+        ctx.trab,
+        resp,
+        (tipo, tipo_por),
+        ctx.cortesia.rede.derivador,
+        memoria=ctx.cortesia.rede.memoria,
     )
+    if seg_tent:
+        custodia["segunda_tentativa"] = seg_tent
     meta = (
         extrator.extrai_metadados_pagina(html_txt, resp.url_final)
         if tipo in extrator.TIPOS_HTML
         else {
-            "url_base": resp.url_final,
-            "canonical": None,
-            "titulo": None,
-            "breadcrumb": [],
-            "data_visivel": None,
-            "links": [],
+            "url_base": resp.url_final, "canonical": None, "titulo": None,
+            "breadcrumb": [], "data_visivel": None, "links": [],
         }
     )
     chave_no = _fundir_no_pagina(est, resp, meta, custodia, prof)
-    ctx.trab.grava_linha(
-        {
-            "ato": "percorrer",
-            "n": custodia["n"],
-            "url": resp.url_pedida,
-            "url_final": resp.url_final,
-            "canonical": meta["canonical"],
-            "profundidade": est.nos_por_id[chave_no]["profundidade"],
-            "status": resp.status,
-            "sha256": custodia["sha256"],
-            "bruto": custodia["bruto"],
-            "tipo": tipo,
-            "tipo_por": tipo_por,
-            "titulo": meta["titulo"],
-            "breadcrumb": meta["breadcrumb"],
-            "data_visivel": meta["data_visivel"],
-            "redirecionamentos": resp.redirecionamentos,
-            "bytes": len(resp.corpo),
-            "nao_achado": False,
-            "ua": M.UA,
-        }
-    )
+    linha_ok: dict[str, Any] = {
+        "ato": "percorrer", "n": custodia["n"], "url": resp.url_pedida, "url_final": resp.url_final,
+        "canonical": meta["canonical"], "profundidade": est.nos_por_id[chave_no]["profundidade"],
+        "status": resp.status, "sha256": custodia["sha256"], "bruto": custodia["bruto"],
+        "tipo": tipo, "tipo_por": tipo_por, "titulo": meta["titulo"],
+        "breadcrumb": meta["breadcrumb"], "data_visivel": meta["data_visivel"],
+        "redirecionamentos": resp.redirecionamentos, "bytes": len(resp.corpo),
+        "nao_achado": False, "ua": M.UA,
+    }
+    if seg_tent:
+        linha_ok["segunda_tentativa"] = seg_tent
+    if custodia.get("quase_duplicata_de") is not None:
+        linha_ok["quase_duplicata_de"] = custodia["quase_duplicata_de"]
+    if assinatura is not None:
+        linha_ok["assinatura_minhash"] = assinatura
+    ctx.trab.grava_linha(linha_ok)
     _processar_links_da_pagina(
         ctx, est.nos_por_id[chave_no], resp.url_final, meta["links"], (prof, prof_ed)
     )
@@ -888,11 +1089,7 @@ def _gravar_grafo_jsonl(trab: M.Trabalho, est: _EstadoGrafo) -> tuple[Path, str,
             if dest
             else None
         )
-        enriquecida = {
-            **ar,
-            "destino_no": no_dest,
-        }
-        linhas_jsonl.append(json.dumps(enriquecida, ensure_ascii=False))
+        linhas_jsonl.append(json.dumps({**ar, "destino_no": no_dest}, ensure_ascii=False))
     conteudo = ("\n".join(linhas_jsonl) + "\n").encode() if linhas_jsonl else b""
     sha = M.sha256_bytes(conteudo)
     p_grafo = trab.dir / "grafo.jsonl"
@@ -985,53 +1182,30 @@ def percorrer(
 
     linha_m = trab.grava_linha(
         {
-            "ato": "percorrer",
-            "semente": semente,
-            "dominios": sorted(dominios),
-            "profundidade_max": cfg.profundidade_max,
-            "teto": cfg.teto,
-            "parou_por": parou_por,
-            "status": 200,
-            "paginas": len(paginas_ok),
-            "nos": len(nos),
-            "arestas": len(est.arestas),
-            "arestas_quebradas": len(quebradas),
-            "puladas_robots": len(puladas),
-            "arquivos_head": len(arquivos),
-            "grafo": str(p_grafo),
-            "sha256": sha_grafo,
-            "ua": M.UA,
+            "ato": "percorrer", "semente": semente, "dominios": sorted(dominios),
+            "profundidade_max": cfg.profundidade_max, "teto": cfg.teto, "parou_por": parou_por,
+            "status": 200, "paginas": len(paginas_ok), "nos": len(nos),
+            "arestas": len(est.arestas), "arestas_quebradas": len(quebradas),
+            "puladas_robots": len(puladas), "arquivos_head": len(arquivos),
+            "grafo": str(p_grafo), "sha256": sha_grafo, "ua": M.UA,
         }
     )
 
     return {
-        "semente": semente,
-        "dominios": sorted(dominios),
-        "profundidade_max": cfg.profundidade_max,
-        "teto": cfg.teto,
-        "intervalo_s": cfg.intervalo_s,
-        "parou_por": parou_por,
+        "semente": semente, "dominios": sorted(dominios),
+        "profundidade_max": cfg.profundidade_max, "teto": cfg.teto,
+        "intervalo_s": cfg.intervalo_s, "parou_por": parou_por,
         "resumo": {
-            "paginas_visitadas": len(paginas_ok),
-            "requisicoes_get": est.paginas_get,
-            "nos": len(nos),
-            "arestas": len(est.arestas),
-            "arestas_quebradas": len(quebradas),
-            "puladas_robots": len(puladas),
-            "arquivos_head": len(arquivos),
+            "paginas_visitadas": len(paginas_ok), "requisicoes_get": est.paginas_get,
+            "nos": len(nos), "arestas": len(est.arestas), "arestas_quebradas": len(quebradas),
+            "puladas_robots": len(puladas), "arquivos_head": len(arquivos),
             "erros_http": len(erros),
             "canonicals_com_multiplas_urls": sum(1 for p in paginas_ok if len(p.get("urls", [])) > 1),
             "esperas_cortesia": len(cortesia.esperas),
             "conexoes_por_host": cortesia.conexoes_criadas,
         },
         "sitemaps": est.sitemaps_lidos,
-        "grafo": {
-            "arquivo": str(p_grafo),
-            "sha256": sha_grafo,
-            "nos": len(nos),
-            "arestas": len(est.arestas),
-        },
-        "nos": nos,
-        "arestas_quebradas": quebradas,
+        "grafo": {"arquivo": str(p_grafo), "sha256": sha_grafo, "nos": len(nos), "arestas": len(est.arestas)},
+        "nos": nos, "arestas_quebradas": quebradas,
         "manifesto": trab.ref_manifesto(linha_m),
     }
