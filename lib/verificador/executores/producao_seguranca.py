@@ -752,6 +752,23 @@ def _carregar_projecao_stacks() -> list[Mapping[str, Any]]:
     return [s for s in stacks if isinstance(s, Mapping) and s.get("slug")]
 
 
+def _checar_presenca_segredo(caminho: Path | None) -> str:
+    """Confere presença ou isolamento de segredo por metadado, sem abrir nem ler o arquivo."""
+    if caminho is None:
+        return "ausente"
+    try:
+        if caminho.exists():
+            return "presente"
+    except PermissionError:
+        return "isolado"
+    try:
+        if caminho.parent.is_dir() and not os.access(caminho.parent, os.X_OK):
+            return "isolado"
+    except PermissionError:
+        return "isolado"
+    return "ausente"
+
+
 def _verificar_segredo(
     pedido: PedidoVerificacao,
     regua: ReguaCasada,
@@ -796,10 +813,11 @@ def _verificar_segredo(
             if not nome:
                 continue
             caminho = _resolver_caminho_segredo_exigido(nome, base_stack)
-            if caminho is not None and caminho.exists():
+            estado_seg = _checar_presenca_segredo(caminho)
+            if estado_seg == "presente":
                 presentes += 1
                 continue
-            if caminho is not None and caminho.parent.is_dir() and not os.access(caminho.parent, os.X_OK):
+            if estado_seg == "isolado":
                 isolados += 1
                 continue
             aponts.append(
