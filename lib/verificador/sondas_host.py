@@ -23,7 +23,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
 from urllib.parse import quote
+from urllib.request import urlopen
 
 from cliente_io.recusa import Recusa
 
@@ -1045,3 +1047,475 @@ class SondasHost:
             nome_arquivo=nome_arq,
             total_bytes=len(bruto),
         )
+
+
+_RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_HTTP_REDIR = 300
+_MAX_LOGS_PDP = 3
+_PORTA_PG_RAG_PADRAO = 5432
+_PORTA_PG_SESSAO_PADRAO = 5437
+_PG_CONNECT_TIMEOUT_S = 5
+_PG_OPTIONS_RO = "-c default_transaction_read_only=on"
+
+LINHA_DE_BASE_SESSAO_ORFA: Mapping[str, int] = {
+    "acervo.evento_recuperacao": 3,
+    "acervo.voto_humano": 0,
+    "acervo.registro": 0,
+    "acervo.log(sessao_id)": 64,
+    "acervo.log(origem_sessao)": 0,
+    "sessao.fita": 1,
+}
+
+TABELAS_SESSAO_ORFA: tuple[tuple[str, str, str], ...] = (
+    (
+        "acervo.evento_recuperacao",
+        "rag",
+        (
+            "SELECT sessao_id::text, count(*) FROM acervo.evento_recuperacao "
+            "WHERE sessao_id IS NOT NULL AND sessao_id::text != '' GROUP BY sessao_id"
+        ),
+    ),
+    (
+        "acervo.voto_humano",
+        "rag",
+        (
+            "SELECT sessao_id::text, count(*) FROM acervo.voto_humano "
+            "WHERE sessao_id IS NOT NULL AND sessao_id::text != '' GROUP BY sessao_id"
+        ),
+    ),
+    (
+        "acervo.registro",
+        "rag",
+        (
+            "SELECT sessao_id::text, count(*) FROM acervo.registro "
+            "WHERE sessao_id IS NOT NULL GROUP BY sessao_id"
+        ),
+    ),
+    (
+        "acervo.log(sessao_id)",
+        "rag",
+        (
+            "SELECT sessao_id::text, count(*) FROM acervo.log "
+            "WHERE sessao_id IS NOT NULL GROUP BY sessao_id"
+        ),
+    ),
+    (
+        "acervo.log(origem_sessao)",
+        "rag",
+        (
+            "SELECT origem_sessao::text, count(*) FROM acervo.log "
+            "WHERE origem_sessao IS NOT NULL GROUP BY origem_sessao"
+        ),
+    ),
+    (
+        "sessao.fita",
+        "sessao",
+        (
+            "SELECT sessao_id::text, count(*) FROM sessao.fita "
+            "WHERE sessao_id IS NOT NULL AND sessao_id != '' GROUP BY sessao_id"
+        ),
+    ),
+)
+
+
+def servidores_pdp_padrao(instancia_dir: str) -> tuple[dict[str, str], ...]:
+    """Lista canônica dos servidores com ponto de obediência (PEP) no host."""
+    return (
+        {
+            "nome": "porta",
+            "tipo": "systemd",
+            "esperado": "/opt/platafirma/current/core/acesso",
+            "health_url": "http://127.0.0.1:8010/health",
+            "log_dir": os.path.join(instancia_dir, "var", "log", "ops"),
+            "unit": "porta.service",
+        },
+        {
+            "nome": "wiki-mcp",
+            "tipo": "compose",
+            "esperado": "/opt/platafirma/current/core/acesso",
+            "health_url": "http://127.0.0.1:8090/health",
+            "log_dir": os.path.join(instancia_dir, "var", "log", "wiki-mcp"),
+            "container": "plataforma-wiki-mcp-1",
+            "container_pdp": "/opt/pf/politica-acesso",
+        },
+        {
+            "nome": "rastreador-api",
+            "tipo": "compose",
+            "esperado": "/opt/platafirma/current/core/acesso",
+            "health_url": "http://127.0.0.1:8120/health",
+            "log_dir": "",
+            "container": "rastreador-api",
+            "container_pdp": "/app/politica-acesso",
+        },
+    )
+
+
+def _resumo_pdp_dir(pdp_dir: str) -> str | None:
+    """Calcula SHA-256 de `politica.yaml + \0 + sujeitos.yaml` num diretório."""
+    raiz = Path(pdp_dir)
+    arq_pol = raiz / "politica.yaml"
+    arq_suj = raiz / "sujeitos.yaml"
+    if not (arq_pol.is_file() and arq_suj.is_file()):
+        return None
+    try:
+        digest = hashlib.sha256(arq_pol.read_bytes() + b"\0" + arq_suj.read_bytes()).hexdigest()
+    except OSError as exc:
+        return f"erro:{exc}"[:0] or None
+    return digest
+
+
+def _extrair_resumo_jsonl(arquivo: Path) -> str | None:
+    if not arquivo.is_file():
+        return None
+    linhas = arquivo.read_text(encoding="utf-8", errors="replace").splitlines()
+    for linha in reversed(linhas):
+        if "pep_politica_carregada" not in linha:
+            continue
+        try:
+            reg = json.loads(linha)
+        except ValueError:
+            continue
+        res = str(reg.get("resumo") or "").strip()
+        if _RE_SHA256.fullmatch(res):
+            return res
+    return None
+
+
+def _resumo_pdp_auditoria(log_dir: str) -> str | None:
+    """Procura o último evento `pep_politica_carregada` nos logs JSONL do serviço."""
+    pasta = Path(log_dir) if log_dir else None
+    if pasta is None or not pasta.is_dir():
+        return None
+    arquivos = sorted(pasta.glob("*.jsonl"), reverse=True)
+    for arq in arquivos[:_MAX_LOGS_PDP]:
+        achado = _extrair_resumo_jsonl(arq)
+        if achado:
+            return achado
+    return None
+
+
+def _sondar_pdp_health(url: str, timeout_s: float) -> tuple[bool, str | None, str]:
+    try:
+        with urlopen(url, timeout=timeout_s) as resp:
+            status = getattr(resp, "status", _HTTP_OK)
+            health_ok = _HTTP_OK <= status < _HTTP_REDIR
+            hdr = (resp.headers.get("x-pf-pdp-resumo") or "").strip()
+            if _RE_SHA256.fullmatch(hdr):
+                return health_ok, hdr, "/health:x-pf-pdp-resumo"
+            corpo = resp.read().decode("utf-8", errors="replace").strip()
+            if corpo.startswith("{"):
+                dados = json.loads(corpo)
+                res = str(dados.get("pdp_resumo") or dados.get("resumo_pdp") or "").strip()
+                if _RE_SHA256.fullmatch(res):
+                    return health_ok, res, "/health:json"
+            return health_ok, None, ""
+    except (OSError, URLError, ValueError) as exc:
+        return False, None, f"/health inacessivel ({exc})"
+
+
+def _sondar_pdp_mount_container(
+    container: str,
+    container_pdp: str,
+    socket_path: Path,
+    timeout_s: float,
+) -> tuple[str | None, str]:
+    """Inspeciona o mount do contêiner via HTTP GET no soquete Docker, sem docker exec."""
+    try:
+        dados = http_get_docker_unix(
+            socket_path,
+            f"/containers/{quote(container, safe='')}/json",
+            timeout_s,
+        )
+    except Recusa:
+        return None, ""
+    if not isinstance(dados, Mapping):
+        return None, ""
+    mounts = dados.get("Mounts")
+    if not isinstance(mounts, list):
+        return None, ""
+    alvo_dest = container_pdp.rstrip("/")
+    for mount in mounts:
+        if not isinstance(mount, Mapping):
+            continue
+        dest = str(mount.get("Destination") or "").rstrip("/")
+        src = str(mount.get("Source") or "").strip()
+        if dest == alvo_dest and src:
+            res = _resumo_pdp_dir(src)
+            if res:
+                return res, f"mount:{container}:{container_pdp}"
+    return None, ""
+
+
+def _sondar_pdp_proc_systemd(
+    unit: str,
+    esperado: str,
+    env: Mapping[str, str],
+    timeout_s: float,
+) -> tuple[str | None, str]:
+    env_sd = derivar_ambiente_systemd(env)
+    try:
+        rc, out, _ = _executar_cmd_padrao(
+            ["systemctl", "--user", "show", unit, "-p", "MainPID", "--value"],
+            env_sd,
+            timeout_s,
+        )
+    except Recusa:
+        return None, ""
+    pid = out.strip()
+    if rc == 0 and pid.isdigit() and int(pid) > 0:
+        res = _resumo_pdp_dir(f"/proc/{pid}/root{esperado}")
+        if res:
+            return res, f"proc:{unit}"
+    return None, ""
+
+
+def _sondar_um_servidor_pdp(
+    srv: Mapping[str, str],
+    socket_path: Path,
+    env: Mapping[str, str],
+    timeout_s: float,
+) -> dict[str, Any]:
+    nome = srv["nome"]
+    url = srv.get("health_url", "")
+    health_ok = False
+    if url:
+        health_ok, resumo, fonte = _sondar_pdp_health(url, min(2.0, timeout_s))
+        if resumo:
+            return {"nome": nome, "esperado": srv["esperado"], "resumo": resumo, "fonte": fonte, "nao_olhado": False, "erro": ""}
+        if not health_ok:
+            return {"nome": nome, "esperado": srv["esperado"], "resumo": None, "fonte": fonte, "nao_olhado": True, "erro": fonte}
+
+    res_log = _resumo_pdp_auditoria(srv.get("log_dir", ""))
+    if res_log:
+        return {"nome": nome, "esperado": srv["esperado"], "resumo": res_log, "fonte": "auditoria:pep_politica_carregada", "nao_olhado": False, "erro": ""}
+
+    if health_ok and srv.get("tipo") == "compose" and srv.get("container") and srv.get("container_pdp"):
+        res_m, fonte_m = _sondar_pdp_mount_container(srv["container"], srv["container_pdp"], socket_path, timeout_s)
+        if res_m:
+            return {"nome": nome, "esperado": srv["esperado"], "resumo": res_m, "fonte": fonte_m, "nao_olhado": False, "erro": ""}
+
+    if health_ok and srv.get("tipo") == "systemd" and srv.get("unit"):
+        res_p, fonte_p = _sondar_pdp_proc_systemd(srv["unit"], srv["esperado"], env, timeout_s)
+        if res_p:
+            return {"nome": nome, "esperado": srv["esperado"], "resumo": res_p, "fonte": fonte_p, "nao_olhado": False, "erro": ""}
+
+    motivo = f"sem resumo exposto por {nome}"
+    return {"nome": nome, "esperado": srv["esperado"], "resumo": None, "fonte": motivo, "nao_olhado": True, "erro": motivo}
+
+
+def sondar_pdp_servidores(
+    servidores_alvo: Sequence[str] | None = None,
+    *,
+    prazo_s: float = 15.0,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Sonda o resumo SHA-256 de `politica.yaml + \0 + sujeitos.yaml` nos PEPs em execução."""
+    amb = dict(os.environ if env is None else env)
+    current_link = (amb.get("PF_CURRENT_LINK") or amb.get("PLATAFIRMA_RELEASE") or "/opt/platafirma/current").strip()
+    instancia_dir = (amb.get("PF_INSTANCIA_DIR") or amb.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip()
+    socket_path = derivar_docker_socket(amb)
+
+    tag_current: str | None = None
+    resumo_esperado: str | None = None
+    erro_current = ""
+    if os.path.exists(current_link):
+        real_curr = os.path.realpath(current_link)
+        tag_current = os.path.basename(real_curr)
+        resumo_esperado = _resumo_pdp_dir(os.path.join(real_curr, "core", "acesso"))
+        if not resumo_esperado:
+            erro_current = f"politica.yaml ou sujeitos.yaml ilegivel em {real_curr}/core/acesso"
+    else:
+        erro_current = f"release em current nao encontrada em {current_link}"
+
+    catalogo = servidores_pdp_padrao(instancia_dir)
+    filtro = set(servidores_alvo) if servidores_alvo else None
+    selecionados = [s for s in catalogo if filtro is None or s["nome"] in filtro]
+    timeout_item = max(1.0, min(5.0, float(prazo_s) / max(1, len(selecionados))))
+
+    resultados: list[dict[str, Any]] = []
+    for srv in selecionados:
+        if erro_current:
+            resultados.append(
+                {"nome": srv["nome"], "esperado": srv["esperado"], "resumo": None, "fonte": erro_current, "nao_olhado": True, "erro": erro_current}
+            )
+        else:
+            resultados.append(_sondar_um_servidor_pdp(srv, socket_path, amb, timeout_item))
+    return {
+        "tag_current": tag_current,
+        "resumo_esperado": resumo_esperado,
+        "erro_current": erro_current,
+        "servidores": resultados,
+    }
+
+
+def _ler_segredo_interno(caminho: Path) -> str:
+    if not caminho.is_file() or not os.access(caminho, os.R_OK):
+        return ""
+    return caminho.read_text(encoding="utf-8").strip()
+
+
+def _sanitizar_erro_pg(exc: Exception, senhas: Sequence[str]) -> str:
+    texto = " ".join(str(exc).splitlines()).strip() or type(exc).__name__
+    for senha in senhas:
+        if senha and senha in texto:
+            texto = texto.replace(senha, "<oculto>")
+    return texto[:240]
+
+
+def _candidatos_conexao_pg(
+    banco: str,
+    env: Mapping[str, str],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    instancia = Path((env.get("PF_INSTANCIA_DIR") or env.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip())
+    cofre = Path((env.get("SEG_SECRETS_DIR") or str(instancia / "segredos")).strip())
+    if banco == "sessao":
+        dsn_env = (env.get("SEG_SESSAO_PG_DSN") or "").strip()
+        user_env = (env.get("SEG_SESSAO_PG_USER") or "").strip()
+        pwd_env = (env.get("SEG_SESSAO_PG_PASSWORD") or "").strip()
+        porta = int(env.get("SEG_SESSAO_PG_PORT") or env.get("SESSAO_PG_PORT") or _PORTA_PG_SESSAO_PADRAO)
+        dbname = (env.get("SEG_SESSAO_PG_DB") or env.get("SESSAO_PG_DB") or "sessao").strip()
+        pares_cofre = [
+            ("sessao", cofre / "harness-sessao" / "SESSAO_PG_PASSWORD"),
+            ("sessao_leitor", cofre / "harness-sessao" / "SESSAO_LEITOR_PASSWORD"),
+        ]
+    else:
+        dsn_env = (env.get("SEG_RAG_PG_DSN") or "").strip()
+        user_env = (env.get("SEG_RAG_PG_USER") or "").strip()
+        pwd_env = (env.get("SEG_RAG_PG_PASSWORD") or "").strip()
+        porta = int(env.get("SEG_RAG_PG_PORT") or _PORTA_PG_RAG_PADRAO)
+        dbname = (env.get("SEG_RAG_PG_DB") or "rag_extractor").strip()
+        pares_cofre = [
+            ("analise_origem", cofre / "rag" / "ANALISE_ORIGEM_PASSWORD"),
+            ("rag", cofre / "rag" / "POSTGRES_PASSWORD"),
+        ]
+
+    candidatos: list[dict[str, Any]] = []
+    senhas: list[str] = []
+    if dsn_env:
+        candidatos.append({"conninfo": dsn_env, "connect_timeout": _PG_CONNECT_TIMEOUT_S, "options": _PG_OPTIONS_RO})
+        return candidatos, senhas
+    if user_env and pwd_env:
+        senhas.append(pwd_env)
+        candidatos.append(
+            {"host": "127.0.0.1", "port": porta, "dbname": dbname, "user": user_env, "password": pwd_env, "connect_timeout": _PG_CONNECT_TIMEOUT_S, "options": _PG_OPTIONS_RO}
+        )
+        return candidatos, senhas
+    for usr, arq in pares_cofre:
+        if user_env and usr != user_env:
+            continue
+        senha = _ler_segredo_interno(arq)
+        if not senha:
+            continue
+        senhas.append(senha)
+        candidatos.append(
+            {"host": "127.0.0.1", "port": porta, "dbname": dbname, "user": usr, "password": senha, "connect_timeout": _PG_CONNECT_TIMEOUT_S, "options": _PG_OPTIONS_RO}
+        )
+    return candidatos, senhas
+
+
+def _abrir_conexao_ro(
+    banco: str,
+    env: Mapping[str, str],
+) -> tuple[Any | None, list[str], str]:
+    try:
+        import psycopg
+    except ImportError:
+        return None, [], f"driver psycopg ausente para consultar banco '{banco}'"
+    candidatos, senhas = _candidatos_conexao_pg(banco, env)
+    if not candidatos:
+        return None, senhas, f"credencial de leitura ausente para o banco '{banco}' no cofre ou ambiente"
+    ultimo_erro = ""
+    for kwargs in candidatos:
+        try:
+            conn = psycopg.connect(**kwargs)
+            return conn, senhas, ""
+        except Exception as exc:  # noqa: BLE001 — erro de conexão PG vira nao-olhado (saída 5)
+            ultimo_erro = _sanitizar_erro_pg(exc, senhas)
+    return None, senhas, f"falha ao conectar em '{banco}' via loopback: {ultimo_erro}"
+
+
+def _consultar_grupos_orfaos(
+    conn: Any,
+    sql: str,
+    sessoes_validas: set[str],
+    senhas: Sequence[str],
+) -> tuple[int, int, str]:
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            linhas = cur.fetchall()
+    except Exception as exc:  # noqa: BLE001 — permissão negada ou falha SQL vira nao-olhado (saída 5)
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001, S110
+            pass
+        return 0, 0, _sanitizar_erro_pg(exc, senhas)
+    total_com_sessao = 0
+    total_orfaos = 0
+    for sid_bruto, qtd_bruto in linhas:
+        sid = str(sid_bruto or "").strip()
+        qtd = int(qtd_bruto or 0)
+        total_com_sessao += qtd
+        if sid not in sessoes_validas:
+            total_orfaos += qtd
+    return total_com_sessao, total_orfaos, ""
+
+
+def _base_sessao_orfa(nome: str) -> int:
+    return LINHA_DE_BASE_SESSAO_ORFA.get(nome, 0)
+
+
+def sondar_sessao_orfa(
+    tabelas_alvo: Sequence[tuple[str, str, str]] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Conta `sessao_id` órfãos via `psycopg` somente-leitura em loopback, sem docker exec."""
+    amb = dict(os.environ if env is None else env)
+    tabelas = tuple(tabelas_alvo) if tabelas_alvo is not None else TABELAS_SESSAO_ORFA
+    itens: list[dict[str, Any]] = []
+    erros: list[tuple[str, str]] = []
+
+    conn_sessao, senhas_sessao, err_sessao = _abrir_conexao_ro("sessao", amb)
+    if conn_sessao is None:
+        return {"itens": itens, "erros": [("(banco de sessao)", err_sessao)]}
+
+    conn_rag: Any | None = None
+    senhas_rag: list[str] = []
+    err_rag = ""
+    try:
+        try:
+            with conn_sessao.cursor() as cur:
+                cur.execute("SELECT sessao_id::text FROM sessao.sessao WHERE sessao_id IS NOT NULL")
+                sessoes_validas = {str(r[0]).strip() for r in cur.fetchall() if r and r[0]}
+        except Exception as exc:  # noqa: BLE001 — erro ao ler sessao.sessao invalida toda a checagem
+            return {"itens": itens, "erros": [("sessao.sessao", _sanitizar_erro_pg(exc, senhas_sessao))]}
+
+        precisa_rag = any(banco == "rag" for _, banco, _ in tabelas)
+        if precisa_rag:
+            conn_rag, senhas_rag, err_rag = _abrir_conexao_ro("rag", amb)
+
+        for nome, banco, sql in tabelas:
+            conn = conn_sessao if banco == "sessao" else conn_rag
+            senhas = senhas_sessao if banco == "sessao" else senhas_rag
+            if conn is None:
+                erros.append((nome, err_rag or f"banco '{banco}' indisponivel"))
+                continue
+            total, orfaos, err_sql = _consultar_grupos_orfaos(conn, sql, sessoes_validas, senhas)
+            if err_sql:
+                erros.append((nome, err_sql))
+                continue
+            itens.append(
+                {
+                    "tabela": nome,
+                    "base": _base_sessao_orfa(nome),
+                    "total_com_sessao": total,
+                    "total_orfaos": orfaos,
+                }
+            )
+    finally:
+        conn_sessao.close()
+        if conn_rag is not None:
+            conn_rag.close()
+
+    return {"itens": itens, "erros": erros}

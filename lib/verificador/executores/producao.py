@@ -31,6 +31,7 @@ from ..conteudos import traduzir_recusa_retrato
 from ..sondas_host import AlvoSonda, SeletorSonda, SondasHost
 from ..tipos import (
     CLASSES_PRODUCAO_HOST,
+    CLASSES_PRODUCAO_SEG,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
@@ -52,6 +53,7 @@ from .producao_operacao import (
     verificar_unit,
     verificar_verbo,
 )
+from .producao_seguranca import executar_verificacao_seguranca
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
 _PROFUNDIDADE_MAX = 4
@@ -1434,6 +1436,34 @@ def _despachar_classe_operacao(
     return agregar_vereditos(regua_casada, alvos_verif, tuple(itens), ambiente)
 
 
+def _despachar_modulo_dedicado(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    regua_casada: ReguaCasada,
+    ambiente: AmbienteVerificacao,
+    retrato: Any | None,
+) -> VereditoEmitido | None:
+    if classe_alvo in CLASSES_PRODUCAO_SEG or classe_alvo in CLASSES_PRODUCAO_HOST:
+        itens_mod = (
+            executar_verificacao_seguranca(pedido, classe_alvo, regua_casada, ambiente)
+            if classe_alvo in CLASSES_PRODUCAO_SEG
+            else executar_verificacao_host(pedido, classe_alvo, regua_casada, ambiente)
+        )
+        alvos_mod = tuple(
+            AlvoVerificado(
+                chave=chave,
+                classe=classe_alvo,
+                slug=chave.split(":", 1)[1] if ":" in chave else chave,
+                versao="producao",
+            )
+            for chave in pedido.alvos
+        )
+        return agregar_vereditos(regua_casada, alvos_mod, tuple(itens_mod), ambiente)
+    if classe_alvo in _CLASSES_OPERACAO_MODULO or classe_alvo in _CLASSES_ARTEFATOS_MODULO:
+        return _despachar_classe_operacao(pedido, classe_alvo, regua_casada, ambiente, retrato)
+    return None
+
+
 def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo e executor
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -1444,20 +1474,9 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
     ambiente: AmbienteVerificacao,
 ) -> VereditoEmitido:
     """Executa o confronto servido × declarado no plano `producao`."""
-    if classe_alvo in CLASSES_PRODUCAO_HOST:
-        itens_host = executar_verificacao_host(pedido, classe_alvo, regua_casada, ambiente)
-        alvos_host = tuple(
-            AlvoVerificado(
-                chave=chave,
-                classe=classe_alvo,
-                slug=chave.split(":", 1)[1] if ":" in chave else chave,
-                versao="producao",
-            )
-            for chave in pedido.alvos
-        )
-        return agregar_vereditos(regua_casada, alvos_host, tuple(itens_host), ambiente)
-    if classe_alvo in _CLASSES_OPERACAO_MODULO or classe_alvo in _CLASSES_ARTEFATOS_MODULO:
-        return _despachar_classe_operacao(pedido, classe_alvo, regua_casada, ambiente, retrato)
+    dedicado = _despachar_modulo_dedicado(pedido, classe_alvo, regua_casada, ambiente, retrato)
+    if dedicado is not None:
+        return dedicado
 
     adaptador = _obter_adaptador_servido(ambiente)
     if erro_banco is not None:
