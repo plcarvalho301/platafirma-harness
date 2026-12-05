@@ -852,10 +852,16 @@ case "$ATO" in
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" verificar "$@"
     fi
-    _recusar_json 2 "forma-invalida" "acervo verificar" "$*" \
-      "verbo:acervo §verificar" \
-      "alvo desconhecido em acervo verificar; use acervo verificar analise <execucao_id>" \
-      "acervo verificar analise <execucao_id>" ;;
+    _verif_py="$(_pf_ajuda_python)" || exit $?
+    _verif_bin="$(dirname "$ATOS")"
+    _verif_raiz="$(dirname "$_verif_bin")"
+    (
+      cd "$_verif_raiz"
+      PF_HARNESS_DIR="${PF_HARNESS_DIR:-$_verif_raiz}" \
+      PYTHONPATH="$_verif_raiz/lib:$_verif_bin${PYTHONPATH:+:$PYTHONPATH}" \
+        "$_verif_py" -m verificador acervo verificar "$@"
+    )
+    exit $? ;;
   registrar)
     _recusar_json 2 "ato-retirado" "acervo registrar" "$*" \
       "verbo:acervo §O que sai do verbo (4268.r5)" \

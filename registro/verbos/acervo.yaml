@@ -332,10 +332,20 @@ operacoes:
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
-    resumo: refaz execução analítica e compara com a origem
+    resumo: verifica invariantes do acervo, declarações de cópia, antipadrões do acervo ou execução analítica
     uso:
+      - "acervo verificar acervo [--regua gabarito:antipadroes-do-acervo] [--json]"
+      - "acervo verificar copia[:balde|banco|indice] [--json]"
+      - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
       - "acervo verificar analise <execucao_id> [--reler]"
-    exemplo: "acervo verificar analise ex-0000"
+    flags:
+      - flag: "--regua <gabarito>"
+        resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"
+      - flag: "--reler"
+        resumo: reexecuta a leitura na verificação de execução analítica
+      - flag: "--json"
+        resumo: emite o veredito estruturado em JSON
+    exemplo: "acervo verificar acervo"
 
   - nome: consultar
     escrita: false
