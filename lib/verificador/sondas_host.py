@@ -41,6 +41,12 @@ _DAEMONS_SOQUETE_PADRAO: Mapping[str, str] = {
     "leitor.service": "/run/platafirma/leitor/leitor.sock",
     "escritor.service": "/run/platafirma/escritor.sock",
 }
+_ENV_GATE_PERMITIDAS = frozenset(
+    {
+        "OAUTH2_PROXY_EMAIL_DOMAINS",
+        "OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE",
+    }
+)
 _PROPS_SYSTEMD = (
     "Id",
     "LoadState",
@@ -130,6 +136,20 @@ def _validar_segmento_seguro(valor: str, recebido: str) -> str:
             "chave fora da gramática ou caminho solto na sonda de host",
         )
     return limpo
+
+
+def _filtrar_env_gate(env_bruto: object) -> dict[str, str]:
+    """Extrai apenas variáveis de filtro de e-mail do oauth2-proxy, sem expor segredos."""
+    if not isinstance(env_bruto, list):
+        return {}
+    filtrado: dict[str, str] = {}
+    for entrada in env_bruto:
+        if not isinstance(entrada, str) or "=" not in entrada:
+            continue
+        chave, valor = entrada.split("=", 1)
+        if chave in _ENV_GATE_PERMITIDAS:
+            filtrado[chave] = valor
+    return filtrado
 
 
 def derivar_docker_socket(
@@ -288,7 +308,11 @@ def _ler_exato(sock: socket.socket, total: int) -> bytes | None:
 
 def sondar_daemon_unix(caminho_sock: str, timeout_s: float = 2.0) -> Mapping[str, Any] | None:
     """Envia quadro `saude` (versao=1) ao soquete AF_UNIX de daemon de host."""
-    if not Path(caminho_sock).exists():
+    try:
+        existe = Path(caminho_sock).exists()
+    except PermissionError as exc:
+        return {"ok": False, "erro": str(exc), "sem_permissao": True}
+    if not existe:
         return None
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.settimeout(max(0.1, float(timeout_s)))
@@ -307,6 +331,8 @@ def sondar_daemon_unix(caminho_sock: str, timeout_s: float = 2.0) -> Mapping[str
             return {"ok": False, "erro": "conexao encerrada antes do corpo"}
         dados = json.loads(corpo.decode("utf-8"))
         return dados if isinstance(dados, Mapping) else {"ok": False, "erro": "payload invalido"}
+    except PermissionError as exc:
+        return {"ok": False, "erro": str(exc), "sem_permissao": True}
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         return {"ok": False, "erro": str(exc)}
     finally:
@@ -472,15 +498,15 @@ class SondasHost:
         else:
             nome = str(bruto.get("Name") or "").lstrip("/")
 
+        cfg = bruto.get("Config") if isinstance(bruto.get("Config"), Mapping) else None
         labels = bruto.get("Labels")
         if not isinstance(labels, Mapping):
-            cfg = bruto.get("Config")
-            labels = cfg.get("Labels") if isinstance(cfg, Mapping) else {}
+            labels = cfg.get("Labels") if cfg is not None else {}
         labels_dict = {str(k): str(v) for k, v in (labels or {}).items()}
 
         image_id = str(bruto.get("ImageID") or bruto.get("Image") or "").strip()
-        if isinstance(bruto.get("Config"), Mapping) and bruto["Config"].get("Image"):
-            imagem_ref = str(bruto["Config"]["Image"]).strip()
+        if cfg is not None and cfg.get("Image"):
+            imagem_ref = str(cfg["Image"]).strip()
             image_id = str(bruto.get("Image") or image_id).strip()
         else:
             imagem_ref = str(bruto.get("Image") or "").strip()
@@ -497,7 +523,7 @@ class SondasHost:
             estado = str(bruto.get("State") or "").strip().lower()
             status_txt = str(bruto.get("Status") or "").strip()
 
-        return {
+        dados: dict[str, Any] = {
             "id": str(bruto.get("Id") or "").strip(),
             "nome": nome,
             "imagem": imagem_ref,
@@ -514,6 +540,11 @@ class SondasHost:
             "working_dir": labels_dict.get("com.docker.compose.project.working_dir", ""),
             "labels": labels_dict,
         }
+        if cfg is not None:
+            cmd_bruto = cfg.get("Cmd")
+            dados["cmd"] = [str(a) for a in cmd_bruto] if isinstance(cmd_bruto, list) else []
+            dados["env_gate"] = _filtrar_env_gate(cfg.get("Env"))
+        return dados
 
     def listar_conteineres(self, prazo_ms: int) -> list[dict[str, Any]]:
         """Lista todos os contêineres Docker do host em modo somente-leitura."""
@@ -541,6 +572,59 @@ class SondasHost:
         except Recusa:
             imagens_por_id = {}
         return self._normalizar_conteiner(bruto, imagens_por_id)
+
+    def inspecionar_gate_oauth2(self, id_ou_nome: str, prazo_ms: int) -> dict[str, Any] | None:
+        """Retorna Cmd e variáveis sanitizadas de filtro de e-mail de um contêiner gate."""
+        det = self.inspecionar_conteiner(id_ou_nome, prazo_ms)
+        if det is None:
+            return None
+        return {
+            "nome": det.get("nome", ""),
+            "servico_compose": det.get("servico_compose", ""),
+            "imagem": det.get("imagem", ""),
+            "cmd": list(det.get("cmd") or []),
+            "env_gate": dict(det.get("env_gate") or {}),
+        }
+
+    def sondar_daemons_leitor_escritor(
+        self,
+        nomes: Sequence[str] | None = None,
+        *,
+        prazo_ms: int = 2000,
+    ) -> dict[str, dict[str, Any]]:
+        """Sonda o quadro `saude` dos daemons de host leitor e escritor no soquete UNIX."""
+        alvos = tuple(nomes) if nomes else ("leitor", "escritor")
+        timeout_s = min(2.0, max(0.2, prazo_ms / 1000.0))
+        saida: dict[str, dict[str, Any]] = {}
+        for nome in alvos:
+            unidade = f"{nome}.service"
+            sock_path = self._daemons_soquete.get(unidade, "")
+            if not sock_path:
+                continue
+            resp = self._sonda_daemon(sock_path, timeout_s)
+            if resp is None:
+                saida[nome] = {
+                    "unidade": unidade,
+                    "soquete": sock_path,
+                    "disponivel": False,
+                    "ok": False,
+                    "sha_servido": "",
+                    "erro": f"soquete ausente em {sock_path}",
+                    "sem_permissao": False,
+                }
+                continue
+            sha = _extrair_sha_texto(resp.get("sha")) or _extrair_sha_texto(resp.get("release"))
+            saida[nome] = {
+                "unidade": unidade,
+                "soquete": sock_path,
+                "disponivel": True,
+                "ok": bool(resp.get("ok")),
+                "sha_servido": sha,
+                "release_bruta": str(resp.get("release") or ""),
+                "erro": str(resp.get("erro") or ""),
+                "sem_permissao": bool(resp.get("sem_permissao")),
+            }
+        return saida
 
     def listar_units_usuario(self, prazo_ms: int) -> list[dict[str, Any]]:
         """Lista units de serviço do systemd de usuário em modo somente-leitura."""
@@ -649,7 +733,8 @@ class SondasHost:
                 "unidade": unidade,
                 "unidade_soquete": unidade_soquete,
                 "template": True,
-                "escopo": (dados_soquete or {}).get("escopo") or (unit_file[0] if unit_file else "system"),
+                "escopo": (dados_soquete or {}).get("escopo")
+                or (unit_file[0] if unit_file else "system"),
                 "load_state": "masked" if unit_file is not None else "not-found",
                 "active_state": "inactive",
                 "sub_state": "dead",
@@ -774,7 +859,9 @@ class SondasHost:
                     real = entrada.resolve()
                 except OSError:
                     continue
-                fam = real.parent.name if real.parent.name.startswith("platafirma-") else entrada.name
+                fam = (
+                    real.parent.name if real.parent.name.startswith("platafirma-") else entrada.name
+                )
                 reg = self._registrar_atalho_release(entrada, entrada.name, fam, prazo_ms)
                 if reg is None:
                     continue
@@ -860,7 +947,7 @@ class SondasHost:
             conts = [
                 c
                 for c in retrato["conteineres"]
-                if c["projeto"] == slug or c["nome"] == slug or c["nome"].startswith(f"{slug}-")
+                if c["projeto"] == slug or c["nome"].startswith(f"{slug}-")
             ]
             rel = retrato["releases"].get(slug) or retrato["releases"].get(f"platafirma-{slug}")
             return {
@@ -870,9 +957,10 @@ class SondasHost:
                 "release": rel,
                 "erros_parciais": retrato["erros_parciais"],
             }
-        partes = slug.split(":")
-        stack_nome = partes[0] if len(partes) >= _MIN_PARTES_SERVICO else ""
-        svc_nome = partes[-1]
+        partes = slug.split(":", 1)
+        stack_nome, svc_nome = (
+            (partes[0], partes[1]) if len(partes) == _MIN_PARTES_SERVICO else ("", slug)
+        )
         conts = [
             c
             for c in retrato["conteineres"]

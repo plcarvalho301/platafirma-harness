@@ -1,0 +1,796 @@
+"""Verificadores de produção de artefatos no ar: dependencias e parte de execução de front.
+
+Opera em modo somente leitura, sem importar `bin/_release/conferir/` e sem imprimir em stdout.
+Falhas de leitura em `registro/venvs.json`, locks, OSV (com `--avisos`), `platafirma-ui` ou
+projeções levantam `ErroVerificacaoParcial` (saída 5) preservando os itens já coletados.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import urllib.request
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import tomllib
+from cliente_io.recusa import Recusa
+
+from ..tipos import (
+    AmbienteVerificacao,
+    Apontamento,
+    PedidoVerificacao,
+    ReguaCasada,
+    VereditoItem,
+)
+from .producao_operacao import (
+    caminhos_operacao,
+    item_veredito,
+    parcial_nao_olhado,
+    slug_alvo_unico,
+)
+
+_REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
+_NPM_OFICIAL = "https://registry.npmjs.org/"
+_PYPI_OFICIAL = "https://pypi.org/simple"
+_OSV_BASE = "https://api.osv.dev"
+_ECO_OSV: Mapping[str, str] = {"npm": "npm", "pypi": "PyPI"}
+_RE_ID_OSV = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
+_RE_URL_REQ = re.compile(r"^(git\+|[a-z][a-z0-9+.-]*://)", re.IGNORECASE)
+_RE_REQ = re.compile(
+    r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*(==|>=|<=|~=|!=|>|<)?\s*([^\s;#\\]+)?"
+)
+_LOTE_OSV = 500
+_TIMEOUT_OSV_S = 30
+_MIN_LOCKFILE_VERSION = 2
+_PREFIXO_HASH = 16
+_PREFIXO_SHA = 12
+_PULAR_DIRS_LOCK = frozenset({"node_modules", ".git", "__pycache__", ".venv", "venv", ".tox"})
+
+_UI_REPO = "platafirma-ui"
+_FRONT_FORA_VARREDURA = frozenset({"deploy", "wt", "base", "var", "bin"})
+_FRONT_ABERTAS = frozenset({"platafirma-core"})
+_MAX_PROF_FRONT = 3
+_PECAS_DIR = os.path.join("src", "pf")
+_PAGINAS_DIR = "exemplo"
+_RETRATO_CAMINHO = os.path.join("src", "retrato", "atos.json")
+
+_RE_ENV_FILE = re.compile(r"^[^#\n]*\benv_file\s*:", re.MULTILINE)
+_RE_ENVIRON = re.compile(r"^[^#\n]*\benvironment\s*:", re.MULTILINE)
+_RE_VOL_SEGREDO = re.compile(
+    r"^[^#\n]*-\s*[^#\n]*(?:\.env|/run/secrets|secrets?/)", re.MULTILINE | re.IGNORECASE
+)
+_RE_PROXY_PASS = re.compile(r"^[^#\n]*\bproxy_pass\b\s+\S", re.MULTILINE)
+
+
+@dataclass(frozen=True, slots=True)
+class PacoteLock:
+    """Dependência extraída de um arquivo de trava (`uv.lock`, `requirements` ou `package-lock.json`)."""
+
+    stack: str
+    ecossistema: str
+    pacote: str
+    versao: str
+    direto: bool
+    fonte: str
+    integridade: str
+    problema: str = ""
+
+
+def _norm_py(nome: str) -> str:
+    return re.sub(r"[-_.]+", "-", nome).lower()
+
+
+def _diretos_uv_lock(pacotes: Sequence[Mapping[str, Any]]) -> set[str]:
+    diretos: set[str] = set()
+    for p in pacotes:
+        src = p.get("source") or {}
+        if not any(k in src for k in ("virtual", "editable", "directory")):
+            continue
+        for d in p.get("dependencies") or []:
+            diretos.add(_norm_py(str(d.get("name", ""))))
+        for lista in (p.get("optional-dependencies") or {}).values():
+            for d in lista:
+                diretos.add(_norm_py(str(d.get("name", ""))))
+    return diretos
+
+
+def _ler_uv_lock(stack: str, caminho: str) -> list[PacoteLock]:
+    with open(caminho, "rb") as fh:
+        dados = tomllib.load(fh)
+    pacotes = dados.get("package") or []
+    diretos = _diretos_uv_lock(pacotes)
+    saida: list[PacoteLock] = []
+    for p in pacotes:
+        src = p.get("source") or {}
+        if any(k in src for k in ("virtual", "editable", "directory")):
+            continue
+        nome = str(p.get("name") or "?")
+        versao = str(p.get("version") or "?")
+        hashes = [str(w["hash"]) for w in (p.get("wheels") or []) if w.get("hash")]
+        if (p.get("sdist") or {}).get("hash"):
+            hashes.insert(0, str(p["sdist"]["hash"]))
+        integ = hashes[0].replace("sha256:", "")[:_PREFIXO_HASH] if hashes else ""
+        if src.get("registry") == _PYPI_OFICIAL:
+            fonte, problema = "pypi.org", ""
+        else:
+            fonte = str(next(iter(src.values()), "?")) if src else "?"
+            problema = f"fonte fora do PyPI oficial: {fonte}"
+        if not problema and not integ:
+            problema = "o lock não traz hash para este pacote"
+        saida.append(
+            PacoteLock(stack, "pypi", nome, versao, _norm_py(nome) in diretos, fonte, integ, problema)
+        )
+    return saida
+
+
+def _ler_requirements(stack: str, caminho: str) -> list[PacoteLock]:
+    saida: list[PacoteLock] = []
+    texto = Path(caminho).read_text(encoding="utf-8").replace("\\\n", " ")
+    for bruta in texto.splitlines():
+        linha = bruta.split("#", 1)[0].strip()
+        if not linha or linha.startswith("-"):
+            continue
+        if _RE_URL_REQ.match(linha):
+            saida.append(
+                PacoteLock(
+                    stack, "pypi", linha, "?", True, linha, "", "fonte fora do PyPI oficial (url ou git)"
+                )
+            )
+            continue
+        m = _RE_REQ.match(linha)
+        if not m:
+            continue
+        nome, _extras, op, versao = m.groups()
+        hashes = re.findall(r"--hash=sha256:([0-9a-f]{16})", linha)
+        problema = (
+            f"versão não fixada ({op or 'sem'}{versao or ''}): a trava não prende"
+            if op != "==" or not versao
+            else ""
+        )
+        saida.append(
+            PacoteLock(stack, "pypi", nome, versao or "?", True, "pypi.org", hashes[0] if hashes else "", problema)
+        )
+    return saida
+
+
+def _ler_package_lock(stack: str, caminho: str) -> list[PacoteLock]:
+    dados = json.loads(Path(caminho).read_text(encoding="utf-8"))
+    if int(dados.get("lockfileVersion", 0)) < _MIN_LOCKFILE_VERSION or "packages" not in dados:
+        raise ValueError("package-lock.json sem `packages` (lockfileVersion 1): não consigo ler")
+    pacotes = dados["packages"]
+    raiz = pacotes.get("") or {}
+    diretos: set[str] = set()
+    for ch in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+        diretos.update((raiz.get(ch) or {}).keys())
+    saida: list[PacoteLock] = []
+    for chave, info in pacotes.items():
+        if not chave or not isinstance(info, Mapping) or info.get("link"):
+            continue
+        nome = str(info.get("name") or chave.rsplit("node_modules/", 1)[-1])
+        resolvido = str(info.get("resolved") or "")
+        integ = str(info.get("integrity") or "")
+        problema = ""
+        if not resolvido.startswith(_NPM_OFICIAL):
+            problema = f"fonte fora do registro oficial do npm: {resolvido or 'sem resolved'}"
+        elif not integ:
+            problema = "o lock não traz integridade para este pacote"
+        saida.append(
+            PacoteLock(
+                stack,
+                "npm",
+                nome,
+                str(info.get("version") or "?"),
+                nome in diretos,
+                "registry.npmjs.org" if resolvido.startswith(_NPM_OFICIAL) else resolvido,
+                integ.split("-", 1)[-1][:_PREFIXO_HASH] if integ else "",
+                problema,
+            )
+        )
+    return saida
+
+
+def _ler_lock(stack: str, caminho: str) -> list[PacoteLock]:
+    base = os.path.basename(caminho)
+    if base == "uv.lock":
+        return _ler_uv_lock(stack, caminho)
+    if base == "package-lock.json":
+        return _ler_package_lock(stack, caminho)
+    return _ler_requirements(stack, caminho)
+
+
+def _stacks_venvs(dados: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    brutas = (
+        dados["stacks"]
+        if isinstance(dados.get("stacks"), Mapping)
+        else {k: v for k, v in dados.items() if not k.startswith("_") and k != "repositorios"}
+    )
+    return {
+        str(k): v
+        for k, v in brutas.items()
+        if isinstance(v, Mapping) and v.get("lock") and v.get("promovida", True) is not False
+    }
+
+
+def _descobrir_locks_soltos(
+    dados: Mapping[str, Any],
+    stacks: Mapping[str, Mapping[str, Any]],
+    prod_raiz: str,
+) -> Iterator[tuple[str, str, str]]:
+    declaradas = {(str(d.get("familia") or ""), str(d["lock"])) for d in stacks.values()}
+    familias: set[str] = {str(d.get("familia") or "") for d in stacks.values() if d.get("familia")}
+    repos = dados.get("repositorios")
+    if isinstance(repos, Mapping):
+        for nome, decl in repos.items():
+            if isinstance(decl, Mapping) and decl.get("esteira") != "documento":
+                familias.add(str(nome))
+    for familia in sorted(f for f in familias if f):
+        raiz = os.path.join(prod_raiz, familia, "current")
+        if not os.path.isdir(raiz):
+            continue
+        real = os.path.realpath(raiz)
+        for dp, dns, fns in os.walk(real):
+            dns[:] = sorted(d for d in dns if d not in _PULAR_DIRS_LOCK)
+            for fn in sorted(fns):
+                if fn in ("uv.lock", "package-lock.json"):
+                    rel = os.path.relpath(os.path.join(dp, fn), real)
+                    if (familia, rel) not in declaradas:
+                        yield familia, rel, os.path.join(dp, fn)
+
+
+def _osv_http(metodo: str, caminho: str, corpo: Any = None) -> dict[str, Any]:
+    url = (os.environ.get("PF_OSV_URL") or _OSV_BASE).rstrip("/") + caminho
+    dados = json.dumps(corpo).encode("utf-8") if corpo is not None else None
+    req = urllib.request.Request(
+        url,
+        data=dados,
+        method=metodo,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "platafirma-verificador-dependencias",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_OSV_S) as resp:
+            carregado = json.load(resp)
+            return carregado if isinstance(carregado, dict) else {}
+    except (OSError, ValueError) as exc:
+        raise OSError(f"OSV {metodo} {caminho}: {exc}") from exc
+
+
+def _versoes_corrigidas_osv(detalhe: Mapping[str, Any], eco: str, nome: str) -> str:
+    alvo = _norm_py(nome) if eco == "pypi" else nome
+    fixas: list[str] = []
+    for af in detalhe.get("affected") or []:
+        pkg = af.get("package") or {}
+        n = str(pkg.get("name") or "")
+        if (_norm_py(n) if eco == "pypi" else n) != alvo:
+            continue
+        for faixa in af.get("ranges") or []:
+            for ev in faixa.get("events") or []:
+                corrigida = ev.get("fixed")
+                if corrigida and corrigida not in fixas:
+                    fixas.append(str(corrigida))
+    return ", ".join(fixas[:5]) if fixas else "sem correção publicada"
+
+
+def _buscar_ids_osv(
+    chaves: Sequence[tuple[str, str, str]],
+) -> dict[tuple[str, str, str], list[str]]:
+    ids_de: dict[tuple[str, str, str], list[str]] = {}
+    for idx in range(0, len(chaves), _LOTE_OSV):
+        lote = chaves[idx : idx + _LOTE_OSV]
+        resp = _osv_http(
+            "POST",
+            "/v1/querybatch",
+            {
+                "queries": [
+                    {"package": {"name": n, "ecosystem": _ECO_OSV[e]}, "version": v}
+                    for e, n, v in lote
+                ]
+            },
+        )
+        resultados = resp.get("results") or []
+        if len(resultados) != len(lote):
+            raise OSError(f"OSV devolveu {len(resultados)} resultados para {len(lote)} consultas")
+        for (e, n, v), r in zip(lote, resultados, strict=True):
+            r_map = r or {}
+            ids = [str(x["id"]) for x in (r_map.get("vulns") or []) if x.get("id")]
+            token = r_map.get("next_page_token")
+            while token:
+                pag = _osv_http(
+                    "POST",
+                    "/v1/query",
+                    {"package": {"name": n, "ecosystem": _ECO_OSV[e]}, "version": v, "page_token": token},
+                )
+                ids.extend(str(x["id"]) for x in (pag.get("vulns") or []) if x.get("id"))
+                token = pag.get("next_page_token")
+            if ids:
+                ids_de[(e, n, v)] = ids
+    return ids_de
+
+
+def _consultar_avisos_osv(
+    linhas: Sequence[PacoteLock],
+) -> dict[tuple[str, str, str], list[dict[str, str]]]:
+    chaves = sorted(
+        {
+            (p.ecossistema, p.pacote, p.versao)
+            for p in linhas
+            if p.ecossistema in _ECO_OSV and p.versao not in ("", "?")
+        }
+    )
+    ids_de = _buscar_ids_osv(chaves)
+    detalhes: dict[str, dict[str, Any]] = {}
+    saida: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    for (e, n, v), ids in ids_de.items():
+        lista: list[dict[str, str]] = []
+        for vid in sorted(set(ids)):
+            if not _RE_ID_OSV.match(vid):
+                continue
+            if vid not in detalhes:
+                detalhes[vid] = _osv_http("GET", f"/v1/vulns/{vid}", None)
+            d = detalhes[vid]
+            if d.get("withdrawn"):
+                continue
+            lista.append(
+                {
+                    "id": vid,
+                    "resumo": str(d.get("summary") or "").strip(),
+                    "gravidade": str((d.get("database_specific") or {}).get("severity") or ""),
+                    "corrigido_em": _versoes_corrigidas_osv(d, e, n),
+                }
+            )
+        if lista:
+            saida[(e, n, v)] = lista
+    return saida
+
+
+def _itens_de_pacotes(
+    rotulo: str,
+    caminho: str,
+    pacotes: Sequence[PacoteLock],
+    motor: str,
+    avisos_por_pkg: Mapping[tuple[str, str, str], list[dict[str, str]]],
+) -> list[VereditoItem]:
+    itens: list[VereditoItem] = []
+    for p in sorted(pacotes, key=lambda x: (x.pacote.lower(), x.versao)):
+        chave_item = f"dependencias:{rotulo}:{p.ecossistema}:{p.pacote}@{p.versao}"
+        aponts: list[Apontamento] = []
+        if p.problema:
+            aponts.append(
+                Apontamento(
+                    item="DP1",
+                    alvo=chave_item,
+                    lugar=caminho,
+                    exigencia=p.problema,
+                    severidade="bloqueante",
+                    cura="fixe versão, registro oficial e integridade no lock da stack",
+                )
+            )
+        for av in avisos_por_pkg.get((p.ecossistema, p.pacote, p.versao), []):
+            sev = f" ({av['gravidade']})" if av["gravidade"] else ""
+            aponts.append(
+                Apontamento(
+                    item="DP2",
+                    alvo=chave_item,
+                    lugar=caminho,
+                    exigencia=(
+                        f"aviso de segurança {av['id']}{sev}: "
+                        f"{av['resumo'] or 'sem resumo'} — corrigido em {av['corrigido_em']}"
+                    ),
+                    severidade="bloqueante",
+                    cura=f"atualize '{p.pacote}' para versão corrigida ({av['corrigido_em']})",
+                )
+            )
+        itens.append(
+            VereditoItem(
+                alvo=chave_item,
+                resultado="nao" if aponts else "sim",
+                constatacao="divergente" if aponts else "conforme",
+                apontamentos=tuple(aponts),
+                motor=motor,
+                servido={
+                    "stack": rotulo,
+                    "ecossistema": p.ecossistema,
+                    "pacote": p.pacote,
+                    "versao": p.versao,
+                    "fonte": p.fonte,
+                    "integridade": p.integridade,
+                },
+            )
+        )
+    return itens
+
+
+def _coletar_locks_alvos(
+    dados: Mapping[str, Any],
+    alvo: str | None,
+    prod_raiz: str,
+) -> list[tuple[str, str]]:
+    stacks = _stacks_venvs(dados)
+    locks_alvos: list[tuple[str, str]] = []
+    for stack, decl in sorted(stacks.items()):
+        if alvo and alvo != stack:
+            continue
+        caminho = os.path.join(prod_raiz, str(decl.get("familia") or ""), "current", str(decl["lock"]))
+        locks_alvos.append((stack, caminho))
+    for familia, rel, caminho in _descobrir_locks_soltos(dados, stacks, prod_raiz):
+        rotulo = f"{familia}:{os.path.dirname(rel) or '.'}"
+        if alvo and alvo != rotulo:
+            continue
+        locks_alvos.append((rotulo, caminho))
+    return locks_alvos
+
+
+def _ler_locks_alvos(
+    locks_alvos: Sequence[tuple[str, str]],
+    motor: str,
+) -> tuple[list[tuple[str, str, list[PacoteLock]]], list[VereditoItem], list[PacoteLock]]:
+    coletados: list[tuple[str, str, list[PacoteLock]]] = []
+    itens_falha: list[VereditoItem] = []
+    todas_linhas: list[PacoteLock] = []
+    for rotulo, caminho in locks_alvos:
+        try:
+            pacotes = _ler_lock(rotulo, caminho)
+        except FileNotFoundError:
+            ap = ("DP0", caminho, f"lock ausente na árvore servida: {caminho}", "promova a release da família")
+            itens_falha.append(item_veredito(f"dependencias:{rotulo}", "nao-sei", motor, apontamento=ap))
+            continue
+        except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+            ap = ("DP0", caminho, f"lock ilegível ({caminho}): {exc}", "corrija o formato do lock na família")
+            itens_falha.append(item_veredito(f"dependencias:{rotulo}", "nao-sei", motor, apontamento=ap))
+            continue
+        coletados.append((rotulo, caminho, pacotes))
+        todas_linhas.extend(pacotes)
+    return coletados, itens_falha, todas_linhas
+
+
+def verificar_dependencias(
+    pedido: PedidoVerificacao,
+    regua_casada: ReguaCasada,
+    _ambiente: AmbienteVerificacao,
+) -> list[VereditoItem]:
+    """Verifica os locks declarados em `registro/venvs.json` na árvore servida (e OSV sob `--avisos`)."""
+    paths = caminhos_operacao()
+    registro = os.path.join(paths["harness"], "registro", "venvs.json")
+    if not os.path.isfile(registro):
+        registro = os.path.join(paths["release"], "harness", "registro", "venvs.json")
+    try:
+        dados = json.loads(Path(registro).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise parcial_nao_olhado(
+            "dependencias",
+            registro,
+            f"registro/venvs.json ausente ou ilegível em {registro}: {exc}",
+            [],
+            proximo="ops verificar instancia dependencias",
+        ) from exc
+
+    alvo = slug_alvo_unico(pedido, "dependencias")
+    locks_alvos = _coletar_locks_alvos(dados, alvo, paths["prod_raiz"])
+    if alvo and not locks_alvos:
+        raise Recusa(
+            1,
+            "alvo-inexistente",
+            onde="alvo",
+            recebido=f"dependencias:{alvo}",
+            regra=_REGRA_PRODUCAO,
+            cura=f"stack '{alvo}' não declarada em registro/venvs.json nem trava na release",
+            proximo="ops verificar instancia dependencias",
+        )
+
+    coletados, itens_falha, todas_linhas = _ler_locks_alvos(locks_alvos, regua_casada.servico)
+    avisos_osv: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    if pedido.com_avisos and todas_linhas:
+        try:
+            avisos_osv = _consultar_avisos_osv(todas_linhas)
+        except OSError as exc:
+            parciais = list(itens_falha)
+            for rotulo, caminho, pacotes in coletados:
+                parciais.extend(_itens_de_pacotes(rotulo, caminho, pacotes, regua_casada.servico, {}))
+            raise parcial_nao_olhado(
+                "osv",
+                ",".join(pedido.alvos),
+                f"consulta de avisos no OSV falhou, não consegui olhar: {exc}",
+                parciais,
+                proximo="ops verificar instancia dependencias --avisos",
+            ) from exc
+
+    itens: list[VereditoItem] = list(itens_falha)
+    for rotulo, caminho, pacotes in coletados:
+        itens.extend(_itens_de_pacotes(rotulo, caminho, pacotes, regua_casada.servico, avisos_osv))
+
+    if itens_falha:
+        raise parcial_nao_olhado(
+            "dependencias",
+            ",".join(pedido.alvos),
+            "um ou mais locks de dependências estão ausentes ou ilegíveis na árvore servida",
+            itens,
+            proximo="ops verificar instancia dependencias",
+        )
+    return itens
+
+
+def _telas_de_front(raiz: str) -> list[tuple[str, str]]:
+    if not os.path.isdir(raiz):
+        return []
+    achados: list[tuple[str, str]] = []
+    for topo in sorted(os.listdir(raiz)):
+        if topo.startswith(".") or topo in _FRONT_FORA_VARREDURA:
+            continue
+        base = os.path.join(raiz, topo)
+        if not os.path.isdir(base) or os.path.islink(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [
+                d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "provas")
+            ]
+            if dirpath.replace(base, "").count(os.sep) > _MAX_PROF_FRONT:
+                dirnames[:] = []
+                continue
+            if "index.html" in filenames and "Dockerfile" in filenames:
+                achados.append((os.path.relpath(dirpath, raiz), topo))
+    return achados
+
+
+def _viola_segredo_ou_api(dir_abs: str) -> tuple[bool, bool, list[str]]:
+    detalhe: list[str] = []
+    monta_segredo = False
+    serve_api = False
+    for nome in sorted(os.listdir(dir_abs)):
+        caminho = os.path.join(dir_abs, nome)
+        if not os.path.isfile(caminho):
+            continue
+        low = nome.lower()
+        try:
+            texto = Path(caminho).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if low.endswith((".yml", ".yaml")) or low.startswith("docker-compose"):
+            if _RE_ENV_FILE.search(texto):
+                monta_segredo = True
+                detalhe.append(f"{nome}: env_file")
+            if _RE_ENVIRON.search(texto):
+                monta_segredo = True
+                detalhe.append(f"{nome}: environment")
+            if _RE_VOL_SEGREDO.search(texto):
+                monta_segredo = True
+                detalhe.append(f"{nome}: volume de segredo (.env/secrets)")
+        if (low.endswith(".conf") or "nginx" in low) and _RE_PROXY_PASS.search(texto):
+            serve_api = True
+            detalhe.append(f"{nome}: proxy_pass")
+    return monta_segredo, serve_api, detalhe
+
+
+def _sha_do_registro_servido() -> tuple[str | None, str | None]:
+    try:
+        from projecoes import ErroProjecao, ler_manifesto, ler_projecao_json
+    except ImportError as exc:
+        return None, f"lib/projecoes indisponível: {exc}"
+    try:
+        retrato = ler_projecao_json("retrato-ferramental.json")
+        if isinstance(retrato, Mapping) and retrato.get("esquema") == "retrato-ferramental/1":
+            sha = retrato.get("sha")
+            if isinstance(sha, str) and sha.strip():
+                return sha.strip(), None
+    except ErroProjecao:
+        pass
+    try:
+        manifesto = ler_manifesto()
+    except ErroProjecao as exc:
+        return None, f"projeções ausentes ou ilegíveis: {exc}"
+    projs = manifesto.get("projecoes") if isinstance(manifesto, Mapping) else None
+    ajuda = projs.get("ajuda") if isinstance(projs, Mapping) else None
+    digest = ajuda.get("digest") if isinstance(ajuda, Mapping) else None
+    if isinstance(digest, str) and digest.strip():
+        return digest.strip(), None
+    return None, "manifesto sem digest válido de ajuda"
+
+
+def _verificar_pecas_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool]:
+    pecas_dir = os.path.join(base, _PECAS_DIR)
+    paginas_dir = os.path.join(base, _PAGINAS_DIR)
+    if not os.path.isdir(pecas_dir):
+        ap = ("FR0", pecas_dir, f"{_PECAS_DIR}/ ausente em {base}", "verifique a árvore servida de platafirma-ui")
+        return [item_veredito("front:pecas", "nao-sei", motor, apontamento=ap)], True
+    paginas_txt: list[str] = []
+    if os.path.isdir(paginas_dir):
+        for dp, dns, fns in os.walk(paginas_dir):
+            dns[:] = [d for d in dns if not d.startswith(".") and d != "node_modules"]
+            for fn in fns:
+                if fn.lower().endswith(".html"):
+                    try:
+                        paginas_txt.append(Path(dp, fn).read_text(encoding="utf-8", errors="replace"))
+                    except OSError:
+                        continue
+    itens: list[VereditoItem] = []
+    for fn in sorted(os.listdir(pecas_dir)):
+        if not (fn.startswith("pf-") and fn.endswith(".js")):
+            continue
+        tag = fn.removesuffix(".js")
+        alvo_tag = f"front:peca:{tag}"
+        monta = re.compile(r"<" + re.escape(tag) + r"[\s>/]")
+        if any(monta.search(t) for t in paginas_txt):
+            itens.append(item_veredito(alvo_tag, "sim", motor))
+        else:
+            ap = (
+                "R13",
+                os.path.join(pecas_dir, fn),
+                f"sem página com a peça montada: nenhum .html de {_PAGINAS_DIR}/ traz <{tag}>",
+                f"monte <{tag}> numa página de {_PAGINAS_DIR}/",
+            )
+            itens.append(item_veredito(alvo_tag, "nao", motor, apontamento=ap))
+    return itens, False
+
+
+def _verificar_consumidores_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool]:
+    bin_dir = str(Path(__file__).resolve().parents[3] / "bin")
+    if bin_dir not in sys.path:
+        sys.path.insert(0, bin_dir)
+    from _lint import front as lint_front
+
+    raizes_front = lint_front.raizes_release_padrao()
+    raizes_front[_UI_REPO] = Path(base)
+    try:
+        res_front = lint_front.conferir_consumidores(raizes=raizes_front)
+    except lint_front.ErroListaConsumidores as exc:
+        ap = ("FR0", base, f"não consegui olhar consumidores da Taipa: {exc}", "verifique a lista na release")
+        return [item_veredito("front:consumidores-taipa", "nao-sei", motor, apontamento=ap)], True
+
+    itens: list[VereditoItem] = []
+    nao_olhado = False
+    for item_c in res_front.itens:
+        alvo_c = f"front:versao:{item_c.id}"
+        if item_c.estado == lint_front.ESTADO_CONFORME:
+            itens.append(item_veredito(alvo_c, "sim", motor))
+        elif item_c.estado == lint_front.ESTADO_DIVERGENTE:
+            ap = ("R1", base, item_c.detalhe, "alinhe a versão da Taipa no consumidor")
+            itens.append(item_veredito(alvo_c, "nao", motor, apontamento=ap))
+        else:
+            nao_olhado = True
+            ap = ("FR0", base, item_c.detalhe, "verifique a árvore do consumidor na release")
+            itens.append(item_veredito(alvo_c, "nao-sei", motor, apontamento=ap))
+    for nm in res_front.nao_medidos:
+        nao_olhado = True
+        ap = ("FR0", base, f"não medido: {nm.detalhe}", "verifique o consumidor na release")
+        itens.append(item_veredito(f"front:versao:{nm.id}", "nao-sei", motor, apontamento=ap))
+    return itens, nao_olhado
+
+
+def _verificar_retrato_ui(base: str, motor: str) -> tuple[VereditoItem, bool]:
+    arq_retrato = os.path.join(base, _RETRATO_CAMINHO)
+    alvo_ret = "front:retrato-atos"
+    try:
+        retrato = json.loads(Path(arq_retrato).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        retrato = None
+    if not isinstance(retrato, Mapping):
+        ap = ("FR0", arq_retrato, f"sem retrato em {_RETRATO_CAMINHO} (gerado no build)", "gere o retrato no build")
+        return item_veredito(alvo_ret, "nao-sei", motor, apontamento=ap), True
+    if not retrato.get("sha_registro"):
+        ap = ("R45", arq_retrato, "o retrato não grava sha_registro", "regere o retrato gravando sha_registro")
+        return item_veredito(alvo_ret, "nao", motor, apontamento=ap), False
+    servido, erro_reg = _sha_do_registro_servido()
+    if not servido:
+        ap = ("FR0", "projecoes", erro_reg or "registro não serve sha", "verifique projecoes/current")
+        return item_veredito(alvo_ret, "nao-sei", motor, apontamento=ap), True
+    sha_ret = str(retrato["sha_registro"]).strip()
+    if sha_ret == servido:
+        return item_veredito(alvo_ret, "sim", motor, servido={"sha_registro": servido[:_PREFIXO_SHA]}), False
+    ap = (
+        "R45",
+        arq_retrato,
+        f"retrato gerado do registro {sha_ret[:_PREFIXO_SHA]}; o servido está em {servido[:_PREFIXO_SHA]}",
+        "gere o retrato novamente sobre o registro servido",
+    )
+    serv = {"sha_retrato": sha_ret[:_PREFIXO_SHA], "sha_servido": servido[:_PREFIXO_SHA]}
+    return item_veredito(alvo_ret, "nao", motor, apontamento=ap, servido=serv), False
+
+
+def _verificar_pacote_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool]:
+    if not os.path.isdir(base):
+        ap = ("FR0", base, f"{_UI_REPO} ausente em {base}", "promova a release de platafirma-ui")
+        return [item_veredito(f"front:{_UI_REPO}", "nao-sei", motor, apontamento=ap)], True
+    itens_pecas, no_pecas = _verificar_pecas_ui(base, motor)
+    itens_cons, no_cons = _verificar_consumidores_ui(base, motor)
+    item_ret, no_ret = _verificar_retrato_ui(base, motor)
+    return [*itens_pecas, *itens_cons, item_ret], (no_pecas or no_cons or no_ret)
+
+
+def verificar_front_producao(
+    pedido: PedidoVerificacao,
+    regua_casada: ReguaCasada,
+    _ambiente: AmbienteVerificacao,
+) -> list[VereditoItem]:
+    """Confere o layout de execução de front (telas + pacote `platafirma-ui` na release)."""
+    paths = caminhos_operacao()
+    raiz = paths["raiz"]
+    alvo = slug_alvo_unico(pedido, "front")
+    telas = _telas_de_front(raiz)
+    if alvo:
+        telas = [t for t in telas if alvo in t[0]]
+
+    itens: list[VereditoItem] = []
+    for dir_rel, repo in telas:
+        if repo in _FRONT_ABERTAS:
+            continue
+        dir_abs = os.path.join(raiz, dir_rel)
+        monta_segredo, serve_api, detalhe = _viola_segredo_ou_api(dir_abs)
+        alvo_tela = f"front:{dir_rel}"
+        aponts: list[Apontamento] = []
+        if repo != _UI_REPO:
+            aponts.append(
+                Apontamento(
+                    item="FR1",
+                    alvo=alvo_tela,
+                    lugar=dir_abs,
+                    exigencia=f"tela de aplicação mora em {repo}, não em {_UI_REPO}",
+                    severidade="bloqueante",
+                    cura=f"mova a tela para {_UI_REPO}/app/",
+                )
+            )
+        if monta_segredo:
+            aponts.append(
+                Apontamento(
+                    item="FR2",
+                    alvo=alvo_tela,
+                    lugar=dir_abs,
+                    exigencia="monta segredo de outra camada: " + ", ".join(detalhe),
+                    severidade="bloqueante",
+                    cura="remova env_file, environment e volumes de segredo do compose da tela",
+                )
+            )
+        if serve_api:
+            aponts.append(
+                Apontamento(
+                    item="FR3",
+                    alvo=alvo_tela,
+                    lugar=dir_abs,
+                    exigencia="serve rota de API: " + ", ".join(detalhe),
+                    severidade="bloqueante",
+                    cura="remova proxy_pass do nginx da tela; quem roteia /api é o gate",
+                )
+            )
+        itens.append(
+            VereditoItem(
+                alvo=alvo_tela,
+                resultado="nao" if aponts else "sim",
+                constatacao="divergente" if aponts else "conforme",
+                apontamentos=tuple(aponts),
+                motor=regua_casada.servico,
+                servido={"repo": repo, "dir": dir_rel},
+            )
+        )
+
+    houve_nao_olhado = False
+    if not alvo or alvo in (_UI_REPO, "pacote"):
+        base_rel = os.path.join(paths["release"], "ui")
+        base_pkg = base_rel if os.path.isdir(base_rel) else os.path.join(raiz, _UI_REPO)
+        itens_pkg, nao_olhado_pkg = _verificar_pacote_ui(base_pkg, regua_casada.servico)
+        itens.extend(itens_pkg)
+        houve_nao_olhado = nao_olhado_pkg
+
+    if alvo and not itens:
+        raise Recusa(
+            1,
+            "alvo-inexistente",
+            onde="alvo",
+            recebido=f"front:{alvo}",
+            regra=_REGRA_PRODUCAO,
+            cura=f"nenhuma tela ou pacote de front encontrado para '{alvo}'",
+            proximo="ops verificar instancia front",
+        )
+
+    if houve_nao_olhado:
+        raise parcial_nao_olhado(
+            "front",
+            ",".join(pedido.alvos),
+            "uma ou mais fontes do pacote platafirma-ui não puderam ser lidas",
+            itens,
+            proximo="ops verificar instancia front",
+        )
+    return itens

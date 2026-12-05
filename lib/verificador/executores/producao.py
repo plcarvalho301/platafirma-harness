@@ -3,17 +3,25 @@
 Lê o lado servido em processo pelas sondas locais de host (`lib/verificador/sondas_host.py`),
 sem cruzar a fronteira de stacks importando `leitura` nem depender do banco `casa-db`, do daemon
 `leitor.service` ou do verbo `ops`, e confronta com o lado declarado no fichário e na projeção
-de topologia (`lib/topologia.py`).
+de topologia (`lib/topologia.py`). Despacha as classes de produção de operação (`verbo`, `skill`,
+`jobs`, `unit`, `procedencia`, `ferramental`, `dependencias` e `front`) para os módulos dedicados.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import stat
+import subprocess
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+import yaml
 from busca.catalogo_db import SQL_FICHA_INTEIRA
 from cliente_io.recusa import Recusa
 from topologia import carregar_topologia_projecao, stack_do_container
@@ -32,7 +40,18 @@ from ..tipos import (
     VereditoEmitido,
     VereditoItem,
 )
+from .producao_artefatos import verificar_dependencias, verificar_front_producao
 from .producao_host import executar_verificacao_host
+from .producao_operacao import (
+    item_veredito,
+    parcial_nao_olhado,
+    verificar_ferramental,
+    verificar_jobs,
+    verificar_procedencia,
+    verificar_skill,
+    verificar_unit,
+    verificar_verbo,
+)
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
 _PROFUNDIDADE_MAX = 4
@@ -42,6 +61,15 @@ _PARTES_SERVICO_LEGADO = 2
 _RE_SUFIXO_HEX = re.compile(r"-([0-9a-fA-F]{12,64})$")
 _RE_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{12,64})")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_TIMEOUT_PORTA_VALIDADOR_S = 15
+
+_CLASSES_OPERACAO_MODULO = frozenset(
+    {"verbo", "skill", "jobs", "unit", "procedencia", "ferramental"}
+)
+_CLASSES_ARTEFATOS_MODULO = frozenset({"dependencias", "front"})
+_ENV_GATE_CHAVES = frozenset(
+    {"OAUTH2_PROXY_EMAIL_DOMAINS", "OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE"}
+)
 
 _SQL_LISTAR_CLASSE = """
 SELECT f.uuid::text AS uuid, f.chave_humana AS chave
@@ -209,10 +237,22 @@ def _carregar_fichas_producao(
     if ambiente.fichario_producao is not None:
         fp = ambiente.fichario_producao
         return (
-            {k: _converter_ficha_crua(k, "servico", v) if isinstance(v, Mapping) else v for k, v in fp.get("servico", {}).items()},
-            {k: _converter_ficha_crua(k, "stack", v) if isinstance(v, Mapping) else v for k, v in fp.get("stack", {}).items()},
-            {k: _converter_ficha_crua(k, "imagem", v) if isinstance(v, Mapping) else v for k, v in fp.get("imagem", {}).items()},
-            {k: _converter_ficha_crua(k, "release", v) if isinstance(v, Mapping) else v for k, v in fp.get("release", {}).items()},
+            {
+                k: _converter_ficha_crua(k, "servico", v) if isinstance(v, Mapping) else v
+                for k, v in fp.get("servico", {}).items()
+            },
+            {
+                k: _converter_ficha_crua(k, "stack", v) if isinstance(v, Mapping) else v
+                for k, v in fp.get("stack", {}).items()
+            },
+            {
+                k: _converter_ficha_crua(k, "imagem", v) if isinstance(v, Mapping) else v
+                for k, v in fp.get("imagem", {}).items()
+            },
+            {
+                k: _converter_ficha_crua(k, "release", v) if isinstance(v, Mapping) else v
+                for k, v in fp.get("release", {}).items()
+            },
         )
     if retrato is None:
         return {}, {}, {}, {}
@@ -261,6 +301,374 @@ def _digests_compativeis(servido: str, declarado: str) -> bool:
     if not h_serv or not h_decl:
         return False
     return h_serv == h_decl or h_serv.startswith(h_decl) or h_decl.startswith(h_serv)
+
+
+def _args_comando_gate(cmd: object) -> list[str]:
+    if isinstance(cmd, str):
+        try:
+            return shlex.split(cmd)
+        except ValueError:
+            return cmd.split()
+    return [str(a) for a in cmd] if isinstance(cmd, list | tuple) else []
+
+
+def _e_gate_oauth2(servico: object, imagem: object) -> bool:
+    return str(servico or "").startswith("oauth2-proxy") or "oauth2-proxy" in str(imagem or "")
+
+
+def divergencia_filtro_gate(args: Sequence[str], env: Mapping[str, Any] | None = None) -> str | None:
+    """Retorna motivo da divergência no filtro de e-mail de gate oauth2-proxy, ou None se conforme."""
+    dominios: list[str] = []
+    lista = False
+    for idx, tok in enumerate(args):
+        flag, igual, valor = tok.partition("=")
+        if flag not in ("--email-domain", "--authenticated-emails-file"):
+            continue
+        if not igual:
+            valor = (
+                args[idx + 1]
+                if idx + 1 < len(args) and not args[idx + 1].startswith("--")
+                else ""
+            )
+        if flag == "--email-domain":
+            dominios.extend(d.strip() for d in valor.split(",") if d.strip())
+        elif valor.strip():
+            lista = True
+    env_map = env or {}
+    env_dom = str(env_map.get("OAUTH2_PROXY_EMAIL_DOMAINS") or "")
+    dominios.extend(d.strip() for d in env_dom.split(",") if d.strip())
+    lista = lista or bool(str(env_map.get("OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE") or "").strip())
+    curinga = "*" in dominios
+    if curinga and lista:
+        return (
+            "--email-domain=* junto de --authenticated-emails-file: o curinga casa todo e-mail "
+            "e a lista não filtra ninguém"
+        )
+    if curinga:
+        return "--email-domain=* sem lista de e-mails: o gate aceita qualquer e-mail autenticado"
+    if not lista and not dominios:
+        return "sem --authenticated-emails-file nem --email-domain: o gate não filtra e-mail"
+    return None
+
+
+def _env_gate_do_compose(env_raw: object) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if isinstance(env_raw, Mapping):
+        for k, v in env_raw.items():
+            chave = str(k)
+            if chave in _ENV_GATE_CHAVES and v is not None:
+                out[chave] = str(v)
+    elif isinstance(env_raw, list):
+        for item in env_raw:
+            if isinstance(item, str) and "=" in item:
+                k, v = item.split("=", 1)
+                if k in _ENV_GATE_CHAVES:
+                    out[k] = v
+    return out
+
+
+def _ler_gate_declarado_compose(conteiner: Mapping[str, Any]) -> tuple[list[str], dict[str, str]] | None:
+    svc_nome = str(conteiner.get("servico_compose") or "").strip()
+    cfg_files = str(conteiner.get("config_files") or "").strip()
+    if not svc_nome or not cfg_files:
+        return None
+    for arq in [p.strip() for p in cfg_files.split(",") if p.strip()]:
+        try:
+            doc = yaml.safe_load(Path(arq).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, yaml.YAMLError):
+            continue
+        servicos = doc.get("services") if isinstance(doc, Mapping) else None
+        svc = servicos.get(svc_nome) if isinstance(servicos, Mapping) else None
+        if isinstance(svc, Mapping):
+            return _args_comando_gate(svc.get("command")), _env_gate_do_compose(svc.get("environment"))
+    return None
+
+
+def _checar_gate_oauth2(
+    alvo_chave: str,
+    conteiner: Mapping[str, Any],
+    ctx: ContextoProducao,
+) -> list[Apontamento]:
+    c_nome = str(conteiner.get("nome") or "")
+    svc_comp = str(conteiner.get("servico_compose") or c_nome)
+    if not _e_gate_oauth2(svc_comp, conteiner.get("imagem")):
+        return []
+
+    aponts: list[Apontamento] = []
+    cmd_serv = conteiner.get("cmd")
+    env_serv = conteiner.get("env_gate")
+    if (cmd_serv is None or env_serv is None) and hasattr(ctx.adaptador, "inspecionar_gate_oauth2"):
+        prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
+        try:
+            det = ctx.adaptador.inspecionar_gate_oauth2(c_nome, prazo_ms)
+        except Recusa:
+            det = None
+        if isinstance(det, Mapping):
+            cmd_serv = det.get("cmd", [])
+            env_serv = det.get("env_gate", {})
+
+    if cmd_serv is not None or env_serv is not None:
+        div_serv = divergencia_filtro_gate(
+            _args_comando_gate(cmd_serv),
+            env_serv if isinstance(env_serv, Mapping) else {},
+        )
+        if div_serv:
+            aponts.append(
+                Apontamento(
+                    item="PR6",
+                    alvo=alvo_chave,
+                    lugar=f"conteiner:{c_nome}",
+                    exigencia=f"gate '{c_nome}' servido: {div_serv}",
+                    severidade="bloqueante",
+                    cura="configure --authenticated-emails-file sem --email-domain=* e reinicie o gate",
+                )
+            )
+
+    decl_gate = _ler_gate_declarado_compose(conteiner)
+    if decl_gate is not None:
+        div_decl = divergencia_filtro_gate(decl_gate[0], decl_gate[1])
+        if div_decl:
+            aponts.append(
+                Apontamento(
+                    item="PR6",
+                    alvo=alvo_chave,
+                    lugar=str(conteiner.get("config_files") or f"conteiner:{c_nome}"),
+                    exigencia=f"gate '{c_nome}' declarado: {div_decl}",
+                    severidade="bloqueante",
+                    cura="corrija o filtro de e-mail no compose do gate e reaplique a stack",
+                )
+            )
+    return aponts
+
+
+def _avaliar_um_daemon(
+    nome: str,
+    info: Mapping[str, Any],
+    sha_atual: str,
+    motor: str,
+) -> tuple[VereditoItem, bool]:
+    alvo_chave = f"servico:leitor-escritor:{nome}"
+    sock = str(info.get("soquete") or f"{nome}.service")
+    serv = dict(info)
+    if info.get("sem_permissao"):
+        ap = ("PR0", sock, f"sem permissão no soquete {sock}: {info.get('erro', '')}", "verifique permissões")
+        return item_veredito(alvo_chave, "nao-sei", motor, apontamento=ap, servido=serv), True
+    if not info.get("disponivel") or not info.get("ok"):
+        err = info.get("erro") or "sem resposta ok"
+        ap = ("PR1", sock, f"daemon '{nome}' indisponível ou sem ok em {sock}: {err}", f"reinicie {nome}.service")
+        return item_veredito(alvo_chave, "nao", motor, apontamento=ap, servido=serv), False
+    sha_serv = str(info.get("sha_servido") or "").strip().lower()
+    if not sha_serv:
+        ap = ("PR4", sock, f"daemon '{nome}' não declarou sha de código no quadro saúde", f"atualize {nome}.service")
+        return item_veredito(alvo_chave, "nao", motor, apontamento=ap, servido=serv), False
+    if not sha_atual:
+        ap = ("PR0", "release:platafirma-leitor-escritor", "current de platafirma-leitor-escritor ilegível", "verifique current")
+        return item_veredito(alvo_chave, "nao-sei", motor, apontamento=ap, servido=serv), True
+    if not (sha_atual.startswith(sha_serv) or sha_serv.startswith(sha_atual)):
+        exig = f"daemon '{nome}' serve {sha_serv[:7]}, current de platafirma-leitor-escritor é {sha_atual[:7]}"
+        ap = ("PR4", sock, exig, f"reinicie {nome}.service sobre a release corrente")
+        return item_veredito(alvo_chave, "nao", motor, apontamento=ap, servido=serv), False
+    return item_veredito(alvo_chave, "sim", motor, servido=serv), False
+
+
+def _verificar_daemons_leitor_escritor(
+    nomes: Sequence[str],
+    ctx: ContextoProducao,
+) -> tuple[list[VereditoItem], bool]:
+    prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
+    if hasattr(ctx.adaptador, "sondar_daemons_leitor_escritor"):
+        sondas = ctx.adaptador.sondar_daemons_leitor_escritor(nomes, prazo_ms=prazo_ms)
+    else:
+        sondas = SondasHost().sondar_daemons_leitor_escritor(nomes, prazo_ms=prazo_ms)
+
+    releases = ctx.retrato_host.get("releases") or {}
+    rel_le = releases.get("platafirma-leitor-escritor") or releases.get("leitor-escritor") or {}
+    sha_atual = str(rel_le.get("sha") or "").strip().lower()
+
+    itens: list[VereditoItem] = []
+    houve_nao_olhado = False
+    for nome in nomes:
+        item, no = _avaliar_um_daemon(nome, sondas.get(nome) or {}, sha_atual, ctx.regua.servico)
+        itens.append(item)
+        houve_nao_olhado = houve_nao_olhado or no
+    return itens, houve_nao_olhado
+
+
+def _extrair_execstart_uvicorn(linhas: Sequence[str]) -> tuple[bool, str] | None:
+    for raw in linhas:
+        limpa = raw.strip()
+        if not limpa or limpa.startswith(("#", ";")) or not limpa.startswith("ExecStart="):
+            continue
+        val = limpa.split("=", 1)[1].strip()
+        if "uvicorn" not in val:
+            continue
+        tokens = shlex.split(val)
+        eh_factory = "--factory" in tokens
+        alvo = next((t for t in tokens[1:] if ":" in t and not t.startswith("-")), None)
+        if alvo:
+            return eh_factory, alvo
+    return None
+
+
+def _resolver_arvore_porta(prod: Path) -> Path:
+    env_dir = (os.environ.get("PF_PORTA_DIR") or os.environ.get("PF_CORE_DIR") or "").strip()
+    if env_dir:
+        return Path(env_dir)
+    cand_porta = prod / "current" / "porta"
+    return cand_porta if (cand_porta / "porta").is_dir() else prod / "current" / "core"
+
+
+def _verificar_unit_e_tunel_porta(
+    u_path: Path,
+    s_path: Path,
+    motor: str,
+) -> tuple[list[VereditoItem], bool]:
+    itens: list[VereditoItem] = []
+    nao_olhado = False
+    try:
+        linhas = u_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        ap = ("PR1", str(u_path), f"unit ausente: {u_path} (4406.r2)", "instale porta.service pelo setup")
+        itens.append(item_veredito("servico:porta:unit", "nao", motor, apontamento=ap))
+    except OSError as exc:
+        nao_olhado = True
+        ap = ("PR0", str(u_path), f"não consegui ler {u_path}: {exc}", "verifique permissões de leitura")
+        itens.append(item_veredito("servico:porta:unit", "nao-sei", motor, apontamento=ap))
+    else:
+        tem_env = any(
+            ln.strip().startswith("EnvironmentFile=") and ln.strip() != "EnvironmentFile="
+            for ln in linhas
+            if ln.strip() and not ln.strip().startswith(("#", ";"))
+        )
+        if tem_env:
+            ap = ("PR7", str(u_path), "porta.service declara EnvironmentFile (4406.r2)", "remova EnvironmentFile")
+            itens.append(item_veredito("servico:porta:unit", "nao", motor, apontamento=ap))
+        else:
+            itens.append(item_veredito("servico:porta:unit", "sim", motor))
+
+    try:
+        st = s_path.stat()
+    except PermissionError:
+        itens.append(item_veredito("servico:porta:tunnel-token", "sim", motor))
+    except FileNotFoundError:
+        ap = ("PR7", str(s_path), f"segredo ausente: {s_path} (4406.r2)", "provisione TUNNEL_TOKEN root:root 0600")
+        itens.append(item_veredito("servico:porta:tunnel-token", "nao", motor, apontamento=ap))
+    else:
+        modo = stat.S_IMODE(st.st_mode)
+        legivel = (
+            (os.geteuid() != 0 and os.access(s_path, os.R_OK))
+            or st.st_uid != 0
+            or (modo & 0o077) != 0
+        )
+        if legivel:
+            msg = f"porta/TUNNEL_TOKEN legível pela conta claudinho (uid={st.st_uid} modo={oct(modo)}; 4406.r2)"
+            ap = ("PR7", str(s_path), msg, "ajuste TUNNEL_TOKEN para root:root 0600")
+            itens.append(item_veredito("servico:porta:tunnel-token", "nao", motor, apontamento=ap))
+        else:
+            itens.append(item_veredito("servico:porta:tunnel-token", "sim", motor))
+    return itens, nao_olhado
+
+
+def _verificar_execstart_porta(u_path: Path, arvore: Path, motor: str) -> tuple[VereditoItem, bool]:
+    alvo_ex = "servico:porta:execstart"
+    setup_path = arvore / "deploy" / "setup-porta.sh"
+    if not setup_path.is_file():
+        setup_path = arvore / "deploy" / "setup-ops.sh"
+    try:
+        inst_linhas = u_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        ap = ("PR1", str(u_path), f"unit ausente: {u_path}", "instale porta.service pelo setup da porta")
+        return item_veredito(alvo_ex, "nao", motor, apontamento=ap), False
+    except OSError as exc:
+        ap = ("PR0", str(u_path), f"não consegui ler unit: {exc}", "verifique permissões de leitura")
+        return item_veredito(alvo_ex, "nao-sei", motor, apontamento=ap), True
+
+    try:
+        decl_linhas = setup_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        ap = ("PR0", str(setup_path), f"setup da porta indisponível em {arvore}: {exc}", "verifique a release")
+        return item_veredito(alvo_ex, "nao-sei", motor, apontamento=ap), True
+
+    inst = _extrair_execstart_uvicorn(inst_linhas)
+    decl = _extrair_execstart_uvicorn(decl_linhas)
+    if not inst:
+        ap = ("PR4", str(u_path), f"ExecStart uvicorn ausente em {u_path}", f"converja com {setup_path}")
+        return item_veredito(alvo_ex, "nao", motor, apontamento=ap), False
+    if not decl:
+        ap = ("PR0", str(setup_path), f"ExecStart uvicorn não encontrado em {setup_path}", "verifique o setup")
+        return item_veredito(alvo_ex, "nao-sei", motor, apontamento=ap), True
+    if inst != decl:
+        fmt_i = f"--factory {inst[1]}" if inst[0] else inst[1]
+        fmt_d = f"--factory {decl[1]}" if decl[0] else decl[1]
+        ap = ("PR4", str(u_path), f"unit chama '{fmt_i}', {setup_path.name} declara '{fmt_d}'", f"converja com {setup_path}")
+        return item_veredito(alvo_ex, "nao", motor, apontamento=ap), False
+    return item_veredito(alvo_ex, "sim", motor), False
+
+
+def _verificar_config_porta(prod: Path, arvore: Path, motor: str) -> tuple[list[VereditoItem], bool]:
+    validador = arvore / "porta" / "configuracao.py"
+    if not validador.is_file():
+        ap = ("PR0", str(arvore), f"validador porta.configuracao ausente em {arvore}", "verifique a release")
+        itens_aus = [
+            item_veredito(cfg, "nao-sei", motor, apontamento=ap)
+            for cfg in ("servico:porta:armario-de-chaves", "servico:porta:conector-do-tunel")
+        ]
+        return itens_aus, True
+
+    py_cand = prod / "current" / "venv" / "porta" / "bin" / "python"
+    py = str(py_cand) if py_cand.is_file() else sys.executable
+    env_val = dict(os.environ)
+    env_val["PYTHONPATH"] = str(arvore)
+
+    conector_arq = arvore / "deploy" / "conector-do-tunel.yaml"
+    if not conector_arq.is_file():
+        conector_arq = arvore / "deploy" / "porta" / "conector-do-tunel.yaml"
+    armario_arq = arvore / "deploy" / "armario-de-chaves.yaml"
+    if not armario_arq.is_file():
+        armario_arq = prod / "current" / "core" / "deploy" / "armario-de-chaves.yaml"
+
+    itens: list[VereditoItem] = []
+    nao_olhado = False
+    for tipo, arq, alvo_cfg in (
+        ("armario", armario_arq, "servico:porta:armario-de-chaves"),
+        ("conector", conector_arq, "servico:porta:conector-do-tunel"),
+    ):
+        try:
+            proc = subprocess.run(
+                [py, "-m", "porta.configuracao", "validar", tipo, str(arq)],
+                capture_output=True,
+                text=True,
+                env=env_val,
+                timeout=_TIMEOUT_PORTA_VALIDADOR_S,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            nao_olhado = True
+            ap = ("PR0", str(arq), f"falha ao chamar validador de {tipo}: {exc}", "verifique o venv da porta")
+            itens.append(item_veredito(alvo_cfg, "nao-sei", motor, apontamento=ap))
+            continue
+        if proc.returncode == 0:
+            itens.append(item_veredito(alvo_cfg, "sim", motor))
+        else:
+            detalhe = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[0]
+            ap = ("PR7", str(arq), detalhe, f"corrija o esquema de {arq.name}")
+            itens.append(item_veredito(alvo_cfg, "nao", motor, apontamento=ap))
+    return itens, nao_olhado
+
+
+def _verificar_stack_porta(ctx: ContextoProducao) -> tuple[list[VereditoItem], bool]:
+    prod = Path(
+        (os.environ.get("PF_PROD_RAIZ") or os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip()
+    )
+    instancia = Path((os.environ.get("PF_INSTANCIA_DIR") or "/srv/platafirma/casa").strip())
+    u_path = Path.home() / ".config" / "systemd" / "user" / "porta.service"
+    s_path = instancia / "segredos" / "porta" / "TUNNEL_TOKEN"
+    arvore = _resolver_arvore_porta(prod)
+
+    itens_u, no_u = _verificar_unit_e_tunel_porta(u_path, s_path, ctx.regua.servico)
+    item_ex, no_ex = _verificar_execstart_porta(u_path, arvore, ctx.regua.servico)
+    itens_cfg, no_cfg = _verificar_config_porta(prod, arvore, ctx.regua.servico)
+    return [*itens_u, item_ex, *itens_cfg], (no_u or no_ex or no_cfg)
 
 
 def _stack_do_conteiner_resolvida(
@@ -362,9 +770,9 @@ def _casar_conteiner_do_servico(
         c_svc = str(c.get("servico_compose") or "")
         if nome_decl and c_nome == nome_decl:
             return dict(c)
-        if c_nome == nome or c_svc == nome or c_nome == f"{st}-{nome}":
+        if c_nome in (nome, f"{st}-{nome}") or c_svc == nome:
             return dict(c)
-        if c_nome.startswith(f"{st}-{nome}-") or c_nome.startswith(f"{nome}-"):
+        if c_nome.startswith((f"{st}-{nome}-", f"{nome}-")):
             return dict(c)
     return None
 
@@ -419,8 +827,10 @@ def _verificar_servico_host(
         releases = ctx.retrato_host.get("releases") or {}
         rel_info = releases.get(fam) or releases.get(st) or releases.get(f"platafirma-{st}")
         sha_atual = str((rel_info or {}).get("sha") or "").strip().lower()
-        if sha_servido and sha_atual and not (
-            sha_atual.startswith(sha_servido) or sha_servido.startswith(sha_atual)
+        if (
+            sha_servido
+            and sha_atual
+            and not (sha_atual.startswith(sha_servido) or sha_servido.startswith(sha_atual))
         ):
             apontamentos.append(
                 Apontamento(
@@ -455,27 +865,21 @@ def _verificar_servico_conteiner(
     ctx: ContextoProducao,
 ) -> VereditoItem:
     st, nome = normalizar_chave_servico(ficha_svc.chave)
-    apontamentos: list[Apontamento] = []
     if conteiner is None:
-        apontamentos.append(
-            Apontamento(
-                item="PR1",
-                alvo=alvo_chave,
-                lugar=f"stack:{st}",
-                exigencia=f"serviço '{alvo_chave}' sem contêiner em execução no host",
-                severidade="bloqueante",
-                cura=f"suba a stack com `ops subir instancia stack:{st}`",
-            )
-        )
-        return VereditoItem(
-            alvo=alvo_chave,
-            resultado="nao",
-            constatacao="divergente",
-            apontamentos=tuple(apontamentos),
-            motor=ctx.regua.servico,
+        return item_veredito(
+            alvo_chave,
+            "nao",
+            ctx.regua.servico,
+            apontamento=(
+                "PR1",
+                f"stack:{st}",
+                f"serviço '{alvo_chave}' sem contêiner em execução no host",
+                f"suba a stack com `ops subir instancia stack:{st}`",
+            ),
             servido={"servico": nome, "ativo": False},
         )
 
+    apontamentos: list[Apontamento] = []
     c_nome = str(conteiner.get("nome") or nome)
     if not conteiner.get("ativo") or conteiner.get("saude") == "unhealthy":
         apontamentos.append(
@@ -536,6 +940,8 @@ def _verificar_servico_conteiner(
             )
         )
 
+    apontamentos.extend(_checar_gate_oauth2(alvo_chave, conteiner, ctx))
+
     bloqueantes = [a for a in apontamentos if a.severidade == "bloqueante"]
     return VereditoItem(
         alvo=alvo_chave,
@@ -547,7 +953,7 @@ def _verificar_servico_conteiner(
     )
 
 
-def _verificar_servico_ficha(
+def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verificação de ficha
     alvo_chave: str,
     ficha_svc: FichaProducao,
     ficha_stack: FichaProducao | None,
@@ -613,7 +1019,66 @@ def _checar_prazo_e_ciclo(
         )
 
 
-def _verificar_stack(
+def _item_achado_sem_ficha(
+    c: Mapping[str, Any],
+    slug_stack: str,
+    ctx: ContextoProducao,
+) -> VereditoItem:
+    c_nome = str(c.get("nome") or "")
+    alvo_c = f"conteiner:{c_nome}"
+    aponts = [
+        Apontamento(
+            item="PR2",
+            alvo=alvo_c,
+            lugar=f"stack:{slug_stack}",
+            exigencia=(
+                f"achado sem ficha: contêiner '{c_nome}' em execução na stack "
+                f"'{slug_stack}' sem ficha de serviço correspondente no fichário"
+            ),
+            severidade="bloqueante",
+            cura="cadastre a ficha do serviço no fichário ou remova o contêiner com `ops limpar instancia`",
+        ),
+        *_checar_gate_oauth2(alvo_c, c, ctx),
+    ]
+    return VereditoItem(
+        alvo=alvo_c,
+        resultado="nao",
+        constatacao="divergente",
+        apontamentos=tuple(aponts),
+        motor=ctx.regua.servico,
+        servido=dict(c),
+    )
+
+
+def _verificar_extras_stack(
+    slug_stack: str,
+    prontos: Sequence[VereditoItem],
+    ctx: ContextoProducao,
+) -> list[VereditoItem]:
+    if slug_stack == "porta":
+        itens_p, no_p = _verificar_stack_porta(ctx)
+        if no_p:
+            raise parcial_nao_olhado(
+                "porta",
+                f"stack:{slug_stack}",
+                "uma ou mais verificações da stack porta não puderam ser lidas",
+                [*prontos, *itens_p],
+            )
+        return itens_p
+    if slug_stack == "leitor-escritor":
+        itens_le, no_le = _verificar_daemons_leitor_escritor(("leitor", "escritor"), ctx)
+        if no_le:
+            raise parcial_nao_olhado(
+                "leitor-escritor",
+                f"stack:{slug_stack}",
+                "um ou mais daemons leitor/escritor não puderam ser conferidos",
+                [*prontos, *itens_le],
+            )
+        return itens_le
+    return []
+
+
+def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
     slug_stack: str,
     ctx: ContextoProducao,
     *,
@@ -632,27 +1097,11 @@ def _verificar_stack(
     conts_stack = _conteineres_da_stack(slug_stack, ficha_stack, ctx)
 
     if ficha_stack is None:
+        extras = _verificar_extras_stack(slug_stack, prontos, ctx)
+        if extras:
+            return extras
         if conts_stack:
-            return [
-                VereditoItem(
-                    alvo=f"conteiner:{c['nome']}",
-                    resultado="nao",
-                    constatacao="divergente",
-                    apontamentos=(
-                        Apontamento(
-                            item="PR2",
-                            alvo=f"conteiner:{c['nome']}",
-                            lugar=f"stack:{slug_stack}",
-                            exigencia=f"achado sem ficha: contêiner '{c['nome']}' ativo na stack '{slug_stack}' sem ficha no fichário",
-                            severidade="bloqueante",
-                            cura="cadastre a ficha da stack e do serviço no fichário ou remova a sobra com `ops limpar instancia`",
-                        ),
-                    ),
-                    motor=ctx.regua.servico,
-                    servido=dict(c),
-                )
-                for c in conts_stack
-            ]
+            return [_item_achado_sem_ficha(c, slug_stack, ctx) for c in conts_stack]
         raise Recusa(
             1,
             "alvo-inexistente",
@@ -669,12 +1118,7 @@ def _verificar_stack(
     for ficha_svc in servicos:
         _checar_prazo_e_ciclo(ficha_svc.chave, profundidade + 1, vistos, [*prontos, *itens], ctx)
         item, nome_cont = _verificar_servico_ficha(
-            ficha_svc.chave,
-            ficha_svc,
-            ficha_stack,
-            conts_stack,
-            digests_release,
-            ctx,
+            ficha_svc.chave, ficha_svc, ficha_stack, conts_stack, digests_release, ctx
         )
         itens.append(item)
         if nome_cont:
@@ -683,44 +1127,81 @@ def _verificar_stack(
     for c in conts_stack:
         c_nome = str(c.get("nome") or "")
         if c_nome and c_nome not in casados:
-            itens.append(
-                VereditoItem(
-                    alvo=f"conteiner:{c_nome}",
-                    resultado="nao",
-                    constatacao="divergente",
-                    apontamentos=(
-                        Apontamento(
-                            item="PR2",
-                            alvo=f"conteiner:{c_nome}",
-                            lugar=f"stack:{slug_stack}",
-                            exigencia=(
-                                f"achado sem ficha: contêiner '{c_nome}' em execução na stack "
-                                f"'{slug_stack}' sem ficha de serviço correspondente no fichário"
-                            ),
-                            severidade="bloqueante",
-                            cura="cadastre a ficha do serviço no fichário ou remova o contêiner com `ops limpar instancia`",
-                        ),
-                    ),
-                    motor=ctx.regua.servico,
-                    servido=dict(c),
-                )
-            )
+            itens.append(_item_achado_sem_ficha(c, slug_stack, ctx))
+
+    itens.extend(_verificar_extras_stack(slug_stack, [*prontos, *itens], ctx))
 
     if not itens:
         forma_stack = _primeiro_str(ficha_stack.dados, "forma")
         itens.append(
-            VereditoItem(
-                alvo=chave_stack,
-                resultado="sim",
-                constatacao="conforme",
-                motor=ctx.regua.servico,
+            item_veredito(
+                chave_stack,
+                "sim",
+                ctx.regua.servico,
                 servido={"stack": slug_stack, "forma": forma_stack, "conteineres": []},
             )
         )
     return itens
 
 
+def _verificar_todos_servicos(ctx: ContextoProducao) -> list[VereditoItem]:
+    itens: list[VereditoItem] = []
+    casados: set[str] = set()
+    for chave_svc in sorted(ctx.fichas_servico):
+        ficha_svc = ctx.fichas_servico[chave_svc]
+        st, _ = normalizar_chave_servico(chave_svc)
+        ficha_stack = ctx.fichas_stack.get(f"stack:{st}")
+        conts_st = _conteineres_da_stack(st, ficha_stack, ctx)
+        item, nome_cont = _verificar_servico_ficha(
+            chave_svc, ficha_svc, ficha_stack, conts_st, (), ctx
+        )
+        itens.append(item)
+        if nome_cont:
+            casados.add(nome_cont)
+
+    for c in ctx.retrato_host.get("conteineres") or []:
+        if not isinstance(c, Mapping):
+            continue
+        c_nome = str(c.get("nome") or "")
+        if c_nome and c_nome not in casados:
+            st = _stack_do_conteiner_resolvida(c, ctx.topologia) or "host"
+            itens.append(_item_achado_sem_ficha(c, st, ctx))
+
+    itens.extend(_verificar_extras_stack("leitor-escritor", itens, ctx))
+    return itens
+
+
+def _verificar_servico_especial(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoItem] | None:
+    if chave_alvo in ("servico:*", "servico"):
+        return _verificar_todos_servicos(ctx)
+    resto = chave_alvo.removeprefix("servico:")
+    if resto in ("porta", "porta:porta"):
+        return _verificar_extras_stack("porta", [], ctx)
+    if resto in (
+        "leitor-escritor",
+        "leitor",
+        "escritor",
+        "leitor-escritor:leitor",
+        "leitor-escritor:escritor",
+    ):
+        nomes = ("leitor", "escritor") if resto == "leitor-escritor" else (resto.split(":")[-1],)
+        itens_le, no_le = _verificar_daemons_leitor_escritor(nomes, ctx)
+        if no_le:
+            raise parcial_nao_olhado(
+                "leitor-escritor",
+                chave_alvo,
+                "um ou mais daemons leitor/escritor não puderam ser conferidos",
+                itens_le,
+            )
+        return itens_le
+    return None
+
+
 def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoItem]:
+    especial = _verificar_servico_especial(chave_alvo, ctx)
+    if especial is not None:
+        return especial
+
     st, nome = normalizar_chave_servico(chave_alvo)
     ficha_svc = _achar_ficha_servico(chave_alvo, ctx.fichas_servico)
     ficha_stack = ctx.fichas_stack.get(f"stack:{st}") if st else None
@@ -749,21 +1230,24 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
                 if exc.saida != 1:
                     raise
         if cont_encontrado is not None or (unit_encontrada and unit_encontrada.get("ativo")):
+            aponts = [
+                Apontamento(
+                    item="PR2",
+                    alvo=chave_alvo,
+                    lugar=f"stack:{st}" if st else "host",
+                    exigencia=f"achado sem ficha: '{chave_alvo}' está de pé no host sem ficha no fichário",
+                    severidade="bloqueante",
+                    cura="cadastre a ficha do serviço no fichário ou remova a sobra com `ops limpar instancia`",
+                )
+            ]
+            if cont_encontrado is not None:
+                aponts.extend(_checar_gate_oauth2(chave_alvo, cont_encontrado, ctx))
             return [
                 VereditoItem(
                     alvo=chave_alvo,
                     resultado="nao",
                     constatacao="divergente",
-                    apontamentos=(
-                        Apontamento(
-                            item="PR2",
-                            alvo=chave_alvo,
-                            lugar=f"stack:{st}" if st else "host",
-                            exigencia=f"achado sem ficha: '{chave_alvo}' está de pé no host sem ficha no fichário",
-                            severidade="bloqueante",
-                            cura="cadastre a ficha do serviço no fichário ou remova a sobra com `ops limpar instancia`",
-                        ),
-                    ),
+                    apontamentos=tuple(aponts),
                     motor=ctx.regua.servico,
                     servido=cont_encontrado or unit_encontrada,
                 )
@@ -805,32 +1289,20 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
         releases = ctx.retrato_host.get("releases") or {}
         ficha_st = ctx.fichas_stack.get(f"stack:{slug_stack}")
         fam = _primeiro_str(ficha_st.dados, "familia-de-release") if ficha_st else slug_stack
-        rel_serv = releases.get(fam) or releases.get(slug_stack) or releases.get(f"platafirma-{slug_stack}")
+        rel_serv = (
+            releases.get(fam) or releases.get(slug_stack) or releases.get(f"platafirma-{slug_stack}")
+        )
         sha_serv = str((rel_serv or {}).get("sha") or "").strip().lower()
         sha_ped_low = sha_pedido.strip().lower()
         if sha_serv and not (sha_serv.startswith(sha_ped_low) or sha_ped_low.startswith(sha_serv)):
-            itens.append(
-                VereditoItem(
-                    alvo=chave_alvo,
-                    resultado="nao",
-                    constatacao="divergente",
-                    apontamentos=(
-                        Apontamento(
-                            item="PR4",
-                            alvo=chave_alvo,
-                            lugar=f"release:{fam}",
-                            exigencia=(
-                                f"revisão servida ({sha_serv[:12]}) diverge do sha da release "
-                                f"verificada ({sha_ped_low[:12]})"
-                            ),
-                            severidade="bloqueante",
-                            cura=f"promova a release esperada com `ops promover arvore-da-release {chave_alvo}`",
-                        ),
-                    ),
-                    motor=ctx.regua.servico,
-                    servido=dict(rel_serv) if isinstance(rel_serv, Mapping) else {"sha": sha_serv},
-                )
+            ap = (
+                "PR4",
+                f"release:{fam}",
+                f"revisão servida ({sha_serv[:12]}) diverge do sha da release verificada ({sha_ped_low[:12]})",
+                f"promova a release esperada com `ops promover arvore-da-release {chave_alvo}`",
             )
+            serv = dict(rel_serv) if isinstance(rel_serv, Mapping) else {"sha": sha_serv}
+            itens.append(item_veredito(chave_alvo, "nao", ctx.regua.servico, apontamento=ap, servido=serv))
 
     itens_stack = _verificar_stack(
         slug_stack,
@@ -843,7 +1315,7 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
     return [*itens, *itens_stack]
 
 
-def _coletar_parciais_banco_fora(
+def _coletar_parciais_banco_fora(  # noqa: PLR0913 -- fronteira interna de coleta parcial
     pedido: PedidoVerificacao,
     classe_alvo: str,
     regua_casada: ReguaCasada,
@@ -864,16 +1336,17 @@ def _coletar_parciais_banco_fora(
                 c
                 for c in (retrato_host.get("conteineres") or [])
                 if isinstance(c, Mapping)
-                and (c.get("nome") == nome or c.get("servico_compose") == nome)
+                and (chave == "servico:*" or c.get("nome") == nome or c.get("servico_compose") == nome)
             ]
             unit_dados: dict[str, Any] | None = None
-            try:
-                unit_dados = _ler_servido_json(
-                    adaptador, "unidade", f"unidade:{nome}.service", f"{nome}.service", prazo_ms
-                )
-            except Recusa as exc:
-                if exc.saida != 1:
-                    raise
+            if chave != "servico:*":
+                try:
+                    unit_dados = _ler_servido_json(
+                        adaptador, "unidade", f"unidade:{nome}.service", f"{nome}.service", prazo_ms
+                    )
+                except Recusa as exc:
+                    if exc.saida != 1:
+                        raise
             servido_alvo = {
                 "stack": st,
                 "servico": nome,
@@ -914,44 +1387,51 @@ def _coletar_parciais_banco_fora(
                 ],
             }
 
-        itens.append(
-            VereditoItem(
-                alvo=chave,
-                resultado="nao-sei",
-                constatacao="inconclusivo",
-                apontamentos=(
-                    Apontamento(
-                        item="PR0",
-                        alvo=chave,
-                        lugar="fichario",
-                        exigencia=(
-                            f"banco casa indisponível ({erro_banco.cura}): "
-                            "lado servido lido no host e lado declarado em nao-sei"
-                        ),
-                        severidade="bloqueante",
-                        cura="restabeleça casa-db e repita a verificação de produção",
-                    ),
-                ),
-                motor=regua_casada.servico,
-                servido=servido_alvo,
-            )
+        ap = (
+            "PR0",
+            "fichario",
+            f"banco casa indisponível ({erro_banco.cura}): lado servido lido no host e lado declarado em nao-sei",
+            "restabeleça casa-db e repita a verificação de produção",
         )
+        itens.append(item_veredito(chave, "nao-sei", regua_casada.servico, apontamento=ap, servido=servido_alvo))
 
-    raise ErroVerificacaoParcial(
-        Recusa(
-            5,
-            "parte-nao-olhada",
-            onde="fichario",
-            recebido=",".join(pedido.alvos),
-            regra=_REGRA_PRODUCAO,
-            cura=(
-                "banco casa indisponível; o lado servido foi lido no host e o lado declarado "
-                "ficou em nao-sei (inconclusivo)"
-            ),
-            proximo=f"ops verificar instancia {pedido.alvos[0]} --regua declarado",
-        ),
+    raise parcial_nao_olhado(
+        "fichario",
+        ",".join(pedido.alvos),
+        "banco casa indisponível; o lado servido foi lido no host e o lado declarado ficou em nao-sei (inconclusivo)",
         itens,
+        proximo=f"ops verificar instancia {pedido.alvos[0]} --regua declarado",
     )
+
+
+def _despachar_classe_operacao(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    regua_casada: ReguaCasada,
+    ambiente: AmbienteVerificacao,
+    retrato: Any | None,
+) -> VereditoEmitido:
+    despachantes: dict[str, Any] = {
+        "verbo": lambda: verificar_verbo(pedido, regua_casada, ambiente, retrato=retrato),
+        "skill": lambda: verificar_skill(pedido, regua_casada, ambiente),
+        "jobs": lambda: verificar_jobs(pedido, regua_casada, ambiente),
+        "unit": lambda: verificar_unit(pedido, regua_casada, ambiente),
+        "procedencia": lambda: verificar_procedencia(pedido, regua_casada, ambiente),
+        "ferramental": lambda: verificar_ferramental(pedido, regua_casada, ambiente),
+        "dependencias": lambda: verificar_dependencias(pedido, regua_casada, ambiente),
+        "front": lambda: verificar_front_producao(pedido, regua_casada, ambiente),
+    }
+    itens = despachantes[classe_alvo]()
+    alvos_verif = tuple(
+        AlvoVerificado(
+            chave=ch,
+            classe=classe_alvo,
+            slug=ch.split(":", 1)[1] if ":" in ch else ch,
+            versao="producao",
+        )
+        for ch in pedido.alvos
+    )
+    return agregar_vereditos(regua_casada, alvos_verif, tuple(itens), ambiente)
 
 
 def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo e executor
@@ -976,6 +1456,9 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
             for chave in pedido.alvos
         )
         return agregar_vereditos(regua_casada, alvos_host, tuple(itens_host), ambiente)
+    if classe_alvo in _CLASSES_OPERACAO_MODULO or classe_alvo in _CLASSES_ARTEFATOS_MODULO:
+        return _despachar_classe_operacao(pedido, classe_alvo, regua_casada, ambiente, retrato)
+
     adaptador = _obter_adaptador_servido(ambiente)
     if erro_banco is not None:
         _coletar_parciais_banco_fora(
@@ -1035,7 +1518,7 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
                 onde="alvo",
                 recebido=chave,
                 regra=_REGRA_PRODUCAO,
-                cura=f"a verificação de produção aceita servico, stack ou release, não '{classe_alvo}'",
+                cura=f"a verificação de produção não suporta a classe '{classe_alvo}'",
             )
 
     return agregar_vereditos(regua_casada, tuple(alvos_verif), tuple(itens), ambiente)
