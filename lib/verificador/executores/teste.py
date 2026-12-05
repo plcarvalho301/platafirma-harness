@@ -6,6 +6,7 @@ no processo do verbo. Com duas ou mais fichas, delega à suíte de testes pela i
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
@@ -40,6 +41,7 @@ from suite.subida import (
 )
 from suite.vinculo import ler_vinculo
 
+from ..conteudos import _tarefas_bin
 from ..tipos import (
     MOTOR_SUITE_TESTES,
     PRAZO_PADRAO_S,
@@ -571,6 +573,73 @@ def _executar_laudo_sincronizacao(
     )
 
 
+def _consultar_abrange_via_verbo(card: str, prazo_s: float) -> dict[str, Any] | None:
+    """Lê `/itens/{card}/abrange` via `tarefas abrange <card> --json`."""
+    try:
+        proc = subprocess.run(
+            [_tarefas_bin(), "abrange", card, "--json"],
+            capture_output=True,
+            text=True,
+            timeout=max(1.0, min(float(prazo_s), 15.0)),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ErroLaudoSuite(
+            3,
+            "dependencia-sem-resposta",
+            f"rastreador não respondeu ao ler abrange de {card}: {exc}",
+        ) from exc
+    if proc.returncode in (1, 2):
+        return None
+    if proc.returncode != 0:
+        detalhe = ((proc.stderr or proc.stdout).strip().splitlines() or [f"exit {proc.returncode}"])[0]
+        raise ErroLaudoSuite(
+            3,
+            "dependencia-sem-resposta",
+            f"rastreador não respondeu ao ler abrange de {card}: {detalhe}",
+        )
+    try:
+        dados = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return dados if isinstance(dados, dict) else None
+
+
+def _normalizar_lista_abrange(bruto: Any) -> tuple[str, ...] | None:
+    if bruto is None or isinstance(bruto, (str, bytes)):
+        return None
+    itens = tuple(str(c).strip() for c in bruto if str(c).strip())
+    return itens or None
+
+
+def _ler_abrange_da_story(
+    card: str,
+    ambiente: AmbienteVerificacao,
+    *,
+    prazo_s: float,
+) -> tuple[str, ...] | None:
+    """Lê a ligação `abrange` da story (ou da story pai quando `card` é task) para a guarda da subida."""
+    ident = (card or "").strip()
+    if not ident:
+        return None
+    if ambiente.rastreador is not None:
+        leitor_abrange = getattr(ambiente.rastreador, "ler_abrange", None)
+        if callable(leitor_abrange):
+            return _normalizar_lista_abrange(leitor_abrange(ident))
+        return None
+    dados = _consultar_abrange_via_verbo(ident, prazo_s)
+    if not dados:
+        return None
+    comps = _normalizar_lista_abrange(dados.get("componentes"))
+    if comps:
+        return comps
+    if dados.get("nivel") == 3 and dados.get("pai") is not None:
+        dados_pai = _consultar_abrange_via_verbo(str(dados["pai"]), prazo_s)
+        if dados_pai:
+            return _normalizar_lista_abrange(dados_pai.get("componentes"))
+    return None
+
+
 def executar_suite_repositorio(
     regua_casada: ReguaCasada,
     alvos: Sequence[AlvoVerificado],
@@ -607,11 +676,17 @@ def executar_suite_repositorio(
                 else _LeitorSubidaBanco(prazo_s=min(30.0, max(1.0, opcoes.prazo_s)))
             )
             arquivos_mudados = _arquivos_mudados_repositorio(alvo, raiz)
+            abrange_story = _ler_abrange_da_story(
+                alvo.card,
+                ambiente,
+                prazo_s=opcoes.prazo_s,
+            )
             laudo = julgar_guarda_subida(
                 raiz,
                 alvo=alvo.chave,
                 sha=sha or alvo.versao,
                 arquivos_mudados=arquivos_mudados,
+                abrange=abrange_story,
                 leitor=leitor_subida,
                 opcoes=opcoes,
                 paciencia_s=paciencia_efetiva,

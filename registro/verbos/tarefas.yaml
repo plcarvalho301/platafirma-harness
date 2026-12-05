@@ -583,6 +583,26 @@ operacoes:
         resumo: emite a resposta bruta da API em JSON
     exemplo: "tarefas aceite ler 4616"
 
+  - nome: abrange
+    ato_catalogo: escrever
+    escrita: true
+    resumo: lê, declara ou altera os componentes da ligação abrange de uma story
+    uso:
+      - "tarefas abrange <story> [--json]"
+      - "tarefas abrange <story> <componente>... [--substituir] [--json]"
+      - "tarefas abrange <story> --retirar <componente> [--json]"
+      - "tarefas abrange <story> --limpar [--json]"
+    flags:
+      - flag: "--substituir"
+        resumo: substitui a lista atual de componentes pela lista informada
+      - flag: "--retirar <componente>"
+        resumo: remove um componente declarado da ligação abrange da story
+      - flag: "--limpar"
+        resumo: remove todos os componentes declarados em abrange da story
+      - flag: "--json"
+        resumo: emite a resposta bruta da API em JSON
+    exemplo: "tarefas abrange 4711 componente:verificador"
+
   - nome: espera-dono
     ato_catalogo: ler
     escrita: false

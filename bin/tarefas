@@ -3,7 +3,7 @@
 # capacidade: tarefas
 # dono: gestao-estrategica
 # use para: SEMPRE que o assunto for card, épico, feature, story, incidente ou débito técnico; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
-# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, espera-dono (leitura, trabalho)
+# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono (leitura, trabalho)
 # mecanismo: espera-dono=casca
 #
 # Texto do controle. Todo ato cai na face Entrega.
@@ -37,6 +37,7 @@
 # face: carteira=Entrega
 # face: inventario=Entrega
 # face: aceite=Entrega
+# face: abrange=Entrega
 # rotulo: listar=Listar card aberto
 # rotulo: listar-tudo=Listar card do funil, parado inclusive
 # rotulo: ler=Abrir card
@@ -62,6 +63,7 @@
 # rotulo: carteira=Ler carteira
 # rotulo: inventario=Administrar inventário de feature
 # rotulo: aceite=Conferir aceite de card
+# rotulo: abrange=Declarar abrangência da story
 # volta: listar=sim — só lê
 # volta: listar-tudo=sim — só lê
 # volta: ler=sim — só lê
@@ -87,6 +89,7 @@
 # volta: carteira=sim — só lê
 # volta: inventario=nao
 # volta: aceite=nao
+# volta: abrange=sim — tarefas abrange <story> --retirar <componente>
 # Backend: `platafirma-rastreador` (API própria).
 #
 # Loopback, e não a rota pública: `tarefas.platafirma.org` serve a superfície HUMANA
@@ -3869,7 +3872,9 @@ _inventario_na_leitura() { # <json do card>: contagens na feature; regras e docu
     1) printf '%s' "$j" | jq -r '(.inventario.linha // empty) | "\n" + .' ;;
     2) printf '%s' "$j" | jq -r "$JQ_INV"'
          (.inventario // {}) as $i
-         | (if (($i.regras // []) | length) > 0
+         | (if ((.abrange // []) | length) > 0
+            then "", "abrange:", (.abrange[] | "  - \(.)") else empty end),
+           (if (($i.regras // []) | length) > 0
             then "", "regras que esta story cumpre:", ($i.regras[] | regra) else empty end),
            (if (($i.documentos // []) | length) > 0
             then "", "produtos documentais que esta story muda:", ($i.documentos[] | documento) else empty end)' ;;
@@ -4215,6 +4220,90 @@ aceite() {
   esac
 }
 
+_abrange_uso() {
+  local cod="${1:-2}"
+  cat >&2 <<'FIM'
+uso:
+  tarefas abrange <story> [--json]
+  tarefas abrange <story> <componente>... [--substituir] [--json]
+  tarefas abrange <story> --retirar <componente> [--json]
+  tarefas abrange <story> --limpar [--json]
+FIM
+  exit "$cod"
+}
+
+abrange() {
+  local id="" substituir=0 limpar=0 retirar="" json=0
+  local -a comps=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help|--ajuda) _abrange_uso 0 ;;
+      --substituir)      substituir=1; shift ;;
+      --limpar)          limpar=1; shift ;;
+      --retirar)
+        [ $# -ge 2 ] || { echo "tarefas abrange: --retirar pede o componente" >&2; exit 2; }
+        retirar="$2"; shift 2
+        ;;
+      --json)            json=1; shift ;;
+      -*)                echo "tarefas abrange: opção desconhecida: '$1'" >&2; exit 2 ;;
+      *)
+        if [ -z "$id" ]; then
+          id=$(so_id "$1")
+          [ -n "$id" ] || { echo "tarefas abrange: story inválida: '$1'" >&2; exit 2; }
+        else
+          comps+=("$1")
+        fi
+        shift
+        ;;
+    esac
+  done
+  [ -n "$id" ] || _abrange_uso 2
+
+  if [ -n "$retirar" ] && { [ "${#comps[@]}" -gt 0 ] || [ "$substituir" -eq 1 ] || [ "$limpar" -eq 1 ]; }; then
+    echo "tarefas abrange: --retirar não combina com componentes posicionais, --substituir nem --limpar" >&2
+    exit 2
+  fi
+  if [ "$limpar" -eq 1 ] && { [ "${#comps[@]}" -gt 0 ] || [ "$substituir" -eq 1 ]; }; then
+    echo "tarefas abrange: --limpar não combina com componentes posicionais nem --substituir" >&2
+    exit 2
+  fi
+
+  local j
+  if [ -n "$retirar" ]; then
+    local comp_enc
+    comp_enc=$(jq -rn --arg v "$retirar" '$v|@uri')
+    j=$(busca DELETE "/itens/$id/abrange/$comp_enc") || exit $?
+    if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
+    printf '%s' "$j" | jq -r '"removido: \(.removido)", (if (.componentes | length) == 0 then "(nenhum componente em abrange)" else (.componentes[] | "  - \(.)") end)'
+    return 0
+  fi
+
+  if [ "$limpar" -eq 1 ]; then
+    j=$(envia PUT "/itens/$id/abrange" <<<'{"componentes":[],"substituir":true}') || exit $?
+    if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
+    printf '%s' "$j" | jq -r '"abrange limpo (removidos: \((.removidos // []) | length))"'
+    return 0
+  fi
+
+  if [ "${#comps[@]}" -eq 0 ]; then
+    if [ "$substituir" -eq 1 ]; then
+      echo "tarefas abrange: --substituir exige ao menos um componente (ou use --limpar)" >&2
+      exit 2
+    fi
+    j=$(busca GET "/itens/$id/abrange") || exit $?
+    if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
+    printf '%s' "$j" | jq -r 'if ((.componentes // []) | length) == 0 then "(nenhum componente em abrange)" else (.componentes[]) end'
+    return 0
+  fi
+
+  local corpo metodo=POST
+  [ "$substituir" -eq 1 ] && metodo=PUT
+  corpo=$(printf '%s\n' "${comps[@]}" | jq -Rsc --argjson sub "$([ "$substituir" -eq 1 ] && echo true || echo false)" 'split("\n") | map(select(length > 0)) | {componentes: ., substituir: $sub}')
+  j=$(envia "$metodo" "/itens/$id/abrange" <<<"$corpo") || exit $?
+  if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
+  printf '%s' "$j" | jq -r '"abrange (#\(.item)):", (.componentes[] | "  - \(.)")'
+}
+
 verificar() {
   local aqui py
   aqui="$(dirname "$(readlink -f "$0")")"
@@ -4243,6 +4332,7 @@ case "$cmd" in
   listar|listar-tudo|ler|ver|comentarios|carteira|espera-dono) _SO_FUNIL=1 ;;
   insumo) case "${1:-}" in listar|ler) _SO_FUNIL=1 ;; esac ;;
   aceite) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
+  abrange) if [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "${2:-}" = "--json" ]; }; then _SO_FUNIL=1; fi ;;
   sub) if [ $# -eq 1 ] && [ "${1:-}" != "--sem-pai" ]; then _SO_FUNIL=1; fi ;;
   api|api-corpo) _m="${1:-}"; if [ "${_m^^}" = GET ]; then _SO_FUNIL=1; fi ;;
 esac
@@ -4269,6 +4359,7 @@ case "$cmd" in
   carteira)    carteira "$@" ;;
   inventario)  inventario "$@" ;;
   aceite)      aceite "$@" ;;
+  abrange)     abrange "$@" ;;
   espera-dono) espera_dono "$@" ;;
   modelo)      modelo "${1:-}" "${2:-}" ;;
   estados)     estados ;;
