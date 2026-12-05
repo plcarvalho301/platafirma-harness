@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Protocol
 
 VERSAO_CONTRATO = 1
@@ -15,8 +16,12 @@ SERVICO_OLARIA = "olaria:olaria"
 CHAVE_GABARITO_ONTOLOGIA = "gabarito:framework-da-ontologia"
 SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
 SERVICO_OPS = "servico:harness:ops"
+SERVICO_SEG = "servico:harness:seguranca"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
 REGUA_DECLARADO = "gabarito:declarado"
+REGUA_ALCANCE = "gabarito:alcance"
+REGUA_PDP = "gabarito:pdp"
+REGUA_SESSAO_ORFA = "gabarito:sessao-orfa"
 
 FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite"})
 REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:sincronizacao", "suite:subida"})
@@ -37,6 +42,32 @@ CLASSES_PRODUCAO_COLECAO_OPS = frozenset(
     }
 )
 CLASSES_PRODUCAO_OPS = CLASSES_PRODUCAO_COLECAO_OPS | frozenset({"stack", "release"})
+CLASSES_PRODUCAO_COLECAO_SEG = frozenset(
+    {
+        "pdp",
+        "sessao-orfa",
+        "politica",
+        "identidade",
+        "isolacao",
+        "segredo",
+    }
+)
+CLASSES_PRODUCAO_SEG = CLASSES_PRODUCAO_COLECAO_SEG | frozenset({"alcance", "casco"})
+CLASSES_PRODUCAO_SEG_DECLARADO = frozenset(
+    {"politica", "identidade", "casco", "isolacao", "segredo"}
+)
+REGUAS_PADRAO_SEG: Mapping[str, str] = MappingProxyType(
+    {
+        "alcance": REGUA_ALCANCE,
+        "pdp": REGUA_PDP,
+        "sessao-orfa": REGUA_SESSAO_ORFA,
+        "politica": REGUA_DECLARADO,
+        "identidade": REGUA_DECLARADO,
+        "casco": REGUA_DECLARADO,
+        "isolacao": REGUA_DECLARADO,
+        "segredo": REGUA_DECLARADO,
+    }
+)
 SLUGS_LINT_DETECTORES_EXTRA = frozenset(
     {
         "fossil",

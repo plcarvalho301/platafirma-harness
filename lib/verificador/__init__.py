@@ -54,6 +54,7 @@ from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
     CLASSES_PRODUCAO_HOST,
     CLASSES_PRODUCAO_OPS,
+    CLASSES_PRODUCAO_SEG,
     REGUA_DECLARADO,
     SERVICO_OLARIA,
     VERSAO_CONTRATO,
@@ -103,6 +104,11 @@ def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
             and pedido.verbo == "ops"
             and pedido.substrato in (None, "instancia")
             and classe_alvo in CLASSES_PRODUCAO_OPS
+        )
+        or (
+            pedido.verbo == "seg"
+            and pedido.substrato in (None, "instancia")
+            and classe_alvo in CLASSES_PRODUCAO_SEG
         )
     )
 
