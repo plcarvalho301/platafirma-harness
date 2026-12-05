@@ -597,8 +597,8 @@ class _LeitorRastreadorReal:
             dados = {"_inexistente": True}
             self._cache[chave_cache] = dados
             return dados
-        item_id = resolvido["id"]
-        dados_item = self._get_json(f"/itens/{item_id}")
+        item_ref = urllib.parse.quote(str(resolvido.get("chave") or resolvido["id"]), safe="")
+        dados_item = self._get_json(f"/itens/{item_ref}")
         dados = dados_item if dados_item is not None else {"_inexistente": True}
         self._cache[chave_cache] = dados
         return dados

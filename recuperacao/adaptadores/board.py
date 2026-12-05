@@ -185,10 +185,11 @@ class AdaptadorBoard(Adaptador):
 
     def _item(self, linha: dict, carimbo_global: str) -> Item:
         item_id = linha["id"]
+        item_ref = linha.get("chave") or item_id
         proc = Procedencia(
             fonte=Fonte.BOARD,
             chave=f"item:{item_id}",
-            versao=self._versao(item_id, carimbo_global),
+            versao=self._versao(item_ref, carimbo_global),
         )
         return Item(procedencia=proc, ref=self._ref(linha))
 

@@ -476,7 +476,7 @@ _funil_termos() {
 _funil_recusa() { # _funil_recusa <json do card>
   local msg
   msg=$(printf '%s' "$1" | jq -r '
-    "card \(.id // "?") é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por analise (receita card-terminal)"' 2>/dev/null)
+    "card \(.rotulo // .chave // .id // "?") é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por analise (receita card-terminal)"' 2>/dev/null)
   [ -n "$msg" ] || msg="card é terminal; leia por analise (receita card-terminal)"
   printf '%s\n' "$msg" >&2
   return 2
@@ -485,7 +485,7 @@ _funil_recusa() { # _funil_recusa <json do card>
 # O card pedido é terminal? Recusa. $1 é o JSON do detalhe.
 _funil_confere() {
   local j="$1" t; t=$(_funil_termos)
-  local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then .id else empty end' 2>/dev/null || true)
+  local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then (.rotulo // .chave // .id) else empty end' 2>/dev/null || true)
   if [ -n "$englobante" ]; then
     local orig; orig=$(printf '%s' "$j" | jq -r '.resolvido_de')
     printf 'card %s é terminal (englobada em #%s); leia por analise (receita card-terminal)\n' "$orig" "$englobante" >&2
@@ -506,13 +506,15 @@ _funil_podar() {
   # Card citado sem estado na resposta: confere pelo detalhe dele.
   local sem_estado
   sem_estado=$(printf '%s' "$corpo" | jq -r --argjson mf "$mf" "$JQ_FUNIL"'
-    [sem_inventario | sem_filhas($mf) | .. | objects | select(ehcard and ((((.item // null) | type) == "number") or (temestado | not))) | card_id] | unique | .[]' 2>/dev/null || true)
-  for i in $sem_estado; do
-    ji=$(_exec_curl_cru GET "/itens/$i" 2>/dev/null) || continue
+    [sem_inventario | sem_filhas($mf) | .. | objects | select(ehcard and ((((.item // null) | type) == "number") or (temestado | not))) | (.chave // (card_id | tostring)) + "\t" + (card_id | tostring)] | unique | .[]' 2>/dev/null || true)
+  local ref_c id_c
+  while IFS=$'\t' read -r ref_c id_c; do
+    [ -n "$ref_c" ] || continue
+    ji=$(_exec_curl_cru GET "/itens/$(_url_enc "$ref_c")" 2>/dev/null) || continue
     if printf '%s' "$ji" | jq -e --argjson t "$t" "$JQ_FUNIL"'(.resolvido_de // null) != null or fora($t; [])' >/dev/null 2>&1; then
-      ids=$(jq -c --argjson n "$i" '. + [$n]' <<<"$ids")
+      ids=$(jq -c --arg n "$id_c" '. + [($n | tonumber? // $n)]' <<<"$ids")
     fi
-  done
+  done <<<"$sem_estado"
   printf '%s' "$corpo" | jq -c --argjson t "$t" --argjson ids "$ids" --argjson mf "$mf" "$JQ_FUNIL"'podar_card($t; $ids; $mf) | recontar'
 }
 
@@ -531,7 +533,7 @@ _exec_curl() { # _exec_curl MÉTODO /caminho [corpo_em_stdin=0|1]
   esac
   # Os termos se leem ANTES da rota pedida, e a rota pedida é a última chamada do caminho comum.
   _funil_termos >/dev/null
-  if [[ "$rota" =~ ^/itens/([0-9]+)/ ]]; then
+  if [[ "$rota" =~ ^/itens/([^/]+)/ ]] && [ "${BASH_REMATCH[1]}" != "chave" ]; then
     local jc; jc=$(_exec_curl_cru GET "/itens/${BASH_REMATCH[1]}") || return 1
     _funil_confere "$jc" || return $?
   fi
@@ -982,16 +984,18 @@ _resolver_ref() {
       fi
       local lj; lj=$(_exec_curl GET "$(_apipath "/itens?nivel=3")" 0 2>/dev/null || true)
       if [ -n "$lj" ]; then
-        id_res=$(printf '%s' "$lj" | jq -r --arg tn "$tn" --arg q "$QUEM" '
+        local obj_res
+        obj_res=$(printf '%s' "$lj" | jq -c --arg tn "$tn" --arg q "$QUEM" '
           [(.itens // [])[] | select((.chave // "") | test("(^|\\.)[0-9]+\\.t" + $tn + "$"))] as $all
           | (if ($q != "") then [$all[] | select(.executor == $q or .cadeira == $q)] else [] end) as $por_q
           | (if ($por_q | length) > 0 then $por_q else $all end) as $cand
           | [$cand[] | select([(.ancestrais // [])[]? | select(.nivel == 2 and (.estado == "em-execucao" or .estado == "em-refinamento-tecnico"))] | length > 0)] as $ativos
           | (if ($ativos | length) > 0 then $ativos else $cand end)
-          | sort_by(.ultimo_movimento // .criado_em // "", .id) | last | .id // empty
+          | sort_by(.ultimo_movimento // .criado_em // "", .id) | last
+          | if . != null and .id != null then {id: .id, chave: .chave, rotulo: .rotulo, origem: "item"} else empty end
         ' 2>/dev/null || true)
-        if [ -n "$id_res" ]; then
-          printf '{"id":%s,"origem":"item"}' "$id_res"
+        if [ -n "$obj_res" ]; then
+          printf '%s' "$obj_res"
           return 0
         fi
       fi
@@ -1005,18 +1009,46 @@ _resolver_ref() {
 }
 
 so_id() {
-  local r origem id_res aviso rot_b
+  local r origem chave_res aviso rot_b
   r=$(_resolver_ref "$1") || return $?
   aviso=$(_aviso_troca_antigo "$r")
   [ -n "$aviso" ] && printf '%s\n' "$aviso" >&2
   origem=$(printf '%s' "$r" | jq -r '.origem // "item"')
-  id_res=$(printf '%s' "$r" | jq -r '.id // empty')
-  if [ "$origem" = "balde" ] || [ -z "$id_res" ]; then
+  chave_res=$(printf '%s' "$r" | jq -r '.chave // empty')
+  if [ "$origem" = "balde" ] || [ -z "$chave_res" ]; then
     rot_b=$(printf '%s' "$r" | jq -r '.rotulo // .chave // empty')
     printf 'item %s é entrega pequena no balde (%s), não é card em item — use tarefas dt ler/matar/restack/raio\n' "$1" "${rot_b:-balde}" >&2
     return 1
   fi
-  printf '%s' "$id_res"
+  printf '%s' "$chave_res"
+}
+
+# Referência canônica curta aceita em comandos do CLI (ex.: `2026.4748` → `4748`, `2026.1675.dt` → `dt-1675`,
+# `2026.4748.t1` → `4748.t1`; fora do ano corrente mantém a chave completa).
+_ref_comando() {
+  local chave="$1" ano_atual
+  ano_atual=$(TZ=America/Sao_Paulo date +%Y)
+  if [[ "$chave" =~ ^([0-9]{4})\.([0-9]+)$ ]]; then
+    if [ "${BASH_REMATCH[1]}" = "$ano_atual" ]; then
+      printf '%s' "$((10#${BASH_REMATCH[2]}))"
+    else
+      printf '%s' "$chave"
+    fi
+  elif [[ "$chave" =~ ^([0-9]{4})\.([0-9]+)\.(dt|achado|desvio)$ ]]; then
+    if [ "${BASH_REMATCH[1]}" = "$ano_atual" ]; then
+      printf 'dt-%s' "${BASH_REMATCH[2]}"
+    else
+      printf '%s' "$chave"
+    fi
+  elif [[ "$chave" =~ ^([0-9]{4})\.([0-9]+)\.(t[0-9]+)$ ]]; then
+    if [ "${BASH_REMATCH[1]}" = "$ano_atual" ]; then
+      printf '%s.%s' "$((10#${BASH_REMATCH[2]}))" "${BASH_REMATCH[3]}"
+    else
+      printf '%s' "$chave"
+    fi
+  else
+    printf '%s' "$chave"
+  fi
 }
 
 # O NOME QUE SE EXIBE DA TASK É SÓ `t<n>`: a task é sempre
@@ -1152,7 +1184,7 @@ ler() {
       | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
     return 0
   fi
-  id=$(printf '%s' "$res" | jq -r '.id')
+  id=$(printf '%s' "$res" | jq -r '.chave // .id')
   # UMA LEITURA SERVE A TUDO: o detalhe do item já traz o vínculo (`bloqueia`,
   # `bloqueado_por`, #3523) e, quando o item tem filha, `filhas` em ordem de dependência. Antes as
   # filhas vinham de uma segunda chamada que puxava o board inteiro e peneirava por pai.
@@ -1449,7 +1481,7 @@ criar() {
       + (if $cl == "incidente" then {} else {nivel:$n} end)
       + (if $tem_d == 1 then {descricao:$d} else {} end)
       + (if $c == "" then {} else {cadeira:$c} end)
-      + (if $p == "" then {} else {pai:($p|tonumber)} end)
+      + (if $p == "" then {} else {pai:$p} end)
       + (if $o == "" then {} else {tipo_demanda:$o} end)
       + (if $x == "" then {} else {executor:$x} end)
       + (if $cx == "" then {} else {complexidade:$cx} end)
@@ -1959,6 +1991,7 @@ comentarios() {
     esac
   done
   [ -n "$id" ] || { echo "$uso" >&2; exit 2; }
+  local ref_cmd; ref_cmd=$(_ref_comando "$id")
   if [ "${#leitura_args[@]}" -gt 0 ]; then
     PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas comentarios" "${leitura_args[@]}" || exit $?
   fi
@@ -2002,7 +2035,7 @@ comentarios() {
             visitado["$fid"]=1
             fila+=("$fid")
           fi
-        done < <(printf '%s' "$item_j" | jq -r '.filhas[]?.id // empty')
+        done < <(printf '%s' "$item_j" | jq -r '.filhas[]?.chave // .filhas[]?.id // empty')
       else
         card_rot=$(rotulo_de "$cid")
       fi
@@ -2077,7 +2110,7 @@ else:
     else
       saida=$(printf '%s' "$acumulado" | jq -r \
         --argjson paginar "$paginar" --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" \
-        --arg id "$id" --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" \
+        --arg id "$ref_cmd" --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" \
         --argjson ins_n "$total_insumos_omitidos" '
         . as $sel
         | ($sel | length) as $tot
@@ -2156,7 +2189,7 @@ else:
         --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
         --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" --arg busca "$busca_termo" \
         --argjson paginar "$paginar" --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" \
-        --arg id "$id" "
+        --arg id "$ref_cmd" "
         .comentarios as \$todos
         | ([\$todos[] | select(((.tipo // \"\") | ascii_downcase) == \"insumo\")] | length) as \$ins_n
         | (\$todos
@@ -2255,7 +2288,7 @@ insumo_criar() {
   }
   local payload saida status body
   payload=$(jq -n --arg v "$vira" --arg t "$titulo" --arg c "$desc" --arg tid "$task_id" \
-    '{vira: $v, titulo: $t, corpo: $c} + (if $tid != "" then {integrado_task_id: ($tid | tonumber)} else {} end)')
+    '{vira: $v, titulo: $t, corpo: $c} + (if $tid != "" then {integrado_task_id: $tid} else {} end)')
   saida=$(_insumo_req POST "/itens/$card/insumos" "$payload")
   status="${saida##*$'\n'}"
   body="${saida%$'\n'*}"
@@ -2311,7 +2344,7 @@ insumo_editar() {
      + (if $tv then {vira: $v} else {} end)
      + (if $tt then {titulo: $t} else {} end)
      + (if $td then {corpo: $c} else {} end)
-     + (if $tk then {integrado_task_id: (if $st then null else ($tid | tonumber) end)} else {} end)')
+     + (if $tk then {integrado_task_id: (if $st then null else $tid end)} else {} end)')
   saida=$(_insumo_req PATCH "/itens/$card/insumos/$iid" "$payload")
   status="${saida##*$'\n'}"
   body="${saida%$'\n'*}"
@@ -2435,7 +2468,7 @@ insumo_integrar() {
   [ -n "$em" ] || { echo "erro: tarefas insumo integrar exige --em \"<destino>\"" >&2; exit 2; }
   local payload saida status body
   payload=$(jq -n --arg em "$em" --arg tid "$task_id" \
-    '{integrado_em: $em} + (if $tid != "" then {integrado_task_id: ($tid | tonumber)} else {} end)')
+    '{integrado_em: $em} + (if $tid != "" then {integrado_task_id: $tid} else {} end)')
   saida=$(_insumo_req POST "/itens/$card/insumos/$iid/integrar" "$payload")
   status="${saida##*$'\n'}"
   body="${saida%$'\n'*}"
@@ -2663,7 +2696,7 @@ mover() {
          || printf '%s' "$antes_item" | jq -e --argjson t "$term_dest" '(.estado // "") as $e | ($t | index($e)) != null' >/dev/null 2>&1; then
         ja_era_terminal=1
       else
-        local pai_antes; pai_antes=$(printf '%s' "$antes_item" | jq -r '.pai // empty' 2>/dev/null)
+        local pai_antes; pai_antes=$(printf '%s' "$antes_item" | jq -r '.pai_chave // (.ancestrais[-1]?.chave) // empty' 2>/dev/null)
         if [ -n "$pai_antes" ]; then
           local antes_pai; antes_pai=$(busca GET "/itens/$pai_antes" 2>/dev/null) || antes_pai=""
           if [ "$(printf '%s' "$antes_pai" | jq -r '.estado_derivado // ""' 2>/dev/null)" = "em-homologacao" ]; then
@@ -2676,7 +2709,7 @@ mover() {
   local resp; resp=$(jq -n --arg e "$destino" --arg m "$motivo" --arg g "$elo" --arg d "$decisao" \
      '{estado:$e}
       + (if $m == "" then {} else {motivo:$m} end)
-      + (if $g == "" then {} else {englobado_em:($g|tonumber)} end)
+      + (if $g == "" then {} else {englobado_em:$g} end)
       + (if $d == "" then {} else {decisao:($d|tonumber)} end)' \
     | envia PATCH "/itens/$id$q") || return 1
   # #4250: a filha movida junto é task quando o item é story, e a API a devolve só com o id; o
@@ -2717,7 +2750,7 @@ mover() {
   fi
   # Tem pai → o relato precisa do pai. Sai sempre, em qualquer destino: a story
   # que entra em `em-execucao` também tem de saber quantas irmãs faltam.
-  local pai; pai=$(printf '%s' "$resp" | jq -r '.pai // empty')
+  local pai; pai=$(printf '%s' "$resp" | jq -r '.pai_chave // (.ancestrais[-1]?.chave) // empty')
   [ -n "$pai" ] && pai_e_irmas "$pai"
   # PONTEIRO DO PROCESSO DO ESTÁGIO: só aqui, no caminho de sucesso, depois do pai e das
   # irmãs; a recusa já saiu em `envia` e nunca chega a esta linha. Nível e estado vêm do retorno do PATCH,
@@ -2734,10 +2767,11 @@ mover() {
     avisa_dona "$pai" "$id"
   fi
   # Story #4342: o próprio ato grava escopo_atual na lousa por HSET atômico.
-  if [ -n "${PF_SESSAO:-}" ] && [[ "$id" =~ ^[0-9]+$ ]]; then
+  local escopo_ref; escopo_ref=$(_ref_comando "$id")
+  if [ -n "${PF_SESSAO:-}" ] && [ -n "$escopo_ref" ]; then
     local lousa_py
     lousa_py="$(dirname "$(readlink -f "$0")")/../lib/cliente_io/lousa.py"
-    [ -f "$lousa_py" ] && python3 "$lousa_py" gravar-sessao escopo_atual "card:${id}" >/dev/null 2>&1 || true
+    [ -f "$lousa_py" ] && python3 "$lousa_py" gravar-sessao escopo_atual "card:${escopo_ref}" >/dev/null 2>&1 || true
   fi
   return 0
 }
@@ -2762,9 +2796,10 @@ avisa_dona() {
   [ -n "$dona" ] && [ "$dona" != "gestao-estrategica" ] && destinos="$destinos $dona"
   local fila_bin="${PF_FILA_BIN:-$(dirname "$(readlink -f "$0")")/fila}"
   local d out
+  local rot_pai; rot_pai=$(_ref_comando "$pai")
   for d in $destinos; do
     if [ "$d" = "$eu" ]; then
-      printf '  pai #%s em em-homologacao: a conferência é sua — rode o `Sai quando:`, leia com `tarefas aceite ler #%s` e grave os vereditos com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, e leve a linha ENTREGA: ao dono\n' "$pai" "$pai" "$pai"
+      printf '  pai #%s em em-homologacao: a conferência é sua — rode o `Sai quando:`, leia com `tarefas aceite ler #%s` e grave os vereditos com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, e leve a linha ENTREGA: ao dono\n' "$rot_pai" "$rot_pai" "$rot_pai"
       continue
     fi
     if [ ! -x "$fila_bin" ]; then
@@ -2932,7 +2967,7 @@ subtarefa() {
     return 0
   fi
   local filho; filho=$(so_id "$a2")
-  jq -n --argjson p "$id" '{pai:$p}' | envia PATCH "/itens/$filho" >/dev/null
+  jq -n --arg p "$id" '{pai:$p}' | envia PATCH "/itens/$filho" >/dev/null
   echo "item $(rotulo_de "$filho" n) agora é filho de $(rotulo_de "$id" n)"
 }
 
@@ -3605,12 +3640,11 @@ ordenar() {
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
-  case "$id" in ''|*[!0-9]*) lado="" ;; esac
-  case "$ref" in ''|*[!0-9]*) lado="" ;; esac
+  [ -n "$id" ] && [ -n "$ref" ] || lado=""
   [ -n "$lado" ] || { echo "uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>" >&2; exit 2; }
   local rot_ref
   rot_ref=$(rotulo_de "$ref")
-  jq -n --arg l "$lado" --argjson r "$ref" '{($l): $r}' \
+  jq -n --arg l "$lado" --arg r "$ref" '{($l): $r}' \
     | envia POST "/itens/$id/posto" \
     | jq -r --arg l "$lado" --arg r "$rot_ref" "$JQ_ROT"'
         "item \(rotn) ficou \(if $l == "antes_de" then "antes" else "depois" end) de \($r) (posto \(.posto)): \(.titulo)"'
@@ -3640,16 +3674,16 @@ bloquear() { # bloquear <bloqueador> <bloqueado>
   local a b
   a=$(so_id "${1:?uso: tarefas bloquear <a> <b> — <a> bloqueia <b>}")
   b=$(so_id "${2:?uso: tarefas bloquear <a> <b> — <a> bloqueia <b>}")
-  case "$a$b" in ''|*[!0-9]*) echo "uso: tarefas bloquear <a> <b> — <a> bloqueia <b>" >&2; exit 2 ;; esac
+  [ -n "$a" ] && [ -n "$b" ] || { echo "uso: tarefas bloquear <a> <b> — <a> bloqueia <b>" >&2; exit 2; }
   local ctx; ctx=$(_vinculos_contexto "$a" "$b")
-  jq -n --argjson b "$b" '{bloqueado:$b}' | envia POST "/itens/$a/bloqueia" | _vinculos_texto "${ctx%%$'\t'*}" "${ctx#*$'\t'}"
+  jq -n --arg b "$b" '{bloqueado:$b}' | envia POST "/itens/$a/bloqueia" | _vinculos_texto "${ctx%%$'\t'*}" "${ctx#*$'\t'}"
 }
 
 desbloquear() { # desbloquear <bloqueador> <bloqueado>
   local a b
   a=$(so_id "${1:?uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"}")
   b=$(so_id "${2:?uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"}")
-  case "$a$b" in ''|*[!0-9]*) echo "uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"" >&2; exit 2 ;; esac
+  [ -n "$a" ] && [ -n "$b" ] || { echo "uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"" >&2; exit 2; }
   local ctx; ctx=$(_vinculos_contexto "$a" "$b")
   busca DELETE "/itens/$a/bloqueia/$b" | _vinculos_texto "${ctx%%$'\t'*}" "${ctx#*$'\t'}"
 }
@@ -3936,9 +3970,9 @@ inv_cortar() {
   printf '{}' | envia POST "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/cortar" | jq -r '"\(.chave) cortado"'
 }
 
-_inv_story() { # <story> → o número dela, ou sai 2
+_inv_story() { # <story> → a chave canônica dela, ou sai 2
   local story; story=$(so_id "${1:-}")
-  [[ "$story" =~ ^[0-9]+$ ]] || { echo "tarefas inventario: a story é o número dela: '${1:-}'" >&2; exit 2; }
+  [ -n "$story" ] || { echo "tarefas inventario: a story é o número ou chave dela: '${1:-}'" >&2; exit 2; }
   printf '%s' "$story"
 }
 
@@ -3947,7 +3981,7 @@ inv_ligar() {
   _inv_chave "$1"
   local story; story=$(_inv_story "$2")
   local rot_s; rot_s=$(rotulo_de "$story" n)
-  jq -cn --argjson s "$story" '{story: $s}' \
+  jq -cn --arg s "$story" '{story: $s}' \
     | envia POST "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories" \
     | jq -r --arg s "$rot_s" '"\(.chave) ligada à story \($s)"'
 }
