@@ -5,55 +5,54 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê release, arquivo servido, instância, telemetria, artefato de pipeline ou execução
+    resumo: lê release, instância, telemetria (host, cache e porta), fichário ou execução
     uso:
-      - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> [<caminho|prefixo>]> [--termo <padrao>] [--linhas <faixa>] [--json]"
-      - "ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>|imagens|pecas> [--json]"
-      - "ops ler telemetria <alvo|cache|eventos|dia|ate-acerto|tateio|casos|verbos|comportamento|turnos|abertura|tokens|fitas|documentos|investigar> [<args>...] [--json]"
-      - "ops ler telemetria log:<porta|teste|release-gate>/<arquivo> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--termo <txt>] [--json]"
+      - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> [<caminho>]> [--termo <p>] [--linhas <f>]"
+      - "ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>> [--json]"
+      - "ops ler telemetria <alvo|cache|verbos|dia|eventos|comportamento|turnos|investigar|...> [<args>...]"
       - "ops ler fichario <pipeline|automacao|job> <slug> [--json]"
       - "ops ler execucao <chave> [--json]"
     flags:
       - flag: "--termo <padrao>"
-        resumo: filtra ocorrências textuais na árvore segura da release (substitui release procurar)
+        resumo: filtra texto na árvore ou log
       - flag: "--literal"
-        resumo: trata --termo como texto literal em vez de expressão regular
+        resumo: trata --termo como literal
       - flag: "--ignore-case"
-        resumo: ignora maiúsculas e minúsculas no filtro --termo
+        resumo: ignora caixa no --termo
       - flag: "--linhas <faixa>"
-        resumo: fatia linhas da leitura de arquivo ou logs
+        resumo: fatia linhas de arquivo ou log
       - flag: "--offset <bytes>"
-        resumo: desloca o início da leitura em bytes
+        resumo: desloca leitura em bytes
       - flag: "--max-bytes <n>"
-        resumo: limita bytes devolvidos na leitura
+        resumo: limita bytes devolvidos
       - flag: "--inteiro"
-        resumo: lê o conteúdo completo até o teto
+        resumo: lê até o teto completo
       - flag: "--numerar"
-        resumo: prefixa cada linha com seu número
+        resumo: numera as linhas
       - flag: "--desde <data>"
-        resumo: início da janela de leitura em telemetria (AAAA-MM-DD)
+        resumo: início da janela (AAAA-MM-DD)
       - flag: "--ate <data>"
-        resumo: fim da janela de leitura em telemetria (AAAA-MM-DD)
+        resumo: fim da janela (AAAA-MM-DD)
       - flag: "--resumo"
-        resumo: emite resumo textual nos recortes de telemetria da porta
+        resumo: resumo textual de telemetria
       - flag: "--csv"
-        resumo: emite saída em CSV nos recortes de telemetria da porta
+        resumo: saída CSV de telemetria
       - flag: "--cadeira <slug>"
-        resumo: filtra telemetria da porta por cadeira
+        resumo: filtra por cadeira
       - flag: "--fonte <particao|bruto>"
-        resumo: escolhe a fonte dos recortes de telemetria da porta
+        resumo: fonte da telemetria
       - flag: "--por <chaves>"
-        resumo: agrupa telemetria da porta por dimensões
+        resumo: agrupa por dimensões
       - flag: "--latencia"
-        resumo: mede latência por verbo na partição
+        resumo: latência por verbo
       - flag: "--bytes"
-        resumo: mede bytes servidos por verbo na partição
+        resumo: bytes por verbo
       - flag: "--origem <nome>"
         resumo: filtra --bytes por origem
       - flag: "--incidente <id>"
-        resumo: incidente aberto exigido por ops ler telemetria investigar
+        resumo: incidente aberto em investigar
       - flag: "--json"
-        resumo: emite o resultado estruturado em JSON
+        resumo: saída em JSON
     subcomandos:
       - arvore-da-release
       - instancia
