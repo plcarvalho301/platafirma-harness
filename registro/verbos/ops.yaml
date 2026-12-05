@@ -85,17 +85,22 @@ operacoes:
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
-    resumo: verifica árvore, release ou instância contra régua explícita (herda leitura do ops)
+    resumo: verifica árvore, release ou instância de operação contra régua explícita ou declarado (herda leitura do ops)
     uso:
+      - "ops verificar instancia <servico|stack|release|verbo|skill|jobs|unit|procedencia|ferramental|dependencias|front>[:<slug>] [--regua gabarito:declarado] [--servido <blob>] [--avisos] [--json]"
       - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--json]"
-      - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--json]"
       - "ops verificar [instancia] <agenda|units|ambiente|ingress|automacao> [--json]"
+      - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--servido <blob>] [--avisos] [--json]"
     flags:
       - flag: "--regua <chave>"
         resumo: chave da régua de verificação (gabarito:<slug>, teste:<slug> ou suite:<sincronizacao|subida|regressivo>)
+      - flag: "--servido <blob>"
+        resumo: carimbo de blob servido para confrontar em ops verificar instancia skill:<nome>
+      - flag: "--avisos"
+        resumo: consulta avisos de segurança no OSV ao verificar instancia dependencias
       - flag: "--json"
         resumo: emite o veredito ou laudo estruturado em JSON
-    exemplo: "ops verificar repositorio:platafirma-harness --regua gabarito:antipadroes-de-codigo --json"
+    exemplo: "ops verificar instancia verbo --json"
 
   - nome: despachar
     ato_catalogo: despachar

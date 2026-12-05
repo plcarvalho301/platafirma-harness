@@ -26,15 +26,18 @@ instrucoes:
       "5": para
     volta: nenhuma
   - id: conferir-servicos
-    verbo: release
-    ato: conferir
+    verbo: ops
+    ato: verificar
     substrato: "repositorio:{familia}"
     args:
+      - instancia
       - servico
+      - --regua
+      - gabarito:declarado
     tempo_maximo: 30
     em_saida:
       "0": segue
-      "1": segue
+      "1": para
       "2": para
       "3": para
       "4": para

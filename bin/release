@@ -104,9 +104,52 @@ case "$cmd" in
     ops_variante_recusar_desativada release telas "ops listar instancia telas${*:+ $*}"
     ;;
   conferir)
-    # shellcheck disable=SC1091
-    . "$AQUI/_ops/_release_lib.sh"
-    ops_variante_executar_leitura release conferir "ops verificar" cmd_conferir "$@"
+    classe_conf=""
+    alvo_conf=""
+    pular_prox=0
+    for a in "$@"; do
+      if [ "$pular_prox" -eq 1 ]; then
+        pular_prox=0
+        continue
+      fi
+      case "$a" in
+        --servido)
+          pular_prox=1
+          ;;
+        -*)
+          ;;
+        *)
+          if [ -z "$classe_conf" ]; then
+            classe_conf="$a"
+          elif [ -z "$alvo_conf" ]; then
+            alvo_conf="$a"
+          fi
+          ;;
+      esac
+    done
+    case "$classe_conf" in
+      "")
+        ops_variante_recusar_desativada release conferir "ops verificar instancia servico"
+        ;;
+      servico|verbo|cabecalho|skill|jobs|unit|procedencia|ferramental|dependencias|front|escritor)
+        alvo_ops="$classe_conf"
+        case "$classe_conf" in
+          cabecalho) alvo_ops="verbo" ;;
+          escritor) alvo_ops="servico" ;;
+        esac
+        if [ -n "$alvo_conf" ] && [ "$classe_conf" != "escritor" ]; then
+          prox="ops verificar instancia ${alvo_ops}:${alvo_conf}"
+        else
+          prox="ops verificar instancia ${alvo_ops}"
+        fi
+        ops_variante_recusar_desativada release "conferir $classe_conf" "$prox"
+        ;;
+      *)
+        # shellcheck disable=SC1091
+        . "$AQUI/_ops/_release_lib.sh"
+        ops_variante_executar_leitura release conferir "ops verificar" cmd_conferir "$@"
+        ;;
+    esac
     ;;
   *)
     ajuda_recusar_ato release "$cmd"

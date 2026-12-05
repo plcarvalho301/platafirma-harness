@@ -14,11 +14,14 @@ tempo_maximo: 900
 cache_vereditos: nenhum
 instrucoes:
   - id: conferir-servico
-    verbo: release
-    ato: conferir
+    verbo: ops
+    ato: verificar
     substrato: "release:{repositorio}:{sha}"
     args:
+      - instancia
       - servico
+      - --regua
+      - gabarito:declarado
       - --json
     tempo_maximo: 600
     em_saida:
