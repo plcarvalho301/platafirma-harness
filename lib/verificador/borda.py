@@ -14,6 +14,7 @@ from cliente_io.recusa import Recusa
 
 from .tipos import (
     CLASSES_PRODUCAO_COLECAO_OPS,
+    CLASSES_PRODUCAO_COLECAO_SEG,
     CLASSES_PRODUCAO_HOST,
     FORMAS_VERIFICACAO,
     REGUA_DECLARADO,
@@ -67,7 +68,9 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
             cura="informe uma chave canônica <classe>:<slug>, nunca caminho de sistema de arquivos",
             proximo=f"{verbo} verificar <classe>:<slug> --regua <regua>",
         )
-    classes_colecao = CLASSES_PRODUCAO_COLECAO_OPS | CLASSES_PRODUCAO_HOST
+    classes_colecao = (
+        CLASSES_PRODUCAO_COLECAO_OPS | CLASSES_PRODUCAO_HOST | CLASSES_PRODUCAO_COLECAO_SEG
+    )
     if onde == "alvo" and limpo in classes_colecao:
         return f"{limpo}:*"
     if onde == "alvo" and limpo.endswith(":*") and limpo[:-2] in classes_colecao:
@@ -314,6 +317,7 @@ def converter_chamada(
         and ":" not in primeiro
         and primeiro not in CLASSES_PRODUCAO_HOST
         and primeiro not in CLASSES_PRODUCAO_COLECAO_OPS
+        and primeiro not in CLASSES_PRODUCAO_COLECAO_SEG
         and not _eh_caminho_solto(primeiro)
         and _RE_SUBSTRATO.fullmatch(primeiro)
     ):

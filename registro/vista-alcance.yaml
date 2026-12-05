@@ -270,6 +270,17 @@ verificar:
     - ferramental
     - dependencias
     - front
+  seg:
+    aceita: true
+    alcanca:
+    - alcance
+    - pdp
+    - sessao-orfa
+    - politica
+    - identidade
+    - casco
+    - isolacao
+    - segredo
 permitido:
   verbos:
     acervo: todos
