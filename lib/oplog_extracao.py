@@ -77,7 +77,7 @@ _MOTIVO_JWT = {"ExpiredSignatureError": "expirado", "InvalidAudienceError": "aud
                "ImmatureSignatureError": "outro", "InvalidAlgorithmError": "assinatura"}
 
 _VAZIO = (None, "", "-")
-_P_TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,60}")
+_P_TOOL = re.compile(r"[A-Za-z0-9_.:-][A-Za-z0-9_.: -]{0,59}")
 _P_ATO = re.compile(r"[A-Za-z0-9_.:+-]{1,60}")
 _P_NOME = re.compile(r"[a-z][a-z0-9_]{0,39}")                  # lavado, ledger
 _P_ID_CURTO = re.compile(r"[A-Za-z0-9_-]{1,40}")                  # lote_id
@@ -188,10 +188,18 @@ def _sem_nul(valor):
 
 # --- o tipo da linha ----------------------------------------------------------------------
 
-# Eventos de diagnóstico operacional / auditoria local da porta (platafirma-core/porta) sem `tool`,
+# Eventos de diagnóstico operacional / auditoria local da porta sem `tool`,
 # que ficam no bruto para auditoria local e não pertencem aos tipos da partição `log`.
 EVENTOS_FORA_DA_PARTICAO = frozenset(
-    {"pep_politica_carregada", "pep_vocabulario_divergente", "ficha_execucao_escrita"}
+    {
+        "pep_politica_carregada",
+        "pep_vocabulario_divergente",
+        "ficha_execucao_escrita",
+        "verbo_fora_do_contrato",
+        "recusa_proximo_fora_do_mapa",
+        "escolha_chapeu",
+        "transicao_processo",
+    }
 )
 # Forma legada gravada por `_emitir_ficha_escrita` entre 25 e 28/11 (#4441/#4480) sem `evento`;
 # os arquivos brutos fechados são imutáveis (`Sha256Divergente`), então o consumidor aceita ambas.
