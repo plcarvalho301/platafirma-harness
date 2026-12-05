@@ -1,11 +1,11 @@
 verbo: repo
-resumo: variante de transição do verbo dev (leituras avisam o sucessor; escritas saem 2 apontando dev ou ops)
+resumo: variante encerrada do verbo dev (leituras e escritas saem 2 apontando dev)
 
 operacoes:
   - nome: estado
     ato_catalogo: ler
     escrita: false
-    resumo: mostra ramo, revisão e estado de trabalho da bancada (prefira dev estado bancada)
+    resumo: mostra ramo, revisão e estado de trabalho da bancada (encerrado; use dev estado bancada)
     uso:
       - "repo estado [<repo>] [--json]"
     flags:
@@ -16,7 +16,7 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista arquivos rastreados na bancada (prefira dev listar bancada)
+    resumo: lista arquivos rastreados na bancada (encerrado; use dev listar bancada)
     uso:
       - "repo listar <repo> [<prefixo>] [--json]"
     flags:
@@ -27,7 +27,7 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê arquivo da bancada com fatiamento opcional (prefira dev ler bancada)
+    resumo: lê arquivo da bancada com fatiamento opcional (encerrado; use dev ler bancada)
     uso:
       - "repo ler <repo> <caminho> [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar]"
     flags:
@@ -46,7 +46,7 @@ operacoes:
   - nome: procurar
     ato_catalogo: ler
     escrita: false
-    resumo: busca expressão regular ou texto literal na bancada (prefira busca)
+    resumo: busca expressão regular ou texto literal na bancada (encerrado; use dev ler --termo)
     uso:
       - "repo procurar <repo> <termo> [<caminho>...] [--caminho <p>] [--termo <t>] [-i] [-F] [--json]"
     flags:
@@ -65,7 +65,7 @@ operacoes:
   - nome: historico
     ato_catalogo: ler
     escrita: false
-    resumo: mostra commits recentes da bancada ou de um caminho (prefira dev historico bancada)
+    resumo: mostra commits recentes da bancada ou de um caminho (encerrado; use dev historico bancada)
     uso:
       - "repo historico <repo> [<caminho>] [--n <N>] [--json]"
     flags:
@@ -78,7 +78,7 @@ operacoes:
   - nome: diff
     ato_catalogo: ler
     escrita: false
-    resumo: exibe o diff de trabalho ou staged da bancada (prefira dev diff bancada)
+    resumo: exibe o diff de trabalho ou staged da bancada (encerrado; use dev diff bancada)
     uso:
       - "repo diff <repo> [<caminho>] [--staged]"
     flags:
@@ -89,7 +89,7 @@ operacoes:
   - nome: hooks-listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista webhooks configurados no repositório no forge (prefira dev listar repositorio:<repo> webhook)
+    resumo: lista webhooks configurados nos repositórios no forge (encerrado; use dev listar webhook)
     uso:
       - "repo hooks-listar [<repo>|--todos] [--url <t>] [--json]"
     flags:
@@ -104,3 +104,11 @@ operacoes:
 exemplos:
   - "repo estado platafirma-harness@4499"
   - "repo ler platafirma-harness@4499 registro/verbos/dev.yaml --linhas 1-40"
+
+codigos:
+  - codigo: variante-desativada
+    classe_saida: erro
+    regra: "verbo:dev#variantes"
+    diagnostico: "A variante encerrada repo não executa mais {ato}; o ato já está servido no verbo dev."
+    cura: "Reenvie a chamada usando o comando correspondente no verbo dev."
+    proximo: "dev --help"
