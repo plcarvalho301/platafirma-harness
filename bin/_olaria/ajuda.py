@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A ajuda do verbo `ontologia` (cards #4214 e #4254; documento do verbo, referencias/instancias/verbo/ontologia.md).
+"""A ajuda do verbo `casa` (cards #4214, #4254 e #4766; documento do verbo, referencias/instancias/verbo/casa.md).
 
-Duas partes. A primeira é do verbo e não depende de nada: as doze formas da usage e os seis códigos de saída. A segunda vem do
+Duas partes. A primeira é do verbo e não depende de nada: as formas da usage e os seis códigos de saída. A segunda vem do
 serviço (GET /ajuda), que a monta do catálogo gravado: o envelope da mudança, os campos dos itens de catálogo e a lista das
-classes gravadas. Os campos da ficha de uma classe saem só quando a chamada nomeia a classe (`ontologia --help <classe>` ou
-`ontologia <ato> <classe> --help`), porque os campos de todas as classes juntos passam de 130 KB. Com o serviço fora ou a
+classes gravadas. Os campos da ficha de uma classe saem só quando a chamada nomeia a classe (`casa --help <classe>` ou
+`casa <ato> <classe> --help`), porque os campos de todas as classes juntos passam de 130 KB. Com o serviço fora ou a
 chave faltando, a primeira parte sai sozinha e sai 0: pedir ajuda nunca falha.
 """
 from __future__ import annotations
@@ -22,18 +22,19 @@ from ajuda.classes import texto_dos_campos
 from .saida import Saida
 
 USAGE = """\
-ontologia criar [<classe>] [<arquivo.yaml>] [--pedido <id>] [--json]
-ontologia trocar <classe> <chave> <versao> [<arquivo.yaml>] [--pedido <id>] [--json]
-ontologia trocar <arquivo.yaml> [--pedido <id>] [--json]
-ontologia recompor <classe> <versao> [<arquivo.yaml>] [--pedido <id>] [--json]
-ontologia ensaiar [<criar|trocar|recompor>] [<classe>] [<chave>] [<versao>] [<arquivo.yaml>] [--json]
-ontologia renomear <classe> <chave> <nova_chave> [--pedido <id>] [--json]
-ontologia apagar <classe> <chave> <motivo> [--com <classe> <chave>]... [--pedido <id>] [--json]
-ontologia transitar <classe> <chave> <estado> [--pedido <id>] [--json]
-ontologia nomes abrir <termo> <chave> <origem> [--pedido <id>] [--json]
-ontologia nomes encerrar <termo> <chave> [--pedido <id>] [--json]
-ontologia gerar [--json]
-ontologia --help\
+casa criar [<classe>] [<arquivo.yaml>] [--pedido <id>] [--json]
+casa trocar <classe> <chave> <versao> [<arquivo.yaml>] [--pedido <id>] [--json]
+casa trocar <arquivo.yaml> [--pedido <id>] [--json]
+casa recompor <classe> <versao> [<arquivo.yaml>] [--pedido <id>] [--json]
+casa ensaiar [<criar|trocar|recompor>] [<classe>] [<chave>] [<versao>] [<arquivo.yaml>] [--json]
+casa renomear <classe> <chave> <nova_chave> [--pedido <id>] [--json]
+casa apagar <classe> <chave> <motivo> [--com <classe> <chave>]... [--pedido <id>] [--json]
+casa transitar <classe> <chave> <estado> [--pedido <id>] [--json]
+casa nomes abrir <termo> <chave> <origem> [--pedido <id>] [--json]
+casa nomes encerrar <termo> <chave> [--pedido <id>] [--json]
+casa gerar [--json]
+casa verificar [<estrato:slug|capacidade:slug|classe>] [--json]
+casa --help\
 """
 
 USAGE_CASA = """\
@@ -57,27 +58,26 @@ SAIDAS = (
     (2, "uso: ato, flag ou chave fora da gramática (`gravar`, variante em escrita, falta de `<versao>`, `parte`, YAML ilegível)"),
     (3, "dependência: Olaria, banco ou raciocinador fora antes de escrita, ou variável OLARIA_URL / OLARIA_CHAVE / PF_CADEIRA ausente"),
     (4, "recusa: política de acesso negou o par (ato, classe)"),
-    (5, "indeterminável: prazo estourado ou queda de conexão após o envio; traz o pedido e aponta `conferir` em `proximo`"),
+    (5, "indeterminável: prazo estourado ou queda de conexão após o envio; traz o pedido e aponta `casa verificar` em `proximo`"),
 )
 
 NOTAS = (
-    "O verbo `ontologia` não lê nem lista (#4488): `ler`, `listar` e `preparar` saem 2 com `proximo` em `busca`. Leia antes de mudar com `busca ler <classe>:<chave>` ou `busca ler shape:<classe> --fichas` para obter a versão.",
-    "Em `trocar` de lote com versões distintas, coloque `versao: <uuid7>` em cada item de `classes`, `fichas` ou catálogo no YAML e chame `ontologia trocar <arquivo.yaml>` (ou passe uma `<versao>` em posição como padrão para os itens sem `versao`).",
-    "Para remendo parcial em lote, marque o item existente com `_remendo: true` e `versao: <uuid7>` e envie só os campos alterados (ausente fica como está, `null` remove o campo; listas com chave — `restricoes` por propriedade/sentido, `valores` e `estados` por slug — mesclam pela chave e removem com `_remover: true`; demais listas trocam inteiras). Use `ontologia ensaiar trocar <arquivo.yaml>` para validar antes de gravar.",
+    "O verbo `casa` não lê nem lista (#4488): `ler`, `listar` e `preparar` saem 2 com `proximo` em `busca`. Leia antes de mudar com `busca ler <classe>:<chave>` ou `busca ler shape:<classe> --fichas` para obter a versão.",
+    "Em `trocar` de lote com versões distintas, coloque `versao: <uuid7>` em cada item de `classes`, `fichas` ou catálogo no YAML e chame `casa trocar <arquivo.yaml>` (ou passe uma `<versao>` em posição como padrão para os itens sem `versao`).",
+    "Para remendo parcial em lote, marque o item existente com `_remendo: true` e `versao: <uuid7>` e envie só os campos alterados (ausente fica como está, `null` remove o campo; listas com chave — `restricoes` por propriedade/sentido, `valores` e `estados` por slug — mesclam pela chave e removem com `_remover: true`; demais listas trocam inteiras). Use `casa ensaiar trocar <arquivo.yaml>` para validar antes de gravar.",
     "Em `shape`, `busca ler shape:<slug>` traz a linhagem e as restrições herdadas, e `busca listar shape` aceita `--filhas <slug>`, `--aponta-para <slug>` ou `--capacidade <slug>`.",
     "Os itens do catálogo leem-se por `busca ler <tipo>:<slug>` e listam-se por `busca listar <tipo>`, com `shape`, `dicionario`, `tipo-de-ligacao`, `axioma` e `tipo-de-evento`.",
-    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `conferir ontologia <estrato:slug|capacidade:slug|classe>`.",
+    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `casa verificar <estrato:slug|capacidade:slug|classe>`.",
     "Escritas (`criar`, `trocar`, `recompor`, `renomear`, `apagar`, `transitar`) aceitam `--pedido <uuid7>` para repetição idempotente após saída 5.",
     "Fichas que só se apontam entre si saem num pedido só: `apagar <classe> <chave> <motivo> --com <classe> <chave>`, uma fornada e uma transação; ficha apontada por quem está fora do conjunto recusa com `ficha-apontada`.",
     "O YAML pode entrar como caminho `.yaml` (ou `.yml`) ou pela entrada padrão (`-`).",
-    "A variante `olaria` não lê nem lista, como `ontologia`; na escrita e em `gravar`, sai 2 com `proximo` em `ontologia`.",
 )
 
 NOTAS_CASA = (
     "O verbo `casa` não expõe leitura nem listagem: use `busca ler <chave>`, `busca consultar` ou `busca listar` para ler fichas e catálogo.",
     "Em `trocar` de lote com versões distintas, coloque `versao: <uuid7>` em cada item de `classes`, `fichas` ou catálogo no YAML e chame `casa trocar <arquivo.yaml>` (ou passe uma `<versao>` em posição como padrão para os itens sem `versao`).",
     "Para remendo parcial em lote, marque o item existente com `_remendo: true` e `versao: <uuid7>` e envie só os campos alterados. Use `casa ensaiar trocar <arquivo.yaml>` para validar antes de gravar.",
-    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `conferir ontologia <estrato:slug|capacidade:slug|classe>`.",
+    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `casa verificar <estrato:slug|capacidade:slug|classe>`.",
     "Escritas (`criar`, `trocar`, `recompor`, `renomear`, `apagar`, `transitar`) aceitam `--pedido <uuid7>` para repetição idempotente após saída 5.",
     "Fichas que só se apontam entre si saem num pedido só: `casa apagar <classe> <chave> <motivo> --com <classe> <chave>`, uma fornada e uma transação; ficha apontada por quem está fora do conjunto recusa com `ficha-apontada`.",
     "O YAML pode entrar como caminho `.yaml` (ou `.yml`) ou pela entrada padrão (`-`).",
@@ -86,8 +86,8 @@ NOTAS_CASA = (
 HTTP_OK = 200
 
 
-def texto_do_verbo(prog: str = "ontologia") -> str:
-    """Monta a primeira parte fixa da ajuda de `ontologia` ou `casa`."""
+def texto_do_verbo(prog: str = "casa") -> str:
+    """Monta a primeira parte fixa da ajuda de `casa`."""
     saidas = "\n".join(f"  {n}  {texto}" for n, texto in SAIDAS)
     uso_src = USAGE_CASA if prog == "casa" else USAGE
     notas_src = NOTAS_CASA if prog == "casa" else NOTAS
@@ -100,7 +100,7 @@ def ajuda(
     cliente: Any,
     motivo_sem_servico: str = "",
     *,
-    prog: str = "ontologia",
+    prog: str = "casa",
     pedidas: tuple | list = (),
 ) -> Saida:
     """Combina a usage fixa do verbo com a fatia de campos vinda de `cliente.ajuda()`."""

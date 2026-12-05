@@ -2,9 +2,10 @@
 # chat — despacha o giro do motor por cadeira e abre a fita da sala
 # capacidade: canais
 # dono: ti
+# papel: interno
 # use para: giro do motor, despachar prompt a uma cadeira, fita da sala
 # atos: cadeiras, despachar, versao
-# componente: chat (recepcao + worker + Claude Code headless)
+# componente: verbo-chat
 #
 # Porta unica entre a superficie de conversa e o motor. Quem chama e a recepcao
 # (o Application Service); quem responde e um Claude Code headless rodando no cwd
@@ -290,16 +291,13 @@ def settings_da_fita(modelo="", cadeira=""):
                 "mcp__claudinho-mcp__tarefas",
                 "mcp__claudinho-mcp__busca",
                 "mcp__claudinho-mcp__acervo",
-                "mcp__claudinho-mcp__situacao",
                 "mcp__claudinho-mcp__conferir",
                 "mcp__claudinho-mcp__pesquisar",
                 "mcp__claudinho-mcp__descansar",
                 "mcp__claudinho-mcp__sessao",
                 "mcp__claudinho-mcp__expediente",
-                "mcp__claudinho-mcp__sinal",
                 "mcp__claudinho-mcp__lint",
                 "mcp__claudinho-mcp__teste",
-                "mcp__claudinho-mcp__minuta",
             ],
             # spec_porta-so-verbo §5: as nativas do Code ficam DESLIGADAS — tudo passa pela
             # porta (tools de verbo, read_file, write_file com `trecho`, run_command so-verbo).

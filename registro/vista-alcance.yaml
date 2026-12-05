@@ -12,8 +12,7 @@ procedencia:
   digest: 0ec3ad653d66674cb307959a8a68ee12aa46f5a28036d2d6c1db6da854973dd4
 casa:
   verbo_dono: casa
-  variantes:
-  - ontologia
+  variantes: []
   regime: guardada
   morada: banco
   formas_suportadas:

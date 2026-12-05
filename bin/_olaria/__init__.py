@@ -1,4 +1,4 @@
-"""O verbo `ontologia` (e a variante `olaria`) da porta (cards #4214 e #4254; referencias/instancias/verbo/ontologia.md).
+"""O verbo `casa` da porta (cards #4214, #4254 e #4766; referencias/instancias/verbo/casa.md).
 
 É a porta da cadeira para o serviço de escrita da Olaria: recebe o ato e o YAML, chama o serviço por HTTP e devolve o resultado
 como saída de verbo. Só usa a biblioteca padrão, não abre o banco e não importa o pacote `olaria`.

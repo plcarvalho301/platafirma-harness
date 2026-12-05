@@ -232,7 +232,7 @@ codigos:
     proximo: "busca listar capacidade"
   - codigo: uso-invalido
     classe_saida: erro
-    regra: "verbo:ontologia#o-retorno-e-os-codigos-de-saida"
+    regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"
     diagnostico: "Os argumentos enviados para casa {ato} são inválidos."
     cura: "Ajuste a chamada conforme a ajuda do ato."
     proximo: "casa {ato} --help"
@@ -244,26 +244,26 @@ codigos:
     proximo: "busca ler --help"
   - codigo: variante-de-flag
     classe_saida: erro
-    regra: "verbo:ontologia#o-que-trava"
+    regra: "verbo:casa#o-que-trava"
     diagnostico: "A flag variante {flag} não é aceita em escrita."
     cura: "Reenvie usando a forma canônica da flag ou casa ensaiar."
     proximo: "casa ensaiar --help"
   - codigo: pedido-invalido
     classe_saida: erro
-    regra: "verbo:ontologia#a-chamada"
+    regra: "verbo:casa#a-chamada"
     diagnostico: "O identificador --pedido {pedido} não é um UUIDv7 válido."
     cura: "Informe um UUIDv7 válido em --pedido ou omita a flag."
     proximo: "casa {ato} --help"
   - codigo: arquivo-ilegivel
     classe_saida: erro
-    regra: "verbo:ontologia#o-retorno-e-os-codigos-de-saida"
+    regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"
     diagnostico: "O arquivo {caminho} não pôde ser lido."
     cura: "Confira o caminho e as permissões do arquivo YAML."
     proximo: "casa {ato} --help"
   - codigo: yaml-ausente
     classe_saida: erro
     atos: [criar, trocar, recompor, ensaiar]
-    regra: "verbo:ontologia#a-chamada"
+    regra: "verbo:casa#a-chamada"
     diagnostico: "Nenhum conteúdo YAML foi enviado na chamada."
     cura: "Envie o envelope YAML pela entrada padrão ou por arquivo."
     proximo: "casa {ato} --help"
@@ -290,7 +290,7 @@ codigos:
     proximo: "busca ler {chave}"
   - codigo: chave-invalida
     classe_saida: erro
-    regra: "verbo:ontologia#a-chamada"
+    regra: "verbo:casa#a-chamada"
     diagnostico: "A chave {chave} não respeita a gramática da classe."
     cura: "Informe a chave humana no formato esperado pela classe."
     proximo: "casa {ato} --help"
@@ -697,7 +697,7 @@ codigos:
   - codigo: olaria-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa
-    regra: "verbo:ontologia#o-retorno-e-os-codigos-de-saida"
+    regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"
     diagnostico: "O serviço da Olaria ou o banco da casa não respondeu."
     cura: "Confira a saúde da Olaria antes de repetir."
     proximo: "ops ler instancia olaria"

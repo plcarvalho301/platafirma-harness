@@ -1,7 +1,7 @@
 """O cliente do serviço de escrita da Olaria.
 
 Fala com `OLARIA_URL` por HTTP, só com a biblioteca padrão, e manda `OLARIA_CHAVE` no cabeçalho `X-Olaria-Chave`. O contrato é o de
-`ontologia/olaria/__main__.py`: POST /ler, /listar, /preparar, /ensaiar, /criar, /trocar, /recompor, /renomear, /apagar, /gerar e /raciocinar; GET /ajuda; cabeçalhos `X-Olaria-Sujeito` (a
+`casa` (`bin/_olaria/__main__.py`): POST /ler, /listar, /preparar, /ensaiar, /criar, /trocar, /recompor, /renomear, /apagar, /gerar e /raciocinar; GET /ajuda; cabeçalhos `X-Olaria-Sujeito` (a
 cadeira que chama, `PF_CADEIRA`) e `X-Olaria-Fornada` (o id uuid v7 que nasce aqui, no gravar e no apagar).
 
 O prazo do verbo é um só para a chamada inteira: 110 s, abaixo do teto de 120 s da peça. Cada pedido usa o que resta dele. A
@@ -165,7 +165,7 @@ class Cliente:
         req = urllib.request.Request(self._amb.url + rota, data=dados, method=metodo)
         req.add_header("X-Olaria-Chave", self._amb.chave)
         req.add_header("Content-Type", "application/json; charset=utf-8")
-        req.add_header("User-Agent", "ontologia-verbo")
+        req.add_header("User-Agent", "casa-verbo")
         if self._amb.sujeito:
             req.add_header("X-Olaria-Sujeito", self._amb.sujeito)
         if pedido_id:
@@ -237,12 +237,12 @@ class Cliente:
             corpo["ato"] = ato
         if versao:
             corpo["versao"] = versao
-        return self._pedir("POST", "/ensaiar", corpo, origem="ontologia ensaiar")
+        return self._pedir("POST", "/ensaiar", corpo, origem="casa ensaiar")
 
-    def criar(self, texto: str, pedido_id: str, origem: str = "ontologia criar") -> Resposta:
+    def criar(self, texto: str, pedido_id: str, origem: str = "casa criar") -> Resposta:
         return self._escrever_com_reenvio("/criar", {"yaml": texto}, pedido_id, origem)
 
-    def trocar(self, texto: str, versao: str | None, pedido_id: str, origem: str = "ontologia trocar", *,
+    def trocar(self, texto: str, versao: str | None, pedido_id: str, origem: str = "casa trocar", *,
                classe: str | None = None, chave: str | None = None) -> Resposta:
         corpo: dict = {"yaml": texto}
         if versao:
@@ -253,17 +253,17 @@ class Cliente:
             corpo["chave"] = chave
         return self._escrever_com_reenvio("/trocar", corpo, pedido_id, origem)
 
-    def recompor(self, texto: str, versao: str, pedido_id: str, origem: str = "ontologia recompor") -> Resposta:
+    def recompor(self, texto: str, versao: str, pedido_id: str, origem: str = "casa recompor") -> Resposta:
         return self._escrever_com_reenvio("/recompor", {"yaml": texto, "versao": versao}, pedido_id, origem)
 
-    def renomear(self, chave: str, nova_chave: str, fornada: str, origem: str = "ontologia renomear",
+    def renomear(self, chave: str, nova_chave: str, fornada: str, origem: str = "casa renomear",
                  classe: str | None = None) -> Resposta:
         corpo = {"chave": chave, "nova_chave": nova_chave, "origem": origem}
         if classe:
             corpo["classe"] = classe
         return self._escrever_com_reenvio("/renomear", corpo, fornada, origem)
 
-    def apagar(self, chave: str, motivo: str, fornada: str, origem: str = "ontologia apagar",
+    def apagar(self, chave: str, motivo: str, fornada: str, origem: str = "casa apagar",
                classe: str | None = None, com: list | None = None) -> Resposta:
         corpo = {"chave": chave, "motivo": motivo, "origem": origem}
         if classe:
@@ -273,19 +273,19 @@ class Cliente:
         return self._escrever_com_reenvio("/apagar", corpo, fornada, origem)
 
     def transitar(self, classe: str, chave: str, para: str, fornada: str,
-                  origem: str = "ontologia transitar") -> Resposta:
+                  origem: str = "casa transitar") -> Resposta:
         corpo = {"classe": classe, "chave": chave, "para": para, "origem": origem}
         return self._escrever_com_reenvio("/transitar", corpo, fornada, origem)
 
     def nomes(self, ato: str, itens: list[dict], fornada: str,
-              origem: str = "ontologia nomes") -> Resposta:
+              origem: str = "casa nomes") -> Resposta:
         corpo = {"ato": ato, "nomes": itens, "origem": origem}
         return self._escrever_com_reenvio("/nomes", corpo, fornada, origem)
 
     def gerar(self) -> Resposta:
-        return self._pedir("POST", "/gerar", {}, origem="ontologia gerar")
+        return self._pedir("POST", "/gerar", {}, origem="casa gerar")
 
-    def raciocinar(self, alvo: str, *, origem: str = "conferir ontologia") -> Resposta:
+    def raciocinar(self, alvo: str, *, origem: str = "casa verificar") -> Resposta:
         return self._pedir("POST", "/raciocinar", {"alvo": alvo}, origem=origem)
 
     def ajuda(self) -> Resposta:

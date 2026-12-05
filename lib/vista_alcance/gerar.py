@@ -9,7 +9,7 @@ Regras de derivação:
 1. Classes reservadas a outros verbos cuja morada não é `git` (hoje `tarefas` no rastreador
    e `seg` no cofre) e `segredo` nunca entram no alcance de escrita de `casa`.
 2. Cada capacidade já declarada em `casa.capacidades` recebe as classes da Olaria ligadas
-   a ela, preservando o recorte de leitura da variante `ontologia`.
+   a ela.
 3. Toda outra classe da Olaria que seja instanciável (`instanciavel != false`), não seja
    calculada de eventos (`calculada_de_eventos != true`) e não esteja reservada em
    `outros_verbos` entra em `casa.classes_legadas_escrita`, eliminando bloqueios classe a

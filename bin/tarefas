@@ -2576,18 +2576,18 @@ insumo() {
 
 # ponteiro_do_estagio <nivel> <estado> -- a linha do processo que conduz o estado de destino do
 # card movido. A ligação mora na ficha do processo, no catálogo da casa (propriedade
-# `conduz`, valores `<nivel>:<estado>`); o verbo só a lê e não guarda tabela de estado para
-# processo, porque uma cópia aqui seria a segunda verdade. O ponteiro INFORMA E NÃO BARRA: infra
-# ausente, saída diferente de 0, JSON ou fichas ilegíveis e teto estourado não imprimem nada, nem
-# aviso nem stderr, e não mudam o código de saída do `mover`. O executável do infra se troca por
-# PF_INFRA_BIN (o ponto de substituição da prova), e o teto da consulta inteira, em segundos, por
-# PF_PONTEIRO_TETO. As classes lidas são `processo` e as filhas dela; o caminho do documento sai do
-# endereço da shape da classe, com <slug> trocado pela chave sem o prefixo.
+# `conduz`, valores `<nivel>:<estado>`); o verbo só a lê via leitor único (`busca`) e não guarda
+# tabela de estado para processo, porque uma cópia aqui seria a segunda verdade. O ponteiro INFORMA
+# E NÃO BARRA: busca ausente, saída diferente de 0, JSON ou fichas ilegíveis e teto estourado não
+# imprimem nada, nem aviso nem stderr, e não mudam o código de saída do `mover`. O executável do
+# busca se troca por PF_BUSCA_BIN (o ponto de substituição da prova), e o teto da consulta inteira,
+# em segundos, por PF_PONTEIRO_TETO. As classes lidas são `processo` e as filhas dela; o caminho do
+# documento sai do endereço da shape da classe, com <slug> trocado pela chave sem o prefixo.
 ponteiro_do_estagio() {
   local nivel="${1:-}" estado="${2:-}"
   [ -n "$nivel" ] && [ -n "$estado" ] || return 0
   PYTHONUTF8=1 PYTHONIOENCODING=utf-8 \
-  PF_PONTEIRO_INFRA="${PF_INFRA_BIN:-$(dirname "$(readlink -f "$0")")/infra}" \
+  PF_PONTEIRO_BUSCA="${PF_BUSCA_BIN:-$(dirname "$(readlink -f "$0")")/busca}" \
     python3 - "$nivel:$estado" "${PF_PONTEIRO_TETO:-20}" 2>/dev/null <<'PY' || true
 import json
 import os
@@ -2598,7 +2598,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 alvo, teto = sys.argv[1], float(sys.argv[2])
-infra = os.environ["PF_PONTEIRO_INFRA"]
+busca_bin = os.environ["PF_PONTEIRO_BUSCA"]
 fim = time.monotonic() + teto
 
 
@@ -2606,9 +2606,8 @@ def rodar(*args):
     restante = fim - time.monotonic()
     if restante <= 0:
         raise TimeoutError("teto")
-    # grupo de processos à parte: o infra passa a vez a um python que lança outro, e só o grupo
-    # inteiro some quando o teto estoura (o neto órfão seguraria o banco por até o teto da peça)
-    p = subprocess.Popen([infra, "rodar", "ontologia", "--", *args, "--json"],
+    # grupo de processos à parte: só o grupo inteiro some quando o teto estoura
+    p = subprocess.Popen([busca_bin, *args, "--json"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          encoding="utf-8", start_new_session=True)
     try:
@@ -2627,6 +2626,10 @@ def rodar(*args):
 
 def limpo(valor):
     return valor.strip().strip("'\"")
+
+
+def texto_yaml(resp):
+    return resp.get("conteudo") or resp.get("yaml") or ""
 
 
 def conduz_por_ficha(texto):
@@ -2668,15 +2671,21 @@ def endereco_da_classe(texto):
 
 
 try:
-    filhas = rodar("listar", "shape", "--filhas", "processo")["chaves"]
+    resp_filhas = rodar("listar", "shape", "--filhas", "processo")
+    itens_filhas = resp_filhas.get("itens") or []
+    filhas = [
+        it["chave"] if isinstance(it, dict) else str(it)
+        for it in itens_filhas
+        if (isinstance(it, dict) and it.get("chave")) or (isinstance(it, str) and it)
+    ]
     classes = ["processo"] + [c for c in filhas if c != "processo"]
     with ThreadPoolExecutor(max_workers=len(classes)) as pool:
         lidas = list(pool.map(
-            lambda c: (c, conduz_por_ficha(rodar("ler", c, "--fichas")["yaml"])), classes))
+            lambda c: (c, conduz_por_ficha(texto_yaml(rodar("ler", f"shape:{c}", "--fichas")))), classes))
     ligados = sorted((c, k) for c, fichas in lidas for k, valores in fichas.items() if alvo in valores)
     linhas = []
     for classe, chave in ligados:
-        endereco = endereco_da_classe(rodar("ler", "shape", classe)["yaml"])
+        endereco = endereco_da_classe(texto_yaml(rodar("ler", f"shape:{classe}")))
         slug = chave.split(":", 1)[-1]
         linhas.append(f"  processo do estágio: {chave} — leia {endereco.replace('<slug>', slug)}")
     if linhas:

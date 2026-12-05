@@ -1,7 +1,6 @@
-"""Despacho do verbo `ontologia` (cards #4214 e #4254; documento do verbo, referencias/instancias/verbo/ontologia.md).
+"""Despacho do verbo `casa` (cards #4214, #4254 e #4766; documento do verbo, referencias/instancias/verbo/casa.md).
 
-Formas canônicas em `ontologia <ato> ...`; `olaria` é variante aceita apenas na leitura (com aviso na primeira linha)
-e recusada com saída 2 na escrita e em `gravar`. Não abre o banco nem importa `olaria`: só chama o serviço por HTTP.
+Formas canônicas em `casa <ato> ...`. Não abre o banco nem importa `olaria`: só chama o serviço por HTTP.
 """
 from __future__ import annotations
 
@@ -94,12 +93,12 @@ class Uso(Exception):
     """Erro de forma/uso da chamada: devolve saída 2 e o próximo comando em 6 campos."""
 
     def __init__(self, mensagem: str, *, codigo: str = "uso-invalido", onde: str = "chamada",
-                 recebido: object = "", regra: str | None = None, proximo: str = "ontologia --help"):
+                 recebido: object = "", regra: str | None = None, proximo: str = "casa --help"):
         super().__init__(mensagem)
         self.codigo = codigo
         self.onde = onde
         self.recebido = recebido
-        self.regra = regra or "A chamada segue a gramática e a forma posicional de `ontologia`."
+        self.regra = regra or "A chamada segue a gramática e a forma posicional de `casa`."
         self.proximo = proximo
 
 
@@ -114,10 +113,10 @@ def _extrair_pedido(args: list, ato: str) -> tuple[list, str]:
         if tem_val:
             val = args[idx + 1]
             limpos = args[:idx] + args[idx + 2:]
-            partes = ["ontologia", ato, *limpos, "--pedido", val]
+            partes = ["casa", ato, *limpos, "--pedido", val]
         else:
             limpos = args[:idx] + args[idx + 1:]
-            partes = ["ontologia", ato, *limpos]
+            partes = ["casa", ato, *limpos]
         sugestao = " ".join(p for p in partes if p)
         raise Uso(
             "`--fornada` é variante de flag em escrita; use `--pedido`.",
@@ -138,7 +137,7 @@ def _extrair_pedido(args: list, ato: str) -> tuple[list, str]:
                     onde="--pedido",
                     recebido=args[i + 1] if i + 1 < len(args) else "",
                     regra="O identificador de `--pedido` é um uuid v7 válido.",
-                    proximo=f"ontologia {ato} --help",
+                    proximo=f"casa {ato} --help",
                 )
             pedido = args[i + 1]
             i += 2
@@ -148,7 +147,7 @@ def _extrair_pedido(args: list, ato: str) -> tuple[list, str]:
     return out, pedido
 
 
-def _arquivo(caminho: str, proximo: str = "ontologia --help") -> str:
+def _arquivo(caminho: str, proximo: str = "casa --help") -> str:
     try:
         return Path(caminho).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as erro:
@@ -337,10 +336,10 @@ def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_var
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
         raise Uso(f"ensaiar: opção desconhecida {flag}", onde="flag", recebido=flag,
-                  proximo="ontologia ensaiar <arquivo.yaml>")
+                  proximo="casa ensaiar <arquivo.yaml>")
     if not args:
         raise Uso("ensaiar quer `[<criar|trocar|recompor>] ... <arquivo.yaml>`",
-                  onde="args", recebido="", proximo="ontologia ensaiar <arquivo.yaml>")
+                  onde="args", recebido="", proximo="casa ensaiar <arquivo.yaml>")
     ato_alvo: str | None = None
     versao: str | None = None
     resto = list(args)
@@ -348,26 +347,26 @@ def _ensaiar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_var
         ato_alvo = resto.pop(0)
         if not resto:
             raise Uso(f"ensaiar {ato_alvo} quer os argumentos de {ato_alvo} ou `<arquivo.yaml>`",
-                      onde="args", recebido=ato_alvo, proximo=f"ontologia ensaiar {ato_alvo} <arquivo.yaml>")
+                      onde="args", recebido=ato_alvo, proximo=f"casa ensaiar {ato_alvo} <arquivo.yaml>")
     arquivos = [a for a in resto if _e_entrada_yaml(a)]
     if ato_alvo is None and not arquivos:
         alvo = resto[0] if resto else ""
-        proximo = f"conferir ontologia {alvo}".strip() if alvo else "conferir ontologia"
+        proximo = f"casa verificar {alvo}".strip() if alvo else "casa verificar"
         raise Uso(
-            "Use `conferir ontologia` para conferir capacidade, estrato ou classe já gravada; `ontologia ensaiar` pede um arquivo `.yaml`.",
+            "Use `casa verificar` para conferir capacidade, estrato ou classe já gravada; `casa ensaiar` pede um arquivo `.yaml`.",
             codigo="uso-invalido",
             onde="args",
             recebido=" ".join(resto),
-            regra="O ato `ensaiar` do verbo `ontologia` confere uma mudança em YAML; o gravado se confere com `conferir ontologia`.",
+            regra="O ato `ensaiar` do verbo `casa` confere uma mudança em YAML; o gravado se confere com `casa verificar`.",
             proximo=proximo,
         )
     if len(arquivos) > 1:
         raise Uso("passe apenas um arquivo `.yaml` em ensaiar", onde="args", recebido=" ".join(resto),
-                  proximo="ontologia ensaiar <arquivo.yaml>")
+                  proximo="casa ensaiar <arquivo.yaml>")
     pos_sem_arq = [a for a in resto if not _e_entrada_yaml(a)]
-    versao = _extrair_versao_ensaiar(ato_alvo, pos_sem_arq, verbo="ontologia")
+    versao = _extrair_versao_ensaiar(ato_alvo, pos_sem_arq, verbo="casa")
     caminho = arquivos[0] if arquivos else None
-    _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia ensaiar {ato_alvo or 'criar'} <arquivo.yaml>")
+    _, texto = _ler_entrada_yaml(caminho, proximo=f"casa ensaiar {ato_alvo or 'criar'} <arquivo.yaml>")
     _recusar_parte(texto, "busca ler shape:<classe> --fichas")
     if ato_alvo == "trocar" and len(pos_sem_arq) >= _POS_CLASSE_CHAVE:
         cls_e = _classe_canonica(pos_sem_arq[0])
@@ -381,10 +380,10 @@ def _criar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = 
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
         raise Uso(f"criar: opção desconhecida {flag}", onde="flag", recebido=flag,
-                  proximo="ontologia criar <arquivo.yaml>")
+                  proximo="casa criar <arquivo.yaml>")
     if len(args) > 2:
         raise Uso("criar aceita `[<classe>] [<arquivo.yaml>]`", onde="args", recebido=" ".join(args),
-                  proximo="ontologia criar <arquivo.yaml>")
+                  proximo="casa criar <arquivo.yaml>")
     caminho: str | None = None
     if len(args) == 1:
         if _e_entrada_yaml(args[0]):
@@ -392,9 +391,9 @@ def _criar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = 
     elif len(args) == 2:
         if not _e_entrada_yaml(args[1]):
             raise Uso("o segundo argumento posicional de criar precisa ser `.yaml`", onde="arquivo", recebido=args[1],
-                      proximo=f"ontologia criar {_classe_canonica(args[0])} <arquivo.yaml>")
+                      proximo=f"casa criar {_classe_canonica(args[0])} <arquivo.yaml>")
         caminho = args[1]
-    _, texto = _ler_entrada_yaml(caminho, proximo="ontologia criar <arquivo.yaml>")
+    _, texto = _ler_entrada_yaml(caminho, proximo="casa criar <arquivo.yaml>")
     _recusar_parte(texto, "busca ler shape:<classe> --fichas")
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
@@ -410,10 +409,10 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
         raise Uso(f"trocar: opção desconhecida {flag}", onde="flag", recebido=flag,
-                  proximo="ontologia trocar <classe> <chave> <versao> <arquivo.yaml>")
+                  proximo="casa trocar <classe> <chave> <versao> <arquivo.yaml>")
     if len(args) == 1 and _e_entrada_yaml(args[0]):
         classe, chave, versao, caminho = None, None, None, args[0]
-        _, texto = _ler_entrada_yaml(caminho, proximo="ontologia trocar <arquivo.yaml>")
+        _, texto = _ler_entrada_yaml(caminho, proximo="casa trocar <arquivo.yaml>")
     else:
         if len(args) < 3 or len(args) > 4:
             classe_sug = _classe_canonica(args[0]) if args and not _e_entrada_yaml(args[0]) else "<classe>"
@@ -424,7 +423,7 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                 onde="versao",
                 recebido=" ".join(args) or "(vazio)",
                 regra="Chamada a `trocar` sem `<versao>` em posição (salvo lote em `<arquivo.yaml>` com `versao` por item), ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-                proximo=_proximo_leitura_versao("ontologia", classe_sug, chave_sug),
+                proximo=_proximo_leitura_versao("casa", classe_sug, chave_sug),
             )
         classe = _classe_canonica(args[0])
         chave = _chave_posicional(classe, args[1])
@@ -436,14 +435,14 @@ def _trocar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
                 onde="versao",
                 recebido=versao,
                 regra="Chamada a `trocar` sem `<versao>` em posição, ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-                proximo=_proximo_leitura_versao("ontologia", classe, chave),
+                proximo=_proximo_leitura_versao("casa", classe, chave),
             )
         caminho = args[3] if len(args) == 4 else None
         if caminho is not None and not _e_entrada_yaml(caminho):
             raise Uso("o caminho da mudança em trocar precisa ser `.yaml`", onde="arquivo", recebido=caminho,
-                      proximo=f"ontologia trocar {classe} {chave} {versao} <arquivo.yaml>")
-        _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia trocar {classe} {chave} {versao} <arquivo.yaml>")
-        _recusar_parte(texto, _proximo_leitura_versao("ontologia", classe, chave))
+                      proximo=f"casa trocar {classe} {chave} {versao} <arquivo.yaml>")
+        _, texto = _ler_entrada_yaml(caminho, proximo=f"casa trocar {classe} {chave} {versao} <arquivo.yaml>")
+        _recusar_parte(texto, _proximo_leitura_versao("casa", classe, chave))
         texto = _normalizar_chave_ficha_yaml(texto, classe, args[1], chave)
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
@@ -459,7 +458,7 @@ def _recompor(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
         raise Uso(f"recompor: opção desconhecida {flag}", onde="flag", recebido=flag,
-                  proximo="ontologia recompor <classe> <versao> <arquivo.yaml>")
+                  proximo="casa recompor <classe> <versao> <arquivo.yaml>")
     if len(args) < 2 or len(args) > 3:
         classe_sug = _classe_canonica(args[0]) if args and not _e_entrada_yaml(args[0]) else "<classe>"
         raise Uso(
@@ -483,8 +482,8 @@ def _recompor(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
     caminho = args[2] if len(args) == 3 else None
     if caminho is not None and not _e_entrada_yaml(caminho):
         raise Uso("o caminho da mudança em recompor precisa ser `.yaml`", onde="arquivo", recebido=caminho,
-                  proximo=f"ontologia recompor {classe} {versao} <arquivo.yaml>")
-    _, texto = _ler_entrada_yaml(caminho, proximo=f"ontologia recompor {classe} {versao} <arquivo.yaml>")
+                  proximo=f"casa recompor {classe} {versao} <arquivo.yaml>")
+    _, texto = _ler_entrada_yaml(caminho, proximo=f"casa recompor {classe} {versao} <arquivo.yaml>")
     _recusar_parte(texto, f"busca ler shape:{classe} --fichas")
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
@@ -503,12 +502,12 @@ def _renomear(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
         if args[i] == "--classe":
             if i + 1 >= len(args) or not args[i + 1].strip():
                 raise Uso("--classe quer o slug da classe", onde="classe", recebido="",
-                          proximo="ontologia renomear <classe> <chave> <nova_chave>")
+                          proximo="casa renomear <classe> <chave> <nova_chave>")
             classe = args[i + 1]
             i += 2
         elif args[i].startswith("--"):
             raise Uso(f"renomear: opção desconhecida {args[i]}", onde="flag", recebido=args[i],
-                      proximo="ontologia renomear <classe> <chave> <nova_chave>")
+                      proximo="casa renomear <classe> <chave> <nova_chave>")
         else:
             pos.append(args[i])
             i += 1
@@ -518,23 +517,23 @@ def _renomear(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool
         chave, nova_chave = pos[0], pos[1]
     else:
         raise Uso("renomear exige `<classe> <chave> <nova_chave>`", onde="args", recebido=" ".join(args),
-                  proximo="ontologia renomear <classe> <chave> <nova_chave>")
+                  proximo="casa renomear <classe> <chave> <nova_chave>")
     if not all(x.strip() for x in (classe, chave, nova_chave)):
         raise Uso("classe, chave e nova_chave não podem ser vazias", onde="args", recebido=" ".join(args),
-                  proximo="ontologia renomear <classe> <chave> <nova_chave>")
+                  proximo="casa renomear <classe> <chave> <nova_chave>")
     classe = _classe_canonica(classe)
     if not cliente.sujeito:
         return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
     try:
-        r = cliente.renomear(chave, nova_chave, pedido_id, origem="ontologia renomear", classe=classe)
+        r = cliente.renomear(chave, nova_chave, pedido_id, origem="casa renomear", classe=classe)
     except PrazoAcabou:
         return sd.desfecho_indeterminavel("renomear", cliente.prazo_s, pedido_id, como_json=como_json)
     return sd.traduzir("renomear", r.status, r.corpo, como_json=como_json, fornada=pedido_id)
 
 
 def _apagar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = False) -> Saida:
-    forma = "ontologia apagar <classe> <chave> <motivo> [--com <classe> <chave>]..."
+    forma = "casa apagar <classe> <chave> <motivo> [--com <classe> <chave>]..."
     # O motivo vai até o primeiro `--com`; cada `--com` leva a classe e a chave de mais uma ficha do mesmo descarte.
     corte = args.index("--com") if "--com" in args else len(args)
     cabeca, resto = args[:corte], args[corte:]
@@ -558,14 +557,14 @@ def _apagar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool =
     classe, chave, motivo = _classe_canonica(cabeca[0]), cabeca[1], " ".join(cabeca[2:]).strip()
     pedido_id = pedido or novo_id()
     try:
-        r = cliente.apagar(chave, motivo, pedido_id, origem="ontologia apagar", classe=classe, com=com)
+        r = cliente.apagar(chave, motivo, pedido_id, origem="casa apagar", classe=classe, com=com)
     except PrazoAcabou:
         return sd.desfecho_indeterminavel("apagar", cliente.prazo_s, pedido_id, como_json=como_json)
     return sd.traduzir("apagar", r.status, r.corpo, como_json=como_json, fornada=pedido_id)
 
 
 def _transitar(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = False) -> Saida:
-    forma = "ontologia transitar <classe> <chave> <estado>"
+    forma = "casa transitar <classe> <chave> <estado>"
     outra = next((a for a in args if a.startswith("--")), None)
     if outra:
         raise Uso(f"transitar: opção desconhecida {outra}", onde="flag", recebido=outra, proximo=forma)
@@ -576,7 +575,7 @@ def _transitar(cliente: Cliente, args: list, *, pedido: str = "", como_json: boo
         return sd.ambiente_incompleto("PF_SUJEITO")
     pedido_id = pedido or novo_id()
     try:
-        r = cliente.transitar(classe, chave, para, pedido_id, origem="ontologia transitar")
+        r = cliente.transitar(classe, chave, para, pedido_id, origem="casa transitar")
     except PrazoAcabou:
         return sd.desfecho_indeterminavel("transitar", cliente.prazo_s, pedido_id, como_json=como_json)
     return sd.traduzir("transitar", r.status, r.corpo, como_json=como_json, fornada=pedido_id)
@@ -584,7 +583,7 @@ def _transitar(cliente: Cliente, args: list, *, pedido: str = "", como_json: boo
 
 def _gerar(cliente: Cliente, args: list, *, como_json: bool = False, aviso_variante: str = "") -> Saida:
     if args:
-        raise Uso("gerar não recebe argumento", onde="args", recebido=" ".join(args), proximo="ontologia gerar")
+        raise Uso("gerar não recebe argumento", onde="args", recebido=" ".join(args), proximo="casa gerar")
     r = cliente.gerar()
     return sd.traduzir("gerar", r.status, r.corpo, como_json=como_json, aviso_variante=aviso_variante)
 
@@ -596,12 +595,12 @@ def _proximo_para_gravar(args: list, env: dict) -> str:
         try:
             r = Cliente.do_ambiente(env).ler(classe, [chave])
             if r.status == 200 and r.corpo.get("versao"):
-                return f"ontologia trocar {classe} {chave} {r.corpo['versao']}"
+                return f"casa trocar {classe} {chave} {r.corpo['versao']}"
         except Exception:
             pass
-        return f"ontologia trocar {classe} {chave} <versao>  |  ontologia criar {classe} <arquivo.yaml>"
+        return f"casa trocar {classe} {chave} <versao>  |  casa criar {classe} <arquivo.yaml>"
     arq = next((a for a in limpos if _e_entrada_yaml(a)), "<arquivo.yaml>")
-    return f"ontologia criar {arq}  |  ontologia trocar <classe> <chave> <versao> {arq}"
+    return f"casa criar {arq}  |  casa trocar <classe> <chave> <versao> {arq}"
 
 
 RECORTES_LISTAR = ("--filhas", "--aponta-para", "--capacidade")
@@ -609,7 +608,7 @@ PROGS_SEM_LEITURA = {"casa", "ontologia", "olaria"}
 
 
 def _proximo_busca_para_leitura(ato: str, args: list) -> str:
-    """Monta o comando em `busca` para quem tentou ler ou listar por `casa` ou `ontologia` (#4488).
+    """Monta o comando em `busca` para quem tentou ler ou listar por `casa` ou `casa` (#4488).
 
     Leva o recorte de `listar shape` (`--filhas`, `--aponta-para`, `--capacidade`, com o slug) e
     troca `ler <classe> --fichas` por `busca ler shape:<classe> --fichas`, o conjunto que o recompor aceita.
@@ -662,7 +661,7 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
         ruim = next(t for t in [ato, *args] if t.lower() in VARIANTES_DESTRUICAO)
         return sd.erro_de_uso(
             "termo-de-destruicao", "ato", ruim,
-            "O verbo ontologia não tem `retirar`: palavra de destruição não executa e leva à leitura do objeto, nunca a `apagar`.",
+            "O verbo casa não tem `retirar`: palavra de destruição não executa e leva à leitura do objeto, nunca a `apagar`.",
             "Leia o objeto antes de decidir; tirar a ficha de vez é `apagar`, escrita que não volta e que vai ao dono antes do ato.",
             _proximo_para_destruicao(args),
             como_json=como_json,
@@ -671,21 +670,21 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
         flag = next(f for f in args if f in FLAGS_DE_ENSAIO)
         sem_flag = [a for a in args if a not in FLAGS_DE_ENSAIO]
         ato_alvo = ato if ato in ("criar", "trocar", "recompor") else ""
-        sug = " ".join(x for x in ["ontologia", "ensaiar", ato_alvo, *sem_flag] if x)
+        sug = " ".join(x for x in ["casa", "ensaiar", ato_alvo, *sem_flag] if x)
         return sd.erro_de_uso(
             "variante-de-flag", "flag", flag,
             "As flags `--dry-run` e `--ensaio` não executam escrita: o ensaio usa o ato `ensaiar`.",
-            "Use `ontologia ensaiar` em vez de flag de simulação.",
+            "Use `casa ensaiar` em vez de flag de simulação.",
             sug,
             como_json=como_json,
         )
     if ato == "sonda":
         alvo = args[0] if args and not args[0].startswith("--") else ""
-        proximo = f"conferir ontologia {alvo}".strip() if alvo else "conferir ontologia"
+        proximo = f"casa verificar {alvo}".strip() if alvo else "casa verificar"
         return sd.erro_de_uso(
             "uso-invalido", "ato", "sonda",
-            "A conferência do que já está gravado saiu de `ontologia` e mora em `conferir ontologia`.",
-            "Use `conferir ontologia <estrato:slug|capacidade:slug|classe>` para conferir o gravado.",
+            "A conferência do que já está gravado saiu de `casa` e mora em `casa verificar`.",
+            "Use `casa verificar <estrato:slug|capacidade:slug|classe>` para conferir o gravado.",
             proximo,
             como_json=como_json,
         )
@@ -694,7 +693,7 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
         return sd.erro_de_uso(
             "ato-recusado", "ato", "gravar",
             "Toda classe da ontologia opera como classe guardada: `gravar` é recusado e substituído por `criar` ou `trocar`.",
-            "Use `ontologia criar` para objeto novo ou `ontologia trocar <classe> <chave> <versao>` para objeto existente.",
+            "Use `casa criar` para objeto novo ou `casa trocar <classe> <chave> <versao>` para objeto existente.",
             proximo,
             como_json=como_json,
         )
@@ -702,8 +701,8 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
         return sd.erro_de_uso(
             "variante-em-escrita", "verbo", f"{prog} {ato}",
             "Variante de verbo (`olaria`, `gerador`) só executa em leitura; na escrita recusa sem tocar no banco.",
-            f"Chame a forma canônica `ontologia {ato}`.",
-            f"ontologia {ato} {' '.join(args)}".strip(),
+            f"Chame a forma canônica `casa {ato}`.",
+            f"casa {ato} {' '.join(args)}".strip(),
             como_json=como_json,
         )
     return None
@@ -711,7 +710,7 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
 
 def _ler_lote_nomes(caminho: str, sub: str) -> list[dict]:
     import json
-    proximo = f"ontologia nomes {sub} --help"
+    proximo = f"casa nomes {sub} --help"
     if caminho == "-":
         texto = sys.stdin.read()
     else:
@@ -758,7 +757,7 @@ def _carregar_camada_escrita():
 
 
 def _extrair_yaml_para_escritor(
-    args: list[str], ato: str, *, verbo: str = "ontologia"
+    args: list[str], ato: str, *, verbo: str = "casa"
 ) -> tuple[list[str], str, bytes]:
     restantes: list[str] = []
     caminho_yaml: str | None = None
@@ -919,13 +918,13 @@ def _preparar_ensaiar_escritor(
             )
     if ato_alvo is None and not arquivos:
         alvo = resto_pos[0] if resto_pos else ""
-        proximo = f"conferir ontologia {alvo}".strip() if alvo else "conferir ontologia"
+        proximo = f"casa verificar {alvo}".strip() if alvo else "casa verificar"
         raise Uso(
-            f"Use `conferir ontologia` para conferir capacidade, estrato ou classe já gravada; `{verbo} ensaiar` pede um arquivo `.yaml`.",
+            f"Use `casa verificar` para conferir capacidade, estrato ou classe já gravada; `{verbo} ensaiar` pede um arquivo `.yaml`.",
             codigo="uso-invalido",
             onde="args",
             recebido=" ".join(resto_pos),
-            regra="O ato `ensaiar` confere uma mudança em YAML; o gravado se confere com `conferir ontologia`.",
+            regra="O ato `ensaiar` confere uma mudança em YAML; o gravado se confere com `casa verificar`.",
             proximo=proximo,
         )
     ato_alvo = ato_alvo or "criar"
@@ -1007,7 +1006,7 @@ def _preparar_trocar_escritor(
 
 
 def _preparar_via_escritor(
-    ato: str, args: list[str], *, verbo: str = "ontologia", pedido: str, como_json: bool
+    ato: str, args: list[str], *, verbo: str = "casa", pedido: str, como_json: bool
 ) -> tuple[list[str], bytes]:
     if any(a.startswith("--") for a in args):
         flag = next(a for a in args if a.startswith("--"))
@@ -1236,7 +1235,7 @@ def _tentar_via_escritor(
     ato: str,
     args: list[str],
     *,
-    verbo: str = "ontologia",
+    verbo: str = "casa",
     pedido: str,
     como_json: bool,
     env: dict[str, str],
@@ -1260,13 +1259,13 @@ def _nomes(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = 
             "nomes exige o sub-ato `abrir` ou `encerrar`",
             onde="sub-ato",
             recebido=args[0] if args else "",
-            proximo="ontologia nomes abrir <termo> <chave> <origem>",
+            proximo="casa nomes abrir <termo> <chave> <origem>",
         )
     sub, resto = args[0], args[1:]
     if any(a.startswith("--") for a in resto):
         flag = next(a for a in resto if a.startswith("--"))
         raise Uso(f"nomes {sub}: opção desconhecida {flag}", onde="flag", recebido=flag,
-                  proximo=f"ontologia nomes {sub} --help")
+                  proximo=f"casa nomes {sub} --help")
     if len(resto) == 1 and (resto[0] == "-" or resto[0].endswith((".json", ".yaml", ".yml"))):
         itens = _ler_lote_nomes(resto[0], sub)
     elif sub == "abrir":
@@ -1275,7 +1274,7 @@ def _nomes(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = 
                 "nomes abrir exige `<termo> <chave> <origem>` (ou um arquivo .json/.yaml ou `-`)",
                 onde="args",
                 recebido=" ".join(resto),
-                proximo="ontologia nomes abrir <termo> <chave> <origem>",
+                proximo="casa nomes abrir <termo> <chave> <origem>",
             )
         itens = [{"termo": resto[0], "chave": resto[1], "origem": resto[2]}]
     else:
@@ -1284,11 +1283,11 @@ def _nomes(cliente: Cliente, args: list, *, pedido: str = "", como_json: bool = 
                 "nomes encerrar exige `<termo> <chave>` (ou um arquivo .json/.yaml ou `-`)",
                 onde="args",
                 recebido=" ".join(resto),
-                proximo="ontologia nomes encerrar <termo> <chave>",
+                proximo="casa nomes encerrar <termo> <chave>",
             )
         itens = [{"termo": resto[0], "chave": resto[1]}]
     fornada_id = pedido or novo_id()
-    r = cliente.nomes(sub, itens, fornada_id, origem=f"ontologia nomes {sub}")
+    r = cliente.nomes(sub, itens, fornada_id, origem=f"casa nomes {sub}")
     return sd.traduzir("nomes", r.status, r.corpo, como_json=como_json, fornada=fornada_id)
 
 
@@ -1314,7 +1313,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
     if do_processo:
         from .cliente import preencher_do_cofre
         preencher_do_cofre(env)
-    prog = prog or env.get("PF_PECA") or "ontologia"
+    prog = prog or env.get("PF_PECA") or "casa"
     if prog == "casa":
         import io as _io
 
@@ -1372,7 +1371,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
     aviso_var = ""
     if prog in VARIANTES_VERBO or ato == "preparar":
         canonico = "ler" if ato == "preparar" else ato
-        aviso_var = f"aviso: forma canônica ontologia {canonico}"
+        aviso_var = f"aviso: forma canônica casa {canonico}"
     try:
         pedido = ""
         if ato in ATOS_ESCRITA or (prog == "casa" and ato == "gravar"):
@@ -1380,7 +1379,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         elif "--pedido" in args or "--fornada" in args:
             flag = "--pedido" if "--pedido" in args else "--fornada"
             raise Uso(f"`{flag}` só vale em escrita", codigo="uso-invalido", onde="flag", recebido=flag,
-                      proximo=f"ontologia {ato} --help")
+                      proximo=f"casa {ato} --help")
         if prog == "casa" and ato == "gravar":
             return _gravar_casa_via_escritor(args, pedido=pedido, como_json=como_json, env=env)
         if ato in ("criar", "trocar", "ensaiar"):
@@ -1434,7 +1433,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         if ato in ATOS_ESCRITA:
             return sd.desfecho_indeterminavel(ato, Cliente.do_ambiente(env).prazo_s, pedido or "", como_json=como_json)
         return sd.sem_resposta(f"prazo de {Cliente.do_ambiente(env).prazo_s:g} s acabou")
-    return sd.erro_de_uso("uso-invalido", "chamada", ato, "Chamada inválida.", "Veja a ajuda.", "ontologia --help")
+    return sd.erro_de_uso("uso-invalido", "chamada", ato, "Chamada inválida.", "Veja a ajuda.", "casa --help")
 
 
 def main(argv: list | None = None, *, prog: str | None = None) -> int:

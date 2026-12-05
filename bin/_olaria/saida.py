@@ -1,4 +1,4 @@
-"""A tradução da resposta do serviço em saída do verbo `ontologia` (cards #4214 e #4254).
+"""A tradução da resposta do serviço em saída do verbo `casa` (cards #4214 e #4254).
 
 Faixa de códigos de saída:
 - 0: fez (inclusive listar vazio e repetição de --pedido com mesmo YAML)
@@ -6,7 +6,7 @@ Faixa de códigos de saída:
 - 2: uso (ato, flag ou chave fora da gramática, gravar/variante em escrita, parte, falta de <versao>, YAML ilegível)
 - 3: dependência (Olaria, banco ou raciocinador fora antes de escrita, falta de variável de ambiente)
 - 4: recusa (política de acesso negou)
-- 5: indeterminável (prazo estourado ou queda após envio; leva o pedido e aponta `conferir` em `proximo`)
+- 5: indeterminável (prazo estourado ou queda após envio; leva o pedido e aponta `casa verificar` em `proximo`)
 
 Todo erro sai na saída padrão no formato padrão de 6 campos (`codigo`, `onde`, `recebido`, `regra`, `cura`, `proximo`).
 """
@@ -48,7 +48,7 @@ def erro_6(codigo: str, onde: str, recebido: object, regra: str, cura: str, prox
         "recebido": limitar_recebido(recebido),
         "regra": regra,
         "cura": cura,
-        "proximo": proximo or "ontologia --help",
+        "proximo": proximo or "casa --help",
     }
 
 
@@ -56,7 +56,7 @@ def linha_de_erro(erro: dict) -> str:
     """O erro numa linha fixa de 6 campos: codigo · onde · recebido · regra · cura · proximo."""
     onde = erro.get("onde") if erro.get("onde") is not None else erro.get("caminho", "")
     recebido = erro["recebido"] if "recebido" in erro else limitar_recebido(erro.get("valor"))
-    proximo = erro.get("proximo") or "ontologia --help"
+    proximo = erro.get("proximo") or "casa --help"
     return SEPARADOR.join([
         _limpar(erro.get("codigo", "?")),
         _limpar(onde),
@@ -106,7 +106,7 @@ def traduzir(ato: str, status: int, corpo: dict, *, como_json: bool = False, for
             "pedido-ilegivel", ato, erro,
             "O pedido recebido pelo serviço tem forma válida de YAML, identificador e parâmetros.",
             str(corpo.get("cura") or "Confira os argumentos e o arquivo YAML na ajuda do verbo."),
-            str(corpo.get("proximo") or f"ontologia {ato} --help"),
+            str(corpo.get("proximo") or f"casa {ato} --help"),
             como_json=como_json,
         )
     if status == 403:
@@ -114,30 +114,30 @@ def traduzir(ato: str, status: int, corpo: dict, *, como_json: bool = False, for
             "sem-permissao", ato, "chave/autorizacao",
             "O serviço recusa chamadas sem chave de serviço válida ou sem autorização no par (ato, classe).",
             "Confira a chave de serviço (OLARIA_CHAVE) e a permissão da cadeira para o ato.",
-            "ontologia --help",
+            "casa --help",
         ))))
     if status == 503:
         motivos = corpo.get("motivos") or []
         if ato == "raciocinar" and any("teto" in str(m) or "prazo" in str(m) for m in motivos):
-            alvo = str(corpo.get("alvo") or "ontologia")
+            alvo = str(corpo.get("alvo") or "casa")
             d = erro_6(
                 "prazo-estourado", alvo, "; ".join(map(str, motivos)),
-                "A conferência da ontologia tem de terminar dentro do prazo do verbo e do serviço.",
+                "A conferência da casa tem de terminar dentro do prazo do verbo e do serviço.",
                 "Divida o escopo conferindo uma classe por vez ou confira a saúde da Olaria.",
-                f"conferir ontologia {alvo}",
+                f"casa verificar {alvo}",
             )
             if como_json:
                 return Saida(INDETERMINAVEL, _json({"estado": "indeterminavel", "alvo": alvo, "erros": [d], "total": 1}))
             return Saida(INDETERMINAVEL, _linhas(linha_de_erro(d)),
-                         stderr=f"conferir ontologia: prazo estourado em {alvo}\n")
+                         stderr=f"casa verificar: prazo estourado em {alvo}\n")
         if ato == "raciocinar":
             detalhe = "; ".join(map(str, motivos)) if motivos else str(erro)
             if como_json:
-                return Saida(FORA, _json(corpo), stderr=f"conferir ontologia: indisponível: {detalhe}\n")
-            return Saida(FORA, stderr=f"conferir ontologia: o banco ou o raciocinador não responderam: {detalhe}\n")
+                return Saida(FORA, _json(corpo), stderr=f"casa verificar: indisponível: {detalhe}\n")
+            return Saida(FORA, stderr=f"casa verificar: o banco ou o raciocinador não responderam: {detalhe}\n")
         depois = f"; o pedido {fornada} está desfeito, e o mesmo --pedido pode ser reenviado" if fornada else ""
-        return Saida(FORA, stderr=f"ontologia: o banco ou o raciocinador não responderam: {erro}{depois}\n")
-    return Saida(FORA, stderr=f"ontologia: o serviço respondeu {status}: {erro}\n")
+        return Saida(FORA, stderr=f"casa: o banco ou o raciocinador não responderam: {erro}{depois}\n")
+    return Saida(FORA, stderr=f"casa: o serviço respondeu {status}: {erro}\n")
 
 
 def _comentarios_da_shape(corpo: dict) -> list[str]:
@@ -198,9 +198,9 @@ def _fez(ato: str, corpo: dict, como_json: bool, fornada: str, aviso_variante: s
         return Saida(codigo, _linhas(cabecalho, str(corpo.get("modelo", ""))))
     if ato == "raciocinar":
         versao = corpo.get("versao") or "sem-fornada"
-        alvo = corpo.get("alvo") or "ontologia"
+        alvo = corpo.get("alvo") or "casa"
         classes = corpo.get("classes") or []
-        cabecalho = f"ontologia · fornada {versao} · conforme · {alvo} ({len(classes)} classe(s)){nota_var}"
+        cabecalho = f"casa · fornada {versao} · conforme · {alvo} ({len(classes)} classe(s)){nota_var}"
         return Saida(OK, _linhas(cabecalho))
     if ato == "renomear":
         id_ = str(fornada or corpo.get("fornada") or "")
@@ -298,22 +298,22 @@ def _recusou(ato: str, corpo: dict, como_json: bool, fornada: str) -> Saida:
                 "dependencia-recusada", str(d.get("caminho", "")), d.get("depende_de"),
                 "Ficha ligada a item recusado no mesmo lote também fica de fora.",
                 f"Corrija a ficha {d.get('depende_de')} e reenvie o lote.",
-                f"ontologia ensaiar {ato if ato in ('criar', 'trocar', 'recompor') else 'criar'} <arquivo.yaml>",
+                f"casa ensaiar {ato if ato in ('criar', 'trocar', 'recompor') else 'criar'} <arquivo.yaml>",
             )))
     gravou = ato in ("gravar", "criar", "trocar", "recompor") and corpo.get("estado") == "gravada-em-parte"
     id_info = f"pedido {fornada or corpo.get('fornada')}; " if (fornada or corpo.get("fornada")) and ato != "ensaiar" else ""
-    nota = (f"ontologia: {id_info}{total} erro(s)"
+    nota = (f"casa: {id_info}{total} erro(s)"
             + ("; o lote gravou as fichas que passaram" if gravou
                else "; nada gravado" if ato in ("gravar", "criar", "trocar", "recompor") else ""))
     return Saida(RECUSOU, _linhas(*linhas), stderr=nota + "\n")
 
 
 def sem_conexao(url: str, motivo: str) -> Saida:
-    return Saida(FORA, stderr=f"ontologia: o serviço não responde em {url}: {motivo}\n")
+    return Saida(FORA, stderr=f"casa: o serviço não responde em {url}: {motivo}\n")
 
 
 def sem_resposta(motivo: str) -> Saida:
-    return Saida(FORA, stderr=f"ontologia: a resposta do serviço não chegou: {motivo}\n")
+    return Saida(FORA, stderr=f"casa: a resposta do serviço não chegou: {motivo}\n")
 
 
 def desfecho_indeterminavel(ato: str, prazo_s: float, pedido: str, *, como_json: bool = False) -> Saida:
@@ -324,18 +324,18 @@ def desfecho_indeterminavel(ato: str, prazo_s: float, pedido: str, *, como_json:
         f"pedido {pedido} após {prazo_s:g} s",
         "Chamada de escrita que perde resposta ou estoura o prazo devolve saída 5 com o pedido para conferência.",
         f"Confira se o pedido {pedido} foi aplicado antes de repetir com --pedido {pedido}.",
-        f"conferir ontologia --pedido {pedido}",
+        f"casa verificar --pedido {pedido}",
     )
     if como_json:
         return Saida(INDETERMINAVEL, _json({"estado": "indeterminavel", "pedido": pedido, "erros": [d], "total": 1}))
     return Saida(INDETERMINAVEL, _linhas(linha_de_erro(d)),
-                 stderr=f"ontologia: desfecho indeterminável após envio; pedido {pedido}\n")
+                 stderr=f"casa: desfecho indeterminável após envio; pedido {pedido}\n")
 
 
 def ambiente_incompleto(nome: str) -> Saida:
     if nome == "PF_SUJEITO":
         return Saida(
             FORA,
-            stderr="ontologia: falta PF_SUJEITO; a sessão aberta pela porta o traz; tente de novo\n",
+            stderr="casa: falta PF_SUJEITO; a sessão aberta pela porta o traz; tente de novo\n",
         )
-    return Saida(FORA, stderr=f"ontologia: {nome} não está no ambiente: o verbo não chama o serviço sem ela\n")
+    return Saida(FORA, stderr=f"casa: {nome} não está no ambiente: o verbo não chama o serviço sem ela\n")

@@ -1,20 +1,70 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# ontologia — o verbo de escrita do catálogo e do fichário da casa: cria, troca, recompõe, ensaia, renomeia, apaga e gera o modelo; a leitura é do busca
+# ontologia — variante encerrada do verbo casa (story #4766, 2026.4748.r2)
 # capacidade: ontologia
 # dono: conhecimento
+# estado: encerrado
 # classe: B
-# use para: criar novas classes ou fichas; trocar objeto existente com a versão lida; recompor o conjunto inteiro de fichas de uma classe; ensaiar mudança sem gravar; renomear chave humana; apagar ficha com motivo; abrir ou encerrar nomes alternativos; gerar o pacote do raciocinador
+# use para: variante encerrada; use casa para escrita e busca para leitura
 # atos: criar (escrita, ontologia), trocar (escrita, ontologia), recompor (escrita, ontologia), ensaiar (leitura, ontologia), renomear (escrita, ontologia), apagar (escrita, ontologia), nomes (escrita, ontologia), gerar (leitura, ontologia)
 # forma: texto
-# escreve: nada; o serviço da Olaria, que o verbo chama, é o único que grava no catálogo e no fichário
-# consome: o serviço da Olaria (HTTP, stack olaria)
-# ambiente: OLARIA_URL (o endereço do serviço) e OLARIA_CHAVE (a chave de serviço, lida do cofre pela peça, nunca impressa), PF_CADEIRA (a cadeira que chama, injetada pela porta), OLARIA_PRAZO_S[=110], OLARIA_CHAMADA_S e OLARIA_REENVIO_S[=5] (opcionais, só para prova)
-# depende: nada além do python
+# exit: 2 variante desativada apontando casa ou busca
+"""Stub de variante encerrada para `ontologia`: recusa toda chamada com saída 2 apontando `casa` ou `busca`."""
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_LIB = Path(__file__).resolve().parents[1] / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
 
-from _olaria.__main__ import main  # noqa: E402
+from cliente_io.recusa import Recusa, escrever_lista
 
-sys.exit(main(prog="ontologia"))
+_ATOS_LEITURA = frozenset({"ler", "listar", "consultar", "preparar"})
+_ATOS_CASA = frozenset({
+    "criar",
+    "trocar",
+    "recompor",
+    "ensaiar",
+    "renomear",
+    "apagar",
+    "transitar",
+    "nomes",
+    "gerar",
+    "verificar",
+})
+
+
+def _proximo_para(argv: list[str]) -> str:
+    if not argv or argv[0] in ("-h", "--help", "--ajuda"):
+        return "casa --help"
+    ato, resto = argv[0], argv[1:]
+    if ato in _ATOS_LEITURA:
+        ato_busca = "ler" if ato == "preparar" else ato
+        return " ".join(["busca", ato_busca, *resto]).strip()
+    if ato in _ATOS_CASA:
+        return " ".join(["casa", ato, *resto]).strip()
+    return "casa --help"
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    ato = args[0] if args else ""
+    onde = f"ontologia {ato}".strip()
+    recebido = " ".join(["ontologia", *args]).strip()
+    proximo = _proximo_para(args)
+    return escrever_lista([
+        Recusa(
+            saida=2,
+            codigo="variante-desativada",
+            onde=onde,
+            recebido=recebido,
+            regra="verbo:casa §variantes (2026.4748.r2): ontologia é variante encerrada; use casa para escrita e busca para leitura",
+            cura="use a forma canônica no verbo casa (ou busca para leitura)",
+            proximo=proximo,
+        ),
+    ])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
