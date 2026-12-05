@@ -18,7 +18,7 @@ operacoes:
     escrita: false
     resumo: busca trechos pelo sentido numa partição da instância
     uso:
-      - "motor buscar <particao> --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--filtro <eixo=v1,v2>] [--json]"
+      - "motor buscar <particao> --necessidade \"<frase>\" [--k <n>] [--texto trecho|secao|nenhum] [--filtro <eixo=v1,v2>] [--json]"
       - "motor <inst> buscar <particao> --necessidade \"<frase>\" [--k <n>] [--json]"
     flags:
       - flag: "--necessidade <frase>"
@@ -26,7 +26,7 @@ operacoes:
       - flag: "--k <n>"
         resumo: quantidade máxima de resultados
       - flag: "--texto <modo>"
-        resumo: "conteúdo retornado: secao, trecho ou nenhum"
+        resumo: "conteúdo retornado: trecho (padrão), secao ou nenhum"
       - flag: "--conceito <slug>"
         resumo: restringe ou ancora a busca num conceito
       - flag: "--filtro <eixo=v1,v2>"
