@@ -127,6 +127,7 @@ class PedidoSubida:
     teto_min: float | None
     volume: str
     pausar: tuple[str, ...]
+    recriar_volume: bool
     em_json: bool
 
 
@@ -575,8 +576,42 @@ def _garantir_volume_vazio(docker_bin: str, pedido: PedidoSubida) -> None:
             pedido.banco,
             "volume-nao-vazio",
             f"Volume alvo '{pedido.volume}' já existe e não está vazio.",
-            "Informe um volume novo ou limpe o volume de destino após conferência manual.",
+            "Informe um volume novo ou use --recriar-volume se o volume alvo estiver fora de uso.",
             detalhe=pedido.volume,
+        )
+
+
+def _remover_volume_sem_uso(
+    docker_bin: str,
+    pedido: PedidoSubida,
+    volumes_origem: frozenset[str],
+) -> None:
+    if pedido.volume in volumes_origem:
+        raise _falha_subida(
+            pedido.banco,
+            "volume-origem",
+            f"Recusado remover '{pedido.volume}': é volume montado no contêiner origem.",
+            "Informe um volume novo diferente do volume do PostgreSQL 16.",
+            detalhe=pedido.volume,
+        )
+    em_uso = _rodar_cmd([docker_bin, "ps", "-a", "--filter", f"volume={pedido.volume}", "-q"])
+    if em_uso.returncode != 0 or em_uso.stdout.decode("utf-8", errors="replace").strip():
+        raise _falha_subida(
+            pedido.banco,
+            "volume-em-uso",
+            f"Volume alvo '{pedido.volume}' está referenciado por contêiner e não pode ser recriado.",
+            "Desmonte o contêiner que referencia o volume antes de usar --recriar-volume.",
+            detalhe=pedido.volume,
+        )
+    proc_rm = _rodar_cmd([docker_bin, "volume", "rm", pedido.volume])
+    if proc_rm.returncode != 0:
+        detalhe = _sanitizar_texto(proc_rm.stderr.decode("utf-8", errors="replace"))
+        raise _falha_subida(
+            pedido.banco,
+            "volume-remover",
+            f"Falha ao remover volume sem uso '{pedido.volume}': {detalhe}",
+            "Verifique o estado do volume no Docker antes de repetir.",
+            detalhe=detalhe,
         )
 
 
@@ -584,6 +619,7 @@ def _preparar_volume_alvo(
     docker_bin: str,
     pedido: PedidoSubida,
     projeto_compose: str,
+    volumes_origem: frozenset[str],
 ) -> tuple[str, bool]:
     if pedido.modo == "ensaio":
         vol_temp = f"pf-virada-ensaio-{pedido.banco}-{secrets.token_hex(4)}"
@@ -600,8 +636,11 @@ def _preparar_volume_alvo(
         return vol_temp, True
 
     if _rodar_cmd([docker_bin, "volume", "inspect", pedido.volume]).returncode == 0:
-        _garantir_volume_vazio(docker_bin, pedido)
-        return pedido.volume, False
+        if pedido.recriar_volume:
+            _remover_volume_sem_uso(docker_bin, pedido, volumes_origem)
+        else:
+            _garantir_volume_vazio(docker_bin, pedido)
+            return pedido.volume, False
 
     cmd = [docker_bin, "volume", "create"]
     if projeto_compose:
@@ -943,6 +982,11 @@ def _verificar_teto_ensaio(pedido: PedidoSubida, total_s: float) -> None:
         )
 
 
+def _volumes_montados(info_origem: Mapping[str, Any]) -> frozenset[str]:
+    mounts = info_origem.get("Mounts") or []
+    return frozenset(str(m.get("Name")) for m in mounts if isinstance(m, dict) and m.get("Name"))
+
+
 def _executar_subida(pedido: PedidoSubida, env: Mapping[str, str]) -> dict[str, Any]:
     alvo = _resolver_banco(pedido.banco, env)
     docker_bin = _garantir_docker()
@@ -953,7 +997,9 @@ def _executar_subida(pedido: PedidoSubida, env: Mapping[str, str]) -> dict[str, 
     pasta_backup = _preparar_pasta_backup(env, alvo.slug)
     _garantir_imagem(docker_bin, pedido.imagem, alvo.slug)
     tamanho_bytes, livre_docker = _verificar_disco_e_md5(sessao_origem, pasta_backup)
-    volume_usado, volume_criado = _preparar_volume_alvo(docker_bin, pedido, projeto_compose)
+    volume_usado, volume_criado = _preparar_volume_alvo(
+        docker_bin, pedido, projeto_compose, _volumes_montados(info_origem)
+    )
 
     pausados: list[str] = []
     nome_ctr_temp = ""
@@ -1040,6 +1086,11 @@ def _construir_parser() -> argparse.ArgumentParser:
         default=[],
         help="contêiner(es) a pausar antes do despejo final em preparar-volume (separados por vírgula)",
     )
+    parser.add_argument(
+        "--recriar-volume",
+        action="store_true",
+        help="remove o volume alvo antes de popular, somente se não estiver em uso por nenhum contêiner",
+    )
     parser.add_argument("--json", action="store_true", help="emite o resultado estruturado em JSON")
     return parser
 
@@ -1058,8 +1109,8 @@ def _validar_modo(ns: argparse.Namespace, volume: str) -> None:
         return
     if volume:
         _falhar_uso("--volume não se aplica ao modo ensaio")
-    if ns.pausar:
-        _falhar_uso("--pausar só se aplica ao modo preparar-volume")
+    if ns.pausar or ns.recriar_volume:
+        _falhar_uso("--pausar e --recriar-volume só se aplicam ao modo preparar-volume")
     if ns.teto_min is not None and ns.teto_min <= 0:
         _falhar_uso("--teto-min deve ser maior que zero")
 
@@ -1092,6 +1143,7 @@ def _validar_pedido(ns: argparse.Namespace) -> PedidoSubida:
         teto_min=ns.teto_min,
         volume=volume,
         pausar=_validar_pausar(ns.pausar),
+        recriar_volume=bool(ns.recriar_volume),
         em_json=bool(ns.json),
     )
 
