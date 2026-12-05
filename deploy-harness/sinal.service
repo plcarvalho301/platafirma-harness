@@ -10,7 +10,7 @@ Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bi
 Environment=PF_CADEIRA=ti
 # Mesmo ambiente do ops-mcp: verbo que passa por API sem ele toma 401.
 EnvironmentFile=/home/claudinho/.config/ops/env
-ExecStart=/opt/platafirma/current/harness/bin/sinal
+ExecStart=/opt/platafirma/current/harness/bin/_infra/sinal
 # Saida 0 = tudo no ar; saida 1 = servico monitorado fora (informacao, nao falha da sonda).
 # Falha interna da sonda (ex.: erro ao autenticar ou abrir incidente) sai 3 e marca a unit failed.
 SuccessExitStatus=0 1

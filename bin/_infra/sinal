@@ -42,13 +42,16 @@ from urllib.parse import urlencode, urlparse
 
 import yaml
 
+BIN_DIR = Path(__file__).resolve().parent.parent
+HARNESS_DIR = BIN_DIR.parent
+
 # Raizes de producao: o sinal e estado da instancia, nunca da release.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+sys.path.insert(0, str(HARNESS_DIR / "lib"))
 import oplog  # noqa: E402  (so lib/oplog abre o bruto da porta)
 import raizes  # noqa: E402
 import topologia
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "_metrica"))
+sys.path.insert(0, str(BIN_DIR / "_metrica"))
 import cadencia  # noqa: E402  (o que vence a cada passada)
 import eventos  # noqa: E402  (o cliente da rota de escrita do banco de eventos de plataforma)
 
@@ -1021,7 +1024,7 @@ EXIT_REGISTRO_RECUSADO = 4
 
 
 def _binario_irmao(variavel: str, *partes: str) -> str:
-    return os.environ.get(variavel) or str(Path(__file__).resolve().parent.joinpath(*partes))
+    return os.environ.get(variavel) or str(BIN_DIR.joinpath(*partes))
 
 
 def _rodar_com_teto(comando: list[str], timeout: float) -> subprocess.CompletedProcess:

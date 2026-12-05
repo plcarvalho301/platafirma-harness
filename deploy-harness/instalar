@@ -337,11 +337,11 @@ fi
 echo
 echo "== ferramenta de terceiro (o instalador mede; instalar exige privilegio que ele nao tem)"
 TERCEIROS=(
-  "python3|conferir, tarefas, sinal, motor, persona e monta-sessao param: e o interpretador da maior parte dos verbos"
+  "python3|conferir, tarefas, bin/_infra/sinal, motor, persona e monta-sessao param: e o interpretador da maior parte dos verbos"
   "git|conferir repo e conferir verbo, deploy, persona, mesa e descansar param de ler o declarado dos clones"
   "docker|conferir servico, infra estado, deploy e motor param: e por docker que o servido se le"
   "systemctl|longjob nao dispara unit transiente e infra nao le unit nem timer"
-  "curl|tarefas nao fala com o rastreador; infra saude e sinal nao alcancam o healthcheck do ops"
+  "curl|tarefas nao fala com o rastreador; infra saude e bin/_infra/sinal nao alcancam o healthcheck do ops"
   "jq|seg para de gravar trilha e infra cache para de ler o estado do ollama"
   "rg|busca na bancada cai para grep -r, ordens de grandeza mais lenta"
   "fd|procura de arquivo por nome cai para find"

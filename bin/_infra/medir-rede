@@ -18,8 +18,8 @@
 # ambiente: INFRA_REDE_UNIT_OPS[=porta-tunel.service] · INFRA_REDE_UNIT_RECUPERACAO[=recuperacao-tunnel.service] ·
 #   INFRA_REDE_BORDA_METRICA[=compose do core] · INFRA_CORE_COMPOSE[=<release>/core/docker-compose.yml] ·
 #   INFRA_INGRESS_CONTEINER[=platafirma-core-cloudflared-1] ·
-#   INFRA_REDE_TIMEOUT[=5] · INFRA_PROC[=/proc] · INFRA_SINAL[=bin/sinal] · INFRA_ACERVO[=bin/acervo]
-# depende: systemctl --user · docker · bin/acervo (registro de stacks) · bin/sinal (--porta) · bin/_infra/eixos.py
+#   INFRA_REDE_TIMEOUT[=5] · INFRA_PROC[=/proc] · INFRA_SINAL[=bin/_infra/sinal] · INFRA_ACERVO[=bin/acervo]
+# depende: systemctl --user · docker · bin/acervo (registro de stacks) · bin/_infra/sinal (--porta) · bin/_infra/eixos.py
 # saída: 0 lido · 2 uso · 5 não consegui olhar (a fonte não respondeu)
 from __future__ import annotations
 
@@ -390,7 +390,7 @@ def labels_do_conteiner(nome: str) -> dict:
 
 def porta_pela_sonda() -> dict:
     """A medida da porta (`sinal --porta --json`): latência de fora, o que a porta registrou, transporte e verbo."""
-    sinal = os.environ.get("INFRA_SINAL") or str(AQUI.parent / "sinal")
+    sinal = os.environ.get("INFRA_SINAL") or str(AQUI / "sinal")
     try:
         p = subprocess.run([sinal, "--porta", "--json"], capture_output=True, text=True,
                            timeout=TIMEOUT_DA_SONDA_S, check=False)
