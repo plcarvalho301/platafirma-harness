@@ -20,8 +20,11 @@ import csv
 import os
 import re
 import subprocess
+import sys
 import uuid
 from datetime import timedelta
+
+csv.field_size_limit(sys.maxsize)
 
 from . import Falha, agora, exigir, hash_arquivo, relativo
 from .receita import banco_da_consulta, bancos_registrados, validar_sql
