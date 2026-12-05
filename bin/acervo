@@ -4,7 +4,7 @@
 # dono: dados
 # classe: B
 # use para: incorporar item, «põe essa obra no acervo», «ingere o repo de docs»; classificar item, «cataloga essa obra», «de que domínio ela é?»; definir e relacionar conceitos no tesauro, «o que é o conceito X?», «como X se liga a Y?»; selar impressão, pôr item em serviço, retirar e restaurar item; publicar página de wiki
-# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), extrato (leitura, acervo), exportar (escrita, acervo), balde (escrita, acervo), criar (escrita, tesauro), trocar (escrita, tesauro), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, tesauro)
+# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), extrato (leitura, acervo), exportar (escrita, acervo), balde (escrita, acervo), criar (escrita, tesauro), trocar (escrita, tesauro), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, tesauro), despachar (escrita, analise), verificar (leitura, analise), consultar (leitura, analise), entregar (escrita, analise)
 # forma: texto
 # le: pipeline=repo,acervo.obra
 # le: ler=acervo.obra,acervo.registro,repo
@@ -38,6 +38,10 @@
 # le: admitir=acervo.obra
 # le: descartar=acervo.obra
 # le: ensaiar=acervo.obra
+# le: despachar=analise
+# le: verificar=analise
+# le: consultar=analise
+# le: entregar=analise
 # escreve: pipeline=acervo.obra,acervo.registro,motor
 # escreve: ler=nada
 # escreve: listar=acervo.obra
@@ -70,6 +74,10 @@
 # escreve: admitir=acervo.obra
 # escreve: descartar=acervo.obra
 # escreve: ensaiar=nada
+# escreve: despachar=analise
+# escreve: verificar=nada
+# escreve: consultar=nada
+# escreve: entregar=analise
 # rotulo: retirar=Retirar
 # rotulo: restaurar=Restaurar
 # rotulo: apagar=Apagar
@@ -680,11 +688,37 @@ forma_velha_retirar() {
 }
 
 case "$ATO" in
-  criar|trocar|renomear|gravar|admitir|descartar|ensaiar)
+  criar)
+    if [ "${1:-}" = "analise" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" criar "$@"
+    fi
+    exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
+  descartar)
+    case "${1:-}" in
+      bs-*|rs-*)
+        _recusar_json 2 "forma-invalida" "acervo descartar" "$*" \
+          "verbo:acervo §apagar" \
+          "objetos analíticos se descartam por acervo apagar analise <id>; descartar atua sobre indicações do tesauro" \
+          "acervo apagar analise $1" ;;
+      analise)
+        _recusar_json 2 "forma-invalida" "acervo descartar" "$*" \
+          "verbo:acervo §apagar" \
+          "objetos analíticos se descartam por acervo apagar analise <id>" \
+          "acervo apagar analise ${2:-<id>}" ;;
+    esac
+    exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
+  trocar|renomear|gravar|admitir|ensaiar)
     exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
   catalogar|definir|relacionar|desrelacionar|derivar|desderivar|empacotar) classificar "$ATO" "$@" ;;
   espelhar|recortar|promover|julgar|converter) transcrever "$ATO" "$@" ;;
-  retirar|restaurar|apagar|recolher|repor) retirada "$ATO" "$@" ;;
+  apagar)
+    if [ "${1:-}" = "analise" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" apagar "$@"
+    fi
+    retirada "$ATO" "$@" ;;
+  retirar|restaurar|recolher|repor) retirada "$ATO" "$@" ;;
 
   resolver)
     _recusar_json 2 "ato-retirado" "acervo resolver" "$*" \
@@ -701,6 +735,8 @@ case "$ATO" in
     fi
     case "${1:-}" in
       conceito|conceitos|indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" ler "$@" ;;
+      banco|bancos) shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-banco "$@" ;;
+      analise)      shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-analise "$@" ;;
     esac
     conforme "$ATO" "$@" ;;
 
@@ -713,6 +749,8 @@ case "$ATO" in
     fi
     case "${1:-}" in
       indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" listar "$@" ;;
+      banco|bancos) shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" listar-banco "$@" ;;
+      analise)      shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" listar-analise "$@" ;;
       conceito)
         case " $* " in
           *" --desde "*|*" --origem "*) ;;
@@ -794,13 +832,30 @@ case "$ATO" in
   psql)
     _recusar_json 2 "ato-retirado" "acervo psql" "$*" \
       "verbo:acervo §O que sai do verbo" \
-      "acervo psql saiu; consulte bancos declarados por analise consultar (somente leitura via analise_leitura)" \
-      "analise consultar <banco> --sql \"SELECT ...\"" ;;
+      "acervo psql saiu; consulte bancos declarados por acervo consultar (somente leitura via analise_leitura)" \
+      "acervo consultar <banco> --sql \"SELECT ...\"" ;;
   consultar)
-    _recusar_json 2 "ato-retirado" "acervo consultar" "$*" \
-      "verbo:acervo §O que sai do verbo (#4211)" \
-      "acervo consultar: ato removido; leia a shape em busca ler shape:<slug> e liste com busca listar shape" \
-      "busca ler shape:<slug>" ;;
+    exec "$(_pf_ajuda_python)" "$ATOS/analise.py" consultar "$@" ;;
+  entregar)
+    exec "$(_pf_ajuda_python)" "$ATOS/analise.py" entregar "$@" ;;
+  despachar)
+    if [ "${1:-}" = "analise" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" despachar "$@"
+    fi
+    _recusar_json 2 "forma-invalida" "acervo despachar" "$*" \
+      "verbo:acervo §despachar" \
+      "alvo desconhecido em acervo despachar; use acervo despachar analise <preparar|montar> <receita>" \
+      "acervo despachar analise preparar <receita>" ;;
+  verificar)
+    if [ "${1:-}" = "analise" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/analise.py" verificar "$@"
+    fi
+    _recusar_json 2 "forma-invalida" "acervo verificar" "$*" \
+      "verbo:acervo §verificar" \
+      "alvo desconhecido em acervo verificar; use acervo verificar analise <execucao_id>" \
+      "acervo verificar analise <execucao_id>" ;;
   registrar)
     _recusar_json 2 "ato-retirado" "acervo registrar" "$*" \
       "verbo:acervo §O que sai do verbo (4268.r5)" \

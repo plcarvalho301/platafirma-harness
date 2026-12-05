@@ -36,10 +36,12 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê documento da casa, seção, citação, impressão, arquivo ou conceito
+    resumo: lê obra, conceito, banco declarado ou objeto analítico
     uso:
       - "acervo ler <particao> <entidade> <seletor> [--json]"
       - "acervo ler biblioteca ficha <obra> [--json]"
+      - "acervo ler banco <banco>"
+      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
     flags:
       - flag: "--linhas <a-b>"
         resumo: recorta faixa de linhas do texto
@@ -52,9 +54,11 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista obras, documentos da casa, conceitos ou indicações
+    resumo: lista obras, conceitos, indicações, bancos ou objetos analíticos
     uso:
       - "acervo listar <particao> <entidade> [--sobre <t>] [--termo <t>] [--json]"
+      - "acervo listar banco"
+      - "acervo listar analise [bases|resultados|execucoes] [--receita <r>]"
     flags:
       - flag: "--termo <texto>"
         resumo: filtra itens pelo termo informado
@@ -237,9 +241,10 @@ operacoes:
   - nome: apagar
     ato_catalogo: apagar
     escrita: true
-    resumo: apaga definitivamente obra e seus objetos do acervo
+    resumo: apaga obra retirada ou descarta objeto analítico
     uso:
       - "acervo apagar <particao> <entidade> <alvo> --motivo <m>"
+      - "acervo apagar analise <id>"
     exemplo: "acervo apagar biblioteca obra <id> --motivo \"duplicata\""
 
   - nome: extrato
@@ -269,9 +274,10 @@ operacoes:
   - nome: criar
     ato_catalogo: escrever
     escrita: true
-    resumo: cria conceito novo no tesauro com rótulo, definição e natureza
+    resumo: cria conceito no tesauro ou carrega tabela de pouso analítico
     uso:
       - "acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]"
+      - "acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]"
     exemplo: "acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao \"...\" --natureza modelo --estatuto doutrinario"
 
   - nome: trocar
@@ -313,6 +319,42 @@ operacoes:
     uso:
       - "acervo ensaiar <criar|trocar|renomear|admitir|descartar> biblioteca <conceito|indicacao> [<args>...]"
     exemplo: "acervo ensaiar criar biblioteca conceito exemplo --rotulo Exemplo"
+
+  - nome: despachar
+    ato_catalogo: despachar
+    escrita: true
+    resumo: despacha preparação ou montagem de receita analítica
+    uso:
+      - "acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
+      - "acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]"
+    exemplo: "acervo despachar analise preparar canal-dos-giros"
+
+  - nome: verificar
+    ato_catalogo: verificar
+    escrita: false
+    resumo: refaz execução analítica e compara com a origem
+    uso:
+      - "acervo verificar analise <execucao_id> [--reler]"
+    exemplo: "acervo verificar analise ex-0000"
+
+  - nome: consultar
+    escrita: false
+    resumo: consulta banco declarado em SQL somente de leitura
+    uso:
+      - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
+    flags:
+      - flag: "--sql <consulta>"
+        resumo: instrução SELECT ou WITH executada em transação READ ONLY
+      - flag: "--limite <n>"
+        resumo: teto de linhas devolvidas (padrão 200, máximo 1000)
+    exemplo: "acervo consultar rag --sql \"SELECT count(*) FROM acervo.obra\""
+
+  - nome: entregar
+    escrita: true
+    resumo: entrega base ou resultado analítico a sujeito autorizado
+    uso:
+      - "acervo entregar <objeto_id> <sujeito|todos>"
+    exemplo: "acervo entregar bs-0000 todos"
 
 exemplos:
   - "acervo listar biblioteca obra --situacao"
