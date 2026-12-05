@@ -1,5 +1,8 @@
 verbo: casa
-resumo: grava e altera o catálogo e o fichário da casa (toda leitura e listagem é em busca)
+resumo: grava, altera e verifica o catálogo, o fichário e os documentos da casa (toda leitura e listagem é em busca)
+prazo_de_espera: 45s
+tempo_maximo: 120s
+teto_de_saida: 51200
 multiclasse: true
 classes:
   - casa
@@ -54,10 +57,25 @@ operacoes:
         resumo: devolve o recibo estruturado em JSON
     exemplo: "casa trocar capacidade arquitetura <versao> arquitetura.yaml"
 
-  - nome: recompor
+  - nome: gravar
     ato_catalogo: escrever
     escrita: true
-    resumo: recompõe fichas a partir de um manifesto YAML completo
+    resumo: grava documento golden ou referência de platafirma-casa pela chave canônica da classe via escritor único
+    uso:
+      - "casa gravar <classe> <chave> [<versao>] [--documento golden|referencia] [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--documento golden|referencia"
+        resumo: escolhe qual documento gravar quando a shape declara ambos os moldes
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo estruturado em JSON
+    exemplo: "casa gravar parecer parecer:2026-12-05-exemplo"
+
+  - nome: recompor
+    ato_catalogo: apagar
+    escrita: true
+    resumo: recompõe a coleção de fichas de uma classe a partir de um manifesto YAML completo
     uso:
       - "casa recompor <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
     flags:
@@ -68,7 +86,7 @@ operacoes:
     exemplo: "casa recompor lote.yaml"
 
   - nome: ensaiar
-    ato_catalogo: ler
+    ato_catalogo: escrever
     escrita: false
     resumo: valida uma mudança YAML sem gravar no fichário
     uso:
@@ -77,21 +95,6 @@ operacoes:
       - flag: "--json"
         resumo: devolve o diagnóstico do ensaio em JSON
     exemplo: "casa ensaiar criar novo.yaml"
-
-  - nome: renomear
-    ato_catalogo: escrever
-    escrita: true
-    resumo: troca a chave humana de uma ficha existente
-    uso:
-      - "casa renomear <classe> <chave> <nova-chave> [--pedido <uuid7>] [--json]"
-    flags:
-      - flag: "--classe <slug>"
-        resumo: informa a classe por opção nomeada
-      - flag: "--pedido <uuid7>"
-        resumo: chave de idempotência da gravação
-      - flag: "--json"
-        resumo: devolve o recibo em JSON
-    exemplo: "casa renomear capacidade antigo novo"
 
   - nome: apagar
     ato_catalogo: apagar
@@ -108,8 +111,42 @@ operacoes:
         resumo: devolve o recibo em JSON
     exemplo: "casa apagar capacidade obsoleto \"removido na story\""
 
+  - nome: renomear
+    modo: escrita
+    tipos: [casa]
+    porque: troca a chave humana de uma ficha preservando identidade e ligações, sem forma equivalente no catálogo
+    escrita: true
+    resumo: troca a chave humana de uma ficha existente
+    uso:
+      - "casa renomear <classe> <chave> <nova-chave> [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--classe <slug>"
+        resumo: informa a classe por opção nomeada
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo em JSON
+    exemplo: "casa renomear capacidade antigo novo"
+
+  - nome: transitar
+    modo: escrita
+    tipos: [casa]
+    porque: aplica transição declarada na máquina de estados de uma ficha sem sobrescrever o restante dos dados
+    escrita: true
+    resumo: executa uma transição declarada de estado de uma ficha
+    uso:
+      - "casa transitar <classe> <chave> <estado> [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo em JSON
+    exemplo: "casa transitar politica politica:0001 vigente"
+
   - nome: nomes
-    ato_catalogo: escrever
+    modo: escrita
+    tipos: [casa]
+    porque: abre ou encerra nomes alternativos no vocabulário controlado da casa, sem forma equivalente no catálogo
     escrita: true
     resumo: abre ou encerra nomes alternativos de fichas no índice
     uso:
@@ -126,7 +163,9 @@ operacoes:
     exemplo: "casa nomes abrir lousa-mesa lousa uso"
 
   - nome: gerar
-    ato_catalogo: ler
+    modo: leitura
+    tipos: [casa]
+    porque: exporta o modelo consolidado do catálogo da Olaria sem alterar fichas
     escrita: false
     resumo: gera o modelo consolidado do catálogo da Olaria
     uso:
@@ -139,13 +178,15 @@ operacoes:
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
-    resumo: verifica conformidade do fichário contra as regras do verificador
+    resumo: verifica conformidade de shape, capacidade, estrato ou ficha contra o framework da ontologia
     uso:
-      - "casa verificar [<alvo>] [--json]"
+      - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--json]"
     flags:
+      - flag: "--regua <gabarito>"
+        resumo: régua explícita (padrão gabarito:framework-da-ontologia)
       - flag: "--json"
         resumo: devolve os vereditos em JSON
-    exemplo: "casa verificar"
+    exemplo: "casa verificar shape:verbo"
 
 exemplos:
   - "casa criar capacidade novo.yaml"
