@@ -68,5 +68,10 @@
     "tipo": "preparacao",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/taxonomias-e-tesauro"
+  },
+  "palavras-taxonomias": {
+    "tipo": "analise",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/palavras-taxonomias"
   }
 }
