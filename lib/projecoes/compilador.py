@@ -746,9 +746,86 @@ def _aplicar_gatilho_verbo_manifesto(
     return entrada
 
 
+def _validar_visiveis_manifesto(
+    verbos_out: Mapping[str, Mapping[str, Any]],
+    transporte_out: Mapping[str, Mapping[str, Any]],
+) -> None:
+    verbos_fora = sorted(
+        slug
+        for slug, entrada in verbos_out.items()
+        if entrada.get("modelo") and slug not in VERBOS_COM_GATILHO
+    )
+    transporte_visivel = sorted(
+        nome for nome, entrada in transporte_out.items() if entrada.get("modelo")
+    )
+    partes: list[str] = []
+    if verbos_fora:
+        partes.append(
+            f"verbo(s) com modelo=true fora dos nove permitidos: {', '.join(verbos_fora)}"
+        )
+    if transporte_visivel:
+        partes.append(
+            f"transporte com modelo=true proibido: {', '.join(transporte_visivel)}"
+        )
+    if partes:
+        raise ErroCompilacaoProjecao("; ".join(partes))
+
+
+def _ler_yaml_verbo(arq: Path) -> Any:
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ModuleNotFoundError as exc:
+        raise ErroCompilacaoProjecao(
+            "PyYAML é obrigatório para compilar projeções a partir do YAML do leitor único"
+        ) from exc
+    try:
+        return yaml.safe_load(arq.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        sys.stderr.write(
+            f"porta: aviso [{arq.stem}] registro ilegível ({exc}); campo atos omitido\n"
+        )
+        return None
+
+
+def _extrair_atos_registro_verbo(slug: str, verbos_dir: Path) -> list[str] | None:
+    arq = verbos_dir / f"{slug}.yaml"
+    if not arq.is_file():
+        sys.stderr.write(
+            f"porta: aviso [{slug}] registro/verbos/{slug}.yaml ausente; campo atos omitido\n"
+        )
+        return None
+    doc = _ler_yaml_verbo(arq)
+    operacoes = doc.get("operacoes") if isinstance(doc, Mapping) else None
+    if not isinstance(operacoes, Sequence) or isinstance(operacoes, (str, bytes)):
+        sys.stderr.write(
+            f"porta: aviso [{slug}] registro/verbos/{slug}.yaml sem operacoes; campo atos omitido\n"
+        )
+        return None
+    atos: set[str] = set()
+    for op in operacoes:
+        if not isinstance(op, Mapping):
+            continue
+        nome = str(op.get("nome") or "").strip()
+        if nome:
+            atos.add(nome)
+        aliases = op.get("aliases")
+        if isinstance(aliases, Sequence) and not isinstance(aliases, (str, bytes)):
+            for alias_raw in aliases:
+                alias = str(alias_raw or "").strip()
+                if alias:
+                    atos.add(alias)
+    if not atos:
+        sys.stderr.write(
+            f"porta: aviso [{slug}] registro/verbos/{slug}.yaml sem operacoes; campo atos omitido\n"
+        )
+        return None
+    return sorted(atos)
+
+
 def compilar_manifesto_porta(
     porta: Path | str | Mapping[str, Any],
     gatilhos: Mapping[str, Any],
+    verbos_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Compila `porta.json` cruzando `registro/porta.yaml` com o resultado de `compilar_gatilhos`."""
     doc_porta = _carregar_porta_base(porta)
@@ -768,6 +845,15 @@ def compilar_manifesto_porta(
     }
 
     transporte_out = _normalizar_transporte_manifesto(doc_porta.get("transporte"))
+    _validar_visiveis_manifesto(verbos_out, transporte_out)
+
+    if verbos_dir is not None:
+        pasta_verbos = Path(verbos_dir)
+        for slug in sorted(VERBOS_COM_GATILHO):
+            atos = _extrair_atos_registro_verbo(slug, pasta_verbos)
+            if atos is not None:
+                verbos_out[slug]["atos"] = atos
+
     retirados_bruto = doc_porta.get("retirados")
     retirados_out = (
         {str(k): str(v) for k, v in retirados_bruto.items()}
@@ -1150,7 +1236,11 @@ def _compilar_porta_composto(
         return {}
     doc_porta = _carregar_porta_base(base_porta)
     gatilhos_comp = compilar_gatilhos(fichas_gatilho, verbos_porta=doc_porta["verbos"].keys())
-    manifesto_porta = compilar_manifesto_porta(doc_porta, gatilhos_comp)
+    manifesto_porta = compilar_manifesto_porta(
+        doc_porta,
+        gatilhos_comp,
+        verbos_dir=ctx.arvore_harness / "registro" / "verbos",
+    )
     proc_porta = _construir_procedencia(
         fichas=["classe:gatilho"],
         fornada=ctx.fornada,
