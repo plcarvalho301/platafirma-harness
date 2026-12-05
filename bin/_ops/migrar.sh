@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# migrar.sh — ato `ops migrar` (stories #4500 e #4736).
+# migrar.sh — ato `ops migrar` (stories #4500, #4736 e #4746).
 
 _ops_migrar_resolver_release() {
   local bruto="$1" resto="${1#release:}" resolvido fam sha
@@ -58,7 +58,7 @@ ops_ato_migrar() {
     fi
     if [ $# -ge 1 ]; then
       case "$1" in
-        aplicar|marcar-base|estado) sub="$1"; shift ;;
+        aplicar|marcar-base|estado|subir-major) sub="$1"; shift ;;
       esac
     fi
     _ops_migrar_extrair_release "$@"
@@ -78,7 +78,7 @@ ops_ato_migrar() {
 
   if [ $# -ge 1 ]; then
     case "$1" in
-      aplicar|marcar-base|estado)
+      aplicar|marcar-base|estado|subir-major)
         local sub="$1"; shift
         _ops_migrar_extrair_release "$@"
         exec "${BASH:-/bin/bash}" "$impl" "$sub" "${_MIGRAR_REST[@]}"

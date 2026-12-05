@@ -208,13 +208,23 @@ operacoes:
   - nome: migrar
     ato_catalogo: escrever
     escrita: true
-    resumo: aplica migrações da release, marca linha de base ou consulta estado de banco declarado
+    resumo: aplica migrações da release, marca linha de base, consulta estado ou executa virada de versão maior em banco declarado
     uso:
       - "ops migrar banco:<slug> [release:<stack>[:<sha>]] [--json]"
       - "ops migrar banco:<slug> marcar-base <ate_arquivo> [release:<stack>[:<sha>]] [--json]"
       - "ops migrar banco:<slug> estado [release:<stack>[:<sha>]] [--json]"
-      - "ops migrar aplicar|marcar-base|estado|bancos|cortar [<args>...]"
+      - "ops migrar banco:<slug> subir-major ensaio --imagem <tag> [--teto-min <n>] [--json]"
+      - "ops migrar banco:<slug> subir-major preparar-volume --imagem <tag> --volume <nome> [--pausar <c1,c2>] [--json]"
+      - "ops migrar aplicar|marcar-base|estado|bancos|cortar|subir-major [<args>...]"
     flags:
+      - flag: "--imagem <tag>"
+        resumo: imagem pinada de PostgreSQL 18 em subir-major (ensaio e preparar-volume)
+      - flag: "--teto-min <n>"
+        resumo: teto máximo em minutos no modo ensaio de subir-major
+      - flag: "--volume <nome>"
+        resumo: volume Docker nomeado alvo no modo preparar-volume de subir-major
+      - flag: "--pausar <conteineres>"
+        resumo: contêineres separados por vírgula a pausar antes do despejo final em preparar-volume
       - flag: "--json"
         resumo: emite o resultado estruturado em JSON
     subcomandos:
@@ -223,6 +233,7 @@ operacoes:
       - estado
       - bancos
       - cortar
+      - subir-major
     exemplo: "ops migrar banco:casa estado"
 
   - nome: escapar
@@ -608,3 +619,10 @@ codigos:
     diagnostico: "A execução da migração {arquivo} no banco {banco} falhou no psql."
     cura: "Inspecione o erro devolvido pelo psql, ajuste o SQL na bancada e promova nova release."
     proximo: "ops migrar estado {banco}"
+  - codigo: subir-major-falhou
+    classe_saida: engano
+    atos: [migrar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A operação subir-major em {banco} falhou em {etapa}: {detalhe}"
+    cura: "Corrija a causa apontada antes de repetir subir-major; o banco anterior segue preservado."
+    proximo: "ops migrar banco:{banco} subir-major --help"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bin/_release/migrar — corpo do ato `migrar` do verbo `ops` (e variante `release`).
-# Contencao ESTRUTURAL (porta so-verbo, #3019; pasta da release e registro, #4736):
+# Contencao ESTRUTURAL (porta so-verbo, #3019; pasta da release e registro, #4736; subir-major, #4746):
 #   1. ALVO por allowlist de contêiner (`projecoes/current/bancos.json`) e mapa de pastas (`registro/migracoes.json`).
 #   2. Modo padrão por pasta da release via `bin/_release/migrador.py` (registra em `public.schema_migrations`).
 #   3. Compatibilidade transitória para SQL avulso via STDIN apenas em `aplicar <banco>` sem `release:...`.
@@ -62,6 +62,12 @@ uso:
                              grava linha-de-base até <ate_arquivo> sem executar SQL
   $VERBO banco:<slug> estado [release:<stack>[:<sha>]] [--json]
                              mostra arquivos registrados, pendentes e divergentes
+  $VERBO banco:<slug> subir-major ensaio --imagem <tag> [--teto-min <n>] [--json]
+                             ensaia virada de versão maior em contêiner temporário
+  $VERBO banco:<slug> subir-major preparar-volume --imagem <tag> --volume <nome> [--pausar <c1,c2>] [--json]
+                             popula volume nomeado na nova versão maior preservando o anterior
+  $VERBO subir-major <banco> <ensaio|preparar-volume> --imagem <tag> [opções]
+                             forma equivalente com slug posicional
   $VERBO aplicar <banco> [release:<stack>[:<sha>]] [--json]
                              aplica da pasta da release (ou SQL avulso via STDIN sem release:)
   $VERBO marcar-base <banco> <ate_arquivo> [release:<stack>[:<sha>]] [--json]
@@ -107,17 +113,19 @@ exigir_sujeito() {  # $1=rótulo do ato, só para a mensagem
   fi
 }
 
-rodar_migrador() {
-  local migrador_py="$SCRIPT_DIR/migrador.py"
-  if [ ! -r "$migrador_py" ]; then
+rodar_python_release() {
+  local modulo="$1" rotulo="$2"
+  shift 2
+  local script_py="$SCRIPT_DIR/$modulo"
+  if [ ! -r "$script_py" ]; then
     recusar 3 \
       "dependencia-sem-resposta" \
       "$VERBO" \
-      "$migrador_py" \
-      "módulo migrador.py não encontrado em $migrador_py" \
+      "$script_py" \
+      "módulo $modulo não encontrado em $script_py" \
       "verifique a integridade da árvore do harness" \
       "ops migrar --help" \
-      "dependencia=$migrador_py"
+      "dependencia=$script_py"
   fi
   local py=""
   if declare -F _ops_python >/dev/null 2>&1; then
@@ -130,12 +138,20 @@ rodar_migrador() {
       "dependencia-sem-resposta" \
       "$VERBO" \
       "python3" \
-      "interpretador Python indisponível para o aplicador de migrações" \
+      "interpretador Python indisponível para $rotulo" \
       "verifique o venv do harness ou PF_OPS_PYTHON" \
       "ops migrar --help" \
       "dependencia=python3"
   fi
-  exec "$py" "$migrador_py" "$@"
+  exec "$py" "$script_py" "$@"
+}
+
+rodar_migrador() {
+  rodar_python_release "migrador.py" "o aplicador de migrações" "$@"
+}
+
+rodar_subir_major() {
+  rodar_python_release "subir_major.py" "o orquestrador subir-major" "$@"
 }
 
 extrair_release_em_args() {
@@ -170,6 +186,11 @@ extrair_release_em_args() {
 # Sem argumento nenhum: usage, exit 2, nada executado (Q2/Q9).
 if [ $# -eq 0 ]; then
   uso
+fi
+
+if [ "$1" = "subir-major" ]; then
+  shift
+  rodar_subir_major "$@"
 fi
 
 # --ajuda UNIVERSAL, sem efeito colateral: varre TODOS os argumentos antes do despacho.
@@ -357,7 +378,7 @@ case "$ato" in
     ;;
   *)
     printf '%s: erro: ato desconhecido: %s\n' "$VERBO" "$ato" >&2
-    printf 'atos: aplicar, marcar-base, estado, bancos, senha, cortar\n' >&2
+    printf 'atos: aplicar, marcar-base, estado, bancos, senha, cortar, subir-major\n' >&2
     uso_texto
     exit 2
     ;;
