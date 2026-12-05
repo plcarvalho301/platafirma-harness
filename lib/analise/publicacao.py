@@ -12,13 +12,12 @@ if TYPE_CHECKING:
 
     from .publicacao import Catalogo
 import csv
-import hashlib
-import io
+import tempfile
 import uuid
 from datetime import timedelta
 
 from . import Falha, agora, exigir, json_canonico
-from .serializacao import canonizar
+from .serializacao import canonizar_arquivo
 
 
 def novo(prefixo: str) -> str:
@@ -256,18 +255,8 @@ class Catalogo:
             reais.add(p.name)
         exigir(reais <= esperados, "saida-nao-declarada", 4)
         exigir(esperados <= reais, "saida-declarada-ausente", 4)
-        tabelas = []
+        tabelas_def = receita["saidas"].get("tabelas", [])
         manifesto["saidas"] = {}
-        for t in receita["saidas"].get("tabelas", []):
-            c = canonizar(saida / (t["nome"] + ".csv"), t, receita["serializacao"])
-            manifesto["saidas"][t["nome"]] = {
-                k: v for k, v in c.items() if k != "conteudo"
-            }
-            tabelas.append((t, c))
-        n = next(
-            (c["linhas"] for t, c in tabelas if t["nome"] == "turnos"),
-            tabelas[0][1]["linhas"] if tabelas else 0,
-        )
         tipos = {
             "texto": "text",
             "uuid": "uuid",
@@ -278,8 +267,17 @@ class Catalogo:
             "data": "date",
             "booleano": "boolean",
         }
-        with self.conn.transaction():
-            for t, c in tabelas:
+        nulo = str(receita["serializacao"]["nulo"])
+        with tempfile.TemporaryDirectory(dir=saida.parent) as tmpdir, self.conn.transaction():
+            tmp_canon = Path(tmpdir) / "canon.csv"
+            for t in tabelas_def:
+                c = canonizar_arquivo(
+                    saida / (t["nome"] + ".csv"),
+                    tmp_canon,
+                    t,
+                    receita["serializacao"],
+                )
+                manifesto["saidas"][t["nome"]] = dict(c)
                 fisica = "t_" + uuid.uuid4().hex
                 definicoes = sql.SQL(",").join(
                     sql.SQL("{} {}").format(
@@ -292,22 +290,26 @@ class Catalogo:
                         sql.Identifier(fisica), definicoes
                     )
                 )
-                rows = list(csv.reader(io.StringIO(c["conteudo"].decode())))[1:]
-                with self.conn.cursor() as cur:
-                    stmt = sql.SQL("INSERT INTO analise.{} VALUES ({})").format(
-                        sql.Identifier(fisica),
-                        sql.SQL(",").join(sql.Placeholder() for _ in t["colunas"]),
-                    )
-                    cur.executemany(
-                        stmt,
-                        [
-                            tuple(
-                                None if v == str(receita["serializacao"]["nulo"]) else v
-                                for v in row
-                            )
-                            for row in rows
-                        ],
-                    )
+                stmt = sql.SQL("INSERT INTO analise.{} VALUES ({})").format(
+                    sql.Identifier(fisica),
+                    sql.SQL(",").join(sql.Placeholder() for _ in t["colunas"]),
+                )
+                with (
+                    open(tmp_canon, newline="", encoding="utf-8") as f_in,
+                    self.conn.cursor() as cur,
+                ):
+                    leitor = csv.reader(f_in)
+                    next(leitor, None)
+                    lote: list[tuple] = []
+                    for row in leitor:
+                        lote.append(tuple(None if v == nulo else v for v in row))
+                        if len(lote) >= 5000:
+                            cur.executemany(stmt, lote)
+                            lote.clear()
+                    if lote:
+                        cur.executemany(stmt, lote)
+                        lote.clear()
+                tmp_canon.unlink(missing_ok=True)
                 self.conn.execute(
                     "INSERT INTO analise.tabela(objeto_id,nome,fisica,colunas,ordem,linhas,sha256,bytes) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s)",
                     (
@@ -321,6 +323,14 @@ class Catalogo:
                         c["bytes"],
                     ),
                 )
+            n = next(
+                (
+                    manifesto["saidas"][t["nome"]]["linhas"]
+                    for t in tabelas_def
+                    if t["nome"] == "turnos"
+                ),
+                manifesto["saidas"][tabelas_def[0]["nome"]]["linhas"] if tabelas_def else 0,
+            )
             for p in receita["saidas"].get("projecoes", []):
                 nome = p if isinstance(p, str) else p["nome"]
                 from .projecao import canonizar_png

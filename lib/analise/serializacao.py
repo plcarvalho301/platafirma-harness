@@ -8,8 +8,27 @@ import io
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
+from typing import BinaryIO
 
 from . import Falha, exigir
+
+
+class _EscritorHash:
+    def __init__(self, destino: BinaryIO | None) -> None:
+        self._destino = destino
+        self._hash = hashlib.sha256()
+        self.bytes = 0
+
+    def write(self, texto: str) -> int:
+        dados = texto.encode("utf-8")
+        self._hash.update(dados)
+        self.bytes += len(dados)
+        if self._destino is not None:
+            self._destino.write(dados)
+        return len(texto)
+
+    def hexdigest(self) -> str:
+        return self._hash.hexdigest()
 
 
 def valor(texto: str, tipo: str, ser: dict) -> tuple[tuple, str]:
@@ -53,18 +72,57 @@ def valor(texto: str, tipo: str, ser: dict) -> tuple[tuple, str]:
         raise Falha(4, "saida-tipo-invalido") from None
 
 
-def canonizar(arquivo: Path, tabela: dict, ser: dict) -> dict:
+def _canonizar_para_stream(
+    arquivo: Path, destino: BinaryIO | None, tabela: dict, ser: dict
+) -> dict:
     colunas = tabela["colunas"]
     nomes = [c["nome"] for c in colunas]
+    tipos = [c["tipo"] for c in colunas]
+    ordem_idx = [nomes.index(n) for n in tabela["ordem"]]
+    n_cols = len(nomes)
+    desordenado = False
+    linhas = 0
+    escritor = _EscritorHash(destino)
+    w = csv.writer(escritor, lineterminator="\n")
+    w.writerow(nomes)
+    prev_chave = None
+    try:
+        with open(arquivo, newline="", encoding="utf-8") as f:
+            leitor = csv.reader(f)
+            exigir(next(leitor, None) == nomes, "saida-colunas-nao-declaradas", 4)
+            for row in leitor:
+                exigir(len(row) == n_cols, "saida-linha-invalida", 4)
+                pares = [valor(t, tp, ser) for t, tp in zip(row, tipos)]
+                chave = tuple(pares[i][0] for i in ordem_idx)
+                if prev_chave is not None:
+                    if chave == prev_chave:
+                        raise Falha(4, "ordem-sem-desempate")
+                    if chave < prev_chave:
+                        desordenado = True
+                        break
+                w.writerow([p[1] for p in pares])
+                prev_chave = chave
+                linhas += 1
+    except (OSError, UnicodeError, csv.Error):
+        raise Falha(4, "saida-csv-invalida") from None
+    if not desordenado:
+        return {
+            "linhas": linhas,
+            "bytes": escritor.bytes,
+            "sha256": escritor.hexdigest(),
+        }
+    if destino is not None:
+        destino.seek(0)
+        destino.truncate()
     registros = []
     try:
         with open(arquivo, newline="", encoding="utf-8") as f:
             leitor = csv.reader(f)
             exigir(next(leitor, None) == nomes, "saida-colunas-nao-declaradas", 4)
             for row in leitor:
-                exigir(len(row) == len(nomes), "saida-linha-invalida", 4)
-                pares = [valor(t, c["tipo"], ser) for t, c in zip(row, colunas)]
-                chave = tuple(pares[nomes.index(n)][0] for n in tabela["ordem"])
+                exigir(len(row) == n_cols, "saida-linha-invalida", 4)
+                pares = [valor(t, tp, ser) for t, tp in zip(row, tipos)]
+                chave = tuple(pares[i][0] for i in ordem_idx)
                 registros.append((chave, [p[1] for p in pares]))
     except (OSError, UnicodeError, csv.Error):
         raise Falha(4, "saida-csv-invalida") from None
@@ -74,17 +132,29 @@ def canonizar(arquivo: Path, tabela: dict, ser: dict) -> dict:
         "ordem-sem-desempate",
         4,
     )
-    buf = io.StringIO(newline="")
-    w = csv.writer(buf, lineterminator="\n")
+    escritor = _EscritorHash(destino)
+    w = csv.writer(escritor, lineterminator="\n")
     w.writerow(nomes)
-    w.writerows(row for _, row in registros)
-    conteudo = buf.getvalue().encode()
+    for _, linha in registros:
+        w.writerow(linha)
+    linhas = len(registros)
+    registros.clear()
     return {
-        "conteudo": conteudo,
-        "linhas": len(registros),
-        "bytes": len(conteudo),
-        "sha256": hashlib.sha256(conteudo).hexdigest(),
+        "linhas": linhas,
+        "bytes": escritor.bytes,
+        "sha256": escritor.hexdigest(),
     }
+
+
+def canonizar_arquivo(arquivo: Path, destino: Path, tabela: dict, ser: dict) -> dict:
+    with open(destino, "wb") as out:
+        return _canonizar_para_stream(arquivo, out, tabela, ser)
+
+
+def canonizar(arquivo: Path, tabela: dict, ser: dict) -> dict:
+    buf = io.BytesIO()
+    meta = _canonizar_para_stream(arquivo, buf, tabela, ser)
+    return {"conteudo": buf.getvalue(), **meta}
 
 
 def conferir_sha(conteudo: bytes, esperado: str) -> None:
