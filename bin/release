@@ -2,6 +2,7 @@
 # release — variante de transição do verbo ops para operações de release (stories #4500 e #4556)
 # capacidade: operacao
 # dono: ti
+# estado: encerrado
 # classe: B
 # use para: variante de ops em encerramento; leituras e escritas cobertas saem 2 apontando ops, mantendo só conferir (4420.r24)
 # atos: estado (leitura, operacao), listar (leitura, operacao), ler (leitura, operacao), procurar (leitura, operacao), conferir (leitura, operacao), telas (leitura, operacao), promover (escrita, operacao), expurgar (escrita, operacao), migrar (escrita, operacao), despachar (escrita, operacao)

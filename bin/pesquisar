@@ -2,6 +2,7 @@
 # pesquisar — cliente fino do serviço isolado de pesquisa na web aberta
 # capacidade: busca
 # dono: busca
+# papel: especialista
 # use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada)
 # atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude, bancada
 # poda: cosmetica@consultar

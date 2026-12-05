@@ -2,6 +2,7 @@
 # motor — acha pelo sentido o trecho do acervo que responder, filtrável por domínio e/ou conceitos
 # capacidade: motores
 # dono: ia
+# papel: especialista
 # componente: verbo-motor
 # classe: B
 # use para: SEMPRE ANTES de responder de cabeça e ANTES de abrir o acervo, consultar a biblioteca, «o que a literatura diz de X?», «tem fonte sobre Z?»; parametrizar ou ajustar as consultas do motor · forma na tool: ato="rag", args=["buscar", "biblioteca", "<frase>"] (ou ato="buscar", args=["biblioteca", "<frase>"])

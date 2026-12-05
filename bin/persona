@@ -2,6 +2,7 @@
 # persona — a persona da cadeira e as posturas em vigor na sessão, uma linha por eixo
 # capacidade: comportamento
 # dono: produto
+# papel: especialista
 # classe: B
 # use para: ler a persona com as posturas em vigor; invocar uma postura pelo nome, «cético e visionário»; voltar ao perfil, «volta»; registrar a entrada e a saída de um cenário; devolver a cultura da casa nova; devolver os apelidos das personas
 # atos: ler (leitura, expediente), trocar (escrita, expediente), voltar (escrita, expediente), cenario (escrita, expediente), cultura (leitura, expediente), apelidos (leitura, expediente)

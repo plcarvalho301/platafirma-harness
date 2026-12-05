@@ -2,6 +2,7 @@
 # mesa — variante de transição do verbo fila para lousa e rascunhos (story #4756)
 # capacidade: memoria
 # dono: gestao-estrategica
+# estado: encerrado
 # atos: ver (leitura, trabalho), item (escrita, trabalho), corpo (escrita, trabalho), fez (escrita, trabalho), rascunho (escrita, trabalho)
 """Variante de transição `mesa` apontando os atos equivalentes em `fila` (#4756).
 

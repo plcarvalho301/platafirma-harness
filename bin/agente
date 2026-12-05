@@ -2,6 +2,7 @@
 # agente — delega uma ação a um especialista, na hora
 # capacidade: delegacao
 # dono: ia
+# papel: especialista
 # use para: delegar ação síncrona, «roda o revisor», «chama o varredor», sub-agente para segunda opinião; definir especialista, «quem são os especialistas?»
 # atos: listar (leitura, especialista), ler (leitura, especialista), rodar (escrita, especialista), projetar (escrita, especialista), medir-federacao (escrita, especialista), medir-cache (leitura, medida)
 # ato: medir-cache — mede quatro chamadas sem ferramentas, duas por modelo, com prefixo próprio acima de 16 mil tokens; devolve usage e registra a medida

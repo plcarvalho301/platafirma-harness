@@ -2,6 +2,7 @@
 # automacao — variante encerrada do verbo ops para automações (story #4762, 2026.4748.r2)
 # capacidade: operacao
 # dono: ti
+# estado: encerrado
 # classe: B
 # use para: variante encerrada; use ops criar/listar/despachar/retirar/verificar sobre automacao
 # atos: declarar (escrita, agendamento), listar (leitura, agendamento), rodar (escrita, agendamento), desligar (escrita, agendamento), caidas (leitura, agendamento)

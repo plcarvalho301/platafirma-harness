@@ -53,6 +53,7 @@ _RE_LINHA_DE_ATO = re.compile(
 )
 _RE_MECANISMO = re.compile(r"^#\s*(face|mecanismo|rotulo|atalho)\s*:\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$")
 _CLASSES_EXCECAO_PROCEDENCIA = frozenset({"binario-de-terceiro"})
+_PAPEIS_FORA_DA_PORTA = frozenset({"especialista", "interno"})
 _SETUPS_UNIT_CHECK: Mapping[str, tuple[str, str]] = {
     "leitor": ("leitor-escritor", "deploy/setup-leitor.sh"),
     "prior-secao": ("conhecimento", "rag/deploy/setup-prior-secao.sh"),
@@ -80,6 +81,7 @@ class _CtxVerbo:
     caps: Mapping[str, Mapping[str, str | None]] | None
     erro_caps: str | None
     motor: str
+    retirados: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +241,8 @@ def _ler_cabecalho_verbo(caminho: str) -> dict[str, str | None]:
         "capacidade": None,
         "dono": None,
         "componente": None,
+        "estado": None,
+        "papel": None,
     }
     if not os.path.isfile(caminho):
         return campos
@@ -256,9 +260,67 @@ def _ler_cabecalho_verbo(caminho: str) -> dict[str, str | None]:
             campos["componente"] = corpo.split(":", 1)[1].strip()
         elif baixo.startswith("dono:"):
             campos["dono"] = corpo.split(":", 1)[1].strip()
+        elif baixo.startswith("estado:"):
+            campos["estado"] = corpo.split(":", 1)[1].strip().lower()
+        elif baixo.startswith("papel:"):
+            campos["papel"] = corpo.split(":", 1)[1].strip().lower()
         elif idx == 1 and ("—" in corpo or " - " in corpo):
             campos["proposito"] = corpo
     return campos
+
+
+def _carregar_retirados_porta(paths: Mapping[str, str]) -> frozenset[str]:
+    candidatos = [
+        os.path.join(paths["harness"], "registro", "porta.yaml"),
+        os.path.join(paths["release"], "harness", "registro", "porta.yaml"),
+        os.path.join(os.path.dirname(paths["bin"]), "registro", "porta.yaml"),
+    ]
+    arq = next((c for c in candidatos if c and os.path.isfile(c)), "")
+    if not arq:
+        return frozenset()
+    doc = yaml.safe_load(Path(arq).read_text(encoding="utf-8")) or {}
+    retirados = doc.get("retirados") if isinstance(doc, Mapping) else None
+    if not isinstance(retirados, Mapping):
+        return frozenset()
+    return frozenset(str(k) for k in retirados)
+
+
+def _papel_fora_da_contagem(
+    nome: str,
+    cab: Mapping[str, str | None],
+    retirados: frozenset[str],
+) -> str | None:
+    if cab.get("estado") == "encerrado" or nome in retirados:
+        return "encerrado"
+    papel = cab.get("papel")
+    if papel in _PAPEIS_FORA_DA_PORTA:
+        return papel
+    return None
+
+
+def _chave_e_servido_verbo(
+    nome: str,
+    classe: str,
+    onde: str,
+    cab: Mapping[str, str | None],
+    retirados: frozenset[str],
+) -> tuple[str | None, dict[str, str]]:
+    cap = cab["capacidade"]
+    papel_fora = _papel_fora_da_contagem(nome, cab, retirados)
+    chave_cap: str | None = (
+        None
+        if papel_fora is not None
+        else (_capacidade_do_mapa(cap) if cap and cap != "orfa" else (cap or "(nao declarada)"))
+    )
+    servido: dict[str, str] = {
+        "origem": classe,
+        "onde": onde,
+        "capacidade": cap or "",
+        "dono": cab["dono"] or "",
+    }
+    if papel_fora is not None:
+        servido["papel"] = papel_fora
+    return chave_cap, servido
 
 
 def _origem_verbo(nome: str, caminho: str, paths: Mapping[str, str]) -> tuple[str, str]:
@@ -614,14 +676,9 @@ def _avaliar_binario_verbo(
             )
         )
 
-    chave_cap = _capacidade_do_mapa(cap) if cap and cap != "orfa" else (cap or "(nao declarada)")
+    chave_cap, servido = _chave_e_servido_verbo(nome, classe, onde, cab, ctx.retirados)
     bloqueantes = [a for a in aponts if a.severidade == "bloqueante"]
-    if bloqueantes and not indeterminavel:
-        res = "nao"
-    elif indeterminavel:
-        res = "nao-sei"
-    else:
-        res = "sim"
+    res = "nao" if bloqueantes and not indeterminavel else ("nao-sei" if indeterminavel else "sim")
     return (
         VereditoItem(
             alvo=alvo_chave,
@@ -629,12 +686,7 @@ def _avaliar_binario_verbo(
             constatacao=_CONSTATACAO_POR_RESULTADO[res],
             apontamentos=tuple(aponts),
             motor=ctx.motor,
-            servido={
-                "origem": classe,
-                "onde": onde,
-                "capacidade": cap or "",
-                "dono": cab["dono"] or "",
-            },
+            servido=servido,
         ),
         chave_cap,
         indeterminavel,
@@ -691,7 +743,15 @@ def verificar_verbo(
 
     entradas_lista = sorted(os.listdir(bin_dir))
     caps, erro_caps = _carregar_capacidades(retrato, paths["instancia"])
-    ctx = _CtxVerbo(paths, frozenset(entradas_lista), caps, erro_caps, regua_casada.servico)
+    retirados = _carregar_retirados_porta(paths)
+    ctx = _CtxVerbo(
+        paths,
+        frozenset(entradas_lista),
+        caps,
+        erro_caps,
+        regua_casada.servico,
+        retirados=retirados,
+    )
 
     itens: list[VereditoItem] = []
     por_capacidade: dict[str, list[str]] = {}

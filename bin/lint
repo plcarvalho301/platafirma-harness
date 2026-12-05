@@ -2,6 +2,7 @@
 # lint — aponta desvio de padrão
 # capacidade: dev
 # dono: ti
+# estado: encerrado
 # classe: C
 # use para: ANTES de entregar código, documento ou card, «passa o lint», «confere a prosa», «o card está no padrão?»
 # atos: rodar, detectar, codigo, fossil, diagrama, repo, superficie, arranque, commit, vocabulario, alcance, chapeu, organizacao, card, prosa, testes, acervo

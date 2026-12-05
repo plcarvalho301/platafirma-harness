@@ -2,6 +2,7 @@
 # teste — verbo encerrado; substituído por ops verificar e busca (story #4556)
 # capacidade: operacao
 # dono: ti
+# estado: encerrado
 # classe: C
 # use para: verbo encerrado (4420.r31); todos os atos saem 2 apontando ops verificar, busca ou dev
 # atos: rodar (leitura, operacao), detectar (leitura, operacao), inventario (leitura, operacao), bench (leitura, operacao)

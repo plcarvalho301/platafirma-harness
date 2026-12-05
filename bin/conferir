@@ -2,6 +2,7 @@
 # conferir — confere o SERVIDO contra o DECLARADO
 # capacidade: operacao
 # dono: ti
+# estado: encerrado
 # classe: C
 # use para: SEMPRE ANTES de agir sobre algo da casa e ANTES de dizer que algo dela não existe, «existe o verbo X?», «tem skill de Y?»; a régua da bancada; «o que está no ar bate com o declarado?», em serviço, verbo, skill, jobs, acervo e release
 # atos: existe (leitura, operacao), repo (leitura, operacao), commit (leitura, operacao), arranque (leitura, operacao), verbo (leitura, operacao), servico (leitura, operacao), skill (leitura, operacao), procedencia (leitura, operacao), superficie (leitura, operacao), front (leitura, operacao), ferramental (leitura, operacao), pdp (leitura, operacao), alcance (leitura, operacao), vocabulario (leitura, operacao), diagrama (leitura, operacao), card (leitura, operacao), jobs (leitura, operacao), unit (leitura, operacao), acervo (leitura, operacao), dependencias (leitura, operacao), sessao-orfa (leitura, operacao), copia (leitura, operacao), ontologia (leitura, operacao), conduta (leitura, operacao)

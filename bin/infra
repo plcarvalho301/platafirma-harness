@@ -2,6 +2,7 @@
 # infra — variante encerrada do verbo ops (story #4762, regra 2026.4748.r2)
 # capacidade: operacao
 # dono: ti
+# estado: encerrado
 # classe: B
 # use para: variante encerrada; todos os atos recusam na saída 2 apontando ops, busca, casa ou acervo
 # atos: estado (leitura, operacao), saude (leitura, operacao), logs (leitura, operacao), restart (escrita, operacao), remover (escrita, operacao), unit-env (escrita, operacao), cache (escrita, operacao), imagens (leitura, operacao), hardware (leitura, operacao), limites (leitura, operacao), gpu (leitura, operacao), backup (leitura, operacao), up (escrita, operacao), down (escrita, operacao), ps (leitura, operacao), config (leitura, operacao), pull (escrita, operacao), build (escrita, operacao), limpeza (escrita, operacao), agenda (escrita, operacao), units (escrita, operacao), ambiente (escrita, operacao), ingress (escrita, operacao), sobreposicao (escrita, operacao), medir (leitura, operacao), pecas (leitura, operacao), rodar (escrita, operacao)

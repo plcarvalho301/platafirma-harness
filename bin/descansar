@@ -2,6 +2,7 @@
 # descansar — encerra a sessão numa chamada e coleta os sinais da fita fora do turno
 # capacidade: memoria
 # dono: gestao-estrategica
+# estado: encerrado
 # classe: B
 # forma: linha (encerrar)
 # use para: SÓ na despedida do dono («boa noite», «até amanhã», «por hoje é isso», «encerra», «fecha por hoje»), levando em stdin JSON as observações da fita (quebra de jornada, preferência ou decisão situada do dono, uso real de conceitos e regras); NÃO dispare para publicar mensagem durante a fita (use fila), agradecer («valeu», «obrigado») ou trocar de assunto

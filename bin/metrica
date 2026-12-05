@@ -2,6 +2,7 @@
 # metrica — variante encerrada do verbo ops para telemetria da porta (story #4762, 2026.4748.r2)
 # capacidade: analise
 # dono: ia
+# estado: encerrado
 # use para: variante encerrada; use ops ler telemetria <recorte>
 # atos: eventos, dia, ate-acerto, tateio, casos, verbos, comportamento, turnos, abertura (leitura, abertura), investigar (escrita, investigacao), tokens (leitura, medida), fitas (leitura, medida), documentos (leitura, medida)
 # forma: relatorio

@@ -2,6 +2,7 @@
 # sessao — autoriza e cunha a sessão
 # capacidade: acesso
 # dono: ia
+# papel: especialista
 # classe: A
 # forma: objeto (abrir, ver, limpar) / lista (listar) / predicado (encerrar) / fluxo (longjob)
 # use para: «de quem é esta sessão?», autorizar, cunhar, achar a fita; limpar sessões órfãs
