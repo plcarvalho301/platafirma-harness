@@ -16,7 +16,12 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from busca.catalogo_db import SQL_FICHA_INTEIRA, caminho_do_molde, ficha_da_chave
+from busca.catalogo_db import (
+    SQL_FICHA_INTEIRA,
+    caminho_do_molde,
+    ficha_da_chave,
+    resolver as resolver_alvo_casa,
+)
 from cliente_io.recusa import Recusa
 from cliente_io.retrato import Retrato
 
@@ -66,15 +71,66 @@ def _normalizar_nome_classe(ref: str) -> str:
     return limpo
 
 
+def _raiz_release_platafirma() -> Path:
+    bruto = (
+        os.environ.get("PF_RELEASE_RAIZ")
+        or os.environ.get("PLATAFIRMA_RELEASE_RAIZ")
+        or "/opt/platafirma"
+    ).strip()
+    return Path(bruto)
+
+
+def _pasta_release_casa() -> Path:
+    rel_env = (os.environ.get("PLATAFIRMA_RELEASE") or "").strip()
+    candidatos = [
+        *( [Path(rel_env) / "casa"] if rel_env else [] ),
+        _raiz_release_platafirma() / "current" / "casa",
+        _raiz_release_platafirma() / "platafirma-casa" / "current",
+    ]
+    for pasta in candidatos:
+        if pasta.is_dir():
+            return pasta
+    return candidatos[0]
+
+
 def _ler_texto_release_casa(documento: str | None) -> tuple[Path | None, str | None]:
     if not documento:
         return None, None
-    release_casa = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "casa"
+    release_casa = _pasta_release_casa()
     caminho = release_casa / documento
     try:
         return release_casa, caminho.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return release_casa, None
+
+
+def _achar_documento_ficha_na_casa(classe: str, slug: str, dados: Mapping[str, Any]) -> str | None:
+    release_casa = _pasta_release_casa()
+    goldens = dados.get("golden")
+    if isinstance(goldens, list):
+        for item in goldens:
+            if isinstance(item, Mapping) and item.get("endereco"):
+                end = str(item["endereco"]).strip()
+                if (release_casa / end).is_file():
+                    return end
+    ref = dados.get("referencia")
+    if isinstance(ref, Mapping) and ref.get("endereco"):
+        end = str(ref["endereco"]).strip()
+        if (release_casa / end).is_file():
+            return end
+    partes = slug.split(":")
+    for prefixo in ("instancias", "referencias/instancias"):
+        base = release_casa / prefixo / classe
+        if not base.is_dir():
+            continue
+        direto = base / ("/".join(partes) + ".md")
+        if direto.is_file():
+            return direto.relative_to(release_casa).as_posix()
+        if len(partes) == 1:
+            casados = sorted(base.glob(f"{partes[0]}-*.md"))
+            if casados:
+                return casados[0].relative_to(release_casa).as_posix()
+    return None
 
 
 class FicharioBanco:
@@ -177,8 +233,14 @@ class FicharioBanco:
             if isinstance(shape_decl, Mapping) and shape_decl.get("molde"):
                 documento, _ = caminho_do_molde(str(shape_decl["molde"]), f_obj)
 
-        raiz_casa, texto = _ler_texto_release_casa(documento)
         slug = f_obj.chave.split(":", 1)[1] if ":" in f_obj.chave else f_obj.chave
+        if not documento:
+            resolvido = resolver_alvo_casa(self._retrato, f_obj, _raiz_release_platafirma())
+            if resolvido.relativo and resolvido.arquivo is not None and resolvido.arquivo.is_file():
+                documento = resolvido.relativo
+            else:
+                documento = _achar_documento_ficha_na_casa(f_obj.classe, slug, dados)
+        raiz_casa, texto = _ler_texto_release_casa(documento)
         versao = str(dados.get("fornada") or "vigente")
         return AlvoVerificado(
             chave=f_obj.chave_lida,
