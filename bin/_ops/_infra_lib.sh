@@ -1273,12 +1273,12 @@ _remover_unit() {  # $1=unit (.service) $2=ver
 
   if [ "$transit" = yes ]; then
     if [ "$ver" = 1 ]; then
-      echo "removível: sim — sem --ver, sai da lista de units (reset-failed); o registro segue no journal: infra logs $u"
+      echo "removível: sim — sem --ver, sai da lista de units (reset-failed); o registro segue no journal: ops ler telemetria $u"
       return 0
     fi
     systemctl --user stop -- "$u" 2>/dev/null || true
-    systemctl --user reset-failed -- "$u" 2>/dev/null || { echo "infra: erro: reset-failed recusado em $u" >&2; exit 1; }
-    echo "removida: $u saiu da lista de units · o registro segue no journal: infra logs $u"
+    systemctl --user reset-failed -- "$u" 2>/dev/null || { echo "ops: erro: reset-failed recusado em $u" >&2; exit 1; }
+    echo "removida: $u saiu da lista de units · o registro segue no journal: ops ler telemetria $u"
     return 0
   fi
 
@@ -1415,8 +1415,75 @@ PY
     fi
     return
   fi
-  exigir_sujeito "infra unit-env" || exit $?
-  # Validação estrita (#1354) e bloqueio de segredos em Environment= (solução permanente via cofre + LoadCredential=)
+  exigir_sujeito "ops trocar instancia configuracao:${unit%.service}" || exit $?
+  _unit_env_validar "$unit" "$cfg_dir" "$dir" "$@" || exit $?
+  mkdir -p "$dir"
+  python3 - "$arq" "$@" <<'PY'
+import os, sys, tempfile
+from pathlib import Path
+
+arq, novos = sys.argv[1], sys.argv[2:]
+env = {}
+creds = {}
+segredos_dir = Path(
+    os.environ.get("SEG_SECRETS_DIR")
+    or os.path.join(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"), "segredos")
+).resolve()
+
+legado = os.path.join(os.path.dirname(arq), "90-infra-env.conf")  # nome antigo, perdia para capsula.conf
+for fonte in (legado, arq):
+    if os.path.exists(fonte):
+        with open(fonte, encoding="utf-8") as fh:
+            for l in fh:
+                l = l.strip()
+                if l.startswith("Environment=") and "=" in l[12:]:
+                    k, v = l[12:].split("=", 1)
+                    env[k] = v
+                elif l.startswith("LoadCredential=") and ":" in l[15:]:
+                    c, p = l[15:].split(":", 1)
+                    creds[c] = p
+if os.path.exists(legado):
+    os.unlink(legado)
+
+i = 0
+while i < len(novos):
+    a = novos[i]
+    if a == "--credencial" or a.startswith("--credencial="):
+        spec = novos[i + 1] if a == "--credencial" else a.split("=", 1)[1]
+        i += 2 if a == "--credencial" else 1
+        nome, ref = spec.split("=", 1)
+        if ref == "":
+            creds.pop(nome, None)
+        else:
+            stack, seg = ref.split("/", 1)
+            creds[nome] = str((segredos_dir / stack / seg).resolve())
+    else:
+        k, v = a.split("=", 1)
+        env[k] = v
+        i += 1
+
+linhas = ["[Service]\n"]
+linhas.extend(f"Environment={k}={v}\n" for k, v in sorted(env.items()))
+linhas.extend(f"LoadCredential={c}:{p}\n" for c, p in sorted(creds.items()))
+corpo = "".join(linhas)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(arq), prefix=".90-infra-env.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write(corpo)
+    f.flush()
+    os.fsync(f.fileno())
+os.chmod(tmp, 0o600)
+os.rename(tmp, arq)
+print(corpo, end="")
+PY
+  systemctl --user daemon-reload
+  echo "daemon-reload feito; vale apos: ops reiniciar instancia ${unit%.service}"
+}
+
+_unit_env_dir_gravavel() { [ -w "$1" ] && [[ "$(stat -c %A -- "$1" 2>/dev/null)" == ??w* ]]; }
+
+_unit_env_validar() {
+  local unit="$1" cfg_dir="$2" dir="$3"
+  shift 3
   python3 - "$unit" "$@" <<'PY'
 import os, re, stat, sys
 from pathlib import Path
@@ -1502,84 +1569,46 @@ while i < len(args):
         print(
             f"recusa: '{k}' parece segredo — segredo nao vai em Environment= (variavel solta). "
             f"Guarde no cofre com 'seg segredo gravar <stack>/<nome>' (0600) e vincule a unit com "
-            f"'infra unit-env {unit} --credencial {k}=<stack>/<nome>' (LoadCredential=, entregue em $CREDENTIALS_DIRECTORY).",
+            f"'ops trocar instancia configuracao:{unit.removesuffix('.service')} --credencial {k}=<stack>/<nome>' (LoadCredential=, entregue em $CREDENTIALS_DIRECTORY).",
             file=sys.stderr,
         )
         sys.exit(4)
     i += 1
 PY
-  if [ -d "$dir" ] && ! _dir_gravavel "$dir"; then
+  if [ -d "$dir" ] && ! _unit_env_dir_gravavel "$dir"; then
     local dono
     dono="$(stat -c %U -- "$dir" 2>/dev/null || echo root)"
     echo "recusa: diretorio '$dir' pertence a '$dono' e nao e gravavel pelo usuario atual; unit de root exige rodar o setup da unit como root (sudo bash de deploy/units-da-instancia.json)." >&2
-    exit 4
+    return 4
   fi
-  if [ ! -d "$dir" ] && [ -e "$cfg_dir" ] && ! _dir_gravavel "$cfg_dir"; then
+  if [ ! -d "$dir" ] && [ -e "$cfg_dir" ] && ! _unit_env_dir_gravavel "$cfg_dir"; then
     local dono
     dono="$(stat -c %U -- "$cfg_dir" 2>/dev/null || echo root)"
     echo "recusa: diretorio '$cfg_dir' pertence a '$dono' e nao permite criar '$unit.d'; unit de root exige rodar o setup da unit como root (sudo bash de deploy/units-da-instancia.json)." >&2
-    exit 4
+    return 4
   fi
-  mkdir -p "$dir"
-  python3 - "$arq" "$@" <<'PY'
-import os, sys, tempfile
-from pathlib import Path
+  return 0
+}
 
-arq, novos = sys.argv[1], sys.argv[2:]
-env = {}
-creds = {}
-segredos_dir = Path(
-    os.environ.get("SEG_SECRETS_DIR")
-    or os.path.join(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"), "segredos")
-).resolve()
-
-legado = os.path.join(os.path.dirname(arq), "90-infra-env.conf")  # nome antigo, perdia para capsula.conf
-for fonte in (legado, arq):
-    if os.path.exists(fonte):
-        with open(fonte, encoding="utf-8") as fh:
-            for l in fh:
-                l = l.strip()
-                if l.startswith("Environment=") and "=" in l[12:]:
-                    k, v = l[12:].split("=", 1)
-                    env[k] = v
-                elif l.startswith("LoadCredential=") and ":" in l[15:]:
-                    c, p = l[15:].split(":", 1)
-                    creds[c] = p
-if os.path.exists(legado):
-    os.unlink(legado)
-
-i = 0
-while i < len(novos):
-    a = novos[i]
-    if a == "--credencial" or a.startswith("--credencial="):
-        spec = novos[i + 1] if a == "--credencial" else a.split("=", 1)[1]
-        i += 2 if a == "--credencial" else 1
-        nome, ref = spec.split("=", 1)
-        if ref == "":
-            creds.pop(nome, None)
-        else:
-            stack, seg = ref.split("/", 1)
-            creds[nome] = str((segredos_dir / stack / seg).resolve())
-    else:
-        k, v = a.split("=", 1)
-        env[k] = v
-        i += 1
-
-linhas = ["[Service]\n"]
-linhas.extend(f"Environment={k}={v}\n" for k, v in sorted(env.items()))
-linhas.extend(f"LoadCredential={c}:{p}\n" for c, p in sorted(creds.items()))
-corpo = "".join(linhas)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(arq), prefix=".90-infra-env.")
-with os.fdopen(fd, "w", encoding="utf-8") as f:
-    f.write(corpo)
-    f.flush()
-    os.fsync(f.fileno())
-os.chmod(tmp, 0o600)
-os.rename(tmp, arq)
-print(corpo, end="")
-PY
-  systemctl --user daemon-reload
-  echo "daemon-reload feito; vale apos: infra restart ${unit%.service}"
+unit_env_ensaiar() {
+  local unit="${1:-}"; shift || true
+  [ -n "$unit" ] || { echo "uso: ops ensaiar instancia configuracao:<unit> CHAVE=VALOR..." >&2; exit 2; }
+  [ $# -gt 0 ] || { echo "uso: ops ensaiar instancia configuracao:<unit> CHAVE=VALOR... | --credencial NOME=stack/segredo" >&2; exit 2; }
+  unit="${unit%.service}.service"
+  e_unit "$unit" || { echo "erro: unit --user '$unit' nao existe (systemctl --user cat)" >&2; exit 2; }
+  local cfg_dir="${INFRA_UNITS_CONFIG_DIR:-}"
+  if [ -z "$cfg_dir" ]; then
+    local frag
+    frag="$(systemctl --user show -p FragmentPath --value -- "$unit" 2>/dev/null || true)"
+    if [[ "$frag" == "$HOME/.config/systemd/user/"* ]] || _unit_env_dir_gravavel "$HOME/.config/systemd/user"; then
+      cfg_dir="$HOME/.config/systemd/user"
+    else
+      cfg_dir="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
+    fi
+  fi
+  local dir="$cfg_dir/$unit.d"
+  _unit_env_validar "$unit" "$cfg_dir" "$dir" "$@" || exit $?
+  echo "ensaio-ok: ${unit%.service} ($# item(ns) validado(s), sem gravar drop-in)"
 }
 
 # Mede backup, nao faz backup e nao propoe rotina. Le o DECLARADO em
@@ -1854,7 +1883,7 @@ ingress() {
   echo "== diferença (instância → versionado)"
   printf '%s\n' "$dif"
   if [ "$ver" = 1 ]; then
-    echo "divergente: infra ingress grava a cópia e reinicia $conteiner"
+    echo "divergente: ops trocar instancia configuracao:ingress grava a cópia e reinicia $conteiner"
     return 1
   fi
 
@@ -1895,9 +1924,9 @@ ingress() {
   if [ "$tinha_anterior" = 1 ]; then
     cp -p -- "$copia.anterior" "$copia.volta" && mv -f -- "$copia.volta" "$copia"
     echo "voltou a cópia anterior em $copia; reiniciando $conteiner de novo" >&2
-    docker restart "$conteiner" >/dev/null || echo "infra: erro: o restart da cópia anterior também falhou — ver: infra logs $conteiner" >&2
+    docker restart "$conteiner" >/dev/null || echo "ops: erro: o restart da cópia anterior também falhou — ver: ops ler telemetria $conteiner" >&2
   else
-    echo "não havia cópia anterior para voltar — ver: infra logs $conteiner" >&2
+    echo "não havia cópia anterior para voltar — ver: ops ler telemetria $conteiner" >&2
   fi
   exit 1
 }
@@ -1943,7 +1972,7 @@ sobreposicao() {
   fi
   printf 'sobreposição: %s (%s bytes)\n' "$arq" "$(stat -c %s -- "$arq")"
   if [ "$ver" = 1 ]; then
-    printf 'ver: removeria o arquivo, guardando a cópia em %s; o efeito entra no próximo: infra up %s -d\n' "$INFRA_REMOVIDOS" "$stack"
+    printf 'ver: removeria o arquivo, guardando a cópia em %s; o efeito entra no próximo: ops subir instancia stack:%s -d\n' "$INFRA_REMOVIDOS" "$stack"
     return 0
   fi
   exigir_sujeito "infra sobreposicao remover" || exit 3

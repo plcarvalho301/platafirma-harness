@@ -4,8 +4,8 @@
 # capacidade: operacao
 # dono: ti
 # classe: B
-# use para: despachar a esteira e pipelines; promover e expurgar releases; verificar árvores e instâncias; subir, reiniciar, derrubar e limpar stacks; migrar bancos; ler releases, instâncias e telemetria
-# atos: ler (leitura, operacao), listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao), escapar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao), derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao), expurgar (escrita, operacao)
+# use para: despachar a esteira e pipelines; promover e limpar releases; verificar árvores e instâncias; declarar, trocar, ensaiar e retirar automações e configurações; subir, reiniciar, derrubar e limpar stacks; migrar bancos; ler releases, instâncias e telemetria
+# atos: ler (leitura, operacao), listar (leitura, operacao), verificar (leitura, operacao), despachar (escrita, operacao), escapar (escrita, operacao), promover (escrita, operacao), subir (escrita, operacao), reiniciar (escrita, operacao), derrubar (escrita, operacao), limpar (escrita, operacao), migrar (escrita, operacao), criar (escrita, operacao), trocar (escrita, operacao), ensaiar (leitura, operacao), retirar (escrita, operacao)
 # mecanismo: listar=casca
 # forma: texto
 # ambiente: PF_RELEASE_RAIZ[=/opt/platafirma] porta · PLATAFIRMA_RELEASE[=$PF_RELEASE_RAIZ/current] porta · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] porta · PF_HARNESS_DIR porta · PF_PORTA_YAML porta · PF_CADEIRA porta · PF_SUJEITO porta
@@ -27,29 +27,24 @@ case "$cmd" in
   _medir-suite|_medir-imagem)
     peca="$AQUI/_ops/promover.sh"
     if [ ! -r "$peca" ]; then
-      ops_recusar 1 \
-        "ato-nao-servido" \
-        "ops $cmd" \
-        "$cmd" \
+      ops_recusar 1 "ato-nao-servido" "ops $cmd" "$cmd" \
         "gancho interno de promover ainda sem peça em bin/_ops/promover.sh" \
-        "aguarde a task que entrega ops promover" \
-        "ops promover --help"
+        "aguarde a task que entrega ops promover" "ops promover --help"
     fi
     # shellcheck disable=SC1090
     . "$peca"
     ops_interno_promover "$cmd" "$@"
     exit $?
     ;;
-  ler|listar|verificar|despachar|escapar|promover|subir|reiniciar|derrubar|limpar|migrar|expurgar)
+  expurgar)
+    ops_variante_recusar_desativada ops expurgar "ops limpar arvore-da-release${*:+ $*}"
+    ;;
+  ler|listar|verificar|despachar|escapar|promover|subir|reiniciar|derrubar|limpar|migrar|criar|trocar|ensaiar|retirar)
     peca="$AQUI/_ops/$cmd.sh"
     if [ ! -r "$peca" ]; then
-      ops_recusar 1 \
-        "ato-nao-servido" \
-        "ops $cmd" \
-        "$cmd" \
+      ops_recusar 1 "ato-nao-servido" "ops $cmd" "$cmd" \
         "ato declarado no verbo ops ainda sem peça em bin/_ops/$cmd.sh" \
-        "consulte a ajuda do ato ou aguarde a entrega da peça" \
-        "ops $cmd --help"
+        "consulte a ajuda do ato ou aguarde a entrega da peça" "ops $cmd --help"
     fi
     # shellcheck disable=SC1090
     . "$peca"

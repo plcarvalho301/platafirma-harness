@@ -289,37 +289,10 @@ case "$ato" in
     fi
     ;;
   senha)
-    carregar_bancos
-    banco="${1:-}"; role="${2:-}"; shift 2 2>/dev/null || true
-    rotacionar=""; alvos=()
-    for _x in "$@"; do
-      case "$_x" in
-        --rotacionar) rotacionar=1 ;;
-        --*) morre "erro: flag desconhecida: $_x" 2 ;;
-        *) alvos+=("$_x") ;;
-      esac
-    done
-    [ -n "$banco" ] && [ -n "$role" ] && [ "${#alvos[@]}" -gt 0 ] \
-      || morre "erro: uso: $VERBO senha <banco> <role> <stack>/<nome> [<stack>/<nome>...] [--rotacionar]" 2
-    [ -n "${BANCOS[$banco]:-}" ] || morre "erro: banco '$banco' fora da allowlist — validos: ${!BANCOS[*]}" 4
-    [[ "$role" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || morre "erro: role '$role' invalida — so [a-z0-9_], comecando por letra ou _" 2
-    raiz_seg="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/segredos"
-    destinos=()
-    for alvo in "${alvos[@]}"; do
-      [[ "$alvo" =~ ^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$ ]] \
-        || morre "erro: segredo '$alvo' invalido — forma <stack>/<nome>, sem barra extra nem .." 2
-      case "$alvo" in *..*) morre "erro: segredo '$alvo' invalido — sem .." 2 ;; esac
-      destinos+=("$raiz_seg/$alvo")
-      if [ -e "$raiz_seg/$alvo" ] && [ -z "$rotacionar" ]; then
-        morre "erro: segredo $alvo ja existe — trocar a senha em uso e explicito: --rotacionar" 4
-      fi
-    done
-    exigir_sujeito "$VERBO senha"
-    printf '%s: aviso: deprecado — use `seg segredo rotacionar %s --postgres %s %s`\n' \
-      "$VERBO" "${alvos[*]}" "$banco" "$role" >&2
-    # shellcheck disable=SC1091
-    . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/segredo/postgres.sh"
-    PG_SENHA_VERBO="$VERBO" pg_senha_trocar "$banco" "$role" "${alvos[@]}"
+    recusar 2 "ato-sem-sucessor" "$VERBO senha" "senha" \
+      "verbo:ops: rotação de senha não pertence a ops migrar; use o verbo seg." \
+      "use seg segredo rotacionar <stack>/<nome> --postgres <banco> <papel>" \
+      "seg segredo rotacionar <stack>/<nome> --postgres <banco> <papel>"
     ;;
   cortar)
     carregar_bancos

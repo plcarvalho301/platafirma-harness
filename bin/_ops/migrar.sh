@@ -40,11 +40,22 @@ ops_ato_migrar() {
 
   export VERBO_ATUAL="${VERBO_ATUAL:-ops}" ATO_ATUAL="migrar" PF_VERBO_NOME="ops migrar"
 
+  if [ $# -ge 1 ] && [ "$1" = "senha" ]; then
+    ops_variante_recusar_sem_sucessor ops "migrar senha" \
+      "verbo:ops: rotação de senha não pertence a ops migrar; use o verbo seg." \
+      "seg segredo rotacionar <stack>/<nome> --postgres <banco> <papel>"
+  fi
+
   if [ $# -ge 1 ] && [[ "$1" == banco:* ]]; then
     local banco="${1#banco:}" sub="aplicar" sql_buf=""
     shift
     [ -n "$banco" ] || ops_recusar 2 "uso-invalido" "ops migrar" "banco:" \
-      "slug do banco ausente em banco:<slug>" "informe o slug de um banco declarado (ex: ops migrar banco:casa)" "ops migrar bancos"
+      "slug do banco ausente em banco:<slug>" "informe o slug de um banco declarado (ex: ops migrar banco:casa)" "ops listar instancia bancos"
+    if [ $# -ge 1 ] && [ "$1" = "senha" ]; then
+      ops_variante_recusar_sem_sucessor ops "migrar senha" \
+        "verbo:ops: rotação de senha não pertence a ops migrar; use o verbo seg." \
+        "seg segredo rotacionar <stack>/<nome> --postgres $banco <papel>"
+    fi
     if [ $# -ge 1 ]; then
       case "$1" in
         aplicar|marcar-base|estado) sub="$1"; shift ;;

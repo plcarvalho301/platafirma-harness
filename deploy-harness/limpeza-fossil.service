@@ -15,7 +15,7 @@ Environment=PF_SUJEITO=automacao:limpeza-fossil
 # Sem --ver: a limpeza roda sozinha e nao pede aprovacao a cada
 # passada; o controle dela e a observacao. O que sai tem o criterio positivo,
 # a marca em var/log/poda.log e, do job, o evento de fim no log dele; do conteiner, a inspecao e os logs guardados antes.
-ExecStart=/opt/platafirma/current/harness/bin/ops limpar fossil
+ExecStart=/opt/platafirma/current/harness/bin/ops limpar instancia fossil
 # 0 e tudo certo (inclui nada a tirar). 4 e a recusa por job da sessao ativo: e a resposta da limpeza, nao falha, a marca
 # diz quais jobs seguravam a rodada e o dia seguinte tenta de novo. 1 (alvo que nao saiu) e 5 (docker ou systemd mudo)
 # FALHAM a unit: `release conferir jobs` mostra a ultima execucao.
