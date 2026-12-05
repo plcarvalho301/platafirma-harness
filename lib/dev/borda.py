@@ -34,6 +34,7 @@ from cliente_io.recusa import Recusa, escrever_lista
 from .bancada import (
     REPOS_DIRETO_EM_MAIN,
     ConfigBancada,
+    OpcoesBuscaTexto,
     OpcoesGravacao,
     OpcoesLeituraArquivo,
     PedidoTrazer,
@@ -84,6 +85,11 @@ ATOS_COM_STDIN = frozenset({"gravar", "commitar"})
 _FLAGS_POR_ATO: dict[str, dict[str, bool]] = {
     "abrir": {"--pedido": True, "--teste": False, "--json": False},
     "ler": {
+        "--termo": True,
+        "--literal": False,
+        "-F": False,
+        "--ignore-case": False,
+        "-i": False,
         "--linhas": True,
         "--versao": True,
         "--offset": True,
@@ -93,7 +99,7 @@ _FLAGS_POR_ATO: dict[str, dict[str, bool]] = {
         "-n": False,
         "--json": False,
     },
-    "listar": {"--json": False},
+    "listar": {"--termo": True, "--json": False},
     "estado": {"--json": False},
     "historico": {"--n": True, "--json": False},
     "diff": {"--staged": False, "--json": False},
@@ -115,6 +121,8 @@ _FLAGS_POR_ATO: dict[str, dict[str, bool]] = {
 }
 
 _FLAGS_CONTEUDO_PROIBIDAS = frozenset({"-m", "--mensagem", "--message", "--conteudo", "--content"})
+_FLAGS_FATIAMENTO_LER = ("--linhas", "--offset", "--max-bytes", "--numerar", "-n")
+_FLAGS_SO_TERMO_LER = ("--literal", "-F", "--ignore-case", "-i")
 _RE_SEGREDO = re.compile(r"(?i)(bearer\s+\S+|gh[pousr]_[A-Za-z0-9_]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)")
 
 _MIN_POS_BANCADA = 2
@@ -282,8 +290,8 @@ def _consumir_flag(estado: _EstadoFlags, lista: Sequence[str], idx: int) -> int:
             )
         val = lista[idx + 1]
         proximo_idx = idx + 2
-    if nome == "--atualizar":
-        estado.opcoes.setdefault("--atualizar", []).append(val)
+    if nome == "--atualizar" or (estado.ato == "ler" and nome == "--termo"):
+        estado.opcoes.setdefault(nome, []).append(val)
     else:
         estado.opcoes[nome] = val
     return proximo_idx
@@ -451,10 +459,72 @@ def _ato_abrir(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     )
 
 
+def _despachar_ler_termo(
+    ped: PedidoDev,
+    srv: _ServicosDespacho,
+    termos: tuple[str, ...],
+) -> ResultadoOperacao:
+    if not termos or any(not t for t in termos):
+        raise ErroDev(
+            _SAIDA_USO,
+            "forma-invalida",
+            DetalheErro(
+                onde="dev ler --termo",
+                recebido="(vazio)",
+                regra="O valor de --termo não pode ser vazio.",
+                cura="Informe um padrão não vazio após --termo.",
+                proximo="dev ler --help",
+            ),
+        )
+    conflito = next((f for f in _FLAGS_FATIAMENTO_LER if f in ped.opcoes), None)
+    if conflito:
+        raise ErroDev(
+            _SAIDA_USO,
+            "forma-invalida",
+            DetalheErro(
+                onde="dev ler",
+                recebido=conflito,
+                regra=f"A opção '{conflito}' não pode ser combinada com --termo.",
+                cura="Remova as opções de fatiamento ao buscar com --termo.",
+                proximo="dev ler --help",
+            ),
+        )
+    pos = ped.posicionais
+    versao = ped.opcoes.get("--versao")
+    literal = bool(ped.opcoes.get("--literal") or ped.opcoes.get("-F"))
+    ignore_case = bool(ped.opcoes.get("--ignore-case") or ped.opcoes.get("-i"))
+    if pos[0].startswith("repositorio:"):
+        if len(pos) > _EXATO_POS_LER_REPO:
+            raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev ler", recebido=" ".join(pos), regra="Use 'dev ler repositorio:<repo> [<caminho>] --termo <padrao>'.", proximo="dev ler --help"))
+        caminho = pos[1] if len(pos) == _EXATO_POS_LER_REPO else None
+        opts_busca = OpcoesBuscaTexto(termos=termos, caminho=caminho, versao=versao, literal=literal, ignore_case=ignore_case)
+        return srv.bancada.procurar_repositorio(pos[0].removeprefix("repositorio:"), opts_busca)
+    repo, card, sobras = _extrair_bancada("ler", pos)
+    if len(sobras) > 1:
+        raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev ler", recebido=" ".join(pos), regra="Argumentos excedentes em dev ler --termo.", proximo="dev ler --help"))
+    opts_busca = OpcoesBuscaTexto(termos=termos, caminho=sobras[0] if sobras else None, versao=versao, literal=literal, ignore_case=ignore_case)
+    return srv.bancada.procurar(repo, card, opts_busca)
+
+
 def _ato_ler(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     pos = ped.posicionais
     if not pos:
         raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev ler", recebido="(ausente)", regra="Informe bancada ou repositorio:<repo>.", proximo="dev ler --help"))
+    if "--termo" in ped.opcoes:
+        return _despachar_ler_termo(ped, srv, tuple(ped.opcoes["--termo"]))
+    so_termo = next((f for f in _FLAGS_SO_TERMO_LER if f in ped.opcoes), None)
+    if so_termo:
+        raise ErroDev(
+            _SAIDA_USO,
+            "forma-invalida",
+            DetalheErro(
+                onde="dev ler",
+                recebido=so_termo,
+                regra=f"A opção '{so_termo}' exige --termo.",
+                cura="Informe --termo ou remova essa opção.",
+                proximo="dev ler --help",
+            ),
+        )
     opts = OpcoesLeituraArquivo(
         linhas=ped.opcoes.get("--linhas"),
         versao=ped.opcoes.get("--versao"),
@@ -494,12 +564,40 @@ def _listar_bancada(pos: Sequence[str], srv: _ServicosDespacho) -> ResultadoOper
 
 def _ato_listar(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
     pos = ped.posicionais
+    tem_termo = "--termo" in ped.opcoes
+    termo = str(ped.opcoes.get("--termo") or "") if tem_termo else None
+    if tem_termo and not termo:
+        raise ErroDev(
+            _SAIDA_USO,
+            "forma-invalida",
+            DetalheErro(
+                onde="dev listar --termo",
+                recebido="(vazio)",
+                regra="O valor de --termo não pode ser vazio.",
+                cura="Informe um filtro não vazio após --termo.",
+                proximo="dev listar --help",
+            ),
+        )
+    if pos == ("webhook",):
+        return srv.bancada.listar(None, webhook=True, termo=termo)
+    if pos and pos[0].startswith("repositorio:"):
+        if len(pos) == _EXATO_POS_WEBHOOK and pos[1] == "webhook":
+            return srv.bancada.listar(pos[0].removeprefix("repositorio:"), webhook=True, termo=termo)
+        raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev listar", recebido=" ".join(pos), regra="Use 'dev listar repositorio:<repo> webhook [--termo <padrao>]'.", proximo="dev listar --help"))
+    if tem_termo:
+        raise ErroDev(
+            _SAIDA_USO,
+            "forma-invalida",
+            DetalheErro(
+                onde="dev listar",
+                recebido="--termo",
+                regra="A opção --termo em dev listar vale apenas para webhook.",
+                cura="Use 'dev listar webhook --termo <padrao>' ou 'dev listar repositorio:<repo> webhook --termo <padrao>'.",
+                proximo="dev listar --help",
+            ),
+        )
     if not pos:
         return srv.bancada.listar()
-    if pos[0].startswith("repositorio:"):
-        if len(pos) == _EXATO_POS_WEBHOOK and pos[1] == "webhook":
-            return srv.bancada.listar(pos[0].removeprefix("repositorio:"), webhook=True)
-        raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev listar", recebido=" ".join(pos), regra="Use 'dev listar repositorio:<repo> webhook'.", proximo="dev listar --help"))
     if pos[0] == "bancada":
         res = _listar_bancada(pos, srv)
         if res is not None:

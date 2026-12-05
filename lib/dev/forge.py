@@ -27,6 +27,7 @@ from .portas import (
 )
 
 _PADRAO_SHA = re.compile(r"^[0-9a-f]{40}$")
+_RE_SLUG_GITHUB = re.compile(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$")
 _REFS_MAIN = frozenset({"main", "refs/heads/main", "origin/main"})
 _MIN_PARTES_LS_REMOTE = 2
 _ERROS_REDE_GIT = (
@@ -145,6 +146,37 @@ def eh_ref_main(ref: str) -> bool:
     """Indica se a referência nomeia a `main`."""
     limpa = ref.strip().lstrip("+")
     return limpa in _REFS_MAIN
+
+
+def _extrair_slug_github(url: str) -> str | None:
+    casou = _RE_SLUG_GITHUB.search(url.strip())
+    return casou.group(1) if casou else None
+
+
+def _decodificar_lista_webhooks(texto: str, repositorio: str) -> list[dict[str, Any]]:
+    bruto = texto.strip()
+    if not bruto:
+        return []
+    dec = json.JSONDecoder()
+    pos = 0
+    total = len(bruto)
+    itens: list[dict[str, Any]] = []
+    while pos < total:
+        while pos < total and bruto[pos].isspace():
+            pos += 1
+        if pos >= total:
+            break
+        try:
+            bloco, pos = dec.raw_decode(bruto, pos)
+        except ValueError as exc:
+            raise ErroForgeServidor(f"resposta JSON inválida para webhooks de {repositorio}: {exc}") from exc
+        if not isinstance(bloco, list):
+            raise ErroForgeServidor(f"resposta de webhooks de {repositorio} fora de lista JSON")
+        for item in bloco:
+            if not isinstance(item, dict):
+                raise ErroForgeServidor(f"item de webhook inválido na resposta de {repositorio}")
+            itens.append(item)
+    return itens
 
 
 class Forge:
@@ -353,21 +385,27 @@ class Forge:
             raise ForgeIndisponivel(erro_txt)
         raise ErroForgeServidor(erro_txt)
 
+    def repositorios_github(self) -> list[str]:
+        """Devolve em ordem alfabética os repositórios de `familias.json` com slug GitHub."""
+        return sorted(
+            nome
+            for nome, url in self._urls.items()
+            if isinstance(url, str) and _extrair_slug_github(url)
+        )
+
     def _slug_github(self, repositorio: str) -> str:
-        url = self.url_repositorio(repositorio)
-        casou = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", url)
-        if not casou:
+        slug = _extrair_slug_github(self.url_repositorio(repositorio))
+        if not slug:
             raise ForgeIndisponivel(f"URL sem slug GitHub para webhooks: {repositorio}")
-        return casou.group(1)
+        return slug
 
     def listar_webhooks(self, repositorio: str) -> list[dict[str, Any]]:
-        """Lista webhooks cadastrados no forge para o repositório."""
+        """Lista webhooks cadastrados no forge para o repositório, paginando a resposta."""
         slug = self._slug_github(repositorio)
-        proc = self._rodar_gh(["api", f"repos/{slug}/hooks"])
+        proc = self._rodar_gh(["api", "--paginate", f"repos/{slug}/hooks"])
         if proc.returncode != 0:
             raise ForgeIndisponivel(_limpar_credenciais(proc.stderr.strip() or proc.stdout.strip()))
-        dados = json.loads(proc.stdout or "[]")
-        return dados if isinstance(dados, list) else []
+        return _decodificar_lista_webhooks(proc.stdout or "", repositorio)
 
     def apagar_webhook(self, repositorio: str, webhook_id: str) -> None:
         """Apaga um webhook pelo identificador no forge."""

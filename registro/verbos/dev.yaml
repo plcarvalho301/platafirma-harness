@@ -20,15 +20,25 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê o sha da ponta do ramo da bancada ou lê arquivo da bancada ou de uma revisão do repositório
+    resumo: lê o sha da ponta do ramo, lê arquivo ou busca termo na bancada ou revisão do repositório
     uso:
       - "dev ler bancada <repositorio> [<card>] [<caminho>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "dev ler bancada <repositorio> [<card>] [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
       - "dev ler repositorio:<repositorio> <caminho> [--versao <rev>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "dev ler repositorio:<repositorio> [<caminho>] --termo <padrao> [--versao <rev>] [--literal] [--ignore-case] [--json]"
     flags:
+      - flag: "--termo <padrao>"
+        resumo: busca ocorrências de padrão regex ou texto literal nos arquivos (repetível)
+      - flag: "--literal"
+        resumo: trata --termo como texto fixo sem metacaracteres regex
+        aliases: ["-F"]
+      - flag: "--ignore-case"
+        resumo: ignora diferença entre maiúsculas e minúsculas em --termo
+        aliases: ["-i"]
       - flag: "--linhas <faixa>"
         resumo: devolve apenas a faixa de linhas pedida (1-indexada, ex. 1-80)
       - flag: "--versao <rev>"
-        resumo: revisão git a ler em repositorio:<repositorio>
+        resumo: revisão git a ler ou buscar em repositorio:<repositorio>
       - flag: "--offset <bytes>"
         resumo: avança até o deslocamento em bytes UTF-8 antes de ler
       - flag: "--max-bytes <n>"
@@ -45,11 +55,14 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista bancadas abertas, arquivos da bancada ou webhooks do repositório
+    resumo: lista bancadas abertas, arquivos da bancada ou webhooks dos repositórios
     uso:
       - "dev listar [bancada [<repositorio> [<card> [<caminho>]]]] [--json]"
-      - "dev listar repositorio:<repositorio> webhook [--json]"
+      - "dev listar webhook [--termo <padrao>] [--json]"
+      - "dev listar repositorio:<repositorio> webhook [--termo <padrao>] [--json]"
     flags:
+      - flag: "--termo <padrao>"
+        resumo: filtra webhooks por substring na URL sanitizada (válido apenas para webhook)
       - flag: "--json"
         resumo: emite a listagem estruturada em JSON
     exemplo: "dev listar bancada platafirma-harness 4499"
@@ -302,6 +315,7 @@ variantes:
   mover: trazer
   lock: travar
   copiar: gravar
+  procurar: ler
   hooks-listar: listar
   hooks-apagar: apagar
 

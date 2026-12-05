@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import oplog
 from cliente_io.escritor import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
@@ -40,7 +42,14 @@ from cliente_io.vedacao import eh_segredo
 from raizes import BancadaProibida, validar_bancada
 
 from .forge import Forge, eh_ref_main
-from .portas import DetalheErro, ErroDev, MainAndou, Mudancas
+from .portas import (
+    DetalheErro,
+    ErroDev,
+    ErroForgeServidor,
+    ForgeIndisponivel,
+    MainAndou,
+    Mudancas,
+)
 from .trava_testes import (
     exigir_diff_ok,
     validar_abertura_modo,
@@ -61,8 +70,23 @@ def tem_marcadores_conflito(texto: str) -> bool:
 _TIMEOUT_GIT_PADRAO_S = 60
 _TIMEOUT_SESSAO_S = 10
 _SAIDA_ACESSO = 4
+_SAIDA_FALHA_PARCIAL = 3
 _PAR_DISTANCIA = 2  # `rev-list --left-right --count` devolve atrás e à frente
 _MODO_EXECUTAVEL = 0o755
+_TAMANHO_LOTE_GREP = 250
+_PARTES_LINHA_GREP = 3
+_NOMES_VEDADOS_LEITURA = frozenset({
+    "politica.yaml",
+    "politica.yml",
+    "sujeitos.yaml",
+    "sujeitos.yml",
+    "pap.yaml",
+    "trilha.jsonl",
+    "trilha-bruta.jsonl",
+    "oplog.jsonl",
+})
+_SEGMENTOS_VEDADOS_LEITURA = frozenset({"politica-acesso", "trilha-bruta"})
+_PARES_VEDADOS_LEITURA = frozenset({("var", "trilha"), ("porta", "trilha")})
 
 
 
@@ -99,6 +123,59 @@ def blob_sha1(dados: bytes) -> str:
     """Calcula o SHA-1 canônico de git blob."""
     cab = f"blob {len(dados)}\0".encode("ascii")
     return hashlib.sha1(cab + dados).hexdigest()
+
+
+def _eh_texto_vedado_leitura(bruto: str) -> bool:
+    if not bruto or not bruto.strip() or "\x00" in bruto:
+        return True
+    if eh_segredo(bruto):
+        return True
+    norm = posixpath.normpath(bruto.replace("\\", "/"))
+    relativo = not norm.startswith("/")
+    partes = tuple(p.lower() for p in norm.split("/") if p and p != ".")
+    if not partes:
+        return False
+    if partes[-1] in _NOMES_VEDADOS_LEITURA:
+        return True
+    if any(seg in _SEGMENTOS_VEDADOS_LEITURA for seg in partes):
+        return True
+    if any((partes[i], partes[i + 1]) in _PARES_VEDADOS_LEITURA for i in range(len(partes) - 1)):
+        return True
+    return relativo and partes[0] == "trilha"
+
+
+def _eh_caminho_vedado_leitura(caminho: str | Path, raiz: Path | None = None) -> bool:
+    """Indica se `caminho` toca segredo, política de acesso ou trilha bruta (regra 2026.4748.r2)."""
+    if _eh_texto_vedado_leitura(str(caminho)):
+        return True
+    if raiz is None:
+        return False
+    vedado = False
+    try:
+        p = Path(caminho)
+        alvo = p if p.is_absolute() else (raiz / p)
+        resolvido = alvo.resolve(strict=False)
+        raiz_real = raiz.resolve(strict=False)
+        candidatos = [str(alvo), str(resolvido)]
+        if resolvido.is_relative_to(raiz_real):
+            candidatos.append(resolvido.relative_to(raiz_real).as_posix())
+        vedado = any(_eh_texto_vedado_leitura(c) for c in candidatos)
+    except OSError:
+        vedado = True
+    return vedado
+
+
+def _sanitizar_url_webhook(url: str) -> str:
+    """Remove userinfo e substitui query string da URL do webhook antes de filtrar ou emitir."""
+    bruto = str(url or "")
+    p = urlsplit(bruto)
+    if p.scheme and p.netloc:
+        host = p.netloc.rsplit("@", 1)[-1]
+        sufixo = "?(query omitida)" if p.query else ""
+        seguro = f"{p.scheme}://{host}{p.path}{sufixo}"
+    else:
+        seguro = bruto.split("?", 1)[0].split("#", 1)[0]
+    return " ".join(seguro.split()) or "-"
 
 
 def _eh_superficie_vedada(politica: PoliticaEscrita, caminho: str | Path) -> bool:
@@ -293,6 +370,24 @@ class OpcoesLeituraArquivo:
     max_bytes: int | None = None
     inteiro: bool = True
     numerar: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OpcoesBuscaTexto:
+    """Opções de busca textual segura em bancada ou revisão de repositório."""
+
+    termos: tuple[str, ...]
+    caminho: str | None = None
+    versao: str | None = None
+    literal: bool = False
+    ignore_case: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _AlvoBuscaGit:
+    raiz: Path
+    ref: str | None
+    raiz_vedacao: Path | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -943,24 +1038,22 @@ class ServicoBancada:
             )
         return out_b.decode("utf-8", errors="replace")
 
-    def _ler_arquivo_revisao(
-        self,
-        repositorio: str,
-        caminho: str,
-        opcoes: OpcoesLeituraArquivo,
-    ) -> ResultadoOperacao:
+    @staticmethod
+    def _validar_caminho_revisao(caminho: str) -> None:
         if caminho.startswith("/") or ".." in Path(caminho).parts:
             raise ErroDev(
                 2,
                 "caminho-fora-da-raiz",
                 DetalheErro(onde="dev ler", recebido=caminho, regra="O caminho precisa ser relativo à raiz."),
             )
-        if eh_segredo(caminho):
+        if _eh_caminho_vedado_leitura(caminho):
             raise ErroDev(
                 4,
                 "acesso-negado",
                 DetalheErro(onde="dev ler", recebido=caminho, regra="Superfície vedada fora do leitor geral."),
             )
+
+    def _resolver_revisao_clone(self, repositorio: str, versao: str | None) -> tuple[Path, str]:
         base = self.clone_base(repositorio)
         if not (base / ".git").exists():
             raise ErroDev(
@@ -974,7 +1067,7 @@ class ServicoBancada:
                     proximo=f"dev clonar repositorio:{repositorio}",
                 ),
             )
-        rev = opcoes.versao or "origin/main"
+        rev = versao or "origin/main"
         rev_p = self._git_cmd(base, ["rev-parse", "--verify", f"{rev}^{{commit}}"])
         if rev_p.returncode != 0:
             raise ErroDev(
@@ -982,7 +1075,16 @@ class ServicoBancada:
                 "revisao-inexistente",
                 DetalheErro(onde="dev ler", recebido=rev, regra="A revisão pedida precisa existir no repositório."),
             )
-        rev_sha = rev_p.stdout.strip()
+        return base, rev_p.stdout.strip()
+
+    def _ler_arquivo_revisao(
+        self,
+        repositorio: str,
+        caminho: str,
+        opcoes: OpcoesLeituraArquivo,
+    ) -> ResultadoOperacao:
+        self._validar_caminho_revisao(caminho)
+        base, rev_sha = self._resolver_revisao_clone(repositorio, opcoes.versao)
         show = self._git_cmd(base, ["show", f"{rev_sha}:{caminho}"])
         if show.returncode != 0:
             raise ErroDev(
@@ -1019,7 +1121,7 @@ class ServicoBancada:
 
         wt = self.resolver_bancada(repositorio, card)
         alvo = resolver_caminho_seguro(wt, caminho)
-        if eh_segredo(caminho) or eh_segredo(alvo):
+        if _eh_caminho_vedado_leitura(caminho, wt) or _eh_caminho_vedado_leitura(alvo, wt):
             raise ErroDev(
                 4,
                 "acesso-negado",
@@ -1056,6 +1158,121 @@ class ServicoBancada:
         """Lê arquivo no substrato `repositorio:<repo>`: `origin/main` do clone base ou `--versao`."""
         return self._ler_arquivo_revisao(repositorio, caminho, opcoes if opcoes is not None else OpcoesLeituraArquivo())
 
+    def _listar_caminhos_busca(self, alvo: _AlvoBuscaGit, caminho: str | None) -> list[str]:
+        if alvo.ref:
+            cmd = ["ls-tree", "-r", "--name-only", alvo.ref]
+        else:
+            cmd = ["ls-files"]
+        if caminho:
+            cmd.extend(["--", caminho])
+        proc = self._git_cmd(alvo.raiz, cmd)
+        brutos = [ln for ln in proc.stdout.splitlines() if ln]
+        return [rel for rel in sorted(set(brutos)) if not _eh_caminho_vedado_leitura(rel, alvo.raiz_vedacao)]
+
+    def _rodar_grep_lotes(
+        self,
+        alvo: _AlvoBuscaGit,
+        permitidos: Sequence[str],
+        opcoes: OpcoesBuscaTexto,
+    ) -> list[str]:
+        flags = ["-n", "-F" if opcoes.literal else "-E"]
+        if opcoes.ignore_case:
+            flags.append("-i")
+        padroes = [tok for t in opcoes.termos for tok in ("-e", t)]
+        prefixo_ref = f"{alvo.ref}:" if alvo.ref else ""
+        linhas_saida: list[str] = []
+        for i in range(0, len(permitidos), _TAMANHO_LOTE_GREP):
+            lote = permitidos[i : i + _TAMANHO_LOTE_GREP]
+            cmd = ["grep", *flags, *padroes]
+            if alvo.ref:
+                cmd.append(alvo.ref)
+            cmd.extend(["--", *lote])
+            proc = self._git_cmd(alvo.raiz, cmd)
+            if proc.returncode > 1:
+                raise ErroDev(
+                    2,
+                    "forma-invalida",
+                    DetalheErro(
+                        onde="dev ler --termo",
+                        recebido=" | ".join(opcoes.termos),
+                        regra=proc.stderr.strip() or "Expressão de busca inválida no git grep.",
+                        cura="Use --literal (-F) para texto fixo ou corrija a expressão regular.",
+                        proximo="dev ler --help",
+                    ),
+                )
+            for ln in proc.stdout.splitlines():
+                if not ln:
+                    continue
+                limpa = ln[len(prefixo_ref) :] if prefixo_ref and ln.startswith(prefixo_ref) else ln
+                arq = limpa.split(":", 1)[0]
+                if not _eh_caminho_vedado_leitura(arq, alvo.raiz_vedacao):
+                    linhas_saida.append(limpa)
+        return linhas_saida
+
+    @staticmethod
+    def _montar_resultado_busca(
+        repositorio: str,
+        sha: str,
+        opcoes: OpcoesBuscaTexto,
+        linhas_saida: list[str],
+        onde: str,
+    ) -> ResultadoOperacao:
+        termo_lbl = " | ".join(opcoes.termos)
+        ocorrencias: list[dict[str, Any]] = []
+        for ln in linhas_saida:
+            partes = ln.split(":", 2)
+            if len(partes) == _PARTES_LINHA_GREP:
+                num = int(partes[1]) if partes[1].isdigit() else partes[1]
+                ocorrencias.append({"caminho": partes[0], "linha": num, "texto": partes[2]})
+            else:
+                ocorrencias.append({"linha_crua": ln})
+        dados: dict[str, Any] = {
+            "repositorio": repositorio,
+            "sha": sha,
+            "termo": termo_lbl,
+            "ocorrencias": ocorrencias,
+            "total": len(linhas_saida),
+        }
+        if not linhas_saida:
+            motivo = f"motivo: termo '{termo_lbl}' não encontrado {onde}"
+            dados["motivo"] = motivo
+            return ResultadoOperacao(primeira_linha=motivo, linhas=(), dados=dados)
+        return ResultadoOperacao(primeira_linha="", linhas=tuple(linhas_saida), dados=dados)
+
+    def procurar_repositorio(self, repositorio: str, opcoes: OpcoesBuscaTexto) -> ResultadoOperacao:
+        """Procura ocorrências de texto em uma revisão do clone base de `repositorio:<repo>`."""
+        if opcoes.caminho:
+            self._validar_caminho_revisao(opcoes.caminho)
+        base, rev_sha = self._resolver_revisao_clone(repositorio, opcoes.versao)
+        alvo = _AlvoBuscaGit(raiz=base, ref=rev_sha, raiz_vedacao=None)
+        permitidos = self._listar_caminhos_busca(alvo, opcoes.caminho)
+        linhas = self._rodar_grep_lotes(alvo, permitidos, opcoes) if permitidos else []
+        return self._montar_resultado_busca(repositorio, rev_sha, opcoes, linhas, f"em {rev_sha[:12]} ({repositorio})")
+
+    def procurar(
+        self,
+        repositorio: str,
+        card: str | None,
+        opcoes: OpcoesBuscaTexto,
+    ) -> ResultadoOperacao:
+        """Procura ocorrências de texto na bancada, filtrando superfícies vedadas antes do grep."""
+        if opcoes.versao is not None and self.eh_direto_em_main(repositorio):
+            return self.procurar_repositorio(repositorio, opcoes)
+        wt = self.resolver_bancada(repositorio, card)
+        sha, _, _, _ = self._info_bancada(wt)
+        if opcoes.caminho:
+            alvo_path = resolver_caminho_seguro(wt, opcoes.caminho)
+            if _eh_caminho_vedado_leitura(opcoes.caminho, wt) or _eh_caminho_vedado_leitura(alvo_path, wt):
+                raise ErroDev(
+                    4,
+                    "acesso-negado",
+                    DetalheErro(onde="dev ler", recebido=opcoes.caminho, regra="Superfície vedada fora do leitor geral."),
+                )
+        alvo = _AlvoBuscaGit(raiz=wt, ref=None, raiz_vedacao=wt)
+        permitidos = self._listar_caminhos_busca(alvo, opcoes.caminho)
+        linhas = self._rodar_grep_lotes(alvo, permitidos, opcoes) if permitidos else []
+        return self._montar_resultado_busca(repositorio, sha, opcoes, linhas, f"na bancada {repositorio}")
+
     def _listar_todas_bancadas(self) -> ResultadoOperacao:
         wt_root = self.raiz / "wt"
         achadas: list[str] = []
@@ -1087,6 +1304,81 @@ class ServicoBancada:
             dados={"repositorio": repositorio, "bancadas": achadas, "total": len(achadas)},
         )
 
+    @staticmethod
+    def _filtrar_webhooks_repo(
+        repositorio: str,
+        brutos: Sequence[Mapping[str, Any]],
+        termo_norm: str,
+    ) -> list[dict[str, Any]]:
+        itens: list[dict[str, Any]] = []
+        for hook in brutos:
+            cfg = hook.get("config") if isinstance(hook.get("config"), Mapping) else {}
+            url_segura = _sanitizar_url_webhook(str(cfg.get("url") or ""))
+            if termo_norm and termo_norm not in url_segura.lower():
+                continue
+            eventos = [str(ev) for ev in (hook.get("events") or ()) if str(ev)]
+            itens.append({
+                "repositorio": repositorio,
+                "id": hook.get("id"),
+                "ativo": bool(hook.get("active")),
+                "eventos": eventos,
+                "url": url_segura,
+            })
+        return itens
+
+    def _listar_webhooks(self, repositorio: str | None, termo: str | None) -> ResultadoOperacao:
+        termo_norm = termo.lower() if termo else ""
+        if repositorio:
+            brutos = self.forge.listar_webhooks(repositorio)
+            filtrados = self._filtrar_webhooks_repo(repositorio, brutos, termo_norm)
+            linhas = tuple(f"{h['id']} · {h['url']}" for h in filtrados)
+            return ResultadoOperacao(
+                primeira_linha=f"repositorio:{repositorio} · webhooks · {len(filtrados)}",
+                linhas=linhas,
+                dados={
+                    "repositorio": repositorio,
+                    "repositorios": [repositorio],
+                    "webhooks": filtrados,
+                    "total": len(filtrados),
+                    "falhas": [],
+                },
+            )
+        repos_lidos: list[str] = []
+        filtrados_globais: list[dict[str, Any]] = []
+        falhas: list[dict[str, Any]] = []
+        for repo in self.forge.repositorios_github():
+            try:
+                brutos = self.forge.listar_webhooks(repo)
+            except (ForgeIndisponivel, ErroForgeServidor, ErroDev) as exc:
+                cod = (
+                    exc.codigo
+                    if isinstance(exc, ErroDev)
+                    else ("forge-indisponivel" if isinstance(exc, ForgeIndisponivel) else "indeterminavel")
+                )
+                falhas.append({"repositorio": repo, "codigo": cod, "motivo": str(exc)})
+                continue
+            repos_lidos.append(repo)
+            filtrados_globais.extend(self._filtrar_webhooks_repo(repo, brutos, termo_norm))
+        linhas_globais = [
+            f"{h['repositorio']} · #{h['id']} · {'ativo' if h['ativo'] else 'inativo'} · {h['url']} · eventos: {','.join(h['eventos']) or '-'}"
+            for h in filtrados_globais
+        ]
+        linhas_globais.extend(f"FALHOU {f['repositorio']}: {f['motivo']}" for f in falhas)
+        resumo = f"webhooks · {len(repos_lidos)} repositório(s) · {len(filtrados_globais)}"
+        if falhas:
+            resumo = f"{resumo} · {len(falhas)} falha(s)"
+        return ResultadoOperacao(
+            primeira_linha=resumo,
+            linhas=tuple(linhas_globais),
+            dados={
+                "repositorios": repos_lidos,
+                "webhooks": filtrados_globais,
+                "total": len(filtrados_globais),
+                "falhas": falhas,
+            },
+            saida=_SAIDA_FALHA_PARCIAL if falhas else 0,
+        )
+
     def listar(
         self,
         repositorio: str | None = None,
@@ -1094,18 +1386,11 @@ class ServicoBancada:
         caminho: str | None = None,
         *,
         webhook: bool = False,
+        termo: str | None = None,
     ) -> ResultadoOperacao:
-        """Lista bancadas abertas, arquivos da bancada ou webhooks do repositório."""
+        """Lista bancadas abertas, arquivos da bancada ou webhooks dos repositórios."""
         if webhook:
-            if not repositorio:
-                raise ErroDev(2, "forma-invalida", DetalheErro(onde="dev listar", recebido="webhook", regra="Informe o repositório."))
-            hooks = self.forge.listar_webhooks(repositorio)
-            itens = [f"{h.get('id')} · {h.get('config', {}).get('url', '')}" for h in hooks]
-            return ResultadoOperacao(
-                primeira_linha=f"repositorio:{repositorio} · webhooks · {len(itens)}",
-                linhas=tuple(itens),
-                dados={"repositorio": repositorio, "webhooks": hooks, "total": len(itens)},
-            )
+            return self._listar_webhooks(repositorio, termo)
         if not repositorio:
             return self._listar_todas_bancadas()
         if card is None and not self.eh_direto_em_main(repositorio):
