@@ -26,7 +26,7 @@ from typing import Any
 _LIB = Path(__file__).resolve().parents[1] / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
-from raizes import instancia  # noqa: E402
+from raizes import instancia
 
 RAIZ_VAR = Path(os.environ.get("PF_PESQUISA_DIR", str(instancia() / "var" / "pesquisa")))
 UA = "PlataFirma-pesquisa/1.0 (+https://platafirma.org; verbo pesquisar)"
@@ -50,7 +50,7 @@ def slug_trabalho(explicito: str | None) -> str:
     ordem = os.environ.get("PF_ORDEM_ID")
     if ordem:
         return ordem
-    return "manual-" + _dt.date.today().isoformat()
+    return "manual-" + _dt.datetime.now(_dt.timezone.utc).date().isoformat()
 
 
 def anexar_jsonl_travado(caminho: Path, registro: dict[str, Any], *, trava: Path | None = None) -> int:
@@ -193,18 +193,60 @@ class Trabalho:
         return {"arquivo": str(self.manifesto), "linha": linha}
 
 
+def _detalhes_consultar(ln: dict[str, Any]) -> str | None:
+    if ln.get("ato") != "consultar":
+        return None
+    partes: list[str] = []
+    if ln.get("pagina") is not None:
+        partes.append(f"página {ln['pagina']}")
+    if ln.get("incluir_dominios"):
+        partes.append(f"incluir: {', '.join(ln['incluir_dominios'])}")
+    if ln.get("excluir_dominios"):
+        partes.append(f"excluir: {', '.join(ln['excluir_dominios'])}")
+    rep = ln.get("repetidos")
+    if isinstance(rep, int) and rep > 0:
+        partes.append(f"repetidos: {rep}")
+    return ("   " + " · ".join(partes)) if partes else None
+
+
+def _detalhes_api(ln: dict[str, Any]) -> str | None:
+    if ln.get("ato") != "api":
+        return None
+    partes: list[str] = []
+    if ln.get("tipo_api"):
+        partes.append(f"tipo: `{ln['tipo_api']}`")
+    if ln.get("versao_catalogo"):
+        partes.append(f"catálogo: `{ln['versao_catalogo']}`")
+    if ln.get("sha256_consulta"):
+        partes.append(f"sha256_consulta: `{str(ln['sha256_consulta'])[:16]}…`")
+    if ln.get("bytes") is not None:
+        partes.append(f"bytes: {ln['bytes']}")
+    return ("   " + " · ".join(partes)) if partes else None
+
+
+def _detalhes_engines(ln: dict[str, Any]) -> str | None:
+    vivos = ln.get("engines_vivos")
+    falha = ln.get("engines_falha")
+    if vivos is None and not falha:
+        return None
+    v_txt = ", ".join(vivos) if isinstance(vivos, list) and vivos else ("indeterminado" if vivos is None else "nenhum")
+    f_txt = ", ".join(falha) if isinstance(falha, list) and falha else "nenhum"
+    return f"   engines_vivos: {v_txt} · engines_falha: {f_txt}"
+
+
 def _formatar_detalhes_linha(ln: dict[str, Any]) -> list[str]:
     detalhes: list[str] = []
     if ln.get("sha256"):
         detalhes.append(f"   sha256 `{ln['sha256'][:16]}…`  bruto `{ln.get('bruto', '')}`")
     if ln.get("causa"):
         detalhes.append(f"   causa: `{ln['causa']}`")
-    vivos = ln.get("engines_vivos")
-    falha = ln.get("engines_falha")
-    if vivos is not None or falha:
-        v_txt = ", ".join(vivos) if isinstance(vivos, list) and vivos else ("indeterminado" if vivos is None else "nenhum")
-        f_txt = ", ".join(falha) if isinstance(falha, list) and falha else "nenhum"
-        detalhes.append(f"   engines_vivos: {v_txt} · engines_falha: {f_txt}")
+    for extra in (_detalhes_consultar(ln), _detalhes_api(ln), _detalhes_engines(ln)):
+        if extra:
+            detalhes.append(extra)
+    if ln.get("segunda_tentativa"):
+        detalhes.append(f"   segunda_tentativa: `{ln['segunda_tentativa']}`")
+    if ln.get("quase_duplicata_de") is not None:
+        detalhes.append(f"   quase_duplicata_de: `{ln['quase_duplicata_de']}`")
     if ln.get("resolvedor"):
         detalhes.append(f"   resolvedor: `{ln['resolvedor']}`")
     return detalhes
@@ -225,7 +267,7 @@ def render_md(slug: str, linhas: list[dict[str, Any]]) -> str:
             origem = f" [{ln['origem']}]" if ln.get("origem") else ""
             out.append(f"{i}. `conexao` {decisao}{origem} {host}{porta}{ip}{causa}  ({ts})")
             continue
-        alvo = ln.get("alvo") or ln.get("url") or ln.get("consulta") or ln.get("identificador") or "—"
+        alvo = ln.get("alvo") or ln.get("url") or ln.get("consulta") or ln.get("endpoint") or ln.get("identificador") or "—"
         if ln.get("falha"):
             marca = f"✗ falha ({ln.get('causa', 'erro')})"
         elif ln.get("nao_achado"):

@@ -1,8 +1,9 @@
-"""Cliente do SearXNG — metabusca em fonte aberta (spec §4.1).
+"""Cliente do SearXNG — metabusca em fonte aberta (spec §4.1, 2026.4473.r15).
 
 Na Doutrina de Inteligência (ABIN), isto é ação de COLETA, não "busca" — daí o ato se
 chamar `consultar`, não `buscar` (spec §9.5, carta inteligencia). Chama o SearXNG local
-(`format=json`), deduplica por URL canônica, devolve ~100 tokens por item.
+(`format=json`), suporta paginação (1 a 5) e recorte por domínios públicos incluídos ou
+excluídos, e marca repetições de URL canônica sem esconder o resultado.
 
 O SearXNG é decisão do dono por mandato FOSS (§1). Categorias e engines ligados são
 política do dono, publicada no `settings.yml` versionado (TI/dono) — este cliente serve
@@ -14,11 +15,17 @@ o que estiver declarado ali; não decide recorte.
 
 from __future__ import annotations
 
+import ipaddress
 import os
-from typing import Any, Callable
+import re
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .envelope import FalhaFonte
+from .envelope import FalhaFonte, UsoInvalido
+
+if TYPE_CHECKING:
+    from .memoria import RegistroTrabalho
 
 BASE = os.environ.get("PF_SEARXNG_URL", "http://127.0.0.1:8888").rstrip("/")
 CATEGORIAS = ("geral", "ciencia", "codigo", "social")
@@ -29,6 +36,15 @@ CAT_SEARX = {
     "codigo": "it",
     "social": "social media",
 }
+PAGINA_MIN = 1
+PAGINA_MAX = 5
+MAX_DOMINIOS = 10
+_MAX_DOMINIO_CHARS = 253
+_DOMINIOS_NEGADOS = frozenset({"localhost"})
+_SUFIXOS_NEGADOS = (".local", ".internal", ".localdomain", ".localhost")
+_RE_ROTULO = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_RE_TLD = re.compile(r"^[a-z]{2,63}$")
+_RE_CARACTERE_PROIBIDO_DOMINIO = re.compile(r"[\s:\"'/\\]")
 
 Fetch = Callable[[str, dict], dict]
 
@@ -38,20 +54,92 @@ Fetch = Callable[[str, dict], dict]
 _HABILITADOS: dict[str, frozenset[str] | None] = {}
 
 
-def habilitados(categoria_searx: str, fetch_config: Fetch | None = None) -> frozenset[str] | None:
-    """Engines HABILITADOS na categoria, pelo /config. None quando o /config nao responde.
+def validar_dominio_publico(valor: str) -> str:
+    """Valida e normaliza (IDNA + minúsculas) um nome de host público para recorte.
 
-    None e indeterminado, e indeterminado nao vira juizo: sem saber quem devia responder,
-    nao se afirma que todos cairam. Cacheado por processo — a lista so muda por deploy
-    (settings.yml e politica do dono), nunca no meio de um trabalho.
+    Recusa IP, nome sem ponto, localhost, sufixos internos, espaços, dois-pontos,
+    aspas ou operadores embutidos antes de montar a consulta ao agregador.
     """
+    bruto = str(valor) if valor is not None else ""
+    limpo = bruto.strip()
+    if not limpo or _RE_CARACTERE_PROIBIDO_DOMINIO.search(limpo):
+        raise UsoInvalido(f"dominio-recusado:{bruto}")
+    if limpo.startswith(".") or limpo.endswith(".") or ".." in limpo:
+        raise UsoInvalido(f"dominio-recusado:{bruto}")
+    try:
+        ipaddress.ip_address(limpo.strip("[]"))
+    except ValueError:
+        pass
+    else:
+        raise UsoInvalido(f"dominio-recusado:{bruto}")
+    try:
+        ascii_host = limpo.encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise UsoInvalido(f"dominio-recusado:{bruto}") from exc
+    if len(ascii_host) > _MAX_DOMINIO_CHARS or "." not in ascii_host:
+        raise UsoInvalido(f"dominio-recusado:{bruto}")
+    if ascii_host in _DOMINIOS_NEGADOS or ascii_host.endswith(_SUFIXOS_NEGADOS):
+        raise UsoInvalido(f"dominio-recusado:{bruto}")
+    rotulos = ascii_host.split(".")
+    if any(not _RE_ROTULO.match(r) for r in rotulos):
+        raise UsoInvalido(f"dominio-recusado:{bruto}")
+    if not _RE_TLD.match(rotulos[-1]):
+        raise UsoInvalido(f"dominio-recusado:{bruto}")
+    return ascii_host
+
+
+def _validar_pagina_e_dominios(
+    pagina: int,
+    incluir_dominios: Sequence[str] | None,
+    excluir_dominios: Sequence[str] | None,
+) -> tuple[int, list[str], list[str]]:
+    if isinstance(pagina, bool) or not isinstance(pagina, int) or not (PAGINA_MIN <= pagina <= PAGINA_MAX):
+        raise UsoInvalido("pagina-fora-da-faixa")
+    inc_brutos = list(incluir_dominios or [])
+    exc_brutos = list(excluir_dominios or [])
+    if len(inc_brutos) > MAX_DOMINIOS or len(exc_brutos) > MAX_DOMINIOS:
+        raise UsoInvalido("dominios-acima-do-teto")
+    incluir: list[str] = []
+    for d in inc_brutos:
+        norm = validar_dominio_publico(d)
+        if norm not in incluir:
+            incluir.append(norm)
+    excluir: list[str] = []
+    for d in exc_brutos:
+        norm = validar_dominio_publico(d)
+        if norm not in excluir:
+            excluir.append(norm)
+    conflitos = [d for d in incluir if d in excluir]
+    if conflitos:
+        raise UsoInvalido(f"dominio-em-conflito:{conflitos[0]}")
+    return pagina, incluir, excluir
+
+
+def _montar_query(consulta: str, incluir: list[str], excluir: list[str]) -> str:
+    partes = [consulta.strip()]
+    if len(incluir) == 1:
+        partes.append(f"site:{incluir[0]}")
+    elif len(incluir) > 1:
+        partes.append("(" + " OR ".join(f"site:{d}" for d in incluir) + ")")
+    for d in excluir:
+        partes.append(f"-site:{d}")
+    return " ".join(p for p in partes if p)
+
+
+def _casa_dominio(host: str, dominio: str) -> bool:
+    h = (host or "").lower().rstrip(".")
+    return h == dominio or h.endswith("." + dominio)
+
+
+def habilitados(categoria_searx: str, fetch_config: Fetch | None = None) -> frozenset[str] | None:
+    """Engines HABILITADOS na categoria, pelo /config. None quando o /config nao responde."""
     if categoria_searx in _HABILITADOS:
         return _HABILITADOS[categoria_searx]
     try:
         if fetch_config is not None:
             dados = fetch_config(BASE, {})
         else:
-            import httpx  # local: mantem o modulo importavel sem httpx no contrato
+            import httpx
 
             r = httpx.get(BASE + "/config", timeout=5.0)
             r.raise_for_status()
@@ -61,30 +149,37 @@ def habilitados(categoria_searx: str, fetch_config: Fetch | None = None) -> froz
             if e.get("enabled") and categoria_searx in (e.get("categories") or [])
         )
         _HABILITADOS[categoria_searx] = nomes or None
-    except Exception:  # noqa: BLE001 — /config mudo nao pode derrubar uma consulta
+    except Exception:
         _HABILITADOS[categoria_searx] = None
     return _HABILITADOS[categoria_searx]
 
 
-def _vivos(dados, engines_ok, engines_falha, categoria_searx, fetch_config=None):
-    """Quem RESPONDEU — nao quem achou. None quando nao se pode saber.
-
-    Esta e a distincao que faltava. `engines_ok` derivado de results[].engine mede
-    COBERTURA: engine que responde "nao tenho nada" nao aparece em resultado nenhum e
-    fica invisivel. Usar essa invisibilidade como prova de morte foi o defeito: consulta
-    trivial em `ciencia`, com 5 dos 7 engines respondendo vazio e 2 em timeout, saia como
-    FalhaFonte("nenhum-engine-respondeu") — nao-achado legitimo classificado como fonte
-    fora (medido em 04/09). Vida se prova pelo COMPLEMENTO: habilitados menos os que se
-    declararam fora.
-    """
+def _vivos(
+    dados: dict[str, Any],
+    engines_ok: list[str],
+    engines_falha: list[str],
+    categoria_searx: str,
+    fetch_config: Fetch | None = None,
+) -> frozenset[str] | None:
+    """Quem RESPONDEU — nao quem achou. None quando nao se pode saber."""
     if "engines" in dados:
-        # Forma antiga (instancias < 2026.9): a resposta declara quem respondeu, nome a
-        # nome. Nao ha o que inferir — a lista vazia e a afirmacao de que ninguem veio.
         return frozenset(engines_ok)
     todos = habilitados(categoria_searx, fetch_config)
     if todos is None:
         return None
     return todos - frozenset(engines_falha)
+
+
+def _extrair_engines(dados: dict[str, Any]) -> tuple[list[str], list[str]]:
+    if "engines" in dados:
+        engines_ok = sorted({e.get("name") for e in dados["engines"] if not e.get("error")} - {None})
+        engines_falha = sorted({e.get("name") for e in dados["engines"] if e.get("error")} - {None})
+        return engines_ok, engines_falha
+    engines_ok = sorted({r.get("engine") for r in dados.get("results", [])} - {None})
+    engines_falha = sorted(
+        {(e[0] if isinstance(e, (list, tuple)) else e) for e in dados.get("unresponsive_engines", [])} - {None}
+    )
+    return engines_ok, engines_falha
 
 
 def _canoniza(url: str) -> str:
@@ -97,14 +192,83 @@ def _canoniza(url: str) -> str:
 
 
 def _fetch_httpx(base_url: str, params: dict) -> dict:
-    import httpx  # local: mantém o módulo importável sem httpx no contrato
+    import httpx
 
     try:
         r = httpx.get(base_url + "/search", params=params, timeout=20.0)
         r.raise_for_status()
         return r.json()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise FalhaFonte(f"searxng-fora:{type(exc).__name__}") from exc
+
+
+def _aceita_resultado(
+    r: dict[str, Any],
+    *,
+    incluir: list[str],
+    excluir: list[str],
+    desde: int | None,
+) -> tuple[str, str, Any] | None:
+    url = r.get("url") or ""
+    if not url:
+        return None
+    dominio = (urlsplit(url).hostname or "").lower()
+    if incluir and not any(_casa_dominio(dominio, d) for d in incluir):
+        return None
+    if excluir and any(_casa_dominio(dominio, d) for d in excluir):
+        return None
+    data = r.get("publishedDate") or r.get("pubdate")
+    if desde and data:
+        ano = str(data)[:4]
+        if ano.isdigit() and int(ano) < desde:
+            return None
+    return url, dominio, data
+
+
+def _processar_resultados(
+    brutos: list[dict[str, Any]],
+    *,
+    k: int,
+    pag: int,
+    incluir: list[str],
+    excluir: list[str],
+    desde: int | None,
+    memoria: RegistroTrabalho | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    vistos_pagina: dict[str, dict[str, int]] = {}
+    resultados: list[dict[str, Any]] = []
+    urls_canonicas: list[dict[str, Any]] = []
+    novos = 0
+    repetidos = 0
+    for r in brutos:
+        if novos >= k:
+            break
+        aceito = _aceita_resultado(r, incluir=incluir, excluir=excluir, desde=desde)
+        if aceito is None:
+            continue
+        url, dominio, data = aceito
+        chave = _canoniza(url)
+        pos = len(resultados) + 1
+        anterior = memoria.anotar_url(chave, pagina=pag, n=pos) if memoria is not None else vistos_pagina.get(chave)
+        if anterior is None and memoria is None:
+            vistos_pagina[chave] = {"pagina": pag, "n": pos}
+        item: dict[str, Any] = {
+            "n": pos,
+            "titulo": (r.get("title") or "").strip(),
+            "url": url,
+            "trecho": (r.get("content") or "").strip(),
+            "engines": r.get("engines") or ([r["engine"]] if r.get("engine") else []),
+            "data": data,
+            "dominio": dominio,
+        }
+        if anterior is not None:
+            item["repete"] = anterior
+            repetidos += 1
+        else:
+            novos += 1
+            urls_canonicas.append({"url": chave, "pagina": pag, "n": pos})
+        resultados.append(item)
+    return resultados, urls_canonicas, repetidos
 
 
 def consultar(
@@ -114,80 +278,50 @@ def consultar(
     categoria: str = "geral",
     desde: int | None = None,
     idioma: str = "auto",
+    pagina: int = 1,
+    incluir_dominios: Sequence[str] | None = None,
+    excluir_dominios: Sequence[str] | None = None,
+    memoria: RegistroTrabalho | None = None,
     fetch: Fetch | None = None,
     fetch_config: Fetch | None = None,
 ) -> dict[str, Any]:
-    """Metabusca. Devolve {resultados, engines_ok, engines_falha, engines_vivos}.
-
-    Zero resultado NÃO é erro — é achado de não-achado, escrito no manifesto por quem
-    chama (§4.1). Aqui só devolvemos `resultados: []` com os engines que responderam.
-
-    Três campos, porque são três coisas: `engines_ok` é quem PRODUZIU resultado (medida
-    de cobertura); `engines_falha` é quem se declarou fora; `engines_vivos` é quem
-    RESPONDEU — o que dá procedência ao não-achado, e sem o qual "ninguém achou" é
-    indistinguível de "ninguém procurou". `engines_vivos: null` é indeterminado
-    declarado, não zero.
-    """
+    """Metabusca paginada com recorte de domínio e marcação de repetição."""
     if categoria not in CATEGORIAS:
         raise FalhaFonte(f"categoria-desconhecida:{categoria}")
+    pag, incluir, excluir = _validar_pagina_e_dominios(pagina, incluir_dominios, excluir_dominios)
     params: dict[str, Any] = {
-        "q": consulta,
+        "q": _montar_query(consulta, incluir, excluir),
         "format": "json",
         "categories": CAT_SEARX[categoria],
-        "language": "auto" if idioma == "auto" else idioma,  # SearXNG 2026.9 recusa vazio (400)
-        "pageno": 1,
+        "language": "auto" if idioma == "auto" else idioma,
+        "pageno": pag,
     }
     if desde:
-        params["time_range"] = "year"  # SearXNG só tem janelas; --desde filtra abaixo
+        params["time_range"] = "year"
     dados = (fetch or _fetch_httpx)(BASE, params)
 
-    # SearXNG mudou de forma entre versões: instâncias antigas devolvem `engines`
-    # (lista de {name,error}); a 2026.9 não devolve esse campo — quem respondeu está
-    # em results[].engine e quem falhou em unresponsive_engines ([nome, motivo]).
-    if "engines" in dados:
-        engines_ok = sorted({e.get("name") for e in dados["engines"] if not e.get("error")} - {None})
-        engines_falha = sorted({e.get("name") for e in dados["engines"] if e.get("error")} - {None})
-    else:
-        engines_ok = sorted({r.get("engine") for r in dados.get("results", [])} - {None})
-        engines_falha = sorted(
-            {(e[0] if isinstance(e, (list, tuple)) else e) for e in dados.get("unresponsive_engines", [])} - {None}
-        )
+    engines_ok, engines_falha = _extrair_engines(dados)
     vivos = _vivos(dados, engines_ok, engines_falha, CAT_SEARX[categoria], fetch_config)
-    # Fonte fora é quando NINGUÉM respondeu — e isso só se afirma sabendo quem devia.
-    # Com `vivos` indeterminado (None), zero resultado sai como não-achado: o HTTP 200
-    # já prova que o SearXNG não está fora, e classificar não-achado como falha de fonte
-    # é o erro mais caro dos dois — some do relatório como se ninguém tivesse procurado.
     if not dados.get("results") and vivos is not None and not vivos:
         raise FalhaFonte("nenhum-engine-respondeu", engines_falha=engines_falha)
 
-    vistos: set[str] = set()
-    resultados: list[dict[str, Any]] = []
-    for r in dados.get("results", []):
-        url = r.get("url") or ""
-        if not url:
-            continue
-        chave = _canoniza(url)
-        if chave in vistos:
-            continue
-        vistos.add(chave)
-        data = r.get("publishedDate") or r.get("pubdate")
-        if desde and data:
-            ano = str(data)[:4]
-            if ano.isdigit() and int(ano) < desde:
-                continue
-        resultados.append(
-            {
-                "n": len(resultados) + 1,
-                "titulo": (r.get("title") or "").strip(),
-                "url": url,
-                "trecho": (r.get("content") or "").strip(),
-                "engines": r.get("engines") or ([r["engine"]] if r.get("engine") else []),
-                "data": data,
-                "dominio": (urlsplit(url).hostname or "").lower(),
-            }
-        )
-        if len(resultados) >= k:
-            break
-    return {"resultados": resultados, "engines_ok": engines_ok,
-            "engines_falha": engines_falha,
-            "engines_vivos": sorted(vivos) if vivos is not None else None}
+    resultados, urls_canonicas, repetidos = _processar_resultados(
+        dados.get("results", []),
+        k=k,
+        pag=pag,
+        incluir=incluir,
+        excluir=excluir,
+        desde=desde,
+        memoria=memoria,
+    )
+    return {
+        "resultados": resultados,
+        "pagina": pag,
+        "incluir_dominios": incluir,
+        "excluir_dominios": excluir,
+        "repetidos": repetidos,
+        "urls_canonicas": urls_canonicas,
+        "engines_ok": engines_ok,
+        "engines_falha": engines_falha,
+        "engines_vivos": sorted(vivos) if vivos is not None else None,
+    }
