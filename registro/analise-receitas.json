@@ -63,5 +63,10 @@
     "tipo": "preparacao",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/card-terminal"
+  },
+  "taxonomias-e-tesauro": {
+    "tipo": "preparacao",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/taxonomias-e-tesauro"
   }
 }

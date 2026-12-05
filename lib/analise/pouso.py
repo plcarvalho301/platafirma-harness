@@ -16,7 +16,7 @@ from . import Falha, agora, exigir, hash_arquivo, json_canonico
 from .extrator import TETO_ENTRADA
 from .publicacao import novo
 
-FORMATOS = {"csv", "tsv", "json", "jsonl"}
+FORMATOS = {"csv", "tsv", "json", "jsonl", "texto"}
 MODOS = {"substituir", "acrescentar"}
 EXTENSOES = {
     ".csv": "csv",
@@ -24,6 +24,8 @@ EXTENSOES = {
     ".json": "json",
     ".jsonl": "jsonl",
     ".ndjson": "jsonl",
+    ".md": "texto",
+    ".txt": "texto",
 }
 COLUNAS_LINHAGEM = (
     ("carga_id", "text NOT NULL"),
@@ -34,7 +36,11 @@ COLUNAS_LINHAGEM = (
     ("corte_em", "timestamptz NOT NULL"),
     ("sujeito", "text NOT NULL"),
 )
-_NOMES_LINHAGEM = {nome for nome, _ in COLUNAS_LINHAGEM}
+# Posição do registro na fonte, contada de 1: a linha física em que ele termina (CSV, TSV, JSONL e texto) ou o
+# índice do item (JSON). A tabela não guarda a ordem da fonte por conta própria: o heap do Postgres devolve as
+# linhas na ordem das páginas, e uma linha curta que entra depois ocupa a sobra de uma página anterior.
+COLUNA_POSICAO = ("linha_fonte", "integer")
+_NOMES_LINHAGEM = {nome for nome, _ in COLUNAS_LINHAGEM} | {COLUNA_POSICAO[0]}
 
 
 def normalizar_tabela(nome: str) -> str:
@@ -94,8 +100,19 @@ def _serializar_valor(valor: object) -> str | None:
 
 def ler_registros(
     arquivo: Path, formato: str
-) -> tuple[list[str], list[dict[str, str | None]]]:
-    """Lê registros de CSV, TSV, JSON ou JSONL e devolve colunas saneadas e linhas."""
+) -> tuple[list[str], list[tuple[int, dict[str, str | None]]]]:
+    """Lê registros de CSV, TSV, JSON, JSONL ou texto e devolve colunas saneadas e linhas com a posição na fonte.
+
+    No formato texto, cada linha do arquivo é um registro, vazia ou não, na coluna `texto`.
+    """
+    if formato == "texto":
+        try:
+            corpo = arquivo.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            raise Falha(2, "arquivo-pouso-invalido") from None
+        linhas_texto = corpo.splitlines()
+        exigir(linhas_texto, "arquivo-pouso-vazio")
+        return ["texto"], [(n, {"texto": ln}) for n, ln in enumerate(linhas_texto, 1)]
     if formato in {"csv", "tsv"}:
         delim = "," if formato == "csv" else "\t"
         try:
@@ -107,7 +124,7 @@ def ler_registros(
                 mapa = {b: _sanear_coluna(b, usadas) for b in brutas}
                 colunas = [mapa[b] for b in brutas]
                 linhas = [
-                    {mapa[b]: _serializar_valor(row.get(b)) for b in brutas}
+                    (leitor.line_num, {mapa[b]: _serializar_valor(row.get(b)) for b in brutas})
                     for row in leitor
                 ]
                 return colunas, linhas
@@ -116,19 +133,21 @@ def ler_registros(
     try:
         texto = arquivo.read_text(encoding="utf-8")
         if formato == "jsonl":
-            itens = [json.loads(ln) for ln in texto.splitlines() if ln.strip()]
+            itens = [
+                (n, json.loads(ln)) for n, ln in enumerate(texto.splitlines(), 1) if ln.strip()
+            ]
         else:
             dado = json.loads(texto)
-            itens = dado if isinstance(dado, list) else [dado]
+            itens = list(enumerate(dado if isinstance(dado, list) else [dado], 1))
     except (OSError, UnicodeDecodeError, ValueError):
         raise Falha(2, "arquivo-pouso-invalido") from None
     exigir(
-        itens and all(isinstance(it, dict) for it in itens),
+        itens and all(isinstance(it, dict) for _, it in itens),
         "arquivo-pouso-vazio" if not itens else "arquivo-pouso-invalido",
     )
     chaves: list[str] = []
     vistas: set[str] = set()
-    for it in itens:
+    for _, it in itens:
         for k in it:
             ks = str(k)
             if ks not in vistas:
@@ -138,7 +157,7 @@ def ler_registros(
     mapa = {k: _sanear_coluna(k, usadas) for k in chaves}
     colunas = [mapa[k] for k in chaves]
     linhas = [
-        {mapa[k]: _serializar_valor(it.get(k)) for k in chaves} for it in itens
+        (n, {mapa[k]: _serializar_valor(it.get(k)) for k in chaves}) for n, it in itens
     ]
     return colunas, linhas
 
@@ -186,29 +205,33 @@ def carregar(
         )
         defs = [
             sql.SQL("{} {}").format(sql.Identifier(n), sql.SQL(t))
-            for n, t in COLUNAS_LINHAGEM
+            for n, t in (*COLUNAS_LINHAGEM, COLUNA_POSICAO)
         ] + [sql.SQL("{} text").format(sql.Identifier(c)) for c in colunas]
         conn.execute(
             sql.SQL("CREATE TABLE IF NOT EXISTS analise.{} ({})").format(
                 sql.Identifier(fisica), sql.SQL(", ").join(defs)
             )
         )
-        if colunas:
-            adicoes = [
-                sql.SQL("ADD COLUMN IF NOT EXISTS {} text").format(sql.Identifier(c))
-                for c in colunas
-            ]
-            conn.execute(
-                sql.SQL("ALTER TABLE analise.{} {}").format(
-                    sql.Identifier(fisica), sql.SQL(", ").join(adicoes)
-                )
+        # A tabela de pouso criada antes da posição na fonte ganha a coluna aqui; as linhas antigas ficam nulas.
+        adicoes = [
+            sql.SQL("ADD COLUMN IF NOT EXISTS {} {}").format(
+                sql.Identifier(COLUNA_POSICAO[0]), sql.SQL(COLUNA_POSICAO[1])
             )
+        ] + [
+            sql.SQL("ADD COLUMN IF NOT EXISTS {} text").format(sql.Identifier(c))
+            for c in colunas
+        ]
+        conn.execute(
+            sql.SQL("ALTER TABLE analise.{} {}").format(
+                sql.Identifier(fisica), sql.SQL(", ").join(adicoes)
+            )
+        )
         if modo == "substituir":
             conn.execute(
                 sql.SQL("TRUNCATE TABLE analise.{}").format(sql.Identifier(fisica))
             )
         if linhas:
-            todas_cols = [n for n, _ in COLUNAS_LINHAGEM] + colunas
+            todas_cols = [n for n, _ in COLUNAS_LINHAGEM] + [COLUNA_POSICAO[0]] + colunas
             stmt = sql.SQL("INSERT INTO analise.{} ({}) VALUES ({})").format(
                 sql.Identifier(fisica),
                 sql.SQL(",").join(sql.Identifier(c) for c in todas_cols),
@@ -226,7 +249,7 @@ def carregar(
             with conn.cursor() as cur:
                 cur.executemany(
                     stmt,
-                    [prefixo + tuple(row[c] for c in colunas) for row in linhas],
+                    [prefixo + (pos,) + tuple(row[c] for c in colunas) for pos, row in linhas],
                 )
         conn.execute(
             "INSERT INTO analise.pouso_carga VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",

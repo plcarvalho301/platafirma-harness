@@ -26,16 +26,16 @@ operacoes:
   - nome: carregar
     ato_catalogo: escrever
     escrita: true
-    resumo: carrega arquivo tabular na área de pouso analítica
+    resumo: carrega arquivo tabular ou de texto na área de pouso analítica, com a posição de cada registro na fonte
     uso:
-      - "analise carregar <tabela> --arquivo <caminho> [--corte <instante>] [--formato csv|tsv|json|jsonl] [--modo substituir|acrescentar]"
+      - "analise carregar <tabela> --arquivo <caminho> [--corte <instante>] [--formato csv|tsv|json|jsonl|texto] [--modo substituir|acrescentar]"
     flags:
       - flag: "--arquivo <caminho>"
         resumo: arquivo de origem a carregar (obrigatório)
       - flag: "--corte <instante>"
         resumo: carimba o instante de corte da carga
       - flag: "--formato <fmt>"
-        resumo: "formato do arquivo: csv, tsv, json ou jsonl"
+        resumo: "formato do arquivo: csv, tsv, json, jsonl ou texto (uma linha por registro, na coluna texto)"
       - flag: "--modo <modo>"
         resumo: "substituir (padrão) ou acrescentar"
     exemplo: "analise carregar indicadores --arquivo dados.csv"
