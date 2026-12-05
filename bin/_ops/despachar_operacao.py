@@ -1,7 +1,7 @@
 """Executor local de pipelines operacionais sem artefato compilado em `ops despachar pipeline`.
 
-Cobre backup, restaurar-backup, diagrama, despejo-caderno e posto-gerador na forma canônica
-`ops despachar pipeline <slug> [--param chave=valor ...] [--json] [-- <args>...]`.
+Cobre backup, restaurar-backup, copiar-lousas, diagrama, despejo-caderno e posto-gerador na forma
+canônica `ops despachar pipeline <slug> [--param chave=valor ...] [--json] [-- <args>...]`.
 """
 from __future__ import annotations
 
@@ -19,11 +19,13 @@ _RAIZ_REPO = _BIN_DIR.parent
 if str(_RAIZ_REPO / "lib") not in sys.path:
     sys.path.insert(0, str(_RAIZ_REPO / "lib"))
 
+from _ops.copiar_lousas import executar as _executar_copia_lousas
 from cliente_io.recusa import Recusa, escrever_lista
 
 SLUGS_BACKUP = frozenset({"backup", "restaurar-backup"})
+SLUGS_LOUSA = frozenset({"copiar-lousas"})
 SLUGS_PECA = frozenset({"diagrama", "despejo-caderno", "posto-gerador"})
-SLUGS_OPERACIONAIS = SLUGS_BACKUP | SLUGS_PECA
+SLUGS_OPERACIONAIS = SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_PECA
 _VERDADEIROS = frozenset({"true", "1", "sim", "yes"})
 _FALSOS = frozenset({"false", "0", "nao", "não", "no", ""})
 _TIMEOUT_EXEC_S = 660
@@ -330,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ops despachar pipeline",
                 "(ausente)",
                 "ops despachar pipeline exige o slug do pipeline operacional",
-                "informe backup, restaurar-backup, diagrama, despejo-caderno ou posto-gerador",
+                "informe backup, restaurar-backup, copiar-lousas, diagrama, despejo-caderno ou posto-gerador",
             )
         )
     slug, resto = tokens[0], tokens[1:]
@@ -342,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ops despachar pipeline",
                 slug,
                 f"slug '{slug}' não é pipeline operacional local",
-                "use um pipeline compilado ou um dos cinco slugs operacionais",
+                "use um pipeline compilado ou um dos seis slugs operacionais",
             )
         )
     params, como_json, extra_pos, err = _parsear_args(resto)
@@ -361,6 +363,19 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         return _executar_backup(slug, params, como_json=como_json)
+    if slug in SLUGS_LOUSA:
+        if extra_pos:
+            return _recusar(
+                _ErroLocal(
+                    2,
+                    "argumento-extra",
+                    f"ops despachar pipeline {slug}",
+                    extra_pos[0],
+                    f"pipeline {slug} recebe parâmetros via --param chave=valor",
+                    "omita argumentos posicionais ou use --param conferir=true",
+                )
+            )
+        return _executar_copia_lousas(params, como_json=como_json)
     return _executar_peca(slug, params, extra_pos)
 
 

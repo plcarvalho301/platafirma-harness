@@ -3,7 +3,7 @@
 
 _ops_slug_operacional_local() {
   case "$1" in
-    backup|restaurar-backup|diagrama|despejo-caderno|posto-gerador) return 0 ;;
+    backup|restaurar-backup|copiar-lousas|diagrama|despejo-caderno|posto-gerador) return 0 ;;
     *) return 1 ;;
   esac
 }

@@ -105,7 +105,7 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    resumo: despacha pipeline compilado, pipeline operacional (backup, restaurar-backup, peças) ou automação
+    resumo: despacha pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, peças) ou automação
     uso:
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
       - "ops despachar automacao <slug>"
@@ -626,3 +626,10 @@ codigos:
     diagnostico: "A operação subir-major em {banco} falhou em {etapa}: {detalhe}"
     cura: "Corrija a causa apontada antes de repetir subir-major; o banco anterior segue preservado."
     proximo: "ops migrar banco:{banco} subir-major --help"
+  - codigo: copia-divergente
+    classe_saida: engano
+    atos: [despachar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A cópia das lousas parou por divergência na chave {chave}."
+    cura: "Inspecione a chave divergente nos dois armazéns antes de repetir a cópia."
+    proximo: "ops despachar pipeline copiar-lousas --param conferir=true"
