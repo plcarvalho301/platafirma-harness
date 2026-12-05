@@ -2,23 +2,37 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    CHAVE_GABARITO_ONTOLOGIA,
+    CLASSES_ONTOLOGIA_CASA,
+    CLASSES_PRODUCAO_ACERVO,
     CLASSES_PRODUCAO_HOST,
     CLASSES_PRODUCAO_OPS,
     CLASSES_PRODUCAO_SEG,
     CLASSES_PRODUCAO_SEG_DECLARADO,
     MOTOR_SUITE_TESTES,
+    REGUA_ACERVO,
     REGUA_ALCANCE,
+    REGUA_ANTIPADROES_ACERVO,
+    REGUA_ANTIPADROES_DISCOVERY,
+    REGUA_COPIA,
     REGUA_DECLARADO,
+    REGUA_ESTADO_CARD_COMMIT,
+    REGUA_FORMA_DE_CARD,
     REGUA_PDP,
     REGUA_SESSAO_ORFA,
+    REGUAS_PADRAO_ACERVO,
+    REGUAS_PADRAO_CARD,
     REGUAS_PADRAO_SEG,
     REGUAS_SUITE_CANONICAS,
+    SERVICO_ACERVO,
     SERVICO_EXECUTOR_TESTES,
     SERVICO_LINT,
+    SERVICO_OLARIA,
     SERVICO_OPS,
     SERVICO_SEG,
     SLUGS_LINT_DETECTORES_EXTRA,
@@ -87,6 +101,85 @@ _REGUAS_SEG_FALLBACK: dict[str, ReguaFicha] = {
     REGUA_DECLARADO: REGUA_DECLARADO_SEG_CANONICA,
 }
 
+REGUA_ONTOLOGIA_CANONICA = ReguaFicha(
+    chave=CHAVE_GABARITO_ONTOLOGIA,
+    forma="gabarito",
+    sobre=tuple(f"shape:{c}" for c in sorted(CLASSES_ONTOLOGIA_CASA)),
+    contra_o_que="construcao",
+    garantido_por=SERVICO_OLARIA,
+    versao="1",
+)
+
+REGUA_FORMA_DE_CARD_CANONICA = ReguaFicha(
+    chave=REGUA_FORMA_DE_CARD,
+    forma="gabarito",
+    sobre=("shape:card",),
+    contra_o_que="construcao",
+    garantido_por=SERVICO_LINT,
+    versao="1",
+)
+
+REGUA_ANTIPADROES_DISCOVERY_CANONICA = ReguaFicha(
+    chave=REGUA_ANTIPADROES_DISCOVERY,
+    forma="gabarito",
+    sobre=("shape:card",),
+    contra_o_que="construcao",
+    garantido_por=SERVICO_LINT,
+    versao="1",
+)
+
+REGUA_ESTADO_CARD_COMMIT_CANONICA = ReguaFicha(
+    chave=REGUA_ESTADO_CARD_COMMIT,
+    forma="gabarito",
+    sobre=("shape:card",),
+    contra_o_que="construcao",
+    garantido_por=SERVICO_LINT,
+    versao="1",
+)
+
+REGUA_ANTIPADROES_ACERVO_CANONICA = ReguaFicha(
+    chave=REGUA_ANTIPADROES_ACERVO,
+    forma="gabarito",
+    sobre=("shape:acervo", "shape:obra"),
+    contra_o_que="construcao",
+    garantido_por=SERVICO_LINT,
+    versao="1",
+)
+
+REGUA_ACERVO_CANONICA = ReguaFicha(
+    chave=REGUA_ACERVO,
+    forma="gabarito",
+    sobre=("shape:acervo",),
+    contra_o_que="producao",
+    garantido_por=SERVICO_ACERVO,
+    versao="1",
+)
+
+REGUA_COPIA_CANONICA = ReguaFicha(
+    chave=REGUA_COPIA,
+    forma="gabarito",
+    sobre=("shape:copia",),
+    contra_o_que="producao",
+    garantido_por=SERVICO_ACERVO,
+    versao="1",
+)
+
+_REGUAS_TAREFAS_FALLBACK: dict[str, ReguaFicha] = {
+    REGUA_FORMA_DE_CARD: REGUA_FORMA_DE_CARD_CANONICA,
+    REGUA_ANTIPADROES_DISCOVERY: REGUA_ANTIPADROES_DISCOVERY_CANONICA,
+    REGUA_ESTADO_CARD_COMMIT: REGUA_ESTADO_CARD_COMMIT_CANONICA,
+}
+
+_REGUAS_ACERVO_FALLBACK: dict[str, ReguaFicha] = {
+    REGUA_ACERVO: REGUA_ACERVO_CANONICA,
+    REGUA_COPIA: REGUA_COPIA_CANONICA,
+    REGUA_ANTIPADROES_ACERVO: REGUA_ANTIPADROES_ACERVO_CANONICA,
+}
+
+_REGUAS_CASA_FALLBACK: dict[str, ReguaFicha] = {
+    CHAVE_GABARITO_ONTOLOGIA: REGUA_ONTOLOGIA_CANONICA,
+}
+
 
 def regua_fallback_lint_extra(chave: str) -> ReguaFicha | None:
     """Fallback determinístico para os nove detectores estáticos registrados em `servico:harness:lint`."""
@@ -112,6 +205,18 @@ def reguas_tem_fallback_construcao(chaves: Sequence[str]) -> bool:
         c in REGUAS_SUITE_CANONICAS or regua_fallback_lint_extra(c) is not None
         for c in chaves
     )
+
+
+def reguas_tem_fallback_tarefas(chaves: Sequence[str]) -> bool:
+    """Informa se a verificação de card possui fallback local quando `casa-db` está fora."""
+    return (not chaves) or all(c in _REGUAS_TAREFAS_FALLBACK for c in chaves)
+
+
+def reguas_tem_fallback_acervo_construcao(chaves: Sequence[str], classe_alvo: str) -> bool:
+    """Informa se a verificação estática do acervo possui fallback local quando `casa-db` está fora."""
+    if not chaves:
+        return classe_alvo == "obra"
+    return all(c == REGUA_ANTIPADROES_ACERVO for c in chaves)
 
 
 class _FicharioConstrucaoOffline:
@@ -151,6 +256,26 @@ def _adaptar_ficha_seg(ficha: ReguaFicha, classe_alvo: str) -> ReguaFicha:
     return ficha
 
 
+def _adaptar_ficha_verbo(
+    ficha: ReguaFicha,
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    *,
+    eh_seg_prod: bool,
+) -> ReguaFicha:
+    if eh_seg_prod:
+        return _adaptar_ficha_seg(ficha, classe_alvo)
+    if ficha.chave == REGUA_ANTIPADROES_ACERVO and ficha.garantido_por is None:
+        return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_LINT)
+    if ficha.chave in (REGUA_ACERVO, REGUA_COPIA) and (
+        ficha.garantido_por != SERVICO_ACERVO or ficha.contra_o_que != "producao"
+    ):
+        return replace(ficha, contra_o_que="producao", garantido_por=SERVICO_ACERVO)
+    if pedido.verbo == "tarefas" and ficha.chave == REGUA_ESTADO_CARD_COMMIT and ficha.garantido_por is None:
+        return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_LINT)
+    return ficha
+
+
 def _resolver_chaves_regua(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -162,7 +287,13 @@ def _resolver_chaves_regua(
         return list(pedido.reguas)
     if eh_seg_prod:
         return [REGUAS_PADRAO_SEG[classe_alvo]]
+    if pedido.verbo == "tarefas" and classe_alvo == "card":
+        return list(REGUAS_PADRAO_CARD)
+    if pedido.verbo == "acervo" and classe_alvo in REGUAS_PADRAO_ACERVO:
+        return [REGUAS_PADRAO_ACERVO[classe_alvo]]
     padrao = fichario.regua_padrao(classe_alvo)
+    if not padrao and pedido.verbo == "casa" and classe_alvo in CLASSES_ONTOLOGIA_CASA:
+        padrao = CHAVE_GABARITO_ONTOLOGIA
     if not padrao and (
         classe_alvo in CLASSES_PRODUCAO_HOST
         or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
@@ -190,6 +321,12 @@ def _resolver_fallback_regua(
 ) -> ReguaFicha | None:
     if eh_seg_prod and chave in _REGUAS_SEG_FALLBACK:
         return _REGUAS_SEG_FALLBACK[chave]
+    if pedido.verbo == "tarefas" and classe_alvo == "card" and chave in _REGUAS_TAREFAS_FALLBACK:
+        return _REGUAS_TAREFAS_FALLBACK[chave]
+    if pedido.verbo == "acervo" and chave in _REGUAS_ACERVO_FALLBACK:
+        return _REGUAS_ACERVO_FALLBACK[chave]
+    if pedido.verbo == "casa" and chave in _REGUAS_CASA_FALLBACK:
+        return _REGUAS_CASA_FALLBACK[chave]
     if chave == REGUA_DECLARADO and (
         classe_alvo in CLASSES_PRODUCAO_HOST
         or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
@@ -233,7 +370,7 @@ def _carregar_reguas(
                 cura=f"a régua '{chave}' não existe no fichário",
                 proximo="busca consultar --classe gabarito",
             )
-        reguas.append(_adaptar_ficha_seg(ficha, classe_alvo) if eh_seg_prod else ficha)
+        reguas.append(_adaptar_ficha_verbo(ficha, pedido, classe_alvo, eh_seg_prod=eh_seg_prod))
     return reguas
 
 
@@ -299,12 +436,24 @@ _CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "st
 _CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura"})
 
 
+def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha) -> bool:
+    if regua.chave == CHAVE_GABARITO_ONTOLOGIA and classe_alvo in CLASSES_ONTOLOGIA_CASA:
+        return True
+    if regua.chave == REGUA_ANTIPADROES_ACERVO and classe_alvo in ("acervo", "obra"):
+        return True
+    if regua.chave == REGUA_ACERVO and classe_alvo == "acervo":
+        return True
+    if regua.chave == REGUA_COPIA and classe_alvo == "copia":
+        return True
+    return regua.chave in _REGUAS_TAREFAS_FALLBACK and classe_alvo == "card"
+
+
 def _regua_compativel_com_alvo(
     classe_alvo: str,
     regua: ReguaFicha,
     fichario: LeitorFichario,
 ) -> bool:
-    if not regua.sobre:
+    if not regua.sobre or _regua_compativel_especial(classe_alvo, regua):
         return True
     if fichario.linhagem_compativel(classe_alvo, regua.sobre):
         return True
@@ -338,6 +487,14 @@ def _regua_compativel_com_alvo(
     )
 
 
+def _servico_producao_padrao(classe_alvo: str) -> str:
+    if classe_alvo in CLASSES_PRODUCAO_SEG:
+        return SERVICO_SEG
+    if classe_alvo in CLASSES_PRODUCAO_ACERVO:
+        return SERVICO_ACERVO
+    return SERVICO_OPS
+
+
 def _resolver_servico(
     reguas: list[ReguaFicha],
     forma: str,
@@ -346,7 +503,7 @@ def _resolver_servico(
     classe_alvo: str = "",
 ) -> str:
     if plano == "producao":
-        padrao_serv = SERVICO_SEG if classe_alvo in CLASSES_PRODUCAO_SEG else SERVICO_OPS
+        padrao_serv = _servico_producao_padrao(classe_alvo)
         servicos_prod = {r.garantido_por or padrao_serv for r in reguas}
         if len(servicos_prod) > 1:
             raise Recusa(
@@ -442,6 +599,44 @@ def _casar_seg_producao_offline(
     )
 
 
+def _casar_acervo_producao_offline(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+) -> ReguaCasada:
+    padrao = REGUAS_PADRAO_ACERVO[classe_alvo]
+    chaves = pedido.reguas or (padrao,)
+    reguas_acervo: list[ReguaFicha] = []
+    for chave in chaves:
+        ficha = _REGUAS_ACERVO_FALLBACK.get(chave)
+        if ficha is None or ficha.contra_o_que != "producao":
+            raise Recusa(
+                1 if chave.startswith("gabarito:") else 2,
+                "regua-inexistente" if chave.startswith("gabarito:") else "regua-incompativel",
+                onde="regua",
+                recebido=chave,
+                regra=_REGRA_CASAMENTO,
+                cura=f"com o banco fora, a régua '{chave}' não possui fallback local de produção do acervo",
+                proximo=f"acervo verificar {pedido.alvos[0]} --regua {padrao}",
+            )
+        if not _regua_compativel_especial(classe_alvo, ficha):
+            raise Recusa(
+                2,
+                "regua-incompativel",
+                onde="regua",
+                recebido=f"{classe_alvo} × {chave}",
+                regra=_REGRA_CASAMENTO,
+                cura=f"a régua '{chave}' não se aplica à classe '{classe_alvo}'",
+                proximo=f"acervo verificar {pedido.alvos[0]} --regua {padrao}",
+            )
+        reguas_acervo.append(ficha)
+    return ReguaCasada(
+        forma="gabarito",
+        servico=SERVICO_ACERVO,
+        reguas=tuple(reguas_acervo),
+        contra_o_que="producao",
+    )
+
+
 def casar_regua_producao_offline(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -449,6 +644,8 @@ def casar_regua_producao_offline(
     """Resolve réguas canônicas de produção por definição local quando `casa-db` está fora."""
     if pedido.verbo == "seg" and classe_alvo in CLASSES_PRODUCAO_SEG:
         return _casar_seg_producao_offline(pedido, classe_alvo)
+    if pedido.verbo == "acervo" and classe_alvo in CLASSES_PRODUCAO_ACERVO:
+        return _casar_acervo_producao_offline(pedido, classe_alvo)
     chaves = pedido.reguas or (REGUA_DECLARADO,)
     if any(ch != REGUA_DECLARADO for ch in chaves):
         raise Recusa(

@@ -17,11 +17,24 @@ CHAVE_GABARITO_ONTOLOGIA = "gabarito:framework-da-ontologia"
 SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
 SERVICO_OPS = "servico:harness:ops"
 SERVICO_SEG = "servico:harness:seguranca"
+SERVICO_ACERVO = "servico:harness:acervo"
+SERVICO_TAREFAS = "servico:harness:tarefas"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
 REGUA_DECLARADO = "gabarito:declarado"
 REGUA_ALCANCE = "gabarito:alcance"
 REGUA_PDP = "gabarito:pdp"
 REGUA_SESSAO_ORFA = "gabarito:sessao-orfa"
+REGUA_FORMA_DE_CARD = "gabarito:forma-de-card"
+REGUA_ANTIPADROES_DISCOVERY = "gabarito:antipadroes-de-discovery"
+REGUA_ESTADO_CARD_COMMIT = "gabarito:estado-de-card-contra-commit"
+REGUA_ANTIPADROES_ACERVO = "gabarito:antipadroes-do-acervo"
+REGUA_ACERVO = "gabarito:acervo"
+REGUA_COPIA = "gabarito:copia"
+REGUAS_PADRAO_CARD = (
+    REGUA_FORMA_DE_CARD,
+    REGUA_ANTIPADROES_DISCOVERY,
+    REGUA_ESTADO_CARD_COMMIT,
+)
 
 FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite"})
 REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:sincronizacao", "suite:subida"})
@@ -66,6 +79,49 @@ REGUAS_PADRAO_SEG: Mapping[str, str] = MappingProxyType(
         "casco": REGUA_DECLARADO,
         "isolacao": REGUA_DECLARADO,
         "segredo": REGUA_DECLARADO,
+    }
+)
+CLASSES_PRODUCAO_COLECAO_ACERVO = frozenset({"acervo", "copia"})
+CLASSES_PRODUCAO_ACERVO = CLASSES_PRODUCAO_COLECAO_ACERVO
+SUBSTRATOS_COPIA_VALIDOS = frozenset({"*", "balde", "banco", "indice"})
+REGUAS_PADRAO_ACERVO: Mapping[str, str] = MappingProxyType(
+    {
+        "acervo": REGUA_ACERVO,
+        "copia": REGUA_COPIA,
+        "obra": REGUA_ANTIPADROES_ACERVO,
+    }
+)
+CLASSES_ONTOLOGIA_CASA = frozenset(
+    {
+        "shape",
+        "capacidade",
+        "estrato",
+        "casa",
+        "ciclo",
+        "conceito",
+        "contrato",
+        "design-system",
+        "dicionario",
+        "diretriz",
+        "fenomeno",
+        "ficha",
+        "figura",
+        "fluxo-de-valor",
+        "gabarito",
+        "habilidade",
+        "instrucao",
+        "laco",
+        "missao",
+        "modulo",
+        "observacao",
+        "parada",
+        "politica",
+        "procedimento",
+        "processo",
+        "tipo-de-ligacao",
+        "verificacao",
+        "vinculo",
+        "vista-de-arquitetura",
     }
 )
 SLUGS_LINT_DETECTORES_EXTRA = frozenset(

@@ -20,6 +20,79 @@ casa:
   - criar
   - trocar
   - ensaiar
+  moradas:
+  - regime: comum
+    morada: git
+    formas_suportadas:
+    - gravar
+    moldes:
+      ajuste: instancias/ajuste/<dono>/<slug>.md
+      alavanca: instancias/alavanca/<slug>.md
+      api: referencias/instancias/api/<slug>.md
+      arranque: referencias/instancias/arranque/<slug>.md
+      ato: referencias/instancias/ato/<slug>.md
+      automacao: referencias/instancias/automacao/<stack>/<slug>.md
+      bateria: instancias/bateria/<slug>.md
+      benchmark: referencias/instancias/benchmark/<AAAA-MM-DD>-<slug>.md
+      cadeira: instancias/cadeira/<slug>.md
+      canal: referencias/instancias/canal/<slug>.md
+      capacidade: referencias/instancias/capacidade/<slug>.md
+      casa: referencias/instancias/casa/<slug>.md
+      cenario: instancias/cenario/<slug>.md
+      chapeu: instancias/chapeu/<slug>.md
+      ciclo: referencias/instancias/ciclo/<slug>.md
+      componente: referencias/instancias/componente/<slug>.md
+      configuracao: referencias/instancias/configuracao/<slug>.md
+      conjunto-de-dados: referencias/instancias/conjunto-de-dados/<slug>.md
+      contramedida: instancias/contramedida/<slug>.md
+      contrato: referencias/instancias/contrato/<slug>.md
+      controle-de-seguranca: instancias/controle-de-seguranca/<slug>.md
+      cultura: instancias/cultura/<slug>.md
+      delegacao: referencias/instancias/delegacao/<slug>.md
+      design-system: referencias/instancias/design-system/<slug>.md
+      distribuicao: referencias/instancias/distribuicao/<slug>.md
+      esteira: referencias/instancias/esteira/<slug>.md
+      evento: referencias/instancias/evento/<slug>.md
+      experiencia: referencias/instancias/experiencia/<slug>.md
+      exploracao: instancias/exploracao/<slug>.md
+      fichamento: referencias/instancias/fichamento/<AAAA-MM-DD>-<slug>.md
+      figura: instancias/figura/<AAAA-MM-DD>-<slug>.md
+      fluxo-de-valor: referencias/instancias/fluxo-de-valor/<slug>.md
+      gabarito: instancias/gabarito/<slug>.md
+      gatilho: instancias/gatilho/<slug>.md
+      habilidade: referencias/instancias/habilidade/<slug>.md
+      host: referencias/instancias/host/<slug>.md
+      ingestao-do-acervo: referencias/instancias/ingestao-do-acervo/<slug>.md
+      instrucao: instancias/instrucao/<slug>.md
+      integracao: referencias/instancias/integracao/<slug>.md
+      interface: referencias/instancias/interface/<slug>.md
+      interface-de-verbo: referencias/instancias/interface-de-verbo/<slug>.md
+      jornada: referencias/instancias/jornada/<slug>.md
+      laco: instancias/laco/<slug>.md
+      levantamento: referencias/instancias/levantamento/<AAAA-MM-DD>-<slug>.md
+      medicao: referencias/instancias/medicao/<AAAA-MM-DD>-<slug>.md
+      missao: instancias/missao/<slug>.md
+      motor: referencias/instancias/motor/<stack>/<slug>.md
+      observacao: referencias/instancias/observacao/<AAAA-MM-DD>-<slug>.md
+      pacto-de-servico: referencias/instancias/pacto-de-servico/<slug>.md
+      parada: instancias/parada/<slug>.md
+      parecer: referencias/instancias/parecer/<AAAA-MM-DD>-<slug>.md
+      persona: instancias/persona/<slug>.md
+      plano: referencias/instancias/plano/<slug>.md
+      politica: instancias/politica/<numero>-<trecho>.md
+      postura: instancias/postura/<slug>.md
+      procedimento: instancias/procedimento/<slug>.md
+      processo: referencias/instancias/processo/<slug>.md
+      provedor-de-identidade: referencias/instancias/provedor-de-identidade/<slug>.md
+      quesito: referencias/instancias/quesito/<slug>.md
+      receita: referencias/instancias/receita/<slug>.md
+      repositorio: referencias/instancias/repositorio/<slug>.md
+      resenha: referencias/instancias/resenha/<AAAA-MM-DD>-<slug>.md
+      roteiro: referencias/instancias/roteiro/<slug>.md
+      servico: referencias/instancias/servico/<stack>/<slug>.md
+      stack: referencias/instancias/stack/<slug>.md
+      verbo: referencias/instancias/verbo/<slug>.md
+      vies: instancias/vies/<slug>.md
   capacidades:
     ontologia:
     - casa
@@ -244,11 +317,45 @@ verificar:
   casa:
     aceita: true
     alcanca:
-    - politica
-    - gabarito
-    - figura
-    - verificacao
     - shape
+    - capacidade
+    - estrato
+    - casa
+    - ciclo
+    - conceito
+    - contrato
+    - design-system
+    - dicionario
+    - diretriz
+    - fenomeno
+    - ficha
+    - figura
+    - fluxo-de-valor
+    - gabarito
+    - habilidade
+    - instrucao
+    - laco
+    - missao
+    - modulo
+    - observacao
+    - parada
+    - politica
+    - procedimento
+    - processo
+    - tipo-de-ligacao
+    - verificacao
+    - vinculo
+    - vista-de-arquitetura
+  tarefas:
+    aceita: true
+    alcanca:
+    - card
+  acervo:
+    aceita: true
+    alcanca:
+    - acervo
+    - copia
+    - obra
   ops:
     aceita: true
     alcanca:

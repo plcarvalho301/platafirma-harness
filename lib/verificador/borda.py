@@ -13,11 +13,13 @@ from dataclasses import dataclass, field
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    CLASSES_PRODUCAO_COLECAO_ACERVO,
     CLASSES_PRODUCAO_COLECAO_OPS,
     CLASSES_PRODUCAO_COLECAO_SEG,
     CLASSES_PRODUCAO_HOST,
     FORMAS_VERIFICACAO,
     REGUA_DECLARADO,
+    SUBSTRATOS_COPIA_VALIDOS,
     PedidoVerificacao,
 )
 
@@ -28,6 +30,7 @@ _RE_SUBSTRATO = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _RE_CARD = re.compile(r"^#?[sfeSFE]?\d+$")
+_RE_CARD_NUM = re.compile(r"^#?\d+$")
 _RE_CARD_DT = re.compile(
     r"^[dD][tT]-(?:\d{2}\.)?\d+(?:-(?:\d{2}\.)?\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$"
 )
@@ -56,6 +59,86 @@ def _eh_caminho_solto(token: str) -> bool:
     )
 
 
+def _normalizar_alvo_card(limpo: str, token: str) -> str:
+    slug = limpo.split(":", 1)[1].lstrip("#")
+    if not slug.isdigit():
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="alvo",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="informe um número de card válido em card:<n> (ex.: tarefas verificar card:4748)",
+            proximo="tarefas verificar card <n>",
+        )
+    return f"card:{slug}"
+
+
+def _normalizar_alvo_copia(limpo: str, token: str, verbo: str) -> str:
+    sub = limpo.split(":", 1)[1]
+    if sub not in SUBSTRATOS_COPIA_VALIDOS:
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="alvo",
+            recebido=token,
+            regra=_REGRA_BORDA,
+            cura="substrato de cópia inválido; use copia, copia:balde, copia:banco ou copia:indice",
+            proximo=f"{verbo} verificar copia",
+        )
+    return limpo
+
+
+def _recusar_caminhos_soltos(posicionais: Sequence[str], verbo: str) -> None:
+    for tok in posicionais:
+        limpo = tok.strip()
+        if _eh_caminho_solto(limpo) or ".." in limpo:
+            raise Recusa(
+                2,
+                "chave-invalida",
+                onde="alvo",
+                recebido=tok,
+                regra=_REGRA_BORDA,
+                cura="informe uma chave canônica <classe>:<slug>, nunca caminho de sistema de arquivos",
+                proximo=f"{verbo} verificar <classe>:<slug>",
+            )
+
+
+def _normalizar_posicionais_especiais(verbo: str, posicionais: list[str]) -> list[str] | None:
+    _recusar_caminhos_soltos(posicionais, verbo)
+    par = 2
+    if verbo == "tarefas":
+        if len(posicionais) == par and posicionais[0].strip() == "card":
+            cand = posicionais[1].strip()
+            if _RE_CARD_NUM.fullmatch(cand):
+                return [f"card:{cand.lstrip('#')}"]
+            raise Recusa(
+                2,
+                "chave-invalida",
+                onde="alvo",
+                recebido=posicionais[1],
+                regra=_REGRA_BORDA,
+                cura="informe um número de card válido após 'card' (ex.: tarefas verificar card 4748)",
+                proximo="tarefas verificar card <n>",
+            )
+        if len(posicionais) == 1 and _RE_CARD_NUM.fullmatch(posicionais[0].strip()):
+            return [f"card:{posicionais[0].strip().lstrip('#')}"]
+    if verbo == "acervo" and len(posicionais) == par and posicionais[0].strip() == "copia":
+        sub = posicionais[1].strip()
+        if sub in SUBSTRATOS_COPIA_VALIDOS:
+            return [f"copia:{sub}"]
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="alvo",
+            recebido=posicionais[1],
+            regra=_REGRA_BORDA,
+            cura="substrato de cópia inválido; use balde, banco ou indice",
+            proximo="acervo verificar copia:balde",
+        )
+    return None
+
+
 def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
     limpo = token.strip()
     if not limpo or _eh_caminho_solto(limpo) or ".." in limpo:
@@ -69,12 +152,19 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
             proximo=f"{verbo} verificar <classe>:<slug> --regua <regua>",
         )
     classes_colecao = (
-        CLASSES_PRODUCAO_COLECAO_OPS | CLASSES_PRODUCAO_HOST | CLASSES_PRODUCAO_COLECAO_SEG
+        CLASSES_PRODUCAO_COLECAO_OPS
+        | CLASSES_PRODUCAO_HOST
+        | CLASSES_PRODUCAO_COLECAO_SEG
+        | CLASSES_PRODUCAO_COLECAO_ACERVO
     )
     if onde == "alvo" and limpo in classes_colecao:
         return f"{limpo}:*"
     if onde == "alvo" and limpo.endswith(":*") and limpo[:-2] in classes_colecao:
         return limpo
+    if onde == "alvo" and verbo == "tarefas" and limpo.startswith("card:"):
+        return _normalizar_alvo_card(limpo, token)
+    if onde == "alvo" and limpo.startswith("copia:"):
+        return _normalizar_alvo_copia(limpo, token, verbo)
     if limpo.endswith(":") and ":" not in limpo[:-1]:
         classe = limpo[:-1]
         if _RE_CLASSE.fullmatch(classe):
@@ -310,19 +400,24 @@ def converter_chamada(
 
     substrato: str | None = None
     alvos_brutos = posicionais
-    primeiro = posicionais[0]
     min_com_substrato = 2
-    if (
-        len(posicionais) >= min_com_substrato
-        and ":" not in primeiro
-        and primeiro not in CLASSES_PRODUCAO_HOST
-        and primeiro not in CLASSES_PRODUCAO_COLECAO_OPS
-        and primeiro not in CLASSES_PRODUCAO_COLECAO_SEG
-        and not _eh_caminho_solto(primeiro)
-        and _RE_SUBSTRATO.fullmatch(primeiro)
-    ):
-        substrato = primeiro
-        alvos_brutos = posicionais[1:]
+    especiais = _normalizar_posicionais_especiais(verbo_limpo, posicionais)
+    if especiais is not None:
+        alvos_brutos = especiais
+    else:
+        primeiro = posicionais[0]
+        if (
+            len(posicionais) >= min_com_substrato
+            and ":" not in primeiro
+            and primeiro not in CLASSES_PRODUCAO_HOST
+            and primeiro not in CLASSES_PRODUCAO_COLECAO_OPS
+            and primeiro not in CLASSES_PRODUCAO_COLECAO_SEG
+            and primeiro not in CLASSES_PRODUCAO_COLECAO_ACERVO
+            and not _eh_caminho_solto(primeiro)
+            and _RE_SUBSTRATO.fullmatch(primeiro)
+        ):
+            substrato = primeiro
+            alvos_brutos = posicionais[1:]
 
     revisao: str | None = None
     if (

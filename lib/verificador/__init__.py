@@ -33,7 +33,9 @@ from .casamento import (
     casar_regua,
     casar_regua_construcao_offline,
     casar_regua_producao_offline,
+    reguas_tem_fallback_acervo_construcao,
     reguas_tem_fallback_construcao,
+    reguas_tem_fallback_tarefas,
 )
 from .conteudos import (
     FicharioBanco,
@@ -52,10 +54,15 @@ from .executores import (
 )
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
+    CLASSES_PRODUCAO_ACERVO,
     CLASSES_PRODUCAO_HOST,
     CLASSES_PRODUCAO_OPS,
     CLASSES_PRODUCAO_SEG,
+    REGUA_ACERVO,
+    REGUA_COPIA,
     REGUA_DECLARADO,
+    REGUA_ESTADO_CARD_COMMIT,
+    SERVICO_ACERVO,
     SERVICO_OLARIA,
     VERSAO_CONTRATO,
     AlvoVerificado,
@@ -110,7 +117,23 @@ def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
             and pedido.substrato in (None, "instancia")
             and classe_alvo in CLASSES_PRODUCAO_SEG
         )
+        or (
+            pedido.verbo == "acervo"
+            and pedido.substrato in (None, "instancia")
+            and classe_alvo in CLASSES_PRODUCAO_ACERVO
+            and (not pedido.reguas or all(r in (REGUA_ACERVO, REGUA_COPIA) for r in pedido.reguas))
+        )
     )
+
+
+def _tem_fallback_construcao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
+    if classe_alvo in ("repositorio", "componente") and reguas_tem_fallback_construcao(pedido.reguas):
+        return True
+    if pedido.verbo == "tarefas" and classe_alvo == "card":
+        return reguas_tem_fallback_tarefas(pedido.reguas)
+    if pedido.verbo == "acervo":
+        return reguas_tem_fallback_acervo_construcao(pedido.reguas, classe_alvo)
+    return False
 
 
 def _abrir_fichario_e_casar(
@@ -120,11 +143,7 @@ def _abrir_fichario_e_casar(
     pilha: ExitStack,
 ) -> tuple[ReguaCasada, LeitorFichario | None, Retrato | None, Recusa | None]:
     eh_plano_producao = _eh_candidato_producao(pedido, classe_alvo)
-    tem_fallback_construcao = (
-        not eh_plano_producao
-        and classe_alvo in ("repositorio", "componente")
-        and reguas_tem_fallback_construcao(pedido.reguas)
-    )
+    tem_fallback_construcao = not eh_plano_producao and _tem_fallback_construcao(pedido, classe_alvo)
     retrato_aberto: Retrato | None = None
     erro_banco: Recusa | None = None
     fichario: LeitorFichario | None = amb.fichario
@@ -163,6 +182,117 @@ def _abrir_fichario_e_casar(
     return regua_casada, fichario, retrato_aberto, erro_banco
 
 
+def _executar_card_commit(
+    regua_casada: ReguaCasada,
+    alvos: Sequence[AlvoVerificado],
+    amb: AmbienteVerificacao,
+) -> tuple[VereditoItem, ...]:
+    try:
+        from .executores.card_commit import executar_card_commit
+    except ImportError as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="executor",
+            recebido=REGUA_ESTADO_CARD_COMMIT,
+            regra="ato:verificar §Contra que régua e como ocorre o casamento?",
+            cura="executor de estado de card contra commit indisponível",
+        ) from exc
+    return executar_card_commit(regua_casada, alvos, amb)
+
+
+def _executar_producao_acervo(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    regua_casada: ReguaCasada,
+    amb: AmbienteVerificacao,
+) -> VereditoEmitido:
+    try:
+        from .executores.producao_acervo import executar_producao_acervo
+    except ImportError as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="executor",
+            recebido=classe_alvo,
+            regra="ato:verificar §Contra que régua e como ocorre o casamento?",
+            cura="executor de produção do acervo indisponível",
+        ) from exc
+    return executar_producao_acervo(pedido, classe_alvo, regua_casada, ambiente=amb)
+
+
+def _combinar_itens_por_alvo(
+    primarios: Sequence[VereditoItem],
+    secundarios: Sequence[VereditoItem],
+    quesito_str: str,
+) -> tuple[VereditoItem, ...]:
+    por_alvo: dict[str, VereditoItem] = {it.alvo: it for it in primarios}
+    ordem = [it.alvo for it in primarios]
+    for sec in secundarios:
+        if sec.alvo not in por_alvo:
+            por_alvo[sec.alvo] = sec
+            ordem.append(sec.alvo)
+            continue
+        base = por_alvo[sec.alvo]
+        apontamentos = (*base.apontamentos, *sec.apontamentos)
+        nao_julgados = tuple(dict.fromkeys((*base.nao_julgados, *sec.nao_julgados)))
+        if "nao" in (base.resultado, sec.resultado):
+            resultado, constatacao = "nao", "divergente"
+        elif "nao-sei" in (base.resultado, sec.resultado):
+            resultado, constatacao = "nao-sei", "inconclusivo"
+        else:
+            resultado, constatacao = "sim", "conforme"
+        por_alvo[sec.alvo] = VereditoItem(
+            alvo=base.alvo,
+            resultado=resultado,
+            constatacao=constatacao,
+            apontamentos=apontamentos,
+            modo=base.modo,
+            quesito=quesito_str,
+            chave=base.chave,
+            motor=base.motor,
+            versao_servico=base.versao_servico,
+            versao_regua=base.versao_regua,
+            nao_julgados=nao_julgados,
+            marca_catraca=base.marca_catraca or sec.marca_catraca,
+            contexto=base.contexto,
+            metodo=base.metodo,
+            reutilizavel=base.reutilizavel,
+            motivo_sem_reuso=base.motivo_sem_reuso,
+            servido=base.servido or sec.servido,
+        )
+    return tuple(por_alvo[ch] for ch in ordem)
+
+
+def _despachar_gabarito_card(
+    regua_casada: ReguaCasada,
+    alvos: Sequence[AlvoVerificado],
+    amb: AmbienteVerificacao,
+) -> VereditoEmitido:
+    reguas_commit = tuple(r for r in regua_casada.reguas if r.chave == REGUA_ESTADO_CARD_COMMIT)
+    reguas_lint = tuple(r for r in regua_casada.reguas if r.chave != REGUA_ESTADO_CARD_COMMIT)
+    itens_lint: tuple[VereditoItem, ...] = ()
+    itens_commit: tuple[VereditoItem, ...] = ()
+    if reguas_lint:
+        rc_lint = ReguaCasada(
+            forma=regua_casada.forma,
+            servico=regua_casada.servico,
+            reguas=reguas_lint,
+            contra_o_que=regua_casada.contra_o_que,
+        )
+        itens_lint = executar_gabarito(rc_lint, alvos, amb)
+    if reguas_commit:
+        rc_commit = ReguaCasada(
+            forma=regua_casada.forma,
+            servico=regua_casada.servico,
+            reguas=reguas_commit,
+            contra_o_que=regua_casada.contra_o_que,
+        )
+        itens_commit = _executar_card_commit(rc_commit, alvos, amb)
+    itens = _combinar_itens_por_alvo(itens_lint, itens_commit, ", ".join(regua_casada.chaves))
+    return agregar_vereditos(regua_casada, alvos, itens, amb)
+
+
 def _despachar_construcao(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -181,6 +311,8 @@ def _despachar_construcao(
     if regua_casada.forma == "gabarito" and regua_casada.servico == SERVICO_OLARIA:
         itens = executar_ontologia(regua_casada, alvos, amb)
         return agregar_vereditos(regua_casada, alvos, itens, amb)
+    if regua_casada.forma == "gabarito" and REGUA_ESTADO_CARD_COMMIT in regua_casada.chaves:
+        return _despachar_gabarito_card(regua_casada, alvos, amb)
     if regua_casada.forma == "gabarito":
         itens = executar_gabarito(regua_casada, alvos, amb)
         return agregar_vereditos(regua_casada, alvos, itens, amb)
@@ -217,6 +349,9 @@ def _rodar_fluxo(
             pedido, classe_alvo, amb, pilha
         )
         if regua_casada.contra_o_que == "producao":
+            if regua_casada.servico == SERVICO_ACERVO:
+                veredito = _executar_producao_acervo(pedido, classe_alvo, regua_casada, amb)
+                return veredito, pedido.como_json
             veredito = executar_producao(
                 pedido,
                 classe_alvo,
@@ -246,6 +381,7 @@ def _rodar_fluxo(
             classe_alvo,
             fichario,
             leitor_arvore=leitor_arvore,
+            rastreador=amb.rastreador,
         )
         veredito = _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
     return veredito, pedido.como_json

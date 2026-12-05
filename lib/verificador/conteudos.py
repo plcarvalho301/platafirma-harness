@@ -464,18 +464,96 @@ def _enriquecer_alvo_release(
     )
 
 
+def _tarefas_bin() -> str:
+    sob = (os.environ.get("PF_LINT_TAREFAS") or "").strip()
+    if sob:
+        return sob
+    local = Path(__file__).resolve().parents[2] / "bin" / "tarefas"
+    return str(local) if local.is_file() else "tarefas"
+
+
+def _recusa_card_inexistente(chave: str, num: str) -> Recusa:
+    return Recusa(
+        1,
+        "alvo-inexistente",
+        onde="alvo",
+        recebido=chave,
+        regra=_REGRA_CONTEUDOS,
+        cura=f"o card '{chave}' não foi encontrado; a existência de card se lê por tarefas ler",
+        proximo=f"tarefas ler {num}",
+    )
+
+
+def carregar_alvo_card(
+    chave: str,
+    *,
+    rastreador: Any | None = None,
+    prazo_s: float = 30.0,
+) -> AlvoVerificado:
+    """Confere a existência de `card:<n>` no rastreador apontando `tarefas ler` se ausente."""
+    num = chave.split(":", 1)[1].lstrip("#") if ":" in chave else chave.lstrip("#")
+    if rastreador is not None and callable(getattr(rastreador, "ler_card", None)):
+        if not rastreador.ler_card(num):
+            raise _recusa_card_inexistente(chave, num)
+        return AlvoVerificado(chave=f"card:{num}", classe="card", slug=num, versao="vigente", card=num)
+
+    try:
+        proc = subprocess.run(
+            [_tarefas_bin(), "ler", num, "--cabecalho"],
+            capture_output=True,
+            text=True,
+            timeout=max(1.0, min(float(prazo_s), 30.0)),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="rastreador",
+            recebido=chave,
+            regra=_REGRA_CONTEUDOS,
+            cura=f"o rastreador não respondeu ao verificar existência de '{chave}': {exc}",
+        ) from exc
+
+    if proc.returncode == 0 and proc.stdout.strip():
+        return AlvoVerificado(chave=f"card:{num}", classe="card", slug=num, versao="vigente", card=num)
+    if proc.returncode == 1:
+        raise _recusa_card_inexistente(chave, num)
+    detalhe = ((proc.stderr or proc.stdout).strip().splitlines() or [f"exit {proc.returncode}"])[0]
+    raise Recusa(
+        3,
+        "dependencia-sem-resposta",
+        onde="rastreador",
+        recebido=chave,
+        regra=_REGRA_CONTEUDOS,
+        cura=f"o rastreador não respondeu ao verificar existência de '{chave}': {detalhe}",
+    )
+
+
+def _alvo_simbolico(chave: str, classe_alvo: str) -> AlvoVerificado:
+    slug = chave.split(":", 1)[1] if ":" in chave else chave
+    return AlvoVerificado(chave=chave, classe=classe_alvo, slug=slug, versao="vigente")
+
+
 def carregar_alvos(
     pedido: PedidoVerificacao,
     classe_alvo: str,
     fichario: LeitorFichario,
     *,
     leitor_arvore: Callable[[str, str | None], AlvoVerificado | None] | None = None,
+    rastreador: Any | None = None,
 ) -> tuple[AlvoVerificado, ...]:
     """Carrega todos os alvos da chamada sob o mesmo fichário/retrato."""
     alvos: list[AlvoVerificado] = []
     revisao = pedido.sha or pedido.revisao
     substrato_arvore = f"revisao:{revisao}" if revisao else pedido.substrato
     for chave in pedido.alvos:
+        if classe_alvo in ("estrato", "acervo", "copia"):
+            alvos.append(_alvo_simbolico(chave, classe_alvo))
+            continue
+        if classe_alvo == "card":
+            alvos.append(carregar_alvo_card(chave, rastreador=rastreador, prazo_s=pedido.prazo_s))
+            continue
         alvo: AlvoVerificado | None = None
         if classe_alvo in _CLASSES_CODIGO and leitor_arvore is not None:
             alvo = leitor_arvore(chave, substrato_arvore)
