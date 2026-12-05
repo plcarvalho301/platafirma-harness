@@ -23,6 +23,7 @@
 verbos:
   acervo: {}
   acesso:
+    modelo: false
     descricao: >-
       grava e revoga concessões de acesso · use para: gravar concessão, «dá acesso a fulano»;
       revogar concessão, «tira o acesso»; ver o que um sujeito alcança, «quem pode entrar?»;
@@ -32,12 +33,14 @@ verbos:
       (leitura, politica), importar (escrita, concessao), conceder (escrita, concessao),
       revogar (escrita, concessao), desligar (escrita, sujeito), orfaos (leitura, concessao)
   agente:
+    modelo: false
     descricao: >-
       delega uma ação a um especialista, na hora · use para: delegar ação síncrona, «roda o
       revisor», «chama o varredor», sub-agente para segunda opinião; definir especialista,
       «quem são os especialistas?» · atos: listar (leitura, especialista), ler (leitura,
       especialista), rodar (escrita, especialista), projetar (escrita, especialista)
   analise:
+    modelo: false
     descricao: >-
       prepara bases, monta resultados por receita registrada e consulta bancos em SQL somente
       de leitura · use para: consultar bancos declarados em SQL somente de leitura, preparar
@@ -46,59 +49,17 @@ verbos:
       operacao), montar (escrita, operacao), refazer (leitura, operacao), ler (leitura,
       operacao), listar (leitura, operacao), descartar (escrita, operacao), travar (escrita,
       operacao), entregar (escrita, operacao)
-  automacao:
-    modelo: false
-    descricao: >-
-      comando de agendamento (fora da lista do modelo até o ops absorver os atos) · atos:
-      declarar (escrita, agendamento), listar (leitura, agendamento), rodar (escrita,
-      agendamento), desligar (escrita, agendamento), caidas (escrita, agendamento)
   busca:
     sempre_carregada: true
   casa: {}
-  conferir:
-    descricao: >-
-      confere o SERVIDO contra o DECLARADO · use para: SEMPRE ANTES de agir sobre algo da casa
-      e ANTES de dizer que algo dela não existe, «existe o verbo X?», «tem skill de Y?»; a
-      régua da bancada; «o que está no ar bate com o declarado?», em serviço, verbo, skill,
-      jobs, acervo e release · atos: existe (leitura, operacao), repo (leitura, operacao),
-      commit (leitura, operacao), arranque (leitura, operacao), verbo (leitura, operacao),
-      servico (leitura, operacao), skill (leitura, operacao), procedencia (leitura, operacao),
-      superficie (leitura, operacao), front (leitura, operacao),
-      chapeu (leitura, operacao), ferramental (leitura, operacao), pdp (leitura, operacao),
-      alcance (leitura, operacao), vocabulario (leitura, operacao)
   dev: {}
   expediente:
     sempre_carregada: true
   fila:
     faces:
       motor: {}
-  infra:
-    descricao: >-
-      variante de transição do verbo ops em encerramento (4420.r31: leituras e escritas cobertas,
-      pull, build, instalar, cache disco/vram e rodar sem peça saem 2 apontando ops; apenas atos
-      pendentes de story própria seguem com aviso) · use para: atos ainda sem par em ops (backup,
-      agenda, units, unit-env, ambiente, ingress, sobreposicao, cache ver/modelos e peças
-      pendentes de rodar); prefira ops · atos: backup, unit-env, cache, agenda, units, ambiente,
-      ingress, sobreposicao, rodar
-  lint:
-    descricao: >-
-      aponta desvio de padrão · use para: ANTES de entregar código, documento ou card, «passa
-      o lint», «confere a prosa», «o card está no padrão?» · atos: rodar, detectar, codigo,
-      fossil, repo, superficie, arranque, commit, vocabulario, alcance, chapeu, organizacao,
-      card, prosa, testes, acervo
-  mesa:
-    descricao: >-
-      guarda na lousa o que fica de uma fita para outra e rascunhos efêmeros na memória de
-      trabalho · use para: ler a lousa, «o que ficou na mesa?»; abrir ou atualizar item de
-      trabalho, «anota isso»; editar ou apagar trechos do corpo do item sem tocar na moldura;
-      dar item como feito, «já fiz o item»; escrever, ler, listar ou apagar rascunhos de
-      trabalho · atos: ver, item, corpo, fez, rascunho
-  metrica:
-    descricao: >-
-      mede o uso da porta · use para: «quantas chamadas deram erro?», «quem pediu help?», giro
-      e lote por verbo · atos: eventos, dia, ate-acerto, tateio, casos, verbos, comportamento,
-      turnos, abertura (leitura, abertura), investigar (escrita, investigacao)
   motor:
+    modelo: false
     descricao: >-
       ajusta, indexa e mede o motor da busca pelo sentido; não é por aqui que a cadeira acha
       trecho ou ficha, é pela tool busca · use para: parametrizar ou ajustar as consultas do
@@ -119,18 +80,10 @@ verbos:
   ops:
     faces:
       casca: {}
-  ontologia:
-    modelo: false
-    descricao: >-
-      grava classes, fichas e dicionários no catálogo e no fichário da Olaria; não lê — toda
-      leitura e listagem é em busca · use para: criar, trocar ou recompor classes e fichas;
-      ensaiar mudança sem gravar; renomear, apagar, gerir nomes alternativos e gerar o modelo ·
-      atos: criar (escrita, ontologia), trocar (escrita, ontologia), recompor (escrita, ontologia), ensaiar
-      (leitura, ontologia), renomear (escrita, ontologia), apagar (escrita, ontologia), nomes
-      (escrita, ontologia), gerar (leitura, ontologia)
   persona:
     modelo: false
   pesquisar:
+    modelo: false
     descricao: >-
       pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão (custódia
       em arquivo só com --custodia), com OCR para PDF escaneado, bancada de comando livre sem
@@ -146,36 +99,27 @@ verbos:
     modelo: false
     faces:
       casca: {}
-  release:
-    descricao: >-
-      variante de transição do verbo ops em encerramento (4420.r31: leituras e escritas saem 2
-      apontando ops; apenas conferir segue com aviso sob 4420.r24) · use para: compatibilidade
-      transitória de release conferir; prefira ops · atos: conferir (leitura, operacao)
-  repo:
-    descricao: >-
-      variante de transição do verbo dev (leituras avisam o sucessor, escritas saem 2 apontando
-      dev ou ops) · use para: compatibilidade de leitura da bancada; prefira dev · atos: estado
-      (leitura, bancada), listar (leitura, bancada), ler (leitura, bancada), procurar (leitura,
-      bancada), historico (leitura, bancada), diff (leitura, bancada), hooks-listar (leitura,
-      repositorio)
   seg: {}
   sessao:
     modelo: false
   tarefas:
     faces:
       casca: {}
-  teste:
-    modelo: false
-    descricao: >-
-      verbo encerrado (4420.r31); todos os atos saem 2 apontando ops verificar, busca ou dev
 
-transporte:
-  ler_arquivo:
-    descricao: >-
-      lê arquivo pelo caminho · use para: texto por linhas, PDF, EPUB, DOCX, planilha ou
-      imagem; o retorno grande que a porta guardou; o arquivo de uma obra pelo caminho
+transporte: {}
 
 retirados:
   write_file: dev
   monta_sessao: expediente
   descansar: expediente
+  ler_arquivo: busca
+  mesa: fila
+  repo: dev
+  release: ops
+  infra: ops
+  conferir: ops
+  lint: ops
+  metrica: ops
+  automacao: ops
+  ontologia: casa
+  teste: ops
