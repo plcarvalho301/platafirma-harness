@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
-# ler-fichario.sh — leitura de artefato compilado de pipeline ou ficha operacional (story #4500).
+# ler-fichario.sh — leitura de pipeline compilado, automação, job ou ficha operacional (stories #4500 e #4762).
+
+_ops_ler_automacao_ou_busca() {
+  local classe="$1" slug="$2" como_json="$3" py rc=0
+  py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops ler fichario" "python" \
+    "leitura de automação exige interpretador Python" "verifique o venv do harness" "ops ler --help"
+  local -a args=(ler "$slug")
+  [ "$como_json" -eq 1 ] && args+=(--json)
+  PYTHONPATH="$AQUI:$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" -m _ops.automacao_cli "${args[@]}" || rc=$?
+  if [ "$rc" -eq 0 ]; then return 0; fi
+  if [ "$rc" -eq 1 ] && [ -x "$AQUI/busca" ]; then
+    if [ "$como_json" -eq 1 ]; then exec "$AQUI/busca" ler "$classe:$slug" --json; fi
+    exec "$AQUI/busca" ler "$classe:$slug"
+  fi
+  return "$rc"
+}
 
 ops_ler_fichario() {
   local como_json=0
   local -a pos=()
-
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) como_json=1; shift ;;
@@ -13,44 +27,34 @@ ops_ler_fichario() {
       *) pos+=("$1"); shift ;;
     esac
   done
+  [ "${#pos[@]}" -gt 0 ] || ajuda_recusar_uso ops ler --regra "ops ler fichario exige pipeline|automacao|job <slug> ou <classe>:<chave>"
 
-  if [ "${#pos[@]}" -eq 0 ]; then
-    ajuda_recusar_uso ops ler --regra "ops ler fichario exige pipeline <slug> ou <classe>:<chave>"
+  local classe="" slug=""
+  if [ "${#pos[@]}" -eq 2 ]; then
+    classe="${pos[0]}"; slug="${pos[1]}"
+  elif [[ "${pos[0]}" == *:* ]]; then
+    classe="${pos[0]%%:*}"; slug="${pos[0]#*:}"
   fi
 
-  local slug=""
-  if [ "${#pos[@]}" -eq 2 ] && [ "${pos[0]}" = "pipeline" ]; then
-    slug="${pos[1]}"
-  elif [[ "${pos[0]}" == pipeline:* ]]; then
-    slug="${pos[0]#pipeline:}"
-  else
+  if [ "$classe" = "automacao" ] || [ "$classe" = "job" ]; then
+    [ -n "$slug" ] || ajuda_recusar_uso ops ler --recebido "${classe}:" --regra "ops ler fichario ${classe}:<slug> exige slug não vazio"
+    _ops_ler_automacao_ou_busca "$classe" "$slug" "$como_json"
+    return $?
+  fi
+
+  if [ "$classe" != "pipeline" ]; then
     local chave="${pos[0]}"
-    if [ "${#pos[@]}" -eq 2 ]; then
-      chave="${pos[0]}:${pos[1]}"
-    fi
+    [ "${#pos[@]}" -eq 2 ] && chave="${pos[0]}:${pos[1]}"
     if [ -x "$AQUI/busca" ]; then
-      if [ "$como_json" -eq 1 ]; then
-        exec "$AQUI/busca" ler "$chave" --json
-      fi
+      if [ "$como_json" -eq 1 ]; then exec "$AQUI/busca" ler "$chave" --json; fi
       exec "$AQUI/busca" ler "$chave"
     fi
-    ops_recusar 3 \
-      "dependencia-sem-resposta" \
-      "ops ler fichario" \
-      "$chave" \
-      "leitura de ficha fora de pipeline depende do verbo busca" \
-      "verifique o verbo busca na release do harness" \
-      "busca ler $chave"
+    ops_recusar 3 "dependencia-sem-resposta" "ops ler fichario" "$chave" \
+      "leitura de ficha fora de pipeline depende do verbo busca" "verifique o verbo busca na release do harness" "busca ler $chave"
   fi
 
   if [ -z "$slug" ] || [[ "$slug" == */* ]] || [[ "$slug" == *..* ]]; then
-    ops_recusar 2 \
-      "argumento-invalido" \
-      "ops ler fichario" \
-      "$slug" \
-      "slug de pipeline inválido" \
-      "informe um slug em kebab-case" \
-      "ops listar fichario pipeline"
+    ops_recusar 2 "argumento-invalido" "ops ler fichario" "$slug" "slug de pipeline inválido" "informe um slug em kebab-case" "ops listar fichario pipeline"
   fi
 
   local proj_pipelines="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/pipelines"
@@ -59,29 +63,19 @@ ops_ler_fichario() {
     arq="$PF_HARNESS_DIR/registro/pipelines/$slug.yaml"
   fi
   if [ ! -f "$arq" ]; then
-    ops_recusar 1 \
-      "artefato-ausente" \
-      "ops ler fichario" \
-      "pipeline:$slug" \
+    ops_recusar 1 "artefato-ausente" "ops ler fichario" "pipeline:$slug" \
       "o artefato compilado projecoes/current/pipelines/$slug.yaml não existe" \
-      "corrija a configuração e promova a release para gerar a projeção" \
-      "ops listar fichario pipeline"
+      "corrija a configuração e promova a release para gerar a projeção" "ops listar fichario pipeline"
   fi
 
   if [ "$como_json" -eq 1 ]; then
     local py
-    py="$(_ops_python)" || ops_recusar 3 \
-      "dependencia-sem-resposta" \
-      "ops ler fichario" \
-      "python" \
-      "formatação JSON exige interpretador Python" \
-      "verifique o venv do harness" \
-      "ops ler --help"
+    py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops ler fichario" "python" \
+      "formatação JSON exige interpretador Python" "verifique o venv do harness" "ops ler --help"
     "$py" - "$arq" <<'PY'
 import json, sys, yaml
 from pathlib import Path
-dados = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
-print(json.dumps(dados, ensure_ascii=False))
+print(json.dumps(yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8")), ensure_ascii=False))
 PY
   else
     cat "$arq"

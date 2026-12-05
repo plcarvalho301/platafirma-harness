@@ -97,7 +97,7 @@ def gera_unit(declaracao):
     if not cal.strip() or any(ord(c) < 32 or ord(c) == 127 or c in "\\%" for c in cal):
         raise ValueError(f"calendario invalido: {cal!r} (vazio, quebra de linha, caractere de controle, "
                          "barra invertida ou %: o systemd os le como continuacao de linha e especificador)")
-    fonte = f'# fonte: ficha de automacao "{slug}" no acervo; desfazer: automacao desligar {slug}'
+    fonte = f'# fonte: ficha de automacao "{slug}" no acervo; desfazer: ops retirar fichario automacao:{slug}'
     service = "\n".join([
         CABECALHO_GERADO,
         fonte,
@@ -109,7 +109,7 @@ def gera_unit(declaracao):
         f"WorkingDirectory={RELEASE_HARNESS}",
         f"Environment=PATH={RELEASE_HARNESS}/bin:/usr/local/bin:/usr/bin:/bin",
         f"EnvironmentFile={ENV_OPS}",
-        f"ExecStart={RELEASE_HARNESS}/bin/automacao rodar {slug}",
+        f"ExecStart={RELEASE_HARNESS}/bin/ops despachar automacao {slug}",
         "",
     ])
     timer = "\n".join([
@@ -233,21 +233,23 @@ def _declarar_instaladores_das_stacks(release: str, decl: dict[str, str]) -> Non
 
 
 def fichas_de_automacao(bin_irmaos):
-    """Fichas ativas de automacao por `automacao listar --json` (a ficha mora no acervo, o comando e o
-    leitor). Sem o comando na release nao ha ficha que sustente unit: ({}, None)."""
-    cmd = os.path.join(bin_irmaos, "automacao")
+    """Fichas ativas de automacao por `ops listar fichario automacao --json` (a ficha mora no acervo).
+
+    Sem o comando ops na release nao ha ficha que sustente unit: ({}, None).
+    """
+    cmd = os.path.join(bin_irmaos, "ops")
     if not os.path.isfile(cmd):
         return {}, None
-    rc, out, err = sh([cmd, "listar", "--json"], timeout=60)
+    rc, out, err = sh([cmd, "listar", "fichario", "automacao", "--json"], timeout=60)
     if rc != 0:
-        return {}, f"automacao listar --json saiu {rc}: {(err or out or 'sem saida').splitlines()[0]}"
+        return {}, f"ops listar fichario automacao --json saiu {rc}: {(err or out or 'sem saida').splitlines()[0]}"
     try:
         lista = json.loads(out)
     except ValueError:
-        return {}, "automacao listar --json nao devolveu JSON"
+        return {}, "ops listar fichario automacao --json nao devolveu JSON"
     if isinstance(lista, dict):
         lista = lista.get("itens")
     if not isinstance(lista, list):
-        return {}, "automacao listar --json nao devolveu uma lista de fichas"
+        return {}, "ops listar fichario automacao --json nao devolveu uma lista de fichas"
     return {f["slug"]: f for f in lista
             if isinstance(f, dict) and f.get("slug") and f.get("ciclo", "ativa") == "ativa"}, None
