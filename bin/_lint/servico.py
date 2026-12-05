@@ -1069,17 +1069,26 @@ def _adaptar_diagrama(
 
 
 _CURA_PADRAO_FR1 = (
-    "Alinhe a referência de platafirma/ui no Dockerfile à versão publicada em "
-    "platafirma-ui/src/base/package.json."
+    "Em modo serviço, remova a cópia de platafirma/ui ou TAIPA_IMAGEM do Dockerfile e "
+    "promova a stack da Taipa (ops promover platafirma-ui) para alinhar /taipa/versao.txt. "
+    "Em cópia pelo lugar único, declare ARG TAIPA_IMAGEM sem valor padrão com "
+    "FROM ${TAIPA_IMAGEM} AS <alias> e COPY --from=<alias>, remova referências literais e "
+    "alinhe platafirma-harness@registro/taipa-versao.json à versão em "
+    "platafirma-ui/src/base/package.json. "
+    "Em cópia literal, alinhe a referência de platafirma/ui no Dockerfile."
 )
 _CURA_PADRAO_FR2 = (
-    "Restaure o arquivo legível com COPY --from=platafirma/ui:<versao>[@sha256:<digest>] "
-    "ou estágio FROM platafirma/ui:<versao>[@sha256:<digest>] AS <alias> pareado com "
+    "Restaure o Dockerfile legível e a leitura de platafirma-ui/src/base/package.json. "
+    "Em modo serviço, declare a origem em registro/consumidores-taipa.json e garanta "
+    "resposta HTTP 200 direta (sem 3xx) com platafirma-ui <versao> em /taipa/versao.txt. "
+    "Em cópia pelo lugar único, mantenha registro/taipa-versao.json válido. "
+    "Em cópia literal, use COPY --from=platafirma/ui:<versao>[@sha256:<digest>] ou "
+    "estágio FROM platafirma/ui:<versao>[@sha256:<digest>] AS <alias> pareado com "
     "COPY --from=<alias>."
 )
 _CURA_PADRAO_FR3 = (
     "Inclua o consumidor em registro/consumidores-taipa.json ou remova a cópia não "
-    "declarada de platafirma/ui."
+    "declarada de platafirma/ui ou do estágio TAIPA_IMAGEM."
 )
 
 
