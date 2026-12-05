@@ -92,7 +92,7 @@ _SQL_LISTAR_PAPEIS = (
 _SQL_LISTAR_EXTENSOES = "SELECT extname FROM pg_extension ORDER BY extname;\n"
 _SQL_GATILHOS_ADIADOS = (
     "SELECT tgname || E'\\t' || tgrelid::regclass::text || E'\\t' || "
-    "  tgenabled || E'\\t' || tgdeferrable || E'\\t' || tginitdeferred "
+    "  tgenabled::text || E'\\t' || tgdeferrable::text || E'\\t' || tginitdeferred::text "
     "FROM pg_trigger "
     "WHERE NOT tgisinternal AND tgdeferrable "
     "ORDER BY tgname;\n"
