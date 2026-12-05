@@ -1,4 +1,4 @@
-"""Cliente HTTP fino do verbo `pesquisar` (2026.4473.p7, r1, r3, r7, r22).
+"""Cliente HTTP fino do verbo `pesquisar` (2026.4473.p7, r1, r3, r7, r14, r15, r22).
 
 Encaminha todos os atos à API do serviço isolado `pf-coleta-pesquisa.service`
 (padrão `http://10.250.0.2:8890`, override `PF_PESQUISA_SERVICO_URL`) usando
@@ -131,6 +131,9 @@ def consultar(
     categoria: str = "geral",
     desde: int | None = None,
     idioma: str = "auto",
+    pagina: int = 1,
+    incluir_dominios: list[str] | None = None,
+    excluir_dominios: list[str] | None = None,
     custodia: bool = False,
     trab: Any = None,
     base_url: str | None = None,
@@ -143,8 +146,43 @@ def consultar(
         "categoria": categoria,
         "desde": desde,
         "idioma": idioma,
+        "pagina": pagina,
+        "incluir_dominios": list(incluir_dominios or []),
+        "excluir_dominios": list(excluir_dominios or []),
     }
     return _chamar_servico("POST", "/ato/consultar", payload, base_url=base_url)
+
+
+def api(
+    acao: str,
+    *,
+    endpoint_id: str | None = None,
+    consulta: str | None = None,
+    filtro: dict[str, Any] | None = None,
+    variaveis: dict[str, Any] | None = None,
+    max_chars: int = 6000,
+    offset: int = 0,
+    custodia: bool = False,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "trabalho": _slug_de(trab),
+        "acao": acao,
+        "custodia": bool(custodia),
+    }
+    if endpoint_id is not None:
+        payload["id"] = endpoint_id
+    if consulta is not None:
+        payload["consulta"] = consulta
+    if filtro is not None:
+        payload["filtro"] = filtro
+    if variaveis is not None:
+        payload["variaveis"] = variaveis
+    if acao == "consultar":
+        payload["max_chars"] = max_chars
+        payload["offset"] = offset
+    return _chamar_servico("POST", "/ato/api", payload, base_url=base_url)
 
 
 def resolver(

@@ -2,8 +2,8 @@
 # pesquisar — cliente fino do serviço isolado de pesquisa na web aberta
 # capacidade: busca
 # dono: busca
-# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações
-# atos: consultar, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude
+# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações
+# atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude
 # poda: cosmetica@consultar
 # ruff: noqa: ERA001
 #
@@ -32,6 +32,7 @@ from ajuda.servir import (
 
 ATOS_NOMES = (
     "consultar",
+    "api",
     "resolver",
     "ler",
     "percorrer",
@@ -64,6 +65,13 @@ def _construir_parser_ato(ato: str) -> _ParserPesquisar:
     p.add_argument("--cat", default="geral")
     p.add_argument("--desde", type=int, default=None)
     p.add_argument("--idioma", default="auto")
+    p.add_argument("--pagina", type=int, default=1)
+    p.add_argument("--incluir-dominio", dest="incluir_dominios", action="append", default=[])
+    p.add_argument("--excluir-dominio", dest="excluir_dominios", action="append", default=[])
+    p.add_argument("--consulta", default=None)
+    p.add_argument("--consulta-stdin", dest="consulta_stdin", action="store_true")
+    p.add_argument("--filtro", default=None)
+    p.add_argument("--variaveis", default=None)
     p.add_argument("--foco", default=None)
     p.add_argument("--render", action="store_true")
     p.add_argument("--max-chars", dest="max_chars", type=int, default=6000)
@@ -146,7 +154,9 @@ ATOS = ATOS_NOMES
 def uso(code: int = 2) -> None:
     sys.stderr.write(
         "uso:\n"
-        "  pesquisar consultar \"<consulta>\" [-k 8] [--cat geral|ciencia|codigo|social] [--desde AAAA] [--idioma pt|en|auto] [--custodia]\n"
+        "  pesquisar consultar \"<consulta>\" [-k 8] [--cat geral|ciencia|codigo|social] [--desde AAAA] [--idioma pt|en|auto] [--pagina 1..5] [--incluir-dominio <host>]... [--excluir-dominio <host>]... [--custodia]\n"
+        "  pesquisar api listar\n"
+        "  pesquisar api consultar <id> [--consulta \"<q>\" | --consulta-stdin | --filtro '<json>'] [--variaveis '<json>'] [--max-chars 6000] [--offset N] [--custodia]\n"
         "  pesquisar resolver <dominio|doi|isbn|cnpj|orcid> <identificador> [--completo] [--custodia]\n"
         "  pesquisar ler <url> [--foco \"<pergunta>\"] [--render] [--esperar \"<seletor>\"] [--rede] [--paginas N-M] [--max-chars 6000] [--offset N] [--imagens] [--integral] [--custodia]\n"
         "  pesquisar ler <pesquisa:trabalho/arq> [--linhas N-M] [--paginas N-M] [--modo texto|pagina|sumario] [--inteiro]\n"
@@ -188,6 +198,44 @@ def _emite_custodia(slug: str, info_custodia: dict, *, json_explicito: bool = Fa
     return 0
 
 
+def _parse_json_objeto(bruto: str | None) -> dict | None:
+    if bruto is None:
+        return None
+    try:
+        val = json.loads(bruto)
+    except ValueError as exc:
+        raise UsoInvalido("json-invalido") from exc
+    if not isinstance(val, dict):
+        raise UsoInvalido("json-invalido")
+    return val
+
+
+def _executar_ato_api(args: argparse.Namespace, resto: list[str], slug: str) -> dict:
+    if not resto:
+        uso()
+    acao = resto[0].strip().lower()
+    if acao == "listar":
+        return atos.api("listar", trab=slug)
+    if acao == "consultar":
+        if len(resto) < 2:
+            uso()
+        consulta_txt = sys.stdin.read() if args.consulta_stdin else args.consulta
+        filtro_obj = _parse_json_objeto(args.filtro)
+        variaveis_obj = _parse_json_objeto(args.variaveis)
+        return atos.api(
+            "consultar",
+            endpoint_id=resto[1],
+            consulta=consulta_txt,
+            filtro=filtro_obj,
+            variaveis=variaveis_obj,
+            max_chars=args.max_chars,
+            offset=args.offset,
+            custodia=args.custodia,
+            trab=slug,
+        )
+    raise UsoInvalido(f"acao-api-desconhecida:{acao}")
+
+
 def main(argv: list[str]) -> int:
     for a in argv[1:]:
         if a in ("-h", "--help", "--ajuda"):
@@ -227,9 +275,14 @@ def main(argv: list[str]) -> int:
                 categoria=args.cat,
                 desde=args.desde,
                 idioma=args.idioma,
+                pagina=args.pagina,
+                incluir_dominios=args.incluir_dominios,
+                excluir_dominios=args.excluir_dominios,
                 custodia=args.custodia,
                 trab=slug,
             )
+        elif ato == "api":
+            env = _executar_ato_api(args, resto, slug)
         elif ato == "resolver":
             if len(resto) < 2:
                 uso()
