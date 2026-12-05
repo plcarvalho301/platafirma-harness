@@ -236,8 +236,8 @@ class FicharioBanco:
         slug = f_obj.chave.split(":", 1)[1] if ":" in f_obj.chave else f_obj.chave
         if not documento:
             resolvido = resolver_alvo_casa(self._retrato, f_obj, _raiz_release_platafirma())
-            if resolvido.relativo and resolvido.arquivo is not None and resolvido.arquivo.is_file():
-                documento = resolvido.relativo
+            if resolvido.documento and resolvido.caminho is not None and resolvido.caminho.is_file():
+                documento = resolvido.documento
             else:
                 documento = _achar_documento_ficha_na_casa(f_obj.classe, slug, dados)
         raiz_casa, texto = _ler_texto_release_casa(documento)
