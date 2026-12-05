@@ -73,5 +73,10 @@
     "tipo": "analise",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/palavras-taxonomias"
+  },
+  "similaridade-taxonomias": {
+    "tipo": "analise",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/similaridade-taxonomias"
   }
 }

@@ -133,6 +133,16 @@ def carregar(pasta: Path, ato: str | None = None) -> dict:
         )
         for t in r["base"]["tabelas"]:
             nome_seguro(t)
+        if r.get("vetorizar") is not None:
+            exigir(isinstance(r["vetorizar"], list), "vetorizar-invalido")
+            nomes_vet = set()
+            for v in r["vetorizar"]:
+                exigir(isinstance(v, dict), "vetorizar-invalido")
+                nome_seguro(v.get("nome", ""))
+                exigir(v["nome"] not in nomes_vet, "vetorizar-duplicado")
+                nomes_vet.add(v["nome"])
+                exigir(v.get("tabela") in r["base"]["tabelas"], "vetorizar-tabela-nao-declarada")
+                exigir(isinstance(v.get("coluna"), str) and bool(v["coluna"]), "vetorizar-coluna-invalida")
     saidas = r["saidas"]
     nomes = set()
     for t in saidas.get("tabelas", []):
