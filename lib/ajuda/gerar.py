@@ -459,7 +459,9 @@ def _compilar_um_verbo(caminho_yaml: Path, ctx: ContextoCompilacao) -> tuple[str
         )
 
     verbos_porta = ctx.porta_dados.get("verbos")
-    if isinstance(verbos_porta, Mapping) and slug not in verbos_porta:
+    retirados_porta = ctx.porta_dados.get("retirados")
+    em_retirados = isinstance(retirados_porta, Mapping) and slug in retirados_porta
+    if isinstance(verbos_porta, Mapping) and slug not in verbos_porta and not em_retirados:
         erros.append(
             ErroCompilacaoAjuda(slug, "verbo", "ausente-em-porta-yaml", f"verbo '{slug}' não consta em registro/porta.yaml")
         )

@@ -107,9 +107,13 @@ def _ler_retirados(bruto: Any, arquivo: Path) -> dict[str, str]:
 
 
 def _ler_transporte(bruto: Any, arquivo: Path) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    if bruto is None:
+        return [], {}
+    if not isinstance(bruto, dict):
+        raise RegistroIlegivel(f"{arquivo}: `transporte` tem de ser um mapa")
     transporte: list[str] = []
     atributos: dict[str, dict[str, Any]] = {}
-    for nome, atr_t in _mapa(bruto, arquivo, "transporte").items():
+    for nome, atr_t in bruto.items():
         atr_t = {} if atr_t is None else atr_t
         if not isinstance(atr_t, dict) or set(atr_t) - ATRIBUTOS_TRANSPORTE:
             raise RegistroIlegivel(
