@@ -225,7 +225,7 @@ uso:
                                           comentário; --id lê só aquele(s); --desde <n> os de
                                           id >= n; --ultimos <k> os k mais novos; --linhas e
                                           --offset fatiam via cliente_io.fatiar
-  tarefas insumo <criar|editar|listar|ler|integrar|descartar>
+  tarefas insumo <criar|editar|listar|ler|integrar|descartar|apagar>
                                           rascunho de documento ligado a um card, com histórico de
                                           edições e destino (integrado ou descartado); `insumo`
                                           sem sub mostra o uso
@@ -2248,6 +2248,8 @@ uso:
                                           marca o insumo como integrado num documento ou task
   tarefas insumo descartar <card> <iid> --motivo "<txt>"
                                           marca o insumo como descartado com o motivo
+  tarefas insumo apagar <card> <iid>
+                                          apaga um insumo já descartado e o seu histórico de edições
 FIM
   exit "$codigo"
 }
@@ -2523,6 +2525,24 @@ insumo_descartar() {
   esac
 }
 
+insumo_apagar() {
+  local card="${1:-}" iid="${2:-}"
+  [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
+  card=$(so_id "$card") || exit 2
+  iid=$(_so_num "$iid") || exit 2
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ajuda|--help|-h) _insumo_uso 0 ;;
+      *) echo "erro: tarefas insumo apagar: opção desconhecida: $1" >&2; exit 2 ;;
+    esac
+  done
+  local nome resp
+  nome=$(rotulo_de "$card" n)
+  resp=$(busca DELETE "/itens/$card/insumos/$iid") || return $?
+  printf '%s' "$resp" | jq -r --arg it "$nome" '"insumo #\(.apagado) apagado do item \($it)"'
+}
+
 insumo() {
   local sub="${1:-}"; shift || true
   case "$sub" in
@@ -2533,6 +2553,7 @@ insumo() {
     ler)       insumo_ler "$@" ;;
     integrar)  insumo_integrar "$@" ;;
     descartar) insumo_descartar "$@" ;;
+    apagar)    insumo_apagar "$@" ;;
     ''|*)      _insumo_uso 2 ;;
   esac
 }

@@ -218,9 +218,9 @@ operacoes:
   - nome: insumo
     ato_catalogo: escrever
     escrita: true
-    resumo: administra rascunhos de insumo ligados a um card (criar, editar, listar, ler, integrar, descartar)
+    resumo: administra rascunhos de insumo ligados a um card (criar, editar, listar, ler, integrar, descartar, apagar)
     uso:
-      - "tarefas insumo <criar|editar|listar|ler|integrar|descartar> <card> [<iid>] [opções]"
+      - "tarefas insumo <criar|editar|listar|ler|integrar|descartar|apagar> <card> [<iid>] [opções]"
     subcomandos:
       - criar
       - editar
@@ -228,6 +228,7 @@ operacoes:
       - ler
       - integrar
       - descartar
+      - apagar
     subcomandos_detalhe:
       - nome: criar
         resumo: cria rascunho de insumo no card (estado em-escrita); sem --desc, lê o corpo de stdin
@@ -305,6 +306,11 @@ operacoes:
           - flag: "--motivo <txt>"
             resumo: justificativa do descarte (obrigatório)
         exemplo: "tarefas insumo descartar 4485 12 --motivo \"substituído por #13\""
+      - nome: apagar
+        resumo: apaga um insumo já descartado e o seu histórico de edições
+        uso:
+          - "tarefas insumo apagar <card> <iid>"
+        exemplo: "tarefas insumo apagar 4392 67"
     exemplo: "tarefas insumo listar 3650"
 
   - nome: mover
