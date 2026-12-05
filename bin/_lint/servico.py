@@ -458,6 +458,10 @@ def _adaptar_card(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _Result
     if texto is None and alvo.caminho:
         texto = (raiz / alvo.caminho).read_text(encoding="utf-8", errors="replace")
     nome_alvo = alvo.caminho or alvo.chave
+    if texto is None and not alvo.caminho and alvo.chave.startswith("card:"):
+        num = alvo.chave.split(":", 1)[1].lstrip("#").strip()
+        if num.isdigit():
+            nome_alvo = f"#{num}"
     if regua.slug == _CHAVE_FORMA_DE_CARD:
         apontamentos, _chave, rev, _avisos = verificar_forma_de_card(
             alvo=nome_alvo,
@@ -471,7 +475,7 @@ def _adaptar_card(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _Result
             texto=texto,
             raiz=raiz,
             lista=regua.lista,
-            fecha_existe=False,
+            fecha_existe=None,
         )
     rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev_final}")

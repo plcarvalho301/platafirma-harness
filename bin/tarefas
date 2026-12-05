@@ -3,7 +3,7 @@
 # capacidade: tarefas
 # dono: gestao-estrategica
 # use para: SEMPRE que o assunto for card, épico, feature, story, incidente ou débito técnico; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
-# atos: listar, listar-tudo, ler, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, espera-dono (leitura, trabalho)
+# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, espera-dono (leitura, trabalho)
 # mecanismo: espera-dono=casca
 #
 # Texto do controle. Todo ato cai na face Entrega.
@@ -15,6 +15,7 @@
 # face: listar=Entrega
 # face: listar-tudo=Entrega
 # face: ler=Entrega
+# face: verificar=Entrega
 # face: criar=Entrega
 # face: editar=Entrega
 # face: modelo=Entrega
@@ -39,6 +40,7 @@
 # rotulo: listar=Listar card aberto
 # rotulo: listar-tudo=Listar card do funil, parado inclusive
 # rotulo: ler=Abrir card
+# rotulo: verificar=Verificar card
 # rotulo: criar=Criar card
 # rotulo: editar=Editar card
 # rotulo: modelo=Abrir molde de card
@@ -63,6 +65,7 @@
 # volta: listar=sim — só lê
 # volta: listar-tudo=sim — só lê
 # volta: ler=sim — só lê
+# volta: verificar=sim — só lê
 # volta: criar=sim — tarefas apagar, enquanto o item está no funil
 # volta: editar=nao
 # volta: modelo=sim — só lê
@@ -4194,6 +4197,19 @@ aceite() {
   esac
 }
 
+verificar() {
+  local aqui py
+  aqui="$(dirname "$(readlink -f "$0")")"
+  py="$(_pf_ajuda_python)" || exit $?
+  (
+    cd "$aqui/.."
+    PF_HARNESS_DIR="${PF_HARNESS_DIR:-$aqui/..}" \
+    PF_LINT_TAREFAS="${PF_LINT_TAREFAS:-$aqui/tarefas}" \
+    PYTHONPATH="$aqui/../lib:$aqui${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" -m verificador tarefas verificar "$@"
+  )
+}
+
 # --- despacho ---------------------------------------------------------------
 
 # shellcheck source=../lib/ajuda/servir.sh
@@ -4217,6 +4233,7 @@ case "$cmd" in
   listar)      descarta_projeto "${1:-}" && shift; listar "$@" ;;
   listar-tudo) descarta_projeto "${1:-}" && shift; listar_tudo "$@" ;;
   ler|ver)     ler "$@" ;;
+  verificar)   verificar "$@" ;;
   criar)       criar "$@" ;;
   editar)      editar "$@" ;;
   comentar)    comentar "$@" ;;

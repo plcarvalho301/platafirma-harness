@@ -591,6 +591,20 @@ operacoes:
         resumo: emite a lista em JSON
     exemplo: "tarefas espera-dono"
 
+  - nome: verificar
+    ato_catalogo: verificar
+    escrita: false
+    resumo: verifica forma do card, antipadrões de discovery e estado contra commit pelo verificador único
+    uso:
+      - "tarefas verificar card <id> [--regua <gabarito>...] [--json]"
+      - "tarefas verificar card:<id> [--regua <gabarito>...] [--json]"
+    flags:
+      - flag: "--regua <gabarito>"
+        resumo: "aplica uma ou mais réguas específicas (gabarito:forma-de-card, gabarito:antipadroes-de-discovery, gabarito:estado-de-card-contra-commit)"
+      - flag: "--json"
+        resumo: emite o veredito estruturado em JSON
+    exemplo: "tarefas verificar card 4748"
+
 exemplos:
   - "tarefas ler 3650"
   - "tarefas listar --cadeira engenharia"
