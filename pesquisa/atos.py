@@ -1,8 +1,9 @@
 """Cliente HTTP fino do verbo `pesquisar` (2026.4473.p7, r1, r3, r7, r14, r15, r22).
 
-Encaminha todos os atos à API do serviço isolado `pf-coleta-pesquisa.service`
-(padrão `http://10.250.0.2:8890`, override `PF_PESQUISA_SERVICO_URL`) usando
-exclusivamente a biblioteca padrão do Python.
+Encaminha os atos remotos à API do serviço isolado `pf-coleta-pesquisa.service`
+(padrão `http://10.250.0.2:8890`, override `PF_PESQUISA_SERVICO_URL`) e executa
+`puxar-lote` localmente na conta da casa usando exclusivamente a biblioteca
+padrão do Python.
 
 Nunca importa navegador, leitor de binário, OCR nem módulos de coleta na conta
 da casa, e nunca toca `/srv/platafirma/casa/var/pesquisa`.
@@ -19,6 +20,7 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from . import recepcao
 from .envelope import FalhaFonte, UsoInvalido, envelope
 from .manifesto import render_md, slug_trabalho
 
@@ -393,3 +395,29 @@ def bancada(
         payload["max_bytes"] = int(max_bytes)
     http_timeout = max(TIMEOUT_HTTP_S, prazo + _BANCADA_MARGEM_HTTP_S)
     return _chamar_servico("POST", "/ato/bancada", payload, timeout=http_timeout, base_url=base_url)
+
+
+def publicar_lote(
+    *,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Aciona a publicação de lote assinado na conta isolada via API HTTP."""
+    return _chamar_servico("POST", "/ato/publicar-lote", {"trabalho": _slug_de(trab)}, base_url=base_url)
+
+
+def puxar_lote(
+    *,
+    trab: Any = None,
+    dir_troca: Path | str | None = None,
+    dir_lotes_casa: Path | str | None = None,
+    signatarios_arq: Path | str | None = None,
+) -> dict[str, Any]:
+    """Executa a busca e conferência em sete passos localmente na conta da casa."""
+    res = recepcao.puxar_lotes(
+        dir_troca=dir_troca,
+        dir_lotes_casa=dir_lotes_casa,
+        signatarios_arq=signatarios_arq,
+    )
+    ok = bool(res.pop("ok", True))
+    return envelope("puxar-lote", _slug_de(trab), ok=ok, **res)

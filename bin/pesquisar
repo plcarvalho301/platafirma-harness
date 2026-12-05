@@ -3,14 +3,14 @@
 # capacidade: busca
 # dono: busca
 # papel: especialista
-# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada)
-# atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude, bancada
+# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada); publicar e puxar lotes assinados da coleta (publicar-lote e puxar-lote)
+# atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude, bancada, publicar-lote, puxar-lote
 # poda: cosmetica@consultar
 # ruff: noqa: ERA001
 #
-# Despachante fino na conta da casa: encaminha toda operação pela API HTTP do
-# serviço isolado `pf-coleta-pesquisa.service`, sem importar navegador nem
-# leitores locais e sem gravar na pasta local da casa.
+# Despachante fino na conta da casa: encaminha operações remotas pela API HTTP
+# do serviço isolado `pf-coleta-pesquisa.service` e confere lotes assinados da
+# área de troca localmente sem sudo, sem importar navegador nem leitores locais.
 import argparse
 import json
 import os
@@ -44,6 +44,8 @@ ATOS_NOMES = (
     "citacoes",
     "saude",
     "bancada",
+    "publicar-lote",
+    "puxar-lote",
 )
 
 _BANCADA_FLAGS_VALOR = frozenset({"--trabalho", "--timeout", "--max-bytes"})
@@ -233,7 +235,9 @@ def uso(code: int = 2) -> None:
         "  pesquisar exportar [--para <rotulo>] [--excluir <regex>]... [--juntar \"<título>\"]\n"
         "  pesquisar citacoes <relatorio.md | ->\n"
         "  pesquisar saude\n"
-        "  pesquisar bancada \"<comando>\" [--timeout 25] [--max-bytes 65536] | -- <comando>... | --comando-stdin\n\n"
+        "  pesquisar bancada \"<comando>\" [--timeout 25] [--max-bytes 65536] | -- <comando>... | --comando-stdin\n"
+        "  pesquisar publicar-lote [--trabalho <slug>]\n"
+        "  pesquisar puxar-lote\n\n"
         "comum: --trabalho <slug> (default $PF_ORDEM_ID; sem sessão, manual-<data>) · --custodia (grava no depósito isolado) · --json (default) · --md\n"
         "Por padrão devolve texto direto como dado externo sem gravar arquivo no depósito. Coleta isolada em pf-coleta.\n"
     )
@@ -266,6 +270,42 @@ def _render_md_bancada(env: dict) -> str:
         linhas.extend(["", "## stdout", "```", saida.rstrip("\n"), "```"])
     if erro:
         linhas.extend(["", "## stderr", "```", erro.rstrip("\n"), "```"])
+    return "\n".join(linhas)
+
+
+def _render_md_publicar_lote(env: dict) -> str:
+    dados = env.get("dados") or {}
+    cont = env.get("contagem") or {}
+    linhas = [
+        f"# Lote publicado · `{env.get('lote', '-')}`",
+        f"- Trabalho: `{env.get('trabalho', '-')}`",
+        f"- ID: `{env.get('id_lote', '-')}`",
+        f"- Dados: {dados.get('linhas', 0)} linha(s), {dados.get('bytes', 0)} bytes, sha256 `{str(dados.get('sha256', ''))[:16]}…`",
+        f"- Arquivos: {cont.get('arquivos', 0)} ({cont.get('bytes', 0)} bytes)",
+    ]
+    if env.get("lote_anterior"):
+        linhas.append(f"- Lote anterior: `{env['lote_anterior']}`")
+    return "\n".join(linhas)
+
+
+def _render_md_puxar_lote(env: dict) -> str:
+    aprovados = env.get("aprovados") or []
+    recusados = env.get("recusados") or []
+    parciais = env.get("ignorados_parciais") or []
+    alertas = env.get("alertas") or []
+    linhas = [
+        f"# Recepção de lotes · {len(aprovados)} aprovado(s), {len(recusados)} recusado(s), {len(parciais)} parcial(is) ignorado(s)",
+    ]
+    for item in aprovados:
+        linhas.append(f"- ✅ `{item.get('lote')}` ({item.get('trabalho')}) → `{item.get('destino')}`")
+    for item in recusados:
+        linhas.append(
+            f"- ❌ `{item.get('lote')}` (passo {item.get('passo_falha')}: `{item.get('causa')}`) → `{item.get('preservado_em')}`"
+        )
+    for nome in parciais:
+        linhas.append(f"- ⏳ parcial ignorado: `{nome}`")
+    for al in alertas:
+        linhas.append(f"- ⚠️ alerta `{al.get('tipo')}` em `{al.get('lote')}`")
     return "\n".join(linhas)
 
 
@@ -340,6 +380,16 @@ def _executar_ato_bancada(args: argparse.Namespace, cmd_tokens: list[str], slug:
     )
 
 
+def _executar_ato_lote(ato: str, resto: list[str], slug: str, use_md: bool) -> int:
+    if resto:
+        raise UsoInvalido("argumento-extra")
+    if ato == "publicar-lote":
+        env = atos.publicar_lote(trab=slug)
+        return _emite(env, md_render=_render_md_publicar_lote(env), use_md=use_md)
+    env = atos.puxar_lote(trab=slug)
+    return _emite(env, md_render=_render_md_puxar_lote(env), use_md=use_md)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         uso()
@@ -380,6 +430,8 @@ def main(argv: list[str]) -> int:
     slug = slug_trabalho(args.trabalho)
 
     try:
+        if ato in ("publicar-lote", "puxar-lote"):
+            return _executar_ato_lote(ato, resto, slug, args.md)
         if ato == "consultar":
             if not resto:
                 uso()

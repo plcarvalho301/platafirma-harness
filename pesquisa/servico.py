@@ -37,6 +37,7 @@ from . import (
     formatos,
     guarda,
     historico,
+    lote,
     manifesto as M,
     memoria as MEM,
     percorrer as P,
@@ -68,6 +69,7 @@ _ATOS_SERVICO = frozenset(
         "api",
         "saude",
         "bancada",
+        "publicar-lote",
     }
 )
 
@@ -819,6 +821,17 @@ def _executar_bancada(dados: dict[str, Any], slug: str) -> dict[str, Any]:
     return envelope("bancada", slug, **res)
 
 
+def _executar_publicar_lote(srv: ServidorPesquisa, slug: str) -> dict[str, Any]:
+    res = lote.publicar_lote(
+        srv.raiz_deposito,
+        slug,
+        dir_troca=srv.dir_troca,
+        chave_privada=srv.chave_privada,
+        estado_lote=srv.estado_lote,
+    )
+    return envelope("publicar-lote", slug, **res)
+
+
 def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> dict[str, Any]:
     """Despacha um ato de pesquisa no serviço isolado."""
     if nome not in _ATOS_SERVICO:
@@ -833,6 +846,8 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
         return _executar_citacoes(srv, dados, slug)
     if nome == "bancada":
         return _executar_bancada(dados, slug)
+    if nome == "publicar-lote":
+        return _executar_publicar_lote(srv, slug)
     if nome == "exportar":
         trab_exp = M.Trabalho(slug, raiz=srv.raiz_deposito, custodia=False, log_conexoes=srv.log_conexoes)
         if dados.get("juntar"):
@@ -1003,12 +1018,18 @@ class ServidorPesquisa(http.server.ThreadingHTTPServer):
         raiz_deposito: Path | None = None,
         log_conexoes: Path | None = None,
         searxng_url: str | None = None,
+        dir_troca: Path | None = None,
+        chave_privada: Path | None = None,
+        estado_lote: Path | None = None,
     ) -> None:
         self.versao_servida = _resolver_versao_servida()
         self.iniciado_em = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.raiz_deposito = Path(raiz_deposito or os.environ.get("PF_PESQUISA_DIR", DEPOSITO_PADRAO))
         self.log_conexoes = Path(log_conexoes or os.environ.get("PF_PESQUISA_LOG_CONEXOES", LOG_CONEXOES_PADRAO))
         self.searxng_url = (searxng_url or os.environ.get("PF_SEARXNG_URL", searxng.BASE)).rstrip("/")
+        self.dir_troca = Path(dir_troca or os.environ.get("PF_COLETA_TROCA_DIR", lote.TROCA_DIR_PADRAO))
+        self.chave_privada = Path(chave_privada or os.environ.get("PF_COLETA_CHAVE_PRIVADA", lote.CHAVE_PRIVADA_PADRAO))
+        self.estado_lote = Path(estado_lote or os.environ.get("PF_COLETA_ESTADO_LOTE", lote.ESTADO_LOTE_PADRAO))
         self.memoria = MEM.MemoriaTrabalhos()
         self.proxy = guarda.ProxyLocalGuarda(
             registrar_global=lambda ev: M.anexar_jsonl_travado(self.log_conexoes, ev)

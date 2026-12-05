@@ -1,5 +1,5 @@
 verbo: pesquisar
-resumo: pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão, com APIs públicas catalogadas, custódia sob pedido, OCR e conferência de citações
+resumo: pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão, com APIs públicas catalogadas, custódia sob pedido, OCR, conferência de citações e transferência de lotes assinados
 
 operacoes:
   - nome: consultar
@@ -238,6 +238,38 @@ operacoes:
         resumo: emite o envelope estruturado em JSON com tipo dado (padrão)
     exemplo: "pesquisar bancada \"ls -la \\\"$PF_DEPOSITO\\\"\""
 
+  - nome: publicar-lote
+    ato_catalogo: escrever
+    escrita: true
+    resumo: empacota, assina por Ed25519 e publica atomicamente um trabalho custodiado na área de troca da coleta
+    uso:
+      - "pesquisar publicar-lote [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--trabalho <slug>"
+        resumo: trabalho custodiado no depósito isolado a empacotar e publicar
+      - flag: "--md"
+        resumo: formata o resumo do lote publicado em Markdown
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON (padrão)
+    exemplo: "pesquisar publicar-lote --trabalho meu-trabalho"
+
+  - nome: puxar-lote
+    ato_catalogo: escrever
+    escrita: true
+    resumo: puxa lotes finalizados da área de troca sem sudo, aplica conferência em sete passos e entrega no sandbox ou preserva em recusados
+    uso:
+      - "pesquisar puxar-lote [--trabalho <slug>] [--md|--json]"
+    flags:
+      - flag: "--trabalho <slug>"
+        resumo: rótulo opcional do trabalho para o envelope de resposta
+      - flag: "--md"
+        resumo: formata aprovados, recusados, parciais ignorados e alertas em Markdown
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON (padrão)
+    exemplo: "pesquisar puxar-lote"
+
 exemplos:
   - "pesquisar consultar \"norma técnica ABNT\" --cat geral --pagina 2"
   - "pesquisar api listar"
+  - "pesquisar publicar-lote --trabalho meu-trabalho"
+  - "pesquisar puxar-lote"
