@@ -38,8 +38,6 @@ except ModuleNotFoundError:  # pragma: no cover
         os.execv(str(_VENV_PY), [str(_VENV_PY), *sys.argv])
     raise
 
-import terceiros_olaria
-
 from .degraus import (
     TETO_ATO_BYTES,
     TETO_VERBO_BYTES,
@@ -184,7 +182,7 @@ def consultar_fichario_olaria(env: Mapping[str, str] | None = None) -> DadosFich
         f_ato, brutos_ato = _ler_classe_pelo_leitor(leitor, ctx, "ato")
         f_gat, brutos_gat = _ler_classe_pelo_leitor(leitor, ctx, "gatilho")
         f_shape, brutos_shape = _ler_classe_pelo_leitor(leitor, ctx, "shape")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise ErroOlariaIndisponivel(f"leitor único indisponível ao compilar ajuda: {exc}") from exc
 
     verbos = _indexar_lista_fichas("verbo", brutos_verbo)
