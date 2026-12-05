@@ -127,6 +127,29 @@ operacoes:
         resumo: emite a listagem em JSON
     exemplo: "busca listar referencia"
 
+  - nome: ler-analise
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê base publicada, resultado ou execução de análise e histórico de card em estado terminal
+    uso:
+      - "busca ler-analise <base:<id>|resultado:<id>|execucao:<id>|card:<n>> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]"
+    flags:
+      - flag: "--tabela <nome>"
+        resumo: lê página de uma tabela publicada da base ou do resultado
+      - flag: "--linhas <a-b>"
+        resumo: recorta faixa de linhas da tabela (padrão 1-50) ou do card terminal
+      - flag: "--projecao <nome>"
+        resumo: materializa projeção PNG publicada e devolve o caminho
+      - flag: "--offset <bytes>"
+        resumo: desloca o início da leitura do card ou resumo em bytes
+      - flag: "--max-bytes <n>"
+        resumo: limita os bytes servidos no texto
+      - flag: "--inteiro"
+        resumo: lê o texto inteiro até o teto do fatiador
+      - flag: "--json"
+        resumo: emite o retorno estruturado em JSON
+    exemplo: "busca ler-analise card:4420"
+
 exemplos:
   - "busca consultar lousa"
   - "busca ler verbo:busca"
@@ -248,3 +271,31 @@ codigos:
     diagnostico: "A busca sofreu falha inesperada antes de concluir."
     cura: "Repita a chamada; se persistir, inspecione a saúde da stack busca."
     proximo: "ops verificar instancia stack:busca --regua declarado"
+  - codigo: card-terminal
+    classe_saida: erro
+    atos: [ler]
+    regra: "interface-de-verbo:busca#portao-de-card-terminal"
+    diagnostico: "O card {chave} está em estado terminal e fica fora da leitura comum."
+    cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
+    proximo: "busca ler-analise card:{chave}"
+  - codigo: card-ativo
+    classe_saida: erro
+    atos: [ler-analise]
+    regra: "interface-de-verbo:busca#leitura-analitica"
+    diagnostico: "O card {chave} ainda está aberto no funil."
+    cura: "Leia cards abertos pela leitura comum em tarefas ler."
+    proximo: "tarefas ler {chave}"
+  - codigo: classe-fora-do-ato-analitico
+    classe_saida: erro
+    atos: [ler-analise]
+    regra: "interface-de-verbo:busca#leitura-analitica"
+    diagnostico: "A chave {chave} pertence ao fichário ou à biblioteca, fora da leitura analítica."
+    cura: "Use busca ler para fichário e biblioteca."
+    proximo: "busca ler {chave}"
+  - codigo: objeto-vencido
+    classe_saida: indeterminavel
+    atos: [ler-analise]
+    regra: "interface-de-verbo:busca#leitura-analitica"
+    diagnostico: "O objeto analítico {chave} venceu e não pode mais ser lido."
+    cura: "Liste os objetos ativos em acervo listar analise."
+    proximo: "acervo listar analise"

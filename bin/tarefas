@@ -476,8 +476,9 @@ _funil_termos() {
 _funil_recusa() { # _funil_recusa <json do card>
   local msg
   msg=$(printf '%s' "$1" | jq -r '
-    "card \(.rotulo // .chave // .id // "?") é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por analise (receita card-terminal)"' 2>/dev/null)
-  [ -n "$msg" ] || msg="card é terminal; leia por analise (receita card-terminal)"
+    (.rotulo // .chave // .id // "?" | tostring | ltrimstr("#")) as $r
+    | "card \($r) é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por busca ler-analise card:\($r)"' 2>/dev/null)
+  [ -n "$msg" ] || msg="card é terminal; leia por busca ler-analise card:<n>"
   printf '%s\n' "$msg" >&2
   return 2
 }
@@ -488,7 +489,7 @@ _funil_confere() {
   local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then (.rotulo // .chave // .id) else empty end' 2>/dev/null || true)
   if [ -n "$englobante" ]; then
     local orig; orig=$(printf '%s' "$j" | jq -r '.resolvido_de')
-    printf 'card %s é terminal (englobada em #%s); leia por analise (receita card-terminal)\n' "$orig" "$englobante" >&2
+    printf 'card %s é terminal (englobada em #%s); leia por busca ler-analise card:%s\n' "$orig" "$englobante" "${orig#\#}" >&2
     return 2
   fi
   if printf '%s' "$j" | jq -e --argjson t "$t" "$JQ_FUNIL"'fora($t; [])' >/dev/null 2>&1; then

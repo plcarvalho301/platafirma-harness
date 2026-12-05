@@ -4,7 +4,7 @@
 # dono: ti
 # classe: C
 # use para: achar trecho pelo sentido (buscar), consultar fichas pela condição ou pelo nome (consultar) ou ler pela chave (ler)
-# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha)
+# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha), ler-analise (leitura, analise)
 # forma: texto
 # cauda: nao
 # poda: cosmetica@buscar
@@ -34,6 +34,15 @@ _LIB = _RAIZ / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
+from busca import catalogo_db as casa_db
+from busca import catalogo_db as resolvedor
+from busca.analitico import (
+    conferir_card_terminal_por_chave,
+    eh_chave_card,
+    executar_ler_analise,
+    filtrar_resposta_leitor_ler,
+)
 from busca.conceito import (
     ConceitoDeclarado,
     ErroDependenciaConceito,
@@ -61,9 +70,6 @@ from busca.universo import (
     montar_certeza,
     validar_digest_legivel,
 )
-from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
-from busca import catalogo_db as casa_db
-from busca import catalogo_db as resolvedor
 from cliente_io.fatiar import ORCAMENTO_MAX, ORCAMENTO_PADRAO
 from cliente_io.fatiar import ler as ler_arquivo
 from cliente_io.leitor import ler_config_leitura
@@ -647,6 +653,10 @@ def ato_ler(
         raise Recusa(2, "caminho-solto-recusado", onde="chave", recebido=alvo_txt, regra=REGRA_CHAVE,
                      cura="o ler recebe a chave <classe>:<slug> ou o nome, e não o caminho do arquivo",
                      proximo=f"busca ler {shlex.quote(_chave_do_caminho(alvo_txt))}")
+    if eh_chave_card(alvo_txt) is not None:
+        rec_term = conferir_card_terminal_por_chave(alvo_txt, env=env)
+        if rec_term is not None:
+            raise rec_term
     raiz = release_raiz(release)
     with _abrir_sessao_leitura(
         abrir_retrato=abrir_retrato, autorizador=autorizador, release=raiz, env=env, bin_acesso=bin_acesso,
@@ -1045,7 +1055,15 @@ def _executar_via_leitor_ou_local(
         return _escrever_recusa_json(rec.campos(), erro, saida=rec.saida)
 
     if forma == "ler":
-        return _renderizar_resultado_leitor_ler(resp, como_json=pedido.como_json, saida=saida, erro=erro)
+        resp_f, bloqueados = filtrar_resposta_leitor_ler(
+            resp, env=amb, chaves_pedidas=tuple(pedido.chaves),
+        )
+        if bloqueados and "resultados" in resp_f and all(not it.get("ok") for it in resp_f["resultados"]):
+            for rec_b in bloqueados:
+                _escrever_recusa_json(rec_b, erro)
+            return 2
+        rc_ler = _renderizar_resultado_leitor_ler(resp_f, como_json=pedido.como_json, saida=saida, erro=erro)
+        return 2 if bloqueados and rc_ler == 0 else rc_ler
     return _renderizar_resultado_leitor_listar(resp, como_json=pedido.como_json, saida=saida, erro=erro)
 
 
@@ -1054,7 +1072,24 @@ def ato_listar(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> i
     return _executar_via_leitor_ou_local("listar", resto, saida=saida, erro=erro, **kw)
 
 
-ATOS = {"buscar": ato_buscar, "consultar": ato_consultar, "ler": ato_ler, "listar": ato_listar}
+def ato_ler_analise(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any) -> int:
+    """Executa `busca ler-analise` sobre bases, resultados, execuções e cards terminais."""
+    return executar_ler_analise(
+        resto,
+        saida=saida,
+        erro=erro,
+        env=kw.get("env"),
+        bin_analise=kw.get("bin_analise"),
+    )
+
+
+ATOS = {
+    "buscar": ato_buscar,
+    "consultar": ato_consultar,
+    "ler": ato_ler,
+    "listar": ato_listar,
+    "ler-analise": ato_ler_analise,
+}
 
 
 def _recusa_ato_desconhecido(ato: str, resto: list[str], *, cabecalho_motor: Path | None = None) -> Recusa:
@@ -1258,6 +1293,8 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
         return _despachar_ler(resto, saida=saida, erro=erro, **kw)
     if ato == "listar":
         return ato_listar(resto, saida=saida, erro=erro, **kw)
+    if ato == "ler-analise":
+        return ato_ler_analise(resto, saida=saida, erro=erro, **kw)
     return escrever_lista([_recusa_ato_desconhecido(ato, resto)], fluxo=erro)
 
 
