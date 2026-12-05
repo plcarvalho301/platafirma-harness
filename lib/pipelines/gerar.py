@@ -268,6 +268,35 @@ def _validar_no(
     return erros
 
 
+def _extrair_atos_registro_verbo(porta_yaml: Path, slug: str) -> frozenset[str]:
+    arq = porta_yaml.parent / "verbos" / f"{slug}.yaml"
+    if not arq.is_file():
+        return frozenset()
+    try:
+        bruto = yaml.safe_load(arq.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return frozenset()
+    if not isinstance(bruto, dict):
+        return frozenset()
+    operacoes = bruto.get("operacoes")
+    if not isinstance(operacoes, list):
+        return frozenset()
+    atos: set[str] = set()
+    for op in operacoes:
+        if not isinstance(op, dict):
+            continue
+        nome = str(op.get("nome") or "").strip()
+        if nome:
+            atos.add(nome)
+        aliases = op.get("aliases")
+        if isinstance(aliases, list):
+            for alias in aliases:
+                limpo = str(alias or "").strip()
+                if limpo:
+                    atos.add(limpo)
+    return frozenset(atos)
+
+
 def _carregar_mapa_verbos(porta_yaml: Path) -> dict[str, frozenset[str]]:
     bruto = yaml.safe_load(porta_yaml.read_text(encoding="utf-8"))
     verbos = bruto.get("verbos") if isinstance(bruto, dict) else None
@@ -275,8 +304,15 @@ def _carregar_mapa_verbos(porta_yaml: Path) -> dict[str, frozenset[str]]:
         return {}
     out: dict[str, frozenset[str]] = {}
     for nome, entrada in verbos.items():
-        desc = str(entrada.get("descricao") or "") if isinstance(entrada, dict) else ""
-        out[str(nome)] = _extrair_atos_descricao(desc)
+        slug = str(nome)
+        if isinstance(entrada, dict) and isinstance(entrada.get("atos"), list):
+            atos = frozenset(str(a).strip() for a in entrada["atos"] if str(a).strip())
+        else:
+            desc = str(entrada.get("descricao") or "") if isinstance(entrada, dict) else ""
+            atos = _extrair_atos_descricao(desc)
+            if not atos:
+                atos = _extrair_atos_registro_verbo(porta_yaml, slug)
+        out[slug] = atos
     return out
 
 

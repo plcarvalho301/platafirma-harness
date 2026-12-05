@@ -112,6 +112,35 @@ def _extrair_atos_descricao(descricao: str) -> frozenset[str]:
     return frozenset({tok for item in fatias if item for tok in (item, item.split(" ", 1)[0])})
 
 
+def _extrair_atos_registro_verbo(porta_yaml: Path, slug: str) -> frozenset[str]:
+    arq = porta_yaml.parent / "verbos" / f"{slug}.yaml"
+    if not arq.is_file():
+        return frozenset()
+    try:
+        bruto = yaml.safe_load(arq.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return frozenset()
+    if not isinstance(bruto, dict):
+        return frozenset()
+    operacoes = bruto.get("operacoes")
+    if not isinstance(operacoes, list):
+        return frozenset()
+    atos: set[str] = set()
+    for op in operacoes:
+        if not isinstance(op, dict):
+            continue
+        nome = str(op.get("nome") or "").strip()
+        if nome:
+            atos.add(nome)
+        aliases = op.get("aliases")
+        if isinstance(aliases, list):
+            for alias in aliases:
+                limpo = str(alias or "").strip()
+                if limpo:
+                    atos.add(limpo)
+    return frozenset(atos)
+
+
 def verbo_declara_despachar(verbo: str, porta_yaml: Path | None = None) -> bool:
     """Retorna `True` se `verbo` existe em `porta.yaml` e declara o ato `despachar`."""
     arq_yaml = porta_yaml if porta_yaml is not None else _caminho_porta_yaml_padrao(AmbienteBordaDespachar())
@@ -147,6 +176,8 @@ def verbo_declara_despachar(verbo: str, porta_yaml: Path | None = None) -> bool:
         atos = frozenset(str(a).strip() for a in lista_explicita if str(a).strip())
     else:
         atos = _extrair_atos_descricao(str(entrada.get("descricao") or ""))
+        if not atos:
+            atos = _extrair_atos_registro_verbo(arq_yaml, verbo)
     return "despachar" in atos
 
 

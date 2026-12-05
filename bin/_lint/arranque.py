@@ -468,7 +468,8 @@ def _auditar_porta_yaml_contra_fichas(
             )
             continue
         chave, texto_ficha, _perm = esperados_verbos[slug]
-        if verbos_reg.get(slug, {}).get("descricao") != texto_ficha:
+        desc_yaml = verbos_reg.get(slug, {}).get("descricao")
+        if isinstance(desc_yaml, str) and desc_yaml.strip() and desc_yaml != texto_ficha:
             apontamentos.append(
                 Apontamento(
                     "registro/porta.yaml",
