@@ -1,380 +1,322 @@
-"""Os oito atos, cada um devolvendo o envelope do §4 — orquestra fina sobre os módulos.
+"""Cliente HTTP fino do verbo `pesquisar` (2026.4473.p7, r1, r3, r7, r22).
 
-Aqui mora a consequência que não depende de lembrança (§2.3): consultar e resolver
-gravam a linha de resultado OU a de não-achado, sempre, sem flag. `ler`/`coletar`/
-`historico` delegam a gravação aos seus módulos. Nenhum ato decide política de recorte —
-isso é do dono (settings.yml).
+Encaminha todos os atos à API do serviço isolado `pf-coleta-pesquisa.service`
+(padrão `http://10.250.0.2:8890`, override `PF_PESQUISA_SERVICO_URL`) usando
+exclusivamente a biblioteca padrão do Python.
+
+Nunca importa navegador, leitor de binário, OCR nem módulos de coleta na conta
+da casa, e nunca toca `/srv/platafirma/casa/var/pesquisa`.
 """
 
 from __future__ import annotations
 
-import contextlib
+import json
+import os
 import sys
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import (
-    citacoes as C,
-    extrator,
-    historico,
-    manifesto as M,
-    percorrer as P,
-    resolvedores,
-    searxng,
-)
 from .envelope import FalhaFonte, UsoInvalido, envelope
+from .manifesto import render_md, slug_trabalho
 
-
-DICA_CODIGO = ("codigo consulta repositório, pacote e pergunta-e-resposta; documentação oficial de "
-               "ferramenta sai por --cat geral, ou por `ler` direto no site dela")
-
-
-# ---------------------------------------------------------------------- consultar
-def consultar(consulta, *, k, categoria, desde, idioma, trab: "M.Trabalho") -> dict[str, Any]:
-    r = searxng.consultar(consulta, k=k, categoria=categoria, desde=desde, idioma=idioma)
-    resultados = r["resultados"]
-    if resultados:
-        linha = trab.grava_linha({
-            "ato": "consultar", "consulta": consulta, "categoria": categoria,
-            "status": 200, "resultado": len(resultados), "engines_ok": r["engines_ok"],
-        })
-    else:
-        # Não-achado só é afirmável com quem RESPONDEU no manifesto. `engines_ok` aqui é
-        # sempre vazio (ninguém produziu resultado), então sem `engines_vivos` a linha
-        # gravada não distingue "5 fontes procuraram e nada tinham" de "ninguém procurou"
-        # — e é essa linha que sustenta um "não há registro de X" em relatório.
-        linha = trab.grava_linha({
-            "ato": "consultar", "consulta": consulta, "categoria": categoria,
-            "status": 200, "nao_achado": True, "resultados": 0, "engines_ok": r["engines_ok"],
-            "engines_vivos": r.get("engines_vivos"), "engines_falha": r["engines_falha"],
-        })
-    # A categoria `codigo` é a `it` do SearXNG: repositório, pacote e pergunta-e-resposta. Nenhum
-    # engine dela indexa o site da ferramenta, então consulta de documentação voltava página fora
-    # do assunto sem aviso (#2856 linha 546). O recorte de engines é política do dono; o verbo diz
-    # onde a documentação sai.
-    extra = {"dica": DICA_CODIGO} if categoria == "codigo" else {}
-    return envelope("consultar", trab.slug, consulta=consulta, categoria=categoria,
-                    resultados=resultados, engines_ok=r["engines_ok"],
-                    engines_vivos=r.get("engines_vivos"),
-                    engines_falha=r["engines_falha"], manifesto=trab.ref_manifesto(linha), **extra)
-
-
-# ------------------------------------------------------------------------ resolver
-def resolver(tipo, ident, *, completo: bool = False, trab: "M.Trabalho") -> dict[str, Any]:
-    r = resolvedores.resolver(tipo, ident, completo=completo)
-    n = trab.proximo_n()
-    if r["resolvido"]:
-        trab.guarda_bruto(n, r["bruto_bytes"] or b"", "json")
-        import json as _j
-        trab.guarda_derivado(n, _j.dumps(r["registro"], ensure_ascii=False, indent=2), "json")
-        sha = M.sha256_bytes(r["bruto_bytes"] or b"")
-        linha = trab.grava_linha({
-            "n": n, "ato": "resolver", "tipo": tipo, "identificador": ident,
-            "url": r["url"], "status": r["status"], "sha256": sha,
-            "bruto": str(trab.bruto / f"{n}.json"), "resolvedor": r["resolvedor"],
-        })
-        extra = (
-            {"resumo": r["resumo"]}
-            if not completo and r.get("resumo") is not None
-            else {"registro": r["registro"]}
-        )
-        return envelope("resolver", trab.slug, tipo=tipo, identificador=ident,
-                        resolvido=True, resolvedor=r["resolvedor"], status=r["status"],
-                        sha256=sha, **extra, manifesto=trab.ref_manifesto(linha))
-    linha = trab.grava_linha({
-        "ato": "resolver", "tipo": tipo, "identificador": ident, "url": r["url"],
-        "status": r["status"], "nao_achado": True, "resolvedor": r["resolvedor"],
-    })
-    return envelope("resolver", trab.slug, tipo=tipo, identificador=ident, resolvido=False,
-                    resolvedor=r["resolvedor"], status=r["status"], manifesto=trab.ref_manifesto(linha))
-
-
+URL_SERVICO_PADRAO = "http://10.250.0.2:8890"
+TIMEOUT_HTTP_S = 42.0
 _MIN_PARTES_CUSTODIA = 2
-_EXIT_USO = 2
+
+
+def _url_servico(base_url: str | None = None) -> str:
+    return (base_url or os.environ.get("PF_PESQUISA_SERVICO_URL") or URL_SERVICO_PADRAO).rstrip("/")
+
+
+def _slug_de(trab: Any) -> str:
+    if trab is None:
+        return slug_trabalho(None)
+    if isinstance(trab, str):
+        return slug_trabalho(trab)
+    return slug_trabalho(getattr(trab, "slug", None))
+
+
+def _chamar_servico(
+    metodo: str,
+    caminho: str,
+    corpo: dict[str, Any] | None = None,
+    *,
+    timeout: float = TIMEOUT_HTTP_S,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    url = _url_servico(base_url) + caminho
+    dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8") if corpo is not None else None
+    cabecalhos = {"Accept": "application/json"}
+    if dados is not None:
+        cabecalhos["Content-Type"] = "application/json; charset=utf-8"
+    req = urllib.request.Request(url, data=dados, headers=cabecalhos, method=metodo)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            bruto = resp.read().decode("utf-8", "replace")
+            return json.loads(bruto) if bruto.strip() else {}
+    except urllib.error.HTTPError as err:
+        bruto_err = err.read().decode("utf-8", "replace")
+        try:
+            payload = json.loads(bruto_err) if bruto_err.strip() else {}
+        except ValueError:
+            payload = {}
+        causa = str(payload.get("causa") or f"servico-http-{err.code}")
+        if err.code == 400:
+            raise UsoInvalido(causa) from err
+        extra = {
+            k: v
+            for k, v in payload.items()
+            if k not in ("ok", "ato", "trabalho", "tipo", "causa")
+        }
+        raise FalhaFonte(causa, **extra) from err
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise FalhaFonte(
+            "servico-pesquisa-indisponivel",
+            detalhe=f"{type(exc).__name__}: {str(exc)[:180]}",
+        ) from exc
+    except ValueError as exc:
+        raise FalhaFonte("servico-resposta-invalida", detalhe=str(exc)[:180]) from exc
 
 
 def eh_alvo_custodia(alvo: str) -> bool:
-    """True quando `ler` recebe caminho em `var/pesquisa/` ou chave `pesquisa:<trabalho>/<arq>`."""
+    """True quando `ler` recebe chave `pesquisa:<trabalho>/<arq>` ou caminho local legado."""
     s = (alvo or "").strip()
     return s.startswith(("pesquisa:", "/"))
 
 
-def _resolver_caminho_custodia(alvo: str, raiz_pesquisa: Path | None = None) -> Path:
-    import os
-    from pathlib import PurePosixPath
-
+def _parsear_chave_custodia(alvo: str) -> tuple[str, str]:
     s = (alvo or "").strip()
-    base = (raiz_pesquisa or M.RAIZ_VAR).resolve()
-    if not s or ".." in PurePosixPath(s).parts:
+    if not s:
         raise UsoInvalido("caminho-custodia-invalido")
-    if s.startswith("pesquisa:"):
-        rel_str = s.split(":", 1)[1].strip("/")
-        partes = PurePosixPath(rel_str).parts
-        if len(partes) < _MIN_PARTES_CUSTODIA:
-            raise UsoInvalido("chave-custodia-incompleta")
-        cand = base.joinpath(*partes)
-    else:
-        cand = Path(s)
-        try:
-            rel = cand.resolve(strict=False).relative_to(base)
-        except ValueError as exc:
-            raise UsoInvalido("fora-da-custodia-de-pesquisa") from exc
-        if len(rel.parts) < _MIN_PARTES_CUSTODIA:
-            raise UsoInvalido("caminho-custodia-incompleto")
-
-    real = Path(os.path.realpath(cand))
-    try:
-        real.relative_to(base)
-    except ValueError as exc:
-        raise UsoInvalido("fora-da-custodia-de-pesquisa") from exc
-    if not real.is_file():
-        raise FalhaFonte("bruto-inexistente", caminho=str(cand))
-    return real
+    if s.startswith("/"):
+        raise UsoInvalido(
+            "caminho-local-descontinuado: use chave lógica pesquisa:<trabalho>/<arquivo>"
+        )
+    if not s.startswith("pesquisa:"):
+        raise UsoInvalido("caminho-custodia-invalido")
+    rel = s.split(":", 1)[1].strip("/")
+    partes = PurePosixPath(rel).parts
+    if len(partes) < _MIN_PARTES_CUSTODIA or any(p in ("", ".", "..") for p in partes):
+        raise UsoInvalido("chave-custodia-incompleta")
+    return partes[0], "/".join(partes[1:])
 
 
 def ler_custodia(
     alvo: str,
     *,
     opcoes: dict[str, Any] | None = None,
-    raiz_pesquisa: Path | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
-    """Abre um arquivo custodiado em `var/pesquisa/<trabalho>/` via `lib/cliente_io`."""
-    import sys as _sys
-
-    _lib_dir = str(Path(__file__).resolve().parents[1] / "lib")
-    if _lib_dir not in _sys.path:
-        _sys.path.insert(0, _lib_dir)
-    from cliente_io.fatiar import le
-
-    real = _resolver_caminho_custodia(alvo, raiz_pesquisa=raiz_pesquisa)
-    opc = opcoes or {}
-    kw: dict[str, Any] = {"modo": opc.get("modo") or "texto"}
-    if opc.get("linhas") not in (None, ""):
-        kw["linhas"] = str(opc["linhas"])
-    if opc.get("paginas") not in (None, ""):
-        kw["paginas"] = str(opc["paginas"])
-    if opc.get("offset"):
-        kw["offset"] = int(opc["offset"])
-    if opc.get("max_bytes") is not None:
-        kw["max_bytes"] = int(opc["max_bytes"])
-    if opc.get("inteiro"):
-        kw["inteiro"] = True
-    if opc.get("dpi") is not None:
-        kw["dpi"] = int(opc["dpi"])
-    if opc.get("encoding"):
-        kw["encoding"] = str(opc["encoding"])
-    res = le(real, **kw)
-    if "erro" in res or res.get("recusado"):
-        msg = str(res.get("erro") or res.get("falta") or "leitura-recusada")
-        if int(res.get("exit_code") or _EXIT_USO) == _EXIT_USO:
-            raise UsoInvalido(msg)
-        raise FalhaFonte(msg, caminho=str(real))
-    return {"caminho_real": str(real), "resultado": res}
+    """Lê arquivo custodiado no depósito da conta isolada via endpoint `/custodia/...`."""
+    slug, arq_rel = _parsear_chave_custodia(alvo)
+    slug_q = urllib.parse.quote(slug, safe="")
+    arq_q = urllib.parse.quote(arq_rel, safe="/")
+    opc = {k: v for k, v in (opcoes or {}).items() if v not in (None, "", False)}
+    resp = _chamar_servico("POST", f"/custodia/{slug_q}/{arq_q}", opc, base_url=base_url)
+    return {
+        "chave": resp.get("chave") or f"pesquisa:{slug}/{arq_rel}",
+        "trabalho": slug,
+        "resultado": resp.get("resultado") or {},
+    }
 
 
-# ----------------------------------------------------------------------------- ler
-def ler(url, *, foco, render, max_chars, offset, imagens=False, integral=False, esperar=None,
-        rede=False, trab: M.Trabalho) -> dict[str, Any]:
-    # --esperar e --rede só fazem sentido no navegador: pedir um deles já pede o render (#4457)
-    r = extrator.ler(url, trab, foco=foco, render=render or bool(esperar) or rede,
-                     max_chars=max_chars, offset=offset, imagens=imagens, integral=integral,
-                     esperar=esperar, rede=rede)
-    return envelope("ler", trab.slug, **r)
+def consultar(
+    consulta: str,
+    *,
+    k: int = 8,
+    categoria: str = "geral",
+    desde: int | None = None,
+    idioma: str = "auto",
+    custodia: bool = False,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "trabalho": _slug_de(trab),
+        "custodia": bool(custodia),
+        "consulta": consulta,
+        "k": k,
+        "categoria": categoria,
+        "desde": desde,
+        "idioma": idioma,
+    }
+    return _chamar_servico("POST", "/ato/consultar", payload, base_url=base_url)
 
 
-# ----------------------------------------------------------------------- percorrer
+def resolver(
+    tipo: str,
+    ident: str,
+    *,
+    completo: bool = False,
+    custodia: bool = False,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "trabalho": _slug_de(trab),
+        "custodia": bool(custodia),
+        "tipo": tipo,
+        "identificador": ident,
+        "completo": bool(completo),
+    }
+    return _chamar_servico("POST", "/ato/resolver", payload, base_url=base_url)
+
+
+def ler(
+    url: str,
+    *,
+    foco: str | None = None,
+    render: bool = False,
+    max_chars: int = 6000,
+    offset: int = 0,
+    imagens: bool = False,
+    integral: bool = False,
+    esperar: str | None = None,
+    rede: bool = False,
+    custodia: bool = False,
+    paginas: str | None = None,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "trabalho": _slug_de(trab),
+        "custodia": bool(custodia),
+        "url": url,
+        "foco": foco,
+        "render": bool(render) or bool(esperar) or bool(rede),
+        "max_chars": max_chars,
+        "offset": offset,
+        "imagens": bool(imagens),
+        "integral": bool(integral),
+        "esperar": esperar,
+        "rede": bool(rede),
+        "paginas": paginas,
+    }
+    return _chamar_servico("POST", "/ato/ler", payload, base_url=base_url)
+
+
 def percorrer(
     semente: str,
     *,
-    trab: M.Trabalho,
+    trab: Any = None,
     opcoes: dict[str, Any] | None = None,
-    opcoes_rede: P.OpcoesRede | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     opc = opcoes or {}
-    cfg = P.ConfigPercurso(
-        semente=semente,
-        dominios=tuple(opc.get("dominios") or ()),
-        profundidade_max=int(opc.get("profundidade", P.PROFUNDIDADE_PADRAO)),
-        teto=int(opc.get("teto", P.TETO_PADRAO)),
-        intervalo_s=float(opc.get("intervalo", P.INTERVALO_PADRAO_S)),
-    )
-    r = P.percorrer(cfg, trab, opcoes_rede=opcoes_rede)
-    return envelope("percorrer", trab.slug, **r)
+    payload = {
+        "trabalho": _slug_de(trab),
+        "custodia": True,
+        "semente": semente,
+        "dominios": list(opc.get("dominios") or []),
+        "profundidade": int(opc.get("profundidade", 3)),
+        "teto": int(opc.get("teto", 100)),
+        "intervalo": float(opc.get("intervalo", 0.2)),
+    }
+    return _chamar_servico("POST", "/ato/percorrer", payload, base_url=base_url)
 
 
-# ------------------------------------------------------------------------- coletar
-def coletar(urls, *, imagens=False, trab: "M.Trabalho") -> dict[str, Any]:
-    """`ler` sem devolver conteúdo: só grava e manifesta. Paralelo com teto de 4 (§4.3)."""
-    def _um(u):
-        try:
-            r = extrator.ler(u, trab, foco=None, render=False, max_chars=0, offset=0, imagens=imagens)
-            item = {"url": u, "n": r["n"], "sha256": r["sha256"], "status": r["status"], "tipo_real": r.get("tipo_real"), "binario": r.get("binario", False), "ok": True}
-            if r.get("imagens"):
-                item["imagens"] = r["imagens"]
-            return item
-        except FalhaFonte as f:
-            item = {"url": u, "ok": False, "causa": f.causa}
-            sugestao = f.extra.get("sugestao")
-            if sugestao:
-                # o coletar não renderiza: a saída da página que depende de script é o `ler`
-                item["sugestao"] = "ler <url> --render" if sugestao == "--render" else sugestao
-            return item
-
-    # O derivador troca sys.stdout por sys.stderr enquanto a Crawl4AI fala, e essa troca não é
-    # segura entre threads: com duas URLs ou mais, uma thread guardava como «original» o stderr
-    # que a outra tinha posto, e o envelope do ato saía no stderr com o stdout vazio (#2856 linha
-    # 662). A troca feita uma vez aqui, por fora do pool, faz toda thread guardar e devolver o
-    # mesmo destino, e o stdout de verdade volta quando o pool termina.
-    with contextlib.redirect_stdout(sys.stderr), ThreadPoolExecutor(max_workers=4) as ex:
-        colhidos = list(ex.map(_um, urls))
-    return envelope("coletar", trab.slug, coletados=colhidos, total=len(colhidos),
-                    manifesto={"arquivo": str(trab.manifesto)})
+def coletar(
+    urls: list[str],
+    *,
+    imagens: bool = False,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "trabalho": _slug_de(trab),
+        "custodia": True,
+        "urls": list(urls),
+        "imagens": bool(imagens),
+    }
+    return _chamar_servico("POST", "/ato/coletar", payload, base_url=base_url)
 
 
-# ----------------------------------------------------------------------- historico
-def hist(url, *, em, salvar, leitura: dict[str, Any] | None = None,
-         trab: "M.Trabalho") -> dict[str, Any]:
-    """`leitura` é a janela do `--em`: foco, max_chars, offset e integral, como no `ler`."""
-    if salvar:
-        r = historico.salvar(url)
-        linha = trab.grava_linha({"ato": "historico", "url": url, "status": r["status"],
-                                  "arquivo_terceiro": r["arquivo_terceiro"]})
-        return envelope("historico", trab.slug, url=url, **r, manifesto=trab.ref_manifesto(linha))
-    if em:
-        alvo = historico.url_captura(url, em)
-        janela = {"foco": None, "max_chars": 6000, "offset": 0, **(leitura or {})}
-        r = extrator.ler(alvo, trab, render=False, **janela)
-        r["origem"] = "arquivo"
-        # `r` traz a URL que o `ler` pediu, que é a do arquivo. No envelope, `url` é a página
-        # pedida ao ato e `url_arquivo` a do arquivo; antes as duas iam como `url` e o ato caía
-        # com TypeError (#2856 linha 661). A captura que o Wayback serviu está em `url_final`.
-        r["url_arquivo"] = r.pop("url", alvo)
-        return envelope("historico", trab.slug, url=url, em=em, **r)
-    r = historico.capturas(url)
-    linha = trab.grava_linha({"ato": "historico", "url": url, "status": 200,
-                              "resultado": r["total"], **({"nao_achado": True} if not r["total"] else {})})
-    return envelope("historico", trab.slug, url=url, **r, manifesto=trab.ref_manifesto(linha))
+def hist(
+    url: str,
+    *,
+    em: str | None = None,
+    salvar: bool = False,
+    leitura: dict[str, Any] | None = None,
+    custodia: bool = False,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    janela = leitura or {}
+    payload: dict[str, Any] = {
+        "trabalho": _slug_de(trab),
+        "custodia": bool(custodia),
+        "url": url,
+        "em": em,
+        "salvar": bool(salvar),
+        "foco": janela.get("foco"),
+        "max_chars": int(janela.get("max_chars", 6000)),
+        "offset": int(janela.get("offset", 0)),
+        "integral": bool(janela.get("integral", False)),
+        "paginas": janela.get("paginas"),
+    }
+    return _chamar_servico("POST", "/ato/historico", payload, base_url=base_url)
 
 
-# ------------------------------------------------------------------------ manifesto
-def manifesto(trab: "M.Trabalho", *, md: bool = False) -> dict[str, Any]:
-    linhas = trab.linhas()
-    env = envelope("manifesto", trab.slug, linhas=linhas, total=len(linhas),
-                   arquivo=str(trab.manifesto))
-    if md:
-        env["_md"] = render_md(trab.slug, linhas)
+def manifesto(
+    trab: Any = None,
+    *,
+    md: bool = False,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    slug = _slug_de(trab)
+    env = _chamar_servico("POST", "/ato/manifesto", {"trabalho": slug, "md": bool(md)}, base_url=base_url)
+    if md and "_md" not in env:
+        env["_md"] = render_md(slug, env.get("linhas") or [])
     return env
 
 
-def render_md(slug: str, linhas: list[dict[str, Any]]) -> str:
-    """Vista humana. Uma fonte, duas vistas."""
-    out = [f"# Manifesto de pesquisa — trabalho `{slug}`", "", f"{len(linhas)} atos.", ""]
-    for i, ln in enumerate(linhas, 1):
-        alvo = ln.get("url") or ln.get("consulta") or ln.get("identificador") or "—"
-        marca = "∅ não-achado" if ln.get("nao_achado") else ln.get("status", "")
-        n = f"[m:{ln['n']}] " if isinstance(ln.get("n"), int) else ""
-        out.append(f"{i}. {n}`{ln.get('ato')}` {alvo} — {marca}  ({ln.get('ts','')})")
-        if ln.get("sha256"):
-            out.append(f"   sha256 `{ln['sha256'][:16]}…`  bruto `{ln.get('bruto','')}`")
-    return "\n".join(out)
+def exportar(
+    *,
+    rotulo: str | None = None,
+    excluir: list[str] | None = None,
+    trab: Any = None,
+    juntar: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "trabalho": _slug_de(trab),
+        "rotulo": rotulo,
+        "excluir": list(excluir or []),
+        "juntar": juntar,
+    }
+    return _chamar_servico("POST", "/ato/exportar", payload, base_url=base_url)
 
 
-# -------------------------------------------------------------------------- exportar
-def exportar(*, rotulo, excluir, trab: "M.Trabalho", juntar: str | None = None) -> dict[str, Any]:
-    from . import exportar as X
-    try:
-        r = X.juntar(trab, juntar, rotulo, excluir) if juntar else X.exportar(trab, rotulo, excluir)
-    except ValueError as e:
-        from .envelope import UsoInvalido
-        raise UsoInvalido(str(e)) from e
-    ok = r.pop("ok_destino")
-    return envelope("exportar", trab.slug, ok=ok, **r)
+def _ler_texto_relatorio(relatorio: str | Path) -> tuple[str, str]:
+    if str(relatorio) == "-":
+        return sys.stdin.read(), "<stdin>"
+    caminho = Path(relatorio)
+    if not caminho.exists():
+        raise UsoInvalido(f"relatorio-inexistente:{caminho}")
+    return caminho.read_text(encoding="utf-8"), str(caminho)
 
 
-# -------------------------------------------------------------------------- citacoes
-def citacoes(relatorio, *, trab: "M.Trabalho") -> dict[str, Any]:
-    r = C.citacoes(relatorio, trab)
-    origem = "<stdin>" if str(relatorio) == "-" else str(Path(relatorio))
-    return envelope("citacoes", trab.slug, ok=not r["reprovou"], **r,
-                    relatorio=origem)
+def citacoes(
+    relatorio: str | Path,
+    *,
+    trab: Any = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    texto, origem = _ler_texto_relatorio(relatorio)
+    payload = {
+        "trabalho": _slug_de(trab),
+        "texto_relatorio": texto,
+        "relatorio": origem,
+    }
+    return _chamar_servico("POST", "/citacoes", payload, base_url=base_url)
 
 
-# ---------------------------------------------------------------------------- saude
-def saude(*, trab: "M.Trabalho | None" = None) -> dict[str, Any]:
-    """engines_ok/total, latência da sonda, versões, Chromium presente (§4.7)."""
-    import concurrent.futures as cf
-    import time
-
-    engines_ok: list[str] = []
-    engines_total = 0
-    latencia_ms = None
-    causa = None
-    # A saude do servico e o que ele ENTREGA no conjunto curado, nao numa categoria so:
-    # `geral` sozinha vive castigada por anti-bot (google responde, brave/ddg/startpage
-    # nao), entao sondar so ela cravava saudavel=false com o searxng no ar e util. Sonda
-    # todas as categorias e agrega os engines distintos — reflete a capacidade real.
-    ok: set[str] = set()
-    falha: set[str] = set()
-    causas: list[str] = []
-
-    def _sonda(cat: str):
-        return cat, searxng.consultar("platafirma sonda saude", k=1, categoria=cat)
-
-    # Sondas em paralelo: em serie o probe somava a latencia das 4 categorias (~10s),
-    # cada uma esperando engine externo lento. Um healthcheck nao pode custar isso.
-    t0 = time.time()
-    with cf.ThreadPoolExecutor(max_workers=len(searxng.CATEGORIAS)) as ex:
-        futs = {ex.submit(_sonda, c): c for c in searxng.CATEGORIAS}
-        for fut in cf.as_completed(futs):
-            try:
-                _, r = fut.result()
-                ok.update(r["engines_ok"])
-                falha.update(r["engines_falha"])
-            except FalhaFonte as f:
-                causas.append(f"{futs[fut]}:{f.causa}")
-    latencia_ms = int((time.time() - t0) * 1000)
-    engines_ok = sorted(ok)
-    engines_total = len(ok | falha)
-    # `causa` so quando o servico nao entregou NADA em categoria alguma (searxng fora) —
-    # uma categoria isolada capengando por anti-bot nao derruba o juizo de saude.
-    if not ok and causas:
-        causa = "; ".join(causas)
-
-    try:
-        import crawl4ai
-        ver_crawl = getattr(getattr(crawl4ai, "__version__", None), "__version__", None) or "instalado"
-    except Exception:  # noqa: BLE001
-        ver_crawl = None
-    chromium = _tem_chromium_playwright()
-
-    # relatorio: o comando teve sucesso mesmo com o SearXNG fora — a saude esta no corpo
-    # (engines_ok/causa), lida por `sinal`. `saudavel` e o juizo; `ok` e "o probe rodou".
-    # O farol `saudavel` e liveness+utilidade minima ESTAVEL, nao cobertura: o servico
-    # responde (causa None) e ha fontes distintas respondendo acima de um piso baixo. A
-    # contagem de engines oscila com o anti-bot dos buscadores web (`geral`); amarrar o
-    # farol num numero alto o fazia piscar e cravava false com o servico no ar. Piso 3
-    # fica sob o patamar estavel dos engines-ancora (APIs cientificas, cse, mastodon:
-    # ~6), tolera oscilacao/manutencao de fonte isolada e so cai em degradacao real. A
-    # cobertura fina para diagnostico vive em engines_ok/engines_total, nao no farol.
-    return envelope("saude", trab.slug if trab else "-",
-                    saudavel=causa is None and len(engines_ok) >= 3,
-                    engines_ok=engines_ok, engines_total=engines_total,
-                    latencia_ms=latencia_ms, searxng_url=searxng.BASE,
-                    crawl4ai=ver_crawl, chromium=chromium, causa=causa)
-
-
-def _tem_chromium_playwright() -> bool:
-    """O navegador que o `--render` abre de fato, não um chromium qualquer no cache (#2856 linha 556).
-
-    Antes bastava existir `chromium-*` em ~/.cache/ms-playwright; o Playwright do lock pedia o
-    headless shell de outra revisão, e a saúde dizia true com o render quebrado. Agora se abre
-    o headless e se fecha: é a mesma chamada que o crawl4ai faz.
-    """
-    try:
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as p:
-            p.chromium.launch(headless=True).close()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+def saude(*, trab: Any = None, base_url: str | None = None) -> dict[str, Any]:
+    env = _chamar_servico("GET", "/saude", base_url=base_url)
+    if not env:
+        return envelope("saude", _slug_de(trab), ok=False, saudavel=False, causa="servico-pesquisa-indisponivel")
+    return env

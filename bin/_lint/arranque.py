@@ -347,19 +347,6 @@ def _auditar_porta_json(
             )
         ]
 
-    pesq = verbos_pj.get("pesquisar")
-    if isinstance(pesq, Mapping) and pesq.get("modelo", True):
-        apontamentos.append(
-            Apontamento(
-                rel,
-                1,
-                "porta.json expoe verbo 'pesquisar' ao modelo (modelo: true)",
-                "marcar pesquisar com modelo: false e recompilar porta.json",
-                severidade="bloqueante",
-                id="GATILHO_PESQUISAR_EXPOSTO",
-            )
-        )
-
     marcadas_pj = {
         slug
         for slug, cfg in verbos_pj.items()
@@ -443,18 +430,6 @@ def _auditar_porta_yaml_contra_fichas(
     permitidos: frozenset[str],
 ) -> list[Apontamento]:
     apontamentos: list[Apontamento] = []
-    verbos_reg = reg["verbos"]
-    if "pesquisar" in verbos_reg and verbos_reg["pesquisar"].get("modelo", True):
-        apontamentos.append(
-            Apontamento(
-                "registro/porta.yaml",
-                1,
-                "verbo 'pesquisar' esta exposto ao modelo em registro/porta.yaml (modelo: true)",
-                "marcar verbos.pesquisar.modelo: false em registro/porta.yaml",
-                severidade="bloqueante",
-                id="GATILHO_PESQUISAR_EXPOSTO",
-            )
-        )
     marcadas_yaml = registro_porta.sempre_carregadas(reg)
     if marcadas_yaml != _PERMANENTES_PORTA:
         apontamentos.append(

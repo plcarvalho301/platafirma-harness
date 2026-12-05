@@ -743,9 +743,6 @@ def _aplicar_gatilho_verbo_manifesto(
             )
         entrada["descricao"] = texto
         entrada["sempre_carregada"] = bool(info.get("permanente", False))
-    elif slug == "pesquisar":
-        entrada["modelo"] = False
-        entrada["sempre_carregada"] = False
     return entrada
 
 
