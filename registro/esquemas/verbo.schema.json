@@ -18,6 +18,18 @@
       "type": "string",
       "minLength": 1
     },
+    "prazo_de_espera": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*[smh]$"
+    },
+    "tempo_maximo": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*[smh]$"
+    },
+    "teto_de_saida": {
+      "type": "integer",
+      "minimum": 1
+    },
     "ato_padrao": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]*$"
@@ -253,6 +265,37 @@
         },
         "escrita": {
           "type": "boolean"
+        },
+        "modo": {
+          "type": "string",
+          "enum": [
+            "leitura",
+            "escrita"
+          ]
+        },
+        "tipos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "porque": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prazo_de_espera": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*[smh]$"
+        },
+        "tempo_maximo": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*[smh]$"
+        },
+        "teto_de_saida": {
+          "type": "integer",
+          "minimum": 1
         },
         "exige_sessao": {
           "type": "boolean"

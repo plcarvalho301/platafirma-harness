@@ -90,7 +90,7 @@ verbos:
       jobs, acervo e release · atos: existe (leitura, operacao), repo (leitura, operacao),
       commit (leitura, operacao), arranque (leitura, operacao), verbo (leitura, operacao),
       servico (leitura, operacao), skill (leitura, operacao), procedencia (leitura, operacao),
-      superficie (leitura, operacao), front (leitura, operacao), sessao (leitura, operacao),
+      superficie (leitura, operacao), front (leitura, operacao),
       chapeu (leitura, operacao), ferramental (leitura, operacao), pdp (leitura, operacao),
       alcance (leitura, operacao), vocabulario (leitura, operacao)
   dev:
@@ -216,11 +216,12 @@ verbos:
       repositorio)
   seg:
     descricao: >-
-      cuida dos segredos e da linha de base de segurança · use para gerar, checar, rotacionar ou
-      apagar segredo, fixar linha de base, varrer ativo («roda a varredura», «avalia esse risco»),
-      conferir o casco ou o realm e SEMPRE que um segredo for exposto, faltar ou vencer, ou o ato
-      tocar o perímetro de acesso · NÃO dispare para subir stack ou conferir release (use ops) ·
-      atos: oscap, isolacao, ssg, keycloak, openssl, segredo · contrato: interface-de-verbo:seg
+      cuida do perímetro de segurança, segredos e acesso da casa · use para conceder ou revogar acesso
+      («dá acesso», «tira o acesso»), consultar quem alcança o quê («quem pode entrar?»), desligar sujeito,
+      verificar o perímetro (alcance, avaliador de política, sessão órfã, identidades órfãs, casco, isolação
+      e segredos exigidos), gerar ou rotacionar segredo, varrer ativo («roda a varredura», «avalia esse
+      risco») e SEMPRE que um segredo for exposto, faltar ou vencer, ou aparecer conta órfã · NÃO dispare
+      para subir stack ou conferir release e serviços (use ops)
   sessao:
     modelo: false
   tarefas:

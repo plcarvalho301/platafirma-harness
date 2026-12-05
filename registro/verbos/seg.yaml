@@ -1,10 +1,148 @@
 verbo: seg
-resumo: cuida dos segredos e da linha de base de segurança
+resumo: cuida dos segredos, do perímetro e do acesso diário
+prazo_de_espera: 45s
+tempo_maximo: 300s
+teto_de_saida: 51200
 
 operacoes:
+  - nome: verificar
+    ato_catalogo: verificar
+    escrita: false
+    resumo: verifica perímetro (alcance, pdp, sessao-orfa, politica, identidade, casco, isolacao, segredo)
+    uso:
+      - "seg verificar [instancia] <alvo>... [--regua <regua>] [--json]"
+    flags:
+      - flag: "--regua <chave>"
+        resumo: régua explícita (padrão por classe)
+      - flag: "--json"
+        resumo: emite o veredito em JSON
+    exemplo: "seg verificar pdp"
+
+  - nome: ler
+    ato_catalogo: ler
+    escrita: false
+    resumo: lê concessões (ou histórico) de um sujeito ou o vocabulário de acesso
+    uso:
+      - "seg ler concessao <sujeito> [--historico] [--json]"
+      - "seg ler vocabulario [<eixo>] [--json]"
+    flags:
+      - flag: "--historico"
+        resumo: lê o histórico completo de concessões e revogações do sujeito
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    exemplo: "seg ler concessao G48UFN"
+
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista concessões vigentes (ou histórico) ou o vocabulário de acesso
+    uso:
+      - "seg listar concessao [<sujeito>] [--historico] [--json]"
+      - "seg listar vocabulario [<eixo>] [--json]"
+    flags:
+      - flag: "--historico"
+        resumo: lista histórico de atos de concessão e revogação do sujeito
+      - flag: "--json"
+        resumo: emite o resultado em JSON
+    exemplo: "seg listar vocabulario"
+
+  - nome: ensaiar
+    ato_catalogo: escrever
+    escrita: false
+    resumo: simula o desligamento de um sujeito sem alterar estado
+    uso:
+      - "seg ensaiar sujeito <sujeito>"
+    exemplo: "seg ensaiar sujeito G48UFN"
+
+  - nome: decidir
+    modo: leitura
+    tipos: [concessao]
+    porque: avalia decisão do PDP para ação e recursos sem alterar estado
+    escrita: false
+    resumo: avalia se um sujeito pode executar uma ação sobre um ou mais recursos
+    uso:
+      - "seg decidir <acao> <recurso>... [--sujeito <id>] [--papel <p>] [--dominio <d>] [--json]"
+    flags:
+      - flag: "--sujeito <id>"
+        resumo: sujeito (sub UUID ou username); padrão é PF_SUJEITO
+      - flag: "--papel <p>"
+        resumo: papel sobresscrito para simulação no PDP
+      - flag: "--dominio <d>"
+        resumo: domínio do sujeito para simulação
+      - flag: "--dominio-recurso <d>"
+        resumo: domínio do recurso alvo
+      - flag: "--tema <t>"
+        resumo: tema da consulta (padrão '-')
+      - flag: "--habilitacao <g>"
+        resumo: grau de habilitação do sujeito (padrão publico)
+      - flag: "--veto <v>"
+        resumo: veto simulado na decisão
+      - flag: "--sigilo <g>"
+        resumo: grau de sigilo do recurso (padrão publico)
+      - flag: "--json"
+        resumo: emite o veredito em JSON
+    exemplo: "seg decidir sessao_abrir sessao:fabrica"
+
+  - nome: conceder
+    modo: escrita
+    tipos: [concessao]
+    porque: grava ato de concessão ou veto no registro de acesso com fundamento e PF_SUJEITO
+    escrita: true
+    resumo: grava ato de concessão ou veto para um sujeito (autor via PF_SUJEITO)
+    uso:
+      - "seg conceder <sujeito> <eixo> <valor> --fundamento <texto> [--ate <AAAA-MM-DD>] [--veto]"
+    flags:
+      - flag: "--sujeito <id>"
+        resumo: informa o sujeito por opção nomeada
+      - flag: "--eixo <eixo>"
+        resumo: informa o eixo por opção nomeada
+      - flag: "--valor <valor>"
+        resumo: informa o valor do eixo por opção nomeada
+      - flag: "--fundamento <texto>"
+        resumo: justificativa obrigatória (>= 10 caracteres)
+      - flag: "--ate <AAAA-MM-DD>"
+        resumo: data limite de vigência da concessão
+      - flag: "--veto"
+        resumo: grava o ato como veto em vez de concessão
+    exemplo: "seg conceder G48UFN dominio plataforma --fundamento \"cadeira de seguranca\""
+
+  - nome: revogar
+    modo: escrita
+    tipos: [concessao]
+    porque: grava ato de revogação referenciando concessão anterior com fundamento e PF_SUJEITO
+    escrita: true
+    resumo: revoga um ato de concessão pelo UUID (autor via PF_SUJEITO)
+    uso:
+      - "seg revogar <ato-uuid> --fundamento <texto>"
+    flags:
+      - flag: "--fundamento <texto>"
+        resumo: justificativa obrigatória (>= 10 caracteres)
+    exemplo: "seg revogar <ato-uuid> --fundamento \"fim da designacao\""
+
+  - nome: importar
+    modo: escrita
+    tipos: [vocabulario]
+    porque: sincroniza os eixos do PAP (politica.yaml) para o vocabulário de acesso no banco
+    escrita: true
+    resumo: importa o vocabulário de politica.yaml para o registro de concessões
+    uso:
+      - "seg importar [politica]"
+    exemplo: "seg importar politica"
+
+  - nome: desligar
+    modo: escrita
+    tipos: [sujeito]
+    porque: coordena desabilitação no realm, remoção em bancada e exclusão de segredos sem volta
+    escrita: true
+    resumo: executa o desligamento definitivo de um sujeito (para simular use seg ensaiar sujeito)
+    uso:
+      - "seg desligar <sujeito>"
+    exemplo: "seg desligar G48UFN"
+
   - nome: oscap
     ato_catalogo: verificar
     escrita: false
+    tempo_maximo: 600s
     resumo: avalia o casco com OpenSCAP, lista falhas ou repassa argumentos via --
     uso:
       - "seg oscap avaliar <perfil>"
@@ -106,12 +244,20 @@ operacoes:
     exemplo: "seg segredo exigidos"
 
 exemplos:
-  - "seg segredo listar"
-  - "seg segredo exigidos"
+  - "seg verificar pdp"
+  - "seg listar concessao"
 
 variantes:
   segredos: segredo
   kcadm: keycloak
+  historico: listar
+  vocabulario: listar
+  orfaos: verificar
+  politica: verificar
+
+variantes_flag:
+  "--dry-run": "ensaiar"
+  "--ensaio": "ensaiar"
 
 codigos:
   - codigo: segredo-inexistente
@@ -150,11 +296,11 @@ codigos:
     proximo: "seg keycloak --help"
   - codigo: alvo-invalido
     classe_saida: erro
-    atos: [segredo]
+    atos: [segredo, ler, listar, ensaiar]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
-    diagnostico: "O alvo {alvo} foge do formato <stack>/<nome> ou contém '..'."
-    cura: "Informe um alvo relativo no formato <stack>/<nome>."
-    proximo: "seg segredo --help"
+    diagnostico: "O alvo {alvo} foge do formato esperado ou aponta classe fora do alcance."
+    cura: "Informe um alvo válido conforme a sinopse do ato."
+    proximo: "seg --help"
   - codigo: nome-ambiguo
     classe_saida: erro
     atos: [segredo]
@@ -190,6 +336,24 @@ codigos:
     diagnostico: "Falta o perfil explícito ou o datastream derivado para avaliar o casco."
     cura: "Derive o datastream com seg ssg derivar e informe o perfil em seg oscap avaliar."
     proximo: "seg oscap --help"
+  - codigo: flag-por-removida
+    saida: 2
+    atos: [conceder, revogar, importar, desligar]
+    regra: "A opção `--por` foi retirada; o autor é sempre PF_SUJEITO do ambiente."
+    cura: "Remova `--por` e execute com PF_SUJEITO injetado pela porta."
+    proximo: "seg conceder --help"
+  - codigo: forma-obsoleta-decidir
+    saida: 2
+    atos: [decidir]
+    regra: "As opções `--acao`, `--recurso` e `--tipo` foram substituídas por argumentos posicionais."
+    cura: "Passe `<acao>` e `<recurso>` como argumentos posicionais."
+    proximo: "seg decidir --help"
+  - codigo: sem-sujeito
+    saida: 3
+    atos: [conceder, revogar, desligar]
+    regra: "O autor de escrita em seg é sempre PF_SUJEITO do ambiente."
+    cura: "Execute pela porta ou com PF_SUJEITO autenticado no ambiente."
+    proximo: "seg --help"
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa
