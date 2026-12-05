@@ -193,8 +193,11 @@ def _normalizar_args_buscar(args: list[str]) -> tuple[list[str] | None, Recusa |
         limpos.append(arg)
         i += 1
 
-    if particao_pedida and (not limpos or limpos[0] != particao_pedida):
-        limpos = [particao_pedida, *limpos]
+    if particao_pedida:
+        if not limpos or limpos[0] != particao_pedida:
+            limpos = [particao_pedida, *limpos]
+    elif not limpos or limpos[0] not in {"biblioteca", "obra", "casa", "log", "registro"}:
+        limpos = ["biblioteca", *limpos]
     return limpos, None
 
 
