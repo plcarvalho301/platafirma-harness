@@ -271,5 +271,3 @@ operacoes:
 exemplos:
   - "pesquisar consultar \"norma técnica ABNT\" --cat geral --pagina 2"
   - "pesquisar api listar"
-  - "pesquisar publicar-lote --trabalho meu-trabalho"
-  - "pesquisar puxar-lote"
