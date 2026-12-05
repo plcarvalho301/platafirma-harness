@@ -24,12 +24,8 @@ operacoes:
     escrita: true
     resumo: invoca uma ou mais posturas por eixo na sessão
     uso:
-      - "persona trocar <postura>... [--ocorrencia <texto>] [--card <n>] [--chapeu <slug>]"
+      - "persona trocar <postura>... [--chapeu <slug>]"
     flags:
-      - flag: "--ocorrencia <texto>"
-        resumo: registra o motivo da invocação no evento de troca
-      - flag: "--card <n>"
-        resumo: associa o card ao evento de troca
       - flag: "--chapeu <slug>"
         resumo: chapéu de referência na composição
     exemplo: "persona trocar cetico"
