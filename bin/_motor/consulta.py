@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 MAX_ROTULOS = 8
@@ -157,23 +158,105 @@ def consulta(necessidade: str, chapeu: str | None = None, rotulos=None, *,
 
 # --- chapéu -------------------------------------------------------------------------------------
 
-def chapeu_vestido(ambiente=None) -> str | None:
-    """PF_CHAPEU, ou None no fallback do roteador (vazio ou «-»)."""
-    v = ((ambiente if ambiente is not None else os.environ).get("PF_CHAPEU") or "").strip()
+def _normalizar_busca(texto: str) -> str:
+    nfd = unicodedata.normalize("NFD", texto or "")
+    limpo = "".join(c for c in nfd if unicodedata.category(c) != "Mn").casefold()
+    return re.sub(r"\s+", " ", limpo).strip()
+
+
+def _tokens_significativos(texto: str) -> set[str]:
+    base = _normalizar_busca(texto)
+    return {
+        p for p in _PALAVRA.findall(base)
+        if len(p) > 2 and p not in FUNCIONAIS_PT and p not in FUNCIONAIS_EN
+    }
+
+
+def _selecionar_rotulos(brutos, necessidade: str | None = None) -> tuple[str, ...]:
+    vistos: list[str] = []
+    for r in brutos if isinstance(brutos, (list, tuple)) else []:
+        if isinstance(r, str) and r.strip() and r.strip() not in vistos:
+            vistos.append(r.strip())
+    if len(vistos) <= MAX_ROTULOS or not (necessidade or "").strip():
+        return tuple(vistos[:MAX_ROTULOS])
+    nec_norm = _normalizar_busca(necessidade or "")
+    nec_tokens = _tokens_significativos(necessidade or "")
+
+    def _chave(item: tuple[int, str]) -> tuple[int, int, int]:
+        idx, rot = item
+        rot_norm = _normalizar_busca(rot)
+        exato = 0 if (rot_norm and rot_norm in nec_norm) else 1
+        sobreposicao = len(_tokens_significativos(rot) & nec_tokens)
+        return (exato, -sobreposicao, idx)
+
+    ordenados = [rot for _, rot in sorted(enumerate(vistos), key=_chave)]
+    return tuple(ordenados[:MAX_ROTULOS])
+
+
+def _sessao_ativa(ambiente=None) -> str | None:
+    env = ambiente if ambiente is not None else os.environ
+    v = (env.get("PF_SESSAO") or env.get("PF_SESSAO_ID") or "").strip()
     return None if v in ("", "-") else v
 
 
-def rotulos_do_chapeu(cadeira: str | None, chapeu: str | None, raiz=None) -> tuple[str, ...]:
-    """Os primeiros MAX_ROTULOS rótulos do chapéu da cadeira.
+def copia_chapeu_da_sessao(sessao_id: str | None = None, ambiente=None) -> dict | None:
+    """Lê a cópia do chapéu vestido no estado da sessão (`sessao:{<id>}:chapeu`, regra 4596.r24)."""
+    sid = (sessao_id or "").strip() or _sessao_ativa(ambiente)
+    if not sid or sid == "-":
+        return None
+    env = ambiente if ambiente is not None else os.environ
+    try:
+        from cliente_io.sessao_valkey import RepositorioSessaoValkey
 
-    Sem morada publicada, em produção devolve vazio; em teste aceita
-    `raiz` explícita ou `PF_ABERTURA_DIR` explícita no ambiente."""
+        host = env.get("MEM_REDIS_HOST")
+        porta_raw = env.get("MEM_REDIS_PORT")
+        porta = int(porta_raw) if porta_raw else None
+        repo = RepositorioSessaoValkey(host=host, porta=porta)
+        copia = repo.ler_copia_chapeu(sid)
+    except Exception:  # noqa: BLE001 — leitura degradada sem travar a busca
+        return None
+    return copia if isinstance(copia, dict) else None
+
+
+def chapeu_vestido(ambiente=None) -> str | None:
+    """PF_CHAPEU ou cópia do chapéu no estado da sessão; None sem chapéu vestido."""
+    env = ambiente if ambiente is not None else os.environ
+    v = (env.get("PF_CHAPEU") or "").strip()
+    if v not in ("", "-"):
+        return v
+    copia = copia_chapeu_da_sessao(ambiente=env)
+    if copia:
+        slug = str(copia.get("chapeu") or "").strip()
+        if slug and slug != "-":
+            return slug
+    return None
+
+
+def rotulos_do_chapeu(
+    cadeira: str | None,
+    chapeu: str | None,
+    raiz=None,
+    *,
+    sessao_id: str | None = None,
+    necessidade: str | None = None,
+    ambiente=None,
+) -> tuple[str, ...]:
+    """Até MAX_ROTULOS rótulos do chapéu vestido: cópia no estado da sessão (4596.r24) ou legado."""
+    if raiz is None:
+        copia = copia_chapeu_da_sessao(sessao_id=sessao_id, ambiente=ambiente)
+        if copia:
+            slug_copia = str(copia.get("chapeu") or "").strip()
+            if not chapeu or not slug_copia or slug_copia == chapeu:
+                selecionados = _selecionar_rotulos(copia.get("conceitos"), necessidade)
+                if selecionados:
+                    return selecionados
     if not chapeu or not cadeira or cadeira == "-":
         return ()
+    env = ambiente if ambiente is not None else os.environ
     if raiz:
         base = Path(raiz)
     else:
-        morada = os.environ.get("PF_ABERTURA_DIR")
+        morada = env.get("PF_ABERTURA_DIR")
         if not morada:
             return ()
         base = Path(morada) / "current" / "abertura"
@@ -183,8 +266,4 @@ def rotulos_do_chapeu(cadeira: str | None, chapeu: str | None, raiz=None) -> tup
         brutos = tabela.get(cadeira, {}).get(chapeu, [])
     except (OSError, ValueError, AttributeError):
         return ()
-    vistos: list[str] = []
-    for r in brutos if isinstance(brutos, list) else []:
-        if isinstance(r, str) and r.strip() and r.strip() not in vistos:
-            vistos.append(r.strip())
-    return tuple(vistos[:MAX_ROTULOS])
+    return _selecionar_rotulos(brutos, necessidade)

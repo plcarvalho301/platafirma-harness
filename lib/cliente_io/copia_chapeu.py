@@ -158,6 +158,45 @@ def _consultar_rotulo_conceito(
     return rotulo, None
 
 
+def _consultar_mapa_conceitos(
+    *,
+    exe_acervo: Path,
+    restante_s: float,
+) -> dict[str, str] | None:
+    if restante_s <= 0 or not exe_acervo.is_file():
+        return None
+    try:
+        proc = subprocess.run(
+            [str(exe_acervo), "listar", "biblioteca", "conceito", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=restante_s,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        itens = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    if not isinstance(itens, list):
+        return None
+    mapa: dict[str, str] = {}
+    for item in itens:
+        if not isinstance(item, Mapping):
+            continue
+        rotulo = str(item.get("rotulo") or "").strip()
+        if not rotulo:
+            continue
+        for chave_id in ("id", "slug"):
+            ident = str(item.get(chave_id) or "").strip()
+            if ident:
+                mapa[ident] = rotulo
+    return mapa or None
+
+
 def _resolver_rotulos_conceitos(
     conceitos_chaves: list[str], *, bin_acervo: Path | None = None
 ) -> tuple[tuple[str, ...] | None, str | None]:
@@ -165,6 +204,15 @@ def _resolver_rotulos_conceitos(
         return (), None
     exe = _caminho_acervo(bin_acervo)
     deadline = time.monotonic() + _PRAZO_TESAURO_TOTAL_S
+    if len(conceitos_chaves) > 1:
+        mapa = _consultar_mapa_conceitos(exe_acervo=exe, restante_s=deadline - time.monotonic())
+        if mapa and all(ident in mapa for ident in conceitos_chaves):
+            rotulos_lote: list[str] = []
+            for ident in conceitos_chaves:
+                rot = mapa[ident]
+                if rot not in rotulos_lote:
+                    rotulos_lote.append(rot)
+            return tuple(rotulos_lote), None
     rotulos: list[str] = []
     for ident in conceitos_chaves:
         rotulo, erro = _consultar_rotulo_conceito(
