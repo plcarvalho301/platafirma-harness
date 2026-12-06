@@ -116,7 +116,31 @@ RE_FECHO_EMBUTIDO = re.compile(r"^\*{0,2}fecho\*{0,2}\s*:\s*\*{0,2}", re.IGNOREC
 CADEIRAS = (
     "dono", "gestao estrategica", "ia", "engenharia", "arquiteto", "arquitetura", "seguranca",
     "politicas publicas", "produto", "inteligencia", "direito", "dados", "ti",
+    "conhecimento", "busca",
 )
+
+
+def _vocabulario_cadeiras() -> frozenset[str]:
+    """Vocabulário de cadeiras obtido das fichas vigentes, com fallback para CADEIRAS."""
+    termos: set[str] = {"dono"}
+    lib_dir = str(Path(__file__).resolve().parents[2] / "lib")
+    try:
+        if lib_dir not in sys.path:
+            sys.path.insert(0, lib_dir)
+        from cliente_io.nomes_casa import carregar_secao_das_cadeiras  # noqa: PLC0415
+
+        secao = carregar_secao_das_cadeiras()
+        for slug, decl in secao.cadeiras.items():
+            for candidato in (slug, *decl.nomes):
+                norm = _sem_acento(candidato.strip().lower())
+                if norm:
+                    termos.add(norm)
+                    termos.add(norm.replace("-", " "))
+    except (ImportError, OSError, RuntimeError, ValueError):
+        pass
+    if len(termos) <= 1:
+        termos.update(CADEIRAS)
+    return frozenset(termos)
 
 RE_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 RE_ITEM_NUMERADO = re.compile(r"^\s*\d+\.\s+")
@@ -461,6 +485,11 @@ def _t8(ctx: Contexto) -> list[Achado]:
     return [(ctx.alvo, n, f"«{m.group(1)}» no Fora") for n, t in s.linhas if (m := _RE_T8.search(t))]
 
 
+def _re_cadeira() -> re.Pattern[str]:
+    cadeiras = sorted(_vocabulario_cadeiras(), key=len, reverse=True)
+    return re.compile(r"\b(" + "|".join(re.escape(c) for c in cadeiras) + r")\b")
+
+
 _RE_CADEIRA = re.compile(r"\b(" + "|".join(re.escape(c) for c in CADEIRAS) + r")\b")
 
 
@@ -468,10 +497,11 @@ def _t9(ctx: Contexto) -> list[Achado]:
     s = ctx.secoes.get("Aberto")
     if not ctx.aposta or not s:
         return []
+    rx_cadeira = _re_cadeira()
     achados = []
     for n, t in s.nao_vazias():
         low = _sem_acento(t.lower())
-        if "fica aberto de proposito" not in low and not _RE_CADEIRA.search(low):
+        if "fica aberto de proposito" not in low and not rx_cadeira.search(low):
             achados.append((ctx.alvo, n, "linha do Aberto sem cadeira nem «fica aberto de propósito»"))
     return achados
 
@@ -936,6 +966,7 @@ def _fc2_metadados(
 
     sev, cura = _meta_fc(itens_por_id, "FC2")
     exigidos = ("cadeira", "originacao", "executor") if nivel == "story" else ("cadeira", "originacao")
+    cadeiras_validas = _vocabulario_cadeiras()
     apontamentos: list[Apontamento] = []
     for campo in exigidos:
         val = campos.get(campo, "")
@@ -946,7 +977,7 @@ def _fc2_metadados(
                 cura, severidade=sev, id="FC2",
             ))
             continue
-        validos = ORIGINACOES_VALIDAS if campo == "originacao" else CADEIRAS
+        validos = ORIGINACOES_VALIDAS if campo == "originacao" else cadeiras_validas
         if val not in validos:
             apontamentos.append(Apontamento(
                 nome_alvo, num_linha,
