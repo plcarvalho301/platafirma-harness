@@ -20,6 +20,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -373,6 +374,26 @@ def _resolver_geracao(alvo: dict, geracao: str | None) -> tuple[str | None, str]
     return caminho, ""
 
 
+_RE_IDENT_PG = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _identificador_pg(rest: dict, campo: str) -> tuple[str | None, str]:
+    valor = rest.get(campo)
+    if valor is None:
+        return None, ""
+    if not isinstance(valor, str) or not _RE_IDENT_PG.fullmatch(valor):
+        return None, f"{campo} invalido em restauracao: {valor!r}"
+    return valor, ""
+
+
+def _opcoes_postgres(rest: dict) -> tuple[str | None, str | None, str]:
+    database, err = _identificador_pg(rest, "database")
+    if err:
+        return None, None, err
+    schema, err = _identificador_pg(rest, "schema")
+    return (None, None, err) if err else (database, schema, "")
+
+
 def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
     alvos = reg.get("alvos") or {}
     ensaio = "--ensaio" in args
@@ -408,6 +429,10 @@ def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
 
     # 1. Selecionar e conferir a geracao antes de tocar no destino
     if tipo in ("postgres", "mariadb"):
+        database, schema, err_pg = _opcoes_postgres(rest) if tipo == "postgres" else (None, None, "")
+        if err_pg:
+            print(f"infra backup restaurar: {err_pg}", file=sys.stderr)
+            return 1
         caminho, err = _resolver_geracao(alvo, geracao_pedida)
         if not caminho:
             print(f"infra backup restaurar: {err}", file=sys.stderr)
@@ -430,12 +455,15 @@ def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
                 "bytes": tam,
                 "conteiner": ctr,
             }
+            if database:
+                res["database"] = database
             print(json.dumps(res, ensure_ascii=False) if como_json else f"ensaio-ok  {nome}  geracao={res['geracao']} ({_h(tam)}) -> conteiner={ctr}")
             return 0
         # Restaurar
+        db_flag = f"-d {database}" if database else '-d "$POSTGRES_DB"'
         with gzip.open(caminho, "rb") as gz:
             if tipo == "postgres":
-                cmd = ["exec", "-i", ctr, "sh", "-c", 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+                cmd = ["exec", "-i", ctr, "sh", "-c", f'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" {db_flag}']
             else:
                 cmd = ["exec", "-i", ctr, "sh", "-c", 'exec mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"']
             p_rest = _docker_cmd(cmd, stdin_bytes=gz.read())
@@ -445,13 +473,12 @@ def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
             return 1
         # Conferencia pos-restauracao
         if tipo == "postgres":
-            schema = rest.get("schema")
             sql_q = (
                 f"SELECT count(*) FROM information_schema.tables WHERE table_schema = '{schema}'"
                 if schema
                 else "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"
             )
-            p_chk = _docker_cmd(["exec", ctr, "sh", "-c", f'psql -tAc "{sql_q}" -U "$POSTGRES_USER" -d "$POSTGRES_DB"'])
+            p_chk = _docker_cmd(["exec", ctr, "sh", "-c", f'psql -tAc "{sql_q}" -U "$POSTGRES_USER" {db_flag}'])
         else:
             p_chk = _docker_cmd(
                 [
@@ -477,6 +504,8 @@ def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
             "bytes": tam,
             "tabelas": tabelas,
         }
+        if database:
+            res["database"] = database
         print(json.dumps(res, ensure_ascii=False) if como_json else f"restaurado  {nome}  geracao={res['geracao']} ({_h(tam)})  tabelas={tabelas}")
         return 0
 
