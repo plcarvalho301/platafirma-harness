@@ -32,6 +32,22 @@
         "schema": "acervo"
       }
     },
+    "acervo-db": {
+      "o_que": "Postgres do acervo novo (database acervo, schema tesauro)",
+      "cobertura": "cron do claudinho, 03:32 (solicitado à TI) e sob demanda",
+      "diretorio": "/srv/platafirma/casa/dados/backups/acervo",
+      "padrao": "acervo-tesauro-*.sql.gz",
+      "piso_bytes": 4096,
+      "alcance": "aqui",
+      "script": "harness/bin/_acervo/backup_acervo.sh",
+      "restauracao": {
+        "tipo": "postgres",
+        "conteiner": "rag-extractor-pg",
+        "base": "acervo",
+        "schema": "tesauro"
+      },
+      "_nota": "platafirma-harness:bin/_acervo/backup_acervo.sh (#4806). O piso (4 KiB) repete o PISO_BYTES do script para o banco recém-criado com listas e candidatas a raiz."
+    },
     "casa-db": {
       "o_que": "Postgres da ontologia da casa (schemas casa e casa_leitura)",
       "cobertura": "cron do claudinho, 03:35",
