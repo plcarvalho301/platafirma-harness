@@ -863,14 +863,66 @@ def _tabela_migracoes_existe(executor: ExecutorPsql) -> bool:
     return saida.strip() == "t"
 
 
+_RE_IDENT_PG_SEGURO = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+def _criar_base_declarada(executor: ExecutorPsql) -> None:
+    alvo = executor.alvo
+    if not _RE_IDENT_PG_SEGURO.match(alvo.base) or not _RE_IDENT_PG_SEGURO.match(alvo.dono):
+        raise ErroMigracao(
+            DetalheErro(
+                saida=1,
+                codigo="migracao-falhou",
+                recebido=alvo.base,
+                regra=f"Nome de base '{alvo.base}' ou dono '{alvo.dono}' inválido para criação automática.",
+                cura="Revise base e dono-banco na ficha do serviço em bancos.json.",
+                fatos={"banco": alvo.slug, "base": alvo.base},
+            )
+        )
+    exec_admin = ExecutorPsql(
+        docker_bin=executor.docker_bin,
+        alvo=AlvoBanco(slug=alvo.slug, conteiner=alvo.conteiner, dono=alvo.dono, base="postgres"),
+    )
+    sql_criar = f'CREATE DATABASE "{alvo.base}" OWNER "{alvo.dono}";\n'
+    proc = _rodar_psql(exec_admin, sql_criar.encode("utf-8"), transacao_unica=False)
+    if proc.returncode != 0:
+        detalhe = proc.stderr.decode("utf-8", errors="replace").strip()
+        if "already exists" not in detalhe:
+            _falhar_psql(
+                alvo.slug,
+                alvo.base,
+                proc,
+                prefixo_regra=f"Falha ao criar database declarado '{alvo.base}' em '{alvo.conteiner}'",
+                cura="Verifique se o papel dono tem permissão CREATEDB no contêiner.",
+            )
+
+
 def _garantir_tabela_migracoes(executor: ExecutorPsql) -> None:
-    _rodar_psql_interno(
+    proc = _rodar_psql(
         executor,
-        _DDL_SCHEMA_MIGRATIONS + "\n",
+        (_DDL_SCHEMA_MIGRATIONS + "\n").encode("utf-8"),
         transacao_unica=True,
         tuples_only=False,
-        alvo_erro="public.schema_migrations",
     )
+    if proc.returncode != 0:
+        detalhe = proc.stderr.decode("utf-8", errors="replace")
+        if f'database "{executor.alvo.base}" does not exist' in detalhe:
+            _criar_base_declarada(executor)
+            _rodar_psql_interno(
+                executor,
+                _DDL_SCHEMA_MIGRATIONS + "\n",
+                transacao_unica=True,
+                tuples_only=False,
+                alvo_erro="public.schema_migrations",
+            )
+            return
+        _falhar_psql(
+            executor.alvo.slug,
+            "public.schema_migrations",
+            proc,
+            prefixo_regra=f"Falha ao operar public.schema_migrations em '{executor.alvo.slug}'",
+            cura="Confira a saúde do banco e as permissões do papel dono.",
+        )
 
 
 def _ler_registradas(executor: ExecutorPsql) -> dict[str, RegistroMigracao]:
