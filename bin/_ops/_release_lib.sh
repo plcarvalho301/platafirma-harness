@@ -1801,6 +1801,27 @@ print(v.strip() if isinstance(v, str) else "")
   exit 5
 }
 
+_reiniciar_leitor_escritor() {
+  # Política 0007: claudinho, pf-leitor e pf-escritor são contas internas do mesmo sandbox;
+  # os daemons rodam direto de /opt/platafirma/current e reiniciam na promoção pela regra estreita de sudoers.
+  if [ "${PF_RELEASE_LEITOR_ESCRITOR:-1}" != "1" ]; then
+    printf 'leitor-escritor: restart desligado (PF_RELEASE_LEITOR_ESCRITOR=0) — reinicie com: sudo systemctl restart leitor.service escritor.service\n'
+    return 0
+  fi
+  local rc_le=0 out_le=""
+  local -a cmd_sys_le=(sudo -n /usr/bin/systemctl)
+  if [ -n "${PF_SYSTEMCTL_ROOT:-}" ]; then
+    cmd_sys_le=("$PF_SYSTEMCTL_ROOT")
+  fi
+  out_le="$("${cmd_sys_le[@]}" restart leitor.service escritor.service 2>&1)" || rc_le=$?
+  if [ "$rc_le" -ne 0 ]; then
+    printf 'release: erro: falha ao reiniciar leitor.service e escritor.service (exit %s): %s\n' "$rc_le" "$(tail -n 1 <<<"$out_le")" >&2
+    exit 5
+  fi
+  printf 'leitor-escritor: leitor.service e escritor.service reiniciados\n'
+  return 0
+}
+
 reiniciar_porta() {
   # A tela sai antes do restart. O infra desta release agenda a porta para daqui a
   # 5 s: destacar sem adiar podia matar esta chamada antes do exit 0.
@@ -1873,27 +1894,17 @@ reiniciar_porta() {
       fi
     fi
     _reiniciar_coleta_pesquisa "$repo" "$sha" "$atual"
+    if [ "${PROJECAO_ATIVADA:-0}" -eq 1 ]; then
+      _reiniciar_leitor_escritor
+    fi
     return 0
   fi
   if [ "$repo" = "platafirma-leitor-escritor" ]; then
-    # Política 0007: claudinho, pf-leitor e pf-escritor são contas internas do mesmo sandbox;
-    # os daemons rodam direto de /opt/platafirma/current e reiniciam na promoção pela regra estreita de sudoers.
-    if [ "${PF_RELEASE_LEITOR_ESCRITOR:-1}" != "1" ]; then
-      printf 'leitor-escritor: restart desligado (PF_RELEASE_LEITOR_ESCRITOR=0) — reinicie com: sudo systemctl restart leitor.service escritor.service\n'
-      return 0
-    fi
-    local rc_le=0 out_le=""
-    local -a cmd_sys_le=(sudo -n /usr/bin/systemctl)
-    if [ -n "${PF_SYSTEMCTL_ROOT:-}" ]; then
-      cmd_sys_le=("$PF_SYSTEMCTL_ROOT")
-    fi
-    out_le="$("${cmd_sys_le[@]}" restart leitor.service escritor.service 2>&1)" || rc_le=$?
-    if [ "$rc_le" -ne 0 ]; then
-      printf 'release: erro: falha ao reiniciar leitor.service e escritor.service (exit %s): %s\n' "$rc_le" "$(tail -n 1 <<<"$out_le")" >&2
-      exit 5
-    fi
-    printf 'leitor-escritor: leitor.service e escritor.service reiniciados\n'
+    _reiniciar_leitor_escritor
     return 0
+  fi
+  if [ "${PROJECAO_ATIVADA:-0}" -eq 1 ]; then
+    _reiniciar_leitor_escritor
   fi
   # A porta reinicia com a familia em que mora: platafirma-porta, depois da extracao (#4515.t3),
   # ou platafirma-core, enquanto a porta ainda morar nele. Sem o ramo do core, toda promocao
@@ -3999,6 +4010,7 @@ PY
 
 PROJECAO_PENDENTE_DIGEST=""
 PROJECAO_PENDENTE_ARVORE=""
+PROJECAO_ATIVADA=0
 
 _python_compilador_projecoes() {
   local cand
@@ -4061,6 +4073,7 @@ ativar_projecao_release() {
     "$py" -m projecoes.compilador ativar "$PROJECAO_PENDENTE_DIGEST" --raiz "$PROJECOES_DIR" || return $?
   PROJECAO_PENDENTE_DIGEST=""
   PROJECAO_PENDENTE_ARVORE=""
+  PROJECAO_ATIVADA=1
   return 0
 }
 
