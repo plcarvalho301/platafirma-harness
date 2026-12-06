@@ -1,27 +1,43 @@
 #!/usr/bin/env python3
-"""Exporta o schema `acervo` (rag_extractor) para um .xlsx, uma aba por tabela.
+"""Exporta o schema `acervo` (rag_extractor) para .xlsx (padrão) ou diretório de CSVs.
 
 SoT da classificacao continua sendo platafirma-conhecimento/ontologia/acervo/*.jsonl.
 Este arquivo e uma FOTO do SoR (Postgres) para leitura fora da bancada, nao fonte.
 """
+from __future__ import annotations
+
+import argparse
 import csv
 import io
+import os
+import re
 import subprocess
 import sys
 from datetime import date
+from pathlib import Path
+from typing import Iterator
 
-import re
-
-# o mesmo conjunto que o openpyxl recusa (\x00-\x1f menos \t \n \r), declarado aqui para a
-# limpeza nao depender de nome interno da biblioteca
+# O mesmo conjunto que o openpyxl recusa (\x00-\x1f menos \t \n \r), declarado aqui para a
+# limpeza nao depender de nome interno da biblioteca.
 ILLEGAL_CHARACTERS_RE = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")
+
+# Limites estruturais do formato OOXML (.xlsx) — ECMA-376:
+# 1.048.576 linhas por aba (1 cabecalho + 1.048.575 dados) e 32.767 caracteres por celula.
+MAX_LINHAS_EXCEL = 1_048_576
+MAX_DADOS_EXCEL = MAX_LINHAS_EXCEL - 1
+MAX_CHARS_CELULA = 32_767
+SUFIXO_TRUNCADO = "... [truncado]"
+LIMITE_PADRAO_XLSX = 10_000
+AMOSTRA_LARGURA = 200
 
 try:
     from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
-except ImportError:  # so main() precisa; limpa() e testavel sem a biblioteca
+except ImportError:  # so o modo xlsx precisa; limpa() e csv funcionam sem a biblioteca
     Workbook = None
+    WriteOnlyCell = None
 
 CONTAINER = "rag-extractor-pg"
 DB = "rag_extractor"
@@ -31,6 +47,18 @@ OUT = f"/tmp/acervo-{date.today().isoformat()}.xlsx"
 
 HEADER_FILL = PatternFill("solid", fgColor="1F3864") if Workbook else None
 HEADER_FONT = Font(bold=True, color="FFFFFF") if Workbook else None
+HEADER_ALIGN = Alignment(vertical="center") if Workbook else None
+
+
+def _elevar_limite_csv() -> None:
+    """Eleva csv.field_size_limit para ler campos grandes devolvidos pelo psql."""
+    limite = sys.maxsize
+    while True:
+        try:
+            csv.field_size_limit(limite)
+            return
+        except OverflowError:
+            limite //= 10
 
 
 def limpa(valor: str) -> str:
@@ -38,15 +66,18 @@ def limpa(valor: str) -> str:
     return ILLEGAL_CHARACTERS_RE.sub("", valor) if isinstance(valor, str) else valor
 
 
+def limpa_celula(valor: str) -> str:
+    """Limpa caracteres ilegais e aplica o teto OOXML de 32.767 caracteres por celula."""
+    texto = limpa(valor)
+    if isinstance(texto, str) and len(texto) > MAX_CHARS_CELULA:
+        corte = MAX_CHARS_CELULA - len(SUFIXO_TRUNCADO)
+        return texto[:corte] + SUFIXO_TRUNCADO
+    return texto
+
+
 def ler_csv(dados: str) -> list[list[str]]:
     """Lê o CSV devolvido pelo psql sem estourar o limite padrão de 128 KB por campo."""
-    limite = sys.maxsize
-    while True:
-        try:
-            csv.field_size_limit(limite)
-            break
-        except OverflowError:
-            limite //= 10
+    _elevar_limite_csv()
     return list(csv.reader(io.StringIO(dados)))
 
 
@@ -59,13 +90,28 @@ def psql(sql: str) -> str:
     return res.stdout
 
 
-def psql_csv(sql: str) -> str:
-    res = subprocess.run(
-        ["docker", "exec", CONTAINER, "psql", "-U", USER, "-d", DB,
-         "--csv", "-c", sql],
-        capture_output=True, text=True, check=True,
+def stream_psql_csv(sql: str) -> Iterator[list[str]]:
+    """Lê o resultado CSV do psql em streaming linha a linha sem materializar a tabela inteira."""
+    _elevar_limite_csv()
+    proc = subprocess.Popen(
+        ["docker", "exec", CONTAINER, "psql", "-U", USER, "-d", DB, "--csv", "-c", sql],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
-    return res.stdout
+    if proc.stdout is None or proc.stderr is None:
+        raise RuntimeError("acervo extrato: pipe do psql indisponivel")
+    try:
+        yield from csv.reader(proc.stdout)
+    finally:
+        proc.stdout.close()
+        stderr_txt = proc.stderr.read()
+        proc.stderr.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, proc.args, stderr=stderr_txt)
 
 
 def tabelas() -> list[str]:
@@ -74,67 +120,226 @@ def tabelas() -> list[str]:
         f"WHERE table_schema = '{SCHEMA}' AND table_type = 'BASE TABLE' "
         "ORDER BY table_name"
     )
-    return [l for l in psql(sql).splitlines() if l.strip()]
+    return [linha for linha in psql(sql).splitlines() if linha.strip()]
 
 
-def main() -> int:
+def nome_aba_unico(tabela: str, usados: set[str]) -> str:
+    """Garante nome de aba unico dentro do teto de 31 caracteres do Excel."""
+    base = re.sub(r"[:\\/?*\[\]]", "_", tabela)[:31] or "aba"
+    if base not in usados:
+        usados.add(base)
+        return base
+    indice = 2
+    while True:
+        sufixo = f"_{indice}"
+        candidato = f"{base[: 31 - len(sufixo)]}{sufixo}"
+        if candidato not in usados:
+            usados.add(candidato)
+            return candidato
+        indice += 1
+
+
+def _sql_tabela(tabela: str, limite: int | None) -> str:
+    ident = tabela.replace('"', '""')
+    base = f'SELECT * FROM {SCHEMA}."{ident}"'
+    return f"{base} LIMIT {limite + 1}" if limite is not None else base
+
+
+def _coletar_amostra(
+    leitor: Iterator[list[str]], limite: int
+) -> tuple[list[list[str]], bool]:
+    amostra: list[list[str]] = []
+    teto_amostra = min(limite, AMOSTRA_LARGURA)
+    for linha in leitor:
+        if len(amostra) >= limite:
+            return amostra, True
+        amostra.append([limpa_celula(v) for v in linha])
+        if len(amostra) >= teto_amostra:
+            break
+    return amostra, False
+
+
+def _larguras_colunas(cabecalho: list[str], amostra: list[list[str]]) -> list[int]:
+    larguras = [len(str(limpa_celula(v))) for v in cabecalho]
+    for linha in amostra:
+        for idx, valor in enumerate(linha[: len(larguras)]):
+            larguras[idx] = max(larguras[idx], len(str(valor)))
+    return larguras
+
+
+def _celula_cabecalho(ws: object, valor: str) -> WriteOnlyCell:
+    celula = WriteOnlyCell(ws, value=limpa_celula(valor))
+    celula.fill = HEADER_FILL
+    celula.font = HEADER_FONT
+    celula.alignment = HEADER_ALIGN
+    return celula
+
+
+def _escrever_aba_xlsx(
+    wb: Workbook,
+    aba: str,
+    leitor: Iterator[list[str]],
+    limite: int,
+) -> tuple[int, int, bool] | None:
+    cabecalho = next(leitor, None)
+    if not cabecalho:
+        return None
+
+    amostra, truncada = _coletar_amostra(leitor, limite)
+    ws = wb.create_sheet(aba)
+    ws.freeze_panes = "A2"
+    for idx, larg in enumerate(_larguras_colunas(cabecalho, amostra), start=1):
+        ws.column_dimensions[get_column_letter(idx)].width = min(max(larg + 2, 10), 60)
+    ws.append([_celula_cabecalho(ws, v) for v in cabecalho])
+
+    for linha in amostra:
+        ws.append(linha)
+    total = len(amostra)
+
+    if not truncada:
+        for linha in leitor:
+            if total >= limite:
+                truncada = True
+                break
+            ws.append([limpa_celula(v) for v in linha])
+            total += 1
+
+    return total, len(cabecalho), truncada
+
+
+def _adicionar_aba_indice(
+    wb: Workbook,
+    resumo: list[tuple[str, int, int, bool]],
+    limite: int,
+) -> None:
+    ws = wb.create_sheet("_indice")
+    for col, largura in (("A", 32), ("B", 12), ("C", 10), ("D", 12)):
+        ws.column_dimensions[col].width = largura
+    ws.freeze_panes = "A2"
+
+    cab = []
+    for titulo in ("tabela", "linhas", "colunas", "truncada"):
+        c = WriteOnlyCell(ws, value=titulo)
+        c.fill = HEADER_FILL
+        c.font = HEADER_FONT
+        c.alignment = HEADER_ALIGN
+        cab.append(c)
+    ws.append(cab)
+
+    for nome, nlin, ncol, trunc in resumo:
+        ws.append([nome, nlin, ncol, "sim" if trunc else "nao"])
+    ws.append([])
+    ws.append(["Foto do schema acervo (Postgres rag_extractor)."])
+    ws.append(["SoT: platafirma-conhecimento/ontologia/acervo/*.jsonl (git)."])
+    ws.append([f"Extraido em {date.today().isoformat()} (limite por aba: {limite} linhas; use --formato csv para dump completo)."])
+
+    # Move _indice para a primeira posicao do workbook.
+    wb._sheets.insert(0, wb._sheets.pop())
+
+
+def exportar_xlsx(destino: Path, limite: int) -> int:
     if Workbook is None:
         print("acervo extrato: openpyxl ausente neste python", file=sys.stderr)
         return 3
-    wb = Workbook()
-    wb.remove(wb.active)
-    resumo = []
+
+    limite_efetivo = max(1, min(limite, MAX_DADOS_EXCEL))
+    wb = Workbook(write_only=True)
+    usados: set[str] = {"_indice"}
+    resumo: list[tuple[str, int, int, bool]] = []
 
     for tabela in tabelas():
-        dados = psql_csv(f'SELECT * FROM {SCHEMA}."{tabela}"')
-        linhas = ler_csv(dados)
-        if not linhas:
-            continue
+        aba = nome_aba_unico(tabela, usados)
+        info = _escrever_aba_xlsx(
+            wb, aba, stream_psql_csv(_sql_tabela(tabela, limite_efetivo)), limite_efetivo
+        )
+        if info is not None:
+            nlin, ncol, trunc = info
+            resumo.append((tabela, nlin, ncol, trunc))
 
-        # nome de aba: 31 chars, sem os caracteres proibidos do Excel
-        aba = tabela[:31]
-        ws = wb.create_sheet(aba)
+    _adicionar_aba_indice(wb, resumo, limite_efetivo)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(destino))
 
-        # caractere de controle (\x00-\x1f fora de \t\n\r) nao cabe em celula xlsx: openpyxl
-        # estoura IllegalCharacterError e a foto inteira se perde por um corpo de casa.
-        for linha in linhas:
-            ws.append([limpa(v) for v in linha])
-
-        # cabecalho
-        for cell in ws[1]:
-            cell.fill = HEADER_FILL
-            cell.font = HEADER_FONT
-            cell.alignment = Alignment(vertical="center")
-        ws.freeze_panes = "A2"
-        ws.auto_filter.ref = ws.dimensions
-
-        # largura por coluna, com teto para o texto longo (definicao, resumo)
-        for idx, col in enumerate(ws.iter_cols(), start=1):
-            largura = max((len(str(c.value)) for c in col if c.value), default=8)
-            ws.column_dimensions[get_column_letter(idx)].width = min(max(largura + 2, 10), 60)
-
-        resumo.append((tabela, len(linhas) - 1, len(linhas[0])))
-
-    # aba de indice, primeira posicao
-    idx_ws = wb.create_sheet("_indice", 0)
-    idx_ws.append(["tabela", "linhas", "colunas"])
-    for nome, nlin, ncol in resumo:
-        idx_ws.append([nome, nlin, ncol])
-    idx_ws.append([])
-    idx_ws.append(["Foto do schema acervo (Postgres rag_extractor)."])
-    idx_ws.append(["SoT: platafirma-conhecimento/ontologia/acervo/*.jsonl (git)."])
-    idx_ws.append([f"Extraido em {date.today().isoformat()}."])
-    for cell in idx_ws[1]:
-        cell.fill = HEADER_FILL
-        cell.font = HEADER_FONT
-    for col, w in (("A", 22), ("B", 10), ("C", 10)):
-        idx_ws.column_dimensions[col].width = w
-
-    wb.save(OUT)
-    print(OUT)
-    for nome, nlin, ncol in resumo:
-        print(f"  {nome}: {nlin} linhas, {ncol} colunas")
+    print(str(destino))
+    for nome, nlin, ncol, trunc in resumo:
+        marca = " (truncada)" if trunc else ""
+        print(f"  {nome}: {nlin} linhas, {ncol} colunas{marca}")
     return 0
+
+
+def exportar_csv(destino_dir: Path, limite: int | None) -> int:
+    destino_dir.mkdir(parents=True, exist_ok=True)
+    resumo: list[tuple[str, int, int, bool]] = []
+
+    for tabela in tabelas():
+        leitor = stream_psql_csv(_sql_tabela(tabela, limite))
+        cabecalho = next(leitor, None)
+        if not cabecalho:
+            continue
+        arq = destino_dir / f"{tabela}.csv"
+        total = 0
+        trunc = False
+        with arq.open("w", encoding="utf-8", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(cabecalho)
+            for linha in leitor:
+                if limite is not None and total >= limite:
+                    trunc = True
+                    break
+                writer.writerow(linha)
+                total += 1
+        resumo.append((tabela, total, len(cabecalho), trunc))
+
+    indice = destino_dir / "_indice.csv"
+    with indice.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["tabela", "linhas", "colunas", "truncada"])
+        for nome, nlin, ncol, trunc in resumo:
+            writer.writerow([nome, nlin, ncol, "sim" if trunc else "nao"])
+
+    print(str(destino_dir))
+    for nome, nlin, ncol, trunc in resumo:
+        marca = " (truncada)" if trunc else ""
+        print(f"  {nome}: {nlin} linhas, {ncol} colunas{marca}")
+    return 0
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="acervo extrato",
+        description="Exporta foto do schema acervo em .xlsx (write_only com teto OOXML) ou CSVs.",
+    )
+    parser.add_argument(
+        "destino",
+        nargs="?",
+        default=None,
+        help="Caminho de saída (.xlsx ou diretório no formato csv).",
+    )
+    parser.add_argument(
+        "--formato",
+        choices=("xlsx", "csv"),
+        default="xlsx",
+        help="Formato de saída: xlsx (padrão, com teto seguro OOXML) ou csv (sem teto de linhas).",
+    )
+    parser.add_argument(
+        "--limite",
+        type=int,
+        default=None,
+        help=f"Máximo de linhas de dados por tabela (padrão xlsx: {LIMITE_PADRAO_XLSX}, teto OOXML: {MAX_DADOS_EXCEL}).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.formato == "csv":
+        padrao_csv = f"/tmp/acervo-{date.today().isoformat()}-csv"
+        destino = Path(args.destino or padrao_csv)
+        return exportar_csv(destino, args.limite)
+
+    limite = LIMITE_PADRAO_XLSX if args.limite is None else args.limite
+    destino = Path(args.destino or os.environ.get("ACERVO_EXTRATO_OUT") or OUT)
+    return exportar_xlsx(destino, limite)
 
 
 if __name__ == "__main__":
