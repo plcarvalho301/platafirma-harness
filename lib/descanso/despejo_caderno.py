@@ -77,8 +77,11 @@ def _serializar(valor: Any) -> Any:
 
 def _resolver_cadeira(cadeira: str | None, chaves: set[str]) -> str:
     bruto = (cadeira or "").strip()
-    for candidato in (bruto, f"persona:{bruto}"):
-        if candidato and candidato in chaves:
+    if not bruto:
+        raise DespejoRecusado(f"cadeira sem chave no fichário: {cadeira!r}")
+    candidatos = (bruto,) if bruto.startswith("persona:") else (f"persona:{bruto}", bruto)
+    for candidato in candidatos:
+        if candidato in chaves:
             return candidato
     raise DespejoRecusado(f"cadeira sem chave no fichário: {cadeira!r}")
 

@@ -1,3 +1,4 @@
+# componente: componente:descanso
 """As três coletas que o descanso dispara em segundo plano (regra 30 da F4269, #4490).
 
   encerramento  o evento `sessao_encerrada`, desfecho `descanso` (substitui o carimbo mem:<cadeira> da casa velha)
@@ -59,17 +60,15 @@ _CAMPO = {
 
 
 def chave_da_cadeira(cadeira: str, existentes: set[str] | None = None) -> str:
-    """Chave humana da persona no fichário (`<slug>` na casa atual; `persona:busca` para `busca`)."""
+    """Chave humana da persona no fichário (`persona:<slug>`)."""
     limpa = cadeira.strip()
+    pref = limpa if limpa.startswith("persona:") else f"persona:{limpa}"
     if existentes is not None:
-        if limpa in existentes:
-            return limpa
-        pref = f"persona:{limpa}"
         if pref in existentes:
             return pref
-    if limpa == "busca":
-        return "persona:busca"
-    return limpa
+        if limpa in existentes:
+            return limpa
+    return pref if limpa else ""
 
 
 def _bin() -> Path:
