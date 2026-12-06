@@ -42,6 +42,7 @@ operacoes:
       - "acervo ler biblioteca ficha <obra> [--json]"
       - "acervo ler banco <banco>"
       - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
+      - "acervo ler tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
     flags:
       - flag: "--linhas <a-b>"
         resumo: recorta faixa de linhas do texto
@@ -59,6 +60,7 @@ operacoes:
       - "acervo listar <particao> <entidade> [--sobre <t>] [--termo <t>] [--json]"
       - "acervo listar banco"
       - "acervo listar analise [bases|resultados|execucoes] [--receita <r>]"
+      - "acervo listar tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
     flags:
       - flag: "--termo <texto>"
         resumo: filtra itens pelo termo informado
@@ -76,6 +78,7 @@ operacoes:
       - "acervo escrever casa pagina <titulo>"
       - "acervo escrever casa arquivo <caminho>"
       - "acervo escrever biblioteca obra <titulo> [--especie <e>] [--emitido-por <a;b>] [--id-canonico <id>] [--publicacao <p>] [--colecao <c>] [--apply] [--json]"
+      - "acervo escrever tesauro verbete <codigo> --abertura <t> [--vizinho <t>] [--caso <t>] [--secao <p::t::c>...] [--json]"
     exemplo: "acervo escrever casa pagina <titulo>"
 
   - nome: ingerir
@@ -85,6 +88,7 @@ operacoes:
     uso:
       - "acervo ingerir biblioteca <raiz> [--apply]"
       - "acervo ingerir biblioteca ficha (<obra> | --sem-ficha) [--apply]"
+      - "acervo ingerir tesauro candidatos [--fonte <tesauro_velho|indicacoes|ambos>] [--apply] [--json]"
     flags:
       - flag: "--apply"
         resumo: aplica a ingestão (sem ela exibe o plano)
@@ -125,6 +129,7 @@ operacoes:
     resumo: define conceito no tesauro do acervo
     uso:
       - "acervo definir <slug> [<args>...]"
+      - "acervo definir tesauro <papel|lastro|evidencia|rotulo|conceito> <codigo> [<args>...] [--json]"
     exemplo: "acervo definir codigo-de-saida"
 
   - nome: relacionar
@@ -133,6 +138,7 @@ operacoes:
     resumo: liga conceitos ou obras no tesauro do acervo
     uso:
       - "acervo relacionar <origem> <destino> [<args>...]"
+      - "acervo relacionar tesauro <origem> <destino> --tipo <t> [--frase <f>] [--json]"
     exemplo: "acervo relacionar obra <id>"
 
   - nome: desrelacionar
@@ -141,6 +147,7 @@ operacoes:
     resumo: desfaz relação entre conceitos ou obras no tesauro
     uso:
       - "acervo desrelacionar <origem> <destino> [<args>...]"
+      - "acervo desrelacionar tesauro <origem> <destino> --tipo <t> [--json]"
     exemplo: "acervo desrelacionar obra <id>"
 
   - nome: derivar
@@ -247,6 +254,7 @@ operacoes:
     uso:
       - "acervo retirar biblioteca conceito <slug> [--motivo <m>]"
       - "acervo retirar casa revisao <revid> --motivo <m>"
+      - "acervo retirar tesauro <rotulo|papel|lastro|evidencia> <codigo> [<args>...] [--json]"
     exemplo: "acervo retirar biblioteca conceito <slug>"
 
   - nome: restaurar
@@ -264,6 +272,7 @@ operacoes:
     uso:
       - "acervo apagar biblioteca obra <obra> --motivo <m> [--confirmar-derivacoes] [--apply] [--json]"
       - "acervo apagar analise <id>"
+      - "acervo apagar tesauro conceito <codigo> --motivo <m> [--json]"
     flags:
       - flag: "--motivo <texto>"
         resumo: motivo obrigatório gravado em acervo.obra_expurgo
@@ -289,6 +298,7 @@ operacoes:
     resumo: exporta projeções do acervo para o repositório
     uso:
       - "acervo exportar [<args>...]"
+      - "acervo exportar tesauro --saida <pasta> [--formato <vault|json|ambos>] [--incluir-rascunho] [--json]"
     exemplo: "acervo exportar"
 
   - nome: balde
@@ -306,6 +316,7 @@ operacoes:
     uso:
       - "acervo criar [biblioteca] conceito <slug> --rotulo <t> --definicao <t> --natureza <n> --estatuto <e> [--json]"
       - "acervo criar analise <tabela> --arquivo <caminho> [--formato <f>] [--corte <c>] [--modo <m>]"
+      - "acervo criar tesauro <conceito|candidato|rotulo|papel|lastro|evidencia> [<args>...] [--json]"
     exemplo: "acervo criar biblioteca conceito exemplo --rotulo Exemplo --definicao \"...\" --natureza modelo --estatuto doutrinario"
 
   - nome: trocar
@@ -314,6 +325,7 @@ operacoes:
     resumo: atualiza atributos ou rótulos de conceito conferindo a versão
     uso:
       - "acervo trocar [biblioteca] conceito <slug> <versao> --motivo <m> [--json]"
+      - "acervo trocar tesauro conceito <codigo> [<args>...] [--json]"
     exemplo: "acervo trocar biblioteca conceito exemplo <versao> --motivo \"ajuste\""
 
   - nome: renomear
@@ -322,6 +334,7 @@ operacoes:
     resumo: troca o slug de um conceito preservando o anterior como sinônimo
     uso:
       - "acervo renomear [biblioteca] conceito <atual> <novo> --motivo <m> [--json]"
+      - "acervo renomear tesauro conceito <codigo> --preferido <novo> [--lingua <pt>] [--nota-historica <t>] [--json]"
     exemplo: "acervo renomear biblioteca conceito velho novo --motivo \"padronizacao\""
 
   - nome: admitir
@@ -330,6 +343,7 @@ operacoes:
     resumo: admite indicações de conceito pendentes no tesauro
     uso:
       - "acervo admitir [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
+      - "acervo admitir tesauro candidato <id> --conceito <codigo> [--destino <conceito|variante>] [--json]"
     exemplo: "acervo admitir biblioteca indicacao todas --motivo \"curadoria\""
 
   - nome: descartar
@@ -338,6 +352,7 @@ operacoes:
     resumo: descarta indicações de conceito pendentes
     uso:
       - "acervo descartar [biblioteca] indicacao [<lote|todas>] --motivo <m> [--termos <a,b>] [--json]"
+      - "acervo descartar tesauro candidato <id> --justificativa <t> [--json]"
     exemplo: "acervo descartar biblioteca indicacao todas --motivo \"fora de escopo\""
 
   - nome: ensaiar
@@ -346,6 +361,7 @@ operacoes:
     resumo: ensaia operação de escrita do tesauro sem gravar
     uso:
       - "acervo ensaiar <criar|trocar|renomear|admitir|descartar> biblioteca <conceito|indicacao> [<args>...]"
+      - "acervo ensaiar tesauro <ato> [<args>...] [--json]"
     exemplo: "acervo ensaiar criar biblioteca conceito exemplo --rotulo Exemplo"
 
   - nome: despachar
@@ -367,6 +383,7 @@ operacoes:
       - "acervo verificar copia[:balde|banco|indice] [--json]"
       - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
       - "acervo verificar analise <execucao_id> [--reler]"
+      - "acervo verificar tesauro [--area-piloto <slugs>] [--apenas <nomes>] [--json]"
     flags:
       - flag: "--regua <gabarito>"
         resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"

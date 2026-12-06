@@ -703,6 +703,15 @@ forma_velha_retirar() {
   avisa "acervo curar biblioteca $velha" "$nova" "gramatica"
 }
 
+# Partição tesauro: banco novo do tesauro (#4807), sem tocar biblioteca conceito nem exportar legado.
+if [ "${1:-}" = "tesauro" ]; then
+  case "$ATO" in
+    ler|listar|criar|trocar|renomear|escrever|definir|retirar|relacionar|desrelacionar|apagar|admitir|descartar|ingerir|ensaiar|verificar|exportar)
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/tesauro_novo.py" "$ATO" "$@" ;;
+  esac
+fi
+
 case "$ATO" in
   criar)
     if [ "${1:-}" = "analise" ]; then
