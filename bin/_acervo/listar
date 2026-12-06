@@ -918,14 +918,15 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
     if formato_mime:
         filtros_ext.append("lower(fa.tipo) = lower(%s)" % _lit(formato_mime))
 
+    where_ext = ("  where " + " and ".join(filtros_ext)) if filtros_ext else ""
     raw_itens = _psql_json(
         "select coalesce(json_agg(row_to_json(w)), '[]') from ("
         "  select t.*, o2.emitido_por as autores, fa.tipo as formato"
         "  from (%s) t"
         "  join acervo.obra o2 on o2.id = t.id"
         "  left join acervo.ficha_arquivo fa on fa.sha256 = o2.objeto_id"
-        "  where %s%s"
-        ") w;" % (sql.strip().rstrip(";"), " and ".join(filtros_ext), ordem_ext),
+        "%s%s"
+        ") w;" % (sql.strip().rstrip(";"), where_ext, ordem_ext),
         "listar obra"
     )
 
