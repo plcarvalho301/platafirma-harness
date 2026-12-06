@@ -129,10 +129,12 @@ _RODA_PADRAO = roda
 
 
 def _env_tarefas() -> dict[str, str]:
-    """Garante sujeito `ti` nas chamadas ao rastreador (`tarefas listar`/`criar`)."""
+    """Garante cadeira `ti` e sujeito de serviço `automacao:sinal` nas chamadas ao rastreador."""
     env = dict(os.environ)
     if not env.get("PF_CADEIRA", "").strip():
         env["PF_CADEIRA"] = "ti"
+    if not env.get("PF_SUJEITO", "").strip():
+        env["PF_SUJEITO"] = "automacao:sinal"
     return env
 
 
