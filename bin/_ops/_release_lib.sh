@@ -2103,6 +2103,30 @@ PY
   return 0
 }
 
+gate_conferir_eventos_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
+  local repo="$1" sha="$2" atual="$3" arvore porta_dir harness_lib saida rc=0
+  [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-harness" ] || return 0
+  arvore="$PROD_RAIZ/$repo/$sha"
+  if [ "$repo" = "platafirma-porta" ]; then
+    porta_dir="$arvore"
+    harness_lib="$PROD_RAIZ/current/harness/lib"
+    [ -f "$harness_lib/oplog_extracao.py" ] || harness_lib="$AQUI/../lib"
+  else
+    porta_dir="$PROD_RAIZ/current/porta"
+    harness_lib="$arvore/lib"
+  fi
+  [ -d "$porta_dir/porta" ] && [ -f "$harness_lib/oplog_extracao.py" ] || return 0
+  printf 'gate:      conferir contrato eventos da porta vs oplog_extracao na rev %s\n' "${sha:0:7}"
+  saida="$(PYTHONPATH="$harness_lib" python3 "$harness_lib/oplog_extracao.py" --conferir-porta "$porta_dir" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'release: recusa: rev %s reprova no contrato de eventos da porta (oplog_extracao): %s — current segue em %s\n' \
+      "${sha:0:7}" "$saida" "$(curto_ou "$atual" '(nenhum)')" >&2
+    return 4
+  fi
+  printf 'gate:      verde (eventos da porta mapeados em oplog_extracao)\n'
+  return 0
+}
+
 # Estagio 1b da esteira: a MESMA suite que hooks/pre-push
 # mede, no MESMO venv da chave, com o MESMO veredito memoizado por (hash da arvore,
 # chave) — lib/venv.sh: caminho_veredito/ler_veredito/gravar_veredito. Se o push que
@@ -3347,6 +3371,7 @@ cmd_promover() {
     GATE_SUITE_DETALHE=""
     gate_conferir_verbo "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+    gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
     gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }

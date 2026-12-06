@@ -25,6 +25,7 @@ descartada (`oplog.origem_da_linha`). A linha anterior à chave ganha o uuid v5 
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import http.client
 import json
@@ -194,11 +195,16 @@ EVENTOS_FORA_DA_PARTICAO = frozenset(
     {
         "pep_politica_carregada",
         "pep_vocabulario_divergente",
+        "pep_indisponivel",
         "ficha_execucao_escrita",
         "verbo_fora_do_contrato",
+        "recusa_proximo_fora_do_catalogo",
         "recusa_proximo_fora_do_mapa",
         "escolha_chapeu",
         "transicao_processo",
+        "lacuna_remontagem",
+        "retrato_indisponivel",
+        "projecao_porta_reserva",
     }
 )
 # Forma legada gravada por `_emitir_ficha_escrita` entre 25 e 28/11 (#4441/#4480) sem `evento`;
@@ -750,17 +756,139 @@ def linha_do_dia(ext: Extracao, fechada: dict) -> str:
             f"passada={fechada.get('id')}")
 
 
+_PASTAS_PORTA_CONTRATO = ("porta", "trilha")
+_PASTAS_IGNORADAS_CONTRATO = frozenset({"__pycache__", "tests", "testes", ".pytest_cache"})
+_ARGC_CONFERIR_PORTA = 2
+
+
+def _valor_tool_presente(no: ast.AST | None) -> bool:
+    if no is None:
+        return False
+    if isinstance(no, ast.Constant):
+        return no.value not in _VAZIO
+    return True
+
+
+def _str_constante(no: ast.AST | None) -> str | None:
+    if isinstance(no, ast.Constant) and isinstance(no.value, str):
+        return no.value
+    return None
+
+
+def _eventos_em_dict(no: ast.Dict) -> tuple[str, bool] | None:
+    evento: str | None = None
+    tool_no: ast.AST | None = None
+    for chave, valor in zip(no.keys, no.values, strict=True):
+        nome_chave = _str_constante(chave)
+        if nome_chave == "evento":
+            evento = _str_constante(valor)
+        elif nome_chave == "tool":
+            tool_no = valor
+    if not evento:
+        return None
+    return evento, _valor_tool_presente(tool_no)
+
+
+def _eventos_em_call(no: ast.Call) -> tuple[str, bool] | None:
+    evento: str | None = None
+    tool_no: ast.AST | None = None
+    for kw in no.keywords:
+        if kw.arg == "evento":
+            evento = _str_constante(kw.value)
+        elif kw.arg == "tool":
+            tool_no = kw.value
+    if not evento:
+        return None
+    return evento, _valor_tool_presente(tool_no)
+
+
+def _coletar_eventos_arquivo(arquivo: Path, raiz: Path) -> list[tuple[str, int, str, bool]]:
+    try:
+        arvore = ast.parse(arquivo.read_text(encoding="utf-8"), filename=str(arquivo))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return []
+    rel = arquivo.relative_to(raiz).as_posix()
+    achados: list[tuple[str, int, str, bool]] = []
+    for no in ast.walk(arvore):
+        par: tuple[str, bool] | None = None
+        if isinstance(no, ast.Dict):
+            par = _eventos_em_dict(no)
+        elif isinstance(no, ast.Call):
+            par = _eventos_em_call(no)
+        if par is not None:
+            achados.append((rel, getattr(no, "lineno", 1), par[0], par[1]))
+    return achados
+
+
+def coletar_eventos_emitidos_porta(raiz_porta: Path) -> list[tuple[str, int, str, bool]]:
+    """Varre `porta/` e `trilha/` por AST e lista `(arquivo, linha, evento, tem_tool)`."""
+    raiz = Path(raiz_porta)
+    achados: list[tuple[str, int, str, bool]] = []
+    for sub in _PASTAS_PORTA_CONTRATO:
+        base = raiz / sub
+        if not base.is_dir():
+            continue
+        for arq in sorted(base.rglob("*.py")):
+            if any(p in _PASTAS_IGNORADAS_CONTRATO for p in arq.relative_to(base).parts):
+                continue
+            if arq.name.startswith("test_") or arq.name.endswith("_test.py"):
+                continue
+            achados.extend(_coletar_eventos_arquivo(arq, raiz))
+    return achados
+
+
+def _evento_mapeado(evento: str, *, tem_tool: bool) -> bool:
+    amostra: dict[str, object] = {"evento": evento}
+    if tem_tool:
+        amostra["tool"] = "verbo"
+    if fora_da_particao(amostra):
+        return True
+    try:
+        tipo_particao(amostra)
+    except SemTraducao:
+        return False
+    return True
+
+
+def verificar_contrato_eventos_porta(raiz_porta: Path) -> list[tuple[str, int, str]]:
+    """Devolve `(arquivo, linha, evento)` emitidos pela porta sem tradução em `oplog_extracao`."""
+    faltando: list[tuple[str, int, str]] = []
+    for rel, lineno, evento, tem_tool in coletar_eventos_emitidos_porta(raiz_porta):
+        if not _evento_mapeado(evento, tem_tool=tem_tool):
+            faltando.append((rel, lineno, evento))
+    return faltando
+
+
+def _executar_conferir_porta(caminho: str, saida) -> int:
+    raiz = Path(caminho)
+    if not raiz.is_dir():
+        print(f"oplog_extracao: diretório da porta inexistente: {raiz}", file=sys.stderr)
+        return 2
+    faltando = verificar_contrato_eventos_porta(raiz)
+    if faltando:
+        for rel, lineno, evento in faltando:
+            print(f"{rel}:{lineno}: evento '{evento}' sem tradução em oplog_extracao", file=sys.stderr)
+        return 1
+    total = len(coletar_eventos_emitidos_porta(raiz))
+    saida(f"ok: {total} emissões da porta mapeadas em oplog_extracao")
+    return 0
+
+
 USO = """uso: linhagem-ops [--dia AAAA-MM-DD ...] [--seco AAAA-MM-DD ...] [--desde AAAA-MM-DD]
+     linhagem-ops --conferir-porta <dir>
 sem argumento: todo dia fechado desde 15/09/2026 sem passada concluída, um por vez, em ordem.
-  --dia    roda esse dia (de novo, se já tem passada: é idempotente); pode repetir
-  --desde  muda o primeiro dia da busca dos pendentes
-  --seco   não toca a API: lê o dia e imprime só CONTAGEM (valores de `evento`, tipos, tradução faltando,
-           campos inválidos, giros por tool e classe). Leitura mecânica, sem conteúdo.
+  --dia            roda esse dia (de novo, se já tem passada: é idempotente); pode repetir
+  --desde          muda o primeiro dia da busca dos pendentes
+  --seco           não toca a API: lê o dia e imprime só CONTAGEM (valores de `evento`, tipos, tradução faltando,
+                   campos inválidos, giros por tool e classe). Leitura mecânica, sem conteúdo.
+  --conferir-porta valida por AST que todo evento emitido pela porta está mapeado em oplog_extracao
 exit: 0 ok · 1 passada reprovada · 2 uso · 3 API ou banco fora · 4 alarme de integridade ou token recusado · 5 indeterminável"""
 
 
 def main(argv: list[str], api: Api | None = None, hoje: date | None = None, saida=print,
          diretorio_=None, espera=time.sleep) -> int:
+    if len(argv) == _ARGC_CONFERIR_PORTA and argv[0] == "--conferir-porta":
+        return _executar_conferir_porta(argv[1], saida)
     dias, secos, desde = [], [], INICIO
     args = list(argv)
     try:
@@ -813,3 +941,7 @@ def main(argv: list[str], api: Api | None = None, hoje: date | None = None, said
             continue
         saida(linha_do_dia(ext, fechada))
     return pior
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
