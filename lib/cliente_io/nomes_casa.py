@@ -75,6 +75,14 @@ def _lista_valores_ligacao(bruto: Any) -> list[str]:
     return []
 
 
+def _slug_alvo_classe(valor: str, classe_alvo: str) -> str:
+    s = (valor or "").strip()
+    if ":" not in s:
+        return s
+    prefixo, _, resto = s.partition(":")
+    return resto.strip() if prefixo == classe_alvo else ""
+
+
 def _alvos_ligacao(ficha: Mapping[str, Any], tipo: str, *, classe_alvo: str) -> list[str]:
     ligs = ficha.get("ligacoes")
     if not isinstance(ligs, Mapping):
@@ -82,7 +90,7 @@ def _alvos_ligacao(ficha: Mapping[str, Any], tipo: str, *, classe_alvo: str) -> 
     origem = ligs.get("saida") if isinstance(ligs.get("saida"), Mapping) else ligs
     vistos: list[str] = []
     for item in _lista_valores_ligacao(origem.get(tipo)):
-        slug = _slug_de_chave(item, classe_alvo)
+        slug = _slug_alvo_classe(item, classe_alvo)
         if slug and slug not in vistos:
             vistos.append(slug)
     return vistos
@@ -97,7 +105,7 @@ def _alvos_ligacao_chegada(ficha: Mapping[str, Any], tipo: str, *, classe_alvo: 
         return []
     vistos: list[str] = []
     for item in _lista_valores_ligacao(chegada.get(tipo)):
-        slug = _slug_de_chave(item, classe_alvo)
+        slug = _slug_alvo_classe(item, classe_alvo)
         if slug and slug not in vistos:
             vistos.append(slug)
     return vistos
