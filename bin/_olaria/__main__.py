@@ -1210,6 +1210,40 @@ def _executar_escritor_unico(
     return Saida(0, res.primeira_linha() + "\n", "")
 
 
+def _garantir_worktree_casa(env: dict[str, str]) -> None:
+    """Provisiona a worktree fixa de platafirma-casa antes de `casa gravar` (dt-1832)."""
+    if (env.get("PF_CASA_RAIZ") or "").strip():
+        return
+    raiz_lib = Path(__file__).resolve().parents[2] / "lib"
+    if str(raiz_lib) not in sys.path:
+        sys.path.insert(0, str(raiz_lib))
+    try:
+        from dev.bancada import ConfigBancada, ServicoBancada, resolver_raiz_bancada
+        from dev.forge import ConfigForge, Forge
+        from dev.portas import ErroDev, ErroForgeServidor, ForgeIndisponivel
+    except ImportError:
+        return
+    try:
+        raiz = resolver_raiz_bancada(env)
+        if not raiz.exists():
+            return
+        pasta = raiz / "wt" / "platafirma-casa" / "main"
+        if (pasta / ".git").exists():
+            return
+        cadeira = env.get("PF_CADEIRA") or env.get("PF_SUJEITO") or "engenharia"
+        srv = ServicoBancada(
+            ConfigBancada(
+                raiz_bancada=raiz,
+                forge=Forge(ConfigForge(env=env)),
+                cadeira=cadeira,
+                env=env,
+            )
+        )
+        srv.resolver_bancada("platafirma-casa", None)
+    except (ErroDev, ErroForgeServidor, ForgeIndisponivel, OSError):
+        return
+
+
 def _gravar_casa_via_escritor(
     args: list[str], *, pedido: str, como_json: bool, env: dict[str, str]
 ) -> Saida:
@@ -1228,6 +1262,7 @@ def _gravar_casa_via_escritor(
         )
         texto = json.dumps({"erros": [d], "total": 1}, ensure_ascii=False, indent=2) + "\n" if como_json else sd.linha_de_erro(d) + "\n"
         return Saida(sd.FORA, texto)
+    _garantir_worktree_casa(env)
     return _executar_escritor_unico(ativo, "casa", argv_escritor, stdin_bytes, env)
 
 
