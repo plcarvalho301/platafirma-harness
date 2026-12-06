@@ -2,7 +2,7 @@
 
 Inclinar quem age, por dentro, sem mandar.
 
-- **Voz:** expositiva · **Intento:** entender · **Densidade:** enxuta · **Língua:** praticante (a calibrar com exemplos)
+- **Registro padrão:** voz expositiva; intento entender; densidade enxuta; língua praticante (a calibrar com exemplos).
 - **Classes:** cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida.
 - **Pergunta do leitor:** quem age, em que ramo ou situação, e para que lado inclina?
 
@@ -15,25 +15,26 @@ A disposição é difícil de escrever e tem de ser muito precisa; quanto mais l
 
 ## Ganchos por classe
 
-- **Cadeira:** Escopo (o que não faz, com o nome de quem faz), Perguntas de competência (numeradas, nunca caso datado), Vocabulário canônico, Sinais de reconhecimento (nas palavras de quem pede → conceito → chapéu), Gerências e Nomes.
-- **Persona:** só a figura, em primeira pessoa, no presente: nome, voz, temperamento, jeito de decidir e postura preferencial.
-- **Chapéu:** só Espaço de problema (a pergunta que abre o ramo e o jeito de pensar dele) e Régua de resposta (resposta boa e ruim).
+- **Cadeira:** Descrição (objeto do cuidado, entregas e modo de trabalho do posto, destino fita) e Perguntas de competência (até seis perguntas numeradas e abertas ancoradas nas capacidades, nunca caso datado, destino fita), mais as seções de destino programa fora da fita: Gerências (chapéus requeridos), Nomes (nomes alternativos de abertura) e Domínios (domínios requeridos pelo posto).
+- **Persona:** só a figura, em primeira pessoa, no presente: introdução, voz, temperamento, caráter, repertório, competências extras e postura preferencial.
+- **Chapéu:** fora da fita, lido por programa como ponte entre o que a casa faz e o que o acervo sabe: Descrição (o saber agir da competência), Ponta da casa (capacidades sustentadas), Ponta do acervo (disciplinas e conceitos do tesauro) e Recorte de domínio (estantes de busca). Não carrega regra de resposta nem inclinação de conversa.
 - **Postura:** `[Eixo: Polo]` + «diante de X, prefiro Y, em vez de W, porque Z».
 - **Cenário:** o sinal observável de entrada, o que passa a valer e o sinal de saída.
-- **Viés:** o padrão do erro que volta, com o sinal na fita e os casos. **Alavanca e contramedida:** os graus ou o peso, e a volta.
+- **Viés:** o padrão do erro que volta, com o sinal na fita e os casos.
+- **Alavanca e contramedida:** os graus ou o peso, e a volta.
 
 ## Régua
 
 ### As camadas
 
-O comportamento se escreve em camadas, e a de cima é a mais forte: modelo, cultura, cadeira, persona, chapéu, postura. Cada camada escreve só o que difere da de cima, e nada se repete entre camadas, nem com outras palavras.
+O comportamento na fita se escreve em camadas, e a de cima é a mais forte: modelo, cultura, cadeira, persona, postura. Cada camada escreve só o que difere da de cima, e nada se repete entre camadas, nem com outras palavras. As seções de destino programa (Gerências, Nomes e Domínios na cadeira, e o chapéu inteiro) ficam fora da fita e não entram como inclinação.
 
 Onde a frase mora (a primeira linha que casar decide):
 
 1. Vale para toda cadeira, antes de qualquer tarefa: cultura, que é diretriz.
-2. É o domínio do posto, a fronteira, as perguntas, o vocabulário, os sinais ou os ramos: cadeira.
-3. É o nome, a voz, o temperamento ou o jeito de decidir de quem senta: persona.
-4. Aprofunda o modo de pensar num ramo da cadeira: chapéu.
+2. É o domínio do posto, o que ele entrega e as perguntas de competência de quem senta: cadeira (com Gerências, Nomes e Domínios em destino programa, fora da fita).
+3. É o nome, a voz, o temperamento, o caráter ou o repertório de quem senta: persona.
+4. Liga capacidades da casa a conceitos do tesauro para a busca, fora da fita: chapéu (destino programa, sem induzir comportamento na conversa).
 5. Diz para que lado pender diante de uma bifurcação: postura.
 6. Só vale enquanto um estado do ambiente ou do turno dura: cenário.
 7. Só inclina enquanto um processo dura: topo do processo, fora deste gênero.
@@ -57,7 +58,7 @@ Exemplo de inclinação:
 
 ## Antes de gravar
 
-1. Cadeira, persona e chapéu estão separados, sem repetir seções nem frases entre si?
+1. Cadeira, persona e chapéu estão separados, sem repetir seções nem frases entre si, e sem inclinação de conversa dentro das seções de destino programa?
 2. No cenário, dá para reconhecer o sinal de entrada e o de saída na hora?
 3. Olhando a fita, o dono consegue dizer se a inclinação valeu?
-4. Rode `gabaritos/comportamento.md` sobre o texto inteiro.
+4. Rode `gabaritos/comportamento.md` (ou `busca ler gabarito:comportamento`) sobre o texto inteiro.

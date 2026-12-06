@@ -67,7 +67,7 @@ A resposta e o que é preciso para usá-la.
 
 A ideia com o mecanismo, o exemplo e o limite.
 
-- **Fica:** o mecanismo, de modo que o leitor preveja o caso que o texto não contou; o exemplo concreto da casa em cada ponto difícil; o contraexemplo quando o limite é o difícil; a razão de ser assim.
+- **Fica:** o mecanismo, de modo que o leitor preveja o caso que o texto não contou; o exemplo concreto em cada ponto difícil (caso real da casa nos documentos internos e caso do campo no verbete de conceito, que nunca cita a casa); o contraexemplo quando o limite é o difícil; a razão de ser assim.
 - **Sai:** a citação no meio da frase quando tirar a referência não muda o que ela afirma; a crônica de como se chegou aqui.
 
 ### Exaustiva
@@ -102,7 +102,7 @@ Quem lê trabalha na casa, mas não é do ofício do texto.
 
 Quem lê é do ofício.
 
-- **O termo do ofício e o da casa entram sem explicação.**
+- **O termo do ofício entra sem explicação** (e o da casa também, nos documentos internos; no verbete de conceito, nada da casa entra).
 - **Sem didática:** o mecanismo direto, o caso de borda e a decisão que surpreende.
 
 ### Máquina
