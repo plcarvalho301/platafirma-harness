@@ -1,28 +1,28 @@
 # Card
 
-Como se escreve o gênero `trabalho`: o corpo do épico, da feature e da story, os itens do
-inventário da feature e o comentário. O inventário são as três listas ligadas à feature
-no rastreador: peças, regras de negócio e produtos documentais. O que entra em cada seção
-está na régua dela, na classe do card (`busca ler shape:epico`, `shape:feature` ou
-`shape:comentario`), e `tarefas modelo` serve o mesmo (inclusive para story e task, onde
-o Aceite diz só condições de entrega de negócio em linguagem comum, sem comando, script
-nem resultado de máquina). Leia a régua antes de escrever. Aqui fica só o que ela não
-diz, e quando os dois brigam vale a classe.
+Como se escrevem o corpo do épico, da feature e da story e os itens do inventário, no
+gênero proposta (`generos/proposta.md`), e o comentário, que não tem gênero. O inventário
+são as três listas ligadas à feature no rastreador: peças, regras de negócio e produtos
+documentais. O que entra em cada seção está na régua dela, na classe do card (`busca ler
+shape:epico`, `shape:feature` ou `shape:comentario`), e `tarefas modelo` serve o mesmo
+(inclusive para story e task, onde o Aceite diz só condições de entrega de negócio em
+linguagem comum, sem comando, script nem resultado de máquina). Leia a régua antes de
+escrever. Aqui fica só o que ela não diz, e quando os dois brigam vale a classe.
 
 O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga o card
 quando trava num termo que não conhece ou num mecanismo que não é dele. Quem constrói lê
 o inventário e precisa de exatidão. O corpo se escreve para o dono, e o inventário, para
 quem constrói.
 
-## A função de cada seção
+## Seções com a régua de outro gênero
 
-- **Propor:** Problema, Resultado, Features, Serve a, Solução, Uso, Fora, Apetite e
-  Risco aceito.
-- **Conferir:** Medida, Sai quando e a linha Confere do requisito.
-- **Obrigar:** Regra de negócio.
-- **Contestar:** Caso, Tamanho e Porque do buraco.
-- **Relatar:** Descartado e Dita em, na decisão.
-- **O núcleo e a voz, pela redação abaixo:** a peça e as outras linhas do comentário.
+O corpo segue a proposta. Três tipos de seção pegam emprestada a régua de outro gênero:
+
+- **A que obriga** (Regra de negócio): a régua da regra, em `generos/diretriz.md`.
+- **A que confere** (Medida, Sai quando e a linha Confere do requisito): a régua dos
+  itens, em `generos/verificacao.md`.
+- **A que contesta** (Caso, Tamanho e Porque do buraco): a régua da falha, em
+  `generos/revisao.md`.
 
 ## Em todo o card
 
@@ -129,8 +129,8 @@ peça («a leitura em fatias», «a conferência da entrega») é regra dela.
 A regra guarda quatro partes separadas, e cada uma tem um leitor.
 
 - **A frase** diz a regra, e não um caso: o que a casa passa a fazer, guardar ou
-  proibir, numa oração que o dono valida lendo só ela, pela régua de
-  `funcoes/obrigar.md`. Teste: mudar a frase muda o que a casa faz, guarda ou cita? Se
+  proibir, numa oração que o dono valida lendo só ela, pela régua da regra em
+  `generos/diretriz.md`. Teste: mudar a frase muda o que a casa faz, guarda ou cita? Se
   só muda o jeito de a máquina chegar ao mesmo resultado, é mecanismo.
 - **O porquê** diz o motivo numa oração, sem repetir a frase com outras palavras. É
   dele que quem constrói tira o caso vizinho.
