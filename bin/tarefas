@@ -2467,7 +2467,7 @@ insumo_ler() {
     .corpo,
     "",
     "edições (\(.edicoes | length)):",
-    (.edicoes[] | "  v\(.versao) · \(.autor // "anônimo") · \(.criado_em) · \(.titulo)")'
+    (.edicoes[] | "  v\(.versao) · \(.autor // "anônimo") · \(.carimbo) · \(.titulo)")'
 }
 
 insumo_integrar() {
