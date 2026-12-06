@@ -377,9 +377,13 @@ def derivar_moldes_documento(
     moldes: dict[str, str] = {}
     for shape in shapes:
         slug = str(shape.get("slug") or "").strip()
-        if not slug or slug in reservadas or slug in _CLASSES_CATALOGO_BANCO:
+        if not slug or slug in reservadas:
             continue
-        molde = _molde_de_shape(shape, slug)
+        molde = (
+            _extrair_molde_secao(shape.get("referencia"), slug)
+            if slug in _CLASSES_CATALOGO_BANCO
+            else _molde_de_shape(shape, slug)
+        )
         if molde is not None:
             moldes[slug] = molde
     return dict(sorted(moldes.items()))
@@ -394,9 +398,13 @@ def derivar_moradas_casa(
     moldes_git: dict[str, str | dict[str, str]] = {}
     for shape in shapes:
         slug = str(shape.get("slug") or "").strip()
-        if not slug or slug in reservadas or slug in _CLASSES_CATALOGO_BANCO:
+        if not slug or slug in reservadas:
             continue
-        entrada = _moldes_git_de_shape(shape, slug)
+        entrada: str | dict[str, str] | None = (
+            _extrair_molde_secao(shape.get("referencia"), slug)
+            if slug in _CLASSES_CATALOGO_BANCO
+            else _moldes_git_de_shape(shape, slug)
+        )
         if entrada is not None:
             moldes_git[slug] = entrada
     moldes_git.setdefault("shape", _MOLDE_REFERENCIA_DE_CLASSE)

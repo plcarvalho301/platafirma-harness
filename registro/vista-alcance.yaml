@@ -50,6 +50,7 @@ casa:
       cultura: instancias/cultura/<slug>.md
       delegacao: referencias/instancias/delegacao/<slug>.md
       design-system: referencias/instancias/design-system/<slug>.md
+      dicionario: referencias/instancias/dicionario/<slug>.md
       distribuicao: referencias/instancias/distribuicao/<slug>.md
       esteira: referencias/instancias/esteira/<slug>.md
       evento: referencias/instancias/evento/<slug>.md
