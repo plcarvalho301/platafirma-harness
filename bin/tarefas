@@ -436,7 +436,7 @@ _MANTER_FILHAS_TERMINAIS=0
 _FUNIL_TERMOS=""
 JQ_FUNIL='
 def card_id: if ((.item // null) | type) == "number" then .item else .id end;
-def ehcard: type == "object" and has("titulo") and ((card_id | type) == "number");
+def ehcard: type == "object" and has("titulo") and (has("vira") | not) and ((card_id | type) == "number");
 def temestado: has("estado") or has("estado_fase") or has("estado_mostrado") or has("estado_derivado");
 def terminal($t; $ids):
   . as $o
@@ -451,12 +451,15 @@ def podar($t; $ids):
        elif type == "object" then with_entries(if ((.value | type) == "object") and (.value | fora($t; $ids)) then .value = null else . end)
        else . end);
 def sem_inventario: if type == "object" then del(.inventario) else . end;
+def sem_insumos: if type == "object" then del(.insumos) else . end;
 def sem_filhas($mf): if $mf == 1 and type == "object" then del(.filhas) else . end;
 def podar_card($t; $ids; $mf):
   (if type == "object" then (.inventario // null) else null end) as $inv
+  | (if type == "object" and has("insumos") then .insumos else null end) as $ins
   | (if $mf == 1 and type == "object" and has("filhas") then .filhas else null end) as $fl
-  | sem_inventario | sem_filhas($mf) | podar($t; $ids)
+  | sem_inventario | sem_insumos | sem_filhas($mf) | podar($t; $ids)
   | (if $inv != null then .inventario = $inv else . end)
+  | (if $ins != null then .insumos = $ins else . end)
   | (if $fl != null then .filhas = $fl else . end);
 def recontar:
   (if type == "object" and has("itens") and has("total") and ((.itens | type) == "array") then .total = (.itens | length) else . end)
@@ -515,7 +518,7 @@ _funil_podar() {
   # Card citado sem estado na resposta: confere pelo detalhe dele.
   local sem_estado
   sem_estado=$(printf '%s' "$corpo" | jq -r --argjson mf "$mf" "$JQ_FUNIL"'
-    [sem_inventario | sem_filhas($mf) | .. | objects | select(ehcard and ((((.item // null) | type) == "number") or (temestado | not))) | (.chave // (card_id | tostring)) + "\t" + (card_id | tostring)] | unique | .[]' 2>/dev/null || true)
+    [sem_inventario | sem_insumos | sem_filhas($mf) | .. | objects | select(ehcard and ((((.item // null) | type) == "number") or (temestado | not))) | (.chave // (card_id | tostring)) + "\t" + (card_id | tostring)] | unique | .[]' 2>/dev/null || true)
   local ref_c id_c
   while IFS=$'\t' read -r ref_c id_c; do
     [ -n "$ref_c" ] || continue
