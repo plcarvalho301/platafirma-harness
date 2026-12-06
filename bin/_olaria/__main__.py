@@ -661,8 +661,8 @@ def _checar_gates_de_uso(ato: str, args: list, *, prog: str, como_json: bool, en
         ruim = next(t for t in [ato, *args] if t.lower() in VARIANTES_DESTRUICAO)
         return sd.erro_de_uso(
             "termo-de-destruicao", "ato", ruim,
-            "O verbo casa não tem `retirar`: palavra de destruição não executa e leva à leitura do objeto, nunca a `apagar`.",
-            "Leia o objeto antes de decidir; tirar a ficha de vez é `apagar`, escrita que não volta e que vai ao dono antes do ato.",
+            "Palavra de destruição não executa e leva à leitura do objeto, nunca a `apagar` ou `retirar`.",
+            "Leia o objeto antes de decidir; tirar a ficha de vez é `apagar` e remover documento órfão é `retirar`.",
             _proximo_para_destruicao(args),
             como_json=como_json,
         )
@@ -1244,6 +1244,23 @@ def _garantir_worktree_casa(env: dict[str, str]) -> None:
         return
 
 
+def _preparar_retirar_escritor(
+    args: list[str], *, pedido: str, como_json: bool
+) -> list[str]:
+    pos, documento = _separar_flags_gravar_casa(args)
+    classe, chave, versao = _alvo_gravar_casa(pos, args)
+    argv_escritor = ["retirar", classe, chave]
+    if versao:
+        argv_escritor.append(versao)
+    if documento:
+        argv_escritor.extend(["--documento", documento])
+    if pedido:
+        argv_escritor.extend(["--pedido", pedido])
+    if como_json:
+        argv_escritor.append("--json")
+    return argv_escritor
+
+
 def _gravar_casa_via_escritor(
     args: list[str], *, pedido: str, como_json: bool, env: dict[str, str]
 ) -> Saida:
@@ -1264,6 +1281,28 @@ def _gravar_casa_via_escritor(
         return Saida(sd.FORA, texto)
     _garantir_worktree_casa(env)
     return _executar_escritor_unico(ativo, "casa", argv_escritor, stdin_bytes, env)
+
+
+def _retirar_casa_via_escritor(
+    args: list[str], *, pedido: str, como_json: bool, env: dict[str, str]
+) -> Saida:
+    import json
+
+    argv_escritor = _preparar_retirar_escritor(args, pedido=pedido, como_json=como_json)
+    ativo = _carregar_escritor_ativo("casa", env)
+    if ativo is None:
+        d = sd.erro_6(
+            "dependencia-indisponivel",
+            "casa retirar",
+            "escritor",
+            "`casa retirar` opera exclusivamente pelo escritor único; sem remoção direta em disco nem fallback HTTP.",
+            "Habilite o escritor único para `casa` e repita a chamada.",
+            "casa retirar --help",
+        )
+        texto = json.dumps({"erros": [d], "total": 1}, ensure_ascii=False, indent=2) + "\n" if como_json else sd.linha_de_erro(d) + "\n"
+        return Saida(sd.FORA, texto)
+    _garantir_worktree_casa(env)
+    return _executar_escritor_unico(ativo, "casa", argv_escritor, b"", env)
 
 
 def _tentar_via_escritor(
@@ -1390,7 +1429,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
     gate = _checar_gates_de_uso(ato, args, prog=prog, como_json=como_json, env=env)
     if gate is not None:
         return gate
-    todos_atos = ATOS_LEITURA | ATOS_ESCRITA | ({"gravar"} if prog == "casa" else set())
+    todos_atos = ATOS_LEITURA | ATOS_ESCRITA | ({"gravar", "retirar"} if prog == "casa" else set())
     if ato not in todos_atos:
         if prog == "casa":
             rec = construir_recusa_ato("casa", ato)
@@ -1409,7 +1448,7 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
         aviso_var = f"aviso: forma canônica casa {canonico}"
     try:
         pedido = ""
-        if ato in ATOS_ESCRITA or (prog == "casa" and ato == "gravar"):
+        if ato in ATOS_ESCRITA or (prog == "casa" and ato in ("gravar", "retirar")):
             args, pedido = _extrair_pedido(args, ato)
         elif "--pedido" in args or "--fornada" in args:
             flag = "--pedido" if "--pedido" in args else "--fornada"
@@ -1417,6 +1456,8 @@ def executar(argv: list, env: dict | None = None, *, prog: str | None = None) ->
                       proximo=f"casa {ato} --help")
         if prog == "casa" and ato == "gravar":
             return _gravar_casa_via_escritor(args, pedido=pedido, como_json=como_json, env=env)
+        if prog == "casa" and ato == "retirar":
+            return _retirar_casa_via_escritor(args, pedido=pedido, como_json=como_json, env=env)
         if ato in ("criar", "trocar", "ensaiar"):
             via_escritor = _tentar_via_escritor(
                 ato, args, verbo=prog, pedido=pedido, como_json=como_json, env=env

@@ -24,6 +24,7 @@ casa:
     morada: git
     formas_suportadas:
     - gravar
+    - retirar
     moldes:
       ajuste: instancias/ajuste/<dono>/<slug>.md
       alavanca: instancias/alavanca/<slug>.md

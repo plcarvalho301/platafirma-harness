@@ -72,6 +72,21 @@ operacoes:
         resumo: devolve o recibo estruturado em JSON
     exemplo: "casa gravar parecer parecer:2026-12-05-exemplo"
 
+  - nome: retirar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: remove documento golden ou referência órfão de platafirma-casa pela chave canônica da classe via escritor único
+    uso:
+      - "casa retirar <classe> <chave> [<versao>] [--documento golden|referencia] [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--documento golden|referencia"
+        resumo: escolhe qual documento remover quando a shape declara ambos os moldes
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da remoção
+      - flag: "--json"
+        resumo: devolve o recibo estruturado em JSON
+    exemplo: "casa retirar verbo verbo:memoria"
+
   - nome: recompor
     ato_catalogo: apagar
     escrita: true
