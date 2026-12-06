@@ -65,13 +65,15 @@ CAMPOS_TASK = [
 
 # no épico, que e diretriz, as cinco secoes sao exigidas na saida de captada, e ele nao passa
 # por lapidacao: nao ha forma de épico.
-# Na feature (molde da Olaria, fornada 01a1e62c), a API exige Problema, Serve a, Sai quando, Fora,
-# Apetite na saida de captada e Solução na saida de em-lapidacao; Peças, Regras e Produtos
-# documentais vão ao inventário, por `tarefas inventario`.
+# Na feature (molde da Olaria, fornada 01a241e5), a ordem do molde é Problema, Serve a, Solução,
+# Uso (opcional), Fora, Sai quando, Apetite; a API exige Problema, Serve a, Fora, Sai quando e
+# Apetite na aposta e Solução após captada; Peças, Regras e Produtos documentais vão ao inventário.
 ROTULOS_APOSTA = ["Diagnóstico", "Rumo", "Princípios", "Estado futuro", "Fora"]
 ROTULOS_FORMA: list[str] = []
 ROTULOS_FEATURE_APOSTA = ["Problema", "Serve a", "Fora", "Sai quando", "Apetite"]
 ROTULOS_FEATURE_FORMA = ["Solução"]
+ROTULOS_FEATURE_ORDEM = ["Problema", "Serve a", "Solução", "Uso", "Fora", "Sai quando", "Apetite"]
+ROTULOS_FEATURE_OPCIONAIS = frozenset({"Uso"})
 ROTULOS_INVENTARIO = ("Peças", "Regras", "Produtos documentais")
 ESTADOS_SO_APOSTA = {"captada"}
 RE_INVENTARIO = re.compile(
@@ -92,7 +94,7 @@ ROTULOS_TWO_PAGER = [
 ROTULOS_DE_FONTE = ["Base", "Fontes"]
 
 # Retrocompatibilidade de import: quem lia as listas por nivel
-CAMPOS_FEATURE = [f"{r}:" for r in ROTULOS_FEATURE_APOSTA + ROTULOS_FEATURE_FORMA]
+CAMPOS_FEATURE = [f"{r}:" for r in ROTULOS_FEATURE_ORDEM if r not in ROTULOS_FEATURE_OPCIONAIS]
 CAMPOS_EPIC = [f"{r}:" for r in ROTULOS_APOSTA + ROTULOS_FORMA]
 
 # limiares da lista (L1 e L2; palpite que firma com a F1, #3407) e do L3
@@ -873,27 +875,32 @@ def _fc1_secoes(
         return []
     sev, cura = _meta_fc(itens_por_id, "FC1")
     if nivel == "story":
-        esperados = [c.rstrip(":") for c in CAMPOS_STORY]
+        ordem = [c.rstrip(":") for c in CAMPOS_STORY]
+        obrigatorios = set(ordem)
     elif nivel == "task":
-        esperados = [c.rstrip(":") for c in CAMPOS_TASK]
+        ordem = [c.rstrip(":") for c in CAMPOS_TASK]
+        obrigatorios = set(ordem)
     elif nivel == "feature":
         so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
-        esperados = list(ROTULOS_FEATURE_APOSTA) if so_aposta else list(ROTULOS_FEATURE_APOSTA + ROTULOS_FEATURE_FORMA)
+        ordem = list(ROTULOS_FEATURE_ORDEM)
+        obrigatorios = set(ROTULOS_FEATURE_APOSTA) if so_aposta else set(ROTULOS_FEATURE_APOSTA + ROTULOS_FEATURE_FORMA)
     else:
         so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
-        esperados = list(ROTULOS_APOSTA) if so_aposta else list(ROTULOS_APOSTA + ROTULOS_FORMA)
+        ordem = list(ROTULOS_APOSTA) if so_aposta else list(ROTULOS_APOSTA + ROTULOS_FORMA)
+        obrigatorios = set(ordem)
 
     linhas = conteudo.splitlines()
     apontamentos: list[Apontamento] = []
     ultima_linha = 0
-    for rotulo in esperados:
+    for rotulo in ordem:
         pos = _linha_rotulo(linhas, rotulo)
         if pos is None:
-            apontamentos.append(Apontamento(
-                nome_alvo, 1,
-                f"FC1 secao obrigatoria '{rotulo}' ausente no corpo de {nivel}",
-                cura, severidade=sev, id="FC1",
-            ))
+            if rotulo in obrigatorios:
+                apontamentos.append(Apontamento(
+                    nome_alvo, 1,
+                    f"FC1 secao obrigatoria '{rotulo}' ausente no corpo de {nivel}",
+                    cura, severidade=sev, id="FC1",
+                ))
         elif pos < ultima_linha:
             apontamentos.append(Apontamento(
                 nome_alvo, pos,
