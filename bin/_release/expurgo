@@ -89,10 +89,16 @@ def _carregar_terceiros_olaria():
     caminho = Path(__file__).resolve().parents[2] / "lib" / "terceiros_olaria.py"
     if not caminho.is_file():
         caminho = _harness_raiz() / "lib" / "terceiros_olaria.py"
+    if not caminho.is_file():
+        return None
+    lib_dir = str(caminho.parent)
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
     spec = importlib.util.spec_from_file_location("terceiros_olaria", caminho)
     if spec is None or spec.loader is None:
         return None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
     return mod
 
