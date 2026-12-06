@@ -1006,12 +1006,12 @@ def _texto_da_medida(m: dict) -> str:
 #
 # Depois da coleta de saude e do arquivo de sinal, a passada grava a serie dos quatro eixos do host. O registro de cadencia
 # (as fichas de instrumento, lidas pelo leitor unico) diz o que vence neste minuto. Cada eixo vencido e lido UMA vez, pelo ato
-# `infra medir <eixo> --json`, e o total do host e a parte de cada stack e servico saem dessa mesma leitura (dono,
+# `ops ler telemetria <eixo> --json`, e o total do host e a parte de cada stack e servico saem dessa mesma leitura (dono,
 # 21/10/2026: uma coleta so por evento). O JSON vira o evento da ficha (bin/_metrica/eventos.py), entra na fila local e a
 # fila sai pela rota de escrita; com o banco mudo ela guarda, e a passada seguinte repoe (R8). A morte por limite vem do
-# detector, fora da cadencia, com cursor. A passada chama a porta uma vez, por `infra medir rede`, porque a juncao do R13
+# detector, fora da cadencia, com cursor. A passada chama a porta uma vez, por `ops ler telemetria rede`, porque a juncao do R13
 # depende disso. Erro da passada de eventos vai a stderr e NUNCA muda o exit do sinal: a unit aceita 0 e 1.
-# ambiente: SINAL_INFRA[=bin/infra] · SINAL_DETECTOR[=bin/_infra/detector-morte] ·
+# ambiente: SINAL_OPS[=bin/ops] · SINAL_DETECTOR[=bin/_infra/detector-morte] ·
 #   SINAL_EVENTOS_URL[=http://127.0.0.1:8111] · SINAL_EVENTOS_TIMEOUT[=10] · SINAL_INSTANCIA[=nome do host]
 ATO_TIMEOUT_S = 45
 DETECTOR_TIMEOUT_S = 40
@@ -1044,9 +1044,9 @@ def _rodar_com_teto(comando: list[str], timeout: float) -> subprocess.CompletedP
 
 
 def ler_eixo(eixo: str, janela_s: int) -> dict:
-    """O JSON do eixo, o retorno de `infra medir <eixo> --json`. Ato que nao respondeu (timeout, exit fora de 0 e 5, saida
+    """O JSON do eixo, o retorno de `ops ler telemetria <eixo> --json`. Ato que nao respondeu (timeout, exit fora de 0 e 5, saida
     que nao e o JSON do eixo) vira `nao_consegui_olhar` com a causa: nunca zero e nunca minuto calado."""
-    comando = [_binario_irmao("SINAL_INFRA", "infra"), "medir", eixo, "--json"]
+    comando = [_binario_irmao("SINAL_OPS", "ops"), "ler", "telemetria", eixo, "--json"]
     if eixo == "ram":
         comando += ["--janela", str(janela_s), "--sem-mortes"]  # quem olha as mortes na passada e o detector-morte
     try:
