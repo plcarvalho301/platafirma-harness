@@ -56,7 +56,7 @@ Enquanto as classes não apontam os gêneros novos, entre pela tabela:
 
 ## O modelo
 
-- **Gênero:** o propósito do texto inteiro e o que ele entrega, na ordem. Há dezoito, um arquivo cada em `generos/`.
+- **Gênero:** o propósito do texto inteiro e o que ele entrega, na ordem. Há dezenove, um arquivo cada em `generos/`.
 - **Voz:** como a frase se monta. Cada gênero tem uma só, e ninguém declara voz por seção: narrativa, descritiva, expositiva, argumentativa ou impositiva, um arquivo cada em `vozes/`.
 - **Registro:** três alavancas, o intento (o que o leitor quer do texto), a densidade e a língua. O gênero traz o padrão das três, e quem pediu o texto troca qualquer uma sem trocar o gênero.
 - **Deixa de ambiente:** a marca do texto que o leitor não pediu, mas que estava ali quando ele agiu. Ele se escreve para ser percebido, e `ambiente.md` vence o registro.
