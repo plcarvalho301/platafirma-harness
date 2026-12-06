@@ -262,18 +262,13 @@ def resolver_obra_id(obra: str, headers: dict, retiradas: bool = False, timeout=
     if "/" in obra:
         sys.stderr.write(f"curar: '{obra}': títulos com barra não são aceitos na URL; passe o uuid (consulte com `acervo ler biblioteca ficha \"{obra[:30]}\"`)\n")
         sys.exit(2)
-    ordem_qs = ("?retiradas=true", "") if retiradas else ("", "?retiradas=true")
-    resp = None
-    for qs in ordem_qs:
-        url = f"{BASE}/acervo/obras/{urllib.parse.quote(obra, safe='')}/situacao{qs}"
-        try:
-            resp = requests.get(url, headers=headers, timeout=timeout)
-        except requests.exceptions.RequestException as e:
-            falha_indeterminavel(e)
-        if resp.status_code >= 500:
-            falha_indeterminavel(resp)
-        if resp.status_code == 200:
-            break
+    url = f"{BASE}/acervo/obras/{urllib.parse.quote(obra, safe='')}/situacao"
+    try:
+        resp = requests.get(url, headers=headers, timeout=timeout)
+    except requests.exceptions.RequestException as e:
+        falha_indeterminavel(e)
+    if resp.status_code >= 500:
+        falha_indeterminavel(resp)
     if resp is None or resp.status_code != 200:
         falha_problem(resp)
     data = resp.json()
@@ -338,6 +333,10 @@ def formatar_situacao(payload: dict) -> str:
         f"  Impressão       : {imp}",
         f"  Objeto          : {obj}",
     ]
+    if payload.get("reparo_em"):
+        linhas.append(f"  Em reparo desde : {payload.get('reparo_em')}")
+        linhas.append(f"  Reparo até      : {payload.get('reparo_ate') or '-'}")
+        linhas.append(f"  Motivo do reparo: {payload.get('reparo_motivo') or '-'}")
     if payload.get("servida_inteira"):
         linhas.append(f"  arquivo: acervo ler biblioteca arquivo {oid}")
     if payload.get("impressao_id") and degrau == "ancorado":
@@ -346,22 +345,16 @@ def formatar_situacao(payload: dict) -> str:
 
 
 def acao_situacao(obra: str, como_json: bool, headers: dict) -> int:
-    # `?retiradas=true` carrega SÓ o catálogo das retiradas (servidor): obra viva vira 404.
-    # Primeiro o catálogo vivo; retirada só no 404, como segunda leitura.
     if not _UUID_RE.match(obra) and "/" in obra:
         sys.stderr.write(f"curar: '{obra}': títulos com barra não são aceitos na URL; passe o uuid (consulte com `acervo ler biblioteca ficha \"{obra[:30]}\"`)\n")
         sys.exit(2)
-    base_url = f"{BASE}/acervo/obras/{urllib.parse.quote(obra, safe='')}/situacao"
-    resp = None
-    for qs in ("", "?retiradas=true"):
-        try:
-            resp = requests.get(base_url + qs, headers=headers)
-        except requests.exceptions.RequestException as e:
-            falha_indeterminavel(e)
-        if resp.status_code >= 500:
-            falha_indeterminavel(resp)
-        if resp.status_code != 404:
-            break
+    url = f"{BASE}/acervo/obras/{urllib.parse.quote(obra, safe='')}/situacao"
+    try:
+        resp = requests.get(url, headers=headers)
+    except requests.exceptions.RequestException as e:
+        falha_indeterminavel(e)
+    if resp.status_code >= 500:
+        falha_indeterminavel(resp)
     if resp.status_code != 200:
         falha_problem(resp)
     data = resp.json()
@@ -372,180 +365,100 @@ def acao_situacao(obra: str, como_json: bool, headers: dict) -> int:
     return 0
 
 
-def _motivo_de_retirada(ato: str, motivo: str | None) -> str | None:
-    """O motivo de retirar ou restaurar: texto não vazio, ou recusa com a cura.
-    Vale no plano e no --apply: quem lê o plano já vê o motivo que vai ficar com a obra."""
+def _motivo_escrito(ato: str, motivo: str | None) -> str | None:
+    """O motivo de reparar ou apagar obra: texto não vazio, ou recusa com a cura."""
     if motivo and motivo.strip():
         return motivo.strip()
     sys.stderr.write(
-        f"curar: erro: --{ato} exige --motivo \"<por que>\" (fica com a obra, com o autor e a data)\n"
-        f"  cura: repita com --motivo, por exemplo: curar --{ato} <obra> --motivo \"substituída pela versão em Markdown\"\n"
+        f"curar: erro: --{ato} exige --motivo \"<por que>\"\n"
+        f"  cura: repita com --motivo, por exemplo: acervo {ato} biblioteca obra <obra> --motivo \"motivo objetivo\"\n"
     )
     return None
 
 
-def acao_expurgar(obra: str, autor: str, motivo: str, aplicar: bool, como_json: bool, headers: dict) -> int:
-    obra_id = resolver_obra_id(obra, headers, retiradas=False)
-    url_obra = f"{BASE}/acervo/obras/{obra_id}"
-    try:
-        resp_obra = requests.get(url_obra, headers=headers)
-    except requests.exceptions.RequestException as e:
-        falha_indeterminavel(e)
-    if resp_obra.status_code >= 500:
-        falha_indeterminavel(resp_obra)
-    if resp_obra.status_code != 200:
-        falha_problem(resp_obra)
-    obra_dados = resp_obra.json()
-    titulo = obra_dados.get("titulo") or "-"
-    retirada_em_atual = obra_dados.get("retirada_em")
-
-    servindo = [i.get("id") for i in (obra_dados.get("impressoes") or []) if i.get("estado") == "servindo"]
-
+def acao_reparar(obra: str, autor: str, motivo: str, dias: int, aplicar: bool, como_json: bool, headers: dict) -> int:
+    """`acervo reparar biblioteca obra <obra> --motivo "..." [--dias 1-7] [--apply]`: estado temporário
+    `em_reparo` com teto de 7 dias para obra quebrada. Saída só por `acervo promover` ou `acervo apagar`."""
+    if dias < 1 or dias > 7:
+        sys.stderr.write(f"curar: erro: --dias deve ser inteiro de 1 a 7 (veio {dias})\n")
+        return 2
+    obra_id = resolver_obra_id(obra, headers)
     if not aplicar:
-        # o plano nomeia o que sai de serviço — catálogo, impressão e índice
+        url_obra = f"{BASE}/acervo/obras/{obra_id}"
+        try:
+            resp_obra = requests.get(url_obra, headers=headers)
+        except requests.exceptions.RequestException as e:
+            falha_indeterminavel(e)
+        if resp_obra.status_code >= 500:
+            falha_indeterminavel(resp_obra)
+        if resp_obra.status_code != 200:
+            falha_problem(resp_obra)
+        obra_dados = resp_obra.json()
+        titulo = obra_dados.get("titulo") or "-"
+        servindo = [i.get("id") for i in (obra_dados.get("impressoes") or []) if i.get("estado") == "servindo"]
         plano = {
             "modo": "plano",
-            "ato": "retirar",
+            "ato": "reparar",
             "obra_id": obra_id,
             "titulo": titulo,
-            "antes": {
-                "retirada": retirada_em_atual is not None,
-                "retirada_em": retirada_em_atual,
-            },
-            "depois": {
-                "retirada": True,
-                "retirada_em": "now()",
-            },
-            "muda": {
-                "catalogo": "fica, marcado retirado (retirada_em); nenhuma linha se apaga",
-                "impressao": {"aposenta": servindo},
-                "indice": "o do motor que serve a obra sai (volta por nova indexação)",
-            },
-            "volta": f"acervo restaurar biblioteca obra {obra_id}",
-            "export": "sai de ontologia/acervo/obra.jsonl",
-            "autor": autor,
+            "dias": dias,
             "motivo": motivo,
+            "autor": autor,
+            "muda": {
+                "catalogo": f"entra em reparo temporário (prazo de {dias} dia(s), teto 7)",
+                "impressao": {"aposenta": servindo},
+                "indice": "o índice servindo sai do motor",
+            },
+            "saida": f"acervo promover biblioteca obra {obra_id} --impressao <id> ou acervo apagar biblioteca obra {obra_id} --motivo \"...\" --apply",
         }
         if como_json:
             print(json.dumps(plano, indent=2, ensure_ascii=False))
         else:
-            print(f"Plano: retirar a obra {obra_id} ({titulo}), com volta")
+            print(f"Plano: colocar obra {obra_id} ({titulo}) em reparo por {dias} dia(s)")
             print(f"  motivo   : {motivo}")
-            if retirada_em_atual is not None:
-                print(f"  catálogo : já retirada em {retirada_em_atual} (idempotente: só limpa o que ficou servindo)")
-            else:
-                print("  catálogo : fica, marcada retirada (retirada_em: None -> now()); nenhuma linha se apaga")
             print(f"  impressão: {', '.join(servindo) + ' aposenta' if servindo else 'nenhuma servindo'}")
-            print("  índice   : o do motor que serve a obra sai (volta por nova indexação)")
-            print("  export   : sai de ontologia/acervo/obra.jsonl")
-            print(f"  volta    : acervo restaurar biblioteca obra {obra_id}")
+            print("  índice   : sai do motor")
+            print("  saída    : nova impressão via `acervo promover` ou expurgo definitivo via `acervo apagar`")
             print("  (plano seco — repita com --apply para gravar)")
         return 0
 
-    resultado = _chamar("POST", f"{BASE}/acervo/obras/{obra_id}/retirada", headers,
-                        {"autor": autor, "motivo": motivo})
-
-    repo_conh = _repo_conhecimento()
-    export = _exportar(repo_conh or "")
+    resultado = _chamar("POST", f"{BASE}/acervo/obras/{obra_id}/reparo", headers,
+                        {"autor": autor, "motivo": motivo, "dias": dias})
     if como_json:
-        print(json.dumps({
-            "modo": "aplicado",
-            "ato": "retirar",
-            "retirada": True,
-            "obra_id": obra_id,
-            "titulo": titulo,
-            "autor": autor,
-            "motivo": motivo,
-            **(resultado or {}),
-            "export": export,
-        }, indent=2, ensure_ascii=False))
+        print(json.dumps({"modo": "aplicado", "ato": "reparar", **(resultado or {})}, indent=2, ensure_ascii=False))
     else:
         r = resultado or {}
-        print(f"Obra {obra_id} retirada ({titulo}): {len(r.get('impressoes_aposentadas') or [])} impressão(ões) "
-              f"aposentada(s), {len(r.get('indices_aposentados') or [])} índice(s) fora do motor.")
-        _imprimir_export(export)
+        print(f"Obra {obra_id} em reparo até {r.get('reparo_ate')} ({r.get('titulo')}).")
+        print(f"  impressões aposentadas: {len(r.get('impressoes_aposentadas') or [])} · "
+              f"índices removidos: {len(r.get('indices_aposentados') or [])}")
     return 0
 
 
-def acao_restaurar(obra: str, autor: str, motivo: str, aplicar: bool, como_json: bool, headers: dict) -> int:
-    obra_id = resolver_obra_id(obra, headers, retiradas=True)
-    url_obra = f"{BASE}/acervo/obras/{obra_id}"
-    try:
-        resp_obra = requests.get(url_obra, headers=headers)
-    except requests.exceptions.RequestException as e:
-        falha_indeterminavel(e)
-    if resp_obra.status_code >= 500:
-        falha_indeterminavel(resp_obra)
-    if resp_obra.status_code != 200:
-        falha_problem(resp_obra)
-    obra_dados = resp_obra.json()
-    titulo = obra_dados.get("titulo") or "-"
-    retirada_em_atual = obra_dados.get("retirada_em")
-
-    if not aplicar:
-        plano = {
-            "modo": "plano",
-            "ato": "restaurar",
-            "obra_id": obra_id,
-            "titulo": titulo,
-            "antes": {
-                "retirada": retirada_em_atual is not None,
-                "retirada_em": retirada_em_atual,
-            },
-            "depois": {
-                "retirada": False,
-                "retirada_em": None,
-            },
-            "muda": {
-                "catalogo": "volta ao serviço (retirada_em -> nulo)",
-                "impressao": "não volta sozinha: a aposentada fica; o texto volta por acervo espelhar|promover",
-                "indice": "não volta sozinho: volta por motor indexar sobre a impressão servindo",
-            },
-            "export": "entra em ontologia/acervo/obra.jsonl",
-            "autor": autor,
-            "motivo": motivo,
-        }
-        if como_json:
-            print(json.dumps(plano, indent=2, ensure_ascii=False))
-        else:
-            print(f"Plano: restaurar a obra {obra_id} ({titulo})")
-            print(f"  motivo   : {motivo}")
-            if retirada_em_atual is None:
-                print("  catálogo : obra já estava em serviço (retirada_em é nulo)")
-            else:
-                print(f"  catálogo : volta ao serviço (retirada_em: {retirada_em_atual} -> None)")
-            print("  impressão: não volta sozinha; o texto volta por acervo espelhar|promover biblioteca obra")
-            print("  índice   : não volta sozinho; volta por motor indexar sobre a impressão servindo")
-            print("  export   : entra em ontologia/acervo/obra.jsonl")
-            print("  (plano seco — repita com --apply para gravar)")
-        return 0
-
-    data = _chamar("POST", f"{BASE}/acervo/obras/{obra_id}/restauracao", headers,
-                   {"autor": autor, "motivo": motivo})
-
-    repo_conh = _repo_conhecimento()
-    export = _exportar(repo_conh or "")
-    if como_json:
-        print(json.dumps({
-            "modo": "aplicado",
-            "ato": "restaurar",
-            **data,
-            "export": export,
-        }, indent=2, ensure_ascii=False))
-    else:
-        print(f"Obra {obra_id} restaurada ({titulo}).")
-        _imprimir_export(export)
-    return 0
-
-
-def acao_apagar(obra: str, autor: str, aplicar: bool, como_json: bool, headers: dict) -> int:
-    """`curar --apagar <obra> [--apply]`: tira do acervo, sem volta, a obra já retirada (
-    #3191). Sai o catálogo (com impressões, seções, trechos e ligações), os índices do motor e, no
-    balde, o arquivo e os espelhos. Sem --apply, o plano. Exit 1 se algum objeto do balde não saiu."""
-    obra_id = resolver_obra_id(obra, headers, retiradas=True)
+def acao_apagar(
+    obra: str,
+    autor: str,
+    motivo: str | None,
+    aplicar: bool,
+    confirmar_derivacoes: bool,
+    como_json: bool,
+    headers: dict,
+) -> int:
+    """`acervo apagar biblioteca obra <obra> --motivo "..." [--confirmar-derivacoes] [--apply]`: expurgo direto
+    e definitivo (sem estado de retirada prévia), com auditoria imutável em `acervo.obra_expurgo`."""
+    if aplicar:
+        motivo = _motivo_escrito("apagar", motivo)
+        if motivo is None:
+            return 2
+    obra_id = resolver_obra_id(obra, headers)
     url = f"{BASE}/acervo/obras/{obra_id}/apagar"
+    payload = {
+        "autor": autor,
+        "motivo": motivo,
+        "aplicar": aplicar,
+        "confirmar_derivacoes": confirmar_derivacoes,
+    }
     try:
-        resp = requests.post(url, json={"autor": autor, "aplicar": aplicar}, headers=headers)
+        resp = requests.post(url, json=payload, headers=headers)
     except requests.exceptions.RequestException as e:
         falha_indeterminavel(e)
     if resp.status_code >= 500:
@@ -559,17 +472,24 @@ def acao_apagar(obra: str, autor: str, aplicar: bool, como_json: bool, headers: 
         return 1 if balde.get("falhas") else 0
     if data.get("modo") == "plano":
         print(f"Plano: apagar a obra {data['obra_id']} ({data.get('titulo')}), SEM VOLTA")
+        if motivo:
+            print(f"  motivo  : {motivo}")
         print(f"  catálogo: {data['impressoes']} impressão(ões), {data['ligacoes_conceito']} ligação(ões) a "
               f"conceito, {data['ligacoes_frente']} a frente, {data['itens_lote_reextracao']} item(ns) de lote "
               f"de reextração, {data['itens_lote_ingestao']} de lote de ingestão")
         print(f"  ponteiros de fora: {data['obras_fichadas_nela']} obra(s) fichada(s) nela, "
               f"{data['derivacoes']} derivação(ões), {data['lastros_de_aresta']} lastro(s) de aresta")
+        derivs = data.get("derivacoes_origem") or []
+        if derivs:
+            lista_d = ", ".join(f"{d['titulo']} ({d['obra_id'][:8]})" for d in derivs)
+            print(f"  derivações dependentes ({len(derivs)}, exige --confirmar-derivacoes): {lista_d}")
         mantido = " (fica: outra obra o usa)" if data.get("objeto_compartilhado") else ""
         print(f"  balde: arquivo {data.get('objeto') or '-'}{mantido}, {data['espelhos']} espelho(s)")
-        print("  (plano seco — repita com --apply para apagar)")
+        print("  (plano seco — repita com --motivo \"...\" --apply para apagar)")
         return 0
-    print(f"Obra {data['obra_id']} apagada: catálogo, {len(data.get('indices_apagados') or [])} índice(s) "
-          f"no motor, {len(balde.get('apagados') or [])} objeto(s) no balde {balde.get('bucket')}")
+    print(f"Obra {data['obra_id']} apagada: catálogo, auditoria em acervo.obra_expurgo, "
+          f"{len(data.get('indices_apagados') or [])} índice(s) no motor, "
+          f"{len(balde.get('apagados') or [])} objeto(s) no balde {balde.get('bucket')}")
     if balde.get("mantidos"):
         print(f"  ficaram no balde (outra obra usa): {', '.join(balde['mantidos'])}")
     if balde.get("ausentes"):
@@ -1856,8 +1776,8 @@ def acao_reclassificar(args, autor: str, como_json: bool, headers: dict) -> int:
         selecao["colecao"] = args.de_colecao
     elif args.sem_dominio:
         selecao["sem_dominio"] = True
-    elif args.expurgadas:
-        selecao["retiradas"] = True
+    elif args.em_reparo:
+        selecao["em_reparo"] = True
     else:
         sys.stderr.write("curar: erro: reclassificação exige seleção (--obras, --de-dominio, etc.) ou --obra\n")
         sys.exit(2)
@@ -2982,11 +2902,15 @@ def main(argv=None):
     parser.add_argument("--reclassificar", action="store_true", default=False)
     parser.add_argument("--situacao", default=None)
     # nargs="?": `--expurgar --espelhos` e `--restaurar --espelhos` não levam obra (#3180)
+    parser.add_argument("--reparar", default=None)
+    parser.add_argument("--dias", type=int, default=7)
     parser.add_argument("--expurgar", nargs="?", const="", default=None)
     parser.add_argument("--restaurar", nargs="?", const="", default=None)
     parser.add_argument("--espelhos", action="store_true", default=False)
     # nargs="?": `--apagar --espelhos` não leva obra; o prefixo é opcional (#3332)
     parser.add_argument("--apagar", nargs="?", const="", default=None)
+    parser.add_argument("--confirmar-derivacoes", dest="confirmar_derivacoes", action="store_true", default=False)
+    parser.add_argument("--em-reparo", dest="em_reparo", action="store_true", default=False)
     parser.add_argument("--recortar", default=None)
     # nargs="?": `--reextrair --lote` não leva obra (#3193)
     parser.add_argument("--reextrair", nargs="?", const="", default=None)
@@ -3184,26 +3108,26 @@ def main(argv=None):
         return acao_desrelacionar(args.desrelacionar, autor, args.como_json, headers, aplicar=args.apply or args.confirmado)
     elif args.situacao:
         return acao_situacao(args.situacao, args.como_json, headers)
-    elif args.expurgar is not None:
-        obra = args.expurgar or args.obra
+    elif args.reparar is not None:
+        obra = args.reparar or args.obra
         if not obra:
-            sys.stderr.write("curar: erro: --expurgar exige <obra> ou --obra <id>\n")
+            sys.stderr.write("curar: erro: --reparar exige <obra> ou --obra <id>\n")
             return 2
-        motivo = _motivo_de_retirada("expurgar", args.motivo)
+        motivo = _motivo_escrito("reparar", args.motivo)
         if motivo is None:
             return 2
-        return acao_expurgar(obra, autor, motivo, args.apply, args.como_json, headers)
-    elif args.restaurar is not None:
-        obra = args.restaurar or args.obra
-        if not obra:
-            sys.stderr.write("curar: erro: --restaurar exige <obra> ou --obra <id>\n")
-            return 2
-        motivo = _motivo_de_retirada("restaurar", args.motivo)
-        if motivo is None:
-            return 2
-        return acao_restaurar(obra, autor, motivo, args.apply, args.como_json, headers)
+        return acao_reparar(obra, autor, motivo, args.dias, args.apply, args.como_json, headers)
+    elif args.expurgar is not None or args.restaurar is not None:
+        sys.stderr.write(
+            "curar: erro: retirar e restaurar obra foram extintos; "
+            "use `acervo apagar biblioteca obra <obra> --motivo \"...\" [--apply]` "
+            "ou `acervo reparar biblioteca obra <obra> --motivo \"...\" [--dias 7] [--apply]`\n"
+        )
+        return 2
     elif args.apagar:
-        return acao_apagar(args.apagar, autor, args.apply, args.como_json, headers)
+        return acao_apagar(
+            args.apagar, autor, args.motivo, args.apply, args.confirmar_derivacoes, args.como_json, headers
+        )
     elif args.promover:
         if not args.impressao:
             sys.stderr.write("curar: erro: --promover exige --impressao <id>\n")

@@ -199,7 +199,7 @@ def resumo_do_job(job: dict, parte: int = 1) -> str:
     estacionadas = sum(e["estado"] == "estacionado" for e in etapas)
     if estacionadas:
         linhas.append(f"{estacionadas} obra(s) estacionada(s) esperam o dono (duplicata provavel): libere com "
-                      f"`acervo pipeline --job {job['id']} --liberar <obra>` ou retire a obra com `acervo retirar biblioteca obra`")
+                      f"`acervo pipeline --job {job['id']} --liberar <obra>` ou apague a obra com `acervo apagar biblioteca obra <obra> --motivo \"...\" --apply`")
     sem_promocao = sum(e["etapa"] == "promocao" and (e.get("detalhe") or {}).get("promovida") is False for e in etapas)
     if sem_promocao:
         linhas.append(f"promocao: {sem_promocao} obra(s) ainda sem promocao")

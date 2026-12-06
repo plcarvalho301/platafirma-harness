@@ -235,7 +235,7 @@ SQL_I13_RAG = """
 select json_build_object(
   'obra', (select coalesce(json_agg(i.id::text), '[]'::json) from acervo.impressao i
             join acervo.obra o on o.id = i.obra_id
-           where i.estado = 'aposentada' and o.retirada_em is null),
+           where i.estado = 'aposentada' and o.reparo_em is null),
   'casa', (select coalesce(json_agg(ci.id::text), '[]'::json) from acervo.casa_impressao ci
             join acervo.casa c on c.id = ci.casa_id
            where ci.estado = 'aposentada' and c.retirada_em is null),
@@ -396,14 +396,14 @@ def pendencia_motor(seladas, indices):
 INVARIANTES = {
     "I1": ("uma servindo", "bloqueante"),
     "I2": ("cobertura no índice", "bloqueante"),
-    "I3": ("retirada não serve", "bloqueante"),
+    "I3": ("em reparo não serve", "bloqueante"),
     "I4": ("vetor com alvo", "bloqueante"),
     "I5": ("índice da servindo", "bloqueante"),
     "I6": ("espelho presente", "aviso"),
     "I7": ("ficha confere", "aviso"),
     "I8": ("uma geração", "bloqueante"),
     "I9": ("régua vigente", "aviso"),
-    "I10": ("retirada com autoria", "aviso"),
+    "I10": ("prazo de reparo e parada", "bloqueante"),
     "I11": ("sobra", "bloqueante"),
     "I12": ("sombra reclamada", "aviso"),
     "I13": ("nenhum anterior", "bloqueante"),
@@ -427,8 +427,20 @@ _OBJETO_NO_BALDE = re.compile(r"^(?:acervo|pessoal)/[0-9a-f]{64}$")
 SQL_COLETA_RAG = """
 select json_build_object(
   'obras', (select coalesce(json_agg(json_build_object(
-        'id', o.id::text, 'titulo', o.titulo, 'retirada', o.retirada_em is not null,
-        'tem_autoria', (o.retirada_motivo is not null and o.retirada_por is not null),
+        'id', o.id::text, 'titulo', o.titulo,
+        'em_reparo', o.reparo_em is not null,
+        'reparo_vencido', (o.reparo_ate is not null and o.reparo_ate < now()),
+        'parada_vencida', (
+          o.objeto is not null
+          and o.marcacao <> 'inteira'
+          and o.reparo_em is null
+          and not exists (select 1 from acervo.impressao s where s.obra_id = o.id and s.estado = 'servindo')
+          and coalesce(
+            (select min(i.criada_em) from acervo.impressao i where i.obra_id = o.id),
+            (select min(l.criado_em) from acervo.lote_obra lo join acervo.lote l on l.id = lo.lote_id where lo.obra_id = o.id),
+            o.classificado_em
+          ) < now() - interval '7 days'
+        ),
         'marcacao', o.marcacao, 'objeto', o.objeto, 'objeto_id', o.objeto_id,
         'ficha_ok', (o.objeto_id is not null and exists (select 1 from acervo.ficha_arquivo f
                       where f.sha256 = o.objeto_id and f.erro_leitura is null))) order by o.titulo),
@@ -447,7 +459,7 @@ select json_build_object(
         from acervo.impressao i where i.estado in ('servindo', 'em_construcao')),
   'aposentadas', (select coalesce(json_agg(json_build_object('id', i.id::text, 'obra', i.obra_id::text)),
         '[]'::json) from acervo.impressao i join acervo.obra o on o.id = i.obra_id
-        where i.estado = 'aposentada' and o.retirada_em is null),
+        where i.estado = 'aposentada' and o.reparo_em is null),
   'total', (select count(*) from acervo.obra))
 """
 
@@ -594,7 +606,7 @@ def completar(d):
 
 
 def _vivas(d):
-    return [o for o in d["obras"] if not o["retirada"]]
+    return [o for o in d["obras"] if not o.get("em_reparo")]
 
 
 def _servindo_por_obra(d):
@@ -642,11 +654,11 @@ def i2(d):
 
 
 def i3(d):
-    """Obra retirada ⇒ nenhuma impressão e nenhum índice servindo."""
-    retiradas = {o["id"] for o in d["obras"] if o["retirada"]}
+    """Obra em reparo ⇒ nenhuma impressão e nenhum índice servindo."""
+    em_reparo = {o["id"] for o in d["obras"] if o.get("em_reparo")}
     por = _servindo_por_obra(d)
-    chaves = {f"obra:{o}" for o in retiradas if por.get(o)}
-    chaves |= {f"obra:{x['obra']}" for x in _indices(d) if x["obra"] in retiradas}
+    chaves = {f"obra:{o}" for o in em_reparo if por.get(o)}
+    chaves |= {f"obra:{x['obra']}" for x in _indices(d) if x["obra"] in em_reparo}
     return sorted(chaves)
 
 
@@ -720,8 +732,9 @@ def i9(d):
 
 
 def i10(d):
-    """Obra retirada ⇒ motivo, autor e data."""
-    return [f"obra:{o['id']}" for o in d["obras"] if o["retirada"] and not o["tem_autoria"]]
+    """Obra em reparo dentro do teto de 7 dias e nenhuma obra com cópia (não inteira) parada >7 dias sem impressão servindo."""
+    return [f"obra:{o['id']}" for o in d["obras"]
+            if o.get("reparo_vencido") or o.get("parada_vencida")]
 
 
 def i11(d):

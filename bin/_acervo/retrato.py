@@ -115,7 +115,7 @@ def linhas_do_retrato(d, atual, proj):
                        "dimensao": item.get("dimensao")}
         linhas.append({
             "obra_id": o["id"], "titulo": o["titulo"],
-            "situacao": "retirada" if o["retirada"] else "viva",
+            "situacao": "em_reparo" if o.get("em_reparo") else "viva",
             "exposicao": pa.EXPOSICAO.get(o["marcacao"], o["marcacao"]),
             "impressao_id": imp["id"] if imp else None,
             "impressao_metodo": imp["metodo"] if imp else None,
@@ -135,7 +135,7 @@ def divergencias_com_situacao(linhas, proj):
     achados = []
     for linha in linhas:
         item = proj.get(linha["obra_id"])
-        if linha["situacao"] == "retirada" or item is None:
+        if linha["situacao"] == "em_reparo" or item is None:
             continue
         serve = item.get("degrau") in ("ancorado", "orfao")
         esperado = item.get("impressao_id") if serve else None

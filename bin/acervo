@@ -4,7 +4,7 @@
 # dono: dados
 # classe: B
 # use para: incorporar item, «põe essa obra no acervo», «ingere o repo de docs»; classificar item, «cataloga essa obra», «de que domínio ela é?»; definir e relacionar conceitos no tesauro, «o que é o conceito X?», «como X se liga a Y?»; selar impressão, pôr item em serviço, retirar e restaurar item; publicar página de wiki
-# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), extrato (leitura, acervo), exportar (escrita, acervo), balde (escrita, acervo), criar (escrita, tesauro), trocar (escrita, tesauro), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, tesauro), despachar (escrita, analise), verificar (leitura, analise), consultar (leitura, analise), entregar (escrita, analise)
+# atos: pipeline (escrita, incorporacao), ler (leitura, casa), listar (leitura, casa), escrever (escrita, registro), ingerir (escrita, incorporacao), curar (escrita, curadoria), catalogar (escrita, classificacao), definir (escrita, tesauro), relacionar (escrita, tesauro), desrelacionar (escrita, tesauro), derivar (escrita, classificacao), desderivar (escrita, classificacao), empacotar (leitura, classificacao), espelhar (escrita, transcricao), recortar (escrita, transcricao), promover (escrita, transcricao), julgar (escrita, transcricao), converter (escrita, transcricao), recolher (escrita, transcricao), repor (escrita, transcricao), reparar (escrita, curadoria), retirar (escrita, retirada), restaurar (escrita, retirada), apagar (escrita, retirada), extrato (leitura, acervo), exportar (escrita, acervo), balde (escrita, acervo), criar (escrita, tesauro), trocar (escrita, tesauro), renomear (escrita, tesauro), admitir (escrita, curadoria), descartar (escrita, curadoria), ensaiar (leitura, tesauro), despachar (escrita, analise), verificar (leitura, analise), consultar (leitura, analise), entregar (escrita, analise)
 # forma: texto
 # le: pipeline=repo,acervo.obra
 # le: ler=acervo.obra,acervo.registro,repo
@@ -26,6 +26,7 @@
 # le: converter=acervo.obra,minio
 # le: recolher=acervo.obra,minio
 # le: repor=acervo.obra,minio
+# le: reparar=acervo.obra
 # le: retirar=acervo.obra
 # le: restaurar=acervo.obra
 # le: apagar=acervo.obra,minio
@@ -62,6 +63,7 @@
 # escreve: converter=arquivo-local
 # escreve: recolher=minio
 # escreve: repor=minio
+# escreve: reparar=acervo.obra,motor
 # escreve: retirar=acervo.obra,motor,repo
 # escreve: restaurar=acervo.obra,repo
 # escreve: apagar=acervo.obra,motor,minio
@@ -78,9 +80,11 @@
 # escreve: verificar=nada
 # escreve: consultar=nada
 # escreve: entregar=analise
+# rotulo: reparar=Reparar
 # rotulo: retirar=Retirar
 # rotulo: restaurar=Restaurar
 # rotulo: apagar=Apagar
+# volta: reparar=sim — acervo promover ou acervo apagar
 # volta: retirar=sim — acervo restaurar
 # volta: restaurar=sim — acervo retirar
 # volta: apagar=nao
@@ -150,7 +154,7 @@ uso (gramatica — acervo <ato> <particao> <entidade> [seletor]):
   acervo pipeline <pasta> [--apply] [--espera <s>] [--json]   o ato unico (#4120): sem --apply, o plano do lote; com ele, incorpora a
                   pasta, cria o job no servidor e devolve o id. Retoma: \`pipeline --lote <id>\`; estado: \`pipeline --job <id>\`
   acervo pipeline <pasta>|--lote <id>|--job <id> --liberar <sha256|obra> [...]   solta a obra estacionada (duplicata provavel) que o
-                  dono liberou; o job retoma de onde parou. Quem nao se liberta, se retira: acervo retirar biblioteca obra
+                  dono liberou; o job retoma de onde parou. Quem nao se liberta, se apaga: acervo apagar biblioteca obra <obra> --motivo "..." --apply
   acervo catalogar biblioteca obra --job <id> [--parte <n>] | --job <id> --resposta   a classificacao das obras do job pela sessao
   acervo curar    conceitos --indicacoes <lote|todas> [--termos a,b] [--descartar a,b] [--motivo <m>] [--apply]   a curadoria em lote das indicacoes
   acervo ler      biblioteca conceito <slug|uuid> [--json]   conceito completo com rotulos e versao
@@ -208,14 +212,11 @@ uso (gramatica — acervo <ato> <particao> <entidade> [seletor]):
   acervo recolher      biblioteca espelho [<obra>] [--apply]   tira do balde vivo o espelho de impressao aposentada
                        (vai a expurgado/, com volta; o catalogo fica)
   acervo repor         biblioteca espelho [<obra>] [--apply]   a volta de recolher
-  Retirar — plano seco sem --apply:
-  acervo retirar       biblioteca obra <obra> --motivo <m> [--apply]    fora de servico, com volta, em cascata (catalogo, impressao, indice)
+  Reparo e expurgo — plano seco sem --apply:
+  acervo reparar       biblioteca obra <obra> --motivo <m> [--dias 1-7] [--apply]   estado temporario em_reparo (teto de 7 dias) para obra quebrada; sai por promover ou apagar
+  acervo apagar        biblioteca obra <obra> --motivo <m> [--confirmar-derivacoes] [--apply]    SEM VOLTA, expurgo direto (catalogo, motor, balde) com auditoria em acervo.obra_expurgo
   acervo retirar       biblioteca conceito <slug> --motivo <m> [--apply]   apaga do tesauro o conceito sem obra, filho e aresta, com a ficha
   acervo retirar       biblioteca conceito <slug> --em <slug> --motivo <m> [--apply]   funde no que fica (obras, filhos, arestas e rotulos) e apaga o absorvido
-  acervo restaurar     biblioteca obra <obra> --motivo <m> [--apply]    a obra retirada volta ao catalogo
-                       (--motivo e obrigatorio nos dois: fica com a obra, com o autor e a data; sem ele sai 2)
-  acervo apagar        biblioteca obra <obra> [--apply]    SEM VOLTA, so a obra ja retirada (catalogo, motor, balde);
-                       vai ao dono antes do --apply
   acervo apagar        biblioteca espelho [<hex>/<digest>] [--apply]   SEM VOLTA, o espelho que nenhuma impressao
                        reclama (sombra e obra retirada reclamam o seu); prefixo reclamado recusa
   acervo retirar       casa revisao <revid>... --motivo <m> [--apply]   tira texto antigo do historico da wiki
@@ -644,16 +645,23 @@ retirada() {
   local ato="$1"; shift
   local particao="${1:-}" entidade="${2:-}"
   case "$ato:$particao:$entidade" in
-    retirar:biblioteca:obra|restaurar:biblioteca:obra|apagar:biblioteca:obra) ;;
+    reparar:biblioteca:obra|apagar:biblioteca:obra) ;;
+    retirar:biblioteca:obra|restaurar:biblioteca:obra)
+      shift 2
+      _recusar_json 2 "ato-retirado" "acervo $ato biblioteca obra" "$*" \
+        "conjunto-de-dados:biblioteca" \
+        "nao existe obra retirada ou restaurada; use acervo apagar biblioteca obra <obra> --motivo \"...\" [--apply] ou acervo reparar biblioteca obra <obra> --motivo \"...\" [--dias 7] [--apply]" \
+        "acervo apagar biblioteca obra <obra> --motivo \"...\"" ;;
     retirar:biblioteca:conceito) ;;
     retirar:casa:revisao|restaurar:casa:revisao) ;;
     recolher:biblioteca:espelho|repor:biblioteca:espelho|apagar:biblioteca:espelho) ;;
     *)
       local forma="biblioteca obra <obra>"
       case "$ato" in
-        retirar)   forma="biblioteca obra <obra>\`, \`acervo retirar biblioteca conceito <slug>\` ou \`acervo retirar casa revisao <revid>" ;;
-        restaurar) forma="biblioteca obra <obra>\` ou \`acervo restaurar casa revisao <revid>" ;;
-        apagar)            forma="biblioteca obra <obra>\` ou \`acervo apagar biblioteca espelho [<hex>/<digest>]" ;;
+        reparar)   forma="biblioteca obra <obra> --motivo \"...\" [--dias 1-7] [--apply]" ;;
+        retirar)   forma="biblioteca conceito <slug>\` ou \`acervo retirar casa revisao <revid>" ;;
+        restaurar) forma="casa revisao <revid>" ;;
+        apagar)            forma="biblioteca obra <obra> --motivo \"...\"\` ou \`acervo apagar biblioteca espelho [<hex>/<digest>]" ;;
         recolher|repor)    forma="biblioteca espelho [<obra>]" ;;
       esac
       echo "acervo $ato: a forma e \`acervo $ato $forma\`; veio \`acervo $ato $*\`." >&2
@@ -662,11 +670,10 @@ retirada() {
   esac
   shift 2
   case "$ato:$entidade" in
-    retirar:obra)     exec "$ATOS/curar" obra --expurgar "$@" ;;
+    reparar:obra)     exec "$ATOS/curar" obra --reparar "$@" ;;
     # conceito do tesauro: retirar apaga o vazio com a ficha; retirar --em <slug> funde no que fica
     retirar:conceito)
       exec "$(command -v python3)" "$ATOS/conceito_saida.py" "$ato" "$@" ;;
-    restaurar:obra)   exec "$ATOS/curar" obra --restaurar "$@" ;;
     apagar:obra)      exec "$ATOS/curar" obra --apagar "$@" ;;
     retirar:revisao)  exec "$ATOS/wiki" ocultar-revisao "$@" ;;
     restaurar:revisao) exec "$ATOS/wiki" mostrar-revisao "$@" ;;
@@ -690,9 +697,7 @@ forma_velha_retirar() {
     elif [[ "$tem" == *" --restaurar "* ]]; then velha="--restaurar --espelhos"; nova="acervo repor biblioteca espelho [<obra>]"
     else return 0
     fi
-  elif [[ "$tem" == *" --expurgar "* ]];  then velha=--expurgar;  nova="acervo retirar biblioteca obra <obra>"
-  elif [[ "$tem" == *" --restaurar "* ]]; then velha=--restaurar; nova="acervo restaurar biblioteca obra <obra>"
-  elif [[ "$tem" == *" --apagar "* ]];    then velha=--apagar;    nova="acervo apagar biblioteca obra <obra>"
+  elif [[ "$tem" == *" --apagar "* ]];    then velha=--apagar;    nova="acervo apagar biblioteca obra <obra> --motivo \"...\""
   else return 0
   fi
   avisa "acervo curar biblioteca $velha" "$nova" "gramatica"
@@ -729,7 +734,7 @@ case "$ATO" in
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" apagar "$@"
     fi
     retirada "$ATO" "$@" ;;
-  retirar|restaurar|recolher|repor) retirada "$ATO" "$@" ;;
+  reparar|retirar|restaurar|recolher|repor) retirada "$ATO" "$@" ;;
 
   resolver)
     _recusar_json 2 "ato-retirado" "acervo resolver" "$*" \

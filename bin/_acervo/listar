@@ -768,7 +768,7 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
     cat_info = _psql_json(
         "select coalesce(json_agg(row_to_json(t)), '[]') from ("
         "  select count(*) as total, to_char(max(coalesce(classificado_em, now())), 'YYYY-MM-DD') as data "
-        "  from acervo.obra where retirada_em is null"
+        "  from acervo.obra"
         ") t;", "catalogo_obra"
     )
     total_obras = cat_info[0]["total"] if cat_info else 0
@@ -892,10 +892,7 @@ def listar_obra(termo, eixo, situacao, quero_json, *, autor=None, titulo=None, f
         order by o.titulo;
         """
 
-    # Obra retirada (retirada_em preenchido) não é achada pelo catálogo: sai de todos os eixos, com
-    # ou sem --situacao. Filtro único sobre o resultado, para não repetir
-    # a condição nos sete SELECTs; quem quer ver a retirada usa `acervo curar biblioteca --expurgadas`.
-    filtros_ext = ["t.id not in (select id from acervo.obra where retirada_em is not null)"]
+    filtros_ext = []
     ordem_ext = ""
     if titulo:
         tokens_t = [tok for tok in titulo.strip().split() if tok]

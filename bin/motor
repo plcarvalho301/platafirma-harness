@@ -2631,7 +2631,7 @@ conn = get_conn(st)
 conn.autocommit = True
 esc = SimpleNamespace(particao="obra", dominios=[], subdominios=[], serve_a=[], colecoes=[])
 imp = [str(r[0]) for r in conn.execute("SELECT i.id FROM acervo.impressao i JOIN acervo.obra o ON o.id = i.obra_id "
-                                       "WHERE i.estado = 'servindo' AND o.retirada_em IS NULL").fetchall()]
+                                       "WHERE i.estado = 'servindo'").fetchall()]
 PARADAS = set("a o as os um uma de da do das dos em no na nos nas por para com que se e ou ao aos the and of to in for with is are on at by an or as it be this that from".split())
 SQL_SECAO = ("SELECT t.id::text, s.id::text, s.ancora, s.titulo, s.hierarquia, o.titulo "
              "FROM acervo.trecho t JOIN acervo.secao s ON s.id = t.secao_id "

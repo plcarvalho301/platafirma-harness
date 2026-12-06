@@ -71,19 +71,19 @@ select json_build_object(
   'derivacao', to_regclass('acervo.obra_deriva_de') is not null,
   'motivo_retirada', exists (select 1 from information_schema.columns
                  where table_schema = 'acervo' and table_name = 'obra'
-                   and column_name = 'retirada_motivo'));
+                   and column_name = 'reparo_motivo'));
 """
 
-# toda obra retirada, de qualquer colecao: G vale tambem para a pessoal (a lista, "Como se le")
+# toda obra em reparo, de qualquer colecao
 SQL_RETIRADA = """
 select coalesce(json_agg(row_to_json(t) order by t.id), '[]') from (
-  select r.id, r.titulo, r.retirada_motivo is not null as tem_motivo
+  select r.id, r.titulo, r.reparo_motivo is not null as tem_motivo
   from acervo.obra r
-  where r.retirada_em is not null
+  where r.reparo_em is not null
 ) t;
 """
 
-# obra viva da colecao firma; incide_* por to_jsonb, que devolve nulo se a coluna faltar
+# obra da colecao firma; incide_* por to_jsonb, que devolve nulo se a coluna faltar
 SQL_OBRA = """
 select coalesce(json_agg(row_to_json(t) order by t.id), '[]') from (
   select o.id, o.titulo, o.anotacao, e.slug as especie, f.slug as familia,
@@ -100,7 +100,6 @@ select coalesce(json_agg(row_to_json(t) order by t.id), '[]') from (
   join acervo.colecao c on c.id = o.colecao_id and c.slug = 'firma'
   left join acervo.especie_tipo e on e.id = o.especie_id
   left join acervo.familia_tipo f on f.id = e.familia_id
-  where o.retirada_em is null
 ) t;
 """
 
@@ -113,7 +112,7 @@ select coalesce(json_agg(row_to_json(t) order by t.slug), '[]') from (
                  where r.de_id = c.id or r.para_id = c.id) as tem_aresta,
          (select count(*) from acervo.obra_trata_de tr
           join acervo.obra o on o.id = tr.obra_id
-          where tr.conceito_id = c.id and o.retirada_em is null) as n_obras_vivas
+          where tr.conceito_id = c.id) as n_obras_vivas
   from acervo.conceito c
 ) t;
 """

@@ -124,7 +124,7 @@ _SQL_I13_RAG = """
 select json_build_object(
   'obra', (select coalesce(json_agg(i.id::text), '[]'::json) from acervo.impressao i
             join acervo.obra o on o.id = i.obra_id
-           where i.estado = 'aposentada' and o.retirada_em is null),
+           where i.estado = 'aposentada' and o.reparo_em is null),
   'casa', (select coalesce(json_agg(ci.id::text), '[]'::json) from acervo.casa_impressao ci
             join acervo.casa c on c.id = ci.casa_id
            where ci.estado = 'aposentada' and c.retirada_em is null),

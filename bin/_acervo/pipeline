@@ -12,7 +12,7 @@ Cliente fino: nao espelha, nao classifica nem indexa. O job roda no servidor do 
 as obras (liga o conversor antes), depois anda obra a obra,
 pausa cada obra em `classificar` ate a sessao responder (`acervo catalogar biblioteca obra --job <id>`) e
 estaciona a obra com duplicata provavel (par com Jaccard de 0,8 ou mais, ou o mesmo identificador canonico)
-ate o dono liberar com `--liberar`; quem nao se liberta se retira (`acervo retirar biblioteca obra`).
+ate o dono liberar com `--liberar`; quem nao se liberta se apaga (`acervo apagar biblioteca obra <obra> --motivo "..." --apply`).
 Por isso este ato devolve o id sem esperar o job inteiro: a chamada fica sempre abaixo dos 600 s da porta.
 A incorporacao reaproveita `bin/_acervo/ingestao_lote.py` (carga, portoes, plano guardado e --apply), sem duplicar nada.
 

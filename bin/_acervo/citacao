@@ -101,7 +101,7 @@ def _obras(where: str) -> list[dict[str, Any]]:
       select coalesce(json_agg(row_to_json(t) order by t.titulo), '[]') from (
         select o.id::text as id, o.titulo, o.emitido_por as autores, o.id_canonico,
                es.slug as especie, f.slug as familia,
-               to_char(o.retirada_em at time zone 'UTC', 'YYYY-MM-DD') as retirada_em
+               to_char(o.reparo_ate at time zone 'UTC', 'YYYY-MM-DD') as reparo_ate
           from acervo.obra o
           left join acervo.especie_tipo es on es.id = o.especie_id
           left join acervo.familia_tipo f on f.id = es.familia_id
@@ -145,8 +145,8 @@ def citar_obra(seletor: str, quero_json: bool) -> int:
         obra.get("familia"),
         obra.get("especie"),
     )
-    if obra.get("retirada_em"):
-        avisos.append(f"obra retirada em {obra['retirada_em']}")
+    if obra.get("reparo_ate"):
+        avisos.append(f"obra em reparo até {obra['reparo_ate']}")
     if quero_json:
         print(
             json.dumps(
