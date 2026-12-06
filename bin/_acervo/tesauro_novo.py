@@ -67,7 +67,6 @@ def _formatar_conferencia_texto(rel: Mapping[str, Any]) -> str:
     status = "CONFORME" if rel.get("conforme") else "DIVERGENTE"
     linhas = [
         f"conferência do tesauro: {status} · bloqueantes={rel.get('total_bloqueantes', 0)} · avisos={rel.get('total_avisos', 0)}",
-        f"áreas piloto: {', '.join(rel.get('areas_piloto') or [])}",
     ]
     confs = rel.get("conferencias") or {}
     for nome, bloco in confs.items():

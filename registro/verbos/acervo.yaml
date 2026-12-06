@@ -383,7 +383,7 @@ operacoes:
       - "acervo verificar copia[:balde|banco|indice] [--json]"
       - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
       - "acervo verificar analise <execucao_id> [--reler]"
-      - "acervo verificar tesauro [--area-piloto <slugs>] [--apenas <nomes>] [--json]"
+      - "acervo verificar tesauro [--apenas <nomes>] [--json]"
     flags:
       - flag: "--regua <gabarito>"
         resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"

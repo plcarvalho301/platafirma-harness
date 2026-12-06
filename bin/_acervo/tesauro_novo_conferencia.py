@@ -1,4 +1,4 @@
-"""Conferência integrada do tesauro novo: onze vistas internas (acervo) e seis cruzadas (acervo x rag)."""
+"""Conferência integrada do tesauro novo: onze vistas internas (acervo) e cinco cruzadas (acervo x rag)."""
 from __future__ import annotations
 
 import sys
@@ -17,12 +17,6 @@ from cliente_io.recusa import Recusa
 from tesauro_novo_conceito import REGRA_TESAURO, analisar_args
 from tesauro_novo_db import SAIDA_FORMA, OpcoesExecucao, executar_json
 
-AREAS_PILOTO_PADRAO: tuple[str, ...] = (
-    "estudos-ontologias",
-    "engenharia-software",
-    "produtos-digitais",
-)
-
 VISTAS_INTERNAS: tuple[str, ...] = (
     "conf_ciclo",
     "conf_cadeia_rascunho",
@@ -40,7 +34,6 @@ VISTAS_INTERNAS: tuple[str, ...] = (
 CONFERENCIAS_CRUZADAS: tuple[str, ...] = (
     "conf_lastro_orfao",
     "conf_lastro_em_reparo",
-    "conf_obra_sem_lastro",
     "conf_garantia_dependente",
     "conf_padrao_sem_norma",
     "ponto_cego",
@@ -218,24 +211,6 @@ def _apurar_lastro_e_reparo(
     return orfaos, em_reparo
 
 
-def _apurar_obras_piloto_sem_lastro(
-    obras: Sequence[Mapping[str, Any]],
-    obras_lastreadas: set[str],
-    areas_piloto: frozenset[str],
-) -> list[dict[str, Any]]:
-    achados: list[dict[str, Any]] = []
-    for obra in obras:
-        if obra.get("reparo_ate") is not None:
-            continue
-        dominio = str(obra.get("dominio") or "")
-        if dominio not in areas_piloto:
-            continue
-        obra_id = str(obra["id"])
-        if obra_id not in obras_lastreadas:
-            achados.append({"obra": obra_id, "titulo": obra.get("titulo"), "dominio": dominio})
-    return achados
-
-
 def _apurar_garantia_dependente(
     lastros: Sequence[Mapping[str, Any]],
     evidencias: Sequence[Mapping[str, Any]],
@@ -320,7 +295,6 @@ def _montar_conferencias(
     dados_acervo: Mapping[str, Any],
     dados_rag: Mapping[str, Any] | None,
     selecionadas: Sequence[str],
-    areas_piloto: frozenset[str],
 ) -> dict[str, list[dict[str, Any]]]:
     vistas = dados_acervo.get("vistas") or {}
     resultados: dict[str, list[dict[str, Any]]] = {}
@@ -346,9 +320,6 @@ def _montar_conferencias(
         resultados["conf_lastro_orfao"] = orfaos
     if "conf_lastro_em_reparo" in selecionadas:
         resultados["conf_lastro_em_reparo"] = em_reparo
-    if "conf_obra_sem_lastro" in selecionadas:
-        obras_lastreadas = {str(l["obra"]) for l in lastros}
-        resultados["conf_obra_sem_lastro"] = _apurar_obras_piloto_sem_lastro(obras, obras_lastreadas, areas_piloto)
     if "conf_garantia_dependente" in selecionadas:
         resultados["conf_garantia_dependente"] = _apurar_garantia_dependente(lastros, evidencias, derivacoes)
     if "conf_padrao_sem_norma" in selecionadas:
@@ -382,9 +353,6 @@ def executar_conferencia(
     else:
         selecionadas = (*VISTAS_INTERNAS, *CONFERENCIAS_CRUZADAS)
 
-    areas_raw = _parse_lista_csv(fl.valores.get("--area-piloto"))
-    areas_piloto = frozenset(areas_raw) if areas_raw else frozenset(AREAS_PILOTO_PADRAO)
-
     dados_acervo = executar_json(
         "acervo",
         _SQL_DADOS_ACERVO,
@@ -398,7 +366,6 @@ def executar_conferencia(
         for nome in (
             "conf_lastro_orfao",
             "conf_lastro_em_reparo",
-            "conf_obra_sem_lastro",
             "conf_garantia_dependente",
             "conf_padrao_sem_norma",
         )
@@ -415,7 +382,7 @@ def executar_conferencia(
         else None
     )
 
-    resultados = _montar_conferencias(dados_acervo or {}, dados_rag, selecionadas, areas_piloto)
+    resultados = _montar_conferencias(dados_acervo or {}, dados_rag, selecionadas)
 
     itens_relatorio: dict[str, dict[str, Any]] = {}
     total_bloqueantes = 0
@@ -436,7 +403,6 @@ def executar_conferencia(
     conforme = total_bloqueantes == 0
     relatorio = {
         "conforme": conforme,
-        "areas_piloto": sorted(areas_piloto),
         "total_bloqueantes": total_bloqueantes,
         "total_avisos": total_avisos,
         "conferencias": itens_relatorio,
