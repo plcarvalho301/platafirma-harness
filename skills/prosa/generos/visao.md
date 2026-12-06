@@ -1,9 +1,9 @@
-# Problema e direcionamento
+# Visão
 
 Fazer quem vai adotar um produto entender o modelo dele e reconhecer nele o problema da própria organização.
 
 - **Voz:** expositiva · **Intento:** entender · **Densidade:** desenvolvida · **Língua:** especialista
-- **Classes:** produto. As seções e a régua de cada uma estão na classe (`busca ler shape:produto`).
+- **Classes:** produto, no documento que a casa chama Problema e Direcionamento. As seções e a régua de cada uma estão na classe (`busca ler shape:produto`).
 - **Pergunta do leitor:** que problema é este, em que modelo ele acontece e para onde a solução vai em cada parte dele, seja qual for a implementação?
 
 Quem lê é o arquiteto da organização que vai adotar o produto. Ele precisa entender o modelo inteiro e sair convencido de que o modelo traduz o problema dele. Lê do começo ao fim, e cada seção prepara a seguinte.
