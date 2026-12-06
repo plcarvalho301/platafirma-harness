@@ -184,7 +184,7 @@ uso:
                                           no destino).
                                           Nascer fora de `captada`, ou sair dela, exige o
                                           corpo no padrão do nível
-  tarefas editar <id> [--titulo "<t>"] [--desc "<txt>"|--desc-stdin]
+  tarefas editar <id> [--titulo "<t>"] [--desc "<txt>"|--desc-stdin] [--versao <n>]
                 [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia]
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
                 [--complexidade simples|medio|complexo]
@@ -1228,6 +1228,7 @@ ler() {
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
       + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
+      + (if .descricao_versao != null then " · versão: \(.descricao_versao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
       + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
@@ -1253,6 +1254,7 @@ ler() {
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
       + (if .complexidade then " · complexidade: \(.complexidade_nome // .complexidade)" else "" end)
+      + (if .descricao_versao != null then " · versão: \(.descricao_versao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
       + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
@@ -1509,9 +1511,32 @@ criar() {
 # NUNCA manda `estado`: editar não move. Mover é `mover`, que carrega motivo e cascata; um
 # PATCH que trocasse corpo e estado juntos regrediria a coluna sem ninguém pedir. A régua do
 # corpo por nível é da API, como em `criar` — este verbo não a duplica.
+_imprimir_aviso_versao() { # _imprimir_aviso_versao <resp_json> <corpo|insumo>
+  local resp="$1" modo="${2:-corpo}"
+  local tem_aviso
+  tem_aviso=$(printf '%s' "$resp" | jq -r 'if .aviso_versao != null then "1" else "0" end')
+  [ "$tem_aviso" = "1" ] || return 0
+  printf '%s' "$resp" | jq -r '
+    .aviso_versao as $a
+    | (if $a.motivo == "versao-ausente" then "versão ausente" else "versão vencida" end) as $rotulo
+    | "aviso de versão (" + $rotulo + "): "
+      + (if $a.versao_lida != null then "lida v\($a.versao_lida), " else "sem versão lida, " end)
+      + "sobrescrita v\($a.versao_sobrescrita), gravada v\($a.versao_nova) (o texto anterior segue no histórico)"'
+  local sobrescrito
+  sobrescrito=$(printf '%s' "$resp" | jq -r '.aviso_versao.texto_sobrescrito // ""')
+  echo "texto sobrescrito:"
+  if [ -z "$sobrescrito" ]; then
+    echo "(vazio)"
+  elif [ "$modo" = "corpo" ]; then
+    printf '%s\n' "$sobrescrito" | para_texto
+  else
+    printf '%s\n' "$sobrescrito"
+  fi
+}
+
 editar() {
-  local alvo="${1:?uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin]}"; shift
-  local titulo="" desc="" tem_desc="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" complexidade="" pai_ed=""
+  local alvo="${1:?uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>]}"; shift
+  local titulo="" desc="" tem_desc="" versao="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" complexidade="" pai_ed=""
   local trecho=0 antes="" tem_antes=0 depois="" tem_depois=0 bruto=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1524,6 +1549,10 @@ editar() {
       --pai)          pai_ed=$(so_id "${2:?--pai pede o id da story}"); _lembra_pai "$pai_ed"; shift 2 ;;
       --desc)       desc="${2:?--desc pede texto}"; tem_desc=1; shift 2 ;;
       --desc-stdin) desc="$(cat)"; tem_desc=1; shift ;;
+      --versao)
+        [ $# -ge 2 ] || { echo "erro: --versao pede um inteiro positivo" >&2; exit 2; }
+        [[ "$2" =~ ^[1-9][0-9]*$ ]] || { echo "erro: --versao deve ser um inteiro positivo (recebido: $2)" >&2; exit 2; }
+        versao="$2"; shift 2 ;;
       # Card #4110: o corpo por trecho. `--depois` pode ser vazio (apaga o trecho), por isso
       # não usa `${2:?}`, que recusaria o vazio.
       --trecho)     trecho=1; shift ;;
@@ -1552,7 +1581,7 @@ editar() {
   local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || exit 1
   if [ -z "$titulo" ] && [ -z "$tem_desc" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] \
      && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ]; then
-    echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] — nada a editar" >&2
+    echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] — nada a editar" >&2
     exit 2
   fi
   # Card #4110. As recusas de forma saem aqui, sem chamar a API; a contagem do `antes` no corpo
@@ -1589,12 +1618,13 @@ editar() {
   fi
   # `cadeira: null` tira a cadeira (a API trata o nulo explícito como pedido); ausente não mexe.
   local corpo_patch resp_patch err_patch rc_patch=0
-  corpo_patch=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson tc "$tem_cadeira" --arg c "$cadeira" --arg n "$nivel" \
+  corpo_patch=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --arg v "$versao" --argjson tc "$tem_cadeira" --arg c "$cadeira" --arg n "$nivel" \
         --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" \
         --argjson tr "$trecho" --arg ta "$antes_h" --arg td "$depois_h" \
      '(if $t == "" then {} else {titulo:$t} end)
       + (if $tr == 1 then {descricao_trecho:{antes:$ta, depois:$td}} else {} end)
       + (if $tem_d == 1 then {descricao:$d} else {} end)
+      + (if $v == "" then {} else {descricao_versao: ($v|tonumber)} end)
       + (if $tc == 1 then {cadeira: (if $c == "" then null else $c end)} else {} end)
       + (if $n == "" then {} else {nivel: ($n|tonumber)} end)
       + (if $o == "" then {} else {tipo_demanda:$o} end)
@@ -1627,6 +1657,7 @@ editar() {
         + (if $x != "" then " · executor \(.executor // "?")" else "" end)
         + (if $cx != "" then " · complexidade \(.complexidade_nome // .complexidade // "?")" else "" end)
         + " · estado \(.estado_nome) (inalterado)"'
+  _imprimir_aviso_versao "$resp_patch" corpo
 }
 
 # COMENTÁRIO É TEXTO NO CORPO. O modelo do rastreador não
@@ -2255,7 +2286,7 @@ uso:
   tarefas insumo criar <card> --vira <shape> --titulo "<t>" [--desc "<txt>"|--desc-stdin] [--task <id>]
                                           cria rascunho de insumo no card (estado em-escrita);
                                           sem --desc, lê o corpo de stdin
-  tarefas insumo editar <card> <iid> [--vira <shape>] [--titulo "<t>"] [--desc "<txt>"|--desc-stdin] [--task <id>|--sem-task]
+  tarefas insumo editar <card> <iid> [--vira <shape>] [--titulo "<t>"] [--desc "<txt>"|--desc-stdin] [--versao <n>] [--task <id>|--sem-task]
                                           edita o insumo em-escrita e grava nova versão no histórico
   tarefas insumo listar <card> [--estado em-escrita|integrado|descartado] [--json]
                                           lista os insumos do card
@@ -2334,13 +2365,17 @@ insumo_editar() {
   iid=$(_so_num "$iid") || exit 2
   shift 2
   local vira="" tem_vira=false titulo="" tem_titulo=false desc="" tem_desc=false desc_stdin=false
-  local task_id="" tem_task=false sem_task=false
+  local task_id="" tem_task=false sem_task=false versao=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --vira) [ $# -ge 2 ] || { echo "erro: --vira exige valor" >&2; exit 2; }; vira="$2"; tem_vira=true; shift 2 ;;
       --titulo) [ $# -ge 2 ] || { echo "erro: --titulo exige texto" >&2; exit 2; }; titulo="$2"; tem_titulo=true; shift 2 ;;
       --desc) [ $# -ge 2 ] || { echo "erro: --desc exige texto" >&2; exit 2; }; desc="$2"; tem_desc=true; shift 2 ;;
       --desc-stdin) desc_stdin=true; tem_desc=true; shift ;;
+      --versao)
+        [ $# -ge 2 ] || { echo "erro: --versao pede um inteiro positivo" >&2; exit 2; }
+        [[ "$2" =~ ^[1-9][0-9]*$ ]] || { echo "erro: --versao deve ser um inteiro positivo (recebido: $2)" >&2; exit 2; }
+        versao="$2"; shift 2 ;;
       --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || exit 2; tem_task=true; sem_task=false; shift 2 ;;
       --sem-task) tem_task=true; sem_task=true; task_id=""; shift ;;
       --ajuda|--help|-h) _insumo_uso 0 ;;
@@ -2359,11 +2394,13 @@ insumo_editar() {
     --argjson tv "$tem_vira" --arg v "$vira" \
     --argjson tt "$tem_titulo" --arg t "$titulo" \
     --argjson td "$tem_desc" --arg c "$desc" \
+    --arg vs "$versao" \
     --argjson tk "$tem_task" --argjson st "$sem_task" --arg tid "$task_id" \
     '{}
      + (if $tv then {vira: $v} else {} end)
      + (if $tt then {titulo: $t} else {} end)
      + (if $td then {corpo: $c} else {} end)
+     + (if $vs != "" then {versao: ($vs|tonumber)} else {} end)
      + (if $tk then {integrado_task_id: (if $st then null else $tid end)} else {} end)')
   saida=$(_insumo_req PATCH "/itens/$card/insumos/$iid" "$payload")
   status="${saida##*$'\n'}"
@@ -2372,6 +2409,7 @@ insumo_editar() {
     200)
       printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
         '"insumo #\(.id) do item \($it) editado"'
+      _imprimir_aviso_versao "$body" insumo
       ;;
     400|403)
       printf '%s' "$body" | jq -r '.erro // .detail // empty' >&2
@@ -2459,7 +2497,8 @@ insumo_ler() {
   fi
   printf '%s' "$resp" | jq -r '
     "# Insumo #\(.id) · \(.titulo)",
-    "estado: \(.estado) · vira: \(.vira) · autor: \(.autor // "anônimo")",
+    "estado: \(.estado) · vira: \(.vira) · autor: \(.autor // "anônimo")"
+      + (if .versao != null then " · versão: \(.versao)" else "" end),
     (if .integrado_em then "integrado em: \(.integrado_em)" else empty end),
     (if .integrado_task_id then "task: #\(.integrado_task_id)" else empty end),
     (if .motivo_descarte then "motivo do descarte: \(.motivo_descarte)" else empty end),
