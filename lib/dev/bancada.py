@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import posixpath
+import re
 import shutil
 import subprocess
 import tempfile
@@ -92,20 +93,34 @@ _PARES_VEDADOS_LEITURA = frozenset({("var", "trilha"), ("porta", "trilha")})
 
 
 _LINHAS_CABECALHO_COMPONENTE = 12
+_RE_LINHA_COMENTARIO = re.compile(r"^(?:#|//|--)")
+_RE_COMENTARIO_COMPONENTE = re.compile(
+    r"^(?:#(?!\!)|//|--)\s*componente\s*:\s*(?:componente:)?([a-z0-9][a-z0-9-]*)\s*$"
+)
 
 
 def _componente_do_arquivo(arq: Path) -> str | None:
-    """Lê a linha `# componente: componente:<slug>` do cabeçalho do arquivo, se houver."""
+    """Lê a linha `# componente: componente:<slug>` do bloco inicial de comentários do arquivo."""
     try:
         with arq.open(encoding="utf-8", errors="replace") as fh:
             linhas = [next(fh, "") for _ in range(_LINHAS_CABECALHO_COMPONENTE)]
     except OSError:
         return None
-    for linha in linhas:
-        corpo = linha.strip().lstrip("#").lstrip("/").lstrip("-").strip()
-        if corpo.startswith("componente:"):
-            slug = corpo.split(":", 1)[1].strip().removeprefix("componente:").strip()
-            return f"componente:{slug}" if slug else None
+    iniciou = False
+    for i, linha_crua in enumerate(linhas):
+        linha = linha_crua.lstrip("\ufeff").strip()
+        if i == 0 and linha.startswith("#!"):
+            continue
+        if not linha:
+            if iniciou:
+                break
+            continue
+        if not _RE_LINHA_COMENTARIO.match(linha):
+            break
+        iniciou = True
+        casamento = _RE_COMENTARIO_COMPONENTE.match(linha)
+        if casamento:
+            return f"componente:{casamento.group(1)}"
     return None
 
 
