@@ -223,30 +223,57 @@ operacoes:
       - "acervo repor <alvo> [<args>...]"
     exemplo: "acervo repor biblioteca obra <id>"
 
+  - nome: reparar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: coloca obra quebrada em reparo temporário (até 7 dias) e tira sua impressão de serviço
+    uso:
+      - "acervo reparar biblioteca obra <obra> --motivo <m> [--dias <1..7>] [--apply] [--json]"
+    flags:
+      - flag: "--motivo <texto>"
+        resumo: motivo do reparo da obra
+      - flag: "--dias <n>"
+        resumo: prazo em dias (1 a 7, padrão 7)
+      - flag: "--apply"
+        resumo: aplica a entrada em reparo (sem ela mostra o plano)
+      - flag: "--json"
+        resumo: emite o retorno em JSON
+    exemplo: "acervo reparar biblioteca obra <id> --motivo \"conversor quebrou\" --apply"
+
   - nome: retirar
     ato_catalogo: escrever
     escrita: true
-    resumo: retira obra ou impressão de serviço (reversível com restaurar)
+    resumo: retira conceito do tesauro ou revisão da wiki (obra não se retira; use reparar ou apagar)
     uso:
-      - "acervo retirar <particao> <entidade> <alvo> [--motivo <m>]"
-    exemplo: "acervo retirar biblioteca obra <id>"
+      - "acervo retirar biblioteca conceito <slug> [--motivo <m>]"
+      - "acervo retirar casa revisao <revid> --motivo <m>"
+    exemplo: "acervo retirar biblioteca conceito <slug>"
 
   - nome: restaurar
     ato_catalogo: escrever
     escrita: true
-    resumo: recoloca em serviço uma obra ou impressão retirada
+    resumo: restaura revisão da wiki (obra não tem estado retirado)
     uso:
-      - "acervo restaurar <particao> <entidade> <alvo>"
-    exemplo: "acervo restaurar biblioteca obra <id>"
+      - "acervo restaurar casa revisao <revid>"
+    exemplo: "acervo restaurar casa revisao <revid>"
 
   - nome: apagar
     ato_catalogo: apagar
     escrita: true
-    resumo: apaga obra retirada ou descarta objeto analítico
+    resumo: expurga obra da biblioteca com registro de auditoria ou descarta objeto analítico
     uso:
-      - "acervo apagar <particao> <entidade> <alvo> --motivo <m>"
+      - "acervo apagar biblioteca obra <obra> --motivo <m> [--confirmar-derivacoes] [--apply] [--json]"
       - "acervo apagar analise <id>"
-    exemplo: "acervo apagar biblioteca obra <id> --motivo \"duplicata\""
+    flags:
+      - flag: "--motivo <texto>"
+        resumo: motivo obrigatório gravado em acervo.obra_expurgo
+      - flag: "--confirmar-derivacoes"
+        resumo: confirma expurgo quando há derivações dependentes
+      - flag: "--apply"
+        resumo: executa o expurgo (sem ela mostra o plano)
+      - flag: "--json"
+        resumo: emite o retorno em JSON
+    exemplo: "acervo apagar biblioteca obra <id> --motivo \"duplicata\" --apply"
 
   - nome: extrato
     ato_catalogo: ler
