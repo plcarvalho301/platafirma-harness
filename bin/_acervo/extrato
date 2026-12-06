@@ -13,9 +13,10 @@ import os
 import re
 import subprocess
 import sys
-from datetime import date
+import tempfile
+from collections.abc import Iterator
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
 
 # O mesmo conjunto que o openpyxl recusa (\x00-\x1f menos \t \n \r), declarado aqui para a
 # limpeza nao depender de nome interno da biblioteca.
@@ -43,7 +44,14 @@ CONTAINER = "rag-extractor-pg"
 DB = "rag_extractor"
 USER = "rag"
 SCHEMA = "acervo"
-OUT = f"/tmp/acervo-{date.today().isoformat()}.xlsx"
+TIMEOUT_PSQL_S = 120
+
+
+def _hoje_iso() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+OUT = str(Path(tempfile.gettempdir()) / f"acervo-{_hoje_iso()}.xlsx")
 
 HEADER_FILL = PatternFill("solid", fgColor="1F3864") if Workbook else None
 HEADER_FONT = Font(bold=True, color="FFFFFF") if Workbook else None
@@ -85,7 +93,7 @@ def psql(sql: str) -> str:
     res = subprocess.run(
         ["docker", "exec", CONTAINER, "psql", "-U", USER, "-d", DB,
          "--csv", "-t", "-A", "-c", sql],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, timeout=TIMEOUT_PSQL_S,
     )
     return res.stdout
 
@@ -109,7 +117,7 @@ def stream_psql_csv(sql: str) -> Iterator[list[str]]:
         proc.stdout.close()
         stderr_txt = proc.stderr.read()
         proc.stderr.close()
-        rc = proc.wait()
+        rc = proc.wait(timeout=TIMEOUT_PSQL_S)
         if rc != 0:
             raise subprocess.CalledProcessError(rc, proc.args, stderr=stderr_txt)
 
@@ -231,7 +239,7 @@ def _adicionar_aba_indice(
     ws.append([])
     ws.append(["Foto do schema acervo (Postgres rag_extractor)."])
     ws.append(["SoT: platafirma-conhecimento/ontologia/acervo/*.jsonl (git)."])
-    ws.append([f"Extraido em {date.today().isoformat()} (limite por aba: {limite} linhas; use --formato csv para dump completo)."])
+    ws.append([f"Extraido em {_hoje_iso()} (limite por aba: {limite} linhas; use --formato csv para dump completo)."])
 
     # Move _indice para a primeira posicao do workbook.
     wb._sheets.insert(0, wb._sheets.pop())
@@ -333,8 +341,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.formato == "csv":
-        padrao_csv = f"/tmp/acervo-{date.today().isoformat()}-csv"
-        destino = Path(args.destino or padrao_csv)
+        padrao_csv = Path(tempfile.gettempdir()) / f"acervo-{_hoje_iso()}-csv"
+        destino = Path(args.destino) if args.destino else padrao_csv
         return exportar_csv(destino, args.limite)
 
     limite = LIMITE_PADRAO_XLSX if args.limite is None else args.limite
