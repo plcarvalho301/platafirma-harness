@@ -680,6 +680,30 @@ import html, re, sys
 
 texto = sys.stdin.read()
 pilha = []
+_ANCHOR_RE = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.IGNORECASE | re.DOTALL)
+_HREF_RE = re.compile(r"\bhref\s*=\s*(?:\"([^\"]*)\"|\x27([^\x27]*)\x27)", re.IGNORECASE)
+_URL_HTTP_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+
+def _sub_ancora(m):
+    attrs, conteudo = m.group(1), m.group(2)
+    mh = _HREF_RE.search(attrs)
+    if not mh:
+        return conteudo
+    href_bruto = mh.group(1) if mh.group(1) is not None else mh.group(2)
+    href = html.unescape(href_bruto).strip()
+    if not _URL_HTTP_RE.fullmatch(href) or not href.split("://", 1)[1]:
+        return conteudo
+    rotulo = html.unescape(re.sub(r"<[^>]*>", "", conteudo)).strip()
+    href_esc = html.escape(href, quote=False)
+    if not rotulo:
+        return href_esc
+    if rotulo == href or href in rotulo:
+        return conteudo
+    base = conteudo.rstrip()
+    cauda = conteudo[len(base):]
+    return f"{base} ({href_esc}){cauda}"
+
+texto = _ANCHOR_RE.sub(_sub_ancora, texto)
 
 def _sub(m):
     tag = m.group(0)
