@@ -246,10 +246,11 @@ def _carregar_modulo_motor() -> Any:
     if str(_RAIZ) not in sys.path:
         sys.path.insert(0, str(_RAIZ))
     loader = importlib.machinery.SourceFileLoader("_pf_motor_cli", str(caminho))
-    spec = importlib.util.spec_from_loader("_pf_motor_cli", loader, origin=str(caminho))
+    spec = importlib.util.spec_from_file_location("_pf_motor_cli", str(caminho), loader=loader)
     if spec is None:
         raise RuntimeError(f"nao foi possivel carregar {caminho}")
     mod = importlib.util.module_from_spec(spec)
+    mod.__file__ = str(caminho)
     loader.exec_module(mod)
     _MODULO_MOTOR_CACHE = mod
     return mod
