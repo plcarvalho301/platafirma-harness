@@ -52,6 +52,7 @@ _MASCARAS_SEGREDOS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"1//[A-Za-z0-9._-]+"), "<token-refresh>"),
     (re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"), "<jwt>"),
     (re.compile(r"sk-ant-[A-Za-z0-9_-]+"), "<chave-anthropic>"),
+    (re.compile(r"pfdel\.[A-Za-z0-9._-]+"), "<token-delegacao>"),
     (re.compile(r"pfdel_[A-Za-z0-9._-]+"), "<token-delegacao>"),
     (re.compile(r"(?i)\b(bearer\s+)\S+"), r"\1<token>"),
 )
@@ -89,6 +90,18 @@ def validar_url_loopback(url: str) -> str:
             f"url da porta de delegação fora de loopback: {mascarar_segredos(limpa)}",
         )
     return limpa
+
+
+def exigir_token_bearer(token_bearer: str) -> str:
+    """Exige token efêmero de subsessão não vazio para delegação com ferramentas."""
+    token_limpo = token_bearer.strip()
+    if not token_limpo:
+        raise ErroDelegacao(
+            SAIDA_DEPENDENCIA,
+            "token-subsessao-ausente",
+            "delegação com ferramentas exige token efêmero de subsessão em arquivo 0600",
+        )
+    return token_limpo
 
 
 def _validar_chave_env_permitida(chave: str) -> None:
@@ -171,13 +184,7 @@ def gravar_mcp_config(
     if not verbos:
         payload: dict[str, object] = {"mcpServers": {}}
     else:
-        token_limpo = token_bearer.strip()
-        if not token_limpo:
-            raise ErroDelegacao(
-                SAIDA_DEPENDENCIA,
-                "token-subsessao-ausente",
-                "delegação com ferramentas exige token efêmero de subsessão em arquivo 0600",
-            )
+        token_limpo = exigir_token_bearer(token_bearer)
         payload = {
             "mcpServers": {
                 nome_servidor: {
