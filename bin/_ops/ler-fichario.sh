@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ler-fichario.sh — leitura de pipeline compilado, automação, job ou ficha operacional (stories #4500 e #4762).
+# ler-fichario.sh — leitura de pipeline compilado, delegação compilada, automação, job ou ficha operacional (stories #4500, #4762 e #4830).
 
 _ops_ler_automacao_ou_busca() {
   local classe="$1" slug="$2" como_json="$3" py rc=0
@@ -16,6 +16,46 @@ _ops_ler_automacao_ou_busca() {
   return "$rc"
 }
 
+_ops_ler_delegacao() {
+  local slug="$1" como_json="$2"
+  if [ -z "$slug" ] || [[ ! "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+    ops_recusar 2 "argumento-invalido" "ops ler fichario" "$slug" \
+      "slug de delegação inválido" "informe um slug em kebab-case" "ops listar fichario delegacao"
+  fi
+
+  local proj_del="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/delegacoes"
+  if [ ! -d "$proj_del" ]; then
+    ops_recusar 3 "projecao-ausente" "ops ler fichario" "$proj_del" \
+      "a projeção de delegações em projecoes/current/delegacoes precisa existir" \
+      "reconstrua as projeções da release antes de ler delegações" "ops promover --reconstruir"
+  fi
+  if [ ! -r "$proj_del" ]; then
+    ops_recusar 3 "projecao-sem-permissao" "ops ler fichario" "$proj_del" \
+      "a projeção de delegações em projecoes/current/delegacoes precisa ser legível" \
+      "verifique as permissões de projecoes/current/delegacoes" "ops verificar instancia release"
+  fi
+
+  local arq="$proj_del/$slug.yaml"
+  if [ ! -f "$arq" ]; then
+    ops_recusar 1 "delegacao-inexistente" "ops ler fichario" "delegacao:$slug" \
+      "a delegação compilada projecoes/current/delegacoes/$slug.yaml não existe" \
+      "liste as delegações compiladas e informe um slug existente" "ops listar fichario delegacao"
+  fi
+
+  if [ "$como_json" -eq 1 ]; then
+    local py
+    py="$(_ops_python)" || ops_recusar 3 "dependencia-sem-resposta" "ops ler fichario" "python" \
+      "formatação JSON exige interpretador Python" "verifique o venv do harness" "ops ler --help"
+    "$py" - "$arq" <<'PY'
+import json, sys, yaml
+from pathlib import Path
+print(json.dumps(yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8")), ensure_ascii=False))
+PY
+  else
+    cat "$arq"
+  fi
+}
+
 ops_ler_fichario() {
   local como_json=0
   local -a pos=()
@@ -27,7 +67,7 @@ ops_ler_fichario() {
       *) pos+=("$1"); shift ;;
     esac
   done
-  [ "${#pos[@]}" -gt 0 ] || ajuda_recusar_uso ops ler --regra "ops ler fichario exige pipeline|automacao|job <slug> ou <classe>:<chave>"
+  [ "${#pos[@]}" -gt 0 ] || ajuda_recusar_uso ops ler --regra "ops ler fichario exige pipeline|automacao|job|delegacao <slug> ou <classe>:<chave>"
 
   local classe="" slug=""
   if [ "${#pos[@]}" -eq 2 ]; then
@@ -39,6 +79,11 @@ ops_ler_fichario() {
   if [ "$classe" = "automacao" ] || [ "$classe" = "job" ]; then
     [ -n "$slug" ] || ajuda_recusar_uso ops ler --recebido "${classe}:" --regra "ops ler fichario ${classe}:<slug> exige slug não vazio"
     _ops_ler_automacao_ou_busca "$classe" "$slug" "$como_json"
+    return $?
+  fi
+
+  if [ "$classe" = "delegacao" ]; then
+    _ops_ler_delegacao "$slug" "$como_json"
     return $?
   fi
 
