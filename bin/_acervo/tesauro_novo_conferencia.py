@@ -40,8 +40,10 @@ CONFERENCIAS_CRUZADAS: tuple[str, ...] = (
 )
 
 TODAS_CONFERENCIAS: frozenset[str] = frozenset((*VISTAS_INTERNAS, *CONFERENCIAS_CRUZADAS))
-# Conceito sem obra fica candidato (rascunho) até a obra aparecer: falta de obra não é erro.
-CONFERENCIAS_AVISO: frozenset[str] = frozenset({"conf_padrao_sem_norma", "conf_candidato", "conf_sem_obra"})
+# Conceito sem obra ou sem pai em escada aberta (ex.: ligado só por travessia) é aviso, não bloqueio.
+CONFERENCIAS_AVISO: frozenset[str] = frozenset(
+    {"conf_padrao_sem_norma", "conf_candidato", "conf_sem_obra", "conf_orfao"}
+)
 
 FAMILIAS_NORMATIVAS: frozenset[str] = frozenset({"ato-normativo", "ato-decisorio"})
 ESPECIES_NORMATIVAS: frozenset[str] = frozenset(
