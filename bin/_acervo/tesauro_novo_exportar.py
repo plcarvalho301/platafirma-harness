@@ -175,7 +175,8 @@ def _renderizar_frontmatter(doc: Mapping[str, Any]) -> list[str]:
     papeis = doc.get("papeis") or []
     variantes = [str(n.get("forma")) for n in nomes if n.get("tipo") == "variante" and n.get("forma")]
     papeis_fmt = [
-        f"{pp.get('raia') or ''}/{pp.get('papel') or ''}{f' ({pp[\"camada\"]})' if pp.get('camada') else ''}"
+        f"{pp.get('raia') or ''}/{pp.get('papel') or ''}"
+        + (f" ({pp['camada']})" if pp.get("camada") else "")
         for pp in papeis
     ]
 
