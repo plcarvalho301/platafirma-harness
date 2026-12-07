@@ -73,6 +73,7 @@ TEMPO_MAXIMO_PADRAO_S = 300.0
 BYTES_POR_MIB = 1024 * 1024
 NS_POR_MS = 1_000_000
 HTTP_OK = 200
+COLUNAS_VRAM_MIN = 2
 MODO_DIR_TRAVA = stat.S_IRWXU
 MODO_ARQ_TRAVA = stat.S_IRUSR | stat.S_IWUSR
 
@@ -137,6 +138,13 @@ class _ParametrosOllama:
     prazo_fila_s: float
     credencial: str
     keep_alive: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CtxChatOllama:
+    abrir_http: Callable[..., Any]
+    deadline_exec: float
+    duracao_fila_ms: int
 
 
 @dataclass(slots=True)
@@ -299,7 +307,7 @@ def _http_json_get(
     *,
     timeout_s: float,
 ) -> dict[str, Any]:
-    req = urllib.request.Request(url, method="GET")  # noqa: S310
+    req = urllib.request.Request(url, method="GET")
     try:
         with abrir_http(req, timeout=timeout_s) as resp:
             status = _status_http(resp)
@@ -340,11 +348,9 @@ def _http_json_get(
 def _tag_casa(item: Mapping[str, Any], modelo_execucao: str) -> bool:
     candidatos = {str(item.get("name") or "").strip(), str(item.get("model") or "").strip()}
     candidatos.discard("")
-    if modelo_execucao in candidatos:
-        return True
-    if ":" not in modelo_execucao and f"{modelo_execucao}:latest" in candidatos:
-        return True
-    return False
+    return modelo_execucao in candidatos or (
+        ":" not in modelo_execucao and f"{modelo_execucao}:latest" in candidatos
+    )
 
 
 def _pre_voo_ollama(
@@ -422,10 +428,11 @@ def _adquirir_trava_gpu(
             mascarar_segredos(f"não foi possível abrir trava de GPU em {caminho}: {exc}"),
         ) from exc
 
-    while True:
+    adquirido = False
+    while not adquirido:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return fd
+            adquirido = True
         except OSError as exc:
             if exc.errno not in (errno.EACCES, errno.EAGAIN):
                 with contextlib.suppress(OSError):
@@ -445,6 +452,7 @@ def _adquirir_trava_gpu(
                     f"slot único de GPU ocupado além do limite de fila ({caminho.name})",
                 ) from exc
             dormir(min(INTERVALO_POLL_FILA_S, restante))
+    return fd
 
 
 def _ler_vram_nvidia_smi() -> _LeituraVram:
@@ -456,7 +464,7 @@ def _ler_vram_nvidia_smi() -> _LeituraVram:
             "nvidia-smi indisponível no host para conferir VRAM livre",
         )
     try:
-        res = subprocess.run(  # noqa: S603
+        res = subprocess.run(
             [
                 binario,
                 "--query-gpu=memory.free,memory.total",
@@ -482,7 +490,7 @@ def _ler_vram_nvidia_smi() -> _LeituraVram:
         )
     primeira = next((ln.strip() for ln in res.stdout.splitlines() if ln.strip()), "")
     partes = [p.strip() for p in primeira.split(",")]
-    if len(partes) < 2:
+    if len(partes) < COLUNAS_VRAM_MIN:
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "vram-insuficiente",
@@ -503,7 +511,7 @@ def _ler_vram_nvidia_smi() -> _LeituraVram:
 def _normalizar_leitura_vram(bruto: Any) -> _LeituraVram:
     if isinstance(bruto, _LeituraVram):
         return bruto
-    if isinstance(bruto, tuple) and len(bruto) == 2:
+    if isinstance(bruto, tuple) and len(bruto) == COLUNAS_VRAM_MIN:
         return _LeituraVram(livre_mib=int(bruto[0]), total_mib=int(bruto[1]))
     if isinstance(bruto, Mapping):
         total = int(bruto.get("total_mib") or 0)
@@ -618,7 +626,8 @@ def _aguardar_vram_disponivel(
     deadline_fila: float,
 ) -> None:
     ler_vram_fn = cfg.ler_vram or _ler_vram_nvidia_smi
-    while True:
+    disponivel = False
+    while not disponivel:
         ok, fatal, motivo = _avaliar_vram_uma_vez(
             params,
             tag,
@@ -627,11 +636,12 @@ def _aguardar_vram_disponivel(
             timeout_pre_voo_s=cfg.timeout_pre_voo_s,
         )
         if ok:
-            return
-        restante = deadline_fila - cfg.relogio()
-        if fatal or restante <= 0:
-            raise ErroDelegacao(SAIDA_DEPENDENCIA, "vram-insuficiente", motivo)
-        cfg.dormir(min(INTERVALO_POLL_VRAM_S, restante))
+            disponivel = True
+        else:
+            restante = deadline_fila - cfg.relogio()
+            if fatal or restante <= 0:
+                raise ErroDelegacao(SAIDA_DEPENDENCIA, "vram-insuficiente", motivo)
+            cfg.dormir(min(INTERVALO_POLL_VRAM_S, restante))
 
 
 def _ajustar_timeout_socket(resp: Any, timeout_s: float) -> None:
@@ -650,6 +660,12 @@ def _eh_erro_timeout(exc: BaseException) -> bool:
     if isinstance(exc, urllib.error.URLError):
         return isinstance(exc.reason, TimeoutError)
     return False
+
+
+def _motivo_timeout(params: _ParametrosOllama, cfg: ConfigAdaptadorOllama, deadline_exec: float) -> str:
+    if cfg.relogio() >= deadline_exec:
+        return f"tempo_maximo={int(params.tempo_maximo)}s"
+    return f"silencio={int(cfg.timeout_silencio_s)}s"
 
 
 def _montar_uso(
@@ -730,70 +746,28 @@ def _processar_evento_stream(linha: bytes | str, estado: _EstadoStream) -> bool:
     return True
 
 
-def _consumir_stream_chat(
-    resp: Any,
+def _verificar_prazos_stream(
     params: _ParametrosOllama,
     cfg: ConfigAdaptadorOllama,
-    *,
     deadline_exec: float,
+    ultimo_evento: float,
+) -> tuple[float, str | None]:
+    agora = cfg.relogio()
+    restante_exec = deadline_exec - agora
+    if restante_exec <= 0:
+        return 0.0, f"tempo_maximo={int(params.tempo_maximo)}s"
+    restante_silencio = cfg.timeout_silencio_s - (agora - ultimo_evento)
+    if restante_silencio <= 0:
+        return 0.0, f"silencio={int(cfg.timeout_silencio_s)}s"
+    return min(restante_exec, restante_silencio), None
+
+
+def _finalizar_stream_chat(
+    params: _ParametrosOllama,
+    estado: _EstadoStream,
+    *,
     duracao_fila_ms: int,
 ) -> ResultadoExecucaoDelegacao:
-    estado = _EstadoStream()
-    ultimo_evento = cfg.relogio()
-    try:
-        while True:
-            agora = cfg.relogio()
-            restante_exec = deadline_exec - agora
-            if restante_exec <= 0:
-                return _resultado_parou_no_teto(
-                    params,
-                    estado,
-                    duracao_fila_ms=duracao_fila_ms,
-                    motivo_parada=f"tempo_maximo={int(params.tempo_maximo)}s",
-                )
-            restante_silencio = cfg.timeout_silencio_s - (agora - ultimo_evento)
-            if restante_silencio <= 0:
-                return _resultado_parou_no_teto(
-                    params,
-                    estado,
-                    duracao_fila_ms=duracao_fila_ms,
-                    motivo_parada=f"silencio={int(cfg.timeout_silencio_s)}s",
-                )
-            _ajustar_timeout_socket(resp, min(restante_exec, restante_silencio))
-            linha = resp.readline()
-            if not linha:
-                break
-            agora_pos = cfg.relogio()
-            if _processar_evento_stream(linha, estado):
-                ultimo_evento = agora_pos
-            if estado.concluido:
-                break
-            if agora_pos >= deadline_exec:
-                return _resultado_parou_no_teto(
-                    params,
-                    estado,
-                    duracao_fila_ms=duracao_fila_ms,
-                    motivo_parada=f"tempo_maximo={int(params.tempo_maximo)}s",
-                )
-    except (TimeoutError, OSError) as exc:
-        if _eh_erro_timeout(exc):
-            motivo = (
-                f"tempo_maximo={int(params.tempo_maximo)}s"
-                if cfg.relogio() >= deadline_exec
-                else f"silencio={int(cfg.timeout_silencio_s)}s"
-            )
-            return _resultado_parou_no_teto(
-                params,
-                estado,
-                duracao_fila_ms=duracao_fila_ms,
-                motivo_parada=motivo,
-            )
-        raise ErroDelegacao(
-            SAIDA_DEPENDENCIA,
-            "ollama-indisponivel",
-            mascarar_segredos(f"conexão interrompida no stream de /api/chat: {exc}"),
-        ) from exc
-
     conteudo = "".join(estado.partes)
     if not conteudo.strip():
         motivo = (
@@ -818,21 +792,66 @@ def _consumir_stream_chat(
     )
 
 
+def _consumir_stream_chat(
+    resp: Any,
+    params: _ParametrosOllama,
+    cfg: ConfigAdaptadorOllama,
+    ctx: _CtxChatOllama,
+) -> ResultadoExecucaoDelegacao:
+    estado = _EstadoStream()
+    ultimo_evento = cfg.relogio()
+    try:
+        while not estado.concluido:
+            timeout_leitura, motivo_corte = _verificar_prazos_stream(
+                params, cfg, ctx.deadline_exec, ultimo_evento
+            )
+            if motivo_corte is not None:
+                return _resultado_parou_no_teto(
+                    params, estado, duracao_fila_ms=ctx.duracao_fila_ms, motivo_parada=motivo_corte
+                )
+            _ajustar_timeout_socket(resp, timeout_leitura)
+            linha = resp.readline()
+            if not linha:
+                break
+            agora_pos = cfg.relogio()
+            if _processar_evento_stream(linha, estado):
+                ultimo_evento = agora_pos
+            if not estado.concluido and agora_pos >= ctx.deadline_exec:
+                return _resultado_parou_no_teto(
+                    params,
+                    estado,
+                    duracao_fila_ms=ctx.duracao_fila_ms,
+                    motivo_parada=f"tempo_maximo={int(params.tempo_maximo)}s",
+                )
+    except (TimeoutError, OSError) as exc:
+        if _eh_erro_timeout(exc):
+            return _resultado_parou_no_teto(
+                params,
+                estado,
+                duracao_fila_ms=ctx.duracao_fila_ms,
+                motivo_parada=_motivo_timeout(params, cfg, ctx.deadline_exec),
+            )
+        raise ErroDelegacao(
+            SAIDA_DEPENDENCIA,
+            "ollama-indisponivel",
+            mascarar_segredos(f"conexão interrompida no stream de /api/chat: {exc}"),
+        ) from exc
+
+    return _finalizar_stream_chat(params, estado, duracao_fila_ms=ctx.duracao_fila_ms)
+
+
 def _chamar_chat_ollama(
     pedido: PedidoOllama,
     params: _ParametrosOllama,
     cfg: ConfigAdaptadorOllama,
-    *,
-    abrir_http: Callable[..., Any],
-    deadline_exec: float,
-    duracao_fila_ms: int,
+    ctx: _CtxChatOllama,
 ) -> ResultadoExecucaoDelegacao:
-    restante = deadline_exec - cfg.relogio()
+    restante = ctx.deadline_exec - cfg.relogio()
     if restante <= 0:
         return _resultado_parou_no_teto(
             params,
             _EstadoStream(),
-            duracao_fila_ms=duracao_fila_ms,
+            duracao_fila_ms=ctx.duracao_fila_ms,
             motivo_parada=f"tempo_maximo={int(params.tempo_maximo)}s",
         )
     payload = {
@@ -851,7 +870,7 @@ def _chamar_chat_ollama(
         },
     }
     url = f"{params.base_url}/api/chat"
-    req = urllib.request.Request(  # noqa: S310
+    req = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json"},
@@ -859,7 +878,7 @@ def _chamar_chat_ollama(
     )
     timeout_inicial = max(TIMEOUT_SOCKET_MIN_S, min(cfg.timeout_silencio_s, restante))
     try:
-        with abrir_http(req, timeout=timeout_inicial) as resp:
+        with ctx.abrir_http(req, timeout=timeout_inicial) as resp:
             status = _status_http(resp)
             if status != HTTP_OK:
                 raise ErroDelegacao(
@@ -867,27 +886,16 @@ def _chamar_chat_ollama(
                     "ollama-indisponivel",
                     f"POST {url} respondeu HTTP {status}",
                 )
-            return _consumir_stream_chat(
-                resp,
-                params,
-                cfg,
-                deadline_exec=deadline_exec,
-                duracao_fila_ms=duracao_fila_ms,
-            )
+            return _consumir_stream_chat(resp, params, cfg, ctx)
     except ErroDelegacao:
         raise
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
         if _eh_erro_timeout(exc):
-            motivo = (
-                f"tempo_maximo={int(params.tempo_maximo)}s"
-                if cfg.relogio() >= deadline_exec
-                else f"silencio={int(cfg.timeout_silencio_s)}s"
-            )
             return _resultado_parou_no_teto(
                 params,
                 _EstadoStream(),
-                duracao_fila_ms=duracao_fila_ms,
-                motivo_parada=motivo,
+                duracao_fila_ms=ctx.duracao_fila_ms,
+                motivo_parada=_motivo_timeout(params, cfg, ctx.deadline_exec),
             )
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
@@ -928,14 +936,12 @@ def executar_ollama(
             deadline_fila=deadline_fila,
         )
         duracao_fila_ms = max(0, int((cfg.relogio() - inicio_fila) * 1000))
-        return _chamar_chat_ollama(
-            pedido,
-            params,
-            cfg,
+        ctx = _CtxChatOllama(
             abrir_http=abrir_http,
             deadline_exec=deadline_exec,
             duracao_fila_ms=duracao_fila_ms,
         )
+        return _chamar_chat_ollama(pedido, params, cfg, ctx)
     finally:
         with contextlib.suppress(OSError):
             os.close(fd_trava)
