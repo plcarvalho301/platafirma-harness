@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sys
-import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -27,9 +26,10 @@ from tesauro_novo_db import (
 )
 
 FORMATOS_VALIDOS = frozenset({"vault", "json", "ambos"})
-_MAX_SLUG = 60
-_RE_NAO_ALNUM = re.compile(r"[^a-z0-9]+")
-_RE_NOTA_CONCEITO = re.compile(r"^c[0-9]{5,}-.+\.md$")
+_RE_PROIBIDO_ARQ = re.compile(r'[/\\:*?"<>|]+')
+_RE_ESPACOS = re.compile(r"\s+")
+_RE_NOTA_LEGADA = re.compile(r"^c[0-9]{5,}-.+\.md$")
+_RE_CABECALHO_CODIGO = re.compile(r'^codigo:\s*"c[0-9]{5,}"\s*$')
 _SEQ_LEGADO_ONTOLOGIA = ("ontologia", "acervo")
 _SEQ_LEGADO_RAG = ("rag", "docs", "ontologia")
 
@@ -48,11 +48,30 @@ SELECT COALESCE(
 """
 
 
-def _slugificar(texto: str) -> str:
-    norm = unicodedata.normalize("NFKD", texto or "")
-    sem_acento = "".join(ch for ch in norm if not unicodedata.combining(ch)).lower()
-    limpo = _RE_NAO_ALNUM.sub("-", sem_acento).strip("-")
-    return (limpo[:_MAX_SLUG].rstrip("-")) or "conceito"
+def _nome_base_nota(texto: str, codigo: str) -> str:
+    limpo = _RE_PROIBIDO_ARQ.sub("-", _RE_ESPACOS.sub(" ", (texto or "").strip())).strip(" .")
+    return limpo or codigo
+
+
+def _construir_mapas_vault(
+    conceitos: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, str], dict[str, str]]:
+    mapa_nome: dict[str, str] = {}
+    bases: dict[str, str] = {}
+    contagem: dict[str, int] = defaultdict(int)
+    for doc in conceitos:
+        cod = str(doc["codigo"])
+        ficha = doc.get("ficha") or {}
+        nome = str(ficha.get("nome_preferido") or cod)
+        base = _nome_base_nota(nome, cod)
+        mapa_nome[cod] = nome
+        bases[cod] = base
+        contagem[base.casefold()] += 1
+    mapa_stem = {
+        cod: f"{base} ({cod})" if contagem[base.casefold()] > 1 else base
+        for cod, base in bases.items()
+    }
+    return mapa_stem, mapa_nome
 
 
 def _yaml_valor(valor: Any) -> str:
@@ -63,6 +82,15 @@ def _yaml_valor(valor: Any) -> str:
     if isinstance(valor, int):
         return str(valor)
     return json.dumps(str(valor), ensure_ascii=False)
+
+
+def _anexar_lista_yaml(linhas: list[str], chave: str, itens: Sequence[str]) -> None:
+    if itens:
+        linhas.append(f"{chave}:")
+        for item in itens:
+            linhas.append(f"  - {_yaml_valor(item)}")
+    else:
+        linhas.append(f"{chave}: []")
 
 
 def _contem_sequencia(partes: tuple[str, ...], alvo: tuple[str, ...]) -> bool:
@@ -121,10 +149,24 @@ def _escrever_atomico(caminho: Path, conteudo: str) -> None:
     os.replace(tmp, caminho)
 
 
+def _eh_nota_exportada(caminho: Path) -> bool:
+    if _RE_NOTA_LEGADA.fullmatch(caminho.name):
+        return True
+    if caminho.suffix != ".md":
+        return False
+    try:
+        with caminho.open(encoding="utf-8") as fh:
+            primeira = fh.readline().strip()
+            segunda = fh.readline().strip()
+    except OSError:
+        return False
+    return primeira == "---" and bool(_RE_CABECALHO_CODIGO.fullmatch(segunda))
+
+
 def _wikilink(codigo: str, mapa_stem: Mapping[str, str], mapa_nome: Mapping[str, str]) -> str:
     stem = mapa_stem.get(codigo, codigo)
     nome = mapa_nome.get(codigo, codigo)
-    return f"[[{stem}|{nome}]]"
+    return f"[[{stem}]]" if stem == nome else f"[[{stem}|{nome}]]"
 
 
 def _renderizar_frontmatter(doc: Mapping[str, Any]) -> list[str]:
@@ -132,6 +174,10 @@ def _renderizar_frontmatter(doc: Mapping[str, Any]) -> list[str]:
     nomes = doc.get("nomes") or []
     papeis = doc.get("papeis") or []
     variantes = [str(n.get("forma")) for n in nomes if n.get("tipo") == "variante" and n.get("forma")]
+    papeis_fmt = [
+        f"{pp.get('raia') or ''}/{pp.get('papel') or ''}{f' ({pp[\"camada\"]})' if pp.get('camada') else ''}"
+        for pp in papeis
+    ]
 
     linhas = [
         "---",
@@ -148,21 +194,10 @@ def _renderizar_frontmatter(doc: Mapping[str, Any]) -> list[str]:
     ]
     if ficha.get("nota_historica"):
         linhas.append(f"nota_historica: {_yaml_valor(ficha.get('nota_historica'))}")
-    if papeis:
-        linhas.append("papeis:")
-        for pp in papeis:
-            raia = pp.get("raia") or ""
-            papel = pp.get("papel") or ""
-            camada = f" ({pp['camada']})" if pp.get("camada") else ""
-            linhas.append(f"  - {_yaml_valor(f'{raia}/{papel}{camada}')}")
-    else:
-        linhas.append("papeis: []")
+    _anexar_lista_yaml(linhas, "papeis", papeis_fmt)
+    _anexar_lista_yaml(linhas, "variantes", variantes)
     if variantes:
-        linhas.append("variantes:")
-        for var in variantes:
-            linhas.append(f"  - {_yaml_valor(var)}")
-    else:
-        linhas.append("variantes: []")
+        _anexar_lista_yaml(linhas, "aliases", variantes)
     linhas.append("---")
     return linhas
 
@@ -281,14 +316,14 @@ def _renderizar_indice(
         for (_, papel), cods in sorted(grupos.items()):
             linhas.append(f"### {papel}")
             linhas.append("")
-            for cod in sorted(set(cods)):
+            for cod in sorted(set(cods), key=lambda c: (mapa_nome.get(c, c).casefold(), c)):
                 linhas.append(f"- {_wikilink(cod, mapa_stem, mapa_nome)}")
             linhas.append("")
 
     if sem_papel:
         linhas.append("## Demais conceitos")
         linhas.append("")
-        for cod in sorted(set(sem_papel)):
+        for cod in sorted(set(sem_papel), key=lambda c: (mapa_nome.get(c, c).casefold(), c)):
             linhas.append(f"- {_wikilink(cod, mapa_stem, mapa_nome)}")
         linhas.append("")
 
@@ -299,14 +334,7 @@ def _gravar_vault(
     pasta: Path,
     conceitos: Sequence[Mapping[str, Any]],
 ) -> tuple[int, int]:
-    mapa_stem: dict[str, str] = {}
-    mapa_nome: dict[str, str] = {}
-    for doc in conceitos:
-        cod = str(doc["codigo"])
-        ficha = doc.get("ficha") or {}
-        nome = str(ficha.get("nome_preferido") or cod)
-        mapa_nome[cod] = nome
-        mapa_stem[cod] = f"{cod}-{_slugificar(nome)}"
+    mapa_stem, mapa_nome = _construir_mapas_vault(conceitos)
 
     arquivos_gerados: set[str] = set()
     for doc in conceitos:
@@ -320,7 +348,12 @@ def _gravar_vault(
 
     removidos = 0
     for existente in pasta.iterdir():
-        if existente.is_file() and _RE_NOTA_CONCEITO.fullmatch(existente.name) and existente.name not in arquivos_gerados:
+        if (
+            existente.is_file()
+            and existente.name != "_indice.md"
+            and existente.name not in arquivos_gerados
+            and _eh_nota_exportada(existente)
+        ):
             existente.unlink()
             removidos += 1
     return len(arquivos_gerados), removidos
