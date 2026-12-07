@@ -40,7 +40,8 @@ CONFERENCIAS_CRUZADAS: tuple[str, ...] = (
 )
 
 TODAS_CONFERENCIAS: frozenset[str] = frozenset((*VISTAS_INTERNAS, *CONFERENCIAS_CRUZADAS))
-CONFERENCIAS_AVISO: frozenset[str] = frozenset({"conf_padrao_sem_norma", "conf_candidato"})
+# Conceito sem obra fica candidato (rascunho) até a obra aparecer: falta de obra não é erro.
+CONFERENCIAS_AVISO: frozenset[str] = frozenset({"conf_padrao_sem_norma", "conf_candidato", "conf_sem_obra"})
 
 FAMILIAS_NORMATIVAS: frozenset[str] = frozenset({"ato-normativo", "ato-decisorio"})
 ESPECIES_NORMATIVAS: frozenset[str] = frozenset(
