@@ -57,7 +57,19 @@ _RE_ESCADA_BUSCA = (
     ("ler", re.compile(r"\bler\b", re.IGNORECASE)),
 )
 _CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela", "gatilho")
-_CLASSES_COMPOSTAS = ("pipeline", "configuracao", "verbo", "ato", "substrato", "parada")
+_CLASSES_COMPOSTAS = (
+    "pipeline",
+    "configuracao",
+    "verbo",
+    "ato",
+    "substrato",
+    "parada",
+    "delegacao",
+    "perfil",
+    "cadeirinha",
+    "persona",
+    "modelo",
+)
 _CODIGOS_INDISPONIVEL = frozenset(
     {
         "morada-sem-resposta",
@@ -884,13 +896,14 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/desfechos/mapa-padrao-de-destino.yaml",
         "registro/esquemas/mapa-padrao-de-destino.schema.json",
         "registro/esquemas/atos.schema.json",
+        "registro/esquemas/delegacao.schema.json",
         "registro/esquemas/pipeline.schema.json",
         "registro/esquemas/verbo.schema.json",
     ):
         arq = arvore_harness / rel
         if arq.is_file():
             candidatos.append(arq)
-    for sub in ("registro/verbos", "registro/pipelines/fontes"):
+    for sub in ("registro/verbos", "registro/pipelines/fontes", "registro/delegacoes/fontes"):
         pasta = arvore_harness / sub
         if pasta.is_dir():
             candidatos.extend(sorted(pasta.glob("*.yaml")))
@@ -1148,9 +1161,47 @@ def _compilar_artefatos_compostos(
             "digest": _digest_canonico(digests_ajuda),
         }
 
+    extras.update(_compilar_delegacoes_composto(ctx, por_classe))
     extras.update(_compilar_desfechos_composto(ctx, por_classe))
     extras.update(_compilar_porta_composto(ctx, por_classe))
     return extras
+
+
+def _compilar_delegacoes_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    esquema_del = ctx.arvore_harness / "registro" / "esquemas" / "delegacao.schema.json"
+    dir_fontes = ctx.arvore_harness / "registro" / "delegacoes" / "fontes"
+    tem_fichas = bool(
+        por_classe.get("delegacao")
+        or por_classe.get("perfil")
+        or por_classe.get("cadeirinha")
+    )
+    if not (esquema_del.is_file() or dir_fontes.is_dir()) or not tem_fichas:
+        return {}
+    from .delegacoes import ErroCompilacaoDelegacao, compilar_delegacoes
+
+    dir_del = ctx.estagio / "delegacoes"
+    dir_del.mkdir(parents=True, exist_ok=True)
+    try:
+        res = compilar_delegacoes(
+            arvore_harness=ctx.arvore_harness,
+            saida_dir=dir_del,
+            por_classe=por_classe,
+            fornada=ctx.fornada,
+            revisao=ctx.revisao,
+            compilado_em=ctx.compilado_em,
+        )
+    except ErroCompilacaoDelegacao as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+    return {
+        "delegacoes": {
+            "arquivo": "delegacoes",
+            "ficha": ["classe:delegacao", "classe:perfil", "classe:cadeirinha", "classe:modelo"],
+            "digest": res.digest,
+        }
+    }
 
 
 def _ler_desfechos_anterior(base: Path | None) -> dict[str, Any] | None:
