@@ -1,0 +1,17 @@
+versao_esquema: 1
+delegacao: consultor
+ator_dinamico: persona
+executor: claude-cli
+modelo_execucao: sonnet
+conta_pagadora:
+  id: agente-consultado
+  regime: federacao
+teto:
+  turnos: 20
+  chamadas: 30
+  tempo_maximo: 300
+pre_voo:
+  skills: []
+  pecas: []
+  parametros_obrigatorios:
+    - cadeira

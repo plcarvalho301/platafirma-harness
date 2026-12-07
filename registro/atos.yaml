@@ -338,3 +338,10 @@ codigos_comuns:
     diagnostico: "A execução de {verbo} {ato} parou antes de devolver resultado conclusivo."
     cura: "Repita a chamada, usando o mesmo --pedido em escrita para convergir sem duplicar."
     proximo: ""
+  - codigo: teto-atingido
+    classe_saida: bloqueio
+    dispara: null
+    regra: "referencia:delegacao#o-que-limita-a-delegacao"
+    diagnostico: "A delegação {delegacao} atingiu o teto de chamadas ({chamadas_usadas}/{teto_chamadas})."
+    cura: "Encerre a execução sob parou-no-teto devolvendo o trabalho parcial sem novas chamadas."
+    proximo: ""

@@ -1,0 +1,20 @@
+versao_esquema: 1
+delegacao: parecerista
+ator_dinamico: persona
+executor: agy
+modelo_execucao: gemini-2.5-pro
+conta_pagadora:
+  id: conta-google
+  regime: plano
+teto:
+  turnos: 20
+  chamadas: 40
+  tempo_maximo: 600
+  silencio_segundos: 180
+pre_voo:
+  skills:
+    - prosa
+  pecas:
+    - procedimento:dar-parecer
+  parametros_obrigatorios:
+    - cadeira

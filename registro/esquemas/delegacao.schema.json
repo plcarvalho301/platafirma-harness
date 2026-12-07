@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.local/esquemas/delegacao.schema.json",
+  "title": "ConfiguracaoOperacionalDelegacao",
+  "description": "Esquema estrito (versão 1) da configuração operacional em registro/delegacoes/fontes/<slug>.yaml, sem duplicação de campos da Olaria (2026.4777.r2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "versao_esquema",
+    "delegacao",
+    "executor",
+    "modelo_execucao",
+    "conta_pagadora",
+    "teto"
+  ],
+  "properties": {
+    "versao_esquema": {
+      "type": "integer",
+      "const": 1
+    },
+    "delegacao": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "ator_dinamico": {
+      "type": "string",
+      "const": "persona"
+    },
+    "executor": {
+      "type": "string",
+      "enum": [
+        "claude-cli",
+        "ollama",
+        "agy"
+      ]
+    },
+    "modelo_execucao": {
+      "type": "string",
+      "minLength": 1
+    },
+    "conta_pagadora": {
+      "$ref": "#/$defs/conta_pagadora"
+    },
+    "teto": {
+      "$ref": "#/$defs/teto"
+    },
+    "pre_voo": {
+      "$ref": "#/$defs/pre_voo"
+    },
+    "atos_permitidos": {
+      "$ref": "#/$defs/atos_permitidos"
+    }
+  },
+  "$defs": {
+    "conta_pagadora": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "regime"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "regime": {
+          "type": "string",
+          "enum": [
+            "federacao",
+            "plano",
+            "local"
+          ]
+        }
+      }
+    },
+    "teto": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turnos",
+        "chamadas",
+        "tempo_maximo"
+      ],
+      "properties": {
+        "turnos": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chamadas": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tempo_maximo": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "num_ctx": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "vram_max_mib": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "silencio_segundos": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tokens_execucao": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tokens_janela": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "prompt_eval_count_max": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "pre_voo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "pecas": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "parametros_obrigatorios": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          }
+        }
+      }
+    },
+    "atos_permitidos": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        }
+      }
+    }
+  }
+}

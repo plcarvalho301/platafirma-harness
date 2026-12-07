@@ -1,0 +1,17 @@
+versao_esquema: 1
+delegacao: auditor
+executor: ollama
+modelo_execucao: "qwen3.5:9b"
+conta_pagadora:
+  id: local-ollama
+  regime: local
+teto:
+  turnos: 1
+  chamadas: 0
+  tempo_maximo: 300
+  num_ctx: 16384
+  vram_max_mib: 12288
+pre_voo:
+  skills: []
+  pecas: []
+  parametros_obrigatorios: []

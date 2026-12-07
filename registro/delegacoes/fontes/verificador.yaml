@@ -1,0 +1,15 @@
+versao_esquema: 1
+delegacao: verificador
+executor: claude-cli
+modelo_execucao: sonnet
+conta_pagadora:
+  id: agente-consultado
+  regime: federacao
+teto:
+  turnos: 25
+  chamadas: 40
+  tempo_maximo: 420
+pre_voo:
+  skills: []
+  pecas: []
+  parametros_obrigatorios: []

@@ -1,0 +1,15 @@
+versao_esquema: 1
+delegacao: auditor-de-plano
+executor: claude-cli
+modelo_execucao: sonnet
+conta_pagadora:
+  id: agente-consultado
+  regime: federacao
+teto:
+  turnos: 1
+  chamadas: 0
+  tempo_maximo: 120
+pre_voo:
+  skills: []
+  pecas: []
+  parametros_obrigatorios: []

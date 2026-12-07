@@ -10,7 +10,7 @@ operacoes:
       - "ops ler arvore-da-release <release:<stack>[:<sha>]|<familia> [<caminho>]> [--termo <p>] [--linhas <f>]"
       - "ops ler instancia <saude|stack:<slug>|configuracao:<slug>|backup:<alvo>> [--json]"
       - "ops ler telemetria <alvo|cache|verbos|dia|eventos|comportamento|turnos|investigar|...> [<args>...]"
-      - "ops ler fichario <pipeline|automacao|job> <slug> [--json]"
+      - "ops ler fichario <pipeline|automacao|job|delegacao> <slug> [--json]"
       - "ops ler execucao <chave> [--json]"
     flags:
       - flag: "--termo <padrao>"
@@ -69,7 +69,7 @@ operacoes:
       - "ops listar arvore-da-release [release|<familia> [<prefixo>]] [--json]"
       - "ops listar instancia [telas|imagens|pecas|modelos|backups|bancos|<alvo>] [--json]"
       - "ops listar telemetria [<eixo>] [--json]"
-      - "ops listar fichario [pipeline|job|automacao] [--estado <viva|caida|planejada>] [--json]"
+      - "ops listar fichario [pipeline|job|automacao|delegacao] [--estado <viva|caida|planejada>] [--json]"
     flags:
       - flag: "--estado <viva|caida|planejada>"
         resumo: filtra declarações de automacao ou job pelo estado
@@ -633,3 +633,10 @@ codigos:
     diagnostico: "A cópia das lousas parou por divergência na chave {chave}."
     cura: "Inspecione a chave divergente nos dois armazéns antes de repetir a cópia."
     proximo: "ops despachar pipeline copiar-lousas --param conferir=true"
+  - codigo: delegacao-inexistente
+    classe_saida: engano
+    atos: [ler]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A delegação {delegacao} não existe na projeção compilada."
+    cura: "Liste as delegações compiladas e informe um slug existente."
+    proximo: "ops listar fichario delegacao"

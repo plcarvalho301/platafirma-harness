@@ -1,0 +1,15 @@
+versao_esquema: 1
+delegacao: leitor
+executor: claude-cli
+modelo_execucao: haiku
+conta_pagadora:
+  id: agente-consultado
+  regime: federacao
+teto:
+  turnos: 25
+  chamadas: 40
+  tempo_maximo: 300
+pre_voo:
+  skills: []
+  pecas: []
+  parametros_obrigatorios: []
