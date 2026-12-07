@@ -2,10 +2,10 @@
 
 Acionado pela unidade transiente lançada por `platafirma-porta` mantendo a fronteira
 estritamente por processo entre porta e harness. Monta o contexto enxuto, constrói o
-ambiente limpo por lista branca, configura o MCP `0600` com o token lido de arquivo
-restrito, despacha para o adaptador do executor declarado e devolve uma linha JSON
-estruturada em stdout com o desfecho canônico (`concluiu`, `parou-no-teto` ou
-`parou-por-decisao-de-negocio`).
+ambiente limpo por lista branca, configura o MCP `0600` no formato do executor com o
+token lido de arquivo restrito, despacha para o adaptador do executor declarado e
+devolve uma linha JSON estruturada em stdout com o desfecho canônico (`concluiu`,
+`parou-no-teto` ou `parou-por-decisao-de-negocio`).
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import json
 import sys
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,10 +25,12 @@ from . import (
     ErroDelegacao,
     ResultadoExecucaoDelegacao,
 )
+from .adaptador_agy import ConfigAdaptadorAgy, PedidoAgy, executar_agy
 from .adaptador_claude import ConfigAdaptadorClaude, PedidoClaude, executar_claude
 from .adaptador_ollama import ConfigAdaptadorOllama, PedidoOllama, executar_ollama
 from .ambiente import (
     URL_PORTA_DELEGACAO_PADRAO,
+    PastaIsolada,
     gravar_mcp_config,
     ler_token_de_arquivo,
     limpar_pasta_isolada,
@@ -35,6 +38,23 @@ from .ambiente import (
     preparar_pasta_isolada,
 )
 from .montador import OpcoesMontador, montar_contexto
+
+
+@dataclass(frozen=True, slots=True)
+class _ContextoExecucao:
+    executor: str
+    ctx: Any
+    tarefa: str
+    pasta: PastaIsolada
+    url_porta: str
+    token_arq_raw: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ConfigsAdaptadores:
+    claude: ConfigAdaptadorClaude | None = None
+    ollama: ConfigAdaptadorOllama | None = None
+    agy: ConfigAdaptadorAgy | None = None
 
 
 def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) -> str:
@@ -56,14 +76,12 @@ def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) ->
     )
 
 
-def _preparar_mcp_claude(
-    ctx: Any,
-    pasta: Any,
-    *,
-    url_porta: str,
-    token_arq_raw: str,
-) -> Path:
-    superficie = ctx.projecao.get("superficie") if isinstance(ctx.projecao.get("superficie"), Mapping) else {}
+def _ler_superficie_e_token(ctx: Any, token_arq_raw: str) -> tuple[tuple[str, ...], str]:
+    superficie = (
+        ctx.projecao.get("superficie")
+        if isinstance(ctx.projecao.get("superficie"), Mapping)
+        else {}
+    )
     verbos = tuple(str(v) for v in (superficie.get("verbos") or ()))
     token_bearer = ""
     if verbos:
@@ -74,11 +92,58 @@ def _preparar_mcp_claude(
                 "delegação com ferramentas exige token_arquivo 0600 da subsessão",
             )
         token_bearer = ler_token_de_arquivo(Path(token_arq_raw))
-    return gravar_mcp_config(
-        pasta.home,
-        url_porta=url_porta,
-        token_bearer=token_bearer,
-        verbos=verbos,
+    return verbos, token_bearer
+
+
+def _despachar_executor(
+    dados: _ContextoExecucao,
+    configs: _ConfigsAdaptadores,
+) -> ResultadoExecucaoDelegacao:
+    if dados.executor == "claude-cli":
+        verbos, token_bearer = _ler_superficie_e_token(dados.ctx, dados.token_arq_raw)
+        mcp_config = gravar_mcp_config(
+            dados.pasta.home,
+            url_porta=dados.url_porta,
+            token_bearer=token_bearer,
+            verbos=verbos,
+        )
+        return executar_claude(
+            PedidoClaude(
+                projecao=dados.ctx.projecao,
+                sistema=dados.ctx.sistema,
+                tarefa=dados.tarefa,
+                pasta=dados.pasta,
+                mcp_config=mcp_config,
+            ),
+            config=configs.claude,
+        )
+    if dados.executor == "agy":
+        verbos, token_bearer = _ler_superficie_e_token(dados.ctx, dados.token_arq_raw)
+        return executar_agy(
+            PedidoAgy(
+                projecao=dados.ctx.projecao,
+                sistema=dados.ctx.sistema,
+                tarefa=dados.tarefa,
+                pasta=dados.pasta,
+                url_porta=dados.url_porta,
+                token_bearer=token_bearer,
+                verbos=verbos,
+            ),
+            config=configs.agy,
+        )
+    if dados.executor == "ollama":
+        return executar_ollama(
+            PedidoOllama(
+                projecao=dados.ctx.projecao,
+                sistema=dados.ctx.sistema,
+                tarefa=dados.tarefa,
+            ),
+            config=configs.ollama,
+        )
+    raise ErroDelegacao(
+        SAIDA_DEPENDENCIA,
+        "executor-nao-disponivel",
+        f"executor {dados.executor!r} ainda não está habilitado nesta entrega",
     )
 
 
@@ -88,6 +153,7 @@ def executar_pedido_delegacao(
     opcoes_montador: OpcoesMontador | None = None,
     config_claude: ConfigAdaptadorClaude | None = None,
     config_ollama: ConfigAdaptadorOllama | None = None,
+    config_agy: ConfigAdaptadorAgy | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Executa um pedido de delegação completo e devolve `(exit_code, envelope_json)`."""
     inicio = time.monotonic()
@@ -113,38 +179,21 @@ def executar_pedido_delegacao(
 
         modelo_info = ctx.projecao.get("modelo") if isinstance(ctx.projecao.get("modelo"), Mapping) else {}
         executor = str(modelo_info.get("executor") or "")
-        if executor == "claude-cli":
-            mcp_config = _preparar_mcp_claude(
-                ctx,
-                pasta,
+        resultado = _despachar_executor(
+            _ContextoExecucao(
+                executor=executor,
+                ctx=ctx,
+                tarefa=tarefa,
+                pasta=pasta,
                 url_porta=url_porta,
                 token_arq_raw=token_arq_raw,
-            )
-            resultado: ResultadoExecucaoDelegacao = executar_claude(
-                PedidoClaude(
-                    projecao=ctx.projecao,
-                    sistema=ctx.sistema,
-                    tarefa=tarefa,
-                    pasta=pasta,
-                    mcp_config=mcp_config,
-                ),
-                config=config_claude,
-            )
-        elif executor == "ollama":
-            resultado = executar_ollama(
-                PedidoOllama(
-                    projecao=ctx.projecao,
-                    sistema=ctx.sistema,
-                    tarefa=tarefa,
-                ),
-                config=config_ollama,
-            )
-        else:
-            raise ErroDelegacao(
-                SAIDA_DEPENDENCIA,
-                "executor-nao-disponivel",
-                f"executor {executor!r} ainda não está habilitado nesta entrega",
-            )
+            ),
+            _ConfigsAdaptadores(
+                claude=config_claude,
+                ollama=config_ollama,
+                agy=config_agy,
+            ),
+        )
 
         dur_ms = int((time.monotonic() - inicio) * 1000)
         envelope: dict[str, Any] = {
