@@ -858,7 +858,7 @@ listar_quadro() {
   [ "$paradas" -eq 1 ] || q="?dormentes=excluir"
   local corpo; corpo=$(busca GET "/quadro/$tipo$q") || return 1
   if [ "$json" -eq 1 ]; then
-    printf '%s\n' "$corpo"
+    printf '%s\n' "$corpo" | _normalizar_ids_listagem
     return 0
   fi
   printf '%s' "$corpo" | jq -r "$JQ_ROT"'.itens[] | "\(rot)\t\(.estado_mostrado)\t\(.cadeira // "—")\t\(.executor // "—")\t\(.titulo)"'
@@ -867,16 +867,51 @@ listar_quadro() {
   return 0
 }
 
+# DT-1861: a API devolve `id` e `pai` pela chave interna do banco, que pode divergir
+# do número público aceito por `tarefas ler`. Normaliza `id`, `pai` e `ancestrais[].id`
+# na saída estruturada (--json / --campos) para o identificador público do card
+# (`chave` em task, `numero` nos demais níveis), escondendo a chave interna do consumidor.
+_normalizar_ids_listagem() {
+  jq '
+    def _id_pub:
+      if ((.chave // "") | test("\\.t[0-9]+$")) then .chave
+      elif (.numero != null) then (.numero | tonumber? // .numero)
+      elif ((.chave // "") | test("^[0-9]{4}\\.[0-9]+$")) then
+        (.chave | capture("^[0-9]{4}\\.(?<n>[0-9]+)$").n | tonumber)
+      else .id
+      end;
+    def _pai_pub($it; $mapa):
+      if $it.pai == null then null
+      elif ($it.pai | type) == "object" then ($it.pai | .id = _id_pub)
+      else
+        (([($it.ancestrais // [])[] | select(.id == $it.pai) | _id_pub] | first)
+         // (if (($it.chave // "") | test("^(?:[0-9]{4}\\.)?[0-9]+\\.t[0-9]+$")) then
+               ($it.chave | capture("^(?:[0-9]{4}\\.)?(?<n>[0-9]+)\\.t").n | tonumber)
+             else null end)
+         // $mapa[$it.pai | tostring]
+         // $it.pai)
+      end;
+    (reduce (.itens // [])[] as $x ({}; if $x.id != null then .[$x.id | tostring] = ($x | _id_pub) else . end)) as $mapa
+    | if (.itens | type) == "array" then
+        .itens |= map(
+          . as $it
+          | .pai = _pai_pub($it; $mapa)
+          | .id = ($it | _id_pub)
+          | if (.ancestrais | type) == "array" then .ancestrais |= map(.id = _id_pub) else . end
+        )
+      else . end'
+}
+
 _projetar_campos() {
-  local campos="" a
+  local campos=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --campos) [ $# -ge 2 ] && [ -n "$2" ] || { echo "--campos exige lista separada por vírgula" >&2; return 2; }; campos="$2"; shift 2 ;;
       *) shift ;;
     esac
   done
-  if [ -z "$campos" ]; then cat; return; fi
-  jq --arg campos "$campos" '
+  if [ -z "$campos" ]; then _normalizar_ids_listagem; return; fi
+  _normalizar_ids_listagem | jq --arg campos "$campos" '
     ($campos | split(",")) as $ks
     | if any($ks[]; test("^[a-z_]+$") | not) then error("campo inválido") else . end
     | .itens |= map(. as $i | reduce $ks[] as $k ({}; .[$k] = $i[$k]))'
