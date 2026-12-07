@@ -43,7 +43,9 @@ INSTRUMENTO = "infra-medir-rede"
 CONEXOES_NA_BORDA = ("cloudflared_tunnel_ha_connections",)
 REGISTROS_NA_BORDA = ("cloudflared_tunnel_tunnel_register_success",)
 # Endereço local de um socket em escuta em /proc/net/tcp{,6}: loopback ou qualquer interface.
-_ENDERECOS_LOCAIS = {"0100007F", "00000000", "00000000000000000000000001000000", "00000000000000000000000000000000"}
+_ENDERECOS_LOOPBACK = {"0100007F", "00000000000000000000000001000000"}
+_ENDERECOS_LOCAIS = _ENDERECOS_LOOPBACK | {"00000000", "00000000000000000000000000000000"}
+_PORTA_MINIMA_SONDA = 1024
 _ESTADO_LISTEN = "0A"
 _COLUNAS_DA_TABELA_DE_SOCKETS = 10
 _MIN_COLUNAS_UID = 2
@@ -234,7 +236,7 @@ def _metrica_na_cmdline(pid: int, proc: Path) -> str | None:
 
 
 def _portas_listen_por_uid(proc: Path, uid: str | None) -> list[int]:
-    """Portas TCP em LISTEN no loopback em /proc/net/tcp{,6} (legíveis sem root), filtradas por UID."""
+    """Portas TCP não privilegiadas em LISTEN no loopback em /proc/net/tcp{,6} (legíveis sem root), filtradas por UID."""
     portas: set[int] = set()
     for tabela in ("net/tcp", "net/tcp6"):
         try:
@@ -248,11 +250,14 @@ def _portas_listen_por_uid(proc: Path, uid: str | None) -> list[int]:
             if uid is not None and campos[7] != uid:
                 continue
             endereco, _, porta_hex = campos[1].rpartition(":")
-            if endereco in _ENDERECOS_LOCAIS:
-                try:
-                    portas.add(int(porta_hex, 16))
-                except ValueError:
-                    continue
+            if endereco not in _ENDERECOS_LOOPBACK:
+                continue
+            try:
+                porta = int(porta_hex, 16)
+            except ValueError:
+                continue
+            if porta >= _PORTA_MINIMA_SONDA:
+                portas.add(porta)
     return sorted(portas)
 
 
