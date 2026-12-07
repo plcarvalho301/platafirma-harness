@@ -2,7 +2,7 @@ versao_esquema: 1
 delegacao: parecerista
 ator_dinamico: persona
 executor: agy
-modelo_execucao: gemini-2.5-pro
+modelo_execucao: gemini-4-neon-high
 conta_pagadora:
   id: conta-google
   regime: plano
