@@ -32,12 +32,13 @@ REV_ADR = 1
 CHAVE_DISCOVERY = "antipadroes-de-discovery"
 CHAVE_FORMA_DE_CARD = "forma-de-card"
 ORIGINACOES_VALIDAS = frozenset({"negocio", "tecnico", "incidente"})
-LIMITE_PRIMEIRA_LINHA_FC4 = 90
+LIMITE_PRIMEIRA_LINHA_FC4 = 256
 _TIPOS_BASE_FC4 = (
     "parecer", "buraco", "insumo", "pergunta", "decisao", "fecho",
     "requisito", "registro de negocio", "conferencia", "registro de trabalho",
 )
 _RE_TIPO_DECLARADO_FC4 = re.compile(r"`([^`]+)`")
+_RE_LIMITE_FC4 = re.compile(r"\bat[eé]\s+(\d+)\s+(?:caracteres?|chars?)\b", re.IGNORECASE)
 RE_TIPO_FC4 = re.compile(
     r"^(parecer|buraco|insumo|pergunta|decis[aã]o|fecho|requisito|registro de neg[oó]cio|confer[eê]ncia|registro de trabalho)( \(.+\))?[: ]",
     re.IGNORECASE,
@@ -735,6 +736,55 @@ def _tarefas(*args: str) -> str:
     return proc.stdout
 
 
+_RE_PROXIMA_PAGINA_COMENTARIOS = re.compile(
+    r"^\s*pr[oó]xima:\s+tarefas\s+comentarios\b.*--pagina\s+(\d+)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+_RE_CABECALHO_PAGINA_COMENTARIOS = re.compile(
+    r"^\s*p[aá]gina\s+(\d+)\s+de\s+(\d+)\b.*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_RE_INSUMOS_OMITIDOS = re.compile(
+    r"^\s*insumos\s+omitidos:\s+\d+.*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _limpar_moldura_comentarios(texto: str) -> str:
+    """Remove linhas de paginação e resumo de insumos da saída de `tarefas comentarios`."""
+    limpo = _RE_CABECALHO_PAGINA_COMENTARIOS.sub("", texto)
+    limpo = _RE_PROXIMA_PAGINA_COMENTARIOS.sub("", limpo)
+    limpo = _RE_INSUMOS_OMITIDOS.sub("", limpo)
+    return limpo.strip()
+
+
+def _carregar_comentarios_card(numero: str) -> str:
+    """Percorre todas as páginas de `tarefas comentarios <numero>` sem perder comentários (DT-1870)."""
+    partes: list[str] = []
+    visitadas: set[int] = set()
+    pagina = 1
+    while True:
+        visitadas.add(pagina)
+        saida = (
+            _tarefas("comentarios", numero)
+            if pagina == 1
+            else _tarefas("comentarios", numero, "--pagina", str(pagina))
+        )
+        if "[leitura incompleta:" in saida:
+            saida = _tarefas("comentarios", numero, "--pagina", str(pagina), "--inteiro")
+        partes.append(_limpar_moldura_comentarios(saida))
+        m_prox = _RE_PROXIMA_PAGINA_COMENTARIOS.search(saida)
+        if m_prox:
+            proxima = int(m_prox.group(1))
+        else:
+            m_cab = _RE_CABECALHO_PAGINA_COMENTARIOS.search(saida)
+            proxima = int(m_cab.group(1)) + 1 if (m_cab and int(m_cab.group(1)) < int(m_cab.group(2))) else 0
+        if proxima <= pagina or proxima in visitadas:
+            break
+        pagina = proxima
+    return "\n\n".join(p for p in partes if p)
+
+
 # ------------------------------------------------------------------ verificacao
 
 # o titulo e o rotulo onde se clica, ate 60 caracteres, em todo
@@ -1023,12 +1073,24 @@ def _regex_tipo_fc4(itens_por_id: dict[str, dict]) -> re.Pattern[str]:
     return re.compile(rf"^({alternativas})( \(.+\))?[: ]", re.IGNORECASE)
 
 
+def _limite_primeira_linha_fc4(itens_por_id: dict[str, dict]) -> int:
+    """Deriva o teto de caracteres de FC4 do texto declarado no gabarito, com fallback padrão."""
+    desc = str((itens_por_id.get("FC4") or {}).get("o_que_fere") or "")
+    m = _RE_LIMITE_FC4.search(desc)
+    if m:
+        valor = int(m.group(1))
+        if valor > 0:
+            return valor
+    return LIMITE_PRIMEIRA_LINHA_FC4
+
+
 def _fc4_fc5_comentarios(
     nome_alvo: str, lista_comentarios: list[Comentario], itens_por_id: dict[str, dict],
 ) -> list[Apontamento]:
     sev4, cura4 = _meta_fc(itens_por_id, "FC4")
     sev5, cura5 = _meta_fc(itens_por_id, "FC5")
     re_tipo_fc4 = _regex_tipo_fc4(itens_por_id)
+    limite_fc4 = _limite_primeira_linha_fc4(itens_por_id)
     obrigatoria_por_tipo = {
         "insumo": "Traz:",
         "buraco": "Tamanho:",
@@ -1038,10 +1100,10 @@ def _fc4_fc5_comentarios(
     for c in lista_comentarios:
         arq = f"{nome_alvo} comentário #{c.id}"
         primeira = c.primeira()
-        if not primeira or len(primeira) > LIMITE_PRIMEIRA_LINHA_FC4 or not re_tipo_fc4.match(_sem_acento(primeira)):
+        if not primeira or len(primeira) > limite_fc4 or not re_tipo_fc4.match(_sem_acento(primeira)):
             apontamentos.append(Apontamento(
                 arq, 1,
-                f"FC4 primeira linha fora da forma (ate {LIMITE_PRIMEIRA_LINHA_FC4} chars com tipo declarado)",
+                f"FC4 primeira linha fora da forma (ate {limite_fc4} chars com tipo declarado)",
                 cura4, severidade=sev4, id="FC4",
             ))
         tipo = _sem_acento((c.tipo() or "").lower())
@@ -1080,7 +1142,7 @@ def verificar_forma_de_card(
             raise ValueError(RC_INDETERMINAVEL, f"gabarito '{CHAVE_FORMA_DE_CARD}' nao servido pelo acervo")
 
     if comentarios is None and texto is None and nome_alvo.startswith("#"):
-        comentarios = _tarefas("comentarios", nome_alvo[1:])
+        comentarios = _carregar_comentarios_card(nome_alvo[1:])
 
     itens_por_id = {
         str(it.get("id") or "").strip(): it
@@ -1140,7 +1202,7 @@ def verificar_card_regua(
         if not lista:
             raise ValueError(RC_INDETERMINAVEL, f"lista de verificacao '{CHAVE_DISCOVERY}' nao servida pelo acervo")
     if comentarios is None and texto is None and nome_alvo.startswith("#"):
-        comentarios = _tarefas("comentarios", nome_alvo[1:])
+        comentarios = _carregar_comentarios_card(nome_alvo[1:])
     if fecha_existe is None:
         fecha_existe = fecha_no_ar()
     estado = ler_cabecalho(conteudo).get("estado", "")
