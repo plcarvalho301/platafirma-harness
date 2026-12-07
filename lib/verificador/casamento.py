@@ -432,7 +432,7 @@ def _validar_unidade_e_compatibilidade(
     plano = next(iter(planos))
 
     for regua in reguas:
-        if not _regua_compativel_com_alvo(classe_alvo, regua, fichario):
+        if not _regua_compativel_com_alvo(classe_alvo, regua, fichario, verbo=pedido.verbo):
             raise Recusa(
                 2,
                 "regua-incompativel",
@@ -450,12 +450,13 @@ _CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "st
 _CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura"})
 
 
-def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha) -> bool:
+def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha, *, verbo: str = "") -> bool:
     if regua.chave == CHAVE_GABARITO_ONTOLOGIA and classe_alvo in CLASSES_ONTOLOGIA_CASA:
         return True
     if regua.chave == REGUA_MARCAS_PT_BR and (
-        classe_alvo in (CLASSE_PROSA_INLINE, "repositorio")
+        classe_alvo in (CLASSE_PROSA_INLINE, "repositorio", "produto")
         or classe_alvo in CLASSES_ONTOLOGIA_CASA
+        or verbo == "casa"
     ):
         return True
     if regua.chave == REGUA_ANTIPADROES_ACERVO and classe_alvo in ("acervo", "obra"):
@@ -471,8 +472,10 @@ def _regua_compativel_com_alvo(
     classe_alvo: str,
     regua: ReguaFicha,
     fichario: LeitorFichario,
+    *,
+    verbo: str = "",
 ) -> bool:
-    if not regua.sobre or _regua_compativel_especial(classe_alvo, regua):
+    if not regua.sobre or _regua_compativel_especial(classe_alvo, regua, verbo=verbo):
         return True
     if fichario.linhagem_compativel(classe_alvo, regua.sobre):
         return True

@@ -439,6 +439,54 @@ def derivar_moradas_casa(
     return [morada_git, *outras_moradas]
 
 
+def _derivar_verificar(
+    verificar_base: object,
+    casa_out: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Mantém o bloco `verificar` sincronizado com as classes derivadas de `casa` (DT 1862)."""
+    if not isinstance(verificar_base, Mapping):
+        return None
+    saida: dict[str, Any] = {}
+    outras_alcancas: set[str] = set()
+    for nome_verbo, cfg in verificar_base.items():
+        verbo = str(nome_verbo).strip()
+        if isinstance(cfg, Mapping):
+            copia = dict(cfg)
+            alc = cfg.get("alcanca")
+            if isinstance(alc, list):
+                itens = [str(c).strip() for c in alc if str(c).strip()]
+                copia["alcanca"] = itens
+                if verbo.lower() != "casa":
+                    outras_alcancas.update(itens)
+            saida[verbo] = copia
+        else:
+            saida[verbo] = cfg
+
+    cfg_casa = saida.get("casa")
+    if isinstance(cfg_casa, dict) and isinstance(cfg_casa.get("alcanca"), list):
+        base_casa: list[str] = list(cfg_casa["alcanca"])
+        existentes = set(base_casa)
+        classes_casa: set[str] = set()
+        caps = casa_out.get("capacidades")
+        if isinstance(caps, Mapping):
+            for lista in caps.values():
+                if isinstance(lista, list):
+                    classes_casa.update(str(c).strip() for c in lista if str(c).strip())
+        legadas = casa_out.get("classes_legadas_escrita")
+        if isinstance(legadas, list):
+            classes_casa.update(str(c).strip() for c in legadas if str(c).strip())
+        moradas = casa_out.get("moradas")
+        if isinstance(moradas, list):
+            for morada in moradas:
+                moldes = morada.get("moldes") if isinstance(morada, Mapping) else None
+                if isinstance(moldes, Mapping):
+                    classes_casa.update(str(c).strip() for c in moldes if str(c).strip())
+        novas = sorted(classes_casa - existentes - outras_alcancas)
+        if novas:
+            cfg_casa["alcanca"] = [*base_casa, *novas]
+    return saida
+
+
 def derivar_vista_alcance(
     base: Mapping[str, Any],
     catalogo: DadosCatalogoShapes,
@@ -469,14 +517,14 @@ def derivar_vista_alcance(
     if not casa_out["verbo_dono"] or not casa_out["regime"] or not casa_out["morada"]:
         raise ErroCompilacaoVista("seção `casa` incompleta na base de vista-alcance")
 
-    verificar_base = base.get("verificar")
+    verificar_out = _derivar_verificar(base.get("verificar"), casa_out)
     corpo_sem_proc: dict[str, Any] = {
         "versao": versao,
         "casa": casa_out,
         "outros_verbos": dict(outros_base),
     }
-    if isinstance(verificar_base, Mapping):
-        corpo_sem_proc["verificar"] = dict(verificar_base)
+    if verificar_out is not None:
+        corpo_sem_proc["verificar"] = verificar_out
     permitido_out = derivar_permitido(permitido) if permitido is not None else None
     if permitido_out is not None:
         corpo_sem_proc["permitido"] = permitido_out
@@ -498,8 +546,8 @@ def derivar_vista_alcance(
         "casa": casa_out,
         "outros_verbos": dict(outros_base),
     }
-    if isinstance(verificar_base, Mapping):
-        resultado["verificar"] = dict(verificar_base)
+    if verificar_out is not None:
+        resultado["verificar"] = verificar_out
     if permitido_out is not None:
         resultado["permitido"] = permitido_out
     if documentos_out:

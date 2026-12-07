@@ -84,6 +84,7 @@ casa:
       postura: instancias/postura/<slug>.md
       procedimento: instancias/procedimento/<slug>.md
       processo: referencias/instancias/processo/<slug>.md
+      produto: instancias/produto/<slug>.md
       provedor-de-identidade: referencias/instancias/provedor-de-identidade/<slug>.md
       quesito: referencias/instancias/quesito/<slug>.md
       receita: referencias/instancias/receita/<slug>.md
@@ -240,6 +241,7 @@ casa:
   - plataforma
   - pontual
   - postura
+  - produto
   - produto-documental
   - prompt
   - provedor-de-identidade
@@ -344,6 +346,7 @@ verificar:
     - politica
     - procedimento
     - processo
+    - produto
     - prosa
     - tipo-de-ligacao
     - verificacao
