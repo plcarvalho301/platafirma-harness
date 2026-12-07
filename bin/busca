@@ -17,12 +17,8 @@ Contratos:
 """
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import hashlib
-import importlib.machinery
-import importlib.util
-import io
 import json
 import os
 import re
@@ -234,63 +230,15 @@ def _anotar_aviso_particao_buscar(dados: bytes) -> bytes:
     return (json.dumps(parsed, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-_MODULO_MOTOR_CACHE: Any = None
-
-
-def _carregar_modulo_motor() -> Any:
-    """Carrega bin/motor em processo para evitar duplo interpretador Python em `busca buscar` (DT 1869)."""
-    global _MODULO_MOTOR_CACHE
-    if _MODULO_MOTOR_CACHE is not None:
-        return _MODULO_MOTOR_CACHE
-    caminho = _RAIZ / "bin" / "motor"
-    if str(_RAIZ) not in sys.path:
-        sys.path.insert(0, str(_RAIZ))
-    loader = importlib.machinery.SourceFileLoader("_pf_motor_cli", str(caminho))
-    spec = importlib.util.spec_from_file_location("_pf_motor_cli", str(caminho), loader=loader)
-    if spec is None:
-        raise RuntimeError(f"nao foi possivel carregar {caminho}")
-    mod = importlib.util.module_from_spec(spec)
-    mod.__file__ = str(caminho)
-    loader.exec_module(mod)
-    _MODULO_MOTOR_CACHE = mod
-    return mod
-
-
 def _executar_motor_buscar_em_processo(
     args_norm: list[str],
     *,
     prazo_motor: float,
 ) -> tuple[int | None, bytes, bytes]:
-    """Executa `motor rag buscar` no mesmo processo Python, capturando stdout/stderr e exit code."""
-    mod = _carregar_modulo_motor()
-    mod._REG_CACHE.clear()
-    buf_out = io.StringIO()
-    buf_err = io.StringIO()
-    rc: int | None = 0
-    with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
-        try:
-            inst = mod._instancia("rag", com_ajustes=False)
-            if inst is None:
-                rc = int(mod._ajuda_servir().recusar_ato("motor", "rag"))
-            else:
-                estado = inst.get("estado") or "sem-estado"
-                if estado != "ativa":
-                    print(f"instancia 'rag' esta {estado} — nenhum ato aceito", file=sys.stderr)
-                    rc = 1
-                else:
-                    mod.cmd_buscar("rag", inst, args_norm, timeout=prazo_motor)
-        except SystemExit as exc:
-            code = exc.code
-            if code is None:
-                rc = 0
-            elif isinstance(code, int):
-                rc = code
-            else:
-                buf_err.write(str(code) + "\n")
-                rc = 1
-        except TimeoutError:
-            rc = None
-    return rc, buf_out.getvalue().encode("utf-8"), buf_err.getvalue().encode("utf-8")
+    """Executa `motor rag buscar` no mesmo processo Python pelo modulo compilado leve (DT 1869)."""
+    from busca.motor_buscar import executar_buscar_rag
+
+    return executar_buscar_rag(args_norm, prazo_motor=prazo_motor)
 
 
 def ato_buscar(

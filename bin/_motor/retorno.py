@@ -4,12 +4,13 @@ import shlex
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from recuperacao.roteador_chapeu import _normaliza
-
-
 def resolver_conceitos(valores: list[str], itens: list[dict]) -> tuple[list[str], list[str]]:
     """Slug exato tem precedência; rótulo ambíguo nunca escolhe pelo primeiro."""
+    raiz = str(Path(__file__).resolve().parents[2])
+    if raiz not in sys.path:
+        sys.path.insert(0, raiz)
+    from recuperacao.roteador_chapeu import _normaliza
+
     slugs = {c["slug"] for c in itens}
     indice = {}
     for c in itens:
