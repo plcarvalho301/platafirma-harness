@@ -52,6 +52,7 @@ _MASCARAS_SEGREDOS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"1//[A-Za-z0-9._-]+"), "<token-refresh>"),
     (re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"), "<jwt>"),
     (re.compile(r"sk-ant-[A-Za-z0-9_-]+"), "<chave-anthropic>"),
+    (re.compile(r"pfdel\.[A-Za-z0-9._-]+"), "<token-delegacao>"),
     (re.compile(r"pfdel_[A-Za-z0-9._-]+"), "<token-delegacao>"),
     (re.compile(r"(?i)\b(bearer\s+)\S+"), r"\1<token>"),
 )
