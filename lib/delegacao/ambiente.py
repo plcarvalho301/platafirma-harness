@@ -1,0 +1,243 @@
+"""Ambiente isolado por lista branca e mascaramento de segredos para delegação (2026.4777.r6, r7).
+
+Constrói o ambiente do processo auxiliar exclusivamente a partir de `env = {}`,
+cria `HOME`, `cwd` e `TMPDIR` efêmeros com permissão `0700` fora de git e de
+`platafirma-posto`, grava `mcp_config.json` em modo `0600` apontando apenas para
+a porta dedicada em loopback (`127.0.0.1:8011/mcp`) e mascara tokens em erros e logs.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from . import SAIDA_DEPENDENCIA, SAIDA_RECUSA, SAIDA_USO, ErroDelegacao
+
+URL_PORTA_DELEGACAO_PADRAO = "http://127.0.0.1:8011/mcp"
+PATH_MINIMO_PADRAO = "/usr/local/bin:/usr/bin:/bin"
+NOME_SERVIDOR_MCP_PADRAO = "delegacao"
+
+_HOSTS_LOOPBACK: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+_CHAVES_ENV_PROIBIDAS: frozenset[str] = frozenset(
+    {
+        "XDG_RUNTIME_DIR",
+        "SSH_AUTH_SOCK",
+        "GEMINI_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "AGY_ADC_AUTH",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_PROFILE",
+    }
+)
+
+_PREFIXOS_ENV_PROIBIDOS: tuple[str, ...] = (
+    "PF_",
+    "OIDC_",
+    "MEM_REDIS_",
+    "KEYCLOAK_",
+)
+
+_MASCARAS_SEGREDOS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"ya29\.[A-Za-z0-9._-]+"), "<token-oauth>"),
+    (re.compile(r"1//[A-Za-z0-9._-]+"), "<token-refresh>"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"), "<jwt>"),
+    (re.compile(r"sk-ant-[A-Za-z0-9_-]+"), "<chave-anthropic>"),
+    (re.compile(r"pfdel_[A-Za-z0-9._-]+"), "<token-delegacao>"),
+    (re.compile(r"(?i)\b(bearer\s+)\S+"), r"\1<token>"),
+)
+
+_RE_ID_SEGURO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+@dataclass(frozen=True, slots=True)
+class PastaIsolada:
+    """Árvore isolada `0700` criada para uma execução delegada."""
+
+    raiz: Path
+    home: Path
+    cwd: Path
+    tmpdir: Path
+
+
+def mascarar_segredos(texto: str) -> str:
+    """Remove padrões de tokens e credenciais antes de gravar em erro ou log."""
+    resultado = texto
+    for padrao, troca in _MASCARAS_SEGREDOS:
+        resultado = padrao.sub(troca, resultado)
+    return resultado
+
+
+def validar_url_loopback(url: str) -> str:
+    """Recusa qualquer destino MCP fora de loopback HTTP (2026.4777.r7)."""
+    limpa = url.strip()
+    partes = urlsplit(limpa)
+    host = (partes.hostname or "").lower()
+    if partes.scheme not in {"http", "https"} or host not in _HOSTS_LOOPBACK:
+        raise ErroDelegacao(
+            SAIDA_RECUSA,
+            "porta-nao-loopback",
+            f"url da porta de delegação fora de loopback: {mascarar_segredos(limpa)}",
+        )
+    return limpa
+
+
+def _validar_chave_env_permitida(chave: str) -> None:
+    if chave in _CHAVES_ENV_PROIBIDAS or any(chave.startswith(p) for p in _PREFIXOS_ENV_PROIBIDOS):
+        raise ErroDelegacao(
+            SAIDA_RECUSA,
+            "variavel-ambiente-proibida",
+            f"variável proibida no ambiente isolado da delegação: {chave}",
+        )
+
+
+def _garantir_dir_0700(caminho: Path) -> Path:
+    caminho.mkdir(parents=True, exist_ok=True)
+    os.chmod(caminho, stat.S_IRWXU)
+    return caminho
+
+
+def preparar_pasta_isolada(
+    execucao_id: str = "",
+    *,
+    raiz_existente: Path | None = None,
+    base_dir: Path | None = None,
+) -> PastaIsolada:
+    """Cria ou prepara a árvore `0700` com `home`, `cwd` e `tmp` isolados."""
+    if raiz_existente is not None:
+        raiz = _garantir_dir_0700(Path(raiz_existente))
+    else:
+        base = base_dir or Path(
+            (os.environ.get("PF_DELEGACAO_TMP_BASE") or "").strip() or tempfile.gettempdir()
+        )
+        base.mkdir(parents=True, exist_ok=True)
+        sufixo = execucao_id.strip()
+        if sufixo and not _RE_ID_SEGURO.fullmatch(sufixo):
+            raise ErroDelegacao(
+                SAIDA_USO,
+                "execucao-id-invalido",
+                f"identificador de execução inválido para pasta isolada: {sufixo!r}",
+            )
+        prefixo = f"pf-del-{sufixo}-" if sufixo else "pf-del-"
+        raiz = Path(tempfile.mkdtemp(prefix=prefixo, dir=str(base)))
+        os.chmod(raiz, stat.S_IRWXU)
+
+    home = _garantir_dir_0700(raiz / "home")
+    cwd = _garantir_dir_0700(raiz / "cwd")
+    tmpdir = _garantir_dir_0700(raiz / "tmp")
+    return PastaIsolada(raiz=raiz, home=home, cwd=cwd, tmpdir=tmpdir)
+
+
+def gravar_arquivo_restrito(destino: Path, conteudo: str, *, modo: int = 0o600) -> Path:
+    """Grava arquivo de credencial ou configuração atomicamente em modo `0600`."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_nome = tempfile.mkstemp(dir=str(destino.parent), prefix=f".{destino.name}.")
+    try:
+        os.fchmod(fd, modo)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(conteudo)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_nome, destino)
+    except Exception:
+        try:
+            os.unlink(tmp_nome)
+        except OSError:
+            pass
+        raise
+    return destino
+
+
+def gravar_mcp_config(
+    home_isolado: Path,
+    *,
+    url_porta: str = URL_PORTA_DELEGACAO_PADRAO,
+    token_bearer: str = "",
+    verbos: Sequence[str] = (),
+    nome_servidor: str = NOME_SERVIDOR_MCP_PADRAO,
+) -> Path:
+    """Grava `mcp_config.json` em modo `0600` dentro do `HOME` isolado."""
+    url_valida = validar_url_loopback(url_porta)
+    destino = home_isolado / "mcp_config.json"
+    if not verbos:
+        payload: dict[str, object] = {"mcpServers": {}}
+    else:
+        token_limpo = token_bearer.strip()
+        if not token_limpo:
+            raise ErroDelegacao(
+                SAIDA_DEPENDENCIA,
+                "token-subsessao-ausente",
+                "delegação com ferramentas exige token efêmero de subsessão em arquivo 0600",
+            )
+        payload = {
+            "mcpServers": {
+                nome_servidor: {
+                    "type": "http",
+                    "url": url_valida,
+                    "headers": {
+                        "Authorization": f"Bearer {token_limpo}",
+                    },
+                }
+            }
+        }
+    return gravar_arquivo_restrito(
+        destino,
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        modo=0o600,
+    )
+
+
+def ler_token_de_arquivo(caminho: Path) -> str:
+    """Lê o token efêmero de um arquivo restrito (`0600`) sem recebê-lo por env/argv."""
+    try:
+        texto = caminho.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ErroDelegacao(
+            SAIDA_DEPENDENCIA,
+            "token-subsessao-ilegivel",
+            f"não foi possível ler o token efêmero em {caminho}: {exc}",
+        ) from exc
+    if not texto:
+        raise ErroDelegacao(
+            SAIDA_DEPENDENCIA,
+            "token-subsessao-vazio",
+            f"arquivo de token efêmero vazio: {caminho}",
+        )
+    return texto
+
+
+def construir_env_limpo(
+    pasta: PastaIsolada,
+    *,
+    path_minimo: str = PATH_MINIMO_PADRAO,
+    extras: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Monta o ambiente do filho por lista branca estrita a partir de `env = {}`."""
+    env: dict[str, str] = {
+        "PATH": path_minimo,
+        "HOME": str(pasta.home),
+        "TMPDIR": str(pasta.tmpdir),
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "DISABLE_AUTOUPDATER": "1",
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+    }
+    for chave, valor in (extras or {}).items():
+        _validar_chave_env_permitida(chave)
+        env[chave] = str(valor)
+    return env
+
+
+def limpar_pasta_isolada(raiz: Path) -> None:
+    """Remove recursivamente a árvore isolada da delegação."""
+    shutil.rmtree(raiz, ignore_errors=True)

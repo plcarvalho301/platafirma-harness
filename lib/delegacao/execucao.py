@@ -1,0 +1,205 @@
+"""Ponto de entrada por processo da execução delegada (`python -m delegacao.execucao`).
+
+Acionado pela unidade transiente lançada por `platafirma-porta` mantendo a fronteira
+estritamente por processo entre porta e harness. Monta o contexto enxuto, constrói o
+ambiente limpo por lista branca, configura o MCP `0600` com o token lido de arquivo
+restrito, despacha para o adaptador do executor declarado e devolve uma linha JSON
+estruturada em stdout com o desfecho canônico (`concluiu`, `parou-no-teto` ou
+`parou-por-decisao-de-negocio`).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from . import (
+    SAIDA_DEPENDENCIA,
+    SAIDA_OK,
+    SAIDA_USO,
+    ErroDelegacao,
+    ResultadoExecucaoDelegacao,
+)
+from .adaptador_claude import ConfigAdaptadorClaude, executar_claude
+from .ambiente import (
+    URL_PORTA_DELEGACAO_PADRAO,
+    gravar_mcp_config,
+    ler_token_de_arquivo,
+    limpar_pasta_isolada,
+    mascarar_segredos,
+    preparar_pasta_isolada,
+)
+from .montador import LeitorFichaFn, LeitorSkillFn, montar_contexto
+
+
+def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) -> str:
+    for fonte in (
+        pedido.get("tarefa"),
+        pedido.get("prompt"),
+        parametros.get("tarefa"),
+        parametros.get("prompt"),
+        parametros.get("entrada"),
+    ):
+        if isinstance(fonte, str) and fonte.strip():
+            return fonte.strip()
+    if parametros:
+        return json.dumps(dict(parametros), ensure_ascii=False, indent=2)
+    raise ErroDelegacao(
+        SAIDA_USO,
+        "tarefa-ausente",
+        "informe a tarefa em --param tarefa=... ou no JSON de entrada",
+    )
+
+
+def executar_pedido_delegacao(
+    pedido: Mapping[str, Any],
+    *,
+    projecoes_dir: Path | None = None,
+    leitor_ficha: LeitorFichaFn | None = None,
+    leitor_skill: LeitorSkillFn | None = None,
+    config_claude: ConfigAdaptadorClaude | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Executa um pedido de delegação completo e devolve `(exit_code, envelope_json)`."""
+    inicio = time.monotonic()
+    execucao_id = str(pedido.get("execucao_id") or "").strip()
+    delegacao_slug = str(pedido.get("delegacao") or "").strip()
+    parametros = pedido.get("parametros") if isinstance(pedido.get("parametros"), Mapping) else {}
+    url_porta = str(pedido.get("url_porta") or URL_PORTA_DELEGACAO_PADRAO).strip()
+    home_raw = str(pedido.get("home_isolado") or "").strip()
+    token_arq_raw = str(pedido.get("token_arquivo") or "").strip()
+
+    criou_pasta = not bool(home_raw)
+    pasta_raiz_limpar: Path | None = None
+
+    try:
+        tarefa = _extrair_tarefa(pedido, parametros)
+        ctx = montar_contexto(
+            delegacao_slug,
+            parametros,
+            projecoes_dir=projecoes_dir,
+            leitor_ficha=leitor_ficha,
+            leitor_skill=leitor_skill,
+        )
+        pasta = preparar_pasta_isolada(
+            execucao_id,
+            raiz_existente=Path(home_raw) if home_raw else None,
+        )
+        if criou_pasta:
+            pasta_raiz_limpar = pasta.raiz
+
+        superficie = ctx.projecao.get("superficie") if isinstance(ctx.projecao.get("superficie"), Mapping) else {}
+        verbos = tuple(str(v) for v in (superficie.get("verbos") or ()))
+        token_bearer = ""
+        if verbos:
+            if not token_arq_raw:
+                raise ErroDelegacao(
+                    SAIDA_DEPENDENCIA,
+                    "token-subsessao-ausente",
+                    "delegação com ferramentas exige token_arquivo 0600 da subsessão",
+                )
+            token_bearer = ler_token_de_arquivo(Path(token_arq_raw))
+
+        mcp_config = gravar_mcp_config(
+            pasta.home,
+            url_porta=url_porta,
+            token_bearer=token_bearer,
+            verbos=verbos,
+        )
+
+        modelo_info = ctx.projecao.get("modelo") if isinstance(ctx.projecao.get("modelo"), Mapping) else {}
+        executor = str(modelo_info.get("executor") or "")
+        if executor == "claude-cli":
+            resultado: ResultadoExecucaoDelegacao = executar_claude(
+                ctx.projecao,
+                ctx.sistema,
+                tarefa,
+                pasta,
+                mcp_config,
+                config=config_claude,
+            )
+        else:
+            raise ErroDelegacao(
+                SAIDA_DEPENDENCIA,
+                "executor-nao-disponivel",
+                f"executor {executor!r} ainda não está habilitado nesta entrega",
+            )
+
+        dur_ms = int((time.monotonic() - inicio) * 1000)
+        envelope: dict[str, Any] = {
+            "execucao_id": execucao_id,
+            "delegacao": ctx.delegacao,
+            "ator": ctx.ator_resolvido,
+            "perfil": ctx.projecao.get("perfil", {}).get("slug"),
+            "modelo": {
+                "slug": modelo_info.get("slug"),
+                "executor": executor,
+                "modelo_execucao": modelo_info.get("modelo_execucao"),
+            },
+            "conta_pagadora": ctx.projecao.get("conta_pagadora"),
+            "desfecho": resultado.desfecho,
+            "conteudo": resultado.conteudo,
+            "uso": resultado.uso,
+            "credencial": resultado.credencial,
+            "dur_ms": dur_ms,
+            "exit_code": resultado.exit_code,
+        }
+        if resultado.motivo_parada:
+            envelope["motivo_parada"] = resultado.motivo_parada
+        if resultado.aviso:
+            envelope["aviso"] = resultado.aviso
+        return resultado.exit_code, envelope
+    except ErroDelegacao as exc:
+        dur_ms = int((time.monotonic() - inicio) * 1000)
+        erro_limpo = mascarar_segredos(exc.detalhe)
+        return exc.saida, {
+            "execucao_id": execucao_id,
+            "delegacao": delegacao_slug,
+            "desfecho": exc.desfecho or "erro",
+            "codigo": exc.codigo,
+            "erro": erro_limpo,
+            "dur_ms": dur_ms,
+            "exit_code": exc.saida,
+        }
+    finally:
+        if pasta_raiz_limpar is not None:
+            limpar_pasta_isolada(pasta_raiz_limpar)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI `python -m delegacao.execucao --stdin-json | --pedido-arquivo <arq>`."""
+    parser = argparse.ArgumentParser(prog="delegacao.execucao")
+    parser.add_argument("--stdin-json", action="store_true")
+    parser.add_argument("--pedido-arquivo", type=Path, default=None)
+    parser.add_argument("--projecoes-dir", type=Path, default=None)
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    try:
+        if args.pedido_arquivo is not None:
+            bruto = args.pedido_arquivo.read_text(encoding="utf-8")
+        else:
+            bruto = sys.stdin.read()
+        pedido = json.loads(bruto) if bruto.strip() else {}
+        if not isinstance(pedido, Mapping):
+            raise ValueError("pedido deve ser objeto JSON")
+    except (OSError, ValueError) as exc:
+        msg = mascarar_segredos(str(exc))
+        sys.stderr.write(json.dumps({"codigo": "entrada-invalida", "erro": msg}, ensure_ascii=False) + "\n")
+        return SAIDA_USO
+
+    rc, envelope = executar_pedido_delegacao(pedido, projecoes_dir=args.projecoes_dir)
+    linha = json.dumps(envelope, ensure_ascii=False) + "\n"
+    if rc == SAIDA_OK:
+        sys.stdout.write(linha)
+        sys.stdout.flush()
+    else:
+        sys.stderr.write(linha)
+        sys.stderr.flush()
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

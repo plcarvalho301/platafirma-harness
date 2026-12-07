@@ -40,6 +40,8 @@ SAIDA_DEPENDENCIA = 3
 REGRA_DECLARACAO_ATO = "ato:despachar §O que o verbo declara para aceitar o despachar?"
 REGRA_FORMA_DESPACHAR = "ato:despachar §Qual é a forma?"
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
+REGRA_DELEGACAO_UNICA = "2026.4777.r1"
+CLASSES_DESPACHO_ACEITAS: frozenset[str] = frozenset({"pipeline", "delegacao"})
 
 _RE_KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _RE_PEDIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -79,6 +81,8 @@ class AmbienteBordaDespachar:
     porta_yaml: Path | None = None
     config_cliente: ConfigClienteDespacho | None = None
     diretorio_oplog: Path | None = None
+    projecoes_dir: Path | None = None
+    delegacoes_compiladas: frozenset[str] | None = None
     sujeito: str | None = None
     ident: Mapping[str, Any] = field(default_factory=dict)
     prazo_espera_s: float | None = None
@@ -472,24 +476,24 @@ def converter_chamada_despachar(
         )
 
     if len(posicionais) == 1:
-        alvo_classe = "pipeline"
         chave_bruta = posicionais[0].strip()
+        alvo_classe = "delegacao" if chave_bruta.startswith("delegacao:") else "pipeline"
     else:
         alvo_classe = posicionais[0].strip()
         chave_bruta = posicionais[1].strip()
 
-    if alvo_classe != "pipeline":
+    if alvo_classe not in CLASSES_DESPACHO_ACEITAS:
         raise Recusa(
             SAIDA_USO,
             "classe-invalida",
             onde=f"{verbo_limpo} despachar",
             recebido=alvo_classe,
             regra=REGRA_FORMA_DESPACHAR,
-            cura="a única classe aceita pela borda de verbo nesta story é 'pipeline'",
-            proximo=f"{verbo_limpo} despachar pipeline <chave>",
+            cura="as classes aceitas pela borda de verbo são 'pipeline' e 'delegacao'",
+            proximo=f"{verbo_limpo} despachar <pipeline|delegacao> <chave>",
         )
 
-    chave_norm = chave_bruta.removeprefix("pipeline:")
+    chave_norm = chave_bruta.removeprefix(f"{alvo_classe}:")
     if not chave_norm or not _RE_KEBAB.fullmatch(chave_norm):
         raise Recusa(
             SAIDA_USO,
@@ -497,8 +501,8 @@ def converter_chamada_despachar(
             onde=f"{verbo_limpo} despachar/chave",
             recebido=chave_bruta,
             regra=REGRA_FORMA_DESPACHAR,
-            cura="informe o slug do pipeline em kebab-case ASCII (ex.: 'ingestao' ou 'pipeline:ingestao')",
-            proximo=f"{verbo_limpo} despachar pipeline <slug>",
+            cura=f"informe o slug de {alvo_classe} em kebab-case ASCII",
+            proximo=f"{verbo_limpo} despachar {alvo_classe} <slug>",
         )
 
     parametros_stdin = _decodificar_parametros_stdin(verbo_limpo, stdin_texto)
@@ -589,12 +593,15 @@ def _formatar_texto_resposta_core(pedido: PedidoBordaDespachar, resp: RespostaCl
         ]
         return ("\n".join(linhas_fan) + "\n") if linhas_fan else ""
 
-    if resp.exit_code != SAIDA_OK and not dados.get("passos"):
+    if resp.exit_code != SAIDA_OK and not dados.get("passos") and not dados.get("desfecho"):
         return ""
 
     linhas: list[str] = []
+    desfecho = str(dados.get("desfecho") or "").strip()
     if resp.execucao_id:
-        linhas.append(resp.execucao_id)
+        linhas.append(f"{resp.execucao_id}\tdesfecho={desfecho}" if desfecho else resp.execucao_id)
+    elif desfecho:
+        linhas.append(f"desfecho={desfecho}")
     for p in dados.get("passos") or ():
         if isinstance(p, Mapping):
             linhas.append(f"{p.get('id', '')}\texit={p.get('exit', 0)}\t{p.get('linha', '')}")
@@ -643,6 +650,8 @@ def executar_despachar(
             stdin_texto=stdin_txt,
             prazo_espera_s=prazo_s,
         )
+        if pedido.alvo_classe == "delegacao":
+            _validar_delegacao_compilada(verbo_limpo, pedido.alvo_chave, amb)
         resp = amb.invocar_core(
             PedidoClienteDespacho(
                 verbo_entrada=pedido.verbo,
@@ -680,10 +689,42 @@ def executar_despachar(
     return resp.exit_code
 
 
+def _validar_delegacao_compilada(verbo: str, slug: str, amb: AmbienteBordaDespachar) -> None:
+    if amb.delegacoes_compiladas is not None:
+        compiladas = amb.delegacoes_compiladas
+    else:
+        from delegacao import ErroDelegacao
+        from delegacao.montador import listar_delegacoes_compiladas
+
+        try:
+            compiladas = listar_delegacoes_compiladas(projecoes_dir=amb.projecoes_dir)
+        except ErroDelegacao as exc:
+            raise Recusa(
+                exc.saida,
+                exc.codigo,
+                onde=f"{verbo} despachar",
+                recebido=slug,
+                regra=REGRA_DELEGACAO_UNICA,
+                cura=exc.detalhe,
+            ) from exc
+    if slug not in compiladas:
+        raise Recusa(
+            SAIDA_USO,
+            "alvo-desconhecido",
+            onde=f"{verbo} despachar",
+            recebido=slug,
+            regra=REGRA_DELEGACAO_UNICA,
+            cura=f"delegação '{slug}' fora da lista compilada; confira com 'ops listar fichario delegacao'",
+            proximo="ops listar fichario delegacao",
+        )
+
+
 def _formatar_texto_execucao(dados: Mapping[str, Any]) -> str:
-    linhas = [
-        f"{dados['execucao_id']}\testado={dados['estado']}\texit={dados.get('exit_code')}"
-    ]
+    desfecho = str(dados.get("desfecho") or "").strip()
+    cabecalho = f"{dados['execucao_id']}\testado={dados['estado']}\texit={dados.get('exit_code')}"
+    if desfecho:
+        cabecalho += f"\tdesfecho={desfecho}"
+    linhas = [cabecalho]
     for f in dados.get("fases") or ():
         if isinstance(f, Mapping):
             linhas.append(
@@ -754,6 +795,8 @@ def despachar_pela_borda(
     verbo_limpo = _exigir_verbo_com_despachar(verbo, arq_yaml, ato_chamado="despachar")
     prazo_s = _resolver_prazo_espera(verbo_limpo, amb)
     pedido = converter_chamada_despachar(verbo_limpo, argv, prazo_espera_s=prazo_s)
+    if pedido.alvo_classe == "delegacao":
+        _validar_delegacao_compilada(verbo_limpo, pedido.alvo_chave, amb)
     parametros = {**pedido.parametros, **parametros_extra}
     return despachar_pelo_core(
         PedidoClienteDespacho(

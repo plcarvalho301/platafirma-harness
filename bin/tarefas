@@ -123,6 +123,16 @@ _apipath() {
 }
 QUEM="${PF_SUJEITO:-}"
 CADEIRA_HDR="${PF_CADEIRA:-}"
+# Corte 1 (#4777 / #4832): em subsessão delegada, compõe autoria no campo autor atual.
+AUTOR_HDR="$QUEM"
+if [ -n "${PF_AGENTE:-}" ]; then
+  _PF_EM_NOME="${PF_EM_NOME_DE:-$CADEIRA_HDR}"
+  if [ -n "$QUEM" ]; then
+    AUTOR_HDR="${QUEM} [${PF_AGENTE}${_PF_EM_NOME:+ · por ${_PF_EM_NOME}}]"
+  else
+    AUTOR_HDR="${PF_AGENTE}${_PF_EM_NOME:+ · por ${_PF_EM_NOME}}"
+  fi
+fi
 
 # Pedido de ajuda nao e erro (dono, 12/09/2026): `--ajuda` sai por stdout com exit 0; so
 # a chamada errada continua saindo por stderr com exit 2.
@@ -299,7 +309,7 @@ FIM
 
 # --- transporte -------------------------------------------------------------
 
-_hdr_sujeito() { [ -n "$QUEM" ] && printf '%s' "x-auth-request-preferred-username: $QUEM"; }
+_hdr_sujeito() { [ -n "$AUTOR_HDR" ] && printf '%s' "x-auth-request-preferred-username: $AUTOR_HDR"; }
 
 # RECUSA DA API NÃO É SILENCIOSA. Era `-sfS`, e `-f` DESCARTA O CORPO: toda
 # recusa de regra chegava à cadeira como `curl: (22) ... error: 400`, sem uma palavra sobre
@@ -365,7 +375,7 @@ _exec_curl_cru() { # _exec_curl_cru MÉTODO /caminho [corpo_em_stdin=0|1]  — s
   local metodo="$1" caminho="$2" com_corpo="${3:-0}"
   local err_arq rc=0 bruto="" http_code="" saida="" curl_err=""
   local -a args=(-sS --fail-with-body -w $'\n%{http_code}' -X "$metodo" "$BASE$caminho")
-  [ -n "$QUEM" ] && args+=(-H "x-auth-request-preferred-username: $QUEM")
+  [ -n "$AUTOR_HDR" ] && args+=(-H "x-auth-request-preferred-username: $AUTOR_HDR")
   [ -n "$CADEIRA_HDR" ] && args+=(-H "x-pf-cadeira: $CADEIRA_HDR")
   if [ "$com_corpo" -eq 1 ]; then
     args+=(-H 'Content-Type: application/json' -d @-)
@@ -1835,10 +1845,10 @@ comentar() {
   # já imprime para o fecho fora do vocabulário; `_recusa`, genérico a todo verbo, não
   # sabe rotular «tipo aceito».
   local curl_rc=0
-  if [ -n "$QUEM" ]; then
+  if [ -n "$AUTOR_HDR" ]; then
     saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios" \
                  -H 'Content-Type: application/json' \
-                 -H "x-auth-request-preferred-username: $QUEM" -d @- -w '\n%{http_code}') || curl_rc=$?
+                 -H "x-auth-request-preferred-username: $AUTOR_HDR" -d @- -w '\n%{http_code}') || curl_rc=$?
   else
     saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios" \
                  -H 'Content-Type: application/json' -d @- -w '\n%{http_code}') || curl_rc=$?
@@ -1929,10 +1939,10 @@ editar_comentario() {
   local html; html=$(printf '%s' "$txt" | para_html) || return 1
   local corpo saida status body
   corpo=$(jq -n --arg c "$html" '{corpo:$c}')
-  if [ -n "$QUEM" ]; then
+  if [ -n "$AUTOR_HDR" ]; then
     saida=$(printf '%s' "$corpo" | curl -s -X PATCH "$BASE/itens/$id/comentarios/$cid" \
                  -H 'Content-Type: application/json' \
-                 -H "x-auth-request-preferred-username: $QUEM" -d @- -w '\n%{http_code}')
+                 -H "x-auth-request-preferred-username: $AUTOR_HDR" -d @- -w '\n%{http_code}')
   else
     saida=$(printf '%s' "$corpo" | curl -s -X PATCH "$BASE/itens/$id/comentarios/$cid" \
                  -H 'Content-Type: application/json' -d @- -w '\n%{http_code}')
@@ -1987,7 +1997,7 @@ fechar_comentario() {
   # CARD #3597: só este ato pede o status HTTP (`-w`) — 400, 403, 409 e 404 são saída
   # esperada com texto próprio, não `_recusa`, e `envia`/`busca` não servem aqui.
   local -a hdrs=(-H 'Content-Type: application/json')
-  [ -n "$QUEM" ] && hdrs+=(-H "x-auth-request-preferred-username: $QUEM")
+  [ -n "$AUTOR_HDR" ] && hdrs+=(-H "x-auth-request-preferred-username: $AUTOR_HDR")
   [ -n "$CADEIRA_HDR" ] && hdrs+=(-H "x-pf-cadeira: $CADEIRA_HDR")
   saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios/$cid/fecho" \
                "${hdrs[@]}" -d @- -w '\n%{http_code}')
@@ -2363,10 +2373,10 @@ FIM
 
 _insumo_req() { # _insumo_req MÉTODO /caminho <corpo_json>
   local metodo="$1" caminho="$2" corpo="$3"
-  if [ -n "$QUEM" ]; then
+  if [ -n "$AUTOR_HDR" ]; then
     printf '%s' "$corpo" | curl -s -X "$metodo" "$BASE$caminho" \
       -H 'Content-Type: application/json' \
-      -H "x-auth-request-preferred-username: $QUEM" -d @- -w '\n%{http_code}'
+      -H "x-auth-request-preferred-username: $AUTOR_HDR" -d @- -w '\n%{http_code}'
   else
     printf '%s' "$corpo" | curl -s -X "$metodo" "$BASE$caminho" \
       -H 'Content-Type: application/json' -d @- -w '\n%{http_code}'

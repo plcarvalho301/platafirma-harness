@@ -28,7 +28,7 @@ operacoes:
   - nome: rodar
     ato_catalogo: despachar
     escrita: true
-    resumo: abre sessão filha, monta a lente e executa o especialista com tarefa na entrada padrão
+    resumo: "[em transição — prefira ops despachar delegacao <slug>] abre sessão filha, monta a lente e executa o especialista com tarefa na entrada padrão"
     uso:
       - "agente rodar <slug> [--cadeira <slug>] [--chapeu <slug>] [--ligacao consultado|agendado] [--peca <nome>=<arq>]... [--anexo <img >]... [--json]"
     flags:

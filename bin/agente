@@ -1351,6 +1351,10 @@ def registra(reg: dict) -> None:
 
 def ato_rodar(slug: str, cadeira_arg: str | None, chapeu_arg: str | None, como_json: bool,
               ligacao: str = "consultado", pecas: list[str] | None = None, anexos: list[str] | None = None) -> int:
+    print(
+        "aviso: 'agente rodar' está em transição para o despacho único; prefira 'ops despachar delegacao <slug>'",
+        file=sys.stderr,
+    )
     tarefa = sys.stdin.read() if not sys.stdin.isatty() else ""
     if not tarefa.strip():
         return _erro("a tarefa vem em stdin: agente rodar <slug> < tarefa", 2)

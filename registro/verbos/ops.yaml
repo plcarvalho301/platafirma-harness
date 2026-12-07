@@ -105,13 +105,14 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    resumo: despacha pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, peças) ou automação
+    resumo: despacha delegação compilada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, peças) ou automação
     uso:
+      - "ops despachar delegacao <slug> [--param <chave>=<valor>...] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
       - "ops despachar automacao <slug>"
     flags:
       - flag: "--param <chave>=<valor>"
-        resumo: passa parâmetro nomeado ao pipeline
+        resumo: passa parâmetro nomeado ao pipeline ou à delegação
       - flag: "--fan-out <n>"
         resumo: dispara n execuções paralelas até o teto declarado
       - flag: "--pedido <id>"
