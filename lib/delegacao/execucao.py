@@ -25,6 +25,7 @@ from . import (
     ResultadoExecucaoDelegacao,
 )
 from .adaptador_claude import ConfigAdaptadorClaude, PedidoClaude, executar_claude
+from .adaptador_ollama import ConfigAdaptadorOllama, PedidoOllama, executar_ollama
 from .ambiente import (
     URL_PORTA_DELEGACAO_PADRAO,
     gravar_mcp_config,
@@ -55,11 +56,38 @@ def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) ->
     )
 
 
+def _preparar_mcp_claude(
+    ctx: Any,
+    pasta: Any,
+    *,
+    url_porta: str,
+    token_arq_raw: str,
+) -> Path:
+    superficie = ctx.projecao.get("superficie") if isinstance(ctx.projecao.get("superficie"), Mapping) else {}
+    verbos = tuple(str(v) for v in (superficie.get("verbos") or ()))
+    token_bearer = ""
+    if verbos:
+        if not token_arq_raw:
+            raise ErroDelegacao(
+                SAIDA_DEPENDENCIA,
+                "token-subsessao-ausente",
+                "delegação com ferramentas exige token_arquivo 0600 da subsessão",
+            )
+        token_bearer = ler_token_de_arquivo(Path(token_arq_raw))
+    return gravar_mcp_config(
+        pasta.home,
+        url_porta=url_porta,
+        token_bearer=token_bearer,
+        verbos=verbos,
+    )
+
+
 def executar_pedido_delegacao(
     pedido: Mapping[str, Any],
     *,
     opcoes_montador: OpcoesMontador | None = None,
     config_claude: ConfigAdaptadorClaude | None = None,
+    config_ollama: ConfigAdaptadorOllama | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Executa um pedido de delegação completo e devolve `(exit_code, envelope_json)`."""
     inicio = time.monotonic()
@@ -83,28 +111,15 @@ def executar_pedido_delegacao(
         if criou_pasta:
             pasta_raiz_limpar = pasta.raiz
 
-        superficie = ctx.projecao.get("superficie") if isinstance(ctx.projecao.get("superficie"), Mapping) else {}
-        verbos = tuple(str(v) for v in (superficie.get("verbos") or ()))
-        token_bearer = ""
-        if verbos:
-            if not token_arq_raw:
-                raise ErroDelegacao(
-                    SAIDA_DEPENDENCIA,
-                    "token-subsessao-ausente",
-                    "delegação com ferramentas exige token_arquivo 0600 da subsessão",
-                )
-            token_bearer = ler_token_de_arquivo(Path(token_arq_raw))
-
-        mcp_config = gravar_mcp_config(
-            pasta.home,
-            url_porta=url_porta,
-            token_bearer=token_bearer,
-            verbos=verbos,
-        )
-
         modelo_info = ctx.projecao.get("modelo") if isinstance(ctx.projecao.get("modelo"), Mapping) else {}
         executor = str(modelo_info.get("executor") or "")
         if executor == "claude-cli":
+            mcp_config = _preparar_mcp_claude(
+                ctx,
+                pasta,
+                url_porta=url_porta,
+                token_arq_raw=token_arq_raw,
+            )
             resultado: ResultadoExecucaoDelegacao = executar_claude(
                 PedidoClaude(
                     projecao=ctx.projecao,
@@ -114,6 +129,15 @@ def executar_pedido_delegacao(
                     mcp_config=mcp_config,
                 ),
                 config=config_claude,
+            )
+        elif executor == "ollama":
+            resultado = executar_ollama(
+                PedidoOllama(
+                    projecao=ctx.projecao,
+                    sistema=ctx.sistema,
+                    tarefa=tarefa,
+                ),
+                config=config_ollama,
             )
         else:
             raise ErroDelegacao(

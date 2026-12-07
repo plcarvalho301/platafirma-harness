@@ -1,8 +1,8 @@
-"""Pacote de execução delegada da casa (story #4832, reutilizado por #4833 e #4834).
+"""Pacote de execução delegada da casa (stories #4832 e #4833, reutilizado por #4834).
 
 Expõe os contratos comuns do pré-voo enxuto (`montador`), do ambiente isolado por
-lista branca (`ambiente`), dos adaptadores de executor (`adaptador_claude` nesta
-entrega; Ollama e Agy nas stories seguintes) e do ponto de entrada por processo
+lista branca (`ambiente`), dos adaptadores de executor (`adaptador_claude` e
+`adaptador_ollama` ativos; Agy na story #4834) e do ponto de entrada por processo
 (`execucao`) chamado pela unidade transiente da porta.
 """
 from __future__ import annotations
