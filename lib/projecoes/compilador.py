@@ -1180,18 +1180,24 @@ def _compilar_delegacoes_composto(
     )
     if not (esquema_del.is_file() or dir_fontes.is_dir()) or not tem_fichas:
         return {}
-    from .delegacoes import ErroCompilacaoDelegacao, compilar_delegacoes
+    from .delegacoes import (
+        ErroCompilacaoDelegacao,
+        PedidoCompilacaoDelegacoes,
+        compilar_delegacoes,
+    )
 
     dir_del = ctx.estagio / "delegacoes"
     dir_del.mkdir(parents=True, exist_ok=True)
     try:
         res = compilar_delegacoes(
-            arvore_harness=ctx.arvore_harness,
-            saida_dir=dir_del,
-            por_classe=por_classe,
-            fornada=ctx.fornada,
-            revisao=ctx.revisao,
-            compilado_em=ctx.compilado_em,
+            PedidoCompilacaoDelegacoes(
+                arvore_harness=ctx.arvore_harness,
+                saida_dir=dir_del,
+                por_classe=por_classe,
+                fornada=ctx.fornada,
+                revisao=ctx.revisao,
+                compilado_em=ctx.compilado_em,
+            )
         )
     except ErroCompilacaoDelegacao as exc:
         raise ErroCompilacaoProjecao(str(exc)) from exc
