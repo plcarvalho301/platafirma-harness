@@ -47,15 +47,7 @@ from . import (
     ErroDelegacao,
     ResultadoExecucaoDelegacao,
 )
-from .ambiente import (
-    NOME_SERVIDOR_MCP_PADRAO,
-    PastaIsolada,
-    construir_env_limpo,
-    exigir_token_bearer,
-    gravar_arquivo_restrito,
-    mascarar_segredos,
-    validar_url_loopback,
-)
+from . import ambiente as _ambiente
 from .montador import extrair_desfecho
 
 FOLGA_ENCERRAMENTO_S = 5.0
@@ -96,7 +88,7 @@ class ConfigAdaptadorAgy:
     origem_home: Path | None = None
     python_gancho: str = "python3"
     popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen
-    nome_servidor_mcp: str = NOME_SERVIDOR_MCP_PADRAO
+    nome_servidor_mcp: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO
     folga_encerramento_s: float = FOLGA_ENCERRAMENTO_S
     timeout_espera_kill_s: float = TIMEOUT_ESPERA_KILL_S
     silencio_padrao_s: float = SILENCIO_AGY_PADRAO_S
@@ -110,7 +102,7 @@ class PedidoAgy:
     projecao: Mapping[str, Any]
     sistema: str
     tarefa: str
-    pasta: PastaIsolada
+    pasta: _ambiente.PastaIsolada
     url_porta: str
     token_bearer: str
     verbos: tuple[str, ...] = ()
@@ -124,7 +116,7 @@ class ConfigMcpAgy:
     token_bearer: str
     verbos: Sequence[str]
     tempo_maximo: int
-    nome_servidor: str = NOME_SERVIDOR_MCP_PADRAO
+    nome_servidor: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,7 +223,9 @@ def copiar_credenciais_google(origem_home: Path, home_isolado: Path) -> Path:
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "credencial-google-ausente",
-            mascarar_segredos(f"credencial Google ausente ou ilegível em {origem_token}: {exc}"),
+            _ambiente.mascarar_segredos(
+                f"credencial Google ausente ou ilegível em {origem_token}: {exc}"
+            ),
         ) from exc
 
     if not dados_token.strip():
@@ -253,7 +247,7 @@ def copiar_credenciais_google(origem_home: Path, home_isolado: Path) -> Path:
 
 def gravar_mcp_config_agy(home_isolado: Path, cfg_mcp: ConfigMcpAgy) -> Path:
     """Grava `$HOME/.gemini/config/mcp_config.json` `0600` no formato nativo do `agy`."""
-    url_valida = validar_url_loopback(cfg_mcp.url_porta)
+    url_valida = _ambiente.validar_url_loopback(cfg_mcp.url_porta)
     dir_cfg = _garantir_arvore_0700(home_isolado, Path(".gemini") / "config")
     destino = dir_cfg / "mcp_config.json"
 
@@ -261,7 +255,7 @@ def gravar_mcp_config_agy(home_isolado: Path, cfg_mcp: ConfigMcpAgy) -> Path:
     if not verbos_limpos:
         payload: dict[str, Any] = {"mcpServers": {}}
     else:
-        token_limpo = exigir_token_bearer(cfg_mcp.token_bearer)
+        token_limpo = _ambiente.exigir_token_bearer(cfg_mcp.token_bearer)
         payload = {
             "mcpServers": {
                 cfg_mcp.nome_servidor: {
@@ -273,7 +267,7 @@ def gravar_mcp_config_agy(home_isolado: Path, cfg_mcp: ConfigMcpAgy) -> Path:
             }
         }
 
-    return gravar_arquivo_restrito(
+    return _ambiente.gravar_arquivo_restrito(
         destino,
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         modo=MODO_ARQ_SEGREDO,
@@ -284,7 +278,7 @@ def gravar_settings_agy(
     home_isolado: Path,
     *,
     verbos: Sequence[str],
-    nome_servidor: str = NOME_SERVIDOR_MCP_PADRAO,
+    nome_servidor: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO,
 ) -> Path:
     """Grava `agy-settings.json` `0600` com `agentMode: ""` e restrições em falha fechada."""
     verbos_limpos = tuple(str(v).strip() for v in verbos if str(v).strip())
@@ -300,7 +294,7 @@ def gravar_settings_agy(
             "deny": list(REGRAS_DENY_AGY),
         },
     }
-    return gravar_arquivo_restrito(
+    return _ambiente.gravar_arquivo_restrito(
         home_isolado / "agy-settings.json",
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         modo=MODO_ARQ_SEGREDO,
@@ -380,14 +374,14 @@ def gravar_ganchos_agy(
     *,
     turnos: int,
     verbos: Sequence[str],
-    nome_servidor: str = NOME_SERVIDOR_MCP_PADRAO,
+    nome_servidor: str = _ambiente.NOME_SERVIDOR_MCP_PADRAO,
     python_gancho: str = "python3",
 ) -> tuple[Path, Path]:
     """Grava `pre_tool_use.py` (`0700`) e `hooks.json` (`0600`) em `$HOME/.gemini/config/`."""
     dir_cfg = _garantir_arvore_0700(home_isolado, Path(".gemini") / "config")
     script_path = dir_cfg / "pre_tool_use.py"
     permitir_mcp = any(str(v).strip() for v in verbos)
-    gravar_arquivo_restrito(
+    _ambiente.gravar_arquivo_restrito(
         script_path,
         _codigo_gancho_pre_tool_use(nome_servidor=nome_servidor, permitir_mcp=permitir_mcp),
         modo=MODO_SCRIPT_GANCHO,
@@ -419,7 +413,7 @@ def gravar_ganchos_agy(
             ],
         }
     }
-    hooks_path = gravar_arquivo_restrito(
+    hooks_path = _ambiente.gravar_arquivo_restrito(
         dir_cfg / "hooks.json",
         json.dumps(hooks_doc, ensure_ascii=False, indent=2) + "\n",
         modo=MODO_ARQ_SEGREDO,
@@ -504,37 +498,39 @@ def _encerrar_grupo_processo(
         proc.wait(timeout=timeout_espera_s)
 
 
-def _contem_teto_atingido_str(texto: str) -> bool:
-    if CODIGO_TETO_ATINGIDO not in texto and "teto_atingido" not in texto:
-        return False
-    marcadores = (
-        "teto de chamadas atingido",
-        '"codigo": "teto-atingido"',
-        '"codigo":"teto-atingido"',
-        '"teto_atingido": true',
-        '"teto_atingido":true',
-    )
-    if any(m in texto for m in marcadores) or (
-        CODIGO_TETO_ATINGIDO in texto and "teto_atingido" in texto
-    ):
+def _eh_envelope_teto_porta(obj: Mapping[str, Any]) -> bool:
+    if obj.get("teto_atingido") is True and str(obj.get("codigo") or "") == CODIGO_TETO_ATINGIDO:
         return True
+    desf = obj.get("desfecho")
+    return (
+        obj.get("recusado") is True
+        and isinstance(desf, Mapping)
+        and str(desf.get("codigo") or "") == CODIGO_TETO_ATINGIDO
+    )
+
+
+def _contem_teto_atingido_str(texto: str) -> bool:
+    if CODIGO_TETO_ATINGIDO not in texto:
+        return False
     trecho = texto.strip()
-    if trecho.startswith("{"):
-        with contextlib.suppress(ValueError):
-            return _contem_teto_atingido(json.loads(trecho))
+    inicio = trecho.find("{")
+    if inicio < 0:
+        return False
+    with contextlib.suppress(ValueError):
+        lido, _ = json.JSONDecoder().raw_decode(trecho, inicio)
+        if isinstance(lido, (Mapping, list)):
+            return _contem_teto_atingido(lido)
     return False
 
 
 def _contem_teto_atingido(obj: Any) -> bool:
-    """Detecta retorno estruturado `teto-atingido` da porta dedicada em payload de ferramenta."""
+    """Detecta envelope estruturado `teto-atingido` da porta sem falso positivo em prosa."""
     if isinstance(obj, Mapping):
-        desf = obj.get("desfecho")
-        if (
-            str(obj.get("codigo") or "") == CODIGO_TETO_ATINGIDO
-            or obj.get("teto_atingido") is True
-            or (isinstance(desf, Mapping) and str(desf.get("codigo") or "") == CODIGO_TETO_ATINGIDO)
-        ):
+        if _eh_envelope_teto_porta(obj):
             return True
+        desf = obj.get("desfecho")
+        if isinstance(desf, Mapping) and desf.get("saida") == 0:
+            return False
         return any(_contem_teto_atingido(v) for v in obj.values())
     if isinstance(obj, list):
         return any(_contem_teto_atingido(item) for item in obj)
@@ -602,6 +598,29 @@ def _tratar_passo_resposta(
         estado.cortado_motivo = estado.cortado_motivo or f"turnos={turnos}"
 
 
+def _processar_passo_stream(
+    ev: Mapping[str, Any],
+    passo: Mapping[str, Any],
+    estado: _EstadoStreamAgy,
+    *,
+    turnos: int,
+) -> None:
+    step_type = str(passo.get("step_type") or "")
+    if step_type == "agent_response" and isinstance(passo.get("text_delta"), str):
+        estado.textos.append(passo["text_delta"])
+
+    if _eh_evento_ferramenta(ev, passo) and _contem_teto_atingido(passo):
+        _registrar_teto_porta(estado)
+
+    if str(passo.get("state") or "") != "DONE":
+        return
+
+    if step_type == "tool":
+        _tratar_passo_tool(estado, turnos=turnos)
+    elif step_type == "agent_response":
+        _tratar_passo_resposta(passo, estado, turnos=turnos)
+
+
 def _processar_evento_stream(
     ev: Mapping[str, Any],
     estado: _EstadoStreamAgy,
@@ -619,25 +638,12 @@ def _processar_evento_stream(
         return
 
     passo = ev.get("step_update")
-    if not isinstance(passo, Mapping):
-        if _eh_evento_ferramenta(ev, {}) and _contem_teto_atingido(ev):
-            _registrar_teto_porta(estado)
+    if isinstance(passo, Mapping):
+        _processar_passo_stream(ev, passo, estado, turnos=turnos)
         return
 
-    step_type = str(passo.get("step_type") or "")
-    if step_type == "agent_response" and isinstance(passo.get("text_delta"), str):
-        estado.textos.append(passo["text_delta"])
-
-    if _eh_evento_ferramenta(ev, passo) and _contem_teto_atingido(passo):
+    if _eh_evento_ferramenta(ev, {}) and _contem_teto_atingido(ev):
         _registrar_teto_porta(estado)
-
-    if str(passo.get("state") or "") != "DONE":
-        return
-
-    if step_type == "tool":
-        _tratar_passo_tool(estado, turnos=turnos)
-    elif step_type == "agent_response":
-        _tratar_passo_resposta(passo, estado, turnos=turnos)
 
 
 def _calcular_timeout_ou_corte(
@@ -766,7 +772,7 @@ def _primeira_linha_erro_agy(returncode: int | None, estado: _EstadoStreamAgy) -
     ):
         limpo = candidato.strip()
         if limpo:
-            return mascarar_segredos(limpo)[:MAX_CHARS_ERRO]
+            return _ambiente.mascarar_segredos(limpo)[:MAX_CHARS_ERRO]
     return f"returncode={returncode}"
 
 
@@ -832,7 +838,7 @@ def _resolver_binario_agy(cfg: ConfigAdaptadorAgy) -> str:
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             agy_cli.CODIGO_AGY_AUSENTE,
-            mascarar_segredos(str(exc)),
+            _ambiente.mascarar_segredos(str(exc)),
         ) from exc
 
 
@@ -893,7 +899,7 @@ def executar_agy(
         python_gancho=cfg.python_gancho,
     )
 
-    env_limpo = construir_env_limpo(
+    env_limpo = _ambiente.construir_env_limpo(
         pedido.pasta,
         extras={
             "DBUS_SESSION_BUS_ADDRESS": "disabled:",
@@ -926,7 +932,7 @@ def executar_agy(
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
             "agy-nao-executou",
-            mascarar_segredos(f"falha ao iniciar agy: {exc}"),
+            _ambiente.mascarar_segredos(f"falha ao iniciar agy: {exc}"),
         ) from exc
 
     try:
