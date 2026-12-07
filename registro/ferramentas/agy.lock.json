@@ -1,0 +1,11 @@
+{
+  "esquema": "ferramenta-elf/1",
+  "ferramenta": "agy",
+  "versao": "1.5.25",
+  "arquitetura": "x86_64",
+  "sha256": "f3eb9b40b736feb411c086e41f2bb314af91470c60d4fe1973125482f983e449",
+  "tamanho_bytes": 318768104,
+  "caminho_instalado": "/opt/platafirma/ferramentas/agy-1.5.25-f3eb9b40b736/agy",
+  "atalho": "/opt/platafirma/current/ferramentas/agy",
+  "medido_em": "2026-12-07"
+}
