@@ -45,6 +45,16 @@ LeitorSkillFn = Callable[[str], str | None]
 
 
 @dataclass(frozen=True, slots=True)
+class OpcoesMontador:
+    """Dependências injetáveis para o montador enxuto de pré-voo."""
+
+    projecoes_dir: Path | None = None
+    leitor_ficha: LeitorFichaFn | None = None
+    leitor_skill: LeitorSkillFn | None = None
+    harness_dir: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ContextoMontado:
     """Resultado do pré-voo de uma delegação pronto para o adaptador de execução."""
 
@@ -81,22 +91,23 @@ def listar_delegacoes_compiladas(*, projecoes_dir: Path | None = None) -> frozen
             f"projeção compilada de delegações ausente em {pasta}",
         )
     indice = pasta / "indice.json"
-    if indice.is_file():
-        try:
-            doc = json.loads(indice.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise ErroDelegacao(
-                SAIDA_DEPENDENCIA,
-                "projecao-delegacoes-ilegivel",
-                f"índice de delegações ilegível em {indice}: {exc}",
-            ) from exc
-        itens = doc.get("delegacoes") if isinstance(doc, Mapping) else None
-        if isinstance(itens, list):
-            return frozenset(
-                str(it.get("slug") or "").strip()
-                for it in itens
-                if isinstance(it, Mapping) and str(it.get("slug") or "").strip()
-            )
+    try:
+        doc = json.loads(indice.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        doc = None
+    except (OSError, ValueError) as exc:
+        raise ErroDelegacao(
+            SAIDA_DEPENDENCIA,
+            "projecao-delegacoes-ilegivel",
+            f"índice de delegações ilegível em {indice}: {exc}",
+        ) from exc
+    itens = doc.get("delegacoes") if isinstance(doc, Mapping) else None
+    if isinstance(itens, list):
+        return frozenset(
+            str(it.get("slug") or "").strip()
+            for it in itens
+            if isinstance(it, Mapping) and str(it.get("slug") or "").strip()
+        )
     return frozenset(arq.stem for arq in pasta.glob("*.yaml") if _RE_SLUG.fullmatch(arq.stem))
 
 
@@ -121,14 +132,14 @@ def carregar_projecao_delegacao(
             f"projeção compilada de delegações ausente em {pasta}",
         )
     arq = pasta / f"{limpo}.yaml"
-    if not arq.is_file():
+    try:
+        doc = yaml.safe_load(arq.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
         raise ErroDelegacao(
             SAIDA_USO,
             "alvo-desconhecido",
             f"delegação {limpo!r} fora da lista compilada em {pasta}",
-        )
-    try:
-        doc = yaml.safe_load(arq.read_text(encoding="utf-8"))
+        ) from exc
     except (OSError, yaml.YAMLError) as exc:
         raise ErroDelegacao(
             SAIDA_DEPENDENCIA,
@@ -157,7 +168,13 @@ def _extrair_item_leitor(resp: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def ler_ficha_pelo_leitor(chave: str) -> str | dict[str, Any] | None:
     """Lê ficha ou documento vigente pelo leitor único (`ClienteLeitor`)."""
-    from cliente_io.leitor import INTEIRO_MAX, ClienteLeitor, ContextoChamada, ErroClienteLeitor, SeletorParte
+    from cliente_io.leitor import (
+        INTEIRO_MAX,
+        ClienteLeitor,
+        ContextoChamada,
+        ErroClienteLeitor,
+        SeletorParte,
+    )
 
     cli = ClienteLeitor()
     ctx = ContextoChamada(
@@ -233,11 +250,10 @@ def ler_skill_padrao(slug: str, *, harness_dir: Path | None = None) -> str | Non
     candidatos.append(Path(__file__).resolve().parents[2] / "skills" / limpo / "SKILL.md")
     candidatos.append(raizes.release() / "harness" / "skills" / limpo / "SKILL.md")
     for arq in candidatos:
-        if arq.is_file():
-            try:
-                return arq.read_text(encoding="utf-8").strip()
-            except OSError:
-                continue
+        try:
+            return arq.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
     return None
 
 
@@ -308,8 +324,10 @@ def _bloco_ator_cadeirinha(
     linhas = [
         f"# Ator: cadeirinha {rotulo} ({chave})",
         "",
-        "Você atua como cadeirinha auxiliar sob delegação da PlataFirma: sem cadeira própria, "
-        "sem voz humana, sem rotina de expediente e sem autoridade para decidir o negócio.",
+        (
+            "Você atua como cadeirinha auxiliar sob delegação da PlataFirma: sem cadeira própria, "
+            "sem voz humana, sem rotina de expediente e sem autoridade para decidir o negócio."
+        ),
     ]
     if isinstance(ficha, Mapping):
         pecas_lidas.append(chave)
@@ -463,11 +481,10 @@ def _bloco_perfil_e_superficie(
 def _bloco_pecas_e_skills(
     projecao: Mapping[str, Any],
     parametros: Mapping[str, Any],
-    leitor_ficha: LeitorFichaFn,
-    leitor_skill: LeitorSkillFn,
-    pecas_lidas: list[str],
-    skills_lidas: list[str],
-) -> str:
+    *,
+    ler_ficha: LeitorFichaFn,
+    ler_skill: LeitorSkillFn,
+) -> tuple[str, list[str], list[str]]:
     pre_voo = projecao.get("pre_voo") if isinstance(projecao.get("pre_voo"), Mapping) else {}
     chaves_pecas: list[str] = [str(p).strip() for p in (pre_voo.get("pecas") or ()) if str(p).strip()]
     for campo_param, prefixo in (("procedimento", "procedimento:"), ("gabarito", "gabarito:")):
@@ -478,8 +495,10 @@ def _bloco_pecas_e_skills(
                 chaves_pecas.append(chave)
 
     blocos: list[str] = []
+    pecas_lidas: list[str] = []
+    skills_lidas: list[str] = []
     for chave in chaves_pecas:
-        conteudo = leitor_ficha(chave)
+        conteudo = ler_ficha(chave)
         if isinstance(conteudo, str) and conteudo.strip():
             pecas_lidas.append(chave)
             blocos.append(f"## Peça de referência: {chave}\n\n{conteudo.strip()}")
@@ -493,12 +512,12 @@ def _bloco_pecas_e_skills(
         s_limpo = str(skill_slug).strip()
         if not s_limpo:
             continue
-        texto_skill = leitor_skill(s_limpo)
+        texto_skill = ler_skill(s_limpo)
         if texto_skill:
             skills_lidas.append(s_limpo)
             blocos.append(f"## Skill: {s_limpo}\n\n{texto_skill}")
 
-    return "\n\n".join(blocos)
+    return "\n\n".join(blocos), pecas_lidas, skills_lidas
 
 
 def _bloco_fecho_tres_saidas() -> str:
@@ -519,20 +538,17 @@ def montar_contexto(
     slug: str,
     parametros: Mapping[str, Any] | None = None,
     *,
-    projecoes_dir: Path | None = None,
-    leitor_ficha: LeitorFichaFn | None = None,
-    leitor_skill: LeitorSkillFn | None = None,
-    harness_dir: Path | None = None,
+    opcoes: OpcoesMontador | None = None,
 ) -> ContextoMontado:
     """Monta o contexto enxuto de pré-voo para a delegação informada."""
+    opts = opcoes or OpcoesMontador()
     params = dict(parametros or {})
-    projecao = carregar_projecao_delegacao(slug, projecoes_dir=projecoes_dir)
+    projecao = carregar_projecao_delegacao(slug, projecoes_dir=opts.projecoes_dir)
     _validar_parametros_obrigatorios(projecao, params)
 
-    ler_ficha = leitor_ficha or ler_ficha_pelo_leitor
-    ler_skill = leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=harness_dir))
+    ler_ficha = opts.leitor_ficha or ler_ficha_pelo_leitor
+    ler_skill = opts.leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=opts.harness_dir))
     pecas_lidas: list[str] = []
-    skills_lidas: list[str] = []
 
     ator = projecao.get("ator") if isinstance(projecao.get("ator"), Mapping) else {}
     tipo_ator = str(ator.get("tipo") or "")
@@ -551,9 +567,13 @@ def montar_contexto(
         bloco_ator,
         _bloco_perfil_e_superficie(projecao, ler_ficha, pecas_lidas),
     ]
-    bloco_extra = _bloco_pecas_e_skills(
-        projecao, params, ler_ficha, ler_skill, pecas_lidas, skills_lidas
+    bloco_extra, pecas_extra, skills_lidas = _bloco_pecas_e_skills(
+        projecao,
+        params,
+        ler_ficha=ler_ficha,
+        ler_skill=ler_skill,
     )
+    pecas_lidas.extend(pecas_extra)
     if bloco_extra:
         blocos.append(bloco_extra)
     blocos.append(_bloco_fecho_tres_saidas())
@@ -581,7 +601,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ErroDelegacao(SAIDA_USO, "entrada-invalida", "stdin deve ser objeto JSON")
         slug = str(pedido.get("delegacao") or "").strip()
         params = pedido.get("parametros") if isinstance(pedido.get("parametros"), Mapping) else {}
-        ctx = montar_contexto(slug, params, projecoes_dir=args.projecoes_dir)
+        ctx = montar_contexto(slug, params, opcoes=OpcoesMontador(projecoes_dir=args.projecoes_dir))
     except ErroDelegacao as exc:
         sys.stderr.write(
             json.dumps({"erro": exc.detalhe, "codigo": exc.codigo}, ensure_ascii=False) + "\n"

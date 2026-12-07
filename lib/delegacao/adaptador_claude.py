@@ -78,6 +78,17 @@ class ConfigAdaptadorClaude:
     folga_encerramento_s: float = FOLGA_ENCERRAMENTO_S
 
 
+@dataclass(frozen=True, slots=True)
+class PedidoClaude:
+    """Insumos consolidados para uma invocação do adaptador `claude -p`."""
+
+    projecao: Mapping[str, Any]
+    sistema: str
+    tarefa: str
+    pasta: PastaIsolada
+    mcp_config: Path
+
+
 def carregar_config_federacao(caminho: Path | None = None) -> dict[str, Any]:
     """Lê `registro/federacao-anthropic.json` da árvore do harness ou da release."""
     candidatos: list[Path] = []
@@ -89,17 +100,18 @@ def carregar_config_federacao(caminho: Path | None = None) -> dict[str, Any]:
     candidatos.append(Path(__file__).resolve().parents[2] / "registro" / "federacao-anthropic.json")
     candidatos.append(raizes.release() / "harness" / "registro" / "federacao-anthropic.json")
     for arq in candidatos:
-        if arq.is_file():
-            try:
-                doc = json.loads(arq.read_text(encoding="utf-8"))
-                if isinstance(doc, dict):
-                    return doc
-            except (OSError, ValueError) as exc:
-                raise ErroDelegacao(
-                    SAIDA_DEPENDENCIA,
-                    "federacao-config-ilegivel",
-                    f"falha ao ler {arq}: {mascarar_segredos(str(exc))}",
-                ) from exc
+        try:
+            doc = json.loads(arq.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            raise ErroDelegacao(
+                SAIDA_DEPENDENCIA,
+                "federacao-config-ilegivel",
+                f"falha ao ler {arq}: {mascarar_segredos(str(exc))}",
+            ) from exc
+        if isinstance(doc, dict):
+            return doc
     raise ErroDelegacao(
         SAIDA_DEPENDENCIA,
         "federacao-config-ausente",
@@ -151,12 +163,15 @@ def _encerrar_grupo_processo(proc: subprocess.Popen[str]) -> tuple[str, str]:
         os.killpg(proc.pid, signal.SIGTERM)
     try:
         out, err = proc.communicate(timeout=TIMEOUT_ESPERA_KILL_S)
-        return out or "", err or ""
     except subprocess.TimeoutExpired:
         with contextlib.suppress(ProcessLookupError, OSError):
             os.killpg(proc.pid, signal.SIGKILL)
-        out, err = proc.communicate()
+        try:
+            out, err = proc.communicate(timeout=TIMEOUT_ESPERA_KILL_S)
+        except subprocess.TimeoutExpired:
+            return "", ""
         return out or "", err or ""
+    return out or "", err or ""
 
 
 def _decodificar_json_claude(stdout: str) -> dict[str, Any]:
@@ -226,12 +241,80 @@ def _classificar_falha_claude(
     )
 
 
+def _abrir_credencial_federada(
+    conta_id: str,
+    pasta_home: Path,
+    cfg: ConfigAdaptadorClaude,
+) -> tuple[Any, Any]:
+    cfg_fed = (
+        dict(cfg.config_federacao)
+        if cfg.config_federacao is not None
+        else carregar_config_federacao(cfg.caminho_config_federacao)
+    )
+    abrir_fn = cfg.abrir_federacao or federacao.abre
+    try:
+        cred_ctx = abrir_fn(conta_id, pasta_home, cfg_fed)
+        cred_obj = cred_ctx.__enter__()
+    except federacao.FalhaFederacao as exc:
+        raise ErroDelegacao(SAIDA_DEPENDENCIA, exc.motivo, mascarar_segredos(str(exc))) from exc
+    except Exception as exc:
+        raise ErroDelegacao(
+            SAIDA_DEPENDENCIA,
+            "emissor",
+            mascarar_segredos(f"falha ao abrir federação WIF: {exc}"),
+        ) from exc
+    return cred_ctx, cred_obj
+
+
+def _verificar_falha_renovacao(cred_obj: Any, causa: BaseException | None = None) -> None:
+    falha = getattr(cred_obj, "falha", None) if cred_obj is not None else None
+    if falha is None:
+        return
+    erro = ErroDelegacao(
+        SAIDA_DEPENDENCIA,
+        getattr(falha, "motivo", "emissor"),
+        mascarar_segredos(str(falha)),
+    )
+    if causa is not None:
+        raise erro from causa
+    raise erro
+
+
+def _interpretar_saida_claude(
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    *,
+    turnos: int,
+    usa_federacao: bool,
+    credencial_rotulo: str,
+) -> ResultadoExecucaoDelegacao:
+    obj = _decodificar_json_claude(stdout)
+    uso = _extrair_uso_claude(obj)
+    if str(obj.get("subtype") or "") == "error_max_turns":
+        conteudo_teto = str(obj.get("result") or "").strip()
+        return ResultadoExecucaoDelegacao(
+            desfecho=DESFECHO_PAROU_NO_TETO,
+            conteudo=conteudo_teto or f"Execução interrompida no teto de {turnos} turno(s).",
+            exit_code=SAIDA_OK,
+            uso=uso,
+            credencial=credencial_rotulo,
+            motivo_parada=f"max_turns={turnos}",
+        )
+    if returncode != 0 or obj.get("is_error") or not isinstance(obj.get("result"), str):
+        raise _classificar_falha_claude(returncode, stderr, obj, usa_federacao=usa_federacao)
+    conteudo = str(obj["result"])
+    return ResultadoExecucaoDelegacao(
+        desfecho=extrair_desfecho(conteudo),
+        conteudo=conteudo,
+        exit_code=SAIDA_OK,
+        uso=uso,
+        credencial=credencial_rotulo,
+    )
+
+
 def executar_claude(
-    projecao: Mapping[str, Any],
-    sistema: str,
-    tarefa: str,
-    pasta: PastaIsolada,
-    mcp_config: Path,
+    pedido: PedidoClaude,
     *,
     config: ConfigAdaptadorClaude | None = None,
 ) -> ResultadoExecucaoDelegacao:
@@ -242,15 +325,15 @@ def executar_claude(
     except claude_cli.ClaudeAusente as exc:
         raise ErroDelegacao(SAIDA_DEPENDENCIA, "claude-ausente", mascarar_segredos(str(exc))) from exc
 
+    projecao = pedido.projecao
     modelo_info = projecao.get("modelo") if isinstance(projecao.get("modelo"), Mapping) else {}
-    modelo_execucao = str(modelo_info.get("modelo_execucao") or "sonnet")
     teto = projecao.get("teto") if isinstance(projecao.get("teto"), Mapping) else {}
+    superficie = projecao.get("superficie") if isinstance(projecao.get("superficie"), Mapping) else {}
+    conta_info = projecao.get("conta_pagadora") if isinstance(projecao.get("conta_pagadora"), Mapping) else {}
+
     turnos = int(teto.get("turnos") or 1)
     tempo_maximo = float(teto.get("tempo_maximo") or 120)
-    superficie = projecao.get("superficie") if isinstance(projecao.get("superficie"), Mapping) else {}
     verbos = tuple(str(v) for v in (superficie.get("verbos") or ()))
-
-    conta_info = projecao.get("conta_pagadora") if isinstance(projecao.get("conta_pagadora"), Mapping) else {}
     regime = str(conta_info.get("regime") or "")
     conta_id = str(conta_info.get("id") or "")
     usa_fed = regime == "federacao"
@@ -258,45 +341,28 @@ def executar_claude(
     cred_ctx: Any = None
     cred_obj: Any = None
     env_extras: dict[str, str] = {
-        "CLAUDE_CONFIG_DIR": str(pasta.home),
-        "ANTHROPIC_CONFIG_DIR": str(pasta.home),
+        "CLAUDE_CONFIG_DIR": str(pedido.pasta.home),
+        "ANTHROPIC_CONFIG_DIR": str(pedido.pasta.home),
     }
-
     if usa_fed:
-        cfg_fed = dict(cfg.config_federacao) if cfg.config_federacao is not None else carregar_config_federacao(
-            cfg.caminho_config_federacao
-        )
-        abrir_fn = cfg.abrir_federacao or federacao.abre
-        try:
-            cred_ctx = abrir_fn(conta_id, pasta.home, cfg_fed)
-            cred_obj = cred_ctx.__enter__()
-        except federacao.FalhaFederacao as exc:
-            raise ErroDelegacao(
-                SAIDA_DEPENDENCIA,
-                exc.motivo,
-                mascarar_segredos(str(exc)),
-            ) from exc
-        except Exception as exc:
-            raise ErroDelegacao(
-                SAIDA_DEPENDENCIA,
-                "emissor",
-                mascarar_segredos(f"falha ao abrir federação WIF: {exc}"),
-            ) from exc
+        cred_ctx, cred_obj = _abrir_credencial_federada(conta_id, pedido.pasta.home, cfg)
         env_extras.update(cred_obj.env)
 
     argv = montar_argv_claude(
         binario,
-        modelo_execucao=modelo_execucao,
+        modelo_execucao=str(modelo_info.get("modelo_execucao") or "sonnet"),
         turnos=turnos,
-        sistema=sistema,
-        mcp_config=mcp_config,
+        sistema=pedido.sistema,
+        mcp_config=pedido.mcp_config,
         verbos=verbos,
         nome_servidor_mcp=cfg.nome_servidor_mcp,
     )
-    env_limpo = construir_env_limpo(pasta, extras=env_extras)
+    env_limpo = construir_env_limpo(pedido.pasta, extras=env_extras)
     prazo_exec_s = max(1.0, tempo_maximo - float(cfg.folga_encerramento_s))
     credencial_rotulo = (
-        f"federacao:{getattr(cred_obj, 'conta_servico', conta_id)}" if usa_fed else f"{regime or 'plano'}:{conta_id}"
+        f"federacao:{getattr(cred_obj, 'conta_servico', conta_id)}"
+        if usa_fed
+        else f"{regime or 'plano'}:{conta_id}"
     )
 
     try:
@@ -307,7 +373,7 @@ def executar_claude(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-                cwd=str(pasta.cwd),
+                cwd=str(pedido.pasta.cwd),
                 env=env_limpo,
                 start_new_session=True,
             )
@@ -322,16 +388,10 @@ def executar_claude(
             cred_obj.registra_processo(proc)
 
         try:
-            stdout, stderr = proc.communicate(input=tarefa, timeout=prazo_exec_s)
-        except subprocess.TimeoutExpired:
-            stdout, stderr = _encerrar_grupo_processo(proc)
-            if cred_obj is not None and getattr(cred_obj, "falha", None) is not None:
-                falha = cred_obj.falha
-                raise ErroDelegacao(
-                    SAIDA_DEPENDENCIA,
-                    getattr(falha, "motivo", "emissor"),
-                    mascarar_segredos(str(falha)),
-                )
+            stdout, stderr = proc.communicate(input=pedido.tarefa, timeout=prazo_exec_s)
+        except subprocess.TimeoutExpired as exc:
+            stdout, _ = _encerrar_grupo_processo(proc)
+            _verificar_falha_renovacao(cred_obj, causa=exc)
             obj_parcial = _decodificar_json_claude(stdout)
             conteudo_parcial = str(obj_parcial.get("result") or "").strip()
             return ResultadoExecucaoDelegacao(
@@ -343,40 +403,14 @@ def executar_claude(
                 motivo_parada=f"tempo_maximo={int(tempo_maximo)}s",
             )
 
-        if cred_obj is not None and getattr(cred_obj, "falha", None) is not None:
-            falha = cred_obj.falha
-            raise ErroDelegacao(
-                SAIDA_DEPENDENCIA,
-                getattr(falha, "motivo", "emissor"),
-                mascarar_segredos(str(falha)),
-            )
-
-        obj = _decodificar_json_claude(stdout)
-        uso = _extrair_uso_claude(obj)
-        subtype = str(obj.get("subtype") or "")
-
-        if subtype == "error_max_turns":
-            conteudo_teto = str(obj.get("result") or "").strip()
-            return ResultadoExecucaoDelegacao(
-                desfecho=DESFECHO_PAROU_NO_TETO,
-                conteudo=conteudo_teto or f"Execução interrompida no teto de {turnos} turno(s).",
-                exit_code=SAIDA_OK,
-                uso=uso,
-                credencial=credencial_rotulo,
-                motivo_parada=f"max_turns={turnos}",
-            )
-
-        if proc.returncode != 0 or obj.get("is_error") or not isinstance(obj.get("result"), str):
-            raise _classificar_falha_claude(proc.returncode, stderr or "", obj, usa_federacao=usa_fed)
-
-        conteudo = str(obj["result"])
-        desfecho = extrair_desfecho(conteudo)
-        return ResultadoExecucaoDelegacao(
-            desfecho=desfecho,
-            conteudo=conteudo,
-            exit_code=SAIDA_OK,
-            uso=uso,
-            credencial=credencial_rotulo,
+        _verificar_falha_renovacao(cred_obj)
+        return _interpretar_saida_claude(
+            proc.returncode,
+            stdout or "",
+            stderr or "",
+            turnos=turnos,
+            usa_federacao=usa_fed,
+            credencial_rotulo=credencial_rotulo,
         )
     finally:
         if cred_ctx is not None:

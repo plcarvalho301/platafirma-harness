@@ -24,7 +24,7 @@ from . import (
     ErroDelegacao,
     ResultadoExecucaoDelegacao,
 )
-from .adaptador_claude import ConfigAdaptadorClaude, executar_claude
+from .adaptador_claude import ConfigAdaptadorClaude, PedidoClaude, executar_claude
 from .ambiente import (
     URL_PORTA_DELEGACAO_PADRAO,
     gravar_mcp_config,
@@ -33,7 +33,7 @@ from .ambiente import (
     mascarar_segredos,
     preparar_pasta_isolada,
 )
-from .montador import LeitorFichaFn, LeitorSkillFn, montar_contexto
+from .montador import OpcoesMontador, montar_contexto
 
 
 def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) -> str:
@@ -58,9 +58,7 @@ def _extrair_tarefa(pedido: Mapping[str, Any], parametros: Mapping[str, Any]) ->
 def executar_pedido_delegacao(
     pedido: Mapping[str, Any],
     *,
-    projecoes_dir: Path | None = None,
-    leitor_ficha: LeitorFichaFn | None = None,
-    leitor_skill: LeitorSkillFn | None = None,
+    opcoes_montador: OpcoesMontador | None = None,
     config_claude: ConfigAdaptadorClaude | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Executa um pedido de delegação completo e devolve `(exit_code, envelope_json)`."""
@@ -77,13 +75,7 @@ def executar_pedido_delegacao(
 
     try:
         tarefa = _extrair_tarefa(pedido, parametros)
-        ctx = montar_contexto(
-            delegacao_slug,
-            parametros,
-            projecoes_dir=projecoes_dir,
-            leitor_ficha=leitor_ficha,
-            leitor_skill=leitor_skill,
-        )
+        ctx = montar_contexto(delegacao_slug, parametros, opcoes=opcoes_montador)
         pasta = preparar_pasta_isolada(
             execucao_id,
             raiz_existente=Path(home_raw) if home_raw else None,
@@ -114,11 +106,13 @@ def executar_pedido_delegacao(
         executor = str(modelo_info.get("executor") or "")
         if executor == "claude-cli":
             resultado: ResultadoExecucaoDelegacao = executar_claude(
-                ctx.projecao,
-                ctx.sistema,
-                tarefa,
-                pasta,
-                mcp_config,
+                PedidoClaude(
+                    projecao=ctx.projecao,
+                    sistema=ctx.sistema,
+                    tarefa=tarefa,
+                    pasta=pasta,
+                    mcp_config=mcp_config,
+                ),
                 config=config_claude,
             )
         else:
@@ -184,13 +178,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             bruto = sys.stdin.read()
         pedido = json.loads(bruto) if bruto.strip() else {}
         if not isinstance(pedido, Mapping):
-            raise ValueError("pedido deve ser objeto JSON")
-    except (OSError, ValueError) as exc:
+            raise TypeError("pedido deve ser objeto JSON")
+    except (OSError, ValueError, TypeError) as exc:
         msg = mascarar_segredos(str(exc))
         sys.stderr.write(json.dumps({"codigo": "entrada-invalida", "erro": msg}, ensure_ascii=False) + "\n")
         return SAIDA_USO
 
-    rc, envelope = executar_pedido_delegacao(pedido, projecoes_dir=args.projecoes_dir)
+    rc, envelope = executar_pedido_delegacao(
+        pedido,
+        opcoes_montador=OpcoesMontador(projecoes_dir=args.projecoes_dir),
+    )
     linha = json.dumps(envelope, ensure_ascii=False) + "\n"
     if rc == SAIDA_OK:
         sys.stdout.write(linha)
