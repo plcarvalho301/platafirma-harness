@@ -254,6 +254,24 @@ def reg():
     return _REG_CACHE["d"]
 
 
+def _instancia(nome, *, com_ajustes=False):
+    """Le apenas a instancia pedida sem varrer todas as classes operacionais (DT 1869)."""
+    if "d" in _REG_CACHE:
+        return _REG_CACHE["d"].get(nome)
+    chave = (nome, bool(com_ajustes))
+    if chave in _REG_CACHE:
+        return _REG_CACHE[chave]
+    if not com_ajustes and (nome, True) in _REG_CACHE:
+        return _REG_CACHE[(nome, True)]
+    try:
+        inst = fichas_operacionais.ler_instancia(nome, com_ajustes=com_ajustes)
+    except fichas_operacionais.LeitorIndisponivel as e:
+        sys.stderr.write(f"motor: dependencia-indisponivel: {e}\n")
+        sys.exit(fichas_operacionais.SAIDA_DEPENDENCIA_INDISPONIVEL)
+    _REG_CACHE[chave] = inst
+    return inst
+
+
 def uso(cod=2):
     print("""motor — o que cada motor serve e mede
 
@@ -1542,7 +1560,7 @@ def _monta_consulta(texto, sem_lint):
     rotulos = consulta.rotulos_do_chapeu(cadeira, chapeu, necessidade=texto)
     return consulta.consulta(texto, chapeu, rotulos, lint_desligado=sem_lint)
 
-def cmd_buscar(nome_inst, inst, argv):
+def cmd_buscar(nome_inst, inst, argv, *, timeout=300):
     uso = ('motor <inst> buscar <particao> --necessidade "<uma frase que nomeia o assunto pelo termo do acervo>" '
            '[--sem-lint] [--k N] [--texto trecho|secao|nenhum (padrao: trecho)] [--conceito <slug>] '
            '[--ordem-id <id>] [--geracao <id|gN>] [--origem ' + "|".join(ORIGENS) + ']\n'
@@ -1727,7 +1745,7 @@ def cmd_buscar(nome_inst, inst, argv):
         headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
     t0 = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=300) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             bruto = r.read().decode()
     except (urllib.error.HTTPError, urllib.error.URLError) as e:
         _trata_erro_http(e, "motor")
@@ -4335,45 +4353,55 @@ def _ajuda_servir():
 
 
 def main():
-    d = reg()
     a = sys.argv[1:]
     if a and a[0] == "motor":
         sys.stderr.write("motor: primeiro argumento 'motor' desduplicado com aviso\n")
         a = a[1:]
     _aj = _ajuda_servir()
-    _a_ajuda = a[1:] if (len(a) >= 2 and a[0] in d) else a
+    _nao_inst = frozenset({"listar", "raciocinador", *ATOS_RAG, *PARTICOES, *_SINONIMOS, *_PARTICOES_REMOVIDAS})
+    _a_ajuda = a[1:] if (len(a) >= 2 and not a[0].startswith("-") and a[0] not in _nao_inst) else a
     _rc_aj = _aj.atender_ajuda_se_pedida("motor", _a_ajuda)
     if _rc_aj is not None:
         sys.exit(_rc_aj)
-    if a and a[0] in _PARTICOES_REMOVIDAS:
+    if not a:
+        uso()
+    if a[0] in _PARTICOES_REMOVIDAS:
         _recusar_particao_removida(a[0])
-    if a and (a[0] in PARTICOES or a[0] in _SINONIMOS):
+    if a[0] in PARTICOES or a[0] in _SINONIMOS:
         part = _SINONIMOS.get(a[0], a[0])
         sys.stderr.write(f"motor: 'motor {a[0]}' redirecionado para `motor rag buscar {part}` com aviso\n")
         a = ["rag", "buscar", part] + a[1:]
-    elif a and a[0] in ATOS_RAG:
+    elif a[0] in ATOS_RAG:
         sys.stderr.write(f"motor: assumindo instancia 'rag' para `{a[0]}` com aviso\n")
         a = ["rag"] + a
         # Lote pela tool (`ato: <ato>`, args [rag, <ato>, ...]): a instancia e o ato chegam
         # repetidos atras do `<ato>` que a tool ja pos na frente (#2856 linha 23).
-        if len(a) >= 4 and a[2] in d and a[3] == a[1]:
-            sys.stderr.write(f"motor: `{a[1]} <inst> {a[1]}` desduplicado com aviso\n")
-            a = a[2:]
-        elif len(a) >= 3 and a[2] in d:
-            sys.stderr.write(f"motor: `{a[1]} {a[2]}` — instancia '{a[2]}' ja assumida pela tool; desduplicada com aviso\n")
-            a = [a[2], a[1]] + a[3:]
+        if len(a) >= 3 and not a[2].startswith("-") and a[2] not in _nao_inst and _instancia(a[2]) is not None:
+            if len(a) >= 4 and a[3] == a[1]:
+                sys.stderr.write(f"motor: `{a[1]} <inst> {a[1]}` desduplicado com aviso\n")
+                a = a[2:]
+            else:
+                sys.stderr.write(f"motor: `{a[1]} {a[2]}` — instancia '{a[2]}' ja assumida pela tool; desduplicada com aviso\n")
+                a = [a[2], a[1]] + a[3:]
     if a[0] == "listar":
         for _arg in a[1:]:
             if _arg.startswith("-") and _arg != "--json":
                 sys.exit(_aj.recusar_flag("motor", "listar", _arg))
-        return cmd_listar(d)
+        return cmd_listar(reg())
     if a[0] == "raciocinador":  # saiu com a ontologia velha (#4313); o raciocinador da casa e o da Olaria
         print("motor raciocinador: saiu (#4313). O raciocinio da ontologia da casa e da Olaria: "
               "conferir ontologia <estrato:slug|capacidade:slug|classe>.", file=sys.stderr)
         sys.exit(2)
-    if a[0] not in d:
-        sys.exit(_aj.recusar_ato("motor", a[0]))
-    inst = d[a[0]]
+    ato = a[1] if len(a) >= 2 else ""
+    if ato in ("parear", "escrever", "julgar"):
+        d = reg()
+        if a[0] not in d:
+            sys.exit(_aj.recusar_ato("motor", a[0]))
+        inst = d[a[0]]
+    else:
+        inst = _instancia(a[0], com_ajustes=(ato == "ajuste"))
+        if inst is None:
+            sys.exit(_aj.recusar_ato("motor", a[0]))
     estado = inst.get("estado") or "sem-estado"
     if estado != "ativa":
         print(f"instancia '{a[0]}' esta {estado} — nenhum ato aceito", file=sys.stderr)

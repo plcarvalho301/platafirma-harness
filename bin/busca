@@ -17,8 +17,12 @@ Contratos:
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import re
@@ -230,6 +234,64 @@ def _anotar_aviso_particao_buscar(dados: bytes) -> bytes:
     return (json.dumps(parsed, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+_MODULO_MOTOR_CACHE: Any = None
+
+
+def _carregar_modulo_motor() -> Any:
+    """Carrega bin/motor em processo para evitar duplo interpretador Python em `busca buscar` (DT 1869)."""
+    global _MODULO_MOTOR_CACHE
+    if _MODULO_MOTOR_CACHE is not None:
+        return _MODULO_MOTOR_CACHE
+    caminho = _RAIZ / "bin" / "motor"
+    if str(_RAIZ) not in sys.path:
+        sys.path.insert(0, str(_RAIZ))
+    loader = importlib.machinery.SourceFileLoader("_pf_motor_cli", str(caminho))
+    spec = importlib.util.spec_from_loader("_pf_motor_cli", loader, origin=str(caminho))
+    if spec is None:
+        raise RuntimeError(f"nao foi possivel carregar {caminho}")
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    _MODULO_MOTOR_CACHE = mod
+    return mod
+
+
+def _executar_motor_buscar_em_processo(
+    args_norm: list[str],
+    *,
+    prazo_motor: float,
+) -> tuple[int | None, bytes, bytes]:
+    """Executa `motor rag buscar` no mesmo processo Python, capturando stdout/stderr e exit code."""
+    mod = _carregar_modulo_motor()
+    mod._REG_CACHE.clear()
+    buf_out = io.StringIO()
+    buf_err = io.StringIO()
+    rc: int | None = 0
+    with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+        try:
+            inst = mod._instancia("rag", com_ajustes=False)
+            if inst is None:
+                rc = int(mod._ajuda_servir().recusar_ato("motor", "rag"))
+            else:
+                estado = inst.get("estado") or "sem-estado"
+                if estado != "ativa":
+                    print(f"instancia 'rag' esta {estado} — nenhum ato aceito", file=sys.stderr)
+                    rc = 1
+                else:
+                    mod.cmd_buscar("rag", inst, args_norm, timeout=prazo_motor)
+        except SystemExit as exc:
+            code = exc.code
+            if code is None:
+                rc = 0
+            elif isinstance(code, int):
+                rc = code
+            else:
+                buf_err.write(str(code) + "\n")
+                rc = 1
+        except TimeoutError:
+            rc = None
+    return rc, buf_out.getvalue().encode("utf-8"), buf_err.getvalue().encode("utf-8")
+
+
 def ato_buscar(
     args: list[str],
     *,
@@ -238,10 +300,27 @@ def ato_buscar(
     motor: Path | None = None,
     prazo_motor: float = _PRAZO_MOTOR,
 ) -> int:
-    """Repassa `rag buscar <args>` ao executável do motor e declara na saída que só a biblioteca foi varrida."""
+    """Repassa `rag buscar <args>` ao motor (em processo por padrão) e declara na saída que só a biblioteca foi varrida."""
     args_norm, rec = _normalizar_args_buscar(args)
     if rec is not None or args_norm is None:
         return escrever_lista([rec] if rec is not None else [], fluxo=erro)
+    if motor is None and not os.getenv("PF_MOTOR"):
+        rc, out_b, err_b = _executar_motor_buscar_em_processo(args_norm, prazo_motor=prazo_motor)
+        if rc is None:
+            recusa = Recusa(
+                5,
+                "prazo-estourado",
+                onde="buscar",
+                recebido=" ".join(args),
+                regra=REGRA_ATOS,
+                cura="a busca pelo sentido excedeu o prazo de espera",
+                proximo='busca buscar "termo"',
+            )
+            return escrever_lista([recusa], fluxo=erro)
+        stdout_final = _anotar_aviso_particao_buscar(out_b) if rc == 0 else out_b
+        _escrever_fluxo(saida, stdout_final)
+        _escrever_fluxo(erro, err_b)
+        return rc
     exe = _caminho_motor(motor)
     cmd = [str(exe), "rag", "buscar", *args_norm] if os.access(exe, os.X_OK) else [sys.executable, str(exe), "rag", "buscar", *args_norm]
     try:

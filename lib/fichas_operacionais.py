@@ -272,7 +272,8 @@ def fichas_do_lote(classe: str, leitor: Any = None) -> list[dict[str, Any]]:
             return []
         raise _indisponivel(f"ler_fichas_da_classe({classe}): {rec.get('codigo') or 'recusa'}: {rec.get('cura') or ''}")
     corpo = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else resp
-    carregado = yaml.safe_load(str(corpo.get("yaml") or "")) or []
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    carregado = yaml.load(str(corpo.get("yaml") or ""), Loader=loader) or []  # noqa: S506 -- SafeLoader/CSafeLoader
     if isinstance(carregado, Mapping):
         carregado = carregado.get("fichas") or carregado.get("classes") or []
     return [_normalizar_do_lote(i, classe) for i in carregado if isinstance(i, Mapping)]
@@ -506,6 +507,38 @@ def instancia_do_servico_http(ficha: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _ler_ficha_por_chave_lote_primeiro(chave: str, classe: str, cli: Any) -> dict[str, Any] | None:
+    """Lê uma ficha de classe git em uma única ida de lote quando suportado, evitando `ler` + lote (DT 1869)."""
+    if _suporta_lote(cli):
+        lote = fichas_do_lote(classe, cli)
+        if lote:
+            return next((it for it in lote if it.get("chave") == chave), None)
+    return ler_ficha(chave, cli)
+
+
+def ler_instancia(
+    nome: str,
+    *,
+    com_ajustes: bool = False,
+    leitor: Any = None,
+    release: Path | None = None,
+) -> dict[str, Any] | None:
+    """Lê apenas a instância pedida (`motor:<nome>` ou `marcacao`) sem varrer classes alheias (DT 1869)."""
+    cli = leitor if leitor is not None else abrir_leitor()
+    if nome == "marcacao":
+        ficha_marcacao = _ler_ficha_por_chave_lote_primeiro(
+            "servico:marcacao:marcacao-api", CLASSE_SERVICO, cli
+        )
+        return instancia_do_servico_http(ficha_marcacao) if ficha_marcacao is not None else None
+    chave = f"{CLASSE_MOTOR}:{nome}"
+    ficha = _ler_ficha_por_chave_lote_primeiro(chave, CLASSE_MOTOR, cli)
+    if ficha is None:
+        return None
+    if com_ajustes:
+        return instancia_do_motor(ficha, leitor=cli, release=release)
+    return instancia_do_motor(ficha, ajustes=[], release=release)
+
+
 def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> dict[str, dict[str, Any]]:
     """{instância: entrada}: os motores (com ajustes da classe `ajuste`) e o serviço HTTP da marcação."""
     cli = leitor if leitor is not None else abrir_leitor()
@@ -522,7 +555,9 @@ def registro_instancias(leitor: Any = None, *, release: Path | None = None) -> d
         inst = instancia_do_motor(ficha, ajustes=fichas_ajuste, leitor=cli, release=release)
         servicos_do_motor.add(str(inst.get("container") or ""))
         reg[_slug(str(ficha.get("chave") or ""))] = inst
-    ficha_marcacao = ler_ficha("servico:marcacao:marcacao-api", cli)
+    ficha_marcacao = _ler_ficha_por_chave_lote_primeiro(
+        "servico:marcacao:marcacao-api", CLASSE_SERVICO, cli
+    )
     if ficha_marcacao is not None:
         reg["marcacao"] = instancia_do_servico_http(ficha_marcacao)
     return dict(sorted(reg.items()))
