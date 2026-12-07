@@ -33,8 +33,13 @@ CHAVE_DISCOVERY = "antipadroes-de-discovery"
 CHAVE_FORMA_DE_CARD = "forma-de-card"
 ORIGINACOES_VALIDAS = frozenset({"negocio", "tecnico", "incidente"})
 LIMITE_PRIMEIRA_LINHA_FC4 = 90
+_TIPOS_BASE_FC4 = (
+    "parecer", "buraco", "insumo", "pergunta", "decisao", "fecho",
+    "requisito", "registro de negocio", "conferencia", "registro de trabalho",
+)
+_RE_TIPO_DECLARADO_FC4 = re.compile(r"`([^`]+)`")
 RE_TIPO_FC4 = re.compile(
-    r"^(parecer|buraco|insumo|pergunta|decis[aã]o|fecho|registro de neg[oó]cio|confer[eê]ncia|registro de trabalho)( \(.+\))?[: ]",
+    r"^(parecer|buraco|insumo|pergunta|decis[aã]o|fecho|requisito|registro de neg[oó]cio|confer[eê]ncia|registro de trabalho)( \(.+\))?[: ]",
     re.IGNORECASE,
 )
 _FC_PADRAO: dict[str, tuple[str, str]] = {
@@ -1006,11 +1011,24 @@ def _fc3_inventario(
     return apontamentos
 
 
+def _regex_tipo_fc4(itens_por_id: dict[str, dict]) -> re.Pattern[str]:
+    """Compila o padrão de tipos aceitos por FC4 derivando da lista declarada no gabarito."""
+    tipos = set(_TIPOS_BASE_FC4)
+    desc = str((itens_por_id.get("FC4") or {}).get("o_que_fere") or "")
+    for bruto in _RE_TIPO_DECLARADO_FC4.findall(desc):
+        norm = _sem_acento(bruto.strip().lower())
+        if norm:
+            tipos.add(norm)
+    alternativas = "|".join(re.escape(t) for t in sorted(tipos, key=len, reverse=True))
+    return re.compile(rf"^({alternativas})( \(.+\))?[: ]", re.IGNORECASE)
+
+
 def _fc4_fc5_comentarios(
     nome_alvo: str, lista_comentarios: list[Comentario], itens_por_id: dict[str, dict],
 ) -> list[Apontamento]:
     sev4, cura4 = _meta_fc(itens_por_id, "FC4")
     sev5, cura5 = _meta_fc(itens_por_id, "FC5")
+    re_tipo_fc4 = _regex_tipo_fc4(itens_por_id)
     obrigatoria_por_tipo = {
         "insumo": "Traz:",
         "buraco": "Tamanho:",
@@ -1020,7 +1038,7 @@ def _fc4_fc5_comentarios(
     for c in lista_comentarios:
         arq = f"{nome_alvo} comentário #{c.id}"
         primeira = c.primeira()
-        if not primeira or len(primeira) > LIMITE_PRIMEIRA_LINHA_FC4 or not RE_TIPO_FC4.match(primeira):
+        if not primeira or len(primeira) > LIMITE_PRIMEIRA_LINHA_FC4 or not re_tipo_fc4.match(_sem_acento(primeira)):
             apontamentos.append(Apontamento(
                 arq, 1,
                 f"FC4 primeira linha fora da forma (ate {LIMITE_PRIMEIRA_LINHA_FC4} chars com tipo declarado)",
