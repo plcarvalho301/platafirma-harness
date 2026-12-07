@@ -964,6 +964,7 @@ def _compilar_uma_delegacao(
         return None, erros
 
     ficha_modelo = insumos.modelos[ator_res.modelo_slug]
+    digest_modelo = _dado_escalar(ficha_modelo, "digest") or None
     pre_voo_raw = fonte.get("pre_voo") if isinstance(fonte.get("pre_voo"), Mapping) else {}
     corpo: dict[str, Any] = {
         "versao_formato": VERSAO_FORMATO_DELEGACOES,
@@ -986,6 +987,7 @@ def _compilar_uma_delegacao(
             "chave": f"modelo:{ator_res.modelo_slug}",
             "slug": ator_res.modelo_slug,
             "rotulo": _dado_escalar(ficha_modelo, "rotulo", ator_res.modelo_slug),
+            "digest": digest_modelo,
             "executor": str(fonte["executor"]),
             "modelo_execucao": str(fonte["modelo_execucao"]),
         },
