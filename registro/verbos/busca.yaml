@@ -150,6 +150,23 @@ operacoes:
         resumo: emite o retorno estruturado em JSON
     exemplo: "busca ler-analise card:4420"
 
+  - nome: pesquisar
+    ato_catalogo: ler
+    escrita: false
+    resumo: pesquisa na web aberta pela conta isolada (pf-coleta) e publica lotes assinados na área de troca; puxar-lote fica reservado ao dono via pf osint
+    uso:
+      - "busca pesquisar <consultar|api|resolver|ler|percorrer|coletar|historico|manifesto|citacoes|saude|bancada|publicar-lote> [args...]"
+    flags:
+      - flag: "--trabalho <slug>"
+        resumo: nome do trabalho no depósito isolado da coleta
+      - flag: "--custodia"
+        resumo: grava bruto, derivado e manifesto no depósito da conta isolada
+      - flag: "--md"
+        resumo: formata a saída em Markdown legível
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON (padrão)
+    exemplo: "busca pesquisar saude"
+
 exemplos:
   - "busca consultar lousa"
   - "busca ler verbo:busca"
@@ -157,7 +174,6 @@ exemplos:
 variantes:
   ver: ler
   procurar: buscar
-  pesquisar: buscar
 
 codigos:
   - codigo: termo-nao-casou
@@ -299,3 +315,10 @@ codigos:
     diagnostico: "O objeto analítico {chave} venceu e não pode mais ser lido."
     cura: "Liste os objetos ativos em acervo listar analise."
     proximo: "acervo listar analise"
+  - codigo: ato-reservado-ao-dono
+    classe_saida: erro
+    atos: [pesquisar]
+    regra: "politica:0007-isolamento-por-conta"
+    diagnostico: "O subato puxar-lote é exclusivo do dono no terminal via pf osint."
+    cura: "Colete na conta isolada e posicione o lote assinado na saída com busca pesquisar publicar-lote."
+    proximo: "busca pesquisar publicar-lote --trabalho <slug>"

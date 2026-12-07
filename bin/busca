@@ -4,7 +4,7 @@
 # dono: ti
 # classe: C
 # use para: achar trecho pelo sentido (buscar), consultar fichas pela condição ou pelo nome (consultar) ou ler pela chave (ler)
-# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha), ler-analise (leitura, analise)
+# atos: buscar (leitura, busca), consultar (leitura, ficha), ler (leitura, ficha), listar (leitura, ficha), ler-analise (leitura, analise), pesquisar (leitura, busca)
 # forma: texto
 # cauda: nao
 # poda: cosmetica@buscar
@@ -109,6 +109,8 @@ _DEFINICAO_TETO = 120                    # caracteres da definição na coluna d
 _SAIDAS_DE_RECUSA = (1, 2, 3, 4, 5)
 _MIN_ARGS_COM_INSTANCIA = 2              # instância ("rag") seguida de pelo menos o ato
 _PRAZO_MOTOR = 120.0                     # segundos: o teto padrão da porta para o motor
+_PRAZO_PESQUISAR = 300.0                 # segundos: percursos e leituras na coleta isolada
+_SUBATOS_PESQUISAR_RESERVADOS = frozenset({"puxar-lote"})
 _RE_ATOS_CABECALHO = re.compile(r"^#\s*atos:\s*(.+)$", re.MULTILINE)
 
 
@@ -118,6 +120,13 @@ def _caminho_motor(motor: Path | None = None) -> Path:
         return Path(motor)
     env = os.getenv("PF_MOTOR")
     return Path(env) if env else (_RAIZ / "bin" / "motor")
+
+
+def _caminho_pesquisar(pesquisar: Path | None = None) -> Path:
+    if pesquisar is not None:
+        return Path(pesquisar)
+    env = os.getenv("PF_PESQUISAR")
+    return Path(env) if env else (_RAIZ / "bin" / "pesquisar")
 
 
 def _atos_do_motor(motor: Path | None = None) -> set[str]:
@@ -1127,12 +1136,85 @@ def ato_ler_analise(resto: list[str], *, saida: TextIO, erro: TextIO, **kw: Any)
     )
 
 
+def _ler_stdin_pesquisar(resto: list[str], entrada: str | bytes | None) -> bytes | None:
+    if entrada is not None:
+        return entrada if isinstance(entrada, bytes) else entrada.encode("utf-8")
+    precisa = (
+        (resto[0] == "citacoes" and "-" in resto[1:])
+        or "--comando-stdin" in resto[1:]
+        or "--consulta-stdin" in resto[1:]
+    )
+    if not precisa or sys.stdin is None or sys.stdin.isatty():
+        return None
+    try:
+        buf = getattr(sys.stdin, "buffer", None)
+        return buf.read() if buf is not None else sys.stdin.read().encode("utf-8")
+    except (OSError, ValueError):
+        return None
+
+
+def ato_pesquisar(
+    resto: list[str],
+    *,
+    saida: TextIO,
+    erro: TextIO,
+    pesquisar: Path | None = None,
+    prazo: float = _PRAZO_PESQUISAR,
+    env: Mapping[str, str] | None = None,
+    entrada: str | bytes | None = None,
+) -> int:
+    """Repassa subatos da coleta isolada (`pf-coleta`) ao cliente `bin/pesquisar`, bloqueando `puxar-lote`."""
+    if not resto:
+        rec = Recusa(
+            2,
+            "argumento-ausente",
+            onde="busca pesquisar",
+            recebido="",
+            regra=REGRA_ATOS,
+            cura="informe o subato da coleta isolada (consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, citacoes, saude, bancada ou publicar-lote)",
+            proximo="busca pesquisar saude",
+        )
+        return escrever_lista([rec], fluxo=erro)
+    subato = resto[0].strip()
+    if subato in _SUBATOS_PESQUISAR_RESERVADOS:
+        rec = Recusa(
+            2,
+            "ato-reservado-ao-dono",
+            onde="busca pesquisar",
+            recebido=subato,
+            regra="politica:0007-isolamento-por-conta",
+            cura="puxar-lote é exclusivo do dono no terminal via pf osint; a cadeira coleta na conta isolada e posiciona o lote na saída com busca pesquisar publicar-lote",
+            proximo="busca pesquisar publicar-lote --trabalho <slug>",
+        )
+        return escrever_lista([rec], fluxo=erro)
+    exe = _caminho_pesquisar(pesquisar)
+    cmd = [str(exe), *resto] if os.access(exe, os.X_OK) else [sys.executable, str(exe), *resto]
+    stdin_bytes = _ler_stdin_pesquisar(resto, entrada)
+    try:
+        proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=prazo, env=env, check=False)
+    except subprocess.TimeoutExpired:
+        rec = Recusa(
+            5,
+            "prazo-estourado",
+            onde="pesquisar",
+            recebido=" ".join(resto),
+            regra=REGRA_ATOS,
+            cura="a chamada à coleta isolada excedeu o prazo de espera",
+            proximo="busca pesquisar saude",
+        )
+        return escrever_lista([rec], fluxo=erro)
+    _escrever_fluxo(saida, proc.stdout)
+    _escrever_fluxo(erro, proc.stderr)
+    return proc.returncode
+
+
 ATOS = {
     "buscar": ato_buscar,
     "consultar": ato_consultar,
     "ler": ato_ler,
     "listar": ato_listar,
     "ler-analise": ato_ler_analise,
+    "pesquisar": ato_pesquisar,
 }
 
 
@@ -1296,15 +1378,17 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
     erro = sys.stderr if erro is None else erro
     if len(argv) >= _MIN_ARGS_COM_INSTANCIA and argv[0] == "rag":
         argv = argv[1:]
-    resp_ajuda = avaliar_pedido_ajuda("busca", argv)
-    if resp_ajuda.atendido:
-        if resp_ajuda.stderr:
-            erro.write(resp_ajuda.stderr)
-        if resp_ajuda.stdout:
-            saida.write(resp_ajuda.stdout)
-        if resp_ajuda.recusa is not None:
-            escrever_lista([resp_ajuda.recusa], fluxo=erro)
-        return resp_ajuda.saida
+    delegar_ajuda_pesquisar = len(argv) >= 2 and argv[0] == "pesquisar" and argv[1] not in ("-h", "--help", "--ajuda")
+    if not delegar_ajuda_pesquisar:
+        resp_ajuda = avaliar_pedido_ajuda("busca", argv)
+        if resp_ajuda.atendido:
+            if resp_ajuda.stderr:
+                erro.write(resp_ajuda.stderr)
+            if resp_ajuda.stdout:
+                saida.write(resp_ajuda.stdout)
+            if resp_ajuda.recusa is not None:
+                escrever_lista([resp_ajuda.recusa], fluxo=erro)
+            return resp_ajuda.saida
     ato = argv[0] if argv else ""
     resto = argv[1:] if argv else []
     if ato == "buscar":
@@ -1339,6 +1423,16 @@ def main(argv: list[str] | None = None, *, saida: TextIO | None = None, erro: Te
         return ato_listar(resto, saida=saida, erro=erro, **kw)
     if ato == "ler-analise":
         return ato_ler_analise(resto, saida=saida, erro=erro, **kw)
+    if ato == "pesquisar":
+        return ato_pesquisar(
+            resto,
+            saida=saida,
+            erro=erro,
+            pesquisar=kw.get("pesquisar"),
+            prazo=float(kw.get("prazo_pesquisar") or _PRAZO_PESQUISAR),
+            env=kw.get("env"),
+            entrada=kw.get("entrada"),
+        )
     return escrever_lista([_recusa_ato_desconhecido(ato, resto)], fluxo=erro)
 
 
