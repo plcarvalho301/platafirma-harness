@@ -912,9 +912,18 @@ cache() {
   case "$ato" in
     ver)
       echo "== modelo residente em VRAM (ollama)"
-      curl -sf --max-time 5 127.0.0.1:11434/api/ps \
-        | jq -r '.models[]? | "  \(.name)  vram=\(.size_vram/1073741824*100|round/100)GiB  ate=\(.expires_at[0:19])"' \
-        | grep . || echo "  (nenhum)"
+      local ps modelos
+      if ps="$(curl -sf --max-time 5 127.0.0.1:11434/api/ps)"; then
+        if ! modelos="$(printf '%s' "$ps" | jq -r '.models[]? | "  \(.name)  vram=\(.size_vram/1073741824*100|round/100)GiB  ate=\(.expires_at[0:19])"' 2>/dev/null)"; then
+          echo "  (indisponivel: resposta invalida do ollama em 127.0.0.1:11434)"
+        elif [ -n "$modelos" ]; then
+          printf '%s\n' "$modelos"
+        else
+          echo "  (nenhum)"
+        fi
+      else
+        echo "  (indisponivel: ollama nao respondeu em 127.0.0.1:11434)"
+      fi
       echo; echo "== VRAM total"
       nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
       echo; echo "== cache em disco"
