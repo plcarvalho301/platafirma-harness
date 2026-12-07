@@ -34,6 +34,19 @@ _LIB = _RAIZ / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+if __name__ == "__main__" and not os.getenv("PF_MOTOR"):
+    _argv_cli = sys.argv[1:]
+    if len(_argv_cli) >= 2 and _argv_cli[0] == "rag":
+        _argv_cli = _argv_cli[1:]
+    if (
+        _argv_cli
+        and _argv_cli[0] == "buscar"
+        and not any(a in ("-h", "--help", "ajuda", "--ajuda") for a in _argv_cli[1:])
+    ):
+        from busca.motor_buscar import executar_cli_buscar_rapido
+
+        sys.exit(executar_cli_buscar_rapido(_argv_cli[1:]))
+
 from ajuda.servir import avaliar_pedido_ajuda, construir_recusa_ato, construir_recusa_flag
 from busca import catalogo_db as casa_db
 from busca import catalogo_db as resolvedor

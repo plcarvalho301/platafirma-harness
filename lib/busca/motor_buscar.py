@@ -505,3 +505,118 @@ def executar_buscar_rag(
         except TimeoutError:
             rc = None
     return rc, buf_out.getvalue().encode("utf-8"), buf_err.getvalue().encode("utf-8")
+
+
+_FLAGS_BUSCAR = frozenset({
+    "--necessidade", "--sem-lint", "--k", "--texto", "--conceito", "--ordem-id",
+    "--origem", "--geracao", "--previa", "--rastro", "--piso", "--piso-revisor",
+    "--instrucao", "--filtro", "--juncao", "--json", "--explicar", "--sem-rerank",
+    "--rerank", "--modelo", "--particao",
+})
+_REGRA_ATOS = "interface-de-verbo:busca §Atos"
+_AVISO_PARTICAO_BIBLIOTECA = (
+    "apenas a partição biblioteca foi varrida; "
+    "fichário e documentos da casa ficam fora "
+    "(use busca consultar para fichas e ops ler arvore-da-release para referências da casa)"
+)
+
+
+def _normalizar_args_rapido(args: list[str]) -> tuple[list[str] | None, Any]:
+    from ajuda.servir import construir_recusa_flag
+    from cliente_io.recusa import Recusa
+
+    limpos: list[str] = []
+    particao_pedida: str | None = None
+    i = 0
+    fim_flags = False
+    while i < len(args):
+        arg = args[i]
+        if not fim_flags and arg == "--":
+            fim_flags = True
+            limpos.append(arg)
+            i += 1
+            continue
+        if not fim_flags and (arg == "--particao" or arg.startswith("--particao=")):
+            if "=" in arg:
+                val = arg.split("=", 1)[1].strip()
+                i += 1
+            else:
+                val = args[i + 1].strip() if i + 1 < len(args) else ""
+                i += 2 if i + 1 < len(args) else 1
+            if not val:
+                return None, Recusa(
+                    2, "flag-sem-valor", onde="--particao", recebido=arg, regra=_REGRA_ATOS,
+                    cura="--particao exige valor (apenas 'biblioteca' segue no motor)",
+                    proximo='busca buscar biblioteca --necessidade "termo"',
+                )
+            if val in {"biblioteca", "obra"}:
+                particao_pedida = "biblioteca"
+                continue
+            if val == "casa":
+                return None, Recusa(
+                    2, "flag-invalida", onde="--particao", recebido=val, regra=_REGRA_ATOS,
+                    cura="a partição 'casa' saiu do motor (#4425); consulte fichas e referências com busca consultar ou busca ler",
+                    proximo="busca consultar --classe shape",
+                )
+            return None, Recusa(
+                2, "flag-invalida", onde="--particao", recebido=val, regra=_REGRA_ATOS,
+                cura="busca buscar opera na partição biblioteca; passe 'biblioteca' como primeiro argumento",
+                proximo='busca buscar biblioteca --necessidade "termo"',
+            )
+        if not fim_flags and arg.startswith("--") and arg.split("=", 1)[0] not in _FLAGS_BUSCAR:
+            return None, construir_recusa_flag("busca", "buscar", arg)
+        limpos.append(arg)
+        i += 1
+    if particao_pedida:
+        if not limpos or limpos[0] != particao_pedida:
+            limpos = [particao_pedida, *limpos]
+    elif not limpos or limpos[0] not in {"biblioteca", "obra", "casa", "log", "registro"}:
+        limpos = ["biblioteca", *limpos]
+    return limpos, None
+
+
+def _anotar_aviso_rapido(dados: bytes) -> bytes:
+    if not dados or not dados.strip():
+        return dados
+    texto = dados.decode("utf-8", "replace")
+    try:
+        parsed = json.loads(texto)
+    except json.JSONDecodeError:
+        if _AVISO_PARTICAO_BIBLIOTECA in texto:
+            return dados
+        return (texto.rstrip("\n") + f"\naviso: {_AVISO_PARTICAO_BIBLIOTECA}\n").encode("utf-8")
+    if not isinstance(parsed, dict):
+        return dados
+    aviso_atual = parsed.get("aviso")
+    if isinstance(aviso_atual, str) and aviso_atual.strip():
+        if _AVISO_PARTICAO_BIBLIOTECA not in aviso_atual:
+            parsed["aviso"] = f"{aviso_atual.strip()} · {_AVISO_PARTICAO_BIBLIOTECA}"
+    else:
+        parsed["aviso"] = _AVISO_PARTICAO_BIBLIOTECA
+    return (json.dumps(parsed, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def executar_cli_buscar_rapido(args: list[str], *, prazo_motor: float = 120.0) -> int:
+    """Entrada CLI leve de `busca buscar` sem importar catalogo_db nem os demais atos (DT 1869)."""
+    args_norm, rec = _normalizar_args_rapido(args)
+    if rec is not None or args_norm is None:
+        from cliente_io.recusa import escrever_lista
+
+        return escrever_lista([rec] if rec is not None else [], fluxo=sys.stderr)
+    rc, out_b, err_b = executar_buscar_rag(args_norm, prazo_motor=prazo_motor)
+    if rc is None:
+        from cliente_io.recusa import Recusa, escrever_lista
+
+        recusa = Recusa(
+            5, "prazo-estourado", onde="buscar", recebido=" ".join(args), regra=_REGRA_ATOS,
+            cura="a busca pelo sentido excedeu o prazo de espera", proximo='busca buscar "termo"',
+        )
+        return escrever_lista([recusa], fluxo=sys.stderr)
+    stdout_final = _anotar_aviso_rapido(out_b) if rc == 0 else out_b
+    if stdout_final:
+        sys.stdout.buffer.write(stdout_final)
+        sys.stdout.buffer.flush()
+    if err_b:
+        sys.stderr.buffer.write(err_b)
+        sys.stderr.buffer.flush()
+    return rc
