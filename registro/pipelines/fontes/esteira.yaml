@@ -13,7 +13,8 @@ parametros:
     tipo: texto
     obrigatorio: true
 tempo_maximo: 2700
-cache_vereditos: por_arvore
+# guarda-admissao consulta estado mutável do card (AD1), não sendo função pura da árvore.
+cache_vereditos: nenhum
 instrucoes:
   - id: ler-ramo
     verbo: dev

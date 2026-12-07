@@ -26,6 +26,11 @@ _RE_DATA_ISO = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 _RE_ESCOPO = re.compile(r"^\s*-\s*\*\*Escopo:\*\*\s*(.+)$", re.IGNORECASE)
 _RE_MARCA = re.compile(r"^\s*-\s*\*\*Marca\s+no\s+veredito[^:]*:\*\*\s*(.+)$", re.IGNORECASE)
 
+# Predicados cujo resultado depende de estado externo mutável (não da árvore git).
+_PREDICADOS_NAO_REUTILIZAVEIS: Mapping[str, str] = {
+    "CARD_FORA_DE_EXECUCAO": "estado-do-card-mutavel",
+}
+
 
 class ErroCatraca(Exception):
     """Cláusula da catraca presente no gabarito, mas sem itens de escopo ou sem data ISO."""
@@ -317,6 +322,12 @@ def _julgar_item(
             item, acum, item_id=item_id, nome_pred=nome_pred, motivo=erro_res, eh_bloqueante=eh_bloqueante
         )
         return
+
+    motivo_pred = _PREDICADOS_NAO_REUTILIZAVEIS.get(nome_pred)
+    if motivo_pred:
+        acum.reutilizavel = False
+        if not acum.motivo_sem_reuso:
+            acum.motivo_sem_reuso = motivo_pred
 
     try:
         retorno = fn(ctx, item)

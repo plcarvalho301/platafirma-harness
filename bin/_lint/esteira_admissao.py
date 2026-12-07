@@ -34,6 +34,7 @@ _CLASSES_SOBRE = frozenset({"componente", "servico", "stack", "tela"})
 _ESTADOS_FECHADOS = frozenset(
     {"entregue", "fechada", "fechado", "cancelada", "cancelado", "descartada", "descartado", "resolvido", "saida", "englobada"}
 )
+_MOTIVO_ESTADO_CARD = "estado-do-card-mutavel"
 
 _RE_CABECALHO_CAMPO = re.compile(r"^\s*#\s*(sobre|componente|verifica|exige)\s*:\s*(.+?)\s*$")
 _RE_SILENCIO_MARCA = re.compile(r"\bpytest\.(?:mark\.(?:skipif|skip|xfail)|(?:skip|xfail)\s*\()")
@@ -198,7 +199,15 @@ def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Reto
     if ctx.rastreador is None:
         return Indeterminado("rastreador indisponível")
     if not ctx.card:
-        return [AchadoEsteira("card", 1, "card não informado na guarda da admissão")]
+        return [
+            AchadoEsteira(
+                "card",
+                1,
+                "card não informado na guarda da admissão",
+                reutilizavel=False,
+                motivo_sem_reuso=_MOTIVO_ESTADO_CARD,
+            )
+        ]
     dts = extrair_dts_da_chave(ctx.card)
     estado = ctx.rastreador.estado(ctx.card)
     if dts:
@@ -210,6 +219,8 @@ def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Reto
                     f"dt:{ctx.card}",
                     1,
                     f"entrega pequena {ctx.card} está em '{estado}' (esperado 'aberta')",
+                    reutilizavel=False,
+                    motivo_sem_reuso=_MOTIVO_ESTADO_CARD,
                 )
             ]
         return []
@@ -221,6 +232,8 @@ def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Reto
                 f"card:{ctx.card}",
                 1,
                 f"card #{ctx.card} está em '{estado}' (esperado 'em-execucao' ou 'em-mitigacao')",
+                reutilizavel=False,
+                motivo_sem_reuso=_MOTIVO_ESTADO_CARD,
             )
         ]
     return []
