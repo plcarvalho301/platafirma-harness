@@ -19,6 +19,16 @@ alcance AS (
   SELECT * FROM jsonb_to_recordset($3::jsonb)
     AS x(n int, ficha uuid, passos int, posicao int)
 ),
+chaves_classe AS MATERIALIZED (
+  SELECT array_agg(chave_humana) AS chaves
+    FROM casa.ficha
+   WHERE classe = ANY ($1::uuid[])
+),
+tipos_versao AS MATERIALIZED (
+  SELECT uuid
+    FROM casa.tipo_de_evento
+   WHERE slug = ANY ($9::text[])
+),
 estado AS (             -- o estado vigente: o último evento de transição de cada ficha das classes do plano
   SELECT DISTINCT ON (e.payload->>'ficha')
          (e.payload->>'ficha')::uuid AS ficha, e.payload->>'para' AS estado
@@ -82,39 +92,54 @@ cabecalho AS (
                    coalesce(jsonb_agg(u.chave_humana ORDER BY u.chave_humana COLLATE "C")::text, '[]'),
                    'UTF8')), 'hex')
             FROM casa.ficha u WHERE u.classe = ANY ($1::uuid[])) AS digest,
-         (SELECT t.f FROM (     -- a versão: as fontes de versao-da-classe.yaml
-              SELECT s.fornada AS f FROM casa.shape s WHERE s.uuid = ANY ($1::uuid[])
-              UNION ALL SELECT d.iniciou FROM casa.dado d JOIN casa.ficha x ON x.uuid = d.ficha
-                         WHERE x.classe = ANY ($1::uuid[]) AND d.terminou IS NULL
-              UNION ALL SELECT l.iniciou FROM casa.ligacao l JOIN casa.ficha x ON x.uuid = l."de"
-                         WHERE x.classe = ANY ($1::uuid[]) AND l.terminou IS NULL
-              UNION ALL SELECT s.fornada FROM casa.shape s          -- a classe shape: toda classe
-                         WHERE EXISTS (SELECT 1 FROM casa.shape c
-                                        WHERE c.uuid = ANY ($1::uuid[]) AND c.slug = 'shape')
-              UNION ALL SELECT d.fornada FROM casa.dicionario d     -- a classe dicionário: todo dicionário
-                         WHERE EXISTS (SELECT 1 FROM casa.shape c
-                                        WHERE c.uuid = ANY ($1::uuid[]) AND c.slug = 'dicionario')
-              UNION ALL SELECT v.fornada FROM casa.valor v           -- e todo valor
-                         WHERE EXISTS (SELECT 1 FROM casa.shape c
-                                        WHERE c.uuid = ANY ($1::uuid[]) AND c.slug = 'dicionario')
-              UNION ALL SELECT e.uuid FROM casa.ficha_evento e      -- fornada e descarte que citam a classe
-                          JOIN casa.tipo_de_evento te ON te.uuid = e.tipo AND te.slug = ANY ($9::text[])
-                          JOIN casa.shape c ON c.uuid = ANY ($1::uuid[])
-                         WHERE e.payload->>'classe' = c.slug
-                            OR e.payload->'relatorio'->>'classe' = c.slug
-                            OR coalesce(e.payload->'relatorio'->'gravadas', '[]')
-                                 ?| ARRAY(SELECT chave_humana FROM casa.ficha WHERE classe = c.uuid)
-                            OR coalesce(e.payload->'relatorio'->'removidas', '[]')
-                                 ?| ARRAY(SELECT chave_humana FROM casa.ficha WHERE classe = c.uuid)
-           ) t
-           JOIN casa.ficha_evento fe ON fe.uuid = t.f   -- a mais recente, pelo critério da configuração
+         (SELECT fe.uuid FROM casa.ficha_evento fe      -- a mais recente, pelo critério da configuração
+           WHERE fe.uuid = ANY (ARRAY(
+                   SELECT DISTINCT t.f FROM (     -- a versão: as fontes de versao-da-classe.yaml
+                     SELECT s.fornada AS f FROM casa.shape s WHERE s.uuid = ANY ($1::uuid[])
+                     UNION ALL SELECT d.iniciou FROM casa.dado d JOIN casa.ficha x ON x.uuid = d.ficha
+                                WHERE x.classe = ANY ($1::uuid[]) AND d.terminou IS NULL
+                     UNION ALL SELECT l.iniciou FROM casa.ligacao l JOIN casa.ficha x ON x.uuid = l."de"
+                                WHERE x.classe = ANY ($1::uuid[]) AND l.terminou IS NULL
+                     UNION ALL SELECT s.fornada FROM casa.shape s          -- a classe shape: toda classe
+                                WHERE EXISTS (SELECT 1 FROM casa.shape c
+                                               WHERE c.uuid = ANY ($1::uuid[]) AND c.slug = 'shape')
+                     UNION ALL SELECT d.fornada FROM casa.dicionario d     -- a classe dicionário: todo dicionário
+                                WHERE EXISTS (SELECT 1 FROM casa.shape c
+                                               WHERE c.uuid = ANY ($1::uuid[]) AND c.slug = 'dicionario')
+                     UNION ALL SELECT v.fornada FROM casa.valor v           -- e todo valor
+                                WHERE EXISTS (SELECT 1 FROM casa.shape c
+                                               WHERE c.uuid = ANY ($1::uuid[]) AND c.slug = 'dicionario')
+                     UNION ALL SELECT e.uuid FROM casa.ficha_evento e      -- fornada e descarte que citam a classe
+                                 JOIN tipos_versao tv ON tv.uuid = e.tipo
+                                 JOIN casa.shape c ON c.uuid = ANY ($1::uuid[])
+                                WHERE e.payload ? 'classe'
+                                  AND e.payload->>'classe' = c.slug
+                     UNION ALL SELECT e.uuid FROM casa.ficha_evento e
+                                 JOIN tipos_versao tv ON tv.uuid = e.tipo
+                                 JOIN casa.shape c ON c.uuid = ANY ($1::uuid[])
+                                WHERE (e.payload->'relatorio') ? 'classe'
+                                  AND e.payload->'relatorio'->>'classe' = c.slug
+                     UNION ALL SELECT e.uuid FROM casa.ficha_evento e
+                                 JOIN tipos_versao tv ON tv.uuid = e.tipo
+                                CROSS JOIN chaves_classe ck
+                                WHERE ck.chaves IS NOT NULL
+                                  AND jsonb_typeof(e.payload->'relatorio'->'gravadas') = 'array'
+                                  AND (e.payload->'relatorio'->'gravadas') ?| ck.chaves
+                     UNION ALL SELECT e.uuid FROM casa.ficha_evento e
+                                 JOIN tipos_versao tv ON tv.uuid = e.tipo
+                                CROSS JOIN chaves_classe ck
+                                WHERE ck.chaves IS NOT NULL
+                                  AND jsonb_typeof(e.payload->'relatorio'->'removidas') = 'array'
+                                  AND (e.payload->'relatorio'->'removidas') ?| ck.chaves
+                   ) t
+                 ))
           ORDER BY fe.ocorrido_em DESC, fe.uuid DESC LIMIT 1) AS fornada
 ),
 pagina AS (
   SELECT c.uuid, c.ordem, c.chave_humana AS chave, s.slug AS classe,
          coalesce(sh.rotulo, dc.rotulo,
                   (SELECT d.valor #>> '{}' FROM casa.dado d
-                     JOIN casa.restricao r   ON r.id = d.restricao
+                     JOIN casa.restricao r   ON r.id = d.restricao AND r.shape = c.classe
                      JOIN casa.propriedade p ON p.id = r.propriedade AND p.slug = 'rotulo'
                     WHERE d.ficha = c.uuid AND d.terminou IS NULL LIMIT 1)) AS rotulo,
          t.estado
