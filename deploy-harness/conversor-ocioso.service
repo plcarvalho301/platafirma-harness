@@ -1,5 +1,5 @@
 [Unit]
-Description=conversor-ocioso — para o conversor quando todas as replicas estao livres ha 15 min
+Description=conversor-ocioso — para o conversor quando todas as replicas estao livres ha 1 min
 Documentation=https://tarefas.platafirma.org/tasks/4026
 
 [Service]
