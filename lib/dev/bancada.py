@@ -1157,6 +1157,21 @@ class ServicoBancada:
                     proximo=f"dev listar bancada {repositorio} {card or ''}".strip(),
                 ),
             ) from exc
+        except (IsADirectoryError, PermissionError) as exc:
+            if isinstance(exc, PermissionError) and (alvo.is_symlink() or not alvo.is_dir()):
+                raise
+            proximo_partes = ["dev", "listar", "bancada", repositorio, *([card] if card else []), caminho]
+            raise ErroDev(
+                2,
+                "forma-invalida",
+                DetalheErro(
+                    onde="dev ler",
+                    recebido=caminho,
+                    regra="dev ler lê apenas um arquivo; o caminho informado é um diretório.",
+                    cura="Liste os arquivos do diretório com dev listar e leia um arquivo específico.",
+                    proximo=" ".join(proximo_partes),
+                ),
+            ) from exc
         blob = blob_sha1(bruto)
         corpo = self._delegar_leitura_comum(caminho=alvo, caminho_logico=caminho, opcoes=opts)
         return ResultadoOperacao(
