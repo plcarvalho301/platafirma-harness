@@ -1499,10 +1499,10 @@ _posto_resolver_python() {
   local cand
   for cand in \
     "$ATALHOS/venv/posto-gerador/bin/python" \
-    "$ATALHOS/venv/vault-ontologia/bin/python" \
     "$ATALHOS/venv/harness/bin/python" \
+    "$ATALHOS/venv/vault-ontologia/bin/python" \
     "$(command -v python3 2>/dev/null || true)"; do
-    if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" -c 'import yaml' >/dev/null 2>&1; then
+    if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" -c 'import yaml, jsonschema' >/dev/null 2>&1; then
       printf '%s\n' "$cand"
       return 0
     fi
@@ -1603,7 +1603,7 @@ sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo
     return 3
   fi
   if ! py_posto="$(_posto_resolver_python)"; then
-    printf 'posto:     ERRO — interpretador Python com PyYAML ausente para o gerador do posto\n' >&2
+    printf 'posto:     ERRO — nenhum interpretador Python tem PyYAML e jsonschema para regenerar o posto; confira os venvs da release com ops listar arvore-da-release release\n' >&2
     return 4
   fi
   arq_sha="$(mktemp "${TMPDIR:-/tmp}/pf-posto-sha.XXXXXX")"
