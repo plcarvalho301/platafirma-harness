@@ -9,9 +9,10 @@ teto:
   turnos: 1
   chamadas: 0
   tempo_maximo: 300
-  num_ctx: 16384
+  num_ctx: 12288
   vram_max_mib: 12288
 pre_voo:
+  instrucao: instrucao:auditar-contra-gabarito
   skills: []
   pecas: []
   parametros_obrigatorios: []

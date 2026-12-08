@@ -534,6 +534,46 @@ def _bloco_fecho_tres_saidas() -> str:
     )
 
 
+_RE_LINHA_ENTIDADE = re.compile(r"(?m)^Entidade:[^\n]*\n?")
+
+
+def _contexto_so_instrucao(
+    projecao: Mapping[str, Any],
+    chave_instrucao: str,
+    ler_ficha: LeitorFichaFn,
+) -> ContextoMontado:
+    """Monta o texto de sistema só com o corpo da instrução injetada declarada no pré-voo.
+
+    Modelo pequeno segue instrução pura e não segura contexto genérico: quando a delegação
+    aponta uma instrução, ela é todo o texto de sistema, sem os blocos de ator, perfil e fecho.
+    O fecho de três saídas passa a ser responsabilidade do texto da instrução.
+    """
+    texto = ler_ficha(chave_instrucao)
+    if not isinstance(texto, str) or not texto.strip():
+        raise ErroDelegacao(
+            SAIDA_USO,
+            "instrucao-inexistente",
+            f"instrução {chave_instrucao!r} sem texto no fichário",
+        )
+    corpo = _RE_LINHA_ENTIDADE.sub("", texto.strip(), count=1)
+    corpo = re.sub(r"\n{3,}", "\n\n", corpo).strip()
+    ator = projecao.get("ator") if isinstance(projecao.get("ator"), Mapping) else {}
+    ator_res = {
+        "tipo": str(ator.get("tipo") or ""),
+        "chave": str(ator.get("chave") or ""),
+        "slug": str(ator.get("slug") or ""),
+        "rotulo": str(ator.get("rotulo") or ator.get("slug") or ""),
+    }
+    return ContextoMontado(
+        delegacao=str(projecao["delegacao"]),
+        sistema=corpo + "\n",
+        projecao=dict(projecao),
+        ator_resolvido=ator_res,
+        pecas_lidas=(chave_instrucao,),
+        skills_lidas=(),
+    )
+
+
 def montar_contexto(
     slug: str,
     parametros: Mapping[str, Any] | None = None,
@@ -547,6 +587,11 @@ def montar_contexto(
     _validar_parametros_obrigatorios(projecao, params)
 
     ler_ficha = opts.leitor_ficha or ler_ficha_pelo_leitor
+    pre_voo_proj = projecao.get("pre_voo") if isinstance(projecao.get("pre_voo"), Mapping) else {}
+    chave_instrucao = str(pre_voo_proj.get("instrucao") or "").strip()
+    if chave_instrucao:
+        return _contexto_so_instrucao(projecao, chave_instrucao, ler_ficha)
+
     ler_skill = opts.leitor_skill or (lambda s: ler_skill_padrao(s, harness_dir=opts.harness_dir))
     pecas_lidas: list[str] = []
 

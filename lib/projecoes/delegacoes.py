@@ -1004,6 +1004,12 @@ def _compilar_uma_delegacao(
             "parametros_obrigatorios": list(pre_voo_raw.get("parametros_obrigatorios") or ()),
         },
     }
+    # A instrução injetada, quando declarada, é todo o texto de sistema que o modelo recebe
+    # (o montador deixa de fora ator, perfil e fecho). Só entra na projeção de quem a declara,
+    # para não mudar o digest das outras delegações.
+    instrucao = str(pre_voo_raw.get("instrucao") or "").strip()
+    if instrucao:
+        corpo["pre_voo"]["instrucao"] = instrucao
     digest = "sha256:" + _digest_canonico(corpo)
     fichas_proc = [
         f"delegacao:{slug}",
@@ -1011,6 +1017,8 @@ def _compilar_uma_delegacao(
         *ator_res.fichas_ator,
         f"modelo:{ator_res.modelo_slug}",
     ]
+    if instrucao:
+        fichas_proc.append(instrucao)
     artefato = {
         "versao_formato": VERSAO_FORMATO_DELEGACOES,
         "versao_esquema": int(fonte["versao_esquema"]),
