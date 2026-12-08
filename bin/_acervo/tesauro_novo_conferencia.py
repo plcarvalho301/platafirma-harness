@@ -35,20 +35,21 @@ CONFERENCIAS_CRUZADAS: tuple[str, ...] = (
     "conf_lastro_orfao",
     "conf_lastro_em_reparo",
     "conf_garantia_dependente",
-    "conf_padrao_sem_norma",
+    "conf_lastro_sem_norma",
     "ponto_cego",
 )
 
 TODAS_CONFERENCIAS: frozenset[str] = frozenset((*VISTAS_INTERNAS, *CONFERENCIAS_CRUZADAS))
 # Conceito sem obra ou sem pai em escada aberta (ex.: ligado só por travessia) é aviso, não bloqueio.
 CONFERENCIAS_AVISO: frozenset[str] = frozenset(
-    {"conf_padrao_sem_norma", "conf_candidato", "conf_sem_obra", "conf_orfao"}
+    {"conf_lastro_sem_norma", "conf_candidato", "conf_sem_obra", "conf_orfao"}
 )
 
 FAMILIAS_NORMATIVAS: frozenset[str] = frozenset({"ato-normativo", "ato-decisorio"})
 ESPECIES_NORMATIVAS: frozenset[str] = frozenset(
     {"norma-tecnica", "padrao", "spec", "guia", "framework", "vocabulario"}
 )
+TIPOS_LASTRO_NORMATIVOS: frozenset[str] = frozenset({"padroniza", "institui"})
 
 _SQL_DADOS_ACERVO = """
 SELECT jsonb_build_object(
@@ -263,32 +264,24 @@ def _eh_especie_normativa(obra: Mapping[str, Any]) -> bool:
     return fam in FAMILIAS_NORMATIVAS or esp in ESPECIES_NORMATIVAS
 
 
-def _apurar_padrao_sem_norma(
-    conceitos: Sequence[Mapping[str, Any]],
+def _apurar_lastro_sem_norma(
     lastros: Sequence[Mapping[str, Any]],
     obras_por_id: Mapping[str, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    lastros_por_conceito: dict[str, list[str]] = defaultdict(list)
-    for las in lastros:
-        lastros_por_conceito[str(las["conceito"])].append(str(las["obra"]))
-
+    """Aponta lastro que padroniza ou institui um conceito a partir de obra que não é norma nem ato."""
     achados: list[dict[str, Any]] = []
-    for conceito in conceitos:
-        if conceito.get("familia") != "padrao":
+    for las in lastros:
+        if las.get("tipo") not in TIPOS_LASTRO_NORMATIVOS:
             continue
-        cod = str(conceito["codigo"])
-        tem_norma = False
-        for obra_id in lastros_por_conceito.get(cod, ()):
-            obra = obras_por_id.get(obra_id)
-            if obra is not None and obra.get("reparo_ate") is None and _eh_especie_normativa(obra):
-                tem_norma = True
-                break
-        if not tem_norma:
+        obra = obras_por_id.get(str(las["obra"]))
+        if obra is not None and not _eh_especie_normativa(obra):
             achados.append(
                 {
-                    "conceito": cod,
-                    "nome_preferido": conceito.get("nome_preferido"),
-                    "estado": conceito.get("estado"),
+                    "conceito": str(las["conceito"]),
+                    "obra": str(las["obra"]),
+                    "tipo": las.get("tipo"),
+                    "titulo": obra.get("titulo"),
+                    "especie": obra.get("especie"),
                 }
             )
     return achados
@@ -315,7 +308,6 @@ def _montar_conferencias(
     obras_por_id = {str(o["id"]): o for o in obras}
     lastros = list(dados_acervo.get("lastros") or [])
     evidencias = list(dados_acervo.get("evidencias") or [])
-    conceitos = list(dados_acervo.get("conceitos") or [])
     derivacoes = list(dados_rag.get("derivacoes") or [])
 
     orfaos, em_reparo = _apurar_lastro_e_reparo(lastros, evidencias, obras_por_id)
@@ -325,8 +317,8 @@ def _montar_conferencias(
         resultados["conf_lastro_em_reparo"] = em_reparo
     if "conf_garantia_dependente" in selecionadas:
         resultados["conf_garantia_dependente"] = _apurar_garantia_dependente(lastros, evidencias, derivacoes)
-    if "conf_padrao_sem_norma" in selecionadas:
-        resultados["conf_padrao_sem_norma"] = _apurar_padrao_sem_norma(conceitos, lastros, obras_por_id)
+    if "conf_lastro_sem_norma" in selecionadas:
+        resultados["conf_lastro_sem_norma"] = _apurar_lastro_sem_norma(lastros, obras_por_id)
     return resultados
 
 
@@ -370,7 +362,7 @@ def executar_conferencia(
             "conf_lastro_orfao",
             "conf_lastro_em_reparo",
             "conf_garantia_dependente",
-            "conf_padrao_sem_norma",
+            "conf_lastro_sem_norma",
         )
     )
     dados_rag = (
