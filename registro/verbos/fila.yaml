@@ -12,7 +12,7 @@ operacoes:
       - flag: "--todas"
         resumo: mostra o resumo de todas as caixas de cadeira
       - flag: "--json"
-        resumo: emite lista JSON de {persona, pendentes, penduradas, total_historico, estado, idade_mais_antiga_seg, ultima_leitura_seg}
+        resumo: "emite lista JSON de {persona, pendentes, penduradas, total_historico, estado, idade_mais_antiga_seg, ultima_leitura_seg}"
       - flag: "--eu <cadeira>"
         resumo: identifica a cadeira chamadora quando fora da porta
       - flag: "--sessao-id <id>"

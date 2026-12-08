@@ -1,0 +1,75 @@
+#!/opt/platafirma/current/venv/harness/bin/python
+# canal — entrada única das telas da casa na porta da casa (verbo:canal)
+# capacidade: canais
+# dono: produto
+# classe: A
+# forma: objeto (despachar)
+# use para: receber pedidos das telas autenticadas pela porta das telas, conferir a lista fechada da vista de canal e encaminhar ao verbo dono
+# atos: despachar (leitura, canal)
+# escreve: delega ao verbo dono pelo decisor de acesso da porta
+# consome: projecoes/current/vistas-canal.json, registro/porta.yaml, registro/verbos/canal.yaml
+# ambiente: PF_SUJEITO, PF_FACE_CLIENTS (injetados pela porta da casa)
+# depende: lib/ajuda, porta/canal.py
+"""Entrada de linha de comando e ajuda compilada do verbo `canal` (#4842).
+
+Na execução em produção, `verbo:canal` é despachado dentro de `platafirma-porta`
+(`porta/canal.py`) exclusivamente para chamadas autenticadas com `turno_fonte=face`
+e client em `PF_FACE_CLIENTS`. Este executável serve a ajuda compilada (`--help`)
+e recusa execução direta fora da porta com orientação objetiva.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+_REPO_REAL = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_REPO_REAL / "lib"))
+_FALLBACK_LIB = Path("/opt/platafirma/current/harness/lib")
+if _FALLBACK_LIB.is_dir() and str(_FALLBACK_LIB) not in sys.path:
+    sys.path.append(str(_FALLBACK_LIB))
+
+from ajuda.servir import (  # noqa: E402
+    DetalheRecusaUso,
+    atender_ajuda_se_pedida,
+    recusar_ato,
+    recusar_uso,
+)
+
+_ATOS_VALIDOS = frozenset({"despachar"})
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Serve ajuda do verbo `canal` e recusa execução direta fora da porta."""
+    args_in = list(sys.argv[1:] if argv is None else argv)
+    rc_ajuda = atender_ajuda_se_pedida("canal", args_in)
+    if rc_ajuda is not None:
+        return rc_ajuda
+
+    primeiro = args_in[0]
+    if primeiro.startswith("-") or primeiro not in _ATOS_VALIDOS:
+        return recusar_ato("canal", primeiro)
+
+    return recusar_uso(
+        "canal",
+        primeiro,
+        DetalheRecusaUso(
+            codigo="face-client-nao-autorizado",
+            onde="canal despachar",
+            recebido="cli",
+            regra=(
+                "verbo:canal é despachado internamente por platafirma-porta "
+                "apenas para chamadas autenticadas com turno_fonte='face'."
+            ),
+            cura=(
+                "Acione verbo:canal pela porta das telas (porta-telas.socket) "
+                "com token de client autorizado em PF_FACE_CLIENTS."
+            ),
+            proximo="canal --help",
+        ),
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

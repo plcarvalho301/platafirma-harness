@@ -50,7 +50,7 @@ operacoes:
       - flag: "--cadeira <slug>"
         resumo: filtra sessões da cadeira informada
       - flag: "--json"
-        resumo: emite {sessoes: [{sessao_id, cadeira, sujeito, superficie, chapeu, aberta_em, ttl_s, ...}], motivo}
+        resumo: "emite {sessoes: [{sessao_id, cadeira, sujeito, superficie, chapeu, aberta_em, ttl_s, ...}], motivo}"
     exemplo: "sessao listar --cadeira engenharia --json"
 
   - nome: encerrar
