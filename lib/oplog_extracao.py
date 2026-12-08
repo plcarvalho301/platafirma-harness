@@ -205,6 +205,7 @@ EVENTOS_FORA_DA_PARTICAO = frozenset(
         "lacuna_remontagem",
         "retrato_indisponivel",
         "projecao_porta_reserva",
+        "coleta_descanso_falhou",
     }
 )
 # Forma legada gravada por `_emitir_ficha_escrita` entre 25 e 28/11 (#4441/#4480) sem `evento`;
