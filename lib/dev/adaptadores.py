@@ -308,7 +308,7 @@ def _extrair_altera(resposta: Mapping[str, Any]) -> frozenset[str]:
 
 
 def _extrair_estado_e_versao(resposta: Mapping[str, Any]) -> tuple[EstadoMudanca | None, str | None]:
-    versao = str(resposta.get("versao") or "").strip() or None
+    versao = str(resposta.get("versao_ficha") or resposta.get("versao") or "").strip() or None
     dados_obj = _objeto_da_ficha(resposta)
     if dados_obj is None:
         return None, versao
@@ -320,6 +320,41 @@ def _extrair_estado_e_versao(resposta: Mapping[str, Any]) -> tuple[EstadoMudanca
     if estado_str in _ESTADOS_VALIDOS:
         return estado_str, versao  # type: ignore[return-value]
     return None, versao
+
+
+def _tratar_resposta_leitor_nao_ok(resp: Mapping[str, Any], chave: str) -> bool:
+    """Trata envelope `ok: False` devolvido pelo leitor único; retorna True apenas em não-encontrado."""
+    if resp.get("ok") is not False:
+        return False
+    saida = int(resp.get("exit_code") or 5)
+    if saida == _SAIDA_NAO_ENCONTRADO:
+        return True
+    rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
+    codigo = str(rec.get("codigo") or "indeterminavel")
+    cura = str(rec.get("cura") or "")
+    if saida == _SAIDA_DEPENDENCIA:
+        raise MoradaSemResposta(cura or codigo)
+    raise ErroDev(
+        saida,
+        codigo,
+        DetalheErro(
+            onde=str(rec.get("onde") or "dev mudanca"),
+            recebido=str(rec.get("recebido") or chave),
+            regra=str(rec.get("regra") or "Leitura da ficha mudanca recusada pelo leitor único."),
+            cura=cura,
+            proximo=str(rec.get("proximo") or ""),
+        ),
+    )
+
+
+def _eh_chave_ja_existe(exc: ErroDev) -> bool:
+    """Identifica recusa da Olaria quando `criar` colide com ficha `mudanca` já existente."""
+    if exc.codigo == "ficha-chave-ja-existe":
+        return True
+    if exc.codigo != "chave-invalida":
+        return False
+    texto = f"{exc.detalhe.regra} {exc.detalhe.recebido} {exc.detalhe.cura}".lower()
+    return "ficha-chave-ja-existe" in texto
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,6 +416,8 @@ class AdaptadorMudancas:
             ) from exc
         except OSError as exc:
             raise MoradaSemResposta(f"leitor único sem resposta: {exc}") from exc
+        if isinstance(resp, Mapping) and _tratar_resposta_leitor_nao_ok(resp, chave):
+            return None, None, frozenset()
         # O leitor único embrulha a leitura em `resultado`; a versão e o conteúdo moram lá (#4557).
         if isinstance(resp, Mapping) and isinstance(resp.get("resultado"), Mapping):
             resp = resp["resultado"]
@@ -400,7 +437,17 @@ class AdaptadorMudancas:
         atual, versao, altera = self._ler_ficha_completa(repositorio, card)
         if atual == para:
             return para
-        self._gravar(repositorio, card, para, altera, versao, pedido)
+        try:
+            self._gravar(repositorio, card, para, altera, versao, pedido)
+        except ErroDev as exc:
+            if versao is not None or not _eh_chave_ja_existe(exc):
+                raise
+            atual, versao_atual, altera = self._ler_ficha_completa(repositorio, card)
+            if atual == para:
+                return para
+            if not versao_atual:
+                raise
+            self._gravar(repositorio, card, para, altera, versao_atual, None)
         return para
 
     def componentes(self, repositorio: str, card: str) -> frozenset[str]:
@@ -415,7 +462,18 @@ class AdaptadorMudancas:
         todos = altera | componentes
         if todos == altera:
             return altera
-        self._gravar(repositorio, card, atual or "escrita", todos, versao, pedido)
+        try:
+            self._gravar(repositorio, card, atual or "escrita", todos, versao, pedido)
+        except ErroDev as exc:
+            if versao is not None or not _eh_chave_ja_existe(exc):
+                raise
+            atual, versao_atual, altera = self._ler_ficha_completa(repositorio, card)
+            todos = altera | componentes
+            if todos == altera:
+                return altera
+            if not versao_atual:
+                raise
+            self._gravar(repositorio, card, atual or "escrita", todos, versao_atual, None)
         return todos
 
     def _gravar(
