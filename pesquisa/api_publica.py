@@ -1,4 +1,4 @@
-"""Executor e validadores de APIs públicas por catálogo versionado (2026.4473.r9, r14).
+"""Executor e validadores de APIs públicas por catálogo versionado (2026.4473.r9, r14; #4849 t1).
 
 Regra fechada:
   - Só consulta endpoints declarados em `catalogo_api.yaml` (sem URL livre);
@@ -8,18 +8,22 @@ Regra fechada:
     nomeados, profundidade <= 8, campos <= 300);
   - SPARQL validado pelo parser `rdflib` (somente SELECT/ASK/CONSTRUCT/DESCRIBE,
     sem SERVICE nem FROM);
-  - JSON validado pelo schema de campos do endpoint;
+  - JSON validado pelo schema de campos do endpoint (`tipo`, `obrigatorio`, `minimo`,
+    `maximo`, `padrao`, `formato`, `valores`);
   - Sem redirecionamentos, sob o transporte da guarda única, com tetos de 16 KiB
     de corpo, 10 MiB de resposta, 100 chamadas por endpoint por trabalho e 1 s
     entre chamadas ao mesmo endpoint;
-  - Credenciais do gov.br vão somente em cabeçalho e são redigidas (`[redigido]`)
-    antes de qualquer gravação ou retorno.
+  - Credenciais do gov.br vão somente em cabeçalho, são conferidas antes de
+    incrementar cota ou abrir conexão, e são redigidas (`[redigido]`) antes de
+    qualquer gravação ou retorno.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import stat
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -37,6 +41,7 @@ if TYPE_CHECKING:
     from .memoria import RegistroTrabalho
 
 CAMINHO_CATALOGO_PADRAO = Path(__file__).resolve().parent / "catalogo_api.yaml"
+SEGREDOS_API_DIR_PADRAO = Path("/srv/platafirma/coleta/segredos/api")
 TETO_CORPO_BYTES = 16 * 1024
 TETO_RESPOSTA_BYTES = 10 * 1024 * 1024
 TETO_CHAMADAS_TRABALHO = 100
@@ -44,14 +49,31 @@ INTERVALO_ENDPOINT_S = 1.0
 MAX_PROFUNDIDADE_GRAPHQL = 8
 MAX_CAMPOS_GRAPHQL = 300
 MAX_CHARS_PADRAO = 6000
+_MAX_SEGREDO_BYTES = 4096
 
 _TIPOS_API = frozenset({"graphql", "sparql", "json"})
 _METODOS_API = frozenset({"GET", "POST"})
+_TIPOS_CAMPO_JSON = frozenset({"str", "int", "bool", "float"})
 _CODIGOS_REDIRECT = frozenset({301, 302, 303, 307, 308})
 _HTTP_OK_MIN = 200
 _HTTP_OK_MAX = 300
 _MIN_PARTES_SPARQL = 2
 _SPARQL_PERMITIDOS = frozenset({"SelectQuery", "AskQuery", "ConstructQuery", "DescribeQuery"})
+_RE_NOME_CREDENCIAL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_PREFIXO_ENV_CREDENCIAL = "PF_API_CREDENCIAL_"
+
+
+def _env_nome_credencial(nome_credencial: str) -> str:
+    return _PREFIXO_ENV_CREDENCIAL + nome_credencial.upper().replace("-", "_")
+
+
+def _dir_segredos_api() -> Path:
+    env_dir = (os.environ.get("PF_API_SEGREDOS_DIR") or "").strip()
+    return Path(env_dir) if env_dir else SEGREDOS_API_DIR_PADRAO
+
+
+def _caminho_segredo_api(nome_credencial: str) -> Path:
+    return _dir_segredos_api() / nome_credencial
 
 
 @dataclass(frozen=True)
@@ -66,6 +88,8 @@ class EndpointCatalogo:
     campos: dict[str, dict[str, Any]] = field(default_factory=dict)
     chave_cabecalho: str | None = None
     chave_credencial: str | None = None
+    chave_variavel_ambiente: str | None = None
+    chave_descricao: str | None = None
     teto_corpo_bytes: int = TETO_CORPO_BYTES
     teto_resposta_bytes: int = TETO_RESPOSTA_BYTES
     teto_chamadas: int = TETO_CHAMADAS_TRABALHO
@@ -74,6 +98,12 @@ class EndpointCatalogo:
     @property
     def exige_chave(self) -> bool:
         return bool(self.chave_cabecalho and self.chave_credencial)
+
+    @property
+    def variavel_ambiente_efetiva(self) -> str | None:
+        if not self.chave_credencial:
+            return None
+        return self.chave_variavel_ambiente or _env_nome_credencial(self.chave_credencial)
 
 
 @dataclass(frozen=True)
@@ -131,9 +161,11 @@ class _ControladorIntervaloApi:
 _INTERVALO_GLOBAL = _ControladorIntervaloApi()
 
 
-def _validar_chave_endpoint(ep_id: str, host: str, chave_cfg: Any) -> tuple[str | None, str | None]:
+def _validar_chave_endpoint(
+    ep_id: str, host: str, chave_cfg: Any
+) -> tuple[str | None, str | None, str | None, str | None]:
     if chave_cfg is None:
-        return None, None
+        return None, None, None, None
     if not isinstance(chave_cfg, dict):
         raise FalhaFonte("catalogo-invalido", detalhe=f"chave-malformada:{ep_id}")
     if not guarda._eh_govbr(host):
@@ -142,7 +174,43 @@ def _validar_chave_endpoint(ep_id: str, host: str, chave_cfg: Any) -> tuple[str 
     chave_cred = str(chave_cfg.get("credencial") or "").strip()
     if not chave_cab or not chave_cred:
         raise FalhaFonte("catalogo-invalido", detalhe=f"chave-incompleta:{ep_id}")
-    return chave_cab, chave_cred
+    if not _RE_NOME_CREDENCIAL.fullmatch(chave_cred) or ".." in chave_cred:
+        raise FalhaFonte("catalogo-invalido", detalhe=f"chave-credencial-invalida:{ep_id}")
+    var_env_bruta = chave_cfg.get("variavel_ambiente")
+    if var_env_bruta is not None:
+        var_env = str(var_env_bruta).strip()
+        if not var_env.startswith(_PREFIXO_ENV_CREDENCIAL) or len(var_env) <= len(_PREFIXO_ENV_CREDENCIAL):
+            raise FalhaFonte("catalogo-invalido", detalhe=f"chave-env-invalida:{ep_id}")
+    else:
+        var_env = _env_nome_credencial(chave_cred)
+    desc_raw = chave_cfg.get("descricao")
+    chave_desc = str(desc_raw).strip() if desc_raw is not None else ""
+    return chave_cab, chave_cred, var_env, (chave_desc or None)
+
+
+def _validar_schema_campos(ep_id: str, campos: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(campos, dict):
+        raise FalhaFonte("catalogo-invalido", detalhe=f"schema-invalido:{ep_id}")
+    out: dict[str, dict[str, Any]] = {}
+    for nome, regra in campos.items():
+        if not isinstance(nome, str) or not nome.strip() or not isinstance(regra, dict):
+            raise FalhaFonte("catalogo-invalido", detalhe=f"campo-invalido:{ep_id}:{nome}")
+        tipo = str(regra.get("tipo") or "str").strip()
+        if tipo not in _TIPOS_CAMPO_JSON:
+            raise FalhaFonte("catalogo-invalido", detalhe=f"tipo-campo-invalido:{ep_id}:{nome}")
+        formato = regra.get("formato")
+        if formato is not None:
+            if not isinstance(formato, str) or not formato:
+                raise FalhaFonte("catalogo-invalido", detalhe=f"formato-invalido:{ep_id}:{nome}")
+            try:
+                re.compile(formato)
+            except re.error as exc:
+                raise FalhaFonte("catalogo-invalido", detalhe=f"regex-invalida:{ep_id}:{nome}") from exc
+        valores = regra.get("valores")
+        if valores is not None and not isinstance(valores, list):
+            raise FalhaFonte("catalogo-invalido", detalhe=f"valores-invalidos:{ep_id}:{nome}")
+        out[nome] = dict(regra)
+    return out
 
 
 def _validar_entrada_endpoint(item: Any) -> EndpointCatalogo:
@@ -159,10 +227,10 @@ def _validar_entrada_endpoint(item: Any) -> EndpointCatalogo:
     host = (partes.hostname or "").strip().lower()
     if (partes.scheme or "").lower() != "https" or not host:
         raise FalhaFonte("catalogo-invalido", detalhe=f"url-sem-https:{ep_id}")
-    chave_cab, chave_cred = _validar_chave_endpoint(ep_id, host, item.get("chave"))
-    campos = item.get("campos") or {}
+    chave_cab, chave_cred, chave_env, chave_desc = _validar_chave_endpoint(ep_id, host, item.get("chave"))
+    campos = _validar_schema_campos(ep_id, item.get("campos") or {})
     tetos = item.get("tetos") or {}
-    if not isinstance(campos, dict) or not isinstance(tetos, dict):
+    if not isinstance(tetos, dict):
         raise FalhaFonte("catalogo-invalido", detalhe=f"schema-invalido:{ep_id}")
     return EndpointCatalogo(
         id=ep_id,
@@ -170,9 +238,11 @@ def _validar_entrada_endpoint(item: Any) -> EndpointCatalogo:
         url=url,
         metodo=metodo,
         descricao=descricao,
-        campos=dict(campos),
+        campos=campos,
         chave_cabecalho=chave_cab,
         chave_credencial=chave_cred,
+        chave_variavel_ambiente=chave_env,
+        chave_descricao=chave_desc,
         teto_corpo_bytes=min(TETO_CORPO_BYTES, int(tetos.get("corpo_bytes", TETO_CORPO_BYTES))),
         teto_resposta_bytes=min(TETO_RESPOSTA_BYTES, int(tetos.get("resposta_bytes", TETO_RESPOSTA_BYTES))),
         teto_chamadas=min(TETO_CHAMADAS_TRABALHO, int(tetos.get("chamadas", TETO_CHAMADAS_TRABALHO))),
@@ -220,16 +290,43 @@ def redigir_segredos(texto: str, segredos: Sequence[str]) -> str:
     return out
 
 
-def _ler_credencial_govbr(nome_credencial: str) -> str | None:
-    cred_dir = os.environ.get("CREDENTIALS_DIRECTORY")
+def _ler_arquivo_segredo_nofollow(caminho: Path) -> str | None:
+    """Lê arquivo regular de segredo sem seguir symlinks (O_NOFOLLOW)."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(str(caminho), flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return None
+        with os.fdopen(fd, "rb") as fh:
+            bruto = fh.read(_MAX_SEGREDO_BYTES)
+    except OSError:
+        return None
+    valor = bruto.decode("utf-8", "replace").strip()
+    return valor or None
+
+
+def _ler_credencial_govbr(nome_credencial: str, *, variavel_ambiente: str | None = None) -> str | None:
+    """Lê credencial gov.br em ordem fixa: CREDENTIALS_DIRECTORY, segredos/api (O_NOFOLLOW), env."""
+    nome = (nome_credencial or "").strip()
+    if not nome or not _RE_NOME_CREDENCIAL.fullmatch(nome) or ".." in nome:
+        return None
+    cred_dir = (os.environ.get("CREDENTIALS_DIRECTORY") or "").strip()
     if cred_dir:
         try:
-            val = (Path(cred_dir) / nome_credencial).read_text(encoding="utf-8").strip()
+            val = (Path(cred_dir) / nome).read_text(encoding="utf-8").strip()
             if val:
                 return val
         except OSError:
             pass
-    env_nome = "PF_API_CREDENCIAL_" + nome_credencial.upper().replace("-", "_")
+    val_arq = _ler_arquivo_segredo_nofollow(_caminho_segredo_api(nome))
+    if val_arq:
+        return val_arq
+    env_nome = variavel_ambiente or _env_nome_credencial(nome)
     val_env = (os.environ.get(env_nome) or "").strip()
     return val_env or None
 
@@ -331,14 +428,28 @@ def _checar_tipo_campo(nome: str, valor: Any, tipo: str) -> None:
         raise UsoInvalido(f"filtro-recusado:{nome}")
 
 
-def _validar_valor_campo(nome: str, valor: Any, regra: Mapping[str, Any]) -> Any:
-    tipo = str(regra.get("tipo") or "str")
-    _checar_tipo_campo(nome, valor, tipo)
+def _checar_limites_campo(nome: str, valor: Any, tipo: str, regra: Mapping[str, Any]) -> None:
+    minimo = regra.get("minimo")
+    if minimo is not None:
+        if tipo == "str" and len(valor) < int(minimo):
+            raise UsoInvalido(f"filtro-recusado:{nome}")
+        if tipo in ("int", "float") and float(valor) < float(minimo):
+            raise UsoInvalido(f"filtro-recusado:{nome}")
     maximo = regra.get("maximo")
     if maximo is not None:
         if tipo == "str" and len(valor) > int(maximo):
             raise UsoInvalido(f"filtro-recusado:{nome}")
         if tipo in ("int", "float") and float(valor) > float(maximo):
+            raise UsoInvalido(f"filtro-recusado:{nome}")
+
+
+def _validar_valor_campo(nome: str, valor: Any, regra: Mapping[str, Any]) -> Any:
+    tipo = str(regra.get("tipo") or "str")
+    _checar_tipo_campo(nome, valor, tipo)
+    _checar_limites_campo(nome, valor, tipo, regra)
+    formato = regra.get("formato")
+    if formato is not None:
+        if not isinstance(valor, str) or re.fullmatch(str(formato), valor) is None:
             raise UsoInvalido(f"filtro-recusado:{nome}")
     valores = regra.get("valores")
     if valores is not None and valor not in valores:
@@ -350,22 +461,55 @@ def validar_filtro_json(
     filtro: Mapping[str, Any] | None, schema_campos: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, Any]:
     """Valida filtro JSON contra os campos declarados no catálogo do endpoint."""
-    if filtro is None:
-        return {}
-    if not isinstance(filtro, Mapping):
+    if filtro is not None and not isinstance(filtro, Mapping):
         raise UsoInvalido("filtro-recusado:estrutura")
+    entrada = filtro or {}
     validado: dict[str, Any] = {}
-    for k, v in filtro.items():
+    for k, v in entrada.items():
         if k not in schema_campos:
             raise UsoInvalido(f"filtro-recusado:{k}")
         validado[k] = _validar_valor_campo(k, v, schema_campos[k])
+    for nome, regra in schema_campos.items():
+        if nome not in validado and regra.get("padrao") is not None:
+            validado[nome] = _validar_valor_campo(nome, regra["padrao"], regra)
+        if regra.get("obrigatorio"):
+            if nome not in validado:
+                raise UsoInvalido(f"filtro-recusado:{nome}")
+            if str(regra.get("tipo") or "str") == "str" and not str(validado[nome]).strip():
+                raise UsoInvalido(f"filtro-recusado:{nome}")
     return validado
 
 
 # ------------------------------------------------------------------ listagem e consulta
-def listar_endpoints(*, caminho_catalogo: Path | None = None) -> dict[str, Any]:
+def _chave_info_endpoint(
+    ep: EndpointCatalogo,
+    leitor: Callable[[str], str | None],
+) -> dict[str, Any] | None:
+    if not (ep.exige_chave and ep.chave_credencial and ep.chave_cabecalho):
+        return None
+    env_nome = ep.variavel_ambiente_efetiva
+    if leitor is _ler_credencial_govbr:
+        configurada = bool(_ler_credencial_govbr(ep.chave_credencial, variavel_ambiente=env_nome))
+    else:
+        configurada = bool(leitor(ep.chave_credencial))
+    return {
+        "cabecalho": ep.chave_cabecalho,
+        "credencial": ep.chave_credencial,
+        "variavel_ambiente": env_nome,
+        "caminho_segredo": str(_caminho_segredo_api(ep.chave_credencial)),
+        "descricao": ep.chave_descricao or "",
+        "configurada": configurada,
+    }
+
+
+def listar_endpoints(
+    *,
+    caminho_catalogo: Path | None = None,
+    ler_credencial: Callable[[str], str | None] | None = None,
+) -> dict[str, Any]:
     """Devolve versão do catálogo e resumo dos endpoints públicos catalogados."""
     cat = carregar_catalogo(caminho_catalogo)
+    leitor = ler_credencial or _ler_credencial_govbr
     itens = [
         {
             "id": ep.id,
@@ -374,6 +518,7 @@ def listar_endpoints(*, caminho_catalogo: Path | None = None) -> dict[str, Any]:
             "descricao": ep.descricao,
             "campos": ep.campos,
             "exige_chave": ep.exige_chave,
+            "chave_info": _chave_info_endpoint(ep, leitor),
         }
         for ep in cat.endpoints.values()
     ]
@@ -483,10 +628,18 @@ def _injetar_credencial_govbr(
 ) -> tuple[dict[str, str], list[str]]:
     if not (ep.exige_chave and ep.chave_cabecalho and ep.chave_credencial):
         return {}, []
-    leitor = opc.ler_credencial or _ler_credencial_govbr
-    valor_chave = leitor(ep.chave_credencial)
+    env_nome = ep.variavel_ambiente_efetiva
+    if opc.ler_credencial is not None:
+        valor_chave = opc.ler_credencial(ep.chave_credencial)
+    else:
+        valor_chave = _ler_credencial_govbr(ep.chave_credencial, variavel_ambiente=env_nome)
     if not valor_chave:
-        trab.grava_linha(
+        caminho_seg = str(_caminho_segredo_api(ep.chave_credencial))
+        cura = (
+            f"gravar o token em {caminho_seg} (modo 0600, dono pf-coleta) "
+            f"ou definir {env_nome} no ambiente do serviço pf-coleta-pesquisa"
+        )
+        linha_err = trab.grava_linha(
             {
                 "ato": "api", "acao": "consultar", "endpoint": ep.id, "alvo": ep.id,
                 "versao_catalogo": cat.versao, "tipo_api": ep.tipo,
@@ -494,7 +647,17 @@ def _injetar_credencial_govbr(
                 "causa": "chave-ausente",
             }
         )
-        raise FalhaFonte("chave-ausente", endpoint=ep.id, credencial=ep.chave_credencial)
+        extra_err: dict[str, Any] = {
+            "endpoint": ep.id,
+            "credencial": ep.chave_credencial,
+            "variavel_ambiente": env_nome,
+            "caminho_segredo": caminho_seg,
+            "cura": cura,
+        }
+        ref_err = trab.ref_manifesto(linha_err)
+        if ref_err is not None:
+            extra_err["manifesto"] = ref_err
+        raise FalhaFonte("chave-ausente", **extra_err)
     return {ep.chave_cabecalho: valor_chave}, [valor_chave]
 
 
@@ -547,10 +710,10 @@ def consultar_endpoint(
     url_req, corpo_req, headers, sha_consulta = _preparar_requisicao(
         ep, consulta=consulta, filtro=filtro, variaveis=variaveis
     )
+    cab_chave, segredos = _injetar_credencial_govbr(ep, cat, sha_consulta, trab, opc)
     if opc.memoria is not None and opc.memoria.registrar_chamada_api(ep.id, teto=ep.teto_chamadas) is None:
         raise UsoInvalido("teto-de-chamadas")
 
-    cab_chave, segredos = _injetar_credencial_govbr(ep, cat, sha_consulta, trab, opc)
     headers.update(cab_chave)
     _INTERVALO_GLOBAL.aguardar(ep.id, ep.intervalo_s)
 

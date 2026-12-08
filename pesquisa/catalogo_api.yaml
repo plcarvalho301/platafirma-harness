@@ -1,6 +1,6 @@
-# Catálogo versionado de APIs públicas somente-leitura (2026.4473.r9, r14).
-# Regra fechada: toda URL deve ser https e nenhuma entrada fora de gov.br pode declarar chave.
-versao: "2026-12-05"
+# Catálogo versionado de APIs públicas somente-leitura (2026.4473.r9, r14; #4849 t1).
+# Regra fechada: toda URL deve ser https final (sem redirecionamento 3xx) e nenhuma entrada fora de gov.br pode declarar chave.
+versao: "2026-12-08"
 endpoints:
   - id: wikidata-sparql
     tipo: sparql
@@ -22,6 +22,8 @@ endpoints:
     chave:
       cabecalho: chave-api-dados
       credencial: dados_gov_br_api_key
+      variavel_ambiente: PF_API_CREDENCIAL_DADOS_GOV_BR_API_KEY
+      descricao: Token pessoal de API gerado na Área do Usuário em dados.gov.br.
     campos:
       nomeConjuntoDados:
         tipo: str
@@ -31,9 +33,388 @@ endpoints:
         maximo: 100
       pagina:
         tipo: int
+        minimo: 1
         maximo: 50
+        padrao: 1
       tamanhoPagina:
         tipo: int
+        minimo: 1
         maximo: 50
       isPrivado:
         tipo: bool
+
+  - id: dados-gov-br-organizacoes
+    tipo: json
+    url: https://dados.gov.br/dados/api/publico/organizacoes
+    metodo: GET
+    descricao: Lista organizações publicadoras no portal dados.gov.br (exige chave identificada do governo federal).
+    chave:
+      cabecalho: chave-api-dados
+      credencial: dados_gov_br_api_key
+      variavel_ambiente: PF_API_CREDENCIAL_DADOS_GOV_BR_API_KEY
+      descricao: Token pessoal de API gerado na Área do Usuário em dados.gov.br.
+    campos:
+      nomeOrganizacao:
+        tipo: str
+        maximo: 200
+      sigla:
+        tipo: str
+        maximo: 40
+      pagina:
+        tipo: int
+        minimo: 1
+        maximo: 50
+        padrao: 1
+      tamanhoPagina:
+        tipo: int
+        minimo: 1
+        maximo: 50
+
+  - id: portal-transparencia-contratos
+    tipo: json
+    url: https://api.portaldatransparencia.gov.br/api-de-dados/contratos
+    metodo: GET
+    descricao: Consulta contratos federais no Portal da Transparência por órgão e período (exige chave gov.br).
+    chave:
+      cabecalho: chave-api-dados
+      credencial: portal_transparencia_api_key
+      variavel_ambiente: PF_API_CREDENCIAL_PORTAL_TRANSPARENCIA_API_KEY
+      descricao: Token pessoal cadastrado em portaldatransparencia.gov.br/api-de-dados/cadastrar-email.
+    campos:
+      codigoOrgao:
+        tipo: str
+        obrigatorio: true
+        formato: '^\d{4,6}$'
+      dataInicial:
+        tipo: str
+        formato: '^\d{2}/\d{2}/\d{4}$'
+      dataFinal:
+        tipo: str
+        formato: '^\d{2}/\d{2}/\d{4}$'
+      pagina:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 1
+
+  - id: portal-transparencia-despesas
+    tipo: json
+    url: https://api.portaldatransparencia.gov.br/api-de-dados/despesas/por-orgao
+    metodo: GET
+    descricao: Consulta execução de despesas federais por órgão no Portal da Transparência (exige chave gov.br).
+    chave:
+      cabecalho: chave-api-dados
+      credencial: portal_transparencia_api_key
+      variavel_ambiente: PF_API_CREDENCIAL_PORTAL_TRANSPARENCIA_API_KEY
+      descricao: Token pessoal cadastrado em portaldatransparencia.gov.br/api-de-dados/cadastrar-email.
+    campos:
+      ano:
+        tipo: int
+        obrigatorio: true
+        minimo: 2014
+        maximo: 2100
+      orgaoSuperior:
+        tipo: str
+        formato: '^\d{4,6}$'
+      orgao:
+        tipo: str
+        formato: '^\d{4,6}$'
+      pagina:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 1
+
+  - id: pncp-contratacoes
+    tipo: json
+    url: https://pncp.gov.br/api/search/
+    metodo: GET
+    descricao: Busca contratações, editais, atas e contratos públicos no Portal Nacional de Contratações Públicas (PNCP).
+    campos:
+      q:
+        tipo: str
+        maximo: 200
+      tipos_documento:
+        tipo: str
+        valores: [edital, ata, contrato, pca]
+        padrao: edital
+      status:
+        tipo: str
+        valores: [recebendo_proposta, encerradas, todos]
+      ufs:
+        tipo: str
+        formato: '^[A-Z]{2}(,[A-Z]{2})*$'
+      municipios:
+        tipo: str
+        maximo: 100
+      orgaos:
+        tipo: str
+        maximo: 100
+      modalidades:
+        tipo: str
+        maximo: 100
+      pagina:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 1
+      tam_pagina:
+        tipo: int
+        minimo: 1
+        maximo: 50
+        padrao: 10
+      ordenacao:
+        tipo: str
+        valores: [relevancia, -data, data]
+
+  - id: camara-proposicoes
+    tipo: json
+    url: https://dadosabertos.camara.leg.br/api/v2/proposicoes
+    metodo: GET
+    descricao: Consulta proposições legislativas na API de Dados Abertos da Câmara dos Deputados.
+    campos:
+      siglaTipo:
+        tipo: str
+        maximo: 20
+      numero:
+        tipo: int
+        minimo: 1
+        maximo: 999999
+      ano:
+        tipo: int
+        minimo: 1900
+        maximo: 2100
+      keywords:
+        tipo: str
+        maximo: 200
+      dataInicio:
+        tipo: str
+        formato: '^\d{4}-\d{2}-\d{2}$'
+      dataFim:
+        tipo: str
+        formato: '^\d{4}-\d{2}-\d{2}$'
+      pagina:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 1
+      itens:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 15
+      ordem:
+        tipo: str
+        valores: [ASC, DESC]
+      ordenarPor:
+        tipo: str
+        valores: [id, codTipo, siglaTipo, numero, ano]
+
+  - id: camara-deputados
+    tipo: json
+    url: https://dadosabertos.camara.leg.br/api/v2/deputados
+    metodo: GET
+    descricao: Consulta deputados federais na API de Dados Abertos da Câmara dos Deputados.
+    campos:
+      nome:
+        tipo: str
+        maximo: 120
+      siglaUf:
+        tipo: str
+        formato: '^[A-Z]{2}$'
+      siglaPartido:
+        tipo: str
+        maximo: 30
+      idLegislatura:
+        tipo: int
+        minimo: 1
+        maximo: 99
+      siglaSexo:
+        tipo: str
+        valores: [M, F]
+      pagina:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 1
+      itens:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 15
+      ordem:
+        tipo: str
+        valores: [ASC, DESC]
+      ordenarPor:
+        tipo: str
+        valores: [id, idLegislatura, nome, siglaUF, siglaPartido]
+
+  - id: ibge-localidades-municipios
+    tipo: json
+    url: https://servicodados.ibge.gov.br/api/v1/localidades/municipios
+    metodo: GET
+    descricao: Lista municípios brasileiros com códigos IBGE, microrregiões, mesorregiões e UFs.
+    campos:
+      orderBy:
+        tipo: str
+        valores: [id, nome]
+      view:
+        tipo: str
+        valores: [nivelado]
+
+  - id: ibge-agregados
+    tipo: json
+    url: https://servicodados.ibge.gov.br/api/v3/agregados
+    metodo: GET
+    descricao: Lista pesquisas e tabelas agregadas (SIDRA) na API de Serviços de Dados do IBGE.
+    campos:
+      assunto:
+        tipo: int
+        minimo: 1
+        maximo: 9999
+      classificacao:
+        tipo: int
+        minimo: 1
+        maximo: 9999
+      periodicidade:
+        tipo: str
+        valores: [P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13]
+      periodo:
+        tipo: str
+        maximo: 60
+      nivel:
+        tipo: str
+        maximo: 20
+
+  - id: openalex-obras
+    tipo: json
+    url: https://api.openalex.org/works
+    metodo: GET
+    descricao: Busca obras científicas, citações e metadados abertos na OpenAlex.
+    campos:
+      search:
+        tipo: str
+        maximo: 300
+      filter:
+        tipo: str
+        maximo: 400
+      sort:
+        tipo: str
+        maximo: 100
+      page:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 1
+      per-page:
+        tipo: int
+        minimo: 1
+        maximo: 50
+        padrao: 10
+      select:
+        tipo: str
+        maximo: 300
+
+  - id: crossref-obras
+    tipo: json
+    url: https://api.crossref.org/works
+    metodo: GET
+    descricao: Consulta obras acadêmicas, DOIs e metadados bibliográficos na API pública da Crossref.
+    campos:
+      query:
+        tipo: str
+        maximo: 300
+      query.title:
+        tipo: str
+        maximo: 300
+      query.author:
+        tipo: str
+        maximo: 200
+      filter:
+        tipo: str
+        maximo: 400
+      rows:
+        tipo: int
+        minimo: 1
+        maximo: 50
+        padrao: 10
+      offset:
+        tipo: int
+        minimo: 0
+        maximo: 10000
+      sort:
+        tipo: str
+        valores: [relevance, score, updated, deposited, indexed, published, published-print, published-online, issued, is-referenced-by-count, references-count]
+      order:
+        tipo: str
+        valores: [asc, desc]
+      select:
+        tipo: str
+        maximo: 300
+
+  - id: querido-diario-gazettes
+    tipo: json
+    url: https://api.queridodiario.org.br/gazettes
+    metodo: GET
+    descricao: Busca trechos e edições de diários oficiais municipais brasileiros na API do Querido Diário.
+    campos:
+      querystring:
+        tipo: str
+        maximo: 300
+      territory_ids:
+        tipo: str
+        formato: '^\d{7}(,\d{7})*$'
+      published_since:
+        tipo: str
+        formato: '^\d{4}-\d{2}-\d{2}$'
+      published_until:
+        tipo: str
+        formato: '^\d{4}-\d{2}-\d{2}$'
+      size:
+        tipo: int
+        minimo: 1
+        maximo: 50
+        padrao: 10
+      offset:
+        tipo: int
+        minimo: 0
+        maximo: 10000
+      excerpt_size:
+        tipo: int
+        minimo: 50
+        maximo: 2000
+      number_of_excerpts:
+        tipo: int
+        minimo: 1
+        maximo: 10
+      sort_by:
+        tipo: str
+        valores: [relevance, descending_date, ascending_date]
+
+  - id: github-repositorios
+    tipo: json
+    url: https://api.github.com/search/repositories
+    metodo: GET
+    descricao: Busca repositórios públicos de código na API REST somente-leitura do GitHub.
+    campos:
+      q:
+        tipo: str
+        obrigatorio: true
+        minimo: 1
+        maximo: 256
+      sort:
+        tipo: str
+        valores: [stars, forks, help-wanted-issues, updated]
+      order:
+        tipo: str
+        valores: [desc, asc]
+      per_page:
+        tipo: int
+        minimo: 1
+        maximo: 50
+        padrao: 10
+      page:
+        tipo: int
+        minimo: 1
+        maximo: 100
+        padrao: 1
