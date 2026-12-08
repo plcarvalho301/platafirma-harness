@@ -59,16 +59,30 @@ _CAMPO = {
 }
 
 
+def _candidatos_cadeira(slug: str) -> tuple[str, ...]:
+    limpa = slug.strip()
+    if not limpa:
+        return ()
+    base = limpa.split(":", 1)[1] if limpa.startswith(("cadeira:", "persona:")) else limpa
+    candidatos = (
+        (limpa, f"cadeira:{base}", f"persona:{base}", base)
+        if ":" in limpa
+        else (f"cadeira:{base}", f"persona:{base}", base)
+    )
+    return tuple(dict.fromkeys(c for c in candidatos if c))
+
+
 def chave_da_cadeira(cadeira: str, existentes: set[str] | None = None) -> str:
-    """Chave humana da persona no fichário (`persona:<slug>`)."""
-    limpa = cadeira.strip()
-    pref = limpa if limpa.startswith("persona:") else f"persona:{limpa}"
+    """Chave humana da cadeira no fichário (`cadeira:<slug>`, `persona:<slug>` ou `<slug>`)."""
+    candidatos = _candidatos_cadeira(cadeira)
+    if not candidatos:
+        return ""
     if existentes is not None:
-        if pref in existentes:
-            return pref
-        if limpa in existentes:
-            return limpa
-    return pref if limpa else ""
+        for chave in candidatos:
+            if chave in existentes:
+                return chave
+        return ""
+    return candidatos[0]
 
 
 def _bin() -> Path:
@@ -230,7 +244,7 @@ def coleta_observacoes(ctx: dict[str, Any]) -> dict[str, int]:
     """Envia observações declaradas no descanso para `componente:eventos` via `fila`."""
     gravadas = recusadas = descartadas = 0
     cadeira = str(ctx.get("cadeira") or "").strip()
-    com_ficha = _fichario_existentes([cadeira, f"persona:{cadeira}"], ctx) if cadeira else set()
+    com_ficha = _fichario_existentes(list(_candidatos_cadeira(cadeira)), ctx) if cadeira else set()
     propria = chave_da_cadeira(cadeira, com_ficha) if cadeira else ""
     for obs in ctx.get("observacoes") or []:
         dado = dict(obs) if isinstance(obs, dict) else {"enunciado": str(obs)}
@@ -239,7 +253,11 @@ def coleta_observacoes(ctx: dict[str, Any]) -> dict[str, int]:
             continue
         if cadeira:
             dado.setdefault("quem", cadeira)
-            dado.setdefault("destinatario", [propria])
+            if propria:
+                dado.setdefault("destinatario", [propria])
+        if not _como_lista_texto(dado.get("destinatario")):
+            recusadas += 1
+            continue
         dado.setdefault("tipo-de-mensagem", dado.get("tipo") or TIPO_DA_COLETA)
         dado.setdefault("correlacao", ctx["sessao_id"])
         try:
@@ -281,13 +299,16 @@ def coleta_arestas(ctx: dict[str, Any]) -> dict[str, int]:
     arestas = arestas_da_sessao(ctx)
     cadeira = str(ctx.get("cadeira") or "").strip()
     candidatos = sorted(
-        {k for slug in ({cadeira} | {dono for _, dono in arestas}) if slug for k in (slug, f"persona:{slug}")}
+        {k for slug in ({cadeira} | {dono for _, dono in arestas}) if slug for k in _candidatos_cadeira(slug)}
     )
     com_ficha = _fichario_existentes(candidatos, ctx) if arestas else set()
     propria = chave_da_cadeira(cadeira, com_ficha) if cadeira else ""
     sobre_sessao = f"sessao:{ctx['sessao_id']}"
     gravadas = recusadas = 0
     for (tool, dono), a in sorted(arestas.items()):
+        if not propria:
+            recusadas += 1
+            continue
         para_que = f" para {a['use_para']}" if a["use_para"] else ""
         chave_dono = chave_da_cadeira(dono, com_ficha)
         etiquetas = [p for p in dict.fromkeys((propria, chave_dono)) if p and p in com_ficha]
@@ -297,7 +318,7 @@ def coleta_arestas(ctx: dict[str, Any]) -> dict[str, int]:
                 f"a sessão de {cadeira} chamou {tool}, de {dono},{para_que} ({len(a['apoio'])} vez(es))"
             ),
             "quem": QUEM_DA_PORTA,
-            "destinatario": [propria] if propria else [],
+            "destinatario": [propria],
             "tipo-de-mensagem": TIPO_DA_COLETA,
             "correlacao": ctx["sessao_id"],
             "sobre": sobre_sessao,
