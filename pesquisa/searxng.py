@@ -1,9 +1,10 @@
-"""Cliente do SearXNG — metabusca em fonte aberta (spec §4.1, 2026.4473.r15).
+"""Cliente do SearXNG — metabusca em fonte aberta (spec §4.1, 2026.4473.r15; #4849 t2).
 
 Na Doutrina de Inteligência (ABIN), isto é ação de COLETA, não "busca" — daí o ato se
 chamar `consultar`, não `buscar` (spec §9.5, carta inteligencia). Chama o SearXNG local
 (`format=json`), suporta paginação (1 a 5) e recorte por domínios públicos incluídos ou
-excluídos, e marca repetições de URL canônica sem esconder o resultado.
+excluídos, separa motores web gerais de motores auxiliares na categoria geral e marca
+repetições de URL canônica sem esconder o resultado.
 
 O SearXNG é decisão do dono por mandato FOSS (§1). Categorias e engines ligados são
 política do dono, publicada no `settings.yml` versionado (TI/dono) — este cliente serve
@@ -36,6 +37,24 @@ CAT_SEARX = {
     "codigo": "it",
     "social": "social media",
 }
+# Motores auxiliares (enciclopédias, tradutores, dicionários, conversores) na categoria geral:
+# responder sozinhos sem nenhum motor web geral não sustenta afirmação de não-achado (#4849 t2).
+MOTORES_AUXILIARES_GERAL = frozenset(
+    {
+        "currency",
+        "dictzone",
+        "lingva",
+        "mymemory translated",
+        "wikipedia",
+        "wikidata",
+        "wiktionary",
+        "wolframalpha",
+        "units",
+        "ddg definitions",
+        "etymonline",
+        "wordnik",
+    }
+)
 PAGINA_MIN = 1
 PAGINA_MAX = 5
 MAX_DOMINIOS = 10
@@ -48,10 +67,11 @@ _RE_CARACTERE_PROIBIDO_DOMINIO = re.compile(r"[\s:\"'/\\]")
 
 Fetch = Callable[[str, dict], dict]
 
-# /config do SearXNG, uma vez por processo: 271 engines com `enabled` e `categories`,
-# 18ms em loopback (medido). E o unico jeito de saber QUEM DEVIA responder, e sem isso
-# nao se distingue "todos cairam" de "responderam e nao acharam".
+# /config do SearXNG, uma vez por processo: 271 engines com `enabled`, `categories` e `paging`,
+# 18ms em loopback (medido). É o único jeito de saber QUEM DEVIA responder e quais motores têm
+# paginação web geral, distinguindo "todos caíram" ou "só auxiliares responderam" de não-achado.
 _HABILITADOS: dict[str, frozenset[str] | None] = {}
+_SEM_PAGING: dict[str, frozenset[str]] = {}
 
 
 def validar_dominio_publico(valor: str) -> str:
@@ -131,10 +151,13 @@ def _casa_dominio(host: str, dominio: str) -> bool:
     return h == dominio or h.endswith("." + dominio)
 
 
-def habilitados(categoria_searx: str, fetch_config: Fetch | None = None) -> frozenset[str] | None:
-    """Engines HABILITADOS na categoria, pelo /config. None quando o /config nao responde."""
-    if categoria_searx in _HABILITADOS:
-        return _HABILITADOS[categoria_searx]
+def _ler_config_categoria(
+    categoria_searx: str,
+    fetch_config: Fetch | None = None,
+) -> tuple[frozenset[str] | None, frozenset[str]]:
+    """Lê motores habilitados e motores sem `paging` da categoria no `/config`."""
+    if fetch_config is None and categoria_searx in _HABILITADOS:
+        return _HABILITADOS[categoria_searx], _SEM_PAGING.get(categoria_searx, frozenset())
     try:
         if fetch_config is not None:
             dados = fetch_config(BASE, {})
@@ -144,14 +167,81 @@ def habilitados(categoria_searx: str, fetch_config: Fetch | None = None) -> froz
             r = httpx.get(BASE + "/config", timeout=5.0)
             r.raise_for_status()
             dados = r.json()
-        nomes = frozenset(
-            e["name"] for e in dados.get("engines", [])
-            if e.get("enabled") and categoria_searx in (e.get("categories") or [])
-        )
-        _HABILITADOS[categoria_searx] = nomes or None
+        nomes: set[str] = set()
+        sem_paging: set[str] = set()
+        for e in dados.get("engines", []):
+            if not isinstance(e, dict):
+                continue
+            nome = e.get("name")
+            if not nome or not e.get("enabled"):
+                continue
+            if categoria_searx not in (e.get("categories") or []):
+                continue
+            nomes.add(nome)
+            if "paging" in e and not bool(e.get("paging")):
+                sem_paging.add(str(nome).strip().lower())
+        hab = frozenset(nomes) or None
+        sp = frozenset(sem_paging)
+        if fetch_config is None:
+            _HABILITADOS[categoria_searx] = hab
+            _SEM_PAGING[categoria_searx] = sp
+        return hab, sp
     except Exception:
-        _HABILITADOS[categoria_searx] = None
-    return _HABILITADOS[categoria_searx]
+        if fetch_config is None:
+            _HABILITADOS[categoria_searx] = None
+            _SEM_PAGING[categoria_searx] = frozenset()
+        return None, frozenset()
+
+
+def habilitados(categoria_searx: str, fetch_config: Fetch | None = None) -> frozenset[str] | None:
+    """Engines HABILITADOS na categoria, pelo /config. None quando o /config nao responde."""
+    hab, _ = _ler_config_categoria(categoria_searx, fetch_config)
+    return hab
+
+
+def eh_motor_auxiliar_geral(nome: str, *, sem_paging: frozenset[str] | None = None) -> bool:
+    """Indica se um motor da categoria geral é auxiliar (enciclopédia/utilitário ou sem paging)."""
+    norm = (nome or "").strip().lower()
+    if norm in MOTORES_AUXILIARES_GERAL:
+        return True
+    return bool(sem_paging and norm in sem_paging)
+
+
+def classificar_cobertura_web(
+    vivos: frozenset[str] | None,
+    *,
+    categoria: str,
+    sem_paging: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """Separa motores web gerais de auxiliares e julga se zero resultados sustenta ausência."""
+    if categoria != "geral":
+        return {
+            "engines_web_vivos": None,
+            "engines_auxiliares_vivos": None,
+            "cobertura_web": "nao-aplicavel",
+            "sustenta_ausencia": bool(vivos),
+        }
+    if vivos is None:
+        return {
+            "engines_web_vivos": None,
+            "engines_auxiliares_vivos": None,
+            "cobertura_web": "indeterminada",
+            "sustenta_ausencia": False,
+        }
+    web: list[str] = []
+    aux: list[str] = []
+    for motor in sorted(vivos):
+        if eh_motor_auxiliar_geral(motor, sem_paging=sem_paging):
+            aux.append(motor)
+        else:
+            web.append(motor)
+    suficiente = len(web) > 0
+    return {
+        "engines_web_vivos": web,
+        "engines_auxiliares_vivos": aux,
+        "cobertura_web": "suficiente" if suficiente else "insuficiente",
+        "sustenta_ausencia": suficiente,
+    }
 
 
 def _vivos(
@@ -160,14 +250,14 @@ def _vivos(
     engines_falha: list[str],
     categoria_searx: str,
     fetch_config: Fetch | None = None,
-) -> frozenset[str] | None:
-    """Quem RESPONDEU — nao quem achou. None quando nao se pode saber."""
+) -> tuple[frozenset[str] | None, frozenset[str]]:
+    """Quem RESPONDEU — nao quem achou — mais o conjunto sem `paging` da categoria."""
+    todos, sem_paging = _ler_config_categoria(categoria_searx, fetch_config)
     if "engines" in dados:
-        return frozenset(engines_ok)
-    todos = habilitados(categoria_searx, fetch_config)
+        return frozenset(engines_ok), sem_paging
     if todos is None:
-        return None
-    return todos - frozenset(engines_falha)
+        return None, sem_paging
+    return todos - frozenset(engines_falha), sem_paging
 
 
 def _extrair_engines(dados: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -285,7 +375,7 @@ def consultar(
     fetch: Fetch | None = None,
     fetch_config: Fetch | None = None,
 ) -> dict[str, Any]:
-    """Metabusca paginada com recorte de domínio e marcação de repetição."""
+    """Metabusca paginada com recorte de domínio, cobertura web e marcação de repetição."""
     if categoria not in CATEGORIAS:
         raise FalhaFonte(f"categoria-desconhecida:{categoria}")
     pag, incluir, excluir = _validar_pagina_e_dominios(pagina, incluir_dominios, excluir_dominios)
@@ -301,7 +391,10 @@ def consultar(
     dados = (fetch or _fetch_httpx)(BASE, params)
 
     engines_ok, engines_falha = _extrair_engines(dados)
-    vivos = _vivos(dados, engines_ok, engines_falha, CAT_SEARX[categoria], fetch_config)
+    vivos, sem_paging = _vivos(dados, engines_ok, engines_falha, CAT_SEARX[categoria], fetch_config)
+    cobertura = classificar_cobertura_web(vivos, categoria=categoria, sem_paging=sem_paging)
+    vivos_lista = sorted(vivos) if vivos is not None else None
+
     if not dados.get("results") and vivos is not None and not vivos:
         raise FalhaFonte("nenhum-engine-respondeu", engines_falha=engines_falha)
 
@@ -314,6 +407,17 @@ def consultar(
         desde=desde,
         memoria=memoria,
     )
+    if not resultados and categoria == "geral" and cobertura["cobertura_web"] == "insuficiente":
+        raise FalhaFonte(
+            "cobertura-web-insuficiente",
+            engines_vivos=vivos_lista or [],
+            engines_web_vivos=[],
+            engines_auxiliares_vivos=cobertura["engines_auxiliares_vivos"] or [],
+            engines_falha=engines_falha,
+            cobertura_web="insuficiente",
+            sustenta_ausencia=False,
+        )
+
     return {
         "resultados": resultados,
         "pagina": pag,
@@ -323,5 +427,9 @@ def consultar(
         "urls_canonicas": urls_canonicas,
         "engines_ok": engines_ok,
         "engines_falha": engines_falha,
-        "engines_vivos": sorted(vivos) if vivos is not None else None,
+        "engines_vivos": vivos_lista,
+        "engines_web_vivos": cobertura["engines_web_vivos"],
+        "engines_auxiliares_vivos": cobertura["engines_auxiliares_vivos"],
+        "cobertura_web": cobertura["cobertura_web"],
+        "sustenta_ausencia": cobertura["sustenta_ausencia"],
     }

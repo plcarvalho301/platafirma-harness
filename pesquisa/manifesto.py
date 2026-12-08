@@ -1,4 +1,4 @@
-"""Manifesto por trabalho e layout em disco (2026.4473.r10, r12, r22).
+"""Manifesto por trabalho e layout em disco (2026.4473.r10, r12, r22; #4849 t2).
 
     /srv/platafirma/coleta/deposito/<trabalho>/  (override PF_PESQUISA_DIR)
       bruto/          # imutável: <n>.<ext> + <n>.resposta.json
@@ -224,14 +224,33 @@ def _detalhes_api(ln: dict[str, Any]) -> str | None:
     return ("   " + " · ".join(partes)) if partes else None
 
 
+def _formatar_lista_motores(valor: Any) -> str:
+    if isinstance(valor, list):
+        return ", ".join(valor) if valor else "nenhum"
+    return "indeterminado"
+
+
 def _detalhes_engines(ln: dict[str, Any]) -> str | None:
     vivos = ln.get("engines_vivos")
     falha = ln.get("engines_falha")
-    if vivos is None and not falha:
+    web_vivos = ln.get("engines_web_vivos")
+    aux_vivos = ln.get("engines_auxiliares_vivos")
+    cobertura = ln.get("cobertura_web")
+    if vivos is None and not falha and web_vivos is None and aux_vivos is None and not cobertura:
         return None
-    v_txt = ", ".join(vivos) if isinstance(vivos, list) and vivos else ("indeterminado" if vivos is None else "nenhum")
-    f_txt = ", ".join(falha) if isinstance(falha, list) and falha else "nenhum"
-    return f"   engines_vivos: {v_txt} · engines_falha: {f_txt}"
+    partes: list[str] = []
+    if vivos is not None or falha:
+        v_txt = _formatar_lista_motores(vivos)
+        f_txt = ", ".join(falha) if isinstance(falha, list) and falha else "nenhum"
+        partes.append(f"engines_vivos: {v_txt}")
+        partes.append(f"engines_falha: {f_txt}")
+    if web_vivos is not None:
+        partes.append(f"engines_web_vivos: {_formatar_lista_motores(web_vivos)}")
+    if aux_vivos is not None:
+        partes.append(f"engines_auxiliares_vivos: {_formatar_lista_motores(aux_vivos)}")
+    if cobertura:
+        partes.append(f"cobertura_web: `{cobertura}`")
+    return "   " + " · ".join(partes)
 
 
 def _formatar_detalhes_linha(ln: dict[str, Any]) -> list[str]:
