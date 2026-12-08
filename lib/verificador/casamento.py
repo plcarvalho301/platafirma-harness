@@ -447,7 +447,7 @@ def _validar_unidade_e_compatibilidade(
 
 
 _CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "stack", "tela"})
-_CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura"})
+_CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura", "tela"})
 
 
 def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha, *, verbo: str = "") -> bool:
