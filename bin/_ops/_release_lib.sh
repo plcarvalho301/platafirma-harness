@@ -1666,6 +1666,117 @@ print(f"OK\t{tv.imagem}\t{tv.versao}\t{tv.digest}")
   return 0
 }
 
+publicar_pagina_erro_taipa() {  # $1=sha $2=ajudante_bin ; extrai página de erro da imagem taipa para a instância
+  local sha="$1" ajudante_bin="$2"
+  local imagem="platafirma/taipa:$sha"
+  if ! docker image inspect "$imagem" >/dev/null 2>&1; then
+    STACK_FALHOU="taipa-erro"
+    STACK_MOTIVO="imagem $imagem ausente para extração da página de erro"
+    printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+    return 5
+  fi
+  local tmp_dir errf cid=""
+  tmp_dir="$(mktemp -d)"
+  errf="$(mktemp)"
+  if ! cid="$(docker create "$imagem" 2>"$errf")"; then
+    STACK_FALHOU="taipa-erro"
+    STACK_MOTIVO="docker create $imagem falhou: $(tail -n 2 "$errf" 2>/dev/null | tr '\r\n' ' ')"
+    printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+    rm -rf "$tmp_dir" "$errf"
+    return 5
+  fi
+  if ! docker cp "$cid:/usr/share/nginx/pf-erro/manifesto.json" "$tmp_dir/manifesto.json" >/dev/null 2>"$errf"; then
+    docker rm -f "$cid" >/dev/null 2>&1 || true
+    rm -rf "$tmp_dir" "$errf"
+    printf 'taipa:     AVISO — imagem %s sem /usr/share/nginx/pf-erro/manifesto.json; preservando página de erro vigente na instância\n' "$imagem" >&2
+    return 0
+  fi
+  if ! docker cp "$cid:/usr/share/nginx/pf-erro/." "$tmp_dir" >/dev/null 2>"$errf"; then
+    STACK_FALHOU="taipa-erro"
+    STACK_MOTIVO="docker cp de /usr/share/nginx/pf-erro/. falhou: $(tail -n 2 "$errf" 2>/dev/null | tr '\r\n' ' ')"
+    printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+    docker rm -f "$cid" >/dev/null 2>&1 || true
+    rm -rf "$tmp_dir" "$errf"
+    return 5
+  fi
+  docker rm -f "$cid" >/dev/null 2>&1 || true
+
+  local arq
+  local -a obrigatorios=(portao.html servidor.html indisponivel.html 504.html erro-hash.conf manifesto.json)
+  for arq in "${obrigatorios[@]}"; do
+    if [ ! -f "$tmp_dir/$arq" ] || [ ! -s "$tmp_dir/$arq" ]; then
+      STACK_FALHOU="taipa-erro"
+      STACK_MOTIVO="arquivo obrigatório ausente ou vazio em /usr/share/nginx/pf-erro/: $arq"
+      printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+      rm -rf "$tmp_dir" "$errf"
+      return 5
+    fi
+  done
+
+  local hash_linhas hash_linha
+  hash_linhas="$(grep -c '' "$tmp_dir/erro-hash.conf" 2>/dev/null || echo 0)"
+  hash_linha="$(tr -d '\r' < "$tmp_dir/erro-hash.conf")"
+  if [ "$hash_linhas" -ne 1 ] || [[ ! "$hash_linha" =~ ^set\ \$pf_erro_style_hash\ \"\'sha256-[A-Za-z0-9+/=]{43,44}\'\"\;$ ]]; then
+    STACK_FALHOU="taipa-erro"
+    STACK_MOTIVO="erro-hash.conf fora do formato esperado"
+    printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+    rm -rf "$tmp_dir" "$errf"
+    return 5
+  fi
+
+  local dest_dir="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/taipa/erro"
+  if ! mkdir -p "$dest_dir" || ! chmod 0755 "$dest_dir"; then
+    STACK_FALHOU="taipa-erro"
+    STACK_MOTIVO="falha ao preparar diretório $dest_dir em modo 0755"
+    printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+    rm -rf "$tmp_dir" "$errf"
+    return 5
+  fi
+
+  local tmp_dest
+  for arq in "${obrigatorios[@]}"; do
+    if ! tmp_dest="$(mktemp "$dest_dir/.${arq}.tmp.XXXXXX")"; then
+      STACK_FALHOU="taipa-erro"
+      STACK_MOTIVO="falha ao criar arquivo temporário em $dest_dir para $arq"
+      printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+      rm -rf "$tmp_dir" "$errf"
+      return 5
+    fi
+    if ! cp "$tmp_dir/$arq" "$tmp_dest" || ! chmod 0644 "$tmp_dest" || ! mv -f "$tmp_dest" "$dest_dir/$arq"; then
+      rm -f "$tmp_dest" 2>/dev/null || true
+      STACK_FALHOU="taipa-erro"
+      STACK_MOTIVO="falha ao gravar atomicamente $dest_dir/$arq"
+      printf 'taipa:     ERRO — %s\n' "$STACK_MOTIVO" >&2
+      rm -rf "$tmp_dir" "$errf"
+      return 5
+    fi
+  done
+  printf 'taipa:     página de erro publicada em %s (%s)\n' "$dest_dir" "${sha:0:7}"
+
+  local gate_cid=""
+  gate_cid="$("$ajudante_bin" compose core ps -q --status running gate-casa 2>/dev/null | head -n 1 || true)"
+  if [ -n "$gate_cid" ] && docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$gate_cid" 2>/dev/null | grep -Fxq '/usr/share/nginx/html/erro'; then
+    if ! docker exec "$gate_cid" nginx -t >"$errf" 2>&1; then
+      cat "$errf" >&2
+      STACK_FALHOU="taipa-erro"
+      STACK_MOTIVO="nginx -t em gate-casa falhou após atualizar página de erro: $(tail -n 2 "$errf" 2>/dev/null | tr '\r\n' ' ')"
+      rm -rf "$tmp_dir" "$errf"
+      return 5
+    fi
+    if ! docker exec "$gate_cid" nginx -s reload >"$errf" 2>&1; then
+      cat "$errf" >&2
+      STACK_FALHOU="taipa-erro"
+      STACK_MOTIVO="nginx -s reload em gate-casa falhou após atualizar página de erro: $(tail -n 2 "$errf" 2>/dev/null | tr '\r\n' ' ')"
+      rm -rf "$tmp_dir" "$errf"
+      return 5
+    fi
+    printf 'taipa:     gate-casa recarregado com o hash da página de erro (%s)\n' "${sha:0:7}"
+  fi
+
+  rm -rf "$tmp_dir" "$errf"
+  return 0
+}
+
 promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stack que recusou em STACK_FALHOU
   local sha="$1" repo_alvo="${2:-${repo:-}}" s idx=0
   STACK_FALHOU=""
@@ -1709,6 +1820,7 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
   done
   rm -f "$errf" "$outf"
   if [ "$repo_alvo" = "platafirma-ui" ]; then
+    publicar_pagina_erro_taipa "$sha" "$ajudante_bin" || return $?
     reconstruir_copias_taipa "$sha" "$ajudante_bin" || return $?
   fi
   return 0
