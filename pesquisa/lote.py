@@ -118,6 +118,40 @@ class _ContextoPublicacao:
     conjunto_id: str
 
 
+@dataclass(frozen=True)
+class _MetaFatia:
+    indice: int
+    total: int
+    offset: int
+    tamanho_completo: int
+    sha256_completo: str
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "indice": self.indice,
+            "total": self.total,
+            "offset": self.offset,
+            "tamanho_completo": self.tamanho_completo,
+            "sha256_completo": self.sha256_completo,
+        }
+
+
+@dataclass(frozen=True)
+class _OpcoesEmpacote:
+    max_bytes_lote: int
+    incluir_bancada: bool
+    leitor_bancada: LeitorBancada | None
+
+
+@dataclass(frozen=True)
+class _InfoParteManifesto:
+    versao_efetiva: int
+    total_partes: int
+    id_lote: str
+    lote_anterior: str | None
+    agora: datetime
+
+
 def gerar_uuid_v7() -> str:
     """Gera identificador UUID v7 (RFC 9562) usando apenas a biblioteca padrão."""
     ts_ms = time.time_ns() // 1_000_000
@@ -238,6 +272,31 @@ class _ParticionadorNDJSON:
         if eh_fatia:
             self.tem_fatia = True
 
+    def adicionar_bloco_arquivo(
+        self,
+        tipo: str,
+        caminho_rel: str,
+        bloco: bytes,
+        *,
+        sha256_bloco: str | None = None,
+        fatia: _MetaFatia | None = None,
+    ) -> None:
+        item: dict[str, Any] = {
+            "tipo": tipo,
+            "caminho_rel": caminho_rel,
+            "tamanho": len(bloco),
+            "sha256": sha256_bloco or hashlib.sha256(bloco).hexdigest(),
+            "conteudo_b64": base64.b64encode(bloco).decode("ascii"),
+        }
+        if fatia is not None:
+            item["fatia"] = fatia.como_dict()
+        self.adicionar_linha(
+            item,
+            tipo=tipo,
+            bytes_conteudo=len(bloco),
+            eh_fatia=fatia is not None,
+        )
+
     def finalizar(self) -> list[_ParteConstruida]:
         self._fechar_parte_atual()
         return list(self.partes)
@@ -343,41 +402,18 @@ def _emitir_arquivo_deposito(
         tamanho_total, sha_total = _medir_fd_em_fluxo(fd)
         if tamanho_total <= max_fatia_bruta:
             raw = _ler_bloco_exato_fd(fd, tamanho_total) if tamanho_total > 0 else b""
-            part.adicionar_linha(
-                {
-                    "tipo": sub,
-                    "caminho_rel": caminho_rel,
-                    "tamanho": len(raw),
-                    "sha256": sha_total,
-                    "conteudo_b64": base64.b64encode(raw).decode("ascii"),
-                },
-                tipo=sub,
-                bytes_conteudo=len(raw),
-            )
+            part.adicionar_bloco_arquivo(sub, caminho_rel, raw, sha256_bloco=sha_total)
             return
 
         total_fatias = (tamanho_total + max_fatia_bruta - 1) // max_fatia_bruta
         offset = 0
         for idx_fatia in range(1, total_fatias + 1):
             bloco = _ler_bloco_exato_fd(fd, min(max_fatia_bruta, tamanho_total - offset))
-            part.adicionar_linha(
-                {
-                    "tipo": sub,
-                    "caminho_rel": caminho_rel,
-                    "tamanho": len(bloco),
-                    "sha256": hashlib.sha256(bloco).hexdigest(),
-                    "conteudo_b64": base64.b64encode(bloco).decode("ascii"),
-                    "fatia": {
-                        "indice": idx_fatia,
-                        "total": total_fatias,
-                        "offset": offset,
-                        "tamanho_completo": tamanho_total,
-                        "sha256_completo": sha_total,
-                    },
-                },
-                tipo=sub,
-                bytes_conteudo=len(bloco),
-                eh_fatia=True,
+            part.adicionar_bloco_arquivo(
+                sub,
+                caminho_rel,
+                bloco,
+                fatia=_MetaFatia(idx_fatia, total_fatias, offset, tamanho_total, sha_total),
             )
             offset += len(bloco)
     finally:
@@ -445,17 +481,7 @@ def _emitir_bancada_em_fluxo(
             raw = _ler_fatia_bancada(leitor, slug, rel_saida, 0, tamanho_total) if tamanho_total > 0 else b""
             if len(raw) != tamanho_total or hashlib.sha256(raw).hexdigest() != sha_total:
                 raise FalhaFonte("arquivo-invalido-na-bancada", detalhe=f"arquivo alterado em voo: {rel_saida}")
-            part.adicionar_linha(
-                {
-                    "tipo": "bancada",
-                    "caminho_rel": caminho_rel,
-                    "tamanho": len(raw),
-                    "sha256": sha_total,
-                    "conteudo_b64": base64.b64encode(raw).decode("ascii"),
-                },
-                tipo="bancada",
-                bytes_conteudo=len(raw),
-            )
+            part.adicionar_bloco_arquivo("bancada", caminho_rel, raw, sha256_bloco=sha_total)
             continue
 
         total_fatias = (tamanho_total + max_fatia_bruta - 1) // max_fatia_bruta
@@ -467,24 +493,11 @@ def _emitir_bancada_em_fluxo(
             if len(bloco) != ped_tam:
                 raise FalhaFonte("arquivo-invalido-na-bancada", detalhe=f"leitura truncada: {rel_saida}")
             hasher_comp.update(bloco)
-            part.adicionar_linha(
-                {
-                    "tipo": "bancada",
-                    "caminho_rel": caminho_rel,
-                    "tamanho": len(bloco),
-                    "sha256": hashlib.sha256(bloco).hexdigest(),
-                    "conteudo_b64": base64.b64encode(bloco).decode("ascii"),
-                    "fatia": {
-                        "indice": idx_fatia,
-                        "total": total_fatias,
-                        "offset": offset,
-                        "tamanho_completo": tamanho_total,
-                        "sha256_completo": sha_total,
-                    },
-                },
-                tipo="bancada",
-                bytes_conteudo=len(bloco),
-                eh_fatia=True,
+            part.adicionar_bloco_arquivo(
+                "bancada",
+                caminho_rel,
+                bloco,
+                fatia=_MetaFatia(idx_fatia, total_fatias, offset, tamanho_total, sha_total),
             )
             offset += len(bloco)
         if hasher_comp.hexdigest() != sha_total:
@@ -606,27 +619,22 @@ def _assinar_manifesto(chave_privada: Path, namespace: str, manifesto_path: Path
 def _montar_manifesto_parte(
     ctx: _ContextoPublicacao,
     parte: _ParteConstruida,
-    *,
-    versao_efetiva: int,
-    total_partes: int,
-    id_lote: str,
-    lote_anterior: str | None,
-    agora: datetime,
+    info: _InfoParteManifesto,
 ) -> dict[str, Any]:
     por_tipo = (
         dict(parte.por_tipo)
-        if versao_efetiva == VERSAO_FORMATO_V2
+        if info.versao_efetiva == VERSAO_FORMATO_V2
         else {k: parte.por_tipo[k] for k in ("manifesto", "bruto", "derivado")}
     )
     manifesto: dict[str, Any] = {
-        "versao_formato": versao_efetiva,
-        "id_lote": id_lote,
-        "data_referencia": agora.strftime("%Y-%m-%d"),
-        "gerado_em": agora.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "versao_formato": info.versao_efetiva,
+        "id_lote": info.id_lote,
+        "data_referencia": info.agora.strftime("%Y-%m-%d"),
+        "gerado_em": info.agora.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "coletor": ctx.coletor,
         "trabalho": ctx.slug,
         "id_chave": ctx.id_chave,
-        "lote_anterior": lote_anterior,
+        "lote_anterior": info.lote_anterior,
         "dados": {
             "arquivo": "dados.ndjson",
             "bytes": parte.bytes_ndjson,
@@ -639,11 +647,11 @@ def _montar_manifesto_parte(
             "bytes": parte.bytes_arquivos,
         },
     }
-    if versao_efetiva == VERSAO_FORMATO_V2:
+    if info.versao_efetiva == VERSAO_FORMATO_V2:
         manifesto["particao"] = {
             "conjunto_id": ctx.conjunto_id,
             "parte": parte.indice,
-            "total_partes": total_partes,
+            "total_partes": info.total_partes,
         }
     return manifesto
 
@@ -666,11 +674,13 @@ def _preparar_e_assinar_partes(
             manifesto = _montar_manifesto_parte(
                 ctx,
                 parte,
-                versao_efetiva=versao_efetiva,
-                total_partes=total_partes,
-                id_lote=id_lote,
-                lote_anterior=lote_ant,
-                agora=agora,
+                _InfoParteManifesto(
+                    versao_efetiva=versao_efetiva,
+                    total_partes=total_partes,
+                    id_lote=id_lote,
+                    lote_anterior=lote_ant,
+                    agora=agora,
+                ),
             )
             manifesto_bytes = (
                 json.dumps(manifesto, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True) + "\n"
@@ -714,13 +724,10 @@ def _empacotar_em_stage(
     raiz_deposito: Path,
     slug: str,
     stage_dir: Path,
-    *,
-    max_bytes_lote: int,
-    incluir_bancada: bool,
-    leitor_bancada: LeitorBancada | None,
+    opcoes: _OpcoesEmpacote,
 ) -> tuple[list[_ParteConstruida], bool, bool]:
-    max_fatia = _calcular_max_fatia_bruta(max_bytes_lote)
-    part = _ParticionadorNDJSON(stage_dir, max_bytes_lote)
+    max_fatia = _calcular_max_fatia_bruta(opcoes.max_bytes_lote)
+    part = _ParticionadorNDJSON(stage_dir, opcoes.max_bytes_lote)
     try:
         trab_fd = _abrir_deposito_trabalho_opcional(raiz_deposito, slug)
         if trab_fd is not None:
@@ -731,8 +738,8 @@ def _empacotar_em_stage(
             finally:
                 os.close(trab_fd)
 
-        if incluir_bancada:
-            leitor = leitor_bancada or _LeitorBancadaSocket()
+        if opcoes.incluir_bancada:
+            leitor = opcoes.leitor_bancada or _LeitorBancadaSocket()
             _emitir_bancada_em_fluxo(slug, leitor, part, max_fatia)
 
         partes = part.finalizar()
@@ -843,9 +850,11 @@ def publicar_lote(  # noqa: PLR0913 — contrato público retrocompatível com p
             Path(raiz_deposito),
             slug,
             stage_dir,
-            max_bytes_lote=max_bytes_lote,
-            incluir_bancada=incluir_bancada,
-            leitor_bancada=leitor_bancada,
+            _OpcoesEmpacote(
+                max_bytes_lote=max_bytes_lote,
+                incluir_bancada=incluir_bancada,
+                leitor_bancada=leitor_bancada,
+            ),
         )
         id_chave = _obter_id_chave(chave_p)
         precisa_v2 = (

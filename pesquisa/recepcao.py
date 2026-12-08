@@ -26,7 +26,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -121,10 +121,53 @@ class _ConteudoMaterializado:
 
 
 @dataclass(frozen=True)
+class _FatiaValidada:
+    indice: int
+    total: int
+    offset: int
+    tamanho_completo: int
+    sha256_completo: str
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "indice": self.indice,
+            "total": self.total,
+            "offset": self.offset,
+            "tamanho_completo": self.tamanho_completo,
+            "sha256_completo": self.sha256_completo,
+        }
+
+
+@dataclass(frozen=True)
 class _LinhaArquivoDecodificada:
     caminho: str
     dados: bytes
-    fatia: dict[str, Any] | None
+    fatia: _FatiaValidada | None
+
+
+@dataclass
+class _EstadoPasso7:
+    id_lote: str
+    versao: int
+    tipos_perm: frozenset[str]
+    conteudo_dir: Path
+    por_tipo: dict[str, int]
+    vistos_inteiros: set[str] = field(default_factory=set)
+    vistos_fatias: dict[str, set[int]] = field(default_factory=dict)
+    meta_fatias: list[dict[str, Any]] = field(default_factory=list)
+    arquivos_n: int = 0
+    bytes_arqs: int = 0
+    manifesto_fh: Any = None
+
+
+@dataclass
+class _AcumuladorConjunto:
+    tmp_conj: Path
+    vistos_inteiros: set[str] = field(default_factory=set)
+    fatias_por_caminho: dict[str, list[tuple[Path, dict[str, Any]]]] = field(default_factory=dict)
+    manifesto_fh: Any = None
+    arqs_inteiros: int = 0
+    partes_nomes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -613,7 +656,7 @@ def _validar_caminho_rel(caminho_rel: Any, tipo: str, id_lote: str) -> str:
     return f"{partes[0]}/{partes[1]}"
 
 
-def _validar_bloco_fatia(obj: dict[str, Any], versao: int, tam: int, id_lote: str) -> dict[str, Any] | None:
+def _validar_bloco_fatia(obj: dict[str, Any], versao: int, tam: int, id_lote: str) -> _FatiaValidada | None:
     if "fatia" not in obj or obj["fatia"] is None:
         return None
     if versao == VERSAO_V1:
@@ -641,13 +684,13 @@ def _validar_bloco_fatia(obj: dict[str, Any], versao: int, tam: int, id_lote: st
         or not _RE_SHA256.fullmatch(sha_comp)
     ):
         raise _RecusaLote(_PASSO_FORMATO, "fatia-invalida", f"fatia={fatia!r}", id_lote=id_lote)
-    return {
-        "indice": int(indice),
-        "total": int(total),
-        "offset": int(offset),
-        "tamanho_completo": int(tam_comp),
-        "sha256_completo": sha_comp,
-    }
+    return _FatiaValidada(
+        indice=int(indice),
+        total=int(total),
+        offset=int(offset),
+        tamanho_completo=int(tam_comp),
+        sha256_completo=sha_comp,
+    )
 
 
 def _validar_linha_arquivo(
@@ -680,49 +723,67 @@ def _validar_linha_arquivo(
     return _LinhaArquivoDecodificada(caminho=caminho, dados=dec, fatia=fatia)
 
 
-def _registrar_arquivo_no_staging(
-    conteudo_dir: Path,
-    dec: _LinhaArquivoDecodificada,
-    *,
-    vistos_inteiros: set[str],
-    vistos_fatias: dict[str, set[int]],
-    meta_fatias: list[dict[str, Any]],
-    id_lote: str,
-) -> None:
+def _registrar_arquivo_no_staging(est: _EstadoPasso7, dec: _LinhaArquivoDecodificada) -> None:
     if dec.fatia is None:
-        if dec.caminho in vistos_inteiros or dec.caminho in vistos_fatias:
-            raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", dec.caminho, id_lote=id_lote)
-        vistos_inteiros.add(dec.caminho)
-        arq_dest = conteudo_dir / dec.caminho
-        _garantir_pais_privados(conteudo_dir, arq_dest)
+        if dec.caminho in est.vistos_inteiros or dec.caminho in est.vistos_fatias:
+            raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", dec.caminho, id_lote=est.id_lote)
+        est.vistos_inteiros.add(dec.caminho)
+        arq_dest = est.conteudo_dir / dec.caminho
+        _garantir_pais_privados(est.conteudo_dir, arq_dest)
         arq_dest.write_bytes(dec.dados)
         os.chmod(arq_dest, 0o600)
         return
 
-    if dec.caminho in vistos_inteiros:
-        raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", dec.caminho, id_lote=id_lote)
-    indices = vistos_fatias.setdefault(dec.caminho, set())
-    idx_f = int(dec.fatia["indice"])
-    if idx_f in indices:
-        raise _RecusaLote(_PASSO_FORMATO, "fatia-duplicada", f"{dec.caminho}#{idx_f}", id_lote=id_lote)
-    indices.add(idx_f)
+    if dec.caminho in est.vistos_inteiros:
+        raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", dec.caminho, id_lote=est.id_lote)
+    indices = est.vistos_fatias.setdefault(dec.caminho, set())
+    if dec.fatia.indice in indices:
+        raise _RecusaLote(_PASSO_FORMATO, "fatia-duplicada", f"{dec.caminho}#{dec.fatia.indice}", id_lote=est.id_lote)
+    indices.add(dec.fatia.indice)
 
-    dir_fatias = conteudo_dir / ".fatias"
+    dir_fatias = est.conteudo_dir / ".fatias"
     dir_fatias.mkdir(exist_ok=True)
     os.chmod(dir_fatias, 0o700)
-    nome_bin = f"f{len(meta_fatias) + 1:06d}.bin"
+    nome_bin = f"f{len(est.meta_fatias) + 1:06d}.bin"
     arq_bin = dir_fatias / nome_bin
     arq_bin.write_bytes(dec.dados)
     os.chmod(arq_bin, 0o600)
-    meta_fatias.append(
+    est.meta_fatias.append(
         {
             "caminho_rel": dec.caminho,
             "arquivo_fatia": f".fatias/{nome_bin}",
             "tamanho": len(dec.dados),
             "sha256": hashlib.sha256(dec.dados).hexdigest(),
-            **dec.fatia,
+            **dec.fatia.como_dict(),
         }
     )
+
+
+def _processar_linha_passo7(est: _EstadoPasso7, idx: int, linha: bytes) -> None:
+    try:
+        obj = _loads_json_estrito(linha)
+    except (ValueError, UnicodeError) as exc:
+        raise _RecusaLote(_PASSO_FORMATO, "json-linha-invalido", f"linha {idx}: {exc}", id_lote=est.id_lote) from exc
+    if not isinstance(obj, dict):
+        raise _RecusaLote(_PASSO_FORMATO, "linha-nao-objeto", f"linha {idx}", id_lote=est.id_lote)
+    tipo = obj.get("tipo")
+    if tipo not in est.tipos_perm:
+        raise _RecusaLote(_PASSO_FORMATO, "tipo-linha-desconhecido", f"linha {idx}: {tipo!r}", id_lote=est.id_lote)
+    est.por_tipo[tipo] += 1
+
+    if tipo == "manifesto":
+        reg = obj.get("registro")
+        if not isinstance(reg, dict):
+            raise _RecusaLote(_PASSO_FORMATO, "registro-manifesto-invalido", f"linha {idx}", id_lote=est.id_lote)
+        if est.manifesto_fh is None:
+            est.manifesto_fh = (est.conteudo_dir / "MANIFESTO.jsonl").open("w", encoding="utf-8")
+        est.manifesto_fh.write(json.dumps(reg, ensure_ascii=False, allow_nan=False) + "\n")
+        return
+
+    dec = _validar_linha_arquivo(obj, tipo, idx, versao=est.versao, id_lote=est.id_lote)
+    _registrar_arquivo_no_staging(est, dec)
+    est.arquivos_n += 1
+    est.bytes_arqs += len(dec.dados)
 
 
 def _passo7_formato_dados(
@@ -730,65 +791,35 @@ def _passo7_formato_dados(
     manifesto: dict[str, Any],
     conteudo_dir: Path,
 ) -> None:
-    id_lote = str(manifesto["id_lote"])
     versao = int(manifesto["versao_formato"])
     tipos_perm = _tipos_da_versao(versao)
-    por_tipo = {t: 0 for t in tipos_perm}
-    vistos_inteiros: set[str] = set()
-    vistos_fatias: dict[str, set[int]] = {}
-    meta_fatias: list[dict[str, Any]] = []
-    arquivos_n = 0
-    bytes_arqs = 0
-    manifesto_fh: Any = None
-
+    est = _EstadoPasso7(
+        id_lote=str(manifesto["id_lote"]),
+        versao=versao,
+        tipos_perm=tipos_perm,
+        conteudo_dir=conteudo_dir,
+        por_tipo={t: 0 for t in tipos_perm},
+    )
     try:
         with dados_path.open("rb") as fh:
             for idx, linha in enumerate(fh, start=1):
-                try:
-                    obj = _loads_json_estrito(linha)
-                except (ValueError, UnicodeError) as exc:
-                    raise _RecusaLote(_PASSO_FORMATO, "json-linha-invalido", f"linha {idx}: {exc}", id_lote=id_lote) from exc
-                if not isinstance(obj, dict):
-                    raise _RecusaLote(_PASSO_FORMATO, "linha-nao-objeto", f"linha {idx}", id_lote=id_lote)
-                tipo = obj.get("tipo")
-                if tipo not in tipos_perm:
-                    raise _RecusaLote(_PASSO_FORMATO, "tipo-linha-desconhecido", f"linha {idx}: {tipo!r}", id_lote=id_lote)
-                por_tipo[tipo] += 1
-
-                if tipo == "manifesto":
-                    reg = obj.get("registro")
-                    if not isinstance(reg, dict):
-                        raise _RecusaLote(_PASSO_FORMATO, "registro-manifesto-invalido", f"linha {idx}", id_lote=id_lote)
-                    if manifesto_fh is None:
-                        arq_m = conteudo_dir / "MANIFESTO.jsonl"
-                        manifesto_fh = arq_m.open("w", encoding="utf-8")
-                    manifesto_fh.write(json.dumps(reg, ensure_ascii=False, allow_nan=False) + "\n")
-                    continue
-
-                dec = _validar_linha_arquivo(obj, tipo, idx, versao=versao, id_lote=id_lote)
-                _registrar_arquivo_no_staging(
-                    conteudo_dir,
-                    dec,
-                    vistos_inteiros=vistos_inteiros,
-                    vistos_fatias=vistos_fatias,
-                    meta_fatias=meta_fatias,
-                    id_lote=id_lote,
-                )
-                arquivos_n += 1
-                bytes_arqs += len(dec.dados)
+                _processar_linha_passo7(est, idx, linha)
     finally:
-        if manifesto_fh is not None:
-            manifesto_fh.close()
+        if est.manifesto_fh is not None:
+            est.manifesto_fh.close()
             os.chmod(conteudo_dir / "MANIFESTO.jsonl", 0o600)
 
-    if meta_fatias:
+    if est.meta_fatias:
         arq_f = conteudo_dir / "fatias.json"
-        arq_f.write_text(json.dumps(meta_fatias, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+        arq_f.write_text(
+            json.dumps(est.meta_fatias, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
         os.chmod(arq_f, 0o600)
 
     esp_cont = manifesto["contagem"]
-    if por_tipo != esp_cont["por_tipo"] or arquivos_n != esp_cont["arquivos"] or bytes_arqs != esp_cont["bytes"]:
-        raise _RecusaLote(_PASSO_FORMATO, "contagens-finais-divergentes", f"por_tipo={por_tipo}", id_lote=id_lote)
+    if est.por_tipo != esp_cont["por_tipo"] or est.arquivos_n != esp_cont["arquivos"] or est.bytes_arqs != esp_cont["bytes"]:
+        raise _RecusaLote(_PASSO_FORMATO, "contagens-finais-divergentes", f"por_tipo={est.por_tipo}", id_lote=est.id_lote)
 
 
 def _ler_recebidos(recebidos_arq: Path) -> tuple[set[str], str | None]:
@@ -938,17 +969,23 @@ def _remontar_um_arquivo_fatiado(
             ):
                 raise _ErroRemontagem("sequencia-fatia-invalida", f"{caminho_rel}#{idx_esp}")
             arq_f = parte_dir / str(desc["arquivo_fatia"])
-            if not arq_f.is_file() or arq_f.is_symlink():
-                raise _ErroRemontagem("arquivo-fatia-ausente", f"{caminho_rel}#{idx_esp}")
+            try:
+                fd_f = os.open(arq_f, _FLAGS_ARQ_SEGURO)
+            except OSError as exc:
+                raise _ErroRemontagem("arquivo-fatia-ausente", f"{caminho_rel}#{idx_esp}") from exc
             lidos_f = 0
-            with arq_f.open("rb") as fh:
+            try:
+                if not stat.S_ISREG(os.fstat(fd_f).st_mode):
+                    raise _ErroRemontagem("arquivo-fatia-ausente", f"{caminho_rel}#{idx_esp}")
                 while True:
-                    bloco = fh.read(_CHUNK_LEITURA)
+                    bloco = os.read(fd_f, _CHUNK_LEITURA)
                     if not bloco:
                         break
                     out.write(bloco)
                     hasher.update(bloco)
                     lidos_f += len(bloco)
+            finally:
+                os.close(fd_f)
             if lidos_f != int(desc["tamanho"]):
                 raise _ErroRemontagem("tamanho-fatia-divergente", f"{caminho_rel}#{idx_esp}")
             offset_esp += lidos_f
@@ -961,6 +998,47 @@ def _remontar_um_arquivo_fatiado(
         )
 
 
+def _incorporar_parte_no_conjunto(acum: _AcumuladorConjunto, pdir: Path) -> None:
+    acum.partes_nomes.append(pdir.name)
+    try:
+        fd_m = os.open(pdir / "MANIFESTO.jsonl", _FLAGS_ARQ_SEGURO)
+    except FileNotFoundError:
+        fd_m = -1
+    if fd_m >= 0:
+        try:
+            if stat.S_ISREG(os.fstat(fd_m).st_mode):
+                if acum.manifesto_fh is None:
+                    acum.manifesto_fh = (acum.tmp_conj / "MANIFESTO.jsonl").open("w", encoding="utf-8")
+                with os.fdopen(fd_m, "r", encoding="utf-8", closefd=False) as fh_m:
+                    for ln in fh_m:
+                        acum.manifesto_fh.write(ln)
+        finally:
+            os.close(fd_m)
+
+    for sub in ("bruto", "derivado", "bancada"):
+        acum.arqs_inteiros += _copiar_subarvore_parte(pdir, sub, acum.tmp_conj, acum.vistos_inteiros)
+
+    try:
+        fd_f = os.open(pdir / "fatias.json", _FLAGS_ARQ_SEGURO)
+    except FileNotFoundError:
+        return
+    try:
+        if not stat.S_ISREG(os.fstat(fd_f).st_mode):
+            return
+        with os.fdopen(fd_f, "r", encoding="utf-8", closefd=False) as fh_f:
+            lista = json.loads(fh_f.read())
+    except ValueError as exc:
+        raise _ErroRemontagem("fatias-json-invalido", pdir.name) from exc
+    finally:
+        os.close(fd_f)
+    if not isinstance(lista, list):
+        raise _ErroRemontagem("fatias-json-invalido", pdir.name)
+    for desc in lista:
+        if not isinstance(desc, dict) or not isinstance(desc.get("caminho_rel"), str):
+            raise _ErroRemontagem("fatias-json-invalido", pdir.name)
+        acum.fatias_por_caminho.setdefault(desc["caminho_rel"], []).append((pdir, desc))
+
+
 def _remontar_conjunto(
     trab_dir: Path,
     trabalho: str,
@@ -971,51 +1049,32 @@ def _remontar_conjunto(
     destino = trab_dir / f"conjunto_{conjunto_id}"
     tmp_conj = Path(tempfile.mkdtemp(prefix=f".tmp_conjunto_{conjunto_id}_", dir=str(trab_dir)))
     os.chmod(tmp_conj, 0o700)
+    acum = _AcumuladorConjunto(tmp_conj=tmp_conj)
     try:
-        vistos_inteiros: set[str] = set()
-        fatias_por_caminho: dict[str, list[tuple[Path, dict[str, Any]]]] = {}
-        manifesto_fh: Any = None
-        arqs_inteiros = 0
-        partes_nomes: list[str] = []
-
         try:
             for num in range(1, total_partes + 1):
-                pdir = partes_dirs[num]
-                partes_nomes.append(pdir.name)
-                arq_m = pdir / "MANIFESTO.jsonl"
-                if arq_m.is_file() and not arq_m.is_symlink():
-                    if manifesto_fh is None:
-                        manifesto_fh = (tmp_conj / "MANIFESTO.jsonl").open("w", encoding="utf-8")
-                    with arq_m.open("r", encoding="utf-8") as fh_m:
-                        for ln in fh_m:
-                            manifesto_fh.write(ln)
-                for sub in ("bruto", "derivado", "bancada"):
-                    arqs_inteiros += _copiar_subarvore_parte(pdir, sub, tmp_conj, vistos_inteiros)
-                arq_fatias = pdir / "fatias.json"
-                if arq_fatias.is_file() and not arq_fatias.is_symlink():
-                    lista = json.loads(arq_fatias.read_text(encoding="utf-8"))
-                    if not isinstance(lista, list):
-                        raise _ErroRemontagem("fatias-json-invalido", pdir.name)
-                    for desc in lista:
-                        if not isinstance(desc, dict) or not isinstance(desc.get("caminho_rel"), str):
-                            raise _ErroRemontagem("fatias-json-invalido", pdir.name)
-                        fatias_por_caminho.setdefault(desc["caminho_rel"], []).append((pdir, desc))
+                _incorporar_parte_no_conjunto(acum, partes_dirs[num])
         finally:
-            if manifesto_fh is not None:
-                manifesto_fh.close()
+            if acum.manifesto_fh is not None:
+                acum.manifesto_fh.close()
                 os.chmod(tmp_conj / "MANIFESTO.jsonl", 0o600)
 
-        for caminho_rel in sorted(fatias_por_caminho):
-            _remontar_um_arquivo_fatiado(tmp_conj, caminho_rel, fatias_por_caminho[caminho_rel], vistos_inteiros)
+        for caminho_rel in sorted(acum.fatias_por_caminho):
+            _remontar_um_arquivo_fatiado(
+                tmp_conj,
+                caminho_rel,
+                acum.fatias_por_caminho[caminho_rel],
+                acum.vistos_inteiros,
+            )
 
         montado_em = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         meta_conj = {
             "conjunto_id": conjunto_id,
             "trabalho": trabalho,
             "total_partes": total_partes,
-            "partes": partes_nomes,
-            "arquivos_inteiros": arqs_inteiros,
-            "arquivos_fatiados": len(fatias_por_caminho),
+            "partes": acum.partes_nomes,
+            "arquivos_inteiros": acum.arqs_inteiros,
+            "arquivos_fatiados": len(acum.fatias_por_caminho),
             "montado_em": montado_em,
         }
         arq_meta = tmp_conj / "conjunto.json"
