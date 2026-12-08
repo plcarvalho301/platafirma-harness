@@ -92,42 +92,7 @@ services:
       casca-rastreador:
         aliases: [casca-borda-rastreador]
 
-  # A borda da casca do site da casa. A MESMA imagem, terceira instancia:
-  # atende so as tres leituras da casca, com a origem do site (a tela `casa` da declaracao) e a lista de telas.
-  # Instancia propria pela mesma razao da do rastreador: a lista de origens e da borda inteira (R31), e o site
-  # nao deve herdar a escrita de outra origem. Sem porta publicada: so o gate do site (platafirma-core, story do
-  # portao #3902) a alcanca, pela rede de encontro abaixo. Sem credencial nova: o client do gate do site entra em
-  # PF_FACE_CLIENTS da porta junto com o gate, na story do core; sem ele a porta nega a fonte face e a casca
-  # do site segue sem tema, sem menu e sem contagem.
-  borda-casca-site:
-    build: .
-    image: platafirma/harness-borda:${PF_RELEASE_SHA:-local}
-    pull_policy: never
-    restart: unless-stopped
-    environment:
-      BORDA_ORIGENS: ${BORDA_CASCA_SITE_ORIGENS:-}
-      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes/current/telas.json}
-      BORDA_TELAS_ATENDE: casa
-      BORDA_PORTA_URL: ${BORDA_PORTA_URL:-https://ops.platafirma.org/mcp}
-      BORDA_CABECALHO_TOKEN: x-forwarded-access-token
-      BORDA_LOGIN_MAX_S: "0"
-      BORDA_TEMA_FUNDAMENTO: ${BORDA_TEMA_FUNDAMENTO:-escolha do tema na casca da tela}
-      BORDA_REGISTRO: *registro_da_porta
-      BORDA_FACES_ATENDE: casca
-    volumes:
-      - ${PF_RELEASE_RAIZ:-/opt/platafirma}:${PF_RELEASE_RAIZ:-/opt/platafirma}:ro
-    networks:
-      default: {}
-      casca-site:
-        aliases: [casca-borda-site]
-
 networks:
-  # Rede de ENCONTRO com o gate do site da casa (platafirma-core, story do portao #3902): declarada aqui e la com
-  # o MESMO `name:` e em nenhum dos dois como `external`, como as outras. `internal`: so o gate e esta borda.
-  casca-site:
-    name: pf-borda-casca-site
-    internal: true
-
   # Rede de ENCONTRO com o gate do rastreador (platafirma-core): declarada aqui e la com o MESMO
   # `name:` e em nenhum dos dois como `external`, como as outras. `internal`: so o gate e esta borda.
   casca-rastreador:
