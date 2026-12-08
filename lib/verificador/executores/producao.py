@@ -767,15 +767,17 @@ def _casar_conteiner_do_servico(
     st, nome = normalizar_chave_servico(ficha_svc.chave)
     nome_decl = _primeiro_str(ficha_svc.dados, "conteiner")
     candidatos = [c for c in conteineres_stack if isinstance(c, Mapping)]
-    for c in candidatos:
-        c_nome = str(c.get("nome") or "")
-        c_svc = str(c.get("servico_compose") or "")
-        if nome_decl and c_nome == nome_decl:
-            return dict(c)
-        if c_nome in (nome, f"{st}-{nome}") or c_svc == nome:
-            return dict(c)
-        if c_nome.startswith((f"{st}-{nome}-", f"{nome}-")):
-            return dict(c)
+    nomes_exatos = (nome, f"{st}-{nome}")
+    prefixos = (f"{st}-{nome}-", f"{nome}-")
+    criterios = (
+        lambda c: bool(nome_decl) and str(c.get("nome") or "") == nome_decl,
+        lambda c: str(c.get("nome") or "") in nomes_exatos or str(c.get("servico_compose") or "") == nome,
+        lambda c: str(c.get("nome") or "").startswith(prefixos),
+    )
+    for casa in criterios:
+        for c in candidatos:
+            if casa(c):
+                return dict(c)
     return None
 
 
