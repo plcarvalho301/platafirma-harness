@@ -69,6 +69,7 @@ _CLASSES_COMPOSTAS = (
     "cadeirinha",
     "persona",
     "modelo",
+    "instrucao",
     "vista-de-canal",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
@@ -1206,7 +1207,13 @@ def _compilar_delegacoes_composto(
     return {
         "delegacoes": {
             "arquivo": "delegacoes",
-            "ficha": ["classe:delegacao", "classe:perfil", "classe:cadeirinha", "classe:modelo"],
+            "ficha": [
+                "classe:delegacao",
+                "classe:perfil",
+                "classe:cadeirinha",
+                "classe:modelo",
+                "classe:instrucao",
+            ],
             "digest": res.digest,
         }
     }

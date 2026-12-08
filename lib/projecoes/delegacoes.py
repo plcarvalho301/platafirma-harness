@@ -1,7 +1,7 @@
 """Compilação da projeção imutável de delegações e fronteiras duras (story #4830).
 
 Cruza em passada única as fichas da Olaria (`delegacao`, `perfil`, `cadeirinha`,
-`persona`, `modelo`, `verbo`, `substrato`) com as configurações operacionais em
+`persona`, `modelo`, `verbo`, `substrato`, `instrucao`) com as configurações operacionais em
 `registro/delegacoes/fontes/*.yaml` validadas por esquema JSON estrito, aplica
 exclusivamente as fronteiras duras de `2026.4777.r8` e materializa em
 `projecoes/<digest>/delegacoes/` um `<slug>.yaml` por delegação ativa e um
@@ -136,6 +136,7 @@ class _InsumosDelegacao:
     modelo_por_cadeirinha: Mapping[str, tuple[str, ...]]
     verbos_fichario: Mapping[str, Mapping[str, Any]]
     substratos: Mapping[str, Mapping[str, Any]]
+    instrucoes: Mapping[str, Mapping[str, Any]]
     fornada: str
     revisao: str
     compilado_em: str
@@ -933,6 +934,55 @@ def _validar_superficie_e_fronteiras(
     }, erros
 
 
+def _validar_pre_voo_instrucao(ctx: _CtxDelegacao) -> list[ErroDelegacaoItem]:
+    pre_voo = ctx.fonte.get("pre_voo") if isinstance(ctx.fonte.get("pre_voo"), Mapping) else {}
+    instrucao = str(pre_voo.get("instrucao") or "").strip()
+    if not instrucao:
+        return []
+
+    erros: list[ErroDelegacaoItem] = []
+    inst_slug = instrucao.removeprefix("instrucao:") if instrucao.startswith("instrucao:") else ""
+    ficha_inst = ctx.insumos.instrucoes.get(inst_slug) if inst_slug else None
+    if ficha_inst is None:
+        erros.append(
+            ErroDelegacaoItem(
+                ctx.slug,
+                "pre_voo/instrucao",
+                "2026.4777.r2",
+                f"{instrucao} ausente na Olaria",
+            )
+        )
+    else:
+        forma = _dado_escalar(ficha_inst, "forma")
+        if forma != "injetada":
+            erros.append(
+                ErroDelegacaoItem(
+                    ctx.slug,
+                    "pre_voo/instrucao",
+                    "2026.4777.r2",
+                    f"{instrucao} exige forma 'injetada' (encontrada: {forma or 'ausente'!r})",
+                )
+            )
+
+    skills = [str(s).strip() for s in (pre_voo.get("skills") or ()) if str(s).strip()]
+    pecas = [str(p).strip() for p in (pre_voo.get("pecas") or ()) if str(p).strip()]
+    if skills or pecas:
+        conflitos: list[str] = []
+        if skills:
+            conflitos.append(f"skills={skills}")
+        if pecas:
+            conflitos.append(f"pecas={pecas}")
+        erros.append(
+            ErroDelegacaoItem(
+                ctx.slug,
+                "pre_voo/instrucao",
+                "2026.4777.r2",
+                f"pre_voo.instrucao não pode ser combinada com {', '.join(conflitos)}",
+            )
+        )
+    return erros
+
+
 def _compilar_uma_delegacao(
     slug: str,
     ficha_del: Mapping[str, Any],
@@ -959,7 +1009,8 @@ def _compilar_uma_delegacao(
     ctx = _CtxDelegacao(slug, perfil_slug, ficha_del, fonte, insumos)
     ator_res, err_ator = _resolver_ator_e_modelo(ctx)
     superficie, err_sup = _validar_superficie_e_fronteiras(ctx, ficha_perfil)
-    erros = [*err_ator, *err_sup]
+    err_inst = _validar_pre_voo_instrucao(ctx)
+    erros = [*err_ator, *err_sup, *err_inst]
     if erros or ator_res is None:
         return None, erros
 
@@ -1208,6 +1259,7 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         modelo_por_cadeirinha=_indexar_modelos_por_cadeirinha(modelos),
         verbos_fichario=_indexar("verbo", pedido.por_classe.get("verbo", ())),
         substratos=_indexar("substrato", pedido.por_classe.get("substrato", ())),
+        instrucoes=_indexar("instrucao", pedido.por_classe.get("instrucao", ())),
         fornada=pedido.fornada,
         revisao=pedido.revisao,
         compilado_em=pedido.compilado_em,
