@@ -6,9 +6,9 @@ importado por `bin/_release/conferir/conferir.py` para `release conferir fossil`
 
 Regra de layout declarado:
   - Raiz de PF_RELEASE_RAIZ (/opt/platafirma):
-      current/, venv/, terceiros/ e as famílias declaradas em registro/familias.json.
+      current/, venv/, terceiros/, projecoes/, ferramentas/ e as famílias declaradas em registro/familias.json.
   - current/:
-      <curto> de cada família declarada, politica-acesso e venv/.
+      <curto> de cada família declarada, politica-acesso, venv/ e ferramentas/.
   - current/venv/:
       chaves declaradas em registro/venvs.json.
   - <família>/:
@@ -355,7 +355,7 @@ def diagnosticar_fosseis(
     # 1. Atalhos órfãos/quebrados em current/ e current/venv/
     cur_dir = raiz / "current"
     curtos_decl = {f.removeprefix("platafirma-") for f in fams_decl}
-    permitidos_cur = curtos_decl | {"politica-acesso", "venv"}
+    permitidos_cur = curtos_decl | {"politica-acesso", "venv", "ferramentas"}
     if cur_dir.is_dir():
         for ent in sorted(cur_dir.iterdir(), key=lambda p: p.name):
             nome = ent.name
@@ -401,7 +401,7 @@ def diagnosticar_fosseis(
                 venvs_protegidos.add(_normalizar(ent))
 
     # 2. Raiz de PF_RELEASE_RAIZ
-    permitidos_raiz = {"current", "venv", "terceiros", "projecoes"} | fams_decl
+    permitidos_raiz = {"current", "venv", "terceiros", "projecoes", "ferramentas"} | fams_decl
     if raiz.is_dir():
         for ent in sorted(raiz.iterdir(), key=lambda p: p.name):
             if ent.name in permitidos_raiz:
