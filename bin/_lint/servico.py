@@ -48,6 +48,7 @@ from verificador.tipos import MarcaCatraca
 
 from . import codigo as _codigo
 from . import front as _front
+from . import regua_front as _regua_front
 from .acervo import ErroAcervo, medir_acervo
 from .alcance import cadeia_de_alcance, politica_dir_padrao, verificar_alcance
 from .arranque import verificar_arranque
@@ -105,6 +106,7 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "cobertura": "esteira",
     "conferir-diagramas": "diagrama",
     "front": "front",
+    "regua-de-front": "regua-de-front",
     "fossil": "fossil",
     "checklist-fossil": "fossil",
     "repo": "repo",
@@ -521,6 +523,10 @@ class _LeitorGitReal:
         self._raiz = raiz
         self._git_dir = self._resolver_git_dir(raiz)
 
+    @property
+    def git_dir(self) -> Path | None:
+        return self._git_dir
+
     @staticmethod
     def _resolver_git_dir(raiz: Path) -> Path | None:
         if (raiz / ".git").exists():
@@ -905,6 +911,40 @@ class _LeitorFicharioReal:
                     continue
                 saida.append(ficha)
             return saida
+
+        return self._rodar_no_retrato(_listar)
+
+    def vistas_de_canal(self) -> dict[str, list[str]]:
+        """Mapa `{slug_da_vista: [atos...]}` lido das fichas `vista-de-canal` na Olaria."""
+        sql = """
+            SELECT f.chave_humana AS chave
+              FROM casa.ficha f
+              JOIN casa.shape c ON c.uuid = f.classe
+             WHERE c.slug = 'vista-de-canal'
+             ORDER BY f.chave_humana
+        """
+
+        def _listar(retrato: Any) -> dict[str, list[str]]:
+            vistas: dict[str, list[str]] = {}
+            for ln in retrato.consultar(sql):
+                chave = str(ln.get("chave") or "").strip()
+                if not chave:
+                    continue
+                f = _ficha_da_chave(retrato, chave)
+                if f is None:
+                    continue
+                det = retrato.consultar(_SQL_FICHA_INTEIRA, f.uuid)
+                if not det or not isinstance(det[0].get("ficha"), Mapping):
+                    continue
+                ficha = det[0]["ficha"]
+                slug = chave.split(":", 1)[1].strip() if ":" in chave else chave
+                dados = ficha.get("dados")
+                atos_raw = dados.get("atos") if isinstance(dados, Mapping) else None
+                if isinstance(atos_raw, list):
+                    vistas[slug] = [str(a).strip() for a in atos_raw if str(a).strip()]
+                else:
+                    vistas[slug] = []
+            return vistas
 
         return self._rodar_no_retrato(_listar)
 
@@ -1527,11 +1567,78 @@ _ADAPTADORES = {
     "testes": _adaptar_testes,
 }
 
+
+def _eh_alvo_platafirma_ui(alvo: AlvoLint) -> bool:
+    familia = (alvo.familia or "").strip()
+    chave = (alvo.chave or "").strip()
+    return familia == _regua_front.REPOSITORIO_UI or chave in (
+        _regua_front.REPOSITORIO_UI,
+        f"repositorio:{_regua_front.REPOSITORIO_UI}",
+    )
+
+
+def _carregar_vistas_para_regua(ctx_rodada: _ContextoRodada) -> dict[str, list[str]] | None:
+    fichario = ctx_rodada.fichario if ctx_rodada.fichario is not None else _LeitorFicharioReal()
+    leitor_vistas = getattr(fichario, "vistas_de_canal", None)
+    if not callable(leitor_vistas):
+        return None
+    brutas = leitor_vistas()
+    if not isinstance(brutas, Mapping):
+        return None
+    return {str(k): [str(a) for a in v] for k, v in brutas.items()}
+
+
+def _adaptar_regua_front(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> _ResultadoDetector:
+    versao = _versao_regua_lista(regua)
+    if not _eh_alvo_platafirma_ui(alvo):
+        return _ResultadoDetector(apontamentos=[], versao_regua=versao)
+    if not regua.lista:
+        raise ErroServicoLint(
+            1,
+            "regua-inexistente",
+            f"régua '{regua.chave_canonica}' não encontrada no acervo",
+        )
+
+    sha_base: str | None = None
+    git_dir: Path | None = None
+    if alvo.sha and alvo.sha_main and alvo.sha != alvo.sha_main:
+        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+        sha_base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
+        git_dir = getattr(git, "git_dir", None)
+    elif alvo.sha_main and alvo.sha != alvo.sha_main:
+        sha_base = alvo.sha_main
+
+    vistas = _carregar_vistas_para_regua(ctx_rodada)
+    opcoes = _regua_front.OpcoesReguaFront(
+        sha_base=sha_base,
+        sha_alvo=alvo.sha or None,
+        git_dir=git_dir,
+        vistas=vistas,
+        curas=_regua_front.curas_do_gabarito(regua.lista),
+    )
+    apontamentos, nao_julgados, inconclusivo = _regua_front.verificar_regua_front(
+        raiz,
+        opcoes=opcoes,
+    )
+    return _ResultadoDetector(
+        apontamentos=apontamentos,
+        versao_regua=versao,
+        nao_julgados=nao_julgados,
+        inconclusivo=inconclusivo,
+    )
+
+
 _ADAPTADORES_CTX = {
     "esteira": _adaptar_esteira,
     "diagrama": _adaptar_diagrama,
     "codigo": _adaptar_codigo,
     "commit": _adaptar_commit,
+    "regua-de-front": _adaptar_regua_front,
 }
 
 

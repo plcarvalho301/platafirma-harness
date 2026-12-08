@@ -45,6 +45,7 @@ instrucoes:
           - gabarito:admissao
           - gabarito:antipadroes-de-codigo
           - gabarito:conferir-diagramas
+          - gabarito:regua-de-front
         args:
           - "repositorio:{repositorio}"
           - "{ler-ramo.sha}"
