@@ -1472,6 +1472,169 @@ ler_etapa_pendente() {  # $1=repo $2=sha ; preenche ETAPA_PENDENTE e ETAPA_ATUAL
   return 0
 }
 
+# ---- passo pós-promoção: regenerar e promover platafirma-posto (#4861) ----
+_posto_fontes_mudaram() {  # $1=repo $2=sha_anterior $3=sha_novo ; 0 se alguma fonte do posto mudou
+  local repo="$1" sha_ant="${2:-}" sha_novo="$3"
+  if [ -z "$sha_ant" ] || [ "$sha_ant" = "$sha_novo" ]; then
+    return 0
+  fi
+  local esp diff_lista arq
+  esp="$(espelho_de "$repo")"
+  diff_lista="$("$GIT" --git-dir="$esp" diff --name-only "$sha_ant" "$sha_novo" 2>/dev/null)" || return 0
+  while IFS= read -r arq; do
+    [ -n "$arq" ] || continue
+    if [ "$repo" = "platafirma-harness" ]; then
+      case "$arq" in
+        skills/*|especialistas/*|registro/porta.yaml|bin/*) return 0 ;;
+      esac
+    elif [ "$repo" = "platafirma-casa" ]; then
+      case "$arq" in
+        instancias/instrucao/arranque.md|instancias/cultura/da-casa.md|instancias/persona/*|instancias/gabarito/*|instancias/gatilho/*|instancias/especialista/*|referencias/instancias/repositorio/platafirma-posto.md|referencias/instancias/integracao/*|referencias/instancias/exposicao/*) return 0 ;;
+      esac
+    fi
+  done <<< "$diff_lista"
+  return 1
+}
+
+_posto_resolver_python() {
+  local cand
+  for cand in \
+    "$ATALHOS/venv/posto-gerador/bin/python" \
+    "$ATALHOS/venv/vault-ontologia/bin/python" \
+    "$ATALHOS/venv/harness/bin/python" \
+    "$(command -v python3 2>/dev/null || true)"; do
+    if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" -c 'import yaml' >/dev/null 2>&1; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+_posto_gerar_e_empurrar() {  # $1=repo $2=sha_novo $3=url_posto $4=py_posto $5=arq_sha
+  local repo="$1" sha_novo="$2" url_posto="$3" py_posto="$4" arq_sha="$5"
+  local lock_posto="$PONTOS/platafirma-posto/.promocao.lock"
+  mkdir -p "$PONTOS/platafirma-posto"
+  exec 9>>"$lock_posto"
+  if ! flock -x -w "${PF_PROMOCAO_ESPERA:-900}" 9; then
+    printf 'posto:     ERRO — lock exclusivo de platafirma-posto ocupado; repita a promoção para retomar\n' >&2
+    exec 9>&- || true
+    return 3
+  fi
+  local tmp_dir out_gerar out_conf status_posto novo_sha rc_cmd=0
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/pf-posto-sync.XXXXXX")"
+  _posto_limpar() {
+    rm -rf "$tmp_dir" 2>/dev/null || true
+    exec 9>&- || true
+  }
+  if ! out_gerar="$(GIT_TERMINAL_PROMPT=0 "$GIT" clone -q --branch main --single-branch "$url_posto" "$tmp_dir" 2>&1)"; then
+    printf 'posto:     ERRO — clone de platafirma-posto falhou (%s); repita a promoção para retomar\n' \
+      "$(printf '%s\n' "$out_gerar" | tail -n 3 | tr '\n' ' ')" >&2
+    _posto_limpar
+    return 3
+  fi
+  out_gerar="$(cd "$tmp_dir" && PYTHONDONTWRITEBYTECODE=1 PF_PROJECOES_DIR="$PROJECOES_DIR" PLATAFIRMA_RELEASE="$ATALHOS" \
+    "$py_posto" -m gerador gerar --sem-idp --casa "$ATALHOS/casa" --harness "$ATALHOS/harness" \
+    --posto "$tmp_dir" --destino "$tmp_dir" 2>&1)" || rc_cmd=$?
+  if [ "$rc_cmd" -ne 0 ]; then
+    printf 'posto:     ERRO — regeneração do posto falhou: %s\n' \
+      "$(printf '%s\n' "$out_gerar" | tr '\n' ' ')" >&2
+    _posto_limpar
+    return 4
+  fi
+  rc_cmd=0
+  out_conf="$(cd "$tmp_dir" && PYTHONDONTWRITEBYTECODE=1 PF_PROJECOES_DIR="$PROJECOES_DIR" PLATAFIRMA_RELEASE="$ATALHOS" \
+    "$py_posto" -m gerador conferir --casa "$ATALHOS/casa" --harness "$ATALHOS/harness" \
+    --posto "$tmp_dir" --destino "$tmp_dir" 2>&1)" || rc_cmd=$?
+  if [ "$rc_cmd" -ne 0 ]; then
+    printf 'posto:     ERRO — conferência do posto falhou: %s\n' \
+      "$(printf '%s\n' "$out_conf" | tr '\n' ' ')" >&2
+    _posto_limpar
+    return 4
+  fi
+  status_posto="$("$GIT" -C "$tmp_dir" status --porcelain)"
+  if [ -z "$status_posto" ]; then
+    printf 'posto:     inalterado (árvore gerada idêntica à main de platafirma-posto)\n'
+    _posto_limpar
+    return 0
+  fi
+  local git_nome git_email
+  git_nome="$("$GIT" -C "$tmp_dir" config user.name 2>/dev/null || true)"
+  git_email="$("$GIT" -C "$tmp_dir" config user.email 2>/dev/null || true)"
+  "$GIT" -C "$tmp_dir" add -A >/dev/null 2>&1 || { _posto_limpar; return 4; }
+  "$GIT" -C "$tmp_dir" \
+    -c "user.name=${git_nome:-PlataFirma Bot}" \
+    -c "user.email=${git_email:-bot@platafirma.org}" \
+    commit -q -m "posto: regenerar após promoção de $repo ${sha_novo:0:7}" || {
+      printf 'posto:     ERRO — falha ao commitar regeneração em platafirma-posto\n' >&2
+      _posto_limpar
+      return 4
+    }
+  novo_sha="$("$GIT" -C "$tmp_dir" rev-parse HEAD)"
+  if ! out_gerar="$(GIT_TERMINAL_PROMPT=0 "$GIT" -C "$tmp_dir" push --no-verify origin main 2>&1)"; then
+    printf 'posto:     ERRO — push de platafirma-posto falhou (%s); repita a promoção para retomar\n' \
+      "$(printf '%s\n' "$out_gerar" | tail -n 3 | tr '\n' ' ')" >&2
+    _posto_limpar
+    return 3
+  fi
+  printf '%s\n' "$novo_sha" > "$arq_sha"
+  _posto_limpar
+  return 0
+}
+
+sincronizar_posto_pos_promocao() {  # $1=repo $2=sha_anterior $3=sha_novo
+  local repo="$1" sha_ant="${2:-}" sha_novo="$3"
+  case "$repo" in
+    platafirma-harness|platafirma-casa) ;;
+    *) return 0 ;;
+  esac
+  if [ "${PF_RELEASE_POSTO:-1}" = "0" ]; then
+    printf 'posto:     passo desligado (PF_RELEASE_POSTO=0)\n'
+    return 0
+  fi
+  if ! _posto_fontes_mudaram "$repo" "$sha_ant" "$sha_novo"; then
+    printf 'posto:     inalterado (nenhuma fonte do posto mudou entre %s e %s)\n' \
+      "$(curto_ou "$sha_ant" '(nenhum)')" "${sha_novo:0:7}"
+    return 0
+  fi
+  local url_posto py_posto ops_bin arq_sha novo_sha="" rc_gen=0 rc_sub=0 sub_out=""
+  url_posto="$(url_da_familia "platafirma-posto" 2>/dev/null || true)"
+  if [ -z "$url_posto" ]; then
+    printf 'posto:     ERRO — família platafirma-posto ausente ou ilegível em %s; repita a promoção para retomar\n' "$FAMILIAS" >&2
+    return 3
+  fi
+  if ! py_posto="$(_posto_resolver_python)"; then
+    printf 'posto:     ERRO — interpretador Python com PyYAML ausente para o gerador do posto\n' >&2
+    return 4
+  fi
+  arq_sha="$(mktemp "${TMPDIR:-/tmp}/pf-posto-sha.XXXXXX")"
+  ( _posto_gerar_e_empurrar "$repo" "$sha_novo" "$url_posto" "$py_posto" "$arq_sha" ) 7>&- 8>&- 9>&- 10>&- || rc_gen=$?
+  if [ "$rc_gen" -ne 0 ]; then
+    rm -f "$arq_sha" 2>/dev/null || true
+    return "$rc_gen"
+  fi
+  novo_sha="$(tr -d '[:space:]' < "$arq_sha" 2>/dev/null || true)"
+  rm -f "$arq_sha" 2>/dev/null || true
+  [ -n "$novo_sha" ] || return 0
+
+  ops_bin="$AQUI/ops"
+  [ -x "$ops_bin" ] || ops_bin="$(achar_verbo ops)"
+  if [ -z "$ops_bin" ]; then
+    printf 'posto:     ERRO — verbo ops indisponível para promover platafirma-posto %s\n' "${novo_sha:0:7}" >&2
+    return 3
+  fi
+  sub_out="$( ( env -u PF_PROMOCAO_NA_FILA -u PF_EXPURGO_PRESERVAR \
+    PF_PIPELINE_PROMOCAO=0 PF_PROMOCAO_NO_PIPELINE=0 PF_RELEASE_POSTO=0 \
+    "$ops_bin" promover arvore-da-release "release:platafirma-posto:$novo_sha" ) 7>&- 8>&- 9>&- 10>&- 2>&1 )" || rc_sub=$?
+  if [ "$rc_sub" -ne 0 ]; then
+    printf 'posto:     ERRO — promoção de platafirma-posto %s falhou (exit %s): %s\n' \
+      "${novo_sha:0:7}" "$rc_sub" "$(printf '%s\n' "$sub_out" | tail -n 5 | tr '\n' ' ')" >&2
+    return "$rc_sub"
+  fi
+  printf 'posto:     regenerado e promovido platafirma-posto %s\n' "${novo_sha:0:7}"
+  return 0
+}
+
 # Identifica stacks de STACKS_PROMOVER que ficaram por subir após PROMOCAO PARCIAL
 # (registradas em $PONTOS/$repo/stacks_pendentes ou com $DEPLOY_PONTOS/<stack>.atual != $sha).
 apurar_stacks_pendentes() {  # $1=repo $2=sha
@@ -2832,10 +2995,10 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: )' "$PROMO_LOG" \
-      | grep -v 'NAO MEDIDA'; } || true
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: )' "$PROMO_LOG" \
+      | grep -v 'NAO MEDIDA' | grep -vE '^posto:[[:space:]]*ERRO'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
-  { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR' "$PROMO_LOG" \
+  { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR|^posto:[[:space:]]*ERRO' "$PROMO_LOG" \
       | grep -v '^release: /'; } >&2 || true
   printf 'log:       %s\n' "$PROMO_LOG"
   sha_final="$(grep -E '^[0-9a-f]{40}$' "$PROMO_LOG" | tail -n 1)" || sha_final=""
@@ -3162,6 +3325,11 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     sair_da_fila_de_troca
     if [ "$etapa_ret" = "stacks" ] || [ "$etapa_ret" = "conferencia" ]; then
       [ "${PROMOVER_SEM_EXPURGO:-0}" -eq 1 ] || expurgar_release "$repo"
+      etapa_ret="posto"
+      gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
+    fi
+    if [ "$etapa_ret" = "posto" ]; then
+      sincronizar_posto_pos_promocao "$repo" "$atual_ret" "$sha" || exit $?
       etapa_ret="fechamento"
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
@@ -3206,6 +3374,9 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     export PF_EXPURGO_PRESERVAR="$PROD_RAIZ/$repo/$atual"
   fi
   [ "${PROMOVER_SEM_EXPURGO:-0}" -eq 1 ] || expurgar_release "$repo"
+
+  gravar_etapa_pendente "$repo" "$sha" "$atual" "posto"
+  sincronizar_posto_pos_promocao "$repo" "$atual" "$sha" || exit $?
 
   gravar_etapa_pendente "$repo" "$sha" "$atual" "fechamento"
   printf 'no ar:     %s %s%s\n' "$repo" "${sha:0:7}" "${tag:+ ($tag)}"
@@ -3454,6 +3625,11 @@ cmd_promover() {
     sair_da_fila_de_troca
     if [ "$etapa_ret" = "stacks" ] || [ "$etapa_ret" = "conferencia" ]; then
       [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
+      etapa_ret="posto"
+      gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
+    fi
+    if [ "$etapa_ret" = "posto" ]; then
+      sincronizar_posto_pos_promocao "$repo" "$atual_ret" "$sha" || exit $?
       etapa_ret="fechamento"
       gravar_etapa_pendente "$repo" "$sha" "$atual_ret" "$etapa_ret"
     fi
@@ -3577,6 +3753,9 @@ cmd_promover() {
   fi
   # Story #4500: a conferência no ar saiu da sequência do promover (vira automação na #4513).
   [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
+
+  gravar_etapa_pendente "$repo" "$sha" "$atual" "posto"
+  sincronizar_posto_pos_promocao "$repo" "$atual" "$sha" || exit $?
 
   gravar_etapa_pendente "$repo" "$sha" "$atual" "fechamento"
   printf 'no ar:     %s %s%s\n' "$repo" "${sha:0:7}" "${tag:+ ($tag)}"

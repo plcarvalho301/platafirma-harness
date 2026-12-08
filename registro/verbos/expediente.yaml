@@ -50,6 +50,11 @@ esquema_entrada:
       opcional_em:
         - abrir
       descricao: indica se a conversa roda dentro de Project no claude.ai
+    escape_incidente:
+      tipo: string
+      opcional_em:
+        - abrir
+      descricao: justificativa explícita para abrir sessão em incidente no próprio posto mesmo com carimbo defasado
     observacoes:
       tipo: object
       opcional_em:
@@ -65,8 +70,8 @@ operacoes:
     exige_sessao: false
     resumo: abre sessão nova (alias chegar), grava estado da sessão (incluindo cópia do chapéu vestido) e devolve roteiro e pauta
     uso:
-      - "expediente abrir --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--sessao-id <uuid>] [--json]"
-      - "expediente chegar --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--sessao-id <uuid>] [--json]"
+      - "expediente abrir --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--escape-incidente <motivo>] [--sessao-id <uuid>] [--json]"
+      - "expediente chegar --cadeira <slug> --pergunta \"<txt>\" [--chapeu <slug>] [--carimbo <v>] [--tem-project] [--escape-incidente <motivo>] [--sessao-id <uuid>] [--json]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: slug ou nome alternativo da cadeira
@@ -78,6 +83,8 @@ operacoes:
         resumo: versão do posto ou do Project carregado na superfície
       - flag: "--tem-project"
         resumo: marca que a conversa roda dentro de Project no claude.ai
+      - flag: "--escape-incidente <motivo>"
+        resumo: justificativa explícita para abrir em incidente no próprio posto com carimbo defasado (registrada no log de operação)
       - flag: "--sessao-id <uuid>"
         resumo: sessão já aberta (quando ativa na lousa, recusa com sessao-ja-aberta)
       - flag: "--json"
@@ -142,6 +149,13 @@ codigos:
     diagnostico: "A cadeira {cadeira} não consta nas fichas de cadeira da casa."
     cura: "Informe um slug de cadeira declarado na casa em --cadeira."
     proximo: "busca listar cadeira"
+  - codigo: posto-dessincronizado
+    classe_saida: erro
+    atos: [abrir]
+    regra: "interface-de-verbo:expediente#guarda-de-carimbo"
+    diagnostico: "O posto local está dessincronizado (recebido {carimbo_recebido}; vigente {carimbo_vigente})."
+    cura: "Atualize o posto (git pull && ./sincroniza.sh) e reabra a sessão; em incidente no próprio posto, informe escape_incidente."
+    proximo: "expediente abrir --help"
   - codigo: observacoes-invalidas
     classe_saida: erro
     atos: [descansar]
