@@ -42,6 +42,57 @@ LISTAS_ORGANIZADORAS: dict[str, tuple[str, str]] = {
     "tipo_lastro": ("tesauro.tipo_lastro", "chave"),
     "candidata_raiz": ("tesauro.candidata_raiz", "raia, ordem"),
 }
+_CAMADAS_CANDIDATA_RAIZ = frozenset({"nucleo", "subnivel", "terciaria", "fora"})
+
+_SQL_TROCAR_CANDIDATA_RAIZ = """
+DO $$
+DECLARE
+    v_p jsonb;
+    v_id bigint;
+    v_camada text;
+    v_antes tesauro.candidata_raiz%ROWTYPE;
+    v_depois tesauro.candidata_raiz%ROWTYPE;
+    v_ver bigint;
+BEGIN
+    SELECT p INTO v_p FROM _pf_in LIMIT 1;
+    v_id := (v_p->>'id')::bigint;
+    v_camada := v_p->>'camada';
+
+    SELECT * INTO v_antes FROM tesauro.candidata_raiz WHERE id = v_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'PF_NAO_ENCONTRADO:candidata_raiz % não existe', v_id
+            USING ERRCODE = 'P0002';
+    END IF;
+
+    UPDATE tesauro.candidata_raiz
+       SET camada = v_camada,
+           nota = CASE WHEN v_p ? 'nota' THEN v_p->>'nota' ELSE nota END
+     WHERE id = v_id
+    RETURNING * INTO v_depois;
+
+    INSERT INTO tesauro.evento (sujeito, cadeira, ato, conceito, saiu_de_ativo, antes, depois)
+    VALUES (
+        v_p->>'sujeito',
+        v_p->>'cadeira',
+        'editar',
+        NULL,
+        false,
+        to_jsonb(v_antes),
+        to_jsonb(v_depois)
+    )
+    RETURNING versao_publicacao INTO v_ver;
+
+    INSERT INTO _pf_out (r) VALUES (jsonb_build_object(
+        'id', v_depois.id,
+        'nome', v_depois.nome,
+        'camada', v_depois.camada,
+        'versao_publicacao', v_ver,
+        'candidata_raiz', to_jsonb(v_depois)
+    ));
+END;
+$$;
+SELECT r::text FROM _pf_out LIMIT 1;
+"""
 
 _SQL_LER_CONCEITO = """
 WITH params AS (
@@ -1544,6 +1595,38 @@ def _escrever_verbete(args: Sequence[str], *, ensaio: bool, env: Mapping[str, st
     return _com_marca_ensaio(res, ensaio=ensaio)
 
 
+def _trocar_candidata_raiz(args: Sequence[str], *, ensaio: bool, env: Mapping[str, str] | None) -> dict[str, Any]:
+    onde = "acervo trocar tesauro candidata_raiz"
+    fl = analisar_args(args, flags_bool=frozenset({"--json"}), onde=onde)
+    autor = resolver_autor(fl, env=env, onde=onde)
+    if not fl.posicionais:
+        raise _recusar_forma(onde, "", "informe o id da candidata_raiz a alterar", onde)
+    bruto_id = fl.posicionais[0].strip()
+    if not bruto_id.isdigit() or int(bruto_id) <= 0:
+        raise _recusar_forma(onde, bruto_id, "id de candidata_raiz deve ser inteiro positivo", onde)
+    cand_id = int(bruto_id)
+    camada = _exigir_valor(fl, ("--camada",), "camada (nucleo|subnivel|terciaria|fora)", onde).lower()
+    if camada not in _CAMADAS_CANDIDATA_RAIZ:
+        validas = ", ".join(sorted(_CAMADAS_CANDIDATA_RAIZ))
+        raise _recusar_forma(onde, camada, f"camada inválida; use: {validas}", onde)
+    payload: dict[str, Any] = {
+        "sujeito": autor.sujeito,
+        "cadeira": autor.cadeira,
+        "id": cand_id,
+        "camada": camada,
+    }
+    if "--nota" in fl.valores:
+        payload["nota"] = fl.valores["--nota"].strip() or None
+    res = executar_json(
+        "acervo",
+        _SQL_TROCAR_CANDIDATA_RAIZ,
+        payload,
+        opcoes=OpcoesExecucao(escrita=True, ensaio=ensaio, onde=onde, recebido=str(cand_id)),
+        env=env,
+    )
+    return _com_marca_ensaio(res, ensaio=ensaio)
+
+
 def _normalizar_entidade(raw: str) -> str:
     mapa = {
         "conceitos": "conceito",
@@ -1554,6 +1637,9 @@ def _normalizar_entidade(raw: str) -> str:
         "evidencias": "evidencia",
         "listas": "lista",
         "mudanca": "mudancas",
+        "candidata-raiz": "candidata_raiz",
+        "candidatas_raiz": "candidata_raiz",
+        "candidatas-raiz": "candidata_raiz",
     }
     limpo = raw.strip().lower()
     return mapa.get(limpo, limpo)
@@ -1592,6 +1678,7 @@ _ESCRITAS: dict[tuple[str, str], _HandlerEscrita] = {
     ("apagar", "lastro"): lambda a, e, env: _mutar_lastro("retirar", a, ensaio=e, env=env),
     ("apagar", "evidencia"): lambda a, e, env: _mutar_evidencia("retirar", a, ensaio=e, env=env),
     ("trocar", "conceito"): lambda a, e, env: _trocar_conceito(a, ensaio=e, env=env),
+    ("trocar", "candidata_raiz"): lambda a, e, env: _trocar_candidata_raiz(a, ensaio=e, env=env),
     ("renomear", "conceito"): lambda a, e, env: _renomear_conceito(a, ensaio=e, env=env),
     ("escrever", "verbete"): lambda a, e, env: _escrever_verbete(a, ensaio=e, env=env),
 }
