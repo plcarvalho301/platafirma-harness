@@ -1,4 +1,4 @@
-"""Memória em processo por trabalho para a coleta isolada (2026.4473.r14-r17, r22).
+"""Memória em processo por trabalho para a coleta isolada (2026.4473.r14-r17, r22; #4849 t4).
 
 Liga chamadas do mesmo trabalho sem criar arquivo no modo padrão:
   - URLs canônicas já devolvidas pela metabusca (com página e posição);
@@ -214,6 +214,11 @@ class MemoriaTrabalhos:
         if linhas_manifesto is not None:
             reg.reabastecer_do_manifesto(linhas_manifesto)
         return reg
+
+    def esquecer(self, slug: str) -> bool:
+        """Remove o registro em cache de um trabalho descartado sob trava."""
+        with self._lock:
+            return self._itens.pop(slug, None) is not None
 
     def tamanho(self) -> int:
         with self._lock:

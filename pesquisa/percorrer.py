@@ -1,4 +1,4 @@
-"""Percurso em largura de um site sem API, com cortesia, segunda tentativa e grafo JSONL.
+"""Percurso em largura de um site sem API, com cortesia, checkpoint e grafo JSONL.
 
 Visita páginas por HTTP sob a guarda única de rede, esperando intervalo mínimo
 entre pedidos ao mesmo host sobre uma única conexão keep-alive por host,
@@ -6,8 +6,9 @@ consultando HEAD em links de arquivo (com leitura parcial GET de até 4 KiB
 quando HEAD falha), descobrindo URLs por sitemap (`.xml` e `.xml.gz`) e links
 internos, tentando segunda tentativa pelo navegador quando 403/503/queda barra
 página ou sitemap (dentro da cota por host), marcando quase-duplicatas no mesmo
-trabalho e gravando o grafo completo em `grafo.jsonl` (2026.4473.r4, r10, r11,
-r16, r17).
+trabalho, emitindo checkpoint serializável em JSON para retomada e parada
+cooperativa, e gravando o grafo completo em `grafo.jsonl` (2026.4473.r4, r10,
+r11, r16, r17; #4849 t4).
 """
 
 from __future__ import annotations
@@ -15,8 +16,11 @@ from __future__ import annotations
 import contextlib
 import heapq
 import json
+import os
 import re
 import sys
+import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -43,9 +47,21 @@ TIMEOUT_PERCURSO_S = 20.0
 # deixando folga para gravar grafo.jsonl e responder antes de o cliente desistir.
 PRAZO_TOTAL_PERCURSO_S = PRAZO_TOTAL_S
 
+VERSAO_CHECKPOINT = 1
+CHECKPOINT_CADA_PAGINAS = 5
+CHECKPOINT_CADA_SEGUNDOS = 5.0
+_PRIO_TUPLA_LEN = 6
+_ENTRADA_FILA_LEN = 4
+
 
 class _PrazoPercursoEsgotado(Exception):
     """Sinal interno para encerrar o percurso dentro do prazo total."""
+
+
+class _ParadaPercursoSolicitada(Exception):
+    """Sinal interno para parada cooperativa por cancelamento ou SIGTERM."""
+
+
 MAX_REDIRECIONAMENTOS = 10
 MAX_SITEMAPS = 8
 MAX_URLS_SITEMAP = 5_000
@@ -183,12 +199,14 @@ class _ControladorCortesia:
         *,
         registrar_conexao: RegistradorConexao | None = None,
         trabalho: str | None = None,
+        deve_parar: threading.Event | None = None,
     ) -> None:
         self.intervalo_s = intervalo_s
         self.dominios = dominios
         self.rede = rede
         self.registrar_conexao = registrar_conexao
         self.trabalho = trabalho
+        self.deve_parar = deve_parar
         self.clientes_host: dict[str, Any] = {}
         self.conexoes_criadas: dict[str, int] = {}
         self.ultimo_pedido: dict[str, float] = {}
@@ -206,6 +224,9 @@ class _ControladorCortesia:
             return
         self._prazo_fim = self._inicio_mono + float(prazo_total_s)
 
+    def parada_solicitada(self) -> bool:
+        return self.deve_parar is not None and self.deve_parar.is_set()
+
     def tempo_restante(self) -> float | None:
         if self._prazo_fim is None:
             return None
@@ -216,10 +237,21 @@ class _ControladorCortesia:
         return resta is not None and resta <= 0.0
 
     def exigir_prazo(self) -> float | None:
+        if self.parada_solicitada():
+            raise _ParadaPercursoSolicitada()
         resta = self.tempo_restante()
         if resta is not None and resta <= 0.0:
             raise _PrazoPercursoEsgotado()
         return resta
+
+    def _dormir_cooperativo(self, segundos: float) -> None:
+        if self.deve_parar is not None and self.rede.dormir is time.sleep:
+            if self.deve_parar.wait(segundos):
+                raise _ParadaPercursoSolicitada()
+            return
+        self.rede.dormir(segundos)
+        if self.parada_solicitada():
+            raise _ParadaPercursoSolicitada()
 
     def _timeout_pedido(self) -> Any:
         import httpx
@@ -295,7 +327,7 @@ class _ControladorCortesia:
             if resta_prazo is not None and restante >= resta_prazo:
                 raise _PrazoPercursoEsgotado()
             self.esperas.append({"host": host, "segundos": round(restante, 4)})
-            self.rede.dormir(restante)
+            self._dormir_cooperativo(restante)
 
     def _ler_stream_http(
         self, r: Any, metodo: str, url: str, max_bytes: int | None
@@ -304,6 +336,8 @@ class _ControladorCortesia:
         corpo = bytearray()
         if metodo != "HEAD" and r.status_code not in _CODIGOS_REDIRECT:
             for pedaco in r.iter_bytes():
+                if self.parada_solicitada():
+                    raise _ParadaPercursoSolicitada()
                 if self.prazo_esgotado():
                     raise _PrazoPercursoEsgotado()
                 corpo.extend(pedaco)
@@ -358,6 +392,8 @@ class _ControladorCortesia:
         except UrlRecusada as rec:
             raise FalhaFonte(f"guarda-de-rede:{rec.causa}") from rec
         except httpx.HTTPError as exc:
+            if self.parada_solicitada():
+                raise _ParadaPercursoSolicitada() from None
             if isinstance(exc, httpx.TimeoutException) and self.prazo_esgotado():
                 raise _PrazoPercursoEsgotado() from None
             raise FalhaFonte(f"rede:{type(exc).__name__}", detalhe=str(exc)[:200]) from exc
@@ -453,7 +489,7 @@ class _ControladorCortesia:
             if resta_prazo is not None and espera >= resta_prazo:
                 raise _PrazoPercursoEsgotado()
             self.esperas.append({"host": host, "segundos": round(espera, 4), "retry_after": True})
-            self.rede.dormir(espera)
+            self._dormir_cooperativo(espera)
         return True
 
     def renderizar_segunda_tentativa(self, url: str) -> tuple[dict[str, Any] | None, str]:
@@ -519,6 +555,8 @@ class _EstadoGrafo:
     bateu_teto: bool = False
     bateu_profundidade: bool = False
     bateu_prazo: bool = False
+    bateu_parada: bool = False
+    sitemaps_descobertos: bool = False
 
     def escopo_fora(self, url: str) -> int:
         return 0 if (self.prefixo_semente and url.startswith(self.prefixo_semente)) else 1
@@ -580,6 +618,198 @@ class _ContextoPercurso:
     trab: M.Trabalho
     cortesia: _ControladorCortesia
     est: _EstadoGrafo
+    semente: str = ""
+    ao_progredir: Callable[[dict[str, Any], dict[str, Any]], None] | None = None
+    ultima_emissao_paginas: int = 0
+    ultima_emissao_mono: float = 0.0
+
+
+def _eh_inteiro(valor: Any) -> bool:
+    return isinstance(valor, int) and not isinstance(valor, bool)
+
+
+def _validar_prio_tupla(bruto: Any) -> _PrioFila:
+    if not isinstance(bruto, list) or len(bruto) != _PRIO_TUPLA_LEN or not all(_eh_inteiro(v) for v in bruto):
+        raise FalhaFonte("checkpoint-invalido", detalhe="prioridade de fila malformada")
+    return (bruto[0], bruto[1], bruto[2], bruto[3], bruto[4], bruto[5])
+
+
+def _validar_lista_str(dados: dict[str, Any], campo: str) -> list[str]:
+    val = dados.get(campo)
+    if not isinstance(val, list) or not all(isinstance(item, str) for item in val):
+        raise FalhaFonte("checkpoint-invalido", detalhe=f"campo {campo} inválido")
+    return list(val)
+
+
+def _validar_dict_str_str(dados: dict[str, Any], campo: str) -> dict[str, str]:
+    val = dados.get(campo)
+    if not isinstance(val, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in val.items()):
+        raise FalhaFonte("checkpoint-invalido", detalhe=f"campo {campo} inválido")
+    return dict(val)
+
+
+def _validar_dict_str_int(dados: dict[str, Any], campo: str) -> dict[str, int]:
+    val = dados.get(campo)
+    if not isinstance(val, dict) or not all(isinstance(k, str) and _eh_inteiro(v) for k, v in val.items()):
+        raise FalhaFonte("checkpoint-invalido", detalhe=f"campo {campo} inválido")
+    return dict(val)
+
+
+def _validar_lista_dict(dados: dict[str, Any], campo: str) -> list[dict[str, Any]]:
+    val = dados.get(campo)
+    if not isinstance(val, list) or not all(isinstance(item, dict) for item in val):
+        raise FalhaFonte("checkpoint-invalido", detalhe=f"campo {campo} inválido")
+    return [dict(item) for item in val]
+
+
+def _validar_fila_checkpoint(bruto: Any) -> list[tuple[int, _PrioFila, int, str]]:
+    if not isinstance(bruto, list):
+        raise FalhaFonte("checkpoint-invalido", detalhe="fila ausente ou inválida")
+    fila: list[tuple[int, _PrioFila, int, str]] = []
+    for item in bruto:
+        if not isinstance(item, list) or len(item) != _ENTRADA_FILA_LEN:
+            raise FalhaFonte("checkpoint-invalido", detalhe="entrada de fila malformada")
+        origem, prio_bruta, seq, url = item
+        if not _eh_inteiro(origem) or not _eh_inteiro(seq) or not isinstance(url, str) or not url:
+            raise FalhaFonte("checkpoint-invalido", detalhe="tipos inválidos na fila")
+        fila.append((origem, _validar_prio_tupla(prio_bruta), seq, url))
+    heapq.heapify(fila)
+    return fila
+
+
+def serializar_checkpoint(est: _EstadoGrafo, *, semente: str) -> dict[str, Any]:
+    """Serializa `_EstadoGrafo` usando apenas tipos JSON primitivos e listas ordenadas."""
+    return {
+        "versao": VERSAO_CHECKPOINT,
+        "tipo": "percorrer",
+        "semente": semente,
+        "dominios": sorted(est.dominios),
+        "prefixo_semente": est.prefixo_semente,
+        "sitemaps_descobertos": bool(est.sitemaps_descobertos),
+        "urls_sitemap": sorted(est.urls_sitemap),
+        "sitemaps_lidos": list(est.sitemaps_lidos),
+        "nos_por_id": dict(est.nos_por_id),
+        "alias_para_no": dict(est.alias_para_no),
+        "chaves_pagina_conhecida": dict(est.chaves_pagina_conhecida),
+        "hashes_expandidos": sorted(est.hashes_expandidos),
+        "arestas": list(est.arestas),
+        "fila": [[origem, list(prio), seq, url] for origem, prio, seq, url in sorted(est.fila)],
+        "melhor_prof_enfileirada": dict(est.melhor_prof_enfileirada),
+        "melhor_prof_conteudo": dict(est.melhor_prof_conteudo),
+        "melhor_prioridade": {u: list(p) for u, p in est.melhor_prioridade.items()},
+        "enfileiradas_sitemap": sorted(est.enfileiradas_sitemap),
+        "visitadas_get": sorted(est.visitadas_get),
+        "arquivos_checados": sorted(est.arquivos_checados),
+        "seq": int(est.seq),
+        "paginas_get": int(est.paginas_get),
+        "bateu_teto": bool(est.bateu_teto),
+        "bateu_profundidade": bool(est.bateu_profundidade),
+    }
+
+
+def _contar_pendentes_fila(est: _EstadoGrafo) -> int:
+    vistos: set[str] = set()
+    for _, _, _, url in est.fila:
+        if url not in est.visitadas_get and url not in est.chaves_pagina_conhecida:
+            vistos.add(url)
+    return len(vistos)
+
+
+def _contar_pendentes_sitemap(est: _EstadoGrafo) -> int:
+    return sum(
+        1
+        for u in est.urls_sitemap
+        if u not in est.visitadas_get
+        and u not in est.alias_para_no
+        and u not in est.enfileiradas_sitemap
+    )
+
+
+def snapshot_progresso(est: _EstadoGrafo, cfg: ConfigPercurso) -> dict[str, Any]:
+    """Monta resumo leve do andamento atual do percurso para persistência de status."""
+    paginas_ok = sum(1 for no in est.nos_por_id.values() if no.get("tipo_no") == "pagina")
+    return {
+        "paginas_visitadas": paginas_ok,
+        "requisicoes_get": est.paginas_get,
+        "teto": cfg.teto,
+        "nos": len(est.nos_por_id),
+        "arestas": len(est.arestas),
+        "pendentes_fila": _contar_pendentes_fila(est),
+        "pendentes_sitemap": _contar_pendentes_sitemap(est),
+        "arquivos_checados": len(est.arquivos_checados),
+    }
+
+
+def _restaurar_estado_checkpoint(
+    dados: Any,
+    *,
+    semente: str,
+    dominios: frozenset[str],
+    prefixo: str,
+) -> _EstadoGrafo:
+    if not isinstance(dados, dict):
+        raise FalhaFonte("checkpoint-invalido", detalhe="checkpoint deve ser objeto JSON")
+    if dados.get("versao") != VERSAO_CHECKPOINT or dados.get("tipo") != "percorrer":
+        raise FalhaFonte("checkpoint-invalido", detalhe="versão ou tipo de checkpoint incompatível")
+    semente_ckpt = dados.get("semente")
+    if not isinstance(semente_ckpt, str) or semente_ckpt != semente:
+        raise FalhaFonte("checkpoint-invalido", detalhe="semente divergente do checkpoint")
+    doms_ckpt = _validar_lista_str(dados, "dominios")
+    if frozenset(doms_ckpt) != dominios:
+        raise FalhaFonte("checkpoint-invalido", detalhe="domínios divergentes do checkpoint")
+    nos_raw = dados.get("nos_por_id")
+    if not isinstance(nos_raw, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in nos_raw.items()):
+        raise FalhaFonte("checkpoint-invalido", detalhe="nos_por_id inválido")
+    prios_raw = dados.get("melhor_prioridade")
+    if not isinstance(prios_raw, dict) or not all(isinstance(k, str) for k in prios_raw):
+        raise FalhaFonte("checkpoint-invalido", detalhe="melhor_prioridade inválido")
+    melhor_prio = {k: _validar_prio_tupla(v) for k, v in prios_raw.items()}
+    seq = dados.get("seq")
+    paginas_get = dados.get("paginas_get")
+    if not _eh_inteiro(seq) or seq < 0 or not _eh_inteiro(paginas_get) or paginas_get < 0:
+        raise FalhaFonte("checkpoint-invalido", detalhe="contadores inválidos no checkpoint")
+
+    return _EstadoGrafo(
+        dominios=dominios,
+        prefixo_semente=str(dados.get("prefixo_semente") if isinstance(dados.get("prefixo_semente"), str) else prefixo),
+        urls_sitemap=set(_validar_lista_str(dados, "urls_sitemap")),
+        sitemaps_lidos=_validar_lista_dict(dados, "sitemaps_lidos"),
+        nos_por_id={k: dict(v) for k, v in nos_raw.items()},
+        alias_para_no=_validar_dict_str_str(dados, "alias_para_no"),
+        chaves_pagina_conhecida=_validar_dict_str_str(dados, "chaves_pagina_conhecida"),
+        hashes_expandidos=set(_validar_lista_str(dados, "hashes_expandidos")),
+        arestas=_validar_lista_dict(dados, "arestas"),
+        fila=_validar_fila_checkpoint(dados.get("fila")),
+        melhor_prof_enfileirada=_validar_dict_str_int(dados, "melhor_prof_enfileirada"),
+        melhor_prof_conteudo=_validar_dict_str_int(dados, "melhor_prof_conteudo"),
+        melhor_prioridade=melhor_prio,
+        enfileiradas_sitemap=set(_validar_lista_str(dados, "enfileiradas_sitemap")),
+        visitadas_get=set(_validar_lista_str(dados, "visitadas_get")),
+        arquivos_checados=set(_validar_lista_str(dados, "arquivos_checados")),
+        seq=seq,
+        paginas_get=paginas_get,
+        bateu_teto=bool(dados.get("bateu_teto", False)),
+        bateu_profundidade=bool(dados.get("bateu_profundidade", False)),
+        bateu_prazo=False,
+        bateu_parada=False,
+        sitemaps_descobertos=bool(dados.get("sitemaps_descobertos", True)),
+    )
+
+
+def _emitir_progresso_se_preciso(ctx: _ContextoPercurso, *, forcar: bool = False) -> None:
+    if ctx.ao_progredir is None:
+        return
+    agora = ctx.cortesia.rede.relogio_mono()
+    delta_pag = ctx.est.paginas_get - ctx.ultima_emissao_paginas
+    delta_t = agora - ctx.ultima_emissao_mono
+    if not forcar and delta_pag < CHECKPOINT_CADA_PAGINAS and delta_t < CHECKPOINT_CADA_SEGUNDOS:
+        return
+    ctx.ultima_emissao_paginas = ctx.est.paginas_get
+    ctx.ultima_emissao_mono = agora
+    ctx.ao_progredir(
+        snapshot_progresso(ctx.est, ctx.cfg),
+        serializar_checkpoint(ctx.est, semente=ctx.semente),
+    )
 
 
 def _atualizar_prof_minima(no: dict[str, Any], nova_prof: int | None) -> None:
@@ -834,6 +1064,9 @@ def _descobrir_sitemaps(ctx: _ContextoPercurso, semente: str) -> None:
     )
     vistos_sm: set[str] = set()
     while fila_sm and len(vistos_sm) < MAX_SITEMAPS:
+        if ctx.cortesia.parada_solicitada():
+            ctx.est.bateu_parada = True
+            return
         if ctx.cortesia.prazo_esgotado():
             ctx.est.bateu_prazo = True
             return
@@ -996,6 +1229,7 @@ def _processar_links_da_pagina(
     prox_prof = (prof + 1) if prof is not None else None
     prox_prof_ed = (prof_ed + 1) if prof_ed is not None else None
     estado_ed: tuple[set[str], list[int]] = (set(), [0, 0])
+    arquivos_para_checar: list[str] = []
 
     for lk in links:
         dest = lk["destino"]
@@ -1011,7 +1245,7 @@ def _processar_links_da_pagina(
         if ja_expandido or lk["quebrada"] or not dest or not dom_ok:
             continue
         if eh_link_de_arquivo(dest):
-            _checar_arquivo_head(ctx, dest, prox_prof)
+            arquivos_para_checar.append(dest)
             continue
         if prof is not None and prof >= ctx.cfg.profundidade_max:
             est.bateu_profundidade = True
@@ -1019,6 +1253,9 @@ def _processar_links_da_pagina(
         _enfileirar_destino_link(
             est, dest, (prox_prof, prox_prof_ed), estado_ed, em_cromo=em_cromo
         )
+
+    for dest_arq in arquivos_para_checar:
+        _checar_arquivo_head(ctx, dest_arq, prox_prof)
 
 
 def _renderizar_pagina_barrada(
@@ -1080,6 +1317,8 @@ def _visitar_uma_pagina(
     url: str,
     prof: int | None,
     prof_ed: int | None = None,
+    *,
+    item_fila: tuple[int, _PrioFila, int, str] | None = None,
 ) -> None:
     est = ctx.est
     if eh_link_de_arquivo(url):
@@ -1091,7 +1330,15 @@ def _visitar_uma_pagina(
 
     est.visitadas_get.add(url)
     est.paginas_get += 1
-    resp, seg_tent, causa_falha = _obter_pagina_com_cortesia(ctx, url)
+    try:
+        resp, seg_tent, causa_falha = _obter_pagina_com_cortesia(ctx, url)
+    except (_PrazoPercursoEsgotado, _ParadaPercursoSolicitada):
+        est.visitadas_get.discard(url)
+        est.paginas_get = max(0, est.paginas_get - 1)
+        if item_fila is not None:
+            heapq.heappush(est.fila, item_fila)
+        raise
+
     if causa_falha is not None or resp is None:
         linha_err: dict[str, Any] = {
             "ato": "percorrer", "url": url, "nao_achado": True, "causa": causa_falha or "erro", "ua": M.UA,
@@ -1145,6 +1392,21 @@ def _visitar_uma_pagina(
     )
 
 
+def _escrever_bytes_atomico(destino: Path, conteudo: bytes) -> None:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_nome = tempfile.mkstemp(prefix=f".{destino.name}.", dir=str(destino.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(conteudo)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_nome, destino)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_nome)
+        raise
+
+
 def _gravar_grafo_jsonl(trab: M.Trabalho, est: _EstadoGrafo) -> tuple[Path, str, list[dict[str, Any]]]:
     nos = list(est.nos_por_id.values())
     linhas_jsonl: list[str] = [json.dumps(no, ensure_ascii=False) for no in nos]
@@ -1159,11 +1421,13 @@ def _gravar_grafo_jsonl(trab: M.Trabalho, est: _EstadoGrafo) -> tuple[Path, str,
     conteudo = ("\n".join(linhas_jsonl) + "\n").encode() if linhas_jsonl else b""
     sha = M.sha256_bytes(conteudo)
     p_grafo = trab.dir / "grafo.jsonl"
-    p_grafo.write_bytes(conteudo)
+    _escrever_bytes_atomico(p_grafo, conteudo)
     return p_grafo, sha, nos
 
 
 def _motivo_parada(est: _EstadoGrafo) -> str:
+    if est.bateu_parada:
+        return "interrompido"
     if est.bateu_prazo:
         return "prazo"
     if est.bateu_teto:
@@ -1176,10 +1440,14 @@ def _motivo_parada(est: _EstadoGrafo) -> str:
 def _drenar_fila(ctx: _ContextoPercurso) -> None:
     est = ctx.est
     while est.fila:
+        if ctx.cortesia.parada_solicitada():
+            est.bateu_parada = True
+            break
         if ctx.cortesia.prazo_esgotado():
             est.bateu_prazo = True
             break
-        origem_fila, _, _, url = heapq.heappop(est.fila)
+        item_fila = heapq.heappop(est.fila)
+        origem_fila, _, _, url = item_fila
         prof = est.melhor_prof_enfileirada.get(url) if origem_fila == 0 else None
         prof_ed = est.melhor_prof_conteudo.get(url) if origem_fila == 0 else None
         no_pag = est.chaves_pagina_conhecida.get(url)
@@ -1194,7 +1462,43 @@ def _drenar_fila(ctx: _ContextoPercurso) -> None:
         if est.paginas_get >= ctx.cfg.teto and not eh_link_de_arquivo(url):
             est.bateu_teto = True
             break
-        _visitar_uma_pagina(ctx, url, prof, prof_ed)
+        _visitar_uma_pagina(ctx, url, prof, prof_ed, item_fila=item_fila)
+        _emitir_progresso_se_preciso(ctx)
+
+
+def _executar_laco_percurso(ctx: _ContextoPercurso, semente: str, prefixo: str) -> None:
+    est = ctx.est
+    ctx.cortesia.verifica_guarda(semente)
+    try:
+        if not est.sitemaps_descobertos:
+            _descobrir_sitemaps(ctx, semente)
+            if not est.bateu_prazo and not est.bateu_parada:
+                est.sitemaps_descobertos = True
+                if semente not in est.visitadas_get and semente not in est.melhor_prof_enfileirada:
+                    est.enfileirar_clique(semente, 0, prof_ed=0)
+
+        while not est.bateu_prazo and not est.bateu_parada:
+            _drenar_fila(ctx)
+            if est.bateu_prazo or est.bateu_parada or est.bateu_teto or est.paginas_get >= ctx.cfg.teto:
+                break
+            pendentes_sm = [
+                u
+                for u in sorted(
+                    est.urls_sitemap,
+                    key=lambda x: 0 if (prefixo and x.startswith(prefixo)) else 1,
+                )
+                if u not in est.visitadas_get
+                and u not in est.alias_para_no
+                and u not in est.enfileiradas_sitemap
+            ]
+            if not pendentes_sm:
+                break
+            for u_sm in pendentes_sm:
+                est.enfileirar_sitemap(u_sm, ctx.cfg.profundidade_max + 1)
+    except _ParadaPercursoSolicitada:
+        est.bateu_parada = True
+    except _PrazoPercursoEsgotado:
+        est.bateu_prazo = True
 
 
 def percorrer(
@@ -1202,9 +1506,17 @@ def percorrer(
     trab: M.Trabalho,
     *,
     opcoes_rede: OpcoesRede | None = None,
+    checkpoint_inicial: dict[str, Any] | None = None,
+    ao_progredir: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
+    deve_parar: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Executa o percurso em largura e devolve o resumo + referência ao `grafo.jsonl`."""
     semente, dominios, prefixo = _validar_config(cfg)
+    est = (
+        _restaurar_estado_checkpoint(checkpoint_inicial, semente=semente, dominios=dominios, prefixo=prefixo)
+        if checkpoint_inicial is not None
+        else _EstadoGrafo(dominios=dominios, prefixo_semente=prefixo)
+    )
     rede = opcoes_rede or OpcoesRede()
     cortesia = _ControladorCortesia(
         cfg.intervalo_s,
@@ -1212,48 +1524,46 @@ def percorrer(
         rede,
         registrar_conexao=trab.grava_conexao,
         trabalho=trab.slug,
+        deve_parar=deve_parar,
     )
     cortesia.definir_prazo(cfg.prazo_total_s)
-    est = _EstadoGrafo(dominios=dominios, prefixo_semente=prefixo)
-    ctx = _ContextoPercurso(cfg=cfg, trab=trab, cortesia=cortesia, est=est)
+    ctx = _ContextoPercurso(
+        cfg=cfg,
+        trab=trab,
+        cortesia=cortesia,
+        est=est,
+        semente=semente,
+        ao_progredir=ao_progredir,
+        ultima_emissao_paginas=est.paginas_get,
+        ultima_emissao_mono=rede.relogio_mono(),
+    )
 
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            cortesia.verifica_guarda(semente)
-            try:
-                _descobrir_sitemaps(ctx, semente)
-                est.enfileirar_clique(semente, 0, prof_ed=0)
-
-                while not est.bateu_prazo:
-                    _drenar_fila(ctx)
-                    if est.bateu_prazo or est.bateu_teto or est.paginas_get >= cfg.teto:
-                        break
-                    pendentes_sm = [
-                        u
-                        for u in sorted(
-                            est.urls_sitemap,
-                            key=lambda x: 0 if (prefixo and x.startswith(prefixo)) else 1,
-                        )
-                        if u not in est.visitadas_get
-                        and u not in est.alias_para_no
-                        and u not in est.enfileiradas_sitemap
-                    ]
-                    if not pendentes_sm:
-                        break
-                    for u_sm in pendentes_sm:
-                        est.enfileirar_sitemap(u_sm, cfg.profundidade_max + 1)
-            except _PrazoPercursoEsgotado:
-                est.bateu_prazo = True
+            _executar_laco_percurso(ctx, semente, prefixo)
         finally:
             cortesia.fechar()
 
     p_grafo, sha_grafo, nos = _gravar_grafo_jsonl(trab, est)
+    _emitir_progresso_se_preciso(ctx, forcar=True)
     paginas_ok = [n for n in nos if n.get("tipo_no") == "pagina"]
     puladas = [n for n in nos if n.get("tipo_no") == "pulada"]
     arquivos = [n for n in nos if n.get("tipo_no") == "arquivo"]
     erros = [n for n in nos if n.get("tipo_no") == "erro"]
     quebradas = [a for a in est.arestas if a.get("quebrada")]
     parou_por = _motivo_parada(est)
+    pendentes_fila = _contar_pendentes_fila(est)
+    pendentes_sm = _contar_pendentes_sitemap(est)
+    tem_pendencias = bool(
+        (est.bateu_prazo or est.bateu_parada)
+        and est.paginas_get < cfg.teto
+        and (not est.sitemaps_descobertos or pendentes_fila > 0 or pendentes_sm > 0)
+    )
+    checkpoint_out = (
+        serializar_checkpoint(est, semente=semente)
+        if (est.bateu_prazo or est.bateu_parada or tem_pendencias)
+        else None
+    )
 
     linha_m = trab.grava_linha(
         {
@@ -1271,6 +1581,9 @@ def percorrer(
         "semente": semente, "dominios": sorted(dominios),
         "profundidade_max": cfg.profundidade_max, "teto": cfg.teto,
         "intervalo_s": cfg.intervalo_s, "prazo_total_s": cfg.prazo_total_s, "parou_por": parou_por,
+        "pendentes_fila": pendentes_fila,
+        "tem_pendencias": tem_pendencias,
+        "checkpoint": checkpoint_out,
         "resumo": {
             "paginas_visitadas": len(paginas_ok), "requisicoes_get": est.paginas_get,
             "nos": len(nos), "arestas": len(est.arestas), "arestas_quebradas": len(quebradas),
