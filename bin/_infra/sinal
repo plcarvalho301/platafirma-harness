@@ -98,6 +98,11 @@ RECUPERACOES_SEGUIDAS_PADRAO = 3
 BORDA_TIMEOUT_PADRAO_S = 5.0
 HTTP_BORDA_SEM_ORIGIN = 530
 HTTP_ERRO_SERVIDOR = 500
+PORTA_HEALTH_URL_PADRAO = "http://127.0.0.1:8010/health"
+PORTA_HEALTH_TIMEOUT_S = 2.0
+PORTA_TOKENIZADOR_CABECALHO = "x-pf-tokenizador"
+PORTA_TOKENIZADOR_ESPERADO = "qwen2.5"
+_LIMITE_MOTIVO = 300
 
 # Declarado e sem sonda. Aparece na lista como sem-sinal, de proposito.
 SEM_SONDA = {
@@ -763,6 +768,60 @@ def do_coleta_searxng(
     return {"estado": "fora", "exercitado": onde, "motivo": redigir(motivo_bruto)[:300]}
 
 
+def do_porta_health(
+    url: str | None = None,
+    timeout_s: float = PORTA_HEALTH_TIMEOUT_S,
+) -> dict:
+    """Sonda `/health` da porta e verifica o cabeçalho `x-pf-tokenizador` (dt-1930)."""
+    alvo = (url or os.environ.get("SINAL_PORTA_HEALTH_URL") or PORTA_HEALTH_URL_PADRAO).strip()
+    onde = f"GET {alvo}"
+    req = urllib.request.Request(alvo, headers={"User-Agent": "platafirma-sinal/1.0"})
+    abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with abridor.open(req, timeout=timeout_s) as resp:
+            status = int(getattr(resp, "status", HTTP_OK))
+            cabecalhos = resp.headers
+    except urllib.error.HTTPError as exc:
+        return {
+            "estado": "fora",
+            "exercitado": onde,
+            "motivo": redigir(f"HTTP {exc.code}")[:_LIMITE_MOTIVO],
+        }
+    except _ERROS_DE_REDE as exc:
+        return {
+            "estado": "fora",
+            "exercitado": onde,
+            "motivo": redigir(str(exc))[:_LIMITE_MOTIVO],
+        }
+    if status != HTTP_OK:
+        return {
+            "estado": "fora",
+            "exercitado": onde,
+            "motivo": redigir(f"HTTP {status}")[:_LIMITE_MOTIVO],
+        }
+    tokenizador = str(cabecalhos.get(PORTA_TOKENIZADOR_CABECALHO) or "").strip() if cabecalhos else ""
+    if not tokenizador:
+        return {
+            "estado": "degradado",
+            "exercitado": onde,
+            "motivo": f"cabecalho {PORTA_TOKENIZADOR_CABECALHO} ausente no /health da porta",
+        }
+    if tokenizador != PORTA_TOKENIZADOR_ESPERADO:
+        return {
+            "estado": "degradado",
+            "exercitado": onde,
+            "motivo": redigir(
+                f"tokenizador da porta degradado: {PORTA_TOKENIZADOR_CABECALHO}={tokenizador} "
+                f"(esperado {PORTA_TOKENIZADOR_ESPERADO})"
+            )[:_LIMITE_MOTIVO],
+        }
+    return {
+        "estado": "no-ar",
+        "exercitado": onde,
+        "tokenizador": tokenizador,
+    }
+
+
 def coleta():
     servicos = {}
     for nome, contendor in POR_HEALTHCHECK.items():
@@ -792,6 +851,9 @@ def coleta():
     e = do_escritor()
     e["lido_em"] = agora()
     servicos["escritor"] = e
+    e = do_porta_health()
+    e["lido_em"] = agora()
+    servicos["porta"] = e
     e = do_gpu()
     e["lido_em"] = agora()
     servicos["gpu-host"] = e
