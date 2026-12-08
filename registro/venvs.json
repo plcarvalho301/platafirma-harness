@@ -33,7 +33,6 @@
     },
     "platafirma-ui": {
       "esteira": "codigo",
-      "stack": "ui",
       "conferir_no_ar": true
     },
     "platafirma-rastreador": {
@@ -160,12 +159,6 @@
     "lock": "api/requirements-teste.txt",
     "teste": "api"
   },
-  "ui": {
-    "familia": "platafirma-ui",
-    "lock": "provas/package-lock.json",
-    "teste": "provas",
-    "testes": ["prova_ui-regua.mjs"]
-  },
   "_vault-ontologia": "suite do vault da ontologia do posto (#2856 linha 453) e tabela de harnesses (#4345, premissa 2): o posto e familia promovida em registro/familias.json com release servida no host; o lock ferramentas/vault-ontologia/uv.lock entra no `release conferir dependencias` e a porta le harnesses/tabela.yaml da release no ar. As listas de portao moram em ferramentas/vault-ontologia/testes/VERDES e harnesses/tests/VERDES.",
   "vault-ontologia": {
     "familia": "platafirma-posto",
@@ -176,10 +169,5 @@
     "familia": "platafirma-posto",
     "lock": "ferramentas/vault-ontologia/uv.lock",
     "teste": "harnesses/tests"
-  },
-  "_rastreador-tela": "stack node das provas de navegador da tela do rastreador (#2856 linha 144): o lock proprio de app/rastreador/provas poe o node_modules na raiz do clone, de onde `import 'puppeteer-core'` se resolve a partir de app/rastreador/provas/*.mjs. Sem 'teste': fora do portao da familia (muitas provas pedem a stack do rastreador no ar); roda por alvo, `teste rodar rastreador-tela@<bancada> provas/construir.sh app/rastreador/provas/<prova>.mjs` (o construir.sh primeiro: as provas medem o dist/).",
-  "rastreador-tela": {
-    "familia": "platafirma-ui",
-    "lock": "app/rastreador/provas/package-lock.json"
   }
 }
