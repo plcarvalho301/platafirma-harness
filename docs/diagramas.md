@@ -1,17 +1,13 @@
 # Diagramas
 
-Toda figura do harness mora em `diagramas/`, na raiz, sem subpasta: recorte vai no nome do
-arquivo. A régua de forma é `acervo ler casa padrao diagramas`; a do nome do render, a ADR de
-morada do que o repositório versiona. O instrumento que otimiza e cruza diagramas mora em
-`tooling/diagramas/`, não aqui.
+Toda figura viva do harness mora em `diagramas/`, na raiz, sem subpasta: recorte vai no nome do arquivo. A régua de contrato e traço está em `busca ler referencia:diagrama` e `busca ler referencia:figura` (nomes exatos do fichário, cores de `tokens.css` da Taipa, render gerado da fonte com o mesmo nome-base). O instrumento que otimiza e cruza diagramas mora em `tooling/diagramas/`, não em `diagramas/`.
 
 ## Nome e render
 
-- Nome: `<assunto>[-<recorte>].<ext>`, kebab-case, sem prefixo de repositório e sem data.
-- Render leva o nome completo da fonte mais `.svg`: `motor-atos-sobre-trilho.mmd` rende
-  `motor-atos-sobre-trilho.mmd.svg`.
+- Nome: `<assunto>[-<recorte>].<ext>`, em kebab-case, sem prefixo de repositório e sem data.
+- Render leva o nome completo da fonte mais `.svg`: `<fonte>.mmd` rende `<fonte>.mmd.svg` e `<fonte>.d2` rende `<fonte>.d2.svg` (quando a fonte é HTML autônomo do modelo da skill de diagrama, o próprio HTML é a forma canônica).
 
-Regenerar, de dentro de `diagramas/`:
+Regenerar a partir de `diagramas/`:
 
 ```
 d2 <fonte>.d2 <fonte>.d2.svg
@@ -20,6 +16,4 @@ npx -y @mermaid-js/mermaid-cli -i <fonte>.mmd -o <fonte>.mmd.svg
 
 ## Índice
 
-| diagrama | mostra | fonte |
-|---|---|---|
-| — | atos do motor sobre trilho (sem render) | `motor-atos-sobre-trilho.mmd` |
+Nenhum diagrama versionado em `diagramas/` no momento. Os diagramas fósseis (`topologia-camadas`, `topologia-estratos`, `posse-de-mensagem` e `motor-atos-sobre-trilho`) foram retirados porque descreviam arquitetura não servida.
