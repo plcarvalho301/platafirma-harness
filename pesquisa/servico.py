@@ -1,4 +1,4 @@
-"""Serviço HTTP isolado de pesquisa na conta pf-coleta (2026.4473.p2, r3, r4, r7, r12-r17, r22).
+"""Serviço HTTP isolado de pesquisa na conta pf-coleta (2026.4473.p2, r3, r4, r7, r12-r17, r22; #4849 t6).
 
 Único ponto de entrada entre a conta da casa (`claudinho`) e a conta isolada
 (`pf-coleta`), ouvindo em `PF_PESQUISA_BIND` (padrão `10.250.0.2:8890`) dentro
@@ -22,7 +22,7 @@ import signal
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -32,6 +32,7 @@ from . import (
     api_publica,
     bancada,
     citacoes as C,
+    deposito,
     exportar as X,
     extrator,
     formatos,
@@ -43,6 +44,7 @@ from . import (
     percorrer as P,
     resolvedores,
     searxng,
+    tarefas_async,
 )
 from .envelope import FalhaFonte, UsoInvalido, envelope
 from .prazo import Relogio
@@ -50,7 +52,22 @@ from .prazo import Relogio
 BIND_PADRAO = "10.250.0.2:8890"
 DEPOSITO_PADRAO = "/srv/platafirma/coleta/deposito"
 LOG_CONEXOES_PADRAO = "/run/pf-coleta-pesquisa/conexoes.jsonl"
+JANELA_SINCRONA_S = 32.0
 _MAX_CORPO_HTTP = 8 * 1024 * 1024
+_MAX_TRABALHADORES_COLETAR = 4
+_TAMANHO_CABECA_PDF = 8
+_HTTP_OK_MIN = 200
+_HTTP_OK_MAX = 300
+_HTTP_400 = 400
+_HTTP_404 = 404
+_HTTP_409 = 409
+_HTTP_422 = 422
+_HTTP_500 = 500
+_HTTP_503 = 503
+_CAUSAS_HTTP_404 = frozenset({"bruto-inexistente", "trabalho-inexistente", "tarefa-inexistente"})
+_CAUSAS_HTTP_409 = frozenset({"trabalho-em-uso", "fila-tarefas-cheia"})
+_CAUSAS_HTTP_503 = frozenset({"bancada-indisponivel", "servico-em-encerramento"})
+_CHAVES_ENVELOPE = frozenset({"ok", "ato", "trabalho", "tipo"})
 _RE_TRABALHO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _RE_SHA40 = re.compile(r"^[0-9a-f]{40}$")
 _VERSAO_CURTA_LEN = 7
@@ -70,8 +87,14 @@ _ATOS_SERVICO = frozenset(
         "saude",
         "bancada",
         "publicar-lote",
+        "trabalhos",
+        "tarefa",
     }
 )
+
+
+def _sem_chaves_envelope(dados: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in dados.items() if k not in _CHAVES_ENVELOPE}
 
 
 def _resolver_versao_servida() -> str:
@@ -147,9 +170,9 @@ def _fetch_searxng_guardado(
         )
     except guarda.UrlRecusada as rec:
         raise FalhaFonte(f"guarda-de-rede:{rec.causa}") from rec
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — fronteira de cliente HTTP da metabusca: converte qualquer erro de transporte em FalhaFonte
         raise FalhaFonte(f"searxng-fora:{type(exc).__name__}") from exc
-    if not (200 <= status < 300):
+    if not (_HTTP_OK_MIN <= status < _HTTP_OK_MAX):
         raise FalhaFonte(f"searxng-status-{status}")
     try:
         return json.loads(corpo.decode("utf-8", "replace"))
@@ -165,7 +188,7 @@ def _checar_chromium_disponivel() -> bool:
             browser = pw.chromium.launch(headless=True, chromium_sandbox=True)
             browser.close()
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 — sonda booleana de prontidão do navegador
         return False
 
 
@@ -182,6 +205,8 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
     ok: set[str] = set()
     falha: set[str] = set()
     causas: list[str] = []
+    engines_web_geral_ok: list[str] = []
+    cobertura_web_geral = "indeterminada"
 
     def _sonda(cat: str) -> tuple[str, dict[str, Any]]:
         res = searxng.consultar(
@@ -196,12 +221,27 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
     with ThreadPoolExecutor(max_workers=len(searxng.CATEGORIAS)) as ex:
         futs = {ex.submit(_sonda, c): c for c in searxng.CATEGORIAS}
         for fut in as_completed(futs):
+            cat = futs[fut]
             try:
                 _, res = fut.result()
                 ok.update(res.get("engines_ok") or [])
                 falha.update(res.get("engines_falha") or [])
+                if cat == "geral":
+                    web_v = res.get("engines_web_vivos")
+                    if isinstance(web_v, list):
+                        engines_web_geral_ok = sorted(web_v)
+                    else:
+                        engines_web_geral_ok = sorted(
+                            m for m in (res.get("engines_ok") or []) if not searxng.eh_motor_auxiliar_geral(m)
+                        )
+                    cobertura_web_geral = str(res.get("cobertura_web") or "indeterminada")
             except FalhaFonte as exc:
-                causas.append(f"{futs[fut]}:{exc.causa}")
+                if cat == "geral" and exc.causa == "cobertura-web-insuficiente":
+                    engines_web_geral_ok = sorted(exc.extra.get("engines_web_vivos") or [])
+                    cobertura_web_geral = "insuficiente"
+                    falha.update(exc.extra.get("engines_falha") or [])
+                else:
+                    causas.append(f"{cat}:{exc.causa}")
 
     latencia_ms = int((time.monotonic() - t0) * 1000)
     engines_ok = sorted(ok)
@@ -223,6 +263,8 @@ def _executar_saude(srv: ServidorPesquisa, trab: M.Trabalho | None = None) -> di
         iniciado_em=iniciado_em,
         searxng_ativo=searxng_ativo,
         engines_ok=engines_ok,
+        engines_web_geral_ok=engines_web_geral_ok,
+        cobertura_web_geral=cobertura_web_geral,
         engines_total=engines_total,
         latencia_ms=latencia_ms,
         searxng_url=base_url,
@@ -263,13 +305,14 @@ def _ler_custodia_remota(
     opc = opcoes or {}
     chave = f"pesquisa:{trabalho}/{arquivo_rel.lstrip('/')}"
 
-    cabeca = real.read_bytes()[:8]
+    with real.open("rb") as fh:
+        cabeca = fh.read(_TAMANHO_CABECA_PDF)
     eh_pdf = cabeca.startswith(b"%PDF-") or real.suffix.lower() == ".pdf"
     modo = opc.get("modo") or "texto"
     if eh_pdf and modo == "texto":
         try:
             pdf_res = formatos.extrair_pdf_isolado(
-                real.read_bytes(),
+                caminho_pdf=real,
                 paginas=opc.get("paginas"),
             )
         except formatos.ErroLeituraPdf as exc:
@@ -364,6 +407,10 @@ def _executar_consultar(
                 "causa": exc.causa,
                 "engines_ok": [],
                 "engines_vivos": exc.extra.get("engines_vivos"),
+                "engines_web_vivos": exc.extra.get("engines_web_vivos"),
+                "engines_auxiliares_vivos": exc.extra.get("engines_auxiliares_vivos"),
+                "cobertura_web": exc.extra.get("cobertura_web"),
+                "sustenta_ausencia": exc.extra.get("sustenta_ausencia"),
                 "engines_falha": exc.extra.get("engines_falha", []),
             }
         )
@@ -387,11 +434,15 @@ def _executar_consultar(
             "excluir_dominios": r["excluir_dominios"],
             "urls_canonicas": r["urls_canonicas"],
             "repetidos": r["repetidos"],
-            "status": 200,
+            "status": _HTTP_OK_MIN,
             "nao_achado": not bool(resultados),
             "resultados": len(resultados),
             "engines_ok": r["engines_ok"],
             "engines_vivos": r.get("engines_vivos"),
+            "engines_web_vivos": r.get("engines_web_vivos"),
+            "engines_auxiliares_vivos": r.get("engines_auxiliares_vivos"),
+            "cobertura_web": r.get("cobertura_web"),
+            "sustenta_ausencia": r.get("sustenta_ausencia"),
             "engines_falha": r["engines_falha"],
         }
     )
@@ -419,6 +470,10 @@ def _executar_consultar(
         resultados=resultados,
         engines_ok=r["engines_ok"],
         engines_vivos=r.get("engines_vivos"),
+        engines_web_vivos=r.get("engines_web_vivos"),
+        engines_auxiliares_vivos=r.get("engines_auxiliares_vivos"),
+        cobertura_web=r.get("cobertura_web"),
+        sustenta_ausencia=r.get("sustenta_ausencia"),
         engines_falha=r["engines_falha"],
         **extra_ok,
     )
@@ -581,7 +636,17 @@ def _executar_ler(
             raise UsoInvalido("chave-custodia-incompleta")
         return _ler_custodia_remota(srv.raiz_deposito, slug_c, arq_c, dados)
 
-    render = bool(dados.get("render")) or bool(dados.get("esperar")) or bool(dados.get("rede"))
+    rolar_raw = 0 if dados.get("rolar") is None else dados.get("rolar")
+    paginar_raw = dados.get("paginar")
+    max_passos_raw = extrator.MAX_PASSOS_PADRAO if dados.get("max_passos") is None else dados.get("max_passos")
+    tem_rolar = isinstance(rolar_raw, int) and not isinstance(rolar_raw, bool) and rolar_raw > 0
+    render = (
+        bool(dados.get("render"))
+        or bool(dados.get("esperar"))
+        or bool(dados.get("rede"))
+        or tem_rolar
+        or bool(paginar_raw)
+    )
     try:
         r = extrator.ler(
             alvo,
@@ -596,6 +661,9 @@ def _executar_ler(
             rede=bool(dados.get("rede", False)),
             custodia=trab.custodia,
             paginas=dados.get("paginas"),
+            rolar=rolar_raw,
+            paginar=paginar_raw,
+            max_passos=max_passos_raw,
             proxy_local=srv.proxy,
             registrar_conexao=trab.grava_conexao,
             cota_navegador=cota,
@@ -607,6 +675,109 @@ def _executar_ler(
     return envelope("ler", trab.slug, conexoes=trab.conexoes(), **r)
 
 
+def _coletar_url_sincrona(
+    srv: ServidorPesquisa,
+    url: str,
+    trab: M.Trabalho,
+    *,
+    imagens: bool,
+    cota: extrator.CotaNavegador,
+    reg_mem: MEM.RegistroTrabalho,
+    prazo_s: float,
+) -> dict[str, Any]:
+    try:
+        r = extrator.ler(
+            url,
+            trab,
+            foco=None,
+            render=False,
+            max_chars=0,
+            offset=0,
+            imagens=imagens,
+            custodia=True,
+            prazo_s=prazo_s,
+            proxy_local=srv.proxy,
+            registrar_conexao=trab.grava_conexao,
+            cota_navegador=cota,
+            memoria=reg_mem,
+        )
+        item: dict[str, Any] = {
+            "url": url,
+            "n": r.get("n"),
+            "sha256": r["sha256"],
+            "status": r["status"],
+            "tipo_real": r.get("tipo_real"),
+            "binario": r.get("binario", False),
+            "ok": True,
+        }
+        if r.get("imagens"):
+            item["imagens"] = r["imagens"]
+        if r.get("segunda_tentativa"):
+            item["segunda_tentativa"] = r["segunda_tentativa"]
+        if r.get("quase_duplicata_de") is not None:
+            item["quase_duplicata_de"] = r["quase_duplicata_de"]
+        return item
+    except FalhaFonte as exc:
+        item_err: dict[str, Any] = {"url": url, "ok": False, "causa": exc.causa}
+        sug = exc.extra.get("sugestao")
+        if sug:
+            item_err["sugestao"] = "ler <url> --render" if sug == "--render" else sug
+        if exc.extra.get("segunda_tentativa"):
+            item_err["segunda_tentativa"] = exc.extra["segunda_tentativa"]
+        return item_err
+
+
+def _executar_coletar_janela(
+    srv: ServidorPesquisa,
+    urls: list[str],
+    trab: M.Trabalho,
+    *,
+    imagens: bool,
+    cota: extrator.CotaNavegador,
+    reg_mem: MEM.RegistroTrabalho,
+) -> tuple[dict[str, dict[str, Any]], bool]:
+    """Executa coleta em paralelo na janela síncrona de 32 s, retornando o que concluiu e se restam URLs."""
+    deadline = time.monotonic() + JANELA_SINCRONA_S
+    concluidas: dict[str, dict[str, Any]] = {}
+    fila_urls = list(dict.fromkeys(urls))
+    em_voo: dict[Future[dict[str, Any]], str] = {}
+
+    with contextlib.redirect_stdout(sys.stderr), ThreadPoolExecutor(max_workers=_MAX_TRABALHADORES_COLETAR) as ex:
+        while fila_urls or em_voo:
+            while fila_urls and len(em_voo) < _MAX_TRABALHADORES_COLETAR and time.monotonic() < deadline:
+                u = fila_urls.pop(0)
+                prazo_item = max(1.0, deadline - time.monotonic())
+                fut = ex.submit(
+                    _coletar_url_sincrona,
+                    srv,
+                    u,
+                    trab,
+                    imagens=imagens,
+                    cota=cota,
+                    reg_mem=reg_mem,
+                    prazo_s=prazo_item,
+                )
+                em_voo[fut] = u
+            if not em_voo:
+                break
+            resta = deadline - time.monotonic()
+            if resta <= 0:
+                prontas, _ = wait(list(em_voo.keys()), timeout=0.05)
+                for fut in prontas:
+                    u = em_voo.pop(fut)
+                    concluidas[u] = fut.result()
+                break
+            prontas, _ = wait(list(em_voo.keys()), timeout=resta, return_when=FIRST_COMPLETED)
+            for fut in prontas:
+                u = em_voo.pop(fut)
+                concluidas[u] = fut.result()
+        for fut, u in list(em_voo.items()):
+            concluidas[u] = fut.result()
+
+    tem_pendencias = any(u not in concluidas for u in urls)
+    return concluidas, tem_pendencias
+
+
 def _executar_coletar(
     srv: ServidorPesquisa,
     dados: dict[str, Any],
@@ -614,54 +785,80 @@ def _executar_coletar(
     cota: extrator.CotaNavegador,
     reg_mem: MEM.RegistroTrabalho,
 ) -> dict[str, Any]:
-    urls = dados.get("urls")
-    if not isinstance(urls, list) or not urls:
+    urls_raw = dados.get("urls")
+    if not isinstance(urls_raw, list) or not urls_raw:
+        raise UsoInvalido("urls-ausentes")
+    urls = [str(u).strip() for u in urls_raw if str(u).strip()]
+    if not urls:
         raise UsoInvalido("urls-ausentes")
     imagens = bool(dados.get("imagens", False))
+    prazo_async_s = (
+        dados.get("prazo_async_s")
+        if dados.get("prazo_async_s") is not None
+        else tarefas_async.PRAZO_ASYNC_PADRAO_S
+    )
+    params_coletar = {"urls": urls, "imagens": imagens}
+    if bool(dados.get("assincrono", False)):
+        reg = srv.tarefas.agendar_coletar(trab.slug, params_coletar, prazo_async_s=prazo_async_s)
+        return envelope(
+            "coletar",
+            trab.slug,
+            custodia=True,
+            assincrono=True,
+            id_tarefa=reg["id_tarefa"],
+            estado=reg["estado"],
+            tarefa=reg,
+            conexoes=trab.conexoes(),
+        )
 
-    def _um(u: str) -> dict[str, Any]:
-        try:
-            r = extrator.ler(
-                str(u),
-                trab,
-                foco=None,
-                render=False,
-                max_chars=0,
-                offset=0,
-                imagens=imagens,
-                custodia=True,
-                proxy_local=srv.proxy,
-                registrar_conexao=trab.grava_conexao,
-                cota_navegador=cota,
-                memoria=reg_mem,
-            )
-            item: dict[str, Any] = {
-                "url": str(u),
-                "n": r.get("n"),
-                "sha256": r["sha256"],
-                "status": r["status"],
-                "tipo_real": r.get("tipo_real"),
-                "binario": r.get("binario", False),
-                "ok": True,
-            }
-            if r.get("imagens"):
-                item["imagens"] = r["imagens"]
-            if r.get("segunda_tentativa"):
-                item["segunda_tentativa"] = r["segunda_tentativa"]
-            if r.get("quase_duplicata_de") is not None:
-                item["quase_duplicata_de"] = r["quase_duplicata_de"]
-            return item
-        except FalhaFonte as exc:
-            item_err: dict[str, Any] = {"url": str(u), "ok": False, "causa": exc.causa}
-            sug = exc.extra.get("sugestao")
-            if sug:
-                item_err["sugestao"] = "ler <url> --render" if sug == "--render" else sug
-            if exc.extra.get("segunda_tentativa"):
-                item_err["segunda_tentativa"] = exc.extra["segunda_tentativa"]
-            return item_err
+    concluidas, tem_pendencias = _executar_coletar_janela(
+        srv,
+        urls,
+        trab,
+        imagens=imagens,
+        cota=cota,
+        reg_mem=reg_mem,
+    )
+    colhidos = [concluidas[u] for u in urls if u in concluidas]
+    if tem_pendencias:
+        ok_n = sum(1 for item in colhidos if item.get("ok"))
+        falhas_n = sum(1 for item in colhidos if not item.get("ok"))
+        ckpt_inicial = {
+            "versao": tarefas_async.VERSAO_CHECKPOINT_COLETAR,
+            "tipo": "coletar",
+            "concluidas": concluidas,
+            "indice": len(colhidos),
+        }
+        prog_inicial = {
+            "processadas": len(colhidos),
+            "total": len(urls),
+            "ok": ok_n,
+            "falhas": falhas_n,
+            "puladas": 0,
+        }
+        reg = srv.tarefas.agendar_coletar(
+            trab.slug,
+            params_coletar,
+            prazo_async_s=prazo_async_s,
+            checkpoint_inicial=ckpt_inicial,
+            progresso_inicial=prog_inicial,
+        )
+        return envelope(
+            "coletar",
+            trab.slug,
+            custodia=True,
+            assincrono=True,
+            promovida_async=True,
+            id_tarefa=reg["id_tarefa"],
+            estado=reg["estado"],
+            tarefa=reg,
+            coletados=colhidos,
+            total=len(colhidos),
+            pendentes=len(urls) - len(colhidos),
+            manifesto={"arquivo": str(trab.manifesto)},
+            conexoes=trab.conexoes(),
+        )
 
-    with contextlib.redirect_stdout(sys.stderr), ThreadPoolExecutor(max_workers=4) as ex:
-        colhidos = list(ex.map(_um, urls))
     return envelope(
         "coletar",
         trab.slug,
@@ -683,15 +880,71 @@ def _executar_percorrer(
     semente = str(dados.get("semente") or "").strip()
     if not semente:
         raise UsoInvalido("semente-ausente")
+    params_percorrer = {
+        "semente": semente,
+        "dominios": list(dados.get("dominios") or []),
+        "profundidade": int(dados.get("profundidade", P.PROFUNDIDADE_PADRAO)),
+        "teto": int(dados.get("teto", P.TETO_PADRAO)),
+        "intervalo": float(dados.get("intervalo", P.INTERVALO_PADRAO_S)),
+    }
+    prazo_async_s = (
+        dados.get("prazo_async_s")
+        if dados.get("prazo_async_s") is not None
+        else tarefas_async.PRAZO_ASYNC_PADRAO_S
+    )
+    if bool(dados.get("assincrono", False)):
+        reg = srv.tarefas.agendar_percorrer(trab.slug, params_percorrer, prazo_async_s=prazo_async_s)
+        return envelope(
+            "percorrer",
+            trab.slug,
+            custodia=True,
+            assincrono=True,
+            id_tarefa=reg["id_tarefa"],
+            estado=reg["estado"],
+            tarefa=reg,
+            conexoes=trab.conexoes(),
+        )
+
     cfg = P.ConfigPercurso(
         semente=semente,
-        dominios=tuple(dados.get("dominios") or ()),
-        profundidade_max=int(dados.get("profundidade", P.PROFUNDIDADE_PADRAO)),
-        teto=int(dados.get("teto", P.TETO_PADRAO)),
-        intervalo_s=float(dados.get("intervalo", P.INTERVALO_PADRAO_S)),
+        dominios=tuple(params_percorrer["dominios"]),
+        profundidade_max=params_percorrer["profundidade"],
+        teto=params_percorrer["teto"],
+        intervalo_s=params_percorrer["intervalo"],
+        prazo_total_s=JANELA_SINCRONA_S,
     )
     opcoes_rede = P.OpcoesRede(proxy_local=srv.proxy, cota_navegador=cota, memoria=reg_mem)
     r = P.percorrer(cfg, trab, opcoes_rede=opcoes_rede)
+    ckpt = r.pop("checkpoint", None)
+    if r.get("parou_por") == "prazo" and r.get("tem_pendencias") and ckpt is not None:
+        resumo = r.get("resumo") or {}
+        progresso_inicial = {
+            "paginas_visitadas": int(resumo.get("paginas_visitadas", 0)),
+            "requisicoes_get": int(resumo.get("requisicoes_get", 0)),
+            "teto": cfg.teto,
+            "nos": int(resumo.get("nos", 0)),
+            "arestas": int(resumo.get("arestas", 0)),
+            "pendentes_fila": int(r.get("pendentes_fila", 0)),
+        }
+        reg = srv.tarefas.agendar_percorrer(
+            trab.slug,
+            params_percorrer,
+            prazo_async_s=prazo_async_s,
+            checkpoint_inicial=ckpt,
+            progresso_inicial=progresso_inicial,
+        )
+        return envelope(
+            "percorrer",
+            trab.slug,
+            custodia=True,
+            assincrono=True,
+            promovida_async=True,
+            id_tarefa=reg["id_tarefa"],
+            estado=reg["estado"],
+            tarefa=reg,
+            conexoes=trab.conexoes(),
+            **r,
+        )
     return envelope("percorrer", trab.slug, custodia=True, conexoes=trab.conexoes(), **r)
 
 
@@ -779,7 +1032,7 @@ def _executar_historico(
             "ato": "historico",
             "url": url,
             "alvo": url,
-            "status": 200,
+            "status": _HTTP_OK_MIN,
             "resultado": r_caps["total"],
             **({"nao_achado": True} if not r_caps["total"] else {}),
         }
@@ -821,15 +1074,63 @@ def _executar_bancada(dados: dict[str, Any], slug: str) -> dict[str, Any]:
     return envelope("bancada", slug, **res)
 
 
-def _executar_publicar_lote(srv: ServidorPesquisa, slug: str) -> dict[str, Any]:
+def _executar_publicar_lote(srv: ServidorPesquisa, dados: dict[str, Any], slug: str) -> dict[str, Any]:
     res = lote.publicar_lote(
         srv.raiz_deposito,
         slug,
         dir_troca=srv.dir_troca,
         chave_privada=srv.chave_privada,
         estado_lote=srv.estado_lote,
+        incluir_bancada=bool(dados.get("incluir_bancada", False)),
     )
-    return envelope("publicar-lote", slug, **res)
+    return envelope("publicar-lote", slug, **_sem_chaves_envelope(res))
+
+
+def _executar_trabalhos(srv: ServidorPesquisa, dados: dict[str, Any]) -> dict[str, Any]:
+    acao = str(dados.get("acao") or "").strip().lower()
+    if acao == "listar":
+        res = deposito.listar_trabalhos(
+            srv.raiz_deposito,
+            tarefas_ativas=srv.tarefas.trabalhos_com_tarefa_ativa(),
+        )
+        return envelope("trabalhos", "-", acao="listar", **_sem_chaves_envelope(res))
+    if acao == "descartar":
+        alvo = dados.get("alvo")
+        if not isinstance(alvo, str) or not alvo.strip():
+            raise UsoInvalido("trabalho-ausente")
+        res = deposito.descartar_trabalho(
+            srv.raiz_deposito,
+            alvo.strip(),
+            tem_tarefa_ativa=srv.tarefas.tem_tarefa_ativa,
+            trava=srv.tarefas.trava_operacao(),
+            memoria=srv.memoria,
+        )
+        return envelope("trabalhos", str(res["trabalho"]), acao="descartar", **_sem_chaves_envelope(res))
+    raise UsoInvalido(f"acao-trabalhos-desconhecida:{acao or 'vazia'}")
+
+
+def _executar_tarefa(srv: ServidorPesquisa, dados: dict[str, Any]) -> dict[str, Any]:
+    acao = str(dados.get("acao") or "").strip().lower()
+    if acao == "listar":
+        trab_filtro_raw = dados.get("trabalho_filtro")
+        trab_filtro = str(trab_filtro_raw).strip() if isinstance(trab_filtro_raw, str) and trab_filtro_raw.strip() else None
+        estado_raw = dados.get("estado")
+        estado = str(estado_raw).strip() if isinstance(estado_raw, str) and estado_raw.strip() else None
+        res = srv.tarefas.listar(trabalho=trab_filtro, estado=estado)
+        return envelope("tarefa", trab_filtro or "-", acao="listar", **_sem_chaves_envelope(res))
+
+    id_tarefa = dados.get("id_tarefa")
+    if acao not in ("status", "retomar", "cancelar"):
+        raise UsoInvalido(f"acao-tarefa-desconhecida:{acao or 'vazia'}")
+    if not isinstance(id_tarefa, str) or not id_tarefa.strip():
+        raise UsoInvalido("tarefa-ausente")
+    if acao == "status":
+        res = srv.tarefas.status(id_tarefa)
+    elif acao == "retomar":
+        res = srv.tarefas.retomar(id_tarefa, prazo_async_s=dados.get("prazo_async_s"))
+    else:
+        res = srv.tarefas.cancelar(id_tarefa)
+    return envelope("tarefa", str(res.get("trabalho") or "-"), acao=acao, **_sem_chaves_envelope(res))
 
 
 def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> dict[str, Any]:
@@ -838,6 +1139,10 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
         raise UsoInvalido(f"ato-desconhecido:{nome}")
     if nome == "saude":
         return _executar_saude(srv)
+    if nome == "trabalhos":
+        return _executar_trabalhos(srv, dados)
+    if nome == "tarefa":
+        return _executar_tarefa(srv, dados)
 
     slug = _validar_slug_trabalho(dados.get("trabalho"))
     if nome == "manifesto":
@@ -847,7 +1152,7 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
     if nome == "bancada":
         return _executar_bancada(dados, slug)
     if nome == "publicar-lote":
-        return _executar_publicar_lote(srv, slug)
+        return _executar_publicar_lote(srv, dados, slug)
     if nome == "exportar":
         trab_exp = M.Trabalho(slug, raiz=srv.raiz_deposito, custodia=False, log_conexoes=srv.log_conexoes)
         if dados.get("juntar"):
@@ -864,20 +1169,18 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
     )
     reg_mem = _obter_memoria(srv, trab)
     cota = extrator.CotaNavegador()
-    if nome == "consultar":
-        return _executar_consultar(srv, dados, trab, reg_mem)
-    if nome == "api":
-        return _executar_api(dados, trab, reg_mem)
-    if nome == "resolver":
-        return _executar_resolver(dados, trab)
-    if nome == "ler":
-        return _executar_ler(srv, dados, trab, cota, reg_mem)
-    if nome == "coletar":
-        return _executar_coletar(srv, dados, trab, cota, reg_mem)
-    if nome == "percorrer":
-        return _executar_percorrer(srv, dados, trab, cota, reg_mem)
-    if nome == "historico":
-        return _executar_historico(srv, dados, trab, cota, reg_mem)
+    despacho = {
+        "consultar": lambda: _executar_consultar(srv, dados, trab, reg_mem),
+        "api": lambda: _executar_api(dados, trab, reg_mem),
+        "resolver": lambda: _executar_resolver(dados, trab),
+        "ler": lambda: _executar_ler(srv, dados, trab, cota, reg_mem),
+        "coletar": lambda: _executar_coletar(srv, dados, trab, cota, reg_mem),
+        "percorrer": lambda: _executar_percorrer(srv, dados, trab, cota, reg_mem),
+        "historico": lambda: _executar_historico(srv, dados, trab, cota, reg_mem),
+    }
+    fn = despacho.get(nome)
+    if fn is not None:
+        return fn()
     raise UsoInvalido(f"ato-desconhecido:{nome}")
 
 
@@ -917,19 +1220,21 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
 
     def _tratar_erro(self, ato: str, trabalho: str, exc: Exception) -> None:
         if isinstance(exc, UsoInvalido):
-            self._enviar_json(400, envelope(ato, trabalho, ok=False, causa=exc.causa))
+            self._enviar_json(_HTTP_400, envelope(ato, trabalho, ok=False, causa=exc.causa))
             return
         if isinstance(exc, FalhaFonte):
-            if exc.causa == "bruto-inexistente":
-                status = 404
-            elif exc.causa == "bancada-indisponivel":
-                status = 503
+            if exc.causa in _CAUSAS_HTTP_404:
+                status = _HTTP_404
+            elif exc.causa in _CAUSAS_HTTP_409:
+                status = _HTTP_409
+            elif exc.causa in _CAUSAS_HTTP_503:
+                status = _HTTP_503
             else:
-                status = 422
+                status = _HTTP_422
             self._enviar_json(status, envelope(ato, trabalho, ok=False, causa=exc.causa, **exc.extra))
             return
         self._enviar_json(
-            500,
+            _HTTP_500,
             envelope(ato, trabalho, ok=False, causa=f"erro-interno:{type(exc).__name__}", detalhe=str(exc)[:200]),
         )
 
@@ -937,7 +1242,7 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
         resto = unquote(caminho[len("/custodia/") :]).lstrip("/")
         slug, sep, arq_rel = resto.partition("/")
         if not sep or not slug or not arq_rel:
-            self._enviar_json(400, envelope("ler", "-", ok=False, causa="chave-custodia-incompleta"))
+            self._enviar_json(_HTTP_400, envelope("ler", "-", ok=False, causa="chave-custodia-incompleta"))
             return
         opcoes: dict[str, Any] = {}
         for k, vals in parse_qs(query).items():
@@ -952,8 +1257,8 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
         srv: ServidorPesquisa = self.server  # type: ignore[assignment]
         try:
             env = _ler_custodia_remota(srv.raiz_deposito, slug, arq_rel, opcoes)
-            self._enviar_json(200, env)
-        except Exception as exc:
+            self._enviar_json(_HTTP_OK_MIN, env)
+        except Exception as exc:  # noqa: BLE001 — fronteira HTTP de /custodia: converte exceções em envelope JSON
             self._tratar_erro("ler", slug, exc)
 
     def do_GET(self) -> None:  # noqa: N802
@@ -961,14 +1266,14 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
         srv: ServidorPesquisa = self.server  # type: ignore[assignment]
         if partes.path == "/saude":
             try:
-                self._enviar_json(200, _executar_saude(srv))
-            except Exception as exc:
+                self._enviar_json(_HTTP_OK_MIN, _executar_saude(srv))
+            except Exception as exc:  # noqa: BLE001 — fronteira HTTP de /saude
                 self._tratar_erro("saude", "-", exc)
             return
         if partes.path.startswith("/custodia/"):
             self._tratar_custodia(partes.path, partes.query)
             return
-        self._enviar_json(404, envelope("servico", "-", ok=False, causa="rota-inexistente"))
+        self._enviar_json(_HTTP_404, envelope("servico", "-", ok=False, causa="rota-inexistente"))
 
     def do_POST(self) -> None:  # noqa: N802
         partes = urlsplit(self.path)
@@ -979,14 +1284,14 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
                 dados = self._ler_json_body()
                 trabalho = str(dados.get("trabalho") or "-")
                 env = despachar_ato(srv, "citacoes", dados)
-                self._enviar_json(200, env)
-            except Exception as exc:
+                self._enviar_json(_HTTP_OK_MIN, env)
+            except Exception as exc:  # noqa: BLE001 — fronteira HTTP de /citacoes
                 self._tratar_erro("citacoes", trabalho, exc)
             return
         if partes.path.startswith("/custodia/"):
             try:
                 corpo = self._ler_json_body()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — fronteira HTTP de leitura de corpo em /custodia
                 self._tratar_erro("ler", "-", exc)
                 return
             self._tratar_custodia(partes.path, partes.query, corpo)
@@ -996,22 +1301,22 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
             trabalho = "-"
             try:
                 dados = self._ler_json_body()
-                trabalho = str(dados.get("trabalho") or "-")
+                trabalho = str(dados.get("trabalho") or dados.get("alvo") or "-")
                 env = despachar_ato(srv, nome, dados)
-                self._enviar_json(200, env)
-            except Exception as exc:
+                self._enviar_json(_HTTP_OK_MIN, env)
+            except Exception as exc:  # noqa: BLE001 — fronteira HTTP de /ato/<nome>
                 self._tratar_erro(nome or "servico", trabalho, exc)
             return
-        self._enviar_json(404, envelope("servico", "-", ok=False, causa="rota-inexistente"))
+        self._enviar_json(_HTTP_404, envelope("servico", "-", ok=False, causa="rota-inexistente"))
 
 
 class ServidorPesquisa(http.server.ThreadingHTTPServer):
-    """Servidor HTTP com pool de threads, memória por trabalho e proxy local da guarda."""
+    """Servidor HTTP com pool de threads, memória por trabalho, fila durável e proxy local da guarda."""
 
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — contrato retrocompatível do servidor com diretórios injetáveis para testes
         self,
         endereco: tuple[str, int],
         *,
@@ -1034,11 +1339,19 @@ class ServidorPesquisa(http.server.ThreadingHTTPServer):
         self.proxy = guarda.ProxyLocalGuarda(
             registrar_global=lambda ev: M.anexar_jsonl_travado(self.log_conexoes, ev)
         )
+        self.tarefas = tarefas_async.GerenciadorTarefasAsync(
+            self.raiz_deposito,
+            memoria=self.memoria,
+            proxy=self.proxy,
+            log_conexoes=self.log_conexoes,
+        )
+        self.tarefas.reconciliar_na_subida()
         super().__init__(endereco, _HandlerPesquisa)
 
     def fechar(self) -> None:
         self.shutdown()
         self.server_close()
+        self.tarefas.fechar()
         self.proxy.fechar()
 
 
@@ -1063,6 +1376,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     finally:
         srv.server_close()
+        srv.tarefas.fechar()
         srv.proxy.fechar()
     return 0
 

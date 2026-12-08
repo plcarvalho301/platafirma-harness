@@ -3,8 +3,8 @@
 # capacidade: busca
 # dono: busca
 # papel: especialista
-# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site; coletar achado; resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada); publicar e puxar lotes assinados da coleta (publicar-lote e puxar-lote)
-# atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude, bancada, publicar-lote, puxar-lote
+# use para: SEMPRE que a fonte estiver fora do acervo, pesquisar fora, «procura na internet», «acha a página oficial»; consultar APIs públicas somente-leitura pelo catálogo versionado; ler página ou PDF (com OCR) em texto direto por padrão ou custodiado com --custodia; percorrer site e coletar URLs de forma síncrona ou assíncrona (--async) com acompanhamento pelo ato tarefa; listar e descartar trabalhos do depósito isolado (ato trabalhos); resolver DOI, ISBN, ORCID ou CNPJ; conferir citações; rodar comando livre na bancada sem saída de rede (ato bancada); publicar e puxar lotes assinados da coleta (publicar-lote e puxar-lote)
+# atos: consultar, api, resolver, ler, percorrer, coletar, historico, manifesto, exportar, citacoes, saude, bancada, publicar-lote, puxar-lote, trabalhos, tarefa
 # poda: cosmetica@consultar
 # ruff: noqa: ERA001
 #
@@ -46,10 +46,15 @@ ATOS_NOMES = (
     "bancada",
     "publicar-lote",
     "puxar-lote",
+    "trabalhos",
+    "tarefa",
 )
 
 _BANCADA_FLAGS_VALOR = frozenset({"--trabalho", "--timeout", "--max-bytes"})
 _BANCADA_FLAGS_BOOL = frozenset({"--comando-stdin", "--md", "--json"})
+_MIN_ARGS_CLI = 2
+_MAX_ARGS_TAREFA_ID = 2
+_MAX_ARGS_DESCARTAR = 2
 
 
 class _ErroParsePesquisar(Exception):
@@ -81,6 +86,9 @@ def _construir_parser_ato(ato: str) -> _ParserPesquisar:
     p.add_argument("--variaveis", default=None)
     p.add_argument("--foco", default=None)
     p.add_argument("--render", action="store_true")
+    p.add_argument("--rolar", type=int, default=0)
+    p.add_argument("--paginar", default=None)
+    p.add_argument("--max-passos", dest="max_passos", type=int, default=5)
     p.add_argument("--max-chars", dest="max_chars", type=int, default=6000)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--em", default=None)
@@ -97,6 +105,10 @@ def _construir_parser_ato(ato: str) -> _ParserPesquisar:
     p.add_argument("--profundidade", type=int, default=3)
     p.add_argument("--teto", type=int, default=100)
     p.add_argument("--intervalo", type=float, default=0.2)
+    p.add_argument("--async", dest="assincrono", action="store_true")
+    p.add_argument("--prazo-async", dest="prazo_async", type=float, default=None)
+    p.add_argument("--estado", default=None)
+    p.add_argument("--incluir-bancada", dest="incluir_bancada", action="store_true")
     p.add_argument("--linhas", default=None)
     p.add_argument("--paginas", default=None)
     p.add_argument("--max-bytes", dest="max_bytes", type=int, default=None)
@@ -226,25 +238,27 @@ def uso(code: int = 2) -> None:
         "  pesquisar api listar\n"
         "  pesquisar api consultar <id> [--consulta \"<q>\" | --consulta-stdin | --filtro '<json>'] [--variaveis '<json>'] [--max-chars 6000] [--offset N] [--custodia]\n"
         "  pesquisar resolver <dominio|doi|isbn|cnpj|orcid> <identificador> [--completo] [--custodia]\n"
-        "  pesquisar ler <url> [--foco \"<pergunta>\"] [--render] [--esperar \"<seletor>\"] [--rede] [--paginas N-M] [--max-chars 6000] [--offset N] [--imagens] [--integral] [--custodia]\n"
+        "  pesquisar ler <url> [--foco \"<pergunta>\"] [--render] [--esperar \"<seletor>\"] [--rede] [--rolar N] [--paginar \"<seletor>\"] [--max-passos N] [--paginas N-M] [--max-chars 6000] [--offset N] [--imagens] [--integral] [--custodia]\n"
         "  pesquisar ler <pesquisa:trabalho/arq> [--linhas N-M] [--paginas N-M] [--modo texto|pagina|sumario] [--inteiro]\n"
-        "  pesquisar percorrer <semente> [--dominio <host>]... [--profundidade 3] [--teto 100] [--intervalo 0.2]\n"
-        "  pesquisar coletar <url> [<url>...] [--imagens]\n"
+        "  pesquisar percorrer <semente> [--dominio <host>]... [--profundidade 3] [--teto 100] [--intervalo 0.2] [--async] [--prazo-async S]\n"
+        "  pesquisar coletar <url> [<url>...] [--imagens] [--async] [--prazo-async S]\n"
         "  pesquisar historico <url> [--em AAAA-MM-DD [--foco \"<pergunta>\"] [--max-chars 6000] [--offset N] [--integral]] [--custodia]\n"
         "  pesquisar manifesto [--md]\n"
         "  pesquisar exportar [--para <rotulo>] [--excluir <regex>]... [--juntar \"<título>\"]\n"
         "  pesquisar citacoes <relatorio.md | ->\n"
         "  pesquisar saude\n"
         "  pesquisar bancada \"<comando>\" [--timeout 25] [--max-bytes 65536] | -- <comando>... | --comando-stdin\n"
-        "  pesquisar publicar-lote [--trabalho <slug>]\n"
-        "  pesquisar puxar-lote\n\n"
+        "  pesquisar publicar-lote [--trabalho <slug>] [--incluir-bancada]\n"
+        "  pesquisar puxar-lote\n"
+        "  pesquisar trabalhos listar | descartar <slug>\n"
+        "  pesquisar tarefa listar [--trabalho <slug>] [--estado <estado>] | status <id> | retomar <id> [--prazo-async S] | cancelar <id>\n\n"
         "comum: --trabalho <slug> (default $PF_ORDEM_ID; sem sessão, manual-<data>) · --custodia (grava no depósito isolado) · --json (default) · --md\n"
         "Por padrão devolve texto direto como dado externo sem gravar arquivo no depósito. Coleta isolada em pf-coleta.\n"
     )
     sys.exit(code)
 
 
-def _emite(env: dict, md_render: str | None = None, use_md: bool = False) -> int:
+def _emite(env: dict, *, md_render: str | None = None, use_md: bool = False) -> int:
     if use_md and md_render is not None:
         print(md_render)
     elif use_md and env.get("_md") is not None:
@@ -276,15 +290,37 @@ def _render_md_bancada(env: dict) -> str:
 def _render_md_publicar_lote(env: dict) -> str:
     dados = env.get("dados") or {}
     cont = env.get("contagem") or {}
+    total_partes = int(env.get("total_partes") or 1)
+    versao = env.get("versao_formato") or 1
+    cabecalho = (
+        f"# Lote publicado · `{env.get('lote', '-')}` (v{versao}, {total_partes} parte(s))"
+        if total_partes > 1 or versao != 1
+        else f"# Lote publicado · `{env.get('lote', '-')}`"
+    )
+    sha_txt = str(dados.get("sha256") or "")
+    sha_seg = f", sha256 `{sha_txt[:16]}…`" if sha_txt else ""
     linhas = [
-        f"# Lote publicado · `{env.get('lote', '-')}`",
+        cabecalho,
         f"- Trabalho: `{env.get('trabalho', '-')}`",
         f"- ID: `{env.get('id_lote', '-')}`",
-        f"- Dados: {dados.get('linhas', 0)} linha(s), {dados.get('bytes', 0)} bytes, sha256 `{str(dados.get('sha256', ''))[:16]}…`",
+        f"- Dados: {dados.get('linhas', 0)} linha(s), {dados.get('bytes', 0)} bytes{sha_seg}",
         f"- Arquivos: {cont.get('arquivos', 0)} ({cont.get('bytes', 0)} bytes)",
     ]
+    if env.get("conjunto_id"):
+        linhas.append(f"- Conjunto: `{env['conjunto_id']}` ({total_partes} parte(s))")
+    if env.get("incluiu_bancada"):
+        linhas.append("- Incluiu derivados da bancada: sim")
     if env.get("lote_anterior"):
         linhas.append(f"- Lote anterior: `{env['lote_anterior']}`")
+    partes = env.get("partes") or []
+    if total_partes > 1 and partes:
+        linhas.append("- Partes publicadas:")
+        for p in partes:
+            pd = p.get("dados") or {}
+            linhas.append(
+                f"  - parte {p.get('parte')}/{p.get('total_partes')}: `{p.get('lote')}` "
+                f"({pd.get('bytes', 0)} bytes, sha256 `{str(pd.get('sha256', ''))[:16]}…`)"
+            )
     return "\n".join(linhas)
 
 
@@ -292,12 +328,26 @@ def _render_md_puxar_lote(env: dict) -> str:
     aprovados = env.get("aprovados") or []
     recusados = env.get("recusados") or []
     parciais = env.get("ignorados_parciais") or []
+    conjuntos = env.get("conjuntos_montados") or []
     alertas = env.get("alertas") or []
     linhas = [
-        f"# Recepção de lotes · {len(aprovados)} aprovado(s), {len(recusados)} recusado(s), {len(parciais)} parcial(is) ignorado(s)",
+        f"# Recepção de lotes · {len(aprovados)} aprovado(s), {len(recusados)} recusado(s), "
+        f"{len(parciais)} parcial(is) ignorado(s), {len(conjuntos)} conjunto(s) montado(s)",
     ]
     for item in aprovados:
-        linhas.append(f"- ✅ `{item.get('lote')}` ({item.get('trabalho')}) → `{item.get('destino')}`")
+        part = item.get("particao")
+        suf_part = ""
+        if isinstance(part, dict):
+            falt = part.get("partes_faltantes") or []
+            suf_falt = f", faltam {falt}" if falt else ", completo"
+            suf_part = f" [parte {part.get('parte')}/{part.get('total_partes')}{suf_falt}]"
+        linhas.append(f"- ✅ `{item.get('lote')}` ({item.get('trabalho')}){suf_part} → `{item.get('destino')}`")
+    for conj in conjuntos:
+        linhas.append(
+            f"- 🧩 conjunto `{conj.get('conjunto_id')}` ({conj.get('trabalho')}, "
+            f"{conj.get('total_partes')} partes, {conj.get('arquivos_inteiros', 0)} inteiro(s), "
+            f"{conj.get('arquivos_fatiados', 0)} fatiado(s)) → `{conj.get('destino')}`"
+        )
     for item in recusados:
         linhas.append(
             f"- ❌ `{item.get('lote')}` (passo {item.get('passo_falha')}: `{item.get('causa')}`) → `{item.get('preservado_em')}`"
@@ -305,7 +355,94 @@ def _render_md_puxar_lote(env: dict) -> str:
     for nome in parciais:
         linhas.append(f"- ⏳ parcial ignorado: `{nome}`")
     for al in alertas:
-        linhas.append(f"- ⚠️ alerta `{al.get('tipo')}` em `{al.get('lote')}`")
+        ref = al.get("lote") or al.get("conjunto_id") or "-"
+        det = f" — `{al.get('causa')}`" if al.get("causa") else ""
+        linhas.append(f"- ⚠️ alerta `{al.get('tipo')}` em `{ref}`{det}")
+    return "\n".join(linhas)
+
+
+def _render_md_trabalhos(env: dict) -> str:
+    acao = env.get("acao")
+    if acao == "descartar":
+        return "\n".join(
+            [
+                f"# Trabalho descartado · `{env.get('trabalho', '-')}`",
+                f"- Removido: {'sim' if env.get('removido') else 'não'}",
+                f"- Bytes liberados: {env.get('bytes_liberados', 0)}",
+            ]
+        )
+    itens = env.get("trabalhos") or []
+    linhas = [
+        f"# Trabalhos no depósito · {env.get('total', len(itens))} trabalho(s), "
+        f"{env.get('tamanho_total_bytes', 0)} bytes",
+    ]
+    if not itens:
+        linhas.append("- (depósito vazio)")
+        return "\n".join(linhas)
+    for item in itens:
+        marcas: list[str] = []
+        if item.get("tem_manifesto"):
+            marcas.append("manifesto")
+        if item.get("tem_grafo"):
+            marcas.append("grafo")
+        if item.get("tarefa_ativa"):
+            marcas.append("tarefa ativa")
+        suf = f" [{', '.join(marcas)}]" if marcas else ""
+        linhas.append(
+            f"- `{item.get('trabalho')}` · {item.get('tamanho_bytes', 0)} bytes · "
+            f"{item.get('arquivos', 0)} arquivo(s) · atualizado em {item.get('atualizado_em', '-')}{suf}"
+        )
+    return "\n".join(linhas)
+
+
+def _formatar_progresso_tarefa(prog: dict | None) -> str:
+    if not isinstance(prog, dict) or not prog:
+        return ""
+    partes = [f"{k}={v}" for k, v in prog.items() if v is not None]
+    return ", ".join(partes)
+
+
+def _render_md_tarefa(env: dict) -> str:
+    acao = env.get("acao")
+    if acao == "listar":
+        itens = env.get("tarefas") or []
+        linhas = [
+            f"# Tarefas assíncronas · {env.get('total', len(itens))} listada(s), {env.get('ativas', 0)} ativa(s)",
+        ]
+        cont = env.get("contagem_por_estado") or {}
+        if cont:
+            resumo_est = ", ".join(f"{k}: {v}" for k, v in sorted(cont.items()) if v)
+            if resumo_est:
+                linhas.append(f"- Por estado: {resumo_est}")
+        idade = env.get("idade_pendente_mais_antiga_s")
+        if idade is not None:
+            linhas.append(f"- Pendente mais antiga: {idade} s")
+        if not itens:
+            linhas.append("- (nenhuma tarefa)")
+            return "\n".join(linhas)
+        for t in itens:
+            prog_txt = _formatar_progresso_tarefa(t.get("progresso"))
+            prog_seg = f" · {prog_txt}" if prog_txt else ""
+            causa_seg = f" · causa: `{t.get('causa')}`" if t.get("causa") else ""
+            linhas.append(
+                f"- `{t.get('id_tarefa')}` · `{t.get('tipo')}` · **{t.get('estado')}** · "
+                f"trabalho `{t.get('trabalho')}` · alvo `{t.get('alvo')}`{prog_seg}{causa_seg}"
+            )
+        return "\n".join(linhas)
+
+    linhas = [
+        f"# Tarefa `{env.get('id_tarefa', '-')}` · `{env.get('tipo', '-')}` · **{env.get('estado', '-')}**",
+        f"- Trabalho: `{env.get('trabalho', '-')}`",
+        f"- Alvo: `{env.get('alvo', '-')}`",
+        f"- Tentativas: {env.get('tentativas', 1)} · Checkpoint: {'sim' if env.get('tem_checkpoint') else 'não'}",
+    ]
+    if env.get("causa"):
+        linhas.append(f"- Causa: `{env['causa']}`")
+    prog_txt = _formatar_progresso_tarefa(env.get("progresso"))
+    if prog_txt:
+        linhas.append(f"- Progresso: {prog_txt}")
+    if env.get("criada_em"):
+        linhas.append(f"- Criada em: {env['criada_em']} · Atualizada em: {env.get('atualizada_em', '-')}")
     return "\n".join(linhas)
 
 
@@ -342,7 +479,7 @@ def _executar_ato_api(args: argparse.Namespace, resto: list[str], slug: str) -> 
     if acao == "listar":
         return atos.api("listar", trab=slug)
     if acao == "consultar":
-        if len(resto) < 2:
+        if len(resto) < _MIN_ARGS_CLI:
             uso()
         consulta_txt = sys.stdin.read() if args.consulta_stdin else args.consulta
         filtro_obj = _parse_json_objeto(args.filtro)
@@ -380,18 +517,207 @@ def _executar_ato_bancada(args: argparse.Namespace, cmd_tokens: list[str], slug:
     )
 
 
-def _executar_ato_lote(ato: str, resto: list[str], slug: str, use_md: bool) -> int:
+def _executar_ato_lote(ato: str, args: argparse.Namespace, resto: list[str], slug: str) -> int:
     if resto:
         raise UsoInvalido("argumento-extra")
     if ato == "publicar-lote":
-        env = atos.publicar_lote(trab=slug)
-        return _emite(env, md_render=_render_md_publicar_lote(env), use_md=use_md)
+        env = atos.publicar_lote(trab=slug, incluir_bancada=args.incluir_bancada)
+        return _emite(env, md_render=_render_md_publicar_lote(env), use_md=args.md)
     env = atos.puxar_lote(trab=slug)
-    return _emite(env, md_render=_render_md_puxar_lote(env), use_md=use_md)
+    return _emite(env, md_render=_render_md_puxar_lote(env), use_md=args.md)
+
+
+def _executar_ato_trabalhos(resto: list[str]) -> dict:
+    if not resto:
+        uso()
+    acao = resto[0].strip().lower()
+    if acao == "listar":
+        if len(resto) > 1:
+            raise UsoInvalido("argumento-extra")
+        return atos.trabalhos("listar")
+    if acao == "descartar":
+        if len(resto) < _MAX_ARGS_DESCARTAR or not resto[1].strip():
+            raise UsoInvalido("trabalho-ausente")
+        if len(resto) > _MAX_ARGS_DESCARTAR:
+            raise UsoInvalido("argumento-extra")
+        return atos.trabalhos("descartar", alvo=resto[1].strip())
+    raise UsoInvalido(f"acao-trabalhos-desconhecida:{acao}")
+
+
+def _executar_ato_tarefa(args: argparse.Namespace, resto: list[str]) -> dict:
+    if not resto:
+        uso()
+    acao = resto[0].strip().lower()
+    if acao == "listar":
+        if len(resto) > 1:
+            raise UsoInvalido("argumento-extra")
+        return atos.tarefa("listar", trabalho=args.trabalho, estado=args.estado)
+    if acao in ("status", "retomar", "cancelar"):
+        if len(resto) < _MAX_ARGS_TAREFA_ID or not resto[1].strip():
+            raise UsoInvalido("tarefa-ausente")
+        if len(resto) > _MAX_ARGS_TAREFA_ID:
+            raise UsoInvalido("argumento-extra")
+        return atos.tarefa(acao, id_tarefa=resto[1].strip(), prazo_async_s=args.prazo_async)
+    raise UsoInvalido(f"acao-tarefa-desconhecida:{acao}")
+
+
+def _executar_ato_ler(
+    args: argparse.Namespace,
+    resto: list[str],
+    slug: str,
+    *,
+    json_explicito: bool,
+) -> tuple[int | None, dict | None]:
+    if not resto:
+        uso()
+    if atos.eh_alvo_custodia(resto[0]):
+        opcoes_c = {
+            "linhas": args.linhas,
+            "paginas": args.paginas,
+            "offset": args.offset,
+            "max_bytes": args.max_bytes,
+            "inteiro": args.inteiro,
+            "modo": args.modo,
+            "dpi": args.dpi,
+            "encoding": args.encoding,
+        }
+        info = atos.ler_custodia(resto[0], opcoes=opcoes_c)
+        return _emite_custodia(slug, info, json_explicito=json_explicito), None
+    env = atos.ler(
+        resto[0],
+        foco=args.foco,
+        render=args.render,
+        max_chars=args.max_chars,
+        offset=args.offset,
+        imagens=args.imagens,
+        integral=args.integral,
+        esperar=args.esperar,
+        rede=args.rede,
+        custodia=args.custodia,
+        paginas=args.paginas,
+        rolar=args.rolar,
+        paginar=args.paginar,
+        max_passos=args.max_passos,
+        trab=slug,
+    )
+    return None, env
+
+
+def _despachar_ato_cli(
+    ato: str,
+    args: argparse.Namespace,
+    resto: list[str],
+    slug: str,
+    *,
+    json_explicito: bool,
+) -> int:
+    if ato in ("publicar-lote", "puxar-lote"):
+        return _executar_ato_lote(ato, args, resto, slug)
+    if ato == "trabalhos":
+        env = _executar_ato_trabalhos(resto)
+        return _emite(env, md_render=_render_md_trabalhos(env), use_md=args.md)
+    if ato == "tarefa":
+        env = _executar_ato_tarefa(args, resto)
+        return _emite(env, md_render=_render_md_tarefa(env), use_md=args.md)
+    if ato == "bancada":
+        env = _executar_ato_bancada(args, resto, slug)
+        return _emite(env, md_render=_render_md_bancada(env), use_md=args.md)
+    if ato == "ler":
+        rc_cust, env = _executar_ato_ler(args, resto, slug, json_explicito=json_explicito)
+        if rc_cust is not None:
+            return rc_cust
+        return _emite(env or {}, use_md=args.md)
+    env = _despachar_ato_padrao(ato, args, resto, slug)
+    return _emite(env, use_md=args.md)
+
+
+def _despachar_ato_padrao(ato: str, args: argparse.Namespace, resto: list[str], slug: str) -> dict:
+    if ato == "consultar":
+        if not resto:
+            uso()
+        return atos.consultar(
+            " ".join(resto),
+            k=args.k,
+            categoria=args.cat,
+            desde=args.desde,
+            idioma=args.idioma,
+            pagina=args.pagina,
+            incluir_dominios=args.incluir_dominios,
+            excluir_dominios=args.excluir_dominios,
+            custodia=args.custodia,
+            trab=slug,
+        )
+    if ato == "api":
+        return _executar_ato_api(args, resto, slug)
+    if ato == "resolver":
+        if len(resto) < _MIN_ARGS_CLI:
+            uso()
+        return atos.resolver(
+            resto[0],
+            resto[1],
+            completo=args.completo,
+            custodia=args.custodia,
+            trab=slug,
+        )
+    if ato == "percorrer":
+        if not resto:
+            uso()
+        return atos.percorrer(
+            resto[0],
+            trab=slug,
+            opcoes={
+                "dominios": args.dominio,
+                "profundidade": args.profundidade,
+                "teto": args.teto,
+                "intervalo": args.intervalo,
+            },
+            assincrono=args.assincrono,
+            prazo_async_s=args.prazo_async,
+        )
+    if ato == "coletar":
+        if not resto:
+            uso()
+        return atos.coletar(
+            resto,
+            imagens=args.imagens,
+            assincrono=args.assincrono,
+            prazo_async_s=args.prazo_async,
+            trab=slug,
+        )
+    if ato == "historico":
+        if not resto:
+            uso()
+        janela = {
+            "foco": args.foco,
+            "max_chars": args.max_chars,
+            "offset": args.offset,
+            "integral": args.integral,
+            "paginas": args.paginas,
+        }
+        return atos.hist(
+            resto[0],
+            em=args.em,
+            salvar=args.salvar,
+            leitura=janela,
+            custodia=args.custodia,
+            trab=slug,
+        )
+    if ato == "manifesto":
+        return atos.manifesto(trab=slug, md=args.md)
+    if ato == "exportar":
+        return atos.exportar(rotulo=args.para, excluir=args.excluir, trab=slug, juntar=args.juntar)
+    if ato == "citacoes":
+        if not resto:
+            uso()
+        return atos.citacoes(resto[0], trab=slug)
+    if ato == "saude":
+        return atos.saude(trab=slug)
+    uso()
+    return {}
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
+    if len(argv) < _MIN_ARGS_CLI:
         uso()
     ato = argv[1]
     if ato != "bancada":
@@ -430,115 +756,7 @@ def main(argv: list[str]) -> int:
     slug = slug_trabalho(args.trabalho)
 
     try:
-        if ato in ("publicar-lote", "puxar-lote"):
-            return _executar_ato_lote(ato, resto, slug, args.md)
-        if ato == "consultar":
-            if not resto:
-                uso()
-            env = atos.consultar(
-                " ".join(resto),
-                k=args.k,
-                categoria=args.cat,
-                desde=args.desde,
-                idioma=args.idioma,
-                pagina=args.pagina,
-                incluir_dominios=args.incluir_dominios,
-                excluir_dominios=args.excluir_dominios,
-                custodia=args.custodia,
-                trab=slug,
-            )
-        elif ato == "api":
-            env = _executar_ato_api(args, resto, slug)
-        elif ato == "resolver":
-            if len(resto) < 2:
-                uso()
-            env = atos.resolver(
-                resto[0],
-                resto[1],
-                completo=args.completo,
-                custodia=args.custodia,
-                trab=slug,
-            )
-        elif ato == "ler":
-            if not resto:
-                uso()
-            if atos.eh_alvo_custodia(resto[0]):
-                opcoes_c = {
-                    "linhas": args.linhas,
-                    "paginas": args.paginas,
-                    "offset": args.offset,
-                    "max_bytes": args.max_bytes,
-                    "inteiro": args.inteiro,
-                    "modo": args.modo,
-                    "dpi": args.dpi,
-                    "encoding": args.encoding,
-                }
-                info = atos.ler_custodia(resto[0], opcoes=opcoes_c)
-                return _emite_custodia(slug, info, json_explicito=json_explicito)
-            env = atos.ler(
-                resto[0],
-                foco=args.foco,
-                render=args.render,
-                max_chars=args.max_chars,
-                offset=args.offset,
-                imagens=args.imagens,
-                integral=args.integral,
-                esperar=args.esperar,
-                rede=args.rede,
-                custodia=args.custodia,
-                paginas=args.paginas,
-                trab=slug,
-            )
-        elif ato == "percorrer":
-            if not resto:
-                uso()
-            env = atos.percorrer(
-                resto[0],
-                trab=slug,
-                opcoes={
-                    "dominios": args.dominio,
-                    "profundidade": args.profundidade,
-                    "teto": args.teto,
-                    "intervalo": args.intervalo,
-                },
-            )
-        elif ato == "coletar":
-            if not resto:
-                uso()
-            env = atos.coletar(resto, imagens=args.imagens, trab=slug)
-        elif ato == "historico":
-            if not resto:
-                uso()
-            janela = {
-                "foco": args.foco,
-                "max_chars": args.max_chars,
-                "offset": args.offset,
-                "integral": args.integral,
-                "paginas": args.paginas,
-            }
-            env = atos.hist(
-                resto[0],
-                em=args.em,
-                salvar=args.salvar,
-                leitura=janela,
-                custodia=args.custodia,
-                trab=slug,
-            )
-        elif ato == "manifesto":
-            env = atos.manifesto(trab=slug, md=args.md)
-        elif ato == "exportar":
-            env = atos.exportar(rotulo=args.para, excluir=args.excluir, trab=slug, juntar=args.juntar)
-        elif ato == "citacoes":
-            if not resto:
-                uso()
-            env = atos.citacoes(resto[0], trab=slug)
-        elif ato == "saude":
-            env = atos.saude(trab=slug)
-        elif ato == "bancada":
-            env = _executar_ato_bancada(args, resto, slug)
-            return _emite(env, md_render=_render_md_bancada(env), use_md=args.md)
-        else:  # pragma: no cover
-            uso()
+        return _despachar_ato_cli(ato, args, resto, slug, json_explicito=json_explicito)
     except UsoInvalido as u:
         sys.stderr.write(f"pesquisar {ato}: {u.causa}\n")
         return 2
@@ -553,8 +771,6 @@ def main(argv: list[str]) -> int:
         }
         print(json.dumps(env, ensure_ascii=False))
         return 1
-
-    return _emite(env, use_md=args.md)
 
 
 if __name__ == "__main__":

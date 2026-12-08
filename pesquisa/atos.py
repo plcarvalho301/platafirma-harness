@@ -1,4 +1,4 @@
-"""Cliente HTTP fino do verbo `pesquisar` (2026.4473.p7, r1, r3, r7, r14, r15, r22).
+"""Cliente HTTP fino do verbo `pesquisar` (2026.4473.p7, r1, r3, r7, r14, r15, r22; #4849 t6).
 
 Encaminha os atos remotos à API do serviço isolado `pf-coleta-pesquisa.service`
 (padrão `http://10.250.0.2:8890`, override `PF_PESQUISA_SERVICO_URL`) e executa
@@ -27,6 +27,9 @@ from .manifesto import render_md, slug_trabalho
 URL_SERVICO_PADRAO = "http://10.250.0.2:8890"
 TIMEOUT_HTTP_S = 42.0
 _MIN_PARTES_CUSTODIA = 2
+_HTTP_BAD_REQUEST = 400
+_MAX_PASSOS_PADRAO = 5
+_ACOES_TAREFA = frozenset({"listar", "status", "retomar", "cancelar"})
 
 
 def _url_servico(base_url: str | None = None) -> str:
@@ -67,7 +70,7 @@ def _chamar_servico(
         except ValueError:
             payload = {}
         causa = str(payload.get("causa") or f"servico-http-{err.code}")
-        if err.code == 400:
+        if err.code == _HTTP_BAD_REQUEST:
             raise UsoInvalido(causa) from err
         extra = {
             k: v
@@ -126,7 +129,7 @@ def ler_custodia(
     }
 
 
-def consultar(
+def consultar(  # noqa: PLR0913 — contrato público retrocompatível com filtros opcionais nomeados
     consulta: str,
     *,
     k: int = 8,
@@ -155,7 +158,7 @@ def consultar(
     return _chamar_servico("POST", "/ato/consultar", payload, base_url=base_url)
 
 
-def api(
+def api(  # noqa: PLR0913 — contrato público retrocompatível com opções nomeadas de consulta de API
     acao: str,
     *,
     endpoint_id: str | None = None,
@@ -187,7 +190,7 @@ def api(
     return _chamar_servico("POST", "/ato/api", payload, base_url=base_url)
 
 
-def resolver(
+def resolver(  # noqa: PLR0913 — contrato público retrocompatível com parâmetros opcionais nomeados
     tipo: str,
     ident: str,
     *,
@@ -206,7 +209,7 @@ def resolver(
     return _chamar_servico("POST", "/ato/resolver", payload, base_url=base_url)
 
 
-def ler(
+def ler(  # noqa: PLR0913 — contrato público retrocompatível com opções nomeadas de leitura e navegação
     url: str,
     *,
     foco: str | None = None,
@@ -219,15 +222,19 @@ def ler(
     rede: bool = False,
     custodia: bool = False,
     paginas: str | None = None,
+    rolar: int = 0,
+    paginar: str | None = None,
+    max_passos: int = _MAX_PASSOS_PADRAO,
     trab: Any = None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
+    tem_rolar = isinstance(rolar, int) and not isinstance(rolar, bool) and rolar > 0
     payload = {
         "trabalho": _slug_de(trab),
         "custodia": bool(custodia),
         "url": url,
         "foco": foco,
-        "render": bool(render) or bool(esperar) or bool(rede),
+        "render": bool(render) or bool(esperar) or bool(rede) or tem_rolar or bool(paginar),
         "max_chars": max_chars,
         "offset": offset,
         "imagens": bool(imagens),
@@ -235,19 +242,26 @@ def ler(
         "esperar": esperar,
         "rede": bool(rede),
         "paginas": paginas,
+        "rolar": rolar,
+        "paginar": paginar,
+        "max_passos": max_passos,
     }
     return _chamar_servico("POST", "/ato/ler", payload, base_url=base_url)
 
 
-def percorrer(
+def percorrer(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas nomeadas
     semente: str,
     *,
     trab: Any = None,
     opcoes: dict[str, Any] | None = None,
+    assincrono: bool = False,
+    prazo_async_s: float | None = None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
     opc = opcoes or {}
-    payload = {
+    async_efetivo = bool(assincrono or opc.get("assincrono", False))
+    prazo_efetivo = prazo_async_s if prazo_async_s is not None else opc.get("prazo_async_s")
+    payload: dict[str, Any] = {
         "trabalho": _slug_de(trab),
         "custodia": True,
         "semente": semente,
@@ -255,27 +269,35 @@ def percorrer(
         "profundidade": int(opc.get("profundidade", 3)),
         "teto": int(opc.get("teto", 100)),
         "intervalo": float(opc.get("intervalo", 0.2)),
+        "assincrono": async_efetivo,
     }
+    if prazo_efetivo is not None:
+        payload["prazo_async_s"] = prazo_efetivo
     return _chamar_servico("POST", "/ato/percorrer", payload, base_url=base_url)
 
 
-def coletar(
+def coletar(  # noqa: PLR0913 — contrato público retrocompatível com opções assíncronas nomeadas
     urls: list[str],
     *,
     imagens: bool = False,
+    assincrono: bool = False,
+    prazo_async_s: float | None = None,
     trab: Any = None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
-    payload = {
+    payload: dict[str, Any] = {
         "trabalho": _slug_de(trab),
         "custodia": True,
         "urls": list(urls),
         "imagens": bool(imagens),
+        "assincrono": bool(assincrono),
     }
+    if prazo_async_s is not None:
+        payload["prazo_async_s"] = prazo_async_s
     return _chamar_servico("POST", "/ato/coletar", payload, base_url=base_url)
 
 
-def hist(
+def hist(  # noqa: PLR0913 — contrato público retrocompatível com parâmetros opcionais nomeados
     url: str,
     *,
     em: str | None = None,
@@ -400,10 +422,15 @@ def bancada(
 def publicar_lote(
     *,
     trab: Any = None,
+    incluir_bancada: bool = False,
     base_url: str | None = None,
 ) -> dict[str, Any]:
     """Aciona a publicação de lote assinado na conta isolada via API HTTP."""
-    return _chamar_servico("POST", "/ato/publicar-lote", {"trabalho": _slug_de(trab)}, base_url=base_url)
+    payload = {
+        "trabalho": _slug_de(trab),
+        "incluir_bancada": bool(incluir_bancada),
+    }
+    return _chamar_servico("POST", "/ato/publicar-lote", payload, base_url=base_url)
 
 
 def puxar_lote(
@@ -421,3 +448,49 @@ def puxar_lote(
     )
     ok = bool(res.pop("ok", True))
     return envelope("puxar-lote", _slug_de(trab), ok=ok, **res)
+
+
+def trabalhos(
+    acao: str = "listar",
+    *,
+    alvo: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Lista trabalhos custodiados ou descarta um trabalho explícito no depósito isolado."""
+    acao_norm = (acao or "").strip().lower()
+    payload: dict[str, Any] = {"acao": acao_norm}
+    if acao_norm == "descartar":
+        if not isinstance(alvo, str) or not alvo.strip():
+            raise UsoInvalido("trabalho-ausente")
+        payload["alvo"] = alvo.strip()
+    elif acao_norm != "listar":
+        raise UsoInvalido(f"acao-trabalhos-desconhecida:{acao_norm or 'vazia'}")
+    return _chamar_servico("POST", "/ato/trabalhos", payload, base_url=base_url)
+
+
+def tarefa(  # noqa: PLR0913 — contrato público explícito com filtros e prazo nomeados
+    acao: str,
+    *,
+    id_tarefa: str | None = None,
+    trabalho: str | None = None,
+    estado: str | None = None,
+    prazo_async_s: float | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Lista, consulta status, retoma ou cancela tarefas assíncronas na conta isolada."""
+    acao_norm = (acao or "").strip().lower()
+    if acao_norm not in _ACOES_TAREFA:
+        raise UsoInvalido(f"acao-tarefa-desconhecida:{acao_norm or 'vazia'}")
+    payload: dict[str, Any] = {"acao": acao_norm}
+    if acao_norm == "listar":
+        if isinstance(trabalho, str) and trabalho.strip():
+            payload["trabalho_filtro"] = trabalho.strip()
+        if isinstance(estado, str) and estado.strip():
+            payload["estado"] = estado.strip()
+    else:
+        if not isinstance(id_tarefa, str) or not id_tarefa.strip():
+            raise UsoInvalido("tarefa-ausente")
+        payload["id_tarefa"] = id_tarefa.strip()
+        if acao_norm == "retomar" and prazo_async_s is not None:
+            payload["prazo_async_s"] = prazo_async_s
+    return _chamar_servico("POST", "/ato/tarefa", payload, base_url=base_url)

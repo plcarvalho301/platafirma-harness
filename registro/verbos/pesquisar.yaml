@@ -1,5 +1,5 @@
 verbo: pesquisar
-resumo: pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão, com APIs públicas catalogadas, custódia sob pedido, OCR, conferência de citações e transferência de lotes assinados
+resumo: pesquisa a web aberta pela conta isolada devolvendo texto direto por padrão, com APIs públicas catalogadas, custódia sob pedido, execução assíncrona durável, gestão do depósito, OCR, conferência de citações e transferência de lotes assinados
 
 operacoes:
   - nome: consultar
@@ -85,9 +85,9 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê página ou PDF (com OCR na conta isolada) em texto direto por padrão ou abre custódia remota
+    resumo: lê página (com rolagem e paginação no navegador) ou PDF (com OCR e leitura em fluxo na conta isolada) em texto direto por padrão ou abre custódia remota
     uso:
-      - "pesquisar ler <url> [--foco \"<pergunta>\"] [--render] [--esperar \"<seletor>\"] [--rede] [--paginas <faixa>] [--max-chars <n>] [--offset <n>] [--imagens] [--integral] [--custodia] [--md|--json]"
+      - "pesquisar ler <url> [--foco \"<pergunta>\"] [--render] [--esperar \"<seletor>\"] [--rede] [--rolar <n>] [--paginar \"<seletor>\"] [--max-passos <n>] [--paginas <faixa>] [--max-chars <n>] [--offset <n>] [--imagens] [--integral] [--custodia] [--md|--json]"
       - "pesquisar ler <pesquisa:trabalho/arq> [--linhas <faixa>] [--paginas <faixa>] [--max-bytes <n>] [--modo texto|pagina|sumario] [--dpi <n>] [--encoding <enc>] [--inteiro]"
     flags:
       - flag: "--foco \"<pergunta>\""
@@ -98,6 +98,12 @@ operacoes:
         resumo: aguarda seletor CSS antes de capturar (implica --render)
       - flag: "--rede"
         resumo: captura requisições de dados feitas pela página (implica --render)
+      - flag: "--rolar <n>"
+        resumo: executa até n rolagens incrementais na página dinâmica (0 a 20, implica --render)
+      - flag: "--paginar \"<seletor>\""
+        resumo: clica repetidamente no seletor CSS de paginação simples até esgotar ou atingir --max-passos (implica --render)
+      - flag: "--max-passos <n>"
+        resumo: número máximo de cliques de paginação simples (1 a 20, padrão 5)
       - flag: "--paginas <faixa>"
         resumo: seleciona faixa de páginas de PDF remoto (com OCR síncrono até 10 páginas) ou custodiado
       - flag: "--max-chars <n>"
@@ -119,9 +125,9 @@ operacoes:
   - nome: percorrer
     ato_catalogo: despachar
     escrita: true
-    resumo: percorre sítio em largura por HTTP na conta isolada e grava grafo.jsonl sob custódia
+    resumo: percorre sítio em largura por HTTP na conta isolada e grava grafo.jsonl sob custódia, com passagem automática ou explícita para execução assíncrona
     uso:
-      - "pesquisar percorrer <semente> [--dominio <host>]... [--profundidade <n>] [--teto <n>] [--intervalo <s>] [--trabalho <slug>] [--md|--json]"
+      - "pesquisar percorrer <semente> [--dominio <host>]... [--profundidade <n>] [--teto <n>] [--intervalo <s>] [--async] [--prazo-async <s>] [--trabalho <slug>] [--md|--json]"
     flags:
       - flag: "--dominio <host>"
         resumo: restringe a travessia aos hosts permitidos (repetível)
@@ -131,20 +137,30 @@ operacoes:
         resumo: número máximo de URLs visitadas (padrão 100)
       - flag: "--intervalo <s>"
         resumo: espera mínima em segundos entre pedidos ao mesmo host (padrão 0.2)
-    exemplo: "pesquisar percorrer https://docs.python.org/3/ --profundidade 2 --teto 50"
+      - flag: "--async"
+        resumo: agenda o percurso imediatamente em segundo plano na fila durável da conta isolada
+      - flag: "--prazo-async <s>"
+        resumo: orçamento máximo em segundos para execução assíncrona (1 a 7200, padrão 1800)
+      - flag: "--trabalho <slug>"
+        resumo: nome do trabalho no depósito da conta isolada
+    exemplo: "pesquisar percorrer https://docs.python.org/3/ --profundidade 2 --teto 50 --async"
 
   - nome: coletar
     ato_catalogo: escrever
     escrita: true
-    resumo: baixa e custodia bruto íntegro de uma ou mais URLs no depósito da conta isolada
+    resumo: baixa e custodia bruto íntegro de uma ou mais URLs no depósito da conta isolada, com suporte a execução assíncrona durável
     uso:
-      - "pesquisar coletar <url>... [--imagens] [--trabalho <slug>] [--md|--json]"
+      - "pesquisar coletar <url>... [--imagens] [--async] [--prazo-async <s>] [--trabalho <slug>] [--md|--json]"
     flags:
       - flag: "--imagens"
         resumo: coleta também ativos de imagem referenciados
+      - flag: "--async"
+        resumo: agenda a coleta em lote imediatamente em segundo plano na fila durável
+      - flag: "--prazo-async <s>"
+        resumo: orçamento máximo em segundos para execução assíncrona (1 a 7200, padrão 1800)
       - flag: "--trabalho <slug>"
         resumo: nome do trabalho no depósito isolado
-    exemplo: "pesquisar coletar https://example.org/relatorio.pdf"
+    exemplo: "pesquisar coletar https://example.org/relatorio.pdf --async"
 
   - nome: historico
     ato_catalogo: ler
@@ -171,7 +187,7 @@ operacoes:
       - flag: "--trabalho <slug>"
         resumo: seleciona o trabalho cujo manifesto será lido
       - flag: "--md"
-        resumo: formata o manifesto em Markdown com conexões, motores vivos, causa e alvo
+        resumo: formata o manifesto em Markdown com conexões, motores vivos, cobertura web, causa e alvo
     exemplo: "pesquisar manifesto --md"
 
   - nome: exportar
@@ -205,7 +221,7 @@ operacoes:
   - nome: saude
     ato_catalogo: verificar
     escrita: false
-    resumo: verifica saúde do serviço isolado de pesquisa (metabusca, Chromium e OCR)
+    resumo: verifica saúde do serviço isolado de pesquisa (metabusca, cobertura web geral, Chromium e OCR)
     uso:
       - "pesquisar saude [--trabalho <slug>] [--md|--json]"
     flags:
@@ -218,14 +234,14 @@ operacoes:
   - nome: bancada
     ato_catalogo: despachar
     escrita: true
-    resumo: executa comando livre na bancada da conta isolada (pf-bancada), com leitura do depósito e sem saída de rede
+    resumo: executa comando livre na bancada da conta isolada (pf-bancada), com leitura do depósito, subpasta de saída gravável e sem saída de rede
     uso:
       - "pesquisar bancada \"<comando>\" [--trabalho <slug>] [--timeout <1..35>] [--max-bytes <256..262144>] [--md|--json]"
       - "pesquisar bancada [--trabalho <slug>] [--timeout <1..35>] [--max-bytes <256..262144>] -- <comando> [args...]"
       - "pesquisar bancada --comando-stdin [--trabalho <slug>] [--timeout <1..35>] [--max-bytes <256..262144>] [--md|--json]"
     flags:
       - flag: "--trabalho <slug>"
-        resumo: seleciona o trabalho na área de trabalho da bancada e em PF_DEPOSITO_TRABALHO
+        resumo: seleciona o trabalho na área de trabalho da bancada, em PF_DEPOSITO_TRABALHO e em PF_BANCADA_SAIDA
       - flag: "--timeout <1..35>"
         resumo: teto de tempo em segundos (padrão 25, máximo 35)
       - flag: "--max-bytes <256..262144>"
@@ -236,38 +252,78 @@ operacoes:
         resumo: formata saída, erro, código e marca de tempo esgotado em Markdown
       - flag: "--json"
         resumo: emite o envelope estruturado em JSON com tipo dado (padrão)
-    exemplo: "pesquisar bancada \"ls -la \\\"$PF_DEPOSITO\\\"\""
+    exemplo: "pesquisar bancada \"ls -la \\\"$PF_DEPOSITO_TRABALHO\\\"\""
 
   - nome: publicar-lote
     ato_catalogo: escrever
     escrita: true
-    resumo: empacota, assina por Ed25519 e publica atomicamente um trabalho custodiado na área de troca da coleta
+    resumo: empacota (particionando acima de 64 MiB em lotes v2), assina por Ed25519 e publica atomicamente um trabalho custodiado na área de troca da coleta
     uso:
-      - "pesquisar publicar-lote [--trabalho <slug>] [--md|--json]"
+      - "pesquisar publicar-lote [--trabalho <slug>] [--incluir-bancada] [--md|--json]"
     flags:
       - flag: "--trabalho <slug>"
         resumo: trabalho custodiado no depósito isolado a empacotar e publicar
+      - flag: "--incluir-bancada"
+        resumo: inclui no lote assinado os arquivos derivados gravados em PF_BANCADA_SAIDA do trabalho
       - flag: "--md"
         resumo: formata o resumo do lote publicado em Markdown
       - flag: "--json"
         resumo: emite o envelope estruturado em JSON (padrão)
-    exemplo: "pesquisar publicar-lote --trabalho meu-trabalho"
+    exemplo: "pesquisar publicar-lote --trabalho meu-trabalho --incluir-bancada"
 
   - nome: puxar-lote
     ato_catalogo: escrever
     escrita: true
-    resumo: puxa lotes finalizados da área de troca sem sudo, aplica conferência em sete passos e entrega no sandbox ou preserva em recusados
+    resumo: puxa lotes finalizados da área de troca sem sudo, aplica conferência em sete passos, remonta conjuntos v2 e entrega no sandbox ou preserva em recusados
     uso:
       - "pesquisar puxar-lote [--trabalho <slug>] [--md|--json]"
     flags:
       - flag: "--trabalho <slug>"
         resumo: rótulo opcional do trabalho para o envelope de resposta
       - flag: "--md"
-        resumo: formata aprovados, recusados, parciais ignorados e alertas em Markdown
+        resumo: formata aprovados, conjuntos montados, recusados, parciais ignorados e alertas em Markdown
       - flag: "--json"
         resumo: emite o envelope estruturado em JSON (padrão)
     exemplo: "pesquisar puxar-lote"
 
+  - nome: trabalhos
+    ato_catalogo: escrever
+    escrita: true
+    resumo: lista trabalhos custodiados no depósito isolado com data e tamanho ou descarta um trabalho encerrado pelo slug explícito
+    uso:
+      - "pesquisar trabalhos listar [--md|--json]"
+      - "pesquisar trabalhos descartar <slug> [--md|--json]"
+    flags:
+      - flag: "--md"
+        resumo: formata a listagem ou confirmação de descarte em Markdown
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON (padrão)
+    exemplo: "pesquisar trabalhos listar"
+
+  - nome: tarefa
+    ato_catalogo: despachar
+    escrita: true
+    resumo: acompanha, lista, retoma ou cancela tarefas assíncronas de percurso e coleta na fila durável da conta isolada
+    uso:
+      - "pesquisar tarefa listar [--trabalho <slug>] [--estado <estado>] [--md|--json]"
+      - "pesquisar tarefa status <id_tarefa> [--md|--json]"
+      - "pesquisar tarefa retomar <id_tarefa> [--prazo-async <s>] [--md|--json]"
+      - "pesquisar tarefa cancelar <id_tarefa> [--md|--json]"
+    flags:
+      - flag: "--trabalho <slug>"
+        resumo: filtra tarefas listadas pelo slug do trabalho
+      - flag: "--estado <estado>"
+        resumo: filtra tarefas listadas por estado (enfileirada, em-execucao, concluida, interrompida, cancelada, falhou)
+      - flag: "--prazo-async <s>"
+        resumo: novo orçamento máximo em segundos ao retomar uma tarefa interrompida (1 a 7200)
+      - flag: "--md"
+        resumo: formata a lista ou detalhe da tarefa em Markdown
+      - flag: "--json"
+        resumo: emite o envelope estruturado em JSON (padrão)
+    exemplo: "pesquisar tarefa listar --estado em-execucao"
+
 exemplos:
   - "pesquisar consultar \"norma técnica ABNT\" --cat geral --pagina 2"
   - "pesquisar api listar"
+  - "pesquisar trabalhos listar --md"
+  - "pesquisar tarefa listar --md"
