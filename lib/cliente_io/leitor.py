@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import codecs
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 import hashlib
 import hmac
 import json
@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
+import threading
 import time
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -211,22 +213,35 @@ def _normalizar_campos_recusa(bruto: Mapping[str, Any]) -> dict[str, str]:
     return {c: cortar_recebido(bruto.get(c, "")) if c == "recebido" else str(bruto.get(c) or "") for c in CAMPOS}
 
 
+def _normalizar_lista_recusas(itens: list[Any]) -> list[Any]:
+    if not any(isinstance(item, Mapping) and isinstance(item.get("recusa"), Mapping) for item in itens):
+        return itens
+    novos: list[Any] = []
+    for item in itens:
+        if isinstance(item, Mapping) and isinstance(item.get("recusa"), Mapping):
+            copia = dict(item)
+            copia["recusa"] = _normalizar_campos_recusa(item["recusa"])
+            novos.append(copia)
+        else:
+            novos.append(item)
+    return novos
+
+
 def _normalizar_resposta_leitor(resp: Mapping[str, Any]) -> dict[str, Any]:
-    out = dict(resp)
-    if isinstance(out.get("recusa"), Mapping):
-        out["recusa"] = _normalizar_campos_recusa(out["recusa"])
+    recusa_topo = resp.get("recusa")
+    tem_recusa_topo = isinstance(recusa_topo, Mapping)
+    out: dict[str, Any] | None = dict(resp) if (tem_recusa_topo or not isinstance(resp, dict)) else None
+    if tem_recusa_topo and out is not None:
+        out["recusa"] = _normalizar_campos_recusa(recusa_topo)
     for chave_lista in ("resultados", "itens"):
-        if isinstance(out.get(chave_lista), list):
-            novos = []
-            for item in out[chave_lista]:
-                if isinstance(item, Mapping) and isinstance(item.get("recusa"), Mapping):
-                    copia = dict(item)
-                    copia["recusa"] = _normalizar_campos_recusa(item["recusa"])
-                    novos.append(copia)
-                else:
-                    novos.append(item)
-            out[chave_lista] = novos
-    return out
+        lista = resp.get(chave_lista)
+        if isinstance(lista, list):
+            normalizada = _normalizar_lista_recusas(lista)
+            if normalizada is not lista:
+                if out is None:
+                    out = dict(resp)
+                out[chave_lista] = normalizada
+    return resp if out is None else out
 
 
 def _recusa_indisponivel(caminho: Path, verbo: str, detalhe: str) -> Recusa:
@@ -278,12 +293,22 @@ def _contexto_para_dict(ctx: ContextoChamada, prazo_restante_ms: int) -> dict[st
 
 
 def _seletor_para_dict(sel: SeletorParte) -> dict[str, Any]:
-    d = asdict(sel)
-    if sel.linhas is not None:
-        d["linhas"] = list(sel.linhas)
-    if sel.paginas is not None:
-        d["paginas"] = list(sel.paginas)
-    return d
+    return {
+        "modo": sel.modo,
+        "linhas": list(sel.linhas) if sel.linhas is not None else None,
+        "cauda_linhas": sel.cauda_linhas,
+        "paginas": list(sel.paginas) if sel.paginas is not None else None,
+        "cauda_paginas": sel.cauda_paginas,
+        "offset": sel.offset,
+        "max_bytes": sel.max_bytes,
+        "inteiro": sel.inteiro,
+        "dpi": sel.dpi,
+        "encoding": sel.encoding,
+        "versao_pedida": sel.versao_pedida,
+        "membro": sel.membro,
+        "termo": sel.termo,
+        "com_decisoes_ancestrais": sel.com_decisoes_ancestrais,
+    }
 
 
 class ClienteLeitor:
@@ -407,6 +432,57 @@ class ClienteLeitor:
         return self.enviar_pedido(contexto, "listar", corpo)
 
 
+_CACHE_CONFIG_LEITURA_TRAVA = threading.Lock()
+_CACHE_CONFIG_LEITURA_MAX = 16
+_CACHE_CONFIG_LEITURA: dict[str, tuple[tuple[int, int, int, int, int], dict[str, Any]]] = {}
+
+
+def _parsear_arquivo_config_leitura(arq: Path) -> dict[str, Any]:
+    valores: dict[str, Any] = {}
+    for linha in arq.read_text(encoding="utf-8").splitlines():
+        limpa = linha.split("#", 1)[0].strip()
+        if ":" not in limpa:
+            continue
+        chave, val = (p.strip() for p in limpa.split(":", 1))
+        if chave == "leitor_unico":
+            valores["leitor_unico"] = val.lower() in {"true", "1", "sim", "yes"}
+        elif chave == "socket" and val:
+            valores["socket"] = val.strip("'\"")
+        elif chave == "prazo_ms" and val.isdigit():
+            valores["prazo_ms"] = int(val)
+    return valores
+
+
+def _ler_arquivo_config_leitura_cacheado(arq: Path) -> dict[str, Any] | None:
+    chave = str(arq)
+    try:
+        st = os.stat(arq)
+    except OSError:
+        with _CACHE_CONFIG_LEITURA_TRAVA:
+            _CACHE_CONFIG_LEITURA.pop(chave, None)
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        with _CACHE_CONFIG_LEITURA_TRAVA:
+            _CACHE_CONFIG_LEITURA.pop(chave, None)
+        return None
+    assinatura = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    with _CACHE_CONFIG_LEITURA_TRAVA:
+        entrada = _CACHE_CONFIG_LEITURA.get(chave)
+        if entrada is not None and entrada[0] == assinatura:
+            return dict(entrada[1])
+    try:
+        valores = _parsear_arquivo_config_leitura(arq)
+    except OSError:
+        with _CACHE_CONFIG_LEITURA_TRAVA:
+            _CACHE_CONFIG_LEITURA.pop(chave, None)
+        return None
+    with _CACHE_CONFIG_LEITURA_TRAVA:
+        if len(_CACHE_CONFIG_LEITURA) >= _CACHE_CONFIG_LEITURA_MAX and chave not in _CACHE_CONFIG_LEITURA:
+            _CACHE_CONFIG_LEITURA.pop(next(iter(_CACHE_CONFIG_LEITURA)))
+        _CACHE_CONFIG_LEITURA[chave] = (assinatura, valores)
+    return dict(valores)
+
+
 def ler_config_leitura(
     raiz: Path | None = None,
     env: Mapping[str, str] | None = None,
@@ -435,26 +511,11 @@ def ler_config_leitura(
         cands.append(Path(__file__).resolve().parents[2] / "registro" / "leitura.yaml")
         cands.append(rel_cur / "harness" / "registro" / "leitura.yaml")
 
-    linhas: list[str] = []
     for arq in cands:
-        if arq.is_file():
-            try:
-                linhas = arq.read_text(encoding="utf-8").splitlines()
-                break
-            except OSError:
-                continue
-
-    for linha in linhas:
-        limpa = linha.split("#", 1)[0].strip()
-        if ":" not in limpa:
-            continue
-        chave, val = (p.strip() for p in limpa.split(":", 1))
-        if chave == "leitor_unico":
-            cfg["leitor_unico"] = val.lower() in {"true", "1", "sim", "yes"}
-        elif chave == "socket" and val:
-            cfg["socket"] = val.strip("'\"")
-        elif chave == "prazo_ms" and val.isdigit():
-            cfg["prazo_ms"] = int(val)
+        valores = _ler_arquivo_config_leitura_cacheado(arq)
+        if valores is not None:
+            cfg.update(valores)
+            break
 
     if amb.get("PF_LEITOR_UNICO"):
         cfg["leitor_unico"] = amb["PF_LEITOR_UNICO"].strip().lower() in {"true", "1", "sim", "yes"}

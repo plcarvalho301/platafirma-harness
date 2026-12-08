@@ -6,6 +6,7 @@ import os
 import re
 import resource
 import secrets
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -229,9 +230,17 @@ def caminho_politica_padrao() -> Path:
     return cands[0]
 
 
-def carregar_politica(caminho: Path | None = None) -> PoliticaEscrita:
-    """Lê e valida `registro/escrita.yaml` usando exclusivamente stdlib."""
-    alvo = caminho_politica_padrao() if caminho is None else Path(caminho)
+_CACHE_POLITICA_TRAVA = threading.Lock()
+_CACHE_POLITICA_MAX = 16
+_CACHE_POLITICA: dict[str, tuple[tuple[int, int, int, int, int], PoliticaEscrita]] = {}
+
+
+def _stat_completo_arquivo(alvo: Path) -> tuple[int, int, int, int, int]:
+    st = os.stat(alvo)
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+
+def _parsear_politica_arquivo(alvo: Path) -> PoliticaEscrita:
     try:
         bruto = alvo.read_text(encoding="utf-8")
     except OSError as exc:
@@ -258,6 +267,33 @@ def carregar_politica(caminho: Path | None = None) -> PoliticaEscrita:
         caminhos_relativos_vedados=_lista_texto(vedadas.get("caminhos_relativos"), "superficies_vedadas.caminhos_relativos"),
         diretorios_executaveis=_mapa_listas(dados.get("diretorios_executaveis"), "diretorios_executaveis"),
     )
+
+
+def carregar_politica(caminho: Path | None = None) -> PoliticaEscrita:
+    """Lê e valida `registro/escrita.yaml` com cache por stat lógico completo sem TTL (stdlib)."""
+    alvo = caminho_politica_padrao() if caminho is None else Path(caminho)
+    chave = str(alvo)
+    try:
+        assinatura = _stat_completo_arquivo(alvo)
+    except OSError as exc:
+        with _CACHE_POLITICA_TRAVA:
+            _CACHE_POLITICA.pop(chave, None)
+        raise _erro_politica(str(alvo), str(exc), "confira o arquivo registro/escrita.yaml") from exc
+    with _CACHE_POLITICA_TRAVA:
+        entrada = _CACHE_POLITICA.get(chave)
+        if entrada is not None and entrada[0] == assinatura:
+            return entrada[1]
+    try:
+        politica = _parsear_politica_arquivo(alvo)
+    except RecusaEscrita:
+        with _CACHE_POLITICA_TRAVA:
+            _CACHE_POLITICA.pop(chave, None)
+        raise
+    with _CACHE_POLITICA_TRAVA:
+        if len(_CACHE_POLITICA) >= _CACHE_POLITICA_MAX and chave not in _CACHE_POLITICA:
+            _CACHE_POLITICA.pop(next(iter(_CACHE_POLITICA)))
+        _CACHE_POLITICA[chave] = (assinatura, politica)
+    return politica
 
 
 def verbo_ligado(politica: PoliticaEscrita, verbo: str) -> bool:
