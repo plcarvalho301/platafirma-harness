@@ -1,11 +1,16 @@
-"""Puxador e conferente em sete passos do lado da casa (#4787).
+"""Puxador, conferente em sete passos e remontador v2 do lado da casa (#4787; #4849 t5).
 
 Roda exclusivamente na conta da casa (`claudinho`), sem privilégio de root e sem
 abrir conexão com a conta isolada `pf-coleta`. Varre a área de troca ignorando
 entradas provisórias iniciadas por ponto, copia defensivamente cada lote para
 área privada do sandbox via `O_NOFOLLOW` e `fstat(S_ISREG)`, aplica a conferência
-em sete passos sobre a cópia isolada e entrega em `chegada/` ou preserva intacto
-em `recusados/` com `recusa.json`.
+em sete passos em fluxo sobre a cópia isolada e entrega em `chegada/` ou preserva
+intacto em `recusados/` com `recusa.json`.
+
+Em lotes `versao_formato=2`, valida `tipo="bancada"`, `particao` e `fatia`,
+informa partes recebidas/faltantes por `conjunto_id` e remonta atomicamente
+`chegada/<trabalho>/conjunto_<conjunto_id>/` assim que todas as partes
+`1..total_partes` são aprovadas, conferindo `tamanho_completo` e `sha256_completo`.
 """
 
 from __future__ import annotations
@@ -34,13 +39,20 @@ SIGNATARIOS_NOME = "signatarios_permitidos"
 RECEBIDOS_NOME = "recebidos.jsonl"
 PRINCIPAL_PADRAO = "pf-coleta"
 NAMESPACE_PADRAO = "platafirma-coleta-lote"
-VERSOES_CONHECIDAS = frozenset({1})
+VERSOES_CONHECIDAS = frozenset({1, 2})
+VERSAO_V1 = 1
+VERSAO_V2 = 2
 MAX_BYTES_LOTE_PADRAO = 64 * 1024 * 1024
 MAX_BYTES_MANIFESTO = 1 * 1024 * 1024
 MAX_BYTES_SIG = 64 * 1024
 SSH_VERIFY_TIMEOUT_S = 15.0
 ARQUIVOS_ESPERADOS = frozenset({"dados.ndjson", "manifesto.json", "manifesto.json.sig"})
 TIPOS_LINHA = frozenset({"manifesto", "bruto", "derivado"})
+TIPOS_LINHA_V2 = frozenset({"manifesto", "bruto", "derivado", "bancada"})
+_TIPOS_ARQUIVO_V1 = frozenset({"bruto", "derivado"})
+_TIPOS_ARQUIVO_V2 = frozenset({"bruto", "derivado", "bancada"})
+_CHAVES_PARTICAO = frozenset({"conjunto_id", "parte", "total_partes"})
+_CHAVES_FATIA = frozenset({"indice", "total", "offset", "tamanho_completo", "sha256_completo"})
 _PASSO_ESTRUTURA = 1
 _PASSO_ASSINATURA = 2
 _PASSO_VERSAO = 3
@@ -49,9 +61,11 @@ _PASSO_CONTAGENS = 5
 _PASSO_REPLAY = 6
 _PASSO_FORMATO = 7
 _PARTES_CAMINHO_REL = 2
+_MAX_PROFUNDIDADE_BANCADA = 8
 _MAX_PROFUNDIDADE_REMOCAO = 8
 _CHUNK_LEITURA = 65536
 _UTF8_BOM = b"\xef\xbb\xbf"
+_RE_UUID_V7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 _RE_NOME_LOTE = re.compile(
     r"^lote_(\d{8})_([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
 )
@@ -68,6 +82,13 @@ class _RecusaLote(Exception):
         self.causa = causa
         self.detalhe = detalhe
         self.id_lote = id_lote
+
+
+class _ErroRemontagem(Exception):
+    def __init__(self, causa: str, detalhe: str) -> None:
+        super().__init__(f"{causa}: {detalhe}")
+        self.causa = causa
+        self.detalhe = detalhe
 
 
 @dataclass(frozen=True)
@@ -92,12 +113,27 @@ class _CopiaDefensiva:
 
 
 @dataclass(frozen=True)
-class _ConteudoAprovado:
+class _ConteudoMaterializado:
     trabalho: str
     nome: str
     staging_dir: Path
-    linhas_manifesto: list[dict[str, Any]]
-    arquivos_dec: dict[str, bytes]
+    conteudo_dir: Path
+
+
+@dataclass(frozen=True)
+class _LinhaArquivoDecodificada:
+    caminho: str
+    dados: bytes
+    fatia: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class _ResultadoEntrada:
+    status: str
+    item: dict[str, Any]
+    alertas: list[dict[str, Any]]
+    ultimo_id: str | None
+    conjunto_montado: dict[str, Any] | None = None
 
 
 def _recusar_constante_json(constante: str) -> Any:
@@ -128,6 +164,14 @@ def _eh_int_puro(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool)
 
 
+def _tipos_da_versao(versao: int) -> frozenset[str]:
+    return TIPOS_LINHA_V2 if versao == VERSAO_V2 else TIPOS_LINHA
+
+
+def _tipos_arquivo_da_versao(versao: int) -> frozenset[str]:
+    return _TIPOS_ARQUIVO_V2 if versao == VERSAO_V2 else _TIPOS_ARQUIVO_V1
+
+
 def _garantir_dir_privado(pasta: Path) -> None:
     if pasta.is_symlink():
         raise FalhaFonte("ambiente-recepcao-indisponivel", detalhe=f"diretorio {pasta} e symlink")
@@ -136,6 +180,15 @@ def _garantir_dir_privado(pasta: Path) -> None:
         os.chmod(pasta, 0o700)
     except OSError as exc:
         raise FalhaFonte("ambiente-recepcao-indisponivel", detalhe=f"nao foi possivel criar {pasta}: {exc}") from exc
+
+
+def _garantir_pais_privados(base: Path, destino: Path) -> None:
+    rel = destino.parent.relative_to(base)
+    atual = base
+    for seg in rel.parts:
+        atual = atual / seg
+        atual.mkdir(exist_ok=True)
+        os.chmod(atual, 0o700)
 
 
 def _preparar_contexto(
@@ -354,6 +407,29 @@ def _passo2_assinatura(staging_dir: Path, ctx: _ContextoRecepcao, id_lote: str) 
         raise _RecusaLote(_PASSO_ASSINATURA, "assinatura-invalida", err or f"exit {cp.returncode}", id_lote=id_lote)
 
 
+def _validar_bloco_particao(manifesto: dict[str, Any], versao: int, id_lote: str) -> None:
+    if versao == VERSAO_V1:
+        if "particao" in manifesto:
+            raise _RecusaLote(_PASSO_VERSAO, "particao-nao-permitida-v1", "particao em lote v1", id_lote=id_lote)
+        return
+    particao = manifesto.get("particao")
+    if not isinstance(particao, dict) or set(particao.keys()) != _CHAVES_PARTICAO:
+        raise _RecusaLote(_PASSO_VERSAO, "particao-invalida", "bloco particao ausente ou fora do contrato", id_lote=id_lote)
+    cid = particao.get("conjunto_id")
+    parte = particao.get("parte")
+    total = particao.get("total_partes")
+    if (
+        not isinstance(cid, str)
+        or not _RE_UUID_V7.fullmatch(cid)
+        or not _eh_int_puro(parte)
+        or not _eh_int_puro(total)
+        or total < 1
+        or parte < 1
+        or parte > total
+    ):
+        raise _RecusaLote(_PASSO_VERSAO, "particao-invalida", f"particao={particao!r}", id_lote=id_lote)
+
+
 def _passo3_manifesto(staging_dir: Path, data_compacta: str, id_lote: str, principal: str) -> dict[str, Any]:
     try:
         manifesto = _loads_json_estrito((staging_dir / "manifesto.json").read_bytes())
@@ -383,6 +459,7 @@ def _passo3_manifesto(staging_dir: Path, data_compacta: str, id_lote: str, princ
     if not isinstance(dados, dict) or not isinstance(contagem, dict):
         raise _RecusaLote(_PASSO_VERSAO, "manifesto-incompleto", "dados ou contagem ausentes", id_lote=id_lote)
     por_tipo = contagem.get("por_tipo")
+    tipos_esp = _tipos_da_versao(int(versao))
     if (
         not _eh_int_puro(dados.get("bytes"))
         or dados["bytes"] <= 0
@@ -391,7 +468,7 @@ def _passo3_manifesto(staging_dir: Path, data_compacta: str, id_lote: str, princ
         or not _eh_int_puro(dados.get("linhas"))
         or dados["linhas"] <= 0
         or not isinstance(por_tipo, dict)
-        or set(por_tipo.keys()) != TIPOS_LINHA
+        or set(por_tipo.keys()) != tipos_esp
         or not all(_eh_int_puro(v) and v >= 0 for v in por_tipo.values())
         or not _eh_int_puro(contagem.get("arquivos"))
         or contagem["arquivos"] < 0
@@ -399,23 +476,37 @@ def _passo3_manifesto(staging_dir: Path, data_compacta: str, id_lote: str, princ
         or contagem["bytes"] < 0
     ):
         raise _RecusaLote(_PASSO_VERSAO, "manifesto-campos-invalidos", "campos dados/contagem fora do contrato", id_lote=id_lote)
+    _validar_bloco_particao(manifesto, int(versao), id_lote)
     return manifesto
 
 
-def _passo4_integridade_dados(staging_dir: Path, manifesto: dict[str, Any]) -> bytes:
+def _passo4_integridade_dados(staging_dir: Path, manifesto: dict[str, Any]) -> Path:
     id_lote = str(manifesto["id_lote"])
-    raw = (staging_dir / "dados.ndjson").read_bytes()
-    if raw.startswith(_UTF8_BOM):
-        raise _RecusaLote(_PASSO_INTEGRIDADE, "dados-com-bom", "dados.ndjson traz BOM UTF-8", id_lote=id_lote)
+    dados_path = staging_dir / "dados.ndjson"
+    hasher = hashlib.sha256()
+    total = 0
+    primeiro = True
+    with dados_path.open("rb") as fh:
+        while True:
+            bloco = fh.read(_CHUNK_LEITURA)
+            if not bloco:
+                break
+            if primeiro:
+                primeiro = False
+                if bloco.startswith(_UTF8_BOM):
+                    raise _RecusaLote(_PASSO_INTEGRIDADE, "dados-com-bom", "dados.ndjson traz BOM UTF-8", id_lote=id_lote)
+            total += len(bloco)
+            hasher.update(bloco)
+
     esp_bytes = int(manifesto["dados"]["bytes"])
-    if len(raw) != esp_bytes:
+    if total != esp_bytes:
         raise _RecusaLote(
             _PASSO_INTEGRIDADE,
             "tamanho-dados-divergente",
-            f"real={len(raw)} manifesto={esp_bytes}",
+            f"real={total} manifesto={esp_bytes}",
             id_lote=id_lote,
         )
-    sha_real = hashlib.sha256(raw).hexdigest()
+    sha_real = hasher.hexdigest()
     if sha_real != manifesto["dados"]["sha256"]:
         raise _RecusaLote(
             _PASSO_INTEGRIDADE,
@@ -423,40 +514,53 @@ def _passo4_integridade_dados(staging_dir: Path, manifesto: dict[str, Any]) -> b
             f"real={sha_real[:16]} manifesto={str(manifesto['dados']['sha256'])[:16]}",
             id_lote=id_lote,
         )
-    return raw
+    return dados_path
 
 
-def _passo5_contagens(raw_dados: bytes, manifesto: dict[str, Any]) -> list[bytes]:
+def _passo5_contagens(dados_path: Path, manifesto: dict[str, Any]) -> None:
     id_lote = str(manifesto["id_lote"])
-    linhas_raw = raw_dados.splitlines()
+    versao = int(manifesto["versao_formato"])
+    tipos_perm = _tipos_da_versao(versao)
+    tipos_arq = _tipos_arquivo_da_versao(versao)
+    por_tipo = {t: 0 for t in tipos_perm}
+    n_linhas = 0
+    arquivos = 0
+    bytes_arqs = 0
+    invalida_sintaxe = False
+
+    with dados_path.open("rb") as fh:
+        for linha in fh:
+            n_linhas += 1
+            if invalida_sintaxe:
+                continue
+            try:
+                obj = json.loads(linha.decode("utf-8"))
+            except (ValueError, UnicodeError):
+                invalida_sintaxe = True
+                continue
+            if not isinstance(obj, dict) or obj.get("tipo") not in tipos_perm:
+                invalida_sintaxe = True
+                continue
+            tipo = str(obj["tipo"])
+            por_tipo[tipo] += 1
+            if tipo in tipos_arq:
+                arquivos += 1
+                tam = obj.get("tamanho")
+                if not _eh_int_puro(tam) or tam < 0:
+                    invalida_sintaxe = True
+                    continue
+                bytes_arqs += int(tam)
+
     esp_linhas = int(manifesto["dados"]["linhas"])
-    if len(linhas_raw) != esp_linhas:
+    if n_linhas != esp_linhas:
         raise _RecusaLote(
             _PASSO_CONTAGENS,
             "contagem-linhas-divergente",
-            f"real={len(linhas_raw)} manifesto={esp_linhas}",
+            f"real={n_linhas} manifesto={esp_linhas}",
             id_lote=id_lote,
         )
-
-    por_tipo = {"manifesto": 0, "bruto": 0, "derivado": 0}
-    arquivos = 0
-    bytes_arqs = 0
-    for linha in linhas_raw:
-        try:
-            obj = json.loads(linha.decode("utf-8"))
-        except (ValueError, UnicodeError):
-            return linhas_raw
-        if not isinstance(obj, dict) or obj.get("tipo") not in TIPOS_LINHA:
-            return linhas_raw
-        tipo = str(obj["tipo"])
-        por_tipo[tipo] += 1
-        if tipo in ("bruto", "derivado"):
-            arquivos += 1
-            tam = obj.get("tamanho")
-            if not _eh_int_puro(tam) or tam < 0:
-                return linhas_raw
-            bytes_arqs += int(tam)
-
+    if invalida_sintaxe:
+        return
     esp_cont = manifesto["contagem"]
     if por_tipo != esp_cont["por_tipo"] or arquivos != esp_cont["arquivos"] or bytes_arqs != esp_cont["bytes"]:
         raise _RecusaLote(
@@ -465,7 +569,6 @@ def _passo5_contagens(raw_dados: bytes, manifesto: dict[str, Any]) -> list[bytes
             f"real=(por_tipo={por_tipo}, arquivos={arquivos}, bytes={bytes_arqs})",
             id_lote=id_lote,
         )
-    return linhas_raw
 
 
 def _passo6_anti_replay(
@@ -489,12 +592,20 @@ def _passo6_anti_replay(
 
 
 def _validar_caminho_rel(caminho_rel: Any, tipo: str, id_lote: str) -> str:
-    if not isinstance(caminho_rel, str) or "\\" in caminho_rel or "\x00" in caminho_rel:
+    if not isinstance(caminho_rel, str) or "\\" in caminho_rel or "\x00" in caminho_rel or caminho_rel.startswith("/"):
         raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-invalido", repr(caminho_rel), id_lote=id_lote)
     partes = PurePosixPath(caminho_rel).parts
+    if not partes or partes[0] != tipo:
+        raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-invalido", caminho_rel, id_lote=id_lote)
+    if tipo == "bancada":
+        if len(partes) < _PARTES_CAMINHO_REL or len(partes) > (1 + _MAX_PROFUNDIDADE_BANCADA):
+            raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-invalido", caminho_rel, id_lote=id_lote)
+        if any(p in ("", ".", "..") or p.startswith(".") for p in partes[1:]):
+            raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-invalido", caminho_rel, id_lote=id_lote)
+        return "/".join(partes)
+
     if (
         len(partes) != _PARTES_CAMINHO_REL
-        or partes[0] != tipo
         or partes[1] in ("", ".", "..")
         or partes[1].startswith(".")
     ):
@@ -502,7 +613,51 @@ def _validar_caminho_rel(caminho_rel: Any, tipo: str, id_lote: str) -> str:
     return f"{partes[0]}/{partes[1]}"
 
 
-def _validar_linha_arquivo(obj: dict[str, Any], tipo: str, idx: int, id_lote: str) -> tuple[str, bytes]:
+def _validar_bloco_fatia(obj: dict[str, Any], versao: int, tam: int, id_lote: str) -> dict[str, Any] | None:
+    if "fatia" not in obj or obj["fatia"] is None:
+        return None
+    if versao == VERSAO_V1:
+        raise _RecusaLote(_PASSO_FORMATO, "fatia-nao-permitida-v1", "fatia em lote v1", id_lote=id_lote)
+    fatia = obj["fatia"]
+    if not isinstance(fatia, dict) or set(fatia.keys()) != _CHAVES_FATIA:
+        raise _RecusaLote(_PASSO_FORMATO, "fatia-invalida", "bloco fatia fora do contrato", id_lote=id_lote)
+    indice = fatia.get("indice")
+    total = fatia.get("total")
+    offset = fatia.get("offset")
+    tam_comp = fatia.get("tamanho_completo")
+    sha_comp = fatia.get("sha256_completo")
+    if (
+        not _eh_int_puro(indice)
+        or not _eh_int_puro(total)
+        or not _eh_int_puro(offset)
+        or not _eh_int_puro(tam_comp)
+        or total < 1
+        or indice < 1
+        or indice > total
+        or offset < 0
+        or tam_comp <= 0
+        or (offset + tam) > tam_comp
+        or not isinstance(sha_comp, str)
+        or not _RE_SHA256.fullmatch(sha_comp)
+    ):
+        raise _RecusaLote(_PASSO_FORMATO, "fatia-invalida", f"fatia={fatia!r}", id_lote=id_lote)
+    return {
+        "indice": int(indice),
+        "total": int(total),
+        "offset": int(offset),
+        "tamanho_completo": int(tam_comp),
+        "sha256_completo": sha_comp,
+    }
+
+
+def _validar_linha_arquivo(
+    obj: dict[str, Any],
+    tipo: str,
+    idx: int,
+    *,
+    versao: int,
+    id_lote: str,
+) -> _LinhaArquivoDecodificada:
     caminho = _validar_caminho_rel(obj.get("caminho_rel"), tipo, id_lote)
     tam = obj.get("tamanho")
     sha_esp = obj.get("sha256")
@@ -515,54 +670,125 @@ def _validar_linha_arquivo(obj: dict[str, Any], tipo: str, idx: int, id_lote: st
         or not isinstance(b64, str)
     ):
         raise _RecusaLote(_PASSO_FORMATO, "metadados-arquivo-invalidos", f"linha {idx}: {caminho}", id_lote=id_lote)
+    fatia = _validar_bloco_fatia(obj, versao, int(tam), id_lote)
     try:
         dec = base64.b64decode(b64, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise _RecusaLote(_PASSO_FORMATO, "base64-invalido", f"{caminho}: {exc}", id_lote=id_lote) from exc
     if len(dec) != tam or hashlib.sha256(dec).hexdigest() != sha_esp:
         raise _RecusaLote(_PASSO_FORMATO, "integridade-arquivo-invalida", caminho, id_lote=id_lote)
-    return caminho, dec
+    return _LinhaArquivoDecodificada(caminho=caminho, dados=dec, fatia=fatia)
+
+
+def _registrar_arquivo_no_staging(
+    conteudo_dir: Path,
+    dec: _LinhaArquivoDecodificada,
+    *,
+    vistos_inteiros: set[str],
+    vistos_fatias: dict[str, set[int]],
+    meta_fatias: list[dict[str, Any]],
+    id_lote: str,
+) -> None:
+    if dec.fatia is None:
+        if dec.caminho in vistos_inteiros or dec.caminho in vistos_fatias:
+            raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", dec.caminho, id_lote=id_lote)
+        vistos_inteiros.add(dec.caminho)
+        arq_dest = conteudo_dir / dec.caminho
+        _garantir_pais_privados(conteudo_dir, arq_dest)
+        arq_dest.write_bytes(dec.dados)
+        os.chmod(arq_dest, 0o600)
+        return
+
+    if dec.caminho in vistos_inteiros:
+        raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", dec.caminho, id_lote=id_lote)
+    indices = vistos_fatias.setdefault(dec.caminho, set())
+    idx_f = int(dec.fatia["indice"])
+    if idx_f in indices:
+        raise _RecusaLote(_PASSO_FORMATO, "fatia-duplicada", f"{dec.caminho}#{idx_f}", id_lote=id_lote)
+    indices.add(idx_f)
+
+    dir_fatias = conteudo_dir / ".fatias"
+    dir_fatias.mkdir(exist_ok=True)
+    os.chmod(dir_fatias, 0o700)
+    nome_bin = f"f{len(meta_fatias) + 1:06d}.bin"
+    arq_bin = dir_fatias / nome_bin
+    arq_bin.write_bytes(dec.dados)
+    os.chmod(arq_bin, 0o600)
+    meta_fatias.append(
+        {
+            "caminho_rel": dec.caminho,
+            "arquivo_fatia": f".fatias/{nome_bin}",
+            "tamanho": len(dec.dados),
+            "sha256": hashlib.sha256(dec.dados).hexdigest(),
+            **dec.fatia,
+        }
+    )
 
 
 def _passo7_formato_dados(
-    linhas_raw: list[bytes],
+    dados_path: Path,
     manifesto: dict[str, Any],
-) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
+    conteudo_dir: Path,
+) -> None:
     id_lote = str(manifesto["id_lote"])
-    linhas_manifesto: list[dict[str, Any]] = []
-    arquivos_dec: dict[str, bytes] = {}
-    por_tipo = {"manifesto": 0, "bruto": 0, "derivado": 0}
+    versao = int(manifesto["versao_formato"])
+    tipos_perm = _tipos_da_versao(versao)
+    por_tipo = {t: 0 for t in tipos_perm}
+    vistos_inteiros: set[str] = set()
+    vistos_fatias: dict[str, set[int]] = {}
+    meta_fatias: list[dict[str, Any]] = []
+    arquivos_n = 0
     bytes_arqs = 0
+    manifesto_fh: Any = None
 
-    for idx, linha in enumerate(linhas_raw, start=1):
-        try:
-            obj = _loads_json_estrito(linha)
-        except (ValueError, UnicodeError) as exc:
-            raise _RecusaLote(_PASSO_FORMATO, "json-linha-invalido", f"linha {idx}: {exc}", id_lote=id_lote) from exc
-        if not isinstance(obj, dict):
-            raise _RecusaLote(_PASSO_FORMATO, "linha-nao-objeto", f"linha {idx}", id_lote=id_lote)
-        tipo = obj.get("tipo")
-        if tipo not in TIPOS_LINHA:
-            raise _RecusaLote(_PASSO_FORMATO, "tipo-linha-desconhecido", f"linha {idx}: {tipo!r}", id_lote=id_lote)
-        por_tipo[tipo] += 1
+    try:
+        with dados_path.open("rb") as fh:
+            for idx, linha in enumerate(fh, start=1):
+                try:
+                    obj = _loads_json_estrito(linha)
+                except (ValueError, UnicodeError) as exc:
+                    raise _RecusaLote(_PASSO_FORMATO, "json-linha-invalido", f"linha {idx}: {exc}", id_lote=id_lote) from exc
+                if not isinstance(obj, dict):
+                    raise _RecusaLote(_PASSO_FORMATO, "linha-nao-objeto", f"linha {idx}", id_lote=id_lote)
+                tipo = obj.get("tipo")
+                if tipo not in tipos_perm:
+                    raise _RecusaLote(_PASSO_FORMATO, "tipo-linha-desconhecido", f"linha {idx}: {tipo!r}", id_lote=id_lote)
+                por_tipo[tipo] += 1
 
-        if tipo == "manifesto":
-            reg = obj.get("registro")
-            if not isinstance(reg, dict):
-                raise _RecusaLote(_PASSO_FORMATO, "registro-manifesto-invalido", f"linha {idx}", id_lote=id_lote)
-            linhas_manifesto.append(reg)
-            continue
+                if tipo == "manifesto":
+                    reg = obj.get("registro")
+                    if not isinstance(reg, dict):
+                        raise _RecusaLote(_PASSO_FORMATO, "registro-manifesto-invalido", f"linha {idx}", id_lote=id_lote)
+                    if manifesto_fh is None:
+                        arq_m = conteudo_dir / "MANIFESTO.jsonl"
+                        manifesto_fh = arq_m.open("w", encoding="utf-8")
+                    manifesto_fh.write(json.dumps(reg, ensure_ascii=False, allow_nan=False) + "\n")
+                    continue
 
-        caminho, dec = _validar_linha_arquivo(obj, tipo, idx, id_lote)
-        if caminho in arquivos_dec:
-            raise _RecusaLote(_PASSO_FORMATO, "caminho-rel-duplicado", caminho, id_lote=id_lote)
-        arquivos_dec[caminho] = dec
-        bytes_arqs += len(dec)
+                dec = _validar_linha_arquivo(obj, tipo, idx, versao=versao, id_lote=id_lote)
+                _registrar_arquivo_no_staging(
+                    conteudo_dir,
+                    dec,
+                    vistos_inteiros=vistos_inteiros,
+                    vistos_fatias=vistos_fatias,
+                    meta_fatias=meta_fatias,
+                    id_lote=id_lote,
+                )
+                arquivos_n += 1
+                bytes_arqs += len(dec.dados)
+    finally:
+        if manifesto_fh is not None:
+            manifesto_fh.close()
+            os.chmod(conteudo_dir / "MANIFESTO.jsonl", 0o600)
+
+    if meta_fatias:
+        arq_f = conteudo_dir / "fatias.json"
+        arq_f.write_text(json.dumps(meta_fatias, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+        os.chmod(arq_f, 0o600)
 
     esp_cont = manifesto["contagem"]
-    if por_tipo != esp_cont["por_tipo"] or len(arquivos_dec) != esp_cont["arquivos"] or bytes_arqs != esp_cont["bytes"]:
+    if por_tipo != esp_cont["por_tipo"] or arquivos_n != esp_cont["arquivos"] or bytes_arqs != esp_cont["bytes"]:
         raise _RecusaLote(_PASSO_FORMATO, "contagens-finais-divergentes", f"por_tipo={por_tipo}", id_lote=id_lote)
-    return linhas_manifesto, arquivos_dec
 
 
 def _ler_recebidos(recebidos_arq: Path) -> tuple[set[str], str | None]:
@@ -597,7 +823,7 @@ def _registrar_recebido(recebidos_arq: Path, registro: dict[str, Any]) -> None:
         os.close(fd)
 
 
-def _materializar_aprovado(chegada_dir: Path, conteudo: _ConteudoAprovado) -> Path:
+def _materializar_aprovado(chegada_dir: Path, conteudo: _ConteudoMaterializado) -> Path:
     trab_dir = chegada_dir / conteudo.trabalho
     _garantir_dir_privado(trab_dir)
     destino_final = trab_dir / conteudo.nome
@@ -607,24 +833,244 @@ def _materializar_aprovado(chegada_dir: Path, conteudo: _ConteudoAprovado) -> Pa
         for arq_nome in ("dados.ndjson", "manifesto.json", "manifesto.json.sig"):
             shutil.copyfile(conteudo.staging_dir / arq_nome, tmp_dir / arq_nome)
             os.chmod(tmp_dir / arq_nome, 0o600)
-        if conteudo.linhas_manifesto:
-            conteudo_m = "\n".join(
-                json.dumps(reg, ensure_ascii=False, allow_nan=False) for reg in conteudo.linhas_manifesto
-            ) + "\n"
-            arq_m = tmp_dir / "MANIFESTO.jsonl"
-            arq_m.write_text(conteudo_m, encoding="utf-8")
-            os.chmod(arq_m, 0o600)
-        for caminho_rel, dados in conteudo.arquivos_dec.items():
-            arq_dest = tmp_dir / caminho_rel
-            arq_dest.parent.mkdir(parents=True, exist_ok=True)
-            os.chmod(arq_dest.parent, 0o700)
-            arq_dest.write_bytes(dados)
-            os.chmod(arq_dest, 0o600)
+        for item in sorted(conteudo.conteudo_dir.iterdir()):
+            shutil.move(str(item), str(tmp_dir / item.name))
         os.rename(tmp_dir, destino_final)
     except Exception:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
     return destino_final
+
+
+def _coletar_partes_conjunto_em_disco(
+    trab_dir: Path,
+    conjunto_id: str,
+    total_partes_esp: int,
+) -> tuple[dict[int, Path], list[dict[str, Any]]]:
+    partes_dirs: dict[int, Path] = {}
+    alertas: list[dict[str, Any]] = []
+    if not trab_dir.is_dir():
+        return partes_dirs, alertas
+    for entrada in sorted(trab_dir.iterdir()):
+        if not entrada.is_dir() or entrada.is_symlink() or not entrada.name.startswith("lote_"):
+            continue
+        arq_m = entrada / "manifesto.json"
+        if not arq_m.is_file() or arq_m.is_symlink():
+            continue
+        try:
+            man = json.loads(arq_m.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        part = man.get("particao") if isinstance(man, dict) else None
+        if not isinstance(part, dict) or part.get("conjunto_id") != conjunto_id:
+            continue
+        if part.get("total_partes") != total_partes_esp:
+            alertas.append(
+                {
+                    "tipo": "particao-inconsistente",
+                    "conjunto_id": conjunto_id,
+                    "lote": entrada.name,
+                    "detalhe": f"total_partes={part.get('total_partes')} != {total_partes_esp}",
+                }
+            )
+            continue
+        num = part.get("parte")
+        if _eh_int_puro(num) and 1 <= int(num) <= total_partes_esp:
+            partes_dirs[int(num)] = entrada
+    return partes_dirs, alertas
+
+
+def _copiar_subarvore_parte(parte_dir: Path, sub: str, tmp_conj: Path, vistos: set[str]) -> int:
+    origem_sub = parte_dir / sub
+    if not origem_sub.is_dir() or origem_sub.is_symlink():
+        return 0
+    copiados = 0
+    for raiz, dirs, arqs in os.walk(origem_sub, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        raiz_p = Path(raiz)
+        for nome in sorted(arqs):
+            if nome.startswith("."):
+                continue
+            src = raiz_p / nome
+            if src.is_symlink() or not src.is_file():
+                continue
+            rel = str(src.relative_to(parte_dir).as_posix())
+            if rel in vistos:
+                raise _ErroRemontagem("arquivo-duplicado-no-conjunto", rel)
+            vistos.add(rel)
+            dest = tmp_conj / rel
+            _garantir_pais_privados(tmp_conj, dest)
+            shutil.copyfile(src, dest)
+            os.chmod(dest, 0o600)
+            copiados += 1
+    return copiados
+
+
+def _remontar_um_arquivo_fatiado(
+    tmp_conj: Path,
+    caminho_rel: str,
+    fatias_itens: list[tuple[Path, dict[str, Any]]],
+    vistos_inteiros: set[str],
+) -> None:
+    if caminho_rel in vistos_inteiros:
+        raise _ErroRemontagem("conflito-arquivo-inteiro-e-fatiado", caminho_rel)
+    ordenado = sorted(fatias_itens, key=lambda par: int(par[1]["indice"]))
+    primeiro = ordenado[0][1]
+    total_esp = int(primeiro["total"])
+    tam_comp_esp = int(primeiro["tamanho_completo"])
+    sha_comp_esp = str(primeiro["sha256_completo"])
+
+    if len(ordenado) != total_esp:
+        raise _ErroRemontagem("lacuna-de-fatia", f"{caminho_rel}: recebidas={len(ordenado)} esperado={total_esp}")
+
+    dest = tmp_conj / caminho_rel
+    _garantir_pais_privados(tmp_conj, dest)
+    hasher = hashlib.sha256()
+    offset_esp = 0
+    with dest.open("wb") as out:
+        for idx_esp, (parte_dir, desc) in enumerate(ordenado, start=1):
+            if (
+                int(desc["indice"]) != idx_esp
+                or int(desc["total"]) != total_esp
+                or int(desc["tamanho_completo"]) != tam_comp_esp
+                or str(desc["sha256_completo"]) != sha_comp_esp
+                or int(desc["offset"]) != offset_esp
+            ):
+                raise _ErroRemontagem("sequencia-fatia-invalida", f"{caminho_rel}#{idx_esp}")
+            arq_f = parte_dir / str(desc["arquivo_fatia"])
+            if not arq_f.is_file() or arq_f.is_symlink():
+                raise _ErroRemontagem("arquivo-fatia-ausente", f"{caminho_rel}#{idx_esp}")
+            lidos_f = 0
+            with arq_f.open("rb") as fh:
+                while True:
+                    bloco = fh.read(_CHUNK_LEITURA)
+                    if not bloco:
+                        break
+                    out.write(bloco)
+                    hasher.update(bloco)
+                    lidos_f += len(bloco)
+            if lidos_f != int(desc["tamanho"]):
+                raise _ErroRemontagem("tamanho-fatia-divergente", f"{caminho_rel}#{idx_esp}")
+            offset_esp += lidos_f
+
+    os.chmod(dest, 0o600)
+    if offset_esp != tam_comp_esp or hasher.hexdigest() != sha_comp_esp:
+        raise _ErroRemontagem(
+            "sha256-completo-divergente",
+            f"{caminho_rel}: bytes={offset_esp}/{tam_comp_esp}",
+        )
+
+
+def _remontar_conjunto(
+    trab_dir: Path,
+    trabalho: str,
+    conjunto_id: str,
+    partes_dirs: dict[int, Path],
+    total_partes: int,
+) -> dict[str, Any]:
+    destino = trab_dir / f"conjunto_{conjunto_id}"
+    tmp_conj = Path(tempfile.mkdtemp(prefix=f".tmp_conjunto_{conjunto_id}_", dir=str(trab_dir)))
+    os.chmod(tmp_conj, 0o700)
+    try:
+        vistos_inteiros: set[str] = set()
+        fatias_por_caminho: dict[str, list[tuple[Path, dict[str, Any]]]] = {}
+        manifesto_fh: Any = None
+        arqs_inteiros = 0
+        partes_nomes: list[str] = []
+
+        try:
+            for num in range(1, total_partes + 1):
+                pdir = partes_dirs[num]
+                partes_nomes.append(pdir.name)
+                arq_m = pdir / "MANIFESTO.jsonl"
+                if arq_m.is_file() and not arq_m.is_symlink():
+                    if manifesto_fh is None:
+                        manifesto_fh = (tmp_conj / "MANIFESTO.jsonl").open("w", encoding="utf-8")
+                    with arq_m.open("r", encoding="utf-8") as fh_m:
+                        for ln in fh_m:
+                            manifesto_fh.write(ln)
+                for sub in ("bruto", "derivado", "bancada"):
+                    arqs_inteiros += _copiar_subarvore_parte(pdir, sub, tmp_conj, vistos_inteiros)
+                arq_fatias = pdir / "fatias.json"
+                if arq_fatias.is_file() and not arq_fatias.is_symlink():
+                    lista = json.loads(arq_fatias.read_text(encoding="utf-8"))
+                    if not isinstance(lista, list):
+                        raise _ErroRemontagem("fatias-json-invalido", pdir.name)
+                    for desc in lista:
+                        if not isinstance(desc, dict) or not isinstance(desc.get("caminho_rel"), str):
+                            raise _ErroRemontagem("fatias-json-invalido", pdir.name)
+                        fatias_por_caminho.setdefault(desc["caminho_rel"], []).append((pdir, desc))
+        finally:
+            if manifesto_fh is not None:
+                manifesto_fh.close()
+                os.chmod(tmp_conj / "MANIFESTO.jsonl", 0o600)
+
+        for caminho_rel in sorted(fatias_por_caminho):
+            _remontar_um_arquivo_fatiado(tmp_conj, caminho_rel, fatias_por_caminho[caminho_rel], vistos_inteiros)
+
+        montado_em = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        meta_conj = {
+            "conjunto_id": conjunto_id,
+            "trabalho": trabalho,
+            "total_partes": total_partes,
+            "partes": partes_nomes,
+            "arquivos_inteiros": arqs_inteiros,
+            "arquivos_fatiados": len(fatias_por_caminho),
+            "montado_em": montado_em,
+        }
+        arq_meta = tmp_conj / "conjunto.json"
+        arq_meta.write_text(json.dumps(meta_conj, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+        os.chmod(arq_meta, 0o600)
+        os.rename(tmp_conj, destino)
+        return {**meta_conj, "destino": str(destino)}
+    except Exception:
+        shutil.rmtree(tmp_conj, ignore_errors=True)
+        raise
+
+
+def _avaliar_particao_pos_aprovacao(
+    chegada_dir: Path,
+    trabalho: str,
+    manifesto: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, list[dict[str, Any]]]:
+    particao = manifesto.get("particao")
+    if not isinstance(particao, dict):
+        return None, None, []
+    conjunto_id = str(particao["conjunto_id"])
+    parte = int(particao["parte"])
+    total_partes = int(particao["total_partes"])
+    trab_dir = chegada_dir / trabalho
+    partes_dirs, alertas = _coletar_partes_conjunto_em_disco(trab_dir, conjunto_id, total_partes)
+    recebidas = sorted(partes_dirs.keys())
+    faltantes = [n for n in range(1, total_partes + 1) if n not in partes_dirs]
+    info_particao: dict[str, Any] = {
+        "conjunto_id": conjunto_id,
+        "parte": parte,
+        "total_partes": total_partes,
+        "partes_recebidas": recebidas,
+        "partes_faltantes": faltantes,
+        "completo": not faltantes,
+    }
+    if faltantes or alertas:
+        return info_particao, None, alertas
+
+    destino_conj = trab_dir / f"conjunto_{conjunto_id}"
+    if destino_conj.exists():
+        return info_particao, None, alertas
+    try:
+        montado = _remontar_conjunto(trab_dir, trabalho, conjunto_id, partes_dirs, total_partes)
+        return info_particao, montado, alertas
+    except _ErroRemontagem as exc:
+        alertas.append(
+            {
+                "tipo": "falha-remontagem-conjunto",
+                "conjunto_id": conjunto_id,
+                "trabalho": trabalho,
+                "causa": exc.causa,
+                "detalhe": exc.detalhe,
+            }
+        )
+        return info_particao, None, alertas
 
 
 def _preservar_recusado(
@@ -679,9 +1125,11 @@ def _processar_entrada(
     nome: str,
     recebidos_ids: set[str],
     ultimo_id: str | None,
-) -> tuple[str, dict[str, Any], dict[str, Any] | None, str | None]:
+) -> _ResultadoEntrada:
     staging_dir = Path(tempfile.mkdtemp(prefix=".lote_", dir=str(ctx.staging_base)))
     os.chmod(staging_dir, 0o700)
+    conteudo_dir = staging_dir / "_conteudo"
+    conteudo_dir.mkdir(mode=0o700)
     max_total = ctx.max_bytes_lote + MAX_BYTES_MANIFESTO + MAX_BYTES_SIG
     try:
         copia = _copiar_entrada_defensiva(troca_fd, nome, staging_dir, max_total)
@@ -689,10 +1137,10 @@ def _processar_entrada(
             data_c, id_lote = _passo1_estrutura(nome, copia, staging_dir, ctx.max_bytes_lote)
             _passo2_assinatura(staging_dir, ctx, id_lote)
             manifesto = _passo3_manifesto(staging_dir, data_c, id_lote, ctx.principal)
-            raw_dados = _passo4_integridade_dados(staging_dir, manifesto)
-            linhas_raw = _passo5_contagens(raw_dados, manifesto)
+            dados_path = _passo4_integridade_dados(staging_dir, manifesto)
+            _passo5_contagens(dados_path, manifesto)
             alerta = _passo6_anti_replay(manifesto, recebidos_ids, ultimo_id, nome)
-            linhas_manifesto, arquivos_dec = _passo7_formato_dados(linhas_raw, manifesto)
+            _passo7_formato_dados(dados_path, manifesto, conteudo_dir)
         except _RecusaLote as rec:
             dest_rec = _preservar_recusado(ctx.recusados_dir, nome, staging_dir, rec)
             erro_limpeza: str | None = None
@@ -710,32 +1158,32 @@ def _processar_entrada(
             }
             if erro_limpeza:
                 item_rec["erro_limpeza"] = erro_limpeza
-            return "recusado", item_rec, None, ultimo_id
+            return _ResultadoEntrada("recusado", item_rec, [], ultimo_id)
 
         trabalho = str(manifesto["trabalho"])
         destino = _materializar_aprovado(
             ctx.chegada_dir,
-            _ConteudoAprovado(
+            _ConteudoMaterializado(
                 trabalho=trabalho,
                 nome=nome,
                 staging_dir=staging_dir,
-                linhas_manifesto=linhas_manifesto,
-                arquivos_dec=arquivos_dec,
+                conteudo_dir=conteudo_dir,
             ),
         )
         recebido_em = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        _registrar_recebido(
-            ctx.recebidos_arq,
-            {
-                "id_lote": id_lote,
-                "lote": nome,
-                "trabalho": trabalho,
-                "coletor": manifesto["coletor"],
-                "sha256_dados": manifesto["dados"]["sha256"],
-                "recebido_em": recebido_em,
-                "destino": str(destino),
-            },
-        )
+        reg_rec: dict[str, Any] = {
+            "id_lote": id_lote,
+            "lote": nome,
+            "trabalho": trabalho,
+            "coletor": manifesto["coletor"],
+            "versao_formato": manifesto["versao_formato"],
+            "sha256_dados": manifesto["dados"]["sha256"],
+            "recebido_em": recebido_em,
+            "destino": str(destino),
+        }
+        if isinstance(manifesto.get("particao"), dict):
+            reg_rec["particao"] = manifesto["particao"]
+        _registrar_recebido(ctx.recebidos_arq, reg_rec)
         recebidos_ids.add(id_lote)
         erro_limpeza = None
         try:
@@ -743,23 +1191,30 @@ def _processar_entrada(
         except OSError as exc:
             erro_limpeza = str(exc)[:200]
 
+        alertas_item: list[dict[str, Any]] = [alerta] if alerta is not None else []
+        info_part, conj_montado, alertas_conj = _avaliar_particao_pos_aprovacao(ctx.chegada_dir, trabalho, manifesto)
+        alertas_item.extend(alertas_conj)
+
         item_ok: dict[str, Any] = {
             "lote": nome,
             "id_lote": id_lote,
             "trabalho": trabalho,
+            "versao_formato": manifesto["versao_formato"],
             "destino": str(destino),
             "dados": manifesto["dados"],
             "contagem": manifesto["contagem"],
             "recebido_em": recebido_em,
         }
+        if info_part is not None:
+            item_ok["particao"] = info_part
         if erro_limpeza:
             item_ok["erro_limpeza"] = erro_limpeza
-        return "aprovado", item_ok, alerta, id_lote
+        return _ResultadoEntrada("aprovado", item_ok, alertas_item, id_lote, conjunto_montado=conj_montado)
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
 
 
-def puxar_lotes(
+def puxar_lotes(  # noqa: PLR0913 — contrato público retrocompatível com parâmetros opcionais nomeados
     *,
     dir_troca: Path | str | None = None,
     dir_lotes_casa: Path | str | None = None,
@@ -768,7 +1223,7 @@ def puxar_lotes(
     namespace: str = NAMESPACE_PADRAO,
     max_bytes_lote: int = MAX_BYTES_LOTE_PADRAO,
 ) -> dict[str, Any]:
-    """Busca, confere em sete passos e materializa lotes finalizados da área de troca."""
+    """Busca, confere em sete passos e materializa lotes v1/v2 da área de troca."""
     ctx, troca_fd = _preparar_contexto(
         (dir_troca, dir_lotes_casa, signatarios_arq),
         principal,
@@ -786,6 +1241,7 @@ def puxar_lotes(
     recusados: list[dict[str, Any]] = []
     ignorados_parciais: list[str] = []
     alertas: list[dict[str, Any]] = []
+    conjuntos_montados: list[dict[str, Any]] = []
     falha_limpeza = False
 
     try:
@@ -795,15 +1251,17 @@ def puxar_lotes(
             if nome.startswith("."):
                 ignorados_parciais.append(nome)
                 continue
-            status, item, alerta, ultimo_id = _processar_entrada(ctx, troca_fd, nome, recebidos_ids, ultimo_id)
-            if item.get("erro_limpeza"):
+            res_ent = _processar_entrada(ctx, troca_fd, nome, recebidos_ids, ultimo_id)
+            ultimo_id = res_ent.ultimo_id
+            if res_ent.item.get("erro_limpeza"):
                 falha_limpeza = True
-            if status == "aprovado":
-                aprovados.append(item)
+            if res_ent.status == "aprovado":
+                aprovados.append(res_ent.item)
             else:
-                recusados.append(item)
-            if alerta is not None:
-                alertas.append(alerta)
+                recusados.append(res_ent.item)
+            alertas.extend(res_ent.alertas)
+            if res_ent.conjunto_montado is not None:
+                conjuntos_montados.append(res_ent.conjunto_montado)
     finally:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
@@ -817,6 +1275,7 @@ def puxar_lotes(
         "recusados": recusados,
         "ignorados_parciais": ignorados_parciais,
         "alertas": alertas,
+        "conjuntos_montados": conjuntos_montados,
         "chegada_dir": str(ctx.chegada_dir),
         "recusados_dir": str(ctx.recusados_dir),
     }
