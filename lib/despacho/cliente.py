@@ -8,6 +8,7 @@ Quando o ponto de entrada do core está ausente ou não responde com contrato v�
 from __future__ import annotations
 
 import contextlib
+import inspect
 import json
 import os
 import subprocess
@@ -148,6 +149,17 @@ def _levantar_sem_resposta(recebido: str, cura: str, causa: BaseException | None
     raise recusa
 
 
+def _runner_aceita_cwd(runner: Callable[..., subprocess.CompletedProcess[str]]) -> bool:
+    try:
+        params = inspect.signature(runner).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "cwd"
+        for p in params
+    )
+
+
 def despachar_pelo_core(
     pedido: PedidoClienteDespacho,
     *,
@@ -165,8 +177,7 @@ def despachar_pelo_core(
         )
 
     env_proc = dict(os.environ)
-    py_path_atual = env_proc.get("PYTHONPATH", "").strip()
-    env_proc["PYTHONPATH"] = f"{core_dir}:{py_path_atual}" if py_path_atual else str(core_dir)
+    env_proc["PYTHONPATH"] = str(core_dir)
     env_proc.update(cfg.env_extra)
 
     corpo_pedido = {**pedido.como_dict(), "ident": _ident_ambiente_padrao(pedido.ident)}
@@ -174,15 +185,21 @@ def despachar_pelo_core(
     timeout_proc = max(1.0, float(pedido.prazo_espera_s) + float(cfg.folga_processo_s))
     executar_proc = cfg.runner or subprocess.run
 
+    kwargs_proc: dict[str, Any] = {
+        "input": payload,
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout_proc,
+        "check": False,
+        "env": env_proc,
+    }
+    if cfg.runner is None or _runner_aceita_cwd(executar_proc):
+        kwargs_proc["cwd"] = core_dir
+
     try:
         proc = executar_proc(
             [str(py_porta), "-m", "porta.despachar.entrada", "--stdin-json"],
-            input=payload,
-            capture_output=True,
-            text=True,
-            timeout=timeout_proc,
-            check=False,
-            env=env_proc,
+            **kwargs_proc,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         _levantar_sem_resposta(
