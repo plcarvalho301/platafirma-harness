@@ -298,6 +298,53 @@ _exec_busca() {
   exec "$BIN_BUSCA" "$@"
 }
 
+_ler_pipeline() {
+  local como_json=0
+  local -a pos=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      --) shift; while [ $# -gt 0 ]; do pos+=("$1"); shift; done ;;
+      -*) ajuda_recusar_flag acervo ler "$1" ;;
+      *) pos+=("$1"); shift ;;
+    esac
+  done
+  local slug=""
+  if [ "${#pos[@]}" -eq 2 ] && [ "${pos[0]}" = "pipeline" ]; then
+    slug="${pos[1]}"
+  elif [ "${#pos[@]}" -eq 1 ] && [[ "${pos[0]}" == pipeline:* ]]; then
+    slug="${pos[0]#pipeline:}"
+  fi
+  if [ -z "$slug" ] || [[ "$slug" == */* ]] || [[ "$slug" == *..* ]]; then
+    _recusar_json 2 "argumento-invalido" "acervo ler pipeline" "$slug" \
+      "verbo:acervo#ler" \
+      "informe um slug de pipeline válido em kebab-case" \
+      "acervo ler pipeline ingestao --json"
+  fi
+  local proj_pipelines="${PF_PROJECOES_DIR:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes}/current/pipelines"
+  local arq="$proj_pipelines/$slug.yaml"
+  if [ ! -f "$arq" ] && [ -n "${PF_HARNESS_DIR:-}" ] && [ -f "$PF_HARNESS_DIR/registro/pipelines/$slug.yaml" ]; then
+    arq="$PF_HARNESS_DIR/registro/pipelines/$slug.yaml"
+  fi
+  if [ ! -f "$arq" ]; then
+    _recusar_json 1 "artefato-ausente" "acervo ler pipeline" "pipeline:$slug" \
+      "configuracao:ingestao" \
+      "o artefato compilado projecoes/current/pipelines/$slug.yaml não existe" \
+      "acervo ler pipeline ingestao --json"
+  fi
+  if [ "$como_json" -eq 1 ]; then
+    local py
+    py="$(_pf_ajuda_python)" || exit $?
+    "$py" - "$arq" <<'PY'
+import json, sys, yaml
+from pathlib import Path
+print(json.dumps(yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8")), ensure_ascii=False))
+PY
+  else
+    cat "$arq"
+  fi
+}
+
 ajuda_atender_se_pedida acervo "$@"
 
 ATO="$1"; shift
@@ -762,6 +809,19 @@ case "$ATO" in
       conceito|conceitos|indicacao|indicacoes) exec python3 "$ATOS/tesauro.py" ler "$@" ;;
       banco|bancos) shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-banco "$@" ;;
       analise)      shift; exec "$(_pf_ajuda_python)" "$ATOS/analise.py" ler-analise "$@" ;;
+      execucao)
+        shift
+        _py="$(_pf_ajuda_python)" || exit $?
+        (
+          cd "$RAIZ_HARNESS" || exit 3
+          PF_HARNESS_DIR="${PF_HARNESS_DIR:-$RAIZ_HARNESS}" \
+          PYTHONPATH="$RAIZ_HARNESS/lib${PYTHONPATH:+:$PYTHONPATH}" \
+            "$_py" -m despacho.borda acervo ler execucao "$@"
+        )
+        exit $? ;;
+      pipeline|pipeline:*)
+        _ler_pipeline "$@"
+        exit $? ;;
     esac
     conforme "$ATO" "$@" ;;
 
@@ -813,6 +873,7 @@ case "$ATO" in
   ingerir)
     # conforme: ingerir <particao> <raiz>; vigente: ingerir <raiz> (alias de `ingerir --lote`)
     case "${1:-}" in
+      lote) exec "$(_pf_ajuda_python)" "$ATOS/ingestao_lote.py" "$@" ;;
       biblioteca|obra|casa|registro) conforme ingerir "$@" ;;
       *) avisa "acervo ingerir <raiz>" "acervo ingerir <particao> <raiz>"
          exec "$ATOS/ingerir" "$@" ;;
@@ -864,6 +925,16 @@ case "$ATO" in
   entregar)
     exec "$(_pf_ajuda_python)" "$ATOS/analise.py" entregar "$@" ;;
   despachar)
+    if [ "${1:-}" = "pipeline" ] || [[ "${1:-}" == pipeline:* ]]; then
+      _py="$(_pf_ajuda_python)" || exit $?
+      (
+        cd "$RAIZ_HARNESS" || exit 3
+        PF_HARNESS_DIR="${PF_HARNESS_DIR:-$RAIZ_HARNESS}" \
+        PYTHONPATH="$RAIZ_HARNESS/lib${PYTHONPATH:+:$PYTHONPATH}" \
+          "$_py" -m despacho.borda acervo despachar "$@"
+      )
+      exit $?
+    fi
     if [ "${1:-}" = "analise" ]; then
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" despachar "$@"
@@ -874,8 +945,8 @@ case "$ATO" in
     fi
     _recusar_json 2 "forma-invalida" "acervo despachar" "$*" \
       "verbo:acervo §despachar" \
-      "alvo desconhecido em acervo despachar; use acervo despachar analise <preparar|montar> <receita> ou acervo despachar biblioteca secoes" \
-      "acervo despachar analise preparar <receita>" ;;
+      "alvo desconhecido em acervo despachar; use acervo despachar pipeline <slug>, acervo despachar analise <preparar|montar> <receita> ou acervo despachar biblioteca secoes" \
+      "acervo despachar pipeline ingestao --param origem=<pasta>" ;;
   verificar)
     if [ "${1:-}" = "analise" ]; then
       shift

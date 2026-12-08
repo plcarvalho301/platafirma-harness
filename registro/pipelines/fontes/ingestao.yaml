@@ -1,0 +1,205 @@
+# Configuração operacional v2 do pipeline de ingestão do acervo (configuracao:ingestao).
+# Implementa ciclo:ingerir-obra (entrada -> subir-conversor -> incorporar -> transcrever ->
+# desligar-conversor -> catalogar-maquina -> conferir-duplicatas -> fechar-lote).
+versao_esquema: 2
+pipeline: ingestao
+entra_por: acervo
+parametros:
+  - nome: origem
+    tipo: texto
+    obrigatorio: true
+  - nome: colecao
+    tipo: texto
+    obrigatorio: false
+tempo_maximo: 7200
+cache_vereditos: nenhum
+instrucoes:
+  - id: entrada
+    verbo: acervo
+    ato: ingerir
+    substrato: "substrato:balde-acervo"
+    args:
+      - lote
+      - entrada
+      - --origem
+      - "{origem}"
+      - --colecao
+      - "{colecao}"
+      - --json
+    saidas:
+      - origem_local
+      - sha256_pasta
+      - manifesto_id
+    tempo_maximo: 1800
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+
+  - id: subir-conversor
+    verbo: ops
+    ato: subir
+    substrato: "stack:conversor"
+    args:
+      - instancia
+      - "stack:conversor"
+      - --esperar-saude
+      - --prazo
+      - "180"
+    tempo_maximo: 240
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+    fecho:
+      verbo: ops
+      ato: derrubar
+      substrato: "stack:conversor"
+      args:
+        - instancia
+        - "stack:conversor"
+        - --preservar-rede
+        - --se-ocioso
+      tempo_maximo: 30
+
+  - id: incorporar
+    verbo: acervo
+    ato: ingerir
+    substrato: "conjunto-de-dados:biblioteca"
+    args:
+      - lote
+      - incorporar
+      - --origem-local
+      - "{entrada.origem_local}"
+      - --sha256-pasta
+      - "{entrada.sha256_pasta}"
+      - --manifesto
+      - "{entrada.manifesto_id}"
+      - --colecao
+      - "{colecao}"
+      - --json
+    saidas:
+      - lote_id
+      - obras_criadas
+    tempo_maximo: 600
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+
+  - id: transcrever
+    verbo: acervo
+    ato: espelhar
+    substrato: "conjunto-de-dados:biblioteca"
+    args:
+      - lote
+      - "{incorporar.lote_id}"
+      - --paralelo-replicas
+      - --json
+    saidas:
+      - transcritas
+      - excecoes_transcricao
+    tempo_maximo: 4200
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+
+  - id: desligar-conversor
+    verbo: ops
+    ato: derrubar
+    substrato: "stack:conversor"
+    args:
+      - instancia
+      - "stack:conversor"
+      - --preservar-rede
+      - --se-ocioso
+    tempo_maximo: 60
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+
+  - id: catalogar-maquina
+    verbo: acervo
+    ato: catalogar
+    substrato: "conjunto-de-dados:biblioteca"
+    args:
+      - lote
+      - "{incorporar.lote_id}"
+      - --maquina
+      - --json
+    saidas:
+      - lacunas_catalogacao
+      - obras_sem_especie
+    tempo_maximo: 300
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+
+  - id: conferir-duplicatas
+    verbo: acervo
+    ato: verificar
+    substrato: "conjunto-de-dados:biblioteca"
+    args:
+      - lote
+      - "{incorporar.lote_id}"
+      - --duplicatas
+      - --json
+    saidas:
+      - duplicatas_estacionadas
+    tempo_maximo: 300
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma
+
+  - id: fechar-lote
+    verbo: acervo
+    ato: promover
+    substrato: "conjunto-de-dados:biblioteca"
+    args:
+      - lote
+      - "{incorporar.lote_id}"
+      - --fechar
+      - --json
+    saidas:
+      - resumo_lote
+    tempo_maximo: 300
+    em_saida:
+      "0": segue
+      "1": para
+      "2": para
+      "3": para
+      "4": para
+      "5": para
+    volta: nenhuma

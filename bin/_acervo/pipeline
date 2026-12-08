@@ -207,37 +207,22 @@ def main(argv: list[str]) -> int:
         sys.stderr.write("acervo pipeline: plano seco; repita com --apply para incorporar e criar o job\n")
         return r.returncode
 
-    try:
-        r = _ingerir(pasta, apply=True, como_json=True)
-    except subprocess.TimeoutExpired:
-        morre(f"acervo pipeline: a incorporacao passou de {PRAZO_INGERIR_S} s e foi interrompida. O lote pode estar "
-              "rodando no servidor: ache o id em registro/lotes da bancada ou em `acervo listar biblioteca obra "
-              "--situacao` e retome com `acervo pipeline --lote <id>`", 3)
-    lote = _lote_do_json(r.stdout)
-    # 0 incorporou limpo, 2 com excecoes, 3 com reprovado e 1 com obra barrada num portao do encadeamento ainda
-    # criam o job das obras que entraram; o que barra o job e o lote que nao concluiu
-    if lote is None:
-        sys.stderr.write(r.stderr)
-        morre("acervo pipeline: nao li o lote que `ingerir` devolveu; nenhum job criado. Se o lote foi aplicado, "
-              "retome com `acervo pipeline --lote <id>`", 5)
-    if lote.get("estado") not in (None, "concluido"):
-        sys.stderr.write(r.stderr)
-        morre(f"acervo pipeline: o lote {lote['id']} terminou em '{lote.get('estado')}'; nenhum job criado", 1)
-    com_obra = [it for it in lote.get("itens", [])
-                if it.get("obra_id") and it.get("veredito") == "criar" and it.get("estado") == "feito"]
-    if not com_obra:
-        sys.stderr.write(r.stderr)
-        morre(f"acervo pipeline: o lote {lote['id']} nao tem obra para o job (todos os itens ficaram como excecao)", 1)
-    reprovados = sum(1 for it in lote.get("itens", []) if it.get("veredito") == "reprovado" or it.get("estado") == "falhou")
-    if reprovados == 0:
-        sys.path.insert(0, str(HARNESS_DIR / "bin"))
-        from _ingerir.carga import limpar_staging_entrada
-        if limpar_staging_entrada(pasta):
-            sys.stderr.write(f"acervo pipeline: staging local limpo: {pasta}\n")
-    if r.stderr.strip():
-        sys.stderr.write(r.stderr)
-    sys.stderr.write(f"lote: {lote['id']} · {len(com_obra)} obra(s) · ingerir saiu {r.returncode}\n")
-    return _job_do_lote(pasta, lote["id"], args)
+    sucessor = f"acervo despachar pipeline ingestao --param origem={pasta}"
+    if args.como_json:
+        sucessor += " --json"
+    sys.stderr.write(
+        f"acervo pipeline: aviso: forma em transição; use `{sucessor}`. "
+        "Direcionando para pipeline:ingestao pela borda de despacho.\n"
+    )
+    env = os.environ.copy()
+    env.setdefault("PF_HARNESS_DIR", str(HARNESS_DIR))
+    if args.espera > 0:
+        env["PF_PRAZO_S"] = str(args.espera)
+    cmd = [str(HARNESS_DIR / "bin" / "acervo"), "despachar", "pipeline", "ingestao", "--param", f"origem={pasta}"]
+    if args.como_json:
+        cmd.append("--json")
+    r = subprocess.run(cmd, env=env, check=False)
+    return r.returncode
 
 
 if __name__ == "__main__":

@@ -40,6 +40,8 @@ operacoes:
     uso:
       - "acervo ler <particao> <entidade> <seletor> [--json]"
       - "acervo ler biblioteca ficha <obra> [--json]"
+      - "acervo ler pipeline <slug> [--json]"
+      - "acervo ler execucao <chave> [--json]"
       - "acervo ler banco <banco>"
       - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
       - "acervo ler tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
@@ -88,6 +90,8 @@ operacoes:
     uso:
       - "acervo ingerir biblioteca <raiz> [--apply]"
       - "acervo ingerir biblioteca ficha (<obra> | --sem-ficha) [--apply]"
+      - "acervo ingerir lote entrada --origem <origem> [--colecao <c>] [--json]"
+      - "acervo ingerir lote incorporar --origem-local <pasta> --sha256-pasta <sha> --manifesto <id> [--colecao <c>] [--pedido <id>] [--autor <slug>] [--json]"
       - "acervo ingerir tesauro candidatos [--fonte <tesauro_velho|indicacoes|ambos>] [--apply] [--json]"
     flags:
       - flag: "--apply"
@@ -367,8 +371,9 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    resumo: despacha preparação ou montagem de receita analítica ou marcação de seções de espelhos
+    resumo: despacha pipeline declarado do acervo, preparação ou montagem de receita analítica ou marcação de seções de espelhos
     uso:
+      - "acervo despachar pipeline <slug> [--param <k=v>...] [--pedido <id>] [--json]"
       - "acervo despachar analise preparar <receita> [--corte <c>] [--param <k=v>]"
       - "acervo despachar analise montar <receita> --base <base_id> [--param <k=v>]"
       - "acervo despachar biblioteca secoes [--impressao <id>] [--obra <id>] [--so-sem-faixa] [--faixas-modelo <pasta>] [--apply] [--json]"
@@ -489,3 +494,40 @@ codigos:
     diagnostico: "O serviço ou balde do acervo não respondeu."
     cura: "Confira a saúde da stack do acervo antes de repetir."
     proximo: "ops listar instancia"
+  - codigo: origem-inexistente
+    classe_saida: engano
+    atos: [ingerir, despachar, pipeline]
+    regra: "configuracao:ingestao"
+    diagnostico: "A origem {origem} não foi encontrada no caminho local nem no Drive."
+    cura: "Informe um caminho local ou pasta do Drive existente e repita."
+    proximo: "acervo despachar --help"
+  - codigo: portao-entrada-reprovado
+    classe_saida: engano
+    atos: [ingerir, despachar, pipeline]
+    regra: "configuracao:ingestao"
+    diagnostico: "A conferência do Portão 1 ou da integridade de entrada reprovou o lote."
+    cura: "Confira o manifesto e os arquivos da pasta de origem antes de repetir."
+    proximo: "acervo ingerir --help"
+  - codigo: conversor-nao-saudavel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [despachar, pipeline]
+    regra: "configuracao:ingestao"
+    diagnostico: "A stack do conversor não ficou saudável dentro do prazo."
+    cura: "Verifique a saúde de stack:conversor e a disponibilidade da GPU antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: balde-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [ingerir, despachar, pipeline]
+    regra: "configuracao:ingestao"
+    diagnostico: "O balde do acervo não respondeu na checagem ou no envio de objetos."
+    cura: "Confira a saúde da stack do acervo e do MinIO antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: fecho-conversor-falhou
+    classe_saida: quebra
+    atos: [despachar, pipeline]
+    regra: "configuracao:ingestao"
+    diagnostico: "O desligamento de stack:conversor na cláusula fecho falhou após o prazo."
+    cura: "Derrube stack:conversor manualmente preservando a rede e confira a GPU."
+    proximo: "ops derrubar instancia stack:conversor --preservar-rede --se-ocioso"
