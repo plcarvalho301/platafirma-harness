@@ -182,6 +182,54 @@ SELECT COALESCE(
 FROM tesauro.candidato;
 """
 
+_SQL_APAGAR_CANDIDATO = """
+DO $$
+DECLARE
+    v_p jsonb;
+    v_id bigint;
+    v_antes tesauro.candidato%ROWTYPE;
+    v_ver bigint;
+BEGIN
+    SELECT p INTO v_p FROM _pf_in LIMIT 1;
+    v_id := (v_p->>'id')::bigint;
+
+    SELECT * INTO v_antes FROM tesauro.candidato WHERE id = v_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'PF_NAO_ENCONTRADO:candidato % não existe', v_id
+            USING ERRCODE = 'P0002';
+    END IF;
+
+    IF v_antes.conceito IS NOT NULL OR v_antes.destino IN ('conceito', 'variante') THEN
+        RAISE EXCEPTION 'PF_REGRA:candidato % já destinado como % (conceito %); apenas candidatos abertos ou lacunas podem ser apagados',
+            v_id, v_antes.destino, COALESCE(v_antes.conceito, '-')
+            USING ERRCODE = '23514';
+    END IF;
+
+    DELETE FROM tesauro.candidato WHERE id = v_id;
+
+    INSERT INTO tesauro.evento (sujeito, cadeira, ato, conceito, saiu_de_ativo, antes, depois)
+    VALUES (
+        v_p->>'sujeito',
+        v_p->>'cadeira',
+        'apagar',
+        NULL,
+        false,
+        to_jsonb(v_antes),
+        jsonb_build_object('motivo', v_p->>'motivo')
+    )
+    RETURNING versao_publicacao INTO v_ver;
+
+    INSERT INTO _pf_out (r) VALUES (jsonb_build_object(
+        'id', v_antes.id,
+        'apagado', true,
+        'versao_publicacao', v_ver,
+        'candidato', to_jsonb(v_antes)
+    ));
+END;
+$$;
+SELECT r::text FROM _pf_out LIMIT 1;
+"""
+
 _SQL_LER_TESAURO_VELHO_RAG = """
 WITH termos AS (
     SELECT DISTINCT btrim(c.rotulo) AS termo,
@@ -579,6 +627,34 @@ def _ingerir_candidatos(args: Sequence[str], *, ensaio: bool, env: Mapping[str, 
     }
 
 
+def _apagar_candidato(args: Sequence[str], *, ensaio: bool, env: Mapping[str, str] | None) -> dict[str, Any]:
+    onde = "acervo apagar tesauro candidato"
+    fl = analisar_args(args, flags_bool=frozenset({"--json"}), onde=onde)
+    autor = resolver_autor(fl, env=env, onde=onde)
+    if not fl.posicionais:
+        raise _recusar_forma(onde, "", "informe o id do candidato a apagar", onde)
+    cand_id = _parse_id(fl.posicionais[0], onde)
+    motivo = _valor(fl, "--motivo", "--justificativa")
+    if not motivo:
+        raise _recusar_forma(onde, str(cand_id), "apagar candidato exige --motivo preenchido", onde)
+    res = executar_json(
+        "acervo",
+        _SQL_APAGAR_CANDIDATO,
+        {
+            "sujeito": autor.sujeito,
+            "cadeira": autor.cadeira,
+            "id": cand_id,
+            "motivo": motivo,
+        },
+        opcoes=OpcoesExecucao(escrita=True, ensaio=ensaio, onde=onde, recebido=str(cand_id)),
+        env=env,
+    )
+    saida = dict(res or {})
+    if ensaio:
+        saida["ensaio"] = True
+    return saida
+
+
 _HandlerCandidato = Callable[[Sequence[str], bool, Mapping[str, str] | None], dict[str, Any]]
 
 _DESPACHO_CANDIDATO: dict[str, _HandlerCandidato] = {
@@ -587,6 +663,7 @@ _DESPACHO_CANDIDATO: dict[str, _HandlerCandidato] = {
     "criar": lambda a, e, env: _criar_candidato(a, ensaio=e, env=env),
     "admitir": lambda a, e, env: _admitir_candidato(a, ensaio=e, env=env),
     "descartar": lambda a, e, env: _descartar_candidato(a, ensaio=e, env=env),
+    "apagar": lambda a, e, env: _apagar_candidato(a, ensaio=e, env=env),
     "ingerir": lambda a, e, env: _ingerir_candidatos(a, ensaio=e, env=env),
 }
 

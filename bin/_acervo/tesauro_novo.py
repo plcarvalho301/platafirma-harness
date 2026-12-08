@@ -117,13 +117,13 @@ def _rotear(
         return 0, executar_exportacao(resto, env=env)
     if ato in _ATOS_SO_CANDIDATO:
         return 0, executar_ato_candidato(ato, resto, env=env)
-    if ato in {"ler", "listar", "criar"} and resto and resto[0].strip().lower() in _ENTIDADES_CANDIDATO:
+    if ato in {"ler", "listar", "criar", "apagar"} and resto and resto[0].strip().lower() in _ENTIDADES_CANDIDATO:
         return 0, executar_ato_candidato(ato, resto, env=env)
     if ato == "ensaiar" and resto:
         subato = resto[0].strip().lower()
         subresto = resto[1:]
         if subato in _ATOS_SO_CANDIDATO or (
-            subato == "criar" and subresto and subresto[0].strip().lower() in _ENTIDADES_CANDIDATO
+            subato in {"criar", "apagar"} and subresto and subresto[0].strip().lower() in _ENTIDADES_CANDIDATO
         ):
             return 0, executar_ato_candidato(subato, subresto, ensaio=True, env=env)
     return 0, executar_ato_conceito(ato, resto, env=env)
