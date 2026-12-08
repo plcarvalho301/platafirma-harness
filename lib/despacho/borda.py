@@ -730,6 +730,13 @@ def _formatar_texto_execucao(dados: Mapping[str, Any]) -> str:
             linhas.append(
                 f"{f.get('id', '')}\t{f.get('estado', '')}\texit={f.get('exit_code')}\t{f.get('linha', '')}"
             )
+    log_resultado = str(dados.get("log_resultado") or "").strip()
+    if log_resultado:
+        linhas.append(f"log: {log_resultado}")
+    corpo = str(dados.get("conteudo") or dados.get("erro") or "").rstrip("\n")
+    if corpo:
+        linhas.append("")
+        linhas.append(corpo)
     return "\n".join(linhas) + "\n"
 
 

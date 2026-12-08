@@ -1,11 +1,15 @@
 """execucao — leitura de `<verbo> ler execucao <chave>` pelo evento `execucao` (card #4455, t6).
 
 Lê o bruto exclusivamente por `oplog` (`dias_no_disco` e `ler`), devolve o estado mais recente
-da execução com cada fase, o código de saída e a primeira linha do retorno, e recusa chave
-inexistente com saída `1` e chave pertencente a outro sujeito com saída `4`.
+da execução com cada fase, o código de saída e a primeira linha do retorno, carrega o corpo
+completo quando há log publicado em `log:porta/<arquivo>.json` e recusa chave inexistente com
+saída `1`.
 """
 from __future__ import annotations
 
+import json
+import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -16,6 +20,7 @@ from cliente_io.recusa import Recusa
 SAIDA_INEXISTENTE = 1
 SAIDA_NEGADA = 4
 REGRA_LEITURA_EXECUCAO = "ato:despachar §Acompanhamento assíncrono por ler execucao"
+_RE_LOG_PORTA = re.compile(r"^log:porta/([A-Za-z0-9][A-Za-z0-9._@-]*\.json)$")
 
 
 def _normalizar_fase(bruta: Mapping[str, Any]) -> dict[str, Any]:
@@ -30,6 +35,43 @@ def _normalizar_fase(bruta: Mapping[str, Any]) -> dict[str, Any]:
         "harness_sha": str(bruta.get("harness_sha") or ""),
         "dur_ms": int(bruta.get("dur_ms") or 0),
     }
+
+
+def _resolver_diretorio_resultados_porta(
+    instancia_raiz: Path | None = None,
+    resultado_dir: Path | None = None,
+) -> Path:
+    if resultado_dir is not None:
+        return Path(resultado_dir)
+    env_res = (os.environ.get("PF_PORTA_RESULTADOS_DIR") or "").strip()
+    if env_res:
+        return Path(env_res)
+    if instancia_raiz is not None:
+        base = Path(instancia_raiz)
+    else:
+        env_i = (os.environ.get("PLATAFIRMA_INSTANCIA") or "").strip()
+        base = Path(env_i) if env_i else Path("/srv/platafirma/casa")
+    return base / "var" / "log" / "porta"
+
+
+def _carregar_resultado_publicado(
+    log_resultado: str,
+    *,
+    instancia_raiz: Path | None = None,
+    resultado_dir: Path | None = None,
+) -> dict[str, Any] | None:
+    m = _RE_LOG_PORTA.fullmatch(log_resultado.strip())
+    if not m:
+        return None
+    try:
+        base = _resolver_diretorio_resultados_porta(instancia_raiz, resultado_dir).resolve()
+        alvo = (base / m.group(1)).resolve()
+        if not alvo.is_relative_to(base) or not alvo.is_file():
+            return None
+        dados = json.loads(alvo.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+    return dados if isinstance(dados, dict) else None
 
 
 def _buscar_ultimo_evento_execucao(
@@ -53,6 +95,8 @@ def ler_execucao(
     *,
     sujeito: str,
     diretorio_oplog: Path | None = None,
+    instancia_raiz: Path | None = None,
+    resultado_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Lê o estado consolidado de `chave_execucao` para `verbo_entrada` e valida `sujeito`."""
     chave = chave_execucao.strip()
@@ -105,4 +149,34 @@ def ler_execucao(
         resultado["release"] = str(reg["release"])
     if reg.get("desfecho"):
         resultado["desfecho"] = str(reg["desfecho"])
+    _anexar_conteudo_publicado(
+        resultado,
+        reg,
+        instancia_raiz=instancia_raiz,
+        resultado_dir=resultado_dir,
+    )
     return resultado
+
+
+def _anexar_conteudo_publicado(
+    resultado: dict[str, Any],
+    reg: Mapping[str, Any],
+    *,
+    instancia_raiz: Path | None = None,
+    resultado_dir: Path | None = None,
+) -> None:
+    log_resultado = str(reg.get("log_resultado") or "").strip()
+    if log_resultado:
+        resultado["log_resultado"] = log_resultado
+        publicado = _carregar_resultado_publicado(
+            log_resultado,
+            instancia_raiz=instancia_raiz,
+            resultado_dir=resultado_dir,
+        )
+        if isinstance(publicado, Mapping):
+            for campo in ("conteudo", "erro"):
+                if publicado.get(campo):
+                    resultado[campo] = str(publicado[campo])
+    for campo in ("conteudo", "erro"):
+        if campo not in resultado and reg.get(campo):
+            resultado[campo] = str(reg[campo])
