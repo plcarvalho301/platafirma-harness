@@ -114,9 +114,16 @@ _SQL_DADOS_FICHA = """
                    SELECT l.iniciou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid AND l.terminou IS NULL
                    UNION ALL
                    SELECT e.uuid AS ev FROM casa.ficha_evento e
-                    WHERE (e.payload->'relatorio'->'gravadas') ? f.chave_humana
-                       OR e.payload->>'uuid' = f.uuid::text
-                       OR e.payload->>'ficha' = f.uuid::text
+                    WHERE jsonb_typeof(e.payload->'relatorio'->'gravadas') = 'array'
+                      AND (e.payload->'relatorio'->'gravadas') ? f.chave_humana
+                   UNION ALL
+                   SELECT e.uuid AS ev FROM casa.ficha_evento e
+                    WHERE e.payload ? 'uuid'
+                      AND e.payload->>'uuid' = f.uuid::text
+                   UNION ALL
+                   SELECT e.uuid AS ev FROM casa.ficha_evento e
+                    WHERE e.payload->>'uso' = 'transitar'
+                      AND e.payload->>'ficha' = f.uuid::text
                    UNION ALL
                    SELECT c.fornada AS ev
                ) cand
