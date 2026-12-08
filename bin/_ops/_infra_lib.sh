@@ -173,8 +173,19 @@ exigir_sujeito() {  # $1=rótulo do ato, só para a mensagem
 
 conteineres()      { docker ps --format '{{.Names}}\t{{.Status}}' | sort; }
 conteineres_doentes() {
-  docker ps -a --format '{{.Names}}\t{{.Status}}' \
-    | grep -Ei 'exited|unhealthy|restarting' || echo "(nenhum)"
+  local saida
+  saida=$(_doentes_json | python3 -c '
+import json, sys
+for it in json.load(sys.stdin):
+    nome = it.get("nome") or ""
+    status = it.get("status") or ""
+    print(f"{nome}\t{status}")
+') || return $?
+  if [ -n "$saida" ]; then
+    printf "%s\n" "$saida"
+  else
+    echo "(nenhum)"
+  fi
 }
 units_vivas() {
   local _u _load _act _sub _rest
@@ -270,13 +281,60 @@ print(json.dumps(itens))
 ' "$alvo"
 }
 
-# Contêiner parado ou não-saudável — mesmo critério textual de
-# conteineres_doentes() (exited/unhealthy/restarting no Status), estruturado.
+# Contêiner parado ou não-saudável — fonte única usada por _doentes_json() e
+# conteineres_doentes(). Stacks sob demanda (como conversor) só entram quando
+# unhealthy ou restarting, porque desligadas fora de pipeline é o estado normal.
 # Lista vazia é o "nenhum" honesto (nunca a sentinela de texto "(nenhum)").
 _doentes_json() {
   docker ps -a --format '{{json .}}' | python3 -c '
-import json, sys
+import json, os, re, sys
+from pathlib import Path
 
+def _stacks_sob_demanda():
+    stacks = {"conversor"}
+    nomes_fixos = set()
+    for item in os.environ.get("PF_STACKS_SOB_DEMANDA", "").split(","):
+        s = item.strip()
+        if s:
+            stacks.add(s)
+    raiz = Path(os.environ.get("PLATAFIRMA_RELEASE_RAIZ", "/opt/platafirma")) / "current"
+    if raiz.is_dir():
+        aspas = "\"" + chr(39)
+        for pat in ("*/deploy/*/compose*.y*ml", "*/deploy/*/docker-compose*.y*ml"):
+            for comp in raiz.glob(pat):
+                try:
+                    txt = comp.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                if "sob_demanda" not in txt or not re.search(r"sob_demanda\s*:\s*true", txt, re.IGNORECASE):
+                    continue
+                m_nome = re.search(r"^\s*name\s*:\s*([^\s#]+)", txt, re.MULTILINE)
+                proj = m_nome.group(1).strip(aspas) if m_nome else comp.parent.name
+                if proj:
+                    stacks.add(proj)
+                for m_cn in re.finditer(r"^\s*container_name\s*:\s*([^\s#]+)", txt, re.MULTILINE):
+                    cn = m_cn.group(1).strip(aspas)
+                    if cn:
+                        nomes_fixos.add(cn)
+    return stacks, nomes_fixos
+
+def _projeto_compose(labels):
+    for par in (labels or "").split(","):
+        k, sep, v = par.partition("=")
+        if sep and k.strip() == "com.docker.compose.project":
+            return v.strip()
+    return ""
+
+def _eh_sob_demanda(d, stacks, nomes_fixos):
+    proj = _projeto_compose(d.get("Labels"))
+    if proj and proj in stacks:
+        return True
+    nome = (d.get("Names") or "").strip()
+    if nome in nomes_fixos:
+        return True
+    return any(nome == s or nome.startswith(f"{s}-") for s in stacks)
+
+stacks_sd, nomes_sd = _stacks_sob_demanda()
 itens = []
 for linha in sys.stdin:
     linha = linha.strip()
@@ -284,7 +342,12 @@ for linha in sys.stdin:
         continue
     d = json.loads(linha)
     status = d.get("Status") or ""
-    if any(p in status.lower() for p in ("exited", "unhealthy", "restarting")):
+    st = status.lower()
+    if _eh_sob_demanda(d, stacks_sd, nomes_sd):
+        doente = any(p in st for p in ("unhealthy", "restarting"))
+    else:
+        doente = any(p in st for p in ("exited", "unhealthy", "restarting"))
+    if doente:
         itens.append({"nome": d.get("Names"), "status": status})
 print(json.dumps(itens))
 '
