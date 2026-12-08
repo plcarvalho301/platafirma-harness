@@ -1,27 +1,52 @@
 #!/usr/bin/env python3
 """Confere uma figura da casa antes da entrega.
 
-uso: conferir.py <figura.html> [--saida <pasta>]
+uso: conferir.py <figura.html> [--saida <pasta>] [--tokens <caminho-tokens.css>] [--json]
 
-Abre a figura num navegador sem tela, na largura de mesa (1440 px) e na do celular
-(390 px), mede o que se mede e grava as duas fotos para quem desenhou olhar.
+Abre a figura num navegador sem tela, nos temas claro e escuro e nas larguras de mesa
+(1440 px) e celular (390 px), mede o que se mede e grava as fotos para quem desenhou olhar.
 Sai 0 sem erro, 1 com erro, 3 quando não conseguiu abrir a figura.
 
 A figura segue o contrato da skill: caixa em `.caixa`, seção em `.secao`, cabeça em
 `.cabeca`, nota em `.nota`, setas como `path[data-seta]` e rótulos como
-`text.rotulo[data-seta]` dentro de `svg.setas`.
+`text.rotulo[data-seta]` dentro de `svg.setas`, além de alternativa acessível às
+ligações (`[data-alternativa-ligacoes] li` ou `#lista-ligacoes li`).
 """
 import json
 import re
 import sys
 from pathlib import Path
 
-# Tintas que dizem estado (semáforo e aviso) no tokens.css: seção e caixa não as usam.
-SEMAFORO = {
+LARGURA_MESA = 1440
+LARGURA_CELULAR = 390
+ALTURA_VIEWPORT = 900
+ESCALA_MESA = 2
+ESCALA_CELULAR = 3
+TIMEOUT_DESENHO_MS = 5000
+
+# Fallback das tintas que dizem estado (semáforo e aviso) em tokens.css (claro e escuro):
+# usado apenas quando platafirma-ui/src/tokens.css não é encontrado no disco.
+SEMAFORO_FALLBACK = frozenset({
     "#fadfd4", "#efc6b6", "#8f3312", "#fbeccb", "#ead5a6", "#6f4c00",
     "#f9d9de", "#eab9c1", "#8a1024", "#dc2626", "#fef2f2", "#d97706",
     "#fffbeb", "#16a34a", "#f0fdf4",
-}
+    "#4b281e", "#794636", "#ffbea9", "#422f0e", "#6c501f", "#f0cb91",
+    "#4b2727", "#7a4344", "#ffbbba", "#450a0a", "#451a03", "#052e16",
+})
+
+_PREFIXOS_SEMAFORO = (
+    "--platafirma-rust-",
+    "--platafirma-dark-rust-",
+    "--platafirma-amber-",
+    "--platafirma-dark-amber-",
+    "--platafirma-crimson-",
+    "--platafirma-dark-crimson-",
+    "--platafirma-estado-",
+)
+
+_RE_COMENTARIO_CSS = re.compile(r"/\*[\s\S]*?\*/")
+_RE_TOKEN_DECL = re.compile(r"(--platafirma-[a-z0-9-]+)\s*:\s*([^;]+);")
+_RE_HEX_COR = re.compile(r"#[0-9a-fA-F]{6}\b")
 
 MEDIR = r"""
 () => {
@@ -62,8 +87,8 @@ MEDIR = r"""
   while (andar.nextNode()) {
     const el = andar.currentNode.parentElement;
     if (!el || vistos.has(el) || !andar.currentNode.textContent.trim()) continue;
+    if (el.closest('script,style,defs,.sr-only')) continue;
     vistos.add(el);
-    if (el.closest('script,style,defs')) continue;
     const t = parseFloat(getComputedStyle(el).fontSize);
     if (t < 13.99) add('erro', 'letra-pequena', nome(el), `${t}px`);
   }
@@ -126,25 +151,75 @@ MEDIR = r"""
     for (const g of segs) if (g !== dono) for (const sg of g.s) if (cruza(k, segRet(sg, 0.5))) add('erro', 'rotulo-sobre-seta', n, g.nome);
     rotulos.slice(i + 1).forEach(u => { if (cruza(k, R(u))) add('erro', 'rotulo-sobre-rotulo', n, u.textContent.slice(0, 30)); });
   });
-  // 7. contraste do texto contra o fundo de verdade (>= 4,5:1)
-  const rgb = c => { const m = c.match(/[\d.]+/g); return m ? m.slice(0, 4).map(Number) : null; };
-  const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  // 7. contraste do texto (>= 4,5:1, WCAG 1.4.3) e contraste não-textual (>= 3:1, WCAG 1.4.11)
+  // Fórmula de luminância relativa sRGB da WCAG 2.2 (limiar 0.04045).
+  const rgb = c => {
+    if (!c) return null;
+    const m = c.match(/[\d.]+/g);
+    return m && m.length >= 3 ? m.slice(0, 4).map(Number) : null;
+  };
+  const compor = (fg, bg) => {
+    const a = fg[3] === undefined ? 1 : fg[3];
+    if (a >= 0.999 || !bg) return fg.slice(0, 3);
+    return [0, 1, 2].map(i => fg[i] * a + bg[i] * (1 - a));
+  };
+  const lum = ([r, g, b]) => {
+    const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const razaoContraste = (c1, c2) => {
+    const [a, b] = [lum(c1), lum(c2)].sort((p, q) => q - p);
+    return (a + 0.05) / (b + 0.05);
+  };
   const fundoEm = (x, y, ignorar) => {
     for (const el of document.elementsFromPoint(x, y)) {
-      if (ignorar && (el === ignorar || ignorar.contains(el) || el.closest('svg'))) continue;
-      const c = rgb(getComputedStyle(el).backgroundColor); if (c && (c[3] === undefined || c[3] > 0.5)) return c;
+      if (ignorar && (el === ignorar || ignorar.contains(el))) continue;
+      if (el.closest('svg')) continue;
+      const c = rgb(getComputedStyle(el).backgroundColor);
+      if (c && (c[3] === undefined || c[3] > 0.5)) return c;
     }
     return rgb(getComputedStyle(document.body).backgroundColor);
   };
   for (const el of [...vistos, ...rotulos]) {
-    if (el.closest('script,style,defs')) continue;
+    if (el.closest('script,style,defs,.sr-only')) continue;
     const r = el.getBoundingClientRect(); if (!r.width) continue;
-    const cor = rgb(getComputedStyle(el).color === 'rgb(0, 0, 0)' && el.tagName === 'text' ? getComputedStyle(el).fill : getComputedStyle(el).color);
+    const st = getComputedStyle(el);
+    const cor = rgb(el.tagName === 'text' ? st.fill : st.color);
     const fundo = fundoEm(r.left + 2, r.top + r.height / 2, el);
     if (!cor || !fundo) continue;
-    const [a, b] = [lum(cor), lum(fundo)].sort((p, q) => q - p);
-    const razao = (a + 0.05) / (b + 0.05);
+    const razao = razaoContraste(compor(cor, fundo), fundo);
     if (razao < 4.5) add('erro', 'contraste', nome(el), `${razao.toFixed(2)}:1`);
+  }
+  // 7b. contraste não-textual (>= 3:1, WCAG 1.4.11): bordas de caixa e traços de setas
+  for (const el of caixas) {
+    const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
+    const ehDecisao = el.classList.contains('decisao');
+    const st = getComputedStyle(el);
+    const corBorda = ehDecisao ? rgb(getComputedStyle(el, '::before').backgroundColor) : rgb(st.borderTopColor);
+    const corInterna = ehDecisao ? rgb(getComputedStyle(el, '::after').backgroundColor) : rgb(st.backgroundColor);
+    const fundoExt = fundoEm(Math.max(1, r.left - 4), r.top + r.height / 2, el);
+    if (corBorda && fundoExt) {
+      const rExt = razaoContraste(compor(corBorda, fundoExt), fundoExt);
+      if (rExt < 3.0) add('erro', 'contraste-nao-textual', nome(el), `borda/fundo ${rExt.toFixed(2)}:1 (< 3:1)`);
+    }
+    if (corBorda && corInterna && (corInterna[3] === undefined || corInterna[3] > 0.5)) {
+      const rInt = razaoContraste(compor(corBorda, corInterna), corInterna);
+      if (rInt < 3.0) add('erro', 'contraste-nao-textual', nome(el), `borda/caixa ${rInt.toFixed(2)}:1 (< 3:1)`);
+    }
+  }
+  for (const {p, s, nome: n} of segs) {
+    const corSeta = rgb(getComputedStyle(p).stroke);
+    if (!corSeta) continue;
+    let pior = Infinity;
+    for (const [a, b] of s) {
+      const mx = P.left + (a.x + b.x) / 2;
+      const my = P.top + (a.y + b.y) / 2;
+      const fundo = fundoEm(mx, my, null);
+      if (!fundo) continue;
+      const rSeta = razaoContraste(compor(corSeta, fundo), fundo);
+      if (rSeta < pior) pior = rSeta;
+    }
+    if (pior < 3.0) add('erro', 'contraste-nao-textual', n, `seta ${pior.toFixed(2)}:1 (< 3:1)`);
   }
   // 8. cor de estado em seção ou caixa
   const hex = c => { const v = rgb(c); return v ? '#' + v.slice(0, 3).map(n => Math.round(n).toString(16).padStart(2, '0')).join('') : ''; };
@@ -154,14 +229,71 @@ MEDIR = r"""
   // 9. a figura cabe ou rola: nunca encolhe
   const fig = document.querySelector('.figura');
   const rola = fig && fig.scrollWidth > fig.clientWidth + 1;
+  // 10. alternativa acessível às ligações quando svg.setas está oculto (WCAG 1.1.1)
+  const svgSetas = document.querySelector('svg.setas');
+  const ligEl = document.getElementById('ligacoes');
+  if (svgSetas && svgSetas.getAttribute('aria-hidden') === 'true' && ligEl) {
+    let totalLig = 0;
+    try {
+      const parsed = JSON.parse(ligEl.textContent || '[]');
+      totalLig = Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      totalLig = 0;
+    }
+    if (totalLig > 0) {
+      const itens = [...document.querySelectorAll('[data-alternativa-ligacoes] li, #lista-ligacoes li')]
+        .filter(li => !li.closest('[aria-hidden="true"]') && (li.textContent || '').trim().length > 0);
+      if (itens.length < totalLig) {
+        add('erro', 'ligacoes-sem-alternativa', 'svg.setas',
+            `${itens.length} de ${totalLig} ligações com alternativa acessível`);
+      }
+    }
+  }
   return {defeitos: out, cores: cores.map(c => ({onde: nome(c.el), cores: c.cores})), rola,
           largura: Math.round(P.width), altura: Math.round(P.height)};
 }
 """
 
 
-def estatica(fonte: str):
+def _normalizar_valor(valor: str) -> str:
+    return re.sub(r"\s+", " ", valor.strip()).lower()
+
+
+def _achar_tokens_css(tokens_arg: str | None = None) -> Path | None:
+    if tokens_arg:
+        p = Path(tokens_arg).resolve()
+        return p if p.is_file() else None
+    candidatos = [
+        Path("/opt/platafirma/current/ui/src/tokens.css"),
+        Path("/opt/platafirma/platafirma-ui/current/src/tokens.css"),
+        Path(__file__).resolve().parents[3] / "platafirma-ui" / "src" / "tokens.css",
+    ]
+    for cand in candidatos:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def carregar_tokens_canonicos(caminho: Path | None) -> tuple[dict[str, str] | None, frozenset[str]]:
+    """Lê `platafirma-ui/src/tokens.css` e deriva mapa de valores canônicos e conjunto SEMAFORO."""
+    if caminho is None or not caminho.is_file():
+        return None, SEMAFORO_FALLBACK
+    texto = _RE_COMENTARIO_CSS.sub("", caminho.read_text(encoding="utf-8"))
+    mapa: dict[str, str] = {}
+    semaforo: set[str] = set()
+    for m in _RE_TOKEN_DECL.finditer(texto):
+        nome = m.group(1)
+        val = _normalizar_valor(m.group(2))
+        mapa[nome] = val
+        if nome.startswith(_PREFIXOS_SEMAFORO):
+            for hx in _RE_HEX_COR.findall(val):
+                semaforo.add(hx.lower())
+    return mapa, frozenset(semaforo) if semaforo else SEMAFORO_FALLBACK
+
+
+def estatica(fonte: str, tokens_canonicos: dict[str, str] | None = None):
     out = []
+    m_root = re.search(r":root\s*\{(.*?)\n\}", fonte, flags=re.S)
     corpo = re.sub(r":root\s*\{.*?\n\}", "", fonte, count=1, flags=re.S)
     for m in re.finditer(r"(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\()", corpo):
         linha = fonte.count("\n", 0, fonte.find(corpo[max(0, m.start() - 40):m.end()]) or 0) + 1
@@ -175,7 +307,29 @@ def estatica(fonte: str):
         out.append({"nivel": "erro", "regra": "token-ausente", "onde": v, "detalhe": "copie o token para o :root"})
     if not re.search(r"--platafirma-", fonte):
         out.append({"nivel": "erro", "regra": "sem-tokens", "onde": ":root", "detalhe": "copie os tokens do design system"})
+    if m_root and tokens_canonicos is not None:
+        bloco_root = _RE_COMENTARIO_CSS.sub("", m_root.group(1))
+        for m in _RE_TOKEN_DECL.finditer(bloco_root):
+            nome = m.group(1)
+            val = _normalizar_valor(m.group(2))
+            if nome not in tokens_canonicos:
+                out.append({"nivel": "erro", "regra": "token-inexistente", "onde": nome, "detalhe": "ausente em src/tokens.css"})
+            elif tokens_canonicos[nome] != val:
+                out.append({
+                    "nivel": "erro",
+                    "regra": "token-divergente",
+                    "onde": nome,
+                    "detalhe": f"figura tem `{val}`; src/tokens.css declara `{tokens_canonicos[nome]}`",
+                })
     return out
+
+
+def _valor_opcao(argv: list[str], flag: str) -> str | None:
+    if flag in argv:
+        idx = argv.index(flag)
+        if idx + 1 < len(argv):
+            return argv[idx + 1]
+    return None
 
 
 def main(argv):
@@ -183,14 +337,17 @@ def main(argv):
         print(__doc__.strip())
         return 0 if len(argv) > 1 else 2
     alvo = Path(argv[1]).resolve()
-    saida = Path(argv[argv.index("--saida") + 1]) if "--saida" in argv else alvo.parent
+    saida_arg = _valor_opcao(argv, "--saida")
+    saida = Path(saida_arg) if saida_arg else alvo.parent
     saida.mkdir(parents=True, exist_ok=True)
+    tokens_path = _achar_tokens_css(_valor_opcao(argv, "--tokens"))
+    tokens_canonicos, semaforo = carregar_tokens_canonicos(tokens_path)
     try:
         fonte = alvo.read_text(encoding="utf-8")
     except OSError as e:
         print(f"não consegui abrir: {e}")
         return 3
-    defeitos = estatica(fonte)
+    defeitos = estatica(fonte, tokens_canonicos=tokens_canonicos)
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -201,34 +358,44 @@ def main(argv):
     fotos = []
     with sync_playwright() as pw:
         nav = pw.chromium.launch(channel="chrome") if Path("/usr/bin/google-chrome").exists() else pw.chromium.launch()
-        for largura, rotulo in ((1440, "mesa"), (390, "celular")):
-            pag = nav.new_page(viewport={"width": largura, "height": 900}, device_scale_factor=2 if largura == 1440 else 3)
-            pag.goto(alvo.as_uri())
-            try:
-                pag.wait_for_function("document.documentElement.dataset.desenhado === '1'", timeout=5000)
-            except Exception:
-                defeitos.append({"nivel": "erro", "regra": "setas-nao-desenhadas", "onde": rotulo, "detalhe": "o script das setas não terminou"})
-            r = pag.evaluate(MEDIR)
-            for d in r["defeitos"]:
-                d["detalhe"] = f"{d['detalhe']} [{rotulo}]"
-                defeitos.append(d)
-            for c in r["cores"]:
-                for h in c["cores"]:
-                    if h in SEMAFORO:
-                        defeitos.append({"nivel": "erro", "regra": "cor-de-estado", "onde": c["onde"], "detalhe": h})
-            if rotulo == "mesa" and r["rola"]:
-                defeitos.append({"nivel": "erro", "regra": "nao-cabe-na-mesa", "onde": "figura", "detalhe": f"palco de {r['largura']}px pede rolagem a 1440px"})
-            if rotulo == "celular" and not r["rola"] and r["largura"] > 390:
-                defeitos.append({"nivel": "erro", "regra": "celular-encolhe", "onde": "figura", "detalhe": "larga e sem rolagem"})
-            foto = saida / f"{alvo.stem}.{rotulo}.png"
-            pag.screenshot(path=str(foto), full_page=True)
-            fotos.append(str(foto))
-            pag.close()
+        for esquema, sufixo_tema in (("light", ""), ("dark", ".escuro")):
+            for largura, rotulo in ((LARGURA_MESA, "mesa"), (LARGURA_CELULAR, "celular")):
+                escala = ESCALA_MESA if largura == LARGURA_MESA else ESCALA_CELULAR
+                tag = rotulo if esquema == "light" else f"{rotulo}/escuro"
+                pag = nav.new_page(
+                    viewport={"width": largura, "height": ALTURA_VIEWPORT},
+                    device_scale_factor=escala,
+                    color_scheme=esquema,
+                )
+                pag.goto(alvo.as_uri())
+                try:
+                    pag.wait_for_function("document.documentElement.dataset.desenhado === '1'", timeout=TIMEOUT_DESENHO_MS)
+                except Exception:
+                    defeitos.append({"nivel": "erro", "regra": "setas-nao-desenhadas", "onde": tag, "detalhe": "o script das setas não terminou"})
+                r = pag.evaluate(MEDIR)
+                for d in r["defeitos"]:
+                    d["detalhe"] = f"{d['detalhe']} [{tag}]"
+                    defeitos.append(d)
+                for c in r["cores"]:
+                    for h in c["cores"]:
+                        if h in semaforo:
+                            defeitos.append({"nivel": "erro", "regra": "cor-de-estado", "onde": c["onde"], "detalhe": f"{h} [{tag}]"})
+                if rotulo == "mesa" and r["rola"]:
+                    defeitos.append({"nivel": "erro", "regra": "nao-cabe-na-mesa", "onde": "figura", "detalhe": f"palco de {r['largura']}px pede rolagem a 1440px [{tag}]"})
+                if rotulo == "celular" and not r["rola"] and r["largura"] > LARGURA_CELULAR:
+                    defeitos.append({"nivel": "erro", "regra": "celular-encolhe", "onde": "figura", "detalhe": f"larga e sem rolagem [{tag}]"})
+                foto = saida / f"{alvo.stem}.{rotulo}{sufixo_tema}.png"
+                pag.screenshot(path=str(foto), full_page=True)
+                fotos.append(str(foto))
+                pag.close()
         nav.close()
     unicos = []
+    vistos_chaves = set()
     for d in defeitos:
-        chave = (d["nivel"], d["regra"], d["onde"], d["detalhe"].split(" [")[0])
-        if chave not in [(u["nivel"], u["regra"], u["onde"], u["detalhe"].split(" [")[0]) for u in unicos]:
+        tema_chave = "escuro" if "/escuro]" in d["detalhe"] else "claro"
+        chave = (d["nivel"], d["regra"], d["onde"], d["detalhe"].split(" [")[0], tema_chave)
+        if chave not in vistos_chaves:
+            vistos_chaves.add(chave)
             unicos.append(d)
     erros = [d for d in unicos if d["nivel"] == "erro"]
     for d in unicos:

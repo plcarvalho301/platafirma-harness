@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Banco de Dados Mestre: fluxo de implantação em duas zonas, com fronteira por arquivo</title>
 <style>
-/* Tokens copiados de platafirma-ui/src/tokens.css (b36ac14). Nenhuma cor fora deste bloco. */
+/* Tokens copiados de platafirma-ui/src/tokens.css. Nenhuma cor fora deste bloco. */
 :root {
   --platafirma-family-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --platafirma-weight-medium: 500;
@@ -233,6 +233,18 @@ svg.setas text.rotulo {
   fill: var(--platafirma-fg-body);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .rodape { margin-top: var(--platafirma-space-5); font-size: var(--platafirma-diagram-annotation-size); line-height: var(--platafirma-leading-snug); }
 .rodape p { margin: 0 0 var(--platafirma-space-1); max-width: 1320px; }
 .rodape strong { color: var(--platafirma-fg-default); font-weight: var(--platafirma-weight-bold); }
@@ -301,6 +313,28 @@ svg.setas text.rotulo {
     </svg>
   </div>
 
+  <!-- Alternativa acessível às setas em svg.setas (WCAG 1.1.1); mantida em sincronia com #ligacoes pelo script. -->
+  <section class="sr-only" data-alternativa-ligacoes aria-label="Ligações do diagrama">
+    <h2>Ligações do diagrama</h2>
+    <ul id="lista-ligacoes">
+      <li>Lista de CPFs, cifrada → Rotina Python, disparada pelo agendador do SO (23h–7h)</li>
+      <li>Rotina Python, disparada pelo agendador do SO (23h–7h) → Consulta a API: 1 CPF por chamada, até 15 conexões simultâneas</li>
+      <li>Consulta a API: 1 CPF por chamada, até 15 conexões simultâneas ↔ API SIAPE Consultas</li>
+      <li>Consulta a API: 1 CPF por chamada, até 15 conexões simultâneas → Converte para o lote canônico e descarta o XML; gera o manifesto (contagem e hash) e a assinatura</li>
+      <li>Converte para o lote canônico e descarta o XML; gera o manifesto (contagem e hash) e a assinatura → Deposita o lote na área de troca</li>
+      <li>Deposita o lote na área de troca → Área de troca: deposita</li>
+      <li>Área de troca → Conta depositante: busca</li>
+      <li>Conta depositante → Conta ingestora</li>
+      <li>Conta ingestora → Conta promotora</li>
+      <li>Conta promotora → PostgreSQL 18</li>
+      <li>PostgreSQL 18 → Power BI Report Server: 5432 TLS</li>
+      <li>PostgreSQL 18 → Estações de RH e Corregedoria: 5432 TLS</li>
+      <li>Keycloak e Active Directory → Power BI Report Server</li>
+      <li>Cópias de Ciclo e SARHA → Conta ingestora</li>
+      <li>PostgreSQL 18 → Lista de CPFs, cifrada (tracejada): Lista de CPFs: mensal, por mídia removível cifrada, com hash e assinatura (fora do canal de dados)</li>
+    </ul>
+  </section>
+
   <footer class="rodape">
     <p><strong>Não atravessa a fronteira:</strong> XML, SOAP, o envelope do provedor, nem formato com entidade externa, DTD ou namespace.</p>
     <p>Entre as zonas não há sessão de banco, chamada remota nem orquestrador compartilhado: o canal é peça substituível (DMZ, diodo ou mídia removível) sem mudar o ingestor.</p>
@@ -335,8 +369,27 @@ svg.setas text.rotulo {
   const NS = 'http://www.w3.org/2000/svg';
   const palco = document.getElementById('palco');
   const svg = document.getElementById('setas');
+  const listaLigacoes = document.getElementById('lista-ligacoes');
   const ligacoes = JSON.parse(document.getElementById('ligacoes').textContent);
 
+  function rotuloCaixa(id) {
+    const el = document.getElementById(id);
+    if (!el) return id;
+    const negrito = el.querySelector('b');
+    return ((negrito ? negrito.textContent : el.textContent) || id).trim().replace(/\s+/g, ' ');
+  }
+  function atualizarAlternativa() {
+    if (!listaLigacoes) return;
+    listaLigacoes.textContent = '';
+    for (const l of ligacoes) {
+      const li = document.createElement('li');
+      const seta = l.ambos ? ' ↔ ' : ' → ';
+      const tipo = l.tracejada ? ' (tracejada)' : '';
+      const rot = l.rotulo ? ': ' + l.rotulo : '';
+      li.textContent = rotuloCaixa(l.de) + seta + rotuloCaixa(l.para) + tipo + rot;
+      listaLigacoes.appendChild(li);
+    }
+  }
   function caixa(el) {
     const r = el.getBoundingClientRect(), p = palco.getBoundingClientRect();
     const x = r.left - p.left, y = r.top - p.top;
@@ -406,6 +459,7 @@ svg.setas text.rotulo {
       else { t.setAttribute('x', a.x + 6); t.setAttribute('y', (a.y + b.y) / 2); t.setAttribute('dominant-baseline', 'middle'); }
       svg.appendChild(t);
     });
+    atualizarAlternativa();
     document.documentElement.dataset.desenhado = '1';
   }
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
