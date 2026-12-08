@@ -24,7 +24,7 @@ import struct
 import zipfile
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
@@ -1691,8 +1691,9 @@ def _executar_trabalhador_pdf(
 
 
 def extrair_pdf_isolado(
-    corpo: bytes,
+    corpo: bytes | None = None,
     *,
+    caminho_pdf: str | Path | None = None,
     paginas: str | None = None,
     teto_paginas_ocr: int = TETO_PAGINAS_OCR,
     prazo_s: float = 30.0,
@@ -1705,13 +1706,21 @@ def extrair_pdf_isolado(
     import subprocess
     import sys
     import tempfile
-    from pathlib import Path
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="pf-pdf-"))
     sub_tmp = tmp_dir / "tmp"
     sub_tmp.mkdir(parents=True, exist_ok=True)
-    entrada = tmp_dir / "entrada.pdf"
-    entrada.write_bytes(corpo)
+    if caminho_pdf is not None:
+        entrada = Path(caminho_pdf)
+        if not entrada.is_file():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise ErroLeituraPdf("pdf-invalido", detalhe=f"arquivo ausente: {entrada}")
+    else:
+        if corpo is None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise ErroLeituraPdf("pdf-invalido", detalhe="PDF vazio ou ausente")
+        entrada = tmp_dir / "entrada.pdf"
+        entrada.write_bytes(corpo)
 
     env = dict(os.environ)
     env["TMPDIR"] = str(sub_tmp)

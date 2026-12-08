@@ -25,9 +25,11 @@ import contextlib
 import datetime as _dt
 import email.utils
 import functools
+import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -39,7 +41,7 @@ from urllib.parse import urlsplit
 
 from . import duplicata as D
 from . import manifesto as M
-from .envelope import FalhaFonte
+from .envelope import FalhaFonte, UsoInvalido
 from .guarda import ProxyLocalGuarda, RegistradorConexao, UrlRecusada, criar_transporte_guarda, verifica_url
 from .prazo import CONEXAO_S, Relogio, com_prazo
 
@@ -58,6 +60,16 @@ TIMEOUT_RENDER_S = 20.0
 INTERVALO_RENDER_HOST_S = 2.0
 MAX_RETRY_AFTER_S = 30.0
 FOLGA_PRAZO_RETRY_S = 5.0
+MAX_ROLAGENS = 20
+MAX_PASSOS_PAGINACAO = 20
+MAX_PASSOS_PADRAO = 5
+_FOLGA_NAVEGACAO_S = 3.0
+_ESPERA_ROLAGEM_MS = 600
+_ESPERA_PAGINACAO_MS = 1000
+_ESTAGNACOES_PARADA_ROLAGEM = 2
+CHUNK_STREAM_BYTES = 64 * 1024
+TETO_STREAM_BYTES = 512 * 1024 * 1024
+LIMIAR_DERIVADO_ADIADO_BYTES = 32 * 1024 * 1024
 
 
 def _eh_bloqueio(causa: str) -> bool:
@@ -196,6 +208,15 @@ TETOS_BYTES_POR_TIPO = {
     "image/webp": 10 * 1024 * 1024,
     "image/svg+xml": 10 * 1024 * 1024,
 }
+TETOS_BYTES_POR_TIPO_STREAM = {
+    **TETOS_BYTES_POR_TIPO,
+    "application/pdf": TETO_STREAM_BYTES,
+    "application/zip": TETO_STREAM_BYTES,
+    TIPO_DOCX: TETO_STREAM_BYTES,
+    TIPO_XLSX: TETO_STREAM_BYTES,
+    TIPO_PPTX: TETO_STREAM_BYTES,
+    TIPO_EPUB: TETO_STREAM_BYTES,
+}
 _EXT = {
     "text/html": "html", "application/xhtml+xml": "xhtml", "text/plain": "txt",
     "text/markdown": "md", "text/csv": "csv", "application/json": "json",
@@ -230,6 +251,14 @@ class Resposta:
     url_final: str
     hora: str
     redirecionamentos: list[dict[str, Any]] = field(default_factory=list)
+    caminho_temp: Path | None = None
+    tamanho_bytes: int | None = None
+    sha256: str | None = None
+    streaming: bool = False
+
+    @property
+    def total_bytes(self) -> int:
+        return self.tamanho_bytes if self.tamanho_bytes is not None else len(self.corpo)
 
     def cabecalho(self, nome: str) -> str | None:
         alvo = nome.lower()
@@ -323,7 +352,12 @@ def _tipo_do_gzip(corpo: bytes, declarado: str | None) -> tuple[str, str]:
     return "application/gzip", "assinatura"
 
 
-def tipo_real(corpo: bytes, content_type: str | None) -> tuple[str, str]:
+def tipo_real(
+    corpo: bytes,
+    content_type: str | None,
+    *,
+    caminho: Path | None = None,
+) -> tuple[str, str]:
     """(mime, por): assinatura dos bytes, depois content-type (`tipo_por`)."""
     declarado = _mime(content_type)
     if corpo.startswith(b"\x1f\x8b"):
@@ -333,7 +367,7 @@ def tipo_real(corpo: bytes, content_type: str | None) -> tuple[str, str]:
             if mime == "application/zip":
                 if declarado and declarado not in ("application/octet-stream", "application/zip"):
                     return declarado, "content-type"
-                dentro = _tipo_do_zip(corpo)
+                dentro = _tipo_do_zip_caminho(caminho) if caminho is not None else _tipo_do_zip(corpo)
                 return dentro, ("conteudo-do-zip" if dentro != mime else "assinatura")
             if mime == "image/webp":
                 if len(corpo) >= 12 and corpo[8:12] == b"WEBP":
@@ -393,6 +427,30 @@ def _recorte_bm25(md: str, foco: str, *, max_blocos: int = 24) -> str:
     return "\n\n".join(escolhidos) if escolhidos else md
 
 
+def _validar_parametros_navegacao(
+    rolar: int,
+    paginar: str | None,
+    max_passos: int,
+) -> tuple[int, str | None, int]:
+    if isinstance(rolar, bool) or not isinstance(rolar, int) or not (0 <= rolar <= MAX_ROLAGENS):
+        raise UsoInvalido("parametro-navegacao-invalido")
+    if isinstance(max_passos, bool) or not isinstance(max_passos, int) or not (1 <= max_passos <= MAX_PASSOS_PAGINACAO):
+        raise UsoInvalido("parametro-navegacao-invalido")
+    seletor: str | None = None
+    if paginar is not None:
+        if not isinstance(paginar, str) or not paginar.strip():
+            raise UsoInvalido("parametro-navegacao-invalido")
+        seletor = paginar.strip()
+    return rolar, seletor, max_passos
+
+
+def _limpar_temp_resposta(resp: Resposta | None) -> None:
+    if resp is not None and resp.caminho_temp is not None:
+        with contextlib.suppress(OSError):
+            resp.caminho_temp.unlink()
+        resp.caminho_temp = None
+
+
 def _checar_drive(url: str, resp: Resposta) -> None:
     if not _eh_google_drive(url):
         return
@@ -402,9 +460,9 @@ def _checar_drive(url: str, resp: Resposta) -> None:
     )
     url_l = url.lower()
     eh_download = "export=download" in url_l or "/uc" in url_l or "uc?" in url_l
-    tipo_cand, _ = tipo_real(resp.corpo, resp.cabecalho("content-type"))
+    tipo_cand, _ = tipo_real(resp.corpo, resp.cabecalho("content-type"), caminho=resp.caminho_temp)
     eh_html = tipo_cand in TIPOS_HTML or "text/html" in (resp.cabecalho("content-type") or "").lower()
-    if not resp.corpo or resp.status != 200 or redirecionou_login or (eh_download and eh_html):
+    if resp.total_bytes == 0 or resp.status != 200 or redirecionou_login or (eh_download and eh_html):
         raise FalhaFonte("drive-exige-conector", detalhe="Google Drive exige o conector")
 
 
@@ -438,16 +496,20 @@ def _coletar_com_cortesia(
                 espera_pedida = retry_s if retry_s is not None else 0.0
                 teto_espera = min(MAX_RETRY_AFTER_S, relogio.resta() - FOLGA_PRAZO_RETRY_S)
                 if tentativa == 0 and retry_s is not None and espera_pedida <= teto_espera and teto_espera > 0:
+                    _limpar_temp_resposta(resp)
                     dormir(espera_pedida)
                     continue
                 extra_lim = {**extra, "retry_after": espera_pedida}
+                _limpar_temp_resposta(resp)
                 raise _nao_achado(trab, url, estrategia, "limite-de-taxa", resp=resp, extra=extra_lim) from f
             if _eh_bloqueio(causa) and not _eh_google_drive(url):
                 http_barrado = {"causa": causa, **({"status": extra["status"]} if extra.get("status") else {})}
+                _limpar_temp_resposta(resp)
                 return resp, http_barrado
             if _eh_google_drive(url) and causa != "drive-exige-conector":
                 causa = "drive-exige-conector"
                 extra["detalhe"] = "Google Drive exige o conector"
+            _limpar_temp_resposta(resp)
             raise _nao_achado(trab, url, estrategia, causa, resp=resp, extra=extra) from f
     raise _nao_achado(trab, url, estrategia, "limite-de-taxa", resp=None)
 
@@ -509,6 +571,18 @@ def _executar_segunda_tentativa_navegador(
     return resp, pre_render
 
 
+def _persistir_bruto_custodia(trab: M.Trabalho, n: int, resp: Resposta, tipo: str) -> Path:
+    ext = _EXT.get(tipo, "bin")
+    if resp.caminho_temp is not None:
+        p_bruto = trab.bruto / f"{n}.{ext}"
+        os.replace(resp.caminho_temp, p_bruto)
+        resp.caminho_temp = None
+        with contextlib.suppress(OSError):
+            p_bruto.chmod(0o644)
+        return p_bruto
+    return trab.guarda_bruto(n, resp.corpo, ext)
+
+
 # ------------------------------------------------------------------ orquestração
 def ler(
     url: str,
@@ -524,6 +598,9 @@ def ler(
     rede: bool = False,
     custodia: bool = False,
     paginas: str | None = None,
+    rolar: int = 0,
+    paginar: str | None = None,
+    max_passos: int = MAX_PASSOS_PADRAO,
     coletor: Coletor | None = None,
     renderizador: Renderizador | None = None,
     derivador: Derivador | None = None,
@@ -537,7 +614,10 @@ def ler(
     dormir: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Lê uma URL sob a guarda única, em memória por padrão (`custodia=False`) ou no depósito."""
-    estrategia = "browser" if render else "http"
+    rolar, paginar, max_passos = _validar_parametros_navegacao(rolar, paginar, max_passos)
+    usa_navegacao = (rolar > 0) or (paginar is not None)
+    render_efetivo = bool(render or usa_navegacao)
+    estrategia = "browser" if render_efetivo else "http"
     com_custodia = bool(custodia and trab.custodia)
     reg_con = registrar_conexao or trab.grava_conexao
     relogio = Relogio(prazo_s=prazo_s)
@@ -557,6 +637,7 @@ def ler(
                     guarda_resolvedor=guarda_resolvedor,
                     registrar_conexao=reg_con,
                     trabalho=trab.slug,
+                    destino_stream=(trab.bruto if com_custodia else None),
                 ),
                 resta,
                 onde="http",
@@ -576,6 +657,9 @@ def ler(
             guarda_resolvedor=guarda_resolvedor,
             registrar_conexao=reg_con,
             capturar_tela=com_custodia,
+            rolar=rolar,
+            paginar=paginar,
+            max_passos=max_passos,
         )
 
     def _verifica(u: str) -> None:
@@ -616,50 +700,61 @@ def ler(
         estrategia = "browser"
 
     assert resp is not None
-    sha = M.sha256_bytes(resp.corpo)
-    tipo, tipo_por = tipo_real(resp.corpo, resp.cabecalho("content-type"))
+    try:
+        sha = resp.sha256 or M.sha256_bytes(resp.corpo)
+        tamanho_real = resp.total_bytes
+        tipo, tipo_por = tipo_real(resp.corpo, resp.cabecalho("content-type"), caminho=resp.caminho_temp)
 
-    eh_binario = tipo in TIPOS_BINARIOS_PERMITIDOS
-    if not (tipo in TIPOS_HTML or tipo in TIPOS_TEXTO or tipo == TIPO_GZIP_XML
-            or tipo in TIPOS_PDF or tipo in TIPOS_ESCRITORIO or eh_binario):
-        raise _nao_achado(trab, url, estrategia, f"tipo-nao-permitido:{tipo}", resp=resp,
-                          extra={"tipo": tipo, "tipo_por": tipo_por, "sha256": sha})
+        eh_binario = tipo in TIPOS_BINARIOS_PERMITIDOS
+        if not (tipo in TIPOS_HTML or tipo in TIPOS_TEXTO or tipo == TIPO_GZIP_XML
+                or tipo in TIPOS_PDF or tipo in TIPOS_ESCRITORIO or eh_binario):
+            raise _nao_achado(trab, url, estrategia, f"tipo-nao-permitido:{tipo}", resp=resp,
+                              extra={"tipo": tipo, "tipo_por": tipo_por, "sha256": sha})
 
-    teto = TETOS_BYTES_POR_TIPO.get(tipo, TETO_BYTES)
-    if len(resp.corpo) > teto:
-        raise _nao_achado(trab, url, estrategia, "teto-de-tamanho-excedido", resp=resp,
-                          extra={"tamanho": len(resp.corpo), "teto": teto, "tipo": tipo, "tipo_por": tipo_por, "sha256": sha})
+        tetos_mapa = TETOS_BYTES_POR_TIPO_STREAM if (com_custodia and resp.streaming) else TETOS_BYTES_POR_TIPO
+        teto = tetos_mapa.get(tipo, TETO_BYTES)
+        if tamanho_real > teto:
+            raise _nao_achado(trab, url, estrategia, "teto-de-tamanho-excedido", resp=resp,
+                              extra={"tamanho": tamanho_real, "teto": teto, "tipo": tipo, "tipo_por": tipo_por, "sha256": sha})
 
-    origem_bruto: dict[str, Any] = {}
-    if http_barrado:
-        origem_bruto = {"bruto_de": "browser", "http_barrado": http_barrado, "segunda_tentativa": segunda_tentativa}
-    n: int | None = None
-    p_bruto: Path | None = None
-    if com_custodia:
-        anterior = _acha_cache(trab, url, sha, estrategia)
-        if (anterior is not None and integral and anterior.get("vista") == "fit"
-                and not (trab.derivado / f"{anterior['n']}.raw.md").exists()):
-            anterior = None
-        if rede or paginas:
-            anterior = None
-        if anterior is not None:
-            return _serve_cache(trab, url, resp, sha, anterior, foco=foco, max_chars=max_chars,
-                                offset=offset, integral=integral)
-        n = trab.proximo_n()
-        p_bruto = trab.guarda_bruto(n, resp.corpo, _EXT.get(tipo, "bin"))
-        trab.guarda_bruto(n, _resposta_json(resp, sha, tipo, tipo_por, extra=origem_bruto), "resposta.json")
-        base: dict[str, Any] = {
-            "n": n, "sha256": sha, "bruto": str(p_bruto), "tipo": tipo, "tipo_por": tipo_por,
-            **origem_bruto,
-        }
-    else:
-        base = {"sha256": sha, "tipo": tipo, "tipo_por": tipo_por, **origem_bruto}
+        origem_bruto: dict[str, Any] = {}
+        if http_barrado:
+            origem_bruto = {"bruto_de": "browser", "http_barrado": http_barrado, "segunda_tentativa": segunda_tentativa}
+        n: int | None = None
+        p_bruto: Path | None = None
+        if com_custodia:
+            anterior = _acha_cache(trab, url, sha, estrategia)
+            if (anterior is not None and integral and anterior.get("vista") == "fit"
+                    and not (trab.derivado / f"{anterior['n']}.raw.md").exists()):
+                anterior = None
+            if rede or paginas or usa_navegacao:
+                anterior = None
+            if anterior is not None:
+                return _serve_cache(trab, url, resp, sha, anterior, foco=foco, max_chars=max_chars,
+                                    offset=offset, integral=integral)
+            n = trab.proximo_n()
+            p_bruto = _persistir_bruto_custodia(trab, n, resp, tipo)
+            trab.guarda_bruto(n, _resposta_json(resp, sha, tipo, tipo_por, extra=origem_bruto), "resposta.json")
+            base: dict[str, Any] = {
+                "n": n, "sha256": sha, "bruto": str(p_bruto), "tipo": tipo, "tipo_por": tipo_por,
+                **origem_bruto,
+            }
+        else:
+            base = {"sha256": sha, "tipo": tipo, "tipo_por": tipo_por, **origem_bruto}
+    finally:
+        _limpar_temp_resposta(resp)
 
+    derivado_adiado = bool(
+        com_custodia and resp.streaming and max_chars == 0 and tamanho_real > LIMIAR_DERIVADO_ADIADO_BYTES
+    )
+    sem_texto_derivado = eh_binario or derivado_adiado
     if eh_binario:
         d = {"md": None, "vista": "binario", "encoding": None, "html": "", "binario": True}
+    elif derivado_adiado:
+        d = {"md": None, "vista": "adiado", "encoding": None, "html": "", "binario": False}
     else:
         try:
-            if (render or pre_render is not None) and tipo not in TIPOS_PDF and tipo not in TIPOS_ESCRITORIO:
+            if (render_efetivo or pre_render is not None) and tipo not in TIPOS_PDF and tipo not in TIPOS_ESCRITORIO:
                 d = _deriva_render(
                     trab, n, url, lambda u: _rend(u), relogio=relogio, pronto=pre_render, custodia=com_custodia,
                 )
@@ -672,6 +767,7 @@ def ler(
                         leitor_pdf=leitor_pdf,
                         paginas=paginas,
                         prazo_s=relogio.resta(),
+                        caminho_bruto=p_bruto,
                     ),
                     relogio.resta(),
                     onde="derivacao",
@@ -689,12 +785,12 @@ def ler(
     if integral and raw and d.get("vista") == "fit":
         md, d["vista"] = raw, "raw"
     uteis = caracteres_uteis(md) if md else 0
-    if not eh_binario:
+    if not sem_texto_derivado:
         if uteis < PISO_CARACTERES_UTEIS:
             raise _nao_achado(trab, url, estrategia, "extracao-abaixo-do-piso", resp=resp,
                               extra={**base, "caracteres_uteis": uteis, "encoding": d.get("encoding"),
-                                     **({"sugestao": "--render"} if not render else {})})
-        if not render and pre_render is None and _RE_ROOT_VAZIO.search(d.get("html") or ""):
+                                     **({"sugestao": "--render"} if not render_efetivo else {})})
+        if not render_efetivo and pre_render is None and _RE_ROOT_VAZIO.search(d.get("html") or ""):
             raise _nao_achado(trab, url, estrategia, "pagina-depende-de-javascript", resp=resp,
                               extra={**base, "caracteres_uteis": uteis, "sugestao": "--render"})
 
@@ -706,14 +802,14 @@ def ler(
 
     quase_duplicata_de: str | None = None
     assinatura_minhash: list[int] | None = None
-    if not eh_binario and md and memoria is not None:
+    if not sem_texto_derivado and md and memoria is not None:
         ref_dup = str(n) if (com_custodia and n is not None) else url
         quase_duplicata_de, assinatura_minhash = D.verificar_quase_duplicata(md, ref_dup, memoria)
 
     html_meta = d.get("html") or ""
     avisos = acha_instrucoes(md) if md else []
-    idioma = detecta_idioma(html_meta) if not eh_binario else "indeterminado"
-    datapub = detecta_data_publicacao(html_meta) if not eh_binario else {"valor": None, "origem": "ausente"}
+    idioma = detecta_idioma(html_meta) if not sem_texto_derivado else "indeterminado"
+    datapub = detecta_data_publicacao(html_meta) if not sem_texto_derivado else {"valor": None, "origem": "ausente"}
     ocr_meta = d.get("ocr")
     sem_camada = d.get("sem_camada") or []
     if isinstance(ocr_meta, dict) and ocr_meta.get("truncado_ocr"):
@@ -732,11 +828,11 @@ def ler(
             lista += f" +{len(sem_camada) - 8}"
         aviso = f"SEM CAMADA DE TEXTO p. {lista}"
     else:
-        aviso = ("texto-curto: --render pode trazer mais" if (not render and pre_render is None and tipo in TIPOS_HTML
-                 and uteis < LIMIAR_TEXTO_CURTO) else None)
+        aviso = ("texto-curto: --render pode trazer mais" if (not render_efetivo and pre_render is None and tipo in TIPOS_HTML
+                 and not sem_texto_derivado and uteis < LIMIAR_TEXTO_CURTO) else None)
 
     imagens_coletadas = []
-    if com_custodia and n is not None and imagens and tipo in TIPOS_HTML:
+    if com_custodia and n is not None and imagens and tipo in TIPOS_HTML and not derivado_adiado:
         imagens_coletadas = _coleta_imagens_html(
             trab, n, html_meta, url_base=resp.url_final or url,
             coletor=_coleta, verifica=_verifica,
@@ -749,9 +845,15 @@ def ler(
         "idioma": idioma, "data_publicacao": datapub,
         "achado": ({"instrucao_em_pagina": avisos} if avisos else None),
         "binario": eh_binario,
-        "bytes": len(resp.corpo),
+        "bytes": tamanho_real,
         "nao_achado": False,
     }
+    if resp.streaming:
+        linha_dados["streaming"] = True
+    if derivado_adiado:
+        linha_dados["derivado_adiado"] = True
+    if d.get("navegacao") is not None:
+        linha_dados["navegacao"] = d["navegacao"]
     if ocr_meta is not None:
         linha_dados["ocr"] = ocr_meta
     if imagens_coletadas:
@@ -783,11 +885,21 @@ def ler(
         aviso=aviso,
         manifesto=trab.ref_manifesto(linha),
         binario=eh_binario,
-        tamanho_bytes=len(resp.corpo),
+        tamanho_bytes=tamanho_real,
         imagens=imagens_coletadas,
         custodia=com_custodia,
         ocr=ocr_meta,
     )
+    if resp.streaming:
+        saida["streaming"] = True
+    if derivado_adiado:
+        saida["derivado_adiado"] = True
+        saida["conteudo"] = None
+        saida["chars_total"] = 0
+        saida["truncado"] = False
+        saida["next_offset"] = None
+    if d.get("navegacao") is not None:
+        saida["navegacao"] = d["navegacao"]
     if http_barrado is not None:
         saida["http_barrado"] = http_barrado
     if segunda_tentativa is not None:
@@ -812,7 +924,7 @@ def _confere(resp: Resposta) -> None:
         )
     if not (200 <= st < 300):
         raise FalhaFonte(f"status-{resp.status}", status=st)
-    if not resp.corpo:
+    if resp.total_bytes == 0:
         raise FalhaFonte("corpo-vazio", status=st)
 
 
@@ -837,7 +949,7 @@ def _resposta_json(resp: Resposta, sha: str, tipo: str, tipo_por: str, *,
         "url_pedida": resp.url_pedida, "url_final": resp.url_final, "status": resp.status,
         "hora": resp.hora, "redirecionamentos": resp.redirecionamentos,
         "cabecalhos": [[k, v] for k, v in resp.cabecalhos],
-        "bytes": len(resp.corpo), "sha256": sha, "tipo": tipo, "tipo_por": tipo_por,
+        "bytes": resp.total_bytes, "sha256": sha, "tipo": tipo, "tipo_por": tipo_por,
         **(extra or {}),
     }
     return json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8")
@@ -859,12 +971,28 @@ def _tipo_do_zip(corpo: bytes) -> str:
         return "application/zip"
 
 
-def _leitor_formato_casa(corpo: bytes, tipo: str) -> dict[str, Any]:
+def _tipo_do_zip_caminho(caminho: Path) -> str:
+    """Detecta o tipo real de um ZIP diretamente do arquivo em disco sem carregar na RAM."""
+    try:
+        with caminho.open("rb") as fh:
+            return _carrega_formatos().tipo_do_zip(fh)
+    except Exception:
+        return "application/zip"
+
+
+def _leitor_formato_casa(corpo: bytes, tipo: str, *, caminho: Path | None = None) -> dict[str, Any]:
     """Texto de DOCX, XLSX, PPTX e EPUB pelo leitor do `ler_arquivo`, com uma marca por unidade."""
     formatos = _carrega_formatos()
+    fh_arq = None
     try:
-        doc = formatos.abre(tipo, dados=corpo)
+        if caminho is not None:
+            fh_arq = caminho.open("rb")
+            doc = formatos.abre(tipo, fh=fh_arq)
+        else:
+            doc = formatos.abre(tipo, dados=corpo)
     except Exception as exc:
+        if fh_arq is not None:
+            fh_arq.close()
         raise _SemDerivado("formato-invalido", detalhe=f"{type(exc).__name__}: {str(exc)[:160]}") from exc
     try:
         rotulo = formatos.ROTULO.get(doc.unidade)
@@ -875,6 +1003,8 @@ def _leitor_formato_casa(corpo: bytes, tipo: str) -> dict[str, Any]:
         return {"md": "\n".join(partes).strip(), "unidades": doc.n, "unidade": doc.unidade}
     finally:
         doc.fecha()
+        if fh_arq is not None:
+            fh_arq.close()
 
 
 def _carrega_formatos_do_disco():
@@ -892,15 +1022,16 @@ def _carrega_formatos_do_disco():
 
 
 def _leitor_pdf_formatos(
-    corpo: bytes,
+    corpo: bytes | None = None,
     *,
+    caminho_pdf: Path | None = None,
     paginas: str | None = None,
     prazo_s: float = 30.0,
 ) -> dict[str, Any]:
     """Extrai texto de PDF (com OCR quando escaneado) em subprocesso isolado."""
     formatos = _carrega_formatos()
     try:
-        return formatos.extrair_pdf_isolado(corpo, paginas=paginas, prazo_s=prazo_s)
+        return formatos.extrair_pdf_isolado(corpo, caminho_pdf=caminho_pdf, paginas=paginas, prazo_s=prazo_s)
     except formatos.ErroLeituraPdf as exc:
         raise _SemDerivado(exc.causa, **exc.extra) from exc
     except Exception as exc:
@@ -915,25 +1046,34 @@ def _deriva_http(
     leitor_pdf: LeitorPdf | None = None,
     paginas: str | None = None,
     prazo_s: float = 30.0,
+    caminho_bruto: Path | None = None,
 ) -> dict[str, Any]:
     ct = resp.cabecalho("content-type")
+
+    def _bytes_corpo() -> bytes:
+        if resp.streaming and caminho_bruto is not None:
+            return caminho_bruto.read_bytes()
+        return resp.corpo
+
     if tipo in TIPOS_HTML:
-        texto, enc = decodifica(resp.corpo, ct, html=True)
+        texto, enc = decodifica(_bytes_corpo(), ct, html=True)
         d = (derivador or _derivador_crawl4ai)(texto, resp.url_final)
         fit = (d.get("md_fit") or "").strip()
         raw = (d.get("md_raw") or "").strip()
         return {"md": fit or raw, "vista": "fit" if fit else "raw", "raw": raw, "encoding": enc,
                 "html": texto, "binario": False}
     if tipo == TIPO_GZIP_XML:
-        xml_bytes = descomprime_gzip(resp.corpo)
+        xml_bytes = descomprime_gzip(_bytes_corpo())
         texto, enc = decodifica(xml_bytes, "application/xml; charset=utf-8", html=False)
         return {"md": texto, "vista": "texto", "encoding": enc, "html": "", "binario": False}
     if tipo in TIPOS_TEXTO:
-        texto, enc = decodifica(resp.corpo, ct, html=False)
+        texto, enc = decodifica(_bytes_corpo(), ct, html=False)
         return {"md": texto, "vista": "texto", "encoding": enc, "html": "", "binario": False}
     if tipo in TIPOS_PDF:
         if leitor_pdf is not None:
-            res = leitor_pdf(resp.corpo)
+            res = leitor_pdf(_bytes_corpo())
+        elif caminho_bruto is not None:
+            res = _leitor_pdf_formatos(None, caminho_pdf=caminho_bruto, paginas=paginas, prazo_s=prazo_s)
         else:
             res = _leitor_pdf_formatos(resp.corpo, paginas=paginas, prazo_s=prazo_s)
         total_paginas = int(res.get("paginas") or 0)
@@ -956,7 +1096,7 @@ def _deriva_http(
             out_pdf["ocr"] = ocr_meta
         return out_pdf
     if tipo in TIPOS_ESCRITORIO:
-        res = _leitor_formato_casa(resp.corpo, tipo)
+        res = _leitor_formato_casa(resp.corpo, tipo, caminho=(caminho_bruto if resp.streaming else None))
         md = res.get("md") or ""
         if not caracteres_uteis(md):
             raise _SemDerivado("formato-sem-texto", unidades=res.get("unidades"))
@@ -1005,7 +1145,8 @@ def _deriva_render(
     fit = (r.get("md_fit") or "").strip()
     raw = (r.get("md_raw") or "").strip()
     return {"md": fit or raw, "vista": "fit" if fit else "raw", "raw": raw, "encoding": None,
-            "html": dom, "derivados": derivados, "rede": resumo_rede}
+            "html": dom, "derivados": derivados, "rede": resumo_rede,
+            "navegacao": r.get("navegacao")}
 
 
 TIPOS_DE_PEDIDO_DE_DADO = frozenset({"xhr", "fetch", "script", "document", "eventsource", "websocket"})
@@ -1052,13 +1193,13 @@ def _serve_cache(trab, url, resp: Resposta, sha, ant, *, foco, max_chars, offset
     eh_binario = ant.get("binario", False)
     if eh_binario:
         linha = trab.grava_linha({"ato": "ler", "url": url, "status": resp.status, "sha256": sha,
-                                  "estrategia": "cache", "cache_de": n, "binario": True, "bytes": len(resp.corpo), "nao_achado": False})
+                                  "estrategia": "cache", "cache_de": n, "binario": True, "bytes": resp.total_bytes, "nao_achado": False})
         return _retorno(n=n, url=url, resp=resp, sha=sha, bruto=ant.get("bruto"), tipo=ant.get("tipo"),
                         estrategia="cache", corpo=None, max_chars=max_chars, offset=offset,
                         idioma=ant.get("idioma", "indeterminado"),
                         datapub=ant.get("data_publicacao") or {"valor": None, "origem": "ausente"},
                         avisos=[], encoding=None, uteis=0, aviso=None,
-                        manifesto=trab.ref_manifesto(linha), binario=True, tamanho_bytes=len(resp.corpo))
+                        manifesto=trab.ref_manifesto(linha), binario=True, tamanho_bytes=resp.total_bytes)
     p_integral = trab.derivado / f"{n}.raw.md"
     p_md = p_integral if (integral and p_integral.exists()) else trab.derivado / f"{n}.md"
     md = p_md.read_text(encoding="utf-8")
@@ -1073,7 +1214,7 @@ def _serve_cache(trab, url, resp: Resposta, sha, ant, *, foco, max_chars, offset
                     datapub=ant.get("data_publicacao") or {"valor": None, "origem": "ausente"},
                     avisos=avisos, encoding=ant.get("encoding"),
                     uteis=ant.get("caracteres_uteis", caracteres_uteis(md)), aviso=None,
-                    manifesto=trab.ref_manifesto(linha), binario=False, tamanho_bytes=len(resp.corpo))
+                    manifesto=trab.ref_manifesto(linha), binario=False, tamanho_bytes=resp.total_bytes)
 
 
 def _coleta_imagens_html(
@@ -1150,7 +1291,7 @@ def _retorno(
     custodia: bool = True,
     ocr: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    tam = tamanho_bytes if tamanho_bytes is not None else len(resp.corpo)
+    tam = tamanho_bytes if tamanho_bytes is not None else resp.total_bytes
     if binario:
         out: dict[str, Any] = {
             "url": url, "url_final": resp.url_final, "conteudo": None,
@@ -1189,6 +1330,70 @@ def _retorno(
 
 
 # ------------------------------------------------------------------ coletor real
+def _ler_resposta_em_fluxo(
+    r: Any,
+    *,
+    destino_stream: Path,
+    fim: float,
+    orcamento: float,
+    atual: str,
+    url_pedida: str,
+    hora: str,
+    saltos: list[dict[str, Any]],
+) -> Resposta:
+    destino_stream.mkdir(parents=True, exist_ok=True)
+    fd, tmp_nome = tempfile.mkstemp(prefix=".stream-", suffix=".part", dir=str(destino_stream))
+    tmp_path = Path(tmp_nome)
+    hasher = hashlib.sha256()
+    amostra = bytearray()
+    total = 0
+    sucesso = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            for pedaco in r.iter_bytes(chunk_size=CHUNK_STREAM_BYTES):
+                if time.monotonic() >= fim:
+                    raise FalhaFonte(
+                        "timeout",
+                        prazo_s=round(orcamento, 1),
+                        onde="http",
+                        url_do_erro=atual,
+                        sugestao=SUGESTAO_REDE,
+                    )
+                if not pedaco:
+                    continue
+                total += len(pedaco)
+                if total > TETO_STREAM_BYTES:
+                    raise FalhaFonte(
+                        "teto-de-tamanho-excedido",
+                        status=r.status_code,
+                        tamanho=total,
+                        teto=TETO_STREAM_BYTES,
+                    )
+                fh.write(pedaco)
+                hasher.update(pedaco)
+                falta = CHUNK_STREAM_BYTES - len(amostra)
+                if falta > 0:
+                    amostra.extend(pedaco[:falta])
+        sucesso = True
+    finally:
+        if not sucesso:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+    return Resposta(
+        corpo=bytes(amostra),
+        status=r.status_code,
+        cabecalhos=list(r.headers.multi_items()),
+        url_pedida=url_pedida,
+        url_final=str(r.url),
+        hora=hora,
+        redirecionamentos=saltos,
+        caminho_temp=tmp_path,
+        tamanho_bytes=total,
+        sha256=hasher.hexdigest(),
+        streaming=True,
+    )
+
+
 def _coletor_httpx(
     url: str,
     verifica: Callable[[str], None],
@@ -1198,6 +1403,7 @@ def _coletor_httpx(
     guarda_resolvedor=None,
     registrar_conexao: RegistradorConexao | None = None,
     trabalho: str | None = None,
+    destino_stream: Path | None = None,
 ) -> Resposta:
     """GET sob a guarda única (`follow_redirects=False`, IP fixado no socket com SNI/Host)."""
     import httpx
@@ -1250,6 +1456,17 @@ def _coletor_httpx(
                         atual = destino
                         continue
                     hora = M.agora_utc()
+                    if destino_stream is not None:
+                        return _ler_resposta_em_fluxo(
+                            r,
+                            destino_stream=destino_stream,
+                            fim=fim,
+                            orcamento=orcamento,
+                            atual=atual,
+                            url_pedida=url,
+                            hora=hora,
+                            saltos=saltos,
+                        )
                     corpo = bytearray()
                     for pedaco in r.iter_bytes():
                         if time.monotonic() >= fim:
@@ -1331,6 +1548,9 @@ def _renderizador_crawl4ai(
     guarda_resolvedor=None,
     registrar_conexao: RegistradorConexao | None = None,
     capturar_tela: bool = True,
+    rolar: int = 0,
+    paginar: str | None = None,
+    max_passos: int = MAX_PASSOS_PADRAO,
 ) -> dict[str, Any]:
     """`--render`: Chromium endurecido atrás do proxy local da guarda."""
     import asyncio
@@ -1348,6 +1568,9 @@ def _renderizador_crawl4ai(
                 guarda_resolvedor=guarda_resolvedor,
                 registrar_conexao=registrar_conexao,
                 capturar_tela=capturar_tela,
+                rolar=rolar,
+                paginar=paginar,
+                max_passos=max_passos,
             )
         )
 
@@ -1357,6 +1580,135 @@ def _timeout_da_pagina_ms(prazo_s: float | None) -> int:
     if prazo_s is None:
         return 30000
     return int(min(30.0, max(5.0, prazo_s - 3.0)) * 1000)
+
+
+def _derivar_html_seguro(dom: str, url_pag: str) -> tuple[str, str]:
+    if not dom:
+        return "", ""
+    try:
+        deriv = _derivador_crawl4ai(dom, url_pag)
+    except _SemDerivado:
+        return "", ""
+    return (deriv.get("md_fit") or "").strip(), (deriv.get("md_raw") or "").strip()
+
+
+async def _executar_rolagem(page: Any, rolar: int, fim: float) -> tuple[int, str]:
+    """Rola a página até `rolar` etapas parando após 2 etapas sem ganho de altura."""
+    js_altura = "() => (document.body || document.documentElement).scrollHeight || 0"
+    altura_ant = int(await page.evaluate(js_altura) or 0)
+    rolagens = 0
+    estagnadas = 0
+    parou_por = "limite_rolar"
+    for _ in range(rolar):
+        agora = time.monotonic()
+        if agora >= fim:
+            raise FalhaFonte("timeout", onde="navegador", detalhe="prazo esgotado durante rolagem")
+        resta = fim - agora - _FOLGA_NAVEGACAO_S
+        if resta <= 0.1:
+            parou_por = "prazo"
+            break
+        await page.evaluate("() => window.scrollTo(0, (document.body || document.documentElement).scrollHeight || 0)")
+        rolagens += 1
+        espera_ms = int(min(_ESPERA_ROLAGEM_MS, max(100.0, resta * 500.0)))
+        await page.wait_for_timeout(espera_ms)
+        resta_net = fim - time.monotonic() - _FOLGA_NAVEGACAO_S
+        if resta_net > 0.2:
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("networkidle", timeout=int(min(1500.0, resta_net * 1000.0)))
+        altura_nova = int(await page.evaluate(js_altura) or 0)
+        if altura_nova > altura_ant:
+            altura_ant = altura_nova
+            estagnadas = 0
+        else:
+            estagnadas += 1
+            if estagnadas >= _ESTAGNACOES_PARADA_ROLAGEM:
+                parou_por = "altura_estavel"
+                break
+    return rolagens, parou_por
+
+
+async def _executar_paginacao(
+    page: Any,
+    *,
+    seletor: str,
+    max_passos: int,
+    rolar: int,
+    fim: float,
+    url_inicial: str,
+) -> dict[str, Any]:
+    """Percorre páginas clicando em `seletor` até sumir, desabilitar, repetir conteúdo ou atingir o teto."""
+    rolagens_totais = 0
+    if rolar > 0:
+        rol_p1, _ = await _executar_rolagem(page, rolar, fim)
+        rolagens_totais += rol_p1
+    dom_atual = await page.content()
+    url_atual = page.url or url_inicial
+    fit_1, raw_1 = _derivar_html_seguro(dom_atual, url_atual)
+    corpo_1 = fit_1 or raw_1
+    hashes_vistos: set[str] = {M.sha256_texto(corpo_1)} if corpo_1 else set()
+    paginas: list[tuple[str, str, str]] = [(url_atual, fit_1, raw_1)]
+    parou_por = "limite_passos"
+
+    while len(paginas) < max_passos:
+        agora = time.monotonic()
+        if agora >= fim:
+            raise FalhaFonte("timeout", onde="navegador", detalhe="prazo esgotado durante paginação")
+        resta = fim - agora - _FOLGA_NAVEGACAO_S
+        if resta <= 0.2:
+            parou_por = "prazo"
+            break
+        loc = page.locator(seletor).first
+        if await loc.count() == 0 or not await loc.is_visible():
+            parou_por = "seletor_ausente"
+            break
+        aria_dis = (await loc.get_attribute("aria-disabled") or "").strip().lower()
+        classes = (await loc.get_attribute("class") or "").lower().split()
+        if await loc.is_disabled() or aria_dis == "true" or "disabled" in classes:
+            parou_por = "seletor_desabilitado"
+            break
+        click_ms = int(min(10_000.0, max(500.0, resta * 1000.0)))
+        await loc.click(timeout=click_ms)
+        with contextlib.suppress(Exception):
+            await page.wait_for_load_state("domcontentloaded", timeout=min(click_ms, 5000))
+        resta_esp = fim - time.monotonic() - _FOLGA_NAVEGACAO_S
+        if resta_esp > 0.1:
+            await page.wait_for_timeout(int(min(_ESPERA_PAGINACAO_MS, max(150.0, resta_esp * 500.0))))
+        resta_net = fim - time.monotonic() - _FOLGA_NAVEGACAO_S
+        if resta_net > 0.2:
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("networkidle", timeout=int(min(1500.0, resta_net * 1000.0)))
+        if rolar > 0:
+            rol_k, _ = await _executar_rolagem(page, rolar, fim)
+            rolagens_totais += rol_k
+        dom_k = await page.content()
+        url_k = page.url or url_atual
+        fit_k, raw_k = _derivar_html_seguro(dom_k, url_k)
+        corpo_k = fit_k or raw_k
+        sha_k = M.sha256_texto(corpo_k) if corpo_k else ""
+        if not corpo_k or sha_k in hashes_vistos:
+            parou_por = "conteudo_repetido"
+            break
+        hashes_vistos.add(sha_k)
+        dom_atual = dom_k
+        url_atual = url_k
+        paginas.append((url_k, fit_k, raw_k))
+
+    if len(paginas) == 1:
+        md_fit, md_raw = paginas[0][1], paginas[0][2]
+    else:
+        md_fit = "\n\n".join(f"<!-- pagina {idx} ({u}) -->\n{txt}" for idx, (u, txt, _) in enumerate(paginas, 1) if txt)
+        md_raw = "\n\n".join(f"<!-- pagina {idx} ({u}) -->\n{txt}" for idx, (u, _, txt) in enumerate(paginas, 1) if txt)
+    return {
+        "dom": dom_atual,
+        "url_final": url_atual,
+        "md_fit": md_fit,
+        "md_raw": md_raw,
+        "navegacao": {
+            "rolagens_feitas": rolagens_totais,
+            "paginas_lidas": len(paginas),
+            "parou_por": parou_por,
+        },
+    }
 
 
 async def _renderiza_async(
@@ -1370,18 +1722,26 @@ async def _renderiza_async(
     guarda_resolvedor=None,
     registrar_conexao: RegistradorConexao | None = None,
     capturar_tela: bool = True,
+    rolar: int = 0,
+    paginar: str | None = None,
+    max_passos: int = MAX_PASSOS_PADRAO,
 ) -> dict[str, Any]:
     from playwright.async_api import async_playwright
 
+    rolar, paginar, max_passos = _validar_parametros_navegacao(rolar, paginar, max_passos)
     proxy_proprio = proxy_local is None
     proxy = proxy_local or ProxyLocalGuarda()
     timeout_ms = _timeout_da_pagina_ms(prazo_s)
+    orcamento_nav = TIMEOUT_S if prazo_s is None else max(1.0, float(prazo_s))
+    fim_nav = time.monotonic() + orcamento_nav
     eventos_rede: list[dict[str, Any]] = []
     status_resp: int | None = None
     url_final = url
     dom = ""
     corpo_nav: bytes | None = None
     captura: bytes | None = None
+    navegacao: dict[str, Any] | None = None
+    md_acumulado: tuple[str, str] | None = None
 
     try:
         with proxy.sessao_trabalho(
@@ -1459,14 +1819,39 @@ async def _renderiza_async(
                             if resp_nav is not None:
                                 with contextlib.suppress(Exception):
                                     corpo_nav = await resp_nav.body()
-                            url_final = page.url or url
-                            dom = await page.content()
+                            if paginar is not None:
+                                res_pag = await _executar_paginacao(
+                                    page,
+                                    seletor=paginar,
+                                    max_passos=max_passos,
+                                    rolar=rolar,
+                                    fim=fim_nav,
+                                    url_inicial=url,
+                                )
+                                url_final = res_pag["url_final"]
+                                dom = res_pag["dom"]
+                                md_acumulado = (res_pag["md_fit"], res_pag["md_raw"])
+                                navegacao = res_pag["navegacao"]
+                            elif rolar > 0:
+                                rolagens_feitas, parou_por = await _executar_rolagem(page, rolar, fim_nav)
+                                url_final = page.url or url
+                                dom = await page.content()
+                                navegacao = {
+                                    "rolagens_feitas": rolagens_feitas,
+                                    "paginas_lidas": 1,
+                                    "parou_por": parou_por,
+                                }
+                            else:
+                                url_final = page.url or url
+                                dom = await page.content()
                             if capturar_tela:
                                 captura = await page.screenshot(full_page=True)
                         finally:
                             await context.close()
                     finally:
                         await browser.close()
+            except FalhaFonte:
+                raise
             except TimeoutError as exc:
                 raise FalhaFonte("timeout", onde="navegador", detalhe=str(exc)[:200]) from exc
             except Exception as exc:
@@ -1480,10 +1865,13 @@ async def _renderiza_async(
         if proxy_proprio:
             proxy.fechar()
 
-    try:
-        deriv = _derivador_crawl4ai(dom, url_final) if dom else {"md_fit": "", "md_raw": ""}
-    except _SemDerivado:
-        deriv = {"md_fit": "", "md_raw": ""}
+    if md_acumulado is not None:
+        deriv = {"md_fit": md_acumulado[0], "md_raw": md_acumulado[1]}
+    else:
+        try:
+            deriv = _derivador_crawl4ai(dom, url_final) if dom else {"md_fit": "", "md_raw": ""}
+        except _SemDerivado:
+            deriv = {"md_fit": "", "md_raw": ""}
     return {
         "dom": dom,
         "corpo": corpo_nav,
@@ -1493,6 +1881,7 @@ async def _renderiza_async(
         "status": status_resp,
         "url_final": url_final,
         "rede": eventos_rede if rede else None,
+        "navegacao": navegacao,
     }
 
 
