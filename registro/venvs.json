@@ -87,11 +87,6 @@
     "familia": "platafirma-harness",
     "lock": "venvs/claude-code/package-lock.json"
   },
-  "borda": {
-    "familia": "platafirma-harness",
-    "lock": "borda/uv.lock",
-    "teste": "borda"
-  },
   "diagrama": {
     "familia": "platafirma-harness",
     "venv": "rag",

@@ -49,7 +49,6 @@ lugar do repo (`platafirma-harness@<card>-<slug>`). Suítes com ambiente própri
 | `bin/` | os verbos de operação; sub-ato mora em `bin/_<verbo>/`, fora do PATH |
 | `abertura/` | persona, chapéu e caderno de cada cadeira, que `monta-sessao` injeta |
 | `agente/` | pacote da conta da fábrica: `CLAUDE.md`, `settings.json`, hook de porta e instalador |
-| `borda/` | borda HTTP das faces do cubo de controle e da casca; [README](borda/README.md) |
 | `controle/` | plano de controle: agregador de estado e tela; [README](controle/README.md) |
 | `recuperacao/` | biblioteca do Recuperador: envelope, adaptadores, disjuntor, PEP, cache; [README](recuperacao/README.md) |
 | `chat/` | superfície de conversa Matrix: stack `chat`, worker e provisionamento; [README](chat/README.md) |

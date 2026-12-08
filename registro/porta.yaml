@@ -1,6 +1,6 @@
 # registro/porta.yaml — o que a porta (o servidor MCP de operação) executa e o que ela mostra ao modelo.
 #
-# Estar em `verbos` quer dizer que a porta executa o verbo, pelo malote e pela borda das telas. O atributo
+# Estar em `verbos` quer dizer que a porta executa o verbo, pelo malote e pelo canal das telas. O atributo
 # `modelo` diz se o modelo vê o verbo na lista de tools da sessão (`tools/list`): `modelo: false` deixa o verbo
 # registrado e executável por `tools/call` e pelo malote, e fora da lista. Decisão do dono no comentário 4402
 # do card 4117. As tools de transporte (as que não são verbo de bin/) entram em `transporte`.
@@ -14,8 +14,6 @@
 #   modelo     booleano, padrão true. false = o modelo não vê a tool na lista.
 #   retido     booleano, padrão false. true = só serve com PF_TOOLS_LEVA2=1.
 #   descricao  toolstring servida em `tools/list`.
-#   faces      mapa face -> {instancia, sem_instancia}. A borda chama o verbo na face. `instancia` entra antes do
-#              ato na linha do verbo (`motor rag ajuste`), menos nos atos de `sem_instancia` (`motor listar`).
 #   sempre_carregada  booleano, padrão false. true = a porta serve a tool com `_meta` `anthropic/alwaysLoad`, e o
 #              cliente que faz busca de tools a põe na janela em todo turno, em vez de adiá-la. Cada tool marcada
 #              ocupa contexto em todo turno: marque só o verbo que precisa disparar sem pedido. Vale também em
@@ -61,9 +59,7 @@ verbos:
   dev: {}
   expediente:
     sempre_carregada: true
-  fila:
-    faces:
-      motor: {}
+  fila: {}
   motor:
     modelo: false
     descricao: >-
@@ -79,13 +75,7 @@ verbos:
       lote), julgar (escrita, lote), eleger (leitura, medida), consultas (leitura, medida),
       trabalhos (leitura, medida), estado (leitura, geracao), parar (escrita, medida), limpar
       (escrita, medida)
-    faces:
-      motor:
-        instancia: rag
-        sem_instancia: [listar]
-  ops:
-    faces:
-      casca: {}
+  ops: {}
   persona:
     modelo: false
   pesquisar:
@@ -107,14 +97,10 @@ verbos:
       citacoes, saude, bancada, publicar-lote, trabalhos, tarefa
   preferencia:
     modelo: false
-    faces:
-      casca: {}
   seg: {}
   sessao:
     modelo: false
-  tarefas:
-    faces:
-      casca: {}
+  tarefas: {}
 
 transporte: {}
 
