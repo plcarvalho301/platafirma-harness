@@ -193,7 +193,7 @@ def _vocabulario() -> tuple[dict | None, str | None]:
     if lib_dir not in sys.path:
         sys.path.insert(0, lib_dir)
     try:
-        from cliente_io.nomes_casa import carregar_secao_das_cadeiras, raiz_casa_padrao  # noqa: PLC0415
+        from cliente_io.nomes_casa import carregar_secao_das_cadeiras, raiz_casa_padrao
 
         secao = carregar_secao_das_cadeiras()
     except Exception as exc:  # noqa: BLE001
