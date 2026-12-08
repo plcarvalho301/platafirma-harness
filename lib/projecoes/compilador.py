@@ -451,23 +451,30 @@ def compilar_bancos(fichas_servico: Sequence[Mapping[str, Any]]) -> dict[str, di
     return dict(sorted(bancos.items()))
 
 
+_CANAL_HUB_DA_CASA = "canal:hub-da-casa"
+
+
 def compilar_telas(fichas_tela: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Compila a lista ordenada de telas da instância a partir das fichas de `tela`."""
+    """Compila a lista ordenada de telas do menu do hub a partir das fichas de `tela`."""
     telas: list[dict[str, Any]] = []
     for ficha in fichas_tela:
         slug = _slug_da_ficha(ficha, "tela")
         if not slug:
+            continue
+        if _CANAL_HUB_DA_CASA not in _alvos_ligacao(ficha, "faz-parte-de"):
+            continue
+        pos_bruta = _escalar(_primeiro_campo(ficha, "posicao", padrao=None), None)
+        if pos_bruta is None or isinstance(pos_bruta, bool):
+            continue
+        try:
+            posicao = int(pos_bruta)
+        except (TypeError, ValueError):
             continue
         origem = str(_escalar(_primeiro_campo(ficha, "origem", padrao="")) or "").strip()
         href = str(_escalar(_primeiro_campo(ficha, "href", padrao="")) or "").strip()
         if not origem or not href:
             continue
         rotulo = str(_escalar(_primeiro_campo(ficha, "rotulo", "nome", padrao=slug)) or slug).strip()
-        pos_bruta = _escalar(_primeiro_campo(ficha, "posicao", padrao=999), 999)
-        try:
-            posicao = int(pos_bruta)
-        except (TypeError, ValueError):
-            posicao = 999
         face = _escalar(_primeiro_campo(ficha, "face", padrao=None), None)
         if face is not None:
             face = str(face).strip() or None
