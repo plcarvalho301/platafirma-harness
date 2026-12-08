@@ -182,8 +182,11 @@ class ServicoSaneamento:
         ctx.resumo.acoes.append(f"{ctx.repo} órfã {pasta.name}: movida para {destino_orfa.name} e recriada")
 
     def _remover_worktree_entregue(self, ctx: _ContextoRepo, wt_path: Path, ramo: str, *, sujo: bool) -> None:
+        rotulo_ramo = ramo or "HEAD destacado"
         if ctx.relatar:
-            ctx.resumo.acoes.append(f"{ctx.repo} {wt_path.name} ({ramo}): relataria remover (ancestral de origin/main)")
+            ctx.resumo.acoes.append(
+                f"{ctx.repo} {wt_path.name} ({rotulo_ramo}): relataria remover (ancestral de origin/main)"
+            )
             return
         ramo_resgate = ""
         if sujo:
@@ -196,10 +199,11 @@ class ServicoSaneamento:
         if self.bancada._git_cmd(ctx.base, ["worktree", "remove", "--force", str(wt_path)]).returncode != 0:
             shutil.rmtree(wt_path, ignore_errors=True)
             self.bancada._git_cmd(ctx.base, ["worktree", "prune"])
-        self.bancada._git_cmd(ctx.base, ["branch", "-D", ramo])
+        if ramo:
+            self.bancada._git_cmd(ctx.base, ["branch", "-D", ramo])
         ctx.resumo.removidas += 1
         extra = f" (sobras em {ramo_resgate})" if ramo_resgate else ""
-        ctx.resumo.acoes.append(f"{ctx.repo} {wt_path.name} ({ramo}): removida{extra}")
+        ctx.resumo.acoes.append(f"{ctx.repo} {wt_path.name} ({rotulo_ramo}): removida{extra}")
 
     def _sanear_uma_worktree(self, ctx: _ContextoRepo, wt_path: Path, ramo: str, vivos: set[str]) -> None:
         if not wt_path.exists():
@@ -214,20 +218,20 @@ class ServicoSaneamento:
         sujo = bool(self.bancada._git_cmd(wt_path, ["status", "--porcelain"]).stdout.strip())
         entregue = (
             bool(head)
-            and bool(ramo)
             and ramo not in ("main", "master")
             and self.bancada._git_cmd(ctx.base, ["merge-base", "--is-ancestor", head, ctx.ponta_main]).returncode == 0
         )
         if entregue:
             self._remover_worktree_entregue(ctx, wt_path, ramo, sujo=sujo)
-            if ctx.relatar:
+            if ctx.relatar and ramo:
                 vivos.add(ramo)
             return
         if ramo:
             vivos.add(ramo)
         atras = self.bancada._git_cmd(wt_path, ["rev-list", "--count", f"HEAD..{ctx.ponta_main}"]).stdout.strip() or "0"
         frente = self.bancada._git_cmd(wt_path, ["rev-list", "--count", f"{ctx.ponta_main}..HEAD"]).stdout.strip() or "0"
-        ctx.resumo.vivas.append(f"{ctx.repo} {wt_path.name} ({ramo}): viva (+{frente}/-{atras})")
+        rotulo_ramo = ramo or "HEAD destacado"
+        ctx.resumo.vivas.append(f"{ctx.repo} {wt_path.name} ({rotulo_ramo}): viva (+{frente}/-{atras})")
 
     def _sanear_worktrees(self, ctx: _ContextoRepo) -> set[str]:
         vivos: set[str] = set()
