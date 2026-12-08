@@ -19,7 +19,7 @@ from .guarda import RegistradorConexao, Resolvedor, UrlRecusada, buscar_url_guar
 from .prazo import CONEXAO_S, com_prazo
 
 Fetch = Callable[[str, dict], tuple[int, bytes]]
-CDX = "http://web.archive.org/cdx/search/cdx"
+CDX = "https://web.archive.org/cdx/search/cdx"
 SPN = "https://web.archive.org/save/"
 MAX_CAPTURAS = 20
 
@@ -127,7 +127,7 @@ def capturas(
 def url_captura(url: str, data: str) -> str:
     """URL de leitura da captura naquela data (o fluxo de `ler` lê daqui)."""
     ts = data.replace("-", "") + "000000"
-    return f"http://web.archive.org/web/{ts}id_/{url}"
+    return f"https://web.archive.org/web/{ts}id_/{url}"
 
 
 def salvar(url: str, *, fetch: Fetch | None = None) -> dict[str, Any]:

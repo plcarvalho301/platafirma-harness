@@ -371,7 +371,7 @@ def decodifica(corpo: bytes, content_type: str | None, *, html: bool) -> tuple[s
 
 def _decodifica_com(corpo: bytes, cod: str, por: str) -> tuple[str, dict[str, Any]]:
     texto = corpo.decode(cod, errors="replace")
-    return texto, {"decidido": cod, "por": por, "substituicoes": texto.count("")}
+    return texto, {"decidido": cod, "por": por, "substituicoes": texto.count("\ufffd")}
 
 
 def _recorte_bm25(md: str, foco: str, *, max_blocos: int = 24) -> str:
@@ -960,7 +960,7 @@ def _deriva_http(
         md = res.get("md") or ""
         if not caracteres_uteis(md):
             raise _SemDerivado("formato-sem-texto", unidades=res.get("unidades"))
-        enc = {"decidido": "utf-8", "por": "leitor-de-formatos", "substituicoes": md.count("")}
+        enc = {"decidido": "utf-8", "por": "leitor-de-formatos", "substituicoes": md.count("\ufffd")}
         return {"md": md, "vista": "formato", "encoding": enc, "html": "", "binario": False}
     if tipo in TIPOS_BINARIOS_PERMITIDOS:
         return {"md": None, "vista": "binario", "encoding": None, "html": "", "binario": True}

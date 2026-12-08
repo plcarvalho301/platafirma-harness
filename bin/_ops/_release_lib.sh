@@ -1724,21 +1724,11 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
 _reiniciar_coleta_pesquisa() {  # $1=repo $2=sha $3=atual
   local repo="$1" sha="${2:-}" atual="${3:-}"
   local precisa=0
-  if [ -z "$atual" ] || [ "$atual" = "$sha" ]; then
-    if [ -n "${PF_COLETA_OPS_CMD:-}" ] || [ -d "$PROD_RAIZ/$repo/$sha/pesquisa" ] || [ -d "$PROD_RAIZ/$repo/$sha/venvs/coleta" ]; then
-      precisa=1
-    fi
-  else
-    local esp
-    esp="$(espelho_de "$repo")"
-    if [ -d "$esp" ] && "$GIT" --git-dir="$esp" cat-file -e "$atual^{commit}" 2>/dev/null \
-      && "$GIT" --git-dir="$esp" cat-file -e "$sha^{commit}" 2>/dev/null; then
-      local diff_pesq=""
-      diff_pesq="$("$GIT" --git-dir="$esp" diff --name-only "$atual" "$sha" -- pesquisa venvs/coleta 2>/dev/null || true)"
-      [ -n "$diff_pesq" ] && precisa=1
-    else
-      precisa=1
-    fi
+  # O serviço pf-coleta-pesquisa carrega módulos de current/harness; se não
+  # reiniciar quando a árvore do harness troca, o expurgo remove a revisão
+  # antiga sob o processo vivo e leituras relativas a __file__ quebram (dt-1897).
+  if [ -n "${PF_COLETA_OPS_CMD:-}" ] || [ -d "$PROD_RAIZ/$repo/$sha/pesquisa" ] || [ -d "$PROD_RAIZ/$repo/$sha/venvs/coleta" ]; then
+    precisa=1
   fi
   [ "$precisa" -eq 1 ] || return 0
   if [ "${PF_RELEASE_COLETA_PESQUISA:-1}" = "0" ]; then
