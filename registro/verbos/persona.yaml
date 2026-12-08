@@ -70,6 +70,17 @@ operacoes:
       - "persona apelidos"
     exemplo: "persona apelidos"
 
+  - nome: listar
+    ato_catalogo: ler
+    escrita: false
+    resumo: lista as cadeiras publicadas da casa em texto ou JSON estruturado ({cadeiras: [{slug, rotulo, apelido}]})
+    uso:
+      - "persona listar [--json]"
+    flags:
+      - flag: "--json"
+        resumo: emite {cadeiras: [{slug, rotulo, apelido}]} ordenado de forma determinística por slug
+    exemplo: "persona listar --json"
+
 exemplos:
   - "persona ler engenharia --chapeu back-end"
   - "persona apelidos"

@@ -51,6 +51,12 @@ verbos:
       operacao), entregar (escrita, operacao)
   busca:
     sempre_carregada: true
+  canal:
+    modelo: false
+    descricao: >-
+      entrada única das telas da casa na porta da casa; confere se a vista de canal
+      declarou cada ato na lista fechada compilada na promoção e encaminha ao verbo
+      dono sob o login do sujeito autenticado pelo mesmo decisor de acesso das cadeiras
   casa: {}
   dev: {}
   expediente:

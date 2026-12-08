@@ -1,0 +1,112 @@
+verbo: canal
+resumo: entrada única das telas da casa na porta; confere os atos declarados pela vista de canal e encaminha ao verbo dono sob o login autenticado
+
+esquema_entrada:
+  plano: true
+  campos:
+    vista:
+      tipo: string
+      obrigatorio_em:
+        - despachar
+      descricao: slug da vista de canal cuja lista fechada compilada autoriza os atos pedidos
+    verbo:
+      tipo: string
+      opcional_em:
+        - despachar
+      descricao: slug do verbo dono chamado em pedido unitário
+    ato:
+      tipo: string
+      opcional_em:
+        - despachar
+      descricao: ato do verbo dono chamado em pedido unitário
+    args:
+      tipo: array
+      opcional_em:
+        - despachar
+      descricao: argumentos do ato em pedido unitário
+    stdin:
+      tipo: string
+      opcional_em:
+        - despachar
+      descricao: entrada padrão opcional em pedido unitário
+    lote:
+      tipo: array
+      opcional_em:
+        - despachar
+      descricao: lista de até 12 atos de leitura independentes ({verbo, ato, args}) executados em paralelo
+    turno:
+      tipo: string
+      opcional_em:
+        - despachar
+      descricao: identificador de turno enviado pela porta das telas
+    turno_texto:
+      tipo: string
+      opcional_em:
+        - despachar
+      descricao: fundamento obrigatório do dono em pedido unitário de escrita
+    turno_fonte:
+      tipo: string
+      obrigatorio_em:
+        - despachar
+      enum:
+        - face
+      descricao: fonte da chamada; canal aceita apenas face com client autorizado em PF_FACE_CLIENTS
+    timeout:
+      tipo: integer
+      opcional_em:
+        - despachar
+      descricao: tempo limite por ato em segundos
+
+operacoes:
+  - nome: despachar
+    ato_catalogo: despachar
+    escrita: false
+    exige_sessao: false
+    resumo: valida a vista de canal e encaminha ato unitário ou lote de leitura ao verbo dono pelo mesmo decisor de acesso das cadeiras
+    uso:
+      - "canal --vista <slug> --verbo <verbo> --ato <ato> [--args <a...>] [--turno-fonte face]"
+      - "canal --vista <slug> --lote <itens> [--turno-fonte face]"
+    flags:
+      - flag: "--vista <slug>"
+        resumo: slug da vista de canal compilada em projecoes/current/vistas-canal.json
+      - flag: "--verbo <slug>"
+        resumo: verbo dono em chamada unitária
+      - flag: "--ato <slug>"
+        resumo: ato do verbo dono em chamada unitária
+      - flag: "--lote <json>"
+        resumo: lote de até 12 atos exclusivamente de leitura
+      - flag: "--turno-fonte face"
+        resumo: marca obrigatória de chamada vinda de tela autenticada
+      - flag: "--turno-texto <txt>"
+        resumo: fundamento obrigatório do dono em chamada unitária de escrita
+    exemplo: "canal --vista lousa --verbo fila --ato ler --args lousa --cadeira engenharia --json"
+
+exemplos:
+  - "canal --vista lousa --verbo persona --ato listar --args --json"
+  - "canal --vista lousa --lote '[{\"verbo\":\"fila\",\"ato\":\"status\",\"args\":[\"--todas\",\"--json\"]}]'"
+
+codigos:
+  - codigo: ato-nao-declarado
+    classe_saida: bloqueio
+    regra: "2026.4820.r13"
+    diagnostico: "O ato {verbo} {ato} não está declarado na vista de canal {vista}."
+    cura: "Declare o ato na ficha vista-de-canal correspondente e recompile as projeções na promoção."
+    proximo: "busca listar vista-de-canal"
+  - codigo: vista-desconhecida
+    classe_saida: bloqueio
+    regra: "2026.4820.r13"
+    diagnostico: "A vista de canal {vista} não consta na projeção vigente de vistas de canal."
+    cura: "Confira o slug da vista de canal publicada na casa antes de repetir o pedido."
+    proximo: "busca listar vista-de-canal"
+  - codigo: escrita-em-lote-recusada
+    classe_saida: erro
+    regra: "2026.4820.r13"
+    diagnostico: "O ato de escrita {verbo} {ato} não é aceito dentro de um lote de canal."
+    cura: "Envie cada gravação de tela num pedido unitário com fundamento em turno_texto."
+    proximo: ""
+  - codigo: lote-excedido
+    classe_saida: erro
+    regra: "verbo:canal#o-que-trava"
+    diagnostico: "O lote de canal recebeu {recebido} itens e ultrapassou o teto de {teto}."
+    cura: "Divida a leitura da vista em lotes de até 12 itens."
+    proximo: ""

@@ -5,14 +5,14 @@ operacoes:
   - nome: status
     ato_catalogo: ler
     escrita: false
-    resumo: mostra a profundidade da caixa de entrada (novas, penduradas e janela de 7 dias)
+    resumo: mostra a profundidade da caixa de entrada (novas, penduradas e janela de 7 dias); em sessão de face (PF_SUJEITO sem PF_CADEIRA) aceita <persona> ou --todas
     uso:
       - "fila status [<persona>] [--todas] [--json] [--eu <cadeira>] [--sessao-id <id>]"
     flags:
       - flag: "--todas"
         resumo: mostra o resumo de todas as caixas de cadeira
       - flag: "--json"
-        resumo: emite a contagem estruturada em JSON
+        resumo: emite lista JSON de {persona, pendentes, penduradas, total_historico, estado, idade_mais_antiga_seg, ultima_leitura_seg}
       - flag: "--eu <cadeira>"
         resumo: identifica a cadeira chamadora quando fora da porta
       - flag: "--sessao-id <id>"
@@ -70,7 +70,7 @@ operacoes:
           - flag: "--cadeira <slug>"
             resumo: lousa da cadeira (padrão PF_CADEIRA; aceita --eu)
           - flag: "--json"
-            resumo: emite itens com versão, tokens e afirmações em JSON
+            resumo: emite itens com corpo, blocos estruturados (titulo, paragrafo, lista, tabela, codigo, citacao, separador), versão, tokens e afirmações em JSON
         exemplo: "fila ler lousa"
       - nome: rascunho
         resumo: lê rascunho de trabalho no Valkey da cadeira com recorte opcional de linhas
@@ -107,7 +107,7 @@ operacoes:
           - flag: "--cadeira <slug>"
             resumo: lousa da cadeira (padrão PF_CADEIRA; aceita --eu)
           - flag: "--json"
-            resumo: emite a lista estruturada em JSON
+            resumo: emite lista JSON de itens com corpo, blocos estruturados, versão, tokens e afirmações
         exemplo: "fila listar lousa"
       - nome: rascunho
         resumo: lista rascunhos saneados por trabalho ou todos os abertos

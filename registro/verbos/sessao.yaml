@@ -43,15 +43,15 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista sessões ativas, opcionalmente filtradas por cadeira
+    resumo: verbo dono do estado de sessão; lista sessões vivas no msg-mem, opcionalmente filtradas por cadeira
     uso:
       - "sessao listar [--cadeira <slug>] [--json]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: filtra sessões da cadeira informada
       - flag: "--json"
-        resumo: emite a listagem em JSON
-    exemplo: "sessao listar --cadeira engenharia"
+        resumo: emite {sessoes: [{sessao_id, cadeira, sujeito, superficie, chapeu, aberta_em, ttl_s, ...}], motivo}
+    exemplo: "sessao listar --cadeira engenharia --json"
 
   - nome: encerrar
     ato_catalogo: escrever

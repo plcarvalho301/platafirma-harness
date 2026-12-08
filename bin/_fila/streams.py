@@ -241,6 +241,31 @@ def resolve_eu(args) -> str:
     return canon if canon else eu
 
 
+def _resolver_identidade_status(args) -> str:
+    """Resolve identidade para `fila status`, liberando face (`PF_SUJEITO`) com alvo explícito."""
+    tem_cadeira = bool(
+        (
+            getattr(args, "eu", None)
+            or os.environ.get("PF_CADEIRA", "")
+            or os.environ.get("PLATAFIRMA_CADEIRA", "")
+        ).strip()
+    )
+    if tem_cadeira:
+        return resolve_eu(args)
+    if os.environ.get("PF_SUJEITO", "").strip():
+        if getattr(args, "todas", False) or getattr(args, "persona", None):
+            return LEITOR
+        msg = (
+            "fila status em sessão de face (PF_SUJEITO sem PF_CADEIRA) exige "
+            "<persona> ou --todas"
+        )
+        if _json_mode(args):
+            _falha_json(msg, 3)
+        sys.stderr.write(f"erro: {msg}\n")
+        sys.exit(3)
+    return resolve_eu(args)
+
+
 def so_leitura(eu: str, verbo: str, json_mode: bool = False):
     """LEITOR mede profundidade e nada mais. Ler consome (XACK) e enviar escreve —
     os dois movem estado, e leitura automatica nao move estado de ninguem."""
@@ -737,7 +762,7 @@ def cmd_status(rc, eu: str, args):
         personas = sorted(personas_validas() or set())
     elif args.persona:
         valida_persona(args.persona, json_mode=json_mode)
-        personas = [args.persona]
+        personas = [canoniza_persona(args.persona) or args.persona]
     elif eu:
         valida_persona(eu, json_mode=json_mode)
         personas = [eu]
@@ -2456,7 +2481,7 @@ def main():
             sys.exit(1)
         cmd_contestar(rc, args)
         return
-    eu = resolve_eu(args)
+    eu = _resolver_identidade_status(args) if args.verbo == "status" else resolve_eu(args)
     rc = r_conn()
     try:
         rc.ping()

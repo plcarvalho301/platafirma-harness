@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -330,10 +331,160 @@ def _formatar_bloco_afirmacoes(item: ItemDeTrabalho, *, com_historico: bool = Fa
     return linhas
 
 
+_RE_MD_TITULO = re.compile(r"^(#{1,6})\s+(.*)$")
+_RE_MD_BANNER = re.compile(r"^={3,}\s*(.*?)\s*={3,}$")
+_RE_MD_UL = re.compile(r"^[-*+]\s+(.*)$")
+_RE_MD_OL = re.compile(r"^\d+[.)]\s+(.*)$")
+_RE_MD_SEP_TABELA = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$")
+_SEPARADORES_MD = frozenset({"---", "***", "___"})
+
+
+def _celulas_tabela_md(linha: str) -> list[str]:
+    miolo = linha.strip().removeprefix("|")
+    if miolo.endswith("|") and not miolo.endswith("\\|"):
+        miolo = miolo[:-1]
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", miolo)]
+
+
+@dataclass
+class _EstadoBlocosMd:
+    blocos: list[dict[str, object]]
+    paragrafo: list[str]
+    citacao: list[str]
+    lista_ordenada: bool | None = None
+    lista_itens: list[str] | None = None
+
+    def fechar_paragrafo(self) -> None:
+        if self.paragrafo:
+            self.blocos.append({"tipo": "paragrafo", "texto": " ".join(self.paragrafo)})
+            self.paragrafo.clear()
+
+    def fechar_citacao(self) -> None:
+        if self.citacao:
+            self.blocos.append({"tipo": "citacao", "texto": " ".join(self.citacao)})
+            self.citacao.clear()
+
+    def fechar_lista(self) -> None:
+        if self.lista_itens:
+            self.blocos.append(
+                {
+                    "tipo": "lista",
+                    "ordenada": bool(self.lista_ordenada),
+                    "itens": list(self.lista_itens),
+                }
+            )
+        self.lista_ordenada = None
+        self.lista_itens = None
+
+    def fechar_tudo(self) -> None:
+        self.fechar_paragrafo()
+        self.fechar_citacao()
+        self.fechar_lista()
+
+
+def _consumir_bloco_codigo(linhas: list[str], idx: int, abertura: str) -> tuple[dict[str, object], int]:
+    linguagem = abertura[3:].strip()
+    codigo_linhas: list[str] = []
+    while idx < len(linhas) and not linhas[idx].strip().startswith("```"):
+        codigo_linhas.append(linhas[idx])
+        idx += 1
+    if idx < len(linhas):
+        idx += 1
+    return {"tipo": "codigo", "linguagem": linguagem, "texto": "\n".join(codigo_linhas)}, idx
+
+
+def _consumir_tabela(linhas: list[str], idx: int, linha_cab: str) -> tuple[dict[str, object], int]:
+    cabecalho = _celulas_tabela_md(linha_cab)
+    n_cols = len(cabecalho)
+    idx += 1  # salta separador | --- |
+    linhas_corpo: list[list[str]] = []
+    while idx < len(linhas) and linhas[idx].strip().startswith("|"):
+        celulas = _celulas_tabela_md(linhas[idx])
+        linhas_corpo.append((celulas + [""] * n_cols)[:n_cols])
+        idx += 1
+    return {"tipo": "tabela", "cabecalho": cabecalho, "linhas": linhas_corpo}, idx
+
+
+def _tentar_titulo_ou_separador(crua: str) -> dict[str, object] | None:
+    if crua in _SEPARADORES_MD:
+        return {"tipo": "separador"}
+    match_banner = _RE_MD_BANNER.match(crua)
+    if match_banner:
+        return {"tipo": "titulo", "nivel": 3, "texto": match_banner.group(1).strip()}
+    match_h = _RE_MD_TITULO.match(crua)
+    if match_h:
+        return {"tipo": "titulo", "nivel": len(match_h.group(1)), "texto": match_h.group(2).strip()}
+    return None
+
+
+def _acumular_linha_fluxo(est: _EstadoBlocosMd, bruta: str, crua: str) -> None:
+    if crua.startswith(">"):
+        est.fechar_paragrafo()
+        est.fechar_lista()
+        est.citacao.append(crua.lstrip(">").strip())
+        return
+    match_ul = _RE_MD_UL.match(crua)
+    match_ol = None if match_ul else _RE_MD_OL.match(crua)
+    match_item = match_ul or match_ol
+    if match_item:
+        ordenada = match_ol is not None
+        est.fechar_paragrafo()
+        est.fechar_citacao()
+        if est.lista_itens is not None and est.lista_ordenada != ordenada:
+            est.fechar_lista()
+        if est.lista_itens is None:
+            est.lista_ordenada = ordenada
+            est.lista_itens = []
+        est.lista_itens.append(match_item.group(1).strip())
+        return
+    if est.lista_itens and bruta[:1] in (" ", "\t"):
+        est.lista_itens[-1] += " " + crua
+        return
+    est.fechar_lista()
+    est.fechar_citacao()
+    est.paragrafo.append(crua)
+
+
+def _projetar_blocos_markdown(texto: str) -> list[dict[str, object]]:
+    """Converte Markdown cru em blocos estruturados de dados puros, sem HTML embutido."""
+    if not texto or not texto.strip():
+        return []
+    linhas = str(texto).replace("\r\n", "\n").split("\n")
+    est = _EstadoBlocosMd(blocos=[], paragrafo=[], citacao=[])
+    idx = 0
+    while idx < len(linhas):
+        bruta = linhas[idx].rstrip()
+        crua = bruta.strip()
+        idx += 1
+        if crua.startswith("```"):
+            est.fechar_tudo()
+            bloco_cod, idx = _consumir_bloco_codigo(linhas, idx, crua)
+            est.blocos.append(bloco_cod)
+            continue
+        if not crua:
+            est.fechar_paragrafo()
+            est.fechar_citacao()
+            continue
+        bloco_direto = _tentar_titulo_ou_separador(crua)
+        if bloco_direto is not None:
+            est.fechar_tudo()
+            est.blocos.append(bloco_direto)
+            continue
+        if crua.startswith("|") and idx < len(linhas) and _RE_MD_SEP_TABELA.match(linhas[idx].strip()):
+            est.fechar_tudo()
+            bloco_tab, idx = _consumir_tabela(linhas, idx, crua)
+            est.blocos.append(bloco_tab)
+            continue
+        _acumular_linha_fluxo(est, bruta, crua)
+    est.fechar_tudo()
+    return est.blocos
+
+
 def _item_para_json(item: ItemDeTrabalho, *, com_historico: bool = False) -> dict[str, object]:
     corpo_tokens = medir_tokens(item.corpo).tokens
     vigentes = afirmacoes_vigentes(item.afirmacoes)
     dado: dict[str, object] = item.como_dict()
+    dado["blocos"] = _projetar_blocos_markdown(item.corpo)
     dado["corpo_tokens"] = corpo_tokens
     dado["teto_corpo_tokens"] = TETO_CORPO_TOKENS
     dado["teto_corpo"] = TETO_CORPO_TOKENS

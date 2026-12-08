@@ -4,8 +4,8 @@
 # dono: produto
 # papel: especialista
 # classe: B
-# use para: ler a persona com as posturas em vigor; invocar uma postura pelo nome, «cético e visionário»; voltar ao perfil, «volta»; registrar a entrada e a saída de um cenário; devolver a cultura da casa nova; devolver os apelidos das personas
-# atos: ler (leitura, expediente), trocar (escrita, expediente), voltar (escrita, expediente), cenario (escrita, expediente), cultura (leitura, expediente), apelidos (leitura, expediente)
+# use para: ler a persona com as posturas em vigor; invocar uma postura pelo nome, «cético e visionário»; voltar ao perfil, «volta»; registrar a entrada e a saída de um cenário; devolver a cultura da casa nova; devolver os apelidos ou listar as cadeiras das personas
+# atos: ler (leitura, expediente), trocar (escrita, expediente), voltar (escrita, expediente), cenario (escrita, expediente), cultura (leitura, expediente), apelidos (leitura, expediente), listar (leitura, expediente)
 # forma: texto
 # escreve: a lousa da sessão na memória de trabalho (lousa:{sessao_id}:postura e cenario) e o evento de cada troca no log da porta
 # consome: a árvore da casa nova (as fichas de comportamento e a lista dos eixos), o banco da ontologia da casa (casa-db; ligação postura-preferencial), a memória de trabalho, tarefas (incidente)
@@ -27,7 +27,7 @@ from ajuda.servir import (
 from cliente_io.porta_cli import chamar_postura_cli
 
 PARTES = ("tudo", "persona", "chapeu", "posturas", "cenarios", "cenario")
-ATOS_PERSONA = ("ler", "trocar", "voltar", "cenario", "cultura", "apelidos")
+ATOS_PERSONA = ("ler", "trocar", "voltar", "cenario", "cultura", "apelidos", "listar")
 FLAGS_COM_VALOR: dict[str, set[str]] = {
     "ler": {"--chapeu", "--parte", "--chave"},
     "trocar": {"--chapeu"},
@@ -35,6 +35,7 @@ FLAGS_COM_VALOR: dict[str, set[str]] = {
     "cenario": {"--chapeu"},
     "cultura": {"--chapeu"},
     "apelidos": {"--chapeu"},
+    "listar": set(),
 }
 FLAGS_SEM_VALOR: dict[str, set[str]] = {
     "ler": {"--json"},
@@ -43,6 +44,7 @@ FLAGS_SEM_VALOR: dict[str, set[str]] = {
     "cenario": {"--sai"},
     "cultura": set(),
     "apelidos": set(),
+    "listar": {"--json"},
 }
 
 
@@ -90,7 +92,7 @@ def _extrair_posicionais_validos(ato: str, resto: list[str]) -> tuple[list[str],
 
 
 def _validar_posicionais_persona(ato: str, pos: list[str]) -> int | None:
-    if ato in ("cultura", "apelidos") and pos:
+    if ato in ("cultura", "apelidos", "listar") and pos:
         return recusar_uso("persona", ato, DetalheRecusaUso(recebido=" ".join(pos), regra=f"persona {ato} não aceita argumentos"))
     if ato == "cenario" and len(pos) != 1:
         return recusar_uso("persona", "cenario", DetalheRecusaUso(recebido=" ".join(pos) or None, regra="persona cenario exige <slug>"))

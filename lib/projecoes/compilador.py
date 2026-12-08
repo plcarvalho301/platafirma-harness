@@ -69,6 +69,7 @@ _CLASSES_COMPOSTAS = (
     "cadeirinha",
     "persona",
     "modelo",
+    "vista-de-canal",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -1164,6 +1165,7 @@ def _compilar_artefatos_compostos(
     extras.update(_compilar_delegacoes_composto(ctx, por_classe))
     extras.update(_compilar_desfechos_composto(ctx, por_classe))
     extras.update(_compilar_porta_composto(ctx, por_classe))
+    extras.update(_compilar_vistas_canal_composto(ctx, por_classe))
     return extras
 
 
@@ -1238,10 +1240,15 @@ def _compilar_desfechos_composto(
         else None
     )
     retrato_ant = _ler_desfechos_anterior(ctx.base_projecoes)
+    verbos_desfechos = (
+        VERBOS_COM_GATILHO | frozenset({"canal"})
+        if (ctx.arvore_harness / "registro" / "verbos" / "canal.yaml").is_file()
+        else VERBOS_COM_GATILHO
+    )
     try:
         conteudo = compilar_desfechos(
             ctx.arvore_harness,
-            verbos_compilados=VERBOS_COM_GATILHO,
+            verbos_compilados=verbos_desfechos,
             paradas_validas=paradas_validas,
             retrato_anterior=retrato_ant,
         )
@@ -1316,6 +1323,45 @@ def _compilar_porta_composto(
             "arquivo": "porta.json",
             "ficha": ["classe:gatilho"],
             "digest": proc_porta["digest"],
+        }
+    }
+
+
+def _compilar_vistas_canal_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    if not (ctx.arvore_harness / "registro" / "porta.yaml").is_file():
+        return {}
+    from .vistas_canal import ErroCompilacaoVistasCanal, compilar_vistas_canal
+
+    try:
+        conteudo = compilar_vistas_canal(
+            por_classe.get("vista-de-canal", ()),
+            arvore_harness=ctx.arvore_harness,
+        )
+    except ErroCompilacaoVistasCanal as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+
+    fichas_proc = ["classe:vista-de-canal"]
+    proc = _construir_procedencia(
+        fichas=fichas_proc,
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo,
+    )
+    payload = {
+        "versao_formato": VERSAO_FORMATO,
+        "procedencia": proc,
+        **conteudo,
+    }
+    _gravar_json_canonico(ctx.estagio / "vistas-canal.json", payload)
+    return {
+        "vistas_canal": {
+            "arquivo": "vistas-canal.json",
+            "ficha": fichas_proc,
+            "digest": proc["digest"],
         }
     }
 
