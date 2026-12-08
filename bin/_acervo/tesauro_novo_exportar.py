@@ -30,6 +30,8 @@ _RE_PROIBIDO_ARQ = re.compile(r'[/\\:*?"<>|]+')
 _RE_ESPACOS = re.compile(r"\s+")
 _RE_NOTA_LEGADA = re.compile(r"^c[0-9]{5,}-.+\.md$")
 _RE_CABECALHO_CODIGO = re.compile(r'^codigo:\s*"c[0-9]{5,}"\s*$')
+_RE_WIKILINK = re.compile(r"\[\[([^\]|\\#]+?)(?:(\\?\|)([^\]]*))?\]\]")
+_RE_CODIGO = re.compile(r"c[0-9]{5,}")
 _SEQ_LEGADO_ONTOLOGIA = ("ontologia", "acervo")
 _SEQ_LEGADO_RAG = ("rag", "docs", "ontologia")
 
@@ -169,6 +171,30 @@ def _wikilink(codigo: str, mapa_stem: Mapping[str, str], mapa_nome: Mapping[str,
     return f"[[{stem}]]" if stem == nome else f"[[{stem}|{nome}]]"
 
 
+def _resolver_links_do_verbete(
+    texto: str,
+    mapa_stem: Mapping[str, str],
+    mapa_nome: Mapping[str, str],
+) -> str:
+    """Aponta o link do verbete (código ou nome) à nota do conceito; alvo fora do export vira só o rótulo."""
+    stem_por_nome = {nome.casefold(): mapa_stem[cod] for cod, nome in mapa_nome.items() if cod in mapa_stem}
+
+    def _trocar(m: re.Match[str]) -> str:
+        alvo, sep, rotulo = m.group(1).strip(), m.group(2) or "|", m.group(3)
+        if _RE_CODIGO.fullmatch(alvo):
+            stem = mapa_stem.get(alvo)
+            padrao = mapa_nome.get(alvo, stem or alvo)
+        else:
+            stem = stem_por_nome.get(alvo.casefold())
+            padrao = alvo
+        rot = rotulo if rotulo else padrao
+        if stem is None:
+            return rot
+        return f"[[{stem}]]" if rot == stem else f"[[{stem}{sep}{rot}]]"
+
+    return _RE_WIKILINK.sub(_trocar, texto)
+
+
 def _renderizar_frontmatter(doc: Mapping[str, Any]) -> list[str]:
     ficha = doc.get("ficha") or {}
     nomes = doc.get("nomes") or []
@@ -270,12 +296,12 @@ def _renderizar_nota_conceito(
     verbete = doc.get("verbete") or {}
     abertura = (verbete.get("abertura") or "").strip()
     if abertura:
-        linhas.extend(["", abertura])
+        linhas.extend(["", _resolver_links_do_verbete(abertura, mapa_stem, mapa_nome)])
     for sec in verbete.get("secoes") or []:
         titulo = (sec.get("titulo") or "").strip()
         corpo = (sec.get("corpo") or "").strip()
         if titulo and corpo:
-            linhas.extend(["", f"## {titulo}", "", corpo])
+            linhas.extend(["", f"## {titulo}", "", _resolver_links_do_verbete(corpo, mapa_stem, mapa_nome)])
     linhas.extend(_renderizar_relacoes(doc, mapa_stem, mapa_nome))
     linhas.extend(_renderizar_lastro_e_garantias(doc))
     return "\n".join(linhas).rstrip() + "\n"
