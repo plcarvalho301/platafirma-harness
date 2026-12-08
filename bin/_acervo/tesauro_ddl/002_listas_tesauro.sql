@@ -92,6 +92,9 @@ INSERT INTO tesauro.familia (chave, pergunta, definicao) VALUES
     ('tecnologia',
      'Quem pratica usa ou segue isto para fazer o trabalho?',
      'Conceito que nomeia instrumento, linguagem, plataforma, protocolo ou artefato técnico usado na execução do trabalho.'),
+    ('padrao',
+     'Isto é um padrão de indústria, norma ou padrão de jurisprudência?',
+     'Conceito que nomeia norma técnica instituída, guia de referência formal ou padrão consolidado em jurisprudência.'),
     ('principio',
      'Isto orienta o que preferir quando se decide, sem dizer o passo?',
      'Conceito que orienta escolhas e se cumpre em graus conforme o peso do caso, sem prescrever sequência de passos.'),
@@ -225,13 +228,7 @@ INSERT INTO tesauro.tipo_lastro (chave, o_que_registra, definicao) VALUES
      'A obra propõe originalmente o termo, o modelo ou a distinção que funda o conceito.'),
     ('contesta',
      'A obra critica, limita ou refuta o conceito.',
-     'A obra apresenta crítica, contraexemplo ou contestação relevante ao conceito ou a sua aplicabilidade.'),
-    ('padroniza',
-     'A obra fixa como o conceito se cumpre, com conformidade verificável por adesão.',
-     'Norma técnica, especificação ou guia que estabelece requisitos do conceito; quem adere pode estar conforme ou não conforme.'),
-    ('institui',
-     'A obra cria o conceito ou fixa seu sentido com força obrigatória.',
-     'Lei, ato normativo ou decisão de tribunal que institui o conceito ou o regime em que ele vale, obrigando sem depender de adesão.')
+     'A obra apresenta crítica, contraexemplo ou contestação relevante ao conceito ou a sua aplicabilidade.')
 ON CONFLICT (chave) DO UPDATE
 SET o_que_registra = EXCLUDED.o_que_registra,
     definicao = EXCLUDED.definicao;
