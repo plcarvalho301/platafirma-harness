@@ -52,6 +52,9 @@
         "por_arvore"
       ]
     },
+    "fecho": {
+      "$ref": "#/$defs/chamada_fecho"
+    },
     "instrucoes": {
       "type": "array",
       "minItems": 1,
@@ -220,6 +223,40 @@
         }
       }
     },
+    "chamada_fecho": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verbo",
+        "ato",
+        "substrato",
+        "args"
+      ],
+      "properties": {
+        "verbo": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "ato": {
+          "type": "string",
+          "minLength": 1
+        },
+        "substrato": {
+          "$ref": "#/$defs/substrato"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tempo_maximo": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      }
+    },
     "executor_manual": {
       "type": "object",
       "additionalProperties": false,
@@ -363,6 +400,9 @@
               "$ref": "#/$defs/chamada_volta"
             }
           ]
+        },
+        "fecho": {
+          "$ref": "#/$defs/chamada_fecho"
         },
         "executor": {
           "$ref": "#/$defs/executor_manual"

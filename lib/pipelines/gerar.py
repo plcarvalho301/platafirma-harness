@@ -83,6 +83,19 @@ _GRAFIA_ANTIGA_VEREDITO: dict[str, str] = {
     "nao_sei_na_catraca": "nao-sei-na-catraca",
 }
 _RE_PLACEHOLDER = re.compile(r"\{([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)?)\}")
+_OPERADORES_SHELL_SOLTOS = frozenset({"|", "||", "&&", ";", ">", ">>", "<", "2>&1", ">&2"})
+_RE_OPERADOR_SHELL_COLADO = re.compile(r"(?:^|\S)(?:\d*>>?\S|\d*<&\d+|\d*>&\d+|&&|\|\|)|\S;\S")
+_RE_CARACTERE_SHELL = re.compile(r"(?:\$\(|`|\n|\r|[|;&<>])")
+_PADROES_ARGV_SEGREDO = re.compile(
+    r"(?:^|--)(?:token|password|senha|secret|api-key)(?:=|$)|^Bearer\s+",
+    re.IGNORECASE,
+)
+_PADROES_VALOR_SEGREDO = re.compile(
+    r"(?:^|\s)(?:Bearer\s+\S+|pfdel\.\S+|pfdel_\S+|ya29\.\S+|1//\S+|"
+    r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sk-ant-\S+)",
+    re.IGNORECASE,
+)
+_RE_ENV_SEGREDO = re.compile(r"^(?:AUTHORIZATION|BEARER|[A-Z0-9_]*(?:_TOKEN|_SECRET|_PASSWORD|_SENHA|_KEY|_CREDENTIAL))=", re.IGNORECASE)
 _CHECAR_TIPO_JSON: dict[str, Callable[[Any], bool]] = {
     "object": lambda x: isinstance(x, dict),
     "array": lambda x: isinstance(x, list),
@@ -200,8 +213,11 @@ def _validar_escalar_no(
             erros.append(ErroCompilacaoItem(ctx.slug, onde, f"minLength:{sub['minLength']}", f"texto muito curto: {instancia!r}"))
         if "pattern" in sub and re.fullmatch(str(sub["pattern"]), instancia) is None:
             erros.append(ErroCompilacaoItem(ctx.slug, onde, f"pattern:{sub['pattern']}", f"valor {instancia!r} fora do padrão"))
-    elif tipo == "integer" and "minimum" in sub and instancia < int(sub["minimum"]):
-        erros.append(ErroCompilacaoItem(ctx.slug, onde, f"minimum:{sub['minimum']}", f"inteiro {instancia} < {sub['minimum']}"))
+    elif tipo == "integer":
+        if "minimum" in sub and instancia < int(sub["minimum"]):
+            erros.append(ErroCompilacaoItem(ctx.slug, onde, f"minimum:{sub['minimum']}", f"inteiro {instancia} < {sub['minimum']}"))
+        if "maximum" in sub and instancia > int(sub["maximum"]):
+            erros.append(ErroCompilacaoItem(ctx.slug, onde, f"maximum:{sub['maximum']}", f"inteiro {instancia} > {sub['maximum']}"))
     return erros
 
 
@@ -438,9 +454,76 @@ def _validar_instrucao_semantica(
         erros.extend(
             _validar_placeholders_tokens(slug, list(volta["args"]), parametros_validos, saidas_anteriores, f"{onde_inst}/volta/args")
         )
+    fecho = inst.get("fecho")
+    if isinstance(fecho, Mapping):
+        erros.extend(_validar_fecho_semantica(slug, fecho, f"{onde_inst}/fecho", parametros_validos))
     saidas_para_guarda = {**saidas_anteriores, id_inst: saidas_inst}
     erros.extend(_validar_guardas_semantica(slug, inst, parametros_validos, saidas_para_guarda))
     return erros, saidas_inst
+
+
+def _token_fecho_com_operador_shell(tok: str) -> bool:
+    if tok in _OPERADORES_SHELL_SOLTOS:
+        return True
+    return bool(_RE_OPERADOR_SHELL_COLADO.search(tok) or _RE_CARACTERE_SHELL.search(tok))
+
+
+def _token_fecho_com_segredo(tok: str) -> bool:
+    return bool(
+        _PADROES_ARGV_SEGREDO.search(tok)
+        or _PADROES_VALOR_SEGREDO.search(tok)
+        or _RE_ENV_SEGREDO.search(tok)
+    )
+
+
+def _validar_tokens_fecho(
+    slug: str,
+    tokens: list[Any],
+    parametros_validos: frozenset[str],
+    onde_campo: str,
+) -> list[ErroCompilacaoItem]:
+    erros: list[ErroCompilacaoItem] = []
+    for tok in tokens:
+        if not isinstance(tok, str):
+            continue
+        if _token_fecho_com_segredo(tok):
+            erros.append(ErroCompilacaoItem(slug, onde_campo, "fecho-sem-segredo", "token com segredo proibido em fecho"))
+        if _token_fecho_com_operador_shell(tok):
+            erros.append(ErroCompilacaoItem(slug, onde_campo, "fecho-sem-operador-shell", f"operador de shell proibido em fecho: {tok!r}"))
+        for m in _RE_PLACEHOLDER.finditer(tok):
+            nome = m.group(1)
+            if "." in nome:
+                erros.append(
+                    ErroCompilacaoItem(
+                        slug,
+                        onde_campo,
+                        "fecho-sem-placeholder-saida",
+                        f"placeholder de saída '{{{nome}}}' não permitido em fecho",
+                    )
+                )
+            elif nome not in parametros_validos:
+                erros.append(
+                    ErroCompilacaoItem(
+                        slug,
+                        onde_campo,
+                        "parametro-declarado",
+                        f"parâmetro '{nome}' não declarado em parametros",
+                    )
+                )
+    return erros
+
+
+def _validar_fecho_semantica(
+    slug: str,
+    fecho: Mapping[str, Any],
+    onde_fecho: str,
+    parametros_validos: frozenset[str],
+) -> list[ErroCompilacaoItem]:
+    erros = _validar_tokens_fecho(slug, [fecho.get("substrato")], parametros_validos, f"{onde_fecho}/substrato")
+    args_fecho = fecho.get("args")
+    if isinstance(args_fecho, list):
+        erros.extend(_validar_tokens_fecho(slug, args_fecho, parametros_validos, f"{onde_fecho}/args"))
+    return erros
 
 
 def _validar_paciencia_e_grafia_guardas(slug: str, inst: Mapping[str, Any]) -> list[ErroCompilacaoItem]:
@@ -487,6 +570,9 @@ def _validar_semantica_pipeline(slug: str, dados: Mapping[str, Any]) -> list[Err
     parametros_validos = frozenset(
         p["nome"] for p in (dados.get("parametros") or ()) if isinstance(p, Mapping) and isinstance(p.get("nome"), str)
     )
+    fecho_raiz = dados.get("fecho")
+    if isinstance(fecho_raiz, Mapping):
+        erros.extend(_validar_fecho_semantica(slug, fecho_raiz, "fecho", parametros_validos))
     saidas_anteriores: dict[str, frozenset[str]] = {}
     for inst in dados.get("instrucoes") or ():
         if not isinstance(inst, Mapping):
@@ -519,6 +605,23 @@ def _validar_guardas_verbos(
     return erros
 
 
+def _validar_fecho_verbo(
+    slug: str,
+    fecho: Mapping[str, Any],
+    onde_fecho: str,
+    verbos: Mapping[str, frozenset[str]],
+) -> list[ErroCompilacaoItem]:
+    verbo = str(fecho.get("verbo") or "")
+    ato = str(fecho.get("ato") or "")
+    if verbo in VERBOS_SUBSTRATO_EXTERNO:
+        return [ErroCompilacaoItem(slug, onde_fecho, "substrato-externo-vedado", f"verbo externo '{verbo}' vedado em fecho")]
+    if verbo not in verbos:
+        return [ErroCompilacaoItem(slug, onde_fecho, "verbo-registrado", f"verbo '{verbo}' ausente em registro/porta.yaml")]
+    if ato not in verbos[verbo]:
+        return [ErroCompilacaoItem(slug, onde_fecho, "ato-declarado-no-verbo", f"ato '{ato}' não declarado no verbo '{verbo}'")]
+    return []
+
+
 def _validar_registro_verbos(
     slug: str,
     dados: Mapping[str, Any],
@@ -530,6 +633,10 @@ def _validar_registro_verbos(
         erros.append(ErroCompilacaoItem(slug, "entra_por", "verbo-registrado", f"verbo '{entra_por}' ausente em registro/porta.yaml"))
     elif "despachar" not in verbos[entra_por]:
         erros.append(ErroCompilacaoItem(slug, "entra_por", "verbo-declara-despachar", f"verbo '{entra_por}' não declara o ato 'despachar'"))
+
+    fecho_raiz = dados.get("fecho")
+    if isinstance(fecho_raiz, Mapping):
+        erros.extend(_validar_fecho_verbo(slug, fecho_raiz, "fecho", verbos))
 
     for inst in dados.get("instrucoes") or ():
         if not isinstance(inst, Mapping):
@@ -544,6 +651,9 @@ def _validar_registro_verbos(
         elif ato not in verbos[verbo]:
             erros.append(ErroCompilacaoItem(slug, onde_inst, "ato-declarado-no-verbo", f"ato '{ato}' não declarado no verbo '{verbo}'"))
         erros.extend(_validar_guardas_verbos(slug, inst, onde_inst, verbos))
+        fecho_inst = inst.get("fecho")
+        if isinstance(fecho_inst, Mapping):
+            erros.extend(_validar_fecho_verbo(slug, fecho_inst, f"{onde_inst}/fecho", verbos))
     return erros
 
 
