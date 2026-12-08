@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banco de Dados Mestre: fluxo de implantação em duas zonas, com fronteira por arquivo</title>
+<style>
+/* Tokens copiados de platafirma-ui/src/tokens.css (b36ac14). Nenhuma cor fora deste bloco. */
+:root {
+  --platafirma-family-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --platafirma-weight-medium: 500;
+  --platafirma-weight-semibold: 600;
+  --platafirma-weight-heading: 650;
+  --platafirma-weight-bold: 700;
+  --platafirma-size-250: 0.875rem;
+  --platafirma-size-350: 1rem;
+  --platafirma-size-400: 1.1875rem;
+  --platafirma-size-475: 1.4375rem;
+  --platafirma-leading-tight: 1.22;
+  --platafirma-leading-snug: 1.4;
+  --platafirma-tracking-tight: -0.01em;
+  --platafirma-space-1: 4px;
+  --platafirma-space-2: 8px;
+  --platafirma-space-3: 12px;
+  --platafirma-space-4: 16px;
+  --platafirma-space-5: 24px;
+  --platafirma-space-6: 32px;
+  --platafirma-space-7: 48px;
+  --platafirma-radius-md: 6px;
+  --platafirma-radius-12: 12px;
+  --platafirma-line-strong: 1.5px;
+
+  --platafirma-ink-950: #111827;
+  --platafirma-ink-700: #334155;
+  --platafirma-ink-500: #556172;
+  --platafirma-page-light: #edf0f5;
+  --platafirma-sunken-light: #e7ecf3;
+  --platafirma-gray-500: #5c6875;
+  --platafirma-white: #ffffff;
+  --platafirma-dark-page: #07080b;
+  --platafirma-dark-sunken: #22272f;
+  --platafirma-dark-surface: #2b333d;
+  --platafirma-dark-fg: #eef0f3;
+  --platafirma-dark-fg-body: #ced3d9;
+  --platafirma-dark-fg-muted: #a7adb5;
+  --platafirma-dark-border-strong: #66707d;
+
+  --platafirma-violet-zone: #f6f2fc;
+  --platafirma-violet-bd: #d3c7ec;
+  --platafirma-violet-ink: #4a2f86;
+  --platafirma-magenta-zone: #fcf2f8;
+  --platafirma-magenta-bd: #ebc9de;
+  --platafirma-magenta-ink: #7a2e63;
+  --platafirma-azure-zone: #eef4fd;
+  --platafirma-azure-bd: #bfd3ef;
+  --platafirma-azure-ink: #12386e;
+  --platafirma-teal-zone: #ecf8f6;
+  --platafirma-teal-bd: #a9dcd4;
+  --platafirma-teal-ink: #0b4f48;
+  --platafirma-slate-bd: #c4cfdc;
+  --platafirma-slate-ink: #2b3a4d;
+  --platafirma-dark-violet-zone: #232030;
+  --platafirma-dark-violet-bd: #574d7b;
+  --platafirma-dark-violet-ink: #d2c7ff;
+  --platafirma-dark-magenta-zone: #2d1d27;
+  --platafirma-dark-magenta-bd: #714462;
+  --platafirma-dark-magenta-ink: #f8bce2;
+  --platafirma-dark-azure-zone: #1a2331;
+  --platafirma-dark-azure-bd: #3a567f;
+  --platafirma-dark-azure-ink: #afd3ff;
+  --platafirma-dark-teal-zone: #152826;
+  --platafirma-dark-teal-bd: #23655d;
+  --platafirma-dark-teal-ink: #8fe0d4;
+  --platafirma-dark-slate-bd: #4d5a6b;
+  --platafirma-dark-slate-ink: #c9d6e6;
+
+  color-scheme: light dark;
+  --platafirma-font-ui: var(--platafirma-family-sans);
+  --platafirma-text-view: var(--platafirma-size-475);
+  --platafirma-fg-default: light-dark(var(--platafirma-ink-950), var(--platafirma-dark-fg));
+  --platafirma-fg-body: light-dark(var(--platafirma-ink-700), var(--platafirma-dark-fg-body));
+  --platafirma-fg-muted: light-dark(var(--platafirma-ink-500), var(--platafirma-dark-fg-muted));
+  --platafirma-bg-page: light-dark(var(--platafirma-page-light), var(--platafirma-dark-page));
+  --platafirma-bg-sunken: light-dark(var(--platafirma-sunken-light), var(--platafirma-dark-sunken));
+  --platafirma-bg-surface: light-dark(var(--platafirma-white), var(--platafirma-dark-surface));
+  --platafirma-border-strong: light-dark(var(--platafirma-gray-500), var(--platafirma-dark-border-strong));
+  --platafirma-diagram-stroke: light-dark(var(--platafirma-ink-950), var(--platafirma-dark-fg-body));
+  --platafirma-diagram-label-weight: var(--platafirma-weight-semibold);
+  --platafirma-diagram-body-weight: var(--platafirma-weight-medium);
+  --platafirma-diagram-label-size: var(--platafirma-size-350);
+  --platafirma-diagram-annotation-size: var(--platafirma-size-250);
+  --platafirma-diagram-border-width: var(--platafirma-line-strong);
+
+  --platafirma-family-1-zone: light-dark(var(--platafirma-violet-zone), var(--platafirma-dark-violet-zone));
+  --platafirma-family-1-bd: light-dark(var(--platafirma-violet-bd), var(--platafirma-dark-violet-bd));
+  --platafirma-family-1-fg: light-dark(var(--platafirma-violet-ink), var(--platafirma-dark-violet-ink));
+  --platafirma-family-2-zone: light-dark(var(--platafirma-magenta-zone), var(--platafirma-dark-magenta-zone));
+  --platafirma-family-2-bd: light-dark(var(--platafirma-magenta-bd), var(--platafirma-dark-magenta-bd));
+  --platafirma-family-2-fg: light-dark(var(--platafirma-magenta-ink), var(--platafirma-dark-magenta-ink));
+  --platafirma-family-3-zone: light-dark(var(--platafirma-azure-zone), var(--platafirma-dark-azure-zone));
+  --platafirma-family-3-bd: light-dark(var(--platafirma-azure-bd), var(--platafirma-dark-azure-bd));
+  --platafirma-family-3-fg: light-dark(var(--platafirma-azure-ink), var(--platafirma-dark-azure-ink));
+  --platafirma-family-5-zone: light-dark(var(--platafirma-teal-zone), var(--platafirma-dark-teal-zone));
+  --platafirma-family-5-bd: light-dark(var(--platafirma-teal-bd), var(--platafirma-dark-teal-bd));
+  --platafirma-family-5-fg: light-dark(var(--platafirma-teal-ink), var(--platafirma-dark-teal-ink));
+  --platafirma-family-8-bd: light-dark(var(--platafirma-slate-bd), var(--platafirma-dark-slate-bd));
+  --platafirma-family-8-fg: light-dark(var(--platafirma-slate-ink), var(--platafirma-dark-slate-ink));
+}
+
+/* ---- a carinha: daqui para baixo só var() ---- */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--platafirma-bg-page);
+  color: var(--platafirma-fg-body);
+  font-family: var(--platafirma-font-ui);
+}
+.figura { padding: var(--platafirma-space-5); overflow-x: auto; }
+.quadro { display: grid; width: max-content; margin-inline: auto; }
+.rodape { width: 0; min-width: 100%; }
+.titulo {
+  margin: 0 auto var(--platafirma-space-3);
+  font-size: var(--platafirma-text-view);
+  font-weight: var(--platafirma-weight-bold);
+  letter-spacing: var(--platafirma-tracking-tight);
+  color: var(--platafirma-fg-default);
+  text-align: center;
+}
+
+/* palco: uma grade só. Coluna = seção; linha = nível, comum a todas as seções,
+   para a seta entre caixas do mesmo nível sair reta. */
+.palco {
+  position: relative;
+  display: grid;
+  grid-template-columns: 150px 250px 160px 280px 150px 150px;
+  grid-template-rows: 44px auto repeat(5, auto) auto;
+  column-gap: var(--platafirma-space-7);
+  row-gap: var(--platafirma-space-5);
+}
+.secao {
+  grid-row: 2 / 9;
+  border-radius: var(--platafirma-radius-12);
+  border: var(--platafirma-diagram-border-width) solid color-mix(in srgb, var(--sec-fg) 40%, var(--sec-zone));
+  background: var(--sec-zone);
+  margin-inline: calc(-1 * var(--platafirma-space-2));
+}
+.secao[data-familia="fora"] { --sec-zone: var(--platafirma-bg-sunken); --sec-bd: var(--platafirma-family-8-bd); --sec-fg: var(--platafirma-family-8-fg); }
+.secao[data-familia="2"] { --sec-zone: var(--platafirma-family-2-zone); --sec-bd: var(--platafirma-family-2-bd); --sec-fg: var(--platafirma-family-2-fg); }
+.secao[data-familia="1"] { --sec-zone: var(--platafirma-family-1-zone); --sec-bd: var(--platafirma-family-1-bd); --sec-fg: var(--platafirma-family-1-fg); }
+.secao[data-familia="3"] { --sec-zone: var(--platafirma-family-3-zone); --sec-bd: var(--platafirma-family-3-bd); --sec-fg: var(--platafirma-family-3-fg); }
+.secao[data-familia="5"] { --sec-zone: var(--platafirma-family-5-zone); --sec-bd: var(--platafirma-family-5-bd); --sec-fg: var(--platafirma-family-5-fg); }
+
+.cabeca { grid-row: 2; z-index: 1; justify-self: start; padding-top: var(--platafirma-space-3); }
+.cabeca h2 {
+  margin: 0;
+  font-size: var(--platafirma-size-400);
+  font-weight: var(--platafirma-weight-bold);
+  line-height: var(--platafirma-leading-tight);
+  color: var(--sec-fg);
+}
+.cabeca p { margin: 2px 0 0; font-size: var(--platafirma-diagram-annotation-size); color: var(--platafirma-fg-muted); }
+
+.caixa {
+  z-index: 1;
+  align-self: center;
+  background: var(--platafirma-bg-surface);
+  border: var(--platafirma-diagram-border-width) solid var(--platafirma-diagram-stroke);
+  border-radius: var(--platafirma-radius-md);
+  padding: var(--platafirma-space-2) var(--platafirma-space-3);
+  text-align: center;
+  font-size: var(--platafirma-diagram-annotation-size);
+  font-weight: var(--platafirma-diagram-body-weight);
+  line-height: var(--platafirma-leading-snug);
+  color: var(--platafirma-fg-body);
+}
+.caixa b {
+  display: block;
+  font-size: var(--platafirma-diagram-label-size);
+  font-weight: var(--platafirma-diagram-label-weight);
+  line-height: var(--platafirma-leading-tight);
+  color: var(--platafirma-fg-default);
+  margin-bottom: 2px;
+}
+.caixa.so-titulo b { margin: 0; }
+.caixa.fora-do-canal { border-style: dashed; }
+
+/* fluxograma: decisão em losango, início e fim em pílula. O losango é a caixa
+   com dois losangos atrás (fio e fundo); a seta chega nos vértices. */
+.caixa.decisao { position: relative; border: 0; background: none; padding: var(--platafirma-space-5) var(--platafirma-space-6); }
+.caixa.decisao::before, .caixa.decisao::after { content: ""; position: absolute; z-index: -1; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.caixa.decisao::before { inset: 0; background: var(--platafirma-diagram-stroke); }
+.caixa.decisao::after { inset: 2px; background: var(--platafirma-bg-surface); }
+.caixa.decisao { isolation: isolate; }
+.caixa.ponta { border-radius: 999em; }
+
+/* banco: cilindro, só para persistência */
+.caixa.banco {
+  --aba: 14px;
+  position: relative;
+  border-radius: 50% / var(--aba);
+  padding-top: calc(var(--aba) * 2 + var(--platafirma-space-1));
+  padding-bottom: var(--platafirma-space-3);
+}
+.caixa.banco::before {
+  content: "";
+  position: absolute;
+  left: -1px; right: -1px; top: -1px;
+  height: calc(var(--aba) * 2);
+  border: var(--platafirma-diagram-border-width) solid var(--platafirma-diagram-stroke);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.nota {
+  z-index: 1;
+  align-self: start;
+  margin: 0;
+  font-size: var(--platafirma-diagram-annotation-size);
+  line-height: var(--platafirma-leading-snug);
+  color: var(--platafirma-fg-muted);
+  text-align: center;
+}
+.nota + .nota { margin-top: var(--platafirma-space-2); }
+
+svg.setas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 2; }
+svg.setas path { fill: none; stroke: var(--platafirma-diagram-stroke); stroke-width: var(--platafirma-diagram-border-width); }
+svg.setas path.tracejada { stroke-dasharray: 6 4; }
+svg.setas marker path { fill: var(--platafirma-diagram-stroke); stroke: none; }
+svg.setas text.rotulo {
+  font-family: var(--platafirma-font-ui);
+  font-size: var(--platafirma-diagram-annotation-size);
+  font-weight: var(--platafirma-diagram-body-weight);
+  fill: var(--platafirma-fg-body);
+}
+
+.rodape { margin-top: var(--platafirma-space-5); font-size: var(--platafirma-diagram-annotation-size); line-height: var(--platafirma-leading-snug); }
+.rodape p { margin: 0 0 var(--platafirma-space-1); max-width: 1320px; }
+.rodape strong { color: var(--platafirma-fg-default); font-weight: var(--platafirma-weight-bold); }
+.rodape .legenda { color: var(--platafirma-fg-muted); margin-top: var(--platafirma-space-2); }
+</style>
+</head>
+<body>
+<main class="figura"><div class="quadro">
+  <h1 class="titulo">Banco de Dados Mestre: fluxo de implantação em duas zonas, com fronteira por arquivo</h1>
+
+  <div class="palco" id="palco">
+    <!-- seções: o fundo de cada coluna -->
+    <div class="secao" data-familia="fora" id="s-serpro" style="grid-column:1"></div>
+    <div class="secao" data-familia="2" id="s-host-a" style="grid-column:2"></div>
+    <div class="secao" data-familia="1" id="s-dmz" style="grid-column:3"></div>
+    <div class="secao" data-familia="3" id="s-host-b" style="grid-column:4"></div>
+    <div class="secao" data-familia="5" id="s-interna" style="grid-column:5 / 7"></div>
+
+    <!-- cabeças -->
+    <header class="cabeca" data-familia="fora" style="grid-column:1;--sec-fg:var(--platafirma-family-8-fg)"><h2>Serpro</h2><p>fora da Agência</p></header>
+    <header class="cabeca" style="grid-column:2;--sec-fg:var(--platafirma-family-2-fg)"><h2>Host A — Coletor</h2><p>rede exposta</p></header>
+    <header class="cabeca" style="grid-column:3;--sec-fg:var(--platafirma-family-1-fg)"><h2>DMZ exclusiva</h2><p>fase 1 do canal</p></header>
+    <header class="cabeca" style="grid-column:4;--sec-fg:var(--platafirma-family-3-fg)"><h2>Host B — Ingestor e banco</h2><p>rede interna isolada</p></header>
+    <header class="cabeca" style="grid-column:5 / 7;--sec-fg:var(--platafirma-family-5-fg)"><h2>Rede interna da Agência</h2><p>componentes existentes, a disponibilizar pela Divisão</p></header>
+
+    <!-- Serpro -->
+    <div class="caixa" id="api" data-secao="s-serpro" style="grid-column:1;grid-row:5"><b>API SIAPE Consultas</b>ConectaGOV</div>
+    <p class="nota" data-secao="s-serpro" style="grid-column:1;grid-row:6 / 8">443/TCP, HTTPS (SOAP) via Infovia<br>token OAuth 2<br>IP de saída liberado no Serpro</p>
+
+    <!-- Host A -->
+    <div class="caixa fora-do-canal so-titulo" id="lista" data-secao="s-host-a" style="grid-column:2;grid-row:3"><b>Lista de CPFs, cifrada</b></div>
+    <div class="caixa" id="rotina" data-secao="s-host-a" style="grid-column:2;grid-row:4">Rotina Python, disparada pelo agendador do SO (23h–7h)</div>
+    <div class="caixa" id="consulta" data-secao="s-host-a" style="grid-column:2;grid-row:5">Consulta a API: 1 CPF por chamada, até 15 conexões simultâneas</div>
+    <div class="caixa" id="converte" data-secao="s-host-a" style="grid-column:2;grid-row:6">Converte para o lote canônico e descarta o XML; gera o manifesto (contagem e hash) e a assinatura</div>
+    <div class="caixa" id="deposita" data-secao="s-host-a" style="grid-column:2;grid-row:7">Deposita o lote na área de troca</div>
+
+    <!-- DMZ -->
+    <div class="caixa" id="troca" data-secao="s-dmz" style="grid-column:3;grid-row:7;justify-self:center;width:130px"><b>Área de troca</b>lote + manifesto + assinatura<br>5 GB</div>
+    <div style="grid-column:3;grid-row:8;z-index:1" data-secao="s-dmz">
+      <p class="nota">Não conhece endereço interno e nunca inicia conexão.</p>
+      <p class="nota">Fase 2: diodo de dados. Canal a definir pela Divisão e pela CORSI.</p>
+    </div>
+
+    <!-- Host B -->
+    <div class="caixa banco" id="banco" data-secao="s-host-b" style="grid-column:4;grid-row:3;margin-inline:48px"><b>PostgreSQL 18</b>eventos, situação atual, rejeitos</div>
+    <div class="caixa" id="promotora" data-secao="s-host-b" style="grid-column:4;grid-row:4"><b>Conta promotora</b>carrega o registro validado no banco e atualiza as 4 visões, 1 vez por dia</div>
+    <div class="caixa" id="ingestora" data-secao="s-host-b" style="grid-column:4;grid-row:5 / 7"><b>Conta ingestora</b>confere hash, assinatura e contagem do manifesto e grava em quarentena; lote divergente é recusado e alarmado</div>
+    <div class="caixa" id="depositante" data-secao="s-host-b" style="grid-column:4;grid-row:7"><b>Conta depositante</b>busca o lote na janela definida; a conexão parte da rede interna</div>
+    <div style="grid-column:4;grid-row:8;z-index:1" data-secao="s-host-b">
+      <p class="nota">Três contas de sistema, sem sudo e sem acesso cruzado: nenhuma assume a outra.</p>
+      <p class="nota">Defesa em profundidade dentro da zona; não substitui a fronteira entre zonas.</p>
+    </div>
+
+    <!-- Rede interna -->
+    <div class="caixa" id="powerbi" data-secao="s-interna" style="grid-column:5;grid-row:3"><b>Power BI Report Server</b>lê só as visões dos painéis; atualiza 1 vez por dia</div>
+    <div class="caixa" id="keycloak" data-secao="s-interna" style="grid-column:6;grid-row:3"><b>Keycloak e Active Directory</b>login dos usuários</div>
+    <div class="caixa so-titulo" id="estacoes" data-secao="s-interna" style="grid-column:5;grid-row:4"><b>Estações de RH e Corregedoria</b></div>
+    <div class="caixa" id="copias" data-secao="s-interna" style="grid-column:5 / 7;grid-row:5 / 7"><b>Cópias de Ciclo e SARHA</b>leitura única da carga histórica, conta somente leitura</div>
+
+    <svg class="setas" id="setas" aria-hidden="true">
+      <defs>
+        <marker id="ponta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <path d="M0,0 L10,5 L0,10 z"/>
+        </marker>
+      </defs>
+    </svg>
+  </div>
+
+  <footer class="rodape">
+    <p><strong>Não atravessa a fronteira:</strong> XML, SOAP, o envelope do provedor, nem formato com entidade externa, DTD ou namespace.</p>
+    <p>Entre as zonas não há sessão de banco, chamada remota nem orquestrador compartilhado: o canal é peça substituível (DMZ, diodo ou mídia removível) sem mudar o ingestor.</p>
+    <p class="legenda">Setas: sentido do dado. Tracejado: lista de CPFs, que não usa o canal de dados. Único fluxo para fora da Agência: Host A → API SIAPE Consultas, das 23h às 7h.</p>
+  </footer>
+</div></main>
+
+<!-- As setas: de, para, lado de saída e de chegada; via força o corredor. -->
+<script type="application/json" id="ligacoes">
+[
+  {"de":"lista","para":"rotina","sai":"baixo","chega":"cima"},
+  {"de":"rotina","para":"consulta","sai":"baixo","chega":"cima"},
+  {"de":"consulta","para":"api","sai":"esquerda","chega":"direita","ambos":true},
+  {"de":"consulta","para":"converte","sai":"baixo","chega":"cima"},
+  {"de":"converte","para":"deposita","sai":"baixo","chega":"cima"},
+  {"de":"deposita","para":"troca","sai":"direita","chega":"esquerda","rotulo":"deposita"},
+  {"de":"troca","para":"depositante","sai":"direita","chega":"esquerda","rotulo":"busca"},
+  {"de":"depositante","para":"ingestora","sai":"cima","chega":"baixo"},
+  {"de":"ingestora","para":"promotora","sai":"cima","chega":"baixo"},
+  {"de":"promotora","para":"banco","sai":"cima","chega":"baixo"},
+  {"de":"banco","para":"powerbi","sai":"direita","chega":"esquerda","rotulo":"5432 TLS"},
+  {"de":"banco","para":"estacoes","sai":"direita","sai_em":0.8,"chega":"esquerda","via":[{"x":"s-host-b|s-interna"}],"rotulo":"5432 TLS","rotulo_seg":1},
+  {"de":"keycloak","para":"powerbi","sai":"esquerda","chega":"direita"},
+  {"de":"copias","para":"ingestora","sai":"esquerda","chega":"direita"},
+  {"de":"banco","para":"lista","sai":"esquerda","chega":"cima","chega_em":0.8,"tracejada":true,
+   "via":[{"x":"s-dmz|s-host-b"},{"y":"raia"}],
+   "rotulo":"Lista de CPFs: mensal, por mídia removível cifrada, com hash e assinatura (fora do canal de dados)"}
+]
+</script>
+<script>
+(function () {
+  const NS = 'http://www.w3.org/2000/svg';
+  const palco = document.getElementById('palco');
+  const svg = document.getElementById('setas');
+  const ligacoes = JSON.parse(document.getElementById('ligacoes').textContent);
+
+  function caixa(el) {
+    const r = el.getBoundingClientRect(), p = palco.getBoundingClientRect();
+    const x = r.left - p.left, y = r.top - p.top;
+    return { x, y, r: x + r.width, b: y + r.height, cx: x + r.width / 2, cy: y + r.height / 2, w: r.width, h: r.height };
+  }
+  function ponto(id, lado, em) {
+    const k = caixa(document.getElementById(id)); const f = em == null ? 0.5 : em;
+    if (lado === 'cima') return { x: k.x + k.w * f, y: k.y };
+    if (lado === 'baixo') return { x: k.x + k.w * f, y: k.b };
+    if (lado === 'esquerda') return { x: k.x, y: k.y + k.h * f };
+    return { x: k.r, y: k.y + k.h * f };
+  }
+  // "a|b": meio do vão entre a e b; "raia": meio da raia de cima; "id.cx": medida da caixa.
+  function corredor(v, eixo) {
+    if (typeof v === 'number') return v;
+    if (v === 'raia') return 22;
+    if (v.includes('|')) {
+      const [a, b] = v.split('|').map(i => caixa(document.getElementById(i)));
+      return eixo === 'x' ? (a.r + b.x) / 2 : (a.b + b.y) / 2;
+    }
+    const [id, m] = v.split('.'); return caixa(document.getElementById(id))[m];
+  }
+  const horiz = l => l === 'esquerda' || l === 'direita';
+  function rota(l) {
+    const p0 = ponto(l.de, l.sai, l.sai_em), pn = ponto(l.para, l.chega, l.chega_em);
+    // mesmo nível: a ponta acompanha a saída, para a seta sair reta
+    if (horiz(l.sai) && horiz(l.chega) && Math.abs(p0.y - pn.y) <= 1.5) pn.y = p0.y;
+    if (!horiz(l.sai) && !horiz(l.chega) && Math.abs(p0.x - pn.x) <= 1.5) pn.x = p0.x;
+    let via = l.via;
+    if (!via) {
+      if (horiz(l.sai) && horiz(l.chega) && Math.abs(p0.y - pn.y) > 0.5) via = [{ x: (p0.x + pn.x) / 2 }];
+      else if (!horiz(l.sai) && !horiz(l.chega) && Math.abs(p0.x - pn.x) > 0.5) via = [{ y: (p0.y + pn.y) / 2 }];
+      else via = [];
+    }
+    const pts = [p0]; let c = { ...p0 };
+    for (const v of via) {
+      c = 'x' in v ? { x: corredor(v.x, 'x'), y: c.y } : { x: c.x, y: corredor(v.y, 'y') };
+      pts.push(c);
+    }
+    if (horiz(l.chega)) { if (Math.abs(c.y - pn.y) > 0.5) pts.push({ x: c.x, y: pn.y }); }
+    else if (Math.abs(c.x - pn.x) > 0.5) pts.push({ x: pn.x, y: c.y });
+    pts.push(pn);
+    return pts.filter((q, i) => i === 0 || Math.abs(q.x - pts[i - 1].x) + Math.abs(q.y - pts[i - 1].y) > 0.5);
+  }
+  function desenhar() {
+    svg.querySelectorAll('[data-de]').forEach(n => n.remove());
+    ligacoes.forEach((l, i) => {
+      const pts = rota(l);
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', pts.map((q, j) => (j ? 'L' : 'M') + q.x.toFixed(1) + ',' + q.y.toFixed(1)).join(' '));
+      path.setAttribute('marker-end', 'url(#ponta)');
+      if (l.ambos) path.setAttribute('marker-start', 'url(#ponta)');
+      if (l.tracejada) path.classList.add('tracejada');
+      path.dataset.de = l.de; path.dataset.para = l.para; path.dataset.seta = i;
+      svg.appendChild(path);
+      if (!l.rotulo) return;
+      let s = l.rotulo_seg || 0, maior = s ? Infinity : -1;
+      for (let j = 1; !l.rotulo_seg && j < pts.length; j++) {
+        const d = Math.abs(pts[j].x - pts[j - 1].x) + Math.abs(pts[j].y - pts[j - 1].y);
+        if (d > maior) { maior = d; s = j; }
+      }
+      const a = pts[s - 1], b = pts[s];
+      const t = document.createElementNS(NS, 'text');
+      t.classList.add('rotulo'); t.dataset.de = l.de; t.dataset.seta = i;
+      t.textContent = l.rotulo;
+      if (Math.abs(a.y - b.y) < 0.5) { t.setAttribute('x', (a.x + b.x) / 2); t.setAttribute('y', a.y - 6); t.setAttribute('text-anchor', 'middle'); }
+      else { t.setAttribute('x', a.x + 6); t.setAttribute('y', (a.y + b.y) / 2); t.setAttribute('dominant-baseline', 'middle'); }
+      svg.appendChild(t);
+    });
+    document.documentElement.dataset.desenhado = '1';
+  }
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+    desenhar();
+    new ResizeObserver(desenhar).observe(palco);
+  });
+})();
+</script>
+</body>
+</html>

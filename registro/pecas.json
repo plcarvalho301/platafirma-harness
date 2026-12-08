@@ -29,10 +29,10 @@
     "dir": "harness",
     "cwd": "lib",
     "modulo": "diagrama",
-    "pythonpath": ["lib", "skills/diagrama"],
+    "pythonpath": ["lib"],
     "python": "rag",
     "teto_s": 600,
-    "motivo": "S4115: lint, renderização, checagem estrutural e os dois juízes de figura de arquitetura; a pasta skills/diagrama entra no caminho pelos esquemas"
+    "motivo": "S4115: lint, renderização, checagem estrutural e os dois juízes de figura de arquitetura; os esquemas e os exemplos moram em lib/diagrama desde #4874"
   },
   "persona": {
     "dono": "ti",

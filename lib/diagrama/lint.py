@@ -13,7 +13,7 @@ CATEGORIAS = (
     "conhecimento", "host", "mensageria", "identidade", "cadeira"
 )
 
-SCHEMA_PATH = Path(__file__).resolve().parents[2] / "skills" / "diagrama" / "plano.schema.json"
+SCHEMA_PATH = Path(__file__).resolve().parent / "plano.schema.json"
 
 
 def _acha_linha(texto: str, termo: str) -> int:

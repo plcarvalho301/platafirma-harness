@@ -18,7 +18,7 @@ import jsonschema
 
 from diagrama import grade, medida
 
-SCHEMA_PATH = Path(__file__).resolve().parents[2] / "skills" / "diagrama" / "fonte.schema.json"
+SCHEMA_PATH = Path(__file__).resolve().parent / "fonte.schema.json"
 PNG_MAX = 1568
 PESOS_INTER = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
 
