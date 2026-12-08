@@ -10,7 +10,7 @@
 #              0 pronto · 3 nao subiu ou nao ficou saudavel a tempo (quem chama segue: o erro de
 #              conversor fora aparece na obra, com o nome)
 #   adormecer  para os conteineres (stop, nunca down: a rede pf-conversor-aberta fica para a rag-api)
-#              quando todas as replicas dizem no /saude que estao livres ha PF_CONVERSOR_OCIOSO_S (900)
+#              quando todas as replicas dizem no /saude que estao livres ha PF_CONVERSOR_OCIOSO_S (60)
 #              e o ultimo acordar foi ha mais que isso. Replica que nao responde, ocupada ou sem
 #              `ocioso_s` segura a stack ligada. Sai 0 sempre que decidiu; a linha diz o que decidiu.
 #
@@ -25,7 +25,9 @@ export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}"
 STACK_BIN="${PF_STACK_BIN:-$AQUI/../_release/stack}"
 PROJETO=conversor
 ESTADO="$PLATAFIRMA_INSTANCIA/var/conversor"
-OCIOSO_S="${PF_CONVERSOR_OCIOSO_S:-900}"
+# 60 s: a placa de video nao tem memoria para o conversor ocioso ao lado dos subagentes; o lote
+# segura a stack pela replica ocupada, e o acordar recente segura o intervalo entre duas obras.
+OCIOSO_S="${PF_CONVERSOR_OCIOSO_S:-60}"
 ESPERA_S="${PF_CONVERSOR_ESPERA_S:-600}"
 PASSO_S="${PF_CONVERSOR_PASSO_S:-5}"
 

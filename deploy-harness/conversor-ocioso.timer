@@ -2,8 +2,8 @@
 Description=confere a cada 5 min se o conversor esta ocioso
 
 [Timer]
-# 5 min contra os 15 de ociosidade que o ajudante exige: o conversor some entre 15 e 20 min depois da
-# ultima operacao (#4026).
+# 5 min contra o 1 min de ociosidade que o ajudante exige: o conversor some entre 1 e 6 min depois da
+# ultima operacao.
 OnBootSec=5min
 OnUnitActiveSec=5min
 Unit=conversor-ocioso.service
