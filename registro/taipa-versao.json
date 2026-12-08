@@ -1,6 +1,6 @@
 {
   "esquema": "taipa-versao/1",
   "imagem": "platafirma/ui",
-  "versao": "0.27.2",
-  "digest": "sha256:c0de50b19ede49e8b09ac9770796f88fbfd766e6f9300fcf03d2a3c2edbd3d72"
+  "versao": "0.28.0",
+  "digest": "sha256:6e59d92b75b6e6db917dd760865f11a15b150970d38b2f0e03cc76873758f27e"
 }
