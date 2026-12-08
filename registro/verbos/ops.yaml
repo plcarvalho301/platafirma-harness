@@ -149,13 +149,17 @@ operacoes:
     escrita: true
     resumo: converge stack, units, agenda ou ingress declarados, ou sobe implantação de desenvolvimento
     uso:
-      - "ops subir instancia <stack:<slug>|units|agenda|ingress> [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
-      - "ops subir <stack> [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
+      - "ops subir instancia <stack:<slug>|units|agenda|ingress> [--esperar-saude [--prazo <s>]] [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
+      - "ops subir <stack> [--esperar-saude [--prazo <s>]] [--desenvolvimento <revisão> [--manter]] [<args-compose>...]"
     flags:
       - flag: "--desenvolvimento <revisão>"
         resumo: sobe a implantação de desenvolvimento da stack fora do tráfego na revisão informada
       - flag: "--manter"
         resumo: mantém a implantação de desenvolvimento de pé após a subida (com --desenvolvimento)
+      - flag: "--esperar-saude"
+        resumo: aguarda todas as réplicas da stack ficarem saudáveis com coordenação por trava
+      - flag: "--prazo <segundos>"
+        resumo: prazo máximo em segundos para --esperar-saude (padrão 180)
     exemplo: "ops subir instancia stack:core"
 
   - nome: reiniciar
@@ -175,11 +179,15 @@ operacoes:
     escrita: true
     resumo: derruba os serviços ou a implantação de desenvolvimento de uma stack
     uso:
-      - "ops derrubar instancia stack:<slug> [--desenvolvimento] [<args-compose>...]"
-      - "ops derrubar <stack> [--desenvolvimento] [<args-compose>...]"
+      - "ops derrubar instancia stack:<slug> [--preservar-rede] [--se-ocioso] [--desenvolvimento] [<args-compose>...]"
+      - "ops derrubar <stack> [--preservar-rede] [--se-ocioso] [--desenvolvimento] [<args-compose>...]"
     flags:
       - flag: "--desenvolvimento"
         resumo: derruba apenas a implantação de desenvolvimento da stack
+      - flag: "--preservar-rede"
+        resumo: para os contêineres da stack com compose stop sem remover a rede externa
+      - flag: "--se-ocioso"
+        resumo: preserva a rede e só para a stack se todas as réplicas responderem ocupado=false em /saude
     exemplo: "ops derrubar instancia stack:core --desenvolvimento"
 
   - nome: limpar

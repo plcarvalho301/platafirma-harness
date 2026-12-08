@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# bin/_infra/conversor-sob-demanda — liga o conversor para quem vai converter e o desliga ocioso (#4026).
+# bin/_infra/conversor-sob-demanda — liga o conversor para quem vai converter e o desliga ocioso (#4026, #4882).
 # Ordem do dono de 28/10/2026: o conversor (2 replicas x 7 GiB) so fica ligado enquanto o pipeline de
 # ingestao roda; ligado a toa ele disputa memoria com a porta. Ajudante interno, fora do PATH: quem o
 # chama e o verbo que converte (bin/acervo, bin/ingerir) e o timer conversor-ocioso.
 #
 # atos:
 #   acordar    liga a stack conversor se alguma replica nao esta de pe e saudavel, e espera todas
-#              saudaveis (PF_CONVERSOR_ESPERA_S, 600). Marca a hora em var/conversor/acordado-em.
+#              saudaveis (PF_CONVERSOR_ESPERA_S, 600). Marca a hora em var/conversor/acordado-em
+#              e var/stack-trava/conversor.acordado-em.
 #              0 pronto · 3 nao subiu ou nao ficou saudavel a tempo (quem chama segue: o erro de
 #              conversor fora aparece na obra, com o nome)
 #   adormecer  para os conteineres (stop, nunca down: a rede pf-conversor-aberta fica para a rag-api)
@@ -15,7 +16,7 @@
 #              `ocioso_s` segura a stack ligada. Sai 0 sempre que decidiu; a linha diz o que decidiu.
 #
 # ambiente: PLATAFIRMA_INSTANCIA · DOCKER_HOST · PF_CONVERSOR_OCIOSO_S · PF_CONVERSOR_ESPERA_S ·
-#   PF_STACK_BIN (teste: o ajudante de stack)
+#   PF_STACK_BIN (teste: o ajudante de stack) · PF_STACK_TRAVA_DIR
 set -euo pipefail
 
 AQUI="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -25,6 +26,9 @@ export DOCKER_HOST="${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}"
 STACK_BIN="${PF_STACK_BIN:-$AQUI/../_release/stack}"
 PROJETO=conversor
 ESTADO="$PLATAFIRMA_INSTANCIA/var/conversor"
+TRAVA_DIR="${PF_STACK_TRAVA_DIR:-$PLATAFIRMA_INSTANCIA/var/stack-trava}"
+TRAVA_ARQ="$TRAVA_DIR/$PROJETO.lock"
+ACORDADO_TRAVA="$TRAVA_DIR/$PROJETO.acordado-em"
 # 60 s: a placa de video nao tem memoria para o conversor ocioso ao lado dos subagentes; o lote
 # segura a stack pela replica ocupada, e o acordar recente segura o intervalo entre duas obras.
 OCIOSO_S="${PF_CONVERSOR_OCIOSO_S:-60}"
@@ -66,14 +70,19 @@ de_pe() {
 }
 
 travar() {  # $1 = espera em segundos (0: nao espera)
-  mkdir -p "$ESTADO"
-  exec 9>"$ESTADO/trava"
+  mkdir -p "$ESTADO" "$TRAVA_DIR"
+  exec 9>"$TRAVA_ARQ"
   if [ "$1" -gt 0 ]; then flock -w "$1" 9; else flock -n 9; fi
+}
+
+marcar_acordado() {
+  mkdir -p "$ESTADO" "$TRAVA_DIR"
+  touch "$ESTADO/acordado-em" "$ACORDADO_TRAVA"
 }
 
 acordar() {
   travar "$ESPERA_S" || { echo "conversor-sob-demanda: outro acordar segurou a trava por $ESPERA_S s" >&2; exit 3; }
-  touch "$ESTADO/acordado-em"
+  marcar_acordado
   if de_pe; then exit 0; fi
   echo "conversor-sob-demanda: ligando o conversor para converter (some sozinho depois de $((OCIOSO_S / 60)) min sem trabalho)" >&2
   "$STACK_BIN" compose "$PROJETO" up -d >&2 || { echo "conversor-sob-demanda: o conversor nao subiu (infra up conversor)" >&2; exit 3; }
@@ -85,7 +94,7 @@ acordar() {
     fi
     sleep "$PASSO_S"
   done
-  touch "$ESTADO/acordado-em"
+  marcar_acordado
   echo "conversor-sob-demanda: conversor pronto" >&2
 }
 
@@ -101,14 +110,19 @@ print(-1 if d.get("ocupado") else d.get("ocioso_s", -1))' 2>/dev/null)" || o=-1
 
 adormecer() {
   travar 0 || { echo "fica: um acordar esta em curso"; exit 0; }
-  local vivos=() nome est saude
-  while read -r nome est saude; do
+  local vivos=() nome est _saude
+  while read -r nome est _saude; do
     [ "$est" = running ] && vivos+=("$nome")
   done < <(conteineres)
   [ "${#vivos[@]}" -gt 0 ] || { echo "parado: nada rodando"; exit 0; }
-  local agora acordado
+  local agora acordado_legado acordado_trava acordado
   agora="$(date +%s)"
-  acordado="$(stat -c %Y "$ESTADO/acordado-em" 2>/dev/null || echo 0)"
+  acordado_legado="$(stat -c %Y "$ESTADO/acordado-em" 2>/dev/null || echo 0)"
+  acordado_trava="$(stat -c %Y "$ACORDADO_TRAVA" 2>/dev/null || echo 0)"
+  acordado="$acordado_legado"
+  if [ "$acordado_trava" -gt "$acordado" ]; then
+    acordado="$acordado_trava"
+  fi
   if [ $((agora - acordado)) -lt "$OCIOSO_S" ]; then
     echo "fica: acordado ha $((agora - acordado)) s"; exit 0
   fi

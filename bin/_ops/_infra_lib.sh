@@ -1962,7 +1962,7 @@ exigir_stack_ajudante() {
 cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   local acao="$1"; shift
   case "$acao" in
-    up|down|pull|build) exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-$acao}" || return $? ;;
+    up|down|stop|pull|build) exigir_sujeito "${VERBO_ATUAL:-ops} ${ATO_ATUAL:-$acao}" || return $? ;;
   esac
   exigir_stack_ajudante || return $?
   local stack="${1:-}"
@@ -1972,6 +1972,63 @@ cmd_stack() {  # $1=acao ; resto: <stack> [args compose…] [<serviço>…]
   [ -n "${PF_SUJEITO:-}" ] && suf=" sujeito=$PF_SUJEITO"
   printf 'stack:     %s → %s compose %s %s%s\n' "$stack" "$(basename "$STACK_AJUDANTE")" "$stack" "$acao" "$suf"
   "$STACK_AJUDANTE" compose "$stack" "$acao" "$@"
+}
+
+STACK_TRAVA_DIR="${PF_STACK_TRAVA_DIR:-$PLATAFIRMA_INSTANCIA/var/stack-trava}"
+
+stack_trava_arquivo() {
+  printf '%s/%s.lock\n' "$STACK_TRAVA_DIR" "$1"
+}
+
+stack_acordado_arquivo() {
+  printf '%s/%s.acordado-em\n' "$STACK_TRAVA_DIR" "$1"
+}
+
+stack_travar() {  # $1=slug $2=espera_s (0: não espera)
+  local slug="$1" espera="${2:-0}"
+  mkdir -p "$STACK_TRAVA_DIR"
+  exec 9>"$(stack_trava_arquivo "$slug")"
+  if [ "$espera" -gt 0 ]; then
+    flock -w "$espera" 9
+  else
+    flock -n 9
+  fi
+}
+
+stack_marcar_acordado() {  # $1=slug
+  mkdir -p "$STACK_TRAVA_DIR"
+  touch "$(stack_acordado_arquivo "$1")"
+}
+
+stack_conteineres() {  # $1=slug -> linhas: nome estado saude
+  local projeto="$1" ids
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=$projeto" \
+           --filter "label=com.docker.compose.oneoff=False" 2>/dev/null)" || return 0
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086
+  docker inspect -f '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}}' $ids \
+    2>/dev/null | sed 's#^/##'
+}
+
+stack_todos_saudaveis() {  # $1=slug -> 0 quando há contêiner e todos estão running e healthy
+  local projeto="$1" n=0 nome est saude
+  while read -r nome est saude; do
+    [ -n "$nome" ] || continue
+    n=$((n + 1))
+    [ "$est" = "running" ] || return 1
+    [ "$saude" = "healthy" ] || [ "$saude" = "-" ] || return 1
+  done < <(stack_conteineres "$projeto")
+  [ "$n" -gt 0 ]
+}
+
+stack_replica_livre() {  # $1=nome_conteiner -> 0 somente quando /saude responde ocupado=false
+  local conteiner="$1" porta="${PF_STACK_SAUDE_PORTA:-8080}"
+  docker exec "$conteiner" python -c '
+import json, sys, urllib.request
+porta = sys.argv[1]
+d = json.load(urllib.request.urlopen(f"http://127.0.0.1:{porta}/saude", timeout=10))
+sys.exit(0 if d.get("ocupado") is False else 1)
+' "$porta" 2>/dev/null
 }
 
 cmd_stack_subir_dev() {  # $1=stack $2=revisao [$3=--manter]
