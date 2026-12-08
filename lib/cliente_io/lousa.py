@@ -1895,6 +1895,23 @@ class _OperacoesTrabalhoRascunho:
         removidos = self._alvo_cadeira()._manda([("HDEL", chave_trabalho(cadeira), chave_item)])[0]
         return bool(removidos)
 
+    def cadeiras_com_trabalho(self, chave_item: str) -> list[str]:
+        """Lista as cadeiras que mantêm `chave_item` aberto em `lousa:trabalho:*`."""
+        alvo = self._alvo_cadeira()
+        chaves_hash = alvo._scan_chaves("lousa:trabalho:*")
+        if not chaves_hash:
+            return []
+        respostas = alvo._manda([("HEXISTS", ch, chave_item) for ch in chaves_hash])
+        cadeiras: list[str] = []
+        for ch, existe in zip(chaves_hash, respostas, strict=False):
+            if not existe:
+                continue
+            sufixo = ch.removeprefix("lousa:trabalho:")
+            cad = sufixo[1:-1] if sufixo.startswith("{") and sufixo.endswith("}") else sufixo
+            if cad:
+                cadeiras.append(cad)
+        return sorted(cadeiras)
+
     def _executar_transacao_rascunho(
         self,
         chave_hash: str,
@@ -2688,6 +2705,17 @@ class _LousaSobreEstado:
             return True
 
         return bool(self._alterar_estado(_acao))
+
+    def cadeiras_com_trabalho(self, chave_item: str) -> list[str]:
+        dado = self._ler_estado()
+        trabalhos = dado.get("trabalhos")
+        if not isinstance(trabalhos, dict):
+            return []
+        return sorted(
+            cad
+            for cad, por_cadeira in trabalhos.items()
+            if isinstance(por_cadeira, dict) and chave_item in por_cadeira
+        )
 
     def gravar_rascunho(
         self,

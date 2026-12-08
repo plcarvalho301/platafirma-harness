@@ -43,6 +43,7 @@ from cliente_io.lousa import (
     agora_iso,
     chave_item_trabalho,
     editar_corpo,
+    estado_eh_terminal,
     ler_estados_de_cards,
     lousa_da_cadeira,
     normalizar_card,
@@ -989,6 +990,19 @@ def _lousa_trocar(argv: list[str]) -> int:
     return _trocar_afirmacao(args, existente, lousa)
 
 
+def _deve_apagar_rascunhos_ao_encerrar(lousa: object, chave_alvo: str) -> bool:
+    if not chave_alvo.startswith("card:"):
+        return True
+    cadeiras_fn = getattr(lousa, "cadeiras_com_trabalho", None)
+    if callable(cadeiras_fn) and not cadeiras_fn(chave_alvo):
+        return True
+    card = chave_alvo.split(":", 1)[1].strip()
+    if not card:
+        return False
+    estados = ler_estados_de_cards([card])
+    return estado_eh_terminal(estados.get(card))
+
+
 def _lousa_apagar(argv: list[str]) -> int:
     args, rc = _parsear_subcomando(_parser_lousa_base("fila apagar lousa"), "apagar", "lousa", argv)
     if args is None:
@@ -1012,7 +1026,11 @@ def _lousa_apagar(argv: list[str]) -> int:
     lousa = lousa_da_cadeira()
     try:
         removido = lousa.apagar_trabalho(cadeira, chave_alvo)
-        rascunhos_removidos = lousa.apagar_rascunhos_trabalho(chave_alvo) if removido else 0
+        rascunhos_removidos = (
+            lousa.apagar_rascunhos_trabalho(chave_alvo)
+            if removido and _deve_apagar_rascunhos_ao_encerrar(lousa, chave_alvo)
+            else 0
+        )
     except CaminhoRecusado:
         rascunhos_removidos = 0
     except Fora as erro:
