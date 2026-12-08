@@ -58,47 +58,7 @@ services:
       cubo:
         aliases: [cubo-borda]
 
-  # A borda da casca do rastreador. A MESMA imagem, outra instancia: atende so
-  # `GET|PUT /api/preferencia/tema` para o gate de tarefas.platafirma.org (platafirma-core),
-  # com a origem dele e o verbo `preferencia` na face `casca`. Instancia propria porque a lista de origens
-  # e da borda inteira (R31): a do cubo nao deve aceitar escrita vinda da origem do rastreador, nem o
-  # contrario. Sem porta publicada: so o gate do rastreador a alcanca, pela rede de encontro abaixo.
-  # O client do gate do rastreador (`gate-rastreador`) entra em PF_FACE_CLIENTS da porta na instancia, junto
-  # com a subida do gate; sem a lista a porta nega a fonte face e a casca segue no tema do sistema.
-  borda-casca-rastreador:
-    build: .
-    image: platafirma/harness-borda:${PF_RELEASE_SHA:-local}
-    pull_policy: never
-    restart: unless-stopped
-    environment:
-      # A origem vem da declaração das telas (a tela `rastreador`); o que a instância soma vai aqui.
-      BORDA_ORIGENS: ${BORDA_CASCA_RASTREADOR_ORIGENS:-}
-      BORDA_TELAS: ${BORDA_TELAS:-${PF_RELEASE_RAIZ:-/opt/platafirma}/projecoes/current/telas.json}
-      BORDA_TELAS_ATENDE: rastreador
-      BORDA_PORTA_URL: ${BORDA_PORTA_URL:-https://ops.platafirma.org/mcp}
-      BORDA_CABECALHO_TOKEN: x-forwarded-access-token
-      # O corte de login recente e dos atos do cubo; a troca de tema nao o tem (e a rota nao o le).
-      BORDA_LOGIN_MAX_S: "0"
-      # A frase que a borda poe como fundamento da escrita do tema (a porta exige um para a fonte face).
-      BORDA_TEMA_FUNDAMENTO: ${BORDA_TEMA_FUNDAMENTO:-escolha do tema na casca da tela}
-      # As tres leituras da casca: tema (preferencia), telas (release) e o que espera o dono (tarefas).
-      # Os tres verbos saem do registro da porta: so a face `casca`.
-      BORDA_REGISTRO: &registro_da_porta ${BORDA_REGISTRO:-${PF_RELEASE_RAIZ:-/opt/platafirma}/current/harness/registro/porta.yaml}
-      BORDA_FACES_ATENDE: casca
-    volumes:
-      - ${PF_RELEASE_RAIZ:-/opt/platafirma}:${PF_RELEASE_RAIZ:-/opt/platafirma}:ro
-    networks:
-      default: {}
-      casca-rastreador:
-        aliases: [casca-borda-rastreador]
-
 networks:
-  # Rede de ENCONTRO com o gate do rastreador (platafirma-core): declarada aqui e la com o MESMO
-  # `name:` e em nenhum dos dois como `external`, como as outras. `internal`: so o gate e esta borda.
-  casca-rastreador:
-    name: pf-borda-casca-rastreador
-    internal: true
-
   # Rede de ENCONTRO com o gate do cubo (platafirma-core): declarada aqui e lá com o MESMO
   # `name:` e em nenhum dos dois como `external`, o desenho de pf-borda-casa e pf-borda-rastreador:
   # nenhuma das duas stacks depende da outra para subir. `internal`: só o gate e a borda, sem egresso.
