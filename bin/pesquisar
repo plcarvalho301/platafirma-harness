@@ -429,8 +429,9 @@ def _render_md_tarefa(env: dict) -> str:
             )
         return "\n".join(linhas)
 
+    tipo_t = env.get("tipo_tarefa") or env.get("tipo", "-")
     linhas = [
-        f"# Tarefa `{env.get('id_tarefa', '-')}` · `{env.get('tipo', '-')}` · **{env.get('estado', '-')}**",
+        f"# Tarefa `{env.get('id_tarefa', '-')}` · `{tipo_t}` · **{env.get('estado', '-')}**",
         f"- Trabalho: `{env.get('trabalho', '-')}`",
         f"- Alvo: `{env.get('alvo', '-')}`",
         f"- Tentativas: {env.get('tentativas', 1)} · Checkpoint: {'sim' if env.get('tem_checkpoint') else 'não'}",

@@ -1100,7 +1100,13 @@ def _executar_tarefa(srv: ServidorPesquisa, dados: dict[str, Any]) -> dict[str, 
         res = srv.tarefas.retomar(id_tarefa, prazo_async_s=dados.get("prazo_async_s"))
     else:
         res = srv.tarefas.cancelar(id_tarefa)
-    return envelope("tarefa", str(res.get("trabalho") or "-"), acao=acao, **_sem_chaves_envelope(res))
+    return envelope(
+        "tarefa",
+        str(res.get("trabalho") or "-"),
+        acao=acao,
+        tipo_tarefa=res.get("tipo"),
+        **_sem_chaves_envelope(res),
+    )
 
 
 _ATOS_SEM_TRABALHO = {
@@ -1202,7 +1208,11 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
                 status = _HTTP_503
             else:
                 status = _HTTP_422
-            self._enviar_json(status, envelope(ato, trabalho, ok=False, causa=exc.causa, **exc.extra))
+            trab_err = str(exc.extra.get("trabalho") or trabalho)
+            self._enviar_json(
+                status,
+                envelope(ato, trab_err, ok=False, causa=exc.causa, **_sem_chaves_envelope(exc.extra)),
+            )
             return
         self._enviar_json(
             _HTTP_500,
