@@ -238,7 +238,8 @@
           "type": "string",
           "enum": [
             "leitura",
-            "escrita"
+            "escrita",
+            "leitura|escrita"
           ]
         },
         "tipos": {
@@ -270,7 +271,8 @@
           "type": "string",
           "enum": [
             "leitura",
-            "escrita"
+            "escrita",
+            "leitura|escrita"
           ]
         },
         "tipos": {

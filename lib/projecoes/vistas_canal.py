@@ -55,6 +55,19 @@ def _carregar_verbos_porta(arvore_harness: Path) -> frozenset[str]:
     return frozenset(str(k).strip() for k in doc["verbos"] if str(k).strip())
 
 
+def _classificar_modo_operacao(op: Mapping[str, Any]) -> tuple[bool, str]:
+    modo_raw = str(op.get("modo") or "").strip().lower()
+    if modo_raw == "leitura|escrita":
+        return False, "leitura|escrita"
+    if "escrita" in op:
+        eh_escrita = bool(op["escrita"])
+        return eh_escrita, ("escrita" if eh_escrita else "leitura")
+    if modo_raw in {"escrita", "leitura"}:
+        return (modo_raw == "escrita"), modo_raw
+    eh_escrita = str(op.get("ato_catalogo") or "").strip().lower() in _ATOS_CATALOGO_ESCRITA
+    return eh_escrita, ("escrita" if eh_escrita else "leitura")
+
+
 def _extrair_info_operacao(op: Mapping[str, Any]) -> tuple[str, dict[str, Any], list[str]] | None:
     nome = str(op.get("nome") or "").strip()
     if not nome:
@@ -65,21 +78,18 @@ def _extrair_info_operacao(op: Mapping[str, Any]) -> tuple[str, dict[str, Any], 
         if isinstance(sub_raw, Sequence) and not isinstance(sub_raw, (str, bytes))
         else frozenset()
     )
-    if "escrita" in op:
-        eh_escrita = bool(op["escrita"])
-    elif str(op.get("modo") or "").strip().lower() == "escrita":
-        eh_escrita = True
-    else:
-        eh_escrita = (
-            str(op.get("ato_catalogo") or "").strip().lower() in _ATOS_CATALOGO_ESCRITA
-        )
+    eh_escrita, modo = _classificar_modo_operacao(op)
     aliases_raw = op.get("aliases")
     aliases = (
         [str(a).strip() for a in aliases_raw if str(a or "").strip()]
         if isinstance(aliases_raw, Sequence) and not isinstance(aliases_raw, (str, bytes))
         else []
     )
-    return nome, {"nome": nome, "escrita": eh_escrita, "subcomandos": subcomandos}, aliases
+    return (
+        nome,
+        {"nome": nome, "escrita": eh_escrita, "modo": modo, "subcomandos": subcomandos},
+        aliases,
+    )
 
 
 def _carregar_operacoes_verbo(
@@ -228,12 +238,15 @@ def _validar_ato_vista(
             f"{chave_ficha}: subcomando {subcomando!r} inexistente em "
             f"registro/verbos/{verbo}.yaml ({verbo} {ato})"
         )
-    return {
+    entrada = {
         "verbo": verbo,
         "ato": ato,
         "subcomando": subcomando,
         "escrita": bool(op_info["escrita"]),
     }
+    if op_info.get("modo") == "leitura|escrita":
+        entrada["modo"] = "leitura|escrita"
+    return entrada
 
 
 def _compilar_uma_vista(

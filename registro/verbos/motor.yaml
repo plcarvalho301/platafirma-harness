@@ -41,7 +41,8 @@ operacoes:
 
   - nome: ajuste
     ato_catalogo: escrever
-    escrita: true
+    escrita: false
+    modo: leitura|escrita
     resumo: lê ou altera parâmetro de busca e corte da instância
     uso:
       - "motor ajuste [<slug> [<valor>]] [--promover]"
