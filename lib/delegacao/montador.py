@@ -219,7 +219,12 @@ def ler_ficha_pelo_leitor(chave: str) -> str | dict[str, Any] | None:
         res = item.get("resultado")
         if not isinstance(res, Mapping):
             return None
-        if res.get("morada") == "git" or res.get("referencia"):
+        # Quando o arquivo em git ainda aguarda promoção, o leitor devolve a ficha JSON
+        # da Olaria com morada="git", referencia=None e aviso de fallback; só texto de
+        # arquivo publicado (referencia preenchida) deve pular o parse JSON.
+        avisos = res.get("avisos") or ()
+        eh_fallback_ficha = any("aguarda promocao" in str(a) for a in avisos)
+        if res.get("referencia") and not eh_fallback_ficha:
             eh_markdown = True
         pedaco += str(res.get("conteudo") or "")
         if not res.get("parcial"):
