@@ -17,7 +17,6 @@ import contextlib
 import json
 import os
 import re
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -30,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from . import extrator
 from . import manifesto as M
 from . import percorrer as P
-from .deposito import validar_slug_deposito
+from .deposito import gravar_bytes_atomico, validar_slug_deposito
 from .envelope import FalhaFonte, UsoInvalido
 from .lote import gerar_uuid_v7
 
@@ -61,11 +60,56 @@ _MODO_DIR_TAREFAS = 0o700
 _MODO_ARQ_TAREFA = 0o600
 
 
+@dataclass(frozen=True)
+class OpcoesGerenciadorAsync:
+    """Dependências opcionais e limites operacionais do gerenciador de tarefas."""
+
+    memoria: MemoriaTrabalhos | None = None
+    proxy: ProxyLocalGuarda | None = None
+    log_conexoes: Path | None = None
+    max_executores: int = MAX_EXECUTORES
+    max_ativas: int = MAX_TAREFAS_ATIVAS
+    coletor_url: Callable[[str, M.Trabalho, bool], dict[str, Any]] | None = None
+    fabrica_opcoes_rede: Callable[[extrator.CotaNavegador, Any], P.OpcoesRede] | None = None
+    relogio_mono: Callable[[], float] = time.monotonic
+
+
 @dataclass
 class _HandleTarefa:
     parar: threading.Event
     cancelar: threading.Event
     future: Future[None] | None = None
+
+
+@dataclass(frozen=True)
+class _PedidoAgendamento:
+    tipo: str
+    trabalho: str
+    alvo: str
+    parametros: dict[str, Any]
+    prazo_async_s: float
+    checkpoint_inicial: dict[str, Any] | None = None
+    progresso_inicial: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class _ContextoColetaUrl:
+    trab: M.Trabalho
+    imagens: bool
+    proxy: ProxyLocalGuarda | None
+    cota: extrator.CotaNavegador
+    reg_mem: Any
+    coletor_url: Callable[[str, M.Trabalho, bool], dict[str, Any]] | None
+
+
+@dataclass(frozen=True)
+class _FechoColeta:
+    trab: M.Trabalho
+    urls: list[str]
+    concluidas: dict[str, dict[str, Any]]
+    puladas: int
+    interrompida_causa: str | None
+    cancelada: bool
 
 
 def _validar_id_tarefa(id_tarefa: str | None) -> str:
@@ -89,20 +133,8 @@ def _validar_prazo_async(prazo_s: float | None) -> float:
 
 
 def _gravar_json_atomico(destino: Path, dados: dict[str, Any]) -> None:
-    destino.parent.mkdir(parents=True, exist_ok=True)
     conteudo = (json.dumps(dados, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    fd, tmp_nome = tempfile.mkstemp(prefix=f".{destino.name}.", dir=str(destino.parent))
-    try:
-        os.fchmod(fd, _MODO_ARQ_TAREFA)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(conteudo)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_nome, destino)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_nome)
-        raise
+    gravar_bytes_atomico(destino, conteudo, modo=_MODO_ARQ_TAREFA)
 
 
 def _ler_json_seguro(caminho: Path) -> dict[str, Any] | None:
@@ -184,57 +216,43 @@ def _validar_checkpoint_coletar(dados: Any) -> dict[str, dict[str, Any]]:
     return {k: dict(v) for k, v in concluidas.items()}
 
 
-def _coletar_uma_url(
-    url: str,
-    trab: M.Trabalho,
-    *,
-    imagens: bool,
-    proxy: ProxyLocalGuarda | None,
-    cota: extrator.CotaNavegador,
-    reg_mem: Any,
-    coletor_url: Callable[[str, M.Trabalho, bool], dict[str, Any]] | None,
-) -> dict[str, Any]:
-    if coletor_url is not None:
-        return coletor_url(url, trab, imagens)
+def _coletar_uma_url(url: str, ctx: _ContextoColetaUrl) -> dict[str, Any]:
+    if ctx.coletor_url is not None:
+        return ctx.coletor_url(url, ctx.trab, ctx.imagens)
     try:
         r = extrator.ler(
             url,
-            trab,
-            foco=None,
-            render=False,
+            ctx.trab,
             max_chars=0,
-            offset=0,
-            imagens=imagens,
+            imagens=ctx.imagens,
             custodia=True,
-            proxy_local=proxy,
-            registrar_conexao=trab.grava_conexao,
-            cota_navegador=cota,
-            memoria=reg_mem,
+            proxy_local=ctx.proxy,
+            registrar_conexao=ctx.trab.grava_conexao,
+            cota_navegador=ctx.cota,
+            memoria=ctx.reg_mem,
         )
-        item: dict[str, Any] = {
-            "url": url,
-            "n": r.get("n"),
-            "sha256": r["sha256"],
-            "status": r["status"],
-            "tipo_real": r.get("tipo_real"),
-            "binario": r.get("binario", False),
-            "ok": True,
-        }
-        if r.get("imagens"):
-            item["imagens"] = r["imagens"]
-        if r.get("segunda_tentativa"):
-            item["segunda_tentativa"] = r["segunda_tentativa"]
-        if r.get("quase_duplicata_de") is not None:
-            item["quase_duplicata_de"] = r["quase_duplicata_de"]
-        return item
     except FalhaFonte as exc:
         item_err: dict[str, Any] = {"url": url, "ok": False, "causa": exc.causa}
-        sug = exc.extra.get("sugestao")
-        if sug:
+        if exc.extra.get("sugestao"):
+            sug = exc.extra["sugestao"]
             item_err["sugestao"] = "ler <url> --render" if sug == "--render" else sug
         if exc.extra.get("segunda_tentativa"):
             item_err["segunda_tentativa"] = exc.extra["segunda_tentativa"]
         return item_err
+
+    item: dict[str, Any] = {
+        "url": url,
+        "ok": True,
+        "n": r.get("n"),
+        "sha256": r["sha256"],
+        "status": r["status"],
+        "tipo_real": r.get("tipo_real"),
+        "binario": r.get("binario", False),
+    }
+    for chave_opc in ("imagens", "segunda_tentativa", "quase_duplicata_de"):
+        if r.get(chave_opc) is not None and (chave_opc == "quase_duplicata_de" or r.get(chave_opc)):
+            item[chave_opc] = r[chave_opc]
+    return item
 
 
 def _validar_parametros_percorrer(parametros: dict[str, Any]) -> dict[str, Any]:
@@ -278,26 +296,23 @@ class GerenciadorTarefasAsync:
         self,
         raiz_deposito: Path,
         *,
+        opcoes: OpcoesGerenciadorAsync | None = None,
         memoria: MemoriaTrabalhos | None = None,
         proxy: ProxyLocalGuarda | None = None,
         log_conexoes: Path | None = None,
-        max_executores: int = MAX_EXECUTORES,
-        max_ativas: int = MAX_TAREFAS_ATIVAS,
-        coletor_url: Callable[[str, M.Trabalho, bool], dict[str, Any]] | None = None,
-        fabrica_opcoes_rede: Callable[[extrator.CotaNavegador, Any], P.OpcoesRede] | None = None,
-        relogio_mono: Callable[[], float] = time.monotonic,
     ) -> None:
+        cfg = opcoes or OpcoesGerenciadorAsync()
         self.raiz_deposito = Path(raiz_deposito)
         self.dir_tarefas = self.raiz_deposito / DIR_TAREFAS_NOME
         self._garantir_dir_tarefas()
-        self._memoria = memoria
-        self._proxy = proxy
-        self._log_conexoes = log_conexoes
-        self._max_executores = max(1, int(max_executores))
-        self._max_ativas = max(1, int(max_ativas))
-        self._coletor_url = coletor_url
-        self._fabrica_opcoes_rede = fabrica_opcoes_rede
-        self._relogio_mono = relogio_mono
+        self._memoria = memoria if memoria is not None else cfg.memoria
+        self._proxy = proxy if proxy is not None else cfg.proxy
+        self._log_conexoes = log_conexoes if log_conexoes is not None else cfg.log_conexoes
+        self._max_executores = max(1, int(cfg.max_executores))
+        self._max_ativas = max(1, int(cfg.max_ativas))
+        self._coletor_url = cfg.coletor_url
+        self._fabrica_opcoes_rede = cfg.fabrica_opcoes_rede
+        self._relogio_mono = cfg.relogio_mono
         self._lock = threading.Lock()
         self._encerrando = threading.Event()
         self._handles: dict[str, _HandleTarefa] = {}
@@ -364,21 +379,24 @@ class GerenciadorTarefasAsync:
         """Retorna True se o trabalho possui tarefa enfileirada ou em execução em disco."""
         return trabalho in self.trabalhos_com_tarefa_ativa()
 
+    def _marcar_interrompida_disco_unlocked(self, dado: dict[str, Any], agora: str) -> str:
+        id_t = str(dado["id_tarefa"])
+        dado["estado"] = "interrompida"
+        dado["causa"] = "servico-reiniciado"
+        dado["atualizada_em"] = agora
+        dado["finalizada_em"] = agora
+        dado["tem_checkpoint"] = self._caminho_checkpoint(id_t).is_file()
+        _gravar_json_atomico(self._caminho_tarefa(id_t), dado)
+        return id_t
+
     def reconciliar_na_subida(self) -> list[str]:
         """Marca tarefas órfãs (`enfileirada`/`em-execucao`) de processo anterior como `interrompida`."""
         reconciliadas: list[str] = []
         agora = M.agora_utc()
         with self._lock:
             for dado in self._ler_todas_do_disco():
-                id_t = str(dado["id_tarefa"])
-                if dado.get("estado") in ESTADOS_ATIVOS and id_t not in self._handles:
-                    dado["estado"] = "interrompida"
-                    dado["causa"] = "servico-reiniciado"
-                    dado["atualizada_em"] = agora
-                    dado["finalizada_em"] = agora
-                    dado["tem_checkpoint"] = self._caminho_checkpoint(id_t).is_file()
-                    _gravar_json_atomico(self._caminho_tarefa(id_t), dado)
-                    reconciliadas.append(id_t)
+                if dado.get("estado") in ESTADOS_ATIVOS and str(dado["id_tarefa"]) not in self._handles:
+                    reconciliadas.append(self._marcar_interrompida_disco_unlocked(dado, agora))
         return reconciliadas
 
     def _persistir_atualizacao(self, id_tarefa: str, **campos: Any) -> dict[str, Any]:
@@ -402,31 +420,28 @@ class GerenciadorTarefasAsync:
         with contextlib.suppress(FileNotFoundError, OSError):
             self._caminho_checkpoint(id_tarefa).unlink()
 
-    def _agendar(
-        self,
-        *,
-        tipo: str,
-        trabalho: str,
-        alvo: str,
-        parametros: dict[str, Any],
-        prazo_async_s: float,
-        checkpoint_inicial: dict[str, Any] | None,
-        progresso_inicial: dict[str, Any] | None,
-    ) -> dict[str, Any]:
+    def _submeter_unlocked(self, id_tarefa: str, registro: dict[str, Any]) -> dict[str, Any]:
+        _gravar_json_atomico(self._caminho_tarefa(id_tarefa), registro)
+        handle = _HandleTarefa(parar=threading.Event(), cancelar=threading.Event())
+        self._handles[id_tarefa] = handle
+        handle.future = self._pool.submit(self._executar_worker, id_tarefa, handle)
+        return dict(registro)
+
+    def _agendar(self, pedido: _PedidoAgendamento) -> dict[str, Any]:
         if self._encerrando.is_set():
             raise FalhaFonte("servico-em-encerramento")
-        slug = validar_slug_deposito(trabalho)
-        prazo = _validar_prazo_async(prazo_async_s)
+        slug = validar_slug_deposito(pedido.trabalho)
+        prazo = _validar_prazo_async(pedido.prazo_async_s)
         id_tarefa = gerar_uuid_v7()
         agora = M.agora_utc()
         registro: dict[str, Any] = {
             "versao": VERSAO_TAREFA,
             "id_tarefa": id_tarefa,
-            "tipo": tipo,
+            "tipo": pedido.tipo,
             "trabalho": slug,
             "estado": "enfileirada",
-            "alvo": alvo,
-            "parametros": parametros,
+            "alvo": pedido.alvo,
+            "parametros": pedido.parametros,
             "prazo_async_s": prazo,
             "criada_em": agora,
             "iniciada_em": None,
@@ -436,21 +451,17 @@ class GerenciadorTarefasAsync:
             "executor": "pf-coleta-pesquisa",
             "tentativas": 1,
             "causa": None,
-            "progresso": dict(progresso_inicial) if progresso_inicial else {},
+            "progresso": dict(pedido.progresso_inicial) if pedido.progresso_inicial else {},
             "resultado": None,
-            "tem_checkpoint": checkpoint_inicial is not None,
+            "tem_checkpoint": pedido.checkpoint_inicial is not None,
         }
         with self._lock:
             self._garantir_dir_tarefas()
             if self._contar_ativas_disco() >= self._max_ativas:
                 raise FalhaFonte("fila-tarefas-cheia", limite=self._max_ativas)
-            if checkpoint_inicial is not None:
-                self._salvar_checkpoint(id_tarefa, checkpoint_inicial)
-            _gravar_json_atomico(self._caminho_tarefa(id_tarefa), registro)
-            handle = _HandleTarefa(parar=threading.Event(), cancelar=threading.Event())
-            self._handles[id_tarefa] = handle
-            handle.future = self._pool.submit(self._executar_worker, id_tarefa, handle)
-        return dict(registro)
+            if pedido.checkpoint_inicial is not None:
+                self._salvar_checkpoint(id_tarefa, pedido.checkpoint_inicial)
+            return self._submeter_unlocked(id_tarefa, registro)
 
     def agendar_percorrer(
         self,
@@ -464,13 +475,15 @@ class GerenciadorTarefasAsync:
         """Persiste e enfileira um percurso assíncrono com checkpoint opcional."""
         params_ok = _validar_parametros_percorrer(parametros)
         return self._agendar(
-            tipo="percorrer",
-            trabalho=trabalho,
-            alvo=params_ok["semente"],
-            parametros=params_ok,
-            prazo_async_s=prazo_async_s,
-            checkpoint_inicial=checkpoint_inicial,
-            progresso_inicial=progresso_inicial,
+            _PedidoAgendamento(
+                tipo="percorrer",
+                trabalho=trabalho,
+                alvo=params_ok["semente"],
+                parametros=params_ok,
+                prazo_async_s=prazo_async_s,
+                checkpoint_inicial=checkpoint_inicial,
+                progresso_inicial=progresso_inicial,
+            )
         )
 
     def agendar_coletar(
@@ -485,15 +498,16 @@ class GerenciadorTarefasAsync:
         """Persiste e enfileira uma coleta em lote assíncrona com checkpoint opcional."""
         params_ok = _validar_parametros_coletar(parametros)
         urls = params_ok["urls"]
-        alvo = f"{len(urls)} URL(s): {urls[0]}"
         return self._agendar(
-            tipo="coletar",
-            trabalho=trabalho,
-            alvo=alvo,
-            parametros=params_ok,
-            prazo_async_s=prazo_async_s,
-            checkpoint_inicial=checkpoint_inicial,
-            progresso_inicial=progresso_inicial,
+            _PedidoAgendamento(
+                tipo="coletar",
+                trabalho=trabalho,
+                alvo=f"{len(urls)} URL(s): {urls[0]}",
+                parametros=params_ok,
+                prazo_async_s=prazo_async_s,
+                checkpoint_inicial=checkpoint_inicial,
+                progresso_inicial=progresso_inicial,
+            )
         )
 
     def status(self, id_tarefa: str) -> dict[str, Any]:
@@ -530,8 +544,9 @@ class GerenciadorTarefasAsync:
                 ts = _parsear_iso_utc(t.get("criada_em"))
                 if ts is not None:
                     idade = max(0.0, agora_s - ts)
-                    if mais_antiga_enfileirada is None or idade > mais_antiga_enfileirada:
-                        mais_antiga_enfileirada = idade
+                    mais_antiga_enfileirada = (
+                        idade if mais_antiga_enfileirada is None else max(mais_antiga_enfileirada, idade)
+                    )
             if slug_filtro and t.get("trabalho") != slug_filtro:
                 continue
             if estado and est_t != estado:
@@ -579,11 +594,7 @@ class GerenciadorTarefasAsync:
             dado["pid_dono"] = os.getpid()
             dado["atualizada_em"] = M.agora_utc()
             dado["tem_checkpoint"] = self._caminho_checkpoint(id_limpo).is_file()
-            _gravar_json_atomico(caminho, dado)
-            handle = _HandleTarefa(parar=threading.Event(), cancelar=threading.Event())
-            self._handles[id_limpo] = handle
-            handle.future = self._pool.submit(self._executar_worker, id_limpo, handle)
-            return dict(dado)
+            return self._submeter_unlocked(id_limpo, dado)
 
     def cancelar(self, id_tarefa: str) -> dict[str, Any]:
         """Cancela uma tarefa enfileirada, ativa ou interrompida de forma cooperativa."""
@@ -626,9 +637,8 @@ class GerenciadorTarefasAsync:
         with self._lock:
             for handle in self._handles.values():
                 handle.parar.set()
-                if handle.future is not None:
-                    if not handle.future.cancel():
-                        futures.append(handle.future)
+                if handle.future is not None and not handle.future.cancel():
+                    futures.append(handle.future)
         if futures:
             wait(futures, timeout=max(0.1, float(timeout_s)))
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -636,13 +646,7 @@ class GerenciadorTarefasAsync:
         with self._lock:
             for dado in self._ler_todas_do_disco():
                 if dado.get("estado") in ESTADOS_ATIVOS:
-                    id_t = str(dado["id_tarefa"])
-                    dado["estado"] = "interrompida"
-                    dado["causa"] = "servico-reiniciado"
-                    dado["atualizada_em"] = agora
-                    dado["finalizada_em"] = agora
-                    dado["tem_checkpoint"] = self._caminho_checkpoint(id_t).is_file()
-                    _gravar_json_atomico(self._caminho_tarefa(id_t), dado)
+                    self._marcar_interrompida_disco_unlocked(dado, agora)
 
     def _obter_memoria_trabalho(self, trab: M.Trabalho) -> Any:
         if self._memoria is None:
@@ -706,6 +710,52 @@ class GerenciadorTarefasAsync:
                 if self._handles.get(id_tarefa) is handle:
                     self._handles.pop(id_tarefa, None)
 
+    def _fechar_resultado_percorrer(
+        self,
+        id_tarefa: str,
+        cfg: P.ConfigPercurso,
+        res: dict[str, Any],
+        handle: _HandleTarefa,
+    ) -> None:
+        ckpt_final = res.get("checkpoint")
+        resumo_res = _resumir_resultado_percorrer(res)
+        progresso_final = {
+            "paginas_visitadas": int((res.get("resumo") or {}).get("paginas_visitadas", 0)),
+            "requisicoes_get": int((res.get("resumo") or {}).get("requisicoes_get", 0)),
+            "teto": cfg.teto,
+            "nos": int((res.get("resumo") or {}).get("nos", 0)),
+            "arestas": int((res.get("resumo") or {}).get("arestas", 0)),
+            "pendentes_fila": int(res.get("pendentes_fila", 0)),
+        }
+        parou_por = str(res.get("parou_por") or "")
+        estado_final = "concluida"
+        causa_final: str | None = None
+        if handle.cancelar.is_set():
+            estado_final, causa_final = "cancelada", "cancelada-pelo-usuario"
+        elif self._encerrando.is_set() or parou_por == "interrompido":
+            estado_final = "interrompida"
+            causa_final = "servico-reiniciado" if self._encerrando.is_set() else "interrompida"
+        elif parou_por == "prazo" and res.get("tem_pendencias"):
+            estado_final, causa_final = "interrompida", "prazo-async-esgotado"
+
+        if estado_final == "concluida":
+            self._remover_checkpoint(id_tarefa)
+            tem_ckpt = False
+        else:
+            if ckpt_final is not None:
+                self._salvar_checkpoint(id_tarefa, ckpt_final)
+            tem_ckpt = ckpt_final is not None
+
+        self._persistir_atualizacao(
+            id_tarefa,
+            estado=estado_final,
+            causa=causa_final,
+            progresso=progresso_final,
+            resultado=resumo_res,
+            finalizada_em=M.agora_utc(),
+            tem_checkpoint=tem_ckpt,
+        )
+
     def _rodar_percorrer(self, id_tarefa: str, dado: dict[str, Any], handle: _HandleTarefa) -> None:
         slug = str(dado["trabalho"])
         params = dict(dado.get("parametros") or {})
@@ -740,70 +790,7 @@ class GerenciadorTarefasAsync:
             ao_progredir=_ao_progredir,
             deve_parar=handle.parar,
         )
-        ckpt_final = res.get("checkpoint")
-        resumo_res = _resumir_resultado_percorrer(res)
-        progresso_final = {
-            "paginas_visitadas": int((res.get("resumo") or {}).get("paginas_visitadas", 0)),
-            "requisicoes_get": int((res.get("resumo") or {}).get("requisicoes_get", 0)),
-            "teto": cfg.teto,
-            "nos": int((res.get("resumo") or {}).get("nos", 0)),
-            "arestas": int((res.get("resumo") or {}).get("arestas", 0)),
-            "pendentes_fila": int(res.get("pendentes_fila", 0)),
-        }
-
-        if handle.cancelar.is_set():
-            if ckpt_final is not None:
-                self._salvar_checkpoint(id_tarefa, ckpt_final)
-            self._persistir_atualizacao(
-                id_tarefa,
-                estado="cancelada",
-                causa="cancelada-pelo-usuario",
-                progresso=progresso_final,
-                resultado=resumo_res,
-                finalizada_em=M.agora_utc(),
-                tem_checkpoint=ckpt_final is not None,
-            )
-            return
-
-        parou_por = str(res.get("parou_por") or "")
-        if self._encerrando.is_set() or parou_por == "interrompido":
-            if ckpt_final is not None:
-                self._salvar_checkpoint(id_tarefa, ckpt_final)
-            self._persistir_atualizacao(
-                id_tarefa,
-                estado="interrompida",
-                causa="servico-reiniciado" if self._encerrando.is_set() else "interrompida",
-                progresso=progresso_final,
-                resultado=resumo_res,
-                finalizada_em=M.agora_utc(),
-                tem_checkpoint=ckpt_final is not None,
-            )
-            return
-
-        if parou_por == "prazo" and res.get("tem_pendencias"):
-            if ckpt_final is not None:
-                self._salvar_checkpoint(id_tarefa, ckpt_final)
-            self._persistir_atualizacao(
-                id_tarefa,
-                estado="interrompida",
-                causa="prazo-async-esgotado",
-                progresso=progresso_final,
-                resultado=resumo_res,
-                finalizada_em=M.agora_utc(),
-                tem_checkpoint=ckpt_final is not None,
-            )
-            return
-
-        self._remover_checkpoint(id_tarefa)
-        self._persistir_atualizacao(
-            id_tarefa,
-            estado="concluida",
-            causa=None,
-            progresso=progresso_final,
-            resultado=resumo_res,
-            finalizada_em=M.agora_utc(),
-            tem_checkpoint=False,
-        )
+        self._fechar_resultado_percorrer(id_tarefa, cfg, res, handle)
 
     def _rodar_coletar(self, id_tarefa: str, dado: dict[str, Any], handle: _HandleTarefa) -> None:
         slug = str(dado["trabalho"])
@@ -814,8 +801,14 @@ class GerenciadorTarefasAsync:
         prazo_fim = self._relogio_mono() + prazo_s
 
         trab = M.Trabalho(slug, raiz=self.raiz_deposito, custodia=True, log_conexoes=self._log_conexoes)
-        reg_mem = self._obter_memoria_trabalho(trab)
-        cota = extrator.CotaNavegador()
+        ctx_url = _ContextoColetaUrl(
+            trab=trab,
+            imagens=imagens,
+            proxy=self._proxy,
+            cota=extrator.CotaNavegador(),
+            reg_mem=self._obter_memoria_trabalho(trab),
+            coletor_url=self._coletor_url,
+        )
         concluidas = _validar_checkpoint_coletar(self._carregar_checkpoint(id_tarefa))
         custodiadas = _indexar_custodiadas_manifesto(trab)
 
@@ -844,16 +837,7 @@ class GerenciadorTarefasAsync:
                 puladas += 1
                 continue
 
-            item = _coletar_uma_url(
-                url,
-                trab,
-                imagens=imagens,
-                proxy=self._proxy,
-                cota=cota,
-                reg_mem=reg_mem,
-                coletor_url=self._coletor_url,
-            )
-            concluidas[url] = item
+            concluidas[url] = _coletar_uma_url(url, ctx_url)
             agora_m = self._relogio_mono()
             if (
                 (len(concluidas) - ultima_gravacao_n) >= CHECKPOINT_COLETAR_CADA_ITENS
@@ -865,12 +849,14 @@ class GerenciadorTarefasAsync:
 
         self._finalizar_coletar(
             id_tarefa,
-            trab=trab,
-            urls=urls,
-            concluidas=concluidas,
-            puladas=puladas,
-            interrompida_causa=interrompida_causa,
-            cancelada=handle.cancelar.is_set(),
+            _FechoColeta(
+                trab=trab,
+                urls=urls,
+                concluidas=concluidas,
+                puladas=puladas,
+                interrompida_causa=interrompida_causa,
+                cancelada=handle.cancelar.is_set(),
+            ),
         )
 
     def _gravar_progresso_coletar(
@@ -899,47 +885,37 @@ class GerenciadorTarefasAsync:
         }
         self._persistir_atualizacao(id_tarefa, progresso=prog, tem_checkpoint=True)
 
-    def _finalizar_coletar(
-        self,
-        id_tarefa: str,
-        *,
-        trab: M.Trabalho,
-        urls: list[str],
-        concluidas: dict[str, dict[str, Any]],
-        puladas: int,
-        interrompida_causa: str | None,
-        cancelada: bool,
-    ) -> None:
-        colhidos = [concluidas[u] for u in urls if u in concluidas]
+    def _finalizar_coletar(self, id_tarefa: str, fecho: _FechoColeta) -> None:
+        colhidos = [fecho.concluidas[u] for u in fecho.urls if u in fecho.concluidas]
         ok_n = sum(1 for v in colhidos if v.get("ok"))
         falhas_n = sum(1 for v in colhidos if not v.get("ok"))
         prog = {
             "processadas": len(colhidos),
-            "total": len(urls),
+            "total": len(fecho.urls),
             "ok": ok_n,
             "falhas": falhas_n,
-            "puladas": puladas,
+            "puladas": fecho.puladas,
         }
         resultado = {
             "coletados": colhidos,
             "total": len(colhidos),
             "ok": ok_n,
             "falhas": falhas_n,
-            "manifesto": {"arquivo": str(trab.manifesto)},
+            "manifesto": {"arquivo": str(fecho.trab.manifesto)},
         }
-        if interrompida_causa is not None:
+        if fecho.interrompida_causa is not None:
             ckpt = {
                 "versao": VERSAO_CHECKPOINT_COLETAR,
                 "tipo": "coletar",
-                "concluidas": concluidas,
+                "concluidas": fecho.concluidas,
                 "indice": len(colhidos),
             }
             self._salvar_checkpoint(id_tarefa, ckpt)
-            estado = "cancelada" if cancelada else "interrompida"
+            estado = "cancelada" if fecho.cancelada else "interrompida"
             self._persistir_atualizacao(
                 id_tarefa,
                 estado=estado,
-                causa=interrompida_causa,
+                causa=fecho.interrompida_causa,
                 progresso=prog,
                 resultado=resultado,
                 finalizada_em=M.agora_utc(),

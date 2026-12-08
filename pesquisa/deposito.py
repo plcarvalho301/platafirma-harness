@@ -12,6 +12,7 @@ import errno
 import os
 import re
 import stat
+import tempfile
 import uuid
 from collections.abc import Callable, Collection
 from contextlib import AbstractContextManager
@@ -28,6 +29,24 @@ _RE_SLUG_DEPOSITO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ENTRADAS_IGNORADAS = frozenset({"lost+found"})
 _FLAGS_DIR_SEGURO = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _PREFIXO_DESCARTE = ".descartando."
+
+
+def gravar_bytes_atomico(destino: Path, conteudo: bytes, *, modo: int | None = None) -> None:
+    """Grava arquivo de estado atomicamente via `mkstemp` + `fsync` + `os.replace` (L1)."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_nome = tempfile.mkstemp(prefix=f".{destino.name}.", dir=str(destino.parent))
+    try:
+        if modo is not None:
+            os.fchmod(fd, modo)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(conteudo)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_nome, destino)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_nome)
+        raise
 
 
 def validar_slug_deposito(slug: str | None) -> str:
@@ -71,10 +90,8 @@ def _medir_arvore_dir_fd(dir_fd: int, st_raiz: os.stat_result) -> tuple[int, int
             st = os.lstat(nome, dir_fd=dir_fd)
         except FileNotFoundError:
             continue
-        if st.st_mtime < min_ts:
-            min_ts = st.st_mtime
-        if st.st_mtime > max_ts:
-            max_ts = st.st_mtime
+        min_ts = min(min_ts, st.st_mtime)
+        max_ts = max(max_ts, st.st_mtime)
         if stat.S_ISREG(st.st_mode):
             tamanho_bytes += st.st_size
             arquivos += 1

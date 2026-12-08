@@ -16,10 +16,8 @@ from __future__ import annotations
 import contextlib
 import heapq
 import json
-import os
 import re
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -32,6 +30,7 @@ from . import duplicata as D
 from . import extrator
 from . import manifesto as M
 from . import robots as R
+from .deposito import gravar_bytes_atomico
 from .envelope import FalhaFonte, UsoInvalido
 from .guarda import ProxyLocalGuarda, RegistradorConexao, UrlRecusada, criar_transporte_guarda, verifica_url
 from .prazo import CONEXAO_S, PRAZO_TOTAL_S
@@ -199,14 +198,13 @@ class _ControladorCortesia:
         *,
         registrar_conexao: RegistradorConexao | None = None,
         trabalho: str | None = None,
-        deve_parar: threading.Event | None = None,
     ) -> None:
         self.intervalo_s = intervalo_s
         self.dominios = dominios
         self.rede = rede
         self.registrar_conexao = registrar_conexao
         self.trabalho = trabalho
-        self.deve_parar = deve_parar
+        self.deve_parar: threading.Event | None = None
         self.clientes_host: dict[str, Any] = {}
         self.conexoes_criadas: dict[str, int] = {}
         self.ultimo_pedido: dict[str, float] = {}
@@ -223,6 +221,9 @@ class _ControladorCortesia:
             self._prazo_fim = None
             return
         self._prazo_fim = self._inicio_mono + float(prazo_total_s)
+
+    def definir_parada(self, deve_parar: threading.Event | None) -> None:
+        self.deve_parar = deve_parar
 
     def parada_solicitada(self) -> bool:
         return self.deve_parar is not None and self.deve_parar.is_set()
@@ -1312,26 +1313,16 @@ def _obter_pagina_com_cortesia(
     return None, None, "limite-de-taxa"
 
 
-def _visitar_uma_pagina(
+def _obter_ou_devolver_fila(
     ctx: _ContextoPercurso,
     url: str,
-    prof: int | None,
-    prof_ed: int | None = None,
-    *,
-    item_fila: tuple[int, _PrioFila, int, str] | None = None,
-) -> None:
+    item_fila: tuple[int, _PrioFila, int, str] | None,
+) -> tuple[extrator.Resposta | None, str | None, str | None]:
     est = ctx.est
-    if eh_link_de_arquivo(url):
-        _checar_arquivo_head(ctx, url, prof)
-        return
-    if est.paginas_get >= ctx.cfg.teto:
-        est.bateu_teto = True
-        return
-
     est.visitadas_get.add(url)
     est.paginas_get += 1
     try:
-        resp, seg_tent, causa_falha = _obter_pagina_com_cortesia(ctx, url)
+        return _obter_pagina_com_cortesia(ctx, url)
     except (_PrazoPercursoEsgotado, _ParadaPercursoSolicitada):
         est.visitadas_get.discard(url)
         est.paginas_get = max(0, est.paginas_get - 1)
@@ -1339,17 +1330,45 @@ def _visitar_uma_pagina(
             heapq.heappush(est.fila, item_fila)
         raise
 
+
+def _registrar_falha_pagina(
+    ctx: _ContextoPercurso,
+    url: str,
+    prof: int | None,
+    resp_info: tuple[extrator.Resposta | None, str | None, str | None],
+) -> None:
+    resp, seg_tent, causa_falha = resp_info
+    linha_err: dict[str, Any] = {
+        "ato": "percorrer", "url": url, "nao_achado": True, "causa": causa_falha or "erro", "ua": M.UA,
+    }
+    if resp is not None:
+        linha_err["url_final"] = resp.url_final
+        linha_err["status"] = resp.status
+    if seg_tent:
+        linha_err["segunda_tentativa"] = seg_tent
+    ctx.trab.grava_linha(linha_err)
+    _registrar_erro_http(ctx.est, url, causa_falha or "erro", prof, resp=resp, segunda_tentativa=seg_tent)
+
+
+def _visitar_uma_pagina(
+    ctx: _ContextoPercurso,
+    url: str,
+    niveis: tuple[int | None, int | None],
+    *,
+    item_fila: tuple[int, _PrioFila, int, str] | None = None,
+) -> None:
+    est = ctx.est
+    prof, prof_ed = niveis
+    if eh_link_de_arquivo(url):
+        _checar_arquivo_head(ctx, url, prof)
+        return
+    if est.paginas_get >= ctx.cfg.teto:
+        est.bateu_teto = True
+        return
+
+    resp, seg_tent, causa_falha = _obter_ou_devolver_fila(ctx, url, item_fila)
     if causa_falha is not None or resp is None:
-        linha_err: dict[str, Any] = {
-            "ato": "percorrer", "url": url, "nao_achado": True, "causa": causa_falha or "erro", "ua": M.UA,
-        }
-        if resp is not None:
-            linha_err["url_final"] = resp.url_final
-            linha_err["status"] = resp.status
-        if seg_tent:
-            linha_err["segunda_tentativa"] = seg_tent
-        ctx.trab.grava_linha(linha_err)
-        _registrar_erro_http(est, url, causa_falha or "erro", prof, resp=resp, segunda_tentativa=seg_tent)
+        _registrar_falha_pagina(ctx, url, prof, (resp, seg_tent, causa_falha))
         return
 
     tipo, tipo_por = extrator.tipo_real(resp.corpo, resp.cabecalho("content-type"))
@@ -1392,21 +1411,6 @@ def _visitar_uma_pagina(
     )
 
 
-def _escrever_bytes_atomico(destino: Path, conteudo: bytes) -> None:
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_nome = tempfile.mkstemp(prefix=f".{destino.name}.", dir=str(destino.parent))
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(conteudo)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_nome, destino)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_nome)
-        raise
-
-
 def _gravar_grafo_jsonl(trab: M.Trabalho, est: _EstadoGrafo) -> tuple[Path, str, list[dict[str, Any]]]:
     nos = list(est.nos_por_id.values())
     linhas_jsonl: list[str] = [json.dumps(no, ensure_ascii=False) for no in nos]
@@ -1421,7 +1425,7 @@ def _gravar_grafo_jsonl(trab: M.Trabalho, est: _EstadoGrafo) -> tuple[Path, str,
     conteudo = ("\n".join(linhas_jsonl) + "\n").encode() if linhas_jsonl else b""
     sha = M.sha256_bytes(conteudo)
     p_grafo = trab.dir / "grafo.jsonl"
-    _escrever_bytes_atomico(p_grafo, conteudo)
+    gravar_bytes_atomico(p_grafo, conteudo)
     return p_grafo, sha, nos
 
 
@@ -1462,7 +1466,7 @@ def _drenar_fila(ctx: _ContextoPercurso) -> None:
         if est.paginas_get >= ctx.cfg.teto and not eh_link_de_arquivo(url):
             est.bateu_teto = True
             break
-        _visitar_uma_pagina(ctx, url, prof, prof_ed, item_fila=item_fila)
+        _visitar_uma_pagina(ctx, url, (prof, prof_ed), item_fila=item_fila)
         _emitir_progresso_se_preciso(ctx)
 
 
@@ -1501,7 +1505,7 @@ def _executar_laco_percurso(ctx: _ContextoPercurso, semente: str, prefixo: str) 
         est.bateu_prazo = True
 
 
-def percorrer(
+def percorrer(  # noqa: PLR0913 — contrato público explícito da task t4 com parâmetros opcionais nomeados
     cfg: ConfigPercurso,
     trab: M.Trabalho,
     *,
@@ -1524,9 +1528,9 @@ def percorrer(
         rede,
         registrar_conexao=trab.grava_conexao,
         trabalho=trab.slug,
-        deve_parar=deve_parar,
     )
     cortesia.definir_prazo(cfg.prazo_total_s)
+    cortesia.definir_parada(deve_parar)
     ctx = _ContextoPercurso(
         cfg=cfg,
         trab=trab,
