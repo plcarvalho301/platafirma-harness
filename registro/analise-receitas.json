@@ -73,5 +73,25 @@
     "tipo": "analise",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/palavras-taxonomias"
+  },
+  "tesauro-velho-e-novo": {
+    "tipo": "preparacao",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/tesauro-velho-e-novo"
+  },
+  "traducao-arestas-tesauro": {
+    "tipo": "analise",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/traducao-arestas-tesauro"
+  },
+  "eventos-da-busca": {
+    "tipo": "preparacao",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/eventos-da-busca"
+  },
+  "vista-da-busca": {
+    "tipo": "analise",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/vista-da-busca"
   }
 }
