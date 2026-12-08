@@ -150,13 +150,14 @@ def _levantar_sem_resposta(recebido: str, cura: str, causa: BaseException | None
 
 
 def _runner_aceita_cwd(runner: Callable[..., subprocess.CompletedProcess[str]]) -> bool:
-    try:
-        params = inspect.signature(runner).parameters.values()
-    except (TypeError, ValueError):
+    assinatura: inspect.Signature | None = None
+    with contextlib.suppress(TypeError, ValueError):
+        assinatura = inspect.signature(runner)
+    if assinatura is None:
         return True
     return any(
         p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "cwd"
-        for p in params
+        for p in assinatura.parameters.values()
     )
 
 
