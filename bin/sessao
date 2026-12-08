@@ -11,7 +11,7 @@
 # escreve: sessao:{id} (hash no msg-mem; DEL em encerrar|limpar), ledger:{id}, giro:{id}, sessao.sessao (duravel)
 # consome: msg-mem (hash sessao:{id}) e Postgres da sessao
 # ambiente: PF_SUJEITO, PF_SESSAO_AUTORIZADA_POR, PF_SUPERFICIE[=desconhecida], PF_BIN, MEM_REDIS_HOST[=127.0.0.1], MEM_REDIS_PORT[=6380], SESSAO_PG_PORT[=5437], PF_ORDEM_ID, PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa], PF_SESSAO
-# depende: msg-mem (modulo redis), Postgres da sessao (psycopg), persona, seg, longjob, reidratar
+# depende: msg-mem (modulo redis), Postgres da sessao (psycopg), cliente_io.nomes_casa, seg, longjob, reidratar
 # substitui: monta-sessao <cadeira> na parte que cunha; redis-cli HSET sessao:*; psql -d sessao
 # conforme: parcial — chave viva em hash e registro duravel
 from __future__ import annotations
@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any
@@ -188,25 +189,56 @@ def _grava_chave(rc, sid: str, ch: dict[str, Any], ttl_s: int = TTL_SESSAO_S) ->
 
 # ------------------------------------------------------------------ organizacao
 def _vocabulario() -> tuple[dict | None, str | None]:
-    rc, out, err = _roda(["persona", "foto", "--json"], timeout=15)
-    if rc not in (0, 1) or not out.strip():
-        return None, (err or out).strip()[:200] or f"persona foto: exit {rc}"
+    lib_dir = str(_REPO_REAL / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
     try:
-        d = json.loads(out)
-    except ValueError:
-        return None, "persona foto: saida nao e JSON"
-    return (d if isinstance(d, dict) else None), (None if isinstance(d, dict) else "persona foto: JSON inesperado")
+        from cliente_io.nomes_casa import carregar_secao_das_cadeiras, raiz_casa_padrao  # noqa: PLC0415
+
+        secao = carregar_secao_das_cadeiras()
+    except Exception as exc:  # noqa: BLE001
+        return None, f"nomes_casa: {type(exc).__name__}: {exc}"[:200]
+    if not secao.cadeiras:
+        detalhe = secao.avisos[0] if secao.avisos else f"nenhuma cadeira publicada em {raiz_casa_padrao()}"
+        return None, f"nomes_casa: {detalhe}"[:200]
+    return (
+        {slug: {"nomes": list(decl.nomes)} for slug, decl in secao.cadeiras.items()},
+        None,
+    )
+
+
+def _norm_nome(texto: str) -> str:
+    nfd = unicodedata.normalize("NFD", texto or "")
+    limpo = "".join(c for c in nfd if unicodedata.category(c) != "Mn").casefold().strip()
+    return re.sub(r"\s+", " ", limpo)
+
+
+def _nomes_meta(meta: Any) -> tuple[str, ...]:
+    if not isinstance(meta, dict):
+        return ()
+    itens: list[str] = []
+    alias = meta.get("alias")
+    if isinstance(alias, str) and alias.strip():
+        itens.append(alias)
+    nomes = meta.get("nomes")
+    if isinstance(nomes, (list, tuple)):
+        itens.extend(n for n in nomes if isinstance(n, str) and n.strip())
+    return tuple(itens)
 
 
 def _canoniza(cadeira: str, voc: dict) -> str | None:
     suf = _sufixo(cadeira)
     if suf in voc:
         return suf
-    alvo = cadeira.strip().lower()
+    alvo_esp = _norm_nome(suf)
+    alvo_slug = re.sub(r"[\s_]+", "-", alvo_esp)
+    if alvo_slug in voc:
+        return alvo_slug
     for slug, meta in voc.items():
-        alias = (meta or {}).get("alias") if isinstance(meta, dict) else None
-        if alias and alias.strip().lower() == alvo:
-            return slug
+        for nome in _nomes_meta(meta):
+            norm = _norm_nome(nome)
+            if norm == alvo_esp or re.sub(r"[\s_]+", "-", norm) == alvo_slug:
+                return slug
     return None
 
 
