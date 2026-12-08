@@ -22,7 +22,7 @@ from .bancada import (
     ServicoBancada,
     criar_commit_resgate,
 )
-from .portas import DetalheErro, ErroDev, ForgeIndisponivel
+from .portas import DetalheErro, ErroDev, ErroForgeServidor, ForgeIndisponivel
 
 _MIN_CAMPOS_REF_REMOTA = 3
 _SEGUNDOS_POR_DIA = 86400
@@ -237,6 +237,15 @@ class ServicoSaneamento:
                 self._sanear_uma_worktree(ctx, wt_path, ramo, vivos)
         return vivos
 
+    def _ramo_padrao_remoto(self, base: Path) -> str | None:
+        proc = self.bancada._git_cmd(base, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+        if proc.returncode != 0:
+            return None
+        alvo = proc.stdout.strip()
+        if not alvo:
+            return None
+        return alvo.removeprefix("refs/remotes/origin/").removeprefix("origin/") or None
+
     def _sanear_remotos(self, ctx: _ContextoRepo, vivos: set[str]) -> None:
         dias_raw = self.bancada._env.get("PF_SANEAR_DIAS", "7").strip()
         try:
@@ -245,6 +254,10 @@ class ServicoSaneamento:
             ctx.resumo.incidentes.append(f"{ctx.repo}: PF_SANEAR_DIAS inválido ({dias_raw})")
             return
         limite = ctx.agora - dias * _SEGUNDOS_POR_DIA
+        ramo_padrao = self._ramo_padrao_remoto(ctx.base)
+        protegidos = {"main", "master"}
+        if ramo_padrao:
+            protegidos.add(ramo_padrao)
         refs_p = self.bancada._git_cmd(
             ctx.base,
             ["for-each-ref", "--format=%(refname:short) %(objectname) %(committerdate:unix)", "refs/remotes/origin"],
@@ -257,7 +270,7 @@ class ServicoSaneamento:
             if ref_curta in ("origin", "origin/HEAD", "origin/main", "origin/master"):
                 continue
             ramo = ref_curta.removeprefix("origin/")
-            if ramo in ("main", "master") or ramo in vivos:
+            if ramo in protegidos or ramo in vivos:
                 continue
             if not ts_str.isdigit():
                 continue
@@ -283,7 +296,11 @@ class ServicoSaneamento:
         if ctx.relatar:
             ctx.resumo.acoes.append(f"{ctx.repo} origin/{ramo}: relataria apagar ({motivo}, {sha[:7]})")
             return
-        self.bancada.forge.apagar_ramo_remoto(ctx.base, ctx.repo, ramo)
+        try:
+            self.bancada.forge.apagar_ramo_remoto(ctx.base, ctx.repo, ramo)
+        except (ErroForgeServidor, ForgeIndisponivel, ErroDev) as exc:
+            ctx.resumo.incidentes.append(f"{ctx.repo} origin/{ramo}: recusa ao apagar ({exc})")
+            return
         ctx.resumo.remotos_apagados += 1
         ctx.resumo.acoes.append(f"{ctx.repo} origin/{ramo}: apagado ({motivo}, sha {sha})")
 
