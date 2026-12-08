@@ -219,7 +219,17 @@ _INSTALADORES_DAS_STACKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("leitor.socket", "leitor.service", "leitor-extrator.socket", "leitor-extrator@.service"),
     ),
     ("leitor-escritor", "deploy/setup-escritor.sh", ("escritor.socket", "escritor.service")),
-    ("porta", "deploy/setup-ops.sh", ("porta.socket", "porta.service", "porta-tunel.service")),
+    (
+        "porta",
+        "deploy/setup-ops.sh",
+        (
+            "porta.socket",
+            "porta.service",
+            "porta-delegacao.socket",
+            "porta-delegacao.service",
+            "porta-tunel.service",
+        ),
+    ),
     ("porta", "deploy/setup-ops-healthcheck.sh", ("porta-saude.service", "porta-saude.timer")),
 )
 

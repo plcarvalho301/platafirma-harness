@@ -1956,6 +1956,20 @@ reiniciar_porta() {
   else
     printf 'porta:     AVISO — ops reiniciar porta saiu %s: %s\n' "$rc" "$(tail -n 1 <<<"$out")" >&2
   fi
+  if [ "$repo" = "platafirma-porta" ] && command -v systemctl >/dev/null 2>&1 && \
+    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+    systemctl --user cat porta-delegacao.service >/dev/null 2>&1; then
+    local out_del="" rc_del=0
+    out_del="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      "$ops_bin" reiniciar porta-delegacao 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_del=$?
+    if [ "$rc_del" -eq 0 ]; then
+      printf 'delegacao: %s\n' "$(tail -n 1 <<<"$out_del")"
+    else
+      printf 'delegacao: AVISO — ops reiniciar porta-delegacao saiu %s: %s\n' \
+        "$rc_del" "$(tail -n 1 <<<"$out_del")" >&2
+    fi
+  fi
   return 0
 }
 
