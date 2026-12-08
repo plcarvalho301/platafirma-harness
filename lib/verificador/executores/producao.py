@@ -861,15 +861,70 @@ def _verificar_servico_host(
     )
 
 
+def _resolver_compose_stack(caminho: str) -> Path:
+    p = Path(caminho)
+    if p.is_file():
+        return p
+    prefixo = "/opt/platafirma/current/"
+    if caminho.startswith(prefixo):
+        resto = caminho[len(prefixo) :]
+        curta, _, rel = resto.partition("/")
+        if curta and rel:
+            prod = Path(
+                (os.environ.get("PF_PROD_RAIZ") or os.environ.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip()
+            )
+            cand = prod / f"platafirma-{curta}" / "current" / rel
+            if cand.is_file():
+                return cand
+    return p
+
+
+def _compose_sob_demanda(caminho: str) -> bool:
+    """True quando o compose declara `x-platafirma: {sob_demanda: true}`."""
+    try:
+        texto = _resolver_compose_stack(caminho).read_text(encoding="utf-8")
+        doc = yaml.safe_load(texto)
+    except (OSError, yaml.YAMLError):
+        return False
+    if not isinstance(doc, Mapping):
+        return False
+    meta = doc.get("x-platafirma")
+    return isinstance(meta, Mapping) and meta.get("sob_demanda") is True
+
+
+def _stack_sob_demanda(
+    slug_stack: str,
+    ficha_stack: FichaProducao | None,
+    ctx: ContextoProducao,
+) -> bool:
+    composes = _lista_str(ficha_stack.dados.get("compose")) if ficha_stack else ()
+    if not composes:
+        for item in ctx.topologia:
+            if str(item.get("slug") or "").strip() == slug_stack:
+                composes = _lista_str(item.get("compose"))
+                break
+    return any(_compose_sob_demanda(c) for c in composes)
+
+
 def _verificar_servico_conteiner(
     alvo_chave: str,
     ficha_svc: FichaProducao,
     conteiner: Mapping[str, Any] | None,
     digests_release: Sequence[str],
     ctx: ContextoProducao,
+    ficha_stack: FichaProducao | None = None,
 ) -> VereditoItem:
     st, nome = normalizar_chave_servico(ficha_svc.chave)
+    f_stack = ficha_stack if ficha_stack is not None else ctx.fichas_stack.get(f"stack:{st}")
+    sob_demanda = _stack_sob_demanda(st, f_stack, ctx)
     if conteiner is None:
+        if sob_demanda:
+            return item_veredito(
+                alvo_chave,
+                "sim",
+                ctx.regua.servico,
+                servido={"servico": nome, "ativo": False, "sob_demanda": True},
+            )
         return item_veredito(
             alvo_chave,
             "nao",
@@ -885,6 +940,13 @@ def _verificar_servico_conteiner(
 
     apontamentos: list[Apontamento] = []
     c_nome = str(conteiner.get("nome") or nome)
+    if sob_demanda and not conteiner.get("ativo") and conteiner.get("saude") != "unhealthy":
+        return item_veredito(
+            alvo_chave,
+            "sim",
+            ctx.regua.servico,
+            servido={**dict(conteiner), "sob_demanda": True},
+        )
     if not conteiner.get("ativo") or conteiner.get("saude") == "unhealthy":
         apontamentos.append(
             Apontamento(
@@ -914,7 +976,11 @@ def _verificar_servico_conteiner(
                         f"servido={digest_serv or 'ausente'}, declarado={digest_decl}"
                     ),
                     severidade="bloqueante",
-                    cura=f"promova a revisão correta ou alinhe a stack com `ops subir instancia stack:{st}`",
+                    cura=(
+                        f"promova a release declarada ou alinhe `stack:{st}`"
+                        if sob_demanda
+                        else f"promova a revisão correta ou alinhe a stack com `ops subir instancia stack:{st}`"
+                    ),
                 )
             )
     elif digests_release:
@@ -974,7 +1040,9 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
     if eh_host:
         return _verificar_servico_host(alvo_chave, ficha_svc, ficha_stack, ctx), None
     cont = _casar_conteiner_do_servico(ficha_svc, conteineres_stack)
-    item = _verificar_servico_conteiner(alvo_chave, ficha_svc, cont, digests_release, ctx)
+    item = _verificar_servico_conteiner(
+        alvo_chave, ficha_svc, cont, digests_release, ctx, ficha_stack=ficha_stack
+    )
     return item, (str(cont.get("nome") or "") if cont is not None else None)
 
 
