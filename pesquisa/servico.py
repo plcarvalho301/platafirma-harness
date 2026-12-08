@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -31,21 +32,21 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from . import (
     api_publica,
     bancada,
-    citacoes as C,
     deposito,
-    exportar as X,
     extrator,
     formatos,
     guarda,
     historico,
     lote,
-    manifesto as M,
-    memoria as MEM,
-    percorrer as P,
     resolvedores,
     searxng,
     tarefas_async,
 )
+from . import citacoes as C
+from . import exportar as X
+from . import manifesto as M
+from . import memoria as MEM
+from . import percorrer as P
 from .envelope import FalhaFonte, UsoInvalido, envelope
 from .prazo import Relogio
 
@@ -56,6 +57,7 @@ JANELA_SINCRONA_S = 32.0
 _MAX_CORPO_HTTP = 8 * 1024 * 1024
 _MAX_TRABALHADORES_COLETAR = 4
 _TAMANHO_CABECA_PDF = 8
+_EXIT_USO_INVALIDO = 2
 _HTTP_OK_MIN = 200
 _HTTP_OK_MAX = 300
 _HTTP_400 = 400
@@ -74,23 +76,20 @@ _VERSAO_CURTA_LEN = 7
 _VERSAO_DESCONHECIDA = "desconhecida"
 _ATOS_SERVICO = frozenset(
     {
-        "consultar",
-        "resolver",
-        "ler",
-        "percorrer",
-        "coletar",
-        "historico",
-        "manifesto",
-        "exportar",
-        "citacoes",
-        "api",
-        "saude",
-        "bancada",
-        "publicar-lote",
-        "trabalhos",
-        "tarefa",
+        "consultar", "resolver", "ler", "percorrer", "coletar",
+        "historico", "manifesto", "exportar", "citacoes", "api",
+        "saude", "bancada", "publicar-lote", "trabalhos", "tarefa",
     }
 )
+
+
+@dataclass(frozen=True)
+class _ContextoColetaSync:
+    srv: ServidorPesquisa
+    trab: M.Trabalho
+    imagens: bool
+    cota: extrator.CotaNavegador
+    reg_mem: MEM.RegistroTrabalho
 
 
 def _sem_chaves_envelope(dados: dict[str, Any]) -> dict[str, Any]:
@@ -170,7 +169,7 @@ def _fetch_searxng_guardado(
         )
     except guarda.UrlRecusada as rec:
         raise FalhaFonte(f"guarda-de-rede:{rec.causa}") from rec
-    except Exception as exc:  # noqa: BLE001 — fronteira de cliente HTTP da metabusca: converte qualquer erro de transporte em FalhaFonte
+    except Exception as exc:
         raise FalhaFonte(f"searxng-fora:{type(exc).__name__}") from exc
     if not (_HTTP_OK_MIN <= status < _HTTP_OK_MAX):
         raise FalhaFonte(f"searxng-status-{status}")
@@ -295,6 +294,22 @@ def _confinar_caminho_custodia(raiz: Path, trabalho: str, arquivo_rel: str) -> P
     return real
 
 
+def _montar_opcoes_fatiar(opc: dict[str, Any], modo: str) -> dict[str, Any]:
+    kw: dict[str, Any] = {"modo": modo}
+    for campo_str in ("linhas", "paginas", "encoding"):
+        if opc.get(campo_str) not in (None, ""):
+            kw[campo_str] = str(opc[campo_str])
+    if opc.get("offset") not in (None, "", 0, "0"):
+        kw["offset"] = int(opc["offset"])
+    if opc.get("max_bytes") not in (None, ""):
+        kw["max_bytes"] = int(opc["max_bytes"])
+    if opc.get("inteiro"):
+        kw["inteiro"] = True
+    if opc.get("dpi") not in (None, ""):
+        kw["dpi"] = int(opc["dpi"])
+    return kw
+
+
 def _ler_custodia_remota(
     raiz: Path,
     trabalho: str,
@@ -330,23 +345,10 @@ def _ler_custodia_remota(
         sys.path.insert(0, lib_dir)
     from cliente_io.fatiar import le
 
-    kw: dict[str, Any] = {"modo": modo}
-    for campo_str in ("linhas", "paginas", "encoding"):
-        if opc.get(campo_str) not in (None, ""):
-            kw[campo_str] = str(opc[campo_str])
-    if opc.get("offset") not in (None, "", 0, "0"):
-        kw["offset"] = int(opc["offset"])
-    if opc.get("max_bytes") not in (None, ""):
-        kw["max_bytes"] = int(opc["max_bytes"])
-    if opc.get("inteiro"):
-        kw["inteiro"] = True
-    if opc.get("dpi") not in (None, ""):
-        kw["dpi"] = int(opc["dpi"])
-
-    res = le(real, **kw)
+    res = le(real, **_montar_opcoes_fatiar(opc, modo))
     if "erro" in res or res.get("recusado"):
         msg = str(res.get("erro") or res.get("falta") or "leitura-recusada")
-        if int(res.get("exit_code") or 2) == 2:
+        if int(res.get("exit_code") or _EXIT_USO_INVALIDO) == _EXIT_USO_INVALIDO:
             raise UsoInvalido(msg)
         raise FalhaFonte(msg, caminho=chave)
     return envelope("ler", trabalho, custodia=True, chave=chave, resultado=res)
@@ -675,31 +677,22 @@ def _executar_ler(
     return envelope("ler", trab.slug, conexoes=trab.conexoes(), **r)
 
 
-def _coletar_url_sincrona(
-    srv: ServidorPesquisa,
-    url: str,
-    trab: M.Trabalho,
-    *,
-    imagens: bool,
-    cota: extrator.CotaNavegador,
-    reg_mem: MEM.RegistroTrabalho,
-    prazo_s: float,
-) -> dict[str, Any]:
+def _coletar_url_sincrona(ctx: _ContextoColetaSync, url: str, prazo_s: float) -> dict[str, Any]:
     try:
         r = extrator.ler(
             url,
-            trab,
+            ctx.trab,
             foco=None,
             render=False,
             max_chars=0,
             offset=0,
-            imagens=imagens,
+            imagens=ctx.imagens,
             custodia=True,
             prazo_s=prazo_s,
-            proxy_local=srv.proxy,
-            registrar_conexao=trab.grava_conexao,
-            cota_navegador=cota,
-            memoria=reg_mem,
+            proxy_local=ctx.srv.proxy,
+            registrar_conexao=ctx.trab.grava_conexao,
+            cota_navegador=ctx.cota,
+            memoria=ctx.reg_mem,
         )
         item: dict[str, Any] = {
             "url": url,
@@ -727,15 +720,7 @@ def _coletar_url_sincrona(
         return item_err
 
 
-def _executar_coletar_janela(
-    srv: ServidorPesquisa,
-    urls: list[str],
-    trab: M.Trabalho,
-    *,
-    imagens: bool,
-    cota: extrator.CotaNavegador,
-    reg_mem: MEM.RegistroTrabalho,
-) -> tuple[dict[str, dict[str, Any]], bool]:
+def _executar_coletar_janela(ctx: _ContextoColetaSync, urls: list[str]) -> tuple[dict[str, dict[str, Any]], bool]:
     """Executa coleta em paralelo na janela síncrona de 32 s, retornando o que concluiu e se restam URLs."""
     deadline = time.monotonic() + JANELA_SINCRONA_S
     concluidas: dict[str, dict[str, Any]] = {}
@@ -747,16 +732,7 @@ def _executar_coletar_janela(
             while fila_urls and len(em_voo) < _MAX_TRABALHADORES_COLETAR and time.monotonic() < deadline:
                 u = fila_urls.pop(0)
                 prazo_item = max(1.0, deadline - time.monotonic())
-                fut = ex.submit(
-                    _coletar_url_sincrona,
-                    srv,
-                    u,
-                    trab,
-                    imagens=imagens,
-                    cota=cota,
-                    reg_mem=reg_mem,
-                    prazo_s=prazo_item,
-                )
+                fut = ex.submit(_coletar_url_sincrona, ctx, u, prazo_item)
                 em_voo[fut] = u
             if not em_voo:
                 break
@@ -811,14 +787,8 @@ def _executar_coletar(
             conexoes=trab.conexoes(),
         )
 
-    concluidas, tem_pendencias = _executar_coletar_janela(
-        srv,
-        urls,
-        trab,
-        imagens=imagens,
-        cota=cota,
-        reg_mem=reg_mem,
-    )
+    ctx_sync = _ContextoColetaSync(srv=srv, trab=trab, imagens=imagens, cota=cota, reg_mem=reg_mem)
+    concluidas, tem_pendencias = _executar_coletar_janela(ctx_sync, urls)
     colhidos = [concluidas[u] for u in urls if u in concluidas]
     if tem_pendencias:
         ok_n = sum(1 for item in colhidos if item.get("ok"))
@@ -948,6 +918,26 @@ def _executar_percorrer(
     return envelope("percorrer", trab.slug, custodia=True, conexoes=trab.conexoes(), **r)
 
 
+def _registrar_falha_historico(trab: M.Trabalho, url: str, exc: FalhaFonte, *, incluir_alvo: bool = False) -> FalhaFonte:
+    linha = trab.grava_linha(
+        {
+            "ato": "historico",
+            "url": url,
+            "alvo": url,
+            "nao_achado": True,
+            "falha": True,
+            "causa": exc.causa,
+        }
+    )
+    extra = {**exc.extra, "conexoes": trab.conexoes(), "custodia": trab.custodia}
+    if incluir_alvo:
+        extra["alvo"] = url
+    ref = trab.ref_manifesto(linha)
+    if ref is not None:
+        extra["manifesto"] = ref
+    return FalhaFonte(exc.causa, **extra)
+
+
 def _executar_historico(
     srv: ServidorPesquisa,
     dados: dict[str, Any],
@@ -962,21 +952,7 @@ def _executar_historico(
         try:
             historico.salvar(url)
         except FalhaFonte as exc:
-            linha = trab.grava_linha(
-                {
-                    "ato": "historico",
-                    "url": url,
-                    "alvo": url,
-                    "nao_achado": True,
-                    "falha": True,
-                    "causa": exc.causa,
-                }
-            )
-            extra = {**exc.extra, "conexoes": trab.conexoes(), "custodia": trab.custodia}
-            ref = trab.ref_manifesto(linha)
-            if ref is not None:
-                extra["manifesto"] = ref
-            raise FalhaFonte(exc.causa, **extra) from exc
+            raise _registrar_falha_historico(trab, url, exc) from exc
 
     em = dados.get("em")
     if em:
@@ -1011,21 +987,7 @@ def _executar_historico(
             trabalho=trab.slug,
         )
     except FalhaFonte as exc:
-        linha = trab.grava_linha(
-            {
-                "ato": "historico",
-                "url": url,
-                "alvo": url,
-                "nao_achado": True,
-                "falha": True,
-                "causa": exc.causa,
-            }
-        )
-        extra = {**exc.extra, "alvo": url, "conexoes": trab.conexoes(), "custodia": trab.custodia}
-        ref = trab.ref_manifesto(linha)
-        if ref is not None:
-            extra["manifesto"] = ref
-        raise FalhaFonte(exc.causa, **extra) from exc
+        raise _registrar_falha_historico(trab, url, exc, incluir_alvo=True) from exc
 
     linha = trab.grava_linha(
         {
@@ -1086,6 +1048,14 @@ def _executar_publicar_lote(srv: ServidorPesquisa, dados: dict[str, Any], slug: 
     return envelope("publicar-lote", slug, **_sem_chaves_envelope(res))
 
 
+def _executar_exportar(srv: ServidorPesquisa, dados: dict[str, Any], slug: str) -> dict[str, Any]:
+    trab_exp = M.Trabalho(slug, raiz=srv.raiz_deposito, custodia=False, log_conexoes=srv.log_conexoes)
+    if dados.get("juntar"):
+        X.juntar(trab_exp, str(dados["juntar"]), dados.get("rotulo"), dados.get("excluir"))
+    X.exportar(trab_exp, dados.get("rotulo"), dados.get("excluir"))
+    raise FalhaFonte("mediawiki-nao-implantada")
+
+
 def _executar_trabalhos(srv: ServidorPesquisa, dados: dict[str, Any]) -> dict[str, Any]:
     acao = str(dados.get("acao") or "").strip().lower()
     if acao == "listar":
@@ -1133,32 +1103,33 @@ def _executar_tarefa(srv: ServidorPesquisa, dados: dict[str, Any]) -> dict[str, 
     return envelope("tarefa", str(res.get("trabalho") or "-"), acao=acao, **_sem_chaves_envelope(res))
 
 
+_ATOS_SEM_TRABALHO = {
+    "saude": lambda srv, _dados: _executar_saude(srv),
+    "trabalhos": _executar_trabalhos,
+    "tarefa": _executar_tarefa,
+}
+
+_ATOS_COM_SLUG = {
+    "manifesto": _executar_manifesto,
+    "citacoes": _executar_citacoes,
+    "bancada": lambda _srv, dados, slug: _executar_bancada(dados, slug),
+    "publicar-lote": _executar_publicar_lote,
+    "exportar": _executar_exportar,
+}
+
+
 def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> dict[str, Any]:
     """Despacha um ato de pesquisa no serviço isolado."""
     if nome not in _ATOS_SERVICO:
         raise UsoInvalido(f"ato-desconhecido:{nome}")
-    if nome == "saude":
-        return _executar_saude(srv)
-    if nome == "trabalhos":
-        return _executar_trabalhos(srv, dados)
-    if nome == "tarefa":
-        return _executar_tarefa(srv, dados)
+    fn_sem_trab = _ATOS_SEM_TRABALHO.get(nome)
+    if fn_sem_trab is not None:
+        return fn_sem_trab(srv, dados)
 
     slug = _validar_slug_trabalho(dados.get("trabalho"))
-    if nome == "manifesto":
-        return _executar_manifesto(srv, dados, slug)
-    if nome == "citacoes":
-        return _executar_citacoes(srv, dados, slug)
-    if nome == "bancada":
-        return _executar_bancada(dados, slug)
-    if nome == "publicar-lote":
-        return _executar_publicar_lote(srv, dados, slug)
-    if nome == "exportar":
-        trab_exp = M.Trabalho(slug, raiz=srv.raiz_deposito, custodia=False, log_conexoes=srv.log_conexoes)
-        if dados.get("juntar"):
-            X.juntar(trab_exp, str(dados["juntar"]), dados.get("rotulo"), dados.get("excluir"))
-        X.exportar(trab_exp, dados.get("rotulo"), dados.get("excluir"))
-        raise FalhaFonte("mediawiki-nao-implantada")
+    fn_slug = _ATOS_COM_SLUG.get(nome)
+    if fn_slug is not None:
+        return fn_slug(srv, dados, slug)
 
     custodia = True if nome in ("coletar", "percorrer") else bool(dados.get("custodia", False))
     trab = M.Trabalho(
@@ -1187,7 +1158,7 @@ def despachar_ato(srv: ServidorPesquisa, nome: str, dados: dict[str, Any]) -> di
 class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: Any) -> None:
         msg = format % args
         sys.stderr.write(f"[pf-coleta-pesquisa] {self.address_string()} {msg}\n")
 
@@ -1261,7 +1232,7 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 — fronteira HTTP de /custodia: converte exceções em envelope JSON
             self._tratar_erro("ler", slug, exc)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         partes = urlsplit(self.path)
         srv: ServidorPesquisa = self.server  # type: ignore[assignment]
         if partes.path == "/saude":
@@ -1275,7 +1246,7 @@ class _HandlerPesquisa(http.server.BaseHTTPRequestHandler):
             return
         self._enviar_json(_HTTP_404, envelope("servico", "-", ok=False, causa="rota-inexistente"))
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         partes = urlsplit(self.path)
         srv: ServidorPesquisa = self.server  # type: ignore[assignment]
         if partes.path == "/citacoes":
