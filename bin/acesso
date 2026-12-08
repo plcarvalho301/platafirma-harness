@@ -20,16 +20,6 @@
 # volta diz nao (R13). Ato que so le declara exatamente `volta: sim — só lê`.
 # Regra do rotulo de produto, comentario #2217 do #3447: um verbo por tipo de ato, objeto
 # sempre pelo slug, mesmo antes de o tesauro ter o conceito.
-# face: decidir=IAM
-# face: listar=IAM
-# face: historico=IAM
-# face: vocabulario=IAM
-# face: politica=IAM
-# face: importar=IAM
-# face: conceder=IAM
-# face: revogar=IAM
-# face: desligar=IAM
-# face: orfaos=IAM
 # rotulo: decidir=Consultar {autorizacao}
 # rotulo: listar=Listar {autorizacao} vigente
 # rotulo: historico=Listar histórico de {autorizacao}

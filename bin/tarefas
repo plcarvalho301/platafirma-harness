@@ -4,7 +4,6 @@
 # dono: gestao-estrategica
 # use para: SEMPRE que o assunto for card, épico, feature, story, incidente ou débito técnico; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
 # atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono (leitura, trabalho)
-# mecanismo: espera-dono=casca
 #
 # Texto do controle. Todo ato cai na face Entrega.
 # Rótulo: verbo no infinitivo e objeto sem artigo, um verbo por tipo de ato (Listar uma coleção,
@@ -12,32 +11,6 @@
 # quando o conceito é do tesauro; termo da casa (card, comentário, estado, débito técnico) vai
 # escrito até o tesauro ter o braço da casa. volta: diz se
 # o efeito se desfaz; ato que só lê declara exatamente `sim — só lê`.
-# face: listar=Entrega
-# face: listar-tudo=Entrega
-# face: ler=Entrega
-# face: verificar=Entrega
-# face: criar=Entrega
-# face: editar=Entrega
-# face: modelo=Entrega
-# face: comentar=Entrega
-# face: comentarios=Entrega
-# face: insumo=Entrega
-# face: mover=Entrega
-# face: fechar=Entrega
-# face: apagar=Entrega
-# face: assinar=Entrega
-# face: dt=Entrega
-# face: achado=Entrega
-# face: desvio=Entrega
-# face: estados=Entrega
-# face: sub=Entrega
-# face: ordenar=Entrega
-# face: bloquear=Entrega
-# face: desbloquear=Entrega
-# face: carteira=Entrega
-# face: inventario=Entrega
-# face: aceite=Entrega
-# face: abrange=Entrega
 # rotulo: listar=Listar card aberto
 # rotulo: listar-tudo=Listar card do funil, parado inclusive
 # rotulo: ler=Abrir card
@@ -3919,7 +3892,7 @@ carteira() { # carteira [--desde AAAA-MM-DD]
 # régua do R28 dos indicadores do balde.
 #
 # `--json` devolve o corpo da API como veio, sem reformatar: a borda o serve a casca em /api/espera-dono
-# (mecanismo comum, `# mecanismo: espera-dono=casca`).
+# (mecanismo comum da casca).
 espera_dono() {
   local j; j=$(busca GET /espera-dono) || return 1
   case "${1:-}" in

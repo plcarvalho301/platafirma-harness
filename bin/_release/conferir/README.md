@@ -24,7 +24,7 @@ Com `--json`, retorna objeto com `ancora`, `classe`, `alvo`, `release` e lista d
 ## Classes servidas
 
 - `servico`: contêineres e stacks em execução contra o declarado no compose e nos pontos de deploy.
-- `verbo`: verbos instalados no PATH contra o acervo e o repositório da release. Ato que o cabeçalho põe numa face (`# face: <ato>=<face>`) sem `# rotulo:` ou sem `# volta:` sai como **aviso** (`avisos` no `--json`, linha `AVISO` no texto): não pesa no exit e não reprova o gate.
+- `verbo`: verbos instalados no PATH contra o acervo e o repositório da release.
 - `skill`: skills servidas contra as fontes no harness.
 - `procedencia`: caminhos executáveis contra o inventário declarado.
 - `superficie`: conformidade dos arquivos de superfície e conectores MCP.

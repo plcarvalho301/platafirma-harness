@@ -1162,110 +1162,12 @@ def _desde_familia(familia):
     return dado.get("no_ar_desde")
 
 
-# A chave e o ato, ou o ato e a opcao que separa o modo (`trocar --embedder`).
-_RE_LINHA_DE_ATO = re.compile(
-    r"^#\s*(face|rotulo|volta|atalho)\s*:\s*([A-Za-z0-9_-]+(?:\s+--[A-Za-z0-9_-]+)?)\s*=\s*(.*?)\s*$")
-
-
-def _atos_de_face_sem_texto(caminho):
-    """[(ato, [campos que faltam])] dos atos que o cabecalho poe numa face e que nao trazem
-    `rotulo:` e `volta:`. Cada campo e uma linha por ato, na forma
-    de `le:` e `escreve:` (`# face: <ato>=<face>`). Le o bloco de comentario do topo, sem o
-    limite de 12 linhas de cabecalho(): os atos de um verbo grande passam disso.
-
-    Ato de exclusao nao declara face e nao entra. Valor vazio conta como falta. Nao mede o
-    texto do rotulo: quem escreve e o dono do verbo, e a prosa nao se confere por regex."""
-    faces, rotulos, voltas = {}, {}, {}
-    try:
-        with open(caminho, "r", errors="replace") as f:
-            for i, linha in enumerate(f):
-                if i >= 400:
-                    break
-                if i == 0 and linha.startswith("#!"):
-                    continue
-                s = linha.strip()
-                if not s.startswith("#"):
-                    if s == "":
-                        continue
-                    break
-                m = _RE_LINHA_DE_ATO.match(s)
-                if not m:
-                    continue
-                campo, ato, valor = m.group(1), m.group(2), m.group(3)
-                alvo_dict = {"face": faces, "rotulo": rotulos, "volta": voltas}.get(campo)
-                if alvo_dict is not None:
-                    alvo_dict[ato] = valor
-    except OSError:
-        return []
-    saida = []
-    for ato, face in faces.items():
-        if not face:
-            continue
-        # Ato cujos modos diferem na volta declara o texto do controle uma vez por modo
-        # (`trocar --embedder`, `trocar --virar`); a face continua uma so por ato. Com modos,
-        # cada modo traz os dois campos e a chave do ato puro deixa de ser exigida.
-        modos = sorted({k for d in (rotulos, voltas) for k in d if k.startswith(ato + " --")})
-        for chave in modos or [ato]:
-            faltam = [c for c, d in (("rotulo:", rotulos), ("volta:", voltas)) if not d.get(chave)]
-            if faltam:
-                saida.append((chave, faltam))
-    return saida
-
-
-# Mecanismo comum da casca: as tres leituras que a casca
-# consome, cada uma do verbo dono do objeto, declaradas por `# mecanismo: <ato>=casca`. Mecanismo novo entra
-# por emenda da ADR e por esta lista.
-MECANISMOS_DA_CASCA = {
-    ("preferencia", "ler"): "casca",
-    ("preferencia", "escrever"): "casca",
-    ("ops", "listar"): "casca",
-    ("tarefas", "espera-dono"): "casca",
-}
-_RE_MECANISMO = re.compile(r"^#\s*(face|mecanismo|rotulo|atalho)\s*:\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$")
-
-
-def _mecanismo_fora_da_regra(nome, caminho):
-    """[motivo] do cabecalho que declara `casca` em `face:` (a casca e componente, nao face), `mecanismo:` fora
-    dos pares permitidos, ou valor de mecanismo que nao e o componente do par. Le o bloco de comentario do
-    topo, como `_atos_de_face_sem_texto`."""
-    motivos, mecanismos, textos = [], {}, []
-    try:
-        with open(caminho, "r", errors="replace") as f:
-            for i, linha in enumerate(f):
-                if i >= 400:
-                    break
-                if i == 0 and linha.startswith("#!"):
-                    continue
-                s = linha.strip()
-                if not s.startswith("#"):
-                    if s == "":
-                        continue
-                    break
-                m = _RE_MECANISMO.match(s)
-                if not m:
-                    continue
-                campo, ato, valor = m.groups()
-                if campo == "face" and valor.strip().lower() == "casca":
-                    motivos.append(f"face: {ato}=casca — casca e componente, nao face; o ato da casca vai em `mecanismo:`")
-                elif campo == "mecanismo":
-                    mecanismos[ato] = valor
-                elif campo in ("rotulo", "atalho"):
-                    textos.append((campo, ato))
-    except OSError:
-        return []
-    for ato, valor in mecanismos.items():
-        if MECANISMOS_DA_CASCA.get((nome, ato)) != valor:
-            motivos.append(f"mecanismo: {ato}={valor} fora dos pares permitidos")
-    return motivos
-
-
 def conferir_verbo(alvo, como_json=False):
     desde_familia = _desde_familia("platafirma-harness")
     cap_cache = {}
     porcapacidade = {}
     vistos = 0
     itens = []
-    avisos = []   # nao pesam no exit: o texto do controle nasce como aviso
     for nome in sorted(os.listdir(BIN)):
         if nome.startswith("_"):
             continue
@@ -1352,16 +1254,6 @@ def conferir_verbo(alvo, como_json=False):
             else:
                 if not como_json:
                     print(f"    capacid : {cap!r} resolvida na Olaria")
-        for motivo_mec in _mecanismo_fora_da_regra(nome, caminho):
-            tem_divergencia = True
-            problemas.append(motivo_mec)
-            if not como_json:
-                print(f"    MECANISM: {motivo_mec}")
-        for ato_face, faltam in _atos_de_face_sem_texto(caminho):
-            aviso = f"{nome} {ato_face}: ato de face sem {' nem '.join(faltam)} (aviso, nao reprova)"
-            avisos.append(aviso)
-            if not como_json:
-                print(f"    AVISO   : ato {ato_face} esta numa face e nao declara {' nem '.join(faltam)}")
         # a conta de capacidade e por capacidade do mapa: `dados/analise` e `analise` sao a mesma
         chave = _capacidade_do_mapa(cap) if cap and cap != "orfa" else (cap or "(nao declarada)")
         porcapacidade.setdefault(chave, []).append(nome)
@@ -1405,8 +1297,7 @@ def conferir_verbo(alvo, como_json=False):
             itens.append((nome_item, v))
     if not como_json:
         print()
-    return resultado.relatorio("verbo", alvo, itens, _sha_release(), como_json=como_json,
-                               extra={"avisos": avisos} if avisos else None)
+    return resultado.relatorio("verbo", alvo, itens, _sha_release(), como_json=como_json)
 
 
 # --- classe: repo -----------------------------------------------------------

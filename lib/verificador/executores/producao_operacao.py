@@ -35,23 +35,12 @@ from ..tipos import (
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
 _MAX_LINHAS_CABECALHO = 12
-_MAX_LINHAS_COMENTARIO = 400
 _LIMITE_SHA_CURTO = 12
 _TIMEOUT_CMD_S = 30
 _TIMEOUT_SETUP_S = 60
 _TIMEOUT_OLARIA_S = 15
 _PARTES_LOG_GIT = 4
 
-_MECANISMOS_DA_CASCA: Mapping[tuple[str, str], str] = {
-    ("preferencia", "ler"): "casca",
-    ("preferencia", "escrever"): "casca",
-    ("ops", "listar"): "casca",
-    ("tarefas", "espera-dono"): "casca",
-}
-_RE_LINHA_DE_ATO = re.compile(
-    r"^#\s*(face|rotulo|volta|atalho)\s*:\s*([A-Za-z0-9_-]+(?:\s+--[A-Za-z0-9_-]+)?)\s*=\s*(.*?)\s*$"
-)
-_RE_MECANISMO = re.compile(r"^#\s*(face|mecanismo|rotulo|atalho)\s*:\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*$")
 _CLASSES_EXCECAO_PROCEDENCIA = frozenset({"binario-de-terceiro"})
 _PAPEIS_FORA_DA_PORTA = frozenset({"especialista", "interno"})
 _SETUPS_UNIT_CHECK: Mapping[str, tuple[str, str]] = {
@@ -361,65 +350,6 @@ def _origem_verbo(nome: str, caminho: str, paths: Mapping[str, str]) -> tuple[st
     return "so-no-host", "sem contraparte em repo"
 
 
-def _iterar_bloco_comentario(caminho: str) -> list[str]:
-    if not os.path.isfile(caminho):
-        return []
-    linhas_com: list[str] = []
-    with open(caminho, encoding="utf-8", errors="replace") as fh:
-        for idx, linha in enumerate(fh):
-            if idx >= _MAX_LINHAS_COMENTARIO:
-                break
-            if idx == 0 and linha.startswith("#!"):
-                continue
-            limpa = linha.strip()
-            if limpa.startswith("#"):
-                linhas_com.append(limpa)
-            elif limpa:
-                break
-    return linhas_com
-
-
-def _atos_de_face_sem_texto(caminho: str) -> list[tuple[str, list[str]]]:
-    campos_por_tipo: dict[str, dict[str, str]] = {"face": {}, "rotulo": {}, "volta": {}}
-    for linha in _iterar_bloco_comentario(caminho):
-        m = _RE_LINHA_DE_ATO.match(linha)
-        if m and m.group(1) in campos_por_tipo:
-            campos_por_tipo[m.group(1)][m.group(2)] = m.group(3)
-    faces = campos_por_tipo["face"]
-    rotulos = campos_por_tipo["rotulo"]
-    voltas = campos_por_tipo["volta"]
-    saida: list[tuple[str, list[str]]] = []
-    for ato, face in faces.items():
-        if not face:
-            continue
-        modos = sorted({k for d in (rotulos, voltas) for k in d if k.startswith(f"{ato} --")})
-        for chave in modos or [ato]:
-            faltam = [c for c, d in (("rotulo:", rotulos), ("volta:", voltas)) if not d.get(chave)]
-            if faltam:
-                saida.append((chave, faltam))
-    return saida
-
-
-def _mecanismo_fora_da_regra(nome: str, caminho: str) -> list[str]:
-    motivos: list[str] = []
-    mecanismos: dict[str, str] = {}
-    for linha in _iterar_bloco_comentario(caminho):
-        m = _RE_MECANISMO.match(linha)
-        if not m:
-            continue
-        campo, ato, valor = m.groups()
-        if campo == "face" and valor.strip().lower() == "casca":
-            motivos.append(
-                f"face: {ato}=casca — casca é componente, não face; o ato da casca vai em mecanismo:"
-            )
-        elif campo == "mecanismo":
-            mecanismos[ato] = valor
-    for ato, valor in mecanismos.items():
-        if _MECANISMOS_DA_CASCA.get((nome, ato)) != valor:
-            motivos.append(f"mecanismo: {ato}={valor} fora dos pares permitidos")
-    return motivos
-
-
 def _slug_olaria(valor: object, prefixo: str) -> str | None:
     if isinstance(valor, list):
         valor = valor[0] if valor else None
@@ -652,29 +582,6 @@ def _avaliar_binario_verbo(
                         cura="declare uma capacidade existente na Olaria no cabeçalho do verbo",
                     )
                 )
-
-    for motivo_mec in _mecanismo_fora_da_regra(nome, caminho):
-        aponts.append(
-            Apontamento(
-                item="V4",
-                alvo=alvo_chave,
-                lugar=caminho,
-                exigencia=motivo_mec,
-                severidade="bloqueante",
-                cura="ajuste as linhas face:/mecanismo: conforme os pares permitidos da casca",
-            )
-        )
-    for ato_face, faltam in _atos_de_face_sem_texto(caminho):
-        aponts.append(
-            Apontamento(
-                item="V5",
-                alvo=alvo_chave,
-                lugar=caminho,
-                exigencia=f"ato de face '{ato_face}' sem {' nem '.join(faltam)}",
-                severidade="aviso",
-                cura="declare rotulo: e volta: para o ato de face",
-            )
-        )
 
     chave_cap, servido = _chave_e_servido_verbo(nome, classe, onde, cab, ctx.retirados)
     bloqueantes = [a for a in aponts if a.severidade == "bloqueante"]

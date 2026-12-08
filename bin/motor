@@ -47,17 +47,6 @@
 # escreve: estado=nada
 # escreve: parar=motor
 # escreve: limpar=arquivo-local
-# face: buscar=motor
-# face: medir=motor
-# face: listar=motor
-# face: ajuste=motor
-# face: indexar=motor
-# face: trocar=motor
-# face: consultas=motor
-# face: trabalhos=motor
-# face: estado=motor
-# face: parar=motor
-# face: limpar=motor
 # rotulo: buscar=Buscar no acervo
 # rotulo: medir=Medir o acerto da busca
 # rotulo: listar=Listar instancias do motor

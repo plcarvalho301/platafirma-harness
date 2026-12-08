@@ -14,11 +14,6 @@
 # grao da face. segredo nao declara face nem texto: e exclusao por decisao do dono
 # (aba Segredos da face IAM em stub). O repasse cru (`--`) de keycloak e
 # openssl executa qualquer comando da ferramenta, e por isso nao promete volta.
-# face: oscap=Operação
-# face: ssg=Operação
-# face: isolacao=IAM
-# face: keycloak=IAM
-# face: openssl=IAM
 # rotulo: oscap=Avaliar {hardening}
 # rotulo: ssg=Derivar {linha-de-base-de-controles}
 # rotulo: isolacao=Medir {isolacao}

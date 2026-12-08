@@ -5,7 +5,6 @@
 # classe: B
 # use para: «que versão está no ar e desde quando?»; promover release, «sobe isso», «promove»; ler e procurar arquivo como está servido
 # atos: estado (leitura, operacao), listar (leitura, operacao), ler (leitura, operacao), procurar (leitura, operacao), conferir (leitura, operacao), telas (leitura, operacao), promover (escrita, operacao), migrar (escrita, operacao), despachar (escrita, operacao)
-# mecanismo: telas=casca
 # forma: texto
 # le: estado=release,arquivo-local
 # le: listar=release
