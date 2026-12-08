@@ -47,11 +47,13 @@ _FANTASMA_NAMES = {
     "manifest.json", "manifest.yaml", "inventario.csv", "fila-lote.jsonl",
 }
 try:
-    from bin._ingerir.carga import (conferir_manifesto_portao_1, escanear_pasta_triagem, itens_da_chegada,
-                                    limpar_staging_entrada, linhas_das_excecoes, obter_manifesto_rclone)
+    from bin._ingerir.carga import (classificar_item_arquivo, conferir_manifesto_portao_1, escanear_pasta_triagem,
+                                    itens_da_chegada, limpar_staging_entrada, linhas_das_excecoes,
+                                    obter_manifesto_rclone)
 except ImportError:
-    from _ingerir.carga import (conferir_manifesto_portao_1, escanear_pasta_triagem, itens_da_chegada,
-                                limpar_staging_entrada, linhas_das_excecoes, obter_manifesto_rclone)
+    from _ingerir.carga import (classificar_item_arquivo, conferir_manifesto_portao_1, escanear_pasta_triagem,
+                                itens_da_chegada, limpar_staging_entrada, linhas_das_excecoes,
+                                obter_manifesto_rclone)
 
 _RE_WIKI_DATADO = re.compile(r"^(?:wiki/)?(.+?)@(\d{4}-\d{2}-\d{2})\.md$", re.IGNORECASE)
 
@@ -793,7 +795,576 @@ def encadear_estagios(lote: dict, ate: str, motor: str, autor: str) -> dict[str,
     return barradas
 
 
+# --- atos atômicos de pipeline:ingestao (lote entrada / lote incorporar) ---
+
+_BLOCO_LEITURA_BYTES = 65536
+_TETO_RECOMENDADO_OBRAS = 50
+_COLECOES_VALIDAS = ("firma", "pessoal")
+_REGRA_PIPELINE_INGESTAO = "configuracao:ingestao"
+_ESTADOS_FIM_LOTE = ("concluido", "falhou", "cancelado")
+_VEREDITOS_EXCECAO = ("reprovado", "bloqueada", "ja_ingerido", "auxiliar", "sem_leitor", "vazio", "json_comum")
+
+
+def _normalizar_colecao(valor: str | None) -> str:
+    limpo = (valor or "").strip()
+    if not limpo or limpo == "{colecao}":
+        return "firma"
+    return limpo
+
+
+def _recusar_atomico(
+    saida: int,
+    codigo: str,
+    onde: str,
+    recebido: str,
+    cura: str,
+    proximo: str = "acervo ingerir --help",
+) -> None:
+    from cliente_io.recusa import Recusa, escrever_lista
+
+    sys.exit(escrever_lista([Recusa(
+        saida=saida,
+        codigo=codigo,
+        onde=onde,
+        recebido=recebido,
+        regra=_REGRA_PIPELINE_INGESTAO,
+        cura=cura,
+        proximo=proximo,
+    )]))
+
+
+def _eh_origem_drive(origem: str) -> bool:
+    return (
+        origem.startswith(("gdrive:", "http://", "https://"))
+        or bool(re.search(r"/folders/[A-Za-z0-9_-]+", origem))
+    )
+
+
+def _headers_api() -> dict[str, str]:
+    return {"authorization": f"Bearer {TOKEN}"} if TOKEN else {}
+
+
+def _content_type_arquivo(caminho: str) -> str:
+    ct = mimetypes.guess_type(caminho)[0]
+    low = caminho.lower()
+    if low.endswith(".md"):
+        return "text/markdown"
+    if low.endswith(".pdf"):
+        return "application/pdf"
+    return ct or "application/octet-stream"
+
+
+def _resolver_autor(autor_flag: str | None) -> str:
+    if autor_flag and autor_flag.strip():
+        return autor_flag.strip()
+    cad = os.environ.get("PF_CADEIRA", "").strip().lower()
+    if cad:
+        return cad.removeprefix("claudinho-").removeprefix("claudinha-")
+    return "dados"
+
+
+def _sha256_streaming(caminho: str) -> tuple[str, int]:
+    h = hashlib.sha256()
+    total = 0
+    with open(caminho, "rb") as f:
+        while bloco := f.read(_BLOCO_LEITURA_BYTES):
+            h.update(bloco)
+            total += len(bloco)
+    return h.hexdigest(), total
+
+
+def _escanear_pasta_passe_unico(
+    pasta: str,
+) -> tuple[list[dict], list[dict], dict[str, dict], str]:
+    if os.path.isfile(pasta):
+        sha, sz = _sha256_streaming(pasta)
+        nome = os.path.basename(pasta)
+        estado, motivo = classificar_item_arquivo(nome, sz)
+        info = {
+            "rel": nome, "caminho": pasta, "nome": nome, "pasta_origem": "",
+            "sha256": sha, "tamanho": sz, "estado": estado, "motivo": motivo,
+        }
+        if estado == "chegado":
+            return [info], [], {}, sha
+        return [], [info], {}, sha
+
+    obras: list[dict] = []
+    excecoes: list[dict] = []
+    sidecars: dict[str, dict] = {}
+    entradas_hash: list[tuple[str, str]] = []
+
+    for raiz, dirs, arqs in os.walk(pasta):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for a in sorted(arqs):
+            if a.startswith("."):
+                continue
+            fp = os.path.join(raiz, a)
+            rel = os.path.relpath(fp, pasta).replace(os.sep, "/")
+            pasta_origem = os.path.dirname(rel)
+            sha, sz = _sha256_streaming(fp)
+            entradas_hash.append((rel, sha))
+            low = a.lower()
+            if low.endswith(".csv"):
+                sidecars.update(ler_sidecar_csv(fp))
+            elif low.endswith(".ods"):
+                sidecars.update(ler_sidecar_ods(fp))
+            estado, motivo = classificar_item_arquivo(a, sz)
+            info = {
+                "rel": rel, "caminho": fp, "nome": a, "pasta_origem": pasta_origem,
+                "sha256": sha, "tamanho": sz, "estado": estado, "motivo": motivo,
+            }
+            if estado == "chegado":
+                obras.append(info)
+            else:
+                excecoes.append(info)
+
+    h_pasta = hashlib.sha256()
+    for rel, sha in sorted(entradas_hash):
+        h_pasta.update(f"{rel}:{sha}\n".encode("utf-8"))
+    return obras, excecoes, sidecars, h_pasta.hexdigest()
+
+
+def _resolver_gdrive_atomico(origem: str) -> str:
+    m = re.search(r"/folders/([A-Za-z0-9_-]+)", origem)
+    if not m:
+        return origem if origem.startswith("gdrive:") else f"gdrive:{origem}"
+    fid = m.group(1)
+    try:
+        r = subprocess.run(
+            ["rclone", "lsjson", "--drive-root-folder-id", fid, "gdrive:", "--dirs-only"],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        _recusar_atomico(3, "balde-indisponivel", "acervo ingerir lote entrada", origem, f"falha ao consultar Drive: {e}")
+    if r.returncode != 0:
+        _recusar_atomico(1, "origem-inexistente", "acervo ingerir lote entrada", origem,
+                         f"rclone não resolveu a pasta {fid}: {r.stderr.strip()}")
+    return f"gdrive,root_folder_id={fid}:"
+
+
+def _aterrissar_origem_atomico(origem: str) -> tuple[str, str]:
+    remote = _resolver_gdrive_atomico(origem)
+    slug = _slug_origem(origem)
+    data = time.strftime("%Y%m%d")
+    entrada = os.path.join(str(instancia() / "var" / "entrada"), f"drive-{data}-{slug}")
+    os.makedirs(entrada, exist_ok=True)
+    try:
+        r = subprocess.run(
+            ["rclone", "copy", remote, entrada, "--drive-acknowledge-abuse"],
+            capture_output=True, text=True, timeout=1800, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        _recusar_atomico(3, "balde-indisponivel", "acervo ingerir lote entrada", origem, f"rclone copy falhou: {e}")
+    if r.returncode != 0:
+        err_txt = r.stderr.strip()
+        low_err = err_txt.lower()
+        if "not found" in low_err or "doesn't exist" in low_err or "directory not found" in low_err:
+            _recusar_atomico(1, "origem-inexistente", "acervo ingerir lote entrada", origem, err_txt)
+        _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote entrada", origem,
+                         f"rclone copy falhou ({r.returncode}): {err_txt}")
+    try:
+        manifesto = obter_manifesto_rclone(remote)
+        ok_p1, motivo_p1 = conferir_manifesto_portao_1(manifesto, entrada)
+    except Exception as e:  # noqa: BLE001 — falha de conferência do Portão 1 barra a entrada antes do conversor
+        _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote entrada", origem, f"Portão 1 falhou: {e}")
+    if not ok_p1:
+        _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote entrada", origem, motivo_p1)
+    dig_m = hashlib.sha256("\n".join(manifesto).encode("utf-8")).hexdigest()
+    return entrada, f"p1-{dig_m[:16]}"
+
+
+def _enviar_objetos_balde(
+    sessao: requests.Session,
+    obras: list[dict],
+    colecao: str,
+    headers: dict[str, str],
+) -> tuple[list[str], list[str]]:
+    enviados: list[str] = []
+    ja_no_balde: list[str] = []
+    vistos: set[str] = set()
+    q_col = urllib.parse.quote(colecao)
+
+    for ob in obras:
+        sha = ob["sha256"]
+        if sha in vistos:
+            continue
+        vistos.add(sha)
+        url = f"{BASE}/acervo/objetos/{sha}?colecao={q_col}"
+        try:
+            resp_head = sessao.head(url, headers=headers, timeout=30)
+        except requests.exceptions.RequestException as e:
+            _recusar_atomico(3, "balde-indisponivel", "acervo ingerir lote entrada", sha,
+                             f"balde ou serviço do acervo indisponível: {e}")
+        if resp_head.status_code == 200:
+            ja_no_balde.append(sha)
+            continue
+        if resp_head.status_code in (401, 403):
+            _recusar_atomico(4, "acesso-negado", "acervo ingerir lote entrada", sha,
+                             f"acesso negado ao balde ({resp_head.status_code})")
+        if resp_head.status_code >= 500:
+            _recusar_atomico(3, "balde-indisponivel", "acervo ingerir lote entrada", sha,
+                             f"balde indisponível ({resp_head.status_code}): {resp_head.text[:200]}")
+
+        h_put = {
+            **headers,
+            "Content-Length": str(ob["tamanho"]),
+            "Content-Type": _content_type_arquivo(ob["caminho"]),
+        }
+        try:
+            with open(ob["caminho"], "rb") as f:
+                resp_put = sessao.put(url, data=f, headers=h_put, timeout=300)
+        except requests.exceptions.RequestException as e:
+            _recusar_atomico(3, "balde-indisponivel", "acervo ingerir lote entrada", sha,
+                             f"falha ao enviar objeto ao balde: {e}")
+        if resp_put.status_code in (201, 204):
+            enviados.append(sha)
+        elif resp_put.status_code in (401, 403):
+            _recusar_atomico(4, "acesso-negado", "acervo ingerir lote entrada", sha,
+                             f"acesso negado ao gravar no balde ({resp_put.status_code})")
+        elif resp_put.status_code >= 500:
+            _recusar_atomico(3, "balde-indisponivel", "acervo ingerir lote entrada", sha,
+                             f"balde indisponível ({resp_put.status_code}): {resp_put.text[:200]}")
+        else:
+            _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote entrada", sha,
+                             f"erro ao gravar objeto no balde ({resp_put.status_code}): {resp_put.text[:200]}")
+    return enviados, ja_no_balde
+
+
+def _cmd_lote_entrada(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="acervo ingerir lote entrada", add_help=False)
+    p.add_argument("--origem", dest="origem", default=None)
+    p.add_argument("--colecao", "--bucket", dest="colecao", default="firma")
+    p.add_argument("--json", dest="como_json", action="store_true", default=False)
+    p.add_argument("-h", "--help", "--ajuda", dest="ajuda", action="store_true", default=False)
+    args, desconhecidos = p.parse_known_args(argv)
+
+    if args.ajuda:
+        sys.stderr.write("uso: acervo ingerir lote entrada --origem <pasta|gdrive|url> [--colecao <c>] [--json]\n")
+        return 2
+    if desconhecidos:
+        _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote entrada", " ".join(desconhecidos),
+                         "informe apenas --origem, --colecao e --json")
+    origem = (args.origem or "").strip()
+    if not origem:
+        _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote entrada", "(ausente)",
+                         "informe --origem <pasta|gdrive|url>")
+    colecao = _normalizar_colecao(args.colecao)
+    if colecao not in _COLECOES_VALIDAS:
+        _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote entrada", colecao,
+                         f"coleção inválida: esperado {' ou '.join(_COLECOES_VALIDAS)}")
+
+    if _eh_origem_drive(origem):
+        origem_local, manifesto_id = _aterrissar_origem_atomico(origem)
+    else:
+        if not (os.path.isdir(origem) or os.path.isfile(origem)):
+            _recusar_atomico(1, "origem-inexistente", "acervo ingerir lote entrada", origem,
+                             "informe um caminho local ou pasta do Drive existente")
+        origem_local = os.path.abspath(origem)
+        manifesto_id = ""
+
+    obras, excecoes, _, sha256_pasta = _escanear_pasta_passe_unico(origem_local)
+    if not manifesto_id:
+        manifesto_id = f"local-{sha256_pasta[:16]}"
+    if not obras:
+        _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote entrada", origem_local,
+                         "nenhum arquivo legível encontrado na origem")
+    if len(obras) > _TETO_RECOMENDADO_OBRAS:
+        sys.stderr.write(
+            f"ingerir: aviso: lote com {len(obras)} obras acima do teto recomendado de {_TETO_RECOMENDADO_OBRAS} "
+            "por disparo único (TTL de 3600 s no Keycloak); retomada por --pedido continua suportada\n"
+        )
+
+    with requests.Session() as sessao:
+        enviados, ja_no_balde = _enviar_objetos_balde(sessao, obras, colecao, _headers_api())
+
+    saida = {
+        "origem_local": origem_local,
+        "sha256_pasta": sha256_pasta,
+        "manifesto_id": manifesto_id,
+        "colecao": colecao,
+        "arquivos": [
+            {"arquivo": o["rel"], "sha256": o["sha256"], "tamanho": o["tamanho"], "pasta_origem": o["pasta_origem"]}
+            for o in obras
+        ],
+        "enviados": enviados,
+        "ja_no_balde": ja_no_balde,
+        "excecoes": [
+            {"arquivo": e["rel"], "sha256": e["sha256"], "estado": e["estado"], "motivo": e["motivo"] or e["estado"]}
+            for e in excecoes
+        ],
+    }
+    if args.como_json:
+        print(json.dumps(saida, ensure_ascii=False))
+    else:
+        print(
+            f"entrada concluída: {len(obras)} arquivo(s) · enviados={len(enviados)} · "
+            f"ja_no_balde={len(ja_no_balde)} · excecoes={len(excecoes)} · manifesto={manifesto_id}"
+        )
+    return 0
+
+
+def _montar_itens_lote(obras: list[dict], sidecars: dict[str, dict], colecao: str) -> list[dict]:
+    bucket = "pessoal" if colecao == "pessoal" else "acervo"
+    itens: list[dict] = []
+    for ob in obras:
+        rel = ob["rel"]
+        fp = ob["caminho"]
+        sha = ob["sha256"]
+        classif = dict(sidecars.get(rel) or sidecars.get(ob["nome"]) or {})
+        titulo = classif.pop("titulo", None)
+        if not titulo and fp.lower().endswith(".md"):
+            titulo = extrair_titulo_de_md(fp)
+        if not titulo:
+            titulo = os.path.splitext(ob["nome"])[0]
+        m_wiki = _RE_WIKI_DATADO.match(rel)
+        if m_wiki:
+            origem = {
+                "tipo": "pagina",
+                "endereco": f"wiki://{m_wiki.group(1)}",
+                "objeto": f"{bucket}/{sha}",
+                "edicao": m_wiki.group(2),
+            }
+        else:
+            origem = {"tipo": "objeto", "objeto": f"{bucket}/{sha}"}
+        item: dict = {"titulo": titulo, "arquivo": rel, "origem": origem}
+        if classif:
+            item["classificacao"] = classif
+        itens.append(item)
+    return itens
+
+
+def _registrar_chegada_sessao(
+    sessao: requests.Session,
+    lote_id: str,
+    obras: list[dict],
+    excecoes: list[dict],
+    sidecars: dict[str, dict],
+    headers: dict[str, str],
+) -> None:
+    itens = itens_da_chegada(obras, excecoes, sidecars)
+    if not itens:
+        return
+    try:
+        r = sessao.post(f"{BASE}/acervo/chegada", json={"lote_id": lote_id, "itens": itens}, headers=headers, timeout=120)
+        if r.status_code >= 400:
+            sys.stderr.write(f"ingerir: aviso: a chegada não registrou ({r.status_code}): {r.text[:200]}\n")
+    except (requests.exceptions.RequestException, ValueError) as e:
+        sys.stderr.write(f"ingerir: aviso: a chegada não registrou ({type(e).__name__}); o lote segue\n")
+
+
+def _aguardar_lote_sessao(sessao: requests.Session, lote_id: str, headers: dict[str, str]) -> dict:
+    while True:
+        try:
+            r_chk = sessao.get(f"{BASE}/acervo/lotes/{lote_id}?espera=540", headers=headers, timeout=600)
+        except requests.exceptions.RequestException as e:
+            _recusar_atomico(3, "dependencia-indisponivel", "acervo ingerir lote incorporar", lote_id,
+                             f"serviço do acervo sem resposta ao acompanhar lote: {e}")
+        if r_chk.status_code >= 500:
+            _recusar_atomico(3, "dependencia-indisponivel", "acervo ingerir lote incorporar", lote_id,
+                             f"serviço do acervo retornou {r_chk.status_code}")
+        if r_chk.status_code in (401, 403):
+            _recusar_atomico(4, "acesso-negado", "acervo ingerir lote incorporar", lote_id,
+                             f"acesso negado ao acompanhar lote ({r_chk.status_code})")
+        if r_chk.status_code != 200:
+            time.sleep(1.0)
+            continue
+        lote_atual = r_chk.json()
+        if lote_atual.get("estado") in _ESTADOS_FIM_LOTE:
+            return lote_atual
+        time.sleep(1.0)
+
+
+def _aplicar_ou_acompanhar_lote(
+    sessao: requests.Session,
+    lote: dict,
+    sha256_pasta: str,
+    headers: dict[str, str],
+) -> tuple[dict, bool]:
+    lote_id = lote["id"]
+    estado = lote.get("estado")
+    if estado == "concluido":
+        return lote, True
+    if estado == "em_execucao":
+        return _aguardar_lote_sessao(sessao, lote_id, headers), False
+    if estado != "planejado":
+        return lote, bool(lote.get("ja_existente"))
+
+    tem_aplicaveis = any(it.get("veredito") in ("criar", "edicao") for it in lote.get("itens") or [])
+    if not tem_aplicaveis:
+        return lote, True
+
+    try:
+        resp_app = sessao.post(
+            f"{BASE}/acervo/lotes/{lote_id}/aplicar",
+            json={"sha256_pasta": sha256_pasta},
+            headers=headers,
+            timeout=60,
+        )
+    except requests.exceptions.RequestException as e:
+        _recusar_atomico(3, "dependencia-indisponivel", "acervo ingerir lote incorporar", lote_id,
+                         f"serviço do acervo indisponível ao aplicar lote: {e}")
+    if resp_app.status_code >= 500:
+        _recusar_atomico(3, "dependencia-indisponivel", "acervo ingerir lote incorporar", lote_id,
+                         f"serviço do acervo retornou {resp_app.status_code}")
+    if resp_app.status_code in (401, 403):
+        _recusar_atomico(4, "acesso-negado", "acervo ingerir lote incorporar", lote_id,
+                         f"acesso negado ao aplicar lote ({resp_app.status_code})")
+    if resp_app.status_code not in (200, 202, 409):
+        _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote incorporar", lote_id,
+                         f"recusa ao aplicar lote ({resp_app.status_code}): {resp_app.text[:200]}")
+    return _aguardar_lote_sessao(sessao, lote_id, headers), False
+
+
+def _extrair_excecoes_incorporar(lote: dict, excecoes_triagem: list[dict]) -> list[dict]:
+    excecoes = [
+        {"arquivo": e["rel"], "veredito": e["estado"], "estado": e["estado"], "motivo": e["motivo"] or e["estado"]}
+        for e in excecoes_triagem
+    ]
+    for it in lote.get("itens") or []:
+        ver = it.get("veredito")
+        est = it.get("estado")
+        if ver not in _VEREDITOS_EXCECAO and est not in ("pulado", "parado", "falhou"):
+            continue
+        detalhes = [
+            f"{p.get('portao')}:{p.get('title', p.get('resultado'))}" + (f" — {p['detail']}" if p.get("detail") else "")
+            for p in it.get("portoes") or []
+            if p.get("resultado") != "aprovado"
+        ]
+        if it.get("problem"):
+            detalhes.append(it["problem"].get("detail") or it["problem"].get("title") or str(it["problem"]))
+        excecoes.append({
+            "arquivo": it.get("arquivo") or "-",
+            "veredito": ver,
+            "estado": est,
+            "obra_id": it.get("obra_id"),
+            "motivo": "; ".join(detalhes) if detalhes else (est or ver or "excecao"),
+        })
+    return excecoes
+
+
+def _cmd_lote_incorporar(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="acervo ingerir lote incorporar", add_help=False)
+    p.add_argument("--origem-local", dest="origem_local", default=None)
+    p.add_argument("--sha256-pasta", dest="sha256_pasta", default=None)
+    p.add_argument("--manifesto", dest="manifesto", default=None)
+    p.add_argument("--colecao", "--bucket", dest="colecao", default="firma")
+    p.add_argument("--pedido", dest="pedido", default=None)
+    p.add_argument("--autor", dest="autor", default=None)
+    p.add_argument("--json", dest="como_json", action="store_true", default=False)
+    p.add_argument("-h", "--help", "--ajuda", dest="ajuda", action="store_true", default=False)
+    args, desconhecidos = p.parse_known_args(argv)
+
+    if args.ajuda:
+        sys.stderr.write(
+            "uso: acervo ingerir lote incorporar --origem-local <pasta> --sha256-pasta <sha> "
+            "--manifesto <id> [--colecao <c>] [--pedido <id>] [--autor <slug>] [--json]\n"
+        )
+        return 2
+    if desconhecidos:
+        _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote incorporar", " ".join(desconhecidos),
+                         "informe apenas os parâmetros declarados para lote incorporar")
+    origem_local = (args.origem_local or "").strip()
+    sha256_pasta_arg = (args.sha256_pasta or "").strip()
+    manifesto = (args.manifesto or "").strip()
+    if not origem_local or not sha256_pasta_arg or not manifesto:
+        _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote incorporar", "(ausente)",
+                         "informe --origem-local, --sha256-pasta e --manifesto")
+    colecao = _normalizar_colecao(args.colecao)
+    if colecao not in _COLECOES_VALIDAS:
+        _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote incorporar", colecao,
+                         f"coleção inválida: esperado {' ou '.join(_COLECOES_VALIDAS)}")
+    if not (os.path.isdir(origem_local) or os.path.isfile(origem_local)):
+        _recusar_atomico(1, "origem-inexistente", "acervo ingerir lote incorporar", origem_local,
+                         "pasta local de entrada não encontrada")
+
+    obras, excecoes_triagem, sidecars, sha256_atual = _escanear_pasta_passe_unico(origem_local)
+    if sha256_atual != sha256_pasta_arg:
+        _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote incorporar", sha256_atual,
+                         f"sha256 da pasta mudou desde a entrada (esperado {sha256_pasta_arg})")
+
+    itens = _montar_itens_lote(obras, sidecars, colecao)
+    if not itens:
+        saida_vazia = {
+            "lote_id": "",
+            "obras_criadas": [],
+            "excecoes": _extrair_excecoes_incorporar({"itens": []}, excecoes_triagem),
+            "ja_feito": True,
+        }
+        print(json.dumps(saida_vazia, ensure_ascii=False) if args.como_json else "incorporar: lote sem obras novas")
+        return 0
+
+    pedido_id = (args.pedido or "").strip() or (os.environ.get("PF_EXECUCAO_ID") or "").strip() or sha256_pasta_arg
+    payload = {
+        "autor": _resolver_autor(args.autor),
+        "ate": "catalogar",
+        "ocr": False,
+        "semantico": False,
+        "colecao": colecao,
+        "itens": itens,
+        "sha256_pasta": sha256_pasta_arg,
+        "pedido_id": pedido_id,
+    }
+    headers = _headers_api()
+
+    with requests.Session() as sessao:
+        try:
+            resp = sessao.post(f"{BASE}/acervo/lotes", json=payload, headers=headers, timeout=300)
+        except requests.exceptions.RequestException as e:
+            _recusar_atomico(3, "dependencia-indisponivel", "acervo ingerir lote incorporar", pedido_id,
+                             f"serviço do acervo sem resposta: {e}")
+        if resp.status_code >= 500:
+            _recusar_atomico(3, "dependencia-indisponivel", "acervo ingerir lote incorporar", pedido_id,
+                             f"serviço do acervo retornou {resp.status_code}")
+        if resp.status_code in (401, 403):
+            _recusar_atomico(4, "acesso-negado", "acervo ingerir lote incorporar", pedido_id,
+                             f"acesso negado ao criar lote ({resp.status_code})")
+        if resp.status_code != 201:
+            _recusar_atomico(1, "portao-entrada-reprovado", "acervo ingerir lote incorporar", pedido_id,
+                             f"erro ao planejar lote ({resp.status_code}): {resp.text[:200]}")
+        lote = resp.json()
+        if lote.get("estado") != "concluido":
+            _registrar_chegada_sessao(sessao, lote["id"], obras, excecoes_triagem, sidecars, headers)
+        lote_final, ja_feito = _aplicar_ou_acompanhar_lote(sessao, lote, sha256_pasta_arg, headers)
+
+    obras_criadas = [
+        it["obra_id"]
+        for it in lote_final.get("itens") or []
+        if it.get("obra_id") and it.get("veredito") in ("criar", "edicao") and it.get("estado") == "feito"
+    ]
+    excecoes = _extrair_excecoes_incorporar(lote_final, excecoes_triagem)
+    saida = {
+        "lote_id": lote_final["id"],
+        "obras_criadas": obras_criadas,
+        "excecoes": excecoes,
+        "ja_feito": ja_feito,
+    }
+    if args.como_json:
+        print(json.dumps(saida, ensure_ascii=False))
+    else:
+        print(
+            f"incorporar concluído: lote={saida['lote_id']} · obras_criadas={len(obras_criadas)} · "
+            f"excecoes={len(excecoes)} · ja_feito={ja_feito}"
+        )
+    return 0
+
+
+def _cmd_lote(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "--ajuda"):
+        sys.stderr.write("uso: acervo ingerir lote <entrada|incorporar> [opções]\n")
+        return 2
+    sub = argv[0]
+    if sub == "entrada":
+        return _cmd_lote_entrada(argv[1:])
+    if sub == "incorporar":
+        return _cmd_lote_incorporar(argv[1:])
+    _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote", sub,
+                     "subcomando inválido; use 'entrada' ou 'incorporar'")
+    return 2
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "lote":
+        sys.exit(_cmd_lote(sys.argv[2:]))
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--lote", dest="lote", default=None)
     parser.add_argument("--origem", dest="origem", default=None)
