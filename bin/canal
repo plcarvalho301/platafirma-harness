@@ -30,7 +30,7 @@ _FALLBACK_LIB = Path("/opt/platafirma/current/harness/lib")
 if _FALLBACK_LIB.is_dir() and str(_FALLBACK_LIB) not in sys.path:
     sys.path.append(str(_FALLBACK_LIB))
 
-from ajuda.servir import (  # noqa: E402
+from ajuda.servir import (
     DetalheRecusaUso,
     atender_ajuda_se_pedida,
     recusar_ato,
