@@ -2389,7 +2389,18 @@ PY
       return 4
     fi
   fi
-  printf 'gate:      verde (armario, conector e ExecStart)\n'
+  if [ "$repo" = "platafirma-porta" ] && [ -f "$arvore/porta/despachar/entrada.py" ]; then
+    local harness_dir="${PF_HARNESS_DIR:-$PROD_RAIZ/current/harness}"
+    [ -d "$harness_dir/lib" ] || harness_dir="$(cd "$AQUI/.." && pwd)"
+    rc=0
+    saida="$(cd "$harness_dir" && PYTHONPATH="$arvore" "$py_porta" -c 'import porta.despachar.entrada' 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      printf 'release: recusa: rev %s reprova na importacao de porta.despachar.entrada sob o harness (%s): %s — current segue em %s\n' \
+        "${sha:0:7}" "$harness_dir" "$saida" "$(curto_ou "$atual" '(nenhum)')" >&2
+      return 4
+    fi
+  fi
+  printf 'gate:      verde (armario, conector, ExecStart e porta.despachar.entrada)\n'
   return 0
 }
 
