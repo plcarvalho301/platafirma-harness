@@ -140,6 +140,10 @@ def blob_sha1(dados: bytes) -> str:
     return hashlib.sha1(cab + dados).hexdigest()
 
 
+_EXTENSOES_CODIGO_TRILHA = (".py", ".pyi")
+_MIN_PARTES_CODIGO_TRILHA = 2
+
+
 def _eh_texto_vedado_leitura(bruto: str) -> bool:
     if not bruto or not bruto.strip() or "\x00" in bruto:
         return True
@@ -156,7 +160,14 @@ def _eh_texto_vedado_leitura(bruto: str) -> bool:
         return True
     if any((partes[i], partes[i + 1]) in _PARES_VEDADOS_LEITURA for i in range(len(partes) - 1)):
         return True
-    return relativo and partes[0] == "trilha"
+    return (
+        relativo
+        and partes[0] == "trilha"
+        and not (
+            len(partes) >= _MIN_PARTES_CODIGO_TRILHA
+            and partes[-1].endswith(_EXTENSOES_CODIGO_TRILHA)
+        )
+    )
 
 
 def _eh_caminho_vedado_leitura(caminho: str | Path, raiz: Path | None = None) -> bool:
