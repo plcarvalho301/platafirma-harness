@@ -8,8 +8,8 @@ morada do que o repositório versiona. O instrumento que otimiza e cruza diagram
 ## Nome e render
 
 - Nome: `<assunto>[-<recorte>].<ext>`, kebab-case, sem prefixo de repositório e sem data.
-- Render leva o nome completo da fonte mais `.svg`: `topologia-estratos.d2` rende
-  `topologia-estratos.d2.svg`.
+- Render leva o nome completo da fonte mais `.svg`: `motor-atos-sobre-trilho.mmd` rende
+  `motor-atos-sobre-trilho.mmd.svg`.
 
 Regenerar, de dentro de `diagramas/`:
 
@@ -22,7 +22,4 @@ npx -y @mermaid-js/mermaid-cli -i <fonte>.mmd -o <fonte>.mmd.svg
 
 | diagrama | mostra | fonte |
 |---|---|---|
-| `posse-de-mensagem.mmd.svg` | posse e leitura de mensagem na fila | `posse-de-mensagem.mmd` |
-| `topologia-camadas.d2.svg` | camadas da plataforma | `topologia-camadas.d2` |
-| `topologia-estratos.d2.svg` | estratos da plataforma | `topologia-estratos.d2` |
 | — | atos do motor sobre trilho (sem render) | `motor-atos-sobre-trilho.mmd` |

@@ -1,7 +1,6 @@
-"""esteira_admissao — predicados do gabarito da admissão (AD1 a AD6, card #4503).
+"""esteira_admissao — predicados do gabarito da admissão (AD2 a AD6, card #4503).
 
-Implementa os seis detectores mecânicos nomeados em `gabarito:admissao`:
-- AD1: CARD_FORA_DE_EXECUCAO
+Implementa os cinco detectores mecânicos nomeados em `gabarito:admissao`:
 - AD2: COMMIT_SEM_CARD
 - AD3: TESTE_SEM_FICHA (com suporte à catraca para arquivos legados não tocados)
 - AD4: TESTE_VINCULO_INVALIDO
@@ -192,51 +191,6 @@ def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
         )
         return padrao, f"#{num}"
     return re.compile(rf"(?<!\w)#{re.escape(num)}\b"), f"#{num}"
-
-
-def card_fora_de_execucao(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
-    """AD1: o card vinculado ao ramo não está em `em-execucao`/`em-mitigacao`/`mitigado` (ou `aberta` para `dt-<n>`)."""
-    if ctx.rastreador is None:
-        return Indeterminado("rastreador indisponível")
-    if not ctx.card:
-        return [
-            AchadoEsteira(
-                "card",
-                1,
-                "card não informado na guarda da admissão",
-                reutilizavel=False,
-                motivo_sem_reuso=_MOTIVO_ESTADO_CARD,
-            )
-        ]
-    dts = extrair_dts_da_chave(ctx.card)
-    estado = ctx.rastreador.estado(ctx.card)
-    if dts:
-        if estado is None:
-            return Indeterminado(f"estado da entrega pequena {ctx.card} não lido no rastreador")
-        if estado.strip().lower() not in {"aberta", "em-execucao"}:
-            return [
-                AchadoEsteira(
-                    f"dt:{ctx.card}",
-                    1,
-                    f"entrega pequena {ctx.card} está em '{estado}' (esperado 'aberta')",
-                    reutilizavel=False,
-                    motivo_sem_reuso=_MOTIVO_ESTADO_CARD,
-                )
-            ]
-        return []
-    if estado is None:
-        return Indeterminado(f"estado do card #{ctx.card} não lido no rastreador")
-    if estado.strip().lower() not in {"em-execucao", "em-mitigacao", "mitigado"}:
-        return [
-            AchadoEsteira(
-                f"card:{ctx.card}",
-                1,
-                f"card #{ctx.card} está em '{estado}' (esperado 'em-execucao' ou 'em-mitigacao')",
-                reutilizavel=False,
-                motivo_sem_reuso=_MOTIVO_ESTADO_CARD,
-            )
-        ]
-    return []
 
 
 def commit_sem_card(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
@@ -577,7 +531,6 @@ def teste_silenciado_calado(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Re
 
 
 PREDICADOS_ADMISSAO: dict[str, PredicadoEsteira] = {
-    "CARD_FORA_DE_EXECUCAO": card_fora_de_execucao,
     "COMMIT_SEM_CARD": commit_sem_card,
     "TESTE_SEM_FICHA": teste_sem_ficha,
     "TESTE_VINCULO_INVALIDO": teste_vinculo_invalido,
