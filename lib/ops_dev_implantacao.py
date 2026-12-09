@@ -1398,15 +1398,20 @@ def _achar_uvicorn_porta(
     override = (os.environ.get("PF_PORTA_DEV_UVICORN") or "").strip()
     if override:
         return override
+    py_sys = Path(os.environ.get("PLATAFIRMA_PYTHON") or "/usr/bin/python3.12")
+    py_real = str(py_sys.resolve()) if py_sys.exists() else str(py_sys)
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+    sufixo_env = f"\npython={py_real} {py_ver}\n".encode("utf-8")
     for rel_lock in ("venvs/porta/uv.lock", "porta/uv.lock"):
         try:
             conteudo_lock = (arvore_porta / rel_lock).read_bytes()
         except OSError:
             continue
-        digest = hashlib.sha256(conteudo_lock).hexdigest()[:12]
-        cand = release_raiz / "venv" / f"porta-{digest}" / "bin" / "uvicorn"
-        if os.access(cand, os.X_OK):
-            return str(cand)
+        for blob in (conteudo_lock + sufixo_env, conteudo_lock):
+            digest = hashlib.sha256(blob).hexdigest()[:12]
+            cand = release_raiz / "venv" / f"porta-{digest}" / "bin" / "uvicorn"
+            if os.access(cand, os.X_OK):
+                return str(cand)
     venv_servido = atalhos / "venv" / "porta" / "bin" / "uvicorn"
     if os.access(venv_servido, os.X_OK):
         return str(venv_servido)

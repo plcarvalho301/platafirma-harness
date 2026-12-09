@@ -2319,7 +2319,21 @@ gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou
   local repo="$1" sha="$2" atual="$3" arvore py_porta py_path_porta conector_arq armario_arq alvos=()
   [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-core" ] || return 0
   arvore="$PROD_RAIZ/$repo/$sha"
-  py_porta="${PF_PORTA_PYTHON:-$PROD_RAIZ/current/venv/porta/bin/python}"
+  py_porta="${PF_PORTA_PYTHON:-}"
+  if [ -z "$py_porta" ] && [ "$repo" = "platafirma-porta" ]; then
+    local _v
+    for _v in "${VENVS_PRONTOS[@]}"; do
+      case "$_v" in
+        porta-*)
+          if [ -x "$PROD_RAIZ/venv/$_v/bin/python" ]; then
+            py_porta="$PROD_RAIZ/venv/$_v/bin/python"
+            break
+          fi
+          ;;
+      esac
+    done
+  fi
+  [ -n "$py_porta" ] || py_porta="$PROD_RAIZ/current/venv/porta/bin/python"
   [ -x "$py_porta" ] || py_porta="python3"
   if [ -f "$arvore/porta/configuracao.py" ]; then
     py_path_porta="$arvore"
@@ -3697,10 +3711,10 @@ cmd_promover() {
     GATE_SUITE_STATUS="n/a"
     GATE_SUITE_DETALHE=""
     gate_conferir_verbo "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-    gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-    gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
+    gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+    gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
     if [ "$etapa" = "montar" ]; then
