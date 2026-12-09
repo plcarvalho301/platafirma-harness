@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/diagrama/v1.schema.json",
+  "title": "Oferta de diagrama da casa",
+  "description": "Esquema do tipo diagrama (vista viva da arquitetura): estende o molde da operação, fixa contrapartida somente de leitura de vista e acrescenta as propriedades próprias da mecânica de diagrama.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+    }
+  ],
+  "required": [
+    "dialeto",
+    "fonte",
+    "recorte"
+  ],
+  "properties": {
+    "dialeto": {
+      "description": "Sintaxe canônica da fonte textual do diagrama (referencia:diagrama).",
+      "type": "string",
+      "enum": [
+        "mermaid",
+        "d2",
+        "plano-diagrama",
+        "html"
+      ]
+    },
+    "fonte": {
+      "description": "Caminho da fonte textual canônica no repositório de quem oferece, na forma repositório@caminho.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+    },
+    "render": {
+      "description": "Caminho do artefato renderizado gerado a partir da fonte, na forma repositório@caminho. Ausente quando a fonte é o próprio HTML.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+    },
+    "recorte": {
+      "description": "O recorte da arquitetura da casa mostrado pelo diagrama (peças, stack, capacidade ou fluxo).",
+      "type": "string",
+      "minLength": 1
+    },
+    "tokens": {
+      "description": "Origem das variáveis visuais aplicadas na fonte (padrão: tokens.css da Taipa).",
+      "type": "string",
+      "minLength": 1
+    },
+    "contrapartida": {
+      "properties": {
+        "muda": {
+          "const": "nada"
+        },
+        "repeticao": {
+          "const": "so-le"
+        }
+      }
+    }
+  },
+  "unevaluatedProperties": false
+}
