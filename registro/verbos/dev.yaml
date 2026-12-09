@@ -280,12 +280,14 @@ operacoes:
   - nome: sanear
     ato_catalogo: escrever
     escrita: true
-    resumo: recolhe bancadas entregues ou órfãs, destaca clones base e limpa ramos remotos vencidos
+    resumo: recolhe bancadas entregues, legadas ou órfãs, destaca clones base e limpa ramos remotos vencidos
     uso:
-      - "dev sanear [<repositorio>] [--relatar] [--json]"
+      - "dev sanear [<repositorio>] [--relatar] [--tudo] [--json]"
     flags:
       - flag: "--relatar"
         resumo: apenas relata pendências sem alterar arquivos ou ramos
+      - flag: "--tudo"
+        resumo: recolhe também bancadas vivas e limpa a árvore fixa de platafirma-casa para origin/main após salvar sobras em wip
       - flag: "--json"
         resumo: emite o resumo do saneamento em JSON
     exemplo: "dev sanear --relatar"

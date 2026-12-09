@@ -2,10 +2,10 @@
 """Saneamento determinístico e idempotente de clones base, bancadas e ramos remotos (#4499.t3).
 
 Regras cumpridas:
-- Nenhuma remoção ocorre sem preservar antes eventuais sobras em ramo de resgate `wip/...` no forge.
-- A `main` e todo ramo com bancada viva nunca saem.
+- Nenhuma remoção ou limpeza ocorre sem preservar antes eventuais sobras ou commits fora da `main` em ramo de resgate `wip/...` no forge.
+- A `main` nunca sai; em repositório direto em `main`, worktrees legadas fora de `main` (como `sessao/*`) saem com resgate, e `--tudo` limpa a árvore fixa `main` de volta a `origin/main` após salvar sobras em `wip/...`.
 - Como a `main` anda apenas em avanço direto, ancestralidade direta em `origin/main` basta
-  para reconhecer bancada ou ramo já entregues.
+  para reconhecer bancada ou ramo já entregues; com `--tudo`, bancadas vivas também saem com resgate.
 - Com `--relatar`, apenas relata pendências sem modificar disco ou forge.
 """
 from __future__ import annotations
@@ -47,6 +47,20 @@ class _ContextoRepo:
     relatar: bool
     agora: int
     resumo: _ResumoSaneamento
+    tudo: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _EstadoWorktree:
+    wt_path: Path
+    ramo: str
+    head: str
+    sujo: bool
+    ancestral: bool
+
+    @property
+    def fora_da_main(self) -> bool:
+        return bool(self.head) and not self.ancestral
 
 
 def _listar_worktrees_git(bancada: ServicoBancada, base: Path) -> dict[Path, str]:
@@ -181,57 +195,106 @@ class ServicoSaneamento:
         ctx.resumo.orfas_movidas += 1
         ctx.resumo.acoes.append(f"{ctx.repo} órfã {pasta.name}: movida para {destino_orfa.name} e recriada")
 
-    def _remover_worktree_entregue(self, ctx: _ContextoRepo, wt_path: Path, ramo: str, *, sujo: bool) -> None:
-        rotulo_ramo = ramo or "HEAD destacado"
+    def _inspecionar_worktree(self, ctx: _ContextoRepo, wt_path: Path, ramo: str) -> _EstadoWorktree:
+        head = self.bancada._git_cmd(wt_path, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
+        sujo = bool(self.bancada._git_cmd(wt_path, ["status", "--porcelain"]).stdout.strip())
+        ancestral = (
+            bool(head)
+            and self.bancada._git_cmd(ctx.base, ["merge-base", "--is-ancestor", head, ctx.ponta_main]).returncode == 0
+        )
+        return _EstadoWorktree(wt_path=wt_path, ramo=ramo, head=head, sujo=sujo, ancestral=ancestral)
+
+    def _remover_worktree(self, ctx: _ContextoRepo, wt: _EstadoWorktree, *, salvar_resgate: bool, motivo: str) -> None:
+        rotulo_ramo = wt.ramo or "HEAD destacado"
         if ctx.relatar:
             ctx.resumo.acoes.append(
-                f"{ctx.repo} {wt_path.name} ({rotulo_ramo}): relataria remover (ancestral de origin/main)"
+                f"{ctx.repo} {wt.wt_path.name} ({rotulo_ramo}): relataria remover ({motivo})"
             )
             return
         ramo_resgate = ""
-        if sujo:
+        if salvar_resgate:
             ramo_resgate = self._empurrar_sobras_wip(
-                wt_path,
+                wt.wt_path,
                 ctx.repo,
-                wt_path.name,
-                f"wip: sobras ao sanear {ctx.repo} {wt_path.name}",
+                wt.wt_path.name,
+                f"wip: sobras ao sanear {ctx.repo} {wt.wt_path.name}",
             )
-        if self.bancada._git_cmd(ctx.base, ["worktree", "remove", "--force", str(wt_path)]).returncode != 0:
-            shutil.rmtree(wt_path, ignore_errors=True)
+        if self.bancada._git_cmd(ctx.base, ["worktree", "remove", "--force", str(wt.wt_path)]).returncode != 0:
+            shutil.rmtree(wt.wt_path, ignore_errors=True)
             self.bancada._git_cmd(ctx.base, ["worktree", "prune"])
-        if ramo:
-            self.bancada._git_cmd(ctx.base, ["branch", "-D", ramo])
+        if wt.ramo:
+            self.bancada._git_cmd(ctx.base, ["branch", "-D", wt.ramo])
         ctx.resumo.removidas += 1
         extra = f" (sobras em {ramo_resgate})" if ramo_resgate else ""
-        ctx.resumo.acoes.append(f"{ctx.repo} {wt_path.name} ({rotulo_ramo}): removida{extra}")
+        ctx.resumo.acoes.append(f"{ctx.repo} {wt.wt_path.name} ({rotulo_ramo}): removida{extra}")
+
+    def _recolher_worktree(
+        self,
+        ctx: _ContextoRepo,
+        wt: _EstadoWorktree,
+        vivos: set[str],
+        *,
+        motivo: str,
+    ) -> None:
+        self._remover_worktree(ctx, wt, salvar_resgate=wt.sujo or wt.fora_da_main, motivo=motivo)
+        if ctx.relatar and wt.ramo:
+            vivos.add(wt.ramo)
+
+    def _sanear_main_direta(self, ctx: _ContextoRepo, wt: _EstadoWorktree) -> None:
+        if not ctx.tudo:
+            ctx.resumo.vivas.append(f"{ctx.repo} {wt.wt_path.name} (main): viva (direto em main)")
+            return
+        if not wt.sujo and wt.head == ctx.ponta_main:
+            return
+        if ctx.relatar:
+            ctx.resumo.acoes.append(
+                f"{ctx.repo} {wt.wt_path.name} (main): relataria limpar para origin/main (--tudo)"
+            )
+            return
+        ramo_resgate = ""
+        if wt.sujo or wt.fora_da_main:
+            ramo_resgate = self._empurrar_sobras_wip(
+                wt.wt_path,
+                ctx.repo,
+                f"{ctx.repo}-main",
+                f"wip: sobras ao sanear {ctx.repo} main",
+            )
+        reset_p = self.bancada._git_cmd(wt.wt_path, ["reset", "--hard", ctx.ponta_main])
+        clean_p = self.bancada._git_cmd(wt.wt_path, ["clean", "-fd"]) if reset_p.returncode == 0 else reset_p
+        if clean_p.returncode != 0:
+            ctx.resumo.incidentes.append(f"{ctx.repo} {wt.wt_path.name}: falha ao limpar main para origin/main")
+            return
+        if not self.bancada._arvore_do_grupo_escritor(wt.wt_path):
+            self.bancada._abrir_escrita_ao_grupo(wt.wt_path)
+        extra = f" (sobras em {ramo_resgate})" if ramo_resgate else ""
+        ctx.resumo.acoes.append(f"{ctx.repo} {wt.wt_path.name} (main): limpa em origin/main {ctx.ponta_main[:7]}{extra}")
+
+    def _registrar_viva(self, ctx: _ContextoRepo, wt: _EstadoWorktree, vivos: set[str]) -> None:
+        if wt.ramo:
+            vivos.add(wt.ramo)
+        atras = self.bancada._git_cmd(wt.wt_path, ["rev-list", "--count", f"HEAD..{ctx.ponta_main}"]).stdout.strip() or "0"
+        frente = self.bancada._git_cmd(wt.wt_path, ["rev-list", "--count", f"{ctx.ponta_main}..HEAD"]).stdout.strip() or "0"
+        rotulo_ramo = wt.ramo or "HEAD destacado"
+        ctx.resumo.vivas.append(f"{ctx.repo} {wt.wt_path.name} ({rotulo_ramo}): viva (+{frente}/-{atras})")
 
     def _sanear_uma_worktree(self, ctx: _ContextoRepo, wt_path: Path, ramo: str, vivos: set[str]) -> None:
         if not wt_path.exists():
             if not ctx.relatar:
                 self.bancada._git_cmd(ctx.base, ["worktree", "prune"])
             return
-        if self.bancada.eh_direto_em_main(ctx.repo) and ramo == "main":
-            vivos.add(ramo)
-            ctx.resumo.vivas.append(f"{ctx.repo} {wt_path.name} ({ramo}): viva (direto em main)")
-            return
-        head = self.bancada._git_cmd(wt_path, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
-        sujo = bool(self.bancada._git_cmd(wt_path, ["status", "--porcelain"]).stdout.strip())
-        entregue = (
-            bool(head)
-            and ramo not in ("main", "master")
-            and self.bancada._git_cmd(ctx.base, ["merge-base", "--is-ancestor", head, ctx.ponta_main]).returncode == 0
-        )
-        if entregue:
-            self._remover_worktree_entregue(ctx, wt_path, ramo, sujo=sujo)
-            if ctx.relatar and ramo:
+        wt = self._inspecionar_worktree(ctx, wt_path, ramo)
+        if self.bancada.eh_direto_em_main(ctx.repo):
+            if ramo == "main":
                 vivos.add(ramo)
+                self._sanear_main_direta(ctx, wt)
+                return
+            self._recolher_worktree(ctx, wt, vivos, motivo="legada em repositório direto em main")
             return
-        if ramo:
-            vivos.add(ramo)
-        atras = self.bancada._git_cmd(wt_path, ["rev-list", "--count", f"HEAD..{ctx.ponta_main}"]).stdout.strip() or "0"
-        frente = self.bancada._git_cmd(wt_path, ["rev-list", "--count", f"{ctx.ponta_main}..HEAD"]).stdout.strip() or "0"
-        rotulo_ramo = ramo or "HEAD destacado"
-        ctx.resumo.vivas.append(f"{ctx.repo} {wt_path.name} ({rotulo_ramo}): viva (+{frente}/-{atras})")
+        if ramo not in ("main", "master") and (wt.ancestral or ctx.tudo):
+            motivo = "ancestral de origin/main" if wt.ancestral else "--tudo"
+            self._recolher_worktree(ctx, wt, vivos, motivo=motivo)
+            return
+        self._registrar_viva(ctx, wt, vivos)
 
     def _sanear_worktrees(self, ctx: _ContextoRepo) -> set[str]:
         vivos: set[str] = set()
@@ -313,6 +376,7 @@ class ServicoSaneamento:
         repositorio: str | None = None,
         *,
         relatar: bool = False,
+        tudo: bool = False,
         agora: int | None = None,
     ) -> ResultadoOperacao:
         """Executa saneamento (ou apenas relata com `relatar=True`)."""
@@ -338,6 +402,7 @@ class ServicoSaneamento:
                 relatar=relatar,
                 agora=ts_ref,
                 resumo=resumo,
+                tudo=tudo,
             )
             self._sanear_cache(ctx)
             self._sanear_orfas(ctx)
@@ -365,6 +430,7 @@ class ServicoSaneamento:
         )
         dados: dict[str, Any] = {
             "relatar": relatar,
+            "tudo": tudo,
             "repos": repos,
             "removidas": resumo.removidas,
             "orfas_movidas": resumo.orfas_movidas,

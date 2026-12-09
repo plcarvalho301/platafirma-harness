@@ -116,7 +116,7 @@ _FLAGS_POR_ATO: dict[str, dict[str, bool]] = {
     "trazer": {"--json": False},
     "travar": {"--conferir": False, "--atualizar": True, "--atualizar-tudo": False, "--json": False},
     "clonar": {"--json": False},
-    "sanear": {"--relatar": False, "--json": False},
+    "sanear": {"--relatar": False, "--tudo": False, "--json": False},
     "apagar": {"--pedido": True, "--json": False},
 }
 
@@ -756,10 +756,11 @@ def _ato_sanear(ped: PedidoDev, srv: _ServicosDespacho) -> ResultadoOperacao:
             ),
         ) from exc
     if len(ped.posicionais) > 1:
-        raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev sanear", recebido=" ".join(ped.posicionais), regra="Use 'dev sanear [<repositorio>] [--relatar]'.", proximo="dev sanear --help"))
+        raise ErroDev(_SAIDA_USO, "forma-invalida", DetalheErro(onde="dev sanear", recebido=" ".join(ped.posicionais), regra="Use 'dev sanear [<repositorio>] [--relatar] [--tudo]'.", proximo="dev sanear --help"))
     return mod_san.ServicoSaneamento(bancada=srv.bancada).sanear(
         ped.posicionais[0] if ped.posicionais else None,
         relatar=bool(ped.opcoes.get("--relatar")),
+        tudo=bool(ped.opcoes.get("--tudo")),
     )
 
 
