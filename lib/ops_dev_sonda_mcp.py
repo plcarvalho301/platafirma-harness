@@ -249,7 +249,7 @@ def _sondas_mcp(token_jwt: str) -> tuple[tuple[str, dict[str, str], bytes, str],
             "jsonrpc": "2.0",
             "id": 2,
             "method": "server/discover",
-            "params": {},
+            "params": {"_meta": meta_canonico},
         }
     ).encode("utf-8")
     corpo_tools = json.dumps(

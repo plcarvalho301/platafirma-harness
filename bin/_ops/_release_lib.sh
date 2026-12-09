@@ -2357,7 +2357,7 @@ gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou
     tipo="${par%%:*}"
     arq="${par#*:}"
     rc=0
-    saida="$(PYTHONPATH="$py_path_porta" "$py_porta" -m porta.configuracao validar "$tipo" "$arq" 2>&1)" || rc=$?
+    saida="$(cd "$py_path_porta" && PYTHONPATH="$py_path_porta" "$py_porta" -m porta.configuracao validar "$tipo" "$arq" 2>&1)" || rc=$?
     if [ "$rc" -ne 0 ]; then
       printf 'release: recusa: rev %s reprova na configuracao da porta (%s): %s — current segue em %s\n' \
         "${sha:0:7}" "$tipo" "$saida" "$(curto_ou "$atual" '(nenhum)')" >&2
@@ -2367,7 +2367,7 @@ gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou
   local unit_porta="${PF_PORTA_UNIT:-$HOME/.config/systemd/user/porta.service}"
   if [ -f "$arvore/porta/app.py" ] && [ -r "$unit_porta" ]; then
     rc=0
-    saida="$(PYTHONPATH="$arvore" "$py_porta" - "$unit_porta" <<'PY' 2>&1
+    saida="$(cd "$arvore" && PYTHONPATH="$arvore" "$py_porta" - "$unit_porta" <<'PY' 2>&1
 import importlib
 import shlex
 import sys
