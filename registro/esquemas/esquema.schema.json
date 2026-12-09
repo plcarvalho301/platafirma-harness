@@ -2,19 +2,94 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/esquema/v1.schema.json",
   "title": "Molde da operação de esquema",
-  "description": "Estende o molde da operação para interfaces de dado pousado (declaração e vista), acrescentando versão, sentido da fronteira, dono da forma, lugar onde o dado pousa, forma canônica e tabela de códigos de recusa.",
+  "description": "Estende o molde comum da operação para interfaces de dado pousado (declaração e vista), declarando versão semântica, sentido da fronteira, dono da forma, regime de conteúdo, lugar onde o dado pousa, forma canônica, invariantes, depreciações e tabela de códigos de recusa.",
   "allOf": [
     {
       "$ref": "#/$defs/base"
+    },
+    {
+      "properties": {
+        "codigos": {
+          "items": {
+            "$ref": "#/$defs/codigo_recusa"
+          }
+        }
+      }
     }
   ],
   "unevaluatedProperties": false,
   "$defs": {
     "base": {
-      "description": "Forma aberta de esquema para extensão pelas filhas (declaração e vista).",
+      "description": "Forma aberta de esquema para extensão por declaração e vista.",
       "allOf": [
         {
           "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+        },
+        {
+          "if": {
+            "properties": {
+              "sentido": {
+                "const": "entrada"
+              }
+            },
+            "required": [
+              "sentido"
+            ]
+          },
+          "then": {
+            "properties": {
+              "dono_da_forma": {
+                "const": "quem-le"
+              },
+              "regime_conteudo": {
+                "const": "fechado"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "sentido": {
+                "const": "saida"
+              }
+            },
+            "required": [
+              "sentido"
+            ]
+          },
+          "then": {
+            "properties": {
+              "dono_da_forma": {
+                "const": "quem-grava"
+              },
+              "regime_conteudo": {
+                "const": "aberto"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "recusas": {
+                "minItems": 1
+              }
+            },
+            "required": [
+              "recusas"
+            ]
+          },
+          "then": {
+            "required": [
+              "codigos"
+            ],
+            "properties": {
+              "codigos": {
+                "minItems": 1
+              }
+            }
+          }
         }
       ],
       "required": [
@@ -26,9 +101,9 @@
       ],
       "properties": {
         "versao": {
-          "description": "Versão semântica da oferta (MAJOR.MINOR.PATCH).",
+          "description": "Versão semântica da oferta (MAJOR.MINOR.PATCH, sem zeros à esquerda).",
           "type": "string",
-          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
         },
         "sentido": {
           "description": "Sentido em que o dado cruza a fronteira: entrada na declaração, saída na vista.",
@@ -46,8 +121,16 @@
             "quem-grava"
           ]
         },
+        "regime_conteudo": {
+          "description": "Modelo de conteúdo aplicado na fronteira: fechado na declaração (recusa desconhecido), aberto na vista (leitor tolerante ignora campo novo).",
+          "type": "string",
+          "enum": [
+            "fechado",
+            "aberto"
+          ]
+        },
         "lugar": {
-          "description": "Onde o dado pousa: banco/schema/objeto ou caminho de arquivo ou projeção.",
+          "description": "Onde o dado pousa: banco/schema/objeto, caminho de arquivo, projeção ou endereço servido.",
           "type": "string",
           "minLength": 1
         },
@@ -55,23 +138,75 @@
           "description": "Arquivo(s) fonte que definem a estrutura do dado, na forma repositório@caminho.",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
           }
         },
+        "invariantes": {
+          "description": "Regras executáveis de negócio, vigência ou qualidade garantidas além dos tipos estruturais.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "depreciacoes": {
+          "description": "Elementos anunciados em ciclo de depreciação em duas etapas.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/depreciacao"
+          }
+        },
         "codigos": {
-          "description": "Tabela dos códigos de recusa emitidos pela operação, com classe, diagnóstico e correção.",
+          "description": "Tabela dos códigos de recusa e falha emitidos pela operação.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/codigo_recusa"
+            "$ref": "#/$defs/codigo_recusa_base"
           }
         }
       }
     },
-    "codigo_recusa": {
+    "depreciacao": {
+      "description": "Anúncio de elemento depreciado em ciclo de duas etapas.",
       "type": "object",
       "additionalProperties": false,
+      "required": [
+        "elemento",
+        "sucessora",
+        "anunciado_em",
+        "janela"
+      ],
+      "properties": {
+        "elemento": {
+          "description": "Nome do campo, coluna, chave ou operação depreciada.",
+          "type": "string",
+          "minLength": 1
+        },
+        "sucessora": {
+          "description": "Elemento ou interface que substitui o depreciado.",
+          "type": "string",
+          "minLength": 1
+        },
+        "anunciado_em": {
+          "description": "Data do anúncio de depreciação no formato AAAA-MM-DD.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "janela": {
+          "description": "Janela de uso zero exigida antes da retirada.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "codigo_recusa_base": {
+      "description": "Forma aberta de entrada da tabela de recusas, extensível por filhas (como tela e índice).",
+      "type": "object",
       "required": [
         "codigo",
         "classe",
@@ -85,7 +220,7 @@
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
         },
         "classe": {
-          "description": "O que quem chama deve fazer em seguida: corrigir a chamada, parar ou repetir.",
+          "description": "O que quem usa deve fazer em seguida: corrigir a chamada, parar ou repetir.",
           "type": "string",
           "enum": [
             "corrigir",
@@ -94,9 +229,9 @@
           ]
         },
         "saida": {
-          "description": "Código de saída da CLI correspondente, quando aplicável (0 a 5).",
+          "description": "Código de saída da CLI correspondente à recusa ou falha (1 a 5; saída 0 é sucesso).",
           "type": "integer",
-          "minimum": 0,
+          "minimum": 1,
           "maximum": 5
         },
         "diagnostico": {
@@ -108,8 +243,30 @@
           "description": "O próximo passo para quem chamou.",
           "type": "string",
           "minLength": 1
+        },
+        "proximo": {
+          "description": "Comando ou referência imediata para resolver a recusa, quando aplicável.",
+          "type": "string",
+          "minLength": 1
+        },
+        "dispara": {
+          "description": "Parada da casa acionada por este código, quando houver.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^parada:[a-z0-9]+(-[a-z0-9]+)*$"
         }
       }
+    },
+    "codigo_recusa": {
+      "description": "Entrada fechada da tabela de recusas para tipos que não acrescentam campos próprios.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/codigo_recusa_base"
+        }
+      ],
+      "unevaluatedProperties": false
     }
   }
 }

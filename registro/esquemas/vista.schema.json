@@ -2,26 +2,154 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/vista/v1.schema.json",
   "title": "Molde da operação de vista",
-  "description": "Estende o molde de esquema para vistas (sentido de saída, quem grava é dono da forma, somente leitura). Fixa sentido=saida, dono_da_forma=quem-grava, contrapartida.muda=nada e contrapartida.repeticao=so-le, e acrescenta natureza, leitor, vigencia_e_retrato e procedencia.",
+  "description": "Estende o molde de esquema para vistas (sentido de saída, quem grava é dono da forma, modelo aberto). A definição #/$defs/base serve de extensão para índice, tela e diagrama; a raiz fechada valida vistas de dados somente leitura (view SQL, função SQL tabular, família de views SQL e projeção compilada).",
   "allOf": [
     {
       "$ref": "#/$defs/base"
+    },
+    {
+      "if": {
+        "properties": {
+          "natureza": {
+            "enum": [
+              "view-sql",
+              "funcao-sql",
+              "familia-views-sql"
+            ]
+          }
+        },
+        "required": [
+          "natureza"
+        ]
+      },
+      "then": {
+        "required": [
+          "vigencia_e_retrato"
+        ],
+        "properties": {
+          "vigencia_e_retrato": {
+            "required": [
+              "filtro_vigencia",
+              "isolamento"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "natureza": {
+            "const": "funcao-sql"
+          }
+        },
+        "required": [
+          "natureza"
+        ]
+      },
+      "then": {
+        "properties": {
+          "vigencia_e_retrato": {
+            "required": [
+              "volatilidade",
+              "seguranca_execucao"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "natureza": {
+            "const": "familia-views-sql"
+          }
+        },
+        "required": [
+          "natureza"
+        ]
+      },
+      "then": {
+        "required": [
+          "gerador"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "natureza": {
+            "const": "projecao-compilada"
+          }
+        },
+        "required": [
+          "natureza"
+        ]
+      },
+      "then": {
+        "required": [
+          "procedencia"
+        ],
+        "properties": {
+          "procedencia": {
+            "required": [
+              "campos",
+              "versao_formato",
+              "frescor"
+            ]
+          }
+        }
+      }
     }
   ],
   "required": [
-    "natureza"
+    "natureza",
+    "origem",
+    "leitor"
   ],
+  "properties": {
+    "natureza": {
+      "description": "Forma técnica da vista de dados servida diretamente na classe vista.",
+      "type": "string",
+      "enum": [
+        "view-sql",
+        "funcao-sql",
+        "familia-views-sql",
+        "projecao-compilada"
+      ]
+    },
+    "contrapartida": {
+      "type": "object",
+      "properties": {
+        "volta": {
+          "minItems": 1
+        },
+        "muda": {
+          "const": "nada"
+        },
+        "repeticao": {
+          "const": "so-le"
+        }
+      }
+    },
+    "acoes": {
+      "description": "Vistas de dados oferecem apenas leitura, sem ações mutáveis.",
+      "maxItems": 0
+    },
+    "codigos": {
+      "items": {
+        "$ref": "https://platafirma.interno/esquemas/esquema/v1.schema.json#/$defs/codigo_recusa"
+      }
+    }
+  },
   "unevaluatedProperties": false,
   "$defs": {
     "base": {
-      "description": "Forma aberta de vista para extensão pelas filhas (índice, tela e diagrama).",
+      "description": "Forma aberta de vista para extensão por índice, tela e diagrama.",
       "allOf": [
         {
           "$ref": "https://platafirma.interno/esquemas/esquema/v1.schema.json#/$defs/base"
         }
-      ],
-      "required": [
-        "leitor"
       ],
       "properties": {
         "sentido": {
@@ -30,80 +158,204 @@
         "dono_da_forma": {
           "const": "quem-grava"
         },
-        "contrapartida": {
-          "type": "object",
-          "properties": {
-            "muda": {
-              "const": "nada"
-            },
-            "repeticao": {
-              "const": "so-le"
-            }
-          }
+        "regime_conteudo": {
+          "const": "aberto"
         },
         "natureza": {
-          "description": "Forma técnica em que a vista é servida.",
+          "description": "Forma técnica em que a vista é servida; cada classe fecha o próprio domínio.",
           "type": "string",
-          "enum": [
-            "view-sql",
-            "funcao-sql",
-            "familia-views-sql",
-            "projecao-compilada",
-            "indice-vetorial",
-            "indice-lexical",
-            "tela",
-            "diagrama"
-          ]
+          "minLength": 1
+        },
+        "origem": {
+          "description": "Chave(s) da origem no fichário (espelha deriva-de); obrigatória em vistas de dados e índices, opcional em telas estáticas e diagramas autorais.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(conjunto-de-dados|distribuicao|substrato):[a-z0-9]+(-[a-z0-9]+)*$"
+          }
         },
         "leitor": {
           "description": "Interface(s), verbo(s) ou componente(s) que atendem a leitura desta vista.",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1
           }
         },
-        "vigencia_e_retrato": {
-          "description": "Filtro de vigência aplicado e nível de isolamento exigido na leitura.",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "filtro_vigencia": {
-              "type": "string",
-              "minLength": 1
-            },
-            "isolamento": {
-              "type": "string",
-              "minLength": 1
-            }
+        "acoes": {
+          "description": "Opções de ação ofertadas pela vista além da leitura, cada uma apontando a interface que a atende.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/acao"
           }
         },
-        "procedencia": {
-          "description": "Metadados de procedência e frescor para projeções compiladas e vistas derivadas por lote.",
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "campos"
-          ],
-          "properties": {
-            "campos": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "versao_formato": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "frescor": {
-              "type": "string",
-              "minLength": 1
-            }
+        "chave_logica": {
+          "description": "Nome(s) do(s) campo(s) que identificam cada registro entregue pela vista.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
+        },
+        "ordenacao_padrao": {
+          "description": "Ordenação garantida pela vista, quando faz parte do contrato (dispara conferência de camada 3).",
+          "type": "string",
+          "minLength": 1
+        },
+        "vigencia_e_retrato": {
+          "$ref": "#/$defs/vigencia_e_retrato"
+        },
+        "procedencia": {
+          "$ref": "#/$defs/procedencia"
+        },
+        "gerador": {
+          "$ref": "#/$defs/gerador"
+        }
+      }
+    },
+    "acao": {
+      "description": "Opção acionável ofertada por uma vista, ligada à interface que a atende.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rotulo",
+        "atende_por"
+      ],
+      "properties": {
+        "rotulo": {
+          "description": "Nome da opção como quem usa a vê.",
+          "type": "string",
+          "minLength": 1
+        },
+        "atende_por": {
+          "description": "Interface, verbo, ato ou rota HTTP que atende a opção.",
+          "type": "string",
+          "minLength": 1
+        },
+        "efeito": {
+          "description": "Resumo do efeito ou navegação produzida, quando não for apenas leitura.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "vigencia_e_retrato": {
+      "description": "Regras de vigência, isolamento transacional, contexto de segurança e papel somente de leitura para vistas em banco relacional.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "filtro_vigencia": {
+          "description": "Predicado de vigência ou regra de derivação aplicada aos registros.",
+          "type": "string",
+          "minLength": 1
+        },
+        "isolamento": {
+          "description": "Nível de isolamento transacional exigido na leitura (PostgreSQL 18.7).",
+          "type": "string",
+          "enum": [
+            "READ COMMITTED READ ONLY",
+            "REPEATABLE READ READ ONLY",
+            "SERIALIZABLE READ ONLY"
+          ]
+        },
+        "seguranca_execucao": {
+          "description": "Contexto de permissões na execução da view ou função SQL.",
+          "type": "string",
+          "enum": [
+            "security-invoker",
+            "security-definer"
+          ]
+        },
+        "volatilidade": {
+          "description": "Classificação de volatilidade da função SQL de leitura.",
+          "type": "string",
+          "enum": [
+            "IMMUTABLE",
+            "STABLE"
+          ]
+        },
+        "papel_leitura": {
+          "description": "Papel(éis) somente de leitura autorizados no banco (conferidos na camada 1).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "procedencia": {
+      "description": "Metadados de procedência e frescor para projeções compiladas (Política 0012) e vistas derivadas por lote.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "campos"
+      ],
+      "properties": {
+        "campos": {
+          "description": "Campos do bloco de procedência presentes no artefato (na Política 0012: fornada, revisao, compilado_em, digest, versao_formato, ficha).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "versao_formato": {
+          "description": "Versão inteira do formato da projeção.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "frescor": {
+          "description": "Expectativa de atualidade ou gatilho que recompila a vista.",
+          "type": "string",
+          "minLength": 1
+        },
+        "falha_fechada": {
+          "description": "Indica se o leitor recusa servir diante de versao_formato desconhecida ou digest inválido.",
+          "type": "boolean"
+        }
+      }
+    },
+    "gerador": {
+      "description": "Regra determinística de geração para famílias de vistas derivadas do catálogo (como casa_leitura.<slug>).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fonte_gerador",
+        "fonte_metadados",
+        "padrao_nome",
+        "regra_colunas_dinamicas"
+      ],
+      "properties": {
+        "fonte_gerador": {
+          "description": "Arquivo do gerador no repositório de quem oferece (repositório@caminho).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+        },
+        "fonte_metadados": {
+          "description": "Catálogo ou tabelas de onde nascem as views e colunas dinâmicas.",
+          "type": "string",
+          "minLength": 1
+        },
+        "padrao_nome": {
+          "description": "Padrão de nomeação das views geradas na família.",
+          "type": "string",
+          "minLength": 1
+        },
+        "regra_colunas_dinamicas": {
+          "description": "Como cada coluna dinâmica é derivada dos metadados além das colunas fixas de contrapartida.volta.",
+          "type": "string",
+          "minLength": 1
         }
       }
     }
