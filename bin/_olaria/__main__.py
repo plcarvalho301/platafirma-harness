@@ -137,7 +137,9 @@ def _ler_arquivo_limitado(caminho: str) -> bytes:
         return arq.read(_LIMITE_LEITURA_BYTES)
 
 
-def _separar_entrada_yaml(resto: list[str]) -> tuple[list[str], list[str], str | None]:
+def _separar_flags_e_pos(
+    resto: list[str], *, capturar_yaml: bool
+) -> tuple[list[str], list[str], str | None]:
     pos: list[str] = []
     flags: list[str] = []
     caminho: str | None = None
@@ -156,49 +158,19 @@ def _separar_entrada_yaml(resto: list[str]) -> tuple[list[str], list[str], str |
             fim = min(i + _PASSO_COM, n)
             flags.extend(resto[i:fim])
             i = fim
-        elif tok == "-":
-            if caminho is None:
-                caminho = "-"
-            else:
-                pos.append(tok)
+        elif capturar_yaml and tok == "-" and caminho is None:
+            caminho = "-"
             i += 1
-        elif tok.startswith("-"):
+        elif tok.startswith("-") and tok != "-":
             flags.append(tok)
             i += 1
-        elif caminho is None and tok.endswith((".yaml", ".yml")):
+        elif capturar_yaml and caminho is None and tok.endswith((".yaml", ".yml")):
             caminho = tok
             i += 1
         else:
             pos.append(tok)
             i += 1
     return pos, flags, caminho
-
-
-def _separar_flags_nomes(resto: list[str]) -> tuple[list[str], list[str]]:
-    pos: list[str] = []
-    flags: list[str] = []
-    i = 0
-    n = len(resto)
-    while i < n:
-        tok = resto[i]
-        if tok in _FLAGS_COM_VALOR:
-            flags.append(tok)
-            if i + 1 < n:
-                flags.append(resto[i + 1])
-                i += 2
-            else:
-                i += 1
-        elif tok == "--com":
-            fim = min(i + _PASSO_COM, n)
-            flags.extend(resto[i:fim])
-            i = fim
-        elif tok.startswith("-") and tok != "-":
-            flags.append(tok)
-            i += 1
-        else:
-            pos.append(tok)
-            i += 1
-    return pos, flags
 
 
 def _limpar_escalar_yaml(bruto: str) -> str:
@@ -446,7 +418,7 @@ def _adaptar_argv_lote(
 
 
 def _preparar_entrada_nomes(resto: list[str]) -> tuple[list[str], bytes | None]:
-    pos, flags = _separar_flags_nomes(resto)
+    pos, flags, _ = _separar_flags_e_pos(resto, capturar_yaml=False)
     if not pos or pos[0] not in _FORMAS_NOMES:
         return ["nomes", *resto], None
     sub_ato = pos[0]
@@ -472,7 +444,7 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
         return ["gravar", *resto], _ler_stdin_limitado_bruto(forcar=False)
     if ato == "nomes":
         return _preparar_entrada_nomes(resto)
-    pos, flags, caminho_yaml = _separar_entrada_yaml(resto)
+    pos, flags, caminho_yaml = _separar_flags_e_pos(resto, capturar_yaml=True)
     if caminho_yaml is not None and caminho_yaml != "-":
         stdin_bytes = _ler_arquivo_limitado(caminho_yaml)
         tem_entrada = True

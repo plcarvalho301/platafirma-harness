@@ -14,7 +14,6 @@ import http.client
 import json
 import os
 import secrets
-import socket
 import time
 import urllib.error
 import urllib.request
@@ -181,10 +180,10 @@ class Cliente:
         except urllib.error.HTTPError as erro:
             bruto, status = erro.read(), erro.code
         except urllib.error.URLError as erro:
-            if isinstance(erro.reason, (TimeoutError, socket.timeout)):
+            if isinstance(erro.reason, TimeoutError):
                 raise SemResposta(f"{type(erro.reason).__name__}: {erro.reason}") from erro
             raise SemConexao(str(erro.reason)) from erro
-        except (TimeoutError, socket.timeout, http.client.HTTPException, OSError) as erro:
+        except (TimeoutError, http.client.HTTPException, OSError) as erro:
             msg = f"{type(erro).__name__}: {erro}" if str(erro) else type(erro).__name__
             raise SemResposta(msg) from erro
         return Resposta(status, _corpo(bruto))
