@@ -1568,13 +1568,20 @@ _ADAPTADORES = {
 }
 
 
-def _eh_alvo_platafirma_ui(alvo: AlvoLint) -> bool:
+def _nome_repositorio_alvo(alvo: AlvoLint) -> str:
     familia = (alvo.familia or "").strip()
+    if familia:
+        return familia
     chave = (alvo.chave or "").strip()
-    return familia == _regua_front.REPOSITORIO_UI or chave in (
-        _regua_front.REPOSITORIO_UI,
-        f"repositorio:{_regua_front.REPOSITORIO_UI}",
-    )
+    if chave.startswith("repositorio:"):
+        chave = chave.split(":", 1)[1].strip()
+    return chave.split("@", 1)[0].strip()
+
+
+def _caminho_no_diretorio(caminho: str, diretorio: str) -> bool:
+    cam = caminho.strip("/")
+    pref = diretorio.strip("/")
+    return cam == pref or cam.startswith(f"{pref}/")
 
 
 def _carregar_vistas_para_regua(ctx_rodada: _ContextoRodada) -> dict[str, list[str]] | None:
@@ -1588,22 +1595,13 @@ def _carregar_vistas_para_regua(ctx_rodada: _ContextoRodada) -> dict[str, list[s
     return {str(k): [str(a) for a in v] for k, v in brutas.items()}
 
 
-def _adaptar_regua_front(
+def _adaptar_regua_front_ui(
     regua: _ReguaResolvida,
     alvo: AlvoLint,
     raiz: Path,
     ctx_rodada: _ContextoRodada,
+    versao: str,
 ) -> _ResultadoDetector:
-    versao = _versao_regua_lista(regua)
-    if not _eh_alvo_platafirma_ui(alvo):
-        return _ResultadoDetector(apontamentos=[], versao_regua=versao)
-    if not regua.lista:
-        raise ErroServicoLint(
-            1,
-            "regua-inexistente",
-            f"régua '{regua.chave_canonica}' não encontrada no acervo",
-        )
-
     sha_base: str | None = None
     git_dir: Path | None = None
     if alvo.sha and alvo.sha_main and alvo.sha != alvo.sha_main:
@@ -1630,6 +1628,97 @@ def _adaptar_regua_front(
         versao_regua=versao,
         nao_julgados=nao_julgados,
         inconclusivo=inconclusivo,
+    )
+
+
+def _selecionar_entradas_regua_front(
+    entradas: Sequence[_regua_front.EntradaMapaTela],
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> list[tuple[str, str]]:
+    """Seleciona pares `(perfil, caminho)` de tela afetados pelo diff ou alvo."""
+    em_diff = bool(alvo.sha and alvo.sha_main and alvo.sha != alvo.sha_main)
+    if em_diff:
+        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+        base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
+        alterados = [Path(p).as_posix().lstrip("./") for p in git.arquivos_alterados(base, alvo.sha)]
+        return [
+            (entrada.perfil, entrada.diretorio)
+            for entrada in entradas
+            if any(_caminho_no_diretorio(rel, entrada.diretorio) for rel in alterados)
+            and (raiz / entrada.diretorio).exists()
+        ]
+
+    if alvo.caminho:
+        cam = Path(alvo.caminho).as_posix().strip("/")
+        selecionados: list[tuple[str, str]] = []
+        for entrada in entradas:
+            if _caminho_no_diretorio(cam, entrada.diretorio) and (raiz / cam).exists():
+                selecionados.append((entrada.perfil, cam))
+            elif _caminho_no_diretorio(entrada.diretorio, cam) and (raiz / entrada.diretorio).exists():
+                selecionados.append((entrada.perfil, entrada.diretorio))
+        return selecionados
+
+    return [
+        (entrada.perfil, entrada.diretorio)
+        for entrada in entradas
+        if (raiz / entrada.diretorio).exists()
+    ]
+
+
+def _adaptar_regua_front(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> _ResultadoDetector:
+    versao = _versao_regua_lista(regua)
+    repo = _nome_repositorio_alvo(alvo)
+    entradas = _regua_front.MAPA_TELAS_POR_REPOSITORIO.get(repo)
+    if repo != _regua_front.REPOSITORIO_UI and not entradas:
+        return _ResultadoDetector(apontamentos=[], versao_regua=versao)
+    if not regua.lista:
+        raise ErroServicoLint(
+            1,
+            "regua-inexistente",
+            f"régua '{regua.chave_canonica}' não encontrada no acervo",
+        )
+    if repo == _regua_front.REPOSITORIO_UI:
+        return _adaptar_regua_front_ui(regua, alvo, raiz, ctx_rodada, versao)
+
+    selecionados = _selecionar_entradas_regua_front(entradas or (), alvo, raiz, ctx_rodada)
+    if not selecionados:
+        return _ResultadoDetector(apontamentos=[], versao_regua=versao)
+
+    por_perfil: dict[str, list[str]] = {}
+    for perfil, caminho in selecionados:
+        por_perfil.setdefault(perfil, []).append(caminho)
+
+    curas = _regua_front.curas_do_gabarito(regua.lista)
+    apontamentos_totais: list[Apontamento] = []
+    nao_julgados_totais: list[str] = []
+    inconclusivo_total = False
+    for perfil, alvos_perfil in por_perfil.items():
+        opcoes = _regua_front.OpcoesReguaFront(
+            perfil=perfil,
+            alvos=tuple(dict.fromkeys(alvos_perfil)),
+            severidade="aviso",
+            curas=curas,
+        )
+        apontamentos, nao_julgados, inconclusivo = _regua_front.verificar_regua_front(
+            raiz,
+            opcoes=opcoes,
+        )
+        apontamentos_totais.extend(apontamentos)
+        nao_julgados_totais.extend(nao_julgados)
+        inconclusivo_total = inconclusivo_total or inconclusivo
+
+    return _ResultadoDetector(
+        apontamentos=apontamentos_totais,
+        versao_regua=versao,
+        nao_julgados=tuple(dict.fromkeys(nao_julgados_totais)),
+        inconclusivo=inconclusivo_total,
     )
 
 

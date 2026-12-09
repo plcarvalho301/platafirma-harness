@@ -1,10 +1,12 @@
-"""regua_front — detector da régua de front da Taipa no serviço de lint (#4847).
+"""regua_front — detector da régua de front da Taipa no serviço de lint (#4847, #4918).
 
-Executa `node regua/lint.mjs --portao --sem L15 --json` sobre a árvore limpa de
-`platafirma-ui` e traduz os achados bloqueantes em `Apontamento`. Quando o binário
-`node` falta, `regua/lint.mjs` não existe, o prazo de 20s estoura, a saída é 5 ou
-inesperada ou o JSON é inválido, devolve `inconclusivo=True` com o motivo em
-`nao_julgados` para a guarda barrar sem verde falso.
+Executa `node regua/lint.mjs` sobre `platafirma-ui` (perfil `pleno`, regime bloqueante,
+na própria árvore candidata) e sobre os diretórios de tela mapeados de `platafirma-core`,
+`platafirma-conhecimento` e `platafirma-harness` (perfis `html-proprio` e `ponte-terceiro`,
+regime de aviso, invocando `regua/lint.mjs` e `taipa/contrato.json` da release servida de
+`platafirma-ui`). Quando a release servida de `platafirma-ui`, o binário `node`, o script
+ou o contrato falham, o prazo de 20s estoura, a saída é 5 ou inesperada ou o JSON é
+inválido, devolve `inconclusivo=True` com o motivo em `nao_julgados`, sem verde falso.
 """
 from __future__ import annotations
 
@@ -18,10 +20,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .front import raizes_release_padrao
 from .resultado import Apontamento
 
 REPOSITORIO_UI = "platafirma-ui"
 SCRIPT_REGUA_REL = Path("regua") / "lint.mjs"
+CONTRATO_TAIPA_REL = Path("taipa") / "contrato.json"
+PERFIL_PLENO = "pleno"
+PERFIL_HTML_PROPRIO = "html-proprio"
+PERFIL_PONTE_TERCEIRO = "ponte-terceiro"
+PERFIS_VALIDOS = frozenset({PERFIL_PLENO, PERFIL_HTML_PROPRIO, PERFIL_PONTE_TERCEIRO})
 PRAZO_PADRAO_S = 20.0
 _EXIT_OK = 0
 _EXIT_ACHADOS = 1
@@ -30,8 +38,31 @@ CURA_PADRAO = "Corrija a violação apontada pela régua de front (stack:taipa) 
 
 
 @dataclass(frozen=True, slots=True)
+class EntradaMapaTela:
+    """Associa um diretório de tela de repositório externo ao perfil da régua."""
+
+    diretorio: str
+    perfil: str
+
+
+# Mapa fechado de diretórios de tela fora de platafirma-ui (2026.4910.r1; wiki fora do mapa).
+MAPA_TELAS_POR_REPOSITORIO: Mapping[str, tuple[EntradaMapaTela, ...]] = {
+    "platafirma-core": (
+        EntradaMapaTela("landing", PERFIL_HTML_PROPRIO),
+        EntradaMapaTela("keycloak-themes/platafirma/login", PERFIL_PONTE_TERCEIRO),
+    ),
+    "platafirma-conhecimento": (
+        EntradaMapaTela("casa-site", PERFIL_PONTE_TERCEIRO),
+    ),
+    "platafirma-harness": (
+        EntradaMapaTela("controle/harness_controle", PERFIL_HTML_PROPRIO),
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
 class OpcoesReguaFront:
-    """Parâmetros de execução da régua estática de front sobre `platafirma-ui`."""
+    """Parâmetros de execução da régua estática de front sobre telas da casa."""
 
     sha_base: str | None = None
     sha_alvo: str | None = None
@@ -40,6 +71,10 @@ class OpcoesReguaFront:
     prazo_s: float = PRAZO_PADRAO_S
     curas: Mapping[str, str] = field(default_factory=dict)
     node_bin: str | None = None
+    perfil: str = PERFIL_PLENO
+    alvos: Sequence[str] = ()
+    severidade: str = "bloqueante"
+    raiz_taipa: Path | None = None
 
 
 def curas_do_gabarito(lista: Mapping[str, Any] | None) -> dict[str, str]:
@@ -82,13 +117,67 @@ def _arquivo_vistas_temporario(
             caminho.unlink(missing_ok=True)
 
 
+def _resolver_origem_regua(
+    raiz: Path,
+    opcoes: OpcoesReguaFront,
+) -> tuple[Path | None, Path | None, str | None]:
+    if opcoes.perfil not in PERFIS_VALIDOS:
+        return None, None, f"regua-de-front: perfil desconhecido '{opcoes.perfil}'"
+
+    if opcoes.perfil == PERFIL_PLENO:
+        script = raiz / SCRIPT_REGUA_REL
+        if not script.is_file():
+            return None, None, f"regua-de-front: {SCRIPT_REGUA_REL.as_posix()} ausente na árvore"
+        return script, None, None
+
+    raiz_taipa = (
+        Path(opcoes.raiz_taipa).resolve()
+        if opcoes.raiz_taipa is not None
+        else raizes_release_padrao().get(REPOSITORIO_UI)
+    )
+    if raiz_taipa is None or not raiz_taipa.is_dir():
+        return None, None, "regua-de-front: release servida de platafirma-ui indisponível"
+
+    script = raiz_taipa / SCRIPT_REGUA_REL
+    if not script.is_file():
+        return (
+            None,
+            None,
+            f"regua-de-front: {SCRIPT_REGUA_REL.as_posix()} ausente na release servida de platafirma-ui",
+        )
+    contrato = raiz_taipa / CONTRATO_TAIPA_REL
+    if not contrato.is_file():
+        return (
+            None,
+            None,
+            f"regua-de-front: {CONTRATO_TAIPA_REL.as_posix()} ausente na release servida de platafirma-ui",
+        )
+    return script, contrato, None
+
+
 def _montar_comando(
     node_bin: str,
+    script: Path,
     raiz: Path,
+    contrato: Path | None,
     opcoes: OpcoesReguaFront,
     vistas_path: Path | None,
 ) -> list[str]:
-    script = raiz / SCRIPT_REGUA_REL
+    if opcoes.perfil != PERFIL_PLENO:
+        cmd = [
+            node_bin,
+            str(script),
+            "--raiz",
+            str(raiz),
+            "--contrato",
+            str(contrato),
+            "--perfil",
+            opcoes.perfil,
+            "--json",
+        ]
+        cmd.extend(str(a) for a in opcoes.alvos)
+        return cmd
+
     cmd = [
         node_bin,
         str(script),
@@ -107,6 +196,7 @@ def _montar_comando(
         cmd.extend(["--git-dir", str(opcoes.git_dir)])
     if vistas_path is not None:
         cmd.extend(["--vistas", str(vistas_path)])
+    cmd.extend(str(a) for a in opcoes.alvos)
     return cmd
 
 
@@ -127,10 +217,13 @@ def _extrair_nao_medidas(dados: Mapping[str, Any]) -> tuple[str, ...]:
 def _traduzir_achados(
     dados: Mapping[str, Any],
     curas: Mapping[str, str],
+    *,
+    severidade: str = "bloqueante",
 ) -> list[Apontamento]:
     brutos = dados.get("achados")
     if not isinstance(brutos, list):
         return []
+    sev_final = "bloqueante" if severidade == "bloqueante" else "aviso"
     apontamentos: list[Apontamento] = []
     for item in brutos:
         if not isinstance(item, Mapping):
@@ -146,7 +239,7 @@ def _traduzir_achados(
                 linha=linha,
                 o_que_fere=f"{regra}: {msg}",
                 cura=curas.get(regra, CURA_PADRAO),
-                severidade="bloqueante",
+                severidade=sev_final,
                 id=regra,
             )
         )
@@ -156,6 +249,8 @@ def _traduzir_achados(
 def _interpretar_saida(
     proc: subprocess.CompletedProcess[str],
     curas: Mapping[str, str],
+    *,
+    severidade: str = "bloqueante",
 ) -> tuple[list[Apontamento], tuple[str, ...], bool]:
     bruto = (proc.stdout or "").strip()
     try:
@@ -174,7 +269,7 @@ def _interpretar_saida(
         return [], (), False
 
     if proc.returncode == _EXIT_ACHADOS:
-        apontamentos = _traduzir_achados(dados, curas)
+        apontamentos = _traduzir_achados(dados, curas, severidade=severidade)
         if not apontamentos:
             return [], ("regua-de-front: saída 1 sem achados no retorno JSON",), True
         return apontamentos, nao_medidas, bool(nao_medidas)
@@ -195,16 +290,17 @@ def verificar_regua_front(
     """Executa a régua de front sobre `raiz` e devolve `(apontamentos, nao_julgados, inconclusivo)`."""
     opts = opcoes or OpcoesReguaFront()
     raiz_res = Path(raiz).resolve()
-    script = raiz_res / SCRIPT_REGUA_REL
-    if not script.is_file():
-        return [], (f"regua-de-front: {SCRIPT_REGUA_REL.as_posix()} ausente na árvore",), True
+    script, contrato, erro_origem = _resolver_origem_regua(raiz_res, opts)
+    if erro_origem is not None or script is None:
+        return [], (erro_origem or "regua-de-front: origem da régua indisponível",), True
 
     node_bin = opts.node_bin or shutil.which("node")
     if not node_bin:
         return [], ("regua-de-front: binário node ausente no ambiente",), True
 
-    with _arquivo_vistas_temporario(opts.vistas) as vistas_path:
-        cmd = _montar_comando(node_bin, raiz_res, opts, vistas_path)
+    vistas_ef = opts.vistas if opts.perfil == PERFIL_PLENO else None
+    with _arquivo_vistas_temporario(vistas_ef) as vistas_path:
+        cmd = _montar_comando(node_bin, script, raiz_res, contrato, opts, vistas_path)
         try:
             proc = subprocess.run(
                 cmd,
@@ -218,4 +314,4 @@ def verificar_regua_front(
         except OSError as exc:
             return [], (f"regua-de-front: falha ao executar node: {exc}",), True
 
-    return _interpretar_saida(proc, opts.curas)
+    return _interpretar_saida(proc, opts.curas, severidade=opts.severidade)
