@@ -158,6 +158,7 @@ class PedidoVerificacao:
     sha_main: str | None = None
     servido: str | None = None
     com_avisos: bool = False
+    com_gabarito_movel: bool = False
 
 
 @dataclass(frozen=True, slots=True)

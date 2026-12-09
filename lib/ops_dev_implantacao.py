@@ -31,6 +31,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ops_dev_sonda_mcp import (
+    OIDC_AUDIENCE_DEV,
+    OIDC_CLIENTE_DEV,
+    OIDC_ISSUER_DEV,
+    ensaiar_mcp_porta_dev,
+    gerar_credencial_oidc_dev,
+    servidor_jwks_dev,
+)
+
 SAIDA_OK = 0
 SAIDA_USO = 2
 SAIDA_INDISPONIVEL = 3
@@ -1484,6 +1493,7 @@ def _aguardar_porta_dev_saudavel(
     *,
     familia: str,
     prazo_s: float,
+    token_jwt: str | None = None,
 ) -> None:
     limite = time.monotonic() + prazo_s
     passo = 0.15
@@ -1499,6 +1509,17 @@ def _aguardar_porta_dev_saudavel(
         try:
             status_http, _ = _consultar_health_unix(sock_path)
             if status_http == HTTP_OK:
+                if token_jwt is not None:
+                    try:
+                        ensaiar_mcp_porta_dev(
+                            sock_path,
+                            log_arq,
+                            token_jwt,
+                            familia=familia,
+                            mascarar=mascarar_segredos,
+                        )
+                    except ValueError as exc:
+                        raise ErroImplantacaoDev("mcp-ensaio-falhou", str(exc), SAIDA_NAO) from exc
                 return
         except OSError as exc:
             if exc.errno not in {errno.ENOENT, errno.ECONNREFUSED, errno.EAGAIN}:
@@ -1543,42 +1564,67 @@ def subir_host_dev(ctx: ContextoHostDev) -> int:
 
     uvicorn_bin = _achar_uvicorn_porta(ctx.release_raiz, atalhos, arvore_porta)
     amb = _montar_ambiente_porta_dev(ctx, familia, arvore_candidata, arvore_porta, run_dir)
+    try:
+        cred_oidc = gerar_credencial_oidc_dev(uvicorn_bin)
+    except RuntimeError as exc:
+        raise ErroImplantacaoDev("oidc-dev-indisponivel", str(exc), SAIDA_SEM_VEREDITO) from exc
+    jwks_bytes = cred_oidc[0] if cred_oidc is not None else None
+    token_jwt = cred_oidc[1] if cred_oidc is not None else None
+    if cred_oidc is not None:
+        tabela_dev = run_dir / "harnesses-dev.yaml"
+        tabela_dev.write_text(
+            f"harnesses:\n  - cliente_oauth: {OIDC_CLIENTE_DEV}\n    superficie: ensaio-dev\n",
+            encoding="utf-8",
+        )
+        amb["OIDC_ISSUER"] = OIDC_ISSUER_DEV
+        amb["OIDC_AUDIENCE"] = OIDC_AUDIENCE_DEV
+        amb["PF_HARNESSES_TABELA"] = str(tabela_dev)
     log_arq = run_dir / "uvicorn.log"
 
-    with log_arq.open("w", encoding="utf-8") as saida_log:
-        proc = subprocess.Popen(
-            [uvicorn_bin, "--factory", "porta.app:subir_app", "--uds", str(sock_path)],
-            cwd=str(arvore_porta / "porta"),
-            env=amb,
-            stdout=saida_log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
+    with servidor_jwks_dev(jwks_bytes) as jwks_url:
+        if jwks_url is not None:
+            amb["OIDC_JWKS_URL"] = jwks_url
+        with log_arq.open("w", encoding="utf-8") as saida_log:
+            proc = subprocess.Popen(
+                [uvicorn_bin, "--factory", "porta.app:subir_app", "--uds", str(sock_path)],
+                cwd=str(arvore_porta / "porta"),
+                env=amb,
+                stdout=saida_log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+        _gravar_estado_atomico(
+            _arquivo_estado_dev(ctx.pontos_dir, "host", slug),
+            {
+                "tipo": "host",
+                "stack": slug,
+                "familia": familia,
+                "sha": ctx.sha,
+                "pid": proc.pid,
+                "socket": str(sock_path),
+                "run_dir": str(run_dir),
+                "leitor_unico": "false",
+                "manter": ctx.manter,
+            },
         )
 
-    _gravar_estado_atomico(
-        _arquivo_estado_dev(ctx.pontos_dir, "host", slug),
-        {
-            "tipo": "host",
-            "stack": slug,
-            "familia": familia,
-            "sha": ctx.sha,
-            "pid": proc.pid,
-            "socket": str(sock_path),
-            "run_dir": str(run_dir),
-            "leitor_unico": "false",
-            "manter": ctx.manter,
-        },
-    )
-
-    prazo_efetivo = ctx.prazo_s if ctx.prazo_s is not None else float(
-        os.environ.get("PF_DEV_TIMEOUT_S", str(TIMEOUT_HOST_PADRAO_S))
-    )
-    try:
-        _aguardar_porta_dev_saudavel(proc, sock_path, log_arq, familia=familia, prazo_s=prazo_efetivo)
-    except Exception:
-        if not ctx.manter:
-            derrubar_host_dev(familia, pontos_dir=ctx.pontos_dir)
-        raise
+        prazo_efetivo = ctx.prazo_s if ctx.prazo_s is not None else float(
+            os.environ.get("PF_DEV_TIMEOUT_S", str(TIMEOUT_HOST_PADRAO_S))
+        )
+        try:
+            _aguardar_porta_dev_saudavel(
+                proc,
+                sock_path,
+                log_arq,
+                familia=familia,
+                prazo_s=prazo_efetivo,
+                token_jwt=token_jwt,
+            )
+        except Exception:
+            if not ctx.manter:
+                derrubar_host_dev(familia, pontos_dir=ctx.pontos_dir)
+            raise
 
     _emitir_linha(
         f"ensaio-dev: porta de desenvolvimento ({familia} @ {ctx.sha[:7]}) "

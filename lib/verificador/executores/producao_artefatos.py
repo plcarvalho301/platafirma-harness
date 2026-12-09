@@ -504,6 +504,25 @@ def verificar_dependencias(
     for rotulo, caminho, pacotes in coletados:
         itens.extend(_itens_de_pacotes(rotulo, caminho, pacotes, regua_casada.servico, avisos_osv))
 
+    if pedido.com_gabarito_movel:
+        from dependencias_gabarito import ErroGabaritoIndisponivel, avaliar_gabarito_movel
+
+        try:
+            itens.extend(
+                avaliar_gabarito_movel(
+                    coletados=coletados,
+                    motor=regua_casada.servico,
+                )
+            )
+        except ErroGabaritoIndisponivel as exc:
+            raise parcial_nao_olhado(
+                "gabarito-movel",
+                ",".join(pedido.alvos),
+                str(exc),
+                itens,
+                proximo="ops despachar pipeline dependencias-coleta",
+            ) from exc
+
     if itens_falha:
         raise parcial_nao_olhado(
             "dependencias",

@@ -2244,6 +2244,20 @@ reiniciar_porta() {
         "$rc_del" "$(tail -n 1 <<<"$out_del")" >&2
     fi
   fi
+  if [ "$repo" = "platafirma-porta" ] && command -v systemctl >/dev/null 2>&1 && \
+    XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+    systemctl --user cat porta-telas.service >/dev/null 2>&1; then
+    local out_telas="" rc_telas=0
+    out_telas="$(XDG_RUNTIME_DIR="$xdg" DBUS_SESSION_BUS_ADDRESS="${dbus:-unix:path=$xdg/bus}" \
+      PF_SUJEITO="${PF_SUJEITO:-automacao:release}" \
+      "$ops_bin" reiniciar porta-telas 2>&1 7>&- 8>&- 9>&- 10>&-)" || rc_telas=$?
+    if [ "$rc_telas" -eq 0 ]; then
+      printf 'telas:     %s\n' "$(tail -n 1 <<<"$out_telas")"
+    else
+      printf 'telas:     AVISO — ops reiniciar porta-telas saiu %s: %s\n' \
+        "$rc_telas" "$(tail -n 1 <<<"$out_telas")" >&2
+    fi
+  fi
   return 0
 }
 

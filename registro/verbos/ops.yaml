@@ -87,10 +87,10 @@ operacoes:
     escrita: false
     resumo: verifica árvore, release ou instância de operação contra régua explícita ou declarado (herda leitura do ops)
     uso:
-      - "ops verificar instancia <servico|stack|release|verbo|skill|jobs|unit|procedencia|ferramental|dependencias|front>[:<slug>] [--regua gabarito:declarado] [--servido <blob>] [--avisos] [--json]"
+      - "ops verificar instancia <servico|stack|release|verbo|skill|jobs|unit|procedencia|ferramental|dependencias|front>[:<slug>] [--regua gabarito:declarado] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
       - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--json]"
       - "ops verificar [instancia] <agenda|units|ambiente|ingress|automacao> [--json]"
-      - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--servido <blob>] [--avisos] [--json]"
+      - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
     flags:
       - flag: "--regua <chave>"
         resumo: chave da régua de verificação (gabarito:<slug>, teste:<slug> ou suite:<sincronizacao|subida|regressivo>)
@@ -98,6 +98,8 @@ operacoes:
         resumo: carimbo de blob servido para confrontar em ops verificar instancia skill:<nome>
       - flag: "--avisos"
         resumo: consulta avisos de segurança no OSV ao verificar instancia dependencias
+      - flag: "--gabarito-movel"
+        resumo: confronta locks da casa com fichas da Olaria e com o gabarito móvel coletado diariamente
       - flag: "--json"
         resumo: emite o veredito ou laudo estruturado em JSON
     exemplo: "ops verificar instancia verbo --json"
@@ -105,7 +107,7 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    resumo: despacha delegação compilada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, peças) ou automação
+    resumo: despacha delegação compilada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, peças) ou automação
     uso:
       - "ops despachar delegacao <slug> [--param <chave>=<valor>...] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"

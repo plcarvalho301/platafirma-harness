@@ -21,11 +21,13 @@ if str(_RAIZ_REPO / "lib") not in sys.path:
 
 from _ops.copiar_lousas import executar as _executar_copia_lousas
 from cliente_io.recusa import Recusa, escrever_lista
+from dependencias_gabarito import executar_coleta_cli as _executar_dependencias_coleta
 
 SLUGS_BACKUP = frozenset({"backup", "restaurar-backup"})
 SLUGS_LOUSA = frozenset({"copiar-lousas"})
+SLUGS_DEPENDENCIAS = frozenset({"dependencias-coleta"})
 SLUGS_PECA = frozenset({"diagrama", "despejo-caderno", "posto-gerador"})
-SLUGS_OPERACIONAIS = SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_PECA
+SLUGS_OPERACIONAIS = SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_DEPENDENCIAS | SLUGS_PECA
 _VERDADEIROS = frozenset({"true", "1", "sim", "yes"})
 _FALSOS = frozenset({"false", "0", "nao", "não", "no", ""})
 _TIMEOUT_EXEC_S = 660
@@ -360,6 +362,10 @@ def main(argv: list[str] | None = None) -> int:
                 slug, extra_pos[0], "omita argumentos posicionais ou use --param conferir=true"
             )
         return _executar_copia_lousas(params, como_json=como_json)
+    if slug in SLUGS_DEPENDENCIAS:
+        if extra_pos:
+            return _recusar_extra_pos(slug, extra_pos[0], "passe parâmetros opcionais com --param chave=valor")
+        return _executar_dependencias_coleta(params, como_json=como_json)
     return _executar_peca(slug, params, extra_pos)
 
 

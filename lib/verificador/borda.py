@@ -52,6 +52,7 @@ class _EstadoFlags:
     sha_main: str | None = None
     servido: str | None = None
     com_avisos: bool = False
+    com_gabarito_movel: bool = False
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -335,6 +336,9 @@ def _consumir_flag(
     if arg == "--avisos":
         estado.com_avisos = True
         return False
+    if arg == "--gabarito-movel":
+        estado.com_gabarito_movel = True
+        return False
     if arg == "--regua" or arg.startswith("--regua="):
         valor, consumiu = _extrair_valor_flag(verbo, "--regua", arg, proximo)
         estado.reguas.append(_normalizar_regua(valor, verbo=verbo))
@@ -359,11 +363,11 @@ def _consumir_flag(
         regra=_REGRA_BORDA,
         cura=(
             "flags aceitas em verificar: --regua <chave>, --card <n>, "
-            "--sha-main <sha>, --servido <blob>, --avisos e --json"
+            "--sha-main <sha>, --servido <blob>, --avisos, --gabarito-movel e --json"
         ),
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--card <n>] "
-            "[--sha-main <sha>] [--servido <blob>] [--avisos] [--json]"
+            "[--sha-main <sha>] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
         ),
     )
 
@@ -468,4 +472,5 @@ def converter_chamada(
         sha_main=estado.sha_main,
         servido=estado.servido,
         com_avisos=estado.com_avisos,
+        com_gabarito_movel=estado.com_gabarito_movel,
     )
