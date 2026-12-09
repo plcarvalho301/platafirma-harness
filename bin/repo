@@ -76,7 +76,7 @@ case "$cmd" in
   abrir|ramo) _repo_alvo "${1:-}" "${2:-}"; _repo_recusar_escrita "$cmd" "dev abrir bancada $R_BANCADA" ;;
   gravar|copiar) _repo_alvo "${1:-}" "${2:-}"; _repo_recusar_escrita "$cmd" "dev gravar bancada $R_BANCADA <caminho>" "use dev gravar recebendo o conteúdo em stdin" ;;
   commitar) _repo_alvo "${1:-}" ""; _repo_recusar_escrita commitar "dev commitar bancada $R_BANCADA" "use dev commitar com a mensagem na entrada padrão (stdin)" ;;
-  sincronizar) _repo_alvo "${1:-}" ""; if [ "$R_REPO" = "platafirma-casa" ]; then _repo_recusar_escrita sincronizar "dev empurrar bancada $R_REPO" "no repositório da casa, publique direto com dev empurrar bancada $R_REPO"; else _repo_recusar_escrita sincronizar "dev sincronizar bancada $R_BANCADA" "use o verbo dev na bancada do card (sincronizar, base, mesclar)"; fi ;;
+  sincronizar) _repo_alvo "${1:-}" ""; if [ "$R_REPO" = "platafirma-casa" ]; then _repo_recusar_escrita sincronizar "dev empurrar bancada $R_REPO" "no repositório da casa, publique direto com dev empurrar bancada $R_REPO"; else _repo_recusar_escrita sincronizar "dev sincronizar bancada $R_BANCADA" "use o verbo dev na bancada do item de trabalho, card ou item da lousa (sincronizar, base, mesclar)"; fi ;;
   empurrar|atualizar|descartar) _repo_alvo "${1:-}" ""; _repo_recusar_escrita "$cmd" "dev $cmd bancada $R_BANCADA" ;;
   mover) _repo_recusar_escrita mover "dev trazer bancada <repositorio> <card> <origem> <revisao> <caminho>" ;;
   lock) _repo_alvo "${1:-}" ""; _repo_recusar_escrita lock "dev travar bancada $R_BANCADA ${2:-<projeto>}" ;;
@@ -85,7 +85,7 @@ case "$cmd" in
   hooks-apagar) _repo_alvo "${1:-}" ""; _repo_recusar_escrita hooks-apagar "dev apagar repositorio:$R_REPO webhook:${2:-<id>}" ;;
   hooks) if [ "${1:-}" = "listar" ]; then shift; ATO_ATUAL="hooks-listar"; _repo_recusar_desativada "hooks listar" "$(_repo_prox_hooks "$@")"; fi; _repo_alvo "${2:-}" ""; _repo_recusar_escrita "hooks ${1:-apagar}" "dev apagar repositorio:$R_REPO webhook:${3:-<id>}" ;;
   git) _repo_alvo "${1:-}" ""; _repo_recusar_escrita git "dev estado bancada $R_BANCADA" "use os atos declarados do verbo dev" ;;
-  pr-merge) _repo_alvo "${1:-}" ""; _repo_recusar_escrita pr-merge "dev mesclar bancada $R_BANCADA" "pedidos de integração saíram do verbo; avance a main por dev mesclar na bancada do card" ;;
+  pr-merge) _repo_alvo "${1:-}" ""; _repo_recusar_escrita pr-merge "dev mesclar bancada $R_BANCADA" "pedidos de integração saíram do verbo; avance a main por dev mesclar na bancada do item de trabalho" ;;
   pr-fechar) _repo_alvo "${1:-}" ""; _repo_recusar_escrita pr-fechar "dev descartar bancada $R_BANCADA" "pedidos de integração saíram do verbo; encerre a bancada com dev descartar" ;;
   pr-abrir|pr-revisar) _repo_alvo "${1:-}" ""; _repo_recusar_escrita "$cmd" "dev sincronizar bancada $R_BANCADA" "pedidos de integração saíram do verbo; use dev sincronizar, dev base e dev mesclar" ;;
   pr-diff) _repo_alvo "${1:-}" ""; _repo_recusar_escrita pr-diff "dev diff bancada $R_BANCADA" "pedidos de integração saíram do verbo; inspecione o diff na bancada com dev diff" ;;
