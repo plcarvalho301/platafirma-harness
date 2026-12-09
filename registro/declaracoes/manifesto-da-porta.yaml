@@ -1,0 +1,57 @@
+nome: manifesto-da-porta
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração de quais verbos a porta executa, quais aparecem ao modelo em tools/list, quais carregam sempre e quais nomes retirados apontam sucessor.
+lugar: "platafirma-harness@registro/porta.yaml"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/compilador.py"
+forma:
+  - "Arquivo YAML 1.2.2 em registro/porta.yaml compilado em projecoes/current/porta.json."
+exemplo: "verbos:\n  busca:\n    sempre_carregada: true\ntransporte: {}\nretirados:\n  repo: dev"
+invariantes:
+  - "Apenas os nove verbos públicos com ficha gatilho:* podem ter modelo=true."
+  - "Nenhum item de transporte pode ter modelo=true."
+obrigacao:
+  manda:
+    - nome: verbos
+      tipo: object
+      significado: Mapa de verbos executáveis pela porta com atributos de visibilidade e carga.
+      pode_faltar: false
+    - nome: transporte
+      tipo: object
+      significado: Mapa de tools de transporte auxiliares (sempre ocultas do modelo).
+      pode_faltar: true
+    - nome: retirados
+      tipo: object
+      significado: Mapa de nomes encerrados para o verbo sucessor anunciado na recusa.
+      pode_faltar: true
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Garantir correspondência exata com as fichas gatilho:* para os nove verbos públicos."
+contrapartida:
+  volta: []
+  muda: "Compila projecoes/current/porta.json consumido por porta:porta na promoção."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - yaml-invalido
+  - verbo-fora-dos-nove
+  - transporte-visivel
+codigos:
+  - codigo: yaml-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "registro/porta.yaml ilegível ou sem mapa verbos."
+    correcao: "Corrija a estrutura YAML de registro/porta.yaml."
+  - codigo: verbo-fora-dos-nove
+    classe: corrigir
+    saida: 4
+    diagnostico: "Verbo com modelo=true fora dos nove verbos públicos com gatilho."
+    correcao: "Marque modelo: false nos verbos especialistas."
+  - codigo: transporte-visivel
+    classe: corrigir
+    saida: 4
+    diagnostico: "Item em transporte marcado com modelo=true."
+    correcao: "Mantenha transporte sem visibilidade direta no modelo."

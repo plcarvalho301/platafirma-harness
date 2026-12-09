@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/api/v1.schema.json",
+  "title": "Molde da operação de api HTTP",
+  "description": "Estende o molde da operação para interfaces de recurso HTTP (api), acrescentando versão, método, caminho, arquétipo, status de sucesso, forma canônica OpenAPI 3.1, tipos de mídia, cabeçalhos, chave de idempotência, regime de leitura de entrada e tabela de códigos de erro RFC 9457.",
+  "allOf": [
+    {
+      "$ref": "#/$defs/base"
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "base": {
+      "description": "Forma aberta de api HTTP para extensão por eventuais filhas.",
+      "allOf": [
+        {
+          "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+        }
+      ],
+      "required": [
+        "versao",
+        "metodo",
+        "caminho",
+        "arquetipo",
+        "status_sucesso",
+        "forma_canonica"
+      ],
+      "properties": {
+        "versao": {
+          "description": "Versão semântica da oferta da API (MAJOR.MINOR.PATCH).",
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "metodo": {
+          "description": "Método HTTP da operação, do mapa fechado da casa (referencia:api).",
+          "type": "string",
+          "enum": [
+            "GET",
+            "HEAD",
+            "OPTIONS",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "caminho": {
+          "description": "Caminho do recurso HTTP a partir de /, sem versão, barra final nem query string.",
+          "type": "string",
+          "pattern": "^/[^\\s?#]*$"
+        },
+        "arquetipo": {
+          "description": "Arquétipo fechado do recurso HTTP (referencia:api).",
+          "type": "string",
+          "enum": [
+            "documento",
+            "colecao",
+            "store",
+            "controller",
+            "projecao",
+            "consulta",
+            "operacao"
+          ]
+        },
+        "status_sucesso": {
+          "description": "Códigos HTTP de sucesso ou validação condicional devolvidos pela operação.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "enum": [
+              200,
+              201,
+              202,
+              204,
+              304
+            ]
+          }
+        },
+        "operation_id": {
+          "description": "Identificador único da operação no documento OpenAPI 3.1 (operationId).",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+        },
+        "forma_canonica": {
+          "description": "Documento OpenAPI 3.1.x em YAML ou código fonte canônico no repositório de quem oferece, na forma repositório@caminho.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+          }
+        },
+        "tipo_midia_entrada": {
+          "description": "Tipo de mídia aceito no corpo da requisição, quando a operação aceita corpo.",
+          "type": "string",
+          "minLength": 1
+        },
+        "tipo_midia_saida": {
+          "description": "Tipo de mídia devolvido no corpo da resposta de sucesso, quando há corpo.",
+          "type": "string",
+          "minLength": 1
+        },
+        "cabecalhos_entrada": {
+          "description": "Cabeçalhos HTTP relevantes na requisição (ex.: If-Match, Idempotency-Key, traceparent).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "cabecalhos_saida": {
+          "description": "Cabeçalhos HTTP prometidos na resposta (ex.: ETag, Location, Cache-Control, Deprecation, Sunset, traceparent).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "aceita_idempotency_key": {
+          "description": "Verdadeiro quando POST de mutação aceita a chave de idempotência Idempotency-Key.",
+          "type": "boolean"
+        },
+        "leitura_do_que_entra": {
+          "description": "Como quem oferece trata chave desconhecida na entrada.",
+          "type": "string",
+          "enum": [
+            "recusa-o-desconhecido",
+            "ignora-o-desconhecido"
+          ]
+        },
+        "codigos": {
+          "description": "Tabela dos códigos de recusa e falha emitidos em application/problem+json (RFC 9457).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codigo_recusa"
+          }
+        }
+      }
+    },
+    "codigo_recusa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "classe",
+        "status_http",
+        "diagnostico",
+        "correcao"
+      ],
+      "properties": {
+        "codigo": {
+          "description": "Código fixo lido por máquina.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "type": {
+          "description": "URI reference do campo type em application/problem+json (RFC 9457); omitido assume about:blank.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status_http": {
+          "description": "Código de status HTTP devolvido (4xx ou 5xx).",
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 599
+        },
+        "classe": {
+          "description": "O que quem chama deve fazer em seguida: corrigir a chamada, parar ou repetir.",
+          "type": "string",
+          "enum": [
+            "corrigir",
+            "parar",
+            "repetir"
+          ]
+        },
+        "diagnostico": {
+          "description": "O que causou a recusa ou falha.",
+          "type": "string",
+          "minLength": 1
+        },
+        "correcao": {
+          "description": "O próximo passo para quem chamou.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

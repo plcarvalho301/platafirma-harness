@@ -1,0 +1,42 @@
+nome: registro-venvs
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: json
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração dos ambientes virtuais Python (venvs) gerenciados pela promoção da release a partir de venvs/<nome>/uv.lock.
+lugar: "platafirma-harness@registro/venvs.json"
+forma_canonica:
+  - "platafirma-harness@lib/venv.sh"
+forma:
+  - "Arquivo JSON em registro/venvs.json lido por lib/venv.sh na promoção."
+exemplo: "{\"venvs\": {\"harness\": {\"projeto\": \"venvs/harness\"}}}"
+invariantes:
+  - "Cada projeto declarado deve conter pyproject.toml e uv.lock sincronizados."
+obrigacao:
+  manda:
+    - nome: venvs
+      tipo: object
+      significado: Mapa de venvs da release com projeto e parâmetros de instalação congelada.
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Travar dependências do projeto com dev travar antes de atualizar registro/venvs.json."
+contrapartida:
+  volta: []
+  muda: "Controla a construção e ativação dos venvs em /opt/platafirma/venv/ na promoção."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - json-invalido
+  - trava-desatualizada
+codigos:
+  - codigo: json-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "registro/venvs.json ilegível ou inválido."
+    correcao: "Corrija a estrutura JSON esperada por lib/venv.sh."
+  - codigo: trava-desatualizada
+    classe: corrigir
+    saida: 4
+    diagnostico: "uv.lock ausente ou divergente de pyproject.toml no projeto declarado."
+    correcao: "Rode dev travar no projeto antes de promover."

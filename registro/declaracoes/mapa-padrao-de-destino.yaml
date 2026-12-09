@@ -1,0 +1,49 @@
+nome: mapa-padrao-de-destino
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração do mapa padrão de destino (parada disparada ou nulo) para cada uma das seis classes fechadas de saída (fez, engano, erro, quebra, bloqueio, indeterminavel).
+lugar: "platafirma-harness@registro/desfechos/mapa-padrao-de-destino.yaml"
+forma_canonica:
+  - "platafirma-harness@registro/esquemas/mapa-padrao-de-destino.schema.json"
+forma:
+  - "Arquivo YAML 1.2.2 em registro/desfechos/mapa-padrao-de-destino.yaml validado contra registro/esquemas/mapa-padrao-de-destino.schema.json."
+exemplo: "destinos_por_classe:\n  fez: null\n  bloqueio: parada:negacao-expressa"
+invariantes:
+  - "As seis classes de saída (fez, engano, erro, quebra, bloqueio, indeterminavel) devem estar presentes."
+  - "Cada parada não nula deve existir na classe parada do fichário."
+obrigacao:
+  manda:
+    - nome: destinos_por_classe
+      tipo: object
+      significado: Mapeamento fechado das seis classes de saída para parada:<slug> ou null.
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Validar contra registro/esquemas/mapa-padrao-de-destino.schema.json."
+contrapartida:
+  volta: []
+  muda: "Define o destino padrão de parada em projecoes/current/desfechos.json na promoção."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - yaml-invalido
+  - chave-desconhecida
+  - parada-inexistente
+codigos:
+  - codigo: yaml-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "Arquivo mapa-padrao-de-destino.yaml ilegível."
+    correcao: "Corrija a sintaxe YAML."
+  - codigo: chave-desconhecida
+    classe: corrigir
+    saida: 2
+    diagnostico: "Chave fora de mapa-padrao-de-destino.schema.json."
+    correcao: "Remova chaves não declaradas."
+  - codigo: parada-inexistente
+    classe: corrigir
+    saida: 4
+    diagnostico: "Destino aponta uma ficha parada:<slug> inexistente no fichário."
+    correcao: "Corrija o slug ou crie a ficha da parada antes de promover."

@@ -1,0 +1,52 @@
+nome: fontes-de-delegacao
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração fonte de cada delegação da casa (perfil, cadeirinha, modelo, instruções, limites e saída) compilada em projecoes/current/delegacoes/.
+lugar: "platafirma-harness@registro/delegacoes/fontes/<slug>.yaml"
+forma_canonica:
+  - "platafirma-harness@registro/esquemas/delegacao.schema.json"
+forma:
+  - "Arquivo YAML 1.2.2 em registro/delegacoes/fontes/<slug>.yaml validado contra registro/esquemas/delegacao.schema.json."
+exemplo: "delegacao: parecerista\nperfil: parecerista"
+invariantes:
+  - "Cada delegação fonte corresponde a fichas delegacao, perfil e cadeirinha válidas no fichário."
+obrigacao:
+  manda:
+    - nome: delegacao
+      tipo: string
+      significado: Slug da delegação correspondente à ficha delegacao:<slug>.
+      pode_faltar: false
+    - nome: perfil
+      tipo: string
+      significado: Slug do perfil de execução vinculado.
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Validar o arquivo contra registro/esquemas/delegacao.schema.json."
+contrapartida:
+  volta: []
+  muda: "Compila projecoes/current/delegacoes/<slug>.json na promoção."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - yaml-invalido
+  - chave-desconhecida
+  - violacao-de-esquema
+codigos:
+  - codigo: yaml-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "Fonte YAML da delegação ilegível."
+    correcao: "Corrija a sintaxe YAML."
+  - codigo: chave-desconhecida
+    classe: corrigir
+    saida: 2
+    diagnostico: "Chave fora de registro/esquemas/delegacao.schema.json."
+    correcao: "Remova a chave ou evolua delegacao.schema.json."
+  - codigo: violacao-de-esquema
+    classe: corrigir
+    saida: 4
+    diagnostico: "Estrutura da delegação viola delegacao.schema.json."
+    correcao: "Corrija os campos apontados por lib/projecoes/delegacoes.py."

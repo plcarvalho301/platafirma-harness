@@ -1,0 +1,59 @@
+nome: catalogo-de-atos
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração dos cinco atos comuns do catálogo (ler, escrever, apagar, verificar, despachar), suas formas, variantes comuns e tabela de códigos comuns de desfecho.
+lugar: "platafirma-harness@registro/atos.yaml"
+forma_canonica:
+  - "platafirma-harness@registro/esquemas/atos.schema.json"
+forma:
+  - "Arquivo YAML 1.2.2 em registro/atos.yaml validado contra registro/esquemas/atos.schema.json."
+exemplo: "atos:\n  ler:\n    resumo: lê ficha, arquivo ou recurso"
+invariantes:
+  - "Chaves duplicadas no YAML são recusadas pelo leitor estrito."
+  - "Todo destino de parada citado nos códigos comuns deve existir como ficha parada:<slug>."
+obrigacao:
+  manda:
+    - nome: atos
+      tipo: object
+      significado: Mapa dos atos do catálogo com formas, flags e variantes comuns.
+      pode_faltar: false
+    - nome: codigos_comuns
+      tipo: array
+      significado: Tabela fechada de códigos comuns de desfecho compartilhados por todos os verbos.
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Validar o arquivo contra registro/esquemas/atos.schema.json."
+contrapartida:
+  volta: []
+  muda: "Alimenta a compilação de projecoes/current/desfechos.json e ajuda/ na promoção."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - yaml-invalido
+  - chave-duplicada
+  - chave-desconhecida
+  - violacao-de-esquema
+codigos:
+  - codigo: yaml-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "O arquivo registro/atos.yaml é ilegível."
+    correcao: "Corrija a sintaxe YAML antes de promover."
+  - codigo: chave-duplicada
+    classe: corrigir
+    saida: 2
+    diagnostico: "Chave duplicada encontrada em registro/atos.yaml."
+    correcao: "Remova a chave duplicada."
+  - codigo: chave-desconhecida
+    classe: corrigir
+    saida: 2
+    diagnostico: "Chave não declarada em registro/esquemas/atos.schema.json."
+    correcao: "Remova a chave ou evolua atos.schema.json no mesmo commit."
+  - codigo: violacao-de-esquema
+    classe: corrigir
+    saida: 4
+    diagnostico: "Estrutura ou código comum viola atos.schema.json."
+    correcao: "Corrija os campos apontados pelo compilador de desfechos."

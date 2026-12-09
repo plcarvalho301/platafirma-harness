@@ -1,0 +1,57 @@
+nome: fontes-de-pipeline
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração fonte de cada pipeline da casa (parâmetros, instruções, guardas, saídas e compensações) compilada em projecoes/current/pipelines/.
+lugar: "platafirma-harness@registro/pipelines/fontes/<slug>.yaml"
+forma_canonica:
+  - "platafirma-harness@registro/esquemas/pipeline.schema.json"
+forma:
+  - "Arquivo YAML 1.2.2 em registro/pipelines/fontes/<slug>.yaml validado contra registro/esquemas/pipeline.schema.json."
+exemplo: "versao_esquema: 2\npipeline: esteira\nentra_por: ops"
+invariantes:
+  - "Cada pipeline fonte corresponde a uma ficha pipeline:<slug> no fichário."
+  - "Verbos e réguas referenciados nas instruções e guardas devem existir."
+obrigacao:
+  manda:
+    - nome: versao_esquema
+      tipo: integer
+      significado: Versão do esquema de pipeline (2).
+      pode_faltar: false
+    - nome: pipeline
+      tipo: string
+      significado: Slug do pipeline correspondente à ficha pipeline:<slug>.
+      pode_faltar: false
+    - nome: instrucoes
+      tipo: array
+      significado: Sequência ordenada de instruções, guardas e políticas de saída.
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Validar o arquivo contra registro/esquemas/pipeline.schema.json."
+contrapartida:
+  volta: []
+  muda: "Compila projecoes/current/pipelines/<slug>.json na promoção."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - yaml-invalido
+  - chave-desconhecida
+  - violacao-de-esquema
+codigos:
+  - codigo: yaml-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "Fonte YAML do pipeline ilegível."
+    correcao: "Corrija a sintaxe YAML."
+  - codigo: chave-desconhecida
+    classe: corrigir
+    saida: 2
+    diagnostico: "Chave fora de registro/esquemas/pipeline.schema.json."
+    correcao: "Remova a chave ou evolua pipeline.schema.json."
+  - codigo: violacao-de-esquema
+    classe: corrigir
+    saida: 4
+    diagnostico: "Estrutura do pipeline viola pipeline.schema.json ou ficha ausente."
+    correcao: "Corrija os campos apontados por lib/pipelines/gerar.py."

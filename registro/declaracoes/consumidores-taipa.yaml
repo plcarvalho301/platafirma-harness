@@ -1,0 +1,42 @@
+nome: consumidores-taipa
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: json
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração fechada dos consumidores da biblioteca Taipa (em modo serviço ou cópia) conferida pela régua gabarito:front.
+lugar: "platafirma-harness@registro/consumidores-taipa.json"
+forma_canonica:
+  - "platafirma-harness@bin/_lint/front.py"
+forma:
+  - "Arquivo JSON em registro/consumidores-taipa.json lido por bin/_lint/front.py."
+exemplo: "{\"consumidores\": []}"
+invariantes:
+  - "Todo repositório ou superfície que copia ou serve /taipa/ deve constar nesta lista."
+obrigacao:
+  manda:
+    - nome: consumidores
+      tipo: array
+      significado: Lista dos consumidores declarados da Taipa com modo (servico ou copia) e origem/Dockerfile.
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Declarar cada novo consumidor antes de promover cópia ou serviço de /taipa/."
+contrapartida:
+  volta: []
+  muda: "Atualiza o universo de consumidores conferidos por ops verificar --regua gabarito:front."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - json-invalido
+  - consumidor-nao-declarado
+codigos:
+  - codigo: json-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "registro/consumidores-taipa.json ilegível ou inválido."
+    correcao: "Corrija a estrutura JSON conforme bin/_lint/front.py."
+  - codigo: consumidor-nao-declarado
+    classe: corrigir
+    saida: 4
+    diagnostico: "Consumidor de platafirma/ui encontrado fora da lista declarada (FR3)."
+    correcao: "Inclua o consumidor em registro/consumidores-taipa.json ou remova a cópia."

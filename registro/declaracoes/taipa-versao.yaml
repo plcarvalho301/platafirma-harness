@@ -1,0 +1,43 @@
+nome: taipa-versao
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: json
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração da versão e imagem pinada da biblioteca Taipa (platafirma-ui) lida por ops, lint e build de consumidores em modo cópia.
+lugar: "platafirma-harness@registro/taipa-versao.json"
+forma_canonica:
+  - "platafirma-harness@bin/_lint/front.py"
+forma:
+  - "Arquivo JSON em registro/taipa-versao.json conferido por gabarito:front contra platafirma-ui/src/base/package.json."
+exemplo: "{\"versao\": \"1.0.0\"}"
+invariantes:
+  - "A versão declarada deve coincidir com platafirma-ui@src/base/package.json."
+obrigacao:
+  manda:
+    - nome: versao
+      tipo: string
+      significado: Versão semântica vigente da biblioteca Taipa.
+      limites: "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+      pode_faltar: false
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Alinhar à versão publicada em platafirma-ui/src/base/package.json."
+contrapartida:
+  volta: []
+  muda: "Define a versão de referência da Taipa usada pela conferência de front."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - json-invalido
+  - versao-divergente
+codigos:
+  - codigo: json-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "registro/taipa-versao.json ilegível ou fora do formato esperado."
+    correcao: "Corrija o JSON mantendo os campos esperados por bin/_lint/front.py."
+  - codigo: versao-divergente
+    classe: corrigir
+    saida: 4
+    diagnostico: "Versão em registro/taipa-versao.json diverge de platafirma-ui/src/base/package.json."
+    correcao: "Alinhe registro/taipa-versao.json à versão vigente da Taipa."

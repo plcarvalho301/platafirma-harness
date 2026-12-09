@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/declaracao/v1.schema.json",
+  "title": "Molde da operação de declaração",
+  "description": "Estende o molde de esquema para declarações (sentido de entrada, quem lê é dono da forma e recusa chave desconhecida). Fixa sentido=entrada, dono_da_forma=quem-le, leitura_do_que_entra=recusa-o-desconhecido, contrapartida.volta vazia e contrapartida.repeticao=repete-sem-efeito-novo, e acrescenta formato, ponteiro, invariantes e excecao_formato.",
+  "allOf": [
+    {
+      "$ref": "#/$defs/base"
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "base": {
+      "description": "Forma aberta de declaração sobre esquema#/$defs/base.",
+      "allOf": [
+        {
+          "$ref": "https://platafirma.interno/esquemas/esquema/v1.schema.json#/$defs/base"
+        }
+      ],
+      "required": [
+        "formato",
+        "leitura_do_que_entra"
+      ],
+      "properties": {
+        "sentido": {
+          "const": "entrada"
+        },
+        "dono_da_forma": {
+          "const": "quem-le"
+        },
+        "leitura_do_que_entra": {
+          "description": "Na declaração, quem lê recusa sempre chave desconhecida (referencia:declaracao).",
+          "type": "string",
+          "const": "recusa-o-desconhecido"
+        },
+        "contrapartida": {
+          "type": "object",
+          "properties": {
+            "volta": {
+              "maxItems": 0
+            },
+            "repeticao": {
+              "const": "repete-sem-efeito-novo"
+            }
+          }
+        },
+        "formato": {
+          "description": "Formato do arquivo preenchido: YAML 1.2.2 sob perfil JSON (padrão), JSON onde já exigido ou outro sob exceção registrada.",
+          "type": "string",
+          "enum": [
+            "yaml",
+            "json",
+            "outro"
+          ]
+        },
+        "ponteiro": {
+          "description": "JSON Pointer da chave ou bloco ofertado no arquivo preenchido (vazio para a raiz).",
+          "type": "string",
+          "pattern": "^(?:/[^\\s]*)?$"
+        },
+        "invariantes": {
+          "description": "Invariantes cobradas pelo leitor além das restrições estruturais do JSON Schema.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "excecao_formato": {
+          "description": "Justificativa registrada quando formato é outro (fora de yaml/json, ex.: .ttl).",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

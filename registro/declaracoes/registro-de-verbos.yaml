@@ -1,0 +1,76 @@
+nome: registro-de-verbos
+versao: "1.0.0"
+sentido: entrada
+dono_da_forma: quem-le
+formato: yaml
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: Declaração operacional de cada verbo da casa (operações, sinopses, opções, variantes e códigos de desfecho) lida na compilação da ajuda, dos desfechos e do manifesto da porta.
+lugar: "platafirma-harness@registro/verbos/<verbo>.yaml"
+forma_canonica:
+  - "platafirma-harness@registro/esquemas/verbo.schema.json"
+forma:
+  - "Arquivo YAML 1.2.2 em registro/verbos/<verbo>.yaml validado contra registro/esquemas/verbo.schema.json."
+exemplo: "verbo: dev\nexemplos:\n  - \"dev estado bancada platafirma-casa --json\""
+invariantes:
+  - "Chaves duplicadas no YAML são recusadas pelo leitor estrito."
+  - "Todo ato declarado deve existir no executável bin/<verbo>."
+  - "Remoção de código de desfecho publicado na main é recusada sem depreciação."
+obrigacao:
+  manda:
+    - nome: verbo
+      tipo: string
+      significado: Slug do verbo declarado.
+      limites: "^[a-z][a-z0-9_-]*$"
+      pode_faltar: false
+    - nome: operacoes
+      tipo: array
+      significado: Lista de operações próprias e atos aceitos pelo verbo.
+      pode_faltar: true
+    - nome: exemplos
+      tipo: array
+      significado: Um ou dois exemplos literais de chamada do verbo.
+      limites: "1 a 2 itens"
+      pode_faltar: false
+    - nome: codigos
+      tipo: array
+      significado: Tabela de códigos próprios de desfecho do verbo.
+      pode_faltar: true
+  credencial: "Commit aprovado na esteira em platafirma-harness."
+  antes:
+    - "Validar o arquivo contra registro/esquemas/verbo.schema.json."
+contrapartida:
+  volta: []
+  muda: "Alimenta a compilação de projecoes/current/ajuda/, desfechos.json e porta.json na promoção."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - yaml-invalido
+  - chave-duplicada
+  - chave-desconhecida
+  - violacao-de-esquema
+  - divergencia-executavel
+codigos:
+  - codigo: yaml-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: "O arquivo YAML em registro/verbos/<verbo>.yaml não pôde ser lido."
+    correcao: "Corrija a sintaxe YAML 1.2.2 sob perfil JSON antes de promover."
+  - codigo: chave-duplicada
+    classe: corrigir
+    saida: 2
+    diagnostico: "O mesmo mapeamento declara a mesma chave mais de uma vez."
+    correcao: "Remova a chave duplicada mantendo apenas uma ocorrência."
+  - codigo: chave-desconhecida
+    classe: corrigir
+    saida: 2
+    diagnostico: "Chave não declarada em registro/esquemas/verbo.schema.json."
+    correcao: "Remova a chave ou evolua o esquema no mesmo commit do leitor."
+  - codigo: violacao-de-esquema
+    classe: corrigir
+    saida: 4
+    diagnostico: "Campo obrigatório ausente ou valor fora do tipo/padrão de verbo.schema.json."
+    correcao: "Ajuste o arquivo conforme o ponteiro apontado pelo compilador."
+  - codigo: divergencia-executavel
+    classe: corrigir
+    saida: 4
+    diagnostico: "Os atos declarados divergem do executável bin/<verbo>."
+    correcao: "Alinhe registro/verbos/<verbo>.yaml e bin/<verbo> no mesmo commit."
