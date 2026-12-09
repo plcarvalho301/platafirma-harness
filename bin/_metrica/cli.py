@@ -64,7 +64,6 @@ from ajuda.servir import (  # noqa: E402
     DetalheRecusaUso,
     atender_ajuda_se_pedida,
     construir_recusa_uso,
-    recusar_ato,
     recusar_flag,
 )
 from cliente_io.recusa import escrever_lista as _escrever_recusa_lista  # noqa: E402
@@ -84,6 +83,8 @@ from _metrica import tokens_main as _tokens_main  # noqa: E402
 LOG_OPS = str(oplog.diretorio())
 
 VERBO = "metrica"
+VERBO_AJUDA = "ops"
+ATO_AJUDA = "ler"
 ATOS = ("eventos", "dia", "ate-acerto", "tateio", "casos", "verbos", "comportamento", "turnos", "abertura",
         "investigar", "tokens", "fitas", "documentos")
 # Os atos que leem o que a particao nao leva (argumento, erro, a ordem das chamadas): ficam no bruto (D5.9).
@@ -1385,14 +1386,14 @@ def erro_gracioso(oque, correcoes, codigo, *, ato=""):
             ato_cand = cand if cand in ATOS else ""
         ato_ref = ato_cand or ATOS[0]
         rec = construir_recusa_uso(
-            VERBO,
-            ato_ref,
+            VERBO_AJUDA,
+            ATO_AJUDA,
             DetalheRecusaUso(
                 codigo="forma-invalida",
-                onde=f"{VERBO} {ato_ref}",
+                onde=f"ops ler telemetria {ato_ref}",
                 recebido=str(oque),
                 cura="; ".join(str(c) for c in correcoes) if correcoes else str(oque),
-                proximo=f"{VERBO} {ato_ref} --help",
+                proximo="ops ler --help",
             ),
         )
         _escrever_recusa_lista([rec])
@@ -1541,12 +1542,18 @@ def _da_particao(ato, args, dias, rotulo, dia, hoje):
 def main(argv):
     global _ATO_ATUAL  # noqa: PLW0603
     _ATO_ATUAL = ""
-    rc_ajuda = atender_ajuda_se_pedida(VERBO, argv[1:])
-    if rc_ajuda is not None:
-        return rc_ajuda
+    if not argv[1:] or any(tok in AJUDA for tok in argv[1:]):
+        rc_ajuda = atender_ajuda_se_pedida(VERBO_AJUDA, [ATO_AJUDA, "--help"])
+        if rc_ajuda is not None:
+            return rc_ajuda
     ato = argv[1]
     if ato not in ATOS:
-        return recusar_ato(VERBO, ato)
+        return erro_gracioso(
+            f"ops ler telemetria: recorte desconhecido '{ato}'",
+            [f"use um dos recortes: {', '.join(ATOS)}"],
+            2,
+            ato=ato,
+        )
     _ATO_ATUAL = ato
 
     if ato in ("fitas", "documentos"):
@@ -1591,12 +1598,12 @@ def main(argv):
     p.add_argument("-h", "--help", "--ajuda", dest="ajuda", action="store_true")
     args, _sobra = p.parse_known_args(argv[2:])
     if args.ajuda:
-        return atender_ajuda_se_pedida(VERBO, [ato, "--help"]) or 0
+        return atender_ajuda_se_pedida(VERBO_AJUDA, [ATO_AJUDA, "--help"]) or 0
     if _sobra:
         extra = _sobra[0]
         if extra.startswith("-"):
-            return recusar_flag(VERBO, ato, extra)
-        return erro_gracioso(f"{VERBO} {ato}: argumento extra '{extra}'", [f"{VERBO} {ato} --help"], 2, ato=ato)
+            return recusar_flag(VERBO_AJUDA, ATO_AJUDA, extra)
+        return erro_gracioso(f"{VERBO} {ato}: argumento extra '{extra}'", ["ops ler --help"], 2, ato=ato)
 
     # Data LOCAL, e nao UTC: o nome do arquivo do dia e escrito pelo lib/oplog com a data
     # local do host (`oplog.emitir`, `caminho_do_dia`).
