@@ -64,14 +64,16 @@ token = jwt.encode(
         "iss": iss,
         "aud": aud,
         "sub": "ensaio-dev",
+        "client_id": azp,
         "azp": azp,
+        "typ": "Bearer",
         "preferred_username": "ensaio-dev",
         "iat": agora,
         "exp": agora + 300,
     },
     chave,
     algorithm="RS256",
-    headers={"kid": "ensaio-dev-1"},
+    headers={"kid": "ensaio-dev-1", "typ": "at+jwt"},
 )
 print(json.dumps({"jwks": jwks, "token": token}))
 """
