@@ -1,0 +1,304 @@
+<!doctype html>
+<!--
+  Molde canônico de interface de tela — PlataFirma (classe: tela, linhagem: tela → vista → esquema → padrao-de-interface)
+  Morada: platafirma-harness@registro/esquemas/tela.html
+
+  Como usar este molde:
+  1. Copie este documento para <repositorio>@registro/telas/<slug>.html.
+  2. Preencha os metadados de contrato no <head> (uma única fonte por campo).
+  3. Declare os cinco eixos visuais nos atributos data-pf-* do <body> sobre o vocabulário fechado da Taipa.
+  4. Monte no <main> a estrutura real da tela com peças pf-* da Taipa, cada <pf-regiao> com seus estados
+     em <template data-pf-estado="..."> e cada controle acionável com data-pf-atende-por="...".
+  5. Preencha o painel técnico recolhível (<footer data-pf-contrato="ficha-tecnica">) com rotas, opções,
+     obrigações e recusas. O corretor da casa lê este HTML, projeta o contrato e valida contra
+     platafirma-harness@registro/esquemas/tela.schema.json (que herda de vista → esquema → operacao).
+
+  Este documento abre direto no navegador sobre /taipa/pf-ui.css e /taipa/pf-ui.js, sem script inline
+  e sem estilo fora de @layer tela.
+-->
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rótulo da tela · Contrato de tela · PlataFirma</title>
+
+    <!-- Cabeçalho de contrato (alimenta operacao + esquema + vista + tela) -->
+    <meta name="pf-tela" content="slug-da-tela" />
+    <meta name="pf-versao" content="1.0.0" />
+    <meta name="description" content="Resumo em uma frase do que a pessoa lê e faz nesta tela." />
+    <meta name="pf-canal" content="hub-da-casa" />
+    <!-- Valores fechados: hub-da-casa | web-publica -->
+    <meta name="pf-montagem" content="tela-da-casa" />
+    <!-- Valores fechados: tela-da-casa | extensao | estatica | moldura -->
+    <meta name="pf-exemplo" content="https://casa.platafirma.org/slug-da-tela/" />
+    <meta name="pf-leitor" content="navegador" />
+    <meta name="pf-forma-canonica" content="platafirma-ui@registro/telas/slug-da-tela.html" />
+    <!-- Repita pf-forma-canonica para apontar também o template ou servidor que implementa a tela -->
+    <meta name="pf-cache" content="no-store" />
+    <meta name="pf-frescor" content="Sob demanda no carregamento ou sondagem controlada por digest." />
+    <meta name="pf-ato" content="verbo ato" />
+    <!-- Repita pf-ato para cada ato fechado do verbo canal (omitir quando a tela não chama canal) -->
+
+    <!-- Endereço principal canônico (ausente apenas quando pf-montagem=moldura; nesse caso use pf-lugar) -->
+    <link rel="canonical" href="https://casa.platafirma.org/slug-da-tela/" />
+
+    <!-- Biblioteca única da Taipa -->
+    <link rel="stylesheet" href="/taipa/pf-ui.css" />
+    <script type="module" src="/taipa/pf-ui.js"></script>
+  </head>
+
+  <!--
+    Cinco eixos visuais fechados (fonte única no DOM, conferida contra taipa/contrato.json):
+      data-pf-espaco:      padrao | denso | editorial
+      data-pf-hierarquia:  foco-unico-espaco | foco-unico-fio | bancada-colunas | barra-casca
+      data-pf-tipografia:  editorial-enxuta | editorial-publica
+      data-pf-cor:         padrao-hub | web-publica
+      data-pf-alinhamento: leitura | lateral-esquerda | bancada-larga | dividida | barra-topo
+  -->
+  <body
+    data-pf-espaco="padrao"
+    data-pf-hierarquia="foco-unico-espaco"
+    data-pf-tipografia="editorial-enxuta"
+    data-pf-cor="padrao-hub"
+    data-pf-alinhamento="leitura"
+  >
+    <!-- Superfície viva da tela (em web-publica, substitua pf-casca pela moldura pública sem login) -->
+    <pf-casca face="slug-da-tela" superficie="Hub da casa" rotulo="Rótulo da tela">
+      <main>
+        <pf-pagina titulo="Rótulo da tela">
+          <pf-pilha folga="entre">
+            <!--
+              Cada região de dados declara pf-regiao com chave, rótulo, fonte, estratégia de isolamento
+              e os cinco estados obrigatórios (cheio visível + templates dos demais estados).
+              Em montagem=estatica, bastam cheio e indisponivel.
+            -->
+            <pf-regiao
+              id="regiao-principal"
+              chave="regiao-principal"
+              rotulo="região principal"
+              fonte="casa"
+              estado="cheio"
+              hora="12:00"
+              data-pf-isolamento="Falha isolada em role=status com motivo em português e hora sem derrubar o restante da tela."
+            >
+              <!-- Estado 1: cheio (visível no gabarito aberto no navegador) -->
+              <section aria-label="Bloco de foco">
+                <pf-pilha>
+                  <h2 papel="bloco">Bloco de foco</h2>
+                  <p papel="texto">Conteúdo principal da vista com massa representativa.</p>
+
+                  <!--
+                    Controles acionáveis reais: cada controle declara verbo específico no rótulo,
+                    efeito (leitura | escrita | navegacao) e a interface que o atende em data-pf-atende-por.
+                    Para atos irreversíveis, use <pf-ato ato="..." alvo="..."> (confirmacao_alvo=true).
+                  -->
+                  <a
+                    href="/slug-da-tela/item"
+                    data-pf-controle="link"
+                    data-pf-efeito="navegacao"
+                    data-pf-atende-por="GET /slug-da-tela/{item}"
+                  >Abrir item da vista</a>
+
+                  <pf-ato
+                    ato="verbo ato"
+                    data-pf-controle="botao"
+                    data-pf-efeito="leitura"
+                    data-pf-atende-por="canal: verbo ato"
+                  ></pf-ato>
+                </pf-pilha>
+              </section>
+
+              <!-- Estado 2: vazio -->
+              <template data-pf-estado="vazio">
+                <p papel="metadado">Nada nesta região por enquanto.</p>
+              </template>
+
+              <!-- Estado 3: carregando -->
+              <template data-pf-estado="carregando">
+                <p papel="metadado" role="status">Carregando dados da região…</p>
+              </template>
+
+              <!-- Estado 4: erro -->
+              <template data-pf-estado="erro">
+                <p papel="texto" role="status">Não consegui olhar região principal. Última tentativa às 12:00, fonte casa.</p>
+              </template>
+
+              <!-- Estado 5: indisponivel -->
+              <template data-pf-estado="indisponivel">
+                <p papel="texto" role="status">Serviço fora do ar; controles de escrita permanecem desabilitados até a volta.</p>
+              </template>
+            </pf-regiao>
+          </pf-pilha>
+        </pf-pagina>
+      </main>
+    </pf-casca>
+
+    <!--
+      Painel técnico do contrato da vista (HTML semântico puro, legível no navegador e extraído pelo corretor).
+      Fica fora de <main> para não interferir nos landmarks nem na captura visual da tela.
+    -->
+    <footer data-pf-contrato="ficha-tecnica">
+      <pf-centro>
+        <details>
+          <summary>Contrato técnico da interface de tela</summary>
+
+          <section data-pf-contrato="rotas" aria-label="Rotas e redirecionamentos">
+            <h2>Rotas profundas e formas de acesso</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Forma</th>
+                  <th scope="col">Caminho profundo</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="forma">GET https://casa.platafirma.org/slug-da-tela/</td>
+                  <td data-pf-campo="rota_profunda">/slug-da-tela/</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <h3>Redirecionamentos permanentes (301)</h3>
+            <table data-pf-contrato="redirecionamentos">
+              <thead>
+                <tr>
+                  <th scope="col">De</th>
+                  <th scope="col">Para</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="de">/slug-da-tela</td>
+                  <td data-pf-campo="para">/slug-da-tela/</td>
+                  <td data-pf-campo="status">301</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="opcoes" aria-label="Opções aceitas na URL">
+            <h2>Opções aceitas</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Opção</th>
+                  <th scope="col">Resumo</th>
+                  <th scope="col">Se não mandar</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="opcao">?filtro=&lt;valor&gt;</td>
+                  <td data-pf-campo="resumo">Recorta os itens exibidos na região principal.</td>
+                  <td data-pf-campo="se_nao_mandar">Exibe a listagem completa padrão.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="obrigacao" aria-label="Obrigações de quem acessa">
+            <h2>Obrigação</h2>
+            <dl>
+              <dt>Credencial</dt>
+              <dd data-pf-campo="credencial">Sessão autenticada pelo login único atrás do portão do canal.</dd>
+            </dl>
+            <h3>Condições prévias</h3>
+            <ul data-pf-campo="antes">
+              <li>Ter sessão ativa no hub da casa.</li>
+            </ul>
+            <h3>Dados de entrada</h3>
+            <table data-pf-contrato="manda">
+              <thead>
+                <tr>
+                  <th scope="col">Nome</th>
+                  <th scope="col">Tipo</th>
+                  <th scope="col">Significado</th>
+                  <th scope="col">Limites</th>
+                  <th scope="col">Pode faltar</th>
+                  <th scope="col">Se faltar</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="nome">item</td>
+                  <td data-pf-campo="tipo">string</td>
+                  <td data-pf-campo="significado">Identificador do item aberto na rota profunda.</td>
+                  <td data-pf-campo="limites">^[a-z0-9][a-z0-9-]*$</td>
+                  <td data-pf-campo="pode_faltar">true</td>
+                  <td data-pf-campo="se_faltar">Abre a listagem geral da tela.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="contrapartida" aria-label="Contrapartida da vista">
+            <h2>Contrapartida da vista</h2>
+            <p>A vista-tela é somente leitura (<code>muda: nada</code>, <code>repeticao: so-le</code>); toda escrita ocorre nos controles declarados acima, que apontam a interface de canal ou API que os atende.</p>
+            <table data-pf-contrato="volta">
+              <thead>
+                <tr>
+                  <th scope="col">Nome</th>
+                  <th scope="col">Tipo</th>
+                  <th scope="col">Significado</th>
+                  <th scope="col">Pode faltar</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="nome">documento_html</td>
+                  <td data-pf-campo="tipo">string</td>
+                  <td data-pf-campo="significado">Página HTML da tela montada sobre a biblioteca única da Taipa.</td>
+                  <td data-pf-campo="pode_faltar">false</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="recusas" aria-label="Códigos de recusa e comportamento na tela">
+            <h2>Recusas e falhas</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Código</th>
+                  <th scope="col">Classe</th>
+                  <th scope="col">HTTP</th>
+                  <th scope="col">Comportamento na tela</th>
+                  <th scope="col">Diagnóstico</th>
+                  <th scope="col">Correção</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="codigo">sessao-vencida</td>
+                  <td data-pf-campo="classe">parar</td>
+                  <td data-pf-campo="status_http">401</td>
+                  <td data-pf-campo="comportamento">Redireciona ao login em navegação; em bloco parcial devolve 401 sem 302 e recarrega a página inteira.</td>
+                  <td data-pf-campo="diagnostico">Sessão ausente ou expirada no portão do canal.</td>
+                  <td data-pf-campo="correcao">Autenticar novamente no login único da casa.</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="codigo">acesso-recusado</td>
+                  <td data-pf-campo="classe">parar</td>
+                  <td data-pf-campo="status_http">403</td>
+                  <td data-pf-campo="comportamento">Exibe motivo traduzido em português na região afetada sem pilha nem caminho interno.</td>
+                  <td data-pf-campo="diagnostico">Sujeito sem concessão para os atos ou recursos da tela.</td>
+                  <td data-pf-campo="correcao">Conferir as concessões da conta na capacidade de acesso.</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="codigo">servico-indisponivel</td>
+                  <td data-pf-campo="classe">repetir</td>
+                  <td data-pf-campo="status_http">503</td>
+                  <td data-pf-campo="comportamento">Muda apenas a região afetada para erro ou indisponível com hora e opção de repetir.</td>
+                  <td data-pf-campo="diagnostico">Porta da casa ou serviço de apoio não respondeu.</td>
+                  <td data-pf-campo="correcao">Repetir a leitura após o restabelecimento do serviço.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </details>
+      </pf-centro>
+    </footer>
+  </body>
+</html>

@@ -1,28 +1,86 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/tela/v1.schema.json",
-  "title": "Oferta de tela da casa",
-  "description": "Esquema do tipo tela (vista montada para pessoa no navegador): estende o molde da operação, acrescenta as propriedades próprias da mecânica de tela (canal, montagem, rotas profundas, controles acionáveis, regiões e estados, perfis dos cinco eixos visuais, peças da Taipa, atos de canal e tabela de códigos de recusa) e fecha o objeto com unevaluatedProperties: false.",
+  "title": "Molde da operação de tela (projeção do contrato HTML)",
+  "description": "Esquema estrutural da classe tela (vista montada para pessoa no navegador). Estende o molde de vista (vista/v1.schema.json#/$defs/base → esquema/v1.schema.json#/$defs/base → operacao/v1.schema.json) e valida o retrato determinístico extraído do documento HTML canônico (<repositorio>@registro/telas/<slug>.html), fixando natureza=tela, vocabulário fechado dos cinco eixos visuais, regiões com estados obrigatórios por montagem, controles acionáveis ligados às suas interfaces, peças da Taipa, comportamentos de recusa na interface e conferência de acessibilidade estrutural.",
   "type": "object",
   "allOf": [
     {
-      "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+      "$ref": "https://platafirma.interno/esquemas/vista/v1.schema.json#/$defs/base"
+    },
+    {
+      "if": {
+        "properties": {
+          "montagem": {
+            "const": "moldura"
+          }
+        },
+        "required": ["montagem"]
+      },
+      "else": {
+        "required": ["origem", "href"]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "montagem": {
+            "const": "estatica"
+          }
+        },
+        "required": ["montagem"]
+      },
+      "then": {
+        "properties": {
+          "regioes": {
+            "items": {
+              "properties": {
+                "estados": {
+                  "allOf": [
+                    { "contains": { "const": "cheio" } },
+                    { "contains": { "const": "indisponivel" } }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "regioes": {
+            "items": {
+              "properties": {
+                "estados": {
+                  "allOf": [
+                    { "contains": { "const": "vazio" } },
+                    { "contains": { "const": "carregando" } },
+                    { "contains": { "const": "erro" } },
+                    { "contains": { "const": "cheio" } },
+                    { "contains": { "const": "indisponivel" } }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "required": [
-    "versao",
+    "natureza",
     "canal",
     "montagem",
-    "controles",
-    "regioes",
     "perfis_visuais",
-    "codigos"
+    "regioes",
+    "controles",
+    "codigos",
+    "comportamentos_recusa",
+    "acessibilidade"
   ],
   "properties": {
-    "versao": {
-      "description": "Versão semântica da oferta da tela (MAJOR.MINOR.PATCH).",
-      "type": "string",
-      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    "natureza": {
+      "const": "tela"
     },
     "canal": {
       "description": "Canal ao qual a tela pertence (ligação faz-parte-de na ficha).",
@@ -43,12 +101,12 @@
       ]
     },
     "origem": {
-      "description": "Origem HTTPS onde a tela é servida. Ausente apenas na moldura comum (tela:hub).",
+      "description": "Origem HTTPS onde a tela é servida. Obrigatória em toda montagem exceto moldura.",
       "type": "string",
       "pattern": "^https://[a-z0-9.-]+$"
     },
     "href": {
-      "description": "Endereço principal de entrada da tela. Ausente apenas na moldura comum (tela:hub).",
+      "description": "Endereço principal canônico da tela (<link rel=canonical>). Obrigatório em toda montagem exceto moldura.",
       "type": "string",
       "pattern": "^https://[a-z0-9.-]+/[^\\s]*$"
     },
@@ -65,33 +123,32 @@
     "redirecionamentos": {
       "description": "Redirecionamentos 301 relativos mantidos para endereços antigos ou canônicos.",
       "type": "array",
-      "minItems": 1,
       "items": {
         "$ref": "#/$defs/redirecionamento"
       }
     },
-    "controles": {
-      "description": "Controles acionáveis ofertados pela tela, cada um apontando o ato de canal, operação de API ou navegação que o atende.",
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/controle"
-      }
+    "perfis_visuais": {
+      "description": "Escolha dos cinco eixos visuais extraída dos atributos data-pf-* do <body> sobre o vocabulário fechado da Taipa (platafirma-ui@taipa/contrato.json).",
+      "$ref": "#/$defs/perfis_visuais"
     },
     "regioes": {
-      "description": "Regiões de dados da tela e os estados que cada uma expõe (vazio, carregando, erro, cheio e indisponível).",
+      "description": "Regiões <pf-regiao> extraídas do <main>, cada uma com seus templates de estado declarados no HTML.",
       "type": "array",
       "minItems": 1,
       "items": {
         "$ref": "#/$defs/regiao"
       }
     },
-    "perfis_visuais": {
-      "description": "Escolha dos cinco eixos visuais da tela sobre o vocabulário fechado da Taipa (platafirma-ui@taipa/contrato.json).",
-      "$ref": "#/$defs/perfis_visuais"
+    "controles": {
+      "description": "Controles acionáveis extraídos dos elementos interativos reais do <main>, cada um apontando a interface (ato de canal, operação de API ou navegação) que o atende.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/controle"
+      }
     },
     "pecas_taipa": {
-      "description": "Peças públicas pf-* da biblioteca Taipa usadas pela tela.",
+      "description": "Peças públicas pf-* da biblioteca Taipa presentes no DOM da tela (extraídas automaticamente e conferidas contra taipa/contrato.json).",
       "type": "array",
       "uniqueItems": true,
       "items": {
@@ -100,7 +157,7 @@
       }
     },
     "atos": {
-      "description": "Lista fechada de atos do verbo canal autorizados para esta tela (espelha o campo atos da ficha).",
+      "description": "Lista fechada de atos do verbo canal autorizados para esta tela (espelha o campo atos da ficha e os controles canal:* do HTML).",
       "type": "array",
       "uniqueItems": true,
       "items": {
@@ -108,13 +165,17 @@
         "pattern": "^[a-z][a-z0-9-]* [a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$"
       }
     },
-    "codigos": {
-      "description": "Tabela dos códigos de recusa e falha emitidos pela tela, com classe, comportamento na interface, diagnóstico e correção.",
+    "comportamentos_recusa": {
+      "description": "Comportamento visual e status HTTP de cada código de recusa da tabela HTML, complementando codigos herdado de esquema/v1.schema.json.",
       "type": "array",
       "minItems": 1,
       "items": {
-        "$ref": "#/$defs/codigo_recusa"
+        "$ref": "#/$defs/comportamento_recusa"
       }
+    },
+    "acessibilidade": {
+      "description": "Invariantes estruturais conferidos diretamente no parser HTML (WCAG 2.2 AA e ARIA APG).",
+      "$ref": "#/$defs/acessibilidade"
     }
   },
   "unevaluatedProperties": false,
@@ -122,11 +183,7 @@
     "redirecionamento": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "de",
-        "para",
-        "status"
-      ],
+      "required": ["de", "para", "status"],
       "properties": {
         "de": {
           "description": "Endereço ou caminho de origem redirecionado.",
@@ -145,17 +202,94 @@
         }
       }
     },
-    "controle": {
+    "perfis_visuais": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "rotulo",
-        "tipo",
-        "atende_por"
+        "espaco",
+        "hierarquia",
+        "tipografia",
+        "cor",
+        "alinhamento"
       ],
       "properties": {
+        "espaco": {
+          "description": "Perfil de margem externa e ritmos de vão (data-pf-espaco).",
+          "type": "string",
+          "enum": ["padrao", "denso", "editorial"]
+        },
+        "hierarquia": {
+          "description": "Receita de agrupamento e caixa de foco única (data-pf-hierarquia).",
+          "type": "string",
+          "enum": ["foco-unico-espaco", "foco-unico-fio", "bancada-colunas", "barra-casca"]
+        },
+        "tipografia": {
+          "description": "Perfil de escala tipográfica por nível (data-pf-tipografia).",
+          "type": "string",
+          "enum": ["editorial-enxuta", "editorial-publica"]
+        },
+        "cor": {
+          "description": "Orçamento de acento e planos de superfície (data-pf-cor).",
+          "type": "string",
+          "enum": ["padrao-hub", "web-publica"]
+        },
+        "alinhamento": {
+          "description": "Arquétipo de página, lateral e medida de linha (data-pf-alinhamento).",
+          "type": "string",
+          "enum": ["leitura", "lateral-esquerda", "bancada-larga", "dividida", "barra-topo"]
+        }
+      }
+    },
+    "regiao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chave", "rotulo", "fonte", "estados", "isolamento"],
+      "properties": {
+        "chave": {
+          "description": "Identificador da região (atributo chave de <pf-regiao>).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
         "rotulo": {
-          "description": "Nome do controle com verbo específico como a pessoa o vê na tela.",
+          "description": "Nome humano da região exibido nas mensagens de estado.",
+          "type": "string",
+          "minLength": 1
+        },
+        "fonte": {
+          "description": "Nome da fonte de dados exibido em mensagens de erro e dado velho.",
+          "type": "string",
+          "minLength": 1
+        },
+        "estados": {
+          "description": "Estados efetivamente presentes no HTML da região (estado ativo + templates data-pf-estado).",
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "vazio",
+              "carregando",
+              "erro",
+              "cheio",
+              "indisponivel"
+            ]
+          }
+        },
+        "isolamento": {
+          "description": "Como falhas nesta região ficam isoladas sem derrubar o restante da tela (data-pf-isolamento).",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "controle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rotulo", "tipo", "efeito", "atende_por"],
+      "properties": {
+        "rotulo": {
+          "description": "Nome acessível do controle com verbo específico, lido do HTML.",
           "type": "string",
           "minLength": 1
         },
@@ -171,141 +305,89 @@
             "alternador"
           ]
         },
+        "efeito": {
+          "description": "Natureza da ação disparada pelo controle (a vista-tela em si só lê; a escrita mora na interface apontada em atende_por).",
+          "type": "string",
+          "enum": [
+            "leitura",
+            "escrita",
+            "navegacao"
+          ]
+        },
         "peca": {
           "description": "Peça pública pf-* da Taipa que concretiza o controle, quando aplicável.",
           "type": "string",
           "pattern": "^pf-[a-z-]+$"
         },
         "atende_por": {
-          "description": "Interface que atende o controle: ato do verbo canal, rota HTTP da extensão ou navegação.",
+          "description": "Interface que atende o controle: ato do verbo canal (canal: ...), rota HTTP da extensão ou navegação.",
           "type": "string",
           "minLength": 1
         },
         "confirmacao_alvo": {
-          "description": "Verdadeiro quando o controle dispara ato irreversível com confirmação por digitação do alvo.",
+          "description": "Verdadeiro quando o controle dispara ato irreversível com confirmação por digitação do alvo (<pf-ato alvo=...>).",
           "type": "boolean"
         }
       }
     },
-    "regiao": {
+    "comportamento_recusa": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "chave",
-        "estados"
-      ],
-      "properties": {
-        "chave": {
-          "description": "Identificador da região de dados na tela.",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*$"
-        },
-        "estados": {
-          "description": "Estados de região tratados (padrão pf-regiao: vazio, carregando, erro, cheio e indisponível).",
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "enum": [
-              "vazio",
-              "carregando",
-              "erro",
-              "cheio",
-              "indisponivel"
-            ]
-          }
-        },
-        "isolamento": {
-          "description": "Como falhas nesta região são isoladas sem derrubar o restante da tela.",
-          "type": "string",
-          "minLength": 1
-        }
-      }
-    },
-    "perfis_visuais": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "espaco",
-        "hierarquia",
-        "tipografia",
-        "cor",
-        "alinhamento"
-      ],
-      "properties": {
-        "espaco": {
-          "description": "Perfil de margem externa e ritmos de vão.",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*$"
-        },
-        "hierarquia": {
-          "description": "Perfil de agrupamento e caixa de foco única.",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*$"
-        },
-        "tipografia": {
-          "description": "Perfil de escala tipográfica por nível.",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*$"
-        },
-        "cor": {
-          "description": "Perfil de orçamento de acento e planos de superfície.",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*$"
-        },
-        "alinhamento": {
-          "description": "Arquétipo de página, lateral e medida de linha.",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*$"
-        }
-      }
-    },
-    "codigo_recusa": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "codigo",
-        "classe",
-        "comportamento",
-        "diagnostico",
-        "correcao"
-      ],
+      "required": ["codigo", "comportamento"],
       "properties": {
         "codigo": {
-          "description": "Código fixo lido por máquina.",
+          "description": "Código de recusa correspondente na tabela codigos herdada de esquema.",
           "type": "string",
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
         },
-        "classe": {
-          "description": "O que quem usa deve fazer em seguida: corrigir a chamada, parar ou repetir.",
-          "type": "string",
-          "enum": [
-            "corrigir",
-            "parar",
-            "repetir"
-          ]
-        },
         "status_http": {
-          "description": "Status HTTP correspondente, quando aplicável.",
+          "description": "Status HTTP correspondente na resposta da borda ou do servidor da tela.",
           "type": "integer",
           "minimum": 400,
           "maximum": 599
         },
         "comportamento": {
-          "description": "Resposta exigida na interface diante desta recusa ou falha.",
+          "description": "Comportamento exigido na tela diante desta recusa ou falha.",
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "acessibilidade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "idioma",
+        "tem_main",
+        "h1_unico",
+        "sem_script_inline",
+        "sem_estilo_fora_de_camada",
+        "sem_live_solto"
+      ],
+      "properties": {
+        "idioma": {
+          "description": "Atributo lang no elemento <html> (obrigatório pt-BR para hifenização e leitor de tela).",
+          "const": "pt-BR"
         },
-        "diagnostico": {
-          "description": "O que causou a recusa ou falha.",
-          "type": "string",
-          "minLength": 1
+        "tem_main": {
+          "description": "Landmark <main> presente envolvendo o conteúdo principal da tela.",
+          "const": true
         },
-        "correcao": {
-          "description": "O próximo passo para quem usa.",
-          "type": "string",
-          "minLength": 1
+        "h1_unico": {
+          "description": "Exatamente um título principal (via <pf-pagina titulo> ou um único <h1> em tela estática).",
+          "const": true
+        },
+        "sem_script_inline": {
+          "description": "Ausência de <script> executável inline e manipuladores on* / hx-on* (compatível com CSP script-src 'self').",
+          "const": true
+        },
+        "sem_estilo_fora_de_camada": {
+          "description": "Ausência de <style> em linha fora de @layer tela.",
+          "const": true
+        },
+        "sem_live_solto": {
+          "description": "Nenhum role=status ou role=alert fora de <pf-regiao> ou <pf-mudou>.",
+          "const": true
         }
       }
     }
