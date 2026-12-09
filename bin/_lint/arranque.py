@@ -132,17 +132,19 @@ def _resolver_destino_porta(
     verbos_reg: Mapping[str, Any],
     compilador: Any,
 ) -> tuple[str | None, Apontamento | None]:
-    anuncia = compilador._alvos_ligacao(ficha, "anuncia")
-    if len(anuncia) != 1 or not anuncia[0].startswith("verbo:"):
+    destinos = compilador._alvos_ligacao(ficha, "dispara") or compilador._alvos_ligacao(
+        ficha, "anuncia"
+    )
+    if len(destinos) != 1 or not destinos[0].startswith("verbo:"):
         return None, Apontamento(
             chave,
             1,
-            f"{chave}: gatilho tool-na-porta sem ligacao anuncia para verbo:<slug>",
-            "vincular anuncia -> verbo:<slug> valido ou retirar da porta",
+            f"{chave}: gatilho tool-na-porta sem ligacao dispara ou anuncia para verbo:<slug>",
+            "vincular dispara -> verbo:<slug> valido ou retirar da porta",
             severidade="bloqueante",
             id="GATILHO_SEM_DESTINO",
         )
-    verbo_slug = anuncia[0].removeprefix("verbo:").strip()
+    verbo_slug = destinos[0].removeprefix("verbo:").strip()
     if verbo_slug not in compilador.VERBOS_COM_GATILHO or verbo_slug not in verbos_reg:
         return None, Apontamento(
             chave,

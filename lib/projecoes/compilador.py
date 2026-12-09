@@ -594,15 +594,16 @@ def _validar_destino_porta_gatilho(
     chave_ficha: str,
     verbos_porta_set: set[str] | None,
 ) -> str:
-    anuncia = _alvos_ligacao(ficha, "anuncia")
-    if len(anuncia) != 1 or not anuncia[0].startswith("verbo:"):
+    destinos = _alvos_ligacao(ficha, "dispara") or _alvos_ligacao(ficha, "anuncia")
+    if len(destinos) != 1 or not destinos[0].startswith("verbo:"):
         raise ErroCompilacaoProjecao(
-            f"{chave_ficha}: gatilho tool-na-porta sem ligação `anuncia` para verbo:<slug> (recebido {anuncia!r})"
+            f"{chave_ficha}: gatilho tool-na-porta sem ligação `dispara` ou `anuncia` "
+            f"para verbo:<slug> (recebido {destinos!r})"
         )
-    verbo_slug = anuncia[0].removeprefix("verbo:").strip()
+    verbo_slug = destinos[0].removeprefix("verbo:").strip()
     if not verbo_slug or verbo_slug not in VERBOS_COM_GATILHO:
         raise ErroCompilacaoProjecao(
-            f"{chave_ficha}: destino de porta inválido {anuncia[0]!r}; "
+            f"{chave_ficha}: destino de porta inválido {destinos[0]!r}; "
             f"permitidos: {sorted(VERBOS_COM_GATILHO)}"
         )
     if verbos_porta_set is not None and verbo_slug not in verbos_porta_set:
