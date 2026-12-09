@@ -48,14 +48,14 @@ def _ordenar_apontamentos(apontamentos: Sequence[Apontamento]) -> list[Apontamen
 
 
 def _apontamento_compacto(ap: Apontamento) -> dict[str, str]:
-    return {
-        "item": _recortar_utf8(ap.item, _TETO_CAMPO_APONTAMENTO),
-        "alvo": _recortar_utf8(ap.alvo, _TETO_CAMPO_APONTAMENTO),
-        "lugar": _recortar_utf8(ap.lugar, _TETO_CAMPO_APONTAMENTO),
-        "exigencia": _recortar_utf8(ap.exigencia, _TETO_CAMPO_APONTAMENTO),
-        "severidade": ap.severidade,
-        "cura": _recortar_utf8(ap.cura, _TETO_CAMPO_APONTAMENTO),
-    }
+    return Apontamento(
+        item=_recortar_utf8(ap.item, _TETO_CAMPO_APONTAMENTO),
+        alvo=_recortar_utf8(ap.alvo, _TETO_CAMPO_APONTAMENTO),
+        lugar=_recortar_utf8(ap.lugar, _TETO_CAMPO_APONTAMENTO),
+        exigencia=_recortar_utf8(ap.exigencia, _TETO_CAMPO_APONTAMENTO),
+        severidade=ap.severidade,
+        cura=_recortar_utf8(ap.cura, _TETO_CAMPO_APONTAMENTO),
+    ).como_dict()
 
 
 def _resumir_item_dict(item: VereditoItem) -> dict[str, Any]:
