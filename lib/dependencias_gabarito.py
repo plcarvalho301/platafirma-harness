@@ -515,8 +515,13 @@ def _avaliar_locks_contra_fichas(
                         constatacao="divergente",
                         apontamentos=tuple(aponts),
                         motor=motor,
-                        servido={"stack": rotulo, "pacote": p.pacote, "versao": p.versao},
-                        declarado={"ficha": chave_ficha, "versao_alvo": ficha["versao_alvo"] if ficha else None},
+                        servido={
+                            "stack": rotulo,
+                            "pacote": p.pacote,
+                            "versao": p.versao,
+                            "ficha": chave_ficha,
+                            "versao_alvo": ficha["versao_alvo"] if ficha else None,
+                        },
                     )
                 )
     return itens
@@ -574,8 +579,12 @@ def _avaliar_fichas_contra_gabarito(
                 constatacao="divergente" if aponts_gab else "conforme",
                 apontamentos=tuple(aponts_gab),
                 motor=motor,
-                servido={"mais_recente_fora_quarentena": ref_ver, "coletado_em": coletado_em},
-                declarado={"ficha": chave, "versao_alvo": alvo_v},
+                servido={
+                    "ficha": chave,
+                    "versao_alvo": alvo_v,
+                    "mais_recente_fora_quarentena": ref_ver,
+                    "coletado_em": coletado_em,
+                },
             )
         )
     return itens
