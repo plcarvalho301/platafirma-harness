@@ -7,22 +7,22 @@ consultas SQL do catálogo usadas por `busca consultar`, `busca ler` (modo retra
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 import importlib.util
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
 import time
-from typing import Any, Protocol, Self
 import unicodedata
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol, Self
 
-from cliente_io import PRAZO_CHAMADA, Recusa, Retrato, release_raiz
 import yaml
+from cliente_io import PRAZO_CHAMADA, Recusa, Retrato, release_raiz
 
 _RAIZ_HARNESS = Path(__file__).resolve().parents[2]
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -735,7 +735,7 @@ def _carregar_pdp_modulo(caminho_pdp: Path) -> Any:
 
 
 def _carregar_sujeitos_yaml(suj_path: Path) -> dict[str, Any]:
-    bruto = yaml.load(suj_path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+    bruto = yaml.load(suj_path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)  # noqa: S506 -- CSafeLoader é safe loader em C
     if bruto is not None and not isinstance(bruto, dict):
         raise ValueError("formato inválido em sujeitos.yaml")
     suj_raw = (bruto or {}).get("sujeitos")
