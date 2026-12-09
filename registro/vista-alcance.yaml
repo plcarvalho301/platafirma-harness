@@ -268,8 +268,7 @@ casa:
 outros_verbos:
   dev:
     aceita_escrever: true
-    variantes:
-    - repo
+    variantes: []
     regime: comum
     morada: git
     formas_suportadas:
@@ -400,32 +399,20 @@ permitido:
     acesso: todos
     agente: todos
     analise: todos
-    automacao: todos
     busca: todos
     canal: todos
     casa: todos
-    conferir: todos
-    dados: todos
-    descansar: todos
     dev: todos
     expediente: todos
     fila: todos
-    infra: todos
-    lint: todos
-    memoria: todos
-    mesa: todos
-    metrica: todos
     motor: todos
-    ontologia: todos
     ops: todos
     persona: todos
     pesquisar: todos
     preferencia: todos
-    release: todos
     seg: todos
     sessao: todos
     tarefas: todos
-    teste: todos
   substratos:
     substrato:analise: todos
     substrato:balde-acervo: todos

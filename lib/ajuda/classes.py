@@ -124,7 +124,7 @@ def _formatar_classes(classes: Mapping[str, Any], pedidas: Sequence[str], prog: 
     return saida
 
 
-def texto_dos_campos(corpo: Mapping[str, Any], pedidas: Sequence[str] = (), *, prog: str = "ontologia") -> str:
+def texto_dos_campos(corpo: Mapping[str, Any], pedidas: Sequence[str] = (), *, prog: str = "casa") -> str:
     """Formata envelope, catálogo e campos das classes pedidas (ou apenas a lista de classes)."""
     saida = [
         "",

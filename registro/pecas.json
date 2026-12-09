@@ -45,30 +45,6 @@
     "teto_s": 120,
     "motivo": "S4182: o verbo persona da casa nova em sessão de ensaio (ler, trocar, voltar, cenario) e a composição das posturas por eixo, pelo leitor único (sem ambiente de banco, política 0012) e a memória de trabalho; o expediente e a porta do espelho só rodam na troca da casa (#4286)"
   },
-  "ontologia-servida": {
-    "dono": "ti",
-    "origem": "release",
-    "dir": "harness",
-    "cwd": "bin",
-    "modulo": "_olaria",
-    "pythonpath": ["bin"],
-    "python": "rag",
-    "ambiente": "olaria",
-    "teto_s": 120,
-    "motivo": "DT 877: o verbo ontologia lido da release do harness no ar, para quem chama sem cadeira (o pf vault do dono); fica pelo nome que o vault chama, e as peças olaria e ontologia saíram no #4488"
-  },
-  "conferir": {
-    "dono": "ti",
-    "origem": "release",
-    "dir": "harness",
-    "cwd": "bin",
-    "modulo": "_conferir",
-    "pythonpath": ["bin"],
-    "python": "rag",
-    "ambiente": "olaria",
-    "teto_s": 120,
-    "motivo": "S4276: o verbo conferir no recorte ontologia (`conferir ontologia <estrato:slug|capacidade:slug|classe>`) da casa nova em sessão de ensaio, cliente do serviço da Olaria na stack olaria"
-  },
   "despejo-caderno": {
     "dono": "dados",
     "origem": "release",

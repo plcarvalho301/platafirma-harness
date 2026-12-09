@@ -59,7 +59,6 @@ ISENTOS_TRANSICAO_E3650 = (
     "bin/_acervo/_suporte.py",
     "bin/_acervo/listar",
     "bin/_acervo/curadoria_obra.py",
-    "bin/repo",
     "registro/venvs.json",
     "casa-site/publicar.py",
     "casa-site/tests/test_publicar.py",

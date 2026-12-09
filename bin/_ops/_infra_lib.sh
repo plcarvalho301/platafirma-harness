@@ -2451,37 +2451,4 @@ _infra_rodar() {
   exec python3 "$AQUI/_infra/rodar-peca.py" rodar "$@"
 }
 
-infra_variante_leitura() {
-  local cmd="$1"
-  shift
-  case "$cmd" in
-    estado)   ops_variante_executar_leitura infra estado "ops listar instancia${*:+ $*}" estado "$@" ;;
-    saude)    ops_variante_executar_leitura infra saude "ops ler instancia saude${*:+ $*}" saude "$@" ;;
-    logs)     ops_variante_executar_leitura infra logs "ops ler telemetria ${1:-<alvo>}" logs "$@" ;;
-    imagens)  ops_variante_executar_leitura infra imagens "ops listar instancia imagens" _infra_imagens "$@" ;;
-    hardware) ops_variante_executar_leitura infra hardware "ops ler telemetria hardware${*:+ $*}" hardware "$@" ;;
-    limites)  ops_variante_executar_leitura infra limites "ops ler telemetria limites${*:+ $*}" limites "$@" ;;
-    gpu)      ops_variante_executar_leitura infra gpu "ops ler telemetria gpu${*:+ $*}" gpu "$@" ;;
-    ps|config) ops_variante_executar_leitura infra "$cmd" "ops ler instancia $cmd${*:+ $*}" cmd_stack "$cmd" "$@" ;;
-    medir)    ops_variante_executar_leitura infra medir "ops ler telemetria medir${*:+ $*}" cmd_medir "$@" ;;
-    pecas)    ops_variante_executar_leitura infra pecas "ops listar instancia pecas" python3 "$AQUI/_infra/rodar-peca.py" pecas "$@" ;;
-  esac
-}
-
-infra_variante_pendente() {
-  local cmd="$1"
-  shift
-  case "$cmd" in
-    cache)        ops_variante_executar_com_destino infra cache "ops ler telemetria cache (story própria)" _infra_cache "$@" ;;
-    backup)       ops_variante_executar_com_destino infra backup "ops respaldar (story própria)" backup "$@" ;;
-    unit-env)     ops_variante_executar_com_destino infra unit-env "ops aplicar / ops ler instancia (story própria)" unit_env "$@" ;;
-    agenda)       ops_variante_executar_com_destino infra agenda "ops aplicar agenda (story própria)" cmd_agenda "$@" ;;
-    units)        ops_variante_executar_com_destino infra units "ops aplicar units (story própria)" cmd_units "$@" ;;
-    ambiente)     ops_variante_executar_com_destino infra ambiente "ops aplicar ambiente (story própria)" cmd_ambiente "$@" ;;
-    ingress)      ops_variante_executar_com_destino infra ingress "ops aplicar ingress (story própria)" ingress "$@" ;;
-    sobreposicao) ops_variante_executar_com_destino infra sobreposicao "ops limpar instancia sobreposicao (story própria)" sobreposicao "$@" ;;
-    rodar)        ops_variante_executar_com_destino infra rodar "verbo próprio da peça (verbo:ops §infra-rodar)" _infra_rodar "$@" ;;
-  esac
-}
-
-# Fim da biblioteca compartilhada de infra (carregada por bin/ops e bin/infra).
+# Fim da biblioteca compartilhada de infra (carregada por bin/ops).
