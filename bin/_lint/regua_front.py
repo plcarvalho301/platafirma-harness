@@ -117,18 +117,24 @@ def _arquivo_vistas_temporario(
             caminho.unlink(missing_ok=True)
 
 
+@dataclass(frozen=True, slots=True)
+class _OrigemRegua:
+    script: Path
+    contrato: Path | None = None
+
+
 def _resolver_origem_regua(
     raiz: Path,
     opcoes: OpcoesReguaFront,
-) -> tuple[Path | None, Path | None, str | None]:
+) -> tuple[_OrigemRegua | None, str | None]:
     if opcoes.perfil not in PERFIS_VALIDOS:
-        return None, None, f"regua-de-front: perfil desconhecido '{opcoes.perfil}'"
+        return None, f"regua-de-front: perfil desconhecido '{opcoes.perfil}'"
 
     if opcoes.perfil == PERFIL_PLENO:
         script = raiz / SCRIPT_REGUA_REL
         if not script.is_file():
-            return None, None, f"regua-de-front: {SCRIPT_REGUA_REL.as_posix()} ausente na árvore"
-        return script, None, None
+            return None, f"regua-de-front: {SCRIPT_REGUA_REL.as_posix()} ausente na árvore"
+        return _OrigemRegua(script=script), None
 
     raiz_taipa = (
         Path(opcoes.raiz_taipa).resolve()
@@ -136,12 +142,11 @@ def _resolver_origem_regua(
         else raizes_release_padrao().get(REPOSITORIO_UI)
     )
     if raiz_taipa is None or not raiz_taipa.is_dir():
-        return None, None, "regua-de-front: release servida de platafirma-ui indisponível"
+        return None, "regua-de-front: release servida de platafirma-ui indisponível"
 
     script = raiz_taipa / SCRIPT_REGUA_REL
     if not script.is_file():
         return (
-            None,
             None,
             f"regua-de-front: {SCRIPT_REGUA_REL.as_posix()} ausente na release servida de platafirma-ui",
         )
@@ -149,28 +154,26 @@ def _resolver_origem_regua(
     if not contrato.is_file():
         return (
             None,
-            None,
             f"regua-de-front: {CONTRATO_TAIPA_REL.as_posix()} ausente na release servida de platafirma-ui",
         )
-    return script, contrato, None
+    return _OrigemRegua(script=script, contrato=contrato), None
 
 
 def _montar_comando(
     node_bin: str,
-    script: Path,
+    origem: _OrigemRegua,
     raiz: Path,
-    contrato: Path | None,
     opcoes: OpcoesReguaFront,
     vistas_path: Path | None,
 ) -> list[str]:
     if opcoes.perfil != PERFIL_PLENO:
         cmd = [
             node_bin,
-            str(script),
+            str(origem.script),
             "--raiz",
             str(raiz),
             "--contrato",
-            str(contrato),
+            str(origem.contrato),
             "--perfil",
             opcoes.perfil,
             "--json",
@@ -180,7 +183,7 @@ def _montar_comando(
 
     cmd = [
         node_bin,
-        str(script),
+        str(origem.script),
         "--raiz",
         str(raiz),
         "--portao",
@@ -290,8 +293,8 @@ def verificar_regua_front(
     """Executa a régua de front sobre `raiz` e devolve `(apontamentos, nao_julgados, inconclusivo)`."""
     opts = opcoes or OpcoesReguaFront()
     raiz_res = Path(raiz).resolve()
-    script, contrato, erro_origem = _resolver_origem_regua(raiz_res, opts)
-    if erro_origem is not None or script is None:
+    origem, erro_origem = _resolver_origem_regua(raiz_res, opts)
+    if erro_origem is not None or origem is None:
         return [], (erro_origem or "regua-de-front: origem da régua indisponível",), True
 
     node_bin = opts.node_bin or shutil.which("node")
@@ -300,7 +303,7 @@ def verificar_regua_front(
 
     vistas_ef = opts.vistas if opts.perfil == PERFIL_PLENO else None
     with _arquivo_vistas_temporario(vistas_ef) as vistas_path:
-        cmd = _montar_comando(node_bin, script, raiz_res, contrato, opts, vistas_path)
+        cmd = _montar_comando(node_bin, origem, raiz_res, opts, vistas_path)
         try:
             proc = subprocess.run(
                 cmd,
