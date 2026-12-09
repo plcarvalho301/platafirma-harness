@@ -3525,7 +3525,16 @@ cmd_promover() {
 
   # regime: família com stack no registro promove por rev explícita
   local rc=0
-  ler_stacks_da_familia "$repo" || { rc=$?; exit "$rc"; }
+  if ! ler_stacks_da_familia "$repo"; then
+    rc=$?
+    if [ "$rc" -eq 3 ] && [ "$ensaio" -eq 0 ] && [ ! -r "${PF_PROJECOES_DIR:-$PROD_RAIZ/projecoes}/current/stacks.json" ]; then
+      compilar_projecoes_release "$FAMILIA_BIN" "${rev:-HEAD}" 0 && ativar_projecao_release || exit "$rc"
+      rc=0
+      ler_stacks_da_familia "$repo" || { rc=$?; exit "$rc"; }
+    else
+      exit "$rc"
+    fi
+  fi
   local tem_stack=$(( ${#STACKS_PROMOVER[@]} + ${#STACKS_FORA[@]} ))
   if [ "$tem_stack" -gt 0 ] && [ -z "$rev" ]; then
     printf 'release: erro: %s é família de código (stacks: %s) e promove por rev explícita: ops promover %s <sha|tag>\n' \
@@ -4240,7 +4249,7 @@ if prod_raiz.is_dir():
     # 2. Por família: remove anterior e todas as árvores de revisão que não são o current
     for entry in sorted(prod_raiz.iterdir()):
         nome = entry.name
-        if nome in ("current", "venv", "terceiros", "anterior") or re.fullmatch(r"v\d+.*", nome):
+        if nome in ("current", "venv", "terceiros", "anterior", "projecoes", "ferramentas") or re.fullmatch(r"v\d+.*", nome):
             continue
         if not entry.is_dir() or entry.is_symlink():
             continue

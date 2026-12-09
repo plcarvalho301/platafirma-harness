@@ -1381,6 +1381,23 @@ def _compilar_vistas_canal_composto(
     }
 
 
+def _validar_artefatos_do_manifesto(alvo_dir: Path, manifesto: Mapping[str, Any]) -> None:
+    projecoes = manifesto.get("projecoes")
+    if not isinstance(projecoes, Mapping):
+        return
+    faltando: list[str] = []
+    for nome, meta in sorted(projecoes.items()):
+        if not isinstance(meta, Mapping):
+            continue
+        rel = str(meta.get("arquivo") or "").strip()
+        if rel and not (alvo_dir / rel).exists():
+            faltando.append(f"{nome} ({rel})")
+    if faltando:
+        raise ErroCompilacaoProjecao(
+            f"projeção incompleta em {alvo_dir}: ausente {', '.join(faltando)}"
+        )
+
+
 def ativar_projecao(
     digest: str,
     raiz: Path | str | None = None,
@@ -1394,6 +1411,7 @@ def ativar_projecao(
         raise ErroCompilacaoProjecao(f"digest de projeção inexistente em {alvo_dir}")
     manifesto = json.loads(manifesto_arq.read_text(encoding="utf-8"))
     validar_versao_formato(manifesto, str(manifesto_arq))
+    _validar_artefatos_do_manifesto(alvo_dir, manifesto)
 
     link_cur = base / "current"
     link_ant = base / "anterior"
