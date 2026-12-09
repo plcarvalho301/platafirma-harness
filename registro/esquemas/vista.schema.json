@@ -104,7 +104,7 @@
   ],
   "required": [
     "natureza",
-    "origem",
+    "deriva_de",
     "leitor"
   ],
   "properties": {
@@ -166,8 +166,8 @@
           "type": "string",
           "minLength": 1
         },
-        "origem": {
-          "description": "Chave(s) da origem no fichário (espelha deriva-de); obrigatória em vistas de dados e índices, opcional em telas estáticas e diagramas autorais.",
+        "deriva_de": {
+          "description": "Chave(s) da origem no fichário (espelha deriva-de em shape:vista); obrigatória em vistas de dados, opcional em telas estáticas e diagramas autorais.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
