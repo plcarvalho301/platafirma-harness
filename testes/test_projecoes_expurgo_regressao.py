@@ -14,7 +14,7 @@ _LIB_DIR = _RAIZ_REPO / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-from projecoes.compilador import ErroCompilacaoProjecao, ativar_projecao  # noqa: E402
+from projecoes.compilador import ErroCompilacaoProjecao, ativar_projecao
 
 _SCRIPT_LIB = _RAIZ_REPO / "bin" / "_ops" / "_release_lib.sh"
 
@@ -68,8 +68,7 @@ def _rodar_bash(codigo: str, *, env_extra: dict[str, str]) -> subprocess.Complet
     )
 
 
-def test_expurgar_fosseis_preserva_projecoes_e_ferramentas(tmp_path: Path) -> None:
-    """expurgar_fosseis não remove /opt/platafirma/projecoes nem ferramentas e limpa fósseis reais."""
+def _montar_arvore_expurgo(tmp_path: Path) -> tuple[Path, Path, Path, Path, dict[str, str]]:
     opt_dir = tmp_path / "opt"
     srv_dir = tmp_path / "srv"
     proj_dir = opt_dir / "projecoes"
@@ -90,19 +89,23 @@ def test_expurgar_fosseis_preserva_projecoes_e_ferramentas(tmp_path: Path) -> No
 
     venvs_reg = tmp_path / "venvs.json"
     _gravar_json(venvs_reg, {"repositorios": {}})
+    env_extra = {
+        "AQUI": str(_RAIZ_REPO / "bin"),
+        "PF_RELEASE_RAIZ": str(opt_dir),
+        "PLATAFIRMA_RELEASE": str(opt_dir / "current"),
+        "PLATAFIRMA_INSTANCIA": str(srv_dir),
+        "PF_PROJECOES_DIR": str(proj_dir),
+        "PLATAFIRMA_VENVS": str(venvs_reg),
+        "PF_RELEASE_EXPURGO_DOCKER": "0",
+    }
+    return proj_dir, ferr_arq, fam_atual, fam_velho, env_extra
 
-    res = _rodar_bash(
-        f'source "{_SCRIPT_LIB}" && expurgar_fosseis 0',
-        env_extra={
-            "AQUI": str(_RAIZ_REPO / "bin"),
-            "PF_RELEASE_RAIZ": str(opt_dir),
-            "PLATAFIRMA_RELEASE": str(opt_dir / "current"),
-            "PLATAFIRMA_INSTANCIA": str(srv_dir),
-            "PF_PROJECOES_DIR": str(proj_dir),
-            "PLATAFIRMA_VENVS": str(venvs_reg),
-            "PF_RELEASE_EXPURGO_DOCKER": "0",
-        },
-    )
+
+def test_expurgar_fosseis_preserva_projecoes_e_ferramentas(tmp_path: Path) -> None:
+    """expurgar_fosseis não remove /opt/platafirma/projecoes nem ferramentas e limpa fósseis reais."""
+    proj_dir, ferr_arq, fam_atual, fam_velho, env_extra = _montar_arvore_expurgo(tmp_path)
+
+    res = _rodar_bash(f'source "{_SCRIPT_LIB}" && expurgar_fosseis 0', env_extra=env_extra)
 
     assert res.returncode == 0, res.stderr
     assert "anterior:projecoes" not in res.stdout
