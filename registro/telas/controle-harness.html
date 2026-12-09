@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Controle do harness · Contrato de tela · PlataFirma</title>
+
+    <meta name="pf-tela" content="controle-harness" />
+    <meta name="pf-versao" content="1.0.0" />
+    <meta name="description" content="Exibe o estado consolidado das cadeiras, caixas e serviços do harness e oferece despacho de recado e reinício restrito de serviço." />
+    <meta name="pf-canal" content="hub-da-casa" />
+    <meta name="pf-montagem" content="extensao" />
+    <meta name="pf-exemplo" content="https://harness.platafirma.org/cadeira/design" />
+    <meta name="pf-leitor" content="navegador" />
+    <meta name="pf-forma-canonica" content="platafirma-harness@registro/telas/controle-harness.html" />
+    <meta name="pf-forma-canonica" content="platafirma-harness@controle/harness_controle/web.py" />
+    <meta name="pf-forma-canonica" content="platafirma-harness@controle/harness_controle/render.py" />
+    <meta name="pf-cache" content="no-store" />
+    <meta name="pf-frescor" content="Leitura de estado.json sem disparar verbos em GET, com revalidação automática da página a cada 60 segundos." />
+
+    <link rel="canonical" href="https://harness.platafirma.org/" />
+
+    <link rel="stylesheet" href="/taipa/pf-ui.css" />
+    <script type="module" src="/taipa/pf-ui.js"></script>
+  </head>
+
+  <body
+    data-pf-espaco="padrao"
+    data-pf-hierarquia="foco-unico-espaco"
+    data-pf-tipografia="editorial-enxuta"
+    data-pf-cor="padrao-hub"
+    data-pf-alinhamento="bancada-larga"
+  >
+    <pf-casca
+      face="harness"
+      superficie="Harness"
+      rotulo="Controle do harness"
+      inicio="https://tarefas.platafirma.org/"
+      sem-api
+    >
+      <main>
+        <pf-pagina titulo="Controle do harness">
+          <pf-pilha folga="entre">
+            <nav aria-label="Navegação do harness">
+              <pf-pilha>
+                <a
+                  href="/"
+                  data-pf-controle="link"
+                  data-pf-efeito="navegacao"
+                  data-pf-peca="pf-casca"
+                  data-pf-atende-por="GET /"
+                >Abrir recepção das cadeiras</a>
+                <a
+                  href="/cadeira/design"
+                  data-pf-controle="link"
+                  data-pf-efeito="navegacao"
+                  data-pf-atende-por="GET /cadeira/{slug}"
+                >Inspecionar cadeira</a>
+                <a
+                  href="/feito"
+                  data-pf-controle="link"
+                  data-pf-efeito="navegacao"
+                  data-pf-atende-por="GET /feito"
+                >Consultar entregas feitas</a>
+              </pf-pilha>
+            </nav>
+
+            <pf-regiao
+              id="painel-harness"
+              chave="painel-harness"
+              rotulo="painel do harness"
+              fonte="estado.json"
+              estado="cheio"
+              hora="12:00"
+              data-pf-isolamento="Leitura de estado.json sem executar verbos em GET; indisponibilidade de leitura mostra aviso em português sem derrubar a navegação."
+            >
+              <pf-pilha folga="entre">
+                <section aria-label="Procedência, cadeiras, caixas e sinal">
+                  <pf-pilha>
+                    <h2 papel="bloco">Recepção das cadeiras e serviços</h2>
+                    <p papel="texto">Exibe os blocos de procedência, cadeiras, caixas de mensagens e sinal dos serviços do harness a partir do retrato pousado em estado.json.</p>
+                  </pf-pilha>
+                </section>
+
+                <section aria-label="Despacho de recado na fila">
+                  <pf-pilha>
+                    <h2 papel="bloco">Caixas</h2>
+                    <form
+                      method="post"
+                      action="/acoes/despachar-recado"
+                      aria-label="Despachar recado na fila"
+                      data-pf-controle="formulario"
+                      data-pf-efeito="escrita"
+                      data-pf-atende-por="POST /acoes/despachar-recado"
+                    >
+                      <pf-pilha>
+                        <label>
+                          Destinatário
+                          <select name="destinatario" required>
+                            <option value="design">design</option>
+                          </select>
+                        </label>
+                        <label>
+                          Tipo
+                          <select name="tipo" required>
+                            <option value="pedido">pedido</option>
+                          </select>
+                        </label>
+                        <label>
+                          Assunto
+                          <input type="text" name="assunto" required />
+                        </label>
+                        <label>
+                          Corpo
+                          <textarea name="corpo" required></textarea>
+                        </label>
+                        <button type="submit">Despachar recado na fila</button>
+                      </pf-pilha>
+                    </form>
+                  </pf-pilha>
+                </section>
+
+                <section aria-label="Reinício restrito de serviço">
+                  <pf-pilha>
+                    <h2 papel="bloco">Sinal</h2>
+                    <form
+                      method="post"
+                      action="/acoes/reiniciar"
+                      aria-label="Reiniciar serviço"
+                      data-pf-controle="formulario"
+                      data-pf-efeito="escrita"
+                      data-pf-atende-por="POST /acoes/reiniciar"
+                    >
+                      <input type="hidden" name="alvo" value="olaria" />
+                      <button type="submit">Reiniciar serviço</button>
+                    </form>
+                  </pf-pilha>
+                </section>
+              </pf-pilha>
+
+              <template data-pf-estado="vazio">
+                <p papel="metadado">Nenhuma cadeira, caixa ou serviço encontrado no retrato atual.</p>
+              </template>
+
+              <template data-pf-estado="carregando">
+                <p papel="metadado" role="status">Carregando retrato consolidado do harness…</p>
+              </template>
+
+              <template data-pf-estado="erro">
+                <p papel="texto" role="status">Sem leitura do painel do harness. Última tentativa às 12:00, fonte estado.json.</p>
+              </template>
+
+              <template data-pf-estado="indisponivel">
+                <p papel="texto" role="status">Retrato de estado.json indisponível; a navegação permanece ativa e ações dependentes da lista ficam recolhidas.</p>
+              </template>
+            </pf-regiao>
+          </pf-pilha>
+        </pf-pagina>
+      </main>
+    </pf-casca>
+
+    <footer data-pf-contrato="ficha-tecnica">
+      <pf-centro>
+        <details>
+          <summary>Contrato técnico da interface de tela</summary>
+
+          <section data-pf-contrato="rotas" aria-label="Rotas e formas de acesso">
+            <h2>Rotas profundas e formas de acesso</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Forma</th>
+                  <th scope="col">Caminho profundo</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="forma">GET https://harness.platafirma.org/</td>
+                  <td data-pf-campo="rota_profunda">/</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="forma">GET https://harness.platafirma.org/cadeira/{slug}</td>
+                  <td data-pf-campo="rota_profunda">/cadeira/{slug}</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="forma">GET https://harness.platafirma.org/cadeira</td>
+                  <td data-pf-campo="rota_profunda">/cadeira</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="forma">GET https://harness.platafirma.org/feito</td>
+                  <td data-pf-campo="rota_profunda">/feito</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="forma">POST https://harness.platafirma.org/acoes/despachar-recado</td>
+                  <td data-pf-campo="rota_profunda">/acoes/despachar-recado</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="forma">POST https://harness.platafirma.org/acoes/reiniciar</td>
+                  <td data-pf-campo="rota_profunda">/acoes/reiniciar</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="opcoes" aria-label="Opções aceitas na URL">
+            <h2>Opções aceitas</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Opção</th>
+                  <th scope="col">Resumo</th>
+                  <th scope="col">Se não mandar</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="opcao">?cadeira=&lt;slug&gt;&amp;doc=&lt;doc&gt;&amp;chapeu=&lt;chapeu&gt;</td>
+                  <td data-pf-campo="resumo">Seleciona cadeira, documento ou chapéu na rota /cadeira.</td>
+                  <td data-pf-campo="se_nao_mandar">Abre a vista sem filtro de documento ou chapéu.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="obrigacao" aria-label="Obrigações de quem acessa">
+            <h2>Obrigação</h2>
+            <dl>
+              <dt>Credencial</dt>
+              <dd data-pf-campo="credencial">Sessão autenticada pelo login único atrás do portão oauth2-proxy-harness; ações POST exigem cabeçalho Origin igual à origem configurada em HARNESS_CONTROLE_ORIGENS.</dd>
+            </dl>
+            <h3>Condições prévias</h3>
+            <ul data-pf-campo="antes">
+              <li>Ter sessão ativa no portão oauth2-proxy-harness.</li>
+            </ul>
+            <h3>Dados de entrada</h3>
+            <table data-pf-contrato="manda">
+              <thead>
+                <tr>
+                  <th scope="col">Nome</th>
+                  <th scope="col">Tipo</th>
+                  <th scope="col">Significado</th>
+                  <th scope="col">Limites</th>
+                  <th scope="col">Pode faltar</th>
+                  <th scope="col">Se faltar</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="nome">slug</td>
+                  <td data-pf-campo="tipo">string</td>
+                  <td data-pf-campo="significado">Identificador da cadeira consultada na rota /cadeira/{slug}.</td>
+                  <td data-pf-campo="limites">^[a-z0-9][a-z0-9-]*$</td>
+                  <td data-pf-campo="pode_faltar">true</td>
+                  <td data-pf-campo="se_faltar">Exibe a recepção geral das cadeiras ou lê o parâmetro de consulta cadeira.</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="nome">destinatario</td>
+                  <td data-pf-campo="tipo">string</td>
+                  <td data-pf-campo="significado">Cadeira destinatária no formulário de despacho de recado.</td>
+                  <td data-pf-campo="limites"></td>
+                  <td data-pf-campo="pode_faltar">true</td>
+                  <td data-pf-campo="se_faltar">Obrigatório em POST /acoes/despachar-recado; ausente retorna 400.</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="nome">alvo</td>
+                  <td data-pf-campo="tipo">string</td>
+                  <td data-pf-campo="significado">Serviço ou contêiner a reiniciar em POST /acoes/reiniciar.</td>
+                  <td data-pf-campo="limites"></td>
+                  <td data-pf-campo="pode_faltar">true</td>
+                  <td data-pf-campo="se_faltar">Obrigatório em POST /acoes/reiniciar; ausente retorna 400.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="contrapartida" aria-label="Contrapartida da vista">
+            <h2>Contrapartida da vista</h2>
+            <p>Despacha recado na fila (<code>bin/fila enviar</code>) em <code>POST /acoes/despachar-recado</code> ou reinicia serviço permitido (<code>bin/infra restart</code>) em <code>POST /acoes/reiniciar</code>; rotas <code>GET</code> não alteram estado (<code>repeticao: repete-sem-efeito-novo</code>).</p>
+            <table data-pf-contrato="volta">
+              <thead>
+                <tr>
+                  <th scope="col">Nome</th>
+                  <th scope="col">Tipo</th>
+                  <th scope="col">Significado</th>
+                  <th scope="col">Pode faltar</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="nome">pagina_html</td>
+                  <td data-pf-campo="tipo">string</td>
+                  <td data-pf-campo="significado">HTML renderizado com o estado das cadeiras, recorte da cadeira ou histórico de entregas.</td>
+                  <td data-pf-campo="pode_faltar">false</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="nome">redirecionamento_acao</td>
+                  <td data-pf-campo="tipo">string</td>
+                  <td data-pf-campo="significado">Redirecionamento 303 para /#caixas ou /#sinal após despacho de recado ou reinício bem-sucedido; presente apenas nas respostas de POST /acoes/*.</td>
+                  <td data-pf-campo="pode_faltar">true</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section data-pf-contrato="recusas" aria-label="Códigos de recusa e comportamento na tela">
+            <h2>Recusas e falhas</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Código</th>
+                  <th scope="col">Classe</th>
+                  <th scope="col">HTTP</th>
+                  <th scope="col">Comportamento na tela</th>
+                  <th scope="col">Diagnóstico</th>
+                  <th scope="col">Correção</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-pf-campo="codigo">origem-nao-autorizada</td>
+                  <td data-pf-campo="classe">parar</td>
+                  <td data-pf-campo="status_http">403</td>
+                  <td data-pf-campo="comportamento">Recusa a escrita em texto plano sem alterar estado.</td>
+                  <td data-pf-campo="diagnostico">O cabeçalho Origin está ausente ou fora da lista fechada HARNESS_CONTROLE_ORIGENS.</td>
+                  <td data-pf-campo="correcao">Acionar o formulário a partir da própria origem https://harness.platafirma.org.</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="codigo">entrada-invalida</td>
+                  <td data-pf-campo="classe">corrigir</td>
+                  <td data-pf-campo="status_http">400</td>
+                  <td data-pf-campo="comportamento">Retorna texto plano apontando campos obrigatórios ausentes ou tipo de recado inválido.</td>
+                  <td data-pf-campo="diagnostico">Falta destinatário, tipo válido, assunto, corpo ou alvo no formulário.</td>
+                  <td data-pf-campo="correcao">Preencher todos os campos obrigatórios e reenviar o formulário.</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="codigo">alvo-protegido</td>
+                  <td data-pf-campo="classe">parar</td>
+                  <td data-pf-campo="status_http">403</td>
+                  <td data-pf-campo="comportamento">Recusa o reinício informando que o serviço sustenta a própria tela.</td>
+                  <td data-pf-campo="diagnostico">Tentativa de reiniciar cloudflared ou portão oauth2-proxy pela tela.</td>
+                  <td data-pf-campo="correcao">Operar serviços de borda pelo verbo ops fora da tela.</td>
+                </tr>
+                <tr>
+                  <td data-pf-campo="codigo">acao-indisponivel</td>
+                  <td data-pf-campo="classe">repetir</td>
+                  <td data-pf-campo="status_http">502</td>
+                  <td data-pf-campo="comportamento">Exibe mensagem de falha ao despachar ou reiniciar sem redirecionar.</td>
+                  <td data-pf-campo="diagnostico">O verbo chamado (bin/fila ou bin/infra) retornou erro ou estourou o prazo de 15 segundos.</td>
+                  <td data-pf-campo="correcao">Verificar a saúde do serviço e repetir a ação.</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </details>
+      </pf-centro>
+    </footer>
+  </body>
+</html>

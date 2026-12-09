@@ -237,7 +237,7 @@ def pagina(titulo: str, ativo: str, direita_html: str, corpo_html: str) -> str:
 <link rel="stylesheet" href="{TELA_HREF}">
 <script type="module" src="{PF_UI_JS_SRC}"></script>
 </head>
-<body>
+<body data-pf-espaco="padrao" data-pf-hierarquia="foco-unico-espaco" data-pf-tipografia="editorial-enxuta" data-pf-cor="padrao-hub" data-pf-alinhamento="bancada-larga">
 <pf-casca superficie="Harness" face="harness" rotulo="Harness" inicio="{HUB_INICIO_HREF}" sem-api>
 <main>
 {_subnav(ativo, direita_html)}
