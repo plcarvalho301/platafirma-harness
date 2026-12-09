@@ -2,122 +2,372 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/login/v1.schema.json",
   "title": "Oferta de login da casa",
-  "description": "Esquema do tipo login (entrada de pessoa ou programa na casa): estende o molde da operação (operacao/v1.schema.json), acrescenta as propriedades próprias da mecânica de login (versão, perfil, quem entra, mecânica, descoberta, credencial, clientes ou superfícies, pontos do fluxo e tabela de códigos de recusa) e fecha o objeto com unevaluatedProperties: false.",
-  "type": "object",
+  "description": "Esquema canônico da classe login (entrada de pessoa, dispositivo de pessoa ou programa delegado na casa, da prova de identidade até a entrega da credencial). Cada ponto do fluxo estende o molde comum da operação (operacao/v1.schema.json) por allOf e fecha o objeto com unevaluatedProperties: false.",
   "allOf": [
     {
-      "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+      "$ref": "#/$defs/base"
     }
   ],
-  "required": [
-    "versao",
-    "perfil",
-    "quem_entra",
-    "mecanica",
-    "leitura_do_que_entra",
-    "descoberta",
-    "credencial",
-    "clientes_ou_superficies",
-    "pontos",
-    "codigos"
-  ],
-  "properties": {
-    "versao": {
-      "description": "Versão semântica do contrato desta entrada (MAJOR.MINOR.PATCH).",
-      "type": "string",
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
-    },
-    "perfil": {
-      "description": "Um dos quatro perfis de entrada da borda declarados em referencia:login.",
-      "type": "string",
-      "enum": [
-        "cliente-publico-mcp-cli",
-        "portao-web-confidencial",
-        "porta-delegacao-loopback",
-        "borda-mtls"
-      ]
-    },
-    "quem_entra": {
-      "description": "Quem prova identidade na entrada (Política 0004: nunca programa autônomo).",
-      "type": "string",
-      "enum": [
-        "pessoa",
-        "programa-delegado",
-        "dispositivo-de-pessoa"
-      ]
-    },
-    "mecanica": {
-      "description": "Mecânica de autenticação aplicada na entrada.",
-      "type": "string",
-      "enum": [
-        "oauth21-oidc-pkce-s256",
-        "token-efemero-subsessao",
-        "mtls-com-credencial-de-topico"
-      ]
-    },
-    "leitura_do_que_entra": {
-      "description": "Regime de leitura de parâmetros e chaves desconhecidos na entrada.",
-      "type": "string",
-      "enum": [
-        "recusa-o-desconhecido",
-        "ignora-o-desconhecido"
-      ]
-    },
-    "descoberta": {
-      "$ref": "#/$defs/descoberta"
-    },
-    "credencial": {
-      "$ref": "#/$defs/credencial"
-    },
-    "clientes_ou_superficies": {
-      "description": "Clientes OAuth, portões web ou pontos de borda cobertos por este login.",
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/cliente_ou_superficie"
-      }
-    },
-    "pontos": {
-      "description": "Cada ponto do fluxo de login (descoberta, autorização, emissão, renovação, validação na borda, revogação e encerramento), estendendo o molde comum da operação.",
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/ponto_login"
-      }
-    },
-    "codigos": {
-      "description": "Tabela fechada dos códigos de recusa e erro emitidos por este login.",
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/codigo_recusa"
-      }
-    },
-    "invariantes_quebra": {
-      "description": "Mudanças próprias desta entrada que quebram quem entra e exigem duas etapas (salvo contenção de incidente).",
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
-    "depreciacoes": {
-      "description": "Elementos anunciados como depreciados neste contrato.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/depreciacao"
-      }
-    }
-  },
   "unevaluatedProperties": false,
   "$defs": {
+    "base": {
+      "description": "Forma aberta do contrato de login, extensível por eventuais especializações antes do fechamento na raiz.",
+      "type": "object",
+      "required": [
+        "versao",
+        "nome",
+        "resumo",
+        "perfil",
+        "quem_entra",
+        "mecanica",
+        "leitura_do_que_entra",
+        "forma_canonica",
+        "descoberta",
+        "credencial",
+        "concessoes",
+        "seguranca_protocolo",
+        "revogacao_e_encerramento",
+        "clientes_ou_superficies",
+        "pontos",
+        "codigos",
+        "invariantes_quebra",
+        "teste_consumidor"
+      ],
+      "properties": {
+        "versao": {
+          "description": "Versão semântica do contrato desta interface de login (MAJOR.MINOR.PATCH).",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        },
+        "nome": {
+          "description": "Slug da interface de login (igual ao slug da ficha na Olaria).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "resumo": {
+          "description": "O que esta superfície de entrada cobre e onde termina, numa frase.",
+          "type": "string",
+          "minLength": 1
+        },
+        "perfil": {
+          "description": "Perfil de entrada da borda declarado em referencia:login.",
+          "type": "string",
+          "enum": [
+            "cliente-publico-mcp-cli",
+            "portao-web-confidencial",
+            "porta-delegacao-loopback",
+            "borda-mtls"
+          ]
+        },
+        "quem_entra": {
+          "description": "Quem prova identidade na entrada. Pela Política 0004 (autoridade é de pessoa), programa autônomo nunca é aceito.",
+          "type": "string",
+          "enum": [
+            "pessoa",
+            "programa-delegado",
+            "dispositivo-de-pessoa"
+          ]
+        },
+        "mecanica": {
+          "description": "Mecânica criptográfica e protocolar aplicada na entrada.",
+          "type": "string",
+          "enum": [
+            "oauth21-oidc-pkce-s256",
+            "token-efemero-subsessao",
+            "mtls-com-credencial-de-topico"
+          ]
+        },
+        "leitura_do_que_entra": {
+          "description": "Regime de leitura de parâmetros e chaves desconhecidos na entrada (dicionario:leitura-do-que-entra).",
+          "type": "string",
+          "enum": [
+            "recusa-o-desconhecido",
+            "ignora-o-desconhecido"
+          ]
+        },
+        "forma_canonica": {
+          "description": "Artefatos lidos por máquina que definem o contrato (rotas .well-known/JWKS ou manifesto versionado em repositório@caminho).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?:https://[^\\s#]+|[a-z][a-z0-9-]*@[^\\s]+)$"
+          }
+        },
+        "descoberta": {
+          "$ref": "#/$defs/descoberta"
+        },
+        "credencial": {
+          "$ref": "#/$defs/credencial"
+        },
+        "concessoes": {
+          "$ref": "#/$defs/concessoes"
+        },
+        "seguranca_protocolo": {
+          "$ref": "#/$defs/seguranca_protocolo"
+        },
+        "revogacao_e_encerramento": {
+          "$ref": "#/$defs/revogacao_e_encerramento"
+        },
+        "clientes_ou_superficies": {
+          "description": "Clientes OAuth, portões web, dispositivos ou superfícies atendidas por este login.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/cliente_ou_superficie"
+          }
+        },
+        "pontos": {
+          "description": "Pontos do fluxo de login (descoberta, autorização, emissão, renovação, validação na borda, revogação e encerramento), cada um estendendo o molde comum da operação.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ponto_login"
+          }
+        },
+        "codigos": {
+          "description": "Tabela fechada dos códigos de recusa e erro emitidos por este login (sem application/problem+json onde OAuth/OIDC fixa formato próprio).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/codigo_recusa"
+          }
+        },
+        "invariantes_quebra": {
+          "description": "Mudanças próprias desta entrada que quebram quem entra e exigem duas etapas (salvo contenção de incidente declarado).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "depreciacoes": {
+          "description": "Elementos anunciados como depreciados em ciclo de duas etapas.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/depreciacao"
+          }
+        },
+        "teste_consumidor": {
+          "$ref": "#/$defs/teste_consumidor"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "perfil": { "const": "cliente-publico-mcp-cli" }
+            },
+            "required": ["perfil"]
+          },
+          "then": {
+            "properties": {
+              "quem_entra": { "const": "pessoa" },
+              "mecanica": { "const": "oauth21-oidc-pkce-s256" },
+              "descoberta": {
+                "properties": {
+                  "modo": { "const": "dinamica-well-known" }
+                }
+              },
+              "credencial": {
+                "properties": {
+                  "tipo": { "const": "jwt-access-token" },
+                  "renovacao": {
+                    "properties": {
+                      "modo": {
+                        "enum": [
+                          "refresh-token-rotativo",
+                          "sem-renovacao-ttl-fixo"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "perfil": { "const": "portao-web-confidencial" }
+            },
+            "required": ["perfil"]
+          },
+          "then": {
+            "properties": {
+              "quem_entra": { "const": "pessoa" },
+              "mecanica": { "const": "oauth21-oidc-pkce-s256" },
+              "descoberta": {
+                "properties": {
+                  "modo": {
+                    "enum": ["dinamica-well-known", "provisionamento-estatico"]
+                  }
+                }
+              },
+              "credencial": {
+                "properties": {
+                  "tipo": {
+                    "enum": ["cookie-sessao-e-access-token", "cookie-sessao"]
+                  }
+                }
+              },
+              "seguranca_protocolo": {
+                "required": [
+                  "limpa_cabecalhos_identidade_proxy",
+                  "api_sem_redirecionamento_401"
+                ],
+                "properties": {
+                  "limpa_cabecalhos_identidade_proxy": { "const": true },
+                  "api_sem_redirecionamento_401": { "const": true }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "perfil": { "const": "porta-delegacao-loopback" }
+            },
+            "required": ["perfil"]
+          },
+          "then": {
+            "properties": {
+              "quem_entra": { "const": "programa-delegado" },
+              "mecanica": { "const": "token-efemero-subsessao" },
+              "descoberta": {
+                "properties": {
+                  "modo": { "const": "manifesto-na-ficha" }
+                }
+              },
+              "credencial": {
+                "properties": {
+                  "tipo": { "const": "token-efemero-sha256" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "perfil": { "const": "borda-mtls" }
+            },
+            "required": ["perfil"]
+          },
+          "then": {
+            "properties": {
+              "quem_entra": {
+                "enum": ["pessoa", "dispositivo-de-pessoa"]
+              },
+              "mecanica": { "const": "mtls-com-credencial-de-topico" },
+              "descoberta": {
+                "properties": {
+                  "modo": { "const": "manifesto-na-ficha" }
+                }
+              },
+              "credencial": {
+                "properties": {
+                  "tipo": { "const": "certificado-mtls-e-token" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mecanica": { "const": "oauth21-oidc-pkce-s256" }
+            },
+            "required": ["mecanica"]
+          },
+          "then": {
+            "properties": {
+              "concessoes": {
+                "required": ["opaca_ao_cliente"],
+                "properties": {
+                  "opaca_ao_cliente": { "const": true }
+                }
+              },
+              "seguranca_protocolo": {
+                "required": [
+                  "fluxos_aceitos",
+                  "pkce_metodo",
+                  "redirect_uri_comparacao",
+                  "iss_no_callback",
+                  "sem_redirect_em_cliente_ou_uri_invalido",
+                  "proibe_repasse_token_entre_recursos",
+                  "proibe_307_em_credencial",
+                  "protecao_clickjacking"
+                ],
+                "properties": {
+                  "proibe_repasse_token_entre_recursos": { "const": true },
+                  "proibe_307_em_credencial": { "const": true },
+                  "protecao_clickjacking": { "const": true }
+                }
+              },
+              "revogacao_e_encerramento": {
+                "required": ["troca_de_provedor"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mecanica": { "const": "token-efemero-subsessao" }
+            },
+            "required": ["mecanica"]
+          },
+          "then": {
+            "properties": {
+              "seguranca_protocolo": {
+                "required": [
+                  "rejeita_jwt_humano",
+                  "somente_loopback",
+                  "sem_www_authenticate"
+                ],
+                "properties": {
+                  "rejeita_jwt_humano": { "const": true },
+                  "somente_loopback": { "const": true },
+                  "sem_www_authenticate": { "const": true }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mecanica": { "const": "mtls-com-credencial-de-topico" }
+            },
+            "required": ["mecanica"]
+          },
+          "then": {
+            "properties": {
+              "seguranca_protocolo": {
+                "required": [
+                  "politica_padrao_negacao",
+                  "exige_certificado_cliente_externo"
+                ],
+                "properties": {
+                  "politica_padrao_negacao": { "const": "deny-all" },
+                  "exige_certificado_cliente_externo": { "const": true }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "descoberta": {
-      "description": "Como quem entra descobre a entrada e onde mora a forma canônica lida por máquina.",
+      "description": "Como quem entra descobre a entrada e os metadados de recurso protegido e servidor de autorização (RFC 9728, RFC 8414, OIDC Discovery 1.0).",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "modo"
-      ],
+      "required": ["modo", "recurso"],
       "properties": {
         "modo": {
           "type": "string",
@@ -128,53 +378,110 @@
           ]
         },
         "emissor": {
-          "description": "URI canônica do emissor OIDC/OAuth (issuer).",
+          "description": "URI canônica do emissor OIDC/OAuth (issuer, HTTPS sem query nem fragmento, RFC 8414 §2).",
           "type": "string",
-          "pattern": "^https://[^\\s]+$"
+          "pattern": "^https://[^\\s#?]+$"
         },
         "recurso": {
-          "description": "URI canônica do recurso protegido (RFC 9728 / RFC 8707) ou endereço local.",
+          "description": "URI canônica do recurso protegido (RFC 9728 §1.2 / RFC 8707 §2, sem fragmento) ou endereço local de loopback.",
           "type": "string",
-          "pattern": "^https?://[^\\s]+$"
+          "pattern": "^https?://[^\\s#]+$"
         },
         "metadados_recurso_protegido": {
-          "description": "Rotas /.well-known/oauth-protected-resource* servidas.",
+          "description": "Rotas /.well-known/oauth-protected-resource* servidas pelo recurso protegido (RFC 9728 §3).",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
-            "pattern": "^https://[^\\s]+$"
+            "pattern": "^https://[^\\s#?]+/\\.well-known/oauth-protected-resource(?:/[^\\s#?]*)?$"
           }
         },
         "metadados_servidor_autorizacao": {
-          "description": "Rotas /.well-known/oauth-authorization-server* e /.well-known/openid-configuration.",
+          "description": "Rotas /.well-known/oauth-authorization-server* e /.well-known/openid-configuration (RFC 8414 §3 e OIDC Discovery 1.0).",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
-            "pattern": "^https://[^\\s]+$"
+            "pattern": "^https://[^\\s#?]+/\\.well-known/(?:oauth-authorization-server|openid-configuration)(?:/[^\\s#?]*)?$"
           }
         },
         "jwks_uri": {
-          "description": "URI pública do conjunto de chaves de assinatura (JWKS).",
+          "description": "URI HTTPS do conjunto de chaves públicas de assinatura (JWKS).",
           "type": "string",
-          "pattern": "^https://[^\\s]+$"
+          "pattern": "^https://[^\\s#?]+$"
+        },
+        "escopos_anunciados": {
+          "description": "Escopos anunciados em scopes_supported do recurso protegido (RFC 9728 §2); offline_access é proibido no recurso protegido.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "not": { "const": "offline_access" }
+          }
+        },
+        "metodos_bearer_anunciados": {
+          "description": "Valores de bearer_methods_supported (RFC 9728 §2); restrito exclusivamente a ['header'] (OAuth 2.1 §5.1.2 / RFC 9700).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "const": "header"
+          }
         },
         "excecao_estatica": {
-          "description": "Justificativa declarada quando os endereços são provisionados estaticamente (por exemplo, dependência circular no boot com o túnel).",
+          "description": "Justificativa declarada quando os endereços são provisionados estaticamente (ex.: dependência circular no boot com o túnel).",
           "type": "string",
           "minLength": 1
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "modo": { "const": "dinamica-well-known" } },
+            "required": ["modo"]
+          },
+          "then": {
+            "required": [
+              "emissor",
+              "metadados_recurso_protegido",
+              "metadados_servidor_autorizacao",
+              "jwks_uri",
+              "metodos_bearer_anunciados"
+            ],
+            "properties": {
+              "recurso": { "pattern": "^https://[^\\s#]+$" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "modo": { "const": "provisionamento-estatico" } },
+            "required": ["modo"]
+          },
+          "then": {
+            "required": [
+              "emissor",
+              "jwks_uri",
+              "excecao_estatica"
+            ],
+            "properties": {
+              "recurso": { "pattern": "^https://[^\\s#]+$" }
+            }
+          }
+        }
+      ]
     },
     "credencial": {
-      "description": "Contrato da credencial emitida ou apresentada na borda.",
+      "description": "Contrato criptográfico e estrutural da credencial emitida ou apresentada na borda (RFC 9068, RFC 8725, OIDC Core, NIST SP 800-63B-4).",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "tipo",
         "identificador_sujeito",
-        "concessoes_projetadas",
         "renovacao",
         "regras_transporte"
       ],
@@ -190,55 +497,102 @@
           ]
         },
         "cabecalho_typ": {
-          "description": "Valores aceitos para o cabeçalho typ do token (por exemplo, at+jwt).",
+          "description": "Valores aceitos no cabeçalho typ do JWT Access Token (RFC 9068 §2.1).",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
-            "minLength": 1
+            "enum": ["at+jwt", "application/at+jwt"]
           }
         },
-        "algoritmos": {
-          "description": "Algoritmos criptográficos aceitos na assinatura ou prova.",
+        "algoritmos_assinatura": {
+          "description": "Algoritmos JWS assimétricos aceitos na assinatura de tokens (nunca 'none', RFC 8725 §3.1).",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
-            "enum": [
-              "RS256",
-              "ES256",
-              "SHA-256",
-              "TLS-1.3-mTLS"
-            ]
+            "enum": ["RS256", "ES256"]
           }
+        },
+        "algoritmo_digest": {
+          "description": "Função de resumo criptográfico usada na verificação de token opaco ou efêmero armazenado.",
+          "type": "string",
+          "enum": ["SHA-256"]
+        },
+        "versao_tls_minima": {
+          "description": "Versão mínima de TLS exigida no handshake da borda (RFC 8705 / NIST SP 800-52).",
+          "type": "string",
+          "enum": ["TLS-1.2", "TLS-1.3"]
         },
         "identificador_sujeito": {
-          "description": "Como a identidade do sujeito é extraída e comparada.",
-          "type": "string",
-          "minLength": 1
+          "description": "Regra estrutural de identificação e comparação do sujeito.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["estrategia", "comparacao", "descricao"],
+          "properties": {
+            "estrategia": {
+              "type": "string",
+              "enum": [
+                "par-iss-sub",
+                "subsessao-valkey",
+                "certificado-mtls-e-usuario"
+              ]
+            },
+            "comparacao": {
+              "type": "string",
+              "enum": [
+                "code-points-exatos",
+                "digest-sha256",
+                "certificado-e-acl"
+              ]
+            },
+            "rejeita_email_e_username": {
+              "description": "Confirma que email e preferred_username nunca servem como chave de identidade (OIDC Core §5.7).",
+              "type": "boolean"
+            },
+            "descricao": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "claim_cliente": {
+          "description": "Claim que identifica o cliente OAuth no token (RFC 9068 §2.2 fixa client_id; azp é aceito apenas como alias transitório).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["canonica"],
+          "properties": {
+            "canonica": {
+              "type": "string",
+              "enum": ["client_id", "azp"]
+            },
+            "alias_transitorio": {
+              "type": ["string", "null"],
+              "enum": ["azp", "client_id", null]
+            }
+          }
         },
         "audiencias": {
           "description": "Valores de aud aceitos nos servidores de recurso atendidos.",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1
           }
         },
         "claims_obrigatorias": {
-          "description": "Claims exigidas na validação do token.",
+          "description": "Claims exigidas na validação do JWT (RFC 9068 §2.2 e §4).",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1
           }
-        },
-        "concessoes_projetadas": {
-          "description": "Como as concessões vigentes chegam à decisão de acesso (incluindo estágio transitório medido).",
-          "type": "string",
-          "minLength": 1
         },
         "validade_segundos": {
           "description": "Tempo de vida nominal da credencial emitida, em segundos.",
@@ -246,12 +600,105 @@
           "minimum": 1
         },
         "renovacao": {
-          "description": "Regime de renovação ou expiração sem renovação.",
-          "type": "string",
-          "minLength": 1
+          "description": "Regime estruturado de renovação, rotação ou expiração fixa da credencial.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["modo", "observacao"],
+          "properties": {
+            "modo": {
+              "type": "string",
+              "enum": [
+                "refresh-token-rotativo",
+                "cookie-refresh-servidor",
+                "sem-renovacao-ttl-fixo",
+                "rotacao-manual-controlada"
+              ]
+            },
+            "cadencia_segundos": {
+              "description": "Cadência de renovação automática no servidor (ex.: 240 s em portões web); deve ser menor que validade_segundos.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "rotacao_uso_unico": {
+              "description": "Obrigatório true para clientes públicos (OAuth 2.1 §4.3.1 / RFC 9700 §4.14.2).",
+              "type": "boolean"
+            },
+            "deteccao_reuso_revoga_familia": {
+              "description": "Obrigatório true para clientes públicos: reuso de refresh token revoga toda a família do grant.",
+              "type": "boolean"
+            },
+            "ttl_sessao_idp_segundos": {
+              "description": "Duração nominal da sessão SSO no provedor de identidade, em segundos.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "preserva_auth_time": {
+              "description": "Preserva iss, sub, aud e o auth_time original em novo ID Token emitido na renovação (OIDC Core §12.2).",
+              "type": "boolean"
+            },
+            "observacao": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "modo": { "const": "refresh-token-rotativo" } },
+                "required": ["modo"]
+              },
+              "then": {
+                "required": [
+                  "rotacao_uso_unico",
+                  "deteccao_reuso_revoga_familia"
+                ],
+                "properties": {
+                  "rotacao_uso_unico": { "const": true },
+                  "deteccao_reuso_revoga_familia": { "const": true }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": { "modo": { "const": "cookie-refresh-servidor" } },
+                "required": ["modo"]
+              },
+              "then": {
+                "required": ["cadencia_segundos"]
+              }
+            }
+          ]
+        },
+        "cookie": {
+          "description": "Contrato de isolamento do cookie de sessão nos portões web (NIST SP 800-63B-4 §5.1 e OWASP ASVS 5.0 V7).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "http_only",
+            "secure",
+            "same_site",
+            "escopo_host_exclusivo",
+            "expoe_token_ao_navegador",
+            "repassa_cabecalhos_usuario"
+          ],
+          "properties": {
+            "http_only": { "const": true },
+            "secure": { "const": true },
+            "same_site": {
+              "type": "string",
+              "enum": ["Lax", "Strict"]
+            },
+            "escopo_host_exclusivo": { "const": true },
+            "expoe_token_ao_navegador": { "const": false },
+            "cabecalho_repasse_interno": {
+              "type": "string",
+              "minLength": 1
+            },
+            "repassa_cabecalhos_usuario": { "const": false }
+          }
         },
         "regras_transporte": {
-          "description": "Regras obrigatórias de transporte da credencial na borda.",
+          "description": "Regras operacionais de transporte e guarda da credencial na borda.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -259,16 +706,324 @@
             "minLength": 1
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "tipo": {
+                "enum": ["jwt-access-token", "cookie-sessao-e-access-token"]
+              }
+            },
+            "required": ["tipo"]
+          },
+          "then": {
+            "required": [
+              "cabecalho_typ",
+              "algoritmos_assinatura",
+              "claim_cliente",
+              "audiencias",
+              "claims_obrigatorias",
+              "validade_segundos"
+            ],
+            "properties": {
+              "identificador_sujeito": {
+                "required": ["rejeita_email_e_username"],
+                "properties": {
+                  "estrategia": { "const": "par-iss-sub" },
+                  "comparacao": { "const": "code-points-exatos" },
+                  "rejeita_email_e_username": { "const": true }
+                }
+              },
+              "claims_obrigatorias": {
+                "allOf": [
+                  { "contains": { "const": "iss" } },
+                  { "contains": { "const": "sub" } },
+                  { "contains": { "const": "aud" } },
+                  { "contains": { "const": "exp" } },
+                  { "contains": { "const": "iat" } }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "tipo": { "const": "jwt-access-token" } },
+            "required": ["tipo"]
+          },
+          "then": {
+            "properties": {
+              "claims_obrigatorias": {
+                "contains": { "const": "jti" }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tipo": {
+                "enum": ["cookie-sessao-e-access-token", "cookie-sessao"]
+              }
+            },
+            "required": ["tipo"]
+          },
+          "then": {
+            "required": ["cookie"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "tipo": { "const": "token-efemero-sha256" } },
+            "required": ["tipo"]
+          },
+          "then": {
+            "required": ["algoritmo_digest"],
+            "properties": {
+              "algoritmo_digest": { "const": "SHA-256" },
+              "identificador_sujeito": {
+                "properties": {
+                  "estrategia": { "const": "subsessao-valkey" },
+                  "comparacao": { "const": "digest-sha256" }
+                }
+              },
+              "renovacao": {
+                "properties": {
+                  "modo": { "const": "sem-renovacao-ttl-fixo" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "tipo": { "const": "certificado-mtls-e-token" } },
+            "required": ["tipo"]
+          },
+          "then": {
+            "required": ["versao_tls_minima"],
+            "properties": {
+              "identificador_sujeito": {
+                "properties": {
+                  "estrategia": { "const": "certificado-mtls-e-usuario" },
+                  "comparacao": { "const": "certificado-e-acl" }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
-    "cliente_ou_superficie": {
-      "description": "Cliente OAuth, portão web ou superfície atendida por este login.",
+    "concessoes": {
+      "description": "Como as concessões vigentes chegam ao ponto de decisão (separando o modelo alvo projetado no Access Token da etapa transitória em sujeitos.yaml).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["estagio", "fonte", "falha_fechada", "observacao"],
+      "properties": {
+        "estagio": {
+          "type": "string",
+          "enum": [
+            "alvo-no-token",
+            "transitorio-no-servico",
+            "acl-de-borda"
+          ]
+        },
+        "fonte": {
+          "description": "Fonte das concessões aplicadas (ex.: concessao.vigente, platafirma-core@acesso/sujeitos.yaml, platafirma-core@deploy/ntfy/server.yml).",
+          "type": "string",
+          "minLength": 1
+        },
+        "claims": {
+          "description": "Nomes das claims de concessão projetadas no Access Token (obrigatório quando estagio é alvo-no-token; mudança exige duas etapas).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "opaca_ao_cliente": {
+          "description": "Confirma que claims de concessão são contrato entre AS e RS, opacas ao cliente.",
+          "type": "boolean"
+        },
+        "falha_fechada": {
+          "description": "Em falha de leitura da fonte de concessões ou da tabela de clientes, a borda fecha sem autorizar.",
+          "const": true
+        },
+        "observacao": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "estagio": { "const": "alvo-no-token" } },
+            "required": ["estagio"]
+          },
+          "then": {
+            "required": ["claims", "opaca_ao_cliente"],
+            "properties": {
+              "opaca_ao_cliente": { "const": true }
+            }
+          }
+        }
+      ]
+    },
+    "seguranca_protocolo": {
+      "description": "Invariantes normativos de segurança do protocolo (OAuth 2.1, RFC 9700, RFC 9207, MCP Spec 2026-07-28, referencia:login e referencia:autenticacao).",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "nome",
-        "tipo_cliente"
+        "falha_fechada_dependencia",
+        "proibe_bearer_em_query"
       ],
+      "properties": {
+        "falha_fechada_dependencia": {
+          "description": "Indisponibilidade de IdP, JWKS, tabela de harnesses ou Valkey nega acesso em falha fechada.",
+          "const": true
+        },
+        "proibe_bearer_em_query": {
+          "description": "Proíbe token Bearer em query string (OAuth 2.1 §5.1.2 / RFC 9700 §4.3.2).",
+          "const": true
+        },
+        "proibe_repasse_token_entre_recursos": {
+          "description": "Proíbe repasse do mesmo Access Token de um servidor de recurso a outro sem audiência própria (MCP Security / RFC 9700).",
+          "type": "boolean"
+        },
+        "proibe_307_em_credencial": {
+          "description": "Proíbe HTTP 307 em redirecionamentos que carregam credenciais; usar 303 ou 302 (OAuth 2.1 §7.5.3).",
+          "type": "boolean"
+        },
+        "fluxos_aceitos": {
+          "description": "Grant types OAuth 2.1 aceitos (exclui implicit, password e client_credentials).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["authorization_code", "refresh_token"]
+          }
+        },
+        "pkce_metodo": {
+          "description": "Método PKCE obrigatório (OAuth 2.1 §4.1.1 / RFC 9700 §2.1.1).",
+          "const": "S256"
+        },
+        "redirect_uri_comparacao": {
+          "description": "Regra de conferência de redirect_uri (OAuth 2.1 §2.3.1 / RFC 9700 §4.1).",
+          "const": "igualdade-exata"
+        },
+        "loopback_porta_efemera": {
+          "description": "Admite porta efêmera apenas nos literais de loopback 127.0.0.1 e [::1].",
+          "type": "boolean"
+        },
+        "iss_no_callback": {
+          "description": "Envia e confere o parâmetro iss na resposta de autorização sem normalização (RFC 9207, defesa anti-mix-up).",
+          "const": true
+        },
+        "sem_redirect_em_cliente_ou_uri_invalido": {
+          "description": "Recusa sem redirecionar quando client_id ou redirect_uri falhar (OAuth 2.1 §4.1.2.1 / §7.12.2).",
+          "const": true
+        },
+        "protecao_clickjacking": {
+          "description": "Publica Content-Security-Policy frame-ancestors e X-Frame-Options no ponto de autorização (RFC 9700 §4.16).",
+          "type": "boolean"
+        },
+        "limpa_cabecalhos_identidade_proxy": {
+          "description": "Proxy reverso na borda remove cabeçalhos de identidade forjados pelo cliente.",
+          "type": "boolean"
+        },
+        "api_sem_redirecionamento_401": {
+          "description": "Rotas /api/* e pedidos parciais devolvem HTTP 401 sem redirecionamento 302.",
+          "type": "boolean"
+        },
+        "rejeita_jwt_humano": {
+          "description": "Porta de delegação recusa qualquer JWT humano com HTTP 401.",
+          "type": "boolean"
+        },
+        "somente_loopback": {
+          "description": "Superfície restrita exclusivamente à interface de loopback local.",
+          "type": "boolean"
+        },
+        "sem_www_authenticate": {
+          "description": "Recusas 401 da porta de delegação não emitem cabeçalho WWW-Authenticate.",
+          "type": "boolean"
+        },
+        "politica_padrao_negacao": {
+          "description": "ACL padrão da borda fechada em negação total.",
+          "type": "string",
+          "enum": ["deny-all"]
+        },
+        "exige_certificado_cliente_externo": {
+          "description": "Exige certificado cliente mTLS válido em toda conexão externa antes do túnel.",
+          "type": "boolean"
+        }
+      }
+    },
+    "revogacao_e_encerramento": {
+      "description": "Contrato de revogação (RFC 7009), encerramento de sessão (OIDC RP-Initiated / Back-Channel Logout), contenção imediata de incidente e troca de provedor.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contencao_incidente_imediata"],
+      "properties": {
+        "revogacao_token": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suportada"],
+          "properties": {
+            "suportada": { "type": "boolean" },
+            "idempotente_200": { "type": "boolean" },
+            "endpoint": { "type": "string", "pattern": "^https://[^\\s]+$" }
+          }
+        },
+        "logout_rp_iniciado": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suportado"],
+          "properties": {
+            "suportado": { "type": "boolean" },
+            "endpoint": { "type": "string", "pattern": "^https://[^\\s]+$" },
+            "post_logout_redirect_uri_pre_registrado": { "type": "boolean" }
+          }
+        },
+        "logout_backchannel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suportado"],
+          "properties": {
+            "suportado": { "type": "boolean" },
+            "typ": { "const": "logout+jwt" },
+            "sem_nonce": { "const": true }
+          }
+        },
+        "contencao_incidente_imediata": {
+          "description": "Em incidente de segurança declarado, a revogação de chave, segredo, certificado ou subsessão ocorre na hora, sem esperar janela de depreciação.",
+          "const": true
+        },
+        "troca_de_provedor": {
+          "description": "Invariantes exigidos para trocar o provedor de identidade sem quebrar quem entra (referencia:login).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mapeamento_duplo_iss_sub",
+            "projeta_concessoes_vigentes",
+            "impacto_clientes"
+          ],
+          "properties": {
+            "mapeamento_duplo_iss_sub": { "const": true },
+            "projeta_concessoes_vigentes": { "const": true },
+            "impacto_clientes": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "cliente_ou_superficie": {
+      "description": "Cliente OAuth, portão web, dispositivo ou superfície atendida por este login.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nome", "tipo_cliente", "enderecos"],
       "properties": {
         "nome": {
           "type": "string",
@@ -297,7 +1052,7 @@
           }
         },
         "fonte_declaracao": {
-          "description": "Arquivo versionado que declara a lista de clientes ou rotas, na forma repositório@caminho.",
+          "description": "Arquivo versionado que declara o cliente ou a rota, na forma repositório@caminho.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
         },
@@ -308,20 +1063,38 @@
       }
     },
     "ponto_login": {
-      "description": "Um ponto do fluxo de login: estende o molde comum da operação com as chaves próprias da mecânica de login e fecha o objeto.",
+      "description": "Um ponto do fluxo de login: estende o molde comum da operação (operacao/v1.schema.json) com as chaves da mecânica de login e fecha o objeto.",
       "type": "object",
       "allOf": [
         {
           "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+        },
+        {
+          "if": {
+            "properties": { "transporte": { "const": "http" } },
+            "required": ["transporte"]
+          },
+          "then": {
+            "required": ["metodo_http", "caminho_http", "status_sucesso"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "transporte": { "const": "tls-handshake" } },
+            "required": ["transporte"]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["metodo_http"] },
+                { "required": ["caminho_http"] },
+                { "required": ["status_sucesso"] }
+              ]
+            }
+          }
         }
       ],
-      "required": [
-        "etapa",
-        "superficie",
-        "metodo_http",
-        "caminho_http",
-        "status_sucesso"
-      ],
+      "required": ["etapa", "superficie", "transporte"],
       "properties": {
         "etapa": {
           "description": "Etapa do fluxo de login a que este ponto pertence.",
@@ -347,33 +1120,37 @@
             "borda-mtls"
           ]
         },
-        "metodo_http": {
-          "description": "Método HTTP ou handshake TLS do ponto.",
+        "transporte": {
+          "description": "Camada de protocolo do ponto: HTTP ou handshake TLS mútuo.",
           "type": "string",
-          "enum": [
-            "GET",
-            "POST",
-            "TLS-HANDSHAKE"
-          ]
+          "enum": ["http", "tls-handshake"]
+        },
+        "metodo_http": {
+          "description": "Método HTTP do ponto (presente apenas quando transporte é http).",
+          "type": "string",
+          "enum": ["GET", "POST"]
         },
         "caminho_http": {
-          "description": "Caminho ou rota servida no ponto.",
+          "description": "Caminho ou rota servida no ponto HTTP (presente apenas quando transporte é http).",
           "type": "string",
-          "minLength": 1
+          "pattern": "^/[^\\s?#]*$"
         },
         "status_sucesso": {
-          "description": "Códigos HTTP devolvidos quando a contrapartida é entregue.",
+          "description": "Códigos HTTP devolvidos quando a contrapartida é entregue (proíbe 307 por OAuth 2.1 §7.5.3).",
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "integer",
             "minimum": 100,
-            "maximum": 399
+            "maximum": 399,
+            "not": { "const": 307 }
           }
         },
         "cabecalhos_obrigatorios": {
-          "description": "Cabeçalhos HTTP de protocolo ou segurança exigidos na resposta.",
+          "description": "Cabeçalhos HTTP de protocolo ou segurança exigidos na resposta (ex.: Cache-Control: no-store, Content-Security-Policy: frame-ancestors).",
           "type": "array",
+          "minItems": 1,
           "items": {
             "type": "string",
             "minLength": 1
@@ -391,7 +1168,7 @@
       "unevaluatedProperties": false
     },
     "codigo_recusa": {
-      "description": "Entrada da tabela de recusas e erros de login (sem application/problem+json onde o protocolo fixa formato próprio).",
+      "description": "Entrada da tabela de recusas e erros de login (sem application/problem+json onde OAuth 2.1 / RFC 6750 / RFC 9470 fixam formato próprio).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -410,11 +1187,7 @@
         "classe": {
           "description": "O que quem chamou faz ao receber esta recusa: corrigir a chamada (ou autenticar), parar ou repetir.",
           "type": "string",
-          "enum": [
-            "corrigir",
-            "parar",
-            "repetir"
-          ]
+          "enum": ["corrigir", "parar", "repetir"]
         },
         "superficie": {
           "type": "string",
@@ -427,17 +1200,44 @@
           ]
         },
         "status_http": {
+          "description": "Status HTTP da recusa ou redirecionamento de desafio (302 em portão web; 4xx/5xx nas demais; nunca 307).",
           "type": "integer",
-          "minimum": 100,
-          "maximum": 599
+          "minimum": 300,
+          "maximum": 599,
+          "not": { "const": 307 }
         },
         "erro_protocolo": {
-          "description": "Valor de error no desafio WWW-Authenticate, no JSON OAuth 2.1 ou no JSON da porta de delegação.",
-          "type": "string",
-          "minLength": 1
+          "description": "Valor de error no desafio WWW-Authenticate, no JSON OAuth 2.1 ou na porta de delegação. Omitir quando RFC 6750 §3.1 / RFC 9728 exige desafio sem error (ex.: ausência de credencial).",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "invalid_request",
+                "invalid_client",
+                "invalid_grant",
+                "unauthorized_client",
+                "unsupported_grant_type",
+                "invalid_scope",
+                "access_denied",
+                "invalid_token",
+                "insufficient_scope",
+                "insufficient_user_authentication",
+                "sem_token",
+                "credencial_humana",
+                "subsessao_invalida",
+                "revogado",
+                "valkey_indisponivel",
+                "outro"
+              ]
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
         },
         "cabecalho": {
-          "description": "Cabeçalho obrigatório na recusa (por exemplo, WWW-Authenticate, Retry-After ou Cache-Control).",
+          "description": "Cabeçalho obrigatório na recusa (ex.: WWW-Authenticate, Retry-After, Cache-Control, Location).",
           "type": "string",
           "minLength": 1
         },
@@ -459,28 +1259,33 @@
       "description": "Elemento depreciado em ciclo de duas etapas.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "elemento",
-        "sucessora",
-        "anunciado_em",
-        "janela"
-      ],
+      "required": ["elemento", "sucessora", "anunciado_em", "janela"],
       "properties": {
-        "elemento": {
-          "type": "string",
-          "minLength": 1
-        },
-        "sucessora": {
-          "type": "string",
-          "minLength": 1
-        },
+        "elemento": { "type": "string", "minLength": 1 },
+        "sucessora": { "type": "string", "minLength": 1 },
         "anunciado_em": {
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
-        "janela": {
-          "type": "string",
-          "minLength": 1
+        "janela": { "type": "string", "minLength": 1 }
+      }
+    },
+    "teste_consumidor": {
+      "description": "Camada 3 de conferência (obrigatória no login por referencia:login: clientes, navegadores e portões sobem em ritmos próprios).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["obrigatorio", "fluxos_positivos", "casos_negativos"],
+      "properties": {
+        "obrigatorio": { "const": true },
+        "fluxos_positivos": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "casos_negativos": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
         }
       }
     }
