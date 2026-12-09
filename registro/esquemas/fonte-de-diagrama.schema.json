@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/diagrama/fonte/v1.schema.json",
+  "title": "Padrão de diagrama: a fonte",
+  "description": "A forma da fonte de todo diagrama da casa. Quem desenha diz as faixas, onde cada caixa fica e qual ficha ela mostra; a peça de diagrama tira o nome da caixa do rótulo da ficha, só desenha a seta cuja ligação existe no fichário, pinta pela classe da ficha com os tokens da Taipa e gera o render. A fonte não traz cor, tamanho, fio nem nome de caixa escrito à mão.",
+  "type": "object",
+  "required": ["tipo", "titulo", "recorte", "faixas", "elementos", "arestas"],
+  "properties": {
+    "tipo": {
+      "description": "O tipo de desenho, da taxonomia da casa.",
+      "type": "string",
+      "enum": ["camada", "modulo", "componente-e-conector", "alocacao", "fluxo"]
+    },
+    "titulo": {
+      "description": "A pergunta ou o assunto do desenho, numa linha.",
+      "type": "string",
+      "minLength": 1
+    },
+    "recorte": {
+      "description": "De onde vêm as peças que o desenho mostra. Toda ficha que o recorte alcança tem de aparecer como caixa, ou a conferência acusa.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "stacks": { "$ref": "#/$defs/lista_de_chaves", "description": "Stacks cujas peças entram no desenho." },
+        "capacidades": { "$ref": "#/$defs/lista_de_chaves", "description": "Capacidades cujas peças entram no desenho." },
+        "classes": {
+          "description": "Classes do catálogo cujas fichas entram no desenho, pelo slug.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+        },
+        "fichas": { "$ref": "#/$defs/lista_de_chaves", "description": "Fichas que entram no desenho, uma a uma." }
+      },
+      "unevaluatedProperties": false
+    },
+    "faixas": {
+      "description": "As faixas horizontais, de cima para baixo.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id_local" },
+          "nome": { "description": "O nome escrito no topo da faixa; sem ele a faixa não leva nome.", "type": "string", "minLength": 1 }
+        },
+        "unevaluatedProperties": false
+      }
+    },
+    "zonas": {
+      "description": "Agrupamentos de caixas da mesma faixa, desenhados em volta delas.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "nome", "faixa"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id_local" },
+          "nome": { "type": "string", "minLength": 1 },
+          "faixa": { "$ref": "#/$defs/id_local" },
+          "ficha": { "$ref": "#/$defs/chave_de_ficha", "description": "A ficha que a zona representa, quando ela é uma peça da casa, como uma stack." },
+          "tracejada": { "description": "A zona agrupa uma camada que diz algo ao leitor: a borda sai tracejada.", "type": "boolean" }
+        },
+        "unevaluatedProperties": false
+      }
+    },
+    "elementos": {
+      "description": "As caixas. Fora do fluxo, toda caixa é uma ficha. No fluxo, a caixa pode ser um passo, que aponta a ficha da peça que o executa.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["faixa", "coluna", "ordem"],
+        "properties": {
+          "ficha": { "$ref": "#/$defs/chave_de_ficha", "description": "A ficha que a caixa mostra; o nome da caixa sai do rótulo dela." },
+          "id": { "$ref": "#/$defs/id_local", "description": "O nome local do passo de fluxo, usado nas setas." },
+          "rotulo": { "description": "O que o passo de fluxo faz, numa frase curta.", "type": "string", "minLength": 1 },
+          "executa": { "$ref": "#/$defs/chave_de_ficha", "description": "A ficha da peça que executa o passo de fluxo." },
+          "forma": { "description": "A forma do passo de fluxo.", "type": "string", "enum": ["inicio", "fim", "passo", "decisao"] },
+          "subtitulo": { "description": "Uma linha curta sob o nome da caixa.", "type": "string", "minLength": 1 },
+          "faixa": { "$ref": "#/$defs/id_local" },
+          "zona": { "$ref": "#/$defs/id_local" },
+          "coluna": { "description": "A coluna da grade, a partir de 1, da esquerda.", "type": "integer", "minimum": 1 },
+          "colunas": { "description": "Quantas colunas a caixa ocupa a partir da sua; sem o campo, uma.", "type": "integer", "minimum": 1 },
+          "ordem": { "description": "A posição da caixa dentro da célula, a partir de 1, de cima para baixo.", "type": "integer", "minimum": 1 },
+          "tracejada": { "description": "A caixa é de outra camada e isso diz algo ao leitor: o fio sai tracejado.", "type": "boolean" }
+        },
+        "oneOf": [
+          { "required": ["ficha"], "not": { "anyOf": [{ "required": ["id"] }, { "required": ["rotulo"] }, { "required": ["executa"] }, { "required": ["forma"] }] } },
+          { "required": ["id", "rotulo", "executa", "forma"], "not": { "required": ["ficha"] } }
+        ],
+        "unevaluatedProperties": false
+      }
+    },
+    "arestas": {
+      "description": "As setas. Fora do fluxo, toda seta é uma ligação que existe no fichário entre as duas fichas. No fluxo, a seta liga passos e leva rótulo quando sai de uma decisão.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["de", "para"],
+        "properties": {
+          "de": { "description": "A caixa de origem: a chave da ficha ou o id do passo.", "type": "string", "minLength": 1 },
+          "para": { "description": "A caixa de destino: a chave da ficha ou o id do passo.", "type": "string", "minLength": 1 },
+          "ligacao": { "description": "O tipo da ligação do fichário que a seta mostra, no sentido de origem para destino.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "rotulo": { "description": "No fluxo, a resposta da decisão de onde a seta sai.", "type": "string", "minLength": 1 },
+          "tracejada": { "description": "A ligação é de outra camada e isso diz algo ao leitor: a linha sai tracejada.", "type": "boolean" },
+          "sai": { "type": "string", "enum": ["cima", "baixo", "esquerda", "direita"] },
+          "chega": { "type": "string", "enum": ["cima", "baixo", "esquerda", "direita"] }
+        },
+        "unevaluatedProperties": false
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "tipo": { "const": "fluxo" } }, "required": ["tipo"] },
+      "then": {
+        "properties": {
+          "arestas": { "items": { "not": { "required": ["ligacao"] } } }
+        }
+      },
+      "else": {
+        "properties": {
+          "elementos": { "items": { "required": ["ficha"] } },
+          "arestas": { "items": { "required": ["ligacao"], "not": { "required": ["rotulo"] } } }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "chave_de_ficha": {
+      "description": "A chave de uma ficha do fichário, na forma classe:slug.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*$"
+    },
+    "lista_de_chaves": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/chave_de_ficha" }
+    },
+    "id_local": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    }
+  }
+}
