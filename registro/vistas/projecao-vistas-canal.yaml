@@ -36,7 +36,7 @@ contrapartida:
       pode_faltar: false
     - nome: vistas_canal
       tipo: object
-      significado: Lista fechada de atos autorizados por vista de canal derivada de vista-de-canal e registro/verbos/*.yaml.
+      significado: Lista fechada de atos autorizados por tela derivada do campo atos das fichas tela e registro/verbos/*.yaml.
       pode_faltar: false
   muda: nada
   repeticao: so-le
