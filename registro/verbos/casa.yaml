@@ -72,7 +72,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa gravar parecer parecer:2026-12-05-exemplo"
+    exemplo: "casa gravar diagrama diagrama:exemplo <versao> --formato trecho <<< '{\"antes\": \"antigo\", \"depois\": \"novo\"}'"
 
   - nome: retirar
     ato_catalogo: escrever
