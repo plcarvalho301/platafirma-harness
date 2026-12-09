@@ -120,7 +120,7 @@ casa:
     - habilidade
     - observacao
     - vinculo
-    - vista-de-arquitetura
+    - diagrama
     norma:
     - design-system
     - diretriz
@@ -351,7 +351,7 @@ verificar:
     - tipo-de-ligacao
     - verificacao
     - vinculo
-    - vista-de-arquitetura
+    - diagrama
   tarefas:
     aceita: true
     alcanca:

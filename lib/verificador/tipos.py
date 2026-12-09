@@ -124,7 +124,7 @@ CLASSES_ONTOLOGIA_CASA = frozenset(
         "tipo-de-ligacao",
         "verificacao",
         "vinculo",
-        "vista-de-arquitetura",
+        "diagrama",
     }
 )
 SLUGS_LINT_DETECTORES_EXTRA = frozenset(
