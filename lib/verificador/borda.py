@@ -40,6 +40,8 @@ _RE_CARD_DT_CANONICA = re.compile(
     r"^(?:\d{2}|\d{4})\.\d+\.(?:dt|achado|desvio)$",
     re.IGNORECASE,
 )
+# Item de trabalho da lousa (ex.: `turno:o20261209T015719-cf98db`), que abre bancada sem story.
+_RE_ITEM_LOUSA = re.compile(r"^[A-Za-z][A-Za-z0-9._:-]{2,127}$")
 
 
 @dataclass(slots=True)
@@ -243,6 +245,11 @@ def _normalizar_card(token: str, *, verbo: str) -> str:
         return limpo.lstrip("#")
     if limpo and (_RE_CARD_DT.fullmatch(limpo) or _RE_CARD_DT_CANONICA.fullmatch(limpo)):
         return limpo.lower()
+    if limpo.lower().startswith("card:") and _RE_CARD.fullmatch(limpo[len("card:"):]):
+        return limpo[len("card:"):].lstrip("#")
+    if limpo and _RE_ITEM_LOUSA.fullmatch(limpo):
+        # Mesmo nome que `dev` dá à bancada: o git não aceita dois-pontos no ramo.
+        return limpo.replace(":", "-")
     raise Recusa(
         2,
         "flag-invalida",
@@ -250,8 +257,9 @@ def _normalizar_card(token: str, *, verbo: str) -> str:
         recebido=token,
         regra=_REGRA_BORDA,
         cura=(
-            "informe o número do card (ex.: 4507) ou a chave de entrega pequena "
-            "(ex.: dt-1654, dt-1640-1642, 2026.1751.dt, 2026.1751.achado ou 2026.1751.desvio) após --card"
+            "informe após --card a chave do item de trabalho: o número do card (ex.: 4507), "
+            "a chave de entrega pequena (ex.: dt-1654, 2026.1751.dt, 2026.1751.achado) "
+            "ou a chave do item da lousa (ex.: turno:o20261209T015719-cf98db)"
         ),
         proximo=f"{verbo} verificar repositorio:<repo> <sha> --card 4507 --regua gabarito:admissao",
     )
