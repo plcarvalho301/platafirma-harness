@@ -86,7 +86,7 @@ _PREFIXOS_SEMAFORO = (
 _RE_COMENTARIO_CSS = re.compile(r"/\*[\s\S]*?\*/")
 _RE_TOKEN_DECL = re.compile(r"(--platafirma-[a-z0-9-]+)\s*:\s*([^;]+);")
 _RE_HEX_COR = re.compile(r"#[0-9a-fA-F]{6}\b")
-_RE_BLOCO_ROOT = re.compile(r":root\s*\{([^}]*)\}", flags=re.S)
+_RE_BLOCO_ROOT = re.compile(r":root\s*\{([^}]*)\}", flags=re.DOTALL)
 _RE_COR_CRUA = re.compile(r"(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\()")
 _RE_DEP_EXTERNA = re.compile(r"(https?://|@import|<link\b|\bsrc=\"(?!data:))")
 _RE_TOKEN_DEFINIDO = re.compile(r"(--[\w-]+)\s*:")
@@ -333,12 +333,29 @@ MEDIR = r"""
 
 
 @dataclass(frozen=True, slots=True)
+class _DefeitoVisual:
+    nivel: str
+    regra: str
+    onde: str
+    detalhe: str
+
+
+@dataclass(frozen=True, slots=True)
 class _SpecViewport:
     esquema: str
     sufixo_tema: str
     largura: int
     rotulo: str
     escala: int
+
+
+@dataclass(frozen=True, slots=True)
+class _OpcoesNavegador:
+    alvo_chave: str
+    prefixo: str
+    semaforo: frozenset[str]
+    saida: Path
+    prazo_s: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -462,9 +479,13 @@ def carregar_tokens_canonicos(
     caminho: Path | None,
 ) -> tuple[dict[str, str] | None, frozenset[str]]:
     """Lê `tokens.css` da Taipa e deriva o mapa de valores canônicos e o conjunto semáforo."""
-    if caminho is None or not caminho.is_file():
+    if caminho is None:
         return None, SEMAFORO_FALLBACK
-    texto = _RE_COMENTARIO_CSS.sub("", caminho.read_text(encoding="utf-8"))
+    try:
+        bruto = caminho.read_text(encoding="utf-8")
+    except OSError:
+        return None, SEMAFORO_FALLBACK
+    texto = _RE_COMENTARIO_CSS.sub("", bruto)
     mapa: dict[str, str] = {}
     semaforo: set[str] = set()
     for match in _RE_TOKEN_DECL.finditer(texto):
@@ -480,31 +501,22 @@ def carregar_tokens_canonicos(
 def _conferir_tokens_root(
     bloco_root_bruto: str,
     tokens_canonicos: dict[str, str],
-) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
+) -> list[_DefeitoVisual]:
+    out: list[_DefeitoVisual] = []
     bloco_root = _RE_COMENTARIO_CSS.sub("", bloco_root_bruto)
     for match in _RE_TOKEN_DECL.finditer(bloco_root):
         nome = match.group(1)
         val = _normalizar_valor(match.group(2))
         if nome not in tokens_canonicos:
-            out.append(
-                {
-                    "nivel": "erro",
-                    "regra": "token-inexistente",
-                    "onde": nome,
-                    "detalhe": "ausente em src/tokens.css",
-                }
-            )
+            out.append(_DefeitoVisual("erro", "token-inexistente", nome, "ausente em src/tokens.css"))
         elif tokens_canonicos[nome] != val:
             out.append(
-                {
-                    "nivel": "erro",
-                    "regra": "token-divergente",
-                    "onde": nome,
-                    "detalhe": (
-                        f"figura declara `{val}`; src/tokens.css declara `{tokens_canonicos[nome]}`"
-                    ),
-                }
+                _DefeitoVisual(
+                    "erro",
+                    "token-divergente",
+                    nome,
+                    f"figura declara `{val}`; src/tokens.css declara `{tokens_canonicos[nome]}`",
+                )
             )
     return out
 
@@ -512,9 +524,9 @@ def _conferir_tokens_root(
 def conferir_estatica(
     fonte: str,
     tokens_canonicos: dict[str, str] | None = None,
-) -> list[dict[str, str]]:
+) -> list[_DefeitoVisual]:
     """Executa a conferência estática do HTML: cores cruas, rede externa e tokens da Taipa."""
-    out: list[dict[str, str]] = []
+    out: list[_DefeitoVisual] = []
     m_root = _RE_BLOCO_ROOT.search(fonte)
     corpo = _RE_BLOCO_ROOT.sub("", fonte, count=1)
 
@@ -522,46 +534,27 @@ def conferir_estatica(
         trecho = corpo[max(0, match.start() - _COR_HEX_EXEMPLO_JANELA) : match.end()]
         pos = fonte.find(trecho)
         linha = fonte.count("\n", 0, max(pos, 0)) + 1
-        out.append(
-            {
-                "nivel": "erro",
-                "regra": "cor-fora-do-token",
-                "onde": match.group(0),
-                "detalhe": f"perto da linha {linha}",
-            }
-        )
+        out.append(_DefeitoVisual("erro", "cor-fora-do-token", match.group(0), f"perto da linha {linha}"))
 
     for match in _RE_DEP_EXTERNA.finditer(fonte):
         if "w3.org/2000/svg" in fonte[match.start() : match.start() + _COR_HEX_EXEMPLO_JANELA]:
             continue
         out.append(
-            {
-                "nivel": "erro",
-                "regra": "depende-de-fora",
-                "onde": match.group(0),
-                "detalhe": "a figura deve abrir sozinha sem dependência externa",
-            }
+            _DefeitoVisual(
+                "erro",
+                "depende-de-fora",
+                match.group(0),
+                "a figura deve abrir sozinha sem dependência externa",
+            )
         )
 
     definidas = set(_RE_TOKEN_DEFINIDO.findall(fonte))
     for var_nome in sorted(set(_RE_TOKEN_USADO.findall(fonte)) - definidas):
-        out.append(
-            {
-                "nivel": "erro",
-                "regra": "token-ausente",
-                "onde": var_nome,
-                "detalhe": "token usado sem declaração em :root",
-            }
-        )
+        out.append(_DefeitoVisual("erro", "token-ausente", var_nome, "token usado sem declaração em :root"))
 
     if "--platafirma-" not in fonte:
         out.append(
-            {
-                "nivel": "erro",
-                "regra": "sem-tokens",
-                "onde": ":root",
-                "detalhe": "ausência de tokens `--platafirma-*` do design system",
-            }
+            _DefeitoVisual("erro", "sem-tokens", ":root", "ausência de tokens `--platafirma-*` do design system")
         )
 
     if m_root and tokens_canonicos is not None:
@@ -578,13 +571,12 @@ def _obter_html_alvo(alvo: AlvoVerificado) -> str:
     if alvo.caminho:
         candidatos.append(Path(alvo.caminho))
     for cand in candidatos:
-        if cand.is_file():
-            try:
-                conteudo = cand.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            if conteudo.strip():
-                return conteudo
+        try:
+            conteudo = cand.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if conteudo.strip():
+            return conteudo
     raise Recusa(
         2,
         "texto-ausente",
@@ -649,49 +641,44 @@ def _coletar_defeitos_medicao(
     rotulo: str,
     tag: str,
     semaforo: frozenset[str],
-) -> list[dict[str, str]]:
-    defeitos: list[dict[str, str]] = [
-        {
-            "nivel": item["nivel"],
-            "regra": item["regra"],
-            "onde": item["onde"],
-            "detalhe": f"{item['detalhe']} [{tag}]",
-        }
+) -> list[_DefeitoVisual]:
+    defeitos: list[_DefeitoVisual] = [
+        _DefeitoVisual(
+            str(item["nivel"]),
+            str(item["regra"]),
+            str(item["onde"]),
+            f"{item['detalhe']} [{tag}]",
+        )
         for item in medido["defeitos"]
     ]
     for bloco_cor in medido["cores"]:
         for cor_hex in bloco_cor["cores"]:
             if cor_hex in semaforo:
                 defeitos.append(
-                    {
-                        "nivel": "erro",
-                        "regra": "cor-de-estado",
-                        "onde": bloco_cor["onde"],
-                        "detalhe": f"{cor_hex} [{tag}]",
-                    }
+                    _DefeitoVisual("erro", "cor-de-estado", str(bloco_cor["onde"]), f"{cor_hex} [{tag}]")
                 )
     if rotulo == "mesa" and medido["rola"]:
         defeitos.append(
-            {
-                "nivel": "erro",
-                "regra": "nao-cabe-na-mesa",
-                "onde": "figura",
-                "detalhe": f"palco de {medido['largura']}px pede rolagem a 1440px [{tag}]",
-            }
+            _DefeitoVisual(
+                "erro",
+                "nao-cabe-na-mesa",
+                "figura",
+                f"palco de {medido['largura']}px pede rolagem a 1440px [{tag}]",
+            )
         )
     if rotulo == "celular" and not medido["rola"] and medido["largura"] > LARGURA_CELULAR:
         defeitos.append(
-            {
-                "nivel": "erro",
-                "regra": "celular-encolhe",
-                "onde": "figura",
-                "detalhe": f"larga ({medido['largura']}px) sem rolagem horizontal [{tag}]",
-            }
+            _DefeitoVisual(
+                "erro",
+                "celular-encolhe",
+                "figura",
+                f"larga ({medido['largura']}px) sem rolagem horizontal [{tag}]",
+            )
         )
     return defeitos
 
 
-def _aguardar_desenho(pag: Any, tag: str, ctx: _ContextoInspecao) -> dict[str, str] | None:
+def _aguardar_desenho(pag: Any, tag: str, ctx: _ContextoInspecao) -> _DefeitoVisual | None:
     timeout_desenho = min(TIMEOUT_DESENHO_MS, _restante_ms(ctx.limite_mono, ctx.alvo_chave))
     try:
         pag.wait_for_function(
@@ -701,19 +688,19 @@ def _aguardar_desenho(pag: Any, tag: str, ctx: _ContextoInspecao) -> dict[str, s
     except ctx.timeout_exc:
         if time.monotonic() >= ctx.limite_mono:
             raise
-        return {
-            "nivel": "erro",
-            "regra": "setas-nao-desenhadas",
-            "onde": tag,
-            "detalhe": "o script de desenho das setas não concluiu no prazo",
-        }
+        return _DefeitoVisual(
+            "erro",
+            "setas-nao-desenhadas",
+            tag,
+            "o script de desenho das setas não concluiu no prazo",
+        )
     except ctx.erro_pw_exc:
-        return {
-            "nivel": "erro",
-            "regra": "setas-nao-desenhadas",
-            "onde": tag,
-            "detalhe": "o script de desenho das setas falhou ao concluir",
-        }
+        return _DefeitoVisual(
+            "erro",
+            "setas-nao-desenhadas",
+            tag,
+            "o script de desenho das setas falhou ao concluir",
+        )
     return None
 
 
@@ -722,9 +709,9 @@ def _avaliar_par_viewport(
     html_uri: str,
     spec: _SpecViewport,
     ctx: _ContextoInspecao,
-) -> tuple[list[dict[str, str]], str]:
+) -> tuple[list[_DefeitoVisual], str]:
     tag = spec.rotulo if spec.esquema == "light" else f"{spec.rotulo}/escuro"
-    defeitos: list[dict[str, str]] = []
+    defeitos: list[_DefeitoVisual] = []
     pag = nav.new_page(
         viewport={"width": spec.largura, "height": ALTURA_VIEWPORT},
         device_scale_factor=spec.escala,
@@ -755,36 +742,29 @@ def _avaliar_par_viewport(
 
 def _inspecionar_no_navegador(
     fonte: str,
-    *,
-    alvo_chave: str,
-    prefixo: str,
-    semaforo: frozenset[str],
-    saida: Path,
-    prazo_s: float,
-) -> tuple[list[dict[str, str]], list[str]]:
+    opcoes: _OpcoesNavegador,
+) -> tuple[list[_DefeitoVisual], list[str]]:
     try:
-        from playwright.sync_api import (
-            Error as PlaywrightError,
-            TimeoutError as PlaywrightTimeoutError,
-            sync_playwright,
-        )
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+        from playwright.sync_api import sync_playwright
     except ImportError as exc:
         raise Recusa(
             3,
             "dependencia-sem-resposta",
             onde="playwright",
-            recebido=alvo_chave,
+            recebido=opcoes.alvo_chave,
             regra=_REGRA_VISUAL,
             cura="playwright não está disponível no ambiente do verificador",
         ) from exc
 
     chromium = resolver_chromium()
     ctx = _ContextoInspecao(
-        alvo_chave=alvo_chave,
-        prefixo=prefixo,
-        semaforo=semaforo,
-        saida=saida,
-        limite_mono=time.monotonic() + max(_MIN_PRAZO_S, float(prazo_s)),
+        alvo_chave=opcoes.alvo_chave,
+        prefixo=opcoes.prefixo,
+        semaforo=opcoes.semaforo,
+        saida=opcoes.saida,
+        limite_mono=time.monotonic() + max(_MIN_PRAZO_S, float(opcoes.prazo_s)),
         timeout_exc=PlaywrightTimeoutError,
         erro_pw_exc=PlaywrightError,
     )
@@ -794,11 +774,11 @@ def _inspecionar_no_navegador(
         _SpecViewport("dark", ".escuro", LARGURA_MESA, "mesa", ESCALA_MESA),
         _SpecViewport("dark", ".escuro", LARGURA_CELULAR, "celular", ESCALA_CELULAR),
     )
-    defeitos: list[dict[str, str]] = []
+    defeitos: list[_DefeitoVisual] = []
     fotos: list[str] = []
 
     with tempfile.TemporaryDirectory(prefix="pf-visual-html-") as tmp_dir:
-        arq_html = Path(tmp_dir) / f"{prefixo}.html"
+        arq_html = Path(tmp_dir) / f"{opcoes.prefixo}.html"
         arq_html.write_text(fonte, encoding="utf-8")
         html_uri = arq_html.as_uri()
         nav: Any = None
@@ -806,7 +786,7 @@ def _inspecionar_no_navegador(
             with sync_playwright() as pw:
                 nav = pw.chromium.launch(
                     executable_path=str(chromium),
-                    timeout=_restante_ms(ctx.limite_mono, alvo_chave),
+                    timeout=_restante_ms(ctx.limite_mono, opcoes.alvo_chave),
                 )
                 for spec in pares:
                     achados_par, foto_par = _avaliar_par_viewport(nav, html_uri, spec, ctx)
@@ -819,7 +799,7 @@ def _inspecionar_no_navegador(
                 5,
                 "tempo-esgotado",
                 onde="navegador",
-                recebido=alvo_chave,
+                recebido=opcoes.alvo_chave,
                 regra=_REGRA_VISUAL,
                 cura=f"o navegador sem tela excedeu o prazo da conferência visual ({exc})",
             ) from exc
@@ -844,15 +824,15 @@ def _inspecionar_no_navegador(
 
 def _normalizar_apontamentos(
     alvo_chave: str,
-    defeitos: Sequence[dict[str, str]],
+    defeitos: Sequence[_DefeitoVisual],
 ) -> tuple[Apontamento, ...]:
     vistos: set[tuple[str, str, str, str, str]] = set()
     saida: list[Apontamento] = []
     for item in defeitos:
-        severidade = "bloqueante" if item.get("nivel") == "erro" else "aviso"
-        regra = str(item.get("regra") or "visual")
-        onde = str(item.get("onde") or alvo_chave)
-        detalhe = str(item.get("detalhe") or "")
+        severidade = "bloqueante" if item.nivel == "erro" else "aviso"
+        regra = item.regra or "visual"
+        onde = item.onde or alvo_chave
+        detalhe = item.detalhe
         tema_chave = "escuro" if "/escuro]" in detalhe else "claro"
         chave = (severidade, regra, onde, detalhe.split(" [", 1)[0], tema_chave)
         if chave in vistos:
@@ -894,11 +874,13 @@ def executar_visual(
         defeitos = conferir_estatica(fonte, tokens_canonicos=tokens_canonicos)
         defeitos_nav, fotos = _inspecionar_no_navegador(
             fonte,
-            alvo_chave=alvo.chave,
-            prefixo=_prefixo_captura(alvo),
-            semaforo=semaforo,
-            saida=pasta_capturas,
-            prazo_s=ambiente.prazo_s,
+            _OpcoesNavegador(
+                alvo_chave=alvo.chave,
+                prefixo=_prefixo_captura(alvo),
+                semaforo=semaforo,
+                saida=pasta_capturas,
+                prazo_s=ambiente.prazo_s,
+            ),
         )
         defeitos.extend(defeitos_nav)
         apontamentos = _normalizar_apontamentos(alvo.chave, defeitos)
