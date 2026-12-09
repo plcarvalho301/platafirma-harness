@@ -1,10 +1,9 @@
-"""Casca de repasse do verbo `casa` ao escritor único (card #4913).
+"""Casca de repasse do verbo `casa` ao escritor único (cards #4913 e #4914).
 
-Repassa `criar`, `trocar`, `ensaiar`, `gravar` e `retirar` ao escritor único sem
-validar, normalizar nem reescrever conteúdo. Mantém `verificar` na camada comum de
-verificação, ajuda sob demanda em `ajuda.servir`, e os seis atos ainda fora do
-escritor (`recompor`, `renomear`, `apagar`, `transitar`, `nomes`, `gerar`) no
-caminho HTTP legado com carregamento restrito a esse ramo.
+Repassa `criar`, `trocar`, `ensaiar`, `gravar`, `retirar`, `recompor`,
+`renomear`, `apagar`, `transitar`, `nomes` e `gerar` ao escritor único sem
+validar, normalizar nem reescrever conteúdo. Mantém `verificar` na camada comum
+de verificação e ajuda sob demanda em `ajuda.servir`.
 """
 from __future__ import annotations
 
@@ -15,10 +14,24 @@ from pathlib import Path
 _LIMITE_LEITURA_BYTES = 1_048_577
 _MARCAS_AJUDA_FLAG = frozenset({"--help", "-h", "--ajuda"})
 _MARCAS_AJUDA_PALAVRA = frozenset({"ajuda", "help"})
-_ATOS_ESCRITOR = frozenset({"criar", "trocar", "ensaiar", "gravar", "retirar"})
-_ATOS_LEGADOS = frozenset({"recompor", "renomear", "apagar", "transitar", "nomes", "gerar"})
-_ATOS_LEGADOS_ESCRITA = frozenset({"recompor", "renomear", "apagar", "transitar", "nomes"})
+_ATOS_ESCRITOR = frozenset(
+    {
+        "criar",
+        "trocar",
+        "ensaiar",
+        "gravar",
+        "retirar",
+        "recompor",
+        "renomear",
+        "apagar",
+        "transitar",
+        "nomes",
+        "gerar",
+    }
+)
+_ATOS_SEM_ENTRADA = frozenset({"retirar", "renomear", "apagar", "transitar", "gerar"})
 _FORMAS_ENSAIAR = frozenset({"criar", "trocar", "recompor"})
+_FORMAS_NOMES = frozenset({"abrir", "encerrar"})
 _FLAGS_COM_VALOR = frozenset({"--pedido", "--documento", "--formato", "--classe"})
 _SECOES_CATALOGO: dict[str, str] = {
     "classes": "shape",
@@ -32,7 +45,6 @@ _TAM_UUID = 36
 _HIFENS_UUID = 4
 _MIN_PAR_ASPAS = 2
 _POS_DUPLA = 2
-_POS_TRIPLA = 3
 _PASSO_COM = 3
 _SAIDA_USO = 2
 
@@ -160,6 +172,33 @@ def _separar_entrada_yaml(resto: list[str]) -> tuple[list[str], list[str], str |
             pos.append(tok)
             i += 1
     return pos, flags, caminho
+
+
+def _separar_flags_nomes(resto: list[str]) -> tuple[list[str], list[str]]:
+    pos: list[str] = []
+    flags: list[str] = []
+    i = 0
+    n = len(resto)
+    while i < n:
+        tok = resto[i]
+        if tok in _FLAGS_COM_VALOR:
+            flags.append(tok)
+            if i + 1 < n:
+                flags.append(resto[i + 1])
+                i += 2
+            else:
+                i += 1
+        elif tok == "--com":
+            fim = min(i + _PASSO_COM, n)
+            flags.extend(resto[i:fim])
+            i = fim
+        elif tok.startswith("-") and tok != "-":
+            flags.append(tok)
+            i += 1
+        else:
+            pos.append(tok)
+            i += 1
+    return pos, flags
 
 
 def _limpar_escalar_yaml(bruto: str) -> str:
@@ -406,11 +445,33 @@ def _adaptar_argv_lote(
     return ["trocar", *pos, *flags]
 
 
-def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], bytes]:
-    if ato == "retirar":
-        return ["retirar", *resto], b""
+def _preparar_entrada_nomes(resto: list[str]) -> tuple[list[str], bytes | None]:
+    pos, flags = _separar_flags_nomes(resto)
+    if not pos or pos[0] not in _FORMAS_NOMES:
+        return ["nomes", *resto], None
+    sub_ato = pos[0]
+    if len(pos) == _POS_DUPLA and (
+        pos[1] == "-" or pos[1].endswith((".json", ".yaml", ".yml"))
+    ):
+        caminho = pos[1]
+        stdin_bytes = (
+            _ler_stdin_limitado_bruto(forcar=True)
+            if caminho == "-"
+            else _ler_arquivo_limitado(caminho)
+        )
+        return ["nomes", sub_ato, *flags], stdin_bytes
+    if len(pos) == 1:
+        return ["nomes", sub_ato, *flags], _ler_stdin_limitado_bruto(forcar=False)
+    return ["nomes", *resto], None
+
+
+def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], bytes | None]:
+    if ato in _ATOS_SEM_ENTRADA:
+        return [ato, *resto], None
     if ato == "gravar":
         return ["gravar", *resto], _ler_stdin_limitado_bruto(forcar=False)
+    if ato == "nomes":
+        return _preparar_entrada_nomes(resto)
     pos, flags, caminho_yaml = _separar_entrada_yaml(resto)
     if caminho_yaml is not None and caminho_yaml != "-":
         stdin_bytes = _ler_arquivo_limitado(caminho_yaml)
@@ -421,6 +482,8 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
     else:
         stdin_bytes = _ler_stdin_limitado_bruto(forcar=False)
         tem_entrada = bool(stdin_bytes)
+    if ato == "recompor":
+        return ["recompor", *pos, *flags], stdin_bytes
     return _adaptar_argv_lote(ato, pos, flags, stdin_bytes, tem_entrada=tem_entrada), stdin_bytes
 
 
@@ -440,7 +503,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
                 codigo="arquivo-ilegivel",
                 onde="arquivo",
                 recebido=str(exc.filename or ""),
-                regra="O caminho do arquivo YAML precisa existir e ser legível.",
+                regra="O caminho do arquivo precisa existir e ser legível.",
                 cura=f"Confira o caminho informado: {exc}",
                 proximo=f"casa {ato} --help",
                 validar_catalogo=False,
@@ -470,6 +533,12 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
         import json
 
         return Saida(0, json.dumps(res.como_dict(), ensure_ascii=False) + "\n", "")
+    if res.forma == "gerar":
+        fornada_id = res.fornada or "?"
+        modelo = res.modelo or ""
+        if modelo and not modelo.endswith("\n"):
+            modelo += "\n"
+        return Saida(0, f"# shape · fornada {fornada_id} · modelo\n{modelo}", "")
     return Saida(0, res.primeira_linha() + "\n", "")
 
 
@@ -486,383 +555,9 @@ def _verificar_casa(resto: list[str]) -> Saida:
     return Saida(rc, out.getvalue(), err.getvalue())
 
 
-# ---------------------------------------------------------------------------
-# Caminho HTTP legado para os seis atos ainda fora do escritor único
-# (recompor, renomear, apagar, transitar, nomes e gerar).
-# ---------------------------------------------------------------------------
-
-
-class _UsoLegado(Exception):
-    """Erro de uso nos seis atos HTTP legados."""
-
-    def __init__(
-        self,
-        mensagem: str,
-        *,
-        codigo: str = "uso-invalido",
-        onde: str = "chamada",
-        recebido: object = "",
-        regra: str | None = None,
-        proximo: str = "casa --help",
-    ) -> None:
-        super().__init__(mensagem)
-        self.codigo = codigo
-        self.onde = onde
-        self.recebido = recebido
-        self.regra = regra or "A chamada segue a gramática e a forma posicional de `casa`."
-        self.proximo = proximo
-
-
-def _e_entrada_yaml(argumento: str) -> bool:
-    return argumento == "-" or argumento.endswith((".yaml", ".yml"))
-
-
-def _extrair_pedido_legado(args: list[str], ato: str, e_uuid7: object) -> tuple[list[str], str]:
-    out: list[str] = []
-    pedido = ""
-    i = 0
-    while i < len(args):
-        if args[i] == "--pedido":
-            if i + 1 >= len(args) or not e_uuid7(args[i + 1]):  # type: ignore[operator]
-                raise _UsoLegado(
-                    "`--pedido` exige um uuid v7 válido.",
-                    codigo="pedido-invalido",
-                    onde="--pedido",
-                    recebido=args[i + 1] if i + 1 < len(args) else "",
-                    regra="O identificador de `--pedido` é um uuid v7 válido.",
-                    proximo=f"casa {ato} --help",
-                )
-            pedido = args[i + 1]
-            i += 2
-        else:
-            out.append(args[i])
-            i += 1
-    return out, pedido
-
-
-def _ler_arquivo_texto_legado(caminho: str, proximo: str) -> str:
-    try:
-        bruto = _ler_arquivo_limitado(caminho)
-        return bruto.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as erro:
-        raise _UsoLegado(
-            f"não consegui ler {caminho}: {erro}",
-            codigo="arquivo-ilegivel",
-            onde="arquivo",
-            recebido=caminho,
-            regra="O caminho do arquivo YAML precisa existir e ser legível em UTF-8.",
-            proximo=proximo,
-        ) from erro
-
-
-def _ler_yaml_legado(caminho: str | None, *, proximo: str) -> str:
-    if caminho is not None and caminho != "-":
-        return _ler_arquivo_texto_legado(caminho, proximo)
-    bruto = _ler_stdin_limitado_bruto(forcar=(caminho == "-"))
-    if bruto:
-        try:
-            texto = bruto.decode("utf-8")
-        except UnicodeDecodeError as erro:
-            raise _UsoLegado(
-                f"entrada inválida em UTF-8: {erro}",
-                codigo="uso-invalido",
-                onde="entrada",
-                recebido="<stdin>",
-                proximo=proximo,
-            ) from erro
-        if texto.strip():
-            return texto
-    raise _UsoLegado(
-        "falta o arquivo `.yaml` (ou YAML pela entrada padrão).",
-        codigo="yaml-ausente",
-        onde="entrada",
-        recebido="(vazio)",
-        regra="O conteúdo YAML entra por caminho `.yaml` ou pela entrada padrão.",
-        proximo=proximo,
-    )
-
-
-def _ler_lote_nomes(caminho: str, sub: str) -> list[dict]:
-    import json
-
-    proximo = f"casa nomes {sub} --help"
-    if caminho == "-":
-        texto = _ler_stdin_limitado_bruto(forcar=True).decode("utf-8", errors="replace")
-    else:
-        texto = _ler_arquivo_texto_legado(caminho, proximo)
-    if not texto.strip():
-        raise _UsoLegado(
-            "entrada de nomes vazia",
-            codigo="uso-invalido",
-            onde="entrada",
-            recebido="(vazio)",
-            proximo=proximo,
-        )
-    try:
-        dados = json.loads(texto)
-    except ValueError:
-        try:
-            import yaml  # type: ignore[import-not-found]
-
-            dados = yaml.safe_load(texto)
-        except (ImportError, ValueError, OSError) as erro:
-            raise _UsoLegado(
-                f"não consegui ler o lote de nomes: {erro}",
-                codigo="uso-invalido",
-                onde="entrada",
-                recebido=caminho,
-                proximo=proximo,
-            ) from erro
-    if isinstance(dados, dict) and isinstance(dados.get("nomes"), list):
-        dados = dados["nomes"]
-    if not isinstance(dados, list) or not dados or not all(isinstance(x, dict) for x in dados):
-        raise _UsoLegado(
-            "o lote de nomes deve ser uma lista não vazia de objetos",
-            codigo="uso-invalido",
-            onde="entrada",
-            recebido=caminho,
-            proximo=proximo,
-        )
-    return dados
-
-
-def _legado_recompor(cliente: object, args: list[str], *, pedido: str, como_json: bool) -> Saida:
-    from . import saida as sd
-    from .cliente import PrazoAcabou, e_uuid7, novo_id
-
-    if any(a.startswith("--") for a in args):
-        flag = next(a for a in args if a.startswith("--"))
-        raise _UsoLegado(f"recompor: opção desconhecida {flag}", onde="flag", recebido=flag, proximo="casa recompor --help")
-    if len(args) < _POS_DUPLA or len(args) > _POS_TRIPLA:
-        classe_sug = args[0] if args and not _e_entrada_yaml(args[0]) else "<classe>"
-        raise _UsoLegado(
-            "recompor exige `<classe> <versao> [<arquivo.yaml>]` em posição.",
-            codigo="versao-ausente",
-            onde="versao",
-            recebido=" ".join(args) or "(vazio)",
-            regra="Chamada a `recompor` sem `<versao>` em posição, ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-            proximo=f"busca ler shape:{classe_sug} --fichas",
-        )
-    classe, versao = args[0], args[1]
-    if not e_uuid7(versao):
-        raise _UsoLegado(
-            f"`{versao}` não é um uuid v7 de versão lida.",
-            codigo="versao-invalida",
-            onde="versao",
-            recebido=versao,
-            regra="Chamada a `recompor` sem `<versao>` em posição, ou com `<versao>` que não é uuid v7, para antes da Olaria.",
-            proximo=f"busca ler shape:{classe} --fichas",
-        )
-    caminho = args[2] if len(args) == _POS_TRIPLA else None
-    if caminho is not None and not _e_entrada_yaml(caminho):
-        raise _UsoLegado(
-            "o caminho da mudança em recompor precisa ser `.yaml`",
-            onde="arquivo",
-            recebido=caminho,
-            proximo=f"casa recompor {classe} {versao} <arquivo.yaml>",
-        )
-    texto = _ler_yaml_legado(caminho, proximo=f"casa recompor {classe} {versao} <arquivo.yaml>")
-    if not cliente.sujeito:  # type: ignore[attr-defined]
-        return sd.ambiente_incompleto("PF_SUJEITO")
-    pedido_id = pedido or novo_id()
-    try:
-        r = cliente.recompor(texto, versao, pedido_id)  # type: ignore[attr-defined]
-    except PrazoAcabou:
-        return sd.desfecho_indeterminavel("recompor", cliente.prazo_s, pedido_id, como_json=como_json)  # type: ignore[attr-defined]
-    return sd.traduzir("recompor", r.status, r.corpo, como_json=como_json, fornada=pedido_id)
-
-
-def _legado_renomear(cliente: object, args: list[str], *, pedido: str, como_json: bool) -> Saida:
-    from . import saida as sd
-    from .cliente import PrazoAcabou, novo_id
-
-    classe: str | None = None
-    pos: list[str] = []
-    i = 0
-    while i < len(args):
-        if args[i] == "--classe":
-            if i + 1 >= len(args) or not args[i + 1].strip():
-                raise _UsoLegado("--classe quer o slug da classe", onde="classe", recebido="", proximo="casa renomear <classe> <chave> <nova_chave>")
-            classe = args[i + 1]
-            i += 2
-        elif args[i].startswith("--"):
-            raise _UsoLegado(f"renomear: opção desconhecida {args[i]}", onde="flag", recebido=args[i], proximo="casa renomear --help")
-        else:
-            pos.append(args[i])
-            i += 1
-    if len(pos) == _POS_TRIPLA and classe is None:
-        classe, chave, nova_chave = pos[0], pos[1], pos[2]
-    elif len(pos) == _POS_DUPLA and classe:
-        chave, nova_chave = pos[0], pos[1]
-    else:
-        raise _UsoLegado("renomear exige `<classe> <chave> <nova_chave>`", onde="args", recebido=" ".join(args), proximo="casa renomear <classe> <chave> <nova_chave>")
-    if not all(x.strip() for x in (classe, chave, nova_chave)):
-        raise _UsoLegado("classe, chave e nova_chave não podem ser vazias", onde="args", recebido=" ".join(args), proximo="casa renomear <classe> <chave> <nova_chave>")
-    if not cliente.sujeito:  # type: ignore[attr-defined]
-        return sd.ambiente_incompleto("PF_SUJEITO")
-    pedido_id = pedido or novo_id()
-    try:
-        r = cliente.renomear(chave, nova_chave, pedido_id, origem="casa renomear", classe=classe)  # type: ignore[attr-defined]
-    except PrazoAcabou:
-        return sd.desfecho_indeterminavel("renomear", cliente.prazo_s, pedido_id, como_json=como_json)  # type: ignore[attr-defined]
-    return sd.traduzir("renomear", r.status, r.corpo, como_json=como_json, fornada=pedido_id)
-
-
-def _legado_apagar(cliente: object, args: list[str], *, pedido: str, como_json: bool) -> Saida:
-    from . import saida as sd
-    from .cliente import PrazoAcabou, novo_id
-
-    forma = "casa apagar <classe> <chave> <motivo> [--com <classe> <chave>]..."
-    corte = args.index("--com") if "--com" in args else len(args)
-    cabeca, resto = args[:corte], args[corte:]
-    outra = next((a for a in cabeca if a.startswith("--")), None) or next(
-        (a for a in resto if a.startswith("--") and a != "--com"),
-        None,
-    )
-    if outra:
-        raise _UsoLegado(f"apagar: opção desconhecida {outra}", onde="flag", recebido=outra, proximo=forma)
-    if len(cabeca) < _POS_TRIPLA or not cabeca[0].strip() or not cabeca[1].strip() or not " ".join(cabeca[2:]).strip():
-        raise _UsoLegado("apagar exige `<classe> <chave> <motivo>`, com o motivo antes de qualquer `--com`", onde="args", recebido=" ".join(args), proximo=forma)
-    com: list[tuple[str, str]] = []
-    i = 0
-    while i < len(resto):
-        grupo = resto[i + 1 : i + _PASSO_COM]
-        if resto[i] != "--com" or len(grupo) < _POS_DUPLA or any(not x.strip() or x.startswith("--") for x in grupo):
-            raise _UsoLegado("`--com` leva `<classe> <chave>`", onde="--com", recebido=" ".join(resto[i : i + _PASSO_COM]), proximo=forma)
-        com.append((grupo[0], grupo[1]))
-        i += _PASSO_COM
-    if not cliente.sujeito:  # type: ignore[attr-defined]
-        return sd.ambiente_incompleto("PF_SUJEITO")
-    classe, chave, motivo = cabeca[0], cabeca[1], " ".join(cabeca[2:]).strip()
-    pedido_id = pedido or novo_id()
-    try:
-        r = cliente.apagar(chave, motivo, pedido_id, origem="casa apagar", classe=classe, com=com)  # type: ignore[attr-defined]
-    except PrazoAcabou:
-        return sd.desfecho_indeterminavel("apagar", cliente.prazo_s, pedido_id, como_json=como_json)  # type: ignore[attr-defined]
-    return sd.traduzir("apagar", r.status, r.corpo, como_json=como_json, fornada=pedido_id)
-
-
-def _legado_transitar(cliente: object, args: list[str], *, pedido: str, como_json: bool) -> Saida:
-    from . import saida as sd
-    from .cliente import PrazoAcabou, novo_id
-
-    forma = "casa transitar <classe> <chave> <estado>"
-    outra = next((a for a in args if a.startswith("--")), None)
-    if outra:
-        raise _UsoLegado(f"transitar: opção desconhecida {outra}", onde="flag", recebido=outra, proximo=forma)
-    if len(args) != _POS_TRIPLA or not all(a.strip() for a in args):
-        raise _UsoLegado("transitar exige `<classe> <chave> <estado>`", onde="args", recebido=" ".join(args), proximo=forma)
-    if not cliente.sujeito:  # type: ignore[attr-defined]
-        return sd.ambiente_incompleto("PF_SUJEITO")
-    pedido_id = pedido or novo_id()
-    try:
-        r = cliente.transitar(args[0], args[1], args[2], pedido_id, origem="casa transitar")  # type: ignore[attr-defined]
-    except PrazoAcabou:
-        return sd.desfecho_indeterminavel("transitar", cliente.prazo_s, pedido_id, como_json=como_json)  # type: ignore[attr-defined]
-    return sd.traduzir("transitar", r.status, r.corpo, como_json=como_json, fornada=pedido_id)
-
-
-def _legado_nomes(cliente: object, args: list[str], *, pedido: str, como_json: bool) -> Saida:
-    from . import saida as sd
-    from .cliente import novo_id
-
-    if not args or args[0] not in ("abrir", "encerrar"):
-        raise _UsoLegado("nomes exige o sub-ato `abrir` ou `encerrar`", onde="sub-ato", recebido=args[0] if args else "", proximo="casa nomes abrir <termo> <chave> <origem>")
-    sub, resto = args[0], args[1:]
-    if any(a.startswith("--") for a in resto):
-        flag = next(a for a in resto if a.startswith("--"))
-        raise _UsoLegado(f"nomes {sub}: opção desconhecida {flag}", onde="flag", recebido=flag, proximo=f"casa nomes {sub} --help")
-    if len(resto) == 1 and (resto[0] == "-" or resto[0].endswith((".json", ".yaml", ".yml"))):
-        itens = _ler_lote_nomes(resto[0], sub)
-    elif sub == "abrir":
-        if len(resto) != _POS_TRIPLA:
-            raise _UsoLegado("nomes abrir exige `<termo> <chave> <origem>` (ou um arquivo .json/.yaml ou `-`)", onde="args", recebido=" ".join(resto), proximo="casa nomes abrir <termo> <chave> <origem>")
-        itens = [{"termo": resto[0], "chave": resto[1], "origem": resto[2]}]
-    else:
-        if len(resto) != _POS_DUPLA:
-            raise _UsoLegado("nomes encerrar exige `<termo> <chave>` (ou um arquivo .json/.yaml ou `-`)", onde="args", recebido=" ".join(resto), proximo="casa nomes encerrar <termo> <chave>")
-        itens = [{"termo": resto[0], "chave": resto[1]}]
-    fornada_id = pedido or novo_id()
-    r = cliente.nomes(sub, itens, fornada_id, origem=f"casa nomes {sub}")  # type: ignore[attr-defined]
-    return sd.traduzir("nomes", r.status, r.corpo, como_json=como_json, fornada=fornada_id)
-
-
-def _legado_gerar(cliente: object, args: list[str], *, como_json: bool) -> Saida:
-    from . import saida as sd
-
-    if args:
-        raise _UsoLegado("gerar não recebe argumento", onde="args", recebido=" ".join(args), proximo="casa gerar")
-    r = cliente.gerar()  # type: ignore[attr-defined]
-    return sd.traduzir("gerar", r.status, r.corpo, como_json=como_json)
-
-
-def _invocar_legado(
-    ato: str,
-    cliente: object,
-    args: list[str],
-    *,
-    pedido: str,
-    como_json: bool,
-) -> Saida:
-    if ato == "gerar":
-        return _legado_gerar(cliente, args, como_json=como_json)
-    handlers = {
-        "recompor": _legado_recompor,
-        "renomear": _legado_renomear,
-        "apagar": _legado_apagar,
-        "transitar": _legado_transitar,
-        "nomes": _legado_nomes,
-    }
-    return handlers[ato](cliente, args, pedido=pedido, como_json=como_json)
-
-
-def _despachar_legado(ato: str, resto: list[str], env: dict[str, str], *, do_processo: bool) -> Saida:
-    from . import saida as sd
-    from .cliente import (
-        AmbienteIncompleto,
-        Cliente,
-        PrazoAcabou,
-        SemConexao,
-        SemResposta,
-        e_uuid7,
-        preencher_do_cofre,
-    )
-
-    if do_processo:
-        preencher_do_cofre(env)
-    args = [a for a in resto if a != "--json"]
-    como_json = "--json" in resto
-    pedido = ""
-    try:
-        if ato in _ATOS_LEGADOS_ESCRITA:
-            args, pedido = _extrair_pedido_legado(args, ato, e_uuid7)
-        elif "--pedido" in args:
-            raise _UsoLegado("`--pedido` só vale em escrita", codigo="uso-invalido", onde="flag", recebido="--pedido", proximo=f"casa {ato} --help")
-        cliente = Cliente.do_ambiente(env)
-        return _invocar_legado(ato, cliente, args, pedido=pedido, como_json=como_json)
-    except _UsoLegado as erro:
-        if erro.onde == "flag":
-            _garantir_lib_no_path()
-            from ajuda.servir import construir_recusa_flag
-
-            return Saida(_SAIDA_USO, "", _recusa_ajuda_json(construir_recusa_flag("casa", ato, str(erro.recebido))))
-        return sd.erro_de_uso(erro.codigo, erro.onde, erro.recebido, erro.regra, str(erro), erro.proximo, como_json=como_json)
-    except AmbienteIncompleto as erro:
-        return sd.ambiente_incompleto(str(erro))
-    except SemConexao as erro:
-        return sd.sem_conexao(env.get("OLARIA_URL", ""), str(erro))
-    except (SemResposta, PrazoAcabou) as erro:
-        prazo_s = Cliente.do_ambiente(env).prazo_s
-        if ato in _ATOS_LEGADOS_ESCRITA:
-            return sd.desfecho_indeterminavel(ato, prazo_s, pedido, como_json=como_json)
-        detalhe = f"prazo de {prazo_s:g} s acabou" if isinstance(erro, PrazoAcabou) else str(erro)
-        return sd.sem_resposta(detalhe)
-
-
 def executar(argv: list[str], env: dict[str, str] | None = None, *, prog: str | None = None) -> Saida:
     """Executa uma chamada do verbo `casa` e devolve `Saida` sem escrever nos fluxos."""
     del prog
-    do_processo = env is None
     env_map = dict(os.environ if env is None else env)
     if _pede_ajuda(argv):
         return _despachar_ajuda(argv)
@@ -871,8 +566,6 @@ def executar(argv: list[str], env: dict[str, str] | None = None, *, prog: str | 
         return _verificar_casa(resto)
     if ato in _ATOS_ESCRITOR:
         return _despachar_escritor(ato, resto, env_map)
-    if ato in _ATOS_LEGADOS:
-        return _despachar_legado(ato, resto, env_map, do_processo=do_processo)
     return _recusar_ato_desconhecido(ato)
 
 

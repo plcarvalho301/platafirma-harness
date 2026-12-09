@@ -1,34 +1,30 @@
-"""O cliente do serviço de escrita da Olaria.
+"""Cliente HTTP residual da Olaria mantido apenas para consumidores legados.
 
-Fala com `OLARIA_URL` por HTTP, só com a biblioteca padrão, e manda `OLARIA_CHAVE` no cabeçalho `X-Olaria-Chave`. O contrato é o de
-`casa` (`bin/_olaria/__main__.py`): POST /ler, /listar, /preparar, /ensaiar, /criar, /trocar, /recompor, /renomear, /apagar, /gerar e /raciocinar; GET /ajuda; cabeçalhos `X-Olaria-Sujeito` (a
-cadeira que chama, `PF_CADEIRA`) e `X-Olaria-Fornada` (o id uuid v7 que nasce aqui, no gravar e no apagar).
+O verbo `casa` (`bin/_olaria/__main__.py`) não importa mais este módulo nem lê o
+cofre da Olaria; toda a superfície de escrita e `gerar` passa pelo escritor único
+(card #4914). Permanecem aqui apenas os métodos ainda consumidos fora do raio:
+- `raciocinar` para `lib/verificador/executores/ontologia.py` (dt-2006);
+- `criar`, `trocar`, `ensaiar` e `novo_id` para `lib/seg_fichas.py` (dt-2012).
 
-O prazo do verbo é um só para a chamada inteira: 110 s, abaixo do teto de 120 s da peça. Cada pedido usa o que resta dele. A
-gravação cuja resposta se perde (conexão que cai, pedido que passa do tempo da chamada) reenvia o mesmo id a cada 5 s, porque o
-serviço responde «já gravada» ao id que já gravou, e `em-curso` ao que ainda roda: o reenvio não grava duas vezes. Acabado o prazo,
-sobe `PrazoAcabou`, e quem chamou diz o id e a chamada que reconsulta.
-
-Nada aqui imprime a chave: ela só vai no cabeçalho.
+Nada aqui imprime a chave: ela só vai no cabeçalho `X-Olaria-Chave`.
 """
 from __future__ import annotations
 
 import http.client
 import json
 import os
-import re
 import secrets
 import socket
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 PRAZO_PADRAO_S = 110.0
 REENVIO_PADRAO_S = 5.0
-UUID_V7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+_HTTP_OK = 200
 
 
 class AmbienteIncompleto(Exception):
@@ -49,15 +45,16 @@ class PrazoAcabou(Exception):
 
 @dataclass
 class Resposta:
+    """Resposta bruta decodificada de uma chamada HTTP à Olaria."""
+
     status: int
     corpo: dict
 
 
 def novo_id(agora_ms: int | None = None) -> str:
-    """Um uuid v7 escrito com a biblioteca padrão: 48 bits de milissegundos, a versão 7, 12 bits ao acaso, a variante e 62 ao acaso.
-    Cresce com o tempo, e é o que o serviço exige no X-Olaria-Fornada."""
+    """Gera um UUIDv7 com a biblioteca padrão para o cabeçalho `X-Olaria-Fornada`."""
     ms = int(time.time() * 1000) if agora_ms is None else agora_ms
-    ao_acaso = int.from_bytes(secrets.token_bytes(10), "big")                    # 80 bits
+    ao_acaso = int.from_bytes(secrets.token_bytes(10), "big")
     valor = (ms & ((1 << 48) - 1)) << 80
     valor |= 0x7 << 76
     valor |= ((ao_acaso >> 68) & 0xFFF) << 64
@@ -67,10 +64,6 @@ def novo_id(agora_ms: int | None = None) -> str:
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
 
 
-def e_uuid7(texto: str) -> bool:
-    return bool(UUID_V7.match(texto or ""))
-
-
 def _ler_cofre(caminho: Path) -> str:
     try:
         return caminho.read_text(encoding="utf-8").strip()
@@ -78,19 +71,10 @@ def _ler_cofre(caminho: Path) -> str:
         return ""
 
 
-def preencher_do_cofre(env: dict[str, str]) -> None:
-    """Completa OLARIA_URL e OLARIA_CHAVE do cofre da instância quando ausentes no ambiente do processo."""
-    instancia = Path(env.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa")
-    if not (env.get("OLARIA_URL") or "").strip():
-        env["OLARIA_URL"] = _ler_cofre(instancia / "segredos" / "olaria" / "OLARIA_URL") or "http://127.0.0.1:8103"
-    if not (env.get("OLARIA_CHAVE") or "").strip():
-        chave = _ler_cofre(instancia / "segredos" / "olaria" / "OLARIA_CHAVE")
-        if chave:
-            env["OLARIA_CHAVE"] = chave
-
-
 @dataclass
 class Ambiente:
+    """Endereço, chave e sujeito usados nas chamadas HTTP residuais à Olaria."""
+
     url: str
     chave: str
     sujeito: str
@@ -127,9 +111,18 @@ def _numero(env: Mapping, nome: str, padrao: float | None) -> float | None:
 
 
 class Cliente:
-    def __init__(self, ambiente: Ambiente, *, prazo_s: float = PRAZO_PADRAO_S, chamada_s: float | None = None,
-                 reenvio_s: float = REENVIO_PADRAO_S, relogio: Callable[[], float] = time.monotonic,
-                 dormir: Callable[[float], None] = time.sleep):
+    """Cliente HTTP residual da Olaria para verificador (`dt-2006`) e `seg_fichas` (`dt-2012`)."""
+
+    def __init__(
+        self,
+        ambiente: Ambiente,
+        *,
+        prazo_s: float = PRAZO_PADRAO_S,
+        chamada_s: float | None = None,
+        reenvio_s: float = REENVIO_PADRAO_S,
+        relogio: Callable[[], float] = time.monotonic,
+        dormir: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._amb, self._chamada_s, self._reenvio_s = ambiente, chamada_s, reenvio_s
         self._relogio, self._dormir = relogio, dormir
         self.prazo_s = prazo_s
@@ -137,10 +130,14 @@ class Cliente:
 
     @classmethod
     def do_ambiente(cls, env: Mapping | None = None) -> Cliente:
-        """O prazo, o tempo da chamada e o intervalo do reenvio têm padrão e se trocam pelo ambiente só para prova."""
+        """Constrói o cliente a partir do ambiente do processo (ou mapa explícito)."""
         env = os.environ if env is None else env
-        return cls(Ambiente.do_ambiente(env), prazo_s=_numero(env, "OLARIA_PRAZO_S", PRAZO_PADRAO_S),
-                   chamada_s=_numero(env, "OLARIA_CHAMADA_S", None), reenvio_s=_numero(env, "OLARIA_REENVIO_S", REENVIO_PADRAO_S))
+        return cls(
+            Ambiente.do_ambiente(env),
+            prazo_s=_numero(env, "OLARIA_PRAZO_S", PRAZO_PADRAO_S) or PRAZO_PADRAO_S,
+            chamada_s=_numero(env, "OLARIA_CHAMADA_S", None),
+            reenvio_s=_numero(env, "OLARIA_REENVIO_S", REENVIO_PADRAO_S) or REENVIO_PADRAO_S,
+        )
 
     @property
     def sujeito(self) -> str:
@@ -153,10 +150,15 @@ class Cliente:
     def restante(self) -> float:
         return self._fim - self._relogio()
 
-    # -- o pedido ---------------------------------------------------------------------------------------------------------
-
-    def _pedir(self, metodo: str, rota: str, corpo: dict | None = None, *, pedido_id: str = "",
-               origem: str = "") -> Resposta:
+    def _pedir(
+        self,
+        metodo: str,
+        rota: str,
+        corpo: dict | None = None,
+        *,
+        pedido_id: str = "",
+        origem: str = "",
+    ) -> Resposta:
         resta = self.restante()
         if resta <= 0:
             raise PrazoAcabou()
@@ -183,10 +185,13 @@ class Cliente:
                 raise SemResposta(f"{type(erro.reason).__name__}: {erro.reason}") from erro
             raise SemConexao(str(erro.reason)) from erro
         except (TimeoutError, socket.timeout, http.client.HTTPException, OSError) as erro:
-            raise SemResposta(f"{type(erro).__name__}: {erro}" if str(erro) else type(erro).__name__) from erro
+            msg = f"{type(erro).__name__}: {erro}" if str(erro) else type(erro).__name__
+            raise SemResposta(msg) from erro
         return Resposta(status, _corpo(bruto))
 
-    def _escrever_com_reenvio(self, rota: str, corpo: dict, pedido_id: str, origem: str = "") -> Resposta:
+    def _escrever_com_reenvio(
+        self, rota: str, corpo: dict, pedido_id: str, origem: str = ""
+    ) -> Resposta:
         enviado = False
         while True:
             try:
@@ -202,48 +207,37 @@ class Cliente:
                     raise PrazoAcabou() from None
                 self._dormir(self._reenvio_s)
                 continue
-            if r.status == 200 and r.corpo.get("estado") == "em-curso":
+            if r.status == _HTTP_OK and r.corpo.get("estado") == "em-curso":
                 if self.restante() <= self._reenvio_s:
                     raise PrazoAcabou()
                 self._dormir(self._reenvio_s)
                 continue
             return r
 
-    # -- os atos e a ajuda ------------------------------------------------------------------------------------------------
-
-    def ler(self, classe: str, chaves: Sequence[str] = (), fichas: bool = False) -> Resposta:
-        return self._pedir("POST", "/ler", {"classe": classe, "chaves": list(chaves), "fichas": bool(fichas)},
-                           origem="olaria ler")
-
-    def listar(self, classe: str = "", *, filhas: str | None = None, aponta_para: str | None = None,
-               capacidade: str | None = None) -> Resposta:
-        corpo: dict = {"classe": classe}
-        if filhas is not None:
-            corpo["filhas"] = filhas
-        if aponta_para is not None:
-            corpo["aponta_para"] = aponta_para
-        if capacidade is not None:
-            corpo["capacidade"] = capacidade
-        return self._pedir("POST", "/listar", corpo, origem="olaria listar")
-
-    def preparar(self, classe: str, fichas: bool | Sequence[str] = False) -> Resposta:
-        return self._pedir("POST", "/preparar",
-                           {"classe": classe, "fichas": fichas if isinstance(fichas, bool) else list(fichas)},
-                           origem="olaria preparar")
-
     def ensaiar(self, texto: str, ato: str | None = None, versao: str | None = None) -> Resposta:
+        """Aciona POST /ensaiar para `lib/seg_fichas.py` (dt-2012)."""
         corpo: dict = {"yaml": texto}
         if ato:
             corpo["ato"] = ato
         if versao:
             corpo["versao"] = versao
-        return self._pedir("POST", "/ensaiar", corpo, origem="casa ensaiar")
+        return self._pedir("POST", "/ensaiar", corpo, origem="seg segredo fichar ensaiar")
 
-    def criar(self, texto: str, pedido_id: str, origem: str = "casa criar") -> Resposta:
+    def criar(self, texto: str, pedido_id: str, origem: str = "seg segredo fichar criar") -> Resposta:
+        """Aciona POST /criar para `lib/seg_fichas.py` (dt-2012)."""
         return self._escrever_com_reenvio("/criar", {"yaml": texto}, pedido_id, origem)
 
-    def trocar(self, texto: str, versao: str | None, pedido_id: str, origem: str = "casa trocar", *,
-               classe: str | None = None, chave: str | None = None) -> Resposta:
+    def trocar(
+        self,
+        texto: str,
+        versao: str | None,
+        pedido_id: str,
+        origem: str = "seg segredo fichar trocar",
+        *,
+        classe: str | None = None,
+        chave: str | None = None,
+    ) -> Resposta:
+        """Aciona POST /trocar para `lib/seg_fichas.py` (dt-2012)."""
         corpo: dict = {"yaml": texto}
         if versao:
             corpo["versao"] = versao
@@ -253,47 +247,13 @@ class Cliente:
             corpo["chave"] = chave
         return self._escrever_com_reenvio("/trocar", corpo, pedido_id, origem)
 
-    def recompor(self, texto: str, versao: str, pedido_id: str, origem: str = "casa recompor") -> Resposta:
-        return self._escrever_com_reenvio("/recompor", {"yaml": texto, "versao": versao}, pedido_id, origem)
-
-    def renomear(self, chave: str, nova_chave: str, fornada: str, origem: str = "casa renomear",
-                 classe: str | None = None) -> Resposta:
-        corpo = {"chave": chave, "nova_chave": nova_chave, "origem": origem}
-        if classe:
-            corpo["classe"] = classe
-        return self._escrever_com_reenvio("/renomear", corpo, fornada, origem)
-
-    def apagar(self, chave: str, motivo: str, fornada: str, origem: str = "casa apagar",
-               classe: str | None = None, com: list | None = None) -> Resposta:
-        corpo = {"chave": chave, "motivo": motivo, "origem": origem}
-        if classe:
-            corpo["classe"] = classe
-        if com:
-            corpo["com"] = [{"classe": c, "chave": k} for c, k in com]
-        return self._escrever_com_reenvio("/apagar", corpo, fornada, origem)
-
-    def transitar(self, classe: str, chave: str, para: str, fornada: str,
-                  origem: str = "casa transitar") -> Resposta:
-        corpo = {"classe": classe, "chave": chave, "para": para, "origem": origem}
-        return self._escrever_com_reenvio("/transitar", corpo, fornada, origem)
-
-    def nomes(self, ato: str, itens: list[dict], fornada: str,
-              origem: str = "casa nomes") -> Resposta:
-        corpo = {"ato": ato, "nomes": itens, "origem": origem}
-        return self._escrever_com_reenvio("/nomes", corpo, fornada, origem)
-
-    def gerar(self) -> Resposta:
-        return self._pedir("POST", "/gerar", {}, origem="casa gerar")
-
     def raciocinar(self, alvo: str, *, origem: str = "casa verificar") -> Resposta:
+        """Aciona POST /raciocinar para `lib/verificador/executores/ontologia.py` (dt-2006)."""
         return self._pedir("POST", "/raciocinar", {"alvo": alvo}, origem=origem)
-
-    def ajuda(self) -> Resposta:
-        return self._pedir("GET", "/ajuda")
 
 
 def _corpo(bruto: bytes) -> dict:
-    """O corpo do serviço é sempre um objeto JSON; o que não for vira `erro` com o começo do texto, para a saída dizer o que veio."""
+    """Decodifica o JSON da Olaria, caindo para `{"erro": ...}` quando não for objeto."""
     try:
         corpo = json.loads(bruto or b"{}")
     except ValueError:

@@ -3,12 +3,12 @@
 # capacidade: ontologia
 # dono: conhecimento
 # classe: B
-# use para: repassar ao escritor único criar, trocar, ensaiar, gravar e retirar; encaminhar verificar ao verificador comum e manter recompor, renomear, apagar, transitar, nomes e gerar no despacho HTTP até a migração seguinte
+# use para: repassar ao escritor único criar, trocar, ensaiar, gravar, retirar, recompor, renomear, apagar, transitar, nomes e gerar; encaminhar verificar ao verificador comum
 # atos: criar (escrita, casa), trocar (escrita, casa), gravar (escrita, casa), retirar (escrita, casa), recompor (escrita, casa), ensaiar (leitura, casa), renomear (escrita, casa), transitar (escrita, casa), apagar (escrita, casa), nomes (escrita, casa), gerar (leitura, casa), verificar (leitura, casa)
 # forma: texto
 # escreve: nada; repassa argumentos, entrada padrão e contexto da sessão ao escritor único sem validar, normalizar nem reescrever
-# consome: escritor único (soquete AF_UNIX) e, apenas nos seis atos legados, o serviço da Olaria (HTTP, stack olaria)
-# ambiente: PF_SUJEITO, PF_SESSAO, PF_ORDEM_ID, PF_CARD, PF_PRAZO_S, PF_TOKEN_FD, PF_ESCRITOR_SOCKET; OLARIA_URL e OLARIA_CHAVE apenas nos seis atos HTTP legados (lidas do cofre sob demanda, nunca impressas)
+# consome: escritor único (soquete AF_UNIX)
+# ambiente: PF_SUJEITO, PF_SESSAO, PF_ORDEM_ID, PF_CARD, PF_PRAZO_S, PF_TOKEN_FD, PF_ESCRITOR_SOCKET
 # depende: nada além do python
 import sys
 from pathlib import Path
