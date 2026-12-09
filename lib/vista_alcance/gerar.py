@@ -364,9 +364,16 @@ def _molde_de_shape(shape: Mapping[str, Any], slug: str) -> str | None:
 def _moldes_git_de_shape(shape: Mapping[str, Any], slug: str) -> str | dict[str, str] | None:
     molde_golden = _extrair_molde_secao(shape.get("golden"), slug)
     molde_ref = _extrair_molde_secao(shape.get("referencia"), slug)
-    if molde_golden and molde_ref:
-        return {"golden": molde_golden, "referencia": molde_ref}
-    return molde_golden or molde_ref
+    moldes: dict[str, str] = {}
+    if molde_golden:
+        moldes["golden"] = molde_golden
+        if slug == "figura" and molde_golden.endswith(".md"):
+            moldes["html"] = f"{molde_golden[:-3]}.html"
+    if molde_ref:
+        moldes["referencia"] = molde_ref
+    if len(moldes) > 1:
+        return moldes
+    return next(iter(moldes.values()), None)
 
 
 def derivar_moldes_documento(

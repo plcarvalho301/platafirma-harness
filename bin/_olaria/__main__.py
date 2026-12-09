@@ -1039,8 +1039,8 @@ def _preparar_via_escritor(
     return argv_escritor, stdin_bytes
 
 
-_EXTENSOES_CAMINHO_SOLTO = (".md", ".yaml", ".yml", ".json", ".txt", ".py", ".sh")
-_DOCUMENTOS_CASA = frozenset({"golden", "referencia"})
+_EXTENSOES_CAMINHO_SOLTO = (".md", ".html", ".yaml", ".yml", ".json", ".txt", ".py", ".sh")
+_DOCUMENTOS_CASA = frozenset({"golden", "referencia", "html"})
 _POS_GRAVAR_MIN = 2
 _POS_GRAVAR_MAX = 3
 
@@ -1063,11 +1063,11 @@ def _separar_flags_gravar_casa(args: list[str]) -> tuple[list[str], str | None]:
         if tok == "--documento":
             if i + 1 >= len(args) or args[i + 1].startswith("--"):
                 raise Uso(
-                    "`--documento` exige `golden` ou `referencia`.",
+                    "`--documento` exige `golden`, `referencia` ou `html`.",
                     codigo="documento-invalido",
                     onde="--documento",
                     recebido="(ausente)",
-                    regra="Em `casa gravar`, `--documento` aceita apenas `golden` ou `referencia`.",
+                    regra="Em `casa gravar`, `--documento` aceita apenas `golden`, `referencia` ou `html`.",
                     proximo="casa gravar --help",
                 )
             documento = args[i + 1].strip()
@@ -1088,11 +1088,11 @@ def _separar_flags_gravar_casa(args: list[str]) -> tuple[list[str], str | None]:
         i += 1
     if documento is not None and documento not in _DOCUMENTOS_CASA:
         raise Uso(
-            f"documento `{documento}` inválido; use `golden` ou `referencia`.",
+            f"documento `{documento}` inválido; use `golden`, `referencia` ou `html`.",
             codigo="documento-invalido",
             onde="--documento",
             recebido=documento,
-            regra="Em `casa gravar`, `--documento` aceita apenas `golden` ou `referencia`.",
+            regra="Em `casa gravar`, `--documento` aceita apenas `golden`, `referencia` ou `html`.",
             proximo="casa gravar --help",
         )
     return pos, documento
@@ -1116,7 +1116,7 @@ def _alvo_gravar_casa(pos: list[str], args: list[str]) -> tuple[str, str, str | 
         return classe, chave, versao
     if len(pos) < _POS_GRAVAR_MIN or len(pos) > _POS_GRAVAR_MAX:
         raise Uso(
-            "gravar exige `<classe> <chave> [<versao>] [--documento golden|referencia]` com o Markdown em stdin.",
+            "gravar exige `<classe> <chave> [<versao>] [--documento golden|referencia|html]` com o documento em stdin.",
             codigo="uso-invalido",
             onde="args",
             recebido=" ".join(args) or "(vazio)",

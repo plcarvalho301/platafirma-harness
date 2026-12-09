@@ -62,10 +62,10 @@ operacoes:
     escrita: true
     resumo: grava documento golden ou referência de platafirma-casa pela chave canônica da classe via escritor único
     uso:
-      - "casa gravar <classe> <chave> [<versao>] [--documento golden|referencia] [--pedido <uuid7>] [--json]"
+      - "casa gravar <classe> <chave> [<versao>] [--documento golden|referencia|html] [--pedido <uuid7>] [--json]"
     flags:
-      - flag: "--documento golden|referencia"
-        resumo: escolhe qual documento gravar quando a shape declara ambos os moldes
+      - flag: "--documento golden|referencia|html"
+        resumo: escolhe qual documento gravar (golden, referencia ou html irmão de figura)
       - flag: "--pedido <uuid7>"
         resumo: chave de idempotência da gravação
       - flag: "--json"
@@ -77,10 +77,10 @@ operacoes:
     escrita: true
     resumo: remove documento golden ou referência órfão de platafirma-casa pela chave canônica da classe via escritor único
     uso:
-      - "casa retirar <classe> <chave> [<versao>] [--documento golden|referencia] [--pedido <uuid7>] [--json]"
+      - "casa retirar <classe> <chave> [<versao>] [--documento golden|referencia|html] [--pedido <uuid7>] [--json]"
     flags:
-      - flag: "--documento golden|referencia"
-        resumo: escolhe qual documento remover quando a shape declara ambos os moldes
+      - flag: "--documento golden|referencia|html"
+        resumo: escolhe qual documento remover (golden, referencia ou html irmão de figura)
       - flag: "--pedido <uuid7>"
         resumo: chave de idempotência da remoção
       - flag: "--json"
