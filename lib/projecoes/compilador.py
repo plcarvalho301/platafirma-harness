@@ -70,7 +70,6 @@ _CLASSES_COMPOSTAS = (
     "persona",
     "modelo",
     "instrucao",
-    "vista-de-canal",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -1351,13 +1350,13 @@ def _compilar_vistas_canal_composto(
 
     try:
         conteudo = compilar_vistas_canal(
-            por_classe.get("vista-de-canal", ()),
+            por_classe.get("tela", ()),
             arvore_harness=ctx.arvore_harness,
         )
     except ErroCompilacaoVistasCanal as exc:
         raise ErroCompilacaoProjecao(str(exc)) from exc
 
-    fichas_proc = ["classe:vista-de-canal"]
+    fichas_proc = ["classe:tela"]
     proc = _construir_procedencia(
         fichas=fichas_proc,
         fornada=ctx.fornada,

@@ -89,15 +89,15 @@ codigos:
   - codigo: ato-nao-declarado
     classe_saida: bloqueio
     regra: "2026.4820.r13"
-    diagnostico: "O ato {verbo} {ato} não está declarado na vista de canal {vista}."
-    cura: "Declare o ato na ficha vista-de-canal correspondente e recompile as projeções na promoção."
-    proximo: "busca listar vista-de-canal"
+    diagnostico: "O ato {verbo} {ato} não está declarado na tela {vista}."
+    cura: "Declare o ato na ficha tela correspondente e recompile as projeções na promoção."
+    proximo: "busca listar tela"
   - codigo: vista-desconhecida
     classe_saida: bloqueio
     regra: "2026.4820.r13"
-    diagnostico: "A vista de canal {vista} não consta na projeção vigente de vistas de canal."
-    cura: "Confira o slug da vista de canal publicada na casa antes de repetir o pedido."
-    proximo: "busca listar vista-de-canal"
+    diagnostico: "A tela {vista} não consta na projeção vigente de vistas de canal."
+    cura: "Confira o slug da tela publicada na casa antes de repetir o pedido."
+    proximo: "busca listar tela"
   - codigo: escrita-em-lote-recusada
     classe_saida: erro
     regra: "2026.4820.r13"

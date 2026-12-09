@@ -915,12 +915,12 @@ class _LeitorFicharioReal:
         return self._rodar_no_retrato(_listar)
 
     def vistas_de_canal(self) -> dict[str, list[str]]:
-        """Mapa `{slug_da_vista: [atos...]}` lido das fichas `vista-de-canal` na Olaria."""
+        """Mapa `{slug_da_tela: [atos...]}` lido das fichas `tela` com `atos` na Olaria."""
         sql = """
             SELECT f.chave_humana AS chave
               FROM casa.ficha f
               JOIN casa.shape c ON c.uuid = f.classe
-             WHERE c.slug = 'vista-de-canal'
+             WHERE c.slug = 'tela'
              ORDER BY f.chave_humana
         """
 
@@ -941,9 +941,9 @@ class _LeitorFicharioReal:
                 dados = ficha.get("dados")
                 atos_raw = dados.get("atos") if isinstance(dados, Mapping) else None
                 if isinstance(atos_raw, list):
-                    vistas[slug] = [str(a).strip() for a in atos_raw if str(a).strip()]
-                else:
-                    vistas[slug] = []
+                    atos = [str(a).strip() for a in atos_raw if str(a).strip()]
+                    if atos:
+                        vistas[slug] = atos
             return vistas
 
         return self._rodar_no_retrato(_listar)

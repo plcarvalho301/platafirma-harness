@@ -1,10 +1,10 @@
-"""Compilador da projeção `vistas-canal.json` a partir das fichas `vista-de-canal` (#4842).
+"""Compilador da projeção `vistas-canal.json` a partir das fichas `tela` com `atos` (#4842).
 
-Valida cada ato declarado por cada vista de canal contra `registro/porta.yaml` e os
+Valida cada ato declarado por cada tela contra `registro/porta.yaml` e os
 manifestos `registro/verbos/<verbo>.yaml`, bloqueia explicitamente `motor trocar` e
 verifica consistência entre os verbos declarados em `atos` e a ligação `usa` quando
-esta listar interfaces de verbo. Com zero fichas `vista-de-canal`, produz `vistas: {}`
-sem barrar a promoção.
+esta listar verbos. Telas sem `atos` ficam fora da projeção; com zero telas
+elegíveis, produz `vistas: {}` sem barrar a promoção.
 """
 from __future__ import annotations
 
@@ -157,32 +157,19 @@ def _parsear_ato_bruto(item: Any, chave_ficha: str) -> tuple[str, str, str | Non
 def _verbos_em_usa(ficha: Mapping[str, Any]) -> frozenset[str]:
     verbos: set[str] = set()
     for alvo in _alvos_ligacao(ficha, "usa"):
-        if alvo.startswith("interface-de-verbo:"):
-            slug = alvo.removeprefix("interface-de-verbo:").strip()
-            if slug:
-                verbos.add(slug)
-        elif alvo.startswith("verbo:"):
+        if alvo.startswith("verbo:"):
             slug = alvo.removeprefix("verbo:").strip()
             if slug:
                 verbos.add(slug)
     return frozenset(verbos)
 
 
-def _resolver_tela_e_canal(ficha: Mapping[str, Any]) -> tuple[str | None, str | None]:
-    telas = [
+def _resolver_canal(ficha: Mapping[str, Any]) -> str | None:
+    canais = [
         a
-        for a in (_alvos_ligacao(ficha, "faz-parte-de") + _alvos_ligacao(ficha, "publicada-em"))
-        if a.startswith("tela:")
+        for a in (_alvos_ligacao(ficha, "faz-parte-de") + _alvos_ligacao(ficha, "atende-em"))
+        if a.startswith("canal:")
     ]
-    tela_val = (
-        telas[0]
-        if telas
-        else str(_escalar(_primeiro_campo(ficha, "tela", padrao=""), "") or "").strip()
-    )
-    if tela_val and not tela_val.startswith("tela:"):
-        tela_val = f"tela:{tela_val}"
-
-    canais = _alvos_ligacao(ficha, "atende-em")
     canal_val = (
         canais[0]
         if canais
@@ -190,8 +177,7 @@ def _resolver_tela_e_canal(ficha: Mapping[str, Any]) -> tuple[str | None, str | 
     )
     if canal_val and not canal_val.startswith("canal:"):
         canal_val = f"canal:{canal_val}"
-
-    return (tela_val or None), (canal_val or None)
+    return canal_val or None
 
 
 def _extrair_lista_atos(ficha: Mapping[str, Any], chave_ficha: str) -> list[Any]:
@@ -253,13 +239,15 @@ def _compilar_uma_vista(
     ficha: Mapping[str, Any],
     ctx: _CtxValidacaoVista,
 ) -> tuple[str, dict[str, Any]] | None:
-    slug = _slug_da_ficha(ficha, "vista-de-canal")
+    slug = _slug_da_ficha(ficha, "tela")
     if not slug:
         return None
-    chave_ficha = str(ficha.get("chave") or f"vista-de-canal:{slug}").strip()
-    tela, canal = _resolver_tela_e_canal(ficha)
-    verbos_usa = _verbos_em_usa(ficha)
+    chave_ficha = str(ficha.get("chave") or f"tela:{slug}").strip()
     atos_lista = _extrair_lista_atos(ficha, chave_ficha)
+    if not atos_lista:
+        return None
+    canal = _resolver_canal(ficha)
+    verbos_usa = _verbos_em_usa(ficha)
 
     vistos: set[tuple[str, str, str | None]] = set()
     atos_norm: list[dict[str, Any]] = []
@@ -273,18 +261,18 @@ def _compilar_uma_vista(
     atos_norm.sort(key=lambda a: (a["verbo"], a["ato"], a["subcomando"] or ""))
     return slug, {
         "ficha": chave_ficha,
-        "tela": tela,
+        "tela": chave_ficha,
         "canal": canal,
         "atos": atos_norm,
     }
 
 
 def compilar_vistas_canal(
-    fichas_vistas: Sequence[Mapping[str, Any]],
+    fichas_telas: Sequence[Mapping[str, Any]],
     *,
     arvore_harness: Path | str,
 ) -> dict[str, Any]:
-    """Compila e valida a lista fechada de atos das vistas de canal."""
+    """Compila e valida a lista fechada de atos das telas com `atos`."""
     arvore = Path(arvore_harness)
     ctx = _CtxValidacaoVista(
         arvore_harness=arvore,
@@ -293,14 +281,14 @@ def compilar_vistas_canal(
     )
     vistas: dict[str, dict[str, Any]] = {}
 
-    for ficha in fichas_vistas:
+    for ficha in fichas_telas:
         item = _compilar_uma_vista(ficha, ctx)
         if item is None:
             continue
         slug, dados = item
         if slug in vistas:
             raise ErroCompilacaoVistasCanal(
-                f"vista-de-canal:{slug}: ficha duplicada na compilação"
+                f"tela:{slug}: ficha duplicada na compilação"
             )
         vistas[slug] = dados
 
