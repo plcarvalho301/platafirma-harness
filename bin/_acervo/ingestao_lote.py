@@ -1348,6 +1348,232 @@ def _cmd_lote_incorporar(argv: list[str]) -> int:
     return 0
 
 
+_PRAZO_TRANSCRICAO_SEG = 4100.0
+_ESPERA_POLL_TRANSCRICAO_SEG = 300
+
+
+def _tratar_erro_http_lote(resp: requests.Response, onde: str, recebido: str, proximo: str) -> None:
+    trecho = (resp.text or "")[:200].strip()
+    detalhe = f": {trecho}" if trecho else ""
+    if resp.status_code == 404:
+        _recusar_atomico(1, "lote-inexistente", onde, recebido, f"lote não encontrado ({resp.status_code}){detalhe}", proximo=proximo)
+    if resp.status_code in (401, 403):
+        _recusar_atomico(4, "acesso-negado", onde, recebido, f"acesso negado ({resp.status_code}){detalhe}", proximo=proximo)
+    if resp.status_code in (400, 422):
+        _recusar_atomico(2, "parametro-invalido", onde, recebido, f"parâmetro recusado pelo serviço ({resp.status_code}){detalhe}", proximo=proximo)
+    if resp.status_code >= 500:
+        _recusar_atomico(3, "dependencia-indisponivel", onde, recebido, f"serviço do acervo indisponível ({resp.status_code}){detalhe}", proximo=proximo)
+    _recusar_atomico(1, "erro-lote", onde, recebido, f"serviço retornou {resp.status_code}{detalhe}", proximo=proximo)
+
+
+def _decodificar_json_lote(resp: requests.Response, onde: str, recebido: str, proximo: str) -> dict:
+    try:
+        dados = resp.json()
+    except ValueError as e:
+        _recusar_atomico(3, "dependencia-indisponivel", onde, recebido, f"resposta inválida do serviço do acervo: {e}", proximo=proximo)
+    if not isinstance(dados, dict):
+        _recusar_atomico(3, "dependencia-indisponivel", onde, recebido, "resposta do serviço do acervo não é um objeto JSON", proximo=proximo)
+    return dados
+
+
+def _parse_args_lote_atomico(
+    argv: list[str],
+    *,
+    onde: str,
+    uso: str,
+    proximo: str,
+    flag_extra: tuple[str, str] | None = None,
+) -> tuple[argparse.Namespace | None, str]:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("lote_id", nargs="?", default=None)
+    if flag_extra is not None:
+        parser.add_argument(flag_extra[0], dest=flag_extra[1], action="store_true", default=False)
+    parser.add_argument("--json", dest="como_json", action="store_true", default=False)
+    parser.add_argument("-h", "--help", "--ajuda", dest="ajuda", action="store_true", default=False)
+    args, desconhecidos = parser.parse_known_args(argv)
+    if args.ajuda:
+        sys.stderr.write(f"uso: {uso}\n")
+        return None, ""
+    if desconhecidos:
+        _recusar_atomico(
+            2, "parametro-invalido", onde, " ".join(desconhecidos),
+            f"argumento ou opção desconhecida: {' '.join(desconhecidos)}", proximo=proximo,
+        )
+    if args.lote_id is None:
+        _recusar_atomico(2, "parametro-invalido", onde, "", f"informe o identificador do lote ({uso})", proximo=proximo)
+    return args, args.lote_id.strip()
+
+
+def _post_acao_lote(lote_id: str, rota: str, payload: dict, *, onde: str, proximo: str, timeout: int = 300) -> dict:
+    url = f"{BASE}/acervo/lotes/{urllib.parse.quote(lote_id, safe='')}/{rota}"
+    with requests.Session() as sessao:
+        try:
+            resp = sessao.post(url, json=payload, headers=_headers_api(), timeout=timeout)
+        except requests.exceptions.RequestException as e:
+            _recusar_atomico(3, "dependencia-indisponivel", onde, lote_id, f"serviço do acervo sem resposta: {e}", proximo=proximo)
+        if resp.status_code != 200:
+            _tratar_erro_http_lote(resp, onde, lote_id, proximo)
+        return _decodificar_json_lote(resp, onde, lote_id, proximo)
+
+
+def _cmd_lote_transcrever(argv: list[str]) -> int:
+    onde = "acervo espelhar lote"
+    proximo = "acervo espelhar --help"
+    args, lote_id = _parse_args_lote_atomico(
+        argv, onde=onde, uso="acervo espelhar lote <lote_id> [--paralelo-replicas] [--json]",
+        proximo=proximo, flag_extra=("--paralelo-replicas", "paralelo_replicas"),
+    )
+    if args is None:
+        return 2
+    if not lote_id:
+        saida_vazia = {
+            "lote_id": "",
+            "estado": "concluido",
+            "transcritas": [],
+            "excecoes_transcricao": [],
+            "diagnostico_seccionamento": [],
+        }
+        print(json.dumps(saida_vazia, ensure_ascii=False) if args.como_json else "transcrever: lote vazio (nada a transcrever)")
+        return 0
+    url = f"{BASE}/acervo/lotes/{urllib.parse.quote(lote_id, safe='')}/transcrever"
+    headers = _headers_api()
+    inicio = time.monotonic()
+    with requests.Session() as sessao:
+        try:
+            resp = sessao.post(url, json={"paralelo_replicas": bool(args.paralelo_replicas)}, headers=headers, timeout=120)
+        except requests.exceptions.RequestException as e:
+            _recusar_atomico(3, "dependencia-indisponivel", onde, lote_id, f"serviço do acervo sem resposta: {e}", proximo=proximo)
+        if resp.status_code not in (200, 202):
+            _tratar_erro_http_lote(resp, onde, lote_id, proximo)
+        dados = _decodificar_json_lote(resp, onde, lote_id, proximo)
+        while dados.get("estado") == "em_andamento":
+            restante = _PRAZO_TRANSCRICAO_SEG - (time.monotonic() - inicio)
+            if restante <= 0:
+                _recusar_atomico(5, "prazo-esgotado", onde, lote_id, f"transcrição excedeu o prazo de {int(_PRAZO_TRANSCRICAO_SEG)} s", proximo=proximo)
+            espera = min(_ESPERA_POLL_TRANSCRICAO_SEG, max(1, int(restante)))
+            try:
+                r_poll = sessao.get(f"{url}?espera={espera}", headers=headers, timeout=espera + 60)
+            except requests.exceptions.Timeout:
+                if time.monotonic() - inicio >= _PRAZO_TRANSCRICAO_SEG:
+                    _recusar_atomico(5, "prazo-esgotado", onde, lote_id, f"transcrição excedeu o prazo de {int(_PRAZO_TRANSCRICAO_SEG)} s", proximo=proximo)
+                _recusar_atomico(3, "dependencia-indisponivel", onde, lote_id, "tempo esgotado aguardando resposta do serviço do acervo", proximo=proximo)
+            except requests.exceptions.RequestException as e:
+                _recusar_atomico(3, "dependencia-indisponivel", onde, lote_id, f"serviço do acervo sem resposta ao acompanhar transcrição: {e}", proximo=proximo)
+            if r_poll.status_code != 200:
+                _tratar_erro_http_lote(r_poll, onde, lote_id, proximo)
+            dados = _decodificar_json_lote(r_poll, onde, lote_id, proximo)
+            if dados.get("estado") == "em_andamento":
+                time.sleep(1.0)
+    saida = {
+        "lote_id": dados.get("lote_id") or lote_id,
+        "estado": dados.get("estado") or "concluido",
+        "transcritas": dados.get("transcritas") or [],
+        "excecoes_transcricao": dados.get("excecoes_transcricao") or [],
+        "diagnostico_seccionamento": dados.get("diagnostico_seccionamento") or [],
+    }
+    if args.como_json:
+        print(json.dumps(saida, ensure_ascii=False))
+    else:
+        print(f"transcrever concluído: lote={saida['lote_id']} · transcritas={len(saida['transcritas'])} · excecoes={len(saida['excecoes_transcricao'])}")
+    return 0
+
+
+def _cmd_lote_catalogar_maquina(argv: list[str]) -> int:
+    onde = "acervo catalogar lote"
+    proximo = "acervo catalogar --help"
+    args, lote_id = _parse_args_lote_atomico(
+        argv, onde=onde, uso="acervo catalogar lote <lote_id> [--maquina] [--json]",
+        proximo=proximo, flag_extra=("--maquina", "maquina"),
+    )
+    if args is None:
+        return 2
+    if not lote_id:
+        saida_vazia = {"lote_id": "", "catalogadas": [], "lacunas_catalogacao": [], "obras_sem_especie": []}
+        print(json.dumps(saida_vazia, ensure_ascii=False) if args.como_json else "catalogar-maquina: lote vazio")
+        return 0
+    dados = _post_acao_lote(lote_id, "catalogar-maquina", {}, onde=onde, proximo=proximo)
+    saida = {
+        "lote_id": dados.get("lote_id") or lote_id,
+        "catalogadas": dados.get("catalogadas") or [],
+        "lacunas_catalogacao": dados.get("lacunas_catalogacao") or [],
+        "obras_sem_especie": dados.get("obras_sem_especie") or [],
+    }
+    if args.como_json:
+        print(json.dumps(saida, ensure_ascii=False))
+    else:
+        print(f"catalogar-maquina concluído: lote={saida['lote_id']} · lacunas={len(saida['lacunas_catalogacao'])} · sem_especie={len(saida['obras_sem_especie'])}")
+    return 0
+
+
+def _cmd_lote_conferir_duplicatas(argv: list[str]) -> int:
+    onde = "acervo verificar lote"
+    proximo = "acervo verificar --help"
+    args, lote_id = _parse_args_lote_atomico(
+        argv, onde=onde, uso="acervo verificar lote <lote_id> [--duplicatas] [--json]",
+        proximo=proximo, flag_extra=("--duplicatas", "duplicatas"),
+    )
+    if args is None:
+        return 2
+    if not lote_id:
+        saida_vazia = {"lote_id": "", "duplicatas_estacionadas": []}
+        print(json.dumps(saida_vazia, ensure_ascii=False) if args.como_json else "duplicatas: lote vazio")
+        return 0
+    dados = _post_acao_lote(lote_id, "duplicatas", {}, onde=onde, proximo=proximo)
+    saida = {
+        "lote_id": dados.get("lote_id") or lote_id,
+        "duplicatas_estacionadas": dados.get("duplicatas_estacionadas") or [],
+    }
+    if args.como_json:
+        print(json.dumps(saida, ensure_ascii=False))
+    else:
+        print(f"duplicatas concluído: lote={saida['lote_id']} · estacionadas={len(saida['duplicatas_estacionadas'])}")
+    return 0
+
+
+def _cmd_lote_fechar(argv: list[str]) -> int:
+    onde = "acervo promover lote"
+    proximo = "acervo promover --help"
+    args, lote_id = _parse_args_lote_atomico(
+        argv, onde=onde, uso="acervo promover lote <lote_id> [--fechar] [--json]",
+        proximo=proximo, flag_extra=("--fechar", "fechar"),
+    )
+    if args is None:
+        return 2
+    if not lote_id:
+        saida_vazia = {
+            "lote_id": "",
+            "resumo_lote": {
+                "lote_id": "",
+                "promovidas": [],
+                "retidas": [],
+                "excecoes": [],
+                "lacunas_catalogacao": [],
+                "duplicatas_estacionadas": [],
+                "obras_sem_especie": [],
+                "diagnostico_seccionamento": [],
+                "totais": {
+                    "promovidas": 0,
+                    "retidas": 0,
+                    "excecoes": 0,
+                    "lacunas_catalogacao": 0,
+                    "duplicatas_estacionadas": 0,
+                    "obras_sem_especie": 0,
+                },
+            },
+        }
+        print(json.dumps(saida_vazia, ensure_ascii=False) if args.como_json else "fechar: lote vazio")
+        return 0
+    dados = _post_acao_lote(lote_id, "fechar", {}, onde=onde, proximo=proximo)
+    resumo = dados.get("resumo_lote") if isinstance(dados.get("resumo_lote"), dict) else {}
+    saida = {"lote_id": dados.get("lote_id") or lote_id, "resumo_lote": resumo}
+    if args.como_json:
+        print(json.dumps(saida, ensure_ascii=False))
+    else:
+        tot = resumo.get("totais") if isinstance(resumo.get("totais"), dict) else {}
+        print(f"fechar concluído: lote={saida['lote_id']} · promovidas={tot.get('promovidas', 0)} · retidas={tot.get('retidas', 0)}")
+    return 0
+
+
 def _cmd_lote(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help", "--ajuda"):
         sys.stderr.write("uso: acervo ingerir lote <entrada|incorporar> [opções]\n")
@@ -1357,8 +1583,16 @@ def _cmd_lote(argv: list[str]) -> int:
         return _cmd_lote_entrada(argv[1:])
     if sub == "incorporar":
         return _cmd_lote_incorporar(argv[1:])
+    if sub == "transcrever":
+        return _cmd_lote_transcrever(argv[1:])
+    if sub == "catalogar-maquina":
+        return _cmd_lote_catalogar_maquina(argv[1:])
+    if sub == "conferir-duplicatas":
+        return _cmd_lote_conferir_duplicatas(argv[1:])
+    if sub == "fechar":
+        return _cmd_lote_fechar(argv[1:])
     _recusar_atomico(2, "parametro-invalido", "acervo ingerir lote", sub,
-                     "subcomando inválido; use 'entrada' ou 'incorporar'")
+                     "subcomando inválido; use 'entrada', 'incorporar', 'transcrever', 'catalogar-maquina', 'conferir-duplicatas' ou 'fechar'")
     return 2
 
 

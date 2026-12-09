@@ -782,8 +782,26 @@ case "$ATO" in
     exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
   trocar|renomear|gravar|admitir|ensaiar)
     exec python3 "$ATOS/tesauro.py" "$ATO" "$@" ;;
-  catalogar|definir|relacionar|desrelacionar|derivar|desderivar|empacotar) classificar "$ATO" "$@" ;;
-  espelhar|recortar|promover|julgar|converter) transcrever "$ATO" "$@" ;;
+  catalogar)
+    if [ "${1:-}" = "lote" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/ingestao_lote.py" lote catalogar-maquina "$@"
+    fi
+    classificar "$ATO" "$@" ;;
+  definir|relacionar|desrelacionar|derivar|desderivar|empacotar) classificar "$ATO" "$@" ;;
+  espelhar)
+    if [ "${1:-}" = "lote" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/ingestao_lote.py" lote transcrever "$@"
+    fi
+    transcrever "$ATO" "$@" ;;
+  promover)
+    if [ "${1:-}" = "lote" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/ingestao_lote.py" lote fechar "$@"
+    fi
+    transcrever "$ATO" "$@" ;;
+  recortar|julgar|converter) transcrever "$ATO" "$@" ;;
   apagar)
     if [ "${1:-}" = "analise" ]; then
       shift
@@ -948,6 +966,10 @@ case "$ATO" in
       "alvo desconhecido em acervo despachar; use acervo despachar pipeline <slug>, acervo despachar analise <preparar|montar> <receita> ou acervo despachar biblioteca secoes" \
       "acervo despachar pipeline ingestao --param origem=<pasta>" ;;
   verificar)
+    if [ "${1:-}" = "lote" ]; then
+      shift
+      exec "$(_pf_ajuda_python)" "$ATOS/ingestao_lote.py" lote conferir-duplicatas "$@"
+    fi
     if [ "${1:-}" = "analise" ]; then
       shift
       exec "$(_pf_ajuda_python)" "$ATOS/analise.py" verificar "$@"

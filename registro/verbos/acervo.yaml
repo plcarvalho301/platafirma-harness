@@ -120,6 +120,7 @@ operacoes:
     resumo: classifica obras de um job por domínio, frente e conceitos
     uso:
       - "acervo catalogar biblioteca obra --job <id> [--parte <n> | --resposta]"
+      - "acervo catalogar lote <lote_id> [--maquina] [--json]"
     flags:
       - flag: "--job <id>"
         resumo: identificador do job de catalogação
@@ -184,6 +185,7 @@ operacoes:
     resumo: gera espelho de leitura de obra no acervo
     uso:
       - "acervo espelhar <alvo> [<args>...]"
+      - "acervo espelhar lote <lote_id> [--paralelo-replicas] [--json]"
     exemplo: "acervo espelhar biblioteca obra <id>"
 
   - nome: recortar
@@ -200,6 +202,7 @@ operacoes:
     resumo: promove impressão ou transcrição selada para serviço
     uso:
       - "acervo promover <alvo> [<args>...]"
+      - "acervo promover lote <lote_id> [--fechar] [--json]"
     exemplo: "acervo promover biblioteca impressao <id>"
 
   - nome: julgar
@@ -389,6 +392,7 @@ operacoes:
       - "acervo verificar obra:<slug> [--regua gabarito:antipadroes-do-acervo] [--json]"
       - "acervo verificar analise <execucao_id> [--reler]"
       - "acervo verificar tesauro [--apenas <nomes>] [--json]"
+      - "acervo verificar lote <lote_id> [--duplicatas] [--json]"
     flags:
       - flag: "--regua <gabarito>"
         resumo: "régua explícita (ex.: gabarito:antipadroes-do-acervo, gabarito:acervo, gabarito:copia)"
