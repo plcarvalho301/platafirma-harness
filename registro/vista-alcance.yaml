@@ -19,6 +19,12 @@ casa:
   - criar
   - trocar
   - ensaiar
+  - recompor
+  - renomear
+  - apagar
+  - transitar
+  - nomes
+  - gerar
   moradas:
   - regime: comum
     morada: git

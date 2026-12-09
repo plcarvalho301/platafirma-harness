@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import socket
 import sys
 import time
@@ -47,9 +48,12 @@ _PRAZO_MAX_PADRAO_S = 30
 _FOLGA_PADRAO_S = 2.0
 _TIMEOUT_MIN_S = 0.05
 _TIMEOUT_SAUDE_PADRAO_S = 2.0
-_TETO_RESPOSTA_BYTES = 512 * 1024
+_TETO_RESPOSTA_BYTES = MAX_QUADRO_RESPOSTA
 _MIN_ARGS_CLI = 2
 _FORMAS_SOMENTE_LEITURA = frozenset({"ensaiar", "gerar"})
+_FORMAS_CLI_SEM_STDIN = frozenset(
+    {"retirar", "restaurar", "renomear", "apagar", "transitar", "gerar"}
+)
 _RE_NUMERO_POSITIVO = re.compile(r"^\d+(?:\.\d+)?$")
 
 
@@ -144,15 +148,15 @@ def _recusa_indeterminavel(codigo: str, detalhe: str, proximo: str) -> RecusaEsc
 
 
 def _erro_apos_envio(pedido: PedidoEscrita, codigo: str, detalhe: str) -> RecusaEscrita:
-    if pedido.forma == "ensaiar":
+    if pedido.forma in _FORMAS_SOMENTE_LEITURA:
         return RecusaEscrita(
             ErroEscrita(
                 saida=3,
                 codigo="morada-sem-resposta",
                 onde="soquete",
                 recebido=detalhe,
-                regra="ensaio interrompido não altera estado e sai 3",
-                cura="repita o ensaio quando o escritor responder",
+                regra=f"{pedido.forma} interrompido não altera estado e sai 3",
+                cura=f"repita {pedido.forma} quando o escritor responder",
                 proximo="",
             )
         )
@@ -204,6 +208,10 @@ def _reconstruir_recusa(resp: Mapping[str, Any], saida_padrao: int) -> RecusaEsc
 
 def _reconstruir_resultado(dados: Mapping[str, Any]) -> ResultadoEscrita:
     """Reconstrói ResultadoEscrita ignorando chaves opcionais desconhecidas do servidor."""
+    detalhe_raw = dados.get("detalhe")
+    detalhe = dict(detalhe_raw) if isinstance(detalhe_raw, Mapping) else None
+    modelo_raw = dados.get("modelo")
+    modelo = str(modelo_raw) if isinstance(modelo_raw, str) else None
     return ResultadoEscrita(
         chave=str(dados["chave"]),
         classe=str(dados["classe"]),
@@ -224,6 +232,8 @@ def _reconstruir_resultado(dados: Mapping[str, Any]) -> ResultadoEscrita:
         ensaiado=bool(dados.get("ensaiado", False)),
         mudaria=dados.get("mudaria"),
         fornada=dados.get("fornada"),
+        modelo=modelo,
+        detalhe=detalhe,
     )
 
 
@@ -310,7 +320,8 @@ def _erro_apos_envio_repasse(
                 proximo="",
             )
         )
-    return _recusa_indeterminavel(codigo, detalhe, f"{verbo} {' '.join(argv_envio)}".strip())
+    proximo = shlex.join([verbo, *argv_envio]) if argv_envio else verbo
+    return _recusa_indeterminavel(codigo, detalhe, proximo)
 
 
 def _enviar_quadro_af_unix(
@@ -401,9 +412,14 @@ class ClienteEscritor:
     ) -> ResultadoEscrita:
         """Envia um pedido validado na borda ao daemon do escritor único."""
         prazo_s = _prazo_restante_s(pedido.contexto, self._prazo_max_s)
+        argv_envio = (
+            list(argv)
+            if pedido.forma == "gerar"
+            else _garantir_pedido_em_argv(argv, pedido.pedido)
+        )
         quadro = _montar_quadro_escrita(
             pedido.verbo,
-            _garantir_pedido_em_argv(argv, pedido.pedido),
+            argv_envio,
             stdin_bytes,
             prazo_s,
             pedido.contexto,
@@ -528,9 +544,11 @@ def _prazo_ns_do_ambiente() -> int:
 
 
 def _ler_stdin_para_ato(forma: str, fluxo: BinaryIO | None, teto_bytes: int) -> bytes | None:
-    if forma in ("retirar", "restaurar"):
+    if forma in _FORMAS_CLI_SEM_STDIN:
         return None
     if fluxo is None:
+        return b""
+    if forma == "nomes" and callable(getattr(fluxo, "isatty", None)) and fluxo.isatty():
         return b""
     return ler_stdin_limitado(fluxo, teto_bytes)
 
@@ -543,7 +561,7 @@ def executar_cli(
     stderr: TextIO | None = None,
     socket_path: Path | None = None,
 ) -> int:
-    """Executa a CLI leve das seis formas do ato escrever (`python -m cliente_io.escritor ...`)."""
+    """Executa a CLI leve das formas do ato escrever (`python -m cliente_io.escritor ...`)."""
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
     desligar_core_dump()
@@ -556,7 +574,7 @@ def executar_cli(
                     onde="argv",
                     recebido=" ".join(argv),
                     regra="uso: cliente_io.escritor <verbo> <forma> [<classe>] <chave> [<versao>] [flags]",
-                    cura="informe o verbo e uma das seis formas fechadas do ato escrever",
+                    cura="informe o verbo e uma forma fechada do ato escrever",
                     proximo="",
                 )
             ),

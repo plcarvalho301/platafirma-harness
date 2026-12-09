@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.local/esquemas/retorno-escrever.schema.json",
   "title": "RetornoEscrever",
-  "description": "Esquema canônico da saída padrão (--json) das seis formas do ato escrever.",
+  "description": "Esquema canônico da saída padrão (--json) das formas do ato escrever.",
   "type": "object",
   "required": [
     "ok",
@@ -37,7 +37,13 @@
         "trocar",
         "retirar",
         "restaurar",
-        "ensaiar"
+        "ensaiar",
+        "recompor",
+        "renomear",
+        "apagar",
+        "transitar",
+        "nomes",
+        "gerar"
       ]
     },
     "morada": {
@@ -123,6 +129,18 @@
     "fornada": {
       "type": [
         "string",
+        "null"
+      ]
+    },
+    "modelo": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "detalhe": {
+      "type": [
+        "object",
         "null"
       ]
     }

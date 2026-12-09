@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -16,10 +17,12 @@ from .escritor_tipos import (
     DOCUMENTOS_ALVO,
     FORMAS_ENSAIAR,
     FORMAS_ESCRITA,
+    FORMAS_NOMES,
     FORMATOS_CONTEUDO,
     ContextoEscrita,
     ErroEscrita,
     HunkPatch,
+    ItemNome,
     PatchEstrito,
     PedidoEscrita,
     PoliticaEscrita,
@@ -37,6 +40,9 @@ _VARIANTES_FORMA: dict[str, str] = {
 _VARIANTES_FLAG = frozenset({"--dry-run", "--ensaio"})
 _FLAGS_COM_VALOR = frozenset({"--pedido", "--documento", "--formato"})
 _FLAGS_SEM_VALOR = frozenset({"--permitir-vazio", "--json"})
+_FORMAS_SEM_STDIN = frozenset(
+    {"retirar", "restaurar", "renomear", "apagar", "transitar", "nomes", "gerar"}
+)
 _RE_UUIDV7 = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )
@@ -48,6 +54,37 @@ _FD_STDERR = 2
 _MIN_ASCII_IMPRIMIVEL = 32
 _MIN_PARTES_CHAVE_CAMINHO = 2
 _MIN_POS_COM_CLASSE = 2
+_POS_RECOMPOR = 2
+_POS_RENOMEAR = 3
+_POS_RENOMEAR_COM_FLAG = 2
+_POS_APAGAR_MIN = 3
+_POS_TRANSITAR = 3
+_POS_NOMES_ABRIR = 3
+_POS_NOMES_ENCERRAR = 2
+_COM_PASSO = 3
+
+
+@dataclass(frozen=True)
+class _EntradaSeparada:
+    pos: list[str]
+    valores: dict[str, str]
+    bools: set[str]
+    com_pares: list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class _DadosForma:
+    forma: str
+    forma_ensaiada: str | None
+    classe: str | None
+    chave: str
+    versao: str | None = None
+    nova_chave: str | None = None
+    motivo: str | None = None
+    com: tuple[tuple[str, str], ...] | None = None
+    para: str | None = None
+    sub_ato: str | None = None
+    itens_nomes: tuple[ItemNome, ...] | None = None
 
 
 def _erro_politica(onde: str, recebido: str, cura: str) -> RecusaEscrita:
@@ -634,10 +671,135 @@ def parsear_patch_estrito(texto: str) -> PatchEstrito:
     return PatchEstrito(old_path=old_path, new_path=new_path, hunks=tuple(hunks))
 
 
-def _separar_flags(verbo: str, argv: Sequence[str]) -> tuple[list[str], dict[str, str], set[str]]:
+def _tem_controle(texto: str) -> bool:
+    return any(ord(c) < _MIN_ASCII_IMPRIMIVEL for c in texto)
+
+
+def _validar_texto_simples(
+    valor: str,
+    *,
+    onde: str,
+    regra: str,
+    cura: str,
+    proximo: str = "",
+) -> str:
+    limpo = valor.strip()
+    if not limpo or _tem_controle(valor):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde=onde,
+                recebido=valor,
+                regra=regra,
+                cura=cura,
+                proximo=proximo,
+            )
+        )
+    return limpo
+
+
+def _decodificar_stdin_nao_parcial(stdin_bytes: bytes | None, teto_bytes: int) -> str:
+    bruto = b"" if stdin_bytes is None else stdin_bytes
+    if len(bruto) > teto_bytes:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="tamanho-excedido",
+                onde="stdin",
+                recebido=f"{len(bruto)} bytes",
+                regra=f"entrada excede o teto de {teto_bytes} bytes",
+                cura="reduza o conteúdo abaixo do teto configurado",
+                proximo="",
+            )
+        )
+    texto = decodificar_utf8_estrito(bruto, onde="stdin")
+    if texto and detectar_leitura_parcial(texto):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="conteudo-parcial",
+                onde="stdin",
+                recebido=texto.partition("\n")[0].rstrip("\r"),
+                regra="conteúdo marcado como leitura fatiada não pode ser gravado",
+                cura="leia o objeto inteiro antes de gravar",
+                proximo="",
+            )
+        )
+    return texto
+
+
+def _consumir_flag_com(argv: Sequence[str], i: int) -> tuple[tuple[str, str], int]:
+    if i + 2 >= len(argv):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="flag-desconhecida",
+                onde="--com",
+                recebido=" ".join(argv[i:]),
+                regra="--com exige exatamente dois valores: <classe> <chave>",
+                cura="informe --com <classe> <chave>",
+                proximo="",
+            )
+        )
+    cls_raw, chv_raw = argv[i + 1], argv[i + 2]
+    if (
+        not cls_raw.strip()
+        or not chv_raw.strip()
+        or cls_raw.startswith("-")
+        or chv_raw.startswith("-")
+        or _tem_controle(cls_raw)
+        or _tem_controle(chv_raw)
+    ):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="flag-desconhecida",
+                onde="--com",
+                recebido=f"--com {cls_raw} {chv_raw}",
+                regra="--com exige <classe> <chave> não vazios",
+                cura="informe --com <classe> <chave>",
+                proximo="",
+            )
+        )
+    return (cls_raw.strip(), chv_raw.strip()), i + _COM_PASSO
+
+
+def _consumir_flag_valor(argv: Sequence[str], i: int) -> tuple[str, int]:
+    arg = argv[i]
+    if i + 1 >= len(argv):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="flag-desconhecida",
+                onde=arg if arg == "--classe" else "args",
+                recebido=arg,
+                regra=f"flag {arg} exige valor",
+                cura=f"informe um valor após {arg}",
+                proximo="",
+            )
+        )
+    val = argv[i + 1]
+    if arg == "--classe" and (not val.strip() or val.startswith("-") or _tem_controle(val)):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="flag-desconhecida",
+                onde="--classe",
+                recebido=val,
+                regra="flag --classe exige o slug da classe",
+                cura="informe --classe <slug>",
+                proximo="",
+            )
+        )
+    return (val.strip() if arg == "--classe" else val), i + 2
+
+
+def _separar_flags(verbo: str, argv: Sequence[str]) -> _EntradaSeparada:
     pos: list[str] = []
     valores: dict[str, str] = {}
     bools: set[str] = set()
+    com_pares: list[tuple[str, str]] = []
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -654,21 +816,11 @@ def _separar_flags(verbo: str, argv: Sequence[str]) -> tuple[list[str], dict[str
                     proximo=f"{verbo} ensaiar {limpos}".strip(),
                 )
             )
-        if arg in _FLAGS_COM_VALOR:
-            if i + 1 >= len(argv):
-                raise RecusaEscrita(
-                    ErroEscrita(
-                        saida=2,
-                        codigo="flag-desconhecida",
-                        onde="args",
-                        recebido=arg,
-                        regra=f"flag {arg} exige valor",
-                        cura=f"informe um valor após {arg}",
-                        proximo="",
-                    )
-                )
-            valores[arg] = argv[i + 1]
-            i += 2
+        if arg == "--com":
+            par, i = _consumir_flag_com(argv, i)
+            com_pares.append(par)
+        elif arg == "--classe" or arg in _FLAGS_COM_VALOR:
+            valores[arg], i = _consumir_flag_valor(argv, i)
         elif arg in _FLAGS_SEM_VALOR:
             bools.add(arg)
             i += 1
@@ -680,14 +832,29 @@ def _separar_flags(verbo: str, argv: Sequence[str]) -> tuple[list[str], dict[str
                     onde="args",
                     recebido=arg,
                     regra="flag não reconhecida pelo ato escrever",
-                    cura="use apenas --pedido, --documento, --formato, --permitir-vazio ou --json",
+                    cura=(
+                        "use apenas --pedido, --documento, --formato, --permitir-vazio, "
+                        "--json, --classe ou --com"
+                    ),
                     proximo="",
                 )
             )
         else:
+            if com_pares:
+                raise RecusaEscrita(
+                    ErroEscrita(
+                        saida=2,
+                        codigo="chave-invalida",
+                        onde="--com",
+                        recebido=arg,
+                        regra="o motivo de apagar deve vir antes do primeiro --com",
+                        cura="coloque todos os termos do motivo antes de --com <classe> <chave>",
+                        proximo=f"{verbo} apagar <classe> <chave> <motivo> [--com <classe> <chave>]",
+                    )
+                )
             pos.append(arg)
             i += 1
-    return pos, valores, bools
+    return _EntradaSeparada(pos=pos, valores=valores, bools=bools, com_pares=com_pares)
 
 
 def _sugerir_chave_de_caminho(caminho: str) -> str:
@@ -709,7 +876,7 @@ def _validar_chave(
     exige_objeto_casa: bool,
     classe: str | None = None,
 ) -> str:
-    if not chave or any(ord(c) < _MIN_ASCII_IMPRIMIVEL for c in chave):
+    if not chave or _tem_controle(chave):
         raise RecusaEscrita(
             ErroEscrita(
                 saida=2,
@@ -785,7 +952,10 @@ def _validar_forma_inicial(verbo: str, pos: list[str]) -> tuple[str, str | None,
                 onde="forma",
                 recebido=forma,
                 regra="forma fora do catálogo fechado do ato escrever",
-                cura="use gravar, criar, trocar, retirar, restaurar ou ensaiar",
+                cura=(
+                    "use gravar, criar, trocar, retirar, restaurar, ensaiar, "
+                    "recompor, renomear, apagar, transitar, nomes ou gerar"
+                ),
                 proximo="",
             )
         )
@@ -806,10 +976,512 @@ def _validar_forma_inicial(verbo: str, pos: list[str]) -> tuple[str, str | None,
     return forma, resto[0], resto[1:]
 
 
-def _extrair_posicionais(
-    verbo: str, pos: list[str], *, classe_unica: str | None
-) -> tuple[str, str | None, str | None, str, str | None]:
-    forma, forma_ensaiada, resto = _validar_forma_inicial(verbo, pos)
+def _extrair_recompor(verbo: str, resto: list[str]) -> _DadosForma:
+    if len(resto) < _POS_RECOMPOR:
+        cls_sug = resto[0].strip() if resto and resto[0].strip() else "<classe>"
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="versao-ausente",
+                onde="versao",
+                recebido=" ".join(resto) or "(vazio)",
+                regra="recompor exige <classe> <versao> em posição com YAML em stdin",
+                cura="informe a classe e a versão UUIDv7 lida antes de recompor",
+                proximo=f"busca ler shape:{cls_sug} --fichas",
+            )
+        )
+    if len(resto) > _POS_RECOMPOR:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="args",
+                recebido=" ".join(resto),
+                regra="recompor aceita apenas <classe> <versao> em posição",
+                cura="passe <classe> <versao> e envie o YAML em stdin",
+                proximo=f"{verbo} recompor {resto[0]} <versao>",
+            )
+        )
+    classe = _validar_texto_simples(
+        resto[0],
+        onde="classe",
+        regra="classe em recompor não pode ser vazia",
+        cura="informe o slug da classe",
+        proximo=f"{verbo} recompor <classe> <versao>",
+    )
+    versao = resto[1].strip()
+    if not eh_uuidv7(versao):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="versao-invalida",
+                onde="versao",
+                recebido=versao,
+                regra="a versão em recompor deve ser um UUIDv7 canônico em minúsculas",
+                cura="leia a versão atual da classe antes de recompor",
+                proximo=f"busca ler shape:{classe} --fichas",
+            )
+        )
+    return _DadosForma(
+        forma="recompor",
+        forma_ensaiada=None,
+        classe=classe,
+        chave=f"{classe}:lote",
+        versao=versao,
+    )
+
+
+def _extrair_renomear(
+    verbo: str,
+    resto: list[str],
+    classe_flag: str | None,
+    *,
+    exige_objeto_casa: bool,
+) -> _DadosForma:
+    forma_uso = f"{verbo} renomear <classe> <chave> <nova_chave>"
+    if classe_flag is not None and len(resto) == _POS_RENOMEAR_COM_FLAG:
+        classe_bruta, chave_bruta, nova_bruta = classe_flag, resto[0], resto[1]
+    elif classe_flag is None and len(resto) == _POS_RENOMEAR:
+        classe_bruta, chave_bruta, nova_bruta = resto[0], resto[1], resto[2]
+    else:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="args",
+                recebido=" ".join(resto),
+                regra="renomear exige <classe> <chave> <nova_chave> (ou --classe <slug> <chave> <nova_chave>)",
+                cura="informe classe, chave atual e nova chave",
+                proximo=forma_uso,
+            )
+        )
+    classe = _validar_texto_simples(
+        classe_bruta,
+        onde="classe",
+        regra="classe em renomear não pode ser vazia",
+        cura="informe o slug da classe",
+        proximo=forma_uso,
+    )
+    chave_limpa = _validar_texto_simples(
+        chave_bruta,
+        onde="chave",
+        regra="chave atual em renomear não pode ser vazia",
+        cura="informe a chave atual da ficha",
+        proximo=forma_uso,
+    )
+    nova_limpa = _validar_texto_simples(
+        nova_bruta,
+        onde="nova_chave",
+        regra="nova chave em renomear não pode ser vazia",
+        cura="informe a nova chave humana da ficha",
+        proximo=forma_uso,
+    )
+    chave = _validar_chave(
+        verbo, "renomear", chave_limpa, exige_objeto_casa=exige_objeto_casa, classe=classe
+    )
+    nova_chave = _validar_chave(
+        verbo, "renomear", nova_limpa, exige_objeto_casa=exige_objeto_casa, classe=classe
+    )
+    return _DadosForma(
+        forma="renomear",
+        forma_ensaiada=None,
+        classe=classe,
+        chave=chave,
+        nova_chave=nova_chave,
+    )
+
+
+def _extrair_apagar(
+    verbo: str,
+    resto: list[str],
+    com_pares: list[tuple[str, str]],
+    *,
+    exige_objeto_casa: bool,
+) -> _DadosForma:
+    forma_uso = f"{verbo} apagar <classe> <chave> <motivo> [--com <classe> <chave>]..."
+    if len(resto) < _POS_APAGAR_MIN:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="args",
+                recebido=" ".join(resto),
+                regra="apagar exige <classe> <chave> <motivo> antes de qualquer --com",
+                cura="informe classe, chave e motivo não vazio",
+                proximo=forma_uso,
+            )
+        )
+    classe = _validar_texto_simples(
+        resto[0],
+        onde="classe",
+        regra="classe em apagar não pode ser vazia",
+        cura="informe o slug da classe",
+        proximo=forma_uso,
+    )
+    chave_limpa = _validar_texto_simples(
+        resto[1],
+        onde="chave",
+        regra="chave em apagar não pode ser vazia",
+        cura="informe a chave da ficha a apagar",
+        proximo=forma_uso,
+    )
+    motivo = _validar_texto_simples(
+        " ".join(resto[2:]),
+        onde="motivo",
+        regra="motivo do descarte não pode ser vazio",
+        cura="informe o motivo do descarte após a chave",
+        proximo=forma_uso,
+    )
+    chave = _validar_chave(
+        verbo, "apagar", chave_limpa, exige_objeto_casa=exige_objeto_casa, classe=classe
+    )
+    com_validados: list[tuple[str, str]] = []
+    for cls_c, chv_c in com_pares:
+        cls_ok = _validar_texto_simples(
+            cls_c,
+            onde="--com",
+            regra="classe de --com não pode ser vazia",
+            cura="informe --com <classe> <chave>",
+            proximo=forma_uso,
+        )
+        chv_ok = _validar_chave(
+            verbo, "apagar", chv_c, exige_objeto_casa=exige_objeto_casa, classe=cls_ok
+        )
+        com_validados.append((cls_ok, chv_ok))
+    return _DadosForma(
+        forma="apagar",
+        forma_ensaiada=None,
+        classe=classe,
+        chave=chave,
+        motivo=motivo,
+        com=tuple(com_validados) if com_validados else None,
+    )
+
+
+def _extrair_transitar(
+    verbo: str,
+    resto: list[str],
+    *,
+    exige_objeto_casa: bool,
+) -> _DadosForma:
+    forma_uso = f"{verbo} transitar <classe> <chave> <estado>"
+    if len(resto) != _POS_TRANSITAR:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="args",
+                recebido=" ".join(resto),
+                regra="transitar exige <classe> <chave> <estado>",
+                cura="informe classe, chave e estado de destino",
+                proximo=forma_uso,
+            )
+        )
+    classe = _validar_texto_simples(
+        resto[0],
+        onde="classe",
+        regra="classe em transitar não pode ser vazia",
+        cura="informe o slug da classe",
+        proximo=forma_uso,
+    )
+    chave_limpa = _validar_texto_simples(
+        resto[1],
+        onde="chave",
+        regra="chave em transitar não pode ser vazia",
+        cura="informe a chave da ficha",
+        proximo=forma_uso,
+    )
+    para = _validar_texto_simples(
+        resto[2],
+        onde="para",
+        regra="estado de destino em transitar não pode ser vazio",
+        cura="informe o estado de destino",
+        proximo=forma_uso,
+    )
+    chave = _validar_chave(
+        verbo, "transitar", chave_limpa, exige_objeto_casa=exige_objeto_casa, classe=classe
+    )
+    return _DadosForma(
+        forma="transitar",
+        forma_ensaiada=None,
+        classe=classe,
+        chave=chave,
+        para=para,
+    )
+
+
+def _validar_termo_posicional(termo: str, proximo: str) -> str:
+    if not termo.strip() or _tem_controle(termo):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="termo",
+                recebido=termo,
+                regra="termo de nome não pode ser vazio",
+                cura="informe um termo válido",
+                proximo=proximo,
+            )
+        )
+    return termo
+
+
+def _parsear_item_nome(idx: int, raw: object, sub_ato: str, verbo: str) -> ItemNome:
+    proximo = f"{verbo} nomes {sub_ato}"
+    if not isinstance(raw, dict):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde=f"/nomes/{idx}",
+                recebido=type(raw).__name__,
+                regra="cada item do lote de nomes deve ser um objeto JSON ou YAML",
+                cura="informe objetos com termo e chave (e origem em abrir)",
+                proximo=proximo,
+            )
+        )
+    termo = raw.get("termo")
+    chave_raw = raw.get("chave")
+    origem_raw = raw.get("origem")
+    if not isinstance(termo, str) or not termo.strip() or _tem_controle(termo):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde=f"/nomes/{idx}/termo",
+                recebido=repr(termo),
+                regra="termo de nome deve ser texto não vazio sem caracteres de controle",
+                cura="informe um termo textual válido",
+                proximo=proximo,
+            )
+        )
+    if not isinstance(chave_raw, str) or not chave_raw.strip() or _tem_controle(chave_raw):
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde=f"/nomes/{idx}/chave",
+                recebido=repr(chave_raw),
+                regra="chave de nome deve ser texto não vazio sem caracteres de controle",
+                cura="informe a chave da ficha alvo",
+                proximo=proximo,
+            )
+        )
+    origem: str | None = None
+    if sub_ato == "abrir":
+        if not isinstance(origem_raw, str) or not origem_raw.strip() or _tem_controle(origem_raw):
+            raise RecusaEscrita(
+                ErroEscrita(
+                    saida=2,
+                    codigo="chave-invalida",
+                    onde=f"/nomes/{idx}/origem",
+                    recebido=repr(origem_raw),
+                    regra="nomes abrir exige origem textual não vazia em cada item",
+                    cura="informe origem sinonimia, curadoria ou renomeacao",
+                    proximo=proximo,
+                )
+            )
+        origem = origem_raw.strip()
+    elif origem_raw is not None:
+        if not isinstance(origem_raw, str) or not origem_raw.strip() or _tem_controle(origem_raw):
+            raise RecusaEscrita(
+                ErroEscrita(
+                    saida=2,
+                    codigo="chave-invalida",
+                    onde=f"/nomes/{idx}/origem",
+                    recebido=repr(origem_raw),
+                    regra="origem opcional em nomes encerrar deve ser texto não vazio",
+                    cura="omita origem ou informe texto válido",
+                    proximo=proximo,
+                )
+            )
+        origem = origem_raw.strip()
+    return ItemNome(termo=termo, chave=chave_raw.strip(), origem=origem)
+
+
+def _carregar_yaml_lote_nomes(verbo: str, sub_ato: str, texto: str) -> Any:
+    try:
+        import yaml
+    except ModuleNotFoundError as exc:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="stdin",
+                recebido=str(exc),
+                regra="lote de nomes exige JSON válido quando PyYAML não está disponível",
+                cura="envie o lote de nomes em JSON",
+                proximo=f"{verbo} nomes {sub_ato}",
+            )
+        ) from exc
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    try:
+        return yaml.load(texto, Loader=loader)
+    except yaml.YAMLError as exc:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="stdin",
+                recebido=str(exc),
+                regra="lote de nomes deve ser JSON ou YAML válido",
+                cura="corrija a sintaxe JSON ou YAML da entrada",
+                proximo=f"{verbo} nomes {sub_ato}",
+            )
+        ) from exc
+
+
+def _parsear_lote_nomes(
+    verbo: str, sub_ato: str, stdin_bytes: bytes | None, teto_bytes: int
+) -> tuple[ItemNome, ...]:
+    texto = _decodificar_stdin_nao_parcial(stdin_bytes, teto_bytes)
+    if not texto.strip():
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="stdin",
+                recebido="(vazio)",
+                regra="lote de nomes exige entrada JSON ou YAML não vazia em stdin",
+                cura="envie uma lista JSON ou YAML de objetos em stdin ou passe argumentos posicionais",
+                proximo=f"{verbo} nomes {sub_ato}",
+            )
+        )
+    try:
+        dados = json.loads(texto)
+    except ValueError:
+        dados = _carregar_yaml_lote_nomes(verbo, sub_ato, texto)
+    if isinstance(dados, dict) and isinstance(dados.get("nomes"), list):
+        dados = dados["nomes"]
+    if not isinstance(dados, list) or not dados:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="stdin",
+                recebido=type(dados).__name__,
+                regra="lote de nomes deve ser uma lista não vazia de objetos",
+                cura="envie uma lista JSON ou YAML com ao menos um item",
+                proximo=f"{verbo} nomes {sub_ato}",
+            )
+        )
+    return tuple(_parsear_item_nome(idx, item, sub_ato, verbo) for idx, item in enumerate(dados))
+
+
+def _extrair_nomes_posicional(
+    verbo: str, sub_ato: str, args_n: list[str]
+) -> tuple[ItemNome, ...]:
+    esperado = _POS_NOMES_ABRIR if sub_ato == "abrir" else _POS_NOMES_ENCERRAR
+    proximo = (
+        f"{verbo} nomes abrir <termo> <chave> <origem>"
+        if sub_ato == "abrir"
+        else f"{verbo} nomes encerrar <termo> <chave>"
+    )
+    if len(args_n) != esperado:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="args",
+                recebido=" ".join(args_n),
+                regra=f"nomes {sub_ato} exige argumentos posicionais completos ou lote JSON/YAML em stdin",
+                cura=f"informe {proximo} ou envie um lote em stdin",
+                proximo=proximo,
+            )
+        )
+    termo = _validar_termo_posicional(args_n[0], proximo)
+    chave_item = _validar_texto_simples(
+        args_n[1],
+        onde="chave",
+        regra=f"chave em nomes {sub_ato} não pode ser vazia",
+        cura="informe a chave da ficha",
+        proximo=proximo,
+    )
+    if sub_ato == "abrir":
+        origem_item = _validar_texto_simples(
+            args_n[2],
+            onde="origem",
+            regra="origem em nomes abrir não pode ser vazia",
+            cura="informe sinonimia, curadoria ou renomeacao",
+            proximo=proximo,
+        )
+        return (ItemNome(termo=termo, chave=chave_item, origem=origem_item),)
+    return (ItemNome(termo=termo, chave=chave_item),)
+
+
+def _extrair_nomes(
+    verbo: str,
+    resto: list[str],
+    stdin_bytes: bytes | None,
+    teto_bytes: int,
+    *,
+    exige_objeto_casa: bool,
+) -> _DadosForma:
+    if not resto or resto[0] not in FORMAS_NOMES:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="ato-nao-aceito",
+                onde="sub_ato",
+                recebido=resto[0] if resto else "",
+                regra="nomes exige o sub-ato abrir ou encerrar",
+                cura="use nomes abrir ou nomes encerrar",
+                proximo=f"{verbo} nomes abrir <termo> <chave> <origem>",
+            )
+        )
+    sub_ato, args_n = resto[0], resto[1:]
+    itens = (
+        _parsear_lote_nomes(verbo, sub_ato, stdin_bytes, teto_bytes)
+        if not args_n
+        else _extrair_nomes_posicional(verbo, sub_ato, args_n)
+    )
+    itens_validados: list[ItemNome] = []
+    for item in itens:
+        cls_item = item.chave.split(":", 1)[0] if ":" in item.chave else None
+        chv_ok = _validar_chave(
+            verbo, "nomes", item.chave, exige_objeto_casa=exige_objeto_casa, classe=cls_item
+        )
+        itens_validados.append(ItemNome(termo=item.termo, chave=chv_ok, origem=item.origem))
+    chave0 = itens_validados[0].chave
+    classe0 = chave0.split(":", 1)[0] if ":" in chave0 else None
+    return _DadosForma(
+        forma="nomes",
+        forma_ensaiada=None,
+        classe=classe0,
+        chave=chave0,
+        sub_ato=sub_ato,
+        itens_nomes=tuple(itens_validados),
+    )
+
+
+def _extrair_gerar(verbo: str, resto: list[str]) -> _DadosForma:
+    if resto:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="chave-invalida",
+                onde="args",
+                recebido=" ".join(resto),
+                regra="gerar não recebe argumentos posicionais",
+                cura="remova os argumentos após gerar",
+                proximo=f"{verbo} gerar",
+            )
+        )
+    return _DadosForma(
+        forma="gerar",
+        forma_ensaiada=None,
+        classe="shape",
+        chave="shape:modelo",
+    )
+
+
+def _extrair_posicionais_padrao(
+    verbo: str,
+    forma: str,
+    forma_ensaiada: str | None,
+    resto: list[str],
+    ctx: ContextoEscrita,
+) -> _DadosForma:
     if not resto:
         raise RecusaEscrita(
             ErroEscrita(
@@ -822,34 +1494,116 @@ def _extrair_posicionais(
                 proximo="",
             )
         )
-    if classe_unica is not None:
-        return forma, forma_ensaiada, classe_unica, resto[0], (resto[1] if len(resto) > 1 else None)
-    if (
+    if ctx.classe_unica is not None:
+        classe: str | None = ctx.classe_unica
+        chave_bruta = resto[0]
+        versao = resto[1] if len(resto) > 1 else None
+    elif (
         len(resto) >= _MIN_POS_COM_CLASSE
         and ":" not in resto[0]
         and not resto[0].startswith(_PREFIXOS_CAMINHO_SOLTO)
     ):
+        classe = resto[0]
+        chave_bruta = resto[1]
         versao = resto[2] if len(resto) > _MIN_POS_COM_CLASSE else None
-        return forma, forma_ensaiada, resto[0], resto[1], versao
-    return forma, forma_ensaiada, None, resto[0], (resto[1] if len(resto) > 1 else None)
+    else:
+        classe = None
+        chave_bruta = resto[0]
+        versao = resto[1] if len(resto) > 1 else None
+    chave = _validar_chave(
+        verbo,
+        forma,
+        chave_bruta,
+        exige_objeto_casa=ctx.exige_objeto_casa,
+        classe=classe,
+    )
+    return _DadosForma(
+        forma=forma,
+        forma_ensaiada=forma_ensaiada,
+        classe=classe,
+        chave=chave,
+        versao=versao,
+    )
+
+
+def _extrair_dados_forma(
+    verbo: str,
+    entrada: _EntradaSeparada,
+    stdin_bytes: bytes | None,
+    *,
+    politica: PoliticaEscrita,
+    ctx: ContextoEscrita,
+) -> _DadosForma:
+    forma, forma_ensaiada, resto = _validar_forma_inicial(verbo, entrada.pos)
+    if entrada.com_pares and forma != "apagar":
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="flag-desconhecida",
+                onde="--com",
+                recebido="--com",
+                regra="--com vale apenas para a forma apagar",
+                cura="remova --com ou use a forma apagar",
+                proximo="",
+            )
+        )
+    if "--classe" in entrada.valores and forma != "renomear":
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="flag-desconhecida",
+                onde="--classe",
+                recebido="--classe",
+                regra="--classe vale apenas para a forma renomear",
+                cura="remova --classe ou passe a classe em posição",
+                proximo="",
+            )
+        )
+    if forma == "recompor":
+        return _extrair_recompor(verbo, resto)
+    if forma == "renomear":
+        return _extrair_renomear(
+            verbo, resto, entrada.valores.get("--classe"), exige_objeto_casa=ctx.exige_objeto_casa
+        )
+    if forma == "apagar":
+        return _extrair_apagar(
+            verbo, resto, entrada.com_pares, exige_objeto_casa=ctx.exige_objeto_casa
+        )
+    if forma == "transitar":
+        return _extrair_transitar(verbo, resto, exige_objeto_casa=ctx.exige_objeto_casa)
+    if forma == "nomes":
+        return _extrair_nomes(
+            verbo,
+            resto,
+            stdin_bytes,
+            politica.entrada_max_bytes,
+            exige_objeto_casa=ctx.exige_objeto_casa,
+        )
+    if forma == "gerar":
+        return _extrair_gerar(verbo, resto)
+    return _extrair_posicionais_padrao(verbo, forma, forma_ensaiada, resto, ctx)
 
 
 def _validar_flags_e_opcoes(
     forma: str, valores: dict[str, str], bools: set[str]
 ) -> tuple[str, str | None, str, bool, bool]:
-    pedido_id = valores.get("--pedido") or gerar_uuidv7()
-    if not eh_uuidv7(pedido_id):
-        raise RecusaEscrita(
-            ErroEscrita(
-                saida=2,
-                codigo="pedido-invalido",
-                onde="--pedido",
-                recebido=pedido_id,
-                regra="--pedido deve ser um UUIDv7 canônico em minúsculas",
-                cura="omita --pedido ou informe um UUIDv7 válido",
-                proximo="",
+    pedido_informado = valores.get("--pedido")
+    if pedido_informado:
+        if not eh_uuidv7(pedido_informado):
+            raise RecusaEscrita(
+                ErroEscrita(
+                    saida=2,
+                    codigo="pedido-invalido",
+                    onde="--pedido",
+                    recebido=pedido_informado,
+                    regra="--pedido deve ser um UUIDv7 canônico em minúsculas",
+                    cura="omita --pedido ou informe um UUIDv7 válido",
+                    proximo="",
+                )
             )
-        )
+        pedido_id = pedido_informado
+    else:
+        pedido_id = gerar_uuidv7()
     documento = valores.get("--documento")
     if documento is not None and documento not in DOCUMENTOS_ALVO:
         raise RecusaEscrita(
@@ -900,22 +1654,9 @@ def _converter_conteudo(
     *,
     permitir_vazio: bool,
 ) -> tuple[str | None, TrocaTrecho | None, PatchEstrito | None]:
-    if forma in ("retirar", "restaurar"):
+    if forma in _FORMAS_SEM_STDIN:
         return None, None, None
-    bruto = b"" if stdin_bytes is None else stdin_bytes
-    if len(bruto) > teto_bytes:
-        raise RecusaEscrita(
-            ErroEscrita(
-                saida=2,
-                codigo="tamanho-excedido",
-                onde="stdin",
-                recebido=f"{len(bruto)} bytes",
-                regra=f"entrada excede o teto de {teto_bytes} bytes",
-                cura="reduza o conteúdo abaixo do teto configurado",
-                proximo="",
-            )
-        )
-    texto = decodificar_utf8_estrito(bruto, onde="stdin")
+    texto = _decodificar_stdin_nao_parcial(stdin_bytes, teto_bytes)
     if not texto:
         if permitir_vazio:
             return "", None, None
@@ -927,18 +1668,6 @@ def _converter_conteudo(
                 recebido="0 bytes",
                 regra="entrada vazia é recusada para impedir truncamento acidental",
                 cura="envie o conteúdo em stdin ou passe --permitir-vazio em arquivo de código",
-                proximo="",
-            )
-        )
-    if detectar_leitura_parcial(texto):
-        raise RecusaEscrita(
-            ErroEscrita(
-                saida=2,
-                codigo="conteudo-parcial",
-                onde="stdin",
-                recebido=texto.splitlines()[0],
-                regra="conteúdo marcado como leitura fatiada não pode ser gravado",
-                cura="leia o objeto inteiro antes de gravar",
                 proximo="",
             )
         )
@@ -959,22 +1688,19 @@ def parsear_pedido(
 ) -> PedidoEscrita:
     """Converte `argv` e `stdin_bytes` num `PedidoEscrita` imutável."""
     ctx = ContextoEscrita(verbo=verbo) if contexto is None else contexto
-    pos, valores, bools = _separar_flags(verbo, argv)
-    forma, forma_ensaiada, classe, chave_bruta, versao = _extrair_posicionais(
-        verbo, pos, classe_unica=ctx.classe_unica
+    entrada = _separar_flags(verbo, argv)
+    dados = _extrair_dados_forma(
+        verbo,
+        entrada,
+        stdin_bytes,
+        politica=politica,
+        ctx=ctx,
     )
     pedido_id, documento, formato, permitir_vazio, como_json = _validar_flags_e_opcoes(
-        forma, valores, bools
-    )
-    chave = _validar_chave(
-        verbo,
-        forma,
-        chave_bruta,
-        exige_objeto_casa=ctx.exige_objeto_casa,
-        classe=classe,
+        dados.forma, entrada.valores, entrada.bools
     )
     conteudo, trecho, patch = _converter_conteudo(
-        forma,
+        dados.forma,
         formato,
         stdin_bytes,
         politica.entrada_max_bytes,
@@ -982,18 +1708,24 @@ def parsear_pedido(
     )
     return PedidoEscrita(
         verbo=verbo,
-        forma=forma,
-        classe=classe,
-        chave=chave,
-        versao=versao,
+        forma=dados.forma,
+        classe=dados.classe,
+        chave=dados.chave,
+        versao=dados.versao,
         pedido=pedido_id,
         formato=formato,
         documento=documento,
         permitir_vazio=permitir_vazio,
         como_json=como_json,
-        forma_ensaiada=forma_ensaiada,
+        forma_ensaiada=dados.forma_ensaiada,
         conteudo=conteudo,
         trecho=trecho,
         patch=patch,
+        nova_chave=dados.nova_chave,
+        motivo=dados.motivo,
+        com=dados.com,
+        para=dados.para,
+        sub_ato=dados.sub_ato,
+        itens_nomes=dados.itens_nomes,
         contexto=ctx,
     )

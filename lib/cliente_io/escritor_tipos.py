@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -11,9 +12,23 @@ from .recusa import CAMPOS as CAMPOS_ERRO
 from .recusa import cortar as cortar_recebido
 
 FORMAS_ESCRITA = frozenset(
-    {"gravar", "criar", "trocar", "retirar", "restaurar", "ensaiar"}
+    {
+        "gravar",
+        "criar",
+        "trocar",
+        "retirar",
+        "restaurar",
+        "ensaiar",
+        "recompor",
+        "renomear",
+        "apagar",
+        "transitar",
+        "nomes",
+        "gerar",
+    }
 )
 FORMAS_ENSAIAR = frozenset({"criar", "trocar", "recompor"})
+FORMAS_NOMES = frozenset({"abrir", "encerrar"})
 FORMATOS_CONTEUDO = frozenset({"inteiro", "trecho", "patch"})
 DOCUMENTOS_ALVO = frozenset({"golden", "referencia", "html"})
 
@@ -61,10 +76,12 @@ CODIGOS_POR_SAIDA: dict[int, frozenset[str]] = {
             "em-curso",
             "protocolo-incompativel",
             "quadro-invalido",
+            "superficie-vedada",
         }
     ),
     3: frozenset(
         {
+            "ambiente-incompleto",
             "escritor-indisponivel",
             "morada-sem-resposta",
             "politica-indisponivel",
@@ -241,6 +258,30 @@ class PatchEstrito:
 
 
 @dataclass(frozen=True)
+class ItemNome:
+    """Item imutável de um pedido `nomes abrir|encerrar`."""
+
+    termo: str
+    chave: str
+    origem: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.termo or not self.termo.strip():
+            raise ValueError("termo de nome não pode ser vazio")
+        if not self.chave or not self.chave.strip():
+            raise ValueError("chave de nome não pode ser vazia")
+        if self.origem is not None and not self.origem.strip():
+            raise ValueError("origem de nome não pode ser vazia")
+
+    def como_dict(self) -> dict[str, str]:
+        """Serializa o item no formato esperado por POST /nomes da Olaria."""
+        item = {"termo": self.termo, "chave": self.chave}
+        if self.origem is not None:
+            item["origem"] = self.origem
+        return item
+
+
+@dataclass(frozen=True)
 class PedidoEscrita:
     """Registro imutável entregue pela borda ao cliente do escritor único."""
 
@@ -258,6 +299,12 @@ class PedidoEscrita:
     conteudo: str | None = None
     trecho: TrocaTrecho | None = None
     patch: PatchEstrito | None = None
+    nova_chave: str | None = None
+    motivo: str | None = None
+    com: tuple[tuple[str, str], ...] | None = None
+    para: str | None = None
+    sub_ato: str | None = None
+    itens_nomes: tuple[ItemNome, ...] | None = None
     contexto: ContextoEscrita = ContextoEscrita(verbo="")
 
     def __post_init__(self) -> None:
@@ -269,11 +316,15 @@ class PedidoEscrita:
             raise ValueError(f"documento inválido: {self.documento!r}")
         if self.forma == "ensaiar" and self.forma_ensaiada not in FORMAS_ENSAIAR:
             raise ValueError(f"forma ensaiada inválida: {self.forma_ensaiada!r}")
+        if self.forma == "nomes" and self.sub_ato not in FORMAS_NOMES:
+            raise ValueError(f"sub-ato de nomes inválido: {self.sub_ato!r}")
+        if self.sub_ato is not None and self.sub_ato not in FORMAS_NOMES:
+            raise ValueError(f"sub-ato de nomes inválido: {self.sub_ato!r}")
 
 
 @dataclass(frozen=True)
 class ResultadoEscrita:
-    """Retorno canônico das seis formas do ato escrever."""
+    """Retorno canônico das formas do ato escrever."""
 
     chave: str
     classe: str
@@ -294,6 +345,8 @@ class ResultadoEscrita:
     ensaiado: bool = False
     mudaria: bool | None = None
     fornada: str | None = None
+    modelo: str | None = None
+    detalhe: dict[str, Any] | None = None
 
     def como_dict(self) -> dict[str, Any]:
         """Serializa no formato do esquema `retorno-escrever.schema.json`."""
@@ -321,6 +374,10 @@ class ResultadoEscrita:
             payload["mudaria"] = self.mudaria
         if self.fornada is not None:
             payload["fornada"] = self.fornada
+        if self.modelo is not None:
+            payload["modelo"] = self.modelo
+        if self.detalhe is not None:
+            payload["detalhe"] = dict(self.detalhe)
         return payload
 
     def primeira_linha(self) -> str:
@@ -333,9 +390,41 @@ class ResultadoEscrita:
         return f"{self.chave} · versão {versao_txt} · {resumo}"
 
 
+def _partes_forma_olaria(pedido: PedidoEscrita, classe: str) -> list[str] | None:
+    if pedido.forma == "recompor":
+        return [classe, *([pedido.versao] if pedido.versao else [])]
+    if pedido.forma == "renomear":
+        return [classe, pedido.chave, *([pedido.nova_chave] if pedido.nova_chave else [])]
+    if pedido.forma == "apagar":
+        itens = [classe, pedido.chave]
+        if pedido.motivo:
+            itens.append(shlex.quote(pedido.motivo))
+        for cls_com, chv_com in pedido.com or ():
+            itens.extend(["--com", cls_com, chv_com])
+        return itens
+    if pedido.forma == "transitar":
+        return [classe, pedido.chave, *([pedido.para] if pedido.para else [])]
+    if pedido.forma == "nomes":
+        itens = [pedido.sub_ato] if pedido.sub_ato else []
+        if pedido.itens_nomes and len(pedido.itens_nomes) == 1:
+            item = pedido.itens_nomes[0]
+            itens.extend([shlex.quote(item.termo), item.chave])
+            if pedido.sub_ato == "abrir" and item.origem:
+                itens.append(item.origem)
+        return itens
+    return None
+
+
 def proximo_repeticao_pedido(pedido: PedidoEscrita, classe: str) -> str:
     """Monta a chamada canônica pronta para repetir com `--pedido` em saídas 5."""
     partes = [pedido.verbo, pedido.forma]
+    if pedido.forma == "gerar":
+        return " ".join(partes)
+    extras = _partes_forma_olaria(pedido, classe)
+    if extras is not None:
+        partes.extend(extras)
+        partes.extend(["--pedido", pedido.pedido])
+        return " ".join(partes)
     if pedido.forma == "ensaiar" and pedido.forma_ensaiada:
         partes.append(pedido.forma_ensaiada)
     partes.extend([classe, pedido.chave])
