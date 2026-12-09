@@ -431,24 +431,23 @@ def avaliar_pedido_ajuda(
     arvore: Path | None = None,
 ) -> RespostaDespacho:
     """Avalia se `argv` pede ajuda (degrau 1, degrau 2 ou fatia de classe) e monta a resposta."""
-    ctx = _carregar_contexto(verbo, arvore)
     args = list(argv)
-    antes_sep = args[: args.index("--")] if "--" in args else args
-
     if not args:
+        ctx = _carregar_contexto(verbo, arvore)
         if ctx.espec.ato_padrao:
             return RespostaDespacho(atendido=False)
         return RespostaDespacho(atendido=True, saida=0, stdout=ctx.texto_verbo(), stderr=ctx.aviso_offline)
 
+    antes_sep = args[: args.index("--")] if "--" in args else args
     primeiro = antes_sep[0] if antes_sep else ""
     resto = antes_sep[1:] if len(antes_sep) > 1 else []
     eh_direta = primeiro in MARCAS_AJUDA_FLAG or primeiro in MARCAS_AJUDA_PALAVRA
     tem_flag_ajuda = any(tok in MARCAS_AJUDA_FLAG for tok in antes_sep)
 
     if eh_direta:
-        return _atender_ajuda_direta(ctx, resto)
+        return _atender_ajuda_direta(_carregar_contexto(verbo, arvore), resto)
     if tem_flag_ajuda:
-        return _atender_ajuda_pos_ato(ctx, primeiro, resto)
+        return _atender_ajuda_pos_ato(_carregar_contexto(verbo, arvore), primeiro, resto)
     return RespostaDespacho(atendido=False)
 
 
