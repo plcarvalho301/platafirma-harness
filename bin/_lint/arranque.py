@@ -132,14 +132,12 @@ def _resolver_destino_porta(
     verbos_reg: Mapping[str, Any],
     compilador: Any,
 ) -> tuple[str | None, Apontamento | None]:
-    destinos = compilador._alvos_ligacao(ficha, "dispara") or compilador._alvos_ligacao(
-        ficha, "anuncia"
-    )
+    destinos = compilador._alvos_ligacao(ficha, "dispara")
     if len(destinos) != 1 or not destinos[0].startswith("verbo:"):
         return None, Apontamento(
             chave,
             1,
-            f"{chave}: gatilho tool-na-porta sem ligacao dispara ou anuncia para verbo:<slug>",
+            f"{chave}: gatilho tool-na-porta sem ligacao dispara para verbo:<slug>",
             "vincular dispara -> verbo:<slug> valido ou retirar da porta",
             severidade="bloqueante",
             id="GATILHO_SEM_DESTINO",
@@ -463,7 +461,7 @@ def _auditar_porta_yaml_contra_fichas(
                     "registro/porta.yaml",
                     1,
                     f"verbo {slug!r} sem ficha gatilho:* com via tool-na-porta",
-                    f"gravar ficha gatilho:{slug} anunciando verbo:{slug}",
+                    f"gravar ficha gatilho:{slug} disparando verbo:{slug}",
                     severidade="bloqueante",
                     id="GATILHO_SEM_DESTINO",
                 )

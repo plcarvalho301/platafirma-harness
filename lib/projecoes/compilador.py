@@ -594,10 +594,10 @@ def _validar_destino_porta_gatilho(
     chave_ficha: str,
     verbos_porta_set: set[str] | None,
 ) -> str:
-    destinos = _alvos_ligacao(ficha, "dispara") or _alvos_ligacao(ficha, "anuncia")
+    destinos = _alvos_ligacao(ficha, "dispara")
     if len(destinos) != 1 or not destinos[0].startswith("verbo:"):
         raise ErroCompilacaoProjecao(
-            f"{chave_ficha}: gatilho tool-na-porta sem ligação `dispara` ou `anuncia` "
+            f"{chave_ficha}: gatilho tool-na-porta sem ligação `dispara` "
             f"para verbo:<slug> (recebido {destinos!r})"
         )
     verbo_slug = destinos[0].removeprefix("verbo:").strip()
