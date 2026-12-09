@@ -1,55 +1,237 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/api/v1.schema.json",
-  "title": "Molde da operação de api HTTP",
-  "description": "Estende o molde da operação para interfaces de recurso HTTP (api), acrescentando versão, método, caminho, arquétipo, status de sucesso, forma canônica OpenAPI 3.1, tipos de mídia, cabeçalhos, chave de idempotência, regime de leitura de entrada e tabela de códigos de erro RFC 9457.",
-  "allOf": [
-    {
-      "$ref": "#/$defs/base"
-    }
+  "title": "Perfil OpenAPI 3.1.0 de interface HTTP da PlataFirma",
+  "description": "Valida documentos OpenAPI 3.1.x em YAML como forma canônica única de toda api HTTP da casa, impondo as regras de referencia:api (arquétipos, métodos fechados, garantias de repetição, RFC 9457, ausência de fósseis OAS 3.0) via extensões x-pf-* conformes à OpenAPI 3.1.0 §4.9.",
+  "type": "object",
+  "required": [
+    "openapi",
+    "info",
+    "paths",
+    "x-pf-leitura-entrada",
+    "x-pf-codigos"
   ],
-  "unevaluatedProperties": false,
-  "$defs": {
-    "base": {
-      "description": "Forma aberta de api HTTP para extensão por eventuais filhas.",
-      "allOf": [
-        {
-          "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+  "properties": {
+    "openapi": {
+      "description": "Versão da especificação OpenAPI (família 3.1.x).",
+      "type": "string",
+      "pattern": "^3\\.1\\.[0-9]+$"
+    },
+    "jsonSchemaDialect": {
+      "type": "string",
+      "minLength": 1
+    },
+    "info": {
+      "$ref": "#/$defs/info"
+    },
+    "servers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/server"
+      }
+    },
+    "paths": {
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^/(?:\\.well-known/[a-z0-9-]+(?:/[a-z0-9-]+)*|(?!v[0-9]+(?:/|$))(?:[a-z0-9-]+|\\{[a-z][a-z0-9_]*\\})(?:/(?:[a-z0-9-]+|\\{[a-z][a-z0-9_]*\\}))*)$": {
+          "$ref": "#/$defs/path_item"
         }
-      ],
+      },
+      "additionalProperties": false
+    },
+    "components": {
+      "$ref": "#/$defs/components"
+    },
+    "security": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "patternProperties": {
+          "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "externalDocs": {
+      "type": "object",
       "required": [
-        "versao",
-        "metodo",
-        "caminho",
-        "arquetipo",
-        "status_sucesso",
-        "forma_canonica"
+        "url"
       ],
       "properties": {
-        "versao": {
-          "description": "Versão semântica da oferta da API (MAJOR.MINOR.PATCH).",
-          "type": "string",
-          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        "description": {
+          "type": "string"
         },
-        "metodo": {
-          "description": "Método HTTP da operação, do mapa fechado da casa (referencia:api).",
+        "url": {
           "type": "string",
-          "enum": [
-            "GET",
-            "HEAD",
-            "OPTIONS",
-            "POST",
-            "PUT",
-            "PATCH",
-            "DELETE"
-          ]
-        },
-        "caminho": {
-          "description": "Caminho do recurso HTTP a partir de /, sem versão, barra final nem query string.",
+          "pattern": "^https?://[^\\s]+$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "x-pf-leitura-entrada": {
+      "description": "Como quem oferece trata chave desconhecida na entrada.",
+      "type": "string",
+      "enum": [
+        "recusa-o-desconhecido",
+        "ignora-o-desconhecido"
+      ]
+    },
+    "x-pf-codigos": {
+      "description": "Tabela fechada dos códigos de recusa e falha emitidos em application/problem+json (RFC 9457).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/codigo_recusa"
+      }
+    }
+  },
+  "patternProperties": {
+    "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "info": {
+      "type": "object",
+      "required": [
+        "title",
+        "version"
+      ],
+      "properties": {
+        "title": {
           "type": "string",
-          "pattern": "^/[^\\s?#]*$"
+          "minLength": 1
         },
-        "arquetipo": {
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "description": "Versão semântica do contrato (MAJOR.MINOR.PATCH).",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        },
+        "contact": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "email": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "license": {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "identifier": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      },
+      "additionalProperties": false
+    },
+    "server": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "description": "Endereço base sem barra final e sem userinfo.",
+          "type": "string",
+          "pattern": "^https?://[^/\\s@]+(?::[0-9]+)?(?:/[^/\\s?#]+)*$"
+        },
+        "description": {
+          "type": "string"
+        },
+        "variables": {
+          "type": "object"
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      },
+      "additionalProperties": false
+    },
+    "path_item": {
+      "type": "object",
+      "required": [
+        "x-pf-arquetipo"
+      ],
+      "properties": {
+        "$ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/server"
+          }
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter_ou_ref"
+          }
+        },
+        "x-pf-arquetipo": {
           "description": "Arquétipo fechado do recurso HTTP (referencia:api).",
           "type": "string",
           "enum": [
@@ -62,81 +244,594 @@
             "operacao"
           ]
         },
-        "status_sucesso": {
-          "description": "Códigos HTTP de sucesso ou validação condicional devolvidos pela operação.",
+        "get": {
+          "$ref": "#/$defs/operacao_leitura"
+        },
+        "head": {
+          "$ref": "#/$defs/operacao_leitura"
+        },
+        "options": {
+          "$ref": "#/$defs/operacao_leitura"
+        },
+        "put": {
+          "$ref": "#/$defs/operacao_put"
+        },
+        "delete": {
+          "$ref": "#/$defs/operacao_delete"
+        },
+        "post": {
+          "$ref": "#/$defs/operacao_post_patch"
+        },
+        "patch": {
+          "$ref": "#/$defs/operacao_post_patch"
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      },
+      "additionalProperties": false
+    },
+    "operacao_base": {
+      "type": "object",
+      "required": [
+        "operationId",
+        "summary",
+        "responses"
+      ],
+      "properties": {
+        "tags": {
           "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
           "items": {
-            "type": "integer",
-            "enum": [
-              200,
-              201,
-              202,
-              204,
-              304
-            ]
+            "type": "string",
+            "minLength": 1
           }
         },
-        "operation_id": {
-          "description": "Identificador único da operação no documento OpenAPI 3.1 (operationId).",
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "operationId": {
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
         },
-        "forma_canonica": {
-          "description": "Documento OpenAPI 3.1.x em YAML ou código fonte canônico no repositório de quem oferece, na forma repositório@caminho.",
+        "parameters": {
           "type": "array",
-          "minItems": 1,
           "items": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+            "$ref": "#/$defs/parameter_ou_ref"
           }
         },
-        "tipo_midia_entrada": {
-          "description": "Tipo de mídia aceito no corpo da requisição, quando a operação aceita corpo.",
-          "type": "string",
-          "minLength": 1
+        "requestBody": {
+          "$ref": "#/$defs/request_body_ou_ref"
         },
-        "tipo_midia_saida": {
-          "description": "Tipo de mídia devolvido no corpo da resposta de sucesso, quando há corpo.",
-          "type": "string",
-          "minLength": 1
+        "responses": {
+          "$ref": "#/$defs/responses"
         },
-        "cabecalhos_entrada": {
-          "description": "Cabeçalhos HTTP relevantes na requisição (ex.: If-Match, Idempotency-Key, traceparent).",
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "cabecalhos_saida": {
-          "description": "Cabeçalhos HTTP prometidos na resposta (ex.: ETag, Location, Cache-Control, Deprecation, Sunset, traceparent).",
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "aceita_idempotency_key": {
-          "description": "Verdadeiro quando POST de mutação aceita a chave de idempotência Idempotency-Key.",
+        "deprecated": {
           "type": "boolean"
         },
-        "leitura_do_que_entra": {
-          "description": "Como quem oferece trata chave desconhecida na entrada.",
-          "type": "string",
-          "enum": [
-            "recusa-o-desconhecido",
-            "ignora-o-desconhecido"
-          ]
-        },
-        "codigos": {
-          "description": "Tabela dos códigos de recusa e falha emitidos em application/problem+json (RFC 9457).",
+        "security": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/codigo_recusa"
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/server"
+          }
+        },
+        "x-pf-operacao": {
+          "$ref": "#/$defs/meta_operacao"
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      }
+    },
+    "operacao_leitura": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/operacao_base"
+        }
+      ],
+      "not": {
+        "required": [
+          "requestBody"
+        ]
+      },
+      "properties": {
+        "x-pf-operacao": {
+          "properties": {
+            "muda": {
+              "const": "nada"
+            },
+            "repeticao": {
+              "const": "so-le"
+            }
+          }
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "operacao_put": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/operacao_base"
+        }
+      ],
+      "required": [
+        "x-pf-operacao"
+      ],
+      "properties": {
+        "x-pf-operacao": {
+          "properties": {
+            "repeticao": {
+              "const": "repete-sem-efeito-novo"
+            }
+          }
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "operacao_delete": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/operacao_base"
+        }
+      ],
+      "not": {
+        "required": [
+          "requestBody"
+        ]
+      },
+      "required": [
+        "x-pf-operacao"
+      ],
+      "properties": {
+        "x-pf-operacao": {
+          "properties": {
+            "repeticao": {
+              "const": "repete-sem-efeito-novo"
+            }
+          }
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "operacao_post_patch": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/operacao_base"
+        }
+      ],
+      "required": [
+        "x-pf-operacao"
+      ],
+      "unevaluatedProperties": false
+    },
+    "meta_operacao": {
+      "description": "Metadados do molde operacao/v1 que OpenAPI 3.1 não exprime nativamente.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "muda",
+        "repeticao",
+        "recusas"
+      ],
+      "properties": {
+        "muda": {
+          "description": "Efeito sobre o estado de quem oferece; 'nada' quando só lê.",
+          "type": "string",
+          "minLength": 1
+        },
+        "repeticao": {
+          "type": "string",
+          "enum": [
+            "so-le",
+            "repete-sem-efeito-novo",
+            "repete-com-a-mesma-chave"
+          ]
+        },
+        "antes": {
+          "description": "Pré-condições conferíveis além de parâmetros e credencial.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "recusas": {
+          "description": "Códigos de x-pf-codigos que esta operação emite.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        }
+      }
+    },
+    "ref_object": {
+      "type": "object",
+      "required": [
+        "$ref"
+      ],
+      "properties": {
+        "$ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "parameter_ou_ref": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ref_object"
+        },
+        {
+          "$ref": "#/$defs/parameter"
+        }
+      ]
+    },
+    "parameter": {
+      "type": "object",
+      "required": [
+        "name",
+        "in"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "in": {
+          "type": "string",
+          "enum": [
+            "path",
+            "query",
+            "header",
+            "cookie"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "deprecated": {
+          "type": "boolean"
+        },
+        "style": {
+          "type": "string"
+        },
+        "explode": {
+          "type": "boolean"
+        },
+        "schema": {
+          "$ref": "#/$defs/schema_oas31"
+        },
+        "examples": {
+          "type": "object"
+        },
+        "content": {
+          "$ref": "#/$defs/content_map"
+        }
+      },
+      "if": {
+        "properties": {
+          "in": {
+            "const": "header"
+          }
+        },
+        "required": [
+          "in"
+        ]
+      },
+      "then": {
+        "properties": {
+          "name": {
+            "not": {
+              "pattern": "^([Aa][Cc][Cc][Ee][Pp][Tt]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Yy][Pp][Ee]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])$"
+            }
+          }
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      },
+      "additionalProperties": false
+    },
+    "request_body_ou_ref": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ref_object"
+        },
+        {
+          "$ref": "#/$defs/request_body"
+        }
+      ]
+    },
+    "request_body": {
+      "type": "object",
+      "required": [
+        "content"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "content": {
+          "$ref": "#/$defs/content_map"
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      },
+      "additionalProperties": false
+    },
+    "responses": {
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^(default|[1-5][0-9]{2}|[1-5]XX)$": {
+          "$ref": "#/$defs/response_ou_ref"
+        }
+      },
+      "additionalProperties": false
+    },
+    "response_ou_ref": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ref_object"
+        },
+        {
+          "$ref": "#/$defs/response"
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "description"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+            "not": {
+              "pattern": "^([Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Yy][Pp][Ee]|[Xx]-.*)$"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/header_ou_ref"
+          }
+        },
+        "content": {
+          "$ref": "#/$defs/content_map"
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      },
+      "additionalProperties": false
+    },
+    "header_ou_ref": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ref_object"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "deprecated": {
+              "type": "boolean"
+            },
+            "schema": {
+              "$ref": "#/$defs/schema_oas31"
+            },
+            "examples": {
+              "type": "object"
+            }
+          },
+          "patternProperties": {
+            "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "content_map": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "$ref": "#/$defs/schema_oas31"
+          },
+          "examples": {
+            "type": "object"
+          },
+          "encoding": {
+            "type": "object"
+          }
+        },
+        "patternProperties": {
+          "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "components": {
+      "type": "object",
+      "properties": {
+        "schemas": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9.\\-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_oas31"
+          }
+        },
+        "responses": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9.\\-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/response_ou_ref"
+          }
+        },
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9.\\-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/parameter_ou_ref"
+          }
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9.\\-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/header_ou_ref"
+          }
+        },
+        "requestBodies": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9.\\-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/request_body_ou_ref"
+          }
+        },
+        "examples": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9.\\-_]+$"
+          }
+        },
+        "securitySchemes": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9.\\-_]+$"
+          }
+        }
+      },
+      "patternProperties": {
+        "^x-(?!oai-|oas-)[a-z0-9-]+$": {}
+      },
+      "additionalProperties": false
+    },
+    "schema_oas31": {
+      "description": "Schema Object JSON Schema 2020-12 / OAS 3.1 sem fósseis de OAS 3.0.",
+      "type": [
+        "object",
+        "boolean"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "nullable"
+            ]
+          },
+          {
+            "required": [
+              "example"
+            ]
+          }
+        ]
+      },
+      "properties": {
+        "exclusiveMinimum": {
+          "type": "number"
+        },
+        "exclusiveMaximum": {
+          "type": "number"
+        },
+        "format": {
+          "type": "string",
+          "not": {
+            "enum": [
+              "binary",
+              "byte"
+            ]
+          }
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_oas31"
+          }
+        },
+        "items": {
+          "$ref": "#/$defs/schema_oas31"
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/schema_oas31"
+        },
+        "allOf": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema_oas31"
+          }
+        },
+        "anyOf": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema_oas31"
+          }
+        },
+        "oneOf": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema_oas31"
+          }
+        },
+        "not": {
+          "$ref": "#/$defs/schema_oas31"
+        },
+        "$defs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_oas31"
           }
         }
       }
@@ -146,14 +841,13 @@
       "additionalProperties": false,
       "required": [
         "codigo",
-        "classe",
         "status_http",
+        "classe",
         "diagnostico",
-        "correcao"
+        "cura"
       ],
       "properties": {
         "codigo": {
-          "description": "Código fixo lido por máquina.",
           "type": "string",
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
         },
@@ -163,13 +857,11 @@
           "minLength": 1
         },
         "status_http": {
-          "description": "Código de status HTTP devolvido (4xx ou 5xx).",
           "type": "integer",
           "minimum": 400,
           "maximum": 599
         },
         "classe": {
-          "description": "O que quem chama deve fazer em seguida: corrigir a chamada, parar ou repetir.",
           "type": "string",
           "enum": [
             "corrigir",
@@ -178,12 +870,10 @@
           ]
         },
         "diagnostico": {
-          "description": "O que causou a recusa ou falha.",
           "type": "string",
           "minLength": 1
         },
-        "correcao": {
-          "description": "O próximo passo para quem chamou.",
+        "cura": {
           "type": "string",
           "minLength": 1
         }

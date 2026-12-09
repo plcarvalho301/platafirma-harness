@@ -1,27 +1,106 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/declaracao/v1.schema.json",
-  "title": "Molde da operação de declaração",
-  "description": "Estende o molde de esquema para declarações (sentido de entrada, quem lê é dono da forma e recusa chave desconhecida). Fixa sentido=entrada, dono_da_forma=quem-le, leitura_do_que_entra=recusa-o-desconhecido, contrapartida.volta vazia e contrapartida.repeticao=repete-sem-efeito-novo, e acrescenta formato, ponteiro, invariantes e excecao_formato.",
+  "title": "Meta-esquema de declaração da PlataFirma (JSON Schema 2020-12)",
+  "description": "Meta-esquema JSON Schema 2020-12 que valida o próprio .schema.json canônico de toda declaração da casa: ativa format-assertion, exige objeto fechado na raiz, exemplo literal e bloco x-pf-declaracao com lugar, formato, credencial, efeito, invariantes e códigos de recusa.",
+  "$vocabulary": {
+    "https://json-schema.org/draft/2020-12/vocab/core": true,
+    "https://json-schema.org/draft/2020-12/vocab/applicator": true,
+    "https://json-schema.org/draft/2020-12/vocab/unevaluated": true,
+    "https://json-schema.org/draft/2020-12/vocab/validation": true,
+    "https://json-schema.org/draft/2020-12/vocab/meta-data": true,
+    "https://json-schema.org/draft/2020-12/vocab/format-assertion": true,
+    "https://json-schema.org/draft/2020-12/vocab/content": false
+  },
   "allOf": [
     {
-      "$ref": "#/$defs/base"
+      "$ref": "https://json-schema.org/draft/2020-12/schema"
     }
   ],
-  "unevaluatedProperties": false,
-  "$defs": {
-    "base": {
-      "description": "Forma aberta de declaração sobre esquema#/$defs/base.",
-      "allOf": [
-        {
-          "$ref": "https://platafirma.interno/esquemas/esquema/v1.schema.json#/$defs/base"
-        }
-      ],
+  "type": "object",
+  "required": [
+    "$schema",
+    "$id",
+    "title",
+    "description",
+    "type",
+    "examples",
+    "x-pf-declaracao"
+  ],
+  "anyOf": [
+    {
       "required": [
-        "formato",
-        "leitura_do_que_entra"
+        "additionalProperties"
       ],
       "properties": {
+        "additionalProperties": {
+          "const": false
+        }
+      }
+    },
+    {
+      "required": [
+        "unevaluatedProperties"
+      ],
+      "properties": {
+        "unevaluatedProperties": {
+          "const": false
+        }
+      }
+    }
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://platafirma.interno/esquemas/declaracao/v1.schema.json"
+    },
+    "$id": {
+      "description": "URI absoluta versionada sem fragmento.",
+      "type": "string",
+      "pattern": "^https://platafirma\\.interno/esquemas/[^#\\s]+\\.schema\\.json$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "type": {
+      "const": "object"
+    },
+    "examples": {
+      "description": "Ao menos um exemplo literal válido do arquivo preenchido (conferido contra o próprio esquema na camada 1).",
+      "type": "array",
+      "minItems": 1
+    },
+    "x-pf-declaracao": {
+      "$ref": "#/$defs/meta_declaracao"
+    }
+  },
+  "$defs": {
+    "meta_declaracao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "versao",
+        "sentido",
+        "dono_da_forma",
+        "leitura_do_que_entra",
+        "lugar",
+        "formato",
+        "credencial",
+        "antes",
+        "muda",
+        "invariantes",
+        "codigos"
+      ],
+      "properties": {
+        "versao": {
+          "description": "Versão semântica do contrato da declaração (MAJOR.MINOR.PATCH).",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        },
         "sentido": {
           "const": "entrada"
         },
@@ -29,23 +108,15 @@
           "const": "quem-le"
         },
         "leitura_do_que_entra": {
-          "description": "Na declaração, quem lê recusa sempre chave desconhecida (referencia:declaracao).",
-          "type": "string",
           "const": "recusa-o-desconhecido"
         },
-        "contrapartida": {
-          "type": "object",
-          "properties": {
-            "volta": {
-              "maxItems": 0
-            },
-            "repeticao": {
-              "const": "repete-sem-efeito-novo"
-            }
-          }
+        "lugar": {
+          "description": "Onde o arquivo preenchido pousa, na forma repositório@caminho.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
         },
         "formato": {
-          "description": "Formato do arquivo preenchido: YAML 1.2.2 sob perfil JSON (padrão), JSON onde já exigido ou outro sob exceção registrada.",
+          "description": "Formato do arquivo preenchido: YAML 1.2.2 sob perfil JSON (padrão), JSON onde já exigido ou outro sob exceção.",
           "type": "string",
           "enum": [
             "yaml",
@@ -53,13 +124,31 @@
             "outro"
           ]
         },
-        "ponteiro": {
-          "description": "JSON Pointer da chave ou bloco ofertado no arquivo preenchido (vazio para a raiz).",
+        "excecao_formato": {
+          "description": "Justificativa obrigatória quando formato é 'outro' (ex.: .ttl).",
           "type": "string",
-          "pattern": "^(?:/[^\\s]*)?$"
+          "minLength": 1
+        },
+        "credencial": {
+          "description": "O que quem preenche precisa ter para alterar o arquivo (ex.: commit aprovado na esteira).",
+          "type": "string",
+          "minLength": 1
+        },
+        "antes": {
+          "description": "Pré-condições conferíveis antes de gravar o arquivo preenchido.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "muda": {
+          "description": "Efeito sobre o leitor quando o arquivo preenchido é carregado ou compilado.",
+          "type": "string",
+          "minLength": 1
         },
         "invariantes": {
-          "description": "Invariantes cobradas pelo leitor além das restrições estruturais do JSON Schema.",
+          "description": "Regras cobradas pelo leitor além do JSON Schema estrutural (chaves duplicadas, integridade cruzada).",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -67,8 +156,64 @@
             "minLength": 1
           }
         },
-        "excecao_formato": {
-          "description": "Justificativa registrada quando formato é outro (fora de yaml/json, ex.: .ttl).",
+        "codigos": {
+          "description": "Tabela fechada de códigos de recusa emitidos pelo leitor ou corretor.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/codigo_recusa"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "formato": {
+            "const": "outro"
+          }
+        },
+        "required": [
+          "formato"
+        ]
+      },
+      "then": {
+        "required": [
+          "excecao_formato"
+        ]
+      }
+    },
+    "codigo_recusa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "classe",
+        "saida",
+        "diagnostico",
+        "cura"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "classe": {
+          "type": "string",
+          "enum": [
+            "corrigir",
+            "parar",
+            "repetir"
+          ]
+        },
+        "saida": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "diagnostico": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cura": {
           "type": "string",
           "minLength": 1
         }
