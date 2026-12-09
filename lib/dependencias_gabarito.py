@@ -100,7 +100,13 @@ def _parse_iso(texto: str) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
-def _http_json(url: str, *, metodo: str = "GET", corpo: Any = None, timeout_s: float = TIMEOUT_HTTP_PADRAO_S) -> Any:
+def _http_json(
+    url: str,
+    *,
+    metodo: str = "GET",
+    corpo: Any = None,
+    timeout_s: float = TIMEOUT_HTTP_PADRAO_S,
+) -> Any:
     dados = json.dumps(corpo).encode("utf-8") if corpo is not None else None
     cab = {"Accept": "application/json", "User-Agent": _USER_AGENT}
     if dados is not None:
@@ -123,9 +129,13 @@ def ler_fichas_dependencia_externa() -> list[dict[str, str]]:
     """Lê todas as fichas `dependencia-externa` pelo leitor único (política 0012)."""
     try:
         leitor = _abrir_cliente_leitor()
-        _fornada, fichas = _ler_classe_pelo_leitor(leitor, _contexto_compilador(), "dependencia-externa")
-    except Exception as exc:  # noqa: BLE001
-        raise ErroGabaritoIndisponivel(f"leitor único indisponível para dependencia-externa: {exc}") from exc
+        _fornada, fichas = _ler_classe_pelo_leitor(
+            leitor, _contexto_compilador(), "dependencia-externa"
+        )
+    except Exception as exc:
+        raise ErroGabaritoIndisponivel(
+            f"leitor único indisponível para dependencia-externa: {exc}"
+        ) from exc
     saida: list[dict[str, str]] = []
     for f in fichas:
         if not isinstance(f, Mapping):
@@ -165,10 +175,10 @@ def _coletar_pypi(nome: str, corte_quarentena: datetime, *, timeout_s: float) ->
         datas = [
             dt
             for a in ativos
-            if (dt := _parse_iso(str(a.get("upload_time_iso_8601") or a.get("upload_time") or ""))) is not None
+            if (dt := _parse_iso(str(a.get("upload_time_iso_8601") or a.get("upload_time") or "")))
+            is not None
         ]
-        pub = min(datas) if datas else None
-        estaveis.append((_chave_versao(str(ver)), str(ver), pub))
+        estaveis.append((_chave_versao(str(ver)), str(ver), min(datas) if datas else None))
     estaveis.sort(key=lambda item: item[0], reverse=True)
     mais_recente = estaveis[0][1] if estaveis else str(info.get("version") or "")
     pub_recente = estaveis[0][2].isoformat() if estaveis and estaveis[0][2] else ""
@@ -210,7 +220,13 @@ def _coletar_npm(nome: str, corte_quarentena: datetime, *, timeout_s: float) -> 
     }
 
 
-def _coletar_host(slug_host: str, versao_alvo: str, corte_quarentena: datetime, *, timeout_s: float) -> dict[str, Any] | None:
+def _coletar_host(
+    slug_host: str,
+    versao_alvo: str,
+    corte_quarentena: datetime,
+    *,
+    timeout_s: float,
+) -> dict[str, Any] | None:
     fonte = _HOST_FONTES.get(slug_host)
     if fonte is None:
         return None
@@ -274,24 +290,26 @@ def _coletar_osv_lote(
         )
         resultados = resp.get("results") if isinstance(resp, Mapping) else []
         for (e, n, v), item in zip(lote, resultados or [], strict=False):
-            ids = [str(x["id"]) for x in ((item or {}).get("vulns") or []) if isinstance(x, Mapping) and x.get("id")]
+            ids = [
+                str(x["id"])
+                for x in ((item or {}).get("vulns") or [])
+                if isinstance(x, Mapping) and x.get("id")
+            ]
             if not ids:
                 continue
             lista: list[dict[str, str]] = []
             for vid in ids:
                 if vid not in detalhes:
-                    det = _http_json(f"{url_base}/v1/vulns/{urllib.parse.quote(vid, safe='')}", timeout_s=timeout_s)
+                    det = _http_json(
+                        f"{url_base}/v1/vulns/{urllib.parse.quote(vid, safe='')}",
+                        timeout_s=timeout_s,
+                    )
                     detalhes[vid] = det if isinstance(det, dict) else {}
-                d = detalhes[vid]
-                if d.get("withdrawn"):
+                det_v = detalhes[vid]
+                if det_v.get("withdrawn"):
                     continue
-                lista.append(
-                    {
-                        "id": vid,
-                        "resumo": str(d.get("summary") or "").strip(),
-                        "gravidade": str((d.get("database_specific") or {}).get("severity") or ""),
-                    }
-                )
+                grav = str((det_v.get("database_specific") or {}).get("severity") or "")
+                lista.append({"id": vid, "resumo": str(det_v.get("summary") or "").strip(), "gravidade": grav})
             if lista:
                 avisos_por_chave[f"{e}:{n}@{v}"] = lista
     return avisos_por_chave
@@ -305,10 +323,7 @@ def _carregar_chaves_locks_casa() -> list[tuple[str, str, str]]:
     registro = os.path.join(paths["harness"], "registro", "venvs.json")
     if not os.path.isfile(registro):
         registro = os.path.join(paths["release"], "harness", "registro", "venvs.json")
-    try:
-        dados = json.loads(Path(registro).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    dados = json.loads(Path(registro).read_text(encoding="utf-8"))
     locks = _coletar_locks_alvos(dados, None, paths["prod_raiz"])
     _, _, todas_linhas = _ler_locks_alvos(locks, "servico:harness:ops")
     return [(p.ecossistema, p.pacote, p.versao) for p in todas_linhas]
@@ -342,9 +357,7 @@ def coletar_gabarito_movel(
     erros: list[dict[str, str]] = []
 
     for f in fichas:
-        chave = f["chave"]
-        nome = f["nome"]
-        origem = f["origem"]
+        chave, nome, origem = f["chave"], f["nome"], f["origem"]
         try:
             if origem == "pypi.org" and nome:
                 entradas[chave] = _coletar_pypi(nome, corte_q, timeout_s=timeout_s)
@@ -399,103 +412,101 @@ def _chave_ficha_do_pacote(ecossistema: str, pacote: str) -> str:
     return f"dependencia-externa:{ecossistema}:{pacote}"
 
 
-def avaliar_gabarito_movel(
+def _apontamentos_pacote_casa(
     *,
-    coletados: Sequence[tuple[str, str, Sequence[Any]]],
-    motor: str,
-    caminho_gabarito: Path | None = None,
-    max_idade_h: float = MAX_IDADE_GABARITO_H_PADRAO,
-    agora: datetime | None = None,
-) -> list[Any]:
-    """Confronta offline (a) locks da casa × fichas Olaria e (b) fichas × gabarito móvel."""
-    from verificador.tipos import Apontamento, VereditoItem
+    rotulo: str,
+    caminho: str,
+    pacote: Any,
+    por_chave: Mapping[str, Mapping[str, str]],
+    deps_gabarito: Mapping[str, Any],
+    avisos_osv: Mapping[str, Any],
+) -> tuple[str, str, Mapping[str, str] | None, list[Any]]:
+    from verificador.tipos import Apontamento
 
-    arq = caminho_gabarito or caminho_gabarito_movel()
-    try:
-        retrato = json.loads(arq.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ErroGabaritoIndisponivel(
-            f"gabarito móvel ausente ou ilegível em {arq}: {exc} — rode `ops despachar pipeline dependencias-coleta`"
-        ) from exc
+    chave_ficha = _chave_ficha_do_pacote(pacote.ecossistema, pacote.pacote)
+    ficha = por_chave.get(chave_ficha)
+    chave_item = f"dependencias:ficha:{rotulo}:{pacote.ecossistema}:{pacote.pacote}@{pacote.versao}"
+    aponts: list[Apontamento] = []
 
-    coletado_em = _parse_iso(str(retrato.get("coletado_em") or ""))
-    ts_agora = (agora or datetime.now(UTC)).astimezone(UTC)
-    if coletado_em is None or (ts_agora - coletado_em) > timedelta(hours=max_idade_h):
-        raise ErroGabaritoIndisponivel(
-            f"gabarito móvel em {arq} está defasado ({retrato.get('coletado_em') or 'sem data'}; máximo {max_idade_h:g}h)"
+    if pacote.direto and ficha is None:
+        aponts.append(
+            Apontamento(
+                item="DP3",
+                alvo=chave_item,
+                lugar=caminho,
+                exigencia=f"dependência direta '{pacote.pacote}' sem ficha '{chave_ficha}' na Olaria",
+                severidade="bloqueante",
+                cura=f"crie a ficha '{chave_ficha}' na Olaria com versao-alvo declarada",
+            )
+        )
+    elif ficha is not None and ficha["versao_alvo"] and not _versao_casa_bate_alvo(pacote.versao, ficha["versao_alvo"]):
+        aponts.append(
+            Apontamento(
+                item="DP4",
+                alvo=chave_item,
+                lugar=caminho,
+                exigencia=(
+                    f"versão travada '{pacote.versao}' diverge da versao-alvo "
+                    f"'{ficha['versao_alvo']}' em {chave_ficha}"
+                ),
+                severidade="bloqueante",
+                cura=f"alinhe o lock de {rotulo} para {ficha['versao_alvo']} ou atualize {chave_ficha}",
+            )
         )
 
-    fichas = ler_fichas_dependencia_externa()
-    por_chave = {f["chave"]: f for f in fichas}
-    deps_gabarito = retrato.get("dependencias") if isinstance(retrato.get("dependencias"), Mapping) else {}
-    avisos_osv = retrato.get("avisos_osv") if isinstance(retrato.get("avisos_osv"), Mapping) else {}
+    info_gab = deps_gabarito.get(chave_ficha)
+    yanked = info_gab.get("yanked_versoes") if isinstance(info_gab, Mapping) else ()
+    if pacote.versao in (yanked or ()):
+        aponts.append(
+            Apontamento(
+                item="DP6",
+                alvo=chave_item,
+                lugar=caminho,
+                exigencia=f"versão '{pacote.versao}' de '{pacote.pacote}' foi recolhida (yanked) na origem",
+                severidade="bloqueante",
+                cura=f"atualize '{pacote.pacote}' para versão estável ativa no lock de {rotulo}",
+            )
+        )
+
+    chave_osv = f"{pacote.ecossistema}:{pacote.pacote}@{pacote.versao}"
+    for av in avisos_osv.get(chave_osv) or ():
+        if not isinstance(av, Mapping):
+            continue
+        sev = f" ({av.get('gravidade')})" if av.get("gravidade") else ""
+        aponts.append(
+            Apontamento(
+                item="DP2",
+                alvo=chave_item,
+                lugar=caminho,
+                exigencia=f"aviso OSV {av.get('id')}{sev}: {av.get('resumo') or 'sem resumo'}",
+                severidade="bloqueante",
+                cura=f"atualize '{pacote.pacote}' no lock de {rotulo} para versão sem aviso OSV",
+            )
+        )
+    return chave_item, chave_ficha, ficha, aponts
+
+
+def _avaliar_locks_contra_fichas(
+    *,
+    coletados: Sequence[tuple[str, str, Sequence[Any]]],
+    por_chave: Mapping[str, Mapping[str, str]],
+    deps_gabarito: Mapping[str, Any],
+    avisos_osv: Mapping[str, Any],
+    motor: str,
+) -> list[Any]:
+    from verificador.tipos import VereditoItem
 
     itens: list[VereditoItem] = []
-
-    # (a) Casa ≠ Ficha (+ yanked e OSV do gabarito móvel nos pacotes em uso)
     for rotulo, caminho, pacotes in coletados:
         for p in sorted(pacotes, key=lambda x: (x.pacote.lower(), x.versao)):
-            chave_ficha = _chave_ficha_do_pacote(p.ecossistema, p.pacote)
-            ficha = por_chave.get(chave_ficha)
-            chave_item = f"dependencias:ficha:{rotulo}:{p.ecossistema}:{p.pacote}@{p.versao}"
-            aponts: list[Apontamento] = []
-
-            if p.direto and ficha is None:
-                aponts.append(
-                    Apontamento(
-                        item="DP3",
-                        alvo=chave_item,
-                        lugar=caminho,
-                        exigencia=f"dependência direta '{p.pacote}' sem ficha '{chave_ficha}' na Olaria",
-                        severidade="bloqueante",
-                        cura=f"crie a ficha '{chave_ficha}' na Olaria com versao-alvo declarada",
-                    )
-                )
-            elif ficha is not None and ficha["versao_alvo"]:
-                if not _versao_casa_bate_alvo(p.versao, ficha["versao_alvo"]):
-                    aponts.append(
-                        Apontamento(
-                            item="DP4",
-                            alvo=chave_item,
-                            lugar=caminho,
-                            exigencia=(
-                                f"versão travada '{p.versao}' diverge da versao-alvo "
-                                f"'{ficha['versao_alvo']}' em {chave_ficha}"
-                            ),
-                            severidade="bloqueante",
-                            cura=f"alinhe o lock de {rotulo} para {ficha['versao_alvo']} ou atualize {chave_ficha}",
-                        )
-                    )
-
-            info_gab = deps_gabarito.get(chave_ficha) if isinstance(deps_gabarito.get(chave_ficha), Mapping) else {}
-            if p.versao in (info_gab.get("yanked_versoes") or ()):
-                aponts.append(
-                    Apontamento(
-                        item="DP6",
-                        alvo=chave_item,
-                        lugar=caminho,
-                        exigencia=f"versão '{p.versao}' de '{p.pacote}' foi recolhida (yanked) na origem",
-                        severidade="bloqueante",
-                        cura=f"atualize '{p.pacote}' para versão estável ativa no lock de {rotulo}",
-                    )
-                )
-
-            chave_osv = f"{p.ecossistema}:{p.pacote}@{p.versao}"
-            for av in avisos_osv.get(chave_osv) or ():
-                if not isinstance(av, Mapping):
-                    continue
-                sev = f" ({av.get('gravidade')})" if av.get("gravidade") else ""
-                aponts.append(
-                    Apontamento(
-                        item="DP2",
-                        alvo=chave_item,
-                        lugar=caminho,
-                        exigencia=f"aviso OSV {av.get('id')}{sev}: {av.get('resumo') or 'sem resumo'}",
-                        severidade="bloqueante",
-                        cura=f"atualize '{p.pacote}' no lock de {rotulo} para versão sem aviso OSV",
-                    )
-                )
-
+            chave_item, chave_ficha, ficha, aponts = _apontamentos_pacote_casa(
+                rotulo=rotulo,
+                caminho=caminho,
+                pacote=p,
+                por_chave=por_chave,
+                deps_gabarito=deps_gabarito,
+                avisos_osv=avisos_osv,
+            )
             if aponts:
                 itens.append(
                     VereditoItem(
@@ -508,8 +519,20 @@ def avaliar_gabarito_movel(
                         declarado={"ficha": chave_ficha, "versao_alvo": ficha["versao_alvo"] if ficha else None},
                     )
                 )
+    return itens
 
-    # (b) Ficha ≠ Gabarito móvel
+
+def _avaliar_fichas_contra_gabarito(
+    *,
+    fichas: Sequence[Mapping[str, str]],
+    deps_gabarito: Mapping[str, Any],
+    coletado_em: str,
+    arq: Path,
+    motor: str,
+) -> list[Any]:
+    from verificador.tipos import Apontamento, VereditoItem
+
+    itens: list[VereditoItem] = []
     for f in fichas:
         chave = f["chave"]
         alvo_v = f["versao_alvo"]
@@ -551,12 +574,58 @@ def avaliar_gabarito_movel(
                 constatacao="divergente" if aponts_gab else "conforme",
                 apontamentos=tuple(aponts_gab),
                 motor=motor,
-                servido={"mais_recente_fora_quarentena": ref_ver, "coletado_em": retrato.get("coletado_em")},
+                servido={"mais_recente_fora_quarentena": ref_ver, "coletado_em": coletado_em},
                 declarado={"ficha": chave, "versao_alvo": alvo_v},
             )
         )
-
     return itens
+
+
+def avaliar_gabarito_movel(
+    *,
+    coletados: Sequence[tuple[str, str, Sequence[Any]]],
+    motor: str,
+    caminho_gabarito: Path | None = None,
+    max_idade_h: float = MAX_IDADE_GABARITO_H_PADRAO,
+    agora: datetime | None = None,
+) -> list[Any]:
+    """Confronta offline (a) locks da casa × fichas Olaria e (b) fichas × gabarito móvel."""
+    arq = caminho_gabarito or caminho_gabarito_movel()
+    try:
+        retrato = json.loads(arq.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ErroGabaritoIndisponivel(
+            f"gabarito móvel ausente ou ilegível em {arq}: {exc} — rode `ops despachar pipeline dependencias-coleta`"
+        ) from exc
+
+    coletado_str = str(retrato.get("coletado_em") or "")
+    coletado_em = _parse_iso(coletado_str)
+    ts_agora = (agora or datetime.now(UTC)).astimezone(UTC)
+    if coletado_em is None or (ts_agora - coletado_em) > timedelta(hours=max_idade_h):
+        raise ErroGabaritoIndisponivel(
+            f"gabarito móvel em {arq} está defasado ({coletado_str or 'sem data'}; máximo {max_idade_h:g}h)"
+        )
+
+    fichas = ler_fichas_dependencia_externa()
+    por_chave = {f["chave"]: f for f in fichas}
+    deps_gabarito = retrato.get("dependencias") if isinstance(retrato.get("dependencias"), Mapping) else {}
+    avisos_osv = retrato.get("avisos_osv") if isinstance(retrato.get("avisos_osv"), Mapping) else {}
+
+    itens_casa = _avaliar_locks_contra_fichas(
+        coletados=coletados,
+        por_chave=por_chave,
+        deps_gabarito=deps_gabarito,
+        avisos_osv=avisos_osv,
+        motor=motor,
+    )
+    itens_gab = _avaliar_fichas_contra_gabarito(
+        fichas=fichas,
+        deps_gabarito=deps_gabarito,
+        coletado_em=coletado_str,
+        arq=arq,
+        motor=motor,
+    )
+    return [*itens_casa, *itens_gab]
 
 
 def executar_coleta_cli(params: Mapping[str, Any], *, como_json: bool = False) -> int:
@@ -567,7 +636,7 @@ def executar_coleta_cli(params: Mapping[str, Any], *, como_json: bool = False) -
     try:
         retrato = coletar_gabarito_movel(destino=destino, quarentena_dias=quarentena)
     except ErroGabaritoIndisponivel as exc:
-        print(f"dependencias-coleta: erro: {exc}", file=sys.stderr)
+        sys.stderr.write(f"dependencias-coleta: erro: {exc}\n")
         return 3
     resumo = {
         "destino": str(destino),
@@ -578,10 +647,10 @@ def executar_coleta_cli(params: Mapping[str, Any], *, como_json: bool = False) -
         "total_erros": len(retrato["erros"]),
     }
     if como_json:
-        print(json.dumps(resumo, ensure_ascii=False))
+        sys.stdout.write(json.dumps(resumo, ensure_ascii=False) + "\n")
     else:
-        print(
+        sys.stdout.write(
             f"dependencias-coleta: {resumo['total_coletadas']}/{resumo['total_fichas']} fichas coletadas, "
-            f"{resumo['total_avisos_osv']} aviso(s) OSV, {resumo['total_erros']} erro(s) -> {destino}"
+            f"{resumo['total_avisos_osv']} aviso(s) OSV, {resumo['total_erros']} erro(s) -> {destino}\n"
         )
     return 0

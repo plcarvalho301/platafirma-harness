@@ -1493,7 +1493,6 @@ def _aguardar_porta_dev_saudavel(
     *,
     familia: str,
     prazo_s: float,
-    token_jwt: str | None = None,
 ) -> None:
     limite = time.monotonic() + prazo_s
     passo = 0.15
@@ -1509,17 +1508,6 @@ def _aguardar_porta_dev_saudavel(
         try:
             status_http, _ = _consultar_health_unix(sock_path)
             if status_http == HTTP_OK:
-                if token_jwt is not None:
-                    try:
-                        ensaiar_mcp_porta_dev(
-                            sock_path,
-                            log_arq,
-                            token_jwt,
-                            familia=familia,
-                            mascarar=mascarar_segredos,
-                        )
-                    except ValueError as exc:
-                        raise ErroImplantacaoDev("mcp-ensaio-falhou", str(exc), SAIDA_NAO) from exc
                 return
         except OSError as exc:
             if exc.errno not in {errno.ENOENT, errno.ECONNREFUSED, errno.EAGAIN}:
@@ -1619,8 +1607,18 @@ def subir_host_dev(ctx: ContextoHostDev) -> int:
                 log_arq,
                 familia=familia,
                 prazo_s=prazo_efetivo,
-                token_jwt=token_jwt,
             )
+            if token_jwt is not None:
+                try:
+                    ensaiar_mcp_porta_dev(
+                        sock_path,
+                        log_arq,
+                        token_jwt,
+                        familia=familia,
+                        mascarar=mascarar_segredos,
+                    )
+                except ValueError as exc:
+                    raise ErroImplantacaoDev("mcp-ensaio-falhou", str(exc), SAIDA_NAO) from exc
         except Exception:
             if not ctx.manter:
                 derrubar_host_dev(familia, pontos_dir=ctx.pontos_dir)
