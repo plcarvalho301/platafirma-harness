@@ -139,16 +139,18 @@ def _associar_conteineres(chaves: list[str], refs: dict[str, list[str]]) -> list
 
 
 MIN_SHA_TAG_LEN = 7
+_RE_SHA_HEX = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_NAO_FAMILIAS_RAIZ = frozenset({"current", "venv", "terceiros", "projecoes", "ferramentas"})
 
 
-def _shas_release() -> dict[str, str]:
-    """Retorna {sha: 'current'} para todas as famílias em PF_RELEASE_RAIZ."""
+def _shas_por_familia() -> dict[str, str]:
+    """Retorna {familia: sha_current} para todas as famílias em PF_RELEASE_RAIZ."""
     raiz = Path(os.environ.get("PF_RELEASE_RAIZ", "/opt/platafirma"))
     if not raiz.is_dir():
         return {}
-    shas: dict[str, str] = {}
+    por_familia: dict[str, str] = {}
     try:
-        familias = sorted(p for p in raiz.iterdir() if p.is_dir() and p.name not in ("current", "venv", "terceiros"))
+        familias = sorted(p for p in raiz.iterdir() if p.is_dir() and p.name not in _NAO_FAMILIAS_RAIZ)
     except OSError:
         return {}
     for fam in familias:
@@ -160,8 +162,58 @@ def _shas_release() -> dict[str, str]:
         except OSError:
             continue
         if sha and sha != "current":
-            shas.setdefault(sha, "current")
-    return shas
+            por_familia[fam.name] = sha
+    return por_familia
+
+
+def _shas_release() -> dict[str, str]:
+    """Retorna {sha: 'current'} para todas as famílias em PF_RELEASE_RAIZ."""
+    return {sha: "current" for sha in _shas_por_familia().values()}
+
+
+def _ultimo_sha_anterior_historico(historico: Path, sha_atual: str) -> str | None:
+    """Retorna o último sha anterior válido distinto de `sha_atual` em `var/release/<fam>/historico`."""
+    try:
+        linhas = historico.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for linha in reversed(linhas):
+        partes = linha.split()
+        if len(partes) < 3:
+            continue
+        ant, novo = partes[1].strip(), partes[2].strip()
+        if not _RE_SHA_HEX.fullmatch(ant):
+            continue
+        if ant == novo:
+            continue
+        if sha_atual and (ant == sha_atual or sha_atual.startswith(ant) or ant.startswith(sha_atual)):
+            continue
+        return ant
+    return None
+
+
+def _shas_anteriores_release(
+    instancia: Path | None = None,
+    shas_por_familia: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Retorna {sha: 'anterior'} para a revisão anterior de cada família (rollback sem rebuild)."""
+    pontos = (instancia or _instancia()) / "var" / "release"
+    if not pontos.is_dir():
+        return {}
+    anteriores: dict[str, str] = {}
+    try:
+        fams = sorted(p for p in pontos.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except OSError:
+        return {}
+    por_fam = shas_por_familia or {}
+    for fam_dir in fams:
+        hist = fam_dir / "historico"
+        if not hist.is_file():
+            continue
+        ant = _ultimo_sha_anterior_historico(hist, por_fam.get(fam_dir.name, ""))
+        if ant:
+            anteriores.setdefault(ant, "anterior")
+    return anteriores
 
 
 def _importar_front_lint():
@@ -368,7 +420,10 @@ def _coletar(instancia: Path | None = None) -> tuple[list[dict], list[dict]]:
     refs = _refs_conteineres()
     refs_promo, shas_promo, familias_seguras = _protecoes_em_promocao(instancia)
     protegidas = {**_imagens_sob_demanda_protegidas(), **_imagens_biblioteca_protegidas(), **refs_promo}
-    shas = {**shas_promo, **_shas_release()}
+    shas_fam = _shas_por_familia()
+    shas_current = {sha: "current" for sha in shas_fam.values()}
+    shas_anteriores = _shas_anteriores_release(instancia, shas_fam)
+    shas = {**shas_anteriores, **shas_promo, **shas_current}
     proc = _roda("docker", "images", "--digests", "--no-trunc", "--format", "{{json .}}")
     imagens_raw: list[dict] = []
     ids_em_uso: set[str] = set()
