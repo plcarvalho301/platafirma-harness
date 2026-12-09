@@ -5,9 +5,9 @@ operacoes:
   - nome: abrir
     ato_catalogo: escrever
     escrita: true
-    resumo: cria a bancada e o ramo do card a partir de origin/main (ou abre a área da casa)
+    resumo: cria a bancada e o ramo do item de trabalho (card ou item da lousa, sem exigir story) a partir de origin/main (ou abre a área da casa)
     uso:
-      - "dev abrir bancada <repositorio> [<card>] [--teste] [--pedido <id>] [--json]"
+      - "dev abrir bancada <repositorio> [<item>] [--teste] [--pedido <id>] [--json]"
     flags:
       - flag: "--teste"
         resumo: abre branch dedicada de criação de testes (exige liberação do dono e card de teste aprovado)
@@ -22,8 +22,8 @@ operacoes:
     escrita: false
     resumo: lê o sha da ponta do ramo, lê arquivo ou busca termo na bancada ou revisão do repositório
     uso:
-      - "dev ler bancada <repositorio> [<card>] [<caminho>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
-      - "dev ler bancada <repositorio> [<card>] [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
+      - "dev ler bancada <repositorio> [<item>] [<caminho>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
+      - "dev ler bancada <repositorio> [<item>] [<caminho>] --termo <padrao> [--literal] [--ignore-case] [--json]"
       - "dev ler repositorio:<repositorio> <caminho> [--versao <rev>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--numerar] [--json]"
       - "dev ler repositorio:<repositorio> [<caminho>] --termo <padrao> [--versao <rev>] [--literal] [--ignore-case] [--json]"
     flags:
@@ -57,7 +57,7 @@ operacoes:
     escrita: false
     resumo: lista bancadas abertas, arquivos da bancada ou webhooks dos repositórios
     uso:
-      - "dev listar [bancada [<repositorio> [<card> [<caminho>]]]] [--json]"
+      - "dev listar [bancada [<repositorio> [<item> [<caminho>]]]] [--json]"
       - "dev listar webhook [--termo <padrao>] [--json]"
       - "dev listar repositorio:<repositorio> webhook [--termo <padrao>] [--json]"
     flags:
@@ -72,7 +72,7 @@ operacoes:
     escrita: false
     resumo: resume as bancadas abertas da cadeira, as de um repositório ou a pedida, com distância até origin/main e estado da mudança
     uso:
-      - "dev estado bancada [<repositorio> [<card>]] [--json]"
+      - "dev estado bancada [<repositorio> [<item>]] [--json]"
     flags:
       - flag: "--json"
         resumo: emite o estado da bancada em JSON
@@ -83,7 +83,7 @@ operacoes:
     escrita: false
     resumo: lista commits recentes da bancada ou de um caminho
     uso:
-      - "dev historico bancada <repositorio> [<card>] [<caminho>] [--n <N>] [--json]"
+      - "dev historico bancada <repositorio> [<item>] [<caminho>] [--n <N>] [--json]"
     flags:
       - flag: "--n <N>"
         resumo: limita a quantidade de commits exibidos
@@ -96,7 +96,7 @@ operacoes:
     escrita: false
     resumo: exibe a diferença acumulada desde o ponto em que o ramo saiu da main, ou só o índice com --staged
     uso:
-      - "dev diff bancada <repositorio> [<card>] [<caminho>] [--staged] [--json]"
+      - "dev diff bancada <repositorio> [<item>] [<caminho>] [--staged] [--json]"
     flags:
       - flag: "--staged"
         resumo: mostra apenas alterações no índice
@@ -109,7 +109,7 @@ operacoes:
     escrita: true
     resumo: grava arquivo na bancada lendo o conteúdo exclusivamente da entrada padrão
     uso:
-      - "dev gravar bancada <repositorio> [<card>] <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
+      - "dev gravar bancada <repositorio> [<item>] <caminho> [<versao>] [--formato <f>] [--pedido <id>] [--json]"
     flags:
       - flag: "--formato <f>"
         resumo: formato da entrada (inteiro, trecho ou patch)
@@ -124,7 +124,7 @@ operacoes:
     escrita: true
     resumo: remove arquivo da árvore de trabalho da bancada
     uso:
-      - "dev retirar bancada <repositorio> [<card>] <caminho> [--pedido <id>] [--json]"
+      - "dev retirar bancada <repositorio> [<item>] <caminho> [--pedido <id>] [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -137,7 +137,7 @@ operacoes:
     escrita: true
     resumo: restaura arquivo da bancada a partir do HEAD
     uso:
-      - "dev restaurar bancada <repositorio> [<card>] <caminho> [--pedido <id>] [--json]"
+      - "dev restaurar bancada <repositorio> [<item>] <caminho> [--pedido <id>] [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -150,7 +150,7 @@ operacoes:
     escrita: true
     resumo: fecha commit com os arquivos da sessão ou listados, lendo a mensagem da entrada padrão
     uso:
-      - "dev commitar bancada <repositorio> [<card>] [<caminho>...] [--pedido <id>] [--json]"
+      - "dev commitar bancada <repositorio> [<item>] [<caminho>...] [--pedido <id>] [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -163,7 +163,7 @@ operacoes:
     escrita: true
     resumo: refaz os commits da bancada sobre origin/main e retoma após conflitos resolvidos
     uso:
-      - "dev sincronizar bancada <repositorio> <card> [--pedido <id>] [--json]"
+      - "dev sincronizar bancada <repositorio> <item> [--pedido <id>] [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -176,7 +176,7 @@ operacoes:
     escrita: true
     resumo: confirma que a main no forge coincide com a base do candidato e grava julgada
     uso:
-      - "dev base bancada <repositorio> <card> [--pedido <id>] [--json]"
+      - "dev base bancada <repositorio> <item> [--pedido <id>] [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -189,7 +189,7 @@ operacoes:
     escrita: true
     resumo: avança a main em fast-forward e limpa a bancada
     uso:
-      - "dev mesclar bancada <repositorio> <card> [--pedido <id>] [--json]"
+      - "dev mesclar bancada <repositorio> <item> [--pedido <id>] [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -202,7 +202,7 @@ operacoes:
     escrita: true
     resumo: publica ramo da bancada em avanço direto no forge ou publica platafirma-casa em main
     uso:
-      - "dev empurrar bancada <repositorio> [<card>] [<ramo>] [--json]"
+      - "dev empurrar bancada <repositorio> [<item>] [<ramo>] [--json]"
       - "dev empurrar repositorio:<repositorio> [<ramo>] [--json]"
     flags:
       - flag: "--json"
@@ -214,7 +214,7 @@ operacoes:
     escrita: true
     resumo: traz em avanço direto commits publicados no ramo remoto da bancada
     uso:
-      - "dev atualizar bancada <repositorio> [<card>] [--json]"
+      - "dev atualizar bancada <repositorio> [<item>] [--json]"
     flags:
       - flag: "--json"
         resumo: emite o sha atualizado em JSON
@@ -225,7 +225,7 @@ operacoes:
     escrita: true
     resumo: guarda sobras em ramo de resgate no forge, grava descartada e remove a bancada
     uso:
-      - "dev descartar bancada <repositorio> <card> [--pedido <id>] [--json]"
+      - "dev descartar bancada <repositorio> <item> [--pedido <id>] [--json]"
     flags:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para repetição segura
@@ -238,7 +238,7 @@ operacoes:
     escrita: true
     resumo: copia arquivo de outro repositório numa revisão para a bancada
     uso:
-      - "dev trazer bancada <repositorio> [<card>] <origem> <revisao> <caminho> [<destino>] [--json]"
+      - "dev trazer bancada <repositorio> [<item>] <origem> <revisao> <caminho> [<destino>] [--json]"
     flags:
       - flag: "--json"
         resumo: emite o sha gravado em JSON
@@ -249,8 +249,8 @@ operacoes:
     escrita: true
     resumo: confere ou regrava trava de dependências de projeto ou receita analítica na bancada
     uso:
-      - "dev travar bancada <repositorio> <card> <projeto> [--conferir | --atualizar <pacote> | --atualizar-tudo] [--json]"
-      - "dev travar bancada platafirma-conhecimento <card> analise/<receita> [--conferir] [--json]"
+      - "dev travar bancada <repositorio> <item> <projeto> [--conferir | --atualizar <pacote> | --atualizar-tudo] [--json]"
+      - "dev travar bancada platafirma-conhecimento <item> analise/<receita> [--conferir] [--json]"
     flags:
       - flag: "--conferir"
         resumo: confere se a trava bate com o manifesto sem alterar arquivos
@@ -324,7 +324,7 @@ codigos:
   - codigo: bancada-inexistente
     classe_saida: engano
     regra: "interface-de-verbo:dev#codigos-de-saida"
-    diagnostico: "A bancada de {repositorio} para o card {card} não está aberta."
+    diagnostico: "A bancada de {repositorio} para o item {card} não está aberta."
     cura: "Abra a bancada antes de operar sobre ela."
     proximo: "dev abrir bancada {repositorio} {card}"
   - codigo: repositorio-inexistente
@@ -379,15 +379,15 @@ codigos:
   - codigo: bancada-ambigua
     classe_saida: erro
     regra: "interface-de-verbo:dev#codigos-de-saida"
-    diagnostico: "Há mais de uma bancada aberta para o card {card}."
+    diagnostico: "Há mais de uma bancada aberta para o item {card}."
     cura: "Repita o comando informando a chave completa da bancada desejada."
     proximo: "dev listar"
   - codigo: card-ausente
     classe_saida: erro
     regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
-    diagnostico: "O repositório de código {repositorio} exige a chave do card."
-    cura: "Informe a chave do card ao lado do repositório."
-    proximo: "dev abrir bancada {repositorio} {card}"
+    diagnostico: "O repositório de código {repositorio} pede a chave do item de trabalho: o número do card ou a chave do item da lousa."
+    cura: "Informe a chave ao lado do repositório. Item da lousa serve, sem story (ex.: turno:<id>)."
+    proximo: "dev abrir bancada {repositorio} <item>"
   - codigo: repositorio-sem-ficha
     classe_saida: erro
     regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
@@ -404,7 +404,7 @@ codigos:
   - codigo: arvore-suja
     classe_saida: erro
     regra: "interface-de-verbo:dev#o-que-trava-o-contrato"
-    diagnostico: "A bancada de {repositorio} para o card {card} tem alterações sem commit."
+    diagnostico: "A bancada de {repositorio} para o item {card} tem alterações sem commit."
     cura: "Commite ou descarte as alterações antes de repetir."
     proximo: "dev commitar bancada {repositorio} {card}"
   - codigo: main-andou
@@ -540,8 +540,8 @@ codigos:
   - codigo: teste-proibido-em-story
     classe_saida: bloqueio
     regra: "interface-de-verbo:dev#codigos-de-saida"
-    diagnostico: "Alteração de teste ou portão bloqueada em branch de story."
-    cura: "Remova as alterações de teste ou portão da branch de story."
+    diagnostico: "Alteração de teste ou portão bloqueada em ramo de código."
+    cura: "Remova as alterações de teste ou portão do ramo de código."
     proximo: ""
   - codigo: testes-suspensos
     classe_saida: bloqueio
@@ -570,7 +570,7 @@ codigos:
   - codigo: modo-bancada-divergente
     classe_saida: bloqueio
     regra: "interface-de-verbo:dev#codigos-de-saida"
-    diagnostico: "A bancada já está aberta em outro modo (story ou teste)."
+    diagnostico: "A bancada já está aberta em outro modo (código ou teste)."
     cura: "Feche ou descarte a bancada aberta antes de trocar de modo."
     proximo: ""
   - codigo: ramo-destino-divergente

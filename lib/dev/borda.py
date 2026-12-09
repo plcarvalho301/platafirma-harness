@@ -352,9 +352,9 @@ def _extrair_bancada(
                 DetalheErro(
                     onde=f"dev {ato}",
                     recebido=repositorio,
-                    regra=f"Em repositório de código, '{ato}' exige a chave do card.",
-                    cura=f"Informe o card após '{repositorio}'.",
-                    proximo=f"dev {ato} bancada {repositorio} <card>",
+                    regra=f"Em repositório de código, '{ato}' pede a chave do item de trabalho: o número do card ou a chave do item da lousa.",
+                    cura=f"Informe a chave após '{repositorio}'. Item da lousa serve, sem story (ex.: turno:<id>).",
+                    proximo=f"dev {ato} bancada {repositorio} <item>",
                 ),
             )
         return repositorio, None, []

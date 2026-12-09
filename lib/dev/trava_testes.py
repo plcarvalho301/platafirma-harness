@@ -1,8 +1,8 @@
 # componente: componente:verbo-repo
-"""Trava de testes no verbo `dev`: separa branches de story de branches de teste.
+"""Trava de testes no verbo `dev`: separa ramos de código (`fabrica/*`) de ramos de teste.
 
 Regras impostas:
-- Em branch de story (`fabrica/*`) e no regime direto (`platafirma-casa`), é proibido
+- Em ramo de código (`fabrica/*`, aberto por card ou por item da lousa) e no regime direto (`platafirma-casa`), é proibido
   criar, alterar, remover, renomear ou copiar arquivos de teste, listas de portão e configs
   dedicadas de runner em qualquer ato de escrita do verbo `dev`.
 - Abertura e uso de branch de teste (`teste/<card>` via `dev abrir --teste`) exigem:
@@ -12,7 +12,7 @@ Regras impostas:
       `root` e sem escrita para grupo/outros, apontando o card de teste e a story pronta;
   (3) no rastreador, o card de teste como story (`nivel=2`) em `em-execucao` dedicado a
       teste, e a story de código vinculada no selo como story (`nivel=2`) em `entregue`;
-  (4) exclusão mútua com bancadas de story (`fabrica/*`).
+  (4) exclusão mútua com bancadas de código (`fabrica/*`).
 """
 from __future__ import annotations
 
@@ -409,7 +409,7 @@ def validar_abertura_modo(
             DetalheErro(
                 onde="dev abrir",
                 recebido=f"{ramo_existente} (modo_teste={modo_teste})",
-                regra="A bancada já está aberta em outro modo (story vs teste) e não pode ser reaberta com flag divergente.",
+                regra="A bancada já está aberta em outro modo (código ou teste) e não pode ser reaberta com flag divergente.",
                 cura="Feche ou descarte a bancada existente antes de trocar de modo.",
                 proximo="dev estado bancada",
             ),
@@ -424,8 +424,8 @@ def validar_abertura_modo(
                 DetalheErro(
                     onde="dev abrir",
                     recebido=", ".join(stories[:5]),
-                    regra="Não é permitido abrir branch de teste enquanto houver bancada de story aberta para a cadeira.",
-                    cura="Mescle ou descarte as bancadas de story abertas antes de abrir branch de teste.",
+                    regra="Não é permitido abrir ramo de teste enquanto houver bancada de código aberta para a cadeira.",
+                    cura="Mescle ou descarte as bancadas de código abertas antes de abrir ramo de teste.",
                     proximo="dev estado bancada",
                 ),
             )
@@ -444,8 +444,8 @@ def validar_abertura_modo(
             DetalheErro(
                 onde="dev abrir",
                 recebido=", ".join(testes[:5]),
-                regra="Não é permitido abrir branch de story enquanto houver bancada de teste aberta para a cadeira.",
-                cura="Mescle ou descarte a bancada de teste aberta antes de abrir story.",
+                regra="Não é permitido abrir ramo de código enquanto houver bancada de teste aberta para a cadeira.",
+                cura="Mescle ou descarte a bancada de teste aberta antes de abrir a bancada de código.",
                 proximo="dev estado bancada",
             ),
         )
@@ -462,7 +462,7 @@ def validar_escrita_caminho(
     tarefas_base: str | None = None,
     exigir_root: bool = True,
 ) -> None:
-    """Impede mutar teste em branch de story/main e impede mutar código de produção em branch de teste."""
+    """Impede mutar teste em ramo de código ou na main e impede mutar código de produção em branch de teste."""
     eh_teste = eh_caminho_de_teste(caminho)
     if eh_ramo_teste(ramo):
         if testes_suspensos(arquivo_liberacao=arquivo_liberacao, exigir_root=exigir_root):
@@ -492,7 +492,7 @@ def validar_escrita_caminho(
                     onde=f"dev {ato}",
                     recebido=caminho,
                     regra="Branch de teste (teste/*) só pode alterar arquivos de teste, listas de portão e configs de runner.",
-                    cura="Mantenha mudanças de código de produção numa branch de story (fabrica/*).",
+                    cura="Mantenha mudanças de código de produção num ramo de código (fabrica/*).",
                     proximo="dev estado bancada",
                 ),
             )
@@ -506,7 +506,7 @@ def validar_escrita_caminho(
                 onde=f"dev {ato}",
                 recebido=caminho,
                 regra="É proibido criar, alterar ou remover arquivos de teste, listas de portão e configs de runner fora de branch de teste aprovada.",
-                cura="Remova qualquer alteração em testes/portão desta branch de story.",
+                cura="Remova qualquer alteração em testes/portão deste ramo de código.",
                 proximo="dev estado bancada",
             ),
         )
@@ -568,7 +568,7 @@ def validar_mudancas_ramo(
                 onde=f"dev {ato}",
                 recebido=", ".join(proibidos[:5]),
                 regra="É proibido criar, alterar, remover ou renomear arquivos de teste, listas de portão ou configs de runner fora de branch de teste aprovada.",
-                cura="Remova os arquivos de teste desta branch de story antes de prosseguir.",
+                cura="Remova os arquivos de teste deste ramo de código antes de prosseguir.",
                 proximo="dev estado bancada",
             ),
         )
