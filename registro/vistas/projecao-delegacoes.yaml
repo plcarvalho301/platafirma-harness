@@ -1,0 +1,63 @@
+nome: projecao-delegacoes
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/delegacoes/ (Política 0012) com arquivos YAML por delegação derivados de delegacao, perfil, cadeirinha, modelo e instrucao.
+lugar: "projecoes/current/delegacoes/"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/delegacoes.py"
+  - "platafirma-harness@registro/esquemas/delegacao.schema.json"
+leitor:
+  - "porta-delegacao"
+  - "verbo:agente"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/delegacoes/<delegacao>.yaml."
+exemplo: "ops listar delegacao"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/delegacoes/ (sem escrita).
+  antes:
+    - Validar contra registro/esquemas/delegacao.schema.json e conferir procedencia.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem e digest da compilação da delegação.
+      pode_faltar: false
+    - nome: delegacao
+      tipo: object
+      significado: Manifesto compilado da delegação (perfil, cadeirinha, modelo, instrução e limites) conforme delegacao.schema.json.
+      esquema: "platafirma-harness@registro/esquemas/delegacao.schema.json"
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou arquivo fora de delegacao.schema.json.
+    correcao: Recompilar e promover a projeção de delegações antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/delegacoes/.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Diretório da projeção indisponível no host.
+    correcao: Repetir após a promoção da projeção.

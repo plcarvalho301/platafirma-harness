@@ -1,0 +1,113 @@
+nome: tesauro-ler-mudancas
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: funcao-sql
+resumo: Função SQL tabular tesauro.ler_mudancas no banco acervo retornando o fluxo incremental de mudanças do tesauro a partir de uma versão.
+lugar: "banco:acervo / tesauro.ler_mudancas"
+forma_canonica:
+  - "platafirma-harness@bin/_acervo/tesauro_ddl/004_vistas_leitura.sql"
+leitor:
+  - "verbo:acervo"
+vigencia_e_retrato:
+  filtro_vigencia: Eventos publicados com versao_publicacao > desde_versao; rascunhos incluídos apenas com incluir_rascunho = true.
+  isolamento: STABLE SECURITY INVOKER
+opcoes:
+  - opcao: "desde_versao := <bigint>"
+    resumo: Versão de publicação a partir da qual ler mudanças.
+    se_nao_mandar: "0 (lê desde o início do histórico)"
+  - opcao: "incluir_rascunho := true"
+    resumo: Inclui mudanças em conceitos em rascunho.
+    se_nao_mandar: "false (apenas conceitos ativos e saídas de ativo)"
+forma:
+  - "SELECT versao_publicacao, seq, em, sujeito, cadeira, ato, conceito, estado_atual, saiu_de_ativo, antes, depois FROM tesauro.ler_mudancas(desde_versao => <bigint>, incluir_rascunho => <boolean>) ORDER BY versao_publicacao, seq;"
+exemplo: "SELECT versao_publicacao, seq, em, sujeito, cadeira, ato, conceito, estado_atual, saiu_de_ativo, antes, depois FROM tesauro.ler_mudancas(0, false) ORDER BY versao_publicacao, seq;"
+obrigacao:
+  manda:
+    - nome: desde_versao
+      tipo: integer
+      significado: Última versão de publicação já consumida pelo leitor.
+      limites: ">= 0"
+      pode_faltar: true
+      se_faltar: "0"
+    - nome: incluir_rascunho
+      tipo: boolean
+      significado: Indica se mudanças de rascunhos entram no fluxo.
+      pode_faltar: true
+      se_faltar: "false"
+  credencial: Papel somente de leitura no banco acervo (SECURITY INVOKER).
+  antes:
+    - Guardar a maior versao_publicacao processada para retomar o cursor incremental.
+contrapartida:
+  volta:
+    - nome: versao_publicacao
+      tipo: integer
+      significado: Número sequencial da publicação que agrupa a mudança.
+      pode_faltar: false
+    - nome: seq
+      tipo: integer
+      significado: Ordem do evento dentro da publicação.
+      pode_faltar: false
+    - nome: em
+      tipo: string
+      formato: timestamptz
+      significado: Instante em que a mudança foi gravada.
+      pode_faltar: false
+    - nome: sujeito
+      tipo: string
+      significado: Identificador do sujeito autor da mudança.
+      pode_faltar: false
+    - nome: cadeira
+      tipo: string
+      significado: Cadeira sob a qual a mudança foi registrada.
+      pode_faltar: false
+    - nome: ato
+      tipo: string
+      significado: Tipo de ato aplicado ao conceito.
+      pode_faltar: false
+    - nome: conceito
+      tipo: string
+      significado: Código do conceito afetado.
+      pode_faltar: false
+    - nome: estado_atual
+      tipo: string
+      significado: Estado atual do conceito após a mudança.
+      pode_faltar: false
+    - nome: saiu_de_ativo
+      tipo: boolean
+      significado: Indica se o conceito deixou o estado ativo nesta mudança.
+      pode_faltar: false
+    - nome: antes
+      tipo: object
+      formato: jsonb
+      significado: Retrato anterior do conceito antes da mudança.
+      pode_faltar: true
+      se_faltar: Criação de conceito novo sem estado anterior.
+    - nome: depois
+      tipo: object
+      formato: jsonb
+      significado: Retrato posterior do conceito após a mudança.
+      pode_faltar: true
+      se_faltar: Retirada ou exclusão sem estado posterior.
+  muda: nada
+  repeticao: so-le
+recusas:
+  - uso-invalido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: uso-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: Argumentos fora do tipo esperado (bigint, boolean) ou assinatura incorreta.
+    correcao: Informar desde_versao inteiro >= 0 e incluir_rascunho booleano.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Credencial sem permissão de execução/leitura no schema tesauro.
+    correcao: Usar papel somente de leitura autorizado no banco acervo.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Banco acervo indisponível ou tempo limite excedido.
+    correcao: Repetir a chamada após o restabelecimento do banco.

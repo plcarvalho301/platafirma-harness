@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/vista/v1.schema.json",
+  "title": "Molde da operação de vista",
+  "description": "Estende o molde de esquema para vistas (sentido de saída, quem grava é dono da forma, somente leitura). Fixa sentido=saida, dono_da_forma=quem-grava, contrapartida.muda=nada e contrapartida.repeticao=so-le, e acrescenta natureza, leitor, vigencia_e_retrato e procedencia.",
+  "allOf": [
+    {
+      "$ref": "#/$defs/base"
+    }
+  ],
+  "required": [
+    "natureza"
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "base": {
+      "description": "Forma aberta de vista para extensão pelas filhas (índice, tela e diagrama).",
+      "allOf": [
+        {
+          "$ref": "https://platafirma.interno/esquemas/esquema/v1.schema.json#/$defs/base"
+        }
+      ],
+      "required": [
+        "leitor"
+      ],
+      "properties": {
+        "sentido": {
+          "const": "saida"
+        },
+        "dono_da_forma": {
+          "const": "quem-grava"
+        },
+        "contrapartida": {
+          "type": "object",
+          "properties": {
+            "muda": {
+              "const": "nada"
+            },
+            "repeticao": {
+              "const": "so-le"
+            }
+          }
+        },
+        "natureza": {
+          "description": "Forma técnica em que a vista é servida.",
+          "type": "string",
+          "enum": [
+            "view-sql",
+            "funcao-sql",
+            "familia-views-sql",
+            "projecao-compilada",
+            "indice-vetorial",
+            "indice-lexical",
+            "tela",
+            "diagrama"
+          ]
+        },
+        "leitor": {
+          "description": "Interface(s), verbo(s) ou componente(s) que atendem a leitura desta vista.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "vigencia_e_retrato": {
+          "description": "Filtro de vigência aplicado e nível de isolamento exigido na leitura.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "filtro_vigencia": {
+              "type": "string",
+              "minLength": 1
+            },
+            "isolamento": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "procedencia": {
+          "description": "Metadados de procedência e frescor para projeções compiladas e vistas derivadas por lote.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "campos"
+          ],
+          "properties": {
+            "campos": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "versao_formato": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "frescor": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

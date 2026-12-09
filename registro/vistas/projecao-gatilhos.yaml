@@ -1,0 +1,62 @@
+nome: projecao-gatilhos
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/gatilhos.json (Política 0012, versao_formato = 1) com gatilhos de tools da porta e skills do harness derivados de gatilho.
+lugar: "projecoes/current/gatilhos.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/compilador.py"
+leitor:
+  - "platafirma-porta"
+  - "platafirma-harness"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/gatilhos.json."
+exemplo: "ops verificar servido"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/gatilhos.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de carregar os gatilhos.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: gatilhos
+      tipo: object
+      significado: Mapa de gatilhos de tools da porta e de skills do harness derivados das fichas de gatilho.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em gatilhos.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/gatilhos.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato gatilhos.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.

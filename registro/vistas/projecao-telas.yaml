@@ -1,0 +1,62 @@
+nome: projecao-telas
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/telas.json (Política 0012, versao_formato = 1) com menu da casca, origens CORS e endereços derivados das fichas de tela.
+lugar: "projecoes/current/telas.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/compilador.py"
+leitor:
+  - "stack:taipa"
+  - "porta-telas"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/telas.json."
+exemplo: "busca consultar --classe tela"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/telas.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de servir o menu da casca.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: telas
+      tipo: array
+      significado: Lista ordenada de telas do canal hub-da-casa com href, origem CORS, posição e rótulo.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em telas.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/telas.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato telas.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.

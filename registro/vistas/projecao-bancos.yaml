@@ -1,0 +1,62 @@
+nome: projecao-bancos
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/bancos.json (Política 0012, versao_formato = 1) com mapa de bancos, contêineres e bases derivado de servico.
+lugar: "projecoes/current/bancos.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/compilador.py"
+leitor:
+  - "verbo:ops"
+  - "verbo:acervo"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/bancos.json."
+exemplo: "acervo listar banco"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/bancos.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de interpretar o mapa.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: bancos
+      tipo: object
+      significado: Mapa de bancos, contêineres e bases derivados das fichas de serviço.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em bancos.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/bancos.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato bancos.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.

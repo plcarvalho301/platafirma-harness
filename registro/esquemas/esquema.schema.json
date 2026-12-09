@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/esquema/v1.schema.json",
+  "title": "Molde da operação de esquema",
+  "description": "Estende o molde da operação para interfaces de dado pousado (declaração e vista), acrescentando versão, sentido da fronteira, dono da forma, lugar onde o dado pousa, forma canônica e tabela de códigos de recusa.",
+  "allOf": [
+    {
+      "$ref": "#/$defs/base"
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "base": {
+      "description": "Forma aberta de esquema para extensão pelas filhas (declaração e vista).",
+      "allOf": [
+        {
+          "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+        }
+      ],
+      "required": [
+        "versao",
+        "sentido",
+        "dono_da_forma",
+        "lugar",
+        "forma_canonica"
+      ],
+      "properties": {
+        "versao": {
+          "description": "Versão semântica da oferta (MAJOR.MINOR.PATCH).",
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "sentido": {
+          "description": "Sentido em que o dado cruza a fronteira: entrada na declaração, saída na vista.",
+          "type": "string",
+          "enum": [
+            "entrada",
+            "saida"
+          ]
+        },
+        "dono_da_forma": {
+          "description": "Quem dita a forma do dado pousado: quem-le na declaração, quem-grava na vista.",
+          "type": "string",
+          "enum": [
+            "quem-le",
+            "quem-grava"
+          ]
+        },
+        "lugar": {
+          "description": "Onde o dado pousa: banco/schema/objeto ou caminho de arquivo ou projeção.",
+          "type": "string",
+          "minLength": 1
+        },
+        "forma_canonica": {
+          "description": "Arquivo(s) fonte que definem a estrutura do dado, na forma repositório@caminho.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+          }
+        },
+        "codigos": {
+          "description": "Tabela dos códigos de recusa emitidos pela operação, com classe, diagnóstico e correção.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codigo_recusa"
+          }
+        }
+      }
+    },
+    "codigo_recusa": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "classe",
+        "diagnostico",
+        "correcao"
+      ],
+      "properties": {
+        "codigo": {
+          "description": "Código fixo lido por máquina.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "classe": {
+          "description": "O que quem chama deve fazer em seguida: corrigir a chamada, parar ou repetir.",
+          "type": "string",
+          "enum": [
+            "corrigir",
+            "parar",
+            "repetir"
+          ]
+        },
+        "saida": {
+          "description": "Código de saída da CLI correspondente, quando aplicável (0 a 5).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "diagnostico": {
+          "description": "O que causou a recusa ou falha.",
+          "type": "string",
+          "minLength": 1
+        },
+        "correcao": {
+          "description": "O próximo passo para quem chamou.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

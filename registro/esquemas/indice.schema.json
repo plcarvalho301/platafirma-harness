@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/indice/v1.schema.json",
+  "title": "Molde da operação de índice",
+  "description": "Estende o molde de vista para índices de busca (vetorial HNSW ou lexical GIN), acrescentando motor, partição, unidade, folha, índice físico, espaço vetorial ou lexical, construção e regime de consulta.",
+  "allOf": [
+    {
+      "$ref": "https://platafirma.interno/esquemas/vista/v1.schema.json#/$defs/base"
+    }
+  ],
+  "required": [
+    "natureza",
+    "motor",
+    "particao",
+    "unidade",
+    "folha",
+    "indice_fisico",
+    "construcao",
+    "consulta"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "espaco_vetorial"
+      ]
+    },
+    {
+      "required": [
+        "espaco_lexical"
+      ]
+    }
+  ],
+  "properties": {
+    "natureza": {
+      "type": "string",
+      "enum": [
+        "indice-vetorial",
+        "indice-lexical"
+      ]
+    },
+    "motor": {
+      "description": "Chave da ficha do motor que monta e lê o índice.",
+      "type": "string",
+      "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "particao": {
+      "description": "Partição do motor coberta pelo índice.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "unidade": {
+      "description": "Granularidade, remissão e alvo lógico apontado por alvo_id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "granularidade",
+        "remissao",
+        "alvo"
+      ],
+      "properties": {
+        "granularidade": {
+          "type": "string",
+          "enum": [
+            "trecho",
+            "secao",
+            "impressao"
+          ]
+        },
+        "remissao": {
+          "type": "string",
+          "enum": [
+            "vetorial",
+            "lexical",
+            "faceta",
+            "titulo"
+          ]
+        },
+        "alvo": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "folha": {
+      "description": "Tabela folha isolada por geração (e dimensão, no vetorial) no banco do motor.",
+      "type": "string",
+      "minLength": 1
+    },
+    "indice_fisico": {
+      "description": "Nome do índice físico (HNSW ou GIN) na folha.",
+      "type": "string",
+      "minLength": 1
+    },
+    "espaco_vetorial": {
+      "description": "Invariantes do espaço vetorial (obrigatório em índice vetorial).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "embedder",
+        "revisao_hub",
+        "backend",
+        "dtype",
+        "dimensao",
+        "armazenamento",
+        "normalizacao_l2",
+        "metrica"
+      ],
+      "properties": {
+        "embedder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revisao_hub": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "backend": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dtype": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attn_implementation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dimensao": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "truncagem_mrl": {
+          "type": "boolean"
+        },
+        "dimensao_origem": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "armazenamento": {
+          "type": "string",
+          "minLength": 1
+        },
+        "normalizacao_l2": {
+          "type": "boolean"
+        },
+        "metrica": {
+          "type": "string",
+          "minLength": 1
+        },
+        "classe_operador": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prefixo_trecho": {
+          "type": "string"
+        },
+        "prefixo_pergunta": {
+          "type": "string"
+        },
+        "cabecalho": {
+          "type": "string",
+          "minLength": 1
+        },
+        "corte": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "chunk_token_ceiling": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "chunk_chars_per_token": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "chunk_min_section_chars": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "chunk_semantico": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "espaco_lexical": {
+      "description": "Invariantes do espaço lexical (obrigatório em índice lexical).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "configuracao_textual",
+        "expressao_gerada",
+        "consulta"
+      ],
+      "properties": {
+        "configuracao_textual": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expressao_gerada": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consulta": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ordenacao": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fusao": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "construcao": {
+      "description": "Método de acesso e parâmetros de construção da estrutura física.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "metodo"
+      ],
+      "properties": {
+        "metodo": {
+          "type": "string",
+          "enum": [
+            "hnsw",
+            "gin"
+          ]
+        },
+        "m": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ef_construction": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "classe_operador": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coluna": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "consulta": {
+      "description": "Parâmetros aplicados por sessão ou chamada na consulta ao índice.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ef_search": {
+          "type": "string",
+          "minLength": 1
+        },
+        "iterative_scan": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recuo_exato": {
+          "type": "boolean"
+        },
+        "ordenacao": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fusao": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "unevaluatedProperties": false
+}

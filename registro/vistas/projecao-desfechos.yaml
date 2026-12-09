@@ -1,0 +1,62 @@
+nome: projecao-desfechos
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/desfechos.json (Política 0012, versao_formato = 1) com catálogo de códigos de desfecho e paradas por verbo.
+lugar: "projecoes/current/desfechos.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/desfechos.py"
+leitor:
+  - "platafirma-porta"
+  - "platafirma-leitor-escritor"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/desfechos.json."
+exemplo: "ops verificar servido"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/desfechos.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de interpretar os desfechos.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: desfechos
+      tipo: object
+      significado: Catálogo compilado de códigos de desfecho e paradas por verbo a partir de registro/atos.yaml, registro/verbos/*.yaml e parada.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em desfechos.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/desfechos.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato desfechos.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.

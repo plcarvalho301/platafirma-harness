@@ -1,0 +1,65 @@
+nome: projecao-ajuda
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada de arquivos YAML de ajuda por verbo em projecoes/current/ajuda/ (Política 0012).
+lugar: "projecoes/current/ajuda/"
+forma_canonica:
+  - "platafirma-harness@lib/ajuda/gerar.py"
+leitor:
+  - "verbos da CLI"
+  - "platafirma-porta"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/ajuda/<verbo>.yaml pelo leitor único ou pela porta."
+exemplo: "busca ler verbo:busca"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/ajuda/ (sem escrita).
+  antes:
+    - Conferir procedencia e digest no manifesto da projeção antes de servir.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem e digest da compilação da projeção.
+      pode_faltar: false
+    - nome: verbo
+      tipo: string
+      significado: Slug do verbo a que o arquivo de ajuda pertence.
+      pode_faltar: false
+    - nome: atos
+      tipo: array
+      significado: Ajuda estruturada em degraus dos atos, opções e exemplos do verbo derivados de verbo, ato, gatilho, shape e registro/verbos/*.yaml.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida na projeção compilada.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita em projecoes/current/ ou falta de permissão de leitura.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Diretório da projeção indisponível no host.
+    correcao: Repetir após a montagem ou promoção da projeção.

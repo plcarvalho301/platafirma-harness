@@ -1,0 +1,59 @@
+nome: projecao-vista-alcance
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/vista-alcance.yaml (Política 0012) com capacidades, classes permitidas e regime de escrita e leitura derivados de shape, verbo e substrato.
+lugar: "projecoes/current/vista-alcance.yaml"
+forma_canonica:
+  - "platafirma-harness@lib/vista_alcance/gerar.py"
+leitor:
+  - "platafirma-leitor-escritor"
+  - "platafirma-harness"
+procedencia:
+  campos:
+    - fornada
+    - sha
+    - compilado_em
+    - digest
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/vista-alcance.yaml."
+exemplo: "seg verificar alcance"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/vista-alcance.yaml (sem escrita).
+  antes:
+    - Conferir fornada, sha e digest da procedencia antes de aplicar a vista de alcance.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de fornada, sha, compilado_em e digest da projeção.
+      pode_faltar: false
+    - nome: capacidades
+      tipo: object
+      significado: Mapa de capacidades, classes permitidas e regime de escrita e leitura derivados de shape, verbo e substrato.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou arquivo corrompido em vista-alcance.yaml.
+    correcao: Recompilar e promover a projeção de vista de alcance antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/vista-alcance.yaml.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato vista-alcance.yaml indisponível no host.
+    correcao: Repetir após a promoção da projeção.

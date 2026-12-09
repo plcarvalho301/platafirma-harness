@@ -1,0 +1,73 @@
+nome: tesauro-conferencia
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: familia-views-sql
+resumo: Família das onze views SQL de conferência no schema tesauro do banco acervo que acusam violações de integridade sem gravar estado.
+lugar: "banco:acervo / tesauro.conf_*"
+forma_canonica:
+  - "platafirma-harness@bin/_acervo/tesauro_ddl/005_vistas_conferencia.sql"
+leitor:
+  - "verbo:acervo"
+vigencia_e_retrato:
+  filtro_vigencia: Avalia o estado vigente completo do schema tesauro em leitura pura.
+  isolamento: READ COMMITTED READ ONLY
+opcoes:
+  - opcao: tesauro.conf_ativo
+    resumo: Acusa conceitos ativos fora das exigências de completude.
+  - opcao: tesauro.conf_cadeia_rascunho
+    resumo: Acusa cadeias hierárquicas passando por rascunho.
+  - opcao: tesauro.conf_candidato
+    resumo: Acusa candidatos pendentes ou inconsistentes.
+  - opcao: tesauro.conf_ciclo
+    resumo: Acusa ciclos na hierarquia de conceitos.
+  - opcao: tesauro.conf_codigo
+    resumo: Acusa códigos fora do padrão.
+  - opcao: tesauro.conf_degrau
+    resumo: Acusa saltos indevidos de degrau hierárquico.
+  - opcao: tesauro.conf_ligacao
+    resumo: Acusa ligações quebradas ou inválidas entre conceitos.
+  - opcao: tesauro.conf_nome
+    resumo: Acusa conflitos ou faltas de nomes preferidos e variantes.
+  - opcao: tesauro.conf_orfao
+    resumo: Acusa conceitos órfãos sem raiz válida.
+  - opcao: tesauro.conf_pai_redundante
+    resumo: Acusa ligações diretas redundantes com ancestrais já alcançáveis.
+  - opcao: tesauro.conf_sem_obra
+    resumo: Acusa conceitos sem lastro em obra do acervo.
+forma:
+  - "SELECT codigo, detalhe FROM tesauro.conf_<regra> ORDER BY codigo;"
+exemplo: "SELECT codigo FROM tesauro.conf_ciclo ORDER BY codigo;"
+obrigacao:
+  manda: []
+  credencial: Papel somente de leitura no banco acervo (acervo verificar ou acervo consultar).
+  antes:
+    - Consultar cada vista conf_* pelo nome explícito; lista vazia indica conformidade naquela regra.
+contrapartida:
+  volta:
+    - nome: violacoes
+      tipo: array
+      significado: Linhas de violação detectadas pela view conf_* consultada; vazio quando o tesauro está conforme na regra.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - uso-invalido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: uso-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: Nome de view conf_* desconhecido ou SQL inválido.
+    correcao: Usar um dos onze nomes declarados em opcoes.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita sobre as vistas ou falta de permissão de leitura.
+    correcao: Executar apenas SELECT com credencial de leitura autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Banco acervo indisponível ou tempo limite excedido.
+    correcao: Repetir a conferência após o restabelecimento do banco.

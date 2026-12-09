@@ -1,0 +1,62 @@
+nome: projecao-terceiros
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/terceiros.json (Política 0012, versao_formato = 1) com a lista de dependências externas derivada das fichas de stack.
+lugar: "projecoes/current/terceiros.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/compilador.py"
+leitor:
+  - "verbo:ops"
+  - "verbo:seg"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/terceiros.json."
+exemplo: "ops verificar servido"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/terceiros.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e digest da procedencia antes de interpretar as dependências externas.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados de linhagem, versao_formato = 1 e digest da projeção.
+      pode_faltar: false
+    - nome: terceiros
+      tipo: array
+      significado: Lista de dependências externas declaradas nas fichas de stack.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em terceiros.json.
+    correcao: Recompilar e promover a projeção antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/terceiros.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato terceiros.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.

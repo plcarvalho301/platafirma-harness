@@ -1,0 +1,78 @@
+nome: tesauro-ler-conceitos
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: funcao-sql
+resumo: Função SQL tabular tesauro.ler_conceitos no banco acervo retornando o envelope JSON versionado (versao_contrato = 1) de cada conceito.
+lugar: "banco:acervo / tesauro.ler_conceitos"
+forma_canonica:
+  - "platafirma-harness@bin/_acervo/tesauro_ddl/004_vistas_leitura.sql"
+leitor:
+  - "verbo:busca"
+  - "verbo:acervo"
+  - "platafirma-conhecimento@ontologia/projecao_tesauro/leitor_vistas.py"
+vigencia_e_retrato:
+  filtro_vigencia: Por padrão inclui apenas conceitos ativos; com incluir_rascunho = true inclui também rascunhos.
+  isolamento: STABLE SECURITY INVOKER
+opcoes:
+  - opcao: "incluir_rascunho := true"
+    resumo: Inclui conceitos em estado rascunho além dos ativos.
+    se_nao_mandar: "false (retorna apenas conceitos ativos)"
+forma:
+  - "SELECT codigo, versao, estado, documento FROM tesauro.ler_conceitos(incluir_rascunho => <boolean>) ORDER BY codigo;"
+exemplo: "SELECT codigo, versao, estado, documento FROM tesauro.ler_conceitos(false) ORDER BY codigo;"
+obrigacao:
+  manda:
+    - nome: incluir_rascunho
+      tipo: boolean
+      significado: Indica se conceitos em estado rascunho devem compor o retorno.
+      pode_faltar: true
+      se_faltar: "false (retorna somente conceitos ativos)"
+  credencial: Papel somente de leitura no banco acervo (SECURITY INVOKER).
+  antes:
+    - Conferir versao_contrato = 1 no campo documento antes de interpretar o envelope.
+contrapartida:
+  volta:
+    - nome: codigo
+      tipo: string
+      significado: Código único do conceito no tesauro.
+      pode_faltar: false
+    - nome: versao
+      tipo: integer
+      significado: Número de versão do conceito.
+      limites: ">= 1"
+      pode_faltar: false
+    - nome: estado
+      tipo: string
+      significado: Estado derivado do conceito.
+      valores:
+        - ativo
+        - rascunho
+      pode_faltar: false
+    - nome: documento
+      tipo: object
+      formato: jsonb
+      significado: Envelope JSON com versao_contrato = 1 contendo ficha, nomes, pais, filhos, laterais, disjuntas, papeis, garantias, lastro e verbete.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - uso-invalido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: uso-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: Argumento fora do tipo boolean ou assinatura incorreta.
+    correcao: Passar incluir_rascunho como boolean ou omiti-lo para usar o padrão false.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Credencial sem permissão de execução/leitura no schema tesauro.
+    correcao: Usar papel somente de leitura autorizado no banco acervo.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Banco acervo indisponível ou tempo limite excedido.
+    correcao: Repetir a chamada após o restabelecimento do banco.

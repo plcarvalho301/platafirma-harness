@@ -1,0 +1,71 @@
+nome: tesauro-conceito-estado
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: view-sql
+resumo: View SQL no banco acervo que deriva o estado atual (ativo ou rascunho), nome preferido, língua preferida e versão de cada conceito do tesauro.
+lugar: "banco:acervo / tesauro.conceito_estado"
+forma_canonica:
+  - "platafirma-harness@bin/_acervo/tesauro_ddl/004_vistas_leitura.sql"
+leitor:
+  - "verbo:busca"
+  - "verbo:acervo"
+vigencia_e_retrato:
+  filtro_vigencia: Estado derivado em tempo de leitura sem coluna gravada.
+  isolamento: READ COMMITTED READ ONLY
+forma:
+  - "SELECT codigo, estado, nome_preferido, lingua_preferida, versao FROM tesauro.conceito_estado WHERE estado = '<estado>' ORDER BY codigo;"
+exemplo: "SELECT codigo, estado, nome_preferido, lingua_preferida, versao FROM tesauro.conceito_estado WHERE estado = 'ativo' ORDER BY codigo;"
+obrigacao:
+  manda: []
+  credencial: Papel somente de leitura no banco acervo (verbo busca ou acervo consultar).
+  antes:
+    - Nomear explicitamente as colunas no SELECT, sem SELECT *.
+contrapartida:
+  volta:
+    - nome: codigo
+      tipo: string
+      significado: Código único do conceito no tesauro.
+      pode_faltar: false
+    - nome: estado
+      tipo: string
+      significado: Estado derivado do conceito.
+      valores:
+        - ativo
+        - rascunho
+      pode_faltar: false
+    - nome: nome_preferido
+      tipo: string
+      significado: Termo preferido do conceito na língua preferida.
+      pode_faltar: false
+    - nome: lingua_preferida
+      tipo: string
+      significado: Código de língua do nome preferido.
+      pode_faltar: false
+    - nome: versao
+      tipo: integer
+      significado: Número de versão monotonicamente crescente do conceito.
+      limites: ">= 1"
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - uso-invalido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: uso-invalido
+    classe: corrigir
+    saida: 2
+    diagnostico: Consulta SQL inválida ou coluna inexistente.
+    correcao: Nomear apenas colunas declaradas na oferta da vista.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita na vista ou uso fora do papel somente de leitura.
+    correcao: Executar apenas SELECT com credencial de leitura autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Banco acervo indisponível ou tempo limite excedido.
+    correcao: Repetir a leitura após o restabelecimento do banco.

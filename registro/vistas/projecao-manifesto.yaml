@@ -1,0 +1,63 @@
+nome: projecao-manifesto
+versao: "1.0.0"
+sentido: saida
+dono_da_forma: quem-grava
+natureza: projecao-compilada
+resumo: Projeção compilada projecoes/current/manifesto.json (Política 0012, versao_formato = 1) servindo como índice mestre de procedência e mapa das projeções ativas.
+lugar: "projecoes/current/manifesto.json"
+forma_canonica:
+  - "platafirma-harness@lib/projecoes/compilador.py"
+leitor:
+  - "platafirma-leitor-escritor"
+  - "platafirma-porta"
+  - "platafirma-harness"
+procedencia:
+  campos:
+    - fornada
+    - revisao
+    - compilado_em
+    - digest
+    - versao_formato
+    - ficha
+  versao_formato: 1
+  frescor: Recompilada na promoção da casa.
+forma:
+  - "Leitura direta somente leitura de projecoes/current/manifesto.json."
+exemplo: "ops verificar servido"
+obrigacao:
+  manda: []
+  credencial: Permissão de leitura em projecoes/current/manifesto.json (sem escrita).
+  antes:
+    - Conferir versao_formato = 1 e integridade dos digests listados antes de consumir qualquer projeção filha.
+contrapartida:
+  volta:
+    - nome: procedencia
+      tipo: object
+      significado: Metadados globais de fornada, revisao, compilado_em, digest, versao_formato e ficha.
+      pode_faltar: false
+    - nome: projecoes
+      tipo: object
+      significado: Mapa das projeções ativas com seus caminhos e digests verificados.
+      pode_faltar: false
+  muda: nada
+  repeticao: so-le
+recusas:
+  - contrato-corrompido
+  - acesso-negado
+  - indisponivel
+codigos:
+  - codigo: contrato-corrompido
+    classe: parar
+    saida: 5
+    diagnostico: Digest inválido ou versao_formato desconhecida em manifesto.json.
+    correcao: Recompilar e promover todas as projeções antes de servir.
+  - codigo: acesso-negado
+    classe: parar
+    saida: 4
+    diagnostico: Tentativa de escrita ou falta de permissão de leitura em projecoes/current/manifesto.json.
+    correcao: Ler apenas em modo somente leitura com a conta autorizada.
+  - codigo: indisponivel
+    classe: repetir
+    saida: 3
+    diagnostico: Artefato manifesto.json indisponível no host.
+    correcao: Repetir após a promoção da projeção.
