@@ -1,0 +1,353 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/recepcao/v1.schema.json",
+  "title": "Oferta de recepção da porta",
+  "description": "Esquema do tipo recepção (tool MCP servida pela porta): estende o molde da operação, acrescenta as propriedades próprias da mecânica MCP, separa erros de protocolo das recusas de execução e fecha o objeto.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
+    }
+  ],
+  "required": [
+    "versao",
+    "verbo_subjacente",
+    "gatilho",
+    "sempre_carregada",
+    "exige_sessao",
+    "transporte",
+    "atos",
+    "esquema_entrada",
+    "esquema_saida",
+    "anotacoes",
+    "matriz_is_error",
+    "erros_de_protocolo",
+    "tabela_de_recusas"
+  ],
+  "properties": {
+    "versao": {
+      "description": "Versão semântica da oferta da recepção.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "verbo_subjacente": {
+      "description": "Chave da ficha do verbo CLI mediado pela tool de recepção.",
+      "type": "string",
+      "pattern": "^verbo:[a-z][a-z0-9-]*$"
+    },
+    "gatilho": {
+      "description": "Chave da ficha de gatilho de onde sai a descrição servida em tools/list.",
+      "type": "string",
+      "pattern": "^gatilho:[a-z][a-z0-9-]*$"
+    },
+    "sempre_carregada": {
+      "description": "Indica se a porta marca _meta['anthropic/alwaysLoad']: true em tools/list.",
+      "type": "boolean"
+    },
+    "exige_sessao": {
+      "description": "Regra de exigência de sessao_id na borda MCP para esta recepção.",
+      "type": "string",
+      "enum": [
+        "sempre",
+        "opcional-em-recuperacao",
+        "por-ato"
+      ]
+    },
+    "transporte": {
+      "$ref": "#/$defs/transporte"
+    },
+    "atos": {
+      "description": "Lista fechada de atos publicados no enum do argumento ato em inputSchema.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "esquema_entrada": {
+      "$ref": "#/$defs/esquema_entrada"
+    },
+    "esquema_saida": {
+      "$ref": "#/$defs/esquema_saida"
+    },
+    "anotacoes": {
+      "$ref": "#/$defs/anotacoes"
+    },
+    "matriz_is_error": {
+      "$ref": "#/$defs/matriz_is_error"
+    },
+    "erros_de_protocolo": {
+      "description": "Erros de transporte HTTP e de protocolo JSON-RPC, devolvidos fora de CallToolResult.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/erro_protocolo"
+      }
+    },
+    "tabela_de_recusas": {
+      "description": "Tabela dos códigos de recusa de execução emitidos em CallToolResult, com saída, classe, isError, diagnóstico e cura.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/recusa_execucao"
+      }
+    }
+  },
+  "$defs": {
+    "transporte": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocolo",
+        "revisao_alvo",
+        "modo_dual_era",
+        "endpoints",
+        "disponivel_em_delegacao"
+      ],
+      "properties": {
+        "protocolo": {
+          "type": "string",
+          "enum": [
+            "mcp-streamable-http"
+          ]
+        },
+        "revisao_alvo": {
+          "description": "Revisão alvo da especificação MCP.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "modo_dual_era": {
+          "description": "Indica se a porta aceita handshake initialize de revisões MCP anteriores.",
+          "type": "boolean"
+        },
+        "endpoints": {
+          "description": "Endereços Streamable HTTP onde esta recepção responde.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^https?://[^\\s]+$"
+          }
+        },
+        "disponivel_em_delegacao": {
+          "description": "Indica se a tool pode aparecer em recorte na porta de delegação (127.0.0.1:8011), sem sessao_id.",
+          "type": "boolean"
+        }
+      }
+    },
+    "esquema_entrada": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plano",
+        "adicionais",
+        "obrigatorios",
+        "suporta_lote",
+        "fonte"
+      ],
+      "properties": {
+        "plano": {
+          "description": "O inputSchema publicado é plano (sem oneOf, title nem default soltos).",
+          "const": true
+        },
+        "adicionais": {
+          "description": "Como a porta trata argumentos não declarados na entrada.",
+          "type": "string",
+          "enum": [
+            "ignora",
+            "recusa"
+          ]
+        },
+        "obrigatorios": {
+          "description": "Campos exigidos em required do inputSchema publicado.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "suporta_lote": {
+          "description": "Indica se a tool aceita lote e encadeado no mesmo despacho.",
+          "type": "boolean"
+        },
+        "fonte": {
+          "description": "Arquivo fonte que monta o inputSchema, na forma repositório@caminho.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+        }
+      }
+    },
+    "esquema_saida": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aberto",
+        "bloco_desfecho_obrigatorio",
+        "espelha_em_content",
+        "poda_acima_do_teto",
+        "fonte"
+      ],
+      "properties": {
+        "aberto": {
+          "description": "O outputSchema é aberto (additionalProperties: true) para leitor tolerante.",
+          "const": true
+        },
+        "bloco_desfecho_obrigatorio": {
+          "description": "Toda resposta estruturada traz o bloco desfecho nos seis campos canônicos.",
+          "const": true
+        },
+        "espelha_em_content": {
+          "description": "O JSON de structuredContent é espelhado serializado em content[0].",
+          "const": true
+        },
+        "poda_acima_do_teto": {
+          "description": "Indica se retornos acima do teto sofrem lavagem, deduplicação por sessão e corte com alça de restauração.",
+          "type": "boolean"
+        },
+        "fonte": {
+          "description": "Arquivo fonte que monta o outputSchema, na forma repositório@caminho.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+        }
+      }
+    },
+    "anotacoes": {
+      "description": "Anotações MCP esperadas pelo efeito real da tool (pistas ao cliente; guarda real mora no PDP).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "readOnlyHint",
+        "destructiveHint",
+        "idempotentHint",
+        "openWorldHint"
+      ],
+      "properties": {
+        "readOnlyHint": {
+          "type": "boolean"
+        },
+        "destructiveHint": {
+          "type": "boolean"
+        },
+        "idempotentHint": {
+          "type": "boolean"
+        },
+        "openWorldHint": {
+          "type": "boolean"
+        }
+      }
+    },
+    "matriz_is_error": {
+      "description": "Mapeamento fixo das saídas 0..5 para o sinal isError de CallToolResult.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "falso_em",
+        "verdadeiro_em"
+      ],
+      "properties": {
+        "falso_em": {
+          "const": [
+            0,
+            1
+          ]
+        },
+        "verdadeiro_em": {
+          "const": [
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      }
+    },
+    "erro_protocolo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "camada",
+        "quando",
+        "quem_age"
+      ],
+      "properties": {
+        "camada": {
+          "type": "string",
+          "enum": [
+            "transporte-http",
+            "protocolo-jsonrpc"
+          ]
+        },
+        "status_http": {
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 599
+        },
+        "codigo_jsonrpc": {
+          "type": "integer"
+        },
+        "quando": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quem_age": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "recusa_execucao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "saida",
+        "classe_saida",
+        "is_error",
+        "diagnostico",
+        "cura"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "saida": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "classe_saida": {
+          "type": "string",
+          "enum": [
+            "engano",
+            "erro",
+            "quebra",
+            "bloqueio",
+            "indeterminavel"
+          ]
+        },
+        "is_error": {
+          "type": "boolean"
+        },
+        "dispara": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^parada:[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "diagnostico": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cura": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "unevaluatedProperties": false
+}
