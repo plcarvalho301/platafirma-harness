@@ -9,19 +9,23 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import threading
 import time
-import unicodedata
 from typing import Any, Protocol, Self
+import unicodedata
 
 from cliente_io import PRAZO_CHAMADA, Recusa, Retrato, release_raiz
 import yaml
 
 _RAIZ_HARNESS = Path(__file__).resolve().parents[2]
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _SQL_DIR = Path(__file__).resolve().parent / "sql"
 _REGRA_AUT = "verbo:busca §O que o verbo faz com o que voltou"
 _REGRA_VERSAO = "verbo:busca §A versão da classe"
@@ -668,6 +672,181 @@ def _interpretar_saida_acesso(unicos: list[str], texto_stdout: str, amostra: str
     return mapa
 
 
+_PDP_TRAVA = threading.Lock()
+_PDP_CACHE: dict[str, Any] = {
+    "pdp_chave": None,
+    "pdp_mod": None,
+    "pol_chave": None,
+    "pol_obj": None,
+    "suj_chave": None,
+    "suj_data": None,
+}
+
+
+def _stat_completo(caminho: Path) -> tuple[str, int, int, int, int, int]:
+    st = os.stat(caminho)
+    return (str(caminho), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+
+def _limpar_cache_pdp() -> None:
+    with _PDP_TRAVA:
+        for chave in _PDP_CACHE:
+            _PDP_CACHE[chave] = None
+
+
+def _resolver_politica_dir() -> Path:
+    env = (os.getenv("ACESSO_POLITICA_DIR") or "").strip()
+    if env:
+        return Path(env)
+    cur = Path(os.getenv("PF_RELEASE_CURRENT", "/opt/platafirma/current"))
+    cand_core = cur / "core" / "acesso"
+    if (cand_core / "politica.yaml").is_file():
+        return cand_core
+    cand_pol = cur / "politica-acesso"
+    if (cand_pol / "politica.yaml").is_file():
+        return cand_pol
+    return cand_core
+
+
+def _localizar_pdp_py(politica_dir: Path) -> Path:
+    cur = Path(os.getenv("PF_RELEASE_CURRENT", "/opt/platafirma/current"))
+    for cand in (
+        politica_dir / "pdp.py",
+        cur / "core" / "acesso" / "pdp.py",
+        cur / "politica-acesso" / "pdp.py",
+    ):
+        if cand.is_file():
+            return cand
+    return politica_dir / "pdp.py"
+
+
+def _carregar_pdp_modulo(caminho_pdp: Path) -> Any:
+    spec = importlib.util.spec_from_file_location("_pf_harness_catalogo_db_pdp", str(caminho_pdp))
+    if spec is None or spec.loader is None:
+        raise RuntimeError("não foi possível preparar loader de pdp.py")
+    modulo = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = modulo
+    try:
+        spec.loader.exec_module(modulo)
+    except BaseException:
+        sys.modules.pop(spec.name, None)
+        raise
+    return modulo
+
+
+def _carregar_sujeitos_yaml(suj_path: Path) -> dict[str, Any]:
+    bruto = yaml.load(suj_path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+    if bruto is not None and not isinstance(bruto, dict):
+        raise ValueError("formato inválido em sujeitos.yaml")
+    suj_raw = (bruto or {}).get("sujeitos")
+    if suj_raw is not None and not isinstance(suj_raw, dict):
+        raise ValueError("seção sujeitos inválida")
+    return suj_raw or {}
+
+
+def _obter_estado_pdp(amostra: str) -> tuple[Any, Any, dict[str, Any]]:
+    politica_dir = _resolver_politica_dir()
+    pdp_path = _localizar_pdp_py(politica_dir)
+    pol_path = politica_dir / "politica.yaml"
+    suj_path = politica_dir / "sujeitos.yaml"
+    try:
+        pdp_chave = _stat_completo(pdp_path)
+        pol_chave = _stat_completo(pol_path)
+        suj_chave = _stat_completo(suj_path)
+    except OSError:
+        _limpar_cache_pdp()
+        raise Recusa(
+            3, "banco-indisponivel", onde="autorizacao", recebido=amostra,
+            regra=_REGRA_AUT, cura="a política ou projeção de acesso está indisponível",
+        ) from None
+    with _PDP_TRAVA:
+        pdp_mudou = _PDP_CACHE["pdp_chave"] != pdp_chave or _PDP_CACHE["pdp_mod"] is None
+        pol_mudou = pdp_mudou or _PDP_CACHE["pol_chave"] != pol_chave or _PDP_CACHE["pol_obj"] is None
+        suj_mudou = _PDP_CACHE["suj_chave"] != suj_chave or _PDP_CACHE["suj_data"] is None
+        if not (pdp_mudou or pol_mudou or suj_mudou):
+            return _PDP_CACHE["pdp_mod"], _PDP_CACHE["pol_obj"], _PDP_CACHE["suj_data"]
+        try:
+            pdp_mod = _carregar_pdp_modulo(pdp_path) if pdp_mudou else _PDP_CACHE["pdp_mod"]
+            pol_obj = pdp_mod.Politica.de_arquivo(pol_path) if pol_mudou else _PDP_CACHE["pol_obj"]
+            suj_data = _carregar_sujeitos_yaml(suj_path) if suj_mudou else _PDP_CACHE["suj_data"]
+        except Exception:  # noqa: BLE001 -- falha na política ou projeção falha fechado em saída 3
+            for chave in _PDP_CACHE:
+                _PDP_CACHE[chave] = None
+            raise Recusa(
+                3, "banco-indisponivel", onde="autorizacao", recebido=amostra,
+                regra=_REGRA_AUT, cura="a política ou projeção de acesso está indisponível",
+            ) from None
+        _PDP_CACHE["pdp_chave"] = pdp_chave
+        _PDP_CACHE["pdp_mod"] = pdp_mod
+        _PDP_CACHE["pol_chave"] = pol_chave
+        _PDP_CACHE["pol_obj"] = pol_obj
+        _PDP_CACHE["suj_chave"] = suj_chave
+        _PDP_CACHE["suj_data"] = suj_data
+        return pdp_mod, pol_obj, suj_data
+
+
+def _autorizar_classes_em_processo(
+    unicos: list[str],
+    sujeito: str | None,
+    amostra: str,
+    prazo_fim: float,
+) -> dict[str, bool]:
+    quem = (sujeito or os.getenv("PF_SUJEITO") or "").strip()
+    if not quem:
+        raise Recusa(
+            5, "falha-interna", onde="autorizacao", recebido=amostra,
+            regra=_REGRA_AUT, cura="sujeito ausente para decisão de acesso",
+        )
+    pdp_mod, pol, suj_data = _obter_estado_pdp(amostra)
+    atrib_raw = suj_data.get(quem)
+    atrib = atrib_raw if isinstance(atrib_raw, Mapping) else {}
+    suj = pdp_mod.Sujeito(
+        id=quem,
+        natureza=atrib.get("natureza", "pessoa"),
+        papeis=tuple(atrib.get("papeis") or ()),
+        dominios=tuple(atrib.get("dominios") or ()),
+        temas=tuple(atrib.get("temas") or ()),
+        vetos=tuple(atrib.get("vetos") or ()),
+        habilitacao=atrib.get("habilitacao", "publico"),
+    )
+    mapa: dict[str, bool] = {}
+    for slug in unicos:
+        if time.monotonic() >= prazo_fim:
+            raise Recusa(
+                5, "prazo-estourado", onde="autorizacao", recebido=amostra,
+                regra=_REGRA_AUT, cura="a decisão de acesso excedeu o prazo da chamada",
+            )
+        ds = [
+            pdp_mod.decide(
+                suj,
+                "ler",
+                pdp_mod.Recurso(
+                    tipo="classe",
+                    id=rid,
+                    dominio="plataforma-fichario",
+                    tema="-",
+                    sigilo="publico",
+                ),
+                pol,
+            )
+            for rid in (f"classe:{slug}", slug)
+        ]
+        neg = [
+            x
+            for x in ds
+            if not x.permitido and (x.regra or "default") != "default" and not x.faltou
+        ]
+        per = [x for x in ds if x.permitido]
+        decisao = neg[0] if neg else (per[0] if per else ds[0])
+        if decisao.faltou:
+            raise Recusa(
+                5, "falha-interna", onde="autorizacao", recebido=amostra,
+                regra=_REGRA_AUT, cura="faltou atributo na projeção do sujeito",
+            )
+        mapa[slug] = bool(decisao.permitido)
+    return mapa
+
+
 def autorizar_classes(
     slugs: Sequence[str],
     sujeito: str | None = None,
@@ -675,7 +854,7 @@ def autorizar_classes(
     prazo_restante: float | None = None,
     bin_acesso: Path | None = None,
 ) -> dict[str, bool]:
-    """Decide `(ler, classe:<slug>)` num único processo `acesso decidir`."""
+    """Decide `(ler, classe:<slug>)` via PDP em processo ou `acesso decidir` quando sobrescrito."""
     unicos = list(dict.fromkeys(str(s) for s in slugs if s))
     if not unicos:
         return {}
@@ -686,6 +865,8 @@ def autorizar_classes(
             5, "prazo-estourado", onde="autorizacao", recebido=amostra,
             regra=_REGRA_AUT, cura="o prazo da chamada acabou antes da autorização",
         )
+    if bin_acesso is None and not (os.getenv("PF_ACESSO_BIN") or "").strip():
+        return _autorizar_classes_em_processo(unicos, sujeito, amostra, time.monotonic() + limite)
     exe = bin_acesso or Path(os.getenv("PF_ACESSO_BIN") or (_RAIZ_HARNESS / "bin" / "acesso"))
     cmd = [str(exe), "decidir", "ler", *(f"classe:{s}" for s in unicos), "--json"]
     if sujeito:
