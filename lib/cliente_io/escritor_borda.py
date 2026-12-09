@@ -1314,9 +1314,8 @@ def _carregar_yaml_lote_nomes(verbo: str, sub_ato: str, texto: str) -> Any:
                 proximo=f"{verbo} nomes {sub_ato}",
             )
         ) from exc
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     try:
-        return yaml.load(texto, Loader=loader)
+        return yaml.safe_load(texto)
     except yaml.YAMLError as exc:
         raise RecusaEscrita(
             ErroEscrita(
