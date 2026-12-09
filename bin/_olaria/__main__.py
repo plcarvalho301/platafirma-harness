@@ -40,7 +40,7 @@ _SAIDA_USO = 2
 class Saida:
     """Resultado de execução do verbo casa (código, stdout e stderr)."""
 
-    __slots__ = ("codigo", "stdout", "stderr")
+    __slots__ = ("codigo", "stderr", "stdout")
 
     def __init__(self, codigo: int, stdout: str = "", stderr: str = "") -> None:
         self.codigo = codigo
@@ -213,16 +213,16 @@ def _eh_alvo_segredo(par: tuple[str, str]) -> bool:
 
 class _EstadoScannerLote:
     __slots__ = (
-        "classe_padrao",
-        "secao",
-        "classe_topo",
-        "topo_chv",
-        "item_indent",
         "campo_indent",
-        "item_cls",
+        "classe_padrao",
+        "classe_topo",
         "item_chv",
+        "item_cls",
+        "item_indent",
         "primeiro",
+        "secao",
         "segredo",
+        "topo_chv",
     )
 
     def __init__(self, classe_padrao: str) -> None:
@@ -281,6 +281,18 @@ class _EstadoScannerLote:
         else:
             self.secao = ""
 
+    def _capturar_campo(self, chave: str, valor: str) -> None:
+        if not valor:
+            return
+        if self.secao == "fichas":
+            if chave == "chave":
+                self.item_chv = valor
+            elif chave == "classe":
+                self.item_cls = valor
+            return
+        if chave in ("slug", "classe"):
+            self.item_chv = valor
+
     def processar_bloco(self, indent: int, chave: str, valor: str, *, eh_item: bool) -> None:
         if self.secao == "classe":
             if chave == "slug" and valor:
@@ -297,13 +309,7 @@ class _EstadoScannerLote:
                 self.campo_indent = indent
             if indent != self.campo_indent:
                 return
-        if self.secao == "fichas":
-            if chave == "chave" and valor:
-                self.item_chv = valor
-            elif chave == "classe" and valor:
-                self.item_cls = valor
-        elif chave in ("slug", "classe") and valor:
-            self.item_chv = valor
+        self._capturar_campo(chave, valor)
 
 
 def _escanear_alvo_lote(stdin_bytes: bytes, classe_padrao: str = "") -> tuple[str, str]:
@@ -790,6 +796,26 @@ def _legado_gerar(cliente: object, args: list[str], *, como_json: bool) -> Saida
     return sd.traduzir("gerar", r.status, r.corpo, como_json=como_json)
 
 
+def _invocar_legado(
+    ato: str,
+    cliente: object,
+    args: list[str],
+    *,
+    pedido: str,
+    como_json: bool,
+) -> Saida:
+    if ato == "gerar":
+        return _legado_gerar(cliente, args, como_json=como_json)
+    handlers = {
+        "recompor": _legado_recompor,
+        "renomear": _legado_renomear,
+        "apagar": _legado_apagar,
+        "transitar": _legado_transitar,
+        "nomes": _legado_nomes,
+    }
+    return handlers[ato](cliente, args, pedido=pedido, como_json=como_json)
+
+
 def _despachar_legado(ato: str, resto: list[str], env: dict[str, str], *, do_processo: bool) -> Saida:
     from . import saida as sd
     from .cliente import (
@@ -813,16 +839,7 @@ def _despachar_legado(ato: str, resto: list[str], env: dict[str, str], *, do_pro
         elif "--pedido" in args:
             raise _UsoLegado("`--pedido` só vale em escrita", codigo="uso-invalido", onde="flag", recebido="--pedido", proximo=f"casa {ato} --help")
         cliente = Cliente.do_ambiente(env)
-        if ato == "gerar":
-            return _legado_gerar(cliente, args, como_json=como_json)
-        handlers = {
-            "recompor": _legado_recompor,
-            "renomear": _legado_renomear,
-            "apagar": _legado_apagar,
-            "transitar": _legado_transitar,
-            "nomes": _legado_nomes,
-        }
-        return handlers[ato](cliente, args, pedido=pedido, como_json=como_json)
+        return _invocar_legado(ato, cliente, args, pedido=pedido, como_json=como_json)
     except _UsoLegado as erro:
         if erro.onde == "flag":
             _garantir_lib_no_path()
@@ -834,14 +851,12 @@ def _despachar_legado(ato: str, resto: list[str], env: dict[str, str], *, do_pro
         return sd.ambiente_incompleto(str(erro))
     except SemConexao as erro:
         return sd.sem_conexao(env.get("OLARIA_URL", ""), str(erro))
-    except SemResposta as erro:
+    except (SemResposta, PrazoAcabou) as erro:
+        prazo_s = Cliente.do_ambiente(env).prazo_s
         if ato in _ATOS_LEGADOS_ESCRITA:
-            return sd.desfecho_indeterminavel(ato, Cliente.do_ambiente(env).prazo_s, pedido, como_json=como_json)
-        return sd.sem_resposta(str(erro))
-    except PrazoAcabou:
-        if ato in _ATOS_LEGADOS_ESCRITA:
-            return sd.desfecho_indeterminavel(ato, Cliente.do_ambiente(env).prazo_s, pedido, como_json=como_json)
-        return sd.sem_resposta(f"prazo de {Cliente.do_ambiente(env).prazo_s:g} s acabou")
+            return sd.desfecho_indeterminavel(ato, prazo_s, pedido, como_json=como_json)
+        detalhe = f"prazo de {prazo_s:g} s acabou" if isinstance(erro, PrazoAcabou) else str(erro)
+        return sd.sem_resposta(detalhe)
 
 
 def executar(argv: list[str], env: dict[str, str] | None = None, *, prog: str | None = None) -> Saida:

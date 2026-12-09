@@ -20,8 +20,10 @@ from .escritor_borda import (
     ler_stdin_limitado,
     ler_token_descritor,
     parsear_pedido,
-    verbo_esta_ligado as verbo_esta_ligado,
     verbo_ligado,
+)
+from .escritor_borda import (
+    verbo_esta_ligado as verbo_esta_ligado,  # noqa: PLC0414 -- reexport explícito para chamadores legados
 )
 from .escritor_tipos import (
     ContextoEscrita,
@@ -127,6 +129,20 @@ def _erro_conexao_antes_envio(caminho: Path, exc: OSError) -> RecusaEscrita:
     )
 
 
+def _recusa_indeterminavel(codigo: str, detalhe: str, proximo: str) -> RecusaEscrita:
+    return RecusaEscrita(
+        ErroEscrita(
+            saida=5,
+            codigo=codigo,
+            onde="soquete",
+            recebido=detalhe,
+            regra="falha após o envio da escrita torna o desfecho indeterminável",
+            cura="repita a chamada com o mesmo --pedido para dedup seguro",
+            proximo=proximo,
+        )
+    )
+
+
 def _erro_apos_envio(pedido: PedidoEscrita, codigo: str, detalhe: str) -> RecusaEscrita:
     if pedido.forma == "ensaiar":
         return RecusaEscrita(
@@ -141,17 +157,7 @@ def _erro_apos_envio(pedido: PedidoEscrita, codigo: str, detalhe: str) -> Recusa
             )
         )
     classe = pedido.classe or pedido.contexto.classe_unica or "componente"
-    return RecusaEscrita(
-        ErroEscrita(
-            saida=5,
-            codigo=codigo,
-            onde="soquete",
-            recebido=detalhe,
-            regra="falha após o envio da escrita torna o desfecho indeterminável",
-            cura="repita a chamada com o mesmo --pedido para dedup seguro",
-            proximo=proximo_repeticao_pedido(pedido, classe),
-        )
-    )
+    return _recusa_indeterminavel(codigo, detalhe, proximo_repeticao_pedido(pedido, classe))
 
 
 def _reconstruir_recusa(resp: Mapping[str, Any], saida_padrao: int) -> RecusaEscrita:
@@ -304,17 +310,7 @@ def _erro_apos_envio_repasse(
                 proximo="",
             )
         )
-    return RecusaEscrita(
-        ErroEscrita(
-            saida=5,
-            codigo=codigo,
-            onde="soquete",
-            recebido=detalhe,
-            regra="falha após o envio da escrita torna o desfecho indeterminável",
-            cura="repita a chamada com o mesmo --pedido para dedup seguro",
-            proximo=f"{verbo} {' '.join(argv_envio)}".strip(),
-        )
-    )
+    return _recusa_indeterminavel(codigo, detalhe, f"{verbo} {' '.join(argv_envio)}".strip())
 
 
 def _enviar_quadro_af_unix(
