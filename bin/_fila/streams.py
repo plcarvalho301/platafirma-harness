@@ -13,7 +13,7 @@
 # consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api POST /eventos/mensagem, ntfy POST /, ntfy GET /<topico>/json
 # ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · FILA_NOTIFICACAO_URL[=http://127.0.0.1:8112] · FILA_NOTIFICACAO_PUBLICA_URL[=https://fila.platafirma.org] · FILA_NOTIFICACAO_TOKEN (ou o segredo FILA_NOTIFICACAO_SEGREDO[=ntfy/NTFY_FILA_TOKEN] no armario de chaves) · FILA_BOTAO_TOKEN (ou o segredo FILA_BOTAO_SEGREDO[=ntfy/NTFY_BOTAO_TOKEN] no armario de chaves) · FILA_SELO_CHAVE (ou o segredo FILA_SELO_SEGREDO[=ntfy/NTFY_SELO_CHAVE] no armario de chaves) · FILA_SELO_PRAZO_S[=604800] · FILA_NOTIFICACAO_TIMEOUT_S[=2.5]
 # depende: modulo redis no venv; arvore abertura/<cadeira>/persona.md (fonte de destinatario); rede ao loopback da malha
-# escreve: enviar=malha,eventos.negocio — XADD na caixa do destinatario ou POST /eventos/mensagem (componente:eventos); entrega no grupo (ler quente: move o ponteiro, carta fica pendurada); XACK (tratar); nada em status/tipos/ler frio/--penduradas
+# escreve: enviar=malha,eventos.negocio — XADD na caixa do destinatario ou POST /eventos/mensagem (componente:eventos); entrega no grupo (ler quente: move o ponteiro; informativa leva XACK+XDEL, acionavel fica pendurada); XACK+XDEL (tratar); nada em status/tipos/ler frio/--penduradas
 # substitui: redis-cli XADD/XREADGROUP/XRANGE na caixa; o "cola a mensagem aqui" que a conduta do dono proibe
 # conforme: parcial (spec_fila §6)
 #
@@ -25,9 +25,9 @@
 # Tres estados, os de toda mensageria de producao (Streams, Kafka, RabbitMQ, SQS):
 #   nao lida   — depois do ponteiro do grupo (last-delivered-id);
 #   pendurada  — entregue e sem XACK: esta na PEL do grupo;
-#   tratada    — XACK feito.
-# `ler` e XREADGROUP ">": entrega e move o ponteiro, SEM XACK. `tratar <id>` e o
-# XACK, depois que a carta virou ato (resposta, card, mesa) ou foi superada. Antes
+#   tratada    — XACK feito e entrada removida do stream por XDEL.
+# `ler` e XREADGROUP ">": entrega e move o ponteiro; informativa leva XACK+XDEL
+# imediato e acionavel fica pendurada ate `tratar <id>` ou `--responde`. Antes
 # o ack vinha na entrega (o auto-commit do Kafka), e a carta lida pela metade
 # sumia sem ninguem ter tratado; por isso o `descansar` relia os 7 dias inteiros.
 # `--penduradas` le PEL + nao lidas, sem mover nada — o equivalente da reentrega
@@ -36,11 +36,10 @@
 # `--tudo` e `--desde` sao leitura FRIA (XRANGE): nao movem o ponteiro, entao
 # reler historico nunca queima carta nova.
 #
-# RETENCAO: 7 dias por idade, tratada ou nao, por XTRIM MINID no timer do motor
-# como a retencao do Kafka e o XTRIM do proprio Valkey. E a unica
-# coisa que apaga carta; a pendurada vencida sai tambem da PEL no mesmo timer. O
-# `descansar` avisa a pendurada com mais de 5 dias. Mensagem e consumo curto; o
-# que tem permanencia vira card, commit ou wiki antes de vencer.
+# RETENCAO: carta tratada sai da malha no tratamento (XACK+XDEL). Cartas nao
+# tratadas (novas ou penduradas) tem teto de 7 dias por idade via XTRIM MINID no
+# timer do motor (que tambem varre eventuais tratadas orfas fora da PEL). O que
+# tem permanencia vira evento em componente:eventos, card, commit ou documento.
 import argparse
 import hashlib
 import hmac
@@ -346,6 +345,31 @@ def _pre_tratadas(rc, persona: str) -> set:
     return set(rc.smembers(f"tratadas:{persona}") or ())
 
 
+def _apaga_carta(rc, chave: str, tecnico: str, *, de: str = "", msgid: str = "") -> None:
+    """Remove carta ja tratada do stream da malha e do indice `enviadas:<de>`."""
+    if hasattr(rc, "xdel"):
+        rc.xdel(chave, tecnico)
+    if de and msgid and hasattr(rc, "zrem"):
+        de_canon = canoniza_persona(de) or de
+        rc.zrem(f"enviadas:{de_canon}", msgid)
+
+
+def _registra_resposta(rc, autor: str, msgid: str, responde: str) -> None:
+    """Registra par `(autor, responde)` e elo `msgid -> responde` fora do stream para reconciliacao apos XDEL."""
+    if not responde:
+        return
+    autor_c = canoniza_persona(autor) or autor
+    if autor_c and hasattr(rc, "sadd"):
+        chave_resp = f"respondidas:{autor_c}"
+        rc.sadd(chave_resp, responde)
+        if hasattr(rc, "expire"):
+            rc.expire(chave_resp, RETENCAO_INDICE_SEG)
+    if msgid and msgid != responde and hasattr(rc, "hset"):
+        rc.hset("respondidas:pai", msgid, responde)
+        if hasattr(rc, "expire"):
+            rc.expire("respondidas:pai", RETENCAO_INDICE_SEG)
+
+
 def _campos(plano: dict, tecnico: str) -> dict:
     return {
         "tecnico": tecnico,
@@ -393,8 +417,8 @@ def _confirma_na_entrega(persona: str, tipo: str) -> bool:
 def novas(rc, persona: str, quantas: int = 500):
     """XREADGROUP '>': so o que a cadeira ainda nao viu. Entrega e move o ponteiro.
     Cartas acionaveis ficam penduradas ate `tratar` ou `--responde`; cartas informativas
-    (resposta, decisao, handoff, recusa) recebem XACK imediato na entrega (#4432).
-    Cartas ja pre-tratadas em `tratadas:<persona>` recebem XACK imediato e nao sao reentregues."""
+    (resposta, decisao, handoff, recusa) recebem XACK+XDEL imediato na entrega (#4432, #4925).
+    Cartas ja pre-tratadas em `tratadas:<persona>` recebem XACK+XDEL imediato e nao sao reentregues."""
     garante_grupo(rc, persona)
     resp = rc.xreadgroup(GRUPO, persona, {stream_key(persona): ">"}, count=quantas)
     if not resp:
@@ -405,11 +429,13 @@ def novas(rc, persona: str, quantas: int = 500):
     for tecnico, plano in resp[0][1]:
         if tecnico in pre:
             rc.xack(chave, GRUPO, tecnico)
+            _apaga_carta(rc, chave, tecnico, de=plano.get("de", ""), msgid=plano.get("id", tecnico))
             if hasattr(rc, "srem"):
                 rc.srem(f"tratadas:{persona}", tecnico)
             continue
         if _confirma_na_entrega(persona, plano.get("tipo", "")):
             rc.xack(chave, GRUPO, tecnico)
+            _apaga_carta(rc, chave, tecnico, de=plano.get("de", ""), msgid=plano.get("id", tecnico))
         saida.append(_campos(plano, tecnico))
     return saida
 
@@ -450,6 +476,15 @@ def _pares_respondidos_no_stream(rc: object, persona: str, remetentes: set[str])
                 de_c = canoniza_persona(plano.get("de", "")) or plano.get("de", "")
                 if cx == persona or de_c == persona:
                     respondidas.add((de_c, resp_id))
+    if hasattr(rc, "smembers"):
+        for autor in caixas:
+            for resp_id in rc.smembers(f"respondidas:{autor}") or ():
+                if resp_id:
+                    respondidas.add((autor, resp_id))
+    if hasattr(rc, "hgetall"):
+        for mid, resp_id in (rc.hgetall("respondidas:pai") or {}).items():
+            if mid and resp_id and mid != resp_id:
+                pais_por_msgid.setdefault(mid, resp_id)
     # Expansao transitiva: se C responde B e B responde A, A tambem foi superada na conversa.
     expandidas: set[tuple[str, str]] = set(respondidas)
     for autor, alvo in respondidas:
@@ -481,6 +516,7 @@ def _reconcilia_pel_respondidas(rc: object, persona: str) -> list[dict]:
         m = _campos(plano, t)
         if _confirma_na_entrega(persona, m.get("tipo", "")):
             rc.xack(chave, GRUPO, tecnico)
+            _apaga_carta(rc, chave, tecnico, de=m["de"], msgid=m["msgid"])
             continue
         m["estado"] = "pendurada"
         candidatas.append((tecnico, m))
@@ -496,6 +532,7 @@ def _reconcilia_pel_respondidas(rc: object, persona: str) -> list[dict]:
         de_c = canoniza_persona(m["de"]) or m["de"]
         if (persona, mid) in respondidas or (de_c, mid) in respondidas:
             rc.xack(chave, GRUPO, tecnico)
+            _apaga_carta(rc, chave, tecnico, de=m["de"], msgid=m["msgid"])
             continue
         vivas.append(m)
     return vivas
@@ -524,16 +561,19 @@ def penduradas(rc, persona: str):
     return saida
 
 def tratar(rc, persona: str, msgids):
-    """XACK por msgid. Devolve [(msgid, resultado)] com resultado em
+    """XACK+XDEL por msgid. Devolve [(msgid, resultado)] com resultado em
     'tratada' | 'ja tratada' | 'nao lida' | 'nao existe'. Cartas lidas em modo
     frio (`--tudo`/`--desde`/`--penduradas`, ainda a frente do ponteiro) sao
-    registradas em `tratadas:<persona>` para receber XACK automatico em `novas()`
-    sem queimar cartas novas de outros remetentes."""
+    removidas diretamente por XDEL (ou registradas em `tratadas:<persona>` quando
+    o cliente nao expoe XDEL) sem queimar cartas novas de outros remetentes."""
     garante_grupo(rc, persona)
     chave = stream_key(persona)
     por_msgid = {}
+    por_tecnico = {}
     for t, plano in rc.xrange(chave, min="-", max="+"):
-        por_msgid.setdefault(plano.get("id", t), t)
+        mid_plano = plano.get("id", t)
+        por_msgid.setdefault(mid_plano, t)
+        por_tecnico[t] = (plano.get("de", ""), mid_plano)
     pend = set(_ids_pendurados(rc, persona))
     pre = _pre_tratadas(rc, persona)
     ponteiro = "0-0"
@@ -553,9 +593,17 @@ def tratar(rc, persona: str, msgids):
             saida.append((mid, "nao existe"))
         elif tecnico in pend:
             rc.xack(chave, GRUPO, tecnico)
+            de_c, mid_c = por_tecnico.get(tecnico, ("", mid))
+            _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c)
             saida.append((mid, "tratada"))
         elif _id(tecnico) > _id(ponteiro):
-            if tecnico in pre:
+            if hasattr(rc, "xdel"):
+                de_c, mid_c = por_tecnico.get(tecnico, ("", mid))
+                _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c)
+                if tecnico in pre and hasattr(rc, "srem"):
+                    rc.srem(f"tratadas:{persona}", tecnico)
+                saida.append((mid, "tratada"))
+            elif tecnico in pre:
                 saida.append((mid, "ja tratada"))
             elif hasattr(rc, "sadd"):
                 rc.sadd(f"tratadas:{persona}", tecnico)
@@ -566,6 +614,8 @@ def tratar(rc, persona: str, msgids):
             else:
                 saida.append((mid, "nao lida"))
         else:
+            de_c, mid_c = por_tecnico.get(tecnico, ("", mid))
+            _apaga_carta(rc, chave, tecnico, de=de_c, msgid=mid_c)
             saida.append((mid, "ja tratada"))
     return saida
 
@@ -650,12 +700,12 @@ def _idle_consumer_seg(rc, chave: str, persona: str):
 
 
 def conta_novas(rc, persona: str, detalhado: bool = False):
-    """(novas, total no historico) sem mover o ponteiro.
+    """(novas, total vivo na malha) sem mover o ponteiro.
 
     `lag` do XINFO vem NULO quando o stream ja sofreu XDEL — o servidor perde a
     conta de entradas e devolve indefinido em vez de zero. Contar zero ali diria
-    "caixa em dia" com carta nova dentro, entao o caminho seguro e contar por
-    XRANGE exclusivo a partir do ponteiro, que nao depende de entries-read.
+    "caixa em dia" com carta nova dentro, entao a contagem usa sempre XRANGE
+    exclusivo a partir do ponteiro, que nao depende de entries-read nem de lag.
 
     Com detalhado=True devolve uma 4-tupla, acrescida de:
     - idade_mais_antiga_seg: idade da carta pendente mais antiga (None se nao
@@ -676,11 +726,8 @@ def conta_novas(rc, persona: str, detalhado: bool = False):
         # So o que nao foi entregue. A pendurada (PEL) conta a parte, em
         # conta_penduradas: lida e nao tratada nao e carta nova.
         ponteiro = g.get("last-delivered-id", "0-0")
-        if g.get("lag") is not None and not pre:
-            n = g["lag"]
-        else:
-            depois = [t for t, _ in rc.xrange(chave, min=f"({ponteiro}", max="+") if t not in pre]
-            n = len(depois)
+        depois = [t for t, _ in rc.xrange(chave, min=f"({ponteiro}", max="+") if t not in pre]
+        n = len(depois)
         break
 
     if not detalhado:
@@ -777,13 +824,13 @@ def cmd_status(rc, eu: str, args):
     for p in personas:
         n, total = conta_novas(rc, p)
         pend = conta_penduradas(rc, p) if total else 0
-        trecho_pend = f"{pend} pendurada(s) · " if pend else ""
         if n:
-            print(f"{p}: {n} nova(s) · {trecho_pend}{total} no historico (7 dias)")
+            sufixo = f" · {pend} pendurada(s)" if pend else ""
+            print(f"{p}: {n} nova(s){sufixo}")
         elif pend:
-            print(f"{p}: nada novo · {trecho_pend}{total} no historico (7 dias)")
+            print(f"{p}: nada novo · {pend} pendurada(s)")
         elif total:
-            print(f"{p}: caixa em dia · {total} no historico (7 dias)")
+            print(f"{p}: caixa em dia · {total} na malha")
         else:
             print(f"{p}: caixa vazia")
 
@@ -840,7 +887,7 @@ def _cmd_ler_id(rc, eu: str, msgid: str, json_mode: bool, caixa_dica: str = None
         caixas = todas_caixas
     achou = _achar_na_malha(rc, msgid, caixas)
     if not achou:
-        msg = f"carta nao encontrada: {msgid} (expirada >7d ou id errado)"
+        msg = f"carta nao encontrada: {msgid} (ja tratada, expirada >7d ou id errado)"
         if json_mode:
             _falha_json(msg, 1)
         sys.stderr.write(f"erro: {msg}\n")
@@ -1240,20 +1287,47 @@ def _texto_cita_codigo(texto: str, codigo: str) -> bool:
 
 
 def _pedidos_abertos_da_cadeira(rc: object, cadeira: str) -> list[dict]:
-    """Pedidos de `cadeira` em caixa:dono ainda sem resposta do dono em caixa:<cadeira>."""
+    """Pedidos de `cadeira` ao dono ainda sem resposta do dono (indice dedicado + fallback no stream)."""
     respondidos: set[str] = set()
+    if hasattr(rc, "smembers"):
+        respondidos.update(rc.smembers(f"ntfy:pedidos_respondidos:{cadeira}") or ())
     for m in frias(rc, cadeira):
         de_c = canoniza_persona(m["de"]) or m["de"]
         resp = (m.get("responde") or "").strip()
         if de_c == DONO and resp:
             respondidos.add(resp)
     abertos = []
+    vistos: set[str] = set()
+    if hasattr(rc, "hgetall"):
+        for mid, assunto in (rc.hgetall(f"ntfy:pedidos_abertos:{cadeira}") or {}).items():
+            if mid and mid not in respondidos and mid not in vistos:
+                abertos.append({"msgid": mid, "assunto": assunto, "de": cadeira, "tipo": "pedido"})
+                vistos.add(mid)
     for m in frias(rc, DONO):
         de_c = canoniza_persona(m["de"]) or m["de"]
         tipo_m = (m.get("tipo") or "").strip().lower()
-        if de_c == cadeira and tipo_m == "pedido" and m["msgid"] not in respondidos:
+        if de_c == cadeira and tipo_m == "pedido" and m["msgid"] not in respondidos and m["msgid"] not in vistos:
             abertos.append(m)
+            vistos.add(m["msgid"])
+    abertos.sort(key=lambda item: item.get("msgid", ""))
     return abertos
+
+
+def _registra_pedido_aberto(rc: object, cadeira: str, msgid: str, assunto: str) -> None:
+    if not cadeira or not msgid or not hasattr(rc, "hset"):
+        return
+    chave = f"ntfy:pedidos_abertos:{cadeira}"
+    rc.hset(chave, msgid, assunto or "")
+    if hasattr(rc, "expire"):
+        rc.expire(chave, RETENCAO_INDICE_SEG)
+
+
+def _fecha_pedido_aberto(rc: object, cadeira: str, msgid: str) -> None:
+    if not cadeira or not msgid:
+        return
+    if hasattr(rc, "hdel"):
+        rc.hdel(f"ntfy:pedidos_abertos:{cadeira}", msgid)
+    _registra_conjunto_ntfy(rc, f"ntfy:pedidos_respondidos:{cadeira}", msgid)
 
 
 def _registra_conjunto_ntfy(rc: object, chave: str, valor: str | None) -> None:
@@ -1433,6 +1507,9 @@ def _grava_carta_do_dono(rc: object, persona: str, campos: dict[str, str]) -> st
     entrada = {"id": msgid, "de": DONO, "ref": "", **campos}
     tecnico = rc.xadd(stream_key(persona), entrada)
     _registra_msgid(rc, msgid, persona, tecnico, DONO)
+    if campos.get("responde"):
+        _registra_resposta(rc, DONO, msgid, campos["responde"])
+        _fecha_pedido_aberto(rc, persona, campos["responde"])
     return msgid
 
 
@@ -1565,10 +1642,12 @@ def _colher_respostas_do_dono(rc: object, persona: str) -> None:
 
 
 def _fecha_carta_do_dono(rc: object, carta: dict, destinatarios: list, tecnico: str) -> None:
-    """Entrega a carta na PEL do grupo e a confirma (XACK) se nao ha aviso a dar ou se ele saiu; sem aviso, fica pendurada."""
+    """Entrega a carta na PEL do grupo e a confirma (XACK+XDEL) se nao ha aviso a dar ou se ele saiu; sem aviso, fica pendurada."""
     garante_grupo(rc, DONO)
     chave = stream_key(DONO)
     rc.xreadgroup(GRUPO, DONO, {chave: ">"}, count=500)
+    if carta["tipo"] == "pedido":
+        _registra_pedido_aberto(rc, carta["de"], carta.get("msgid", ""), carta.get("assunto", ""))
     if carta["tipo"] in TIPOS_QUE_NOTIFICAM:
         try:
             _notifica(rc, carta["de"], carta["tipo"], carta["assunto"], destinatarios, msgid=carta.get("msgid", ""))
@@ -1576,6 +1655,7 @@ def _fecha_carta_do_dono(rc: object, carta: dict, destinatarios: list, tecnico: 
             sys.stderr.write(f"aviso: a notificacao nao saiu ({exc}); a carta ficou pendurada na caixa do dono (`fila status dono`).\n")
             return
     rc.xack(chave, GRUPO, tecnico)
+    _apaga_carta(rc, chave, tecnico, de=carta.get("de", ""), msgid=carta.get("msgid", ""))
 
 
 def _assunto_do_corpo(corpo: str, limite: int = 120) -> str:
@@ -1688,6 +1768,8 @@ def cmd_enviar(rc, eu: str, args):
             "ref": args.ref or "", "responde": args.responde or "", "corpo": corpo,
         })
         _registra_msgid(rc, msgid, dest, tecnico, de)
+        if args.responde:
+            _registra_resposta(rc, de, msgid, args.responde)
         if dest == DONO:
             tecnico_do_dono = tecnico
             msgid_do_dono = msgid
@@ -2035,6 +2117,8 @@ def cmd_enviar_automacao(rc, args):
             "ref": args.ref or "", "responde": args.responde or "", "corpo": corpo,
         })
         _registra_msgid(rc, msgid, dest, tecnico, de)
+        if args.responde:
+            _registra_resposta(rc, de, msgid, args.responde)
         print(msgid)
 
 

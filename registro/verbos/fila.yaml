@@ -5,7 +5,7 @@ operacoes:
   - nome: status
     ato_catalogo: ler
     escrita: false
-    resumo: mostra a profundidade da caixa de entrada (novas, penduradas e janela de 7 dias); em sessão de face (PF_SUJEITO sem PF_CADEIRA) aceita <persona> ou --todas
+    resumo: mostra a profundidade da caixa de entrada (novas e penduradas vivas); em sessão de face (PF_SUJEITO sem PF_CADEIRA) aceita <persona> ou --todas
     uso:
       - "fila status [<persona>] [--todas] [--json] [--eu <cadeira>] [--sessao-id <id>]"
     flags:
@@ -31,11 +31,11 @@ operacoes:
       - flag: "--penduradas"
         resumo: lista cartas ainda não tratadas sem mover o ponteiro
       - flag: "--tudo [<remetente>]"
-        resumo: percorre o histórico de 7 dias sem mover o ponteiro
+        resumo: percorre as cartas vivas (não tratadas) sem mover o ponteiro
       - flag: "--desde <data>"
-        resumo: filtra histórico a partir de AAAA-MM-DD ou AAAAMMDDTHHMMSS
+        resumo: filtra cartas vivas a partir de AAAA-MM-DD ou AAAAMMDDTHHMMSS
       - flag: "--enviadas"
-        resumo: lista cartas enviadas pela cadeira nos últimos 7 dias
+        resumo: lista cartas enviadas pela cadeira ainda vivas na malha
       - flag: "--id <msgid>"
         resumo: abre uma carta específica pelo identificador
       - flag: "--remetente <slug>"
