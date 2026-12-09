@@ -15,7 +15,7 @@ FORMAS_ESCRITA = frozenset(
 )
 FORMAS_ENSAIAR = frozenset({"criar", "trocar", "recompor"})
 FORMATOS_CONTEUDO = frozenset({"inteiro", "trecho", "patch"})
-DOCUMENTOS_ALVO = frozenset({"golden", "referencia"})
+DOCUMENTOS_ALVO = frozenset({"golden", "referencia", "html"})
 
 CODIGOS_POR_SAIDA: dict[int, frozenset[str]] = {
     1: frozenset(

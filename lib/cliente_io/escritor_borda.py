@@ -696,7 +696,7 @@ def _sugerir_chave_de_caminho(caminho: str) -> str:
         if limpo.startswith(pref):
             partes = limpo[len(pref) :].split("/")
             if len(partes) >= _MIN_PARTES_CHAVE_CAMINHO:
-                slug = partes[-1].removesuffix(".md")
+                slug = partes[-1].removesuffix(".md").removesuffix(".html")
                 return f"{partes[0]}:{slug}"
     return "<classe>:<slug>"
 
@@ -722,7 +722,7 @@ def _validar_chave(
             )
         )
     parece_caminho = chave.startswith(_PREFIXOS_CAMINHO_SOLTO) or (
-        exige_objeto_casa and ("/" in chave or chave.endswith((".md", ".yaml", ".json")))
+        exige_objeto_casa and ("/" in chave or chave.endswith((".md", ".html", ".yaml", ".json")))
     )
     if parece_caminho and (exige_objeto_casa or ":" not in chave):
         chave_sug = _sugerir_chave_de_caminho(chave)
@@ -858,8 +858,8 @@ def _validar_flags_e_opcoes(
                 codigo="conflito-de-opcoes",
                 onde="--documento",
                 recebido=documento,
-                regra="--documento aceita apenas golden ou referencia",
-                cura="passe --documento golden ou --documento referencia",
+                regra="--documento aceita apenas golden, referencia ou html",
+                cura="passe --documento golden, --documento referencia ou --documento html",
                 proximo="",
             )
         )
