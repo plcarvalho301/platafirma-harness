@@ -1,5 +1,5 @@
 # componente: componente:verbo-repo
-"""Gestão da bancada isolada de cada card e operações fora do caminho até a `main`.
+"""Gestão da bancada isolada de cada item de trabalho (card ou item da lousa) e operações fora do caminho até a `main`.
 
 Reusa diretamente as camadas comuns da casa:
 - `raizes` (`lib/raizes.py`) para resolução e confinamento da raiz da bancada;
@@ -130,8 +130,25 @@ def _componentes_dos_arquivos(wt: Path, caminhos: Sequence[str]) -> frozenset[st
     return frozenset(a for a in achados if a)
 
 
+_PREFIXO_CARD = "card:"
+_FORA_DO_NOME_DE_RAMO = re.compile(r"[^0-9A-Za-z._-]+")
+
+
 def _limpar_card(card: str) -> str:
-    return card.strip().lstrip("#")
+    """Normaliza a chave do item de trabalho para nome de ramo, de pasta e de mudança.
+
+    A bancada abre por card ou por item da lousa. `#4499`, `card:4499` e `4499` dão `4499`;
+    `turno:o20261209T015719-cf98db` dá `turno-o20261209T015719-cf98db`, porque o git não
+    aceita dois-pontos, espaço e outros sinais no nome do ramo.
+    """
+    chave = card.strip().lstrip("#")
+    if chave.startswith(_PREFIXO_CARD):
+        chave = chave[len(_PREFIXO_CARD):].lstrip("#")
+    chave = _FORA_DO_NOME_DE_RAMO.sub("-", chave)
+    chave = re.sub(r"\.{2,}", ".", chave).strip("-.")
+    if chave.endswith(".lock"):
+        chave = chave[: -len(".lock")] + "-lock"
+    return chave
 
 
 def blob_sha1(dados: bytes) -> str:
@@ -839,9 +856,9 @@ class ServicoBancada:
                 DetalheErro(
                     onde="bancada",
                     recebido=repositorio,
-                    regra="Repositórios de código exigem a chave do card para localizar a bancada.",
-                    cura="Informe o número ou chave do card ao lado do repositório.",
-                    proximo=f"dev abrir bancada {repositorio} <card>",
+                    regra="Em repositório de código, a bancada se acha pela chave do item de trabalho: o número do card ou a chave do item da lousa.",
+                    cura="Informe a chave ao lado do repositório. Item da lousa serve, sem story (ex.: turno:<id>).",
+                    proximo=f"dev listar bancada {repositorio}",
                 ),
             )
         raiz_repo = self.raiz / "wt" / repositorio
@@ -873,7 +890,7 @@ class ServicoBancada:
             DetalheErro(
                 onde="bancada",
                 recebido=f"{repositorio} {card}",
-                regra="A bancada do card precisa estar aberta antes da operação.",
+                regra="A bancada do item de trabalho precisa estar aberta antes da operação.",
                 cura=f"Abra a bancada com 'dev abrir bancada {repositorio} {limpo}'.",
                 proximo=f"dev abrir bancada {repositorio} {limpo}",
             ),
@@ -939,7 +956,7 @@ class ServicoBancada:
         pedido: str | None = None,
         modo_teste: bool = False,
     ) -> ResultadoOperacao:
-        """Abre a bancada do card a partir de `origin/main`."""
+        """Abre a bancada do item de trabalho (card ou item da lousa) a partir de `origin/main`."""
         self._recusar_mutacao_casa("abrir", repositorio)
         if not card:
             raise ErroDev(
@@ -948,9 +965,21 @@ class ServicoBancada:
                 DetalheErro(
                     onde="dev abrir",
                     recebido=repositorio,
-                    regra="Abrir bancada em repositório de código exige a chave do card.",
-                    cura="Informe o número ou chave do card ao chamar dev abrir.",
-                    proximo=f"dev abrir bancada {repositorio} <card>",
+                    regra="Abrir bancada em repositório de código pede a chave do item de trabalho: o número do card ou a chave do item da lousa.",
+                    cura="Informe a chave ao lado do repositório. Item da lousa serve, sem story (ex.: turno:<id>).",
+                    proximo=f"dev abrir bancada {repositorio} <item>",
+                ),
+            )
+        if not _limpar_card(card):
+            raise ErroDev(
+                2,
+                "card-ausente",
+                DetalheErro(
+                    onde="dev abrir",
+                    recebido=card,
+                    regra="A chave do item de trabalho não tem letra nem número que sirva de nome de ramo.",
+                    cura="Informe o número do card ou a chave do item da lousa (ex.: turno:<id>).",
+                    proximo=f"dev abrir bancada {repositorio} <item>",
                 ),
             )
         self.forge.url_repositorio(repositorio)
@@ -991,7 +1020,7 @@ class ServicoBancada:
                 DetalheErro(
                     onde="dev abrir",
                     recebido=wt_add.stderr.strip(),
-                    regra="Não foi possível criar a bancada do card.",
+                    regra="Não foi possível criar a bancada do item de trabalho.",
                     cura="Verifique o clone base e repita a chamada.",
                     proximo=f"dev sanear {repositorio} --relatar",
                 ),

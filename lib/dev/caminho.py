@@ -165,7 +165,7 @@ class ServicoCaminho:
         """Refaz os commits do ramo sobre `origin/main` (sem portão embutido no verbo)."""
         self._garantir_regime_codigo("sincronizar", repositorio)
         if not card:
-            raise ErroDev(2, "card-ausente", DetalheErro(onde="dev sincronizar", recebido=repositorio, regra="Informe o card."))
+            raise ErroDev(2, "card-ausente", DetalheErro(onde="dev sincronizar", recebido=repositorio, regra="Informe a chave do item de trabalho: o número do card ou a chave do item da lousa."))
         limpo = _limpar_card(card)
         wt = self.bancada.resolver_bancada(repositorio, card)
 
@@ -230,7 +230,7 @@ class ServicoCaminho:
         """Confirma que a `main` remota é ancestral do candidato e grava `julgada`."""
         self._garantir_regime_codigo("base", repositorio)
         if not card:
-            raise ErroDev(2, "card-ausente", DetalheErro(onde="dev base", recebido=repositorio, regra="Informe o card."))
+            raise ErroDev(2, "card-ausente", DetalheErro(onde="dev base", recebido=repositorio, regra="Informe a chave do item de trabalho: o número do card ou a chave do item da lousa."))
         limpo = _limpar_card(card)
         wt = self.bancada.resolver_bancada(repositorio, card)
 
@@ -376,7 +376,7 @@ class ServicoCaminho:
         """Avança a `main` em avanço direto e limpa a bancada."""
         self._garantir_regime_codigo("mesclar", repositorio)
         if not card:
-            raise ErroDev(2, "card-ausente", DetalheErro(onde="dev mesclar", recebido=repositorio, regra="Informe o card."))
+            raise ErroDev(2, "card-ausente", DetalheErro(onde="dev mesclar", recebido=repositorio, regra="Informe a chave do item de trabalho: o número do card ou a chave do item da lousa."))
         limpo = _limpar_card(card)
 
         try:
