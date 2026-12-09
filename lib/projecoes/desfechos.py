@@ -39,7 +39,7 @@ _CAMINHO_MAPA = Path("registro/desfechos/mapa-padrao-de-destino.yaml")
 _CAMINHO_ESQUEMA_MAPA = Path("registro/esquemas/mapa-padrao-de-destino.schema.json")
 _CAMINHO_ATOS = Path("registro/atos.yaml")
 _CAMINHO_ESQUEMA_ATOS = Path("registro/esquemas/atos.schema.json")
-_CAMINHO_ESQUEMA_VERBO = Path("registro/esquemas/verbo.schema.json")
+_CAMINHO_ESQUEMA_VERBO = Path("registro/esquemas/atendente.schema.json")
 
 
 class ErroCompilacaoDesfechos(RuntimeError):

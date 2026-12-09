@@ -1,0 +1,163 @@
+nome: casa
+versao: "1.0.0"
+atendente: olaria:olaria
+capacidades:
+  - capacidade:arquitetura
+  - capacidade:inteligencia
+  - capacidade:norma
+  - capacidade:ontologia
+  - capacidade:processos
+  - capacidade:tesauros
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/casa.yaml
+esquema_saida_padrao: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
+resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
+forma:
+  - "casa criar <classe> <arquivo.yaml|->"
+  - "casa trocar <classe> <chave> <versao> <arquivo.yaml|->"
+  - "casa ensaiar <criar|trocar|recompor> [<args>]"
+  - "casa verificar <alvo> [--regua <regua>]"
+exemplo: "casa ensaiar criar declaracao -"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato de escrita, ensaio, transição, remoção ou verificação na Olaria.
+      pode_faltar: false
+    - nome: entrada_yaml
+      tipo: string
+      significado: Envelope YAML pela entrada padrão ou arquivo, nos atos de mutação.
+      pode_faltar: true
+  credencial: "Sessão ativa com concessão sobre a capacidade dona da classe alvo."
+  antes:
+    - "Ler a versão atual da ficha antes de chamar trocar."
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+    - nome: versao
+      tipo: string
+      formato: uuid7
+      significado: Identificador da fornada gravada pela Olaria.
+      pode_faltar: true
+  muda: "Sem efeito em ensaiar e verificar; grava nova fornada na Olaria e publica artefatos nos atos de escrita e apagamento."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - versao-divergente
+  - forma-invalida
+  - ficha-abaixo-do-minimo
+  - acesso-negado
+atos:
+  - apagar
+  - escrever
+  - verificar
+operacoes:
+  - nome: ensaiar
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Simula criação, troca ou recomposição na Olaria sem gravar fornada.
+    forma:
+      - "casa ensaiar criar <classe> <arquivo.yaml|->"
+      - "casa ensaiar trocar <classe> <chave> <versao> <arquivo.yaml|->"
+    exemplo: "casa ensaiar criar declaracao -"
+    obrigacao:
+      manda:
+        - nome: envelope
+          tipo: string
+          significado: YAML do catálogo ou das fichas a ensaiar.
+          pode_faltar: false
+      credencial: "Concessão sobre a classe alvo."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: resultado
+          tipo: string
+          significado: Relatório de ensaio indicando se mudaria ou apontando violações.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - ficha-abaixo-do-minimo
+  - nome: criar
+    ato_catalogo: escrever
+    modo: escrita
+    esquema_saida: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
+    resumo: Grava novas fichas ou classes na Olaria a partir de YAML.
+    forma:
+      - "casa criar <classe> <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
+    exemplo: "casa criar declaracao -"
+    obrigacao:
+      manda:
+        - nome: classe
+          tipo: string
+          significado: Slug da classe alvo no catálogo.
+          pode_faltar: false
+        - nome: envelope
+          tipo: string
+          significado: Envelope YAML com a ficha a criar.
+          pode_faltar: false
+      credencial: "Concessão de escrita sobre a classe."
+      antes:
+        - "Passar em casa ensaiar criar sem erro."
+    contrapartida:
+      volta:
+        - nome: versao
+          tipo: string
+          formato: uuid7
+          significado: UUIDv7 da fornada gravada.
+          pode_faltar: false
+      muda: "Cria a ficha e suas ligações no banco casa."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - acesso-negado
+  - nome: trocar
+    ato_catalogo: escrever
+    modo: escrita
+    esquema_saida: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
+    resumo: Atualiza ficha existente mediante conferência otimista de versão UUIDv7.
+    forma:
+      - "casa trocar <classe> <chave> <versao> <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
+    exemplo: "casa trocar componente componente:cliente-io 01a24cef-ca71-70c3-a6a0-3e7b45a9ffa5 -"
+    obrigacao:
+      manda:
+        - nome: chave
+          tipo: string
+          significado: Chave da ficha a alterar.
+          pode_faltar: false
+        - nome: versao
+          tipo: string
+          formato: uuid7
+          significado: Versão lida mais recente da ficha.
+          pode_faltar: false
+      credencial: "Concessão de escrita sobre a classe."
+      antes:
+        - "Ler a ficha para obter a versão vigente."
+    contrapartida:
+      volta:
+        - nome: versao
+          tipo: string
+          formato: uuid7
+          significado: Nova versão UUIDv7 da ficha.
+          pode_faltar: false
+      muda: "Substitui dados e ligações da ficha em nova fornada."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - versao-divergente
+      - ficha-abaixo-do-minimo
+      - acesso-negado
+codigos:
+  - codigo: ficha-abaixo-do-minimo
+    classe_saida: erro
+    saida: 2
+    diagnostico: "A alteração deixa uma ficha abaixo da cardinalidade mínima declarada na shape."
+    cura: "Mantenha o mínimo exigido ou ajuste a restrição da classe antes."
+  - codigo: versao-divergente
+    classe_saida: erro
+    saida: 2
+    diagnostico: "A versão enviada diverge da versão gravada na Olaria."
+    cura: "Releia a ficha com busca ler para obter a versão atual."

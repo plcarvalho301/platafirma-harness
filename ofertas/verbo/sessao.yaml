@@ -1,0 +1,98 @@
+nome: sessao
+versao: "1.0.0"
+atendente: servico:harness:seguranca
+capacidades:
+  - capacidade:acesso
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/sessao.yaml
+resumo: Interface de linha de comando para cunhar, consultar, listar, encerrar e limpar sessões de trabalho.
+forma:
+  - "sessao abrir <cadeira> [--json]"
+  - "sessao ver <sessao_id> [--json]"
+  - "sessao listar [--json]"
+exemplo: "sessao listar --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato sobre o ciclo de vida de sessões.
+      pode_faltar: false
+  credencial: "Credencial com concessão sobre sessao."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em ver e listar; cunha, encerra ou limpa registros de sessão nos atos de escrita."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - forma-invalida
+  - chave-inexistente
+  - acesso-negado
+atos:
+  - escrever
+  - ler
+operacoes:
+  - nome: abrir
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Autoriza e cunha sessão para a cadeira no armazenamento vivo e no registro durável.
+    forma:
+      - "sessao abrir <cadeira> [--sessao-id <uuid>] [--json]"
+    exemplo: "sessao abrir engenharia --json"
+    obrigacao:
+      manda:
+        - nome: cadeira
+          tipo: string
+          significado: Slug da cadeira para a qual a sessão será aberta.
+          pode_faltar: false
+      credencial: "Concessão sessao_abrir para o sujeito."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: sessao_id
+          tipo: string
+          formato: uuid
+          significado: UUID da sessão cunhada.
+          pode_faltar: false
+      muda: "Cria sessão ativa no Valkey e grava evento durável de abertura."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - acesso-negado
+      - forma-invalida
+  - nome: ver
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Mostra os atributos vivos e duráveis de uma sessão pelo UUID.
+    forma:
+      - "sessao ver <sessao_id> [--json]"
+    exemplo: "sessao ver a13fe671-4d92-498c-85fd-e06a47658a56 --json"
+    obrigacao:
+      manda:
+        - nome: sessao_id
+          tipo: string
+          formato: uuid
+          significado: UUID da sessão consultada.
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre sessao."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: sessao
+          tipo: object
+          significado: Atributos da sessão consultada.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - chave-inexistente
+codigos:
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    diagnostico: "O UUID de sessão informado não existe."
+    cura: "Liste as sessões ativas com sessao listar."
+    proximo: "sessao listar --json"

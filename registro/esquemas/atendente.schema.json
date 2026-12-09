@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/atendente.schema.json",
+  "title": "Registro operacional de atendente de verbo",
+  "description": "Forma das operações, exemplos, variantes, limites e códigos de desfecho lidos pelo atendente e pelos compiladores de ajuda e desfechos em registro/verbos/<verbo>.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verbo",
+    "exemplos"
+  ],
+  "properties": {
+    "verbo": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "resumo": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ato_padrao": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "multiclasse": {
+      "type": "boolean"
+    },
+    "classes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "prazo_de_espera": {
+      "$ref": "#/$defs/duracao"
+    },
+    "tempo_maximo": {
+      "$ref": "#/$defs/duracao"
+    },
+    "teto_de_saida": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "esquema_entrada": {
+      "$ref": "#/$defs/esquema_entrada"
+    },
+    "atos_catalogo": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ato_catalogo"
+      }
+    },
+    "operacoes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/operacao"
+      }
+    },
+    "exemplos": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "variantes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "variantes_flag": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 2
+      }
+    },
+    "codigos": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/codigo_erro"
+      }
+    }
+  },
+  "$defs": {
+    "duracao": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "minimum": 1,
+      "pattern": "^[1-9][0-9]*(ms|s|m|h)?$"
+    },
+    "esquema_entrada": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "campos"
+      ],
+      "properties": {
+        "plano": {
+          "type": "boolean"
+        },
+        "campos": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/campo_entrada"
+          }
+        }
+      }
+    },
+    "campo_entrada": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tipo",
+        "descricao"
+      ],
+      "properties": {
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "string",
+            "boolean",
+            "integer",
+            "object",
+            "array"
+          ]
+        },
+        "formato": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "obrigatorio_em": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "opcional_em": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "descricao": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "flag_decl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flag",
+        "resumo"
+      ],
+      "properties": {
+        "flag": {
+          "type": "string",
+          "minLength": 2
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 2
+          }
+        }
+      }
+    },
+    "operacao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nome",
+        "resumo",
+        "uso",
+        "exemplo"
+      ],
+      "properties": {
+        "nome": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "aliases": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "ato_catalogo": {
+          "type": "string",
+          "enum": [
+            "ler",
+            "escrever",
+            "apagar",
+            "verificar",
+            "despachar"
+          ]
+        },
+        "modo": {
+          "type": "string",
+          "enum": [
+            "leitura",
+            "escrita",
+            "leitura|escrita"
+          ]
+        },
+        "tipos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "porque": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prazo_de_espera": {
+          "$ref": "#/$defs/duracao"
+        },
+        "tempo_maximo": {
+          "$ref": "#/$defs/duracao"
+        },
+        "teto_de_saida": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "escrita": {
+          "type": "boolean"
+        },
+        "exige_sessao": {
+          "type": "boolean"
+        },
+        "resumo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uso": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag_decl"
+          }
+        },
+        "mutuamente_exclusivas": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "string",
+              "minLength": 2
+            }
+          }
+        },
+        "subcomandos": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "subcomandos_detalhe": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nome",
+              "resumo",
+              "uso",
+              "exemplo"
+            ],
+            "properties": {
+              "nome": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resumo": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uso": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/flag_decl"
+                }
+              },
+              "exemplo": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "exemplo": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ato_catalogo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ato"
+      ],
+      "properties": {
+        "ato": {
+          "type": "string",
+          "enum": [
+            "ler",
+            "escrever",
+            "apagar",
+            "verificar",
+            "despachar"
+          ]
+        },
+        "formas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "prazo_de_espera": {
+          "$ref": "#/$defs/duracao"
+        },
+        "tempo_maximo": {
+          "$ref": "#/$defs/duracao"
+        },
+        "teto_de_saida": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "exemplo": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "codigo_erro": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "classe_saida": {
+          "type": "string",
+          "enum": [
+            "fez",
+            "engano",
+            "erro",
+            "quebra",
+            "bloqueio",
+            "indeterminavel"
+          ]
+        },
+        "saida": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "atos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "dispara": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^parada:[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "regra": {
+          "type": "string",
+          "minLength": 1
+        },
+        "diagnostico": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cura": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "[cC][oO][rR][rR][iI][jJ][aA]\\s+[eE]\\s+[tT][eE][nN][tT][eE]\\s+[nN][oO][vV][aA][mM][eE][nN][tT][eE]"
+          }
+        },
+        "proximo": {
+          "type": "string"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "codigo",
+            "classe_saida",
+            "regra",
+            "cura"
+          ]
+        },
+        {
+          "required": [
+            "codigo",
+            "saida",
+            "regra",
+            "cura"
+          ]
+        },
+        {
+          "required": [
+            "codigo",
+            "dispara"
+          ]
+        }
+      ]
+    }
+  }
+}

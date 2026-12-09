@@ -1,0 +1,82 @@
+nome: canal
+versao: "1.0.0"
+atendente: servico:harness:canal
+capacidades:
+  - capacidade:canais
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/canal.yaml
+resumo: Interface de linha de comando para operar atos declarados nas telas servidas pelo servidor de canais.
+forma:
+  - "canal <ato> [<args>] [--json]"
+exemplo: "canal listar --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato declarado na tela servida do canal.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de canais."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em leitura; executa o ato declarado da tela em despacho e escrita."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - ato-nao-declarado
+  - vista-desconhecida
+  - acesso-negado
+atos:
+  - despachar
+  - escrever
+  - ler
+operacoes:
+  - nome: despachar
+    ato_catalogo: despachar
+    modo: escrita
+    resumo: Executa um ato declarado na projeção de vistas de canal (compilada a partir das fichas de tela).
+    forma:
+      - "canal despachar <tela> <ato> [--json]"
+    exemplo: "canal despachar hub saude --json"
+    obrigacao:
+      manda:
+        - nome: tela
+          tipo: string
+          significado: Slug da ficha de tela que declara o ato.
+          pode_faltar: false
+        - nome: ato
+          tipo: string
+          significado: Identificador do ato declarado na tela.
+          pode_faltar: false
+      credencial: "Concessão do sujeito para o verbo subjacente ao ato."
+      antes:
+        - "A tela e o ato constam em projecoes/current/vistas-canal.json."
+    contrapartida:
+      volta:
+        - nome: retorno
+          tipo: object
+          significado: Saída estruturada devolvida pelo ato da tela.
+          pode_faltar: false
+      muda: "Aplica o efeito declarado pelo ato invocado na tela."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - vista-desconhecida
+      - ato-nao-declarado
+      - acesso-negado
+codigos:
+  - codigo: vista-desconhecida
+    classe_saida: engano
+    saida: 1
+    diagnostico: "A tela solicitada não possui atos declarados em vistas-canal.json."
+    cura: "Liste as fichas da classe tela e confira o slug."
+    proximo: "busca listar tela"
+  - codigo: ato-nao-declarado
+    classe_saida: erro
+    saida: 2
+    diagnostico: "O ato não está declarado na ficha da tela."
+    cura: "Confira os atos declarados na ficha de tela antes de chamar."
+    proximo: "busca listar tela"

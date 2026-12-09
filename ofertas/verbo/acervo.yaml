@@ -1,0 +1,118 @@
+nome: acervo
+versao: "1.0.0"
+atendente: rag:rag-extractor-pg
+capacidades:
+  - capacidade:acervo
+  - capacidade:dados
+  - capacidade:distribuicoes
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/acervo.yaml
+resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
+forma:
+  - "acervo <ato> [<substrato>] [<args>] [--json]"
+exemplo: "acervo listar banco --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato ou operação própria declarada para o acervo.
+      pode_faltar: false
+    - nome: argumentos
+      tipo: array
+      significado: Alvo e opções declaradas para o ato escolhido.
+      pode_faltar: true
+  credencial: "Sessão ativa da cadeira com concessão para (ato, classe) sobre o substrato alvo."
+  antes:
+    - "Usar apenas atos e flags declarados na oferta."
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+    - nome: resultado
+      tipo: object
+      significado: Saída textual ou JSON da leitura, consulta ou operação executada no acervo.
+      pode_faltar: false
+  muda: "Sem efeito em leitura e consulta; altera biblioteca, tesauro ou artefato analítico nos atos de escrita e apagamento."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - ato-desconhecido
+  - forma-invalida
+  - chave-inexistente
+  - acesso-negado
+atos:
+  - apagar
+  - despachar
+  - escrever
+  - ler
+  - verificar
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê obra, seção, conceito do tesauro, banco declarado ou objeto analítico.
+    forma:
+      - "acervo ler <alvo> [--linhas <faixa>] [--json]"
+    exemplo: "acervo ler banco casa --json"
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Chave ou identificador lógico do objeto no acervo.
+          pode_faltar: false
+      credencial: "Concessão (ler, <classe>) no escopo do sujeito."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: conteudo
+          tipo: string
+          significado: Trecho ou representação do objeto lido com cabeçalho de versão.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - chave-inexistente
+      - acesso-negado
+  - nome: pipeline
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Incorpora pasta de obras, retoma lote ou consulta job de ingestão do acervo.
+    forma:
+      - "acervo pipeline <pasta> [--apply] [--espera <s>] [--json]"
+      - "acervo pipeline --job <id> [--espera <s>] [--json]"
+    exemplo: "acervo pipeline ./lote --apply"
+    obrigacao:
+      manda:
+        - nome: pasta
+          tipo: string
+          significado: Diretório de obras no balde ou identificador de lote/job.
+          pode_faltar: false
+      credencial: "Concessão de escrita sobre lote-de-ingestao e obra."
+      antes:
+        - "As obras do lote estão disponíveis no balde declarado."
+    contrapartida:
+      volta:
+        - nome: job
+          tipo: object
+          significado: Identificador e estado do job de ingestão criado ou consultado.
+          pode_faltar: false
+      muda: "Cria ou retoma lote e job de ingestão no acervo quando chamado com --apply."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - acesso-negado
+codigos:
+  - codigo: ato-desconhecido
+    classe_saida: erro
+    saida: 2
+    diagnostico: "O ato informado não está declarado em acervo."
+    cura: "Use um ato listado em acervo --help."
+    proximo: "acervo --help"
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    diagnostico: "O objeto pedido não existe no acervo."
+    cura: "Consulte os identificadores existentes antes de repetir."
+    proximo: "acervo listar --help"

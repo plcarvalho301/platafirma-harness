@@ -1,0 +1,137 @@
+nome: dev
+versao: "1.0.0"
+atendente: servico:harness:dev
+capacidades:
+  - capacidade:dev
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/dev.yaml
+resumo: Interface de linha de comando para operar bancadas de código, leitura, edição, commit, sincronização, base, mesclagem e saneamento até a borda do forge.
+forma:
+  - "dev <ato> bancada <repositorio> [<item>] [<args>] [--json]"
+exemplo: "dev estado bancada platafirma-harness turno:20261209-esquema-verbo-e-ofertas"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato sobre bancada, repositório ou revisão.
+      pode_faltar: false
+    - nome: repositorio
+      tipo: string
+      significado: Slug do repositório da casa.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade dev."
+  antes:
+    - "Abrir a bancada do card ou turno antes de gravar ou commitar."
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em ler, listar, estado, diff e historico; altera worktree, commits ou ramos no forge nos atos de escrita."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - main-andou
+  - forma-invalida
+  - bancada-inexistente
+  - acesso-negado
+atos:
+  - apagar
+  - escrever
+  - ler
+operacoes:
+  - nome: abrir
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Cria a bancada e o ramo de trabalho a partir de origin/main.
+    forma:
+      - "dev abrir bancada <repositorio> [<item>] [--pedido <id>] [--json]"
+    exemplo: "dev abrir bancada platafirma-harness 4876"
+    obrigacao:
+      manda:
+        - nome: repositorio
+          tipo: string
+          significado: Repositório da casa onde a bancada será aberta.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: SHA base e caminho da bancada aberta.
+          pode_faltar: false
+      muda: "Cria worktree isolada e ramo fabrica/<item>."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - acesso-negado
+  - nome: gravar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Grava arquivo inteiro ou patch unificado na bancada a partir da entrada padrão.
+    forma:
+      - "dev gravar bancada <repositorio> [<item>] <caminho> [--formato inteiro|trecho|patch] [--json]"
+    exemplo: "dev gravar bancada platafirma-harness 4876 registro/esquemas/verbo.schema.json"
+    obrigacao:
+      manda:
+        - nome: caminho
+          tipo: string
+          significado: Caminho relativo dentro da bancada aberta.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "A bancada está aberta."
+    contrapartida:
+      volta:
+        - nome: hash
+          tipo: string
+          significado: Hash do arquivo gravado na bancada.
+          pode_faltar: false
+      muda: "Escreve ou aplica patch no arquivo indicado na bancada."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+  - nome: commitar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Registra um commit com os arquivos selecionados na bancada.
+    forma:
+      - "dev commitar bancada <repositorio> [<item>] -m \"<mensagem>\" [<caminho>...]"
+    exemplo: "dev commitar bancada platafirma-harness 4876 -m \"registro: esquema de verbo\""
+    obrigacao:
+      manda:
+        - nome: mensagem
+          tipo: string
+          significado: Mensagem de commit.
+          pode_faltar: false
+      credencial: "Concessão de escrita em dev."
+      antes:
+        - "Há mudanças na bancada."
+    contrapartida:
+      volta:
+        - nome: sha
+          tipo: string
+          significado: SHA do commit criado no ramo da bancada.
+          pode_faltar: false
+      muda: "Cria commit no ramo da bancada."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - bancada-inexistente
+codigos:
+  - codigo: main-andou
+    classe_saida: erro
+    saida: 2
+    atos:
+      - base
+      - mesclar
+    diagnostico: "A ponta da main no forge avançou desde a sincronização."
+    cura: "Sincronize a bancada novamente sobre a main atual."
+  - codigo: bancada-inexistente
+    classe_saida: engano
+    saida: 1
+    diagnostico: "Não há bancada aberta para o repositório e item informados."
+    cura: "Abra a bancada com dev abrir bancada antes de repetir."

@@ -3,7 +3,7 @@
 Os arquivos YAML deste diretório (`<verbo>.yaml` e `mapa.yaml`) são **gerados na promoção da release** por `lib/ajuda/gerar.py` a partir de duas fontes:
 
 1. **Fichário da Olaria**: fichas das classes `verbo`, `ato` e `gatilho` (ligações `aceita` e `alcanca`, frase de ação e objeto e procedência de fornada).
-2. **Registro operacional no repositório**: `registro/verbos/<verbo>.yaml`, `registro/atos.yaml` e `registro/porta.yaml`, validados contra `registro/esquemas/verbo.schema.json` e contra o executável `bin/<verbo>`.
+2. **Registro operacional do atendente no repositório**: `registro/verbos/<verbo>.yaml`, `registro/atos.yaml` e `registro/porta.yaml`, validados contra `registro/esquemas/atendente.schema.json` e contra o executável `bin/<verbo>`.
 
 ## Regras
 

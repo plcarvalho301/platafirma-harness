@@ -1,0 +1,102 @@
+nome: fila
+versao: "1.0.0"
+atendente: servico:harness:dados
+capacidades:
+  - capacidade:mensageria
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/fila.yaml
+resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar a lousa e rascunhos e gravar eventos de mensagem.
+forma:
+  - "fila status [<persona>] [--todas] [--json]"
+  - "fila ler [<persona>] [--penduradas | --tudo | --enviadas] [--json]"
+  - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" --corpo \"<texto>\""
+  - "fila tratar <msgid>"
+exemplo: "fila ler engenharia --penduradas"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato sobre caixa de cartas, lousa, rascunho ou evento de mensagem.
+      pode_faltar: false
+  credencial: "Sessão ativa da cadeira com concessão na capacidade de mensageria."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em status e listar; envia cartas, marca tratamento ou altera lousa e rascunhos nos atos de escrita."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - forma-invalida
+  - classe-invalida
+  - acesso-negado
+atos:
+  - despachar
+  - escrever
+  - ler
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê cartas da caixa, itens da lousa ou rascunhos de trabalho.
+    forma:
+      - "fila ler [<persona>] [--penduradas] [--json]"
+      - "fila ler lousa [<alvo>] [--json]"
+    exemplo: "fila ler engenharia --penduradas"
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Slug da cadeira ou substrato lousa/rascunho.
+          pode_faltar: true
+      credencial: "Concessão de leitura sobre mensagem ou lousa."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: cartas
+          tipo: array
+          significado: Mensagens, itens da lousa ou rascunhos lidos.
+          pode_faltar: false
+      muda: "Move o ponteiro de leitura da caixa quando lida sem --penduradas ou --tudo."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - acesso-negado
+  - nome: enviar
+    ato_catalogo: despachar
+    modo: escrita
+    resumo: Envia carta para caixa de outra cadeira ou grava micropublicação em componente:eventos.
+    forma:
+      - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" [--responde <msgid>]"
+    exemplo: "fila enviar conhecimento --tipo pedido --assunto \"alinhar shape\""
+    obrigacao:
+      manda:
+        - nome: destinatario
+          tipo: string
+          significado: Slug da cadeira destinatária ou componente:eventos.
+          pode_faltar: false
+      credencial: "Concessão de despacho em fila."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: msgid
+          tipo: string
+          significado: Identificador da carta enviada.
+          pode_faltar: false
+      muda: "Entrega a carta na malha da cadeira destinatária e trata a carta respondida quando --responde é informado."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - acesso-negado
+codigos:
+  - codigo: classe-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - listar
+    diagnostico: "A classe passada a fila listar não é lousa nem rascunho."
+    cura: "Use fila listar lousa ou fila listar rascunho."
+    proximo: "fila listar --help"

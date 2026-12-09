@@ -1,0 +1,198 @@
+nome: busca
+versao: "1.0.0"
+atendente: servico:harness:busca
+capacidades:
+  - capacidade:busca
+  - capacidade:tesauros
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/busca.yaml
+esquema_saida_padrao: platafirma-harness@lib/busca/retorno.schema.json
+resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
+forma:
+  - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--json]"
+  - "busca consultar (<termo> | --classe <classe> [<filtros>]) [--json]"
+  - "busca listar <classe> [<filtros>] [--json]"
+  - "busca ler <chave> [--linhas <faixa>] [--json]"
+  - "busca ler-analise <chave> [--json]"
+exemplo: "busca ler verbo:busca --linhas 1-40"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato de leitura escolhido conforme o que quem chama já sabe.
+      valores:
+        - buscar
+        - consultar
+        - listar
+        - ler
+        - ler-analise
+        - pesquisar
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão (ler, <classe>) ou (ler, busca)."
+  antes:
+    - "Usar chave lógica em busca ler, nunca caminho solto de arquivo."
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+    - nome: digest
+      tipo: string
+      significado: Selo SHA-256 do universo de busca da consulta.
+      pode_faltar: true
+  muda: "nada"
+  repeticao: so-le
+recusas:
+  - termo-nao-casou
+  - caminho-solto-recusado
+  - card-terminal
+  - classe-desconhecida
+  - digest-ilegivel
+  - dependencia-indisponivel
+atos:
+  - ler
+operacoes:
+  - nome: buscar
+    ato_catalogo: ler
+    modo: leitura
+    esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
+    resumo: Procura trechos pelo sentido no índice vivo da biblioteca.
+    forma:
+      - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--texto secao|trecho|nenhum] [--json]"
+    exemplo: "busca buscar biblioteca --necessidade \"contrato de interface\" --k 5"
+    obrigacao:
+      manda:
+        - nome: necessidade
+          tipo: string
+          significado: Frase em linguagem natural descrevendo o assunto procurado.
+          pode_faltar: false
+      credencial: "Concessão (ler, busca)."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: trechos
+          tipo: array
+          significado: Trechos ranqueados com proveniência, carimbo do índice vivo e digest.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - dependencia-indisponivel
+      - digest-ilegivel
+  - nome: consultar
+    ato_catalogo: ler
+    modo: leitura
+    esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
+    resumo: Pesquisa o fichário da casa por nome normalizado ou condição estruturada.
+    forma:
+      - "busca consultar <termo> [--ligacoes com|sem] [--json]"
+      - "busca consultar --classe <classe> [--filhas] [--prop <p>=<v>] [--ligacao <p>=<alvo>] [--json]"
+    exemplo: "busca consultar --classe declaracao"
+    obrigacao:
+      manda:
+        - nome: termo_ou_classe
+          tipo: string
+          significado: Termo de nome ou filtro --classe com condições estruturadas.
+          pode_faltar: false
+      credencial: "Concessão (ler, <classe>)."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: fichas
+          tipo: array
+          significado: Conjunto exato de fichas em páginas com digest do universo.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - classe-desconhecida
+      - condicao-mal-formada
+      - digest-ilegivel
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
+    resumo: Abre ficha, shape, referência, documento ou card aberto pela chave lógica.
+    forma:
+      - "busca ler <chave> [--linhas <faixa>] [--termo <txt>] [--inteiro] [--json]"
+      - "busca ler shape:<classe> --fichas"
+    exemplo: "busca ler shape:verbo"
+    obrigacao:
+      manda:
+        - nome: chave
+          tipo: string
+          significado: Chave lógica do objeto na casa ou no módulo externo.
+          pode_faltar: false
+      credencial: "Concessão (ler, <classe>)."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: conteudo
+          tipo: string
+          significado: Texto ou YAML precedido pelo cabeçalho fixo com chave, versão e parte.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - caminho-solto-recusado
+      - card-terminal
+      - chave-inexistente
+      - caminho-protegido
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    esquema_saida: platafirma-harness@lib/busca/retorno.schema.json
+    resumo: Enumera chaves de uma classe ou referências publicadas em páginas ordenadas.
+    forma:
+      - "busca listar <classe> [--termo <txt>] [--limite <n>] [--cursor <tok>] [--json]"
+    exemplo: "busca listar verbo"
+    obrigacao:
+      manda:
+        - nome: classe
+          tipo: string
+          significado: Slug da classe ou 'referencia'.
+          pode_faltar: false
+      credencial: "Concessão (ler, <classe>)."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: chaves
+          tipo: array
+          significado: Lista paginada de chaves com versão, total e cursor da próxima página.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - classe-desconhecida
+      - combinacao-invalida
+codigos:
+  - codigo: termo-nao-casou
+    classe_saida: fez
+    saida: 0
+    atos:
+      - consultar
+    diagnostico: "O termo não casou com nenhuma ficha do cadastro."
+    cura: "Consulte os candidatos próximos ou procure nas referências da casa ou na biblioteca."
+  - codigo: caminho-solto-recusado
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler
+    diagnostico: "Caminho solto de arquivo não é aceito em busca ler."
+    cura: "Use a chave lógica do objeto em vez do caminho de arquivo."
+    proximo: "busca ler --help"
+  - codigo: card-terminal
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler
+    diagnostico: "O card está em estado terminal e fica fora da leitura comum."
+    cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
+  - codigo: digest-ilegivel
+    classe_saida: indeterminavel
+    saida: 5
+    diagnostico: "O digest do universo de busca está ausente ou ilegível."
+    cura: "Repita a leitura após conferir a publicação do universo de busca."
+    proximo: "ops verificar instancia stack:busca --regua declarado"

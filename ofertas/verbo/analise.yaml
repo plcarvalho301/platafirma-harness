@@ -1,0 +1,68 @@
+nome: analise
+versao: "1.0.0"
+atendente: servico:harness:dados
+capacidades:
+  - capacidade:analise
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/analise.yaml
+resumo: Interface de linha de comando para preparar, rodar, conferir, entregar ou descartar análises e bases reprodutíveis.
+forma:
+  - "analise <ato> [<args>] [--json]"
+exemplo: "analise listar --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato sobre receita, base ou resultado analítico.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de análise."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em leitura; cria, atualiza, entrega ou descarta artefatos analíticos nos atos de escrita e apagamento."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - ato-desconhecido
+  - forma-invalida
+  - chave-inexistente
+  - acesso-negado
+atos:
+  - apagar
+  - despachar
+  - escrever
+  - ler
+  - verificar
+operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista análises, bases e resultados publicados disponíveis.
+    forma:
+      - "analise listar [--json]"
+    exemplo: "analise listar --json"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de leitura sobre conjunto-de-dados."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: itens
+          tipo: array
+          significado: Chaves e metadados das análises e bases registradas.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - acesso-negado
+codigos:
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    diagnostico: "A análise ou base informada não existe."
+    cura: "Liste os objetos ativos antes de repetir."
+    proximo: "analise listar"

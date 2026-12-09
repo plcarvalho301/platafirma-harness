@@ -1,0 +1,130 @@
+nome: tarefas
+versao: "1.0.0"
+atendente: servico:harness:tarefas
+capacidades:
+  - capacidade:tarefas
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/tarefas.yaml
+resumo: Interface de linha de comando para conduzir cards (épico, feature, story, incidente e débito técnico) no rastreador da demanda à entrega.
+forma:
+  - "tarefas listar [--cadeira <c>] [--estado <e>] [--json]"
+  - "tarefas ler <card> [--json]"
+  - "tarefas criar \"<titulo>\" --nivel <n> [--desc-stdin]"
+  - "tarefas mover <card> <estado>"
+exemplo: "tarefas ler 4876"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato sobre card, inventário, comentário, insumo, bloqueio ou débito técnico.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de tarefas."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em ler, listar, comentarios e verificar; altera cards, inventário, insumos e transições nos atos de escrita e apagamento."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - chave-inexistente
+  - versao-divergente
+  - forma-invalida
+  - acesso-negado
+atos:
+  - apagar
+  - escrever
+  - ler
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê corpo, estado, versão, inventário resumido e filhas de um card aberto.
+    forma:
+      - "tarefas ler <card> [--json]"
+    exemplo: "tarefas ler 4876"
+    obrigacao:
+      manda:
+        - nome: card
+          tipo: integer
+          significado: Número do card no rastreador.
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre card."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: card
+          tipo: object
+          significado: Metadados, corpo, estado e versão do card.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - chave-inexistente
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista cards abertos no funil com filtros por cadeira, estado, nível ou pai.
+    forma:
+      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--json]"
+    exemplo: "tarefas listar --cadeira engenharia --estado em-execucao"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de leitura sobre card."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: cards
+          tipo: array
+          significado: Lista filtrada de cards abertos no funil.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+  - nome: mover
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Transita o card para o próximo estado permitido no fluxo do rastreador.
+    forma:
+      - "tarefas mover <card> <estado> [--json]"
+    exemplo: "tarefas mover 4892 em-execucao"
+    obrigacao:
+      manda:
+        - nome: card
+          tipo: integer
+          significado: Número do card a transitar.
+          pode_faltar: false
+        - nome: estado
+          tipo: string
+          significado: Estado destino válido para o nível do card.
+          pode_faltar: false
+      credencial: "Concessão de escrita sobre card."
+      antes:
+        - "Cumprir os portões do estado de saída."
+    contrapartida:
+      volta:
+        - nome: estado
+          tipo: string
+          significado: Novo estado gravado no card.
+          pode_faltar: false
+      muda: "Registra a transição de estado do card no rastreador."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - chave-inexistente
+      - forma-invalida
+codigos:
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    diagnostico: "O card informado não existe no rastreador."
+    cura: "Liste os cards abertos com tarefas listar."
+    proximo: "tarefas listar --json"
+  - codigo: versao-divergente
+    classe_saida: erro
+    saida: 2
+    diagnostico: "A versão enviada diverge da versão atual do card."
+    cura: "Releia o card com tarefas ler antes de repetir a edição."

@@ -1,0 +1,98 @@
+nome: acesso
+versao: "1.0.0"
+atendente: servico:harness:seguranca
+capacidades:
+  - capacidade:acesso
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/acesso.yaml
+resumo: Interface de linha de comando para avaliar decisões de acesso e listar, conceder ou revogar concessões.
+forma:
+  - "acesso <ato> [<args>] [--json]"
+exemplo: "acesso listar --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato de consulta, decisão ou gestão de concessões.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de acesso."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em decidir e listar; grava ato de concessão ou revogação em conceder e revogar."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - ato-desconhecido
+  - forma-invalida
+  - acesso-negado
+atos:
+  - escrever
+  - ler
+operacoes:
+  - nome: decidir
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Avalia no PDP se um sujeito pode executar uma ação sobre um ou mais recursos.
+    forma:
+      - "acesso decidir <acao> <recurso>... [--sujeito <id>] [--json]"
+    exemplo: "acesso decidir ler busca --json"
+    obrigacao:
+      manda:
+        - nome: acao
+          tipo: string
+          significado: Ação avaliada pelo decisor de política.
+          pode_faltar: false
+        - nome: recurso
+          tipo: array
+          significado: Um ou mais recursos alvo da avaliação.
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre acesso."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: veredito
+          tipo: object
+          significado: Decisão permite/nega com a regra que a fundamenta.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - acesso-negado
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista concessões vigentes de um sujeito ou de todos os sujeitos.
+    forma:
+      - "acesso listar [<sujeito>] [--json]"
+    exemplo: "acesso listar --json"
+    obrigacao:
+      manda:
+        - nome: sujeito
+          tipo: string
+          significado: Identificador opcional do sujeito filtrado.
+          pode_faltar: true
+      credencial: "Concessão de leitura sobre concessao."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: concessoes
+          tipo: array
+          significado: Lista de concessões vigentes devolvidas pela visão do banco de acesso.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - acesso-negado
+codigos:
+  - codigo: acesso-negado
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    diagnostico: "A política de acesso negou a operação pedida ao sujeito."
+    cura: "A concessão exigida não pertence à conta atual; devolva a decisão ao dono."

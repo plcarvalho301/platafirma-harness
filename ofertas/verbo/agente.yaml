@@ -1,0 +1,65 @@
+nome: agente
+versao: "1.0.0"
+atendente: servico:harness:agente
+capacidades:
+  - capacidade:delegacao
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/agente.yaml
+resumo: Interface de linha de comando para listar e despachar delegações síncronas a especialistas declarados com modelo e teto fixos.
+forma:
+  - "agente <ato> [<args>] [--json]"
+exemplo: "agente listar --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato de listagem ou despacho de especialista declarado.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de delegação."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em listar; abre subsessão efêmera e registra execução ao despachar delegação."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - ato-desconhecido
+  - forma-invalida
+  - chave-inexistente
+  - teto-atingido
+atos:
+  - despachar
+  - escrever
+  - ler
+operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista as declarações de especialistas disponíveis para delegação.
+    forma:
+      - "agente listar [--json]"
+    exemplo: "agente listar --json"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de leitura sobre delegacao."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: delegacoes
+          tipo: array
+          significado: Especialistas declarados com modelo, ferramentas e teto.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - acesso-negado
+codigos:
+  - codigo: teto-atingido
+    classe_saida: bloqueio
+    saida: 4
+    diagnostico: "A delegação atingiu o teto de chamadas declarado."
+    cura: "Encerre a execução usando o trabalho parcial devolvido."

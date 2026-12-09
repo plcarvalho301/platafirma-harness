@@ -906,6 +906,7 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/esquemas/atos.schema.json",
         "registro/esquemas/delegacao.schema.json",
         "registro/esquemas/pipeline.schema.json",
+        "registro/esquemas/atendente.schema.json",
         "registro/esquemas/verbo.schema.json",
     ):
         arq = arvore_harness / rel

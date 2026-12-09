@@ -1,0 +1,145 @@
+nome: expediente
+versao: "1.0.0"
+atendente: servico:harness:comportamento
+capacidades:
+  - capacidade:comportamento
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/expediente.yaml
+resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar).
+forma:
+  - "expediente abrir --cadeira <slug> [--chapeu <slug>] --pergunta \"<texto>\""
+  - "expediente ler --sessao-id <uuid>"
+  - "expediente descansar --sessao-id <uuid>"
+exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato do ciclo da sessão (abrir, chegar, ler ou descansar).
+      valores:
+        - abrir
+        - chegar
+        - ler
+        - descansar
+      pode_faltar: false
+  credencial: "Credencial do sujeito autenticado na borda da porta."
+  antes: []
+contrapartida:
+  volta:
+    - nome: sessao_id
+      tipo: string
+      formato: uuid
+      significado: Identificador da sessão da cadeira acompanhado do roteiro e da pauta.
+      pode_faltar: false
+  muda: "Abre ou encerra a sessão de trabalho da cadeira no registro de sessões; ler não altera estado."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - sessao-ja-aberta
+  - sem-sessao
+  - cadeira-desconhecida
+atos:
+  - escrever
+operacoes:
+  - nome: abrir
+    ato_catalogo: escrever
+    modo: escrita
+    exige_sessao: false
+    resumo: Abre a sessão da cadeira no primeiro turno e devolve o pacote de abertura.
+    forma:
+      - "expediente abrir --cadeira <slug> [--chapeu <slug>] --pergunta \"<texto>\" [--carimbo <v>]"
+    exemplo: "expediente abrir --cadeira engenharia --chapeu interfaces --pergunta \"atende a caixa\""
+    obrigacao:
+      manda:
+        - nome: cadeira
+          tipo: string
+          significado: Slug ou nome alternativo da cadeira.
+          pode_faltar: false
+        - nome: pergunta
+          tipo: string
+          significado: Texto literal do primeiro turno do dono.
+          pode_faltar: false
+      credencial: "Sujeito autenticado com direito de abrir sessão na cadeira."
+      antes:
+        - "Nenhuma sessão já ativa na mesma conversa."
+    contrapartida:
+      volta:
+        - nome: sessao_id
+          tipo: string
+          formato: uuid
+          significado: UUID da sessão recém-aberta e roteiro carregado.
+          pode_faltar: false
+      muda: "Registra a sessão da cadeira no Valkey e no log durável."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - sessao-ja-aberta
+      - cadeira-desconhecida
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    exige_sessao: true
+    resumo: Remonta o roteiro e a pauta de uma sessão já aberta.
+    forma:
+      - "expediente ler --sessao-id <uuid>"
+    exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
+    obrigacao:
+      manda:
+        - nome: sessao_id
+          tipo: string
+          formato: uuid
+          significado: UUID da sessão ativa.
+          pode_faltar: false
+      credencial: "Sessão ativa pertencente ao sujeito."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: roteiro
+          tipo: object
+          significado: Roteiro da cadeira e pauta vigente.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - sem-sessao
+  - nome: descansar
+    ato_catalogo: escrever
+    modo: escrita
+    exige_sessao: true
+    resumo: Encerra o expediente da sessão na despedida do dono.
+    forma:
+      - "expediente descansar --sessao-id <uuid>"
+    exemplo: "expediente descansar --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
+    obrigacao:
+      manda:
+        - nome: sessao_id
+          tipo: string
+          formato: uuid
+          significado: UUID da sessão ativa a encerrar.
+          pode_faltar: false
+      credencial: "Sessão ativa pertencente ao sujeito."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: encerrada
+          tipo: boolean
+          significado: Confirmação de encerramento da sessão.
+          pode_faltar: false
+      muda: "Encerra a sessão ativa e dispara coleta assíncrona de sinais."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - sem-sessao
+codigos:
+  - codigo: sessao-ja-aberta
+    classe_saida: erro
+    saida: 2
+    atos:
+      - abrir
+    diagnostico: "A sessão já está ativa; reabertura bloqueada."
+    cura: "Use expediente ler para remontar o contexto da sessão ativa."
+    proximo: "expediente ler --help"
+  - codigo: sem-sessao
+    classe_saida: erro
+    saida: 2
+    diagnostico: "Sessão ausente ou expirada."
+    cura: "Abra uma sessão nova com expediente abrir."
+    proximo: "expediente abrir --help"

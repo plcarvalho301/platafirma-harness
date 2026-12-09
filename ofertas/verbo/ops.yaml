@@ -1,0 +1,104 @@
+nome: ops
+versao: "1.0.0"
+atendente: servico:harness:ops
+capacidades:
+  - capacidade:operacao
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/ops.yaml
+resumo: Interface de linha de comando para operar releases, esteira, stacks, agendamentos, delegações, telemetria e verificação do servido contra o declarado.
+forma:
+  - "ops <ato> <substrato> [<args>] [--json]"
+exemplo: "ops verificar instancia stack:taipa --regua declarado"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato operacional sobre release, stack, pipeline, delegação ou telemetria.
+      pode_faltar: false
+    - nome: substrato
+      tipo: string
+      significado: Substrato alvo (arvore-da-release, instancia, pipeline, delegacao, telemetria).
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de operação."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em ler, listar e verificar; promove releases, opera stacks ou despacha pipelines nos atos de escrita e despacho."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - arquivo-inexistente
+  - forma-invalida
+  - acesso-negado
+atos:
+  - despachar
+  - escrever
+  - ler
+  - verificar
+operacoes:
+  - nome: despachar
+    ato_catalogo: despachar
+    modo: escrita
+    resumo: Despacha pipeline (como a esteira de entrega) ou delegação declarada.
+    forma:
+      - "ops despachar pipeline <slug> [--param <k=v>]... [--json]"
+      - "ops despachar delegacao <slug> [--param <k=v>]... [--json]"
+    exemplo: "ops despachar pipeline esteira --param repositorio=platafirma-harness --param card=4876"
+    obrigacao:
+      manda:
+        - nome: slug
+          tipo: string
+          significado: Identificador do pipeline ou delegação declarado.
+          pode_faltar: false
+      credencial: "Concessão de despacho em ops."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: execucao
+          tipo: string
+          significado: Identificador da execução e saída dos passos rodados.
+          pode_faltar: false
+      muda: "Executa os passos do pipeline, podendo mesclar e promover release em produção."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - acesso-negado
+  - nome: verificar
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Confere instância, release ou repositório contra régua ou gabarito declarado.
+    forma:
+      - "ops verificar instancia <chave> --regua <regua> [--json]"
+    exemplo: "ops verificar instancia stack:taipa --regua declarado"
+    obrigacao:
+      manda:
+        - nome: chave
+          tipo: string
+          significado: Chave da instância, stack ou repositório verificado.
+          pode_faltar: false
+      credencial: "Concessão de verificação em ops."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: veredito
+          tipo: string
+          significado: Veredito sim (conforme), nao (divergente) ou indeterminavel com evidência.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - acesso-negado
+codigos:
+  - codigo: arquivo-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ler
+    diagnostico: "O arquivo informado não existe na árvore da release servida."
+    cura: "Liste os arquivos disponíveis na árvore da release."
+    proximo: "ops listar arvore-da-release --help"

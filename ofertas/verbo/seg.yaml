@@ -1,0 +1,71 @@
+nome: seg
+versao: "1.0.0"
+atendente: servico:harness:seguranca
+capacidades:
+  - capacidade:controles
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/seg.yaml
+resumo: Interface de linha de comando para operar perímetro de segurança, segredos, concessões, isolação, varreduras e verificação de controles.
+forma:
+  - "seg <ato> [<args>] [--json]"
+exemplo: "seg verificar perimetro --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato de verificação, concessão, segredo, isolação ou varredura de segurança.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de controles de segurança."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em ler, listar, decidir e verificar; altera concessões, segredos ou desligamento nos atos de escrita."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - forma-invalida
+  - acesso-negado
+  - dependencia-indisponivel
+atos:
+  - apagar
+  - escrever
+  - ler
+  - verificar
+operacoes:
+  - nome: verificar
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Verifica alcance, avaliador de política, sessões órfãs, identidades, casco, isolação e segredos exigidos.
+    forma:
+      - "seg verificar <alvo> [--json]"
+    exemplo: "seg verificar perimetro --json"
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Controle ou superfície de perímetro verificada.
+          pode_faltar: false
+      credencial: "Concessão de verificação em controles."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: veredito
+          tipo: string
+          significado: Veredito sim (conforme), nao (divergente) ou indeterminavel com achados.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - acesso-negado
+codigos:
+  - codigo: acesso-negado
+    classe_saida: bloqueio
+    saida: 4
+    dispara: parada:negacao-expressa
+    diagnostico: "A política de acesso negou a ação de segurança à conta chamadora."
+    cura: "A concessão exigida não pertence à conta atual; devolva a decisão ao dono."

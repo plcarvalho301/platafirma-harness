@@ -4,12 +4,12 @@ sentido: entrada
 dono_da_forma: quem-le
 formato: yaml
 leitura_do_que_entra: recusa-o-desconhecido
-resumo: Declaração operacional de cada verbo da casa (operações, sinopses, opções, variantes e códigos de desfecho) lida na compilação da ajuda, dos desfechos e do manifesto da porta.
+resumo: Registro operacional do atendente de cada verbo da casa (operações, sinopses, opções, variantes e códigos de desfecho) lido na compilação da ajuda, dos desfechos e do manifesto da porta.
 lugar: "platafirma-harness@registro/verbos/<verbo>.yaml"
 forma_canonica:
-  - "platafirma-harness@registro/esquemas/verbo.schema.json"
+  - "platafirma-harness@registro/esquemas/atendente.schema.json"
 forma:
-  - "Arquivo YAML 1.2.2 em registro/verbos/<verbo>.yaml validado contra registro/esquemas/verbo.schema.json."
+  - "Arquivo YAML 1.2.2 em registro/verbos/<verbo>.yaml validado contra registro/esquemas/atendente.schema.json."
 exemplo: "verbo: dev\nexemplos:\n  - \"dev estado bancada platafirma-casa --json\""
 invariantes:
   - "Chaves duplicadas no YAML são recusadas pelo leitor estrito."
@@ -19,12 +19,12 @@ obrigacao:
   manda:
     - nome: verbo
       tipo: string
-      significado: Slug do verbo declarado.
+      significado: Slug do verbo atendido.
       limites: "^[a-z][a-z0-9_-]*$"
       pode_faltar: false
     - nome: operacoes
       tipo: array
-      significado: Lista de operações próprias e atos aceitos pelo verbo.
+      significado: Lista de operações próprias e atos aceitos pelo atendente.
       pode_faltar: true
     - nome: exemplos
       tipo: array
@@ -37,7 +37,7 @@ obrigacao:
       pode_faltar: true
   credencial: "Commit aprovado na esteira em platafirma-harness."
   antes:
-    - "Validar o arquivo contra registro/esquemas/verbo.schema.json."
+    - "Validar o arquivo contra registro/esquemas/atendente.schema.json."
 contrapartida:
   volta: []
   muda: "Alimenta a compilação de projecoes/current/ajuda/, desfechos.json e porta.json na promoção."
@@ -62,12 +62,12 @@ codigos:
   - codigo: chave-desconhecida
     classe: corrigir
     saida: 2
-    diagnostico: "Chave não declarada em registro/esquemas/verbo.schema.json."
+    diagnostico: "Chave não declarada em registro/esquemas/atendente.schema.json."
     correcao: "Remova a chave ou evolua o esquema no mesmo commit do leitor."
   - codigo: violacao-de-esquema
     classe: corrigir
     saida: 4
-    diagnostico: "Campo obrigatório ausente ou valor fora do tipo/padrão de verbo.schema.json."
+    diagnostico: "Campo obrigatório ausente ou valor fora do tipo/padrão de atendente.schema.json."
     correcao: "Ajuste o arquivo conforme o ponteiro apontado pelo compilador."
   - codigo: divergencia-executavel
     classe: corrigir

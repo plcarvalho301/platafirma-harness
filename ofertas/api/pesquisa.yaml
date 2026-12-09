@@ -1,0 +1,71 @@
+nome: pesquisa
+versao: "1.0.0"
+metodo: POST
+caminho: /ato/{nome}
+arquetipo: controller
+status_sucesso:
+  - 200
+operation_id: executarAtoPesquisa
+forma_canonica:
+  - platafirma-harness@pesquisa/servico.py
+tipo_midia_entrada: application/json
+tipo_midia_saida: application/json
+leitura_do_que_entra: recusa-o-desconhecido
+resumo: API HTTP interna do serviço de pesquisa isolada (pf-coleta-pesquisa em 10.250.0.2:8890) expondo /saude, /ato/<nome>, /custodia/<trabalho>/<arquivo> e /citacoes.
+forma:
+  - "GET /saude"
+  - "POST /ato/<nome>"
+  - "GET /custodia/<trabalho>/<arquivo>"
+  - "POST /citacoes"
+exemplo: "POST http://10.250.0.2:8890/ato/buscar {\"consulta\": \"RFC 9457\"}"
+obrigacao:
+  manda:
+    - nome: nome
+      tipo: string
+      significado: Nome do ato de pesquisa isolada (buscar, ler, percorrer, api, resolver, citacoes).
+      pode_faltar: false
+    - nome: payload
+      tipo: object
+      significado: Parâmetros JSON do ato solicitado.
+      pode_faltar: false
+  credencial: "Acesso de rede restrito ao enlace ponto a ponto veth-coleta-h <-> veth-coleta-n (10.250.0.2:8890)."
+  antes:
+    - "URL externa sujeita à guarda única de conexão (bloqueio de rede privada e metadados)."
+contrapartida:
+  volta:
+    - nome: ok
+      tipo: boolean
+      significado: Indica se o ato concluiu com sucesso.
+      pode_faltar: false
+    - nome: resultado
+      tipo: object
+      significado: Dados extraídos, URLs ou manifestos com procedência registrada.
+      pode_faltar: false
+  muda: "Registra resultados e manifesto na pasta isolada do trabalho quando sob custódia; /saude não altera estado."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - ato-desconhecido
+  - destino-bloqueado
+  - catalogo-invalido
+  - dependencia-indisponivel
+codigos:
+  - codigo: ato-desconhecido
+    status_http: 404
+    classe: corrigir
+    diagnostico: "O ato HTTP pedido não existe em /ato/<nome>."
+    correcao: "Use um dos atos suportados pelo serviço de pesquisa."
+  - codigo: destino-bloqueado
+    status_http: 403
+    classe: parar
+    diagnostico: "A guarda de conexão bloqueou o destino fora de rede pública permitida."
+    correcao: "Informe URL pública válida fora de faixas reservadas."
+  - codigo: catalogo-invalido
+    status_http: 500
+    classe: parar
+    diagnostico: "O catálogo de APIs públicas falhou na validação fechada."
+    correcao: "Corrija pesquisa/catalogo_api.yaml antes de repetir."
+  - codigo: dependencia-indisponivel
+    status_http: 503
+    classe: repetir
+    diagnostico: "Serviço externo ou SearXNG indisponível no namespace pf-coleta."
+    correcao: "Aguarde a recuperação da dependência e repita."

@@ -1,0 +1,93 @@
+nome: motor
+versao: "1.0.0"
+atendente: servico:harness:motor
+capacidades:
+  - capacidade:motores
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/motor.yaml
+resumo: Interface de linha de comando para operar instâncias, gerações, índices vetoriais e medições de qualidade do motor de busca.
+forma:
+  - "motor listar [--json]"
+  - "motor <inst> buscar <particao> --necessidade \"<frase>\" [--k <n>] [--json]"
+exemplo: "motor listar --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato sobre instância, geração, índice ou bateria do motor.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de motores."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em listar e buscar; altera gerações ou índices nos atos de escrita e verificação."
+  repeticao: repete-com-a-mesma-chave
+recusas:
+  - forma-invalida
+  - dependencia-indisponivel
+  - acesso-negado
+atos:
+  - escrever
+  - ler
+  - verificar
+operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista instâncias registradas do motor e seus estados.
+    forma:
+      - "motor listar [--json]"
+    exemplo: "motor listar --json"
+    obrigacao:
+      manda: []
+      credencial: "Concessão de leitura sobre motor."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: instancias
+          tipo: array
+          significado: Instâncias do motor com geração ativa e estado.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - dependencia-indisponivel
+  - nome: buscar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Busca trechos pelo sentido numa partição de uma instância do motor.
+    forma:
+      - "motor <inst> buscar <particao> --necessidade \"<frase>\" [--k <n>] [--json]"
+    exemplo: "motor rag buscar biblioteca --necessidade \"codigo de saida\" --k 5"
+    obrigacao:
+      manda:
+        - nome: necessidade
+          tipo: string
+          significado: Frase que nomeia o assunto pelo termo do acervo.
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre motor e indice."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: resultados
+          tipo: array
+          significado: Trechos ranqueados com carimbo do índice e pontuação.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - dependencia-indisponivel
+codigos:
+  - codigo: dependencia-indisponivel
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:dependencia-externa
+    diagnostico: "O serviço do motor de busca não respondeu."
+    cura: "Confira a saúde da stack busca antes de repetir."
+    proximo: "ops verificar instancia stack:busca --regua declarado"

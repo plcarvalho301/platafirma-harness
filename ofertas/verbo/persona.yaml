@@ -1,0 +1,68 @@
+nome: persona
+versao: "1.0.0"
+atendente: servico:harness:comportamento
+capacidades:
+  - capacidade:comportamento
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/persona.yaml
+resumo: Interface de linha de comando para consultar e compor persona, chapéu, postura e roteiro de uma cadeira.
+forma:
+  - "persona <ato> [<args>] [--json]"
+exemplo: "persona ler engenharia --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato de leitura ou ajuste de persona e postura.
+      pode_faltar: false
+  credencial: "Sessão ativa com concessão na capacidade de comportamento."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em leitura; atualiza composição ou postura nos atos de escrita."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - chave-inexistente
+  - forma-invalida
+  - acesso-negado
+atos:
+  - escrever
+  - ler
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê a persona, chapéu e posturas ativas de uma cadeira.
+    forma:
+      - "persona ler <cadeira> [--chapeu <slug>] [--json]"
+    exemplo: "persona ler engenharia --chapeu interfaces --json"
+    obrigacao:
+      manda:
+        - nome: cadeira
+          tipo: string
+          significado: Slug da cadeira consultada.
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre persona."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: roteiro
+          tipo: object
+          significado: Texto da persona, chapéu e posturas vigentes.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - chave-inexistente
+codigos:
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    diagnostico: "A cadeira ou chapéu informado não existe."
+    cura: "Consulte as cadeiras e chapéus gravados no fichário."
+    proximo: "busca listar cadeira"

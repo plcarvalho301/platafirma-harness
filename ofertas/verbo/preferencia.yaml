@@ -1,0 +1,98 @@
+nome: preferencia
+versao: "1.0.0"
+atendente: servico:harness:canal
+capacidades:
+  - capacidade:canais
+forma_de_entrega: servico-na-porta
+leitura_do_que_entra: recusa-o-desconhecido
+registro_atendente: platafirma-harness@registro/verbos/preferencia.yaml
+resumo: Interface de linha de comando para ler e gravar preferências de exibição e canal do usuário.
+forma:
+  - "preferencia ler [<chave>] [--json]"
+  - "preferencia escrever <chave> <valor> [--json]"
+exemplo: "preferencia ler --json"
+obrigacao:
+  manda:
+    - nome: ato
+      tipo: string
+      significado: Ato de leitura ou gravação de preferência.
+      pode_faltar: false
+  credencial: "Sessão ativa do sujeito dono da preferência."
+  antes: []
+contrapartida:
+  volta:
+    - nome: desfecho
+      tipo: object
+      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
+      pode_faltar: false
+  muda: "Sem efeito em ler; persiste o valor da preferência do sujeito em escrever."
+  repeticao: repete-sem-efeito-novo
+recusas:
+  - forma-invalida
+  - chave-inexistente
+  - acesso-negado
+atos:
+  - escrever
+  - ler
+operacoes:
+  - nome: ler
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lê as preferências gravadas do sujeito.
+    forma:
+      - "preferencia ler [<chave>] [--json]"
+    exemplo: "preferencia ler tema --json"
+    obrigacao:
+      manda:
+        - nome: chave
+          tipo: string
+          significado: Nome opcional da preferência consultada.
+          pode_faltar: true
+      credencial: "Sessão ativa do sujeito."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: preferencias
+          tipo: object
+          significado: Mapa de chaves e valores de preferência.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - chave-inexistente
+  - nome: escrever
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Grava ou atualiza uma preferência do sujeito.
+    forma:
+      - "preferencia escrever <chave> <valor> [--json]"
+    exemplo: "preferencia escrever tema escuro --json"
+    obrigacao:
+      manda:
+        - nome: chave
+          tipo: string
+          significado: Nome da preferência declarada.
+          pode_faltar: false
+        - nome: valor
+          tipo: string
+          significado: Valor compatível com a preferência.
+          pode_faltar: false
+      credencial: "Sessão ativa do sujeito."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: gravado
+          tipo: boolean
+          significado: Confirmação da gravação.
+          pode_faltar: false
+      muda: "Atualiza a preferência gravada para o sujeito."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+codigos:
+  - codigo: chave-inexistente
+    classe_saida: engano
+    saida: 1
+    diagnostico: "A chave de preferência informada não existe."
+    cura: "Liste as preferências com preferencia ler."
+    proximo: "preferencia ler --json"

@@ -3,7 +3,7 @@
 Invocado por `release promover` ao materializar uma revisão de `platafirma-harness`:
 1. Lê as fichas de `verbo`, `ato` e `gatilho` pelo leitor único (política 0012).
 2. Lê `registro/porta.yaml`, `registro/atos.yaml` e cada `registro/verbos/<verbo>.yaml`.
-3. Valida cada arquivo contra `registro/esquemas/verbo.schema.json` e confere as formas
+3. Valida cada arquivo contra `registro/esquemas/atendente.schema.json` e confere as formas
    de ato contra o executável `bin/<verbo>`.
 4. Monta a ajuda do verbo (<= 4096 B) e a ajuda de cada ato (<= 2048 B).
 5. Grava atomicamente `registro/ajuda/<verbo>.yaml` e `registro/ajuda/mapa.yaml`.
@@ -597,7 +597,7 @@ def compilar_ajuda(
 ) -> ResultadoCompilacaoAjuda:
     """Valida e compila todos os arquivos em `registro/verbos/` e `mapa.yaml`."""
     raiz = Path(arvore).resolve()
-    esquema_path = raiz / "registro" / "esquemas" / "verbo.schema.json"
+    esquema_path = raiz / "registro" / "esquemas" / "atendente.schema.json"
     porta_path = raiz / "registro" / "porta.yaml"
     atos_path = raiz / "registro" / "atos.yaml"
     verbos_dir = raiz / "registro" / "verbos"
