@@ -741,7 +741,11 @@ def _carregar_camada_escrita():
         sys.path.insert(0, str(raiz_lib))
     try:
         from cliente_io.escritor import OpcoesExecucao, executar_ato_escrever, verbo_esta_ligado
-        from cliente_io.escritor_borda import carregar_politica, ler_token_descritor
+        from cliente_io.escritor_borda import (
+            carregar_politica,
+            ler_stdin_limitado,
+            ler_token_descritor,
+        )
         from cliente_io.escritor_tipos import ContextoEscrita, RecusaEscrita
     except ImportError:
         return None
@@ -753,6 +757,7 @@ def _carregar_camada_escrita():
         carregar_politica,
         ContextoEscrita,
         RecusaEscrita,
+        ler_stdin_limitado,
     )
 
 
@@ -1039,150 +1044,32 @@ def _preparar_via_escritor(
     return argv_escritor, stdin_bytes
 
 
-_EXTENSOES_CAMINHO_SOLTO = (".md", ".html", ".yaml", ".yml", ".json", ".txt", ".py", ".sh")
-_DOCUMENTOS_CASA = frozenset({"golden", "referencia", "html"})
-_FORMATOS_GRAVAR_CASA = frozenset({"inteiro", "trecho", "patch"})
-_POS_GRAVAR_MIN = 2
-_POS_GRAVAR_MAX = 3
-
-
-def _eh_caminho_solto(token: str) -> bool:
-    limpo = token.strip()
-    if not limpo:
-        return False
-    if "/" in limpo or "\\" in limpo or limpo.startswith((".", "~")):
-        return True
-    return limpo.lower().endswith(_EXTENSOES_CAMINHO_SOLTO)
-
-
-def _ler_valor_flag_casa(
-    args: list[str], i: int, *, flag: str, codigo: str, regra: str, msg_ausente: str
-) -> tuple[str, int]:
-    tok = args[i]
-    if tok.startswith(f"{flag}="):
-        return tok.split("=", 1)[1].strip(), i + 1
-    if i + 1 >= len(args) or args[i + 1].startswith("--"):
-        raise Uso(
-            msg_ausente,
-            codigo=codigo,
-            onde=flag,
-            recebido="(ausente)",
-            regra=regra,
-            proximo="casa gravar --help",
-        )
-    return args[i + 1].strip(), i + 2
-
-
-def _validar_valor_flag_casa(
-    valor: str | None, *, permitidos: frozenset[str], flag: str, codigo: str, regra: str, msg: str
-) -> None:
-    if valor is not None and valor not in permitidos:
-        raise Uso(msg, codigo=codigo, onde=flag, recebido=valor, regra=regra, proximo="casa gravar --help")
-
-
-def _separar_flags_gravar_casa(
-    args: list[str], *, aceitar_formato: bool = False
-) -> tuple[list[str], str | None, str | None]:
-    pos: list[str] = []
-    documento: str | None = None
-    formato: str | None = None
-    regra_doc = "Em `casa gravar`, `--documento` aceita apenas `golden`, `referencia` ou `html`."
-    regra_fmt = "Em `casa gravar`, `--formato` aceita apenas `inteiro`, `trecho` ou `patch`."
-    i = 0
-    while i < len(args):
-        tok = args[i]
-        if tok == "--documento" or tok.startswith("--documento="):
-            documento, i = _ler_valor_flag_casa(
-                args, i, flag="--documento", codigo="documento-invalido", regra=regra_doc,
-                msg_ausente="`--documento` exige `golden`, `referencia` ou `html`.",
-            )
-            continue
-        if aceitar_formato and (tok == "--formato" or tok.startswith("--formato=")):
-            formato, i = _ler_valor_flag_casa(
-                args, i, flag="--formato", codigo="conflito-de-opcoes", regra=regra_fmt,
-                msg_ausente="`--formato` exige `inteiro`, `trecho` ou `patch`.",
-            )
-            continue
-        if tok.startswith("--"):
-            raise Uso(f"gravar: opção desconhecida {tok}", onde="flag", recebido=tok, proximo="casa gravar --help")
-        pos.append(tok)
-        i += 1
-    _validar_valor_flag_casa(
-        documento, permitidos=_DOCUMENTOS_CASA, flag="--documento", codigo="documento-invalido",
-        regra=regra_doc, msg=f"documento `{documento}` inválido; use `golden`, `referencia` ou `html`.",
-    )
-    _validar_valor_flag_casa(
-        formato, permitidos=_FORMATOS_GRAVAR_CASA, flag="--formato", codigo="conflito-de-opcoes",
-        regra=regra_fmt, msg=f"formato `{formato}` inválido; use `inteiro`, `trecho` ou `patch`.",
-    )
-    return pos, documento, formato
-
-
-def _alvo_gravar_casa(pos: list[str], args: list[str]) -> tuple[str, str, str | None]:
-    for tok in pos:
-        if _eh_caminho_solto(tok):
-            raise Uso(
-                f"`{tok}` parece um caminho de arquivo; passe `<classe> <chave>`.",
-                codigo="caminho-solto-recusado",
-                onde="alvo",
-                recebido=tok,
-                regra="`casa gravar` escreve apenas por chave canônica de classe com molde em platafirma-casa; caminhos soltos são recusados.",
-                proximo="casa gravar --help",
-            )
-    if pos and ":" in pos[0] and len(pos) <= _POS_GRAVAR_MIN:
-        classe = _classe_canonica(pos[0].split(":", 1)[0])
-        chave = _chave_posicional(classe, pos[0])
-        versao = pos[1] if len(pos) == _POS_GRAVAR_MIN else None
-        return classe, chave, versao
-    if len(pos) < _POS_GRAVAR_MIN or len(pos) > _POS_GRAVAR_MAX:
-        raise Uso(
-            "gravar exige `<classe> <chave> [<versao>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch]` com entrada em stdin.",
-            codigo="uso-invalido",
-            onde="args",
-            recebido=" ".join(args) or "(vazio)",
-            regra="`casa gravar` recebe `<classe> <chave> [<versao>]` e o conteúdo em stdin (inteiro, trecho ou patch).",
-            proximo="casa gravar --help",
-        )
-    classe = _classe_canonica(pos[0])
-    chave = _chave_posicional(classe, pos[1])
-    versao = pos[2] if len(pos) == _POS_GRAVAR_MAX else None
-    return classe, chave, versao
-
-
-def _preparar_gravar_escritor(
-    args: list[str], *, pedido: str, como_json: bool
-) -> tuple[list[str], bytes]:
-    pos, documento, formato = _separar_flags_gravar_casa(args, aceitar_formato=True)
-    classe, chave, versao = _alvo_gravar_casa(pos, args)
-    texto = sys.stdin.read()
-    if not texto.strip():
-        raise Uso(
-            "conteúdo vazio em `casa gravar`; envie o documento, trecho JSON ou patch em stdin.",
-            codigo="conteudo-vazio",
-            onde="stdin",
-            recebido="(vazio)",
-            regra="`casa gravar` exige entrada UTF-8 não vazia na entrada padrão.",
-            proximo="casa gravar --help",
-        )
-    argv_escritor = ["gravar", classe, chave]
-    if versao:
-        argv_escritor.append(versao)
-    if documento:
-        argv_escritor.extend(["--documento", documento])
-    if formato:
-        argv_escritor.extend(["--formato", formato])
+def _montar_argv_escritor(
+    forma: str, args: list[str], *, pedido: str, como_json: bool
+) -> list[str]:
+    argv_escritor = [forma, *args]
     if pedido:
         argv_escritor.extend(["--pedido", pedido])
     if como_json:
         argv_escritor.append("--json")
-    return argv_escritor, texto.encode("utf-8")
+    return argv_escritor
+
+
+def _ler_stdin_casa(ler_stdin_limitado, teto_bytes: int) -> bytes:
+    fluxo = getattr(sys.stdin, "buffer", None)
+    if fluxo is not None:
+        return ler_stdin_limitado(fluxo, teto_bytes)
+    import io
+
+    texto = sys.stdin.read(teto_bytes + 1)
+    return ler_stdin_limitado(io.BytesIO(texto.encode("utf-8")), teto_bytes)
 
 
 def _carregar_escritor_ativo(verbo: str, env: dict[str, str]) -> tuple[tuple, object] | None:
     camada = _carregar_camada_escrita()
     if camada is None:
         return None
-    _, _, verbo_esta_ligado, _, carregar_politica, _, _ = camada
+    _, _, verbo_esta_ligado, _, carregar_politica, _, _, _ = camada
     cfg_path = env.get("PF_ESCRITA_CONFIG") or ""
     politica = carregar_politica(Path(cfg_path)) if cfg_path else carregar_politica()
     if not verbo_esta_ligado(verbo, politica=politica):
@@ -1200,7 +1087,7 @@ def _executar_escritor_unico(
     import json
 
     camada, politica = ativo
-    OpcoesExecucao, executar_ato_escrever, _, ler_token_descritor, _, ContextoEscrita, RecusaEscrita = camada
+    OpcoesExecucao, executar_ato_escrever, _, ler_token_descritor, _, ContextoEscrita, RecusaEscrita, _ = camada
     prazo_ns = _prazo_ns_escritor(env)
     ctx = ContextoEscrita(
         verbo=verbo,
@@ -1266,29 +1153,11 @@ def _garantir_worktree_casa(env: dict[str, str]) -> None:
         return
 
 
-def _preparar_retirar_escritor(
-    args: list[str], *, pedido: str, como_json: bool
-) -> list[str]:
-    pos, documento, _ = _separar_flags_gravar_casa(args)
-    classe, chave, versao = _alvo_gravar_casa(pos, args)
-    argv_escritor = ["retirar", classe, chave]
-    if versao:
-        argv_escritor.append(versao)
-    if documento:
-        argv_escritor.extend(["--documento", documento])
-    if pedido:
-        argv_escritor.extend(["--pedido", pedido])
-    if como_json:
-        argv_escritor.append("--json")
-    return argv_escritor
-
-
 def _gravar_casa_via_escritor(
     args: list[str], *, pedido: str, como_json: bool, env: dict[str, str]
 ) -> Saida:
     import json
 
-    argv_escritor, stdin_bytes = _preparar_gravar_escritor(args, pedido=pedido, como_json=como_json)
     ativo = _carregar_escritor_ativo("casa", env)
     if ativo is None:
         d = sd.erro_6(
@@ -1301,6 +1170,13 @@ def _gravar_casa_via_escritor(
         )
         texto = json.dumps({"erros": [d], "total": 1}, ensure_ascii=False, indent=2) + "\n" if como_json else sd.linha_de_erro(d) + "\n"
         return Saida(sd.FORA, texto)
+    camada, politica = ativo
+    RecusaEscrita, ler_stdin_limitado = camada[6], camada[7]
+    try:
+        stdin_bytes = _ler_stdin_casa(ler_stdin_limitado, politica.entrada_max_bytes)
+    except RecusaEscrita as exc:
+        return Saida(exc.saida, "", exc.como_linha_json() + "\n")
+    argv_escritor = _montar_argv_escritor("gravar", args, pedido=pedido, como_json=como_json)
     _garantir_worktree_casa(env)
     return _executar_escritor_unico(ativo, "casa", argv_escritor, stdin_bytes, env)
 
@@ -1310,7 +1186,6 @@ def _retirar_casa_via_escritor(
 ) -> Saida:
     import json
 
-    argv_escritor = _preparar_retirar_escritor(args, pedido=pedido, como_json=como_json)
     ativo = _carregar_escritor_ativo("casa", env)
     if ativo is None:
         d = sd.erro_6(
@@ -1323,6 +1198,7 @@ def _retirar_casa_via_escritor(
         )
         texto = json.dumps({"erros": [d], "total": 1}, ensure_ascii=False, indent=2) + "\n" if como_json else sd.linha_de_erro(d) + "\n"
         return Saida(sd.FORA, texto)
+    argv_escritor = _montar_argv_escritor("retirar", args, pedido=pedido, como_json=como_json)
     _garantir_worktree_casa(env)
     return _executar_escritor_unico(ativo, "casa", argv_escritor, b"", env)
 
