@@ -1,0 +1,121 @@
+nome: controle-harness
+versao: "1.0.0"
+resumo: Exibe o estado consolidado das cadeiras, caixas e serviços do harness e oferece despacho de recado e reinício restrito de serviço.
+canal: hub-da-casa
+montagem: extensao
+origem: https://harness.platafirma.org
+href: https://harness.platafirma.org/
+rotas_profundas:
+  - /
+  - /cadeira/{slug}
+  - /cadeira
+  - /feito
+forma:
+  - "GET https://harness.platafirma.org/"
+  - "GET https://harness.platafirma.org/cadeira/{slug}"
+  - "GET https://harness.platafirma.org/feito"
+  - "POST https://harness.platafirma.org/acoes/despachar-recado"
+  - "POST https://harness.platafirma.org/acoes/reiniciar"
+opcoes:
+  - opcao: "?cadeira=<slug>&doc=<doc>&chapeu=<chapeu>"
+    resumo: Seleciona cadeira, documento ou chapéu na rota /cadeira.
+    se_nao_mandar: Abre a vista sem filtro de documento ou chapéu.
+exemplo: "https://harness.platafirma.org/cadeira/design"
+obrigacao:
+  manda:
+    - nome: slug
+      tipo: string
+      significado: Identificador da cadeira consultada na rota /cadeira/{slug}.
+      limites: slug em minúsculas com hífen
+      pode_faltar: true
+      se_faltar: Exibe a recepção geral das cadeiras ou lê o parâmetro de consulta cadeira.
+    - nome: destinatario
+      tipo: string
+      significado: Cadeira destinatária no formulário de despacho de recado.
+      pode_faltar: true
+      se_faltar: Obrigatório em POST /acoes/despachar-recado; ausente retorna 400.
+    - nome: alvo
+      tipo: string
+      significado: Serviço ou contêiner a reiniciar em POST /acoes/reiniciar.
+      pode_faltar: true
+      se_faltar: Obrigatório em POST /acoes/reiniciar; ausente retorna 400.
+  credencial: Sessão autenticada pelo login único atrás do portão oauth2-proxy-harness; ações POST exigem cabeçalho Origin igual à origem configurada em HARNESS_CONTROLE_ORIGENS.
+  antes:
+    - Ter sessão ativa no portão oauth2-proxy-harness.
+contrapartida:
+  volta:
+    - nome: pagina_html
+      tipo: string
+      significado: HTML renderizado com o estado das cadeiras, recorte da cadeira ou histórico de entregas.
+      pode_faltar: false
+    - nome: redirecionamento_acao
+      tipo: string
+      significado: Redirecionamento 303 para /#caixas ou /#sinal após despacho de recado ou reinício bem-sucedido.
+      pode_faltar: true
+      se_faltar: Presente apenas nas respostas de POST /acoes/*.
+  muda: Despacha recado na fila (bin/fila enviar) em POST /acoes/despachar-recado ou reinicia serviço permitido (bin/infra restart) em POST /acoes/reiniciar; rotas GET não alteram estado.
+  repeticao: repete-sem-efeito-novo
+controles:
+  - rotulo: Abrir recepção das cadeiras
+    tipo: link
+    peca: pf-casca
+    atende_por: "GET /"
+  - rotulo: Inspecionar cadeira
+    tipo: link
+    atende_por: "GET /cadeira/{slug}"
+  - rotulo: Consultar entregas feitas
+    tipo: link
+    atende_por: "GET /feito"
+  - rotulo: Despachar recado na fila
+    tipo: formulario
+    atende_por: "POST /acoes/despachar-recado"
+  - rotulo: Reiniciar serviço
+    tipo: formulario
+    atende_por: "POST /acoes/reiniciar"
+    confirmacao_alvo: false
+regioes:
+  - chave: painel-harness
+    estados:
+      - vazio
+      - erro
+      - cheio
+      - indisponivel
+    isolamento: Leitura de estado.json sem executar verbos em GET; indisponibilidade de leitura mostra aviso em português sem derrubar a navegação.
+perfis_visuais:
+  espaco: padrao
+  hierarquia: foco-unico-espaco
+  tipografia: editorial-enxuta
+  cor: padrao-hub
+  alinhamento: bancada-larga
+pecas_taipa:
+  - pf-casca
+recusas:
+  - origem-nao-autorizada
+  - entrada-invalida
+  - alvo-protegido
+  - acao-indisponivel
+codigos:
+  - codigo: origem-nao-autorizada
+    classe: parar
+    status_http: 403
+    comportamento: Recusa a escrita em texto plano sem alterar estado.
+    diagnostico: O cabeçalho Origin está ausente ou fora da lista fechada HARNESS_CONTROLE_ORIGENS.
+    correcao: Acionar o formulário a partir da própria origem https://harness.platafirma.org.
+  - codigo: entrada-invalida
+    classe: corrigir
+    status_http: 400
+    comportamento: Retorna texto plano apontando campos obrigatórios ausentes ou tipo de recado inválido.
+    diagnostico: Falta destinatário, tipo válido, assunto, corpo ou alvo no formulário.
+    correcao: Preencher todos os campos obrigatórios e reenviar o formulário.
+  - codigo: alvo-protegido
+    classe: parar
+    status_http: 403
+    comportamento: Recusa o reinício informando que o serviço sustenta a própria tela.
+    diagnostico: Tentativa de reiniciar cloudflared ou portão oauth2-proxy pela tela.
+    correcao: Operar serviços de borda pelo verbo ops fora da tela.
+  - codigo: acao-indisponivel
+    classe: repetir
+    status_http: 502
+    comportamento: Exibe mensagem de falha ao despachar ou reiniciar sem redirecionar.
+    diagnostico: O verbo chamado (bin/fila ou bin/infra) retornou erro ou estourou o prazo de 15 segundos.
+    correcao: Verificar a saúde do serviço e repetir a ação.
