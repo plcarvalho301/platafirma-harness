@@ -7,7 +7,9 @@ from __future__ import annotations
 import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 from . import ajuda as ajuda_
 from . import saida as sd
@@ -1055,7 +1057,7 @@ def _montar_argv_escritor(
     return argv_escritor
 
 
-def _ler_stdin_casa(ler_stdin_limitado, teto_bytes: int) -> bytes:
+def _ler_stdin_casa(ler_stdin_limitado: Callable[[BinaryIO, int], bytes], teto_bytes: int) -> bytes:
     fluxo = getattr(sys.stdin, "buffer", None)
     if fluxo is not None:
         return ler_stdin_limitado(fluxo, teto_bytes)
