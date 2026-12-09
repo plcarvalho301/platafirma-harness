@@ -415,7 +415,11 @@ def validar_abertura_modo(
             ),
         )
 
+    limpo = card.strip().lstrip("#")
     stories, testes = listar_bancadas_por_modo(raiz)
+    if limpo:
+        stories = [item for item in stories if item.endswith(f"(fabrica/{limpo})")]
+        testes = [item for item in testes if item.endswith(f"(teste/{limpo})")]
     if modo_teste:
         if stories:
             raise ErroDev(
@@ -424,8 +428,8 @@ def validar_abertura_modo(
                 DetalheErro(
                     onde="dev abrir",
                     recebido=", ".join(stories[:5]),
-                    regra="Não é permitido abrir ramo de teste enquanto houver bancada de código aberta para a cadeira.",
-                    cura="Mescle ou descarte as bancadas de código abertas antes de abrir ramo de teste.",
+                    regra="Não é permitido abrir ramo de teste enquanto houver bancada de código aberta para o mesmo card.",
+                    cura="Mescle ou descarte a bancada de código do card antes de abrir ramo de teste.",
                     proximo="dev estado bancada",
                 ),
             )
@@ -444,8 +448,8 @@ def validar_abertura_modo(
             DetalheErro(
                 onde="dev abrir",
                 recebido=", ".join(testes[:5]),
-                regra="Não é permitido abrir ramo de código enquanto houver bancada de teste aberta para a cadeira.",
-                cura="Mescle ou descarte a bancada de teste aberta antes de abrir a bancada de código.",
+                regra="Não é permitido abrir ramo de código enquanto houver bancada de teste aberta para o mesmo card.",
+                cura="Mescle ou descarte a bancada de teste do card antes de abrir a bancada de código.",
                 proximo="dev estado bancada",
             ),
         )
