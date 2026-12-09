@@ -2,54 +2,394 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/indice/v1.schema.json",
   "title": "Molde da operação de índice",
-  "description": "Estende o molde de vista para índices de busca (vetorial HNSW ou lexical GIN), acrescentando motor, partição, unidade, folha, índice físico, espaço vetorial ou lexical, construção e regime de consulta.",
+  "description": "Estende o molde de vista (sentido de saída, somente leitura) para índices de busca pré-computados (vetorial ou lexical). Separa as três faixas de mudança do contrato de índice: invariantes de unidade e espaço (quebram o espaço e exigem nova geração em sombra), parâmetros de construção da estrutura física (exigem reconstrução na folha sem recomputar vetores) e regime de consulta e fusão (ajustáveis sem reindexar), e exige declaração do portão de conformidade em dois níveis (estrutural determinístico e qualidade estatística).",
   "allOf": [
     {
-      "$ref": "https://platafirma.interno/esquemas/vista/v1.schema.json#/$defs/base"
+      "$ref": "#/$defs/base"
     }
   ],
-  "required": [
-    "natureza",
-    "motor",
-    "particao",
-    "unidade",
-    "folha",
-    "indice_fisico",
-    "construcao",
-    "consulta"
-  ],
-  "anyOf": [
-    {
+  "unevaluatedProperties": false,
+  "$defs": {
+    "base": {
+      "description": "Forma aberta de índice para extensão por eventuais especializações, construída sobre vista#/$defs/base.",
+      "allOf": [
+        {
+          "$ref": "https://platafirma.interno/esquemas/vista/v1.schema.json#/$defs/base"
+        },
+        {
+          "if": {
+            "properties": {
+              "natureza": {
+                "const": "indice-vetorial"
+              }
+            },
+            "required": [
+              "natureza"
+            ]
+          },
+          "then": {
+            "required": [
+              "espaco_vetorial"
+            ],
+            "not": {
+              "required": [
+                "espaco_lexical"
+              ]
+            },
+            "properties": {
+              "espaco_vetorial": {
+                "$ref": "#/$defs/espaco_vetorial"
+              },
+              "construcao": {
+                "$ref": "#/$defs/construcao_vetorial"
+              },
+              "consulta": {
+                "$ref": "#/$defs/consulta_vetorial"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "natureza": {
+                "const": "indice-lexical"
+              }
+            },
+            "required": [
+              "natureza"
+            ]
+          },
+          "then": {
+            "required": [
+              "espaco_lexical"
+            ],
+            "not": {
+              "required": [
+                "espaco_vetorial"
+              ]
+            },
+            "properties": {
+              "espaco_lexical": {
+                "$ref": "#/$defs/espaco_lexical"
+              },
+              "construcao": {
+                "$ref": "#/$defs/construcao_lexical"
+              },
+              "consulta": {
+                "$ref": "#/$defs/consulta_lexical"
+              }
+            }
+          }
+        },
+        {
+          "description": "Índices vetoriais com grafo HNSW exigem regime de busca iterativa, recuo exato declarado e portão estatístico de recall contra varredura exata.",
+          "if": {
+            "properties": {
+              "natureza": {
+                "const": "indice-vetorial"
+              },
+              "construcao": {
+                "type": "object",
+                "properties": {
+                  "metodo": {
+                    "const": "hnsw"
+                  }
+                },
+                "required": [
+                  "metodo"
+                ]
+              }
+            },
+            "required": [
+              "natureza",
+              "construcao"
+            ]
+          },
+          "then": {
+            "properties": {
+              "consulta": {
+                "required": [
+                  "ef_search",
+                  "iterative_scan",
+                  "recuo_exato"
+                ]
+              },
+              "conformidade": {
+                "required": [
+                  "nivel_2_qualidade"
+                ],
+                "properties": {
+                  "nivel_2_qualidade": {
+                    "required": [
+                      "recall_exato"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "Índices vetoriais com IVFFlat exigem portão estatístico de recall contra varredura exata.",
+          "if": {
+            "properties": {
+              "natureza": {
+                "const": "indice-vetorial"
+              },
+              "construcao": {
+                "type": "object",
+                "properties": {
+                  "metodo": {
+                    "const": "ivfflat"
+                  }
+                },
+                "required": [
+                  "metodo"
+                ]
+              }
+            },
+            "required": [
+              "natureza",
+              "construcao"
+            ]
+          },
+          "then": {
+            "properties": {
+              "conformidade": {
+                "required": [
+                  "nivel_2_qualidade"
+                ],
+                "properties": {
+                  "nivel_2_qualidade": {
+                    "required": [
+                      "recall_exato"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "Limite do pgvector para HNSW sobre vector (float32): até 2.000 dimensões.",
+          "if": {
+            "properties": {
+              "natureza": {
+                "const": "indice-vetorial"
+              },
+              "construcao": {
+                "type": "object",
+                "properties": {
+                  "metodo": {
+                    "const": "hnsw"
+                  }
+                },
+                "required": [
+                  "metodo"
+                ]
+              },
+              "espaco_vetorial": {
+                "type": "object",
+                "properties": {
+                  "tipo_armazenamento": {
+                    "const": "vector"
+                  }
+                },
+                "required": [
+                  "tipo_armazenamento"
+                ]
+              }
+            },
+            "required": [
+              "natureza",
+              "construcao",
+              "espaco_vetorial"
+            ]
+          },
+          "then": {
+            "properties": {
+              "espaco_vetorial": {
+                "properties": {
+                  "dimensao": {
+                    "maximum": 2000
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "Limite do pgvector para HNSW sobre halfvec (float16): até 4.000 dimensões.",
+          "if": {
+            "properties": {
+              "natureza": {
+                "const": "indice-vetorial"
+              },
+              "construcao": {
+                "type": "object",
+                "properties": {
+                  "metodo": {
+                    "const": "hnsw"
+                  }
+                },
+                "required": [
+                  "metodo"
+                ]
+              },
+              "espaco_vetorial": {
+                "type": "object",
+                "properties": {
+                  "tipo_armazenamento": {
+                    "const": "halfvec"
+                  }
+                },
+                "required": [
+                  "tipo_armazenamento"
+                ]
+              }
+            },
+            "required": [
+              "natureza",
+              "construcao",
+              "espaco_vetorial"
+            ]
+          },
+          "then": {
+            "properties": {
+              "espaco_vetorial": {
+                "properties": {
+                  "dimensao": {
+                    "maximum": 4000
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "Limite do pgvector para HNSW sobre bit (binário): até 64.000 dimensões.",
+          "if": {
+            "properties": {
+              "natureza": {
+                "const": "indice-vetorial"
+              },
+              "construcao": {
+                "type": "object",
+                "properties": {
+                  "metodo": {
+                    "const": "hnsw"
+                  }
+                },
+                "required": [
+                  "metodo"
+                ]
+              },
+              "espaco_vetorial": {
+                "type": "object",
+                "properties": {
+                  "tipo_armazenamento": {
+                    "const": "bit"
+                  }
+                },
+                "required": [
+                  "tipo_armazenamento"
+                ]
+              }
+            },
+            "required": [
+              "natureza",
+              "construcao",
+              "espaco_vetorial"
+            ]
+          },
+          "then": {
+            "properties": {
+              "espaco_vetorial": {
+                "properties": {
+                  "dimensao": {
+                    "maximum": 64000
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
       "required": [
-        "espaco_vetorial"
-      ]
-    },
-    {
-      "required": [
-        "espaco_lexical"
-      ]
-    }
-  ],
-  "properties": {
-    "natureza": {
-      "type": "string",
-      "enum": [
-        "indice-vetorial",
-        "indice-lexical"
-      ]
-    },
-    "motor": {
-      "description": "Chave da ficha do motor que monta e lê o índice.",
-      "type": "string",
-      "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*$"
-    },
-    "particao": {
-      "description": "Partição do motor coberta pelo índice.",
-      "type": "string",
-      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        "natureza",
+        "motor",
+        "particao",
+        "unidade",
+        "folha",
+        "isolamento_folha",
+        "indice_fisico",
+        "construcao",
+        "consulta",
+        "conformidade",
+        "codigos"
+      ],
+      "properties": {
+        "natureza": {
+          "description": "Família de acesso do índice. Quando o motor funde índices distintos (ex.: vetorial + lexical via RRF), cada índice tem sua própria oferta e ficha.",
+          "type": "string",
+          "enum": [
+            "indice-vetorial",
+            "indice-lexical"
+          ]
+        },
+        "motor": {
+          "description": "Chave da ficha do motor que monta e lê o índice (aceita forma curta motor:<slug> e qualificada motor:<stack>:<slug>).",
+          "type": "string",
+          "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$"
+        },
+        "particao": {
+          "description": "Partição lógica do motor coberta pelo índice (dicionario:particao).",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "geracao": {
+          "description": "Número da geração ativa no banco do motor a que esta oferta corresponde, quando o índice é versionado por geração.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "unidade": {
+          "$ref": "#/$defs/unidade"
+        },
+        "folha": {
+          "description": "Tabela folha física no substrato do motor que guarda o índice (ex.: motor.vetor_g4_d1024 ou motor.trecho_g4).",
+          "type": "string",
+          "minLength": 1
+        },
+        "isolamento_folha": {
+          "description": "Regra de isolamento físico da folha para impedir mistura de gerações ou dimensões no mesmo grafo e viabilizar expurgo atômico por DROP TABLE.",
+          "type": "string",
+          "enum": [
+            "por-geracao-e-dimensao",
+            "por-geracao",
+            "tabela-dedicada"
+          ]
+        },
+        "indice_fisico": {
+          "description": "Nome do índice físico (HNSW, IVFFlat, GIN, etc.) criado sobre a folha.",
+          "type": "string",
+          "minLength": 1
+        },
+        "codigos": {
+          "description": "Tabela obrigatória de códigos de recusa e falha emitidos pelo índice (cobrindo cada código listado em recusas).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://platafirma.interno/esquemas/esquema/v1.schema.json#/$defs/codigo_recusa"
+          }
+        },
+        "conformidade": {
+          "$ref": "#/$defs/conformidade"
+        }
+      }
     },
     "unidade": {
-      "description": "Granularidade, remissão e alvo lógico apontado por alvo_id.",
+      "description": "Faixa 1 (invariante de espaço): granularidade, remissão, chave lógica apontada por alvo_id e receita de corte ou composição do texto indexado. Mudança aqui exige nova geração em sombra.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -59,14 +399,18 @@
       ],
       "properties": {
         "granularidade": {
+          "description": "Nível da unidade indexada.",
           "type": "string",
           "enum": [
             "trecho",
             "secao",
-            "impressao"
+            "impressao",
+            "documento",
+            "ficha"
           ]
         },
         "remissao": {
+          "description": "Tipo de remissão registrada em motor.indice (ou papel da representação no motor).",
           "type": "string",
           "enum": [
             "vetorial",
@@ -76,23 +420,111 @@
           ]
         },
         "alvo": {
+          "description": "Chave lógica da fonte a que o alvo_id devolvido pelo índice aponta (sem chave estrangeira entre bancos).",
           "type": "string",
           "minLength": 1
+        },
+        "corte": {
+          "$ref": "#/$defs/corte"
+        },
+        "composicao": {
+          "$ref": "#/$defs/composicao"
+        }
+      },
+      "allOf": [
+        {
+          "description": "Todo índice de granularidade trecho (vetorial ou lexical) depende da receita de corte que gerou os trechos.",
+          "if": {
+            "properties": {
+              "granularidade": {
+                "const": "trecho"
+              }
+            },
+            "required": [
+              "granularidade"
+            ]
+          },
+          "then": {
+            "required": [
+              "corte"
+            ]
+          }
+        }
+      ]
+    },
+    "corte": {
+      "description": "Receita determinística de segmentação (chunking) aplicada antes da indexação. Fator de primeira classe que define a unidade e o teto de qualidade da recuperação.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "estrategia",
+        "chunk_token_ceiling",
+        "chunk_chars_per_token",
+        "chunk_min_section_chars",
+        "chunk_semantico"
+      ],
+      "properties": {
+        "estrategia": {
+          "description": "Família de segmentação aplicada à unidade antes de indexar.",
+          "type": "string",
+          "enum": [
+            "estrutural-paragrafo-frase",
+            "semantico",
+            "fixo-tokens",
+            "fixo-caracteres",
+            "janela-deslizante",
+            "pai-filho",
+            "contextualizado",
+            "outro"
+          ]
+        },
+        "chunk_token_ceiling": {
+          "description": "Teto de tokens por trecho (conferido contra max_seq_length do embedder para impedir truncagem silenciosa).",
+          "type": "integer",
+          "minimum": 1
+        },
+        "chunk_chars_per_token": {
+          "description": "Razão caracteres/token usada na estimativa de corte sem carregar o tokenizador.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "chunk_min_section_chars": {
+          "description": "Piso mínimo de caracteres para uma seção gerar trecho (0 desliga o filtro, conforme corte.py).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunk_semantico": {
+          "description": "Verdadeiro quando seções sem título descobrem fronteiras por cosseno (corte_semantico).",
+          "type": "boolean"
+        },
+        "sobreposicao_tokens": {
+          "description": "Sobreposição de tokens entre trechos consecutivos (0 quando a partição é sem sobreposição).",
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
-    "folha": {
-      "description": "Tabela folha isolada por geração (e dimensão, no vetorial) no banco do motor.",
-      "type": "string",
-      "minLength": 1
-    },
-    "indice_fisico": {
-      "description": "Nome do índice físico (HNSW ou GIN) na folha.",
-      "type": "string",
-      "minLength": 1
+    "composicao": {
+      "description": "Receita de montagem do texto indexado quando a unidade não é trecho bruto (ex.: cabeçalho de facetas da impressão ou caminho hierárquico de títulos de seção).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "formato"
+      ],
+      "properties": {
+        "formato": {
+          "description": "Expressão ou sequência de campos concatenados que forma o texto de entrada do índice.",
+          "type": "string",
+          "minLength": 1
+        },
+        "separador": {
+          "description": "Separador literal entre os campos ou níveis hierárquicos (ex.: \"|\" ou \" › \").",
+          "type": "string"
+        }
+      }
     },
     "espaco_vetorial": {
-      "description": "Invariantes do espaço vetorial (obrigatório em índice vetorial).",
+      "description": "Faixa 1 (invariante de espaço): tudo o que define o espaço vetorial compartilhado por passagens e perguntas. Qualquer mudança aqui quebra o espaço e exige nova geração em sombra e virada atômica.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -100,125 +532,208 @@
         "revisao_hub",
         "backend",
         "dtype",
+        "max_seq_length",
         "dimensao",
-        "armazenamento",
+        "truncagem_mrl",
+        "tipo_armazenamento",
         "normalizacao_l2",
-        "metrica"
+        "metrica",
+        "classe_operador",
+        "protecao_norma_zero"
       ],
       "properties": {
         "embedder": {
+          "description": "Identificador do modelo de embedding no hub (declarado em embedders.toml).",
           "type": "string",
           "minLength": 1
         },
+        "ficha_embedder": {
+          "description": "Chave da ficha do embedder no fichário (embedder:<slug>) ou UUID da entrada em embedders.toml.",
+          "type": "string",
+          "pattern": "^(embedder:[a-z0-9]+(-[a-z0-9]+)*|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+        },
         "revisao_hub": {
+          "description": "Hash SHA-1 exato (40 hex minúsculos) do commit dos pesos no hub de modelos.",
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"
         },
         "backend": {
+          "description": "Runtime de inferência usado para gerar os vetores (embedders.toml).",
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "torch",
+            "onnx",
+            "openvino"
+          ]
         },
         "dtype": {
+          "description": "Precisão numérica na inferência do modelo.",
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "float32",
+            "float16",
+            "bfloat16",
+            "int8",
+            "binary"
+          ]
         },
         "attn_implementation": {
+          "description": "Implementação de atenção aplicada no carregamento (ex.: sdpa, eager, flash_attention_2 ou vazio para padrão do runtime).",
+          "type": "string"
+        },
+        "max_seq_length": {
+          "description": "Limite de tokens aceito no carregamento do modelo; excedente seria cortado em silêncio.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "prompt_padrao": {
+          "description": "Política do prompt embutido do modelo (desligado quando prefixos/instruções são montados explicitamente pela casa).",
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "modelo",
+            "desligado"
+          ]
         },
         "dimensao": {
+          "description": "Dimensão efetiva dos vetores gravados na folha.",
           "type": "integer",
           "minimum": 1
         },
         "truncagem_mrl": {
+          "description": "Verdadeiro quando o vetor é fatiado por Matryoshka Representation Learning (MRL) a partir de uma dimensão nativa maior.",
           "type": "boolean"
         },
         "dimensao_origem": {
+          "description": "Dimensão nativa do modelo antes da fatia MRL (obrigatório quando truncagem_mrl é true).",
           "type": "integer",
           "minimum": 1
         },
-        "armazenamento": {
+        "tipo_armazenamento": {
+          "description": "Tipo físico de armazenamento do vetor na folha (pgvector), que determina precisão em disco e teto de dimensões no HNSW.",
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "vector",
+            "halfvec",
+            "sparsevec",
+            "bit"
+          ]
         },
         "normalizacao_l2": {
+          "description": "Verdadeiro quando todos os vetores (passagem e pergunta) são normalizados à norma L2 unitária antes de gravar e consultar.",
           "type": "boolean"
         },
         "metrica": {
+          "description": "Medida de distância ou similaridade do espaço vetorial.",
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "cosseno",
+            "l2",
+            "produto-interno",
+            "l1",
+            "hamming",
+            "jaccard"
+          ]
         },
         "classe_operador": {
+          "description": "Classe de operador do PostgreSQL/pgvector que fixa a métrica e o tipo na folha e no índice físico.",
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "vector_cosine_ops",
+            "vector_l2_ops",
+            "vector_ip_ops",
+            "vector_l1_ops",
+            "halfvec_cosine_ops",
+            "halfvec_l2_ops",
+            "halfvec_ip_ops",
+            "halfvec_l1_ops",
+            "sparsevec_cosine_ops",
+            "sparsevec_l2_ops",
+            "sparsevec_ip_ops",
+            "bit_hamming_ops",
+            "bit_jaccard_ops"
+          ]
         },
         "prefixo_trecho": {
+          "description": "Prefixo literal anteposto a trechos, títulos ou cabeçalhos antes do embed (ex.: \"passage: \"; vazio se sem prefixo).",
           "type": "string"
         },
         "prefixo_pergunta": {
+          "description": "Prefixo literal anteposto à pergunta antes do embed (ex.: \"query: \"; vazio se sem prefixo).",
           "type": "string"
         },
-        "cabecalho": {
-          "type": "string",
-          "minLength": 1
+        "instrucao_pergunta": {
+          "description": "Instrução no formato Instruct/Query aplicada apenas do lado da pergunta (ex.: modelos Qwen3 e Harrier).",
+          "type": "string"
         },
-        "corte": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "chunk_token_ceiling": {
-              "type": "integer",
-              "minimum": 1
+        "protecao_norma_zero": {
+          "description": "Mecanismo vigente que impede vetores NULL ou de norma zero na escrita (sob distância cosseno o pgvector os exclui do HNSW sem erro; no servido atual da g4 é normalizacao-embedder até o gatilho SQL subir).",
+          "type": "string",
+          "enum": [
+            "gatilho-sql",
+            "borda-ingestao",
+            "normalizacao-embedder",
+            "nenhuma"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "truncagem_mrl": {
+                "const": true
+              }
             },
-            "chunk_chars_per_token": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "chunk_min_section_chars": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "chunk_semantico": {
-              "type": "boolean"
-            }
+            "required": [
+              "truncagem_mrl"
+            ]
+          },
+          "then": {
+            "required": [
+              "dimensao_origem"
+            ]
           }
         }
-      }
+      ]
     },
     "espaco_lexical": {
-      "description": "Invariantes do espaço lexical (obrigatório em índice lexical).",
+      "description": "Faixa 1 (invariante de espaço): apenas o que define a representação lexical gravada na folha (dicionário, tokenização e expressão indexada). Consulta, ordenação e fusão ficam em consulta.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "configuracao_textual",
         "expressao_gerada",
-        "consulta"
+        "coluna_indexada"
       ],
       "properties": {
         "configuracao_textual": {
+          "description": "Configuração textual do analisador/dicionário (ex.: simple, portuguese).",
           "type": "string",
           "minLength": 1
         },
         "expressao_gerada": {
+          "description": "Expressão SQL ou função determinística que gera o vetor lexical (ex.: to_tsvector('simple', texto)).",
           "type": "string",
           "minLength": 1
         },
-        "consulta": {
+        "coluna_indexada": {
+          "description": "Coluna gerada ou materializada sobre a qual o índice lexical é construído (ex.: texto_tsv).",
           "type": "string",
           "minLength": 1
         },
-        "ordenacao": {
+        "normalizacao_texto": {
+          "description": "Normalizações aplicadas antes da tokenização (ex.: remoção de acentos, preservação de identificadores).",
           "type": "string",
           "minLength": 1
         },
-        "fusao": {
-          "type": "string",
-          "minLength": 1
+        "armazena_posicoes": {
+          "description": "Indica se o índice físico guarda posições de lexemas (false no GIN padrão do PostgreSQL, true em RUM/BM25).",
+          "type": "boolean"
         }
       }
     },
-    "construcao": {
-      "description": "Método de acesso e parâmetros de construção da estrutura física.",
+    "construcao_vetorial": {
+      "description": "Faixa 2 (estrutura física vetorial): método de acesso e parâmetros de construção do índice. Mudança aqui exige reconstruir o índice na folha, sem recomputar vetores.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -226,56 +741,412 @@
       ],
       "properties": {
         "metodo": {
+          "description": "Método de acesso físico do índice vetorial.",
           "type": "string",
           "enum": [
             "hnsw",
-            "gin"
+            "ivfflat",
+            "exato"
           ]
         },
         "m": {
+          "description": "Número máximo de conexões bidirecionais por nó em cada camada do HNSW (2*m na camada 0; faixa do pgvector: 2 a 100).",
           "type": "integer",
-          "minimum": 1
+          "minimum": 2,
+          "maximum": 100
         },
         "ef_construction": {
+          "description": "Tamanho da lista dinâmica de candidatos na construção do grafo HNSW (faixa do pgvector: 4 a 1000).",
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 1000
+        },
+        "lists": {
+          "description": "Número de centroides/listas invertidas na construção de índice IVFFlat.",
           "type": "integer",
           "minimum": 1
         },
-        "classe_operador": {
+        "extensao": {
+          "description": "Extensão ou motor de índice físico com versão (ex.: pgvector 0.8.5).",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "metodo": {
+                "const": "hnsw"
+              }
+            },
+            "required": [
+              "metodo"
+            ]
+          },
+          "then": {
+            "required": [
+              "m",
+              "ef_construction"
+            ],
+            "not": {
+              "required": [
+                "lists"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "metodo": {
+                "const": "ivfflat"
+              }
+            },
+            "required": [
+              "metodo"
+            ]
+          },
+          "then": {
+            "required": [
+              "lists"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "m"
+                  ]
+                },
+                {
+                  "required": [
+                    "ef_construction"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "metodo": {
+                "const": "exato"
+              }
+            },
+            "required": [
+              "metodo"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "m"
+                  ]
+                },
+                {
+                  "required": [
+                    "ef_construction"
+                  ]
+                },
+                {
+                  "required": [
+                    "lists"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "construcao_lexical": {
+      "description": "Faixa 2 (estrutura física lexical): método de acesso invertido e parâmetros de construção. Mudança aqui exige reconstruir o índice na folha.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "metodo"
+      ],
+      "properties": {
+        "metodo": {
+          "description": "Método de acesso físico do índice lexical.",
+          "type": "string",
+          "enum": [
+            "gin",
+            "gist",
+            "rum",
+            "bm25"
+          ]
+        },
+        "fastupdate": {
+          "description": "Parâmetro fastupdate do índice GIN no PostgreSQL.",
+          "type": "boolean"
+        },
+        "gin_pending_list_limit": {
+          "description": "Limite da lista pendente de escrita do índice GIN (ex.: 4MB).",
           "type": "string",
           "minLength": 1
         },
-        "coluna": {
+        "extensao": {
+          "description": "Extensão ou motor de índice lexical, quando fora do núcleo do PostgreSQL.",
           "type": "string",
           "minLength": 1
         }
       }
     },
-    "consulta": {
-      "description": "Parâmetros aplicados por sessão ou chamada na consulta ao índice.",
+    "consulta_vetorial": {
+      "description": "Faixa 3 (regime de consulta vetorial): parâmetros aplicados por sessão ou chamada, ajustáveis sem reindexar, medindo recall e latência.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "ef_search": {
-          "type": "string",
-          "minLength": 1
+          "description": "Tamanho da lista dinâmica de candidatos na busca HNSW: inteiro fixo ou expressão em função de limit (ex.: \"max(3 * limit, 100)\").",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
         },
         "iterative_scan": {
+          "description": "Modo de varredura iterativa do pgvector sob pós-filtro seletivo.",
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "off",
+            "strict_order",
+            "relaxed_order"
+          ]
+        },
+        "max_scan_tuples": {
+          "description": "Teto de tuplas visitadas na varredura iterativa do HNSW (hnsw.max_scan_tuples).",
+          "type": "integer",
+          "minimum": 1
+        },
+        "folga_pre_selecao": {
+          "description": "Fator multiplicador sobre limit pedido ao grafo antes do pós-filtro de escopo (ex.: 3 em motor_store.py).",
+          "type": "number",
+          "minimum": 1
         },
         "recuo_exato": {
+          "description": "Verdadeiro quando a consulta recua para varredura exata filtrada sob pós-filtro seletivo.",
           "type": "boolean"
         },
-        "ordenacao": {
+        "condicao_recuo_exato": {
+          "description": "Condição objetiva que dispara o recuo para varredura exata (obrigatória quando recuo_exato é true).",
           "type": "string",
           "minLength": 1
         },
+        "candidatos_padrao": {
+          "description": "Teto padrão de candidatos pedidos a este índice na busca do motor.",
+          "type": "integer",
+          "minimum": 1
+        },
         "fusao": {
+          "$ref": "#/$defs/fusao"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "recuo_exato": {
+                "const": true
+              }
+            },
+            "required": [
+              "recuo_exato"
+            ]
+          },
+          "then": {
+            "required": [
+              "condicao_recuo_exato"
+            ]
+          }
+        }
+      ]
+    },
+    "consulta_lexical": {
+      "description": "Faixa 3 (regime de consulta lexical): função de consulta, ordenação e participação em fusão, ajustáveis sem reconstruir o índice físico.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "funcao_consulta",
+        "ordenacao"
+      ],
+      "properties": {
+        "funcao_consulta": {
+          "description": "Função que converte a consulta textual em tsquery ou expressão de casamento (ex.: plainto_tsquery('simple', q)).",
+          "type": "string",
+          "minLength": 1
+        },
+        "ordenacao": {
+          "description": "Função de pontuação e ordenação aplicada aos candidatos casados (ex.: ts_rank).",
+          "type": "string",
+          "minLength": 1
+        },
+        "candidatos_padrao": {
+          "description": "Teto padrão de candidatos pedidos a este índice na busca do motor.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "fusao": {
+          "$ref": "#/$defs/fusao"
+        }
+      }
+    },
+    "fusao": {
+      "description": "Como o ranking devolvido por este índice entra na fusão híbrida do motor (quando composto com outros índices).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "metodo"
+      ],
+      "properties": {
+        "metodo": {
+          "description": "Algoritmo de combinação de rankings.",
+          "type": "string",
+          "enum": [
+            "rrf",
+            "combinacao-linear",
+            "nenhuma"
+          ]
+        },
+        "constante_k": {
+          "description": "Constante de amortecimento k da fusão por posto recíproco RRF (ex.: 60, Cormack et al. 2009).",
+          "type": "integer",
+          "minimum": 1
+        },
+        "peso_braco": {
+          "description": "Peso relativo deste braço na fusão (0 desliga o braço).",
+          "type": "number",
+          "minimum": 0
+        },
+        "papel_na_fusao": {
+          "description": "Papel do braço na composição da busca do motor.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "metodo": {
+                "const": "rrf"
+              }
+            },
+            "required": [
+              "metodo"
+            ]
+          },
+          "then": {
+            "required": [
+              "constante_k"
+            ]
+          }
+        }
+      ]
+    },
+    "conformidade": {
+      "description": "Portão de verificação do índice em dois níveis (referencia:indice): invariantes estruturais determinísticos e portão de qualidade estatística para busca aproximada.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nivel_1_estrutural"
+      ],
+      "properties": {
+        "nivel_1_estrutural": {
+          "description": "Invariantes estruturais determinísticos verificados na escrita, na subida do motor e antes da virada.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "nivel_2_qualidade": {
+          "description": "Portão de qualidade estatística exigido antes de virar geração ou após ajuste de grafo/consulta (obrigatório em índices aproximados HNSW/IVFFlat).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "recall_exato": {
+              "description": "Aferição de recall@k do índice aproximado contra varredura exata sobre amostra fixa.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "metrica",
+                "piso",
+                "amostra"
+              ],
+              "properties": {
+                "metrica": {
+                  "description": "Métrica de recall no topo k (ex.: recall@50).",
+                  "type": "string",
+                  "pattern": "^recall@[1-9][0-9]*$"
+                },
+                "piso": {
+                  "description": "Piso mínimo exigido para aprovação no portão (entre 0 exclusivo e 1 inclusive).",
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                },
+                "amostra": {
+                  "description": "Método e tamanho da amostra de sondas (com viés ou intervalo declarado).",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "script": {
+                  "description": "Script canônico que mede o recall aproximado, na forma repositório@caminho.",
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+                }
+              }
+            },
+            "bateria": {
+              "description": "Bateria rotulada versionada usada antes de promover nova geração.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "referencia",
+                "metricas"
+              ],
+              "properties": {
+                "referencia": {
+                  "description": "Onde mora a bateria rotulada (ex.: avaliacao.bateria_versao).",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "metricas": {
+                  "description": "Métricas aferidas na bateria (ex.: recall, ndcg, abstencao).",
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            },
+            "canario": {
+              "description": "Consulta de fumaça executada no autoteste de subida com piso mínimo de pontuação.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "camada_3_consumidor": {
+          "description": "Critério e teste de expectativa de consumidor quando consumidores em repositórios distintos dependem de ordenação, filtros ou fusão fora do esquema.",
           "type": "string",
           "minLength": 1
         }
       }
     }
-  },
-  "unevaluatedProperties": false
+  }
 }
