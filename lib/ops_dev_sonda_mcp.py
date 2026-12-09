@@ -274,7 +274,12 @@ def _sondas_mcp(token_jwt: str) -> tuple[tuple[str, dict[str, str], bytes, str],
         ),
         (
             f"POST /mcp initialize ({_VERSAO_MCP_CANONICA})",
-            {**cab_base, "Authorization": f"Bearer {token_jwt}", "MCP-Protocol-Version": _VERSAO_MCP_CANONICA},
+            {
+                **cab_base,
+                "Authorization": f"Bearer {token_jwt}",
+                "MCP-Protocol-Version": _VERSAO_MCP_CANONICA,
+                "Mcp-Method": "initialize",
+            },
             corpo_canonico,
             "serverInfo",
         ),
