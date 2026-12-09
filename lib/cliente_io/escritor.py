@@ -16,6 +16,7 @@ from typing import Any, BinaryIO, Protocol, TextIO, runtime_checkable
 from .escritor_borda import (
     carregar_politica,
     desligar_core_dump,
+    gerar_uuidv7,
     ler_stdin_limitado,
     ler_token_descritor,
     parsear_pedido,
@@ -32,13 +33,21 @@ from .escritor_tipos import (
     emitir_recusa,
     proximo_repeticao_pedido,
 )
-from .quadro import VERSAO_PROTOCOLO, enviar_quadro_json, receber_quadro_json
+from .quadro import (
+    MAX_QUADRO_RESPOSTA,
+    VERSAO_PROTOCOLO,
+    enviar_quadro_json,
+    receber_quadro_json,
+)
 
 SOCKET_ESCRITOR_PADRAO = Path("/run/platafirma/escritor.sock")
+_PRAZO_MAX_PADRAO_S = 30
 _FOLGA_PADRAO_S = 2.0
+_TIMEOUT_MIN_S = 0.05
 _TIMEOUT_SAUDE_PADRAO_S = 2.0
 _TETO_RESPOSTA_BYTES = 512 * 1024
 _MIN_ARGS_CLI = 2
+_FORMAS_SOMENTE_LEITURA = frozenset({"ensaiar", "gerar"})
 _RE_NUMERO_POSITIVO = re.compile(r"^\d+(?:\.\d+)?$")
 
 
@@ -74,6 +83,16 @@ class OpcoesExecucao:
     socket_path: Path | None = None
     folga_s: float = _FOLGA_PADRAO_S
     fallback_desligado: Callable[[PedidoEscrita], ResultadoEscrita] | None = None
+
+
+@dataclass(frozen=True)
+class OpcoesRepasse:
+    """Opções de transporte do repasse puro ao escritor único."""
+
+    socket_path: Path | str | None = None
+    prazo_max_s: int = _PRAZO_MAX_PADRAO_S
+    folga_s: float = _FOLGA_PADRAO_S
+    transporte: Callable[[Mapping[str, Any], float, float], Mapping[str, Any]] | None = None
 
 
 def socket_padrao() -> Path:
@@ -228,6 +247,106 @@ def _prazo_restante_s(contexto: ContextoEscrita, prazo_max_s: int) -> float:
     return min(restante_ns / 1_000_000_000.0, float(prazo_max_s))
 
 
+def _montar_quadro_escrita(
+    verbo: str,
+    argv: list[str],
+    stdin_bytes: bytes | None,
+    prazo_s: float,
+    contexto: ContextoEscrita,
+) -> dict[str, Any]:
+    stdin_b64 = base64.b64encode(stdin_bytes).decode("ascii") if stdin_bytes is not None else None
+    return {
+        "versao": VERSAO_PROTOCOLO,
+        "tipo": "escrever",
+        "verbo": verbo,
+        "argv": argv,
+        "stdin_b64": stdin_b64,
+        "prazo_restante_s": prazo_s,
+        "contexto": {
+            "cadeira": contexto.cadeira,
+            "sujeito": contexto.sujeito,
+            "sessao_id": contexto.sessao_id,
+            "ordem_id": contexto.ordem_id,
+            "card": contexto.card,
+            "token": contexto.token,
+            "classe_unica": contexto.classe_unica,
+            "exige_objeto_casa": contexto.exige_objeto_casa,
+        },
+    }
+
+
+def _preparar_argv_repasse(argv: Sequence[str]) -> list[str]:
+    lista = list(argv)
+    forma = lista[0] if lista else ""
+    if not forma or forma in _FORMAS_SOMENTE_LEITURA:
+        return lista
+    if any(arg == "--pedido" or arg.startswith("--pedido=") for arg in lista):
+        return lista
+    return [*lista, "--pedido", gerar_uuidv7()]
+
+
+def _erro_apos_envio_repasse(
+    verbo: str,
+    argv_envio: Sequence[str],
+    codigo: str,
+    detalhe: str,
+) -> RecusaEscrita:
+    forma = argv_envio[0] if argv_envio else ""
+    if forma in _FORMAS_SOMENTE_LEITURA:
+        return RecusaEscrita(
+            ErroEscrita(
+                saida=3,
+                codigo="morada-sem-resposta",
+                onde="soquete",
+                recebido=detalhe,
+                regra="chamada somente leitura interrompida não altera estado e sai 3",
+                cura="repita a chamada quando o escritor responder",
+                proximo="",
+            )
+        )
+    return RecusaEscrita(
+        ErroEscrita(
+            saida=5,
+            codigo=codigo,
+            onde="soquete",
+            recebido=detalhe,
+            regra="falha após o envio da escrita torna o desfecho indeterminável",
+            cura="repita a chamada com o mesmo --pedido para dedup seguro",
+            proximo=f"{verbo} {' '.join(argv_envio)}".strip(),
+        )
+    )
+
+
+def _enviar_quadro_af_unix(
+    caminho: Path,
+    quadro: Mapping[str, Any],
+    prazo_s: float,
+    folga_s: float,
+) -> dict[str, Any]:
+    verbo = str(quadro["verbo"])
+    argv_envio = quadro["argv"]
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(max(_TIMEOUT_MIN_S, prazo_s))
+        try:
+            sock.connect(str(caminho))
+        except OSError as exc:
+            raise _erro_conexao_antes_envio(caminho, exc) from exc
+        try:
+            enviar_quadro_json(sock, quadro, max_bytes=MAX_QUADRO_RESPOSTA)
+        except OSError as exc:
+            raise _erro_apos_envio_repasse(verbo, argv_envio, "resposta-perdida", str(exc)) from exc
+        sock.settimeout(max(_TIMEOUT_MIN_S, prazo_s + max(0.0, folga_s)))
+        try:
+            return receber_quadro_json(sock, max_bytes=MAX_QUADRO_RESPOSTA)
+        except TimeoutError as exc:
+            raise _erro_apos_envio_repasse(verbo, argv_envio, "tempo-esgotado", str(exc)) from exc
+        except (OSError, ValueError, TypeError, EOFError) as exc:
+            raise _erro_apos_envio_repasse(verbo, argv_envio, "resposta-perdida", str(exc)) from exc
+    finally:
+        sock.close()
+
+
 class ClienteEscritor:
     """Cliente leve AF_UNIX do escritor único no protocolo `versao=1`."""
 
@@ -286,28 +405,16 @@ class ClienteEscritor:
     ) -> ResultadoEscrita:
         """Envia um pedido validado na borda ao daemon do escritor único."""
         prazo_s = _prazo_restante_s(pedido.contexto, self._prazo_max_s)
-        stdin_b64 = base64.b64encode(stdin_bytes).decode("ascii") if stdin_bytes is not None else None
-        quadro = {
-            "versao": VERSAO_PROTOCOLO,
-            "tipo": "escrever",
-            "verbo": pedido.verbo,
-            "argv": _garantir_pedido_em_argv(argv, pedido.pedido),
-            "stdin_b64": stdin_b64,
-            "prazo_restante_s": prazo_s,
-            "contexto": {
-                "cadeira": pedido.contexto.cadeira,
-                "sujeito": pedido.contexto.sujeito,
-                "sessao_id": pedido.contexto.sessao_id,
-                "ordem_id": pedido.contexto.ordem_id,
-                "card": pedido.contexto.card,
-                "token": pedido.contexto.token,
-                "classe_unica": pedido.contexto.classe_unica,
-                "exige_objeto_casa": pedido.contexto.exige_objeto_casa,
-            },
-        }
+        quadro = _montar_quadro_escrita(
+            pedido.verbo,
+            _garantir_pedido_em_argv(argv, pedido.pedido),
+            stdin_bytes,
+            prazo_s,
+            pedido.contexto,
+        )
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            sock.settimeout(max(0.05, prazo_s))
+            sock.settimeout(max(_TIMEOUT_MIN_S, prazo_s))
             try:
                 sock.connect(str(self._socket_path))
             except OSError as exc:
@@ -318,7 +425,7 @@ class ClienteEscritor:
             except OSError as exc:
                 raise _erro_apos_envio(pedido, "resposta-perdida", str(exc)) from exc
 
-            sock.settimeout(max(0.05, prazo_s + max(0.0, self._folga_s)))
+            sock.settimeout(max(_TIMEOUT_MIN_S, prazo_s + max(0.0, self._folga_s)))
             try:
                 resp = receber_quadro_json(sock, max_bytes=_TETO_RESPOSTA_BYTES)
             except TimeoutError as exc:
@@ -355,6 +462,30 @@ def enviar_escrita(
         folga_s=config.folga_s,
     )
     return cliente.enviar_escrita(pedido, argv, stdin_bytes)
+
+
+def repassar_escrita(
+    verbo: str,
+    argv: Sequence[str],
+    stdin_bytes: bytes | None,
+    *,
+    contexto: ContextoEscrita | None = None,
+    opcoes: OpcoesRepasse | None = None,
+) -> ResultadoEscrita:
+    """Repassa uma chamada de escrita ao escritor único sem leitura de política nem revalidação."""
+    opt = OpcoesRepasse() if opcoes is None else opcoes
+    ctx = ContextoEscrita(verbo=verbo) if contexto is None else contexto
+    prazo_s = _prazo_restante_s(ctx, opt.prazo_max_s)
+    argv_envio = _preparar_argv_repasse(argv)
+    quadro = _montar_quadro_escrita(verbo, argv_envio, stdin_bytes, prazo_s, ctx)
+    if opt.transporte is not None:
+        resp = opt.transporte(quadro, prazo_s, opt.folga_s)
+    else:
+        caminho = socket_padrao() if opt.socket_path is None else Path(opt.socket_path)
+        resp = _enviar_quadro_af_unix(caminho, quadro, prazo_s, opt.folga_s)
+    if not resp.get("ok"):
+        raise _reconstruir_recusa(resp, int(resp.get("exit_code") or 3))
+    return _reconstruir_resultado(resp["resultado"])
 
 
 def executar_ato_escrever(
