@@ -2319,8 +2319,8 @@ gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou
   local repo="$1" sha="$2" atual="$3" arvore py_porta py_path_porta conector_arq armario_arq alvos=()
   [ "$repo" = "platafirma-porta" ] || [ "$repo" = "platafirma-core" ] || return 0
   arvore="$PROD_RAIZ/$repo/$sha"
-  py_porta="${PF_PORTA_PYTHON:-}"
-  if [ -z "$py_porta" ] && [ "$repo" = "platafirma-porta" ]; then
+  py_porta=""
+  if [ "$repo" = "platafirma-porta" ]; then
     local _v
     for _v in "${VENVS_PRONTOS[@]}"; do
       case "$_v" in
@@ -2333,7 +2333,7 @@ gate_conferir_configuracao_porta() {  # $1=repo $2=sha_candidato $3=sha_atual(ou
       esac
     done
   fi
-  [ -n "$py_porta" ] || py_porta="$PROD_RAIZ/current/venv/porta/bin/python"
+  [ -n "$py_porta" ] || py_porta="${PF_PORTA_PYTHON:-$PROD_RAIZ/current/venv/porta/bin/python}"
   [ -x "$py_porta" ] || py_porta="python3"
   if [ -f "$arvore/porta/configuracao.py" ]; then
     py_path_porta="$arvore"
@@ -2411,6 +2411,7 @@ sys.stdout.write(f"ok {alvo}\n")
 PY
     )" || rc=$?
     if [ "$rc" -ne 0 ]; then
+      saida="${saida//$'\n'/ | }"
       printf 'release: recusa: rev %s reprova no contrato ExecStart da porta: %s — current segue em %s\n' \
         "${sha:0:7}" "$saida" "$(curto_ou "$atual" '(nenhum)')" >&2
       return 4

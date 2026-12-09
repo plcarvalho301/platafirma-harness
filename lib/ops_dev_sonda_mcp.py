@@ -248,13 +248,8 @@ def _sondas_mcp(token_jwt: str) -> tuple[tuple[str, dict[str, str], bytes, str],
         {
             "jsonrpc": "2.0",
             "id": 2,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": _VERSAO_MCP_CANONICA,
-                "capabilities": {},
-                "clientInfo": {"name": "ensaio-dev", "version": "1.0"},
-                "_meta": meta_canonico,
-            },
+            "method": "server/discover",
+            "params": {},
         }
     ).encode("utf-8")
     corpo_tools = json.dumps(
@@ -273,15 +268,15 @@ def _sondas_mcp(token_jwt: str) -> tuple[tuple[str, dict[str, str], bytes, str],
             "serverInfo",
         ),
         (
-            f"POST /mcp initialize ({_VERSAO_MCP_CANONICA})",
+            f"POST /mcp server/discover ({_VERSAO_MCP_CANONICA})",
             {
                 **cab_base,
                 "Authorization": f"Bearer {token_jwt}",
                 "MCP-Protocol-Version": _VERSAO_MCP_CANONICA,
-                "Mcp-Method": "initialize",
+                "Mcp-Method": "server/discover",
             },
             corpo_canonico,
-            "serverInfo",
+            "supportedVersions",
         ),
         (
             f"POST /mcp tools/list ({_VERSAO_MCP_CANONICA})",
