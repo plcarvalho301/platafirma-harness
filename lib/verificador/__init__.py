@@ -22,6 +22,7 @@ from cliente_io.recusa import Recusa
 from cliente_io.retrato import Retrato
 
 from .agregador import (
+    TETO_SAIDA_BYTES,
     agregar_vereditos,
     formatar_json,
     formatar_parciais_json,
@@ -100,6 +101,9 @@ __all__ = [
     "VistaVerificar",
     "executar",
 ]
+
+
+_TETO_RECEBIDO_ERRO = 500
 
 
 def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO) -> int:
@@ -672,15 +676,16 @@ def executar(
     err = sys.stderr if stderr is None else stderr
     amb = _ambiente_padrao() if ambiente is None else ambiente
     como_json_ref = [False]
+    teto_linha = TETO_SAIDA_BYTES - 1
 
     try:
         veredito, como_json = _rodar_fluxo(verbo, argv, amb, como_json_ref)
     except ErroVerificacaoParcial as parcial:
         if parcial.itens:
             parcial_txt = (
-                formatar_parciais_json(parcial.itens)
+                formatar_parciais_json(parcial.itens, teto_bytes=teto_linha)
                 if como_json_ref[0]
-                else formatar_parciais_texto(parcial.itens)
+                else formatar_parciais_texto(parcial.itens, teto_bytes=teto_linha)
             )
             out.write(parcial_txt + "\n")
             out.flush()
@@ -692,13 +697,17 @@ def executar(
             5,
             "falha-interna",
             onde="verificador",
-            recebido=f"{type(exc).__name__}: {exc}",
+            recebido=f"{type(exc).__name__}: {exc}"[:_TETO_RECEBIDO_ERRO],
             regra="ato:verificar §Qual é o contrato de retorno e de recusa?",
             cura="erro interno inesperado no verificador; abra incidente",
         )
         return _escrever_recusa_json(recusa_interna, err)
 
-    saida_texto = formatar_json(veredito) if como_json else formatar_texto(veredito)
+    saida_texto = (
+        formatar_json(veredito, teto_bytes=teto_linha)
+        if como_json
+        else formatar_texto(veredito, teto_bytes=teto_linha)
+    )
     out.write(saida_texto + "\n")
     out.flush()
     return 0

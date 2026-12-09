@@ -2,12 +2,13 @@
 
 Aplica a regra de fecho entre alvos (`divergente` vence `inconclusivo`, que vence `conforme`),
 mantém itens de `aviso` fora da alteração de resultado e formata a saída em texto ou JSON
-versionado (`versao_contrato = 1`).
+versionado (`versao_contrato = 1`), respeitando o teto de 64 KB (`TETO_SAIDA_BYTES`).
 """
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from typing import Any
 
 from .tipos import (
     VERSAO_CONTRATO,
@@ -19,6 +20,208 @@ from .tipos import (
     VereditoEmitido,
     VereditoItem,
 )
+
+TETO_SAIDA_BYTES = 64 * 1024
+_SEPARADOR_JSON_BYTES = 2
+_TETO_CAMPO_APONTAMENTO = 2048
+_TETO_CHAVE_RESUMIDA = 512
+_DIVISOR_ORCAMENTO_ITENS = 3
+
+
+def _bytes_utf8(texto: str) -> int:
+    return len(texto.encode("utf-8"))
+
+
+def _recortar_utf8(texto: str, limite: int) -> str:
+    if limite <= 0:
+        return ""
+    bruto = texto.encode("utf-8")
+    if len(bruto) <= limite:
+        return texto
+    return bruto[:limite].decode("utf-8", errors="ignore")
+
+
+def _ordenar_apontamentos(apontamentos: Sequence[Apontamento]) -> list[Apontamento]:
+    bloqueantes = [a for a in apontamentos if a.severidade != "aviso"]
+    avisos = [a for a in apontamentos if a.severidade == "aviso"]
+    return bloqueantes + avisos
+
+
+def _apontamento_compacto(ap: Apontamento) -> dict[str, str]:
+    return {
+        "item": _recortar_utf8(ap.item, _TETO_CAMPO_APONTAMENTO),
+        "alvo": _recortar_utf8(ap.alvo, _TETO_CAMPO_APONTAMENTO),
+        "lugar": _recortar_utf8(ap.lugar, _TETO_CAMPO_APONTAMENTO),
+        "exigencia": _recortar_utf8(ap.exigencia, _TETO_CAMPO_APONTAMENTO),
+        "severidade": ap.severidade,
+        "cura": _recortar_utf8(ap.cura, _TETO_CAMPO_APONTAMENTO),
+    }
+
+
+def _resumir_item_dict(item: VereditoItem) -> dict[str, Any]:
+    dados: dict[str, Any] = {
+        "alvo": item.alvo,
+        "resultado": item.resultado,
+        "constatacao": item.constatacao,
+        "apontamentos": [],
+    }
+    if item.apontamentos:
+        dados["apontamentos_total"] = len(item.apontamentos)
+    if item.chave:
+        dados["chave"] = _recortar_utf8(item.chave, _TETO_CHAVE_RESUMIDA)
+    if item.marca_catraca is not None:
+        dados["marca_catraca"] = item.marca_catraca.como_dict()
+    if item.metodo:
+        dados["metodo"] = item.metodo
+    if item.reutilizavel is not None:
+        dados["reutilizavel"] = item.reutilizavel
+    if item.motivo_sem_reuso:
+        dados["motivo_sem_reuso"] = _recortar_utf8(item.motivo_sem_reuso, _TETO_CHAVE_RESUMIDA)
+    return dados
+
+
+def _ajustar_lista_json(
+    itens_dict: Sequence[dict[str, Any]],
+    orcamento: int,
+) -> list[dict[str, Any]]:
+    if orcamento <= 0:
+        return []
+    mantidos: list[dict[str, Any]] = []
+    usado = 0
+    for item in itens_dict:
+        custo = _bytes_utf8(json.dumps(item, ensure_ascii=False))
+        sep = _SEPARADOR_JSON_BYTES if mantidos else 0
+        if usado + sep + custo > orcamento:
+            break
+        mantidos.append(item)
+        usado += sep + custo
+    return mantidos
+
+
+def _enxugar_esqueleto_json(base: dict[str, Any], teto_bytes: int) -> None:
+    if _bytes_utf8(json.dumps(base, ensure_ascii=False)) <= teto_bytes:
+        return
+    if "nao_julgados" in base:
+        nj = base.pop("nao_julgados")
+        base["nao_julgados_omitidos"] = len(nj)
+    if _bytes_utf8(json.dumps(base, ensure_ascii=False)) <= teto_bytes:
+        return
+    veredito_obj = base.get("veredito")
+    if isinstance(veredito_obj, dict) and isinstance(veredito_obj.get("chave"), str):
+        veredito_obj["chave"] = _recortar_utf8(veredito_obj["chave"], _TETO_CHAVE_RESUMIDA)
+        if _bytes_utf8(json.dumps(base, ensure_ascii=False)) > teto_bytes:
+            veredito_obj["chave"] = ""
+
+
+def _preencher_itens_no_teto(
+    base: dict[str, Any],
+    itens: Sequence[VereditoItem],
+    teto_bytes: int,
+    *,
+    tem_apontamentos: bool,
+) -> None:
+    ordenados = [i for i in itens if i.resultado != "sim"] + [i for i in itens if i.resultado == "sim"]
+    resumos = [_resumir_item_dict(i) for i in ordenados]
+    livre = teto_bytes - _bytes_utf8(json.dumps(base, ensure_ascii=False))
+    orc_itens = min(livre, teto_bytes // _DIVISOR_ORCAMENTO_ITENS) if tem_apontamentos else livre
+    mantidos = _ajustar_lista_json(resumos, orc_itens)
+    if len(mantidos) < len(resumos):
+        base["itens_total"] = len(resumos)
+        base["itens_omitidos"] = len(resumos)
+        livre = teto_bytes - _bytes_utf8(json.dumps(base, ensure_ascii=False))
+        orc_itens = min(livre, teto_bytes // _DIVISOR_ORCAMENTO_ITENS) if tem_apontamentos else livre
+        mantidos = _ajustar_lista_json(resumos, orc_itens)
+        base["itens_omitidos"] = len(resumos) - len(mantidos)
+    base["itens"] = mantidos
+
+
+def _formatar_json_no_teto(
+    veredito: VereditoEmitido,
+    dados: dict[str, Any],
+    bytes_originais: int,
+    teto_bytes: int,
+) -> str:
+    base: dict[str, Any] = {
+        "versao_contrato": veredito.versao_contrato,
+        "veredito": dict(dados["veredito"]),
+        "itens": [],
+        "apontamentos": [],
+        "truncado": True,
+        "teto_bytes": teto_bytes,
+        "bytes_originais": bytes_originais,
+        "apontamentos_total": len(veredito.apontamentos),
+        "apontamentos_omitidos": len(veredito.apontamentos),
+    }
+    if veredito.nao_julgados:
+        base["nao_julgados"] = list(veredito.nao_julgados)
+    _enxugar_esqueleto_json(base, teto_bytes)
+    _preencher_itens_no_teto(
+        base, veredito.itens, teto_bytes, tem_apontamentos=bool(veredito.apontamentos)
+    )
+    ap_dicts = [_apontamento_compacto(a) for a in _ordenar_apontamentos(veredito.apontamentos)]
+    orc_ap = teto_bytes - _bytes_utf8(json.dumps(base, ensure_ascii=False))
+    mantidos = _ajustar_lista_json(ap_dicts, orc_ap)
+    base["apontamentos"] = mantidos
+    base["apontamentos_omitidos"] = len(veredito.apontamentos) - len(mantidos)
+    saida = json.dumps(base, ensure_ascii=False)
+    while _bytes_utf8(saida) > teto_bytes and base["apontamentos"]:
+        base["apontamentos"].pop()
+        base["apontamentos_omitidos"] = len(veredito.apontamentos) - len(base["apontamentos"])
+        saida = json.dumps(base, ensure_ascii=False)
+    while _bytes_utf8(saida) > teto_bytes and base["itens"]:
+        base["itens"].pop()
+        base["itens_total"] = len(veredito.itens)
+        base["itens_omitidos"] = len(veredito.itens) - len(base["itens"])
+        saida = json.dumps(base, ensure_ascii=False)
+    return saida
+
+
+def _cortar_linhas_texto(
+    cabecalho: Sequence[str],
+    corpo: Sequence[str],
+    bytes_originais: int,
+    teto_bytes: int,
+) -> str:
+    rodape_max = (
+        f"[corte no teto: {bytes_originais} bytes no total; "
+        f"teto {teto_bytes} bytes; {len(corpo)} linhas omitidas]"
+    )
+    prefixo = list(cabecalho)
+    usado = _bytes_utf8("\n".join(prefixo)) if prefixo else 0
+    reserva_rodape = _bytes_utf8(rodape_max) + (1 if prefixo else 0)
+    mantidas: list[str] = []
+    for linha in corpo:
+        custo = _bytes_utf8(linha) + (1 if (prefixo or mantidas) else 0)
+        if usado + custo + reserva_rodape > teto_bytes:
+            break
+        mantidas.append(linha)
+        usado += custo
+    omitidas = len(corpo) - len(mantidas)
+    rodape = (
+        f"[corte no teto: {bytes_originais} bytes no total; "
+        f"teto {teto_bytes} bytes; {omitidas} linhas omitidas]"
+    )
+    saida = "\n".join([*prefixo, *mantidas, rodape])
+    if _bytes_utf8(saida) > teto_bytes:
+        return _recortar_utf8(saida, teto_bytes)
+    return saida
+
+
+def _linhas_itens_texto(
+    itens: Sequence[VereditoItem],
+    *,
+    priorizar_bloqueantes: bool = False,
+) -> list[str]:
+    linhas: list[str] = []
+    for item in itens:
+        linhas.append(f"  - {item.alvo}: {item.resultado} ({item.constatacao})")
+        aps = _ordenar_apontamentos(item.apontamentos) if priorizar_bloqueantes else item.apontamentos
+        for ap in aps:
+            linha_ap = f"      [{ap.severidade}] {ap.item} ({ap.lugar}): {ap.exigencia} — cura: {ap.cura}"
+            if priorizar_bloqueantes:
+                linha_ap = _recortar_utf8(linha_ap, _TETO_CAMPO_APONTAMENTO)
+            linhas.append(linha_ap)
+    return linhas
 
 
 def montar_chave_veredito(
@@ -96,51 +299,91 @@ def agregar_vereditos(
     )
 
 
-def formatar_json(veredito: VereditoEmitido) -> str:
-    """Serializa o `VereditoEmitido` no objeto contratual JSON de uma linha."""
-    return json.dumps(veredito.como_dict(), ensure_ascii=False)
+def formatar_json(
+    veredito: VereditoEmitido,
+    *,
+    teto_bytes: int = TETO_SAIDA_BYTES,
+) -> str:
+    """Serializa o `VereditoEmitido` no objeto contratual JSON de uma linha até `teto_bytes`."""
+    dados = veredito.como_dict()
+    bruto = json.dumps(dados, ensure_ascii=False)
+    bytes_originais = _bytes_utf8(bruto)
+    if teto_bytes <= 0 or bytes_originais <= teto_bytes:
+        return bruto
+    return _formatar_json_no_teto(veredito, dados, bytes_originais, teto_bytes)
 
 
-def formatar_texto(veredito: VereditoEmitido) -> str:
-    """Renderiza o `VereditoEmitido` em texto legível para o terminal."""
+def formatar_texto(
+    veredito: VereditoEmitido,
+    *,
+    teto_bytes: int = TETO_SAIDA_BYTES,
+) -> str:
+    """Renderiza o `VereditoEmitido` em texto legível para o terminal até `teto_bytes`."""
     quesito_txt = (
         ", ".join(veredito.quesito)
         if isinstance(veredito.quesito, tuple)
         else veredito.quesito
     )
-    linhas = [
+    cabecalho = [
         f"veredito: {veredito.resultado} ({veredito.constatacao}) · motor: {veredito.motor} · quesito: {quesito_txt}",
         f"chave: {veredito.chave}",
     ]
-    for item in veredito.itens:
-        linhas.append(f"  - {item.alvo}: {item.resultado} ({item.constatacao})")
-        for ap in item.apontamentos:
-            linhas.append(
-                f"      [{ap.severidade}] {ap.item} ({ap.lugar}): {ap.exigencia} — cura: {ap.cura}"
-            )
+    corpo = _linhas_itens_texto(veredito.itens)
     if veredito.nao_julgados:
-        linhas.append(f"nao-julgados: {', '.join(veredito.nao_julgados)}")
-    return "\n".join(linhas)
+        corpo.append(f"nao-julgados: {', '.join(veredito.nao_julgados)}")
+    bruto = "\n".join([*cabecalho, *corpo])
+    bytes_originais = _bytes_utf8(bruto)
+    if teto_bytes <= 0 or bytes_originais <= teto_bytes:
+        return bruto
+    corpo_prio = _linhas_itens_texto(veredito.itens, priorizar_bloqueantes=True)
+    if veredito.nao_julgados:
+        corpo_prio.append(f"nao-julgados: {', '.join(veredito.nao_julgados)}")
+    return _cortar_linhas_texto(cabecalho, corpo_prio, bytes_originais, teto_bytes)
 
 
-def formatar_parciais_json(itens: Sequence[VereditoItem]) -> str:
-    """Serializa apenas os vereditos individuais já olhados na saída 5 (sem veredito agregado)."""
-    return json.dumps(
+def formatar_parciais_json(
+    itens: Sequence[VereditoItem],
+    *,
+    teto_bytes: int = TETO_SAIDA_BYTES,
+) -> str:
+    """Serializa apenas os vereditos individuais já olhados na saída 5 até `teto_bytes`."""
+    bruto = json.dumps(
         {
             "versao_contrato": VERSAO_CONTRATO,
             "itens": [i.como_dict() for i in itens],
         },
         ensure_ascii=False,
     )
+    bytes_originais = _bytes_utf8(bruto)
+    if teto_bytes <= 0 or bytes_originais <= teto_bytes:
+        return bruto
+    base: dict[str, Any] = {
+        "versao_contrato": VERSAO_CONTRATO,
+        "itens": [],
+        "truncado": True,
+        "teto_bytes": teto_bytes,
+        "bytes_originais": bytes_originais,
+    }
+    _preencher_itens_no_teto(base, itens, teto_bytes, tem_apontamentos=False)
+    saida = json.dumps(base, ensure_ascii=False)
+    while _bytes_utf8(saida) > teto_bytes and base["itens"]:
+        base["itens"].pop()
+        base["itens_total"] = len(itens)
+        base["itens_omitidos"] = len(itens) - len(base["itens"])
+        saida = json.dumps(base, ensure_ascii=False)
+    return saida
 
 
-def formatar_parciais_texto(itens: Sequence[VereditoItem]) -> str:
-    """Renderiza apenas os vereditos individuais já olhados na saída 5 (sem veredito agregado)."""
-    linhas: list[str] = []
-    for item in itens:
-        linhas.append(f"  - {item.alvo}: {item.resultado} ({item.constatacao})")
-        for ap in item.apontamentos:
-            linhas.append(
-                f"      [{ap.severidade}] {ap.item} ({ap.lugar}): {ap.exigencia} — cura: {ap.cura}"
-            )
-    return "\n".join(linhas)
+def formatar_parciais_texto(
+    itens: Sequence[VereditoItem],
+    *,
+    teto_bytes: int = TETO_SAIDA_BYTES,
+) -> str:
+    """Renderiza apenas os vereditos individuais já olhados na saída 5 até `teto_bytes`."""
+    linhas = _linhas_itens_texto(itens)
+    bruto = "\n".join(linhas)
+    bytes_originais = _bytes_utf8(bruto)
+    if teto_bytes <= 0 or bytes_originais <= teto_bytes:
+        return bruto
+    corpo_prio = _linhas_itens_texto(itens, priorizar_bloqueantes=True)
+    return _cortar_linhas_texto([], corpo_prio, bytes_originais, teto_bytes)
