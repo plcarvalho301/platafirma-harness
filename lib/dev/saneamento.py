@@ -48,6 +48,7 @@ class _ContextoRepo:
     agora: int
     resumo: _ResumoSaneamento
     tudo: bool = False
+    ramos_resgatados: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,16 +127,18 @@ class ServicoSaneamento:
             if item.is_dir() and item.name != "wt" and not item.name.startswith(".") and (item / ".git").exists()
         ]
 
-    def _empurrar_sobras_wip(self, dir_git: Path, repo: str, sufixo: str, mensagem: str) -> str:
+    def _empurrar_sobras_wip(self, ctx: _ContextoRepo, dir_git: Path, sufixo: str, mensagem: str) -> str:
         resgate_sha = criar_commit_resgate(
             dir_git,
             git_bin=self.bancada._git,
             env=self.bancada._env,
             mensagem=mensagem,
+            forcar_commit=True,
         )
         carimbo = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         ramo_resgate = f"wip/{self.bancada.cadeira}/{sufixo}-{carimbo}"
-        self.bancada.forge.empurrar_resgate(dir_git, repo, resgate_sha, ramo_resgate)
+        self.bancada.forge.empurrar_resgate(dir_git, ctx.repo, resgate_sha, ramo_resgate)
+        ctx.ramos_resgatados.add(ramo_resgate)
         return ramo_resgate
 
     def _sanear_cache(self, ctx: _ContextoRepo) -> None:
@@ -154,8 +157,8 @@ class ServicoSaneamento:
         ramo_resgate = ""
         if sujo or fora_da_main:
             ramo_resgate = self._empurrar_sobras_wip(
+                ctx,
                 ctx.base,
-                ctx.repo,
                 f"cache-{ctx.repo}",
                 f"wip: resgate do clone base {ctx.repo}",
             )
@@ -214,8 +217,8 @@ class ServicoSaneamento:
         ramo_resgate = ""
         if salvar_resgate:
             ramo_resgate = self._empurrar_sobras_wip(
+                ctx,
                 wt.wt_path,
-                ctx.repo,
                 wt.wt_path.name,
                 f"wip: sobras ao sanear {ctx.repo} {wt.wt_path.name}",
             )
@@ -254,8 +257,8 @@ class ServicoSaneamento:
         ramo_resgate = ""
         if wt.sujo or wt.fora_da_main:
             ramo_resgate = self._empurrar_sobras_wip(
+                ctx,
                 wt.wt_path,
-                ctx.repo,
                 f"{ctx.repo}-main",
                 f"wip: sobras ao sanear {ctx.repo} main",
             )
@@ -407,7 +410,7 @@ class ServicoSaneamento:
             self._sanear_cache(ctx)
             self._sanear_orfas(ctx)
             vivos = self._sanear_worktrees(ctx)
-            self._sanear_remotos(ctx, vivos)
+            self._sanear_remotos(ctx, vivos | ctx.ramos_resgatados)
 
         if resumo.incidentes:
             raise ErroDev(

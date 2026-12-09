@@ -12,6 +12,7 @@ Regras cumpridas:
 from __future__ import annotations
 
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -277,7 +278,67 @@ class ServicoCaminho:
             dados={"sha": sha_cand, "base_main": ponta_main_remota, "estado": "julgada"},
         )
 
-    def _concluir_pos_push(self, alvo: _AlvoFecho) -> str:
+    @staticmethod
+    def _erro_commit_fora_da_main(
+        repositorio: str,
+        card: str,
+        ramo: str,
+        sha: str,
+        *,
+        proximo: str | None = None,
+    ) -> ErroDev:
+        limpo = _limpar_card(card)
+        return ErroDev(
+            2,
+            "regra-violada",
+            DetalheErro(
+                onde="dev mesclar",
+                recebido=f"{ramo}@{sha[:12]}",
+                regra="Há commit local fora da main neste ramo; dev mesclar não pode responder 'já juntada' nem limpar a bancada sem enviá-lo.",
+                cura="Inspecione o commit local na bancada, sincronize sobre a main e reenvie pela esteira.",
+                proximo=proximo or f"dev estado bancada {repositorio} {limpo}",
+            ),
+        )
+
+    def _ramo_local_fora_da_main(
+        self,
+        dir_git: Path,
+        repositorio: str,
+        ramos: Sequence[str],
+        ponta_main: str,
+    ) -> tuple[str, str] | None:
+        for ramo in dict.fromkeys(ramos):
+            if not ramo or ramo in ("HEAD", "main", "master"):
+                continue
+            proc = self.bancada._git_cmd(dir_git, ["rev-parse", "--verify", "--quiet", f"refs/heads/{ramo}^{{commit}}"])
+            sha_ramo = proc.stdout.strip() if proc.returncode == 0 else ""
+            if sha_ramo and not self._contido_na_main(dir_git, repositorio, sha_ramo, ponta_main):
+                return ramo, sha_ramo
+        return None
+
+    def _garantir_seguro_para_limpar(self, alvo: _AlvoFecho, ponta_main: str) -> None:
+        """Confirma que HEAD e o ramo local estão contidos na `main` antes de remover a bancada."""
+        sha_atual = self.bancada._git_cmd(alvo.wt, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.strip()
+        if not sha_atual:
+            raise ErroDev(
+                5,
+                "indeterminavel",
+                DetalheErro(
+                    onde="dev mesclar",
+                    recebido=f"{alvo.repositorio} {alvo.card}",
+                    regra="O HEAD da bancada não aponta para um commit válido; a bancada foi preservada.",
+                    cura="Inspecione a bancada antes de repetir.",
+                    proximo=f"dev estado bancada {alvo.repositorio} {alvo.card}",
+                ),
+            )
+        if not self._contido_na_main(alvo.wt, alvo.repositorio, sha_atual, ponta_main):
+            raise self._erro_commit_fora_da_main(alvo.repositorio, alvo.card, alvo.ramo or "HEAD", sha_atual)
+        pendente = self._ramo_local_fora_da_main(alvo.wt, alvo.repositorio, (alvo.ramo,), ponta_main)
+        if pendente is not None:
+            raise self._erro_commit_fora_da_main(alvo.repositorio, alvo.card, pendente[0], pendente[1])
+
+    def _concluir_pos_push(self, alvo: _AlvoFecho, ponta_main: str) -> str:
+        self._garantir_seguro_para_limpar(alvo, ponta_main)
         limpo = _limpar_card(alvo.card)
         ramo_resgate = ""
         try:
@@ -328,7 +389,18 @@ class ServicoCaminho:
         if self.bancada.mudancas is None or self.bancada.mudancas.estado(repositorio, limpo) != "juntada":
             return None
         base = self.bancada.clone_base(repositorio)
-        ponta = self.bancada.forge.ponta_main_remota(base, repositorio) if (base / ".git").exists() else ""
+        tem_git = (base / ".git").exists()
+        ponta = self.bancada.forge.ponta_main_remota(base, repositorio) if tem_git else ""
+        if tem_git:
+            pendente = self._ramo_local_fora_da_main(base, repositorio, (f"fabrica/{limpo}", f"teste/{limpo}"), ponta)
+            if pendente is not None:
+                raise self._erro_commit_fora_da_main(
+                    repositorio,
+                    limpo,
+                    pendente[0],
+                    pendente[1],
+                    proximo=f"dev abrir bancada {repositorio} {limpo}",
+                )
         return ResultadoOperacao(
             primeira_linha=f"já juntada · {ponta}".strip(" ·"),
             dados={"sha": ponta, "estado": "juntada", "ja_juntada": True},
@@ -340,6 +412,10 @@ class ServicoCaminho:
         A ponta vem de `ls-remote`, que não traz objetos: se outra cadeira avançou a `main`, o
         `merge-base` sairia 128 sem a busca e a repetição daria `main-andou` em vez de convergir.
         """
+        if not sha or not ponta_main:
+            return False
+        if self.bancada._git_cmd(wt, ["cat-file", "-e", f"{sha}^{{commit}}"]).returncode != 0:
+            return False
         if ponta_main == sha:
             return True
         tem_objeto = self.bancada._git_cmd(wt, ["cat-file", "-e", f"{ponta_main}^{{commit}}"]).returncode == 0
@@ -354,7 +430,7 @@ class ServicoCaminho:
         return self.bancada.mudancas.estado(repositorio, limpo) in ("julgada", "juntada")
 
     def _convergir_juntada(self, alvo: _AlvoFecho, ponta_main: str) -> ResultadoOperacao:
-        ramo_resgate = self._concluir_pos_push(alvo)
+        ramo_resgate = self._concluir_pos_push(alvo, ponta_main)
         return ResultadoOperacao(
             primeira_linha=f"já juntada · {ponta_main}",
             linhas=(f"resgate: {ramo_resgate}",) if ramo_resgate else (),
@@ -365,6 +441,103 @@ class ServicoCaminho:
                 "ramo_resgate": ramo_resgate,
             },
         )
+
+    def _validar_pronto_para_mesclar(self, wt: Path, repositorio: str, card: str) -> tuple[str, str, str]:
+        if self._arvore_rastreada_suja(wt):
+            raise ErroDev(
+                2,
+                "arvore-suja",
+                DetalheErro(
+                    onde="dev mesclar",
+                    recebido=f"{repositorio} {card}",
+                    regra="Mesclar exige bancada sem alterações rastreadas fora de commit.",
+                    cura="Commite ou descarte as alterações antes de mesclar.",
+                    proximo=f"dev commitar bancada {repositorio} {card}",
+                ),
+            )
+        sha_ponta, ramo, _, _ = self.bancada._info_bancada(wt)
+        ponta_main_remota = self.bancada.forge.ponta_main_remota(wt, repositorio)
+        if not sha_ponta or not ponta_main_remota:
+            raise ErroDev(
+                5,
+                "indeterminavel",
+                DetalheErro(
+                    onde="dev mesclar",
+                    recebido=f"{repositorio} {card}",
+                    regra="Não foi possível determinar o HEAD local ou a ponta remota da main; a bancada foi preservada.",
+                    cura="Confira o estado da bancada e a conexão com o forge antes de repetir.",
+                    proximo=f"dev estado bancada {repositorio} {card}",
+                ),
+            )
+        return sha_ponta, ramo, ponta_main_remota
+
+    def _resolver_se_ja_na_main(
+        self,
+        alvo: _AlvoFecho,
+        sha_ponta: str,
+        ponta_main_remota: str,
+    ) -> ResultadoOperacao | None:
+        if not self._contido_na_main(alvo.wt, alvo.repositorio, sha_ponta, ponta_main_remota):
+            return None
+        limpo = _limpar_card(alvo.card)
+        pendente = self._ramo_local_fora_da_main(
+            alvo.wt,
+            alvo.repositorio,
+            (alvo.ramo, f"fabrica/{limpo}", f"teste/{limpo}"),
+            ponta_main_remota,
+        )
+        if pendente is not None:
+            raise self._erro_commit_fora_da_main(alvo.repositorio, alvo.card, pendente[0], pendente[1])
+        if self._houve_juncao(alvo.repositorio, limpo):
+            return self._convergir_juntada(alvo, ponta_main_remota)
+        raise ErroDev(
+            2,
+            "regra-violada",
+            DetalheErro(
+                onde="dev mesclar",
+                recebido=f"{alvo.repositorio} {alvo.card} ({sha_ponta[:12]})",
+                regra="O HEAD da bancada já está contido na main sem commit novo para mesclar nem registro de junção prévia; a bancada foi preservada.",
+                cura="Commite a mudança na bancada antes de mesclar, ou descarte a bancada se não houver entrega.",
+                proximo=f"dev estado bancada {alvo.repositorio} {alvo.card}",
+            ),
+        )
+
+    def _empurrar_para_main(self, alvo: _AlvoFecho, sha_ponta: str, ponta_main_remota: str) -> str:
+        limpo = _limpar_card(alvo.card)
+        if self.bancada._git_cmd(alvo.wt, ["merge-base", "--is-ancestor", ponta_main_remota, sha_ponta]).returncode != 0:
+            raise ErroDev(
+                2,
+                "main-andou",
+                DetalheErro(
+                    onde="dev mesclar",
+                    recebido=ponta_main_remota,
+                    regra="A main no forge avançou e o ramo não pode avançar direto.",
+                    cura="Sincronize novamente a bancada sobre a main atual.",
+                    proximo=f"dev sincronizar bancada {alvo.repositorio} {alvo.card}",
+                ),
+            )
+        ns = self.bancada._git_cmd(alvo.wt, ["diff", "--name-status", f"{ponta_main_remota}..{sha_ponta}"])
+        validar_mudancas_ramo(
+            alvo.ramo,
+            exigir_diff_ok(ns, "mesclar", f"{alvo.repositorio} {alvo.card}"),
+            "mesclar",
+            card=limpo,
+        )
+        try:
+            self.bancada.forge.empurrar_sha(alvo.wt, alvo.repositorio, sha_ponta, "main", forcar=False)
+        except MainAndou as exc:
+            raise ErroDev(
+                2,
+                "main-andou",
+                DetalheErro(
+                    onde="dev mesclar",
+                    recebido=str(exc),
+                    regra="A main no forge avançou durante a subida e recusou o avanço direto.",
+                    cura="Sincronize novamente a bancada sobre a main atual.",
+                    proximo=f"dev sincronizar bancada {alvo.repositorio} {alvo.card}",
+                ),
+            ) from exc
+        return self.bancada.forge.ponta_main_remota(alvo.wt, alvo.repositorio)
 
     def mesclar(
         self,
@@ -388,41 +561,15 @@ class ServicoCaminho:
                     return ja_feita
             raise
 
-        sha_ponta, ramo, _, _ = self.bancada._info_bancada(wt)
+        sha_ponta, ramo, ponta_main_remota = self._validar_pronto_para_mesclar(wt, repositorio, card)
         alvo = _AlvoFecho(repositorio=repositorio, card=card, wt=wt, ramo=ramo, pedido=pedido)
 
-        ponta_main_remota = self.bancada.forge.ponta_main_remota(wt, repositorio)
-        ja_na_main = self._contido_na_main(wt, repositorio, sha_ponta, ponta_main_remota)
-        if ja_na_main and self._houve_juncao(repositorio, limpo):
-            return self._convergir_juntada(alvo, ponta_main_remota)
+        ja_resolvida = self._resolver_se_ja_na_main(alvo, sha_ponta, ponta_main_remota)
+        if ja_resolvida is not None:
+            return ja_resolvida
 
-        if ja_na_main:
-            return self._convergir_juntada(alvo, ponta_main_remota)
-
-        ns = self.bancada._git_cmd(wt, ["diff", "--name-status", f"{ponta_main_remota}..{sha_ponta}"])
-        validar_mudancas_ramo(
-            ramo,
-            exigir_diff_ok(ns, "mesclar", f"{repositorio} {card}"),
-            "mesclar",
-            card=limpo,
-        )
-
-        try:
-            self.bancada.forge.empurrar_sha(wt, repositorio, sha_ponta, "main", forcar=False)
-        except MainAndou as exc:
-            raise ErroDev(
-                2,
-                "main-andou",
-                DetalheErro(
-                    onde="dev mesclar",
-                    recebido=str(exc),
-                    regra="A main no forge avançou durante a subida e recusou o avanço direto.",
-                    cura="Sincronize novamente a bancada sobre a main atual.",
-                    proximo=f"dev sincronizar bancada {repositorio} {card}",
-                ),
-            ) from exc
-
-        ramo_resgate = self._concluir_pos_push(alvo)
+        ponta_confirmada = self._empurrar_para_main(alvo, sha_ponta, ponta_main_remota)
+        ramo_resgate = self._concluir_pos_push(alvo, ponta_confirmada)
         linhas = ("estado: juntada", f"resgate: {ramo_resgate}") if ramo_resgate else ("estado: juntada",)
         return ResultadoOperacao(
             primeira_linha=sha_ponta,

@@ -485,22 +485,12 @@ def _rodar_git(
     )
 
 
-def criar_commit_resgate(
+def _montar_arvore_resgate(
     bancada: Path,
-    *,
-    git_bin: str = "git",
-    env: Mapping[str, str] | None = None,
-    mensagem: str = "wip: resgate automático de sobras da bancada",
+    head_sha: str,
+    git_bin: str,
+    base_env: Mapping[str, str],
 ) -> str:
-    """Cria commit de resgate com rastreados e não rastreados usando índice temporário."""
-    base_env = dict(os.environ if env is None else env)
-    head_proc = _rodar_git(bancada, ["rev-parse", "--verify", "HEAD^{commit}"], git_bin=git_bin, env=base_env)
-    head_sha = head_proc.stdout.strip() if head_proc.returncode == 0 else ""
-
-    status = _rodar_git(bancada, ["status", "--porcelain"], git_bin=git_bin, env=base_env)
-    if not status.stdout.strip():
-        return head_sha
-
     with tempfile.NamedTemporaryFile(prefix="pf-resgate-idx-", delete=False) as tmp:
         idx_tmp = Path(tmp.name)
     try:
@@ -521,27 +511,78 @@ def criar_commit_resgate(
                     cura="Verifique o estado do git na bancada antes de repetir.",
                 ),
             )
-        tree_sha = tree_p.stdout.strip()
-        commit_args = (
-            ["commit-tree", tree_sha, "-p", head_sha, "-m", mensagem]
-            if head_sha
-            else ["commit-tree", tree_sha, "-m", mensagem]
+        return tree_p.stdout.strip()
+    finally:
+        idx_tmp.unlink(missing_ok=True)
+
+
+def _gravar_commit_resgate(
+    tree_sha: str,
+    head_sha: str,
+    mensagem: str,
+    exec_git: Callable[[list[str]], subprocess.CompletedProcess[str]],
+) -> str:
+    commit_args = (
+        ["commit-tree", tree_sha, "-p", head_sha, "-m", mensagem]
+        if head_sha
+        else ["commit-tree", tree_sha, "-m", mensagem]
+    )
+    commit_p = exec_git(commit_args)
+    if commit_p.returncode != 0:
+        raise ErroDev(
+            5,
+            "indeterminavel",
+            DetalheErro(
+                onde="resgate",
+                recebido=commit_p.stderr.strip(),
+                regra="Sobras da bancada precisam ser preservadas antes da remoção.",
+                cura="Confira user.name e user.email do git na conta.",
+            ),
         )
-        commit_p = _rodar_git(bancada, commit_args, git_bin=git_bin, env=base_env)
-        if commit_p.returncode != 0:
+    return commit_p.stdout.strip()
+
+
+def criar_commit_resgate(
+    bancada: Path,
+    *,
+    git_bin: str = "git",
+    env: Mapping[str, str] | None = None,
+    mensagem: str = "wip: resgate automático de sobras da bancada",
+    forcar_commit: bool = False,
+) -> str:
+    """Cria commit de resgate com rastreados e não rastreados usando índice temporário.
+
+    Com `forcar_commit=True`, árvore limpa com `HEAD` válido também recebe commit de resgate
+    com a mesma árvore e pai `HEAD`, renovando `committerdate` para a janela de retenção.
+    """
+    base_env = dict(os.environ if env is None else env)
+
+    def _git(args: list[str]) -> subprocess.CompletedProcess[str]:
+        return _rodar_git(bancada, args, git_bin=git_bin, env=base_env)
+
+    head_proc = _git(["rev-parse", "--verify", "HEAD^{commit}"])
+    head_sha = head_proc.stdout.strip() if head_proc.returncode == 0 else ""
+
+    status = _git(["status", "--porcelain"])
+    if not status.stdout.strip():
+        if not forcar_commit or not head_sha:
+            return head_sha
+        tree_p = _git(["rev-parse", "--verify", f"{head_sha}^{{tree}}"])
+        if tree_p.returncode != 0:
             raise ErroDev(
                 5,
                 "indeterminavel",
                 DetalheErro(
                     onde="resgate",
-                    recebido=commit_p.stderr.strip(),
-                    regra="Sobras da bancada precisam ser preservadas antes da remoção.",
-                    cura="Confira user.name e user.email do git na conta.",
+                    recebido=tree_p.stderr.strip(),
+                    regra="Commits locais da bancada precisam ser preservados antes da remoção.",
+                    cura="Verifique a integridade do HEAD na bancada antes de repetir.",
                 ),
             )
-        return commit_p.stdout.strip()
-    finally:
-        idx_tmp.unlink(missing_ok=True)
+        return _gravar_commit_resgate(tree_p.stdout.strip(), head_sha, mensagem, _git)
+
+    tree_sha = _montar_arvore_resgate(bancada, head_sha, git_bin, base_env)
+    return _gravar_commit_resgate(tree_sha, head_sha, mensagem, _git)
 
 
 def _caminhos_do_registro_escritor(
@@ -941,12 +982,18 @@ class ServicoBancada:
             self._git_cmd(base, ["branch", "-D", ramo])
 
     def _buscar_bancada_existente(self, repositorio: str, card: str) -> Path | None:
-        try:
-            return self.resolver_bancada(repositorio, card)
-        except ErroDev as exc:
-            if exc.codigo != "bancada-inexistente":
-                raise
-            return None
+        """Acha apenas a bancada exata do item com HEAD válido, sem herdar `<card>-*` na abertura."""
+        raiz_repo = self.raiz / "wt" / repositorio
+        limpo = _limpar_card(card)
+        for candidato_nome in dict.fromkeys((card, limpo)):
+            if not candidato_nome:
+                continue
+            exata = raiz_repo / candidato_nome
+            if not (exata.is_dir() and (exata / ".git").exists()):
+                continue
+            if self._git_cmd(exata, ["rev-parse", "--verify", "HEAD^{commit}"]).returncode == 0:
+                return exata
+        return None
 
     def abrir(
         self,
