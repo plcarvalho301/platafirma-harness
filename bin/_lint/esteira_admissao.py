@@ -190,7 +190,18 @@ def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
             rf"(?i)(?:(?<!\w)#(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num_int)}\b|\b(?:\d{{2}}|\d{{4}})\.0*{re.escape(num_int)}\b)"
         )
         return padrao, f"#{num}"
-    return re.compile(rf"(?<!\w)#{re.escape(num)}\b"), f"#{num}"
+    # Item da lousa: o commit cita a chave com ou sem `#`, com dois-pontos ou com o hífen do ramo.
+    partes = re.split(r"[:-]", num)
+    corpo = r"[:-]".join(re.escape(p) for p in partes)
+    return re.compile(rf"(?<![\w:-]){corpo}(?![\w-])"), num
+
+
+def _eh_chave_do_rastreador(card: str) -> bool:
+    """Diz se a chave nomeia card ou entrega pequena no rastreador, e não item da lousa."""
+    if extrair_dts_da_chave(card):
+        return True
+    num = _normalizar_numero_card(card)
+    return num.isdigit() or _RE_ANO_NUMERO_CARD.match(num) is not None
 
 
 def commit_sem_card(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> RetornoPredicado:
@@ -502,7 +513,8 @@ def teste_silenciado_calado(ctx: ContextoGuarda, _item: Mapping[str, Any]) -> Re
         return Indeterminado("git ou revisões main/ramo indisponíveis")
 
     texto_card = ""
-    if ctx.rastreador is not None and ctx.card:
+    # Bancada aberta por item da lousa não tem card para ler: vale só a quarentena.
+    if ctx.rastreador is not None and ctx.card and _eh_chave_do_rastreador(ctx.card):
         texto_card = ctx.rastreador.texto_do_card(ctx.card) or ""
 
     quarentenas = _quarentenas_vigentes(ctx)
