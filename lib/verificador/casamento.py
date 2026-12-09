@@ -299,8 +299,10 @@ def _adaptar_ficha_verbo(
         return replace(ficha, contra_o_que="producao", garantido_por=SERVICO_ACERVO)
     if pedido.verbo == "tarefas" and ficha.chave == REGUA_ESTADO_CARD_COMMIT and ficha.garantido_por is None:
         return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_LINT)
-    if ficha.chave == REGUA_CONFERIR_DIAGRAMAS and (
-        ficha.garantido_por != SERVICO_VISUAL or ficha.contra_o_que != "construcao"
+    if (
+        ficha.chave == REGUA_CONFERIR_DIAGRAMAS
+        and classe_alvo in CLASSES_VISUAL
+        and (ficha.garantido_por != SERVICO_VISUAL or ficha.contra_o_que != "construcao")
     ):
         return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_VISUAL)
     return ficha

@@ -348,7 +348,7 @@ def _despachar_construcao(
         return agregar_vereditos(regua_casada, alvos, itens, amb)
     if regua_casada.forma == "gabarito" and (
         regua_casada.servico == SERVICO_VISUAL
-        or REGUA_CONFERIR_DIAGRAMAS in regua_casada.chaves
+        or (classe_alvo in CLASSES_VISUAL and REGUA_CONFERIR_DIAGRAMAS in regua_casada.chaves)
     ):
         itens = _executar_visual(regua_casada, alvos, amb)
         return agregar_vereditos(regua_casada, alvos, itens, amb)
