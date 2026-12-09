@@ -1,14 +1,14 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# casa — grava e altera o catálogo e o fichário da casa (não lê — toda leitura, consulta e listagem é em busca)
+# casa — casca de repasse do verbo casa ao escritor único (não decide forma, chave, versão nem conteúdo)
 # capacidade: ontologia
 # dono: conhecimento
 # classe: B
-# use para: criar, trocar ou recompor fichas e classes na Olaria; gravar documento de referência ou golden em platafirma-casa pela chave da classe sem abrir bancada; ensaiar mudança sem gravar; renomear, transitar, apagar, abrir ou encerrar nomes alternativos, gerar o modelo e verificar conformidade de shape, capacidade ou estrato
+# use para: repassar ao escritor único criar, trocar, ensaiar, gravar e retirar; encaminhar verificar ao verificador comum e manter recompor, renomear, apagar, transitar, nomes e gerar no despacho HTTP até a migração seguinte
 # atos: criar (escrita, casa), trocar (escrita, casa), gravar (escrita, casa), retirar (escrita, casa), recompor (escrita, casa), ensaiar (leitura, casa), renomear (escrita, casa), transitar (escrita, casa), apagar (escrita, casa), nomes (escrita, casa), gerar (leitura, casa), verificar (leitura, casa)
 # forma: texto
-# escreve: nada; o serviço da Olaria, via escritor único, grava no catálogo e no fichário
-# consome: o serviço da Olaria (HTTP, stack olaria) e o escritor único
-# ambiente: OLARIA_URL (o endereço do serviço) e OLARIA_CHAVE (a chave de serviço, lida do cofre pela peça, nunca impressa), PF_CADEIRA (a cadeira que chama, injetada pela porta), OLARIA_PRAZO_S[=110], OLARIA_CHAMADA_S e OLARIA_REENVIO_S[=5] (opcionais, só para prova)
+# escreve: nada; repassa argumentos, entrada padrão e contexto da sessão ao escritor único sem validar, normalizar nem reescrever
+# consome: escritor único (soquete AF_UNIX) e, apenas nos seis atos legados, o serviço da Olaria (HTTP, stack olaria)
+# ambiente: PF_SUJEITO, PF_SESSAO, PF_ORDEM_ID, PF_CARD, PF_PRAZO_S, PF_TOKEN_FD, PF_ESCRITOR_SOCKET; OLARIA_URL e OLARIA_CHAVE apenas nos seis atos HTTP legados (lidas do cofre sob demanda, nunca impressas)
 # depende: nada além do python
 import sys
 from pathlib import Path
