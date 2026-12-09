@@ -1,150 +1,154 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://platafirma.interno/esquemas/verbo/v1.schema.json",
-  "title": "Oferta de verbo da casa",
-  "description": "Esquema do tipo verbo (interface de linha de comando de capacidade): estende o molde da operação (operacao/v1.schema.json), acrescenta as propriedades próprias da mecânica CLI (versão, atendente, capacidades, leitura do que entra, limites, atos aceitos, operações, variantes, esquemas de saída --json e tabela de códigos de desfecho 0..5) e fecha o objeto com unevaluatedProperties: false.",
-  "allOf": [
-    {
-      "$ref": "#/$defs/base"
-    }
+  "title": "Contrato canônico de verbo da PlataFirma",
+  "description": "Esquema único da interface de linha de comando de um verbo: declara metadados, limites, variantes, atos do catálogo, cada instrução em operacoes[] estendendo operacao/v1.schema.json e a tabela fechada de códigos de desfecho 0..5.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verbo",
+    "versao",
+    "resumo",
+    "atendente",
+    "capacidades",
+    "forma_de_entrega",
+    "criticidade",
+    "leitura_do_que_entra",
+    "exemplos",
+    "operacoes",
+    "codigos"
   ],
-  "unevaluatedProperties": false,
-  "$defs": {
-    "base": {
-      "type": "object",
-      "allOf": [
-        {
-          "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
-        }
-      ],
-      "required": [
-        "versao",
-        "atendente",
-        "capacidades",
-        "forma_de_entrega",
-        "leitura_do_que_entra",
-        "atos",
-        "operacoes",
-        "codigos"
-      ],
-      "properties": {
-        "versao": {
-          "description": "Versão semântica da oferta do verbo (MAJOR.MINOR.PATCH).",
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
-        },
-        "atendente": {
-          "description": "Chave do serviço que executa o verbo (ligado por implementado-por na ficha).",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:-]*$"
-        },
-        "capacidades": {
-          "description": "Capacidades servidas pelo verbo (ligação concretiza na ficha).",
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^capacidade:[a-z][a-z0-9-]*$"
-          }
-        },
-        "forma_de_entrega": {
-          "description": "Forma pela qual o verbo chega a quem chama.",
-          "type": "string",
-          "enum": [
-            "servico-na-porta",
-            "cli-direta",
-            "ambos"
-          ]
-        },
-        "leitura_do_que_entra": {
-          "description": "Regime de leitura de argumentos e flags desconhecidos na entrada do verbo.",
-          "type": "string",
-          "enum": [
-            "recusa-o-desconhecido",
-            "ignora-o-desconhecido"
-          ]
-        },
-        "ato_padrao": {
-          "description": "Ato assumido quando o verbo é chamado sem subcomando explícito.",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_-]*$"
-        },
-        "multiclasse": {
-          "description": "Indica se o verbo opera sobre várias classes exigindo o nome da classe nos argumentos.",
-          "type": "boolean"
-        },
-        "classes": {
-          "description": "Classes do fichário alcançadas pelo verbo.",
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_-]*$"
-          }
-        },
-        "registro_atendente": {
-          "description": "Arquivo operacional do atendente usado pelos compiladores de ajuda e desfechos (repositório@caminho).",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
-        },
-        "limites": {
-          "$ref": "#/$defs/limites"
-        },
-        "atos": {
-          "description": "Atos do catálogo da casa aceitos pelo verbo.",
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "enum": [
-              "ler",
-              "escrever",
-              "apagar",
-              "verificar",
-              "despachar"
-            ]
-          }
-        },
-        "operacoes": {
-          "description": "Instruções oferecidas pelo verbo (atos aceitos e operações próprias), cada uma no molde da operação.",
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/operacao_verbo"
-          }
-        },
-        "variantes": {
-          "description": "Mapa de variantes aceitas (em depreciação ou atalhos) para o nome canônico.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_-]*$"
-          }
-        },
-        "variantes_flag": {
-          "description": "Mapa de flags variantes para a flag canônica.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "string",
-            "minLength": 2
-          }
-        },
-        "esquema_saida_padrao": {
-          "description": "Esquema JSON Schema 2020-12 padrão da saída --json (repositório@caminho).",
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
-        },
-        "codigos": {
-          "description": "Tabela fechada dos códigos de desfecho próprios (0..5) emitidos pelo verbo.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/codigo_verbo"
-          }
-        }
+  "properties": {
+    "verbo": {
+      "description": "Slug canônico do verbo na linha de comando.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "versao": {
+      "description": "Versão semântica do contrato do verbo (MAJOR.MINOR.PATCH).",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "resumo": {
+      "description": "O que o verbo faz no todo, numa frase.",
+      "type": "string",
+      "minLength": 1
+    },
+    "atendente": {
+      "description": "Chave do serviço que executa o verbo (ligado por implementado-por na ficha).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:-]*$"
+    },
+    "capacidades": {
+      "description": "Capacidades servidas pelo verbo (ligação concretiza na ficha).",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^capacidade:[a-z][a-z0-9-]*$"
       }
     },
+    "forma_de_entrega": {
+      "type": "string",
+      "enum": [
+        "servico-na-porta",
+        "cli-direta",
+        "ambos"
+      ]
+    },
+    "criticidade": {
+      "description": "Classe de criticidade do verbo (A: arranque/transporte, B: mutação, C: leitura).",
+      "type": "string",
+      "enum": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    "leitura_do_que_entra": {
+      "type": "string",
+      "enum": [
+        "recusa-o-desconhecido",
+        "ignora-o-desconhecido"
+      ]
+    },
+    "ato_padrao": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "multiclasse": {
+      "type": "boolean"
+    },
+    "classes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "limites": {
+      "$ref": "#/$defs/limites"
+    },
+    "esquema_entrada": {
+      "$ref": "#/$defs/esquema_entrada"
+    },
+    "atos_catalogo": {
+      "description": "Atos do catálogo da casa aceitos pelo verbo, com formas e limites próprios.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ato_catalogo_decl"
+      }
+    },
+    "exemplos": {
+      "description": "Um ou dois exemplos literais para o cabeçalho de ajuda (<verbo> --help).",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "operacoes": {
+      "description": "Cada instrução oferecida pelo verbo, estendendo operacao/v1.schema.json.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/operacao_verbo"
+      }
+    },
+    "variantes": {
+      "description": "Mapa de variantes (em depreciação ou atalhos) para o nome canônico do ato.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
+    },
+    "variantes_flag": {
+      "description": "Mapa de flags variantes para a flag canônica.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 2
+      }
+    },
+    "esquema_saida_padrao": {
+      "description": "Esquema JSON Schema 2020-12 padrão da saída --json (repositório@caminho).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*@[^\\s]+\\.schema\\.json$"
+    },
+    "codigos": {
+      "description": "Tabela fechada dos códigos próprios de desfecho (0..5) emitidos pelo verbo.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/codigo_verbo"
+      }
+    }
+  },
+  "$defs": {
     "duracao": {
       "type": [
         "integer",
@@ -169,6 +173,116 @@
         }
       }
     },
+    "esquema_entrada": {
+      "description": "Esquema tipado plano para verbos cujos parâmetros entram estruturados na porta (ex.: expediente).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "campos"
+      ],
+      "properties": {
+        "plano": {
+          "type": "boolean"
+        },
+        "campos": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tipo",
+              "descricao"
+            ],
+            "properties": {
+              "tipo": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "array",
+                  "object"
+                ]
+              },
+              "descricao": {
+                "type": "string",
+                "minLength": 1
+              },
+              "obrigatorio": {
+                "type": "boolean"
+              },
+              "enum": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ato_catalogo_decl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ato"
+      ],
+      "properties": {
+        "ato": {
+          "type": "string",
+          "enum": [
+            "ler",
+            "escrever",
+            "apagar",
+            "verificar",
+            "despachar"
+          ]
+        },
+        "formas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          }
+        },
+        "limites": {
+          "$ref": "#/$defs/limites"
+        },
+        "exemplo": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "depreciacao_operacao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sucessora",
+        "anunciado_em",
+        "janela"
+      ],
+      "properties": {
+        "sucessora": {
+          "type": "string",
+          "minLength": 1
+        },
+        "anunciado_em": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "janela": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "operacao_verbo": {
       "type": "object",
       "allOf": [
@@ -176,9 +290,11 @@
           "$ref": "https://platafirma.interno/esquemas/operacao/v1.schema.json"
         }
       ],
+      "required": [
+        "modo"
+      ],
       "properties": {
         "ato_catalogo": {
-          "description": "Ato do catálogo que esta operação realiza ou especializa.",
           "type": "string",
           "enum": [
             "ler",
@@ -189,7 +305,6 @@
           ]
         },
         "modo": {
-          "description": "Efeito da operação.",
           "type": "string",
           "enum": [
             "leitura",
@@ -198,13 +313,42 @@
           ]
         },
         "exige_sessao": {
-          "description": "Indica se a operação exige sessão aberta.",
           "type": "boolean"
         },
         "esquema_saida": {
-          "description": "Esquema JSON Schema 2020-12 da saída --json desta operação (repositório@caminho).",
+          "description": "Esquema JSON Schema 2020-12 da saída --json desta instrução (repositório@caminho).",
           "type": "string",
-          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+\\.schema\\.json$"
+        },
+        "limites": {
+          "$ref": "#/$defs/limites"
+        },
+        "depreciada": {
+          "$ref": "#/$defs/depreciacao_operacao"
+        }
+      },
+      "if": {
+        "properties": {
+          "modo": {
+            "const": "leitura"
+          }
+        },
+        "required": [
+          "modo"
+        ]
+      },
+      "then": {
+        "properties": {
+          "contrapartida": {
+            "properties": {
+              "muda": {
+                "const": "nada"
+              },
+              "repeticao": {
+                "const": "so-le"
+              }
+            }
+          }
         }
       },
       "unevaluatedProperties": false
@@ -215,7 +359,7 @@
       "required": [
         "codigo",
         "classe_saida",
-        "saida",
+        "regra",
         "diagnostico",
         "cura"
       ],
@@ -255,13 +399,20 @@
           ],
           "pattern": "^parada:[a-z0-9]+(-[a-z0-9]+)*$"
         },
+        "regra": {
+          "type": "string",
+          "minLength": 1
+        },
         "diagnostico": {
           "type": "string",
           "minLength": 1
         },
         "cura": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "not": {
+            "pattern": "[cC][oO][rR][rR][iI][jJ][aA]\\s+[eE]\\s+[tT][eE][nN][tT][eE]\\s+[nN][oO][vV][aA][mM][eE][nN][tT][eE]"
+          }
         },
         "proximo": {
           "type": "string"
