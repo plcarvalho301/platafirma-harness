@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/operacao/v1.schema.json",
+  "title": "Molde da operação de uma interface",
+  "description": "O que toda operação da oferta de uma interface declara, em qualquer tipo: a chamada, a obrigação de quem chama, a contrapartida que recebe e as recusas. O esquema de cada tipo parte deste por allOf, acrescenta as chaves da sua mecânica no topo e fecha com unevaluatedProperties: false. Os blocos obrigacao, contrapartida, dado e opcao são fechados e iguais em todos os tipos.",
+  "type": "object",
+  "required": [
+    "nome",
+    "resumo",
+    "forma",
+    "exemplo",
+    "obrigacao",
+    "contrapartida",
+    "recusas"
+  ],
+  "properties": {
+    "nome": {
+      "description": "O nome pelo qual quem chama pede a operação: o ato do verbo, a chave da declaração, o campo da vista.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "resumo": {
+      "description": "O que a operação faz, numa frase.",
+      "type": "string",
+      "minLength": 1
+    },
+    "forma": {
+      "description": "Cada forma exata de chamar, escrever ou ler.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "opcoes": {
+      "description": "As variações aceitas, cada uma com o que faz.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/opcao"
+      }
+    },
+    "exemplo": {
+      "description": "Um exemplo literal que funciona.",
+      "type": "string",
+      "minLength": 1
+    },
+    "obrigacao": {
+      "$ref": "#/$defs/obrigacao"
+    },
+    "contrapartida": {
+      "$ref": "#/$defs/contrapartida"
+    },
+    "recusas": {
+      "description": "Os códigos de recusa que esta operação emite. A tabela dos códigos, com classe, diagnóstico e correção, mora no esquema do tipo.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      }
+    }
+  },
+  "$defs": {
+    "opcao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "opcao",
+        "resumo"
+      ],
+      "properties": {
+        "opcao": {
+          "description": "A opção como se escreve na chamada.",
+          "type": "string",
+          "minLength": 1
+        },
+        "resumo": {
+          "description": "O que a opção faz.",
+          "type": "string",
+          "minLength": 1
+        },
+        "se_nao_mandar": {
+          "description": "O que quem oferece assume quando a opção não vem.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "dado": {
+      "description": "Um dado que cruza a interface. Descreve-se do mesmo jeito no que se manda e no que volta.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nome",
+        "tipo",
+        "significado",
+        "pode_faltar"
+      ],
+      "properties": {
+        "nome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "array",
+            "object"
+          ]
+        },
+        "formato": {
+          "description": "O formato dentro do tipo, quando há: uuid7, data, duração.",
+          "type": "string",
+          "minLength": 1
+        },
+        "significado": {
+          "description": "O que o dado quer dizer para o negócio.",
+          "type": "string",
+          "minLength": 1
+        },
+        "valores": {
+          "description": "Os valores aceitos, quando a lista é fechada.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "limites": {
+          "description": "Faixa, tamanho ou padrão que o dado respeita.",
+          "type": "string",
+          "minLength": 1
+        },
+        "pode_faltar": {
+          "description": "Se o dado pode não vir.",
+          "type": "boolean"
+        },
+        "se_faltar": {
+          "description": "O que quem lê assume quando o dado não vem.",
+          "type": "string",
+          "minLength": 1
+        },
+        "esquema": {
+          "description": "Onde está o esquema do dado, quando ele tem estrutura própria, na forma repositório@caminho.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*@[^\\s]+$"
+        }
+      }
+    },
+    "obrigacao": {
+      "description": "O que quem chama deve, de forma conferível.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manda",
+        "credencial",
+        "antes"
+      ],
+      "properties": {
+        "manda": {
+          "description": "Cada dado que quem chama manda. Lista vazia quando não manda nada.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dado"
+          }
+        },
+        "credencial": {
+          "description": "O que quem chama precisa ter para ser atendido: a credencial e o escopo, ou o papel.",
+          "type": "string",
+          "minLength": 1
+        },
+        "antes": {
+          "description": "O que tem de ser verdade antes da chamada. Lista vazia quando não há condição.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "contrapartida": {
+      "description": "O que quem chama recebe por cumprir a obrigação.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "volta",
+        "muda",
+        "repeticao"
+      ],
+      "properties": {
+        "volta": {
+          "description": "Cada dado que volta. Lista vazia quando não volta nada.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dado"
+          }
+        },
+        "muda": {
+          "description": "O efeito sobre o estado de quem oferece. Diga «nada» quando só lê.",
+          "type": "string",
+          "minLength": 1
+        },
+        "repeticao": {
+          "description": "A garantia de repetição: so-le; repete-sem-efeito-novo; repete-com-a-mesma-chave.",
+          "type": "string",
+          "enum": [
+            "so-le",
+            "repete-sem-efeito-novo",
+            "repete-com-a-mesma-chave"
+          ]
+        }
+      }
+    },
+    "fechada": {
+      "description": "A operação sem nenhuma chave além das comuns, para o tipo que não acrescenta nada e para o teste.",
+      "$ref": "#",
+      "unevaluatedProperties": false
+    }
+  }
+}
