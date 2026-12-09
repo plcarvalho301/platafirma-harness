@@ -871,7 +871,7 @@ def _validar_flags_e_opcoes(
                 codigo="conflito-de-opcoes",
                 onde="--formato",
                 recebido=f"{forma} --formato {formato}",
-                regra="--formato trecho e patch valem apenas para gravar componente na bancada",
+                regra="--formato trecho e patch valem apenas para a forma gravar na morada git",
                 cura="use inteiro ou troque a forma para gravar",
                 proximo="",
             )

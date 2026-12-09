@@ -1041,6 +1041,7 @@ def _preparar_via_escritor(
 
 _EXTENSOES_CAMINHO_SOLTO = (".md", ".html", ".yaml", ".yml", ".json", ".txt", ".py", ".sh")
 _DOCUMENTOS_CASA = frozenset({"golden", "referencia", "html"})
+_FORMATOS_GRAVAR_CASA = frozenset({"inteiro", "trecho", "patch"})
 _POS_GRAVAR_MIN = 2
 _POS_GRAVAR_MAX = 3
 
@@ -1054,48 +1055,67 @@ def _eh_caminho_solto(token: str) -> bool:
     return limpo.lower().endswith(_EXTENSOES_CAMINHO_SOLTO)
 
 
-def _separar_flags_gravar_casa(args: list[str]) -> tuple[list[str], str | None]:
+def _ler_valor_flag_casa(
+    args: list[str], i: int, *, flag: str, codigo: str, regra: str, msg_ausente: str
+) -> tuple[str, int]:
+    tok = args[i]
+    if tok.startswith(f"{flag}="):
+        return tok.split("=", 1)[1].strip(), i + 1
+    if i + 1 >= len(args) or args[i + 1].startswith("--"):
+        raise Uso(
+            msg_ausente,
+            codigo=codigo,
+            onde=flag,
+            recebido="(ausente)",
+            regra=regra,
+            proximo="casa gravar --help",
+        )
+    return args[i + 1].strip(), i + 2
+
+
+def _validar_valor_flag_casa(
+    valor: str | None, *, permitidos: frozenset[str], flag: str, codigo: str, regra: str, msg: str
+) -> None:
+    if valor is not None and valor not in permitidos:
+        raise Uso(msg, codigo=codigo, onde=flag, recebido=valor, regra=regra, proximo="casa gravar --help")
+
+
+def _separar_flags_gravar_casa(
+    args: list[str], *, aceitar_formato: bool = False
+) -> tuple[list[str], str | None, str | None]:
     pos: list[str] = []
     documento: str | None = None
+    formato: str | None = None
+    regra_doc = "Em `casa gravar`, `--documento` aceita apenas `golden`, `referencia` ou `html`."
+    regra_fmt = "Em `casa gravar`, `--formato` aceita apenas `inteiro`, `trecho` ou `patch`."
     i = 0
     while i < len(args):
         tok = args[i]
-        if tok == "--documento":
-            if i + 1 >= len(args) or args[i + 1].startswith("--"):
-                raise Uso(
-                    "`--documento` exige `golden`, `referencia` ou `html`.",
-                    codigo="documento-invalido",
-                    onde="--documento",
-                    recebido="(ausente)",
-                    regra="Em `casa gravar`, `--documento` aceita apenas `golden`, `referencia` ou `html`.",
-                    proximo="casa gravar --help",
-                )
-            documento = args[i + 1].strip()
-            i += 2
+        if tok == "--documento" or tok.startswith("--documento="):
+            documento, i = _ler_valor_flag_casa(
+                args, i, flag="--documento", codigo="documento-invalido", regra=regra_doc,
+                msg_ausente="`--documento` exige `golden`, `referencia` ou `html`.",
+            )
             continue
-        if tok.startswith("--documento="):
-            documento = tok.split("=", 1)[1].strip()
-            i += 1
+        if aceitar_formato and (tok == "--formato" or tok.startswith("--formato=")):
+            formato, i = _ler_valor_flag_casa(
+                args, i, flag="--formato", codigo="conflito-de-opcoes", regra=regra_fmt,
+                msg_ausente="`--formato` exige `inteiro`, `trecho` ou `patch`.",
+            )
             continue
         if tok.startswith("--"):
-            raise Uso(
-                f"gravar: opção desconhecida {tok}",
-                onde="flag",
-                recebido=tok,
-                proximo="casa gravar --help",
-            )
+            raise Uso(f"gravar: opção desconhecida {tok}", onde="flag", recebido=tok, proximo="casa gravar --help")
         pos.append(tok)
         i += 1
-    if documento is not None and documento not in _DOCUMENTOS_CASA:
-        raise Uso(
-            f"documento `{documento}` inválido; use `golden`, `referencia` ou `html`.",
-            codigo="documento-invalido",
-            onde="--documento",
-            recebido=documento,
-            regra="Em `casa gravar`, `--documento` aceita apenas `golden`, `referencia` ou `html`.",
-            proximo="casa gravar --help",
-        )
-    return pos, documento
+    _validar_valor_flag_casa(
+        documento, permitidos=_DOCUMENTOS_CASA, flag="--documento", codigo="documento-invalido",
+        regra=regra_doc, msg=f"documento `{documento}` inválido; use `golden`, `referencia` ou `html`.",
+    )
+    _validar_valor_flag_casa(
+        formato, permitidos=_FORMATOS_GRAVAR_CASA, flag="--formato", codigo="conflito-de-opcoes",
+        regra=regra_fmt, msg=f"formato `{formato}` inválido; use `inteiro`, `trecho` ou `patch`.",
+    )
+    return pos, documento, formato
 
 
 def _alvo_gravar_casa(pos: list[str], args: list[str]) -> tuple[str, str, str | None]:
@@ -1116,11 +1136,11 @@ def _alvo_gravar_casa(pos: list[str], args: list[str]) -> tuple[str, str, str | 
         return classe, chave, versao
     if len(pos) < _POS_GRAVAR_MIN or len(pos) > _POS_GRAVAR_MAX:
         raise Uso(
-            "gravar exige `<classe> <chave> [<versao>] [--documento golden|referencia|html]` com o documento em stdin.",
+            "gravar exige `<classe> <chave> [<versao>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch]` com entrada em stdin.",
             codigo="uso-invalido",
             onde="args",
             recebido=" ".join(args) or "(vazio)",
-            regra="`casa gravar` recebe `<classe> <chave> [<versao>]` e o documento inteiro em stdin.",
+            regra="`casa gravar` recebe `<classe> <chave> [<versao>]` e o conteúdo em stdin (inteiro, trecho ou patch).",
             proximo="casa gravar --help",
         )
     classe = _classe_canonica(pos[0])
@@ -1132,16 +1152,16 @@ def _alvo_gravar_casa(pos: list[str], args: list[str]) -> tuple[str, str, str | 
 def _preparar_gravar_escritor(
     args: list[str], *, pedido: str, como_json: bool
 ) -> tuple[list[str], bytes]:
-    pos, documento = _separar_flags_gravar_casa(args)
+    pos, documento, formato = _separar_flags_gravar_casa(args, aceitar_formato=True)
     classe, chave, versao = _alvo_gravar_casa(pos, args)
     texto = sys.stdin.read()
     if not texto.strip():
         raise Uso(
-            "conteúdo vazio em `casa gravar`; envie o documento Markdown inteiro em stdin.",
+            "conteúdo vazio em `casa gravar`; envie o documento, trecho JSON ou patch em stdin.",
             codigo="conteudo-vazio",
             onde="stdin",
             recebido="(vazio)",
-            regra="`casa gravar` exige o documento inteiro em UTF-8 na entrada padrão.",
+            regra="`casa gravar` exige entrada UTF-8 não vazia na entrada padrão.",
             proximo="casa gravar --help",
         )
     argv_escritor = ["gravar", classe, chave]
@@ -1149,6 +1169,8 @@ def _preparar_gravar_escritor(
         argv_escritor.append(versao)
     if documento:
         argv_escritor.extend(["--documento", documento])
+    if formato:
+        argv_escritor.extend(["--formato", formato])
     if pedido:
         argv_escritor.extend(["--pedido", pedido])
     if como_json:
@@ -1247,7 +1269,7 @@ def _garantir_worktree_casa(env: dict[str, str]) -> None:
 def _preparar_retirar_escritor(
     args: list[str], *, pedido: str, como_json: bool
 ) -> list[str]:
-    pos, documento = _separar_flags_gravar_casa(args)
+    pos, documento, _ = _separar_flags_gravar_casa(args)
     classe, chave, versao = _alvo_gravar_casa(pos, args)
     argv_escritor = ["retirar", classe, chave]
     if versao:

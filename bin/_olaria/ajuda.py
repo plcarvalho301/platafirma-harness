@@ -40,7 +40,7 @@ casa --help\
 USAGE_CASA = """\
 casa criar [<classe>] [<arquivo.yaml>] [--pedido <id>] [--json]
 casa trocar <classe> <chave> <versao> [<arquivo.yaml>] [--pedido <id>] [--json]
-casa gravar <classe> <chave> [<versao>] [--documento golden|referencia|html] [--pedido <id>] [--json]
+casa gravar <classe> <chave> [<versao>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <id>] [--json]
 casa retirar <classe> <chave> [<versao>] [--documento golden|referencia|html] [--pedido <id>] [--json]
 casa trocar <arquivo.yaml> [--pedido <id>] [--json]
 casa recompor <classe> <versao> [<arquivo.yaml>] [--pedido <id>] [--json]
