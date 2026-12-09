@@ -477,23 +477,39 @@ def bloco_cadeiras(bloco: dict) -> str:
 # --- bloco 4: Procedência --------------------------------------------------
 
 
+def _eh_divergente(obj: dict) -> bool:
+    return obj.get("constatacao") == "divergente" or obj.get("resultado") == "nao"
+
+
+def _eh_inconclusivo(obj: dict) -> bool:
+    return obj.get("constatacao") == "inconclusivo" or obj.get("resultado") == "nao-sei"
+
+
+def _veredito_skill(item: dict) -> dict | None:
+    if item.get("estado") != "ok":
+        return None
+    veredito = (item.get("dados") or {}).get("veredito")
+    return veredito if isinstance(veredito, dict) else None
+
+
 def _predicado(nome_verbo: str, bloco: dict) -> str:
     if bloco.get("estado") != "ok":
         return (
             f'<div class="pred"><span class="verbo mono">{_esc(nome_verbo)}</span>'
             f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
         )
-    # Veredito comum (#3142): {ancora, classe, alvo, release, itens: [{nome, estado, desde,
-    # motivo}]}, estado em conforme | divergente | indeterminavel. Sem a lista `itens` o
-    # formato nao e o que esta tela le: ausencia de leitura, nunca "sem divergencia".
+    # Contrato v1 de ops verificar --json: {versao_contrato, veredito, itens: [{alvo,
+    # resultado, constatacao, ...}]}, constatacao em conforme | divergente | inconclusivo
+    # e resultado em sim | nao | nao-sei. Sem a lista `itens` o formato nao e o que esta
+    # tela le: ausencia de leitura, nunca "sem divergencia".
     itens = (bloco.get("dados") or {}).get("itens")
     if not isinstance(itens, list):
         return (
             f'<div class="pred"><span class="verbo mono">{_esc(nome_verbo)}</span>'
             f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
         )
-    divergentes = sum(1 for i in itens if i.get("estado") == "divergente")
-    indeterminados = sum(1 for i in itens if i.get("estado") == "indeterminavel")
+    divergentes = sum(1 for i in itens if isinstance(i, dict) and _eh_divergente(i))
+    indeterminados = sum(1 for i in itens if isinstance(i, dict) and _eh_inconclusivo(i))
     sem_leitura = chip(f"{indeterminados} sem leitura", "caveat") if indeterminados else ""
     if divergentes:
         return (
@@ -514,29 +530,31 @@ def _predicado(nome_verbo: str, bloco: dict) -> str:
 def _predicado_skills(bloco_skills: dict) -> str:
     if bloco_skills.get("estado") != "ok":
         return (
-            '<div class="pred"><span class="verbo mono">conferir skill</span>'
+            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
             f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
         )
     itens = bloco_skills.get("itens") or []
-    indeterminadas = sum(
-        1 for i in itens if i.get("estado") == "ok" and (i.get("dados") or {}).get("veredito") == "indeterminado"
-    )
-    divergentes = sum(
-        1 for i in itens if i.get("estado") == "ok" and (i.get("dados") or {}).get("veredito") == "divergente"
-    )
+    vereditos = [v for i in itens if (v := _veredito_skill(i)) is not None]
+    if itens and not vereditos:
+        return (
+            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
+            f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
+        )
+    indeterminadas = sum(1 for v in vereditos if _eh_inconclusivo(v))
+    divergentes = sum(1 for v in vereditos if _eh_divergente(v))
     if divergentes:
         return (
-            '<div class="pred"><span class="verbo mono">conferir skill</span>'
+            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
             f'<span class="valor mal num">{divergentes}</span>{chip("divergem", "alert")}</div>'
         )
     if indeterminadas:
         return (
-            '<div class="pred"><span class="verbo mono">conferir skill</span>'
+            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
             f'<span class="valor num">{indeterminadas}</span>'
             f'{chip(f"{indeterminadas} indeterminada(s) — sem --servido", "caveat")}</div>'
         )
     return (
-        '<div class="pred"><span class="verbo mono">conferir skill</span>'
+        '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
         '<span class="valor num">0</span>' + chip("sem divergência", "calmo") + "</div>"
     )
 
@@ -547,10 +565,10 @@ def bloco_procedencia(servico: dict, verbo: dict, skills: dict, repo: dict) -> s
         default=None,
     ))
     predicados = (
-        _predicado("conferir servico", servico)
-        + _predicado("conferir verbo", verbo)
+        _predicado("ops verificar servico", servico)
+        + _predicado("ops verificar verbo", verbo)
         + _predicado_skills(skills)
-        + _predicado("conferir repo", repo)
+        + _predicado("ops verificar procedencia", repo)
     )
     return (
         '<section class="cartao">'

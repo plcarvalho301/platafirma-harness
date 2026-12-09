@@ -230,10 +230,13 @@ async def despachar_recado(request):
 # mora em render.sustenta_a_tela: casa pelo nome do servico dentro do nome do contêiner.
 
 
-def _run_infra_restart(alvo: str):
-    caminho = BIN / "infra"
-    return subprocess.run([str(caminho), "restart", alvo], capture_output=True, text=True,
-                           encoding="utf-8", timeout=15, check=False)
+def _run_ops_reiniciar(alvo: str):
+    caminho = BIN / "ops"
+    return subprocess.run(
+        [str(caminho), "reiniciar", "instancia", alvo],
+        capture_output=True, text=True,
+        encoding="utf-8", timeout=15, check=False,
+    )
 
 
 async def reiniciar(request):
@@ -249,7 +252,7 @@ async def reiniciar(request):
                                   status_code=403)
 
     try:
-        r = await run_in_threadpool(_run_infra_restart, alvo)
+        r = await run_in_threadpool(_run_ops_reiniciar, alvo)
     except (OSError, subprocess.TimeoutExpired) as e:
         return PlainTextResponse(f"falha ao reiniciar: {e}", status_code=502)
     if r.returncode != 0:

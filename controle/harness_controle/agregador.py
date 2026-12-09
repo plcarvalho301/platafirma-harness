@@ -173,7 +173,7 @@ def _peca_texto(pid: str, ref: str, r: ResultadoVerbo) -> dict:
 
 
 def _formatar_lousa_mesa(itens: list[dict]) -> str:
-    """Converte a lista JSON de `mesa ver --json` (lousa da casa nova) no formato
+    """Converte a lista JSON de `fila ler lousa --json` (lousa da casa nova) no formato
     que `md_render.render_mesa` e `contagem_mesa` leem por chapeu."""
     if not itens:
         return "mesa vazia"
@@ -203,7 +203,7 @@ def _formatar_lousa_mesa(itens: list[dict]) -> str:
 
 def _coletar_cadeira(cadeira: str, timeout: float) -> ResultadoVerbo:
     """Leitura fria de uma cadeira na casa nova (sem abrir sessao nem tocar o oplog):
-    persona, cultura (GERAL), apelidos (Org) e mesa (`mesa ver --json`)."""
+    persona, cultura (GERAL), apelidos (Org) e lousa (`fila ler lousa --json`)."""
     env = _env_casa(cadeira)
     secao = _secao_cadeiras()
     chapeus = list(secao.cadeiras[cadeira].chapeus.keys()) if cadeira in secao.cadeiras else []
@@ -211,7 +211,7 @@ def _coletar_cadeira(cadeira: str, timeout: float) -> ResultadoVerbo:
     r_persona = chamar_texto(["persona", "ler", cadeira, "--parte", "persona"], timeout=timeout, env=env)
     r_cultura = chamar_texto(["persona", "cultura"], timeout=timeout, env=env)
     r_org = chamar_texto(["persona", "apelidos"], timeout=timeout, env=env)
-    r_mesa = chamar(["mesa", "ver", "--json"], timeout=timeout, env=env)
+    r_mesa = chamar(["fila", "ler", "lousa", "--json"], timeout=timeout, env=env)
 
     dur = r_persona.duracao_seg + r_cultura.duracao_seg + r_org.duracao_seg + r_mesa.duracao_seg
     if not r_persona.ok and not r_mesa.ok:
@@ -222,7 +222,7 @@ def _coletar_cadeira(cadeira: str, timeout: float) -> ResultadoVerbo:
         mesa_txt = _formatar_lousa_mesa(r_mesa.dados)
         peca_mesa = {
             "peca": "mesa",
-            "ref": "mesa ver --json",
+            "ref": "fila ler lousa --json",
             "sha": None,
             "frescor": "fresco",
             "tokens": max(1, len(mesa_txt) // 4),
@@ -232,12 +232,12 @@ def _coletar_cadeira(cadeira: str, timeout: float) -> ResultadoVerbo:
     else:
         peca_mesa = {
             "peca": "mesa",
-            "ref": "mesa ver --json",
+            "ref": "fila ler lousa --json",
             "sha": None,
             "frescor": "indisponivel",
             "tokens": 0,
             "conteudo": None,
-            "motivo": r_mesa.motivo or "saida invalida de mesa ver",
+            "motivo": r_mesa.motivo or "saida invalida de fila ler lousa",
         }
 
     pecas = [
@@ -300,17 +300,17 @@ class SondaGrupo:
 
 SONDAS: list[Sonda] = [
     Sonda("infra_estado", _intervalo("INFRA", 30), _timeout("INFRA", 15),
-          lambda: ["infra", "estado", "--json"]),
+          lambda: ["ops", "listar", "instancia", "--json"]),
     Sonda("infra_saude", _intervalo("INFRA", 30), _timeout("INFRA", 15),
-          lambda: ["infra", "saude", "--json"]),
+          lambda: ["ops", "ler", "instancia", "saude", "--json"]),
     Sonda("fila_status", _intervalo("FILA", 30), _timeout("FILA", 15),
           lambda: ["fila", "status", "--todas", "--json"], _env_sonda),
     Sonda("conferir_servico", _intervalo("CONFERIR", 90), _timeout("CONFERIR", 60),
-          lambda: ["conferir", "servico", "--json"]),
+          lambda: ["ops", "verificar", "instancia", "servico", "--json"]),
     Sonda("conferir_verbo", _intervalo("CONFERIR", 90), _timeout("CONFERIR", 30),
-          lambda: ["conferir", "verbo", "--json"]),
+          lambda: ["ops", "verificar", "instancia", "verbo", "--json"]),
     Sonda("conferir_repo", _intervalo("CONFERIR", 90), _timeout("CONFERIR", 60),
-          lambda: ["conferir", "repo", "--json"]),
+          lambda: ["ops", "verificar", "instancia", "procedencia", "--json"]),
 ]
 
 SONDAS_GRUPO: list[SondaGrupo] = [
@@ -329,7 +329,7 @@ SONDAS_GRUPO: list[SondaGrupo] = [
                chave_item="chapeu", texto=True),
     SondaGrupo("skills", _intervalo("SKILLS", 120), _timeout("SKILLS", 15),
                _skills_disponiveis,
-               lambda s: ["conferir", "skill", s, "--json"],
+               lambda s: ["ops", "verificar", "instancia", f"skill:{s}", "--json"],
                chave_item="skill"),
     # Conteudo das caixas, a FRIO (--tudo = XRANGE), uma por cadeira, lida como a
     # propria dona. O `status` (acima) so mede profundidade; este traz as cartas

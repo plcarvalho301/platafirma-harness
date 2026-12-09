@@ -275,7 +275,7 @@
 
           <section data-pf-contrato="contrapartida" aria-label="Contrapartida da vista">
             <h2>Contrapartida da vista</h2>
-            <p>Despacha recado na fila (<code>bin/fila enviar</code>) em <code>POST /acoes/despachar-recado</code> ou reinicia serviço permitido (<code>bin/infra restart</code>) em <code>POST /acoes/reiniciar</code>; rotas <code>GET</code> não alteram estado (<code>repeticao: repete-sem-efeito-novo</code>).</p>
+            <p>Despacha recado na fila (<code>bin/fila enviar</code>) em <code>POST /acoes/despachar-recado</code> ou reinicia serviço permitido (<code>bin/ops reiniciar instancia</code>) em <code>POST /acoes/reiniciar</code>; rotas <code>GET</code> não alteram estado (<code>repeticao: repete-sem-efeito-novo</code>).</p>
             <table data-pf-contrato="volta">
               <thead>
                 <tr>
@@ -345,7 +345,7 @@
                   <td data-pf-campo="classe">repetir</td>
                   <td data-pf-campo="status_http">502</td>
                   <td data-pf-campo="comportamento">Exibe mensagem de falha ao despachar ou reiniciar sem redirecionar.</td>
-                  <td data-pf-campo="diagnostico">O verbo chamado (bin/fila ou bin/infra) retornou erro ou estourou o prazo de 15 segundos.</td>
+                  <td data-pf-campo="diagnostico">O verbo chamado (bin/fila ou bin/ops) retornou erro ou estourou o prazo de 15 segundos.</td>
                   <td data-pf-campo="correcao">Verificar a saúde do serviço e repetir a ação.</td>
                 </tr>
               </tbody>
