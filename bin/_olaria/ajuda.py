@@ -51,6 +51,9 @@ casa transitar <classe> <chave> <estado> [--pedido <id>] [--json]
 casa nomes abrir <termo> <chave> <origem> [--pedido <id>] [--json]
 casa nomes encerrar <termo> <chave> [--pedido <id>] [--json]
 casa gerar [--json]
+casa verificar [<estrato:slug|capacidade:slug|classe|alvo>] [--regua <gabarito>] [--json]
+casa verificar <prosa|-> [--regua gabarito:marcas-pt-br] [--json]
+casa verificar figura [--regua gabarito:conferir-diagramas] [--json]
 casa --help\
 """
 
@@ -69,7 +72,7 @@ NOTAS = (
     "Para remendo parcial em lote, marque o item existente com `_remendo: true` e `versao: <uuid7>` e envie só os campos alterados (ausente fica como está, `null` remove o campo; listas com chave — `restricoes` por propriedade/sentido, `valores` e `estados` por slug — mesclam pela chave e removem com `_remover: true`; demais listas trocam inteiras). Use `casa ensaiar trocar <arquivo.yaml>` para validar antes de gravar.",
     "Em `shape`, `busca ler shape:<slug>` traz a linhagem e as restrições herdadas, e `busca listar shape` aceita `--filhas <slug>`, `--aponta-para <slug>` ou `--capacidade <slug>`.",
     "Os itens do catálogo leem-se por `busca ler <tipo>:<slug>` e listam-se por `busca listar <tipo>`, com `shape`, `dicionario`, `tipo-de-ligacao`, `axioma` e `tipo-de-evento`.",
-    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `casa verificar <estrato:slug|capacidade:slug|classe>`.",
+    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `casa verificar <estrato:slug|capacidade:slug|classe>`; para conferência visual sob demanda de figura ou diagrama HTML, envie o HTML em stdin para `casa verificar figura [--json]` ou passe `--regua gabarito:conferir-diagramas` em chaves de figura, diagrama ou tela.",
     "Escritas (`criar`, `trocar`, `recompor`, `renomear`, `apagar`, `transitar`) aceitam `--pedido <uuid7>` para repetição idempotente após saída 5.",
     "Fichas que só se apontam entre si saem num pedido só: `apagar <classe> <chave> <motivo> --com <classe> <chave>`, uma fornada e uma transação; ficha apontada por quem está fora do conjunto recusa com `ficha-apontada`.",
     "O YAML pode entrar como caminho `.yaml` (ou `.yml`) ou pela entrada padrão (`-`).",
@@ -79,7 +82,7 @@ NOTAS_CASA = (
     "O verbo `casa` não expõe leitura nem listagem: use `busca ler <chave>`, `busca consultar` ou `busca listar` para ler fichas e catálogo.",
     "Em `trocar` de lote com versões distintas, coloque `versao: <uuid7>` em cada item de `classes`, `fichas` ou catálogo no YAML e chame `casa trocar <arquivo.yaml>` (ou passe uma `<versao>` em posição como padrão para os itens sem `versao`).",
     "Para remendo parcial em lote, marque o item existente com `_remendo: true` e `versao: <uuid7>` e envie só os campos alterados. Use `casa ensaiar trocar <arquivo.yaml>` para validar antes de gravar.",
-    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `casa verificar <estrato:slug|capacidade:slug|classe>`.",
+    "Para conferir o que já está gravado (estrato, capacidade ou classe), use `casa verificar <estrato:slug|capacidade:slug|classe>`; para conferência visual sob demanda de figura ou diagrama HTML, envie o HTML em stdin para `casa verificar figura [--json]` ou passe `--regua gabarito:conferir-diagramas` em chaves de figura, diagrama ou tela.",
     "Escritas (`criar`, `trocar`, `recompor`, `renomear`, `apagar`, `transitar`) aceitam `--pedido <uuid7>` para repetição idempotente após saída 5.",
     "Fichas que só se apontam entre si saem num pedido só: `casa apagar <classe> <chave> <motivo> --com <classe> <chave>`, uma fornada e uma transação; ficha apontada por quem está fora do conjunto recusa com `ficha-apontada`.",
     "O YAML pode entrar como caminho `.yaml` (ou `.yml`) ou pela entrada padrão (`-`).",

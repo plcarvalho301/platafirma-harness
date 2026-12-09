@@ -19,6 +19,7 @@ SERVICO_OPS = "servico:harness:ops"
 SERVICO_SEG = "servico:harness:seguranca"
 SERVICO_ACERVO = "servico:harness:acervo"
 SERVICO_TAREFAS = "servico:harness:tarefas"
+SERVICO_VISUAL = "servico:harness:visual"
 MOTOR_SUITE_TESTES = "motor:harness:suite-de-testes"
 REGUA_DECLARADO = "gabarito:declarado"
 REGUA_ALCANCE = "gabarito:alcance"
@@ -31,8 +32,12 @@ REGUA_ANTIPADROES_ACERVO = "gabarito:antipadroes-do-acervo"
 REGUA_ACERVO = "gabarito:acervo"
 REGUA_COPIA = "gabarito:copia"
 REGUA_MARCAS_PT_BR = "gabarito:marcas-pt-br"
+REGUA_CONFERIR_DIAGRAMAS = "gabarito:conferir-diagramas"
 CLASSE_PROSA_INLINE = "prosa"
 CHAVE_PROSA_INLINE = "prosa:inline"
+CLASSE_FIGURA_INLINE = "figura"
+CHAVE_FIGURA_INLINE = "figura:inline"
+CLASSES_VISUAL = frozenset({"figura", "diagrama", "tela"})
 REGUAS_PADRAO_CARD = (
     REGUA_FORMA_DE_CARD,
     REGUA_ANTIPADROES_DISCOVERY,

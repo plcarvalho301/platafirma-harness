@@ -54,18 +54,22 @@ from .executores import (
 )
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
+    CHAVE_FIGURA_INLINE,
     CLASSE_PROSA_INLINE,
     CLASSES_PRODUCAO_ACERVO,
     CLASSES_PRODUCAO_HOST,
     CLASSES_PRODUCAO_OPS,
     CLASSES_PRODUCAO_SEG,
+    CLASSES_VISUAL,
     REGUA_ACERVO,
+    REGUA_CONFERIR_DIAGRAMAS,
     REGUA_COPIA,
     REGUA_DECLARADO,
     REGUA_ESTADO_CARD_COMMIT,
     REGUA_MARCAS_PT_BR,
     SERVICO_ACERVO,
     SERVICO_OLARIA,
+    SERVICO_VISUAL,
     VERSAO_CONTRATO,
     AlvoVerificado,
     AmbienteVerificacao,
@@ -133,6 +137,14 @@ def _tem_fallback_construcao(pedido: PedidoVerificacao, classe_alvo: str) -> boo
         return True
     if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
         return not pedido.reguas or all(r == REGUA_MARCAS_PT_BR for r in pedido.reguas)
+    if pedido.verbo == "casa" and pedido.alvos == (CHAVE_FIGURA_INLINE,):
+        return not pedido.reguas or all(r == REGUA_CONFERIR_DIAGRAMAS for r in pedido.reguas)
+    if (
+        classe_alvo in CLASSES_VISUAL
+        and pedido.reguas
+        and all(r == REGUA_CONFERIR_DIAGRAMAS for r in pedido.reguas)
+    ):
+        return True
     if pedido.verbo == "tarefas" and classe_alvo == "card":
         return reguas_tem_fallback_tarefas(pedido.reguas)
     if pedido.verbo == "acervo":
@@ -297,6 +309,25 @@ def _despachar_gabarito_card(
     return agregar_vereditos(regua_casada, alvos, itens, amb)
 
 
+def _executar_visual(
+    regua_casada: ReguaCasada,
+    alvos: Sequence[AlvoVerificado],
+    amb: AmbienteVerificacao,
+) -> tuple[VereditoItem, ...]:
+    try:
+        from .executores.visual import executar_visual
+    except ImportError as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="executor",
+            recebido=REGUA_CONFERIR_DIAGRAMAS,
+            regra="ato:verificar §Contra que régua e como ocorre o casamento?",
+            cura="executor visual de conferência de diagramas indisponível",
+        ) from exc
+    return executar_visual(regua_casada, alvos, amb)
+
+
 def _despachar_construcao(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -314,6 +345,12 @@ def _despachar_construcao(
         return executar_suite_repositorio(regua_casada, alvos, amb)
     if regua_casada.forma == "gabarito" and regua_casada.servico == SERVICO_OLARIA:
         itens = executar_ontologia(regua_casada, alvos, amb)
+        return agregar_vereditos(regua_casada, alvos, itens, amb)
+    if regua_casada.forma == "gabarito" and (
+        regua_casada.servico == SERVICO_VISUAL
+        or REGUA_CONFERIR_DIAGRAMAS in regua_casada.chaves
+    ):
+        itens = _executar_visual(regua_casada, alvos, amb)
         return agregar_vereditos(regua_casada, alvos, itens, amb)
     if regua_casada.forma == "gabarito" and REGUA_ESTADO_CARD_COMMIT in regua_casada.chaves:
         return _despachar_gabarito_card(regua_casada, alvos, amb)

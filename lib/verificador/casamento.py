@@ -7,6 +7,7 @@ from dataclasses import replace
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    CHAVE_FIGURA_INLINE,
     CHAVE_GABARITO_ONTOLOGIA,
     CLASSE_PROSA_INLINE,
     CLASSES_ONTOLOGIA_CASA,
@@ -15,11 +16,13 @@ from .tipos import (
     CLASSES_PRODUCAO_OPS,
     CLASSES_PRODUCAO_SEG,
     CLASSES_PRODUCAO_SEG_DECLARADO,
+    CLASSES_VISUAL,
     MOTOR_SUITE_TESTES,
     REGUA_ACERVO,
     REGUA_ALCANCE,
     REGUA_ANTIPADROES_ACERVO,
     REGUA_ANTIPADROES_DISCOVERY,
+    REGUA_CONFERIR_DIAGRAMAS,
     REGUA_COPIA,
     REGUA_DECLARADO,
     REGUA_ESTADO_CARD_COMMIT,
@@ -37,6 +40,7 @@ from .tipos import (
     SERVICO_OLARIA,
     SERVICO_OPS,
     SERVICO_SEG,
+    SERVICO_VISUAL,
     SLUGS_LINT_DETECTORES_EXTRA,
     AlvoVerificado,
     LeitorFichario,
@@ -187,9 +191,19 @@ REGUA_MARCAS_PT_BR_CANONICA = ReguaFicha(
     versao="1",
 )
 
+REGUA_CONFERIR_DIAGRAMAS_CANONICA = ReguaFicha(
+    chave=REGUA_CONFERIR_DIAGRAMAS,
+    forma="gabarito",
+    sobre=("shape:figura", "shape:diagrama", "shape:tela"),
+    contra_o_que="construcao",
+    garantido_por=SERVICO_VISUAL,
+    versao="1",
+)
+
 _REGUAS_CASA_FALLBACK: dict[str, ReguaFicha] = {
     CHAVE_GABARITO_ONTOLOGIA: REGUA_ONTOLOGIA_CANONICA,
     REGUA_MARCAS_PT_BR: REGUA_MARCAS_PT_BR_CANONICA,
+    REGUA_CONFERIR_DIAGRAMAS: REGUA_CONFERIR_DIAGRAMAS_CANONICA,
 }
 
 
@@ -285,6 +299,10 @@ def _adaptar_ficha_verbo(
         return replace(ficha, contra_o_que="producao", garantido_por=SERVICO_ACERVO)
     if pedido.verbo == "tarefas" and ficha.chave == REGUA_ESTADO_CARD_COMMIT and ficha.garantido_por is None:
         return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_LINT)
+    if ficha.chave == REGUA_CONFERIR_DIAGRAMAS and (
+        ficha.garantido_por != SERVICO_VISUAL or ficha.contra_o_que != "construcao"
+    ):
+        return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_VISUAL)
     return ficha
 
 
@@ -303,6 +321,12 @@ def _resolver_chaves_regua(
         return list(REGUAS_PADRAO_CARD)
     if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
         return [REGUA_MARCAS_PT_BR]
+    if (
+        pedido.verbo == "casa"
+        and len(pedido.alvos) == 1
+        and pedido.alvos[0] == CHAVE_FIGURA_INLINE
+    ):
+        return [REGUA_CONFERIR_DIAGRAMAS]
     if pedido.verbo == "acervo" and classe_alvo in REGUAS_PADRAO_ACERVO:
         return [REGUAS_PADRAO_ACERVO[classe_alvo]]
     padrao = fichario.regua_padrao(classe_alvo)
@@ -341,6 +365,8 @@ def _resolver_fallback_regua(
         return _REGUAS_ACERVO_FALLBACK[chave]
     if pedido.verbo == "casa" and chave in _REGUAS_CASA_FALLBACK:
         return _REGUAS_CASA_FALLBACK[chave]
+    if chave == REGUA_CONFERIR_DIAGRAMAS and classe_alvo in CLASSES_VISUAL:
+        return REGUA_CONFERIR_DIAGRAMAS_CANONICA
     if chave == REGUA_DECLARADO and (
         classe_alvo in CLASSES_PRODUCAO_HOST
         or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
@@ -458,6 +484,8 @@ def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha, *, verbo: st
         or classe_alvo in CLASSES_ONTOLOGIA_CASA
         or verbo == "casa"
     ):
+        return True
+    if regua.chave == REGUA_CONFERIR_DIAGRAMAS and classe_alvo in CLASSES_VISUAL:
         return True
     if regua.chave == REGUA_ANTIPADROES_ACERVO and classe_alvo in ("acervo", "obra"):
         return True

@@ -193,13 +193,14 @@ operacoes:
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
-    resumo: verifica conformidade de shape, capacidade, estrato, ficha ou prosa inline (stdin)
+    resumo: verifica conformidade de shape, capacidade, estrato, ficha, prosa inline ou figura HTML (stdin)
     uso:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--json]"
       - "casa verificar <prosa|-> [--regua gabarito:marcas-pt-br] [--json]"
+      - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     flags:
       - flag: "--regua <gabarito>"
-        resumo: régua explícita (padrão gabarito:framework-da-ontologia, ou gabarito:marcas-pt-br para prosa inline)
+        resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br para prosa inline ou gabarito:conferir-diagramas para conferência visual)
       - flag: "--json"
         resumo: devolve os vereditos em JSON
     exemplo: "casa verificar shape:verbo"

@@ -13,11 +13,13 @@ from dataclasses import dataclass, field
 from cliente_io.recusa import Recusa
 
 from .tipos import (
+    CHAVE_FIGURA_INLINE,
+    CHAVE_PROSA_INLINE,
+    CLASSE_FIGURA_INLINE,
+    CLASSE_PROSA_INLINE,
     CLASSES_PRODUCAO_COLECAO_ACERVO,
     CLASSES_PRODUCAO_COLECAO_OPS,
     CLASSES_PRODUCAO_COLECAO_SEG,
-    CHAVE_PROSA_INLINE,
-    CLASSE_PROSA_INLINE,
     CLASSES_PRODUCAO_HOST,
     FORMAS_VERIFICACAO,
     REGUA_DECLARADO,
@@ -145,6 +147,8 @@ def _normalizar_posicionais_especiais(verbo: str, posicionais: list[str]) -> lis
         unico = posicionais[0].strip()
         if unico in ("-", CLASSE_PROSA_INLINE, CHAVE_PROSA_INLINE):
             return [CHAVE_PROSA_INLINE]
+        if unico in (CLASSE_FIGURA_INLINE, CHAVE_FIGURA_INLINE):
+            return [CHAVE_FIGURA_INLINE]
     return None
 
 

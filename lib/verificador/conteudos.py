@@ -28,8 +28,12 @@ from cliente_io.retrato import Retrato
 import sys
 
 from .tipos import (
+    CHAVE_FIGURA_INLINE,
     CHAVE_PROSA_INLINE,
+    CLASSE_FIGURA_INLINE,
     CLASSE_PROSA_INLINE,
+    CLASSES_VISUAL,
+    REGUA_CONFERIR_DIAGRAMAS,
     AlvoVerificado,
     LeitorFichario,
     PedidoVerificacao,
@@ -638,6 +642,110 @@ def _carregar_alvo_prosa_inline(chave: str) -> AlvoVerificado:
     )
 
 
+def _carregar_alvo_figura_inline(chave: str) -> AlvoVerificado:
+    if sys.stdin.isatty():
+        raise Recusa(
+            2,
+            "texto-ausente",
+            onde="stdin",
+            recebido=chave,
+            regra=_REGRA_CONTEUDOS,
+            cura="envie o HTML da figura na entrada padrão (stdin) ao chamar casa verificar figura",
+            proximo="casa verificar figura",
+        )
+    texto = sys.stdin.read()
+    if not texto.strip():
+        raise Recusa(
+            2,
+            "texto-ausente",
+            onde="stdin",
+            recebido="",
+            regra=_REGRA_CONTEUDOS,
+            cura="envie HTML não vazio em stdin ao chamar casa verificar figura",
+            proximo="casa verificar figura",
+        )
+    return AlvoVerificado(
+        chave=CHAVE_FIGURA_INLINE,
+        classe=CLASSE_FIGURA_INLINE,
+        slug="inline",
+        versao="inline",
+        caminho="stdin",
+        texto=texto,
+    )
+
+
+def _ler_html_local(caminho: Path) -> str | None:
+    try:
+        conteudo = caminho.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return conteudo if conteudo.strip() else None
+
+
+def _achar_html_na_release(classe_alvo: str, slug: str) -> tuple[Path, str, str] | None:
+    release_casa = _pasta_release_casa()
+    partes = slug.split(":")
+    base = release_casa / "instancias" / classe_alvo
+    candidatos = [base / ("/".join(partes) + ".html")]
+    if len(partes) == 1 and base.is_dir():
+        candidatos.extend(sorted(base.glob(f"*-{partes[0]}.html")))
+    for cand in candidatos:
+        html = _ler_html_local(cand)
+        if html is not None:
+            return release_casa, cand.relative_to(release_casa).as_posix(), html
+    return None
+
+
+def _resolver_html_chave_visual(
+    chave: str,
+    classe_alvo: str,
+    fichario: LeitorFichario,
+) -> AlvoVerificado:
+    slug = chave.split(":", 1)[1] if ":" in chave else chave
+    alvo = fichario.ler_alvo(chave)
+    if alvo is not None and alvo.raiz is not None and alvo.caminho:
+        arq = alvo.raiz / alvo.caminho
+        if arq.suffix.lower() != ".html":
+            arq = arq.with_suffix(".html")
+        html = _ler_html_local(arq)
+        if html is not None:
+            rel = arq.relative_to(alvo.raiz).as_posix()
+            return AlvoVerificado(
+                chave=alvo.chave,
+                classe=alvo.classe,
+                slug=alvo.slug,
+                versao=alvo.versao,
+                raiz=alvo.raiz,
+                caminho=rel,
+                texto=html,
+            )
+    achado = _achar_html_na_release(classe_alvo, slug)
+    if achado is not None:
+        raiz_casa, rel, html = achado
+        versao = alvo.versao if alvo is not None else "vigente"
+        return AlvoVerificado(
+            chave=chave,
+            classe=classe_alvo,
+            slug=slug,
+            versao=versao,
+            raiz=raiz_casa,
+            caminho=rel,
+            texto=html,
+        )
+    raise Recusa(
+        1,
+        "alvo-inexistente",
+        onde="alvo",
+        recebido=chave,
+        regra=_REGRA_CONTEUDOS,
+        cura=(
+            f"não há arquivo HTML local disponível para '{chave}'; "
+            "envie o HTML na entrada padrão com `casa verificar figura`"
+        ),
+        proximo="casa verificar figura",
+    )
+
+
 def carregar_alvos(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -653,6 +761,12 @@ def carregar_alvos(
     for chave in pedido.alvos:
         if classe_alvo == CLASSE_PROSA_INLINE:
             alvos.append(_carregar_alvo_prosa_inline(chave))
+            continue
+        if chave == CHAVE_FIGURA_INLINE:
+            alvos.append(_carregar_alvo_figura_inline(chave))
+            continue
+        if REGUA_CONFERIR_DIAGRAMAS in pedido.reguas and classe_alvo in CLASSES_VISUAL:
+            alvos.append(_resolver_html_chave_visual(chave, classe_alvo, fichario))
             continue
         if classe_alvo in ("estrato", "acervo", "copia"):
             alvos.append(_alvo_simbolico(chave, classe_alvo))
