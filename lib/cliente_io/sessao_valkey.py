@@ -31,6 +31,44 @@ _MAX_DELTAS_ROTEIRO = 10
 _MAX_TENTATIVAS_CAS = 3
 _CAMPOS_BOOL = frozenset({"canonizada"})
 _CAMPOS_ESTADO_JSON = ("foco", "pilha", "empate", "sinais")
+ESTAGIOS_ORCAMENTO = ("normal", "aviso", "catraca")
+_LIMIAR_AVISO_PADRAO = 250_000
+_LIMIAR_CATRACA_PADRAO = 320_000
+_RESPOSTA_ACUMULO_LEN = 2
+
+_LUA_ACUMULAR_TOKENS = (
+    "if redis.call('EXISTS', KEYS[1]) == 0 then\n"
+    "  return nil\n"
+    "end\n"
+    "local delta = tonumber(ARGV[1])\n"
+    "local aviso = tonumber(ARGV[2])\n"
+    "local catraca = tonumber(ARGV[3])\n"
+    "local ttl = tonumber(ARGV[4])\n"
+    "local total = redis.call('HINCRBY', KEYS[1], 'tokens_servidos', delta)\n"
+    "local estagio = 'normal'\n"
+    "if total >= catraca then\n"
+    "  estagio = 'catraca'\n"
+    "elseif total >= aviso then\n"
+    "  estagio = 'aviso'\n"
+    "end\n"
+    "redis.call('HSET', KEYS[1], 'estagio_orcamento', estagio)\n"
+    "if ttl and ttl > 0 then\n"
+    "  redis.call('EXPIRE', KEYS[1], ttl)\n"
+    "end\n"
+    "return {total, estagio}\n"
+)
+
+_LUA_MARCAR_SANGRIA = (
+    "if redis.call('EXISTS', KEYS[1]) == 0 then\n"
+    "  return 0\n"
+    "end\n"
+    "local ttl = tonumber(ARGV[2])\n"
+    "redis.call('HSET', KEYS[1], 'sangria_gravada', ARGV[1])\n"
+    "if ttl and ttl > 0 then\n"
+    "  redis.call('EXPIRE', KEYS[1], ttl)\n"
+    "end\n"
+    "return 1\n"
+)
 
 _LUA_TROCAR_ESTADO = (
     "local cur = tonumber(redis.call('HGET', KEYS[1], 'revisao') or '0') or 0\n"
@@ -155,6 +193,35 @@ def _prazo_efetivo(ttl_s: int | None = None) -> int:
     if ttl_s is not None and int(ttl_s) > 0:
         return int(ttl_s)
     return TTL_SESSAO_S
+
+
+def _validar_inteiro_orcamento(valor: Any, nome: str) -> int:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ValueError(f"{nome} deve ser inteiro, recebido {type(valor).__name__}")
+    return valor
+
+
+def _validar_parametros_acumulo(
+    delta_tokens: int, limiar_aviso: int, limiar_catraca: int
+) -> tuple[int, int, int]:
+    delta = _validar_inteiro_orcamento(delta_tokens, "delta_tokens")
+    aviso = _validar_inteiro_orcamento(limiar_aviso, "limiar_aviso")
+    catraca = _validar_inteiro_orcamento(limiar_catraca, "limiar_catraca")
+    if delta < 0:
+        raise ValueError(f"delta_tokens não pode ser negativo ({delta})")
+    if aviso <= 0 or catraca <= 0:
+        raise ValueError("limiares de orçamento devem ser positivos")
+    if aviso >= catraca:
+        raise ValueError(f"limiar_aviso ({aviso}) deve ser menor que limiar_catraca ({catraca})")
+    return delta, aviso, catraca
+
+
+def _calcular_estagio_orcamento(total: int, limiar_aviso: int, limiar_catraca: int) -> str:
+    if total >= limiar_catraca:
+        return "catraca"
+    if total >= limiar_aviso:
+        return "aviso"
+    return "normal"
 
 
 def _normalizar_copia_chapeu(copia: Mapping[str, Any]) -> dict[str, Any]:
@@ -523,6 +590,18 @@ class RepositorioSessao(Protocol):
     def gravar_copia_chapeu(self, sessao_id: str, copia: dict[str, Any], *, ttl_s: int = TTL_SESSAO_S) -> None: ...
     def ler_estado(self, sessao_id: str) -> dict[str, Any] | None: ...
     def trocar_estado(self, sessao_id: str, revisao_lida: int, campos: Mapping[str, Any], *, ttl_s: int | None = None) -> int | None: ...
+    def acumular_tokens_sessao(
+        self,
+        sessao_id: str,
+        delta_tokens: int,
+        *,
+        limiar_aviso: int = _LIMIAR_AVISO_PADRAO,
+        limiar_catraca: int = _LIMIAR_CATRACA_PADRAO,
+        ttl_s: int | None = None,
+    ) -> dict[str, Any] | None: ...
+    def marcar_sangria_sessao(
+        self, sessao_id: str, *, gravada: bool = True, ttl_s: int | None = None
+    ) -> bool: ...
     def marcar_postura_suspensa(
         self,
         sessao_id: str,
@@ -787,6 +866,63 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         self._pool.executar(self._comandos_renovar_partes(sessao_id, prazo))
         return int(resp)
 
+    def acumular_tokens_sessao(  # noqa: PLR0913 — contrato explícito de limiares e ttl
+        self,
+        sessao_id: str,
+        delta_tokens: int,
+        *,
+        limiar_aviso: int = _LIMIAR_AVISO_PADRAO,
+        limiar_catraca: int = _LIMIAR_CATRACA_PADRAO,
+        ttl_s: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Soma tokens servidos em `sessao:{<id>}:estado` via Lua atômico sem recriar sessão encerrada."""
+        sid = str(sessao_id or "").strip()
+        if not sid:
+            raise ValueError("sessao_id não pode ser vazio")
+        delta, aviso, catraca = _validar_parametros_acumulo(delta_tokens, limiar_aviso, limiar_catraca)
+        prazo = _prazo_efetivo(ttl_s)
+        resp = self._pool.executar(
+            [
+                (
+                    "EVAL",
+                    _LUA_ACUMULAR_TOKENS,
+                    "1",
+                    chave_estado_sessao(sid),
+                    str(delta),
+                    str(aviso),
+                    str(catraca),
+                    str(prazo),
+                )
+            ]
+        )[0]
+        if resp is None:
+            return None
+        if not isinstance(resp, list) or len(resp) < _RESPOSTA_ACUMULO_LEN:
+            raise ErroValkey(f"resposta inesperada ao acumular tokens da sessão: {resp!r}")
+        return {"tokens_servidos": int(resp[0]), "estagio_orcamento": str(resp[1])}
+
+    def marcar_sangria_sessao(
+        self, sessao_id: str, *, gravada: bool = True, ttl_s: int | None = None
+    ) -> bool:
+        """Marca o recibo `sangria_gravada` em `sessao:{<id>}:estado` sem recriar sessão encerrada."""
+        sid = str(sessao_id or "").strip()
+        if not sid:
+            raise ValueError("sessao_id não pode ser vazio")
+        prazo = _prazo_efetivo(ttl_s)
+        resp = self._pool.executar(
+            [
+                (
+                    "EVAL",
+                    _LUA_MARCAR_SANGRIA,
+                    "1",
+                    chave_estado_sessao(sid),
+                    "true" if gravada else "false",
+                    str(prazo),
+                )
+            ]
+        )[0]
+        return bool(isinstance(resp, int) and resp > 0)
+
     def ler_postura_suspensa(self, sessao_id: str) -> dict[str, Any] | None:
         """Lê a marca `suprime_postura` do hash `sessao:{<id>}:roteiro`."""
         bruto = self._pool.executar([("HGET", chave_roteiro_sessao(sessao_id), "suprime_postura")])[0]
@@ -992,6 +1128,49 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
             self._estados[chave] = novo_hash
             self._renovar_partes_unlocked(sessao_id, prazo)
             return nova
+
+    def acumular_tokens_sessao(  # noqa: PLR0913 — contrato explícito de limiares e ttl
+        self,
+        sessao_id: str,
+        delta_tokens: int,
+        *,
+        limiar_aviso: int = _LIMIAR_AVISO_PADRAO,
+        limiar_catraca: int = _LIMIAR_CATRACA_PADRAO,
+        ttl_s: int | None = None,
+    ) -> dict[str, Any] | None:
+        sid = str(sessao_id or "").strip()
+        if not sid:
+            raise ValueError("sessao_id não pode ser vazio")
+        delta, aviso, catraca = _validar_parametros_acumulo(delta_tokens, limiar_aviso, limiar_catraca)
+        prazo = _prazo_efetivo(ttl_s)
+        chave = chave_estado_sessao(sid)
+        with self._lock:
+            atual = self._estados.get(chave)
+            if atual is None:
+                return None
+            anterior = int(atual.get("tokens_servidos") or 0)
+            total = anterior + delta
+            estagio = _calcular_estagio_orcamento(total, aviso, catraca)
+            atual["tokens_servidos"] = str(total)
+            atual["estagio_orcamento"] = estagio
+            self._estados_ttls[chave] = prazo
+            return {"tokens_servidos": total, "estagio_orcamento": estagio}
+
+    def marcar_sangria_sessao(
+        self, sessao_id: str, *, gravada: bool = True, ttl_s: int | None = None
+    ) -> bool:
+        sid = str(sessao_id or "").strip()
+        if not sid:
+            raise ValueError("sessao_id não pode ser vazio")
+        prazo = _prazo_efetivo(ttl_s)
+        chave = chave_estado_sessao(sid)
+        with self._lock:
+            atual = self._estados.get(chave)
+            if atual is None:
+                return False
+            atual["sangria_gravada"] = "true" if gravada else "false"
+            self._estados_ttls[chave] = prazo
+            return True
 
     def ler_postura_suspensa(self, sessao_id: str) -> dict[str, Any] | None:
         chave = chave_roteiro_sessao(sessao_id)

@@ -75,8 +75,17 @@ SITUACOES_TRABALHO = frozenset({"em_curso", "guardado"})
 TIPOS_AFIRMACAO = frozenset({"afirmacao", "negativa", "decisao"})
 RELACOES_REVISAO = frozenset({"atualiza", "corrige", "retrata"})
 TETO_CORPO_TOKENS = 1_500
+TETO_SANGRIA_TOKENS = 600
 TETO_CORPO_CHARS = 6_000  # constante legada de compatibilidade
 TETO_PILHA_PROCESSOS = 3
+CAMPOS_MINIMOS_SANGRIA = (
+    "foco",
+    "decisoes_firmadas",
+    "caminhos_descartados",
+    "ponteiros_ativos",
+    "proxima_jogada",
+)
+_ESTAGIOS_ORCAMENTO_VALIDOS = frozenset({"normal", "aviso", "catraca"})
 TETO_RASCUNHO_BYTES = 256 * 1024
 LIMITE_PEDIDOS_RASCUNHO = 20
 CHAVE_RASCUNHOS_TRABALHOS = "lousa:rascunhos:trabalhos"
@@ -96,7 +105,18 @@ _CAMPOS_ROTEIRO_MUTAVEIS = (
 )
 _CAMPOS_ROTEIRO_ACEITOS = frozenset((*_CAMPOS_ROTEIRO_MUTAVEIS, "delta"))
 _CAMPOS_SESSAO_ACEITOS = frozenset(
-    {"foco", "pilha_processos", "leituras", "alcas", "cursores", "contadores", "carimbo"}
+    {
+        "foco",
+        "pilha_processos",
+        "leituras",
+        "alcas",
+        "cursores",
+        "contadores",
+        "carimbo",
+        "tokens_servidos",
+        "estagio_orcamento",
+        "sangria_gravada",
+    }
 )
 _OPCOES_AFIRMACAO_ACEITAS = frozenset({"independente", "versao_esperada"})
 _OPCOES_RASCUNHO_ACEITAS = frozenset({"autor_cadeira", "autor_sessao", "versao", "pedido"})
@@ -189,6 +209,15 @@ class OcasiaoAusente(ValueError):
 
 class CorpoExcedido(ValueError):
     """Corpo do item excede o teto permitido em tokens na escrita."""
+
+
+class SangriaIncompleta(ValueError):
+    """Pacote de sangria de contexto sem um ou mais campos mínimos obrigatórios."""
+
+    def __init__(self, faltantes: Iterable[str]) -> None:
+        self.faltantes = tuple(str(f).strip() for f in faltantes if str(f).strip())
+        lista = ", ".join(self.faltantes)
+        super().__init__(f"sangria de contexto incompleta; campos faltantes: {lista}")
 
 
 class PilhaProcessosExcedida(ValueError):
@@ -363,11 +392,33 @@ def _serializar_secao_hash(mapa: Mapping[str, Any]) -> list[str]:
     pares: list[str] = []
     for k, v in mapa.items():
         nome = str(k)
-        if nome == "revisao":
+        if nome in ("revisao", "tokens_servidos"):
             pares.extend((nome, str(int(v))))
         else:
             pares.extend((nome, json.dumps(v, ensure_ascii=False)))
     return pares
+
+
+def _decodificar_int_nao_neg(valor: Any) -> int:
+    if isinstance(valor, bool):
+        return 0
+    try:
+        return max(0, int(valor))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _decodificar_bool_estado(valor: Any) -> bool:
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, str):
+        return valor.strip().lower() == "true"
+    return bool(valor)
+
+
+def _normalizar_estagio_orcamento(valor: Any) -> str:
+    limpo = str(valor or "normal").strip().lower()
+    return limpo if limpo in _ESTAGIOS_ORCAMENTO_VALIDOS else "normal"
 
 
 def _decodificar_valor_hash(campo: str, texto: str, *, modo_secao: bool) -> Any:
@@ -634,6 +685,9 @@ class SecaoSessao:
     cursores: dict[str, Any] = field(default_factory=dict)
     contadores: dict[str, Any] = field(default_factory=_contadores_padrao)
     atualizado_em: str = ""
+    tokens_servidos: int = 0
+    estagio_orcamento: str = "normal"
+    sangria_gravada: bool = False
 
     def __post_init__(self) -> None:
         pilha = tuple(dict(p) for p in self.pilha_processos if isinstance(p, Mapping))
@@ -663,6 +717,9 @@ class SecaoSessao:
         )
         object.__setattr__(self, "contadores", _contadores_padrao(self.contadores))
         object.__setattr__(self, "atualizado_em", atualizado)
+        object.__setattr__(self, "tokens_servidos", _decodificar_int_nao_neg(self.tokens_servidos))
+        object.__setattr__(self, "estagio_orcamento", _normalizar_estagio_orcamento(self.estagio_orcamento))
+        object.__setattr__(self, "sangria_gravada", _decodificar_bool_estado(self.sangria_gravada))
 
     def como_dict(self) -> dict[str, Any]:
         return {
@@ -677,6 +734,9 @@ class SecaoSessao:
             "cursores": dict(self.cursores),
             "contadores": dict(self.contadores),
             "atualizado_em": self.atualizado_em,
+            "tokens_servidos": self.tokens_servidos,
+            "estagio_orcamento": self.estagio_orcamento,
+            "sangria_gravada": self.sangria_gravada,
         }
 
     @classmethod
@@ -701,6 +761,9 @@ class SecaoSessao:
                 dado.get("contadores") if isinstance(dado.get("contadores"), Mapping) else None
             ),
             atualizado_em=str(dado.get("atualizado_em") or ""),
+            tokens_servidos=_decodificar_int_nao_neg(dado.get("tokens_servidos", 0)),
+            estagio_orcamento=_normalizar_estagio_orcamento(dado.get("estagio_orcamento")),
+            sangria_gravada=_decodificar_bool_estado(dado.get("sangria_gravada", False)),
         )
 
 
@@ -1174,6 +1237,137 @@ def _parsear_afirmacoes(bruto: Any) -> tuple[AfirmacaoDeTrabalho, ...]:
 
 
 @dataclass(frozen=True)
+class CaminhoDescartado:
+    """Caminho descartado durante a fita acompanhado do motivo."""
+
+    caminho: str
+    motivo: str
+
+    def __post_init__(self) -> None:
+        caminho_norm = (self.caminho or "").strip()
+        motivo_norm = (self.motivo or "").strip()
+        if not caminho_norm or not motivo_norm:
+            raise ValueError("caminho descartado exige 'caminho' e 'motivo' não vazios")
+        object.__setattr__(self, "caminho", caminho_norm)
+        object.__setattr__(self, "motivo", motivo_norm)
+
+    def como_dict(self) -> dict[str, str]:
+        return {"caminho": self.caminho, "motivo": self.motivo}
+
+
+def _parsear_caminhos_descartados(bruto: Any) -> tuple[tuple[CaminhoDescartado, ...], bool]:
+    if not isinstance(bruto, Iterable) or isinstance(bruto, (str, bytes, Mapping)):
+        return (), False
+    saida: list[CaminhoDescartado] = []
+    motivo_invalido = False
+    for entrada in bruto:
+        if isinstance(entrada, CaminhoDescartado):
+            saida.append(entrada)
+        elif isinstance(entrada, Mapping):
+            cam = str(entrada.get("caminho") or "").strip()
+            mot = str(entrada.get("motivo") or "").strip()
+            if cam and mot:
+                saida.append(CaminhoDescartado(caminho=cam, motivo=mot))
+            else:
+                motivo_invalido = True
+        else:
+            motivo_invalido = True
+    return tuple(saida), motivo_invalido
+
+
+@dataclass(frozen=True)
+class SangriaDeContexto:
+    """Pacote estruturado de sangria de contexto entre fitas (até 600 tokens em JSON)."""
+
+    foco: str
+    decisoes_firmadas: tuple[str, ...]
+    caminhos_descartados: tuple[CaminhoDescartado, ...]
+    ponteiros_ativos: tuple[str, ...]
+    proxima_jogada: str
+    sessao_id: str | None = None
+    gravada_em: str = ""
+
+    def __post_init__(self) -> None:
+        foco_norm = (self.foco or "").strip()
+        decisoes = _tupla_textos(self.decisoes_firmadas)
+        descartados, desc_invalido = _parsear_caminhos_descartados(self.caminhos_descartados)
+        ponteiros = _tupla_textos(self.ponteiros_ativos)
+        proxima_norm = (self.proxima_jogada or "").strip()
+        faltantes: list[str] = []
+        if not foco_norm:
+            faltantes.append("foco")
+        if not decisoes:
+            faltantes.append("decisoes_firmadas")
+        if desc_invalido:
+            faltantes.append("caminhos_descartados (motivo obrigatório)")
+        elif not descartados:
+            faltantes.append("caminhos_descartados")
+        if not ponteiros:
+            faltantes.append("ponteiros_ativos")
+        if not proxima_norm:
+            faltantes.append("proxima_jogada")
+        if faltantes:
+            raise SangriaIncompleta(faltantes)
+        sid_norm = (self.sessao_id or "").strip() or None if isinstance(self.sessao_id, str) else None
+        gravada = (self.gravada_em or "").strip() or agora_iso()
+        object.__setattr__(self, "foco", foco_norm)
+        object.__setattr__(self, "decisoes_firmadas", decisoes)
+        object.__setattr__(self, "caminhos_descartados", descartados)
+        object.__setattr__(self, "ponteiros_ativos", ponteiros)
+        object.__setattr__(self, "proxima_jogada", proxima_norm)
+        object.__setattr__(self, "sessao_id", sid_norm)
+        object.__setattr__(self, "gravada_em", gravada)
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "foco": self.foco,
+            "decisoes_firmadas": list(self.decisoes_firmadas),
+            "caminhos_descartados": [c.como_dict() for c in self.caminhos_descartados],
+            "ponteiros_ativos": list(self.ponteiros_ativos),
+            "proxima_jogada": self.proxima_jogada,
+            "sessao_id": self.sessao_id,
+            "gravada_em": self.gravada_em,
+        }
+
+    @classmethod
+    def de_dict(cls, dado: Mapping[str, Any]) -> SangriaDeContexto:
+        return cls(
+            foco=str(dado.get("foco") or ""),
+            decisoes_firmadas=_tupla_textos(dado.get("decisoes_firmadas")),
+            caminhos_descartados=dado.get("caminhos_descartados") or (),
+            ponteiros_ativos=_tupla_textos(dado.get("ponteiros_ativos")),
+            proxima_jogada=str(dado.get("proxima_jogada") or ""),
+            sessao_id=dado.get("sessao_id"),
+            gravada_em=str(dado.get("gravada_em") or ""),
+        )
+
+    @classmethod
+    def de_dict_tolerante(cls, dado: object) -> SangriaDeContexto | None:
+        if not isinstance(dado, Mapping):
+            return None
+        try:
+            return cls.de_dict(dado)
+        except ValueError:
+            return None
+
+
+def validar_teto_sangria(
+    sangria: SangriaDeContexto,
+    *,
+    teto_tokens: int = TETO_SANGRIA_TOKENS,
+) -> MedicaoTokens:
+    """Valida o pacote estruturado de sangria em JSON sob teto em tokens."""
+    serializada = json.dumps(sangria.como_dict(), ensure_ascii=False)
+    medicao = medir_tokens(serializada)
+    if medicao.tokens > teto_tokens:
+        raise CorpoExcedido(
+            f"sangria excede o teto ({medicao.tokens}/{teto_tokens} tokens): "
+            "enxugue os campos mantendo apenas o estado mínimo retomável"
+        )
+    return medicao
+
+
+@dataclass(frozen=True)
 class ItemDeTrabalho:
     chave: str
     cadeira: str
@@ -1192,6 +1386,7 @@ class ItemDeTrabalho:
     sinais_chao_movido: tuple[str, ...] = ()
     ponteiros: tuple[str, ...] = ()
     afirmacoes: tuple[AfirmacaoDeTrabalho, ...] = ()
+    sangria: SangriaDeContexto | None = None
 
     def __post_init__(self) -> None:
         chave_norm = (self.chave or "").strip()
@@ -1227,6 +1422,10 @@ class ItemDeTrabalho:
         object.__setattr__(self, "sinais_chao_movido", _tupla_textos(self.sinais_chao_movido))
         object.__setattr__(self, "ponteiros", _tupla_textos(self.ponteiros))
         object.__setattr__(self, "afirmacoes", _parsear_afirmacoes(self.afirmacoes))
+        if isinstance(self.sangria, Mapping):
+            object.__setattr__(self, "sangria", SangriaDeContexto.de_dict(self.sangria))
+        elif not isinstance(self.sangria, SangriaDeContexto):
+            object.__setattr__(self, "sangria", None)
 
     def como_dict(self) -> dict[str, Any]:
         return {
@@ -1247,6 +1446,7 @@ class ItemDeTrabalho:
             "sinais_chao_movido": list(self.sinais_chao_movido),
             "ponteiros": list(self.ponteiros),
             "afirmacoes": [a.como_dict() for a in self.afirmacoes],
+            "sangria": self.sangria.como_dict() if self.sangria is not None else None,
         }
 
     @classmethod
@@ -1269,6 +1469,7 @@ class ItemDeTrabalho:
             sinais_chao_movido=_tupla_textos(dado.get("sinais_chao_movido")),
             ponteiros=_tupla_textos(dado.get("ponteiros")),
             afirmacoes=_parsear_afirmacoes(dado.get("afirmacoes")),
+            sangria=SangriaDeContexto.de_dict_tolerante(dado.get("sangria")),
         )
 
 
@@ -1282,6 +1483,8 @@ def _aplicar_escrita_trabalho(
     if item.situacao == "guardado" and (item.ocasiao is None or item.ocasiao.vazia()):
         raise OcasiaoAusente("ocasião de voltar falta para guardar o trabalho")
     validar_teto_corpo(item.corpo)
+    if item.sangria is not None:
+        validar_teto_sangria(item.sangria)
     esperada = None if versao_esperada is None else str(versao_esperada).strip()
     if esperada:
         if atual is None:
@@ -1420,6 +1623,12 @@ def _aplicar_mudancas_sessao(atual: SecaoSessao, mudancas: Mapping[str, Any]) ->
         dados["pilha_processos"] = [dict(p) for p in pilha if isinstance(p, Mapping)]
     if "carimbo" in mudancas:
         dados["carimbo"] = mudancas["carimbo"]
+    if "tokens_servidos" in mudancas:
+        dados["tokens_servidos"] = _decodificar_int_nao_neg(mudancas["tokens_servidos"])
+    if "estagio_orcamento" in mudancas:
+        dados["estagio_orcamento"] = _normalizar_estagio_orcamento(mudancas["estagio_orcamento"])
+    if "sangria_gravada" in mudancas:
+        dados["sangria_gravada"] = _decodificar_bool_estado(mudancas["sangria_gravada"])
     for campo_mapa in ("leituras", "alcas", "cursores", "contadores"):
         extra = mudancas.get(campo_mapa)
         if isinstance(extra, Mapping) and extra:
