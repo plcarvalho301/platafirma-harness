@@ -466,12 +466,14 @@ def decodificar_utf8_estrito(dados: bytes, *, onde: str = "stdin") -> str:
 
 
 def detectar_leitura_parcial(texto: str) -> bool:
-    """Detecta marca de leitura fatiada no cabeçalho ou em envelope JSON."""
+    """Detecta marca de leitura fatiada no cabeçalho ou em envelope JSON de topo."""
     if not texto:
         return False
-    primeira = texto.splitlines()[0].strip()
+    primeira = texto.partition("\n")[0].strip()
     if primeira.startswith("# parte ") or primeira == "# parte":
         return True
+    if primeira and not primeira.startswith("{"):
+        return False
     limpo = texto.strip()
     if not (limpo.startswith("{") and limpo.endswith("}")):
         return False
