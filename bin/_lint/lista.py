@@ -235,6 +235,30 @@ def _extrair_versao_ficha(ficha: Mapping[str, Any], lista: Mapping[str, Any]) ->
     return None
 
 
+def _ler_corpo_ficha_casa(retrato: Any, f: Any, ficha: Mapping[str, Any]) -> str:
+    from busca.catalogo_db import resolver as resolver_alvo_casa
+    from verificador.conteudos import (
+        _achar_documento_ficha_na_casa,
+        _ler_texto_release_casa,
+        _raiz_release_platafirma,
+    )
+
+    alvo = resolver_alvo_casa(retrato, f, _raiz_release_platafirma())
+    if alvo.caminho is not None and alvo.caminho.is_file():
+        return alvo.caminho.read_text(encoding="utf-8", errors="replace")
+    if alvo.documento:
+        _, texto = _ler_texto_release_casa(alvo.documento)
+        if texto:
+            return texto
+    slug = f.chave.split(":", 1)[1] if ":" in f.chave else f.chave
+    doc = _achar_documento_ficha_na_casa(f.classe, slug, ficha)
+    if doc:
+        _, texto = _ler_texto_release_casa(doc)
+        if texto:
+            return texto
+    return ""
+
+
 def _resolver_via_retrato(chave: str, especies: tuple[str, ...]) -> Optional[Dict[str, Any]]:
     from busca.catalogo_db import SQL_FICHA_INTEIRA, ficha_da_chave
     from cliente_io.recusa import Recusa
@@ -262,6 +286,8 @@ def _resolver_via_retrato(chave: str, especies: tuple[str, ...]) -> Optional[Dic
                     or ficha.get("corpo")
                     or ""
                 )
+                if not corpo.strip():
+                    corpo = _ler_corpo_ficha_casa(retrato, f, ficha)
                 if not corpo.strip():
                     raise ErroLeituraLista(f"ficha '{chave_ficha}' sem corpo legível no fichário")
                 lista = parse_lista(corpo)
