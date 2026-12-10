@@ -64,6 +64,11 @@ _RE_SUFIXO_HEX = re.compile(r"-([0-9a-fA-F]{12,64})$")
 _RE_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{12,64})")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _TIMEOUT_PORTA_VALIDADOR_S = 15
+_CONTA_COLETA = "conta-de-sistema-operacional:casa:pf-coleta"
+_COLETA_OPS_PADRAO = "/usr/local/libexec/platafirma/coleta-ops"
+_COLETA_SONDA_PADRAO = "/usr/local/libexec/platafirma/coleta-sonda"
+_UNIDADE_SEARXNG = "pf-coleta-searxng.service"
+_TIMEOUT_COLETA_S = 15.0
 
 _CLASSES_OPERACAO_MODULO = frozenset(
     {"verbo", "skill", "jobs", "unit", "procedencia", "ferramental"}
@@ -1023,6 +1028,169 @@ def _verificar_servico_conteiner(
     )
 
 
+def _servico_em_conta_coleta(ficha_svc: FichaProducao) -> bool:
+    return _CONTA_COLETA in ficha_svc.saida.get("mora-em", ())
+
+
+def _comando_ajudante_coleta(
+    env_cmd: str,
+    env_bin: str,
+    padrao: str,
+    *,
+    sem_sudo_env: str = "",
+) -> list[str]:
+    cmd_override = (os.environ.get(env_cmd) or "").strip() if env_cmd else ""
+    if cmd_override:
+        return shlex.split(cmd_override)
+    caminho = (os.environ.get(env_bin) or padrao).strip()
+    if sem_sudo_env and os.environ.get(sem_sudo_env) == "1":
+        return [caminho]
+    return ["sudo", "-n", caminho]
+
+
+def _executar_ajudante_coleta(
+    cmd: Sequence[str],
+    *,
+    timeout_s: float,
+) -> tuple[int, dict[str, Any] | None, str]:
+    try:
+        cp = subprocess.run(
+            list(cmd),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, None, f"tempo esgotado ({int(timeout_s)}s)"
+    except OSError as exc:
+        return 125, None, f"{type(exc).__name__}: {exc}"
+    out = (cp.stdout or "").strip()
+    err = (cp.stderr or "").strip()
+    dados: dict[str, Any] | None = None
+    if out:
+        try:
+            bruto = json.loads(out)
+            if isinstance(bruto, dict):
+                dados = bruto
+        except ValueError:
+            dados = None
+    detalhe = (err or out or f"exit {cp.returncode}").splitlines()[0][:200]
+    return cp.returncode, dados, detalhe
+
+
+def _checar_unit_coleta(
+    alvo_chave: str,
+    unidade: str,
+    timeout_s: float,
+) -> tuple[dict[str, Any], list[Apontamento]]:
+    cmd_ops = [
+        *_comando_ajudante_coleta("INFRA_COLETA_OPS_CMD", "PF_COLETA_OPS_BIN", _COLETA_OPS_PADRAO),
+        "estado",
+        unidade,
+        "--sem-log",
+    ]
+    rc, dados, det = _executar_ajudante_coleta(cmd_ops, timeout_s=timeout_s)
+    if dados is None:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="morada:servido",
+            recebido=alvo_chave,
+            regra=_REGRA_PRODUCAO,
+            cura=f"ajudante coleta-ops indisponível ao verificar '{unidade}' ({det})",
+        )
+    unidades = dados.get("unidades")
+    info_unit: dict[str, Any] = {}
+    if isinstance(unidades, list):
+        for item in unidades:
+            if isinstance(item, Mapping) and str(item.get("unidade") or "") == unidade:
+                info_unit = dict(item)
+                break
+        if not info_unit and unidades and isinstance(unidades[0], Mapping):
+            info_unit = dict(unidades[0])
+    active_state = str(info_unit.get("active_state") or "ausente")
+    if rc != 0 or not dados.get("ok") or active_state != "active":
+        motivo = str(dados.get("motivo") or f"estado={active_state}")
+        return info_unit, [
+            Apontamento(
+                item="PR1",
+                alvo=alvo_chave,
+                lugar=f"unidade:{unidade}",
+                exigencia=f"unidade '{unidade}' em pf-coleta não está ativa ({motivo})",
+                severidade="bloqueante",
+                cura=f"verifique ou reinicie '{unidade}' na conta pf-coleta via coleta-ops",
+            )
+        ]
+    return info_unit, []
+
+
+def _checar_sonda_searxng(
+    alvo_chave: str,
+    unidade: str,
+    timeout_s: float,
+) -> tuple[dict[str, Any], list[Apontamento]]:
+    cmd_sonda = _comando_ajudante_coleta(
+        "",
+        "SINAL_COLETA_SONDA",
+        _COLETA_SONDA_PADRAO,
+        sem_sudo_env="SINAL_COLETA_SONDA_DIRETO",
+    )
+    rc, dados, det = _executar_ajudante_coleta(cmd_sonda, timeout_s=timeout_s)
+    if dados is None:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="morada:servido",
+            recebido=alvo_chave,
+            regra=_REGRA_PRODUCAO,
+            cura=f"ajudante coleta-sonda indisponível ao sondar '{unidade}' ({det})",
+        )
+    if rc != 0 or not dados.get("ok") or str(dados.get("estado") or "") != "no-ar":
+        motivo = str(dados.get("motivo") or f"estado={dados.get('estado')} http={dados.get('http')}")
+        return dados, [
+            Apontamento(
+                item="PR1",
+                alvo=alvo_chave,
+                lugar=f"sonda:{unidade}",
+                exigencia=f"sonda /healthz de '{unidade}' em pf-coleta falhou ({motivo})",
+                severidade="bloqueante",
+                cura="verifique pf-coleta-searxng.service e o namespace pf-coleta com coleta-ops",
+            )
+        ]
+    return dados, []
+
+
+def _verificar_servico_coleta(
+    alvo_chave: str,
+    ficha_svc: FichaProducao,
+    ctx: ContextoProducao,
+) -> VereditoItem:
+    _, nome = normalizar_chave_servico(ficha_svc.chave)
+    unidade = _primeiro_str(ficha_svc.dados, "unidade") or f"pf-coleta-{nome}.service"
+    timeout_s = min(_TIMEOUT_COLETA_S, max(1.0, ctx.limite_mono - time.monotonic()))
+    info_unit, apontamentos = _checar_unit_coleta(alvo_chave, unidade, timeout_s)
+    servido: dict[str, Any] = {
+        "conta": _CONTA_COLETA,
+        "unidade": unidade,
+        "estado_unit": info_unit,
+    }
+    if unidade == _UNIDADE_SEARXNG or nome == "searxng":
+        sonda_timeout = min(_TIMEOUT_COLETA_S, max(1.0, ctx.limite_mono - time.monotonic()))
+        dados_sonda, ap_sonda = _checar_sonda_searxng(alvo_chave, unidade, sonda_timeout)
+        servido["sonda"] = dados_sonda
+        apontamentos.extend(ap_sonda)
+    bloqueantes = [a for a in apontamentos if a.severidade == "bloqueante"]
+    return VereditoItem(
+        alvo=alvo_chave,
+        resultado="nao" if bloqueantes else "sim",
+        constatacao="divergente" if bloqueantes else "conforme",
+        apontamentos=tuple(apontamentos),
+        motor=ctx.regua.servico,
+        servido=servido,
+    )
+
+
 def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verificação de ficha
     alvo_chave: str,
     ficha_svc: FichaProducao,
@@ -1031,6 +1199,8 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verifica�
     digests_release: Sequence[str],
     ctx: ContextoProducao,
 ) -> tuple[VereditoItem, str | None]:
+    if _servico_em_conta_coleta(ficha_svc):
+        return _verificar_servico_coleta(alvo_chave, ficha_svc, ctx), None
     forma_stack = _primeiro_str(ficha_stack.dados, "forma") if ficha_stack else ""
     eh_host = (
         bool(_primeiro_str(ficha_svc.dados, "unidade"))
