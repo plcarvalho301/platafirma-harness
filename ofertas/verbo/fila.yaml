@@ -6,18 +6,21 @@ capacidades:
 forma_de_entrega: servico-na-porta
 leitura_do_que_entra: recusa-o-desconhecido
 registro_atendente: platafirma-harness@registro/verbos/fila.yaml
-resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar a lousa e rascunhos e gravar eventos de mensagem.
+resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar a lousa e baldes declarados e gravar eventos de mensagem.
 forma:
   - "fila status [<persona>] [--todas] [--json]"
   - "fila ler [<persona>] [--penduradas | --tudo | --enviadas] [--json]"
+  - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
   - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" --corpo \"<texto>\""
-  - "fila tratar <msgid>"
+  - "fila enviar balde <slug> <texto> --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]..."
+  - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]..."
+  - "fila tratar <msgid> | fila tratar balde <slug> <chave> --como <desfecho> --ancora <texto>"
 exemplo: "fila ler engenharia --penduradas"
 obrigacao:
   manda:
     - nome: ato
       tipo: string
-      significado: Ato sobre caixa de cartas, lousa, rascunho ou evento de mensagem.
+      significado: Ato sobre caixa de cartas, lousa, balde declarado ou evento de mensagem.
       pode_faltar: false
   credencial: "Sessão ativa da cadeira com concessão na capacidade de mensageria."
   antes: []
@@ -27,56 +30,91 @@ contrapartida:
       tipo: object
       significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
       pode_faltar: false
-  muda: "Sem efeito em status e listar; envia cartas, marca tratamento ou altera lousa e rascunhos nos atos de escrita."
+  muda: "Sem efeito em status e listar; envia cartas, marca tratamento, altera a lousa ou grava eventos em baldes declarados nos atos de escrita."
   repeticao: repete-com-a-mesma-chave
 recusas:
   - forma-invalida
   - classe-invalida
+  - campo-fora-do-schema
+  - destino-fora-do-perimetro
+  - conflito-de-estado
   - acesso-negado
 atos:
   - despachar
   - escrever
   - ler
 operacoes:
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista itens da lousa da cadeira, baldes declarados ou itens de um balde.
+    forma:
+      - "fila listar lousa [--situacao em_curso|guardado] [--json]"
+      - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
+    exemplo: "fila listar balde"
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Substrato lousa ou balde (com slug opcional).
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre lousa ou balde."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: itens
+          tipo: array
+          significado: Itens da lousa, baldes declarados ou itens do balde.
+          pode_faltar: false
+      muda: "Sem efeito de escrita."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - forma-invalida
+      - classe-invalida
+      - destino-fora-do-perimetro
+      - acesso-negado
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê cartas da caixa, itens da lousa ou rascunhos de trabalho.
+    resumo: Lê cartas da caixa, itens da lousa ou item de balde declarado.
     forma:
       - "fila ler [<persona>] [--penduradas] [--json]"
       - "fila ler lousa [<alvo>] [--json]"
+      - "fila ler balde <slug> <chave> [--historico] [--json]"
     exemplo: "fila ler engenharia --penduradas"
     obrigacao:
       manda:
         - nome: alvo
           tipo: string
-          significado: Slug da cadeira ou substrato lousa/rascunho.
+          significado: Slug da cadeira ou substrato lousa/balde.
           pode_faltar: true
-      credencial: "Concessão de leitura sobre mensagem ou lousa."
+      credencial: "Concessão de leitura sobre mensagem, lousa ou balde."
       antes: []
     contrapartida:
       volta:
         - nome: cartas
           tipo: array
-          significado: Mensagens, itens da lousa ou rascunhos lidos.
+          significado: Mensagens, itens da lousa ou item e histórico do balde lidos.
           pode_faltar: false
       muda: "Move o ponteiro de leitura da caixa quando lida sem --penduradas ou --tudo."
       repeticao: repete-sem-efeito-novo
     recusas:
       - forma-invalida
+      - destino-fora-do-perimetro
       - acesso-negado
   - nome: enviar
     ato_catalogo: despachar
     modo: escrita
-    resumo: Envia carta para caixa de outra cadeira ou grava micropublicação em componente:eventos.
+    resumo: Envia carta para caixa de outra cadeira, grava micropublicação em componente:eventos ou admite item em balde declarado.
     forma:
       - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" [--responde <msgid>]"
+      - "fila enviar balde <slug> <texto> --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]..."
     exemplo: "fila enviar conhecimento --tipo pedido --assunto \"alinhar shape\""
     obrigacao:
       manda:
         - nome: destinatario
           tipo: string
-          significado: Slug da cadeira destinatária ou componente:eventos.
+          significado: Slug da cadeira destinatária, componente:eventos ou balde <slug>.
           pode_faltar: false
       credencial: "Concessão de despacho em fila."
       antes: []
@@ -84,12 +122,72 @@ operacoes:
       volta:
         - nome: msgid
           tipo: string
-          significado: Identificador da carta enviada.
+          significado: Identificador da carta enviada ou chave do item admitido no balde.
           pode_faltar: false
-      muda: "Entrega a carta na malha da cadeira destinatária e trata a carta respondida quando --responde é informado."
+      muda: "Entrega a carta na malha, grava micropublicação ou registra admissão de item no balde."
       repeticao: repete-com-a-mesma-chave
     recusas:
       - forma-invalida
+      - campo-fora-do-schema
+      - destino-fora-do-perimetro
+      - acesso-negado
+  - nome: trocar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Atualiza item na lousa ou grava evento pontual de remediação em item de balde.
+    forma:
+      - "fila trocar lousa <alvo> (<moldura> | <corpo> | <afirmacao>) [--versao <v>] [--json]"
+      - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--json]"
+    exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Substrato lousa <alvo> ou balde <slug> <chave>.
+          pode_faltar: false
+      credencial: "Concessão de escrita em fila."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: desfecho
+          tipo: object
+          significado: Item atualizado da lousa ou confirmação da remediação no balde.
+          pode_faltar: false
+      muda: "Altera a lousa ou acrescenta evento pontual de remediação sem sobrescrever histórico."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - campo-fora-do-schema
+      - destino-fora-do-perimetro
+      - acesso-negado
+  - nome: tratar
+    ato_catalogo: escrever
+    modo: escrita
+    resumo: Reconhece carta(s) como tratadas ou encerra item aberto em balde declarado.
+    forma:
+      - "fila tratar <msgid>..."
+      - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--json]"
+    exemplo: "fila tratar balde dt 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Identificador(es) de carta ou balde <slug> <chave>.
+          pode_faltar: false
+      credencial: "Concessão de escrita em fila."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: desfecho
+          tipo: object
+          significado: Confirmação de tratamento de carta ou desfecho gravado no balde.
+          pode_faltar: false
+      muda: "Confirma e apaga carta da malha ou grava evento de encerramento no balde."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - conflito-de-estado
+      - destino-fora-do-perimetro
       - acesso-negado
 codigos:
   - codigo: classe-invalida
@@ -97,6 +195,39 @@ codigos:
     saida: 2
     atos:
       - listar
-    diagnostico: "A classe passada a fila listar não é lousa nem rascunho."
-    cura: "Use fila listar lousa ou fila listar rascunho."
+      - criar
+      - trocar
+      - apagar
+    diagnostico: "A classe passada não é servida por fila."
+    cura: "Use lousa ou balde como classe alvo."
     proximo: "fila listar --help"
+  - codigo: campo-fora-do-schema
+    classe_saida: erro
+    saida: 2
+    atos:
+      - enviar
+      - trocar
+      - tratar
+    diagnostico: "Um campo ou valor informado diverge do schema do balde."
+    cura: "Corrija ou remova o campo divergente conforme o schema do balde."
+    proximo: "fila listar balde"
+  - codigo: destino-fora-do-perimetro
+    classe_saida: erro
+    saida: 2
+    atos:
+      - listar
+      - ler
+      - enviar
+      - trocar
+      - tratar
+    diagnostico: "O destino declarado no balde está fora do perímetro interno fichado."
+    cura: "Aponte o balde para substrato interno fichado operado pelo serviço declarado."
+    proximo: "fila listar balde"
+  - codigo: conflito-de-estado
+    classe_saida: engano
+    saida: 1
+    atos:
+      - tratar
+    diagnostico: "O item do balde já foi encerrado e não aceita nova baixa."
+    cura: "Leia o item para conferir o desfecho existente."
+    proximo: "fila ler balde"

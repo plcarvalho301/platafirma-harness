@@ -1,5 +1,5 @@
 verbo: fila
-resumo: lê, trata e envia cartas entre cadeiras, opera lousa e rascunhos da cadeira ou publica mensagem em componente:eventos
+resumo: lê, trata e envia cartas entre cadeiras, opera a lousa e baldes declarados ou publica mensagem em componente:eventos
 
 operacoes:
   - nome: status
@@ -22,11 +22,11 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê cartas da caixa, itens da lousa ou rascunhos de trabalho
+    resumo: lê cartas da caixa, itens da lousa ou itens de balde declarado
     uso:
       - "fila ler [<persona>] [--todas] [--remetente <slug>] [--para <slug>] [--ids] [--json]"
       - "fila ler [<persona>] (--penduradas | --tudo [<remetente>] | --desde <data> [<remetente>] | --enviadas [<destinatario>] | --id <msgid>) [--ids] [--json]"
-      - "fila ler (lousa [<alvo>] | rascunho <trabalho> <nome>) [opções]"
+      - "fila ler (lousa [<alvo>] | balde <slug> <chave>) [opções]"
     flags:
       - flag: "--penduradas"
         resumo: lista cartas ainda não tratadas sem mover o ponteiro
@@ -50,7 +50,7 @@ operacoes:
         resumo: emite a saída estruturada em JSON
     subcomandos:
       - lousa
-      - rascunho
+      - balde
     subcomandos_detalhe:
       - nome: lousa
         resumo: lê itens vivos da lousa ou item específico com corpo e afirmações
@@ -70,30 +70,30 @@ operacoes:
           - flag: "--cadeira <slug>"
             resumo: lousa da cadeira (padrão PF_CADEIRA; aceita --eu)
           - flag: "--json"
-            resumo: emite itens com corpo, blocos estruturados (titulo, paragrafo, lista, tabela, codigo, citacao, separador), versão, tokens e afirmações em JSON
+            resumo: emite itens com corpo, blocos estruturados, versão, tokens e afirmações em JSON
         exemplo: "fila ler lousa"
-      - nome: rascunho
-        resumo: lê rascunho de trabalho no Valkey da cadeira com recorte opcional de linhas
+      - nome: balde
+        resumo: lê o estado vigente ou o histórico de um item de balde declarado
         uso:
-          - "fila ler rascunho <trabalho> <nome> [--linhas <a-b>] [--json]"
+          - "fila ler balde <slug> <chave> [--historico] [--json]"
         flags:
-          - flag: "--linhas <a-b>"
-            resumo: recorta faixa de linhas (N, N-M, N- ou -N)
+          - flag: "--historico"
+            resumo: inclui o histórico completo de eventos do item
           - flag: "--json"
-            resumo: emite metadados e conteúdo do rascunho em JSON
-        exemplo: "fila ler rascunho card:4756 nota-plano"
+            resumo: emite o item e o histórico em JSON
+        exemplo: "fila ler balde dt 2026.0001.dt --historico"
     exemplo: "fila ler --penduradas"
 
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista itens vivos da lousa da cadeira ou rascunhos de trabalho abertos
+    resumo: lista itens vivos da lousa da cadeira, baldes declarados ou itens de um balde
     uso:
       - "fila listar lousa [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
-      - "fila listar rascunho [<trabalho>] [--json]"
+      - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
     subcomandos:
       - lousa
-      - rascunho
+      - balde
     subcomandos_detalhe:
       - nome: lousa
         resumo: lista os itens vivos saneados na lousa da cadeira
@@ -109,26 +109,26 @@ operacoes:
           - flag: "--json"
             resumo: emite lista JSON de itens com corpo, blocos estruturados, versão, tokens e afirmações
         exemplo: "fila listar lousa"
-      - nome: rascunho
-        resumo: lista rascunhos saneados por trabalho ou todos os abertos
+      - nome: balde
+        resumo: lista baldes declarados com contagens ou itens de um balde
         uso:
-          - "fila listar rascunho [<trabalho>] [--json]"
+          - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
         flags:
+          - flag: "--situacao abertas|saidas|todas"
+            resumo: filtra itens do balde pela situação (padrão abertas)
           - flag: "--json"
-            resumo: emite a lista de rascunhos em JSON
-        exemplo: "fila listar rascunho card:4756"
+            resumo: emite a lista de baldes ou itens em JSON
+        exemplo: "fila listar balde"
     exemplo: "fila listar lousa"
 
   - nome: criar
     ato_catalogo: escrever
     escrita: true
-    resumo: cria item novo na lousa da cadeira ou rascunho novo de trabalho
+    resumo: cria item novo na lousa da cadeira
     uso:
       - "fila criar lousa [--card <n>|--turno <id>|<alvo>] [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--corpo <t>|--stdin] [--guardar ...] [--json]"
-      - "fila criar rascunho <trabalho> <nome> [--pedido <id>] [--cadeira <slug>] [--json]"
     subcomandos:
       - lousa
-      - rascunho
     subcomandos_detalhe:
       - nome: lousa
         resumo: cria item de trabalho na lousa (recusa chave existente; corpo até 1500 tokens)
@@ -168,30 +168,18 @@ operacoes:
           - flag: "--json"
             resumo: emite o item criado em JSON (com sangria_valida quando grava sangria)
         exemplo: "fila criar lousa --card 4756 --estagio execucao --proxima-jogada \"fechar t3\""
-      - nome: rascunho
-        resumo: cria rascunho novo lendo conteúdo pela entrada padrão (recusa chave existente)
-        uso:
-          - "fila criar rascunho <trabalho> <nome> [--pedido <id>] [--cadeira <slug>] [--json]"
-        flags:
-          - flag: "--pedido <id>"
-            resumo: chave de idempotência para repetição segura com mesmo SHA-256
-          - flag: "--cadeira <slug>"
-            resumo: cadeira autora carimbada (padrão PF_CADEIRA; aceita --eu)
-          - flag: "--json"
-            resumo: emite chave e versão do rascunho em JSON
-        exemplo: "fila criar rascunho card:4756 nota-plano"
     exemplo: "fila criar lousa --card 4756 --estagio execucao"
 
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
-    resumo: atualiza moldura, corpo ou afirmações de item na lousa ou substitui rascunho com --versao
+    resumo: atualiza item na lousa ou grava remediação pontual em item de balde
     uso:
       - "fila trocar lousa <alvo> (<moldura> | <corpo> | <afirmacao>) [--versao <v>] [--cadeira <slug>] [--json]"
-      - "fila trocar rascunho <trabalho> <nome> --versao <v> [--pedido <id>] [--cadeira <slug>] [--json]"
+      - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--json]"
     subcomandos:
       - lousa
-      - rascunho
+      - balde
     subcomandos_detalhe:
       - nome: lousa
         resumo: altera moldura, edita corpo (até 1500 tokens) ou registra/retrata afirmação sem misturar modos
@@ -228,35 +216,39 @@ operacoes:
           - flag: "--json"
             resumo: emite o item atualizado em JSON (com sangria_valida quando grava sangria)
         exemplo: "fila trocar lousa card:4756 --afirmar \"porta 6379 sem AUTH\" --tipo decisao --assunto valkey"
-      - nome: rascunho
-        resumo: substitui conteúdo de rascunho existente via stdin conferindo --versao
+      - nome: balde
+        resumo: grava evento pontual de remediação de item de balde sem sobrescrever o histórico
         uso:
-          - "fila trocar rascunho <trabalho> <nome> --versao <v> [--pedido <id>] [--cadeira <slug>] [--json]"
+          - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <texto>] [--json]"
         flags:
-          - flag: "--versao <v>"
-            resumo: versão lida exigida para atualizar o rascunho
-          - flag: "--pedido <id>"
-            resumo: chave de idempotência para repetição segura
-          - flag: "--cadeira <slug>"
-            resumo: cadeira autora (padrão PF_CADEIRA; aceita --eu)
+          - flag: "--medido-em <AAAA-MM-DD>"
+            resumo: data da nova medição do fato
+          - flag: "--onde <texto>"
+            resumo: evidência atualizada de onde o fato foi medido
+          - flag: "--dado <chave=valor>"
+            resumo: campo opcional do schema atualizado na remediação (repetível)
+          - flag: "--etiqueta <chave>"
+            resumo: etiqueta de ficha associada ao evento (repetível)
+          - flag: "--apoio <chave>"
+            resumo: evidência ou apoio associado ao evento (repetível)
+          - flag: "--causa <texto>"
+            resumo: causa informada para a remediação
           - flag: "--json"
-            resumo: emite chave e nova versão em JSON
-        exemplo: "fila trocar rascunho card:4756 nota-plano --versao v-abc123"
+            resumo: emite chave, evento_id e resultado em JSON
+        exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
     exemplo: "fila trocar lousa card:4756 --estagio verificacao"
 
   - nome: apagar
     ato_catalogo: apagar
     escrita: true
-    resumo: encerra item na lousa (limpando rascunhos do trabalho) ou apaga rascunho com --versao
+    resumo: encerra item na lousa da cadeira
     uso:
       - "fila apagar lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
-      - "fila apagar rascunho <trabalho> <nome> --versao <v> [--json]"
     subcomandos:
       - lousa
-      - rascunho
     subcomandos_detalhe:
       - nome: lousa
-        resumo: remove item da lousa ativa e limpa os rascunhos vinculados ao trabalho
+        resumo: remove item da lousa ativa da cadeira
         uso:
           - "fila apagar lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
         flags:
@@ -269,27 +261,18 @@ operacoes:
           - flag: "--cadeira <slug>"
             resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
           - flag: "--json"
-            resumo: devolve confirmação e contagem de rascunhos apagados em JSON
-        exemplo: "fila apagar lousa card:4756"
-      - nome: rascunho
-        resumo: apaga rascunho de trabalho conferindo --versao
-        uso:
-          - "fila apagar rascunho <trabalho> <nome> --versao <v> [--json]"
-        flags:
-          - flag: "--versao <v>"
-            resumo: versão lida exigida para remover o rascunho
-          - flag: "--json"
             resumo: devolve confirmação em JSON
-        exemplo: "fila apagar rascunho card:4756 nota-plano --versao v-abc123"
+        exemplo: "fila apagar lousa card:4756"
     exemplo: "fila apagar lousa card:4756"
 
   - nome: tratar
     ato_catalogo: escrever
     escrita: true
-    resumo: reconhece carta(s) como tratadas por identificador ou por seletor de remetente
+    resumo: reconhece carta(s) como tratadas ou encerra item aberto de balde declarado
     uso:
       - "fila tratar <msgid>... [--caixa <persona>] [--eu <cadeira>] [--sessao-id <id>]"
       - "fila tratar --de <remetente> [--tipo <tipo>] [--assunto <trecho>] [--ate <data>] [--caixa <persona>]"
+      - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--json]"
     flags:
       - flag: "--caixa <persona>"
         resumo: opera sobre a caixa indicada quando autorizado
@@ -301,40 +284,91 @@ operacoes:
         resumo: restringe o lote às cartas cujo assunto contém o trecho
       - flag: "--ate <data>"
         resumo: restringe o lote até AAAA-MM-DD ou AAAAMMDDTHHMMSS
+    subcomandos:
+      - balde
+    subcomandos_detalhe:
+      - nome: balde
+        resumo: grava evento de encerramento de item aberto em balde declarado
+        uso:
+          - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--etiqueta <chave>]... [--apoio <chave>]... [--causa <texto>] [--json]"
+        flags:
+          - flag: "--como <desfecho>"
+            resumo: jeito de saída do ciclo (resolvida, englobada ou cancelada)
+          - flag: "--ancora <texto>"
+            resumo: evidência ou referência que ancora o encerramento
+          - flag: "--etiqueta <chave>"
+            resumo: etiqueta de ficha associada ao evento (repetível)
+          - flag: "--apoio <chave>"
+            resumo: evidência ou apoio associado ao evento (repetível)
+          - flag: "--causa <texto>"
+            resumo: causa informada para o encerramento
+          - flag: "--json"
+            resumo: emite desfecho, âncora e evento_id em JSON
+        exemplo: "fila tratar balde dt 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
     exemplo: "fila tratar 20261128T120000-produto"
 
   - nome: enviar
     ato_catalogo: escrever
     escrita: true
-    resumo: envia carta para caixa(s) de cadeira ou grava micropublicação em componente:eventos
+    resumo: envia carta para caixa(s), grava evento em componente:eventos ou admite item em balde
     uso:
       - "fila enviar <destinatario>... [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <ref>] [--responde <msgid>] [--de <remetente>]"
       - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <chave>] [--quem <parte>] [--destinatario <chave>]... [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
+      - "fila enviar balde <slug> [<texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]... [--json]"
     flags:
       - flag: "--tipo <tipo>"
-        resumo: tipo da carta (padrão pedido na malha; afirmacao em componente:eventos)
+        resumo: tipo da carta (padrão pedido; afirmacao em componente:eventos)
       - flag: "--assunto <texto>"
-        resumo: primeira linha ou assunto explícito da mensagem
+        resumo: primeira linha ou assunto da mensagem
       - flag: "--corpo <texto>"
-        resumo: texto da mensagem (aceita -m, posicional final ou entrada padrão)
+        resumo: texto da mensagem (-m, posicional ou stdin)
       - flag: "--ref <chave>"
-        resumo: referência associada (em componente:eventos define o campo sobre quando é chave de ficha)
+        resumo: referência associada (sobre em componente:eventos)
       - flag: "--quem <parte>"
-        resumo: parte autora da fala em componente:eventos (quando diverge de PF_CADEIRA exige --cita, ou --apoio se porta)
+        resumo: autora em componente:eventos (exige --cita ou --apoio se divergir)
       - flag: "--destinatario <chave>"
-        resumo: chave de ficha destinatária da mensagem em componente:eventos (repetível; padrão componente:eventos)
+        resumo: destinatário em componente:eventos (repetível)
       - flag: "--responde <id>"
-        resumo: msgid da carta respondida na malha ou origem do evento respondido
+        resumo: msgid da carta ou origem do evento respondido
       - flag: "--etiqueta <chave>"
-        resumo: chave de ficha em etiqueta para componente:eventos (repetível)
+        resumo: etiqueta de ficha em componente:eventos (repetível)
       - flag: "--apoio <chave>"
-        resumo: evidência ou apoio em componente:eventos (repetível)
+        resumo: apoio em componente:eventos (repetível)
       - flag: "--cita <chave>"
-        resumo: citação associada em componente:eventos
-      - flag: "--relacao atualiza|corrige|retrata"
-        resumo: relação com a mensagem anterior em componente:eventos (exige --responde)
+        resumo: citação em componente:eventos
+      - flag: "--relacao <r>"
+        resumo: atualiza|corrige|retrata em componente:eventos (com --responde)
       - flag: "--de <remetente>"
-        resumo: remetente explícito (ex. automacao:<slug> dentro de automacao rodar)
+        resumo: remetente explícito (ex. automacao:<slug>)
+    subcomandos:
+      - balde
+    subcomandos_detalhe:
+      - nome: balde
+        resumo: admite item novo em balde declarado com autoria autenticada pela sessão
+        uso:
+          - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <texto>] [--json]"
+        flags:
+          - flag: "--texto <texto>"
+            resumo: descrição do fato admitido (ou posicional após <slug>)
+          - flag: "--medido-em <AAAA-MM-DD>"
+            resumo: data em que o fato foi medido
+          - flag: "--onde <texto>"
+            resumo: evidência de onde o fato foi medido
+          - flag: "--esperado <texto>"
+            resumo: estado ou comportamento esperado
+          - flag: "--chave <chave>"
+            resumo: chave explícita do item (padrão sequencial pelo schema)
+          - flag: "--dado <chave=valor>"
+            resumo: campo obrigatório ou opcional do schema do balde (repetível)
+          - flag: "--etiqueta <chave>"
+            resumo: etiqueta de ficha associada ao evento (repetível)
+          - flag: "--apoio <chave>"
+            resumo: evidência ou apoio associado ao evento (repetível)
+          - flag: "--causa <texto>"
+            resumo: causa informada para a admissão
+          - flag: "--json"
+            resumo: emite balde, chave, evento_id e resultado em JSON
+        exemplo: "fila enviar balde dt \"exemplo\" --medido-em 2026-12-10 --onde \"bin/fila:10\" --esperado \"corrigir\" --dado raio=bin/fila --dado stack=verbos"
     exemplo: "fila enviar produto --tipo pedido --assunto \"revisar diff\" --corpo \"PR pronto\""
 
   - nome: tipos
@@ -361,11 +395,10 @@ variantes:
   item: criar
   corpo: trocar
   fez: apagar
-  rascunho: ler
 
 exemplos:
   - "fila ler --penduradas"
-  - "fila ler lousa"
+  - "fila listar balde"
 
 codigos:
   - codigo: carta-inexistente
@@ -384,7 +417,7 @@ codigos:
     proximo: "busca listar persona"
   - codigo: remetente-divergente
     classe_saida: erro
-    atos: [enviar, contestar]
+    atos: [enviar, contestar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "O remetente informado ({remetente}) diverge da cadeira autenticada."
     cura: "Envie usando a identidade autenticada da sessão ou informe a citação exigida."
@@ -435,23 +468,23 @@ codigos:
     classe_saida: erro
     atos: [listar, criar, trocar, apagar]
     regra: "referencia:ato#como-se-chama-e-o-que-volta"
-    diagnostico: "A chamada omitiu a classe alvo (lousa ou rascunho)."
-    cura: "Informe `lousa` ou `rascunho` logo após o ato."
-    proximo: "fila ler lousa --help"
+    diagnostico: "A chamada omitiu a classe alvo (lousa ou balde)."
+    cura: "Informe `lousa` ou `balde` logo após o ato."
+    proximo: "fila listar --help"
   - codigo: classe-invalida
     classe_saida: erro
     atos: [listar, criar, trocar, apagar]
     regra: "referencia:ato#como-se-chama-e-o-que-volta"
     diagnostico: "A classe informada não é servida por fila."
-    cura: "Use `lousa` ou `rascunho` como classe alvo."
+    cura: "Use `lousa` ou `balde` como classe alvo."
     proximo: "fila listar --help"
   - codigo: item-inexistente
     classe_saida: engano
-    atos: [ler, trocar, apagar]
+    atos: [ler, trocar, apagar, tratar]
     regra: "referencia:lousa"
-    diagnostico: "O item de trabalho solicitado não existe na lousa da cadeira."
-    cura: "Consulte os itens vivos na lousa antes de repetir a operação."
-    proximo: "fila ler lousa"
+    diagnostico: "O item solicitado não existe na lousa nem no balde informado."
+    cura: "Consulte os itens vivos antes de repetir a operação."
+    proximo: "fila listar balde"
   - codigo: item-existente
     classe_saida: engano
     atos: [criar]
@@ -464,7 +497,7 @@ codigos:
     atos: [trocar, apagar]
     regra: "referencia:lousa"
     diagnostico: "A versão informada diverge da versão vigente na lousa."
-    cura: "Releia o item ou rascunho atual para obter a versão vigente."
+    cura: "Releia o item atual para obter a versão vigente."
     proximo: "fila ler lousa"
   - codigo: ocasiao-ausente
     classe_saida: erro
@@ -501,68 +534,134 @@ codigos:
     diagnostico: "Relação de revisão inválida, alvo inexistente ou retratação revista."
     cura: "Confira os identificadores de afirmações com `--historico`."
     proximo: "fila ler lousa --historico"
-  - codigo: rascunho-inexistente
+  - codigo: balde-inexistente
     classe_saida: engano
-    atos: [ler, trocar, apagar]
-    regra: "referencia:lousa"
-    diagnostico: "O rascunho solicitado não existe na memória de trabalho."
-    cura: "Liste os rascunhos abertos do trabalho para conferir o nome."
-    proximo: "fila listar rascunho"
-  - codigo: rascunho-existente
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O balde {slug} não possui schema ativo declarado."
+    cura: "Liste os baldes declarados para conferir o slug."
+    proximo: "fila listar balde"
+  - codigo: slug-invalido
+    classe_saida: erro
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O slug de balde informado não segue o padrão aceito."
+    cura: "Informe um slug minúsculo com letras, dígitos ou hífen."
+    proximo: "fila listar balde"
+  - codigo: campo-fora-do-schema
+    classe_saida: erro
+    atos: [enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O campo ou valor informado diverge do schema do balde."
+    cura: "Corrija ou remova o campo divergente conforme o schema do balde."
+    proximo: "fila listar balde"
+  - codigo: campo-obrigatorio-ausente
+    classe_saida: erro
+    atos: [enviar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "Faltam campos obrigatórios declarados no schema do balde."
+    cura: "Informe cada campo obrigatório via --dado chave=valor."
+    proximo: "fila enviar balde --help"
+  - codigo: schema-recusado
+    classe_saida: erro
+    atos: [enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O serviço de destino recusou o evento contra o schema do balde."
+    cura: "Confira os campos exigidos e reenvie o evento."
+    proximo: "fila enviar balde --help"
+  - codigo: destino-invalido
+    classe_saida: erro
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O bloco destino do schema do balde traz rota ou endereço inválido."
+    cura: "Declare rotas relativas iniciadas por / e endereco-http válido na ficha do serviço."
+    proximo: "fila listar balde"
+  - codigo: destino-fora-do-perimetro
+    classe_saida: erro
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O destino do balde aponta para substrato sem ficha, fora do perímetro interno ou sem ligação opera."
+    cura: "Aponte o balde para substrato interno fichado operado pelo serviço declarado."
+    proximo: "fila listar balde"
+  - codigo: redirecionamento-recusado
+    classe_saida: erro
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O serviço de destino respondeu redirecionamento HTTP 3xx, bloqueado para proteger credenciais."
+    cura: "Corrija o endereço ou a rota do destino para responder sem redirecionamento."
+    proximo: "ops listar instancia"
+  - codigo: credencial-nao-declarada
+    classe_saida: erro
+    atos: [enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A ficha do serviço de destino não declara a credencial esperada em token-em."
+    cura: "Atualize o campo token-em da ficha do serviço no fichário."
+    proximo: "busca ler servico:eventos:eventos-api"
+  - codigo: credencial-invalida
+    classe_saida: erro
+    atos: [enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "Serviço terceiro declarou EVENTOS_NEGOCIO_TOKEN em token-em, o que é vedado."
+    cura: "Vincule o serviço de destino à própria credencial sem reutilizar EVENTOS_NEGOCIO_TOKEN."
+    proximo: "fila listar balde"
+  - codigo: conflito-de-estado
     classe_saida: engano
-    atos: [criar]
-    regra: "referencia:ato"
-    diagnostico: "Já existe um rascunho com esse trabalho e nome."
-    cura: "Leia a versão atual e use `fila trocar rascunho --versao` para atualizar."
-    proximo: "fila listar rascunho"
-  - codigo: pedido-divergente
+    atos: [tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O item do balde já foi encerrado e não aceita nova baixa."
+    cura: "Leia o item para conferir o desfecho e a âncora já gravados."
+    proximo: "fila ler balde"
+  - codigo: evento-divergente
     classe_saida: engano
-    atos: [criar, trocar]
-    regra: "referencia:ato"
-    diagnostico: "O mesmo --pedido foi reutilizado com conteúdo de SHA-256 diferente."
-    cura: "Use um novo --pedido para gravar conteúdo diferente."
-    proximo: "fila listar rascunho"
-  - codigo: caminho-recusado
-    classe_saida: erro
-    atos: [ler, listar, criar, trocar, apagar]
-    regra: "referencia:lousa"
-    diagnostico: "Trabalho ou nome de rascunho contém caminho físico ou forma inválida."
-    cura: "Informe apenas trabalho e nome lógicos sem barras nem caminhos."
-    proximo: "fila ler rascunho --help"
-  - codigo: conteudo-vazio
-    classe_saida: erro
-    atos: [criar, trocar]
-    regra: "referencia:lousa"
-    diagnostico: "O conteúdo do rascunho na entrada padrão está vazio."
-    cura: "Envie o conteúdo do rascunho pela entrada padrão."
-    proximo: "fila criar rascunho --help"
-  - codigo: rascunho-excedido
-    classe_saida: erro
-    atos: [criar, trocar]
-    regra: "referencia:lousa"
-    diagnostico: "O conteúdo do rascunho excede o teto de 256 KiB."
-    cura: "Reduza o tamanho do rascunho para até 256 KiB."
-    proximo: "fila criar rascunho --help"
-  - codigo: versao-ausente
-    classe_saida: erro
-    atos: [trocar, apagar]
-    regra: "referencia:ato"
-    diagnostico: "A alteração ou remoção de rascunho exige --versao lida."
-    cura: "Leia o rascunho com `fila ler rascunho` e passe `--versao`."
-    proximo: "fila ler rascunho --help"
-  - codigo: faixa-invalida
-    classe_saida: erro
-    atos: [ler]
-    regra: "referencia:lousa"
-    diagnostico: "A faixa informada em --linhas é inválida."
-    cura: "Informe --linhas no formato N, N-M, N- ou -N."
-    proximo: "fila ler rascunho --help"
+    atos: [enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A chave do fato já foi gravada no balde com forma diferente."
+    cura: "Leia o item existente antes de tentar nova escrita."
+    proximo: "fila ler balde"
+  - codigo: sessao-sem-cadeira
+    classe_saida: quebra
+    atos: [enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A sessão não tem PF_CADEIRA autenticada para gravar evento de balde."
+    cura: "Abra a sessão pelo expediente antes de escrever em baldes."
+    proximo: "expediente abrir"
+  - codigo: leitor-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#como-se-confere"
+    diagnostico: "O leitor único de fichas não respondeu para validar o destino do balde."
+    cura: "Confira a saúde do leitor único antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: credencial-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [enviar, trocar, tratar]
+    regra: "verbo:fila#como-se-confere"
+    diagnostico: "O arquivo de token declarado pelo serviço de destino não pôde ser lido."
+    cura: "Confira a montagem e a permissão do segredo antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: servico-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#como-se-confere"
+    diagnostico: "O serviço de eventos ou o destino do balde não respondeu."
+    cura: "Confira a saúde do serviço de eventos antes de repetir."
+    proximo: "ops listar instancia"
+  - codigo: nao-autorizado
+    classe_saida: bloqueio
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O serviço de destino recusou a autenticação ou permissão da chamada."
+    cura: "Confira o token configurado para o serviço de destino."
+    proximo: "ops listar instancia"
   - codigo: memoria-fora
     classe_saida: quebra
     dispara: parada:dependencia-externa
     atos: [ler, listar, criar, trocar, apagar]
     regra: "verbo:fila#como-se-confere"
-    diagnostico: "O Valkey da cadeira não respondeu à operação de lousa ou rascunho."
+    diagnostico: "O Valkey da cadeira não respondeu à operação de lousa."
     cura: "Confira a saúde do Valkey da cadeira antes de repetir."
     proximo: "ops listar instancia"
   - codigo: lista-personas-indisponivel
