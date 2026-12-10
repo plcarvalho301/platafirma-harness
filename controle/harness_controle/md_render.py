@@ -31,7 +31,7 @@ _INLINE = (
     (re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)"),
      r'<a href="\2" rel="noopener noreferrer">\1</a>'),
     # referencia de entrada de caderno: [c77]
-    (re.compile(r"(?<![\w\[])\[(c\d+)\](?!\()"), r'<span class="ref mono">\1</span>'),
+    (re.compile(r"(?<![\w\[])\[(c\d+)\](?!\()"), r'<span class="ref mono" papel="metadado">\1</span>'),
 )
 
 
@@ -41,7 +41,7 @@ def md_inline(texto_escapado: str) -> str:
     partes = re.split(r"(`[^`]+`)", texto_escapado)
     for i, p in enumerate(partes):
         if i % 2:
-            partes[i] = f"<code>{p[1:-1]}</code>"
+            partes[i] = f'<code papel="metadado">{p[1:-1]}</code>'
         else:
             for rx, repl in _INLINE:
                 p = rx.sub(repl, p)
@@ -71,7 +71,7 @@ def _celulas(linha: str) -> list[str]:
 
 def _tabela(cab: list[str], linhas: list[list[str]]) -> str:
     n = len(cab)
-    th = "".join(f"<th>{_inline(c)}</th>" for c in cab)
+    th = "".join(f'<th papel="metadado">{_inline(c)}</th>' for c in cab)
     trs = []
     for linha in linhas:
         cel = (linha + [""] * n)[:n]
@@ -132,7 +132,7 @@ def md_seguro(texto: Any) -> str:
                 bloco.append(linhas[i])
                 i += 1
             i += 1
-            out.append("<pre><code>" + _esc("\n".join(bloco)) + "</code></pre>")
+            out.append('<pre><code papel="metadado">' + _esc("\n".join(bloco)) + "</code></pre>")
             continue
         if not crua:
             fecha_par()
@@ -145,13 +145,14 @@ def md_seguro(texto: Any) -> str:
         m = _RE_BANNER.match(crua)
         if m:
             fecha()
-            out.append(f'<h3 class="banner">{_inline(m.group(1))}</h3>')
+            out.append(f'<h3 class="banner" papel="texto">{_inline(m.group(1))}</h3>')
             continue
         m = _RE_H.match(crua)
         if m:
             fecha()
             nivel = len(m.group(1))
-            out.append(f"<h{nivel}>{_inline(m.group(2))}</h{nivel}>")
+            papel_h = "bloco" if nivel == 1 else ("metadado" if nivel >= 5 else "texto")
+            out.append(f'<h{nivel} papel="{papel_h}">{_inline(m.group(2))}</h{nivel}>')
             continue
         if crua.startswith("|") and i < len(linhas) and _RE_SEP_TABELA.match(linhas[i].strip()):
             fecha()
@@ -240,18 +241,18 @@ def _item_mesa_html(it: dict) -> str:
     cab = [f'<span class="num mono">#{_esc(it["num"])}</span>']
     if it["plantado"]:
         cab.append(f'<span class="idade">plantado há {_esc(it["plantado"])}</span>')
-    partes = [f'<div class="mesa-cab">{"".join(cab)}</div>']
+    partes = [f'<div class="mesa-cab" papel="metadado">{"".join(cab)}</div>']
     if it["ato"]:
         partes.append(f'<p class="mesa-ato">{_inline(it["ato"])}</p>')
     if it["alvo"]:
-        partes.append(f'<p class="mesa-alvo"><span class="rot">alvo</span> {_inline(it["alvo"])}</p>')
+        partes.append(f'<p class="mesa-alvo" papel="metadado"><span class="rot">alvo</span> {_inline(it["alvo"])}</p>')
     if it["extra"]:
-        partes.append('<div class="mesa-extra">' + md_seguro("\n".join(it["extra"])) + "</div>")
+        partes.append('<div class="mesa-extra" papel="metadado">' + md_seguro("\n".join(it["extra"])) + "</div>")
     return '<li class="mesa-item">' + "".join(partes) + "</li>"
 
 
 def _vazio(texto: str) -> str:
-    return f'<p class="vazio">{texto}</p>'
+    return f'<p class="vazio" papel="metadado">{texto}</p>'
 
 
 def render_mesa(conteudo: Any, chapeu_sel: str | None = None) -> str:
@@ -272,7 +273,7 @@ def render_mesa(conteudo: Any, chapeu_sel: str | None = None) -> str:
     for chapeu, grupo in grupos.items():
         blocos.append(
             '<section class="mesa-grupo">'
-            f'<h3>{_esc(chapeu)} <span class="n num">{len(grupo)}</span></h3>'
+            f'<h3 papel="bloco">{_esc(chapeu)} <span class="n num">{len(grupo)}</span></h3>'
             '<ol class="mesa-itens">' + "".join(_item_mesa_html(it) for it in grupo) + "</ol>"
             "</section>"
         )

@@ -65,7 +65,7 @@ def _esc(s: Any) -> str:
 
 def chip(texto: str, papel: str | None = None) -> str:
     cls = f"chip {papel}" if papel else "chip calmo"
-    return f'<span class="{cls}">{_esc(texto)}</span>'
+    return f'<span class="{cls}" papel="metadado">{_esc(texto)}</span>'
 
 
 def idade_fmt(segundos: float | None) -> str:
@@ -135,19 +135,19 @@ def _render_chapeu_doc(estado: dict, slug_l: str, chapeu: str) -> str:
     item = next((i for i in (estado.get("chapeus", {}).get("itens") or [])
                  if (i.get("chapeu") or "").lower() == chave), None)
     if item is None:
-        return ('<div class="leitura"><p class="indisponivel">Chapéu sem leitura — o agregador '
+        return ('<div class="leitura"><p class="indisponivel" papel="metadado">Chapéu sem leitura — o agregador '
                 'ainda não serve o texto deste chapéu.</p></div>')
     if item.get("estado") != "ok":
-        return (f'<div class="leitura"><p class="indisponivel">Chapéu indisponível: '
+        return (f'<div class="leitura"><p class="indisponivel" papel="metadado">Chapéu indisponível: '
                 f'{_esc(item.get("motivo") or "motivo desconhecido")}.</p></div>')
     carimbo = (
-        '<div class="carimbo">'
+        '<div class="carimbo" papel="metadado">'
         f'<span><b>ref</b> <span class="mono">persona ler {_esc(slug_l)} --chapeu {_esc(chapeu)}</span></span>'
         f'<span><b>lido há</b> {idade_desde(item.get("lido_em"))}</span>'
         "</div>"
     )
     texto = (item.get("dados") or {}).get("texto")
-    return f'<div class="leitura">{carimbo}<div class="corpo md">{md_seguro(texto)}</div></div>'
+    return f'<div class="leitura">{carimbo}<div class="corpo md" papel="prosa">{md_seguro(texto)}</div></div>'
 
 
 def _render_caixa_doc(estado: dict, slug_l: str) -> str:
@@ -158,19 +158,19 @@ def _render_caixa_doc(estado: dict, slug_l: str) -> str:
     item = next((i for i in (bloco.get("itens") or [])
                  if (i.get("persona") or "").lower() == slug_l), None)
     if item is None:
-        return ('<div class="leitura"><p class="indisponivel">Caixa sem leitura — o '
+        return ('<div class="leitura"><p class="indisponivel" papel="metadado">Caixa sem leitura — o '
                 'agregador ainda nao serve o conteudo desta caixa.</p></div>')
     if item.get("estado") != "ok":
-        return (f'<div class="leitura"><p class="indisponivel">Caixa indisponível: '
+        return (f'<div class="leitura"><p class="indisponivel" papel="metadado">Caixa indisponível: '
                 f'{_esc(item.get("motivo") or "motivo desconhecido")}.</p></div>')
     msgs = item.get("dados") or []
     if not msgs:
-        return ('<div class="leitura"><p class="indisponivel">Caixa vazia — nada nos '
+        return ('<div class="leitura"><p class="indisponivel" papel="metadado">Caixa vazia — nada nos '
                 'últimos 7 dias.</p></div>')
     blocos = []
     for m in msgs:
         cab = (
-            '<div class="carimbo">'
+            '<div class="carimbo" papel="metadado">'
             f'<span><b>de</b> {_esc(m.get("de") or "?")}</span>'
             f'<span><b>tipo</b> {_esc(m.get("tipo") or "?")}</span>'
             f'<span><b>há</b> {idade_fmt(m.get("idade_seg"))}</span>'
@@ -178,8 +178,8 @@ def _render_caixa_doc(estado: dict, slug_l: str) -> str:
                if m.get("responde") else "")
             + "</div>"
         )
-        assunto = f'<h4>{_esc(m.get("assunto") or "(sem assunto)")}</h4>'
-        corpo = f'<div class="corpo">{_esc(m.get("corpo") or "")}</div>'
+        assunto = f'<h4 papel="texto">{_esc(m.get("assunto") or "(sem assunto)")}</h4>'
+        corpo = f'<div class="corpo" papel="prosa">{_esc(m.get("corpo") or "")}</div>'
         blocos.append(f'<article class="msg">{cab}{assunto}{corpo}</article>')
     return f'<div class="leitura caixa-lida">{"".join(blocos)}</div>'
 
@@ -291,7 +291,7 @@ def bloco_sinal(bloco_estado: dict, bloco_saude: dict) -> str:
 
     if bloco_estado.get("estado") != "ok" or bloco_saude.get("estado") != "ok":
         motivo = bloco_estado.get("motivo") or bloco_saude.get("motivo") or "sem leitura"
-        corpo = f'<p class="indisponivel">Sem leitura. {_esc(motivo)}. Isto não é "tudo no ar".</p>'
+        corpo = f'<p class="indisponivel" papel="metadado">Sem leitura. {_esc(motivo)}. Isto não é "tudo no ar".</p>'
     else:
         dados = bloco_estado.get("dados") or {}
         saude = bloco_saude.get("dados") or {}
@@ -301,14 +301,14 @@ def bloco_sinal(bloco_estado: dict, bloco_saude: dict) -> str:
             excluido = sustenta_a_tela(nome)
             estado_final, papel_final, caminho = _estado_container(c.get("estado_docker"), c.get("saude"))
             acao = (
-                '<span class="motivo">sustenta esta tela</span>' if excluido
+                '<span class="motivo" papel="metadado">sustenta esta tela</span>' if excluido
                 else f'<form method="post" action="/acoes/reiniciar" class="inline">'
                      f'<input type="hidden" name="alvo" value="{_esc(nome)}">'
                      f'<button class="acao" type="submit">Reiniciar {_esc(nome)}</button></form>'
             )
             linhas.append(
                 f"<tr><td>{_esc(nome)}</td><td>{chip(estado_final, papel_final)}</td>"
-                f"<td class='caminho'>{_esc(caminho)}</td>"
+                f"<td class='caminho' papel='metadado'>{_esc(caminho)}</td>"
                 f"<td class='dir'>{_esc(c.get('desde') or '—')}</td><td>{acao}</td></tr>"
             )
 
@@ -320,30 +320,31 @@ def bloco_sinal(bloco_estado: dict, bloco_saude: dict) -> str:
             estado_txt = "fora" if fora else "no ar"
             linhas.append(
                 f"<tr><td>{_esc(nome)}</td><td>{chip(estado_txt, papel)}</td>"
-                f"<td class='caminho'>unit --user</td><td class='dir'>—</td>"
-                f"<td><span class='motivo'>sem restart pela tela</span></td></tr>"
+                f"<td class='caminho' papel='metadado'>unit --user</td><td class='dir'>—</td>"
+                f"<td><span class='motivo' papel='metadado'>sem restart pela tela</span></td></tr>"
             )
 
         ops = saude.get("ops_health") or {}
         papel_ops = "calmo" if ops.get("ok") else "alert"
         linhas.append(
             f"<tr><td>ops-mcp /health</td><td>{chip('no ar' if ops.get('ok') else 'fora', papel_ops)}</td>"
-            f"<td class='caminho'>{_esc(ops.get('motivo') or '/health')}</td>"
+            f"<td class='caminho' papel='metadado'>{_esc(ops.get('motivo') or '/health')}</td>"
             f"<td class='dir'>—</td><td>—</td></tr>"
         )
 
         corpo = (
-            "<table><thead><tr><th>Serviço</th><th>Estado</th><th>Caminho exercitado</th>"
-            "<th class='dir'>Idade</th><th>Ação</th></tr></thead><tbody>"
+            "<table><thead><tr><th papel='metadado'>Serviço</th><th papel='metadado'>Estado</th>"
+            "<th papel='metadado'>Caminho exercitado</th>"
+            "<th class='dir' papel='metadado'>Idade</th><th papel='metadado'>Ação</th></tr></thead><tbody>"
             + "".join(linhas)
             + "</tbody></table>"
-        ) if linhas else '<p class="indisponivel">Nenhum serviço encontrado.</p>'
+        ) if linhas else '<p class="indisponivel" papel="metadado">Nenhum serviço encontrado.</p>'
 
     return (
         '<section class="cartao" id="sinal">'
-        '<div class="cab-bloco"><h2>Sinal</h2>'
-        '<span class="pergunta">Quebrou alguma coisa?</span>'
-        f'<span class="idade num">lido há {idade}</span></div>'
+        '<div class="cab-bloco"><h2 papel="bloco">Sinal</h2>'
+        '<span class="pergunta" papel="metadado">Quebrou alguma coisa?</span>'
+        f'<span class="idade num" papel="metadado">lido há {idade}</span></div>'
         f"{corpo}</section>"
     )
 
@@ -357,12 +358,12 @@ def bloco_caixas(bloco: dict, limiar_alert_seg: int = 3600) -> str:
     # formulário por clique — "Despachar recado" é âncora simples pro form,
     # que fica sempre no HTML, visível abaixo da tabela.
     cab = (
-        '<div class="cab-bloco"><h2>Caixas</h2>'
-        '<span class="pergunta">Tem mensagem parada?</span>'
+        '<div class="cab-bloco"><h2 papel="bloco">Caixas</h2>'
+        '<span class="pergunta" papel="metadado">Tem mensagem parada?</span>'
         '<a class="acao primaria" href="#despachar">Despachar recado</a></div>'
     )
     if bloco.get("estado") != "ok":
-        corpo = f'<p class="indisponivel">Sem leitura. {_esc(bloco.get("motivo") or "motivo desconhecido")}.</p>'
+        corpo = f'<p class="indisponivel" papel="metadado">Sem leitura. {_esc(bloco.get("motivo") or "motivo desconhecido")}.</p>'
     else:
         linhas = []
         for item in bloco.get("dados") or []:
@@ -386,10 +387,10 @@ def bloco_caixas(bloco: dict, limiar_alert_seg: int = 3600) -> str:
                 f"<td>{chip(rotulo, papel)}</td></tr>"
             )
         corpo = (
-            "<table><thead><tr><th>Caixa</th><th class='dir'>Pendentes</th>"
-            "<th class='dir'>Mensagem mais antiga</th><th class='dir'>Última leitura</th>"
-            "<th>Estado</th></tr></thead><tbody>" + "".join(linhas) + "</tbody></table>"
-        ) if linhas else '<p class="indisponivel">Nenhuma caixa encontrada.</p>'
+            "<table><thead><tr><th papel='metadado'>Caixa</th><th class='dir' papel='metadado'>Pendentes</th>"
+            "<th class='dir' papel='metadado'>Mensagem mais antiga</th><th class='dir' papel='metadado'>Última leitura</th>"
+            "<th papel='metadado'>Estado</th></tr></thead><tbody>" + "".join(linhas) + "</tbody></table>"
+        ) if linhas else '<p class="indisponivel" papel="metadado">Nenhuma caixa encontrada.</p>'
 
     # Seletor fechado, e a fonte e a mesma que o verbo le: as caixas que o
     # proprio bloco acabou de listar. Texto livre aqui daria a tela uma
@@ -398,7 +399,7 @@ def bloco_caixas(bloco: dict, limiar_alert_seg: int = 3600) -> str:
     destinos = [i.get("persona") for i in (bloco.get("dados") or []) if i.get("persona")]
     if destinos:
         campo_destino = (
-            '<label>Destinatário <select name="destinatario" required>'
+            '<label papel="metadado">Destinatário <select name="destinatario" papel="texto" required>'
             + "".join(f'<option value="{_esc(d)}">{_esc(d)}</option>' for d in destinos)
             + "</select></label>"
         )
@@ -410,18 +411,18 @@ def bloco_caixas(bloco: dict, limiar_alert_seg: int = 3600) -> str:
     form = "" if not destinos else (
         '<form method="post" action="/acoes/despachar-recado" id="despachar">'
         + campo_destino
-        + '<label>Tipo <select name="tipo" required>'
+        + '<label papel="metadado">Tipo <select name="tipo" papel="texto" required>'
         + "".join(f'<option value="{t}">{t}</option>' for t in
                    ("decisao", "resposta", "pedido", "minuta", "demanda", "handoff", "recusa"))
         + "</select></label>"
-        '<label>Assunto <input type="text" name="assunto" required></label>'
-        '<label>Corpo <textarea name="corpo" required></textarea></label>'
+        '<label papel="metadado">Assunto <input type="text" name="assunto" papel="texto" required></label>'
+        '<label papel="metadado">Corpo <textarea name="corpo" papel="texto" required></textarea></label>'
         '<button class="acao primaria" type="submit">Enviar</button>'
         "</form>"
     )
     return (
         f'<section class="cartao" id="caixas">{cab}'
-        f'<span class="idade num">lido há {idade}</span>{corpo}{form}</section>'
+        f'<span class="idade num" papel="metadado">lido há {idade}</span>{corpo}{form}</section>'
     )
 
 
@@ -431,12 +432,12 @@ def bloco_caixas(bloco: dict, limiar_alert_seg: int = 3600) -> str:
 def bloco_cadeiras(bloco: dict) -> str:
     idade = idade_desde(bloco.get("lido_em"))
     cab = (
-        '<div class="cab-bloco" id="cadeiras"><h2>Cadeiras</h2>'
-        '<span class="pergunta">Meus agentes estão inteiros?</span>'
-        f'<span class="idade num">lido há {idade}</span></div>'
+        '<div class="cab-bloco" id="cadeiras"><h2 papel="bloco">Cadeiras</h2>'
+        '<span class="pergunta" papel="metadado">Meus agentes estão inteiros?</span>'
+        f'<span class="idade num" papel="metadado">lido há {idade}</span></div>'
     )
     if bloco.get("estado") != "ok":
-        corpo = f'<p class="indisponivel">Sem leitura. {_esc(bloco.get("motivo") or "motivo desconhecido")}.</p>'
+        corpo = f'<p class="indisponivel" papel="metadado">Sem leitura. {_esc(bloco.get("motivo") or "motivo desconhecido")}.</p>'
         return f'<section class="cartao">{cab}{corpo}</section>'
 
     # Coluna Fila SAIU (spec §bloco 2 nao a lista): a caixa e o bloco Caixas, mesma
@@ -451,7 +452,7 @@ def bloco_cadeiras(bloco: dict) -> str:
         if item.get("estado") != "ok":
             linhas.append(
                 f"<tr><td>{_esc(cadeira)}</td><td colspan='2'>"
-                f"{chip('indisponível', 'alert')} <span class='motivo'>{_esc(item.get('motivo'))}</span>"
+                f"{chip('indisponível', 'alert')} <span class='motivo' papel='metadado'>{_esc(item.get('motivo'))}</span>"
                 f"</td><td class='dir'><a class='acao' href='/cadeira/{_esc(cadeira)}'>Abrir</a></td></tr>"
             )
             continue
@@ -467,10 +468,10 @@ def bloco_cadeiras(bloco: dict) -> str:
             "</tr>"
         )
     corpo = (
-        "<table><thead><tr><th>Cadeira</th><th>Persona</th>"
-        "<th>Mesa</th><th></th></tr></thead><tbody>"
+        "<table><thead><tr><th papel='metadado'>Cadeira</th><th papel='metadado'>Persona</th>"
+        "<th papel='metadado'>Mesa</th><th papel='metadado'></th></tr></thead><tbody>"
         + "".join(linhas) + "</tbody></table>"
-    ) if linhas else '<p class="indisponivel">Nenhuma cadeira encontrada.</p>'
+    ) if linhas else '<p class="indisponivel" papel="metadado">Nenhuma cadeira encontrada.</p>'
     return f'<section class="cartao">{cab}{corpo}</section>'
 
 
@@ -495,8 +496,8 @@ def _veredito_skill(item: dict) -> dict | None:
 def _predicado(nome_verbo: str, bloco: dict) -> str:
     if bloco.get("estado") != "ok":
         return (
-            f'<div class="pred"><span class="verbo mono">{_esc(nome_verbo)}</span>'
-            f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
+            f'<div class="pred"><span class="verbo mono" papel="metadado">{_esc(nome_verbo)}</span>'
+            f'<span class="valor mal" papel="pagina">—</span>{chip("sem leitura", "caveat")}</div>'
         )
     # Contrato v1 de ops verificar --json: {versao_contrato, veredito, itens: [{alvo,
     # resultado, constatacao, ...}]}, constatacao em conforme | divergente | inconclusivo
@@ -505,57 +506,57 @@ def _predicado(nome_verbo: str, bloco: dict) -> str:
     itens = (bloco.get("dados") or {}).get("itens")
     if not isinstance(itens, list):
         return (
-            f'<div class="pred"><span class="verbo mono">{_esc(nome_verbo)}</span>'
-            f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
+            f'<div class="pred"><span class="verbo mono" papel="metadado">{_esc(nome_verbo)}</span>'
+            f'<span class="valor mal" papel="pagina">—</span>{chip("sem leitura", "caveat")}</div>'
         )
     divergentes = sum(1 for i in itens if isinstance(i, dict) and _eh_divergente(i))
     indeterminados = sum(1 for i in itens if isinstance(i, dict) and _eh_inconclusivo(i))
     sem_leitura = chip(f"{indeterminados} sem leitura", "caveat") if indeterminados else ""
     if divergentes:
         return (
-            f'<div class="pred"><span class="verbo mono">{_esc(nome_verbo)}</span>'
-            f'<span class="valor mal num">{divergentes}</span>{chip("divergem", "alert")}{sem_leitura}</div>'
+            f'<div class="pred"><span class="verbo mono" papel="metadado">{_esc(nome_verbo)}</span>'
+            f'<span class="valor mal num" papel="pagina">{divergentes}</span>{chip("divergem", "alert")}{sem_leitura}</div>'
         )
     if indeterminados:
         return (
-            f'<div class="pred"><span class="verbo mono">{_esc(nome_verbo)}</span>'
-            f'<span class="valor num">{indeterminados}</span>{sem_leitura}</div>'
+            f'<div class="pred"><span class="verbo mono" papel="metadado">{_esc(nome_verbo)}</span>'
+            f'<span class="valor num" papel="pagina">{indeterminados}</span>{sem_leitura}</div>'
         )
     return (
-        f'<div class="pred"><span class="verbo mono">{_esc(nome_verbo)}</span>'
-        f'<span class="valor num">0</span>{chip("sem divergência", "calmo")}</div>'
+        f'<div class="pred"><span class="verbo mono" papel="metadado">{_esc(nome_verbo)}</span>'
+        f'<span class="valor num" papel="pagina">0</span>{chip("sem divergência", "calmo")}</div>'
     )
 
 
 def _predicado_skills(bloco_skills: dict) -> str:
     if bloco_skills.get("estado") != "ok":
         return (
-            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
-            f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
+            '<div class="pred"><span class="verbo mono" papel="metadado">ops verificar skill</span>'
+            f'<span class="valor mal" papel="pagina">—</span>{chip("sem leitura", "caveat")}</div>'
         )
     itens = bloco_skills.get("itens") or []
     vereditos = [v for i in itens if (v := _veredito_skill(i)) is not None]
     if itens and not vereditos:
         return (
-            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
-            f'<span class="valor mal">—</span>{chip("sem leitura", "caveat")}</div>'
+            '<div class="pred"><span class="verbo mono" papel="metadado">ops verificar skill</span>'
+            f'<span class="valor mal" papel="pagina">—</span>{chip("sem leitura", "caveat")}</div>'
         )
     indeterminadas = sum(1 for v in vereditos if _eh_inconclusivo(v))
     divergentes = sum(1 for v in vereditos if _eh_divergente(v))
     if divergentes:
         return (
-            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
-            f'<span class="valor mal num">{divergentes}</span>{chip("divergem", "alert")}</div>'
+            '<div class="pred"><span class="verbo mono" papel="metadado">ops verificar skill</span>'
+            f'<span class="valor mal num" papel="pagina">{divergentes}</span>{chip("divergem", "alert")}</div>'
         )
     if indeterminadas:
         return (
-            '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
-            f'<span class="valor num">{indeterminadas}</span>'
+            '<div class="pred"><span class="verbo mono" papel="metadado">ops verificar skill</span>'
+            f'<span class="valor num" papel="pagina">{indeterminadas}</span>'
             f'{chip(f"{indeterminadas} indeterminada(s) — sem --servido", "caveat")}</div>'
         )
     return (
-        '<div class="pred"><span class="verbo mono">ops verificar skill</span>'
-        '<span class="valor num">0</span>' + chip("sem divergência", "calmo") + "</div>"
+        '<div class="pred"><span class="verbo mono" papel="metadado">ops verificar skill</span>'
+        '<span class="valor num" papel="pagina">0</span>' + chip("sem divergência", "calmo") + "</div>"
     )
 
 
@@ -572,9 +573,9 @@ def bloco_procedencia(servico: dict, verbo: dict, skills: dict, repo: dict) -> s
     )
     return (
         '<section class="cartao">'
-        '<div class="cab-bloco"><h2>Procedência</h2>'
-        '<span class="pergunta">O módulo está externalizado?</span>'
-        f'<span class="idade num">lido há {idade}</span></div>'
+        '<div class="cab-bloco"><h2 papel="bloco">Procedência</h2>'
+        '<span class="pergunta" papel="metadado">O módulo está externalizado?</span>'
+        f'<span class="idade num" papel="metadado">lido há {idade}</span></div>'
         f'<div class="predicados">{predicados}</div>'
         "</section>"
     )
@@ -590,8 +591,8 @@ def saidas_bloco() -> str:
         ("Rastreador", "O que está prometido?", "https://tarefas.platafirma.org"),
     ]
     itens = "".join(
-        f'<a class="saida" href="{href}"><b>{nome}</b>'
-        f'<span class="pergunta">{pergunta}</span><span class="url">{href}</span></a>'
+        f'<a class="saida" href="{href}"><b papel="denso">{nome}</b>'
+        f'<span class="pergunta" papel="metadado">{pergunta}</span><span class="url" papel="metadado">{href}</span></a>'
         for nome, pergunta, href in saidas
     )
     return f'<div class="saidas">{itens}</div>'
@@ -626,23 +627,23 @@ def _painel_vivo(estado: dict, slug_l: str, idx: dict) -> str:
     casada pelo slug — fila e caixa deixam de ser duas leituras que discordam."""
     bloco_fila = estado.get("fila_status", {})
     if bloco_fila.get("estado") != "ok":
-        caixa = '<div class="par"><dt>Caixa</dt><dd>sem leitura</dd></div>'
+        caixa = '<div class="par" papel="metadado"><dt>Caixa</dt><dd>sem leitura</dd></div>'
     else:
         item_fila = next((i for i in (bloco_fila.get("dados") or [])
                           if (i.get("persona") or "").lower() == slug_l), None)
         if not item_fila:
-            caixa = '<div class="par"><dt>Caixa</dt><dd>vazia</dd></div>'
+            caixa = '<div class="par" papel="metadado"><dt>Caixa</dt><dd>vazia</dd></div>'
         else:
             caixa = (
-                f'<div class="par"><dt>Pendentes</dt><dd class="num">{_num(item_fila.get("pendentes"))}</dd></div>'
-                f'<div class="par"><dt>Mais antiga</dt><dd class="num">{idade_fmt(item_fila.get("idade_mais_antiga_seg"))}</dd></div>'
-                f'<div class="par"><dt>Última leitura</dt><dd class="num">{idade_fmt(item_fila.get("ultima_leitura_seg"))}</dd></div>'
+                f'<div class="par" papel="metadado"><dt>Pendentes</dt><dd class="num">{_num(item_fila.get("pendentes"))}</dd></div>'
+                f'<div class="par" papel="metadado"><dt>Mais antiga</dt><dd class="num">{idade_fmt(item_fila.get("idade_mais_antiga_seg"))}</dd></div>'
+                f'<div class="par" papel="metadado"><dt>Última leitura</dt><dd class="num">{idade_fmt(item_fila.get("ultima_leitura_seg"))}</dd></div>'
             )
     mesa_ok = _fresco(idx.get("mesa"))
-    mesa = f'<div class="par"><dt>Mesa</dt><dd>{"lida" if mesa_ok else "sem leitura"}</dd></div>'
+    mesa = f'<div class="par" papel="metadado"><dt>Mesa</dt><dd>{"lida" if mesa_ok else "sem leitura"}</dd></div>'
 
     def _int(rotulo: str, ok: bool) -> str:
-        return (f'<div class="par"><dt>{rotulo}</dt>'
+        return (f'<div class="par" papel="metadado"><dt>{rotulo}</dt>'
                 f'<dd>{chip("OK" if ok else "ausente", "calmo" if ok else "alert")}</dd></div>')
 
     integridade = (
@@ -650,9 +651,9 @@ def _painel_vivo(estado: dict, slug_l: str, idx: dict) -> str:
         + _int("Org", _fresco(_acha_peca(idx, ("alias-cadeiras",))))
     )
     return (
-        '<aside class="cartao painel-vivo"><h2>Estado vivo</h2>'
+        '<aside class="cartao painel-vivo"><h2 papel="bloco">Estado vivo</h2>'
         f'<dl>{caixa}{mesa}</dl>'
-        '<h3>Integridade</h3>'
+        '<h3 papel="bloco">Integridade</h3>'
         f'<dl>{integridade}</dl></aside>'
     )
 
@@ -685,23 +686,23 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
     for c in todas:
         it = por_slug[c]
         aria = ' aria-current="page"' if c == slug_l else ""
-        est = "" if it.get("estado") == "ok" else '<span class="est">indisp.</span>'
+        est = "" if it.get("estado") == "ok" else '<span class="est" papel="metadado">indisp.</span>'
         lis.append(f'<li><a href="/cadeira/{_esc(rotulo_de[c])}"{aria}>{_esc(rotulo_de[c])}{est}</a></li>')
-    col_esq = ('<aside class="cartao"><h2>Cadeiras</h2>'
+    col_esq = ('<aside class="cartao"><h2 papel="bloco">Cadeiras</h2>'
                f'<ul class="cadeiras">{"".join(lis) or "<li>—</li>"}</ul></aside>')
 
-    revalida = '<span class="revalida num">revalida em até 60 s</span>'
+    revalida = '<span class="revalida num" papel="metadado">revalida em até 60 s</span>'
 
     def _pagina(centro: str, direita: str = "") -> str:
         corpo = f'<div class="grade">{col_esq}{centro}{direita}</div>'
         return pagina(f"cadeira: {slug_disp or '—'}", "cadeira", revalida, corpo)
 
     if not slug_l:
-        return _pagina('<section class="cartao"><p class="indisponivel">Nenhuma cadeira selecionada.</p></section>')
+        return _pagina('<section class="cartao"><p class="indisponivel" papel="metadado">Nenhuma cadeira selecionada.</p></section>')
     if not item:
-        return _pagina(f'<section class="cartao"><p class="indisponivel">Cadeira {_esc(slug_disp)} não encontrada nas leituras.</p></section>')
+        return _pagina(f'<section class="cartao"><p class="indisponivel" papel="metadado">Cadeira {_esc(slug_disp)} não encontrada nas leituras.</p></section>')
     if item.get("estado") != "ok":
-        return _pagina(f'<section class="cartao"><p class="indisponivel">Sonda indisponível: {_esc(item.get("motivo"))}</p></section>')
+        return _pagina(f'<section class="cartao"><p class="indisponivel" papel="metadado">Sonda indisponível: {_esc(item.get("motivo"))}</p></section>')
 
     dados = item.get("dados") or {}
     idx = _pecas_por_id(dados.get("pecas"))
@@ -713,13 +714,13 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
     if morada:
         idade_h = morada.get("idade_h")
         proc = (
-            '<div class="proc">'
+            '<div class="proc" papel="metadado">'
             f'<span><b>morada</b> {_esc(morada.get("frescor") or "—")}</span>'
             f'<span><b>sha</b> <span class="mono">{_esc(morada.get("sha") or "—")}</span></span>'
             + (f'<span><b>publicada há</b> {_esc(idade_h)} h</span>' if idade_h is not None else "")
             + "</div>"
         )
-    cab = f'<div class="cab"><h1>{_esc(nome)}</h1>{proc}</div>'
+    cab = f'<div class="cab"><h1 papel="pagina">{_esc(nome)}</h1>{proc}</div>'
 
     # chapeus da cadeira: lista COMPLETA vinda do pacote (montador), nao so os que
     # tem mesa/caderno — a mesa sozinha traz so os chapeus com item. Sem a chave
@@ -756,7 +757,7 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
         doc_todos = doc_sel if doc_sel == "mesa" else _DOCS_CADEIRA[0][0]
         n_mesa = contagem_mesa((idx.get("mesa") or {}).get("conteudo"))
         aria_todos = ' aria-current="page"' if not chapeu_sel else ""
-        links = ['<span class="rotulo">Chapéu:</span>',
+        links = ['<span class="rotulo" papel="metadado">Chapéu:</span>',
                  f'<a href="/cadeira/{_esc(slug_disp)}?doc={doc_todos}"{aria_todos}>Todos</a>']
         for c in chapeus:
             aria = ' aria-current="page"' if c == chapeu_sel else ""
@@ -777,7 +778,7 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
         cands = next(c for k, _r, c in _DOCS_CADEIRA if k == doc_sel)
         peca = _acha_peca(idx, cands)
         if peca is None:
-            leitura = ('<div class="leitura"><p class="indisponivel">Documento não servido '
+            leitura = ('<div class="leitura"><p class="indisponivel" papel="metadado">Documento não servido '
                        'nesta abertura (a sonda abre a cadeira sem chapéu).</p></div>')
         elif peca.get("conteudo"):
             conteudo = peca.get("conteudo")
@@ -786,7 +787,7 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
             else:
                 corpo_html = md_seguro(conteudo)
             carimbo = (
-                '<div class="carimbo">'
+                '<div class="carimbo" papel="metadado">'
                 f'<span><b>ref</b> <span class="mono">{_esc(peca.get("ref") or "—")}</span></span>'
                 f'<span><b>blob</b> <span class="mono">{_esc(peca.get("sha") or "—")}</span></span>'
                 f'<span><b>frescor</b> {_esc(peca.get("frescor") or "—")}</span>'
@@ -795,9 +796,9 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
                    else f'<span class="num"><b>tokens</b> {_num(peca.get("tokens"))}</span>')
                 + "</div>"
             )
-            leitura = f'<div class="leitura">{carimbo}<div class="corpo md">{corpo_html}</div></div>'
+            leitura = f'<div class="leitura">{carimbo}<div class="corpo md" papel="prosa">{corpo_html}</div></div>'
         else:
-            leitura = ('<div class="leitura"><p class="indisponivel">'
+            leitura = ('<div class="leitura"><p class="indisponivel" papel="metadado">'
                        f'Indisponível: {_esc(peca.get("motivo") or "sem conteúdo")}.</p></div>')
 
     centro = f'<section class="cartao">{cab}{docs_html}{chapeus_html}{leitura}</section>'
@@ -816,7 +817,7 @@ def render_feito(dias: list[dict]) -> str:
     nele, não duas vezes. Mais recente primeiro — leitura derivada, sem
     estado próprio (spec)."""
     if not dias:
-        corpo = '<div class="folha"><p class="indisponivel">Nada a mostrar ainda.</p></div>'
+        corpo = '<div class="folha"><p class="indisponivel" papel="metadado">Nada a mostrar ainda.</p></div>'
         return pagina("harness.platafirma.org — feito", "feito", "", corpo)
 
     def _commit_li(cm: dict) -> str:
@@ -827,15 +828,15 @@ def render_feito(dias: list[dict]) -> str:
         itens_card = []
         for c in dia.get("cards", []):
             ligados = c.get("commits") or []
-            sub = "".join(_commit_li(cm) for cm in ligados) or "<li class='motivo'>sem commit associado</li>"
+            sub = "".join(_commit_li(cm) for cm in ligados) or "<li class='motivo' papel='metadado'>sem commit associado</li>"
             itens_card.append(f"<li>#{_esc(c.get('id'))} {_esc(c.get('titulo'))}<ul>{sub}</ul></li>")
         cards_html = "".join(itens_card) or "<li>—</li>"
         orfaos = dia.get("commits") or []
         orfaos_html = "".join(_commit_li(cm) for cm in orfaos) or "<li>—</li>"
         blocos.append(
-            f'<section class="cartao"><h2>{_esc(dia.get("data"))}</h2>'
-            f"<h3>Cards fechados</h3><ul>{cards_html}</ul>"
-            f"<h3>Commits sem card associado</h3><ul>{orfaos_html}</ul></section>"
+            f'<section class="cartao"><h2 papel="bloco">{_esc(dia.get("data"))}</h2>'
+            f'<h3 papel="bloco">Cards fechados</h3><ul>{cards_html}</ul>'
+            f'<h3 papel="bloco">Commits sem card associado</h3><ul>{orfaos_html}</ul></section>'
         )
     corpo = '<div class="folha">' + "".join(blocos) + "</div>"
     return pagina("harness.platafirma.org — feito", "feito", "", corpo)
