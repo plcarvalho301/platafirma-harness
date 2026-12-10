@@ -326,6 +326,69 @@ def _montar_apontamento_violacao(
     )
 
 
+def _registrar_nao_julgados(destino: list[str], itens: Sequence[ItemLeituraProsa]) -> None:
+    for it in itens:
+        if it.id not in destino:
+            destino.append(it.id)
+
+
+def _acumular_violacoes_lote(
+    violacoes: Sequence[Mapping[str, str]],
+    por_id: Mapping[str, ItemLeituraProsa],
+    *,
+    arquivo: str,
+    texto: str,
+    vistos: set[tuple[str, int, str]],
+    destino: list[Apontamento],
+) -> None:
+    for viol in violacoes:
+        item = por_id.get(viol["id"])
+        if item is None:
+            continue
+        ap = _montar_apontamento_violacao(arquivo, texto, item, viol)
+        chave_dedup = (ap.id or "", ap.linha, ap.o_que_fere)
+        if chave_dedup not in vistos:
+            vistos.add(chave_dedup)
+            destino.append(ap)
+
+
+def _aviso_indisponivel(arquivo: str, motivo: str, total: int) -> Apontamento:
+    return Apontamento(
+        arquivo=arquivo,
+        linha=1,
+        o_que_fere=(
+            f"leitura-indisponivel juiz local de prosa indisponível ({motivo}); "
+            f"{total} item(ns) sem juízo"
+        ),
+        cura=(
+            "Repita a verificação quando o juiz local (Ollama) responder, ou revise "
+            "manualmente os itens listados em nao-julgados."
+        ),
+        severidade="aviso",
+        id="leitura-indisponivel",
+    )
+
+
+def _julgar_lote(
+    lote: Sequence[ItemLeituraProsa],
+    contrapontos: str,
+    texto: str,
+    *,
+    chave: str,
+    timeout_s: float,
+    executar: Callable[[str, float], list[dict[str, str]]],
+    usar_cache: bool,
+) -> list[dict[str, str]]:
+    if usar_cache:
+        em_cache = _ler_cache(chave)
+        if em_cache is not None:
+            return em_cache
+    violacoes = executar(_montar_prompt(lote, contrapontos, texto), timeout_s)
+    if usar_cache:
+        _gravar_cache(chave, violacoes)
+    return violacoes
+
+
 def julgar_leitura_prosa(
     texto: str,
     lista: Mapping[str, Any] | None,
@@ -352,6 +415,7 @@ def julgar_leitura_prosa(
     prazo_total = teto_chamada * len(lotes) if prazo_s is None else max(0.0, float(prazo_s))
     fim = time.monotonic() + prazo_total
     executar = chamador if chamador is not None else _consultar_ollama
+    usar_cache = chamador is None
 
     apontamentos: list[Apontamento] = []
     nao_julgados: list[str] = []
@@ -359,55 +423,36 @@ def julgar_leitura_prosa(
     motivo_falha = ""
 
     for idx_lote, lote in enumerate(lotes):
-        por_id = {it.id: it for it in lote}
         chave = _chave_cache(modelo, rev, lote, contrapontos, texto)
-        violacoes = _ler_cache(chave) if chamador is None else None
-        if violacoes is None:
-            restante = fim - time.monotonic()
-            if restante < _PRAZO_MINIMO_S:
-                motivo_falha = motivo_falha or "prazo esgotado antes de consultar o juiz local"
-                for rest_lote in lotes[idx_lote:]:
-                    for it in rest_lote:
-                        if it.id not in nao_julgados:
-                            nao_julgados.append(it.id)
-                break
-            timeout_lote = min(teto_chamada, restante)
-            prompt = _montar_prompt(lote, contrapontos, texto)
-            try:
-                violacoes = executar(prompt, timeout_lote)
-                if chamador is None:
-                    _gravar_cache(chave, violacoes)
-            except ErroJuizProsa as exc:
-                motivo_falha = motivo_falha or str(exc)
-                for it in lote:
-                    if it.id not in nao_julgados:
-                        nao_julgados.append(it.id)
-                continue
-        for viol in violacoes:
-            item = por_id.get(viol["id"])
-            if item is None:
-                continue
-            ap = _montar_apontamento_violacao(arquivo, texto, item, viol)
-            chave_dedup = (ap.id or "", ap.linha, ap.o_que_fere)
-            if chave_dedup not in vistos:
-                vistos.add(chave_dedup)
-                apontamentos.append(ap)
+        restante = fim - time.monotonic()
+        if restante < _PRAZO_MINIMO_S and not (usar_cache and _ler_cache(chave) is not None):
+            motivo_falha = motivo_falha or "prazo esgotado antes de consultar o juiz local"
+            for rest_lote in lotes[idx_lote:]:
+                _registrar_nao_julgados(nao_julgados, rest_lote)
+            break
+        try:
+            violacoes = _julgar_lote(
+                lote,
+                contrapontos,
+                texto,
+                chave=chave,
+                timeout_s=min(teto_chamada, max(_PRAZO_MINIMO_S, restante)),
+                executar=executar,
+                usar_cache=usar_cache,
+            )
+        except ErroJuizProsa as exc:
+            motivo_falha = motivo_falha or str(exc)
+            _registrar_nao_julgados(nao_julgados, lote)
+            continue
+        _acumular_violacoes_lote(
+            violacoes,
+            {it.id: it for it in lote},
+            arquivo=arquivo,
+            texto=texto,
+            vistos=vistos,
+            destino=apontamentos,
+        )
 
     if nao_julgados:
-        apontamentos.append(
-            Apontamento(
-                arquivo=arquivo,
-                linha=1,
-                o_que_fere=(
-                    f"leitura-indisponivel juiz local de prosa indisponível ({motivo_falha}); "
-                    f"{len(nao_julgados)} item(ns) sem juízo"
-                ),
-                cura=(
-                    "Repita a verificação quando o juiz local (Ollama) responder, ou revise "
-                    "manualmente os itens listados em nao-julgados."
-                ),
-                severidade="aviso",
-                id="leitura-indisponivel",
-            )
-        )
+        apontamentos.append(_aviso_indisponivel(arquivo, motivo_falha, len(nao_julgados)))
     return apontamentos, tuple(nao_julgados)
