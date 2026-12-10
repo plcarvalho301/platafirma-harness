@@ -486,15 +486,18 @@ def carregar_tokens_canonicos(
     except OSError:
         return None, SEMAFORO_FALLBACK
     texto = _RE_COMENTARIO_CSS.sub("", bruto)
+    blocos_root = [m.group(1) for m in _RE_BLOCO_ROOT.finditer(texto)]
+    trechos = blocos_root if blocos_root else [texto]
     mapa: dict[str, str] = {}
     semaforo: set[str] = set()
-    for match in _RE_TOKEN_DECL.finditer(texto):
-        nome = match.group(1)
-        val = _normalizar_valor(match.group(2))
-        mapa[nome] = val
-        if nome.startswith(_PREFIXOS_SEMAFORO):
-            for hx in _RE_HEX_COR.findall(val):
-                semaforo.add(hx.lower())
+    for trecho in trechos:
+        for match in _RE_TOKEN_DECL.finditer(trecho):
+            nome = match.group(1)
+            val = _normalizar_valor(match.group(2))
+            mapa[nome] = val
+            if nome.startswith(_PREFIXOS_SEMAFORO):
+                for hx in _RE_HEX_COR.findall(val):
+                    semaforo.add(hx.lower())
     return mapa, frozenset(semaforo) if semaforo else SEMAFORO_FALLBACK
 
 
