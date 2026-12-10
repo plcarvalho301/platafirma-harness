@@ -143,9 +143,66 @@ def _limpo(texto: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.:-]", "_", texto)[:60]
 
 
-def portao(api: Api, dia: str, dados: bytes, *, expira: float | None = None) -> Veredito:
-    """As três conferências. `Falha` (3, 4, 5) sobe: sem poder conferir, o dia fica. `expira` é o instante
-    (`time.monotonic`) em que o orçamento da rodada acaba: confere-se entre as páginas de D5.6."""
+def _conferir_argumentos_banco(dia: str) -> tuple[int, int] | None:
+    """Confere (giros, args) do dia em `acervo.log_argumento` contra `acervo.log_giro` (guarda #4267).
+
+    Retorna `None` quando a tabela `acervo.log_argumento` não existe mais (guarda encerrada).
+    Levanta `Falha(3, ...)` se o driver ou o banco estiverem indisponíveis.
+    """
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise Falha(3, f"driver psycopg ausente ao conferir acervo.log_argumento: {exc}") from None
+    senha = os.environ.get("POSTGRES_PASSWORD")
+    if not senha:
+        cofre = raizes.instancia() / "segredos" / "rag" / "POSTGRES_PASSWORD"
+        try:
+            if cofre.is_file():
+                senha = cofre.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise Falha(3, f"falha ao ler credencial do banco rag: {exc}") from None
+    try:
+        with psycopg.connect(
+            host=os.environ.get("POSTGRES_HOST", "127.0.0.1"),
+            port=int(os.environ.get("POSTGRES_PORT", "5432")),
+            user=os.environ.get("POSTGRES_USER", "rag"),
+            password=senha,
+            dbname=os.environ.get("POSTGRES_DB", "rag_extractor"),
+            connect_timeout=10,
+        ) as conn, conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('acervo.log_argumento')")
+            existe = cur.fetchone()
+            if not existe or existe[0] is None:
+                return None
+            cur.execute(
+                """
+                SELECT count(DISTINCT g.evento_id) AS giros,
+                       count(DISTINCT a.evento_id) AS args
+                FROM acervo.log_extracao e
+                JOIN acervo.log l ON l.extracao_id = e.id
+                JOIN acervo.log_giro g ON g.evento_id = l.evento_id
+                LEFT JOIN acervo.log_argumento a ON a.evento_id = g.evento_id
+                WHERE e.estado = 'concluida'
+                  AND e.dia = %s::date
+                """,
+                (dia,),
+            )
+            linha = cur.fetchone()
+            return (int(linha[0]), int(linha[1])) if linha else (0, 0)
+    except (OSError, ValueError, psycopg.Error) as exc:
+        raise Falha(3, f"banco rag indisponível ao conferir acervo.log_argumento: {exc}") from None
+
+
+def portao(
+    api: Api,
+    dia: str,
+    dados: bytes,
+    *,
+    expira: float | None = None,
+    conferir_argumentos: Callable[[str], tuple[int, int] | None] | None = None,
+) -> Veredito:
+    """As conferências do corte (linhagem + guarda de `acervo.log_argumento`). `Falha` (3, 4, 5) sobe:
+    sem poder conferir, o dia fica. `expira` é o instante (`time.monotonic`) em que o orçamento acaba."""
     linha = _linhagem(api, dia)
     passada = linha.get("passada")
     if not isinstance(passada, dict):
@@ -166,7 +223,16 @@ def portao(api: Api, dia: str, dados: bytes, *, expira: float | None = None) -> 
     if (c["sha256"], c["bytes"]) != (da_linhagem["sha256"], da_linhagem["bytes"]):
         falhas.append("sha256")
     contas = {"arquivo": c, "linhagem": da_linhagem, "eventos_na_particao": eventos}
-    return Veredito(dia, REPROVADO if falhas else APROVADO, ",".join(falhas) or "conferido", contas)
+    if falhas:
+        return Veredito(dia, REPROVADO, ",".join(falhas), contas)
+    if conferir_argumentos is not None:
+        res_args = conferir_argumentos(dia)
+        if res_args is not None:
+            giros, args = res_args
+            contas["argumentos"] = {"giros": giros, "args": args}
+            if args != giros:
+                return Veredito(dia, RETIDO, f"argumentos_pendentes:{args}/{giros}", contas)
+    return Veredito(dia, APROVADO, "conferido", contas)
 
 
 # --- o rastreador: incidente sem duplicar ---------------------------------------------------------
@@ -291,9 +357,11 @@ class Rodada:
 
     def __init__(self, api: Api, tarefas: Tarefas | None, *, seco: bool, maximo: int,
                  diretorio_: str | os.PathLike | None = None, saida: Callable[[str], object] = print,
-                 poda_log: Path | None = None, orcamento_s: float = ORCAMENTO_S):
+                 poda_log: Path | None = None, orcamento_s: float = ORCAMENTO_S,
+                 conferir_argumentos: Callable[[str], tuple[int, int] | None] | None = _conferir_argumentos_banco):
         self.api, self.tarefas, self.seco, self.maximo, self.diretorio = api, tarefas, seco, maximo, diretorio_
         self.saida, self.poda_log, self.orcamento_s = saida, poda_log, orcamento_s
+        self.conferir_argumentos = conferir_argumentos
         self.cortados = self.retidos = self.reprovados = self.adiados = self.pior = self.falhas_seguidas = 0
         self.apagados: set[str] = set()
         self._abertos: set[str] | None = None
@@ -337,7 +405,13 @@ class Rodada:
         if dados is None:
             return True                                 # sumiu entre a listagem e a leitura: nada a cortar
         try:
-            v = portao(self.api, dia, dados, expira=self._inicio + self.orcamento_s)
+            v = portao(
+                self.api,
+                dia,
+                dados,
+                expira=self._inicio + self.orcamento_s,
+                conferir_argumentos=self.conferir_argumentos,
+            )
         except Falha as f:
             self.retidos += 1
             self.falhas_seguidas += 1
@@ -401,7 +475,8 @@ class Rodada:
 
 def main(argv: list[str], api: Api | None = None, hoje: date | None = None, tarefas: Tarefas | None = None,
          saida: Callable[[str], object] = print, diretorio_: str | os.PathLike | None = None,
-         poda_log: Path | None = None) -> int:
+         poda_log: Path | None = None,
+         conferir_argumentos: Callable[[str], tuple[int, int] | None] | None = _conferir_argumentos_banco) -> int:
     if any(a in ("-h", "--help", "--ajuda") for a in argv):
         saida(USO)
         return 0
@@ -419,7 +494,8 @@ def main(argv: list[str], api: Api | None = None, hoje: date | None = None, tare
         return 2
     hoje = hoje or oplog.hoje_local()
     rodada = Rodada(api, tarefas, seco=seco, maximo=maximo, diretorio_=diretorio_, saida=saida,
-                    poda_log=poda_log or raizes.instancia() / "var" / "log" / "poda.log", orcamento_s=orcamento)
+                    poda_log=poda_log or raizes.instancia() / "var" / "log" / "poda.log", orcamento_s=orcamento,
+                    conferir_argumentos=conferir_argumentos)
     try:
         return _rodar(rodada, hoje, idade_de_ensaio, maximo, orcamento)
     except Exception as e:    # noqa: BLE001 — traceback sairia 1, que aqui quer dizer «dia reprovado»
