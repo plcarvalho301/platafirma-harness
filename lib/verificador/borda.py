@@ -1,17 +1,22 @@
-"""borda — conversão em passada única de `<verbo> verificar …` num `PedidoVerificacao` (card #4454).
+"""borda — conversão em passada única de `<verbo> verificar …` num `PedidoVerificacao` (card #4941).
 
 Aplica o padrão Parse, don't validate: recusa flag desconhecida, caminho solto de sistema
-de arquivos ou chave fora da gramática na saída 2, antes de abrir rede, banco ou disco.
-Reaproveita `Recusa` de `lib/cliente_io/recusa.py` sem cópia.
+de arquivos, múltiplos quesitos ou chave fora da gramática na saída 2, antes de abrir
+rede, banco ou disco. Reaproveita `Recusa` de `lib/cliente_io/recusa.py` (teto de 200
+caracteres em `recebido` e sanitização de tokens inline).
 """
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Sequence
+import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
+from .contexto import sessao_atual, sujeito_atual
 from .tipos import (
     CHAVE_FIGURA_INLINE,
     CHAVE_PROSA_INLINE,
@@ -22,8 +27,10 @@ from .tipos import (
     CLASSES_PRODUCAO_COLECAO_SEG,
     CLASSES_PRODUCAO_HOST,
     FORMAS_VERIFICACAO,
+    PRAZO_PADRAO_S,
     REGUA_DECLARADO,
     SUBSTRATOS_COPIA_VALIDOS,
+    ContextoVerificacao,
     PedidoVerificacao,
 )
 
@@ -42,8 +49,10 @@ _RE_CARD_DT_CANONICA = re.compile(
     r"^(?:\d{2}|\d{4})\.\d+\.(?:dt|achado|desvio)$",
     re.IGNORECASE,
 )
-# Item de trabalho da lousa (ex.: `turno:o20261209T015719-cf98db`), que abre bancada sem story.
 _RE_ITEM_LOUSA = re.compile(r"^[A-Za-z][A-Za-z0-9._:-]{2,127}$")
+_SUBSTRATOS_CONHECIDOS = frozenset(
+    {"instancia", "arvore-da-release", "fichario", "bancada", "balde", "banco", "indice"}
+)
 
 
 @dataclass(slots=True)
@@ -53,6 +62,7 @@ class _EstadoFlags:
     card: str | None = None
     sha_main: str | None = None
     servido: str | None = None
+    orcamento_guarda_ms: int | None = None
     com_avisos: bool = False
     com_gabarito_movel: bool = False
 
@@ -73,7 +83,7 @@ def _normalizar_alvo_card(limpo: str, token: str) -> str:
             2,
             "chave-invalida",
             onde="alvo",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
             cura="informe um número de card válido em card:<n> (ex.: tarefas verificar card:4748)",
             proximo="tarefas verificar card <n>",
@@ -88,7 +98,7 @@ def _normalizar_alvo_copia(limpo: str, token: str, verbo: str) -> str:
             2,
             "chave-invalida",
             onde="alvo",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
             cura="substrato de cópia inválido; use copia, copia:balde, copia:banco ou copia:indice",
             proximo=f"{verbo} verificar copia",
@@ -104,7 +114,7 @@ def _recusar_caminhos_soltos(posicionais: Sequence[str], verbo: str) -> None:
                 2,
                 "chave-invalida",
                 onde="alvo",
-                recebido=tok,
+                recebido=sanitizar_recebido(tok),
                 regra=_REGRA_BORDA,
                 cura="informe uma chave canônica <classe>:<slug>, nunca caminho de sistema de arquivos",
                 proximo=f"{verbo} verificar <classe>:<slug>",
@@ -123,7 +133,7 @@ def _normalizar_posicionais_especiais(verbo: str, posicionais: list[str]) -> lis
                 2,
                 "chave-invalida",
                 onde="alvo",
-                recebido=posicionais[1],
+                recebido=sanitizar_recebido(posicionais[1]),
                 regra=_REGRA_BORDA,
                 cura="informe um número de card válido após 'card' (ex.: tarefas verificar card 4748)",
                 proximo="tarefas verificar card <n>",
@@ -138,7 +148,7 @@ def _normalizar_posicionais_especiais(verbo: str, posicionais: list[str]) -> lis
             2,
             "chave-invalida",
             onde="alvo",
-            recebido=posicionais[1],
+            recebido=sanitizar_recebido(posicionais[1]),
             regra=_REGRA_BORDA,
             cura="substrato de cópia inválido; use balde, banco ou indice",
             proximo="acervo verificar copia:balde",
@@ -159,7 +169,7 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
             2,
             "chave-invalida",
             onde=onde,
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
             cura="informe uma chave canônica <classe>:<slug>, nunca caminho de sistema de arquivos",
             proximo=f"{verbo} verificar <classe>:<slug> --regua <regua>",
@@ -184,26 +194,28 @@ def _normalizar_chave(token: str, *, onde: str, verbo: str) -> str:
             return f"shape:{classe}"
     if _RE_CHAVE.fullmatch(limpo):
         return limpo
+    if onde == "alvo" and _RE_CLASSE.fullmatch(limpo):
+        return f"shape:{limpo}"
     raise Recusa(
         2,
         "chave-invalida",
         onde=onde,
-        recebido=token,
+        recebido=sanitizar_recebido(token),
         regra=_REGRA_BORDA,
-        cura="use a gramática <classe>:<slug>, <classe>: ou uma classe de produção alcançada",
+        cura="use a gramática <classe>:<slug>, <classe>, <classe>: ou uma classe de produção alcançada",
         proximo=f"{verbo} verificar <classe>:<slug> --regua <regua>",
     )
 
 
 def _normalizar_regua(token: str, *, verbo: str) -> str:
-    """Valida e normaliza a chave de uma régua explícita (`gabarito|teste|bateria|suite:<slug>`)."""
+    """Valida e normaliza a chave de uma régua explícita (`gabarito|teste|bateria|suite|regra-direta:<slug>`)."""
     limpo = token.strip()
     if not limpo or _eh_caminho_solto(limpo) or ".." in limpo:
         raise Recusa(
             2,
             "chave-invalida",
             onde="--regua",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
             cura="informe uma régua explícita (gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>), nunca caminho de arquivo",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
@@ -215,9 +227,9 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             2,
             "regua-incompativel",
             onde="--regua",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
-            cura="seletor implícito de classe não é aceito em --regua; informe uma régua explícita (gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>)",
+            cura="seletor implícito de classe não é aceito em --regua; informe uma régua explícita",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     if not _RE_CHAVE.fullmatch(limpo):
@@ -225,7 +237,7 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             2,
             "chave-invalida",
             onde="--regua",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
             cura="use uma chave de régua de verificação: gabarito:<slug>, teste:<slug>, bateria:<slug> ou suite:<slug>",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
@@ -236,9 +248,9 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
             2,
             "regua-incompativel",
             onde="--regua",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
-            cura="a régua deve nomear uma ficha ou suíte explícita com prefixo gabarito, teste, bateria ou suite; seletores implícitos não são aceitos",
+            cura="a régua deve nomear uma ficha explícita com prefixo gabarito, teste, bateria, suite ou regra-direta",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     return limpo
@@ -253,13 +265,12 @@ def _normalizar_card(token: str, *, verbo: str) -> str:
     if limpo.lower().startswith("card:") and _RE_CARD.fullmatch(limpo[len("card:"):]):
         return limpo[len("card:"):].lstrip("#")
     if limpo and _RE_ITEM_LOUSA.fullmatch(limpo):
-        # Mesmo nome que `dev` dá à bancada: o git não aceita dois-pontos no ramo.
         return limpo.replace(":", "-")
     raise Recusa(
         2,
         "flag-invalida",
         onde="flag --card",
-        recebido=token,
+        recebido=sanitizar_recebido(token),
         regra=_REGRA_BORDA,
         cura=(
             "informe após --card a chave do item de trabalho: o número do card (ex.: 4507), "
@@ -277,7 +288,7 @@ def _normalizar_sha_main(token: str, *, verbo: str) -> str:
             2,
             "flag-invalida",
             onde="flag --sha-main",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
             cura="informe um SHA hexadecimal (7 a 40 caracteres) após --sha-main",
             proximo=f"{verbo} verificar repositorio:<repo> <sha> --sha-main <sha> --regua gabarito:admissao",
@@ -292,12 +303,27 @@ def _normalizar_servido(token: str, *, verbo: str) -> str:
             2,
             "flag-invalida",
             onde="flag --servido",
-            recebido=token,
+            recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
             cura="informe o carimbo ou blob servido da skill após --servido",
             proximo=f"{verbo} verificar instancia skill:<nome> --servido <blob>",
         )
     return limpo
+
+
+def _normalizar_orcamento_ms(token: str, *, verbo: str) -> int:
+    limpo = token.strip()
+    if not limpo.isdigit() or int(limpo) <= 0:
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="flag --orcamento-ms",
+            recebido=sanitizar_recebido(token),
+            regra=_REGRA_BORDA,
+            cura="informe um inteiro positivo em milissegundos após --orcamento-ms",
+            proximo=f"{verbo} verificar <alvo> --orcamento-ms 5000",
+        )
+    return int(limpo)
 
 
 def _extrair_valor_flag(verbo: str, nome: str, arg: str, proximo: str | None) -> tuple[str, bool]:
@@ -307,7 +333,7 @@ def _extrair_valor_flag(verbo: str, nome: str, arg: str, proximo: str | None) ->
                 2,
                 "flag-invalida",
                 onde=f"flag {nome}",
-                recebido=arg,
+                recebido=sanitizar_recebido(arg),
                 regra=_REGRA_BORDA,
                 cura=f"informe o valor após {nome}",
                 proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
@@ -319,7 +345,7 @@ def _extrair_valor_flag(verbo: str, nome: str, arg: str, proximo: str | None) ->
             2,
             "flag-invalida",
             onde=f"flag {nome}",
-            recebido=arg,
+            recebido=sanitizar_recebido(arg),
             regra=_REGRA_BORDA,
             cura=f"informe o valor em {nome}=<valor>",
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
@@ -347,6 +373,10 @@ def _consumir_flag(
         valor, consumiu = _extrair_valor_flag(verbo, "--regua", arg, proximo)
         estado.reguas.append(_normalizar_regua(valor, verbo=verbo))
         return consumiu
+    if arg == "--orcamento-ms" or arg.startswith("--orcamento-ms="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--orcamento-ms", arg, proximo)
+        estado.orcamento_guarda_ms = _normalizar_orcamento_ms(valor, verbo=verbo)
+        return consumiu
     if arg == "--card" or arg.startswith("--card="):
         valor, consumiu = _extrair_valor_flag(verbo, "--card", arg, proximo)
         estado.card = _normalizar_card(valor, verbo=verbo)
@@ -363,16 +393,37 @@ def _consumir_flag(
         2,
         "flag-invalida",
         onde="argumentos",
-        recebido=arg,
+        recebido=sanitizar_recebido(arg),
         regra=_REGRA_BORDA,
         cura=(
-            "flags aceitas em verificar: --regua <chave>, --card <n>, "
+            "flags aceitas em verificar: --regua <chave>, --orcamento-ms <n>, --card <n>, "
             "--sha-main <sha>, --servido <blob>, --avisos, --gabarito-movel e --json"
         ),
         proximo=(
-            f"{verbo} verificar <alvo> [--regua <chave>] [--card <n>] "
-            "[--sha-main <sha>] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
+            f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
         ),
+    )
+
+
+def _montar_contexto(
+    verbo: str,
+    *,
+    prazo_s: float,
+    env: Mapping[str, str] | None = None,
+    pedido_id: str | None = None,
+    sujeito_jwt: bytes | None = None,
+) -> ContextoVerificacao:
+    fonte = os.environ if env is None else env
+    suj = sujeito_atual(fonte) or (fonte.get("USER") or "").strip() or "anonimo"
+    ses = sessao_atual(fonte) or None
+    prazo_ms = max(1, int(round(float(prazo_s) * 1000)))
+    return ContextoVerificacao(
+        verbo=verbo,
+        sujeito=suj,
+        sujeito_jwt=sujeito_jwt,
+        pedido_id=pedido_id or uuid.uuid4().hex,
+        sessao_id=ses,
+        prazo_restante_ms=prazo_ms,
     )
 
 
@@ -380,7 +431,12 @@ def converter_chamada(
     verbo: str,
     argv: Sequence[str],
     *,
-    prazo_s: float = 60.0,
+    prazo_s: float = PRAZO_PADRAO_S,
+    conteudo_ensaio: bytes | None = None,
+    permitir_multiplos_alvos: bool = True,
+    env: Mapping[str, str] | None = None,
+    pedido_id: str | None = None,
+    sujeito_jwt: bytes | None = None,
 ) -> PedidoVerificacao:
     """Valida e converte `argv` (após `verificar`) num `PedidoVerificacao` imutável."""
     verbo_limpo = verbo.strip().lower()
@@ -389,7 +445,7 @@ def converter_chamada(
             2,
             "chave-invalida",
             onde="verbo",
-            recebido=verbo,
+            recebido=sanitizar_recebido(verbo),
             regra=_REGRA_BORDA,
             cura="informe um nome de verbo válido",
         )
@@ -409,6 +465,17 @@ def converter_chamada(
         posicionais.append(arg)
         idx += 1
 
+    if len(estado.reguas) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=sanitizar_recebido(", ".join(estado.reguas)),
+            regra=_REGRA_BORDA,
+            cura="uma chamada singular ao verificador aceita no máximo um quesito (--regua); para vários quesitos, use motor",
+            proximo=f"{verbo_limpo} verificar <alvo> --regua {estado.reguas[0]}",
+        )
+
     if not posicionais:
         raise Recusa(
             2,
@@ -427,8 +494,15 @@ def converter_chamada(
     if especiais is not None:
         alvos_brutos = especiais
     else:
-        primeiro = posicionais[0]
+        primeiro = posicionais[0].strip()
         if (
+            len(posicionais) == 1
+            and ":" not in primeiro
+            and primeiro in _SUBSTRATOS_CONHECIDOS
+        ):
+            substrato = primeiro
+            alvos_brutos = [f"{primeiro}:*"]
+        elif (
             len(posicionais) >= min_com_substrato
             and ":" not in primeiro
             and primeiro not in CLASSES_PRODUCAO_HOST
@@ -451,9 +525,9 @@ def converter_chamada(
         if len(alvos_brutos) > min_com_substrato or not _RE_SHA.fullmatch(cand_sha):
             raise Recusa(
                 2,
-                "uso-invalido",
+                "chave-invalida",
                 onde="revisao",
-                recebido=alvos_brutos[1],
+                recebido=sanitizar_recebido(alvos_brutos[1]),
                 regra=_REGRA_BORDA,
                 cura="após repositorio:<repo>, informe uma revisão SHA hexadecimal (7 a 40 caracteres)",
                 proximo=f"{verbo_limpo} verificar {alvos_brutos[0]} <sha> --regua <regua>",
@@ -462,7 +536,24 @@ def converter_chamada(
         alvos_brutos = [alvos_brutos[0]]
 
     alvos = tuple(_normalizar_chave(tok, onde="alvo", verbo=verbo_limpo) for tok in alvos_brutos)
+    if not permitir_multiplos_alvos and len(alvos) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="alvo",
+            recebido=sanitizar_recebido(", ".join(alvos)),
+            regra=_REGRA_BORDA,
+            cura="a unidade do ato verificar é um único quesito sobre um único alvo por chamada",
+            proximo=f"{verbo_limpo} verificar {alvos[0]}",
+        )
 
+    contexto = _montar_contexto(
+        verbo_limpo,
+        prazo_s=prazo_s,
+        env=env,
+        pedido_id=pedido_id,
+        sujeito_jwt=sujeito_jwt,
+    )
     return PedidoVerificacao(
         verbo=verbo_limpo,
         substrato=substrato,
@@ -477,4 +568,9 @@ def converter_chamada(
         servido=estado.servido,
         com_avisos=estado.com_avisos,
         com_gabarito_movel=estado.com_gabarito_movel,
+        quesito=estado.reguas[0] if estado.reguas else None,
+        alvo=alvos[0],
+        conteudo_ensaio=conteudo_ensaio,
+        orcamento_guarda_ms=estado.orcamento_guarda_ms,
+        contexto=contexto,
     )

@@ -1,8 +1,4 @@
-"""portoes — os dois portões do verbo (`aceita` e `alcanca`) sobre a vista de alcance (card #4454).
-
-O verificador não consulta o ponto de decisão de acesso nem cria escopo próprio:
-o acesso ao ato é o acesso de leitura ao verbo que o integra, já decidido pela porta.
-"""
+"""portoes — conferência de `aceita` e `alcanca` na vista de alcance compilada (card #4941)."""
 from __future__ import annotations
 
 import os
@@ -10,11 +6,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
+from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
 from .tipos import CHAVE_FIGURA_INLINE, CLASSE_PROSA_INLINE, PedidoVerificacao, VistaVerificar
 
-_REGRA_PORTOES = "ato:verificar §Contra que régua e como ocorre o casamento?"
+_REGRA_PORTOES = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
 
 
 def _caminho_vista_padrao() -> Path:
@@ -100,7 +97,7 @@ def carregar_vista_verificar(caminho: Path | None = None) -> VistaVerificar:
             3,
             "dependencia-sem-resposta",
             onde="vista-alcance",
-            recebido=str(arq),
+            recebido=sanitizar_recebido(arq),
             regra=_REGRA_PORTOES,
             cura=f"não foi possível ler a vista de alcance ({exc})",
         ) from exc
@@ -110,7 +107,7 @@ def carregar_vista_verificar(caminho: Path | None = None) -> VistaVerificar:
             3,
             "dependencia-sem-resposta",
             onde="vista-alcance",
-            recebido=str(arq),
+            recebido=sanitizar_recebido(arq),
             regra=_REGRA_PORTOES,
             cura="bloco `verificar` ausente ou mal formado em registro/vista-alcance.yaml",
         )
@@ -125,7 +122,7 @@ def carregar_vista_verificar(caminho: Path | None = None) -> VistaVerificar:
                 3,
                 "dependencia-sem-resposta",
                 onde="vista-alcance",
-                recebido=str(nome_verbo),
+                recebido=sanitizar_recebido(nome_verbo),
                 regra=_REGRA_PORTOES,
                 cura="entrada mal formada no bloco `verificar` de registro/vista-alcance.yaml",
             )
@@ -138,7 +135,7 @@ def carregar_vista_verificar(caminho: Path | None = None) -> VistaVerificar:
                 3,
                 "dependencia-sem-resposta",
                 onde="vista-alcance",
-                recebido=verbo,
+                recebido=sanitizar_recebido(verbo),
                 regra=_REGRA_PORTOES,
                 cura="campo `alcanca` deve ser lista no bloco `verificar`",
             )
@@ -181,15 +178,16 @@ def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
             2,
             "ato-nao-aceito",
             onde="verbo",
-            recebido=pedido.verbo,
+            recebido=sanitizar_recebido(pedido.verbo),
             regra=_REGRA_PORTOES,
             cura=f"o verbo '{pedido.verbo}' não declara ligação aceita para ato:verificar",
             proximo="casa verificar <alvo> --regua <regua>",
         )
 
     alcance = vista.alcance_por_verbo.get(pedido.verbo, frozenset())
+    alvos_checar = pedido.alvos or ((pedido.alvo,) if pedido.alvo else ())
     classes: list[str] = []
-    for alvo in pedido.alvos:
+    for alvo in alvos_checar:
         classe = classe_da_chave(alvo)
         if (
             "*" not in alcance
@@ -198,6 +196,7 @@ def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
                 pedido.verbo == "casa"
                 and (classe == CLASSE_PROSA_INLINE or alvo == CHAVE_FIGURA_INLINE)
             )
+            and not (pedido.substrato and alvo == f"{pedido.substrato}:*")
         ):
             dono = _localizar_verbo_dono(classe, pedido.verbo, vista)
             if dono:
@@ -213,7 +212,7 @@ def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
                 1,
                 "classe-fora-do-verbo",
                 onde="alvo",
-                recebido=alvo,
+                recebido=sanitizar_recebido(alvo),
                 regra=_REGRA_PORTOES,
                 cura=cura,
                 proximo=proximo,
@@ -226,7 +225,7 @@ def conferir_portoes(pedido: PedidoVerificacao, vista: VistaVerificar) -> str:
             2,
             "regua-incompativel",
             onde="alvo",
-            recebido=", ".join(pedido.alvos),
+            recebido=sanitizar_recebido(", ".join(alvos_checar)),
             regra=_REGRA_PORTOES,
             cura="múltiplos alvos na mesma chamada devem pertencer à mesma classe",
             proximo=f"{pedido.verbo} verificar <alvo> --regua <regua>",

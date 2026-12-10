@@ -1,39 +1,32 @@
-"""contexto — gravador de vereditos no contexto efêmero (Valkey) por sujeito (card #4501).
+"""contexto — módulo de compatibilidade sem gravação no Valkey (desativado no card #4941).
 
-Usado pelo serviço de lint, pelo executor de testes e pela suíte de testes para publicar
-cada veredito assim que ele fecha, sob a chave `veredito:<chave do julgamento>` no
-contexto efêmero de quem chamou, com expiração declarada.
-
-O serviço que julga apenas escreve aqui e nunca lê; o reuso entre execuções pertence
-exclusivamente à esteira.
+Por decisão do dono (parecer insumo #190 v3 e ato:verificar), o verificador é sem estado
+e nunca grava vereditos ou estado transitório no Valkey da sessão (`motor-msg-mem`).
+Mantém apenas utilitários de leitura de ambiente, montagem canônica de chave e um
+gravador inerte para compatibilidade temporária de importadores durante a migração.
 """
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from .tipos import Apontamento, MarcaCatraca
 
-# Expiração do passe no contexto efêmero (4 horas): cobre a execução inteira da esteira,
-# incluindo a promoção da release, sem virar memória permanente.
 EXPIRACAO_CONTEXTO_S: int = 14400
 
 CONTEXTO_GRAVADO = "gravado"
 CONTEXTO_NAO_GRAVADO = "nao-gravado"
 
 _PREFIXO_VEREDITO = "veredito:"
-_TIMEOUT_VALKEY_S = 0.5
-_TIMEOUT_CONEXAO_VALKEY_S = 0.1
 
 
 class ErroContextoVeredito(Exception):
-    """Falha ao gravar o veredito no contexto efêmero (Valkey indisponível ou erro de escrita)."""
+    """Mantido por compatibilidade de importação; o verificador não grava mais no Valkey."""
 
 
 class GravadorContexto(Protocol):
-    """Interface injetável de gravação de veredito no contexto efêmero por sujeito."""
+    """Interface legada mantida apenas para compatibilidade de assinatura."""
 
     def gravar(
         self,
@@ -46,7 +39,7 @@ class GravadorContexto(Protocol):
 
 
 class ClienteValkeyEscrita(Protocol):
-    """Subconjunto mínimo de escrita no Valkey/Redis."""
+    """Subconjunto legado mantido apenas para compatibilidade de assinatura."""
 
     def set(self, name: str, value: str, *, ex: int | None = None) -> Any: ...
 
@@ -54,17 +47,18 @@ class ClienteValkeyEscrita(Protocol):
 def sujeito_atual(env: Mapping[str, str] | None = None) -> str:
     """Resolve o sujeito em curso a partir de PLATAFIRMA_SUJEITO ou PF_SUJEITO."""
     fonte = os.environ if env is None else env
-    for var in ("PLATAFIRMA_SUJEITO", "PF_SUJEITO"):
+    for var in ("PLATAFIRMA_SUJEITO", "PF_SUJEITO", "PF_CADEIRA"):
         val = (fonte.get(var) or "").strip()
         if val:
             return val
     return ""
 
 
-def sessao_atual() -> str:
-    """Resolve o identificador da sessão em curso a partir do ambiente."""
+def sessao_atual(env: Mapping[str, str] | None = None) -> str:
+    """Resolve o identificador opcional de correlação da sessão a partir do ambiente."""
+    fonte = os.environ if env is None else env
     for var in ("PLATAFIRMA_SESSAO_ID", "PF_SESSAO_ID", "PF_SESSAO"):
-        val = os.environ.get(var, "").strip()
+        val = (fonte.get(var) or "").strip()
         if val:
             return val
     return ""
@@ -76,7 +70,7 @@ def montar_chave_julgamento(
     reguas: Sequence[str],
     ambiente: str,
 ) -> str:
-    """Monta a chave inteira do julgamento: alvo@v | serviço@v | réguas@v | host/stack."""
+    """Monta a chave canônica do julgamento: alvo@retrato | serviço@rev | quesito@v | host/stack."""
     alvo_chave, versao_alvo = alvo
     serv_chave, versao_servico = servico
     alvo_ref = f"{alvo_chave}@{versao_alvo}" if versao_alvo else alvo_chave
@@ -86,18 +80,18 @@ def montar_chave_julgamento(
 
 
 def chave_contexto_veredito(chave_julgamento: str) -> str:
-    """Devolve a chave lógica de veredito no contexto efêmero (`veredito:<chave>`)."""
+    """Devolve a chave lógica de veredito (`veredito:<chave>`)."""
     if chave_julgamento.startswith(_PREFIXO_VEREDITO):
         return chave_julgamento
     return f"{_PREFIXO_VEREDITO}{chave_julgamento}"
 
 
-def montar_registro_veredito(  # noqa: PLR0913 -- payload contratual de todos os campos do veredito
+def montar_registro_veredito(  # noqa: PLR0913 -- payload contratual de compatibilidade
     *,
     chave: str,
     alvo: str,
     resultado: str,
-    constatacao: str,
+    constatacao: str | None,
     modo: str,
     apontamentos: Sequence[Apontamento],
     nao_julgados: Sequence[str],
@@ -108,7 +102,7 @@ def montar_registro_veredito(  # noqa: PLR0913 -- payload contratual de todos os
     reutilizavel: bool | None = None,
     motivo_sem_reuso: str = "",
 ) -> dict[str, Any]:
-    """Constrói o valor serializável gravado no contexto efêmero para um veredito."""
+    """Constrói o registro serializável do veredito em memória."""
     registro: dict[str, Any] = {
         "chave": chave,
         "alvo": alvo,
@@ -130,22 +124,8 @@ def montar_registro_veredito(  # noqa: PLR0913 -- payload contratual de todos os
     return registro
 
 
-def _conectar_valkey(host: str, porta: int, timeout_s: float) -> Any:
-    try:
-        import redis
-    except ImportError as exc:
-        raise ErroContextoVeredito(f"cliente redis/valkey ausente: {exc}") from exc
-    return redis.Redis(
-        host=host,
-        port=porta,
-        decode_responses=True,
-        socket_timeout=timeout_s,
-        socket_connect_timeout=min(_TIMEOUT_CONEXAO_VALKEY_S, timeout_s),
-    )
-
-
 class GravadorValkey:
-    """Grava vereditos no Valkey sob o sujeito chamador com expiração declarada."""
+    """Gravador desativado: o verificador não escreve mais no Valkey (card #4941)."""
 
     def __init__(
         self,
@@ -153,17 +133,9 @@ class GravadorValkey:
         cliente: ClienteValkeyEscrita | None = None,
         host: str | None = None,
         porta: int | None = None,
-        timeout_s: float = _TIMEOUT_VALKEY_S,
+        timeout_s: float = 0.5,
     ) -> None:
-        self._cliente = cliente
-        self._host = host or os.environ.get("FILA_REDIS_HOST", "127.0.0.1")
-        self._porta = int(porta or os.environ.get("FILA_REDIS_PORT", "6379"))
-        self._timeout_s = float(timeout_s)
-
-    def _obter_cliente(self) -> Any:
-        if self._cliente is not None:
-            return self._cliente
-        return _conectar_valkey(self._host, self._porta, self._timeout_s)
+        del cliente, host, porta, timeout_s
 
     @staticmethod
     def chave_armazenada(chave: str, sujeito: str) -> str:
@@ -178,12 +150,5 @@ class GravadorValkey:
         sujeito: str,
         expiracao_s: int = EXPIRACAO_CONTEXTO_S,
     ) -> None:
-        chave_norm = self.chave_armazenada(chave, sujeito)
-        payload = json.dumps(dict(valor), ensure_ascii=False, sort_keys=True)
-        try:
-            cli = self._obter_cliente()
-            cli.set(chave_norm, payload, ex=int(expiracao_s))
-        except ErroContextoVeredito:
-            raise
-        except Exception as exc:
-            raise ErroContextoVeredito(f"falha ao gravar '{chave_norm}' no Valkey: {exc}") from exc
+        """No-op intencional: gravação de vereditos no Valkey removida em #4941."""
+        del chave, valor, sujeito, expiracao_s

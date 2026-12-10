@@ -1,4 +1,4 @@
-"""tipos — estruturas imutáveis de fronteira e protocolos do componente verificador (card #4454)."""
+"""tipos — estruturas imutáveis de fronteira e protocolos do componente verificador (card #4941)."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
@@ -6,10 +6,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 VERSAO_CONTRATO = 1
 PRAZO_PADRAO_S = 60.0
+PRAZO_PADRAO_MS = 60_000
 PRAZO_PADRAO_TESTE_S = 300.0
 SERVICO_LINT = "servico:harness:lint"
 SERVICO_OLARIA = "olaria:olaria"
@@ -44,9 +45,24 @@ REGUAS_PADRAO_CARD = (
     REGUA_ESTADO_CARD_COMMIT,
 )
 
-FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite"})
+FormaQuesito = Literal["gabarito", "teste", "bateria", "regra-direta"]
+PlanoVerificacao = Literal["construcao", "producao", "externo"]
+SeveridadeApontamento = Literal["bloqueante", "aviso"]
+ResultadoVeredito = Literal["sim", "nao", "nao-sei"]
+ConstatacaoVeredito = Literal["conforme", "divergente", "inconclusivo"]
+ModoVeredito = Literal["enquadrou", "ponderou"]
+MetodoVeredito = Literal["deterministico", "probabilistico"]
+
+FORMAS_QUESITO = frozenset({"gabarito", "teste", "bateria", "regra-direta"})
+FORMAS_VERIFICACAO = frozenset({"gabarito", "teste", "bateria", "suite", "regra-direta"})
 REGUAS_SUITE_CANONICAS = frozenset({"suite:regressivo", "suite:sincronizacao", "suite:subida"})
-PLANOS_VERIFICACAO = frozenset({"construcao", "producao"})
+PLANOS_VERIFICACAO = frozenset({"construcao", "producao", "externo"})
+SEVERIDADES_APONTAMENTO = frozenset({"bloqueante", "aviso"})
+RESULTADOS_VEREDITO = frozenset({"sim", "nao", "nao-sei"})
+CONSTATACOES_VEREDITO = frozenset({"conforme", "divergente", "inconclusivo"})
+MODOS_VEREDITO = frozenset({"enquadrou", "ponderou"})
+METODOS_VEREDITO = frozenset({"deterministico", "probabilistico"})
+
 CLASSES_PRODUCAO_HOST = frozenset({"agenda", "units", "ambiente", "ingress", "automacao"})
 
 CLASSES_PRODUCAO_COLECAO_OPS = frozenset(
@@ -149,15 +165,33 @@ SLUGS_LINT_DETECTORES_EXTRA = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
+class ContextoVerificacao:
+    """Contexto imutável da chamada no processo do verificador (sem estado externo)."""
+
+    verbo: str
+    sujeito: str
+    sujeito_jwt: bytes | None = None
+    pedido_id: str = ""
+    sessao_id: str | None = None
+    prazo_restante_ms: int = PRAZO_PADRAO_MS
+
+    def __post_init__(self) -> None:
+        if not self.verbo or not self.verbo.strip():
+            raise ValueError("ContextoVerificacao.verbo não pode ser vazio")
+        if self.prazo_restante_ms <= 0:
+            raise ValueError("ContextoVerificacao.prazo_restante_ms deve ser positivo")
+
+
+@dataclass(frozen=True, slots=True)
 class PedidoVerificacao:
     """Pedido imutável convertido na borda a partir de `<verbo> verificar …`."""
 
     verbo: str
-    substrato: str | None
-    alvos: tuple[str, ...]
-    reguas: tuple[str, ...]
+    substrato: str | None = None
+    alvos: tuple[str, ...] = ()
+    reguas: tuple[str, ...] = ()
     como_json: bool = False
-    prazo_s: float = 60.0
+    prazo_s: float = PRAZO_PADRAO_S
     revisao: str | None = None
     sha: str | None = None
     card: str | None = None
@@ -165,11 +199,83 @@ class PedidoVerificacao:
     servido: str | None = None
     com_avisos: bool = False
     com_gabarito_movel: bool = False
+    quesito: str | None = None
+    alvo: str = ""
+    conteudo_ensaio: bytes | None = None
+    orcamento_guarda_ms: int | None = None
+    contexto: ContextoVerificacao | None = None
+
+    def __post_init__(self) -> None:
+        if self.orcamento_guarda_ms is not None and self.orcamento_guarda_ms <= 0:
+            raise ValueError("PedidoVerificacao.orcamento_guarda_ms deve ser positivo")
+        if self.prazo_s <= 0:
+            raise ValueError("PedidoVerificacao.prazo_s deve ser positivo")
+        if self.alvo and not self.alvos:
+            object.__setattr__(self, "alvos", (self.alvo,))
+        elif self.alvos and not self.alvo:
+            object.__setattr__(self, "alvo", self.alvos[0])
+        if self.quesito and not self.reguas:
+            object.__setattr__(self, "reguas", (self.quesito,))
+        elif len(self.reguas) == 1 and self.quesito is None:
+            object.__setattr__(self, "quesito", self.reguas[0])
+
+
+@dataclass(frozen=True, slots=True)
+class QuesitoResolvido:
+    """Quesito resolvido da Olaria no vocabulário canônico (`trata-de`, `apoia-se-em`)."""
+
+    chave: str
+    versao: str
+    forma: FormaQuesito
+    trata_de: tuple[str, ...] = ()
+    contra_o_que: PlanoVerificacao = "construcao"
+    apoia_se_em: str | None = None
+    verifica: tuple[str, ...] = ()
+    marca_catraca: str | None = None
+    itens: tuple[str, ...] = ()
+    taxa_corte: float | None = None
+    margem: float = 0.0
+    amostra_minima: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.chave or not self.chave.strip():
+            raise ValueError("QuesitoResolvido.chave não pode ser vazio")
+        if not self.versao or not self.versao.strip():
+            raise ValueError("QuesitoResolvido.versao não pode ser vazio")
+        if self.forma not in FORMAS_QUESITO:
+            raise ValueError(f"QuesitoResolvido.forma inválida: {self.forma!r}")
+        if self.contra_o_que not in PLANOS_VERIFICACAO:
+            raise ValueError(f"QuesitoResolvido.contra_o_que inválido: {self.contra_o_que!r}")
+        if self.amostra_minima < 1:
+            raise ValueError("QuesitoResolvido.amostra_minima deve ser >= 1")
+        if self.margem < 0:
+            raise ValueError("QuesitoResolvido.margem não pode ser negativa")
+
+
+@dataclass(frozen=True, slots=True)
+class AlvoColhido:
+    """Retrato imutável do alvo colhido no passo 4, entregue ao julgador sem I/O."""
+
+    chave_canonica: str
+    classe: str
+    plano: PlanoVerificacao
+    retrato_colhido: str
+    dados: object = None
+
+    def __post_init__(self) -> None:
+        if not self.chave_canonica or not self.chave_canonica.strip():
+            raise ValueError("AlvoColhido.chave_canonica não pode ser vazio")
+        if not self.classe or not self.classe.strip():
+            raise ValueError("AlvoColhido.classe não pode ser vazio")
+        if self.plano not in PLANOS_VERIFICACAO:
+            raise ValueError(f"AlvoColhido.plano inválido: {self.plano!r}")
+        if not self.retrato_colhido or not self.retrato_colhido.strip():
+            raise ValueError("AlvoColhido.retrato_colhido não pode ser vazio")
 
 
 @dataclass(frozen=True, slots=True)
 class AlvoVerificado:
-    """Alvo resolvido no plano `construcao` pronto para o serviço que julga."""
+    """Alvo resolvido no plano `construcao` pronto para o serviço que julga (legado em transição)."""
 
     chave: str
     classe: str
@@ -198,6 +304,35 @@ class ReguaFicha:
     itens: tuple[str, ...] = ()
     verifica: str | None = None
 
+    @property
+    def trata_de(self) -> tuple[str, ...]:
+        return self.sobre
+
+    @property
+    def apoia_se_em(self) -> str | None:
+        return self.garantido_por
+
+    def como_quesito_resolvido(self) -> QuesitoResolvido:
+        forma_norm: FormaQuesito = (
+            self.forma if self.forma in FORMAS_QUESITO else "gabarito"  # type: ignore[assignment]
+        )
+        plano_norm: PlanoVerificacao = (
+            self.contra_o_que
+            if self.contra_o_que in PLANOS_VERIFICACAO
+            else "construcao"  # type: ignore[assignment]
+        )
+        verifica_tup = (self.verifica,) if self.verifica else ()
+        return QuesitoResolvido(
+            chave=self.chave,
+            versao=self.versao or "1",
+            forma=forma_norm,
+            trata_de=self.sobre,
+            contra_o_que=plano_norm,
+            apoia_se_em=self.garantido_por,
+            verifica=verifica_tup,
+            itens=self.itens,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ReguaCasada:
@@ -218,21 +353,38 @@ class Apontamento:
     """Achado estruturado emitido por um serviço que julga."""
 
     item: str
-    alvo: str
     lugar: str
     exigencia: str
-    severidade: str
+    severidade: SeveridadeApontamento
     cura: str
+    alvo: str = ""
+
+    def __post_init__(self) -> None:
+        if self.severidade not in SEVERIDADES_APONTAMENTO:
+            raise ValueError(f"Apontamento.severidade inválida: {self.severidade!r}")
 
     def como_dict(self) -> dict[str, str]:
-        return {
+        dados = {
             "item": self.item,
-            "alvo": self.alvo,
             "lugar": self.lugar,
             "exigencia": self.exigencia,
             "severidade": self.severidade,
             "cura": self.cura,
         }
+        if self.alvo:
+            dados["alvo"] = self.alvo
+        return dados
+
+
+@dataclass(frozen=True, slots=True)
+class NaoJulgado:
+    """Item fora do alcance determinístico devolvido para persona ou juiz por modelo."""
+
+    item: str
+    motivo: str = "fora do alcance do julgador deterministico"
+
+    def como_dict(self) -> dict[str, str]:
+        return {"item": self.item, "motivo": self.motivo}
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,12 +402,42 @@ class MarcaCatraca:
 
 
 @dataclass(frozen=True, slots=True)
+class ResultadoJulgamento:
+    """Saída pura devolvida por um julgador (`JulgadorProtocol`) antes do passo 6 (Fecho)."""
+
+    servico: str
+    versao_servico: str
+    apontamentos: tuple[Apontamento, ...] = ()
+    nao_julgados: tuple[NaoJulgado, ...] = ()
+    abstencoes_bloqueantes: tuple[str, ...] = ()
+    casos_total: int = 0
+    casos_passaram: int = 0
+    casos_falharam: int = 0
+    casos_quarentena: int = 0
+    regra_permitiu: bool | None = None
+    duracao_ms: int | None = None
+    paciencia_esgotada: bool = False
+    causa: str = ""
+    medida: Mapping[str, Any] | None = None
+    marca_catraca: MarcaCatraca | None = None
+    modo: ModoVeredito = "enquadrou"
+    metodo: MetodoVeredito = "deterministico"
+
+
+@runtime_checkable
+class JulgadorProtocol(Protocol):
+    """Protocolo único dos serviços julgadores despachados por `apoia-se-em` (cálculo puro)."""
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento: ...
+
+
+@dataclass(frozen=True, slots=True)
 class VereditoItem:
     """Veredito individual de um alvo ou ficha inspecionada."""
 
     alvo: str
     resultado: str
-    constatacao: str
+    constatacao: str | None
     apontamentos: tuple[Apontamento, ...] = ()
     modo: str = "enquadrou"
     quesito: str = ""
@@ -266,10 +448,17 @@ class VereditoItem:
     nao_julgados: tuple[str, ...] = ()
     marca_catraca: MarcaCatraca | None = None
     contexto: str = ""
-    metodo: str = ""
+    metodo: str = "deterministico"
     reutilizavel: bool | None = None
     motivo_sem_reuso: str = ""
     servido: Mapping[str, Any] | None = None
+    retrato_colhido: str = ""
+
+    def __post_init__(self) -> None:
+        if self.resultado not in RESULTADOS_VEREDITO:
+            raise ValueError(f"VereditoItem.resultado inválido: {self.resultado!r}")
+        if self.constatacao is not None and self.constatacao not in CONSTATACOES_VEREDITO:
+            raise ValueError(f"VereditoItem.constatacao inválida: {self.constatacao!r}")
 
     def como_dict(self) -> dict[str, Any]:
         dados: dict[str, Any] = {
@@ -280,6 +469,8 @@ class VereditoItem:
         }
         if self.chave:
             dados["chave"] = self.chave
+        if self.retrato_colhido:
+            dados["retrato_colhido"] = self.retrato_colhido
         if self.marca_catraca is not None:
             dados["marca_catraca"] = self.marca_catraca.como_dict()
         if self.contexto:
@@ -297,19 +488,44 @@ class VereditoItem:
 
 @dataclass(frozen=True, slots=True)
 class VereditoEmitido:
-    """Objeto contratual devolvido na saída 0 pelo verificador."""
+    """Objeto contratual devolvido na saída 0 pelo verificador (ato:verificar)."""
 
     versao_contrato: int
     resultado: str
-    constatacao: str
+    constatacao: str | None
     modo: str
     quesito: str | tuple[str, ...]
     chave: str
     motor: str
-    itens: tuple[VereditoItem, ...]
-    apontamentos: tuple[Apontamento, ...]
-    nao_julgados: tuple[str, ...] = ()
+    itens: tuple[VereditoItem, ...] = ()
+    apontamentos: tuple[Apontamento, ...] = ()
+    nao_julgados: tuple[str | NaoJulgado, ...] = ()
     marca_catraca: MarcaCatraca | None = None
+    metodo: str = "deterministico"
+    versao_quesito: str = ""
+    servico: str = ""
+    versao_servico: str = ""
+    alvo: str = ""
+    retrato_colhido: str = ""
+    hora: str = ""
+    causa: str = ""
+    medida: Mapping[str, Any] | None = None
+    evento_publicado: bool = False
+    motivo_nao_publicacao: str | None = None
+    pedido_id: str = ""
+    sessao_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.resultado not in RESULTADOS_VEREDITO:
+            raise ValueError(f"VereditoEmitido.resultado inválido: {self.resultado!r}")
+        if self.constatacao is not None and self.constatacao not in CONSTATACOES_VEREDITO:
+            raise ValueError(f"VereditoEmitido.constatacao inválida: {self.constatacao!r}")
+        if self.modo not in MODOS_VEREDITO:
+            raise ValueError(f"VereditoEmitido.modo inválido: {self.modo!r}")
+        if self.metodo not in METODOS_VEREDITO:
+            raise ValueError(f"VereditoEmitido.metodo inválido: {self.metodo!r}")
+        if not self.servico and self.motor:
+            object.__setattr__(self, "servico", self.motor)
 
     def como_dict(self) -> dict[str, Any]:
         quesito_val: Any = (
@@ -321,20 +537,37 @@ class VereditoEmitido:
             "resultado": self.resultado,
             "constatacao": self.constatacao,
             "modo": self.modo,
+            "metodo": self.metodo,
             "quesito": quesito_val,
+            "versao_quesito": self.versao_quesito,
+            "servico": self.servico or self.motor,
+            "versao_servico": self.versao_servico,
+            "alvo": self.alvo or (self.itens[0].alvo if self.itens else ""),
+            "retrato_colhido": self.retrato_colhido,
             "chave": self.chave,
-            "motor": self.motor,
+            "hora": self.hora,
+            "causa": self.causa,
+            "evento_publicado": self.evento_publicado,
+            "motivo_nao_publicacao": self.motivo_nao_publicacao,
+            "pedido_id": self.pedido_id,
+            "sessao_id": self.sessao_id,
+            "motor": self.motor or self.servico,
         }
         if self.marca_catraca is not None:
             veredito_obj["marca_catraca"] = self.marca_catraca.como_dict()
+        if self.medida is not None:
+            veredito_obj["medida"] = dict(self.medida)
+        nao_julgados_list = [
+            nj.como_dict() if isinstance(nj, NaoJulgado) else {"item": str(nj), "motivo": "nao-julgado"}
+            for nj in self.nao_julgados
+        ]
         dados: dict[str, Any] = {
             "versao_contrato": self.versao_contrato,
             "veredito": veredito_obj,
             "itens": [item.como_dict() for item in self.itens],
             "apontamentos": [a.como_dict() for a in self.apontamentos],
+            "nao_julgados": nao_julgados_list,
         }
-        if self.nao_julgados:
-            dados["nao_julgados"] = list(self.nao_julgados)
         return dados
 
 
@@ -397,7 +630,7 @@ class AmbienteVerificacao:
     relogio: Callable[[], date] | None = None
     sujeito: str | None = None
     sessao: str | None = None
-    prazo_s: float = 60.0
+    prazo_s: float = PRAZO_PADRAO_S
     host: str = "casa"
     stack: str = "harness"
     fichario_lint: Any | None = None
@@ -408,6 +641,11 @@ class AmbienteVerificacao:
     adaptador_servido: Any | None = None
     topologia: Sequence[Mapping[str, Any]] | None = None
     fichario_producao: Any | None = None
+    julgadores: Mapping[str, JulgadorProtocol] | None = None
+    publicador_fila: Callable[[Mapping[str, Any], float], None] | None = None
+    cliente_leitor: Any | None = None
+    sondas_host: Any | None = None
+    coletor_externo: Callable[[str, int], tuple[str, object]] | None = None
 
     @property
     def ambiente_chave(self) -> str:

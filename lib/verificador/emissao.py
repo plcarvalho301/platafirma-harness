@@ -1,0 +1,407 @@
+"""emissao — passo 6 (quatro regras de fecho) e passo 7 (chave única e evento degradável na fila).
+
+Estado transitório exclusivo na memória do processo: nunca grava no Valkey da sessão
+(`motor-msg-mem`) e nunca transforma falha na fila após o fecho em saída 3.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from cliente_io.recusa import Recusa
+
+from .tipos import (
+    VERSAO_CONTRATO,
+    AlvoColhido,
+    AmbienteVerificacao,
+    ContextoVerificacao,
+    QuesitoResolvido,
+    ResultadoJulgamento,
+    VereditoEmitido,
+    VereditoItem,
+)
+
+_REGRA_EMISSAO = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
+_REGRA_FECHO = "ato:verificar §Quais são os nove tipos de quesito e as quatro regras de fecho?"
+_TIMEOUT_FILA_PADRAO_S = 2.0
+_VERSOES_PROIBIDAS = frozenset({"", "desenvolvimento", "dev", "unknown", "desconhecida"})
+
+PublicadorFila = Callable[[Mapping[str, Any], float], None]
+
+
+def _agora_utc_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def resolver_versao_servico_real(versao_informada: str | None = None) -> str:
+    """Resolve a revisão real do serviço servido; devolve vazio se não houver revisão válida."""
+    limpa = (versao_informada or "").strip()
+    if limpa.lower() not in _VERSOES_PROIBIDAS:
+        return limpa
+    for var in ("PF_VERSAO_SERVICO", "PF_RELEASE_SHA", "PLATAFIRMA_RELEASE_SHA"):
+        cand = (os.environ.get(var) or "").strip()
+        if cand and cand.lower() not in _VERSOES_PROIBIDAS:
+            return cand
+    rel_raiz = Path(
+        (os.environ.get("PF_RELEASE_RAIZ") or os.environ.get("PLATAFIRMA_RELEASE_RAIZ") or "/opt/platafirma").strip()
+    )
+    atual = rel_raiz / "platafirma-harness" / "current"
+    try:
+        if atual.exists():
+            nome = atual.resolve().name.strip()
+            if nome and nome.lower() not in _VERSOES_PROIBIDAS and nome != "current":
+                return nome
+    except OSError:
+        pass
+    raiz_repo = Path(__file__).resolve().parents[2]
+    if (raiz_repo / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(raiz_repo), "rev-parse", "--short=12", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            sha = proc.stdout.strip()
+            if proc.returncode == 0 and sha and sha.lower() not in _VERSOES_PROIBIDAS:
+                return sha
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return ""
+
+
+def exigir_versao_servico(versao_servico: str, *, servico: str) -> str:
+    """Exige revisão real do serviço julgador; versão vazia ou placeholder sai 2."""
+    limpa = (versao_servico or "").strip()
+    if limpa.lower() in _VERSOES_PROIBIDAS:
+        raise Recusa(
+            2,
+            "versao-servico-ausente",
+            onde="versao_servico",
+            recebido=f"{servico}@{limpa or '(vazia)'}",
+            regra=_REGRA_EMISSAO,
+            cura=f"o serviço julgador '{servico}' não declarou revisão real servida; versão vazia ou 'desenvolvimento' é recusada",
+            proximo="ops listar arvore-da-release release",
+        )
+    return limpa
+
+
+def montar_chave_canonica(
+    *,
+    alvo: str,
+    retrato_colhido: str,
+    servico: str,
+    versao_servico: str,
+    quesito: str,
+    versao_quesito: str,
+    ambiente: str,
+) -> str:
+    """Monta a chave canônica única do veredito com linhagem do retrato colhido."""
+    versao_ok = exigir_versao_servico(versao_servico, servico=servico)
+    alvo_ref = f"{alvo}@{retrato_colhido}" if retrato_colhido else alvo
+    serv_ref = f"{servico}@{versao_ok}"
+    quesito_ref = f"{quesito}@{versao_quesito}" if versao_quesito else quesito
+    return f"{alvo_ref}|{serv_ref}|{quesito_ref}|{ambiente}"
+
+
+def _checar_limites_execucao(
+    resultado_julg: ResultadoJulgamento,
+    orcamento_guarda_ms: int | None,
+) -> tuple[str, str | None, str] | None:
+    if (
+        orcamento_guarda_ms is not None
+        and resultado_julg.duracao_ms is not None
+        and resultado_julg.duracao_ms > orcamento_guarda_ms
+    ):
+        return (
+            "nao",
+            "divergente",
+            f"orcamento da guarda excedido ({resultado_julg.duracao_ms} ms > {orcamento_guarda_ms} ms)",
+        )
+    if resultado_julg.paciencia_esgotada:
+        return (
+            "nao-sei",
+            "inconclusivo",
+            resultado_julg.causa or "paciencia do julgador esgotada",
+        )
+    return None
+
+
+def fechar_gabarito(
+    resultado_julg: ResultadoJulgamento,
+    *,
+    orcamento_guarda_ms: int | None = None,
+) -> tuple[str, str, str]:
+    """Regra de fecho de gabarito: bloqueante divergente > abstenção bloqueante > conforme."""
+    limite = _checar_limites_execucao(resultado_julg, orcamento_guarda_ms)
+    if limite is not None:
+        return limite[0], limite[1] or "inconclusivo", limite[2]
+    bloqueantes = [a for a in resultado_julg.apontamentos if a.severidade == "bloqueante"]
+    if bloqueantes:
+        return (
+            "nao",
+            "divergente",
+            resultado_julg.causa or f"{len(bloqueantes)} apontamento(s) bloqueante(s)",
+        )
+    if resultado_julg.abstencoes_bloqueantes:
+        return (
+            "nao-sei",
+            "inconclusivo",
+            resultado_julg.causa or f"abstencao em item bloqueante: {', '.join(resultado_julg.abstencoes_bloqueantes)}",
+        )
+    return "sim", "conforme", resultado_julg.causa or "todos os itens bloqueantes atendidos"
+
+
+def fechar_teste(
+    resultado_julg: ResultadoJulgamento,
+    *,
+    orcamento_guarda_ms: int | None = None,
+) -> tuple[str, str, str]:
+    """Regra de fecho de teste: tudo ou nada, ignorando casos em quarentena válida."""
+    limite = _checar_limites_execucao(resultado_julg, orcamento_guarda_ms)
+    if limite is not None:
+        return limite[0], limite[1] or "inconclusivo", limite[2]
+    if resultado_julg.casos_falharam > 0:
+        return (
+            "nao",
+            "divergente",
+            resultado_julg.causa or f"{resultado_julg.casos_falharam} caso(s) de teste falharam",
+        )
+    ativos = resultado_julg.casos_passaram + resultado_julg.casos_falharam
+    if ativos <= 0:
+        return (
+            "nao-sei",
+            "inconclusivo",
+            resultado_julg.causa or "nenhum caso de teste ativo julgou o alvo",
+        )
+    return "sim", "conforme", resultado_julg.causa or f"{resultado_julg.casos_passaram} caso(s) de teste passaram"
+
+
+def fechar_bateria(
+    quesito: QuesitoResolvido,
+    resultado_julg: ResultadoJulgamento,
+    *,
+    orcamento_guarda_ms: int | None = None,
+) -> tuple[str, str, str]:
+    """Regra de fecho de bateria: taxa medida vs taxa de corte, margem e amostra mínima."""
+    limite = _checar_limites_execucao(resultado_julg, orcamento_guarda_ms)
+    if limite is not None:
+        return limite[0], limite[1] or "inconclusivo", limite[2]
+    amostra = resultado_julg.casos_passaram + resultado_julg.casos_falharam
+    if amostra < quesito.amostra_minima:
+        return (
+            "nao-sei",
+            "inconclusivo",
+            resultado_julg.causa or f"amostra abaixo da minima ({amostra} < {quesito.amostra_minima})",
+        )
+    if quesito.taxa_corte is None:
+        return "nao-sei", "inconclusivo", resultado_julg.causa or "bateria sem taxa de corte declarada"
+    taxa = resultado_julg.casos_passaram / amostra
+    if quesito.margem > 0 and abs(taxa - quesito.taxa_corte) < quesito.margem:
+        return (
+            "nao-sei",
+            "inconclusivo",
+            resultado_julg.causa or f"taxa {taxa:.4f} dentro da margem de {quesito.taxa_corte:.4f}",
+        )
+    if taxa >= quesito.taxa_corte:
+        return "sim", "conforme", resultado_julg.causa or f"taxa {taxa:.4f} >= corte {quesito.taxa_corte:.4f}"
+    return "nao", "divergente", resultado_julg.causa or f"taxa {taxa:.4f} < corte {quesito.taxa_corte:.4f}"
+
+
+def fechar_regra_direta(
+    resultado_julg: ResultadoJulgamento,
+    *,
+    orcamento_guarda_ms: int | None = None,
+) -> tuple[str, None, str]:
+    """Regra de fecho direta (quesito que não é verificação): sim ou nao, constatacao=None."""
+    if (
+        orcamento_guarda_ms is not None
+        and resultado_julg.duracao_ms is not None
+        and resultado_julg.duracao_ms > orcamento_guarda_ms
+    ):
+        return "nao", None, "orcamento da guarda excedido"
+    if resultado_julg.regra_permitiu is True:
+        return "sim", None, resultado_julg.causa or "regra direta permitiu"
+    return "nao", None, resultado_julg.causa or "sem regra direta que permita"
+
+
+def fechar_veredito(
+    quesito: QuesitoResolvido,
+    resultado_julg: ResultadoJulgamento,
+    *,
+    orcamento_guarda_ms: int | None = None,
+) -> tuple[str, str | None, str]:
+    """Despacha o passo 6 para uma das quatro regras fechadas de `ato:verificar`."""
+    if quesito.forma == "gabarito":
+        return fechar_gabarito(resultado_julg, orcamento_guarda_ms=orcamento_guarda_ms)
+    if quesito.forma == "teste":
+        return fechar_teste(resultado_julg, orcamento_guarda_ms=orcamento_guarda_ms)
+    if quesito.forma == "bateria":
+        return fechar_bateria(quesito, resultado_julg, orcamento_guarda_ms=orcamento_guarda_ms)
+    if quesito.forma == "regra-direta":
+        return fechar_regra_direta(resultado_julg, orcamento_guarda_ms=orcamento_guarda_ms)
+    raise Recusa(
+        2,
+        "regua-incompativel",
+        onde="forma",
+        recebido=quesito.forma,
+        regra=_REGRA_FECHO,
+        cura="forma de quesito fora das quatro regras fechadas (gabarito, teste, bateria, regra-direta)",
+    )
+
+
+def _binario_fila() -> str | None:
+    env_bin = (os.environ.get("PF_FILA_BIN") or "").strip()
+    if env_bin:
+        return env_bin
+    local = Path(__file__).resolve().parents[2] / "bin" / "fila"
+    if local.is_file():
+        return str(local)
+    return None
+
+
+def _publicar_via_cli_fila(evento: Mapping[str, Any], timeout_s: float) -> None:
+    bin_fila = _binario_fila()
+    if not bin_fila:
+        raise RuntimeError("binario verbo:fila nao encontrado")
+    corpo = json.dumps(dict(evento), ensure_ascii=False, separators=(",", ":"))
+    proc = subprocess.run(
+        [bin_fila, "criar", "evento", "--tipo", "veredito", "--stdin"],
+        input=corpo,
+        capture_output=True,
+        text=True,
+        timeout=max(0.2, float(timeout_s)),
+        check=False,
+    )
+    if proc.returncode != 0:
+        detalhe = ((proc.stderr or proc.stdout).strip().splitlines() or [f"exit {proc.returncode}"])[0]
+        raise RuntimeError(f"fila recusou publicacao ({detalhe})")
+
+
+def publicar_evento_veredito(
+    evento: Mapping[str, Any],
+    *,
+    publicador: PublicadorFila | None = None,
+    timeout_s: float = _TIMEOUT_FILA_PADRAO_S,
+) -> tuple[bool, str | None]:
+    """Tenta publicar o evento do veredito na fila sem nunca derrubar a verificação."""
+    desligado = (os.environ.get("PF_VERIFICADOR_SEM_FILA") or "").strip().lower() in {"1", "true", "sim"}
+    if desligado and publicador is None:
+        return False, "publicacao na fila desabilitada por ambiente"
+    fn = publicador if publicador is not None else _publicar_via_cli_fila
+    try:
+        fn(evento, timeout_s)
+        return True, None
+    except subprocess.TimeoutExpired:
+        return False, f"tempo esgotado ao publicar evento na fila ({timeout_s:.1f}s)"
+    except Exception as exc:  # noqa: BLE001 — degradacao explicita exigida pelo contrato (ato:verificar)
+        msg = " ".join(str(exc).splitlines()).strip() or type(exc).__name__
+        return False, msg[:200]
+
+
+def emitir_veredito(
+    quesito: QuesitoResolvido,
+    alvo: AlvoColhido,
+    resultado_julg: ResultadoJulgamento,
+    contexto: ContextoVerificacao,
+    *,
+    ambiente: AmbienteVerificacao | None = None,
+    orcamento_guarda_ms: int | None = None,
+    publicador_fila: PublicadorFila | None = None,
+    timeout_fila_s: float = _TIMEOUT_FILA_PADRAO_S,
+) -> VereditoEmitido:
+    """Executa passo 6 (fecho) e passo 7 (chave única + evento degradável na fila)."""
+    amb = ambiente or AmbienteVerificacao()
+    resultado, constatacao, causa = fechar_veredito(
+        quesito,
+        resultado_julg,
+        orcamento_guarda_ms=orcamento_guarda_ms,
+    )
+    servico = resultado_julg.servico or quesito.apoia_se_em or ""
+    versao_servico = exigir_versao_servico(resultado_julg.versao_servico, servico=servico)
+    chave = montar_chave_canonica(
+        alvo=alvo.chave_canonica,
+        retrato_colhido=alvo.retrato_colhido,
+        servico=servico,
+        versao_servico=versao_servico,
+        quesito=quesito.chave,
+        versao_quesito=quesito.versao,
+        ambiente=amb.ambiente_chave,
+    )
+    hora = _agora_utc_iso()
+    pedido_id = contexto.pedido_id or uuid.uuid4().hex
+    evento_payload = {
+        "tipo": "veredito",
+        "chave": chave,
+        "pedido_id": pedido_id,
+        "sessao_id": contexto.sessao_id,
+        "verbo": contexto.verbo,
+        "sujeito": contexto.sujeito,
+        "alvo": alvo.chave_canonica,
+        "retrato_colhido": alvo.retrato_colhido,
+        "quesito": quesito.chave,
+        "versao_quesito": quesito.versao,
+        "servico": servico,
+        "versao_servico": versao_servico,
+        "resultado": resultado,
+        "constatacao": constatacao,
+        "modo": resultado_julg.modo,
+        "metodo": resultado_julg.metodo,
+        "hora": hora,
+        "causa": causa,
+    }
+    pub_fn = publicador_fila if publicador_fila is not None else amb.publicador_fila
+    evento_publicado, motivo_nao_pub = publicar_evento_veredito(
+        evento_payload,
+        publicador=pub_fn,
+        timeout_s=timeout_fila_s,
+    )
+    item = VereditoItem(
+        alvo=alvo.chave_canonica,
+        resultado=resultado,
+        constatacao=constatacao,
+        apontamentos=resultado_julg.apontamentos,
+        modo=resultado_julg.modo,
+        quesito=quesito.chave,
+        chave=chave,
+        motor=servico,
+        versao_servico=versao_servico,
+        versao_regua=quesito.versao,
+        nao_julgados=tuple(nj.item for nj in resultado_julg.nao_julgados),
+        marca_catraca=resultado_julg.marca_catraca,
+        metodo=resultado_julg.metodo,
+        retrato_colhido=alvo.retrato_colhido,
+    )
+    return VereditoEmitido(
+        versao_contrato=VERSAO_CONTRATO,
+        resultado=resultado,
+        constatacao=constatacao,
+        modo=resultado_julg.modo,
+        quesito=quesito.chave,
+        chave=chave,
+        motor=servico,
+        itens=(item,),
+        apontamentos=resultado_julg.apontamentos,
+        nao_julgados=resultado_julg.nao_julgados,
+        marca_catraca=resultado_julg.marca_catraca,
+        metodo=resultado_julg.metodo,
+        versao_quesito=quesito.versao,
+        servico=servico,
+        versao_servico=versao_servico,
+        alvo=alvo.chave_canonica,
+        retrato_colhido=alvo.retrato_colhido,
+        hora=hora,
+        causa=causa,
+        medida=resultado_julg.medida,
+        evento_publicado=evento_publicado,
+        motivo_nao_publicacao=motivo_nao_pub,
+        pedido_id=pedido_id,
+        sessao_id=contexto.sessao_id,
+    )

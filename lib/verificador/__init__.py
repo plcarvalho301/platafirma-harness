@@ -1,7 +1,8 @@
-"""verificador — concretização do ato `verificar` na camada comum de verbos (card #4454).
+"""verificador — concretização única do ato `verificar` em sete passos (card #4941).
 
-Encadeia borda → portões → casamento → conteúdos → executor → agregador.
-Sem cache, sem gravação de veredito em evento/trilha/banco e sem consulta própria ao PDP.
+Encadeia: 1. borda → 2. quesito → 3. portões e casamento → 4. colher → 5. julgar
+(despacho declarativo por `apoia-se-em`) → 6. fecho → 7. emissão (chave única + evento
+degradável na fila, sem cache e sem gravação no Valkey da sessão).
 """
 from __future__ import annotations
 
@@ -13,11 +14,14 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from collections.abc import Sequence
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
+from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 from cliente_io.retrato import Retrato
 
@@ -31,6 +35,7 @@ from .agregador import (
 )
 from .borda import converter_chamada
 from .casamento import (
+    RegistroJulgadores,
     casar_regua,
     casar_regua_construcao_offline,
     casar_regua_producao_offline,
@@ -38,6 +43,7 @@ from .casamento import (
     reguas_tem_fallback_construcao,
     reguas_tem_fallback_prosa,
     reguas_tem_fallback_tarefas,
+    resolver_quesito,
 )
 from .conteudos import (
     FicharioBanco,
@@ -45,6 +51,13 @@ from .conteudos import (
     extrair_arvore_limpa,
     leitor_arvore_release,
     traduzir_recusa_retrato,
+)
+from .emissao import (
+    emitir_veredito,
+    fechar_veredito,
+    montar_chave_canonica,
+    publicar_evento_veredito,
+    resolver_versao_servico_real,
 )
 from .executores import (
     executar_gabarito,
@@ -72,15 +85,21 @@ from .tipos import (
     SERVICO_OLARIA,
     SERVICO_VISUAL,
     VERSAO_CONTRATO,
+    AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
+    ContextoVerificacao,
     DelegadorSuite,
     ErroVerificacaoParcial,
+    JulgadorProtocol,
     LeitorFichario,
+    NaoJulgado,
     PedidoVerificacao,
+    QuesitoResolvido,
     ReguaCasada,
     ReguaFicha,
+    ResultadoJulgamento,
     VereditoEmitido,
     VereditoItem,
     VistaVerificar,
@@ -88,22 +107,36 @@ from .tipos import (
 
 __all__ = [
     "VERSAO_CONTRATO",
+    "AlvoColhido",
     "AlvoVerificado",
     "AmbienteVerificacao",
     "Apontamento",
+    "ContextoVerificacao",
     "DelegadorSuite",
+    "JulgadorProtocol",
     "LeitorFichario",
+    "NaoJulgado",
     "PedidoVerificacao",
+    "QuesitoResolvido",
+    "RegistroJulgadores",
     "ReguaCasada",
     "ReguaFicha",
+    "ResultadoJulgamento",
     "VereditoEmitido",
     "VereditoItem",
     "VistaVerificar",
+    "emitir_veredito",
     "executar",
+    "fechar_veredito",
+    "montar_chave_canonica",
+    "publicar_evento_veredito",
+    "resolver_quesito",
+    "resolver_versao_servico_real",
+    "verificar_pedido",
 ]
 
 
-_TETO_RECEBIDO_ERRO = 500
+_TETO_RECEBIDO_ERRO = 200
 
 
 def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO) -> int:
@@ -215,7 +248,7 @@ def _executar_card_commit(
             "dependencia-sem-resposta",
             onde="executor",
             recebido=REGUA_ESTADO_CARD_COMMIT,
-            regra="ato:verificar §Contra que régua e como ocorre o casamento?",
+            regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
             cura="executor de estado de card contra commit indisponível",
         ) from exc
     return executar_card_commit(regua_casada, alvos, amb)
@@ -235,7 +268,7 @@ def _executar_producao_acervo(
             "dependencia-sem-resposta",
             onde="executor",
             recebido=classe_alvo,
-            regra="ato:verificar §Contra que régua e como ocorre o casamento?",
+            regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
             cura="executor de produção do acervo indisponível",
         ) from exc
     return executar_producao_acervo(pedido, classe_alvo, regua_casada, ambiente=amb)
@@ -280,6 +313,7 @@ def _combinar_itens_por_alvo(
             reutilizavel=base.reutilizavel,
             motivo_sem_reuso=base.motivo_sem_reuso,
             servido=base.servido or sec.servido,
+            retrato_colhido=base.retrato_colhido or sec.retrato_colhido,
         )
     return tuple(por_alvo[ch] for ch in ordem)
 
@@ -288,6 +322,8 @@ def _despachar_gabarito_card(
     regua_casada: ReguaCasada,
     alvos: Sequence[AlvoVerificado],
     amb: AmbienteVerificacao,
+    *,
+    pedido_id: str = "",
 ) -> VereditoEmitido:
     reguas_commit = tuple(r for r in regua_casada.reguas if r.chave == REGUA_ESTADO_CARD_COMMIT)
     reguas_lint = tuple(r for r in regua_casada.reguas if r.chave != REGUA_ESTADO_CARD_COMMIT)
@@ -310,7 +346,7 @@ def _despachar_gabarito_card(
         )
         itens_commit = _executar_card_commit(rc_commit, alvos, amb)
     itens = _combinar_itens_por_alvo(itens_lint, itens_commit, ", ".join(regua_casada.chaves))
-    return agregar_vereditos(regua_casada, alvos, itens, amb)
+    return agregar_vereditos(regua_casada, alvos, itens, amb, pedido_id=pedido_id)
 
 
 def _executar_visual(
@@ -326,10 +362,56 @@ def _executar_visual(
             "dependencia-sem-resposta",
             onde="executor",
             recebido=REGUA_CONFERIR_DIAGRAMAS,
-            regra="ato:verificar §Contra que régua e como ocorre o casamento?",
+            regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
             cura="executor visual de conferência de diagramas indisponível",
         ) from exc
     return executar_visual(regua_casada, alvos, amb)
+
+
+def _tentar_julgador_declarativo(
+    pedido: PedidoVerificacao,
+    regua_casada: ReguaCasada,
+    alvos: Sequence[AlvoVerificado],
+    amb: AmbienteVerificacao,
+) -> VereditoEmitido | None:
+    """Passo 5 declarativo via `JulgadorProtocol` quando o serviço está registrado em `amb.julgadores`."""
+    if not amb.julgadores or len(regua_casada.reguas) != 1 or len(alvos) != 1:
+        return None
+    servico = regua_casada.servico
+    julgador = amb.julgadores.get(servico)
+    if julgador is None:
+        return None
+    quesito = regua_casada.reguas[0].como_quesito_resolvido()
+    if quesito.apoia_se_em is None:
+        quesito = replace(quesito, apoia_se_em=servico)
+    alvo_v = alvos[0]
+    retrato = alvo_v.sha or alvo_v.versao or "vigente"
+    alvo_colhido = AlvoColhido(
+        chave_canonica=alvo_v.chave,
+        classe=alvo_v.classe,
+        plano=quesito.contra_o_que,
+        retrato_colhido=retrato,
+        dados=alvo_v,
+    )
+    inicio = time.monotonic()
+    res_julg = julgador.julgar(quesito, alvo_colhido)
+    duracao_ms = int(round((time.monotonic() - inicio) * 1000))
+    if res_julg.duracao_ms is None:
+        res_julg = replace(res_julg, duracao_ms=duracao_ms)
+    ctx = pedido.contexto or ContextoVerificacao(
+        verbo=pedido.verbo,
+        sujeito=amb.sujeito or "anonimo",
+        sessao_id=amb.sessao,
+        prazo_restante_ms=max(1, int(round(pedido.prazo_s * 1000))),
+    )
+    return emitir_veredito(
+        quesito,
+        alvo_colhido,
+        res_julg,
+        ctx,
+        ambiente=amb,
+        orcamento_guarda_ms=pedido.orcamento_guarda_ms,
+    )
 
 
 def _despachar_construcao(
@@ -339,6 +421,10 @@ def _despachar_construcao(
     alvos: Sequence[AlvoVerificado],
     amb: AmbienteVerificacao,
 ) -> VereditoEmitido:
+    declarativo = _tentar_julgador_declarativo(pedido, regua_casada, alvos, amb)
+    if declarativo is not None:
+        return declarativo
+    pedido_id = pedido.contexto.pedido_id if pedido.contexto is not None else ""
     if (
         classe_alvo == "release"
         and regua_casada.chaves == ("gabarito:cobertura",)
@@ -349,43 +435,41 @@ def _despachar_construcao(
         return executar_suite_repositorio(regua_casada, alvos, amb)
     if regua_casada.forma == "gabarito" and regua_casada.servico == SERVICO_OLARIA:
         itens = executar_ontologia(regua_casada, alvos, amb)
-        return agregar_vereditos(regua_casada, alvos, itens, amb)
+        return agregar_vereditos(regua_casada, alvos, itens, amb, pedido_id=pedido_id)
     if regua_casada.forma == "gabarito" and (
         regua_casada.servico == SERVICO_VISUAL
         or (classe_alvo in CLASSES_VISUAL and REGUA_CONFERIR_DIAGRAMAS in regua_casada.chaves)
     ):
         itens = _executar_visual(regua_casada, alvos, amb)
-        return agregar_vereditos(regua_casada, alvos, itens, amb)
+        return agregar_vereditos(regua_casada, alvos, itens, amb, pedido_id=pedido_id)
     if regua_casada.forma == "gabarito" and REGUA_ESTADO_CARD_COMMIT in regua_casada.chaves:
-        return _despachar_gabarito_card(regua_casada, alvos, amb)
+        return _despachar_gabarito_card(regua_casada, alvos, amb, pedido_id=pedido_id)
     if regua_casada.forma == "gabarito":
         itens = executar_gabarito(regua_casada, alvos, amb)
-        return agregar_vereditos(regua_casada, alvos, itens, amb)
+        return agregar_vereditos(regua_casada, alvos, itens, amb, pedido_id=pedido_id)
     if regua_casada.forma == "teste":
         res = executar_teste(regua_casada, alvos, amb)
         return (
             res
             if isinstance(res, VereditoEmitido)
-            else agregar_vereditos(regua_casada, alvos, res, amb)
+            else agregar_vereditos(regua_casada, alvos, res, amb, pedido_id=pedido_id)
         )
     raise Recusa(
         3,
         "dependencia-sem-resposta",
         onde="executor",
-        recebido=regua_casada.forma,
-        regra="ato:verificar §Contra que régua e como ocorre o casamento?",
-        cura=f"forma '{regua_casada.forma}' não possui executor nesta story",
+        recebido=sanitizar_recebido(regua_casada.forma),
+        regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
+        cura=f"forma '{regua_casada.forma}' não possui julgador registrado",
     )
 
 
-def _rodar_fluxo(
-    verbo: str,
-    argv: Sequence[str],
-    amb: AmbienteVerificacao,
-    como_json_ref: list[bool],
-) -> tuple[VereditoEmitido, bool]:
-    pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s)
-    como_json_ref[0] = pedido.como_json
+def verificar_pedido(
+    pedido: PedidoVerificacao,
+    ambiente: AmbienteVerificacao | None = None,
+) -> VereditoEmitido:
+    """Executa os passos 2 a 7 para um `PedidoVerificacao` já validado na borda."""
+    amb = _ambiente_padrao() if ambiente is None else ambiente
     vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
     classe_alvo = conferir_portoes(pedido, vista)
 
@@ -395,9 +479,8 @@ def _rodar_fluxo(
         )
         if regua_casada.contra_o_que == "producao":
             if regua_casada.servico == SERVICO_ACERVO:
-                veredito = _executar_producao_acervo(pedido, classe_alvo, regua_casada, amb)
-                return veredito, pedido.como_json
-            veredito = executar_producao(
+                return _executar_producao_acervo(pedido, classe_alvo, regua_casada, amb)
+            return executar_producao(
                 pedido,
                 classe_alvo,
                 regua_casada,
@@ -405,15 +488,14 @@ def _rodar_fluxo(
                 erro_banco=erro_banco,
                 ambiente=amb,
             )
-            return veredito, pedido.como_json
 
         if fichario is None:
             raise Recusa(
                 3,
                 "dependencia-sem-resposta",
                 onde="fichario",
-                recebido=",".join(pedido.alvos),
-                regra="ato:verificar §Como o veredito se forma?",
+                recebido=sanitizar_recebido(",".join(pedido.alvos)),
+                regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
                 cura="fichário indisponível para o plano construção",
             )
         leitor_arvore = (
@@ -428,8 +510,25 @@ def _rodar_fluxo(
             leitor_arvore=leitor_arvore,
             rastreador=amb.rastreador,
         )
-        veredito = _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
-    return veredito, pedido.como_json
+        return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
+
+
+def _rodar_fluxo(
+    verbo: str,
+    argv: Sequence[str],
+    amb: AmbienteVerificacao,
+    como_json_ref: list[bool],
+) -> tuple[list[VereditoEmitido], bool]:
+    pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s)
+    como_json_ref[0] = pedido.como_json
+    if len(pedido.alvos) <= 1:
+        return [verificar_pedido(pedido, amb)], pedido.como_json
+    # Laço de múltiplos alvos na camada comum do verbo: um veredito singular por alvo, sem junção.
+    vereditos: list[VereditoEmitido] = []
+    for alvo_unico in pedido.alvos:
+        sub_pedido = replace(pedido, alvos=(alvo_unico,), alvo=alvo_unico)
+        vereditos.append(verificar_pedido(sub_pedido, amb))
+    return vereditos, pedido.como_json
 
 
 _TEMPS_ARVORE: list[Path] = []
@@ -576,8 +675,8 @@ def _resolver_revisao_explicita(
         1,
         "alvo-inexistente",
         onde="revisao",
-        recebido=f"repositorio:{repo} {revisao}",
-        regra="ato:verificar §Como o veredito se forma?",
+        recebido=sanitizar_recebido(f"repositorio:{repo} {revisao}"),
+        regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
         cura=f"a revisão '{revisao}' não foi encontrada na release nem no espelho de '{repo}'",
         proximo=f"ops listar arvore-da-release {repo}",
     )
@@ -605,8 +704,8 @@ def _resolver_arvore_repositorio(
         1,
         "alvo-inexistente",
         onde="alvo",
-        recebido=f"repositorio:{repo}",
-        regra="ato:verificar §Como o veredito se forma?",
+        recebido=sanitizar_recebido(f"repositorio:{repo}"),
+        regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
         cura=f"o repositório '{repo}' não tem árvore servida nem bancada aberta",
         proximo="ops listar arvore-da-release release",
     )
@@ -679,7 +778,7 @@ def executar(
     teto_linha = TETO_SAIDA_BYTES - 1
 
     try:
-        veredito, como_json = _rodar_fluxo(verbo, argv, amb, como_json_ref)
+        vereditos, como_json = _rodar_fluxo(verbo, argv, amb, como_json_ref)
     except ErroVerificacaoParcial as parcial:
         if parcial.itens:
             parcial_txt = (
@@ -697,17 +796,18 @@ def executar(
             5,
             "falha-interna",
             onde="verificador",
-            recebido=f"{type(exc).__name__}: {exc}"[:_TETO_RECEBIDO_ERRO],
+            recebido=sanitizar_recebido(f"{type(exc).__name__}: {exc}")[:_TETO_RECEBIDO_ERRO],
             regra="ato:verificar §Qual é o contrato de retorno e de recusa?",
             cura="erro interno inesperado no verificador; abra incidente",
         )
         return _escrever_recusa_json(recusa_interna, err)
 
-    saida_texto = (
-        formatar_json(veredito, teto_bytes=teto_linha)
-        if como_json
-        else formatar_texto(veredito, teto_bytes=teto_linha)
-    )
-    out.write(saida_texto + "\n")
+    for veredito in vereditos:
+        saida_texto = (
+            formatar_json(veredito, teto_bytes=teto_linha)
+            if como_json
+            else formatar_texto(veredito, teto_bytes=teto_linha)
+        )
+        out.write(saida_texto + "\n")
     out.flush()
     return 0

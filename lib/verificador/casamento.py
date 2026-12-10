@@ -1,9 +1,17 @@
-"""casamento — seleção da régua e prova de compatibilidade estrutural `alvo × régua` (card #4454)."""
+"""casamento — resolução declarativa do quesito na Olaria e registro de julgadores (card #4941).
+
+Lê `trata-de`, `contra-o-que`, `apoia-se-em`, `verifica` e `versao` direto da ficha do
+quesito na Olaria, despachando pelo registro declarativo de serviços julgadores sem exigir
+edição de listas fixas no núcleo para cadastrar uma verificação nova.
+Preserva o roteamento dinâmico de gabaritos de prosa (#4939) e fallbacks mínimos de
+emergência quando `casa-db` está fora do ar durante a migração expandir-e-contrair.
+"""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
 from .tipos import (
@@ -44,190 +52,163 @@ from .tipos import (
     SERVICO_VISUAL,
     SLUGS_LINT_DETECTORES_EXTRA,
     AlvoVerificado,
+    JulgadorProtocol,
     LeitorFichario,
     PedidoVerificacao,
+    QuesitoResolvido,
     ReguaCasada,
     ReguaFicha,
 )
 
-_REGRA_CASAMENTO = "ato:verificar §Contra que régua e como ocorre o casamento?"
+_REGRA_CASAMENTO = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
 _REGRA_UNIDADE = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
 _CHAVE_COBERTURA = "gabarito:cobertura"
 _CLASSES_PROMOCAO_COBERTURA = frozenset({"stack", "servico"})
 _CLASSES_PRODUCAO = CLASSES_PRODUCAO_OPS | CLASSES_PRODUCAO_HOST
+_CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "stack", "tela"})
+_CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura", "tela"})
 
-REGUA_DECLARADO_CANONICA = ReguaFicha(
-    chave=REGUA_DECLARADO,
-    forma="gabarito",
-    sobre=tuple(f"shape:{c}" for c in sorted(_CLASSES_PRODUCAO)),
-    contra_o_que="producao",
-    garantido_por=SERVICO_OPS,
-    versao="1",
+SERVICOS_JULGADORES_CONHECIDOS = frozenset(
+    {
+        SERVICO_LINT,
+        SERVICO_EXECUTOR_TESTES,
+        SERVICO_OPS,
+        SERVICO_SEG,
+        SERVICO_OLARIA,
+        SERVICO_ACERVO,
+        SERVICO_VISUAL,
+    }
 )
 
-REGUA_ALCANCE_CANONICA = ReguaFicha(
-    chave=REGUA_ALCANCE,
-    forma="gabarito",
-    sobre=("shape:alcance",),
-    contra_o_que="producao",
-    garantido_por=SERVICO_SEG,
-    versao="1",
-)
 
-REGUA_PDP_CANONICA = ReguaFicha(
-    chave=REGUA_PDP,
-    forma="gabarito",
-    sobre=("shape:pdp",),
-    contra_o_que="producao",
-    garantido_por=SERVICO_SEG,
-    versao="1",
-)
+class RegistroJulgadores:
+    """Registro declarativo que liga a chave `apoia-se-em` da ficha ao serviço julgador."""
 
-REGUA_SESSAO_ORFA_CANONICA = ReguaFicha(
-    chave=REGUA_SESSAO_ORFA,
-    forma="gabarito",
-    sobre=("shape:sessao-orfa",),
-    contra_o_que="producao",
-    garantido_por=SERVICO_SEG,
-    versao="1",
-)
+    def __init__(self, iniciais: Mapping[str, JulgadorProtocol] | None = None) -> None:
+        self._por_servico: dict[str, JulgadorProtocol] = dict(iniciais or {})
 
-REGUA_DECLARADO_SEG_CANONICA = ReguaFicha(
-    chave=REGUA_DECLARADO,
-    forma="gabarito",
-    sobre=tuple(f"shape:{c}" for c in sorted(CLASSES_PRODUCAO_SEG_DECLARADO)),
-    contra_o_que="producao",
-    garantido_por=SERVICO_SEG,
-    versao="1",
-)
+    def registrar(self, servico: str, julgador: JulgadorProtocol) -> None:
+        chave = servico.strip()
+        if not chave:
+            raise ValueError("chave de serviço julgador não pode ser vazia")
+        self._por_servico[chave] = julgador
 
-_REGUAS_SEG_FALLBACK: dict[str, ReguaFicha] = {
-    REGUA_ALCANCE: REGUA_ALCANCE_CANONICA,
-    REGUA_PDP: REGUA_PDP_CANONICA,
-    REGUA_SESSAO_ORFA: REGUA_SESSAO_ORFA_CANONICA,
-    REGUA_DECLARADO: REGUA_DECLARADO_SEG_CANONICA,
+    def obter(self, servico: str | None) -> JulgadorProtocol | None:
+        if not servico:
+            return None
+        return self._por_servico.get(servico.strip())
+
+    def servicos(self) -> tuple[str, ...]:
+        return tuple(sorted(self._por_servico))
+
+
+def _ficha_offline(
+    chave: str,
+    *,
+    trata_de: tuple[str, ...],
+    contra_o_que: str,
+    apoia_se_em: str,
+    forma: str = "gabarito",
+) -> ReguaFicha:
+    return ReguaFicha(
+        chave=chave,
+        forma=forma,
+        sobre=trata_de,
+        contra_o_que=contra_o_que,
+        garantido_por=apoia_se_em,
+        versao="1",
+    )
+
+
+_FALLBACK_OFFLINE_SEG: dict[str, ReguaFicha] = {
+    REGUA_ALCANCE: _ficha_offline(
+        REGUA_ALCANCE, trata_de=("shape:alcance",), contra_o_que="producao", apoia_se_em=SERVICO_SEG
+    ),
+    REGUA_PDP: _ficha_offline(
+        REGUA_PDP, trata_de=("shape:pdp",), contra_o_que="producao", apoia_se_em=SERVICO_SEG
+    ),
+    REGUA_SESSAO_ORFA: _ficha_offline(
+        REGUA_SESSAO_ORFA, trata_de=("shape:sessao-orfa",), contra_o_que="producao", apoia_se_em=SERVICO_SEG
+    ),
+    REGUA_DECLARADO: _ficha_offline(
+        REGUA_DECLARADO,
+        trata_de=tuple(f"shape:{c}" for c in sorted(CLASSES_PRODUCAO_SEG_DECLARADO)),
+        contra_o_que="producao",
+        apoia_se_em=SERVICO_SEG,
+    ),
 }
 
-REGUA_ONTOLOGIA_CANONICA = ReguaFicha(
-    chave=CHAVE_GABARITO_ONTOLOGIA,
-    forma="gabarito",
-    sobre=tuple(f"shape:{c}" for c in sorted(CLASSES_ONTOLOGIA_CASA)),
-    contra_o_que="construcao",
-    garantido_por=SERVICO_OLARIA,
-    versao="1",
-)
+_FALLBACK_OFFLINE_TAREFAS: dict[str, ReguaFicha] = {
+    REGUA_FORMA_DE_CARD: _ficha_offline(
+        REGUA_FORMA_DE_CARD, trata_de=("shape:card",), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
+    ),
+    REGUA_ANTIPADROES_DISCOVERY: _ficha_offline(
+        REGUA_ANTIPADROES_DISCOVERY, trata_de=("shape:card",), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
+    ),
+    REGUA_ESTADO_CARD_COMMIT: _ficha_offline(
+        REGUA_ESTADO_CARD_COMMIT, trata_de=("shape:card",), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
+    ),
+}
 
-REGUA_FORMA_DE_CARD_CANONICA = ReguaFicha(
-    chave=REGUA_FORMA_DE_CARD,
-    forma="gabarito",
-    sobre=("shape:card",),
-    contra_o_que="construcao",
-    garantido_por=SERVICO_LINT,
-    versao="1",
-)
+_FALLBACK_OFFLINE_ACERVO: dict[str, ReguaFicha] = {
+    REGUA_ACERVO: _ficha_offline(
+        REGUA_ACERVO, trata_de=("shape:acervo",), contra_o_que="producao", apoia_se_em=SERVICO_ACERVO
+    ),
+    REGUA_COPIA: _ficha_offline(
+        REGUA_COPIA, trata_de=("shape:copia",), contra_o_que="producao", apoia_se_em=SERVICO_ACERVO
+    ),
+    REGUA_ANTIPADROES_ACERVO: _ficha_offline(
+        REGUA_ANTIPADROES_ACERVO,
+        trata_de=("shape:acervo", "shape:obra"),
+        contra_o_que="construcao",
+        apoia_se_em=SERVICO_LINT,
+    ),
+}
 
-REGUA_ANTIPADROES_DISCOVERY_CANONICA = ReguaFicha(
-    chave=REGUA_ANTIPADROES_DISCOVERY,
-    forma="gabarito",
-    sobre=("shape:card",),
-    contra_o_que="construcao",
-    garantido_por=SERVICO_LINT,
-    versao="1",
-)
+_FALLBACK_OFFLINE_CASA: dict[str, ReguaFicha] = {
+    CHAVE_GABARITO_ONTOLOGIA: _ficha_offline(
+        CHAVE_GABARITO_ONTOLOGIA,
+        trata_de=tuple(f"shape:{c}" for c in sorted(CLASSES_ONTOLOGIA_CASA)),
+        contra_o_que="construcao",
+        apoia_se_em=SERVICO_OLARIA,
+    ),
+    REGUA_MARCAS_PT_BR: _ficha_offline(
+        REGUA_MARCAS_PT_BR, trata_de=(), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
+    ),
+    REGUA_CONFERIR_DIAGRAMAS: _ficha_offline(
+        REGUA_CONFERIR_DIAGRAMAS,
+        trata_de=("shape:figura", "shape:diagrama", "shape:tela"),
+        contra_o_que="construcao",
+        apoia_se_em=SERVICO_VISUAL,
+    ),
+}
 
-REGUA_ESTADO_CARD_COMMIT_CANONICA = ReguaFicha(
-    chave=REGUA_ESTADO_CARD_COMMIT,
-    forma="gabarito",
-    sobre=("shape:card",),
-    contra_o_que="construcao",
-    garantido_por=SERVICO_LINT,
-    versao="1",
-)
-
-REGUA_ANTIPADROES_ACERVO_CANONICA = ReguaFicha(
-    chave=REGUA_ANTIPADROES_ACERVO,
-    forma="gabarito",
-    sobre=("shape:acervo", "shape:obra"),
-    contra_o_que="construcao",
-    garantido_por=SERVICO_LINT,
-    versao="1",
-)
-
-REGUA_ACERVO_CANONICA = ReguaFicha(
-    chave=REGUA_ACERVO,
-    forma="gabarito",
-    sobre=("shape:acervo",),
+_FALLBACK_OFFLINE_OPS_DECLARADO = _ficha_offline(
+    REGUA_DECLARADO,
+    trata_de=tuple(f"shape:{c}" for c in sorted(_CLASSES_PRODUCAO)),
     contra_o_que="producao",
-    garantido_por=SERVICO_ACERVO,
-    versao="1",
+    apoia_se_em=SERVICO_OPS,
 )
-
-REGUA_COPIA_CANONICA = ReguaFicha(
-    chave=REGUA_COPIA,
-    forma="gabarito",
-    sobre=("shape:copia",),
-    contra_o_que="producao",
-    garantido_por=SERVICO_ACERVO,
-    versao="1",
-)
-
-_REGUAS_TAREFAS_FALLBACK: dict[str, ReguaFicha] = {
-    REGUA_FORMA_DE_CARD: REGUA_FORMA_DE_CARD_CANONICA,
-    REGUA_ANTIPADROES_DISCOVERY: REGUA_ANTIPADROES_DISCOVERY_CANONICA,
-    REGUA_ESTADO_CARD_COMMIT: REGUA_ESTADO_CARD_COMMIT_CANONICA,
-}
-
-_REGUAS_ACERVO_FALLBACK: dict[str, ReguaFicha] = {
-    REGUA_ACERVO: REGUA_ACERVO_CANONICA,
-    REGUA_COPIA: REGUA_COPIA_CANONICA,
-    REGUA_ANTIPADROES_ACERVO: REGUA_ANTIPADROES_ACERVO_CANONICA,
-}
-
-REGUA_MARCAS_PT_BR_CANONICA = ReguaFicha(
-    chave=REGUA_MARCAS_PT_BR,
-    forma="gabarito",
-    sobre=(),
-    contra_o_que="construcao",
-    garantido_por=SERVICO_LINT,
-    versao="1",
-)
-
-REGUA_CONFERIR_DIAGRAMAS_CANONICA = ReguaFicha(
-    chave=REGUA_CONFERIR_DIAGRAMAS,
-    forma="gabarito",
-    sobre=("shape:figura", "shape:diagrama", "shape:tela"),
-    contra_o_que="construcao",
-    garantido_por=SERVICO_VISUAL,
-    versao="1",
-)
-
-_REGUAS_CASA_FALLBACK: dict[str, ReguaFicha] = {
-    CHAVE_GABARITO_ONTOLOGIA: REGUA_ONTOLOGIA_CANONICA,
-    REGUA_MARCAS_PT_BR: REGUA_MARCAS_PT_BR_CANONICA,
-    REGUA_CONFERIR_DIAGRAMAS: REGUA_CONFERIR_DIAGRAMAS_CANONICA,
-}
 
 
 def regua_fallback_lint_extra(chave: str) -> ReguaFicha | None:
-    """Fallback determinístico para os nove detectores estáticos registrados em `servico:harness:lint`."""
+    """Fallback de emergência quando `casa-db` está fora para os detectores estáticos de lint."""
     if not chave.startswith("gabarito:"):
         return None
     slug = chave.removeprefix("gabarito:").strip()
     base = slug.removeprefix("checklist-")
     if base not in SLUGS_LINT_DETECTORES_EXTRA:
         return None
-    return ReguaFicha(
-        chave=chave,
-        forma="gabarito",
-        sobre=("repositorio", "componente"),
+    return _ficha_offline(
+        chave,
+        trata_de=("repositorio", "componente"),
         contra_o_que="construcao",
-        garantido_por=SERVICO_LINT,
-        versao="1",
+        apoia_se_em=SERVICO_LINT,
     )
 
 
 def reguas_tem_fallback_construcao(chaves: Sequence[str]) -> bool:
-    """Informa se todas as réguas explícitas possuem fallback local no plano construção."""
+    """Informa se todas as réguas explícitas possuem fallback offline no plano construção."""
     return bool(chaves) and all(
         c in REGUAS_SUITE_CANONICAS or regua_fallback_lint_extra(c) is not None
         for c in chaves
@@ -235,24 +216,24 @@ def reguas_tem_fallback_construcao(chaves: Sequence[str]) -> bool:
 
 
 def reguas_tem_fallback_tarefas(chaves: Sequence[str]) -> bool:
-    """Informa se a verificação de card possui fallback local quando `casa-db` está fora."""
-    return (not chaves) or all(c in _REGUAS_TAREFAS_FALLBACK for c in chaves)
+    """Informa se a verificação de card possui fallback offline quando `casa-db` está fora."""
+    return (not chaves) or all(c in _FALLBACK_OFFLINE_TAREFAS for c in chaves)
 
 
 def reguas_tem_fallback_acervo_construcao(chaves: Sequence[str], classe_alvo: str) -> bool:
-    """Informa se a verificação estática do acervo possui fallback local quando `casa-db` está fora."""
+    """Informa se a verificação estática do acervo possui fallback offline quando `casa-db` está fora."""
     if not chaves:
         return classe_alvo == "obra"
     return all(c == REGUA_ANTIPADROES_ACERVO for c in chaves)
 
 
 def reguas_tem_fallback_prosa(chaves: Sequence[str]) -> bool:
-    """Informa se a verificação de prosa possui fallback local quando `casa-db` está fora."""
+    """Informa se a verificação de prosa possui fallback offline quando `casa-db` está fora."""
     return (not chaves) or all(c == REGUA_MARCAS_PT_BR for c in chaves)
 
 
 class _FicharioConstrucaoOffline:
-    """Leitor mínimo local usado quando o banco está fora e todas as réguas têm fallback local."""
+    """Leitor mínimo local usado apenas quando `casa-db` está indisponível."""
 
     def ler_regua(self, _chave: str) -> ReguaFicha | None:
         return None
@@ -268,24 +249,13 @@ class _FicharioConstrucaoOffline:
         return any(s.removeprefix("shape:").strip() == alvo for s in sobre)
 
 
-def _adaptar_ficha_seg(ficha: ReguaFicha, classe_alvo: str) -> ReguaFicha:
-    """Garante `garantido_por=SERVICO_SEG` para réguas de produção resolvidas sob `seg`."""
-    if ficha.contra_o_que != "producao" or classe_alvo not in CLASSES_PRODUCAO_SEG:
-        return ficha
-    if ficha.garantido_por == SERVICO_SEG:
-        return ficha
-    if ficha.chave in _REGUAS_SEG_FALLBACK or ficha.garantido_por is None:
-        return ReguaFicha(
-            chave=ficha.chave,
-            forma=ficha.forma,
-            sobre=ficha.sobre,
-            contra_o_que=ficha.contra_o_que,
-            garantido_por=SERVICO_SEG,
-            versao=ficha.versao,
-            itens=ficha.itens,
-            verifica=ficha.verifica,
-        )
-    return ficha
+def _eh_regua_prosa_casa(regua: ReguaFicha) -> bool:
+    """Reconhece gabarito de construção apoiado em `servico:harness:lint` pelo contrato da ficha (#4939)."""
+    return (
+        regua.forma == "gabarito"
+        and regua.contra_o_que == "construcao"
+        and regua.apoia_se_em == SERVICO_LINT
+    )
 
 
 def _adaptar_ficha_verbo(
@@ -295,20 +265,22 @@ def _adaptar_ficha_verbo(
     *,
     eh_seg_prod: bool,
 ) -> ReguaFicha:
-    if eh_seg_prod:
-        return _adaptar_ficha_seg(ficha, classe_alvo)
-    if ficha.chave == REGUA_ANTIPADROES_ACERVO and ficha.garantido_por is None:
+    if eh_seg_prod and ficha.contra_o_que == "producao" and classe_alvo in CLASSES_PRODUCAO_SEG:
+        if ficha.apoia_se_em is None or ficha.chave in _FALLBACK_OFFLINE_SEG:
+            return replace(ficha, garantido_por=SERVICO_SEG)
+        return ficha
+    if ficha.chave == REGUA_ANTIPADROES_ACERVO and ficha.apoia_se_em is None:
         return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_LINT)
     if ficha.chave in (REGUA_ACERVO, REGUA_COPIA) and (
-        ficha.garantido_por != SERVICO_ACERVO or ficha.contra_o_que != "producao"
+        ficha.apoia_se_em != SERVICO_ACERVO or ficha.contra_o_que != "producao"
     ):
         return replace(ficha, contra_o_que="producao", garantido_por=SERVICO_ACERVO)
-    if pedido.verbo == "tarefas" and ficha.chave == REGUA_ESTADO_CARD_COMMIT and ficha.garantido_por is None:
+    if pedido.verbo == "tarefas" and ficha.chave == REGUA_ESTADO_CARD_COMMIT and ficha.apoia_se_em is None:
         return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_LINT)
     if (
         ficha.chave == REGUA_CONFERIR_DIAGRAMAS
         and classe_alvo in CLASSES_VISUAL
-        and (ficha.garantido_por != SERVICO_VISUAL or ficha.contra_o_que != "construcao")
+        and (ficha.apoia_se_em != SERVICO_VISUAL or ficha.contra_o_que != "construcao")
     ):
         return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_VISUAL)
     return ficha
@@ -323,63 +295,61 @@ def _resolver_chaves_regua(
 ) -> list[str]:
     if pedido.reguas:
         return list(pedido.reguas)
-    if eh_seg_prod:
+    if pedido.quesito:
+        return [pedido.quesito]
+    padrao = fichario.regua_padrao(classe_alvo)
+    if padrao:
+        return [padrao]
+    if eh_seg_prod and classe_alvo in REGUAS_PADRAO_SEG:
         return [REGUAS_PADRAO_SEG[classe_alvo]]
     if pedido.verbo == "tarefas" and classe_alvo == "card":
         return list(REGUAS_PADRAO_CARD)
     if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
         return [REGUA_MARCAS_PT_BR]
-    if (
-        pedido.verbo == "casa"
-        and len(pedido.alvos) == 1
-        and pedido.alvos[0] == CHAVE_FIGURA_INLINE
-    ):
+    if pedido.verbo == "casa" and pedido.alvo == CHAVE_FIGURA_INLINE:
         return [REGUA_CONFERIR_DIAGRAMAS]
     if pedido.verbo == "acervo" and classe_alvo in REGUAS_PADRAO_ACERVO:
         return [REGUAS_PADRAO_ACERVO[classe_alvo]]
-    padrao = fichario.regua_padrao(classe_alvo)
-    if not padrao and pedido.verbo == "casa" and classe_alvo in CLASSES_ONTOLOGIA_CASA:
-        padrao = CHAVE_GABARITO_ONTOLOGIA
-    if not padrao and (
-        classe_alvo in CLASSES_PRODUCAO_HOST
-        or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
+    if pedido.verbo == "casa" and classe_alvo in CLASSES_ONTOLOGIA_CASA:
+        return [CHAVE_GABARITO_ONTOLOGIA]
+    if classe_alvo in CLASSES_PRODUCAO_HOST or (
+        pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO
     ):
-        padrao = REGUA_DECLARADO
-    if not padrao:
-        raise Recusa(
-            1,
-            "regua-inexistente",
-            onde="regua",
-            recebido=classe_alvo,
-            regra=_REGRA_CASAMENTO,
-            cura=f"a classe '{classe_alvo}' não declara régua padrão; informe --regua <chave>",
-            proximo=f"{pedido.verbo} verificar {pedido.alvos[0]} --regua gabarito:<slug>",
-        )
-    return [padrao]
+        return [REGUA_DECLARADO]
+    alvo_ref = pedido.alvo or (pedido.alvos[0] if pedido.alvos else "<alvo>")
+    raise Recusa(
+        1,
+        "regua-inexistente",
+        onde="regua",
+        recebido=sanitizar_recebido(classe_alvo),
+        regra=_REGRA_CASAMENTO,
+        cura=f"a classe '{classe_alvo}' não declara quesito padrão; informe --regua <chave>",
+        proximo=f"{pedido.verbo} verificar {alvo_ref} --regua gabarito:<slug>",
+    )
 
 
-def _resolver_fallback_regua(
+def _resolver_fallback_offline(
     chave: str,
     pedido: PedidoVerificacao,
     classe_alvo: str,
     *,
     eh_seg_prod: bool,
 ) -> ReguaFicha | None:
-    if eh_seg_prod and chave in _REGUAS_SEG_FALLBACK:
-        return _REGUAS_SEG_FALLBACK[chave]
-    if pedido.verbo == "tarefas" and classe_alvo == "card" and chave in _REGUAS_TAREFAS_FALLBACK:
-        return _REGUAS_TAREFAS_FALLBACK[chave]
-    if pedido.verbo == "acervo" and chave in _REGUAS_ACERVO_FALLBACK:
-        return _REGUAS_ACERVO_FALLBACK[chave]
-    if pedido.verbo == "casa" and chave in _REGUAS_CASA_FALLBACK:
-        return _REGUAS_CASA_FALLBACK[chave]
+    if eh_seg_prod and chave in _FALLBACK_OFFLINE_SEG:
+        return _FALLBACK_OFFLINE_SEG[chave]
+    if pedido.verbo == "tarefas" and classe_alvo == "card" and chave in _FALLBACK_OFFLINE_TAREFAS:
+        return _FALLBACK_OFFLINE_TAREFAS[chave]
+    if pedido.verbo == "acervo" and chave in _FALLBACK_OFFLINE_ACERVO:
+        return _FALLBACK_OFFLINE_ACERVO[chave]
+    if pedido.verbo == "casa" and chave in _FALLBACK_OFFLINE_CASA:
+        return _FALLBACK_OFFLINE_CASA[chave]
     if chave == REGUA_CONFERIR_DIAGRAMAS and classe_alvo in CLASSES_VISUAL:
-        return REGUA_CONFERIR_DIAGRAMAS_CANONICA
+        return _FALLBACK_OFFLINE_CASA[REGUA_CONFERIR_DIAGRAMAS]
     if chave == REGUA_DECLARADO and (
         classe_alvo in CLASSES_PRODUCAO_HOST
         or (pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO)
     ):
-        return REGUA_DECLARADO_CANONICA
+        return _FALLBACK_OFFLINE_OPS_DECLARADO
     return regua_fallback_lint_extra(chave)
 
 
@@ -395,17 +365,16 @@ def _carregar_reguas(
     for chave in chaves:
         if chave in REGUAS_SUITE_CANONICAS:
             reguas.append(
-                ReguaFicha(
-                    chave=chave,
-                    forma="suite",
-                    sobre=("repositorio",),
+                _ficha_offline(
+                    chave,
+                    trata_de=("repositorio",),
                     contra_o_que="construcao",
-                    garantido_por=MOTOR_SUITE_TESTES,
-                    versao="1",
+                    apoia_se_em=MOTOR_SUITE_TESTES,
+                    forma="suite",
                 )
             )
             continue
-        ficha = fichario.ler_regua(chave) or _resolver_fallback_regua(
+        ficha = fichario.ler_regua(chave) or _resolver_fallback_offline(
             chave, pedido, classe_alvo, eh_seg_prod=eh_seg_prod
         )
         if ficha is None:
@@ -413,109 +382,22 @@ def _carregar_reguas(
                 1,
                 "regua-inexistente",
                 onde="regua",
-                recebido=chave,
+                recebido=sanitizar_recebido(chave),
                 regra=_REGRA_CASAMENTO,
-                cura=f"a régua '{chave}' não existe no fichário",
+                cura=f"o quesito '{chave}' não existe no fichário",
                 proximo="busca consultar --classe gabarito",
             )
         reguas.append(_adaptar_ficha_verbo(ficha, pedido, classe_alvo, eh_seg_prod=eh_seg_prod))
     return reguas
 
 
-def _validar_unidade_e_compatibilidade(
-    pedido: PedidoVerificacao,
-    classe_alvo: str,
-    reguas: list[ReguaFicha],
-    fichario: LeitorFichario,
-) -> tuple[str, str]:
-    formas = {r.forma for r in reguas}
-    if len(formas) > 1:
-        raise Recusa(
-            2,
-            "regua-incompativel",
-            onde="regua",
-            recebido=", ".join(r.chave for r in reguas),
-            regra=_REGRA_UNIDADE,
-            cura="não misture formas distintas (gabarito, teste, bateria) na mesma chamada",
-            proximo=f"{pedido.verbo} verificar {pedido.alvos[0]} --regua {reguas[0].chave}",
-        )
-    forma = next(iter(formas))
-
-    if forma in ("bateria", "suite") and len(reguas) > 1:
-        raise Recusa(
-            2,
-            "regua-incompativel",
-            onde="regua",
-            recebido=", ".join(r.chave for r in reguas),
-            regra=_REGRA_UNIDADE,
-            cura=f"não é permitido repetir réguas de {forma} distintas na mesma chamada",
-            proximo=f"{pedido.verbo} verificar {pedido.alvos[0]} --regua {reguas[0].chave}",
-        )
-
-    planos = {r.contra_o_que for r in reguas}
-    if len(planos) > 1:
-        raise Recusa(
-            2,
-            "regua-incompativel",
-            onde="regua",
-            recebido=", ".join(r.chave for r in reguas),
-            regra=_REGRA_CASAMENTO,
-            cura="todas as réguas da chamada devem operar sobre o mesmo plano (construcao ou producao)",
-            proximo=f"{pedido.verbo} verificar {pedido.alvos[0]} --regua {reguas[0].chave}",
-        )
-    plano = next(iter(planos))
-
-    for regua in reguas:
-        if not _regua_compativel_com_alvo(classe_alvo, regua, fichario, verbo=pedido.verbo):
-            if regua.sobre:
-                cura_incomp = f"a régua '{regua.chave}' se aplica a {', '.join(regua.sobre)}, não a '{classe_alvo}'"
-            else:
-                cura_incomp = (
-                    f"a régua '{regua.chave}' ({regua.forma}, plano {regua.contra_o_que}, "
-                    f"serviço {regua.garantido_por or 'não declarado'}) não é compatível com '{classe_alvo}'"
-                )
-            raise Recusa(
-                2,
-                "regua-incompativel",
-                onde="regua",
-                recebido=f"{classe_alvo} × {regua.chave}",
-                regra=_REGRA_CASAMENTO,
-                cura=cura_incomp,
-                proximo=f"busca ler {regua.chave}",
-            )
-
-    return forma, plano
-
-
-_CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "stack", "tela"})
-_CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura", "tela"})
-
-
-def _eh_regua_prosa_casa(regua: ReguaFicha) -> bool:
-    """Reconhece gabarito de construção apoiado em `servico:harness:lint` pelo contrato da ficha."""
-    return (
-        regua.forma == "gabarito"
-        and regua.contra_o_que == "construcao"
-        and regua.garantido_por == SERVICO_LINT
+def _normalizar_trata_de(trata_de: Sequence[str]) -> tuple[str, ...]:
+    return tuple(
+        s.split(":", 1)[1]
+        if s.startswith(("classe:", "shape:"))
+        else (s.split(":", 1)[0] if ":" in s else s)
+        for s in trata_de
     )
-
-
-def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha, *, verbo: str = "") -> bool:
-    if regua.chave == CHAVE_GABARITO_ONTOLOGIA and classe_alvo in CLASSES_ONTOLOGIA_CASA:
-        return True
-    if regua.chave == REGUA_MARCAS_PT_BR and (classe_alvo in CLASSES_PROSA_ALVO or verbo == "casa"):
-        return True
-    if _eh_regua_prosa_casa(regua) and not regua.sobre and (classe_alvo in CLASSES_PROSA_ALVO or verbo == "casa"):
-        return True
-    if regua.chave == REGUA_CONFERIR_DIAGRAMAS and classe_alvo in CLASSES_VISUAL:
-        return True
-    if regua.chave == REGUA_ANTIPADROES_ACERVO and classe_alvo in ("acervo", "obra"):
-        return True
-    if regua.chave == REGUA_ACERVO and classe_alvo == "acervo":
-        return True
-    if regua.chave == REGUA_COPIA and classe_alvo == "copia":
-        return True
-    return regua.chave in _REGUAS_TAREFAS_FALLBACK and classe_alvo == "card"
 
 
 def _regua_compativel_com_alvo(
@@ -525,25 +407,22 @@ def _regua_compativel_com_alvo(
     *,
     verbo: str = "",
 ) -> bool:
-    if classe_alvo == CLASSE_PROSA_INLINE and (
-        regua.forma != "gabarito"
-        or regua.contra_o_que != "construcao"
-        or (regua.garantido_por is not None and regua.garantido_por != SERVICO_LINT)
-    ):
-        return False
-    if not regua.sobre or _regua_compativel_especial(classe_alvo, regua, verbo=verbo):
+    if classe_alvo == CLASSE_PROSA_INLINE:
+        return (
+            regua.forma == "gabarito"
+            and regua.contra_o_que == "construcao"
+            and (regua.apoia_se_em is None or regua.apoia_se_em == SERVICO_LINT)
+        )
+    if not regua.trata_de:
+        if _eh_regua_prosa_casa(regua) and (classe_alvo in CLASSES_PROSA_ALVO or verbo == "casa"):
+            return True
         return True
-    if fichario.linhagem_compativel(classe_alvo, regua.sobre):
+    if fichario.linhagem_compativel(classe_alvo, regua.trata_de):
         return True
-    classes_sobre = tuple(
-        s.split(":", 1)[1]
-        if s.startswith(("classe:", "shape:"))
-        else (s.split(":", 1)[0] if ":" in s else s)
-        for s in regua.sobre
-    )
-    if classe_alvo in classes_sobre:
+    classes_alvo_ficha = _normalizar_trata_de(regua.trata_de)
+    if classe_alvo in classes_alvo_ficha:
         return True
-    if fichario.linhagem_compativel(classe_alvo, classes_sobre):
+    if fichario.linhagem_compativel(classe_alvo, classes_alvo_ficha):
         return True
     if regua.contra_o_que == "producao":
         if classe_alvo in CLASSES_PRODUCAO_SEG_DECLARADO and regua.chave == REGUA_DECLARADO:
@@ -551,18 +430,86 @@ def _regua_compativel_com_alvo(
         return (
             classe_alvo in _CLASSES_PRODUCAO
             and regua.chave == REGUA_DECLARADO
-            and any(c in _CLASSES_PRODUCAO for c in classes_sobre)
+            and any(c in _CLASSES_PRODUCAO for c in classes_alvo_ficha)
         )
+    if regua.contra_o_que == "externo":
+        return True
     if regua.contra_o_que != "construcao":
         return False
     if classe_alvo == "repositorio":
         permitidas = _CLASSES_EM_REPOSITORIO if regua.forma == "teste" else _CLASSES_GABARITO_EM_REPOSITORIO
-        return any(c in permitidas for c in classes_sobre)
+        return any(c in permitidas for c in classes_alvo_ficha)
     return (
         classe_alvo == "release"
         and regua.chave == _CHAVE_COBERTURA
-        and any(c in _CLASSES_PROMOCAO_COBERTURA for c in classes_sobre)
+        and any(c in _CLASSES_PROMOCAO_COBERTURA for c in classes_alvo_ficha)
     )
+
+
+def _validar_unidade_e_compatibilidade(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    reguas: list[ReguaFicha],
+    fichario: LeitorFichario,
+) -> tuple[str, str]:
+    alvo_ref = pedido.alvo or (pedido.alvos[0] if pedido.alvos else "<alvo>")
+    formas = {r.forma for r in reguas}
+    if len(formas) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="regua",
+            recebido=sanitizar_recebido(", ".join(r.chave for r in reguas)),
+            regra=_REGRA_UNIDADE,
+            cura="não misture formas distintas (gabarito, teste, bateria, regra-direta) na mesma chamada",
+            proximo=f"{pedido.verbo} verificar {alvo_ref} --regua {reguas[0].chave}",
+        )
+    forma = next(iter(formas))
+
+    if forma in ("bateria", "suite") and len(reguas) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="regua",
+            recebido=sanitizar_recebido(", ".join(r.chave for r in reguas)),
+            regra=_REGRA_UNIDADE,
+            cura=f"não é permitido repetir réguas de {forma} distintas na mesma chamada",
+            proximo=f"{pedido.verbo} verificar {alvo_ref} --regua {reguas[0].chave}",
+        )
+
+    planos = {r.contra_o_que for r in reguas}
+    if len(planos) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="regua",
+            recebido=sanitizar_recebido(", ".join(r.chave for r in reguas)),
+            regra=_REGRA_CASAMENTO,
+            cura="todas as réguas da chamada devem operar sobre o mesmo plano (construcao, producao ou externo)",
+            proximo=f"{pedido.verbo} verificar {alvo_ref} --regua {reguas[0].chave}",
+        )
+    plano = next(iter(planos))
+
+    for regua in reguas:
+        if not _regua_compativel_com_alvo(classe_alvo, regua, fichario, verbo=pedido.verbo):
+            if regua.trata_de:
+                cura_incomp = f"o quesito '{regua.chave}' declara trata-de {', '.join(regua.trata_de)}, incompatível com '{classe_alvo}'"
+            else:
+                cura_incomp = (
+                    f"o quesito '{regua.chave}' ({regua.forma}, plano {regua.contra_o_que}, "
+                    f"serviço {regua.apoia_se_em or 'não declarado'}) não é compatível com '{classe_alvo}'"
+                )
+            raise Recusa(
+                2,
+                "regua-incompativel",
+                onde="regua",
+                recebido=sanitizar_recebido(f"{classe_alvo} × {regua.chave}"),
+                regra=_REGRA_CASAMENTO,
+                cura=cura_incomp,
+                proximo=f"busca ler {regua.chave}",
+            )
+
+    return forma, plano
 
 
 def _servico_producao_padrao(classe_alvo: str) -> str:
@@ -582,13 +529,13 @@ def _resolver_servico(
 ) -> str:
     if plano == "producao":
         padrao_serv = _servico_producao_padrao(classe_alvo)
-        servicos_prod = {r.garantido_por or padrao_serv for r in reguas}
+        servicos_prod = {r.apoia_se_em or padrao_serv for r in reguas}
         if len(servicos_prod) > 1:
             raise Recusa(
                 2,
                 "regua-incompativel",
                 onde="regua",
-                recebido=", ".join(sorted(servicos_prod)),
+                recebido=sanitizar_recebido(", ".join(sorted(servicos_prod))),
                 regra=_REGRA_UNIDADE,
                 cura="não é permitido combinar réguas de serviços distintos na mesma chamada",
                 proximo=f"busca ler {reguas[0].chave}",
@@ -596,47 +543,62 @@ def _resolver_servico(
         return next(iter(servicos_prod))
     if forma == "suite":
         return MOTOR_SUITE_TESTES
-    if forma == "bateria":
-        raise Recusa(
-            3,
-            "dependencia-sem-resposta",
-            onde="regua",
-            recebido=reguas[0].chave,
-            regra=_REGRA_CASAMENTO,
-            cura="o executor de bateria ainda não está ligado nesta story",
-        )
     if classe_alvo == "release" and len(reguas) == 1 and reguas[0].chave == _CHAVE_COBERTURA:
         return MOTOR_SUITE_TESTES
-
     if forma == "teste":
-        servicos = {r.garantido_por or SERVICO_EXECUTOR_TESTES for r in reguas}
+        servicos = {r.apoia_se_em or SERVICO_EXECUTOR_TESTES for r in reguas}
+    elif forma == "regra-direta":
+        servicos = {r.apoia_se_em or SERVICO_OLARIA for r in reguas}
     else:
-        sem_servico = [r for r in reguas if not r.garantido_por]
+        sem_servico = [r for r in reguas if not r.apoia_se_em]
         if sem_servico:
             chaves = ", ".join(r.chave for r in sem_servico)
             raise Recusa(
                 5,
                 "sem-motor-deterministico",
                 onde="regua",
-                recebido=chaves,
+                recebido=sanitizar_recebido(chaves),
                 regra=_REGRA_CASAMENTO,
-                cura="gabarito sem garantido-por exige julgamento probabilístico pela persona ou juiz por modelo",
+                cura="quesito sem apoia-se-em determinístico exige julgamento pela persona ou juiz por modelo",
                 proximo=f"busca ler {sem_servico[0].chave}",
             )
-        servicos = {r.garantido_por for r in reguas if r.garantido_por}
+        servicos = {r.apoia_se_em for r in reguas if r.apoia_se_em}
 
     if len(servicos) > 1:
         raise Recusa(
             2,
             "regua-incompativel",
             onde="regua",
-            recebido=", ".join(sorted(servicos)),
+            recebido=sanitizar_recebido(", ".join(sorted(servicos))),
             regra=_REGRA_UNIDADE,
             cura="não é permitido combinar réguas de serviços distintos na mesma chamada",
             proximo=f"busca ler {reguas[0].chave}",
         )
-
     return next(iter(servicos))
+
+
+def resolver_quesito(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    fichario: LeitorFichario,
+) -> QuesitoResolvido:
+    """Passo 2+3 declarativo: resolve um único `QuesitoResolvido` no vocabulário da Olaria."""
+    casada = casar_regua(pedido, classe_alvo, fichario)
+    if len(casada.reguas) != 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="regua",
+            recebido=sanitizar_recebido(", ".join(casada.chaves)),
+            regra=_REGRA_UNIDADE,
+            cura="a chamada singular exige exatamente um quesito resolvido",
+            proximo=f"{pedido.verbo} verificar {pedido.alvo} --regua {casada.chaves[0]}",
+        )
+    ficha = casada.reguas[0]
+    base = ficha.como_quesito_resolvido()
+    if base.apoia_se_em is None and casada.servico:
+        return replace(base, apoia_se_em=casada.servico)
+    return base
 
 
 def _casar_seg_producao_offline(
@@ -646,27 +608,27 @@ def _casar_seg_producao_offline(
     chaves = pedido.reguas or (REGUAS_PADRAO_SEG[classe_alvo],)
     reguas_seg: list[ReguaFicha] = []
     for chave in chaves:
-        ficha = _REGUAS_SEG_FALLBACK.get(chave)
+        ficha = _FALLBACK_OFFLINE_SEG.get(chave)
         if ficha is None:
             raise Recusa(
                 1 if chave.startswith("gabarito:") else 2,
                 "regua-inexistente" if chave.startswith("gabarito:") else "regua-incompativel",
                 onde="regua",
-                recebido=chave,
+                recebido=sanitizar_recebido(chave),
                 regra=_REGRA_CASAMENTO,
-                cura=f"com o banco fora, a régua '{chave}' não possui fallback local de segurança",
-                proximo=f"seg verificar {pedido.alvos[0]} --regua {REGUAS_PADRAO_SEG[classe_alvo]}",
+                cura=f"com o banco fora, o quesito '{chave}' não possui fallback local de segurança",
+                proximo=f"seg verificar {pedido.alvo} --regua {REGUAS_PADRAO_SEG[classe_alvo]}",
             )
-        alvos_ficha = {s.removeprefix("shape:").strip() for s in ficha.sobre}
+        alvos_ficha = {s.removeprefix("shape:").strip() for s in ficha.trata_de}
         if classe_alvo not in alvos_ficha:
             raise Recusa(
                 2,
                 "regua-incompativel",
                 onde="regua",
-                recebido=f"{classe_alvo} × {chave}",
+                recebido=sanitizar_recebido(f"{classe_alvo} × {chave}"),
                 regra=_REGRA_CASAMENTO,
-                cura=f"a régua '{chave}' se aplica a {', '.join(ficha.sobre)}, não a '{classe_alvo}'",
-                proximo=f"seg verificar {pedido.alvos[0]} --regua {REGUAS_PADRAO_SEG[classe_alvo]}",
+                cura=f"o quesito '{chave}' se aplica a {', '.join(ficha.trata_de)}, não a '{classe_alvo}'",
+                proximo=f"seg verificar {pedido.alvo} --regua {REGUAS_PADRAO_SEG[classe_alvo]}",
             )
         reguas_seg.append(ficha)
     return ReguaCasada(
@@ -685,26 +647,26 @@ def _casar_acervo_producao_offline(
     chaves = pedido.reguas or (padrao,)
     reguas_acervo: list[ReguaFicha] = []
     for chave in chaves:
-        ficha = _REGUAS_ACERVO_FALLBACK.get(chave)
+        ficha = _FALLBACK_OFFLINE_ACERVO.get(chave)
         if ficha is None or ficha.contra_o_que != "producao":
             raise Recusa(
                 1 if chave.startswith("gabarito:") else 2,
                 "regua-inexistente" if chave.startswith("gabarito:") else "regua-incompativel",
                 onde="regua",
-                recebido=chave,
+                recebido=sanitizar_recebido(chave),
                 regra=_REGRA_CASAMENTO,
-                cura=f"com o banco fora, a régua '{chave}' não possui fallback local de produção do acervo",
-                proximo=f"acervo verificar {pedido.alvos[0]} --regua {padrao}",
+                cura=f"com o banco fora, o quesito '{chave}' não possui fallback local de produção do acervo",
+                proximo=f"acervo verificar {pedido.alvo} --regua {padrao}",
             )
-        if not _regua_compativel_especial(classe_alvo, ficha):
+        if classe_alvo not in _normalizar_trata_de(ficha.trata_de):
             raise Recusa(
                 2,
                 "regua-incompativel",
                 onde="regua",
-                recebido=f"{classe_alvo} × {chave}",
+                recebido=sanitizar_recebido(f"{classe_alvo} × {chave}"),
                 regra=_REGRA_CASAMENTO,
-                cura=f"a régua '{chave}' não se aplica à classe '{classe_alvo}'",
-                proximo=f"acervo verificar {pedido.alvos[0]} --regua {padrao}",
+                cura=f"o quesito '{chave}' não se aplica à classe '{classe_alvo}'",
+                proximo=f"acervo verificar {pedido.alvo} --regua {padrao}",
             )
         reguas_acervo.append(ficha)
     return ReguaCasada(
@@ -730,10 +692,10 @@ def casar_regua_producao_offline(
             2,
             "regua-incompativel",
             onde="regua",
-            recebido=", ".join(chaves),
+            recebido=sanitizar_recebido(", ".join(chaves)),
             regra=_REGRA_CASAMENTO,
-            cura="com o banco fora, apenas a régua gabarito:declarado possui fallback local de produção",
-            proximo=f"{pedido.verbo} verificar instancia {pedido.alvos[0]} --regua declarado",
+            cura="com o banco fora, apenas gabarito:declarado possui fallback local de produção",
+            proximo=f"{pedido.verbo} verificar instancia {pedido.alvo} --regua declarado",
         )
     if classe_alvo not in _CLASSES_PRODUCAO:
         classes_txt = ", ".join(sorted(_CLASSES_PRODUCAO))
@@ -741,15 +703,15 @@ def casar_regua_producao_offline(
             2,
             "regua-incompativel",
             onde="regua",
-            recebido=f"{classe_alvo} × {REGUA_DECLARADO}",
+            recebido=sanitizar_recebido(f"{classe_alvo} × {REGUA_DECLARADO}"),
             regra=_REGRA_CASAMENTO,
-            cura=f"a régua '{REGUA_DECLARADO}' se aplica às classes de produção ({classes_txt}), não a '{classe_alvo}'",
+            cura=f"o quesito '{REGUA_DECLARADO}' se aplica às classes de produção ({classes_txt}), não a '{classe_alvo}'",
             proximo=f"busca ler {REGUA_DECLARADO}",
         )
     return ReguaCasada(
         forma="gabarito",
         servico=SERVICO_OPS,
-        reguas=(REGUA_DECLARADO_CANONICA,),
+        reguas=(_FALLBACK_OFFLINE_OPS_DECLARADO,),
         contra_o_que="producao",
     )
 

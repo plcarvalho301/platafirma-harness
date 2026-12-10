@@ -1,21 +1,30 @@
-"""agregador — fecho do veredito agregado, chave de veredito e serialização (card #4454).
+"""agregador — fecho de compatibilidade, chave canônica única e serialização (card #4941).
 
-Aplica a regra de fecho entre alvos (`divergente` vence `inconclusivo`, que vence `conforme`),
-mantém itens de `aviso` fora da alteração de resultado e formata a saída em texto ou JSON
-versionado (`versao_contrato = 1`), respeitando o teto de 64 KB (`TETO_SAIDA_BYTES`).
+Elimina o fallback `"desenvolvimento"` e o separador divergente `host:stack`, delegando
+a validação da revisão real do serviço e a publicação degradável na fila a `emissao.py`.
+Mantém o teto de 64 KB (`TETO_SAIDA_BYTES`) para texto e JSON.
 """
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any
 
+from .emissao import (
+    exigir_versao_servico,
+    montar_chave_canonica,
+    publicar_evento_veredito,
+    resolver_versao_servico_real,
+)
 from .tipos import (
     VERSAO_CONTRATO,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
     MarcaCatraca,
+    NaoJulgado,
     ReguaCasada,
     VereditoEmitido,
     VereditoItem,
@@ -69,6 +78,8 @@ def _resumir_item_dict(item: VereditoItem) -> dict[str, Any]:
         dados["apontamentos_total"] = len(item.apontamentos)
     if item.chave:
         dados["chave"] = _recortar_utf8(item.chave, _TETO_CHAVE_RESUMIDA)
+    if item.retrato_colhido:
+        dados["retrato_colhido"] = _recortar_utf8(item.retrato_colhido, _TETO_CHAVE_RESUMIDA)
     if item.marca_catraca is not None:
         dados["marca_catraca"] = item.marca_catraca.como_dict()
     if item.metodo:
@@ -153,7 +164,7 @@ def _formatar_json_no_teto(
         "apontamentos_omitidos": len(veredito.apontamentos),
     }
     if veredito.nao_julgados:
-        base["nao_julgados"] = list(veredito.nao_julgados)
+        base["nao_julgados"] = list(dados.get("nao_julgados") or [])
     _enxugar_esqueleto_json(base, teto_bytes)
     _preencher_itens_no_teto(
         base, veredito.itens, teto_bytes, tem_apontamentos=bool(veredito.apontamentos)
@@ -230,8 +241,8 @@ def montar_chave_veredito(
     regua_ref: str,
     ambiente: AmbienteVerificacao,
 ) -> str:
-    """Identidade canônica do veredito: alvo@v | serviço@sha | régua@v | host:stack."""
-    return f"{alvo_ref}|{servico_ref}|{regua_ref}|{ambiente.host}:{ambiente.stack}"
+    """Identidade canônica do veredito: alvo@retrato | serviço@sha | quesito@v | host/stack."""
+    return f"{alvo_ref}|{servico_ref}|{regua_ref}|{ambiente.ambiente_chave}"
 
 
 def _combinar_constatacoes(itens: Sequence[VereditoItem]) -> tuple[str, str]:
@@ -249,20 +260,47 @@ def agregar_vereditos(
     alvos: Sequence[AlvoVerificado],
     itens: Sequence[VereditoItem],
     ambiente: AmbienteVerificacao,
+    *,
+    pedido_id: str = "",
 ) -> VereditoEmitido:
-    """Agrega vereditos individuais de uma verificação única num `VereditoEmitido`."""
+    """Agrega vereditos individuais de uma verificação num `VereditoEmitido` conforme ato:verificar."""
     resultado, constatacao = _combinar_constatacoes(itens)
     motor = itens[0].motor if itens and itens[0].motor else regua_casada.servico
-    versao_serv = itens[0].versao_servico if itens and itens[0].versao_servico else "desenvolvimento"
-    versao_regua = "+".join(f"{r.chave}@{r.versao}" for r in regua_casada.reguas)
-    alvo_ref = ",".join(f"{a.chave}@{a.versao}" for a in alvos)
-
-    chave_agregada = montar_chave_veredito(
-        alvo_ref,
-        f"{motor}@{versao_serv}",
-        versao_regua,
-        ambiente,
+    versao_informada = itens[0].versao_servico if itens and itens[0].versao_servico else ""
+    versao_serv = exigir_versao_servico(
+        resolver_versao_servico_real(versao_informada),
+        servico=motor,
     )
+    versao_regua = "+".join(f"{r.chave}@{r.versao}" for r in regua_casada.reguas)
+    versao_quesito = regua_casada.reguas[0].versao if regua_casada.reguas else "1"
+    retrato_colhido = (
+        itens[0].retrato_colhido
+        if itens and itens[0].retrato_colhido
+        else (",".join(a.versao for a in alvos if a.versao) or "vigente")
+    )
+    alvo_chave = alvos[0].chave if len(alvos) == 1 else ",".join(a.chave for a in alvos)
+    quesito_chave = (
+        regua_casada.chaves[0] if len(regua_casada.chaves) == 1 else "+".join(regua_casada.chaves)
+    )
+
+    if len(regua_casada.reguas) == 1 and len(alvos) == 1:
+        chave_agregada = montar_chave_canonica(
+            alvo=alvo_chave,
+            retrato_colhido=retrato_colhido,
+            servico=motor,
+            versao_servico=versao_serv,
+            quesito=quesito_chave,
+            versao_quesito=versao_quesito,
+            ambiente=ambiente.ambiente_chave,
+        )
+    else:
+        alvo_ref = ",".join(f"{a.chave}@{a.versao}" for a in alvos)
+        chave_agregada = montar_chave_veredito(
+            alvo_ref,
+            f"{motor}@{versao_serv}",
+            versao_regua,
+            ambiente,
+        )
 
     apontamentos: list[Apontamento] = []
     nao_julgados: list[str] = []
@@ -284,11 +322,40 @@ def agregar_vereditos(
     quesito: str | tuple[str, ...] = (
         regua_casada.chaves[0] if len(regua_casada.chaves) == 1 else regua_casada.chaves
     )
+    hora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    pid = pedido_id or uuid.uuid4().hex
+    modo = itens[0].modo if itens and itens[0].modo in ("enquadrou", "ponderou") else "enquadrou"
+    metodo = (
+        itens[0].metodo
+        if itens and itens[0].metodo in ("deterministico", "probabilistico")
+        else "deterministico"
+    )
+    evento_publicado, motivo_nao_pub = publicar_evento_veredito(
+        {
+            "tipo": "veredito",
+            "chave": chave_agregada,
+            "pedido_id": pid,
+            "sessao_id": ambiente.sessao,
+            "sujeito": ambiente.sujeito or "",
+            "alvo": alvo_chave,
+            "retrato_colhido": retrato_colhido,
+            "quesito": quesito_chave,
+            "versao_quesito": versao_quesito,
+            "servico": motor,
+            "versao_servico": versao_serv,
+            "resultado": resultado,
+            "constatacao": constatacao,
+            "modo": modo,
+            "metodo": metodo,
+            "hora": hora,
+        },
+        publicador=ambiente.publicador_fila,
+    )
     return VereditoEmitido(
         versao_contrato=VERSAO_CONTRATO,
         resultado=resultado,
         constatacao=constatacao,
-        modo=itens[0].modo if itens else "enquadrou",
+        modo=modo,
         quesito=quesito,
         chave=chave_agregada,
         motor=motor,
@@ -296,6 +363,17 @@ def agregar_vereditos(
         apontamentos=tuple(apontamentos),
         nao_julgados=tuple(nao_julgados),
         marca_catraca=marca_agregada,
+        metodo=metodo,
+        versao_quesito=versao_quesito,
+        servico=motor,
+        versao_servico=versao_serv,
+        alvo=alvo_chave,
+        retrato_colhido=retrato_colhido,
+        hora=hora,
+        evento_publicado=evento_publicado,
+        motivo_nao_publicacao=motivo_nao_pub,
+        pedido_id=pid,
+        sessao_id=ambiente.sessao,
     )
 
 
@@ -313,6 +391,11 @@ def formatar_json(
     return _formatar_json_no_teto(veredito, dados, bytes_originais, teto_bytes)
 
 
+def _formatar_nao_julgados_texto(nao_julgados: Sequence[str | NaoJulgado]) -> str:
+    itens = [nj.item if isinstance(nj, NaoJulgado) else str(nj) for nj in nao_julgados]
+    return ", ".join(itens)
+
+
 def formatar_texto(
     veredito: VereditoEmitido,
     *,
@@ -324,20 +407,23 @@ def formatar_texto(
         if isinstance(veredito.quesito, tuple)
         else veredito.quesito
     )
+    constatacao_txt = veredito.constatacao if veredito.constatacao is not None else "regra-direta"
     cabecalho = [
-        f"veredito: {veredito.resultado} ({veredito.constatacao}) · motor: {veredito.motor} · quesito: {quesito_txt}",
+        f"veredito: {veredito.resultado} ({constatacao_txt}) · motor: {veredito.motor} · quesito: {quesito_txt}",
         f"chave: {veredito.chave}",
     ]
+    if not veredito.evento_publicado and veredito.motivo_nao_publicacao:
+        cabecalho.append(f"evento-nao-publicado: {veredito.motivo_nao_publicacao}")
     corpo = _linhas_itens_texto(veredito.itens)
     if veredito.nao_julgados:
-        corpo.append(f"nao-julgados: {', '.join(veredito.nao_julgados)}")
+        corpo.append(f"nao-julgados: {_formatar_nao_julgados_texto(veredito.nao_julgados)}")
     bruto = "\n".join([*cabecalho, *corpo])
     bytes_originais = _bytes_utf8(bruto)
     if teto_bytes <= 0 or bytes_originais <= teto_bytes:
         return bruto
     corpo_prio = _linhas_itens_texto(veredito.itens, priorizar_bloqueantes=True)
     if veredito.nao_julgados:
-        corpo_prio.append(f"nao-julgados: {', '.join(veredito.nao_julgados)}")
+        corpo_prio.append(f"nao-julgados: {_formatar_nao_julgados_texto(veredito.nao_julgados)}")
     return _cortar_linhas_texto(cabecalho, corpo_prio, bytes_originais, teto_bytes)
 
 
