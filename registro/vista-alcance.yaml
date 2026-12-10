@@ -100,6 +100,7 @@ casa:
       servico: referencias/instancias/servico/<stack>/<slug>.md
       shape: referencias/classes/<slug>.md
       stack: referencias/instancias/stack/<slug>.md
+      verbete: verbetes/<dicionario>/<valor>.md
       verbo: referencias/instancias/verbo/<slug>.md
       vies: instancias/vies/<slug>.md
   capacidades:

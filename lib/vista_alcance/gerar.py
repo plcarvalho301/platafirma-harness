@@ -326,6 +326,8 @@ _CLASSES_CATALOGO_BANCO = frozenset(
 _RE_MARCADORES_MOLDE = re.compile(r"<[^<>/]+>(?:[/-]<[^<>/]+>)*")
 # A referência de classe mora fora das pastas de instância e não sai do molde de nenhuma shape (DT 1803).
 _MOLDE_REFERENCIA_DE_CLASSE = "referencias/classes/<slug>.md"
+# Verbete de valor de dicionário mora em verbetes/<dicionario>/<valor>.md (dt-2028).
+_MOLDE_VERBETE_DICIONARIO = "verbetes/<dicionario>/<valor>.md"
 
 
 def _normalizar_molde_casa(raw: object, slug: str) -> str | None:
@@ -415,6 +417,7 @@ def derivar_moradas_casa(
         if entrada is not None:
             moldes_git[slug] = entrada
     moldes_git.setdefault("shape", _MOLDE_REFERENCIA_DE_CLASSE)
+    moldes_git.setdefault("verbete", _MOLDE_VERBETE_DICIONARIO)
 
     outras_moradas: list[dict[str, Any]] = []
     base_git: Mapping[str, Any] = {}
