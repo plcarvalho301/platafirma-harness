@@ -1,18 +1,26 @@
-"""conteudos — leitura de alvos e fichário sob um único retrato de leitura (card #4454).
+"""conteudos — passo 4 (colher): ponto único de leitura externa do verificador (card #4941).
 
-Usa `Retrato` de `lib/cliente_io/` e `catalogo_db` de `lib/busca/` para ler fichas e réguas numa única transação
-REPEATABLE READ READ ONLY por chamada, respeitando o teto de quatro conexões do papel de leitura.
+Concentra toda leitura externa sob relógio monotônico único:
+- `construcao`: leitor único (`ClienteLeitor`), Olaria (`FicharioBanco`) ou `conteudo_ensaio`
+  em memória, sem varrer diretórios de bancada em produção;
+- `producao`: sondas locais de host (`SondasHost`) + lado declarado, com descida tipada
+  (`plataforma` → `implantacao` → `stack` → `servico`), trava de ciclo e teto de profundidade;
+- `externo`: retrato datado via coletor injetado.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +30,17 @@ from busca.catalogo_db import (
     ficha_da_chave,
     resolver as resolver_alvo_casa,
 )
+from cliente_io.leitor import (
+    ClienteLeitor,
+    ContextoChamada,
+    ErroClienteLeitor,
+    SeletorParte,
+    sanitizar_recebido,
+)
 from cliente_io.recusa import Recusa
 from cliente_io.retrato import Retrato
 
-import sys
-
+from .sondas_host import AlvoSonda, SeletorSonda, SondasHost
 from .tipos import (
     CHAVE_FIGURA_INLINE,
     CHAVE_PROSA_INLINE,
@@ -34,15 +48,28 @@ from .tipos import (
     CLASSE_PROSA_INLINE,
     CLASSES_VISUAL,
     REGUA_CONFERIR_DIAGRAMAS,
+    AlvoColhido,
     AlvoVerificado,
+    AmbienteVerificacao,
+    ErroVerificacaoParcial,
     LeitorFichario,
     PedidoVerificacao,
+    QuesitoResolvido,
     ReguaFicha,
+    VereditoItem,
 )
 
-_REGRA_CONTEUDOS = "ato:verificar §Como o veredito se forma?"
+_REGRA_CONTEUDOS = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
+_REGRA_PRODUCAO = "ato:verificar §Como o serviço se isola e opera na produção e no gancho git?"
 _CLASSES_CODIGO = frozenset({"componente", "repositorio", "release"})
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+TETO_PROFUNDIDADE_PARTES = 4
+HIERARQUIA_PRODUCAO: Mapping[str, str] = {
+    "plataforma": "implantacao",
+    "implantacao": "stack",
+    "stack": "servico",
+}
 
 
 def traduzir_recusa_retrato(exc: Recusa) -> Recusa:
@@ -52,7 +79,7 @@ def traduzir_recusa_retrato(exc: Recusa) -> Recusa:
             3,
             "dependencia-sem-resposta",
             onde=exc.onde or "leitor",
-            recebido=exc.recebido,
+            recebido=sanitizar_recebido(exc.recebido),
             regra=_REGRA_CONTEUDOS,
             cura=exc.cura or "o banco casa não respondeu ou atingiu o teto de conexões",
         )
@@ -61,11 +88,25 @@ def traduzir_recusa_retrato(exc: Recusa) -> Recusa:
             5,
             "tempo-esgotado",
             onde=exc.onde or "leitor",
-            recebido=exc.recebido,
+            recebido=sanitizar_recebido(exc.recebido),
             regra=_REGRA_CONTEUDOS,
             cura=exc.cura or "o prazo do retrato de leitura esgotou",
         )
     return exc
+
+
+def _prazo_restante_ms(deadline: float, *, onde: str, recebido: str) -> int:
+    restante_ms = int((deadline - time.monotonic()) * 1000)
+    if restante_ms <= 0:
+        raise Recusa(
+            5,
+            "tempo-esgotado",
+            onde=onde,
+            recebido=sanitizar_recebido(recebido),
+            regra=_REGRA_CONTEUDOS,
+            cura="o prazo monotônico externo da chamada esgotou durante a coleta do alvo",
+        )
+    return restante_ms
 
 
 def _normalizar_nome_classe(ref: str) -> str:
@@ -87,7 +128,7 @@ def _raiz_release_platafirma() -> Path:
 def _pasta_release_casa() -> Path:
     rel_env = (os.environ.get("PLATAFIRMA_RELEASE") or "").strip()
     candidatos = [
-        *( [Path(rel_env) / "casa"] if rel_env else [] ),
+        *([Path(rel_env) / "casa"] if rel_env else []),
         _raiz_release_platafirma() / "current" / "casa",
         _raiz_release_platafirma() / "platafirma-casa" / "current",
     ]
@@ -168,7 +209,7 @@ class FicharioBanco:
         if dados is None:
             return None
         forma = str(dados.get("classe") or "").strip()
-        if forma not in ("gabarito", "teste", "bateria"):
+        if forma not in ("gabarito", "teste", "bateria", "regra-direta"):
             return None
         bruto_campos = dados.get("campos") or dados.get("dados")
         campos = bruto_campos if isinstance(bruto_campos, Mapping) else {}
@@ -183,7 +224,7 @@ class FicharioBanco:
             if isinstance(dados.get("ligacoes"), Mapping)
             else {}
         )
-        sobre = tuple(
+        trata_de = tuple(
             str(x)
             for x in (
                 ligs_saida.get("trata-de")
@@ -193,18 +234,22 @@ class FicharioBanco:
             )
             if str(x).strip()
         )
-        garantido = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
-        garantido_por = str(garantido[0]).strip() if garantido else None
+        apoia = ligs_saida.get("apoia-se-em") or ligs_saida.get("garantido-por") or []
+        apoia_se_em = str(apoia[0]).strip() if apoia else None
         contra = _primeiro(campos.get("contra-o-que")) or "construcao"
-        versao = _primeiro(campos.get("rev")) or _primeiro(campos.get("versao")) or str(dados.get("fornada") or "1")
+        versao = (
+            _primeiro(campos.get("rev"))
+            or _primeiro(campos.get("versao"))
+            or str(dados.get("fornada") or "1")
+        )
         verifica_list = ligs_saida.get("verifica") or []
         verifica = str(verifica_list[0]).strip() if verifica_list else None
         return ReguaFicha(
             chave=str(dados.get("chave") or chave),
             forma=forma,
-            sobre=sobre,
+            sobre=trata_de,
             contra_o_que=contra,
-            garantido_por=garantido_por,
+            garantido_por=apoia_se_em,
             versao=versao,
             verifica=verifica,
         )
@@ -218,7 +263,12 @@ class FicharioBanco:
             if isinstance(dados.get("ligacoes"), Mapping)
             else {}
         )
-        padroes = ligs_saida.get("regua-padrao") or ligs_saida.get("verifica-se-por") or ligs_saida.get("verificado-por") or []
+        padroes = (
+            ligs_saida.get("regua-padrao")
+            or ligs_saida.get("verifica-se-por")
+            or ligs_saida.get("verificado-por")
+            or []
+        )
         return str(padroes[0]).strip() if padroes else None
 
     def ler_alvo(self, chave: str) -> AlvoVerificado | None:
@@ -259,6 +309,272 @@ class FicharioBanco:
     def linhagem_compativel(self, classe_alvo: str, sobre: Sequence[str]) -> bool:
         alvo_norm = _normalizar_nome_classe(classe_alvo)
         return any(_normalizar_nome_classe(s) == alvo_norm for s in sobre)
+
+
+def _colher_via_leitor_unico(
+    pedido: PedidoVerificacao,
+    chave: str,
+    deadline: float,
+    *,
+    cliente_leitor: Any | None = None,
+) -> tuple[str, dict[str, Any]]:
+    restante_ms = _prazo_restante_ms(deadline, onde="leitor", recebido=chave)
+    cliente = cliente_leitor if cliente_leitor is not None else ClienteLeitor()
+    ctx_ped = pedido.contexto
+    ctx = ContextoChamada(
+        sujeito=ctx_ped.sujeito if ctx_ped is not None else "",
+        sessao_id=ctx_ped.sessao_id if ctx_ped is not None else None,
+        verbo=pedido.verbo,
+        origem_autenticada="verificador",
+        origem_declarada="verificador",
+        prazo_ms=restante_ms,
+    )
+    try:
+        resp = cliente.ler(ctx, [chave], seletor=SeletorParte(inteiro=True))
+    except ErroClienteLeitor as exc:
+        if exc.recusa.saida == 5:
+            raise Recusa(
+                5,
+                "tempo-esgotado",
+                onde="leitor",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_CONTEUDOS,
+                cura=exc.recusa.cura,
+            ) from exc
+        if exc.recusa.saida == 4:
+            raise exc.recusa from exc
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="leitor",
+            recebido=sanitizar_recebido(chave),
+            regra=_REGRA_CONTEUDOS,
+            cura=exc.recusa.cura or f"leitor único indisponível ao colher '{chave}'",
+        ) from exc
+
+    resultados = resp.get("resultados") if isinstance(resp, Mapping) else None
+    if isinstance(resultados, list) and resultados:
+        primeiro = resultados[0]
+        if isinstance(primeiro, Mapping) and primeiro.get("recusa"):
+            rec = primeiro["recusa"]
+            codigo = str(rec.get("codigo") or "alvo-inexistente")
+            saida = 1 if "inexistente" in codigo else 3
+            raise Recusa(
+                saida,
+                codigo,
+                onde=str(rec.get("onde") or "leitor"),
+                recebido=sanitizar_recebido(rec.get("recebido") or chave),
+                regra=_REGRA_CONTEUDOS,
+                cura=str(rec.get("cura") or f"falha ao ler '{chave}' no leitor único"),
+            )
+        if isinstance(primeiro, Mapping):
+            versao = str(primeiro.get("versao") or primeiro.get("fornada") or "")
+            if not versao:
+                corpo_bytes = json.dumps(primeiro, ensure_ascii=False, sort_keys=True).encode("utf-8")
+                versao = f"sha256:{hashlib.sha256(corpo_bytes).hexdigest()[:16]}"
+            return versao, dict(primeiro)
+    raise Recusa(
+        1,
+        "alvo-inexistente",
+        onde="leitor",
+        recebido=sanitizar_recebido(chave),
+        regra=_REGRA_CONTEUDOS,
+        cura=f"o alvo '{chave}' não foi encontrado pelo leitor único",
+        proximo=f"busca ler {chave}",
+    )
+
+
+def descer_partes_producao(
+    raiz_chave: str,
+    obter_filhas: Callable[[str], Sequence[str]],
+    *,
+    profundidade_max: int = TETO_PROFUNDIDADE_PARTES,
+    deadline: float | None = None,
+    parciais: Sequence[VereditoItem] = (),
+) -> tuple[str, ...]:
+    """Percorre hierarquia tipada (`plataforma → implantacao → stack → servico`) com trava de ciclo e teto."""
+    ordem: list[str] = []
+    pilha_caminho: set[str] = set()
+    visitados: set[str] = set()
+
+    def _visitar(chave: str, profundidade: int) -> None:
+        if deadline is not None and time.monotonic() >= deadline:
+            rec = Recusa(
+                5,
+                "tempo-esgotado",
+                onde="producao",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_PRODUCAO,
+                cura="prazo esgotado durante a descida às partes em produção",
+            )
+            raise ErroVerificacaoParcial(rec, parciais)
+        if chave in pilha_caminho:
+            rec = Recusa(
+                5,
+                "ciclo-de-partes",
+                onde="producao",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_PRODUCAO,
+                cura=f"ciclo detectado na hierarquia de partes em '{chave}'",
+            )
+            raise ErroVerificacaoParcial(rec, parciais)
+        if profundidade > profundidade_max:
+            rec = Recusa(
+                5,
+                "profundidade-excedida",
+                onde="producao",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_PRODUCAO,
+                cura=f"profundidade máxima ({profundidade_max}) excedida ao descer em '{chave}'",
+            )
+            raise ErroVerificacaoParcial(rec, parciais)
+        if chave in visitados:
+            return
+        pilha_caminho.add(chave)
+        visitados.add(chave)
+        ordem.append(chave)
+        classe = chave.split(":", 1)[0].strip()
+        esperada = HIERARQUIA_PRODUCAO.get(classe)
+        if esperada is not None:
+            for filha in obter_filhas(chave):
+                filha_limpa = str(filha).strip()
+                if not filha_limpa:
+                    continue
+                if filha_limpa.split(":", 1)[0].strip() == esperada:
+                    _visitar(filha_limpa, profundidade + 1)
+        pilha_caminho.remove(chave)
+
+    _visitar(raiz_chave, 0)
+    return tuple(ordem)
+
+
+def colher_alvo(
+    pedido: PedidoVerificacao,
+    quesito: QuesitoResolvido,
+    *,
+    prazo_restante_ms: int,
+    fichario: LeitorFichario | None = None,
+    ambiente: AmbienteVerificacao | None = None,
+) -> AlvoColhido:
+    """Passo 4 único: colhe `AlvoColhido` sob relógio monotônico sem varrer bancada em produção."""
+    amb = ambiente or AmbienteVerificacao()
+    deadline = time.monotonic() + (max(1, int(prazo_restante_ms)) / 1000.0)
+    chave = pedido.alvo
+    classe = chave.split(":", 1)[0].strip()
+
+    if pedido.conteudo_ensaio is not None:
+        digest = hashlib.sha256(pedido.conteudo_ensaio).hexdigest()[:16]
+        return AlvoColhido(
+            chave_canonica=chave,
+            classe=classe,
+            plano=quesito.contra_o_que,
+            retrato_colhido=f"ensaio:sha256:{digest}",
+            dados={"bytes": pedido.conteudo_ensaio, "texto": pedido.conteudo_ensaio.decode("utf-8", errors="replace")},
+        )
+
+    if quesito.contra_o_que == "externo":
+        restante = _prazo_restante_ms(deadline, onde="externo", recebido=chave)
+        if amb.coletor_externo is None:
+            raise Recusa(
+                3,
+                "dependencia-sem-resposta",
+                onde="externo",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_CONTEUDOS,
+                cura="nenhum coletor de fonte externa está configurado para este quesito",
+            )
+        origem, dados_ext = amb.coletor_externo(chave, restante)
+        carimbo = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        return AlvoColhido(
+            chave_canonica=chave,
+            classe=classe,
+            plano="externo",
+            retrato_colhido=f"externo:{origem}@{carimbo}",
+            dados=dados_ext,
+        )
+
+    if quesito.contra_o_que == "producao":
+        restante = _prazo_restante_ms(deadline, onde="producao", recebido=chave)
+        sondas = amb.sondas_host if amb.sondas_host is not None else SondasHost()
+        alvo_sonda = AlvoSonda(chave_pedida=chave, chave_canonica=chave, classe=classe)
+        try:
+            obj_sonda = sondas.ler_objeto(alvo_sonda, SeletorSonda(), restante)
+        except Recusa as exc:
+            if exc.saida == 5:
+                raise
+            if exc.saida == 1:
+                raise
+            raise Recusa(
+                3,
+                "dependencia-sem-resposta",
+                onde=exc.onde or "sondas-host",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_PRODUCAO,
+                cura=exc.cura or f"sonda local de host indisponível para '{chave}'",
+            ) from exc
+        servido_dados = json.loads(obj_sonda.dados.decode("utf-8"))
+        declarado: Any = None
+        if fichario is not None:
+            try:
+                declarado = fichario.ler_alvo(chave)
+            except Recusa as exc:
+                parcial = VereditoItem(
+                    alvo=chave,
+                    resultado="nao-sei",
+                    constatacao="inconclusivo",
+                    servido=servido_dados,
+                    retrato_colhido=f"servido:{obj_sonda.versao}",
+                )
+                raise ErroVerificacaoParcial(
+                    Recusa(
+                        5,
+                        "parte-nao-olhada",
+                        onde="declarado",
+                        recebido=sanitizar_recebido(chave),
+                        regra=_REGRA_PRODUCAO,
+                        cura=f"lado declarado indisponível ({exc.cura}); retrato servido preservado",
+                    ),
+                    (parcial,),
+                ) from exc
+        return AlvoColhido(
+            chave_canonica=chave,
+            classe=classe,
+            plano="producao",
+            retrato_colhido=f"servido:{obj_sonda.versao}",
+            dados={"servido": servido_dados, "declarado": declarado},
+        )
+
+    # Plano `construcao`: leitor único primeiro quando injetado, depois fichário da Olaria.
+    _prazo_restante_ms(deadline, onde="construcao", recebido=chave)
+    if amb.cliente_leitor is not None:
+        versao_lida, dados_lidos = _colher_via_leitor_unico(
+            pedido, chave, deadline, cliente_leitor=amb.cliente_leitor
+        )
+        return AlvoColhido(
+            chave_canonica=chave,
+            classe=classe,
+            plano="construcao",
+            retrato_colhido=versao_lida,
+            dados=dados_lidos,
+        )
+    if fichario is not None:
+        alvo_f = fichario.ler_alvo(chave)
+        if alvo_f is not None:
+            return AlvoColhido(
+                chave_canonica=alvo_f.chave,
+                classe=alvo_f.classe,
+                plano="construcao",
+                retrato_colhido=alvo_f.sha or alvo_f.versao or "vigente",
+                dados=alvo_f,
+            )
+    versao_lida, dados_lidos = _colher_via_leitor_unico(pedido, chave, deadline)
+    return AlvoColhido(
+        chave_canonica=chave,
+        classe=classe,
+        plano="construcao",
+        retrato_colhido=versao_lida,
+        dados=dados_lidos,
+    )
 
 
 def _resolver_commit_git(origem: Path, revisao: str) -> str | None:
@@ -445,7 +761,7 @@ def leitor_arvore_release(chave: str, _substrato: str | None = None) -> AlvoVeri
             2,
             "chave-invalida",
             onde="alvo",
-            recebido=chave,
+            recebido=sanitizar_recebido(chave),
             regra=_REGRA_CONTEUDOS,
             cura="use release:<stack> ou release:<stack>:<sha> sem '..' nem separadores de caminho",
             proximo="ops listar arvore-da-release release",
@@ -552,7 +868,7 @@ def _recusa_card_inexistente(chave: str, num: str) -> Recusa:
         1,
         "alvo-inexistente",
         onde="alvo",
-        recebido=chave,
+        recebido=sanitizar_recebido(chave),
         regra=_REGRA_CONTEUDOS,
         cura=f"o card '{chave}' não foi encontrado; a existência de card se lê por tarefas ler",
         proximo=f"tarefas ler {num}",
@@ -580,12 +896,21 @@ def carregar_alvo_card(
             timeout=max(1.0, min(float(prazo_s), 30.0)),
             check=False,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise Recusa(
+            5,
+            "tempo-esgotado",
+            onde="rastreador",
+            recebido=sanitizar_recebido(chave),
+            regra=_REGRA_CONTEUDOS,
+            cura=f"tempo esgotado ao verificar existência de '{chave}': {exc}",
+        ) from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise Recusa(
             3,
             "dependencia-sem-resposta",
             onde="rastreador",
-            recebido=chave,
+            recebido=sanitizar_recebido(chave),
             regra=_REGRA_CONTEUDOS,
             cura=f"o rastreador não respondeu ao verificar existência de '{chave}': {exc}",
         ) from exc
@@ -599,7 +924,7 @@ def carregar_alvo_card(
         3,
         "dependencia-sem-resposta",
         onde="rastreador",
-        recebido=chave,
+        recebido=sanitizar_recebido(chave),
         regra=_REGRA_CONTEUDOS,
         cura=f"o rastreador não respondeu ao verificar existência de '{chave}': {detalhe}",
     )
@@ -610,65 +935,73 @@ def _alvo_simbolico(chave: str, classe_alvo: str) -> AlvoVerificado:
     return AlvoVerificado(chave=chave, classe=classe_alvo, slug=slug, versao="vigente")
 
 
-def _carregar_alvo_prosa_inline(chave: str) -> AlvoVerificado:
-    if sys.stdin.isatty():
-        raise Recusa(
-            2,
-            "texto-ausente",
-            onde="stdin",
-            recebido=chave,
-            regra=_REGRA_CONTEUDOS,
-            cura="envie o texto a verificar na entrada padrão (stdin) ao chamar casa verificar prosa ou casa verificar -",
-            proximo="casa verificar prosa --regua gabarito:marcas-pt-br",
-        )
-    texto = sys.stdin.read()
+def _carregar_alvo_prosa_inline(chave: str, conteudo_ensaio: bytes | None = None) -> AlvoVerificado:
+    if conteudo_ensaio is not None:
+        texto = conteudo_ensaio.decode("utf-8", errors="replace")
+    else:
+        if sys.stdin.isatty():
+            raise Recusa(
+                2,
+                "chave-invalida",
+                onde="stdin",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_CONTEUDOS,
+                cura="envie o texto a verificar na entrada padrão (stdin) ao chamar casa verificar prosa ou casa verificar -",
+                proximo="casa verificar prosa --regua gabarito:marcas-pt-br",
+            )
+        texto = sys.stdin.read()
     if not texto.strip():
         raise Recusa(
             2,
-            "texto-ausente",
+            "chave-invalida",
             onde="stdin",
             recebido="",
             regra=_REGRA_CONTEUDOS,
             cura="envie texto não vazio em stdin ao chamar casa verificar prosa ou casa verificar -",
             proximo="casa verificar prosa --regua gabarito:marcas-pt-br",
         )
+    digest = hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16]
     return AlvoVerificado(
         chave=CHAVE_PROSA_INLINE,
         classe=CLASSE_PROSA_INLINE,
         slug="inline",
-        versao="inline",
+        versao=f"ensaio:sha256:{digest}",
         caminho="stdin",
         texto=texto,
     )
 
 
-def _carregar_alvo_figura_inline(chave: str) -> AlvoVerificado:
-    if sys.stdin.isatty():
-        raise Recusa(
-            2,
-            "texto-ausente",
-            onde="stdin",
-            recebido=chave,
-            regra=_REGRA_CONTEUDOS,
-            cura="envie o HTML da figura na entrada padrão (stdin) ao chamar casa verificar figura",
-            proximo="casa verificar figura",
-        )
-    texto = sys.stdin.read()
+def _carregar_alvo_figura_inline(chave: str, conteudo_ensaio: bytes | None = None) -> AlvoVerificado:
+    if conteudo_ensaio is not None:
+        texto = conteudo_ensaio.decode("utf-8", errors="replace")
+    else:
+        if sys.stdin.isatty():
+            raise Recusa(
+                2,
+                "chave-invalida",
+                onde="stdin",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_CONTEUDOS,
+                cura="envie o HTML da figura na entrada padrão (stdin) ao chamar casa verificar figura",
+                proximo="casa verificar figura",
+            )
+        texto = sys.stdin.read()
     if not texto.strip():
         raise Recusa(
             2,
-            "texto-ausente",
+            "chave-invalida",
             onde="stdin",
             recebido="",
             regra=_REGRA_CONTEUDOS,
             cura="envie HTML não vazio em stdin ao chamar casa verificar figura",
             proximo="casa verificar figura",
         )
+    digest = hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16]
     return AlvoVerificado(
         chave=CHAVE_FIGURA_INLINE,
         classe=CLASSE_FIGURA_INLINE,
         slug="inline",
-        versao="inline",
+        versao=f"ensaio:sha256:{digest}",
         caminho="stdin",
         texto=texto,
     )
@@ -736,7 +1069,7 @@ def _resolver_html_chave_visual(
         1,
         "alvo-inexistente",
         onde="alvo",
-        recebido=chave,
+        recebido=sanitizar_recebido(chave),
         regra=_REGRA_CONTEUDOS,
         cura=(
             f"não há arquivo HTML local disponível para '{chave}'; "
@@ -754,16 +1087,18 @@ def carregar_alvos(
     leitor_arvore: Callable[[str, str | None], AlvoVerificado | None] | None = None,
     rastreador: Any | None = None,
 ) -> tuple[AlvoVerificado, ...]:
-    """Carrega todos os alvos da chamada sob o mesmo fichário/retrato."""
+    """Carrega todos os alvos da chamada sob o mesmo fichário/retrato e prazo monotônico."""
+    deadline = time.monotonic() + max(0.5, float(pedido.prazo_s))
     alvos: list[AlvoVerificado] = []
     revisao = pedido.sha or pedido.revisao
     substrato_arvore = f"revisao:{revisao}" if revisao else pedido.substrato
     for chave in pedido.alvos:
+        restante_ms = _prazo_restante_ms(deadline, onde="coleta", recebido=chave)
         if classe_alvo == CLASSE_PROSA_INLINE:
-            alvos.append(_carregar_alvo_prosa_inline(chave))
+            alvos.append(_carregar_alvo_prosa_inline(chave, pedido.conteudo_ensaio))
             continue
         if chave == CHAVE_FIGURA_INLINE:
-            alvos.append(_carregar_alvo_figura_inline(chave))
+            alvos.append(_carregar_alvo_figura_inline(chave, pedido.conteudo_ensaio))
             continue
         if REGUA_CONFERIR_DIAGRAMAS in pedido.reguas and classe_alvo in CLASSES_VISUAL:
             alvos.append(_resolver_html_chave_visual(chave, classe_alvo, fichario))
@@ -772,7 +1107,13 @@ def carregar_alvos(
             alvos.append(_alvo_simbolico(chave, classe_alvo))
             continue
         if classe_alvo == "card":
-            alvos.append(carregar_alvo_card(chave, rastreador=rastreador, prazo_s=pedido.prazo_s))
+            alvos.append(
+                carregar_alvo_card(
+                    chave,
+                    rastreador=rastreador,
+                    prazo_s=max(1.0, restante_ms / 1000.0),
+                )
+            )
             continue
         alvo: AlvoVerificado | None = None
         if classe_alvo in _CLASSES_CODIGO and leitor_arvore is not None:
@@ -784,7 +1125,7 @@ def carregar_alvos(
                 1,
                 "alvo-inexistente",
                 onde="alvo",
-                recebido=chave,
+                recebido=sanitizar_recebido(chave),
                 regra=_REGRA_CONTEUDOS,
                 cura=f"o alvo '{chave}' não foi encontrado no substrato",
                 proximo=f"busca ler {chave}",
