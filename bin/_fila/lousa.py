@@ -24,6 +24,7 @@ from ajuda.servir import DetalheRecusaUso, recusar_flag, recusar_uso
 from cliente_io.lousa import (
     RELACOES_REVISAO,
     TETO_CORPO_TOKENS,
+    TETO_SANGRIA_TOKENS,
     TIPOS_AFIRMACAO,
     AfirmacaoDeTrabalho,
     CaminhoRecusado,
@@ -39,7 +40,10 @@ from cliente_io.lousa import (
     RascunhoExcedido,
     RascunhoInexistente,
     RevisaoInvalida,
+    SangriaDeContexto,
+    SangriaIncompleta,
     SobreposicaoDeAfirmacao,
+    validar_teto_sangria,
     afirmacoes_vigentes,
     agora_iso,
     chave_item_trabalho,
@@ -489,6 +493,11 @@ def _item_para_json(item: ItemDeTrabalho, *, com_historico: bool = False) -> dic
     dado["teto_corpo_tokens"] = TETO_CORPO_TOKENS
     dado["teto_corpo"] = TETO_CORPO_TOKENS
     dado["afirmacoes_vigentes"] = [a.como_dict() for a in vigentes]
+    if item.sangria is not None:
+        dado["sangria_tokens"] = medir_tokens(
+            json.dumps(item.sangria.como_dict(), ensure_ascii=False)
+        ).tokens
+        dado["teto_sangria_tokens"] = TETO_SANGRIA_TOKENS
     if com_historico:
         dado["afirmacoes_historico"] = [a.como_dict() for a in item.afirmacoes]
     return dado
@@ -531,6 +540,8 @@ def _formatar_item(
     qtd_vig = len(afirmacoes_vigentes(item.afirmacoes))
     if qtd_vig:
         partes.append(f"[{qtd_vig} afirmação(ões)]")
+    if item.sangria is not None:
+        partes.append("[sangria]")
     linha = " ".join(partes)
     if not com_corpo:
         return linha
@@ -539,6 +550,8 @@ def _formatar_item(
         blocos.append(f"---\n{item.corpo}")
     elif marcar_corpo_vazio:
         blocos.append("(corpo vazio)")
+    if item.sangria is not None:
+        blocos.extend(_formatar_bloco_sangria(item.sangria))
     blocos.extend(_formatar_bloco_afirmacoes(item, com_historico=com_historico))
     return "\n".join(blocos)
 
@@ -659,6 +672,18 @@ def _montar_ocasiao(
     return ocasiao, None
 
 
+def _formatar_bloco_sangria(sangria: SangriaDeContexto) -> list[str]:
+    linhas = [f"sangria ({sangria.gravada_em}):", f"  foco: {sangria.foco}"]
+    if sangria.sessao_id:
+        linhas.append(f"  sessao_id: {sangria.sessao_id}")
+    linhas.append("  decisões firmadas: " + "; ".join(sangria.decisoes_firmadas))
+    descs = "; ".join(f"{c.caminho} ({c.motivo})" for c in sangria.caminhos_descartados)
+    linhas.append(f"  caminhos descartados: {descs}")
+    linhas.append("  ponteiros ativos: " + ", ".join(sangria.ponteiros_ativos))
+    linhas.append(f"  próxima jogada: {sangria.proxima_jogada}")
+    return linhas
+
+
 def _adicionar_flags_moldura(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--estagio", dest="estagio")
     parser.add_argument("--proxima-jogada", "--ato", dest="proxima_jogada")
@@ -669,6 +694,148 @@ def _adicionar_flags_moldura(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ocasiao-pedido", dest="ocasiao_pedido")
     parser.add_argument("--ocasiao-chapeu", dest="ocasiao_chapeu")
     parser.add_argument("--estado-card", dest="estado_card")
+
+
+def _adicionar_flags_sangria(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--sangria", dest="sangria", action="store_true")
+    parser.add_argument("--sangria-json", dest="sangria_json")
+    parser.add_argument("--foco", dest="sangria_foco")
+    parser.add_argument("--decisao", dest="sangria_decisoes", action="append", default=[])
+    parser.add_argument("--descartado", dest="sangria_descartados", action="append", default=[])
+    parser.add_argument("--ponteiro", dest="sangria_ponteiros", action="append", default=[])
+
+
+def _tem_flags_sangria(args: argparse.Namespace) -> bool:
+    return any(
+        (
+            bool(getattr(args, "sangria", False)),
+            getattr(args, "sangria_json", None) is not None,
+            getattr(args, "sangria_foco", None) is not None,
+            bool(getattr(args, "sangria_decisoes", None)),
+            bool(getattr(args, "sangria_descartados", None)),
+            bool(getattr(args, "sangria_ponteiros", None)),
+        )
+    )
+
+
+def _parsear_descartado_flag(bruto: str) -> dict[str, str]:
+    texto = (bruto or "").strip()
+    if texto.startswith("{"):
+        try:
+            obj = json.loads(texto)
+            if isinstance(obj, Mapping):
+                return {"caminho": str(obj.get("caminho") or "").strip(), "motivo": str(obj.get("motivo") or "").strip()}
+        except ValueError:
+            pass
+    for sep in ("::", " — ", " - ", ":"):
+        if sep in texto:
+            cam, mot = texto.split(sep, 1)
+            return {"caminho": cam.strip(), "motivo": mot.strip()}
+    return {"caminho": texto, "motivo": ""}
+
+
+def _ler_payload_sangria_bruto(args: argparse.Namespace, onde: str, chave_alvo: str) -> tuple[dict[str, object] | None, _DadosRecusa | None]:
+    bruto_txt: str | None = None
+    if args.sangria_json is not None:
+        bruto_txt = args.sangria_json
+    elif args.sangria:
+        bruto_txt = "" if sys.stdin is None else sys.stdin.read()
+    if bruto_txt is None:
+        return {}, None
+    if not bruto_txt.strip():
+        return None, _DadosRecusa(
+            saida=2,
+            codigo="sangria-incompleta",
+            onde=onde,
+            recebido=chave_alvo,
+            regra="referencia:lousa · --sangria exige JSON com os cinco campos mínimos na entrada padrão",
+            cura="Envie JSON válido com foco, decisoes_firmadas, caminhos_descartados, ponteiros_ativos e proxima_jogada.",
+            proximo=f"{onde} --help",
+        )
+    try:
+        carregado = json.loads(bruto_txt)
+    except ValueError as erro:
+        return None, _DadosRecusa(
+            saida=2,
+            codigo="forma-invalida",
+            onde=onde,
+            recebido=chave_alvo,
+            regra="referencia:lousa · pacote de sangria deve ser um objeto JSON válido",
+            cura=f"JSON inválido em sangria: {erro}.",
+            proximo=f"{onde} --help",
+        )
+    if not isinstance(carregado, Mapping):
+        return None, _DadosRecusa(
+            saida=2,
+            codigo="forma-invalida",
+            onde=onde,
+            recebido=chave_alvo,
+            regra="referencia:lousa · pacote de sangria deve ser um objeto JSON",
+            cura="Envie um objeto JSON com foco, decisoes_firmadas, caminhos_descartados, ponteiros_ativos e proxima_jogada.",
+            proximo=f"{onde} --help",
+        )
+    return dict(carregado), None
+
+
+def _construir_sangria_de_args(
+    args: argparse.Namespace,
+    *,
+    onde: str,
+    chave_alvo: str,
+) -> tuple[SangriaDeContexto | None, int, _DadosRecusa | None]:
+    payload, rec_bruto = _ler_payload_sangria_bruto(args, onde, chave_alvo)
+    if rec_bruto is not None or payload is None:
+        return None, 0, rec_bruto
+    if args.sangria_foco is not None:
+        payload["foco"] = args.sangria_foco
+    if args.sangria_decisoes:
+        payload["decisoes_firmadas"] = list(args.sangria_decisoes)
+    if args.sangria_descartados:
+        payload["caminhos_descartados"] = [_parsear_descartado_flag(d) for d in args.sangria_descartados]
+    if args.sangria_ponteiros:
+        payload["ponteiros_ativos"] = list(args.sangria_ponteiros)
+    if args.proxima_jogada is not None and not payload.get("proxima_jogada"):
+        payload["proxima_jogada"] = args.proxima_jogada
+    sessao_origem = (args.sessao_id or str(payload.get("sessao_id") or "") or os.environ.get("PF_SESSAO") or "").strip()
+    payload["sessao_id"] = sessao_origem or None
+    try:
+        sangria = SangriaDeContexto.de_dict(payload)
+        medicao = validar_teto_sangria(sangria)
+    except SangriaIncompleta as erro:
+        return None, 0, _DadosRecusa(
+            saida=2,
+            codigo="sangria-incompleta",
+            onde=onde,
+            recebido=chave_alvo,
+            regra="referencia:lousa · sangria exige foco, decisoes_firmadas, caminhos_descartados (com motivo), ponteiros_ativos e proxima_jogada",
+            cura=f"Preencha os campos faltantes da sangria: {', '.join(erro.faltantes)}.",
+            proximo=f"{onde} --help",
+        )
+    except CorpoExcedido as erro:
+        return None, 0, _DadosRecusa(
+            saida=2,
+            codigo="corpo-excedido",
+            onde=onde,
+            recebido=chave_alvo,
+            regra=f"referencia:lousa · sangria limitada a {TETO_SANGRIA_TOKENS} tokens",
+            cura=str(erro),
+            proximo=f"{onde} --help",
+        )
+    return sangria, medicao.tokens, None
+
+
+def _imprimir_recibo_sangria(item: ItemDeTrabalho, tokens_sangria: int, *, como_json: bool) -> None:
+    if como_json:
+        dado = _item_para_json(item)
+        dado["sangria_valida"] = True
+        dado["tokens_sangria"] = tokens_sangria
+        dado["teto_sangria_tokens"] = TETO_SANGRIA_TOKENS
+        dado["sessao_id"] = item.sangria.sessao_id if item.sangria is not None else None
+        _escrever_json(dado)
+        return
+    _escrever(_formatar_item(item, com_corpo=False))
+    sid = item.sangria.sessao_id if item.sangria is not None and item.sangria.sessao_id else "-"
+    _escrever(f"sangria_valida: true · {tokens_sangria}/{TETO_SANGRIA_TOKENS} tokens · sessao_id: {sid}")
 
 
 def _resolver_chave_criar(args: argparse.Namespace) -> str:
@@ -686,6 +853,8 @@ def _construir_item_novo(
     args: argparse.Namespace,
     cadeira: str,
     chave_alvo: str,
+    *,
+    sangria: SangriaDeContexto | None = None,
 ) -> tuple[ItemDeTrabalho | None, _DadosRecusa | None]:
     card_final = normalizar_card(args.card) if args.card else (
         normalizar_card(chave_alvo.split(":", 1)[1]) if chave_alvo.startswith("card:") else None
@@ -721,7 +890,7 @@ def _construir_item_novo(
             card=card_final,
             turno=turno_final,
             estagio=args.estagio or "",
-            proxima_jogada=args.proxima_jogada or "",
+            proxima_jogada=args.proxima_jogada or (sangria.proxima_jogada if sangria is not None else ""),
             corpo=corpo_final,
             chapeu=args.chapeu,
             ocasiao=ocasiao_final,
@@ -729,6 +898,8 @@ def _construir_item_novo(
             atualizado_em=agora,
             versao=1,
             criterio_fecho=args.criterio_fecho or "",
+            ponteiros=sangria.ponteiros_ativos if sangria is not None else (),
+            sangria=sangria,
         )
     except CorpoExcedido as erro:
         return None, _DadosRecusa(
@@ -756,11 +927,24 @@ def _construir_item_novo(
 def _lousa_criar(argv: list[str]) -> int:
     parser = _parser_lousa_base("fila criar lousa")
     _adicionar_flags_moldura(parser)
+    _adicionar_flags_sangria(parser)
     parser.add_argument("--corpo", dest="corpo")
     parser.add_argument("--stdin", action="store_true")
     args, rc = _parsear_subcomando(parser, "criar", "lousa", argv)
     if args is None:
         return rc
+    if args.stdin and args.sangria:
+        return _recusar(
+            _DadosRecusa(
+                saida=2,
+                codigo="combinacao-invalida",
+                onde="fila criar lousa",
+                recebido="--stdin + --sangria",
+                regra="não combine --stdin (corpo) com --sangria (JSON em stdin) na mesma chamada",
+                cura="Use --sangria-json ou flags estruturadas se o corpo vier por --stdin.",
+                proximo="fila criar lousa --help",
+            )
+        )
     cadeira, rc_cad = _resolver_cadeira(args, "criar")
     if cadeira is None:
         return rc_cad
@@ -794,20 +978,32 @@ def _lousa_criar(argv: list[str]) -> int:
                 proximo=f"fila ler lousa {chave_alvo}",
             )
         )
-    item, rec = _construir_item_novo(args, cadeira, chave_alvo)
+    sangria_obj: SangriaDeContexto | None = None
+    tokens_sangria = 0
+    if _tem_flags_sangria(args):
+        sangria_obj, tokens_sangria, rec_s = _construir_sangria_de_args(
+            args, onde="fila criar lousa", chave_alvo=chave_alvo
+        )
+        if rec_s is not None:
+            return _recusar(rec_s)
+    item, rec = _construir_item_novo(args, cadeira, chave_alvo, sangria=sangria_obj)
     if rec is not None or item is None:
         return _recusar(rec) if rec is not None else 2
     try:
         gravado = lousa.gravar_trabalho(cadeira, item)
     except Fora as erro:
         return _recusar_fora("fila criar lousa", chave_alvo, erro)
-    _imprimir_item(gravado, como_json=bool(args.como_json))
+    if sangria_obj is not None:
+        _imprimir_recibo_sangria(gravado, tokens_sangria, como_json=bool(args.como_json))
+    else:
+        _imprimir_item(gravado, como_json=bool(args.como_json))
     return 0
 
 
 def _parser_lousa_trocar() -> argparse.ArgumentParser:
     parser = _parser_lousa_base("fila trocar lousa")
     _adicionar_flags_moldura(parser)
+    _adicionar_flags_sangria(parser)
     parser.add_argument("--anexar", "--acrescentar", dest="anexar")
     parser.add_argument("--antes", dest="antes")
     parser.add_argument("--depois", dest="depois")
@@ -830,10 +1026,11 @@ def _parser_lousa_trocar() -> argparse.ArgumentParser:
 
 
 def _detectar_modo_trocar(args: argparse.Namespace) -> tuple[str | None, _DadosRecusa | None]:
+    tem_sangria = _tem_flags_sangria(args)
     tem_moldura = any(
         (
             args.estagio is not None,
-            args.proxima_jogada is not None,
+            args.proxima_jogada is not None and not tem_sangria,
             args.criterio_fecho is not None,
             args.chapeu is not None,
             bool(args.guardar),
@@ -853,15 +1050,15 @@ def _detectar_modo_trocar(args: argparse.Namespace) -> tuple[str | None, _DadosR
         )
     )
     tem_afirmacao = any(x is not None for x in (args.afirmar, args.retratar, args.relacao, args.responde))
-    ativos = sum(bool(x) for x in (tem_moldura, tem_corpo, tem_afirmacao))
+    ativos = sum(bool(x) for x in (tem_moldura, tem_corpo, tem_afirmacao, tem_sangria))
     if ativos > 1:
         return None, _DadosRecusa(
             saida=2,
             codigo="combinacao-invalida",
             onde="fila trocar lousa",
-            recebido="moldura/corpo/afirmacao",
-            regra="referencia:lousa · não misture moldura, corpo e afirmação na mesma chamada",
-            cura="Altere apenas a moldura, apenas o corpo ou apenas uma afirmação por chamada.",
+            recebido="moldura/corpo/afirmacao/sangria",
+            regra="referencia:lousa · não misture moldura, corpo, afirmação e sangria na mesma chamada",
+            cura="Altere apenas a moldura, apenas o corpo, apenas uma afirmação ou apenas a sangria por chamada.",
             proximo="fila trocar lousa --help",
         )
     if ativos == 0:
@@ -870,10 +1067,12 @@ def _detectar_modo_trocar(args: argparse.Namespace) -> tuple[str | None, _DadosR
             codigo="argumento-ausente",
             onde="fila trocar lousa",
             recebido="(sem alteração)",
-            regra="fila trocar lousa exige campos de moldura, edição de corpo ou afirmação",
-            cura="Informe ao menos uma alteração de moldura, corpo ou afirmação.",
+            regra="fila trocar lousa exige moldura, edição de corpo, afirmação ou sangria",
+            cura="Informe ao menos uma alteração de moldura, corpo, afirmação ou sangria.",
             proximo="fila trocar lousa --help",
         )
+    if tem_sangria:
+        return "sangria", None
     if tem_moldura:
         return "moldura", None
     if tem_corpo:
@@ -921,6 +1120,7 @@ def _trocar_moldura(
         sinais_chao_movido=existente.sinais_chao_movido,
         ponteiros=existente.ponteiros,
         afirmacoes=existente.afirmacoes,
+        sangria=existente.sangria,
     )
     try:
         gravado = lousa.gravar_trabalho(existente.cadeira, atualizado, versao_esperada=args.versao)
@@ -979,6 +1179,7 @@ def _trocar_corpo(
             sinais_chao_movido=existente.sinais_chao_movido,
             ponteiros=existente.ponteiros,
             afirmacoes=existente.afirmacoes,
+            sangria=existente.sangria,
         )
         gravado = lousa.gravar_trabalho(existente.cadeira, atualizado, versao_esperada=args.versao)
     except ConflitoDeVersao as erro:
@@ -1103,6 +1304,46 @@ def _trocar_afirmacao(
     return 0
 
 
+def _trocar_sangria(
+    args: argparse.Namespace,
+    existente: ItemDeTrabalho,
+    lousa: LousaDeTrabalho,
+) -> int:
+    sangria, tokens_sangria, rec = _construir_sangria_de_args(
+        args, onde="fila trocar lousa", chave_alvo=existente.chave
+    )
+    if rec is not None or sangria is None:
+        return _recusar(rec) if rec is not None else 2
+    atualizado = ItemDeTrabalho(
+        chave=existente.chave,
+        cadeira=existente.cadeira,
+        situacao=existente.situacao,
+        card=existente.card,
+        turno=existente.turno,
+        estagio=existente.estagio,
+        proxima_jogada=sangria.proxima_jogada,
+        corpo=existente.corpo,
+        chapeu=existente.chapeu,
+        ocasiao=existente.ocasiao,
+        guardado_em=existente.guardado_em,
+        atualizado_em=agora_iso(),
+        versao=existente.versao,
+        criterio_fecho=existente.criterio_fecho,
+        sinais_chao_movido=existente.sinais_chao_movido,
+        ponteiros=sangria.ponteiros_ativos,
+        afirmacoes=existente.afirmacoes,
+        sangria=sangria,
+    )
+    try:
+        gravado = lousa.gravar_trabalho(existente.cadeira, atualizado, versao_esperada=args.versao)
+    except ConflitoDeVersao as erro:
+        return _recusar_conflito_lousa(args.versao, existente.chave, erro)
+    except Fora as erro:
+        return _recusar_fora("fila trocar lousa", existente.chave, erro)
+    _imprimir_recibo_sangria(gravado, tokens_sangria, como_json=bool(args.como_json))
+    return 0
+
+
 def _lousa_trocar(argv: list[str]) -> int:
     args, rc = _parsear_subcomando(_parser_lousa_trocar(), "trocar", "lousa", argv)
     if args is None:
@@ -1134,6 +1375,8 @@ def _lousa_trocar(argv: list[str]) -> int:
         return _recusar_fora("fila trocar lousa", chave_alvo, erro)
     if existente is None:
         return _recusar_ausente_lousa("fila trocar lousa", chave_alvo, cadeira)
+    if modo == "sangria":
+        return _trocar_sangria(args, existente, lousa)
     if modo == "moldura":
         return _trocar_moldura(args, existente, lousa)
     if modo == "corpo":

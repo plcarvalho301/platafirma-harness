@@ -60,6 +60,11 @@ esquema_entrada:
       opcional_em:
         - descansar
       descricao: sinais estruturados da fita enviados para coleta assíncrona no descanso
+    escape_sangria:
+      tipo: string
+      opcional_em:
+        - descansar
+      descricao: justificativa explícita para encerrar sessão em janela cheia quando a gravação da sangria na lousa falhar
 
 operacoes:
   - nome: abrir
@@ -109,12 +114,14 @@ operacoes:
     ato_catalogo: apagar
     escrita: true
     exige_sessao: true
-    resumo: encerra a sessão ativa, despacha coleta assíncrona e limpa estado da sessão preservando trabalho
+    resumo: encerra a sessão ativa, valida sangria em janela cheia com foco aberto, despacha coleta assíncrona e limpa estado da sessão preservando trabalho
     uso:
-      - "expediente descansar [--sessao-id <uuid>] [--json]"
+      - "expediente descansar [--sessao-id <uuid>] [--escape-sangria <motivo>] [--json]"
     flags:
       - flag: "--sessao-id <uuid>"
         resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
+      - flag: "--escape-sangria <motivo>"
+        resumo: justificativa explícita para encerrar em janela cheia caso o Valkey da cadeira recuse a gravação da sangria
       - flag: "--json"
         resumo: emite o recibo estruturado do encerramento em JSON
     exemplo: "expediente descansar --sessao-id <uuid> --json"
@@ -163,6 +170,21 @@ codigos:
     diagnostico: "As observações enviadas no descanso não são JSON válido."
     cura: "Envie um objeto JSON válido em stdin ou deixe stdin vazio no descanso."
     proximo: "expediente descansar --help"
+  - codigo: sangria-incompleta
+    classe_saida: erro
+    atos: [descansar]
+    regra: "interface-de-verbo:expediente#descansar"
+    diagnostico: "A sessão em janela cheia tem foco aberto sem sangria mínima registrada."
+    cura: "Grave a sangria com `fila trocar lousa <chave> --sangria` informando foco, decisoes_firmadas, caminhos_descartados (com motivo), ponteiros_ativos e proxima_jogada, ou use --escape-sangria se a lousa falhar."
+    proximo: "fila trocar lousa --help"
+  - codigo: orcamento-excedido
+    classe_saida: erro
+    dispara: parada:janela-cheia
+    atos: [abrir, ler, descansar]
+    regra: "interface-de-verbo:expediente#codigos-de-saida"
+    diagnostico: "A sessão atingiu a catraca dura de orçamento de tokens na porta."
+    cura: "Grave a sangria de contexto via `fila` e encerre o expediente com `expediente descansar`."
+    proximo: "fila trocar lousa --help"
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa

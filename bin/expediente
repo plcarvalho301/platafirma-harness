@@ -47,6 +47,7 @@ from ajuda.servir import (  # noqa: E402
     recusar_uso,
 )
 from cliente_io.copia_chapeu import montar_copia_chapeu
+from cliente_io.lousa import CAMPOS_MINIMOS_SANGRIA  # noqa: E402
 from cliente_io.lousa import Fora as LousaFora  # noqa: E402
 from cliente_io.lousa import lousa_do_ambiente  # noqa: E402
 from cliente_io.nomes_casa import (  # noqa: E402
@@ -571,7 +572,80 @@ def _despachar_coleta_assincrona(
     return True
 
 
-def ato_descansar(*, sessao_arg: str | None, como_json: bool) -> int:
+def _chave_foco_sessao(foco: Mapping[str, Any]) -> str:
+    trab = str(foco.get("trabalho") or "").strip()
+    if trab:
+        return trab
+    card = str(foco.get("card") or "").strip().lstrip("#")
+    return f"card:{card}" if card else ""
+
+
+def _sangria_minima_presente(cadeira: str, sessao_id: str, chave_foco: str) -> tuple[bool, bool]:
+    if not cadeira or not chave_foco:
+        return False, False
+    try:
+        item = lousa_do_ambiente().ler_trabalho(cadeira, chave_foco)
+    except LousaFora:
+        return False, True
+    if item is None or item.sangria is None:
+        return False, False
+    if item.sangria.sessao_id and item.sangria.sessao_id != sessao_id:
+        return False, False
+    return True, False
+
+
+def _validar_sangria_descanso(
+    *,
+    sessao_id: str,
+    cadeira: str,
+    sessao_sec: Mapping[str, Any],
+    escape_sangria: str | None,
+) -> int | None:
+    estagio = str(sessao_sec.get("estagio_orcamento") or "normal").strip().lower()
+    if estagio not in ("aviso", "catraca"):
+        return None
+    foco = sessao_sec.get("foco")
+    if not isinstance(foco, Mapping) or not foco:
+        return None
+    if bool(sessao_sec.get("sangria_gravada", False)):
+        return None
+    if (escape_sangria or "").strip():
+        return None
+    chave_foco = _chave_foco_sessao(foco)
+    tem_sangria, lousa_fora = _sangria_minima_presente(cadeira, sessao_id, chave_foco)
+    if tem_sangria:
+        return None
+    faltantes = ", ".join(CAMPOS_MINIMOS_SANGRIA)
+    if lousa_fora:
+        cura = (
+            f"Valkey da cadeira indisponível para conferir ou gravar sangria ({faltantes}). "
+            "Repita com --escape-sangria \"<motivo>\" para encerrar sem travar a cadeira."
+        )
+        prox = f'expediente descansar --sessao-id {sessao_id} --escape-sangria "lousa indisponivel"'
+    else:
+        alvo = chave_foco or "<chave>"
+        cura = (
+            f"Sessão em janela cheia ({estagio}) com trabalho aberto exige sangria mínima ({faltantes}). "
+            f"Grave antes com `fila trocar lousa {alvo} --sangria` (ou --escape-sangria se a lousa falhar)."
+        )
+        prox = f"fila trocar lousa {alvo} --sangria --json"
+    return recusar_uso(
+        "expediente",
+        "descansar",
+        DetalheRecusaUso(
+            codigo="sangria-incompleta",
+            onde="expediente descansar",
+            recebido=sessao_id,
+            regra="interface-de-verbo:expediente#descansar · janela cheia com foco aberto exige sangria mínima",
+            cura=cura,
+            proximo=prox,
+        ),
+    )
+
+
+def ato_descansar(
+    *, sessao_arg: str | None, como_json: bool, escape_sangria: str | None = None
+) -> int:
     """Encerra a sessão ativa, limpa roteiro/sessao e rascunhos da fita preservando trabalho e despacha coleta."""
     sessao_id = _sessao_do_pedido(sessao_arg)
     if not sessao_id:
@@ -601,13 +675,22 @@ def ato_descansar(*, sessao_arg: str | None, como_json: bool) -> int:
     if reg is None:
         return _recusar_chave_inexistente("descansar", sessao_id)
 
+    cadeira = str(reg.get("cadeira") or (os.environ.get("PF_CADEIRA") or "").strip())
+    sessao_sec = reg.get("sessao") if isinstance(reg.get("sessao"), Mapping) else {}
+    rc_sangria = _validar_sangria_descanso(
+        sessao_id=sessao_id,
+        cadeira=cadeira,
+        sessao_sec=sessao_sec,
+        escape_sangria=escape_sangria,
+    )
+    if rc_sangria is not None:
+        return rc_sangria
+
     try:
         mem.apagar(sessao_id)
     except (TipoIncompativel, MemoriaFora) as exc:
         return _recusar_erro_memoria("descansar", exc)
 
-    cadeira = str(reg.get("cadeira") or (os.environ.get("PF_CADEIRA") or "").strip())
-    sessao_sec = reg.get("sessao") if isinstance(reg.get("sessao"), Mapping) else {}
     ordem_id = str(sessao_sec.get("ordem_id") or (os.environ.get("PF_ORDEM_ID") or "").strip())
 
     lousa_trab = lousa_do_ambiente()
@@ -622,18 +705,24 @@ def ato_descansar(*, sessao_arg: str | None, como_json: bool) -> int:
         except LousaFora:
             pass
 
+    escape_limpo = (escape_sangria or "").strip()
+    obs_envio = list(observacoes)
+    if escape_limpo:
+        obs_envio.append({"tipo": "escape_sangria", "motivo": escape_limpo, "sessao_id": sessao_id})
     coleta_ok = _despachar_coleta_assincrona(
         sessao_id=sessao_id,
         cadeira=cadeira,
-        observacoes=observacoes,
+        observacoes=obs_envio,
     )
-    payload = {
+    payload: dict[str, Any] = {
         "sessao_id": sessao_id,
         "encerrada": True,
         "trabalho_preservado": True,
         "coleta_despachada": coleta_ok,
         "despedida": DESPEDIDA,
     }
+    if escape_limpo:
+        payload["escape_sangria"] = escape_limpo
     return _emitir_saida(payload, [DESPEDIDA], como_json=como_json)
 
 
@@ -666,6 +755,8 @@ def _montar_parser(ato: str) -> _ParserExpediente:
         p.add_argument("--chapeu", default=None)
         p.add_argument("--carimbo", default=None)
         p.add_argument("--tem-project", action="store_true")
+    elif ato == "descansar":
+        p.add_argument("--escape-sangria", default=None)
     return p
 
 
@@ -713,7 +804,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if primeiro == "ler":
         return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
-    return ato_descansar(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
+    return ato_descansar(
+        sessao_arg=ns.sessao_id,
+        como_json=bool(ns.json),
+        escape_sangria=getattr(ns, "escape_sangria", None),
+    )
 
 
 if __name__ == "__main__":

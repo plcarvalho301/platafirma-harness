@@ -135,6 +135,7 @@ operacoes:
         uso:
           - "fila criar lousa [--card <n>|--turno <id>|<alvo>] [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--corpo <t>|--stdin] [--chapeu <slug>] [--json]"
           - "fila criar lousa --guardar (--ocasiao-card <n>|--ocasiao-pedido <t>|--ocasiao-chapeu <slug>) [--estado-card <e>] [--json]"
+          - "fila criar lousa [--card <n>|--turno <id>|<alvo>] (--sangria|--sangria-json <json>|--foco <t> --decisao <t> --descartado <c::m> --ponteiro <t> --proxima-jogada <t>) [--json]"
         flags:
           - flag: "--card <n>"
             resumo: vincula a card:<n>
@@ -160,10 +161,24 @@ operacoes:
             resumo: retoma ao vestir o chapéu
           - flag: "--estado-card <e>"
             resumo: estado de referência do card na ocasião
+          - flag: "--sangria"
+            resumo: lê pacote estruturado de sangria em JSON pela entrada padrão (até 600 tokens)
+          - flag: "--sangria-json <json>"
+            resumo: recebe pacote estruturado de sangria em JSON diretamente por argumento
+          - flag: "--foco <t>"
+            resumo: foco e ponto atual da sangria estruturada
+          - flag: "--decisao <t>"
+            resumo: decisão firmada da sangria (repetível)
+          - flag: "--descartado <c::m>"
+            resumo: caminho descartado com motivo no formato 'caminho :: motivo' (repetível)
+          - flag: "--ponteiro <t>"
+            resumo: ponteiro ativo da sangria (repetível)
+          - flag: "--sessao-id <uuid>"
+            resumo: sessão de origem carimbada na sangria (padrão PF_SESSAO)
           - flag: "--cadeira <slug>"
             resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
           - flag: "--json"
-            resumo: emite o item criado em JSON
+            resumo: emite o item criado em JSON (com sangria_valida quando grava sangria)
         exemplo: "fila criar lousa --card 4756 --estagio execucao --proxima-jogada \"fechar t3\""
       - nome: rascunho
         resumo: cria rascunho novo lendo conteúdo pela entrada padrão (recusa chave existente)
@@ -196,6 +211,7 @@ operacoes:
           - "fila trocar lousa <alvo> [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--chapeu <slug>] [--guardar ...] [--versao <v>] [--json]"
           - "fila trocar lousa <alvo> (--anexar <t>|--substituir <t>|--antes <a> --depois <d> [--todos]|--limpar) [--stdin] [--versao <v>] [--json]"
           - "fila trocar lousa <alvo> (--afirmar <t> [--assunto <s>] [--tipo <t>] [--responde <id> --relacao <r>] [--independente] | --retratar <id>) [--versao <v>] [--json]"
+          - "fila trocar lousa <alvo> (--sangria|--sangria-json <json>|--foco <t> --decisao <t> --descartado <c::m> --ponteiro <t> --proxima-jogada <t>) [--versao <v>] [--json]"
         flags:
           - flag: "--estagio <t>"
             resumo: atualiza estágio (moldura; também --proxima-jogada, --criterio-fecho, --chapeu, --guardar, --ocasiao-*)
@@ -215,12 +231,26 @@ operacoes:
             resumo: id da afirmação revista com --relacao atualiza|corrige|retrata
           - flag: "--independente"
             resumo: permite coexistir afirmação no mesmo assunto
+          - flag: "--sangria"
+            resumo: lê pacote estruturado de sangria em JSON pela entrada padrão (até 600 tokens)
+          - flag: "--sangria-json <json>"
+            resumo: recebe pacote estruturado de sangria em JSON diretamente por argumento
+          - flag: "--foco <t>"
+            resumo: foco e ponto atual da sangria estruturada
+          - flag: "--decisao <t>"
+            resumo: decisão firmada da sangria (repetível)
+          - flag: "--descartado <c::m>"
+            resumo: caminho descartado com motivo no formato 'caminho :: motivo' (repetível)
+          - flag: "--ponteiro <t>"
+            resumo: ponteiro ativo da sangria (repetível)
+          - flag: "--sessao-id <uuid>"
+            resumo: sessão de origem carimbada na sangria (padrão PF_SESSAO)
           - flag: "--versao <v>"
             resumo: versão otimista esperada (saída 1 se divergir)
           - flag: "--cadeira <slug>"
             resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
           - flag: "--json"
-            resumo: emite o item atualizado em JSON
+            resumo: emite o item atualizado em JSON (com sangria_valida quando grava sangria)
         exemplo: "fila trocar lousa card:4756 --afirmar \"porta 6379 sem AUTH\" --tipo decisao --assunto valkey"
       - nome: rascunho
         resumo: substitui conteúdo de rascunho existente via stdin conferindo --versao
@@ -471,9 +501,16 @@ codigos:
     classe_saida: erro
     atos: [criar, trocar]
     regra: "referencia:lousa"
-    diagnostico: "O corpo do item excede o teto de 1.500 tokens."
-    cura: "Reduza ou remova o que venceu no corpo antes de gravar."
+    diagnostico: "O corpo do item (1.500 tokens) ou o pacote de sangria (600 tokens) excede o teto."
+    cura: "Reduza ou remova o que venceu antes de gravar."
     proximo: "fila ler lousa"
+  - codigo: sangria-incompleta
+    classe_saida: erro
+    atos: [criar, trocar]
+    regra: "referencia:lousa"
+    diagnostico: "O pacote de sangria de contexto omitiu um ou mais campos mínimos obrigatórios ou descartado sem motivo."
+    cura: "Informe foco, decisoes_firmadas, caminhos_descartados (com motivo), ponteiros_ativos e proxima_jogada."
+    proximo: "fila trocar lousa --help"
   - codigo: sobreposicao-de-afirmacao
     classe_saida: erro
     atos: [trocar]
