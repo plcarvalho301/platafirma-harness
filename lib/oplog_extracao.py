@@ -206,6 +206,13 @@ EVENTOS_FORA_DA_PARTICAO = frozenset(
         "retrato_indisponivel",
         "projecao_porta_reserva",
         "coleta_descanso_falhou",
+        "orcamento_aviso",
+        "orcamento_catraca_atingida",
+        "orcamento_catraca_bloqueio",
+        "orcamento_escape",
+        "orcamento_sangria_gravada",
+        "orcamento_escape_sangria",
+        "orcamento_descanso_recusado",
     }
 )
 # Forma legada gravada por `_emitir_ficha_escrita` entre 25 e 28/11 (#4441/#4480) sem `evento`;
