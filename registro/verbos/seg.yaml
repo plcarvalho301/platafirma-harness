@@ -247,14 +247,6 @@ exemplos:
   - "seg verificar pdp"
   - "seg listar concessao"
 
-variantes:
-  segredos: segredo
-  kcadm: keycloak
-  historico: listar
-  vocabulario: listar
-  orfaos: verificar
-  politica: verificar
-
 variantes_flag:
   "--dry-run": "ensaiar"
   "--ensaio": "ensaiar"

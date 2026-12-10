@@ -63,7 +63,7 @@ operacoes:
     exemplo: "acesso vocabulario dominio"
 
   - nome: politica
-    ato_catalogo: verificar
+    ato_catalogo: escrever
     escrita: true
     resumo: confere ou importa o vocabulário de politica.yaml no banco
     uso:
@@ -130,11 +130,6 @@ operacoes:
 exemplos:
   - "acesso listar"
   - "acesso decidir sessao_abrir sessao:fabrica"
-
-variantes:
-  importar: politica
-  verificar: decidir
-  checar: decidir
 
 codigos:
   - codigo: flag-por-removida

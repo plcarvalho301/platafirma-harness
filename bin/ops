@@ -23,18 +23,6 @@ ATO_ATUAL="$cmd"
 shift
 
 case "$cmd" in
-  _medir-suite|_medir-imagem)
-    peca="$AQUI/_ops/promover.sh"
-    if [ ! -r "$peca" ]; then
-      ops_recusar 1 "ato-nao-servido" "ops $cmd" "$cmd" \
-        "gancho interno de promover ainda sem peça em bin/_ops/promover.sh" \
-        "aguarde a task que entrega ops promover" "ops promover --help"
-    fi
-    # shellcheck disable=SC1090
-    . "$peca"
-    ops_interno_promover "$cmd" "$@"
-    exit $?
-    ;;
   expurgar)
     ops_variante_recusar_desativada ops expurgar "ops limpar arvore-da-release${*:+ $*}"
     ;;

@@ -88,12 +88,16 @@ operacoes:
     resumo: verifica árvore, release ou instância de operação contra régua explícita ou declarado (herda leitura do ops)
     uso:
       - "ops verificar instancia <servico|stack|release|verbo|skill|jobs|unit|procedencia|ferramental|dependencias|front>[:<slug>] [--regua gabarito:declarado] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
-      - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--json]"
+      - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--card <id>] [--sha-main <sha>] [--json]"
       - "ops verificar [instancia] <agenda|units|ambiente|ingress|automacao> [--json]"
-      - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
+      - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--card <id>] [--sha-main <sha>] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
     flags:
       - flag: "--regua <chave>"
         resumo: chave da régua de verificação (gabarito:<slug>, teste:<slug> ou suite:<sincronizacao|subida|regressivo>)
+      - flag: "--card <id>"
+        resumo: número ou chave do card avaliado nas guardas de admissão e esteira
+      - flag: "--sha-main <sha>"
+        resumo: revisão de referência da main para recorte do diff na verificação de repositório
       - flag: "--servido <blob>"
         resumo: carimbo de blob servido para confrontar em ops verificar instancia skill:<nome>
       - flag: "--avisos"
@@ -359,7 +363,6 @@ exemplos:
 variantes:
   status: listar
   ver: ler
-  checar: verificar
   expurgar: limpar
 
 codigos:

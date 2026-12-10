@@ -61,7 +61,7 @@ operacoes:
 
   - nome: medir-federacao
     ato_catalogo: verificar
-    escrita: true
+    escrita: false
     resumo: mede o gate da federação consultada em pasta isolada sem ferramentas
     uso:
       - "agente medir-federacao [--espera <segundos>] [--json]"

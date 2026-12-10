@@ -115,11 +115,13 @@ operacoes:
     escrita: false
     resumo: verifica qualidade e forma das consultas registradas no log
     uso:
-      - "motor lintar [--limite <n>]"
-      - "motor <inst> lintar [--limite <n>]"
+      - "motor lintar [--desde <AAAA-MM-DD>] [--json]"
+      - "motor <inst> lintar [--desde <AAAA-MM-DD>] [--json]"
     flags:
-      - flag: "--limite <n>"
-        resumo: limita a quantidade de consultas analisadas
+      - flag: "--desde <AAAA-MM-DD>"
+        resumo: filtra consultas registradas a partir da data informada
+      - flag: "--json"
+        resumo: emite o resultado estruturado em JSON
     exemplo: "motor rag lintar"
 
   - nome: parear

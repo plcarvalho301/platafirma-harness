@@ -14,7 +14,7 @@ parametros:
     tipo: texto
     obrigatorio: true
 tempo_maximo: 120
-cache_vereditos: por_arvore
+cache_vereditos: nenhum
 instrucoes:
   - id: ler-arvore
     verbo: ops

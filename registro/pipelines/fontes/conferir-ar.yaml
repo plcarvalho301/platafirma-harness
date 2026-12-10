@@ -31,7 +31,7 @@ instrucoes:
     substrato: "repositorio:{familia}"
     args:
       - instancia
-      - servico
+      - "servico:{familia}"
       - --regua
       - gabarito:declarado
     tempo_maximo: 30

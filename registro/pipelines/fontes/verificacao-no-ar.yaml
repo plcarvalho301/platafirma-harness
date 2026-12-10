@@ -19,7 +19,7 @@ instrucoes:
     substrato: "release:{repositorio}:{sha}"
     args:
       - instancia
-      - servico
+      - "servico:{repositorio}"
       - --regua
       - gabarito:declarado
       - --json

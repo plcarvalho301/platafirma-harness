@@ -59,7 +59,7 @@ instrucoes:
     substrato: "stack:{stack}"
     args:
       - "stack:{stack}"
-      - --revisao
+      - --desenvolvimento
       - "{montar.sha}"
     tempo_maximo: 300
     em_saida:

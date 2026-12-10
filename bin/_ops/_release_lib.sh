@@ -1245,82 +1245,6 @@ exigir_deploy_se_stack() {
 # a suite, roda como job (`sessao longjob`, fora do cgroup da porta) e o promover espera ate PF_GATE_TETO_S
 # (90). Terminou antes: segue com o exit que o job gravou. Nao terminou: devolve 6 e a mesma promocao,
 # chamada de novo, acha o job (anexa) ou a medida concluida ha menos de 30 min. Sai 6 = em andamento.
-GATE_IMAGEM_DETALHE=""
-
-imagem_marca() {  # $1=repo $2=sha $3=stack ; o exit que o job de imagem gravou
-  printf '%s/var/log/release-gate/imagem-%s-%s-%s.rc' "${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}" "$1" "$2" "$3"
-}
-
-gate_imagem_teste() {  # $1=repo $2=sha $3=stack ; 0 verde · 4 vermelho · 3 nao rodou · 6 em andamento
-  local repo="$1" sha="$2" s="$3" ajud sessao_bin marca unit="" out_job log_job="" teto="${PF_GATE_TETO_S:-90}" t=0 rc=0
-  ajud="$(achar_deploy)"
-  sessao_bin="$(achar_verbo sessao)"
-  if [ "${PF_GATE_SINCRONO:-0}" = 1 ] || [ -z "$sessao_bin" ]; then
-    "$ajud" testar "$s" "$sha" || rc=$?
-    return "$rc"
-  fi
-  marca="$(imagem_marca "$repo" "$sha" "$s")"
-  mkdir -p "$(dirname "$marca")" 2>/dev/null || true
-  unit="$("$sessao_bin" longjob list 2>/dev/null \
-    | awk -v alvo="_medir-imagem $repo $sha $s" '$3 == "active" && index($0, alvo) { sub(/\.service$/, "", $1); print $1; exit }')"
-  if [ -n "$unit" ]; then
-    log_job="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/log/jobs/${unit}.log"
-    printf 'gate:      a medicao de imagem desta rev ja roda no job %s — anexo a ele\n' "$unit" >&2
-  elif [ -z "$(find "$marca" -mmin -30 2>/dev/null)" ]; then
-    rm -f "$marca"
-    out_job="$(PF_GATE_SINCRONO=1 "$sessao_bin" longjob run "imagem-${sha:0:7}" "$AQUI/ops" _medir-imagem "$repo" "$sha" "$s" 2>&1 7>&- 8>&- 9>&- 10>&-)" || out_job=""
-    unit="$(printf '%s\n' "$out_job" | grep -oE 'platafirma-job-[A-Za-z0-9_.@-]+' | head -n 1)"
-    log_job="$(printf '%s\n' "$out_job" | grep -oE '/[^ ]+\.log' | head -n 1)"
-    if [ -z "$unit" ]; then   # sem longjob (conta sem systemd --user): mede aqui, sincrono
-      "$ajud" testar "$s" "$sha" || rc=$?
-      return "$rc"
-    fi
-  fi
-  while [ ! -f "$marca" ] && [ "$t" -lt "$teto" ]; do sleep 2; t=$((t + 2)); done
-  if [ -f "$marca" ]; then
-    rc="$(head -n 1 "$marca" 2>/dev/null)"
-    case "$rc" in ''|*[!0-9]*) rc=3 ;; esac
-    [ "$rc" -ne 0 ] || printf 'gate:      imagem %s verde%s\n' "$s" "${unit:+ (job $unit)}"
-    return "$rc"
-  fi
-  GATE_IMAGEM_DETALHE="job ${unit:-?} passou de ${teto}s; log ${log_job:-sessao longjob log ${unit:-?}}"
-  return 6
-}
-
-gate_imagem() {  # $1=repo $2=sha ; 0 verde · 3 nao rodou · 4 reprovou · 6 em andamento
-  local repo="$1" sha="$2" s rc ajudante_bin
-  local medir=(${STACKS_PROMOVER[@]+"${STACKS_PROMOVER[@]}"} ${STACKS_TESTE[@]+"${STACKS_TESTE[@]}"})
-  [ "${#medir[@]}" -gt 0 ] || return 0
-  ajudante_bin="$(achar_deploy)"
-  [ -n "$ajudante_bin" ] || {
-    printf 'release: dependência ausente: ajudante bin/_release/stack não encontrado e a família tem stacks (%s)\n' "${medir[*]}" >&2
-    return 3; }
-  for s in ${STACKS_PROMOVER[@]+"${STACKS_PROMOVER[@]}"}; do
-    rc=0
-    "$ajudante_bin" testar "$s" "$sha" || rc=$?
-    case "$rc" in
-      0) ;;
-      4) printf 'release: recusa: passo de teste da imagem da stack %s reprovou na rev %s — current intacto\n' "$s" "${sha:0:7}" >&2
-         return 4 ;;
-      *) printf 'release: passo de teste da imagem da stack %s não rodou na rev %s (exit %s) — current intacto\n' "$s" "${sha:0:7}" "$rc" >&2
-         return 3 ;;
-    esac
-  done
-  for s in ${STACKS_TESTE[@]+"${STACKS_TESTE[@]}"}; do
-    rc=0
-    gate_imagem_teste "$repo" "$sha" "$s" || rc=$?
-    case "$rc" in
-      0) ;;
-      4) printf 'release: recusa: passo de teste da imagem da stack %s reprovou na rev %s — current intacto\n' "$s" "${sha:0:7}" >&2
-         return 4 ;;
-      6) return 6 ;;
-      *) printf 'release: passo de teste da imagem da stack %s não rodou na rev %s (exit %s) — current intacto\n' "$s" "${sha:0:7}" "$rc" >&2
-         return 3 ;;
-    esac
-  done
-  return 0
-}
-
 # Biblioteca de front: familia que traz Dockerfile na raiz e src/base/
 # (platafirma-ui) tem a imagem platafirma/ui:<versao> construida da arvore que sobe, ANTES de trocar
 # current; lock de src/base que mudou sem a versao subir recusa (exit 4, current intacto). As telas
@@ -2188,11 +2112,11 @@ reiniciar_porta() {
 # segura a promocao. Mede com o conferir da propria rev, PF_CONFERIR_ORIGEM=0 (o checkout E o
 # repo; origem nao mede nada ali). Divergencia e politica: exit 4, current intacto.
 gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
-  local repo="$1" sha="$2" atual="$3" esp arvore impl
+  local repo="$1" sha="$2" atual="$3" esp arvore
   [ "$repo" = "$FAMILIA_BIN" ] || return 0
-  esp="$(espelho_de "$repo")"; arvore="$PROD_RAIZ/$repo/$sha"; impl="$arvore/bin/_release/conferir/conferir.py"
-  if [ ! -f "$impl" ]; then
-    printf 'gate:      rev %s nao traz bin/_release/conferir — anterior ao gate; nada medido\n' "${sha:0:7}"
+  esp="$(espelho_de "$repo")"; arvore="$PROD_RAIZ/$repo/$sha"
+  if [ ! -d "$arvore/lib/verificador" ]; then
+    printf 'gate:      rev %s nao traz lib/verificador — anterior ao gate; nada medido\n' "${sha:0:7}"
     return 0
   fi
   if [ -z "$atual" ]; then
@@ -2217,7 +2141,9 @@ gate_conferir_verbo() {  # $1=repo $2=sha_candidato $3=sha_atual(ou vazio)
   local rc=0 reprovados=()
   for v in "${verbos[@]}"; do
     rc=0
-    PF_PROD_RAIZ="$PROD_RAIZ" PF_BIN_DIR="$arvore/bin" PF_HARNESS_DIR="$arvore" PF_CONFERIR_ORIGEM=0 python3 "$impl" verbo "$v" || rc=$?
+    PF_PROD_RAIZ="$PROD_RAIZ" PF_BIN_DIR="$arvore/bin" PF_HARNESS_DIR="$arvore" \
+      PYTHONPATH="$arvore/lib${PYTHONPATH:+:$PYTHONPATH}" \
+      python3 -m verificador ops verificar instancia "verbo:$v" --regua gabarito:declarado --json >/dev/null || rc=$?
     [ "$rc" -eq 0 ] || reprovados+=("$v")
   done
   if [ "${#reprovados[@]}" -gt 0 ]; then
@@ -2480,202 +2406,6 @@ _resumo_reprovados_gate() {  # $1=saida [$2=log_job] -> imprime os testes reprov
   done
 }
 
-gate_suite_verdes() {  # $1=repo $2=sha [$3=base: sha no ar] ; 0 verde ou n/a; 4 vermelho medido; 5 nao medido (detalhe nomeia)
-  local repo="$1" sha="$2" base="${3:-}" base_args=()
-  # Com a base (o sha que esta no ar), o portao roda o que o diff base..sha alcanca;
-  # sem ela (familia nova), a lista inteira.
-  [ -z "$base" ] || base_args=(--base "$base")
-  local arvore="$PROD_RAIZ/$repo/$sha"  # "local a=$1 b=...$a" nao ve o $a recem-declarado: outro local
-  GATE_SUITE_STATUS="indisponivel"; GATE_SUITE_DETALHE=""; GATE_SUITE_LOG=""
-  GATE_AMBIENTE_STATUS="indisponivel"; GATE_AMBIENTE_SEGUNDOS=0; GATE_AMBIENTE_CHAVE=""
-  # O portão é o repositório inteiro — toda chave da família que declara
-  # subárvore de teste. Família sem nenhuma não tem suíte a medir (n/a).
-  local venvs="${PLATAFIRMA_VENVS:-$arvore/registro/venvs.json}"
-  [ -r "$venvs" ] || venvs="$AQUI/../registro/venvs.json"
-  local n_chaves=0 _rk _rl _rs _rest
-  while IFS=$'\t' read -r _rk _rl _rs _rest; do
-    [ -n "${_rs:-}" ] && n_chaves=$((n_chaves + 1))
-  done < <(PLATAFIRMA_VENVS="$venvs" python3 "$AQUI/_release/registro.py" --familia "$repo" 2>/dev/null || true)
-  [ "${n_chaves:-0}" -gt 0 ] || { GATE_SUITE_STATUS="n/a"; return 0; }
-  GATE_AMBIENTE_CHAVE="$repo"
-
-  local vereditos_dir="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/pre-push/vereditos"
-  mkdir -p "$vereditos_dir" 2>/dev/null || true
-  GATE_MARCA="$vereditos_dir/gate-$repo-$sha.nao-medido"
-  local log_dir="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/log/release-gate"
-  mkdir -p "$log_dir" 2>/dev/null || true
-  local saida="$log_dir/${sha}.txt"
-  local chave_saida="log:release-gate/${sha}.txt"
-  GATE_SUITE_LOG="$chave_saida"
-
-  # 0) veredito da esteira ontológica (lib/suite/portao.py, var/esteira/<repo>.jsonl):
-  # quando a árvore já está 100% vinculada à ontologia (0 soltos) e a esteira gravou verde
-  # para o par (árvore da mudança, árvore da main), a promoção reaproveita o veredito sem
-  # re-rodar o portão legado (referencias/classes/teste.md).
-  local lib_suite="$AQUI/../lib"
-  if [ -d "$lib_suite/suite" ] && [ -d "$arvore" ]; then
-    local soltos_n=""
-    soltos_n="$(PYTHONPATH="$lib_suite${PYTHONPATH:+:$PYTHONPATH}" python3 -m suite consultar soltos --arvore "$arvore" --json 2>/dev/null \
-      | jq -r '.total_soltos // empty' 2>/dev/null || true)"
-    if [ "$soltos_n" = "0" ]; then
-      local esp_suite arv_mud_tree arv_base_tree="" rc_est=0
-      esp_suite="$(espelho_de "$repo")"
-      arv_mud_tree="$("$GIT" --git-dir="$esp_suite" rev-parse --verify -q "${sha}^{tree}" 2>/dev/null || printf '%s' "$sha")"
-      [ -z "$base" ] || arv_base_tree="$("$GIT" --git-dir="$esp_suite" rev-parse --verify -q "${base}^{tree}" 2>/dev/null || printf '%s' "$base")"
-      local portao_args=(portao "$repo" --arvore "$arvore" --mudanca "$arv_mud_tree")
-      [ -z "$arv_base_tree" ] || portao_args+=(--base "$arv_base_tree")
-      PYTHONPATH="$lib_suite${PYTHONPATH:+:$PYTHONPATH}" python3 -m suite "${portao_args[@]}" >"$saida" 2>&1 || rc_est=$?
-      if [ "$rc_est" -eq 0 ]; then
-        GATE_SUITE_STATUS="verde"
-        GATE_SUITE_DETALHE="reaproveitado (esteira ontológica)"
-        GATE_AMBIENTE_STATUS="reaproveitado"
-        return 0
-      fi
-    fi
-  fi
-
-  # 1) só o memo (PF_TESTE_SO_MEMO): cada chave devolve o veredito gravado por (árvore,
-  # chave) ou 6 ("ainda não medida"). Rev que o pre-push já mediu não roda de novo.
-  # A sondagem do memo escreve em arquivo temporário para não apagar o log real de $saida (DT 1572).
-  local rc_memo=0 memo_out
-  memo_out="$(mktemp "${TMPDIR:-/tmp}/gate-memo.XXXXXX" 2>/dev/null || printf '%s' "$log_dir/.memo-${sha}-$$.txt")"
-  PF_TESTE_SO_MEMO=1 PLATAFIRMA_VENVS="$venvs" bash "$AQUI/_ops/_teste_portao.sh" rodar "$repo" --portao --arvore "$arvore" \
-    ${base_args[@]+"${base_args[@]}"} >"$memo_out" 2>&1 || rc_memo=$?
-  case "$rc_memo" in
-    0) rm -f "$memo_out"
-       GATE_SUITE_STATUS="verde"; GATE_SUITE_DETALHE="reaproveitado"; GATE_AMBIENTE_STATUS="reaproveitado"; return 0 ;;
-    1) [ -s "$saida" ] || cp -f "$memo_out" "$saida" 2>/dev/null || true
-       local _rep_memo _log_t_memo
-       _rep_memo="$(_resumo_reprovados_gate "$saida" "$memo_out")"
-       _log_t_memo="$(_extrair_chave_log_teste "$saida")"
-       rm -f "$memo_out"
-       GATE_SUITE_STATUS="vermelho"
-       if [ -n "$_rep_memo" ]; then
-         GATE_SUITE_DETALHE="${_rep_memo} (reaproveitado · ler_arquivo: ${chave_saida}${_log_t_memo:+, ${_log_t_memo}})"
-       else
-         GATE_SUITE_DETALHE="reaproveitado (veredito ja gravado vermelho para esta arvore · ler_arquivo: ${chave_saida}${_log_t_memo:+, ${_log_t_memo}})"
-       fi
-       return 4 ;;
-    6) : ;;
-    *) cp -f "$memo_out" "$saida" 2>/dev/null || true
-       rm -f "$memo_out"
-       GATE_SUITE_STATUS="indisponivel"
-       GATE_SUITE_DETALHE="$(grep -E '^(suite INDISPONIVEL|portao )' "$saida" | head -n 1)"
-       [ -n "$GATE_SUITE_DETALHE" ] || GATE_SUITE_DETALHE="teste saiu $rc_memo lendo o memo — ler_arquivo: $chave_saida"
-       return 5 ;;
-  esac
-  GATE_AMBIENTE_STATUS="reaproveitado"
-  grep -q ' construido (' "$memo_out" 2>/dev/null && GATE_AMBIENTE_STATUS="construido"
-  rm -f "$memo_out"
-
-  # Teto do gate sincrono: a
-  # suite roda como job (`sessao longjob`, fora do cgroup da porta) e o promover espera ate
-  # PF_GATE_TETO_S (90). Terminou antes: segue com o veredito que o job gravou. Nao
-  # terminou: "em andamento" com a unit e o log, e a mesma promocao chamada de novo acha
-  # o veredito gravado. Um caminho so de medicao: o job roda este mesmo trecho, sincrono.
-  if [ "${PF_GATE_SINCRONO:-0}" != 1 ]; then
-    local sessao_bin; sessao_bin="$(achar_verbo sessao)"
-    if [ -n "$sessao_bin" ]; then
-      local marca="$GATE_MARCA" out_job unit log_job teto="${PF_GATE_TETO_S:-90}" t=0 rc_poll
-      rm -f "$marca"
-      # Promover repetido enquanto o gate mede a MESMA rev anexa ao job que roda: a segunda
-      # chamada nao abre outra medicao (#2856 linha 267 — dois jobs em paralelo distorcem as
-      # provas de tempo do celular, e quem obedece o «repita» pagava o dobro). O job ativo e a
-      # linha da `sessao longjob list` cujo comando e `_medir-suite <repo> <sha>`.
-      local _lj_u _lj_load _lj_act _lj_rest
-      unit=""
-      while read -r _lj_u _lj_load _lj_act _lj_rest; do
-        if [ "${_lj_act:-}" = "active" ] && [[ "$_lj_u $_lj_load $_lj_act $_lj_rest" == *"_medir-suite $repo $sha"* ]]; then
-          unit="${_lj_u%.service}"
-          break
-        fi
-      done < <("$sessao_bin" longjob list 2>/dev/null || true)
-      if [ -n "$unit" ]; then
-        log_job="${PLATAFIRMA_INSTANCIA:-/srv/platafirma/casa}/var/log/jobs/${unit}.log"
-        printf 'gate:      a medicao desta rev ja roda no job %s — anexo a ele\n' "$unit" >&2
-      else
-        out_job="$(PF_GATE_SINCRONO=1 "$sessao_bin" longjob run "gate-${sha:0:7}" "$AQUI/ops" _medir-suite "$repo" "$sha" ${base:+"$base"} 2>&1 7>&- 8>&- 9>&- 10>&-)" || out_job=""
-        unit="$(printf '%s\n' "$out_job" | grep -oE 'platafirma-job-[A-Za-z0-9_.@-]+' | head -n 1)"
-        log_job="$(printf '%s\n' "$out_job" | grep -oE '/[^ ]+\.log' | head -n 1)"
-      fi
-      if [ -n "$unit" ]; then
-        # o job grava o memo de cada chave; aqui só se lê o memo do repositório inteiro
-        rc_poll=6
-        while [ "$t" -lt "$teto" ]; do
-          [ -f "$marca" ] && break
-          rc_poll=0
-          PF_TESTE_SO_MEMO=1 PLATAFIRMA_VENVS="$venvs" bash "$AQUI/_ops/_teste_portao.sh" rodar "$repo" --portao --arvore "$arvore" \
-            ${base_args[@]+"${base_args[@]}"} >/dev/null 2>&1 || rc_poll=$?
-          [ "$rc_poll" -eq 6 ] || break
-          sleep 2; t=$((t + 2))
-        done
-        if [ -f "$marca" ]; then
-          local _chave_job_m
-          _chave_job_m="$(_espelhar_log_job_gate "$log_dir" "$unit" "$log_job")"
-          GATE_SUITE_DETALHE="$(head -n 1 "$marca") (job $unit${_chave_job_m:+ · ler_arquivo: $_chave_job_m})"; rm -f "$marca"
-          return 5
-        fi
-        case "$rc_poll" in
-          0) GATE_SUITE_STATUS="verde"; GATE_SUITE_DETALHE="medido no job $unit, ${t}s"; return 0 ;;
-          1)
-            local _chave_job _chave_teste _reprovados _logs_ref
-            _chave_job="$(_espelhar_log_job_gate "$log_dir" "$unit" "$log_job")"
-            _chave_teste="$(_extrair_chave_log_teste "$saida")"
-            _reprovados="$(_resumo_reprovados_gate "$saida" "$log_job")"
-            _logs_ref="$chave_saida"
-            [ -z "$_chave_job" ] || _logs_ref="$_logs_ref, $_chave_job"
-            [ -z "$_chave_teste" ] || _logs_ref="$_logs_ref, $_chave_teste"
-            GATE_SUITE_STATUS="vermelho"
-            if [ -n "$_reprovados" ]; then
-              GATE_SUITE_DETALHE="${_reprovados} (job $unit · ler_arquivo: $_logs_ref)"
-            else
-              GATE_SUITE_DETALHE="medido no job $unit · ler_arquivo: $_logs_ref"
-            fi
-            return 4 ;;
-        esac
-        local _chave_job_and
-        _chave_job_and="$(_espelhar_log_job_gate "$log_dir" "$unit" "$log_job")"
-        GATE_SUITE_STATUS="em andamento"
-        GATE_SUITE_DETALHE="job $unit passou de ${teto}s · ler_arquivo: ${_chave_job_and:-$chave_saida}"
-        return 6
-      fi
-      # sem longjob (conta sem systemd --user, fixture de teste): mede aqui, sincrono
-    fi
-  fi
-
-  local rc_teste=0 t0 t1
-  t0=$(date +%s 2>/dev/null || echo 0)
-  PLATAFIRMA_VENVS="$venvs" bash "$AQUI/_ops/_teste_portao.sh" rodar "$repo" --portao --arvore "$arvore" ${base_args[@]+"${base_args[@]}"} >"$saida" 2>&1 || rc_teste=$?
-  t1=$(date +%s 2>/dev/null || echo 0)
-  GATE_AMBIENTE_SEGUNDOS=$((t1 - t0))
-  grep -q ' construido (' "$saida" && GATE_AMBIENTE_STATUS="construido"
-
-  case "$rc_teste" in
-    0)
-      GATE_SUITE_STATUS="verde"
-      # "veredito reaproveitado", nao "reaproveitado": a linha do venv ("ambiente: ...
-      # reaproveitado") tambem cai em $saida e faria toda rodada parecer memo
-      if grep -q "veredito reaproveitado" "$saida"; then
-        GATE_SUITE_DETALHE="reaproveitado"
-      else
-        GATE_SUITE_DETALHE="$(tail -n 1 "$saida")"
-      fi
-      return 0 ;;
-    1)
-      GATE_SUITE_STATUS="vermelho"
-      local _rep_sync _log_t_sync
-      _rep_sync="$(_resumo_reprovados_gate "$saida")"
-      _log_t_sync="$(_extrair_chave_log_teste "$saida")"
-      GATE_SUITE_DETALHE="${_rep_sync:-vermelho}${_log_t_sync:+ · ler_arquivo: $_log_t_sync}"
-      return 4 ;;
-    *)
-      GATE_SUITE_STATUS="indisponivel"
-      GATE_SUITE_DETALHE="$(grep -E '^suite (INDISPONIVEL|VERMELHA: .* exit [^1])' "$saida" | head -n 1)"
-      GATE_SUITE_DETALHE="${GATE_SUITE_DETALHE:-teste saiu $rc_teste} (uso/coleta/timeout) — nao medido · ler_arquivo: $chave_saida"
-      return 5 ;;
-  esac
-}
-
 # `release estado <familia>` mostra o ultimo veredito do gate (
 # em andamento | passou | barrou <teste>) — gravado aqui, lido la. Chave do sha:
 # gate de uma rev que nao chegou a vingar (ensaio, ou promocao que falhou antes do
@@ -2861,40 +2591,6 @@ import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 sys.exit(0 if ((d.get("repositorios") or {}).get(sys.argv[2]) or {}).get("conferir_no_ar") is True else 1)
 PY
-}
-
-conferencia_no_ar() {  # $1=repo $2=sha ; 0 conforme ou nada a conferir · 1 vermelho · 5 nao olhou
-  local repo="$1" sha="$2" rc=0 st rc_st tent out ok=()
-  CONF_AR_DETALHE=""
-  if [ -n "${PF_RELEASE_CONFERENCIA_AR:-}" ]; then
-    out="$("$PF_RELEASE_CONFERENCIA_AR" "$repo" "$sha" 2>&1)" || rc=$?
-    CONF_AR_DETALHE="$(printf '%s' "$out" | head -n 1)"
-    case "$rc" in 0|5) return "$rc" ;; *) return 1 ;; esac
-  fi
-  local -a alvo_stacks=("${STACKS_DE_PE[@]+"${STACKS_DE_PE[@]}"}")
-  [ "${#alvo_stacks[@]}" -gt 0 ] || return 0
-  local impl="$PROD_RAIZ/$repo/$sha/bin/_release/conferir/conferir.py"
-  if [ ! -f "$impl" ] && conferir_no_ar_declarado "$repo"; then
-    impl="$AQUI/_release/conferir/conferir.py"
-  fi
-  [ -f "$impl" ] || { CONF_AR_DETALHE="rev ${sha:0:7} sem bin/_release/conferir"; return 5; }
-  for st in "${alvo_stacks[@]}"; do
-    rc_st=1
-    for tent in 1 2 3 4 5 6; do
-      out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" python3 "$impl" servico "$st" 2>/dev/null)"; rc_st=$?
-      [ "$rc_st" -eq 0 ] && break
-      [ "$tent" -lt 6 ] && sleep 3
-    done
-    case "$rc_st" in
-      0) ok+=("$st") ;;
-      5) CONF_AR_DETALHE="servico $st: nao consegui olhar"; rc=5 ;;
-      *)
-        CONF_AR_DETALHE="servico $st: $(printf '%s\n' "$out" | grep -E 'nenhum container|^[[:space:]]+(DERIVA|SUMIU|EDITADO|ENV)|^[[:space:]]{8}' | head -n 1 | sed 's/^[[:space:]]*//')"
-        return 1 ;;
-    esac
-  done
-  [ "$rc" -ne 0 ] || CONF_AR_DETALHE="servico ${ok[*]} conforme"
-  return "$rc"
 }
 
 # ---- retorno de promover numa tela ------------------------------------------------------

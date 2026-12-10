@@ -152,22 +152,3 @@ ops_ato_promover() {
   cmd_promover "$@"
 }
 
-ops_interno_promover() {
-  local sub="$1"
-  shift
-  case "$sub" in
-    _medir-suite)
-      [ $# -eq 2 ] || [ $# -eq 3 ] || { printf 'ops: _medir-suite <repo> <sha> [<base>]\n' >&2; exit 2; }
-      printf 'suite: n/a (guardas de suíte removidas)\n'
-      exit 0
-      ;;
-    _medir-imagem)
-      [ $# -eq 3 ] || { printf 'ops: _medir-imagem <repo> <sha> <stack>\n' >&2; exit 2; }
-      printf 'imagem: n/a (passo de teste de imagem removido)\n'
-      exit 0
-      ;;
-    *)
-      ajuda_recusar_ato ops "$sub"
-      ;;
-  esac
-}
