@@ -1,23 +1,19 @@
 """commit_msg — executor do hook commit-msg: avalia predicados bloqueantes de citacao."""
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-# Garante path para import de _lint
+# Garante path para import de _lint e lib (ex.: verificador.tipos em _lint.resultado)
 AQUI = Path(__file__).resolve().parent
 HARNESS_DIR = AQUI.parent.parent
-if str(AQUI.parent) not in sys.path:
-    sys.path.insert(0, str(AQUI.parent))
-if str(HARNESS_DIR) not in sys.path:
-    sys.path.insert(0, str(HARNESS_DIR))
+LIB_DIR = HARNESS_DIR / "lib"
+for _dir in (LIB_DIR, AQUI.parent, HARNESS_DIR):
+    if str(_dir) not in sys.path:
+        sys.path.insert(0, str(_dir))
 
-try:
-    from _lint.commit import declaracao_de_commit, verificar_commit
-except ImportError:
-    from commit import declaracao_de_commit, verificar_commit
+from _lint.commit import declaracao_de_commit, verificar_commit
 
 
 def main() -> int:

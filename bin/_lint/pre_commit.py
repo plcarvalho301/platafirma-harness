@@ -6,24 +6,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Garante path para import de _lint
+# Garante path para import de _lint e lib (ex.: verificador.tipos em _lint.resultado)
 AQUI = Path(__file__).resolve().parent
 HARNESS_DIR = AQUI.parent.parent
-if str(AQUI.parent) not in sys.path:
-    sys.path.insert(0, str(AQUI.parent))
-if str(HARNESS_DIR) not in sys.path:
-    sys.path.insert(0, str(HARNESS_DIR))
+LIB_DIR = HARNESS_DIR / "lib"
+for _dir in (LIB_DIR, AQUI.parent, HARNESS_DIR):
+    if str(_dir) not in sys.path:
+        sys.path.insert(0, str(_dir))
 
-try:
-    from _lint.arranque import verificar_arranque
-    from _lint.repo import verificar_repo
-    from _lint.resultado import Apontamento
-    from _lint.superficie import verificar_superficie
-except ImportError:
-    from arranque import verificar_arranque
-    from repo import verificar_repo
-    from resultado import Apontamento
-    from superficie import verificar_superficie
+from _lint.arranque import verificar_arranque
+from _lint.repo import verificar_repo
+from _lint.resultado import Apontamento
+from _lint.superficie import verificar_superficie
 
 _CAMINHO_VEDADO_ESPELHO = "outros" + "_repos"
 
@@ -113,10 +107,7 @@ def main() -> int:
 
     # 4. organizacao (staged), so em repositorio declarado
     if _organizacao_habilitada(raiz):
-        try:
-            from _lint.organizacao import bloqueantes_no_stage
-        except ImportError:
-            from organizacao import bloqueantes_no_stage
+        from _lint.organizacao import bloqueantes_no_stage
         achados, aviso = bloqueantes_no_stage(raiz)
         if aviso:
             print(f"pre-commit: aviso: {aviso}", file=sys.stderr)
@@ -126,10 +117,7 @@ def main() -> int:
     # 5. diagrama (staged): .mmd/.d2 que nao compila no Kroki. Kroki fora de
     # alcance NAO barra -- so avisa; a trava desta story e essa (nunca bloqueante por 'nao
     # consegui medir').
-    try:
-        from _lint.diagrama import bloqueantes_no_stage as diagrama_bloqueantes_no_stage
-    except ImportError:
-        from diagrama import bloqueantes_no_stage as diagrama_bloqueantes_no_stage
+    from _lint.diagrama import bloqueantes_no_stage as diagrama_bloqueantes_no_stage
     achados_diagrama, aviso_diagrama = diagrama_bloqueantes_no_stage(raiz)
     if aviso_diagrama:
         print(f"pre-commit: aviso: {aviso_diagrama}", file=sys.stderr)
@@ -138,20 +126,14 @@ def main() -> int:
 
     # 6. canonico (staged): documento que acrescenta citacao de minuta por numero ou pela
     # decisao da minuta.
-    try:
-        from _lint.canonico import bloqueantes_no_stage as canonico_bloqueantes_no_stage
-    except ImportError:
-        from canonico import bloqueantes_no_stage as canonico_bloqueantes_no_stage
+    from _lint.canonico import bloqueantes_no_stage as canonico_bloqueantes_no_stage
     achados_canonico, _ = canonico_bloqueantes_no_stage(raiz)
     for apt in achados_canonico:
         bloqueantes.append(("canonico", apt))
 
     # 7. casa por caminho (staged): linha acrescentada que lê documento de casa pelo caminho
     # do arquivo em vez do acervo.
-    try:
-        from _lint.casa_por_caminho import bloqueantes_no_stage as casa_bloqueantes_no_stage
-    except ImportError:
-        from casa_por_caminho import bloqueantes_no_stage as casa_bloqueantes_no_stage
+    from _lint.casa_por_caminho import bloqueantes_no_stage as casa_bloqueantes_no_stage
     achados_casa, _ = casa_bloqueantes_no_stage(raiz)
     for apt in achados_casa:
         bloqueantes.append(("casa-por-caminho", apt))
