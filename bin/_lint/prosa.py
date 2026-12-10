@@ -1,23 +1,25 @@
-"""prosa — detectores mecânicos objetivos de estilo e marcas de máquina (`gabarito:marcas-pt-br`).
+"""prosa — detectores mecânicos e julgamento server-side de leitura para gabaritos de prosa.
 
-Julga apenas os critérios objetivos e determinísticos de `gabarito:marcas-pt-br` em severidade
-`aviso` (nunca bloqueante). Critérios subjetivos (clareza, voz, intercalação longa, trio forçado,
-sinônimo ciclado, falso «de X a Y», passiva sem agente e fonte vaga) ficam para leitura na skill
-`prosa` e voltam declarados em `nao_julgados`.
+Aplica detectores objetivos de `gabarito:marcas-pt-br` e `gabarito:verbete-conceito`, e aciona
+`prosa_leitura` para julgar no servidor todos os itens de leitura de qualquer gabarito de prosa.
+Emite apenas apontamentos em severidade `aviso` (nunca bloqueante).
 """
 from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from .lista import resolver_lista
+from .prosa_leitura import julgar_leitura_prosa
 from .resultado import Apontamento
 
 CHAVE_LISTA = "marcas-pt-br"
+CHAVE_VERBETE_CONCEITO = "verbete-conceito"
 ESPECIES_REGUA = ("gabarito",)
 PRAZO_GIT_S = 30
 MIN_PALAVRAS_CAIXA_TITULO = 3
@@ -164,14 +166,13 @@ _REGRAS_LINEARES: tuple[_RegraProsa, ...] = (
     ),
     _RegraProsa(
         codigo="M19",
-        nome="anúncio do que vem ou resto de conversa",
+        nome="anunciar o que vem",
         padrao=re.compile(
             r"\b(?:vamos mergulhar|vamos explorar|sem mais delongas|"
-            r"aqui está o que você precisa saber|segue abaixo|espero que ajude|"
-            r"como assistente de ia|como modelo de linguagem)\b",
+            r"aqui está o que você precisa saber)\b",
             re.IGNORECASE,
         ),
-        cura="Comece direto pela matéria, sem anúncio nem resto de conversa.",
+        cura="Comece pela matéria.",
     ),
     _RegraProsa(
         codigo="M21",
@@ -180,6 +181,25 @@ _REGRAS_LINEARES: tuple[_RegraProsa, ...] = (
             r"^\s*(?:Em resumo|Em suma|Como vimos|Dessa forma|Concluindo|Em conclusão),",
         ),
         cura="Remova o resumo repetitivo; termine no último fato ou decisão.",
+    ),
+    _RegraProsa(
+        codigo="M29",
+        nome="resto de conversa",
+        padrao=re.compile(
+            r"\b(?:segue abaixo|espero que ajude|como assistente de ia|como modelo de linguagem)\b",
+            re.IGNORECASE,
+        ),
+        cura="Tire a moldura e deixe o conteúdo.",
+    ),
+    _RegraProsa(
+        codigo="M30",
+        nome="resto de máquina",
+        padrao=re.compile(
+            r"(?:\[(?:inserir|preencher|TODO|FIXME)[^\]]*\]|\b(?:TODO|FIXME):|utm_source=|<nome>)",
+            re.IGNORECASE,
+        ),
+        cura="Preencha o lugar, ou tire o marcador e o parâmetro de rastreio.",
+        usa_linha_crua=True,
     ),
     _RegraProsa(
         codigo="M33",
@@ -191,16 +211,6 @@ _REGRAS_LINEARES: tuple[_RegraProsa, ...] = (
             re.IGNORECASE,
         ),
         cura="Troque por preposição ou verbo curto (para, porque, precisa, sobre).",
-    ),
-    _RegraProsa(
-        codigo="M44",
-        nome="resto de máquina",
-        padrao=re.compile(
-            r"(?:\[(?:inserir|preencher|TODO|FIXME)[^\]]*\]|\b(?:TODO|FIXME):|utm_source=|<nome>)",
-            re.IGNORECASE,
-        ),
-        cura="Remova o marcador de rascunho ou parâmetro de rastreamento antes de gravar.",
-        usa_linha_crua=True,
     ),
 )
 
@@ -313,13 +323,11 @@ def _julgar_linha(arquivo: str, num: int, linha: str) -> list[Apontamento]:
     return achados
 
 
-def julgar_texto_prosa(texto: str, arquivo: str = "stdin") -> list[Apontamento]:
-    """Aplica os detectores mecânicos de `gabarito:marcas-pt-br` sobre um texto em prosa."""
-    achados: list[Apontamento] = []
+def _linhas_corpo_prosa(texto: str) -> Iterator[tuple[int, str, str]]:
+    """Itera `(num, linha, stripped)` do corpo útil, pulando frontmatter, cercas e cabeçalho."""
     em_cerca = False
     em_frontmatter = False
     no_cabecalho = True
-
     for num, linha in enumerate(texto.splitlines(), start=1):
         stripped = linha.strip()
         if num == 1 and stripped == "---":
@@ -338,13 +346,20 @@ def julgar_texto_prosa(texto: str, arquivo: str = "stdin") -> list[Apontamento]:
             if stripped.startswith("# ") or _RE_CABECALHO_META.match(stripped):
                 continue
             no_cabecalho = False
+        yield num, linha, stripped
+
+
+def julgar_texto_prosa(texto: str, arquivo: str = "stdin") -> list[Apontamento]:
+    """Aplica os detectores mecânicos de `gabarito:marcas-pt-br` sobre um texto em prosa."""
+    achados: list[Apontamento] = []
+    for num, linha, stripped in _linhas_corpo_prosa(texto):
         if stripped.startswith(("|", "[^", "<!--")):
             continue
         achados.extend(_julgar_linha(arquivo, num, linha))
     return achados
 
 
-def _arquivos_markdown(raiz: Path, alvo: Optional[str]) -> list[str]:
+def _arquivos_markdown(raiz: Path, alvo: str | None) -> list[str]:
     proc = subprocess.run(
         ["git", "ls-files", "-z"],
         cwd=raiz,
@@ -361,51 +376,212 @@ def _arquivos_markdown(raiz: Path, alvo: Optional[str]) -> list[str]:
     return [x for x in mds if x == norm or x.startswith(norm + "/")]
 
 
-def verificar_prosa_regua(
-    raiz: Path | str,
-    alvo: Optional[str] = None,
+_RE_VC2_TERMO_CASA = re.compile(
+    r"\b(?:Olaria|PlataFirma|cadeira|lousa|fita|card|shape|verbo)\b",
+    re.IGNORECASE,
+)
+_RE_VC2_CHAVE_CASA = re.compile(
+    r"\b(?:shape|gabarito|procedimento|politica|capacidade|habilidade|cadeira|persona|"
+    r"servico|componente|verbo|ato|card|turno|instancia|referencia|instrucao|missao|"
+    r"laco|estrato|conceito|gatilho):[a-z0-9][a-z0-9:-]*\b",
+    re.IGNORECASE,
+)
+_RE_VC4_CONTRASTE = re.compile(r"^##\s+O que parece .+? e não é\?\s*$", re.IGNORECASE)
+_RE_VC5_CASO = re.compile(r"^##\s+Um caso\b", re.IGNORECASE)
+_RE_VC6_CITACAO = re.compile(
+    r"(?:\[\d+\]|\([A-ZÀ-Ú][^()\n]{1,40},\s*(?:19|20)\d{2}[a-z]?\)|"
+    r"\b(?:segundo|conforme)\s+[A-ZÀ-Ú][\wÀ-ú.-]+(?:\s+[A-ZÀ-Ú][\wÀ-ú.-]+){0,3}\b)",
+)
+
+
+def _checar_linha_verbete(
+    arquivo: str,
+    num: int,
+    linha: str,
     *,
-    texto: Optional[str] = None,
-    lista: Optional[Mapping[str, Any]] = None,
-    nome_alvo: Optional[str] = None,
+    antes_secao: bool,
+) -> list[Apontamento]:
+    achados: list[Apontamento] = []
+    limpa = _limpar_linha_prosa(linha)
+    m_vc2 = _RE_VC2_CHAVE_CASA.search(linha) or _RE_VC2_TERMO_CASA.search(limpa)
+    if m_vc2:
+        achados.append(
+            Apontamento(
+                arquivo,
+                num,
+                f"VC2 menção a peça ou chave interna da casa: «{m_vc2.group(0)}»",
+                "Reescreva o trecho para valer em qualquer organização que tenha as mesmas obras, sem citar a casa.",
+                severidade="aviso",
+                id="VC2",
+            )
+        )
+    if antes_secao:
+        m_vc6 = _RE_VC6_CITACAO.search(limpa)
+        if m_vc6:
+            achados.append(
+                Apontamento(
+                    arquivo,
+                    num,
+                    f"VC6 citação de obra ou lastro no meio da abertura: «{m_vc6.group(0)}»",
+                    "Retire a citação da abertura; as obras que lastreiam o conceito ficam na ficha.",
+                    severidade="aviso",
+                    id="VC6",
+                )
+            )
+    return achados
+
+
+def julgar_texto_verbete(texto: str, arquivo: str = "stdin") -> list[Apontamento]:
+    """Aplica os detectores literais VC2 a VC6 de `gabarito:verbete-conceito` em aviso."""
+    achados: list[Apontamento] = []
+    primeiro_visto = False
+    antes_secao = True
+    tem_contraste = False
+    tem_caso = False
+
+    for num, linha, stripped in _linhas_corpo_prosa(texto):
+        if not primeiro_visto:
+            primeiro_visto = True
+            if stripped.startswith("## "):
+                achados.append(
+                    Apontamento(
+                        arquivo,
+                        num,
+                        f"VC3 abertura precedida de título de seção: «{stripped}»",
+                        "Remova o título da abertura para o texto começar direto pelo primeiro parágrafo.",
+                        severidade="aviso",
+                        id="VC3",
+                    )
+                )
+        if stripped.startswith("## "):
+            antes_secao = False
+            tem_contraste = tem_contraste or bool(_RE_VC4_CONTRASTE.match(stripped))
+            tem_caso = tem_caso or bool(_RE_VC5_CASO.match(stripped))
+            continue
+        if stripped.startswith(("|", "[^", "<!--")):
+            continue
+        achados.extend(_checar_linha_verbete(arquivo, num, linha, antes_secao=antes_secao))
+
+    if not tem_contraste:
+        achados.append(
+            Apontamento(
+                arquivo,
+                1,
+                "VC4 ausência da seção de contraste com o vizinho que se confunde",
+                "Inclua a seção «O que parece <nome> e não é?» com o vizinho mais confuso e o que separa os dois.",
+                severidade="aviso",
+                id="VC4",
+            )
+        )
+    if not tem_caso:
+        achados.append(
+            Apontamento(
+                arquivo,
+                1,
+                "VC5 ausência da seção de caso concreto",
+                "Inclua a seção «Um caso» com uma situação concreta do campo que mostre o conceito em ação.",
+                severidade="aviso",
+                id="VC5",
+            )
+        )
+    return achados
+
+
+@dataclass(frozen=True, slots=True)
+class _PlanoProsa:
+    slug: str
+    regua: Mapping[str, Any] | None
+    fn_leitura: Callable[..., tuple[list[Apontamento], tuple[str, ...]]]
+
+
+def _detectores_mecanicos_prosa(slug: str, conteudo: str, arquivo: str) -> list[Apontamento]:
+    if slug == CHAVE_LISTA:
+        return julgar_texto_prosa(conteudo, arquivo=arquivo)
+    if slug == CHAVE_VERBETE_CONCEITO:
+        return julgar_texto_verbete(conteudo, arquivo=arquivo)
+    return []
+
+
+def _julgar_conteudo_prosa(
+    conteudo: str,
+    arquivo: str,
+    plano: _PlanoProsa,
+    *,
+    prazo_s: float | None,
+) -> tuple[list[Apontamento], tuple[str, ...]]:
+    apontamentos = _detectores_mecanicos_prosa(plano.slug, conteudo, arquivo)
+    if plano.regua is None:
+        nao_julgados = CRITERIOS_SUBJETIVOS_PROSA if plano.slug == CHAVE_LISTA else ()
+        return apontamentos, nao_julgados
+    aps_leitura, nao_julgados = plano.fn_leitura(conteudo, plano.regua, arquivo=arquivo, prazo_s=prazo_s)
+    apontamentos.extend(aps_leitura)
+    garantidos = [
+        Apontamento(a.arquivo, a.linha, a.o_que_fere, a.cura, severidade="aviso", id=a.id)
+        if a.severidade != "aviso"
+        else a
+        for a in apontamentos
+    ]
+    return garantidos, nao_julgados
+
+
+def verificar_prosa_regua(  # noqa: PLR0913 -- argumentos opcionais preservam compatibilidade de contrato
+    raiz: Path | str,
+    alvo: str | None = None,
+    *,
+    texto: str | None = None,
+    lista: Mapping[str, Any] | None = None,
+    nome_alvo: str | None = None,
+    chave_regua: str | None = None,
+    prazo_s: float | None = None,
+    julgar_leitura: Callable[..., tuple[list[Apontamento], tuple[str, ...]]] | None = None,
 ) -> tuple[list[Apontamento], str, int, tuple[str, ...]]:
-    """Executa detectores objetivos de `gabarito:marcas-pt-br` sobre texto inline ou `.md`."""
-    regua = lista if lista is not None else resolver_lista(CHAVE_LISTA, especies=ESPECIES_REGUA)
+    """Executa detectores objetivos e leitura server-side de qualquer gabarito de prosa."""
+    bruta = (chave_regua or (str(lista.get("id") or "") if isinstance(lista, Mapping) else "") or CHAVE_LISTA).strip()
+    slug = bruta.removeprefix("gabarito:").strip() or CHAVE_LISTA
+    regua = lista if lista is not None else resolver_lista(slug, especies=ESPECIES_REGUA)
     rev = int(regua.get("rev", 1)) if isinstance(regua, Mapping) else 1
+    plano = _PlanoProsa(
+        slug=slug,
+        regua=regua,
+        fn_leitura=julgar_leitura if julgar_leitura is not None else julgar_leitura_prosa,
+    )
     if texto is not None:
-        return (
-            julgar_texto_prosa(texto, arquivo=nome_alvo or alvo or "stdin"),
-            CHAVE_LISTA,
-            rev,
-            CRITERIOS_SUBJETIVOS_PROSA,
-        )
+        aps, nao_julgados = _julgar_conteudo_prosa(texto, nome_alvo or alvo or "stdin", plano, prazo_s=prazo_s)
+        return aps, slug, rev, nao_julgados
     raiz_path = Path(raiz)
-    if alvo and (raiz_path / alvo).is_file():
-        conteudo = (raiz_path / alvo).read_text(encoding="utf-8", errors="replace")
-        return (
-            julgar_texto_prosa(conteudo, arquivo=nome_alvo or alvo),
-            CHAVE_LISTA,
-            rev,
-            CRITERIOS_SUBJETIVOS_PROSA,
-        )
+    if alvo:
+        try:
+            conteudo = (raiz_path / alvo).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            conteudo = None
+        if conteudo is not None:
+            aps, nao_julgados = _julgar_conteudo_prosa(conteudo, nome_alvo or alvo, plano, prazo_s=prazo_s)
+            return aps, slug, rev, nao_julgados
+    fim = time.monotonic() + prazo_s if prazo_s is not None else None
     apontamentos: list[Apontamento] = []
+    nao_julgados_acum: list[str] = []
     for rel in _arquivos_markdown(raiz_path, alvo):
         try:
             conteudo = (raiz_path / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        apontamentos.extend(julgar_texto_prosa(conteudo, arquivo=rel))
-    return apontamentos, CHAVE_LISTA, rev, CRITERIOS_SUBJETIVOS_PROSA
+        restante = max(0.0, fim - time.monotonic()) if fim is not None else None
+        aps, njs = _julgar_conteudo_prosa(conteudo, rel, plano, prazo_s=restante)
+        apontamentos.extend(aps)
+        for nj in njs:
+            if nj not in nao_julgados_acum:
+                nao_julgados_acum.append(nj)
+    return apontamentos, slug, rev, tuple(nao_julgados_acum)
 
 
 def verificar_prosa(
     raiz: Path | str,
-    alvo: Optional[str] = None,
+    alvo: str | None = None,
     *,
-    texto: Optional[str] = None,
-    lista: Optional[Mapping[str, Any]] = None,
-    nome_alvo: Optional[str] = None,
-) -> tuple[list[Apontamento], str, Optional[int]]:
+    texto: str | None = None,
+    lista: Mapping[str, Any] | None = None,
+    nome_alvo: str | None = None,
+) -> tuple[list[Apontamento], str, int | None]:
     """Interface compatível com o executável `bin/lint`."""
     apontamentos, chave, rev, _ = verificar_prosa_regua(
         raiz,
