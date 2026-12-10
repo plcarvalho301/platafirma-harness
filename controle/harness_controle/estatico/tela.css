@@ -242,7 +242,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-family: inherit;
+    font-family: var(--platafirma-font-ui);
     min-height: var(--platafirma-target-desktop);
     padding: 0 var(--platafirma-space-3);
     border: var(--platafirma-border-width) solid var(--platafirma-border-control);
@@ -311,7 +311,7 @@
   form#despachar input,
   form#despachar select,
   form#despachar textarea {
-    font-family: inherit;
+    font-family: var(--platafirma-font-ui);
     font-weight: var(--platafirma-weight-regular);
     letter-spacing: normal;
     text-transform: none;
@@ -478,7 +478,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--platafirma-space-1);
-    font-family: inherit;
+    font-family: var(--platafirma-font-ui);
     padding: 0 var(--platafirma-space-3);
     min-height: var(--platafirma-target-desktop);
     border: var(--platafirma-border-width) solid var(--platafirma-border-control);
@@ -714,7 +714,7 @@
     color: var(--platafirma-fg-muted);
   }
   .seletor-cadeira select {
-    font-family: inherit;
+    font-family: var(--platafirma-font-ui);
     min-height: var(--platafirma-target-desktop);
     padding: var(--platafirma-space-1) var(--platafirma-space-2);
     border: var(--platafirma-border-width) solid var(--platafirma-border-control);
