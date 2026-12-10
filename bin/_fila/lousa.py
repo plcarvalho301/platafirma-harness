@@ -43,7 +43,6 @@ from cliente_io.lousa import (
     SangriaDeContexto,
     SangriaIncompleta,
     SobreposicaoDeAfirmacao,
-    validar_teto_sangria,
     afirmacoes_vigentes,
     agora_iso,
     chave_item_trabalho,
@@ -57,6 +56,7 @@ from cliente_io.lousa import (
     sanear_rascunhos_abertos,
     validar_nome_rascunho,
     validar_teto_corpo,
+    validar_teto_sangria,
 )
 from cliente_io.recusa import Recusa, escrever_lista
 from tokenizador import medir_tokens
@@ -518,13 +518,7 @@ def _formatar_ocasiao_partes(ocasiao: Ocasiao | None) -> str:
     return f"— ocasião: {', '.join(oc)}" if oc else ""
 
 
-def _formatar_item(
-    item: ItemDeTrabalho,
-    *,
-    com_corpo: bool = False,
-    com_historico: bool = False,
-    marcar_corpo_vazio: bool = True,
-) -> str:
+def _formatar_cabecalho_item(item: ItemDeTrabalho) -> str:
     corpo_tokens = medir_tokens(item.corpo).tokens
     partes = [item.chave, f"({item.situacao})", f"v{item.versao}"]
     if item.estagio:
@@ -542,7 +536,17 @@ def _formatar_item(
         partes.append(f"[{qtd_vig} afirmação(ões)]")
     if item.sangria is not None:
         partes.append("[sangria]")
-    linha = " ".join(partes)
+    return " ".join(partes)
+
+
+def _formatar_item(
+    item: ItemDeTrabalho,
+    *,
+    com_corpo: bool = False,
+    com_historico: bool = False,
+    marcar_corpo_vazio: bool = True,
+) -> str:
+    linha = _formatar_cabecalho_item(item)
     if not com_corpo:
         return linha
     blocos = [linha]
@@ -978,6 +982,15 @@ def _lousa_criar(argv: list[str]) -> int:
                 proximo=f"fila ler lousa {chave_alvo}",
             )
         )
+    return _persistir_item_criado(args, cadeira, chave_alvo, lousa)
+
+
+def _persistir_item_criado(
+    args: argparse.Namespace,
+    cadeira: str,
+    chave_alvo: str,
+    lousa: LousaDeTrabalho,
+) -> int:
     sangria_obj: SangriaDeContexto | None = None
     tokens_sangria = 0
     if _tem_flags_sangria(args):

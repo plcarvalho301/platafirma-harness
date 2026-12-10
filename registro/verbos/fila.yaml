@@ -170,7 +170,7 @@ operacoes:
           - flag: "--decisao <t>"
             resumo: decisão firmada da sangria (repetível)
           - flag: "--descartado <c::m>"
-            resumo: caminho descartado com motivo no formato 'caminho :: motivo' (repetível)
+            resumo: "caminho descartado com motivo no formato 'caminho :: motivo' (repetível)"
           - flag: "--ponteiro <t>"
             resumo: ponteiro ativo da sangria (repetível)
           - flag: "--sessao-id <uuid>"
@@ -240,7 +240,7 @@ operacoes:
           - flag: "--decisao <t>"
             resumo: decisão firmada da sangria (repetível)
           - flag: "--descartado <c::m>"
-            resumo: caminho descartado com motivo no formato 'caminho :: motivo' (repetível)
+            resumo: "caminho descartado com motivo no formato 'caminho :: motivo' (repetível)"
           - flag: "--ponteiro <t>"
             resumo: ponteiro ativo da sangria (repetível)
           - flag: "--sessao-id <uuid>"

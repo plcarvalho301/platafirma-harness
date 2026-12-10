@@ -47,9 +47,8 @@ from ajuda.servir import (  # noqa: E402
     recusar_uso,
 )
 from cliente_io.copia_chapeu import montar_copia_chapeu
-from cliente_io.lousa import CAMPOS_MINIMOS_SANGRIA  # noqa: E402
-from cliente_io.lousa import Fora as LousaFora  # noqa: E402
-from cliente_io.lousa import lousa_do_ambiente  # noqa: E402
+from cliente_io.lousa import CAMPOS_MINIMOS_SANGRIA, lousa_do_ambiente
+from cliente_io.lousa import Fora as LousaFora
 from cliente_io.nomes_casa import (  # noqa: E402
     SecaoDasCadeiras,
     carregar_secao_das_cadeiras,
@@ -643,6 +642,21 @@ def _validar_sangria_descanso(
     )
 
 
+def _limpar_rascunhos_fita(sessao_id: str, ordem_id: str) -> int | None:
+    lousa_trab = lousa_do_ambiente()
+    trabalhos_fita = [f"sessao:{sessao_id}"]
+    if ordem_id and ordem_id != "-":
+        trabalhos_fita.append(f"turno:{ordem_id}")
+    for trab in trabalhos_fita:
+        try:
+            lousa_trab.apagar_rascunhos_trabalho(trab)
+        except TipoIncompativel as exc:
+            return _recusar_tipo_incompativel("descansar", exc)
+        except LousaFora:
+            pass
+    return None
+
+
 def ato_descansar(
     *, sessao_arg: str | None, como_json: bool, escape_sangria: str | None = None
 ) -> int:
@@ -693,17 +707,9 @@ def ato_descansar(
 
     ordem_id = str(sessao_sec.get("ordem_id") or (os.environ.get("PF_ORDEM_ID") or "").strip())
 
-    lousa_trab = lousa_do_ambiente()
-    trabalhos_fita = [f"sessao:{sessao_id}"]
-    if ordem_id and ordem_id != "-":
-        trabalhos_fita.append(f"turno:{ordem_id}")
-    for trab in trabalhos_fita:
-        try:
-            lousa_trab.apagar_rascunhos_trabalho(trab)
-        except TipoIncompativel as exc:
-            return _recusar_tipo_incompativel("descansar", exc)
-        except LousaFora:
-            pass
+    rc_rasc = _limpar_rascunhos_fita(sessao_id, ordem_id)
+    if rc_rasc is not None:
+        return rc_rasc
 
     escape_limpo = (escape_sangria or "").strip()
     obs_envio = list(observacoes)
