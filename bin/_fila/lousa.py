@@ -1,6 +1,6 @@
-"""Formas do catálogo sobre lousa e rascunhos servidas pelo verbo `fila` (#4756).
+"""Formas do catálogo sobre lousa servidas pelo verbo `fila` (#4756).
 
-Implementa `ler`, `listar`, `criar`, `trocar` e `apagar` sobre as classes `lousa` e `rascunho`,
+Implementa `ler`, `listar`, `criar`, `trocar` e `apagar` sobre a classe `lousa`,
 operando exclusivamente no Valkey da cadeira (`lousa_da_cadeira()`, porta 6379) sem abrir o
 Valkey da sessão (`MEM_REDIS_*`).
 """
@@ -36,9 +36,6 @@ from cliente_io.lousa import (
     LousaDeTrabalho,
     Ocasiao,
     OcasiaoAusente,
-    PedidoDivergente,
-    RascunhoExcedido,
-    RascunhoInexistente,
     RevisaoInvalida,
     SangriaDeContexto,
     SangriaIncompleta,
@@ -51,17 +48,14 @@ from cliente_io.lousa import (
     ler_estados_de_cards,
     lousa_da_cadeira,
     normalizar_card,
-    normalizar_trabalho_rascunho,
     sanear_itens_da_lousa,
-    sanear_rascunhos_abertos,
-    validar_nome_rascunho,
     validar_teto_corpo,
     validar_teto_sangria,
 )
 from cliente_io.recusa import Recusa, escrever_lista
 from tokenizador import medir_tokens
 
-CLASSES_LOUSA = ("lousa", "rascunho")
+CLASSES_LOUSA = ("lousa",)
 FORMAS_LOUSA = ("ler", "listar", "criar", "trocar", "apagar")
 
 
@@ -147,20 +141,6 @@ def _recusar_ausente_lousa(onde: str, chave: str, cadeira: str) -> int:
             regra="Item de trabalho solicitado não existe na lousa da cadeira.",
             cura=f"Item {chave} não encontrado na lousa de {cadeira}.",
             proximo="fila ler lousa",
-        )
-    )
-
-
-def _recusar_versao_rascunho(onde: str, trab_norm: str, nome_norm: str) -> int:
-    return _recusar(
-        _DadosRecusa(
-            saida=2,
-            codigo="versao-ausente",
-            onde=onde,
-            recebido=f"{trab_norm}/{nome_norm}",
-            regra=f"referencia:ato · {onde} exige --versao lida",
-            cura="Leia a versão vigente antes de alterar ou apagar o rascunho.",
-            proximo=f"fila ler rascunho {trab_norm} {nome_norm}",
         )
     )
 
@@ -1459,353 +1439,17 @@ def _lousa_apagar(argv: list[str]) -> int:
     return 0
 
 
-def _recortar_linhas(conteudo: str, faixa: str | None) -> tuple[str, int, int, int]:
-    linhas = conteudo.splitlines()
-    total = len(linhas)
-    if not faixa:
-        return conteudo, (1 if total else 0), total, total
-    texto = faixa.strip()
-    if "-" not in texto:
-        if not texto.isdigit() or int(texto) < 1:
-            raise ValueError(f"faixa de linhas inválida: {faixa!r}")
-        ini = fim = int(texto)
-    else:
-        p_ini, p_fim = texto.split("-", 1)
-        if (p_ini and not p_ini.isdigit()) or (p_fim and not p_fim.isdigit()) or (not p_ini and not p_fim):
-            raise ValueError(f"faixa de linhas inválida: {faixa!r}")
-        ini = int(p_ini) if p_ini else 1
-        fim = int(p_fim) if p_fim else total
-        if ini < 1 or (p_fim and fim < ini):
-            raise ValueError(f"faixa de linhas inválida: {faixa!r}")
-    recorte = linhas[ini - 1 : fim]
-    fim_efetivo = min(fim, total) if recorte else 0
-    ini_efetivo = ini if recorte else 0
-    return "\n".join(recorte), ini_efetivo, fim_efetivo, total
-
-
-def _normalizar_par_rascunho(trabalho: str, nome: str, onde: str) -> tuple[str, str, int]:
-    try:
-        return normalizar_trabalho_rascunho(trabalho), validar_nome_rascunho(nome), 0
-    except CaminhoRecusado as exc:
-        return "", "", _recusar(
-            _DadosRecusa(
-                saida=2,
-                codigo="caminho-recusado",
-                onde=onde,
-                recebido=f"{trabalho} {nome}",
-                regra="referencia:lousa · trabalho e nome não aceitam caminho físico",
-                cura=f"{exc}; informe <trabalho> <nome> lógicos sem caminho físico.",
-                proximo=f"{onde} --help",
-            )
-        )
-
-
-def _rascunho_ler(argv: list[str]) -> int:
-    parser = _ParserLousa(prog="fila ler rascunho", add_help=False)
-    parser.add_argument("trabalho")
-    parser.add_argument("nome")
-    parser.add_argument("--linhas", dest="linhas")
-    parser.add_argument("--json", dest="como_json", action="store_true")
-    args, rc = _parsear_subcomando(parser, "ler", "rascunho", argv)
-    if args is None:
-        return rc
-    trab_norm, nome_norm, rc_norm = _normalizar_par_rascunho(args.trabalho, args.nome, "fila ler rascunho")
-    if rc_norm:
-        return rc_norm
-    try:
-        rasc = lousa_da_cadeira().ler_rascunho(trab_norm, nome_norm)
-    except Fora as exc:
-        return _recusar_fora("fila ler rascunho", f"{trab_norm}/{nome_norm}", exc)
-    if rasc is None:
-        return _recusar(
-            _DadosRecusa(
-                saida=1,
-                codigo="rascunho-inexistente",
-                onde="fila ler rascunho",
-                recebido=f"{trab_norm}/{nome_norm}",
-                regra="rascunho não encontrado na memória de trabalho",
-                cura=f"Rascunho {trab_norm}/{nome_norm} não encontrado.",
-                proximo=f"fila listar rascunho {trab_norm}",
-            )
-        )
-    try:
-        texto, ini, fim, total = _recortar_linhas(rasc.conteudo, args.linhas)
-    except ValueError as exc:
-        return _recusar(
-            _DadosRecusa(
-                saida=2,
-                codigo="faixa-invalida",
-                onde="fila ler rascunho",
-                recebido=args.linhas or "",
-                regra="faixa de linhas deve seguir N, N-M, N- ou -N",
-                cura=str(exc),
-                proximo=f"fila ler rascunho {trab_norm} {nome_norm}",
-            )
-        )
-    if args.como_json:
-        _escrever_json(
-            {
-                "chave": rasc.chave,
-                "trabalho": rasc.trabalho,
-                "nome": rasc.nome,
-                "versao": rasc.versao,
-                "autor_cadeira": rasc.autor_cadeira,
-                "autor_sessao": rasc.autor_sessao,
-                "linhas": [ini, fim],
-                "linhas_total": total,
-                "conteudo": texto,
-            }
-        )
-    else:
-        _escrever(
-            f"{rasc.trabalho} · {rasc.nome} · versão {rasc.versao} · "
-            f"autor {rasc.autor_cadeira} ({rasc.autor_sessao}) · linhas {ini}-{fim} de {total}"
-        )
-        if texto:
-            _escrever(texto)
-    return 0
-
-
-def _rascunho_listar(argv: list[str]) -> int:
-    parser = _ParserLousa(prog="fila listar rascunho", add_help=False)
-    parser.add_argument("trabalho", nargs="?")
-    parser.add_argument("--json", dest="como_json", action="store_true")
-    args, rc = _parsear_subcomando(parser, "listar", "rascunho", argv)
-    if args is None:
-        return rc
-    trab_norm: str | None = None
-    if args.trabalho is not None:
-        try:
-            trab_norm = normalizar_trabalho_rascunho(args.trabalho)
-        except CaminhoRecusado as exc:
-            return _recusar(
-                _DadosRecusa(
-                    saida=2,
-                    codigo="caminho-recusado",
-                    onde="fila listar rascunho",
-                    recebido=args.trabalho,
-                    regra="referencia:lousa · trabalho não aceita caminho físico",
-                    cura=f"{exc}; informe <trabalho> lógico sem caminho físico.",
-                    proximo="fila listar rascunho --help",
-                )
-            )
-    try:
-        itens = sanear_rascunhos_abertos(lousa_da_cadeira(), trabalho=trab_norm)
-    except Fora as exc:
-        return _recusar_fora("fila listar rascunho", trab_norm or "*", exc)
-    if args.como_json:
-        _escrever_json({"total": len(itens), "rascunhos": [r.como_dict(incluir_conteudo=False) for r in itens]})
-    elif not itens:
-        _escrever("0 rascunhos")
-    else:
-        _escrever(f"{len(itens)} rascunho(s)")
-        for r in itens:
-            _escrever(f"{r.chave} · versão {r.versao} · autor {r.autor_cadeira} · {r.atualizado_em}")
-    return 0
-
-
-def _gravar_rascunho_com_forma(
-    forma: str,
-    args: argparse.Namespace,
-    trab_norm: str,
-    nome_norm: str,
-    versao: str | None,
-) -> int:
-    onde = f"fila {forma} rascunho"
-    conteudo = "" if sys.stdin is None else sys.stdin.read()
-    if not conteudo.strip():
-        return _recusar(
-            _DadosRecusa(
-                saida=2,
-                codigo="conteudo-vazio",
-                onde=onde,
-                recebido="(stdin vazio)",
-                regra="conteúdo do rascunho vem pela entrada padrão e não pode ser vazio",
-                cura="Envie o texto do rascunho pela entrada padrão.",
-                proximo=f"{onde} {trab_norm} {nome_norm}",
-            )
-        )
-    autor_cadeira = (
-        getattr(args, "cadeira", None) or os.environ.get("PF_CADEIRA") or os.environ.get("PF_SUJEITO") or "sessao"
-    ).strip()
-    autor_sessao = (os.environ.get("PF_SESSAO") or "-").strip()
-    try:
-        res = lousa_da_cadeira().gravar_rascunho(
-            trab_norm,
-            nome_norm,
-            conteudo,
-            autor_cadeira=autor_cadeira,
-            autor_sessao=autor_sessao,
-            versao=versao,
-            pedido=args.pedido,
-        )
-    except RascunhoExcedido as exc:
-        return _recusar(
-            _DadosRecusa(
-                saida=2,
-                codigo="rascunho-excedido",
-                onde=onde,
-                recebido=f"{trab_norm}/{nome_norm}",
-                regra="referencia:lousa · rascunho limitado a 256 KiB",
-                cura=str(exc),
-                proximo=f"{onde} --help",
-            )
-        )
-    except ConflitoDeVersao as exc:
-        if forma == "criar":
-            cod, regra = "rascunho-existente", "referencia:ato · criar recusa rascunho já existente"
-        elif exc.versao_atual is None:
-            cod, regra = "rascunho-inexistente", "referencia:ato · trocar exige rascunho já existente"
-        else:
-            cod, regra = "conflito-de-versao", "referencia:ato · versão otimista divergente"
-        return _recusar(
-            _DadosRecusa(
-                saida=1,
-                codigo=cod,
-                onde=onde,
-                recebido=versao or f"{trab_norm}/{nome_norm}",
-                regra=regra,
-                cura=str(exc),
-                proximo=f"fila ler rascunho {trab_norm} {nome_norm}",
-            )
-        )
-    except PedidoDivergente as exc:
-        return _recusar(
-            _DadosRecusa(
-                saida=1,
-                codigo="pedido-divergente",
-                onde=onde,
-                recebido=args.pedido or "",
-                regra="referencia:ato · mesmo --pedido exige mesmo conteúdo SHA-256",
-                cura=str(exc),
-                proximo=f"fila ler rascunho {trab_norm} {nome_norm}",
-            )
-        )
-    except Fora as exc:
-        return _recusar_fora(onde, f"{trab_norm}/{nome_norm}", exc)
-    r = res.rascunho
-    status = "já gravado" if res.ja_gravado else ("criado" if res.criado else "atualizado")
-    if args.como_json:
-        _escrever_json(
-            {
-                "chave": r.chave,
-                "trabalho": r.trabalho,
-                "nome": r.nome,
-                "versao": r.versao,
-                "autor_cadeira": r.autor_cadeira,
-                "autor_sessao": r.autor_sessao,
-                "status": status,
-                "ja_gravado": res.ja_gravado,
-                "atualizado_em": r.atualizado_em,
-            }
-        )
-    else:
-        _escrever(f"{r.chave} · versão {r.versao} · autor {r.autor_cadeira} ({r.autor_sessao}) · {status}")
-    return 0
-
-
-def _rascunho_criar(argv: list[str]) -> int:
-    parser = _ParserLousa(prog="fila criar rascunho", add_help=False)
-    parser.add_argument("trabalho")
-    parser.add_argument("nome")
-    parser.add_argument("--pedido", dest="pedido")
-    parser.add_argument("--cadeira", "--eu", dest="cadeira")
-    parser.add_argument("--sessao-id", dest="sessao_id")
-    parser.add_argument("--json", dest="como_json", action="store_true")
-    args, rc = _parsear_subcomando(parser, "criar", "rascunho", argv)
-    if args is None:
-        return rc
-    trab_norm, nome_norm, rc_norm = _normalizar_par_rascunho(args.trabalho, args.nome, "fila criar rascunho")
-    if rc_norm:
-        return rc_norm
-    return _gravar_rascunho_com_forma("criar", args, trab_norm, nome_norm, versao=None)
-
-
-def _rascunho_trocar(argv: list[str]) -> int:
-    parser = _ParserLousa(prog="fila trocar rascunho", add_help=False)
-    parser.add_argument("trabalho")
-    parser.add_argument("nome")
-    parser.add_argument("--versao", dest="versao")
-    parser.add_argument("--pedido", dest="pedido")
-    parser.add_argument("--cadeira", "--eu", dest="cadeira")
-    parser.add_argument("--sessao-id", dest="sessao_id")
-    parser.add_argument("--json", dest="como_json", action="store_true")
-    args, rc = _parsear_subcomando(parser, "trocar", "rascunho", argv)
-    if args is None:
-        return rc
-    trab_norm, nome_norm, rc_norm = _normalizar_par_rascunho(args.trabalho, args.nome, "fila trocar rascunho")
-    if rc_norm:
-        return rc_norm
-    if not args.versao:
-        return _recusar_versao_rascunho("fila trocar rascunho", trab_norm, nome_norm)
-    return _gravar_rascunho_com_forma("trocar", args, trab_norm, nome_norm, versao=args.versao)
-
-
-def _rascunho_apagar(argv: list[str]) -> int:
-    parser = _ParserLousa(prog="fila apagar rascunho", add_help=False)
-    parser.add_argument("trabalho")
-    parser.add_argument("nome")
-    parser.add_argument("--versao", dest="versao")
-    parser.add_argument("--json", dest="como_json", action="store_true")
-    args, rc = _parsear_subcomando(parser, "apagar", "rascunho", argv)
-    if args is None:
-        return rc
-    trab_norm, nome_norm, rc_norm = _normalizar_par_rascunho(args.trabalho, args.nome, "fila apagar rascunho")
-    if rc_norm:
-        return rc_norm
-    if not args.versao:
-        return _recusar_versao_rascunho("fila apagar rascunho", trab_norm, nome_norm)
-    try:
-        lousa_da_cadeira().apagar_rascunho(trab_norm, nome_norm, versao=args.versao)
-    except RascunhoInexistente as exc:
-        return _recusar(
-            _DadosRecusa(
-                saida=1,
-                codigo="rascunho-inexistente",
-                onde="fila apagar rascunho",
-                recebido=f"{trab_norm}/{nome_norm}",
-                regra="rascunho não encontrado na memória de trabalho",
-                cura=str(exc),
-                proximo=f"fila ler rascunho {trab_norm} {nome_norm}",
-            )
-        )
-    except ConflitoDeVersao as exc:
-        return _recusar(
-            _DadosRecusa(
-                saida=1,
-                codigo="conflito-de-versao",
-                onde="fila apagar rascunho",
-                recebido=args.versao,
-                regra="referencia:ato · versão otimista divergente ao apagar",
-                cura=str(exc),
-                proximo=f"fila ler rascunho {trab_norm} {nome_norm}",
-            )
-        )
-    except Fora as exc:
-        return _recusar_fora("fila apagar rascunho", f"{trab_norm}/{nome_norm}", exc)
-    if args.como_json:
-        _escrever_json({"ok": True, "chave": f"{trab_norm}/{nome_norm}", "removido": True})
-    else:
-        _escrever(f"{trab_norm}/{nome_norm}: apagado")
-    return 0
-
-
 _DESPACHO_LOUSA = {
     ("ler", "lousa"): _lousa_ler,
     ("listar", "lousa"): _lousa_listar,
     ("criar", "lousa"): _lousa_criar,
     ("trocar", "lousa"): _lousa_trocar,
     ("apagar", "lousa"): _lousa_apagar,
-    ("ler", "rascunho"): _rascunho_ler,
-    ("listar", "rascunho"): _rascunho_listar,
-    ("criar", "rascunho"): _rascunho_criar,
-    ("trocar", "rascunho"): _rascunho_trocar,
-    ("apagar", "rascunho"): _rascunho_apagar,
 }
 
 
 def executar_forma_lousa(forma: str, argv: list[str]) -> int:
-    """Despacha uma forma do catálogo (`ler`, `listar`, `criar`, `trocar`, `apagar`) sobre `lousa` ou `rascunho`."""
+    """Despacha uma forma do catálogo (`ler`, `listar`, `criar`, `trocar`, `apagar`) sobre `lousa`."""
     if not argv:
         return recusar_uso(
             "fila",
@@ -1814,8 +1458,8 @@ def executar_forma_lousa(forma: str, argv: list[str]) -> int:
                 codigo="classe-ausente",
                 onde=f"fila {forma}",
                 recebido="(ausente)",
-                regra=f"fila {forma} exige a classe alvo: lousa ou rascunho",
-                cura=f"Informe a classe alvo: `fila {forma} lousa` ou `fila {forma} rascunho`.",
+                regra=f"fila {forma} exige a classe alvo: lousa",
+                cura=f"Informe a classe alvo: `fila {forma} lousa`.",
                 proximo=f"fila {forma} --help",
             ),
         )
@@ -1831,8 +1475,8 @@ def executar_forma_lousa(forma: str, argv: list[str]) -> int:
                 codigo="classe-invalida",
                 onde=f"fila {forma}",
                 recebido=classe,
-                regra=f"fila {forma} aceita apenas as classes lousa e rascunho",
-                cura=f"Use `fila {forma} lousa` ou `fila {forma} rascunho`.",
+                regra=f"fila {forma} aceita apenas a classe lousa",
+                cura=f"Use `fila {forma} lousa`.",
                 proximo=f"fila {forma} --help",
             ),
         )
