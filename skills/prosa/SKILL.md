@@ -15,7 +15,7 @@ Ache o texto na tabela e rode o comando com o rascunho na entrada padrão (ou tr
 
 | Texto | Antes de redigir | Comando no servidor |
 |---|---|---|
-| Documento de classe da casa (instância, referência, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, gênero e caminho) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-<genero>` |
+| Documento de classe da casa (instância, referência, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, gênero e caminho) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
 | Verbete de conceito do tesauro | `busca ler referencia:conceito` (não leia `shape:conceito`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:verbete-conceito` |
 | Política interna ou ato normativo (portaria, resolução, IN, regimento, norma) | `busca ler shape:<classe>`, quando houver | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:redacao-normativa` (em política da casa, junte `--regua gabarito:prosa-diretriz`) |
 | Corpo de épico, feature, story ou item do inventário | modelo do card | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-proposta --regua gabarito:card` e `tarefas verificar card:<n>` |
@@ -23,9 +23,9 @@ Ache o texto na tabela e rode o comando com o rascunho na entrada padrão (ou tr
 | Cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida | `busca ler shape:<classe>` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:comportamento` |
 | Gatilho, descrição de tool ou skill, mensagem de erro, retorno de ato | no gatilho, `busca ler referencia:gatilho` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-ambiente` |
 
-### Gabaritos de gênero disponíveis (`prosa-<genero>`)
+### Gabaritos de gênero disponíveis
 
-`prosa-artigo`, `prosa-comparacao`, `prosa-conciliacao`, `prosa-contrato`, `prosa-diretriz`, `prosa-especificacao`, `prosa-parecer`, `prosa-pitch`, `prosa-processo`, `prosa-proposta`, `prosa-relato`, `prosa-relint`, `prosa-revisao`, `prosa-runbook`, `prosa-travessia`, `prosa-verificacao` e `prosa-visao`. Para verbete, use `gabarito:verbete-conceito`; para disposição, use `gabarito:comportamento`.
+Prefixe com `gabarito:` o slug do gênero em `<gabarito-do-genero>`: `prosa-artigo`, `prosa-comparacao`, `prosa-conciliacao`, `prosa-contrato`, `prosa-diretriz`, `prosa-especificacao`, `prosa-parecer`, `prosa-pitch`, `prosa-processo`, `prosa-proposta`, `prosa-relato`, `prosa-relint`, `prosa-revisao`, `prosa-runbook`, `prosa-travessia`, `prosa-verificacao` e `prosa-visao`. Para verbete, use `gabarito:verbete-conceito`; para disposição, use `gabarito:comportamento`.
 
 Quando a `shape` ainda apontar valor antigo no campo `genero`, traduza assim: `recorte`/`spec` → `prosa-especificacao`; `referencia-de-classe` → `prosa-diretriz`; `jornada` → `prosa-travessia`; `interface`/`integracao` → `prosa-contrato`; `trabalho` → `prosa-proposta`; `observacao` → `prosa-relato`; `estudo-comparado` → `prosa-comparacao`; `conciliacao-de-literaturas` → `prosa-conciliacao`; `analise-adversarial` → `prosa-revisao`; `artigo-academico` → `prosa-artigo`; `gatilho` em `gatilho`/`job` → `prosa-ambiente`, em `gabarito` → `prosa-verificacao`.
 
