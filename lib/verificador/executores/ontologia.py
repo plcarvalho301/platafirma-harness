@@ -1,21 +1,27 @@
-"""ontologia — adaptador determinístico do verificador para a Olaria (card #4398)."""
+"""ontologia — adaptador determinístico do verificador para a Olaria (cards #4398, #4941)."""
 from __future__ import annotations
 
 import re
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from cliente_io.recusa import Recusa
 
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
     CHAVE_GABARITO_ONTOLOGIA,
     SERVICO_OLARIA,
+    AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoItem,
 )
 
@@ -24,6 +30,9 @@ _REGRA_ALVO = "ato:verificar §Como o veredito se forma?"
 _ANCORA_PARENTESES_RE = re.compile(r"\(([^()\s]+#[^()\s]+)\)\s*$")
 _TAM_PAR_RESPOSTA = 2
 _HTTP_OK = 200
+_HTTP_BAD_REQUEST = 400
+_HTTP_UNAUTHORIZED = 401
+_HTTP_FORBIDDEN = 403
 _HTTP_UNPROCESSABLE = 422
 _HTTP_SERVER_ERROR = 500
 _HTTP_UNAVAILABLE = 503
@@ -67,13 +76,42 @@ def _recusa_olaria_indisponivel(alvo_chave: str, detalhe: str) -> Recusa:
     )
 
 
+def _abrir_cliente_olaria(prazo_s: float) -> tuple[Any, Any]:
+    cliente_mod = _importar_cliente_olaria()
+    try:
+        amb_olaria = cliente_mod.Ambiente.do_ambiente()
+        cli = cliente_mod.Cliente(amb_olaria, prazo_s=prazo_s)
+    except (
+        cliente_mod.AmbienteIncompleto,
+        cliente_mod.SemConexao,
+        cliente_mod.SemResposta,
+        cliente_mod.PrazoAcabou,
+        OSError,
+        TimeoutError,
+    ) as exc:
+        raise _recusa_olaria_indisponivel("olaria", str(exc)) from exc
+    return cliente_mod, cli
+
+
 def _consultar_olaria(
     alvo: AlvoVerificado,
     ambiente: AmbienteVerificacao,
+    *,
+    prazo_restante_s: float,
+    cliente_reuso: tuple[Any, Any] | None = None,
 ) -> tuple[int, Mapping[str, Any]]:
+    if prazo_restante_s <= 0:
+        raise Recusa(
+            5,
+            "tempo-esgotado",
+            onde="olaria",
+            recebido=alvo.chave,
+            regra=_REGRA_ONTOLOGIA,
+            cura=f"prazo esgotado antes de consultar a Olaria para '{alvo.chave}'",
+        )
     if ambiente.executor_olaria is not None:
         try:
-            bruto = ambiente.executor_olaria(alvo.chave, prazo_s=ambiente.prazo_s)
+            bruto = ambiente.executor_olaria(alvo.chave, prazo_s=prazo_restante_s)
         except Recusa:
             raise
         except (OSError, TimeoutError) as exc:
@@ -85,16 +123,16 @@ def _consultar_olaria(
         corpo = getattr(bruto, "corpo", {})
         return status, corpo if isinstance(corpo, Mapping) else {}
 
-    cliente = _importar_cliente_olaria()
+    cliente_mod, cli = cliente_reuso or _abrir_cliente_olaria(prazo_restante_s)
+    if hasattr(cli, "prazo_s"):
+        cli.prazo_s = prazo_restante_s
     try:
-        amb_olaria = cliente.Ambiente.do_ambiente()
-        cli = cliente.Cliente(amb_olaria, prazo_s=ambiente.prazo_s)
         resp = cli.raciocinar(alvo.chave, origem="casa verificar")
     except (
-        cliente.AmbienteIncompleto,
-        cliente.SemConexao,
-        cliente.SemResposta,
-        cliente.PrazoAcabou,
+        cliente_mod.AmbienteIncompleto,
+        cliente_mod.SemConexao,
+        cliente_mod.SemResposta,
+        cliente_mod.PrazoAcabou,
         OSError,
         TimeoutError,
     ) as exc:
@@ -146,6 +184,24 @@ def _avaliar_resposta_olaria(
 ) -> VereditoItem:
     estado = str(corpo.get("estado") or "").strip()
 
+    if status in (_HTTP_UNAUTHORIZED, _HTTP_FORBIDDEN):
+        raise Recusa(
+            4,
+            "acesso-negado",
+            onde="olaria",
+            recebido=alvo.chave,
+            regra=_REGRA_ONTOLOGIA,
+            cura=f"a Olaria negou acesso à conferência (HTTP {status})",
+        )
+    if status == _HTTP_BAD_REQUEST:
+        raise Recusa(
+            2,
+            "forma-invalida",
+            onde="olaria",
+            recebido=alvo.chave,
+            regra=_REGRA_ONTOLOGIA,
+            cura=f"a Olaria recusou o pedido por forma inválida (HTTP {status})",
+        )
     if status == _HTTP_UNAVAILABLE or status >= _HTTP_SERVER_ERROR or estado == "fora-do-ar":
         motivos = corpo.get("motivos")
         detalhe = "; ".join(str(m) for m in motivos) if isinstance(motivos, list) and motivos else f"HTTP {status}"
@@ -169,7 +225,7 @@ def _avaliar_resposta_olaria(
             proximo=proximo,
         )
 
-    versao_servico = str(corpo.get("versao") or "vigente").strip() or "vigente"
+    versao_servico = resolver_versao_servico_real(str(corpo.get("versao") or ""))
     meta = (quesito_str, versao_servico, versao_regua)
 
     if status == _HTTP_OK and estado == "conforme" and not lista_erros:
@@ -198,6 +254,17 @@ def _avaliar_resposta_olaria(
         for err in lista_erros
         if isinstance(err, Mapping)
     )
+    if not apontamentos:
+        apontamentos = (
+            Apontamento(
+                item="ONT1",
+                alvo=alvo.chave,
+                lugar=alvo.chave,
+                exigencia=f"Olaria devolveu estado '{estado or 'desconhecido'}' sem lista de erros",
+                severidade="bloqueante",
+                cura="inspecione o retorno de POST /raciocinar na Olaria para este alvo",
+            ),
+        )
     return _item_ontologia(alvo.chave, ("nao", "divergente"), apontamentos, meta)
 
 
@@ -228,10 +295,22 @@ def executar_ontologia(
 
     quesito_str = ", ".join(regua_casada.chaves)
     versao_regua = "+".join(f"{r.chave}@{r.versao}" for r in regua_casada.reguas)
+    limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
+    cliente_reuso = (
+        _abrir_cliente_olaria(max(0.5, float(ambiente.prazo_s)))
+        if ambiente.executor_olaria is None
+        else None
+    )
     itens: list[VereditoItem] = []
 
     for alvo in alvos:
-        status, corpo = _consultar_olaria(alvo, ambiente)
+        resta = limite_mono - time.monotonic()
+        status, corpo = _consultar_olaria(
+            alvo,
+            ambiente,
+            prazo_restante_s=resta,
+            cliente_reuso=cliente_reuso,
+        )
         itens.append(
             _avaliar_resposta_olaria(
                 alvo,
@@ -243,3 +322,48 @@ def executar_ontologia(
         )
 
     return tuple(itens)
+
+
+class JulgadorOntologia:
+    """Adaptador `JulgadorProtocol` para `olaria:olaria`."""
+
+    def __init__(self, ambiente: AmbienteVerificacao | None = None) -> None:
+        self._ambiente = ambiente or AmbienteVerificacao()
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        alvo_v = (
+            alvo.dados
+            if isinstance(alvo.dados, AlvoVerificado)
+            else AlvoVerificado(
+                chave=alvo.chave_canonica,
+                classe=alvo.classe,
+                slug=alvo.chave_canonica.split(":", 1)[-1],
+                versao=alvo.retrato_colhido,
+            )
+        )
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=SERVICO_OLARIA,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=SERVICO_OLARIA,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        itens = executar_ontologia(rc, (alvo_v,), self._ambiente)
+        primeiro = itens[0]
+        abstencoes = ("ontologia-vazia",) if primeiro.resultado == "nao-sei" else ()
+        return ResultadoJulgamento(
+            servico=SERVICO_OLARIA,
+            versao_servico=resolver_versao_servico_real(primeiro.versao_servico),
+            apontamentos=primeiro.apontamentos,
+            abstencoes_bloqueantes=abstencoes,
+            modo="enquadrou",
+            metodo="deterministico",
+        )

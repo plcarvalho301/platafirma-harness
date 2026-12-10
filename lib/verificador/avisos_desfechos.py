@@ -1,9 +1,10 @@
-"""Coleta avisos informativos de desfechos para o verificador (story #4629).
+"""Coleta avisos informativos de desfechos para o verificador (story #4629 / #4941).
 
-Lê os avisos gravados no retrato compilado (`desfechos.json`) da release verificada
+Lê os avisos gravados no retrato compilado (`desfechos.json`) da árvore verificada
 ou compila localmente a partir do registro da árvore do harness (restrito aos nove
 verbos de `VERBOS_COM_GATILHO`), devolvendo `Apontamento` com severidade `aviso`
-sem barrar a promoção. Quando a compilação falha por esquema inválido, devolve
+sem barrar a promoção. Quando a compilação falha por esquema inválido ou o retrato
+da árvore está corrompido sem `registro/atos.yaml` para recompilação, devolve
 `Apontamento` com severidade `bloqueante` apontando arquivo e chave.
 """
 from __future__ import annotations
@@ -37,11 +38,14 @@ def alvo_eh_harness(alvo: AlvoVerificado) -> bool:
     )
 
 
-def _caminho_retrato_release(alvo: AlvoVerificado, env: Mapping[str, str] | None = None) -> Path | None:
+def _caminho_retrato_release(
+    alvo: AlvoVerificado,
+    env: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Localiza `desfechos.json` da própria árvore verificada sem cair na produção em candidata."""
     if alvo.raiz is not None:
         candidato_local = alvo.raiz / "projecoes" / "current" / "desfechos.json"
-        if candidato_local.is_file():
-            return candidato_local
+        return candidato_local if candidato_local.is_file() else None
     amb = os.environ if env is None else env
     override = (amb.get("PF_PROJECOES_DIR") or "").strip()
     if override:
@@ -70,7 +74,14 @@ def _ler_avisos_retrato(caminho: Path) -> list[dict[str, Any]] | None:
             }
         ]
     if not isinstance(dados, Mapping):
-        return None
+        return [
+            {
+                "codigo": "retrato-ilegivel",
+                "lugar": str(caminho),
+                "detalhe": "retrato de desfechos corrompido (raiz JSON não é objeto)",
+                "_recompilar": True,
+            }
+        ]
     avisos = dados.get("avisos")
     if not isinstance(avisos, list):
         return None
@@ -115,14 +126,29 @@ def coletar_apontamentos_desfechos(
         return ()
 
     arvore = alvo.raiz
+    erro_retrato: list[dict[str, Any]] | None = None
     if alvo.classe == "release":
         caminho_ret = _caminho_retrato_release(alvo, env=env)
         if caminho_ret is not None:
             avisos_ret = _ler_avisos_retrato(caminho_ret)
             if avisos_ret is not None and not any(a.get("_recompilar") for a in avisos_ret):
                 return tuple(_traduzir_aviso(alvo.chave, a) for a in avisos_ret)
+            if avisos_ret is not None:
+                erro_retrato = avisos_ret
 
     if arvore is None or not (arvore / "registro" / "atos.yaml").is_file():
+        if erro_retrato:
+            return tuple(
+                Apontamento(
+                    item="desfechos:retrato-ilegivel",
+                    alvo=alvo.chave,
+                    lugar=str(a.get("lugar") or "desfechos.json"),
+                    exigencia=str(a.get("detalhe") or "retrato de desfechos corrompido"),
+                    severidade="bloqueante",
+                    cura="Regere o retrato desfechos.json da release ou forneça registro/atos.yaml íntegro.",
+                )
+                for a in erro_retrato
+            )
         return ()
 
     try:

@@ -1,4 +1,4 @@
-"""gabarito — adaptador do verificador para o serviço de lint (card #4454)."""
+"""gabarito — adaptador do verificador para o serviço de lint (cards #4454, #4941)."""
 from __future__ import annotations
 
 import sys
@@ -9,12 +9,18 @@ from typing import Any
 from cliente_io.recusa import Recusa
 
 from ..avisos_desfechos import coletar_apontamentos_desfechos
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
     SERVICO_LINT,
+    AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
     ErroVerificacaoParcial,
+    NaoJulgado,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoItem,
 )
 from . import traduzir_apontamentos
@@ -66,6 +72,34 @@ def _validar_chamada_explicita(regua_casada: ReguaCasada) -> None:
         )
 
 
+def _traduzir_itens(
+    lista_vl: Sequence[Any],
+    quesito_str: str,
+) -> tuple[VereditoItem, ...]:
+    return tuple(
+        VereditoItem(
+            alvo=vl.alvo,
+            resultado=vl.resultado,
+            constatacao=vl.constatacao,
+            apontamentos=traduzir_apontamentos(vl.apontamentos),
+            modo=vl.modo,
+            quesito=quesito_str,
+            chave=getattr(vl, "chave", ""),
+            motor=vl.motor,
+            versao_servico=resolver_versao_servico_real(getattr(vl, "versao_servico", "")),
+            versao_regua=vl.versao_regua,
+            nao_julgados=tuple(vl.nao_julgados),
+            marca_catraca=getattr(vl, "marca_catraca", None),
+            contexto=getattr(vl, "contexto", ""),
+            metodo=getattr(vl, "metodo", "deterministico") or "deterministico",
+            reutilizavel=getattr(vl, "reutilizavel", None),
+            motivo_sem_reuso=getattr(vl, "motivo_sem_reuso", ""),
+            servido=getattr(vl, "servido", None),
+        )
+        for vl in lista_vl
+    )
+
+
 def executar_gabarito(
     regua_casada: ReguaCasada,
     alvos: Sequence[AlvoVerificado],
@@ -112,28 +146,6 @@ def executar_gabarito(
 
     quesito_str = ", ".join(regua_casada.chaves)
 
-    def _traduzir_itens(lista_vl: Sequence[Any]) -> tuple[VereditoItem, ...]:
-        return tuple(
-            VereditoItem(
-                alvo=vl.alvo,
-                resultado=vl.resultado,
-                constatacao=vl.constatacao,
-                apontamentos=traduzir_apontamentos(vl.apontamentos),
-                modo=vl.modo,
-                quesito=quesito_str,
-                chave=getattr(vl, "chave", ""),
-                motor=vl.motor,
-                versao_servico=vl.versao_servico,
-                versao_regua=vl.versao_regua,
-                nao_julgados=tuple(vl.nao_julgados),
-                marca_catraca=getattr(vl, "marca_catraca", None),
-                contexto=getattr(vl, "contexto", ""),
-                reutilizavel=getattr(vl, "reutilizavel", None),
-                motivo_sem_reuso=getattr(vl, "motivo_sem_reuso", ""),
-            )
-            for vl in lista_vl
-        )
-
     try:
         if ambiente.executor_lint is not None:
             vereditos_lint = ambiente.executor_lint(
@@ -165,10 +177,12 @@ def executar_gabarito(
             cura=exc.detalhe,
         )
         if exc.saida == _SAIDA_INDETERMINAVEL and getattr(exc, "vereditos_parciais", ()):
-            raise ErroVerificacaoParcial(recusa, _traduzir_itens(exc.vereditos_parciais)) from exc
+            raise ErroVerificacaoParcial(
+                recusa, _traduzir_itens(exc.vereditos_parciais, quesito_str)
+            ) from exc
         raise recusa from exc
 
-    return _juntar_avisos_desfechos(_traduzir_itens(vereditos_lint), alvos)
+    return _juntar_avisos_desfechos(_traduzir_itens(vereditos_lint, quesito_str), alvos)
 
 
 def _juntar_avisos_desfechos(
@@ -187,6 +201,7 @@ def _juntar_avisos_desfechos(
             saida.append(item)
             continue
         tem_bloq = any(ap.severidade == "bloqueante" for ap in extras)
+        mudou_resultado = tem_bloq and item.resultado != "nao"
         saida.append(
             VereditoItem(
                 alvo=item.alvo,
@@ -195,17 +210,81 @@ def _juntar_avisos_desfechos(
                 apontamentos=(*item.apontamentos, *extras),
                 modo=item.modo,
                 quesito=item.quesito,
-                chave=item.chave,
+                chave="" if mudou_resultado else item.chave,
                 motor=item.motor,
                 versao_servico=item.versao_servico,
                 versao_regua=item.versao_regua,
                 nao_julgados=item.nao_julgados,
-                marca_catraca=item.marca_catraca,
+                marca_catraca=None if mudou_resultado else item.marca_catraca,
                 contexto=item.contexto,
                 metodo=item.metodo,
-                reutilizavel=item.reutilizavel,
-                motivo_sem_reuso=item.motivo_sem_reuso,
+                reutilizavel=False if mudou_resultado else item.reutilizavel,
+                motivo_sem_reuso=(
+                    "resultado alterado por apontamento bloqueante de desfechos"
+                    if mudou_resultado
+                    else item.motivo_sem_reuso
+                ),
                 servido=item.servido,
+                retrato_colhido=item.retrato_colhido,
             )
         )
     return tuple(saida)
+
+
+class JulgadorGabarito:
+    """Adaptador `JulgadorProtocol` para `servico:harness:lint`."""
+
+    def __init__(self, ambiente: AmbienteVerificacao | None = None) -> None:
+        self._ambiente = ambiente or AmbienteVerificacao()
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        alvo_v = (
+            alvo.dados
+            if isinstance(alvo.dados, AlvoVerificado)
+            else AlvoVerificado(
+                chave=alvo.chave_canonica,
+                classe=alvo.classe,
+                slug=alvo.chave_canonica.split(":", 1)[-1],
+                versao=alvo.retrato_colhido,
+                texto=alvo.dados if isinstance(alvo.dados, str) else None,
+            )
+        )
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=quesito.apoia_se_em or SERVICO_LINT,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=quesito.apoia_se_em or SERVICO_LINT,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        itens = executar_gabarito(rc, (alvo_v,), self._ambiente)
+        if not itens:
+            return ResultadoJulgamento(
+                servico=SERVICO_LINT,
+                versao_servico=resolver_versao_servico_real(),
+                abstencoes_bloqueantes=("sem-resultado-lint",),
+                causa="serviço de lint não devolveu veredito para o alvo",
+            )
+        primeiro = itens[0]
+        abstencoes = (
+            tuple(primeiro.nao_julgados) or ("inconclusivo",)
+            if primeiro.resultado == "nao-sei"
+            else ()
+        )
+        return ResultadoJulgamento(
+            servico=primeiro.motor or SERVICO_LINT,
+            versao_servico=resolver_versao_servico_real(primeiro.versao_servico),
+            apontamentos=primeiro.apontamentos,
+            nao_julgados=tuple(NaoJulgado(item=nj) for nj in primeiro.nao_julgados),
+            abstencoes_bloqueantes=abstencoes,
+            marca_catraca=primeiro.marca_catraca,
+            modo="ponderou" if primeiro.modo == "ponderou" else "enquadrou",
+            metodo="probabilistico" if primeiro.metodo == "probabilistico" else "deterministico",
+        )
