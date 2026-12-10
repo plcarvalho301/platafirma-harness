@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from typing import Any
 import tomllib
 from cliente_io.recusa import Recusa
 
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
     AmbienteVerificacao,
     Apontamento,
@@ -30,7 +32,7 @@ from .producao_operacao import (
     caminhos_operacao,
     item_veredito,
     parcial_nao_olhado,
-    slug_alvo_unico,
+    slugs_alvos,
 )
 
 _REGRA_PRODUCAO = "ato:verificar §Como o veredito se forma?"
@@ -45,14 +47,16 @@ _RE_REQ = re.compile(
 )
 _LOTE_OSV = 500
 _TIMEOUT_OSV_S = 30
+_MAX_PAGINAS_OSV = 50
 _MIN_LOCKFILE_VERSION = 2
 _PREFIXO_HASH = 16
 _PREFIXO_SHA = 12
 _PULAR_DIRS_LOCK = frozenset({"node_modules", ".git", "__pycache__", ".venv", "venv", ".tox"})
 
 _UI_REPO = "platafirma-ui"
+_FRONT_UI_NOMES = frozenset({"ui", _UI_REPO})
 _FRONT_FORA_VARREDURA = frozenset({"deploy", "wt", "base", "var", "bin"})
-_FRONT_ABERTAS = frozenset({"platafirma-core"})
+_FRONT_ABERTAS = frozenset({"core", "platafirma-core"})
 _MAX_PROF_FRONT = 3
 _PECAS_DIR = os.path.join("src", "pf")
 _PAGINAS_DIR = "exemplo"
@@ -241,7 +245,22 @@ def _descobrir_locks_soltos(
                         yield familia, rel, os.path.join(dp, fn)
 
 
-def _osv_http(metodo: str, caminho: str, corpo: Any = None) -> dict[str, Any]:
+def _prazo_restante_osv(limite_mono: float | None) -> float:
+    if limite_mono is None:
+        return float(_TIMEOUT_OSV_S)
+    restante = limite_mono - time.monotonic()
+    if restante <= 0.0:
+        raise OSError("prazo monotônico esgotado na consulta de avisos OSV")
+    return max(0.5, min(float(_TIMEOUT_OSV_S), restante))
+
+
+def _osv_http(
+    metodo: str,
+    caminho: str,
+    corpo: Any = None,
+    *,
+    timeout_s: float = _TIMEOUT_OSV_S,
+) -> dict[str, Any]:
     url = (os.environ.get("PF_OSV_URL") or _OSV_BASE).rstrip("/") + caminho
     dados = json.dumps(corpo).encode("utf-8") if corpo is not None else None
     req = urllib.request.Request(
@@ -254,7 +273,7 @@ def _osv_http(metodo: str, caminho: str, corpo: Any = None) -> dict[str, Any]:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT_OSV_S) as resp:
+        with urllib.request.urlopen(req, timeout=max(0.5, min(float(timeout_s), float(_TIMEOUT_OSV_S)))) as resp:
             carregado = json.load(resp)
             return carregado if isinstance(carregado, dict) else {}
     except (OSError, ValueError) as exc:
@@ -279,6 +298,8 @@ def _versoes_corrigidas_osv(detalhe: Mapping[str, Any], eco: str, nome: str) -> 
 
 def _buscar_ids_osv(
     chaves: Sequence[tuple[str, str, str]],
+    *,
+    limite_mono: float | None = None,
 ) -> dict[tuple[str, str, str], list[str]]:
     ids_de: dict[tuple[str, str, str], list[str]] = {}
     for idx in range(0, len(chaves), _LOTE_OSV):
@@ -292,6 +313,7 @@ def _buscar_ids_osv(
                     for e, n, v in lote
                 ]
             },
+            timeout_s=_prazo_restante_osv(limite_mono),
         )
         resultados = resp.get("results") or []
         if len(resultados) != len(lote):
@@ -300,11 +322,21 @@ def _buscar_ids_osv(
             r_map = r or {}
             ids = [str(x["id"]) for x in (r_map.get("vulns") or []) if x.get("id")]
             token = r_map.get("next_page_token")
+            tokens_vistos: set[str] = set()
+            paginas = 0
             while token:
+                tok_str = str(token)
+                if tok_str in tokens_vistos or paginas >= _MAX_PAGINAS_OSV:
+                    raise OSError(
+                        f"paginação OSV excedeu o limite ou repetiu token para {e}:{n}@{v}"
+                    )
+                tokens_vistos.add(tok_str)
+                paginas += 1
                 pag = _osv_http(
                     "POST",
                     "/v1/query",
                     {"package": {"name": n, "ecosystem": _ECO_OSV[e]}, "version": v, "page_token": token},
+                    timeout_s=_prazo_restante_osv(limite_mono),
                 )
                 ids.extend(str(x["id"]) for x in (pag.get("vulns") or []) if x.get("id"))
                 token = pag.get("next_page_token")
@@ -315,6 +347,8 @@ def _buscar_ids_osv(
 
 def _consultar_avisos_osv(
     linhas: Sequence[PacoteLock],
+    *,
+    limite_mono: float | None = None,
 ) -> dict[tuple[str, str, str], list[dict[str, str]]]:
     chaves = sorted(
         {
@@ -323,7 +357,7 @@ def _consultar_avisos_osv(
             if p.ecossistema in _ECO_OSV and p.versao not in ("", "?")
         }
     )
-    ids_de = _buscar_ids_osv(chaves)
+    ids_de = _buscar_ids_osv(chaves, limite_mono=limite_mono)
     detalhes: dict[str, dict[str, Any]] = {}
     saida: dict[tuple[str, str, str], list[dict[str, str]]] = {}
     for (e, n, v), ids in ids_de.items():
@@ -332,7 +366,12 @@ def _consultar_avisos_osv(
             if not _RE_ID_OSV.match(vid):
                 continue
             if vid not in detalhes:
-                detalhes[vid] = _osv_http("GET", f"/v1/vulns/{vid}", None)
+                detalhes[vid] = _osv_http(
+                    "GET",
+                    f"/v1/vulns/{vid}",
+                    None,
+                    timeout_s=_prazo_restante_osv(limite_mono),
+                )
             d = detalhes[vid]
             if d.get("withdrawn"):
                 continue
@@ -393,6 +432,7 @@ def _itens_de_pacotes(
                 constatacao="divergente" if aponts else "conforme",
                 apontamentos=tuple(aponts),
                 motor=motor,
+                versao_servico=resolver_versao_servico_real(),
                 servido={
                     "stack": rotulo,
                     "ecossistema": p.ecossistema,
@@ -408,19 +448,20 @@ def _itens_de_pacotes(
 
 def _coletar_locks_alvos(
     dados: Mapping[str, Any],
-    alvo: str | None,
+    alvos_slugs: Sequence[str] | None,
     prod_raiz: str,
 ) -> list[tuple[str, str]]:
     stacks = _stacks_venvs(dados)
+    alvos_set = set(alvos_slugs) if alvos_slugs else None
     locks_alvos: list[tuple[str, str]] = []
     for stack, decl in sorted(stacks.items()):
-        if alvo and alvo != stack:
+        if alvos_set is not None and stack not in alvos_set:
             continue
         caminho = os.path.join(prod_raiz, str(decl.get("familia") or ""), "current", str(decl["lock"]))
         locks_alvos.append((stack, caminho))
     for familia, rel, caminho in _descobrir_locks_soltos(dados, stacks, prod_raiz):
         rotulo = f"{familia}:{os.path.dirname(rel) or '.'}"
-        if alvo and alvo != rotulo:
+        if alvos_set is not None and rotulo not in alvos_set:
             continue
         locks_alvos.append((rotulo, caminho))
     return locks_alvos
@@ -474,7 +515,7 @@ def _anexar_gabarito_movel(
 def verificar_dependencias(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
-    _ambiente: AmbienteVerificacao,
+    ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
     """Verifica os locks declarados em `registro/venvs.json` na árvore servida (e OSV sob `--avisos`)."""
     paths = caminhos_operacao()
@@ -492,24 +533,28 @@ def verificar_dependencias(
             proximo="ops verificar instancia dependencias",
         ) from exc
 
-    alvo = slug_alvo_unico(pedido, "dependencias")
-    locks_alvos = _coletar_locks_alvos(dados, alvo, paths["prod_raiz"])
-    if alvo and not locks_alvos:
-        raise Recusa(
-            1,
-            "alvo-inexistente",
-            onde="alvo",
-            recebido=f"dependencias:{alvo}",
-            regra=_REGRA_PRODUCAO,
-            cura=f"stack '{alvo}' não declarada em registro/venvs.json nem trava na release",
-            proximo="ops verificar instancia dependencias",
-        )
+    alvos_slugs = slugs_alvos(pedido, "dependencias")
+    locks_alvos = _coletar_locks_alvos(dados, alvos_slugs, paths["prod_raiz"])
+    if alvos_slugs:
+        achados = {rot for rot, _ in locks_alvos}
+        for slug_req in alvos_slugs:
+            if slug_req not in achados:
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"dependencias:{slug_req}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"stack '{slug_req}' não declarada em registro/venvs.json nem trava na release",
+                    proximo="ops verificar instancia dependencias",
+                )
 
+    limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
     coletados, itens_falha, todas_linhas = _ler_locks_alvos(locks_alvos, regua_casada.servico)
     avisos_osv: dict[tuple[str, str, str], list[dict[str, str]]] = {}
     if pedido.com_avisos and todas_linhas:
         try:
-            avisos_osv = _consultar_avisos_osv(todas_linhas)
+            avisos_osv = _consultar_avisos_osv(todas_linhas, limite_mono=limite_mono)
         except OSError as exc:
             parciais = list(itens_falha)
             for rotulo, caminho, pacotes in coletados:
@@ -547,32 +592,42 @@ def _telas_de_front(raiz: str) -> list[tuple[str, str]]:
         if topo.startswith(".") or topo in _FRONT_FORA_VARREDURA:
             continue
         base = os.path.join(raiz, topo)
-        if not os.path.isdir(base) or os.path.islink(base):
+        if not os.path.isdir(base):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
+        real_base = os.path.realpath(base)
+        for dirpath, dirnames, filenames in os.walk(real_base):
             dirnames[:] = [
                 d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "provas")
             ]
-            if dirpath.replace(base, "").count(os.sep) > _MAX_PROF_FRONT:
+            rel_interno = os.path.relpath(dirpath, real_base)
+            prof = 0 if rel_interno == "." else rel_interno.count(os.sep) + 1
+            if prof > _MAX_PROF_FRONT:
                 dirnames[:] = []
                 continue
             if "index.html" in filenames and "Dockerfile" in filenames:
-                achados.append((os.path.relpath(dirpath, raiz), topo))
+                dir_rel = topo if rel_interno == "." else os.path.join(topo, rel_interno)
+                achados.append((dir_rel, topo))
     return achados
 
 
-def _viola_segredo_ou_api(dir_abs: str) -> tuple[bool, bool, list[str]]:
+def _viola_segredo_ou_api(dir_abs: str) -> tuple[bool, bool, list[str], list[str]]:
     detalhe: list[str] = []
+    erros_leitura: list[str] = []
     monta_segredo = False
     serve_api = False
-    for nome in sorted(os.listdir(dir_abs)):
+    try:
+        nomes = sorted(os.listdir(dir_abs))
+    except OSError as exc:
+        return False, False, [], [f"{dir_abs}: {exc}"]
+    for nome in nomes:
         caminho = os.path.join(dir_abs, nome)
         if not os.path.isfile(caminho):
             continue
         low = nome.lower()
         try:
             texto = Path(caminho).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            erros_leitura.append(f"{nome}: {exc}")
             continue
         if low.endswith((".yml", ".yaml")) or low.startswith("docker-compose"):
             if _RE_ENV_FILE.search(texto):
@@ -587,7 +642,7 @@ def _viola_segredo_ou_api(dir_abs: str) -> tuple[bool, bool, list[str]]:
         if (low.endswith(".conf") or "nginx" in low) and _RE_PROXY_PASS.search(texto):
             serve_api = True
             detalhe.append(f"{nome}: proxy_pass")
-    return monta_segredo, serve_api, detalhe
+    return monta_segredo, serve_api, detalhe, erros_leitura
 
 
 def _sha_do_registro_servido() -> tuple[str | None, str | None]:
@@ -622,6 +677,7 @@ def _verificar_pecas_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool
         ap = ("FR0", pecas_dir, f"{_PECAS_DIR}/ ausente em {base}", "verifique a árvore servida de platafirma-ui")
         return [item_veredito("front:pecas", "nao-sei", motor, apontamento=ap)], True
     paginas_txt: list[str] = []
+    erros_leitura: list[str] = []
     if os.path.isdir(paginas_dir):
         for dp, dns, fns in os.walk(paginas_dir):
             dns[:] = [d for d in dns if not d.startswith(".") and d != "node_modules"]
@@ -629,9 +685,17 @@ def _verificar_pecas_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool
                 if fn.lower().endswith(".html"):
                     try:
                         paginas_txt.append(Path(dp, fn).read_text(encoding="utf-8", errors="replace"))
-                    except OSError:
-                        continue
+                    except OSError as exc:
+                        erros_leitura.append(f"{os.path.join(dp, fn)}: {exc}")
     itens: list[VereditoItem] = []
+    if erros_leitura:
+        ap_err = (
+            "FR0",
+            paginas_dir,
+            "falha ao ler páginas de exemplo: " + "; ".join(erros_leitura),
+            "verifique as permissões de leitura na árvore servida",
+        )
+        itens.append(item_veredito("front:paginas", "nao-sei", motor, apontamento=ap_err))
     for fn in sorted(os.listdir(pecas_dir)):
         if not (fn.startswith("pf-") and fn.endswith(".js")):
             continue
@@ -648,7 +712,7 @@ def _verificar_pecas_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool
                 f"monte <{tag}> numa página de {_PAGINAS_DIR}/",
             )
             itens.append(item_veredito(alvo_tag, "nao", motor, apontamento=ap))
-    return itens, False
+    return itens, bool(erros_leitura)
 
 
 def _verificar_consumidores_ui(base: str, motor: str) -> tuple[list[VereditoItem], bool]:
@@ -732,21 +796,22 @@ def verificar_front_producao(
 ) -> list[VereditoItem]:
     """Confere o layout de execução de front (telas + pacote `platafirma-ui` na release)."""
     paths = caminhos_operacao()
-    raiz = paths["raiz"]
-    alvo = slug_alvo_unico(pedido, "front")
-    telas = _telas_de_front(raiz)
-    if alvo:
-        telas = [t for t in telas if alvo in t[0]]
+    raiz_release = paths["release"]
+    alvos_slugs = slugs_alvos(pedido, "front")
+    telas = _telas_de_front(raiz_release)
+    if alvos_slugs:
+        telas = [t for t in telas if any(s in t[0] for s in alvos_slugs)]
 
     itens: list[VereditoItem] = []
+    houve_nao_olhado = False
     for dir_rel, repo in telas:
         if repo in _FRONT_ABERTAS:
             continue
-        dir_abs = os.path.join(raiz, dir_rel)
-        monta_segredo, serve_api, detalhe = _viola_segredo_ou_api(dir_abs)
+        dir_abs = os.path.join(raiz_release, dir_rel)
+        monta_segredo, serve_api, detalhe, erros_leitura = _viola_segredo_ou_api(dir_abs)
         alvo_tela = f"front:{dir_rel}"
         aponts: list[Apontamento] = []
-        if repo != _UI_REPO:
+        if repo not in _FRONT_UI_NOMES:
             aponts.append(
                 Apontamento(
                     item="FR1",
@@ -779,41 +844,61 @@ def verificar_front_producao(
                     cura="remova proxy_pass do nginx da tela; quem roteia /api é o gate",
                 )
             )
+        tem_divergencia = bool(aponts)
+        if erros_leitura:
+            houve_nao_olhado = True
+            aponts.append(
+                Apontamento(
+                    item="FR0",
+                    alvo=alvo_tela,
+                    lugar=dir_abs,
+                    exigencia="falha ao ler arquivos da tela: " + ", ".join(erros_leitura),
+                    severidade="bloqueante",
+                    cura="verifique as permissões de leitura na árvore servida",
+                )
+            )
+        res_tela = "nao" if tem_divergencia else ("nao-sei" if erros_leitura else "sim")
+        const_tela = "divergente" if tem_divergencia else ("inconclusivo" if erros_leitura else "conforme")
         itens.append(
             VereditoItem(
                 alvo=alvo_tela,
-                resultado="nao" if aponts else "sim",
-                constatacao="divergente" if aponts else "conforme",
+                resultado=res_tela,
+                constatacao=const_tela,
                 apontamentos=tuple(aponts),
                 motor=regua_casada.servico,
+                versao_servico=resolver_versao_servico_real(),
                 servido={"repo": repo, "dir": dir_rel},
             )
         )
 
-    houve_nao_olhado = False
-    if not alvo or alvo in (_UI_REPO, "pacote"):
-        base_rel = os.path.join(paths["release"], "ui")
-        base_pkg = base_rel if os.path.isdir(base_rel) else os.path.join(raiz, _UI_REPO)
+    pediu_pacote = not alvos_slugs or any(s in (_UI_REPO, "ui", "pacote") for s in alvos_slugs)
+    if pediu_pacote:
+        base_ui = os.path.join(raiz_release, "ui")
+        base_alt = os.path.join(raiz_release, _UI_REPO)
+        base_pkg = base_ui if os.path.isdir(base_ui) else base_alt
         itens_pkg, nao_olhado_pkg = _verificar_pacote_ui(base_pkg, regua_casada.servico)
         itens.extend(itens_pkg)
-        houve_nao_olhado = nao_olhado_pkg
+        houve_nao_olhado = houve_nao_olhado or nao_olhado_pkg
 
-    if alvo and not itens:
-        raise Recusa(
-            1,
-            "alvo-inexistente",
-            onde="alvo",
-            recebido=f"front:{alvo}",
-            regra=_REGRA_PRODUCAO,
-            cura=f"nenhuma tela ou pacote de front encontrado para '{alvo}'",
-            proximo="ops verificar instancia front",
-        )
+    if alvos_slugs:
+        for slug_req in alvos_slugs:
+            eh_pkg = slug_req in (_UI_REPO, "ui", "pacote")
+            if not eh_pkg and not any(slug_req in t[0] for t in telas):
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"front:{slug_req}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"nenhuma tela ou pacote de front encontrado para '{slug_req}'",
+                    proximo="ops verificar instancia front",
+                )
 
     if houve_nao_olhado:
         raise parcial_nao_olhado(
             "front",
             ",".join(pedido.alvos),
-            "uma ou mais fontes do pacote platafirma-ui não puderam ser lidas",
+            "uma ou mais fontes de front na árvore servida não puderam ser lidas",
             itens,
             proximo="ops verificar instancia front",
         )

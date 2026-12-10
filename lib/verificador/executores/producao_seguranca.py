@@ -20,12 +20,14 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from cliente_io.recusa import Recusa
 
+from ..emissao import resolver_versao_servico_real
 from ..sondas_host import (
     TABELAS_SESSAO_ORFA,
     servidores_pdp_padrao,
@@ -33,10 +35,15 @@ from ..sondas_host import (
     sondar_sessao_orfa,
 )
 from ..tipos import (
+    AlvoColhido,
     AmbienteVerificacao,
     Apontamento,
+    NaoJulgado,
     PedidoVerificacao,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoItem,
 )
 from .producao_operacao import item_veredito, parcial_nao_olhado
@@ -93,6 +100,7 @@ def _construir_item(
         constatacao=_CONSTATACAO.get(resultado, "inconclusivo"),
         apontamentos=tuple(apontamentos),
         motor=motor,
+        versao_servico=resolver_versao_servico_real(),
         servido=servido,
     )
 
@@ -289,10 +297,10 @@ def _selecionar_tabelas_sessao_orfa(pedido: PedidoVerificacao) -> list[tuple[str
 def _verificar_sessao_orfa(
     pedido: PedidoVerificacao,
     regua: ReguaCasada,
-    _ambiente: AmbienteVerificacao,
+    ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
     tabelas = _selecionar_tabelas_sessao_orfa(pedido)
-    sonda = sondar_sessao_orfa(tabelas)
+    sonda = sondar_sessao_orfa(tabelas, prazo_s=float(ambiente.prazo_s))
     itens: list[VereditoItem] = []
 
     for med in sonda.get("itens") or ():
@@ -355,6 +363,16 @@ def _verificar_politica(
     try:
         mod_pdp = importlib.import_module("pdp")
         pol = mod_pdp.Politica.de_arquivo(pol_path)
+    except (ImportError, OSError) as exc:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="politica",
+            recebido=str(pol_path),
+            regra=_REGRA_SEG,
+            cura=f"módulo pdp ou arquivo de política ilegível em {pol_dir}: {exc}",
+            proximo="ops listar arvore-da-release release",
+        ) from exc
     except Exception as exc:  # noqa: BLE001 — erro de validação do PAP vira divergente
         ap = (
             "POL1",
@@ -414,7 +432,7 @@ def _verificar_identidade(
             regra=_REGRA_SEG,
             cura=f"módulo de varredura de identidades ausente em {script}",
         )
-    timeout_s = max(10.0, min(float(ambiente.prazo_s), _TIMEOUT_IDENTIDADE_S))
+    timeout_s = max(0.5, min(float(ambiente.prazo_s), _TIMEOUT_IDENTIDADE_S))
     try:
         proc = subprocess.run(
             [sys.executable, str(script), "orfaos"],
@@ -507,7 +525,7 @@ def _verificar_casco(
     itens: list[VereditoItem] = []
     incompletos: list[str] = []
     eh_root = os.geteuid() == 0
-    timeout_s = max(30.0, min(float(ambiente.prazo_s), _TIMEOUT_OSCAP_S))
+    limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
 
     for chave in pedido.alvos:
         perfil = chave.removeprefix("casco:").strip()
@@ -521,6 +539,14 @@ def _verificar_casco(
                 cura="seg verificar casco exige perfil explícito (casco:<perfil>)",
                 proximo="seg verificar casco:<perfil>",
             )
+        restante = limite_mono - time.monotonic()
+        if restante <= 0.0:
+            incompletos.append(f"{perfil}: prazo esgotado")
+            itens.append(
+                item_veredito(chave, "nao-sei", regua.servico, apontamento=("CASCO0", perfil, "prazo monotônico esgotado antes de rodar oscap", "repita a avaliação"))
+            )
+            continue
+        timeout_s = max(0.5, min(restante, _TIMEOUT_OSCAP_S))
         try:
             proc = subprocess.run(
                 [oscap_bin, "xccdf", "eval", "--profile", f"xccdf_org.ssgproject.content_profile_{perfil}", str(datastream)],
@@ -624,7 +650,7 @@ def _avaliar_conta_isolacao(
             )
     servido = {"conta": conta, "ok": n_ok, "falha": n_falha, "nao_medido": n_nao_med}
     if n_falha > 0:
-        return _construir_item(chave, "nao", motor, aponts, servido=servido), False
+        return _construir_item(chave, "nao", motor, aponts, servido=servido), (n_nao_med > 0)
     if n_nao_med > 0:
         return _construir_item(chave, "nao-sei", motor, aponts, servido=servido), True
     return _construir_item(chave, "sim", motor, servido=servido), False
@@ -866,3 +892,41 @@ def executar_verificacao_seguranca(
             cura=f"a verificação de segurança não suporta a classe '{classe_alvo}'",
         )
     return fn(pedido, regua_casada, ambiente)
+
+
+class JulgadorProducaoSeguranca:
+    """Adaptador `JulgadorProtocol` para verificações de perímetro de segurança."""
+
+    def __init__(self, ambiente: AmbienteVerificacao) -> None:
+        self._ambiente = ambiente
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=quesito.apoia_se_em,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=quesito.apoia_se_em,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        pedido = PedidoVerificacao(alvos=(alvo.chave_canonica,), reguas=(quesito.chave,))
+        itens = executar_verificacao_seguranca(pedido, alvo.classe, rc, self._ambiente)
+        aponts = tuple(ap for item in itens for ap in item.apontamentos)
+        tem_nao_sei = any(item.resultado == "nao-sei" for item in itens)
+        abst = ("inconclusivo",) if tem_nao_sei else ()
+        return ResultadoJulgamento(
+            servico=quesito.apoia_se_em,
+            versao_servico=resolver_versao_servico_real(),
+            apontamentos=aponts,
+            nao_julgados=tuple(NaoJulgado(item=nj) for item in itens for nj in item.nao_julgados),
+            abstencoes_bloqueantes=abst,
+            modo="enquadrou",
+            metodo="deterministico",
+        )

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -23,6 +24,7 @@ import yaml
 from busca.catalogo_db import SQL_FICHA_INTEIRA
 from cliente_io.recusa import Recusa
 
+from ..emissao import resolver_versao_servico_real
 from ..sondas_host import derivar_ambiente_systemd
 from ..tipos import (
     AmbienteVerificacao,
@@ -120,6 +122,7 @@ def item_veredito(
         constatacao=_CONSTATACAO_POR_RESULTADO.get(resultado, "inconclusivo"),
         apontamentos=aponts,
         motor=motor,
+        versao_servico=resolver_versao_servico_real(),
         servido=servido,
     )
 
@@ -215,6 +218,20 @@ def slug_alvo_unico(pedido: PedidoVerificacao, classe: str) -> str | None:
     if not slug or slug in ("*", classe):
         return None
     return slug
+
+
+def slugs_alvos(pedido: PedidoVerificacao, classe: str) -> list[str] | None:
+    """Extrai todos os slugs específicos pedidos (ou None para coleção)."""
+    if not pedido.alvos:
+        return None
+    slugs: list[str] = []
+    for chave in pedido.alvos:
+        slug = chave.split(":", 1)[1].strip() if ":" in chave else chave.strip()
+        if not slug or slug in ("*", classe):
+            return None
+        if slug not in slugs:
+            slugs.append(slug)
+    return slugs or None
 
 
 def _e_script(caminho: str) -> bool:
@@ -401,6 +418,8 @@ def _olaria_chave(instancia: str) -> tuple[str, str | None]:
 
 def _carregar_capacidades_http(
     instancia: str,
+    *,
+    timeout_s: float = _TIMEOUT_OLARIA_S,
 ) -> tuple[dict[str, dict[str, str | None]] | None, str | None]:
     url = (os.environ.get("OLARIA_URL") or "http://127.0.0.1:8103").rstrip("/")
     chave, erro_ch = _olaria_chave(instancia)
@@ -417,7 +436,9 @@ def _carregar_capacidades_http(
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT_OLARIA_S) as resp:
+        with urllib.request.urlopen(
+            req, timeout=max(0.5, min(float(timeout_s), float(_TIMEOUT_OLARIA_S)))
+        ) as resp:
             corpo = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         return None, f"Olaria indisponível ({url}): {exc}"
@@ -449,12 +470,14 @@ def _carregar_capacidades_http(
 def _carregar_capacidades(
     retrato: Any | None,
     instancia: str,
+    *,
+    timeout_s: float = _TIMEOUT_OLARIA_S,
 ) -> tuple[dict[str, dict[str, str | None]] | None, str | None]:
     if retrato is not None:
         caps_db, _erro_db = _carregar_capacidades_retrato(retrato)
         if caps_db is not None:
             return caps_db, None
-    return _carregar_capacidades_http(instancia)
+    return _carregar_capacidades_http(instancia, timeout_s=timeout_s)
 
 
 def _capacidade_do_mapa(cap: str | None) -> str:
@@ -532,8 +555,6 @@ def _avaliar_binario_verbo(
     ctx: _CtxVerbo,
 ) -> tuple[VereditoItem, str | None, bool]:
     classe, onde = _origem_verbo(nome, caminho, ctx.paths)
-    if os.environ.get("PF_CONFERIR_ORIGEM", "1") == "0":
-        classe, onde = "rev", caminho
 
     destino_alias = os.path.realpath(caminho) if os.path.islink(caminho) else onde
     nome_dest = os.path.basename(destino_alias)
@@ -584,8 +605,10 @@ def _avaliar_binario_verbo(
                 )
 
     chave_cap, servido = _chave_e_servido_verbo(nome, classe, onde, cab, ctx.retirados)
-    bloqueantes = [a for a in aponts if a.severidade == "bloqueante"]
-    res = "nao" if bloqueantes and not indeterminavel else ("nao-sei" if indeterminavel else "sim")
+    bloqueantes_confirmados = [
+        a for a in aponts if a.severidade == "bloqueante" and not (indeterminavel and a.item == "V3")
+    ]
+    res = "nao" if bloqueantes_confirmados else ("nao-sei" if indeterminavel else "sim")
     return (
         VereditoItem(
             alvo=alvo_chave,
@@ -593,6 +616,7 @@ def _avaliar_binario_verbo(
             constatacao=_CONSTATACAO_POR_RESULTADO[res],
             apontamentos=tuple(aponts),
             motor=ctx.motor,
+            versao_servico=resolver_versao_servico_real(),
             servido=servido,
         ),
         chave_cap,
@@ -631,14 +655,15 @@ def _avaliar_um_verbo_por_capacidade(
 def verificar_verbo(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
-    _ambiente: AmbienteVerificacao,
+    ambiente: AmbienteVerificacao,
     *,
     retrato: Any | None = None,
 ) -> list[VereditoItem]:
     """Confere os verbos no host: origem, cabeçalho, capacidade na Olaria e 1 verbo por capacidade."""
     paths = caminhos_operacao()
     bin_dir = paths["bin"]
-    alvo = slug_alvo_unico(pedido, "verbo")
+    alvos_slugs = slugs_alvos(pedido, "verbo")
+    alvos_set = set(alvos_slugs) if alvos_slugs else None
     if not os.path.isdir(bin_dir):
         raise parcial_nao_olhado(
             "bin",
@@ -649,7 +674,9 @@ def verificar_verbo(
         )
 
     entradas_lista = sorted(os.listdir(bin_dir))
-    caps, erro_caps = _carregar_capacidades(retrato, paths["instancia"])
+    caps, erro_caps = _carregar_capacidades(
+        retrato, paths["instancia"], timeout_s=float(ambiente.prazo_s)
+    )
     retirados = _carregar_retirados_porta(paths)
     ctx = _CtxVerbo(
         paths,
@@ -662,34 +689,36 @@ def verificar_verbo(
 
     itens: list[VereditoItem] = []
     por_capacidade: dict[str, list[str]] = {}
-    vistos = 0
+    vistos_nomes: set[str] = set()
     houve_nao_olhado = False
 
     for nome in entradas_lista:
-        if nome.startswith("_") or (alvo and alvo != nome):
+        if nome.startswith("_") or (alvos_set is not None and nome not in alvos_set):
             continue
         caminho = os.path.join(bin_dir, nome)
         if _origem_verbo(nome, caminho, paths)[0] == "terceiro":
             continue
-        vistos += 1
+        vistos_nomes.add(nome)
         item, chave_cap, indet = _avaliar_binario_verbo(nome, caminho, ctx)
         itens.append(item)
         houve_nao_olhado = houve_nao_olhado or indet
         if chave_cap is not None:
             por_capacidade.setdefault(chave_cap, []).append(nome)
 
-    if alvo and vistos == 0:
-        raise Recusa(
-            1,
-            "alvo-inexistente",
-            onde="alvo",
-            recebido=f"verbo:{alvo}",
-            regra=_REGRA_PRODUCAO,
-            cura=f"'{alvo}' não é verbo da plataforma em {bin_dir}",
-            proximo="ops verificar instancia verbo",
-        )
+    if alvos_slugs:
+        for slug_req in alvos_slugs:
+            if slug_req not in vistos_nomes:
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"verbo:{slug_req}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"'{slug_req}' não é verbo da plataforma em {bin_dir}",
+                    proximo="ops verificar instancia verbo",
+                )
 
-    if not alvo:
+    if not alvos_slugs:
         itens_cap, cap_nao_olhado = _avaliar_um_verbo_por_capacidade(por_capacidade, ctx)
         itens.extend(itens_cap)
         houve_nao_olhado = houve_nao_olhado or cap_nao_olhado
@@ -720,10 +749,22 @@ def _calcular_atraso_skill(
     harness_git: str,
     caminho: str,
     servido: str,
+    *,
+    limite_mono: float | None = None,
 ) -> tuple[str | None, int | None, str | None]:
     """Percorre o histórico git com `-z` e `--format` para medir commits atrás do servido."""
+    def _prazo() -> float | None:
+        if limite_mono is None:
+            return float(_TIMEOUT_CMD_S)
+        restante = limite_mono - time.monotonic()
+        return None if restante <= 0.0 else max(0.5, min(float(_TIMEOUT_CMD_S), restante))
+
+    t_log = _prazo()
+    if t_log is None:
+        return None, None, f"tempo esgotado ao listar o histórico de {caminho}"
     rc_log, hist, err_log = _rodar_cmd(
-        ["git", "-C", harness_git, "log", "-z", "--format=%H\x1f%h\x1f%ci\x1f%s", "--", caminho]
+        ["git", "-C", harness_git, "log", "-z", "--format=%H\x1f%h\x1f%ci\x1f%s", "--", caminho],
+        timeout=t_log,
     )
     if rc_log != 0:
         return None, None, f"não consegui listar o histórico de {caminho}: {err_log or f'rc={rc_log}'}"
@@ -734,8 +775,13 @@ def _calcular_atraso_skill(
         partes = registro.split("\x1f")
         if len(partes) < _PARTES_LOG_GIT:
             continue
+        t_blob = _prazo()
+        if t_blob is None:
+            return None, None, f"tempo esgotado ao inspecionar commits de {caminho}"
         sha_c, curto_c, data_c, assunto = partes[0], partes[1], partes[2], partes[3]
-        rc_b, blob, _ = _rodar_cmd(["git", "-C", harness_git, "rev-parse", f"{sha_c}:{caminho}"])
+        rc_b, blob, _ = _rodar_cmd(
+            ["git", "-C", harness_git, "rev-parse", f"{sha_c}:{caminho}"], timeout=t_blob
+        )
         if rc_b == 0 and blob.startswith(prefixo):
             desde = f"{curto_c} {data_c} {assunto}"
             break
@@ -756,15 +802,15 @@ def _calcular_atraso_skill(
 def verificar_skill(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
-    _ambiente: AmbienteVerificacao,
+    ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
     """Compara o blob servido (`--servido`) com `HEAD:skills/<nome>/SKILL.md`."""
     paths = caminhos_operacao()
-    nome = slug_alvo_unico(pedido, "skill")
+    nomes = slugs_alvos(pedido, "skill")
     harness_git = _resolver_harness_git(paths)
     harness_dir = harness_git or paths["harness"]
 
-    if not nome:
+    if not nomes:
         skills_dir = os.path.join(harness_dir, "skills")
         disponiveis = sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else []
         return [
@@ -786,6 +832,7 @@ def verificar_skill(
                     ),
                 ),
                 motor=regua_casada.servico,
+                versao_servico=resolver_versao_servico_real(),
                 servido={"skills_disponiveis": disponiveis},
             )
         ]
@@ -793,95 +840,116 @@ def verificar_skill(
     if not harness_git:
         raise parcial_nao_olhado(
             "git",
-            f"skill:{nome}",
+            ",".join(f"skill:{n}" for n in nomes),
             f"repositório git do harness inacessível em {harness_dir}",
             [],
-            proximo=f"ops verificar instancia skill:{nome} --servido <blob>",
+            proximo=f"ops verificar instancia skill:{nomes[0]} --servido <blob>",
         )
 
-    caminho = f"skills/{nome}/SKILL.md"
-    rc, fonte, err = _rodar_cmd(["git", "-C", harness_git, "rev-parse", f"HEAD:{caminho}"])
-    if rc != 0:
-        if any(m in err for m in ("does not exist", "exists on disk, but not in", "Not a valid object")):
-            raise Recusa(
-                1,
-                "alvo-inexistente",
-                onde="alvo",
-                recebido=f"skill:{nome}",
-                regra=_REGRA_PRODUCAO,
-                cura=f"skill '{nome}' não existe na fonte ({caminho})",
-                proximo="ops verificar instancia skill",
-            )
-        raise parcial_nao_olhado(
-            "git",
-            f"skill:{nome}",
-            f"falha ao ler {caminho} no git do harness: {err or f'rc={rc}'}",
-            [],
-        )
-
+    limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
     servido = (pedido.servido or "").strip()
-    if not servido:
-        return [
-            VereditoItem(
-                alvo=f"skill:{nome}",
-                resultado="nao-sei",
-                constatacao="inconclusivo",
-                apontamentos=(
-                    Apontamento(
-                        item="SK1",
-                        alvo=f"skill:{nome}",
-                        lugar="servido",
-                        exigencia=(
-                            "servido não informado — leia o campo `origem:` do front-matter em "
-                            f"/mnt/skills/user/{nome}/SKILL.md e repasse em --servido"
-                        ),
-                        severidade="aviso",
-                        cura=f"ops verificar instancia skill:{nome} --servido <blob>",
-                    ),
-                ),
-                motor=regua_casada.servico,
-                servido={"fonte": fonte, "caminho": caminho},
-            )
-        ]
+    itens: list[VereditoItem] = []
 
-    if fonte.startswith(servido) or servido.startswith(fonte[:_LIMITE_SHA_CURTO]):
-        return [
-            item_veredito(
+    for nome in nomes:
+        restante = limite_mono - time.monotonic()
+        if restante <= 0.0:
+            raise parcial_nao_olhado(
+                "git",
                 f"skill:{nome}",
-                "sim",
+                "tempo esgotado antes de conferir todas as skills pedidas",
+                itens,
+            )
+        caminho = f"skills/{nome}/SKILL.md"
+        rc, fonte, err = _rodar_cmd(
+            ["git", "-C", harness_git, "rev-parse", f"HEAD:{caminho}"],
+            timeout=max(0.5, min(float(_TIMEOUT_CMD_S), restante)),
+        )
+        if rc != 0:
+            if any(m in err for m in ("does not exist", "exists on disk, but not in", "Not a valid object")):
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"skill:{nome}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"skill '{nome}' não existe na fonte ({caminho})",
+                    proximo="ops verificar instancia skill",
+                )
+            raise parcial_nao_olhado(
+                "git",
+                f"skill:{nome}",
+                f"falha ao ler {caminho} no git do harness: {err or f'rc={rc}'}",
+                itens,
+            )
+
+        if not servido:
+            itens.append(
+                VereditoItem(
+                    alvo=f"skill:{nome}",
+                    resultado="nao-sei",
+                    constatacao="inconclusivo",
+                    apontamentos=(
+                        Apontamento(
+                            item="SK1",
+                            alvo=f"skill:{nome}",
+                            lugar="servido",
+                            exigencia=(
+                                "servido não informado — leia o campo `origem:` do front-matter em "
+                                f"/mnt/skills/user/{nome}/SKILL.md e repasse em --servido"
+                            ),
+                            severidade="aviso",
+                            cura=f"ops verificar instancia skill:{nome} --servido <blob>",
+                        ),
+                    ),
+                    motor=regua_casada.servico,
+                    versao_servico=resolver_versao_servico_real(),
+                    servido={"fonte": fonte, "caminho": caminho},
+                )
+            )
+            continue
+
+        if fonte.startswith(servido) or servido.startswith(fonte[:_LIMITE_SHA_CURTO]):
+            itens.append(
+                item_veredito(
+                    f"skill:{nome}",
+                    "sim",
+                    regua_casada.servico,
+                    servido={"fonte": fonte, "servido": servido[:_LIMITE_SHA_CURTO]},
+                )
+            )
+            continue
+
+        detalhe, atraso, erro_hist = _calcular_atraso_skill(
+            harness_git, caminho, servido, limite_mono=limite_mono
+        )
+        if erro_hist is not None:
+            parcial = item_veredito(
+                f"skill:{nome}",
+                "nao-sei",
                 regua_casada.servico,
                 servido={"fonte": fonte, "servido": servido[:_LIMITE_SHA_CURTO]},
             )
-        ]
+            raise parcial_nao_olhado("git", f"skill:{nome}", erro_hist, [*itens, parcial])
 
-    detalhe, atraso, erro_hist = _calcular_atraso_skill(harness_git, caminho, servido)
-    if erro_hist is not None:
-        parcial = item_veredito(
-            f"skill:{nome}",
-            "nao-sei",
-            regua_casada.servico,
-            servido={"fonte": fonte, "servido": servido[:_LIMITE_SHA_CURTO]},
+        itens.append(
+            item_veredito(
+                f"skill:{nome}",
+                "nao",
+                regua_casada.servico,
+                apontamento=(
+                    "SK2",
+                    caminho,
+                    detalhe or "blob servido diverge da fonte",
+                    f"atualize a skill '{nome}' na superfície a partir de {caminho}",
+                ),
+                servido={
+                    "fonte": fonte,
+                    "servido": servido[:_LIMITE_SHA_CURTO],
+                    "atraso_commits": atraso,
+                },
+            )
         )
-        raise parcial_nao_olhado("git", f"skill:{nome}", erro_hist, [parcial])
-
-    return [
-        item_veredito(
-            f"skill:{nome}",
-            "nao",
-            regua_casada.servico,
-            apontamento=(
-                "SK2",
-                caminho,
-                detalhe or "blob servido diverge da fonte",
-                f"atualize a skill '{nome}' na superfície a partir de {caminho}",
-            ),
-            servido={
-                "fonte": fonte,
-                "servido": servido[:_LIMITE_SHA_CURTO],
-                "atraso_commits": atraso,
-            },
-        )
-    ]
+    return itens
 
 
 def _listar_timers_usuario() -> tuple[list[str] | None, str | None]:
@@ -991,6 +1059,7 @@ def _avaliar_timer_job(timer: str, ctx: _CtxJobs) -> tuple[VereditoItem, bool]:
                     for motivo in faltou
                 ),
                 motor=ctx.motor,
+                versao_servico=resolver_versao_servico_real(),
                 servido={"declarante": quem or "", "unit_file_state": dt.get("UnitFileState", "")},
             ),
             False,
@@ -1010,14 +1079,25 @@ def _checar_esperados_jobs(
     timers: Sequence[str],
     esperados: set[str],
     ctx: _CtxJobs,
-) -> list[VereditoItem]:
+) -> tuple[list[VereditoItem], bool]:
     itens: list[VereditoItem] = []
+    nao_olhado = False
     conjunto = set(timers)
     ausentes: list[tuple[str, str, str]] = [
         (t, f"declarado por {ctx.decl[t]} e não agendado nesta conta", "instale e habilite o timer pela release")
         for t in sorted(esperados - conjunto)
     ]
-    fichas, _e_fichas = ctx.fichas_fn()
+    fichas, e_fichas = ctx.fichas_fn()
+    if e_fichas:
+        nao_olhado = True
+        itens.append(
+            item_veredito(
+                "jobs:automacao",
+                "nao-sei",
+                ctx.motor,
+                apontamento=("JB0", "automacao", f"não li as fichas de automação: {e_fichas}", "restabeleça acesso às fichas"),
+            )
+        )
     for slug, ficha in sorted(fichas.items()):
         if ficha.get("trigger_tipo") == "timer" and f"{slug}.timer" not in conjunto:
             ausentes.append(
@@ -1029,7 +1109,7 @@ def _checar_esperados_jobs(
             )
     for nome_t, exig, cura in ausentes:
         itens.append(item_veredito(f"jobs:{nome_t}", "nao", ctx.motor, apontamento=("JB2", "systemd-user", exig, cura)))
-    return itens
+    return itens, nao_olhado
 
 
 def verificar_jobs(
@@ -1040,7 +1120,8 @@ def verificar_jobs(
     """Confere os timers do systemd --user contra declarantes, release e último resultado."""
     paths = caminhos_operacao()
     release = paths["release"]
-    alvo = slug_alvo_unico(pedido, "jobs")
+    alvos_slugs = slugs_alvos(pedido, "jobs")
+    alvos_set = set(alvos_slugs) if alvos_slugs else None
     decl, esperados, faltas = units.declarantes_de_jobs(release)
 
     lidas: list[tuple[dict[str, Any], str | None]] = []
@@ -1072,32 +1153,38 @@ def verificar_jobs(
     ]
     houve_nao_olhado = bool(faltas)
 
-    vistos = 0
+    vistos_timers: set[str] = set()
     for timer in timers:
-        if alvo and alvo not in (timer, timer.removesuffix(".timer")):
+        if alvos_set is not None and timer not in alvos_set and timer.removesuffix(".timer") not in alvos_set:
             continue
-        vistos += 1
+        vistos_timers.add(timer)
+        vistos_timers.add(timer.removesuffix(".timer"))
         item, nao_olhado = _avaliar_timer_job(timer, ctx)
         itens.append(item)
         houve_nao_olhado = houve_nao_olhado or nao_olhado
 
-    if alvo and vistos == 0:
-        nome_timer = alvo if alvo.endswith(".timer") else f"{alvo}.timer"
-        if nome_timer not in esperados:
-            raise Recusa(
-                1,
-                "alvo-inexistente",
-                onde="alvo",
-                recebido=f"jobs:{alvo}",
-                regra=_REGRA_PRODUCAO,
-                cura=f"timer '{alvo}' não encontrado no systemd --user nem nos declarantes",
-                proximo="ops verificar instancia jobs",
-            )
-        ap = ("JB2", "systemd-user", f"declarado por {decl[nome_timer]} e não agendado nesta conta", "habilite o timer")
-        itens.append(item_veredito(f"jobs:{nome_timer}", "nao", ctx.motor, apontamento=ap))
+    if alvos_slugs:
+        for slug_req in alvos_slugs:
+            if slug_req in vistos_timers:
+                continue
+            nome_timer = slug_req if slug_req.endswith(".timer") else f"{slug_req}.timer"
+            if nome_timer not in esperados:
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"jobs:{slug_req}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"timer '{slug_req}' não encontrado no systemd --user nem nos declarantes",
+                    proximo="ops verificar instancia jobs",
+                )
+            ap = ("JB2", "systemd-user", f"declarado por {decl[nome_timer]} e não agendado nesta conta", "habilite o timer")
+            itens.append(item_veredito(f"jobs:{nome_timer}", "nao", ctx.motor, apontamento=ap))
 
-    if not alvo:
-        itens.extend(_checar_esperados_jobs(timers, esperados, ctx))
+    if not alvos_slugs:
+        itens_esp, no_esp = _checar_esperados_jobs(timers, esperados, ctx)
+        itens.extend(itens_esp)
+        houve_nao_olhado = houve_nao_olhado or no_esp
 
     if houve_nao_olhado:
         raise parcial_nao_olhado(
@@ -1113,33 +1200,39 @@ def verificar_jobs(
 def verificar_unit(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
-    _ambiente: AmbienteVerificacao,
+    ambiente: AmbienteVerificacao,
 ) -> list[VereditoItem]:
     """Executa `setup-<nome>.sh --check` sem root para as units declaradas."""
     paths = caminhos_operacao()
     release = paths["release"]
-    alvo = slug_alvo_unico(pedido, "unit")
-    norm = alvo
-    if norm:
-        for suf in _SUFIXOS_UNIT:
-            if norm.endswith(suf):
-                norm = norm.removesuffix(suf)
-                break
-        if norm not in _SETUPS_UNIT_CHECK:
-            raise Recusa(
-                1,
-                "alvo-inexistente",
-                onde="alvo",
-                recebido=f"unit:{alvo}",
-                regra=_REGRA_PRODUCAO,
-                cura=(
-                    f"unit sem --check declarado: '{alvo}' "
-                    f"(válidas: {', '.join(sorted(_SETUPS_UNIT_CHECK))})"
-                ),
-                proximo="ops verificar instancia unit",
-            )
+    alvos_req = slugs_alvos(pedido, "unit")
+    alvos: list[str] = []
+    if alvos_req:
+        for alvo in alvos_req:
+            norm = alvo
+            for suf in _SUFIXOS_UNIT:
+                if norm.endswith(suf):
+                    norm = norm.removesuffix(suf)
+                    break
+            if norm not in _SETUPS_UNIT_CHECK:
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"unit:{alvo}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=(
+                        f"unit sem --check declarado: '{alvo}' "
+                        f"(válidas: {', '.join(sorted(_SETUPS_UNIT_CHECK))})"
+                    ),
+                    proximo="ops verificar instancia unit",
+                )
+            if norm not in alvos:
+                alvos.append(norm)
+    else:
+        alvos = sorted(_SETUPS_UNIT_CHECK)
 
-    alvos = [norm] if norm else sorted(_SETUPS_UNIT_CHECK)
+    limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
     itens: list[VereditoItem] = []
     houve_nao_olhado = False
 
@@ -1153,7 +1246,17 @@ def verificar_unit(
             itens.append(item_veredito(alvo_chave, "nao-sei", regua_casada.servico, apontamento=ap))
             continue
 
-        rc, out, err = _rodar_cmd(["bash", script, "--check"], timeout=_TIMEOUT_SETUP_S)
+        restante = limite_mono - time.monotonic()
+        if restante <= 0.0:
+            houve_nao_olhado = True
+            ap = ("UN0", script, "tempo esgotado antes de rodar setup --check", "repita com prazo maior")
+            itens.append(item_veredito(alvo_chave, "nao-sei", regua_casada.servico, apontamento=ap))
+            continue
+
+        rc, out, err = _rodar_cmd(
+            ["bash", script, "--check"],
+            timeout=max(0.5, min(float(_TIMEOUT_SETUP_S), restante)),
+        )
         serv = {"script": script, "rc": rc}
         if rc == 0:
             itens.append(item_veredito(alvo_chave, "sim", regua_casada.servico, servido=serv))
@@ -1327,27 +1430,30 @@ def verificar_procedencia(
         for idx, erro in enumerate(erros_lista, 1)
     ]
 
-    alvo = slug_alvo_unico(pedido, "procedencia")
-    vistos = 0
+    alvos_slugs = slugs_alvos(pedido, "procedencia")
+    alvos_set = set(alvos_slugs) if alvos_slugs else None
+    vistos_nomes: set[str] = set()
     houve_quebrado = False
     for nome in sorted(os.listdir(bin_dir)):
-        if alvo and alvo != nome:
+        if alvos_set is not None and nome not in alvos_set:
             continue
-        vistos += 1
+        vistos_nomes.add(nome)
         item, quebrado = _avaliar_entrada_procedencia(nome, ctx)
         itens.append(item)
         houve_quebrado = houve_quebrado or quebrado
 
-    if alvo and vistos == 0:
-        raise Recusa(
-            1,
-            "alvo-inexistente",
-            onde="alvo",
-            recebido=f"procedencia:{alvo}",
-            regra=_REGRA_PRODUCAO,
-            cura=f"'{alvo}' não é entrada de {bin_dir}",
-            proximo="ops verificar instancia procedencia",
-        )
+    if alvos_slugs:
+        for slug_req in alvos_slugs:
+            if slug_req not in vistos_nomes:
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"procedencia:{slug_req}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"'{slug_req}' não é entrada de {bin_dir}",
+                    proximo="ops verificar instancia procedencia",
+                )
 
     if houve_quebrado:
         raise parcial_nao_olhado(
@@ -1386,39 +1492,44 @@ def verificar_ferramental(
         ap = ("FE1", arq, "registro/porta.yaml sem mapa 'verbos'", "corrija o mapa 'verbos'")
         return [item_veredito("ferramental:porta.yaml", "nao", regua_casada.servico, apontamento=ap)]
 
-    alvo = slug_alvo_unico(pedido, "ferramental")
-    if alvo and alvo not in verbos:
-        raise Recusa(
-            1,
-            "alvo-inexistente",
-            onde="alvo",
-            recebido=f"ferramental:{alvo}",
-            regra=_REGRA_PRODUCAO,
-            cura=f"verbo '{alvo}' não está declarado em registro/porta.yaml",
-            proximo="ops verificar instancia ferramental",
-        )
+    alvos_slugs = slugs_alvos(pedido, "ferramental")
+    if alvos_slugs:
+        for slug_req in alvos_slugs:
+            if slug_req not in verbos:
+                raise Recusa(
+                    1,
+                    "alvo-inexistente",
+                    onde="alvo",
+                    recebido=f"ferramental:{slug_req}",
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"verbo '{slug_req}' não está declarado em registro/porta.yaml",
+                    proximo="ops verificar instancia ferramental",
+                )
 
-    slugs = [alvo] if alvo else sorted(str(k) for k in verbos)
+    def _eh_exec(caminho: str) -> bool:
+        return os.path.isfile(caminho) and os.access(caminho, os.X_OK)
+
+    slugs = alvos_slugs if alvos_slugs else sorted(str(k) for k in verbos)
     itens: list[VereditoItem] = []
     for slug in slugs:
-        em_harness = os.path.exists(os.path.join(paths["harness"], "bin", slug))
-        em_bin = os.path.exists(os.path.join(paths["bin"], slug))
+        em_release = _eh_exec(os.path.join(paths["bin_irmaos"], slug))
+        em_bin = _eh_exec(os.path.join(paths["bin"], slug))
         alvo_chave = f"ferramental:{slug}"
-        if em_harness or em_bin:
+        if em_release or em_bin:
             itens.append(
                 item_veredito(
                     alvo_chave,
                     "sim",
                     regua_casada.servico,
-                    servido={"em_harness": em_harness, "em_bin": em_bin},
+                    servido={"em_release": em_release, "em_bin": em_bin},
                 )
             )
         else:
             ap = (
                 "FE2",
                 arq,
-                f"verbo '{slug}' declarado em registro/porta.yaml não existe em bin/",
-                f"publique bin/{slug} ou retire o verbo de registro/porta.yaml",
+                f"verbo '{slug}' declarado em registro/porta.yaml não é executável servido em bin/",
+                f"publique bin/{slug} na release ou retire o verbo de registro/porta.yaml",
             )
             itens.append(
                 item_veredito(
@@ -1426,7 +1537,7 @@ def verificar_ferramental(
                     "nao",
                     regua_casada.servico,
                     apontamento=ap,
-                    servido={"em_harness": False, "em_bin": False},
+                    servido={"em_release": False, "em_bin": False},
                 )
             )
     return itens

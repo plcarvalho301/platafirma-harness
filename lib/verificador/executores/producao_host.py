@@ -11,18 +11,26 @@ import os
 import re
 import subprocess
 import sys
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from cliente_io.recusa import Recusa
 
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
+    AlvoColhido,
     AmbienteVerificacao,
     Apontamento,
     ErroVerificacaoParcial,
+    NaoJulgado,
     PedidoVerificacao,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoItem,
 )
 
@@ -49,7 +57,14 @@ def _instancia_raiz() -> Path:
     return Path(os.environ.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa")
 
 
-def _falha_parcial(chave: str, lugar: str, motivo: str, motor: str, cura: str) -> ErroVerificacaoParcial:
+def _falha_parcial(
+    chave: str,
+    lugar: str,
+    motivo: str,
+    motor: str,
+    cura: str,
+    parciais: Sequence[VereditoItem] = (),
+) -> ErroVerificacaoParcial:
     item = VereditoItem(
         alvo=chave,
         resultado="nao-sei",
@@ -65,6 +80,7 @@ def _falha_parcial(chave: str, lugar: str, motivo: str, motor: str, cura: str) -
             ),
         ),
         motor=motor,
+        versao_servico=resolver_versao_servico_real(),
     )
     return ErroVerificacaoParcial(
         Recusa(
@@ -75,7 +91,7 @@ def _falha_parcial(chave: str, lugar: str, motivo: str, motor: str, cura: str) -
             regra=_REGRA_HOST,
             cura=f"{motivo}; {cura}",
         ),
-        (item,),
+        (*parciais, item),
     )
 
 
@@ -92,6 +108,7 @@ def _veredito_divergente(
         constatacao="divergente",
         apontamentos=(apontamento,),
         motor=motor,
+        versao_servico=resolver_versao_servico_real(),
         contexto=contexto,
         servido=servido,
     )
@@ -102,6 +119,7 @@ def _executar_script_check(
     alvo: _AlvoScript,
     motor: str,
     prazo_s: float,
+    parciais: Sequence[VereditoItem] = (),
 ) -> VereditoItem:
     script = alvo.script
     if not script.is_file() or not os.access(script, os.X_OK):
@@ -111,13 +129,14 @@ def _executar_script_check(
             f"script de conferência ausente ou sem execução: {script}",
             motor,
             "confira a release promovida no host e repita a verificação",
+            parciais=parciais,
         )
     try:
         proc = subprocess.run(
             [str(script), "--check"],
             capture_output=True,
             text=True,
-            timeout=max(5.0, min(prazo_s, _PRAZO_SCRIPT_S)),
+            timeout=max(0.5, min(prazo_s, _PRAZO_SCRIPT_S)),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -127,18 +146,19 @@ def _executar_script_check(
             f"erro ao executar {script} --check: {exc}",
             motor,
             "confira o ambiente do host e repita a verificação",
+            parciais=parciais,
         ) from exc
 
     saida = (proc.stdout or "").strip()
     erro = (proc.stderr or "").strip()
     if proc.returncode == 0:
-        primeira = saida.splitlines()[0].strip() if saida else alvo.frase_conforme
         return VereditoItem(
             alvo=chave,
             resultado="sim",
-            constatacao=primeira or alvo.frase_conforme,
+            constatacao="conforme",
             apontamentos=(),
             motor=motor,
+            versao_servico=resolver_versao_servico_real(),
             contexto=saida or alvo.frase_conforme,
             servido={"script": str(script), "saida": saida or alvo.frase_conforme},
         )
@@ -165,10 +185,16 @@ def _executar_script_check(
         f"{script.name} --check retornou saída {proc.returncode}: {detalhe}",
         motor,
         "confira as dependências do script no host e repita a verificação",
+        parciais=parciais,
     )
 
 
-def _verificar_agenda(chave: str, motor: str, prazo_s: float) -> VereditoItem:
+def _verificar_agenda(
+    chave: str,
+    motor: str,
+    prazo_s: float,
+    parciais: Sequence[VereditoItem] = (),
+) -> VereditoItem:
     script = Path(
         os.environ.get("INFRA_CRONTAB_SCRIPT")
         or (_release_raiz() / "core" / "deploy" / "instala-crontab.sh")
@@ -178,10 +204,16 @@ def _verificar_agenda(chave: str, motor: str, prazo_s: float) -> VereditoItem:
         _AlvoScript(script, "crontab conforme o declarado", "converja o crontab com `ops subir instancia agenda`"),
         motor,
         prazo_s,
+        parciais=parciais,
     )
 
 
-def _verificar_units(chave: str, motor: str, prazo_s: float) -> VereditoItem:
+def _verificar_units(
+    chave: str,
+    motor: str,
+    prazo_s: float,
+    parciais: Sequence[VereditoItem] = (),
+) -> VereditoItem:
     script = Path(
         os.environ.get("INFRA_UNITS_SCRIPT")
         or (_release_raiz() / "core" / "deploy" / "instala-units.sh")
@@ -191,10 +223,16 @@ def _verificar_units(chave: str, motor: str, prazo_s: float) -> VereditoItem:
         _AlvoScript(script, "units conforme o declarado", "converja as units com `ops subir instancia units`"),
         motor,
         prazo_s,
+        parciais=parciais,
     )
 
 
-def _verificar_ambiente(chave: str, motor: str, prazo_s: float) -> VereditoItem:
+def _verificar_ambiente(
+    chave: str,
+    motor: str,
+    prazo_s: float,
+    parciais: Sequence[VereditoItem] = (),
+) -> VereditoItem:
     script = Path(
         os.environ.get("INFRA_AMBIENTE_SCRIPT")
         or (_release_raiz() / "harness" / "deploy-harness" / "instalar")
@@ -208,6 +246,7 @@ def _verificar_ambiente(chave: str, motor: str, prazo_s: float) -> VereditoItem:
         ),
         motor,
         prazo_s,
+        parciais=parciais,
     )
 
 
@@ -225,7 +264,11 @@ def _validar_estrutura_ingress(texto: str) -> str | None:
     return None
 
 
-def _verificar_ingress(chave: str, motor: str) -> VereditoItem:
+def _verificar_ingress(
+    chave: str,
+    motor: str,
+    parciais: Sequence[VereditoItem] = (),
+) -> VereditoItem:
     fonte = Path(
         os.environ.get("INFRA_INGRESS_FONTE")
         or (_release_raiz() / "core" / "deploy" / "cloudflared-config.yml")
@@ -243,6 +286,7 @@ def _verificar_ingress(chave: str, motor: str) -> VereditoItem:
             f"ingress versionado ilegível em {fonte}: {exc}",
             motor,
             "confira a release promovida de platafirma-core e repita",
+            parciais=parciais,
         ) from exc
 
     erro_estrut = _validar_estrutura_ingress(txt_fonte)
@@ -285,15 +329,17 @@ def _verificar_ingress(chave: str, motor: str) -> VereditoItem:
             f"cópia da instância ilegível em {copia}: {exc}",
             motor,
             "confira as permissões de deploy/core/cloudflared.yml e repita",
+            parciais=parciais,
         ) from exc
 
     if txt_copia == txt_fonte:
         return VereditoItem(
             alvo=chave,
             resultado="sim",
-            constatacao="ingress conforme o declarado",
+            constatacao="conforme",
             apontamentos=(),
             motor=motor,
+            versao_servico=resolver_versao_servico_real(),
             contexto=f"versionado={fonte} igual a instancia={copia}",
             servido={"fonte": str(fonte), "copia": str(copia), "igual": True},
         )
@@ -332,11 +378,15 @@ def _carregar_automacao_cli() -> Any:
     return automacao_cli
 
 
-def _verificar_automacao(chave: str, motor: str) -> VereditoItem:
+def _verificar_automacao(
+    chave: str,
+    motor: str,
+    parciais: Sequence[VereditoItem] = (),
+) -> VereditoItem:
     try:
         mod = _carregar_automacao_cli()
         achados, informativas, n_fichas = mod.inspecionar_caidas()
-    except Exception as exc:
+    except (OSError, RuntimeError, ValueError, ImportError, Recusa) as exc:
         msg = getattr(exc, "msg", str(exc))
         raise _falha_parcial(
             chave,
@@ -344,6 +394,7 @@ def _verificar_automacao(chave: str, motor: str) -> VereditoItem:
             f"não foi possível inspecionar automações no host: {msg}",
             motor,
             "confira systemctl --user e a API do acervo e repita",
+            parciais=parciais,
         ) from exc
 
     if not achados:
@@ -351,9 +402,10 @@ def _verificar_automacao(chave: str, motor: str) -> VereditoItem:
         return VereditoItem(
             alvo=chave,
             resultado="sim",
-            constatacao=resumo,
+            constatacao="conforme",
             apontamentos=(),
             motor=motor,
+            versao_servico=resolver_versao_servico_real(),
             contexto="\n".join(informativas) if informativas else resumo,
             servido={"fichas_ativas": n_fichas, "achados": 0, "informativas": informativas},
         )
@@ -375,6 +427,7 @@ def _verificar_automacao(chave: str, motor: str) -> VereditoItem:
         constatacao="divergente",
         apontamentos=apontamentos,
         motor=motor,
+        versao_servico=resolver_versao_servico_real(),
         contexto="\n".join(informativas) if informativas else "",
         servido={"fichas_ativas": n_fichas, "achados": len(achados), "informativas": informativas},
     )
@@ -388,19 +441,29 @@ def executar_verificacao_host(
 ) -> list[VereditoItem]:
     """Executa uma das cinco verificações somente-leitura de host (agenda, units, ambiente, ingress, automacao)."""
     motor = regua_casada.servico
-    prazo_s = float(ambiente.prazo_s)
+    limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
     itens: list[VereditoItem] = []
     for chave in pedido.alvos:
+        restante = limite_mono - time.monotonic()
+        if restante <= 0.0:
+            raise _falha_parcial(
+                chave,
+                "host",
+                "prazo monotônico esgotado na verificação de host",
+                motor,
+                "repita a verificação com prazo suficiente",
+                parciais=itens,
+            )
         if classe_alvo == "agenda":
-            itens.append(_verificar_agenda(chave, motor, prazo_s))
+            itens.append(_verificar_agenda(chave, motor, restante, parciais=itens))
         elif classe_alvo == "units":
-            itens.append(_verificar_units(chave, motor, prazo_s))
+            itens.append(_verificar_units(chave, motor, restante, parciais=itens))
         elif classe_alvo == "ambiente":
-            itens.append(_verificar_ambiente(chave, motor, prazo_s))
+            itens.append(_verificar_ambiente(chave, motor, restante, parciais=itens))
         elif classe_alvo == "ingress":
-            itens.append(_verificar_ingress(chave, motor))
+            itens.append(_verificar_ingress(chave, motor, parciais=itens))
         elif classe_alvo == "automacao":
-            itens.append(_verificar_automacao(chave, motor))
+            itens.append(_verificar_automacao(chave, motor, parciais=itens))
         else:
             raise Recusa(
                 2,
@@ -411,3 +474,40 @@ def executar_verificacao_host(
                 cura=f"classe de host desconhecida: '{classe_alvo}'",
             )
     return itens
+
+
+class JulgadorProducaoHost:
+    """Adaptador `JulgadorProtocol` para verificações somente-leitura de host."""
+
+    def __init__(self, ambiente: AmbienteVerificacao) -> None:
+        self._ambiente = ambiente
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=quesito.apoia_se_em,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=quesito.apoia_se_em,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        pedido = PedidoVerificacao(alvos=(alvo.chave_canonica,), reguas=(quesito.chave,))
+        itens = executar_verificacao_host(pedido, alvo.classe, rc, self._ambiente)
+        primeiro = itens[0]
+        abst = tuple(primeiro.nao_julgados) or ("inconclusivo",) if primeiro.resultado == "nao-sei" else ()
+        return ResultadoJulgamento(
+            servico=primeiro.motor or quesito.apoia_se_em,
+            versao_servico=resolver_versao_servico_real(primeiro.versao_servico),
+            apontamentos=primeiro.apontamentos,
+            nao_julgados=tuple(NaoJulgado(item=nj) for nj in primeiro.nao_julgados),
+            abstencoes_bloqueantes=abst,
+            modo="enquadrou",
+            metodo="deterministico",
+        )

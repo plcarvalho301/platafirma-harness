@@ -28,16 +28,22 @@ from topologia import carregar_topologia_projecao, stack_do_container
 
 from ..agregador import agregar_vereditos
 from ..conteudos import traduzir_recusa_retrato
+from ..emissao import resolver_versao_servico_real
 from ..sondas_host import AlvoSonda, SeletorSonda, SondasHost
 from ..tipos import (
     CLASSES_PRODUCAO_HOST,
     CLASSES_PRODUCAO_SEG,
+    AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
     ErroVerificacaoParcial,
+    NaoJulgado,
     PedidoVerificacao,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoEmitido,
     VereditoItem,
 )
@@ -862,6 +868,7 @@ def _verificar_servico_host(
         constatacao="divergente" if bloqueantes else "conforme",
         apontamentos=tuple(apontamentos),
         motor=ctx.regua.servico,
+        versao_servico=resolver_versao_servico_real(),
         servido=dados_unit or {"unidade": unidade, "ativo": False},
     )
 
@@ -1024,6 +1031,7 @@ def _verificar_servico_conteiner(
         constatacao="divergente" if bloqueantes else "conforme",
         apontamentos=tuple(apontamentos),
         motor=ctx.regua.servico,
+        versao_servico=resolver_versao_servico_real(),
         servido=dict(conteiner),
     )
 
@@ -1187,6 +1195,7 @@ def _verificar_servico_coleta(
         constatacao="divergente" if bloqueantes else "conforme",
         apontamentos=tuple(apontamentos),
         motor=ctx.regua.servico,
+        versao_servico=resolver_versao_servico_real(),
         servido=servido,
     )
 
@@ -1288,6 +1297,7 @@ def _item_achado_sem_ficha(
         constatacao="divergente",
         apontamentos=tuple(aponts),
         motor=ctx.regua.servico,
+        versao_servico=resolver_versao_servico_real(),
         servido=dict(c),
     )
 
@@ -1375,13 +1385,25 @@ def _verificar_stack(  # noqa: PLR0913 -- assinatura de descida hierárquica
 
     if not itens:
         forma_stack = _primeiro_str(ficha_stack.dados, "forma")
-        itens.append(
-            item_veredito(
-                chave_stack,
-                "sim",
-                ctx.regua.servico,
-                servido={"stack": slug_stack, "forma": forma_stack, "conteineres": []},
-            )
+        ap_vazia = (
+            "PR0",
+            chave_stack,
+            f"stack '{slug_stack}' sem serviços declarados nem contêineres servidos para verificar",
+            f"declare os serviços da stack '{slug_stack}' no fichário ou verifique o estado servido",
+        )
+        item_vazio = item_veredito(
+            chave_stack,
+            "nao-sei",
+            ctx.regua.servico,
+            apontamento=ap_vazia,
+            servido={"stack": slug_stack, "forma": forma_stack, "conteineres": []},
+        )
+        raise parcial_nao_olhado(
+            "stack",
+            chave_stack,
+            f"stack '{slug_stack}' sem serviços declarados nem contêineres servidos (inconclusivo)",
+            [*prontos, item_vazio],
+            proximo=f"busca ler {chave_stack}",
         )
     return itens
 
@@ -1491,6 +1513,7 @@ def _verificar_servico_unico(chave_alvo: str, ctx: ContextoProducao) -> list[Ver
                     constatacao="divergente",
                     apontamentos=tuple(aponts),
                     motor=ctx.regua.servico,
+                    versao_servico=resolver_versao_servico_real(),
                     servido=cont_encontrado or unit_encontrada,
                 )
             ]
@@ -1755,6 +1778,18 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
     itens: list[VereditoItem] = []
     alvos_verif: list[AlvoVerificado] = []
     for chave in pedido.alvos:
+        if time.monotonic() > limite_mono:
+            raise ErroVerificacaoParcial(
+                Recusa(
+                    5,
+                    "tempo-esgotado",
+                    onde="producao",
+                    recebido=chave,
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"prazo monotônico esgotado antes de inspecionar '{chave}'",
+                ),
+                itens,
+            )
         alvos_verif.append(
             AlvoVerificado(
                 chave=chave,
@@ -1763,21 +1798,77 @@ def executar_producao(  # noqa: PLR0913 -- assinatura de fronteira entre núcleo
                 versao="producao",
             )
         )
-        if classe_alvo == "servico":
-            itens.extend(_verificar_servico_unico(chave, ctx))
-        elif classe_alvo == "stack":
-            slug = chave.removeprefix("stack:")
-            itens.extend(_verificar_stack(slug, ctx, itens_acumulados=itens))
-        elif classe_alvo == "release":
-            itens.extend(_verificar_release(chave, ctx))
-        else:
-            raise Recusa(
-                2,
-                "regua-incompativel",
-                onde="alvo",
-                recebido=chave,
-                regra=_REGRA_PRODUCAO,
-                cura=f"a verificação de produção não suporta a classe '{classe_alvo}'",
-            )
+        try:
+            if classe_alvo == "servico":
+                itens.extend(_verificar_servico_unico(chave, ctx))
+            elif classe_alvo == "stack":
+                slug = chave.removeprefix("stack:")
+                itens.extend(_verificar_stack(slug, ctx, itens_acumulados=itens))
+            elif classe_alvo == "release":
+                itens.extend(_verificar_release(chave, ctx))
+            else:
+                raise Recusa(
+                    2,
+                    "regua-incompativel",
+                    onde="alvo",
+                    recebido=chave,
+                    regra=_REGRA_PRODUCAO,
+                    cura=f"a verificação de produção não suporta a classe '{classe_alvo}'",
+                )
+        except Recusa as exc:
+            if exc.saida in (3, 5) and itens:
+                raise ErroVerificacaoParcial(exc, itens) from exc
+            raise
 
     return agregar_vereditos(regua_casada, tuple(alvos_verif), tuple(itens), ambiente)
+
+
+class JulgadorProducao:
+    """Adaptador `JulgadorProtocol` para verificações de produção (serviço, stack, release e operação)."""
+
+    def __init__(
+        self,
+        ambiente: AmbienteVerificacao,
+        *,
+        retrato: Any | None = None,
+        erro_banco: Recusa | None = None,
+    ) -> None:
+        self._ambiente = ambiente
+        self._retrato = retrato
+        self._erro_banco = erro_banco
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=quesito.apoia_se_em,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=quesito.apoia_se_em,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        pedido = PedidoVerificacao(alvos=(alvo.chave_canonica,), reguas=(quesito.chave,))
+        emitido = executar_producao(
+            pedido,
+            alvo.classe,
+            rc,
+            retrato=self._retrato,
+            erro_banco=self._erro_banco,
+            ambiente=self._ambiente,
+        )
+        abst = tuple(emitido.nao_julgados) or ("inconclusivo",) if emitido.resultado == "nao-sei" else ()
+        return ResultadoJulgamento(
+            servico=emitido.motor or quesito.apoia_se_em,
+            versao_servico=resolver_versao_servico_real(),
+            apontamentos=emitido.apontamentos,
+            nao_julgados=tuple(NaoJulgado(item=nj) for nj in emitido.nao_julgados),
+            abstencoes_bloqueantes=abst,
+            modo="enquadrou",
+            metodo="deterministico",
+        )

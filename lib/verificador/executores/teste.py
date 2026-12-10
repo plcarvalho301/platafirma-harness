@@ -42,17 +42,23 @@ from suite.subida import (
 from suite.vinculo import ler_vinculo
 
 from ..conteudos import _tarefas_bin
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
     MOTOR_SUITE_TESTES,
     PRAZO_PADRAO_S,
     PRAZO_PADRAO_TESTE_S,
     SERVICO_EXECUTOR_TESTES,
     VERSAO_CONTRATO,
+    AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
     ErroVerificacaoParcial,
+    NaoJulgado,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoEmitido,
     VereditoItem,
 )
@@ -87,7 +93,7 @@ def _traduzir_veredito_teste(vt: VereditoTeste, versao_regua: str = "") -> Vered
         quesito=vt.quesito,
         chave=vt.chave,
         motor=vt.motor,
-        versao_servico=vt.versao_servico,
+        versao_servico=resolver_versao_servico_real(vt.versao_servico),
         versao_regua=versao_regua,
         marca_catraca=getattr(vt, "marca_catraca", None),
         contexto=vt.contexto,
@@ -224,9 +230,10 @@ def executar_promocao_suite(
     apontamentos = tuple(ap for item in itens for ap in item.apontamentos) + traduzir_apontamentos(
         laudo.apontamentos
     )
+    versao_motor = resolver_versao_servico_real(laudo.versao_motor)
     chave = (
-        f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{laudo.versao_motor}"
-        f"|{GABARITO_COBERTURA}|{ambiente.host}:{ambiente.stack}"
+        f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{versao_motor}"
+        f"|{GABARITO_COBERTURA}|{ambiente.ambiente_chave}"
     )
     return VereditoEmitido(
         versao_contrato=VERSAO_CONTRATO,
@@ -313,15 +320,27 @@ def _arquivos_mudados_repositorio(alvo: AlvoVerificado, raiz: Path) -> tuple[str
     faixa = f"{alvo.sha_main}..{alvo.sha}" if alvo.sha_main and alvo.sha else ""
     if not faixa:
         return ()
-    proc = subprocess.run(
-        [*base_cmd, "diff", "--name-only", faixa],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [*base_cmd, "diff", "--name-only", faixa],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ErroLaudoSuite(
+            3,
+            "dependencia-sem-resposta",
+            f"falha ao executar git diff --name-only em {origem}: {exc}",
+        ) from exc
     if proc.returncode != 0:
-        return ()
+        detalhe = ((proc.stderr or proc.stdout).strip().splitlines() or [f"exit {proc.returncode}"])[0]
+        raise ErroLaudoSuite(
+            3,
+            "dependencia-sem-resposta",
+            f"git diff --name-only falhou em {origem}: {detalhe}",
+        )
     return tuple(ln.strip() for ln in proc.stdout.splitlines() if ln.strip())
 
 
@@ -383,50 +402,6 @@ def _levantar_erro_laudo(exc: ErroLaudoSuite, alvo: AlvoVerificado) -> Any:
     raise recusa from exc
 
 
-def _gravar_veredito_suite_contexto(
-    veredito: VereditoEmitido,
-    alvo_chave: str,
-    laudo: Any,
-    ambiente: AmbienteVerificacao,
-) -> None:
-    from ..contexto import (
-        EXPIRACAO_CONTEXTO_S,
-        GravadorValkey,
-        chave_contexto_veredito,
-        montar_registro_veredito,
-        sessao_atual,
-        sujeito_atual,
-    )
-
-    gravador = ambiente.gravador_contexto if ambiente.gravador_contexto is not None else GravadorValkey()
-    sujeito = ambiente.sujeito if ambiente.sujeito is not None else sujeito_atual()
-    sessao = ambiente.sessao if ambiente.sessao is not None else sessao_atual()
-    registro = montar_registro_veredito(
-        chave=veredito.chave,
-        alvo=alvo_chave,
-        resultado=veredito.resultado,
-        constatacao=veredito.constatacao,
-        modo=veredito.modo,
-        apontamentos=veredito.apontamentos,
-        nao_julgados=veredito.nao_julgados,
-        marca_catraca=veredito.marca_catraca,
-        sessao=sessao,
-        sujeito=sujeito,
-        metodo="deterministico",
-        reutilizavel=getattr(laudo, "reutilizavel", None),
-        motivo_sem_reuso=str(getattr(laudo, "motivo_sem_reuso", "") or ""),
-    )
-    try:
-        gravador.gravar(
-            chave_contexto_veredito(veredito.chave),
-            registro,
-            sujeito=sujeito,
-            expiracao_s=EXPIRACAO_CONTEXTO_S,
-        )
-    except Exception:  # noqa: BLE001 — contexto indisponível não muda veredito nem saída
-        return
-
-
 def _laudo_para_veredito_suite(
     laudo: Any,
     alvo: AlvoVerificado,
@@ -438,11 +413,12 @@ def _laudo_para_veredito_suite(
     apontamentos = tuple(ap for item in itens for ap in item.apontamentos) + traduzir_apontamentos(
         laudo.apontamentos
     )
+    versao_motor = resolver_versao_servico_real(laudo.versao_motor)
     chave = (
-        f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{laudo.versao_motor}"
-        f"|{regua_chave}|{ambiente.host}:{ambiente.stack}"
+        f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}@{versao_motor}"
+        f"|{regua_chave}|{ambiente.ambiente_chave}"
     )
-    emitido = VereditoEmitido(
+    return VereditoEmitido(
         versao_contrato=VERSAO_CONTRATO,
         resultado=laudo.resultado,
         constatacao=laudo.constatacao,
@@ -454,8 +430,6 @@ def _laudo_para_veredito_suite(
         apontamentos=apontamentos,
         marca_catraca=laudo.marca_catraca,
     )
-    _gravar_veredito_suite_contexto(emitido, alvo.chave, laudo, ambiente)
-    return emitido
 
 
 def _selecionar_fichas_sincronizacao(
@@ -701,7 +675,10 @@ def executar_suite_repositorio(
                     constatacao="inconclusivo",
                     modo="enquadrou",
                     quesito=regua_chave,
-                    chave=f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}|{regua_chave}|{ambiente.host}:{ambiente.stack}",
+                    chave=(
+                        f"{alvo.chave}@{sha or alvo.versao}|{MOTOR_SUITE_TESTES}"
+                        f"@{resolver_versao_servico_real()}|{regua_chave}|{ambiente.ambiente_chave}"
+                    ),
                     motor=MOTOR_SUITE_TESTES,
                     itens=(),
                     apontamentos=(
@@ -841,3 +818,57 @@ def executar_teste(
         itens.append(_traduzir_veredito_teste(vt, versao_regua=regua.versao))
 
     return tuple(itens)
+
+
+class JulgadorTeste:
+    """Adaptador `JulgadorProtocol` para o executor de testes (uma ficha por alvo)."""
+
+    def __init__(self, ambiente: AmbienteVerificacao) -> None:
+        self._ambiente = ambiente
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        alvo_v = (
+            alvo.dados
+            if isinstance(alvo.dados, AlvoVerificado)
+            else AlvoVerificado(
+                chave=alvo.chave_canonica,
+                classe=alvo.classe,
+                slug=alvo.chave_canonica.split(":", 1)[-1],
+                versao=alvo.retrato_colhido,
+            )
+        )
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=quesito.apoia_se_em or SERVICO_EXECUTOR_TESTES,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=quesito.apoia_se_em or SERVICO_EXECUTOR_TESTES,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        res = executar_teste(rc, (alvo_v,), self._ambiente)
+        if isinstance(res, VereditoEmitido):
+            abst = ("inconclusivo",) if res.resultado == "nao-sei" else ()
+            return ResultadoJulgamento(
+                servico=res.motor or SERVICO_EXECUTOR_TESTES,
+                versao_servico=resolver_versao_servico_real(),
+                apontamentos=res.apontamentos,
+                abstencoes_bloqueantes=abst,
+                marca_catraca=res.marca_catraca,
+            )
+        primeiro = res[0]
+        abst = tuple(primeiro.nao_julgados) or ("inconclusivo",) if primeiro.resultado == "nao-sei" else ()
+        return ResultadoJulgamento(
+            servico=primeiro.motor or SERVICO_EXECUTOR_TESTES,
+            versao_servico=resolver_versao_servico_real(primeiro.versao_servico),
+            apontamentos=primeiro.apontamentos,
+            nao_julgados=tuple(NaoJulgado(item=nj) for nj in primeiro.nao_julgados),
+            abstencoes_bloqueantes=abst,
+            marca_catraca=primeiro.marca_catraca,
+        )

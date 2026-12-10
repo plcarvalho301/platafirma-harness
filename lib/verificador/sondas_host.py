@@ -19,6 +19,7 @@ import re
 import socket
 import struct
 import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -217,7 +218,11 @@ class _ConexaoHTTPUnix(http.client.HTTPConnection):
     def connect(self) -> None:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(self.timeout)
-        sock.connect(self._socket_path)
+        try:
+            sock.connect(self._socket_path)
+        except OSError:
+            sock.close()
+            raise
         self.sock = sock
 
 
@@ -1055,7 +1060,19 @@ _MAX_LOGS_PDP = 3
 _PORTA_PG_RAG_PADRAO = 5432
 _PORTA_PG_SESSAO_PADRAO = 5437
 _PG_CONNECT_TIMEOUT_S = 5
-_PG_OPTIONS_RO = "-c default_transaction_read_only=on"
+_PG_STATEMENT_TIMEOUT_MS_PADRAO = 15000
+_PG_OPTIONS_RO = (
+    f"-c default_transaction_read_only=on -c statement_timeout={_PG_STATEMENT_TIMEOUT_MS_PADRAO}"
+)
+
+
+def _pg_options_ro(prazo_s: float | None = None) -> str:
+    timeout_ms = (
+        max(1000, int(prazo_s * 1000))
+        if prazo_s is not None
+        else _PG_STATEMENT_TIMEOUT_MS_PADRAO
+    )
+    return f"-c default_transaction_read_only=on -c statement_timeout={timeout_ms}"
 
 LINHA_DE_BASE_SESSAO_ORFA: Mapping[str, int] = {
     "acervo.evento_recuperacao": 3,
@@ -1159,8 +1176,8 @@ def _resumo_pdp_dir(pdp_dir: str) -> str | None:
         return None
     try:
         digest = hashlib.sha256(arq_pol.read_bytes() + b"\0" + arq_suj.read_bytes()).hexdigest()
-    except OSError as exc:
-        return f"erro:{exc}"[:0] or None
+    except OSError:
+        return None
     return digest
 
 
@@ -1331,6 +1348,7 @@ def sondar_pdp_servidores(
     filtro = set(servidores_alvo) if servidores_alvo else None
     selecionados = [s for s in catalogo if filtro is None or s["nome"] in filtro]
     timeout_item = max(1.0, min(5.0, float(prazo_s) / max(1, len(selecionados))))
+    limite_mono = time.monotonic() + max(0.5, float(prazo_s))
 
     resultados: list[dict[str, Any]] = []
     for srv in selecionados:
@@ -1339,7 +1357,22 @@ def sondar_pdp_servidores(
                 {"nome": srv["nome"], "esperado": srv["esperado"], "resumo": None, "fonte": erro_current, "nao_olhado": True, "erro": erro_current}
             )
         else:
-            resultados.append(_sondar_um_servidor_pdp(srv, socket_path, amb, timeout_item))
+            restante = limite_mono - time.monotonic()
+            if restante <= 0.0:
+                resultados.append(
+                    {
+                        "nome": srv["nome"],
+                        "esperado": srv["esperado"],
+                        "resumo": None,
+                        "fonte": "tempo-esgotado",
+                        "nao_olhado": True,
+                        "erro": "tempo esgotado ao sondar PDP",
+                    }
+                )
+                continue
+            resultados.append(
+                _sondar_um_servidor_pdp(srv, socket_path, amb, min(timeout_item, max(0.2, restante)))
+            )
     return {
         "tag_current": tag_current,
         "resumo_esperado": resumo_esperado,
@@ -1365,7 +1398,11 @@ def _sanitizar_erro_pg(exc: Exception, senhas: Sequence[str]) -> str:
 def _candidatos_conexao_pg(
     banco: str,
     env: Mapping[str, str],
+    *,
+    prazo_s: float | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
+    connect_timeout = max(1, min(_PG_CONNECT_TIMEOUT_S, int(prazo_s))) if prazo_s is not None else _PG_CONNECT_TIMEOUT_S
+    pg_options = _pg_options_ro(prazo_s)
     instancia = Path((env.get("PF_INSTANCIA_DIR") or env.get("PLATAFIRMA_INSTANCIA") or "/srv/platafirma/casa").strip())
     cofre = Path((env.get("SEG_SECRETS_DIR") or str(instancia / "segredos")).strip())
     if banco == "sessao":
@@ -1392,12 +1429,12 @@ def _candidatos_conexao_pg(
     candidatos: list[dict[str, Any]] = []
     senhas: list[str] = []
     if dsn_env:
-        candidatos.append({"conninfo": dsn_env, "connect_timeout": _PG_CONNECT_TIMEOUT_S, "options": _PG_OPTIONS_RO})
+        candidatos.append({"conninfo": dsn_env, "connect_timeout": connect_timeout, "options": pg_options})
         return candidatos, senhas
     if user_env and pwd_env:
         senhas.append(pwd_env)
         candidatos.append(
-            {"host": "127.0.0.1", "port": porta, "dbname": dbname, "user": user_env, "password": pwd_env, "connect_timeout": _PG_CONNECT_TIMEOUT_S, "options": _PG_OPTIONS_RO}
+            {"host": "127.0.0.1", "port": porta, "dbname": dbname, "user": user_env, "password": pwd_env, "connect_timeout": connect_timeout, "options": pg_options}
         )
         return candidatos, senhas
     for usr, arq in pares_cofre:
@@ -1408,7 +1445,7 @@ def _candidatos_conexao_pg(
             continue
         senhas.append(senha)
         candidatos.append(
-            {"host": "127.0.0.1", "port": porta, "dbname": dbname, "user": usr, "password": senha, "connect_timeout": _PG_CONNECT_TIMEOUT_S, "options": _PG_OPTIONS_RO}
+            {"host": "127.0.0.1", "port": porta, "dbname": dbname, "user": usr, "password": senha, "connect_timeout": connect_timeout, "options": pg_options}
         )
     return candidatos, senhas
 
@@ -1416,12 +1453,14 @@ def _candidatos_conexao_pg(
 def _abrir_conexao_ro(
     banco: str,
     env: Mapping[str, str],
+    *,
+    prazo_s: float | None = None,
 ) -> tuple[Any | None, list[str], str]:
     try:
         import psycopg
     except ImportError:
         return None, [], f"driver psycopg ausente para consultar banco '{banco}'"
-    candidatos, senhas = _candidatos_conexao_pg(banco, env)
+    candidatos, senhas = _candidatos_conexao_pg(banco, env, prazo_s=prazo_s)
     if not candidatos:
         return None, senhas, f"credencial de leitura ausente para o banco '{banco}' no cofre ou ambiente"
     ultimo_erro = ""
@@ -1468,6 +1507,7 @@ def _base_sessao_orfa(nome: str) -> int:
 def sondar_sessao_orfa(
     tabelas_alvo: Sequence[tuple[str, str, str]] | None = None,
     *,
+    prazo_s: float = 15.0,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Conta `sessao_id` órfãos via `psycopg` somente-leitura em loopback, sem docker exec."""
@@ -1475,8 +1515,9 @@ def sondar_sessao_orfa(
     tabelas = tuple(tabelas_alvo) if tabelas_alvo is not None else TABELAS_SESSAO_ORFA
     itens: list[dict[str, Any]] = []
     erros: list[tuple[str, str]] = []
+    limite_mono = time.monotonic() + max(0.5, float(prazo_s))
 
-    conn_sessao, senhas_sessao, err_sessao = _abrir_conexao_ro("sessao", amb)
+    conn_sessao, senhas_sessao, err_sessao = _abrir_conexao_ro("sessao", amb, prazo_s=prazo_s)
     if conn_sessao is None:
         return {"itens": itens, "erros": [("(banco de sessao)", err_sessao)]}
 
@@ -1493,9 +1534,13 @@ def sondar_sessao_orfa(
 
         precisa_rag = any(banco == "rag" for _, banco, _ in tabelas)
         if precisa_rag:
-            conn_rag, senhas_rag, err_rag = _abrir_conexao_ro("rag", amb)
+            restante_rag = max(0.5, limite_mono - time.monotonic())
+            conn_rag, senhas_rag, err_rag = _abrir_conexao_ro("rag", amb, prazo_s=restante_rag)
 
         for nome, banco, sql in tabelas:
+            if time.monotonic() > limite_mono:
+                erros.append((nome, "tempo esgotado ao consultar banco"))
+                continue
             conn = conn_sessao if banco == "sessao" else conn_rag
             senhas = senhas_sessao if banco == "sessao" else senhas_rag
             if conn is None:

@@ -18,11 +18,18 @@ from typing import Any
 
 from cliente_io.recusa import Recusa
 
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
+    AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
+    ErroVerificacaoParcial,
+    NaoJulgado,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoItem,
 )
 
@@ -530,8 +537,8 @@ def conferir_estatica(
 ) -> list[_DefeitoVisual]:
     """Executa a conferência estática do HTML: cores cruas, rede externa e tokens da Taipa."""
     out: list[_DefeitoVisual] = []
-    m_root = _RE_BLOCO_ROOT.search(fonte)
-    corpo = _RE_BLOCO_ROOT.sub("", fonte, count=1)
+    blocos_root = list(_RE_BLOCO_ROOT.finditer(fonte))
+    corpo = _RE_BLOCO_ROOT.sub("", fonte)
 
     for match in _RE_COR_CRUA.finditer(corpo):
         trecho = corpo[max(0, match.start() - _COR_HEX_EXEMPLO_JANELA) : match.end()]
@@ -560,8 +567,9 @@ def conferir_estatica(
             _DefeitoVisual("erro", "sem-tokens", ":root", "ausência de tokens `--platafirma-*` do design system")
         )
 
-    if m_root and tokens_canonicos is not None:
-        out.extend(_conferir_tokens_root(m_root.group(1), tokens_canonicos))
+    if blocos_root and tokens_canonicos is not None:
+        for m_root in blocos_root:
+            out.extend(_conferir_tokens_root(m_root.group(1), tokens_canonicos))
     return out
 
 
@@ -870,27 +878,53 @@ def executar_visual(
     quesito_str = ", ".join(regua_casada.chaves)
     motor = regua_casada.servico or _SERVICO_VISUAL_PADRAO
     versao_regua = regua_casada.reguas[0].versao if regua_casada.reguas else "1"
+    versao_serv = resolver_versao_servico_real()
+    limite_mono = time.monotonic() + max(_MIN_PRAZO_S, float(ambiente.prazo_s))
 
     itens: list[VereditoItem] = []
     for alvo in alvos:
+        restante = limite_mono - time.monotonic()
+        if restante <= 0.0:
+            recusa = Recusa(
+                5,
+                "tempo-esgotado",
+                onde="navegador",
+                recebido=alvo.chave,
+                regra=_REGRA_VISUAL,
+                cura="prazo monotônico esgotado antes de concluir a conferência visual",
+            )
+            if itens:
+                raise ErroVerificacaoParcial(recusa, tuple(itens))
+            raise recusa
         fonte = _obter_html_alvo(alvo)
         defeitos = conferir_estatica(fonte, tokens_canonicos=tokens_canonicos)
-        defeitos_nav, fotos = _inspecionar_no_navegador(
-            fonte,
-            _OpcoesNavegador(
-                alvo_chave=alvo.chave,
-                prefixo=_prefixo_captura(alvo),
-                semaforo=semaforo,
-                saida=pasta_capturas,
-                prazo_s=ambiente.prazo_s,
-            ),
-        )
+        try:
+            defeitos_nav, fotos = _inspecionar_no_navegador(
+                fonte,
+                _OpcoesNavegador(
+                    alvo_chave=alvo.chave,
+                    prefixo=_prefixo_captura(alvo),
+                    semaforo=semaforo,
+                    saida=pasta_capturas,
+                    prazo_s=restante,
+                ),
+            )
+        except Recusa as exc:
+            if exc.saida == 5 and itens:
+                raise ErroVerificacaoParcial(exc, tuple(itens)) from exc
+            raise
         defeitos.extend(defeitos_nav)
         apontamentos = _normalizar_apontamentos(alvo.chave, defeitos)
         tem_bloqueante = any(ap.severidade == "bloqueante" for ap in apontamentos)
-        resultado = "nao" if tem_bloqueante else "sim"
-        estado_base = "divergente" if tem_bloqueante else "conforme"
-        constatacao = f"{estado_base} · capturas: {', '.join(fotos)}" if fotos else estado_base
+        if tem_bloqueante:
+            resultado = "nao"
+            constatacao = "divergente"
+        elif nao_julgados:
+            resultado = "nao-sei"
+            constatacao = "inconclusivo"
+        else:
+            resultado = "sim"
+            constatacao = "conforme"
         itens.append(
             VereditoItem(
                 alvo=alvo.chave,
@@ -900,9 +934,10 @@ def executar_visual(
                 modo="enquadrou",
                 quesito=quesito_str,
                 motor=motor,
-                versao_servico="1",
+                versao_servico=versao_serv,
                 versao_regua=versao_regua,
                 nao_julgados=nao_julgados,
+                contexto=f"capturas: {', '.join(fotos)}" if fotos else "",
                 metodo="deterministico",
                 servido={
                     "capturas": list(fotos),
@@ -911,3 +946,54 @@ def executar_visual(
             )
         )
     return tuple(itens)
+
+
+class JulgadorVisual:
+    """Adaptador `JulgadorProtocol` para a conferência visual de figuras HTML."""
+
+    def __init__(self, ambiente: AmbienteVerificacao) -> None:
+        self._ambiente = ambiente
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        alvo_v = (
+            alvo.dados
+            if isinstance(alvo.dados, AlvoVerificado)
+            else AlvoVerificado(
+                chave=alvo.chave_canonica,
+                classe=alvo.classe,
+                slug=alvo.chave_canonica.split(":", 1)[-1],
+                versao=alvo.retrato_colhido,
+                texto=alvo.dados if isinstance(alvo.dados, str) else None,
+            )
+        )
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=quesito.apoia_se_em or _SERVICO_VISUAL_PADRAO,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=quesito.apoia_se_em or _SERVICO_VISUAL_PADRAO,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        itens = executar_visual(rc, (alvo_v,), self._ambiente)
+        primeiro = itens[0]
+        abstencoes = (
+            tuple(primeiro.nao_julgados) or ("inconclusivo",)
+            if primeiro.resultado == "nao-sei"
+            else ()
+        )
+        return ResultadoJulgamento(
+            servico=primeiro.motor or _SERVICO_VISUAL_PADRAO,
+            versao_servico=resolver_versao_servico_real(primeiro.versao_servico),
+            apontamentos=primeiro.apontamentos,
+            nao_julgados=tuple(NaoJulgado(item=nj) for nj in primeiro.nao_julgados),
+            abstencoes_bloqueantes=abstencoes,
+            modo="enquadrou",
+            metodo="deterministico",
+        )

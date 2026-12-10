@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -21,14 +22,20 @@ from typing import Any
 from cliente_io.recusa import Recusa
 
 from ..agregador import agregar_vereditos
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
     SERVICO_ACERVO,
+    AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
     Apontamento,
     ErroVerificacaoParcial,
+    NaoJulgado,
     PedidoVerificacao,
+    QuesitoResolvido,
     ReguaCasada,
+    ReguaFicha,
+    ResultadoJulgamento,
     VereditoEmitido,
     VereditoItem,
 )
@@ -207,19 +214,27 @@ def _carregar_bancos() -> dict[str, tuple[str, str, str]]:
     return out
 
 
-def _psql_json(banco: str, sql: str, bancos: Mapping[str, tuple[str, str, str]]) -> Any:
+def _psql_json(
+    banco: str,
+    sql: str,
+    bancos: Mapping[str, tuple[str, str, str]],
+    *,
+    prazo_s: float = 120.0,
+) -> Any:
     if banco not in bancos:
         raise _FonteIndisponivel(f"banco desconhecido na projeção: {banco}")
     ctr, usr, base = bancos[banco]
     env = dict(os.environ)
     env.setdefault("DOCKER_HOST", f"unix:///run/user/{os.getuid()}/docker.sock")
+    timeout_s = max(1.0, min(120.0, float(prazo_s)))
+    stmt_ms = max(1000, int(timeout_s * 1000))
     try:
         proc = subprocess.run(
             [
                 "docker",
                 "exec",
                 "-e",
-                f"PGOPTIONS={_PGOPTIONS_RO}",
+                f"PGOPTIONS={_PGOPTIONS_RO} -c statement_timeout={stmt_ms}",
                 "-i",
                 ctr,
                 "psql",
@@ -237,7 +252,7 @@ def _psql_json(banco: str, sql: str, bancos: Mapping[str, tuple[str, str, str]])
             capture_output=True,
             text=True,
             env=env,
-            timeout=120,
+            timeout=timeout_s,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -310,13 +325,13 @@ def _ler_regua_servida() -> tuple[int, frozenset[str], frozenset[str]]:
     return versao, corpo, classe_a
 
 
-def _plano_espelhos_orfaos() -> list[str]:
+def _plano_espelhos_orfaos(*, prazo_s: float = 180.0) -> list[str]:
     try:
         proc = subprocess.run(
             [_acervo_bin(), "apagar", "biblioteca", "espelho", "--json"],
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=max(1.0, min(180.0, float(prazo_s))),
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -389,7 +404,7 @@ def _montar_item_acervo(
         modo="enquadrou",
         quesito=", ".join(regua_casada.chaves),
         motor=SERVICO_ACERVO,
-        versao_servico="vigente",
+        versao_servico=resolver_versao_servico_real(),
         versao_regua="+".join(f"{r.chave}@{r.versao}" for r in regua_casada.reguas),
     )
 
@@ -571,12 +586,16 @@ def _recusa_indisponivel(onde: str, recebido: str, detalhe: str, proximo: str) -
 def _verificar_acervo(
     regua_casada: ReguaCasada,
     ler: Callable[[str, str], Any],
+    *,
+    prazo_restante: Callable[[], float] | None = None,
 ) -> list[VereditoItem]:
     try:
         versao, corpo, classe_a = _ler_regua_servida()
         servindo = ler("rag", _SQL_SERVINDO) or []
         ap_pend = _avaliar_pendencia_motor(ler)
-        orfaos = _plano_espelhos_orfaos()
+        orfaos = _plano_espelhos_orfaos(
+            prazo_s=prazo_restante() if prazo_restante is not None else 180.0
+        )
         ap_i13 = _avaliar_i13(ler, orfaos)
     except _FonteIndisponivel as exc:
         raise _recusa_indisponivel("acervo", "acervo:*", str(exc), "acervo verificar acervo") from exc
@@ -705,6 +724,8 @@ def _item_copia_tabelas(
 def _item_copia_balde(
     declaradas_banco: Sequence[tuple[str, Mapping[str, str]]],
     regua_casada: ReguaCasada,
+    *,
+    prazo_restante: Callable[[], float] | None = None,
 ) -> VereditoItem:
     espelhos: set[tuple[str, str]] = set()
     sem_chave: list[str] = []
@@ -719,7 +740,9 @@ def _item_copia_balde(
             elif _RE_OBJETO_NO_BALDE.match(chave):
                 continue
 
-    orfaos = _plano_espelhos_orfaos()
+    orfaos = _plano_espelhos_orfaos(
+        prazo_s=prazo_restante() if prazo_restante is not None else 180.0
+    )
     fam, attr = _FAMILIA_ESPELHO
     familia_ok = any(
         d.get("familia") == fam and attr in [x.strip() for x in (d.get("atributos") or "").split(",")]
@@ -771,6 +794,8 @@ def _verificar_copia(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
     ler: Callable[[str, str], Any],
+    *,
+    prazo_restante: Callable[[], float] | None = None,
 ) -> list[VereditoItem]:
     pedidos = _substratos_pedidos_copia(pedido.alvos)
     itens: list[VereditoItem] = []
@@ -799,7 +824,9 @@ def _verificar_copia(
     if "balde" in pedidos:
         try:
             decl_banco = (classif_banco or {}).get("declaradas") or []
-            itens.append(_item_copia_balde(decl_banco, regua_casada))
+            itens.append(
+                _item_copia_balde(decl_banco, regua_casada, prazo_restante=prazo_restante)
+            )
         except _FonteIndisponivel as exc:
             recusa = _recusa_indisponivel(
                 "copia:balde", "copia:balde", str(exc), "acervo verificar copia:balde"
@@ -826,13 +853,21 @@ def executar_producao_acervo(
             "bancos.json", pedido.alvos[0], str(exc), f"acervo verificar {classe_alvo}"
         ) from exc
 
+    limite_mono = time.monotonic() + max(1.0, float(ambiente.prazo_s))
+
+    def _restante() -> float:
+        resta = limite_mono - time.monotonic()
+        if resta <= 0.0:
+            raise _FonteIndisponivel("prazo monotônico esgotado na verificação do acervo")
+        return resta
+
     def _ler(banco: str, sql: str) -> Any:
-        return _psql_json(banco, sql, bancos)
+        return _psql_json(banco, sql, bancos, prazo_s=_restante())
 
     if classe_alvo == "acervo":
-        itens = _verificar_acervo(regua_casada, _ler)
+        itens = _verificar_acervo(regua_casada, _ler, prazo_restante=_restante)
     elif classe_alvo == "copia":
-        itens = _verificar_copia(pedido, regua_casada, _ler)
+        itens = _verificar_copia(pedido, regua_casada, _ler, prazo_restante=_restante)
     else:
         raise Recusa(
             2,
@@ -853,3 +888,39 @@ def executar_producao_acervo(
         for chave in pedido.alvos
     )
     return agregar_vereditos(regua_casada, alvos_verif, tuple(itens), ambiente)
+
+
+class JulgadorProducaoAcervo:
+    """Adaptador `JulgadorProtocol` para verificações de produção de acervo e cópia."""
+
+    def __init__(self, ambiente: AmbienteVerificacao) -> None:
+        self._ambiente = ambiente
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        regua = ReguaFicha(
+            chave=quesito.chave,
+            forma=quesito.forma,
+            sobre=quesito.trata_de,
+            contra_o_que=quesito.contra_o_que,
+            garantido_por=quesito.apoia_se_em or SERVICO_ACERVO,
+            versao=quesito.versao,
+            itens=quesito.itens,
+        )
+        rc = ReguaCasada(
+            forma=quesito.forma,
+            servico=quesito.apoia_se_em or SERVICO_ACERVO,
+            reguas=(regua,),
+            contra_o_que=quesito.contra_o_que,
+        )
+        pedido = PedidoVerificacao(alvos=(alvo.chave_canonica,), reguas=(quesito.chave,))
+        emitido = executar_producao_acervo(pedido, alvo.classe, rc, ambiente=self._ambiente)
+        abst = ("inconclusivo",) if emitido.resultado == "nao-sei" else ()
+        return ResultadoJulgamento(
+            servico=emitido.motor or SERVICO_ACERVO,
+            versao_servico=resolver_versao_servico_real(),
+            apontamentos=emitido.apontamentos,
+            nao_julgados=tuple(NaoJulgado(item=nj) for nj in emitido.nao_julgados),
+            abstencoes_bloqueantes=abst,
+            modo="enquadrou",
+            metodo="deterministico",
+        )
