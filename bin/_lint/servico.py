@@ -128,6 +128,17 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
 }
 
 _EXTENSOES_RASTER = frozenset({".png", ".jpg", ".jpeg"})
+_SLUGS_PROSA_NOMINAIS = frozenset(
+    {
+        "marcas-pt-br",
+        "comportamento",
+        "verbete-conceito",
+        "redacao-normativa",
+        "card",
+    }
+)
+_PREFIXO_SLUG_PROSA = "prosa-"
+_MARGEM_PRAZO_PROSA_S = 2.0
 
 # Classes do lint sem nenhum detector mecânico: a régua delas se julga por leitura.
 CLASSES_SEM_DETECTOR: frozenset[str] = frozenset()
@@ -248,13 +259,22 @@ def normalizar_chave_regua(regua: str) -> str:
     return slug
 
 
+def _classe_da_regua(slug: str) -> str | None:
+    classe = MAPA_REGUA_CLASSE.get(slug)
+    if classe is not None:
+        return classe
+    if slug in _SLUGS_PROSA_NOMINAIS or slug.startswith(_PREFIXO_SLUG_PROSA):
+        return "prosa"
+    return None
+
+
 def tem_detector(regua: str) -> bool:
     """Informa se a régua possui detector determinístico neste serviço."""
     try:
         slug = normalizar_chave_regua(regua)
     except ErroServicoLint:
         return False
-    return slug in MAPA_REGUA_CLASSE
+    return _classe_da_regua(slug) is not None
 
 
 @functools.lru_cache(maxsize=1)
@@ -442,7 +462,12 @@ def _adaptar_codigo(
     )
 
 
-def _adaptar_prosa(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_prosa(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    ctx_rodada: _ContextoRodada,
+) -> _ResultadoDetector:
     if not regua.lista:
         raise ErroServicoLint(1, "regua-inexistente", f"régua '{regua.slug}' não encontrada no acervo")
     if alvo.texto is None and not alvo.caminho and not alvo.chave.startswith("repositorio:"):
@@ -451,12 +476,17 @@ def _adaptar_prosa(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _Resul
             "alvo-inexistente",
             f"alvo '{alvo.chave}' não trouxe texto nem documento servido para verificação de prosa",
         )
+    reguas_prosa = sum(1 for r in ctx_rodada.resolvidas if r.classe == "prosa")
+    bruto_restante = max(0.0, ctx_rodada.fim - time.monotonic() - _MARGEM_PRAZO_PROSA_S)
+    prazo_leitura = bruto_restante / reguas_prosa if reguas_prosa > 1 else bruto_restante
     apontamentos, _chave, rev, nao_julgados = verificar_prosa_regua(
         raiz,
         alvo.caminho,
         texto=alvo.texto,
         lista=regua.lista,
         nome_alvo=alvo.caminho or alvo.chave,
+        chave_regua=regua.slug,
+        prazo_s=prazo_leitura,
     )
     rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
     return _ResultadoDetector(
@@ -1552,7 +1582,6 @@ def _adaptar_alcance(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _Res
 
 
 _ADAPTADORES = {
-    "prosa": _adaptar_prosa,
     "card": _adaptar_card,
     "organizacao": _adaptar_organizacao,
     "acervo": _adaptar_acervo,
@@ -1723,6 +1752,7 @@ def _adaptar_regua_front(
 
 
 _ADAPTADORES_CTX = {
+    "prosa": _adaptar_prosa,
     "esteira": _adaptar_esteira,
     "diagrama": _adaptar_diagrama,
     "codigo": _adaptar_codigo,
@@ -1782,7 +1812,7 @@ def _resolver_reguas(
     resolvidas: list[_ReguaResolvida] = []
     for regua in reguas:
         slug = normalizar_chave_regua(regua)
-        classe = MAPA_REGUA_CLASSE.get(slug)
+        classe = _classe_da_regua(slug)
         if classe is None:
             if carregar_listas:
                 raise ErroServicoLint(
@@ -2025,6 +2055,8 @@ def _coletar_itens_leitura(resolvidas: Sequence[_ReguaResolvida]) -> tuple[tuple
     nao_julgados_acum: list[str] = []
     tem_bloqueante = False
     for r in resolvidas:
+        if r.classe == "prosa":
+            continue
         itens_leitura, tem_bloq = _analisar_leitura_da_lista(r.lista)
         for item in itens_leitura:
             if item not in nao_julgados_acum:
