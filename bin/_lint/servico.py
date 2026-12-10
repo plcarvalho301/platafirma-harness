@@ -43,6 +43,7 @@ from verificador.contexto import (
     sessao_atual,
     sujeito_atual,
 )
+from verificador.emissao import resolver_versao_servico_real
 from verificador.tipos import Apontamento as ApontamentoLint
 from verificador.tipos import MarcaCatraca
 
@@ -56,9 +57,9 @@ from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import verificar_card_regua, verificar_forma_de_card
 from .chapeu import verificar_chapeu
 from .codigo import verificar_codigo
-from .commit import BASE_RASTREADOR as _BASE_RASTREADOR
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
-from .commit import declaracao_de_commit, pergunta_ao_rastreador, verificar_commit
+from .commit import base_rastreador as _base_rastreador
+from .commit import declaracao_de_commit, verificar_commit
 from .diagrama import EXTENSOES as _EXTENSOES_DIAGRAMA
 from .diagrama import compilar as _compilar_diagrama
 from .esteira import ContextoGuarda, ErroCatraca, FonteIndisponivel, julgar_esteira, teste_da_familia
@@ -67,7 +68,7 @@ from .esteira_cadeia import PREDICADOS_CADEIA
 from .esteira_cobertura import PREDICADOS_COBERTURA
 from .esteira_release import PREDICADOS_RELEASE
 from .fossil import verificar_fossil
-from .lista import resolver_lista
+from .lista import ErroLeituraLista, resolver_lista
 from .organizacao import CHAVE_LISTA as _CHAVE_LISTA_ORG
 from .organizacao import verificar_organizacao
 from .prosa import ESPECIES_REGUA as _ESPECIES_PROSA
@@ -125,6 +126,7 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "checklist-chapeu": "chapeu",
     "testes": "testes",
     "checklist-testes": "testes",
+    "linha-de-lista-de-portao": "testes",
 }
 
 _EXTENSOES_RASTER = frozenset({".png", ".jpg", ".jpeg"})
@@ -277,31 +279,9 @@ def tem_detector(regua: str) -> bool:
     return _classe_da_regua(slug) is not None
 
 
-@functools.lru_cache(maxsize=1)
 def versao_servico() -> str:
-    """SHA da release do harness em que o serviço roda (para a chave do veredito)."""
-    env_sha = os.environ.get("PLATAFIRMA_HARNESS_SHA", "").strip()
-    if env_sha:
-        return env_sha
-
-    release_dir = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current"))
-    for nome in ("harness/.release-sha", "VERSION"):
-        try:
-            linha = (release_dir / nome).read_text(encoding="utf-8").splitlines()[0].strip()
-            if linha:
-                return linha[:12]
-        except (OSError, IndexError):
-            continue
-
-    proc = subprocess.run(
-        ["git", "show", "-s", "--format=%h", "HEAD"],
-        cwd=Path(__file__).resolve().parents[2],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
-    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else "desenvolvimento"
+    """SHA real da release do harness em que o serviço roda (para a chave do veredito)."""
+    return resolver_versao_servico_real()
 
 
 def _carregar_lista_regua(slug: str, classe: str) -> dict[str, Any] | None:
@@ -334,17 +314,7 @@ def _analisar_leitura_da_lista(lista: dict[str, Any] | None) -> tuple[list[str],
 
 
 def _traduzir_apontamento(ap: Apontamento, chave_alvo: str) -> ApontamentoLint:
-    lugar = f"{ap.arquivo}:{ap.linha}" if ap.arquivo else str(ap.linha)
-    severidade = "bloqueante" if ap.severidade == "bloqueante" else "aviso"
-    item_id = (ap.id or ap.o_que_fere.split(" ", 1)[0] or "item").strip()
-    return ApontamentoLint(
-        item=item_id,
-        alvo=chave_alvo,
-        lugar=lugar,
-        exigencia=ap.o_que_fere,
-        severidade=severidade,
-        cura=ap.cura,
-    )
+    return ap.para_canonico(chave_alvo)
 
 
 def _traduzir_erro_detector(exc: ValueError, slug: str) -> ErroServicoLint:
@@ -388,7 +358,7 @@ def _arquivos_codigo_no_diff(
     """Devolve arquivos existentes alterados no diff `base..sha`, ou None fora de diff."""
     if alvo.caminho or not (alvo.sha and alvo.sha_main) or alvo.sha == alvo.sha_main:
         return None
-    git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+    git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz, fim=ctx_rodada.fim)
     base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
     raiz_res = raiz.resolve()
     arquivos: list[Path] = []
@@ -497,7 +467,12 @@ def _adaptar_prosa(
     )
 
 
-def _adaptar_card(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_card(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     texto = alvo.texto
     if texto is None and alvo.caminho:
         texto = (raiz / alvo.caminho).read_text(encoding="utf-8", errors="replace")
@@ -525,7 +500,12 @@ def _adaptar_card(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _Result
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev_final}")
 
 
-def _adaptar_organizacao(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_organizacao(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     apontamentos, _chave, rev = verificar_organizacao(
         raiz,
         alvo.caminho,
@@ -535,7 +515,12 @@ def _adaptar_organizacao(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> 
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev or 1}")
 
 
-def _adaptar_acervo(regua: _ReguaResolvida, _alvo: AlvoLint, _raiz: Path) -> _ResultadoDetector:
+def _adaptar_acervo(
+    regua: _ReguaResolvida,
+    _alvo: AlvoLint,
+    _raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     medida, rev = medir_acervo(lista=regua.lista)
     apontamentos, nao_rodou, bloq_sem_medida = _traduzir_apontamentos_acervo(medida)
     return _ResultadoDetector(
@@ -549,8 +534,9 @@ def _adaptar_acervo(regua: _ReguaResolvida, _alvo: AlvoLint, _raiz: Path) -> _Re
 class _LeitorGitReal:
     """Leitor git real sobre a raiz da árvore ou espelho bare `raiz.parent/.repo.git`."""
 
-    def __init__(self, raiz: Path) -> None:
+    def __init__(self, raiz: Path, *, fim: float | None = None) -> None:
         self._raiz = raiz
+        self._fim = fim
         self._git_dir = self._resolver_git_dir(raiz)
 
     @property
@@ -569,6 +555,12 @@ class _LeitorGitReal:
         return None
 
     def _rodar(self, *args: str) -> subprocess.CompletedProcess[str]:
+        timeout = float(_PRAZO_GIT_S)
+        if self._fim is not None:
+            restante = self._fim - time.monotonic()
+            if restante <= 0:
+                raise FonteIndisponivel("prazo esgotado antes de acionar o git")
+            timeout = min(timeout, restante)
         cmd = (
             ["git", "--git-dir", str(self._git_dir), *args]
             if self._git_dir is not None
@@ -581,7 +573,7 @@ class _LeitorGitReal:
                 cwd=cwd,
                 capture_output=True,
                 text=True,
-                timeout=_PRAZO_GIT_S,
+                timeout=timeout,
                 check=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
@@ -630,8 +622,9 @@ _HTTP_NAO_ENCONTRADO = 404
 class _LeitorRastreadorReal:
     """Leitor HTTP local do rastreador via `PF_RASTREADOR_BASE`."""
 
-    def __init__(self, base: str | None = None) -> None:
-        self._base = (base or os.environ.get("PF_RASTREADOR_BASE", _BASE_RASTREADOR)).rstrip("/")
+    def __init__(self, base: str | None = None, *, fim: float | None = None) -> None:
+        self._base = (base or _base_rastreador()).rstrip("/")
+        self._fim = fim
         self._cache: dict[str, Mapping[str, Any]] = {}
 
     def _rotas(self, sufixo: str) -> tuple[str, ...]:
@@ -642,9 +635,15 @@ class _LeitorRastreadorReal:
     def _get_json(self, sufixo: str) -> Mapping[str, Any] | None:
         rotas = self._rotas(sufixo)
         for idx, url in enumerate(rotas):
+            timeout = float(_TIMEOUT_RASTREADOR)
+            if self._fim is not None:
+                restante = self._fim - time.monotonic()
+                if restante <= 0:
+                    raise FonteIndisponivel(f"prazo esgotado antes de consultar rastreador em {self._base}")
+                timeout = min(timeout, restante)
             req = urllib.request.Request(url, method="GET")
             try:
-                with urllib.request.urlopen(req, timeout=_TIMEOUT_RASTREADOR) as resp:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
                     dados = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 if exc.code == _HTTP_NAO_ENCONTRADO:
@@ -1058,8 +1057,12 @@ def _adaptar_esteira(
         raiz=raiz,
         alvo=alvo.chave,
         fichario=ctx_rodada.fichario if ctx_rodada.fichario is not None else _LeitorFicharioReal(),
-        rastreador=ctx_rodada.rastreador if ctx_rodada.rastreador is not None else _LeitorRastreadorReal(),
-        git=ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz),
+        rastreador=(
+            ctx_rodada.rastreador
+            if ctx_rodada.rastreador is not None
+            else _LeitorRastreadorReal(fim=ctx_rodada.fim)
+        ),
+        git=ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz, fim=ctx_rodada.fim),
     )
     try:
         res = julgar_esteira(regua.lista, ctx_guarda, PREDICADOS_ESTEIRA)
@@ -1086,7 +1089,7 @@ def _adaptar_esteira(
 def _figuras_tocadas(alvo: AlvoLint, raiz: Path, ctx_rodada: _ContextoRodada) -> list[str]:
     extensoes = set(_EXTENSOES_DIAGRAMA) | _EXTENSOES_RASTER
     if alvo.sha and alvo.sha_main:
-        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz, fim=ctx_rodada.fim)
         caminhos = [Path(p).as_posix() for p in git.arquivos_alterados(alvo.sha_main, alvo.sha)]
     elif alvo.caminho:
         caminhos = [Path(alvo.caminho).as_posix()]
@@ -1210,7 +1213,12 @@ def _conferir_front_do_alvo(
     return res, f"rev{rev}", _curas_front(regua.lista)
 
 
-def _adaptar_front(regua: _ReguaResolvida, alvo: AlvoLint, _raiz: Path) -> _ResultadoDetector:
+def _adaptar_front(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    _raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     res, versao_regua, curas = _conferir_front_do_alvo(regua, alvo)
     apontamentos: list[Apontamento] = []
     nao_julgados: list[str] = []
@@ -1263,134 +1271,8 @@ def _adaptar_front(regua: _ReguaResolvida, alvo: AlvoLint, _raiz: Path) -> _Resu
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _MetaFront:
-    regua_ref: str
-    versao_regua_str: str
-    curas: Mapping[str, str]
-
-
-def _veredito_consumidor_front(
-    item: _front.ItemConsumidor,
-    alvo: AlvoLint,
-    meta: _MetaFront,
-    ctx: _ContextoRodada,
-) -> VereditoLint:
-    lugar = f"{item.id}:{item.linha}" if item.linha else item.id
-    if item.estado == _front.ESTADO_CONFORME:
-        res_it, const_it, apts_it, nj_it = "sim", "conforme", (), ()
-    elif item.estado == _front.ESTADO_DIVERGENTE:
-        res_it, const_it, nj_it = "nao", "divergente", ()
-        apts_it = (
-            ApontamentoLint(
-                item="FR1",
-                alvo=item.id,
-                lugar=lugar,
-                exigencia=item.detalhe,
-                severidade="bloqueante",
-                cura=meta.curas["FR1"],
-            ),
-        )
-    else:
-        res_it, const_it, nj_it = "nao-sei", "inconclusivo", ("FR2",)
-        apts_it = (
-            ApontamentoLint(
-                item="FR2",
-                alvo=item.id,
-                lugar=lugar,
-                exigencia=item.detalhe,
-                severidade="aviso",
-                cura=meta.curas["FR2"],
-            ),
-        )
-    chave_it = montar_chave_julgamento(
-        (item.id, alvo.versao),
-        (SERVICO_CHAVE, ctx.sha_servico),
-        [meta.regua_ref],
-        ctx.ambiente,
-    )
-    return _gravar_veredito_contexto(
-        VereditoLint(
-            alvo=item.id,
-            resultado=res_it,
-            constatacao=const_it,
-            modo="enquadrou",
-            apontamentos=apts_it,
-            nao_julgados=nj_it,
-            motor=SERVICO_CHAVE,
-            versao_servico=ctx.sha_servico,
-            versao_regua=meta.versao_regua_str,
-            chave=chave_it,
-        ),
-        ctx,
-    )
-
-
-def _veredito_nao_medido_front(
-    nm: _front.ConsumidorNaoMedido,
-    alvo: AlvoLint,
-    meta: _MetaFront,
-    ctx: _ContextoRodada,
-) -> VereditoLint:
-    lugar = f"{nm.id}:{nm.linha}" if nm.linha else nm.id
-    chave_nm = montar_chave_julgamento(
-        (nm.id, alvo.versao),
-        (SERVICO_CHAVE, ctx.sha_servico),
-        [meta.regua_ref],
-        ctx.ambiente,
-    )
-    return _gravar_veredito_contexto(
-        VereditoLint(
-            alvo=nm.id,
-            resultado="nao-sei",
-            constatacao="inconclusivo",
-            modo="enquadrou",
-            apontamentos=(
-                ApontamentoLint(
-                    item="FR3",
-                    alvo=nm.id,
-                    lugar=lugar,
-                    exigencia=nm.detalhe,
-                    severidade="aviso",
-                    cura=meta.curas["FR3"],
-                ),
-            ),
-            nao_julgados=("FR3",),
-            motor=SERVICO_CHAVE,
-            versao_servico=ctx.sha_servico,
-            versao_regua=meta.versao_regua_str,
-            chave=chave_nm,
-        ),
-        ctx,
-    )
-
-
-def _julgar_alvo_front(
-    alvo: AlvoLint,
-    regua: _ReguaResolvida,
-    ctx: _ContextoRodada,
-) -> list[VereditoLint]:
-    res, versao_regua, curas = _conferir_front_do_alvo(regua, alvo)
-    meta = _MetaFront(
-        regua_ref=f"{regua.chave_canonica}@{versao_regua}",
-        versao_regua_str=f"{regua.slug}@{versao_regua}",
-        curas=curas,
-    )
-    vereditos_alvo = [
-        _veredito_consumidor_front(item, alvo, meta, ctx)
-        for item in res.itens
-    ]
-    vereditos_alvo.extend(
-        _veredito_nao_medido_front(nm, alvo, meta, ctx)
-        for nm in res.nao_medidos
-    )
-    return vereditos_alvo
-
-
 _TOKENS_ALCANCE = 2
 _ARQUIVOS_ACESSO_OBRIGATORIOS = ("sujeitos.yaml", "politica.yaml", "superficies.yaml")
-_TIMEOUT_ACERVO_SONDA_S = 15
-_EXIT_ACERVO_INDISPONIVEL = frozenset({3, 5})
 
 
 def _versao_regua_lista(regua: _ReguaResolvida) -> str:
@@ -1398,67 +1280,73 @@ def _versao_regua_lista(regua: _ReguaResolvida) -> str:
     return f"rev{rev}"
 
 
-def _adaptar_fossil(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_fossil(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     apontamentos = verificar_fossil(raiz, alvo=alvo.caminho)
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
 
 
-def _adaptar_repo(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_repo(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     apontamentos = verificar_repo(raiz, staged=False, alvo=alvo.caminho)
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
 
 
-def _adaptar_superficie(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_superficie(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     apontamentos = verificar_superficie(raiz, staged=False, alvo=alvo.caminho)
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
 
 
-def _adaptar_arranque(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_arranque(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     apontamentos = verificar_arranque(raiz, staged=False, alvo=alvo.caminho)
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
 
 
-def _adaptar_vocabulario(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_vocabulario(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     apontamentos = verificar_vocabulario(raiz, alvo=alvo.caminho)
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
 
 
-def _adaptar_chapeu(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_chapeu(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     apontamentos = verificar_chapeu(raiz, alvo=alvo.caminho)
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=_versao_regua_lista(regua))
 
 
-def _acervo_indisponivel() -> str | None:
-    """Confere se o binário `acervo` está fora do ar quando `checklist-testes` não voltou."""
-    sob = os.environ.get("PF_LINT_ACERVO")
-    local = Path(__file__).resolve().parents[1] / "acervo"
-    cmd = sob or (str(local) if local.exists() else "acervo")
-    try:
-        proc = subprocess.run(
-            [cmd, "ler", "casa", "lista-de-verificacao", _CHAVE_LISTA_TESTES],
-            capture_output=True,
-            text=True,
-            timeout=_TIMEOUT_ACERVO_SONDA_S,
-            check=False,
-        )
-    except (subprocess.SubprocessError, OSError) as exc:
-        return f"acervo indisponível ao consultar '{_CHAVE_LISTA_TESTES}': {exc}"
-    if proc.returncode in _EXIT_ACERVO_INDISPONIVEL:
-        detalhe = proc.stderr.strip() or f"saída {proc.returncode}"
-        return f"acervo indisponível ao consultar '{_CHAVE_LISTA_TESTES}': {detalhe}"
-    return None
-
-
-def _adaptar_testes(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
-    try:
-        apontamentos, _chave, rev = verificar_testes(raiz, alvo=alvo.caminho)
-    except ValueError as exc:
-        codigo_num = exc.args[0] if exc.args and isinstance(exc.args[0], int) else None
-        if codigo_num == _EXIT_DETECTOR_SEM_LISTA:
-            erro_acervo = _acervo_indisponivel()
-            if erro_acervo:
-                raise ErroServicoLint(3, "dependencia-sem-resposta", erro_acervo) from exc
-        raise
+def _adaptar_testes(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
+    apontamentos, _chave, rev = verificar_testes(raiz, alvo=alvo.caminho)
     rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev_final}")
 
@@ -1471,16 +1359,19 @@ def _mensagens_commit_do_alvo(
     if alvo.texto is not None:
         return [(alvo.caminho or alvo.chave, alvo.texto)]
     if alvo.sha and alvo.sha_main and alvo.sha != alvo.sha_main:
-        git = ctx.git if ctx.git is not None else _LeitorGitReal(raiz)
+        git = ctx.git if ctx.git is not None else _LeitorGitReal(raiz, fim=ctx.fim)
         base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
         return [(sha_c[:12], msg) for sha_c, msg in git.mensagens(base, alvo.sha)]
+    restante = ctx.fim - time.monotonic()
+    if restante <= 0:
+        raise FonteIndisponivel(f"prazo esgotado antes de ler HEAD de {raiz}")
     try:
         proc = subprocess.run(
             ["git", "show", "-s", "--format=%B", "HEAD"],
             cwd=raiz,
             capture_output=True,
             text=True,
-            timeout=_PRAZO_GIT_S,
+            timeout=min(float(_PRAZO_GIT_S), restante),
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -1490,25 +1381,6 @@ def _mensagens_commit_do_alvo(
     return []
 
 
-def _verificar_mensagem_commit_rigido(
-    raiz: Path,
-    rotulo: str,
-    msg: str,
-    base: str,
-    timeout: float,
-) -> list[Apontamento]:
-    achados = verificar_commit(raiz, alvo=rotulo, texto_mensagem=msg)
-    if not achados:
-        veredito, erro = pergunta_ao_rastreador(base, msg, timeout)
-        if veredito is None:
-            raise ErroServicoLint(
-                3,
-                "dependencia-sem-resposta",
-                f"rastreador indisponível em {base}: {erro}",
-            )
-    return achados
-
-
 def _adaptar_commit(
     regua: _ReguaResolvida,
     alvo: AlvoLint,
@@ -1516,10 +1388,26 @@ def _adaptar_commit(
     ctx: _ContextoRodada,
 ) -> _ResultadoDetector:
     versao = _versao_regua_lista(regua)
+    decl = declaracao_de_commit(raiz) or {}
+    timeout_padrao = float(decl.get("timeout") or _TIMEOUT_RASTREADOR)
     if alvo.texto is None and alvo.caminho:
         caminho = Path(alvo.caminho) if Path(alvo.caminho).is_absolute() else (raiz / alvo.caminho)
         if not caminho.is_file():
-            return _ResultadoDetector(apontamentos=verificar_commit(raiz, alvo=alvo.caminho), versao_regua=versao)
+            restante = ctx.fim - time.monotonic()
+            if restante <= 0:
+                raise ErroServicoLint(
+                    5,
+                    "tempo-esgotado",
+                    f"prazo esgotado ao conferir commit '{alvo.caminho}' em '{alvo.chave}'",
+                )
+            return _ResultadoDetector(
+                apontamentos=verificar_commit(
+                    raiz,
+                    alvo=alvo.caminho,
+                    timeout_s=min(timeout_padrao, restante),
+                ),
+                versao_regua=versao,
+            )
         mensagens = [(alvo.caminho, caminho.read_text(encoding="utf-8", errors="replace"))]
     else:
         mensagens = _mensagens_commit_do_alvo(alvo, raiz, ctx)
@@ -1532,16 +1420,32 @@ def _adaptar_commit(
             inconclusivo=True,
         )
 
-    decl = declaracao_de_commit(raiz) or {}
-    base = str(decl.get("base") or _BASE_RASTREADOR)
-    timeout = float(decl.get("timeout") or _TIMEOUT_RASTREADOR)
     apontamentos: list[Apontamento] = []
     for rotulo, msg in mensagens:
-        apontamentos.extend(_verificar_mensagem_commit_rigido(raiz, rotulo, msg, base, timeout))
+        restante = ctx.fim - time.monotonic()
+        if restante <= 0:
+            raise ErroServicoLint(
+                5,
+                "tempo-esgotado",
+                f"prazo esgotado ao conferir commit '{rotulo}' em '{alvo.chave}'",
+            )
+        apontamentos.extend(
+            verificar_commit(
+                raiz,
+                alvo=rotulo,
+                texto_mensagem=msg,
+                timeout_s=min(timeout_padrao, restante),
+            )
+        )
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=versao)
 
 
-def _adaptar_alcance(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _ResultadoDetector:
+def _adaptar_alcance(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    raiz: Path,
+    _ctx: _ContextoRodada,
+) -> _ResultadoDetector:
     versao = _versao_regua_lista(regua)
     pol_dir = Path(politica_dir_padrao())
     faltando = [nome for nome in _ARQUIVOS_ACESSO_OBRIGATORIOS if not (pol_dir / nome).is_file()]
@@ -1581,22 +1485,6 @@ def _adaptar_alcance(regua: _ReguaResolvida, alvo: AlvoLint, raiz: Path) -> _Res
     )
 
 
-_ADAPTADORES = {
-    "card": _adaptar_card,
-    "organizacao": _adaptar_organizacao,
-    "acervo": _adaptar_acervo,
-    "front": _adaptar_front,
-    "fossil": _adaptar_fossil,
-    "repo": _adaptar_repo,
-    "superficie": _adaptar_superficie,
-    "arranque": _adaptar_arranque,
-    "vocabulario": _adaptar_vocabulario,
-    "alcance": _adaptar_alcance,
-    "chapeu": _adaptar_chapeu,
-    "testes": _adaptar_testes,
-}
-
-
 def _nome_repositorio_alvo(alvo: AlvoLint) -> str:
     familia = (alvo.familia or "").strip()
     if familia:
@@ -1634,7 +1522,7 @@ def _adaptar_regua_front_ui(
     sha_base: str | None = None
     git_dir: Path | None = None
     if alvo.sha and alvo.sha_main and alvo.sha != alvo.sha_main:
-        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz, fim=ctx_rodada.fim)
         sha_base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
         git_dir = getattr(git, "git_dir", None)
     elif alvo.sha_main and alvo.sha != alvo.sha_main:
@@ -1669,7 +1557,7 @@ def _selecionar_entradas_regua_front(
     """Seleciona pares `(perfil, caminho)` de tela afetados pelo diff ou alvo."""
     em_diff = bool(alvo.sha and alvo.sha_main and alvo.sha != alvo.sha_main)
     if em_diff:
-        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz)
+        git = ctx_rodada.git if ctx_rodada.git is not None else _LeitorGitReal(raiz, fim=ctx_rodada.fim)
         base = git.base_comum(alvo.sha_main, alvo.sha) or alvo.sha_main
         alterados = [Path(p).as_posix().lstrip("./") for p in git.arquivos_alterados(base, alvo.sha)]
         return [
@@ -1751,13 +1639,28 @@ def _adaptar_regua_front(
     )
 
 
-_ADAPTADORES_CTX = {
+REGISTRO_ADAPTADORES: Mapping[
+    str,
+    Callable[[_ReguaResolvida, AlvoLint, Path, _ContextoRodada], _ResultadoDetector],
+] = {
+    "codigo": _adaptar_codigo,
     "prosa": _adaptar_prosa,
+    "card": _adaptar_card,
+    "organizacao": _adaptar_organizacao,
+    "acervo": _adaptar_acervo,
     "esteira": _adaptar_esteira,
     "diagrama": _adaptar_diagrama,
-    "codigo": _adaptar_codigo,
-    "commit": _adaptar_commit,
+    "front": _adaptar_front,
     "regua-de-front": _adaptar_regua_front,
+    "fossil": _adaptar_fossil,
+    "repo": _adaptar_repo,
+    "superficie": _adaptar_superficie,
+    "arranque": _adaptar_arranque,
+    "commit": _adaptar_commit,
+    "vocabulario": _adaptar_vocabulario,
+    "alcance": _adaptar_alcance,
+    "chapeu": _adaptar_chapeu,
+    "testes": _adaptar_testes,
 }
 
 
@@ -1769,16 +1672,13 @@ def _executar_detector_real(
     """Aciona o detector real da classe do lint sem saída lateral nem verde falso."""
     raiz = alvo.raiz or Path(".")
     try:
-        adaptador_ctx = _ADAPTADORES_CTX.get(regua.classe)
-        if adaptador_ctx is not None:
-            return adaptador_ctx(regua, alvo, raiz, ctx)
-        adaptador = _ADAPTADORES.get(regua.classe)
+        adaptador = REGISTRO_ADAPTADORES.get(regua.classe)
         if adaptador is None:
             raise ErroServicoLint(5, "sem-detector", f"classe de detector desconhecida: {regua.classe}")
-        return adaptador(regua, alvo, raiz)
+        return adaptador(regua, alvo, raiz, ctx)
     except ErroServicoLint:
         raise
-    except FonteIndisponivel as exc:
+    except (FonteIndisponivel, ErroLeituraLista) as exc:
         raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
     except ValueError as exc:
         raise _traduzir_erro_detector(exc, regua.slug) from exc
@@ -1823,7 +1723,10 @@ def _resolver_reguas(
             classe = slug
         lista = _obter_lista_injetada(listas_reguas, regua, slug)
         if lista is None and carregar_listas:
-            lista = _carregar_lista_regua(slug, classe)
+            try:
+                lista = _carregar_lista_regua(slug, classe)
+            except ErroLeituraLista as exc:
+                raise ErroServicoLint(3, "dependencia-sem-resposta", str(exc)) from exc
         catraca = lista.get("catraca") if isinstance(lista, Mapping) else None
         resolvidas.append(
             _ReguaResolvida(
@@ -1847,7 +1750,7 @@ def _fechar_constatacao(
 ) -> tuple[str, str, MarcaCatraca | None]:
     if any(a.severidade == "bloqueante" for a in apontamentos):
         if not bloqueante_fora_catraca and catracas_bloqueantes:
-            todas_vigentes = all(hoje < date.fromisoformat(df) for _, df in catracas_bloqueantes)
+            todas_vigentes = all(hoje <= date.fromisoformat(df) for _, df in catracas_bloqueantes)
             if todas_vigentes:
                 itens_marca = tuple(dict.fromkeys(it for it, _ in catracas_bloqueantes))
                 data_fim = min(df for _, df in catracas_bloqueantes)
@@ -2134,9 +2037,6 @@ def julgar(  # noqa: PLR0913 -- parâmetros opcionais de injeção com padrão p
     )
 
     vereditos: list[VereditoLint] = []
-    front_isolada = (
-        ctx.usa_detector_real and len(ctx.resolvidas) == 1 and ctx.resolvidas[0].classe == "front"
-    )
     for alvo in alvos:
         if time.monotonic() >= ctx.fim:
             raise ErroServicoLint(
@@ -2145,8 +2045,5 @@ def julgar(  # noqa: PLR0913 -- parâmetros opcionais de injeção com padrão p
                 f"prazo esgotado ao julgar o alvo '{alvo.chave}' no serviço de lint",
                 vereditos_parciais=vereditos,
             )
-        if front_isolada:
-            vereditos.extend(_julgar_alvo_front(alvo, ctx.resolvidas[0], ctx))
-        else:
-            vereditos.append(_julgar_alvo(alvo, ctx, vereditos))
+        vereditos.append(_julgar_alvo(alvo, ctx, vereditos))
     return vereditos

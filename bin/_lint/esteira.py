@@ -13,18 +13,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
+from .lista import ler_clausula_catraca
 from .resultado import Apontamento
 
 _RE_PREDICADO = re.compile(r"\bpredicado\s+([A-Z][A-Z0-9_]+)\b")
-_RE_SECAO_CATRACA = re.compile(
-    r"^##\s+Cl[aá]usula\s+da\s+catraca\s*$",
-    re.IGNORECASE | re.MULTILINE,
-)
-_RE_PROXIMA_SECAO = re.compile(r"^##\s+", re.MULTILINE)
-_RE_ITEM_ID = re.compile(r"\b([A-Z]{2,}\d+)\b")
-_RE_DATA_ISO = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-_RE_ESCOPO = re.compile(r"^\s*-\s*\*\*Escopo:\*\*\s*(.+)$", re.IGNORECASE)
-_RE_MARCA = re.compile(r"^\s*-\s*\*\*Marca\s+no\s+veredito[^:]*:\*\*\s*(.+)$", re.IGNORECASE)
 
 # Predicados cujo resultado depende de estado externo mutável (não da árvore git).
 _PREDICADOS_NAO_REUTILIZAVEIS: Mapping[str, str] = {
@@ -186,55 +178,17 @@ class _AcumuladorJulgamento:
             self.inconclusivo_fora_catraca = True
 
 
-def _extrair_secao_catraca(corpo: str) -> str | None:
-    match = _RE_SECAO_CATRACA.search(corpo)
-    if not match:
-        return None
-    resto = corpo[match.end() :]
-    proxima = _RE_PROXIMA_SECAO.search(resto)
-    return resto[: proxima.start()] if proxima else resto
-
-
-def _extrair_ids_escopo(texto_escopo: str) -> frozenset[str]:
-    """Lê os IDs cobertos pela catraca na primeira frase de Escopo (evitando frases de exclusão)."""
-    primeira_frase = re.split(r"\.(?:\s|$)", texto_escopo, maxsplit=1)[0]
-    ids = _RE_ITEM_ID.findall(primeira_frase)
-    return frozenset(ids)
-
-
-def _extrair_data_marca(texto_marca: str) -> date | None:
-    match = _RE_DATA_ISO.search(texto_marca)
-    if not match:
-        return None
-    try:
-        return date.fromisoformat(match.group(1))
-    except ValueError as exc:
-        raise ErroCatraca(f"data ISO inválida na cláusula da catraca: {match.group(1)}") from exc
-
-
 def ler_catraca(corpo: str) -> Catraca:
-    """Extrai os itens cobertos e a data de fim da seção `Cláusula da catraca` do gabarito."""
-    secao = _extrair_secao_catraca(corpo)
-    if secao is None:
+    """Extrai os itens cobertos e a data de fim da seção `Cláusula da catraca` via `lista.ler_clausula_catraca`."""
+    info = ler_clausula_catraca(corpo)
+    if info is None:
         return Catraca(itens=frozenset(), data_fim=None)
-
-    itens: frozenset[str] = frozenset()
-    data_fim: date | None = None
-
-    for linha in secao.splitlines():
-        m_escopo = _RE_ESCOPO.match(linha)
-        if m_escopo:
-            itens = _extrair_ids_escopo(m_escopo.group(1))
-            continue
-        m_marca = _RE_MARCA.match(linha)
-        if m_marca:
-            data_fim = _extrair_data_marca(m_marca.group(1))
-
-    if not itens:
-        raise ErroCatraca("seção Cláusula da catraca sem IDs de item na linha Escopo")
-    if data_fim is None:
-        raise ErroCatraca("seção Cláusula da catraca sem data ISO (AAAA-MM-DD) na linha Marca no veredito")
-    return Catraca(itens=itens, data_fim=data_fim)
+    if not info.get("valida"):
+        raise ErroCatraca(str(info.get("motivo_erro") or "cláusula da catraca inválida"))
+    return Catraca(
+        itens=frozenset(info["itens"]),
+        data_fim=date.fromisoformat(str(info["data_fim"])),
+    )
 
 
 def _apontamento_do_achado(

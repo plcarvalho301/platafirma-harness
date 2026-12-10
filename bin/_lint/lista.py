@@ -1,12 +1,8 @@
-"""lista — resolucao de lista de verificacao via acervo da casa.
+"""lista — resolução de gabaritos da Olaria sem subprocesso legado e leitura única de catraca.
 
-A casa serve listas de verificação em markdown:
-primeira linha de situacao («<forca> · <vigencia> — <especie> <chave> · <titulo>»),
-depois o corpo do documento. A lista se le desse formato, que e o de todo o acervo:
-cabecalho de metadado (`Rev:`, `Dono:`...) e os criterios em tabela markdown.
-
-Nada aqui e especifico de uma lista: as colunas se reconhecem pelo nome no cabecalho
-da tabela. Classe que precisa de coluna nova acrescenta o nome em COLUNAS.
+Lê fichas de gabarito via leitor único (`cliente_io.retrato.Retrato`), preservando o gancho
+explícito `PF_LINT_ACERVO` apenas para fixtures de teste. Compartilha a leitura da seção
+`## Cláusula da catraca` com `esteira.py`.
 """
 from __future__ import annotations
 
@@ -14,14 +10,21 @@ import json
 import os
 import re
 import subprocess
+import sys
+from collections.abc import Collection, Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+_LIB_DIR = str(Path(__file__).resolve().parents[2] / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
 ESPECIE = "lista-de-verificacao"
 ESPECIES_PADRAO = ("gabarito", "lista-de-verificacao")
+_TIMEOUT_FIXTURE_S = 30
 
-# nome da coluna no cabecalho da tabela (normalizado) -> campo do item
+# nome da coluna no cabeçalho da tabela (normalizado) -> campo do item
 COLUNAS = {
     "#": "id",
     "id": "id",
@@ -39,13 +42,27 @@ COLUNAS = {
     "cura": "cura",
 }
 
-_ACENTOS = str.maketrans("áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ", "aaaaeeiooouc" "AAAAEEIOOOUC")
+_ACENTOS = str.maketrans("áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ", "aaaaeeioooucAAAAEEIOOOUC")
+_RE_SECAO_CATRACA = re.compile(
+    r"^##\s+Cl[aá]usula\s+da\s+catraca\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_RE_PROXIMA_SECAO = re.compile(r"^##\s+", re.MULTILINE)
+_RE_ITEM_ID = re.compile(r"\b([A-Z]{2,}\d+)\b")
+_RE_DATA_ISO = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+_RE_ESCOPO = re.compile(r"^\s*-\s*\*\*Escopo:\*\*\s*(.+)$", re.IGNORECASE)
+_RE_MARCA = re.compile(r"^\s*-\s*\*\*Marca\s+no\s+veredito[^:]*:\*\*\s*(.+)$", re.IGNORECASE)
+_EXIT_FIXTURE_INDISPONIVEL = frozenset({3, 5})
 
 
 class ListaNaoEncontrada(Exception):
-    def __init__(self, chave: str, msg: str = ""):
+    def __init__(self, chave: str, msg: str = "") -> None:
         super().__init__(msg or f"lista de verificacao '{chave}' nao encontrada no acervo")
         self.chave = chave
+
+
+class ErroLeituraLista(Exception):
+    """Falha de transporte ou ficha ilegível ao ler um gabarito da casa."""
 
 
 def _norm(s: str) -> str:
@@ -58,7 +75,6 @@ def _celulas(linha: str) -> List[str]:
         corpo = corpo[1:]
     if corpo.endswith("|"):
         corpo = corpo[:-1]
-    # `\|` e barra escapada dentro da celula (regex de detector, por exemplo): nao corta
     return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", corpo)]
 
 
@@ -66,13 +82,86 @@ def _separador(linha: str) -> bool:
     return bool(re.fullmatch(r"\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?", linha.strip()))
 
 
-def parse_lista(texto: str) -> Dict[str, Any]:
-    """Le uma lista de verificacao no formato em que o acervo a serve.
+def ler_clausula_catraca(
+    texto: str,
+    ids_tabela: Collection[str] | None = None,
+) -> dict[str, Any] | None:
+    """Lê `## Cláusula da catraca` em formato estruturado (`Escopo:`/`Marca`) ou por crases.
 
-    Devolve {titulo, rev, metadados, situacao, itens}. `itens` traz um dict por linha
-    de toda tabela cujo cabecalho tenha `detector` ou `severidade`/`classe`, com os
-    campos de COLUNAS; celula vazia fica fora. Sem tabela reconhecida, itens = [].
+    Função única compartilhada por `lista.py` e `esteira.py`. Devolve `None` quando a seção
+    não existe no documento; quando existe, devolve `{presente, itens, data_fim, valida, motivo_erro}`.
     """
+    match = _RE_SECAO_CATRACA.search(texto)
+    if not match:
+        return None
+    resto = texto[match.end() :]
+    proxima = _RE_PROXIMA_SECAO.search(resto)
+    secao = resto[: proxima.start()] if proxima else resto
+
+    itens_escopo: list[str] = []
+    data_marca: str | None = None
+    data_invalida = ""
+    tem_escopo = False
+    tem_marca = False
+
+    for linha in secao.splitlines():
+        m_escopo = _RE_ESCOPO.match(linha)
+        if m_escopo:
+            tem_escopo = True
+            primeira_frase = re.split(r"\.(?:\s|$)", m_escopo.group(1), maxsplit=1)[0]
+            itens_escopo = list(dict.fromkeys(_RE_ITEM_ID.findall(primeira_frase)))
+            continue
+        m_marca = _RE_MARCA.match(linha)
+        if m_marca:
+            tem_marca = True
+            m_data = _RE_DATA_ISO.search(m_marca.group(1))
+            if m_data:
+                cand = m_data.group(1)
+                try:
+                    date.fromisoformat(cand)
+                    data_marca = cand
+                except ValueError:
+                    data_invalida = cand
+
+    if tem_escopo or tem_marca:
+        itens_finais = itens_escopo
+        data_fim = data_marca
+    else:
+        ids_validos = {str(x).strip() for x in (ids_tabela or ()) if str(x).strip()}
+        crases = re.findall(r"`([^`]+)`", secao)
+        if ids_validos:
+            itens_finais = list(dict.fromkeys(tok.strip() for tok in crases if tok.strip() in ids_validos))
+        else:
+            itens_finais = list(dict.fromkeys(tok.strip() for tok in crases if tok.strip()))
+        data_fim = None
+        m_data = _RE_DATA_ISO.search(secao)
+        if m_data:
+            cand = m_data.group(1)
+            try:
+                date.fromisoformat(cand)
+                data_fim = cand
+            except ValueError:
+                data_invalida = cand
+
+    motivo_erro = ""
+    if data_invalida:
+        motivo_erro = f"data ISO inválida na cláusula da catraca: {data_invalida}"
+    elif not itens_finais:
+        motivo_erro = "seção Cláusula da catraca sem IDs de item na linha Escopo"
+    elif data_fim is None:
+        motivo_erro = "seção Cláusula da catraca sem data ISO (AAAA-MM-DD) na linha Marca no veredito"
+
+    return {
+        "presente": True,
+        "itens": itens_finais,
+        "data_fim": data_fim,
+        "valida": bool(itens_finais and data_fim and not data_invalida),
+        "motivo_erro": motivo_erro,
+    }
+
+
+def parse_lista(texto: str) -> Dict[str, Any]:
+    """Lê um gabarito em markdown (tabular ou narrativo) preservando versão, itens e catraca."""
     linhas = texto.splitlines()
     situacao = ""
     if linhas and " — " in linhas[0] and not linhas[0].startswith("#"):
@@ -105,7 +194,7 @@ def parse_lista(texto: str) -> Dict[str, Any]:
             if "detector" in campos or "severidade" in campos:
                 j = i + 2
                 while j < len(linhas) and linhas[j].strip().startswith("|"):
-                    item = {}
+                    item: dict[str, str] = {}
                     for campo, valor in zip(campos, _celulas(linhas[j])):
                         if campo and valor:
                             item[campo] = valor
@@ -118,107 +207,120 @@ def parse_lista(texto: str) -> Dict[str, Any]:
                 continue
         i += 1
 
-    catraca = _parse_catraca(linhas, itens)
-
-    # corpo inteiro: classe que le dado fora de tabela (contraponto, lista de termos) le daqui
-    return {"titulo": titulo, "rev": rev, "metadados": metadados,
-            "situacao": situacao, "itens": itens, "catraca": catraca, "corpo": texto}
-
-
-def _parse_catraca(linhas: list[str], itens: list[dict[str, str]]) -> dict[str, Any] | None:
-    """Extrai a seção `## Cláusula da catraca`: itens entre crases presentes na tabela e data AAAA-MM-DD."""
-    inicio: int | None = None
-    for idx, ln in enumerate(linhas):
-        if ln.startswith("## ") and _norm(ln[3:]) == "clausula da catraca":
-            inicio = idx + 1
-            break
-    if inicio is None:
-        return None
-
-    bloco: list[str] = []
-    for ln in linhas[inicio:]:
-        if ln.startswith("## "):
-            break
-        bloco.append(ln)
-    secao = "\n".join(bloco)
-
     ids_tabela = {item["id"].strip() for item in itens if item.get("id")}
-    crases = re.findall(r"`([^`]+)`", secao)
-    itens_catraca = list(dict.fromkeys(tok.strip() for tok in crases if tok.strip() in ids_tabela))
-
-    data_fim: str | None = None
-    m_data = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", secao)
-    if m_data:
-        candidata = m_data.group(1)
-        try:
-            date.fromisoformat(candidata)
-            data_fim = candidata
-        except ValueError:
-            data_fim = None
+    catraca = ler_clausula_catraca(texto, ids_tabela=ids_tabela)
 
     return {
-        "presente": True,
-        "itens": itens_catraca,
-        "data_fim": data_fim,
-        "valida": bool(itens_catraca and data_fim),
+        "titulo": titulo,
+        "rev": rev,
+        "metadados": metadados,
+        "situacao": situacao,
+        "itens": itens,
+        "catraca": catraca,
+        "corpo": texto,
     }
 
 
-def _acervo_bin() -> str:
-    # PF_LINT_ACERVO: o acervo que o lint consulta. Os testes de contrato apontam um
-    # acervo de fixture aqui, para nao depender do que o acervo real serve hoje.
-    sob = os.environ.get("PF_LINT_ACERVO")
-    if sob:
-        return sob
-    harness_raiz = Path(__file__).resolve().parent.parent.parent
-    local = harness_raiz / "bin" / "acervo"
-    return str(local) if local.exists() else "acervo"
-
-
-def resolver_lista(chave: str, especies: tuple = ESPECIES_PADRAO) -> Optional[Dict[str, Any]]:
-    """Obtem a regua `chave` do acervo, ja lida, na primeira de `especies` que a serve.
-
-    Tenta primeiro `gabarito` (casa nova) e depois `lista-de-verificacao` (acervo).
-    """
-    for especie in especies:
-        lista = _resolver_na_especie(chave, especie)
-        if lista:
-            return lista
+def _extrair_versao_ficha(ficha: Mapping[str, Any], lista: Mapping[str, Any]) -> int | str | None:
+    if lista.get("rev") is not None:
+        return lista["rev"]
+    dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
+    for campo in ("versao", "rev"):
+        val = dados.get(campo) or ficha.get(campo)
+        if isinstance(val, int):
+            return val
+        if isinstance(val, str) and val.strip():
+            m = re.search(r"\d+", val)
+            return int(m.group()) if m else val.strip()
     return None
 
 
-def _resolver_na_especie(chave: str, especie: str) -> Optional[Dict[str, Any]]:
-    """Obtem a lista de verificacao `chave` do acervo, ja lida.
+def _resolver_via_retrato(chave: str, especies: tuple[str, ...]) -> Optional[Dict[str, Any]]:
+    from busca.catalogo_db import SQL_FICHA_INTEIRA, ficha_da_chave
+    from cliente_io.recusa import Recusa
+    from cliente_io.retrato import Retrato
 
-    Devolve o dict de parse_lista acrescido de `id` (= chave), ou None se a lista nao
-    esta servida, esta retirada, ou o acervo nao respondeu (o chamador sai 5).
-    """
-    if not chave:
-        return None
+    try:
+        with Retrato() as retrato:
+            for especie in especies:
+                chave_ficha = chave if ":" in chave else f"{especie}:{chave}"
+                f = ficha_da_chave(retrato, chave_ficha)
+                if f is None:
+                    continue
+                linhas = retrato.consultar(SQL_FICHA_INTEIRA, f.uuid)
+                if not linhas or not isinstance(linhas[0].get("ficha"), Mapping):
+                    raise ErroLeituraLista(f"ficha '{chave_ficha}' ilegível no fichário")
+                ficha = linhas[0]["ficha"]
+                dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
+                estado = str(dados.get("estado") or ficha.get("estado") or "").strip().lower()
+                if estado == "retirada":
+                    continue
+                corpo = str(
+                    dados.get("corpo")
+                    or dados.get("conteudo")
+                    or dados.get("texto")
+                    or ficha.get("corpo")
+                    or ""
+                )
+                if not corpo.strip():
+                    raise ErroLeituraLista(f"ficha '{chave_ficha}' sem corpo legível no fichário")
+                lista = parse_lista(corpo)
+                if "retirada" in lista["situacao"].split(" — ")[0]:
+                    continue
+                lista["id"] = chave
+                lista["rev"] = _extrair_versao_ficha(ficha, lista)
+                return lista
+    except ErroLeituraLista:
+        raise
+    except (Recusa, OSError) as exc:
+        raise ErroLeituraLista(f"transporte do fichário indisponível ao ler '{chave}': {exc}") from exc
+    return None
+
+
+def _resolver_via_fixture(chave: str, especie: str, cmd: str) -> Optional[Dict[str, Any]]:
     try:
         proc = subprocess.run(
-            [_acervo_bin(), "ler", "casa", especie, chave],
-            capture_output=True, text=True, timeout=30,
+            [cmd, "ler", "casa", especie, chave],
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT_FIXTURE_S,
+            check=False,
         )
-    except (subprocess.SubprocessError, OSError):
-        return None
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise ErroLeituraLista(f"fixture PF_LINT_ACERVO falhou ao ler '{chave}': {exc}") from exc
+    if proc.returncode in _EXIT_FIXTURE_INDISPONIVEL:
+        detalhe = proc.stderr.strip() or f"saída {proc.returncode}"
+        raise ErroLeituraLista(f"acervo indisponível ao consultar '{chave}': {detalhe}")
     saida = proc.stdout.strip()
     if proc.returncode != 0 or not saida:
         return None
 
-    # forma antiga (JSON), aceita enquanto houver quem a sirva
     if saida.startswith("{"):
         try:
             dado = json.loads(saida)
-            dado.setdefault("id", chave)
-            return dado
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as exc:
+            raise ErroLeituraLista(f"JSON inválido na régua '{chave}': {exc}") from exc
+        if not isinstance(dado, dict):
+            raise ErroLeituraLista(f"régua '{chave}' fora de objeto JSON")
+        dado.setdefault("id", chave)
+        return dado
 
     lista = parse_lista(saida)
     if "retirada" in lista["situacao"].split(" — ")[0]:
         return None
     lista["id"] = chave
-    if lista["rev"] is None:
-        lista["rev"] = 1
     return lista
+
+
+def resolver_lista(chave: str, especies: tuple[str, ...] = ESPECIES_PADRAO) -> Optional[Dict[str, Any]]:
+    """Obtém a régua `chave` da Olaria sem subprocesso legado (ou via `PF_LINT_ACERVO` em fixture)."""
+    if not chave:
+        return None
+    fixture = (os.environ.get("PF_LINT_ACERVO") or "").strip()
+    if fixture:
+        for especie in especies:
+            lista = _resolver_via_fixture(chave, especie, fixture)
+            if lista is not None:
+                return lista
+        return None
+    return _resolver_via_retrato(chave, especies)

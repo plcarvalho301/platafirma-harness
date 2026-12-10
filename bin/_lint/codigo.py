@@ -32,16 +32,8 @@ import sys
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from itertools import zip_longest
 from pathlib import Path
 
-from .leitura import (
-    LEITURA_DO_REPOSITORIO,
-    LEITURAS,
-    ModeloIndisponivel,
-    Pergunta,
-    perguntar,
-)
 from .lista import resolver_lista
 from .predicados import DO_REPOSITORIO, PREDICADOS, Contexto, e_teste
 from .predicados_stack import DO_REPOSITORIO_STACK, PREDICADOS_STACK
@@ -371,53 +363,13 @@ def _teto_perguntas() -> int:
         return TETO_PERGUNTAS
 
 
-def _perguntas(ctx: Contexto, regua: Regua, avisos: list[str]) -> list[tuple[str, dict, Pergunta]]:
-    desconhecidas = sorted(set(regua.leituras) - set(LEITURAS))
-    if desconhecidas:
-        avisos.append(f"leituras que a lista nomeia e o lint nao tem, fora da medida: {', '.join(desconhecidas)}")
-    por_criterio: list[list[tuple[str, dict, Pergunta]]] = []
-    for nome, item in regua.leituras.items():
-        if nome not in LEITURAS:
-            continue
-        try:
-            por_criterio.append([(nome, item, p) for p in LEITURAS[nome](ctx)])
-        except Exception as e:  # noqa: BLE001 — borda: um gerador quebrado nao derruba os outros; vai em aviso
-            avisos.append(f"leitura {nome} falhou ao juntar a evidência: {type(e).__name__}: {e}")
-    # intercaladas: com teto, cada criterio tem a sua parte, nenhum fica de fora
-    return [p for volta in zip_longest(*por_criterio) for p in volta if p is not None]
-
-
-def _leituras(ctx: Contexto, regua: Regua, avisos: list[str], *, ligada: bool) -> list[Apontamento]:
-    """Pergunta ao modelo local o que os geradores juntaram. Desligada, so conta o que ficou de fora."""
+def _leituras(_ctx: Contexto, regua: Regua, avisos: list[str], *, ligada: bool) -> list[Apontamento]:
+    """Critérios de leitura em `codigo` ficam listados fora da medição determinística."""
     if not regua.leituras:
         return []
     if not ligada:
-        avisos.append(f"{len(regua.leituras)} critérios de leitura não rodados: use --leitura (o modelo local "
-                      "julga a evidência; a stack inteira leva minutos, rode por sessao longjob)")
-        return []
-    perguntas = _perguntas(ctx, regua, avisos)
-    teto = _teto_perguntas()
-    if len(perguntas) > teto:
-        avisos.append(f"leitura: {len(perguntas)} perguntas, {len(perguntas) - teto} passaram do teto e não "
-                      "foram julgadas (PF_LINT_LEITURA_MAX)")
-    achados: list[Apontamento] = []
-    sem_veredito = 0
-    for nome, item, p in perguntas[:teto]:
-        try:
-            j = perguntar(p)
-        except ModeloIndisponivel as e:
-            avisos.append(f"leitura parou: o modelo não respondeu ({e}); {len(perguntas)} perguntas não julgadas")
-            return achados
-        if j is None:
-            sem_veredito += 1
-            continue
-        if j.fere:
-            linhas = [p.linhas_itens[i - 1] for i in j.itens if 0 < i <= len(p.linhas_itens)] or [p.linha]
-            achados += [_apontar(p.arquivo, ln, item, nome, f"{j.porque} — leitura do modelo, confirme")
-                        for ln in linhas]
-    if sem_veredito:
-        avisos.append(f"leitura: {sem_veredito} respostas do modelo não se leram e ficaram sem veredito")
-    return achados
+        avisos.append(f"{len(regua.leituras)} critérios de leitura não rodados na checagem determinística")
+    return []
 
 
 # ------------------------------------------------------------------ stack (lint detectar)
@@ -460,7 +412,7 @@ def _contexto(raiz: Path, alvo: str | None, regua: Regua, *, leitura: bool,
     """Escopo do alvo e, quando algum detector cruza a stack, o repositorio inteiro e os de --com."""
     escopo = _por_lingua(_listar(raiz, alvo))
     cruza = (set(regua.predicados) & LEEM_O_REPOSITORIO
-             or (leitura and set(regua.leituras) & LEITURA_DO_REPOSITORIO) or extras)
+             or extras)
     py_repo = _por_lingua(_listar(raiz, None))["python"] if alvo and cruza else list(escopo["python"])
     for outra in extras:
         py_repo += _por_lingua(_listar(outra, None))["python"]

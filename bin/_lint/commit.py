@@ -16,6 +16,11 @@ BASE_RASTREADOR = os.environ.get("PF_RASTREADOR_BASE", "http://127.0.0.1:8120")
 TIMEOUT_RASTREADOR = 3.0
 
 
+def base_rastreador() -> str:
+    """Lê `PF_RASTREADOR_BASE` no momento da chamada (evitando captura fixa no import)."""
+    return (os.environ.get("PF_RASTREADOR_BASE") or BASE_RASTREADOR).rstrip("/")
+
+
 def declaracao_de_commit(raiz: Path | str) -> Optional[dict]:
     """`.conferir-commit` na raiz do repo: opt-in do gate, e onde o rastreador responde.
     None quando o arquivo nao existe: nao e erro, e "este repo nao pediu gate".
@@ -24,7 +29,7 @@ def declaracao_de_commit(raiz: Path | str) -> Optional[dict]:
     caminho = Path(raiz) / DECLARACAO_DE_COMMIT
     if not caminho.is_file():
         return None
-    config = {"base": BASE_RASTREADOR, "timeout": TIMEOUT_RASTREADOR}
+    config = {"base": base_rastreador(), "timeout": TIMEOUT_RASTREADOR}
     try:
         for linha in caminho.read_text(encoding="utf-8").splitlines():
             linha = linha.split("#", 1)[0].strip()
@@ -67,8 +72,10 @@ def verificar_commit(
     raiz: Path | str,
     alvo: str = "-",
     texto_mensagem: Optional[str] = None,
+    *,
+    timeout_s: Optional[float] = None,
 ) -> list[Apontamento]:
-    """Verifica se mensagem de commit cita IDs validos e abertos no rastreador."""
+    """Verifica se mensagem de commit cita IDs válidos e abertos no rastreador (fail closed)."""
     raiz = Path(raiz)
     if texto_mensagem is not None:
         mensagem = texto_mensagem
@@ -89,15 +96,15 @@ def verificar_commit(
                 )
             ]
 
-    # Se repo tiver declaracao de commit, usa config
     decl = declaracao_de_commit(raiz)
-    base = decl["base"] if decl else BASE_RASTREADOR
-    timeout = decl["timeout"] if decl else TIMEOUT_RASTREADOR
+    base = decl["base"] if decl else base_rastreador()
+    timeout = float(decl["timeout"]) if decl else TIMEOUT_RASTREADOR
+    if timeout_s is not None:
+        timeout = max(0.5, min(timeout, float(timeout_s)))
 
     veredito, erro = pergunta_ao_rastreador(base, mensagem, timeout)
     if veredito is None:
-        # Rastreador fora do ar: fail-open com aviso
-        return []
+        raise ValueError(3, f"rastreador indisponível em {base}: {erro}")
 
     apontamentos: list[Apontamento] = []
     recusas = veredito.get("recusas") or []
