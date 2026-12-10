@@ -7,10 +7,10 @@
 # use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta (ler) e encerrar o expediente na despedida do dono (descansar)
 # atos: abrir (escrita, sessao), ler (leitura, sessao), descansar (escrita, sessao)
 # folhas: abrir -> expediente/sessao · ler -> expediente/sessao · descansar -> expediente/encerramento
-# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara bin/descansar _coletar
+# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso
 # consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura), descanso
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
-# depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador, bin/descansar
+# depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador
 """Verbo `expediente`: ciclo de sessão da cadeira na casa nova (#4622, #4637).
 
 Expõe três atos na borda de linha de comando:
@@ -25,9 +25,7 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess
 import sys
-import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -58,7 +56,7 @@ from cliente_io.nomes_casa import (  # noqa: E402
 )
 from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
 from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
-from descanso import eventos  # noqa: E402
+from descanso import coletas  # noqa: E402
 from descanso.memoria import Fora as MemoriaFora
 from descanso.memoria import TipoIncompativel, memoria_do_ambiente
 from tokenizador import medir_tokens
@@ -77,10 +75,6 @@ class _ErroParseExpediente(Exception):
 class _ParserExpediente(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         raise _ErroParseExpediente(message)
-
-
-def _bin_dir() -> Path:
-    return Path(os.environ.get("PF_BIN") or (_REPO_REAL / "bin"))
 
 
 def _casa_dir() -> Path:
@@ -569,32 +563,11 @@ def _despachar_coleta_assincrona(
     cadeira: str,
     observacoes: Sequence[Any],
 ) -> bool:
-    descansar_bin = _bin_dir() / "descansar"
-    if not descansar_bin.is_file():
-        descansar_bin = _REPO_REAL / "bin" / "descansar"
-    if not descansar_bin.is_file():
-        return False
-
-    ctx = {
-        "sessao_id": sessao_id,
-        "cadeira": cadeira or None,
-        "sujeito": eventos.sujeito_do_ambiente(cadeira),
-        "observacoes": list(observacoes),
-    }
-    fd, caminho = tempfile.mkstemp(prefix="descanso-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as arq:
-        json.dump(ctx, arq, ensure_ascii=False)
-    filho = subprocess.Popen(
-        [sys.executable, str(descansar_bin.resolve()), "_coletar", caminho],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-        close_fds=True,
+    coletas.despachar_assincrono(
+        sessao_id=sessao_id,
+        cadeira=cadeira,
+        observacoes=observacoes,
     )
-    pidfile = (os.environ.get("PF_DESCANSO_PIDFILE") or "").strip()
-    if pidfile:
-        Path(pidfile).write_text(str(filho.pid), encoding="utf-8")
     return True
 
 

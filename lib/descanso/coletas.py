@@ -23,7 +23,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -353,3 +355,50 @@ def rodar(ctx: dict[str, Any], coletas: dict[str, Any] | None = None) -> dict[st
 def ler_contexto(caminho: str | Path) -> dict[str, Any]:
     """Lê o contexto JSON gravado pelo processo pai para o filho destacado `_coletar`."""
     return json.loads(Path(caminho).read_text(encoding="utf-8"))
+
+
+def coletar_arquivo(caminho: str | Path) -> dict[str, Any]:
+    """Lê o contexto JSON gravado pelo pai, remove o temporário e roda as coletas."""
+    alvo = Path(caminho)
+    try:
+        ctx = ler_contexto(alvo)
+    finally:
+        alvo.unlink(missing_ok=True)
+    return rodar(ctx)
+
+
+def despachar_assincrono(
+    *,
+    sessao_id: str,
+    cadeira: str = "",
+    observacoes: Sequence[Any] = (),
+    sujeito: str | None = None,
+) -> int:
+    """Grava o contexto em temporário e dispara `python -m descanso _coletar` destacado."""
+    ctx = {
+        "sessao_id": sessao_id,
+        "cadeira": cadeira or None,
+        "sujeito": sujeito if sujeito is not None else eventos.sujeito_do_ambiente(cadeira),
+        "observacoes": list(observacoes),
+    }
+    fd, caminho = tempfile.mkstemp(prefix="descanso-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as arq:
+        json.dump(ctx, arq, ensure_ascii=False)
+    env = dict(os.environ)
+    pp_atual = env.get("PYTHONPATH", "")
+    lib_str = str(_LIB)
+    if lib_str not in pp_atual.split(os.pathsep):
+        env["PYTHONPATH"] = f"{lib_str}{os.pathsep}{pp_atual}" if pp_atual else lib_str
+    filho = subprocess.Popen(
+        [sys.executable, "-m", "descanso", "_coletar", caminho],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        start_new_session=True,
+        close_fds=True,
+    )
+    pidfile = (os.environ.get("PF_DESCANSO_PIDFILE") or "").strip()
+    if pidfile:
+        Path(pidfile).write_text(str(filho.pid), encoding="utf-8")
+    return filho.pid
