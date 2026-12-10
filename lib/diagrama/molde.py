@@ -241,7 +241,7 @@ def _eh_token(no: Any) -> bool:
     return isinstance(no, dict) and "$type" in no and "$value" in no
 
 
-def _formatar_numero(valor: int | float) -> str:
+def _formatar_numero(valor: float) -> str:
     if isinstance(valor, bool):
         raise ErroMolde(_SAIDA_ERRO, f"valor numérico inválido em token: {valor!r}")
     if isinstance(valor, int):

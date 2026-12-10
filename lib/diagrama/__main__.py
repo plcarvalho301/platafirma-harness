@@ -1,6 +1,8 @@
 """Ponto de entrada da peça diagrama."""
+from __future__ import annotations
+
+import importlib
 import sys
-from diagrama.lint import main as lint_main
 
 USO = """uso:
   diagrama lint <plano>
@@ -23,40 +25,34 @@ Atos da peça diagrama:
   atualizar-molde   regenera o bloco :root de skills/diagrama/modelo.html a partir de pf-ui.tokens.json
 """
 
+_ATOS: dict[str, tuple[str, str]] = {
+    "lint": ("diagrama.lint", "main"),
+    "renderizar": ("diagrama.renderizar", "main"),
+    "checar": ("diagrama.checagem", "main"),
+    "conferir-plano": ("diagrama.juizes", "main_plano"),
+    "conferir-figura": ("diagrama.juizes", "main_figura"),
+    "embutir": ("diagrama.receita", "main_embutir"),
+    "receita": ("diagrama.receita", "main_receita"),
+    "atualizar-molde": ("diagrama.molde", "main"),
+}
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Despacha o ato pedido para o módulo correspondente da peça diagrama."""
     if argv is None:
         argv = sys.argv[1:]
     if not argv or argv[0] in ("-h", "--help", "ajuda"):
         print(USO)
         return 0
     ato = argv[0]
-    resto = argv[1:]
-    if ato == "lint":
-        return lint_main(resto)
-    elif ato == "renderizar":
-        from diagrama.renderizar import main as renderizar_main
-        return renderizar_main(resto)
-    elif ato == "checar":
-        from diagrama.checagem import main as checagem_main
-        return checagem_main(resto)
-    elif ato == "conferir-plano":
-        from diagrama.juizes import main_plano
-        return main_plano(resto)
-    elif ato == "conferir-figura":
-        from diagrama.juizes import main_figura
-        return main_figura(resto)
-    elif ato == "embutir":
-        from diagrama.receita import main_embutir
-        return main_embutir(resto)
-    elif ato == "receita":
-        from diagrama.receita import main_receita
-        return main_receita(resto)
-    elif ato == "atualizar-molde":
-        from diagrama.molde import main as molde_main
-        return molde_main(resto)
-    else:
+    destino = _ATOS.get(ato)
+    if destino is None:
         print(f"diagrama: ato desconhecido '{ato}'\n\n{USO}", file=sys.stderr)
         return 2
+    modulo = importlib.import_module(destino[0])
+    executor = getattr(modulo, destino[1])
+    return int(executor(argv[1:]))
+
 
 if __name__ == "__main__":
     sys.exit(main())
