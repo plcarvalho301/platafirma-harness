@@ -1,19 +1,19 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# fila — lê e envia mensagens entre cadeiras e grava eventos de mensagem em componente:eventos
+# fila — lê e envia mensagens entre cadeiras, opera baldes declarados e grava eventos de mensagem em componente:eventos
 # capacidade: mensageria
 # dono: dados
 # componente: verbo-fila
-# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; ler, listar, criar, trocar e apagar lousa e rascunhos da cadeira; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas) ou encerrar a sessão (use expediente descansar)
+# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; ler, listar, criar, trocar e apagar lousa da cadeira; listar, ler, enviar, trocar e tratar balde declarado; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas) ou encerrar a sessão (use expediente descansar)
 # atos: status (leitura, mensagem) · ler (leitura, mensagem) · listar (leitura, trabalho) · tratar (escrita, mensagem) · enviar (escrita, mensagem) · criar (escrita, trabalho) · trocar (escrita, trabalho) · apagar (escrita, trabalho) · tipos (leitura, mensagem) · contestar (escrita, mensagem)
 # forma: status,tipos,listar=lista · ler=texto · tratar=lista · enviar,criar,trocar,apagar,contestar=objeto
 # rotulo: contestar=Contestar o indicador
 # volta: contestar=nao
 # cauda: nao
 # classe: B
-# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api POST /eventos/mensagem, ntfy POST /, ntfy GET /<topico>/json
+# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api GET /schemas/baldes*, eventos-api GET/POST /eventos/baldes/*, eventos-api POST /eventos/mensagem, ntfy POST /, ntfy GET /<topico>/json
 # ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · FILA_NOTIFICACAO_URL[=http://127.0.0.1:8112] · FILA_NOTIFICACAO_PUBLICA_URL[=https://fila.platafirma.org] · FILA_NOTIFICACAO_TOKEN (ou o segredo FILA_NOTIFICACAO_SEGREDO[=ntfy/NTFY_FILA_TOKEN] no armario de chaves) · FILA_BOTAO_TOKEN (ou o segredo FILA_BOTAO_SEGREDO[=ntfy/NTFY_BOTAO_TOKEN] no armario de chaves) · FILA_SELO_CHAVE (ou o segredo FILA_SELO_SEGREDO[=ntfy/NTFY_SELO_CHAVE] no armario de chaves) · FILA_SELO_PRAZO_S[=604800] · FILA_NOTIFICACAO_TIMEOUT_S[=2.5]
 # depende: modulo redis no venv; arvore abertura/<cadeira>/persona.md (fonte de destinatario); rede ao loopback da malha
-# escreve: enviar=malha,eventos.negocio — XADD na caixa do destinatario ou POST /eventos/mensagem (componente:eventos); entrega no grupo (ler quente: move o ponteiro; informativa leva XACK+XDEL, acionavel fica pendurada); XACK+XDEL (tratar); nada em status/tipos/ler frio/--penduradas
+# escreve: enviar=malha,eventos.negocio · trocar=lousa,eventos.negocio · tratar=malha,eventos.negocio — XADD na caixa do destinatario, POST /eventos/mensagem ou POST /eventos/baldes/<slug> (componente:eventos); entrega no grupo (ler quente: move o ponteiro; informativa leva XACK+XDEL, acionavel fica pendurada); XACK+XDEL (tratar); nada em status/tipos/ler frio/--penduradas
 # substitui: redis-cli XADD/XREADGROUP/XRANGE na caixa; o "cola a mensagem aqui" que a conduta do dono proibe
 # conforme: parcial (spec_fila §6)
 #
@@ -2184,7 +2184,8 @@ ATOS_FILA = (
     "contestar",
 )
 _FORMAS_EXCLUSIVAS_LOUSA = frozenset({"listar", "criar", "trocar", "apagar"})
-_CLASSES_LOUSA = frozenset({"lousa", "rascunho"})
+_CLASSES_LOUSA = frozenset({"lousa"})
+_FORMAS_BALDE = frozenset({"listar", "ler", "enviar", "trocar", "tratar"})
 
 
 def _carregar_modulo_lousa():
@@ -2194,6 +2195,15 @@ def _carregar_modulo_lousa():
     import lousa as modulo_lousa
 
     return modulo_lousa
+
+
+def _carregar_modulo_baldes():
+    pasta_fila = os.path.dirname(os.path.realpath(__file__))
+    if pasta_fila not in sys.path:
+        sys.path.insert(0, pasta_fila)
+    import baldes as modulo_baldes
+
+    return modulo_baldes
 
 
 def _recusar_variante_escrita_lousa(onde: str, recebido: str, proximo: str) -> int:
@@ -2237,54 +2247,9 @@ def _separar_ato_e_prefixo(argv: list[str]) -> tuple[str | None, list[str], list
     return None, [], prefixo, primeira_flag_desconhecida
 
 
-def _despachar_variante_rascunho(resto: list[str], prefixo: list[str]) -> int:
-    from ajuda.servir import DetalheRecusaUso, recusar_uso
-
-    if not resto:
-        return recusar_uso(
-            "fila",
-            "ler",
-            DetalheRecusaUso(
-                codigo="forma-invalida",
-                onde="fila rascunho",
-                recebido="(ausente)",
-                regra="rascunho é classe em fila, não ato: use ler, listar, criar, trocar ou apagar rascunho",
-                cura="Informe o ato canônico antes de rascunho (ex.: `fila ler rascunho <trabalho> <nome>`).",
-                proximo="fila ler rascunho --help",
-            ),
-        )
-    subato, subresto = resto[0], resto[1:]
-    if subato == "ler":
-        sys.stderr.write("aviso: 'fila rascunho ler' é variante de leitura; prefira 'fila ler rascunho'\n")
-        return _carregar_modulo_lousa().executar_forma_lousa("ler", ["rascunho", *prefixo, *subresto])
-    if subato == "listar":
-        sys.stderr.write("aviso: 'fila rascunho listar' é variante de leitura; prefira 'fila listar rascunho'\n")
-        return _carregar_modulo_lousa().executar_forma_lousa("listar", ["rascunho", *prefixo, *subresto])
-    if subato == "escrever":
-        tem_versao = any(tok == "--versao" or tok.startswith("--versao=") for tok in subresto)
-        prox = "fila trocar rascunho <trabalho> <nome> --versao <v>" if tem_versao else "fila criar rascunho <trabalho> <nome>"
-        return _recusar_variante_escrita_lousa("fila rascunho escrever", "rascunho escrever", prox)
-    if subato == "apagar":
-        return _recusar_variante_escrita_lousa(
-            "fila rascunho apagar",
-            "rascunho apagar",
-            "fila apagar rascunho <trabalho> <nome> --versao <v>",
-        )
-    return recusar_uso(
-        "fila",
-        "ler",
-        DetalheRecusaUso(
-            codigo="forma-invalida",
-            onde="fila rascunho",
-            recebido=subato,
-            regra="subato desconhecido para a variante rascunho",
-            cura="Use as formas canônicas: ler, listar, criar, trocar ou apagar rascunho.",
-            proximo="fila ler rascunho --help",
-        ),
-    )
-
-
 def _despachar_lousa_ou_variante(ato: str, resto: list[str], prefixo: list[str]) -> int | None:
+    if ato in _FORMAS_BALDE and resto and resto[0] == "balde":
+        return _carregar_modulo_baldes().executar_forma_balde(ato, [*prefixo, *resto[1:]])
     if ato in _FORMAS_EXCLUSIVAS_LOUSA:
         if resto and resto[0] in _CLASSES_LOUSA:
             args_alvo = [resto[0], *prefixo, *resto[1:]]
@@ -2293,11 +2258,11 @@ def _despachar_lousa_ou_variante(ato: str, resto: list[str], prefixo: list[str])
         return _carregar_modulo_lousa().executar_forma_lousa(ato, args_alvo)
     if ato == "ler" and resto and resto[0] in _CLASSES_LOUSA:
         return _carregar_modulo_lousa().executar_forma_lousa("ler", [resto[0], *prefixo, *resto[1:]])
+    if ato == "ler" and resto and resto[0] == "rascunho":
+        return _carregar_modulo_lousa().executar_forma_lousa("ler", ["rascunho", *prefixo, *resto[1:]])
     if ato == "ver":
         sys.stderr.write("aviso: 'fila ver' é variante de leitura; prefira 'fila ler lousa'\n")
         return _carregar_modulo_lousa().executar_forma_lousa("ler", ["lousa", *prefixo, *resto])
-    if ato == "rascunho":
-        return _despachar_variante_rascunho(resto, prefixo)
     if ato == "item":
         tem_corrigir = any(tok == "--corrigir" or tok.startswith("--corrigir=") for tok in resto)
         prox = "fila trocar lousa --help" if tem_corrigir else "fila criar lousa --help"

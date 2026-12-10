@@ -1,9 +1,9 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# fila — lê e envia mensagens entre cadeiras e grava eventos de mensagem em componente:eventos
+# fila — lê e envia mensagens entre cadeiras, opera baldes declarados e grava eventos de mensagem em componente:eventos
 # capacidade: mensageria
 # dono: dados
 # componente: verbo-fila
-# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; ler, listar, criar, trocar e apagar lousa e rascunhos da cadeira; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas) ou encerrar a sessão (use expediente descansar)
+# use para: SEMPRE que o dono disser «mensagem», «carta», «recado», «caixa», «fila» ou «o que chegou?», ou quando não houver pedido ou o pedido já estiver atendido; ler a caixa, tratar mensagem e contestar; enviar carta, handoff, resposta ou pauta a outra cadeira; ler, listar, criar, trocar e apagar lousa da cadeira; listar, ler, enviar (admitir), trocar (remedir) e tratar (encerrar) itens de baldes declarados; registrar evento de mensagem (afirmação, negativa, decisão, contestação ou recusa com etiquetas e apoios) em componente:eventos sem passar por caixa de cadeira; NÃO dispare para comentar em card (use tarefas) ou encerrar a sessão (use expediente descansar)
 # atos: status (leitura, mensagem) · ler (leitura, mensagem) · listar (leitura, trabalho) · tratar (escrita, mensagem) · enviar (escrita, mensagem) · criar (escrita, trabalho) · trocar (escrita, trabalho) · apagar (escrita, trabalho) · tipos (leitura, mensagem) · contestar (escrita, mensagem)
 # forma: status,tipos,listar=lista · ler=texto · tratar=lista · enviar,criar,trocar,apagar,contestar=objeto
 # rotulo: contestar=Contestar o indicador
@@ -13,7 +13,7 @@
 #  segue fora da face.)
 # cauda: nao
 # classe: B
-# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api POST /eventos/mensagem, ntfy POST /, ntfy GET /<topico>/json
+# consome: valkey@streams (protocolo redis — sem OpenAPI), eventos-api GET /schemas/baldes*, eventos-api POST/GET /eventos/baldes/*, eventos-api POST /eventos/mensagem, ntfy POST /, ntfy GET /<topico>/json
 # ambiente: FILA_REDIS_HOST[=127.0.0.1] · FILA_REDIS_PORT[=6379] · PF_CASA_RAIZ[=/opt/platafirma/current/casa] (personas em instancias/persona/*.md) · PF_CADEIRA (obrigatoria em enviar e em ler/status sem persona; porta) · PF_SESSAO (porta, so log) · EVENTOS_API_URL[=http://127.0.0.1:8111] · EVENTOS_NEGOCIO_TOKEN (ou $PLATAFIRMA_INSTANCIA/segredos/eventos/EVENTOS_NEGOCIO_TOKEN) · PLATAFIRMA_INSTANCIA[=/srv/platafirma/casa] · FILA_NOTIFICACAO_URL[=http://127.0.0.1:8112] · FILA_NOTIFICACAO_PUBLICA_URL[=https://fila.platafirma.org] · FILA_NOTIFICACAO_TOKEN (ou o segredo FILA_NOTIFICACAO_SEGREDO[=ntfy/NTFY_FILA_TOKEN] no armario de chaves) · FILA_BOTAO_TOKEN (ou o segredo FILA_BOTAO_SEGREDO[=ntfy/NTFY_BOTAO_TOKEN] no armario de chaves) · FILA_SELO_CHAVE (ou o segredo FILA_SELO_SEGREDO[=ntfy/NTFY_SELO_CHAVE] no armario de chaves) · FILA_SELO_PRAZO_S[=604800] · FILA_NOTIFICACAO_TIMEOUT_S[=2.5]
 # depende: modulo redis no venv; personas da casa nova (instancias/persona/*.md); rede ao loopback da malha
 # le: status=malha
@@ -29,10 +29,10 @@
 # escreve: status=nada
 # escreve: ler=malha
 # escreve: listar=nada
-# escreve: tratar=malha
+# escreve: tratar=malha,eventos.negocio
 # escreve: enviar=malha,eventos.negocio
 # escreve: criar=malha
-# escreve: trocar=malha
+# escreve: trocar=malha,eventos.negocio
 # escreve: apagar=malha
 # escreve: tipos=nada
 # escreve: contestar=malha
