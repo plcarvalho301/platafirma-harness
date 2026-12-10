@@ -130,7 +130,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == _N_ARGS_COLETAR and argv[0] == "_coletar":
         return ato_coletar(argv[1])
 
-    rc_ajuda = atender_ajuda_se_pedida("descansar", argv)
+    rc_ajuda = atender_ajuda_se_pedida("expediente", argv)
     if rc_ajuda is not None:
         return rc_ajuda
 
@@ -141,12 +141,12 @@ def main(argv: list[str]) -> int:
 
     primeiro = args[0]
     if primeiro.startswith("-"):
-        return recusar_flag("descansar", "encerrar", primeiro)
+        return recusar_flag("expediente", "descansar", primeiro)
 
     if primeiro == "publicar":
         return recusar_uso(
+            "expediente",
             "descansar",
-            "encerrar",
             DetalheRecusaUso(
                 codigo="ato-removido",
                 onde="descansar publicar",
@@ -160,11 +160,11 @@ def main(argv: list[str]) -> int:
     if primeiro == "encerrar":
         for tok in args[1:]:
             if tok.startswith("-"):
-                return recusar_flag("descansar", primeiro, tok)
+                return recusar_flag("expediente", "descansar", tok)
         if len(args) > 1:
             return recusar_uso(
+                "expediente",
                 "descansar",
-                primeiro,
                 DetalheRecusaUso(
                     recebido=" ".join(args[1:]),
                     regra=f"descansar {primeiro} não aceita argumentos posicionais",
@@ -172,7 +172,7 @@ def main(argv: list[str]) -> int:
             )
         return ato_encerrar(como_json=como_json)
 
-    return recusar_ato("descansar", primeiro)
+    return recusar_ato("expediente", primeiro)
 
 
 if __name__ == "__main__":

@@ -3746,7 +3746,7 @@ cmd_promover() {
 # ---- ato: reverter (removido) ----------------------------------------------------
 cmd_reverter() {
   printf 'release: erro: o ato reverter foi removido (política 0009) — a volta de uma mudança é reverter o commit na main e promover (ops promover <família> <sha>)\n' >&2
-  ajuda_recusar_uso release promover --codigo ato-reverter-removido --onde "release reverter" --recebido "reverter"
+  ajuda_recusar_uso "${VERBO_ATUAL:-ops}" promover --codigo ato-reverter-removido --onde "release reverter" --recebido "reverter"
 }
 
 cmd_telas() {
@@ -4369,8 +4369,8 @@ cmd_expurgar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --ver) ver=1; shift ;;
-      -*) ajuda_recusar_flag release expurgar "$1" ;;
-      *) ajuda_recusar_uso release expurgar --recebido "$1" ;;
+      -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" limpar "$1" ;;
+      *) ajuda_recusar_uso "${VERBO_ATUAL:-ops}" limpar --recebido "$1" ;;
     esac
   done
   expurgar_fosseis "$ver"

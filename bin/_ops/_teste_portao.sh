@@ -51,7 +51,7 @@ REG_FAMILIA=""; REG_LOCK=""; REG_SUBARVORE=""; REG_ESTEIRA=""; REG_STACK=""; REG
 CHAVE_PY=""; CHAVE_HASH=""; CHAVE_DEST=""
 
 uso() {
-  ajuda_atender_se_pedida teste --help
+  ajuda_atender_se_pedida "${VERBO_ATUAL:-ops}" --help
 }
 
 morre() { printf '%s: %s\n' "$VERBO" "$1" >&2; exit "${2:-3}"; }
@@ -1275,11 +1275,11 @@ ato_detectar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --chave) shift; [ $# -gt 0 ] || morre "--chave exige um valor" 2; chave="$1"; shift ;;
-      -*) ajuda_recusar_flag teste detectar "$1" ;;
+      -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" verificar "$1" ;;
       *) [ -z "$nome" ] && nome="$1" || morre "argumento extra: $1" 2; shift ;;
     esac
   done
-  [ -n "$nome" ] || [ -n "$chave" ] || ajuda_recusar_uso teste detectar
+  [ -n "$nome" ] || [ -n "$chave" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" verificar
   if [ -n "$chave" ]; then
     avisa_deprecado "--chave está deprecado; aponte o nome da stack ou repositório no primeiro argumento" "chave"
   fi
@@ -1325,7 +1325,7 @@ ato_inventario() {
     case "$1" in
       --all) modo_all=1; shift ;;
       --json) json_out=1; shift ;;
-      -*) ajuda_recusar_flag teste inventario "$1" ;;
+      -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" verificar "$1" ;;
       *) [ -z "$nome" ] && nome="$1" || morre "argumento extra: $1" 2; shift ;;
     esac
   done
@@ -1433,7 +1433,7 @@ ato_rodar() {
       --portao) portao=1; shift ;;
       --origin-main) origem_main=1; shift ;;
       --arvore) shift; [ $# -gt 0 ] || morre "--arvore exige um caminho" 2; arvore="$1"; shift ;;
-      -*) ajuda_recusar_flag teste rodar "$1" ;;
+      -*) ajuda_recusar_flag "${VERBO_ATUAL:-ops}" verificar "$1" ;;
       *)
         if [ -z "$nome" ]; then nome="$1"
         elif [ -z "$alvo" ]; then alvo="$1"
@@ -1443,7 +1443,7 @@ ato_rodar() {
     esac
   done
 
-  [ -n "$nome" ] || [ -n "$chave" ] || ajuda_recusar_uso teste rodar
+  [ -n "$nome" ] || [ -n "$chave" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" verificar
   if [ -n "$chave" ]; then
     avisa_deprecado "--chave está deprecado; aponte o nome da stack ou repositório no primeiro argumento" "chave"
   fi
@@ -1845,7 +1845,7 @@ ato_bench() {
     esac
   done
 
-  [ -n "$nome" ] && [ -n "$alvo" ] || ajuda_recusar_uso teste bench --regra "teste bench exige <nome> e <script>"
+  [ -n "$nome" ] && [ -n "$alvo" ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" verificar --regra "teste bench exige <nome> e <script>"
 
   local alvo_resolver="${nome%%@*}"
   resolver_registro "$alvo_resolver"
@@ -1871,7 +1871,7 @@ ato_bench() {
 }
 
 # Despacho de atos
-ajuda_atender_se_pedida teste "$@"
+ajuda_atender_se_pedida "${VERBO_ATUAL:-ops}" "$@"
 
 ato="$1"
 shift
@@ -1903,7 +1903,7 @@ case "$ato" in
       else printf 'suite VERMELHA: %s (bash) — exit %s\n' "$ato" "$rc"; fi
       exit "$rc"
     else
-      ajuda_recusar_ato teste "$ato"
+      ajuda_recusar_ato "${VERBO_ATUAL:-ops}" "$ato"
     fi
     ;;
 esac

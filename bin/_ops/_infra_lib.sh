@@ -2152,11 +2152,11 @@ cmd_units() {
       [ -x "$UNITS_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$UNITS_SCRIPT" >&2; exit 3; }
       exec "$UNITS_SCRIPT" "$@" ;;
     "")
-      ajuda_recusar_uso infra units --regra "units exige conferir ou aplicar" ;;
+      ajuda_recusar_uso "${VERBO_ATUAL:-ops}" units --regra "units exige conferir ou aplicar" ;;
     -*)
-      ajuda_recusar_flag infra units "$sub" ;;
+      ajuda_recusar_flag "${VERBO_ATUAL:-ops}" units "$sub" ;;
     *)
-      ajuda_recusar_uso infra units --recebido "$sub" --regra "units desconhecido: $sub — valores válidos: conferir, aplicar" ;;
+      ajuda_recusar_uso "${VERBO_ATUAL:-ops}" units --recebido "$sub" --regra "units desconhecido: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 
@@ -2171,11 +2171,11 @@ cmd_ambiente() {
       [ -x "$AMBIENTE_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$AMBIENTE_SCRIPT" >&2; exit 3; }
       exec "$AMBIENTE_SCRIPT" "$@" ;;
     "")
-      ajuda_recusar_uso infra ambiente --regra "ambiente exige conferir ou aplicar" ;;
+      ajuda_recusar_uso "${VERBO_ATUAL:-ops}" ambiente --regra "ambiente exige conferir ou aplicar" ;;
     -*)
-      ajuda_recusar_flag infra ambiente "$sub" ;;
+      ajuda_recusar_flag "${VERBO_ATUAL:-ops}" ambiente "$sub" ;;
     *)
-      ajuda_recusar_uso infra ambiente --recebido "$sub" --regra "ambiente desconhecido: $sub — valores válidos: conferir, aplicar" ;;
+      ajuda_recusar_uso "${VERBO_ATUAL:-ops}" ambiente --recebido "$sub" --regra "ambiente desconhecido: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 
@@ -2190,11 +2190,11 @@ cmd_agenda() {
       [ -x "$CRONTAB_SCRIPT" ] || { printf 'infra: erro: dependência %s: ausente\n' "$CRONTAB_SCRIPT" >&2; exit 3; }
       exec "$CRONTAB_SCRIPT" "$@" ;;
     "")
-      ajuda_recusar_uso infra agenda --regra "agenda exige conferir ou aplicar" ;;
+      ajuda_recusar_uso "${VERBO_ATUAL:-ops}" agenda --regra "agenda exige conferir ou aplicar" ;;
     -*)
-      ajuda_recusar_flag infra agenda "$sub" ;;
+      ajuda_recusar_flag "${VERBO_ATUAL:-ops}" agenda "$sub" ;;
     *)
-      ajuda_recusar_uso infra agenda --recebido "$sub" --regra "agenda desconhecida: $sub — valores válidos: conferir, aplicar" ;;
+      ajuda_recusar_uso "${VERBO_ATUAL:-ops}" agenda --recebido "$sub" --regra "agenda desconhecida: $sub — valores válidos: conferir, aplicar" ;;
   esac
 }
 

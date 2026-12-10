@@ -49,6 +49,7 @@ from .degraus import (
     montar_ajuda_subcomando,
     montar_ajuda_verbo,
 )
+from .validar_chamadores import validar_chamadores_ajuda
 
 SAIDA_OK = 0
 SAIDA_USO = 2
@@ -621,6 +622,18 @@ def compilar_ajuda(
             erros_totais.extend(erros)
         elif corpo is not None:
             prontos.append((slug, corpo))
+
+    verbos_validos = {arq.stem for arq in arquivos_verbos}
+    for inv in validar_chamadores_ajuda(raiz, verbos_validos):
+        erros_totais.append(
+            ErroCompilacaoAjuda(
+                inv.verbo,
+                f"chamador:{inv.arquivo}:{inv.linha}",
+                "chamador-verbo-ausente",
+                f"{inv.arquivo}:{inv.linha} chama {inv.funcao} com verbo '{inv.verbo}' "
+                f"sem registro/verbos/{inv.verbo}.yaml",
+            )
+        )
 
     if erros_totais:
         raise FalhaCompilacaoAjuda(erros_totais)
