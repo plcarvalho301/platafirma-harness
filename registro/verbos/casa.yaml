@@ -94,13 +94,13 @@ operacoes:
     escrita: true
     resumo: recompõe a coleção de fichas de uma classe a partir de um manifesto YAML completo
     uso:
-      - "casa recompor <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
+      - "casa recompor <classe> <versao> [<arquivo.yaml|->] [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--pedido <uuid7>"
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa recompor lote.yaml"
+    exemplo: "casa recompor capacidade <versao> lote.yaml"
 
   - nome: ensaiar
     ato_catalogo: escrever
