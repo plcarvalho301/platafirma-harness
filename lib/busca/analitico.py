@@ -388,6 +388,45 @@ def conferir_resultado_leitor_card_terminal(
     return conferir_card_terminal_por_chave(chave, env=env) if chave else None
 
 
+def _chave_lote_leitor(resp: Mapping[str, Any]) -> str | None:
+    if "itens" in resp:
+        return "itens"
+    if "resultados" in resp:
+        return "resultados"
+    return None
+
+
+def _corpo_item_lote_ler(it: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    if isinstance(it.get("recusa"), Mapping):
+        return None
+    if isinstance(it.get("resultado"), Mapping):
+        return it["resultado"] if it.get("ok", True) else None
+    if it.get("ok") is False:
+        return None
+    return it if int(it.get("exit_code", 0)) == 0 else None
+
+
+def _recomputar_resumo_lote(
+    resp: Mapping[str, Any],
+    filtrados: Sequence[Mapping[str, Any]],
+    bloqueados: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    saida_atual = int(resp.get("exit_code", 0))
+    nova_saida = SAIDA_ERRO if bloqueados and saida_atual == 0 else saida_atual
+    resp_novo = {**dict(resp), "ok": nova_saida == 0, "exit_code": nova_saida}
+    resumo = resp.get("resumo")
+    if isinstance(resumo, Mapping):
+        ok_n = sum(1 for it in filtrados if _corpo_item_lote_ler(it) is not None)
+        resp_novo["resumo"] = {
+            **dict(resumo),
+            "total": len(filtrados),
+            "ok": ok_n,
+            "falhas": len(filtrados) - ok_n,
+            "exit_code": nova_saida,
+        }
+    return resp_novo
+
+
 def filtrar_resposta_leitor_ler(
     resp: Mapping[str, Any],
     *,
@@ -396,23 +435,29 @@ def filtrar_resposta_leitor_ler(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Aplica o portão de card terminal e reescreve `card-terminal` na resposta do leitor único."""
     chave_fb = chaves_pedidas[0] if chaves_pedidas else ""
-    if not resp.get("ok") and "resultados" not in resp:
+    chave_lote = _chave_lote_leitor(resp)
+    if not resp.get("ok") and chave_lote is None:
         rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
         if not rec:
             return dict(resp), []
         nova = reescrever_recusa_card_terminal(rec, chave_fallback=chave_fb)
         return {**dict(resp), "recusa": nova}, []
 
-    if "resultados" in resp:
+    if chave_lote is not None:
         filtrados: list[dict[str, Any]] = []
         bloqueados: list[dict[str, Any]] = []
-        for idx, it in enumerate(resp.get("resultados") or ()):
+        formato_itens = chave_lote == "itens"
+        for idx, it in enumerate(resp.get(chave_lote) or ()):
             fb = chaves_pedidas[idx] if idx < len(chaves_pedidas) else chave_fb
-            item_novo, rec_b = _filtrar_item_lote_ler(it, env=env, chave_fallback=fb)
+            item_novo, rec_b = _filtrar_item_lote_ler(
+                it, env=env, chave_fallback=fb, formato_itens=formato_itens,
+            )
             filtrados.append(item_novo)
             if rec_b is not None:
                 bloqueados.append(rec_b)
-        return {**dict(resp), "resultados": filtrados}, bloqueados
+        resp_novo = _recomputar_resumo_lote(resp, filtrados, bloqueados) if bloqueados else dict(resp)
+        resp_novo[chave_lote] = filtrados
+        return resp_novo, bloqueados
 
     res = resp.get("resultado") if isinstance(resp.get("resultado"), Mapping) else {}
     rec_term = conferir_resultado_leitor_card_terminal(res, env=env)
@@ -427,16 +472,22 @@ def _filtrar_item_lote_ler(
     *,
     env: Mapping[str, str] | None,
     chave_fallback: str,
+    formato_itens: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    if it.get("ok") and isinstance(it.get("resultado"), Mapping):
-        rec_term = conferir_resultado_leitor_card_terminal(it["resultado"], env=env)
+    corpo = _corpo_item_lote_ler(it)
+    if corpo is not None:
+        rec_term = conferir_resultado_leitor_card_terminal(corpo, env=env)
         if rec_term is not None:
             campos = rec_term.campos()
+            if formato_itens:
+                chave_it = str(corpo.get("chave") or chave_fallback)
+                return {"chave": chave_it, "exit_code": SAIDA_ERRO, "recusa": campos}, campos
             return {"ok": False, "exit_code": SAIDA_ERRO, "recusa": campos}, campos
         return dict(it), None
     if isinstance(it.get("recusa"), Mapping):
         rec_final = reescrever_recusa_card_terminal(it["recusa"], chave_fallback=chave_fallback)
-        return {**dict(it), "recusa": rec_final}, rec_final
+        eh_terminal = str(rec_final.get("codigo") or "") == "card-terminal"
+        return {**dict(it), "recusa": rec_final}, (rec_final if eh_terminal else None)
     return dict(it), None
 
 

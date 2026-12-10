@@ -896,6 +896,24 @@ def _escrever_recusa_json(
     return int(recusa.get("saida") or 5)
 
 
+def _chave_lote_ler(resp: Mapping[str, Any]) -> str | None:
+    if "itens" in resp:
+        return "itens"
+    if "resultados" in resp:
+        return "resultados"
+    return None
+
+
+def _item_lote_ok(it: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    if isinstance(it.get("recusa"), Mapping):
+        return None
+    if isinstance(it.get("resultado"), Mapping):
+        return it["resultado"] if it.get("ok", True) else None
+    if it.get("ok") is False:
+        return None
+    return it if int(it.get("exit_code", 0)) == 0 else None
+
+
 def _renderizar_resultado_leitor_ler(
     resp: Mapping[str, Any],
     *,
@@ -903,22 +921,26 @@ def _renderizar_resultado_leitor_ler(
     saida: TextIO,
     erro: TextIO,
 ) -> int:
+    chave_lote = _chave_lote_ler(resp)
     exit_code = int(resp.get("exit_code", 0))
-    if not resp.get("ok") and "resultados" not in resp:
+    if not resp.get("ok") and chave_lote is None:
         rec = resp.get("recusa") if isinstance(resp.get("recusa"), Mapping) else {}
         if rec:
             _escrever_recusa_json(rec, erro)
         return exit_code or 5
 
-    if "resultados" in resp:
-        itens = list(resp.get("resultados") or ())
+    if chave_lote is not None:
+        itens = list(resp.get(chave_lote) or ())
         if como_json:
             saida.write(json.dumps(dict(resp), ensure_ascii=False) + "\n")
             saida.flush()
             return exit_code
         for it in itens:
-            if it.get("ok") and isinstance(it.get("resultado"), Mapping):
-                _renderizar_item_ler_texto(it["resultado"], saida)
+            if not isinstance(it, Mapping):
+                continue
+            corpo = _item_lote_ok(it)
+            if corpo is not None:
+                _renderizar_item_ler_texto(corpo, saida)
             elif isinstance(it.get("recusa"), Mapping):
                 _escrever_recusa_json(it["recusa"], erro)
         saida.flush()
@@ -1111,7 +1133,11 @@ def _executar_via_leitor_ou_local(
         resp_f, bloqueados = filtrar_resposta_leitor_ler(
             resp, env=amb, chaves_pedidas=tuple(pedido.chaves),
         )
-        if bloqueados and "resultados" in resp_f and all(not it.get("ok") for it in resp_f["resultados"]):
+        chave_lote = _chave_lote_ler(resp_f)
+        if bloqueados and chave_lote is not None and all(
+            not isinstance(it, Mapping) or _item_lote_ok(it) is None
+            for it in (resp_f.get(chave_lote) or ())
+        ):
             for rec_b in bloqueados:
                 _escrever_recusa_json(rec_b, erro)
             return 2
