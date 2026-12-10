@@ -216,6 +216,20 @@ def _validar_parametros_acumulo(
     return delta, aviso, catraca
 
 
+def _preparar_chamada_acumulo(
+    sessao_id: str,
+    delta_tokens: int,
+    limiar_aviso: int,
+    limiar_catraca: int,
+    ttl_s: int | None,
+) -> tuple[str, int, int, int, int]:
+    sid = str(sessao_id or "").strip()
+    if not sid:
+        raise ValueError("sessao_id não pode ser vazio")
+    delta, aviso, catraca = _validar_parametros_acumulo(delta_tokens, limiar_aviso, limiar_catraca)
+    return sid, delta, aviso, catraca, _prazo_efetivo(ttl_s)
+
+
 def _calcular_estagio_orcamento(total: int, limiar_aviso: int, limiar_catraca: int) -> str:
     if total >= limiar_catraca:
         return "catraca"
@@ -866,7 +880,7 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         self._pool.executar(self._comandos_renovar_partes(sessao_id, prazo))
         return int(resp)
 
-    def acumular_tokens_sessao(  # noqa: PLR0913 — contrato explícito de limiares e ttl
+    def acumular_tokens_sessao(
         self,
         sessao_id: str,
         delta_tokens: int,
@@ -876,11 +890,9 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         ttl_s: int | None = None,
     ) -> dict[str, Any] | None:
         """Soma tokens servidos em `sessao:{<id>}:estado` via Lua atômico sem recriar sessão encerrada."""
-        sid = str(sessao_id or "").strip()
-        if not sid:
-            raise ValueError("sessao_id não pode ser vazio")
-        delta, aviso, catraca = _validar_parametros_acumulo(delta_tokens, limiar_aviso, limiar_catraca)
-        prazo = _prazo_efetivo(ttl_s)
+        sid, delta, aviso, catraca, prazo = _preparar_chamada_acumulo(
+            sessao_id, delta_tokens, limiar_aviso, limiar_catraca, ttl_s
+        )
         resp = self._pool.executar(
             [
                 (
@@ -1129,7 +1141,7 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
             self._renovar_partes_unlocked(sessao_id, prazo)
             return nova
 
-    def acumular_tokens_sessao(  # noqa: PLR0913 — contrato explícito de limiares e ttl
+    def acumular_tokens_sessao(
         self,
         sessao_id: str,
         delta_tokens: int,
@@ -1138,11 +1150,9 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
         limiar_catraca: int = _LIMIAR_CATRACA_PADRAO,
         ttl_s: int | None = None,
     ) -> dict[str, Any] | None:
-        sid = str(sessao_id or "").strip()
-        if not sid:
-            raise ValueError("sessao_id não pode ser vazio")
-        delta, aviso, catraca = _validar_parametros_acumulo(delta_tokens, limiar_aviso, limiar_catraca)
-        prazo = _prazo_efetivo(ttl_s)
+        sid, delta, aviso, catraca, prazo = _preparar_chamada_acumulo(
+            sessao_id, delta_tokens, limiar_aviso, limiar_catraca, ttl_s
+        )
         chave = chave_estado_sessao(sid)
         with self._lock:
             atual = self._estados.get(chave)
