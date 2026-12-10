@@ -81,9 +81,9 @@ MODOS_COM_REGUA = ("revisar", "avaliar")
 CONTAS_SEGREGADAS = ()                                     # as que `seg isolacao medir` mede
 CABECALHO_GERADO = "# GERADO por agente — não editar"
 # A porta: o agente declara tools com o MESMO nome que o conector
-# publica à cadeira, escopadas pelo agente, e abre a sessão pela mesma tool (`monta_sessao`).
+# publica à cadeira, escopadas pelo agente, e abre a sessão pela mesma tool (`expediente`).
 PORTA = "mcp__claudinho-mcp__"
-ABRE = PORTA + "monta_sessao"
+ABRE = PORTA + "expediente"
 # A mesma porta chega com outro prefixo conforme a superfície (#3255): o Code CLI publica o conector do claude.ai
 # como `claude_ai_claudinho-mcp`, e o Code Desktop pelo uuid do conector (medido 03/10/2026 no posto). A declaração
 # segue com o nome canônico (PORTA); a projeção lista cada tool de porta nas três grafias, e o Code dá ao
@@ -309,13 +309,13 @@ def projecao_claude(decl: dict) -> str:
         f"Você é o agente `{slug}` da caixa de ferramentas da PlataFirma: modo `{modo}`, {lente}. "
         "Não tem conduta nem dono: recebe uma tarefa e devolve um resultado.",
         "",
-        "Primeira ação, antes de qualquer outra: abra a sua sessão pela mesma tool da cadeira, `monta_sessao`.",
+        "Primeira ação, antes de qualquer outra: abra a sua sessão pela mesma tool da cadeira, `expediente`.",
         "",
-        f"1. `monta_sessao` com {abrir}. A sessão é sua, da cadeira do agente, ligada à de quem te chamou.",
+        f"1. `expediente` com `ato=\"abrir\"`, {abrir}. A sessão é sua, da cadeira do agente, ligada à de quem te chamou.",
         "2. Passe o `sessao_id` que ela devolve em toda chamada de tool seguinte. Leia o pacote devolvido e trabalhe "
         "por ele: a peça `modo` diz o que fazer e o que devolver.",
         "",
-        "Se `monta_sessao` ou outra tool da sua lista faltar, ou se `monta_sessao` voltar erro, pare antes do trabalho "
+        "Se `expediente` ou outra tool da sua lista faltar, ou se `expediente` voltar erro, pare antes do trabalho "
         "e devolva só a lista do que faltou ou o erro.",
         "",
         "Depois do pacote, o fecho:",
@@ -398,6 +398,8 @@ def tools_do_conector() -> set[str] | None:
     if isinstance(verbos, dict):
         for slug, meta in verbos.items():
             if not isinstance(slug, str) or not slug:
+                continue
+            if isinstance(meta, dict) and meta.get("modelo") is False:
                 continue
             nome = (meta or {}).get("nome") if isinstance(meta, dict) else None
             nomes.add(PORTA + str(nome or slug))
