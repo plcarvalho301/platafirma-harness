@@ -16,6 +16,7 @@ from .tipos import (
     CLASSES_PRODUCAO_OPS,
     CLASSES_PRODUCAO_SEG,
     CLASSES_PRODUCAO_SEG_DECLARADO,
+    CLASSES_PROSA_ALVO,
     CLASSES_VISUAL,
     MOTOR_SUITE_TESTES,
     REGUA_ACERVO,
@@ -245,6 +246,11 @@ def reguas_tem_fallback_acervo_construcao(chaves: Sequence[str], classe_alvo: st
     return all(c == REGUA_ANTIPADROES_ACERVO for c in chaves)
 
 
+def reguas_tem_fallback_prosa(chaves: Sequence[str]) -> bool:
+    """Informa se a verificação de prosa possui fallback local quando `casa-db` está fora."""
+    return (not chaves) or all(c == REGUA_MARCAS_PT_BR for c in chaves)
+
+
 class _FicharioConstrucaoOffline:
     """Leitor mínimo local usado quando o banco está fora e todas as réguas têm fallback local."""
 
@@ -461,13 +467,20 @@ def _validar_unidade_e_compatibilidade(
 
     for regua in reguas:
         if not _regua_compativel_com_alvo(classe_alvo, regua, fichario, verbo=pedido.verbo):
+            if regua.sobre:
+                cura_incomp = f"a régua '{regua.chave}' se aplica a {', '.join(regua.sobre)}, não a '{classe_alvo}'"
+            else:
+                cura_incomp = (
+                    f"a régua '{regua.chave}' ({regua.forma}, plano {regua.contra_o_que}, "
+                    f"serviço {regua.garantido_por or 'não declarado'}) não é compatível com '{classe_alvo}'"
+                )
             raise Recusa(
                 2,
                 "regua-incompativel",
                 onde="regua",
                 recebido=f"{classe_alvo} × {regua.chave}",
                 regra=_REGRA_CASAMENTO,
-                cura=f"a régua '{regua.chave}' se aplica a {', '.join(regua.sobre)}, não a '{classe_alvo}'",
+                cura=cura_incomp,
                 proximo=f"busca ler {regua.chave}",
             )
 
@@ -478,14 +491,21 @@ _CLASSES_EM_REPOSITORIO = frozenset({"repositorio", "componente", "servico", "st
 _CLASSES_GABARITO_EM_REPOSITORIO = frozenset({"repositorio", "componente", "card", "figura", "tela"})
 
 
+def _eh_regua_prosa_casa(regua: ReguaFicha) -> bool:
+    """Reconhece gabarito de construção apoiado em `servico:harness:lint` pelo contrato da ficha."""
+    return (
+        regua.forma == "gabarito"
+        and regua.contra_o_que == "construcao"
+        and regua.garantido_por == SERVICO_LINT
+    )
+
+
 def _regua_compativel_especial(classe_alvo: str, regua: ReguaFicha, *, verbo: str = "") -> bool:
     if regua.chave == CHAVE_GABARITO_ONTOLOGIA and classe_alvo in CLASSES_ONTOLOGIA_CASA:
         return True
-    if regua.chave == REGUA_MARCAS_PT_BR and (
-        classe_alvo in (CLASSE_PROSA_INLINE, "repositorio", "produto")
-        or classe_alvo in CLASSES_ONTOLOGIA_CASA
-        or verbo == "casa"
-    ):
+    if regua.chave == REGUA_MARCAS_PT_BR and (classe_alvo in CLASSES_PROSA_ALVO or verbo == "casa"):
+        return True
+    if _eh_regua_prosa_casa(regua) and not regua.sobre and (classe_alvo in CLASSES_PROSA_ALVO or verbo == "casa"):
         return True
     if regua.chave == REGUA_CONFERIR_DIAGRAMAS and classe_alvo in CLASSES_VISUAL:
         return True
@@ -505,6 +525,12 @@ def _regua_compativel_com_alvo(
     *,
     verbo: str = "",
 ) -> bool:
+    if classe_alvo == CLASSE_PROSA_INLINE and (
+        regua.forma != "gabarito"
+        or regua.contra_o_que != "construcao"
+        or (regua.garantido_por is not None and regua.garantido_por != SERVICO_LINT)
+    ):
+        return False
     if not regua.sobre or _regua_compativel_especial(classe_alvo, regua, verbo=verbo):
         return True
     if fichario.linhagem_compativel(classe_alvo, regua.sobre):

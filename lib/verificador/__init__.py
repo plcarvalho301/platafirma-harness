@@ -36,6 +36,7 @@ from .casamento import (
     casar_regua_producao_offline,
     reguas_tem_fallback_acervo_construcao,
     reguas_tem_fallback_construcao,
+    reguas_tem_fallback_prosa,
     reguas_tem_fallback_tarefas,
 )
 from .conteudos import (
@@ -67,7 +68,6 @@ from .tipos import (
     REGUA_COPIA,
     REGUA_DECLARADO,
     REGUA_ESTADO_CARD_COMMIT,
-    REGUA_MARCAS_PT_BR,
     SERVICO_ACERVO,
     SERVICO_OLARIA,
     SERVICO_VISUAL,
@@ -140,7 +140,7 @@ def _tem_fallback_construcao(pedido: PedidoVerificacao, classe_alvo: str) -> boo
     if classe_alvo in ("repositorio", "componente") and reguas_tem_fallback_construcao(pedido.reguas):
         return True
     if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
-        return not pedido.reguas or all(r == REGUA_MARCAS_PT_BR for r in pedido.reguas)
+        return reguas_tem_fallback_prosa(pedido.reguas)
     if pedido.verbo == "casa" and pedido.alvos == (CHAVE_FIGURA_INLINE,):
         return not pedido.reguas or all(r == REGUA_CONFERIR_DIAGRAMAS for r in pedido.reguas)
     if (

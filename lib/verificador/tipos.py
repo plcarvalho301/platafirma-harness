@@ -132,6 +132,7 @@ CLASSES_ONTOLOGIA_CASA = frozenset(
         "diagrama",
     }
 )
+CLASSES_PROSA_ALVO = frozenset({CLASSE_PROSA_INLINE, "repositorio", "produto"}) | CLASSES_ONTOLOGIA_CASA
 SLUGS_LINT_DETECTORES_EXTRA = frozenset(
     {
         "fossil",
