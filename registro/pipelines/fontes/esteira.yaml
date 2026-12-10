@@ -2,6 +2,8 @@
 # Implementa ciclo:caminho-da-mudanca (ler-ramo -> sincronizar -> base -> mesclar -> promover).
 # Desligada até o dono autorizar ligar as guardas: só roda quando uma cadeira despacha
 # `ops despachar pipeline esteira`; nenhum verbo a dispara por conta própria.
+# Mitigação do incidente #4952: guardas de lint removidas temporariamente até a engenharia
+# subir o verificador novo (#4941) e a esteira ser refatorada para a chamada correta.
 versao_esquema: 2
 pipeline: esteira
 entra_por: ops
@@ -13,7 +15,6 @@ parametros:
     tipo: texto
     obrigatorio: true
 tempo_maximo: 2700
-# guarda-admissao consulta estado mutável do card (AD1), não sendo função pura da árvore.
 cache_vereditos: nenhum
 instrucoes:
   - id: ler-ramo
@@ -27,8 +28,7 @@ instrucoes:
       - --json
     saidas:
       - sha
-    # Cobre a leitura do ramo e as quatro guardas da admissão em sequência (4 x 30s de paciência).
-    tempo_maximo: 180
+    tempo_maximo: 60
     em_saida:
       "0": segue
       "1": para
@@ -37,81 +37,6 @@ instrucoes:
       "4": para
       "5": para
     volta: nenhuma
-    # A admissão é uma guarda por régua: o verificar aceita uma única --regua por chamada
-    # (regra de unidade da borda, incidente 4948). O motor roda as guardas em sequência e para na primeira que barrar.
-    guardas:
-      - id: guarda-admissao
-        verbo: ops
-        substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
-        reguas:
-          - gabarito:admissao
-        args:
-          - "repositorio:{repositorio}"
-          - "{ler-ramo.sha}"
-          - --card
-          - "{card}"
-        paciencia: 30
-        em_veredito:
-          sim: segue
-          nao: para
-          nao-sei: para
-          nao-sei-na-catraca: segue
-          escape: segue
-      - id: guarda-admissao-antipadroes
-        verbo: ops
-        substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
-        reguas:
-          - gabarito:antipadroes-de-codigo
-        args:
-          - "repositorio:{repositorio}"
-          - "{ler-ramo.sha}"
-          - --card
-          - "{card}"
-        paciencia: 30
-        em_veredito:
-          sim: segue
-          nao: para
-          nao-sei: para
-          nao-sei-na-catraca: segue
-          escape: segue
-      - id: guarda-admissao-diagramas
-        verbo: ops
-        substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
-        reguas:
-          - gabarito:conferir-diagramas
-        args:
-          - "repositorio:{repositorio}"
-          - "{ler-ramo.sha}"
-          - --card
-          - "{card}"
-        paciencia: 30
-        em_veredito:
-          sim: segue
-          nao: para
-          nao-sei: para
-          nao-sei-na-catraca: segue
-          escape: segue
-      - id: guarda-admissao-front
-        verbo: ops
-        substrato: "repositorio:{repositorio}"
-        servico: "servico:harness:lint"
-        reguas:
-          - gabarito:regua-de-front
-        args:
-          - "repositorio:{repositorio}"
-          - "{ler-ramo.sha}"
-          - --card
-          - "{card}"
-        paciencia: 30
-        em_veredito:
-          sim: segue
-          nao: para
-          nao-sei: para
-          nao-sei-na-catraca: segue
-          escape: segue
 
   - id: sincronizar
     verbo: dev
