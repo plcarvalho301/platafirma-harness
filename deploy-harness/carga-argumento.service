@@ -1,0 +1,19 @@
+[Unit]
+Description=Carga diaria de argumentos do bruto da porta para acervo.log_argumento (#4922)
+Documentation=https://wiki.platafirma.org/index.php/Spec:log-de-negocio
+# Roda depois da linhagem: so carrega dias fechados com extracao concluida em acervo.log_extracao.
+After=linhagem-ops.service
+
+[Service]
+Type=oneshot
+# Da release, nunca de clone: a unit sobrevive a bancada apagada.
+WorkingDirectory=/opt/platafirma/current/harness
+Environment=PATH=/opt/platafirma/current/harness/bin:/usr/local/bin:/usr/bin:/bin
+# Mesmo ambiente do ops-mcp: variaveis da instancia e caminhos do cofre.
+EnvironmentFile=/home/claudinho/.config/ops/env
+# Python da release, nunca o do sistema (venvs/harness com psycopg).
+ExecStart=/opt/platafirma/current/venv/harness/bin/python /opt/platafirma/current/harness/bin/_infra/carga-argumento
+# 0 e tudo conferido (contagens batem). 1 (divergencia), 2 (uso) e 3 (banco fora) falham a unit
+# de proposito para `ops verificar instancia jobs` acusar.
+SuccessExitStatus=0
+TimeoutStartSec=1800

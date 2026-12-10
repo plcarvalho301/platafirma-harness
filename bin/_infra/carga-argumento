@@ -1,21 +1,60 @@
 #!/usr/bin/env python3
-"""carga-argumento — carga única de argumentos do bruto para acervo.log_argumento.
+"""carga-argumento — carga recorrente e idempotente de argumentos para acervo.log_argumento.
 
-Lê todos os dias presentes em disco via `lib/oplog.py` (o único leitor autorizado) e
-grava em `acervo.log_argumento` (evento_id uuid PRIMARY KEY, args text).
-Diz na saída o primeiro e o último dia da janela e confere a contagem contra `acervo.log_giro`.
+Lê os dias fechados presentes em disco via `lib/oplog.py` (o único leitor autorizado) que
+já têm extração concluída em `acervo.log_extracao` e ainda têm giros ausentes em
+`acervo.log_argumento` (evento_id uuid PRIMARY KEY, args text).
+Roda diariamente pelo timer `carga-argumento.timer` após `linhagem-ops.timer` e confere a
+contagem contra `acervo.log_giro` dia a dia antes de sair 0.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.path.insert(0, os.path.join(_RAIZ, "lib"))
 
-import oplog
-import oplog_extracao
+import oplog  # noqa: E402
+import oplog_extracao  # noqa: E402
+
+_FUSO = timezone(timedelta(hours=-3))
+_TETO_ARGS = 2000
+
+
+def _argv(argv: list[str] | None = None) -> list[str]:
+    if argv is not None:
+        return list(argv)
+    extra = os.environ.get("CARGA_ARGUMENTO_ARGS", "").strip()
+    return sys.argv[1:] + [a for a in extra.split(",") if a]
+
+
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="carga-argumento",
+        description="Carrega argumentos do bruto fechado da porta em acervo.log_argumento.",
+    )
+    parser.add_argument(
+        "--dia",
+        action="append",
+        dest="dias",
+        metavar="AAAA-MM-DD",
+        help="Restringe a carga e conferência aos dias informados (pode repetir).",
+    )
+    parser.add_argument(
+        "--todos",
+        action="store_true",
+        help="Relê todos os dias elegíveis no disco mesmo que já estejam conferidos.",
+    )
+    return parser.parse_args(argv)
+
+
+def _caminho_cofre() -> Path:
+    instancia = Path(os.environ.get("PLATAFIRMA_INSTANCIA", "/srv/platafirma/casa"))
+    return instancia / "segredos" / "rag" / "POSTGRES_PASSWORD"
 
 
 def obter_conexao():
@@ -28,7 +67,7 @@ def obter_conexao():
 
     senha = os.environ.get("POSTGRES_PASSWORD")
     if not senha:
-        cofre = Path("/srv/platafirma/casa/segredos/rag/POSTGRES_PASSWORD")
+        cofre = _caminho_cofre()
         if cofre.is_file():
             senha = cofre.read_text(encoding="utf-8").strip()
 
@@ -43,102 +82,184 @@ def obter_conexao():
     )
 
 
-def carregar():
+def extrair_argumentos_do_dia(dia: str, conteudo: bytes) -> list[tuple[str, str | None]]:
+    """Extrai (evento_id, args) dos giros do dia com a mesma regra de `oplog_extracao`."""
+    inv = oplog_extracao.Invalidos()
+    linhas: list[tuple[str, str | None]] = []
+    for n, _bruta, reg in oplog.linhas_do_dia(conteudo):
+        if reg is None or oplog_extracao.fora_da_particao(reg):
+            continue
+        try:
+            item = oplog_extracao.para_item(reg, dia, n, inv)
+        except oplog_extracao.SemTraducao:
+            continue
+        if item["evento"]["tipo"] != "giro":
+            continue
+        evento_id = item["evento"]["evento_id"]
+        raw_args = reg.get("args")
+        args_val = (
+            str(raw_args).replace("\x00", "")[:_TETO_ARGS]
+            if raw_args is not None
+            else None
+        )
+        linhas.append((evento_id, args_val))
+    return linhas
+
+
+def _situacao_por_dia(cur, dias: list[str]) -> list[tuple[str, int, int]]:
+    cur.execute(
+        """
+        SELECT e.dia::text,
+               count(DISTINCT g.evento_id) AS giros,
+               count(DISTINCT a.evento_id) AS args
+        FROM acervo.log_extracao e
+        JOIN acervo.log l ON l.extracao_id = e.id
+        JOIN acervo.log_giro g ON g.evento_id = l.evento_id
+        LEFT JOIN acervo.log_argumento a ON a.evento_id = g.evento_id
+        WHERE e.estado = 'concluida'
+          AND e.dia = ANY(%s::date[])
+        GROUP BY e.dia
+        ORDER BY e.dia;
+        """,
+        (dias,),
+    )
+    return [(str(r[0]), int(r[1]), int(r[2])) for r in cur.fetchall()]
+
+
+def carregar(argv: list[str] | None = None) -> int:
+    try:
+        opts = _parse_args(_argv(argv))
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
+
     dias_dict = oplog.dias_no_disco()
     if not dias_dict:
         print("carga-argumento: nenhum dia no disco", file=sys.stderr)
         return 1
 
-    dias = sorted(dias_dict.keys())
-    primeiro_dia = dias[0]
-    ultimo_dia = dias[-1]
+    hoje_local = datetime.now(_FUSO).date().isoformat()
+    dias_fechados = sorted(d for d in dias_dict.keys() if d < hoje_local)
 
+    if opts.dias:
+        pediu = sorted(set(opts.dias))
+        abertos = [d for d in pediu if d >= hoje_local]
+        if abertos:
+            print(
+                f"carga-argumento: dia aberto recusado ({', '.join(abertos)})",
+                file=sys.stderr,
+            )
+            return 2
+        ausentes = [d for d in pediu if d not in dias_dict]
+        if ausentes:
+            print(
+                f"carga-argumento: dia ausente no disco ({', '.join(ausentes)})",
+                file=sys.stderr,
+            )
+            return 1
+        dias_alvo = pediu
+    else:
+        dias_alvo = dias_fechados
+
+    if not dias_alvo:
+        print("carga-argumento: nenhum dia fechado no disco", file=sys.stderr)
+        return 0
+
+    primeiro_dia = dias_alvo[0]
+    ultimo_dia = dias_alvo[-1]
     print(f"janela: {primeiro_dia} a {ultimo_dia}")
     print(f"primeiro dia: {primeiro_dia}")
     print(f"ultimo dia: {ultimo_dia}")
-    print(f"dias no disco: {len(dias)}")
+    print(f"dias fechados no disco: {len(dias_alvo)}")
 
-    conn = obter_conexao()
+    try:
+        import psycopg
+    except ImportError as exc:
+        print(f"carga-argumento: driver psycopg ausente: {exc}", file=sys.stderr)
+        return 3
+
+    try:
+        conn = obter_conexao()
+    except (OSError, psycopg.Error) as exc:
+        print(f"carga-argumento: falha ao conectar no banco rag: {exc}", file=sys.stderr)
+        return 3
+
     total_lidas = 0
+    dias_carregados: list[str] = []
 
-    with conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                CREATE TEMP TABLE tmp_carga_arg (
-                    evento_id uuid,
-                    args text
-                ) ON COMMIT DROP;
-            """)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                antes = _situacao_por_dia(cur, dias_alvo)
+                concluidos = {d for d, _, _ in antes}
+                sem_extracao = [d for d in dias_alvo if d not in concluidos]
+                if sem_extracao:
+                    print(
+                        f"dias fechados sem extracao concluida: {', '.join(sem_extracao)}"
+                    )
 
-            with cur.copy("COPY tmp_carga_arg (evento_id, args) FROM STDIN") as copy:
-                for dia in dias:
-                    conteudo = oplog.conteudo_do_dia(dia)
-                    if conteudo is None:
-                        continue
-                    inv = oplog_extracao.Invalidos()
-                    for n, bruta, reg in oplog.linhas_do_dia(conteudo):
-                        if reg is None:
-                            continue
-                        try:
-                            tipo = oplog_extracao.tipo_particao(reg)
-                        except oplog_extracao.SemTraducao:
-                            continue
-                        if tipo != "giro":
-                            continue
+                dias_pendentes = [
+                    d for d, giros, args in antes if opts.todos or args < giros
+                ]
 
-                        evento_id = (
-                            oplog_extracao._uuid_ou_nulo(reg.get("evento_id"), "evento_id", inv)
-                            or oplog.evento_id_da_linha(dia, n)
-                        )
-                        raw_args = reg.get("args")
-                        args_val = str(raw_args)[:2000] if raw_args is not None else None
-                        copy.write_row((evento_id, args_val))
-                        total_lidas += 1
+                if dias_pendentes:
+                    cur.execute(
+                        """
+                        CREATE TEMP TABLE tmp_carga_arg (
+                            evento_id uuid,
+                            args text
+                        ) ON COMMIT DROP;
+                        """
+                    )
+                    with cur.copy(
+                        "COPY tmp_carga_arg (evento_id, args) FROM STDIN"
+                    ) as copy:
+                        for dia in dias_pendentes:
+                            conteudo = oplog.conteudo_do_dia(dia)
+                            if conteudo is None:
+                                continue
+                            pares = extrair_argumentos_do_dia(dia, conteudo)
+                            for par in pares:
+                                copy.write_row(par)
+                            total_lidas += len(pares)
+                            dias_carregados.append(dia)
 
-            cur.execute("""
-                INSERT INTO acervo.log_argumento (evento_id, args)
-                SELECT DISTINCT ON (evento_id) evento_id, args
-                FROM tmp_carga_arg
-                ON CONFLICT (evento_id) DO NOTHING;
-            """)
+                    cur.execute(
+                        """
+                        INSERT INTO acervo.log_argumento (evento_id, args)
+                        SELECT DISTINCT ON (evento_id) evento_id, args
+                        FROM tmp_carga_arg
+                        ON CONFLICT (evento_id) DO NOTHING;
+                        """
+                    )
 
-            # Conferencia com acervo.log_giro para os dias fechados na partição
-            cur.execute("""
-                SELECT count(g.evento_id)
-                FROM acervo.log_giro g
-                JOIN acervo.log l ON l.evento_id = g.evento_id
-                JOIN acervo.log_extracao e ON e.id = l.extracao_id
-                WHERE e.dia >= %s::date AND e.dia <= %s::date;
-            """, (primeiro_dia, ultimo_dia))
-            row_giros = cur.fetchone()
-            total_giros_fechados = row_giros[0] if row_giros else 0
+                depois = _situacao_por_dia(cur, dias_alvo)
+                cur.execute("SELECT count(*) FROM acervo.log_argumento;")
+                total_tabela = int(cur.fetchone()[0])
+    except (OSError, psycopg.Error) as exc:
+        print(f"carga-argumento: falha durante carga/conferencia: {exc}", file=sys.stderr)
+        return 3
+    finally:
+        conn.close()
 
-            cur.execute("""
-                SELECT count(a.evento_id)
-                FROM acervo.log_argumento a
-                JOIN acervo.log l ON l.evento_id = a.evento_id
-                JOIN acervo.log_extracao e ON e.id = l.extracao_id
-                WHERE e.dia >= %s::date AND e.dia <= %s::date;
-            """, (primeiro_dia, ultimo_dia))
-            row_args = cur.fetchone()
-            total_args_fechados = row_args[0] if row_args else 0
+    total_giros_fechados = sum(g for _, g, _ in depois)
+    total_args_fechados = sum(a for _, _, a in depois)
+    divergentes = [(d, g, a) for d, g, a in depois if g != a]
 
-            cur.execute("SELECT count(*) FROM acervo.log_argumento;")
-            total_tabela = cur.fetchone()[0]
-
-    conn.close()
-
+    print(
+        f"dias carregados ({len(dias_carregados)}): "
+        f"{', '.join(dias_carregados) if dias_carregados else 'nenhum (ja completo)'}"
+    )
     print(f"linhas lidas do bruto: {total_lidas}")
     print(f"total na tabela acervo.log_argumento: {total_tabela}")
     print(f"giros em dias fechados (acervo.log_giro): {total_giros_fechados}")
     print(f"argumentos em dias fechados (acervo.log_argumento): {total_args_fechados}")
 
-    if total_giros_fechados != total_args_fechados:
-        print(
-            f"ERRO: contagem divergente nos dias fechados! "
-            f"log_giro={total_giros_fechados} vs log_argumento={total_args_fechados}",
-            file=sys.stderr,
-        )
+    if divergentes:
+        for d, g, a in divergentes:
+            print(
+                f"ERRO: contagem divergente em {d}: log_giro={g} vs log_argumento={a}",
+                file=sys.stderr,
+            )
         return 1
 
     print("conferencia: OK (contagens batem)")
