@@ -231,6 +231,10 @@ uso:
   tarefas mover <pai> priorizada --decisao <n>
                                           a aposta: <n> é o comentário de decisão do PRÓPRIO
                                           pai; sem ele a API recusa dizendo como informar (R36)
+  tarefas mover <id> <estado> --encadear
+                                          passa por cada estado do meio até o destino, um
+                                          por transição e tudo ou nada; no incidente, anda
+                                          a cadeia inteira numa chamada só
   tarefas fechar <id> [--como <estado>] [--cascata]
                                           fecha; default: entregue. Filha aberta na
                                           subárvore? a recusa NOMEIA quem seria encerrado
@@ -2808,10 +2812,14 @@ mover() {
       # ele só carrega a declaração até a API, que é quem sabe se há filha aberta e quem
       # NOMEIA quais são na recusa. Repetir a regra do lado do CLI daria duas verdades, e a
       # que o dono veria seria a que perdeu a corrida.
-      --cascata)      q="?cascata=1"; shift ;;
+      --cascata)      q="${q}&cascata=1"; shift ;;
+      # MOVER ENCADEADO: a API passa por cada estado do meio, um degrau por transição, e
+      # recusa sem gravar se um degrau recusar. O verbo só carrega o pedido.
+      --encadear)     q="${q}&encadear=1"; shift ;;
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
+  [ -n "$q" ] && q="?${q#&}"
 
   # DT-35: só avisa a dona quando este mover de fato fecha a filha e faz o pai entrar em
   # `em-homologacao`. Re-mover filha já terminal ou mover com o pai já em `em-homologacao`

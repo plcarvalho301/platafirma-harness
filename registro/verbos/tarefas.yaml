@@ -321,7 +321,7 @@ operacoes:
     escrita: true
     resumo: transita um card ou task para o próximo estado válido do fluxo
     uso:
-      - "tarefas mover <id> <estado> [--motivo <txt>] [--decisao <comentário>] [--englobado-em <id>] [--cascata]"
+      - "tarefas mover <id> <estado> [--motivo <txt>] [--decisao <comentário>] [--englobado-em <id>] [--cascata] [--encadear]"
     flags:
       - flag: "--motivo <txt>"
         resumo: justificativa da transição quando exigida
@@ -331,6 +331,8 @@ operacoes:
         resumo: card que absorveu este item (exigido para englobada)
       - flag: "--cascata"
         resumo: confirma a transição em cascata quando há filhas abertas
+      - flag: "--encadear"
+        resumo: passa por cada estado do meio até o destino, um por transição, tudo ou nada
     exemplo: "tarefas mover 4485.t7 em-execucao"
 
   - nome: fechar
