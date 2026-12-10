@@ -230,6 +230,15 @@ def _validar_array_no(
     erros: list[ErroCompilacaoItem] = []
     if "minItems" in sub and len(instancia) < int(sub["minItems"]):
         erros.append(ErroCompilacaoItem(ctx.slug, ctx.onde(trilha), f"minItems:{sub['minItems']}", f"lista vazia ou abaixo de {sub['minItems']}"))
+    if "maxItems" in sub and len(instancia) > int(sub["maxItems"]):
+        erros.append(
+            ErroCompilacaoItem(
+                ctx.slug,
+                ctx.onde(trilha),
+                f"maxItems:{sub['maxItems']}",
+                f"lista excede o máximo de {sub['maxItems']} item(ns) (recebido {len(instancia)})",
+            )
+        )
     esquema_item = sub.get("items")
     if isinstance(esquema_item, Mapping):
         for idx, elem in enumerate(instancia):
