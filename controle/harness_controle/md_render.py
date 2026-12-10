@@ -18,6 +18,8 @@ import html
 import re
 from typing import Any
 
+_NIVEL_METADADO = 5
+
 
 def _esc(s: Any) -> str:
     return html.escape(str(s)) if s is not None else ""
@@ -151,7 +153,7 @@ def md_seguro(texto: Any) -> str:
         if m:
             fecha()
             nivel = len(m.group(1))
-            papel_h = "bloco" if nivel == 1 else ("metadado" if nivel >= 5 else "texto")
+            papel_h = "bloco" if nivel == 1 else ("metadado" if nivel >= _NIVEL_METADADO else "texto")
             out.append(f'<h{nivel} papel="{papel_h}">{_inline(m.group(2))}</h{nivel}>')
             continue
         if crua.startswith("|") and i < len(linhas) and _RE_SEP_TABELA.match(linhas[i].strip()):
