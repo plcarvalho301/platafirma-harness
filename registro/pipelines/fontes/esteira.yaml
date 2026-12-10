@@ -2,8 +2,6 @@
 # Implementa ciclo:caminho-da-mudanca (ler-ramo -> sincronizar -> base -> mesclar -> promover).
 # Desligada até o dono autorizar ligar as guardas: só roda quando uma cadeira despacha
 # `ops despachar pipeline esteira`; nenhum verbo a dispara por conta própria.
-# Mitigação do incidente #4952: guardas de lint removidas temporariamente até a engenharia
-# subir o verificador novo (#4941) e a esteira ser refatorada para a chamada correta.
 versao_esquema: 2
 pipeline: esteira
 entra_por: ops
@@ -28,7 +26,7 @@ instrucoes:
       - --json
     saidas:
       - sha
-    tempo_maximo: 60
+    tempo_maximo: 180
     em_saida:
       "0": segue
       "1": para
@@ -37,6 +35,79 @@ instrucoes:
       "4": para
       "5": para
     volta: nenhuma
+    guardas:
+      - id: guarda-admissao
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
+          - "gabarito:admissao"
+        args:
+          - "repositorio:{repositorio}"
+          - "{ler-ramo.sha}"
+          - "--card"
+          - "{card}"
+        paciencia: 30
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+      - id: guarda-antipadroes-de-codigo
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
+          - "gabarito:antipadroes-de-codigo"
+        args:
+          - "repositorio:{repositorio}"
+          - "{ler-ramo.sha}"
+          - "--card"
+          - "{card}"
+        paciencia: 60
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+      - id: guarda-conferir-diagramas
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
+          - "gabarito:conferir-diagramas"
+        args:
+          - "repositorio:{repositorio}"
+          - "{ler-ramo.sha}"
+          - "--card"
+          - "{card}"
+        paciencia: 30
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+      - id: guarda-regua-de-front
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
+          - "gabarito:regua-de-front"
+        args:
+          - "repositorio:{repositorio}"
+          - "{ler-ramo.sha}"
+          - "--card"
+          - "{card}"
+        paciencia: 30
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
 
   - id: sincronizar
     verbo: dev

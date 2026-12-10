@@ -23,7 +23,7 @@ instrucoes:
     args:
       - arvore-da-release
       - "{repositorio}"
-    tempo_maximo: 30
+    tempo_maximo: 90
     em_saida:
       "0": segue
       "1": para
@@ -33,13 +33,47 @@ instrucoes:
       "5": para
     volta: nenhuma
     guardas:
-      - id: guarda-integridade
+      - id: guarda-admissao
         verbo: ops
         substrato: "repositorio:{repositorio}"
         servico: "servico:harness:lint"
         reguas:
           - "gabarito:admissao"
+        args:
+          - "repositorio:{repositorio}"
+          - "{sha}"
+          - "--card"
+          - "{card}"
+        paciencia: 25
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+      - id: guarda-cadeia-de-fornecimento
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
           - "gabarito:cadeia-de-fornecimento"
+        args:
+          - "repositorio:{repositorio}"
+          - "{sha}"
+          - "--card"
+          - "{card}"
+        paciencia: 25
+        em_veredito:
+          sim: segue
+          nao: para
+          nao-sei: para
+          nao-sei-na-catraca: segue
+          escape: segue
+      - id: guarda-conferir-diagramas
+        verbo: ops
+        substrato: "repositorio:{repositorio}"
+        servico: "servico:harness:lint"
+        reguas:
           - "gabarito:conferir-diagramas"
         args:
           - "repositorio:{repositorio}"
