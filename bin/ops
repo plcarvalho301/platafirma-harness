@@ -11,6 +11,12 @@
 # depende: python3 · lib/despacho · lib/verificador · lib/ajuda · lib/cliente_io · bin/_release · bin/_infra
 set -euo pipefail
 
+# Break-glass rodado via sudo -u claudinho a partir de pasta 0700 do dono (ex.: ~/platafirma-posto):
+# normaliza cwd ilegivel antes de subprocessos como git clone falharem com Permission denied.
+if [ ! -r . ] || [ ! -x . ]; then
+  cd "${TMPDIR:-/tmp}" 2>/dev/null || cd /
+fi
+
 AQUI="$(dirname "$(readlink -f "$0")")"
 . "$AQUI/../lib/raizes.sh"
 . "$AQUI/../lib/ajuda/servir.sh"

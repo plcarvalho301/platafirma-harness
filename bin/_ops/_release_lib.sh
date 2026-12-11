@@ -34,6 +34,10 @@
 # conforme: parcial
 set -euo pipefail
 
+if [ ! -r . ] || [ ! -x . ]; then
+  cd "${TMPDIR:-/tmp}" 2>/dev/null || cd /
+fi
+
 # As duas raízes de produção (desenho #3010 §1): release em /opt, instância em /srv. Nada
 # deste verbo lê a bancada — nem para achar a URL de uma família nova.
 AQUI="${AQUI:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/..}"
@@ -1368,7 +1372,7 @@ _posto_gerar_e_empurrar() {  # $1=repo $2=sha_novo $3=url_posto $4=py_posto $5=a
     rm -rf "$tmp_dir" 2>/dev/null || true
     exec 9>&- || true
   }
-  if ! out_gerar="$(GIT_TERMINAL_PROMPT=0 "$GIT" clone -q --branch main --single-branch "$url_posto" "$tmp_dir" 2>&1)"; then
+  if ! out_gerar="$(cd "${TMPDIR:-/tmp}" && GIT_TERMINAL_PROMPT=0 "$GIT" clone -q --branch main --single-branch "$url_posto" "$tmp_dir" 2>&1)"; then
     printf 'posto:     ERRO — clone de platafirma-posto falhou (%s); repita a promoção para retomar\n' \
       "$(printf '%s\n' "$out_gerar" | tail -n 3 | tr '\n' ' ')" >&2
     _posto_limpar
@@ -3747,7 +3751,8 @@ esperar_reinicio_pendente_porta() {
 # Deixa em $PROD_RAIZ e Docker só o que a release no ar (current) usa.
 expurgar_fosseis() {  # $1=ver (0=apaga, 1=mostra o que sairia)
   local ver="${1:-0}" ab_dir="${PF_ABERTURA_DIR:-$PLATAFIRMA_INSTANCIA/var/abertura-""publicada}"
-  python3 - "$PROD_RAIZ" "$PONTOS" "$ab_dir" "$VENVS" "$ver" "$AQUI/_release/expurgo" "$AQUI/../lib/ops_promocao_reservas.py" <<'PY'
+  python3 - "$PROD_RAIZ" "$PONTOS" "$ab_dir" "$VENVS" "$ver" "$AQUI/_release/expurgo" "$AQUI/../lib/ops_promocao_reservas.py" "${PF_LOCK_FAMILIA:-}" <<'PY'
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -3765,6 +3770,7 @@ venvs_reg = Path(sys.argv[4])
 ver = sys.argv[5] == "1"
 expurgo_path = Path(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else None
 reservas_path = Path(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7] else None
+familia_propria = sys.argv[8] if len(sys.argv) > 8 else ""
 
 removidos = []
 
@@ -3860,38 +3866,67 @@ if prod_raiz.is_dir():
         if nome == "anterior" or re.fullmatch(r"v\d+.*", nome):
             _apagar(entry, f"raiz:{nome}")
 
-    # 2. Por família: remove anterior e todas as árvores de revisão que não são o current
+    # 2. Por família: remove anterior e todas as árvores de revisão que não são o current.
+    # Incidente #4962: serializa cada outra família via LOCK_EX|LOCK_NB em <pontos>/<familia>/.promocao.lock
+    # e re-resolve current sob o lock para não apagar árvore recém-promovida por outra cadeira.
     for entry in sorted(prod_raiz.iterdir()):
         nome = entry.name
         if nome in ("current", "venv", "terceiros", "anterior", "projecoes", "ferramentas") or re.fullmatch(r"v\d+.*", nome):
             continue
         if not entry.is_dir() or entry.is_symlink():
             continue
-        cur = entry / "current"
-        ant = entry / "anterior"
-        if ant.exists() or ant.is_symlink():
-            _apagar(ant, f"anterior:{nome}")
-        ponto_ant = pontos / nome / "anterior"
-        if ponto_ant.exists() or ponto_ant.is_symlink():
-            _apagar(ponto_ant, f"ponto-anterior:{nome}")
-        if not cur.exists():
-            continue
+        lock_fh = None
+        if not ver and nome != familia_propria:
+            lock_path = pontos / nome / ".promocao.lock"
+            try:
+                lock_path.parent.mkdir(parents=True, exist_ok=True)
+                lock_fh = open(lock_path, "a+", encoding="utf-8")
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if lock_fh is not None:
+                    lock_fh.close()
+                print(f"mantido:   familia:{nome} (em promoção — lock ativo)")
+                continue
+            except OSError:
+                if lock_fh is not None:
+                    lock_fh.close()
+                    lock_fh = None
         try:
-            cur_real = cur.resolve()
-        except OSError:
-            continue
-        if nome in FAMILIAS_EM_PROMOCAO_SEGURA:
-            print(f"mantido:   familia:{nome} (em promoção — modo seguro)")
-            continue
-        for filho in sorted(entry.iterdir()):
-            if filho.name in ("current", ".repo.git", "anterior"):
+            cur = entry / "current"
+            ant = entry / "anterior"
+            if ant.exists() or ant.is_symlink():
+                _apagar(ant, f"anterior:{nome}")
+            ponto_ant = pontos / nome / "anterior"
+            if ponto_ant.exists() or ponto_ant.is_symlink():
+                _apagar(ponto_ant, f"ponto-anterior:{nome}")
+            if not cur.exists():
                 continue
             try:
-                if filho.resolve() == cur_real:
-                    continue
+                cur_real = cur.resolve()
             except OSError:
-                pass
-            _apagar(filho, f"arvore:{nome}/{filho.name[:12]}")
+                continue
+            if nome in FAMILIAS_EM_PROMOCAO_SEGURA:
+                print(f"mantido:   familia:{nome} (em promoção — modo seguro)")
+                continue
+            for filho in sorted(entry.iterdir()):
+                if filho.name in ("current", ".repo.git", "anterior"):
+                    continue
+                try:
+                    filho_real = filho.resolve()
+                    if filho_real == cur_real:
+                        continue
+                    if cur.exists() and filho_real == cur.resolve():
+                        continue
+                except OSError:
+                    continue
+                _apagar(filho, f"arvore:{nome}/{filho.name[:12]}")
+        finally:
+            if lock_fh is not None:
+                try:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                lock_fh.close()
 
     # 3. Atalhos quebrados em /opt/platafirma/current/
     atalhos = prod_raiz / "current"
