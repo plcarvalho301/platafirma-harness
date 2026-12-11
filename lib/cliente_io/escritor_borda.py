@@ -480,8 +480,16 @@ def detectar_leitura_parcial(texto: str) -> bool:
     return bool(_RE_PARCIAL_ENVELOPE.search(limpo))
 
 
-def parsear_trecho(texto: str) -> TrocaTrecho:
+_PROXIMO_PATCH_PADRAO = "casa gravar <classe> <chave> <versao> --formato patch"
+_CURA_TRECHO_PATCH = (
+    'Formato trecho leva um par só {"antes": "<texto>", "depois": "<texto>"}; '
+    "para várias trocas no mesmo documento numa só chamada, use --formato patch com diff unificado."
+)
+
+
+def parsear_trecho(texto: str, *, proximo_patch: str = "") -> TrocaTrecho:
     """Converte o JSON de entrada de `--formato trecho` em TrocaTrecho."""
+    prox = proximo_patch or _PROXIMO_PATCH_PADRAO
     try:
         obj = json.loads(texto)
     except ValueError as exc:
@@ -491,9 +499,9 @@ def parsear_trecho(texto: str) -> TrocaTrecho:
                 codigo="trecho-invalido",
                 onde="stdin",
                 recebido=str(exc),
-                regra='formato trecho exige JSON {"antes", "depois", "todos"?}',
-                cura='envie um objeto JSON com "antes" não vazio e "depois" em texto',
-                proximo="",
+                regra='formato trecho exige objeto JSON {"antes", "depois", "todos"?}',
+                cura=_CURA_TRECHO_PATCH,
+                proximo=prox,
             )
         ) from exc
     if not isinstance(obj, dict):
@@ -503,9 +511,9 @@ def parsear_trecho(texto: str) -> TrocaTrecho:
                 codigo="trecho-invalido",
                 onde="stdin",
                 recebido=type(obj).__name__,
-                regra='formato trecho exige objeto JSON {"antes", "depois"}',
-                cura="envie um objeto JSON em vez de lista ou escalar",
-                proximo="",
+                regra='formato trecho aceita um único objeto JSON {"antes", "depois"} por chamada',
+                cura=_CURA_TRECHO_PATCH,
+                proximo=prox,
             )
         )
     antes = obj.get("antes")
@@ -519,8 +527,8 @@ def parsear_trecho(texto: str) -> TrocaTrecho:
                 onde="stdin",
                 recebido=str(list(obj.keys())),
                 regra='"antes" deve ser string não vazia, "depois" string e "todos" booleano',
-                cura='informe {"antes": "<texto>", "depois": "<texto>"}',
-                proximo="",
+                cura=_CURA_TRECHO_PATCH,
+                proximo=prox,
             )
         )
     return TrocaTrecho(antes=antes, depois=depois, todos=todos)
@@ -1647,20 +1655,33 @@ def _validar_flags_e_opcoes(
     return pedido_id, documento, formato, permitir_vazio, "--json" in bools
 
 
-def _converter_conteudo(
+def _montar_proximo_patch(
+    verbo: str,
     forma: str,
-    formato: str,
+    alvo: tuple[str | None, str | None, str | None],
+    documento: str | None,
+) -> str:
+    classe, chave, versao = alvo
+    partes = [verbo, forma, classe or "<classe>", chave or "<chave>", versao or "<versao>"]
+    if documento:
+        partes.extend(["--documento", documento])
+    partes.extend(["--formato", "patch"])
+    return " ".join(partes)
+
+
+def _ler_texto_entrada(
+    forma: str,
     stdin_bytes: bytes | None,
     teto_bytes: int,
     *,
     permitir_vazio: bool,
-) -> tuple[str | None, TrocaTrecho | None, PatchEstrito | None]:
+) -> str | None:
     if forma in _FORMAS_SEM_STDIN:
-        return None, None, None
+        return None
     texto = _decodificar_stdin_nao_parcial(stdin_bytes, teto_bytes)
     if not texto:
         if permitir_vazio:
-            return "", None, None
+            return ""
         raise RecusaEscrita(
             ErroEscrita(
                 saida=2,
@@ -1672,8 +1693,21 @@ def _converter_conteudo(
                 proximo="",
             )
         )
+    return texto
+
+
+def _aplicar_formato_conteudo(
+    texto: str | None,
+    formato: str,
+    *,
+    proximo_patch: str = "",
+) -> tuple[str | None, TrocaTrecho | None, PatchEstrito | None]:
+    if texto is None:
+        return None, None, None
+    if texto == "":
+        return "", None, None
     if formato == "trecho":
-        return None, parsear_trecho(texto), None
+        return None, parsear_trecho(texto, proximo_patch=proximo_patch), None
     if formato == "patch":
         return None, None, parsear_patch_estrito(texto)
     return texto, None, None
@@ -1700,12 +1734,21 @@ def parsear_pedido(
     pedido_id, documento, formato, permitir_vazio, como_json = _validar_flags_e_opcoes(
         dados.forma, entrada.valores, entrada.bools
     )
-    conteudo, trecho, patch = _converter_conteudo(
+    texto_entrada = _ler_texto_entrada(
         dados.forma,
-        formato,
         stdin_bytes,
         politica.entrada_max_bytes,
         permitir_vazio=permitir_vazio,
+    )
+    conteudo, trecho, patch = _aplicar_formato_conteudo(
+        texto_entrada,
+        formato,
+        proximo_patch=_montar_proximo_patch(
+            verbo,
+            dados.forma,
+            (dados.classe, dados.chave, dados.versao),
+            documento,
+        ),
     )
     return PedidoEscrita(
         verbo=verbo,
