@@ -1,7 +1,7 @@
 """borda — conversão em passada única de `<verbo> verificar …` num `PedidoVerificacao` (card #4941).
 
 Aplica o padrão Parse, don't validate: recusa flag desconhecida, caminho solto de sistema
-de arquivos, múltiplos quesitos ou chave fora da gramática na saída 2, antes de abrir
+de arquivos, combinação de vários alvos com várias réguas ou chave fora da gramática na saída 2, antes de abrir
 rede, banco ou disco. Reaproveita `Recusa` de `lib/cliente_io/recusa.py` (teto de 200
 caracteres em `recebido` e sanitização de tokens inline).
 """
@@ -465,17 +465,6 @@ def converter_chamada(
         posicionais.append(arg)
         idx += 1
 
-    if len(estado.reguas) > 1:
-        raise Recusa(
-            2,
-            "regua-incompativel",
-            onde="--regua",
-            recebido=sanitizar_recebido(", ".join(estado.reguas)),
-            regra=_REGRA_BORDA,
-            cura="uma chamada singular ao verificador aceita no máximo um quesito (--regua); para vários quesitos, use motor",
-            proximo=f"{verbo_limpo} verificar <alvo> --regua {estado.reguas[0]}",
-        )
-
     if not posicionais:
         raise Recusa(
             2,
@@ -536,6 +525,20 @@ def converter_chamada(
         alvos_brutos = [alvos_brutos[0]]
 
     alvos = tuple(_normalizar_chave(tok, onde="alvo", verbo=verbo_limpo) for tok in alvos_brutos)
+    reguas_unicas = tuple(dict.fromkeys(estado.reguas))
+    if len(alvos) > 1 and len(reguas_unicas) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=sanitizar_recebido(", ".join(reguas_unicas)),
+            regra=_REGRA_BORDA,
+            cura=(
+                "não é permitido combinar vários alvos com várias réguas na mesma chamada; "
+                "informe um único alvo para várias réguas ou uma única régua para vários alvos"
+            ),
+            proximo=f"{verbo_limpo} verificar {alvos[0]} --regua {reguas_unicas[0]}",
+        )
     if not permitir_multiplos_alvos and len(alvos) > 1:
         raise Recusa(
             2,
@@ -543,7 +546,7 @@ def converter_chamada(
             onde="alvo",
             recebido=sanitizar_recebido(", ".join(alvos)),
             regra=_REGRA_BORDA,
-            cura="a unidade do ato verificar é um único quesito sobre um único alvo por chamada",
+            cura="a unidade do ato verificar é um único alvo por chamada quando vários alvos estão desabilitados",
             proximo=f"{verbo_limpo} verificar {alvos[0]}",
         )
 
@@ -558,7 +561,7 @@ def converter_chamada(
         verbo=verbo_limpo,
         substrato=substrato,
         alvos=alvos,
-        reguas=tuple(estado.reguas),
+        reguas=reguas_unicas,
         como_json=estado.como_json,
         prazo_s=prazo_s,
         revisao=revisao,
@@ -568,7 +571,7 @@ def converter_chamada(
         servido=estado.servido,
         com_avisos=estado.com_avisos,
         com_gabarito_movel=estado.com_gabarito_movel,
-        quesito=estado.reguas[0] if estado.reguas else None,
+        quesito=reguas_unicas[0] if len(reguas_unicas) == 1 else None,
         alvo=alvos[0],
         conteudo_ensaio=conteudo_ensaio,
         orcamento_guarda_ms=estado.orcamento_guarda_ms,
