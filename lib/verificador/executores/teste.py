@@ -436,6 +436,8 @@ def _selecionar_fichas_sincronizacao(
     raiz: Path,
     arquivos_mudados: Sequence[str],
     leitor: Any,
+    *,
+    repositorio: str = "",
 ) -> tuple[str, ...]:
     """Seleciona as fichas `teste:<slug>` sem exigência cuja construção ou arquivo mudou."""
     if not arquivos_mudados:
@@ -446,7 +448,9 @@ def _selecionar_fichas_sincronizacao(
     except OlariaIndisponivelErro as exc:
         raise ErroLaudoSuite(3, "catalogo-fora", str(exc)) from exc
 
-    prefixos_por_comp, _, _ = _indexar_fichas_componentes(fichas_comp, fichas_iface)
+    prefixos_por_comp, _, _ = _indexar_fichas_componentes(
+        fichas_comp, fichas_iface, repositorio=repositorio
+    )
     vinculo_por_arquivo, fichas_por_chave = _coletar_vinculos_arvore(raiz)
     componentes_alterados, _, _ = _mapear_arquivos_mudados(
         arquivos_mudados, prefixos_por_comp, vinculo_por_arquivo
@@ -531,7 +535,9 @@ def _executar_laudo_sincronizacao(
         else _LeitorSubidaBanco(prazo_s=min(30.0, max(1.0, opcoes.prazo_s)))
     )
     arquivos_mudados = _arquivos_mudados_repositorio(alvo, raiz)
-    chaves_fichas = _selecionar_fichas_sincronizacao(raiz, arquivos_mudados, leitor_sinc)
+    chaves_fichas = _selecionar_fichas_sincronizacao(
+        raiz, arquivos_mudados, leitor_sinc, repositorio=_repositorio_do_alvo(alvo)
+    )
     familia = (alvo.familia or alvo.slug).strip()
     jurado_cob = _construir_jurado_cobertura_sincronizacao(alvo, familia, sha, ambiente)
     return julgar_guarda_sincronizacao(

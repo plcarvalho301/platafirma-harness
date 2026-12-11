@@ -117,6 +117,8 @@ def _arquivo_sob_prefixo(arquivo: str, prefixo: str) -> bool:
 def _indexar_fichas_componentes(
     fichas_comp: Sequence[Mapping[str, Any]],
     fichas_iface: Sequence[Mapping[str, Any]],
+    *,
+    repositorio: str = "",
 ) -> tuple[
     dict[str, list[str]],
     dict[str, set[str]],
@@ -131,6 +133,11 @@ def _indexar_fichas_componentes(
             continue
         chave_raw = str(ficha.get("chave") or "").strip()
         if not chave_raw:
+            continue
+        # `caminho` é relativo à raiz do repositório de `versiona-se-em` (referencia:componente):
+        # sem o filtro, um prefixo como `deploy` casa arquivo de outro repositório.
+        repos_ficha = _extrair_ligacoes_saida(ficha, ("versiona-se-em",))
+        if repositorio and f"repositorio:{repositorio}" not in repos_ficha:
             continue
         comp = _normalizar_chave_componente(chave_raw)
         prefixos_por_comp[comp] = _extrair_caminhos_ficha(ficha)
@@ -496,6 +503,7 @@ def calcular_raio_subida(
     *,
     abrange: Sequence[str] | None = None,
     leitor: LeitorRaioSubida | None = None,
+    repositorio: str = "",
 ) -> RaioSubida:
     """Calcula o raio detectado da guarda da subida e seleciona fichas de consumidores e incidentes.
 
@@ -515,6 +523,7 @@ def calcular_raio_subida(
     prefixos_por_comp, interfaces_por_comp, consumos_por_comp = _indexar_fichas_componentes(
         fichas_comp,
         fichas_iface,
+        repositorio=repositorio,
     )
     vinculo_por_arquivo, fichas_teste_arvore = _coletar_vinculos_arvore(raiz)
     componentes_alterados, raio_total, motivos_raio_total = _mapear_arquivos_mudados(

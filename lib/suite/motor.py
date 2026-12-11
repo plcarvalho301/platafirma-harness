@@ -762,6 +762,7 @@ def julgar_guarda_subida(  # noqa: PLR0913 -- parâmetros de injeção da guarda
             arquivos_mudados,
             abrange=abrange,
             leitor=leitor,
+            repositorio=cfg.repositorio,
         )
     except OlariaIndisponivelErro as exc:
         raise ErroLaudoSuite(3, "catalogo-fora", str(exc)) from exc
