@@ -412,13 +412,22 @@ def _checar_gate_oauth2(
     env_serv = conteiner.get("env_gate")
     if (cmd_serv is None or env_serv is None) and hasattr(ctx.adaptador, "inspecionar_gate_oauth2"):
         prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
-        try:
-            det = ctx.adaptador.inspecionar_gate_oauth2(c_nome, prazo_ms)
-        except Recusa:
-            det = None
-        if isinstance(det, Mapping):
-            cmd_serv = det.get("cmd", [])
-            env_serv = det.get("env_gate", {})
+        det = ctx.adaptador.inspecionar_gate_oauth2(c_nome, prazo_ms)
+        if not isinstance(det, Mapping):
+            ap = (
+                "PR0",
+                f"conteiner:{c_nome}",
+                f"gate '{c_nome}' servido não inspecionado (retorno vazio da sonda Docker)",
+                "verifique o acesso ao soquete Docker e repita a verificação",
+            )
+            raise parcial_nao_olhado(
+                "gate-oauth2",
+                alvo_chave,
+                f"inspeção do gate '{c_nome}' servido retornou vazia",
+                [item_veredito(alvo_chave, "nao-sei", ctx.regua.servico, apontamento=ap, servido=dict(conteiner))],
+            )
+        cmd_serv = det.get("cmd", [])
+        env_serv = det.get("env_gate", {})
 
     if cmd_serv is not None or env_serv is not None:
         div_serv = divergencia_filtro_gate(
