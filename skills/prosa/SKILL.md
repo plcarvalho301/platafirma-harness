@@ -11,17 +11,17 @@ O texto da casa, o ato normativo e o verbete de conceito existem para quem chega
 
 ## Roteador de réguas
 
-Ache o texto na tabela e rode uma chamada por régua com o rascunho na entrada padrão — o servidor aceita uma única `--regua` por chamada, e várias réguas rodam num `lote` de `casa` (ou troque `prosa` pela `<chave>` no documento já fichado). Quando o pedido mudar o registro padrão («faz enxuta», «escreve para leigo»), rode também `--regua gabarito:prosa-registro`.
+Ache o texto na tabela e rode `casa verificar prosa` passando todas as `--regua` do mesmo texto na mesma chamada com o rascunho na entrada padrão (ou troque `prosa` pela `<chave>` no documento já fichado). Quando o pedido mudar o registro padrão («faz enxuta», «escreve para leigo»), acrescente `--regua gabarito:prosa-registro` na mesma chamada.
 
-| Texto | Antes de redigir | Comandos no servidor (uma `--regua` por chamada) |
+| Texto | Antes de redigir | Comandos no servidor |
 |---|---|---|
-| Documento de classe da casa (instância, referência, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, gênero e caminho) | `casa verificar prosa --regua gabarito:marcas-pt-br` e `casa verificar prosa --regua <gabarito-do-genero>` |
-| Verbete de conceito do tesauro | `busca ler referencia:conceito` (não leia `shape:conceito`) | `casa verificar prosa --regua gabarito:marcas-pt-br` e `casa verificar prosa --regua gabarito:verbete-conceito` |
-| Política interna ou ato normativo (portaria, resolução, IN, regimento, norma) | `busca ler shape:<classe>`, quando houver | `casa verificar prosa --regua gabarito:marcas-pt-br` e `casa verificar prosa --regua gabarito:redacao-normativa` (em política da casa, rode também `--regua gabarito:prosa-diretriz`) |
-| Corpo de épico, feature, story ou item do inventário | modelo do card | `casa verificar prosa --regua gabarito:marcas-pt-br`, `--regua gabarito:prosa-proposta`, `--regua gabarito:card` e `tarefas verificar card:<n>` |
-| Comentário no rastreador | — | `casa verificar prosa --regua gabarito:marcas-pt-br` e `casa verificar prosa --regua gabarito:card` |
-| Cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida | `busca ler shape:<classe>` | `casa verificar prosa --regua gabarito:marcas-pt-br` e `casa verificar prosa --regua gabarito:comportamento` |
-| Gatilho, descrição de tool ou skill, mensagem de erro, retorno de ato | no gatilho, `busca ler referencia:gatilho` | `casa verificar prosa --regua gabarito:marcas-pt-br` e `casa verificar prosa --regua gabarito:prosa-ambiente` |
+| Documento de classe da casa (instância, referência, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, gênero e caminho) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
+| Verbete de conceito do tesauro | `busca ler referencia:conceito` (não leia `shape:conceito`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:verbete-conceito` |
+| Política interna ou ato normativo (portaria, resolução, IN, regimento, norma) | `busca ler shape:<classe>`, quando houver | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:redacao-normativa` (em política da casa, acrescente `--regua gabarito:prosa-diretriz`) |
+| Corpo de épico, feature, story ou item do inventário | modelo do card | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-proposta --regua gabarito:card` e `tarefas verificar card:<n>` |
+| Comentário no rastreador | — | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card` |
+| Cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida | `busca ler shape:<classe>` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:comportamento` |
+| Gatilho, descrição de tool ou skill, mensagem de erro, retorno de ato | no gatilho, `busca ler referencia:gatilho` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-ambiente` |
 
 ### Gabaritos de gênero disponíveis
 
@@ -32,7 +32,7 @@ Quando a `shape` ainda apontar valor antigo no campo `genero`, traduza assim: `r
 ### Como rodar o ciclo
 
 1. Redija o texto seguindo as seções da classe (ou da referência de conceito) e a linha geral abaixo. Se a `shape` declara seções, siga a ordem dela: mínimo 1 entra sempre, mínimo 0 só se muda o que o leitor faz e escrita `derivado` não se escreve à mão.
-2. Envie o rascunho ao servidor pelos comandos da tabela, passando uma única `--regua` por chamada (num `lote` de `casa` quando houver mais de uma).
+2. Envie o rascunho ao servidor pelos comandos da tabela, passando todas as `--regua` daquele texto numa única chamada de `casa verificar prosa`.
 3. Reescreva apenas os pontos devolvidos nos apontamentos, seguindo a cura de cada um, e re-rode até estabilizar.
 4. Se o servidor recusar com régua inexistente, corrija o slug da régua — nunca abra arquivo local de régua no lugar.
 5. Se o juiz local do servidor responder indisponível, aplique os apontamentos determinísticos e anote o que ficou sem juízo, sem dar o texto por conforme em silêncio.
