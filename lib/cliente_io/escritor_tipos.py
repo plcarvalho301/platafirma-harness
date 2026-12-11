@@ -30,7 +30,10 @@ FORMAS_ESCRITA = frozenset(
 FORMAS_ENSAIAR = frozenset({"criar", "trocar", "recompor"})
 FORMAS_NOMES = frozenset({"abrir", "encerrar"})
 FORMATOS_CONTEUDO = frozenset({"inteiro", "trecho", "patch"})
-DOCUMENTOS_ALVO = frozenset({"golden", "referencia", "html"})
+# Resíduos de desenho irmãos do golden (`<golden>.fonte.json`, `<golden>.plano.json`):
+# só se retiram, nunca se gravam (espelha platafirma-leitor-escritor@escrita/tipos.py).
+DOCUMENTOS_RESIDUO = frozenset({"fonte", "plano"})
+DOCUMENTOS_ALVO = frozenset({"golden", "referencia", "html", *DOCUMENTOS_RESIDUO})
 
 CODIGOS_POR_SAIDA: dict[int, frozenset[str]] = {
     1: frozenset(

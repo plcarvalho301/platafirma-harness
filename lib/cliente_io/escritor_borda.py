@@ -15,6 +15,7 @@ from typing import Any, BinaryIO
 
 from .escritor_tipos import (
     DOCUMENTOS_ALVO,
+    DOCUMENTOS_RESIDUO,
     FORMAS_ENSAIAR,
     FORMAS_ESCRITA,
     FORMAS_NOMES,
@@ -1621,8 +1622,20 @@ def _validar_flags_e_opcoes(
                 codigo="conflito-de-opcoes",
                 onde="--documento",
                 recebido=documento,
-                regra="--documento aceita apenas golden, referencia ou html",
-                cura="passe --documento golden, --documento referencia ou --documento html",
+                regra="--documento aceita apenas golden, referencia, html, fonte ou plano",
+                cura="passe --documento golden, referencia, html, fonte ou plano",
+                proximo="",
+            )
+        )
+    if documento in DOCUMENTOS_RESIDUO and forma != "retirar":
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=2,
+                codigo="conflito-de-opcoes",
+                onde="--documento",
+                recebido=documento,
+                regra="--documento fonte ou plano só se usa para retirar o resíduo de desenho da figura",
+                cura="use casa retirar com --documento fonte ou plano; para gravar, use golden, referencia ou html",
                 proximo="",
             )
         )

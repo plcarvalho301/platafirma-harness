@@ -79,10 +79,10 @@ operacoes:
     escrita: true
     resumo: remove documento golden ou referência órfão de platafirma-casa pela chave canônica da classe via escritor único
     uso:
-      - "casa retirar <classe> <chave> [<versao>] [--documento golden|referencia|html] [--pedido <uuid7>] [--json]"
+      - "casa retirar <classe> <chave> [<versao>] [--documento golden|referencia|html|fonte|plano] [--pedido <uuid7>] [--json]"
     flags:
-      - flag: "--documento golden|referencia|html"
-        resumo: escolhe qual documento remover (golden, referencia ou html irmão de figura)
+      - flag: "--documento golden|referencia|html|fonte|plano"
+        resumo: escolhe qual documento remover (golden, referencia, html irmão de figura, ou resíduo de desenho .fonte.json ou .plano.json irmão do golden)
       - flag: "--pedido <uuid7>"
         resumo: chave de idempotência da remoção
       - flag: "--json"
