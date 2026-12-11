@@ -1447,37 +1447,55 @@ _DESPACHO_LOUSA = {
     ("apagar", "lousa"): _lousa_apagar,
 }
 
+_FORMAS_COM_BALDE = frozenset({"listar", "ler", "trocar"})
+
+
+def _recusa_classe_lousa(forma: str, codigo: str, recebido: str) -> int:
+    suporta_balde = forma in _FORMAS_COM_BALDE
+    if codigo == "classe-ausente":
+        regra = (
+            f"fila {forma} exige a classe alvo: lousa ou balde"
+            if suporta_balde
+            else f"fila {forma} exige a classe alvo: lousa"
+        )
+        cura = (
+            f"Informe a classe alvo: `fila {forma} lousa` ou `fila {forma} balde`."
+            if suporta_balde
+            else f"Informe a classe alvo: `fila {forma} lousa`."
+        )
+    else:
+        regra = (
+            f"fila {forma} aceita apenas as classes lousa ou balde"
+            if suporta_balde
+            else f"fila {forma} aceita apenas a classe lousa"
+        )
+        cura = (
+            f"Use `fila {forma} lousa` ou `fila {forma} balde`."
+            if suporta_balde
+            else f"Use `fila {forma} lousa`."
+        )
+    return recusar_uso(
+        "fila",
+        forma,
+        DetalheRecusaUso(
+            codigo=codigo,
+            onde=f"fila {forma}",
+            recebido=recebido,
+            regra=regra,
+            cura=cura,
+            proximo=f"fila {forma} --help",
+        ),
+    )
+
 
 def executar_forma_lousa(forma: str, argv: list[str]) -> int:
     """Despacha uma forma do catálogo (`ler`, `listar`, `criar`, `trocar`, `apagar`) sobre `lousa`."""
     if not argv:
-        return recusar_uso(
-            "fila",
-            forma,
-            DetalheRecusaUso(
-                codigo="classe-ausente",
-                onde=f"fila {forma}",
-                recebido="(ausente)",
-                regra=f"fila {forma} exige a classe alvo: lousa",
-                cura=f"Informe a classe alvo: `fila {forma} lousa`.",
-                proximo=f"fila {forma} --help",
-            ),
-        )
+        return _recusa_classe_lousa(forma, "classe-ausente", "(ausente)")
     classe, resto = argv[0], argv[1:]
     if classe.startswith("-"):
         return recusar_flag("fila", forma, classe)
     tratador = _DESPACHO_LOUSA.get((forma, classe))
     if tratador is None:
-        return recusar_uso(
-            "fila",
-            forma,
-            DetalheRecusaUso(
-                codigo="classe-invalida",
-                onde=f"fila {forma}",
-                recebido=classe,
-                regra=f"fila {forma} aceita apenas a classe lousa",
-                cura=f"Use `fila {forma} lousa`.",
-                proximo=f"fila {forma} --help",
-            ),
-        )
+        return _recusa_classe_lousa(forma, "classe-invalida", classe)
     return tratador(resto)
