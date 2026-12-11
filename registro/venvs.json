@@ -112,26 +112,10 @@
     "lock": "casa-site/requirements.txt",
     "teste": "casa-site/tests"
   },
-  "_casa-site-tela": "stack node da prova de navegador do site da casa (card #3904): o lock proprio de casa-site/tests poe o node_modules na raiz do clone, de onde `import 'puppeteer-core'` se resolve a partir de casa-site/tests/*.mjs. Sem 'teste': a prova abre navegador e e `degrau: demanda` (decisao do dono de 17/10/2026, #3735), fora do portao; roda por alvo, `teste rodar casa-site-tela@<bancada> casa-site/tests/prova_casca.mjs`.",
-  "casa-site-tela": {
-    "familia": "platafirma-conhecimento",
-    "lock": "casa-site/tests/package-lock.json"
-  },
-  "_registros": "suite do registro de familias de evento do core (#3878): le so a arvore da rev (as migracoes de deploy/*/init e registros/familias/), com pytest e PyYAML. Primeira suite python do platafirma-core; os testes bash de deploy/tests seguem fora do portao, como antes.",
-  "core": {
-    "familia": "platafirma-core",
-    "lock": "deploy/requirements-teste.txt",
-    "teste": "deploy"
-  },
-  "registros": {
-    "familia": "platafirma-core",
-    "lock": "registros/requirements-teste.txt",
-    "teste": "registros"
-  },
-  "_eventos": "suite do servico do banco de eventos de plataforma (corpo do épico 4274, #3918): rota de escrita e API de leitura em platafirma-core deploy/eventos/servico. Testa regra pura e rotas HTTP contra repositorio de memoria, sem banco nem rede; o SQL se prova por ensaio no banco, fora do portao. O lock inclui o requirements.txt de producao.",
+  "_eventos": "suite do servico do banco de eventos de plataforma (corpo do épico 4274, #3918): rota de escrita e API de leitura em platafirma-core deploy/eventos/servico. Testa regra pura e rotas HTTP contra repositorio de memoria, sem banco nem rede; o SQL se prova por ensaio no banco, fora do portao. Usa o requirements.txt pinado de producao.",
   "eventos": {
     "familia": "platafirma-core",
-    "lock": "deploy/eventos/servico/requirements-teste.txt",
+    "lock": "deploy/eventos/servico/requirements.txt",
     "teste": "deploy/eventos/servico"
   },
   "porta": {
@@ -141,7 +125,7 @@
   },
   "marcacao": {
     "familia": "platafirma-motor",
-    "lock": "deploy/marcacao/requirements-teste.txt",
+    "lock": "deploy/marcacao/requirements.txt",
     "teste": "deploy/marcacao"
   },
   "busca": {
@@ -151,7 +135,7 @@
   },
   "rastreador": {
     "familia": "platafirma-rastreador",
-    "lock": "api/requirements-teste.txt",
+    "lock": "api/requirements.txt",
     "teste": "api"
   },
   "_vault-ontologia": "suite do vault da ontologia do posto (#2856 linha 453) e tabela de harnesses (#4345, premissa 2): o posto e familia promovida em registro/familias.json com release servida no host; o lock ferramentas/vault-ontologia/uv.lock entra no `release conferir dependencias` e a porta le harnesses/tabela.yaml da release no ar. As listas de portao moram em ferramentas/vault-ontologia/testes/VERDES e harnesses/tests/VERDES.",
