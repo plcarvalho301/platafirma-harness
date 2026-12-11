@@ -1117,17 +1117,38 @@ case "$SUB" in
         DS="$REGUA_DIR/ssg-ubuntu2404-ds-sem-cpe.xml"
         [ -f "$DS" ] || { echo "datastream derivado ausente em $DS — rode: seg ssg derivar ssg-ubuntu2404-ds.xml" >&2; exit 1; }
         STAMP="$(date +%Y%m%dT%H%M)"; mkdir -p "$OUT"
+        LOG="$OUT/eval-${ALVO}-${STAMP}.log"
+        OSCAP_RC=0
+        set +e
         oscap xccdf eval \
           --profile "xccdf_org.ssgproject.content_profile_${ALVO}" \
           --results-arf "$OUT/arf-${ALVO}-${STAMP}.xml" \
           --report "$OUT/relatorio-${ALVO}-${STAMP}.html" \
-          "$DS" > "$OUT/eval-${ALVO}-${STAMP}.log" 2>&1 || true
+          "$DS" > "$LOG" 2>&1
+        OSCAP_RC=$?
+        set -e
+        if [ "$OSCAP_RC" -ne 0 ] && [ "$OSCAP_RC" -ne 2 ]; then
+          echo "erro ao executar oscap xccdf eval (exit $OSCAP_RC) para perfil $ALVO — veja $LOG" >&2
+          exit 3
+        fi
         echo "perfil: $ALVO   (usuario $(id -un), $([ "$(id -u)" -eq 0 ] && echo root || echo 'SEM root — regras de /etc/shadow, /boot e sysctl NAO foram avaliadas: resultado incompleto, nao e conformidade'))"
-        tr -d '\r' < "$OUT/eval-${ALVO}-${STAMP}.log" \
+        tr -d '\r' < "$LOG" \
           | awk -F'\t' '/^Result/{c[$2]++} END{for(k in c) printf "%-14s %d\n", k, c[k]}' | sort -k2 -rn
         echo
         echo "relatorio: $OUT/relatorio-${ALVO}-${STAMP}.html"
-        echo "falhas:    seg oscap falhas $OUT/eval-${ALVO}-${STAMP}.log"
+        echo "falhas:    seg oscap falhas $LOG"
+        FAIL_COUNT="$(tr -d '\r' < "$LOG" | awk -F'\t' '/^Result/ && $2=="fail"{c++} END{print c+0}')"
+        INCOMP_COUNT="$(tr -d '\r' < "$LOG" | awk -F'\t' '/^Result/ && ($2=="error" || $2=="unknown" || $2=="notchecked"){c++} END{print c+0}')"
+        TOTAL_COUNT="$(tr -d '\r' < "$LOG" | awk -F'\t' '/^Result/{c++} END{print c+0}')"
+        if [ "$FAIL_COUNT" -gt 0 ]; then
+          exit 1
+        fi
+        if [ "$(id -u)" -ne 0 ] || [ "$INCOMP_COUNT" -gt 0 ] || [ "$TOTAL_COUNT" -eq 0 ]; then
+          exit 5
+        fi
+        if [ "$OSCAP_RC" -eq 2 ]; then
+          exit 1
+        fi
         ;;
       falhas)
         [ -n "$ALVO" ] || ajuda_recusar_uso seg oscap --recebido "falhas" --regra "seg oscap falhas exige o log a ler"
