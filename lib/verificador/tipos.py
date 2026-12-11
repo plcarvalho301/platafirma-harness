@@ -614,6 +614,30 @@ class ErroVerificacaoParcial(Exception):
         self.itens = tuple(itens)
 
 
+class ErroReguasInterrompidas(Exception):
+    """Recusa de uma régua no laço de várias réguas, sem perder os vereditos que já fecharam.
+
+    Cada régua tem veredito independente: o que fechou antes da recusa sai inteiro a quem
+    chamou, a régua que não fechou se nomeia e as seguintes ficam como não julgadas.
+    """
+
+    def __init__(
+        self,
+        recusa: Any,
+        *,
+        vereditos: Sequence[Any],
+        regua: str,
+        nao_julgadas: Sequence[str],
+        itens_parciais: Sequence[VereditoItem] = (),
+    ) -> None:
+        super().__init__(getattr(recusa, "cura", "verificação de várias réguas interrompida"))
+        self.recusa = recusa
+        self.vereditos = tuple(vereditos)
+        self.regua = regua
+        self.nao_julgadas = tuple(nao_julgadas)
+        self.itens_parciais = tuple(itens_parciais)
+
+
 @dataclass(frozen=True, slots=True)
 class AmbienteVerificacao:
     """Dependências injetáveis do verificador (sem estado global)."""
