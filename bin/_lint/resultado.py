@@ -5,7 +5,9 @@ from typing import Any, Optional
 
 from verificador.tipos import Apontamento as ApontamentoVerificador
 
-_SEVERIDADES_VALIDAS = frozenset({"bloqueante", "aviso", "inconclusivo"})
+# O tipo canônico (ato:verificar) só aceita `bloqueante` e `aviso`. O item que ficou sem julgar
+# já sai em `nao_julgados` e no sinal `inconclusivo` do resultado; no apontamento ele é aviso.
+_SEVERIDADES_CANONICAS = frozenset({"bloqueante", "aviso"})
 
 
 class Apontamento:
@@ -33,10 +35,10 @@ class Apontamento:
         self.na_catraca = bool(na_catraca)
 
     def para_canonico(self, chave_alvo: str) -> ApontamentoVerificador:
-        """Projeta o apontamento para o registro imutável canônico preservando `inconclusivo`."""
+        """Projeta o apontamento para o registro imutável canônico; `inconclusivo` e o desconhecido viram `aviso`."""
         lugar = f"{self.arquivo}:{self.linha}" if self.arquivo else str(self.linha)
         sev_norm = self.severidade.strip().lower()
-        severidade = sev_norm if sev_norm in _SEVERIDADES_VALIDAS else "aviso"
+        severidade = sev_norm if sev_norm in _SEVERIDADES_CANONICAS else "aviso"
         item_id = (self.id or self.o_que_fere.split(" ", 1)[0] or "item").strip()
         return ApontamentoVerificador(
             item=item_id,
