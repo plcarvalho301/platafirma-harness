@@ -15,7 +15,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -39,6 +39,9 @@ from .casamento import (
     casar_regua,
     casar_regua_construcao_offline,
     casar_regua_producao_offline,
+    casar_reguas,
+    casar_reguas_construcao_offline,
+    casar_reguas_producao_offline,
     reguas_tem_fallback_acervo_construcao,
     reguas_tem_fallback_construcao,
     reguas_tem_fallback_prosa,
@@ -133,10 +136,13 @@ __all__ = [
     "resolver_quesito",
     "resolver_versao_servico_real",
     "verificar_pedido",
+    "verificar_pedido_reguas",
 ]
 
 
 _TETO_RECEBIDO_ERRO = 200
+_SAIDA_INDETERMINAVEL = 5
+_SAIDAS_TRANSITORIAS = (3, 5)
 
 
 def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO) -> int:
@@ -189,12 +195,12 @@ def _tem_fallback_construcao(pedido: PedidoVerificacao, classe_alvo: str) -> boo
     return False
 
 
-def _abrir_fichario_e_casar(
+def _abrir_fichario(
     pedido: PedidoVerificacao,
     classe_alvo: str,
     amb: AmbienteVerificacao,
     pilha: ExitStack,
-) -> tuple[ReguaCasada, LeitorFichario | None, Retrato | None, Recusa | None]:
+) -> tuple[LeitorFichario | None, Retrato | None, Recusa | None, bool, bool]:
     eh_plano_producao = _eh_candidato_producao(pedido, classe_alvo)
     tem_fallback_construcao = not eh_plano_producao and _tem_fallback_construcao(pedido, classe_alvo)
     retrato_aberto: Retrato | None = None
@@ -211,6 +217,18 @@ def _abrir_fichario_e_casar(
                 raise traduzida from exc
             erro_banco = traduzida
 
+    return fichario, retrato_aberto, erro_banco, eh_plano_producao, tem_fallback_construcao
+
+
+def _abrir_fichario_e_casar(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    amb: AmbienteVerificacao,
+    pilha: ExitStack,
+) -> tuple[ReguaCasada, LeitorFichario | None, Retrato | None, Recusa | None]:
+    fichario, retrato_aberto, erro_banco, eh_plano_producao, tem_fallback_construcao = (
+        _abrir_fichario(pedido, classe_alvo, amb, pilha)
+    )
     if fichario is None:
         if tem_fallback_construcao:
             regua_casada, fichario = casar_regua_construcao_offline(pedido, classe_alvo)
@@ -220,19 +238,52 @@ def _abrir_fichario_e_casar(
     try:
         regua_casada = casar_regua(pedido, classe_alvo, fichario)
     except Recusa as exc:
-        if eh_plano_producao and exc.saida in (3, 5):
+        if eh_plano_producao and exc.saida in _SAIDAS_TRANSITORIAS:
             return (
                 casar_regua_producao_offline(pedido, classe_alvo),
                 fichario,
                 retrato_aberto,
                 exc,
             )
-        if tem_fallback_construcao and exc.saida in (3, 5):
+        if tem_fallback_construcao and exc.saida in _SAIDAS_TRANSITORIAS:
             regua_casada, fichario_off = casar_regua_construcao_offline(pedido, classe_alvo)
             return regua_casada, fichario_off, retrato_aberto, erro_banco
         raise
 
     return regua_casada, fichario, retrato_aberto, erro_banco
+
+
+def _abrir_fichario_e_casar_reguas(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    amb: AmbienteVerificacao,
+    pilha: ExitStack,
+) -> tuple[tuple[ReguaCasada, ...], LeitorFichario | None, Retrato | None, Recusa | None]:
+    fichario, retrato_aberto, erro_banco, eh_plano_producao, tem_fallback_construcao = (
+        _abrir_fichario(pedido, classe_alvo, amb, pilha)
+    )
+    if fichario is None:
+        if tem_fallback_construcao:
+            reguas_casadas, fichario = casar_reguas_construcao_offline(pedido, classe_alvo)
+            return reguas_casadas, fichario, retrato_aberto, erro_banco
+        return casar_reguas_producao_offline(pedido, classe_alvo), None, retrato_aberto, erro_banco
+
+    try:
+        reguas_casadas = casar_reguas(pedido, classe_alvo, fichario)
+    except Recusa as exc:
+        if eh_plano_producao and exc.saida in _SAIDAS_TRANSITORIAS:
+            return (
+                casar_reguas_producao_offline(pedido, classe_alvo),
+                fichario,
+                retrato_aberto,
+                exc,
+            )
+        if tem_fallback_construcao and exc.saida in _SAIDAS_TRANSITORIAS:
+            reguas_casadas, fichario_off = casar_reguas_construcao_offline(pedido, classe_alvo)
+            return reguas_casadas, fichario_off, retrato_aberto, erro_banco
+        raise
+
+    return reguas_casadas, fichario, retrato_aberto, erro_banco
 
 
 def _executar_card_commit(
@@ -464,11 +515,94 @@ def _despachar_construcao(
     )
 
 
+def _sub_pedido_regua(
+    pedido: PedidoVerificacao,
+    regua_casada: ReguaCasada,
+    restante_s: float,
+) -> PedidoVerificacao:
+    chave = regua_casada.chaves[0]
+    ctx = (
+        replace(pedido.contexto, prazo_restante_ms=max(1, int(round(restante_s * 1000))))
+        if pedido.contexto is not None
+        else None
+    )
+    return replace(
+        pedido,
+        reguas=(chave,),
+        quesito=chave,
+        prazo_s=restante_s,
+        contexto=ctx,
+    )
+
+
+def _exigir_prazo_restante(
+    deadline: float,
+    chave_regua: str,
+    vereditos_concluidos: Sequence[VereditoEmitido],
+) -> float:
+    restante_s = deadline - time.monotonic()
+    if restante_s > 0:
+        return restante_s
+    recusa = Recusa(
+        5,
+        "tempo-esgotado",
+        onde="verificador",
+        recebido=sanitizar_recebido(chave_regua),
+        regra="ato:verificar §Qual é o contrato de retorno e de recusa?",
+        cura="o prazo monotônico externo da chamada esgotou antes de julgar a régua seguinte",
+    )
+    itens = tuple(item for veredito in vereditos_concluidos for item in veredito.itens)
+    if itens:
+        raise ErroVerificacaoParcial(recusa, itens)
+    raise recusa
+
+
+def _despachar_reguas_em_laco(
+    pedido: PedidoVerificacao,
+    reguas_casadas: Sequence[ReguaCasada],
+    despachar_uma: Callable[[PedidoVerificacao, ReguaCasada, AmbienteVerificacao], VereditoEmitido],
+    *,
+    amb: AmbienteVerificacao,
+    deadline: float,
+) -> tuple[VereditoEmitido, ...]:
+    vereditos: list[VereditoEmitido] = []
+    for rc in reguas_casadas:
+        restante_s = _exigir_prazo_restante(deadline, rc.chaves[0], vereditos)
+        sub_pedido = _sub_pedido_regua(pedido, rc, restante_s)
+        sub_amb = replace(amb, prazo_s=restante_s)
+        try:
+            vereditos.append(despachar_uma(sub_pedido, rc, sub_amb))
+        except ErroVerificacaoParcial as exc:
+            itens_previos = tuple(it for v in vereditos for it in v.itens)
+            if itens_previos:
+                raise ErroVerificacaoParcial(exc.recusa, (*itens_previos, *exc.itens)) from exc
+            raise
+        except Recusa as exc:
+            itens_previos = tuple(it for v in vereditos for it in v.itens)
+            if exc.saida == _SAIDA_INDETERMINAVEL and itens_previos:
+                raise ErroVerificacaoParcial(exc, itens_previos) from exc
+            raise
+    return tuple(vereditos)
+
+
 def verificar_pedido(
     pedido: PedidoVerificacao,
     ambiente: AmbienteVerificacao | None = None,
 ) -> VereditoEmitido:
     """Executa os passos 2 a 7 para um `PedidoVerificacao` já validado na borda."""
+    if len(pedido.reguas) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=sanitizar_recebido(", ".join(pedido.reguas)),
+            regra="ato:verificar §Qual é a forma e a regra de unidade da chamada?",
+            cura=(
+                "verificar_pedido atende uma única régua; "
+                "use verificar_pedido_reguas para várias réguas sobre o mesmo alvo"
+            ),
+            proximo=f"{pedido.verbo} verificar {pedido.alvo} --regua {pedido.reguas[0]}",
+        )
     amb = _ambiente_padrao() if ambiente is None else ambiente
     vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
     classe_alvo = conferir_portoes(pedido, vista)
@@ -513,6 +647,85 @@ def verificar_pedido(
         return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
 
 
+def verificar_pedido_reguas(
+    pedido: PedidoVerificacao,
+    ambiente: AmbienteVerificacao | None = None,
+) -> tuple[VereditoEmitido, ...]:
+    """Executa os passos 2 a 7 para um alvo com uma ou mais réguas, emitindo um veredito por régua."""
+    if len(pedido.alvos) > 1 and len(pedido.reguas) > 1:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=sanitizar_recebido(", ".join(pedido.reguas)),
+            regra="ato:verificar §Qual é a forma e a regra de unidade da chamada?",
+            cura=(
+                "não combine vários alvos com várias réguas na mesma chamada; "
+                "escolha um único alvo ou uma única régua"
+            ),
+            proximo=f"{pedido.verbo} verificar {pedido.alvos[0]} --regua {pedido.reguas[0]}",
+        )
+    if len(pedido.reguas) <= 1:
+        return (verificar_pedido(pedido, ambiente),)
+    amb = _ambiente_padrao() if ambiente is None else ambiente
+    vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
+    classe_alvo = conferir_portoes(pedido, vista)
+    deadline = time.monotonic() + float(pedido.prazo_s or amb.prazo_s)
+
+    with ExitStack() as pilha:
+        reguas_casadas, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar_reguas(
+            pedido, classe_alvo, amb, pilha
+        )
+        if reguas_casadas[0].contra_o_que == "producao":
+            return _despachar_reguas_em_laco(
+                pedido,
+                reguas_casadas,
+                lambda sp, rc, sa: (
+                    _executar_producao_acervo(sp, classe_alvo, rc, sa)
+                    if rc.servico == SERVICO_ACERVO
+                    else executar_producao(
+                        sp,
+                        classe_alvo,
+                        rc,
+                        retrato=retrato_aberto,
+                        erro_banco=erro_banco,
+                        ambiente=sa,
+                    )
+                ),
+                amb=amb,
+                deadline=deadline,
+            )
+
+        if fichario is None:
+            raise Recusa(
+                3,
+                "dependencia-sem-resposta",
+                onde="fichario",
+                recebido=sanitizar_recebido(",".join(pedido.alvos)),
+                regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
+                cura="fichário indisponível para o plano construção",
+            )
+        leitor_arvore = (
+            (lambda chave, sub: _leitor_arvore_padrao(chave, sub, pilha=pilha))
+            if amb.leitor_arvore is _leitor_arvore_padrao
+            else amb.leitor_arvore
+        )
+        alvos = carregar_alvos(
+            pedido,
+            classe_alvo,
+            fichario,
+            leitor_arvore=leitor_arvore,
+            rastreador=amb.rastreador,
+        )
+        return _despachar_reguas_em_laco(
+            pedido,
+            reguas_casadas,
+            lambda sp, rc, sa: _despachar_construcao(sp, classe_alvo, rc, alvos, sa),
+            amb=amb,
+            deadline=deadline,
+        )
+
+
 def _rodar_fluxo(
     verbo: str,
     argv: Sequence[str],
@@ -521,6 +734,8 @@ def _rodar_fluxo(
 ) -> tuple[list[VereditoEmitido], bool]:
     pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s)
     como_json_ref[0] = pedido.como_json
+    if len(pedido.reguas) > 1:
+        return list(verificar_pedido_reguas(pedido, amb)), pedido.como_json
     if len(pedido.alvos) <= 1:
         return [verificar_pedido(pedido, amb)], pedido.como_json
     # Laço de múltiplos alvos na camada comum do verbo: um veredito singular por alvo, sem junção.

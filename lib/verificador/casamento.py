@@ -400,6 +400,23 @@ def _normalizar_trata_de(trata_de: Sequence[str]) -> tuple[str, ...]:
     )
 
 
+def _prosa_inline_compativel(regua: ReguaFicha, fichario: LeitorFichario) -> bool:
+    if not (
+        regua.forma == "gabarito"
+        and regua.contra_o_que == "construcao"
+        and (regua.apoia_se_em is None or regua.apoia_se_em == SERVICO_LINT)
+    ):
+        return False
+    if not regua.trata_de:
+        return True
+    classes_alvo_ficha = _normalizar_trata_de(regua.trata_de)
+    return (
+        CLASSE_PROSA_INLINE in classes_alvo_ficha
+        or fichario.linhagem_compativel(CLASSE_PROSA_INLINE, regua.trata_de)
+        or fichario.linhagem_compativel(CLASSE_PROSA_INLINE, classes_alvo_ficha)
+    )
+
+
 def _regua_compativel_com_alvo(
     classe_alvo: str,
     regua: ReguaFicha,
@@ -408,11 +425,7 @@ def _regua_compativel_com_alvo(
     verbo: str = "",
 ) -> bool:
     if classe_alvo == CLASSE_PROSA_INLINE:
-        return (
-            regua.forma == "gabarito"
-            and regua.contra_o_que == "construcao"
-            and (regua.apoia_se_em is None or regua.apoia_se_em == SERVICO_LINT)
-        )
+        return _prosa_inline_compativel(regua, fichario)
     if not regua.trata_de:
         if _eh_regua_prosa_casa(regua) and (classe_alvo in CLASSES_PROSA_ALVO or verbo == "casa"):
             return True
@@ -716,6 +729,81 @@ def casar_regua_producao_offline(
     )
 
 
+def _resolver_servico_regua(
+    regua: ReguaFicha,
+    forma: str,
+    plano: str,
+    *,
+    classe_alvo: str = "",
+) -> str:
+    if plano == "producao":
+        return regua.apoia_se_em or _servico_producao_padrao(classe_alvo)
+    if forma == "suite" or (classe_alvo == "release" and regua.chave == _CHAVE_COBERTURA):
+        return MOTOR_SUITE_TESTES
+    if forma == "teste":
+        return regua.apoia_se_em or SERVICO_EXECUTOR_TESTES
+    if forma == "regra-direta":
+        return regua.apoia_se_em or SERVICO_OLARIA
+    if regua.apoia_se_em:
+        return regua.apoia_se_em
+    raise Recusa(
+        5,
+        "sem-motor-deterministico",
+        onde="regua",
+        recebido=sanitizar_recebido(regua.chave),
+        regra=_REGRA_CASAMENTO,
+        cura="quesito sem apoia-se-em determinístico exige julgamento pela persona ou juiz por modelo",
+        proximo=f"busca ler {regua.chave}",
+    )
+
+
+def _validar_servicos_deterministicos(
+    reguas: Sequence[ReguaFicha],
+    forma: str,
+    plano: str,
+    *,
+    classe_alvo: str = "",
+) -> None:
+    if plano == "producao" or forma in ("suite", "teste", "regra-direta"):
+        return
+    sem_servico = [
+        r
+        for r in reguas
+        if not r.apoia_se_em and not (classe_alvo == "release" and r.chave == _CHAVE_COBERTURA)
+    ]
+    if sem_servico:
+        chaves = ", ".join(r.chave for r in sem_servico)
+        raise Recusa(
+            5,
+            "sem-motor-deterministico",
+            onde="regua",
+            recebido=sanitizar_recebido(chaves),
+            regra=_REGRA_CASAMENTO,
+            cura="quesito sem apoia-se-em determinístico exige julgamento pela persona ou juiz por modelo",
+            proximo=f"busca ler {sem_servico[0].chave}",
+        )
+
+
+def _decompor_regua_casada(casada: ReguaCasada) -> tuple[ReguaCasada, ...]:
+    return tuple(
+        ReguaCasada(
+            forma=casada.forma,
+            servico=r.apoia_se_em or casada.servico,
+            reguas=(r,),
+            contra_o_que=casada.contra_o_que,
+        )
+        for r in casada.reguas
+    )
+
+
+def casar_reguas_producao_offline(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+) -> tuple[ReguaCasada, ...]:
+    """Resolve réguas canônicas de produção por definição local, uma `ReguaCasada` por quesito."""
+    return _decompor_regua_casada(casar_regua_producao_offline(pedido, classe_alvo))
+
+
 def casar_regua_construcao_offline(
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -723,6 +811,15 @@ def casar_regua_construcao_offline(
     """Resolve réguas estáticas com fallback local quando `casa-db` está fora."""
     fichario = _FicharioConstrucaoOffline()
     return casar_regua(pedido, classe_alvo, fichario), fichario
+
+
+def casar_reguas_construcao_offline(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+) -> tuple[tuple[ReguaCasada, ...], LeitorFichario]:
+    """Resolve réguas estáticas com fallback local, uma `ReguaCasada` por quesito."""
+    fichario = _FicharioConstrucaoOffline()
+    return casar_reguas(pedido, classe_alvo, fichario), fichario
 
 
 def casar_regua(
@@ -739,4 +836,24 @@ def casar_regua(
         servico=servico,
         reguas=tuple(reguas),
         contra_o_que=plano,
+    )
+
+
+def casar_reguas(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    fichario: LeitorFichario,
+) -> tuple[ReguaCasada, ...]:
+    """Resolve todas as réguas do pedido, valida compatibilidade e devolve uma `ReguaCasada` por quesito."""
+    reguas = _carregar_reguas(pedido, classe_alvo, fichario)
+    forma, plano = _validar_unidade_e_compatibilidade(pedido, classe_alvo, reguas, fichario)
+    _validar_servicos_deterministicos(reguas, forma, plano, classe_alvo=classe_alvo)
+    return tuple(
+        ReguaCasada(
+            forma=forma,
+            servico=_resolver_servico_regua(regua, forma, plano, classe_alvo=classe_alvo),
+            reguas=(regua,),
+            contra_o_que=plano,
+        )
+        for regua in reguas
     )
