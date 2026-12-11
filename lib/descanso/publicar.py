@@ -530,22 +530,27 @@ def _validar_medido_em(valor: str) -> str:
     return valor
 
 
-def _extrair_dados_balde(dado: Mapping[str, Any], slug: str) -> dict[str, str]:
+def _copiar_mapa_dados(bruto: Any) -> dict[str, str]:
+    if bruto is None:
+        return {}
+    if not isinstance(bruto, Mapping):
+        raise Recusada("campo 'dados' deve ser objeto JSON")
     dados: dict[str, str] = {}
-    bruto = dado.get("dados")
-    if bruto is not None:
-        if not isinstance(bruto, Mapping):
-            raise Recusada("campo 'dados' deve ser objeto JSON")
-        for chave, valor in bruto.items():
-            if not isinstance(chave, str) or not chave.strip() or "=" in chave:
-                raise Recusada("campo 'dados' exige chaves em texto não vazio sem '='")
-            if valor is None:
-                continue
-            if isinstance(valor, bool) or not isinstance(valor, (str, int, float)):
-                raise Recusada(f"valor de 'dados.{chave.strip()}' deve ser escalar em texto")
-            texto = str(valor).strip()
-            if texto:
-                dados[chave.strip()] = texto
+    for chave, valor in bruto.items():
+        if not isinstance(chave, str) or not chave.strip() or "=" in chave:
+            raise Recusada("campo 'dados' exige chaves em texto não vazio sem '='")
+        if valor is None:
+            continue
+        if isinstance(valor, bool) or not isinstance(valor, (str, int, float)):
+            raise Recusada(f"valor de 'dados.{chave.strip()}' deve ser escalar em texto")
+        texto = str(valor).strip()
+        if texto:
+            dados[chave.strip()] = texto
+    return dados
+
+
+def _extrair_dados_balde(dado: Mapping[str, Any], slug: str) -> dict[str, str]:
+    dados = _copiar_mapa_dados(dado.get("dados"))
     for campo in _CAMPOS_DADOS_OBRIGATORIOS[slug] + _CAMPOS_DADOS_OPCIONAIS[slug]:
         if campo in dados:
             continue
