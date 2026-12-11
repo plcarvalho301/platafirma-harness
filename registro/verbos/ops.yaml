@@ -133,7 +133,7 @@ operacoes:
     resumo: promove uma ou mais revisões da main ao ar (PF_PROMOCAO_PARALELO=2 em lote)
     uso:
       - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
-      - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
       - "ops promover <alvo1> <alvo2> [...] [--json] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
     flags:
       - flag: "--etapa <montar|trocar>"
@@ -142,6 +142,8 @@ operacoes:
         resumo: mantém a implantação de desenvolvimento de pé após a guarda
       - flag: "--reconstruir"
         resumo: recompila artefatos, venvs e stacks sobre a revisão já em current
+      - flag: "--reversao"
+        resumo: deixa subir revisão ancestral da que está no ar (sem ela, a promoção recusa a volta)
       - flag: "--aceitar-suite-indisponivel"
         resumo: autoriza promoção quando a suíte retorna saída 5 (indeterminável)
       - flag: "--confirmar-lotes"

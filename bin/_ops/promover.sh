@@ -14,9 +14,11 @@ _promover_arquivo_chave_pipeline() {
 
 _promover_flag_exclui_pipeline() {
   local arg
+  # --reversao (dt-2058) vai pelo caminho direto: o pipeline não carrega a flag, e a troca
+  # dele recusaria a revisão ancestral que a flag existe para deixar passar.
   for arg in "$@"; do
     case "$arg" in
-      --etapa|--etapa=*|--reconstruir) return 0 ;;
+      --etapa|--etapa=*|--reconstruir|--reversao) return 0 ;;
     esac
   done
   return 1

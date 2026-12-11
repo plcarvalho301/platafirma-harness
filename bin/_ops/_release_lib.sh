@@ -3052,7 +3052,7 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
 
 # ---- ato: promover [arvore-da-release] <release:<stack>:<sha>|<repo> [<rev>]> ----
 cmd_promover() {
-  local ensaio=0 repo="" rev="" stack_ref="" etapa="" fase="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0
+  local ensaio=0 repo="" rev="" stack_ref="" etapa="" fase="" aceitar_suite=0 confirmar_lotes=0 reconstruir=0 manter_dev=0 reversao=0
   PROMOVER_SEM_EXPURGO=0
   PROMOVER_SEM_REINICIAR_PORTA=0
   if [ "${1:-}" = "arvore-da-release" ]; then
@@ -3081,6 +3081,7 @@ cmd_promover() {
       --confirmar-lotes) confirmar_lotes=1; shift ;;
       --aceitar-suite-indisponivel) aceitar_suite=1; shift ;;
       --reconstruir) reconstruir=1; shift ;;
+      --reversao) reversao=1; shift ;;
       --manter) manter_dev=1; shift ;;
       -*) ajuda_recusar_flag ops promover "$1" ;;
       *)
@@ -3190,6 +3191,23 @@ cmd_promover() {
     2) atual="" ;;   # família nova: diretório recém-criado pelo espelho
     *) printf 'release: indeterminável: %s — arrume antes de promover\n' "$RESOLVER_MOTIVO" >&2; exit 5 ;;
   esac
+
+  # Volta silenciosa (dt-2058): duas promoções da mesma família entram em fila pela trava da
+  # família, mas a que esperou trazia a revisão que resolveu antes de esperar. Medido: uma
+  # promoveu o harness para 6270813 e, segundos depois, a outra pôs no ar 8772f01, ancestral
+  # dela. Sob a trava, o que está no ar é lido agora; revisão ancestral dele só sobe com
+  # --reversao dita por quem promove. Ancestralidade que o espelho não mede não recusa.
+  if [ -n "$atual" ] && [ "$atual" != "$sha" ] && [ "$reversao" -eq 0 ] \
+    && "$GIT" --git-dir="$esp" merge-base --is-ancestor "$sha" "$atual" 2>/dev/null; then
+    printf 'release: recusa: %s é ancestral de %s, que já está no ar em %s — promover voltaria a release sem aviso; nada tocado\n' \
+      "${sha:0:7}" "${atual:0:7}" "$repo" >&2
+    printf 'caminho: ops listar arvore-da-release release diz o que está no ar  ·  a volta deliberada é ops promover %s %s --reversao\n' \
+      "$repo" "${sha:0:7}" >&2
+    exit 4
+  fi
+  if [ "$reversao" -eq 1 ] && [ -n "$atual" ] && [ "$atual" != "$sha" ]; then
+    printf 'reversão:  %s → %s, pedida com --reversao\n' "${atual:0:7}" "${sha:0:7}"
+  fi
 
   if [ "$etapa" = "trocar" ]; then
     local tag_tr
