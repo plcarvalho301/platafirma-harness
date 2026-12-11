@@ -4205,7 +4205,7 @@ aceite_ler() {
     def rot_v: if . == "nao-conferida" then "não conferida" else . end;
     def resumo_txt:
       "sim: \(.sim // 0), nao: \(.nao // 0), inconclusivo: \(.inconclusivo // 0), não conferida: \(.nao_conferida // 0) (total: \(.total // 0))";
-    "#\(.item) · \(.secao) · "
+    "#\(.rotulo // .item) · \(.secao) · "
       + (if .rodada != null then "rodada #\(.rodada.id)" else "sem rodada aberta" end)
       + " · " + (.resumo | resumo_txt),
     (if ((.criterios // []) | length) == 0 then
@@ -4292,7 +4292,7 @@ aceite_gravar() {
     def rot_v: if . == "nao-conferida" then "não conferida" else . end;
     def resumo_txt:
       "sim: \(.sim // 0), nao: \(.nao // 0), inconclusivo: \(.inconclusivo // 0), não conferida: \(.nao_conferida // 0) (total: \(.total // 0))";
-    "#\(.item) · \(.secao) · rodada #\(.rodada.id) · " + (.resumo | resumo_txt),
+    "#\(.rotulo // .item) · \(.secao) · rodada #\(.rodada.id) · " + (.resumo | resumo_txt),
     "\(.criterio.linha). [\(.criterio.veredito | rot_v)] \(.criterio.criterio_texto)"
       + (if (.criterio.observacao // "") != "" then " — \(.criterio.observacao)" else "" end)
   '
