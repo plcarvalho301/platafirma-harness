@@ -113,9 +113,9 @@ _SQL_DADOS_FICHA = """
             (SELECT dc.fornada::text FROM casa.dicionario dc WHERE dc.uuid = f.uuid),
             (SELECT fe.uuid::text
                FROM (
-                   SELECT d.iniciou AS ev FROM casa.dado d WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                   SELECT d.iniciou AS ev FROM casa.dado d WHERE d.ficha = f.uuid
                    UNION ALL
-                   SELECT l.iniciou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid AND l.terminou IS NULL
+                   SELECT l.iniciou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid
                    UNION ALL
                    SELECT e.uuid AS ev FROM casa.ficha_evento e
                     WHERE jsonb_typeof(e.payload->'relatorio'->'gravadas') = 'array'
@@ -144,7 +144,7 @@ _SQL_DADOS_FICHA = """
                       FROM casa.dado d
                       JOIN casa.restricao r ON r.id = d.restricao
                       JOIN casa.propriedade p ON p.id = r.propriedade
-                     WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                     WHERE d.ficha = f.uuid
                      GROUP BY p.slug) x), '{}'::jsonb),
 """
 
@@ -346,7 +346,7 @@ _SQL_BLOCO_LIGACOES = """
                          FROM casa.ligacao l
                          JOIN casa.propriedade p ON p.id = l.propriedade
                          JOIN casa.ficha t ON t.uuid = l.para
-                        WHERE l."de" = f.uuid AND l.terminou IS NULL
+                        WHERE l."de" = f.uuid
                         GROUP BY p.slug) y), '{}'::jsonb),
             'chegada', coalesce((
                SELECT jsonb_object_agg(z.slug, z.origens)
@@ -354,7 +354,7 @@ _SQL_BLOCO_LIGACOES = """
                          FROM casa.ligacao l
                          JOIN casa.propriedade p ON p.id = l.propriedade
                          JOIN casa.ficha o ON o.uuid = l."de"
-                        WHERE l.para = f.uuid AND l.terminou IS NULL
+                        WHERE l.para = f.uuid
                         GROUP BY p.slug) z), '{}'::jsonb)
          ),
 """

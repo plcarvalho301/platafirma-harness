@@ -61,7 +61,7 @@ SELECT f.chave_humana AS chave,
               FROM casa.dado d
               JOIN casa.restricao r ON r.id = d.restricao AND r.shape = f.classe
               JOIN casa.propriedade p ON p.id = r.propriedade AND p.slug = 'rotulo'
-             WHERE d.ficha = f.uuid AND d.terminou IS NULL
+             WHERE d.ficha = f.uuid
              LIMIT 1),
            ''
        ) AS rotulo,
@@ -76,13 +76,9 @@ _SQL_LER_FICHA_SEGREDO = """
 SELECT coalesce(
            (SELECT fe.uuid::text
               FROM (
-                  SELECT d.iniciou AS ev FROM casa.dado d WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                  SELECT d.iniciou AS ev FROM casa.dado d WHERE d.ficha = f.uuid
                   UNION ALL
-                  SELECT d.terminou AS ev FROM casa.dado d WHERE d.ficha = f.uuid AND d.terminou IS NOT NULL
-                  UNION ALL
-                  SELECT l.iniciou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid AND l.terminou IS NULL
-                  UNION ALL
-                  SELECT l.terminou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid AND l.terminou IS NOT NULL
+                  SELECT l.iniciou AS ev FROM casa.ligacao l WHERE l."de" = f.uuid
                   UNION ALL
                   SELECT e.uuid AS ev FROM casa.ficha_evento e
                    WHERE jsonb_typeof(e.payload->'relatorio'->'gravadas') = 'array'
@@ -115,7 +111,7 @@ SELECT coalesce(
                          FROM casa.dado d
                          JOIN casa.restricao r ON r.id = d.restricao
                          JOIN casa.propriedade p ON p.id = r.propriedade
-                        WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                        WHERE d.ficha = f.uuid
                         GROUP BY p.slug) x), '{}'::jsonb),
            'ligacoes', jsonb_build_object(
                'saida', coalesce((
@@ -125,7 +121,7 @@ SELECT coalesce(
                              FROM casa.ligacao l
                              JOIN casa.propriedade p ON p.id = l.propriedade
                              JOIN casa.ficha t ON t.uuid = l.para
-                            WHERE l."de" = f.uuid AND l.terminou IS NULL
+                            WHERE l."de" = f.uuid
                             GROUP BY p.slug) y), '{}'::jsonb),
                'chegada', coalesce((
                    SELECT jsonb_object_agg(z.slug, z.origens)
@@ -134,7 +130,7 @@ SELECT coalesce(
                              FROM casa.ligacao l
                              JOIN casa.propriedade p ON p.id = l.propriedade
                              JOIN casa.ficha o ON o.uuid = l."de"
-                            WHERE l.para = f.uuid AND l.terminou IS NULL
+                            WHERE l.para = f.uuid
                             GROUP BY p.slug) z), '{}'::jsonb)
            ),
            'referencia', (SELECT jsonb_strip_nulls(jsonb_build_object(

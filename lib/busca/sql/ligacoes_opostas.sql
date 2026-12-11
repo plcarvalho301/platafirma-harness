@@ -12,7 +12,7 @@ opostas AS (
   SELECT p.slug AS propriedade, 'saida'::text AS sentido, fp.chave_humana AS alvo, f.uuid AS ficha
     FROM preds x
     JOIN casa.ficha f       ON f.classe = ANY ($1::uuid[])
-    JOIN casa.ligacao g     ON g.terminou IS NULL AND g."de" = f.uuid AND g.para = ANY (x.alvos)
+    JOIN casa.ligacao g     ON g."de" = f.uuid AND g.para = ANY (x.alvos)
     JOIN casa.propriedade p ON p.id = g.propriedade
     JOIN casa.ficha fp      ON fp.uuid = g.para
    WHERE NOT (g.propriedade = x.propriedade_id AND x.sentido = 'saida')
@@ -20,7 +20,7 @@ opostas AS (
   SELECT p.slug AS propriedade, 'chegada'::text AS sentido, fd.chave_humana AS alvo, f.uuid AS ficha
     FROM preds x
     JOIN casa.ficha f       ON f.classe = ANY ($1::uuid[])
-    JOIN casa.ligacao g     ON g.terminou IS NULL AND g.para = f.uuid AND g."de" = ANY (x.alvos)
+    JOIN casa.ligacao g     ON g.para = f.uuid AND g."de" = ANY (x.alvos)
     JOIN casa.propriedade p ON p.id = g.propriedade
     JOIN casa.ficha fd      ON fd.uuid = g."de"
    WHERE NOT (g.propriedade = x.propriedade_id AND x.sentido = 'chegada')

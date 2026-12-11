@@ -8,13 +8,13 @@ SELECT DISTINCT ON (v.ficha)
   FROM (
     SELECT g."de" AS ficha, g.para AS pai, g.propriedade, g.posicao       -- saída: a ficha aponta a fronteira
       FROM casa.ligacao g
-     WHERE $3::text IN ('saida', 'qualquer') AND g.terminou IS NULL
+     WHERE $3::text IN ('saida', 'qualquer')
        AND g.para = ANY ($1::uuid[])
        AND (NULLIF($2, '')::uuid IS NULL OR g.propriedade = NULLIF($2, '')::uuid)
     UNION ALL
     SELECT g.para, g."de", g.propriedade, g.posicao                      -- chegada: a fronteira aponta a ficha
       FROM casa.ligacao g
-     WHERE $3::text IN ('chegada', 'qualquer') AND g.terminou IS NULL
+     WHERE $3::text IN ('chegada', 'qualquer')
        AND g.para IS NOT NULL AND g."de" = ANY ($1::uuid[])
        AND (NULLIF($2, '')::uuid IS NULL OR g.propriedade = NULLIF($2, '')::uuid)
   ) v

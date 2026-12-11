@@ -49,7 +49,7 @@ casadas AS (
             WHERE coalesce(x.sem, false) = (
                   (x.fonte = 'dado' AND EXISTS (
                      SELECT 1 FROM casa.dado d
-                      WHERE d.ficha = f.uuid AND d.terminou IS NULL
+                      WHERE d.ficha = f.uuid
                         AND d.restricao = ANY (x.restricoes)
                         AND (x.valor IS NULL                  -- só o «sem» chega sem valor: qualquer valor conta
                              OR d.valor_de_dicionario = x.valor #>> '{}'
@@ -76,7 +76,7 @@ casadas AS (
            SELECT 1 FROM jsonb_to_recordset($10::jsonb) AS s(propriedade uuid, sentido text, alvo uuid)
             WHERE EXISTS (
                   SELECT 1 FROM casa.ligacao g
-                   WHERE g.terminou IS NULL AND g.propriedade = s.propriedade
+                   WHERE g.propriedade = s.propriedade
                      AND ((s.sentido = 'saida'   AND g."de" = f.uuid AND (s.alvo IS NULL OR g.para = s.alvo))
                        OR (s.sentido = 'chegada' AND g.para = f.uuid AND (s.alvo IS NULL OR g."de" = s.alvo)))))
      AND (NULLIF($5, '') IS NULL OR EXISTS (
@@ -97,9 +97,9 @@ cabecalho AS (
                    SELECT DISTINCT t.f FROM (     -- a versão: as fontes de versao-da-classe.yaml
                      SELECT s.fornada AS f FROM casa.shape s WHERE s.uuid = ANY ($1::uuid[])
                      UNION ALL SELECT d.iniciou FROM casa.dado d JOIN casa.ficha x ON x.uuid = d.ficha
-                                WHERE x.classe = ANY ($1::uuid[]) AND d.terminou IS NULL
+                                WHERE x.classe = ANY ($1::uuid[])
                      UNION ALL SELECT l.iniciou FROM casa.ligacao l JOIN casa.ficha x ON x.uuid = l."de"
-                                WHERE x.classe = ANY ($1::uuid[]) AND l.terminou IS NULL
+                                WHERE x.classe = ANY ($1::uuid[])
                      UNION ALL SELECT s.fornada FROM casa.shape s          -- a classe shape: toda classe
                                 WHERE EXISTS (SELECT 1 FROM casa.shape c
                                                WHERE c.uuid = ANY ($1::uuid[]) AND c.slug = 'shape')
@@ -141,7 +141,7 @@ pagina AS (
                   (SELECT d.valor #>> '{}' FROM casa.dado d
                      JOIN casa.restricao r   ON r.id = d.restricao AND r.shape = c.classe
                      JOIN casa.propriedade p ON p.id = r.propriedade AND p.slug = 'rotulo'
-                    WHERE d.ficha = c.uuid AND d.terminou IS NULL LIMIT 1)) AS rotulo,
+                    WHERE d.ficha = c.uuid LIMIT 1)) AS rotulo,
          t.estado
     FROM casadas c
     JOIN casa.shape s ON s.uuid = c.classe

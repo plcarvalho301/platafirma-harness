@@ -9,7 +9,7 @@ WITH brutos AS (
          count(*) AS fichas,
          false AS resolver_ficha
     FROM casa.dado d
-   WHERE $1::text = 'dado' AND d.terminou IS NULL AND d.restricao = ANY ($2::uuid[])
+   WHERE $1::text = 'dado' AND d.restricao = ANY ($2::uuid[])
    GROUP BY 1
   UNION ALL
   SELECT to_jsonb(s) ->> NULLIF($3, '') AS valor,                           -- coluna de casa.shape

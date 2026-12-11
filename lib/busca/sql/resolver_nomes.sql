@@ -24,7 +24,7 @@ nomes(ord, passo, ficha) AS (
   SELECT q.ord, 2, d.ficha                                   -- rótulo da ficha em dado
     FROM casa.propriedade p
     JOIN casa.restricao r ON r.propriedade = p.id
-    JOIN casa.dado d      ON d.restricao = r.id AND d.terminou IS NULL
+    JOIN casa.dado d      ON d.restricao = r.id
     JOIN pedido_valido q  ON casa.normalizar(d.valor #>> '{}') = q.norm
    WHERE p.slug = 'rotulo'
   UNION ALL
@@ -36,7 +36,7 @@ nomes(ord, passo, ficha) AS (
   SELECT q.ord, 3, d.ficha                                   -- variantes da ficha em dado
     FROM casa.propriedade p
     JOIN casa.restricao r ON r.propriedade = p.id
-    JOIN casa.dado d      ON d.restricao = r.id AND d.terminou IS NULL
+    JOIN casa.dado d      ON d.restricao = r.id
    CROSS JOIN LATERAL jsonb_array_elements_text(
            CASE
              WHEN jsonb_typeof(d.valor) = 'array' THEN d.valor
