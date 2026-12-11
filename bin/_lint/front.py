@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -38,6 +40,8 @@ FONTE_LUGAR_UNICO = "lugar-unico"
 FONTES_COPIA_VALIDAS = frozenset({FONTE_DOCKERFILE, FONTE_LUGAR_UNICO})
 
 TIMEOUT_ORIGEM_S = 5.0
+TIMEOUT_DOCKER_S = 30.0
+_FORMATO_INSPECT = "{{.Id}} {{range .RepoDigests}}{{.}} {{end}}"
 MAX_BYTES_VERSAO_TXT = 256
 MAX_PREVIA_CORPO = 60
 HTTP_OK = 200
@@ -158,6 +162,7 @@ class _ContextoConferencia:
     taipa_versao: TaipaVersao | None
     consultar_origem: bool
     leitor_origem: Callable[[str], str] | None
+    conferencia_digest: tuple[str, str] | None = None
 
 
 class _SemRedirect(urllib.request.HTTPRedirectHandler):
@@ -695,6 +700,54 @@ def consultar_versao_origem(
     return m.group(1), ""
 
 
+def _inspecionar_imagem_docker(referencia: str) -> tuple[str, tuple[str, ...]] | None:
+    """Lê `Id` e `RepoDigests` da imagem local; None quando o docker não conhece a referência."""
+    docker_bin = shutil.which("docker")
+    if docker_bin is None:
+        raise OSError("dependência ausente: docker")
+    env = dict(os.environ)
+    env.setdefault("DOCKER_HOST", f"unix:///run/user/{os.getuid()}/docker.sock")
+    proc = subprocess.run(
+        [docker_bin, "image", "inspect", "--format", _FORMATO_INSPECT, referencia],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=TIMEOUT_DOCKER_S,
+        env=env,
+    )
+    if proc.returncode != 0:
+        if "no such image" in proc.stderr.lower():
+            return None
+        raise OSError(proc.stderr.strip() or f"docker image inspect saiu {proc.returncode}")
+    partes = proc.stdout.split()
+    if not partes:
+        return None
+    return partes[0], tuple(partes[1:])
+
+
+def conferir_digest_taipa(
+    taipa_versao: TaipaVersao,
+    *,
+    inspetor_imagem: Callable[[str], tuple[str, tuple[str, ...]] | None] | None = None,
+) -> tuple[str, str]:
+    """Confere se o digest do lugar único pertence à imagem local `<imagem>:<versao>` (Id ou RepoDigests)."""
+    ref = f"{taipa_versao.imagem}:{taipa_versao.versao}"
+    inspetor = inspetor_imagem if inspetor_imagem is not None else _inspecionar_imagem_docker
+    try:
+        lido = inspetor(ref)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return ESTADO_NAO_CONSEGUI_OLHAR, f"não consegui olhar o digest de {ref}: {exc}"
+    if lido is None:
+        return ESTADO_NAO_CONSEGUI_OLHAR, f"não consegui olhar: imagem local {ref} ausente para conferir o digest"
+    id_local, repo_digests = lido
+    digest = taipa_versao.digest
+    if digest == id_local or any(rd.endswith(f"@{digest}") for rd in repo_digests):
+        return ESTADO_CONFORME, ""
+    return ESTADO_DIVERGENTE, (
+        f"digest em registro/taipa-versao.json ({digest}) não pertence à imagem local {ref} ({id_local})"
+    )
+
+
 def _ler_texto_dockerfile(
     consumidor: ConsumidorTaipa,
     raizes: Mapping[str, Path],
@@ -791,6 +844,7 @@ def _avaliar_copia_lugar_unico(
     texto: str,
     versao_esperada: str,
     taipa_versao: TaipaVersao,
+    conferencia_digest: tuple[str, str] | None = None,
 ) -> ItemConsumidor:
     refs_literais = extrair_refs_taipa(texto)
     if refs_literais:
@@ -822,6 +876,14 @@ def _avaliar_copia_lugar_unico(
             consumidor,
             ESTADO_DIVERGENTE,
             f"lugar único (registro/taipa-versao.json) em {taipa_versao.versao}; esperado {versao_esperada}",
+            versoes=(taipa_versao.versao,),
+            linha=analise.linha_estagio,
+        )
+    if conferencia_digest is not None and conferencia_digest[0] != ESTADO_CONFORME:
+        return _item(
+            consumidor,
+            conferencia_digest[0],
+            conferencia_digest[1],
             versoes=(taipa_versao.versao,),
             linha=analise.linha_estagio,
         )
@@ -905,7 +967,9 @@ def _avaliar_consumidor(
                 ESTADO_NAO_CONSEGUI_OLHAR,
                 "não consegui olhar: registro/taipa-versao.json não carregado",
             )
-        return _avaliar_copia_lugar_unico(consumidor, texto, ctx.versao_esperada, ctx.taipa_versao)
+        return _avaliar_copia_lugar_unico(
+            consumidor, texto, ctx.versao_esperada, ctx.taipa_versao, ctx.conferencia_digest
+        )
     return _avaliar_copia_dockerfile(consumidor, texto, ctx.versao_esperada)
 
 
@@ -982,8 +1046,13 @@ def conferir_consumidores(  # noqa: PLR0913
     caminho_taipa_versao: Path | None = None,
     consultar_origem: bool = True,
     leitor_origem: Callable[[str], str] | None = None,
+    inspetor_imagem: Callable[[str], tuple[str, tuple[str, ...]] | None] | None = None,
 ) -> ResultadoFront:
-    """Confere todos os consumidores declarados da Taipa e detecta cópias fora da lista."""
+    """Confere todos os consumidores declarados da Taipa e detecta cópias fora da lista.
+
+    O digest do lugar único se confere contra a imagem local `platafirma/ui:<versao>`
+    (`inspetor_imagem`, por padrão `docker image inspect`).
+    """
     raizes_efetivas: dict[str, Path] = (
         {k: Path(v) for k, v in raizes.items()} if raizes is not None else raizes_release_padrao()
     )
@@ -1010,6 +1079,11 @@ def conferir_consumidores(  # noqa: PLR0913
         if versao_efetiva is None:
             erro_versao = f"não consegui olhar: {PACOTE_UI_REL.as_posix()} sem campo version"
 
+    conferencia_digest = (
+        conferir_digest_taipa(taipa_versao, inspetor_imagem=inspetor_imagem)
+        if taipa_versao is not None and taipa_versao.versao == versao_efetiva
+        else None
+    )
     ctx = _ContextoConferencia(
         versao_esperada=versao_efetiva,
         erro_versao=erro_versao,
@@ -1017,6 +1091,7 @@ def conferir_consumidores(  # noqa: PLR0913
         taipa_versao=taipa_versao,
         consultar_origem=consultar_origem,
         leitor_origem=leitor_origem,
+        conferencia_digest=conferencia_digest,
     )
     itens = tuple(_avaliar_consumidor(consumidor, ctx) for consumidor in lista)
     declarados = {(c.repositorio, c.dockerfile) for c in lista}
