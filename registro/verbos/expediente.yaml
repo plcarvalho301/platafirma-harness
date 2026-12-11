@@ -59,7 +59,7 @@ esquema_entrada:
       tipo: object
       opcional_em:
         - descansar
-      descricao: sinais estruturados da fita enviados para coleta assíncrona no descanso
+      descricao: "sinal estruturado da fita para a coleta assíncrona no descanso; a desconformidade leva classe_afetada e vai ao balde dela com texto, medido_em (AAAA-MM-DD), esperado e os campos do balde: verbo, interface de verbo, gatilho ou descrição de ferramenta pedem onde, interface e contrato_ferido; instrução, procedimento, estágio ou missão pedem onde, processo e regra_ferida; classe, ficha, conceito, obra ou termo sem ficha pedem onde, alvo e regra_ferida; delegação pede onde, delegacao e falha_observada; componente, stack, serviço, segredo, perímetro ou política de segurança pedem evidencia, raio <repo>@<caminho> e stack; sem classe_afetada, o sinal segue como evento"
     escape_sangria:
       tipo: string
       opcional_em:
