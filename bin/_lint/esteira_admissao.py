@@ -172,7 +172,8 @@ def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
         alts = "|".join(_regex_num_com_zeros(n) for n in dts)
         rotulo = f"dt-{'-'.join(dts)}"
         padrao = re.compile(
-            rf"(?i)(?:(?<!\w)#(?:{alts})\b|\bdts?\b(?:[-#\s,/]+(?:{alts}))+\b|\b(?:{alts})\.(?:dt|achado|desvio)\b)"
+            rf"(?im)(?:(?<!\w)#(?:{alts})\b|\bdts?\b(?:[-#\s,/]+(?:{alts}))+\b"
+            rf"|\b(?:{alts})\.(?:dt|achado|desvio)\b|^\s*item\s*:\s*(?:dt-?|#)?(?:{alts})\b)"
         )
         return padrao, rotulo
     num = _normalizar_numero_card(card)
@@ -181,13 +182,17 @@ def _padrao_citacao_card(card: str) -> tuple[re.Pattern[str], str]:
         yy = (m_ano.group(1) or m_ano.group(2))[-2:]
         num_int = str(int(m_ano.group(3))) if int(m_ano.group(3)) > 0 else m_ano.group(3)
         padrao = re.compile(
-            rf"(?i)(?:(?<!\w)#(?:(?:20)?{re.escape(yy)}\.)?0*{re.escape(num_int)}\b|\b(?:20)?{re.escape(yy)}\.0*{re.escape(num_int)}\b)"
+            rf"(?im)(?:(?<!\w)#(?:(?:20)?{re.escape(yy)}\.)?0*{re.escape(num_int)}\b"
+            rf"|\b(?:20)?{re.escape(yy)}\.0*{re.escape(num_int)}\b"
+            rf"|^\s*item\s*:\s*(?:card:)?#?(?:(?:20)?{re.escape(yy)}\.)?0*{re.escape(num_int)}\b)"
         )
         return padrao, f"#{num}"
     if num.isdigit() and int(num) > 0:
         num_int = str(int(num))
         padrao = re.compile(
-            rf"(?i)(?:(?<!\w)#(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num_int)}\b|\b(?:\d{{2}}|\d{{4}})\.0*{re.escape(num_int)}\b)"
+            rf"(?im)(?:(?<!\w)#(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num_int)}\b"
+            rf"|\b(?:\d{{2}}|\d{{4}})\.0*{re.escape(num_int)}\b"
+            rf"|^\s*item\s*:\s*(?:card:)?#?(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num_int)}\b)"
         )
         return padrao, f"#{num}"
     # Item da lousa: o commit cita a chave com ou sem `#`, com dois-pontos ou com o hífen do ramo.

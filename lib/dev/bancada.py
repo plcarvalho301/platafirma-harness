@@ -151,6 +151,34 @@ def _limpar_card(card: str) -> str:
     return chave
 
 
+_RE_CARD_ANO_NUMERO = re.compile(r"^(?:(\d{4})|(\d{2}))\.(\d+)$")
+
+
+def _mensagem_cita_card(mensagem: str, limpo: str) -> bool:
+    """Indica se a mensagem já cita o card em forma aceita por AD2."""
+    if limpo.isdigit() and int(limpo) > 0:
+        num = str(int(limpo))
+        return bool(
+            re.search(
+                rf"(?i)(?:(?<!\w)#(?:(?:\d{{2}}|\d{{4}})\.)?0*{re.escape(num)}\b"
+                rf"|\b(?:\d{{2}}|\d{{4}})\.0*{re.escape(num)}\b)",
+                mensagem,
+            )
+        )
+    m_ano = _RE_CARD_ANO_NUMERO.match(limpo)
+    if m_ano is not None:
+        yy = (m_ano.group(1) or m_ano.group(2))[-2:]
+        num = str(int(m_ano.group(3))) if int(m_ano.group(3)) > 0 else m_ano.group(3)
+        return bool(
+            re.search(
+                rf"(?i)(?:(?<!\w)#(?:(?:20)?{re.escape(yy)}\.)?0*{re.escape(num)}\b"
+                rf"|\b(?:20)?{re.escape(yy)}\.0*{re.escape(num)}\b)",
+                mensagem,
+            )
+        )
+    return f"#{limpo}" in mensagem or limpo in mensagem
+
+
 def blob_sha1(dados: bytes) -> str:
     """Calcula o SHA-1 canônico de git blob."""
     cab = f"blob {len(dados)}\0".encode("ascii")
@@ -1983,7 +2011,7 @@ class ServicoBancada:
         msg_final = msg
         if card:
             limpo = _limpar_card(card)
-            if f"#{limpo}" not in msg_final and limpo not in msg_final:
+            if not _mensagem_cita_card(msg_final, limpo):
                 linhas_msg = msg_final.splitlines()
                 linhas_msg[0] = f"{linhas_msg[0]} (#{limpo})"
                 msg_final = "\n".join(linhas_msg)
