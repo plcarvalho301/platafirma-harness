@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.error import URLError
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 from urllib.request import urlopen
 
 from cliente_io.recusa import Recusa
@@ -1387,11 +1387,46 @@ def _ler_segredo_interno(caminho: Path) -> str:
     return caminho.read_text(encoding="utf-8").strip()
 
 
+_RE_PG_URI_SENHA = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:)([^@\s/]+)(@)")
+_RE_PG_CONNINFO_SENHA = re.compile(
+    r"(\bpassword\s*=\s*)(?:'(?:\\.|[^'])*'|\"(?:\\.|[^\"])*\"|\S+)",
+    re.IGNORECASE,
+)
+
+
+def _extrair_senhas_dsn(dsn: str) -> list[str]:
+    """Extrai senhas embutidas em DSN Postgres (URI ou conninfo) para mascaramento."""
+    achadas: list[str] = []
+    try:
+        parsed = urlparse(dsn)
+    except ValueError:
+        parsed = None
+    if parsed is not None and parsed.password:
+        achadas.extend((parsed.password, unquote(parsed.password)))
+    if parsed is not None and "@" in parsed.netloc:
+        userinfo = parsed.netloc.rsplit("@", 1)[0]
+        if ":" in userinfo:
+            raw_pwd = userinfo.split(":", 1)[1]
+            achadas.extend((raw_pwd, unquote(raw_pwd)))
+
+    for match in _RE_PG_CONNINFO_SENHA.finditer(dsn):
+        bruto = match.group(0)[len(match.group(1)) :]
+        if (bruto.startswith("'") and bruto.endswith("'")) or (bruto.startswith('"') and bruto.endswith('"')):
+            interno = bruto[1:-1]
+            achadas.extend((interno, re.sub(r"\\(.)", r"\1", interno)))
+        else:
+            achadas.append(bruto)
+
+    return list(dict.fromkeys(s for s in achadas if s))
+
+
 def _sanitizar_erro_pg(exc: Exception, senhas: Sequence[str]) -> str:
     texto = " ".join(str(exc).splitlines()).strip() or type(exc).__name__
-    for senha in senhas:
-        if senha and senha in texto:
+    for senha in sorted((s for s in senhas if s), key=len, reverse=True):
+        if senha in texto:
             texto = texto.replace(senha, "<oculto>")
+    texto = _RE_PG_URI_SENHA.sub(r"\1<oculto>\3", texto)
+    texto = _RE_PG_CONNINFO_SENHA.sub(r"\1<oculto>", texto)
     return texto[:240]
 
 
@@ -1429,6 +1464,7 @@ def _candidatos_conexao_pg(
     candidatos: list[dict[str, Any]] = []
     senhas: list[str] = []
     if dsn_env:
+        senhas.extend(_extrair_senhas_dsn(dsn_env))
         candidatos.append({"conninfo": dsn_env, "connect_timeout": connect_timeout, "options": pg_options})
         return candidatos, senhas
     if user_env and pwd_env:
