@@ -2,9 +2,9 @@
 
 O verbo `casa` (`bin/_olaria/__main__.py`) não importa mais este módulo nem lê o
 cofre da Olaria; toda a superfície de escrita e `gerar` passa pelo escritor único
-(card #4914). Permanecem aqui apenas os métodos ainda consumidos fora do raio:
-- `raciocinar` para `lib/verificador/executores/ontologia.py` (dt-2006);
-- `criar`, `trocar`, `ensaiar` e `novo_id` para `lib/seg_fichas.py` (dt-2012).
+(card #4914), e o verificador chama `POST /raciocinar` por transporte próprio
+(`lib/verificador/executores/olaria_http.py`). Permanecem aqui apenas `criar`,
+`trocar`, `ensaiar` e `novo_id`, consumidos por `lib/seg_fichas.py` (dt-2012).
 
 Nada aqui imprime a chave: ela só vai no cabeçalho `X-Olaria-Chave`.
 """
@@ -110,7 +110,7 @@ def _numero(env: Mapping, nome: str, padrao: float | None) -> float | None:
 
 
 class Cliente:
-    """Cliente HTTP residual da Olaria para verificador (`dt-2006`) e `seg_fichas` (`dt-2012`)."""
+    """Cliente HTTP residual da Olaria para `seg_fichas` (`dt-2012`)."""
 
     def __init__(
         self,
@@ -245,10 +245,6 @@ class Cliente:
         if chave:
             corpo["chave"] = chave
         return self._escrever_com_reenvio("/trocar", corpo, pedido_id, origem)
-
-    def raciocinar(self, alvo: str, *, origem: str = "casa verificar") -> Resposta:
-        """Aciona POST /raciocinar para `lib/verificador/executores/ontologia.py` (dt-2006)."""
-        return self._pedir("POST", "/raciocinar", {"alvo": alvo}, origem=origem)
 
 
 def _corpo(bruto: bytes) -> dict:

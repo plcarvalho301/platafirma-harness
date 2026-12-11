@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import re
-import sys
 import time
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import Any
 
 from cliente_io.recusa import Recusa
@@ -24,6 +22,7 @@ from ..tipos import (
     ResultadoJulgamento,
     VereditoItem,
 )
+from .olaria_http import OlariaSemResposta, TransporteOlaria
 
 _REGRA_ONTOLOGIA = "ato:verificar §Contra que régua e como ocorre o casamento?"
 _REGRA_ALVO = "ato:verificar §Como o veredito se forma?"
@@ -42,15 +41,6 @@ _PROXIMO_POR_CODIGO: Mapping[str, str] = {
     "estrato-inexistente": "busca listar shape",
     "classe-inexistente": "busca listar shape",
 }
-
-
-def _importar_cliente_olaria() -> Any:
-    bin_dir = str(Path(__file__).resolve().parents[3] / "bin")
-    if bin_dir not in sys.path:
-        sys.path.insert(0, bin_dir)
-    from _olaria import cliente
-
-    return cliente
 
 
 def _extrair_ancora(erro: Mapping[str, Any]) -> str:
@@ -76,21 +66,11 @@ def _recusa_olaria_indisponivel(alvo_chave: str, detalhe: str) -> Recusa:
     )
 
 
-def _abrir_cliente_olaria(prazo_s: float) -> tuple[Any, Any]:
-    cliente_mod = _importar_cliente_olaria()
+def _abrir_transporte_olaria() -> TransporteOlaria:
     try:
-        amb_olaria = cliente_mod.Ambiente.do_ambiente()
-        cli = cliente_mod.Cliente(amb_olaria, prazo_s=prazo_s)
-    except (
-        cliente_mod.AmbienteIncompleto,
-        cliente_mod.SemConexao,
-        cliente_mod.SemResposta,
-        cliente_mod.PrazoAcabou,
-        OSError,
-        TimeoutError,
-    ) as exc:
+        return TransporteOlaria.do_ambiente()
+    except OlariaSemResposta as exc:
         raise _recusa_olaria_indisponivel("olaria", str(exc)) from exc
-    return cliente_mod, cli
 
 
 def _consultar_olaria(
@@ -98,7 +78,7 @@ def _consultar_olaria(
     ambiente: AmbienteVerificacao,
     *,
     prazo_restante_s: float,
-    cliente_reuso: tuple[Any, Any] | None = None,
+    transporte: TransporteOlaria | None = None,
 ) -> tuple[int, Mapping[str, Any]]:
     if prazo_restante_s <= 0:
         raise Recusa(
@@ -123,21 +103,12 @@ def _consultar_olaria(
         corpo = getattr(bruto, "corpo", {})
         return status, corpo if isinstance(corpo, Mapping) else {}
 
-    cliente_mod, cli = cliente_reuso or _abrir_cliente_olaria(prazo_restante_s)
-    if hasattr(cli, "prazo_s"):
-        cli.prazo_s = prazo_restante_s
+    transporte = transporte or _abrir_transporte_olaria()
     try:
-        resp = cli.raciocinar(alvo.chave, origem="casa verificar")
-    except (
-        cliente_mod.AmbienteIncompleto,
-        cliente_mod.SemConexao,
-        cliente_mod.SemResposta,
-        cliente_mod.PrazoAcabou,
-        OSError,
-        TimeoutError,
-    ) as exc:
+        status, corpo = transporte.raciocinar(alvo.chave, prazo_s=prazo_restante_s, origem="casa verificar")
+    except OlariaSemResposta as exc:
         raise _recusa_olaria_indisponivel(alvo.chave, str(exc)) from exc
-    return int(resp.status), resp.corpo if isinstance(resp.corpo, Mapping) else {}
+    return int(status), corpo if isinstance(corpo, Mapping) else {}
 
 
 def _item_ontologia(
@@ -296,11 +267,7 @@ def executar_ontologia(
     quesito_str = ", ".join(regua_casada.chaves)
     versao_regua = "+".join(f"{r.chave}@{r.versao}" for r in regua_casada.reguas)
     limite_mono = time.monotonic() + max(0.5, float(ambiente.prazo_s))
-    cliente_reuso = (
-        _abrir_cliente_olaria(max(0.5, float(ambiente.prazo_s)))
-        if ambiente.executor_olaria is None
-        else None
-    )
+    transporte = _abrir_transporte_olaria() if ambiente.executor_olaria is None else None
     itens: list[VereditoItem] = []
 
     for alvo in alvos:
@@ -309,7 +276,7 @@ def executar_ontologia(
             alvo,
             ambiente,
             prazo_restante_s=resta,
-            cliente_reuso=cliente_reuso,
+            transporte=transporte,
         )
         itens.append(
             _avaliar_resposta_olaria(
