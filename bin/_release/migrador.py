@@ -1121,6 +1121,117 @@ def _aplicar_fora_de_transacao(
         )
 
 
+_IDENT_ALTER = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)'
+_RE_ALTER_TABLE = re.compile(
+    rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?({_IDENT_ALTER}(?:\.{_IDENT_ALTER})?)\s+(.*?)(?:;|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+_RE_DROP_COLUNA = re.compile(
+    r"\bDROP\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?"
+    r"(?!(?:CONSTRAINT|DEFAULT|NOT|EXPRESSION|IDENTITY|COLUMN|IF)\b)"
+    rf"({_IDENT_ALTER})",
+    re.IGNORECASE,
+)
+_EXTENSOES_CONSUMIDOR = frozenset({".py", ".sh", ".sql", ".js", ".mjs", ".cjs", ".ts", ".go", ".rs", ".rb"})
+_PASTAS_IGNORADAS_CONSUMIDOR = frozenset(
+    {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache"}
+)
+_TETO_BYTES_CONSUMIDOR = 2 * 1024 * 1024
+_TETO_ARQUIVOS_AVISO = 20
+
+
+def _sem_comentarios_sql(sql: str) -> str:
+    sem_bloco = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
+    return re.sub(r"--[^\n]*", " ", sem_bloco)
+
+
+def _normalizar_ident_sql(bruto: str) -> str:
+    bruto = bruto.strip()
+    if len(bruto) >= 2 and bruto.startswith('"') and bruto.endswith('"'):
+        return bruto[1:-1]
+    return bruto.lower()
+
+
+def colunas_tiradas(sql: str) -> list[tuple[str, str]]:
+    """Lista (tabela, coluna) de cada `ALTER TABLE ... DROP [COLUMN]` do SQL, na ordem em que aparecem."""
+    vistos: list[tuple[str, str]] = []
+    for m_alt in _RE_ALTER_TABLE.finditer(_sem_comentarios_sql(sql)):
+        tabela = ".".join(_normalizar_ident_sql(p) for p in re.findall(_IDENT_ALTER, m_alt.group(1)))
+        for m_drop in _RE_DROP_COLUNA.finditer(m_alt.group(2)):
+            par = (tabela, _normalizar_ident_sql(m_drop.group(1)))
+            if par not in vistos:
+                vistos.append(par)
+    return vistos
+
+
+def _arvores_no_ar(env: Mapping[str, str]) -> list[tuple[str, Path]]:
+    raiz = Path((env.get("PF_RELEASE_RAIZ") or "/opt/platafirma").strip())
+    try:
+        filhos = sorted(raiz.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+    arvores: list[tuple[str, Path]] = []
+    for fam in filhos:
+        atual = fam / "current"
+        if atual.is_dir():
+            arvores.append((fam.name, Path(os.path.realpath(atual))))
+    return arvores
+
+
+def consumidores_de_colunas_tiradas(
+    pendentes: Sequence[ArquivoMigracao],
+    ctx: ContextoPasta,
+    env: Mapping[str, str],
+) -> list[dict[str, Any]]:
+    """Acha, nas releases no ar, o código que ainda cita coluna que uma migração pendente tira.
+
+    Só avisa e nunca recusa (dt-2062): a migração de 014_tira_terminou subiu sem que ninguém
+    visse o leitor-escritor no ar ainda filtrando a coluna (incidente 4968). A pasta de
+    migrações do próprio banco fica fora, porque as migrações antigas citam a coluna sem lê-la.
+    """
+    alvos: list[tuple[str, str, str, re.Pattern[str]]] = []
+    for arq in pendentes:
+        texto = arq.conteudo_bytes.decode("utf-8", errors="replace")
+        for tabela, coluna in colunas_tiradas(texto):
+            padrao = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(coluna)}(?![A-Za-z0-9_])")
+            alvos.append((arq.nome, tabela, coluna, padrao))
+    if not alvos:
+        return []
+
+    achados: list[list[str]] = [[] for _ in alvos]
+    partes_pasta = Path(ctx.mapa.pasta).parts
+    for familia, arvore in _arvores_no_ar(env):
+        for dirpath, dirnames, filenames in os.walk(arvore):
+            dirnames[:] = sorted(d for d in dirnames if d not in _PASTAS_IGNORADAS_CONSUMIDOR)
+            rel_dir = Path(dirpath).relative_to(arvore)
+            if familia == ctx.familia and rel_dir.parts[: len(partes_pasta)] == partes_pasta:
+                continue
+            for nome in sorted(filenames):
+                if Path(nome).suffix not in _EXTENSOES_CONSUMIDOR:
+                    continue
+                caminho = Path(dirpath) / nome
+                try:
+                    if caminho.stat().st_size > _TETO_BYTES_CONSUMIDOR:
+                        continue
+                    conteudo = caminho.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for i, alvo in enumerate(alvos):
+                    if alvo[3].search(conteudo):
+                        achados[i].append(f"{familia}@{(rel_dir / nome).as_posix()}")
+
+    return [
+        {
+            "migracao": migracao,
+            "tabela": tabela,
+            "coluna": coluna,
+            "total_arquivos": len(achados[i]),
+            "arquivos": achados[i][:_TETO_ARQUIVOS_AVISO],
+        }
+        for i, (migracao, tabela, coluna, _) in enumerate(alvos)
+    ]
+
+
 def executar_aplicar(
     banco: str,
     *,
@@ -1148,6 +1259,8 @@ def executar_aplicar(
                 modo = "transacional"
             aplicados.append({"nome_arquivo": arq.nome, "sha256": arq.sha256, "modo": modo})
 
+    avisos_consumidores = consumidores_de_colunas_tiradas(pendentes, ctx, env)
+
     return {
         "ato": "aplicar",
         "banco": banco,
@@ -1159,6 +1272,7 @@ def executar_aplicar(
         "total_aplicados": len(aplicados),
         "ja_registrados": len(ctx.arquivos) - len(pendentes),
         "total_pasta": len(ctx.arquivos),
+        "avisos_consumidores": avisos_consumidores,
     }
 
 
@@ -1283,6 +1397,16 @@ def _imprimir_resultado_texto(resultado: Mapping[str, Any], verbo: str) -> None:
             f"{verbo}: {banco}: {resultado['total_aplicados']} arquivo(s) aplicado(s) "
             f"({resultado['ja_registrados']} já registrados, {resultado['total_pasta']} na pasta)\n"
         )
+        for aviso in resultado.get("avisos_consumidores") or []:
+            sys.stdout.write(
+                f"  aviso: {aviso['migracao']} tira {aviso['tabela']}.{aviso['coluna']}, "
+                f"e {aviso['total_arquivos']} arquivo(s) no ar ainda citam '{aviso['coluna']}'\n"
+            )
+            for caminho in aviso["arquivos"]:
+                sys.stdout.write(f"    {caminho}\n")
+            omitidos = aviso["total_arquivos"] - len(aviso["arquivos"])
+            if omitidos > 0:
+                sys.stdout.write(f"    (+{omitidos} arquivo(s) omitido(s))\n")
     elif ato == "marcar-base":
         sys.stdout.write(
             f"{verbo}: {banco}: {resultado['total_gravados']} arquivo(s) gravado(s) como linha-de-base "
