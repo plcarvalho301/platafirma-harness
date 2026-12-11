@@ -806,6 +806,65 @@ def _checar_presenca_segredo(caminho: Path | None) -> str:
     return "ausente"
 
 
+def _avaliar_segredos_stack(
+    slug: str,
+    exigidos: Sequence[Any],
+    base_stack: Path,
+    motor: str,
+) -> tuple[VereditoItem, bool]:
+    chave = f"segredo:{slug}"
+    aponts: list[Apontamento] = []
+    presentes = 0
+    ausentes = 0
+    isolados = 0
+
+    for nome_raw in exigidos:
+        nome = str(nome_raw or "").strip()
+        if not nome:
+            continue
+        caminho = _resolver_caminho_segredo_exigido(nome, base_stack)
+        estado_seg = _checar_presenca_segredo(caminho)
+        if estado_seg == "presente":
+            presentes += 1
+            continue
+        if estado_seg == "isolado":
+            isolados += 1
+            aponts.append(
+                Apontamento(
+                    item="SEG0",
+                    alvo=chave,
+                    lugar=f"{slug}/{nome}",
+                    exigencia=(
+                        f"presença do segredo não comprovada "
+                        f"(permissão negada ao inspecionar): {slug}/{nome}"
+                    ),
+                    severidade="bloqueante",
+                    cura=f"execute a conferência com permissão de travessia para comprovar {slug}/{nome}",
+                )
+            )
+            continue
+        ausentes += 1
+        aponts.append(
+            Apontamento(
+                item="SEG1",
+                alvo=chave,
+                lugar=f"{slug}/{nome}",
+                exigencia=f"segredo exigido ausente no cofre: {slug}/{nome}",
+                severidade="bloqueante",
+                cura=f"grave ou gere o segredo com seg segredo gerar {slug}/{nome}",
+            )
+        )
+
+    servido = {"exigidos": len(exigidos), "presentes": presentes, "isolados": isolados}
+    if ausentes > 0:
+        resultado = "nao"
+    elif isolados > 0:
+        resultado = "nao-sei"
+    else:
+        resultado = "sim"
+    return _construir_item(chave, resultado, motor, aponts, servido=servido), (isolados > 0)
+
+
 def _verificar_segredo(
     pedido: PedidoVerificacao,
     regua: ReguaCasada,
@@ -836,40 +895,22 @@ def _verificar_segredo(
             slugs_alvo.append(slug)
 
     itens: list[VereditoItem] = []
+    nao_comprovados: list[str] = []
     for slug in slugs_alvo:
-        chave = f"segredo:{slug}"
         bruto_seg = por_slug[slug].get("segredos") or []
         exigidos = list(bruto_seg) if isinstance(bruto_seg, list) else [bruto_seg]
-        base_stack = cofre / slug
-        aponts: list[Apontamento] = []
-        presentes = 0
-        isolados = 0
-
-        for nome_raw in exigidos:
-            nome = str(nome_raw or "").strip()
-            if not nome:
-                continue
-            caminho = _resolver_caminho_segredo_exigido(nome, base_stack)
-            estado_seg = _checar_presenca_segredo(caminho)
-            if estado_seg == "presente":
-                presentes += 1
-                continue
-            if estado_seg == "isolado":
-                isolados += 1
-                continue
-            aponts.append(
-                Apontamento(
-                    item="SEG1",
-                    alvo=chave,
-                    lugar=f"{slug}/{nome}",
-                    exigencia=f"segredo exigido ausente no cofre: {slug}/{nome}",
-                    severidade="bloqueante",
-                    cura=f"grave ou gere o segredo com seg segredo gerar {slug}/{nome}",
-                )
-            )
-
-        servido = {"exigidos": len(exigidos), "presentes": presentes, "isolados": isolados}
-        itens.append(_construir_item(chave, "nao" if aponts else "sim", regua.servico, aponts, servido=servido))
+        item, teve_isolado = _avaliar_segredos_stack(slug, exigidos, cofre / slug, regua.servico)
+        itens.append(item)
+        if teve_isolado:
+            nao_comprovados.append(slug)
+    if nao_comprovados:
+        raise parcial_nao_olhado(
+            "segredo",
+            ",".join(pedido.alvos),
+            f"presença de segredo não comprovada por falta de permissão em: {', '.join(nao_comprovados)}",
+            itens,
+            proximo=f"seg verificar {pedido.alvos[0]}",
+        )
     return itens
 
 
