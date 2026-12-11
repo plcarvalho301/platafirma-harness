@@ -563,18 +563,7 @@ def _resolver_servico(
     elif forma == "regra-direta":
         servicos = {r.apoia_se_em or SERVICO_OLARIA for r in reguas}
     else:
-        sem_servico = [r for r in reguas if not r.apoia_se_em]
-        if sem_servico:
-            chaves = ", ".join(r.chave for r in sem_servico)
-            raise Recusa(
-                5,
-                "sem-motor-deterministico",
-                onde="regua",
-                recebido=sanitizar_recebido(chaves),
-                regra=_REGRA_CASAMENTO,
-                cura="quesito sem apoia-se-em determinístico exige julgamento pela persona ou juiz por modelo",
-                proximo=f"busca ler {sem_servico[0].chave}",
-            )
+        _validar_servicos_deterministicos(reguas, forma, plano, classe_alvo=classe_alvo)
         servicos = {r.apoia_se_em for r in reguas if r.apoia_se_em}
 
     if len(servicos) > 1:

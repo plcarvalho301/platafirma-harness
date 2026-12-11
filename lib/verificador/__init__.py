@@ -522,7 +522,7 @@ def _sub_pedido_regua(
 ) -> PedidoVerificacao:
     chave = regua_casada.chaves[0]
     ctx = (
-        replace(pedido.contexto, prazo_restante_ms=max(1, int(round(restante_s * 1000))))
+        replace(pedido.contexto, prazo_restante_ms=max(1, round(restante_s * 1000)))
         if pedido.contexto is not None
         else None
     )
@@ -585,6 +585,36 @@ def _despachar_reguas_em_laco(
     return tuple(vereditos)
 
 
+def _colher_alvos_construcao(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    fichario: LeitorFichario | None,
+    amb: AmbienteVerificacao,
+    pilha: ExitStack,
+) -> tuple[AlvoVerificado, ...]:
+    if fichario is None:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="fichario",
+            recebido=sanitizar_recebido(",".join(pedido.alvos)),
+            regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
+            cura="fichário indisponível para o plano construção",
+        )
+    leitor_arvore = (
+        (lambda chave, sub: _leitor_arvore_padrao(chave, sub, pilha=pilha))
+        if amb.leitor_arvore is _leitor_arvore_padrao
+        else amb.leitor_arvore
+    )
+    return carregar_alvos(
+        pedido,
+        classe_alvo,
+        fichario,
+        leitor_arvore=leitor_arvore,
+        rastreador=amb.rastreador,
+    )
+
+
 def verificar_pedido(
     pedido: PedidoVerificacao,
     ambiente: AmbienteVerificacao | None = None,
@@ -623,27 +653,7 @@ def verificar_pedido(
                 ambiente=amb,
             )
 
-        if fichario is None:
-            raise Recusa(
-                3,
-                "dependencia-sem-resposta",
-                onde="fichario",
-                recebido=sanitizar_recebido(",".join(pedido.alvos)),
-                regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
-                cura="fichário indisponível para o plano construção",
-            )
-        leitor_arvore = (
-            (lambda chave, sub: _leitor_arvore_padrao(chave, sub, pilha=pilha))
-            if amb.leitor_arvore is _leitor_arvore_padrao
-            else amb.leitor_arvore
-        )
-        alvos = carregar_alvos(
-            pedido,
-            classe_alvo,
-            fichario,
-            leitor_arvore=leitor_arvore,
-            rastreador=amb.rastreador,
-        )
+        alvos = _colher_alvos_construcao(pedido, classe_alvo, fichario, amb, pilha)
         return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
 
 
@@ -696,27 +706,7 @@ def verificar_pedido_reguas(
                 deadline=deadline,
             )
 
-        if fichario is None:
-            raise Recusa(
-                3,
-                "dependencia-sem-resposta",
-                onde="fichario",
-                recebido=sanitizar_recebido(",".join(pedido.alvos)),
-                regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
-                cura="fichário indisponível para o plano construção",
-            )
-        leitor_arvore = (
-            (lambda chave, sub: _leitor_arvore_padrao(chave, sub, pilha=pilha))
-            if amb.leitor_arvore is _leitor_arvore_padrao
-            else amb.leitor_arvore
-        )
-        alvos = carregar_alvos(
-            pedido,
-            classe_alvo,
-            fichario,
-            leitor_arvore=leitor_arvore,
-            rastreador=amb.rastreador,
-        )
+        alvos = _colher_alvos_construcao(pedido, classe_alvo, fichario, amb, pilha)
         return _despachar_reguas_em_laco(
             pedido,
             reguas_casadas,
