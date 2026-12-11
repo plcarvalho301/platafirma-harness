@@ -561,11 +561,22 @@ def _verificar_unit_e_tunel_porta(
 
     try:
         st = s_path.stat()
-    except PermissionError:
-        itens.append(item_veredito("servico:porta:tunnel-token", "sim", motor))
+    except PermissionError as exc:
+        nao_olhado = True
+        ap = (
+            "PR0",
+            str(s_path),
+            f"sem permissão para inspecionar {s_path}: {exc} (existência, dono e modo 0600 root:root não comprovados)",
+            "verifique existência, dono e modo 0600 root:root de porta/TUNNEL_TOKEN com permissão de travessia",
+        )
+        itens.append(item_veredito("servico:porta:tunnel-token", "nao-sei", motor, apontamento=ap))
     except FileNotFoundError:
         ap = ("PR7", str(s_path), f"segredo ausente: {s_path} (4406.r2)", "provisione TUNNEL_TOKEN root:root 0600")
         itens.append(item_veredito("servico:porta:tunnel-token", "nao", motor, apontamento=ap))
+    except OSError as exc:
+        nao_olhado = True
+        ap = ("PR0", str(s_path), f"não consegui inspecionar {s_path}: {exc}", "verifique acesso ao diretório do segredo")
+        itens.append(item_veredito("servico:porta:tunnel-token", "nao-sei", motor, apontamento=ap))
     else:
         modo = stat.S_IMODE(st.st_mode)
         legivel = (
