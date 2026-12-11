@@ -1150,6 +1150,18 @@ def _checar_unit_coleta(
                 cura=f"verifique ou reinicie '{unidade}' na conta pf-coleta via coleta-ops",
             )
         ]
+    unit_file_state = str(info_unit.get("unit_file_state") or "ausente")
+    if unit_file_state != "enabled":
+        return info_unit, [
+            Apontamento(
+                item="PR1",
+                alvo=alvo_chave,
+                lugar=f"unidade:{unidade}",
+                exigencia=f"unidade '{unidade}' em pf-coleta está ativa, mas não sobe no boot (unit_file_state={unit_file_state})",
+                severidade="bloqueante",
+                cura=f"habilite '{unidade}' no boot da conta pf-coleta (systemctl enable) via coleta-ops",
+            )
+        ]
     return info_unit, []
 
 
