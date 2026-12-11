@@ -28,6 +28,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,14 @@ _CAMPO = {
     "dono": re.compile(r"^#\s*dono:\s*(\S+)", re.MULTILINE),
     "use_para": re.compile(r"^#\s*use para:\s*(.+)$", re.MULTILINE),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class _AlvoDespacho:
+    binario: Path
+    descricao: str
+    timeout: float
+    codigos_recusa: frozenset[int]
 
 
 def _candidatos_cadeira(slug: str) -> tuple[str, ...]:
@@ -241,11 +250,7 @@ def _ambiente_fila(ctx: dict[str, Any]) -> dict[str, str]:
 def _executar_despacho(
     cmd: list[str],
     ctx: dict[str, Any],
-    *,
-    binario: Path,
-    descricao: str,
-    timeout: float,
-    codigos_recusa: frozenset[int],
+    alvo: _AlvoDespacho,
     entrada: str | None = None,
 ) -> bool:
     try:
@@ -255,19 +260,19 @@ def _executar_despacho(
             text=True,
             capture_output=True,
             env=_ambiente_fila(ctx),
-            timeout=timeout,
+            timeout=alvo.timeout,
             check=False,
         )
     except subprocess.TimeoutExpired as erro:
-        raise SemDestino(f"{descricao} excedeu {timeout:g}s: {erro}") from None
+        raise SemDestino(f"{alvo.descricao} excedeu {alvo.timeout:g}s: {erro}") from None
     except OSError as erro:
-        raise SemDestino(f"falha ao invocar {binario}: {erro}") from None
+        raise SemDestino(f"falha ao invocar {alvo.binario}: {erro}") from None
     if res.returncode == 0:
         return True
     detalhe = (res.stderr or res.stdout or "").strip()
-    if res.returncode in codigos_recusa:
-        raise Recusada(detalhe or f"observação recusada por {descricao}")
-    raise SemDestino(f"{descricao} saiu {res.returncode}: {detalhe}")
+    if res.returncode in alvo.codigos_recusa:
+        raise Recusada(detalhe or f"observação recusada por {alvo.descricao}")
+    raise SemDestino(f"{alvo.descricao} saiu {res.returncode}: {detalhe}")
 
 
 def enviar_via_fila(dado: dict[str, Any], ctx: dict[str, Any]) -> bool:
@@ -277,16 +282,13 @@ def enviar_via_fila(dado: dict[str, Any], ctx: dict[str, Any]) -> bool:
         return bool(enviador(dado, ctx))
     fila_bin = Path(ctx["fila_bin"]) if ctx.get("fila_bin") else (Path(ctx.get("bin") or _bin()) / "fila")
     cmd, enunciado = _montar_cmd_fila(dado, fila_bin)
-    timeout = float(ctx.get("timeout_fila", TIMEOUT_FILA_S))
-    return _executar_despacho(
-        cmd,
-        ctx,
+    alvo = _AlvoDespacho(
         binario=fila_bin,
         descricao="fila enviar componente:eventos",
-        timeout=timeout,
+        timeout=float(ctx.get("timeout_fila", TIMEOUT_FILA_S)),
         codigos_recusa=frozenset({EXIT_RECUSADA}),
-        entrada=enunciado,
     )
+    return _executar_despacho(cmd, ctx, alvo, entrada=enunciado)
 
 
 def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) -> bool:
@@ -301,15 +303,13 @@ def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) ->
         return bool(enviador(obs, ctx))
     fila_bin = Path(ctx["fila_bin"]) if ctx.get("fila_bin") else (Path(ctx.get("bin") or _bin()) / "fila")
     cmd = _montar_cmd_balde(obs, fila_bin)
-    timeout = float(ctx.get("timeout_fila", TIMEOUT_FILA_S))
-    return _executar_despacho(
-        cmd,
-        ctx,
+    alvo = _AlvoDespacho(
         binario=fila_bin,
         descricao=f"fila enviar balde {obs.slug}",
-        timeout=timeout,
+        timeout=float(ctx.get("timeout_fila", TIMEOUT_FILA_S)),
         codigos_recusa=frozenset({EXIT_RECUSADA}),
     )
+    return _executar_despacho(cmd, ctx, alvo)
 
 
 def admitir_dt_via_tarefas(obs: ObservacaoRastreador, ctx: dict[str, Any]) -> bool:
@@ -326,15 +326,13 @@ def admitir_dt_via_tarefas(obs: ObservacaoRastreador, ctx: dict[str, Any]) -> bo
         Path(ctx["tarefas_bin"]) if ctx.get("tarefas_bin") else (Path(ctx.get("bin") or _bin()) / "tarefas")
     )
     cmd = _montar_cmd_dt(obs, tarefas_bin)
-    timeout = float(ctx.get("timeout_tarefas", ctx.get("timeout_fila", TIMEOUT_TAREFAS_S)))
-    return _executar_despacho(
-        cmd,
-        ctx,
+    alvo = _AlvoDespacho(
         binario=tarefas_bin,
         descricao=f"tarefas dt admitir ({obs.tipo})",
-        timeout=timeout,
+        timeout=float(ctx.get("timeout_tarefas", ctx.get("timeout_fila", TIMEOUT_TAREFAS_S))),
         codigos_recusa=EXIT_TAREFAS_RECUSA,
     )
+    return _executar_despacho(cmd, ctx, alvo)
 
 
 def cabecalho_da_tool(tool: str, bin_dir: Path | None = None) -> dict[str, str]:
