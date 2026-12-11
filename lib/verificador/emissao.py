@@ -29,7 +29,11 @@ from .tipos import (
 
 _REGRA_EMISSAO = "ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?"
 _REGRA_FECHO = "ato:verificar §Quais são os nove tipos de quesito e as quatro regras de fecho?"
-_TIMEOUT_FILA_PADRAO_S = 2.0
+_TIMEOUT_FILA_PADRAO_S = 3.0
+_DESTINO_EVENTOS = "componente:eventos"
+_ETIQUETAS_VEREDITO = ("componente:verificador", "ato:verificar")
+_TEXTO_MAX_EVENTO = 512
+_ENUNCIADO_MAX_EVENTO = 32768
 _VERSOES_PROIBIDAS = frozenset({"", "desenvolvimento", "dev", "unknown", "desconhecida"})
 
 PublicadorFila = Callable[[Mapping[str, Any], float], None]
@@ -267,13 +271,88 @@ def _binario_fila() -> str | None:
     return None
 
 
+def _montar_assunto_veredito(evento: Mapping[str, Any]) -> str:
+    resultado = str(evento.get("resultado") or "").strip() or "nao-sei"
+    constatacao = str(evento.get("constatacao") or "").strip()
+    alvo = str(evento.get("alvo") or "").strip()
+    quesito = str(evento.get("quesito") or "").strip()
+    estado = f"{resultado} ({constatacao})" if constatacao else resultado
+    partes = [f"veredito {estado}"]
+    if alvo:
+        partes.append(f"em {alvo}")
+    if quesito:
+        partes.append(f"contra {quesito}")
+    return " ".join(partes)[:_TEXTO_MAX_EVENTO]
+
+
+def _montar_apoios_veredito(evento: Mapping[str, Any]) -> list[str]:
+    candidatos: list[str] = []
+    chave = str(evento.get("chave") or "").strip()
+    pedido_id = str(evento.get("pedido_id") or "").strip()
+    quesito = str(evento.get("quesito") or "").strip()
+    servico = str(evento.get("servico") or "").strip()
+    if chave:
+        candidatos.append(f"chave:{chave}")
+    if pedido_id:
+        candidatos.append(f"pedido:{pedido_id}")
+    if quesito:
+        candidatos.append(quesito)
+    if servico:
+        candidatos.append(servico)
+    saida: list[str] = []
+    for item in candidatos:
+        if len(item) <= _TEXTO_MAX_EVENTO and not item.startswith("-") and item not in saida:
+            saida.append(item)
+    return saida
+
+
+def _montar_corpo_veredito(evento: Mapping[str, Any], assunto: str) -> str:
+    dado = dict(evento)
+    corpo = json.dumps(dado, ensure_ascii=False, separators=(",", ":"))
+    limite_corpo = _ENUNCIADO_MAX_EVENTO - len(assunto) - 2
+    if len(corpo) <= limite_corpo:
+        return corpo
+    causa = str(dado.get("causa") or "")
+    excesso = len(corpo) - limite_corpo
+    if causa and excesso < len(causa):
+        dado["causa"] = causa[: max(0, len(causa) - excesso - 3)] + "..."
+        return json.dumps(dado, ensure_ascii=False, separators=(",", ":"))
+    dado["causa"] = ""
+    return json.dumps(dado, ensure_ascii=False, separators=(",", ":"))[:limite_corpo]
+
+
+def _montar_comando_fila(bin_fila: str, evento: Mapping[str, Any], assunto: str) -> list[str]:
+    cmd = [
+        bin_fila,
+        "enviar",
+        _DESTINO_EVENTOS,
+        "--tipo",
+        "afirmacao",
+        "--assunto",
+        assunto,
+    ]
+    alvo = str(evento.get("alvo") or "").strip()
+    if alvo and len(alvo) <= _TEXTO_MAX_EVENTO and not alvo.startswith("-"):
+        cmd.extend(["--ref", alvo])
+    for etiqueta in _ETIQUETAS_VEREDITO:
+        cmd.extend(["--etiqueta", etiqueta])
+    for apoio in _montar_apoios_veredito(evento):
+        cmd.extend(["--apoio", apoio])
+    sessao_id = str(evento.get("sessao_id") or "").strip()
+    if sessao_id and sessao_id != "-" and not sessao_id.startswith("-"):
+        cmd.extend(["--sessao-id", sessao_id])
+    return cmd
+
+
 def _publicar_via_cli_fila(evento: Mapping[str, Any], timeout_s: float) -> None:
     bin_fila = _binario_fila()
     if not bin_fila:
         raise RuntimeError("binario verbo:fila nao encontrado")
-    corpo = json.dumps(dict(evento), ensure_ascii=False, separators=(",", ":"))
+    assunto = _montar_assunto_veredito(evento)
+    corpo = _montar_corpo_veredito(evento, assunto)
+    cmd = _montar_comando_fila(bin_fila, evento, assunto)
     proc = subprocess.run(
-        [bin_fila, "criar", "evento", "--tipo", "veredito", "--stdin"],
+        cmd,
         input=corpo,
         capture_output=True,
         text=True,
