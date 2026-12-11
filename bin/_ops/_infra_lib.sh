@@ -643,7 +643,7 @@ for u in d.get("unidades") or []:
     print(f"unidade: {nome}")
     print(
         f"  estado: {u.get('active_state', '?')} ({u.get('sub_state', '?')})"
-        f" · load={u.get('load_state', '?')} · result={u.get('result', '?')}"
+        f" · load={u.get('load_state', '?')} · boot={u.get('unit_file_state', '?')} · result={u.get('result', '?')}"
         f" · pid={u.get('exec_main_pid', '?')} · exit={u.get('exec_main_status', '?')}"
     )
     if u.get("active_enter_timestamp"):
