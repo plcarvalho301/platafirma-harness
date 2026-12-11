@@ -26,13 +26,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Any
 
 _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
@@ -382,3 +386,315 @@ def publicar(
     if fichario is not None or (os.environ.get("PF_FICHARIO_FIXTURE") or "").strip() or not isinstance(alvo, GravadorEventos):
         msg.conferir_fichas(fichario or fichario_do_ambiente())
     return msg, alvo.gravar(msg)
+
+
+# --- triagem e preparo de observações para os seis baldes de entrega pequena (#4958) ------------------------------
+
+BALDES_DECLARADOS: tuple[str, ...] = ("interfaces", "processo", "ontologia", "delegacoes")
+BALDES_RASTREADOR: tuple[str, ...] = ("debito-tecnico", "achado")
+BALDES_TRIAGEM: tuple[str, ...] = BALDES_DECLARADOS + BALDES_RASTREADOR
+
+_FLAGS_AJUDA_TAREFAS = frozenset({"-h", "--help", "--ajuda"})
+_RE_DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RE_REPO_RAIO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+_TABELA_CLASSE_BALDE: dict[str, str] = {
+    "verbo": "interfaces",
+    "interface-de-verbo": "interfaces",
+    "interface-verbo": "interfaces",
+    "gatilho": "interfaces",
+    "descricao-de-ferramenta": "interfaces",
+    "descricao-ferramenta": "interfaces",
+    "instrucao": "processo",
+    "procedimento": "processo",
+    "estagio": "processo",
+    "missao": "processo",
+    "classe": "ontologia",
+    "ficha": "ontologia",
+    "conceito": "ontologia",
+    "obra": "ontologia",
+    "termo-sem-ficha": "ontologia",
+    "termo-ausente": "ontologia",
+    "delegacao": "delegacoes",
+    "componente": "debito-tecnico",
+    "caminho-de-repositorio": "debito-tecnico",
+    "caminho-repositorio": "debito-tecnico",
+    "repositorio": "debito-tecnico",
+    "stack": "debito-tecnico",
+    "servico": "debito-tecnico",
+    "segredo": "achado",
+    "perimetro": "achado",
+    "politica-de-seguranca": "achado",
+    "politica-seguranca": "achado",
+}
+
+_CAMPOS_DADOS_OBRIGATORIOS: dict[str, tuple[str, ...]] = {
+    "interfaces": ("interface", "contrato_ferido"),
+    "processo": ("processo", "regra_ferida"),
+    "ontologia": ("alvo", "regra_ferida"),
+    "delegacoes": ("delegacao", "falha_observada"),
+}
+
+_CAMPOS_DADOS_OPCIONAIS: dict[str, tuple[str, ...]] = {
+    "interfaces": (),
+    "processo": (),
+    "ontologia": ("classe_tocada", "gravidade"),
+    "delegacoes": (),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ObservacaoBaldeDeclarado:
+    """Observação normalizada para escrita via `fila enviar balde <slug>`."""
+
+    slug: str
+    texto: str
+    medido_em: str
+    onde: str
+    esperado: str
+    dados: dict[str, str]
+    chave: str | None = None
+    etiquetas: tuple[str, ...] = ()
+    apoios: tuple[str, ...] = ()
+    causa: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ObservacaoRastreador:
+    """Observação normalizada para escrita via `tarefas dt admitir --tipo <tipo>`."""
+
+    tipo: str
+    texto: str
+    medido_em: str
+    evidencia: str
+    raios: tuple[str, ...]
+    esperado: str
+    stack: str
+    verbo: str | None = None
+    solucao: str | None = None
+
+
+def _normalizar_rotulo_classe(texto: str) -> str:
+    sem_acento = "".join(
+        ch for ch in unicodedata.normalize("NFKD", texto.strip().lower()) if not unicodedata.combining(ch)
+    )
+    return re.sub(r"[\s_-]+", "-", sem_acento).strip("-")
+
+
+def _eh_raio_valido(valor: str) -> bool:
+    repo, sep, caminho = valor.partition("@")
+    if not sep or "@" in caminho:
+        return False
+    return bool(_RE_REPO_RAIO.match(repo) and caminho and not any(ch.isspace() for ch in caminho))
+
+
+def _campo_texto(dado: Mapping[str, Any], *chaves: str, nome: str) -> str | None:
+    for chave in chaves:
+        if chave not in dado or dado[chave] is None:
+            continue
+        valor = dado[chave]
+        if not isinstance(valor, str):
+            raise Recusada(f"campo '{nome}' deve ser texto")
+        limpo = valor.strip()
+        if limpo:
+            return limpo
+    return None
+
+
+def _campo_lista_texto(dado: Mapping[str, Any], *chaves: str, nome: str) -> tuple[str, ...]:
+    for chave in chaves:
+        if chave not in dado or dado[chave] is None:
+            continue
+        valor = dado[chave]
+        if isinstance(valor, str):
+            limpo = valor.strip()
+            return (limpo,) if limpo else ()
+        if not isinstance(valor, (list, tuple)):
+            raise Recusada(f"campo '{nome}' deve ser texto ou lista de textos")
+        itens: list[str] = []
+        for item in valor:
+            if not isinstance(item, str) or not item.strip():
+                raise Recusada(f"campo '{nome}' deve conter apenas textos não vazios")
+            itens.append(item.strip())
+        return tuple(itens)
+    return ()
+
+
+def _validar_medido_em(valor: str) -> str:
+    if not _RE_DATA_ISO.match(valor):
+        raise Recusada(f"medido_em inválido ({valor!r}): use o formato AAAA-MM-DD")
+    try:
+        date.fromisoformat(valor)
+    except ValueError:
+        raise Recusada(f"medido_em inexistente no calendário ({valor!r})") from None
+    return valor
+
+
+def _extrair_dados_balde(dado: Mapping[str, Any], slug: str) -> dict[str, str]:
+    dados: dict[str, str] = {}
+    bruto = dado.get("dados")
+    if bruto is not None:
+        if not isinstance(bruto, Mapping):
+            raise Recusada("campo 'dados' deve ser objeto JSON")
+        for chave, valor in bruto.items():
+            if not isinstance(chave, str) or not chave.strip() or "=" in chave:
+                raise Recusada("campo 'dados' exige chaves em texto não vazio sem '='")
+            if valor is None:
+                continue
+            if isinstance(valor, bool) or not isinstance(valor, (str, int, float)):
+                raise Recusada(f"valor de 'dados.{chave.strip()}' deve ser escalar em texto")
+            texto = str(valor).strip()
+            if texto:
+                dados[chave.strip()] = texto
+    for campo in _CAMPOS_DADOS_OBRIGATORIOS[slug] + _CAMPOS_DADOS_OPCIONAIS[slug]:
+        if campo in dados:
+            continue
+        valor = _campo_texto(dado, campo, campo.replace("_", "-"), nome=campo)
+        if valor is not None:
+            dados[campo] = valor
+    return dados
+
+
+def _verificar_flags_ajuda(campos: list[tuple[str, str]]) -> None:
+    for nome, valor in campos:
+        if valor.strip() in _FLAGS_AJUDA_TAREFAS:
+            raise Recusada(
+                f"campo '{nome}' não pode ter o valor literal {valor.strip()!r} "
+                f"(reservado para ajuda de tarefas dt admitir)"
+            )
+
+
+def classificar_classe_afetada(valor: Any) -> str | None:
+    """Classifica a classe afetada em um dos seis baldes de entrega pequena.
+
+    Normaliza acentos, espaços, hífens e sublinhados, aceita prefixo `<classe>:<slug>`
+    e caminho `<repo>@<caminho>`. Devolve `None` quando o valor está ausente, vazio,
+    não é texto ou cai fora das seis famílias da tabela de triagem.
+    """
+    if not isinstance(valor, str):
+        return None
+    bruto = valor.strip()
+    if not bruto:
+        return None
+    if _eh_raio_valido(bruto):
+        return "debito-tecnico"
+    candidato = bruto.split(":", 1)[0] if ":" in bruto else bruto
+    return _TABELA_CLASSE_BALDE.get(_normalizar_rotulo_classe(candidato))
+
+
+def _normalizar_balde_declarado(dado: Mapping[str, Any], slug: str) -> ObservacaoBaldeDeclarado:
+    texto = _campo_texto(dado, "texto", "enunciado", nome="texto")
+    medido_em = _campo_texto(dado, "medido_em", "medido-em", nome="medido_em")
+    onde = _campo_texto(dado, "onde", "evidencia", nome="onde")
+    esperado = _campo_texto(dado, "esperado", nome="esperado")
+    dados = _extrair_dados_balde(dado, slug)
+
+    faltam = [
+        nome
+        for nome, val in (("texto", texto), ("medido_em", medido_em), ("onde", onde), ("esperado", esperado))
+        if not val
+    ]
+    for campo in _CAMPOS_DADOS_OBRIGATORIOS[slug]:
+        if not dados.get(campo):
+            faltam.append(campo)
+    if faltam or texto is None or medido_em is None or onde is None or esperado is None:
+        raise Recusada(f"observação para balde '{slug}' sem {', '.join(faltam)}")
+
+    _validar_medido_em(medido_em)
+
+    return ObservacaoBaldeDeclarado(
+        slug=slug,
+        texto=texto,
+        medido_em=medido_em,
+        onde=onde,
+        esperado=esperado,
+        dados=dados,
+        chave=_campo_texto(dado, "chave", nome="chave"),
+        etiquetas=_campo_lista_texto(dado, "etiquetas", "etiqueta", nome="etiquetas"),
+        apoios=_campo_lista_texto(dado, "apoios", "apoio", nome="apoios"),
+        causa=_campo_texto(dado, "causa", nome="causa"),
+    )
+
+
+def _normalizar_rastreador(dado: Mapping[str, Any], tipo: str) -> ObservacaoRastreador:
+    texto = _campo_texto(dado, "texto", "enunciado", nome="texto")
+    medido_em = _campo_texto(dado, "medido_em", "medido-em", nome="medido_em")
+    evidencia = _campo_texto(dado, "evidencia", "onde", nome="evidencia")
+    raios = _campo_lista_texto(dado, "raios", "raio", nome="raio")
+    esperado = _campo_texto(dado, "esperado", nome="esperado")
+    stack = _campo_texto(dado, "stack", nome="stack")
+    verbo = _campo_texto(dado, "verbo", nome="verbo")
+    solucao = _campo_texto(dado, "solucao", nome="solucao")
+
+    faltam = [
+        nome
+        for nome, val in (
+            ("texto", texto),
+            ("medido_em", medido_em),
+            ("evidencia", evidencia),
+            ("raio", raios),
+            ("esperado", esperado),
+            ("stack", stack),
+        )
+        if not val
+    ]
+    if faltam or texto is None or medido_em is None or evidencia is None or esperado is None or stack is None:
+        raise Recusada(f"observação para balde '{tipo}' sem {', '.join(faltam)}")
+
+    _validar_medido_em(medido_em)
+
+    raios_invalidos = [r for r in raios if not _eh_raio_valido(r)]
+    if raios_invalidos:
+        raise Recusada(
+            f"raio fora do formato <repo>@<caminho> em balde '{tipo}': {', '.join(raios_invalidos)}"
+        )
+
+    campos_cli: list[tuple[str, str]] = [
+        ("texto", texto),
+        ("medido_em", medido_em),
+        ("evidencia", evidencia),
+        ("esperado", esperado),
+        ("stack", stack),
+        *(("raio", r) for r in raios),
+    ]
+    if verbo is not None:
+        campos_cli.append(("verbo", verbo))
+    if solucao is not None:
+        campos_cli.append(("solucao", solucao))
+    _verificar_flags_ajuda(campos_cli)
+
+    return ObservacaoRastreador(
+        tipo=tipo,
+        texto=texto,
+        medido_em=medido_em,
+        evidencia=evidencia,
+        raios=raios,
+        esperado=esperado,
+        stack=stack,
+        verbo=verbo,
+        solucao=solucao,
+    )
+
+
+def normalizar_observacao_balde(
+    dado: Any,
+) -> ObservacaoBaldeDeclarado | ObservacaoRastreador | None:
+    """Valida e prepara uma observação de desconformidade destinada a um dos seis baldes.
+
+    Devolve `None` quando o registro não traz `classe_afetada` (ou `classe-afetada`)
+    mapeada na tabela de triagem, deixando a observação seguir no fluxo comum de
+    mensagens. Levanta `Recusada` quando falta campo obrigatório, o tipo diverge,
+    `medido_em` não é data `AAAA-MM-DD` real, o raio diverge de `<repo>@<caminho>` ou
+    algum valor destinado ao rastreador colide com flag de ajuda de `bin/tarefas`.
+    """
+    if not isinstance(dado, Mapping):
+        return None
+    classe_bruta = dado.get("classe_afetada")
+    if classe_bruta is None or (isinstance(classe_bruta, str) and not classe_bruta.strip()):
+        classe_bruta = dado.get("classe-afetada")
+    destino = classificar_classe_afetada(classe_bruta)
+    if destino is None:
+        return None
+    if destino in BALDES_DECLARADOS:
+        return _normalizar_balde_declarado(dado, destino)
+    return _normalizar_rastreador(dado, destino)
