@@ -1,11 +1,13 @@
 # componente: componente:descanso
-"""As três coletas que o descanso dispara em segundo plano (regra 30 da F4269, #4490).
+"""As três coletas que o descanso dispara em segundo plano (regra 30 da F4269, #4490, #4958).
 
   encerramento  o evento `sessao_encerrada`, desfecho `descanso` (substitui o carimbo mem:<cadeira> da casa velha)
-  observacoes   cada observação declarada pela cadeira no encerramento (quebra de jornada, preferência ou decisão
-                situada do dono, uso real de conceitos e regras) é encadeada via `fila enviar componente:eventos`,
-                descartando negativas puras analíticas já cobertas pela base analítica; emite `coleta_observacoes`
-                com `gravadas`, `recusadas` e `descartadas`
+  observacoes   cada observação declarada pela cadeira no encerramento passa pela tabela de triagem por classe
+                afetada: desconformidades dos quatro baldes declarados vão para `fila enviar balde <slug>`,
+                débitos técnicos e achados vão para `tarefas dt admitir --tipo <tipo>`, e sinais comuns seguem
+                via `fila enviar componente:eventos`, descartando negativas puras analíticas; falhas são isoladas
+                por item e relatadas em `coleta_observacoes` com `gravadas`, `recusadas`, `descartadas`,
+                `por_destino` e `falhas`
   arestas       o que a fita puxou de fora da cadeira: cada tool chamada na sessão cujo `# dono:` no cabeçalho do
                 bin é outra cadeira vira uma mensagem da porta (`quem=porta`) à cadeira via `fila enviar
                 componente:eventos`, com `sobre=sessao:<id>`, os giros em `apoio` e as pontas com ficha em
@@ -39,9 +41,13 @@ import oplog
 from . import eventos
 from .publicar import (
     FicharioFixtura,
+    ObservacaoBaldeDeclarado,
+    ObservacaoRastreador,
     Recusada,
     SemDestino,
+    classificar_classe_afetada,
     fichario_do_ambiente,
+    normalizar_observacao_balde,
 )
 
 NOMES = ("encerramento", "observacoes", "arestas")
@@ -50,7 +56,10 @@ QUEM_DA_PORTA = "porta"
 TIPO_DA_COLETA = "afirmacao"
 APOIO_MAX = 20
 TIMEOUT_FILA_S = 15.0
+TIMEOUT_TAREFAS_S = 15.0
 EXIT_RECUSADA = 2
+EXIT_TAREFAS_RECUSA = frozenset({2, 4})
+FALHA_MOTIVO_MAX = 240
 JANELA_DIAS_PASSADO = 2
 JANELA_DIAS_FUTURO = 1
 CABECALHO_MAX_BYTES = 4000
@@ -161,6 +170,63 @@ def _montar_cmd_fila(dado: dict[str, Any], fila_bin: Path) -> tuple[list[str], s
     return cmd, enunciado
 
 
+def _montar_cmd_balde(obs: ObservacaoBaldeDeclarado, fila_bin: Path) -> list[str]:
+    # Usa --flag=valor para evitar que textos iniciados por '-' sejam lidos como flags por argparse.
+    cmd = [
+        sys.executable,
+        str(fila_bin),
+        "enviar",
+        "balde",
+        obs.slug,
+        f"--texto={obs.texto}",
+        f"--medido-em={obs.medido_em}",
+        f"--onde={obs.onde}",
+        f"--esperado={obs.esperado}",
+    ]
+    if obs.chave:
+        cmd.append(f"--chave={obs.chave}")
+    for chave, valor in sorted(obs.dados.items()):
+        cmd.append(f"--dado={chave}={valor}")
+    for etiqueta in obs.etiquetas:
+        cmd.append(f"--etiqueta={etiqueta}")
+    for apoio in obs.apoios:
+        cmd.append(f"--apoio={apoio}")
+    if obs.causa:
+        cmd.append(f"--causa={obs.causa}")
+    return cmd
+
+
+def _montar_cmd_dt(obs: ObservacaoRastreador, tarefas_bin: Path) -> list[str]:
+    # bin/tarefas é script bash (não recebe sys.executable) e faz parsing por par '--flag valor'.
+    cmd = [
+        str(tarefas_bin),
+        "dt",
+        "admitir",
+        obs.texto,
+        "--medido-em",
+        obs.medido_em,
+        "--evidencia",
+        obs.evidencia,
+    ]
+    for raio in obs.raios:
+        cmd.extend(["--raio", raio])
+    cmd.extend(
+        [
+            "--esperado",
+            obs.esperado,
+            "--stack",
+            obs.stack,
+            "--tipo",
+            obs.tipo,
+        ]
+    )
+    if obs.verbo:
+        cmd.extend(["--verbo", obs.verbo])
+    if obs.solucao:
+        cmd.extend(["--solucao", obs.solucao])
+    return cmd
+
+
 def _ambiente_fila(ctx: dict[str, Any]) -> dict[str, str]:
     base = dict(ctx["env"]) if isinstance(ctx.get("env"), dict) else dict(os.environ)
     cadeira = str(ctx.get("cadeira") or "").strip()
@@ -202,6 +268,76 @@ def enviar_via_fila(dado: dict[str, Any], ctx: dict[str, Any]) -> bool:
     raise SemDestino(f"fila enviar componente:eventos saiu {res.returncode}: {detalhe}")
 
 
+def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) -> bool:
+    """Encadeia `fila enviar balde <slug>` com PF_CADEIRA e PF_SESSAO injetados.
+
+    Respeita o prazo limite de 15 s (ou `ctx["timeout_fila"]`), devolve `True` na
+    saída 0, levanta `Recusada` na saída 2 (schema ou forma) e `SemDestino` nas demais
+    saídas não zero, em timeout ou em erro ao invocar `bin/fila`.
+    """
+    enviador = ctx.get("enviador_balde")
+    if enviador is not None:
+        return bool(enviador(obs, ctx))
+    fila_bin = Path(ctx["fila_bin"]) if ctx.get("fila_bin") else (Path(ctx.get("bin") or _bin()) / "fila")
+    cmd = _montar_cmd_balde(obs, fila_bin)
+    timeout = float(ctx.get("timeout_fila", TIMEOUT_FILA_S))
+    try:
+        res = subprocess.run(
+            cmd,
+            text=True,
+            capture_output=True,
+            env=_ambiente_fila(ctx),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as erro:
+        raise SemDestino(f"fila enviar balde {obs.slug} excedeu {timeout:g}s: {erro}") from None
+    except OSError as erro:
+        raise SemDestino(f"falha ao invocar {fila_bin}: {erro}") from None
+    if res.returncode == 0:
+        return True
+    detalhe = (res.stderr or res.stdout or "").strip()
+    if res.returncode == EXIT_RECUSADA:
+        raise Recusada(detalhe or f"observação recusada por fila enviar balde {obs.slug}")
+    raise SemDestino(f"fila enviar balde {obs.slug} saiu {res.returncode}: {detalhe}")
+
+
+def admitir_dt_via_tarefas(obs: ObservacaoRastreador, ctx: dict[str, Any]) -> bool:
+    """Encadeia `tarefas dt admitir --tipo <tipo>` como executável direto com PF_CADEIRA e PF_SESSAO.
+
+    Respeita o prazo limite de 15 s (ou `ctx["timeout_tarefas"]`), devolve `True` na
+    saída 0, levanta `Recusada` nas saídas 2 e 4 (forma ou stack fora do catálogo) e
+    `SemDestino` nas demais saídas não zero, em timeout ou em erro ao invocar `bin/tarefas`.
+    """
+    enviador = ctx.get("enviador_dt")
+    if enviador is not None:
+        return bool(enviador(obs, ctx))
+    tarefas_bin = (
+        Path(ctx["tarefas_bin"]) if ctx.get("tarefas_bin") else (Path(ctx.get("bin") or _bin()) / "tarefas")
+    )
+    cmd = _montar_cmd_dt(obs, tarefas_bin)
+    timeout = float(ctx.get("timeout_tarefas", ctx.get("timeout_fila", TIMEOUT_TAREFAS_S)))
+    try:
+        res = subprocess.run(
+            cmd,
+            text=True,
+            capture_output=True,
+            env=_ambiente_fila(ctx),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as erro:
+        raise SemDestino(f"tarefas dt admitir ({obs.tipo}) excedeu {timeout:g}s: {erro}") from None
+    except OSError as erro:
+        raise SemDestino(f"falha ao invocar {tarefas_bin}: {erro}") from None
+    if res.returncode == 0:
+        return True
+    detalhe = (res.stderr or res.stdout or "").strip()
+    if res.returncode in EXIT_TAREFAS_RECUSA:
+        raise Recusada(detalhe or f"observação recusada por tarefas dt admitir ({obs.tipo})")
+    raise SemDestino(f"tarefas dt admitir ({obs.tipo}) saiu {res.returncode}: {detalhe}")
+
+
 def cabecalho_da_tool(tool: str, bin_dir: Path | None = None) -> dict[str, str]:
     """`dono` e `use_para` do cabeçalho do bin da tool; {} quando não há bin."""
     if not tool or "/" in tool or tool.startswith("."):
@@ -228,6 +364,73 @@ def _emitir(ctx: dict[str, Any], evento: str, **campos: Any) -> bool:
     )
 
 
+def _resumir_motivo(erro: Exception | str) -> str:
+    texto = " ".join(str(erro).split()).strip()
+    if len(texto) <= FALHA_MOTIVO_MAX:
+        return texto or "recusada"
+    return texto[: FALHA_MOTIVO_MAX - 1].rstrip() + "…"
+
+
+def _destino_recusa_normalizacao(dado: dict[str, Any]) -> str:
+    classe = dado.get("classe_afetada")
+    if classe is None or (isinstance(classe, str) and not classe.strip()):
+        classe = dado.get("classe-afetada")
+    return classificar_classe_afetada(classe) or DESTINO_EVENTOS
+
+
+def _despachar_observacao_comum(
+    dado: dict[str, Any],
+    ctx: dict[str, Any],
+    cadeira: str,
+    propria: str,
+) -> tuple[str, bool, str | None]:
+    if eh_negativa_analitica_pura(dado):
+        return "descartada", False, None
+    if cadeira:
+        dado.setdefault("quem", cadeira)
+        if propria:
+            dado.setdefault("destinatario", [propria])
+    if not _como_lista_texto(dado.get("destinatario")):
+        return "recusada", False, "destinatario ausente"
+    dado.setdefault("tipo-de-mensagem", dado.get("tipo") or TIPO_DA_COLETA)
+    dado.setdefault("correlacao", ctx["sessao_id"])
+    try:
+        gravou = enviar_via_fila(dado, ctx)
+    except (Recusada, SemDestino) as erro:
+        return "recusada", False, _resumir_motivo(erro)
+    return "gravada", gravou, None
+
+
+def _despachar_uma_observacao(
+    obs: Any,
+    ctx: dict[str, Any],
+    cadeira: str,
+    propria: str,
+) -> tuple[str, str, bool, str | None]:
+    dado = dict(obs) if isinstance(obs, dict) else {"enunciado": str(obs)}
+    try:
+        preparada = normalizar_observacao_balde(dado)
+    except Recusada as erro:
+        return "recusada", _destino_recusa_normalizacao(dado), False, _resumir_motivo(erro)
+
+    if isinstance(preparada, ObservacaoBaldeDeclarado):
+        try:
+            gravou = enviar_balde_via_fila(preparada, ctx)
+        except (Recusada, SemDestino) as erro:
+            return "recusada", preparada.slug, False, _resumir_motivo(erro)
+        return "gravada", preparada.slug, gravou, None
+
+    if isinstance(preparada, ObservacaoRastreador):
+        try:
+            gravou = admitir_dt_via_tarefas(preparada, ctx)
+        except (Recusada, SemDestino) as erro:
+            return "recusada", preparada.tipo, False, _resumir_motivo(erro)
+        return "gravada", preparada.tipo, gravou, None
+
+    estado, gravou, motivo = _despachar_observacao_comum(dado, ctx, cadeira, propria)
+    return estado, DESTINO_EVENTOS, gravou, motivo
+
+
 def coleta_encerramento(ctx: dict[str, Any]) -> dict[str, str]:
     """Emite o evento `sessao_encerrada` com desfecho `descanso` no oplog."""
     ok = eventos.emitir_encerrada(
@@ -242,34 +445,46 @@ def coleta_encerramento(ctx: dict[str, Any]) -> dict[str, str]:
     return {"desfecho": "descanso"}
 
 
-def coleta_observacoes(ctx: dict[str, Any]) -> dict[str, int]:
-    """Envia observações declaradas no descanso para `componente:eventos` via `fila`."""
+def coleta_observacoes(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Envia observações do descanso aos seis baldes de triagem ou a `componente:eventos`.
+
+    Isola `Recusada` e `SemDestino` por item para que uma observação inválida ou um
+    balde indisponível não derrube o restante da coleta. Emite `coleta_observacoes` no
+    oplog com `gravadas`, `recusadas`, `descartadas`, `por_destino` e `falhas` (motivo
+    truncado em 240 caracteres).
+    """
     gravadas = recusadas = descartadas = 0
+    por_destino: dict[str, int] = {}
+    falhas: list[dict[str, str]] = []
     cadeira = str(ctx.get("cadeira") or "").strip()
     com_ficha = _fichario_existentes(list(_candidatos_cadeira(cadeira)), ctx) if cadeira else set()
     propria = chave_da_cadeira(cadeira, com_ficha) if cadeira else ""
     for obs in ctx.get("observacoes") or []:
-        dado = dict(obs) if isinstance(obs, dict) else {"enunciado": str(obs)}
-        if eh_negativa_analitica_pura(dado):
+        estado, destino, gravou, motivo = _despachar_uma_observacao(obs, ctx, cadeira, propria)
+        if estado == "descartada":
             descartadas += 1
-            continue
-        if cadeira:
-            dado.setdefault("quem", cadeira)
-            if propria:
-                dado.setdefault("destinatario", [propria])
-        if not _como_lista_texto(dado.get("destinatario")):
+        elif estado == "recusada":
             recusadas += 1
-            continue
-        dado.setdefault("tipo-de-mensagem", dado.get("tipo") or TIPO_DA_COLETA)
-        dado.setdefault("correlacao", ctx["sessao_id"])
-        try:
-            gravou = enviar_via_fila(dado, ctx)
-        except Recusada:
-            recusadas += 1
-            continue
-        gravadas += int(gravou)
-    _emitir(ctx, "coleta_observacoes", gravadas=gravadas, recusadas=recusadas, descartadas=descartadas)
-    return {"gravadas": gravadas, "recusadas": recusadas, "descartadas": descartadas}
+            falhas.append({"destino": destino, "motivo": motivo or "recusada"})
+        elif gravou:
+            gravadas += 1
+            por_destino[destino] = por_destino.get(destino, 0) + 1
+    _emitir(
+        ctx,
+        "coleta_observacoes",
+        gravadas=gravadas,
+        recusadas=recusadas,
+        descartadas=descartadas,
+        por_destino=por_destino,
+        falhas=falhas,
+    )
+    return {
+        "gravadas": gravadas,
+        "recusadas": recusadas,
+        "descartadas": descartadas,
+        "por_destino": por_destino,
+        "falhas": falhas,
+    }
 
 
 def arestas_da_sessao(ctx: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
