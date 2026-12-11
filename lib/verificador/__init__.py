@@ -141,7 +141,6 @@ __all__ = [
 
 
 _TETO_RECEBIDO_ERRO = 200
-_SAIDA_INDETERMINAVEL = 5
 _SAIDAS_TRANSITORIAS = (3, 5)
 
 
@@ -149,6 +148,16 @@ def _escrever_recusa_json(recusa: Recusa, fluxo: TextIO) -> int:
     fluxo.write(json.dumps(recusa.campos(), ensure_ascii=False) + "\n")
     fluxo.flush()
     return recusa.saida
+
+
+def _escrever_recusa_regua(falha: _FalhaEmRegua, fluxo: TextIO) -> int:
+    """Recusa da régua que não fechou, nomeada, com as seguintes listadas como não julgadas."""
+    campos = dict(falha.recusa.campos())
+    campos["regua"] = falha.regua
+    campos["nao_julgadas"] = list(falha.nao_julgadas)
+    fluxo.write(json.dumps(campos, ensure_ascii=False) + "\n")
+    fluxo.flush()
+    return falha.recusa.saida
 
 
 def _eh_candidato_producao(pedido: PedidoVerificacao, classe_alvo: str) -> bool:
@@ -535,15 +544,66 @@ def _sub_pedido_regua(
     )
 
 
-def _exigir_prazo_restante(
-    deadline: float,
-    chave_regua: str,
-    vereditos_concluidos: Sequence[VereditoEmitido],
-) -> float:
+_FORMAS_COM_JULGADOR = frozenset({"suite", "gabarito", "teste"})
+
+
+class _FalhaEmRegua(Exception):
+    """Uma régua de um pedido com várias não fechou; leva os vereditos que fecharam antes dela.
+
+    Cada régua tem veredito independente: o que fechou e já foi publicado na fila também chega
+    inteiro a quem chamou, e a chamada sai com o código da régua que não fechou.
+    """
+
+    def __init__(
+        self,
+        recusa: Recusa,
+        vereditos: Sequence[VereditoEmitido],
+        parciais: Sequence[VereditoItem],
+        regua: str,
+        nao_julgadas: Sequence[str],
+    ) -> None:
+        super().__init__(getattr(recusa, "cura", "régua não fechou"))
+        self.recusa = recusa
+        self.vereditos = tuple(vereditos)
+        self.parciais = tuple(parciais)
+        self.regua = regua
+        self.nao_julgadas = tuple(nao_julgadas)
+
+
+def _conferir_reguas_antes_de_colher(
+    reguas_casadas: Sequence[ReguaCasada],
+    amb: AmbienteVerificacao,
+) -> None:
+    """Antes de colher o alvo, toda régua casada tem julgador registrado e a versão real do julgador resolve."""
+    for rc in reguas_casadas:
+        if rc.contra_o_que == "producao" or rc.forma in _FORMAS_COM_JULGADOR:
+            continue
+        if amb.julgadores and rc.servico in amb.julgadores:
+            continue
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="executor",
+            recebido=sanitizar_recebido(rc.chaves[0]),
+            regra="ato:verificar §Qual é o contrato de retorno e de recusa?",
+            cura=f"régua '{rc.chaves[0]}' de forma '{rc.forma}' não possui julgador registrado; nenhuma régua foi julgada",
+        )
+    if not resolver_versao_servico_real():
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="verificador",
+            recebido=sanitizar_recebido(", ".join(rc.chaves[0] for rc in reguas_casadas)),
+            regra="ato:verificar §Qual é o contrato de retorno e de recusa?",
+            cura="a versão real do serviço julgador não resolveu; nenhuma régua foi julgada",
+        )
+
+
+def _exigir_prazo_restante(deadline: float, chave_regua: str) -> float:
     restante_s = deadline - time.monotonic()
     if restante_s > 0:
         return restante_s
-    recusa = Recusa(
+    raise Recusa(
         5,
         "tempo-esgotado",
         onde="verificador",
@@ -551,10 +611,6 @@ def _exigir_prazo_restante(
         regra="ato:verificar §Qual é o contrato de retorno e de recusa?",
         cura="o prazo monotônico externo da chamada esgotou antes de julgar a régua seguinte",
     )
-    itens = tuple(item for veredito in vereditos_concluidos for item in veredito.itens)
-    if itens:
-        raise ErroVerificacaoParcial(recusa, itens)
-    raise recusa
 
 
 def _despachar_reguas_em_laco(
@@ -566,22 +622,18 @@ def _despachar_reguas_em_laco(
     deadline: float,
 ) -> tuple[VereditoEmitido, ...]:
     vereditos: list[VereditoEmitido] = []
-    for rc in reguas_casadas:
-        restante_s = _exigir_prazo_restante(deadline, rc.chaves[0], vereditos)
-        sub_pedido = _sub_pedido_regua(pedido, rc, restante_s)
-        sub_amb = replace(amb, prazo_s=restante_s)
+    for indice, rc in enumerate(reguas_casadas):
+        chave = rc.chaves[0]
+        seguintes = tuple(r.chaves[0] for r in reguas_casadas[indice + 1 :])
         try:
+            restante_s = _exigir_prazo_restante(deadline, chave)
+            sub_pedido = _sub_pedido_regua(pedido, rc, restante_s)
+            sub_amb = replace(amb, prazo_s=restante_s)
             vereditos.append(despachar_uma(sub_pedido, rc, sub_amb))
         except ErroVerificacaoParcial as exc:
-            itens_previos = tuple(it for v in vereditos for it in v.itens)
-            if itens_previos:
-                raise ErroVerificacaoParcial(exc.recusa, (*itens_previos, *exc.itens)) from exc
-            raise
+            raise _FalhaEmRegua(exc.recusa, vereditos, exc.itens, chave, seguintes) from exc
         except Recusa as exc:
-            itens_previos = tuple(it for v in vereditos for it in v.itens)
-            if exc.saida == _SAIDA_INDETERMINAVEL and itens_previos:
-                raise ErroVerificacaoParcial(exc, itens_previos) from exc
-            raise
+            raise _FalhaEmRegua(exc, vereditos, (), chave, seguintes) from exc
     return tuple(vereditos)
 
 
@@ -686,6 +738,7 @@ def verificar_pedido_reguas(
         reguas_casadas, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar_reguas(
             pedido, classe_alvo, amb, pilha
         )
+        _conferir_reguas_antes_de_colher(reguas_casadas, amb)
         if reguas_casadas[0].contra_o_que == "producao":
             return _despachar_reguas_em_laco(
                 pedido,
@@ -984,6 +1037,21 @@ def executar(
 
     try:
         vereditos, como_json = _rodar_fluxo(verbo, argv, amb, como_json_ref)
+    except _FalhaEmRegua as falha:
+        for veredito in falha.vereditos:
+            out.write(
+                (
+                    formatar_json(veredito, teto_bytes=teto_linha)
+                    if como_json_ref[0]
+                    else formatar_texto(veredito, teto_bytes=teto_linha)
+                )
+                + "\n"
+            )
+        if falha.parciais:
+            parciais_fmt = formatar_parciais_json if como_json_ref[0] else formatar_parciais_texto
+            out.write(parciais_fmt(falha.parciais, teto_bytes=teto_linha) + "\n")
+        out.flush()
+        return _escrever_recusa_regua(falha, err)
     except ErroVerificacaoParcial as parcial:
         if parcial.itens:
             parcial_txt = (
