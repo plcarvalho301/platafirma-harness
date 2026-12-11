@@ -238,6 +238,38 @@ def _ambiente_fila(ctx: dict[str, Any]) -> dict[str, str]:
     return base
 
 
+def _executar_despacho(
+    cmd: list[str],
+    ctx: dict[str, Any],
+    *,
+    binario: Path,
+    descricao: str,
+    timeout: float,
+    codigos_recusa: frozenset[int],
+    entrada: str | None = None,
+) -> bool:
+    try:
+        res = subprocess.run(
+            cmd,
+            input=entrada,
+            text=True,
+            capture_output=True,
+            env=_ambiente_fila(ctx),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as erro:
+        raise SemDestino(f"{descricao} excedeu {timeout:g}s: {erro}") from None
+    except OSError as erro:
+        raise SemDestino(f"falha ao invocar {binario}: {erro}") from None
+    if res.returncode == 0:
+        return True
+    detalhe = (res.stderr or res.stdout or "").strip()
+    if res.returncode in codigos_recusa:
+        raise Recusada(detalhe or f"observação recusada por {descricao}")
+    raise SemDestino(f"{descricao} saiu {res.returncode}: {detalhe}")
+
+
 def enviar_via_fila(dado: dict[str, Any], ctx: dict[str, Any]) -> bool:
     """Encadeia `fila enviar componente:eventos` com PF_CADEIRA/PF_SESSAO injetados e timeout de 15 s."""
     enviador = ctx.get("enviador")
@@ -246,26 +278,15 @@ def enviar_via_fila(dado: dict[str, Any], ctx: dict[str, Any]) -> bool:
     fila_bin = Path(ctx["fila_bin"]) if ctx.get("fila_bin") else (Path(ctx.get("bin") or _bin()) / "fila")
     cmd, enunciado = _montar_cmd_fila(dado, fila_bin)
     timeout = float(ctx.get("timeout_fila", TIMEOUT_FILA_S))
-    try:
-        res = subprocess.run(
-            cmd,
-            input=enunciado,
-            text=True,
-            capture_output=True,
-            env=_ambiente_fila(ctx),
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as erro:
-        raise SemDestino(f"fila enviar componente:eventos excedeu {timeout:g}s: {erro}") from None
-    except OSError as erro:
-        raise SemDestino(f"falha ao invocar {fila_bin}: {erro}") from None
-    if res.returncode == 0:
-        return True
-    detalhe = (res.stderr or res.stdout or "").strip()
-    if res.returncode == EXIT_RECUSADA:
-        raise Recusada(detalhe or "mensagem recusada por fila enviar componente:eventos")
-    raise SemDestino(f"fila enviar componente:eventos saiu {res.returncode}: {detalhe}")
+    return _executar_despacho(
+        cmd,
+        ctx,
+        binario=fila_bin,
+        descricao="fila enviar componente:eventos",
+        timeout=timeout,
+        codigos_recusa=frozenset({EXIT_RECUSADA}),
+        entrada=enunciado,
+    )
 
 
 def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) -> bool:
@@ -281,25 +302,14 @@ def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) ->
     fila_bin = Path(ctx["fila_bin"]) if ctx.get("fila_bin") else (Path(ctx.get("bin") or _bin()) / "fila")
     cmd = _montar_cmd_balde(obs, fila_bin)
     timeout = float(ctx.get("timeout_fila", TIMEOUT_FILA_S))
-    try:
-        res = subprocess.run(
-            cmd,
-            text=True,
-            capture_output=True,
-            env=_ambiente_fila(ctx),
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as erro:
-        raise SemDestino(f"fila enviar balde {obs.slug} excedeu {timeout:g}s: {erro}") from None
-    except OSError as erro:
-        raise SemDestino(f"falha ao invocar {fila_bin}: {erro}") from None
-    if res.returncode == 0:
-        return True
-    detalhe = (res.stderr or res.stdout or "").strip()
-    if res.returncode == EXIT_RECUSADA:
-        raise Recusada(detalhe or f"observação recusada por fila enviar balde {obs.slug}")
-    raise SemDestino(f"fila enviar balde {obs.slug} saiu {res.returncode}: {detalhe}")
+    return _executar_despacho(
+        cmd,
+        ctx,
+        binario=fila_bin,
+        descricao=f"fila enviar balde {obs.slug}",
+        timeout=timeout,
+        codigos_recusa=frozenset({EXIT_RECUSADA}),
+    )
 
 
 def admitir_dt_via_tarefas(obs: ObservacaoRastreador, ctx: dict[str, Any]) -> bool:
@@ -317,25 +327,14 @@ def admitir_dt_via_tarefas(obs: ObservacaoRastreador, ctx: dict[str, Any]) -> bo
     )
     cmd = _montar_cmd_dt(obs, tarefas_bin)
     timeout = float(ctx.get("timeout_tarefas", ctx.get("timeout_fila", TIMEOUT_TAREFAS_S)))
-    try:
-        res = subprocess.run(
-            cmd,
-            text=True,
-            capture_output=True,
-            env=_ambiente_fila(ctx),
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as erro:
-        raise SemDestino(f"tarefas dt admitir ({obs.tipo}) excedeu {timeout:g}s: {erro}") from None
-    except OSError as erro:
-        raise SemDestino(f"falha ao invocar {tarefas_bin}: {erro}") from None
-    if res.returncode == 0:
-        return True
-    detalhe = (res.stderr or res.stdout or "").strip()
-    if res.returncode in EXIT_TAREFAS_RECUSA:
-        raise Recusada(detalhe or f"observação recusada por tarefas dt admitir ({obs.tipo})")
-    raise SemDestino(f"tarefas dt admitir ({obs.tipo}) saiu {res.returncode}: {detalhe}")
+    return _executar_despacho(
+        cmd,
+        ctx,
+        binario=tarefas_bin,
+        descricao=f"tarefas dt admitir ({obs.tipo})",
+        timeout=timeout,
+        codigos_recusa=EXIT_TAREFAS_RECUSA,
+    )
 
 
 def cabecalho_da_tool(tool: str, bin_dir: Path | None = None) -> dict[str, str]:
