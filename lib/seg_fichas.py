@@ -6,11 +6,12 @@ Serve `seg segredo fichas`, `seg segredo ficha <chave|stack:nome>` (DT 1576) e
 Leitura consulta exclusivamente `casa.ficha` via `Retrato` somente-leitura, nunca o cofre em disco,
 e redige defensivamente qualquer campo sensível. Escrita valida que todas as fichas pertencem à
 classe `segredo`, recusa qualquer campo de valor/credencial na borda (saída 4) e grava apenas
-metadados no serviço Olaria via HTTP.
+metadados na Olaria pelo escritor único (verbo `seg`); o valor do segredo nunca sai do cofre.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -652,34 +653,25 @@ def _ler_texto_entrada(entrada: str | None, stdin_texto: str | None, forma: str)
     return ""
 
 
-def _status_olaria_para_saida(status: int, corpo: Mapping[str, Any]) -> tuple[int, str]:
-    estado = str(corpo.get("estado") or corpo.get("codigo") or "").strip()
-    if status == 403:
-        return 4, "acesso-negado"
-    if status == 404 or estado in ("alvo-inexistente", "nao-existe"):
-        return 1, "alvo-inexistente"
-    if status == 503:
-        return 3, "morada-sem-resposta"
-    if status >= 500:
-        return 5, "resposta-perdida"
-    if estado in ("versao-diferente", "versao-divergente", "versao-desatualizada"):
-        return 2, "versao-divergente"
-    if estado == "ja-existe":
-        return 2, "ja-existe"
-    return 2, estado or "recusa-olaria"
+def _argv_escritor_segredo(ped: PedidoFicharSegredo, chave: str, pedido_id: str) -> list[str]:
+    """Monta o argv do escritor único para criar, trocar ou ensaiar a ficha de segredo."""
+    if ped.forma == "ensaiar":
+        alvo = ped.forma_ensaiada or "criar"
+        return ["ensaiar", alvo, "segredo", chave, *([ped.versao] if ped.versao else [])]
+    if ped.forma == "criar":
+        return ["criar", "segredo", chave, "--pedido", pedido_id]
+    return ["trocar", "segredo", chave, str(ped.versao), "--pedido", pedido_id]
 
 
 def _emitir_sucesso_fichar(
     pedido_obj: PedidoFicharSegredo,
     chaves: Sequence[str],
-    corpo: Mapping[str, Any],
+    versao: str | None,
     pedido_id: str,
     *,
     saida: TextIO,
 ) -> int:
-    fornada = corpo.get("fornada")
-    versao = str(fornada) if fornada else None
-    gravadas = list(corpo.get("gravadas") or chaves)
+    gravadas = list(chaves)
     resumo_forma = {"criar": "criado", "trocar": "trocado", "ensaiar": "ensaiado"}[pedido_obj.forma]
     if pedido_obj.como_json:
         doc: dict[str, Any] = {
@@ -700,24 +692,34 @@ def _emitir_sucesso_fichar(
     return 0
 
 
+def _contexto_escrita_seg() -> Any:
+    from cliente_io.escritor_borda import ler_token_descritor
+    from cliente_io.escritor_tipos import ContextoEscrita
+
+    return ContextoEscrita(
+        verbo="seg",
+        sujeito=os.environ.get("PF_SUJEITO") or "",
+        sessao_id=os.environ.get("PF_SESSAO") or "",
+        ordem_id=os.environ.get("PF_ORDEM_ID") or os.environ.get("PF_SESSAO") or "",
+        card=os.environ.get("PF_CARD") or "",
+        token=ler_token_descritor(),
+    )
+
+
 def fichar_segredo(
     args: Sequence[str],
     *,
     stdin_texto: str | None = None,
     saida: TextIO = sys.stdout,
     erro: TextIO = sys.stderr,
-    abrir_cliente: Callable[[], Any] | None = None,
+    opcoes_repasse: Any | None = None,
 ) -> int:
-    """Cria, troca ou ensaia fichas da classe `segredo` na Olaria sem aceitar valores de segredo."""
-    from _olaria.cliente import (
-        AmbienteIncompleto,
-        Cliente,
-        PrazoAcabou,
-        SemConexao,
-        SemResposta,
-        novo_id,
-    )
+    """Cria, troca ou ensaia fichas da classe `segredo` pelo escritor único, sem aceitar valores de segredo."""
+    from cliente_io.escritor import OpcoesRepasse, repassar_escrita
+    from cliente_io.escritor_borda import desligar_core_dump, gerar_uuidv7
+    from cliente_io.escritor_tipos import RecusaEscrita
 
+    desligar_core_dump()
     try:
         ped = parsear_fichar_segredo(args)
         texto = _ler_texto_entrada(ped.entrada, stdin_texto, ped.forma)
@@ -725,98 +727,21 @@ def fichar_segredo(
     except Recusa as exc:
         return _escrever_recusa(exc, erro)
 
-    pedido_id = ped.pedido or novo_id()
+    pedido_id = ped.pedido or gerar_uuidv7()
+    argv = _argv_escritor_segredo(ped, ped.chave or chaves[0], pedido_id)
     try:
-        cliente = abrir_cliente() if abrir_cliente is not None else Cliente.do_ambiente()
-    except AmbienteIncompleto as exc:
-        return _escrever_recusa(
-            Recusa(
-                3,
-                "ambiente-incompleto",
-                onde="ambiente",
-                recebido=str(exc),
-                regra=_REGRA_FICHAR,
-                cura=f"variável ou credencial {exc} ausente para falar com a Olaria",
-                proximo="seg segredo exigidos olaria",
-            ),
-            erro,
+        res = repassar_escrita(
+            "seg",
+            argv,
+            texto.encode("utf-8"),
+            contexto=_contexto_escrita_seg(),
+            opcoes=opcoes_repasse if opcoes_repasse is not None else OpcoesRepasse(),
         )
-
-    try:
-        if ped.forma == "ensaiar":
-            resp = cliente.ensaiar(texto, ato=ped.forma_ensaiada, versao=ped.versao)
-        elif ped.forma == "criar":
-            resp = cliente.criar(texto, pedido_id, origem="seg segredo fichar criar")
-        else:
-            resp = cliente.trocar(
-                texto,
-                ped.versao,
-                pedido_id,
-                origem="seg segredo fichar trocar",
-                classe="segredo",
-                chave=ped.chave or chaves[0],
-            )
-    except SemConexao as exc:
-        return _escrever_recusa(
-            Recusa(
-                3,
-                "morada-sem-resposta",
-                onde="olaria",
-                recebido=str(exc)[:160],
-                regra=_REGRA_FICHAR,
-                cura="Olaria não respondeu antes do envio; nada foi gravado",
-                proximo="",
-            ),
-            erro,
-        )
-    except (SemResposta, PrazoAcabou) as exc:
-        prox = (
-            f"seg segredo fichar {ped.forma} --pedido {pedido_id} -"
-            if ped.forma != "ensaiar"
-            else f"seg segredo fichar ensaiar {ped.forma_ensaiada or 'criar'} -"
-        )
-        return _escrever_recusa(
-            Recusa(
-                5,
-                "tempo-esgotado",
-                onde="olaria",
-                recebido=str(exc)[:160] or pedido_id,
-                regra=_REGRA_FICHAR,
-                cura="a gravação na Olaria não confirmou no prazo; repita com o mesmo --pedido",
-                proximo=prox,
-            ),
-            erro,
-        )
-
-    corpo = resp.corpo if isinstance(resp.corpo, Mapping) else {}
-    estado = str(corpo.get("estado") or "").strip()
-    if resp.status == 200 and estado not in ("recusou", "erro"):
-        return _emitir_sucesso_fichar(ped, chaves, corpo, pedido_id, saida=saida)
-
-    rc, codigo = _status_olaria_para_saida(resp.status, corpo)
-    erros_olaria = corpo.get("erros")
-    detalhe = ""
-    if isinstance(erros_olaria, list) and erros_olaria:
-        primeiro = erros_olaria[0]
-        if isinstance(primeiro, Mapping):
-            detalhe = str(primeiro.get("mensagem") or primeiro.get("erro") or primeiro.get("cura") or "")
-        else:
-            detalhe = str(primeiro)
-    detalhe = detalhe or str(corpo.get("erro") or corpo.get("mensagem") or f"Olaria respondeu {resp.status}")
-    cura = detalhe
-    prox = "seg segredo fichas" if codigo in ("versao-divergente", "alvo-inexistente") else ""
-    return _escrever_recusa(
-        Recusa(
-            rc,
-            codigo,
-            onde="olaria",
-            recebido=", ".join(chaves),
-            regra=_REGRA_FICHAR,
-            cura=cura,
-            proximo=prox,
-        ),
-        erro,
-    )
+    except RecusaEscrita as exc:
+        erro.write(exc.como_linha_json() + "\n")
+        erro.flush()
+        return exc.saida
+    return _emitir_sucesso_fichar(ped, chaves, res.fornada or res.versao, pedido_id, saida=saida)
 
 
 def main(
@@ -825,7 +750,7 @@ def main(
     saida: TextIO = sys.stdout,
     erro: TextIO = sys.stderr,
     abrir_retrato: Callable[[], Any] = Retrato,
-    abrir_cliente: Callable[[], Any] | None = None,
+    opcoes_repasse: Any | None = None,
     stdin_texto: str | None = None,
 ) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
@@ -851,7 +776,7 @@ def main(
             stdin_texto=stdin_texto,
             saida=saida,
             erro=erro,
-            abrir_cliente=abrir_cliente,
+            opcoes_repasse=opcoes_repasse,
         )
 
     como_json = False

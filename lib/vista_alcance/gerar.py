@@ -7,7 +7,8 @@ os contratos estáticos declarados em `registro/vista-alcance.yaml` (`versao`, m
 
 Regras de derivação:
 1. Classes reservadas a outros verbos cuja morada não é `git` (hoje `tarefas` no rastreador
-   e `seg` no cofre) e `segredo` nunca entram no alcance de escrita de `casa`.
+   e `seg`, que grava a ficha de segredo no banco da Olaria) e `segredo` nunca entram no
+   alcance de escrita de `casa`; o valor do segredo mora no cofre, fora do escritor.
 2. Cada capacidade já declarada em `casa.capacidades` recebe as classes da Olaria ligadas
    a ela.
 3. Toda outra classe da Olaria que seja instanciável (`instanciavel != false`), não seja

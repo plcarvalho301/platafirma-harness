@@ -314,9 +314,9 @@ outros_verbos:
     - incidente
     - comentario
   seg:
-    aceita_escrever: false
+    aceita_escrever: true
     regime: guardada
-    morada: cofre
+    morada: banco
     formas_suportadas:
     - criar
     - trocar
