@@ -725,7 +725,7 @@ def _extrair_resultado_subprocesso(
     log = m_log.group(1) if m_log else ""
 
     m_ja = _RE_LINHA_JA_NO_AR.search(stdout)
-    if proc.returncode == 1 and m_ja:
+    if proc.returncode in (0, 1) and m_ja:
         versao_ar = m_ja.group(1)
         return ResultadoAlvo(
             alvo=alvo,

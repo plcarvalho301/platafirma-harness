@@ -3234,7 +3234,7 @@ cmd_promover() {
         reiniciar_porta "$repo" "$sha" "$atual"
       fi
       printf 'já no ar:  %s current → %s — nada a mover\n' "$repo" "${sha:0:7}"
-      exit 1
+      exit 0
     fi
     local atual_ret="${ETAPA_ATUAL:-$atual}"
     local etapa_ret="${ETAPA_PENDENTE:-stacks}"
