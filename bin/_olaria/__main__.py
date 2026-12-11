@@ -10,6 +10,10 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cliente_io.escritor_tipos import ResultadoEscrita
 
 _LIMITE_LEITURA_BYTES = 1_048_577
 _MARCAS_AJUDA_FLAG = frozenset({"--help", "-h", "--ajuda"})
@@ -47,6 +51,15 @@ _MIN_PAR_ASPAS = 2
 _POS_DUPLA = 2
 _PASSO_COM = 3
 _SAIDA_USO = 2
+# A morada git do verbo casa é a área da casa (o clone da main no host). O escritor
+# grava o arquivo ali e não mexe no .git; o documento só chega à main e ao servido
+# depois de commitar, empurrar e promover (dt-2061).
+_PROXIMO_PUBLICAR_CASA = (
+    "proximo: gravado só na área da casa; para chegar à main e à busca, rode "
+    "dev commitar bancada platafirma-casa (mensagem pela entrada padrão), "
+    "dev empurrar bancada platafirma-casa e ops promover platafirma-casa"
+)
+_FORMAS_SEM_PUBLICAR = frozenset({"ensaiar", "gerar"})
 
 
 class Saida:
@@ -459,6 +472,18 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
     return _adaptar_argv_lote(ato, pos, flags, stdin_bytes, tem_entrada=tem_entrada), stdin_bytes
 
 
+def _texto_resultado(res: ResultadoEscrita) -> str:
+    """Primeira linha do resultado e, na morada git que mudou, o caminho até a main."""
+    linha = res.primeira_linha() + "\n"
+    publicar = (
+        res.morada == "git"
+        and res.alterou
+        and not res.ensaiado
+        and res.forma not in _FORMAS_SEM_PUBLICAR
+    )
+    return linha + _PROXIMO_PUBLICAR_CASA + "\n" if publicar else linha
+
+
 def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Saida:
     _garantir_lib_no_path()
     from cliente_io.escritor import OpcoesRepasse, repassar_escrita
@@ -511,7 +536,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
         if modelo and not modelo.endswith("\n"):
             modelo += "\n"
         return Saida(0, f"# shape · fornada {fornada_id} · modelo\n{modelo}", "")
-    return Saida(0, res.primeira_linha() + "\n", "")
+    return Saida(0, _texto_resultado(res), "")
 
 
 def _verificar_casa(resto: list[str]) -> Saida:
