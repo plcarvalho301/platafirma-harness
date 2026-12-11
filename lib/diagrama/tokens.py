@@ -17,6 +17,7 @@ FAMILIA_DA_CATEGORIA = {
 }
 
 _DECL = re.compile(r"--platafirma-([\w-]+)\s*:\s*([^;]+);")
+_ROOT = re.compile(r":root\s*\{([^}]*)\}", flags=re.S)
 _VAR = re.compile(r"var\(\s*--platafirma-([\w-]+)\s*(?:,\s*([^()]*))?\)")
 _HEX = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
@@ -29,9 +30,19 @@ def caminho_tokens() -> Path:
 
 
 def carregar(caminho: str | Path | None = None) -> dict[str, str]:
+    """Os tokens declarados nos blocos `:root` do tokens.css (DT 1997).
+
+    Os presets de superfície (`body[data-pf-cor=...]`, `body[data-pf-tipografia=...]`) redeclaram
+    alguns tokens mais abaixo no arquivo; lidos junto, o último vencia e a figura, que não tem esses
+    atributos, era cobrada pelo valor do preset (`text-view` 32 px, `bg-page` branco). O valor
+    canônico é o do `:root`, o mesmo que `lib/verificador/executores/visual.py` lê."""
     texto = Path(caminho or caminho_tokens()).read_text(encoding="utf-8")
     texto = re.sub(r"/\*.*?\*/", "", texto, flags=re.S)
-    return {nome: valor.strip() for nome, valor in _DECL.findall(texto)}
+    trechos = _ROOT.findall(texto) or [texto]
+    tokens: dict[str, str] = {}
+    for trecho in trechos:
+        tokens.update({nome: valor.strip() for nome, valor in _DECL.findall(trecho)})
+    return tokens
 
 
 def _separa(args: str) -> list[str]:
