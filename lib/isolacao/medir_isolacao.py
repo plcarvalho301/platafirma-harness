@@ -384,14 +384,15 @@ def main(argv: Sequence[str]) -> int:
         return EXIT_USO
     contas = contas_cli or tuple(os.environ.get("SEG_CONTAS_ISOLADAS", "").split()) or CONTAS_PADRAO
     if not contas:
+        codigo = veredito([])
         print(
-            "isolacao de conta: SEM CONTAS SEGREGADAS · nenhuma conta segregada ativa configurada "
+            "isolacao de conta: INCOMPLETA - nao vale como conforme · nenhuma conta segregada ativa configurada "
             "para medir (passe contas em argumento ou defina SEG_CONTAS_ISOLADAS)"
         )
-        aviso = _registrar([], 0, ())
+        aviso = _registrar([], codigo, ())
         if aviso:
             print(aviso, file=sys.stderr)
-        return 0
+        return codigo
     res = medir(contas, perfil=perfil)
     codigo = veredito(res)
     n = {e: sum(1 for r in res if r[0] == e) for e in (OK, FALHA, NAO_MEDIDO)}

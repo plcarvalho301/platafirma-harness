@@ -676,14 +676,25 @@ def _verificar_isolacao(
 
     contas_unicas = tuple(dict.fromkeys(c for c in contas if c))
     if not contas_unicas:
-        return [
-            item_veredito(
+        item = item_veredito(
+            pedido.alvos[0],
+            "nao-sei",
+            regua.servico,
+            apontamento=(
+                "ISO0",
                 pedido.alvos[0],
-                "sim",
-                regua.servico,
-                servido={"contas": [], "nota": "nenhuma conta segregada ativa configurada"},
-            )
-        ]
+                "nenhuma conta segregada informada e SEG_CONTAS_ISOLADAS vazia — isolação não medida",
+                "informe isolacao:<conta> ou defina SEG_CONTAS_ISOLADAS antes de verificar",
+            ),
+            servido={"contas": [], "nota": "nenhuma conta segregada ativa configurada"},
+        )
+        raise parcial_nao_olhado(
+            "isolacao",
+            ",".join(pedido.alvos),
+            "nenhuma conta segregada informada e SEG_CONTAS_ISOLADAS vazia (medição não realizada)",
+            [item],
+            proximo="seg verificar isolacao:<conta>",
+        )
 
     res = medir_isolacao.medir(contas_unicas)
     por_conta: dict[str, list[tuple[str, str, str]]] = {c: [] for c in contas_unicas}
