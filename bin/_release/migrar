@@ -340,9 +340,15 @@ case "$ato" in
       docker inspect -f '{{.State.Running}}' "$_c" 2>/dev/null | grep -qx true \
         || morre "erro: dependência $_c: ausente — contêiner nao esta de pe; \`infra estado\`" 3
     done
-    contar() {  # $1=ctr $2=usr $3=base ; imprime o numero de tabelas do schema
+    # Conta as relações do PRÓPRIO schema (tabela, partição, view, view materializada, tabela
+    # estrangeira) pelo catálogo, sem as que pertencem a extensão. O dump com --schema não leva
+    # CREATE EXTENSION, então a view de uma extensão instalada no schema (pg_stat_statements põe
+    # duas em public) existe na origem e não volta no destino; contá-la fazia o corte acusar
+    # divergência num restore íntegro (dt-2081). information_schema.tables também filtrava por
+    # privilégio do papel, e pg_class não.
+    contar() {  # $1=ctr $2=usr $3=base ; imprime o numero de relações próprias do schema
       docker exec -i "$1" psql -U "$2" -d "$3" -X -tA -v ON_ERROR_STOP=1 \
-        -c "select count(*) from information_schema.tables where table_schema = '$schema'" 2>/dev/null
+        -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = '$schema' and c.relkind in ('r','p','v','m','f') and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')" 2>/dev/null
     }
     n_origem="$(contar "$ctr" "$usr" "$base")"
     [[ "$n_origem" =~ ^[0-9]+$ ]] || morre "erro: nao consegui contar as tabelas de $schema em $origem" 5
