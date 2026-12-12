@@ -11,6 +11,7 @@ Regras cumpridas:
 """
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -31,6 +32,9 @@ from .portas import (
     Passes,
 )
 from .trava_testes import exigir_diff_ok, validar_mudancas_ramo
+
+
+_ARQ_MARCA_MESCLAR = "pf-mesclar-pendente.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,13 +359,12 @@ class ServicoCaminho:
                 self.bancada.forge.empurrar_resgate(alvo.wt, alvo.repositorio, resgate_sha, ramo_resgate)
 
             if self.bancada.mudancas is not None:
-                estado_atual = self.bancada.mudancas.estado(alvo.repositorio, limpo)
-                if estado_atual != "juntada":
-                    self.bancada.mudancas.transitar(alvo.repositorio, limpo, estado_atual, "juntada", pedido=alvo.pedido)
+                self._transitar_para_juntada(alvo.repositorio, limpo, alvo.pedido)
 
             if alvo.ramo and alvo.ramo not in ("HEAD", "main", "master"):
                 self.bancada.forge.apagar_ramo_remoto(alvo.wt, alvo.repositorio, alvo.ramo)
 
+            self._limpar_marca_mesclar(alvo.wt)
             base = self.bancada.clone_base(alvo.repositorio)
             if self.bancada._git_cmd(base, ["worktree", "remove", "--force", str(alvo.wt)]).returncode != 0:
                 shutil.rmtree(alvo.wt, ignore_errors=True)
@@ -423,11 +426,73 @@ class ServicoCaminho:
             self.bancada.forge.buscar_main(wt, repositorio)
         return self.bancada._git_cmd(wt, ["merge-base", "--is-ancestor", sha, ponta_main]).returncode == 0
 
-    def _houve_juncao(self, repositorio: str, limpo: str) -> bool:
-        """Evidência de junção anterior: a mudança passou pela base (`julgada`) ou já foi `juntada`."""
+    def _caminho_marca_mesclar(self, wt: Path) -> Path | None:
+        proc = self.bancada._git_cmd(wt, ["rev-parse", "--git-path", _ARQ_MARCA_MESCLAR])
+        if proc.returncode != 0:
+            return None
+        caminho = proc.stdout.strip()
+        if not caminho:
+            return None
+        p = Path(caminho)
+        return p if p.is_absolute() else (wt / p)
+
+    def _gravar_marca_mesclar(self, wt: Path, sha: str, pedido: str | None) -> None:
+        arq = self._caminho_marca_mesclar(wt)
+        if arq is None:
+            return
+        try:
+            arq.parent.mkdir(parents=True, exist_ok=True)
+            arq.write_text(
+                json.dumps({"sha": sha, "pedido": pedido}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except OSError:
+            return
+
+    def _limpar_marca_mesclar(self, wt: Path) -> None:
+        arq = self._caminho_marca_mesclar(wt)
+        if arq is None:
+            return
+        try:
+            arq.unlink(missing_ok=True)
+        except OSError:
+            return
+
+    def _marca_mesclar_casa(self, wt: Path, sha: str, pedido: str | None) -> bool:
+        arq = self._caminho_marca_mesclar(wt)
+        if arq is None or not arq.is_file():
+            return False
+        try:
+            dados = json.loads(arq.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(dados, dict) or dados.get("sha") != sha:
+            return False
+        pedido_gravado = dados.get("pedido")
+        return not (pedido_gravado and pedido and pedido_gravado != pedido)
+
+    def _transitar_para_juntada(self, repositorio: str, limpo: str, pedido: str | None) -> None:
+        """Avança a ficha `mudanca` até `juntada` respeitando as transições declaradas da shape."""
+        if self.bancada.mudancas is None:
+            return
+        estado_atual = self.bancada.mudancas.estado(repositorio, limpo)
+        if estado_atual == "juntada":
+            return
+        if estado_atual is None:
+            self.bancada.mudancas.transitar(repositorio, limpo, None, "escrita")
+            estado_atual = "escrita"
+        if estado_atual == "escrita":
+            self.bancada.mudancas.transitar(repositorio, limpo, "escrita", "julgada")
+            estado_atual = "julgada"
+        self.bancada.mudancas.transitar(repositorio, limpo, estado_atual, "juntada", pedido=pedido)
+
+    def _houve_juncao(self, alvo: _AlvoFecho, sha_ponta: str) -> bool:
+        """Evidência de junção anterior: marca local do push ou mudança em `julgada`/`juntada`."""
+        if self._marca_mesclar_casa(alvo.wt, sha_ponta, alvo.pedido):
+            return True
         if self.bancada.mudancas is None:
             return False
-        return self.bancada.mudancas.estado(repositorio, limpo) in ("julgada", "juntada")
+        return self.bancada.mudancas.estado(alvo.repositorio, _limpar_card(alvo.card)) in ("julgada", "juntada")
 
     def _convergir_juntada(self, alvo: _AlvoFecho, ponta_main: str) -> ResultadoOperacao:
         ramo_resgate = self._concluir_pos_push(alvo, ponta_main)
@@ -488,7 +553,7 @@ class ServicoCaminho:
         )
         if pendente is not None:
             raise self._erro_commit_fora_da_main(alvo.repositorio, alvo.card, pendente[0], pendente[1])
-        if self._houve_juncao(alvo.repositorio, limpo):
+        if self._houve_juncao(alvo, sha_ponta):
             return self._convergir_juntada(alvo, ponta_main_remota)
         raise ErroDev(
             2,
@@ -523,9 +588,11 @@ class ServicoCaminho:
             "mesclar",
             card=limpo,
         )
+        self._gravar_marca_mesclar(alvo.wt, sha_ponta, alvo.pedido)
         try:
             self.bancada.forge.empurrar_sha(alvo.wt, alvo.repositorio, sha_ponta, "main", forcar=False)
         except MainAndou as exc:
+            self._limpar_marca_mesclar(alvo.wt)
             raise ErroDev(
                 2,
                 "main-andou",

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,7 @@ from cliente_io.escritor import (
 )
 from cliente_io.escritor_borda import (
     carregar_politica,
+    eh_uuidv7,
     gerar_uuidv7,
     ler_token_descritor,
     parsear_pedido,
@@ -57,6 +59,23 @@ _SAIDA_NAO_ENCONTRADO = 1
 _SAIDA_DEPENDENCIA = 3
 _ESTADOS_VALIDOS: frozenset[str] = frozenset({"escrita", "julgada", "juntada", "descartada"})
 _ARQUIVO_ESCAPE = "escapes-do-dono.jsonl"
+_MASCARA_VERSAO_UUID = ~(0xF << 76)
+_BITS_VERSAO_UUIDV7 = 0x7 << 76
+_MASCARA_VARIANTE_UUID = ~(0x3 << 62)
+_BITS_VARIANTE_RFC4122 = 0x2 << 62
+
+
+def _pedido_uuidv7(pedido: str | None, *, chave: str, para: str) -> str:
+    """Normaliza a chave de idempotência para UUIDv7 canônico aceito pelo escritor."""
+    if not pedido:
+        return gerar_uuidv7()
+    limpo = pedido.strip()
+    if eh_uuidv7(limpo):
+        return limpo
+    base = uuid.uuid5(uuid.NAMESPACE_URL, f"dev-pedido:{chave}:{para}:{limpo}").int
+    ajustado = (base & _MASCARA_VERSAO_UUID) | _BITS_VERSAO_UUIDV7
+    ajustado = (ajustado & _MASCARA_VARIANTE_UUID) | _BITS_VARIANTE_RFC4122
+    return str(uuid.UUID(int=ajustado))
 
 
 def _caminho_escape_padrao(env: Mapping[str, str]) -> Path:
@@ -497,7 +516,8 @@ class AdaptadorMudancas:
         payload_yaml = yaml.safe_dump({"fichas": [ficha]}, allow_unicode=True, sort_keys=False).encode("utf-8")
 
         forma = "trocar" if versao else "criar"
-        argv_esc = [forma, "mudanca", chave, *([versao] if versao else []), "--pedido", pedido or gerar_uuidv7()]
+        pedido_id = _pedido_uuidv7(pedido, chave=chave, para=para)
+        argv_esc = [forma, "mudanca", chave, *([versao] if versao else []), "--pedido", pedido_id]
         ctx = ContextoEscrita(
             verbo="dev",
             cadeira=self._cadeira(),
