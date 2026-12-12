@@ -1155,11 +1155,15 @@ def verbos_texto(r):
 # Taxa POR FITA (ordem_id), para o volume do dia nao virar sinal.
 # Heuristica declarada, nao veredito:
 #   piorou   taxa da janela >= FATOR x a da base, com ao menos PISO ocorrencias na janela
+#            e acima da mediana da casa no mesmo sinal (dt-2077: cadeira abaixo de seis
+#            outras nao piorou, so saiu de base baixa); com base zero, a taxa da janela
+#            precisa passar PISO_TAXA_BASE_ZERO (3 em 26 fitas nao e sinal)
 #   melhorou taxa da janela <= base / FATOR, com ao menos PISO ocorrencias na base
 
 BASE_DIAS = 7
 PISO = 3
 FATOR = 1.5
+PISO_TAXA_BASE_ZERO = 0.25
 # Ato com efeito fora da fita, e o que conta como conferir o efeito depois dele.
 # `repo sincronizar` empurra para o forge como `repo empurrar`, e a conferencia
 # corrente e a peca `conferir` rodada por `infra rodar conferir` (o primeiro argumento
@@ -1172,7 +1176,7 @@ CONFERENCIA = (("release", "conferir"), ("release", "estado"), ("conferir", None
 # relatorio como contexto: remontar e a cura da abertura evaporada, e volume nao e
 # comportamento.
 SINAIS = {
-    "erro": "giro que falhou (sem ajuda nem veredito)",
+    "erro_execucao": "giro que falhou fora de gramatica (sem ajuda nem veredito)",
     "gramatica": "falha de forma: exit 2, verbo nu, recusa da porta",
     "cadeia_de_erro": "2+ erros seguidos no mesmo verbo antes de acertar",
     "documento_nao_achado": "acervo ler com exit 1 (e o ato extinto resolver, no historico)",
@@ -1230,7 +1234,7 @@ def sinais_por_cadeira(giros, cadeias):
             "giros": len(gs),
             "sessoes": len({g["sessao_id"] for g in gs if not _nulo(g["sessao_id"])}),
             "abertura_remontada": sum(1 for n in montas.values() if n > 1),
-            "erro": sum(1 for g in gs if g["falhou"]),
+            "erro_execucao": sum(1 for g in gs if g["falhou"] and not _e_gramatica(g)),
             "gramatica": sum(1 for g in gs if _e_gramatica(g)),
             "cadeia_de_erro": cad_cadeia.get(cad, 0),
             "documento_nao_achado": sum(1 for g in gs if g["tool"] == "acervo"
@@ -1247,10 +1251,21 @@ def sinais_por_cadeira(giros, cadeias):
 def _taxa(n, fitas):
     return round(n / fitas, 3) if fitas else None
 
+def _mediana(valores):
+    v = sorted(x for x in valores if x is not None)
+    if not v:
+        return None
+    m = len(v) // 2
+    return v[m] if len(v) % 2 else round((v[m - 1] + v[m]) / 2, 3)
+
 def comportamento(janela, base, dia_janela, dias_base, sem_log):
     """janela/base: {cadeira: sinais}. Devolve por cadeira a taxa por fita de cada
     sinal nos dois periodos e o veredito heuristico."""
     cadeiras = sorted(set(janela) | set(base))
+    # Mediana da casa por sinal, entre as cadeiras com fita na janela (dt-2077).
+    mediana = {s: _mediana(_taxa(janela[c].get(s, 0), janela[c].get("fitas", 0))
+                           for c in janela if janela[c].get("fitas", 0))
+               for s in SINAIS}
     por_cad, piorou, melhorou = {}, [], []
     for cad in cadeiras:
         j, b = janela.get(cad, {}), base.get(cad, {})
@@ -1266,12 +1281,13 @@ def comportamento(janela, base, dia_janela, dias_base, sem_log):
                 est = "sem_fita"
             elif tb is None:
                 est = "sem_base"       # cadeira sem fita na base: nada a comparar
-            elif nj >= PISO and (tb == 0 or tj >= FATOR * tb):
+            elif (nj >= PISO and (mediana[s] is None or tj > mediana[s])
+                  and (tj >= PISO_TAXA_BASE_ZERO if tb == 0 else tj >= FATOR * tb)):
                 est = "piorou"
             elif nb >= PISO and tj <= tb / FATOR:
                 est = "melhorou"
             linha["sinais"][s] = {"janela": nj, "base": nb, "taxa_janela": tj,
-                                  "taxa_base": tb, "estado": est}
+                                  "taxa_base": tb, "mediana_casa": mediana[s], "estado": est}
             if est == "piorou":
                 piorou.append((cad, s))
             elif est == "melhorou":
@@ -1279,7 +1295,8 @@ def comportamento(janela, base, dia_janela, dias_base, sem_log):
         por_cad[cad] = linha
     return {"fonte": particao.BRUTO, "janela": dia_janela, "base": f"{dias_base[0]}..{dias_base[-1]}",
             "dias_sem_log": sem_log,
-            "regra": {"fator": FATOR, "piso": PISO, "base_dias": BASE_DIAS},
+            "regra": {"fator": FATOR, "piso": PISO, "base_dias": BASE_DIAS,
+                      "piso_taxa_base_zero": PISO_TAXA_BASE_ZERO},
             "release": os.path.realpath(__file__).split("/harness/")[0],
             "piorou": [f"{c}:{s}" for c, s in piorou],
             "melhorou": [f"{c}:{s}" for c, s in melhorou],
@@ -1288,7 +1305,8 @@ def comportamento(janela, base, dia_janela, dias_base, sem_log):
 def comportamento_texto(r):
     L = [f"Coleta de comportamento (#3090) — janela {r['janela']} contra base {r['base']}.",
          f"Regra: piorou = taxa por fita >= {r['regra']['fator']}x a base, com {r['regra']['piso']}+ "
-         f"ocorrencias. Release: {r['release']}.",
+         f"ocorrencias e acima da mediana da casa; com base zero, taxa >= "
+         f"{r['regra']['piso_taxa_base_zero']} por fita. Release: {r['release']}.",
          "Fonte: bruto (os sinais leem argumento e a ordem das chamadas, que a particao nao leva)."]
     if r["dias_sem_log"]:
         L.append("Dias sem log: " + ", ".join(r["dias_sem_log"]) + ".")
