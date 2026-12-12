@@ -38,7 +38,6 @@
     flex-wrap: wrap;
     justify-content: space-between;
     gap: var(--platafirma-space-3);
-    margin-bottom: var(--platafirma-space-4);
     padding-bottom: var(--platafirma-space-3);
     border-bottom: var(--platafirma-border-width) solid var(--platafirma-border-default);
   }
@@ -90,16 +89,10 @@
   }
   .folha > :last-child { margin-bottom: 0; }
 
-  /* --- /cadeira/<slug>: grade de três colunas --- */
-  .grade {
-    display: grid;
-    grid-template-columns: 232px minmax(0, 1fr) 272px;
-    gap: var(--platafirma-space-4);
-    padding: 0;
-    align-items: start;
-  }
-
-  .grade > .cartao {
+  /* --- regiões montadas por pf-pagina[esqueleto='bancada-larga'] --- */
+  .pf-pagina-navegacao > .cartao,
+  .pf-pagina-lateral > .cartao,
+  .pf-pagina-coluna > .cartao:last-child {
     margin-bottom: 0;
   }
 
@@ -443,14 +436,6 @@
   }
 
   /* --- rota /cadeira: cabeçalho --- */
-  .cab h1 {
-    margin: 0 0 var(--platafirma-space-1);
-    font-weight: var(--platafirma-weight-heading);
-    line-height: var(--platafirma-leading-tight);
-    letter-spacing: var(--platafirma-tracking-view);
-    color: var(--platafirma-fg-default);
-  }
-
   .cab .head { color: var(--platafirma-fg-body); margin: 0 0 var(--platafirma-space-3); }
   .cab .gerencias { display: flex; flex-wrap: wrap; gap: var(--platafirma-space-2); }
 
@@ -458,9 +443,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--platafirma-space-5);
-    margin-top: var(--platafirma-space-4);
-    padding-top: var(--platafirma-space-3);
-    border-top: var(--platafirma-border-width) solid var(--platafirma-border-default);
+    padding-bottom: var(--platafirma-space-3);
+    border-bottom: var(--platafirma-border-width) solid var(--platafirma-border-default);
     color: var(--platafirma-fg-muted);
   }
 
@@ -766,11 +750,6 @@
     .seletor-cadeira select {
       min-height: var(--platafirma-target-touch);
     }
-  }
-
-  /* --- estreito: a grade de três colunas empilha --- */
-  @media (max-width: 900px) {
-    .grade { grid-template-columns: minmax(0, 1fr); }
   }
 
   @media (prefers-reduced-motion: reduce) {

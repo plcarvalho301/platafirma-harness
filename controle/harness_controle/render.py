@@ -206,7 +206,7 @@ _DOCS_CADEIRA = [
 # --- casca comum -------------------------------------------------------
 
 
-def _subnav(ativo: str, direita_html: str) -> str:
+def _subnav(ativo: str) -> str:
     itens = [("/", "Recepção", "recepcao"), ("/feito", "Feito", "feito")]
     partes = []
     for href, rotulo, chave in itens:
@@ -216,16 +216,25 @@ def _subnav(ativo: str, direita_html: str) -> str:
     # recepção, âncora simples, sem duplicar dado.
     aria_cadeiras = ' aria-current="page"' if ativo == "cadeira" else ""
     partes.insert(1, f'<a href="/#cadeiras"{aria_cadeiras}>Cadeiras</a>')
-    direita = f'<span class="subnav-dir">{direita_html}</span>' if direita_html else ""
     return (
-        '<nav class="subnav" aria-label="Navegação do harness">'
+        '<nav class="subnav" slot="abas" aria-label="Navegação do harness">'
         f'<div class="subnav-links">{"".join(partes)}</div>'
-        f"{direita}"
         "</nav>"
     )
 
 
-def pagina(titulo: str, ativo: str, direita_html: str, corpo_html: str) -> str:
+def pagina(
+    titulo: str,
+    ativo: str,
+    direita_html: str,
+    corpo_html: str,
+    *,
+    titulo_pagina: str = "",
+    navegacao_html: str = "",
+    lateral_html: str = "",
+) -> str:
+    titulo_cabeca = titulo_pagina or titulo
+    acao_html = f'<div class="subnav-dir" slot="acao">{direita_html}</div>' if direita_html else ""
     return f"""<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -240,8 +249,13 @@ def pagina(titulo: str, ativo: str, direita_html: str, corpo_html: str) -> str:
 <body data-pf-espaco="padrao" data-pf-hierarquia="foco-unico-espaco" data-pf-tipografia="editorial-enxuta" data-pf-cor="padrao-hub" data-pf-alinhamento="bancada-larga">
 <pf-casca superficie="Harness" face="harness" rotulo="Harness" inicio="{HUB_INICIO_HREF}" sem-api>
 <main>
-{_subnav(ativo, direita_html)}
+<pf-pagina esqueleto="bancada-larga" titulo="{_esc(titulo_cabeca)}">
+{acao_html}
+{_subnav(ativo)}
+{navegacao_html}
 {corpo_html}
+{lateral_html}
+</pf-pagina>
 </main>
 </pf-casca>
 </body>
@@ -615,7 +629,7 @@ def render_recepcao(estado: dict) -> str:
         + bloco_sinal(estado.get("infra_estado", {}), estado.get("infra_saude", {}))
         + "</div>"
     )
-    return pagina("harness.platafirma.org — recepção", "recepcao", direita, corpo)
+    return pagina("harness.platafirma.org — recepção", "recepcao", direita, corpo, titulo_pagina="Recepção")
 
 
 # --- /cadeira/<slug> ---------------------------------------------------
@@ -651,7 +665,7 @@ def _painel_vivo(estado: dict, slug_l: str, idx: dict) -> str:
         + _int("Org", _fresco(_acha_peca(idx, ("alias-cadeiras",))))
     )
     return (
-        '<aside class="cartao painel-vivo"><h2 papel="bloco">Estado vivo</h2>'
+        '<aside class="cartao painel-vivo" slot="lateral"><h2 papel="bloco">Estado vivo</h2>'
         f'<dl>{caixa}{mesa}</dl>'
         '<h3 papel="bloco">Integridade</h3>'
         f'<dl>{integridade}</dl></aside>'
@@ -688,14 +702,21 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
         aria = ' aria-current="page"' if c == slug_l else ""
         est = "" if it.get("estado") == "ok" else '<span class="est" papel="metadado">indisp.</span>'
         lis.append(f'<li><a href="/cadeira/{_esc(rotulo_de[c])}"{aria}>{_esc(rotulo_de[c])}{est}</a></li>')
-    col_esq = ('<aside class="cartao"><h2 papel="bloco">Cadeiras</h2>'
+    col_esq = ('<aside class="cartao" slot="navegacao"><h2 papel="bloco">Cadeiras</h2>'
                f'<ul class="cadeiras">{"".join(lis) or "<li>—</li>"}</ul></aside>')
 
     revalida = '<span class="revalida num" papel="metadado">revalida em até 60 s</span>'
 
-    def _pagina(centro: str, direita: str = "") -> str:
-        corpo = f'<div class="grade">{col_esq}{centro}{direita}</div>'
-        return pagina(f"cadeira: {slug_disp or '—'}", "cadeira", revalida, corpo)
+    def _pagina(centro: str, direita: str = "", titulo_pagina: str = "") -> str:
+        return pagina(
+            f"cadeira: {slug_disp or '—'}",
+            "cadeira",
+            revalida,
+            centro,
+            titulo_pagina=titulo_pagina or slug_disp or "Cadeiras",
+            navegacao_html=col_esq,
+            lateral_html=direita,
+        )
 
     if not slug_l:
         return _pagina('<section class="cartao"><p class="indisponivel" papel="metadado">Nenhuma cadeira selecionada.</p></section>')
@@ -720,7 +741,7 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
             + (f'<span><b>publicada há</b> {_esc(idade_h)} h</span>' if idade_h is not None else "")
             + "</div>"
         )
-    cab = f'<div class="cab"><h1 papel="pagina">{_esc(nome)}</h1>{proc}</div>'
+    cab = f'<div class="cab">{proc}</div>' if proc else ""
 
     # chapeus da cadeira: lista COMPLETA vinda do pacote (montador), nao so os que
     # tem mesa/caderno — a mesa sozinha traz so os chapeus com item. Sem a chave
@@ -803,7 +824,7 @@ def render_cadeira(estado: dict, slug: str | None = None, doc: str | None = None
 
     centro = f'<section class="cartao">{cab}{docs_html}{chapeus_html}{leitura}</section>'
     direita = _painel_vivo(estado, slug_l, idx)
-    return _pagina(centro, direita)
+    return _pagina(centro, direita, titulo_pagina=nome)
 
 
 # --- /feito --------------------------------------------------------------
@@ -818,7 +839,7 @@ def render_feito(dias: list[dict]) -> str:
     estado próprio (spec)."""
     if not dias:
         corpo = '<div class="folha"><p class="indisponivel" papel="metadado">Nada a mostrar ainda.</p></div>'
-        return pagina("harness.platafirma.org — feito", "feito", "", corpo)
+        return pagina("harness.platafirma.org — feito", "feito", "", corpo, titulo_pagina="Feito")
 
     def _commit_li(cm: dict) -> str:
         return f"<li><code>{_esc(cm.get('sha'))}</code> {_esc(cm.get('mensagem'))}</li>"
@@ -839,4 +860,4 @@ def render_feito(dias: list[dict]) -> str:
             f'<h3 papel="bloco">Commits sem card associado</h3><ul>{orfaos_html}</ul></section>'
         )
     corpo = '<div class="folha">' + "".join(blocos) + "</div>"
-    return pagina("harness.platafirma.org — feito", "feito", "", corpo)
+    return pagina("harness.platafirma.org — feito", "feito", "", corpo, titulo_pagina="Feito")
