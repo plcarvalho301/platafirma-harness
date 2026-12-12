@@ -1,21 +1,23 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# expediente — conduz o ciclo da sessão da cadeira (abrir, ler e descansar)
+# expediente — conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e escreve na lousa da cadeira da sessão (anotar e riscar)
 # capacidade: comportamento
 # dono: produto
 # classe: A
-# forma: objeto (abrir, ler, descansar)
-# use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta (ler) e encerrar o expediente na despedida do dono (descansar)
-# atos: abrir (escrita, sessao), ler (leitura, sessao), descansar (escrita, sessao)
-# folhas: abrir -> expediente/sessao · ler -> expediente/sessao · descansar -> expediente/encerramento
-# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso
-# consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura), descanso
+# forma: objeto (abrir, ler, anotar, riscar, descansar)
+# use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta ou um item da lousa (ler), anotar ou atualizar item, corpo, afirmação e sangria na lousa (anotar), encerrar item da lousa (riscar) e encerrar o expediente na despedida do dono (descansar)
+# atos: abrir (escrita, sessao), ler (leitura, sessao), anotar (escrita, lousa), riscar (escrita, lousa), descansar (escrita, sessao)
+# folhas: abrir -> expediente/sessao · ler -> expediente/sessao · anotar -> expediente/lousa · riscar -> expediente/lousa · descansar -> expediente/encerramento
+# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso; em anotar e riscar grava ou apaga só lousa:trabalho:* da cadeira da sessão, sem tocar o estado da sessão
+# consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura), descanso, bin/_expediente/lousa.py (anotar, riscar e ler item)
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
 # depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador
-"""Verbo `expediente`: ciclo de sessão da cadeira na casa nova (#4622, #4637).
+"""Verbo `expediente`: ciclo de sessão da cadeira na casa nova (#4622, #4637) e escrita na lousa (#4997).
 
-Expõe três atos na borda de linha de comando:
+Expõe cinco atos na borda de linha de comando:
   - abrir (alias chegar): abre sessão nova sem exigir sessao_id prévio, grava roteiro, sessao e sessao:{<id>}:chapeu (48 h)
-  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa
+  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa; com a chave de um item, devolve o item com corpo e afirmações
+  - anotar: cria ou atualiza item, corpo, afirmação ou sangria na lousa da cadeira da sessão, sem tocar o ciclo da sessão
+  - riscar: encerra um item da lousa da cadeira da sessão, preservando os demais itens e a sessão
   - descansar: valida observacoes JSON em stdin, apaga estado da sessão (inclusive sessao:{<id>}:chapeu) e rascunhos da fita preservando trabalho
 """
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import sys
@@ -63,7 +66,8 @@ from descanso.memoria import TipoIncompativel, memoria_do_ambiente
 from tokenizador import medir_tokens
 
 DESPEDIDA = "sessão encerrada; até a próxima."
-_ATOS_VALIDOS = frozenset({"abrir", "chegar", "ler", "descansar"})
+_ATOS_VALIDOS = frozenset({"abrir", "chegar", "ler", "anotar", "riscar", "descansar"})
+_ATOS_LOUSA = frozenset({"anotar", "riscar"})
 _SAIDA_CHAVE_INEXISTENTE = 1
 _SAIDA_MORADA_FORA = 3
 _SAIDA_TIPO_INCOMPATIVEL = 5
@@ -648,9 +652,9 @@ def _validar_sangria_descanso(
         alvo = chave_foco or "<chave>"
         cura = (
             f"Sessão em janela cheia ({estagio}) com trabalho aberto exige sangria mínima ({faltantes}). "
-            f"Grave antes com `fila trocar lousa {alvo} --sangria` (ou --escape-sangria se a lousa falhar)."
+            f"Grave antes com `expediente anotar {alvo} --sangria` (ou --escape-sangria se a lousa falhar)."
         )
-        prox = f"fila trocar lousa {alvo} --sangria --json"
+        prox = f"expediente anotar {alvo} --sangria --json"
     return recusar_uso(
         "expediente",
         "descansar",
@@ -774,6 +778,91 @@ def _flag_desconhecida(parser: argparse.ArgumentParser, tokens: Sequence[str]) -
     return None
 
 
+def _sessao_nos_args(tokens: Sequence[str]) -> str | None:
+    """Acha --sessao-id nos argumentos repassados à camada da lousa, sem consumi-los."""
+    for idx, tok in enumerate(tokens):
+        if tok == "--":
+            break
+        if tok == "--sessao-id":
+            return tokens[idx + 1] if idx + 1 < len(tokens) else ""
+        if tok.startswith("--sessao-id="):
+            return tok.split("=", 1)[1]
+    return None
+
+
+def _sessao_ativa_da_cadeira(
+    ato: str, sessao_arg: str | None, *, desconhecida_como_ausente: bool
+) -> tuple[str, str] | int:
+    """Confere a sessão aberta e devolve (sessao_id, cadeira) sem tocar no ciclo da sessão."""
+    sessao_id = _sessao_do_pedido(sessao_arg)
+    if not sessao_id:
+        return _recusar_sem_sessao(ato, sessao_arg or "")
+    try:
+        reg = memoria_do_ambiente().ler_sessao(sessao_id)
+    except (TipoIncompativel, MemoriaFora) as exc:
+        return _recusar_erro_memoria(ato, exc)
+    cadeira = str(reg.get("cadeira") or "").strip() if reg is not None else ""
+    if not cadeira:
+        if desconhecida_como_ausente:
+            return _recusar_sem_sessao(ato, sessao_id)
+        return _recusar_chave_inexistente(ato, sessao_id)
+    return sessao_id, cadeira
+
+
+def _carregar_camada_lousa() -> Any:
+    """Carrega bin/_expediente/lousa.py (fora do PATH) só nos atos que tocam a lousa."""
+    nome = "expediente_lousa"
+    if nome in sys.modules:
+        return sys.modules[nome]
+    caminho = Path(__file__).resolve().parent / "_expediente" / "lousa.py"
+    spec = importlib.util.spec_from_file_location(nome, caminho)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"camada da lousa do expediente ausente em {caminho}")
+    modulo = importlib.util.module_from_spec(spec)
+    sys.modules[nome] = modulo
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def ato_lousa(ato: str, argv: Sequence[str]) -> int:
+    """Anota ou risca item na lousa da cadeira da sessão aberta, sem abrir nem encerrar sessão."""
+    sessao = _sessao_ativa_da_cadeira(ato, _sessao_nos_args(argv), desconhecida_como_ausente=True)
+    if isinstance(sessao, int):
+        return sessao
+    sessao_id, cadeira = sessao
+    camada = _carregar_camada_lousa()
+    if ato == "anotar":
+        return int(camada.anotar(list(argv), cadeira=cadeira, sessao_id=sessao_id))
+    return int(camada.riscar(list(argv), cadeira=cadeira))
+
+
+def ato_ler_item(*, sessao_arg: str | None, ns: argparse.Namespace) -> int:
+    """Devolve um item da lousa da cadeira da sessão aberta sem alterar sessão nem lousa."""
+    sessao = _sessao_ativa_da_cadeira("ler", sessao_arg, desconhecida_como_ausente=False)
+    if isinstance(sessao, int):
+        return sessao
+    _, cadeira = sessao
+    camada = _carregar_camada_lousa()
+    chave = camada.chave_do_alvo(alvo=ns.alvo, card=ns.card, turno=ns.turno, chave=ns.chave)
+    if not chave:
+        recebido = " ".join(x for x in (ns.alvo, ns.card, ns.turno, ns.chave) if x)
+        return recusar_uso(
+            "expediente",
+            "ler",
+            DetalheRecusaUso(
+                codigo="forma-invalida",
+                onde="expediente ler <chave>",
+                recebido=recebido or "(ausente)",
+                regra="A chave do item precisa ser card:<n>, turno:<id> ou a chave como a pauta a mostra.",
+                cura="Informe a chave do item como a pauta de `expediente ler` a mostra.",
+                proximo="expediente ler --help",
+            ),
+        )
+    return int(
+        camada.ler_item(cadeira=cadeira, chave=chave, com_historico=bool(ns.historico), como_json=bool(ns.json))
+    )
+
+
 def _montar_parser(ato: str) -> _ParserExpediente:
     p = _ParserExpediente(prog=f"expediente {ato}", add_help=False)
     p.add_argument("--sessao-id", default=None)
@@ -784,6 +873,12 @@ def _montar_parser(ato: str) -> _ParserExpediente:
         p.add_argument("--chapeu", default=None)
         p.add_argument("--carimbo", default=None)
         p.add_argument("--tem-project", action="store_true")
+    elif ato == "ler":
+        p.add_argument("alvo", nargs="?", default=None)
+        p.add_argument("--card", default=None)
+        p.add_argument("--turno", default=None)
+        p.add_argument("--chave", default=None)
+        p.add_argument("--historico", action="store_true")
     elif ato == "descansar":
         p.add_argument("--escape-sangria", default=None)
     return p
@@ -802,8 +897,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if primeiro not in _ATOS_VALIDOS:
         return recusar_ato("expediente", primeiro)
 
-    parser = _montar_parser(primeiro)
     resto = args_in[1:]
+    if primeiro in _ATOS_LOUSA:
+        return ato_lousa(primeiro, resto)
+
+    parser = _montar_parser(primeiro)
     flag_desc = _flag_desconhecida(parser, resto)
     if flag_desc is not None:
         return recusar_flag("expediente", primeiro, flag_desc)
@@ -832,6 +930,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             como_json=bool(ns.json),
         )
     if primeiro == "ler":
+        if any((ns.alvo, ns.card, ns.turno, ns.chave)):
+            return ato_ler_item(sessao_arg=ns.sessao_id, ns=ns)
+        if ns.historico:
+            return recusar_uso(
+                "expediente",
+                "ler",
+                DetalheRecusaUso(
+                    codigo="forma-invalida",
+                    onde="expediente ler --historico",
+                    recebido="--historico",
+                    regra="--historico mostra o histórico de afirmações de um item e exige a chave dele.",
+                    cura="Informe a chave do item junto com --historico.",
+                    proximo="expediente ler --help",
+                ),
+            )
         return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
     return ato_descansar(
         sessao_arg=ns.sessao_id,

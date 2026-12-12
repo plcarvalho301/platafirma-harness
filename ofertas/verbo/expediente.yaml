@@ -1,26 +1,30 @@
 nome: expediente
-versao: "1.0.0"
+versao: "1.1.0"
 atendente: servico:harness:comportamento
 capacidades:
   - capacidade:comportamento
 forma_de_entrega: servico-na-porta
 leitura_do_que_entra: recusa-o-desconhecido
 registro_atendente: platafirma-harness@registro/verbos/expediente.yaml
-resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar).
+resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e escreve na lousa da cadeira da sessão (anotar e riscar).
 forma:
   - "expediente abrir --cadeira <slug> [--chapeu <slug>] --pergunta \"<texto>\""
-  - "expediente ler --sessao-id <uuid>"
+  - "expediente ler --sessao-id <uuid> [<chave>]"
+  - "expediente anotar <chave> <moldura|corpo|afirmação|sangria> --sessao-id <uuid>"
+  - "expediente riscar <chave> --sessao-id <uuid>"
   - "expediente descansar --sessao-id <uuid>"
 exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
 obrigacao:
   manda:
     - nome: ato
       tipo: string
-      significado: Ato do ciclo da sessão (abrir, chegar, ler ou descansar).
+      significado: Ato do ciclo da sessão (abrir, chegar, ler ou descansar) ou de escrita na lousa (anotar ou riscar).
       valores:
         - abrir
         - chegar
         - ler
+        - anotar
+        - riscar
         - descansar
       pode_faltar: false
   credencial: "Credencial do sujeito autenticado na borda da porta."
@@ -32,14 +36,16 @@ contrapartida:
       formato: uuid
       significado: Identificador da sessão da cadeira acompanhado do roteiro e da pauta.
       pode_faltar: false
-  muda: "Abre ou encerra a sessão de trabalho da cadeira no registro de sessões; ler não altera estado."
+  muda: "Abre ou encerra a sessão de trabalho da cadeira no registro de sessões; anotar e riscar gravam ou removem item na lousa da cadeira da sessão; ler não altera estado."
   repeticao: repete-sem-efeito-novo
 recusas:
   - sessao-ja-aberta
   - sem-sessao
   - cadeira-desconhecida
+  - item-inexistente
 atos:
   - escrever
+  - apagar
 operacoes:
   - nome: abrir
     ato_catalogo: escrever
@@ -78,9 +84,10 @@ operacoes:
     ato_catalogo: ler
     modo: leitura
     exige_sessao: true
-    resumo: Remonta o roteiro e a pauta de uma sessão já aberta.
+    resumo: Remonta o roteiro e a pauta de uma sessão já aberta; com a chave de um item, devolve o item da lousa com corpo e afirmações.
     forma:
       - "expediente ler --sessao-id <uuid>"
+      - "expediente ler <chave> --sessao-id <uuid> [--historico]"
     exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
     obrigacao:
       manda:
@@ -89,18 +96,96 @@ operacoes:
           formato: uuid
           significado: UUID da sessão ativa.
           pode_faltar: false
+        - nome: args
+          tipo: array
+          significado: Chave do item da lousa a abrir (card:<n>, turno:<id> ou a chave da pauta); sem ela, ler devolve a pauta.
+          pode_faltar: true
       credencial: "Sessão ativa pertencente ao sujeito."
       antes: []
     contrapartida:
       volta:
         - nome: roteiro
           tipo: object
-          significado: Roteiro da cadeira e pauta vigente.
+          significado: Roteiro da cadeira e pauta vigente, ou o item pedido da lousa.
           pode_faltar: false
       muda: "nada"
       repeticao: so-le
     recusas:
       - sem-sessao
+      - item-inexistente
+  - nome: anotar
+    ato_catalogo: escrever
+    modo: escrita
+    exige_sessao: true
+    resumo: Cria ou atualiza um item na lousa da cadeira da sessão (moldura, corpo, afirmação ou sangria), sem tocar o ciclo da sessão.
+    forma:
+      - "expediente anotar <chave> [--estagio <t>] [--proxima-jogada <t>] [--corpo <t>|--stdin] --sessao-id <uuid>"
+      - "expediente anotar <chave> --sangria --sessao-id <uuid> < sangria.json"
+    exemplo: "expediente anotar card:4997 --estagio executando --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
+    obrigacao:
+      manda:
+        - nome: sessao_id
+          tipo: string
+          formato: uuid
+          significado: UUID da sessão ativa; a lousa escrita é a da cadeira desta sessão.
+          pode_faltar: false
+        - nome: args
+          tipo: array
+          significado: Chave do trabalho e opções de um modo (moldura, corpo, afirmação ou sangria); em item novo, moldura, corpo e sangria podem ir juntos.
+          pode_faltar: false
+        - nome: stdin
+          tipo: string
+          significado: Texto do corpo com --stdin ou JSON da sangria com --sangria, nunca os dois.
+          pode_faltar: true
+      credencial: "Sessão ativa pertencente ao sujeito."
+      antes:
+        - "Sessão aberta pela mesma cadeira."
+    contrapartida:
+      volta:
+        - nome: versao
+          tipo: integer
+          significado: Versão do item gravado na lousa (com sangria_valida quando grava sangria).
+          pode_faltar: false
+      muda: "Grava ou atualiza o item lousa:trabalho da cadeira da sessão no Valkey da cadeira."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - sem-sessao
+      - item-inexistente
+      - combinacao-invalida
+      - sangria-incompleta
+  - nome: riscar
+    ato_catalogo: apagar
+    modo: escrita
+    exige_sessao: true
+    resumo: Encerra um item da lousa da cadeira da sessão, preservando os demais itens e a sessão.
+    forma:
+      - "expediente riscar <chave> --sessao-id <uuid>"
+    exemplo: "expediente riscar card:4997 --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
+    obrigacao:
+      manda:
+        - nome: sessao_id
+          tipo: string
+          formato: uuid
+          significado: UUID da sessão ativa; a lousa é a da cadeira desta sessão.
+          pode_faltar: false
+        - nome: args
+          tipo: array
+          significado: Chave do item a encerrar.
+          pode_faltar: false
+      credencial: "Sessão ativa pertencente ao sujeito."
+      antes:
+        - "O item está na lousa da cadeira da sessão."
+    contrapartida:
+      volta:
+        - nome: removido
+          tipo: boolean
+          significado: Confirmação de que o item saiu da lousa.
+          pode_faltar: false
+      muda: "Remove o item lousa:trabalho da cadeira da sessão e os rascunhos dele quando o trabalho fechou."
+      repeticao: repete-sem-efeito-novo
+    recusas:
+      - sem-sessao
+      - item-inexistente
   - nome: descansar
     ato_catalogo: escrever
     modo: escrita
@@ -143,3 +228,30 @@ codigos:
     diagnostico: "Sessão ausente ou expirada."
     cura: "Abra uma sessão nova com expediente abrir."
     proximo: "expediente abrir --help"
+  - codigo: item-inexistente
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ler
+      - anotar
+      - riscar
+    diagnostico: "O item pedido não está na lousa da cadeira da sessão."
+    cura: "Confira a chave na pauta de expediente ler antes de repetir."
+    proximo: "expediente ler"
+  - codigo: combinacao-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - anotar
+    diagnostico: "A chamada mistura modos em item que já está na lousa, ou junta --stdin com --sangria."
+    cura: "Altere um modo por chamada e não envie corpo e sangria pela entrada padrão juntos."
+    proximo: "expediente anotar --help"
+  - codigo: sangria-incompleta
+    classe_saida: erro
+    saida: 2
+    atos:
+      - anotar
+      - descansar
+    diagnostico: "A sangria de contexto omitiu campo mínimo, ou a janela cheia tem foco aberto sem sangria."
+    cura: "Grave a sangria com expediente anotar <chave> --sangria com os cinco campos mínimos."
+    proximo: "expediente anotar --help"
