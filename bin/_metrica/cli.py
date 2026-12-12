@@ -304,6 +304,20 @@ def _nulo(v):
     return v in (None, "", "-")
 
 
+def _rotulo_do_acerto(g):
+    """O que fechou a cadeia de gramatica, sem nunca devolver nulo.
+
+    Chamada em lote grava o giro sem `ato` no topo (cada item tem o seu), em qualquer
+    verbo e nao so no malote: o rotulo cai para o lote, depois para o evento. Sem
+    nenhum, declara que o ato nao foi registrado.
+    """
+    if not _nulo(g.get("ato")):
+        return g["ato"]
+    if not _nulo(g.get("lote_id")):
+        return f"lote:{g['lote_id']}"
+    return g.get("evento") or "sem ato registrado"
+
+
 _EVENTOS_NAO_GIRO = frozenset({"http_req", "termo_nao_casou"})
 
 
@@ -729,9 +743,7 @@ def tateio(giros, par):
                 continue
             if not g["falhou"]:
                 if n_gram:
-                    acertou = g["ato"]
-                    if tool in LOTE and _nulo(acertou):
-                        acertou = f"lote:{g['lote_id']}" if not _nulo(g.get("lote_id")) else (g.get("evento") or "lote")
+                    acertou = _rotulo_do_acerto(g)
                     gasto.append({"ordem_id": ordem, "tool": tool,
                                   "cadeira": g["cadeira"], "giros_de_gramatica": n_gram,
                                   "acertou_em": acertou, "ts": g["ts"]})
@@ -746,7 +758,7 @@ def tateio(giros, par):
                     continue
                 via2 = (g2.get("bruto") or {}).get("via")
                 if via2 == tool or (ultimo_verbo_alvo and g2["tool"] == ultimo_verbo_alvo):
-                    acertou = f"{g2['tool']}:{g2['ato']}" if not _nulo(g2.get("ato")) else g2["tool"]
+                    acertou = f"{g2['tool']}:{_rotulo_do_acerto(g2)}"
                     gasto.append({"ordem_id": ordem, "tool": tool,
                                   "cadeira": g2["cadeira"], "giros_de_gramatica": n_gram,
                                   "acertou_em": acertou, "ts": g2["ts"]})
