@@ -616,7 +616,10 @@ class _LeitorGitReal:
         return proc.stdout if proc.returncode == 0 else None
 
 
-_HTTP_NAO_ENCONTRADO = 404
+# 404 (rota sem o item) e 410 (o rastreador diz que a chave não é item, como o número
+# puro de débito do balde) são a mesma resposta para a guarda: o card não existe como
+# item. Só falha de transporte ou 5xx vira FonteIndisponivel.
+_HTTP_NAO_ENCONTRADO = frozenset({404, 410})
 
 
 class _LeitorRastreadorReal:
@@ -646,7 +649,7 @@ class _LeitorRastreadorReal:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     dados = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
-                if exc.code == _HTTP_NAO_ENCONTRADO:
+                if exc.code in _HTTP_NAO_ENCONTRADO:
                     if idx + 1 < len(rotas):
                         continue
                     return None
