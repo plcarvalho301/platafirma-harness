@@ -54,6 +54,7 @@ from cliente_io.nomes_casa import (  # noqa: E402
     carregar_secao_das_cadeiras,
     resolver as resolver_nomes,
 )
+from cliente_io.pauta import projetar_pauta_sessao  # noqa: E402
 from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
 from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
 from descanso import coletas  # noqa: E402
@@ -210,56 +211,56 @@ def _ler_persona_local(cadeira: str) -> str:
     return ""
 
 
-def _projetar_pauta_trabalho(cadeira: str, avisos: list[str]) -> dict[str, Any]:
-    itens_fmt: list[dict[str, Any]] = []
-    linhas: list[str] = []
+def _projetar_pauta_trabalho(  # noqa: PLR0913 — projeta os cinco blocos da pauta a partir da lousa e estado
+    cadeira: str,
+    avisos: list[str],
+    *,
+    chapeu: str | None = None,
+    chapeu_pedido: str | None = None,
+    pergunta: str = "",
+    estado_sessao: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    lousa_erro: str | None = None
     try:
         trabalhos = lousa_do_ambiente().listar_trabalhos(cadeira)
     except LousaFora as exc:
+        lousa_erro = str(exc)
         avisos.append(f"pauta indisponível na lousa: {exc}")
-        return {
-            "total_trabalhos": 0,
-            "trabalhos": [],
-            "conteudo": "lousa: indisponível",
-        }
-    for item in trabalhos:
-        primeira_linha = item.corpo.splitlines()[0].strip() if item.corpo else ""
-        resumo = item.proxima_jogada or item.estagio or primeira_linha or item.chave
-        itens_fmt.append(
-            {
-                "chave": item.chave,
-                "situacao": item.situacao,
-                "estagio": item.estagio,
-                "proxima_jogada": item.proxima_jogada,
-                "chapeu": item.chapeu,
-            }
-        )
-        linhas.append(f"- {item.chave} ({item.situacao}): {resumo}")
-    conteudo = f"lousa: {len(itens_fmt)} item(ns) de trabalho"
-    if linhas:
-        conteudo = conteudo + "\n" + "\n".join(linhas)
-    return {
-        "total_trabalhos": len(itens_fmt),
-        "trabalhos": itens_fmt,
-        "conteudo": conteudo,
-    }
+        trabalhos = []
+    return projetar_pauta_sessao(
+        trabalhos,
+        estado_sessao=estado_sessao,
+        chapeu=chapeu,
+        chapeu_pedido=chapeu_pedido,
+        pergunta=pergunta,
+        lousa_erro=lousa_erro,
+    )
 
 
-def _montar_contexto_sessao(
+def _montar_contexto_sessao(  # noqa: PLR0913 — núcleo único compartilhado por abrir e ler
     *,
     cadeira: str,
     chapeu: str | None,
+    chapeu_pedido: str | None = None,
     pergunta: str = "",
     carimbo: str | None = None,
     tem_project: bool = False,
     modo_leitura: bool = False,
     roteiro_salvo: Mapping[str, Any] | None = None,
+    estado_sessao: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """Núcleo único de montagem de roteiro e pauta compartilhado por `abrir` e `ler`."""
     avisos: list[str] = []
-    pauta = _projetar_pauta_trabalho(cadeira, avisos)
 
     if modo_leitura and roteiro_salvo is not None:
+        pauta = _projetar_pauta_trabalho(
+            cadeira,
+            avisos,
+            chapeu=chapeu,
+            chapeu_pedido=chapeu_pedido,
+            pergunta=pergunta,
+            estado_sessao=estado_sessao,
+        )
         conteudo_salvo = str(roteiro_salvo.get("conteudo") or "")
         roteiro_out: dict[str, Any] = {
             "cadeira": cadeira,
@@ -274,6 +275,8 @@ def _montar_contexto_sessao(
     entrada_porta: dict[str, object] = {"cadeira": cadeira, "pergunta": pergunta}
     if carimbo:
         entrada_porta["carimbo"] = carimbo
+    if chapeu_pedido or chapeu:
+        entrada_porta["chapeu"] = chapeu_pedido or chapeu
     if tem_project:
         entrada_porta["tem_project"] = True
 
@@ -302,10 +305,28 @@ def _montar_contexto_sessao(
             "sha": _sha_curto(conteudo_roteiro) if conteudo_roteiro else None,
             "conteudo": conteudo_roteiro,
         }
+        pauta_porta = saida_porta.get("pauta")
+        if isinstance(pauta_porta, Mapping) and isinstance(pauta_porta.get("blocos"), Mapping):
+            pauta = dict(pauta_porta)
+        else:
+            pauta = _projetar_pauta_trabalho(
+                cadeira,
+                avisos,
+                chapeu=chapeu,
+                chapeu_pedido=chapeu_pedido,
+                pergunta=pergunta,
+            )
         return roteiro_ok, pauta, avisos
 
     motivo_dep = str(saida_porta.get("erro") or f"exit {rc_porta}")
     avisos.append(f"peça abertura indisponível ({motivo_dep}); usando montagem local degradada")
+    pauta = _projetar_pauta_trabalho(
+        cadeira,
+        avisos,
+        chapeu=chapeu,
+        chapeu_pedido=chapeu_pedido,
+        pergunta=pergunta,
+    )
     blocos_locais: list[str] = []
     persona_txt = _ler_persona_local(cadeira)
     if persona_txt:
@@ -466,6 +487,7 @@ def ato_abrir(
     roteiro, pauta, avisos_ctx = _montar_contexto_sessao(
         cadeira=cadeira,
         chapeu=chapeu_efetivo,
+        chapeu_pedido=chapeu_pedido or None,
         pergunta=pergunta_limpa,
         carimbo=carimbo,
         tem_project=tem_project,
@@ -539,6 +561,7 @@ def ato_ler(*, sessao_arg: str | None, como_json: bool) -> int:
         chapeu=chapeu,
         modo_leitura=True,
         roteiro_salvo=reg.get("roteiro"),
+        estado_sessao=reg.get("sessao"),
     )
     payload: dict[str, Any] = {
         "sessao_id": sessao_id,

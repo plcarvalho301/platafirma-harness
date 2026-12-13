@@ -116,6 +116,9 @@ _CAMPOS_SESSAO_ACEITOS = frozenset(
         "tokens_servidos",
         "estagio_orcamento",
         "sangria_gravada",
+        "ponteiros",
+        "sinais",
+        "afirmacoes",
     }
 )
 _OPCOES_AFIRMACAO_ACEITAS = frozenset({"independente", "versao_esperada"})
@@ -688,6 +691,9 @@ class SecaoSessao:
     tokens_servidos: int = 0
     estagio_orcamento: str = "normal"
     sangria_gravada: bool = False
+    ponteiros: tuple[str, ...] = ()
+    sinais: tuple[str, ...] = ()
+    afirmacoes: tuple[Any, ...] = ()
 
     def __post_init__(self) -> None:
         pilha = tuple(dict(p) for p in self.pilha_processos if isinstance(p, Mapping))
@@ -720,9 +726,13 @@ class SecaoSessao:
         object.__setattr__(self, "tokens_servidos", _decodificar_int_nao_neg(self.tokens_servidos))
         object.__setattr__(self, "estagio_orcamento", _normalizar_estagio_orcamento(self.estagio_orcamento))
         object.__setattr__(self, "sangria_gravada", _decodificar_bool_estado(self.sangria_gravada))
+        object.__setattr__(self, "ponteiros", _tupla_textos(self.ponteiros))
+        object.__setattr__(self, "sinais", _tupla_textos(self.sinais))
+        af_norm = tuple(self.afirmacoes) if isinstance(self.afirmacoes, (list, tuple)) else ()
+        object.__setattr__(self, "afirmacoes", af_norm)
 
     def como_dict(self) -> dict[str, Any]:
-        return {
+        saida: dict[str, Any] = {
             "ordem_id": self.ordem_id,
             "superficie": self.superficie,
             "carimbo": self.carimbo,
@@ -738,6 +748,13 @@ class SecaoSessao:
             "estagio_orcamento": self.estagio_orcamento,
             "sangria_gravada": self.sangria_gravada,
         }
+        if self.ponteiros:
+            saida["ponteiros"] = list(self.ponteiros)
+        if self.sinais:
+            saida["sinais"] = list(self.sinais)
+        if self.afirmacoes:
+            saida["afirmacoes"] = list(self.afirmacoes)
+        return saida
 
     @classmethod
     def de_dict(cls, dado: Mapping[str, Any]) -> SecaoSessao:
@@ -764,6 +781,9 @@ class SecaoSessao:
             tokens_servidos=_decodificar_int_nao_neg(dado.get("tokens_servidos", 0)),
             estagio_orcamento=_normalizar_estagio_orcamento(dado.get("estagio_orcamento")),
             sangria_gravada=_decodificar_bool_estado(dado.get("sangria_gravada", False)),
+            ponteiros=_tupla_textos(dado.get("ponteiros")),
+            sinais=_tupla_textos(dado.get("sinais")),
+            afirmacoes=tuple(dado["afirmacoes"]) if isinstance(dado.get("afirmacoes"), list) else (),
         )
 
 
@@ -1629,6 +1649,13 @@ def _aplicar_mudancas_sessao(atual: SecaoSessao, mudancas: Mapping[str, Any]) ->
         dados["estagio_orcamento"] = _normalizar_estagio_orcamento(mudancas["estagio_orcamento"])
     if "sangria_gravada" in mudancas:
         dados["sangria_gravada"] = _decodificar_bool_estado(mudancas["sangria_gravada"])
+    if "ponteiros" in mudancas:
+        dados["ponteiros"] = list(_tupla_textos(mudancas["ponteiros"]))
+    if "sinais" in mudancas:
+        dados["sinais"] = list(_tupla_textos(mudancas["sinais"]))
+    if "afirmacoes" in mudancas:
+        af = mudancas["afirmacoes"]
+        dados["afirmacoes"] = list(af) if isinstance(af, (list, tuple)) else []
     for campo_mapa in ("leituras", "alcas", "cursores", "contadores"):
         extra = mudancas.get(campo_mapa)
         if isinstance(extra, Mapping) and extra:
