@@ -917,6 +917,17 @@ def carregar_alvo_card(
 
     if proc.returncode == 0 and proc.stdout.strip():
         return AlvoVerificado(chave=f"card:{num}", classe="card", slug=num, versao="vigente", card=num)
+    saida_txt = f"{proc.stderr}\n{proc.stdout}"
+    if proc.returncode in (1, 2) and "é terminal" in saida_txt:
+        raise Recusa(
+            1,
+            "card-terminal",
+            onde="rastreador",
+            recebido=sanitizar_recebido(chave),
+            regra=_REGRA_CONTEUDOS,
+            cura=f"o card #{num} já está encerrado no rastreador; o histórico dele se lê pela busca",
+            proximo=f"busca ler-analise card:{num}",
+        )
     if proc.returncode == 1:
         raise _recusa_card_inexistente(chave, num)
     detalhe = ((proc.stderr or proc.stdout).strip().splitlines() or [f"exit {proc.returncode}"])[0]
