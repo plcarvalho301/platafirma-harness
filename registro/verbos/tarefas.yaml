@@ -94,7 +94,7 @@ operacoes:
     escrita: true
     resumo: cria um novo card no funil com título posicional, nível e campos opcionais
     uso:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
     flags:
       - flag: "--desc <txt>"
         resumo: corpo do card em texto
@@ -114,6 +114,8 @@ operacoes:
         resumo: cadeira executora do card
       - flag: "--complexidade <nivel>"
         resumo: "complexidade do card: simples, medio ou complexo"
+      - flag: "--missao <chave>"
+        resumo: "missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
       - flag: "--estado <estado>"
         resumo: estado inicial do card (sobrescreve default do nível)
       - flag: "--registro <porquê>"
@@ -125,7 +127,7 @@ operacoes:
     escrita: true
     resumo: altera campos, título ou corpo de um card existente
     uso:
-      - "tarefas editar <id> [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
+      - "tarefas editar <id> [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--missao missao:<slug>|--sem-missao] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
       - flag: "--titulo <txt>"
         resumo: novo título do card
@@ -145,6 +147,10 @@ operacoes:
         resumo: cadeira executora do card
       - flag: "--complexidade <nivel>"
         resumo: "complexidade do card: simples, medio ou complexo"
+      - flag: "--missao <chave>"
+        resumo: "grava ou troca a missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
+      - flag: "--sem-missao"
+        resumo: apaga a missão do card
       - flag: "--pai <id>"
         resumo: informa a story pai para resolver task curta (t<n>)
       - flag: "--trecho"
