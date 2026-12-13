@@ -60,7 +60,7 @@ _RE_TRAVESSAO_SOLTO = re.compile(r"\s—\s")
 _RE_EMOJI = re.compile(
     r"[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]",
 )
-_EMOJIS_CANONICOS = frozenset({"🔵", "🟡", "🔑", "⚖", "✅", "⚠", "▪", "▸", "►"})
+_EMOJIS_CANONICOS = frozenset({"🔴", "🔵", "🟡", "🔑", "⚖", "🧭", "✅", "⚠", "▪", "▸", "►"})
 
 _REGRAS_LINEARES: tuple[_RegraProsa, ...] = (
     _RegraProsa(
