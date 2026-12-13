@@ -1596,6 +1596,12 @@ _imprimir_aviso_versao() { # _imprimir_aviso_versao <resp_json> <corpo|insumo>
 # missão e que a marca conduz dela cita o nível do card (#5006). A marca é <nível>:<estado>,
 # com papel opcional depois de @, e os níveis se comparam sem acento. A recusa sai 2 sem chamar
 # a API; sem leitura do fichário sai 1, porque gravar sem conferir deixaria missão não conferida.
+# _recusa_missao <chave> <regra> -- a recusa da missão sai com código forma-invalida e saída 2.
+_recusa_missao() {
+  jq -cn --arg r "$1" --arg g "$2" '{codigo:"forma-invalida", onde:"--missao", recebido:$r, regra:$g, cura:"grave uma missão do fichário que conduza o nível do card", proximo:"busca listar missao"}' >&2
+  exit 2
+}
+
 _confere_missao() {
   local chave="$1" nivel="$2" busca_bin j classe niveis
   busca_bin="${PF_BUSCA_BIN:-$(dirname "$(readlink -f "$0")")/busca}"
@@ -1606,14 +1612,12 @@ _confere_missao() {
   fi
   classe=$(printf '%s' "$j" | jq -r '.ficha.classe // ""')
   if [ "$classe" != "missao" ]; then
-    echo "recusado: $chave não é chave de missão no fichário (achei: ${classe:+ficha da classe }${classe:-nenhuma ficha}); as missões saem em busca listar missao" >&2
-    exit 2
+    _recusa_missao "$chave" "a chave não é de missão no fichário (achei: ${classe:+ficha da classe }${classe:-nenhuma ficha})"
   fi
   niveis=$(printf '%s' "$j" | jq -r '[(.ficha.dados.conduz // [])[] | split("@")[0] | split(":")[0] | gsub("é"; "e")] | unique | join(", ")')
   nivel=$(printf '%s' "$nivel" | sed 's/é/e/g')
   if ! printf '%s' "$j" | jq -e --arg n "$nivel" '[(.ficha.dados.conduz // [])[] | split("@")[0] | split(":")[0] | gsub("é"; "e")] | index([$n]) != null' >/dev/null; then
-    echo "recusado: a missão $chave não conduz ${nivel:-o nível do card} (ela marca: ${niveis:-nenhum nível})" >&2
-    exit 2
+    _recusa_missao "$chave" "a missão não conduz ${nivel:-o nível do card} (ela marca: ${niveis:-nenhum nível})"
   fi
 }
 
