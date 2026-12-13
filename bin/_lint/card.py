@@ -27,8 +27,6 @@ from .resultado import Apontamento
 
 # ------------------------------------------------------------------ reguas
 
-CHAVE_ADR = "arq-0096"
-REV_ADR = 1
 CHAVE_DISCOVERY = "antipadroes-de-discovery"
 CHAVE_FORMA_DE_CARD = "forma-de-card"
 ORIGINACOES_VALIDAS = frozenset({"negocio", "tecnico", "incidente"})
@@ -51,37 +49,21 @@ _FC_PADRAO: dict[str, tuple[str, str]] = {
     "FC5": ("bloqueante", "Acrescente a linha obrigatória exigida pelo tipo"),
 }
 
-CAMPOS_STORY = [
-    "Negócio:",
-    "Referencial:",
-    "Raio de ataque:",
-    "Comportamento esperado:",
-    "Travas:",
-    "Ambiente:",
-    "Entrega:",
-    "Aceite:",
-]
-
-# A task é o passo da story: o molde dela diz onde se mexe e como
-# se confere; Referencial é opcional e não entra aqui.
-CAMPOS_TASK = [
-    "Onde:",
-    "Confere:",
-]
-
-# no épico, que e diretriz, as cinco secoes sao exigidas na saida de captada, e ele nao passa
-# por lapidacao: nao ha forma de épico.
-# Na feature (molde da Olaria, fornada 01a241e5), a ordem do molde é Problema, Serve a, Solução,
-# Uso (opcional), Fora, Sai quando, Apetite; a API exige Problema, Serve a, Fora, Sai quando e
-# Apetite na aposta e Solução após captada; Peças, Regras e Produtos documentais vão ao inventário.
-ROTULOS_APOSTA = ["Diagnóstico", "Rumo", "Princípios", "Estado futuro", "Fora"]
-ROTULOS_FORMA: list[str] = []
-ROTULOS_FEATURE_APOSTA = ["Problema", "Serve a", "Fora", "Sai quando", "Apetite"]
-ROTULOS_FEATURE_FORMA = ["Solução"]
-ROTULOS_FEATURE_ORDEM = ["Problema", "Serve a", "Solução", "Uso", "Fora", "Sai quando", "Apetite"]
-ROTULOS_FEATURE_OPCIONAIS = frozenset({"Uso"})
+# As seções obrigatórias de cada nível moram na classe do nível, na Olaria: as restrições de
+# tipo `secao` (rótulo e mínimo) de card-de-frente, card-de-funcionalidade, card-de-entrega e
+# passo. O detector as lê vivas por `busca ler shape:<classe>` e não guarda cópia aqui.
+NIVEL_CLASSE = {
+    "epico": "card-de-frente",
+    "feature": "card-de-funcionalidade",
+    "story": "card-de-entrega",
+    "task": "passo",
+}
+# Na feature, a API do rastreador só exige a Solução depois de captada (regra de transição do
+# funil, não da classe): em captada, a seção fica fora do obrigatório.
+PROPRIEDADES_SO_DEPOIS_DE_CAPTADA = frozenset({"solucao"})
 ROTULOS_INVENTARIO = ("Peças", "Regras", "Produtos documentais")
 ESTADOS_SO_APOSTA = {"captada"}
+TIMEOUT_BUSCA = 30
 RE_INVENTARIO = re.compile(
     r"^Inventário:\s*(\d+)\s+peças?,\s*(\d+)\s+regras?.*?,\s*(\d+)\s+produtos?\s+documentais?",
     re.MULTILINE,
@@ -99,10 +81,6 @@ ROTULOS_TWO_PAGER = [
 ]
 ROTULOS_DE_FONTE = ["Base", "Fontes"]
 
-# Retrocompatibilidade de import: quem lia as listas por nivel
-CAMPOS_FEATURE = [f"{r}:" for r in ROTULOS_FEATURE_ORDEM if r not in ROTULOS_FEATURE_OPCIONAIS]
-CAMPOS_EPIC = [f"{r}:" for r in ROTULOS_APOSTA + ROTULOS_FORMA]
-
 # limiares da lista (L1 e L2; palpite que firma com a F1, #3407) e do L3
 LIMITE_PARAGRAFO = 400
 LIMITE_FRASE = 40
@@ -119,15 +97,9 @@ RE_FECHO = re.compile(r"^\*{0,2}fecho(?:\s+#\d+)?\*{0,2}\s*:\s*\*{0,2}", re.IGNO
 RE_FECHO_PROPRIO = re.compile(r"^\*{0,2}fecho\s+#(\d+)", re.IGNORECASE)
 RE_FECHO_EMBUTIDO = re.compile(r"^\*{0,2}fecho\*{0,2}\s*:\s*\*{0,2}", re.IGNORECASE)
 
-CADEIRAS = (
-    "dono", "gestao estrategica", "ia", "engenharia", "arquiteto", "arquitetura", "seguranca",
-    "politicas publicas", "produto", "inteligencia", "direito", "dados", "ti",
-    "conhecimento", "busca",
-)
-
 
 def _vocabulario_cadeiras() -> frozenset[str]:
-    """Vocabulário de cadeiras obtido das fichas vigentes, com fallback para CADEIRAS."""
+    """Vocabulário de cadeiras obtido das fichas vigentes; sem elas, a medida é indeterminável."""
     termos: set[str] = {"dono"}
     lib_dir = str(Path(__file__).resolve().parents[2] / "lib")
     try:
@@ -142,11 +114,77 @@ def _vocabulario_cadeiras() -> frozenset[str]:
                 if norm:
                     termos.add(norm)
                     termos.add(norm.replace("-", " "))
-    except (ImportError, OSError, RuntimeError, ValueError):
-        pass
+    except (ImportError, OSError, RuntimeError, ValueError) as e:
+        raise ValueError(RC_INDETERMINAVEL, f"vocabulário de cadeiras ilegível nas fichas ({type(e).__name__})") from None
     if len(termos) <= 1:
-        termos.update(CADEIRAS)
+        raise ValueError(RC_INDETERMINAVEL, "vocabulário de cadeiras vazio nas fichas vigentes")
     return frozenset(termos)
+
+
+def _busca_bin() -> str:
+    sob = os.environ.get("PF_LINT_BUSCA")
+    if sob:
+        return sob
+    local = Path(__file__).resolve().parent.parent / "busca"
+    return str(local) if local.exists() else "busca"
+
+
+_SECOES_CACHE: dict[str, list[tuple[str, str, int]]] = {}
+
+
+def secoes_da_classe(classe: str) -> list[tuple[str, str, int]]:
+    """(propriedade, rótulo, mínimo) de cada restrição `secao` da classe, lida viva na Olaria
+    pelo leitor único (`busca ler shape:<classe>`). Leitura que falha levanta ValueError(5)."""
+    if classe in _SECOES_CACHE:
+        return _SECOES_CACHE[classe]
+    chamada = f"busca ler shape:{classe}"
+    try:
+        proc = subprocess.run([_busca_bin(), "ler", f"shape:{classe}"], capture_output=True,
+                              text=True, timeout=TIMEOUT_BUSCA, check=False)
+    except (subprocess.SubprocessError, OSError) as e:
+        raise ValueError(RC_INDETERMINAVEL, f"{chamada} nao respondeu ({type(e).__name__})") from None
+    if proc.returncode != 0:
+        primeira = (proc.stderr or proc.stdout).strip().splitlines()[:1]
+        raise ValueError(RC_INDETERMINAVEL,
+                         f"{chamada} saiu {proc.returncode}: {primeira[0] if primeira else ''}")
+    linhas = proc.stdout.splitlines()
+    if not linhas or "(parcial)" in linhas[0]:
+        raise ValueError(RC_INDETERMINAVEL, f"{chamada} devolveu a shape em parte")
+    corpo: list[str] = []
+    for ln in linhas[1:]:
+        if ln.strip() == "--":
+            break
+        if ln.lstrip().startswith("#"):
+            continue
+        corpo.append(ln)
+    try:
+        import yaml  # noqa: PLC0415
+        doc = yaml.safe_load("\n".join(corpo)) or {}
+    except Exception as e:  # noqa: BLE001
+        raise ValueError(RC_INDETERMINAVEL, f"{chamada} devolveu YAML ilegível ({type(e).__name__})") from None
+    secoes: list[tuple[str, str, int]] = []
+    for cls in doc.get("classes") or []:
+        if not isinstance(cls, dict) or cls.get("slug") != classe:
+            continue
+        for r in cls.get("restricoes") or []:
+            if isinstance(r, dict) and r.get("tipo_de_valor") == "secao":
+                rotulo = str(r.get("rotulo") or r.get("propriedade") or "").strip()
+                if rotulo:
+                    secoes.append((str(r.get("propriedade") or ""), rotulo, int(r.get("minimo") or 0)))
+    if not secoes:
+        raise ValueError(RC_INDETERMINAVEL, f"shape:{classe} nao declara secao nenhuma na Olaria")
+    _SECOES_CACHE[classe] = secoes
+    return secoes
+
+
+def obrigatorias_do_nivel(nivel: str, estado: str) -> list[str]:
+    """Rótulos das seções obrigatórias do nível no estado, pela classe viva do nível."""
+    classe = NIVEL_CLASSE.get(nivel)
+    if classe is None:
+        return []
+    so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
+    return [rotulo for prop, rotulo, minimo in secoes_da_classe(classe)
+            if minimo >= 1 and not (so_aposta and prop in PROPRIEDADES_SO_DEPOIS_DE_CAPTADA)]
 
 RE_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 RE_ITEM_NUMERADO = re.compile(r"^\s*\d+\.\s+")
@@ -385,14 +423,7 @@ def _itens(secao: Secao | None) -> list[tuple[int, str]]:
 # --- T · two-pager ---------------------------------------------------------
 
 def _t1(ctx: Contexto) -> list[Achado]:
-    if ctx.nivel == "feature":
-        exigidos = list(ROTULOS_FEATURE_APOSTA)
-        if ctx.estado not in ESTADOS_SO_APOSTA:
-            exigidos += ROTULOS_FEATURE_FORMA
-    else:
-        exigidos = list(ROTULOS_APOSTA)
-        if ctx.estado not in ESTADOS_SO_APOSTA:
-            exigidos += ROTULOS_FORMA
+    exigidos = obrigatorias_do_nivel("feature" if ctx.nivel == "feature" else "epico", ctx.estado)
     achados = [(ctx.alvo, 1, f"rótulo «{r}:» ausente") for r in exigidos if r not in ctx.secoes]
     achados += [(ctx.alvo, ctx.secoes[r].linha, f"rótulo de fontes «{r}:» no corpo")
                 for r in ROTULOS_DE_FONTE if r in ctx.secoes]
@@ -494,9 +525,6 @@ def _t8(ctx: Contexto) -> list[Achado]:
 def _re_cadeira() -> re.Pattern[str]:
     cadeiras = sorted(_vocabulario_cadeiras(), key=len, reverse=True)
     return re.compile(r"\b(" + "|".join(re.escape(c) for c in cadeiras) + r")\b")
-
-
-_RE_CADEIRA = re.compile(r"\b(" + "|".join(re.escape(c) for c in CADEIRAS) + r")\b")
 
 
 def _t9(ctx: Contexto) -> list[Achado]:
@@ -874,24 +902,6 @@ def _conferir_tasks_no_lugar_da_lista(nome_alvo: str, conteudo: str, estado: str
     return achados
 
 
-def _conferir_adr(nome_alvo: str, conteudo: str, nivel: str) -> list[Apontamento]:
-    campos_esperados = CAMPOS_TASK if nivel == "task" else CAMPOS_STORY
-    apontamentos: list[Apontamento] = []
-    linhas = [linha.strip() for linha in conteudo.splitlines()]
-    for rotulo in campos_esperados:
-        rotulo_sem = rotulo.rstrip(":")
-        formas = (rotulo, f"**{rotulo}**", f"**{rotulo_sem}**:", f"{rotulo_sem}:")
-        if not any(s.startswith(formas) for s in linhas):
-            apontamentos.append(Apontamento(
-                nome_alvo, 1,
-                f"secao obrigatoria '{rotulo_sem}' ausente no corpo de {nivel}",
-                f"acrescentar a secao '{rotulo}' conforme o molde do nivel",
-                severidade="aviso",
-                id=f"CARD_{rotulo_sem.upper()}",
-            ))
-    return apontamentos
-
-
 def conferir_discovery(nome_alvo: str, conteudo: str, comentarios: list[Comentario], lista: dict,
                        estado: str = "", *, fecha_existe: bool = False) -> tuple[list[Apontamento], list[str]]:
     """Roda os detectores literais da lista sobre o two-pager e os comentarios.
@@ -959,41 +969,16 @@ def _fc1_secoes(
     if nivel == "ideia":
         return []
     sev, cura = _meta_fc(itens_por_id, "FC1")
-    if nivel == "story":
-        ordem = [c.rstrip(":") for c in CAMPOS_STORY]
-        obrigatorios = set(ordem)
-    elif nivel == "task":
-        ordem = [c.rstrip(":") for c in CAMPOS_TASK]
-        obrigatorios = set(ordem)
-    elif nivel == "feature":
-        so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
-        ordem = list(ROTULOS_FEATURE_ORDEM)
-        obrigatorios = set(ROTULOS_FEATURE_APOSTA) if so_aposta else set(ROTULOS_FEATURE_APOSTA + ROTULOS_FEATURE_FORMA)
-    else:
-        so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
-        ordem = list(ROTULOS_APOSTA) if so_aposta else list(ROTULOS_APOSTA + ROTULOS_FORMA)
-        obrigatorios = set(ordem)
-
+    obrigatorios = obrigatorias_do_nivel(_sem_acento(nivel), estado)
     linhas = conteudo.splitlines()
     apontamentos: list[Apontamento] = []
-    ultima_linha = 0
-    for rotulo in ordem:
-        pos = _linha_rotulo(linhas, rotulo)
-        if pos is None:
-            if rotulo in obrigatorios:
-                apontamentos.append(Apontamento(
-                    nome_alvo, 1,
-                    f"FC1 secao obrigatoria '{rotulo}' ausente no corpo de {nivel}",
-                    cura, severidade=sev, id="FC1",
-                ))
-        elif pos < ultima_linha:
+    for rotulo in obrigatorios:
+        if _linha_rotulo(linhas, rotulo) is None:
             apontamentos.append(Apontamento(
-                nome_alvo, pos,
-                f"FC1 secao '{rotulo}' fora da ordem do molde de {nivel}",
+                nome_alvo, 1,
+                f"FC1 secao obrigatoria '{rotulo}' ausente no corpo de {nivel}",
                 cura, severidade=sev, id="FC1",
             ))
-        else:
-            ultima_linha = pos
     return apontamentos
 
 
@@ -1184,7 +1169,7 @@ def verificar_card_regua(
     else:
         carregado = _carregar(alvo, raiz)
         if isinstance(carregado, Apontamento):
-            return [carregado], CHAVE_ADR, REV_ADR, []
+            return [carregado], CHAVE_DISCOVERY, None, []
         conteudo, nome_alvo = carregado
 
     nivel = detectar_nivel(conteudo)
@@ -1194,7 +1179,7 @@ def verificar_card_regua(
         listas = (_conferir_tasks_no_lugar_da_lista(
             nome_alvo, conteudo, ler_cabecalho(conteudo).get("estado", ""))
             if nivel == "story" else [])
-        return titulo + _conferir_adr(nome_alvo, conteudo, nivel) + listas, CHAVE_ADR, REV_ADR, []
+        return titulo + listas, CHAVE_DISCOVERY, None, []
 
     if lista is None:
         from .lista import resolver_lista
