@@ -23,7 +23,6 @@ def traduzir_apontamentos(itens: Iterable[Any]) -> tuple[Apontamento, ...]:
 
 
 from .bateria import JulgadorBateria  # noqa: E402
-from .card_commit import JulgadorCardCommit, executar_card_commit  # noqa: E402
 from .gabarito import JulgadorGabarito, executar_gabarito  # noqa: E402
 from .ontologia import JulgadorOntologia, executar_ontologia  # noqa: E402
 from .producao import JulgadorProducao, executar_producao  # noqa: E402
@@ -43,7 +42,6 @@ from .visual import JulgadorVisual, executar_visual  # noqa: E402
 
 __all__ = [
     "JulgadorBateria",
-    "JulgadorCardCommit",
     "JulgadorGabarito",
     "JulgadorOntologia",
     "JulgadorProducao",
@@ -52,7 +50,6 @@ __all__ = [
     "JulgadorProducaoSeguranca",
     "JulgadorTeste",
     "JulgadorVisual",
-    "executar_card_commit",
     "executar_gabarito",
     "executar_ontologia",
     "executar_producao",

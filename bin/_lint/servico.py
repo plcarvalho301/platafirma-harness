@@ -55,6 +55,8 @@ from .alcance import cadeia_de_alcance, politica_dir_padrao, verificar_alcance
 from .arranque import verificar_arranque
 from .card import CHAVE_FORMA_DE_CARD as _CHAVE_FORMA_DE_CARD
 from .card import verificar_card_regua, verificar_forma_de_card
+from .card_commit import FonteSemResposta as _FonteSemRespostaCardCommit
+from .card_commit import verificar_card_contra_commit
 from .chapeu import verificar_chapeu
 from .codigo import verificar_codigo
 from .commit import TIMEOUT_RASTREADOR as _TIMEOUT_RASTREADOR
@@ -98,6 +100,7 @@ MAPA_REGUA_CLASSE: Mapping[str, str] = {
     "marcas-pt-br": "prosa",
     "antipadroes-de-discovery": "card",
     "forma-de-card": "card",
+    "estado-de-card-contra-commit": "card-commit",
     "antipadroes-de-organizacao-documental": "organizacao",
     "checklist-antipadroes-organizacao-documental": "organizacao",
     "antipadroes-do-acervo": "acervo",
@@ -498,6 +501,25 @@ def _adaptar_card(
         )
     rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
     return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev_final}")
+
+
+def _adaptar_card_commit(
+    regua: _ReguaResolvida,
+    alvo: AlvoLint,
+    _raiz: Path,
+    ctx: _ContextoRodada,
+) -> _ResultadoDetector:
+    rev = (regua.lista.get("rev") if regua.lista else None) or 1
+    numero = (alvo.card or alvo.chave.split(":", 1)[-1]).lstrip("#").strip()
+    git = _LeitorGitReal(Path(__file__).resolve().parents[2], fim=ctx.fim)
+    rastreador = _LeitorRastreadorReal(fim=ctx.fim)
+    try:
+        apontamentos = verificar_card_contra_commit(
+            numero, rodar_git=git._rodar, estado_do_card=rastreador.estado, nome_alvo=alvo.chave)
+    except (FonteIndisponivel, _FonteSemRespostaCardCommit):
+        return _ResultadoDetector(apontamentos=[], versao_regua=f"rev{rev}",
+                                  nao_julgados=("CC1",), inconclusivo=True)
+    return _ResultadoDetector(apontamentos=apontamentos, versao_regua=f"rev{rev}")
 
 
 def _adaptar_organizacao(
@@ -1649,6 +1671,7 @@ REGISTRO_ADAPTADORES: Mapping[
     "codigo": _adaptar_codigo,
     "prosa": _adaptar_prosa,
     "card": _adaptar_card,
+    "card-commit": _adaptar_card_commit,
     "organizacao": _adaptar_organizacao,
     "acervo": _adaptar_acervo,
     "esteira": _adaptar_esteira,
