@@ -1581,15 +1581,16 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
             if dig:
                 digests_release.append(dig)
 
+    releases = ctx.retrato_host.get("releases") or {}
+    ficha_st = ctx.fichas_stack.get(f"stack:{slug_stack}")
+    fam = _primeiro_str(ficha_st.dados, "familia-de-release") if ficha_st else slug_stack
+    rel_serv = (
+        releases.get(fam) or releases.get(slug_stack) or releases.get(f"platafirma-{slug_stack}")
+    )
+    sha_serv = str((rel_serv or {}).get("sha") or "").strip().lower()
+
     itens: list[VereditoItem] = []
     if sha_pedido:
-        releases = ctx.retrato_host.get("releases") or {}
-        ficha_st = ctx.fichas_stack.get(f"stack:{slug_stack}")
-        fam = _primeiro_str(ficha_st.dados, "familia-de-release") if ficha_st else slug_stack
-        rel_serv = (
-            releases.get(fam) or releases.get(slug_stack) or releases.get(f"platafirma-{slug_stack}")
-        )
-        sha_serv = str((rel_serv or {}).get("sha") or "").strip().lower()
         sha_ped_low = sha_pedido.strip().lower()
         if sha_serv and not (sha_serv.startswith(sha_ped_low) or sha_ped_low.startswith(sha_serv)):
             ap = (
@@ -1600,6 +1601,38 @@ def _verificar_release(chave_alvo: str, ctx: ContextoProducao) -> list[VereditoI
             )
             serv = dict(rel_serv) if isinstance(rel_serv, Mapping) else {"sha": sha_serv}
             itens.append(item_veredito(chave_alvo, "nao", ctx.regua.servico, apontamento=ap, servido=serv))
+        elif not sha_serv and isinstance(rel_serv, Mapping):
+            ap = (
+                "PR4",
+                f"release:{fam}",
+                f"release '{fam}' sem sha servido no host (esperado {sha_ped_low[:12]})",
+                f"promova a release esperada com `ops promover arvore-da-release {chave_alvo}`",
+            )
+            itens.append(item_veredito(chave_alvo, "nao", ctx.regua.servico, apontamento=ap, servido=dict(rel_serv)))
+
+    if ficha_st is None and rel_serv is not None:
+        stacks_da_familia = [
+            ch.removeprefix("stack:")
+            for ch, f_st in sorted(ctx.fichas_stack.items())
+            if _primeiro_str(f_st.dados, "familia-de-release") == fam
+        ]
+        if stacks_da_familia:
+            for st_slug in stacks_da_familia:
+                itens.extend(
+                    _verificar_stack(
+                        st_slug,
+                        ctx,
+                        digests_release=tuple(digests_release),
+                        profundidade=1,
+                        visitados={chave_alvo},
+                        itens_acumulados=itens,
+                    )
+                )
+            return itens
+        if not itens:
+            serv = dict(rel_serv) if isinstance(rel_serv, Mapping) else {"sha": sha_serv}
+            itens.append(item_veredito(chave_alvo, "sim", ctx.regua.servico, servido=serv))
+        return itens
 
     itens_stack = _verificar_stack(
         slug_stack,

@@ -17,6 +17,7 @@ import sys
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +79,19 @@ _SQL_INSERT_MIGRACAO = (
 _SQL_COPY_MIGRACOES = (
     "COPY public.schema_migrations (nome_arquivo, sha256, executor, origem) "
     "FROM STDIN WITH (FORMAT csv);\n"
+)
+
+_SQL_CONTAR_TABELAS_USUARIO = (
+    "SELECT count(*) FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') "
+    "AND n.nspname NOT LIKE 'pg_toast%' "
+    "AND n.nspname NOT LIKE 'pg_temp_%' "
+    "AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+    "AND NOT EXISTS ("
+    "SELECT 1 FROM pg_depend d "
+    "WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'"
+    ");\n"
 )
 
 
@@ -1387,6 +1401,280 @@ def executar_estado(
     }
 
 
+def _resolver_raiz_bancada(env: Mapping[str, str]) -> Path:
+    bruto = (env.get("PLATAFIRMA_BANCADA") or "").strip()
+    if not bruto:
+        arq_cfg = Path(
+            (env.get("PLATAFIRMA_ARQUIVO_BANCADA") or "").strip()
+            or str(Path.home() / ".config" / "platafirma" / "bancada")
+        )
+        try:
+            linhas = arq_cfg.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            linhas = []
+        bruto = linhas[0].strip() if linhas else ""
+    if not bruto:
+        raise ErroMigracao(
+            DetalheErro(
+                saida=3,
+                codigo="dependencia-sem-resposta",
+                recebido="PLATAFIRMA_BANCADA",
+                regra="Raiz da bancada não declarada em PLATAFIRMA_BANCADA nem em ~/.config/platafirma/bancada.",
+                cura="Declare PLATAFIRMA_BANCADA ou grave o caminho em ~/.config/platafirma/bancada.",
+                fatos={"dependencia": "PLATAFIRMA_BANCADA"},
+            )
+        )
+    return Path(bruto).expanduser()
+
+
+def _resolver_pasta_bancada(
+    env: Mapping[str, str],
+    familia: str,
+    card: str,
+    pasta_rel: str,
+) -> tuple[Path, Path]:
+    card_limpo = card.strip().lstrip("#")
+    _validar_segmento_simples(familia, "familia")
+    _validar_segmento_simples(card_limpo, "bancada")
+    if not pasta_rel or pasta_rel.startswith("/") or ".." in Path(pasta_rel).parts:
+        raise ErroMigracao(
+            DetalheErro(
+                saida=1,
+                codigo="arquivo-inexistente",
+                recebido=pasta_rel,
+                regra=f"Pasta relativa inválida: '{pasta_rel}'.",
+                cura="Declare um caminho relativo válido em registro/migracoes.json.",
+                fatos={"caminho": pasta_rel},
+            )
+        )
+    arvore = _resolver_raiz_bancada(env) / "wt" / familia / card_limpo
+    if not arvore.is_dir():
+        raise ErroMigracao(
+            DetalheErro(
+                saida=1,
+                codigo="arquivo-inexistente",
+                recebido=str(arvore),
+                regra=f"Bancada do card '{card_limpo}' não encontrada em {arvore}.",
+                cura=f"Abra a bancada com dev abrir bancada {familia} {card_limpo} antes de ensaiar.",
+                proximo=f"dev abrir bancada {familia} {card_limpo}",
+                fatos={"caminho": str(arvore), "bancada": card_limpo},
+            )
+        )
+    arvore_real = Path(os.path.realpath(arvore))
+    pasta_bruta = arvore / pasta_rel
+    pasta_real = Path(os.path.realpath(pasta_bruta))
+    try:
+        pasta_real.relative_to(arvore_real)
+    except ValueError as exc:
+        raise ErroMigracao(
+            DetalheErro(
+                saida=1,
+                codigo="arquivo-inexistente",
+                recebido=pasta_rel,
+                regra=f"Pasta de migrações '{pasta_rel}' escapa da bancada {arvore_real}.",
+                cura="Mantenha a pasta de migrações dentro da bancada sem symlink externo.",
+                fatos={"caminho": pasta_rel},
+            )
+        ) from exc
+    if not pasta_real.is_dir():
+        raise ErroMigracao(
+            DetalheErro(
+                saida=1,
+                codigo="arquivo-inexistente",
+                recebido=str(pasta_bruta),
+                regra=f"Pasta de migrações inexistente na bancada: {pasta_bruta}.",
+                cura="Verifique a pasta declarada para o banco na bancada do card.",
+                fatos={"caminho": pasta_rel},
+            )
+        )
+    return arvore_real, pasta_real
+
+
+def _rodar_pg_dump(exec_prod: ExecutorPsql, args_extra: Sequence[str], rotulo: str) -> bytes:
+    alvo = exec_prod.alvo
+    cmd = [
+        exec_prod.docker_bin,
+        "exec",
+        alvo.conteiner,
+        "pg_dump",
+        "-U",
+        alvo.dono,
+        "-d",
+        alvo.base,
+        "--no-owner",
+        "--no-privileges",
+        *args_extra,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, timeout=_TIMEOUT_PSQL_S, check=False)
+    if proc.returncode != 0:
+        _falhar_psql(
+            alvo.slug,
+            rotulo,
+            proc,
+            prefixo_regra=f"pg_dump ({rotulo}) falhou em '{alvo.slug}'",
+            cura="Confira a saúde do banco e do contêiner antes de repetir o ensaio.",
+        )
+    return proc.stdout
+
+
+def _preparar_base_rascunho(exec_prod: ExecutorPsql, nome_base: str) -> AlvoBanco:
+    alvo = exec_prod.alvo
+    alvo_rasc = AlvoBanco(slug=f"{alvo.slug}@{nome_base}", conteiner=alvo.conteiner, dono=alvo.dono, base=nome_base)
+    proc_cr = subprocess.run(
+        [exec_prod.docker_bin, "exec", alvo.conteiner, "createdb", "-U", alvo.dono, nome_base],
+        capture_output=True,
+        timeout=_TIMEOUT_PSQL_S,
+        check=False,
+    )
+    if proc_cr.returncode != 0:
+        _falhar_psql(
+            alvo.slug,
+            nome_base,
+            proc_cr,
+            prefixo_regra=f"Falha ao criar base de rascunho '{nome_base}' em '{alvo.conteiner}'",
+            cura="Verifique se o papel dono tem permissão CREATEDB no contêiner.",
+        )
+    exec_rasc = ExecutorPsql(docker_bin=exec_prod.docker_bin, alvo=alvo_rasc)
+    schema_sql = _rodar_pg_dump(exec_prod, ("--schema-only",), "schema-only")
+    proc_rest = _rodar_psql(exec_rasc, schema_sql, transacao_unica=False)
+    if proc_rest.returncode != 0:
+        _remover_base_rascunho(exec_prod, nome_base)
+        _falhar_psql(
+            alvo.slug,
+            nome_base,
+            proc_rest,
+            prefixo_regra=f"Falha ao restaurar schema na base de rascunho '{nome_base}'",
+            cura="Confira o schema atual do banco de origem antes de repetir o ensaio.",
+        )
+    if _tabela_migracoes_existe(exec_prod):
+        mig_sql = _rodar_pg_dump(exec_prod, ("--data-only", "--table=public.schema_migrations"), "schema_migrations")
+        if mig_sql.strip():
+            proc_mig = _rodar_psql(exec_rasc, mig_sql, transacao_unica=True)
+            if proc_mig.returncode != 0:
+                _remover_base_rascunho(exec_prod, nome_base)
+                _falhar_psql(
+                    alvo.slug,
+                    "public.schema_migrations",
+                    proc_mig,
+                    prefixo_regra=f"Falha ao copiar public.schema_migrations para '{nome_base}'",
+                    cura="Confira public.schema_migrations no banco de origem.",
+                )
+    return alvo_rasc
+
+
+def _remover_base_rascunho(exec_prod: ExecutorPsql, nome_base: str) -> None:
+    if not nome_base.startswith("rascunho_") or not _RE_IDENT_PG_SEGURO.match(nome_base):
+        return
+    alvo = exec_prod.alvo
+    exec_admin = ExecutorPsql(
+        docker_bin=exec_prod.docker_bin,
+        alvo=AlvoBanco(slug=alvo.slug, conteiner=alvo.conteiner, dono=alvo.dono, base="postgres"),
+    )
+    sql_drop = f'DROP DATABASE IF EXISTS "{nome_base}" WITH (FORCE);\n'
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        _rodar_psql(exec_admin, sql_drop.encode("utf-8"), transacao_unica=False)
+
+
+def _contar_tabelas_usuario(executor: ExecutorPsql) -> int:
+    saida = _rodar_psql_interno(
+        executor,
+        _SQL_CONTAR_TABELAS_USUARIO,
+        transacao_unica=False,
+        tuples_only=True,
+        alvo_erro="pg_class",
+    )
+    bruto = saida.strip()
+    return int(bruto) if bruto.isdigit() else 0
+
+
+def executar_ensaiar(
+    banco: str,
+    *,
+    card: str,
+    base_rascunho: str,
+    manter: bool,
+    env: Mapping[str, str],
+) -> dict[str, Any]:
+    """Ensaia migrações pendentes da bancada de um card numa base de rascunho."""
+    alvo_prod, mapa = _resolver_banco(banco, env)
+    arvore_real, pasta_real = _resolver_pasta_bancada(env, mapa.familia, card, mapa.pasta)
+    arquivos = _carregar_arquivos_pasta(arvore_real, pasta_real, banco)
+    sujeito = _exigir_sujeito(env, "ops migrar ensaiar")
+    exec_prod = _garantir_executor_psql(alvo_prod)
+
+    criou_base = False
+    if base_rascunho:
+        if not base_rascunho.startswith("rascunho_") or not _RE_IDENT_PG_SEGURO.match(base_rascunho):
+            raise ErroMigracao(
+                DetalheErro(
+                    saida=2,
+                    codigo="uso-invalido",
+                    recebido=base_rascunho,
+                    regra="A base de rascunho em --base precisa começar com 'rascunho_' e conter apenas [a-z0-9_].",
+                    cura="Use uma base criada por ops migrar cortar ... --rascunho ou omita --base para criar uma temporária.",
+                    fatos={"banco": banco, "base": base_rascunho},
+                )
+            )
+        alvo_rasc = AlvoBanco(
+            slug=f"{banco}@{base_rascunho}",
+            conteiner=alvo_prod.conteiner,
+            dono=alvo_prod.dono,
+            base=base_rascunho,
+        )
+    else:
+        ts = datetime.now(UTC).strftime("%Y%m%dt%H%M%S")
+        card_safe = re.sub(r"[^a-z0-9_]", "_", card.strip().lstrip("#").lower())[:20] or "card"
+        nome_base = f"rascunho_{banco}_{card_safe}_{ts}"[:63]
+        alvo_rasc = _preparar_base_rascunho(exec_prod, nome_base)
+        criou_base = True
+
+    exec_rasc = ExecutorPsql(docker_bin=exec_prod.docker_bin, alvo=alvo_rasc)
+    ctx_rasc = ContextoPasta(
+        alvo=alvo_rasc,
+        mapa=mapa,
+        familia=mapa.familia,
+        sha=f"bancada:{card.strip().lstrip('#')}",
+        arquivos=arquivos,
+    )
+    try:
+        registrados = _preparar_escrita_sob_trava(exec_rasc, ctx_rasc, permitir_todos_legados=False)
+        pendentes = [arq for arq in ctx_rasc.arquivos if arq.nome not in registrados]
+        _validar_transacoes_internas(banco, pendentes)
+
+        aplicados: list[dict[str, str]] = []
+        for arq in pendentes:
+            if arq.fora_de_transacao:
+                _aplicar_fora_de_transacao(exec_rasc, arq, sujeito)
+                modo = "fora-de-transacao"
+            else:
+                _aplicar_transacional(exec_rasc, arq, sujeito)
+                modo = "transacional"
+            aplicados.append({"nome_arquivo": arq.nome, "sha256": arq.sha256, "modo": modo})
+
+        registrados_final = len(_ler_registradas(exec_rasc))
+        tabelas_schema = _contar_tabelas_usuario(exec_rasc)
+    finally:
+        if criou_base and not manter:
+            _remover_base_rascunho(exec_prod, alvo_rasc.base)
+
+    return {
+        "ato": "ensaiar",
+        "banco": banco,
+        "base_rascunho": alvo_rasc.base,
+        "base_mantida": bool(manter or not criou_base),
+        "familia": mapa.familia,
+        "bancada": card.strip().lstrip("#"),
+        "pasta": mapa.pasta,
+        "sujeito": sujeito,
+        "aplicados": aplicados,
+        "total_aplicados": len(aplicados),
+        "ja_registrados": len(ctx_rasc.arquivos) - len(pendentes),
+        "total_pasta": len(ctx_rasc.arquivos),
+        "total_registrados_final": registrados_final,
+        "tabelas_schema": tabelas_schema,
+    }
+
+
 def _imprimir_resultado_texto(resultado: Mapping[str, Any], verbo: str) -> None:
     ato = resultado["ato"]
     banco = resultado["banco"]
@@ -1407,6 +1695,17 @@ def _imprimir_resultado_texto(resultado: Mapping[str, Any], verbo: str) -> None:
             omitidos = aviso["total_arquivos"] - len(aviso["arquivos"])
             if omitidos > 0:
                 sys.stdout.write(f"    (+{omitidos} arquivo(s) omitido(s))\n")
+    elif ato == "ensaiar":
+        for item in resultado["aplicados"]:
+            sys.stdout.write(f"  ensaiado: {item['nome_arquivo']} ({item['modo']})\n")
+        destino = resultado["base_rascunho"] + (" (mantida)" if resultado["base_mantida"] else " (removida)")
+        sys.stdout.write(
+            f"{verbo}: ensaio {banco} ({resultado['familia']}@bancada:{resultado['bancada']}:{resultado['pasta']}) "
+            f"em {destino} · aplicados={resultado['total_aplicados']} · "
+            f"ja_registrados={resultado['ja_registrados']} · pasta={resultado['total_pasta']} · "
+            f"registrados_final={resultado['total_registrados_final']} · "
+            f"tabelas={resultado['tabelas_schema']}\n"
+        )
     elif ato == "marcar-base":
         sys.stdout.write(
             f"{verbo}: {banco}: {resultado['total_gravados']} arquivo(s) gravado(s) como linha-de-base "
@@ -1467,6 +1766,13 @@ def _construir_parser() -> argparse.ArgumentParser:
     p_base.add_argument("--familia", default="")
     p_base.add_argument("--sha", default="")
     p_base.add_argument("--json", action="store_true")
+
+    p_ens = sub.add_parser("ensaiar")
+    p_ens.add_argument("banco")
+    p_ens.add_argument("--bancada", required=True)
+    p_ens.add_argument("--base", default="")
+    p_ens.add_argument("--manter", action="store_true")
+    p_ens.add_argument("--json", action="store_true")
     return parser
 
 
@@ -1475,8 +1781,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     env = os.environ
     parser = _construir_parser()
     ns = parser.parse_args(list(argv) if argv is not None else None)
-    familia = (ns.familia or env.get("PF_MIGRAR_FAMILIA") or "").strip()
-    sha = (ns.sha or env.get("PF_MIGRAR_SHA") or "").strip()
+    familia = (getattr(ns, "familia", "") or env.get("PF_MIGRAR_FAMILIA") or "").strip()
+    sha = (getattr(ns, "sha", "") or env.get("PF_MIGRAR_SHA") or "").strip()
     verbo_nome = (env.get("PF_VERBO_NOME") or "ops migrar").strip()
 
     try:
@@ -1484,6 +1790,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             resultado = executar_aplicar(ns.banco, familia=familia, sha=sha, env=env)
         elif ns.subcomando == "marcar-base":
             resultado = executar_marcar_base(ns.banco, ns.corte, familia=familia, sha=sha, env=env)
+        elif ns.subcomando == "ensaiar":
+            resultado = executar_ensaiar(
+                ns.banco,
+                card=ns.bancada,
+                base_rascunho=ns.base,
+                manter=bool(ns.manter),
+                env=env,
+            )
         else:
             resultado = executar_estado(ns.banco, familia=familia, sha=sha, env=env)
     except ErroMigracao as exc:

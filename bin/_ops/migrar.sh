@@ -60,7 +60,7 @@ ops_ato_migrar() {
     fi
     if [ $# -ge 1 ]; then
       case "$1" in
-        aplicar|marcar-base|estado|subir-major) sub="$1"; shift ;;
+        aplicar|marcar-base|estado|ensaiar|subir-major) sub="$1"; shift ;;
       esac
     fi
     _ops_migrar_extrair_release "$@"
@@ -80,7 +80,7 @@ ops_ato_migrar() {
 
   if [ $# -ge 1 ]; then
     case "$1" in
-      aplicar|marcar-base|estado|subir-major)
+      aplicar|marcar-base|estado|ensaiar|subir-major)
         local sub="$1"; shift
         _ops_migrar_extrair_release "$@"
         exec "${BASH:-/bin/bash}" "$impl" "$sub" "${_MIGRAR_REST[@]}"

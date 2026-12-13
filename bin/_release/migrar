@@ -62,6 +62,8 @@ uso:
                              grava linha-de-base até <ate_arquivo> sem executar SQL
   $VERBO banco:<slug> estado [release:<stack>[:<sha>]] [--json]
                              mostra arquivos registrados, pendentes e divergentes
+  $VERBO banco:<slug> ensaiar --bancada <card> [--base <rascunho>] [--manter] [--json]
+                             ensaia migrações da bancada de um card numa base de rascunho
   $VERBO banco:<slug> subir-major ensaio --imagem <tag> [--teto-min <n>] [--json]
                              ensaia virada de versão maior em contêiner temporário
   $VERBO banco:<slug> subir-major preparar-volume --imagem <tag> --volume <nome> [--pausar <c1,c2>] [--json]
@@ -221,6 +223,15 @@ case "$ato" in
       "ops migrar bancos"
     shift
     rodar_migrador estado "$banco" "$@"
+    ;;
+  ensaiar)
+    banco="${1:-}"
+    [ -n "$banco" ] || recusar 2 "uso-invalido" "$VERBO ensaiar" "" \
+      "falta o banco em ensaiar" \
+      "informe o slug do banco: ops migrar banco:<slug> ensaiar --bancada <card>" \
+      "ops migrar bancos"
+    shift
+    rodar_migrador ensaiar "$banco" "$@"
     ;;
   marcar-base)
     extrair_release_em_args "$@"
@@ -384,7 +395,7 @@ case "$ato" in
     ;;
   *)
     printf '%s: erro: ato desconhecido: %s\n' "$VERBO" "$ato" >&2
-    printf 'atos: aplicar, marcar-base, estado, bancos, senha, cortar, subir-major\n' >&2
+    printf 'atos: aplicar, marcar-base, estado, ensaiar, bancos, senha, cortar, subir-major\n' >&2
     uso_texto
     exit 2
     ;;
