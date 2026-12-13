@@ -47,6 +47,8 @@ _FC_PADRAO: dict[str, tuple[str, str]] = {
     "FC3": ("aviso", "Mantenha o item no inventário e retire a repetição do corpo"),
     "FC4": ("bloqueante", "Encurte a primeira linha e abra com o tipo declarado"),
     "FC5": ("bloqueante", "Acrescente a linha obrigatória exigida pelo tipo"),
+    "FC8": ("bloqueante", "Preencha no inventário o campo que falta no item apontado"),
+    "FC9": ("bloqueante", "Grave a classe ou o documento na Olaria, ou declare o ato de saída no item"),
 }
 
 # As seções obrigatórias de cada nível moram na classe do nível, na Olaria: as restrições de
@@ -1102,6 +1104,101 @@ def _fc4_fc5_comentarios(
     return apontamentos
 
 
+_ESTADOS_ANTES_DA_FORMALIZACAO = frozenset({"captada", "em lapidacao"})
+_ESTADOS_DE_ENTREGA = frozenset({"em homologacao"})
+
+
+def _estado_espacado(estado: str) -> str:
+    return _norm_estado(estado).replace("-", " ").replace("_", " ")
+
+
+def _existe_na_olaria(chave: str) -> bool:
+    """`busca ler <chave>` sai 0 (existe) ou 1 (não existe); outra saída é indeterminável."""
+    try:
+        proc = subprocess.run([_busca_bin(), "ler", chave], capture_output=True, text=True,
+                              timeout=TIMEOUT_BUSCA, check=False)
+    except (subprocess.SubprocessError, OSError) as e:
+        raise ValueError(RC_INDETERMINAVEL, f"busca ler {chave} nao respondeu ({type(e).__name__})") from None
+    if proc.returncode in (0, 1):
+        return proc.returncode == 0
+    raise ValueError(RC_INDETERMINAVEL, f"busca ler {chave} saiu {proc.returncode}")
+
+
+def _inventario_da_feature(numero: str) -> dict[str, list[dict]]:
+    """Os itens do inventário pela API do rastreador (`GET /itens/<n>/inventario`)."""
+    from .esteira import FonteIndisponivel  # noqa: PLC0415
+    from .servico import _LeitorRastreadorReal  # noqa: PLC0415
+    try:
+        dados = _LeitorRastreadorReal()._get_json(f"/itens/{numero}/inventario")
+    except FonteIndisponivel as e:
+        raise ValueError(RC_INDETERMINAVEL, f"inventario da feature #{numero} ilegivel: {e}") from None
+    itens = (dados or {}).get("itens")
+    if not isinstance(itens, dict):
+        return {}
+    return {k: [r for r in v if isinstance(r, dict)] for k, v in itens.items() if isinstance(v, list)}
+
+
+def _fc8_fc9_inventario(
+    nome_alvo: str, nivel: str, estado: str, itens_por_id: dict[str, dict],
+) -> list[Apontamento]:
+    """FC8: inventário fechado na saída da lapidação. FC9: inventário entregável contra as
+    classes vivas da Olaria; o produto documental de ato `sai` dispensa a existência do `sobre`,
+    porque a feature que retira a classe a apaga da Olaria antes de entregar."""
+    numero = re.sub(r"^(?:card:)?#?", "", nome_alvo.strip())
+    est = _estado_espacado(estado)
+    if nivel != "feature" or not numero.isdigit() or est in _ESTADOS_ANTES_DA_FORMALIZACAO:
+        return []
+    sev8, cura8 = _meta_fc(itens_por_id, "FC8")
+    sev9, cura9 = _meta_fc(itens_por_id, "FC9")
+    if est not in _ESTADOS_DE_ENTREGA:
+        sev9 = "aviso"
+    inv = _inventario_da_feature(numero)
+    pecas, regras, docs = inv.get("pecas", []), inv.get("regras", []), inv.get("documentos", [])
+    achados: list[Apontamento] = []
+
+    def fc8(item: str, falta: str) -> None:
+        achados.append(Apontamento(nome_alvo, 1, f"FC8 inventario aberto: {item} sem {falta}",
+                                   cura8, severidade=sev8, id="FC8"))
+
+    def fc9(item: str, motivo: str) -> None:
+        achados.append(Apontamento(nome_alvo, 1, f"FC9 inventario nao entregavel: {item} {motivo}",
+                                   cura9, severidade=sev9, id="FC9"))
+
+    if not pecas:
+        fc8("o inventario", "peca nenhuma")
+    numeros_pecas = {str(p.get("numero")) for p in pecas}
+    for p in pecas:
+        ref = str(p.get("chave") or f"p{p.get('numero')}")
+        for campo in ("descricao", "classe_declarada"):
+            if not str(p.get(campo) or "").strip():
+                fc8(f"peca {ref}", campo)
+    for r in regras:
+        ref = str(r.get("chave") or f"r{r.get('numero')}")
+        for campo in ("frase", "porque", "casos"):
+            if not r.get(campo):
+                fc8(f"regra {ref}", campo)
+        if not r.get("feature_inteira") and str(r.get("peca_numero")) not in numeros_pecas:
+            fc8(f"regra {ref}", "peca que ela rege nem feature inteira")
+        if not r.get("validada"):
+            fc9(f"regra {ref}", "sem validacao do dono")
+    for d in docs:
+        ref = str(d.get("chave") or f"d{d.get('numero')}")
+        for campo in ("descricao", "classe_declarada", "ato_documental", "sobre"):
+            if not str(d.get(campo) or "").strip():
+                fc8(f"produto documental {ref}", campo)
+    for item, tipo in [(p, "peca") for p in pecas] + [(d, "produto documental") for d in docs]:
+        ref = str(item.get("chave") or item.get("numero"))
+        classe = str(item.get("classe_declarada") or "").strip()
+        if classe and not _existe_na_olaria(f"shape:{classe}"):
+            fc9(f"{tipo} {ref}", f"declara a classe {classe}, ausente na Olaria")
+    for d in docs:
+        sobre = str(d.get("sobre") or "").strip()
+        if sobre and str(d.get("ato_documental") or "") != "sai" and not _existe_na_olaria(sobre):
+            fc9(f"produto documental {d.get('chave') or d.get('numero')}",
+                f"aponta {sobre}, que nao resolve na Olaria")
+    return achados
+
+
 def verificar_forma_de_card(
     alvo: str = "-",
     texto: str | None = None,
@@ -1141,6 +1238,7 @@ def verificar_forma_de_card(
     apontamentos += _fc2_metadados(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc4_fc5_comentarios(nome_alvo, ler_comentarios(comentarios or ""), itens_por_id)
+    apontamentos += _fc8_fc9_inventario(nome_alvo, nivel, estado, itens_por_id)
     return apontamentos, CHAVE_FORMA_DE_CARD, (lista.get("rev") or 1), []
 
 
