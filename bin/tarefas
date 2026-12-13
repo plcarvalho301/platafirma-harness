@@ -1465,14 +1465,14 @@ criar() {
   # stories com filha task — o default `task` fazia da task uma "story sem nome". Desde o #4223
   # a task é o passo da story e só nasce com `--nivel task --pai <story>`; débito técnico
   # é `tarefas dt admitir`, que não passa por aqui.
-  local desc="" nivel="story" cadeira="$QUEM" pai="" classe="planejado"
+  local desc="" nivel="story" cadeira="" tem_cadeira=0 pai="" classe="planejado"
   local originacao="" executor="" complexidade="" registro="" estado_opt="" missao=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --desc)         desc="$2"; shift 2 ;;
       --desc-stdin)   desc="$(cat)"; shift ;;
       --nivel)        nivel="$2"; shift 2 ;;
-      --cadeira)      cadeira="$2"; shift 2 ;;
+      --cadeira)      cadeira="$2"; tem_cadeira=1; shift 2 ;;
       # Originação e executor: sem eles a API herda — a originação do pai, ou
       # negocio; o executor igual à cadeira. Valor fora do registro a API recusa (422).
       --originacao)   originacao="${2:?--originacao pede negocio, tecnico ou incidente}"; shift 2 ;;
@@ -1512,6 +1512,12 @@ criar() {
     ideia|4)         n=4 ;;
     *) echo "nível desconhecido: $nivel (épico, feature, story, task, ideia)" >&2; exit 2 ;;
   esac
+  if [ "$tem_cadeira" -eq 0 ]; then
+    if [ "$n" = 3 ] && [ -n "$pai" ]; then
+      cadeira=$(busca GET "/itens/$pai" 2>/dev/null | jq -r '.cadeira // ""' 2>/dev/null || true)
+    fi
+    [ -n "$cadeira" ] || cadeira="$CADEIRA_HDR"
+  fi
   if [ -n "$missao" ]; then
     local nivel_m
     case "$n" in 0) nivel_m=epico ;; 1) nivel_m=feature ;; 2) nivel_m=story ;; 3) nivel_m=task ;; *) nivel_m=ideia ;; esac
@@ -3523,7 +3529,7 @@ dt_matar() {
           ajuda_recusar_uso tarefas dt \
             --codigo "valor-ausente" \
             --onde "tarefas dt matar $flag_atual" \
-            --recebido "$flag_atual" \
+            --recebido="$flag_atual" \
             --regra "verbo:tarefas §dt matar ($flag_atual exige valor)" \
             --cura "Informe o valor após $flag_atual" \
             --proximo "tarefas dt matar --help"
@@ -3542,7 +3548,7 @@ dt_matar() {
         ajuda_recusar_uso tarefas dt \
           --codigo "flag-desconhecida" \
           --onde "tarefas dt matar" \
-          --recebido "$1" \
+          --recebido="$1" \
           --regra "verbo:tarefas §dt matar (opções aceitas: --como, --commit, --fornada, --motivo, --card)" \
           --cura "Use apenas opções aceitas por tarefas dt matar: --como, --commit, --fornada, --motivo, --card" \
           --proximo "tarefas dt matar --help" ;;
@@ -3552,7 +3558,7 @@ dt_matar() {
       ajuda_recusar_uso tarefas dt \
         --codigo "argumento-invalido" \
         --onde "tarefas dt matar" \
-        --recebido "${n:-(ausente)}" \
+        --recebido="${n:-(ausente)}" \
         --regra "verbo:tarefas §dt matar (o primeiro argumento precisa ser referência válida do débito técnico)" \
         --cura "Informe referência válida do débito técnico antes das opções (ex.: 1712, 0412, dt-1712, dt-26.1712, 2026.1675.dt ou 4656)" \
         --proximo "tarefas dt matar --help"
@@ -3562,7 +3568,7 @@ dt_matar() {
       ajuda_recusar_uso tarefas dt \
         --codigo "opcoes-conflitantes" \
         --onde "tarefas dt matar" \
-        --recebido "--porta $porta --como $como" \
+        --recebido="--porta $porta --como $como" \
         --regra "verbo:tarefas §dt matar (--porta é a forma deprecada e não vai junto com --como)" \
         --cura "Remova --porta e use apenas --como resolvida|cancelada|englobada" \
         --proximo "tarefas dt matar --help"
@@ -3580,7 +3586,7 @@ dt_matar() {
         ajuda_recusar_uso tarefas dt \
           --codigo "valor-invalido" \
           --onde "tarefas dt matar --porta" \
-          --recebido "$porta" \
+          --recebido="$porta" \
           --regra "verbo:tarefas §dt matar (--porta aceita card, obsoleto, decisao ou englobado; forma deprecada)" \
           --cura "Use a forma vigente --como resolvida|cancelada|englobada" \
           --proximo "tarefas dt matar --help" ;;
@@ -3596,7 +3602,7 @@ dt_matar() {
         ajuda_recusar_uso tarefas dt \
           --codigo "ancoras-conflitantes" \
           --onde "tarefas dt matar" \
-          --recebido "--commit $commit --fornada $fornada" \
+          --recebido="--commit $commit --fornada $fornada" \
           --regra "verbo:tarefas §dt matar (R12: resolvida aceita --commit <sha> ou --fornada <uuid7>, não ambos)" \
           --cura "Informe apenas --commit <sha> ou --fornada <uuid7>, não ambos" \
           --proximo "tarefas dt matar --help"
@@ -3608,7 +3614,7 @@ dt_matar() {
           ajuda_recusar_uso tarefas dt \
             --codigo "fornada-invalida" \
             --onde "tarefas dt matar --fornada" \
-            --recebido "$fornada" \
+            --recebido="$fornada" \
             --regra "verbo:tarefas §dt matar (R12: --fornada exige UUIDv7 da fornada da Olaria; SHA de commit git vai em --commit)" \
             --cura "O valor recebido é um SHA de commit git; passe-o em --commit <sha>" \
             --proximo "tarefas dt matar $n --como resolvida --commit $fornada"
@@ -3616,7 +3622,7 @@ dt_matar() {
           ajuda_recusar_uso tarefas dt \
             --codigo "fornada-invalida" \
             --onde "tarefas dt matar --fornada" \
-            --recebido "$fornada" \
+            --recebido="$fornada" \
             --regra "verbo:tarefas §dt matar (R12: --fornada exige UUIDv7 da fornada da Olaria em minúsculas)" \
             --cura "Informe um UUIDv7 válido de fornada da Olaria em --fornada <uuid7>" \
             --proximo "tarefas dt matar --help"
@@ -3628,7 +3634,7 @@ dt_matar() {
           ajuda_recusar_uso tarefas dt \
             --codigo "commit-invalido" \
             --onde "tarefas dt matar --commit" \
-            --recebido "$commit" \
+            --recebido="$commit" \
             --regra "verbo:tarefas §dt matar (R12: --commit exige SHA git de 7 a 40 hexadecimais; fornada da Olaria vai em --fornada)" \
             --cura "O valor recebido é um UUIDv7 de fornada da Olaria; passe-o em --fornada <uuid7>" \
             --proximo "tarefas dt matar $n --como resolvida --fornada $commit"
@@ -3636,7 +3642,7 @@ dt_matar() {
           ajuda_recusar_uso tarefas dt \
             --codigo "commit-invalido" \
             --onde "tarefas dt matar --commit" \
-            --recebido "$commit" \
+            --recebido="$commit" \
             --regra "verbo:tarefas §dt matar (R12: --commit exige SHA git de 7 a 40 hexadecimais em minúsculas)" \
             --cura "Informe um SHA de commit git válido (7 a 40 hexadecimais) em --commit <sha> ou uma fornada em --fornada <uuid7>" \
             --proximo "tarefas dt matar --help"
@@ -3645,7 +3651,7 @@ dt_matar() {
         ajuda_recusar_uso tarefas dt \
           --codigo "ancora-ausente" \
           --onde "tarefas dt matar" \
-          --recebido "--como resolvida" \
+          --recebido="--como resolvida" \
           --regra "verbo:tarefas §dt matar (R12: resolvida exige --commit <sha> ou --fornada <uuid7>)" \
           --cura "Informe --commit <sha> (commit git) ou --fornada <uuid7> (fornada da Olaria)" \
           --proximo "tarefas dt matar --help"
@@ -3654,7 +3660,7 @@ dt_matar() {
       [ -n "$motivo" ] || ajuda_recusar_uso tarefas dt \
         --codigo "ancora-ausente" \
         --onde "tarefas dt matar" \
-        --recebido "--como cancelada" \
+        --recebido="--como cancelada" \
         --regra "verbo:tarefas §dt matar (R12: cancelada exige --motivo com evidência ou decisão do dono)" \
         --cura "Informe --motivo \"<txt>\" com o retorno colado ou a decisão do dono" \
         --proximo "tarefas dt matar --help"
@@ -3663,7 +3669,7 @@ dt_matar() {
       [ -n "$card" ] || ajuda_recusar_uso tarefas dt \
         --codigo "ancora-ausente" \
         --onde "tarefas dt matar" \
-        --recebido "--como englobada" \
+        --recebido="--como englobada" \
         --regra "verbo:tarefas §dt matar (R12: englobada exige --card <id>)" \
         --cura "Informe --card <id> do card que absorveu o débito" \
         --proximo "tarefas dt matar --help"
@@ -3672,7 +3678,7 @@ dt_matar() {
       ajuda_recusar_uso tarefas dt \
         --codigo "jeito-ausente" \
         --onde "tarefas dt matar" \
-        --recebido "(ausente)" \
+        --recebido="(ausente)" \
         --regra "verbo:tarefas §dt matar (R12: --como é obrigatório: resolvida, cancelada ou englobada)" \
         --cura "Informe --como resolvida|cancelada|englobada com a respectiva âncora" \
         --proximo "tarefas dt matar --help" ;;
@@ -3680,7 +3686,7 @@ dt_matar() {
       ajuda_recusar_uso tarefas dt \
         --codigo "jeito-invalido" \
         --onde "tarefas dt matar --como" \
-        --recebido "$como" \
+        --recebido="$como" \
         --regra "verbo:tarefas §dt matar (R12: os três jeitos de saída são resolvida, cancelada e englobada)" \
         --cura "Use --como resolvida, --como cancelada ou --como englobada" \
         --proximo "tarefas dt matar --help" ;;
