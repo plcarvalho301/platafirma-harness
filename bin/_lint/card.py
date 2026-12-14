@@ -51,15 +51,74 @@ _FC_PADRAO: dict[str, tuple[str, str]] = {
     "FC9": ("bloqueante", "Grave a classe ou o documento na Olaria, ou declare o ato de saída no item"),
 }
 
-# As seções obrigatórias de cada nível moram na classe do nível, na Olaria: as restrições de
-# tipo `secao` (rótulo e mínimo) de card-de-frente, card-de-funcionalidade, card-de-entrega e
-# passo. O detector as lê vivas por `busca ler shape:<classe>` e não guarda cópia aqui.
-NIVEL_CLASSE = {
-    "epico": "card-de-frente",
-    "feature": "card-de-funcionalidade",
-    "story": "card-de-entrega",
-    "task": "passo",
-}
+# As classes de cada nível e as seções obrigatórias de cada classe moram vivas na Olaria:
+# as classes filhas de `card` declaram o nível no endereço golden (`rastreador.item`), e as
+# restrições de tipo `secao` (rótulo e mínimo) moram na própria shape. Sem lista fixa aqui.
+_SQL_CLASSES_DE_CARD = """
+SELECT s.slug, g.endereco
+  FROM casa.shape s
+  JOIN casa.shape mae ON mae.uuid = s.mae
+  JOIN casa.golden g ON g.ficha = s.uuid
+ WHERE mae.slug = 'card'
+   AND g.tipo = 'plataforma'
+ ORDER BY s.slug
+"""
+_SQL_SHAPE_POR_NOME = """
+SELECT 1
+  FROM casa.shape s
+ WHERE casa.normalizar(s.slug) = casa.normalizar($1)
+    OR casa.normalizar(s.rotulo) = casa.normalizar($1)
+    OR EXISTS (
+         SELECT 1 FROM unnest(coalesce(s.variantes, ARRAY[]::text[])) v(v)
+          WHERE casa.normalizar(v.v) = casa.normalizar($1)
+       )
+    OR EXISTS (
+         SELECT 1 FROM casa.nome n
+          WHERE n.chave = s.slug AND n.terminou IS NULL
+            AND n.termo_norm = casa.normalizar($1)
+       )
+ LIMIT 1
+"""
+_SQL_FICHA_POR_NOME = """
+WITH alvo_classes AS (
+  SELECT l.classe_uuid
+    FROM casa_leitura.linhagem_das_classes l
+    JOIN casa.shape anc ON anc.uuid = l.ancestral_uuid
+   WHERE $2::text IS NOT NULL AND anc.slug = $2
+)
+SELECT 1
+  FROM casa.ficha f
+ WHERE ($2::text IS NULL OR f.classe IN (SELECT classe_uuid FROM alvo_classes))
+   AND (
+     casa.normalizar(regexp_replace(f.chave_humana, '^[^:]*:', '')) = casa.normalizar($1)
+     OR EXISTS (
+          SELECT 1 FROM casa.nome n
+           WHERE n.chave = f.chave_humana AND n.terminou IS NULL
+             AND n.termo_norm = casa.normalizar($1)
+        )
+     OR EXISTS (
+          SELECT 1
+            FROM casa.dado d
+            JOIN casa.restricao r ON r.id = d.restricao
+            JOIN casa.propriedade p ON p.id = r.propriedade
+           WHERE d.ficha = f.uuid
+             AND (
+               (p.slug = 'rotulo' AND casa.normalizar(d.valor #>> '{}') = casa.normalizar($1))
+               OR (p.slug = 'variantes' AND EXISTS (
+                    SELECT 1
+                      FROM jsonb_array_elements_text(
+                             CASE
+                               WHEN jsonb_typeof(d.valor) = 'array' THEN d.valor
+                               ELSE jsonb_build_array(d.valor)
+                             END) vv(val)
+                     WHERE casa.normalizar(vv.val) = casa.normalizar($1)
+                  ))
+             )
+        )
+   )
+ LIMIT 1
+"""
+_RE_NIVEL_GOLDEN = re.compile(r"\b(?:nivel|classe)\s*=\s*([^\s,)]+)", re.IGNORECASE)
 # Na feature, a API do rastreador só exige a Solução depois de captada (regra de transição do
 # funil, não da classe): em captada, a seção fica fora do obrigatório.
 PROPRIEDADES_SO_DEPOIS_DE_CAPTADA = frozenset({"solucao"})
@@ -132,6 +191,48 @@ def _busca_bin() -> str:
 
 
 _SECOES_CACHE: dict[str, list[tuple[str, str, int]]] = {}
+_CLASSES_NIVEL_CACHE: dict[str, tuple[str, ...]] | None = None
+
+
+def _importar_catalogo_casa():
+    lib_dir = str(Path(__file__).resolve().parents[2] / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from busca.catalogo_db import ficha_da_chave  # noqa: PLC0415
+    from cliente_io.retrato import Retrato  # noqa: PLC0415
+
+    return Retrato, ficha_da_chave
+
+
+def _normalizar_nivel_consulta(nivel: str) -> str:
+    norm = _sem_acento((nivel or "").strip().lower())
+    return "epico" if norm == "epic" else norm
+
+
+def classes_do_nivel(nivel: str) -> tuple[str, ...]:
+    """Classes filhas de `card` cujo endereço golden declara o nível pedido, lidas vivas na Olaria."""
+    global _CLASSES_NIVEL_CACHE  # noqa: PLW0603
+    if _CLASSES_NIVEL_CACHE is None:
+        try:
+            Retrato, _ = _importar_catalogo_casa()
+            with Retrato(prazo=float(TIMEOUT_BUSCA)) as retrato:
+                linhas = retrato.consultar(_SQL_CLASSES_DE_CARD)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(
+                RC_INDETERMINAVEL,
+                f"classes de card ilegíveis na Olaria ({type(e).__name__})",
+            ) from None
+        mapa: dict[str, list[str]] = {}
+        for row in linhas:
+            slug = str(row.get("slug") or "").strip()
+            end = str(row.get("endereco") or "")
+            m = _RE_NIVEL_GOLDEN.search(end)
+            if slug and m:
+                niv = _normalizar_nivel_consulta(m.group(1))
+                if niv:
+                    mapa.setdefault(niv, []).append(slug)
+        _CLASSES_NIVEL_CACHE = {k: tuple(v) for k, v in mapa.items()}
+    return _CLASSES_NIVEL_CACHE.get(_normalizar_nivel_consulta(nivel), ())
 
 
 def secoes_da_classe(classe: str) -> list[tuple[str, str, int]]:
@@ -165,28 +266,40 @@ def secoes_da_classe(classe: str) -> list[tuple[str, str, int]]:
     except Exception as e:  # noqa: BLE001
         raise ValueError(RC_INDETERMINAVEL, f"{chamada} devolveu YAML ilegível ({type(e).__name__})") from None
     secoes: list[tuple[str, str, int]] = []
+    encontrou_classe = False
     for cls in doc.get("classes") or []:
         if not isinstance(cls, dict) or cls.get("slug") != classe:
             continue
+        encontrou_classe = True
         for r in cls.get("restricoes") or []:
             if isinstance(r, dict) and r.get("tipo_de_valor") == "secao":
                 rotulo = str(r.get("rotulo") or r.get("propriedade") or "").strip()
                 if rotulo:
                     secoes.append((str(r.get("propriedade") or ""), rotulo, int(r.get("minimo") or 0)))
-    if not secoes:
-        raise ValueError(RC_INDETERMINAVEL, f"shape:{classe} nao declara secao nenhuma na Olaria")
+    if not encontrou_classe:
+        raise ValueError(RC_INDETERMINAVEL, f"shape:{classe} ausente na resposta da Olaria")
     _SECOES_CACHE[classe] = secoes
     return secoes
 
 
 def obrigatorias_do_nivel(nivel: str, estado: str) -> list[str]:
-    """Rótulos das seções obrigatórias do nível no estado, pela classe viva do nível."""
-    classe = NIVEL_CLASSE.get(nivel)
-    if classe is None:
+    """Rótulos das seções obrigatórias do nível no estado, pelas classes vivas do nível.
+    Quando o nível casa com duas ou mais classes (ex.: feature com solução e funcionalidade),
+    cobra apenas as seções obrigatórias comuns a todas elas."""
+    classes = classes_do_nivel(nivel)
+    if not classes:
         return []
     so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
-    return [rotulo for prop, rotulo, minimo in secoes_da_classe(classe)
-            if minimo >= 1 and not (so_aposta and prop in PROPRIEDADES_SO_DEPOIS_DE_CAPTADA)]
+    listas = [
+        [
+            rotulo
+            for prop, rotulo, minimo in secoes_da_classe(cls)
+            if minimo >= 1 and not (so_aposta and prop in PROPRIEDADES_SO_DEPOIS_DE_CAPTADA)
+        ]
+        for cls in classes
+    ]
+    comuns = set(listas[0]).intersection(*listas[1:]) if len(listas) > 1 else set(listas[0])
+    return [rotulo for rotulo in listas[0] if rotulo in comuns]
 
 RE_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 RE_ITEM_NUMERADO = re.compile(r"^\s*\d+\.\s+")
@@ -1112,16 +1225,47 @@ def _estado_espacado(estado: str) -> str:
     return _norm_estado(estado).replace("-", " ").replace("_", " ")
 
 
-def _existe_na_olaria(chave: str) -> bool:
-    """`busca ler <chave>` sai 0 (existe) ou 1 (não existe); outra saída é indeterminável."""
+def _existe_no_retrato(retrato, ficha_da_chave, chave: str) -> bool:
+    if ficha_da_chave(retrato, chave) is not None:
+        return True
+    prefixo, sep, resto = chave.partition(":")
+    if sep:
+        classe_filtro = "shape" if prefixo in ("shape", "classe") else prefixo
+        termo = resto.strip()
+    else:
+        classe_filtro = None
+        termo = chave.strip()
+    if not termo:
+        return False
+    if classe_filtro in (None, "shape") and retrato.consultar(_SQL_SHAPE_POR_NOME, termo):
+        return True
+    if classe_filtro != "shape":
+        return bool(retrato.consultar(_SQL_FICHA_POR_NOME, termo, classe_filtro))
+    return False
+
+
+def _existe_na_olaria(chave: str, *, retrato=None, ficha_da_chave=None) -> bool:
+    """Confere existência pela chave exata e, se não achar, pelo nome com variante na Olaria."""
+    if retrato is not None and ficha_da_chave is not None:
+        try:
+            return _existe_no_retrato(retrato, ficha_da_chave, chave)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(RC_INDETERMINAVEL, f"consulta de {chave} na Olaria falhou ({type(e).__name__})") from None
+    if os.environ.get("PF_LINT_BUSCA"):
+        try:
+            proc = subprocess.run([_busca_bin(), "ler", chave], capture_output=True, text=True,
+                                  timeout=TIMEOUT_BUSCA, check=False)
+        except (subprocess.SubprocessError, OSError) as e:
+            raise ValueError(RC_INDETERMINAVEL, f"busca ler {chave} nao respondeu ({type(e).__name__})") from None
+        if proc.returncode in (0, 1):
+            return proc.returncode == 0
+        raise ValueError(RC_INDETERMINAVEL, f"busca ler {chave} saiu {proc.returncode}")
     try:
-        proc = subprocess.run([_busca_bin(), "ler", chave], capture_output=True, text=True,
-                              timeout=TIMEOUT_BUSCA, check=False)
-    except (subprocess.SubprocessError, OSError) as e:
-        raise ValueError(RC_INDETERMINAVEL, f"busca ler {chave} nao respondeu ({type(e).__name__})") from None
-    if proc.returncode in (0, 1):
-        return proc.returncode == 0
-    raise ValueError(RC_INDETERMINAVEL, f"busca ler {chave} saiu {proc.returncode}")
+        Retrato, fn_ficha = _importar_catalogo_casa()
+        with Retrato(prazo=float(TIMEOUT_BUSCA)) as ret:
+            return _existe_no_retrato(ret, fn_ficha, chave)
+    except Exception as e:  # noqa: BLE001
+        raise ValueError(RC_INDETERMINAVEL, f"consulta de {chave} na Olaria falhou ({type(e).__name__})") from None
 
 
 def _inventario_da_feature(numero: str) -> dict[str, list[dict]]:
@@ -1186,16 +1330,36 @@ def _fc8_fc9_inventario(
         for campo in ("descricao", "classe_declarada", "ato_documental", "sobre"):
             if not str(d.get(campo) or "").strip():
                 fc8(f"produto documental {ref}", campo)
-    for item, tipo in [(p, "peca") for p in pecas] + [(d, "produto documental") for d in docs]:
-        ref = str(item.get("chave") or item.get("numero"))
-        classe = str(item.get("classe_declarada") or "").strip()
-        if classe and not _existe_na_olaria(f"shape:{classe}"):
-            fc9(f"{tipo} {ref}", f"declara a classe {classe}, ausente na Olaria")
-    for d in docs:
-        sobre = str(d.get("sobre") or "").strip()
-        if sobre and str(d.get("ato_documental") or "") != "sai" and not _existe_na_olaria(sobre):
-            fc9(f"produto documental {d.get('chave') or d.get('numero')}",
-                f"aponta {sobre}, que nao resolve na Olaria")
+    cache_olaria: dict[str, bool] = {}
+
+    def _checar_olaria(ch: str, ret=None, fn=None) -> bool:
+        if ch not in cache_olaria:
+            cache_olaria[ch] = _existe_na_olaria(ch, retrato=ret, ficha_da_chave=fn)
+        return cache_olaria[ch]
+
+    def _conferir_itens_olaria(ret=None, fn=None) -> None:
+        for item, tipo in [(p, "peca") for p in pecas] + [(d, "produto documental") for d in docs]:
+            ref = str(item.get("chave") or item.get("numero"))
+            classe = str(item.get("classe_declarada") or "").strip()
+            if classe and not _checar_olaria(f"shape:{classe}", ret, fn):
+                fc9(f"{tipo} {ref}", f"declara a classe {classe}, ausente na Olaria")
+        for d in docs:
+            sobre = str(d.get("sobre") or "").strip()
+            if sobre and str(d.get("ato_documental") or "") != "sai" and not _checar_olaria(sobre, ret, fn):
+                fc9(f"produto documental {d.get('chave') or d.get('numero')}",
+                    f"aponta {sobre}, que nao resolve na Olaria")
+
+    if os.environ.get("PF_LINT_BUSCA"):
+        _conferir_itens_olaria()
+    else:
+        try:
+            Retrato, fn_ficha = _importar_catalogo_casa()
+            with Retrato(prazo=float(TIMEOUT_BUSCA)) as ret:
+                _conferir_itens_olaria(ret, fn_ficha)
+        except ValueError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(RC_INDETERMINAVEL, f"consulta a Olaria falhou ({type(e).__name__})") from None
     return achados
 
 
