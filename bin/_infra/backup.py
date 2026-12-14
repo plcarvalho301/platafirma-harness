@@ -394,15 +394,114 @@ def _opcoes_postgres(rest: dict) -> tuple[str | None, str | None, str]:
     return (None, None, err) if err else (database, schema, "")
 
 
+def _contar_tabelas_postgres(ctr: str, db_flag: str, schema: str | None) -> tuple[bool, int]:
+    sql_q = (
+        f"SELECT count(*) FROM information_schema.tables WHERE table_schema = '{schema}'"
+        if schema
+        else (
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema NOT IN ('pg_catalog','information_schema')"
+        )
+    )
+    p_chk = _docker_cmd(
+        ["exec", ctr, "sh", "-c", f'psql -tAc "{sql_q}" -U "$POSTGRES_USER" {db_flag}']
+    )
+    if p_chk.returncode != 0:
+        return False, 0
+    linhas = [ln.strip() for ln in p_chk.stdout.decode().splitlines() if ln.strip()]
+    tabelas = int(linhas[-1]) if linhas else 0
+    return tabelas > 0, tabelas
+
+
+def _executar_ddl_banco(ctr: str, sql: str) -> tuple[bool, str]:
+    p = _docker_cmd(
+        [
+            "exec",
+            ctr,
+            "sh",
+            "-c",
+            f'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "{sql}"',
+        ]
+    )
+    if p.returncode == 0:
+        return True, ""
+    det = p.stderr.decode(errors="replace").strip() or p.stdout.decode(errors="replace").strip()
+    return False, det
+
+
+def _restaurar_postgres_temporario(
+    nome: str,
+    geracao_info: tuple[str, int],
+    ctr: str,
+    schema: str | None,
+    como_json: bool,
+) -> int:
+    caminho, tam = geracao_info
+    db_tmp = f"pf_tmp_rest_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
+    ok_cria, err_cria = _executar_ddl_banco(ctr, f"CREATE DATABASE {db_tmp} TEMPLATE template0;")
+    if not ok_cria:
+        print(f"infra backup restaurar: falha ao criar '{db_tmp}': {err_cria}", file=sys.stderr)
+        return 1
+    ok_drop = True
+    try:
+        with gzip.open(caminho, "rb") as gz:
+            cmd = [
+                "exec",
+                "-i",
+                ctr,
+                "sh",
+                "-c",
+                f'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d {db_tmp}',
+            ]
+            p_rest = _docker_cmd(cmd, stdin_bytes=gz.read())
+        if p_rest.returncode != 0:
+            det = (
+                p_rest.stderr.decode(errors="replace").strip()
+                or p_rest.stdout.decode(errors="replace").strip()
+            )
+            print(
+                f"infra backup restaurar: restauracao temporaria falhou (exit {p_rest.returncode}): {det}",
+                file=sys.stderr,
+            )
+            return 1
+        ok_chk, tabelas = _contar_tabelas_postgres(ctr, f"-d {db_tmp}", schema)
+        if not ok_chk:
+            print(
+                f"infra backup restaurar: conferencia temporaria reprovou em '{nome}' (tabelas={tabelas})",
+                file=sys.stderr,
+            )
+            return 1
+    finally:
+        ok_drop, err_drop = _executar_ddl_banco(ctr, f"DROP DATABASE IF EXISTS {db_tmp} WITH (FORCE);")
+        if not ok_drop:
+            print(f"infra backup restaurar: falha ao apagar '{db_tmp}': {err_drop}", file=sys.stderr)
+    if not ok_drop:
+        return 1
+    res = {
+        "alvo": nome,
+        "estado": "restaurado-temporario",
+        "tipo": "postgres",
+        "geracao": os.path.basename(caminho),
+        "bytes": tam,
+        "tabelas": tabelas,
+        "banco_temporario": db_tmp,
+    }
+    msg = f"restaurado-temporario  {nome}  geracao={res['geracao']} ({_h(tam)})  tabelas={tabelas}"
+    print(json.dumps(res, ensure_ascii=False) if como_json else msg)
+    return 0
+
+
 def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
     alvos = reg.get("alvos") or {}
     ensaio = "--ensaio" in args
-    pos = [a for a in args if a != "--ensaio" and not a.startswith("--")]
-    outras_flags = [a for a in args if a.startswith("--") and a != "--ensaio"]
-    if outras_flags or len(pos) < 1 or len(pos) > 2:
+    temporario = "--temporario" in args
+    flags_ok = {"--ensaio", "--temporario"}
+    pos = [a for a in args if a not in flags_ok and not a.startswith("--")]
+    outras_flags = [a for a in args if a.startswith("--") and a not in flags_ok]
+    if outras_flags or (ensaio and temporario) or len(pos) < 1 or len(pos) > 2:
         disp = ", ".join(_alvos_com(reg, "restauracao"))
         print(
-            f"uso: infra backup restaurar <alvo> [<geracao>|ultima] [--ensaio] [--json]\n"
+            f"uso: infra backup restaurar <alvo> [<geracao>|ultima] [--ensaio|--temporario] [--json]\n"
             f"alvos restauraveis: {disp}",
             file=sys.stderr,
         )
@@ -424,6 +523,13 @@ def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
         return 3
 
     tipo = rest.get("tipo")
+    if temporario and tipo != "postgres":
+        print(
+            f"uso: infra backup restaurar <alvo> [<geracao>|ultima] [--temporario] [--json]\n"
+            f"infra backup restaurar: --temporario exige alvo postgres (alvo '{nome}' tem tipo '{tipo}')",
+            file=sys.stderr,
+        )
+        return 2
     piso = int(alvo.get("piso_bytes") or 0)
     d = os.path.expanduser(alvo.get("diretorio", ""))
 
@@ -459,6 +565,8 @@ def _cmd_restaurar(reg: dict, args: list[str], como_json: bool) -> int:
                 res["database"] = database
             print(json.dumps(res, ensure_ascii=False) if como_json else f"ensaio-ok  {nome}  geracao={res['geracao']} ({_h(tam)}) -> conteiner={ctr}")
             return 0
+        if temporario:
+            return _restaurar_postgres_temporario(nome, (caminho, tam), ctr, schema, como_json)
         # Restaurar
         db_flag = f"-d {database}" if database else '-d "$POSTGRES_DB"'
         with gzip.open(caminho, "rb") as gz:
@@ -632,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         "uso: ops listar instancia backups [--json] | ops ler instancia backup:<alvo> [--json] | "
         "ops despachar pipeline backup --param alvo=<alvo> | "
-        "ops despachar pipeline restaurar-backup --param alvo=<alvo> [--param geracao=<g>] [--param ensaio=true]",
+        "ops despachar pipeline restaurar-backup --param alvo=<alvo> [--param geracao=<g>] [--param ensaio=true|--param temporario=true]",
         file=sys.stderr,
     )
     return 2

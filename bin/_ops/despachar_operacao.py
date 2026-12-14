@@ -260,6 +260,20 @@ def _executar_backup(slug: str, params: dict[str, Any], *, como_json: bool) -> i
         ensaio, err = _interpretar_booleano(params.get("ensaio", False), "ensaio")
         if err is not None:
             return err
+        temporario, err_tmp = _interpretar_booleano(params.get("temporario", False), "temporario")
+        if err_tmp is not None:
+            return err_tmp
+        if ensaio and temporario:
+            return _recusar(
+                _ErroLocal(
+                    2,
+                    "parametro-invalido",
+                    "ops despachar pipeline restaurar-backup",
+                    "ensaio=true, temporario=true",
+                    "--param ensaio=true e --param temporario=true não podem ser combinados",
+                    "informe apenas --param ensaio=true ou --param temporario=true",
+                )
+            )
         if not ensaio and not os.environ.get("PF_SUJEITO"):
             return _recusar(
                 _ErroLocal(
@@ -277,6 +291,8 @@ def _executar_backup(slug: str, params: dict[str, Any], *, como_json: bool) -> i
             cmd.append(geracao)
         if ensaio:
             cmd.append("--ensaio")
+        if temporario:
+            cmd.append("--temporario")
     if como_json:
         cmd.append("--json")
     return _rodar_subprocesso(cmd, env=env)

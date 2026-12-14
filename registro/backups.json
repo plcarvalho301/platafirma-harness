@@ -134,10 +134,19 @@
       "_nota": "postura aceita pelo dono: o backup e o git, o risco esta assumido. Nao propor rotina."
     },
     "rastreador-db": {
-      "o_que": "banco do rastreador",
-      "cobertura": "nenhuma",
+      "o_que": "Postgres do rastreador (schema public)",
+      "cobertura": "cron do claudinho, 04:05",
+      "diretorio": "/srv/platafirma/casa/dados/backups/rastreador",
+      "padrao": "rastreador-*.sql.gz",
+      "piso_bytes": 65536,
       "alcance": "aqui",
-      "_nota": "mesma postura do keycloak-db."
+      "script": "harness/bin/_infra/backup-rastreador.sh",
+      "restauracao": {
+        "tipo": "postgres",
+        "conteiner": "rastreador-db",
+        "schema": "public"
+      },
+      "_nota": "platafirma-harness:bin/_infra/backup-rastreador.sh (#4881). O dono ligou a cópia diária em 2026-12-14; o piso (64 KiB) repete o PISO_BYTES do script."
     },
     "sessao-db": {
       "o_que": "Postgres das entidades operacionais de sessao (schema sessao)",
