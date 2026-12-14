@@ -383,7 +383,7 @@ def resolver_desfecho(
     dispara = ent.get("dispara")
     diag = _interpolar_diagnostico(str(ent.get("diagnostico") or ""), fatos)
     proximo_interp = _interpolar_proximo(str(ent.get("proximo") or ""), fatos)
-    proximo = proximo_interp or pedido.proximo_reserva
+    proximo = pedido.proximo_reserva or proximo_interp
     regra = pedido.regra_reserva or str(ent.get("regra") or "")
     cura = pedido.cura_reserva or str(ent.get("cura") or "")
 

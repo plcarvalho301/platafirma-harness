@@ -6,7 +6,6 @@ e `registro/atos.yaml` sem tocar rede nem banco, com aviso de uma linha em `stde
 """
 from __future__ import annotations
 
-import argparse
 import difflib
 import os
 import re
@@ -568,23 +567,40 @@ def _separar_traco(argv: Sequence[str]) -> tuple[list[str], list[str]]:
 
 
 def _parse_opcoes_recusa_uso(opcoes: Sequence[str]) -> DetalheRecusaUso:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--codigo", default="forma-invalida")
-    parser.add_argument("--onde", default="")
-    parser.add_argument("--recebido", default="")
-    parser.add_argument("--regra", default="")
-    parser.add_argument("--cura", default="")
-    parser.add_argument("--proximo", default="")
-    parser.add_argument("--diagnostico", default="")
-    ns, _ = parser.parse_known_args(list(opcoes))
+    valores: dict[str, str] = {
+        "codigo": "forma-invalida",
+        "onde": "",
+        "recebido": "",
+        "regra": "",
+        "cura": "",
+        "proximo": "",
+        "diagnostico": "",
+    }
+    i = 0
+    total = len(opcoes)
+    while i < total:
+        tok = opcoes[i]
+        if tok.startswith("--"):
+            corpo = tok[2:]
+            if "=" in corpo:
+                chave, val = corpo.split("=", 1)
+                if chave in valores:
+                    valores[chave] = val
+                i += 1
+                continue
+            if corpo in valores and i + 1 < total:
+                valores[corpo] = opcoes[i + 1]
+                i += 2
+                continue
+        i += 1
     return DetalheRecusaUso(
-        codigo=ns.codigo,
-        onde=ns.onde,
-        recebido=ns.recebido,
-        regra=ns.regra,
-        cura=ns.cura,
-        proximo=ns.proximo,
-        diagnostico=ns.diagnostico,
+        codigo=valores["codigo"],
+        onde=valores["onde"],
+        recebido=valores["recebido"],
+        regra=valores["regra"],
+        cura=valores["cura"],
+        proximo=valores["proximo"],
+        diagnostico=valores["diagnostico"],
     )
 
 
