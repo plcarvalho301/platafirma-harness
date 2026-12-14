@@ -347,7 +347,7 @@ def _visivel(s: str) -> str:
 
 # ------------------------------------------------------------------ cabecalho e nivel
 
-RE_CABECALHO = re.compile(r"^#(\d+)\s+·\s+(\S+)\s+·\s+([^\[·]+)")
+RE_CABECALHO = re.compile(r"^#?(\d+|(?:pe|dt|ac|dv)-\d+|\d{4}\.\d+\.[a-z-]+)\s+·\s+(\S+)\s+·\s+([^\[·]+)")
 
 
 def ler_cabecalho(texto: str) -> dict[str, str]:
@@ -377,6 +377,10 @@ def detectar_nivel(texto: str) -> str:
         return nivel
     for linha in texto.splitlines()[:5]:
         low = _sem_acento(linha.lower())
+        if "pequena-entrega" in low:
+            return "pequena-entrega"
+        if "incidente" in low:
+            return "incidente"
         if "ideia" in low:
             return "ideia"
         if "task" in low:
