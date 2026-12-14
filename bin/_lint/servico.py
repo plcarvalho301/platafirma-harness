@@ -697,11 +697,14 @@ class _LeitorRastreadorReal:
             dados: Mapping[str, Any] = dados_item if dados_item is not None else {"_inexistente": True}
             self._cache[chave_cache] = dados
             return dados
-        if resolvido is None or resolvido.get("origem") == "balde" or resolvido.get("id") is None:
+        # O card existe quando a resolução traz a chave pública; o número interno é só reserva
+        # enquanto o rastreador ainda o servir (#4930).
+        ref_resolvida = (resolvido.get("chave") or resolvido.get("id")) if resolvido is not None else None
+        if resolvido is None or resolvido.get("origem") == "balde" or ref_resolvida is None:
             dados = {"_inexistente": True}
             self._cache[chave_cache] = dados
             return dados
-        item_ref = urllib.parse.quote(str(resolvido.get("chave") or resolvido["id"]), safe="")
+        item_ref = urllib.parse.quote(str(ref_resolvida), safe="")
         dados_item = self._get_json(f"/itens/{item_ref}")
         dados = dados_item if dados_item is not None else {"_inexistente": True}
         self._cache[chave_cache] = dados
