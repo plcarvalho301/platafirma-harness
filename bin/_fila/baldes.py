@@ -1090,6 +1090,24 @@ def _montar_envelope(
     return evento
 
 
+def _validar_causa_uuid(causa: str | None, onde: str) -> str | None:
+    if causa is None or not causa.strip():
+        return None
+    bruto = causa.strip()
+    try:
+        return str(uuid.UUID(bruto))
+    except ValueError:
+        raise _ErroBalde(
+            saida=2,
+            codigo="forma-invalida",
+            onde=onde,
+            recebido=f"--causa {bruto}",
+            regra="--causa recebe o identificador UUID do evento que causou a operação",
+            cura="Informe um UUID válido de evento em --causa ou omita a opção.",
+            proximo=f"{onde} --help",
+        ) from None
+
+
 def _balde_listar(argv: list[str]) -> int:
     parser = _ParserBalde(prog="fila listar balde", add_help=False)
     parser.add_argument("slug", nargs="?")
@@ -1281,6 +1299,7 @@ def _balde_enviar(argv: list[str]) -> int:
             proximo=f"{onde} --help",
         )
     medido_em = _validar_data_medido(medido_bruto, onde)
+    causa_uuid = _validar_causa_uuid(args.causa, onde)
 
     schema = _buscar_schema_balde(args.slug, onde)
     dest = resolver_destino(schema, onde=onde)
@@ -1313,7 +1332,7 @@ def _balde_enviar(argv: list[str]) -> int:
         payload=payload,
         etiquetas=list(args.etiquetas or []),
         apoios=list(args.apoios or []),
-        causa=args.causa,
+        causa=causa_uuid,
     )
     url = f"{dest.endereco_http}{dest.rota_escrita}"
     resp = _requisicao_json(
@@ -1344,6 +1363,7 @@ def _balde_trocar(argv: list[str]) -> int:
 
     quem, correlacao, superficie = _resolver_autoria_sessao(args, onde)
     medido_em = _validar_data_medido(args.medido_em, onde)
+    causa_uuid = _validar_causa_uuid(args.causa, onde)
     onde_fato = (args.onde_fato or "").strip()
     if not onde_fato:
         raise _ErroBalde(
@@ -1383,7 +1403,7 @@ def _balde_trocar(argv: list[str]) -> int:
         payload=payload,
         etiquetas=list(args.etiquetas or []),
         apoios=list(args.apoios or []),
-        causa=args.causa,
+        causa=causa_uuid,
     )
     url = f"{dest.endereco_http}{dest.rota_escrita}"
     resp = _requisicao_json(
@@ -1484,7 +1504,7 @@ def _balde_tratar(argv: list[str]) -> int:
         payload=payload,
         etiquetas=list(args.etiquetas or []),
         apoios=list(args.apoios or []),
-        causa=args.causa,
+        causa=_validar_causa_uuid(args.causa, onde),
     )
     url = f"{dest.endereco_http}{dest.rota_escrita}"
     resp = _requisicao_json(

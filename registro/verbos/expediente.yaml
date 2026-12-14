@@ -62,10 +62,11 @@ esquema_entrada:
         - abrir
       descricao: justificativa explícita para abrir sessão em incidente no próprio posto mesmo com carimbo defasado
     observacoes:
-      tipo: object
+      tipo: array
+      itens: object
       opcional_em:
         - descansar
-      descricao: "sinal estruturado da fita para a coleta assíncrona no descanso; a desconformidade leva classe_afetada e vai ao balde dela com texto, medido_em (AAAA-MM-DD), esperado e os campos do balde: verbo, interface de verbo, gatilho ou descrição de ferramenta pedem onde, interface e contrato_ferido; instrução, procedimento, estágio ou missão pedem onde, processo e regra_ferida; classe, ficha, conceito, obra ou termo sem ficha pedem onde, alvo e regra_ferida; delegação pede onde, delegacao e falha_observada; componente, stack, serviço, segredo, perímetro ou política de segurança pedem evidencia, raio <repo>@<caminho> e stack; sem classe_afetada, o sinal segue como evento"
+      descricao: "lista de sinais estruturados da fita para a coleta assíncrona no descanso; cada desconformidade leva classe_afetada e vai ao balde dela com texto, medido_em (AAAA-MM-DD), esperado e os campos do balde: verbo, interface de verbo, gatilho ou descrição de ferramenta pedem onde, interface e contrato_ferido; instrução, procedimento, estágio ou missão pedem onde, processo e regra_ferida; classe, ficha, conceito, obra ou termo sem ficha pedem onde, alvo e regra_ferida; delegação pede onde, delegacao e falha_observada; componente, stack, serviço, segredo, perímetro ou política de segurança pedem evidencia, raio <repo>@<caminho> e stack; sem classe_afetada, o sinal segue como evento"
     args:
       tipo: array
       itens: string
