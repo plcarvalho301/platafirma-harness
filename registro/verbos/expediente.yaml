@@ -66,11 +66,6 @@ esquema_entrada:
       opcional_em:
         - descansar
       descricao: "sinal estruturado da fita para a coleta assíncrona no descanso; a desconformidade leva classe_afetada e vai ao balde dela com texto, medido_em (AAAA-MM-DD), esperado e os campos do balde: verbo, interface de verbo, gatilho ou descrição de ferramenta pedem onde, interface e contrato_ferido; instrução, procedimento, estágio ou missão pedem onde, processo e regra_ferida; classe, ficha, conceito, obra ou termo sem ficha pedem onde, alvo e regra_ferida; delegação pede onde, delegacao e falha_observada; componente, stack, serviço, segredo, perímetro ou política de segurança pedem evidencia, raio <repo>@<caminho> e stack; sem classe_afetada, o sinal segue como evento"
-    escape_sangria:
-      tipo: string
-      opcional_em:
-        - descansar
-      descricao: justificativa explícita para encerrar sessão em janela cheia quando a gravação da sangria na lousa falhar
     args:
       tipo: array
       itens: string
@@ -79,12 +74,12 @@ esquema_entrada:
         - riscar
       opcional_em:
         - ler
-      descricao: "argumentos do item da lousa: a chave do trabalho (card:<n>, turno:<id> ou a chave da pauta) e, em anotar, as opções de moldura, corpo, afirmação ou sangria; em ler, a chave do item a abrir"
+      descricao: "argumentos do item da lousa: a chave do trabalho (card:<n>, turno:<id> ou a chave da pauta) e, em anotar, ponteiros (--ponteiro) e notas do dono (--nota, --corpo ou --stdin); em ler, a chave do item a abrir"
     stdin:
       tipo: string
       opcional_em:
         - anotar
-      descricao: "entrada padrão de anotar: o texto do corpo com --stdin ou o JSON da sangria com --sangria (nunca os dois na mesma chamada)"
+      descricao: "entrada padrão de anotar com --stdin (texto da nota do dono)"
 
 operacoes:
   - nome: abrir
@@ -125,56 +120,48 @@ operacoes:
     resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa; com `lousa` ou `--cadeira`, lê a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta
     uso:
       - "expediente ler [--sessao-id <uuid>] [--json]"
-      - "expediente ler lousa --cadeira <slug> [--situacao <em_curso|guardado>] [--historico] [--json]"
-      - "expediente ler <chave> [--cadeira <slug>] [--historico] [--sessao-id <uuid>] [--json]"
-      - "expediente ler (--card <n>|--turno <id>|--chave <k>) [--historico] [--sessao-id <uuid>] [--json]"
+      - "expediente ler lousa --cadeira <slug> [--json]"
+      - "expediente ler <chave> [--cadeira <slug>] [--sessao-id <uuid>] [--json]"
+      - "expediente ler (--card <n>|--turno <id>|--chave <k>) [--sessao-id <uuid>] [--json]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: cadeira dona da lousa a ler sem exigir sessão aberta (usado por telas e consultas diretas)
-      - flag: "--situacao <em_curso|guardado>"
-        resumo: filtra os itens da lousa pela situação (com `lousa` ou `--cadeira`)
       - flag: "--card <n>"
         resumo: abre o item card:<n>
       - flag: "--turno <id>"
         resumo: abre o item turno:<id>
       - flag: "--chave <k>"
         resumo: abre o item pela chave literal
-      - flag: "--historico"
-        resumo: inclui o histórico de afirmações do item (exige a chave)
       - flag: "--sessao-id <uuid>"
         resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
       - flag: "--json"
         resumo: emite roteiro e pauta, ou o item, estruturados em JSON
-    exemplo: "expediente ler card:4997 --sessao-id <uuid> --json"
+    exemplo: "expediente ler card:5024 --sessao-id <uuid> --json"
 
   - nome: anotar
     ato_catalogo: escrever
     escrita: true
     exige_sessao: true
-    resumo: cria item na lousa da cadeira da sessão ou atualiza um modo (moldura, corpo, afirmação ou sangria)
+    resumo: grava ponteiros e notas do dono em um item da lousa da cadeira da sessão
     uso:
-      - "expediente anotar <chave> [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--chapeu <slug>] [--guardar --ocasiao-*] [--versao <v>]"
-      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--antes <a> --depois <d>|--limpar) [--versao <v>]"
-      - "expediente anotar <chave> (--afirmar <t> [--assunto <s>] [--tipo <t>] [--responde <id> --relacao <r>] [--independente] | --retratar <id>)"
-      - "expediente anotar <chave> (--sangria|--sangria-json <j>|--foco <t> --decisao <t> --descartado <c::m> --ponteiro <p> --proxima-jogada <t>)"
+      - "expediente anotar <chave> [--ponteiro <p>] [--nota <t>] [--versao <v>] [--sessao-id <uuid>] [--json]"
+      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--antes <a> --depois <d>|--limpar) [--versao <v>] [--sessao-id <uuid>] [--json]"
     flags:
       - flag: "--card <n>"
         resumo: chave card:<n> (também --turno <id> ou --chave <k>)
-      - flag: "--estagio <t>"
-        resumo: estágio na moldura (com --proxima-jogada, --criterio-fecho, --chapeu, --guardar, --ocasiao-*, --estado-card)
+      - flag: "--ponteiro <p>"
+        resumo: ponteiro a guardar no item (chave de ficha, caminho, insumo ou comentário; repetível)
+      - flag: "--nota <t>"
+        resumo: nota do dono a guardar no item com as palavras dele (repetível)
       - flag: "--corpo <t>"
-        resumo: corpo até 1500 tokens (ou --stdin, --anexar, --substituir, --antes/--depois/--todos, --limpar)
-      - flag: "--afirmar <t>"
-        resumo: registra afirmação (--tipo, --assunto, --apoio, --etiqueta, --responde/--relacao, --independente) ou --retratar <id>
-      - flag: "--sangria"
-        resumo: sangria por JSON em stdin (ou --sangria-json, --foco, --decisao, --descartado, --ponteiro; até 600 tokens)
+        resumo: texto livre de nota até 1500 tokens (ou --stdin, --anexar, --substituir, --antes/--depois/--todos, --limpar)
       - flag: "--versao <v>"
         resumo: versão otimista esperada (saída 1 se divergir)
       - flag: "--sessao-id <uuid>"
         resumo: UUID da sessão ativa (ou PF_SESSAO); define a cadeira da lousa
       - flag: "--json"
-        resumo: emite o item gravado em JSON (com sangria_valida na sangria)
-    exemplo: "expediente anotar card:4997 --estagio executando --proxima-jogada \"subir pela esteira\" --sessao-id <uuid>"
+        resumo: emite o item gravado em JSON
+    exemplo: "expediente anotar card:5024 --ponteiro referencia:lousa --nota \"revisar contrato\" --sessao-id <uuid>"
 
   - nome: riscar
     ato_catalogo: apagar
@@ -191,27 +178,25 @@ operacoes:
         resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
       - flag: "--json"
         resumo: emite a confirmação do encerramento em JSON
-    exemplo: "expediente riscar card:4997 --sessao-id <uuid> --json"
+    exemplo: "expediente riscar card:5024 --sessao-id <uuid> --json"
 
   - nome: descansar
     ato_catalogo: apagar
     escrita: true
     exige_sessao: true
-    resumo: encerra a sessão ativa, valida sangria em janela cheia com foco aberto, despacha coleta assíncrona e limpa estado da sessão preservando trabalho
+    resumo: encerra a sessão ativa, despacha coleta assíncrona e limpa estado da sessão preservando a lousa
     uso:
-      - "expediente descansar [--sessao-id <uuid>] [--escape-sangria <motivo>] [--json]"
+      - "expediente descansar [--sessao-id <uuid>] [--json]"
     flags:
       - flag: "--sessao-id <uuid>"
         resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
-      - flag: "--escape-sangria <motivo>"
-        resumo: justificativa explícita para encerrar em janela cheia caso o Valkey da cadeira recuse a gravação da sangria
       - flag: "--json"
         resumo: emite o recibo estruturado do encerramento em JSON
     exemplo: "expediente descansar --sessao-id <uuid> --json"
 
 exemplos:
   - "expediente abrir --cadeira engenharia --chapeu interfaces --pergunta \"Executar 4622\" --json"
-  - "expediente anotar card:4997 --estagio executando --sessao-id <uuid> --json"
+  - "expediente anotar card:5024 --ponteiro referencia:lousa --sessao-id <uuid> --json"
 
 variantes:
   montar: ler
@@ -253,19 +238,19 @@ codigos:
     diagnostico: "As observações enviadas no descanso não são JSON válido."
     cura: "Envie um objeto JSON válido em stdin ou deixe stdin vazio no descanso."
     proximo: "expediente descansar --help"
-  - codigo: sangria-incompleta
+  - codigo: campo-proibido-na-lousa
     classe_saida: erro
-    atos: [anotar, descansar]
-    regra: "interface-de-verbo:expediente#descansar"
-    diagnostico: "A sangria de contexto omitiu campo mínimo, ou a sessão em janela cheia tem foco aberto sem sangria registrada."
-    cura: "Grave a sangria com `expediente anotar <chave> --sangria` informando foco, decisoes_firmadas, caminhos_descartados (com motivo), ponteiros_ativos e proxima_jogada, ou use --escape-sangria no descanso se a lousa falhar."
+    atos: [anotar]
+    regra: "shape:lousa"
+    diagnostico: "A lousa guarda apenas ponteiros e notas do dono; estado, critério de fecho, próxima jogada, ocasião, afirmação e sangria não entram nela."
+    cura: "O estado do trabalho é do card no rastreador e a próxima jogada é da persona. Grave na lousa apenas ponteiros (--ponteiro) e notas do dono (--nota ou --corpo)."
     proximo: "expediente anotar --help"
   - codigo: item-inexistente
     classe_saida: engano
     atos: [ler, anotar, riscar]
     regra: "referencia:lousa"
     diagnostico: "O item pedido não está na lousa da cadeira."
-    cura: "Confira a chave na pauta de `expediente ler`; em anotar, crie o item com moldura ou corpo antes de afirmar ou editar trecho."
+    cura: "Confira a chave na pauta de `expediente ler`; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
     proximo: "expediente ler"
   - codigo: cadeira-ausente
     classe_saida: erro
@@ -278,15 +263,15 @@ codigos:
     classe_saida: erro
     atos: [anotar]
     regra: "referencia:lousa"
-    diagnostico: "A chamada mistura modos (moldura, corpo, afirmação, sangria) em item que já está na lousa, ou junta --stdin com --sangria."
-    cura: "Altere um modo por chamada e não envie corpo e sangria pela entrada padrão juntos."
+    diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
+    cura: "Use apenas uma forma de edição do corpo por chamada."
     proximo: "expediente anotar --help"
   - codigo: argumento-ausente
     classe_saida: erro
     atos: [anotar, riscar]
     regra: "referencia:lousa"
     diagnostico: "A chamada omitiu a chave do trabalho ou a alteração a gravar."
-    cura: "Informe a chave do item e, em anotar, ao menos uma alteração de moldura, corpo, afirmação ou sangria."
+    cura: "Informe a chave do item e, em anotar, ao menos um ponteiro (--ponteiro) ou uma nota do dono (--nota, --corpo ou --stdin)."
     proximo: "expediente anotar --help"
   - codigo: conflito-de-versao
     classe_saida: engano
@@ -295,34 +280,13 @@ codigos:
     diagnostico: "A versão informada diverge da versão vigente na lousa."
     cura: "Releia o item com `expediente ler <chave>` para obter a versão vigente."
     proximo: "expediente ler"
-  - codigo: ocasiao-ausente
-    classe_saida: erro
-    atos: [anotar]
-    regra: "referencia:lousa"
-    diagnostico: "Guardar item na lousa exige ao menos uma ocasião de voltar."
-    cura: "Informe --ocasiao-card, --ocasiao-pedido ou --ocasiao-chapeu."
-    proximo: "expediente anotar --help"
   - codigo: corpo-excedido
     classe_saida: erro
     atos: [anotar]
     regra: "referencia:lousa"
-    diagnostico: "O corpo do item (1.500 tokens) ou o pacote de sangria (600 tokens) excede o teto."
+    diagnostico: "O conteúdo do item na lousa excede o teto de 1.500 tokens."
     cura: "Reduza ou remova o que venceu antes de gravar."
     proximo: "expediente ler"
-  - codigo: sobreposicao-de-afirmacao
-    classe_saida: erro
-    atos: [anotar]
-    regra: "referencia:lousa"
-    diagnostico: "Já existe afirmação vigente para o mesmo assunto."
-    cura: "Informe --relacao atualiza|corrige|retrata com --responde ou marque --independente."
-    proximo: "expediente anotar --help"
-  - codigo: revisao-invalida
-    classe_saida: erro
-    atos: [anotar]
-    regra: "referencia:lousa"
-    diagnostico: "Relação de revisão inválida, alvo inexistente ou retratação revista."
-    cura: "Confira os identificadores de afirmações com `expediente ler <chave> --historico`."
-    proximo: "expediente ler --help"
   - codigo: memoria-fora
     classe_saida: quebra
     dispara: parada:dependencia-externa
@@ -337,11 +301,12 @@ codigos:
     atos: [abrir, ler, anotar, riscar, descansar]
     regra: "interface-de-verbo:expediente#codigos-de-saida"
     diagnostico: "A sessão atingiu a catraca dura de orçamento de tokens na porta."
-    cura: "Grave a sangria de contexto com `expediente anotar <chave> --sangria` e encerre o expediente com `expediente descansar`."
-    proximo: "expediente anotar --help"
+    cura: "Encerre o expediente com `expediente descansar` e retome o trabalho em nova sessão."
+    proximo: "expediente descansar --help"
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa
+    atos: [abrir, ler, anotar, riscar, descansar]
     regra: "interface-de-verbo:expediente#codigos-de-saida"
     diagnostico: "A dependência {dependencia} do expediente não respondeu."
     cura: "Confira a saúde da dependência de sessão antes de repetir."
