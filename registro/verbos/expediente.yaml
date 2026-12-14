@@ -144,43 +144,29 @@ operacoes:
     ato_catalogo: escrever
     escrita: true
     exige_sessao: true
-    resumo: cria o item na lousa da cadeira da sessão quando a chave não está lá; quando está, atualiza só o modo pedido (moldura, corpo, afirmação ou sangria), sem tocar o ciclo da sessão
+    resumo: cria item na lousa da cadeira da sessão ou atualiza um modo (moldura, corpo, afirmação ou sangria)
     uso:
-      - "expediente anotar <chave> [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--chapeu <slug>] [--guardar (--ocasiao-card <n>|--ocasiao-pedido <t>|--ocasiao-chapeu <slug>) [--estado-card <e>]] [--versao <v>] [--sessao-id <uuid>] [--json]"
-      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--antes <a> --depois <d> [--todos]|--limpar) [--versao <v>] [--sessao-id <uuid>] [--json]"
-      - "expediente anotar <chave> (--afirmar <t> [--assunto <s>] [--tipo <t>] [--apoio <k>]... [--etiqueta <k>]... [--responde <id> --relacao <r>] [--independente] | --retratar <id> [--motivo <t>]) [--versao <v>] [--sessao-id <uuid>] [--json]"
-      - "expediente anotar <chave> (--sangria|--sangria-json <j>|--foco <t> --decisao <t>... --descartado <caminho::motivo>... --ponteiro <p>... --proxima-jogada <t>) [--versao <v>] [--sessao-id <uuid>] [--json]"
+      - "expediente anotar <chave> [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--chapeu <slug>] [--guardar --ocasiao-*] [--versao <v>]"
+      - "expediente anotar <chave> (--corpo <t>|--stdin|--anexar <t>|--substituir <t>|--antes <a> --depois <d>|--limpar) [--versao <v>]"
+      - "expediente anotar <chave> (--afirmar <t> [--assunto <s>] [--tipo <t>] [--responde <id> --relacao <r>] [--independente] | --retratar <id>)"
+      - "expediente anotar <chave> (--sangria|--sangria-json <j>|--foco <t> --decisao <t> --descartado <c::m> --ponteiro <p> --proxima-jogada <t>)"
     flags:
       - flag: "--card <n>"
-        resumo: item card:<n>, no lugar da chave posicional (também --turno <id> ou --chave <k>)
+        resumo: chave card:<n> (também --turno <id> ou --chave <k>)
       - flag: "--estagio <t>"
-        resumo: estágio atual na moldura (também --proxima-jogada, --criterio-fecho, --chapeu, --guardar, --ocasiao-*, --estado-card)
+        resumo: estágio na moldura (com --proxima-jogada, --criterio-fecho, --chapeu, --guardar, --ocasiao-*, --estado-card)
       - flag: "--corpo <t>"
-        resumo: corpo do item até 1500 tokens; em item que já está na lousa, substitui o corpo inteiro (ou --stdin)
-      - flag: "--anexar <t>"
-        resumo: acrescenta ao fim do corpo (aceita --acrescentar)
-      - flag: "--antes <a>"
-        resumo: trecho a localizar para troca com --depois (opcional --todos; só em item que já está na lousa)
-      - flag: "--substituir <t>"
-        resumo: substitui o corpo inteiro (ou --limpar para esvaziar)
-      - flag: "--stdin"
-        resumo: lê o texto do corpo pela entrada padrão
+        resumo: corpo até 1500 tokens (ou --stdin, --anexar, --substituir, --antes/--depois/--todos, --limpar)
       - flag: "--afirmar <t>"
-        resumo: registra afirmação, negativa ou decisão em item que já está na lousa (--tipo, --assunto, --apoio, --etiqueta)
-      - flag: "--retratar <id>"
-        resumo: retrata afirmação pelo id (irreversível; opcional --motivo)
-      - flag: "--responde <id>"
-        resumo: id da afirmação revista com --relacao atualiza|corrige|retrata
-      - flag: "--independente"
-        resumo: permite coexistir afirmação no mesmo assunto
+        resumo: registra afirmação (--tipo, --assunto, --apoio, --etiqueta, --responde/--relacao, --independente) ou --retratar <id>
       - flag: "--sangria"
-        resumo: grava a sangria de contexto com JSON na entrada padrão (ou --sangria-json, --foco, --decisao, --descartado, --ponteiro; até 600 tokens), vinculada à sessão aberta
+        resumo: sangria por JSON em stdin (ou --sangria-json, --foco, --decisao, --descartado, --ponteiro; até 600 tokens)
       - flag: "--versao <v>"
-        resumo: versão otimista esperada (saída 1 se divergir; só em item que já está na lousa)
+        resumo: versão otimista esperada (saída 1 se divergir)
       - flag: "--sessao-id <uuid>"
-        resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO); a lousa é a da cadeira desta sessão
+        resumo: UUID da sessão ativa (ou PF_SESSAO); define a cadeira da lousa
       - flag: "--json"
-        resumo: emite o item gravado em JSON com a versão (com sangria_valida quando grava sangria)
+        resumo: emite o item gravado em JSON (com sangria_valida na sangria)
     exemplo: "expediente anotar card:4997 --estagio executando --proxima-jogada \"subir pela esteira\" --sessao-id <uuid>"
 
   - nome: riscar
