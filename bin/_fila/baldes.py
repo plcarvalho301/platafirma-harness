@@ -37,10 +37,10 @@ TIPO_TRANSICAO_BALDE = "mensageria.transicao.servico:eventos:eventos-api"
 TIPO_PONTUAL_BALDE = "mensageria.pontual.servico:eventos:eventos-api"
 FORMAS_BALDE = ("listar", "ler", "enviar", "trocar", "tratar")
 SITUACOES_BALDE = ("abertas", "saidas", "todas")
+JEITOS_ENCERRAMENTO_MANUAL = ("resolvida", "englobada", "cancelada")
 HTTP_TIMEOUT_PADRAO_S = 15.0
 _RE_SLUG_BALDE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
 _RE_DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_RE_CHAVE_SEQ = re.compile(r"^(\d{4})\.(\d{4,})\.([a-z0-9_-]+)$")
 
 
 class _ErroParseBalde(Exception):
@@ -521,14 +521,23 @@ def _erro_http_para_balde(
         estado_atual = detalhe.get("estado_atual")
         if tipo == "ConflitoDeEstado" or estado_atual is not None:
             suf = f" (estado atual: {estado_atual})" if estado_atual else ""
+            if estado_atual == "aposentado":
+                regra = "2026.4975.r6 · balde aposentado não aceita novas admissões nem alocação de chave"
+                prox = "fila listar balde"
+            elif onde == "fila enviar balde":
+                regra = "2026.4975.r6 · chave já existente no balde não aceita nova admissão"
+                prox = f"fila ler balde {alvo}"
+            else:
+                regra = "2026.4898.r4 · item já encerrado não aceita nova baixa"
+                prox = f"fila ler balde {alvo}"
             return _ErroBalde(
                 saida=1,
                 codigo="conflito-de-estado",
                 onde=onde,
                 recebido=alvo,
-                regra="2026.4898.r4 · item já encerrado não aceita nova baixa",
+                regra=regra,
                 cura=f"{msg}{suf}",
-                proximo=f"fila ler balde {alvo}",
+                proximo=prox,
             )
         return _ErroBalde(
             saida=1,
@@ -703,8 +712,8 @@ def _agora_utc_e_uuid_v7() -> tuple[str, str]:
     return ts_iso, str(uuid.UUID(int=u_int))
 
 
-def _parsear_pares_dado(itens: list[str], onde: str) -> dict[str, str]:
-    dados: dict[str, str] = {}
+def _parsear_pares_dado(itens: list[str], onde: str) -> dict[str, list[str]]:
+    dados: dict[str, list[str]] = {}
     for bruto in itens:
         if "=" not in bruto:
             raise _ErroBalde(
@@ -729,8 +738,158 @@ def _parsear_pares_dado(itens: list[str], onde: str) -> dict[str, str]:
                 cura=f"Preencha chave e valor em --dado ({bruto!r}).",
                 proximo=f"{onde} --help",
             )
-        dados[k] = v
+        dados.setdefault(k, []).append(v)
     return dados
+
+
+def _validar_campo_lista_texto(
+    campo: str, bruto: Any, spec: Mapping[str, Any], *, onde: str
+) -> list[str]:
+    if isinstance(bruto, str):
+        itens_brutos = [bruto]
+    elif isinstance(bruto, (list, tuple)):
+        itens_brutos = list(bruto)
+    else:
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo}={bruto!r}",
+            regra=f"campo {campo!r} exige lista de textos",
+            cura=f"Informe um item por opção --dado {campo}=<valor>.",
+            proximo=f"{onde} --help",
+        )
+    min_itens = int(spec.get("min_itens", 0))
+    max_itens = int(spec.get("max_itens", 64))
+    item_max = int(spec.get("item_max", 1000))
+    padrao = spec.get("padrao")
+    deduplicar = bool(spec.get("deduplicar", True))
+    itens_norm: list[str] = []
+    vistos: set[str] = set()
+    for item in itens_brutos:
+        txt = str(item).strip()
+        if not txt:
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}=(vazio)",
+                regra=f"campo {campo!r} não aceita item vazio",
+                cura=f"Informe itens não vazios em --dado {campo}=<valor>.",
+                proximo=f"{onde} --help",
+            )
+        if len(txt) > item_max:
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={txt[:60]}",
+                regra=f"cada item de {campo!r} aceita no máximo {item_max} caracteres",
+                cura=f"Reduza o tamanho do item em --dado {campo}=<valor> para até {item_max} caracteres.",
+                proximo=f"{onde} --help",
+            )
+        if padrao is not None and not re.fullmatch(str(padrao), txt):
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={txt}",
+                regra=f"item de {campo!r} deve seguir o padrão {padrao!r}",
+                cura=f"Corrija o item {txt!r} em --dado {campo}=<valor> para o padrão exigido pelo schema.",
+                proximo=f"{onde} --help",
+            )
+        if deduplicar:
+            if txt in vistos:
+                continue
+            vistos.add(txt)
+        itens_norm.append(txt)
+    if len(itens_norm) < min_itens:
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo} ({len(itens_norm)} item(ns))",
+            regra=f"campo {campo!r} exige ao menos {min_itens} item(ns)",
+            cura=f"Informe ao menos {min_itens} item(ns) com --dado {campo}=<valor>.",
+            proximo=f"{onde} --help",
+        )
+    if len(itens_norm) > max_itens:
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo} ({len(itens_norm)} item(ns))",
+            regra=f"campo {campo!r} aceita no máximo {max_itens} item(ns)",
+            cura=f"Reduza a quantidade de itens em --dado {campo}=<valor> para até {max_itens}.",
+            proximo=f"{onde} --help",
+        )
+    return itens_norm
+
+
+def _validar_campo_escalar(
+    campo: str, bruto: Any, spec: Mapping[str, Any], *, onde: str
+) -> str:
+    if isinstance(bruto, (list, tuple)):
+        if len(bruto) > 1:
+            raise _ErroBalde(
+                saida=2,
+                codigo="forma-invalida",
+                onde=onde,
+                recebido=f"{campo} ({len(bruto)} valores)",
+                regra=f"campo {campo!r} não é lista de textos e aceita apenas um valor",
+                cura=f"Informe --dado {campo}=<valor> uma única vez.",
+                proximo=f"{onde} --help",
+            )
+        valor = str(bruto[0]) if bruto else ""
+    else:
+        valor = str(bruto)
+    tipo = spec.get("tipo")
+    if tipo == "enum":
+        valores = spec.get("valores") or []
+        if valor not in valores:
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={valor}",
+                regra=f"campo {campo!r} aceita apenas {valores}",
+                cura=f"Corrija o campo {campo!r} para um de: {', '.join(str(v) for v in valores)}.",
+                proximo=f"{onde} --help",
+            )
+    elif tipo == "data" and not _RE_DATA_ISO.fullmatch(valor):
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=f"{campo}={valor}",
+            regra=f"campo {campo!r} exige data no formato AAAA-MM-DD",
+            cura=f"Informe {campo!r} no formato AAAA-MM-DD.",
+            proximo=f"{onde} --help",
+        )
+    elif tipo == "texto":
+        max_len = spec.get("max")
+        if max_len is not None and len(valor) > int(max_len):
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={valor[:60]}",
+                regra=f"campo {campo!r} aceita no máximo {int(max_len)} caracteres",
+                cura=f"Reduza o valor de --dado {campo}=<valor> para até {int(max_len)} caracteres.",
+                proximo=f"{onde} --help",
+            )
+        padrao = spec.get("padrao")
+        if padrao is not None and not re.fullmatch(str(padrao), valor):
+            raise _ErroBalde(
+                saida=2,
+                codigo="campo-fora-do-schema",
+                onde=onde,
+                recebido=f"{campo}={valor}",
+                regra=f"campo {campo!r} deve seguir o padrão {padrao!r}",
+                cura=f"Corrija --dado {campo}={valor} para o padrão exigido pelo schema.",
+                proximo=f"{onde} --help",
+            )
+    return valor
 
 
 def _validar_dados_contra_schema(
@@ -771,31 +930,12 @@ def _validar_dados_contra_schema(
     saida: dict[str, Any] = {}
     for campo, valor in dados.items():
         spec = obrig.get(campo) or opc.get(campo) or {}
-        if isinstance(spec, Mapping):
-            tipo = spec.get("tipo")
-            if tipo == "enum":
-                valores = spec.get("valores") or []
-                if valor not in valores:
-                    raise _ErroBalde(
-                        saida=2,
-                        codigo="campo-fora-do-schema",
-                        onde=onde,
-                        recebido=f"{campo}={valor}",
-                        regra=f"campo {campo!r} aceita apenas {valores}",
-                        cura=f"Corrija o campo {campo!r} para um de: {', '.join(str(v) for v in valores)}.",
-                        proximo=f"{onde} --help",
-                    )
-            elif tipo == "data" and not _RE_DATA_ISO.fullmatch(str(valor)):
-                raise _ErroBalde(
-                    saida=2,
-                    codigo="campo-fora-do-schema",
-                    onde=onde,
-                    recebido=f"{campo}={valor}",
-                    regra=f"campo {campo!r} exige data no formato AAAA-MM-DD",
-                    cura=f"Informe {campo!r} no formato AAAA-MM-DD.",
-                    proximo=f"{onde} --help",
-                )
-        saida[campo] = valor
+        if isinstance(spec, Mapping) and spec.get("tipo") == "lista_texto":
+            saida[campo] = _validar_campo_lista_texto(campo, valor, spec, onde=onde)
+        elif isinstance(spec, Mapping):
+            saida[campo] = _validar_campo_escalar(campo, valor, spec, onde=onde)
+        else:
+            saida[campo] = _validar_campo_escalar(campo, valor, {}, onde=onde)
     return saida
 
 
@@ -815,25 +955,23 @@ def _validar_data_medido(valor: str | None, onde: str) -> str:
 
 
 def _gerar_chave_item(
-    schema: Mapping[str, Any], destino: DestinoResolvido, *, onde: str
+    schema: Mapping[str, Any], destino: DestinoResolvido, *, token: str | None, onde: str
 ) -> str:
-    ident = schema.get("identidade_item") if isinstance(schema.get("identidade_item"), Mapping) else {}
-    sufixo = str(ident.get("sufixo") or schema.get("balde") or "item").strip()
-    ano = datetime.now(timezone.utc).strftime("%Y")
-    url_leitura = f"{destino.endereco_http}{destino.rota_leitura}?situacao=todas"
-    maior = 0
-    try:
-        leitura = _requisicao_json("GET", url_leitura, onde=onde, alvo=str(schema.get("balde") or ""))
-        for item in leitura.get("itens") or ():
-            if not isinstance(item, Mapping):
-                continue
-            ch = str(item.get("chave") or "").strip()
-            m = _RE_CHAVE_SEQ.fullmatch(ch)
-            if m and m.group(1) == ano and m.group(3) == sufixo:
-                maior = max(maior, int(m.group(2)))
-    except _ErroBalde:
-        maior = 0
-    return f"{ano}.{maior + 1:04d}.{sufixo}"
+    slug = str(schema.get("balde") or "").strip()
+    url = f"{destino.endereco_http}{destino.rota_escrita}/proxima-chave"
+    resp = _requisicao_json("POST", url, onde=onde, alvo=slug, token=token)
+    chave = str(resp.get("chave") or "").strip()
+    if not chave:
+        raise _ErroBalde(
+            saida=3,
+            codigo="resposta-invalida",
+            onde=onde,
+            recebido=url,
+            regra="2026.4975.r6 · rota proxima-chave deve devolver o campo chave preenchido",
+            cura=f"Resposta sem campo chave ao alocar chave em {url}.",
+            proximo="ops listar instancia",
+        )
+    return chave
 
 
 def _montar_envelope(
@@ -982,7 +1120,17 @@ def _balde_ler(argv: list[str]) -> int:
     if isinstance(dados, Mapping) and dados:
         _escrever("  dados:")
         for k, v in sorted(dados.items()):
-            _escrever(f"    {k}: {v}")
+            if isinstance(v, list):
+                if not v:
+                    _escrever(f"    {k}: (vazio)")
+                elif len(v) == 1:
+                    _escrever(f"    {k}: {v[0]}")
+                else:
+                    _escrever(f"    {k}:")
+                    for elem in v:
+                        _escrever(f"      - {elem}")
+            else:
+                _escrever(f"    {k}: {v}")
     if args.historico and isinstance(item.get("historico"), list):
         _escrever(f"  histórico ({len(item['historico'])} evento(s)):")
         for ev in item["historico"]:
@@ -1045,7 +1193,7 @@ def _balde_enviar(argv: list[str]) -> int:
     dados_brutos = _parsear_pares_dado(list(args.dados or []), onde)
     dados_validos = _validar_dados_contra_schema(dados_brutos, schema, parcial=False, onde=onde)
 
-    item_chave = (args.chave or "").strip() or _gerar_chave_item(schema, dest, onde=onde)
+    item_chave = (args.chave or "").strip() or _gerar_chave_item(schema, dest, token=token, onde=onde)
     payload = {
         "ato": "admitir",
         "balde": schema["balde"],
@@ -1183,17 +1331,39 @@ def _balde_tratar(argv: list[str]) -> int:
             proximo=f"{onde} --help",
         )
 
+    if como == "despachada":
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=como,
+            regra="2026.4975.r1 · fila tratar balde não aceita despachada no encerramento manual",
+            cura="Use --como resolvida, englobada ou cancelada; despachar exige criar card de lote pela API do rastreador.",
+            proximo=f"{onde} --help",
+        )
+    if como not in JEITOS_ENCERRAMENTO_MANUAL:
+        aceitos_man = ", ".join(JEITOS_ENCERRAMENTO_MANUAL)
+        raise _ErroBalde(
+            saida=2,
+            codigo="campo-fora-do-schema",
+            onde=onde,
+            recebido=como,
+            regra=f"2026.4975.r1 · fila tratar balde aceita apenas os jeitos de saída manuais: {aceitos_man}",
+            cura=f"Use --como com um dos jeitos aceitos: {aceitos_man}.",
+            proximo=f"{onde} --help",
+        )
+
     schema = _buscar_schema_balde(args.slug, onde)
     jeitos = ((schema.get("ciclo") or {}).get("jeitos_de_saida")) or {}
     if isinstance(jeitos, Mapping) and como not in jeitos:
-        aceitos = ", ".join(sorted(jeitos))
+        aceitos = ", ".join(sorted(j for j in jeitos if j in JEITOS_ENCERRAMENTO_MANUAL))
         raise _ErroBalde(
             saida=2,
             codigo="campo-fora-do-schema",
             onde=onde,
             recebido=como,
             regra=f"jeito de saída {como!r} não declarado no ciclo do balde {schema.get('balde')!r}",
-            cura=f"Use um jeito de saída aceito pelo schema: {aceitos}.",
+            cura=f"Use um jeito de saída manual aceito pelo schema: {aceitos}.",
             proximo=f"{onde} --help",
         )
     dest = resolver_destino(schema, onde=onde)
