@@ -144,7 +144,7 @@ def _forma(valor, padrao: re.Pattern, campo: str, inv: Invalidos):
     return None
 
 
-def _normalizar_escopo(valor, inv: Invalidos):
+def _normalizar_escopo(valor: object, inv: Invalidos) -> str | None:
     """Aceita `#N`, `atendimento` e `card:<ref>` (gravado pelos atos) traduzindo `card:` para `#N`."""
     if valor in _VAZIO:
         return None

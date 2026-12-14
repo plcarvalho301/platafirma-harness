@@ -1856,6 +1856,7 @@ criar() {
   printf '%s' "$resp_criar" | jq -r "$JQ_ROT"'"item \(rotn) criado: \(.titulo)"'
   chave_criada=$(printf '%s' "$resp_criar" | jq -r '.chave // empty' 2>/dev/null || true)
   [ -n "$chave_criada" ] && _registrar_escopo_sessao "$chave_criada"
+  return 0
 }
 
 # EDITAR É O PATCH DO CORPO COM NOME DE ATO: toda chamada
