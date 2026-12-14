@@ -500,12 +500,72 @@ except (AttributeError, KeyError, TypeError, ValueError):
 
 # --- verbos -----------------------------------------------------------------
 
+# Resolve os contêineres de uma stack: primeiro pelo projeto compose (stack_conteineres),
+# depois pela projeção de topologia (lib/topologia.py). Emite "nome estado saude" ordenado.
+_conteineres_da_stack() {  # $1=slug
+  local slug="$1" linhas
+  linhas="$(stack_conteineres "$slug" | sort)"
+  if [ -n "$linhas" ]; then
+    printf '%s\n' "$linhas"
+    return 0
+  fi
+  docker ps -a --format '{{json .}}' 2>/dev/null \
+    | PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" python3 - "$slug" <<'PY'
+import json, re, sys
+from topologia import carregar_topologia_projecao, stack_do_container
+
+slug = sys.argv[1].strip()
+try:
+    topologia = carregar_topologia_projecao()
+except Exception:
+    sys.exit(0)
+achados = []
+for linha in sys.stdin:
+    linha = linha.strip()
+    if not linha:
+        continue
+    d = json.loads(linha)
+    labels = {}
+    for par in re.split(r",(?=[A-Za-z0-9_.-]+=)", d.get("Labels") or ""):
+        k, sep, v = par.partition("=")
+        if sep:
+            labels[k.strip()] = v.strip()
+    if stack_do_container(labels, topologia) != slug:
+        continue
+    nome = (d.get("Names") or "").strip()
+    estado = (d.get("State") or "-").strip()
+    status = d.get("Status") or ""
+    m = re.search(r"\(([^()]*)\)\s*$", status)
+    saude = m.group(1).strip() if m else "-"
+    if nome:
+        achados.append((nome, estado, saude))
+for nome, estado, saude in sorted(achados):
+    print(f"{nome} {estado} {saude}")
+PY
+}
+
 _estado_texto() {
   local alvo="${1:-}"
   if [ -n "$alvo" ]; then
     e_conteiner "$alvo" && { docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -E "^$alvo\\s" || echo "$alvo: não está em execução"; return; }
-    e_unit "$alvo" || { echo "$alvo: sem contêiner (parado ou removido) e sem unit de usuário com esse nome"; return; }
-    systemctl --user status "$alvo" --no-pager -n 0 || true
+    if e_unit "$alvo"; then
+      systemctl --user status "$alvo" --no-pager -n 0 || true
+      return
+    fi
+    local st_linhas nome est saude
+    st_linhas="$(_conteineres_da_stack "$alvo")"
+    if [ -n "$st_linhas" ]; then
+      while read -r nome est saude; do
+        [ -n "$nome" ] || continue
+        if [ "$saude" = "-" ] || [ -z "$saude" ]; then
+          printf '%s\t%s\n' "$nome" "$est"
+        else
+          printf '%s\t%s (%s)\n' "$nome" "$est" "$saude"
+        fi
+      done <<< "$st_linhas"
+      return
+    fi
+    echo "$alvo: sem contêiner (parado ou removido) e sem unit de usuário com esse nome"
     return
   fi
   echo "== contêineres";                        conteineres
@@ -532,6 +592,17 @@ _estado_json_corpo() {
   local alvo="${1:-}"
   local c u t
   c=$(_conteineres_json "$alvo") || return $?
+  if [ -n "$alvo" ] && [ "$c" = "[]" ] && ! e_unit "$alvo"; then
+    local st_linhas
+    st_linhas="$(_conteineres_da_stack "$alvo")"
+    if [ -n "$st_linhas" ]; then
+      c=$(_conteineres_json "" | python3 -c '
+import json, sys
+nomes = {ln.split()[0] for ln in sys.argv[1].splitlines() if ln.strip()}
+print(json.dumps([it for it in json.load(sys.stdin) if it.get("nome") in nomes]))
+' "$st_linhas") || return $?
+    fi
+  fi
   u=$(_units_json "$alvo") || return $?
   t=$(_timers_json "$alvo") || return $?
   python3 -c '
@@ -859,6 +930,25 @@ saude() {
   fi
 }
 
+_logs_conteiner() {  # $1=nome $2=n $3=desde $4=ate $5=filtro $6=janela
+  local nome="$1" n="$2" desde="$3" ate="$4" filtro="$5" janela="$6"
+  local tmp rc=0
+  tmp=$(mktemp) || return 3
+  local -a opcoes=()
+  [ -n "$desde" ] && opcoes+=(--since "$desde")
+  [ -n "$ate" ] && opcoes+=(--until "$ate")
+  if [ "$janela" = 1 ]; then opcoes+=(--tail all); else opcoes+=(--tail "$n"); fi
+  docker logs "${opcoes[@]}" "$nome" >"$tmp" 2>&1 || rc=$?
+  if [ "$rc" != 0 ]; then cat "$tmp"; rm -f "$tmp"; return 3; fi
+  if [ -n "$filtro" ]; then
+    # Texto literal: não interpreta expressão ou opção fornecida pelo chamador.
+    grep -F -- "$filtro" "$tmp" | tail -n "$n" || true
+  else
+    tail -n "$n" "$tmp"
+  fi
+  rm -f "$tmp"
+}
+
 logs() {
   [ $# -ge 1 ] || ajuda_recusar_uso "${VERBO_ATUAL:-ops}" "${ATO_ATUAL:-logs}"
   if [ "$1" = "coleta" ]; then shift; _coleta_logs_cmd 1 "$@"; return $?; fi
@@ -891,11 +981,26 @@ logs() {
       sudo -n /usr/local/libexec/platafirma/leitor-logs "$n" >"$tmp" 2>&1 || rc=$?
     fi
   elif e_conteiner "$alvo"; then
-    [ -n "$desde" ] && opcoes+=(--since "$desde")
-    [ -n "$ate" ] && opcoes+=(--until "$ate")
-    if [ "$janela" = 1 ]; then opcoes+=(--tail all); else opcoes+=(--tail "$n"); fi
-    docker logs "${opcoes[@]}" "$alvo" >"$tmp" 2>&1 || rc=$?
+    rm -f "$tmp"
+    _logs_conteiner "$alvo" "$n" "$desde" "$ate" "$filtro" "$janela"
+    return $?
   else
+    if ! e_unit "$alvo"; then
+      local st_linhas nome _est _saude
+      st_linhas="$(_conteineres_da_stack "$alvo")"
+      if [ -n "$st_linhas" ]; then
+        rm -f "$tmp"
+        local primeiro=1
+        while read -r nome _est _saude; do
+          [ -n "$nome" ] || continue
+          [ "$primeiro" = 1 ] || echo
+          primeiro=0
+          printf '== %s\n' "$nome"
+          _logs_conteiner "$nome" "$n" "$desde" "$ate" "$filtro" "$janela" || return $?
+        done <<< "$st_linhas"
+        return 0
+      fi
+    fi
     [ -n "$desde" ] && opcoes+=(--since "$desde")
     [ -n "$ate" ] && opcoes+=(--until "$ate")
     if [ "$janela" = 0 ]; then opcoes+=(-n "$n"); fi
