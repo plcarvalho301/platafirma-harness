@@ -26,7 +26,7 @@ from dependencias_gabarito import executar_coleta_cli as _executar_dependencias_
 SLUGS_BACKUP = frozenset({"backup", "restaurar-backup"})
 SLUGS_LOUSA = frozenset({"copiar-lousas"})
 SLUGS_DEPENDENCIAS = frozenset({"dependencias-coleta"})
-SLUGS_PECA = frozenset({"diagrama", "despejo-caderno", "posto-gerador"})
+SLUGS_PECA = frozenset({"diagrama", "despejo-caderno", "carga-baldes-legados", "posto-gerador"})
 SLUGS_OPERACIONAIS = SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_DEPENDENCIAS | SLUGS_PECA
 _VERDADEIROS = frozenset({"true", "1", "sim", "yes"})
 _FALSOS = frozenset({"false", "0", "nao", "não", "no", ""})

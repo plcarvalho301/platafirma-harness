@@ -56,6 +56,17 @@
     "teto_s": 300,
     "motivo": "S4355: despejo único dos cadernos como mensagens pela rota POST /eventos/mensagem"
   },
+  "carga-baldes-legados": {
+    "dono": "dados",
+    "origem": "release",
+    "dir": "core",
+    "cwd": "deploy/eventos",
+    "modulo": "carga_baldes_legados",
+    "pythonpath": ["deploy/eventos"],
+    "python": "rag",
+    "teto_s": 600,
+    "motivo": "S5029: carga histórica dos baldes legados do rastreador no banco de eventos pela API, paridade e ensaio de reversão"
+  },
   "posto-gerador": {
     "dono": "engenharia",
     "origem": "release",
