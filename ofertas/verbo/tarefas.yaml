@@ -347,7 +347,7 @@ operacoes:
   - nome: comentar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Registra, edita, fecha ou apaga comentário tipado no card enviando sujeito e cadeira declarada.
+    resumo: Registra, edita, fecha ou apaga sumariamente comentário no card em chamada única.
     forma:
       - "tarefas comentar <chave> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
       - "tarefas comentar <chave> --fecha <n> \"<resultado> — <destino>\""

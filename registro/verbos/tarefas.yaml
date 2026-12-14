@@ -216,7 +216,7 @@ operacoes:
       - flag: "--edita <n>"
         resumo: substitui o corpo do comentário n
       - flag: "--apaga <n>"
-        resumo: apaga o comentário n do card (a API recusa apagar comentário aberto)
+        resumo: apaga sumariamente o comentário n do card em chamada única, sem trava
     exemplo: "tarefas comentar 4485 \"parecer: fita 2 pronta para revisão\""
 
   - nome: comentarios

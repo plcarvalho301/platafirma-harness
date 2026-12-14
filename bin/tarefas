@@ -202,17 +202,15 @@ uso:
   tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]...
                         [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>]
                         [--revisa <n> --relacao corrige|retrata] ["<txt>"]
-                                          cria comentário como micropublicação (sem texto, lê stdin);
-                                          buraco exige --apoio e linha Tamanho no corpo
+                                          cria comentário no card (sem texto, lê stdin)
   tarefas comentar <id> --fecha <n> "<resultado> — <destino>"
                                           fecha o comentário n gravando nova mensagem ligada a ele
                                           sem alterar o texto original
   tarefas comentar <id> --edita <n> ["<txt>"]
                                           troca o corpo do comentário n (lê stdin se sem texto,
-                                          converte em HTML como na criação; a API recusa trocar
-                                          o tipo ou mexer no fecho, R13)
-  tarefas comentar <id> --apaga <n>       apaga o comentário n do card sem deixar linha vigente
-                                          no lugar (a API recusa apagar comentário aberto)
+                                          converte em HTML como na criação)
+  tarefas comentar <id> --apaga <n>       apaga sumariamente o comentário n do card em chamada
+                                          única, sem trava
   tarefas comentarios <id> [--tipo <t>|--todos-tipos] [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>]
                            [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro]
                                           lista os comentários vigentes do item, em ordem;

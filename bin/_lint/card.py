@@ -45,8 +45,6 @@ _FC_PADRAO: dict[str, tuple[str, str]] = {
     "FC1": ("bloqueante", "Inclua a seção faltante na ordem da shape do nível"),
     "FC2": ("bloqueante", "Preencha o campo com valor válido do vocabulário"),
     "FC3": ("aviso", "Mantenha o item no inventário e retire a repetição do corpo"),
-    "FC4": ("bloqueante", "Encurte a primeira linha e abra com o tipo declarado"),
-    "FC5": ("bloqueante", "Acrescente a linha obrigatória exigida pelo tipo"),
     "FC8": ("bloqueante", "Preencha no inventário o campo que falta no item apontado"),
     "FC9": ("bloqueante", "Grave a classe ou o documento na Olaria, ou declare o ato de saída no item"),
     "FC10": ("bloqueante", "Informe ao menos uma capacidade válida do catálogo oficial"),
@@ -1278,34 +1276,9 @@ def _limite_primeira_linha_fc4(itens_por_id: dict[str, dict]) -> int:
 def _fc4_fc5_comentarios(
     nome_alvo: str, lista_comentarios: list[Comentario], itens_por_id: dict[str, dict],
 ) -> list[Apontamento]:
-    sev4, cura4 = _meta_fc(itens_por_id, "FC4")
-    sev5, cura5 = _meta_fc(itens_por_id, "FC5")
-    re_tipo_fc4 = _regex_tipo_fc4(itens_por_id)
-    limite_fc4 = _limite_primeira_linha_fc4(itens_por_id)
-    obrigatoria_por_tipo = {
-        "insumo": "Traz:",
-        "buraco": "Tamanho:",
-        "decisao": "Descartado:",
-    }
-    apontamentos: list[Apontamento] = []
-    for c in lista_comentarios:
-        arq = f"{nome_alvo} comentário #{c.id}"
-        primeira = c.primeira()
-        if not primeira or len(primeira) > limite_fc4 or not re_tipo_fc4.match(_sem_acento(primeira)):
-            apontamentos.append(Apontamento(
-                arq, 1,
-                f"FC4 primeira linha fora da forma (ate {limite_fc4} chars com tipo declarado)",
-                cura4, severidade=sev4, id="FC4",
-            ))
-        tipo = _sem_acento((c.tipo() or "").lower())
-        exigida = obrigatoria_por_tipo.get(tipo)
-        if exigida and c.linha_com(exigida) is None:
-            apontamentos.append(Apontamento(
-                arq, 1,
-                f"FC5 comentario '{tipo}' sem linha obrigatoria '{exigida}'",
-                cura5, severidade=sev5, id="FC5",
-            ))
-    return apontamentos
+    """Incidente #5046 (política 0007): comentários nunca bloqueiam nem geram regra de negócio."""
+    _ = (nome_alvo, lista_comentarios, itens_por_id)
+    return []
 
 
 _ESTADOS_ANTES_DA_FORMALIZACAO = frozenset({"captada", "em lapidacao"})
@@ -1564,7 +1537,8 @@ def verificar_forma_de_card(
     comentarios: str | None = None,
     lista: dict | None = None,
 ) -> tuple[list[Apontamento], str, int | None, list[str]]:
-    """Aplica os itens FC1–FC5 e FC8–FC10 do gabarito `forma-de-card` sobre qualquer nível de card."""
+    """Aplica os itens FC1–FC3 e FC8–FC10 do gabarito `forma-de-card` sobre o card (sem comentários, #5046)."""
+    _ = comentarios
     alvo = alvo or "-"
     if texto is not None:
         conteudo, nome_alvo = texto, alvo
@@ -1580,9 +1554,6 @@ def verificar_forma_de_card(
         if not lista:
             raise ValueError(RC_INDETERMINAVEL, f"gabarito '{CHAVE_FORMA_DE_CARD}' nao servido pelo acervo")
 
-    if comentarios is None and texto is None and nome_alvo.startswith("#"):
-        comentarios = _carregar_comentarios_card(nome_alvo[1:])
-
     itens_por_id = {
         str(it.get("id") or "").strip(): it
         for it in (lista.get("itens") or [])
@@ -1594,7 +1565,6 @@ def verificar_forma_de_card(
     apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado, itens_por_id)
     apontamentos += _fc2_metadados(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
-    apontamentos += _fc4_fc5_comentarios(nome_alvo, ler_comentarios(comentarios or ""), itens_por_id)
     apontamentos += _fc8_fc9_inventario(nome_alvo, nivel, estado, itens_por_id)
     apontamentos += _fc10_capacidades(nome_alvo, conteudo, nivel, itens_por_id)
     return apontamentos, CHAVE_FORMA_DE_CARD, (lista.get("rev") or 1), []
