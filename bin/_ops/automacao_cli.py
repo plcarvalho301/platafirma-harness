@@ -1006,11 +1006,18 @@ def _incidentes_abertos() -> set[str]:
     União de uma chamada por estado."""
     titulos: set[str] = set()
     for estado in ESTADOS_ABERTOS:                                  # uma chamada por estado: `--estado` repetido pode ser last-wins
-        p = _roda([str(_bin() / "tarefas"), "listar", "--estado", estado], timeout=60)
+        p = _roda([str(_bin() / "tarefas"), "listar", "--estado", estado, "--json"], timeout=60)
         if p.returncode != 0:
             motivo = (p.stderr.strip().splitlines() or ["sem retorno"])[0]
-            raise Falha(5, f"tarefas listar --estado {estado} saiu {p.returncode}: {motivo}")
-        titulos |= {linha.split("\t", 2)[2] for linha in p.stdout.splitlines() if linha.count("\t") >= 2}
+            raise Falha(5, f"tarefas listar --estado {estado} --json saiu {p.returncode}: {motivo}")
+        try:
+            dados = json.loads(p.stdout)
+        except json.JSONDecodeError as e:
+            raise Falha(5, f"tarefas listar --estado {estado} --json devolveu JSON inválido: {e}") from None
+        itens = dados.get("itens") if isinstance(dados, dict) else None
+        if not isinstance(itens, list):
+            raise Falha(5, f"tarefas listar --estado {estado} --json sem lista 'itens'")
+        titulos |= {item["titulo"] for item in itens if isinstance(item, dict) and isinstance(item.get("titulo"), str)}
     return titulos
 
 

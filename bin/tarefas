@@ -1026,7 +1026,7 @@ descarta_projeto() {
 # que vem em cada item (`estado_fase`). Peneirar aqui e não lá é o certo — inventar um
 # filtro `aberto=` no servidor duplicaria a régua de fase em dois lugares.
 monta_query() { # monta_query "$@" -> ecoa a query string
-  local q=""
+  local q="" campos_req="" tem_ultimos=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --cadeira)
@@ -1051,27 +1051,64 @@ monta_query() { # monta_query "$@" -> ecoa a query string
         local exe="${2:?--executor pede o nome da cadeira}"
         q="$q&executor=$exe"; shift 2 ;;
       --pai)
-        local p_id; p_id=$(so_id "${2:?--pai pede o id do pai}")
+        local p_id; p_id=$(so_id "${2:?--pai pede o id do pai}") || return $?
         q="$q&pai=$p_id"; shift 2 ;;
       --paradas) shift ;;
       --nivel)
         local n
         case "${2:-}" in
-          épico|epico|0) n=0 ;;
-          feature|1)     n=1 ;;
-          story|2)       n=2 ;;
-          task|3)        n=3 ;;
-          ideia|4)       n=4 ;;
-          *) echo "nível desconhecido: ${2:-} (épico, feature, story, task, ideia)" >&2; exit 2 ;;
+          épico|epico|0)     n=0 ;;
+          feature|1)         n=1 ;;
+          story|2)           n=2 ;;
+          task|3)            n=3 ;;
+          ideia|4)           n=4 ;;
+          pequena-entrega|5) n=5 ;;
+          *)
+            local msg_nv="nível desconhecido: ${2:-} (épico, feature, story, task, ideia, pequena-entrega)"
+            printf '%s\n' "$msg_nv" >&2
+            _emitir_erro 2 "argumento-invalido" "tarefas ${cmd:-listar}" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_nv" "tarefas ${cmd:-listar} --help"
+            exit 2 ;;
         esac
         q="$q&nivel=$n"; shift 2 ;;
-      --campos) [ $# -ge 2 ] && [ -n "$2" ] || { echo "--campos exige lista" >&2; exit 2; }; shift 2 ;;
-      --ultimos) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "--ultimos exige número" >&2; exit 2; }; shift 2 ;;
+      --campos)
+        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z_]+(,[a-z_]+)*$ ]]; then
+          local msg_cp="--campos exige lista de campos separados por vírgula (ex.: id,titulo,estado)"
+          printf '%s\n' "$msg_cp" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas ${cmd:-listar}" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_cp" "tarefas ${cmd:-listar} --help"
+          exit 2
+        fi
+        campos_req="$2"; shift 2 ;;
+      --ultimos)
+        if [ $# -lt 2 ] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+          local msg_ul="--ultimos exige inteiro positivo"
+          printf '%s\n' "$msg_ul" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas ${cmd:-listar}" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_ul" "tarefas ${cmd:-listar} --help"
+          exit 2
+        fi
+        tem_ultimos=1; shift 2 ;;
       --json)    shift ;;
       *)
         ajuda_recusar_flag tarefas "${cmd:-listar}" "$1" ;;
     esac
   done
+  # Envia campos= na query HTTP quando todos os campos pertencem às colunas aceitas pela API
+  # e não há ordenação por data (--ultimos), garantindo `estado` para o portão do funil.
+  if [ -n "$campos_req" ] && [ "$tem_ultimos" -eq 0 ]; then
+    local todos_api=1 tem_est=0 _c
+    local IFS=','
+    for _c in $campos_req; do
+      case "$_c" in
+        estado) tem_est=1 ;;
+        id|titulo|cadeira|nivel|pai|pessoa|frente) ;;
+        *) todos_api=0; break ;;
+      esac
+    done
+    if [ "$todos_api" -eq 1 ]; then
+      local campos_http="$campos_req"
+      [ "$tem_est" -eq 1 ] || campos_http="${campos_http},estado"
+      q="$q&campos=$campos_http"
+    fi
+  fi
   printf '%s' "${q:+${q:1}}"
 }
 
@@ -1079,27 +1116,23 @@ _tem_json() { local a; for a in "$@"; do [ "$a" = "--json" ] && return 0; done; 
 _tem_flag() { local f="$1" a; shift; for a in "$@"; do [ "$a" = "$f" ] && return 0; done; return 1; }
 
 # A task sai como `t<n>` e leva a story no fim da linha, porque a listagem não tem o contexto que a
-# leitura da story dá (#4250); o card sai pelo id, como sempre.
-linhas() { # id (t<n> na task), marca de terminal, título
+# leitura da story dá (#4250); o card sai pela chave pública em 6 colunas separadas por tabulação.
+linhas() { # chave, nível, estado_mostrado, cadeira, executor, título
   jq -r "$JQ_ROT"'
     def da_story: if ((.chave // "") | test("\\.t[0-9]+$")) then " · story #" + ((.chave | capture("^(?:[0-9]{4}\\.)?(?<n>[0-9]+)\\.t").n) // (.pai | fmt4)) else "" end;
-    ([.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]
-     + ["entregue", "recusada", "cancelada", "englobada", "encerrada", "resolvido"]
-     | unique) as $term
-    | .itens[]
+    def nivel_txt: if .classe == "incidente" then "incidente" else (.nivel_nome // "—") end;
+    .itens[]
     | . as $it
-    | "\($it | rotn)\t\(if ($it.estado_derivado != null and ($term | index([$it.estado_derivado]) != null)) or ($it.estado_derivado == null and $it.estado_fase == "terminal") then "x" else " " end)\t\($it.titulo)\($it | da_story)"'
+    | "\($it | rotn)\t\($it | nivel_txt)\t\($it.estado_mostrado // $it.estado_derivado // $it.estado // "—")\t\($it.cadeira // "—")\t\($it.executor // "—")\t\($it.titulo)\($it | da_story)"'
 }
 
-linhas_com_data() { # id (t<n> na task), marca de terminal, data (AAAA-MM-DD), título
+linhas_com_data() { # chave, nível, estado_mostrado, cadeira, executor, data (AAAA-MM-DD), título
   jq -r "$JQ_ROT"'
     def da_story: if ((.chave // "") | test("\\.t[0-9]+$")) then " · story #" + ((.chave | capture("^(?:[0-9]{4}\\.)?(?<n>[0-9]+)\\.t").n) // (.pai | fmt4)) else "" end;
-    ([.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]
-     + ["entregue", "recusada", "cancelada", "englobada", "encerrada", "resolvido"]
-     | unique) as $term
-    | .itens[]
+    def nivel_txt: if .classe == "incidente" then "incidente" else (.nivel_nome // "—") end;
+    .itens[]
     | . as $it
-    | "\($it | rotn)\t\(if ($it.estado_derivado != null and ($term | index([$it.estado_derivado]) != null)) or ($it.estado_derivado == null and $it.estado_fase == "terminal") then "x" else " " end)\t\(($it.ultimo_movimento // $it.criado_em // "")[0:10])\t\($it.titulo)\($it | da_story)"'
+    | "\($it | rotn)\t\($it | nivel_txt)\t\($it.estado_mostrado // $it.estado_derivado // $it.estado // "—")\t\($it.cadeira // "—")\t\($it.executor // "—")\t\(($it.ultimo_movimento // $it.criado_em // "")[0:10])\t\($it.titulo)\($it | da_story)"'
 }
 
 # QUADRO: `--quadro` bypassa `/itens` e vai direto à
@@ -1179,16 +1212,38 @@ _projetar_campos() {
     | .itens |= map(. as $i | reduce $ks[] as $k ({}; .[$k] = $i[$k]))'
 }
 
-listar() { # listar [filtros] [--paradas] [--json] [--quadro discovery|delivery]   — só os abertos
+listar() { # listar [filtros] [--paradas] [--ultimos <n>] [--json] [--quadro discovery|delivery]   — só os abertos
   _tem_flag --quadro "$@" && { listar_quadro "$@"; return; }
-  local q; q=$(monta_query "$@")
+  local ultimos=""
+  local args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ultimos)
+        if [ $# -lt 2 ] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+          local msg_ul="--ultimos exige inteiro positivo"
+          printf '%s\n' "$msg_ul" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas listar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_ul" "tarefas listar --help"
+          exit 2
+        fi
+        ultimos="$2"
+        shift 2
+        ;;
+      *)
+        args+=("$1")
+        shift
+        ;;
+    esac
+  done
+  local q_args=("${args[@]}")
+  [ -n "$ultimos" ] && q_args+=(--ultimos "$ultimos")
+  local q; q=$(monta_query "${q_args[@]}") || return $?
   # AS PARADAS FICAM DE FORA: `despriorizada` é aberta (fase funil), mas é o que
   # ninguém está fazendo, e na fila de trabalho ela atrapalha. Entra com `--paradas`, ou quando o
   # estado é pedido pelo nome. A ordem da listagem é a do posto, que a API entrega pronta.
   local ocultar=true
-  _tem_flag --paradas "$@" && ocultar=false
+  _tem_flag --paradas "${args[@]}" && ocultar=false
   case "&$q&" in *"&estado=despriorizada&"*) ocultar=false ;; esac
-  local corpo; corpo=$(busca GET "/itens${q:+?$q}")
+  local corpo; corpo=$(busca GET "/itens${q:+?$q}") || return $?
   corpo=$(printf '%s' "$corpo" | jq --argjson ocultar "$ocultar" '
     ([.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]
      + ["entregue", "recusada", "cancelada", "englobada", "encerrada", "resolvido"]
@@ -1200,7 +1255,9 @@ listar() { # listar [filtros] [--paradas] [--json] [--quadro discovery|delivery]
           | select(
               if $it.estado_derivado != null
               then ($term | index([$it.estado_derivado]) == null)
-              else ($it.estado_fase != "terminal")
+              elif $it.estado_fase != null
+              then ($it.estado_fase != "terminal")
+              else ($term | index([$it.estado]) == null)
               end
             )
           | select(($ocultar | not) or ($it.estado != "despriorizada"))
@@ -1209,7 +1266,18 @@ listar() { # listar [filtros] [--paradas] [--json] [--quadro discovery|delivery]
         total
       }
     | .total = (.itens | length)')
-  if _tem_json "$@" || _tem_flag --campos "$@"; then printf '%s\n' "$corpo" | _projetar_campos "$@"; else printf '%s' "$corpo" | linhas; fi
+  if [ -n "$ultimos" ]; then
+    corpo=$(printf '%s' "$corpo" | jq --argjson n "$ultimos" '
+      .itens |= (sort_by(.ultimo_movimento // .criado_em // "") | reverse | .[0:$n])
+      | .total = (.itens | length)')
+  fi
+  if _tem_json "${args[@]}" || _tem_flag --campos "${args[@]}"; then
+    printf '%s\n' "$corpo" | _projetar_campos "${args[@]}"
+  elif [ -n "$ultimos" ]; then
+    printf '%s' "$corpo" | linhas_com_data
+  else
+    printf '%s' "$corpo" | linhas
+  fi
 }
 
 listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
@@ -1218,7 +1286,12 @@ listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
   while [ $# -gt 0 ]; do
     case "$1" in
       --ultimos)
-        [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "--ultimos exige número" >&2; exit 2; }
+        if [ $# -lt 2 ] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+          local msg_ul="--ultimos exige inteiro positivo"
+          printf '%s\n' "$msg_ul" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas listar-tudo" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_ul" "tarefas listar-tudo --help"
+          exit 2
+        fi
         ultimos="$2"
         shift 2
         ;;
@@ -1228,7 +1301,9 @@ listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
         ;;
     esac
   done
-  local q; q=$(monta_query "${args[@]}")
+  local q_args=("${args[@]}")
+  [ -n "$ultimos" ] && q_args+=(--ultimos "$ultimos")
+  local q; q=$(monta_query "${q_args[@]}") || return $?
   local corpo; corpo=$(busca GET "/itens${q:+?$q}") || return $?
   if [ -n "$ultimos" ]; then
     corpo=$(printf '%s' "$corpo" | jq --argjson n "$ultimos" '
@@ -1246,8 +1321,25 @@ listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
   fi
 }
 
-estados() {
-  busca GET /registro | jq -r '(.estados // .)[] | select(.retirado != true) | "\(.estado)\t\(.fase)\t\(.nome)"'
+estados() { # estados [--json]
+  local como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      *)
+        local msg_e="tarefas estados: opção desconhecida: $1 (uso: tarefas estados [--json])"
+        printf '%s\n' "$msg_e" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas estados" "$1" "verbo:tarefas#o-que-trava" "$msg_e" "tarefas estados --help"
+        return 2 ;;
+    esac
+  done
+  local resp
+  resp=$(busca GET /registro) || return $?
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r '(.estados // .)[] | select(.retirado != true) | "\(.estado)\t\(.fase)\t\(.nome)"'
 }
 
 # Estados de fase ou natureza terminal sem repetir GET /registro em cada leitura.
@@ -1556,7 +1648,7 @@ ler() {
       [ -n "$troca_linha" ] && printf '%s\n' "$troca_linha"
       printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
       "# \(.titulo)",
-      "\(rot) · \(.nivel_nome) · "
+      "\(rot) · \(if .classe == "incidente" then "incidente" else (.nivel_nome // "—") end) · "
       + (if .estado_derivado != null
          then "\(.estado_derivado) [derivado; cru: \(.estado_nome) (\(.estado_fase))]"
          else "\(.estado_nome) (\(.estado_fase))"
@@ -1583,7 +1675,7 @@ ler() {
     [ -n "$troca_linha" ] && printf '%s\n' "$troca_linha"
     printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
       "# \(.titulo)",
-      "\(rot) · \(.nivel_nome) · "
+      "\(rot) · \(if .classe == "incidente" then "incidente" else (.nivel_nome // "—") end) · "
       + (if .estado_derivado != null
          then "\(.estado_derivado) [derivado; cru: \(.estado_nome) (\(.estado_fase))]"
          else "\(.estado_nome) (\(.estado_fase))"
@@ -1659,9 +1751,10 @@ filhas_do_json() {
     | .filhas[]?
     | . as $f
     | select($todas == 1 or ($t | index([$f.estado_derivado // $f.estado]) == null))
+    | ([($f.bloqueada_por // [])[] | select((.estado // "") as $be | ($t | index([$be])) == null) | rotx($m)]) as $bloq
     | "  \($f | rot)\t\($f.estado)\t\($f.cadeira // "—")\t\($f.titulo)"
-      + (if $f.travada
-         then "  [travada por " + ([($f.bloqueada_por // [])[] | rotx($m)] | join(", ")) + "]"
+      + (if ($f.travada and ($bloq | length) > 0)
+         then "  [travada por " + ($bloq | join(", ")) + "]"
          else "" end)'
 }
 
@@ -1673,16 +1766,18 @@ filhas_do_json() {
 # story, $2 a lista de estados terminais (a mesma de `ler`).
 tasks_do_json() {
   printf '%s' "$1" | jq -r --argjson term "${2:-[]}" "$JQ_ROT"'
-    def aberta: (.estado as $e | ($term | index([$e])) == null);
-    def rotulo: if aberta then "aberta" elif .estado == "entregue" then "concluída" else .estado end;
-    mapa_chaves as $m
+    def aberta($t): (.estado as $e | ($t | index([$e])) == null);
+    def rotulo($t): if aberta($t) then "aberta" elif .estado == "entregue" then "concluída" else .estado end;
+    ($term + ["entregue","recusada","cancelada","englobada","encerrada","resolvido"] | unique) as $t
+    | mapa_chaves as $m
     | [.filhas[]?] as $ts
     | if ($ts | length) == 0 then empty else
-        "tasks (\([$ts[] | select(aberta)] | length) abertas de \($ts | length)):",
+        "tasks (\([$ts[] | select(aberta($t))] | length) abertas de \($ts | length)):",
         ($ts | to_entries[] | .key as $i | .value
-           | "  \($i + 1). \(rot)\t\(rotulo)\t\(.estado)\t\(.titulo)"
-             + (if .travada
-                then "  [travada por " + ([(.bloqueada_por // [])[] | rotx($m)] | join(", ")) + "]"
+           | ([(.bloqueada_por // [])[] | select((.estado // "") as $be | ($t | index([$be])) == null) | rotx($m)]) as $bloq
+           | "  \($i + 1). \(rot)\t\(rotulo($t))\t\(.estado)\t\(.titulo)"
+             + (if (.travada and ($bloq | length) > 0)
+                then "  [travada por " + ($bloq | join(", ")) + "]"
                 else "" end))
       end'
 }
@@ -1723,18 +1818,90 @@ pai_e_irmas() { # pai_e_irmas <id-do-pai>
 # é a palavra que `mover`, `fechar` e `apagar` já usam neste verbo para "por que você fez
 # isso". Duas palavras para a mesma coisa em quatro subcomandos vizinhos é o tipo de atrito
 # que se paga em toda chamada.
+assinar_listar() { # assinar listar <id> [--json]
+  local ref="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      -*)
+        local msg_al="tarefas assinar listar: opção desconhecida: $1 (uso: tarefas assinar listar <id> [--json])"
+        printf '%s\n' "$msg_al" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas assinar listar" "$1" "verbo:tarefas#o-que-trava" "$msg_al" "tarefas assinar --help"
+        return 2 ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        else
+          local msg_ale="tarefas assinar listar: argumento extra inesperado: $1"
+          printf '%s\n' "$msg_ale" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas assinar listar" "$1" "verbo:tarefas#o-que-trava" "$msg_ale" "tarefas assinar --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$ref" ]; then
+    printf 'uso: tarefas assinar listar <id> [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas assinar listar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do card em tarefas assinar listar <id>." "tarefas assinar --help"
+    return 2
+  fi
+  local id resp
+  id=$(so_id "$ref") || return $?
+  resp=$(busca GET "/itens/$id/sign-offs") || return $?
+  _registrar_escopo_sessao "$id"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" "$JQ_ROT"'
+    (rotk(.chave) // $it) as $alvo
+    | if ((.sign_offs // []) | length) == 0 then
+        "(sem sign-offs em \($alvo))"
+      else
+        "sign-offs de \($alvo) (\(.pendentes // 0) pendente(s)):",
+        (.sign_offs[] | select(.decisao == null) | "  PENDENTE\t\(.aprovador)"),
+        (.sign_offs[] | select(.decisao != null)
+         | "  \(.decisao | ascii_upcase)\t\(.aprovador)"
+           + (if .texto then " — \(.texto)" else "" end))
+      end'
+}
+
 assinar() {
-  local id; id=$(so_id "$1") || return $?; shift
+  if [ "${1:-}" = "listar" ]; then
+    shift
+    assinar_listar "$@"
+    return $?
+  fi
+  if [ $# -eq 0 ]; then
+    printf 'uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo "<txt>"] | tarefas assinar listar <id> [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas assinar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o card e --aprovador <cadeira>, ou tarefas assinar listar <id>." "tarefas assinar --help"
+    return 2
+  fi
+  local ref="$1"; shift
+  case "$ref" in
+    -*)
+      printf 'tarefas assinar: esperado <id> ou listar, recebido %s\n' "$ref" >&2
+      _emitir_erro 2 "argumento-invalido" "tarefas assinar" "$ref" "verbo:tarefas#o-que-trava" "Informe o card antes das opções ou use tarefas assinar listar <id>." "tarefas assinar --help"
+      return 2 ;;
+  esac
   local aprovador="" decisao="" motivo=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --aprovador) aprovador="$2"; shift 2 ;;
-      --decisao)   decisao="$2";   shift 2 ;;
-      --motivo|--texto) motivo="$2"; shift 2 ;;
-      *) echo "opção desconhecida: $1" >&2; exit 2 ;;
+      --aprovador) [ $# -ge 2 ] && [ -n "$2" ] || { printf 'tarefas assinar: --aprovador exige cadeira\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas assinar" "--aprovador" "verbo:tarefas#o-que-trava" "Informe a cadeira aprovadora em --aprovador." "tarefas assinar --help"; return 2; }; aprovador="$2"; shift 2 ;;
+      --decisao)   [ $# -ge 2 ] && [ -n "$2" ] || { printf 'tarefas assinar: --decisao exige aprovado ou recusado\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas assinar" "--decisao" "verbo:tarefas#o-que-trava" "Informe aprovado ou recusado em --decisao." "tarefas assinar --help"; return 2; }; decisao="$2"; shift 2 ;;
+      --motivo|--texto) [ $# -ge 2 ] || { printf 'tarefas assinar: %s exige texto\n' "$1" >&2; _emitir_erro 2 "argumento-invalido" "tarefas assinar" "$1" "verbo:tarefas#o-que-trava" "Informe o texto do motivo." "tarefas assinar --help"; return 2; }; motivo="$2"; shift 2 ;;
+      *)
+        local msg_as="tarefas assinar: opção desconhecida: $1"
+        printf '%s\n' "$msg_as" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas assinar" "$1" "verbo:tarefas#o-que-trava" "$msg_as" "tarefas assinar --help"
+        return 2 ;;
     esac
   done
-  [ -n "$aprovador" ] || { echo "uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo \"<txt>\"]" >&2; exit 2; }
+  if [ -z "$aprovador" ]; then
+    printf 'uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo "<txt>"]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas assinar" "--aprovador" "verbo:tarefas#o-que-trava" "Informe --aprovador <cadeira> ao registrar sign-off." "tarefas assinar --help"
+    return 2
+  fi
+  local id; id=$(so_id "$ref") || return $?
   local resp
   resp=$(jq -n --arg a "$aprovador" --arg d "$decisao" --arg t "$motivo" \
      '{aprovador:$a}
@@ -1798,8 +1965,13 @@ criar() {
                      _lembra_pai "$pai" ;;
     # Card #4339: a ideia guarda um tema sem compromisso, nasce em captada só com o título e não
     # tem pai nem filha. Quem recusa `--pai` é a API, que é quem sabe a regra.
-    ideia|4)         n=4 ;;
-    *) echo "nível desconhecido: $nivel (épico, feature, story, task, ideia)" >&2; exit 2 ;;
+    ideia|4)           n=4 ;;
+    pequena-entrega|5) n=5 ;;
+    *)
+      local msg_nc="nível desconhecido: $nivel (épico, feature, story, task, ideia, pequena-entrega)"
+      printf '%s\n' "$msg_nc" >&2
+      _emitir_erro 2 "argumento-invalido" "tarefas criar" "$nivel" "verbo:tarefas#o-que-trava" "$msg_nc" "tarefas criar --help"
+      exit 2 ;;
   esac
   if [ "$tem_cadeira" -eq 0 ]; then
     if [ "$n" = 3 ] && [ -n "$pai" ]; then
@@ -1809,7 +1981,7 @@ criar() {
   fi
   if [ -n "$missao" ]; then
     local nivel_m
-    case "$n" in 0) nivel_m=epico ;; 1) nivel_m=feature ;; 2) nivel_m=story ;; 3) nivel_m=task ;; *) nivel_m=ideia ;; esac
+    case "$n" in 0) nivel_m=epico ;; 1) nivel_m=feature ;; 2) nivel_m=story ;; 3) nivel_m=task ;; 5) nivel_m=pequena-entrega ;; *) nivel_m=ideia ;; esac
     [ "$classe" = "incidente" ] && nivel_m=incidente
     _confere_missao "$missao" "$nivel_m"
   fi
@@ -1825,7 +1997,7 @@ criar() {
   local est_default="captada"
   if [ "$classe" = "incidente" ]; then
     est_default="detectado"
-  elif [ "$n" = 2 ] || [ "$n" = 3 ]; then
+  elif [ "$n" = 2 ] || [ "$n" = 3 ] || [ "$n" = 5 ]; then
     est_default="priorizada"
   fi
   local est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
@@ -1952,13 +2124,18 @@ editar() {
       --cadeira)    cadeira="${2:?--cadeira pede o nome da cadeira}"; tem_cadeira=1; shift 2 ;;
       --sem-cadeira) cadeira=""; tem_cadeira=1; shift ;;
       --nivel)
-        case "${2:?--nivel pede épico, feature, story, task ou ideia}" in
-          épico|epico|0) nivel=0 ;;
-          feature|1)     nivel=1 ;;
-          story|2)       nivel=2 ;;
-          task|3)        nivel=3 ;;
-          ideia|4)       nivel=4 ;;
-          *) echo "nível desconhecido: $2 (épico, feature, story, task, ideia)" >&2; exit 2 ;;
+        case "${2:?--nivel pede épico, feature, story, task, ideia ou pequena-entrega}" in
+          épico|epico|0)     nivel=0 ;;
+          feature|1)         nivel=1 ;;
+          story|2)           nivel=2 ;;
+          task|3)            nivel=3 ;;
+          ideia|4)           nivel=4 ;;
+          pequena-entrega|5) nivel=5 ;;
+          *)
+            local msg_ne="nível desconhecido: $2 (épico, feature, story, task, ideia, pequena-entrega)"
+            printf '%s\n' "$msg_ne" >&2
+            _emitir_erro 2 "argumento-invalido" "tarefas editar" "$2" "verbo:tarefas#o-que-trava" "$msg_ne" "tarefas editar --help"
+            exit 2 ;;
         esac
         shift 2 ;;
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
@@ -1967,7 +2144,7 @@ editar() {
   local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || return $?
   if [ -z "$titulo" ] && [ -z "$tem_desc" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] \
      && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ] && [ "$tem_missao" -eq 0 ]; then
-    echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] — nada a editar" >&2
+    echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] — nada a editar" >&2
     exit 2
   fi
   # Card #4110. As recusas de forma saem aqui, sem chamar a API; a contagem do `antes` no corpo
@@ -1995,7 +2172,7 @@ editar() {
   if [ "$tem_missao" -eq 1 ] && [ -n "$missao" ]; then
     local nivel_m="" card_j
     case "$nivel" in
-      0) nivel_m=epico ;; 1) nivel_m=feature ;; 2) nivel_m=story ;; 3) nivel_m=task ;; 4) nivel_m=ideia ;;
+      0) nivel_m=epico ;; 1) nivel_m=feature ;; 2) nivel_m=story ;; 3) nivel_m=task ;; 4) nivel_m=ideia ;; 5) nivel_m=pequena-entrega ;;
       *) card_j=$(busca GET "/itens/$id") || exit 1
          nivel_m=$(printf '%s' "$card_j" | jq -r 'if .classe == "incidente" then "incidente" else (.nivel_nome // "") end') ;;
     esac
@@ -3333,8 +3510,17 @@ subtarefa() {
     local j; j=$(busca GET "/itens/$id") || return $?
     _lembra_pai "$(printf '%s' "$j" | jq -r '.chave // empty' 2>/dev/null || true)"
     _registrar_escopo_sessao "$id"
-    printf '%s' "$j" | jq -r "$JQ_ROT"'
-      .filhas[]? | "\(rot)\t\(.estado)\t\(.cadeira // "—")\t\(.titulo)"'
+    local term; term=$(_estados_terminais) || term='[]'
+    printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
+      ($term + ["entregue","recusada","cancelada","englobada","encerrada","resolvido"] | unique) as $t
+      | mapa_chaves as $m
+      | .filhas[]?
+      | . as $f
+      | ([($f.bloqueada_por // [])[] | select((.estado // "") as $be | ($t | index([$be])) == null) | rotx($m)]) as $bloq
+      | "\($f | rot)\t\($f.estado)\t\($f.cadeira // "—")\t\($f.titulo)"
+        + (if ($f.travada and ($bloq | length) > 0)
+           then "  [travada por " + ($bloq | join(", ")) + "]"
+           else "" end)'
     return 0
   fi
   local filho; filho=$(so_id "$a2") || return $?
@@ -4077,61 +4263,140 @@ desbloquear() { # desbloquear <bloqueador> <bloqueado>
 # menos `ultimo_movimento`, em dias): sob pai apostado — o estado ESCRITO do pai direto em
 # `priorizada` ou adiante, que a projeção traz em `pai_estado` —, sem pai (autônomas) e as que
 # esperam um pai ainda não apostado. A lista de estados e a ordem vêm do registro.
-carteira() { # carteira [--desde AAAA-MM-DD]
-  local desde="" hoje="${TAREFAS_HOJE:-$(date +%F)}"
+carteira() { # carteira [--desde AAAA-MM-DD] [--json]
+  local desde="" como_json=0 hoje="${TAREFAS_HOJE:-$(date +%F)}"
   while [ $# -gt 0 ]; do
     case "$1" in
-      --desde) desde="${2:?--desde pede AAAA-MM-DD}"; shift 2 ;;
-      *) echo "opção desconhecida: $1 (uso: tarefas carteira [--desde AAAA-MM-DD])" >&2; exit 2 ;;
+      --desde)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas carteira: --desde pede AAAA-MM-DD\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas carteira" "--desde" "verbo:tarefas#o-que-trava" "Informe uma data válida no formato AAAA-MM-DD em --desde." "tarefas carteira --help"
+          return 2
+        fi
+        desde="$2"; shift 2 ;;
+      --json) como_json=1; shift ;;
+      *)
+        local msg_ct="tarefas carteira: opção desconhecida: $1 (uso: tarefas carteira [--desde AAAA-MM-DD] [--json])"
+        printf '%s\n' "$msg_ct" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas carteira" "$1" "verbo:tarefas#o-que-trava" "$msg_ct" "tarefas carteira --help"
+        return 2 ;;
     esac
   done
   # Sem --desde, a segunda-feira da semana de hoje.
   [ -n "$desde" ] || desde=$(date -d "$hoje -$(( $(date -d "$hoje" +%u) - 1 )) days" +%F)
-  printf '%s' "$desde" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' \
-    || { echo "--desde pede AAAA-MM-DD: $desde" >&2; exit 2; }
-  local lista registro balde saidas
-  # Card #4223 (R25 emendado): a carteira conta só stories; a task é passo da story e não entra.
-  # O portão do funil não poda esta lista: a carteira CONTA as entregues e não mostra nenhuma
-  # (sai só o número por originação); as linhas que ela mostra são as paradas, que são funil.
-  lista=$(_exec_curl_cru GET "/itens?nivel=2") || return $?
-  registro=$(busca GET /registro) || return $?
-  # As saídas se contam na API (R26: o balde é dado, não corpo de card), pela data em que a linha
-  # saiu. Rastreador que não respondeu não derruba a fatia.
-  if saidas=$(busca GET "/balde?situacao=saidas" 2>/dev/null \
-                | jq -r --arg desde "$desde" '[.linhas[] | select((.saida_em // "")[0:10] >= $desde)] | length' 2>/dev/null) \
-     && [ -n "$saidas" ]; then
-    balde="  balde"$'\t'"$saidas saídas desde $desde (ao lado, não soma)"
-  else
-    balde="  balde"$'\t'"ilegível: o balde não se leu"
+  if ! printf '%s' "$desde" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || [ "$(date -d "$desde" +%F 2>/dev/null || true)" != "$desde" ]; then
+    printf 'tarefas carteira: --desde pede AAAA-MM-DD válido: %s\n' "$desde" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas carteira" "$desde" "verbo:tarefas#o-que-trava" "Informe uma data real no formato AAAA-MM-DD em --desde." "tarefas carteira --help"
+    return 2
   fi
-  printf '%s' "$lista" | jq -r --arg desde "$desde" --arg hoje "$hoje" --arg balde "$balde" \
-      --argjson reg "$registro" "$JQ_ROT"'
-    def entregue: .estado == "entregue" or .estado == "resolvido";
+  local lista_stories lista_pe lista_inc registro balde_raw balde_ok=0 resumo_json
+  # A carteira separa stories entregues (bloco principal), pequenas entregas concluídas (nível 5),
+  # incidentes resolvidos sem conversão e saídas diretas do balde (sem despachada) sem somar blocos.
+  # O portão do funil não expõe cards terminais: aqui entram só contagens agregadas, e em paradas
+  # apenas cards abertos em despriorizada por chave pública (sem item.id).
+  lista_stories=$(_exec_curl_cru GET "/itens?nivel=2") || return $?
+  lista_pe=$(_exec_curl_cru GET "/itens?nivel=5") || return $?
+  lista_inc=$(_exec_curl_cru GET "/itens?estado=resolvido") || return $?
+  registro=$(busca GET /registro) || return $?
+  if balde_raw=$(_exec_curl_cru GET "/balde?situacao=saidas" 2>/dev/null) \
+     && printf '%s' "$balde_raw" | jq -e 'type == "object" and ((.linhas // null) | type) == "array"' >/dev/null 2>&1; then
+    balde_ok=1
+  else
+    balde_raw='{"linhas":[]}'
+  fi
+  resumo_json=$(jq -n \
+    --arg desde "$desde" \
+    --arg hoje "$hoje" \
+    --argjson stories "$lista_stories" \
+    --argjson pe "$lista_pe" \
+    --argjson inc "$lista_inc" \
+    --argjson reg "$registro" \
+    --argjson balde "$balde_raw" \
+    --argjson balde_ok "$balde_ok" "$JQ_ROT"'
     def idade: ((($hoje | strptime("%Y-%m-%d") | mktime)
                  - ((.ultimo_movimento // $hoje)[0:10] | strptime("%Y-%m-%d") | mktime)) / 86400 | floor);
-    def linha: "    \(rot)\t\(idade)d\t\(.titulo)";
-    ($reg.estados | map({key: .estado, value: .ordem}) | from_entries) as $ordem
+    def parada_pub: {chave: (.chave // rotn), rotulo: rot, idade_dias: idade, titulo: .titulo};
+    (($reg.estados // []) | map({key: .estado, value: .ordem}) | from_entries) as $ordem
     | ($ordem.priorizada // 0) as $aposta
-    | .itens as $its
-    | [$its[] | select(entregue and ((.origem // "") != "prova")
-                       and ((.ultimo_movimento // "")[0:10] >= $desde))] as $ent
-    | [$its[] | select(.estado == "despriorizada")] as $par
-    | [$par[] | select(.pai != null and .pai_estado != null and (($ordem[.pai_estado] // 0) >= $aposta))] as $sob
-    | [$par[] | select(.pai == null)] as $livres
-    | [$par[] | select(.pai != null and (.pai_estado == null or (($ordem[.pai_estado] // 0) < $aposta)))] as $espera
-    | "carteira desde \($desde) — stories entregues, fora de origem prova",
-      (["negocio", "tecnico", "incidente"][] as $t
-         | "  \($t)\t\([$ent[] | select(.tipo_demanda == $t)] | length)"),
-      (([$ent[] | select(.tipo_demanda == null)] | length) as $sem
-         | if $sem > 0 then "  sem originação gravada\t\($sem)" else empty end),
-      $balde,
-      "",
-      "paradas (despriorizada): \($par | length)",
-      "  sob pai apostado\t\($sob | length)", ($sob[] | linha),
-      "  sem pai (autônomas)\t\($livres | length)", ($livres[] | linha),
-      (if ($espera | length) > 0
-       then "  sob pai ainda não apostado\t\($espera | length)", ($espera[] | linha)
-       else empty end)'
+    | [($stories.itens // [])[] | select(.estado == "entregue" and ((.origem // "") != "prova") and ((.ultimo_movimento // "")[0:10] >= $desde))] as $st_ent
+    | [($pe.itens // [])[] | select(.estado == "entregue" and ((.origem // "") != "prova") and ((.ultimo_movimento // "")[0:10] >= $desde))] as $pe_ent
+    | [($inc.itens // [])[] | select(.classe == "incidente" and .estado == "resolvido" and ((.origem // "") != "prova") and ((.ultimo_movimento // "")[0:10] >= $desde))] as $inc_res
+    | [($balde.linhas // [])[] | select(((.saida_em // "")[0:10] >= $desde) and ((.saida_jeito // "") as $j | ($j == "resolvida" or $j == "cancelada" or $j == "englobada")))] as $b_dir
+    | [($stories.itens // [])[] | select(.estado == "despriorizada")] as $par
+    | [$par[] | select(.pai != null and .pai_estado != null and (($ordem[.pai_estado] // 0) >= $aposta)) | parada_pub] as $sob
+    | [$par[] | select(.pai == null) | parada_pub] as $livres
+    | [$par[] | select(.pai != null and (.pai_estado == null or (($ordem[.pai_estado] // 0) < $aposta))) | parada_pub] as $espera
+    | {
+        desde: $desde,
+        stories_entregues: {
+          total: ($st_ent | length),
+          por_originacao: {
+            negocio: ([$st_ent[] | select(.tipo_demanda == "negocio")] | length),
+            tecnico: ([$st_ent[] | select(.tipo_demanda == "tecnico")] | length),
+            incidente: ([$st_ent[] | select(.tipo_demanda == "incidente")] | length)
+          },
+          sem_originacao: ([$st_ent[] | select(.tipo_demanda == null)] | length)
+        },
+        pequenas_entregas: {
+          total: ($pe_ent | length),
+          por_originacao: {
+            negocio: ([$pe_ent[] | select(.tipo_demanda == "negocio")] | length),
+            tecnico: ([$pe_ent[] | select(.tipo_demanda == "tecnico")] | length),
+            incidente: ([$pe_ent[] | select(.tipo_demanda == "incidente")] | length)
+          }
+        },
+        incidentes_resolvidos: {
+          total: ($inc_res | length)
+        },
+        balde_saidas_diretas: (
+          if $balde_ok == 1 then {
+            indisponivel: false,
+            total: ($b_dir | length),
+            por_jeito: {
+              resolvida: ([$b_dir[] | select(.saida_jeito == "resolvida")] | length),
+              cancelada: ([$b_dir[] | select(.saida_jeito == "cancelada")] | length),
+              englobada: ([$b_dir[] | select(.saida_jeito == "englobada")] | length)
+            }
+          } else {
+            indisponivel: true,
+            total: null,
+            por_jeito: null
+          } end
+        ),
+        paradas: {
+          total: ($par | length),
+          sob_pai_apostado: $sob,
+          sem_pai: $livres,
+          sob_pai_nao_apostado: $espera
+        }
+      }') || return $?
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resumo_json"
+    return 0
+  fi
+  printf '%s' "$resumo_json" | jq -r '
+    def linha: "    \(.rotulo)\t\(.idade_dias)d\t\(.titulo)";
+    "carteira desde \(.desde) — stories entregues, fora de origem prova (total: \(.stories_entregues.total))",
+    "  negocio\t\(.stories_entregues.por_originacao.negocio)",
+    "  tecnico\t\(.stories_entregues.por_originacao.tecnico)",
+    "  incidente\t\(.stories_entregues.por_originacao.incidente)",
+    (if .stories_entregues.sem_originacao > 0 then "  sem originação gravada\t\(.stories_entregues.sem_originacao)" else empty end),
+    "",
+    "blocos ao lado (não somam em stories):",
+    "  pequenas entregas concluídas\t\(.pequenas_entregas.total)",
+    "  incidentes resolvidos sem conversão\t\(.incidentes_resolvidos.total)",
+    (if .balde_saidas_diretas.indisponivel then
+       "  balde (saídas diretas, sem despachada)\tilegível: o balde não se leu"
+     else
+       "  balde (saídas diretas, sem despachada)\t\(.balde_saidas_diretas.total) (resolvida: \(.balde_saidas_diretas.por_jeito.resolvida), cancelada: \(.balde_saidas_diretas.por_jeito.cancelada), englobada: \(.balde_saidas_diretas.por_jeito.englobada))"
+     end),
+    "",
+    "paradas (despriorizada): \(.paradas.total)",
+    "  sob pai apostado\t\(.paradas.sob_pai_apostado | length)", (.paradas.sob_pai_apostado[] | linha),
+    "  sem pai (autônomas)\t\(.paradas.sem_pai | length)", (.paradas.sem_pai[] | linha),
+    (if (.paradas.sob_pai_nao_apostado | length) > 0
+     then "  sob pai ainda não apostado\t\(.paradas.sob_pai_nao_apostado | length)", (.paradas.sob_pai_nao_apostado[] | linha)
+     else empty end)'
 }
 
 # ESPERA-DONO — a mesma consulta que a tela da F7
@@ -4666,6 +4931,224 @@ abrange() {
   printf '%s' "$j" | jq -r --arg rc "$rot_card" "$JQ_ROT"'"abrange (\(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end) elif (.chave // "") != "" then (rotk(.chave) // .chave) else $rc end)):", (.componentes[] | "  - \(.)")'
 }
 
+compromisso() { # compromisso [--json]
+  local como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      *)
+        local msg_c="tarefas compromisso: opção desconhecida: $1 (uso: tarefas compromisso [--json])"
+        printf '%s\n' "$msg_c" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas compromisso" "$1" "verbo:tarefas#o-que-trava" "$msg_c" "tarefas compromisso --help"
+        return 2 ;;
+    esac
+  done
+  local resp
+  resp=$(busca GET /compromisso) || return $?
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r '
+    "colunas:",
+    ((.colunas // []) | sort_by(.ordem // 0)[] | "  \(.codigo)\t\(.nome)"),
+    "",
+    "raias:",
+    ((.raias // [])[] | "  \(.codigo)\t\(.nome)\t[\((.estados // []) | join(", "))]"),
+    "",
+    "backlog: \(.backlog.codigo // "backlog") (nível \(.backlog.nivel // 4), estado \(.backlog.estado // "captada"), fora das colunas)",
+    (if (.balde.indisponivel // false) then
+       "balde: indisponível"
+     else
+       "balde: \(.balde.total // 0) aberto(s)"
+       + " (dt: \(.balde.por_tipo["debito-tecnico"] // 0), achado: \(.balde.por_tipo.achado // 0), desvio: \(.balde.por_tipo.desvio // 0))"
+       + (if .balde.mais_velho_dias != null then " · mais velho: \(.balde.mais_velho_dias)d" else "" end)
+     end)'
+}
+
+pedir() { # pedir <ideia> --nivel <epico|feature|story> [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo "<txt>"] [--originacao <o>] [--registro "<txt>"] [--json]
+  local ideia_arg="" nivel_arg="" cadeira="" executor="" pai_arg="" titulo="" originacao="" registro="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --nivel)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas pedir: --nivel exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--nivel" "verbo:tarefas#o-que-trava" "Informe --nivel epico, feature ou story." "tarefas pedir --help"
+          return 2
+        fi
+        nivel_arg="$2"; shift 2 ;;
+      --cadeira)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas pedir: --cadeira exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--cadeira" "verbo:tarefas#o-que-trava" "Informe o slug da cadeira em --cadeira." "tarefas pedir --help"
+          return 2
+        fi
+        cadeira="$2"; shift 2 ;;
+      --executor)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas pedir: --executor exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--executor" "verbo:tarefas#o-que-trava" "Informe o slug da cadeira em --executor." "tarefas pedir --help"
+          return 2
+        fi
+        executor="$2"; shift 2 ;;
+      --pai)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas pedir: --pai exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--pai" "verbo:tarefas#o-que-trava" "Informe a chave do card pai em --pai." "tarefas pedir --help"
+          return 2
+        fi
+        pai_arg="$2"; shift 2 ;;
+      --titulo)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas pedir: --titulo exige texto\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--titulo" "verbo:tarefas#o-que-trava" "Informe um título não vazio em --titulo." "tarefas pedir --help"
+          return 2
+        fi
+        titulo="$2"; shift 2 ;;
+      --originacao)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas pedir: --originacao exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--originacao" "verbo:tarefas#o-que-trava" "Informe negocio, tecnico ou incidente em --originacao." "tarefas pedir --help"
+          return 2
+        fi
+        originacao="$2"; shift 2 ;;
+      --registro)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas pedir: --registro exige texto\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--registro" "verbo:tarefas#o-que-trava" "Informe a justificativa em --registro." "tarefas pedir --help"
+          return 2
+        fi
+        registro="$2"; shift 2 ;;
+      --json) como_json=1; shift ;;
+      -*)
+        local msg_p="tarefas pedir: opção desconhecida: $1"
+        printf '%s\n' "$msg_p" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas pedir" "$1" "verbo:tarefas#o-que-trava" "Remova a opção inválida conforme a ajuda de tarefas pedir." "tarefas pedir --help"
+        return 2 ;;
+      *)
+        if [ -z "$ideia_arg" ]; then
+          ideia_arg="$1"; shift
+        else
+          local msg_pe="tarefas pedir: argumento extra inesperado: $1"
+          printf '%s\n' "$msg_pe" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "$1" "verbo:tarefas#o-que-trava" "Informe apenas a chave da ideia e as opções de tarefas pedir." "tarefas pedir --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$ideia_arg" ]; then
+    printf 'uso: tarefas pedir <ideia> --nivel <epico|feature|story> [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo "<txt>"] [--originacao <o>] [--registro "<txt>"] [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas pedir" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave da ideia e --nivel epico|feature|story." "tarefas pedir --help"
+    return 2
+  fi
+  if [ -z "$nivel_arg" ]; then
+    printf 'tarefas pedir: --nivel é obrigatório (epico, feature ou story)\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--nivel" "verbo:tarefas#o-que-trava" "Informe --nivel epico, feature ou story." "tarefas pedir --help"
+    return 2
+  fi
+  local n
+  case "$nivel_arg" in
+    épico|epico|0) n=0 ;;
+    feature|1)     n=1 ;;
+    story|2)       n=2 ;;
+    *)
+      printf 'tarefas pedir: nível inválido para pedir ideia: %s (use epico, feature ou story)\n' "$nivel_arg" >&2
+      _emitir_erro 2 "argumento-invalido" "tarefas pedir" "$nivel_arg" "verbo:tarefas#o-que-trava" "Informe --nivel epico, feature ou story." "tarefas pedir --help"
+      return 2 ;;
+  esac
+  local id pai=""
+  id=$(so_id "$ideia_arg") || return $?
+  if [ -n "$pai_arg" ]; then
+    pai=$(so_id "$pai_arg") || return $?
+  fi
+  local resp card_chave
+  resp=$(jq -n --argjson n "$n" --arg c "$cadeira" --arg x "$executor" --arg p "$pai" \
+               --arg t "$titulo" --arg o "$originacao" --arg r "$registro" \
+    '{nivel:$n}
+     + (if $c == "" then {} else {cadeira:$c} end)
+     + (if $x == "" then {} else {executor:$x} end)
+     + (if $p == "" then {} else {pai:$p} end)
+     + (if $t == "" then {} else {titulo:$t} end)
+     + (if $o == "" then {} else {tipo_demanda:$o} end)
+     + (if $r == "" then {} else {registro:$r} end)' \
+    | envia POST "/itens/$id/pedir") || return $?
+  _registrar_escopo_sessao "$id"
+  card_chave=$(printf '%s' "$resp" | jq -r '.card.chave // empty' 2>/dev/null || true)
+  [ -n "$card_chave" ] && _registrar_escopo_sessao "$card_chave"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r "$JQ_ROT"'
+    "ideia \(.ideia | rot) pedida como \(.card.nivel_nome // "card") \(.card | rot): \(.card.titulo) · estado \(.card.estado_nome // .card.estado)"'
+}
+
+converter() { # converter <incidente> [--estado <e>] [--cadeira <c>] [--executor <c>] [--json]
+  local inc_arg="" estado="priorizada" cadeira="" executor="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --estado)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas converter: --estado exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas converter" "--estado" "verbo:tarefas#o-que-trava" "Informe um estado válido de planejado em --estado." "tarefas converter --help"
+          return 2
+        fi
+        estado="$2"; shift 2 ;;
+      --cadeira)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas converter: --cadeira exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas converter" "--cadeira" "verbo:tarefas#o-que-trava" "Informe o slug da cadeira em --cadeira." "tarefas converter --help"
+          return 2
+        fi
+        cadeira="$2"; shift 2 ;;
+      --executor)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          printf 'tarefas converter: --executor exige valor\n' >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas converter" "--executor" "verbo:tarefas#o-que-trava" "Informe o slug da cadeira em --executor." "tarefas converter --help"
+          return 2
+        fi
+        executor="$2"; shift 2 ;;
+      --json) como_json=1; shift ;;
+      -*)
+        local msg_cv="tarefas converter: opção desconhecida: $1"
+        printf '%s\n' "$msg_cv" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas converter" "$1" "verbo:tarefas#o-que-trava" "Remova a opção inválida conforme a ajuda de tarefas converter." "tarefas converter --help"
+        return 2 ;;
+      *)
+        if [ -z "$inc_arg" ]; then
+          inc_arg="$1"; shift
+        else
+          local msg_cve="tarefas converter: argumento extra inesperado: $1"
+          printf '%s\n' "$msg_cve" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas converter" "$1" "verbo:tarefas#o-que-trava" "Informe apenas a chave do incidente e as opções de tarefas converter." "tarefas converter --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$inc_arg" ]; then
+    printf 'uso: tarefas converter <incidente> [--estado <e>] [--cadeira <c>] [--executor <c>] [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas converter" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do incidente a converter." "tarefas converter --help"
+    return 2
+  fi
+  local id resp
+  id=$(so_id "$inc_arg") || return $?
+  resp=$(jq -n --arg e "$estado" '{nivel:2, estado:$e}' | envia POST "/itens/$id/converter") || return $?
+  if [ -n "$cadeira" ] || [ -n "$executor" ]; then
+    resp=$(jq -n --arg c "$cadeira" --arg x "$executor" \
+      '(if $c == "" then {} else {cadeira:$c} end) + (if $x == "" then {} else {executor:$x} end)' \
+      | envia PATCH "/itens/$id") || return $?
+  fi
+  _registrar_escopo_sessao "$id"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r "$JQ_ROT"'
+    "incidente \(rot) convertido em \(.nivel_nome // "story"): \(.titulo) · estado \(.estado_nome // .estado)"
+    + (if .cadeira then " · cadeira \(.cadeira)" else "" end)
+    + (if .executor then " · executor \(.executor)" else "" end)'
+}
+
 verificar() {
   local aqui py
   aqui="$(dirname "$(readlink -f "$0")")"
@@ -4692,7 +5175,7 @@ cmd="${1:-}"; shift || ajuda_atender_se_pedida tarefas --help
 # só quando lista as filhas (um argumento); `abrange`, quando não há argumentos de escrita;
 # `api` e `api-corpo`, só em GET.
 case "$cmd" in
-  listar|listar-tudo|ler|ver|comentarios|carteira|espera-dono) _SO_FUNIL=1 ;;
+  listar|listar-tudo|ler|ver|comentarios|carteira|espera-dono|compromisso) _SO_FUNIL=1 ;;
   insumo) case "${1:-}" in listar|ler) _SO_FUNIL=1 ;; esac ;;
   aceite) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
   inventario) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
@@ -4727,7 +5210,10 @@ case "$cmd" in
   fechar)      fechar "${1:?uso: tarefas fechar <id>}" "${@:2}" ;;
   apagar)      apagar "${1:?uso: tarefas apagar <id> [--cascata]}" "${@:2}" ;;
   apagar-comentario) apagar_comentario "${1:?uso: tarefas apagar-comentario <id> <cid>}" "${2:?cid}" ;;
-  assinar)     assinar "${1:?uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo \"<txt>\"]}" "${@:2}" ;;
+  assinar)     assinar "$@" ;;
+  compromisso) compromisso "$@" ;;
+  pedir)       pedir "$@" ;;
+  converter)   converter "$@" ;;
   sub)         subtarefa "$@" ;;
   ordenar)     ordenar "${1:?uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>}" "${@:2}" ;;
   bloquear)    bloquear "${1:?uso: tarefas bloquear <a> <b>}" "${2:?uso: tarefas bloquear <a> <b>}" ;;
@@ -4738,7 +5224,7 @@ case "$cmd" in
   abrange)     abrange "$@" ;;
   espera-dono) espera_dono "$@" ;;
   modelo)      modelo "${1:-}" "${2:-}" ;;
-  estados)     estados ;;
+  estados)     estados "$@" ;;
   dt)          dt "$@" ;;
   achado)      TAREFAS_BALDE_TIPO=achado dt "$@" ;;
   desvio)      TAREFAS_BALDE_TIPO=desvio dt "$@" ;;

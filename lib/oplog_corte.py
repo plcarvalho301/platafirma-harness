@@ -34,6 +34,7 @@ Só biblioteca padrão: o timer roda no python da release, sem modelo.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
@@ -56,7 +57,6 @@ PAGINA = 1000                  # o teto de D5.6
 MAX_DIAS_POR_RODADA = 3
 ORCAMENTO_S = 1500             # abaixo do TimeoutStartSec=1800 da unit: a rodada para sozinha, não morta
 BRUTO_PARADO_DIAS = 3          # o dia mais novo no disco mais velho que isso: relógio ou porta; não se corta
-TABS_DA_LISTAGEM = 2           # `tarefas listar`: id TAB estado TAB título
 FALHAS_GLOBAIS = (3, 4)        # API/banco fora e token recusado valem para todo dia; o resto é do dia
 FALHAS_SEGUIDAS_MAX = 2        # a segunda falha de API seguida (timeout, 5xx) também para a rodada
 # O exit da rodada é o de MAIOR gravidade, não o de maior número: reprovado (1) pede gente, depois token (4), API (3),
@@ -257,12 +257,18 @@ class Tarefas:
         """Títulos dos incidentes ainda abertos: uma chamada por estado (`--estado` repetido pode ser last-wins)."""
         titulos: set[str] = set()
         for estado in ESTADOS_ABERTOS:
-            p = self._roda(["listar", "--estado", estado])
+            p = self._roda(["listar", "--estado", estado, "--json"])
             if p.returncode != 0:
                 motivo = (p.stderr.strip().splitlines() or ["sem retorno"])[0]
-                raise Falha(5, f"tarefas listar --estado {estado} saiu {p.returncode}: {motivo}")
-            titulos |= {linha.split("\t", TABS_DA_LISTAGEM)[TABS_DA_LISTAGEM] for linha in p.stdout.splitlines()
-                        if linha.count("\t") >= TABS_DA_LISTAGEM}
+                raise Falha(5, f"tarefas listar --estado {estado} --json saiu {p.returncode}: {motivo}")
+            try:
+                dados = json.loads(p.stdout)
+            except json.JSONDecodeError as e:
+                raise Falha(5, f"tarefas listar --estado {estado} --json devolveu JSON inválido: {e}") from None
+            itens = dados.get("itens") if isinstance(dados, dict) else None
+            if not isinstance(itens, list):
+                raise Falha(5, f"tarefas listar --estado {estado} --json sem lista 'itens'")
+            titulos |= {item["titulo"] for item in itens if isinstance(item, dict) and isinstance(item.get("titulo"), str)}
         return titulos
 
     def abrir_incidente(self, titulo: str, corpo: str) -> str:
