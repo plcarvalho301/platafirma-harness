@@ -960,6 +960,14 @@ def _enriquecer_alvo_release(
     )
 
 
+def _tarefas_bin() -> str:
+    sob = (os.environ.get("PF_LINT_TAREFAS") or "").strip()
+    if sob:
+        return sob
+    local = Path(__file__).resolve().parents[2] / "bin" / "tarefas"
+    return str(local) if local.is_file() else "tarefas"
+
+
 def _recusa_card_inexistente(chave: str, num: str) -> Recusa:
     return Recusa(
         1,
