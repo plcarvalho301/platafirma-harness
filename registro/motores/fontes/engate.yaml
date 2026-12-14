@@ -1,0 +1,19 @@
+versao_esquema: 1
+motor: engate
+entra_por: expediente
+roda_em: servico-proprio
+servico: servico:porta:porta
+alvo: card
+gatilhos:
+  - abertura
+  - leitura-foco
+  - estado
+  - entrada
+parametros:
+  - {nome: alvo, tipo: objeto, obrigatorio: true}
+  - {nome: cadeira, tipo: texto, obrigatorio: true}
+  - {nome: sessao_origem, tipo: texto, obrigatorio: true}
+  - {nome: gatilho, tipo: texto, obrigatorio: true}
+  - {nome: ato, tipo: objeto, obrigatorio: false}
+  - {nome: pedido, tipo: texto, obrigatorio: true}
+tempo_maximo: 8

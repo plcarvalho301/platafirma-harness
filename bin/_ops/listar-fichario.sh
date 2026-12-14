@@ -41,8 +41,9 @@ else:
                 "instrumento_de_delegacao": doc.get("instrumento_de_delegacao"),
                 "forca_do_parecer": doc.get("forca_do_parecer"),
                 "perfil": (doc.get("perfil") or {}).get("slug", ""),
-                "modelo": doc.get("modelo") or {},
-                "conta_pagadora": doc.get("conta_pagadora") or {},
+                "executor": doc.get("executor"),
+                "modelo": doc.get("modelo"),
+                "conta_pagadora": doc.get("conta_pagadora"),
                 "verbos": (doc.get("superficie") or {}).get("verbos") or [],
                 "atos_catalogo": (doc.get("superficie") or {}).get("atos_catalogo") or [],
                 "teto": doc.get("teto") or {},
@@ -72,15 +73,21 @@ def _fmt_ator(item):
     return str(ator.get("chave") or ator.get("tipo") or "-")
 
 def _fmt_modelo(item):
-    mod = item.get("modelo") or {}
+    mod = item.get("modelo")
+    if not mod:
+        return f"({item.get('executor') or 'motor'})"
     return f"{mod.get('slug', '?')}/{mod.get('modelo_execucao', '?')} ({mod.get('executor', '?')})"
 
 def _fmt_conta(item):
-    conta = item.get("conta_pagadora") or {}
+    conta = item.get("conta_pagadora")
+    if not conta:
+        return "-"
     return f"{conta.get('id', '?')} ({conta.get('regime', '?')})"
 
 def _fmt_teto(item):
     t = item.get("teto") or {}
+    if "tentativas" in t and "turnos" not in t:
+        return f"{t.get('tentativas', '?')}x/{t.get('chamadas', '?')}c/{t.get('tempo_maximo', '?')}s"
     return f"{t.get('turnos', '?')}t/{t.get('chamadas', '?')}c/{t.get('tempo_maximo', '?')}s"
 
 delegacoes = dados.get("delegacoes") or []

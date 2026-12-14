@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/laudo/v1.schema.json",
+  "title": "Laudo de motor: o envelope comum",
+  "description": "O envelope que todo motor grava e devolve: o resultado do conjunto e como o motor chegou a ele, os vereditos como saíram, os quesitos que não rodaram, o material, os ajustes aplicados e a execução. De um motor para outro varia só o material, que cada motor declara num esquema próprio, compondo este por referência. Quem grava é o motor, pelo escritor. O esquema é aberto: quem lê ignora o campo que não conhece.",
+  "type": "object",
+  "required": [
+    "versao_contrato",
+    "laudo",
+    "vereditos",
+    "nao_julgados",
+    "material",
+    "ajustes",
+    "execucao"
+  ],
+  "properties": {
+    "versao_contrato": {
+      "description": "Versão maior do contrato do laudo.",
+      "type": "integer",
+      "const": 1
+    },
+    "laudo": {
+      "description": "O resultado do conjunto e como o motor chegou a ele.",
+      "type": "object",
+      "required": [
+        "chave",
+        "motor",
+        "artefato",
+        "alvo",
+        "resultado",
+        "fechou_por",
+        "giros",
+        "metodo"
+      ],
+      "properties": {
+        "chave": {
+          "description": "Chave do laudo gravado pelo escritor. Por ela o laudo se lê de novo.",
+          "type": "string",
+          "minLength": 1
+        },
+        "motor": {
+          "description": "O motor que emitiu o laudo.",
+          "type": "string",
+          "pattern": "^motor:[a-z0-9]+(-[a-z0-9]+)*:[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "artefato": {
+          "description": "Digest da declaração do motor que rodou.",
+          "type": "string",
+          "minLength": 1
+        },
+        "alvo": {
+          "description": "O que o motor julgou, pela chave.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*$"
+        },
+        "resultado": {
+          "description": "sim, nao ou nao-sei. O nao-sei nunca conta como sim.",
+          "type": "string",
+          "enum": [
+            "sim",
+            "nao",
+            "nao-sei"
+          ]
+        },
+        "valor": {
+          "description": "O que o motor escolheu, na forma que o esquema do material declara. Só existe quando o resultado é sim e a declaração elege um valor."
+        },
+        "fechou_por": {
+          "description": "resolveu: as combinações fecharam sem não sei. cansou: a paciência acabou sem resolver, e mais paciência pode resolver. esgotou: o motor percorreu todo o alcance recebido, e ali não tem. empatou: a regra de eleição deixou dois candidatos ou mais, e só dado novo no alvo os separa; mais paciência não muda nada.",
+          "type": "string",
+          "enum": [
+            "resolveu",
+            "cansou",
+            "esgotou",
+            "empatou"
+          ]
+        },
+        "giros": {
+          "description": "Quantas vezes o motor rodou a sequência.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "metodo": {
+          "description": "Determinístico só quando todos os vereditos são.",
+          "type": "string",
+          "enum": [
+            "deterministico",
+            "probabilistico"
+          ]
+        }
+      }
+    },
+    "vereditos": {
+      "description": "Um veredito por quesito julgado, como saiu, com o giro em que saiu. Cada um também existe como evento próprio, gravado no mesmo lote do laudo.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "quesito",
+          "versao_do_quesito",
+          "servico",
+          "resultado",
+          "modo",
+          "metodo",
+          "chave",
+          "giro",
+          "apontamentos"
+        ],
+        "properties": {
+          "quesito": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*$"
+          },
+          "versao_do_quesito": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "servico": {
+            "description": "O serviço que julgou.",
+            "type": "string",
+            "pattern": "^servico:[a-z0-9]+([:-][a-z0-9]+)*$"
+          },
+          "resultado": {
+            "type": "string",
+            "enum": [
+              "sim",
+              "nao",
+              "nao-sei"
+            ]
+          },
+          "modo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "enquadrou",
+                  "ponderou"
+                ]
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "metodo": {
+            "type": "string",
+            "enum": [
+              "deterministico",
+              "probabilistico"
+            ]
+          },
+          "chave": {
+            "description": "O que foi julgado: o alvo, a versão do serviço e do quesito, o ambiente e o resumo das peças lidas. Duas leituras com peças diferentes dão chaves diferentes.",
+            "type": "string",
+            "minLength": 1
+          },
+          "giro": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "apontamentos": {
+            "description": "O que o serviço achou, em frases curtas.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "nao_julgados": {
+      "description": "Os quesitos que não rodaram. Não geram veredito e nunca contam como sim.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "quesito",
+          "motivo"
+        ],
+        "properties": {
+          "quesito": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9:._-]*$"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "prejudicado",
+                  "encerrado"
+                ]
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "por": {
+            "description": "O quesito cuja resposta tirou este do julgamento, quando houve um.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "material": {
+      "description": "As peças que a declaração mandou sair, na forma do esquema do material do motor.",
+      "type": "object"
+    },
+    "ajustes": {
+      "description": "Nome e valor aplicado de cada ajuste do motor.",
+      "type": "object"
+    },
+    "execucao": {
+      "description": "Chave do registro da execução.",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "laudo": {
+            "properties": {
+              "resultado": {
+                "const": "sim"
+              }
+            },
+            "required": [
+              "resultado"
+            ]
+          }
+        },
+        "required": [
+          "laudo"
+        ]
+      },
+      "then": {
+        "properties": {
+          "laudo": {
+            "properties": {
+              "fechou_por": {
+                "const": "resolveu"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "laudo": {
+            "properties": {
+              "valor": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "laudo": {
+            "properties": {
+              "resultado": {
+                "const": "nao-sei"
+              }
+            },
+            "required": [
+              "resultado"
+            ]
+          }
+        },
+        "required": [
+          "laudo"
+        ]
+      },
+      "then": {
+        "properties": {
+          "laudo": {
+            "properties": {
+              "fechou_por": {
+                "enum": [
+                  "cansou",
+                  "empatou"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "laudo": {
+            "properties": {
+              "resultado": {
+                "const": "nao"
+              }
+            },
+            "required": [
+              "resultado"
+            ]
+          }
+        },
+        "required": [
+          "laudo"
+        ]
+      },
+      "then": {
+        "properties": {
+          "laudo": {
+            "properties": {
+              "fechou_por": {
+                "enum": [
+                  "resolveu",
+                  "esgotou"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

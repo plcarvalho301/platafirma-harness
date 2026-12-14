@@ -129,6 +129,7 @@ class _InsumosDelegacao:
     perfis: Mapping[str, Mapping[str, Any]]
     cadeirinhas: Mapping[str, Mapping[str, Any]]
     personas: Mapping[str, Mapping[str, Any]]
+    motores: Mapping[str, Mapping[str, Any]]
     modelos: Mapping[str, Mapping[str, Any]]
     modelo_por_cadeirinha: Mapping[str, tuple[str, ...]]
     verbos_fichario: Mapping[str, Mapping[str, Any]]
@@ -151,7 +152,7 @@ class _CtxDelegacao:
 @dataclass(frozen=True, slots=True)
 class _AtorResolvido:
     ator: dict[str, Any]
-    modelo_slug: str
+    modelo_slug: str | None
     instrumento: str | None
     forca: str | None
     fichas_ator: tuple[str, ...]
@@ -621,6 +622,48 @@ def _validar_ator_especialista(
     return _AtorResolvido(ator, modelo_slug, instrumento, forca, ()), []
 
 
+def _indexar_motores(fichas: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    mapa: dict[str, dict[str, Any]] = {}
+    for item in fichas:
+        chave = str(item.get("chave") or "").strip()
+        if chave.startswith("motor:"):
+            mapa[chave.removeprefix("motor:")] = dict(item)
+        slug = _slug_ficha(item, "motor")
+        if slug and slug not in mapa:
+            mapa[slug] = dict(item)
+    return mapa
+
+
+def _validar_ator_motor(
+    ctx: _CtxDelegacao,
+    motor_slug: str,
+) -> tuple[_AtorResolvido | None, list[ErroDelegacaoItem]]:
+    ficha_m = ctx.insumos.motores.get(motor_slug)
+    if ficha_m is None:
+        return None, [
+            ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", f"motor:{motor_slug} ausente na Olaria")
+        ]
+    executor = str(ctx.fonte.get("executor") or "")
+    if executor != "motor":
+        return None, [
+            ErroDelegacaoItem(
+                ctx.slug,
+                "executor",
+                "2026.4777.r2",
+                f"executor {executor!r} diverge do ator motor:{motor_slug} (esperado 'motor')",
+            )
+        ]
+    ator = {
+        "tipo": "motor",
+        "chave": f"motor:{motor_slug}",
+        "slug": motor_slug,
+        "rotulo": _dado_escalar(ficha_m, "rotulo", motor_slug),
+        "dinamico": False,
+        "parametro": None,
+    }
+    return _AtorResolvido(ator, None, None, None, (f"motor:{motor_slug}",)), []
+
+
 def _resolver_ator_e_modelo(
     ctx: _CtxDelegacao,
 ) -> tuple[_AtorResolvido | None, list[ErroDelegacaoItem]]:
@@ -635,6 +678,8 @@ def _resolver_ator_e_modelo(
             res, erros = _validar_ator_cadeirinha(ctx, alvo.removeprefix("cadeirinha:"))
         elif alvo.startswith("persona:"):
             res, erros = _validar_ator_especialista(ctx, alvo.removeprefix("persona:"))
+        elif alvo.startswith("motor:"):
+            res, erros = _validar_ator_motor(ctx, alvo.removeprefix("motor:"))
         else:
             return None, [
                 ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", f"ator não suportado nesta entrega: {alvo!r}")
@@ -645,7 +690,7 @@ def _resolver_ator_e_modelo(
         return None, [
             ErroDelegacaoItem(ctx.slug, "conta-com", "2026.4777.r2", "delegação sem ator declarado (conta-com ou ator_dinamico)")
         ]
-    if res is not None:
+    if res is not None and res.modelo_slug is not None:
         executor_esperado = EXECUTOR_POR_MODELO.get(res.modelo_slug)
         executor = str(ctx.fonte.get("executor") or "")
         if executor_esperado and executor != executor_esperado:
@@ -984,8 +1029,6 @@ def _compilar_uma_delegacao(
     if erros or ator_res is None:
         return None, erros
 
-    ficha_modelo = insumos.modelos[ator_res.modelo_slug]
-    digest_modelo = _dado_escalar(ficha_modelo, "digest") or None
     pre_voo_raw = fonte.get("pre_voo") if isinstance(fonte.get("pre_voo"), Mapping) else {}
     corpo: dict[str, Any] = {
         "versao_formato": VERSAO_FORMATO_DELEGACOES,
@@ -1004,26 +1047,31 @@ def _compilar_uma_delegacao(
             "resumo": _dado_escalar(ficha_perfil, "resumo"),
             "fronteira": _dado_escalar(ficha_perfil, "fronteira"),
         },
-        "modelo": {
+    }
+    if ator_res.modelo_slug is not None:
+        ficha_modelo = insumos.modelos[ator_res.modelo_slug]
+        digest_modelo = _dado_escalar(ficha_modelo, "digest") or None
+        corpo["modelo"] = {
             "chave": f"modelo:{ator_res.modelo_slug}",
             "slug": ator_res.modelo_slug,
             "rotulo": _dado_escalar(ficha_modelo, "rotulo", ator_res.modelo_slug),
             "digest": digest_modelo,
             "executor": str(fonte["executor"]),
             "modelo_execucao": str(fonte["modelo_execucao"]),
-        },
-        "conta_pagadora": dict(fonte["conta_pagadora"]),
-        "superficie": superficie,
-        "teto": dict(fonte["teto"]),
-        "nao_faz": _dado_escalar(ficha_perfil, "fronteira"),
-        "fecho": {
-            "saidas_obrigatorias": list(SAIDAS_OBRIGATORIAS_FECHO),
-        },
-        "pre_voo": {
-            "skills": list(pre_voo_raw.get("skills") or ()),
-            "pecas": list(pre_voo_raw.get("pecas") or ()),
-            "parametros_obrigatorios": list(pre_voo_raw.get("parametros_obrigatorios") or ()),
-        },
+        }
+        corpo["conta_pagadora"] = dict(fonte["conta_pagadora"])
+        saidas_fecho = list(SAIDAS_OBRIGATORIAS_FECHO)
+    else:
+        corpo["executor"] = str(fonte["executor"])
+        saidas_fecho = ["concluiu", "parou-no-teto"]
+    corpo["superficie"] = superficie
+    corpo["teto"] = dict(fonte["teto"])
+    corpo["nao_faz"] = _dado_escalar(ficha_perfil, "fronteira")
+    corpo["fecho"] = {"saidas_obrigatorias": saidas_fecho}
+    corpo["pre_voo"] = {
+        "skills": list(pre_voo_raw.get("skills") or ()),
+        "pecas": list(pre_voo_raw.get("pecas") or ()),
+        "parametros_obrigatorios": list(pre_voo_raw.get("parametros_obrigatorios") or ()),
     }
     # A instrução injetada, quando declarada, é todo o texto de sistema que o modelo recebe
     # (o montador deixa de fora ator, perfil e fecho). Só entra na projeção de quem a declara,
@@ -1036,8 +1084,9 @@ def _compilar_uma_delegacao(
         f"delegacao:{slug}",
         f"perfil:{perfil_slug}",
         *ator_res.fichas_ator,
-        f"modelo:{ator_res.modelo_slug}",
     ]
+    if ator_res.modelo_slug is not None:
+        fichas_proc.append(f"modelo:{ator_res.modelo_slug}")
     if instrucao:
         fichas_proc.append(instrucao)
     artefato = {
@@ -1082,18 +1131,23 @@ def _montar_indice(
         delegacoes_por_perfil.setdefault(perf_slug, []).append(slug)
         if art["ator"]["tipo"] == "cadeirinha" and art["ator"]["slug"]:
             delegacoes_por_cad.setdefault(art["ator"]["slug"], []).append(slug)
-        lista_delegacoes.append(
+        entrada_idx: dict[str, Any] = {
+            "slug": slug,
+            "chave": art["chave"],
+            "rotulo": art["rotulo"],
+            "estado": art["estado"],
+            "ator": art["ator"],
+            "instrumento_de_delegacao": art["instrumento_de_delegacao"],
+            "forca_do_parecer": art["forca_do_parecer"],
+            "perfil": perf_slug,
+        }
+        if "modelo" in art:
+            entrada_idx["modelo"] = art["modelo"]
+            entrada_idx["conta_pagadora"] = art["conta_pagadora"]
+        else:
+            entrada_idx["executor"] = art.get("executor", "motor")
+        entrada_idx.update(
             {
-                "slug": slug,
-                "chave": art["chave"],
-                "rotulo": art["rotulo"],
-                "estado": art["estado"],
-                "ator": art["ator"],
-                "instrumento_de_delegacao": art["instrumento_de_delegacao"],
-                "forca_do_parecer": art["forca_do_parecer"],
-                "perfil": perf_slug,
-                "modelo": art["modelo"],
-                "conta_pagadora": art["conta_pagadora"],
                 "verbos": art["superficie"]["verbos"],
                 "atos_catalogo": art["superficie"]["atos_catalogo"],
                 "teto": art["teto"],
@@ -1101,6 +1155,7 @@ def _montar_indice(
                 "digest": art["procedencia"]["digest"],
             }
         )
+        lista_delegacoes.append(entrada_idx)
 
     lista_perfis = [
         {
@@ -1225,6 +1280,7 @@ def compilar_delegacoes(pedido: PedidoCompilacaoDelegacoes) -> ResultadoCompilac
         perfis=_indexar("perfil", pedido.por_classe.get("perfil", ())),
         cadeirinhas=_indexar("cadeirinha", pedido.por_classe.get("cadeirinha", ())),
         personas=_indexar("persona", pedido.por_classe.get("persona", ())),
+        motores=_indexar_motores(pedido.por_classe.get("motor", ())),
         modelos=modelos,
         modelo_por_cadeirinha=_indexar_modelos_por_cadeirinha(modelos),
         verbos_fichario=_indexar("verbo", pedido.por_classe.get("verbo", ())),
