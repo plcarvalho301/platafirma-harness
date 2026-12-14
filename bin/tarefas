@@ -461,7 +461,7 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
   local id="$1" destino="$2"
   _eh_sessao_irrestrita && return 0
   case "$destino" in
-    cancelada|descartada|englobada|despriorizada|captada|detectado) return 0 ;;
+    cancelada|descartada|englobada|despriorizada|captada|detectado|em-mitigacao|mitigado|resolvido) return 0 ;;
   esac
   local ref_cmd aqui py
   ref_cmd=$(_ref_comando "$id")
