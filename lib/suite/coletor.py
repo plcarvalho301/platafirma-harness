@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +21,9 @@ PREFIXO_QUARENTENA = "errático: "
 PREFIXO_QUARENTENA_ASCII = "erratico: "
 MAX_DEBITOS_POR_RODADA = 1
 _MAX_CASOS_NO_TEXTO_DT = 10
-_RE_IDADE_DIAS = re.compile(r"^(\d+)d?$")
+BALDE_DEBITO_TECNICO = "debito-tecnico"
+_RE_CHAVE_SEQUENCIAL = re.compile(r"^\d{4}\.(\d+)\.[a-z0-9-]+$")
 _MAX_TAMANHO_PREFIXO_VERBO = 25
-_COLUNAS_TABELA_DT = 4
 _SAIDA_NAO_MEDIDO = 3
 
 
@@ -33,6 +33,7 @@ class LinhaBalde:
     idade_dias: int
     stack: str
     texto: str
+    chave: str = ""
 
     def como_dict(self) -> dict[str, Any]:
         return {
@@ -40,6 +41,7 @@ class LinhaBalde:
             "idade_dias": self.idade_dias,
             "stack": self.stack,
             "texto": self.texto,
+            "chave": self.chave,
         }
 
 
@@ -242,6 +244,7 @@ class DubleBalde:
                         idade_dias=int(item.get("idade_dias", 0)),
                         stack=str(item.get("stack", "harness")),
                         texto=str(item.get("texto", "")),
+                        chave=str(item.get("chave", "")),
                     )
                 )
 
@@ -262,6 +265,7 @@ class DubleBalde:
                             idade_dias=int(item.get("idade_dias", 0)),
                             stack=str(item.get("stack", "harness")),
                             texto=str(item.get("texto", "")),
+                            chave=str(item.get("chave", "")),
                         )
                     )
 
@@ -286,9 +290,10 @@ class DubleBalde:
         idade_dias: int = 0,
         stack: str = "harness",
         numero: int | None = None,
+        chave: str = "",
     ) -> LinhaBalde:
         num = numero if numero is not None else (max((item.numero for item in self.linhas), default=0) + 1)
-        nova = LinhaBalde(numero=num, idade_dias=idade_dias, stack=stack, texto=texto)
+        nova = LinhaBalde(numero=num, idade_dias=idade_dias, stack=stack, texto=texto, chave=chave)
         self.linhas.append(nova)
         self._salvar_arquivo()
         return nova
@@ -300,86 +305,120 @@ class DubleBalde:
         return nova
 
 
-def _parse_linhas_dt_listar(saida: str) -> list[LinhaBalde]:
+def _sequencial_da_chave(chave: str) -> int:
+    achado = _RE_CHAVE_SEQUENCIAL.fullmatch(chave.strip())
+    return int(achado.group(1)) if achado else 0
+
+
+def _idade_em_dias_item(item: Mapping[str, Any], hoje: date | None = None) -> int:
+    medida: date | None = None
+    for campo in ("medido_em", "admitido_em"):
+        bruto = item.get(campo)
+        if not isinstance(bruto, str):
+            continue
+        trecho = bruto.strip()[:10]
+        if not trecho:
+            continue
+        try:
+            medida = date.fromisoformat(trecho)
+            break
+        except ValueError:
+            continue
+    if medida is None:
+        return 0
+    ref_hoje = hoje or datetime.now(timezone.utc).date()
+    return max(0, (ref_hoje - medida).days)
+
+
+def _normalizar_raios_admissao(campos: Mapping[str, Any]) -> list[str]:
+    bruto = campos.get("raios") if campos.get("raios") is not None else campos.get("raio")
+    if isinstance(bruto, (list, tuple)):
+        itens = [str(item).strip() for item in bruto if str(item).strip()]
+        return itens or ["platafirma-harness"]
+    if bruto is not None:
+        limpo = str(bruto).strip()
+        if limpo:
+            return [limpo]
+    return ["platafirma-harness"]
+
+
+def _parse_itens_balde_json(saida: str, *, hoje: date | None = None) -> list[LinhaBalde]:
+    try:
+        dado = json.loads(saida)
+    except ValueError:
+        return []
+    itens = dado.get("itens") if isinstance(dado, dict) else None
+    if not isinstance(itens, list):
+        return []
     linhas: list[LinhaBalde] = []
-    for crua in saida.splitlines():
-        if not crua.strip() or crua.startswith(("n\t", "corpo #", "AVISO:", "(balde vazio")):
+    for item in itens:
+        if not isinstance(item, dict):
             continue
-        partes = crua.split("\t", _COLUNAS_TABELA_DT - 1)
-        if len(partes) < _COLUNAS_TABELA_DT or not partes[0].strip().isdigit():
-            continue
-        numero = int(partes[0].strip())
-        m_idade = _RE_IDADE_DIAS.match(partes[1].strip())
-        idade = int(m_idade.group(1)) if m_idade else 0
-        stack = partes[2].strip()
-        texto = partes[3].strip()
-        linhas.append(LinhaBalde(numero=numero, idade_dias=idade, stack=stack, texto=texto))
+        chave = str(item.get("chave") or "").strip()
+        numero = _sequencial_da_chave(chave)
+        dados = item.get("dados") if isinstance(item.get("dados"), Mapping) else {}
+        stack = str(dados.get("stack") or "").strip()
+        texto = str(item.get("texto") or "").strip()
+        idade = _idade_em_dias_item(item, hoje=hoje)
+        linhas.append(LinhaBalde(numero=numero, idade_dias=idade, stack=stack, texto=texto, chave=chave))
     return linhas
 
 
-def _resolver_binario_tarefas() -> str:
-    env_bin = os.environ.get("PF_TAREFAS_BIN")
+def _resolver_binario_fila() -> str:
+    env_bin = os.environ.get("PF_FILA_BIN")
     if env_bin and Path(env_bin).is_file():
         return env_bin
-    release_bin = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "harness" / "bin" / "tarefas"
+    release_bin = Path(os.environ.get("PLATAFIRMA_RELEASE", "/opt/platafirma/current")) / "harness" / "bin" / "fila"
     if release_bin.is_file():
         return str(release_bin)
-    local_bin = Path(__file__).resolve().parents[2] / "bin" / "tarefas"
+    local_bin = Path(__file__).resolve().parents[2] / "bin" / "fila"
     if local_bin.is_file():
         return str(local_bin)
-    return shutil.which("tarefas") or "tarefas"
+    return shutil.which("fila") or "fila"
 
 
 class ClienteBalde:
-    """Cliente real do balde de débito técnico pelo verbo `tarefas dt`."""
+    """Cliente real do balde de débito técnico pelo verbo `fila`."""
 
-    def __init__(self, tarefas_bin: str | None = None, timeout_s: int = 30) -> None:
-        self.tarefas_bin = tarefas_bin or _resolver_binario_tarefas()
+    def __init__(self, fila_bin: str | None = None, timeout_s: int = 30) -> None:
+        self.fila_bin = fila_bin or _resolver_binario_fila()
         self.timeout_s = timeout_s
 
     def listar_abertas(self) -> list[LinhaBalde]:
-        proc = subprocess.run(
-            [self.tarefas_bin, "dt", "listar", "--situacao", "abertas"],
-            capture_output=True,
-            text=True,
-            timeout=self.timeout_s,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [self.fila_bin, "listar", "balde", BALDE_DEBITO_TECNICO, "--situacao", "abertas", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_s,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
         if proc.returncode != 0:
             return []
-        return _parse_linhas_dt_listar(proc.stdout or "")
+        return _parse_itens_balde_json(proc.stdout or "")
 
     def admitir(self, texto: str, **campos: Any) -> LinhaBalde | None:
         medido_em = str(campos.get("medido_em") or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
-        evidencia = str(campos.get("evidencia") or "esteira rodar")
-        raio = str(campos.get("raio") or "platafirma-harness")
+        onde = str(campos.get("onde") or campos.get("evidencia") or "esteira rodar")
+        raios = _normalizar_raios_admissao(campos)
         esperado = str(campos.get("esperado") or "caso passa na esteira")
         stack = str(campos.get("stack") or "harness")
         cmd = [
-            self.tarefas_bin,
-            "dt",
-            "admitir",
-            texto,
-            "--medido-em",
-            medido_em,
-            "--evidencia",
-            evidencia,
-            "--raio",
-            raio,
-            "--esperado",
-            esperado,
-            "--stack",
-            stack,
+            self.fila_bin,
+            "enviar",
+            "balde",
+            BALDE_DEBITO_TECNICO,
+            f"--texto={texto}",
+            f"--medido-em={medido_em}",
+            f"--onde={onde}",
+            f"--esperado={esperado}",
+            *(f"--dado=raio={item}" for item in raios),
+            f"--dado=stack={stack}",
+            "--json",
         ]
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=self.timeout_s,
-            check=False,
-        )
-        if proc.returncode != 0 and stack != "harness":
-            cmd[-1] = "harness"
+        try:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
@@ -387,11 +426,21 @@ class ClienteBalde:
                 timeout=self.timeout_s,
                 check=False,
             )
+        except (OSError, subprocess.SubprocessError):
+            return None
         if proc.returncode != 0:
             return None
-        m = re.search(r"(?:débito|achado|desvio)\s+(\d+)\s+admitido", proc.stdout or "")
-        num = int(m.group(1)) if m else 0
-        return LinhaBalde(numero=num, idade_dias=0, stack=stack, texto=texto)
+        try:
+            dado = json.loads(proc.stdout or "")
+        except ValueError:
+            return None
+        if not isinstance(dado, dict):
+            return None
+        chave = str(dado.get("chave") or "").strip()
+        if not chave:
+            return None
+        num = _sequencial_da_chave(chave)
+        return LinhaBalde(numero=num, idade_dias=0, stack=stack, texto=texto, chave=chave)
 
 
 def resolver_balde(balde: Any = None) -> Any:
