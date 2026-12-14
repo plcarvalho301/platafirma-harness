@@ -139,7 +139,8 @@
             "string",
             "boolean",
             "integer",
-            "number"
+            "number",
+            "object"
           ]
         },
         "formato": {

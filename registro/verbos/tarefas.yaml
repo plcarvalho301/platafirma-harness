@@ -525,7 +525,7 @@ operacoes:
   - nome: inventario
     ato_catalogo: escrever
     escrita: true
-    resumo: administra o inventário de entregas de uma feature
+    resumo: administra o inventário de entregas de uma feature (peças, regras de negócio e produtos documentais)
     uso:
       - "tarefas inventario <feature> [--lista peca|regra|documento] [--cortados]"
       - "tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar> [<args>...]"
@@ -539,106 +539,110 @@ operacoes:
       - desligar
     subcomandos_detalhe:
       - nome: ler
-        resumo: lista itens do inventário de uma feature
+        resumo: lê peças, regras e produtos documentais do inventário da feature
         uso:
           - "tarefas inventario ler <feature> [--lista peca|regra|documento] [--cortados]"
         flags:
-          - flag: "--lista <tipo>"
-            resumo: filtra por peca, regra ou documento
+          - flag: "--lista <peca|regra|documento>"
+            resumo: filtra uma única lista do inventário
           - flag: "--cortados"
-            resumo: inclui itens cortados
+            resumo: inclui itens cortados na listagem
         exemplo: "tarefas inventario ler 4420 --lista regra"
       - nome: criar
-        resumo: cria peça, regra de negócio ou produto documental no inventário da feature
+        resumo: cria peça, regra de negócio ou produto documental no inventário da feature (campos por flag, sem entrada padrão)
         uso:
-          - "tarefas inventario criar <feature> peca|regra|documento [opções]"
+          - "tarefas inventario criar <feature> peca --descricao <txt> [--classe <classe>] [--sobre <classe:chave>] [--sem-regra]"
+          - "tarefas inventario criar <feature> regra --frase <txt> (--peca <n> | --feature-inteira) [--porque <txt>] [--mecanismo <txt>] [--caso \"<caso → resultado>\"]... [--mora-em <n>]"
+          - "tarefas inventario criar <feature> documento --descricao <txt> --ato <nasce|muda|sai> --natureza <golden|referencia> [--classe <classe>] [--escrito-por <cadeira>] [--sobre <classe:chave>]"
         flags:
           - flag: "--descricao <txt>"
-            resumo: descrição da peça ou produto documental
+            resumo: descrição do item (peça e produto documental)
           - flag: "--classe <classe>"
-            resumo: classe declarada do item
+            resumo: classe declarada do item (peça e produto documental)
           - flag: "--sobre <classe:chave>"
-            resumo: ficha relacionada ao item
+            resumo: chave do alvo tocado (peça e produto documental)
           - flag: "--sem-regra"
-            resumo: marca peça sem regra de negócio
+            resumo: marca peça sem regra associada (peça)
           - flag: "--frase <txt>"
-            resumo: frase da regra de negócio
+            resumo: enunciado da regra de negócio (regra)
           - flag: "--porque <txt>"
-            resumo: justificativa da regra de negócio
+            resumo: motivo da regra (regra)
           - flag: "--mecanismo <txt>"
-            resumo: mecanismo que aplica a regra
-          - flag: "--caso <txt>"
-            resumo: caso → resultado da regra (repetível)
+            resumo: mecanismo ou contrato que garante a regra (regra)
+          - flag: "--caso <caso → resultado>"
+            resumo: caso concreto da regra; repetível (regra)
           - flag: "--peca <n>"
-            resumo: número da peça dona da regra
+            resumo: número da peça à qual a regra pertence (regra)
           - flag: "--feature-inteira"
-            resumo: aplica a regra à feature inteira
+            resumo: declara regra válida para a feature inteira em vez de uma peça (regra)
           - flag: "--mora-em <n>"
-            resumo: número do produto documental onde a regra mora
-          - flag: "--ato <ato>"
-            resumo: ato documental (nasce, muda ou sai)
-          - flag: "--natureza <tipo>"
-            resumo: natureza do produto documental (golden ou referencia)
+            resumo: número do produto documental onde a regra mora (regra)
+          - flag: "--ato <nasce|muda|sai>"
+            resumo: operação documental prevista (produto documental)
+          - flag: "--natureza <golden|referencia>"
+            resumo: natureza do documento (produto documental)
           - flag: "--escrito-por <cadeira>"
-            resumo: cadeira autora do produto documental
-        exemplo: "tarefas inventario criar 4420 regra --frase \"...\" --porque \"...\" --feature-inteira"
+            resumo: cadeira autora do documento (produto documental)
+        exemplo: "tarefas inventario criar 5004 regra --frase \"A sangria registra o estado pendente\" --peca 1"
       - nome: editar
-        resumo: altera campos de item existente do inventário (<feature>.<p|r|d><n>)
+        resumo: edita peça (<feature>.p<n>), regra (<feature>.r<n>) ou produto documental (<feature>.d<n>) por flags de campo (não lê entrada padrão)
         uso:
-          - "tarefas inventario editar <chave> [opções]"
+          - "tarefas inventario editar <feature>.p<n> [--descricao <txt>] [--classe <classe>] [--sobre <classe:chave>] [--sem-regra]"
+          - "tarefas inventario editar <feature>.r<n> [--frase <txt>] [--porque <txt>] [--mecanismo <txt>] [--caso \"<caso → resultado>\"]... [--peca <n> | --feature-inteira] [--mora-em <n>]"
+          - "tarefas inventario editar <feature>.d<n> [--descricao <txt>] [--classe <classe>] [--ato <nasce|muda|sai>] [--natureza <golden|referencia>] [--escrito-por <cadeira>] [--sobre <classe:chave>]"
         flags:
-          - flag: "--descricao <txt>"
-            resumo: descrição da peça ou produto documental
-          - flag: "--classe <classe>"
-            resumo: classe declarada do item
-          - flag: "--sobre <classe:chave>"
-            resumo: ficha relacionada ao item
-          - flag: "--sem-regra"
-            resumo: marca peça sem regra de negócio
           - flag: "--frase <txt>"
-            resumo: frase da regra de negócio
+            resumo: novo enunciado da regra (regra)
           - flag: "--porque <txt>"
-            resumo: justificativa da regra de negócio
+            resumo: motivo da regra (regra)
           - flag: "--mecanismo <txt>"
-            resumo: mecanismo que aplica a regra
-          - flag: "--caso <txt>"
-            resumo: caso → resultado da regra (repetível)
+            resumo: mecanismo ou contrato que garante a regra (regra)
+          - flag: "--caso <caso → resultado>"
+            resumo: substitui os casos concretos da regra; repetível (regra)
           - flag: "--peca <n>"
-            resumo: número da peça dona da regra
+            resumo: número da peça à qual a regra pertence (regra)
           - flag: "--feature-inteira"
-            resumo: aplica a regra à feature inteira
+            resumo: marca regra de escopo da feature inteira (regra)
           - flag: "--mora-em <n>"
-            resumo: número do produto documental onde a regra mora
-          - flag: "--ato <ato>"
-            resumo: ato documental (nasce, muda ou sai)
-          - flag: "--natureza <tipo>"
-            resumo: natureza do produto documental (golden ou referencia)
+            resumo: número do produto documental onde a regra mora (regra)
+          - flag: "--descricao <txt>"
+            resumo: nova descrição do item (peça e produto documental)
+          - flag: "--classe <classe>"
+            resumo: classe declarada do item (peça e produto documental)
+          - flag: "--sobre <classe:chave>"
+            resumo: chave do alvo tocado (peça e produto documental)
+          - flag: "--sem-regra"
+            resumo: marca peça sem regra associada (peça)
+          - flag: "--ato <nasce|muda|sai>"
+            resumo: operação documental prevista (produto documental)
+          - flag: "--natureza <golden|referencia>"
+            resumo: natureza do documento (produto documental)
           - flag: "--escrito-por <cadeira>"
-            resumo: cadeira autora do produto documental
-        exemplo: "tarefas inventario editar 4420.r1 --frase \"nova regra\""
+            resumo: cadeira autora do documento (produto documental)
+        exemplo: "tarefas inventario editar 2026.5004.r10 --frase \"A sangria preserva o estado aberto até a retomada\" --porque \"Evitar perda na compactação\""
       - nome: validar
-        resumo: valida regra de negócio do inventário (<feature>.r<n>)
+        resumo: registra validação do dono em uma regra do inventário
         uso:
-          - "tarefas inventario validar <chave> [--frase \"<txt>\"]"
+          - "tarefas inventario validar <feature>.r<n> [--frase \"<txt>\"]"
         flags:
           - flag: "--frase <txt>"
-            resumo: frase validada pelo dono
-        exemplo: "tarefas inventario validar 4420.r1"
+            resumo: frase exata da regra lida e validada pelo dono
+        exemplo: "tarefas inventario validar 2026.5004.r10 --frase \"A sangria preserva o estado aberto\""
       - nome: cortar
-        resumo: corta item do inventário (<feature>.<p|r|d><n>)
+        resumo: marca item do inventário como cortado
         uso:
           - "tarefas inventario cortar <chave>"
-        exemplo: "tarefas inventario cortar 4420.p2"
+        exemplo: "tarefas inventario cortar 2026.5004.p3"
       - nome: ligar
-        resumo: vincula item do inventário a uma story
+        resumo: liga item do inventário a uma story
         uso:
           - "tarefas inventario ligar <chave> <story>"
-        exemplo: "tarefas inventario ligar 4420.r1 4501"
+        exemplo: "tarefas inventario ligar 2026.5004.r10 5012"
       - nome: desligar
-        resumo: desvincula item do inventário de uma story
+        resumo: desliga item do inventário de uma story
         uso:
           - "tarefas inventario desligar <chave> <story>"
-        exemplo: "tarefas inventario desligar 4420.r1 4501"
+        exemplo: "tarefas inventario desligar 2026.5004.r10 5012"
     exemplo: "tarefas inventario ler 4420"
 
   - nome: aceite

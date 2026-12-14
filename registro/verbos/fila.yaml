@@ -101,7 +101,7 @@ operacoes:
       - nome: balde
         resumo: grava evento pontual de remediação de item de balde sem sobrescrever o histórico
         uso:
-          - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <texto>] [--json]"
+          - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:
           - flag: "--medido-em <AAAA-MM-DD>"
             resumo: data da nova medição do fato
@@ -113,8 +113,8 @@ operacoes:
             resumo: etiqueta de ficha associada ao evento (repetível)
           - flag: "--apoio <chave>"
             resumo: evidência ou apoio associado ao evento (repetível)
-          - flag: "--causa <texto>"
-            resumo: causa informada para a remediação
+          - flag: "--causa <uuid>"
+            resumo: identificador UUID do evento que causou a remediação
           - flag: "--json"
             resumo: emite chave, evento_id e resultado em JSON
         exemplo: "fila trocar balde debito-tecnico 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
@@ -145,7 +145,7 @@ operacoes:
       - nome: balde
         resumo: grava evento de encerramento de item aberto em balde declarado
         uso:
-          - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--etiqueta <chave>]... [--apoio <chave>]... [--causa <texto>] [--json]"
+          - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:
           - flag: "--como <desfecho>"
             resumo: jeito de saída do ciclo (resolvida, englobada ou cancelada)
@@ -155,8 +155,8 @@ operacoes:
             resumo: etiqueta de ficha associada ao evento (repetível)
           - flag: "--apoio <chave>"
             resumo: evidência ou apoio associado ao evento (repetível)
-          - flag: "--causa <texto>"
-            resumo: causa informada para o encerramento
+          - flag: "--causa <uuid>"
+            resumo: identificador UUID do evento que causou o encerramento
           - flag: "--json"
             resumo: emite desfecho, âncora e evento_id em JSON
         exemplo: "fila tratar balde debito-tecnico 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
@@ -203,7 +203,7 @@ operacoes:
       - nome: balde
         resumo: admite item novo em balde declarado com autoria autenticada pela sessão
         uso:
-          - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <texto>] [--json]"
+          - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:
           - flag: "--texto <texto>"
             resumo: descrição do fato admitido (ou posicional após <slug>)
@@ -221,8 +221,8 @@ operacoes:
             resumo: etiqueta de ficha associada ao evento (repetível)
           - flag: "--apoio <chave>"
             resumo: evidência ou apoio associado ao evento (repetível)
-          - flag: "--causa <texto>"
-            resumo: causa informada para a admissão
+          - flag: "--causa <uuid>"
+            resumo: identificador UUID do evento que causou a admissão
           - flag: "--json"
             resumo: emite balde, chave, evento_id e resultado em JSON
         exemplo: "fila enviar balde debito-tecnico \"exemplo\" --medido-em 2026-12-10 --onde \"bin/fila:10\" --esperado \"corrigir\" --dado raio=platafirma-harness@bin/fila --dado raio=platafirma-harness@bin/_fila/baldes.py --dado stack=verbos"
