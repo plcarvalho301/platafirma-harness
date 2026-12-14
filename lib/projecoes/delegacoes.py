@@ -19,13 +19,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import yaml
 
-from .desfechos import (
-    _CarregadorYamlEstrito,
-    _resolver_ref,
-    _tipo_bate,
-)
+from .desfechos import _CarregadorYamlEstrito
 
 VERSAO_FORMATO_DELEGACOES: int = 1
 _CAMINHO_ESQUEMA = Path("registro/esquemas/delegacao.schema.json")
@@ -219,107 +216,80 @@ def _alvos_ligacao(ficha: Mapping[str, Any], nome: str) -> list[str]:
     return saida
 
 
-def _validar_escalar_schema(
+_RE_CAMPO_REQUIRED = re.compile(r"^'([^']+)' is a required property")
+_RE_CHAVES_EXTRAS = re.compile(r"'([^']+)'")
+_VALIDADORES_VALOR = frozenset({"minLength", "pattern", "minimum", "maximum", "minItems", "uniqueItems"})
+
+
+def _formatar_trilha(trilha: Sequence[Any]) -> str:
+    return "/".join(str(p) for p in trilha) if trilha else "raiz"
+
+
+def _traduzir_erro_valor(
     slug: str,
     onde: str,
-    instancia: Any,
-    sub: Mapping[str, Any],
-) -> list[ErroDelegacaoItem]:
-    erros: list[ErroDelegacaoItem] = []
-    if "const" in sub and instancia != sub["const"]:
-        erros.append(
-            ErroDelegacaoItem(slug, onde, f"const:{sub['const']}", f"esperado {sub['const']!r}, recebido {instancia!r}")
-        )
-    if "enum" in sub and instancia not in sub["enum"]:
-        erros.append(
-            ErroDelegacaoItem(slug, onde, "enum", f"valor {instancia!r} fora de {sub['enum']!r}")
-        )
-    if isinstance(instancia, str):
-        if "minLength" in sub and len(instancia) < int(sub["minLength"]):
-            erros.append(ErroDelegacaoItem(slug, onde, f"minLength:{sub['minLength']}", "texto muito curto"))
-        if "pattern" in sub and re.fullmatch(str(sub["pattern"]), instancia) is None:
-            erros.append(
-                ErroDelegacaoItem(slug, onde, f"pattern:{sub['pattern']}", f"valor {instancia!r} fora do padrão")
-            )
-    elif isinstance(instancia, int) and not isinstance(instancia, bool):
-        if "minimum" in sub and instancia < int(sub["minimum"]):
-            erros.append(
-                ErroDelegacaoItem(slug, onde, f"minimum:{sub['minimum']}", f"inteiro {instancia} < {sub['minimum']}")
-            )
-        if "maximum" in sub and instancia > int(sub["maximum"]):
-            erros.append(
-                ErroDelegacaoItem(slug, onde, f"maximum:{sub['maximum']}", f"inteiro {instancia} > {sub['maximum']}")
-            )
-    return erros
+    erro: jsonschema.ValidationError,
+) -> ErroDelegacaoItem:
+    validador = erro.validator
+    if validador == "type":
+        tipos = [erro.validator_value] if isinstance(erro.validator_value, str) else list(erro.validator_value)
+        detalhe = f"esperado {'|'.join(tipos)}, recebido {type(erro.instance).__name__}"
+        return ErroDelegacaoItem(slug, onde, f"type:{'|'.join(tipos)}", detalhe)
+    if validador == "const":
+        regra = f"const:{erro.validator_value}"
+    elif validador == "enum":
+        regra = "enum"
+    elif validador in _VALIDADORES_VALOR:
+        regra = f"{validador}:{erro.validator_value}"
+    else:
+        regra = str(validador or "schema")
+    return ErroDelegacaoItem(slug, onde, regra, erro.message)
 
 
-def _validar_objeto_schema(
+def _traduzir_erro_schema(
     slug: str,
-    trilha: tuple[str | int, ...],
+    erro: jsonschema.ValidationError,
+) -> list[ErroDelegacaoItem]:
+    trilha = tuple(erro.absolute_path)
+    onde = _formatar_trilha(trilha)
+    validador = erro.validator
+    if validador == "required":
+        m = _RE_CAMPO_REQUIRED.match(erro.message)
+        campo = m.group(1) if m else ""
+        onde_req = _formatar_trilha((*trilha, campo)) if campo else onde
+        detalhe = f"campo obrigatório '{campo}' ausente" if campo else erro.message
+        return [ErroDelegacaoItem(slug, onde_req, "2026.4777.r2", detalhe)]
+    if validador in ("additionalProperties", "unevaluatedProperties"):
+        chaves = _RE_CHAVES_EXTRAS.findall(erro.message)
+        itens = [
+            ErroDelegacaoItem(
+                slug,
+                _formatar_trilha((*trilha, chave)),
+                "2026.4777.r2:additionalProperties",
+                f"chave não permitida ou duplicada da Olaria: '{chave}'",
+            )
+            for chave in sorted(chaves)
+        ]
+        return itens or [ErroDelegacaoItem(slug, onde, "2026.4777.r2:additionalProperties", erro.message)]
+    if erro.schema is False:
+        detalhe = f"chave não permitida neste executor: '{onde}'"
+        return [ErroDelegacaoItem(slug, onde, "2026.4777.r2:additionalProperties", detalhe)]
+    return [_traduzir_erro_valor(slug, onde, erro)]
+
+
+def _validar_fonte_contra_schema(
+    slug: str,
     instancia: Mapping[str, Any],
-    sub: Mapping[str, Any],
-    raiz: Mapping[str, Any],
+    esquema: Mapping[str, Any],
 ) -> list[ErroDelegacaoItem]:
+    validador = jsonschema.Draft202012Validator(dict(esquema))
+    ordenados = sorted(
+        validador.iter_errors(instancia),
+        key=lambda e: ([str(p) for p in e.absolute_path], str(e.validator or ""), e.message),
+    )
     erros: list[ErroDelegacaoItem] = []
-    props = sub.get("properties") if isinstance(sub.get("properties"), Mapping) else {}
-    add_props = sub.get("additionalProperties")
-    for obrig in sub.get("required") or ():
-        if obrig not in instancia:
-            onde = "/".join(str(p) for p in (*trilha, obrig))
-            erros.append(
-                ErroDelegacaoItem(slug, onde, "2026.4777.r2", f"campo obrigatório '{obrig}' ausente")
-            )
-    for chave, valor in sorted(instancia.items()):
-        nova_trilha = (*trilha, chave)
-        if chave in props:
-            erros.extend(_validar_no_schema(slug, valor, props[chave], raiz, nova_trilha))
-        elif add_props is False:
-            onde = "/".join(str(p) for p in nova_trilha)
-            erros.append(
-                ErroDelegacaoItem(
-                    slug,
-                    onde,
-                    "2026.4777.r2:additionalProperties",
-                    f"chave não permitida ou duplicada da Olaria: '{chave}'",
-                )
-            )
-        elif isinstance(add_props, Mapping):
-            erros.extend(_validar_no_schema(slug, valor, add_props, raiz, nova_trilha))
-    return erros
-
-
-def _validar_no_schema(
-    slug: str,
-    instancia: Any,
-    sub: Mapping[str, Any],
-    raiz: Mapping[str, Any],
-    trilha: tuple[str | int, ...] = (),
-) -> list[ErroDelegacaoItem]:
-    if "$ref" in sub:
-        return _validar_no_schema(slug, instancia, _resolver_ref(raiz, str(sub["$ref"])), raiz, trilha)
-    onde = "/".join(str(p) for p in trilha) if trilha else "raiz"
-    tipo_spec = sub.get("type")
-    if tipo_spec is not None:
-        tipos = [tipo_spec] if isinstance(tipo_spec, str) else list(tipo_spec)
-        if not any(_tipo_bate(instancia, t) for t in tipos):
-            return [
-                ErroDelegacaoItem(
-                    slug,
-                    onde,
-                    f"type:{'|'.join(tipos)}",
-                    f"esperado {'|'.join(tipos)}, recebido {type(instancia).__name__}",
-                )
-            ]
-    erros: list[ErroDelegacaoItem] = []
-    if instancia is not None:
-        erros.extend(_validar_escalar_schema(slug, onde, instancia, sub))
-    if isinstance(instancia, Mapping):
-        erros.extend(_validar_objeto_schema(slug, trilha, instancia, sub, raiz))
-    elif isinstance(instancia, list):
-        esquema_item = sub.get("items")
-        if isinstance(esquema_item, Mapping):
-            for idx, elem in enumerate(instancia):
-                erros.extend(_validar_no_schema(slug, elem, esquema_item, raiz, (*trilha, idx)))
+    for erro in ordenados:
+        erros.extend(_traduzir_erro_schema(slug, erro))
     return erros
 
 
@@ -442,7 +412,7 @@ def _carregar_fontes_operacionais(
                 ErroDelegacaoItem(slug, "raiz", "type:object", "configuração operacional deve ser mapeamento YAML")
             )
             continue
-        erros_arq = _validar_no_schema(slug, bruto, esquema, esquema)
+        erros_arq = _validar_fonte_contra_schema(slug, bruto, esquema)
         if bruto.get("delegacao") != slug:
             erros_arq.append(
                 ErroDelegacaoItem(

@@ -15,6 +15,7 @@
 #               (apos promocao com playwright novo, `lib/venv.sh` garante o Chromium ou roda-se
 #               `/opt/platafirma/current/venv/harness/bin/crawl4ai-setup`)
 #   pymupdf     pesquisar (leitura de PDF)
+#   jsonschema  lib/projecoes/delegacoes.py (validacao JSON Schema 2020-12) e lib/suite/contrato.py
 # controle/harness_controle/agregador.py (harness-agregador.service) nao importa terceiro.
 # Lock novo = hash novo = venv novo na proxima promocao; nunca se instala a mao no venv.
 [project]
@@ -30,12 +31,12 @@ dependencies = [
     "httpx>=0.27",
     "crawl4ai>=0.9",
     "pymupdf==1.28.2",
+    "jsonschema>=4.23",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
-    "jsonschema>=4.23",
     "coverage>=7.6",
 ]
 
