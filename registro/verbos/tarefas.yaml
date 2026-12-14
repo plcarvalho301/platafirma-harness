@@ -184,7 +184,7 @@ operacoes:
   - nome: comentar
     ato_catalogo: escrever
     escrita: true
-    resumo: registra comentário (tipo como prefixo na 1ª linha: pergunta:, buraco:, requisito:, decisão:; sem --tipo/--texto)
+    resumo: "registra comentário (tipo como prefixo na 1ª linha: pergunta:, buraco:, requisito:, decisão:; sem --tipo/--texto)"
     uso:
       - "tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <chave>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
       - "tarefas comentar <id> --fecha <n> [--stdin] [\"<resultado> — <destino>\"]"
