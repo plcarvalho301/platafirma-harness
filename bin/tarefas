@@ -577,101 +577,123 @@ envia() { # envia MÉTODO /caminho  (corpo JSON em stdin)
 # confere pelo detalhe dele, um GET por id distinto.
 _SO_FUNIL=0
 _MANTER_FILHAS_TERMINAIS=0
-_FUNIL_TERMOS=""
+_FUNIL_TERMOS='["cancelada","descartada","encerrada","englobada","entregue","recusada","resolvido"]'
 JQ_FUNIL='
-def card_id: if ((.item // null) | type) == "number" then .item else .id end;
-def ehcard: type == "object" and has("titulo") and (has("vira") | not) and ((card_id | type) == "number");
+def chave_pub:
+  if (.chave // "") != "" then (.chave | tostring)
+  elif (.rotulo // "") != "" then (.rotulo | tostring)
+  elif (.item != null) then (.item | tostring)
+  elif (.id != null) then (.id | tostring)
+  else "" end;
+def ehcard:
+  type == "object" and has("titulo") and (has("vira") | not)
+  and ((.chave // "") != "" or (.rotulo // "") != "" or ((.item // null) | type) == "number" or ((.id // null) | type) == "number");
 def temestado: has("estado") or has("estado_fase") or has("estado_mostrado") or has("estado_derivado");
-def terminal($t; $ids):
+def termos_efetivos($t):
+  if type == "object" and ((.estados // null) | type) == "array" then
+    ($t + [.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado] | unique)
+  else $t end;
+def terminal($t):
   . as $o
-  | if (($o.item // null) | type) == "number" then (($ids | index([$o.item])) != null)
-    elif ($o.estado_derivado // null) != null then (($t | index([$o.estado_derivado])) != null)
+  | if ($o.estado_derivado // null) != null then (($t | index([$o.estado_derivado])) != null)
     elif ($o | temestado) then ($o.estado_fase == "terminal" or $o.estado_natureza == "terminal"
                          or (($t | index([$o.estado // $o.estado_mostrado])) != null))
-    else (($ids | index([$o.id])) != null) end;
-def fora($t; $ids): ehcard and terminal($t; $ids);
-def podar($t; $ids):
-  walk(if type == "array" then map(select(fora($t; $ids) | not))
-       elif type == "object" then with_entries(if ((.value | type) == "object") and (.value | fora($t; $ids)) then .value = null else . end)
+    else false end;
+def fora($t): ehcard and terminal($t);
+def podar($t):
+  walk(if type == "array" then map(select(fora($t) | not))
+       elif type == "object" then with_entries(if ((.value | type) == "object") and (.value | fora($t)) then .value = null else . end)
        else . end);
 def sem_inventario: if type == "object" then del(.inventario) else . end;
 def sem_insumos: if type == "object" then del(.insumos) else . end;
 def sem_filhas($mf): if $mf == 1 and type == "object" then del(.filhas) else . end;
-def podar_card($t; $ids; $mf):
-  (if type == "object" then (.inventario // null) else null end) as $inv
+def podar_card($t; $mf):
+  (termos_efetivos($t)) as $te
+  | (if type == "object" then (.inventario // null) else null end) as $inv
   | (if type == "object" and has("insumos") then .insumos else null end) as $ins
   | (if $mf == 1 and type == "object" and has("filhas") then .filhas else null end) as $fl
-  | sem_inventario | sem_insumos | sem_filhas($mf) | podar($t; $ids)
+  | sem_inventario | sem_insumos | sem_filhas($mf) | podar($te)
   | (if $inv != null then .inventario = $inv else . end)
   | (if $ins != null then .insumos = $ins else . end)
   | (if $fl != null then .filhas = $fl else . end);
-def recontar:
-  (if type == "object" and has("itens") and has("total") and ((.itens | type) == "array") then .total = (.itens | length) else . end)
+def recontar($t):
+  (termos_efetivos($t)) as $te
+  | (if type == "object" and has("itens") and has("total") and ((.itens | type) == "array") then .total = (.itens | length) else . end)
+  | (if type == "object" and ((.totais // null) | type) == "object"
+     then .totais |= with_entries(select((.key as $k | $te | index([$k])) == null)) else . end)
   | (if type == "object" and ((.do_dono // null) | type) == "object" and (.do_dono | has("total"))
-     then .do_dono.total = ([.do_dono | to_entries[] | select(.key != "total") | .value | arrays | length] | add // 0) else . end)
+     then .do_dono.total = (
+       [
+         (.do_dono.perguntas // [])[],
+         (.do_dono.regras_pendentes // [])[],
+         (.do_dono.prontos_para_aposta // [])[],
+         (.do_dono.em_homologacao // [])[]
+       ]
+       | map(chave_pub)
+       | map(select(. != ""))
+       | unique
+       | length
+     ) else . end)
   | (if type == "object" and ((.com_cadeiras // null) | type) == "object" and ((.com_cadeiras.cards // null) | type) == "array"
      then (if (.com_cadeiras | has("abertos")) then .com_cadeiras.abertos = ([.com_cadeiras.cards[].abertos[]?] | length) else . end)
           | (if (.com_cadeiras | has("parados")) then .com_cadeiras.parados = ([.com_cadeiras.cards[].abertos[]? | select(.parado == true)] | length) else . end)
      else . end);
 '
 
-# Os estados terminais: o que o registro marca com fase ou natureza terminal, mais a lista fixa
-# que `listar` já usa (o registro pode ter retirado o estado e o card antigo ainda o carregar).
+# Os estados terminais conhecidos sem repetir GET /registro a cada leitura;
+# quando o payload devolve `.estados`, `termos_efetivos` agrega os terminais de lá.
 _funil_termos() {
-  if [ -z "$_FUNIL_TERMOS" ]; then
-    _FUNIL_TERMOS=$(_exec_curl_cru GET /registro 2>/dev/null | jq -c '
-      [(if type == "array" then . else (.estados // []) end)[]?
-       | select(.fase == "terminal" or .natureza == "terminal") | .estado]' 2>/dev/null) || _FUNIL_TERMOS=""
-    [ -n "$_FUNIL_TERMOS" ] || _FUNIL_TERMOS='[]'
-    _FUNIL_TERMOS=$(jq -c '. + ["entregue","recusada","cancelada","englobada","encerrada","resolvido","descartada"] | unique' <<<"$_FUNIL_TERMOS")
-  fi
   printf '%s' "$_FUNIL_TERMOS"
 }
 
 _funil_recusa() { # _funil_recusa <json do card>
-  local msg
-  msg=$(printf '%s' "$1" | jq -r '
-    (.rotulo // .chave // .id // "?" | tostring | ltrimstr("#")) as $r
-    | "card \($r) é terminal (\(.estado_derivado // .estado // .estado_mostrado // "terminal")); leia por busca ler-analise card:\($r)"' 2>/dev/null)
-  [ -n "$msg" ] || msg="card é terminal; leia por busca ler-analise card:<n>"
+  local j="$1" r estado desp_chave prox msg fatos
+  r=$(printf '%s' "$j" | jq -r '(.rotulo // .chave // "?" | tostring | ltrimstr("#"))' 2>/dev/null || printf '?')
+  estado=$(printf '%s' "$j" | jq -r '(.estado_derivado // .estado // .estado_mostrado // .saida_jeito // "terminal")' 2>/dev/null || printf 'terminal')
+  desp_chave=$(printf '%s' "$j" | jq -r '
+    if (.saida_jeito // .estado // "") == "despachada" then
+      (.despachado_chave // .card_chave // .saida_ancora // empty | tostring | ltrimstr("#"))
+    else empty end' 2>/dev/null || true)
+  if [ -n "$desp_chave" ]; then
+    prox="tarefas ler $desp_chave"
+    msg="item $r foi despachado para o card $desp_chave; leia por $prox"
+    fatos=$(jq -cn --arg card "$r" --arg estado "$estado" --arg dest "$desp_chave" '{card: $card, estado: $estado, despachado_para: $dest}')
+  else
+    prox="busca ler-analise card:$r"
+    msg="card $r é terminal ($estado); leia por $prox"
+    fatos=$(jq -cn --arg card "$r" --arg estado "$estado" '{card: $card, estado: $estado}')
+  fi
   printf '%s\n' "$msg" >&2
-  return 2
+  _emitir_erro 1 "card-terminal" "tarefas ${cmd:-ler}" "$r" "verbo:tarefas#o-que-trava" "$msg" "$prox" "$fatos"
+  return 1
 }
 
-# O card pedido é terminal? Recusa. $1 é o JSON do detalhe.
+# O card pedido é terminal? Recusa em saída 1 (engano) com card-terminal. $1 é o JSON do detalhe.
 _funil_confere() {
-  local j="$1" t; t=$(_funil_termos)
-  local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then (.rotulo // .chave // .id) else empty end' 2>/dev/null || true)
+  local j="$1" t="$_FUNIL_TERMOS"
+  local englobante; englobante=$(printf '%s' "$j" | jq -r 'if type == "object" and (.resolvido_de // null) != null then (.rotulo // .chave // empty) else empty end' 2>/dev/null || true)
   if [ -n "$englobante" ]; then
-    local orig; orig=$(printf '%s' "$j" | jq -r '.resolvido_de')
-    printf 'card %s é terminal (englobada em #%s); leia por busca ler-analise card:%s\n' "$orig" "$englobante" "${orig#\#}" >&2
-    return 2
+    local orig orig_ref msg fatos
+    orig=$(printf '%s' "$j" | jq -r '.resolvido_de | tostring')
+    orig_ref="${orig#\#}"
+    msg="card $orig é terminal (englobada em #$englobante); leia por busca ler-analise card:$orig_ref"
+    fatos=$(jq -cn --arg card "$orig_ref" --arg estado "englobada" --arg eng "$englobante" '{card: $card, estado: $estado, englobada_em: $eng}')
+    printf '%s\n' "$msg" >&2
+    _emitir_erro 1 "card-terminal" "tarefas ${cmd:-ler}" "$orig_ref" "verbo:tarefas#o-que-trava" "$msg" "busca ler-analise card:$orig_ref" "$fatos"
+    return 1
   fi
-  if printf '%s' "$j" | jq -e --argjson t "$t" "$JQ_FUNIL"'fora($t; [])' >/dev/null 2>&1; then
+  if printf '%s' "$j" | jq -e --argjson t "$t" "$JQ_FUNIL"'(type == "object" and ((.saida_jeito // "") != "")) or fora(termos_efetivos($t))' >/dev/null 2>&1; then
     _funil_recusa "$j"
-    return 2
+    return 1
   fi
   return 0
 }
 
-# Poda a resposta de uma rota de leitura. $1 é o corpo.
+# Poda a resposta de uma rota de leitura em passagem única sem consultas N+1. $1 é o corpo.
 _funil_podar() {
-  local corpo="$1" t ids='[]' i ji mf="${_MANTER_FILHAS_TERMINAIS:-0}"
-  t=$(_funil_termos)
+  local corpo="$1" t="$_FUNIL_TERMOS" mf="${_MANTER_FILHAS_TERMINAIS:-0}"
   _funil_confere "$corpo" || return $?
-  # Card citado sem estado na resposta: confere pelo detalhe dele.
-  local sem_estado
-  sem_estado=$(printf '%s' "$corpo" | jq -r --argjson mf "$mf" "$JQ_FUNIL"'
-    [sem_inventario | sem_insumos | sem_filhas($mf) | .. | objects | select(ehcard and ((((.item // null) | type) == "number") or (temestado | not))) | (.chave // (card_id | tostring)) + "\t" + (card_id | tostring)] | unique | .[]' 2>/dev/null || true)
-  local ref_c id_c
-  while IFS=$'\t' read -r ref_c id_c; do
-    [ -n "$ref_c" ] || continue
-    ji=$(_exec_curl_cru GET "/itens/$(_url_enc "$ref_c")" 2>/dev/null) || continue
-    if printf '%s' "$ji" | jq -e --argjson t "$t" "$JQ_FUNIL"'(.resolvido_de // null) != null or fora($t; [])' >/dev/null 2>&1; then
-      ids=$(jq -c --arg n "$id_c" '. + [($n | tonumber? // $n)]' <<<"$ids")
-    fi
-  done <<<"$sem_estado"
-  printf '%s' "$corpo" | jq -c --argjson t "$t" --argjson ids "$ids" --argjson mf "$mf" "$JQ_FUNIL"'podar_card($t; $ids; $mf) | recontar'
+  printf '%s' "$corpo" | jq -c --argjson t "$t" --argjson mf "$mf" "$JQ_FUNIL"'podar_card($t; $mf) | recontar($t)'
 }
 
 # O transporte que os atos chamam. Com o portão desligado, ou fora de GET, ou fora das rotas
@@ -687,8 +709,6 @@ _exec_curl() { # _exec_curl MÉTODO /caminho [corpo_em_stdin=0|1]
     /itens|/itens/*|/quadro|/quadro/*|/espera-dono|/espera-dono/*) ;;
     *) _exec_curl_cru "$@"; return ;;
   esac
-  # Os termos se leem ANTES da rota pedida, e a rota pedida é a última chamada do caminho comum.
-  _funil_termos >/dev/null
   if [[ "$rota" =~ ^/itens/([^/]+)/ ]] && [ "${BASH_REMATCH[1]}" != "chave" ]; then
     local jc; jc=$(_exec_curl_cru GET "/itens/${BASH_REMATCH[1]}") || return $?
     _funil_confere "$jc" || return $?
@@ -1034,10 +1054,7 @@ listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
     esac
   done
   local q; q=$(monta_query "${args[@]}")
-  if [ -n "$ultimos" ]; then
-    q="${q:+${q}&}limite_terminal=${ultimos}"
-  fi
-  local corpo; corpo=$(busca GET "/itens${q:+?$q}")
+  local corpo; corpo=$(busca GET "/itens${q:+?$q}") || return $?
   if [ -n "$ultimos" ]; then
     corpo=$(printf '%s' "$corpo" | jq --argjson n "$ultimos" '
       .itens |= (sort_by(.ultimo_movimento // .criado_em // "") | reverse | .[0:$n])
@@ -1058,9 +1075,9 @@ estados() {
   busca GET /registro | jq -r '(.estados // .)[] | select(.retirado != true) | "\(.estado)\t\(.fase)\t\(.nome)"'
 }
 
-# Estados de fase ou natureza terminal lidos do registro.
+# Estados de fase ou natureza terminal sem repetir GET /registro em cada leitura.
 _estados_terminais() {
-  busca GET /registro | jq -c '((if type == "array" then . else (.estados // []) end) | [.[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado] | unique)' 2>/dev/null || echo '[]'
+  _funil_termos
 }
 
 # --- item -------------------------------------------------------------------
@@ -1331,6 +1348,7 @@ ler() {
   if [ "$origem" = "balde" ]; then
     local jb
     jb=$(busca GET "/balde/$(_url_enc "$ref_bruta")") || return $?
+    if [ "$_SO_FUNIL" = 1 ]; then _funil_confere "$jb" || return $?; fi
     if [ "$como_json" -eq 1 ]; then
       printf '%s\n' "$jb"
       return 0
@@ -1458,7 +1476,7 @@ filhas_do_json() {
   if [ "${2:-}" = "--todas" ]; then
     incluir_todas=1
   else
-    termos=$(busca GET /registro | jq -c '[.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]') || return $?
+    termos=$(_funil_termos)
   fi
   printf '%s' "$1" | jq -r --argjson term "$termos" --argjson todas "$incluir_todas" "$JQ_ROT"'
     ($term + ["entregue","recusada","cancelada","englobada","encerrada","resolvido"] | unique) as $t
@@ -3871,12 +3889,22 @@ carteira() { # carteira [--desde AAAA-MM-DD]
 # `--json` devolve o corpo da API como veio, sem reformatar: a borda o serve a casca em /api/espera-dono
 # (mecanismo comum da casca).
 espera_dono() {
+  local como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      *)
+        local msg="opção desconhecida em tarefas espera-dono: '$1' (uso: tarefas espera-dono [--json])"
+        printf '%s\n' "$msg" >&2
+        _emitir_erro 2 "flag-desconhecida" "tarefas espera-dono" "$1" "verbo:tarefas#o-que-trava" "$msg" "tarefas espera-dono --help" "$(jq -cn --arg f "$1" '{flag: $f}')"
+        return 2 ;;
+    esac
+  done
   local j; j=$(busca GET /espera-dono) || return $?
-  case "${1:-}" in
-    --json) printf '%s\n' "$j"; return 0 ;;
-    "") ;;
-    *) echo "uso: tarefas espera-dono [--json]" >&2; exit 2 ;;
-  esac
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$j"
+    return 0
+  fi
   printf '%s' "$j" | jq -r "$JQ_ROT"'
     "do dono (\(.do_dono.total)):",
     (if .do_dono.total == 0 then "  nada" else empty end),
@@ -4407,12 +4435,26 @@ ajuda_atender_se_pedida tarefas "$@"
 cmd="${1:-}"; shift || ajuda_atender_se_pedida tarefas --help
 
 # Portão do funil: ligado em todo ato que só lê card. `sub` liga
-# só quando lista as filhas (um argumento); `api` e `api-corpo`, só em GET.
+# só quando lista as filhas (um argumento); `abrange`, quando não há argumentos de escrita;
+# `api` e `api-corpo`, só em GET.
 case "$cmd" in
   listar|listar-tudo|ler|ver|comentarios|carteira|espera-dono) _SO_FUNIL=1 ;;
   insumo) case "${1:-}" in listar|ler) _SO_FUNIL=1 ;; esac ;;
   aceite) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
-  abrange) if [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "${2:-}" = "--json" ]; }; then _SO_FUNIL=1; fi ;;
+  inventario) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
+  assinar) case "${1:-}" in listar) _SO_FUNIL=1 ;; esac ;;
+  abrange)
+    _ab_pos=0; _ab_esc=0
+    for _ab_a in "$@"; do
+      case "$_ab_a" in
+        --json) ;;
+        --substituir|--limpar|--retirar) _ab_esc=1 ;;
+        -*) ;;
+        *) _ab_pos=$((_ab_pos + 1)) ;;
+      esac
+    done
+    if [ "$_ab_esc" -eq 0 ] && [ "$_ab_pos" -le 1 ]; then _SO_FUNIL=1; fi
+    ;;
   sub) if [ $# -eq 1 ] && [ "${1:-}" != "--sem-pai" ]; then _SO_FUNIL=1; fi ;;
   api|api-corpo) _m="${1:-}"; if [ "${_m^^}" = GET ]; then _SO_FUNIL=1; fi ;;
 esac
