@@ -568,6 +568,10 @@ def _verificar_unit_e_tunel_porta(
         else:
             itens.append(item_veredito("servico:porta:unit", "sim", motor))
 
+    if os.geteuid() != 0:
+        # A conta dos agentes não toca segredo da casa: a recusa de alcance é o esperado, e não
+        # defeito. Existência, dono e modo do token se conferem só pela conta root (incidente 5016).
+        return itens, nao_olhado
     try:
         st = s_path.stat()
     except PermissionError as exc:
@@ -576,7 +580,7 @@ def _verificar_unit_e_tunel_porta(
             "PR0",
             str(s_path),
             f"sem permissão para inspecionar {s_path}: {exc} (existência, dono e modo 0600 root:root não comprovados)",
-            "verifique existência, dono e modo 0600 root:root de porta/TUNNEL_TOKEN com permissão de travessia",
+            "rode a conferência do token pela conta root, nunca pela conta dos agentes (incidente 5016)",
         )
         itens.append(item_veredito("servico:porta:tunnel-token", "nao-sei", motor, apontamento=ap))
     except FileNotFoundError:
