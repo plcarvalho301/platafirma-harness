@@ -353,6 +353,181 @@ _registrar_escopo_sessao() { # _registrar_escopo_sessao <chave_ou_ref>
   return 0
 }
 
+# --- regra de antes (verificador único sob dispensa de sessão irrestrita) ----
+
+_eh_sessao_irrestrita() {
+  if [ "${PF_SESSAO_IRRESTRITA:-}" = "1" ] || [ "${PF_SESSAO_IRRESTRITA:-}" = "true" ]; then
+    return 0
+  fi
+  [ -n "${QUEM:-}" ] || return 1
+  local lista="${PF_IRRESTRITOS:-}${PF_IRRESTRITOS:+,}${RASTREADOR_IRRESTRITOS:-}"
+  [ -n "$lista" ] || return 1
+  local IFS=',' item limpo
+  for item in $lista; do
+    limpo=$(printf '%s' "$item" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    [ -n "$limpo" ] || continue
+    if [ "$limpo" = "*" ] || [ "$limpo" = "$QUEM" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+_validar_texto_forma_card() { # _validar_texto_forma_card <rotulo_alvo> <onde> <proximo> <texto_card>
+  local rotulo_alvo="$1" onde="$2" proximo="$3" texto_card="$4"
+  local aqui py out rc=0 err_arq err_txt
+  aqui="$(dirname "$(readlink -f "$0")")"
+  py="$(_pf_ajuda_python)" || {
+    local msg_py="verificador indisponível: interpretador Python do harness ausente"
+    printf '%s\n' "$msg_py" >&2
+    _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
+    return 3
+  }
+  err_arq=$(mktemp)
+  out=$(
+    cd "$aqui/.."
+    PF_HARNESS_DIR="${PF_HARNESS_DIR:-$aqui/..}" \
+    PF_LINT_TAREFAS="${PF_LINT_TAREFAS:-$aqui/tarefas}" \
+    PYTHONPATH="$aqui/../lib:$aqui${PYTHONPATH:+:$PYTHONPATH}" \
+    PF_RASCUNHO_ALVO="$rotulo_alvo" \
+    PF_RASCUNHO_TEXTO="$texto_card" \
+      "$py" - 2>"$err_arq" <<'PY'
+import json, os, sys
+from _lint.card import verificar_forma_de_card
+
+alvo = os.environ["PF_RASCUNHO_ALVO"]
+texto = os.environ["PF_RASCUNHO_TEXTO"]
+try:
+    apontamentos, _, _, _ = verificar_forma_de_card(alvo=alvo, texto=texto, comentarios="")
+except ValueError as exc:
+    msg = str(exc.args[1] if len(exc.args) > 1 else exc)
+    sys.stderr.write(msg + "\n")
+    sys.exit(3)
+except Exception as exc:
+    sys.stderr.write(f"{type(exc).__name__}: {exc}\n")
+    sys.exit(3)
+
+bloqueantes = [
+    {"id": a.id or "", "linha": a.linha, "mensagem": a.mensagem, "cura": a.cura}
+    for a in apontamentos
+    if getattr(a, "severidade", "bloqueante") == "bloqueante"
+]
+print(json.dumps({"bloqueantes": bloqueantes}, ensure_ascii=False))
+sys.exit(2 if bloqueantes else 0)
+PY
+  ) || rc=$?
+  err_txt=$(cat "$err_arq" 2>/dev/null || true)
+  rm -f "$err_arq"
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 2 ]; then
+    local linhas_ap resumo fatos
+    linhas_ap=$(printf '%s' "$out" | jq -r '.bloqueantes[] | "  - [\(.id)] \(.mensagem) (\(.cura))"' 2>/dev/null || true)
+    resumo=$(printf '%s' "$out" | jq -r '[.bloqueantes[] | "\(.id): \(.mensagem)"] | join("; ")' 2>/dev/null || printf 'forma do card fora do padrão')
+    fatos=$(printf '%s' "$out" | jq -c --arg alvo "$rotulo_alvo" '{card: $alvo, apontamentos: (.bloqueantes // [])}' 2>/dev/null || printf '{}')
+    printf 'regra de antes barrou %s (gabarito:forma-de-card):\n%s\n' "$onde" "${linhas_ap:-  - $resumo}" >&2
+    _emitir_erro 2 "forma-de-card-invalida" "$onde" "$rotulo_alvo" "verbo:tarefas#o-que-trava" "$resumo" "$proximo" "$fatos"
+    return 2
+  fi
+  local msg_dep="verificador único indisponível ao conferir $rotulo_alvo${err_txt:+: $err_txt}"
+  printf '%s\n' "$msg_dep" >&2
+  _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" "verbo:tarefas#o-que-trava" "$msg_dep" "ops listar instancia" '{}' "parada:dependencia-externa"
+  return 3
+}
+
+_regra_antes_mover() { # _regra_antes_mover <chave> <destino>
+  local id="$1" destino="$2"
+  _eh_sessao_irrestrita && return 0
+  case "$destino" in
+    cancelada|descartada|englobada|despriorizada|captada|detectado) return 0 ;;
+  esac
+  local ref_cmd aqui py
+  ref_cmd=$(_ref_comando "$id")
+  if ! [[ "$ref_cmd" =~ ^[0-9]+$ ]]; then
+    local txt_card
+    txt_card=$(_SO_FUNIL=0 ler "$id" 2>/dev/null) || return 0
+    _validar_texto_forma_card "$ref_cmd" "tarefas mover $ref_cmd $destino" "tarefas ler $ref_cmd" "$txt_card"
+    return $?
+  fi
+  aqui="$(dirname "$(readlink -f "$0")")"
+  py="$(_pf_ajuda_python)" || {
+    local msg_py="verificador indisponível: interpretador Python do harness ausente"
+    printf '%s\n' "$msg_py" >&2
+    _emitir_erro 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
+    return 3
+  }
+  local err_arq ver_out ver_err ver_rc=0
+  err_arq=$(mktemp)
+  ver_out=$(
+    cd "$aqui/.."
+    PF_HARNESS_DIR="${PF_HARNESS_DIR:-$aqui/..}" \
+    PF_LINT_TAREFAS="${PF_LINT_TAREFAS:-$aqui/tarefas}" \
+    PYTHONPATH="$aqui/../lib:$aqui${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" -m verificador tarefas verificar "card:${ref_cmd}" --regua gabarito:forma-de-card --json 2>"$err_arq"
+  ) || ver_rc=$?
+  ver_err=$(cat "$err_arq" 2>/dev/null || true)
+  rm -f "$err_arq"
+  if [ "$ver_rc" -ne 0 ]; then
+    local cod_v
+    cod_v=$(printf '%s' "$ver_err" | tail -n 1 | jq -r '.desfecho.codigo // .erro.codigo // .codigo // empty' 2>/dev/null || true)
+    if [ "$ver_rc" -eq 1 ] && [ "$cod_v" = "card-terminal" ]; then
+      return 0
+    fi
+    if [ "$ver_rc" -eq 1 ] || [ "$ver_rc" -eq 2 ]; then
+      printf '%s\n' "$ver_err" >&2
+      return "$ver_rc"
+    fi
+    local msg_dep="verificador único falhou ao conferir card:$ref_cmd (saída $ver_rc)${ver_err:+: $(printf '%s' "$ver_err" | head -n 1)}"
+    printf '%s\n' "$msg_dep" >&2
+    _emitir_erro 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "$msg_dep" "ops listar instancia" '{}' "parada:dependencia-externa"
+    return 3
+  fi
+  local resultado
+  resultado=$(printf '%s' "$ver_out" | jq -r '.veredito.resultado // empty' 2>/dev/null || true)
+  if [ "$resultado" = "sim" ]; then
+    return 0
+  fi
+  if [ "$resultado" = "nao" ]; then
+    local linhas_ap resumo fatos
+    linhas_ap=$(printf '%s' "$ver_out" | jq -r '
+      [(.apontamentos // .itens[0].apontamentos // [])[] | select((.severidade // "bloqueante") == "bloqueante")] as $b
+      | (if ($b | length) > 0 then $b else (.apontamentos // .itens[0].apontamentos // []) end)[]
+      | "  - [\(.id // "forma")] \(.mensagem // .detalhe // "fora do padrão")\(if (.cura // "") != "" then " (" + .cura + ")" else "" end)"' 2>/dev/null || true)
+    resumo=$(printf '%s' "$ver_out" | jq -r '
+      [(.apontamentos // .itens[0].apontamentos // [])[] | select((.severidade // "bloqueante") == "bloqueante")] as $b
+      | (if ($b | length) > 0 then $b else (.apontamentos // .itens[0].apontamentos // []) end)
+      | map("\(.id // "forma"): \(.mensagem // .detalhe // "fora do padrão")") | join("; ")' 2>/dev/null || printf 'veredito nao em gabarito:forma-de-card')
+    fatos=$(printf '%s' "$ver_out" | jq -c --arg card "$ref_cmd" --arg dest "$destino" '
+      {card: $card, destino: $dest, apontamentos: (.apontamentos // .itens[0].apontamentos // [])}' 2>/dev/null || printf '{}')
+    printf 'regra de antes barrou mover card:%s para %s (gabarito:forma-de-card):\n%s\n' "$ref_cmd" "$destino" "${linhas_ap:-  - $resumo}" >&2
+    _emitir_erro 2 "forma-de-card-invalida" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "${resumo:-veredito nao em gabarito:forma-de-card}" "tarefas verificar card:$ref_cmd" "$fatos"
+    return 2
+  fi
+  local causa_inc
+  causa_inc=$(printf '%s' "$ver_out" | jq -r '.veredito.causa // "veredito inconclusivo ou resposta ilegível do verificador"' 2>/dev/null || printf 'resposta ilegível do verificador')
+  printf 'verificador único inconclusivo ao conferir card:%s: %s\n' "$ref_cmd" "$causa_inc" >&2
+  _emitir_erro 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "$causa_inc" "ops listar instancia" '{}' "parada:dependencia-externa"
+  return 3
+}
+
+_regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cadeira> <originacao> <executor> <pai> <desc>
+  local titulo="$1" nivel_nome="$2" estado="$3" cadeira="$4" originacao="$5" executor="$6" pai="$7" desc="$8"
+  _eh_sessao_irrestrita && return 0
+  [ "$estado" != "captada" ] || return 0
+  local orig_eff="$originacao" exec_eff="$executor"
+  if [ -z "$orig_eff" ] && [ -n "$pai" ]; then
+    orig_eff=$(busca GET "/itens/$pai" 2>/dev/null | jq -r '.tipo_demanda // empty' 2>/dev/null || true)
+  fi
+  [ -n "$orig_eff" ] || orig_eff="negocio"
+  [ -n "$exec_eff" ] || exec_eff="$cadeira"
+  local cab="#0 · ${nivel_nome} · ${estado} · cadeira: ${cadeira:-—} · originação: ${orig_eff}"
+  [ -n "$exec_eff" ] && cab="${cab} · executor: ${exec_eff}"
+  local rascunho
+  rascunho=$(printf '# %s\n%s\n\n%s\n' "$titulo" "$cab" "$desc")
+  _validar_texto_forma_card "rascunho:${nivel_nome}" "tarefas criar" "tarefas modelo ${nivel_nome}" "$rascunho"
+}
+
 _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4=curl_err) e emite diagnóstico + JSON estruturado
   local corpo="${1:-}" http_code="${2:-}" rota="${3:-}" curl_err="${4:-}"
   local api_cod="" erro="" frase="" exige="" caminho="" motivos="" aceitos="" fecho_atual="" fatos_json='{}'
@@ -1638,19 +1813,6 @@ criar() {
     [ "$classe" = "incidente" ] && nivel_m=incidente
     _confere_missao "$missao" "$nivel_m"
   fi
-  local html=""
-  [ -n "$desc" ] && html="$(printf '%s' "$desc" | para_html)"
-  local tem_d=0
-  [ -n "$html" ] && tem_d=1
-  # `estado` é obrigatório no POST: item nasce declarando onde entra no funil, e não há
-  # default do servidor. `captada` é a boca do funil para planejado; incidente entra em
-  # `aberto` se o registro o tiver, e a recusa da API nomeia o estado válido quando não.
-  # incidente entra no funil de incidente (`detectado`), planejado na boca do funil
-  # comum (`captada`). PF_ESTADO_INICIAL, se dado, vence o default da classe (#259).
-  # story e task não têm captada — nascem em priorizada.
-  # Quem passa explicitamente `--estado captada` (ou outro estado antes de priorizada) recebe
-  # a recusa clara aqui em vez de ver o estado virar `priorizada` na API e falhar pedindo
-  # registro de negócio como se `--estado` não tivesse chegado.
   if [ "$classe" = "planejado" ] && { [ "$n" = 2 ] || [ "$n" = 3 ]; }; then
     case "$estado_opt" in
       captada|em-lapidacao|em-parecer)
@@ -1667,6 +1829,15 @@ criar() {
     est_default="priorizada"
   fi
   local est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
+  if [ "$classe" = "planejado" ] && [ "$est" != "captada" ]; then
+    local nivel_nome_ra="story"
+    case "$n" in 0) nivel_nome_ra=epico ;; 1) nivel_nome_ra=feature ;; 2) nivel_nome_ra=story ;; 3) nivel_nome_ra=task ;; 4) nivel_nome_ra=ideia ;; 5) nivel_nome_ra=pequena-entrega ;; esac
+    _regra_antes_criar "$titulo" "$nivel_nome_ra" "$est" "$cadeira" "$originacao" "$executor" "$pai" "$desc" || return $?
+  fi
+  local html=""
+  [ -n "$desc" ] && html="$(printf '%s' "$desc" | para_html)"
+  local tem_d=0
+  [ -n "$html" ] && tem_d=1
   local resp_criar chave_criada
   resp_criar=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson n "$n" --arg c "$cadeira" \
         --arg p "$pai" --arg cl "$classe" --arg e "$est" \
@@ -2803,6 +2974,8 @@ mover() {
   done
   [ -n "$q" ] && q="?${q#&}"
 
+  _regra_antes_mover "$id" "$destino" || return $?
+
   # DT-35: só avisa a dona quando este mover de fato fecha a filha e faz o pai entrar em
   # `em-homologacao`. Re-mover filha já terminal ou mover com o pai já em `em-homologacao`
   # não pode reenviar a carta.
@@ -3022,6 +3195,86 @@ modelo() {
         --cura "Informe um molde válido: épico, feature, story, task ou comentario <tipo>" \
         --proximo "tarefas modelo --help" ;;
   esac
+  if [ "$variante" = "feature" ]; then
+    local busca_bin py shape_j err_arq shape_err shape_rc=0
+    busca_bin="${PF_BUSCA_BIN:-$(dirname "$(readlink -f "$0")")/busca}"
+    py="$(_pf_ajuda_python)" || {
+      local msg_py="molde vivo indisponível: interpretador Python do harness ausente"
+      printf '%s\n' "$msg_py" >&2
+      _emitir_erro 3 "dependencia-sem-resposta" "tarefas modelo feature" "shape:card-de-funcionalidade" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
+      return 3
+    }
+    err_arq=$(mktemp)
+    shape_j=$("$busca_bin" ler shape:card-de-funcionalidade --json 2>"$err_arq") || shape_rc=$?
+    shape_err=$(cat "$err_arq" 2>/dev/null || true)
+    rm -f "$err_arq"
+    if [ "$shape_rc" -ne 0 ] || [ -z "$shape_j" ]; then
+      local msg_sh="não foi possível ler shape:card-de-funcionalidade pelo leitor único (busca saiu $shape_rc)${shape_err:+: $(printf '%s' "$shape_err" | head -n 1)}"
+      printf '%s\n' "$msg_sh" >&2
+      _emitir_erro 3 "dependencia-sem-resposta" "tarefas modelo feature" "shape:card-de-funcionalidade" "verbo:tarefas#o-que-trava" "$msg_sh" "ops listar instancia" '{}' "parada:dependencia-externa"
+      return 3
+    fi
+    if ! PF_SHAPE_JSON="$shape_j" "$py" - <<'PY'
+import json, os, sys, yaml
+
+try:
+    resp = json.loads(os.environ["PF_SHAPE_JSON"])
+    conteudo = resp.get("conteudo") or ""
+    versao = resp.get("versao") or "vigente"
+    doc = yaml.safe_load(conteudo) or {}
+except Exception as exc:
+    sys.stderr.write(f"shape:card-de-funcionalidade ilegível: {exc}\n")
+    sys.exit(3)
+
+classe = next(
+    (c for c in (doc.get("classes") or []) if isinstance(c, dict) and c.get("slug") == "card-de-funcionalidade"),
+    None,
+)
+if not classe:
+    sys.stderr.write("classe card-de-funcionalidade ausente em shape:card-de-funcionalidade\n")
+    sys.exit(3)
+
+ordem_canonica = ["problema", "serve-a", "solucao", "uso", "fora", "sai-quando", "apetite"]
+secoes = [
+    r for r in (classe.get("restricoes") or [])
+    if isinstance(r, dict) and r.get("tipo_de_valor") == "secao"
+]
+if not secoes:
+    sys.stderr.write("nenhuma seção declarada em shape:card-de-funcionalidade\n")
+    sys.exit(3)
+
+por_prop = {str(r.get("propriedade") or ""): r for r in secoes}
+ordenadas = []
+vistas = set()
+for prop in ordem_canonica:
+    if prop in por_prop:
+        ordenadas.append(por_prop[prop])
+        vistas.add(prop)
+for r in secoes:
+    prop = str(r.get("propriedade") or "")
+    if prop not in vistas:
+        ordenadas.append(r)
+        vistas.add(prop)
+
+for r in ordenadas:
+    rotulo = str(r.get("rotulo") or r.get("propriedade") or "").strip()
+    regua = " ".join(str(r.get("regua") or "").split())
+    opcional = int(r.get("minimo") or 0) == 0
+    prefixo = "(opcional) " if opcional else ""
+    print(f"{rotulo}: {prefixo}{regua}")
+
+sys.stderr.write(
+    f"molde vivo lido de shape:card-de-funcionalidade (versão {versao}) via busca. "
+    "Peças, regras de negócio e produtos documentais não vão no corpo: vão ao inventário, por `tarefas inventario`.\n"
+)
+PY
+    then
+      local msg_parse="shape:card-de-funcionalidade devolvida pela Olaria está ilegível"
+      _emitir_erro 3 "dependencia-sem-resposta" "tarefas modelo feature" "shape:card-de-funcionalidade" "verbo:tarefas#o-que-trava" "$msg_parse" "ops listar instancia" '{}' "parada:dependencia-externa"
+      return 3
+    fi
+    return 0
+  fi
   local j; j=$(busca GET "/modelo/$variante") || return $?
   if [ "$variante" = "story-refinada" ]; then
     # DTs 404 e 592: se o molde servido trouxer tabela de Unidades desalinhada (ex.: `escreve` sem

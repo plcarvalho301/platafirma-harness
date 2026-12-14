@@ -942,3 +942,10 @@ codigos:
     diagnostico: "A referência informada pertence ao balde de entrega pequena e não é um card do funil."
     cura: "Use o ato de balde correspondente em tarefas dt/achado/desvio ou fila."
     proximo: "tarefas dt listar"
+  - codigo: dependencia-sem-resposta
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "Dependência obrigatória do verbo (verificador único ou leitor único da Olaria) não respondeu."
+    cura: "Confira a saúde da dependência antes de repetir a operação."
+    proximo: "ops listar instancia"
