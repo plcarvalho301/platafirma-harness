@@ -6,7 +6,7 @@ capacidades:
 forma_de_entrega: servico-na-porta
 leitura_do_que_entra: recusa-o-desconhecido
 registro_atendente: platafirma-harness@registro/verbos/fila.yaml
-resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar a lousa e baldes declarados e gravar eventos de mensagem.
+resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar baldes declarados e gravar eventos de mensagem.
 forma:
   - "fila status [<persona>] [--todas] [--json]"
   - "fila ler [<persona>] [--penduradas | --tudo | --enviadas] [--json]"
@@ -20,7 +20,7 @@ obrigacao:
   manda:
     - nome: ato
       tipo: string
-      significado: Ato sobre caixa de cartas, lousa, balde declarado ou evento de mensagem.
+      significado: Ato sobre caixa de cartas, balde declarado ou evento de mensagem.
       pode_faltar: false
   credencial: "Sessão ativa da cadeira com concessão na capacidade de mensageria."
   antes: []
@@ -30,10 +30,11 @@ contrapartida:
       tipo: object
       significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
       pode_faltar: false
-  muda: "Sem efeito em status e listar; envia cartas, marca tratamento, altera a lousa ou grava eventos em baldes declarados nos atos de escrita."
+  muda: "Sem efeito em status e listar; envia cartas, marca tratamento ou grava eventos em baldes declarados nos atos de escrita."
   repeticao: repete-com-a-mesma-chave
 recusas:
   - forma-invalida
+  - ato-retirado
   - classe-invalida
   - campo-fora-do-schema
   - destino-fora-do-perimetro
@@ -47,54 +48,53 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista itens da lousa da cadeira, baldes declarados ou itens de um balde.
+    resumo: Lista baldes declarados ou itens de um balde.
     forma:
-      - "fila listar lousa [--situacao em_curso|guardado] [--json]"
       - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
     exemplo: "fila listar balde"
     obrigacao:
       manda:
         - nome: alvo
           tipo: string
-          significado: Substrato lousa ou balde (com slug opcional).
+          significado: Substrato balde (com slug opcional).
           pode_faltar: false
-      credencial: "Concessão de leitura sobre lousa ou balde."
+      credencial: "Concessão de leitura sobre balde."
       antes: []
     contrapartida:
       volta:
         - nome: itens
           tipo: array
-          significado: Itens da lousa, baldes declarados ou itens do balde.
+          significado: Baldes declarados ou itens do balde.
           pode_faltar: false
       muda: "Sem efeito de escrita."
       repeticao: repete-sem-efeito-novo
     recusas:
       - forma-invalida
+      - ato-retirado
       - classe-invalida
       - destino-fora-do-perimetro
       - acesso-negado
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    resumo: Lê cartas da caixa, itens da lousa ou item de balde declarado.
+    resumo: Lê cartas da caixa ou item de balde declarado.
     forma:
       - "fila ler [<persona>] [--penduradas] [--json]"
-      - "fila ler lousa [<alvo>] [--json]"
       - "fila ler balde <slug> <chave> [--historico] [--json]"
     exemplo: "fila ler engenharia --penduradas"
     obrigacao:
       manda:
         - nome: alvo
           tipo: string
-          significado: Slug da cadeira ou substrato lousa/balde.
+          significado: Slug da cadeira ou substrato balde.
           pode_faltar: true
-      credencial: "Concessão de leitura sobre mensagem, lousa ou balde."
+      credencial: "Concessão de leitura sobre mensagem ou balde."
       antes: []
     contrapartida:
       volta:
         - nome: cartas
           tipo: array
-          significado: Mensagens, itens da lousa ou item e histórico do balde lidos.
+          significado: Mensagens ou item e histórico do balde lidos.
           pode_faltar: false
       muda: "Move o ponteiro de leitura da caixa quando lida sem --penduradas ou --tudo."
       repeticao: repete-sem-efeito-novo
@@ -134,16 +134,15 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Atualiza item na lousa ou grava evento pontual de remediação em item de balde.
+    resumo: Grava evento pontual de remediação em item de balde.
     forma:
-      - "fila trocar lousa <alvo> (<moldura> | <corpo> | <afirmacao>) [--versao <v>] [--json]"
       - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--json]"
     exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
     obrigacao:
       manda:
         - nome: alvo
           tipo: string
-          significado: Substrato lousa <alvo> ou balde <slug> <chave>.
+          significado: Substrato balde <slug> <chave>.
           pode_faltar: false
       credencial: "Concessão de escrita em fila."
       antes: []
@@ -151,12 +150,13 @@ operacoes:
       volta:
         - nome: desfecho
           tipo: object
-          significado: Item atualizado da lousa ou confirmação da remediação no balde.
+          significado: Confirmação da remediação no balde.
           pode_faltar: false
-      muda: "Altera a lousa ou acrescenta evento pontual de remediação sem sobrescrever histórico."
+      muda: "Acrescenta evento pontual de remediação sem sobrescrever histórico."
       repeticao: repete-com-a-mesma-chave
     recusas:
       - forma-invalida
+      - ato-retirado
       - campo-fora-do-schema
       - destino-fora-do-perimetro
       - acesso-negado
@@ -190,16 +190,20 @@ operacoes:
       - destino-fora-do-perimetro
       - acesso-negado
 codigos:
+  - codigo: ato-retirado
+    classe_saida: erro
+    saida: 2
+    diagnostico: "A operação de lousa saiu do verbo fila."
+    cura: "Use expediente ler, expediente anotar ou expediente riscar para operar a mesa de trabalho."
+    proximo: ""
   - codigo: classe-invalida
     classe_saida: erro
     saida: 2
     atos:
       - listar
-      - criar
       - trocar
-      - apagar
     diagnostico: "A classe passada não é servida por fila."
-    cura: "Use lousa ou balde como classe alvo."
+    cura: "Use balde como classe alvo."
     proximo: "fila listar --help"
   - codigo: campo-fora-do-schema
     classe_saida: erro

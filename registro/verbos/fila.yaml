@@ -1,5 +1,5 @@
 verbo: fila
-resumo: lê, trata e envia cartas entre cadeiras, opera a lousa e baldes declarados ou publica mensagem em componente:eventos
+resumo: lê, trata e envia cartas entre cadeiras, opera baldes declarados ou publica mensagem em componente:eventos
 
 operacoes:
   - nome: status
@@ -22,11 +22,11 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê cartas da caixa, itens da lousa ou itens de balde declarado
+    resumo: lê cartas da caixa ou itens de balde declarado
     uso:
       - "fila ler [<persona>] [--todas] [--remetente <slug>] [--para <slug>] [--ids] [--json]"
       - "fila ler [<persona>] (--penduradas | --tudo [<remetente>] | --desde <data> [<remetente>] | --enviadas [<destinatario>] | --id <msgid>) [--ids] [--json]"
-      - "fila ler (lousa [<alvo>] | balde <slug> <chave>) [opções]"
+      - "fila ler balde <slug> <chave> [--historico] [--json]"
     flags:
       - flag: "--penduradas"
         resumo: lista cartas ainda não tratadas sem mover o ponteiro
@@ -49,29 +49,8 @@ operacoes:
       - flag: "--json"
         resumo: emite a saída estruturada em JSON
     subcomandos:
-      - lousa
       - balde
     subcomandos_detalhe:
-      - nome: lousa
-        resumo: lê itens vivos da lousa ou item específico com corpo e afirmações
-        uso:
-          - "fila ler lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
-        flags:
-          - flag: "--card <n>"
-            resumo: identifica o item por card:<n>
-          - flag: "--turno <id>"
-            resumo: identifica o item por turno:<id>
-          - flag: "--chave <chave>"
-            resumo: chave completa (card:<n> ou turno:<id>)
-          - flag: "--situacao em_curso|guardado"
-            resumo: filtra itens vivos pela situação
-          - flag: "--historico"
-            resumo: inclui afirmações superadas e retratadas
-          - flag: "--cadeira <slug>"
-            resumo: lousa da cadeira (padrão PF_CADEIRA; aceita --eu)
-          - flag: "--json"
-            resumo: emite itens com corpo, blocos estruturados, versão, tokens e afirmações em JSON
-        exemplo: "fila ler lousa"
       - nome: balde
         resumo: lê o estado vigente ou o histórico de um item de balde declarado
         uso:
@@ -87,28 +66,12 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista itens vivos da lousa da cadeira, baldes declarados ou itens de um balde
+    resumo: lista baldes declarados ou itens de um balde
     uso:
-      - "fila listar lousa [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
       - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
     subcomandos:
-      - lousa
       - balde
     subcomandos_detalhe:
-      - nome: lousa
-        resumo: lista os itens vivos saneados na lousa da cadeira
-        uso:
-          - "fila listar lousa [--situacao em_curso|guardado] [--historico] [--cadeira <slug>] [--json]"
-        flags:
-          - flag: "--situacao em_curso|guardado"
-            resumo: filtra itens pela situação
-          - flag: "--historico"
-            resumo: inclui corpo e histórico de afirmações
-          - flag: "--cadeira <slug>"
-            resumo: lousa da cadeira (padrão PF_CADEIRA; aceita --eu)
-          - flag: "--json"
-            resumo: emite lista JSON de itens com corpo, blocos estruturados, versão, tokens e afirmações
-        exemplo: "fila listar lousa"
       - nome: balde
         resumo: lista baldes declarados com contagens ou itens de um balde
         uso:
@@ -119,103 +82,17 @@ operacoes:
           - flag: "--json"
             resumo: emite a lista de baldes ou itens em JSON
         exemplo: "fila listar balde"
-    exemplo: "fila listar lousa"
-
-  - nome: criar
-    ato_catalogo: escrever
-    escrita: true
-    resumo: cria item novo na lousa da cadeira
-    uso:
-      - "fila criar lousa [--card <n>|--turno <id>|<alvo>] [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--corpo <t>|--stdin] [--guardar ...] [--json]"
-    subcomandos:
-      - lousa
-    subcomandos_detalhe:
-      - nome: lousa
-        resumo: cria item de trabalho na lousa (recusa chave existente; corpo até 1500 tokens)
-        uso:
-          - "fila criar lousa [--card <n>|--turno <id>|<alvo>] [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--corpo <t>|--stdin] [--chapeu <slug>] [--json]"
-          - "fila criar lousa --guardar (--ocasiao-card <n>|--ocasiao-pedido <t>|--ocasiao-chapeu <slug>) [--estado-card <e>] [--json]"
-          - "fila criar lousa [--card <n>|--turno <id>|<alvo>] (--sangria|--sangria-json <j>|--foco <t> ...) [--json]"
-        flags:
-          - flag: "--card <n>"
-            resumo: vincula a card:<n>
-          - flag: "--turno <id>"
-            resumo: vincula a turno:<id> (padrão PF_ORDEM_ID)
-          - flag: "--estagio <t>"
-            resumo: estágio atual na moldura
-          - flag: "--proxima-jogada <t>"
-            resumo: próximo passo esperado (aceita --ato)
-          - flag: "--criterio-fecho <t>"
-            resumo: condição objetiva de fecho na moldura
-          - flag: "--corpo <t>"
-            resumo: corpo inicial até 1500 tokens (ou --stdin)
-          - flag: "--chapeu <slug>"
-            resumo: chapéu associado ao item
-          - flag: "--guardar"
-            resumo: guarda o item aguardando ocasião de voltar
-          - flag: "--ocasiao-card <n>"
-            resumo: retoma se o card mudar de estado
-          - flag: "--ocasiao-pedido <t>"
-            resumo: retoma se o pedido casar o trecho
-          - flag: "--ocasiao-chapeu <slug>"
-            resumo: retoma ao vestir o chapéu
-          - flag: "--estado-card <e>"
-            resumo: estado de referência do card na ocasião
-          - flag: "--sangria"
-            resumo: grava sangria JSON via stdin (ou --sangria-json, --foco, --decisao, --descartado, --ponteiro, --sessao-id; até 600 tokens)
-          - flag: "--cadeira <slug>"
-            resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
-          - flag: "--json"
-            resumo: emite o item criado em JSON (com sangria_valida quando grava sangria)
-        exemplo: "fila criar lousa --card 4756 --estagio execucao --proxima-jogada \"fechar t3\""
-    exemplo: "fila criar lousa --card 4756 --estagio execucao"
+    exemplo: "fila listar balde"
 
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
-    resumo: atualiza item na lousa ou grava remediação pontual em item de balde
+    resumo: grava remediação pontual em item de balde declarado
     uso:
-      - "fila trocar lousa <alvo> (<moldura> | <corpo> | <afirmacao>) [--versao <v>] [--cadeira <slug>] [--json]"
       - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--json]"
     subcomandos:
-      - lousa
       - balde
     subcomandos_detalhe:
-      - nome: lousa
-        resumo: altera moldura, edita corpo (até 1500 tokens) ou registra/retrata afirmação sem misturar modos
-        uso:
-          - "fila trocar lousa <alvo> [--estagio <t>] [--proxima-jogada <t>] [--criterio-fecho <t>] [--chapeu <slug>] [--guardar ...] [--versao <v>] [--json]"
-          - "fila trocar lousa <alvo> (--anexar <t>|--substituir <t>|--antes <a> --depois <d> [--todos]|--limpar) [--stdin] [--versao <v>] [--json]"
-          - "fila trocar lousa <alvo> (--afirmar <t> [--assunto <s>] [--tipo <t>] [--responde <id> --relacao <r>] [--independente] | --retratar <id>) [--versao <v>] [--json]"
-          - "fila trocar lousa <alvo> (--sangria|--sangria-json <j>|--foco <t> ...) [--versao <v>] [--json]"
-        flags:
-          - flag: "--estagio <t>"
-            resumo: atualiza estágio (moldura; também --proxima-jogada, --criterio-fecho, --chapeu, --guardar, --ocasiao-*)
-          - flag: "--anexar <t>"
-            resumo: acrescenta ao fim do corpo (aceita --acrescentar)
-          - flag: "--antes <a>"
-            resumo: trecho a localizar para troca com --depois (opcional --todos)
-          - flag: "--substituir <t>"
-            resumo: substitui o corpo inteiro (ou --limpar para esvaziar)
-          - flag: "--stdin"
-            resumo: lê o texto do corpo pela entrada padrão
-          - flag: "--afirmar <t>"
-            resumo: registra afirmação, negativa ou decisão (--tipo, --assunto, --apoio, --etiqueta)
-          - flag: "--retratar <id>"
-            resumo: retrata afirmação pelo id (irreversível; opcional --motivo)
-          - flag: "--responde <id>"
-            resumo: id da afirmação revista com --relacao atualiza|corrige|retrata
-          - flag: "--independente"
-            resumo: permite coexistir afirmação no mesmo assunto
-          - flag: "--sangria"
-            resumo: grava sangria JSON via stdin (ou --sangria-json, --foco, --decisao, --descartado, --ponteiro, --sessao-id; até 600 tokens)
-          - flag: "--versao <v>"
-            resumo: versão otimista esperada (saída 1 se divergir)
-          - flag: "--cadeira <slug>"
-            resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
-          - flag: "--json"
-            resumo: emite o item atualizado em JSON (com sangria_valida quando grava sangria)
-        exemplo: "fila trocar lousa card:4756 --afirmar \"porta 6379 sem AUTH\" --tipo decisao --assunto valkey"
       - nome: balde
         resumo: grava evento pontual de remediação de item de balde sem sobrescrever o histórico
         uso:
@@ -236,34 +113,7 @@ operacoes:
           - flag: "--json"
             resumo: emite chave, evento_id e resultado em JSON
         exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
-    exemplo: "fila trocar lousa card:4756 --estagio verificacao"
-
-  - nome: apagar
-    ato_catalogo: apagar
-    escrita: true
-    resumo: encerra item na lousa da cadeira
-    uso:
-      - "fila apagar lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
-    subcomandos:
-      - lousa
-    subcomandos_detalhe:
-      - nome: lousa
-        resumo: remove item da lousa ativa da cadeira
-        uso:
-          - "fila apagar lousa [<alvo>] [--card <n>|--turno <id>|--chave <chave>] [--cadeira <slug>] [--json]"
-        flags:
-          - flag: "--card <n>"
-            resumo: remove o item de chave card:<n>
-          - flag: "--turno <id>"
-            resumo: remove o item de chave turno:<id>
-          - flag: "--chave <chave>"
-            resumo: informa a chave explícita do item
-          - flag: "--cadeira <slug>"
-            resumo: cadeira dona da lousa (padrão PF_CADEIRA; aceita --eu)
-          - flag: "--json"
-            resumo: devolve confirmação em JSON
-        exemplo: "fila apagar lousa card:4756"
-    exemplo: "fila apagar lousa card:4756"
+    exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
 
   - nome: tratar
     ato_catalogo: escrever
@@ -390,12 +240,6 @@ operacoes:
         resumo: nome do indicador contestado
     exemplo: "fila contestar metrica --indicador taxa-retrabalho"
 
-variantes:
-  ver: ler
-  item: criar
-  corpo: trocar
-  fez: apagar
-
 exemplos:
   - "fila ler --penduradas"
   - "fila listar balde"
@@ -445,11 +289,11 @@ codigos:
     proximo: "fila enviar --help"
   - codigo: combinacao-invalida
     classe_saida: erro
-    atos: [tratar, enviar, trocar]
+    atos: [tratar, enviar]
     regra: "verbo:fila#o-que-trava"
-    diagnostico: "A combinação de seletores, destinos ou modos informada é incompatível."
-    cura: "Separe seletores de lote de identificadores explícitos e não misture moldura, corpo e afirmação."
-    proximo: "fila trocar lousa --help"
+    diagnostico: "A combinação de seletores ou destinos informada é incompatível."
+    cura: "Separe seletores de lote de identificadores explícitos."
+    proximo: "fila tratar --help"
   - codigo: selo-invalido
     classe_saida: erro
     atos: [ler]
@@ -464,76 +308,33 @@ codigos:
     diagnostico: "Há mais de um pedido aberto sem código curto para vincular a resposta."
     cura: "Solicite ao dono a indicação do código curto do pedido respondido."
     proximo: "fila ler --penduradas"
+  - codigo: ato-retirado
+    classe_saida: erro
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A operação de lousa saiu do verbo fila."
+    cura: "Use expediente ler, expediente anotar ou expediente riscar para operar a mesa de trabalho."
+    proximo: ""
   - codigo: classe-ausente
     classe_saida: erro
-    atos: [listar, criar, trocar, apagar]
+    atos: [listar, trocar]
     regra: "referencia:ato#como-se-chama-e-o-que-volta"
-    diagnostico: "A chamada omitiu a classe alvo (lousa ou balde)."
-    cura: "Informe `lousa` ou `balde` logo após o ato."
-    proximo: "fila listar --help"
+    diagnostico: "A chamada omitiu a classe alvo (balde)."
+    cura: "Informe `balde` logo após o ato."
+    proximo: "fila {ato} --help"
   - codigo: classe-invalida
     classe_saida: erro
-    atos: [listar, criar, trocar, apagar]
+    atos: [listar, trocar]
     regra: "referencia:ato#como-se-chama-e-o-que-volta"
     diagnostico: "A classe informada não é servida por fila."
-    cura: "Use `lousa` ou `balde` como classe alvo."
-    proximo: "fila listar --help"
+    cura: "Use `balde` como classe alvo."
+    proximo: "fila {ato} --help"
   - codigo: item-inexistente
     classe_saida: engano
-    atos: [ler, trocar, apagar, tratar]
-    regra: "referencia:lousa"
-    diagnostico: "O item solicitado não existe na lousa nem no balde informado."
-    cura: "Consulte os itens vivos antes de repetir a operação."
+    atos: [ler, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O item solicitado não existe no balde informado."
+    cura: "Consulte os itens vivos do balde antes de repetir a operação."
     proximo: "fila listar balde"
-  - codigo: item-existente
-    classe_saida: engano
-    atos: [criar]
-    regra: "referencia:ato"
-    diagnostico: "Já existe um item de trabalho com essa chave na lousa."
-    cura: "Use `fila trocar lousa` para alterar o item existente."
-    proximo: "fila ler lousa"
-  - codigo: conflito-de-versao
-    classe_saida: engano
-    atos: [trocar, apagar]
-    regra: "referencia:lousa"
-    diagnostico: "A versão informada diverge da versão vigente na lousa."
-    cura: "Releia o item atual para obter a versão vigente."
-    proximo: "fila ler lousa"
-  - codigo: ocasiao-ausente
-    classe_saida: erro
-    atos: [criar, trocar]
-    regra: "referencia:lousa"
-    diagnostico: "Guardar item na lousa exige ao menos uma ocasião de voltar."
-    cura: "Informe --ocasiao-card, --ocasiao-pedido ou --ocasiao-chapeu."
-    proximo: "fila criar lousa --help"
-  - codigo: corpo-excedido
-    classe_saida: erro
-    atos: [criar, trocar]
-    regra: "referencia:lousa"
-    diagnostico: "O corpo do item (1.500 tokens) ou o pacote de sangria (600 tokens) excede o teto."
-    cura: "Reduza ou remova o que venceu antes de gravar."
-    proximo: "fila ler lousa"
-  - codigo: sangria-incompleta
-    classe_saida: erro
-    atos: [criar, trocar]
-    regra: "referencia:lousa"
-    diagnostico: "O pacote de sangria de contexto omitiu um ou mais campos mínimos obrigatórios ou descartado sem motivo."
-    cura: "Informe foco, decisoes_firmadas, caminhos_descartados (com motivo), ponteiros_ativos e proxima_jogada."
-    proximo: "fila trocar lousa --help"
-  - codigo: sobreposicao-de-afirmacao
-    classe_saida: erro
-    atos: [trocar]
-    regra: "referencia:lousa"
-    diagnostico: "Já existe afirmação vigente para o mesmo assunto."
-    cura: "Informe --relacao atualiza|corrige|retrata com --responde ou marque --independente."
-    proximo: "fila trocar lousa --help"
-  - codigo: revisao-invalida
-    classe_saida: erro
-    atos: [trocar]
-    regra: "referencia:lousa"
-    diagnostico: "Relação de revisão inválida, alvo inexistente ou retratação revista."
-    cura: "Confira os identificadores de afirmações com `--historico`."
-    proximo: "fila ler lousa --historico"
   - codigo: balde-inexistente
     classe_saida: engano
     atos: [listar, ler, enviar, trocar, tratar]
@@ -648,14 +449,6 @@ codigos:
     regra: "verbo:fila#o-que-trava"
     diagnostico: "O serviço de destino recusou a autenticação ou permissão da chamada."
     cura: "Confira o token configurado para o serviço de destino."
-    proximo: "ops listar instancia"
-  - codigo: memoria-fora
-    classe_saida: quebra
-    dispara: parada:dependencia-externa
-    atos: [ler, listar, criar, trocar, apagar]
-    regra: "verbo:fila#como-se-confere"
-    diagnostico: "O Valkey da cadeira não respondeu à operação de lousa."
-    cura: "Confira a saúde do Valkey da cadeira antes de repetir."
     proximo: "ops listar instancia"
   - codigo: lista-personas-indisponivel
     classe_saida: quebra
