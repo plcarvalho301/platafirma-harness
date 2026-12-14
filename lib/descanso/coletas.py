@@ -3,11 +3,11 @@
 
   encerramento  o evento `sessao_encerrada`, desfecho `descanso` (substitui o carimbo mem:<cadeira> da casa velha)
   observacoes   cada observação declarada pela cadeira no encerramento passa pela tabela de triagem por classe
-                afetada: desconformidades dos quatro baldes declarados vão para `fila enviar balde <slug>`,
-                débitos técnicos e achados vão para `tarefas dt admitir --tipo <tipo>`, e sinais comuns seguem
-                via `fila enviar componente:eventos`, descartando negativas puras analíticas; falhas são isoladas
-                por item e relatadas em `coleta_observacoes` com `gravadas`, `recusadas`, `descartadas`,
-                `por_destino` e `falhas`
+                afetada: desconformidades dos seis baldes declarados (interfaces, processo, ontologia, delegacoes,
+                debito-tecnico e achado) vão para `fila enviar balde <slug>`, e sinais comuns seguem via
+                `fila enviar componente:eventos`, descartando negativas puras analíticas; falhas são isoladas por
+                item e relatadas em `coleta_observacoes` com `gravadas`, `recusadas`, `descartadas`, `por_destino`
+                e `falhas`
   arestas       o que a fita puxou de fora da cadeira: cada tool chamada na sessão cujo `# dono:` no cabeçalho do
                 bin é outra cadeira vira uma mensagem da porta (`quem=porta`) à cadeira via `fila enviar
                 componente:eventos`, com `sobre=sessao:<id>`, os giros em `apoio` e as pontas com ficha em
@@ -43,7 +43,6 @@ from . import eventos
 from .publicar import (
     FicharioFixtura,
     ObservacaoBaldeDeclarado,
-    ObservacaoRastreador,
     Recusada,
     SemDestino,
     classificar_classe_afetada,
@@ -57,9 +56,7 @@ QUEM_DA_PORTA = "porta"
 TIPO_DA_COLETA = "afirmacao"
 APOIO_MAX = 20
 TIMEOUT_FILA_S = 15.0
-TIMEOUT_TAREFAS_S = 15.0
 EXIT_RECUSADA = 2
-EXIT_TAREFAS_RECUSA = frozenset({2, 4})
 FALHA_MOTIVO_MAX = 240
 JANELA_DIAS_PASSADO = 2
 JANELA_DIAS_FUTURO = 1
@@ -195,44 +192,17 @@ def _montar_cmd_balde(obs: ObservacaoBaldeDeclarado, fila_bin: Path) -> list[str
     if obs.chave:
         cmd.append(f"--chave={obs.chave}")
     for chave, valor in sorted(obs.dados.items()):
-        cmd.append(f"--dado={chave}={valor}")
+        if isinstance(valor, (tuple, list)):
+            for item in valor:
+                cmd.append(f"--dado={chave}={item}")
+        else:
+            cmd.append(f"--dado={chave}={valor}")
     for etiqueta in obs.etiquetas:
         cmd.append(f"--etiqueta={etiqueta}")
     for apoio in obs.apoios:
         cmd.append(f"--apoio={apoio}")
     if obs.causa:
         cmd.append(f"--causa={obs.causa}")
-    return cmd
-
-
-def _montar_cmd_dt(obs: ObservacaoRastreador, tarefas_bin: Path) -> list[str]:
-    # bin/tarefas é script bash (não recebe sys.executable) e faz parsing por par '--flag valor'.
-    cmd = [
-        str(tarefas_bin),
-        "dt",
-        "admitir",
-        obs.texto,
-        "--medido-em",
-        obs.medido_em,
-        "--evidencia",
-        obs.evidencia,
-    ]
-    for raio in obs.raios:
-        cmd.extend(["--raio", raio])
-    cmd.extend(
-        [
-            "--esperado",
-            obs.esperado,
-            "--stack",
-            obs.stack,
-            "--tipo",
-            obs.tipo,
-        ]
-    )
-    if obs.verbo:
-        cmd.extend(["--verbo", obs.verbo])
-    if obs.solucao:
-        cmd.extend(["--solucao", obs.solucao])
     return cmd
 
 
@@ -308,29 +278,6 @@ def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) ->
         descricao=f"fila enviar balde {obs.slug}",
         timeout=float(ctx.get("timeout_fila", TIMEOUT_FILA_S)),
         codigos_recusa=frozenset({EXIT_RECUSADA}),
-    )
-    return _executar_despacho(cmd, ctx, alvo)
-
-
-def admitir_dt_via_tarefas(obs: ObservacaoRastreador, ctx: dict[str, Any]) -> bool:
-    """Encadeia `tarefas dt admitir --tipo <tipo>` como executável direto com PF_CADEIRA e PF_SESSAO.
-
-    Respeita o prazo limite de 15 s (ou `ctx["timeout_tarefas"]`), devolve `True` na
-    saída 0, levanta `Recusada` nas saídas 2 e 4 (forma ou stack fora do catálogo) e
-    `SemDestino` nas demais saídas não zero, em timeout ou em erro ao invocar `bin/tarefas`.
-    """
-    enviador = ctx.get("enviador_dt")
-    if enviador is not None:
-        return bool(enviador(obs, ctx))
-    tarefas_bin = (
-        Path(ctx["tarefas_bin"]) if ctx.get("tarefas_bin") else (Path(ctx.get("bin") or _bin()) / "tarefas")
-    )
-    cmd = _montar_cmd_dt(obs, tarefas_bin)
-    alvo = _AlvoDespacho(
-        binario=tarefas_bin,
-        descricao=f"tarefas dt admitir ({obs.tipo})",
-        timeout=float(ctx.get("timeout_tarefas", ctx.get("timeout_fila", TIMEOUT_TAREFAS_S))),
-        codigos_recusa=EXIT_TAREFAS_RECUSA,
     )
     return _executar_despacho(cmd, ctx, alvo)
 
@@ -416,13 +363,6 @@ def _despachar_uma_observacao(
         except (Recusada, SemDestino) as erro:
             return "recusada", preparada.slug, False, _resumir_motivo(erro)
         return "gravada", preparada.slug, gravou, None
-
-    if isinstance(preparada, ObservacaoRastreador):
-        try:
-            gravou = admitir_dt_via_tarefas(preparada, ctx)
-        except (Recusada, SemDestino) as erro:
-            return "recusada", preparada.tipo, False, _resumir_motivo(erro)
-        return "gravada", preparada.tipo, gravou, None
 
     estado, gravou, motivo = _despachar_observacao_comum(dado, ctx, cadeira, propria)
     return estado, DESTINO_EVENTOS, gravou, motivo

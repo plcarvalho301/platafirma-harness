@@ -390,13 +390,23 @@ def publicar(
 
 # --- triagem e preparo de observações para os seis baldes de entrega pequena (#4958) ------------------------------
 
-BALDES_DECLARADOS: tuple[str, ...] = ("interfaces", "processo", "ontologia", "delegacoes")
-BALDES_RASTREADOR: tuple[str, ...] = ("debito-tecnico", "achado")
-BALDES_TRIAGEM: tuple[str, ...] = BALDES_DECLARADOS + BALDES_RASTREADOR
+BALDES_DECLARADOS: tuple[str, ...] = (
+    "interfaces",
+    "processo",
+    "ontologia",
+    "delegacoes",
+    "debito-tecnico",
+    "achado",
+)
+BALDES_TRIAGEM: tuple[str, ...] = BALDES_DECLARADOS
 
-_FLAGS_AJUDA_TAREFAS = frozenset({"-h", "--help", "--ajuda"})
 _RE_DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _RE_REPO_RAIO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_RE_RAIO_ACHADO = re.compile(r"^[a-z0-9][a-z0-9._-]*@\S+$")
+_RE_STACK = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+_RAIO_MAX_ITENS = 64
+_RAIO_ITEM_MAX = 1000
+_CADEIRA_MAX = 64
 
 _TABELA_CLASSE_BALDE: dict[str, str] = {
     "verbo": "interfaces",
@@ -433,6 +443,8 @@ _CAMPOS_DADOS_OBRIGATORIOS: dict[str, tuple[str, ...]] = {
     "processo": ("processo", "regra_ferida"),
     "ontologia": ("alvo", "regra_ferida"),
     "delegacoes": ("delegacao", "falha_observada"),
+    "debito-tecnico": ("raio", "stack"),
+    "achado": ("raio", "stack"),
 }
 
 _CAMPOS_DADOS_OPCIONAIS: dict[str, tuple[str, ...]] = {
@@ -440,7 +452,20 @@ _CAMPOS_DADOS_OPCIONAIS: dict[str, tuple[str, ...]] = {
     "processo": (),
     "ontologia": ("classe_tocada", "gravidade"),
     "delegacoes": (),
+    "debito-tecnico": ("cadeira",),
+    "achado": ("cadeira",),
 }
+
+_CAMPOS_DADOS_LISTA_TEXTO: dict[str, frozenset[str]] = {
+    "debito-tecnico": frozenset({"raio"}),
+    "achado": frozenset({"raio"}),
+}
+
+_ALIASES_CAMPOS_DADOS: dict[str, tuple[str, ...]] = {
+    "raio": ("raio", "raios"),
+}
+
+ValorDadoBalde = str | tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,26 +477,11 @@ class ObservacaoBaldeDeclarado:
     medido_em: str
     onde: str
     esperado: str
-    dados: dict[str, str]
+    dados: dict[str, ValorDadoBalde]
     chave: str | None = None
     etiquetas: tuple[str, ...] = ()
     apoios: tuple[str, ...] = ()
     causa: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ObservacaoRastreador:
-    """Observação normalizada para escrita via `tarefas dt admitir --tipo <tipo>`."""
-
-    tipo: str
-    texto: str
-    medido_em: str
-    evidencia: str
-    raios: tuple[str, ...]
-    esperado: str
-    stack: str
-    verbo: str | None = None
-    solucao: str | None = None
 
 
 def _normalizar_rotulo_classe(texto: str) -> str:
@@ -530,29 +540,58 @@ def _validar_medido_em(valor: str) -> str:
     return valor
 
 
-def _copiar_mapa_dados(bruto: Any) -> dict[str, str]:
+def _normalizar_lista_dado(valor: Any, nome: str) -> tuple[str, ...]:
+    if isinstance(valor, str):
+        limpo = valor.strip()
+        return (limpo,) if limpo else ()
+    if not isinstance(valor, (list, tuple)):
+        raise Recusada(f"valor de 'dados.{nome}' deve ser texto ou lista de textos")
+    itens: list[str] = []
+    for item in valor:
+        if not isinstance(item, str) or not item.strip():
+            raise Recusada(f"valor de 'dados.{nome}' deve conter apenas textos não vazios")
+        itens.append(item.strip())
+    return tuple(dict.fromkeys(itens))
+
+
+def _copiar_mapa_dados(
+    bruto: Any, *, campos_lista: frozenset[str] = frozenset()
+) -> dict[str, ValorDadoBalde]:
     if bruto is None:
         return {}
     if not isinstance(bruto, Mapping):
         raise Recusada("campo 'dados' deve ser objeto JSON")
-    dados: dict[str, str] = {}
+    dados: dict[str, ValorDadoBalde] = {}
     for chave, valor in bruto.items():
         if not isinstance(chave, str) or not chave.strip() or "=" in chave:
             raise Recusada("campo 'dados' exige chaves em texto não vazio sem '='")
+        nome = chave.strip()
         if valor is None:
             continue
+        if nome in campos_lista:
+            itens = _normalizar_lista_dado(valor, nome)
+            if itens:
+                dados[nome] = itens
+            continue
         if isinstance(valor, bool) or not isinstance(valor, (str, int, float)):
-            raise Recusada(f"valor de 'dados.{chave.strip()}' deve ser escalar em texto")
+            raise Recusada(f"valor de 'dados.{nome}' deve ser escalar em texto")
         texto = str(valor).strip()
         if texto:
-            dados[chave.strip()] = texto
+            dados[nome] = texto
     return dados
 
 
-def _extrair_dados_balde(dado: Mapping[str, Any], slug: str) -> dict[str, str]:
-    dados = _copiar_mapa_dados(dado.get("dados"))
+def _extrair_dados_balde(dado: Mapping[str, Any], slug: str) -> dict[str, ValorDadoBalde]:
+    campos_lista = _CAMPOS_DADOS_LISTA_TEXTO.get(slug, frozenset())
+    dados = _copiar_mapa_dados(dado.get("dados"), campos_lista=campos_lista)
     for campo in _CAMPOS_DADOS_OBRIGATORIOS[slug] + _CAMPOS_DADOS_OPCIONAIS[slug]:
         if campo in dados:
+            continue
+        if campo in campos_lista:
+            chaves = _ALIASES_CAMPOS_DADOS.get(campo, (campo, campo.replace("_", "-")))
+            itens = tuple(dict.fromkeys(_campo_lista_texto(dado, *chaves, nome=campo)))
+            if itens:
+                dados[campo] = itens
             continue
         valor = _campo_texto(dado, campo, campo.replace("_", "-"), nome=campo)
         if valor is not None:
@@ -560,13 +599,33 @@ def _extrair_dados_balde(dado: Mapping[str, Any], slug: str) -> dict[str, str]:
     return dados
 
 
-def _verificar_flags_ajuda(campos: list[tuple[str, str]]) -> None:
-    for nome, valor in campos:
-        if valor.strip() in _FLAGS_AJUDA_TAREFAS:
+def _validar_dados_balde(slug: str, dados: Mapping[str, ValorDadoBalde]) -> None:
+    if slug not in ("debito-tecnico", "achado"):
+        return
+    raios = dados.get("raio")
+    if isinstance(raios, tuple):
+        if len(raios) > _RAIO_MAX_ITENS:
+            raise Recusada(f"campo 'raio' em balde '{slug}' aceita no máximo {_RAIO_MAX_ITENS} itens")
+        invalidos = [
+            r
+            for r in raios
+            if len(r) > _RAIO_ITEM_MAX
+            or not _eh_raio_valido(r)
+            or (slug == "achado" and not _RE_RAIO_ACHADO.fullmatch(r))
+        ]
+        if invalidos:
+            detalhe = "com repositório em minúsculas " if slug == "achado" else ""
             raise Recusada(
-                f"campo '{nome}' não pode ter o valor literal {valor.strip()!r} "
-                f"(reservado para ajuda de tarefas dt admitir)"
+                f"raio fora do formato <repo>@<caminho> {detalhe}em balde '{slug}': {', '.join(invalidos)}"
             )
+    stack = dados.get("stack")
+    if isinstance(stack, str) and not _RE_STACK.fullmatch(stack):
+        raise Recusada(
+            f"stack inválido em balde '{slug}' ({stack!r}): use ^[a-z][a-z0-9-]{{0,63}}$"
+        )
+    cadeira = dados.get("cadeira")
+    if isinstance(cadeira, str) and len(cadeira) > _CADEIRA_MAX:
+        raise Recusada(f"campo 'cadeira' em balde '{slug}' aceita no máximo {_CADEIRA_MAX} caracteres")
 
 
 def classificar_classe_afetada(valor: Any) -> str | None:
@@ -606,6 +665,7 @@ def _normalizar_balde_declarado(dado: Mapping[str, Any], slug: str) -> Observaca
         raise Recusada(f"observação para balde '{slug}' sem {', '.join(faltam)}")
 
     _validar_medido_em(medido_em)
+    _validar_dados_balde(slug, dados)
 
     return ObservacaoBaldeDeclarado(
         slug=slug,
@@ -621,76 +681,16 @@ def _normalizar_balde_declarado(dado: Mapping[str, Any], slug: str) -> Observaca
     )
 
 
-def _normalizar_rastreador(dado: Mapping[str, Any], tipo: str) -> ObservacaoRastreador:
-    texto = _campo_texto(dado, "texto", "enunciado", nome="texto")
-    medido_em = _campo_texto(dado, "medido_em", "medido-em", nome="medido_em")
-    evidencia = _campo_texto(dado, "evidencia", "onde", nome="evidencia")
-    raios = _campo_lista_texto(dado, "raios", "raio", nome="raio")
-    esperado = _campo_texto(dado, "esperado", nome="esperado")
-    stack = _campo_texto(dado, "stack", nome="stack")
-    verbo = _campo_texto(dado, "verbo", nome="verbo")
-    solucao = _campo_texto(dado, "solucao", nome="solucao")
-
-    faltam = [
-        nome
-        for nome, val in (
-            ("texto", texto),
-            ("medido_em", medido_em),
-            ("evidencia", evidencia),
-            ("raio", raios),
-            ("esperado", esperado),
-            ("stack", stack),
-        )
-        if not val
-    ]
-    if faltam or texto is None or medido_em is None or evidencia is None or esperado is None or stack is None:
-        raise Recusada(f"observação para balde '{tipo}' sem {', '.join(faltam)}")
-
-    _validar_medido_em(medido_em)
-
-    raios_invalidos = [r for r in raios if not _eh_raio_valido(r)]
-    if raios_invalidos:
-        raise Recusada(
-            f"raio fora do formato <repo>@<caminho> em balde '{tipo}': {', '.join(raios_invalidos)}"
-        )
-
-    campos_cli: list[tuple[str, str]] = [
-        ("texto", texto),
-        ("medido_em", medido_em),
-        ("evidencia", evidencia),
-        ("esperado", esperado),
-        ("stack", stack),
-        *(("raio", r) for r in raios),
-    ]
-    if verbo is not None:
-        campos_cli.append(("verbo", verbo))
-    if solucao is not None:
-        campos_cli.append(("solucao", solucao))
-    _verificar_flags_ajuda(campos_cli)
-
-    return ObservacaoRastreador(
-        tipo=tipo,
-        texto=texto,
-        medido_em=medido_em,
-        evidencia=evidencia,
-        raios=raios,
-        esperado=esperado,
-        stack=stack,
-        verbo=verbo,
-        solucao=solucao,
-    )
-
-
 def normalizar_observacao_balde(
     dado: Any,
-) -> ObservacaoBaldeDeclarado | ObservacaoRastreador | None:
+) -> ObservacaoBaldeDeclarado | None:
     """Valida e prepara uma observação de desconformidade destinada a um dos seis baldes.
 
     Devolve `None` quando o registro não traz `classe_afetada` (ou `classe-afetada`)
     mapeada na tabela de triagem, deixando a observação seguir no fluxo comum de
     mensagens. Levanta `Recusada` quando falta campo obrigatório, o tipo diverge,
     `medido_em` não é data `AAAA-MM-DD` real, o raio diverge de `<repo>@<caminho>` ou
-    algum valor destinado ao rastreador colide com flag de ajuda de `bin/tarefas`.
+    `stack` não cumpre o padrão do contrato do balde.
     """
     if not isinstance(dado, Mapping):
         return None
@@ -700,6 +700,4 @@ def normalizar_observacao_balde(
     destino = classificar_classe_afetada(classe_bruta)
     if destino is None:
         return None
-    if destino in BALDES_DECLARADOS:
-        return _normalizar_balde_declarado(dado, destino)
-    return _normalizar_rastreador(dado, destino)
+    return _normalizar_balde_declarado(dado, destino)
