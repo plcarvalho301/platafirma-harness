@@ -49,6 +49,7 @@ _FC_PADRAO: dict[str, tuple[str, str]] = {
     "FC5": ("bloqueante", "Acrescente a linha obrigatória exigida pelo tipo"),
     "FC8": ("bloqueante", "Preencha no inventário o campo que falta no item apontado"),
     "FC9": ("bloqueante", "Grave a classe ou o documento na Olaria, ou declare o ato de saída no item"),
+    "FC10": ("bloqueante", "Informe ao menos uma capacidade válida do catálogo oficial"),
 }
 
 # As classes de cada nível e as seções obrigatórias de cada classe moram vivas na Olaria:
@@ -62,6 +63,14 @@ SELECT s.slug, g.endereco
  WHERE mae.slug = 'card'
    AND g.tipo = 'plataforma'
  ORDER BY s.slug
+"""
+_SQL_FICHAS_DE_CLASSES = """
+SELECT DISTINCT regexp_replace(f.chave_humana, '^[^:]*:', '') AS slug
+  FROM casa.ficha f
+  JOIN casa_leitura.linhagem_das_classes l ON l.classe_uuid = f.classe
+  JOIN casa.shape anc ON anc.uuid = l.ancestral_uuid
+ WHERE anc.slug = ANY($1::text[])
+ ORDER BY 1
 """
 _SQL_SHAPE_POR_NOME = """
 SELECT 1
@@ -192,6 +201,8 @@ def _busca_bin() -> str:
 
 _SECOES_CACHE: dict[str, list[tuple[str, str, int]]] = {}
 _CLASSES_NIVEL_CACHE: dict[str, tuple[str, ...]] | None = None
+_RESTRICAO_TOCA_CACHE: tuple[int, tuple[str, ...]] | None = None
+_VOCABULARIO_CAPACIDADES_CACHE: dict[tuple[str, ...], frozenset[str]] = {}
 
 
 def _importar_catalogo_casa():
@@ -235,11 +246,8 @@ def classes_do_nivel(nivel: str) -> tuple[str, ...]:
     return _CLASSES_NIVEL_CACHE.get(_normalizar_nivel_consulta(nivel), ())
 
 
-def secoes_da_classe(classe: str) -> list[tuple[str, str, int]]:
-    """(propriedade, rótulo, mínimo) de cada restrição `secao` da classe, lida viva na Olaria
-    pelo leitor único (`busca ler shape:<classe>`). Leitura que falha levanta ValueError(5)."""
-    if classe in _SECOES_CACHE:
-        return _SECOES_CACHE[classe]
+def _ler_classe_shape(classe: str) -> dict:
+    """Lê a entrada YAML viva de `shape:<classe>` via `busca ler`."""
     chamada = f"busca ler shape:{classe}"
     try:
         proc = subprocess.run([_busca_bin(), "ler", f"shape:{classe}"], capture_output=True,
@@ -265,21 +273,100 @@ def secoes_da_classe(classe: str) -> list[tuple[str, str, int]]:
         doc = yaml.safe_load("\n".join(corpo)) or {}
     except Exception as e:  # noqa: BLE001
         raise ValueError(RC_INDETERMINAVEL, f"{chamada} devolveu YAML ilegível ({type(e).__name__})") from None
-    secoes: list[tuple[str, str, int]] = []
-    encontrou_classe = False
     for cls in doc.get("classes") or []:
-        if not isinstance(cls, dict) or cls.get("slug") != classe:
-            continue
-        encontrou_classe = True
-        for r in cls.get("restricoes") or []:
-            if isinstance(r, dict) and r.get("tipo_de_valor") == "secao":
-                rotulo = str(r.get("rotulo") or r.get("propriedade") or "").strip()
-                if rotulo:
-                    secoes.append((str(r.get("propriedade") or ""), rotulo, int(r.get("minimo") or 0)))
-    if not encontrou_classe:
-        raise ValueError(RC_INDETERMINAVEL, f"shape:{classe} ausente na resposta da Olaria")
+        if isinstance(cls, dict) and cls.get("slug") == classe:
+            return cls
+    raise ValueError(RC_INDETERMINAVEL, f"shape:{classe} ausente na resposta da Olaria")
+
+
+def secoes_da_classe(classe: str) -> list[tuple[str, str, int]]:
+    """(propriedade, rótulo, mínimo) de cada restrição `secao` da classe, lida viva na Olaria
+    pelo leitor único (`busca ler shape:<classe>`). Leitura que falha levanta ValueError(5)."""
+    if classe in _SECOES_CACHE:
+        return _SECOES_CACHE[classe]
+    cls = _ler_classe_shape(classe)
+    secoes: list[tuple[str, str, int]] = []
+    for r in cls.get("restricoes") or []:
+        if isinstance(r, dict) and r.get("tipo_de_valor") == "secao":
+            rotulo = str(r.get("rotulo") or r.get("propriedade") or "").strip()
+            if rotulo:
+                secoes.append((str(r.get("propriedade") or ""), rotulo, int(r.get("minimo") or 0)))
     _SECOES_CACHE[classe] = secoes
     return secoes
+
+
+def _restricao_toca_card() -> tuple[int, tuple[str, ...]]:
+    """(mínimo, classes destino) da ligação obrigatória `toca` em `shape:card` viva na Olaria."""
+    global _RESTRICAO_TOCA_CACHE  # noqa: PLW0603
+    if _RESTRICAO_TOCA_CACHE is not None:
+        return _RESTRICAO_TOCA_CACHE
+    cls = _ler_classe_shape("card")
+    minimo = 0
+    destinos: tuple[str, ...] = ()
+    for r in cls.get("restricoes") or []:
+        if isinstance(r, dict) and r.get("tipo_de_valor") == "ligacao" and r.get("propriedade") == "toca":
+            minimo = int(r.get("minimo") or 0)
+            destinos = tuple(str(d).strip() for d in (r.get("destinos") or []) if str(d).strip())
+            break
+    _RESTRICAO_TOCA_CACHE = (minimo, destinos)
+    return _RESTRICAO_TOCA_CACHE
+
+
+def _vocabulario_capacidades(destinos: tuple[str, ...] = ("capacidade",)) -> frozenset[str]:
+    """Slugs válidos das fichas vivas das classes destino no catálogo oficial."""
+    chave = tuple(str(d).strip() for d in destinos if str(d).strip())
+    if not chave:
+        raise ValueError(RC_INDETERMINAVEL, "classes destino da ligação toca ausentes em shape:card")
+    if chave in _VOCABULARIO_CAPACIDADES_CACHE:
+        return _VOCABULARIO_CAPACIDADES_CACHE[chave]
+    slugs: set[str] = set()
+    if os.environ.get("PF_LINT_BUSCA"):
+        for cls in chave:
+            chamada = f"busca listar {cls}"
+            try:
+                proc = subprocess.run(
+                    [_busca_bin(), "listar", cls],
+                    capture_output=True, text=True, timeout=TIMEOUT_BUSCA, check=False,
+                )
+            except (subprocess.SubprocessError, OSError) as e:
+                raise ValueError(RC_INDETERMINAVEL, f"{chamada} nao respondeu ({type(e).__name__})") from None
+            if proc.returncode != 0:
+                primeira = (proc.stderr or proc.stdout).strip().splitlines()[:1]
+                raise ValueError(
+                    RC_INDETERMINAVEL,
+                    f"{chamada} saiu {proc.returncode}: {primeira[0] if primeira else ''}",
+                )
+            for idx, ln in enumerate(proc.stdout.splitlines()):
+                s = ln.strip()
+                if s == "--":
+                    break
+                if not s or s.startswith("#"):
+                    continue
+                head = s.split("·", 1)[0].strip()
+                if idx == 0 and (head == cls or "versão" in s.lower() or "versao" in s.lower()):
+                    continue
+                slug = head.split(":", 1)[1].strip() if ":" in head else head
+                if slug:
+                    slugs.add(slug.lower())
+    else:
+        try:
+            Retrato, _ = _importar_catalogo_casa()
+            with Retrato(prazo=float(TIMEOUT_BUSCA)) as retrato:
+                linhas = retrato.consultar(_SQL_FICHAS_DE_CLASSES, list(chave))
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(
+                RC_INDETERMINAVEL,
+                f"vocabulário de capacidades ilegível na Olaria ({type(e).__name__})",
+            ) from None
+        for row in linhas:
+            slug = str(row.get("slug") or "").strip().lower()
+            if slug:
+                slugs.add(slug)
+    if not slugs:
+        raise ValueError(RC_INDETERMINAVEL, "vocabulário de capacidades vazio na Olaria")
+    resultado = frozenset(slugs)
+    _VOCABULARIO_CAPACIDADES_CACHE[chave] = resultado
+    return resultado
 
 
 def obrigatorias_do_nivel(nivel: str, estado: str) -> list[str]:
@@ -1367,6 +1454,108 @@ def _fc8_fc9_inventario(
     return achados
 
 
+_RE_LINHA_CAPACIDADES = re.compile(r"^\s*capacidades\s*:\s*(.*)$", re.IGNORECASE)
+_RE_ALVO_CARD_NUM = re.compile(r"^(?:card:)?#?(\d+)$", re.IGNORECASE)
+_RE_ALVO_CARD_PUB = re.compile(r"^(?:card:)?(\d{4})\.(\d+)(?:\.t(\d+))?$", re.IGNORECASE)
+_RE_ALVO_TASK = re.compile(r"^(?:card:)?(?:(\d+)\.)?t(\d+)$", re.IGNORECASE)
+_RE_ALVO_PE = re.compile(r"^(?:card:)?(?:pe|dt)-(\d+)$", re.IGNORECASE)
+
+
+def _capacidades_do_cabecalho(conteudo: str) -> list[str]:
+    """Extrai slugs de capacidades do cabeçalho do card (antes da primeira linha em branco)."""
+    brutos: list[str] = []
+    viu_texto = False
+    for ln in conteudo.splitlines():
+        if not ln.strip():
+            if viu_texto:
+                break
+            continue
+        viu_texto = True
+        m = _RE_LINHA_CAPACIDADES.match(ln)
+        if m:
+            brutos.append(m.group(1))
+            continue
+        if "·" in ln:
+            for seg in ln.split("·"):
+                ms = _RE_LINHA_CAPACIDADES.match(seg)
+                if ms:
+                    brutos.append(ms.group(1))
+    caps: list[str] = []
+    for trecho in brutos:
+        for pedaco in trecho.split(","):
+            slug = pedaco.strip()
+            if slug.lower().startswith("capacidade:"):
+                slug = slug.split(":", 1)[1].strip()
+            slug = slug.lower()
+            if slug and slug not in caps:
+                caps.append(slug)
+    return caps
+
+
+def _eh_card_persistido(nome_alvo: str, conteudo: str) -> bool:
+    """True quando o alvo identifica card já gravado (nunca `rascunho:` nem número 0)."""
+    alvo = (nome_alvo or "").strip()
+    if alvo.lower().startswith("rascunho:"):
+        return False
+    m = _RE_ALVO_CARD_NUM.match(alvo)
+    if m:
+        return int(m.group(1)) > 0
+    m = _RE_ALVO_CARD_PUB.match(alvo)
+    if m:
+        return int(m.group(2)) > 0
+    m = _RE_ALVO_TASK.match(alvo)
+    if m:
+        return int(m.group(2)) > 0 and (m.group(1) is None or int(m.group(1)) > 0)
+    m = _RE_ALVO_PE.match(alvo)
+    if m:
+        return int(m.group(1)) > 0
+    cab = ler_cabecalho(conteudo)
+    num = cab.get("numero", "")
+    return num.isdigit() and int(num) > 0
+
+
+def _fc10_capacidades(
+    nome_alvo: str, conteudo: str, nivel: str, itens_por_id: dict[str, dict],
+) -> list[Apontamento]:
+    """FC10: ligação obrigatória `toca` de capacidades segundo `shape:card` e fichas vivas."""
+    minimo, destinos = _restricao_toca_card()
+    if minimo <= 0:
+        return []
+    sev, cura = _meta_fc(itens_por_id, "FC10")
+    caps = _capacidades_do_cabecalho(conteudo)
+    persistido = _eh_card_persistido(nome_alvo, conteudo)
+    if not caps:
+        if nivel == "task":
+            return []
+        if persistido:
+            return [Apontamento(
+                nome_alvo, 1,
+                "FC10 card histórico sem capacidades gravadas (dispensa histórica)",
+                cura, severidade="aviso", id="FC10",
+            )]
+        return [Apontamento(
+            nome_alvo, 1,
+            f"FC10 card sem capacidades (mínimo {minimo} na ligação toca de shape:card)",
+            cura, severidade=sev, id="FC10",
+        )]
+    validas = _vocabulario_capacidades(destinos)
+    achados: list[Apontamento] = []
+    for cap in caps:
+        if cap not in validas:
+            achados.append(Apontamento(
+                nome_alvo, 1,
+                f"FC10 capacidade fora do catálogo oficial: '{cap}'",
+                cura, severidade=sev, id="FC10",
+            ))
+    if nivel != "task" and len(caps) < minimo:
+        achados.append(Apontamento(
+            nome_alvo, 1,
+            f"FC10 card com menos capacidades do que o mínimo ({len(caps)} < {minimo} em shape:card)",
+            cura, severidade=("aviso" if persistido else sev), id="FC10",
+        ))
+    return achados
+
+
 def verificar_forma_de_card(
     alvo: str = "-",
     texto: str | None = None,
@@ -1375,7 +1564,7 @@ def verificar_forma_de_card(
     comentarios: str | None = None,
     lista: dict | None = None,
 ) -> tuple[list[Apontamento], str, int | None, list[str]]:
-    """Aplica os itens FC1–FC5 do gabarito `forma-de-card` sobre qualquer nível de card."""
+    """Aplica os itens FC1–FC5 e FC8–FC10 do gabarito `forma-de-card` sobre qualquer nível de card."""
     alvo = alvo or "-"
     if texto is not None:
         conteudo, nome_alvo = texto, alvo
@@ -1407,6 +1596,7 @@ def verificar_forma_de_card(
     apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc4_fc5_comentarios(nome_alvo, ler_comentarios(comentarios or ""), itens_por_id)
     apontamentos += _fc8_fc9_inventario(nome_alvo, nivel, estado, itens_por_id)
+    apontamentos += _fc10_capacidades(nome_alvo, conteudo, nivel, itens_por_id)
     return apontamentos, CHAVE_FORMA_DE_CARD, (lista.get("rev") or 1), []
 
 
