@@ -3,7 +3,7 @@
 # capacidade: tarefas
 # dono: gestao-estrategica
 # use para: SEMPRE que o assunto for card, épico, feature, story, incidente ou débito técnico; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
-# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono (leitura, trabalho)
+# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, compromisso, pedir, converter, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono (leitura, trabalho)
 #
 # Texto do controle. Todo ato cai na face Entrega.
 # Rótulo: verbo no infinitivo e objeto sem artigo, um verbo por tipo de ato (Listar uma coleção,
@@ -25,6 +25,9 @@
 # rotulo: fechar=Fechar card
 # rotulo: apagar=Apagar card
 # rotulo: assinar=Assinar card
+# rotulo: compromisso=Ler quadro de compromisso
+# rotulo: pedir=Pedir ideia como card
+# rotulo: converter=Converter incidente em story
 # rotulo: dt=Administrar débito técnico
 # rotulo: achado=Administrar achado de segurança
 # rotulo: desvio=Administrar desvio de operação
@@ -37,6 +40,7 @@
 # rotulo: inventario=Administrar inventário de feature
 # rotulo: aceite=Conferir aceite de card
 # rotulo: abrange=Declarar abrangência da story
+# rotulo: espera-dono=Listar espera do dono
 # volta: listar=sim — só lê
 # volta: listar-tudo=sim — só lê
 # volta: ler=sim — só lê
@@ -51,6 +55,9 @@
 # volta: fechar=nao
 # volta: apagar=nao
 # volta: assinar=nao
+# volta: compromisso=sim — só lê
+# volta: pedir=nao
+# volta: converter=nao
 # volta: dt=nao
 # volta: achado=nao
 # volta: desvio=nao
@@ -63,6 +70,7 @@
 # volta: inventario=nao
 # volta: aceite=nao
 # volta: abrange=sim — tarefas abrange <story> --retirar <componente>
+# volta: espera-dono=sim — só lê
 # Backend: `platafirma-rastreador` (API própria).
 #
 # Loopback, e não a rota pública: `tarefas.platafirma.org` serve a superfície HUMANA
@@ -245,8 +253,13 @@ uso:
                                          terminal); `--cascata` leva a subárvore e
                                          os itens englobados por ele junto.
   tarefas assinar <id> --aprovador <c> [--decisao aprovado|recusado] [--motivo "<txt>"]
-                                          sign-off. Sem --decisao, inscreve o aprovador
-                                          como PENDENTE. `recusado` exige --motivo.
+  tarefas assinar listar <id> [--json]    sign-off. Sem --decisao, inscreve o aprovador
+                                          como PENDENTE (`recusado` exige --motivo); `listar` lê os sign-offs
+  tarefas compromisso [--json]            configuração do quadro de compromisso e resumo do balde aberto
+  tarefas pedir <ideia> --nivel <epico|feature|story> [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo "<txt>"] [--originacao <o>] [--registro "<txt>"] [--json]
+                                          pede uma ideia aberta no nível escolhido transferindo insumos
+  tarefas converter <incidente> [--estado <e>] [--cadeira <c>] [--executor <c>] [--json]
+                                          converte incidente em story preservando chave e histórico
   tarefas sub <pai> [<filho>] | <filho> --sem-pai
                                           declara <filho> filho de <pai>, lista as filhas ou desvincula pai
   tarefas ordenar <id> --antes-de <id> | --depois-de <id>
@@ -255,9 +268,10 @@ uso:
   tarefas bloquear <a> <b>                <a> bloqueia <b>; o que fecharia ciclo a API recusa e o
                                           caminho sai na recusa (R23)
   tarefas desbloquear <a> <b>             retira o vínculo "<a> bloqueia <b>"
-  tarefas carteira [--desde <AAAA-MM-DD>] a fatia por originação das stories entregues
-                                          desde a data (padrão: a segunda-feira desta semana), a
-                                          linha do balde ao lado e as paradas com idade (R25)
+  tarefas carteira [--desde <AAAA-MM-DD>] [--json]
+                                          stories entregues por originação, pequenas entregas,
+                                          incidentes resolvidos, saídas diretas do balde (sem
+                                          despachada) e paradas com idade (padrão: segunda-feira)
   tarefas mover <id> despriorizada --motivo <código>
                                           o motivo é código da lista do registro; sem ele, ou com
                                           código fora dela, a recusa imprime a lista (R24)
@@ -265,7 +279,7 @@ uso:
                                           ler <n>: linha completa; listar --linha <n> ou --stack <stack>
                                           balde de débito técnico: dado do rastreador, uma linha
                                           por débito (rito §4); `dt` sem sub lista os atos
-  tarefas estados                         os estados do registro, com fase
+  tarefas estados [--json]                os estados do registro, com fase
   tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar>
                                           o inventário da feature (peças, regras de negócio e produtos
                                           documentais), dado do rastreador. A chave é
