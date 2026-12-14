@@ -7,7 +7,7 @@ operacoes:
     escrita: false
     resumo: lista cards abertos no funil com filtros por cadeira, estado ou nível
     uso:
-      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: filtra cards pela cadeira responsável
@@ -19,6 +19,8 @@ operacoes:
         resumo: "filtra por originação: negocio, tecnico ou incidente"
       - flag: "--executor <slug>"
         resumo: filtra cards pela cadeira executora
+      - flag: "--capacidade <slug>"
+        resumo: "filtra cards pela capacidade de negócio tocada (repetível; aceita slug ou capacidade:<slug>)"
       - flag: "--pai <id>"
         resumo: lista apenas filhos de um card pai
       - flag: "--paradas"
@@ -38,7 +40,7 @@ operacoes:
     escrita: false
     resumo: lista todos os cards abertos do funil, incluindo paradas em despriorizada
     uso:
-      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: filtra por cadeira
@@ -50,6 +52,8 @@ operacoes:
         resumo: "filtra por originação: negocio, tecnico ou incidente"
       - flag: "--executor <slug>"
         resumo: filtra por cadeira executora
+      - flag: "--capacidade <slug>"
+        resumo: "filtra cards pela capacidade de negócio tocada (repetível; aceita slug ou capacidade:<slug>)"
       - flag: "--pai <id>"
         resumo: lista apenas filhos de um card pai
       - flag: "--paradas"
@@ -94,7 +98,7 @@ operacoes:
     escrita: true
     resumo: cria um novo card no funil com título posicional, nível e campos opcionais
     uso:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
     flags:
       - flag: "--desc <txt>"
         resumo: corpo do card em texto
@@ -114,20 +118,22 @@ operacoes:
         resumo: cadeira executora do card
       - flag: "--complexidade <nivel>"
         resumo: "complexidade do card: simples, medio ou complexo"
+      - flag: "--capacidade <slug>"
+        resumo: "capacidade de negócio tocada pelo card (obrigatório fora de task; repetível; aceita slug ou capacidade:<slug>)"
       - flag: "--missao <chave>"
         resumo: "missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
       - flag: "--estado <estado>"
         resumo: estado inicial do card (sobrescreve default do nível)
       - flag: "--registro <porquê>"
         resumo: registro de negócio gravado na criação (obrigatório em story sem pai)
-    exemplo: "tarefas criar \"Revisar ajuda\" --nivel story --registro \"alinhar ajuda ao parser\""
+    exemplo: "tarefas criar \"Revisar ajuda\" --nivel story --capacidade tarefas --registro \"alinhar ajuda ao parser\""
 
   - nome: editar
     ato_catalogo: escrever
     escrita: true
     resumo: altera campos, título ou corpo de um card existente
     uso:
-      - "tarefas editar <id> [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--missao missao:<slug>|--sem-missao] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
+      - "tarefas editar <id> [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
       - flag: "--titulo <txt>"
         resumo: novo título do card
@@ -147,6 +153,8 @@ operacoes:
         resumo: cadeira executora do card
       - flag: "--complexidade <nivel>"
         resumo: "complexidade do card: simples, medio ou complexo"
+      - flag: "--capacidade <slug>"
+        resumo: "substitui as capacidades de negócio tocadas pelo card (repetível; aceita slug ou capacidade:<slug>)"
       - flag: "--missao <chave>"
         resumo: "grava ou troca a missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
       - flag: "--sem-missao"
@@ -632,10 +640,12 @@ operacoes:
     escrita: false
     resumo: resume stories entregues, pequenas entregas, incidentes resolvidos, balde e paradas
     uso:
-      - "tarefas carteira [--desde <AAAA-MM-DD>] [--json]"
+      - "tarefas carteira [--desde <AAAA-MM-DD>] [--capacidade <slug>]... [--json]"
     flags:
       - flag: "--desde <AAAA-MM-DD>"
         resumo: data inicial da janela (padrão segunda-feira da semana atual)
+      - flag: "--capacidade <slug>"
+        resumo: "filtra os blocos de cards pela capacidade de negócio tocada (repetível; saídas diretas do balde ficam fora do filtro)"
       - flag: "--json"
         resumo: emite os blocos da carteira em JSON
     exemplo: "tarefas carteira"
@@ -995,6 +1005,13 @@ codigos:
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O banco de eventos dos baldes não respondeu no prazo."
     cura: "Confira a saúde da stack de eventos."
+    proximo: "ops listar instancia"
+  - codigo: catalogo-indisponivel
+    classe_saida: quebra
+    dispara: parada:dependencia-externa
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "A projeção compilada do catálogo oficial de capacidades está ausente ou ilegível no serviço de tarefas."
+    cura: "Repita em seguida ou confira a saúde das projeções da release; leituras e transições sem alterar capacidades seguem operáveis."
     proximo: "ops listar instancia"
   - codigo: falha-interna
     classe_saida: indeterminavel

@@ -61,7 +61,7 @@ operacoes:
     modo: leitura
     resumo: Lista cards abertos no funil em seis colunas textuais ou JSON, com filtros por eixo e quadro.
     forma:
-      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
     opcoes:
       - opcao: "--cadeira <slug>"
         resumo: Filtra cards pela cadeira responsável.
@@ -73,6 +73,8 @@ operacoes:
         resumo: Filtra por originação (negocio, tecnico ou incidente).
       - opcao: "--executor <slug>"
         resumo: Filtra cards pela cadeira executora.
+      - opcao: "--capacidade <slug>"
+        resumo: Filtra cards pela capacidade de negócio tocada (repetível; aceita slug ou capacidade:<slug>).
       - opcao: "--pai <chave>"
         resumo: Lista apenas filhas diretas do card pai informado.
       - opcao: "--paradas"
@@ -96,7 +98,7 @@ operacoes:
       volta:
         - nome: itens
           tipo: array
-          significado: Cards abertos no funil filtrados pelos critérios informados, identificados por chave pública.
+          significado: Cards abertos no funil filtrados pelos critérios informados, com capacidades ordenadas e chave pública.
           pode_faltar: false
       muda: nada
       repeticao: so-le
@@ -110,10 +112,12 @@ operacoes:
     modo: leitura
     resumo: Lista todos os cards abertos do funil, incluindo paradas em despriorizada, sem vazar itens terminais.
     forma:
-      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
     opcoes:
       - opcao: "--nivel <nivel>"
         resumo: Filtra por nível (epico, feature, story, task, ideia ou pequena-entrega).
+      - opcao: "--capacidade <slug>"
+        resumo: Filtra cards pela capacidade de negócio tocada (repetível; aceita slug ou capacidade:<slug>).
       - opcao: "--campos <lista>"
         resumo: Projeta apenas os campos solicitados em JSON.
       - opcao: "--ultimos <n>"
@@ -129,7 +133,7 @@ operacoes:
       volta:
         - nome: itens
           tipo: array
-          significado: Cards abertos do funil, paradas inclusive, barrando qualquer card em estado terminal.
+          significado: Cards abertos do funil, paradas inclusive, com capacidades ordenadas e bloqueio a qualquer card em estado terminal.
           pode_faltar: false
       muda: nada
       repeticao: so-le
@@ -166,7 +170,7 @@ operacoes:
       volta:
         - nome: card
           tipo: object
-          significado: Metadados, corpo, estado, versão, vínculos e filhas do card aberto.
+          significado: Metadados, capacidades tocadas no cabeçalho, corpo, estado, versão, vínculos e filhas do card aberto.
           pode_faltar: false
       muda: nada
       repeticao: so-le
@@ -217,24 +221,31 @@ operacoes:
     modo: escrita
     resumo: Cria novo card no funil passando pela regra de antes do verificador único fora de captada.
     forma:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--cadeira <c>] [--pai <chave>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--cadeira <c>] [--pai <chave>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
     opcoes:
       - opcao: "--nivel <nivel>"
         resumo: Nível do card (épico, feature, story, task, ideia ou pequena-entrega).
         se_nao_mandar: Assume story.
+      - opcao: "--capacidade <slug>"
+        resumo: Associa capacidade de negócio do catálogo oficial ao card (repetível; obrigatória fora de task; aceita slug ou capacidade:<slug>).
+        se_nao_mandar: Em task herda da entrega pai; nos demais níveis recusa com argumento-invalido.
       - opcao: "--desc-stdin"
         resumo: Lê o corpo do card da entrada padrão.
       - opcao: "--incidente"
         resumo: Cria o item na classe incidente em estado detectado.
       - opcao: "--registro <porquê>"
         resumo: Grava registro de negócio obrigatório para story sem pai.
-    exemplo: "tarefas criar \"Ajustar borda\" --nivel story --registro \"padronizar recusas\""
+    exemplo: "tarefas criar \"Ajustar borda\" --nivel story --capacidade tarefas --registro \"padronizar recusas\""
     obrigacao:
       manda:
         - nome: titulo
           tipo: string
           significado: Título do novo card.
           pode_faltar: false
+        - nome: capacidades
+          tipo: array
+          significado: Slugs das capacidades de negócio tocadas pelo card (obrigatório fora de task; omitido em task herda da entrega pai).
+          pode_faltar: true
       credencial: Sessão autenticada com sujeito e cadeira declarada em x-pf-cadeira.
       antes:
         - "Fora de captada em sessão normal, o rascunho cumpre gabarito:forma-de-card pelo verificador único."
@@ -244,7 +255,7 @@ operacoes:
           tipo: string
           significado: Chave pública do card criado no rastreador.
           pode_faltar: false
-      muda: Grava novo card no rastreador e registra o escopo na sessão.
+      muda: Grava novo card e suas capacidades tocadas no rastreador e registra o escopo na sessão.
       repeticao: repete-com-a-mesma-chave
     recusas:
       - argumento-invalido
@@ -256,6 +267,7 @@ operacoes:
       - transicao-recusada
       - sujeito-ausente
       - dependencia-sem-resposta
+      - catalogo-indisponivel
       - rastreador-indisponivel
 
   - nome: editar
@@ -263,7 +275,7 @@ operacoes:
     modo: escrita
     resumo: Altera metadados, título ou corpo de um card existente sem alterar seu estado.
     forma:
-      - "tarefas editar <chave> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--missao missao:<slug>|--sem-missao] [--pai <chave>] [--trecho --antes \"<txt>\" --depois \"<txt>\" [--bruto]]"
+      - "tarefas editar <chave> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--pai <chave>] [--trecho --antes \"<txt>\" --depois \"<txt>\" [--bruto]]"
     opcoes:
       - opcao: "--trecho"
         resumo: Substitui ocorrência única de --antes por --depois usando descricao_trecho na API.
@@ -271,6 +283,9 @@ operacoes:
         resumo: Declara a versão lida do corpo para controle otimista.
       - opcao: "--nivel <nivel>"
         resumo: Altera o nível (épico, feature, story, task, ideia ou pequena-entrega).
+      - opcao: "--capacidade <slug>"
+        resumo: Substitui as capacidades de negócio tocadas pelo card (repetível; aceita slug ou capacidade:<slug>).
+        se_nao_mandar: Preserva as capacidades atuais sem bloquear cards históricos.
     exemplo: "tarefas editar 4879 --titulo \"Sanear verbo tarefas\""
     obrigacao:
       manda:
@@ -278,6 +293,10 @@ operacoes:
           tipo: string
           significado: Chave pública do card a editar.
           pode_faltar: false
+        - nome: capacidades
+          tipo: array
+          significado: Nova lista de slugs das capacidades de negócio tocadas pelo card; omitida preserva as capacidades atuais.
+          pode_faltar: true
       credencial: Sessão autenticada com sujeito e cadeira declarada em x-pf-cadeira.
       antes: []
     contrapartida:
@@ -286,7 +305,7 @@ operacoes:
           tipo: object
           significado: Resumo do card atualizado com estado preservado.
           pode_faltar: false
-      muda: Atualiza campos ou corpo do card no rastreador sem transitar estado.
+      muda: Atualiza campos, capacidades (quando enviadas) ou corpo do card no rastreador sem transitar estado.
       repeticao: repete-sem-efeito-novo
     recusas:
       - card-inexistente
@@ -296,6 +315,7 @@ operacoes:
       - versao-desatualizada
       - valor-fora-do-registro
       - sujeito-ausente
+      - catalogo-indisponivel
       - rastreador-indisponivel
 
   - nome: modelo
@@ -990,11 +1010,13 @@ operacoes:
     modo: leitura
     resumo: Resume stories entregues, pequenas entregas concluídas, incidentes resolvidos, saídas diretas do balde sem despachada e paradas.
     forma:
-      - "tarefas carteira [--desde <AAAA-MM-DD>] [--json]"
+      - "tarefas carteira [--desde <AAAA-MM-DD>] [--capacidade <slug>]... [--json]"
     opcoes:
       - opcao: "--desde <AAAA-MM-DD>"
         resumo: Data inicial da janela de vazão.
         se_nao_mandar: Usa a segunda-feira da semana atual.
+      - opcao: "--capacidade <slug>"
+        resumo: Filtra stories, pequenas entregas, incidentes e paradas por capacidade de negócio (repetível; mantém saídas diretas do balde fora do recorte).
       - opcao: "--json"
         resumo: Emite os blocos separados em JSON por chave pública, sem expor identificador interno.
     exemplo: "tarefas carteira --json"
@@ -1006,7 +1028,7 @@ operacoes:
       volta:
         - nome: carteira
           tipo: object
-          significado: Blocos separados de stories entregues, pequenas entregas, incidentes resolvidos, saídas diretas do balde e paradas.
+          significado: Blocos separados de stories entregues, pequenas entregas, incidentes resolvidos, saídas diretas do balde (fora do filtro quando filtrado por capacidade) e paradas.
           pode_faltar: false
       muda: nada
       repeticao: so-le
@@ -1479,6 +1501,15 @@ codigos:
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O banco de eventos dos baldes não respondeu no prazo."
     cura: "Confira a saúde da stack de eventos."
+    proximo: "ops listar instancia"
+  - codigo: catalogo-indisponivel
+    classe_saida: quebra
+    saida: 3
+    atos: [criar, editar]
+    dispara: parada:dependencia-externa
+    regra: "verbo:tarefas#o-que-trava"
+    diagnostico: "A projeção compilada do catálogo oficial de capacidades está ausente ou ilegível no serviço de tarefas."
+    cura: "Repita em seguida ou confira a saúde das projeções da release; leituras e transições sem alterar capacidades seguem operáveis."
     proximo: "ops listar instancia"
   - codigo: falha-interna
     classe_saida: indeterminavel
