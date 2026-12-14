@@ -10,8 +10,8 @@ resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, o
 forma:
   - "fila status [<persona>] [--todas] [--json]"
   - "fila ler [<persona>] [--penduradas | --tudo | --enviadas] [--json]"
-  - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
-  - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" --corpo \"<texto>\""
+  - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--json]"
+  - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" [--corpo \"<texto>\"|--stdin]"
   - "fila enviar balde <slug> <texto> --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]..."
   - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]..."
   - "fila tratar <msgid> | fila tratar balde <slug> <chave> --como <desfecho> --ancora <texto>"
@@ -48,16 +48,16 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     modo: leitura
-    resumo: Lista baldes declarados ou itens de um balde.
+    resumo: Lista baldes declarados com contagens ou itens de um balde.
     forma:
-      - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
-    exemplo: "fila listar balde"
+      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--json]"
+    exemplo: "fila listar"
     obrigacao:
       manda:
         - nome: alvo
           tipo: string
-          significado: Substrato balde (com slug opcional).
-          pode_faltar: false
+          significado: Substrato balde opcional (com slug opcional).
+          pode_faltar: true
       credencial: "Concessão de leitura sobre balde."
       antes: []
     contrapartida:
@@ -107,7 +107,7 @@ operacoes:
     modo: escrita
     resumo: Envia carta para caixa de outra cadeira, grava micropublicação em componente:eventos ou admite item em balde declarado.
     forma:
-      - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" [--responde <msgid>]"
+      - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" [--corpo \"<texto>\"|--stdin] [--responde <msgid>]"
       - "fila enviar balde <slug> <texto> --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]..."
     exemplo: "fila enviar conhecimento --tipo pedido --assunto \"alinhar shape\""
     obrigacao:

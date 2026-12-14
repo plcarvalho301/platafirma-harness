@@ -46,24 +46,27 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
-    resumo: substitui ficha existente conferindo a versão obtida via busca ler
+    resumo: substitui ficha existente conferindo a versão UUIDv7 obtida via busca ler
     uso:
-      - "casa trocar <classe> <chave> <versao> [<arquivo.yaml|->] [--pedido <uuid7>] [--json]"
+      - "casa trocar <classe> <chave> <versao_uuid7> [<arquivo.yaml|->] [--pedido <uuid7>] [--json]"
       - "casa trocar <arquivo.yaml|-> [--pedido <uuid7>] [--json]"
     flags:
       - flag: "--pedido <uuid7>"
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa trocar capacidade arquitetura <versao> arquitetura.yaml"
+    exemplo: "casa trocar capacidade arquitetura <versao_uuid7> arquitetura.yaml"
 
   - nome: gravar
     ato_catalogo: escrever
     escrita: true
-    resumo: grava documento golden ou referência de platafirma-casa pela chave canônica da classe via escritor único
+    resumo: grava documento golden ou referência de platafirma-casa (versão é o hash git da 1ª linha de busca ler, não o UUIDv7 da ficha)
     uso:
-      - "casa gravar <classe> <chave> [<versao>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
+      - "casa gravar <classe> <chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
+      - "casa gravar <classe>:<chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
     flags:
+      - flag: "--versao <sha_git>"
+        resumo: hash git hexadecimal da 1ª linha de busca ler (não passe UUIDv7 de ficha)
       - flag: "--documento golden|referencia|html"
         resumo: escolhe qual documento gravar (golden, referencia ou html irmão de figura)
       - flag: "--formato inteiro|trecho|patch"
@@ -72,7 +75,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa gravar diagrama diagrama:exemplo <versao> --formato trecho <<< '{\"antes\": \"antigo\", \"depois\": \"novo\"}'"
+    exemplo: "casa gravar referencia:processo --versao <sha_git> --documento referencia --formato inteiro < processo.md"
 
   - nome: retirar
     ato_catalogo: escrever
@@ -105,13 +108,14 @@ operacoes:
   - nome: ensaiar
     ato_catalogo: escrever
     escrita: false
-    resumo: valida uma mudança YAML sem gravar no fichário
+    resumo: valida uma mudança YAML sem gravar no fichário (com versão UUIDv7 infere trocar)
     uso:
-      - "casa ensaiar [<criar|trocar|recompor>] [<classe> <chave> [<versao>]] <arquivo.yaml|-> [--json]"
+      - "casa ensaiar [<criar|trocar|recompor>] [<classe> <chave> [<versao_uuid7>]] <arquivo.yaml|-> [--json]"
+      - "casa ensaiar <classe> <chave> <versao_uuid7> <arquivo.yaml|-> [--json]"
     flags:
       - flag: "--json"
         resumo: devolve o diagnóstico do ensaio em JSON
-    exemplo: "casa ensaiar criar novo.yaml"
+    exemplo: "casa ensaiar trocar capacidade arquitetura <versao_uuid7> arquitetura.yaml"
 
   - nome: apagar
     ato_catalogo: apagar
@@ -302,10 +306,10 @@ codigos:
     proximo: "busca ler {chave}"
   - codigo: versao-invalida
     classe_saida: erro
-    atos: [trocar, recompor, ensaiar]
+    atos: [trocar, recompor, ensaiar, gravar]
     regra: "verbo:casa#o-que-trava"
-    diagnostico: "A versão informada ({versao}) não é um UUIDv7 válido."
-    cura: "Use o identificador de fornada devolvido por busca ler."
+    diagnostico: "A versão informada ({versao}) não tem o formato esperado pelo ato."
+    cura: "Use o UUIDv7 de ficha em trocar/ensaiar ou o hash git hexadecimal da primeira linha de busca ler em gravar."
     proximo: "busca ler {chave}"
   - codigo: chave-invalida
     classe_saida: erro

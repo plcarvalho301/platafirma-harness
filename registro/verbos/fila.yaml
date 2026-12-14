@@ -66,9 +66,14 @@ operacoes:
   - nome: listar
     ato_catalogo: ler
     escrita: false
-    resumo: lista baldes declarados ou itens de um balde
+    resumo: lista baldes declarados com contagens ou itens de um balde
     uso:
-      - "fila listar balde [<slug>] [--situacao abertas|saidas|todas] [--json]"
+      - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--json]"
+    flags:
+      - flag: "--situacao abertas|saidas|todas"
+        resumo: filtra itens do balde pela situação (padrão abertas)
+      - flag: "--json"
+        resumo: emite a lista de baldes ou itens em JSON
     subcomandos:
       - balde
     subcomandos_detalhe:
@@ -162,8 +167,8 @@ operacoes:
     escrita: true
     resumo: envia carta para caixa(s), grava evento em componente:eventos ou admite item em balde
     uso:
-      - "fila enviar <destinatario>... [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <ref>] [--responde <msgid>] [--de <remetente>]"
-      - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>] [--ref <chave>] [--quem <parte>] [--destinatario <chave>]... [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
+      - "fila enviar <destinatario>... [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>|--stdin] [--ref <ref>] [--responde <msgid>] [--de <remetente>]"
+      - "fila enviar componente:eventos [<corpo>] [--tipo <tipo>] [--assunto <texto>] [--corpo <texto>|--stdin] [--ref <chave>] [--quem <parte>] [--destinatario <chave>]... [--etiqueta <chave>]... [--apoio <chave>]... [--cita <chave>] [--responde <origem>] [--relacao atualiza|corrige|retrata]"
       - "fila enviar balde <slug> [<texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]... [--json]"
     flags:
       - flag: "--tipo <tipo>"
@@ -172,6 +177,8 @@ operacoes:
         resumo: primeira linha ou assunto da mensagem
       - flag: "--corpo <texto>"
         resumo: texto da mensagem (-m, posicional ou stdin)
+      - flag: "--stdin"
+        resumo: lê o corpo da mensagem da entrada padrão
       - flag: "--ref <chave>"
         resumo: referência associada (sobre em componente:eventos)
       - flag: "--quem <parte>"
@@ -243,6 +250,9 @@ operacoes:
 exemplos:
   - "fila ler --penduradas"
   - "fila listar balde"
+
+variantes_flag:
+  --nao-lidas: "--penduradas"
 
 codigos:
   - codigo: carta-inexistente

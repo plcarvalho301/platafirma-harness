@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ MARCAS_AJUDA_FLAG = frozenset({"--help", "--ajuda", "-h"})
 MARCAS_AJUDA_PALAVRA = frozenset({"ajuda", "help"})
 SAIDA_USO = 2
 MIN_ARGS_CLI = 2
+MAX_FORMAS_CURA = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,12 +229,23 @@ def construir_recusa_ato(
         )
 
     lista_atos = ", ".join(nomes_atos)
+    if not (recebido or "").strip():
+        return Recusa(
+            codigo="ato-desconhecido",
+            onde=f"{verbo} <ato>",
+            recebido="(ausente)",
+            regra=f"O primeiro argumento posicional precisa ser um ato declarado por {verbo}.",
+            cura=f"Falta o ato após {verbo}. Atos válidos: {lista_atos}.",
+            proximo=f"{verbo} --help",
+            saida=SAIDA_USO,
+        )
+
     detalhe_sugestao = f" (você quis dizer '{sugerido}'?)" if sugerido else ""
     proximo = f"{verbo} {sugerido} --help" if sugerido else ""
     return Recusa(
         codigo="ato-desconhecido",
         onde=f"{verbo} <ato>",
-        recebido=recebido or "(ausente)",
+        recebido=recebido,
         regra=f"O primeiro argumento posicional precisa ser um ato declarado por {verbo}.",
         cura=f"Escolha um ato válido de {verbo}{detalhe_sugestao}: {lista_atos}.",
         proximo=proximo,
@@ -250,17 +263,29 @@ def construir_recusa_flag(
     ato: str,
     flag_recebida: str,
     *,
+    subcomando: str | None = None,
     arvore: Path | None = None,
 ) -> Recusa:
-    """Constrói `Recusa` (saída 2) para opção desconhecida num ato válido."""
+    """Constrói `Recusa` (saída 2) para opção desconhecida num ato ou subcomando válido."""
     ctx = _carregar_contexto(verbo, arvore)
     ato_obj = ctx.espec.ato_por_nome(ato)
     if ato_obj is None:
         return construir_recusa_ato(verbo, ato, arvore=ctx.raiz)
     ato = ato_obj.nome
 
+    sub_limpo = (subcomando or "").strip()
+    sub_obj = ato_obj.subcomando_por_nome(sub_limpo) if sub_limpo else None
+    if sub_obj is not None:
+        alvo_flags = sub_obj.flags
+        escopo_nome = f"{verbo} {ato} {sub_obj.nome}"
+        regra_escopo = f"O subcomando `{escopo_nome}` só aceita as opções declaradas na sua sinopse."
+    else:
+        alvo_flags = ato_obj.flags
+        escopo_nome = f"{verbo} {ato}"
+        regra_escopo = f"O ato `{escopo_nome}` só aceita as opções declaradas na sua sinopse."
+
     flags_validas: list[str] = []
-    for item in ato_obj.flags:
+    for item in alvo_flags:
         flags_validas.append(_nome_curto_flag(item.flag))
         flags_validas.extend(item.aliases)
 
@@ -270,25 +295,27 @@ def construir_recusa_flag(
     )
     flag_limpa = flag_recebida.split("=", 1)[0].strip()
     sugerida = variantes_f.get(flag_limpa)
+    if sugerida and sugerida not in flags_validas:
+        sugerida = None
     if not sugerida and flags_validas:
         proximas = difflib.get_close_matches(flag_limpa, flags_validas, n=1, cutoff=0.6)
         if proximas:
             sugerida = proximas[0]
 
     if sugerida and sugerida in flags_validas:
-        cura = f"Substitua '{flag_limpa}' por '{sugerida}' (opções de {verbo} {ato}: {', '.join(flags_validas)})."
+        cura = f"Substitua '{flag_limpa}' por '{sugerida}' (opções de {escopo_nome}: {', '.join(flags_validas)})."
     elif flags_validas:
-        cura = f"Use apenas opções aceitas por `{verbo} {ato}`: {', '.join(flags_validas)}."
+        cura = f"Use apenas opções aceitas por `{escopo_nome}`: {', '.join(flags_validas)}."
     else:
-        cura = f"Remova '{flag_limpa}': `{verbo} {ato}` não aceita essa opção."
+        cura = f"Remova '{flag_limpa}': `{escopo_nome}` não aceita essa opção."
 
     return Recusa(
         codigo="flag-desconhecida",
-        onde=f"{verbo} {ato}",
+        onde=escopo_nome,
         recebido=flag_recebida,
-        regra=f"O ato `{verbo} {ato}` só aceita as opções declaradas na sua sinopse.",
+        regra=regra_escopo,
         cura=cura,
-        proximo=f"{verbo} {ato} --help",
+        proximo=f"{escopo_nome} --help",
         saida=SAIDA_USO,
     )
 
@@ -346,7 +373,29 @@ def construir_recusa_uso(
                     subs = ", ".join(subs_lista)
                     cura_padrao = f"Use um subcomando válido de `{verbo} {ato_ref}`: {subs} (veja `{verbo} {ato_ref} --help`)."
                 else:
-                    cura_padrao = f"Confira as formas aceitas em `{verbo} {ato_ref} --help`."
+                    flags_rec = [
+                        tok.split("=", 1)[0]
+                        for tok in rec_tok
+                        if tok.startswith("-") and tok != "-"
+                    ]
+                    casadas_flag = [
+                        u
+                        for u in ato_obj.uso
+                        if any(
+                            re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", u)
+                            for f in flags_rec
+                        )
+                    ]
+                    if casadas_flag:
+                        cura_padrao = f"Use a forma `{casadas_flag[0]}`."
+                    elif len(ato_obj.uso) <= MAX_FORMAS_CURA:
+                        formas = " ou ".join(f"`{u}`" for u in ato_obj.uso)
+                        cura_padrao = f"Use {formas}."
+                    else:
+                        cura_padrao = (
+                            f"Forma principal: `{ato_obj.uso[0]}` "
+                            f"(outras formas em `{verbo} {ato_ref} --help`)."
+                        )
 
     return Recusa(
         codigo=det.codigo,
@@ -487,11 +536,15 @@ def recusar_flag(
     ato: str,
     flag_recebida: str,
     *,
+    subcomando: str | None = None,
     diagnostico: str = "",
     arvore: Path | None = None,
 ) -> int:
     """Emite recusa estruturada de saída 2 para opção desconhecida."""
-    return _emitir_recusa(construir_recusa_flag(verbo, ato, flag_recebida, arvore=arvore), diagnostico)
+    return _emitir_recusa(
+        construir_recusa_flag(verbo, ato, flag_recebida, subcomando=subcomando, arvore=arvore),
+        diagnostico,
+    )
 
 
 def recusar_uso(
@@ -553,8 +606,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return recusar_ato(verbo, recebido)
     if modo == "recusar-flag":
         ato = cabeca[0] if cabeca else ""
+        subcomando: str | None = None
+        if " " in ato.strip():
+            partes_ato = ato.strip().split(None, 1)
+            ato, subcomando = partes_ato[0], partes_ato[1]
+        elif len(cabeca) > 1 and cauda:
+            subcomando = cabeca[1]
         flag = cauda[0] if cauda else (cabeca[1] if len(cabeca) > 1 else "")
-        return recusar_flag(verbo, ato, flag)
+        return recusar_flag(verbo, ato, flag, subcomando=subcomando)
     if modo == "recusar-uso":
         ato = cabeca[0] if cabeca else ""
         return recusar_uso(verbo, ato, _parse_opcoes_recusa_uso(cabeca[1:]))

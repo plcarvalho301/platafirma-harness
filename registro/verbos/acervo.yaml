@@ -52,6 +52,67 @@ operacoes:
         resumo: recorta faixa de páginas da impressão
       - flag: "--json"
         resumo: emite o resultado em JSON
+    subcomandos:
+      - biblioteca
+      - casa
+      - tesauro
+      - banco
+      - analise
+    subcomandos_detalhe:
+      - nome: biblioteca
+        resumo: lê obra, ficha, impressão, arquivo, conceito, indicação, seção, citação, posição ou lote da biblioteca
+        uso:
+          - "acervo ler biblioteca <obra|ficha|impressao|arquivo|conceito|indicacao|secao|citacao|posicao|lote> <seletor> [--json]"
+        flags:
+          - flag: "--paginas <a-b>"
+            resumo: recorta faixa de páginas da impressão
+          - flag: "--capitulo <ancora>"
+            resumo: recorta capítulo da impressão
+          - flag: "--destino <pasta>"
+            resumo: pasta de destino ao baixar arquivo original
+          - flag: "--json"
+            resumo: emite o resultado em JSON
+        exemplo: "acervo ler biblioteca ficha <obra>"
+      - nome: casa
+        resumo: lê página da wiki, stack, seção, citação ou ficha da casa (delegada a busca)
+        uso:
+          - "acervo ler casa <pagina|stack|cargo|secao|citacao|<classe>> <seletor> [--linhas <a-b>] [--json]"
+        flags:
+          - flag: "--linhas <a-b>"
+            resumo: recorta faixa de linhas do texto
+          - flag: "--json"
+            resumo: emite o resultado em JSON
+        exemplo: "acervo ler casa pagina <titulo>"
+      - nome: tesauro
+        resumo: lê conceito, candidato, mudanças ou lista do tesauro
+        uso:
+          - "acervo ler tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite o resultado em JSON
+        exemplo: "acervo ler tesauro conceito codigo-de-saida"
+      - nome: banco
+        resumo: inspeciona tabelas e colunas de um banco declarado
+        uso:
+          - "acervo ler banco <banco> [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite o esquema do banco em JSON
+        exemplo: "acervo ler banco rag"
+      - nome: analise
+        resumo: lê objeto analítico (base, resultado ou execução)
+        uso:
+          - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>] [--json]"
+        flags:
+          - flag: "--tabela <t>"
+            resumo: escolhe tabela do objeto analítico
+          - flag: "--linhas <a-b>"
+            resumo: recorta faixa de linhas
+          - flag: "--projecao <p>"
+            resumo: escolhe projeção do objeto
+          - flag: "--json"
+            resumo: emite o resultado em JSON
+        exemplo: "acervo ler analise bs-0001"
     exemplo: "acervo ler biblioteca conceito codigo-de-saida"
 
   - nome: listar
@@ -66,10 +127,71 @@ operacoes:
     flags:
       - flag: "--termo <texto>"
         resumo: filtra itens pelo termo informado
+      - flag: "--sobre <texto>"
+        resumo: filtra obras pelo termo ou conceito informado
       - flag: "--situacao"
         resumo: inclui situação de serviço e transcrição
       - flag: "--json"
         resumo: emite a listagem em JSON
+    subcomandos:
+      - biblioteca
+      - casa
+      - tesauro
+      - banco
+      - analise
+    subcomandos_detalhe:
+      - nome: biblioteca
+        resumo: lista obras, conceitos, indicações, relações, derivações, métodos ou bancada da biblioteca
+        uso:
+          - "acervo listar biblioteca <obra|conceito|indicacao|relacao|derivacao|metodos|bancada> [--termo <t>] [--sobre <t>] [--situacao] [--json]"
+        flags:
+          - flag: "--termo <texto>"
+            resumo: filtra itens pelo termo informado
+          - flag: "--sobre <texto>"
+            resumo: filtra obras pelo termo ou conceito informado
+          - flag: "--situacao"
+            resumo: inclui situação de serviço e transcrição
+          - flag: "--json"
+            resumo: emite a listagem em JSON
+        exemplo: "acervo listar biblioteca obra --termo arquitetura"
+      - nome: casa
+        resumo: lista páginas da wiki, topologia de stacks ou classes da casa (delegada a busca)
+        uso:
+          - "acervo listar casa [pagina|topologia|<classe>] [--completo] [--json]"
+        flags:
+          - flag: "--completo"
+            resumo: exibe detalhes completos na topologia
+          - flag: "--json"
+            resumo: emite a listagem em JSON
+        exemplo: "acervo listar casa topologia"
+      - nome: tesauro
+        resumo: lista conceitos, candidatos, mudanças ou listas do tesauro
+        uso:
+          - "acervo listar tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
+        flags:
+          - flag: "--termo <texto>"
+            resumo: filtra itens pelo termo informado
+          - flag: "--json"
+            resumo: emite a listagem em JSON
+        exemplo: "acervo listar tesauro conceito"
+      - nome: banco
+        resumo: lista os bancos declarados para consulta somente leitura
+        uso:
+          - "acervo listar banco [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite a listagem em JSON
+        exemplo: "acervo listar banco"
+      - nome: analise
+        resumo: lista bases, resultados ou execuções analíticas
+        uso:
+          - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
+        flags:
+          - flag: "--receita <r>"
+            resumo: filtra objetos analíticos pela receita
+          - flag: "--json"
+            resumo: emite a listagem em JSON
+        exemplo: "acervo listar analise bases"
     exemplo: "acervo listar biblioteca obra --situacao"
 
   - nome: escrever
@@ -407,12 +529,13 @@ operacoes:
     resumo: consulta banco declarado em SQL somente de leitura
     uso:
       - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
+      - "acervo consultar <banco> \"SELECT ...\" [--limite <n>]"
     flags:
       - flag: "--sql <consulta>"
-        resumo: instrução SELECT ou WITH executada em transação READ ONLY
+        resumo: instrução SELECT ou WITH executada em transação READ ONLY (ou 2º argumento posicional)
       - flag: "--limite <n>"
         resumo: teto de linhas devolvidas (padrão 200, máximo 1000)
-    exemplo: "acervo consultar rag --sql \"SELECT count(*) FROM acervo.obra\""
+    exemplo: "acervo consultar rag \"SELECT count(*) FROM acervo.obra\""
 
   - nome: entregar
     escrita: true
@@ -491,6 +614,13 @@ codigos:
     diagnostico: "O item {chave} possui referências ativas e não pode ser apagado."
     cura: "Desligue as referências ativas ou retire o item de serviço antes de apagar."
     proximo: "acervo retirar --help"
+  - codigo: sql-invalido
+    classe_saida: engano
+    atos: [consultar]
+    regra: "verbo:acervo#recusa-e-codigos-de-saida"
+    diagnostico: "A consulta SQL falhou no banco {banco} por tabela, coluna ou expressão inválida."
+    cura: "Confira as tabelas e colunas do banco antes de repetir a consulta."
+    proximo: "acervo ler banco {banco}"
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa

@@ -178,16 +178,16 @@ operacoes:
     uso:
       - "tarefas modelo <épico|feature|story|task>"
       - "tarefas modelo story [refinada|derivada]"
-      - "tarefas modelo comentario <pergunta|buraco|requisito|decisão>"
+      - "tarefas modelo comentario [<pergunta|buraco|requisito|decisão>]"
     exemplo: "tarefas modelo story"
 
   - nome: comentar
     ato_catalogo: escrever
     escrita: true
-    resumo: registra comentário no card (o tipo entra como prefixo na primeira linha do texto; ver tarefas modelo comentario)
+    resumo: registra comentário (tipo como prefixo na 1ª linha: pergunta:, buraco:, requisito:, decisão:; sem --tipo/--texto)
     uso:
-      - "tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
-      - "tarefas comentar <id> --fecha <n> \"<resultado> — <destino>\""
+      - "tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <chave>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
+      - "tarefas comentar <id> --fecha <n> [--stdin] [\"<resultado> — <destino>\"]"
       - "tarefas comentar <id> --edita <n> [\"<texto>\"]"
       - "tarefas comentar <id> --apaga <n>"
     flags:
@@ -198,9 +198,9 @@ operacoes:
       - flag: "--alvo <txt>"
         resumo: alvo referenciado pelo comentário
       - flag: "--apoio <ref>"
-        resumo: referência de apoio/evidência (repetível)
-      - flag: "--etiqueta <tag>"
-        resumo: etiqueta temática do comentário (repetível)
+        resumo: evidência <classe>:<chave> ou caminho (repetível)
+      - flag: "--etiqueta <chave>"
+        resumo: etiqueta de ficha <classe>:<chave> (repetível)
       - flag: "--cita <txt>"
         resumo: trecho citado pelo comentário
       - flag: "--responde-a <id>"
@@ -210,14 +210,14 @@ operacoes:
       - flag: "--relacao <tipo>"
         resumo: "relação da revisão: corrige ou retrata"
       - flag: "--stdin"
-        resumo: lê o corpo do comentário de stdin
+        resumo: lê o corpo ou o fecho da entrada padrão
       - flag: "--fecha <n>"
-        resumo: "fecha o comentário n com \"<resultado> — <destino>\""
+        resumo: "fecha comentário n (separa resultado e destino com —, -- ou -)"
       - flag: "--edita <n>"
         resumo: substitui o corpo do comentário n
       - flag: "--apaga <n>"
-        resumo: apaga sumariamente o comentário n do card em chamada única, sem trava
-    exemplo: "tarefas comentar 4485 \"parecer: fita 2 pronta para revisão\""
+        resumo: apaga sumariamente o comentário n em chamada única
+    exemplo: "tarefas comentar 4485 \"pergunta: qual o recorte?\""
 
   - nome: comentarios
     ato_catalogo: ler
@@ -237,6 +237,7 @@ operacoes:
     escrita: true
     resumo: administra rascunhos de insumo ligados a um card (criar, editar, listar, ler, integrar, descartar, apagar)
     uso:
+      - "tarefas insumo <card> [--estado em-escrita|integrado|descartado] [--json]"
       - "tarefas insumo <criar|editar|listar|ler|integrar|descartar|apagar> <card> [<iid>] [opções]"
     subcomandos:
       - criar
@@ -526,7 +527,118 @@ operacoes:
     escrita: true
     resumo: administra o inventário de entregas de uma feature
     uso:
+      - "tarefas inventario <feature> [--lista peca|regra|documento] [--cortados]"
       - "tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar> [<args>...]"
+    subcomandos:
+      - ler
+      - criar
+      - editar
+      - validar
+      - cortar
+      - ligar
+      - desligar
+    subcomandos_detalhe:
+      - nome: ler
+        resumo: lista itens do inventário de uma feature
+        uso:
+          - "tarefas inventario ler <feature> [--lista peca|regra|documento] [--cortados]"
+        flags:
+          - flag: "--lista <tipo>"
+            resumo: filtra por peca, regra ou documento
+          - flag: "--cortados"
+            resumo: inclui itens cortados
+        exemplo: "tarefas inventario ler 4420 --lista regra"
+      - nome: criar
+        resumo: cria peça, regra de negócio ou produto documental no inventário da feature
+        uso:
+          - "tarefas inventario criar <feature> peca|regra|documento [opções]"
+        flags:
+          - flag: "--descricao <txt>"
+            resumo: descrição da peça ou produto documental
+          - flag: "--classe <classe>"
+            resumo: classe declarada do item
+          - flag: "--sobre <classe:chave>"
+            resumo: ficha relacionada ao item
+          - flag: "--sem-regra"
+            resumo: marca peça sem regra de negócio
+          - flag: "--frase <txt>"
+            resumo: frase da regra de negócio
+          - flag: "--porque <txt>"
+            resumo: justificativa da regra de negócio
+          - flag: "--mecanismo <txt>"
+            resumo: mecanismo que aplica a regra
+          - flag: "--caso <txt>"
+            resumo: caso → resultado da regra (repetível)
+          - flag: "--peca <n>"
+            resumo: número da peça dona da regra
+          - flag: "--feature-inteira"
+            resumo: aplica a regra à feature inteira
+          - flag: "--mora-em <n>"
+            resumo: número do produto documental onde a regra mora
+          - flag: "--ato <ato>"
+            resumo: ato documental (nasce, muda ou sai)
+          - flag: "--natureza <tipo>"
+            resumo: natureza do produto documental (golden ou referencia)
+          - flag: "--escrito-por <cadeira>"
+            resumo: cadeira autora do produto documental
+        exemplo: "tarefas inventario criar 4420 regra --frase \"...\" --porque \"...\" --feature-inteira"
+      - nome: editar
+        resumo: altera campos de item existente do inventário (<feature>.<p|r|d><n>)
+        uso:
+          - "tarefas inventario editar <chave> [opções]"
+        flags:
+          - flag: "--descricao <txt>"
+            resumo: descrição da peça ou produto documental
+          - flag: "--classe <classe>"
+            resumo: classe declarada do item
+          - flag: "--sobre <classe:chave>"
+            resumo: ficha relacionada ao item
+          - flag: "--sem-regra"
+            resumo: marca peça sem regra de negócio
+          - flag: "--frase <txt>"
+            resumo: frase da regra de negócio
+          - flag: "--porque <txt>"
+            resumo: justificativa da regra de negócio
+          - flag: "--mecanismo <txt>"
+            resumo: mecanismo que aplica a regra
+          - flag: "--caso <txt>"
+            resumo: caso → resultado da regra (repetível)
+          - flag: "--peca <n>"
+            resumo: número da peça dona da regra
+          - flag: "--feature-inteira"
+            resumo: aplica a regra à feature inteira
+          - flag: "--mora-em <n>"
+            resumo: número do produto documental onde a regra mora
+          - flag: "--ato <ato>"
+            resumo: ato documental (nasce, muda ou sai)
+          - flag: "--natureza <tipo>"
+            resumo: natureza do produto documental (golden ou referencia)
+          - flag: "--escrito-por <cadeira>"
+            resumo: cadeira autora do produto documental
+        exemplo: "tarefas inventario editar 4420.r1 --frase \"nova regra\""
+      - nome: validar
+        resumo: valida regra de negócio do inventário (<feature>.r<n>)
+        uso:
+          - "tarefas inventario validar <chave> [--frase \"<txt>\"]"
+        flags:
+          - flag: "--frase <txt>"
+            resumo: frase validada pelo dono
+        exemplo: "tarefas inventario validar 4420.r1"
+      - nome: cortar
+        resumo: corta item do inventário (<feature>.<p|r|d><n>)
+        uso:
+          - "tarefas inventario cortar <chave>"
+        exemplo: "tarefas inventario cortar 4420.p2"
+      - nome: ligar
+        resumo: vincula item do inventário a uma story
+        uso:
+          - "tarefas inventario ligar <chave> <story>"
+        exemplo: "tarefas inventario ligar 4420.r1 4501"
+      - nome: desligar
+        resumo: desvincula item do inventário de uma story
+        uso:
+          - "tarefas inventario desligar <chave> <story>"
+        exemplo: "tarefas inventario desligar 4420.r1 4501"
     exemplo: "tarefas inventario ler 4420"
 
   - nome: aceite
@@ -534,12 +646,39 @@ operacoes:
     escrita: true
     resumo: lê as linhas do Aceite (ou Sai quando) com os vereditos da rodada aberta e grava o veredito de cada linha
     uso:
+      - "tarefas aceite <id> [--historico] [--json]"
       - "tarefas aceite ler <id> [--historico] [--json]"
       - "tarefas aceite gravar <id> <linha> <veredito> [--obs \"<txt>\" | --observacao \"<txt>\"] [--json]"
+    subcomandos:
+      - ler
+      - gravar
+    subcomandos_detalhe:
+      - nome: ler
+        resumo: lê as linhas do Aceite (ou Sai quando) e os vereditos da rodada aberta
+        uso:
+          - "tarefas aceite ler <id> [--historico] [--json]"
+        flags:
+          - flag: "--historico"
+            resumo: inclui rodadas anteriores e seus vereditos
+          - flag: "--json"
+            resumo: emite a resposta bruta da API em JSON
+        exemplo: "tarefas aceite ler 4616"
+      - nome: gravar
+        resumo: grava o veredito (sim, nao ou inconclusivo) de uma linha do Aceite
+        uso:
+          - "tarefas aceite gravar <id> <linha> <sim|nao|inconclusivo> [--obs \"<txt>\" | --observacao \"<txt>\"] [--json]"
+        flags:
+          - flag: "--obs \"<txt>\""
+            aliases: ["--observacao"]
+            resumo: observação da conferência ao gravar o veredito
+          - flag: "--json"
+            resumo: emite a resposta bruta da API em JSON
+        exemplo: "tarefas aceite gravar 4616 1 sim --obs \"conferido no ar\""
     flags:
       - flag: "--historico"
         resumo: inclui rodadas anteriores e seus vereditos na leitura
       - flag: "--obs \"<txt>\""
+        aliases: ["--observacao"]
         resumo: observação da conferência ao gravar o veredito (sinônimo --observacao)
       - flag: "--json"
         resumo: emite a resposta bruta da API em JSON
@@ -596,6 +735,10 @@ exemplos:
 
 variantes:
   ver: ler
+
+variantes_flag:
+  --dono: "--cadeira"
+  --tipo: "--nivel"
 
 codigos:
   - codigo: card-inexistente

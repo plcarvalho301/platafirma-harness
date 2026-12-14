@@ -15,8 +15,9 @@ esquema_saida_padrao: platafirma-harness@registro/esquemas/retorno-escrever.sche
 resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
 forma:
   - "casa criar <classe> <arquivo.yaml|->"
-  - "casa trocar <classe> <chave> <versao> <arquivo.yaml|->"
-  - "casa ensaiar <criar|trocar|recompor> [<args>]"
+  - "casa trocar <classe> <chave> <versao_uuid7> <arquivo.yaml|->"
+  - "casa gravar [<classe>] <chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch]"
+  - "casa ensaiar [<criar|trocar|recompor>] [<classe> <chave> [<versao_uuid7>]] <arquivo.yaml|->"
   - "casa verificar <alvo> [--regua <regua>]"
 exemplo: "casa ensaiar criar declaracao -"
 obrigacao:
@@ -61,7 +62,8 @@ operacoes:
     resumo: Simula criação, troca ou recomposição na Olaria sem gravar fornada.
     forma:
       - "casa ensaiar criar <classe> <arquivo.yaml|->"
-      - "casa ensaiar trocar <classe> <chave> <versao> <arquivo.yaml|->"
+      - "casa ensaiar trocar <classe> <chave> <versao_uuid7> <arquivo.yaml|->"
+      - "casa ensaiar <classe> <chave> <versao_uuid7> <arquivo.yaml|->"
     exemplo: "casa ensaiar criar declaracao -"
     obrigacao:
       manda:
@@ -150,7 +152,47 @@ operacoes:
       - versao-divergente
       - ficha-abaixo-do-minimo
       - acesso-negado
+  - nome: gravar
+    ato_catalogo: escrever
+    modo: escrita
+    esquema_saida: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
+    resumo: Grava documento golden, referência ou HTML em platafirma-casa conferindo o hash git da 1ª linha de busca ler.
+    forma:
+      - "casa gravar <classe> <chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
+      - "casa gravar <classe>:<chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
+    exemplo: "casa gravar referencia:processo --versao <sha_git> --documento referencia --formato inteiro"
+    obrigacao:
+      manda:
+        - nome: chave
+          tipo: string
+          significado: Chave da ficha (qualificada ou precedida pela classe).
+          pode_faltar: false
+        - nome: versao
+          tipo: string
+          significado: Hash git hexadecimal lido na primeira linha de busca ler (opcional na criação).
+          pode_faltar: true
+      credencial: "Concessão de escrita sobre a classe."
+      antes:
+        - "Ler o documento com busca ler para obter o hash git vigente."
+    contrapartida:
+      volta:
+        - nome: versao
+          tipo: string
+          significado: Novo hash git do documento gravado.
+          pode_faltar: false
+      muda: "Grava o documento na área de platafirma-casa pelo escritor único."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - versao-invalida
+      - versao-divergente
+      - forma-invalida
+      - acesso-negado
 codigos:
+  - codigo: versao-invalida
+    classe_saida: erro
+    saida: 2
+    diagnostico: "A versão enviada não tem o formato esperado (UUIDv7 em ficha; hash git em documento)."
+    cura: "Use o UUIDv7 de ficha em casa trocar/ensaiar e o hash git da primeira linha de busca ler em casa gravar."
   - codigo: ficha-abaixo-do-minimo
     classe_saida: erro
     saida: 2

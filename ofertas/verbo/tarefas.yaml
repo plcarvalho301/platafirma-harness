@@ -52,6 +52,9 @@ exemplos:
   - "tarefas listar --cadeira engenharia"
 variantes:
   ver: ler
+variantes_flag:
+  --dono: "--cadeira"
+  --tipo: "--nivel"
 operacoes:
   - nome: listar
     ato_catalogo: ler
@@ -322,7 +325,7 @@ operacoes:
     forma:
       - "tarefas modelo <épico|feature|story|task>"
       - "tarefas modelo story [refinada|derivada]"
-      - "tarefas modelo comentario <pergunta|buraco|requisito|decisão>"
+      - "tarefas modelo comentario [<pergunta|buraco|requisito|decisão>]"
     exemplo: "tarefas modelo feature"
     obrigacao:
       manda:
@@ -349,8 +352,8 @@ operacoes:
     modo: escrita
     resumo: Registra, edita, fecha ou apaga sumariamente comentário no card em chamada única.
     forma:
-      - "tarefas comentar <chave> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
-      - "tarefas comentar <chave> --fecha <n> \"<resultado> — <destino>\""
+      - "tarefas comentar <chave> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <chave>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
+      - "tarefas comentar <chave> --fecha <n> [--stdin] [\"<resultado> — <destino>\"]"
       - "tarefas comentar <chave> --edita <n> [\"<texto>\"]"
       - "tarefas comentar <chave> --apaga <n>"
     exemplo: "tarefas comentar 4879 \"parecer: fita 2 conferida\""
@@ -419,6 +422,7 @@ operacoes:
     modo: "leitura|escrita"
     resumo: Administra rascunhos de insumo de um card (criar, editar, listar, ler, integrar, descartar e apagar).
     forma:
+      - "tarefas insumo <chave> [--estado em-escrita|integrado|descartado] [--json]"
       - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
       - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--task <chave>|--sem-task]"
       - "tarefas insumo listar <chave> [--estado em-escrita|integrado|descartado] [--json]"
@@ -947,6 +951,7 @@ operacoes:
     modo: "leitura|escrita"
     resumo: Lê e administra peças, regras de negócio e produtos documentais no inventário de uma feature.
     forma:
+      - "tarefas inventario <chave> [--lista peca|regra|documento] [--cortados]"
       - "tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar> [<args>...]"
     exemplo: "tarefas inventario ler 4867"
     obrigacao:
@@ -986,6 +991,7 @@ operacoes:
     modo: "leitura|escrita"
     resumo: Lê as linhas do Aceite com os vereditos da rodada aberta e grava o veredito de cada linha.
     forma:
+      - "tarefas aceite <chave> [--historico] [--json]"
       - "tarefas aceite ler <chave> [--historico] [--json]"
       - "tarefas aceite gravar <chave> <linha> <sim|nao|inconclusivo> [--obs \"<txt>\"] [--json]"
     exemplo: "tarefas aceite ler 4879"

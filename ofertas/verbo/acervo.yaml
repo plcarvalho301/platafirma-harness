@@ -54,7 +54,9 @@ operacoes:
     modo: leitura
     resumo: Lê obra, seção, conceito do tesauro, banco declarado ou objeto analítico.
     forma:
-      - "acervo ler <alvo> [--linhas <faixa>] [--json]"
+      - "acervo ler <particao> <entidade> <seletor> [--linhas <faixa>] [--json]"
+      - "acervo ler banco <banco> [--json]"
+      - "acervo ler analise <id> [--tabela <t>] [--linhas <a-b>] [--projecao <p>]"
     exemplo: "acervo ler banco casa --json"
     obrigacao:
       manda:
@@ -103,7 +105,74 @@ operacoes:
     recusas:
       - forma-invalida
       - acesso-negado
+  - nome: listar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Lista obras, conceitos, indicações, bancos declarados ou objetos analíticos (bases, resultados e execuções).
+    forma:
+      - "acervo listar biblioteca <entidade> [--termo <t>] [--sobre <t>] [--situacao] [--json]"
+      - "acervo listar banco [--json]"
+      - "acervo listar analise [bases|resultados|execucoes] [--receita <r>] [--json]"
+      - "acervo listar tesauro <conceito|candidato|mudancas|lista> [<args>...] [--json]"
+    exemplo: "acervo listar biblioteca obra --termo arquitetura"
+    obrigacao:
+      manda:
+        - nome: particao
+          tipo: string
+          significado: Partição do acervo (biblioteca, casa, tesauro, banco ou analise).
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre o substrato alvo."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: itens
+          tipo: array
+          significado: Lista de obras, conceitos, bancos ou objetos analíticos.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - forma-invalida
+      - acesso-negado
+  - nome: consultar
+    ato_catalogo: ler
+    modo: leitura
+    resumo: Executa consulta SQL somente de leitura em banco declarado.
+    forma:
+      - "acervo consultar <banco> --sql \"SELECT ...\" [--limite <n>]"
+      - "acervo consultar <banco> \"SELECT ...\" [--limite <n>]"
+    exemplo: "acervo consultar rag \"SELECT count(*) FROM acervo.obra\""
+    obrigacao:
+      manda:
+        - nome: banco
+          tipo: string
+          significado: Nome do banco declarado no registro.
+          pode_faltar: false
+        - nome: sql
+          tipo: string
+          significado: Instrução SELECT ou WITH passada em --sql, como segundo argumento posicional ou na entrada padrão.
+          pode_faltar: false
+      credencial: "Concessão de leitura sobre o banco declarado."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: linhas
+          tipo: array
+          significado: Linhas devolvidas pela consulta somente de leitura.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - sql-invalido
+      - forma-invalida
+      - acesso-negado
 codigos:
+  - codigo: sql-invalido
+    classe_saida: engano
+    saida: 1
+    diagnostico: "A consulta SQL falhou no banco consultado por tabela, coluna ou expressão inválida."
+    cura: "Confira o esquema do banco antes de repetir a consulta."
+    proximo: "acervo ler banco <banco>"
   - codigo: ato-desconhecido
     classe_saida: erro
     saida: 2
