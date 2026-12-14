@@ -329,6 +329,8 @@ _RE_MARCADORES_MOLDE = re.compile(r"<[^<>/]+>(?:[/-]<[^<>/]+>)*")
 _MOLDE_REFERENCIA_DE_CLASSE = "referencias/classes/<slug>.md"
 # Verbete de valor de dicionário mora em verbetes/<dicionario>/<valor>.md (dt-2028).
 _MOLDE_VERBETE_DICIONARIO = "verbetes/<dicionario>/<valor>.md"
+# Referência de interface de verbo mora em referencias/instancias/interface-de-verbo/<slug>.md sem shape na Olaria (pe-2115).
+_MOLDE_INTERFACE_DE_VERBO = "referencias/instancias/interface-de-verbo/<slug>.md"
 
 
 def _normalizar_molde_casa(raw: object, slug: str) -> str | None:
@@ -419,6 +421,7 @@ def derivar_moradas_casa(
             moldes_git[slug] = entrada
     moldes_git.setdefault("shape", _MOLDE_REFERENCIA_DE_CLASSE)
     moldes_git.setdefault("verbete", _MOLDE_VERBETE_DICIONARIO)
+    moldes_git.setdefault("interface-de-verbo", _MOLDE_INTERFACE_DE_VERBO)
 
     outras_moradas: list[dict[str, Any]] = []
     base_git: Mapping[str, Any] = {}

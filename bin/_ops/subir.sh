@@ -96,7 +96,7 @@ ops_ato_subir() {
         exit 3
       fi
       stack_marcar_acordado "$alvo"
-      if stack_todos_saudaveis "$alvo"; then
+      if [ "${#extras[@]}" -eq 0 ] && stack_todos_saudaveis "$alvo"; then
         printf 'stack:     %s pronta (todas as réplicas saudáveis)\n' "$alvo"
         exit 0
       fi
