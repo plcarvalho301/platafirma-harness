@@ -2,8 +2,8 @@
 # tarefas — conduz o card, da demanda captada à entrega
 # capacidade: tarefas
 # dono: gestao-estrategica
-# use para: SEMPRE que o assunto for card, épico, feature, story, incidente ou débito técnico; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
-# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, compromisso, pedir, converter, dt, achado, desvio, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono (leitura, trabalho)
+# use para: SEMPRE que o assunto for card, épico, feature, story ou incidente; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
+# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, compromisso, pedir, converter, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono (leitura, trabalho)
 #
 # Texto do controle. Todo ato cai na face Entrega.
 # Rótulo: verbo no infinitivo e objeto sem artigo, um verbo por tipo de ato (Listar uma coleção,
@@ -28,9 +28,6 @@
 # rotulo: compromisso=Ler quadro de compromisso
 # rotulo: pedir=Pedir ideia como card
 # rotulo: converter=Converter incidente em story
-# rotulo: dt=Administrar débito técnico
-# rotulo: achado=Administrar achado de segurança
-# rotulo: desvio=Administrar desvio de operação
 # rotulo: estados=Listar estado de card
 # rotulo: sub=Subordinar card
 # rotulo: ordenar=Ordenar card
@@ -58,9 +55,6 @@
 # volta: compromisso=sim — só lê
 # volta: pedir=nao
 # volta: converter=nao
-# volta: dt=nao
-# volta: achado=nao
-# volta: desvio=nao
 # volta: estados=sim — só lê
 # volta: sub=sim — tarefas sub <filho> --sem-pai ou tarefas sub <pai-anterior> <filho>
 # volta: ordenar=sim — tarefas ordenar do card ao lado do vizinho de antes (o posto antigo não volta, o lugar sim)
@@ -1496,9 +1490,15 @@ so_id() {
   chave_res=$(printf '%s' "$r" | jq -r '.chave // empty')
   if [ "$origem" = "balde" ] || [ -z "$chave_res" ]; then
     rot_b=$(printf '%s' "$r" | jq -r '.rotulo // .chave // empty')
-    local msg="item $1 é entrega pequena no balde (${rot_b:-balde}), não é card em item — use tarefas dt/achado/desvio ou fila"
+    local tipo_b slug_b msg
+    tipo_b=$(printf '%s' "$r" | jq -r '.tipo // empty')
+    case "$tipo_b" in
+      achado|desvio) slug_b="$tipo_b" ;;
+      *) slug_b="debito-tecnico" ;;
+    esac
+    msg="item $1 é entrega pequena no balde (${rot_b:-balde}), não é card do funil; use fila ler balde ${slug_b} ${rot_b:-$1}"
     printf '%s\n' "$msg" >&2
-    _emitir_erro 2 "balde-em-ato-de-card" "tarefas ${cmd:-ler}" "$1" "verbo:tarefas#o-que-trava" "$msg" "tarefas dt ler ${rot_b:-$1}" "$(jq -cn --arg ref "$1" --arg rot "${rot_b:-balde}" '{referencia: $ref, balde: $rot}')"
+    _emitir_erro 2 "balde-em-ato-de-card" "tarefas ${cmd:-ler}" "$1" "verbo:tarefas#o-que-trava" "$msg" "fila ler balde ${slug_b} ${rot_b:-$1}" "$(jq -cn --arg ref "$1" --arg rot "${rot_b:-balde}" --arg balde "$slug_b" '{referencia: $ref, balde: $balde, rotulo: $rot}')"
     return 2
   fi
   printf '%s' "$chave_res"
@@ -3625,79 +3625,47 @@ apagar_comentario() {
   _registrar_escopo_sessao "$id"
 }
 
-# --- débito técnico ---------------------------------------------------------
+# --- baldes legados (retirados em #4993; leitura auxiliar preservada para tarefas ler) ---
 
-# BALDE DE DÉBITO TÉCNICO — padrao rito-debito-tecnico, assinado pelo dono em 26/08/2026
-# DT é defeito ou dívida MEDIDA que não bloqueia ninguém hoje.
-#
-# O BALDE É DADO DO RASTREADOR, E NÃO TEXTO DE CARD.
-# Cada débito é uma linha da tabela `balde`, com o número que já tinha no corpo do #2856 (ordem
-# um balde só, uma linha por débito, sem card por conserto). O
-# verbo é cliente fino: a forma de cada campo, o jeito de saída e a segunda saída quem confere é
-# a API (`api/balde.py`). O que fica aqui é o que ela não vê, a stack contra o catálogo do
-# acervo (R11), e a tabela que a cadeira lê.
-#
-# O rito mora neste verbo: `admitir` recusa sem medição (rito §1) e sem os campos que deixam a
-# linha pronta para um modelo barato consertar; `matar` tira a linha por um de três jeitos
-# (R12), e cada jeito exige a âncora que lhe cabe, porque nenhuma saída é silenciosa. Card
-# próprio só nasce pelo jeito `englobada`, e quem o cria é a cadeira que assume, com o verbo
-# `criar`.
-
-# O catálogo de stacks são as fichas de stack, lidas pelo leitor único (política 0012), um nome por
-# linha. Catálogo que não responde sai 5, «não deu para olhar», e não «stack inventada»: dizer
-# que a stack não existe porque a fonte está fora é a falha que a R13 proíbe para o rastreador.
-_dt_stacks() {
-  local lib_bin="${PF_FICHAS_OPERACIONAIS:-$(dirname "$(readlink -f "$0")")/../lib/fichas_operacionais.py}" j
-  if [ ! -f "$lib_bin" ]; then
-    echo "catálogo de stacks fora do ar: leitor das fichas ausente em $lib_bin" >&2
-    return 5
-  fi
-  j=$(python3 "$lib_bin" stacks 2>/dev/null) || {
-    echo "catálogo de stacks fora do ar: o leitor único não respondeu a lista das fichas de stack" >&2
-    return 5
-  }
-  if [ -z "$j" ]; then
-    echo "catálogo de stacks fora do ar: o leitor único voltou sem ficha de stack" >&2
-    return 5
-  fi
-  printf '%s\n' "$j"
-}
-
-# A tabela das linhas: número, idade em dias pela data da medição, stack e o texto. A API devolve
-# as abertas da mais antiga para a mais nova (R27) e a tabela guarda essa ordem. Raio, esperado e
-# onde só se acrescentam quando o texto da linha ainda não os traz: as linhas de antes da F6 têm os
-# três no texto, e repeti-los dobrava a linha (#2856 linha 316). `curto` tira
-# raio, esperado e onde, que são o que faz a lista inteira passar dos 50 KB que a porta serve
-# (#2856 linha 143); a saída leva o jeito e a âncora. Sem linha, não imprime nada.
-# calcula o tamanho do corpo do balde em KiB e emite AVISO acima de 100 KiB.
-_dt_balde_kib() { # _dt_balde_kib <json_balde>
-  local j="${1:-}" bytes=""
-  bytes=$(printf '%s' "$j" | jq -r '.corpo_bytes // .tamanho_bytes // .bytes // empty' 2>/dev/null || true)
-  if ! [[ "$bytes" =~ ^[0-9]+$ ]]; then
-    bytes=$(printf '%s' "$j" | wc -c | tr -d '[:space:]')
-  fi
-  local kib=$(( (bytes + 1023) / 1024 ))
-  if [ "$kib" -gt 100 ]; then
-    printf 'AVISO: balde de DTs com %s KiB (teto 100 KiB)\n' "$kib"
-  fi
-}
-
-_dt_valida_ref() {
-  local ref="${1:-}"
-  ref="${ref#\#}"
-  if [[ "$ref" =~ ^([Dd][Tt]-)?0*([1-9][0-9]*)$ ]]; then
-    return 0
-  fi
-  if [[ "$ref" =~ ^([Dd][Tt]-)?[0-9]{2}\.0*([1-9][0-9]*)$ ]]; then
-    return 0
-  fi
-  if [[ "$ref" =~ ^[0-9]{2}\.[Dd][Tt]-0*([1-9][0-9]*)$ ]]; then
-    return 0
-  fi
-  if [[ "$ref" =~ ^[0-9]{4}\.0*([1-9][0-9]*)(\.(dt|achado|desvio))?$ ]]; then
-    return 0
-  fi
-  return 1
+_recusar_balde_retirado() {
+  local ato="$1"; shift || true
+  local sub="${1:-}" slug proximo cura recebido fatos
+  case "$ato" in
+    dt)     slug="debito-tecnico" ;;
+    achado) slug="achado" ;;
+    desvio) slug="desvio" ;;
+    *)      slug="debito-tecnico" ;;
+  esac
+  case "$sub" in
+    listar|vencidos|indicadores)
+      proximo="fila listar balde ${slug}"
+      cura="O ato tarefas ${ato} saiu do verbo tarefas. Use fila listar balde ${slug} para listar itens desse balde."
+      ;;
+    ler)
+      proximo="fila ler balde ${slug} <chave>"
+      cura="O ato tarefas ${ato} saiu do verbo tarefas. Use fila ler balde ${slug} <chave> para consultar o item."
+      ;;
+    admitir|abrir)
+      proximo="fila enviar balde ${slug} --help"
+      cura="O ato tarefas ${ato} saiu do verbo tarefas. Use fila enviar balde ${slug} para admitir itens nesse balde."
+      ;;
+    matar|encerrar)
+      proximo="fila tratar balde ${slug} --help"
+      cura="O ato tarefas ${ato} saiu do verbo tarefas. Use fila tratar balde ${slug} para encerrar itens desse balde."
+      ;;
+    restack|raio)
+      proximo="fila trocar balde ${slug} --help"
+      cura="O ato tarefas ${ato} saiu do verbo tarefas. Use fila trocar balde ${slug} para remedir campos do item."
+      ;;
+    *)
+      proximo="fila listar balde ${slug}"
+      cura="O ato tarefas ${ato} saiu do verbo tarefas. Use fila listar, ler, enviar, trocar ou tratar balde ${slug}."
+      ;;
+  esac
+  recebido="$ato${sub:+ $sub}"
+  fatos=$(jq -cn --arg ato "$ato" --arg balde "$slug" --arg substituto "$proximo" '{ato_retirado: $ato, balde: $balde, substituto: $substituto}')
+  _emitir_erro 2 "ato-retirado" "tarefas ${ato}" "$recebido" "2026.4975.r1 · atos legados de balde saíram de tarefas" "$cura" "$proximo" "$fatos"
+  exit 2
 }
 
 _dt_formatar_leitura() { # _dt_formatar_leitura <json_balde>
@@ -3716,557 +3684,6 @@ _dt_formatar_leitura() { # _dt_formatar_leitura <json_balde>
       + parte("Onde"; (.onde as $o | if $o == null or $o == "" or ($t | contains($o | uma)) then null else $o end))
       + (if .saida_jeito then " · saiu " + .saida_jeito + ": " + (.saida_ancora | uma) else "" end)') || return 1
   printf 'n\tidade\tstack\tdébito\n%s\n' "$row"
-}
-
-dt_ler() {
-  local ref="" como_json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) como_json=1; shift ;;
-      -*) _dt_recusa "opcao-desconhecida" "opcao" "$1" "tarefas-dt-ler-opcoes" "tarefas dt ler aceita <ref> [--json] (ex.: tarefas dt ler dt-1712)" "tarefas dt --help" ;;
-      *)
-        if [ -z "$ref" ]; then
-          ref="$1"; shift
-        else
-          _dt_recusa "argumento-invalido" "argumento" "$*" "tarefas-dt-ler-exige-ref" "tarefas dt ler aceita uma única referência (ex.: 1712, 0412, dt-1712, dt-26.1712, 2026.1675.dt ou 4656)" "tarefas dt --help"
-        fi ;;
-    esac
-  done
-  if [ -z "$ref" ] || ! _dt_valida_ref "$ref"; then
-    _dt_recusa "argumento-invalido" "argumento" "${ref:-(ausente)}" "tarefas-dt-ler-exige-ref" "tarefas dt ler exige referência do débito técnico (ex.: 1712, 0412, dt-1712, dt-26.1712, 2026.1675.dt ou 4656)" "tarefas dt --help"
-  fi
-  local j; j=$(busca GET "/balde/$(_url_enc "$ref")") || return $?
-  if [ "$como_json" -eq 1 ]; then
-    printf '%s\n' "$j"
-    return 0
-  fi
-  local aviso
-  aviso=$(_aviso_troca_antigo "$j")
-  [ -n "$aviso" ] && printf '%s\n' "$aviso"
-  _dt_formatar_leitura "$j" | { if [ -n "$aviso" ]; then tail -n +2; else cat; fi; } | fold -s -w 160
-}
-
-_dt_tabela() { # _dt_tabela <situacao> <stack|""> <desde> <curto 0|1> <idade-minima> [<tipo>]
-  local q="situacao=$1" j rows
-  local desde_limpo="${3:-0}"
-  desde_limpo="${desde_limpo#dt-}"; desde_limpo="${desde_limpo#DT-}"
-  desde_limpo=$((10#${desde_limpo:-0}))
-  [ -n "$2" ] && q="$q&stack=$2"
-  [ -n "${6:-}" ] && q="$q&tipo=$6"
-  j=$(busca GET "/balde?$q") || return 1
-  rows=$(printf '%s' "$j" | jq -r --argjson desde "$desde_limpo" --argjson curto "$4" --argjson minima "$5" "$JQ_ROT"'
-    def uma: gsub("[\\t\\r\\n]+"; " ");
-    def parte($rotulo; $v): if $v == null or $v == "" then "" else " · " + $rotulo + ": " + ($v | uma) end;
-    .linhas[] | select(.numero >= $desde and .idade_dias > $minima)
-    | (.texto | uma) as $t
-    | "\(.rotulo // ("dt-" + (.numero | fmt4)))\t\(.idade_dias)d\t\(.stack)\t"
-      + (if $curto == 1 then ($t | if length <= 200 then . else .[0:199] + "…" end)
-         else $t
-              + parte("Tipo"; (if .tipo != null and .tipo != "" and .tipo != "debito-tecnico" then .tipo else null end))
-              + parte("Raio"; (.raio // [] | map(uma) | map(select(. as $r | ($t | contains($r)) | not)) | join(", ")))
-              + parte("Esperado"; (.esperado as $e | if $e == null or $e == "" or ($t | contains($e | uma)) then null else $e end))
-              + parte("Onde"; (.onde as $o | if $o == null or $o == "" or ($t | contains($o | uma)) then null else $o end))
-              + (if .saida_jeito then " · saiu " + .saida_jeito + ": " + (.saida_ancora | uma) else "" end)
-         end)') || return 1
-  if [ -n "$rows" ]; then
-    printf 'n\tidade\tstack\tdébito\n%s\n' "$rows"
-    if [ "$4" = "1" ]; then
-      _dt_balde_kib "$j" 1
-    fi
-  fi
-  return 0
-}
-
-dt_listar() {
-  # --desde <n> e --curto (#2856 linha 143): a lista inteira passa dos 50 KB que a porta serve.
-  local desde="" curto=0 stack="" situacao=abertas linha="" tipo="${TAREFAS_BALDE_TIPO:-}"
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --linha)
-        if [ $# -lt 2 ] || ! _dt_valida_ref "$2"; then
-          echo "--linha exige referência válida (ex.: 1712, dt-1712, 2026.1675.dt)" >&2; return 2
-        fi
-        linha="$2"; shift 2 ;;
-      --desde) [ $# -ge 2 ] || { echo "--desde exige o número da linha: tarefas dt listar --desde <n>" >&2; exit 2; }; desde="$2"; shift 2 ;;
-      --curto) curto=1; shift ;;
-      --stack) [ $# -ge 2 ] || { echo "--stack exige o nome da stack: tarefas dt listar --stack <stack>" >&2; exit 2; }; stack="$2"; shift 2 ;;
-      --situacao) [ $# -ge 2 ] || { echo "--situacao aceita só abertas (saidas e todas foram fechadas)" >&2; exit 2; }; situacao="$2"; shift 2 ;;
-      --tipo) [ $# -ge 2 ] || { echo "--tipo exige debito-tecnico, achado ou desvio" >&2; exit 2; }; tipo="$2"; shift 2 ;;
-      *) echo "opção desconhecida: $1 (uso: tarefas dt listar [--stack <s>] [--tipo debito-tecnico|achado|desvio] [--desde <n>] [--curto])" >&2; exit 2 ;;
-    esac
-  done
-  local desde_norm="${desde#dt-}"; desde_norm="${desde_norm#DT-}"
-  case "$desde_norm" in
-    '') ;;
-    *[!0-9]*) echo "--desde exige o número da linha: tarefas dt listar --desde <n>" >&2; exit 2 ;;
-  esac
-  case "$stack" in
-    '') ;;
-    *[!a-z0-9-]*) echo "--stack é um nome de stack, em minúsculas e sem espaço: $stack" >&2; exit 2 ;;
-  esac
-  case "$situacao" in
-    abertas) ;;
-    saidas|todas)
-      echo "débito resolvido é terminal ($situacao); leia por analise, com receita sobre o banco do rastreador" >&2
-      exit 2 ;;
-    *) echo "--situacao aceita só abertas: $situacao" >&2; exit 2 ;;
-  esac
-  case "$tipo" in
-    ''|debito-tecnico|achado|desvio) ;;
-    *) echo "--tipo é debito-tecnico, achado ou desvio: $tipo" >&2; exit 2 ;;
-  esac
-  if [ -n "$linha" ]; then
-    dt_ler "$linha"
-    return $?
-  fi
-  local t
-  t=$(_dt_tabela "$situacao" "$stack" "$desde_norm" "$curto" -1 "$tipo") || return 1
-  if [ -z "$t" ]; then
-    local rotulo="no balde"
-    [ "$situacao" = abertas ] && rotulo="aberta"
-    [ "$situacao" = saidas ] && rotulo="que saiu"
-    echo "(balde vazio: nenhuma linha $rotulo${stack:+ na stack $stack})"
-    return 0
-  fi
-  printf '%s\n' "$t"
-}
-
-# `vencidos` É A PAUTA DA REVISÃO, GERADA (rito §2/§4): linhas acima de 30 dias pela data
-# da medição. Sem montagem à mão e sem alerta: o verbo mede quando chamado, a revisão decide.
-dt_vencidos() {
-  local t; t=$(_dt_tabela abertas "" 0 0 30) || return 1
-  if [ -z "$t" ]; then
-    echo "pauta vazia: nenhuma linha acima de 30 dias no balde"
-    return 0
-  fi
-  printf 'PAUTA DA REVISÃO: linhas acima de 30 dias (rito §2)\n%s\n' "$t"
-}
-
-# `indicadores` É A CONSULTA QUE A TELINHA DO BALDE TAMBÉM LÊ (R28): por stack, os abertos e a
-# idade do mais velho; na semana, as entradas e as saídas por jeito. Nada se calcula aqui.
-dt_indicadores() {
-  local dias=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --dias) [ $# -ge 2 ] || { echo "--dias exige o número de dias: tarefas dt indicadores --dias <n>" >&2; exit 2; }; dias="$2"; shift 2 ;;
-      *) echo "opção desconhecida: $1 (uso: tarefas dt indicadores [--dias <n>])" >&2; exit 2 ;;
-    esac
-  done
-  case "$dias" in
-    '') ;;
-    *[!0-9]*) echo "--dias exige o número de dias: tarefas dt indicadores --dias <n>" >&2; exit 2 ;;
-  esac
-  local j; j=$(busca GET "/balde/indicadores${dias:+?dias=$dias}") || return 1
-  printf '%s' "$j" | jq -r "$JQ_ROT"'
-    "stack\tabertos\tmais velho",
-    (.por_stack[] | "\(.stack)\t\(.abertos)\t\(.mais_velho_dias)d (\(.mais_velho_rotulo // ("dt-" + (.mais_velho_numero | fmt4))))"),
-    "semana (\(.semana.dias) dias): \(.semana.entradas) entradas, \(.semana.saidas_total) saídas"
-      + (if (.semana.saidas | length) > 0
-         then " (" + ([.semana.saidas | to_entries[] | "\(.key) \(.value)"] | join(", ")) + ")"
-         else "" end)'
-  if printf '%s' "$j" | jq -e '(.corpo_bytes // .tamanho_bytes // .bytes) != null' >/dev/null 2>&1; then
-    _dt_balde_kib "$j" 0
-  fi
-}
-
-# `admitir` É O TESTE DE ADMISSÃO VIRANDO CÓDIGO (rito §1, R11): sem --evidencia ou sem --medido-em
-# em AAAA-MM-DD, RECUSA, e sem --raio, --esperado e --stack também: a linha nasce pronta para
-# execução, e o modelo barato que a conserta não reconstrói o que faltou. Suspeita não é DT:
-# vira medição ou morre. A forma de cada campo é da API; a stack se confere aqui, no catálogo.
-_dt_tem_ajuda() {
-  local a
-  for a in "$@"; do
-    case "$a" in
-      --ajuda|--help|-h) return 0 ;;
-    esac
-  done
-  return 1
-}
-
-_dt_admitir_uso() {
-  local codigo="${1:-2}" fd=2
-  [ "$codigo" = 0 ] && fd=1
-  cat >&$fd <<'FIM'
-uso: tarefas dt admitir "<o que falha>" --medido-em <AAAA-MM-DD> --evidencia <onde se mediu> --raio <repo@caminho> [--raio ...] --esperado "<comportamento esperado>" --stack <stack> [--tipo debito-tecnico|achado|desvio] [--verbo <v>] [--solucao "<txt>"]
-  obrigatórios: "<o que falha>", --medido-em <AAAA-MM-DD>, --evidencia <onde se mediu>, --raio <repo@caminho>, --esperado "<comportamento esperado>", --stack <stack>
-FIM
-  exit "$codigo"
-}
-
-dt_admitir() {
-  _dt_tem_ajuda "$@" && _dt_admitir_uso 0
-  local texto="${1:-}"; shift || true
-  local medido_em="" evidencia="" esperado="" stack="" verbo="" solucao="" cadeira="" tipo="${TAREFAS_BALDE_TIPO:-}"
-  local raios=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --medido-em) medido_em="${2:-}"; shift 2 ;;
-      --evidencia) evidencia="${2:-}"; shift 2 ;;
-      --raio)      raios+=("${2:-}");  shift 2 ;;
-      --esperado)  esperado="${2:-}";  shift 2 ;;
-      --stack)     stack="${2:-}";     shift 2 ;;
-      --tipo)      tipo="${2:-}";      shift 2 ;;
-      --verbo)     verbo="${2:-}";     shift 2 ;;
-      --solucao)   solucao="${2:-}";   shift 2 ;;
-      --cadeira)   cadeira="${2:-}";   shift 2 ;;
-      *) echo "opção desconhecida: $1" >&2; exit 2 ;;
-    esac
-  done
-  [ -n "$texto" ] || _dt_admitir_uso 2
-  case "$tipo" in
-    ''|debito-tecnico|achado|desvio) ;;
-    *) echo "recusado: --tipo tem de ser debito-tecnico, achado ou desvio: $tipo" >&2; exit 2 ;;
-  esac
-  if [ -z "$evidencia" ]; then
-    echo "recusado: DT sem --evidencia não entra. Suspeita não é DT: meça (repro, retorno colado, arquivo:linha) ou não abra. (rito §1)" >&2
-    exit 2
-  fi
-  if ! printf '%s' "$medido_em" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
-    echo "recusado: DT sem --medido-em AAAA-MM-DD não entra. A linha do rito diz o que foi medido, QUANDO e onde, e a idade da linha sai dessa data. (rito §1)" >&2
-    exit 2
-  fi
-  if [ "${#raios[@]}" -eq 0 ]; then
-    echo "recusado: DT sem --raio <repo@caminho> não entra: o raio literal, um ou mais, é onde o conserto mexe. (R11)" >&2
-    exit 2
-  fi
-  if [ -z "$esperado" ]; then
-    echo "recusado: DT sem --esperado não entra: o comportamento esperado, verificável, é o que fecha o conserto. (R11)" >&2
-    exit 2
-  fi
-  if [ -z "$stack" ]; then
-    echo "recusado: DT sem --stack não entra: a stack é posta por quem capta e não se deriva do raio. (R11)" >&2
-    exit 2
-  fi
-  [ -z "$cadeira" ] || echo "aviso: --cadeira está deprecado e foi ignorado: a cadeira que admite vem do sujeito da chamada (PF_CADEIRA)" >&2
-  local catalogo; catalogo=$(_dt_stacks) || exit $?
-  if ! printf '%s\n' "$catalogo" | grep -Fxq -- "$stack"; then
-    printf 'recusado: a stack `%s` não tem ficha de stack no fichário. Stacks do catálogo: %s. (R11)\n' \
-      "$stack" "$(printf '%s' "$catalogo" | paste -sd, - | sed 's/,/, /g')" >&2
-    exit 4
-  fi
-  local linha="${verbo:+$verbo — }$texto"
-  [ -z "$solucao" ] || linha="$linha · solução: $solucao"
-  local corpo r
-  corpo=$(jq -nc --arg texto "$linha" --arg esperado "$esperado" --arg stack "$stack" \
-            --arg medido_em "$medido_em" --arg onde "$evidencia" --arg tipo "$tipo" \
-            '{texto: $texto, raio: $ARGS.positional, esperado: $esperado, stack: $stack, medido_em: $medido_em, onde: $onde} + (if $tipo == "" then {} else {tipo: $tipo} end)' \
-            --args "${raios[@]}")
-  r=$(printf '%s' "$corpo" | envia POST /balde) || return 1
-  printf '%s' "$r" | jq -r "$JQ_ROT"'((if .tipo == "achado" then "achado" elif .tipo == "desvio" then "desvio" else "débito" end) + " \(.rotulo // ("dt-" + (.numero | fmt4))) admitido no balde: [\(.medido_em)] \(.texto) · stack \(.stack)")'
-}
-
-# `matar` É A SAÍDA DO RITO (§3, R12): três jeitos, nenhum silencioso, cada um com a âncora que
-# lhe cabe. A API confere a forma da âncora e que o card englobador existe; segunda saída é 409.
-#   resolvida  consertada; --commit <sha> do commit git ou --fornada <uuid7> da fornada da Olaria
-#   cancelada  o objeto não existe mais, ou existe e custa mais do que dói; --motivo com o
-#              retorno colado que prova, ou a decisão do dono (quem assina é ele)
-#   englobada  ganhou dor e virou card, ou foi absorvida por card maior; --card <id>
-# As quatro portas do rito antigo (`--porta card|obsoleto|decisao|englobado`, com `--ancora`)
-# seguem aceitas, com aviso, até o guia defeito sair da tabela «a porta antiga».
-dt_matar() {
-  local n="${1:-}"; shift || true
-  local como="" commit="" fornada="" motivo="" card="" porta="" ancora=""
-  local flag_atual=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --como|--commit|--fornada|--motivo|--card|--porta|--ancora)
-        flag_atual="$1"
-        if [ $# -lt 2 ]; then
-          ajuda_recusar_uso tarefas dt \
-            --codigo "valor-ausente" \
-            --onde "tarefas dt matar $flag_atual" \
-            --recebido="$flag_atual" \
-            --regra "verbo:tarefas §dt matar ($flag_atual exige valor)" \
-            --cura "Informe o valor após $flag_atual" \
-            --proximo "tarefas dt matar --help"
-        fi
-        case "$flag_atual" in
-          --como)    como="$2" ;;
-          --commit)  commit="$2" ;;
-          --fornada) fornada="$2" ;;
-          --motivo)  motivo="$2" ;;
-          --card)    card="$2" ;;
-          --porta)   porta="$2" ;;
-          --ancora)  ancora="$2" ;;
-        esac
-        shift 2 ;;
-      *)
-        ajuda_recusar_uso tarefas dt \
-          --codigo "flag-desconhecida" \
-          --onde "tarefas dt matar" \
-          --recebido="$1" \
-          --regra "verbo:tarefas §dt matar (opções aceitas: --como, --commit, --fornada, --motivo, --card)" \
-          --cura "Use apenas opções aceitas por tarefas dt matar: --como, --commit, --fornada, --motivo, --card" \
-          --proximo "tarefas dt matar --help" ;;
-    esac
-  done
-  if ! _dt_valida_ref "$n"; then
-      ajuda_recusar_uso tarefas dt \
-        --codigo "argumento-invalido" \
-        --onde "tarefas dt matar" \
-        --recebido="${n:-(ausente)}" \
-        --regra "verbo:tarefas §dt matar (o primeiro argumento precisa ser referência válida do débito técnico)" \
-        --cura "Informe referência válida do débito técnico antes das opções (ex.: 1712, 0412, dt-1712, dt-26.1712, 2026.1675.dt ou 4656)" \
-        --proximo "tarefas dt matar --help"
-  fi
-  if [ -n "$porta" ]; then
-    if [ -n "$como" ]; then
-      ajuda_recusar_uso tarefas dt \
-        --codigo "opcoes-conflitantes" \
-        --onde "tarefas dt matar" \
-        --recebido="--porta $porta --como $como" \
-        --regra "verbo:tarefas §dt matar (--porta é a forma deprecada e não vai junto com --como)" \
-        --cura "Remova --porta e use apenas --como resolvida|cancelada|englobada" \
-        --proximo "tarefas dt matar --help"
-    fi
-    case "$porta" in
-      card|englobado) como=englobada ;;
-      obsoleto)
-        if [[ "$ancora" =~ ^consertado:[[:space:]]*([0-9a-f]{7,40})([^0-9a-f]|$) ]]; then
-          como=resolvida; commit="${BASH_REMATCH[1]}"
-        else
-          como=cancelada; motivo="$ancora"
-        fi ;;
-      decisao) como=cancelada; motivo="$ancora" ;;
-      *)
-        ajuda_recusar_uso tarefas dt \
-          --codigo "valor-invalido" \
-          --onde "tarefas dt matar --porta" \
-          --recebido="$porta" \
-          --regra "verbo:tarefas §dt matar (--porta aceita card, obsoleto, decisao ou englobado; forma deprecada)" \
-          --cura "Use a forma vigente --como resolvida|cancelada|englobada" \
-          --proximo "tarefas dt matar --help" ;;
-    esac
-    echo "aviso: --porta está deprecado (guia defeito, Matar): use --como $como" >&2
-  fi
-  local ancora_api
-  local re_commit='^[0-9a-f]{7,40}$'
-  local re_fornada='^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-  case "$como" in
-    resolvida)
-      if [ -n "$commit" ] && [ -n "$fornada" ]; then
-        ajuda_recusar_uso tarefas dt \
-          --codigo "ancoras-conflitantes" \
-          --onde "tarefas dt matar" \
-          --recebido="--commit $commit --fornada $fornada" \
-          --regra "verbo:tarefas §dt matar (R12: resolvida aceita --commit <sha> ou --fornada <uuid7>, não ambos)" \
-          --cura "Informe apenas --commit <sha> ou --fornada <uuid7>, não ambos" \
-          --proximo "tarefas dt matar --help"
-      fi
-      if [ -n "$fornada" ]; then
-        if [[ "$fornada" =~ $re_fornada ]]; then
-          ancora_api="$fornada"
-        elif [[ "$fornada" =~ $re_commit ]]; then
-          ajuda_recusar_uso tarefas dt \
-            --codigo "fornada-invalida" \
-            --onde "tarefas dt matar --fornada" \
-            --recebido="$fornada" \
-            --regra "verbo:tarefas §dt matar (R12: --fornada exige UUIDv7 da fornada da Olaria; SHA de commit git vai em --commit)" \
-            --cura "O valor recebido é um SHA de commit git; passe-o em --commit <sha>" \
-            --proximo "tarefas dt matar $n --como resolvida --commit $fornada"
-        else
-          ajuda_recusar_uso tarefas dt \
-            --codigo "fornada-invalida" \
-            --onde "tarefas dt matar --fornada" \
-            --recebido="$fornada" \
-            --regra "verbo:tarefas §dt matar (R12: --fornada exige UUIDv7 da fornada da Olaria em minúsculas)" \
-            --cura "Informe um UUIDv7 válido de fornada da Olaria em --fornada <uuid7>" \
-            --proximo "tarefas dt matar --help"
-        fi
-      elif [ -n "$commit" ]; then
-        if [[ "$commit" =~ $re_commit ]]; then
-          ancora_api="$commit"
-        elif [[ "$commit" =~ $re_fornada ]]; then
-          ajuda_recusar_uso tarefas dt \
-            --codigo "commit-invalido" \
-            --onde "tarefas dt matar --commit" \
-            --recebido="$commit" \
-            --regra "verbo:tarefas §dt matar (R12: --commit exige SHA git de 7 a 40 hexadecimais; fornada da Olaria vai em --fornada)" \
-            --cura "O valor recebido é um UUIDv7 de fornada da Olaria; passe-o em --fornada <uuid7>" \
-            --proximo "tarefas dt matar $n --como resolvida --fornada $commit"
-        else
-          ajuda_recusar_uso tarefas dt \
-            --codigo "commit-invalido" \
-            --onde "tarefas dt matar --commit" \
-            --recebido="$commit" \
-            --regra "verbo:tarefas §dt matar (R12: --commit exige SHA git de 7 a 40 hexadecimais em minúsculas)" \
-            --cura "Informe um SHA de commit git válido (7 a 40 hexadecimais) em --commit <sha> ou uma fornada em --fornada <uuid7>" \
-            --proximo "tarefas dt matar --help"
-        fi
-      else
-        ajuda_recusar_uso tarefas dt \
-          --codigo "ancora-ausente" \
-          --onde "tarefas dt matar" \
-          --recebido="--como resolvida" \
-          --regra "verbo:tarefas §dt matar (R12: resolvida exige --commit <sha> ou --fornada <uuid7>)" \
-          --cura "Informe --commit <sha> (commit git) ou --fornada <uuid7> (fornada da Olaria)" \
-          --proximo "tarefas dt matar --help"
-      fi ;;
-    cancelada)
-      [ -n "$motivo" ] || ajuda_recusar_uso tarefas dt \
-        --codigo "ancora-ausente" \
-        --onde "tarefas dt matar" \
-        --recebido="--como cancelada" \
-        --regra "verbo:tarefas §dt matar (R12: cancelada exige --motivo com evidência ou decisão do dono)" \
-        --cura "Informe --motivo \"<txt>\" com o retorno colado ou a decisão do dono" \
-        --proximo "tarefas dt matar --help"
-      ancora_api="$motivo" ;;
-    englobada)
-      [ -n "$card" ] || ajuda_recusar_uso tarefas dt \
-        --codigo "ancora-ausente" \
-        --onde "tarefas dt matar" \
-        --recebido="--como englobada" \
-        --regra "verbo:tarefas §dt matar (R12: englobada exige --card <id>)" \
-        --cura "Informe --card <id> do card que absorveu o débito" \
-        --proximo "tarefas dt matar --help"
-      ancora_api=$(so_id "$card") ;;
-    '')
-      ajuda_recusar_uso tarefas dt \
-        --codigo "jeito-ausente" \
-        --onde "tarefas dt matar" \
-        --recebido="(ausente)" \
-        --regra "verbo:tarefas §dt matar (R12: --como é obrigatório: resolvida, cancelada ou englobada)" \
-        --cura "Informe --como resolvida|cancelada|englobada com a respectiva âncora" \
-        --proximo "tarefas dt matar --help" ;;
-    *)
-      ajuda_recusar_uso tarefas dt \
-        --codigo "jeito-invalido" \
-        --onde "tarefas dt matar --como" \
-        --recebido="$como" \
-        --regra "verbo:tarefas §dt matar (R12: os três jeitos de saída são resolvida, cancelada e englobada)" \
-        --cura "Use --como resolvida, --como cancelada ou --como englobada" \
-        --proximo "tarefas dt matar --help" ;;
-  esac
-  local r
-  r=$(jq -nc --arg jeito "$como" --arg ancora "$ancora_api" '{jeito: $jeito, ancora: $ancora}' \
-        | envia POST "/balde/$(_url_enc "$n")/saida") || return 1
-  local aviso; aviso=$(_aviso_troca_antigo "$r")
-  [ -n "$aviso" ] && printf '%s\n' "$aviso"
-  printf '%s' "$r" | jq -r "$JQ_ROT"'((if .tipo == "achado" then "achado" elif .tipo == "desvio" then "desvio" else "débito" end) + " \(.rotulo // ("dt-" + (.numero | fmt4))) saiu do balde: \(.saida_jeito) em \(.saida_em[0:10]): \(.saida_ancora)")'
-}
-
-dt_restack() {
-  local n="${1:-}" stack="" motivo=""
-  _dt_valida_ref "$n" || { echo "uso: tarefas dt restack <ref> --stack <s> [--motivo \"<txt>\"] (ex.: 1712, dt-1712, 2026.1675.dt)" >&2; exit 2; }
-  shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --stack)  stack="${2:?--stack pede o nome da stack}"; shift 2 ;;
-      --motivo) motivo="${2:?--motivo pede texto}"; shift 2 ;;
-      *) echo "tarefas dt restack: opção desconhecida: $1" >&2; exit 2 ;;
-    esac
-  done
-  [ -n "$stack" ] || { echo "uso: tarefas dt restack <n> --stack <s> [--motivo \"<txt>\"]" >&2; exit 2; }
-  local stacks
-  stacks=$(_dt_stacks) || return $?
-  if ! printf '%s\n' "$stacks" | grep -Fxq "$stack"; then
-    local lista; lista=$(printf '%s\n' "$stacks" | paste -sd, -)
-    echo "recusado: stack '$stack' sem ficha de stack (válidas: $lista). (R11)" >&2
-    exit 4
-  fi
-  local r
-  r=$(jq -nc --arg stack "$stack" '{stack: $stack}' | envia PATCH "/balde/$(_url_enc "$n")") || return 1
-  local aviso; aviso=$(_aviso_troca_antigo "$r")
-  [ -n "$aviso" ] && printf '%s\n' "$aviso"
-  if [ -n "$motivo" ]; then
-    printf '%s' "$r" | jq -r --arg m "$motivo" "$JQ_ROT"'"débito \(.rotulo // ("dt-" + (.numero | fmt4))) movido para a stack \(.stack): \($m)"'
-  else
-    printf '%s' "$r" | jq -r "$JQ_ROT"'"débito \(.rotulo // ("dt-" + (.numero | fmt4))) movido para a stack \(.stack)"'
-  fi
-}
-
-dt_raio() {
-  local n="${1:-}" substituir=0
-  local raios=()
-  _dt_valida_ref "$n" || { echo "uso: tarefas dt raio <ref> --raio <repo@caminho> [--raio ...] [--substituir] (ex.: 1712, dt-1712, 2026.1675.dt)" >&2; exit 2; }
-  shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --raio)       raios+=("${2:?--raio pede repo@caminho}"); shift 2 ;;
-      --substituir) substituir=1; shift ;;
-      *) echo "tarefas dt raio: opção desconhecida: $1" >&2; exit 2 ;;
-    esac
-  done
-  [ "${#raios[@]}" -gt 0 ] || { echo "uso: tarefas dt raio <n> --raio <repo@caminho> [--raio ...] [--substituir]" >&2; exit 2; }
-  local atual_json='[]'
-  if [ "$substituir" -eq 0 ]; then
-    local j
-    j=$(busca GET "/balde/$(_url_enc "$n")") || return 1
-    atual_json=$(printf '%s' "$j" | jq -c '.raio // []')
-  fi
-  local corpo r
-  corpo=$(jq -nc --argjson atual "$atual_json" '{raio: ($atual + $ARGS.positional | unique)}' --args "${raios[@]}")
-  r=$(printf '%s' "$corpo" | envia PATCH "/balde/$(_url_enc "$n")") || return 1
-  local aviso; aviso=$(_aviso_troca_antigo "$r")
-  [ -n "$aviso" ] && printf '%s\n' "$aviso"
-  printf '%s' "$r" | jq -r "$JQ_ROT"'"débito \(.rotulo // ("dt-" + (.numero | fmt4))) raio atualizado: " + ((.raio // []) | join(", "))'
-}
-
-_dt_uso() {
-  local codigo="${1:-2}" fd=2
-  [ "$codigo" = 0 ] && fd=1
-  cat >&$fd <<'FIM'
-uso:
-  tarefas dt listar [--stack <s>] [--desde <n>] [--curto]
-                                          linhas abertas do balde, as mais antigas primeiro, com a
-                                          idade em dias e a stack; --desde <n> lê só da linha n em
-                                          diante, --curto tira raio, esperado e onde
-  tarefas dt admitir "<o que falha>" --medido-em <AAAA-MM-DD> --evidencia <onde se mediu>
-                --raio <repo@caminho> [--raio ...] --esperado "<comportamento esperado>"
-                --stack <stack> [--verbo <v>] [--solucao "<txt>"]
-                                          acrescenta a linha numerada; SEM evidência, data, raio,
-                                          esperado ou stack, RECUSA (sai 2), e stack fora do
-                                          catálogo do acervo sai 4 com a lista — teste de admissão
-                                          (rito §1, R11)
-  tarefas dt matar <n> --como resolvida --commit <sha> | --fornada <uuid7>
-                       --como cancelada --motivo "<txt>"
-                       --como englobada --card <id>
-                                          tira a linha por um dos três jeitos (rito §3, R12) e a
-                                          registra com a âncora e a data; cada jeito pede a sua
-                                          âncora. `--porta` segue aceito, com aviso (deprecado)
-  tarefas dt restack <n> --stack <s> [--motivo "<txt>"]
-                                          troca a stack da linha mantendo número e idade
-  tarefas dt vencidos                     pauta da revisão: linhas acima de 30 dias (rito §2)
-  tarefas dt indicadores [--dias <n>]     por stack, os abertos e a idade do mais velho; na semana
-                                          (7 dias, ou os de --dias), as entradas e as saídas por jeito
-
-  tarefas dt raio <n> --raio <repo@caminho> [--raio ...] [--substituir]
-                                          emenda o raio da linha (por padrão acrescenta; --substituir troca)
-
-O balde é dado do rastreador (tabela `balde`), uma linha por entrega pequena (débito técnico,
-achado ou desvio). Card próprio só pelo jeito englobada.
-FIM
-  exit "$codigo"
-}
-
-_dt_recusa() {
-  local codigo="$1" onde="$2" recebido="$3" regra="$4" cura="$5" proximo="${6:-tarefas dt --help}"
-  jq -cn \
-    --arg codigo "$codigo" \
-    --arg onde "$onde" \
-    --arg recebido "$recebido" \
-    --arg regra "$regra" \
-    --arg cura "$cura" \
-    --arg proximo "$proximo" \
-    '{codigo: $codigo, onde: $onde, recebido: $recebido, regra: $regra, cura: $cura, proximo: $proximo}' >&2
-  exit 2
-}
-
-dt() {
-  local sub="${1:-}"; shift || true
-  case "$sub" in
-    --ajuda|--help|-h) _dt_uso 0 ;;
-    listar)      _dt_tem_ajuda "$@" && { echo "uso: tarefas dt listar [--stack <s>] [--desde <n>] [--curto] [--linha <n>]"; return 0; }; dt_listar "$@" ;;
-    ler)         _dt_tem_ajuda "$@" && { echo "uso: tarefas dt ler <ref> [--json]"; return 0; }; dt_ler "$@" ;;
-    admitir)     dt_admitir "$@" ;;
-    restack)     _dt_tem_ajuda "$@" && { echo "uso: tarefas dt restack <n> --stack <s> [--motivo \"<txt>\"]"; return 0; }; dt_restack "$@" ;;
-    raio)        _dt_tem_ajuda "$@" && { echo "uso: tarefas dt raio <n> --raio <repo@caminho> [--raio ...] [--substituir]"; return 0; }; dt_raio "$@" ;;
-    matar)       _dt_tem_ajuda "$@" && { echo "uso: tarefas dt matar <n> --como resolvida --commit <sha> | --fornada <uuid7> | --como cancelada --motivo \"<txt>\" | --como englobada --card <id>"; return 0; }; dt_matar "$@" ;;
-    vencidos)    _dt_tem_ajuda "$@" && { echo "uso: tarefas dt vencidos"; return 0; }; dt_vencidos "$@" ;;
-    indicadores) _dt_tem_ajuda "$@" && { echo "uso: tarefas dt indicadores [--dias <n>]"; return 0; }; dt_indicadores "$@" ;;
-    '')          _dt_recusa "subcomando-ausente" "subcomando" "" "subcomando-valido-de-tarefas-dt" "informe um subcomando válido de tarefas dt: listar, ler, admitir, matar, restack, vencidos, indicadores ou raio" "tarefas dt --help" ;;
-    *)           _dt_recusa "subcomando-desconhecido" "subcomando" "$sub" "subcomando-valido-de-tarefas-dt" "subcomando '${sub}' não existe em tarefas dt; válidos: listar, ler, admitir, matar, restack, vencidos, indicadores, raio" "tarefas dt --help" ;;
-  esac
 }
 
 # --- ordem, vínculo e carteira ----------------------------------------------------------
@@ -5287,6 +4704,15 @@ verificar() {
 # shellcheck source=../lib/ajuda/servir.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/ajuda/servir.sh"
 
+case "${1:-}" in
+  dt|achado|desvio) _recusar_balde_retirado "$@" ;;
+  --help|--ajuda|-h|ajuda|help)
+    case "${2:-}" in
+      dt|achado|desvio) _recusar_balde_retirado "${@:2}" ;;
+    esac
+    ;;
+esac
+
 ajuda_atender_se_pedida tarefas "$@"
 
 cmd="${1:-}"; shift || ajuda_atender_se_pedida tarefas --help
@@ -5345,9 +4771,7 @@ case "$cmd" in
   espera-dono) espera_dono "$@" ;;
   modelo)      modelo "${1:-}" "${2:-}" ;;
   estados)     estados "$@" ;;
-  dt)          dt "$@" ;;
-  achado)      TAREFAS_BALDE_TIPO=achado dt "$@" ;;
-  desvio)      TAREFAS_BALDE_TIPO=desvio dt "$@" ;;
+  dt|achado|desvio) _recusar_balde_retirado "$cmd" "$@" ;;
   projetos)    echo "não há projeto neste modelo: o recorte é por eixo (cadeira, estado, nível)." >&2; exit 2 ;;
   # fora da porta e fora do contrato do verbo: mantido só para chamada interna em _release_lib.sh
   api)         busca "${1:?método}" "$(_apipath "${2:?caminho}")" ;;
