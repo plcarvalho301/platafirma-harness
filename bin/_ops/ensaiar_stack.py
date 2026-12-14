@@ -441,18 +441,18 @@ def _rodar_self_check_integracao(arvore: Path, env: Mapping[str, str]) -> Result
             "-e",
             "RASTREADOR_IRRESTRITOS=*",
             "-e",
-            "PF_SUJEITOS=/app/politica-acesso/sujeitos.yaml",
+            "PF_SUJEITOS=/opt/politica-acesso/sujeitos.yaml",
             "-e",
-            "PF_CAPACIDADES_ARQUIVO=/app/projecoes/current/capacidades.json",
+            "PF_CAPACIDADES_ARQUIVO=/opt/projecoes/current/capacidades.json",
             "-e",
             "PYTHONDONTWRITEBYTECODE=1",
             "-v",
             f"{arvore / 'api'}:/app:ro",
         ]
         if politica_dir.is_dir():
-            app_cmd.extend(["-v", f"{politica_dir}:/app/politica-acesso:ro"])
+            app_cmd.extend(["-v", f"{politica_dir}:/opt/politica-acesso:ro"])
         if projecoes_dir.is_dir():
-            app_cmd.extend(["-v", f"{projecoes_dir}:/app/projecoes:ro"])
+            app_cmd.extend(["-v", f"{projecoes_dir}:/opt/projecoes:ro"])
         app_cmd.extend([_IMAGEM_API_RASTREADOR, "python", "app.py", "--self-check"])
 
         try:
