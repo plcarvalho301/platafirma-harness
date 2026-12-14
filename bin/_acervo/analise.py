@@ -203,23 +203,65 @@ def _traduzir_apagar(args: Sequence[str]) -> list[str]:
     return ["descartar", obj_id, *args[1:]]
 
 
-def _traduzir_consultar(args: Sequence[str], *, stdin_tty: bool) -> list[str]:
+def _extrair_posicional_sql(args: Sequence[str]) -> tuple[str | None, list[str]]:
+    sql_pos: str | None = None
+    outros: list[str] = []
+    idx = 0
+    while idx < len(args):
+        tok = args[idx]
+        if tok in {"--sql", "--limite"}:
+            outros.append(tok)
+            if idx + 1 < len(args):
+                outros.append(args[idx + 1])
+                idx += 2
+                continue
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            outros.append(tok)
+            idx += 1
+            continue
+        if sql_pos is None:
+            sql_pos = tok
+            idx += 1
+            continue
+        outros.append(tok)
+        idx += 1
+    return sql_pos, outros
+
+
+def _traduzir_consultar(
+    args: Sequence[str],
+    *,
+    stdin_tty: bool,
+    stdin_texto: str = "",
+) -> list[str]:
     banco = _primeiro_posicional(args)
     if not banco or args[0].startswith("-"):
         raise _recusar_forma(
             "consultar",
             " ".join(args),
-            'informe o banco e a consulta SQL em acervo consultar <banco> --sql "SELECT ..."',
-            'acervo consultar <banco> --sql "SELECT 1"',
+            'Informe o banco e a consulta SQL em acervo consultar <banco> --sql "SELECT ..." (ou passe o SQL após o nome do banco).',
+            "acervo listar banco",
         )
-    if not _tem_flag_com_valor(args[1:], "--sql") and stdin_tty:
-        raise _recusar_forma(
-            "consultar",
-            " ".join(args),
-            'informe --sql "SELECT ..." ou envie o SQL na entrada padrão',
-            f'acervo consultar {banco} --sql "SELECT 1"',
-        )
-    return ["consultar", *args]
+    resto = args[1:]
+    if _tem_flag_com_valor(resto, "--sql"):
+        return ["consultar", *args]
+    sql_pos, outros = _extrair_posicional_sql(resto)
+    if sql_pos is not None and sql_pos.strip():
+        return ["consultar", banco, "--sql", sql_pos, *outros]
+    if not stdin_tty and stdin_texto.strip():
+        return ["consultar", banco, "--sql", stdin_texto, *outros]
+    raise _recusar_forma(
+        "consultar",
+        " ".join(args),
+        (
+            f"Falta a consulta SQL em acervo consultar {banco}. "
+            f'Passe a consulta após o nome do banco ou com --sql: acervo consultar {banco} --sql "SELECT ...". '
+            f"Para inspecionar tabelas do banco, use acervo ler banco {banco}."
+        ),
+        f"acervo ler banco {banco}",
+    )
 
 
 def _traduzir_entregar(args: Sequence[str]) -> list[str]:
@@ -280,7 +322,17 @@ def executar(
     try:
         if modo == "consultar":
             ato_nome = "consultar"
-            cmd_args = _traduzir_consultar(resto, stdin_tty=sys.stdin.isatty())
+            stdin_tty = sys.stdin.isatty()
+            stdin_texto = ""
+            if (
+                not stdin_tty
+                and resto
+                and not resto[0].startswith("-")
+                and not _tem_flag_com_valor(resto[1:], "--sql")
+                and _extrair_posicional_sql(resto[1:])[0] is None
+            ):
+                stdin_texto = sys.stdin.read()
+            cmd_args = _traduzir_consultar(resto, stdin_tty=stdin_tty, stdin_texto=stdin_texto)
         elif modo in _ROTEADORES:
             ato_nome, tradutor = _ROTEADORES[modo]
             cmd_args = tradutor(resto)

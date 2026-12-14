@@ -451,10 +451,19 @@ def main(argv: list[str] | None = None) -> int:
             from .consulta import TETO_LINHAS_PADRAO, consultar as consultar_sql
 
             exigir(a.alvo, "banco-ausente")
-            sql_texto = a.sql
+            sql_texto = a.sql or a.destino
             if sql_texto is None and not sys.stdin.isatty():
                 sql_texto = sys.stdin.read()
-            exigir(bool(sql_texto and sql_texto.strip()), "sql-ausente")
+            exigir(
+                bool(sql_texto and sql_texto.strip()),
+                "sql-ausente",
+                2,
+                (
+                    f"Falta a consulta SQL em acervo consultar {a.alvo}. "
+                    f'Passe a consulta após o nome do banco ou com --sql: acervo consultar {a.alvo} --sql "SELECT ...". '
+                    f"Para inspecionar tabelas do banco, use acervo ler banco {a.alvo}."
+                ),
+            )
             motor.autorizar(motor.sujeito, "consultar", "analise:bancos/" + a.alvo)
             rc, bloco = consultar_sql(
                 a.alvo,

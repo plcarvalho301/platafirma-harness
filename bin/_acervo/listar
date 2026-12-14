@@ -1223,7 +1223,7 @@ def main(argv):
         elif a == "--resumo" and alvo == "obra":
             quero_resumo = True
             i += 1
-        elif a == "--sobre" and alvo == "obra" and i + 1 < len(resto):
+        elif a in ("--sobre", "--termo") and alvo == "obra" and i + 1 < len(resto):
             termo = resto[i + 1]
             i += 2
         elif a == "--eixo" and alvo == "obra" and i + 1 < len(resto):
@@ -1260,6 +1260,13 @@ def main(argv):
             prefixo_conceito = a
             i += 1
         else:
+            if a.startswith("-"):
+                lib_dir = os.path.join(RAIZ_HARNESS, "lib")
+                if lib_dir not in sys.path:
+                    sys.path.insert(0, lib_dir)
+                from ajuda.servir import recusar_flag
+                sub_alvo = {"obra": "biblioteca", "topologia": "casa", "conceitos": "biblioteca"}.get(alvo)
+                sys.exit(recusar_flag("acervo", "listar", a, subcomando=sub_alvo))
             morre("acervo listar: opcao desconhecida %r\n\n%s" % (a, USO))
 
     if quero_bancada and (situacao or termo is not None or eixo is not None):

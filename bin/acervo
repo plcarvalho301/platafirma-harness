@@ -372,15 +372,42 @@ conforme() {
     echo "  $SPEC" >&2
     exit 2
   fi
+  if [ -z "$particao" ]; then
+    _recusar_json 2 "forma-invalida" "acervo $ato" "(ausente)" \
+      "verbo:acervo#$ato" \
+      "Falta a partição em acervo $ato. Partições aceitas: biblioteca, casa, tesauro, banco, analise (ex.: acervo $ato biblioteca obra, acervo $ato banco, acervo $ato analise)." \
+      "acervo $ato --help"
+  fi
+  if [[ "$particao" == -* ]]; then
+    ajuda_recusar_flag acervo "$ato" "$particao"
+  fi
   case "$particao" in
     biblioteca|casa|registro) ;;
-    *) echo "acervo $ato: particao '$particao' desconhecida (biblioteca, casa, registro)." >&2
-       echo "  $SPEC" >&2; exit 2 ;;
+    *)
+      _recusar_json 2 "forma-invalida" "acervo $ato" "$particao" \
+        "verbo:acervo#$ato" \
+        "Partição '$particao' desconhecida em acervo $ato. Partições aceitas: biblioteca, casa, tesauro, banco, analise." \
+        "acervo $ato --help" ;;
   esac
   if [ $# -lt 2 ]; then
     # `listar casa` sem classe delega ao leitor único (`busca listar shape`)
     [ "$ato:$particao" = "listar:casa" ] && _exec_busca listar shape
-    echo "acervo $ato $particao: falta a entidade." >&2; echo "  $SPEC" >&2; exit 2
+    local _ents="obra, conceito, indicacao"
+    case "$ato:$particao" in
+      listar:biblioteca) _ents="obra, conceito, indicacao, relacao, derivacao, metodos, bancada" ;;
+      ler:biblioteca)    _ents="obra, ficha, impressao, arquivo, conceito, indicacao, secao, citacao, posicao, lote" ;;
+      escrever:biblioteca) _ents="obra" ;;
+      ler:casa)          _ents="pagina, stack, cargo, secao, citacao ou <classe>" ;;
+      escrever:casa)     _ents="pagina, arquivo" ;;
+      *:registro)        _ents="<entidade>" ;;
+    esac
+    _recusar_json 2 "argumento-ausente" "acervo $ato $particao" "$particao" \
+      "verbo:acervo#$ato" \
+      "Falta a entidade em acervo $ato $particao. Entidades aceitas em $particao: $_ents." \
+      "acervo $ato $particao --help"
+  fi
+  if [[ "$entidade" == -* ]]; then
+    ajuda_recusar_flag acervo "$ato $particao" "$entidade"
   fi
   shift 2
   case "$ato:$particao:$entidade" in
@@ -861,6 +888,23 @@ case "$ATO" in
         esac
         avisa "acervo listar <entidade>" "acervo listar <particao> <entidade>"
         exec "$ATOS/listar" "$@" ;;
+      base|bases|resultado|resultados|execucao|execucoes)
+        _plural_analise="bases"
+        case "${1:-}" in
+          base|bases) _plural_analise="bases" ;;
+          resultado|resultados) _plural_analise="resultados" ;;
+          execucao|execucoes) _plural_analise="execucoes" ;;
+        esac
+        _recusar_json 2 "forma-invalida" "acervo listar" "$*" \
+          "verbo:acervo §Produção analítica" \
+          "Objetos analíticos ficam sob o subcomando analise: use acervo listar analise ${_plural_analise} (tipos válidos: bases, resultados ou execucoes)." \
+          "acervo listar analise ${_plural_analise}" ;;
+      receita|receitas)
+        _recusar_json 2 "forma-invalida" "acervo listar" "$*" \
+          "verbo:acervo §Produção analítica" \
+          "acervo listar analise não lista receitas (aceita apenas bases, resultados ou execucoes). Para listar receitas de ambiente da casa, use busca listar receita." \
+          "busca listar receita" ;;
+      "") conforme "$ATO" "$@" ;;
       biblioteca|obra|casa|registro) conforme "$ATO" "$@" ;;
       *)
         avisa "acervo listar <entidade>" "acervo listar <particao> <entidade>"

@@ -90,7 +90,7 @@ def _causa_consulta(slug: str, err: str) -> Falha:
             (ln.strip() for ln in err.splitlines() if "error:" in ln.lower()),
             "corrija o SQL e tente novamente",
         )
-        return Falha(2, "sql-invalido:" + slug, primeira[:240])
+        return Falha(1, "sql-invalido:" + slug, primeira[:240])
     return Falha(5, "consulta-incompleta:" + slug)
 
 
