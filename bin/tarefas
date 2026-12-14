@@ -422,7 +422,12 @@ except Exception as exc:
     sys.exit(3)
 
 bloqueantes = [
-    {"id": a.id or "", "linha": a.linha, "mensagem": a.mensagem, "cura": a.cura}
+    {
+        "id": a.id or "",
+        "linha": a.linha,
+        "mensagem": getattr(a, "o_que_fere", None) or getattr(a, "mensagem", ""),
+        "cura": a.cura,
+    }
     for a in apontamentos
     if getattr(a, "severidade", "bloqueante") == "bloqueante"
 ]
@@ -507,11 +512,11 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
     linhas_ap=$(printf '%s' "$ver_out" | jq -r '
       [(.apontamentos // .itens[0].apontamentos // [])[] | select((.severidade // "bloqueante") == "bloqueante")] as $b
       | (if ($b | length) > 0 then $b else (.apontamentos // .itens[0].apontamentos // []) end)[]
-      | "  - [\(.id // "forma")] \(.mensagem // .detalhe // "fora do padrão")\(if (.cura // "") != "" then " (" + .cura + ")" else "" end)"' 2>/dev/null || true)
+      | "  - [\(.item // .id // "forma")] \(.exigencia // .o_que_fere // .mensagem // .detalhe // "fora do padrão")\(if (.cura // "") != "" then " (" + .cura + ")" else "" end)"' 2>/dev/null || true)
     resumo=$(printf '%s' "$ver_out" | jq -r '
       [(.apontamentos // .itens[0].apontamentos // [])[] | select((.severidade // "bloqueante") == "bloqueante")] as $b
       | (if ($b | length) > 0 then $b else (.apontamentos // .itens[0].apontamentos // []) end)
-      | map("\(.id // "forma"): \(.mensagem // .detalhe // "fora do padrão")") | join("; ")' 2>/dev/null || printf 'veredito nao em gabarito:forma-de-card')
+      | map("\(.item // .id // "forma"): \(.exigencia // .o_que_fere // .mensagem // .detalhe // "fora do padrão")") | join("; ")' 2>/dev/null || printf 'veredito nao em gabarito:forma-de-card')
     fatos=$(printf '%s' "$ver_out" | jq -c --arg card "$ref_cmd" --arg dest "$destino" '
       {card: $card, destino: $dest, apontamentos: (.apontamentos // .itens[0].apontamentos // [])}' 2>/dev/null || printf '{}')
     printf 'regra de antes barrou mover card:%s para %s (gabarito:forma-de-card):\n%s\n' "$ref_cmd" "$destino" "${linhas_ap:-  - $resumo}" >&2
@@ -1106,6 +1111,7 @@ monta_query() { # monta_query "$@" -> ecoa a query string
     esac
   done
   # Envia campos= na query HTTP quando todos os campos pertencem às colunas aceitas pela API
+  # (exceto id/pai, que precisam de chave/numero para normalização à chave pública)
   # e não há ordenação por data (--ultimos), garantindo `estado` para o portão do funil.
   if [ -n "$campos_req" ] && [ "$tem_ultimos" -eq 0 ]; then
     local todos_api=1 tem_est=0 _c
@@ -1113,7 +1119,7 @@ monta_query() { # monta_query "$@" -> ecoa a query string
     for _c in $campos_req; do
       case "$_c" in
         estado) tem_est=1 ;;
-        id|titulo|cadeira|nivel|pai|pessoa|frente) ;;
+        titulo|cadeira|nivel|pessoa|frente) ;;
         *) todos_api=0; break ;;
       esac
     done
@@ -4318,19 +4324,32 @@ carteira() { # carteira [--desde AAAA-MM-DD] [--json]
   else
     balde_raw='{"linhas":[]}'
   fi
+  local tmp_cart
+  tmp_cart=$(mktemp -d)
+  printf '%s' "$lista_stories" >"$tmp_cart/st.json"
+  printf '%s' "$lista_pe" >"$tmp_cart/pe.json"
+  printf '%s' "$lista_inc" >"$tmp_cart/inc.json"
+  printf '%s' "$registro" >"$tmp_cart/reg.json"
+  printf '%s' "$balde_raw" >"$tmp_cart/balde.json"
+  local rc_jq=0
   resumo_json=$(jq -n \
     --arg desde "$desde" \
     --arg hoje "$hoje" \
-    --argjson stories "$lista_stories" \
-    --argjson pe "$lista_pe" \
-    --argjson inc "$lista_inc" \
-    --argjson reg "$registro" \
-    --argjson balde "$balde_raw" \
+    --slurpfile stories_a "$tmp_cart/st.json" \
+    --slurpfile pe_a "$tmp_cart/pe.json" \
+    --slurpfile inc_a "$tmp_cart/inc.json" \
+    --slurpfile reg_a "$tmp_cart/reg.json" \
+    --slurpfile balde_a "$tmp_cart/balde.json" \
     --argjson balde_ok "$balde_ok" "$JQ_ROT"'
     def idade: ((($hoje | strptime("%Y-%m-%d") | mktime)
                  - ((.ultimo_movimento // $hoje)[0:10] | strptime("%Y-%m-%d") | mktime)) / 86400 | floor);
     def parada_pub: {chave: (.chave // rotn), rotulo: rot, idade_dias: idade, titulo: .titulo};
-    (($reg.estados // []) | map({key: .estado, value: .ordem}) | from_entries) as $ordem
+    ($stories_a[0] // {}) as $stories
+    | ($pe_a[0] // {}) as $pe
+    | ($inc_a[0] // {}) as $inc
+    | ($reg_a[0] // {}) as $reg
+    | ($balde_a[0] // {}) as $balde
+    | (($reg.estados // []) | map({key: .estado, value: .ordem}) | from_entries) as $ordem
     | ($ordem.priorizada // 0) as $aposta
     | [($stories.itens // [])[] | select(.estado == "entregue" and ((.origem // "") != "prova") and ((.ultimo_movimento // "")[0:10] >= $desde))] as $st_ent
     | [($pe.itens // [])[] | select(.estado == "entregue" and ((.origem // "") != "prova") and ((.ultimo_movimento // "")[0:10] >= $desde))] as $pe_ent
@@ -4383,7 +4402,9 @@ carteira() { # carteira [--desde AAAA-MM-DD] [--json]
           sem_pai: $livres,
           sob_pai_nao_apostado: $espera
         }
-      }') || return $?
+      }') || rc_jq=$?
+  rm -rf "$tmp_cart"
+  [ "$rc_jq" -eq 0 ] || return "$rc_jq"
   if [ "$como_json" -eq 1 ]; then
     printf '%s\n' "$resumo_json"
     return 0
