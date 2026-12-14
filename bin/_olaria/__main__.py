@@ -49,6 +49,7 @@ _TAM_UUID = 36
 _HIFENS_UUID = 4
 _MIN_PAR_ASPAS = 2
 _POS_DUPLA = 2
+_POS_TRIPLA = 3
 _PASSO_COM = 3
 _SAIDA_USO = 2
 # A morada git do verbo casa é a área da casa (o clone da main no host). O escritor
@@ -385,6 +386,11 @@ def _adaptar_argv_ensaiar(
         return ["ensaiar", *flags]
     if pos[0] in _FORMAS_ENSAIAR:
         forma_alvo, sub_pos = pos[0], pos[1:]
+    elif (
+        (len(pos) == _POS_TRIPLA and _parece_uuid(pos[2]))
+        or (len(pos) == _POS_DUPLA and ":" in pos[0] and _parece_uuid(pos[1]))
+    ):
+        forma_alvo, sub_pos = "trocar", pos
     elif tem_entrada:
         forma_alvo, sub_pos = "criar", pos
     else:
@@ -450,11 +456,111 @@ def _preparar_entrada_nomes(resto: list[str]) -> tuple[list[str], bytes | None]:
     return ["nomes", *resto], None
 
 
+def _separar_argv_gravar(resto: list[str]) -> tuple[list[str], list[str], str | None, bool]:
+    pos: list[str] = []
+    flags: list[str] = []
+    versao_flag: str | None = None
+    versao_sem_valor = False
+    i = 0
+    n = len(resto)
+    while i < n:
+        tok = resto[i]
+        if tok == "--versao":
+            if i + 1 >= n or resto[i + 1].startswith("-") or not resto[i + 1].strip():
+                versao_sem_valor = True
+                i += 1
+            else:
+                versao_flag = resto[i + 1].strip()
+                i += 2
+        elif tok.startswith("--versao="):
+            val = tok.split("=", 1)[1].strip()
+            if not val:
+                versao_sem_valor = True
+            else:
+                versao_flag = val
+            i += 1
+        elif tok in _FLAGS_COM_VALOR:
+            flags.append(tok)
+            if i + 1 < n:
+                flags.append(resto[i + 1])
+                i += 2
+            else:
+                i += 1
+        elif tok.startswith("-") and tok != "-":
+            flags.append(tok)
+            i += 1
+        else:
+            pos.append(tok)
+            i += 1
+    return pos, flags, versao_flag, versao_sem_valor
+
+
+def _preparar_argv_gravar(resto: list[str]) -> list[str]:
+    _garantir_lib_no_path()
+    from cliente_io.escritor_tipos import ErroEscrita, RecusaEscrita
+
+    pos, flags, versao_flag, versao_sem_valor = _separar_argv_gravar(resto)
+    if len(pos) == 1 and ":" in pos[0]:
+        pos = [pos[0].split(":", 1)[0], pos[0]]
+    elif len(pos) == _POS_DUPLA and ":" in pos[0]:
+        pos = [pos[0].split(":", 1)[0], pos[0], pos[1]]
+
+    chave_ref = ""
+    if len(pos) >= _POS_DUPLA:
+        chave_ref = pos[1] if ":" in pos[1] else f"{pos[0]}:{pos[1]}"
+    elif len(pos) == 1 and ":" in pos[0]:
+        chave_ref = pos[0]
+    proximo_chave = f"busca ler {chave_ref}" if chave_ref else "casa gravar --help"
+
+    if versao_sem_valor:
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=_SAIDA_USO,
+                codigo="argumento-ausente",
+                onde="casa gravar",
+                recebido="--versao",
+                regra="verbo:casa#o-que-trava",
+                cura=(
+                    "Falta o hash git após --versao em casa gravar. "
+                    "Passe --versao <sha> ou o hash logo após a chave: "
+                    "casa gravar <chave> <sha> (ou casa gravar <classe> <chave> <sha>), "
+                    "usando o hash git hexadecimal da primeira linha de busca ler."
+                ),
+                proximo=proximo_chave,
+                validar_catalogo=False,
+            )
+        )
+
+    if versao_flag is not None and len(pos) == _POS_DUPLA:
+        pos.append(versao_flag)
+
+    versao_cand = versao_flag or (pos[2] if len(pos) >= _POS_TRIPLA else None)
+    if versao_cand and _parece_uuid(versao_cand):
+        chave_txt = chave_ref or "<chave>"
+        raise RecusaEscrita(
+            ErroEscrita(
+                saida=_SAIDA_USO,
+                codigo="versao-invalida",
+                onde="casa gravar",
+                recebido=versao_cand,
+                regra="verbo:casa#o-que-trava",
+                cura=(
+                    "casa gravar recebeu UUIDv7 de ficha (usado em casa trocar), "
+                    f"mas espera o hash git hexadecimal da primeira linha de busca ler {chave_txt} «versão <sha>». "
+                    f"Use casa gravar {chave_txt} <sha> (ou --versao <sha>) com o texto em stdin."
+                ),
+                proximo=proximo_chave,
+                validar_catalogo=False,
+            )
+        )
+    return ["gravar", *pos, *flags]
+
+
 def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], bytes | None]:
     if ato in _ATOS_SEM_ENTRADA:
         return [ato, *resto], None
     if ato == "gravar":
-        return ["gravar", *resto], _ler_stdin_limitado_bruto(forcar=False)
+        return _preparar_argv_gravar(resto), _ler_stdin_limitado_bruto(forcar=False)
     if ato == "nomes":
         return _preparar_entrada_nomes(resto)
     pos, flags, caminho_yaml = _separar_flags_e_pos(resto, capturar_yaml=True)
@@ -493,6 +599,8 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
     desligar_core_dump()
     try:
         argv_escritor, stdin_bytes = _preparar_entrada_escritor(ato, resto)
+    except RecusaEscrita as exc:
+        return Saida(exc.saida, "", exc.como_linha_json() + "\n")
     except OSError as exc:
         rec = RecusaEscrita(
             ErroEscrita(
