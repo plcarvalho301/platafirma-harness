@@ -6,10 +6,11 @@ capacidades:
 forma_de_entrega: servico-na-porta
 leitura_do_que_entra: recusa-o-desconhecido
 registro_atendente: platafirma-harness@registro/verbos/expediente.yaml
-resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e escreve na lousa da cadeira da sessão (anotar e riscar).
+resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar).
 forma:
   - "expediente abrir --cadeira <slug> [--chapeu <slug>] --pergunta \"<texto>\""
   - "expediente ler --sessao-id <uuid> [<chave>]"
+  - "expediente ler lousa --cadeira <slug> [--situacao <em_curso|guardado>] [--json]"
   - "expediente anotar <chave> <moldura|corpo|afirmação|sangria> --sessao-id <uuid>"
   - "expediente riscar <chave> --sessao-id <uuid>"
   - "expediente descansar --sessao-id <uuid>"
@@ -36,12 +37,13 @@ contrapartida:
       formato: uuid
       significado: Identificador da sessão da cadeira acompanhado do roteiro e da pauta.
       pode_faltar: false
-  muda: "Abre ou encerra a sessão de trabalho da cadeira no registro de sessões; anotar e riscar gravam ou removem item na lousa da cadeira da sessão; ler não altera estado."
+  muda: "Abre ou encerra a sessão de trabalho da cadeira no registro de sessões; anotar e riscar gravam ou removem item na lousa; ler não altera estado."
   repeticao: repete-sem-efeito-novo
 recusas:
   - sessao-ja-aberta
   - sem-sessao
   - cadeira-desconhecida
+  - cadeira-ausente
   - item-inexistente
 atos:
   - escrever
@@ -83,10 +85,11 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     modo: leitura
-    exige_sessao: true
-    resumo: Remonta o roteiro e a pauta de uma sessão já aberta; com a chave de um item, devolve o item da lousa com corpo e afirmações.
+    exige_sessao: false
+    resumo: Remonta o roteiro e a pauta de uma sessão já aberta; com `lousa` ou `--cadeira`, devolve a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta.
     forma:
       - "expediente ler --sessao-id <uuid>"
+      - "expediente ler lousa --cadeira <slug> [--situacao <em_curso|guardado>] [--json]"
       - "expediente ler <chave> --sessao-id <uuid> [--historico]"
     exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
     obrigacao:
@@ -94,13 +97,13 @@ operacoes:
         - nome: sessao_id
           tipo: string
           formato: uuid
-          significado: UUID da sessão ativa.
-          pode_faltar: false
+          significado: UUID da sessão ativa (dispensado ao ler a lousa por `--cadeira`).
+          pode_faltar: true
         - nome: args
           tipo: array
-          significado: Chave do item da lousa a abrir (card:<n>, turno:<id> ou a chave da pauta); sem ela, ler devolve a pauta.
+          significado: Subcomando `lousa` com `--cadeira <slug>` ou chave do item da lousa a abrir; sem argumentos, ler remonta a pauta da sessão.
           pode_faltar: true
-      credencial: "Sessão ativa pertencente ao sujeito."
+      credencial: "Sujeito autenticado na borda da porta (sessão ativa só para remontar pauta)."
       antes: []
     contrapartida:
       volta:
@@ -112,6 +115,7 @@ operacoes:
       repeticao: so-le
     recusas:
       - sem-sessao
+      - cadeira-ausente
       - item-inexistente
   - nome: anotar
     ato_catalogo: escrever
@@ -235,9 +239,17 @@ codigos:
       - ler
       - anotar
       - riscar
-    diagnostico: "O item pedido não está na lousa da cadeira da sessão."
+    diagnostico: "O item pedido não está na lousa da cadeira."
     cura: "Confira a chave na pauta de expediente ler antes de repetir."
     proximo: "expediente ler"
+  - codigo: cadeira-ausente
+    classe_saida: erro
+    saida: 2
+    atos:
+      - ler
+    diagnostico: "A leitura da lousa não recebeu --cadeira nem sessão aberta."
+    cura: "Informe --cadeira <slug> ou abra uma sessão com expediente abrir."
+    proximo: "expediente ler --help"
   - codigo: combinacao-invalida
     classe_saida: erro
     saida: 2

@@ -417,10 +417,10 @@ codigos:
     proximo: "busca listar persona"
   - codigo: remetente-divergente
     classe_saida: erro
-    atos: [enviar, contestar, trocar, tratar]
+    atos: [enviar, contestar]
     regra: "verbo:fila#o-que-trava"
-    diagnostico: "O remetente informado ({remetente}) diverge da cadeira autenticada."
-    cura: "Envie usando a identidade autenticada da sessão ou informe a citação exigida."
+    diagnostico: "O remetente informado ({remetente}) diverge da cadeira da sessão."
+    cura: "Envie usando a cadeira da sessão ou informe a citação exigida."
     proximo: "fila enviar --help"
   - codigo: corpo-vazio
     classe_saida: erro
@@ -618,13 +618,6 @@ codigos:
     diagnostico: "A chave do fato já foi gravada no balde com forma diferente."
     cura: "Leia o item existente antes de tentar nova escrita."
     proximo: "fila ler balde"
-  - codigo: sessao-sem-cadeira
-    classe_saida: quebra
-    atos: [enviar, trocar, tratar]
-    regra: "verbo:fila#o-que-trava"
-    diagnostico: "A sessão não tem PF_CADEIRA autenticada para gravar evento de balde."
-    cura: "Abra a sessão pelo expediente antes de escrever em baldes."
-    proximo: "expediente abrir"
   - codigo: leitor-indisponivel
     classe_saida: quebra
     dispara: parada:dependencia-externa

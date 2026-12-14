@@ -671,39 +671,25 @@ def _buscar_schema_balde(slug: str, onde: str) -> dict[str, Any]:
 
 
 def _resolver_autoria_sessao(args: argparse.Namespace, onde: str) -> tuple[str, str, str | None]:
-    cadeira = (os.environ.get("PF_CADEIRA") or "").strip()
-    if not cadeira:
-        raise _ErroBalde(
-            saida=3,
-            codigo="sessao-sem-cadeira",
-            onde=onde,
-            recebido="(PF_CADEIRA ausente)",
-            regra="2026.4898.r5 · escrita em balde usa a identidade autenticada da sessão (PF_CADEIRA)",
-            cura="Abra a sessão com expediente abrir para autenticar PF_CADEIRA.",
-            proximo="expediente abrir",
-        )
-    eu_arg = (getattr(args, "eu", None) or "").strip()
-    if eu_arg and eu_arg.lower() != cadeira.lower():
-        raise _ErroBalde(
-            saida=2,
-            codigo="remetente-divergente",
-            onde=onde,
-            recebido=eu_arg,
-            regra="2026.4898.r5 · --eu não pode divergir da cadeira autenticada na sessão",
-            cura=f"Remova --eu ou use a cadeira autenticada ({cadeira}).",
-            proximo=f"{onde} --help",
-        )
+    del onde
+    quem = (
+        (os.environ.get("PF_SUJEITO") or "").strip()
+        or (getattr(args, "eu", None) or "").strip()
+        or (os.environ.get("PF_CADEIRA") or "").strip()
+        or (os.environ.get("USER") or "").strip()
+        or "desconhecido"
+    )
     correlacao = (
         (os.environ.get("PF_SESSAO") or "").strip()
         or (os.environ.get("PF_SESSAO_ID") or "").strip()
         or (getattr(args, "sessao_id", None) or "").strip()
         or (os.environ.get("PF_ORDEM_ID") or "").strip()
-        or f"fila:{cadeira}"
+        or f"fila:{quem}"
     )
     if correlacao == "-":
-        correlacao = f"fila:{cadeira}"
+        correlacao = f"fila:{quem}"
     superficie = (os.environ.get("PF_SUPERFICIE") or "").strip() or None
-    return cadeira, correlacao, superficie
+    return quem, correlacao, superficie
 
 
 def _agora_utc_e_uuid_v7() -> tuple[str, str]:

@@ -1,5 +1,5 @@
 #!/opt/platafirma/current/venv/harness/bin/python
-# expediente — conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e escreve na lousa da cadeira da sessão (anotar e riscar)
+# expediente — conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar)
 # capacidade: comportamento
 # dono: produto
 # classe: A
@@ -836,6 +836,55 @@ def ato_lousa(ato: str, argv: Sequence[str]) -> int:
     return int(camada.riscar(list(argv), cadeira=cadeira))
 
 
+def _resolver_cadeira_leitura_lousa(
+    cadeira_arg: str | None, sessao_arg: str | None
+) -> tuple[str | None, int]:
+    cadeira = (cadeira_arg or "").strip() or (os.environ.get("PF_CADEIRA") or "").strip()
+    if cadeira:
+        return cadeira, 0
+    sessao_id = _sessao_do_pedido(sessao_arg)
+    if sessao_id:
+        try:
+            reg = memoria_do_ambiente().ler_sessao(sessao_id)
+        except (TipoIncompativel, MemoriaFora) as exc:
+            return None, _recusar_erro_memoria("ler", exc)
+        if reg is not None:
+            cad_sessao = str(reg.get("cadeira") or "").strip()
+            if cad_sessao:
+                return cad_sessao, 0
+    return None, recusar_uso(
+        "expediente",
+        "ler",
+        DetalheRecusaUso(
+            codigo="cadeira-ausente",
+            onde="expediente ler lousa",
+            recebido="(ausente)",
+            regra="A leitura da lousa exige --cadeira <slug> ou sessão aberta.",
+            cura="Informe --cadeira <slug> ou abra uma sessão com expediente abrir.",
+            proximo="expediente ler --help",
+        ),
+    )
+
+
+def ato_ler_lousa(*, sessao_arg: str | None, ns: argparse.Namespace) -> int:
+    """Lê a lousa (ou um item dela) de qualquer cadeira informada, sem exigir sessão aberta."""
+    cadeira, rc_cad = _resolver_cadeira_leitura_lousa(ns.cadeira, sessao_arg)
+    if cadeira is None:
+        return rc_cad
+    camada = _carregar_camada_lousa()
+    alvo_item = ns.item_alvo if ns.alvo == "lousa" else ns.alvo
+    chave = camada.chave_do_alvo(alvo=alvo_item, card=ns.card, turno=ns.turno, chave=ns.chave) or None
+    return int(
+        camada.ler_lousa(
+            cadeira=cadeira,
+            chave=chave,
+            situacao=ns.situacao,
+            com_historico=bool(ns.historico),
+            como_json=bool(ns.json),
+        )
+    )
+
+
 def ato_ler_item(*, sessao_arg: str | None, ns: argparse.Namespace) -> int:
     """Devolve um item da lousa da cadeira da sessão aberta sem alterar sessão nem lousa."""
     sessao = _sessao_ativa_da_cadeira("ler", sessao_arg, desconhecida_como_ausente=False)
@@ -875,6 +924,9 @@ def _montar_parser(ato: str) -> _ParserExpediente:
         p.add_argument("--tem-project", action="store_true")
     elif ato == "ler":
         p.add_argument("alvo", nargs="?", default=None)
+        p.add_argument("item_alvo", nargs="?", default=None)
+        p.add_argument("--cadeira", "--eu", dest="cadeira", default=None)
+        p.add_argument("--situacao", choices=["em_curso", "guardado"], default=None)
         p.add_argument("--card", default=None)
         p.add_argument("--turno", default=None)
         p.add_argument("--chave", default=None)
@@ -930,7 +982,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             como_json=bool(ns.json),
         )
     if primeiro == "ler":
-        if any((ns.alvo, ns.card, ns.turno, ns.chave)):
+        if ns.alvo == "lousa" or ns.cadeira or ns.situacao:
+            return ato_ler_lousa(sessao_arg=ns.sessao_id, ns=ns)
+        if any((ns.alvo, ns.item_alvo, ns.card, ns.turno, ns.chave)):
             return ato_ler_item(sessao_arg=ns.sessao_id, ns=ns)
         if ns.historico:
             return recusar_uso(

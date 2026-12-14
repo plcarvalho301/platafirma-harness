@@ -1,5 +1,5 @@
 verbo: expediente
-resumo: conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e escreve na lousa da cadeira da sessão (anotar e riscar)
+resumo: conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar)
 
 esquema_entrada:
   plano: true
@@ -19,17 +19,17 @@ esquema_entrada:
         - anotar
         - riscar
         - descansar
-      descricao: ato do ciclo da sessão (abrir, chegar, ler, descansar) ou de escrita na lousa da cadeira da sessão (anotar, riscar); chegar é alias canônico de abrir
+      descricao: ato do ciclo da sessão (abrir, chegar, ler, descansar) ou da lousa (ler, anotar, riscar); chegar é alias canônico de abrir
     sessao_id:
       tipo: string
       formato: uuid
       obrigatorio_em:
-        - ler
         - anotar
         - riscar
         - descansar
       opcional_em:
         - abrir
+        - ler
       descricao: identificador UUID da sessão ativa devolvido na abertura
     cadeira:
       tipo: string
@@ -119,13 +119,20 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    exige_sessao: true
-    resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa; com a chave de um item, devolve o item da lousa com corpo e afirmações
+    exige_sessao: false
+    subcomandos:
+      - lousa
+    resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa; com `lousa` ou `--cadeira`, lê a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta
     uso:
       - "expediente ler [--sessao-id <uuid>] [--json]"
-      - "expediente ler <chave> [--historico] [--sessao-id <uuid>] [--json]"
+      - "expediente ler lousa --cadeira <slug> [--situacao <em_curso|guardado>] [--historico] [--json]"
+      - "expediente ler <chave> [--cadeira <slug>] [--historico] [--sessao-id <uuid>] [--json]"
       - "expediente ler (--card <n>|--turno <id>|--chave <k>) [--historico] [--sessao-id <uuid>] [--json]"
     flags:
+      - flag: "--cadeira <slug>"
+        resumo: cadeira dona da lousa a ler sem exigir sessão aberta (usado por telas e consultas diretas)
+      - flag: "--situacao <em_curso|guardado>"
+        resumo: filtra os itens da lousa pela situação (com `lousa` ou `--cadeira`)
       - flag: "--card <n>"
         resumo: abre o item card:<n>
       - flag: "--turno <id>"
@@ -257,9 +264,16 @@ codigos:
     classe_saida: engano
     atos: [ler, anotar, riscar]
     regra: "referencia:lousa"
-    diagnostico: "O item pedido não está na lousa da cadeira da sessão."
+    diagnostico: "O item pedido não está na lousa da cadeira."
     cura: "Confira a chave na pauta de `expediente ler`; em anotar, crie o item com moldura ou corpo antes de afirmar ou editar trecho."
     proximo: "expediente ler"
+  - codigo: cadeira-ausente
+    classe_saida: erro
+    atos: [ler]
+    regra: "referencia:lousa"
+    diagnostico: "A leitura da lousa não recebeu `--cadeira` nem sessão aberta."
+    cura: "Informe `--cadeira <slug>` ou uma sessão aberta."
+    proximo: "expediente ler --help"
   - codigo: combinacao-invalida
     classe_saida: erro
     atos: [anotar]

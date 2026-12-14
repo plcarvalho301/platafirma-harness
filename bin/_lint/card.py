@@ -363,7 +363,7 @@ def _nivel_canonico(bruto: str) -> str | None:
     low = _sem_acento(bruto.lower())
     if low in ("epico", "epic"):
         return "epic"
-    if low in ("feature", "story", "task", "ideia"):
+    if low in ("feature", "story", "task", "ideia", "incidente", "pequena-entrega"):
         return low
     return None
 
@@ -1081,7 +1081,7 @@ def _linha_rotulo(linhas: list[str], rotulo: str) -> int | None:
 def _fc1_secoes(
     nome_alvo: str, conteudo: str, nivel: str, estado: str, itens_por_id: dict[str, dict],
 ) -> list[Apontamento]:
-    if nivel == "ideia":
+    if nivel in ("ideia", "incidente", "pequena-entrega"):
         return []
     sev, cura = _meta_fc(itens_por_id, "FC1")
     obrigatorios = obrigatorias_do_nivel(_sem_acento(nivel), estado)

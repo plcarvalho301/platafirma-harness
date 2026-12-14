@@ -1,10 +1,10 @@
-"""Atos de escrita e leitura de item da lousa servidos pelo verbo `expediente` (#4997).
+"""Atos de escrita e leitura da lousa servidos pelo verbo `expediente` (#4997, #5028).
 
 Implementa `anotar` (cria ou atualiza moldura, corpo, afirmação ou sangria), `riscar`
-(encerra o item) e a leitura de um item por `ler`, sempre na lousa da cadeira da sessão
-aberta, operando exclusivamente no Valkey da cadeira (`lousa_da_cadeira()`). A cadeira e
-a sessão chegam de `bin/expediente`, que confere a sessão antes de chamar este módulo;
-nenhum ato aqui abre, remonta ou encerra sessão.
+(encerra o item) e a leitura da lousa (`ler_lousa` e `ler_item`) por cadeira informada
+ou pela sessão, operando exclusivamente no Valkey da cadeira (`lousa_da_cadeira()`).
+A leitura da lousa por `--cadeira` não exige sessão aberta; nenhum ato aqui abre,
+remonta ou encerra sessão.
 
 Nasce como cópia adaptada da camada de linha de comando de `bin/_fila/lousa.py`; a regra
 de domínio (item, sangria, afirmação, tetos) segue em `lib/cliente_io/lousa.py`. A cópia
@@ -142,7 +142,7 @@ def _recusar_ausente_lousa(onde: str, chave: str, cadeira: str) -> int:
             codigo="item-inexistente",
             onde=onde,
             recebido=chave,
-            regra="O item de trabalho pedido não está na lousa da cadeira da sessão.",
+            regra=f"O item de trabalho pedido não está na lousa da cadeira '{cadeira}'.",
             cura=f"Item {chave} não encontrado na lousa de {cadeira}; confira a chave na pauta de `expediente ler`.",
             proximo="expediente ler",
         )
@@ -580,17 +580,44 @@ def _imprimir_recibo_sangria(item: ItemDeTrabalho, tokens_sangria: int, *, como_
 # ---------------------------------------------------------------- ler item
 
 
+def ler_lousa(
+    *,
+    cadeira: str,
+    chave: str | None = None,
+    situacao: str | None = None,
+    com_historico: bool = False,
+    como_json: bool = False,
+) -> int:
+    """Devolve os itens ou um item da lousa da cadeira informada, sem exigir sessão aberta."""
+    try:
+        itens, _ = sanear_itens_da_lousa(
+            cadeira,
+            lousa_da_cadeira(),
+            situacao=None if chave else situacao,
+        )
+    except Fora as erro:
+        return _recusar_fora("expediente ler", chave or cadeira, erro)
+    if chave:
+        item = next((i for i in itens if i.chave == chave), None)
+        if item is None:
+            return _recusar_ausente_lousa("expediente ler", chave, cadeira)
+        _imprimir_item(item, como_json=como_json, com_corpo=True, com_historico=com_historico)
+        return 0
+    if como_json:
+        _escrever_json([_item_para_json(i, com_historico=com_historico) for i in itens])
+    elif not itens:
+        _escrever("lousa vazia")
+    else:
+        for item in itens:
+            _escrever(_formatar_item(item, com_corpo=True, com_historico=com_historico))
+    return 0
+
+
 def ler_item(*, cadeira: str, chave: str, com_historico: bool, como_json: bool) -> int:
     """Devolve um item da lousa da cadeira com corpo e afirmações, sem alterar sessão nem lousa."""
-    try:
-        itens, _ = sanear_itens_da_lousa(cadeira, lousa_da_cadeira(), situacao=None)
-    except Fora as erro:
-        return _recusar_fora("expediente ler", chave, erro)
-    item = next((i for i in itens if i.chave == chave), None)
-    if item is None:
-        return _recusar_ausente_lousa("expediente ler", chave, cadeira)
-    _imprimir_item(item, como_json=como_json, com_corpo=True, com_historico=com_historico)
-    return 0
+    return ler_lousa(
+        cadeira=cadeira, chave=chave, com_historico=com_historico, como_json=como_json
+    )
 
 
 # ---------------------------------------------------------------- parsers
