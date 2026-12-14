@@ -24,9 +24,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from cliente_io.recusa import Recusa
 
@@ -44,6 +44,13 @@ _DAEMONS_SOQUETE_PADRAO: Mapping[str, str] = {
     "leitor.service": "/run/platafirma/leitor/leitor.sock",
     "escritor.service": "/run/platafirma/escritor.sock",
 }
+_RASTREADOR_BASE_PADRAO = "http://127.0.0.1:8120"
+_ROTAS_CRITICAS_RASTREADOR: tuple[str, ...] = (
+    "/health",
+    "/api/registro",
+    "/api/itens?nivel=2",
+    "/api/espera-dono",
+)
 _ENV_GATE_PERMITIDAS = frozenset(
     {
         "OAUTH2_PROXY_EMAIL_DOMAINS",
@@ -632,6 +639,112 @@ class SondasHost:
                 "sem_permissao": bool(resp.get("sem_permissao")),
             }
         return saida
+
+    @staticmethod
+    def _base_rastreador(env: Mapping[str, str]) -> str:
+        bruta = (
+            env.get("RASTREADOR_URL") or env.get("TAREFAS_BASE") or _RASTREADOR_BASE_PADRAO
+        ).strip()
+        base = bruta.rstrip("/")
+        return base.removesuffix("/api") if base.endswith("/api") else base
+
+    @staticmethod
+    def _resposta_tem_item_id(rota: str, dados: Any) -> bool:
+        if rota.startswith("/api/itens"):
+            itens = (
+                dados
+                if isinstance(dados, list)
+                else (dados.get("itens") if isinstance(dados, Mapping) else None)
+            )
+            return isinstance(itens, list) and any(
+                isinstance(it, Mapping) and "id" in it for it in itens
+            )
+        if rota.startswith("/api/espera-dono") and isinstance(dados, Mapping):
+            do_dono = dados.get("do_dono")
+            com_cadeiras = dados.get("com_cadeiras")
+            listas: list[Any] = []
+            if isinstance(do_dono, Mapping):
+                for chave_l in ("prontos_para_aposta", "em_homologacao", "regras_pendentes"):
+                    listas.append(do_dono.get(chave_l))
+            if isinstance(com_cadeiras, Mapping):
+                listas.append(com_cadeiras.get("cards"))
+            return any(
+                isinstance(it, Mapping) and "id" in it
+                for lista in listas
+                if isinstance(lista, list)
+                for it in lista
+            )
+        return False
+
+    @classmethod
+    def _sondar_uma_rota_rastreador(cls, base: str, rota: str, timeout_s: float) -> dict[str, Any]:
+        url = f"{base}{rota}"
+        inicio = time.monotonic()
+        base_res = {
+            "rota": rota,
+            "url": url,
+            "disponivel": False,
+            "status": None,
+            "latencia_ms": 0.0,
+            "json_valido": False,
+            "tem_item_id": False,
+            "erro": "",
+        }
+        if urlparse(url).scheme not in {"http", "https"}:
+            return {**base_res, "erro": f"esquema inválido em {url}"}
+        req = Request(
+            url,
+            headers={"Accept": "application/json", "x-auth-request-preferred-username": "ti"},
+            method="GET",
+        )
+        try:
+            with urlopen(req, timeout=timeout_s) as resp:  # noqa: S310 -- loopback local validado
+                status = int(resp.status)
+                corpo = resp.read().decode("utf-8", "replace")
+        except HTTPError as exc:
+            lat = round((time.monotonic() - inicio) * 1000.0, 1)
+            return {
+                **base_res,
+                "disponivel": True,
+                "status": int(exc.code),
+                "latencia_ms": lat,
+                "erro": f"HTTP {exc.code}",
+            }
+        except (URLError, TimeoutError, OSError) as exc:
+            lat = round((time.monotonic() - inicio) * 1000.0, 1)
+            return {**base_res, "latencia_ms": lat, "erro": str(exc)}
+        lat = round((time.monotonic() - inicio) * 1000.0, 1)
+        try:
+            dados = json.loads(corpo) if corpo.strip() else {}
+        except ValueError as exc:
+            return {
+                **base_res,
+                "disponivel": True,
+                "status": status,
+                "latencia_ms": lat,
+                "erro": f"JSON inválido: {exc}",
+            }
+        return {
+            **base_res,
+            "disponivel": True,
+            "status": status,
+            "latencia_ms": lat,
+            "json_valido": True,
+            "tem_item_id": cls._resposta_tem_item_id(rota, dados),
+        }
+
+    def sondar_rotas_rastreador(
+        self,
+        rotas: Sequence[str] | None = None,
+        *,
+        prazo_ms: int = 5000,
+    ) -> list[dict[str, Any]]:
+        """Sonda com GET somente-leitura as rotas críticas da API do rastreador no host."""
+        alvos = tuple(rotas) if rotas else _ROTAS_CRITICAS_RASTREADOR
+        base = self._base_rastreador(self._env)
+        restante_s = max(0.5, prazo_ms / 1000.0)
+        timeout_rota = min(5.0, max(0.5, restante_s / max(1, len(alvos))))
+        return [self._sondar_uma_rota_rastreador(base, rota, timeout_rota) for rota in alvos]
 
     def listar_units_usuario(self, prazo_ms: int) -> list[dict[str, Any]]:
         """Lista units de serviço do systemd de usuário em modo somente-leitura."""

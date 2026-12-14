@@ -1338,6 +1338,85 @@ def _item_achado_sem_ficha(
     )
 
 
+_HTTP_OK_SONDA = 200
+
+
+def _avaliar_rota_rastreador(
+    info: Mapping[str, Any],
+    motor: str,
+) -> tuple[VereditoItem, bool]:
+    rota = str(info.get("rota") or "?")
+    alvo_chave = f"servico:rastreador:rota:{rota}"
+    serv = dict(info)
+    if not info.get("disponivel"):
+        err = str(info.get("erro") or "rota inalcançável")
+        ap = (
+            "PR0",
+            rota,
+            f"rota '{rota}' do rastreador inalcançável: {err}",
+            "verifique rastreador-api e repita",
+        )
+        return item_veredito(alvo_chave, "nao-sei", motor, apontamento=ap, servido=serv), True
+    status = info.get("status")
+    if status != _HTTP_OK_SONDA:
+        ap = (
+            "PR1",
+            rota,
+            f"rota '{rota}' respondeu HTTP {status} (esperado 200)",
+            "inspecione ops ler telemetria stack:rastreador",
+        )
+        return item_veredito(alvo_chave, "nao", motor, apontamento=ap, servido=serv), False
+    if not info.get("json_valido"):
+        err = str(info.get("erro") or "resposta não é JSON válido")
+        ap = (
+            "PR1",
+            rota,
+            f"rota '{rota}' devolveu corpo inválido: {err}",
+            "inspecione rastreador-api",
+        )
+        return item_veredito(alvo_chave, "nao", motor, apontamento=ap, servido=serv), False
+    if info.get("tem_item_id"):
+        aviso = Apontamento(
+            item="PR5",
+            alvo=alvo_chave,
+            lugar=rota,
+            exigencia=(
+                f"rota '{rota}' ainda expõe identificador interno item.id "
+                "(contração adiada por ordem do dono em #4930)"
+            ),
+            severidade="aviso",
+            cura="promover a contração de item.id e elevar esta checagem para bloqueante",
+        )
+        return (
+            VereditoItem(
+                alvo=alvo_chave,
+                resultado="sim",
+                constatacao="conforme",
+                apontamentos=(aviso,),
+                motor=motor,
+                versao_servico=resolver_versao_servico_real(),
+                servido=serv,
+            ),
+            False,
+        )
+    return item_veredito(alvo_chave, "sim", motor, servido=serv), False
+
+
+def _verificar_rotas_rastreador(ctx: ContextoProducao) -> tuple[list[VereditoItem], bool]:
+    prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
+    if hasattr(ctx.adaptador, "sondar_rotas_rastreador"):
+        leituras = ctx.adaptador.sondar_rotas_rastreador(prazo_ms=prazo_ms)
+    else:
+        leituras = SondasHost().sondar_rotas_rastreador(prazo_ms=prazo_ms)
+    itens: list[VereditoItem] = []
+    houve_nao_olhado = False
+    for info in leituras:
+        item, no = _avaliar_rota_rastreador(info, ctx.regua.servico)
+        itens.append(item)
+        houve_nao_olhado = houve_nao_olhado or no
+    return itens, houve_nao_olhado
+
+
 def _verificar_extras_stack(
     slug_stack: str,
     prontos: Sequence[VereditoItem],
@@ -1363,6 +1442,16 @@ def _verificar_extras_stack(
                 [*prontos, *itens_le],
             )
         return itens_le
+    if slug_stack == "rastreador":
+        itens_r, no_r = _verificar_rotas_rastreador(ctx)
+        if no_r:
+            raise parcial_nao_olhado(
+                "rastreador",
+                f"stack:{slug_stack}",
+                "uma ou mais rotas críticas do rastreador não puderam ser sondadas",
+                [*prontos, *itens_r],
+            )
+        return itens_r
     return []
 
 
