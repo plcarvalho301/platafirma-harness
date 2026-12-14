@@ -56,7 +56,7 @@ _RE_ESCADA_BUSCA = (
     ("listar", re.compile(r"\blistar\b", re.IGNORECASE)),
     ("ler", re.compile(r"\bler\b", re.IGNORECASE)),
 )
-_CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela", "gatilho")
+_CLASSES_BASE = ("shape", "stack", "repositorio", "servico", "tela", "gatilho", "capacidade")
 _CLASSES_COMPOSTAS = (
     "pipeline",
     "configuracao",
@@ -501,6 +501,43 @@ def compilar_telas(fichas_tela: Sequence[Mapping[str, Any]]) -> list[dict[str, A
         )
     telas.sort(key=lambda item: (item["posicao"], item["id"]))
     return telas
+
+
+def compilar_capacidades(
+    fichas_capacidade: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Compila a lista ordenada de capacidades vivas a partir das fichas de `capacidade`."""
+    itens: list[dict[str, Any]] = []
+    for ficha in fichas_capacidade:
+        slug = _slug_da_ficha(ficha, "capacidade")
+        if not slug:
+            continue
+        rotulo = (
+            str(_escalar(_primeiro_campo(ficha, "rotulo", padrao=slug)) or "").strip() or slug
+        )
+        diferenciacao = str(
+            _escalar(_primeiro_campo(ficha, "diferenciacao", padrao="")) or ""
+        ).strip()
+        alvos_autoridade = _alvos_ligacao(ficha, "esta-sob-autoridade-de")
+        autoridade = (
+            alvos_autoridade[0].removeprefix("cadeira:").strip() if alvos_autoridade else ""
+        )
+        alvos_pai = _alvos_ligacao(ficha, "faz-parte-de")
+        pai = alvos_pai[0].removeprefix("capacidade:").strip() or None if alvos_pai else None
+        alvos_cuida = _alvos_ligacao(ficha, "cuida-de")
+        cuida_de = alvos_cuida[0].removeprefix("shape:").strip() or None if alvos_cuida else None
+        itens.append(
+            {
+                "slug": slug,
+                "rotulo": rotulo,
+                "diferenciacao": diferenciacao,
+                "autoridade": autoridade,
+                "pai": pai,
+                "cuida_de": cuida_de,
+            }
+        )
+    itens.sort(key=lambda item: item["slug"])
+    return itens
 
 
 def compilar_terceiros(fichas_stack: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
@@ -1487,6 +1524,12 @@ def _montar_pacotes_json(
         ("telas", "telas.json", ["classe:tela"], compilar_telas(por_classe.get("tela", ()))),
         ("terceiros", "terceiros.json", ["classe:stack"], compilar_terceiros(por_classe.get("stack", ()))),
         ("gatilhos", "gatilhos.json", ["classe:gatilho"], compilar_gatilhos(por_classe.get("gatilho", ()))),
+        (
+            "capacidades",
+            "capacidades.json",
+            ["classe:capacidade"],
+            compilar_capacidades(por_classe.get("capacidade", ())),
+        ),
     )
     pacotes: dict[str, tuple[str, list[str], dict[str, Any]]] = {}
     for nome, arq, fichas, conteudo in specs:
