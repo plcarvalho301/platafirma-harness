@@ -45,7 +45,6 @@ from .casamento import (
     reguas_tem_fallback_acervo_construcao,
     reguas_tem_fallback_construcao,
     reguas_tem_fallback_prosa,
-    reguas_tem_fallback_tarefas,
     resolver_quesito,
 )
 from .conteudos import (
@@ -196,8 +195,6 @@ def _tem_fallback_construcao(pedido: PedidoVerificacao, classe_alvo: str) -> boo
         and all(r == REGUA_CONFERIR_DIAGRAMAS for r in pedido.reguas)
     ):
         return True
-    if pedido.verbo == "tarefas" and classe_alvo == "card":
-        return reguas_tem_fallback_tarefas(pedido.reguas)
     if pedido.verbo == "acervo":
         return reguas_tem_fallback_acervo_construcao(pedido.reguas, classe_alvo)
     return False
@@ -570,6 +567,29 @@ def _colher_alvos_construcao(
     )
 
 
+def _abrir_e_colher_card(
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    amb: AmbienteVerificacao,
+    pilha: ExitStack,
+) -> tuple[LeitorFichario, tuple[AlvoVerificado, ...], tuple[str, ...]]:
+    fichario, _retrato_aberto, _erro_banco, _, _ = _abrir_fichario(
+        pedido, classe_alvo, amb, pilha
+    )
+    if fichario is None:
+        raise Recusa(
+            3,
+            "dependencia-sem-resposta",
+            onde="fichario",
+            recebido=sanitizar_recebido(",".join(pedido.alvos)),
+            regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
+            cura="fichário indisponível para o plano construção",
+        )
+    alvos = _colher_alvos_construcao(pedido, classe_alvo, fichario, amb, pilha)
+    classes_concretas = tuple(dict.fromkeys(a.classe for a in alvos))
+    return fichario, alvos, classes_concretas
+
+
 def verificar_pedido(
     pedido: PedidoVerificacao,
     ambiente: AmbienteVerificacao | None = None,
@@ -593,6 +613,15 @@ def verificar_pedido(
     classe_alvo = conferir_portoes(pedido, vista)
 
     with ExitStack() as pilha:
+        if classe_alvo == "card":
+            fichario, alvos, classes_concretas = _abrir_e_colher_card(
+                pedido, classe_alvo, amb, pilha
+            )
+            regua_casada = casar_regua(
+                pedido, classe_alvo, fichario, classes_alvos=classes_concretas
+            )
+            return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
+
         regua_casada, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar(
             pedido, classe_alvo, amb, pilha
         )
@@ -638,6 +667,22 @@ def verificar_pedido_reguas(
     deadline = time.monotonic() + float(pedido.prazo_s or amb.prazo_s)
 
     with ExitStack() as pilha:
+        if classe_alvo == "card":
+            fichario, alvos, classes_concretas = _abrir_e_colher_card(
+                pedido, classe_alvo, amb, pilha
+            )
+            reguas_casadas = casar_reguas(
+                pedido, classe_alvo, fichario, classes_alvos=classes_concretas
+            )
+            _conferir_reguas_antes_de_colher(reguas_casadas, amb)
+            return _despachar_reguas_em_laco(
+                pedido,
+                reguas_casadas,
+                lambda sp, rc, sa: _despachar_construcao(sp, classe_alvo, rc, alvos, sa),
+                amb=amb,
+                deadline=deadline,
+            )
+
         reguas_casadas, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar_reguas(
             pedido, classe_alvo, amb, pilha
         )

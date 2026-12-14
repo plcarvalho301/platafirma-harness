@@ -26,9 +26,6 @@ REGUA_DECLARADO = "gabarito:declarado"
 REGUA_ALCANCE = "gabarito:alcance"
 REGUA_PDP = "gabarito:pdp"
 REGUA_SESSAO_ORFA = "gabarito:sessao-orfa"
-REGUA_FORMA_DE_CARD = "gabarito:forma-de-card"
-REGUA_ANTIPADROES_DISCOVERY = "gabarito:antipadroes-de-discovery"
-REGUA_ESTADO_CARD_COMMIT = "gabarito:estado-de-card-contra-commit"
 REGUA_ANTIPADROES_ACERVO = "gabarito:antipadroes-do-acervo"
 REGUA_ACERVO = "gabarito:acervo"
 REGUA_COPIA = "gabarito:copia"
@@ -39,11 +36,6 @@ CHAVE_PROSA_INLINE = "prosa:inline"
 CLASSE_FIGURA_INLINE = "figura"
 CHAVE_FIGURA_INLINE = "figura:inline"
 CLASSES_VISUAL = frozenset({"figura", "diagrama", "tela"})
-REGUAS_PADRAO_CARD = (
-    REGUA_FORMA_DE_CARD,
-    REGUA_ANTIPADROES_DISCOVERY,
-    REGUA_ESTADO_CARD_COMMIT,
-)
 
 FormaQuesito = Literal["gabarito", "teste", "bateria", "regra-direta"]
 PlanoVerificacao = Literal["construcao", "producao", "externo"]
@@ -585,7 +577,11 @@ class LeitorFichario(Protocol):
 
     def ler_regua(self, chave: str) -> ReguaFicha | None: ...
 
-    def regua_padrao(self, classe: str) -> str | None: ...
+    def reguas_padrao(self, classe: str) -> tuple[str, ...]: ...
+
+    def reguas_candidatas(self, classe: str) -> tuple[str, ...]: ...
+
+    def classes_do_nivel_card(self, nivel: str) -> tuple[str, ...]: ...
 
     def ler_alvo(self, chave: str) -> AlvoVerificado | None: ...
 

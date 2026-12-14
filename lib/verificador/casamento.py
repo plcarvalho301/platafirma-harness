@@ -30,17 +30,13 @@ from .tipos import (
     REGUA_ACERVO,
     REGUA_ALCANCE,
     REGUA_ANTIPADROES_ACERVO,
-    REGUA_ANTIPADROES_DISCOVERY,
     REGUA_CONFERIR_DIAGRAMAS,
     REGUA_COPIA,
     REGUA_DECLARADO,
-    REGUA_ESTADO_CARD_COMMIT,
-    REGUA_FORMA_DE_CARD,
     REGUA_MARCAS_PT_BR,
     REGUA_PDP,
     REGUA_SESSAO_ORFA,
     REGUAS_PADRAO_ACERVO,
-    REGUAS_PADRAO_CARD,
     REGUAS_PADRAO_SEG,
     REGUAS_SUITE_CANONICAS,
     SERVICO_ACERVO,
@@ -138,18 +134,6 @@ _FALLBACK_OFFLINE_SEG: dict[str, ReguaFicha] = {
     ),
 }
 
-_FALLBACK_OFFLINE_TAREFAS: dict[str, ReguaFicha] = {
-    REGUA_FORMA_DE_CARD: _ficha_offline(
-        REGUA_FORMA_DE_CARD, trata_de=("shape:card",), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
-    ),
-    REGUA_ANTIPADROES_DISCOVERY: _ficha_offline(
-        REGUA_ANTIPADROES_DISCOVERY, trata_de=("shape:card",), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
-    ),
-    REGUA_ESTADO_CARD_COMMIT: _ficha_offline(
-        REGUA_ESTADO_CARD_COMMIT, trata_de=("shape:card",), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
-    ),
-}
-
 _FALLBACK_OFFLINE_ACERVO: dict[str, ReguaFicha] = {
     REGUA_ACERVO: _ficha_offline(
         REGUA_ACERVO, trata_de=("shape:acervo",), contra_o_que="producao", apoia_se_em=SERVICO_ACERVO
@@ -215,11 +199,6 @@ def reguas_tem_fallback_construcao(chaves: Sequence[str]) -> bool:
     )
 
 
-def reguas_tem_fallback_tarefas(chaves: Sequence[str]) -> bool:
-    """Informa se a verificação de card possui fallback offline quando `casa-db` está fora."""
-    return (not chaves) or all(c in _FALLBACK_OFFLINE_TAREFAS for c in chaves)
-
-
 def reguas_tem_fallback_acervo_construcao(chaves: Sequence[str], classe_alvo: str) -> bool:
     """Informa se a verificação estática do acervo possui fallback offline quando `casa-db` está fora."""
     if not chaves:
@@ -238,8 +217,14 @@ class _FicharioConstrucaoOffline:
     def ler_regua(self, _chave: str) -> ReguaFicha | None:
         return None
 
-    def regua_padrao(self, _classe: str) -> str | None:
-        return None
+    def reguas_padrao(self, _classe: str) -> tuple[str, ...]:
+        return ()
+
+    def reguas_candidatas(self, _classe: str) -> tuple[str, ...]:
+        return ()
+
+    def classes_do_nivel_card(self, _nivel: str) -> tuple[str, ...]:
+        return ()
 
     def ler_alvo(self, _chave: str) -> AlvoVerificado | None:
         return None
@@ -275,8 +260,6 @@ def _adaptar_ficha_verbo(
         ficha.apoia_se_em != SERVICO_ACERVO or ficha.contra_o_que != "producao"
     ):
         return replace(ficha, contra_o_que="producao", garantido_por=SERVICO_ACERVO)
-    if pedido.verbo == "tarefas" and ficha.chave == REGUA_ESTADO_CARD_COMMIT and ficha.apoia_se_em is None:
-        return replace(ficha, contra_o_que="construcao", garantido_por=SERVICO_LINT)
     if (
         ficha.chave == REGUA_CONFERIR_DIAGRAMAS
         and classe_alvo in CLASSES_VISUAL
@@ -286,24 +269,68 @@ def _adaptar_ficha_verbo(
     return ficha
 
 
+def _coletar_reguas_padrao(
+    classes: Sequence[str], fichario: LeitorFichario
+) -> list[str]:
+    padroes: list[str] = []
+    vistos: set[str] = set()
+    for cls in classes:
+        for reg in fichario.reguas_padrao(cls):
+            if reg not in vistos:
+                vistos.add(reg)
+                padroes.append(reg)
+    return padroes
+
+
+def _recusa_sem_regua_padrao(
+    pedido: PedidoVerificacao,
+    classes: Sequence[str],
+    fichario: LeitorFichario,
+) -> Recusa:
+    alvo_ref = pedido.alvo or (pedido.alvos[0] if pedido.alvos else "<alvo>")
+    candidatas_set: set[str] = set()
+    for cls in classes:
+        candidatas_set.update(fichario.reguas_candidatas(cls))
+    candidatas = sorted(candidatas_set)
+    rotulo = ", ".join(classes)
+    if candidatas:
+        proximo = f"{pedido.verbo} verificar {alvo_ref} --regua " + " | ".join(candidatas)
+        cura = (
+            f"a classe '{rotulo}' não declara quesito padrão (verifica-se-por); "
+            "escolha uma das réguas candidatas com --regua"
+        )
+    else:
+        proximo = f"{pedido.verbo} verificar {alvo_ref} --regua gabarito:<slug>"
+        cura = f"a classe '{rotulo}' não declara quesito padrão; informe --regua <chave>"
+    return Recusa(
+        2,
+        "regua-incompativel",
+        onde="regua",
+        recebido=sanitizar_recebido(rotulo),
+        regra=_REGRA_CASAMENTO,
+        cura=cura,
+        proximo=proximo,
+    )
+
+
 def _resolver_chaves_regua(
     pedido: PedidoVerificacao,
     classe_alvo: str,
     fichario: LeitorFichario,
     *,
     eh_seg_prod: bool,
+    classes_alvos: Sequence[str] = (),
 ) -> list[str]:
     if pedido.reguas:
         return list(pedido.reguas)
     if pedido.quesito:
         return [pedido.quesito]
-    padrao = fichario.regua_padrao(classe_alvo)
-    if padrao:
-        return [padrao]
+    classes_consulta = tuple(dict.fromkeys(classes_alvos)) if classes_alvos else (classe_alvo,)
+    padroes = _coletar_reguas_padrao(classes_consulta, fichario)
+    if padroes:
+        return padroes
     if eh_seg_prod and classe_alvo in REGUAS_PADRAO_SEG:
         return [REGUAS_PADRAO_SEG[classe_alvo]]
-    if pedido.verbo == "tarefas" and classe_alvo == "card":
-        return list(REGUAS_PADRAO_CARD)
     if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
         return [REGUA_MARCAS_PT_BR]
     if pedido.verbo == "casa" and pedido.alvo == CHAVE_FIGURA_INLINE:
@@ -316,16 +343,7 @@ def _resolver_chaves_regua(
         pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO
     ):
         return [REGUA_DECLARADO]
-    alvo_ref = pedido.alvo or (pedido.alvos[0] if pedido.alvos else "<alvo>")
-    raise Recusa(
-        1,
-        "regua-inexistente",
-        onde="regua",
-        recebido=sanitizar_recebido(classe_alvo),
-        regra=_REGRA_CASAMENTO,
-        cura=f"a classe '{classe_alvo}' não declara quesito padrão; informe --regua <chave>",
-        proximo=f"{pedido.verbo} verificar {alvo_ref} --regua gabarito:<slug>",
-    )
+    raise _recusa_sem_regua_padrao(pedido, classes_consulta, fichario)
 
 
 def _resolver_fallback_offline(
@@ -337,8 +355,6 @@ def _resolver_fallback_offline(
 ) -> ReguaFicha | None:
     if eh_seg_prod and chave in _FALLBACK_OFFLINE_SEG:
         return _FALLBACK_OFFLINE_SEG[chave]
-    if pedido.verbo == "tarefas" and classe_alvo == "card" and chave in _FALLBACK_OFFLINE_TAREFAS:
-        return _FALLBACK_OFFLINE_TAREFAS[chave]
     if pedido.verbo == "acervo" and chave in _FALLBACK_OFFLINE_ACERVO:
         return _FALLBACK_OFFLINE_ACERVO[chave]
     if pedido.verbo == "casa" and chave in _FALLBACK_OFFLINE_CASA:
@@ -357,9 +373,17 @@ def _carregar_reguas(
     pedido: PedidoVerificacao,
     classe_alvo: str,
     fichario: LeitorFichario,
+    *,
+    classes_alvos: Sequence[str] = (),
 ) -> list[ReguaFicha]:
     eh_seg_prod = pedido.verbo == "seg" and classe_alvo in CLASSES_PRODUCAO_SEG
-    chaves = _resolver_chaves_regua(pedido, classe_alvo, fichario, eh_seg_prod=eh_seg_prod)
+    chaves = _resolver_chaves_regua(
+        pedido,
+        classe_alvo,
+        fichario,
+        eh_seg_prod=eh_seg_prod,
+        classes_alvos=classes_alvos,
+    )
 
     reguas: list[ReguaFicha] = []
     for chave in chaves:
@@ -464,6 +488,8 @@ def _validar_unidade_e_compatibilidade(
     classe_alvo: str,
     reguas: list[ReguaFicha],
     fichario: LeitorFichario,
+    *,
+    classes_alvos: Sequence[str] = (),
 ) -> tuple[str, str]:
     alvo_ref = pedido.alvo or (pedido.alvos[0] if pedido.alvos else "<alvo>")
     formas = {r.forma for r in reguas}
@@ -503,20 +529,25 @@ def _validar_unidade_e_compatibilidade(
         )
     plano = next(iter(planos))
 
+    classes_checar = tuple(dict.fromkeys(classes_alvos)) if classes_alvos else (classe_alvo,)
     for regua in reguas:
-        if not _regua_compativel_com_alvo(classe_alvo, regua, fichario, verbo=pedido.verbo):
+        if not any(
+            _regua_compativel_com_alvo(cls, regua, fichario, verbo=pedido.verbo)
+            for cls in classes_checar
+        ):
+            alvo_rot = ", ".join(classes_checar)
             if regua.trata_de:
-                cura_incomp = f"o quesito '{regua.chave}' declara trata-de {', '.join(regua.trata_de)}, incompatível com '{classe_alvo}'"
+                cura_incomp = f"o quesito '{regua.chave}' declara trata-de {', '.join(regua.trata_de)}, incompatível com '{alvo_rot}'"
             else:
                 cura_incomp = (
                     f"o quesito '{regua.chave}' ({regua.forma}, plano {regua.contra_o_que}, "
-                    f"serviço {regua.apoia_se_em or 'não declarado'}) não é compatível com '{classe_alvo}'"
+                    f"serviço {regua.apoia_se_em or 'não declarado'}) não é compatível com '{alvo_rot}'"
                 )
             raise Recusa(
                 2,
                 "regua-incompativel",
                 onde="regua",
-                recebido=sanitizar_recebido(f"{classe_alvo} × {regua.chave}"),
+                recebido=sanitizar_recebido(f"{alvo_rot} × {regua.chave}"),
                 regra=_REGRA_CASAMENTO,
                 cura=cura_incomp,
                 proximo=f"busca ler {regua.chave}",
@@ -815,10 +846,16 @@ def casar_regua(
     pedido: PedidoVerificacao,
     classe_alvo: str,
     fichario: LeitorFichario,
+    *,
+    classes_alvos: Sequence[str] = (),
 ) -> ReguaCasada:
     """Resolve as réguas do pedido, valida compatibilidade estrutural e devolve `ReguaCasada`."""
-    reguas = _carregar_reguas(pedido, classe_alvo, fichario)
-    forma, plano = _validar_unidade_e_compatibilidade(pedido, classe_alvo, reguas, fichario)
+    reguas = _carregar_reguas(
+        pedido, classe_alvo, fichario, classes_alvos=classes_alvos
+    )
+    forma, plano = _validar_unidade_e_compatibilidade(
+        pedido, classe_alvo, reguas, fichario, classes_alvos=classes_alvos
+    )
     servico = _resolver_servico(reguas, forma, plano, classe_alvo=classe_alvo)
     return ReguaCasada(
         forma=forma,
@@ -832,10 +869,16 @@ def casar_reguas(
     pedido: PedidoVerificacao,
     classe_alvo: str,
     fichario: LeitorFichario,
+    *,
+    classes_alvos: Sequence[str] = (),
 ) -> tuple[ReguaCasada, ...]:
     """Resolve todas as réguas do pedido, valida compatibilidade e devolve uma `ReguaCasada` por quesito."""
-    reguas = _carregar_reguas(pedido, classe_alvo, fichario)
-    forma, plano = _validar_unidade_e_compatibilidade(pedido, classe_alvo, reguas, fichario)
+    reguas = _carregar_reguas(
+        pedido, classe_alvo, fichario, classes_alvos=classes_alvos
+    )
+    forma, plano = _validar_unidade_e_compatibilidade(
+        pedido, classe_alvo, reguas, fichario, classes_alvos=classes_alvos
+    )
     _validar_servicos_deterministicos(reguas, forma, plano, classe_alvo=classe_alvo)
     return tuple(
         ReguaCasada(

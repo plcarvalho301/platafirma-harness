@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -70,6 +71,53 @@ HIERARQUIA_PRODUCAO: Mapping[str, str] = {
     "implantacao": "stack",
     "stack": "servico",
 }
+_SQL_LINHAGEM_CLASSE = """
+WITH RECURSIVE anc(uuid, slug, mae, prof) AS (
+  SELECT s.uuid, s.slug, s.mae, 0
+    FROM casa.shape s
+   WHERE s.slug = $1
+  UNION ALL
+  SELECT p.uuid, p.slug, p.mae, a.prof + 1
+    FROM casa.shape p
+    JOIN anc a ON p.uuid = a.mae
+   WHERE a.prof < 16
+)
+SELECT slug FROM anc ORDER BY prof ASC
+"""
+_SQL_CLASSES_DE_CARD = """
+SELECT s.slug, g.endereco
+  FROM casa.shape s
+  JOIN casa.shape mae ON mae.uuid = s.mae
+  JOIN casa.golden g ON g.ficha = s.uuid
+ WHERE mae.slug = 'card'
+   AND g.tipo = 'plataforma'
+ ORDER BY s.slug
+"""
+_RE_NIVEL_GOLDEN = re.compile(r"\b(?:nivel|classe)\s*=\s*([^\s,)]+)", re.IGNORECASE)
+_ESTADOS_TERMINAIS_CARD = frozenset(
+    {
+        "entregue",
+        "recusada",
+        "cancelada",
+        "englobada",
+        "encerrada",
+        "resolvido",
+        "resolvida",
+        "descartada",
+    }
+)
+_MAPA_NIVEL_INT = {0: "epico", 1: "feature", 2: "story", 3: "task", 4: "ideia"}
+
+
+def _sem_acento(texto: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", texto) if unicodedata.category(ch) != "Mn"
+    )
+
+
+def _normalizar_nivel_card(texto: str) -> str:
+    norm = _sem_acento((texto or "").strip().lower())
+    return "epico" if norm == "epic" else norm
 
 
 def traduzir_recusa_retrato(exc: Recusa) -> Recusa:
@@ -184,6 +232,8 @@ class FicharioBanco:
     def __init__(self, retrato: Retrato) -> None:
         self._retrato = retrato
         self._cache_ficha: dict[str, dict[str, Any] | None] = {}
+        self._cache_linhagem: dict[str, tuple[str, ...]] = {}
+        self._cache_niveis_card: dict[str, tuple[str, ...]] | None = None
 
     def _ler_completa(self, chave: str) -> dict[str, Any] | None:
         if chave in self._cache_ficha:
@@ -254,22 +304,77 @@ class FicharioBanco:
             verifica=verifica,
         )
 
-    def regua_padrao(self, classe: str) -> str | None:
-        dados = self._ler_completa(f"shape:{classe}")
-        if dados is None:
-            return None
-        ligs_saida = (
-            dados.get("ligacoes", {}).get("saida", {})
-            if isinstance(dados.get("ligacoes"), Mapping)
-            else {}
-        )
-        padroes = (
-            ligs_saida.get("regua-padrao")
-            or ligs_saida.get("verifica-se-por")
-            or ligs_saida.get("verificado-por")
-            or []
-        )
-        return str(padroes[0]).strip() if padroes else None
+    def _linhagem(self, classe: str) -> tuple[str, ...]:
+        cls = _normalizar_nome_classe(classe)
+        if cls in self._cache_linhagem:
+            return self._cache_linhagem[cls]
+        try:
+            linhas = self._retrato.consultar(_SQL_LINHAGEM_CLASSE, cls)
+        except Recusa as exc:
+            raise traduzir_recusa_retrato(exc) from exc
+        cadeia = tuple(str(r["slug"]).strip() for r in linhas if r.get("slug")) or (cls,)
+        self._cache_linhagem[cls] = cadeia
+        return cadeia
+
+    def reguas_padrao(self, classe: str) -> tuple[str, ...]:
+        encontradas: list[str] = []
+        vistos: set[str] = set()
+        for anc in reversed(self._linhagem(classe)):
+            dados = self._ler_completa(f"shape:{anc}")
+            if dados is None:
+                continue
+            ligs_saida = (
+                dados.get("ligacoes", {}).get("saida", {})
+                if isinstance(dados.get("ligacoes"), Mapping)
+                else {}
+            )
+            padroes = (
+                ligs_saida.get("verifica-se-por")
+                or ligs_saida.get("regua-padrao")
+                or ligs_saida.get("verificado-por")
+                or []
+            )
+            for item in padroes:
+                chave = str(item).strip()
+                if chave and chave not in vistos:
+                    vistos.add(chave)
+                    encontradas.append(chave)
+        return tuple(encontradas)
+
+    def reguas_candidatas(self, classe: str) -> tuple[str, ...]:
+        encontradas: set[str] = set()
+        for anc in self._linhagem(classe):
+            dados = self._ler_completa(f"shape:{anc}")
+            if dados is None:
+                continue
+            ligs_chegada = (
+                dados.get("ligacoes", {}).get("chegada", {})
+                if isinstance(dados.get("ligacoes"), Mapping)
+                else {}
+            )
+            for item in ligs_chegada.get("trata-de") or ligs_chegada.get("sobre") or []:
+                chave = str(item).strip()
+                if chave:
+                    encontradas.add(chave)
+        return tuple(sorted(encontradas))
+
+    def classes_do_nivel_card(self, nivel: str) -> tuple[str, ...]:
+        if self._cache_niveis_card is None:
+            try:
+                linhas = self._retrato.consultar(_SQL_CLASSES_DE_CARD)
+            except Recusa as exc:
+                raise traduzir_recusa_retrato(exc) from exc
+            mapa: dict[str, list[str]] = {}
+            for row in linhas:
+                slug = str(row.get("slug") or "").strip()
+                end = str(row.get("endereco") or "")
+                m = _RE_NIVEL_GOLDEN.search(end)
+                if slug and m:
+                    niv = _normalizar_nivel_card(m.group(1))
+                    if niv:
+                        mapa.setdefault(niv, []).append(slug)
+            self._cache_niveis_card = {k: tuple(v) for k, v in mapa.items()}
+        return self._cache_niveis_card.get(_normalizar_nivel_card(nivel), ())
 
     def ler_alvo(self, chave: str) -> AlvoVerificado | None:
         dados = self._ler_completa(chave)
@@ -307,8 +412,8 @@ class FicharioBanco:
         )
 
     def linhagem_compativel(self, classe_alvo: str, sobre: Sequence[str]) -> bool:
-        alvo_norm = _normalizar_nome_classe(classe_alvo)
-        return any(_normalizar_nome_classe(s) == alvo_norm for s in sobre)
+        linhagem = set(self._linhagem(classe_alvo))
+        return any(_normalizar_nome_classe(s) in linhagem for s in sobre)
 
 
 def _colher_via_leitor_unico(
@@ -855,18 +960,10 @@ def _enriquecer_alvo_release(
     )
 
 
-def _tarefas_bin() -> str:
-    sob = (os.environ.get("PF_LINT_TAREFAS") or "").strip()
-    if sob:
-        return sob
-    local = Path(__file__).resolve().parents[2] / "bin" / "tarefas"
-    return str(local) if local.is_file() else "tarefas"
-
-
 def _recusa_card_inexistente(chave: str, num: str) -> Recusa:
     return Recusa(
         1,
-        "alvo-inexistente",
+        "card-inexistente",
         onde="alvo",
         recebido=sanitizar_recebido(chave),
         regra=_REGRA_CONTEUDOS,
@@ -875,50 +972,97 @@ def _recusa_card_inexistente(chave: str, num: str) -> Recusa:
     )
 
 
-def carregar_alvo_card(
-    chave: str,
-    *,
-    rastreador: Any | None = None,
-    prazo_s: float = 30.0,
-) -> AlvoVerificado:
-    """Confere a existência de `card:<n>` no rastreador apontando `tarefas ler` se ausente."""
-    num = chave.split(":", 1)[1].lstrip("#") if ":" in chave else chave.lstrip("#")
-    if rastreador is not None and callable(getattr(rastreador, "ler_card", None)):
-        if not rastreador.ler_card(num):
-            raise _recusa_card_inexistente(chave, num)
-        return AlvoVerificado(chave=f"card:{num}", classe="card", slug=num, versao="vigente", card=num)
+def _importar_leitor_rastreador() -> tuple[Any, type[Exception]]:
+    bin_dir = str(Path(__file__).resolve().parents[2] / "bin")
+    if bin_dir not in sys.path:
+        sys.path.insert(0, bin_dir)
+    from _lint.esteira import FonteIndisponivel
+    from _lint.servico import _LeitorRastreadorReal
 
+    return _LeitorRastreadorReal, FonteIndisponivel
+
+
+def _item_card_terminal(item: Mapping[str, Any]) -> bool:
+    if item.get("resolvido_de") is not None:
+        return True
+    if str(item.get("estado_natureza") or "").strip().lower() == "terminal":
+        return True
+    if str(item.get("estado_fase") or "").strip().lower() == "terminal":
+        return True
+    for campo in ("estado", "estado_derivado"):
+        val = _sem_acento(str(item.get(campo) or "").strip().lower())
+        if val in _ESTADOS_TERMINAIS_CARD:
+            return True
+    return False
+
+
+def _nivel_do_item_card(item: Mapping[str, Any]) -> str:
+    if _normalizar_nivel_card(str(item.get("classe") or "")) == "incidente":
+        return "incidente"
+    nivel_nome = _normalizar_nivel_card(str(item.get("nivel_nome") or ""))
+    if nivel_nome:
+        return nivel_nome
+    bruto = item.get("nivel")
+    if isinstance(bruto, str):
+        return _normalizar_nivel_card(bruto)
+    if isinstance(bruto, int):
+        return _MAPA_NIVEL_INT.get(bruto, "")
+    return ""
+
+
+def _ler_item_rastreador(
+    chave: str,
+    num: str,
+    *,
+    rastreador: Any | None,
+    prazo_s: float,
+) -> Mapping[str, Any]:
+    if rastreador is not None:
+        if callable(getattr(rastreador, "_ler_item", None)):
+            return rastreador._ler_item(num) or {"_inexistente": True}
+        if callable(getattr(rastreador, "ler_card", None)):
+            res = rastreador.ler_card(num)
+            if not res:
+                return {"_inexistente": True}
+            return res if isinstance(res, Mapping) else {}
+    leitor_cls, erro_cls = _importar_leitor_rastreador()
+    leitor = leitor_cls(fim=time.monotonic() + max(1.0, float(prazo_s)))
     try:
-        proc = subprocess.run(
-            [_tarefas_bin(), "ler", num, "--cabecalho"],
-            capture_output=True,
-            text=True,
-            timeout=max(1.0, min(float(prazo_s), 30.0)),
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise Recusa(
-            5,
-            "tempo-esgotado",
-            onde="rastreador",
-            recebido=sanitizar_recebido(chave),
-            regra=_REGRA_CONTEUDOS,
-            cura=f"tempo esgotado ao verificar existência de '{chave}': {exc}",
-        ) from exc
-    except (OSError, subprocess.SubprocessError) as exc:
+        return leitor._ler_item(num)
+    except erro_cls as exc:
+        msg = str(exc)
+        if "prazo esgotado" in msg.lower():
+            raise Recusa(
+                5,
+                "tempo-esgotado",
+                onde="rastreador",
+                recebido=sanitizar_recebido(chave),
+                regra=_REGRA_CONTEUDOS,
+                cura=f"tempo esgotado ao consultar '{chave}' na API do rastreador: {msg}",
+            ) from exc
         raise Recusa(
             3,
             "dependencia-sem-resposta",
             onde="rastreador",
             recebido=sanitizar_recebido(chave),
             regra=_REGRA_CONTEUDOS,
-            cura=f"o rastreador não respondeu ao verificar existência de '{chave}': {exc}",
+            cura=f"a API do rastreador não respondeu ao consultar '{chave}': {msg}",
         ) from exc
 
-    if proc.returncode == 0 and proc.stdout.strip():
-        return AlvoVerificado(chave=f"card:{num}", classe="card", slug=num, versao="vigente", card=num)
-    saida_txt = f"{proc.stderr}\n{proc.stdout}"
-    if proc.returncode in (1, 2) and "é terminal" in saida_txt:
+
+def carregar_alvo_card(
+    chave: str,
+    *,
+    rastreador: Any | None = None,
+    fichario: LeitorFichario | None = None,
+    prazo_s: float = 30.0,
+) -> AlvoVerificado:
+    """Lê `card:<n>` pela API do rastreador e devolve o alvo com o tipo concreto do nível."""
+    num = chave.split(":", 1)[1].lstrip("#") if ":" in chave else chave.lstrip("#")
+    item = _ler_item_rastreador(chave, num, rastreador=rastreador, prazo_s=prazo_s)
+    if item.get("_inexistente"):
+        raise _recusa_card_inexistente(chave, num)
+    if _item_card_terminal(item):
         raise Recusa(
             1,
             "card-terminal",
@@ -928,16 +1072,18 @@ def carregar_alvo_card(
             cura=f"o card #{num} já está encerrado no rastreador; o histórico dele se lê pela busca",
             proximo=f"busca ler-analise card:{num}",
         )
-    if proc.returncode == 1:
-        raise _recusa_card_inexistente(chave, num)
-    detalhe = ((proc.stderr or proc.stdout).strip().splitlines() or [f"exit {proc.returncode}"])[0]
-    raise Recusa(
-        3,
-        "dependencia-sem-resposta",
-        onde="rastreador",
-        recebido=sanitizar_recebido(chave),
-        regra=_REGRA_CONTEUDOS,
-        cura=f"o rastreador não respondeu ao verificar existência de '{chave}': {detalhe}",
+    nivel = _nivel_do_item_card(item)
+    classe_concreta = "card"
+    if nivel and fichario is not None:
+        classes = fichario.classes_do_nivel_card(nivel)
+        if classes:
+            classe_concreta = classes[0]
+    return AlvoVerificado(
+        chave=f"card:{num}",
+        classe=classe_concreta,
+        slug=num,
+        versao="vigente",
+        card=num,
     )
 
 
@@ -1122,6 +1268,7 @@ def carregar_alvos(
                 carregar_alvo_card(
                     chave,
                     rastreador=rastreador,
+                    fichario=fichario,
                     prazo_s=max(1.0, restante_ms / 1000.0),
                 )
             )
