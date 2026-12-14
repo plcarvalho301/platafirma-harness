@@ -294,26 +294,106 @@ _hdr_sujeito() { [ -n "$AUTOR_HDR" ] && printf '%s' "x-auth-request-preferred-us
 # recusa de regra chegava à cadeira como `curl: (22) ... error: 400`, sem uma palavra sobre
 # o que a máquina disse. Com `--fail-with-body` (curl 8.5 no host) o corpo vem, e é ele que
 # carrega o texto da máquina — inclusive a lista de destinos que este card mandou escrever.
-_recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4=curl_err) e devolve a mensagem da API
+_emitir_erro() { # _emitir_erro <saida> <codigo> <onde> <recebido> <regra> <cura> <proximo> [fatos_json] [dispara_override]
+  local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="$7"
+  local fatos="${8:-{}}" disp_ov="${9:-}"
+  local classe="erro" dispara="null"
+  case "$saida" in
+    1) classe="engano"; dispara="null" ;;
+    2) classe="erro"; dispara="null" ;;
+    3) classe="quebra"; dispara='"parada:anomalia"' ;;
+    4) classe="bloqueio"; dispara='"parada:negacao-expressa"' ;;
+    5) classe="indeterminavel"; dispara="null" ;;
+    *) saida=5; classe="indeterminavel"; dispara="null" ;;
+  esac
+  if [ -n "$disp_ov" ]; then
+    dispara=$(jq -Rn --arg d "$disp_ov" '$d')
+  fi
+  if ! printf '%s' "$fatos" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    fatos='{}'
+  fi
+  if [ "${#recebido}" -gt 200 ]; then
+    recebido="${recebido:0:199}…"
+  fi
+  jq -cn \
+    --argjson saida "$saida" \
+    --arg classe "$classe" \
+    --arg codigo "$codigo" \
+    --argjson dispara "$dispara" \
+    --argjson fatos "$fatos" \
+    --arg onde "$onde" \
+    --arg recebido "$recebido" \
+    --arg regra "$regra" \
+    --arg cura "$cura" \
+    --arg proximo "$proximo" \
+    '({codigo: $codigo, onde: $onde, recebido: $recebido, regra: $regra, cura: $cura, proximo: $proximo}) as $e
+     | {
+         desfecho: {
+           saida: $saida,
+           classe_saida: $classe,
+           escopo: "tarefas",
+           codigo: $codigo,
+           dispara: $dispara,
+           fatos: $fatos
+         },
+         erro: $e,
+         erros: [$e]
+       }' >&2
+  return "$saida"
+}
+
+_registrar_escopo_sessao() { # _registrar_escopo_sessao <chave_ou_ref>
+  local ref="${1:-}"
+  [ -n "${PF_SESSAO:-}" ] && [ -n "$ref" ] || return 0
+  local escopo_ref lousa_py
+  escopo_ref=$(_ref_comando "$ref")
+  [ -n "$escopo_ref" ] || return 0
+  lousa_py="$(dirname "$(readlink -f "$0")")/../lib/cliente_io/lousa.py"
+  [ -f "$lousa_py" ] && python3 "$lousa_py" gravar-sessao escopo_atual "card:${escopo_ref}" >/dev/null 2>&1 || true
+  return 0
+}
+
+_recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4=curl_err) e emite diagnóstico + JSON estruturado
   local corpo="${1:-}" http_code="${2:-}" rota="${3:-}" curl_err="${4:-}"
-  local erro; erro=$(printf '%s' "$corpo" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
+  local api_cod="" erro="" frase="" exige="" caminho="" motivos="" aceitos="" fecho_atual="" fatos_json='{}'
+  if [ -n "$corpo" ] && printf '%s' "$corpo" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    api_cod=$(printf '%s' "$corpo" | jq -r '
+      if (.codigo // "") != "" then .codigo
+      elif ((.type // "") | startswith("urn:platafirma:rastreador:problema:")) then (.type | split(":") | last)
+      else empty end' 2>/dev/null || true)
+    erro=$(printf '%s' "$corpo" | jq -r '.detail // .erro // empty' 2>/dev/null || true)
+    frase=$(printf '%s' "$corpo" | jq -r '.frase_destinos // empty' 2>/dev/null || true)
+    exige=$(printf '%s' "$corpo" | jq -r '.exige // empty' 2>/dev/null || true)
+    caminho=$(printf '%s' "$corpo" | jq -r '(.caminho // []) | map(
+      if type == "object" then
+        if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end)
+        elif ((.chave // "") | tostring | test("\\.t[0-9]+$")) then (.chave | tostring | sub("^.*\\."; ""))
+        elif ((.chave // "") | tostring | test("^[0-9]{4}\\.[0-9]+$")) then "#" + (.chave | tostring | sub("^[0-9]{4}\\."; ""))
+        elif (.chave // "") != "" then (.chave | tostring)
+        else "#\(.id // "?")" end
+      else
+        if (tostring | test("^(t[0-9]+|dt-|pe-|#)")) then tostring
+        elif (tostring | test("\\.t[0-9]+$")) then (tostring | sub("^.*\\."; ""))
+        elif (tostring | test("^[0-9]{4}\\.[0-9]+$")) then "#" + (tostring | sub("^[0-9]{4}\\."; ""))
+        else "#\(.)" end
+      end) | join(" → ")' 2>/dev/null || true)
+    motivos=$(printf '%s' "$corpo" | jq -r '(.motivos // [])[] | "  \(.codigo)\t\(.nome)"' 2>/dev/null || true)
+    aceitos=$(printf '%s' "$corpo" | jq -r '(.aceitos // [])[] | "  aceito: \(.codigo) (\(.nome))"' 2>/dev/null || true)
+    fecho_atual=$(printf '%s' "$corpo" | jq -r 'if .fecho_atual then "  já fechado: \(.fecho_atual.resultado) — \(.fecho_atual.destino) (\(.fecho_atual.por // "—"), \(.fecho_atual.em))" else empty end' 2>/dev/null || true)
+    fatos_json=$(printf '%s' "$corpo" | jq -c '
+      (if (.fatos | type) == "object" then .fatos else {} end)
+      + ([
+          "detail", "destinos", "frase_destinos", "caminho", "motivos", "validos",
+          "faltam", "decisao", "abertos", "vivos_story", "insumos_story", "exige",
+          "apagado", "fecho_atual", "aceitos", "linha", "recusados",
+          "versao_atual", "versao_recebida", "comentario_id", "insumo_id", "estado"
+        ] as $ks | . as $c | reduce $ks[] as $k ({}; if ($c[$k] != null) then . + {($k): $c[$k]} else . end))' 2>/dev/null || printf '{}')
+  fi
   if [ -z "$erro" ] && [ -n "$(printf '%s' "$corpo" | tr -d '[:space:]')" ]; then
     erro=$(printf '%s' "$corpo" | tr '\r\n' ' ' | cut -c1-300)
   fi
-  # A LISTA DE DESTINOS SAIU DE DENTRO DE `.erro` E VIROU CAMPO: no board ela
-  # empurrava a coluna, e a API passou a devolver causa e lista separadas. Aqui elas se
-  # recolam, porque quem lê terminal quer a frase inteira — o CLI não regride com a mudança
-  # de forma. Recusa sem o campo (nascimento, validação de corpo) segue imprimindo só a causa.
-  local frase; frase=$(printf '%s' "$1" | jq -r '.frase_destinos // empty' 2>/dev/null || true)
   [ -n "$frase" ] && erro="$erro · $frase"
-  # A API fala em `?cascata=1` porque é o parâmetro DELA; quem está no terminal digita
-  # `--cascata`. Traduzir na borda é o certo: a API não deve conhecer as flags dos seus
-  # clientes, e mandar alguém montar query string na mão para responder uma pergunta que o
-  # verbo já sabe fazer é devolver o trabalho que este verbo existe para tirar.
   erro="${erro//\`?cascata=1\`/\`--cascata\`}"
-  # CARD #3597 (R16, R31): `exige` é o nome do campo que falta — hoje só `registro-de-negocio`
-  # —, para quem lê agir sem reparsear a frase; a tradução é a linha de comando que resolve.
-  local exige; exige=$(printf '%s' "$1" | jq -r '.exige // empty' 2>/dev/null || true)
   if [ "$exige" = "registro-de-negocio" ]; then
     erro="$erro · tarefas criar \"<título>\" --registro \"<porquê>\" (com --estado priorizada exige corpo no padrão; item existente: tarefas comentar <id> \"registro de negócio: <porquê>\" e repita o ato)"
   fi
@@ -323,28 +403,102 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
       *) erro="$erro · tarefas mover <id> priorizada --decisao <n>" ;;
     esac
   fi
-  # CARD #3526 (R23): o vínculo que fecharia ciclo volta com `caminho` (ids), e a recusa o mostra.
-  # #4250: o passo do caminho que é task sai como `t<n>` quando a API manda a chave dele.
-  local caminho; caminho=$(printf '%s' "$1" | jq -r '(.caminho // []) | map(if type == "object" and ((.chave // "") | tostring | test("\\.t[0-9]+$")) then (.chave | tostring | sub("^[0-9]+\\."; "")) else "#\(if type == "object" then .id else . end)" end) | join(" → ")' 2>/dev/null || true)
   [ -n "$caminho" ] && erro="$erro · caminho: $caminho"
-  # `-S` sai do curl porque a mensagem util e o CORPO, e a linha `curl: (22) ... 400` so
-  # empurrava o texto da maquina para fora da tela. Falha SEM corpo (rede, servico fora)
-  # nao fica muda: cai no ramo abaixo, com o endereco que nao respondeu.
   if [ -z "$erro" ]; then
-    local onde="${rota:+ ($rota)}" detalhe="sem corpo de erro"
+    local onde_r="${rota:+ ($rota)}" detalhe="sem corpo de erro"
     if [ -n "$http_code" ] && [ "$http_code" != "000" ]; then
       detalhe="HTTP $http_code, sem corpo de erro"
     elif [ -n "$curl_err" ]; then
       detalhe="$curl_err"
     fi
-    erro="falha ao falar com o rastreador em $BASE${onde} ($detalhe)"
+    erro="falha ao falar com o rastreador em $BASE${onde_r} ($detalhe)"
   fi
   printf '%s\n' "$erro" >&2
-  # CARD #3526 (R24): despriorizar sem código da lista (ou com código fora dela) volta com
-  # `motivos`, [{codigo, nome}]. A lista é do registro; o verbo só a imprime, uma por linha.
-  local motivos; motivos=$(printf '%s' "$corpo" | jq -r '(.motivos // [])[] | "  \(.codigo)\t\(.nome)"' 2>/dev/null || true)
   [ -n "$motivos" ] && printf 'motivos (um destes códigos em --motivo):\n%s\n' "$motivos" >&2
-  return 1
+  [ -n "$aceitos" ] && printf '%s\n' "$aceitos" >&2
+  [ -n "$fecho_atual" ] && printf '%s\n' "$fecho_atual" >&2
+  local saida=1 cod_verbo="" disp_ov="" proximo="" ato_atual="${cmd:-ler}"
+  case "$http_code" in
+    ''|000)
+      saida=3; cod_verbo="rastreador-indisponivel"; disp_ov="parada:dependencia-externa"; proximo="ops listar instancia" ;;
+    503)
+      saida=3; disp_ov="parada:dependencia-externa"; proximo="ops listar instancia"
+      case "$api_cod" in
+        banco-indisponivel|eventos-indisponivel) cod_verbo="$api_cod" ;;
+        *) cod_verbo="rastreador-indisponivel" ;;
+      esac ;;
+    500|502|504)
+      saida=5; cod_verbo="${api_cod:-falha-interna}"; proximo="ops listar instancia" ;;
+    401)
+      saida=4; cod_verbo="sujeito-ausente"; proximo="" ;;
+    403)
+      saida=4; proximo=""
+      case "$api_cod" in
+        origem-estranha|recusa-de-papel) cod_verbo="$api_cod" ;;
+        sem-sujeito) cod_verbo="sujeito-ausente" ;;
+        *) cod_verbo="recusa-de-papel" ;;
+      esac ;;
+    404)
+      saida=1
+      case "$rota" in
+        *"/insumos/"*) cod_verbo="insumo-inexistente"; proximo="tarefas insumo --help" ;;
+        *) cod_verbo="card-inexistente"; proximo="tarefas listar" ;;
+      esac ;;
+    410)
+      saida=1; cod_verbo="card-apagado"; proximo="tarefas listar" ;;
+    400|422)
+      saida=2
+      case "$api_cod" in
+        argumento-invalido|transicao-recusada|valor-fora-do-registro|tipo-comentario-invalido|veredito-invalido|estagio-proibido|trecho-invalido|cascata-exigida|motivo-ausente|pai-ausente|registro-ausente|combinacao-invalida|item-inventario-nao-validavel|tipo-modelo-invalido)
+          cod_verbo="$api_cod" ;;
+        *) cod_verbo="argumento-invalido" ;;
+      esac
+      case "$cod_verbo" in
+        transicao-recusada)
+          if [ "$exige" = "decisao" ]; then
+            proximo="tarefas mover <id> priorizada --decisao <n>"
+          else
+            proximo="tarefas estados"
+          fi ;;
+        tipo-comentario-invalido) proximo="tarefas comentar --help" ;;
+        veredito-invalido)        proximo="tarefas aceite --help" ;;
+        valor-fora-do-registro)   proximo="tarefas estados" ;;
+        *)                        proximo="tarefas $ato_atual --help" ;;
+      esac
+      case "$erro" in
+        *"insumo não é tipo de comentário"*|*"/insumos"*)
+          cod_verbo="tipo-comentario-invalido"
+          proximo='tarefas insumo criar <card> --vira <classe> --titulo "<título>" --desc-stdin' ;;
+      esac ;;
+    409)
+      case "$api_cod" in
+        sem-rodada-aberta)       saida=1; cod_verbo="sem-rodada-aberta"; proximo="tarefas aceite --help" ;;
+        comentario-fechado)      saida=1; cod_verbo="comentario-fechado"; proximo="tarefas comentarios --help" ;;
+        card-entregue)           saida=1; cod_verbo="card-entregue"; proximo="tarefas listar" ;;
+        conflito-de-ideia)       saida=1; cod_verbo="conflito-de-ideia"; proximo="tarefas listar" ;;
+        balde-ja-saiu)           saida=1; cod_verbo="balde-ja-saiu"; proximo="tarefas dt listar" ;;
+        posto-em-disputa)        saida=2; cod_verbo="posto-em-disputa"; proximo="tarefas $ato_atual --help" ;;
+        ciclo-de-bloqueio)       saida=2; cod_verbo="ciclo-de-bloqueio"; proximo="tarefas bloquear --help" ;;
+        vinculo-invalido)        saida=2; cod_verbo="vinculo-invalido"; proximo="tarefas $ato_atual --help" ;;
+        comentario-em-uso)       saida=2; cod_verbo="comentario-em-uso"; proximo="tarefas comentar --help" ;;
+        insumo-estado-invalido)  saida=2; cod_verbo="insumo-estado-invalido"; proximo="tarefas insumo --help" ;;
+        versao-desatualizada)    saida=2; cod_verbo="versao-desatualizada"; proximo="tarefas ler --help" ;;
+        despacho-sem-elegiveis)  saida=2; cod_verbo="despacho-sem-elegiveis"; proximo="tarefas dt listar" ;;
+        *)                       saida=2; cod_verbo="${api_cod:-vinculo-invalido}"; proximo="tarefas $ato_atual --help" ;;
+      esac ;;
+    405)
+      saida=2; cod_verbo="metodo-nao-permitido"; proximo="tarefas --help" ;;
+    413)
+      saida=2; cod_verbo="corpo-grande"; proximo="tarefas $ato_atual --help" ;;
+    429)
+      saida=2; cod_verbo="limite-de-erros"; proximo="" ;;
+    5*)
+      saida=5; cod_verbo="${api_cod:-falha-interna}"; proximo="ops listar instancia" ;;
+    *)
+      saida=1; cod_verbo="${api_cod:-card-inexistente}"; proximo="tarefas listar" ;;
+  esac
+  _emitir_erro "$saida" "$cod_verbo" "tarefas ${ato_atual}${rota:+ ($rota)}" "${rota:-$BASE}" "verbo:tarefas#o-que-trava" "$erro" "$proximo" "$fatos_json" "$disp_ov"
+  return "$saida"
 }
 
 # RECUSA E' FALHA (medido 12/09/2026): `|| _recusa` imprimia a causa e a funcao seguia
@@ -379,8 +533,9 @@ _exec_curl_cru() { # _exec_curl_cru MÉTODO /caminho [corpo_em_stdin=0|1]  — s
         ;;
       *) http_code=""; saida="$bruto" ;;
     esac
-    _recusa "$saida" "$http_code" "$metodo $caminho" "$curl_err"
-    return 1
+    local rc_rec=1
+    _recusa "$saida" "$http_code" "$metodo $caminho" "$curl_err" || rc_rec=$?
+    return "$rc_rec"
   fi
   local ultima="${bruto##*$'\n'}"
   case "$ultima" in
@@ -535,10 +690,10 @@ _exec_curl() { # _exec_curl MÉTODO /caminho [corpo_em_stdin=0|1]
   # Os termos se leem ANTES da rota pedida, e a rota pedida é a última chamada do caminho comum.
   _funil_termos >/dev/null
   if [[ "$rota" =~ ^/itens/([^/]+)/ ]] && [ "${BASH_REMATCH[1]}" != "chave" ]; then
-    local jc; jc=$(_exec_curl_cru GET "/itens/${BASH_REMATCH[1]}") || return 1
+    local jc; jc=$(_exec_curl_cru GET "/itens/${BASH_REMATCH[1]}") || return $?
     _funil_confere "$jc" || return $?
   fi
-  local corpo; corpo=$(_exec_curl_cru "$@") || return 1
+  local corpo; corpo=$(_exec_curl_cru "$@") || return $?
   _funil_podar "$corpo"
 }
 
@@ -560,10 +715,12 @@ _exec_curl() { # _exec_curl MÉTODO /caminho [corpo_em_stdin=0|1]
 # a conversão mora exclusivamente em `api/logica.py:para_html` (platafirma-rastreador),
 # exposta por `POST /para-html`. O verbo não mantém cópia local do algoritmo.
 para_html() {
-  local texto resp html
+  local texto resp html rc=0
   texto=$(cat)
-  resp=$(printf '%s' "$texto" | jq -Rs '{texto: .}' | envia POST /para-html) \
-    || { echo "erro ao converter corpo na API (POST /para-html no rastreador)" >&2; return 1; }
+  resp=$(printf '%s' "$texto" | jq -Rs '{texto: .}' | envia POST /para-html) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    return "$rc"
+  fi
   html=$(printf '%s' "$resp" | jq -r '.html // empty' 2>/dev/null)
   if [ -z "$html" ] && [ -n "$(printf '%s' "$texto" | tr -d '[:space:]')" ]; then
     echo "resposta invalida de POST /para-html no rastreador" >&2
@@ -583,85 +740,6 @@ t = html.escape(os.environ["FRAG"].replace("\r\n", "\n"))
 print(re.sub(r"\n{2,}", "</p><p>", t).replace("\n", "<br>"), end="")'
 }
 
-# quando um servidor sem resolução de HTML recusa `antes` com «ocorre 0 vezes»,
-# resolve `antes` e `depois` (como `tarefas ler` exibe: listas `1. `/`  - `, tags inline
-# `<code>`/`<strong>` omitidas, « » e …) contra o `.descricao` do item e devolve o par HTML.
-_resolve_trecho_no_corpo() { # _resolve_trecho_no_corpo <json_item> <antes> <depois>
-  ITEM_J="$1" ANTES_RAW="$2" DEPOIS_RAW="$3" python3 -c '
-import html, json, os, re, sys
-
-corpo = (json.loads(os.environ["ITEM_J"]).get("descricao") or "")
-antes_txt = os.environ["ANTES_RAW"].replace("\r\n", "\n")
-depois_txt = os.environ["DEPOIS_RAW"].replace("\r\n", "\n")
-if not corpo or not antes_txt.strip():
-    sys.exit(1)
-
-TAG_INLINE = r"(?:</?(?:code|strong|em|a|span|b|i)(?:\s[^>]*)?>)*"
-TAG_ABRE = r"(?:<(?:code|strong|em|a|span|b|i)(?:\s[^>]*)?>)*"
-TAG_FECHA = r"(?:</(?:code|strong|em|a|span|b|i)>)*"
-MARC_RE = re.compile(r"^(\s*(?:\d+\.|[-*])\s+)(.*)$")
-
-def tok_re(tok):
-    if tok.isspace():
-        return r"(?:\s|&nbsp;)+"
-    mapa = {"&": r"(?:&amp;|&)", "<": r"(?:&lt;|<)", ">": r"(?:&gt;|>)",
-            "\"": r"(?:&quot;|&#34;|\")", "\x27": r"(?:&#x27;|&#39;|\x27)"}
-    return "".join(mapa.get(c, re.escape(c)) for c in tok)
-
-def linha_re(s):
-    toks = re.findall(r"\s+|\w+|[^\w\s]", s)
-    return f"{TAG_ABRE}{TAG_INLINE.join(tok_re(t) for t in toks)}{TAG_FECHA}" if toks else ""
-
-linhas = [l for l in antes_txt.split("\n") if l != ""]
-if not linhas:
-    sys.exit(1)
-partes, marcs = [], []
-for idx, l in enumerate(linhas):
-    m = MARC_RE.match(l)
-    if m:
-        mc, r = m.group(1), m.group(2)
-        marcs.append((mc, r))
-        pm, pr = linha_re(mc), linha_re(r)
-        partes.append(f"(?:(?P<_li0><li(?:\\s[^>]*)?>\\s*)|(?:{pm})){pr}" if idx == 0 else f"(?:<li(?:\\s[^>]*)?>\\s*|{pm}){pr}")
-    else:
-        marcs.append(("", l))
-        partes.append(linha_re(l))
-
-sep_re = r"\s*(?:<br\s*/?>|</?(?:p|li|ol|ul|blockquote|h[1-6]|pre)(?:\s[^>]*)?>|\s)+\s*"
-achados = list(re.finditer(sep_re.join(partes), corpo))
-if len(achados) != 1:
-    sys.exit(1)
-m = achados[0]
-li0 = m.groupdict().get("_li0") or ""
-em_li = bool(li0)
-ini, fim = m.start() + len(li0), m.end()
-trecho_h = corpo[ini:fim]
-if corpo.count(trecho_h) != 1:
-    sys.exit(1)
-antes_base = "\n".join(r if em_li else (mc + r) for mc, r in marcs)
-linhas_dep = [l for l in depois_txt.split("\n") if l != ""] if depois_txt else []
-if em_li and linhas_dep:
-    linhas_dep_limpas = [MARC_RE.match(l).group(2) if MARC_RE.match(l) else l for l in linhas_dep]
-    depois_base = "\n".join(linhas_dep_limpas)
-else:
-    linhas_dep_limpas = linhas_dep
-    depois_base = depois_txt
-
-if depois_txt == "":
-    depois_h = ""
-elif len(linhas) == 1 and len(linhas_dep) == 1 and depois_base.startswith(antes_base):
-    depois_h = trecho_h + html.escape(depois_base[len(antes_base):])
-else:
-    depois_h = "<br>".join(html.escape(l) for l in linhas_dep_limpas)
-    for mt in re.finditer(r"<(code|strong|em)(\s[^>]*)?>([^<>]+)</\1>", trecho_h):
-        tg, at, mi = mt.group(1), mt.group(2) or "", mt.group(3)
-        bl = f"<{tg}{at}>{mi}</{tg}>"
-        if bl not in depois_h:
-            depois_h = re.sub(rf"(?<![</>a-zA-Z0-9_]){re.escape(mi)}(?![</>a-zA-Z0-9_])", bl, depois_h, count=1)
-
-print(json.dumps({"antes": trecho_h, "depois": depois_h}))
-'
-}
 
 para_texto() {
   python3 -c '
@@ -845,7 +923,7 @@ listar_quadro() {
   done
   local q=""
   [ "$paradas" -eq 1 ] || q="?dormentes=excluir"
-  local corpo; corpo=$(busca GET "/quadro/$tipo$q") || return 1
+  local corpo; corpo=$(busca GET "/quadro/$tipo$q") || return $?
   if [ "$json" -eq 1 ]; then
     printf '%s\n' "$corpo" | _normalizar_ids_listagem
     return 0
@@ -1035,7 +1113,7 @@ _resolver_ref() {
       [ -f "$arq_p" ] && p_ctx=$(cat "$arq_p" 2>/dev/null || true)
       if [[ "$p_ctx" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
         if r=$(_exec_curl GET "$(_apipath "/itens/chave/$(_url_enc "${p_ctx}.t${tn}")")" 0 2>/dev/null); then
-          id_res=$(printf '%s' "$r" | jq -r '.id // empty' 2>/dev/null || true)
+          id_res=$(printf '%s' "$r" | jq -r '.chave // empty' 2>/dev/null || true)
           if [ -n "$id_res" ]; then
             printf '%s' "$r"
             return 0
@@ -1051,8 +1129,8 @@ _resolver_ref() {
           | (if ($por_q | length) > 0 then $por_q else $all end) as $cand
           | [$cand[] | select([(.ancestrais // [])[]? | select(.nivel == 2 and (.estado == "em-execucao" or .estado == "em-refinamento-tecnico"))] | length > 0)] as $ativos
           | (if ($ativos | length) > 0 then $ativos else $cand end)
-          | sort_by(.ultimo_movimento // .criado_em // "", .id) | last
-          | if . != null and .id != null then {id: .id, chave: .chave, rotulo: .rotulo, origem: "item"} else empty end
+          | sort_by(.ultimo_movimento // .criado_em // "", .chave // "") | last
+          | if . != null and (.chave // "") != "" then {chave: .chave, rotulo: .rotulo, origem: "item"} else empty end
         ' 2>/dev/null || true)
         if [ -n "$obj_res" ]; then
           printf '%s' "$obj_res"
@@ -1077,20 +1155,28 @@ so_id() {
   chave_res=$(printf '%s' "$r" | jq -r '.chave // empty')
   if [ "$origem" = "balde" ] || [ -z "$chave_res" ]; then
     rot_b=$(printf '%s' "$r" | jq -r '.rotulo // .chave // empty')
-    printf 'item %s é entrega pequena no balde (%s), não é card em item — use tarefas dt ler/matar/restack/raio\n' "$1" "${rot_b:-balde}" >&2
-    return 1
+    local msg="item $1 é entrega pequena no balde (${rot_b:-balde}), não é card em item — use tarefas dt/achado/desvio ou fila"
+    printf '%s\n' "$msg" >&2
+    _emitir_erro 2 "balde-em-ato-de-card" "tarefas ${cmd:-ler}" "$1" "verbo:tarefas#o-que-trava" "$msg" "tarefas dt ler ${rot_b:-$1}" "$(jq -cn --arg ref "$1" --arg rot "${rot_b:-balde}" '{referencia: $ref, balde: $rot}')"
+    return 2
   fi
   printf '%s' "$chave_res"
 }
 
 # Referência canônica curta aceita em comandos do CLI (ex.: `2026.4748` → `4748`, `2026.1675.dt` → `dt-1675`,
-# `2026.4748.t1` → `4748.t1`; fora do ano corrente mantém a chave completa).
+# `2026.0500.pe` → `pe-0500`, `2026.4748.t1` → `4748.t1`; fora do ano corrente mantém a chave completa).
 _ref_comando() {
   local chave="$1" ano_atual
   ano_atual=$(TZ=America/Sao_Paulo date +%Y)
   if [[ "$chave" =~ ^([0-9]{4})\.([0-9]+)$ ]]; then
     if [ "${BASH_REMATCH[1]}" = "$ano_atual" ]; then
       printf '%s' "$((10#${BASH_REMATCH[2]}))"
+    else
+      printf '%s' "$chave"
+    fi
+  elif [[ "$chave" =~ ^([0-9]{4})\.([0-9]+)\.pe$ ]]; then
+    if [ "${BASH_REMATCH[1]}" = "$ano_atual" ]; then
+      printf 'pe-%s' "${BASH_REMATCH[2]}"
     else
       printf '%s' "$chave"
     fi
@@ -1128,6 +1214,8 @@ def _rot_de_chave($k):
   else
     ($k | tostring) as $s
     | if ($s | test("\\.t[0-9]+$")) then ($s | sub("^.*\\."; ""))
+      elif ($s | test("^[0-9]{4}\\.[0-9]+\\.pe$")) then
+        ("pe-" + ($s | capture("^[0-9]{4}\\.(?<n>[0-9]+)\\.pe$").n | fmt4))
       elif ($s | test("^[0-9]{4}\\.[0-9]+\\.(dt|achado|desvio)$")) then
         ("dt-" + ($s | capture("^[0-9]{4}\\.(?<n>[0-9]+)\\.").n | fmt4))
       elif ($s | test("^[0-9]{4}\\.[0-9]+$")) then
@@ -1140,33 +1228,40 @@ def rotn:
   elif ((.chave // "") | test("\\.t[0-9]+$")) then (.chave | sub("^.*\\."; ""))
   elif (_rot_de_chave(.chave) != null) then _rot_de_chave(.chave)
   elif (.numero != null) then (.numero | fmt4)
-  else (.id | fmt4)
+  elif (.chave // "") != "" then (.chave | tostring)
+  else "?"
   end;
 def rot:
   rotn as $r
-  | if ($r | test("^(t[0-9]+|dt-)")) then $r else "#\($r)" end;
+  | if ($r | test("^(t[0-9]+|dt-|pe-)")) then $r else "#\($r)" end;
 def rotk($k):
   if ($k == null or $k == "") then null
-  elif (($k | tostring) | test("^(t[0-9]+|dt-)")) then ($k | tostring)
+  elif (($k | tostring) | test("^(t[0-9]+|dt-|pe-)")) then ($k | tostring)
   elif (($k | tostring) | test("^([0-9]{2}\\.)?[0-9]{4,}$")) then "#\($k)"
   else
     _rot_de_chave($k) as $r
     | if $r == null then null
-      elif ($r | test("^(t[0-9]+|dt-)")) then $r
+      elif ($r | test("^(t[0-9]+|dt-|pe-)")) then $r
       else "#\($r)"
       end
   end;
 def rotx($m):
-  (if type == "object" then . else {id: .} end) as $o
+  (if type == "object" then . else {chave: (if (type == "string") then . else null end), id: (if (type == "number") then . else null end)} end) as $o
   | (if ($o.rotulo // "") != "" then ($o | rot)
-     else (rotk($o.chave // ($m[($o.id | tostring)])) // "#\($o.id | fmt4)")
+     elif ($o.chave // "") != "" then (rotk($o.chave) // ($o.chave | tostring))
+     elif ($o.id != null) and ($m[($o.id | tostring)] != null) then (rotk($m[($o.id | tostring)]) // ($m[($o.id | tostring)] | tostring))
+     else "#?"
      end);
 def mapa_chaves:
   ((reduce ((.filhas // [])[], (.bloqueia // [])[], (.bloqueado_por // [])[]) as $f
     ({}; if ($f | type) == "object" and (($f.rotulo // $f.chave) != null)
-         then .[($f.id | tostring)] = ($f.rotulo // $f.chave) else . end))
-   + (if .id and ((.rotulo // .chave) != null)
-      then {(.id | tostring): (.rotulo // .chave)} else {} end));
+         then (if $f.id != null then .[($f.id | tostring)] = ($f.rotulo // $f.chave) else . end)
+              | (if ($f.chave // "") != "" then .[($f.chave | tostring)] = ($f.rotulo // $f.chave) else . end)
+         else . end))
+   + (if ((.rotulo // .chave) != null)
+      then ((if .id != null then {(.id | tostring): (.rotulo // .chave)} else {} end)
+            + (if (.chave // "") != "" then {(.chave | tostring): (.rotulo // .chave)} else {} end))
+      else {} end));
 '
 
 # O nome de exibição de um item pelo id (#4250): `t<n>` na task, `#id` no card; com `n` no segundo
@@ -1244,15 +1339,16 @@ ler() {
       | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
     return 0
   fi
-  id=$(printf '%s' "$res" | jq -r '.chave // .id')
+  id=$(printf '%s' "$res" | jq -r '.chave // empty')
   # UMA LEITURA SERVE A TUDO: o detalhe do item já traz o vínculo (`bloqueia`,
   # `bloqueado_por`, #3523) e, quando o item tem filha, `filhas` em ordem de dependência. Antes as
   # filhas vinham de uma segunda chamada que puxava o board inteiro e peneirava por pai.
   local q="" _MANTER_FILHAS_TERMINAIS="$todas_filhas"
   [ "$direto" -eq 1 ] && q="?direto=1"
   local j; j=$(busca GET "/itens/$id$q") || return $?
-  local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then (.chave // (.id | tostring)) elif .nivel == 3 then ((.chave // "") | sub("\\.t[0-9]+$"; "")) else empty end' 2>/dev/null || true)
+  local p_lembrar; p_lembrar=$(printf '%s' "$j" | jq -r 'if .nivel == 2 then (.chave // empty) elif .nivel == 3 then ((.chave // "") | sub("\\.t[0-9]+$"; "")) else empty end' 2>/dev/null || true)
   [ -n "$p_lembrar" ] && _lembra_pai "$p_lembrar"
+  _registrar_escopo_sessao "$id"
   if [ "$como_json" -eq 1 ]; then
     if [ -n "$troca_linha" ]; then
       printf '%s' "$j" | jq --argjson r "$res" '. + {resolvido_de_antigo: $r.resolvido_de_antigo}'
@@ -1279,7 +1375,7 @@ ler() {
       + (if .descricao_versao != null then " · versão: \(.descricao_versao)" else "" end)
       + (if .missao then "\n  missão: \(.missao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
-      + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
+      + (if .resolvido_de then "\n  resolvido de: \(rotk(.resolvido_de) // ("#" + (.resolvido_de | tostring | ltrimstr("#")))) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (if ((.bloqueado_por // []) | length) > 0
@@ -1306,7 +1402,7 @@ ler() {
       + (if .descricao_versao != null then " · versão: \(.descricao_versao)" else "" end)
       + (if .missao then "\n  missão: \(.missao)" else "" end)
       + (if (.ancestrais|length) > 0 then "\n  em: " + ([.ancestrais[] | "\(rot) \(.titulo)"] | join(" > ")) else "" end)
-      + (if .resolvido_de then "\n  resolvido de: #\(.resolvido_de) (englobado neste item; use --direto para ler o original)" else "" end)
+      + (if .resolvido_de then "\n  resolvido de: \(rotk(.resolvido_de) // ("#" + (.resolvido_de | tostring | ltrimstr("#")))) (englobado neste item; use --direto para ler o original)" else "" end)
       + (if ((.bloqueia // []) | length) > 0
          then "\n  bloqueia: " + ([.bloqueia[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)
       + (if ((.bloqueado_por // []) | length) > 0
@@ -1362,7 +1458,7 @@ filhas_do_json() {
   if [ "${2:-}" = "--todas" ]; then
     incluir_todas=1
   else
-    termos=$(busca GET /registro | jq -c '[.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]') || return 1
+    termos=$(busca GET /registro | jq -c '[.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]') || return $?
   fi
   printf '%s' "$1" | jq -r --argjson term "$termos" --argjson todas "$incluir_todas" "$JQ_ROT"'
     ($term + ["entregue","recusada","cancelada","englobada","encerrada","resolvido"] | unique) as $t
@@ -1435,7 +1531,7 @@ pai_e_irmas() { # pai_e_irmas <id-do-pai>
 # isso". Duas palavras para a mesma coisa em quatro subcomandos vizinhos é o tipo de atrito
 # que se paga em toda chamada.
 assinar() {
-  local id; id=$(so_id "$1"); shift
+  local id; id=$(so_id "$1") || return $?; shift
   local aprovador="" decisao="" motivo=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1446,16 +1542,16 @@ assinar() {
     esac
   done
   [ -n "$aprovador" ] || { echo "uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo \"<txt>\"]" >&2; exit 2; }
-  # A regra de "recusado exige motivo" (F9 §4.3, e CHECK no schema) mora na API e no banco.
-  # Aqui NÃO se duplica: uma cópia local divergiria no dia em que a regra mudasse, e a
-  # recusa da API já chega legível por `--fail-with-body`.
-  jq -n --arg a "$aprovador" --arg d "$decisao" --arg t "$motivo" \
+  local resp
+  resp=$(jq -n --arg a "$aprovador" --arg d "$decisao" --arg t "$motivo" \
      '{aprovador:$a}
       + (if $d == "" then {} else {decisao:$d} end)
       + (if $t == "" then {} else {texto:$t} end)' \
-    | envia POST "/itens/$id/sign-offs" \
+    | envia POST "/itens/$id/sign-offs") || return $?
+  printf '%s' "$resp" \
     | jq -r --arg it "$(rotulo_de "$id")" '"sign-off de \(.aprovador) em \($it): \(.decisao // "PENDENTE")"
              + (if .texto then " — \(.texto)" else "" end)'
+  _registrar_escopo_sessao "$id"
 }
 
 criar() {
@@ -1540,8 +1636,10 @@ criar() {
   if [ "$classe" = "planejado" ] && { [ "$n" = 2 ] || [ "$n" = 3 ]; }; then
     case "$estado_opt" in
       captada|em-lapidacao|em-parecer)
-        echo "recusado: story e task não têm '$estado_opt' (regra do dono, 20/10/2026): nascem em priorizada (story sem pai exige --registro \"<porquê>\"); para captar sem registro ou antes da aposta, use --nivel ideia ou --nivel feature" >&2
-        exit 4 ;;
+        local msg_ep="recusado: story e task não têm '$estado_opt' (regra do dono, 20/10/2026): nascem em priorizada (story sem pai exige --registro \"<porquê>\"); para captar sem registro ou antes da aposta, use --nivel ideia ou --nivel feature"
+        printf '%s\n' "$msg_ep" >&2
+        _emitir_erro 2 "estagio-proibido" "tarefas criar" "$estado_opt" "verbo:tarefas#o-que-trava" "$msg_ep" "tarefas criar --help" "$(jq -cn --arg e "$estado_opt" --arg n "$nivel" '{estado: $e, nivel: $n}')"
+        return 2 ;;
     esac
   fi
   local est_default="captada"
@@ -1551,7 +1649,8 @@ criar() {
     est_default="priorizada"
   fi
   local est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
-  jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson n "$n" --arg c "$cadeira" \
+  local resp_criar chave_criada
+  resp_criar=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson n "$n" --arg c "$cadeira" \
         --arg p "$pai" --arg cl "$classe" --arg e "$est" \
         --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --arg r "$registro" --arg m "$missao" \
      '{titulo:$t, classe:$cl, estado:$e}
@@ -1564,8 +1663,10 @@ criar() {
       + (if $cx == "" then {} else {complexidade:$cx} end)
       + (if $m == "" then {} else {missao:$m} end)
       + (if $r == "" then {} else {registro:$r} end)' \
-    | envia POST /itens \
-    | jq -r "$JQ_ROT"'"item \(rotn) criado: \(.titulo)"'
+    | envia POST /itens) || return $?
+  printf '%s' "$resp_criar" | jq -r "$JQ_ROT"'"item \(rotn) criado: \(.titulo)"'
+  chave_criada=$(printf '%s' "$resp_criar" | jq -r '.chave // empty' 2>/dev/null || true)
+  [ -n "$chave_criada" ] && _registrar_escopo_sessao "$chave_criada"
 }
 
 # EDITAR É O PATCH DO CORPO COM NOME DE ATO: toda chamada
@@ -1673,7 +1774,7 @@ editar() {
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
-  local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || exit 1
+  local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || return $?
   if [ -z "$titulo" ] && [ -z "$tem_desc" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] \
      && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ] && [ "$tem_missao" -eq 0 ]; then
     echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] — nada a editar" >&2
@@ -1723,7 +1824,7 @@ editar() {
       || { echo "não consegui converter o trecho para o formato do corpo (python3)" >&2; exit 1; }
   fi
   # `cadeira: null` tira a cadeira (a API trata o nulo explícito como pedido); ausente não mexe.
-  local corpo_patch resp_patch err_patch rc_patch=0
+  local corpo_patch resp_patch
   corpo_patch=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --arg v "$versao" --argjson tc "$tem_cadeira" --arg c "$cadeira" --arg n "$nivel" \
         --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --argjson tm "$tem_missao" --arg m "$missao" \
         --argjson tr "$trecho" --arg ta "$antes_h" --arg td "$depois_h" \
@@ -1737,24 +1838,7 @@ editar() {
       + (if $x == "" then {} else {executor:$x} end)
       + (if $cx == "" then {} else {complexidade:$cx} end)
       + (if $tm == 1 then {missao: (if $m == "" then null else $m end)} else {} end)')
-  err_patch=$(mktemp)
-  resp_patch=$(printf '%s' "$corpo_patch" | envia PATCH "/itens/$id" 2>"$err_patch") || rc_patch=$?
-  if [ "$rc_patch" -ne 0 ] && [ "$trecho" -eq 1 ] && [ "$bruto" -eq 0 ] && grep -q "ocorre 0 vezes" "$err_patch"; then
-    local item_j par_res
-    if item_j=$(busca GET "/itens/$id" 2>/dev/null) && par_res=$(_resolve_trecho_no_corpo "$item_j" "$antes" "$depois" 2>/dev/null); then
-      antes_h=$(printf '%s' "$par_res" | jq -r '.antes')
-      depois_h=$(printf '%s' "$par_res" | jq -r '.depois')
-      corpo_patch=$(printf '%s' "$corpo_patch" | jq --arg ta "$antes_h" --arg td "$depois_h" '.descricao_trecho = {antes:$ta, depois:$td}')
-      rc_patch=0
-      resp_patch=$(printf '%s' "$corpo_patch" | envia PATCH "/itens/$id" 2>"$err_patch") || rc_patch=$?
-    fi
-  fi
-  if [ "$rc_patch" -ne 0 ]; then
-    cat "$err_patch" >&2
-    rm -f "$err_patch"
-    return "$rc_patch"
-  fi
-  rm -f "$err_patch"
+  resp_patch=$(printf '%s' "$corpo_patch" | envia PATCH "/itens/$id") || return $?
   printf '%s' "$resp_patch" \
     | jq -r --argjson tc "$tem_cadeira" --arg n "$nivel" --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --argjson tm "$tem_missao" "$JQ_ROT"'
         "item \(rotn) editado: \(.titulo)"
@@ -1766,6 +1850,7 @@ editar() {
         + (if $tm == 1 then " · missão \(.missao // "nenhuma")" else "" end)
         + " · estado \(.estado_nome) (inalterado)"'
   _imprimir_aviso_versao "$resp_patch" corpo
+  _registrar_escopo_sessao "$id"
 }
 
 # COMENTÁRIO É TEXTO NO CORPO. O modelo do rastreador não
@@ -1781,7 +1866,7 @@ editar() {
 comentar() {
   local id="${1:-}"
   [ -z "$id" ] && { echo "uso: tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [\"<txt>\"]" >&2; exit 2; }
-  id=$(so_id "$id") || exit 2
+  id=$(so_id "$id") || return $?
   shift
   if [ "${1:-}" = "--fecha" ]; then
     fechar_comentario "$id" "${2:-}" "${3:-}"
@@ -1879,71 +1964,9 @@ comentar() {
      + (if $resp != "" then {responde_a: ($resp | tonumber)} else {} end)
      + (if $rev != "" then {revisa: ($rev | tonumber)} else {} end)
      + (if $rel != "" then {relacao: $rel} else {} end)')
-  # CARD #3614: a recusa de tipo (épico/feature sem tipo na primeira linha, ou tipo fora
-  # da fase aceita) traz `aceitos` — mesmo campo e mesmo estilo que `fechar_comentario`
-  # já imprime para o fecho fora do vocabulário; `_recusa`, genérico a todo verbo, não
-  # sabe rotular «tipo aceito».
-  local curl_rc=0
-  if [ -n "$AUTOR_HDR" ]; then
-    saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios" \
-                 -H 'Content-Type: application/json' \
-                 -H "x-auth-request-preferred-username: $AUTOR_HDR" -d @- -w '\n%{http_code}') || curl_rc=$?
-  else
-    saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios" \
-                 -H 'Content-Type: application/json' -d @- -w '\n%{http_code}') || curl_rc=$?
-  fi
-  if [ "$curl_rc" -ne 0 ]; then
-    printf 'erro: falha de transporte ao falar com o rastreador em %s (curl exit %s)\n' "$BASE" "$curl_rc" >&2
-    exit 3
-  fi
-  status="${saida##*$'\n'}"
-  body="${saida%$'\n'*}"
-  case "$status" in
-    201)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" '"comentário #\(.id) criado no item \($it)"'
-      ;;
-    400)
-      local err_msg err_cod err_regra err_cura err_prox diag prim_linha
-      err_msg=$(printf '%s' "$body" | jq -r '.erro // "comentário recusado pela API"' 2>/dev/null || printf 'comentário recusado pela API')
-      err_cod=$(printf '%s' "$body" | jq -r '.codigo // empty' 2>/dev/null || true)
-      err_regra=$(printf '%s' "$body" | jq -r '.regra // empty' 2>/dev/null || true)
-      err_cura=$(printf '%s' "$body" | jq -r '.cura // empty' 2>/dev/null || true)
-      err_prox=$(printf '%s' "$body" | jq -r '.proximo // empty' 2>/dev/null || true)
-      diag=$(printf '%s' "$body" | jq -r '
-        .erro,
-        ((.aceitos // [])[] | "  tipo aceito: \(.codigo) (\(.nome))")
-      ' 2>/dev/null || printf '%s' "$err_msg")
-      prim_linha="${txt%%$'\n'*}"
-      prim_linha="${prim_linha%$'\r'}"
-      prim_linha="${prim_linha:0:120}"
-      if [ -z "$err_prox" ]; then
-        case "$err_msg" in
-          *"insumo não é tipo de comentário"*|*"/insumos"*)
-            err_cod="${err_cod:-tipo-comentario-invalido}"
-            err_prox="tarefas insumo criar $id --vira <classe> --titulo \"<título>\" --desc-stdin"
-            ;;
-          *)
-            err_prox="tarefas comentar --help"
-            ;;
-        esac
-      fi
-      ajuda_recusar_uso tarefas comentar \
-        --codigo="${err_cod:-comentario-invalido}" \
-        --onde="tarefas comentar $id" \
-        --recebido="${prim_linha:-<corpo>}" \
-        --regra="${err_regra:-verbo:tarefas §comentar}" \
-        --cura="${err_cura:-$err_msg}" \
-        --proximo="$err_prox" \
-        --diagnostico="$diag" ;;
-    401|403)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-acesso negado pelo rastreador em $BASE (status $status)}" >&2
-      exit 4 ;;
-    *)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-falha ao falar com o rastreador em $BASE (status ${status:-desconhecido})}" >&2
-      exit 1 ;;
-  esac
+  body=$(printf '%s' "$corpo" | envia POST "/itens/$id/comentarios") || return $?
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" '"comentário #\(.id) criado no item \($it)"'
+  _registrar_escopo_sessao "$id"
 }
 
 # O FECHO VAI DIRETO À ROTA PRÓPRIA:
@@ -1975,43 +1998,12 @@ editar_comentario() {
     echo "$uso" >&2
     exit 2
   fi
-  local html; html=$(printf '%s' "$txt" | para_html) || return 1
-  local corpo saida status body
+  local html; html=$(printf '%s' "$txt" | para_html) || return $?
+  local corpo body
   corpo=$(jq -n --arg c "$html" '{corpo:$c}')
-  if [ -n "$AUTOR_HDR" ]; then
-    saida=$(printf '%s' "$corpo" | curl -s -X PATCH "$BASE/itens/$id/comentarios/$cid" \
-                 -H 'Content-Type: application/json' \
-                 -H "x-auth-request-preferred-username: $AUTOR_HDR" -d @- -w '\n%{http_code}')
-  else
-    saida=$(printf '%s' "$corpo" | curl -s -X PATCH "$BASE/itens/$id/comentarios/$cid" \
-                 -H 'Content-Type: application/json' -d @- -w '\n%{http_code}')
-  fi
-  status="${saida##*$'\n'}"
-  body="${saida%$'\n'*}"
-  case "$status" in
-    200)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" '"comentário #\(.id) do item \($it) editado"'
-      ;;
-    400)
-      local err_msg
-      err_msg=$(printf '%s' "$body" | jq -r '.erro // .detail // "edição recusada pela API"' 2>/dev/null || printf 'edição recusada pela API')
-      ajuda_recusar_uso tarefas comentar \
-        --codigo "edicao-comentario-invalida" \
-        --onde "tarefas comentar $id --edita $cid" \
-        --recebido "#$cid" \
-        --regra "verbo:tarefas §comentar (R13)" \
-        --cura "$err_msg" \
-        --proximo "tarefas comentar --help" \
-        --diagnostico "$err_msg" ;;
-    401|403)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-acesso negado pelo rastreador em $BASE (status $status)}" >&2
-      exit 4 ;;
-    *)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-falha ao falar com o rastreador em $BASE (status ${status:-desconhecido})}" >&2
-      exit 1 ;;
-  esac
+  body=$(printf '%s' "$corpo" | envia PATCH "/itens/$id/comentarios/$cid") || return $?
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" '"comentário #\(.id) do item \($it) editado"'
+  _registrar_escopo_sessao "$id"
 }
 
 fechar_comentario() {
@@ -2031,69 +2023,16 @@ fechar_comentario() {
   resultado="$(printf '%s' "${txt%% — *}" | sed -e 's/[[:space:]]*$//')"
   destino="$(printf '%s' "${txt#* — }" | sed -e 's/^[[:space:]]*//')"
   [ -n "$resultado" ] && [ -n "$destino" ] || { echo "$uso" >&2; exit 2; }
-  local corpo saida status body
+  local corpo body
   corpo=$(jq -n --arg r "$resultado" --arg d "$destino" '{resultado:$r, destino:$d}')
-  # CARD #3597: só este ato pede o status HTTP (`-w`) — 400, 403, 409 e 404 são saída
-  # esperada com texto próprio, não `_recusa`, e `envia`/`busca` não servem aqui.
-  local -a hdrs=(-H 'Content-Type: application/json')
-  [ -n "$AUTOR_HDR" ] && hdrs+=(-H "x-auth-request-preferred-username: $AUTOR_HDR")
-  [ -n "$CADEIRA_HDR" ] && hdrs+=(-H "x-pf-cadeira: $CADEIRA_HDR")
-  saida=$(printf '%s' "$corpo" | curl -s -X POST "$BASE/itens/$id/comentarios/$cid/fecho" \
-               "${hdrs[@]}" -d @- -w '\n%{http_code}')
-  status="${saida##*$'\n'}"
-  body="${saida%$'\n'*}"
-  case "$status" in
-    200)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" --arg cid "$cid" --arg res "$resultado" --arg dest "$destino" '
-        if .fecho_resultado != null then
-          "comentário #\($cid) do item \($it) fechado\(if (.id | tostring) != $cid then " (#\(.id))" else "" end) — fecho: \(.fecho_resultado) — \(.fecho_destino)"
-        else
-          "comentário #\($cid) do item \($it) fechado por conferência (#\(.id)) — \($res) — \($dest)"
-        end'
-      ;;
-    400)
-      local err_msg err_cod err_regra err_cura err_prox diag
-      err_msg=$(printf '%s' "$body" | jq -r '.erro // "fecho recusado pela API"' 2>/dev/null || printf 'fecho recusado pela API')
-      err_cod=$(printf '%s' "$body" | jq -r '.codigo // empty' 2>/dev/null || true)
-      err_regra=$(printf '%s' "$body" | jq -r '.regra // empty' 2>/dev/null || true)
-      err_cura=$(printf '%s' "$body" | jq -r '.cura // empty' 2>/dev/null || true)
-      err_prox=$(printf '%s' "$body" | jq -r '.proximo // empty' 2>/dev/null || true)
-      diag=$(printf '%s' "$body" | jq -r '
-        .erro,
-        ((.aceitos // [])[] | "  resultado aceito: \(.codigo) (\(.nome))")
-      ' 2>/dev/null || printf '%s' "$err_msg")
-      if [ -z "$err_prox" ]; then
-        case "$err_cura" in
-          "tarefas "*) err_prox="$err_cura" ;;
-          *)           err_prox="tarefas comentar --help" ;;
-        esac
-      fi
-      ajuda_recusar_uso tarefas comentar \
-        --codigo "${err_cod:-fecho-invalido}" \
-        --onde "tarefas comentar $id --fecha $cid" \
-        --recebido "$resultado — $destino" \
-        --regra "${err_regra:-verbo:tarefas §comentar (R6)}" \
-        --cura "${err_cura:-$err_msg}" \
-        --proximo "$err_prox" \
-        --diagnostico "$diag" ;;
-    401|403)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-acesso negado pelo rastreador em $BASE (status $status)}" >&2
-      exit 4 ;;
-    409)
-      printf '%s' "$body" | jq -r '
-        "sem mudança: \(.erro)",
-        (if .fecho_atual then "  já fechado: \(.fecho_atual.resultado) — \(.fecho_atual.destino) (\(.fecho_atual.por // "—"), \(.fecho_atual.em))" else empty end)
-      ' >&2
-      exit 1 ;;
-    404)
-      printf '%s' "$body" | jq -r '.erro' >&2
-      exit 1 ;;
-    *)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-falha ao falar com o rastreador em $BASE (status ${status:-desconhecido})}" >&2
-      exit 1 ;;
-  esac
+  body=$(printf '%s' "$corpo" | envia POST "/itens/$id/comentarios/$cid/fecho") || return $?
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" --arg cid "$cid" --arg res "$resultado" --arg dest "$destino" '
+    if .fecho_resultado != null then
+      "comentário #\($cid) do item \($it) fechado\(if (.id | tostring) != $cid then " (#\(.id))" else "" end) — fecho: \(.fecho_resultado) — \(.fecho_destino)"
+    else
+      "comentário #\($cid) do item \($it) fechado por conferência (#\(.id)) — \($res) — \($dest)"
+    end'
+  _registrar_escopo_sessao "$id"
 }
 
 # Sem opção, lista tudo no formato padrão (o lint de card lê esta saída); aceita filtros semânticos
@@ -2143,7 +2082,7 @@ comentarios() {
       --*) echo "tarefas comentarios: opção desconhecida: $1" >&2; echo "$uso" >&2; exit 2 ;;
       *)
         [ -z "$id" ] || { echo "tarefas comentarios: argumento inesperado: $1" >&2; echo "$uso" >&2; exit 2; }
-        id=$(so_id "$1") || return 1
+        id=$(so_id "$1") || return $?
         shift ;;
     esac
   done
@@ -2155,6 +2094,7 @@ comentarios() {
   # Portão do funil: o card terminal sai recusado aqui, limpo, antes dos encadeamentos abaixo
   # (que, recusados no meio do pipe, imprimiam o traceback do conversor junto da recusa).
   if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$id" >/dev/null || return $?; fi
+  _registrar_escopo_sessao "$id"
   local qs=""
   [ "$historico" = "true" ] && qs="?historico=1"
   local paginar=true
@@ -2192,7 +2132,7 @@ comentarios() {
             visitado["$fid"]=1
             fila+=("$fid")
           fi
-        done < <(printf '%s' "$item_j" | jq -r '.filhas[]?.chave // .filhas[]?.id // empty')
+        done < <(printf '%s' "$item_j" | jq -r '.filhas[]?.chave // empty')
       else
         card_rot=$(rotulo_de "$cid")
       fi
@@ -2410,22 +2350,10 @@ FIM
   exit "$codigo"
 }
 
-_insumo_req() { # _insumo_req MÉTODO /caminho <corpo_json>
-  local metodo="$1" caminho="$2" corpo="$3"
-  if [ -n "$AUTOR_HDR" ]; then
-    printf '%s' "$corpo" | curl -s -X "$metodo" "$BASE$caminho" \
-      -H 'Content-Type: application/json' \
-      -H "x-auth-request-preferred-username: $AUTOR_HDR" -d @- -w '\n%{http_code}'
-  else
-    printf '%s' "$corpo" | curl -s -X "$metodo" "$BASE$caminho" \
-      -H 'Content-Type: application/json' -d @- -w '\n%{http_code}'
-  fi
-}
-
 insumo_criar() {
   local card="${1:-}"; shift || true
   [ -n "$card" ] || _insumo_uso 2
-  card=$(so_id "$card") || exit 2
+  card=$(so_id "$card") || return $?
   local vira="" titulo="" desc="" desc_stdin=false task_id=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -2433,7 +2361,7 @@ insumo_criar() {
       --titulo) [ $# -ge 2 ] || { echo "erro: --titulo exige texto" >&2; exit 2; }; titulo="$2"; shift 2 ;;
       --desc) [ $# -ge 2 ] || { echo "erro: --desc exige texto" >&2; exit 2; }; desc="$2"; shift 2 ;;
       --desc-stdin) desc_stdin=true; shift ;;
-      --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || exit 2; shift 2 ;;
+      --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || return $?; shift 2 ;;
       --ajuda|--help|-h) _insumo_uso 0 ;;
       *) echo "erro: tarefas insumo criar: opção desconhecida: $1" >&2; exit 2 ;;
     esac
@@ -2445,31 +2373,19 @@ insumo_criar() {
     echo "erro: tarefas insumo criar exige --vira, --titulo e corpo (--desc ou stdin)" >&2
     exit 2
   }
-  local payload saida status body
+  local payload body
   payload=$(jq -n --arg v "$vira" --arg t "$titulo" --arg c "$desc" --arg tid "$task_id" \
     '{vira: $v, titulo: $t, corpo: $c} + (if $tid != "" then {integrado_task_id: $tid} else {} end)')
-  saida=$(_insumo_req POST "/itens/$card/insumos" "$payload")
-  status="${saida##*$'\n'}"
-  body="${saida%$'\n'*}"
-  case "$status" in
-    201)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-        '"insumo #\(.id) criado no item \($it) (vira: \(.vira), estado: \(.estado))"'
-      ;;
-    400|403)
-      printf '%s' "$body" | jq -r '.erro // .detail // empty' >&2
-      exit 4 ;;
-    *)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-falha ao falar com o rastreador em $BASE (status ${status:-desconhecido})}" >&2
-      exit 1 ;;
-  esac
+  body=$(printf '%s' "$payload" | envia POST "/itens/$card/insumos") || return $?
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
+    '"insumo #\(.id) criado no item \($it) (vira: \(.vira), estado: \(.estado))"'
+  _registrar_escopo_sessao "$card"
 }
 
 insumo_editar() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
-  card=$(so_id "$card") || exit 2
+  card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2
   shift 2
   local vira="" tem_vira=false titulo="" tem_titulo=false desc="" tem_desc=false desc_stdin=false
@@ -2484,7 +2400,7 @@ insumo_editar() {
         [ $# -ge 2 ] || { echo "erro: --versao pede um inteiro positivo" >&2; exit 2; }
         [[ "$2" =~ ^[1-9][0-9]*$ ]] || { echo "erro: --versao deve ser um inteiro positivo (recebido: $2)" >&2; exit 2; }
         versao="$2"; shift 2 ;;
-      --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || exit 2; tem_task=true; sem_task=false; shift 2 ;;
+      --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || return $?; tem_task=true; sem_task=false; shift 2 ;;
       --sem-task) tem_task=true; sem_task=true; task_id=""; shift ;;
       --ajuda|--help|-h) _insumo_uso 0 ;;
       *) echo "erro: tarefas insumo editar: opção desconhecida: $1" >&2; exit 2 ;;
@@ -2497,7 +2413,7 @@ insumo_editar() {
     echo "erro: tarefas insumo editar exige ao menos um campo (--vira, --titulo, --desc/--desc-stdin, --task/--sem-task)" >&2
     exit 2
   fi
-  local payload saida status body
+  local payload body
   payload=$(jq -n \
     --argjson tv "$tem_vira" --arg v "$vira" \
     --argjson tt "$tem_titulo" --arg t "$titulo" \
@@ -2510,29 +2426,17 @@ insumo_editar() {
      + (if $td then {corpo: $c} else {} end)
      + (if $vs != "" then {versao: ($vs|tonumber)} else {} end)
      + (if $tk then {integrado_task_id: (if $st then null else $tid end)} else {} end)')
-  saida=$(_insumo_req PATCH "/itens/$card/insumos/$iid" "$payload")
-  status="${saida##*$'\n'}"
-  body="${saida%$'\n'*}"
-  case "$status" in
-    200)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-        '"insumo #\(.id) do item \($it) editado"'
-      _imprimir_aviso_versao "$body" insumo
-      ;;
-    400|403)
-      printf '%s' "$body" | jq -r '.erro // .detail // empty' >&2
-      exit 4 ;;
-    *)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-falha ao falar com o rastreador em $BASE (status ${status:-desconhecido})}" >&2
-      exit 1 ;;
-  esac
+  body=$(printf '%s' "$payload" | envia PATCH "/itens/$card/insumos/$iid") || return $?
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
+    '"insumo #\(.id) do item \($it) editado"'
+  _imprimir_aviso_versao "$body" insumo
+  _registrar_escopo_sessao "$card"
 }
 
 insumo_listar() {
   local card="${1:-}"; shift || true
   [ -n "$card" ] || _insumo_uso 2
-  card=$(so_id "$card") || exit 2
+  card=$(so_id "$card") || return $?
   local estado="" como_json=false pagina=1 por_pagina=10 inteiro=false
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -2551,13 +2455,24 @@ insumo_listar() {
   local qs=""
   [ -n "$estado" ] && qs="?estado=$(printf '%s' "$estado" | jq -sRr @uri)"
   local resp; resp=$(busca GET "/itens/$card/insumos${qs}") || return $?
+  _registrar_escopo_sessao "$card"
   if [ "$como_json" = "true" ]; then
     printf '%s\n' "$resp"
     return 0
   fi
+  local mapa='{}'
+  if printf '%s' "$resp" | jq -e 'any(.insumos[]?; .integrado_task_id != null and (.integrado_task_rotulo // .integrado_task_chave // "") == "")' >/dev/null 2>&1; then
+    mapa=$(mapa_de "$card")
+  fi
+  local ref_cmd; ref_cmd=$(_ref_comando "$card")
   printf '%s' "$resp" | jq -r \
     --argjson paginar "$( [ "$inteiro" = "true" ] && echo false || echo true )" \
-    --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" --arg card "$card" '
+    --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" --arg card "$ref_cmd" --argjson m "$mapa" "$JQ_ROT"'
+    def task_rot:
+      if (.integrado_task_rotulo // "") != "" then .integrado_task_rotulo
+      elif (.integrado_task_chave // "") != "" then (rotk(.integrado_task_chave) // .integrado_task_chave)
+      elif .integrado_task_id != null then (rotk($m[(.integrado_task_id | tostring)]) // "task")
+      else null end;
     (.insumos | length) as $tot
     | if $tot == 0 then "(sem insumos)"
       else
@@ -2574,7 +2489,7 @@ insumo_listar() {
                 $fatia[]
                 | "#\(.id) · \(.estado) · vira:\(.vira) · \(.titulo)"
                   + (if .integrado_em then " → \(.integrado_em)" else "" end)
-                  + (if .integrado_task_id then " (task #\(.integrado_task_id))" else "" end)
+                  + (if .integrado_task_id then " (task \(task_rot))" else "" end)
                   + (if .motivo_descarte then " (descartado: \(.motivo_descarte))" else "" end)
               ]
             + (if $paginar and $pagina < $tot_pags then ["próxima: tarefas insumo listar \($card) --pagina \($pagina + 1)\(if $por_pagina != 10 then " --por-pagina \($por_pagina)" else "" end)"] else [] end)
@@ -2586,7 +2501,7 @@ insumo_listar() {
 insumo_ler() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
-  card=$(so_id "$card") || exit 2
+  card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2
   shift 2
   local como_json=false
@@ -2599,16 +2514,26 @@ insumo_ler() {
   done
   if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return $?; fi
   local resp; resp=$(busca GET "/itens/$card/insumos/$iid") || return $?
+  _registrar_escopo_sessao "$card"
   if [ "$como_json" = "true" ]; then
     printf '%s\n' "$resp"
     return 0
   fi
-  printf '%s' "$resp" | jq -r '
+  local mapa='{}'
+  if printf '%s' "$resp" | jq -e '.integrado_task_id != null and (.integrado_task_rotulo // .integrado_task_chave // "") == ""' >/dev/null 2>&1; then
+    mapa=$(mapa_de "$card")
+  fi
+  printf '%s' "$resp" | jq -r --argjson m "$mapa" "$JQ_ROT"'
+    def task_rot:
+      if (.integrado_task_rotulo // "") != "" then .integrado_task_rotulo
+      elif (.integrado_task_chave // "") != "" then (rotk(.integrado_task_chave) // .integrado_task_chave)
+      elif .integrado_task_id != null then (rotk($m[(.integrado_task_id | tostring)]) // "task")
+      else null end;
     "# Insumo #\(.id) · \(.titulo)",
     "estado: \(.estado) · vira: \(.vira) · autor: \(.autor // "anônimo")"
       + (if .versao != null then " · versão: \(.versao)" else "" end),
     (if .integrado_em then "integrado em: \(.integrado_em)" else empty end),
-    (if .integrado_task_id then "task: #\(.integrado_task_id)" else empty end),
+    (if .integrado_task_id then "task: \(task_rot)" else empty end),
     (if .motivo_descarte then "motivo do descarte: \(.motivo_descarte)" else empty end),
     "",
     .corpo,
@@ -2620,44 +2545,32 @@ insumo_ler() {
 insumo_integrar() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
-  card=$(so_id "$card") || exit 2
+  card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2
   shift 2
   local em="" task_id=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --em) [ $# -ge 2 ] || { echo "erro: --em exige o destino da integração" >&2; exit 2; }; em="$2"; shift 2 ;;
-      --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || exit 2; shift 2 ;;
+      --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || return $?; shift 2 ;;
       --ajuda|--help|-h) _insumo_uso 0 ;;
       *) echo "erro: tarefas insumo integrar: opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
   [ -n "$em" ] || { echo "erro: tarefas insumo integrar exige --em \"<destino>\"" >&2; exit 2; }
-  local payload saida status body
+  local payload body
   payload=$(jq -n --arg em "$em" --arg tid "$task_id" \
     '{integrado_em: $em} + (if $tid != "" then {integrado_task_id: $tid} else {} end)')
-  saida=$(_insumo_req POST "/itens/$card/insumos/$iid/integrar" "$payload")
-  status="${saida##*$'\n'}"
-  body="${saida%$'\n'*}"
-  case "$status" in
-    200)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-        '"insumo #\(.id) do item \($it) integrado em \(.integrado_em)"'
-      ;;
-    400|403)
-      printf '%s' "$body" | jq -r '.erro // .detail // empty' >&2
-      exit 4 ;;
-    *)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-falha ao falar com o rastreador em $BASE (status ${status:-desconhecido})}" >&2
-      exit 1 ;;
-  esac
+  body=$(printf '%s' "$payload" | envia POST "/itens/$card/insumos/$iid/integrar") || return $?
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
+    '"insumo #\(.id) do item \($it) integrado em \(.integrado_em)"'
+  _registrar_escopo_sessao "$card"
 }
 
 insumo_descartar() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
-  card=$(so_id "$card") || exit 2
+  card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2
   shift 2
   local motivo=""
@@ -2669,30 +2582,18 @@ insumo_descartar() {
     esac
   done
   [ -n "$motivo" ] || { echo "erro: tarefas insumo descartar exige --motivo \"<txt>\"" >&2; exit 2; }
-  local payload saida status body
+  local payload body
   payload=$(jq -n --arg m "$motivo" '{motivo: $m}')
-  saida=$(_insumo_req POST "/itens/$card/insumos/$iid/descartar" "$payload")
-  status="${saida##*$'\n'}"
-  body="${saida%$'\n'*}"
-  case "$status" in
-    200)
-      printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-        '"insumo #\(.id) do item \($it) descartado — \(.motivo_descarte)"'
-      ;;
-    400|403)
-      printf '%s' "$body" | jq -r '.erro // .detail // empty' >&2
-      exit 4 ;;
-    *)
-      local msg; msg=$(printf '%s' "$body" | jq -r '.erro // .detail // empty' 2>/dev/null || true)
-      printf '%s\n' "${msg:-falha ao falar com o rastreador em $BASE (status ${status:-desconhecido})}" >&2
-      exit 1 ;;
-  esac
+  body=$(printf '%s' "$payload" | envia POST "/itens/$card/insumos/$iid/descartar") || return $?
+  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
+    '"insumo #\(.id) do item \($it) descartado — \(.motivo_descarte)"'
+  _registrar_escopo_sessao "$card"
 }
 
 insumo_apagar() {
   local card="${1:-}" iid="${2:-}"
   [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
-  card=$(so_id "$card") || exit 2
+  card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2
   shift 2
   while [ $# -gt 0 ]; do
@@ -2705,6 +2606,7 @@ insumo_apagar() {
   nome=$(rotulo_de "$card" n)
   resp=$(busca DELETE "/itens/$card/insumos/$iid") || return $?
   printf '%s' "$resp" | jq -r --arg it "$nome" '"insumo #\(.apagado) apagado do item \($it)"'
+  _registrar_escopo_sessao "$card"
 }
 
 insumo() {
@@ -2910,7 +2812,7 @@ mover() {
       + (if $m == "" then {} else {motivo:$m} end)
       + (if $g == "" then {} else {englobado_em:$g} end)
       + (if $d == "" then {} else {decisao:($d|tonumber)} end)' \
-    | envia PATCH "/itens/$id$q") || return 1
+    | envia PATCH "/itens/$id$q") || return $?
   # #4250: a filha movida junto é task quando o item é story, e a API a devolve só com o id; o
   # mapa vem do detalhe do item, lido só quando houve filha movida.
   local mapa='{}'
@@ -2965,13 +2867,7 @@ mover() {
      && [ "$ja_era_terminal" -eq 0 ] && [ "$pai_ja_em_homologacao" -eq 0 ]; then
     avisa_dona "$pai" "$id"
   fi
-  # Story #4342: o próprio ato grava escopo_atual na lousa por HSET atômico.
-  local escopo_ref; escopo_ref=$(_ref_comando "$id")
-  if [ -n "${PF_SESSAO:-}" ] && [ -n "$escopo_ref" ]; then
-    local lousa_py
-    lousa_py="$(dirname "$(readlink -f "$0")")/../lib/cliente_io/lousa.py"
-    [ -f "$lousa_py" ] && python3 "$lousa_py" gravar-sessao escopo_atual "card:${escopo_ref}" >/dev/null 2>&1 || true
-  fi
+  _registrar_escopo_sessao "$id"
   return 0
 }
 
@@ -3023,13 +2919,15 @@ avisa_dona() {
 apagar() {
   # Ordem do dono, 17/08/2026: apagar card é caso de uso comum, não escotilha. A única
   # guarda é o miolo do fluxo, e quem a aplica é a API — este verbo não repete regra.
-  local id; id=$(so_id "$1"); shift || true
+  local id; id=$(so_id "$1") || return $?; shift || true
   local q=""
   [ "${1:-}" = "--cascata" ] && q="?cascata=1"
   # #4250: o mapa id → chave sai antes do DELETE, porque depois dele o item não se lê mais.
-  local mapa; mapa=$(mapa_de "$id")
-  busca DELETE "/itens/$id$q" \
-    | jq -r --argjson m "$mapa" "$JQ_ROT"'"apagado(s): \(.quantos)", (.apagados[]? | "  \(rotx($m)) [\(.estado)] \(.titulo)")'
+  local mapa resp
+  mapa=$(mapa_de "$id")
+  resp=$(busca DELETE "/itens/$id$q") || return $?
+  printf '%s' "$resp" | jq -r --argjson m "$mapa" "$JQ_ROT"'"apagado(s): \(.quantos)", (.apagados[]? | "  \(rotx($m)) [\(.estado)] \(.titulo)")'
+  _registrar_escopo_sessao "$id"
 }
 
 fechar() {
@@ -3106,7 +3004,7 @@ modelo() {
         --cura "Informe um molde válido: épico, feature, story, task ou comentario <tipo>" \
         --proximo "tarefas modelo --help" ;;
   esac
-  local j; j=$(busca GET "/modelo/$variante") || return 1
+  local j; j=$(busca GET "/modelo/$variante") || return $?
   if [ "$variante" = "story-refinada" ]; then
     # DTs 404 e 592: se o molde servido trouxer tabela de Unidades desalinhada (ex.: `escreve` sem
     # coluna `arquivos` ou `escreve <repo@caminho>` dentro da célula de caminhos), normaliza para
@@ -3151,32 +3049,36 @@ subtarefa() {
   case "$a2" in
     -*) echo "tarefas sub: opção desconhecida: '$a2' (válida: --sem-pai)" >&2; return 2 ;;
   esac
-  local id; id=$(so_id "$a1")
+  local id; id=$(so_id "$a1") || return $?
   if [ "$sem_pai" -eq 1 ]; then
-    jq -n '{pai:null}' | envia PATCH "/itens/$id" >/dev/null
+    jq -n '{pai:null}' | envia PATCH "/itens/$id" >/dev/null || return $?
     echo "item $(rotulo_de "$id" n) agora está sem pai"
+    _registrar_escopo_sessao "$id"
     return 0
   fi
   if [ -z "$a2" ]; then
     local _MANTER_FILHAS_TERMINAIS=1
     local j; j=$(busca GET "/itens/$id") || return $?
-    _lembra_pai "$(printf '%s' "$j" | jq -r '.chave // (.id | tostring)' 2>/dev/null || true)"
+    _lembra_pai "$(printf '%s' "$j" | jq -r '.chave // empty' 2>/dev/null || true)"
+    _registrar_escopo_sessao "$id"
     printf '%s' "$j" | jq -r "$JQ_ROT"'
       .filhas[]? | "\(rot)\t\(.estado)\t\(.cadeira // "—")\t\(.titulo)"'
     return 0
   fi
-  local filho; filho=$(so_id "$a2")
-  jq -n --arg p "$id" '{pai:$p}' | envia PATCH "/itens/$filho" >/dev/null
+  local filho; filho=$(so_id "$a2") || return $?
+  jq -n --arg p "$id" '{pai:$p}' | envia PATCH "/itens/$filho" >/dev/null || return $?
   echo "item $(rotulo_de "$filho" n) agora é filho de $(rotulo_de "$id" n)"
+  _registrar_escopo_sessao "$filho"
 }
 
 apagar_comentario() {
   local id cid nome resp
-  id=$(so_id "${1:?uso: tarefas comentar <id> --apaga <n>}")
+  id=$(so_id "${1:?uso: tarefas comentar <id> --apaga <n>}") || return $?
   cid=$(_so_num "${2:?uso: tarefas comentar <id> --apaga <n>}")
   nome=$(rotulo_de "$id" n)
   resp=$(busca DELETE "/itens/$id/comentarios/$cid") || return $?
   printf '%s' "$resp" | jq -r --arg it "$nome" '"comentário #\(.apagado) apagado do item \($it)"'
+  _registrar_escopo_sessao "$id"
 }
 
 # --- débito técnico ---------------------------------------------------------
@@ -3829,25 +3731,26 @@ dt() {
 # o SERVIDOR calcula o posto: um `posto` no corpo seria o cliente calculando. Um lado
 # só: com os dois o corpo não diria qual vale, e o verbo recusa antes de chamar.
 ordenar() {
-  local id; id=$(so_id "${1:?uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>}"); shift
+  local id; id=$(so_id "${1:?uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>}") || return $?; shift
   local lado="" ref=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --antes-de|--depois-de)
         [ -z "$lado" ] || { echo "recusado: --antes-de e --depois-de juntos não dizem onde o card fica; escolha um" >&2; exit 2; }
         lado="${1#--}"; lado="${lado//-/_}"
-        ref=$(so_id "${2:?$1 pede o id do vizinho}"); shift 2 ;;
+        ref=$(so_id "${2:?$1 pede o id do vizinho}") || return $?; shift 2 ;;
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
   [ -n "$id" ] && [ -n "$ref" ] || lado=""
   [ -n "$lado" ] || { echo "uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>" >&2; exit 2; }
-  local rot_ref
+  local rot_ref resp
   rot_ref=$(rotulo_de "$ref")
-  jq -n --arg l "$lado" --arg r "$ref" '{($l): $r}' \
-    | envia POST "/itens/$id/posto" \
+  resp=$(jq -n --arg l "$lado" --arg r "$ref" '{($l): $r}' | envia POST "/itens/$id/posto") || return $?
+  printf '%s' "$resp" \
     | jq -r --arg l "$lado" --arg r "$rot_ref" "$JQ_ROT"'
         "item \(rotn) ficou \(if $l == "antes_de" then "antes" else "depois" end) de \($r) (posto \(.posto)): \(.titulo)"'
+  _registrar_escopo_sessao "$id"
 }
 
 # Os dois lados do vínculo de <id>, como a API os devolve ao declarar e ao retirar. A task sai como
@@ -3871,21 +3774,25 @@ _vinculos_texto() { # _vinculos_texto <nome de id> <mapa JSON>   (JSON da API em
 # BLOQUEAR e DESBLOQUEAR (R23). O ciclo quem recusa é o banco, pela API: 409 com o caminho que o
 # fecharia, e a recusa o imprime (`_recusa`). Declarar o que já existe é no-op lá.
 bloquear() { # bloquear <bloqueador> <bloqueado>
-  local a b
-  a=$(so_id "${1:?uso: tarefas bloquear <a> <b> — <a> bloqueia <b>}")
-  b=$(so_id "${2:?uso: tarefas bloquear <a> <b> — <a> bloqueia <b>}")
+  local a b resp
+  a=$(so_id "${1:?uso: tarefas bloquear <a> <b> — <a> bloqueia <b>}") || return $?
+  b=$(so_id "${2:?uso: tarefas bloquear <a> <b> — <a> bloqueia <b>}") || return $?
   [ -n "$a" ] && [ -n "$b" ] || { echo "uso: tarefas bloquear <a> <b> — <a> bloqueia <b>" >&2; exit 2; }
   local ctx; ctx=$(_vinculos_contexto "$a" "$b")
-  jq -n --arg b "$b" '{bloqueado:$b}' | envia POST "/itens/$a/bloqueia" | _vinculos_texto "${ctx%%$'\t'*}" "${ctx#*$'\t'}"
+  resp=$(jq -n --arg b "$b" '{bloqueado:$b}' | envia POST "/itens/$a/bloqueia") || return $?
+  printf '%s' "$resp" | _vinculos_texto "${ctx%%$'\t'*}" "${ctx#*$'\t'}"
+  _registrar_escopo_sessao "$a"
 }
 
 desbloquear() { # desbloquear <bloqueador> <bloqueado>
-  local a b
-  a=$(so_id "${1:?uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"}")
-  b=$(so_id "${2:?uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"}")
+  local a b resp
+  a=$(so_id "${1:?uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"}") || return $?
+  b=$(so_id "${2:?uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"}") || return $?
   [ -n "$a" ] && [ -n "$b" ] || { echo "uso: tarefas desbloquear <a> <b> — retira \"<a> bloqueia <b>\"" >&2; exit 2; }
   local ctx; ctx=$(_vinculos_contexto "$a" "$b")
-  busca DELETE "/itens/$a/bloqueia/$b" | _vinculos_texto "${ctx%%$'\t'*}" "${ctx#*$'\t'}"
+  resp=$(busca DELETE "/itens/$a/bloqueia/$b") || return $?
+  printf '%s' "$resp" | _vinculos_texto "${ctx%%$'\t'*}" "${ctx#*$'\t'}"
+  _registrar_escopo_sessao "$a"
 }
 
 # CARTEIRA (R25): o que a firma entregou na semana, por originação, e o que está parado.
@@ -3914,8 +3821,8 @@ carteira() { # carteira [--desde AAAA-MM-DD]
   # Card #4223 (R25 emendado): a carteira conta só stories; a task é passo da story e não entra.
   # O portão do funil não poda esta lista: a carteira CONTA as entregues e não mostra nenhuma
   # (sai só o número por originação); as linhas que ela mostra são as paradas, que são funil.
-  lista=$(_exec_curl_cru GET "/itens?nivel=2") || return 1
-  registro=$(busca GET /registro) || return 1
+  lista=$(_exec_curl_cru GET "/itens?nivel=2") || return $?
+  registro=$(busca GET /registro) || return $?
   # As saídas se contam na API (R26: o balde é dado, não corpo de card), pela data em que a linha
   # saiu. Rastreador que não respondeu não derruba a fatia.
   if saidas=$(busca GET "/balde?situacao=saidas" 2>/dev/null \
@@ -3964,7 +3871,7 @@ carteira() { # carteira [--desde AAAA-MM-DD]
 # `--json` devolve o corpo da API como veio, sem reformatar: a borda o serve a casca em /api/espera-dono
 # (mecanismo comum da casca).
 espera_dono() {
-  local j; j=$(busca GET /espera-dono) || return 1
+  local j; j=$(busca GET /espera-dono) || return $?
   case "${1:-}" in
     --json) printf '%s\n' "$j"; return 0 ;;
     "") ;;
@@ -3976,7 +3883,7 @@ espera_dono() {
     (.do_dono.regras_pendentes // [] | .[] |
       "  regra pendente · \(rot) [\(.cadeira // "—")] \(.titulo)",
       (.regras[] | "    - \(.)")),
-    (.do_dono.perguntas[] | "  pergunta #\(.id) · \(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-)")) then .rotulo else "#\(.rotulo)" end) else "#\(.item | fmt4)" end) \(.titulo) [\(.cadeira // "—")] — \(.primeira_linha)"),
+    (.do_dono.perguntas[] | "  pergunta #\(.id) · \(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end) elif (.chave // "") != "" then (rotk(.chave) // .chave) else "#?" end) \(.titulo) [\(.cadeira // "—")] — \(.primeira_linha)"),
     (.do_dono.prontos_para_aposta[] | "  pronto para a aposta · \(rot) [\(.cadeira // "—")] \(.titulo)"),
     (.do_dono.em_homologacao[] | "  em homologação · \(rot) [\(.cadeira // "—")] \(.titulo)"),
     "",
@@ -4116,7 +4023,7 @@ inv_ler() {
       --lista)    lista=$(_inv_lista "${2:?--lista pede peca, regra ou documento}"); shift 2 ;;
       --cortados) cortados=1; shift ;;
       *)
-        if [ -z "$feature" ]; then feature=$(so_id "$1"); shift
+        if [ -z "$feature" ]; then feature=$(so_id "$1") || return $?; shift
         else echo "tarefas inventario ler: argumento desconhecido: $1" >&2; exit 2; fi ;;
     esac
   done
@@ -4126,6 +4033,7 @@ inv_ler() {
     if [ -n "$q" ]; then q="$q&cortados=1"; else q="?cortados=1"; fi
   fi
   local j; j=$(busca GET "/itens/$feature/inventario$q") || return $?
+  _registrar_escopo_sessao "$feature"
   printf '%s' "$j" | jq -r "$JQ_INV"'
     .linha,
     (.itens
@@ -4136,25 +4044,28 @@ inv_ler() {
 
 inv_criar() {
   [ $# -ge 2 ] || _inv_uso
-  local feature lista corpo
-  feature=$(so_id "$1"); lista=$(_inv_lista "$2"); shift 2
+  local feature lista corpo resp
+  feature=$(so_id "$1") || return $?; lista=$(_inv_lista "$2"); shift 2
   corpo=$(_inv_campos "$@")
-  printf '%s' "$corpo" | envia POST "/itens/$feature/inventario/$lista" | jq -r '"\(.chave) criado"'
+  resp=$(printf '%s' "$corpo" | envia POST "/itens/$feature/inventario/$lista") || return $?
+  printf '%s' "$resp" | jq -r '"\(.chave) criado"'
+  _registrar_escopo_sessao "$feature"
 }
 
 inv_editar() {
   [ $# -ge 1 ] || _inv_uso
   _inv_chave "$1"; shift
-  local corpo; corpo=$(_inv_campos "$@")
-  printf '%s' "$corpo" | envia PATCH "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N" \
-    | jq -r '"\(.chave) editado" + (if .validada == false then " · não validada" else "" end)'
+  local corpo resp; corpo=$(_inv_campos "$@")
+  resp=$(printf '%s' "$corpo" | envia PATCH "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N") || return $?
+  printf '%s' "$resp" | jq -r '"\(.chave) editado" + (if .validada == false then " · não validada" else "" end)'
+  _registrar_escopo_sessao "$INV_FEATURE"
 }
 
 inv_validar() {
   [ $# -ge 1 ] || _inv_uso
   _inv_chave "$1"; shift
   [ "$INV_LETRA" = r ] || { echo "tarefas inventario validar: só regra se valida" >&2; exit 2; }
-  local frase="" corpo='{}'
+  local frase="" corpo='{}' resp
   while [ $# -gt 0 ]; do
     case "$1" in
       --frase) frase="${2:?--frase pede a frase que o dono leu}"; shift 2 ;;
@@ -4162,18 +4073,22 @@ inv_validar() {
     esac
   done
   [ -z "$frase" ] || corpo=$(jq -cn --arg f "$frase" '{frase: $f}')
-  printf '%s' "$corpo" | envia POST "/itens/$INV_FEATURE/inventario/regras/$INV_N/validar" \
-    | jq -r '"\(.chave) validada por \(.validada_por) em \(.validada_em)"'
+  resp=$(printf '%s' "$corpo" | envia POST "/itens/$INV_FEATURE/inventario/regras/$INV_N/validar") || return $?
+  printf '%s' "$resp" | jq -r '"\(.chave) validada por \(.validada_por) em \(.validada_em)"'
+  _registrar_escopo_sessao "$INV_FEATURE"
 }
 
 inv_cortar() {
   [ $# -eq 1 ] || _inv_uso
   _inv_chave "$1"
-  printf '{}' | envia POST "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/cortar" | jq -r '"\(.chave) cortado"'
+  local resp
+  resp=$(printf '{}' | envia POST "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/cortar") || return $?
+  printf '%s' "$resp" | jq -r '"\(.chave) cortado"'
+  _registrar_escopo_sessao "$INV_FEATURE"
 }
 
 _inv_story() { # <story> → a chave canônica dela, ou sai 2
-  local story; story=$(so_id "${1:-}")
+  local story; story=$(so_id "${1:-}") || return $?
   [ -n "$story" ] || { echo "tarefas inventario: a story é o número ou chave dela: '${1:-}'" >&2; exit 2; }
   printf '%s' "$story"
 }
@@ -4181,20 +4096,22 @@ _inv_story() { # <story> → a chave canônica dela, ou sai 2
 inv_ligar() {
   [ $# -eq 2 ] || _inv_uso
   _inv_chave "$1"
-  local story; story=$(_inv_story "$2")
+  local story resp; story=$(_inv_story "$2") || return $?
   local rot_s; rot_s=$(rotulo_de "$story" n)
-  jq -cn --arg s "$story" '{story: $s}' \
-    | envia POST "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories" \
-    | jq -r --arg s "$rot_s" '"\(.chave) ligada à story \($s)"'
+  resp=$(jq -cn --arg s "$story" '{story: $s}' \
+    | envia POST "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories") || return $?
+  printf '%s' "$resp" | jq -r --arg s "$rot_s" '"\(.chave) ligada à story \($s)"'
+  _registrar_escopo_sessao "$INV_FEATURE"
 }
 
 inv_desligar() {
   [ $# -eq 2 ] || _inv_uso
   _inv_chave "$1"
-  local story; story=$(_inv_story "$2")
+  local story resp; story=$(_inv_story "$2") || return $?
   local rot_s; rot_s=$(rotulo_de "$story" n)
-  busca DELETE "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories/$story" \
-    | jq -r --arg s "$rot_s" '"\(.chave) desligada da story \($s)"'
+  resp=$(busca DELETE "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N/stories/$story") || return $?
+  printf '%s' "$resp" | jq -r --arg s "$rot_s" '"\(.chave) desligada da story \($s)"'
+  _registrar_escopo_sessao "$INV_FEATURE"
 }
 
 inventario() {
@@ -4258,16 +4175,18 @@ aceite_ler() {
   [ "$historico" -eq 1 ] && q="?historico=1"
   local j
   j=$(busca GET "/itens/$id/aceite$q") || exit $?
+  _registrar_escopo_sessao "$id"
   if [ "$json" -eq 1 ]; then
     printf '%s\n' "$j"
     return 0
   fi
 
-  printf '%s' "$j" | jq -r '
+  local rot_card; rot_card=$(rotulo_de "$id")
+  printf '%s' "$j" | jq -r --arg rc "$rot_card" "$JQ_ROT"'
     def rot_v: if . == "nao-conferida" then "não conferida" else . end;
     def resumo_txt:
       "sim: \(.sim // 0), nao: \(.nao // 0), inconclusivo: \(.inconclusivo // 0), não conferida: \(.nao_conferida // 0) (total: \(.total // 0))";
-    "#\(.rotulo // .item) · \(.secao) · "
+    "\(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end) elif (.chave // "") != "" then (rotk(.chave) // .chave) else $rc end) · \(.secao) · "
       + (if .rodada != null then "rodada #\(.rodada.id)" else "sem rodada aberta" end)
       + " · " + (.resumo | resumo_txt),
     (if ((.criterios // []) | length) == 0 then
@@ -4345,16 +4264,18 @@ aceite_gravar() {
 
   local j
   j=$(envia POST "/itens/$id/aceite/veredito" <<<"$corpo") || exit $?
+  _registrar_escopo_sessao "$id"
   if [ "$json" -eq 1 ]; then
     printf '%s\n' "$j"
     return 0
   fi
 
-  printf '%s' "$j" | jq -r '
+  local rot_card; rot_card=$(rotulo_de "$id")
+  printf '%s' "$j" | jq -r --arg rc "$rot_card" "$JQ_ROT"'
     def rot_v: if . == "nao-conferida" then "não conferida" else . end;
     def resumo_txt:
       "sim: \(.sim // 0), nao: \(.nao // 0), inconclusivo: \(.inconclusivo // 0), não conferida: \(.nao_conferida // 0) (total: \(.total // 0))";
-    "#\(.rotulo // .item) · \(.secao) · rodada #\(.rodada.id) · " + (.resumo | resumo_txt),
+    "\(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end) elif (.chave // "") != "" then (rotk(.chave) // .chave) else $rc end) · \(.secao) · rodada #\(.rodada.id) · " + (.resumo | resumo_txt),
     "\(.criterio.linha). [\(.criterio.veredito | rot_v)] \(.criterio.criterio_texto)"
       + (if (.criterio.observacao // "") != "" then " — \(.criterio.observacao)" else "" end)
   '
@@ -4402,7 +4323,7 @@ abrange() {
       -*)                echo "tarefas abrange: opção desconhecida: '$1'" >&2; exit 2 ;;
       *)
         if [ -z "$id" ]; then
-          id=$(so_id "$1")
+          id=$(so_id "$1") || exit $?
           [ -n "$id" ] || { echo "tarefas abrange: story inválida: '$1'" >&2; exit 2; }
         else
           comps+=("$1")
@@ -4427,6 +4348,7 @@ abrange() {
     local comp_enc
     comp_enc=$(jq -rn --arg v "$retirar" '$v|@uri')
     j=$(busca DELETE "/itens/$id/abrange/$comp_enc") || exit $?
+    _registrar_escopo_sessao "$id"
     if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
     printf '%s' "$j" | jq -r '"removido: \(.removido)", (if (.componentes | length) == 0 then "(nenhum componente em abrange)" else (.componentes[] | "  - \(.)") end)'
     return 0
@@ -4434,6 +4356,7 @@ abrange() {
 
   if [ "$limpar" -eq 1 ]; then
     j=$(envia PUT "/itens/$id/abrange" <<<'{"componentes":[],"substituir":true}') || exit $?
+    _registrar_escopo_sessao "$id"
     if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
     printf '%s' "$j" | jq -r '"abrange limpo (removidos: \((.removidos // []) | length))"'
     return 0
@@ -4445,17 +4368,20 @@ abrange() {
       exit 2
     fi
     j=$(busca GET "/itens/$id/abrange") || exit $?
+    _registrar_escopo_sessao "$id"
     if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
     printf '%s' "$j" | jq -r 'if ((.componentes // []) | length) == 0 then "(nenhum componente em abrange)" else (.componentes[]) end'
     return 0
   fi
 
-  local corpo metodo=POST
+  local corpo metodo=POST rot_card
   [ "$substituir" -eq 1 ] && metodo=PUT
   corpo=$(printf '%s\n' "${comps[@]}" | jq -Rsc --argjson sub "$([ "$substituir" -eq 1 ] && echo true || echo false)" 'split("\n") | map(select(length > 0)) | {componentes: ., substituir: $sub}')
   j=$(envia "$metodo" "/itens/$id/abrange" <<<"$corpo") || exit $?
+  _registrar_escopo_sessao "$id"
   if [ "$json" -eq 1 ]; then printf '%s\n' "$j"; return 0; fi
-  printf '%s' "$j" | jq -r '"abrange (#\(.item)):", (.componentes[] | "  - \(.)")'
+  rot_card=$(rotulo_de "$id")
+  printf '%s' "$j" | jq -r --arg rc "$rot_card" "$JQ_ROT"'"abrange (\(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end) elif (.chave // "") != "" then (rotk(.chave) // .chave) else $rc end)):", (.componentes[] | "  - \(.)")'
 }
 
 verificar() {

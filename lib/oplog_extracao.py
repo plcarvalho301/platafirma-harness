@@ -88,6 +88,7 @@ _P_ORDEM = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 _P_TURNO = re.compile(r"[A-Za-z0-9_.:-]{1,60}")
 _P_MAPA = re.compile(r"[A-Za-z0-9_.:-]{1,60}")
 _P_ESCOPO = re.compile(r"#[0-9]+|atendimento")
+_P_ESCOPO_CARD = re.compile(r"card:(?:[0-9]{4}\.)?([0-9]+)(?:\.(?:t[0-9]+|pe))?")
 _P_CAUSA = re.compile(r"[a-z][a-z0-9_]*")
 _P_CAMINHO = re.compile(r"/[A-Za-z0-9/_.:%~+@-]{0,499}")
 _P_ORIGEM_REQ = re.compile(r"[A-Za-z0-9_.:,@ -]{1,100}")
@@ -140,6 +141,20 @@ def _forma(valor, padrao: re.Pattern, campo: str, inv: Invalidos):
     if isinstance(valor, str) and padrao.fullmatch(valor):
         return valor
     inv(campo)
+    return None
+
+
+def _normalizar_escopo(valor, inv: Invalidos):
+    """Aceita `#N`, `atendimento` e `card:<ref>` (gravado pelos atos) traduzindo `card:` para `#N`."""
+    if valor in _VAZIO:
+        return None
+    if isinstance(valor, str):
+        if _P_ESCOPO.fullmatch(valor):
+            return valor
+        casou = _P_ESCOPO_CARD.fullmatch(valor)
+        if casou:
+            return f"#{int(casou.group(1))}"
+    inv("escopo")
     return None
 
 
@@ -350,7 +365,7 @@ def _giro(reg: dict, inv: Invalidos) -> dict:
         "lote_n": _inteiro(reg.get("lote_n"), "lote_n", inv),
         "capacidade": _forma(reg.get("capacidade"), _P_SLUG, "capacidade", inv),
         "ferramenta": _forma(reg.get("ferramenta"), _P_SLUG, "ferramenta", inv),
-        "escopo": _forma(reg.get("escopo"), _P_ESCOPO, "escopo", inv),
+        "escopo": _normalizar_escopo(reg.get("escopo"), inv),
         "turno_id": _forma(reg.get("turno_id"), _P_TURNO, "turno_id", inv),
         "turno_fonte": _vocab(reg.get("turno_fonte"), TURNO_FONTES, "turno_fonte", inv),
         "aparado": bool(reg.get("aparado")),
