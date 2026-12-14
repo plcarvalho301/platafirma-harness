@@ -1209,7 +1209,7 @@ codigos:
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O molde ou tipo de comentário informado não é aceito em tarefas modelo."
     cura: "Informe um molde válido: épico, feature, story, task ou comentario <tipo>."
-    proximo: "tarefas modelo --help"
+    proximo: ""
   - codigo: ato-retirado
     classe_saida: erro
     saida: 2

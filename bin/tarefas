@@ -1135,8 +1135,10 @@ monta_query() { # monta_query "$@" -> ecoa a query string
         fi
         tem_ultimos=1; shift 2 ;;
       --json)    shift ;;
-      *)
+      -*)
         ajuda_recusar_flag tarefas "${cmd:-listar}" "$1" ;;
+      *)
+        ajuda_recusar_uso tarefas "${cmd:-listar}" --recebido "$1" --proximo "tarefas ${cmd:-listar} --help" ;;
     esac
   done
   # Envia campos= na query HTTP quando todos os campos pertencem às colunas aceitas pela API
@@ -2316,11 +2318,23 @@ editar() {
 # (`x-auth-request-preferred-username`, via `$QUEM`) — `envia` já o manda quando presente.
 comentar() {
   local id="${1:-}"
-  [ -z "$id" ] && { echo "uso: tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [\"<txt>\"]" >&2; exit 2; }
+  if [ -z "$id" ]; then
+    ajuda_recusar_uso tarefas comentar \
+      --codigo "argumento-ausente" \
+      --onde "tarefas comentar" \
+      --recebido "(ausente)" \
+      --regra "tarefas comentar exige o número do card e o texto do comentário" \
+      --cura 'Informe o número do card e o texto: tarefas comentar <id> "<texto>" (ou com --stdin).' \
+      --proximo "tarefas comentar --help"
+  fi
+  if [[ "$id" == -* ]]; then
+    ajuda_recusar_flag tarefas comentar "$id"
+  fi
   id=$(so_id "$id") || return $?
+  local ref_id; ref_id=$(_ref_comando "$id")
   shift
   if [ "${1:-}" = "--fecha" ]; then
-    fechar_comentario "$id" "${2:-}" "${3:-}"
+    fechar_comentario "$id" "${2:-}" "${3:-}" "${4:-}"
     return
   fi
   if [ "${1:-}" = "--edita" ]; then
@@ -2329,7 +2343,15 @@ comentar() {
   fi
   if [ "${1:-}" = "--apaga" ]; then
     shift
-    [ $# -eq 1 ] || { echo "uso: tarefas comentar <id> --apaga <n>" >&2; exit 2; }
+    if [ $# -ne 1 ]; then
+      ajuda_recusar_uso tarefas comentar \
+        --codigo "argumento-ausente" \
+        --onde "tarefas comentar --apaga" \
+        --recebido "$*" \
+        --regra "tarefas comentar --apaga exige o número do comentário" \
+        --cura "Use tarefas comentar ${ref_id} --apaga <n>." \
+        --proximo "tarefas comentar --help"
+    fi
     apagar_comentario "$id" "$1"
     return
   fi
@@ -2338,47 +2360,56 @@ comentar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --ato)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --ato exige valor" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--ato" --cura "Informe o valor de --ato em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         ato="$2"; shift 2 ;;
       --destinatario)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --destinatario exige valor" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--destinatario" --cura "Informe a cadeira após --destinatario em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         dest=$(jq -c --arg v "$2" '. + [$v]' <<<"$dest"); shift 2 ;;
       --alvo)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --alvo exige valor" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--alvo" --cura "Informe o valor de --alvo em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         alvo="$2"; shift 2 ;;
       --apoio)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --apoio exige valor" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--apoio" --cura "Informe a referência após --apoio em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         apoio=$(jq -c --arg v "$2" '. + [$v]' <<<"$apoio"); shift 2 ;;
       --etiqueta)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --etiqueta exige valor" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--etiqueta" --cura "Informe a chave de ficha após --etiqueta em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         etiq=$(jq -c --arg v "$2" '. + [$v]' <<<"$etiq"); shift 2 ;;
       --cita)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --cita exige valor" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--cita" --cura "Informe o trecho citado após --cita em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         cita="$2"; shift 2 ;;
       --responde-a)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --responde-a exige id de comentário" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--responde-a" --cura "Informe o número do comentário após --responde-a em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         responde_a=$(_so_num "$2") || exit 2; shift 2 ;;
       --revisa)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --revisa exige id de comentário" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--revisa" --cura "Informe o número do comentário após --revisa em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         revisa=$(_so_num "$2") || exit 2; shift 2 ;;
       --relacao)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "erro: tarefas comentar: --relacao exige corrige ou retrata" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--relacao" --cura "Informe corrige ou retrata após --relacao em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         relacao="$2"; shift 2 ;;
       --stdin)
         shift ;;
+      --tipo|--texto|--tipo=*|--texto=*)
+        local _flag_bad="${1%%=*}" _prox_bad="tarefas comentar --help"
+        [ "$_flag_bad" = "--tipo" ] && _prox_bad="tarefas modelo comentario"
+        ajuda_recusar_uso tarefas comentar \
+          --codigo "flag-desconhecida" \
+          --onde "tarefas comentar" \
+          --recebido "$_flag_bad" \
+          --regra "tarefas comentar não aceita $_flag_bad; o tipo vai como prefixo na primeira linha e o corpo vai posicional ou em stdin" \
+          --cura "tarefas comentar não aceita ${_flag_bad}: o tipo entra como prefixo na primeira linha («pergunta: ...», «buraco: ...», «requisito: ...», «decisão: ...») e o corpo vai como argumento ou com --stdin. Exemplo: tarefas comentar ${ref_id} \"pergunta: ...\"." \
+          --proximo "$_prox_bad" ;;
       --)
         shift
         if [ $# -gt 0 ]; then txt="$1"; leu_txt=true; shift; fi
-        [ $# -eq 0 ] || { echo "erro: tarefas comentar: argumento inesperado: $1" >&2; exit 2; }
+        [ $# -eq 0 ] || ajuda_recusar_uso tarefas comentar --codigo "forma-invalida" --onde "tarefas comentar" --recebido "$1" --cura "Remova o argumento inesperado '$1' em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
         ;;
-      --*)
-        echo "erro: tarefas comentar: opção desconhecida '$1'; o corpo vai entre aspas ou em stdin." >&2
-        exit 2 ;;
+      -*)
+        ajuda_recusar_flag tarefas comentar "$1" ;;
       *)
         if [ "$leu_txt" = "false" ]; then
           txt="$1"; leu_txt=true; shift
         else
-          echo "erro: tarefas comentar: argumento inesperado: $1" >&2; exit 2
+          ajuda_recusar_uso tarefas comentar --codigo "forma-invalida" --onde "tarefas comentar" --recebido "$1" --cura "Remova o argumento inesperado '$1' em tarefas comentar ${ref_id} (coloque o texto inteiro entre aspas ou use --stdin)." --proximo "tarefas comentar --help"
         fi
         ;;
     esac
@@ -2389,9 +2420,13 @@ comentar() {
   local trim
   trim="$(printf '%s' "$txt" | tr -d '[:space:]')"
   if [ -z "$trim" ]; then
-    echo "erro: tarefas comentar: corpo do comentário não pode ser vazio." >&2
-    echo "uso: tarefas comentar <id> [opções] [\"<txt>\"] (ou corpo em stdin)" >&2
-    exit 2
+    ajuda_recusar_uso tarefas comentar \
+      --codigo "argumento-ausente" \
+      --onde "tarefas comentar" \
+      --recebido "(corpo vazio)" \
+      --regra "tarefas comentar exige corpo não vazio" \
+      --cura "Informe o corpo do comentário em tarefas comentar ${ref_id} \"<texto>\" ou via --stdin." \
+      --proximo "tarefas comentar --help"
   fi
   local html; html=$(printf '%s' "$txt" | para_html)
   local corpo saida status body
@@ -2431,12 +2466,21 @@ comentar() {
 # A API guarda o corpo anterior no ledger e recusa
 # com 400 se a edição trocar o tipo gravado ou alterar a linha de fecho.
 editar_comentario() {
-  local id="$1" cid="${2:-}" txt="${3:-}"
-  local uso='uso: tarefas comentar <id> --edita <n> ["<txt>"] (ou corpo em stdin)'
+  local id="$1" cid="${2:-}" txt="${3:-}" ref_id
+  ref_id=$(_ref_comando "$id")
   cid="${cid#\#}"
-  case "$cid" in ''|*[!0-9]*) echo "$uso" >&2; exit 2 ;; esac
-  if [[ "$txt" =~ ^--[a-zA-Z][a-zA-Z0-9-]*$ ]]; then
-    [ "$txt" = "--stdin" ] || { echo "erro: tarefas comentar --edita: opção desconhecida '$txt'; o corpo vai entre aspas ou em stdin." >&2; exit 2; }
+  case "$cid" in
+    ''|*[!0-9]*)
+      ajuda_recusar_uso tarefas comentar \
+        --codigo "argumento-invalido" \
+        --onde "tarefas comentar --edita" \
+        --recebido "${cid:-(ausente)}" \
+        --regra "tarefas comentar --edita exige o número do comentário" \
+        --cura "Use tarefas comentar ${ref_id} --edita <n> \"<texto>\" (ou com --stdin)." \
+        --proximo "tarefas comentar --help" ;;
+  esac
+  if [[ "$txt" =~ ^-[a-zA-Z0-9-]*$ ]]; then
+    [ "$txt" = "--stdin" ] || ajuda_recusar_flag tarefas comentar "$txt"
     txt=""
   fi
   if [ -z "$txt" ] && [ ! -t 0 ]; then
@@ -2445,9 +2489,13 @@ editar_comentario() {
   local trim
   trim="$(printf '%s' "$txt" | tr -d '[:space:]')"
   if [ -z "$trim" ]; then
-    echo "erro: tarefas comentar --edita: corpo do comentário não pode ser vazio." >&2
-    echo "$uso" >&2
-    exit 2
+    ajuda_recusar_uso tarefas comentar \
+      --codigo "argumento-ausente" \
+      --onde "tarefas comentar --edita" \
+      --recebido "(corpo vazio)" \
+      --regra "tarefas comentar --edita exige corpo não vazio" \
+      --cura "Informe o novo texto em tarefas comentar ${ref_id} --edita ${cid} \"<texto>\" ou via --stdin." \
+      --proximo "tarefas comentar --help"
   fi
   local html; html=$(printf '%s' "$txt" | para_html) || return $?
   local corpo body
@@ -2458,22 +2506,56 @@ editar_comentario() {
 }
 
 fechar_comentario() {
-  local id="$1" cid="${2:-}" txt="${3:-}"
-  local uso='uso: tarefas comentar <card> --fecha <n> "<resultado> — <destino>"'
-  case "$cid" in ''|*[!0-9#]*) echo "$uso" >&2; exit 2 ;; esac
+  local id="$1" cid="${2:-}" txt="${3:-}" extra="${4:-}" ref_id
+  ref_id=$(_ref_comando "$id")
+  case "$cid" in
+    ''|*[!0-9#]*)
+      ajuda_recusar_uso tarefas comentar \
+        --codigo "argumento-invalido" \
+        --onde "tarefas comentar --fecha" \
+        --recebido "${cid:-(ausente)}" \
+        --regra "tarefas comentar --fecha exige o número do comentário" \
+        --cura "Use tarefas comentar ${ref_id} --fecha <n> \"<resultado> — <destino>\"." \
+        --proximo "tarefas comentar --help" ;;
+  esac
   cid=$(_so_num "$cid")
+  if [ "$txt" = "--stdin" ]; then
+    txt="$extra"
+  elif [[ "$txt" == -* ]]; then
+    ajuda_recusar_flag tarefas comentar "$txt"
+  fi
+  if [ -z "$txt" ] && [ ! -t 0 ]; then
+    txt="$(cat)"
+  fi
   txt="$(printf '%s' "$txt" | sed -e 's/^[[:space:]]*[Ff]echo[[:space:]]*:[[:space:]]*//' \
                              -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  local sep=""
   case "$txt" in
-    *" — "*) ;;
-    *) echo "$uso" >&2
-       echo "o fecho é «<resultado> — <destino>»: o destino diz onde a contribuição foi parar" >&2
-       exit 2 ;;
+    *" — "*)  sep=" — " ;;
+    *" -- "*) sep=" -- " ;;
+    *" - "*)  sep=" - " ;;
   esac
+  if [ -z "$sep" ]; then
+    ajuda_recusar_uso tarefas comentar \
+      --codigo "forma-invalida" \
+      --onde "tarefas comentar --fecha" \
+      --recebido "${txt:-(ausente)}" \
+      --regra "tarefas comentar --fecha exige separar resultado e destino" \
+      --cura "Falta separar resultado e destino no fecho (use « — », « -- » ou « - » entre eles, no argumento entre aspas ou com --stdin). Exemplo: tarefas comentar ${ref_id} --fecha ${cid} \"<resultado> — <destino>\"." \
+      --proximo "tarefas comentar --help"
+  fi
   local resultado destino
-  resultado="$(printf '%s' "${txt%% — *}" | sed -e 's/[[:space:]]*$//')"
-  destino="$(printf '%s' "${txt#* — }" | sed -e 's/^[[:space:]]*//')"
-  [ -n "$resultado" ] && [ -n "$destino" ] || { echo "$uso" >&2; exit 2; }
+  resultado="$(printf '%s' "${txt%%"$sep"*}" | sed -e 's/[[:space:]]*$//')"
+  destino="$(printf '%s' "${txt#*"$sep"}" | sed -e 's/^[[:space:]]*//')"
+  if [ -z "$resultado" ] || [ -z "$destino" ]; then
+    ajuda_recusar_uso tarefas comentar \
+      --codigo "forma-invalida" \
+      --onde "tarefas comentar --fecha" \
+      --recebido "$txt" \
+      --regra "tarefas comentar --fecha exige resultado e destino preenchidos" \
+      --cura "Falta separar resultado e destino no fecho (use « — », « -- » ou « - » entre eles, no argumento entre aspas ou com --stdin). Exemplo: tarefas comentar ${ref_id} --fecha ${cid} \"<resultado> — <destino>\"." \
+      --proximo "tarefas comentar --help"
+  fi
   local corpo body
   corpo=$(jq -n --arg r "$resultado" --arg d "$destino" '{resultado:$r, destino:$d}')
   body=$(printf '%s' "$corpo" | envia POST "/itens/$id/comentarios/$cid/fecho") || return $?
@@ -2813,16 +2895,22 @@ insumo_criar() {
       --desc) [ $# -ge 2 ] || { echo "erro: --desc exige texto" >&2; exit 2; }; desc="$2"; shift 2 ;;
       --desc-stdin) desc_stdin=true; shift ;;
       --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || return $?; shift 2 ;;
-      --ajuda|--help|-h) _insumo_uso 0 ;;
-      *) echo "erro: tarefas insumo criar: opção desconhecida: $1" >&2; exit 2 ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo criar --help ;;
+      -*) ajuda_recusar_flag tarefas "insumo criar" "$1" ;;
+      *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo criar" --recebido "$1" --proximo "tarefas insumo criar --help" ;;
     esac
   done
   if [ "$desc_stdin" = "true" ] || { [ -z "$desc" ] && [ ! -t 0 ]; }; then
     desc="$(cat)"
   fi
   [ -n "$vira" ] && [ -n "$titulo" ] && [ -n "$(printf '%s' "$desc" | tr -d '[:space:]')" ] || {
-    echo "erro: tarefas insumo criar exige --vira, --titulo e corpo (--desc ou stdin)" >&2
-    exit 2
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-ausente" \
+      --onde "tarefas insumo criar" \
+      --recebido "$card" \
+      --regra "tarefas insumo criar exige --vira, --titulo e corpo (--desc ou stdin)" \
+      --cura 'Informe --vira <classe>, --titulo "<t>" e corpo (--desc ou --desc-stdin) em tarefas insumo criar.' \
+      --proximo "tarefas insumo criar --help"
   }
   local payload body
   payload=$(jq -n --arg v "$vira" --arg t "$titulo" --arg c "$desc" --arg tid "$task_id" \
@@ -2853,16 +2941,22 @@ insumo_editar() {
         versao="$2"; shift 2 ;;
       --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || return $?; tem_task=true; sem_task=false; shift 2 ;;
       --sem-task) tem_task=true; sem_task=true; task_id=""; shift ;;
-      --ajuda|--help|-h) _insumo_uso 0 ;;
-      *) echo "erro: tarefas insumo editar: opção desconhecida: $1" >&2; exit 2 ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo editar --help ;;
+      -*) ajuda_recusar_flag tarefas "insumo editar" "$1" ;;
+      *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo editar" --recebido "$1" --proximo "tarefas insumo editar --help" ;;
     esac
   done
   if [ "$desc_stdin" = "true" ]; then
     desc="$(cat)"
   fi
   if [ "$tem_vira" = "false" ] && [ "$tem_titulo" = "false" ] && [ "$tem_desc" = "false" ] && [ "$tem_task" = "false" ]; then
-    echo "erro: tarefas insumo editar exige ao menos um campo (--vira, --titulo, --desc/--desc-stdin, --task/--sem-task)" >&2
-    exit 2
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-ausente" \
+      --onde "tarefas insumo editar" \
+      --recebido "$card $iid" \
+      --regra "tarefas insumo editar exige ao menos um campo a alterar" \
+      --cura "Informe ao menos um campo em tarefas insumo editar: --vira, --titulo, --desc/--desc-stdin ou --task/--sem-task." \
+      --proximo "tarefas insumo editar --help"
   fi
   local payload body
   payload=$(jq -n \
@@ -2898,8 +2992,9 @@ insumo_listar() {
         shift 2 ;;
       --inteiro) inteiro=true; shift ;;
       --json) como_json=true; shift ;;
-      --ajuda|--help|-h) _insumo_uso 0 ;;
-      *) echo "erro: tarefas insumo listar: opção desconhecida: $1" >&2; exit 2 ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo listar --help ;;
+      -*) ajuda_recusar_flag tarefas "insumo listar" "$1" ;;
+      *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo listar" --recebido "$1" --proximo "tarefas insumo listar --help" ;;
     esac
   done
   if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return $?; fi
@@ -2951,7 +3046,24 @@ insumo_listar() {
 
 insumo_ler() {
   local card="${1:-}" iid="${2:-}"
-  [ -n "$card" ] && [ -n "$iid" ] || _insumo_uso 2
+  if [ -n "$card" ] && { [ -z "$iid" ] || [[ "$iid" == -* ]]; }; then
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-ausente" \
+      --onde "tarefas insumo ler" \
+      --recebido "$card" \
+      --regra "tarefas insumo ler exige o número do card antes do número do insumo" \
+      --cura "Falta o número do card antes do insumo ${card}: use tarefas insumo ler <card> ${card}." \
+      --proximo "tarefas insumo ler --help"
+  fi
+  if [ -z "$card" ]; then
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-ausente" \
+      --onde "tarefas insumo ler" \
+      --recebido "(ausente)" \
+      --regra "tarefas insumo ler exige <card> e <iid>" \
+      --cura "Informe o número do card e do insumo: tarefas insumo ler <card> <iid>." \
+      --proximo "tarefas insumo ler --help"
+  fi
   card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2
   shift 2
@@ -2959,8 +3071,9 @@ insumo_ler() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) como_json=true; shift ;;
-      --ajuda|--help|-h) _insumo_uso 0 ;;
-      *) echo "erro: tarefas insumo ler: opção desconhecida: $1" >&2; exit 2 ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo ler --help ;;
+      -*) ajuda_recusar_flag tarefas "insumo ler" "$1" ;;
+      *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo ler" --recebido "$1" --proximo "tarefas insumo ler --help" ;;
     esac
   done
   if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return $?; fi
@@ -3004,11 +3117,12 @@ insumo_integrar() {
     case "$1" in
       --em) [ $# -ge 2 ] || { echo "erro: --em exige o destino da integração" >&2; exit 2; }; em="$2"; shift 2 ;;
       --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || return $?; shift 2 ;;
-      --ajuda|--help|-h) _insumo_uso 0 ;;
-      *) echo "erro: tarefas insumo integrar: opção desconhecida: $1" >&2; exit 2 ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo integrar --help ;;
+      -*) ajuda_recusar_flag tarefas "insumo integrar" "$1" ;;
+      *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo integrar" --recebido "$1" --proximo "tarefas insumo integrar --help" ;;
     esac
   done
-  [ -n "$em" ] || { echo "erro: tarefas insumo integrar exige --em \"<destino>\"" >&2; exit 2; }
+  [ -n "$em" ] || ajuda_recusar_uso tarefas insumo --codigo "argumento-ausente" --onde "tarefas insumo integrar" --recebido "$card $iid" --cura 'Informe --em "<destino>" em tarefas insumo integrar.' --proximo "tarefas insumo integrar --help"
   local payload body
   payload=$(jq -n --arg em "$em" --arg tid "$task_id" \
     '{integrado_em: $em} + (if $tid != "" then {integrado_task_id: $tid} else {} end)')
@@ -3028,11 +3142,12 @@ insumo_descartar() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --motivo) [ $# -ge 2 ] || { echo "erro: --motivo exige texto" >&2; exit 2; }; motivo="$2"; shift 2 ;;
-      --ajuda|--help|-h) _insumo_uso 0 ;;
-      *) echo "erro: tarefas insumo descartar: opção desconhecida: $1" >&2; exit 2 ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo descartar --help ;;
+      -*) ajuda_recusar_flag tarefas "insumo descartar" "$1" ;;
+      *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo descartar" --recebido "$1" --proximo "tarefas insumo descartar --help" ;;
     esac
   done
-  [ -n "$motivo" ] || { echo "erro: tarefas insumo descartar exige --motivo \"<txt>\"" >&2; exit 2; }
+  [ -n "$motivo" ] || ajuda_recusar_uso tarefas insumo --codigo "motivo-ausente" --onde "tarefas insumo descartar" --recebido "$card $iid" --cura 'Informe --motivo "<txt>" em tarefas insumo descartar.' --proximo "tarefas insumo descartar --help"
   local payload body
   payload=$(jq -n --arg m "$motivo" '{motivo: $m}')
   body=$(printf '%s' "$payload" | envia POST "/itens/$card/insumos/$iid/descartar") || return $?
@@ -3049,8 +3164,9 @@ insumo_apagar() {
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ajuda|--help|-h) _insumo_uso 0 ;;
-      *) echo "erro: tarefas insumo apagar: opção desconhecida: $1" >&2; exit 2 ;;
+      --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo apagar --help ;;
+      -*) ajuda_recusar_flag tarefas "insumo apagar" "$1" ;;
+      *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo apagar" --recebido "$1" --proximo "tarefas insumo apagar --help" ;;
     esac
   done
   local nome resp
@@ -3061,9 +3177,14 @@ insumo_apagar() {
 }
 
 insumo() {
-  local sub="${1:-}"; shift || true
+  local sub="${1:-}"
+  if _parece_ref_card "$sub"; then
+    insumo_listar "$@"
+    return $?
+  fi
+  shift || true
   case "$sub" in
-    --ajuda|--help|-h) _insumo_uso 0 ;;
+    --ajuda|--help|-h) ajuda_atender_se_pedida tarefas insumo --help ;;
     criar)     insumo_criar "$@" ;;
     editar)    insumo_editar "$@" ;;
     listar)    insumo_listar "$@" ;;
@@ -3071,7 +3192,8 @@ insumo() {
     integrar)  insumo_integrar "$@" ;;
     descartar) insumo_descartar "$@" ;;
     apagar)    insumo_apagar "$@" ;;
-    ''|*)      _insumo_uso 2 ;;
+    -*)        ajuda_recusar_flag tarefas insumo "$sub" ;;
+    ''|*)      ajuda_recusar_uso tarefas insumo --recebido "${sub:-(ausente)}" ;;
   esac
 }
 
@@ -3421,6 +3543,15 @@ modelo() {
       esac ;;
     comentario|comentário)
       case "${2:-}" in
+        '')
+          cat <<'FIM'
+Tipos de comentário aceitos (o tipo entra como prefixo na primeira linha do texto):
+  pergunta   — dúvida aberta que pede resposta (tarefas modelo comentario pergunta)
+  buraco     — lacuna identificada na especificação ou entrega (tarefas modelo comentario buraco)
+  requisito  — requisito novo ou ajustado durante o trabalho (tarefas modelo comentario requisito)
+  decisão    — decisão tomada com justificativa (tarefas modelo comentario decisão)
+FIM
+          return 0 ;;
         pergunta|buraco|requisito) variante="comentario-$2" ;;
         decisão|decisao)           variante=comentario-decisao ;;
         insumo)
@@ -3440,6 +3571,30 @@ modelo() {
             --cura "Informe um tipo de comentário válido: pergunta, buraco, requisito ou decisão" \
             --proximo "tarefas modelo --help" ;;
       esac ;;
+    ideia)
+      ajuda_recusar_uso tarefas modelo \
+        --codigo "tipo-modelo-invalido" \
+        --onde "tarefas modelo" \
+        --recebido "ideia" \
+        --regra "verbo:tarefas §modelo (ideia dispensa molde de seções obrigatórias)" \
+        --cura 'O nível ideia dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --nivel ideia --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
+        --proximo "tarefas criar --help" ;;
+    incidente)
+      ajuda_recusar_uso tarefas modelo \
+        --codigo "tipo-modelo-invalido" \
+        --onde "tarefas modelo" \
+        --recebido "incidente" \
+        --regra "verbo:tarefas §modelo (incidente dispensa molde de seções obrigatórias)" \
+        --cura 'O nível incidente dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --incidente --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
+        --proximo "tarefas criar --help" ;;
+    pequena-entrega|pequena_entrega|pe)
+      ajuda_recusar_uso tarefas modelo \
+        --codigo "tipo-modelo-invalido" \
+        --onde "tarefas modelo" \
+        --recebido "${1:-}" \
+        --regra "verbo:tarefas §modelo (pequena-entrega nasce pelo despacho de lote de baldes)" \
+        --cura 'O nível pequena-entrega dispensa molde e nasce pelo despacho de lote de baldes, não por tarefas criar. Moldes disponíveis: épico, feature, story, task e comentario.' \
+        --proximo "fila listar balde" ;;
     insumo)
       ajuda_recusar_uso tarefas modelo \
         --codigo "tipo-modelo-invalido" \
@@ -3563,8 +3718,7 @@ sys.stdout.write(t)
 # banco (`pai_nivel`, escrito por subconsulta), não deste verbo. Recusa vem nomeada da API.
 subtarefa() {
   if [ $# -eq 0 ] || [ $# -gt 2 ]; then
-    echo "uso: tarefas sub <pai> [<filho>] | tarefas sub <filho> --sem-pai" >&2
-    return 2
+    ajuda_recusar_uso tarefas sub --recebido "$*"
   fi
   local sem_pai=0 a1="${1:-}" a2="${2:-}"
   if [ "$a1" = "--sem-pai" ]; then
@@ -3573,14 +3727,13 @@ subtarefa() {
     sem_pai=1; a2=""
   fi
   if [ -z "$a1" ]; then
-    echo "uso: tarefas sub <pai> [<filho>] | tarefas sub <filho> --sem-pai" >&2
-    return 2
+    ajuda_recusar_uso tarefas sub --recebido "$*"
   fi
   case "$a1" in
-    -*) echo "tarefas sub: opção desconhecida: '$a1' (válida: --sem-pai)" >&2; return 2 ;;
+    -*) ajuda_recusar_flag tarefas sub "$a1" ;;
   esac
   case "$a2" in
-    -*) echo "tarefas sub: opção desconhecida: '$a2' (válida: --sem-pai)" >&2; return 2 ;;
+    -*) ajuda_recusar_flag tarefas sub "$a2" ;;
   esac
   local id; id=$(so_id "$a1") || return $?
   if [ "$sem_pai" -eq 1 ]; then
@@ -4026,24 +4179,7 @@ _inventario_na_leitura() { # <json do card>: contagens na feature; regras e docu
 }
 
 _inv_uso() {
-  cat >&2 <<'FIM'
-uso:
-  tarefas inventario ler <feature> [--lista peca|regra|documento] [--cortados]
-  tarefas inventario criar <feature> peca|regra|documento [campos]
-  tarefas inventario editar <chave> [campos]
-  tarefas inventario validar <chave> [--frase "<txt>"]
-  tarefas inventario cortar <chave>
-  tarefas inventario ligar <chave> <story>
-  tarefas inventario desligar <chave> <story>
-campos da peça: --descricao --classe --sobre --sem-regra
-campos da regra: --frase --porque --mecanismo --caso "<caso → resultado>" (repete)
-                 --peca <n> | --feature-inteira  --mora-em <n>
-campos do produto documental: --descricao --classe --ato nasce|muda|sai
-                 --natureza golden|referencia --escrito-por --sobre
-A chave é <feature>.<p|r|d><n>, como 4314.r3. O número sai do banco; a regra sem --peca e sem
---feature-inteira é recusada; --frase em validar é a que o dono leu.
-FIM
-  exit 2
+  ajuda_recusar_uso tarefas inventario --recebido "${1:-(ausente)}"
 }
 
 _inv_chave() { # <chave> → INV_FEATURE, INV_LETRA, INV_N e INV_LISTA
@@ -4071,7 +4207,8 @@ _inv_campo() { # <json> <campo> <valor em texto> → o json com o campo
   jq -c --arg k "$2" --arg v "$3" '. + {($k): $v}' <<<"$1"
 }
 
-_inv_campos() { # as flags de campo viram o corpo JSON do item
+_inv_campos() { # <subcomando> [flags...] → o corpo JSON do item
+  local sub_inv="$1"; shift
   local json='{}' casos='[]' campo
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -4087,11 +4224,12 @@ _inv_campos() { # as flags de campo viram o corpo JSON do item
       --caso)       casos=$(jq -c --arg v "${2:?--caso pede o texto}" '. + [$v]' <<<"$casos"); shift 2 ;;
       --peca|--mora-em)
         campo="${1#--}"; campo="${campo//-/_}"
-        [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "tarefas inventario: $1 pede o número do item na lista" >&2; exit 2; }
+        [[ "${2:-}" =~ ^[0-9]+$ ]] || ajuda_recusar_uso tarefas inventario --codigo "argumento-invalido" --onde "tarefas inventario $sub_inv" --recebido "$1 ${2:-}" --cura "$1 exige o número do item na lista." --proximo "tarefas inventario $sub_inv --help"
         json=$(jq -c --arg k "$campo" --argjson v "$2" '. + {($k): $v}' <<<"$json"); shift 2 ;;
       --sem-regra)  json=$(jq -c '. + {sem_regra: true}' <<<"$json"); shift ;;
       --feature-inteira) json=$(jq -c '. + {feature_inteira: true}' <<<"$json"); shift ;;
-      *) echo "tarefas inventario: campo desconhecido: $1" >&2; exit 2 ;;
+      -*) ajuda_recusar_flag tarefas "inventario $sub_inv" "$1" ;;
+      *)  ajuda_recusar_uso tarefas inventario --onde "tarefas inventario $sub_inv" --recebido "$1" --proximo "tarefas inventario $sub_inv --help" ;;
     esac
   done
   [ "$casos" = '[]' ] || json=$(jq -c --argjson c "$casos" '. + {casos: $c}' <<<"$json")
@@ -4104,12 +4242,14 @@ inv_ler() {
     case "$1" in
       --lista)    lista=$(_inv_lista "${2:?--lista pede peca, regra ou documento}"); shift 2 ;;
       --cortados) cortados=1; shift ;;
+      -*)         ajuda_recusar_flag tarefas "inventario ler" "$1" ;;
       *)
         if [ -z "$feature" ]; then feature=$(so_id "$1") || return $?; shift
-        else echo "tarefas inventario ler: argumento desconhecido: $1" >&2; exit 2; fi ;;
+        else ajuda_recusar_uso tarefas inventario --onde "tarefas inventario ler" --recebido "$1" --proximo "tarefas inventario ler --help"; fi ;;
     esac
   done
-  [ -n "$feature" ] || _inv_uso
+  [ -n "$feature" ] || ajuda_recusar_uso tarefas inventario --onde "tarefas inventario ler" --recebido "(ausente)" --proximo "tarefas inventario ler --help"
+  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$feature" >/dev/null || return $?; fi
   [ -z "$lista" ] || q="?lista=$lista"
   if [ "$cortados" -eq 1 ]; then
     if [ -n "$q" ]; then q="$q&cortados=1"; else q="?cortados=1"; fi
@@ -4125,33 +4265,34 @@ inv_ler() {
 }
 
 inv_criar() {
-  [ $# -ge 2 ] || _inv_uso
+  [ $# -ge 2 ] || ajuda_recusar_uso tarefas inventario --onde "tarefas inventario criar" --recebido "$*" --proximo "tarefas inventario criar --help"
   local feature lista corpo resp
   feature=$(so_id "$1") || return $?; lista=$(_inv_lista "$2"); shift 2
-  corpo=$(_inv_campos "$@")
+  corpo=$(_inv_campos criar "$@") || exit $?
   resp=$(printf '%s' "$corpo" | envia POST "/itens/$feature/inventario/$lista") || return $?
   printf '%s' "$resp" | jq -r '"\(.chave) criado"'
   _registrar_escopo_sessao "$feature"
 }
 
 inv_editar() {
-  [ $# -ge 1 ] || _inv_uso
+  [ $# -ge 1 ] || ajuda_recusar_uso tarefas inventario --onde "tarefas inventario editar" --recebido "$*" --proximo "tarefas inventario editar --help"
   _inv_chave "$1"; shift
-  local corpo resp; corpo=$(_inv_campos "$@")
+  local corpo resp; corpo=$(_inv_campos editar "$@") || exit $?
   resp=$(printf '%s' "$corpo" | envia PATCH "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N") || return $?
   printf '%s' "$resp" | jq -r '"\(.chave) editado" + (if .validada == false then " · não validada" else "" end)'
   _registrar_escopo_sessao "$INV_FEATURE"
 }
 
 inv_validar() {
-  [ $# -ge 1 ] || _inv_uso
+  [ $# -ge 1 ] || ajuda_recusar_uso tarefas inventario --onde "tarefas inventario validar" --recebido "$*" --proximo "tarefas inventario validar --help"
   _inv_chave "$1"; shift
-  [ "$INV_LETRA" = r ] || { echo "tarefas inventario validar: só regra se valida" >&2; exit 2; }
+  [ "$INV_LETRA" = r ] || ajuda_recusar_uso tarefas inventario --codigo "item-inventario-nao-validavel" --onde "tarefas inventario validar" --recebido "${INV_FEATURE}.${INV_LETRA}${INV_N}" --cura "Chame validar apenas sobre chaves de regra (<feature>.r<n>)." --proximo "tarefas inventario validar --help"
   local frase="" corpo='{}' resp
   while [ $# -gt 0 ]; do
     case "$1" in
       --frase) frase="${2:?--frase pede a frase que o dono leu}"; shift 2 ;;
-      *) echo "tarefas inventario validar: argumento desconhecido: $1" >&2; exit 2 ;;
+      -*)      ajuda_recusar_flag tarefas "inventario validar" "$1" ;;
+      *)       ajuda_recusar_uso tarefas inventario --onde "tarefas inventario validar" --recebido "$1" --proximo "tarefas inventario validar --help" ;;
     esac
   done
   [ -z "$frase" ] || corpo=$(jq -cn --arg f "$frase" '{frase: $f}')
@@ -4198,6 +4339,10 @@ inv_desligar() {
 
 inventario() {
   local sub="${1:-}"
+  if _parece_ref_card "$sub"; then
+    inv_ler "$@"
+    return $?
+  fi
   [ $# -eq 0 ] || shift
   case "$sub" in
     ler)      inv_ler "$@" ;;
@@ -4207,7 +4352,8 @@ inventario() {
     cortar)   inv_cortar "$@" ;;
     ligar)    inv_ligar "$@" ;;
     desligar) inv_desligar "$@" ;;
-    *)        _inv_uso ;;
+    -*)       ajuda_recusar_flag tarefas inventario "$sub" ;;
+    *)        _inv_uso "$sub" ;;
   esac
 }
 
@@ -4238,20 +4384,21 @@ aceite_ler() {
   local id="" historico=0 json=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help|--ajuda) _aceite_uso 0 ;;
+      -h|--help|--ajuda) ajuda_atender_se_pedida tarefas aceite ler --help ;;
       --historico) historico=1; shift ;;
       --json)      json=1; shift ;;
-      -*)          echo "tarefas aceite ler: opção desconhecida: '$1'" >&2; exit 2 ;;
+      -*)          ajuda_recusar_flag tarefas "aceite ler" "$1" ;;
       *)
         if [ -z "$id" ]; then
           id=$(_aceite_id "$1"); shift
         else
-          echo "tarefas aceite ler: argumento inesperado: '$1'" >&2; exit 2
+          ajuda_recusar_uso tarefas aceite --onde "tarefas aceite ler" --recebido "$1" --proximo "tarefas aceite ler --help"
         fi
         ;;
     esac
   done
-  [ -n "$id" ] || _aceite_uso 2
+  [ -n "$id" ] || ajuda_recusar_uso tarefas aceite --codigo "argumento-ausente" --onde "tarefas aceite ler" --recebido "(ausente)" --proximo "tarefas aceite ler --help"
+  if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$id" >/dev/null || exit $?; fi
 
   local q=""
   [ "$historico" -eq 1 ] && q="?historico=1"
@@ -4300,13 +4447,13 @@ aceite_gravar() {
   local id="" linha="" veredito="" obs="" tem_obs=0 json=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      -h|--help|--ajuda) _aceite_uso 0 ;;
+      -h|--help|--ajuda) ajuda_atender_se_pedida tarefas aceite gravar --help ;;
       --obs|--observacao)
-        [ $# -ge 2 ] || { echo "tarefas aceite gravar: $1 pede o texto da observação" >&2; exit 2; }
+        [ $# -ge 2 ] || ajuda_recusar_uso tarefas aceite --codigo "argumento-ausente" --onde "tarefas aceite gravar" --recebido "$1" --cura "$1 exige o texto da observação." --proximo "tarefas aceite gravar --help"
         obs="$2"; tem_obs=1; shift 2
         ;;
       --json) json=1; shift ;;
-      -*)     echo "tarefas aceite gravar: opção desconhecida: '$1'" >&2; exit 2 ;;
+      -*)     ajuda_recusar_flag tarefas "aceite gravar" "$1" ;;
       *)
         if [ -z "$id" ]; then
           id=$(_aceite_id "$1")
@@ -4315,23 +4462,21 @@ aceite_gravar() {
         elif [ -z "$veredito" ]; then
           veredito="$1"
         else
-          echo "tarefas aceite gravar: argumento inesperado: '$1'" >&2; exit 2
+          ajuda_recusar_uso tarefas aceite --onde "tarefas aceite gravar" --recebido "$1" --proximo "tarefas aceite gravar --help"
         fi
         shift
         ;;
     esac
   done
-  [ -n "$id" ] && [ -n "$linha" ] && [ -n "$veredito" ] || _aceite_uso 2
+  [ -n "$id" ] && [ -n "$linha" ] && [ -n "$veredito" ] || ajuda_recusar_uso tarefas aceite --codigo "argumento-ausente" --onde "tarefas aceite gravar" --recebido "$id $linha $veredito" --cura 'Use tarefas aceite gravar <id> <linha> <sim|nao|inconclusivo> [--obs "<txt>"] [--json].' --proximo "tarefas aceite gravar --help"
 
   if ! [[ "$linha" =~ ^[1-9][0-9]*$ ]]; then
-    echo "tarefas aceite gravar: linha inválida: '$linha' (esperado inteiro positivo a partir de 1)" >&2
-    exit 2
+    ajuda_recusar_uso tarefas aceite --codigo "argumento-invalido" --onde "tarefas aceite gravar" --recebido "$linha" --cura "Informe um número de linha inteiro positivo a partir de 1." --proximo "tarefas aceite gravar --help"
   fi
   case "$veredito" in
     sim|nao|inconclusivo) ;;
     *)
-      echo "tarefas aceite gravar: veredito inválido: '$veredito' (válidos: sim, nao, inconclusivo)" >&2
-      exit 2
+      ajuda_recusar_uso tarefas aceite --codigo "veredito-invalido" --onde "tarefas aceite gravar" --recebido "$veredito" --cura "Informe sim, nao ou inconclusivo como veredito." --proximo "tarefas aceite gravar --help"
       ;;
   esac
 
@@ -4366,14 +4511,19 @@ aceite_gravar() {
 aceite() {
   local sub="${1:-}"
   case "$sub" in
-    -h|--help|--ajuda) _aceite_uso 0 ;;
-    "")                _aceite_uso 2 ;;
+    -h|--help|--ajuda) ajuda_atender_se_pedida tarefas aceite --help ;;
+    "")                ajuda_recusar_uso tarefas aceite --recebido "(ausente)" ;;
   esac
+  if _parece_ref_card "$sub"; then
+    aceite_ler "$@"
+    return $?
+  fi
   shift
   case "$sub" in
     ler)    aceite_ler "$@" ;;
     gravar) aceite_gravar "$@" ;;
-    *)      _aceite_uso 2 ;;
+    -*)     ajuda_recusar_flag tarefas aceite "$sub" ;;
+    *)      ajuda_recusar_uso tarefas aceite --recebido "$sub" ;;
   esac
 }
 
@@ -4715,14 +4865,34 @@ ajuda_atender_se_pedida tarefas "$@"
 
 cmd="${1:-}"; shift || ajuda_atender_se_pedida tarefas --help
 
+_parece_ref_card() {
+  local tok="${1:-}"
+  [[ "$tok" =~ ^#?[0-9]+(\.t[0-9]+)?$ ]] && return 0
+  [[ "$tok" =~ ^#?([0-9]{4}|[0-9]{2})\.[0-9]+(\.(t[0-9]+|pe|dt|achado|desvio))?$ ]] && return 0
+  [[ "$tok" =~ ^(pe|dt)-[0-9]+$ ]] && return 0
+  return 1
+}
+
 # Portão do funil: ligado em todo ato que só lê card. `sub` liga
 # só quando lista as filhas (um argumento); `abrange`, quando não há argumentos de escrita;
 # `api` e `api-corpo`, só em GET.
 case "$cmd" in
   listar|listar-tudo|ler|ver|comentarios|carteira|espera-dono|compromisso) _SO_FUNIL=1 ;;
-  insumo) case "${1:-}" in listar|ler) _SO_FUNIL=1 ;; esac ;;
-  aceite) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
-  inventario) case "${1:-}" in ler) _SO_FUNIL=1 ;; esac ;;
+  insumo)
+    case "${1:-}" in
+      listar|ler) _SO_FUNIL=1 ;;
+      *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
+    esac ;;
+  aceite)
+    case "${1:-}" in
+      ler) _SO_FUNIL=1 ;;
+      *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
+    esac ;;
+  inventario)
+    case "${1:-}" in
+      ler) _SO_FUNIL=1 ;;
+      *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
+    esac ;;
   assinar) case "${1:-}" in listar) _SO_FUNIL=1 ;; esac ;;
   abrange)
     _ab_pos=0; _ab_esc=0
