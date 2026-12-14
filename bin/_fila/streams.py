@@ -2229,6 +2229,11 @@ def _separar_ato_e_prefixo(argv: list[str]) -> tuple[str | None, list[str], list
 
 
 def _despachar_lousa_ou_variante(ato: str, resto: list[str], prefixo: list[str]) -> int | None:
+    if ato == "listar":
+        if not resto or resto[0].startswith("-"):
+            return _carregar_modulo_baldes().executar_forma_balde("listar", [*prefixo, *resto])
+        if resto[0] in ("balde", "baldes"):
+            return _carregar_modulo_baldes().executar_forma_balde("listar", [*prefixo, *resto[1:]])
     if ato in _FORMAS_BALDE and resto and resto[0] == "balde":
         return _carregar_modulo_baldes().executar_forma_balde(ato, [*prefixo, *resto[1:]])
     if ato in _FORMAS_RETIRADAS_LOUSA:
@@ -2290,6 +2295,7 @@ def build_parser():
     p_enviar.add_argument("--tipo", default=None)
     p_enviar.add_argument("--assunto", default=None)
     p_enviar.add_argument("--corpo", "-m", dest="corpo_opt", default=None)
+    p_enviar.add_argument("--stdin", action="store_true", default=False)
     p_enviar.add_argument("--ref", default=None)
     p_enviar.add_argument("--responde", default=None)
     p_enviar.add_argument("--etiqueta", action="append", default=[])

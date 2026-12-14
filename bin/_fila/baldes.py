@@ -28,6 +28,7 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
 import fichas_operacionais as fo  # noqa: E402
+from ajuda.servir import construir_recusa_flag  # noqa: E402
 from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
 
 EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
@@ -139,37 +140,112 @@ def _flag_desconhecida(parser: argparse.ArgumentParser, tokens: list[str]) -> st
     return None
 
 
+def _primeiro_posicional_balde(argv: list[str]) -> str:
+    for tok in argv:
+        if tok == "--":
+            break
+        if not tok.startswith("-"):
+            return tok
+    return ""
+
+
+def _erro_parse_para_balde(forma: str, argv: list[str], msg: str) -> _ErroBalde:
+    onde = f"fila {forma} balde"
+    prox = f"{onde} --help"
+    prefixo_req = "the following arguments are required: "
+    if msg.startswith(prefixo_req):
+        faltam = [p.strip() for p in msg[len(prefixo_req) :].split(",") if p.strip()]
+        lista = ", ".join(faltam)
+        if forma == "enviar":
+            slug = _primeiro_posicional_balde(argv) or "<slug>"
+            return _ErroBalde(
+                saida=2,
+                codigo="argumento-ausente",
+                onde=onde,
+                recebido=" ".join(argv) or "(ausente)",
+                regra=f"Faltam argumentos obrigatórios em `{onde}`: {lista}.",
+                cura=(
+                    f"Faltam opções obrigatórias em fila enviar balde {slug}: {lista}. "
+                    f"Forma mínima: fila enviar balde {slug} \"<texto>\" "
+                    "--medido-em AAAA-MM-DD --onde \"<evidência>\" --esperado \"<esperado>\" "
+                    "(campos próprios do balde entram em --dado chave=valor)."
+                ),
+                proximo=prox,
+            )
+        return _ErroBalde(
+            saida=2,
+            codigo="argumento-ausente",
+            onde=onde,
+            recebido=" ".join(argv) or "(ausente)",
+            regra=f"Faltam argumentos obrigatórios em `{onde}`: {lista}.",
+            cura=f"Informe os argumentos obrigatórios ausentes em `{onde}`: {lista}.",
+            proximo=prox,
+        )
+    if "expected one argument" in msg:
+        return _ErroBalde(
+            saida=2,
+            codigo="argumento-ausente",
+            onde=onde,
+            recebido=" ".join(argv) or "(ausente)",
+            regra=f"Uma opção em `{onde}` exige valor após o nome.",
+            cura=f"Informe o valor da opção conforme a sinopse em `{onde} --help`.",
+            proximo=prox,
+        )
+    if "invalid choice:" in msg:
+        return _ErroBalde(
+            saida=2,
+            codigo="forma-invalida",
+            onde=onde,
+            recebido=" ".join(argv) or "(ausente)",
+            regra=f"Valor fora das opções aceitas em `{onde}`.",
+            cura=f"Escolha um valor válido conforme a sinopse em `{onde} --help`.",
+            proximo=prox,
+        )
+    return _ErroBalde(
+        saida=2,
+        codigo="forma-invalida",
+        onde=onde,
+        recebido=" ".join(argv) or "(ausente)",
+        regra=f"Os argumentos enviados não seguem a sinopse de `{onde}`.",
+        cura=f"Confira os argumentos exigidos por `{onde}` em `{onde} --help`.",
+        proximo=prox,
+    )
+
+
 def _parsear(parser: argparse.ArgumentParser, forma: str, argv: list[str]) -> argparse.Namespace:
     onde = f"fila {forma} balde"
     prox = f"{onde} --help"
     flag_desc = _flag_desconhecida(parser, argv)
     if flag_desc is not None:
+        rec = construir_recusa_flag("fila", forma, flag_desc, subcomando="balde")
         raise _ErroBalde(
-            saida=2,
-            codigo="flag-desconhecida",
-            onde=onde,
-            recebido=flag_desc,
-            regra=f"O comando `{onde}` só aceita as opções declaradas na sua sinopse.",
-            cura=f"Remova ou corrija a opção {flag_desc!r}.",
-            proximo=prox,
+            saida=rec.saida,
+            codigo=rec.codigo,
+            onde=rec.onde,
+            recebido=rec.recebido,
+            regra=rec.regra,
+            cura=rec.cura,
+            proximo=rec.proximo,
         )
     try:
         args, sobra = parser.parse_known_args(argv)
     except _ErroParseBalde as exc:
+        raise _erro_parse_para_balde(forma, argv, str(exc)) from None
+    if sobra:
+        if sobra[0].startswith("-"):
+            rec = construir_recusa_flag("fila", forma, sobra[0], subcomando="balde")
+            raise _ErroBalde(
+                saida=rec.saida,
+                codigo=rec.codigo,
+                onde=rec.onde,
+                recebido=rec.recebido,
+                regra=rec.regra,
+                cura=rec.cura,
+                proximo=rec.proximo,
+            )
         raise _ErroBalde(
             saida=2,
             codigo="forma-invalida",
-            onde=onde,
-            recebido=" ".join(argv) or "(ausente)",
-            regra=str(exc),
-            cura=f"Confira os argumentos exigidos por `{onde}`.",
-            proximo=prox,
-        ) from None
-    if sobra:
-        cod = "flag-desconhecida" if sobra[0].startswith("-") else "forma-invalida"
-        raise _ErroBalde(
-            saida=2,
-            codigo=cod,
             onde=onde,
             recebido=sobra[0],
             regra=f"Argumento inesperado em `{onde}`.",
@@ -1087,13 +1163,26 @@ def _balde_listar(argv: list[str]) -> int:
 def _balde_ler(argv: list[str]) -> int:
     parser = _ParserBalde(prog="fila ler balde", add_help=False)
     parser.add_argument("slug")
-    parser.add_argument("chave")
+    parser.add_argument("chave", nargs="?")
     parser.add_argument("--historico", action="store_true")
     parser.add_argument("--json", dest="como_json", action="store_true")
     parser.add_argument("--eu", dest="eu")
     parser.add_argument("--sessao-id", dest="sessao_id")
     args = _parsear(parser, "ler", argv)
     onde = "fila ler balde"
+    if not (args.chave or "").strip():
+        raise _ErroBalde(
+            saida=2,
+            codigo="argumento-ausente",
+            onde=onde,
+            recebido=args.slug,
+            regra="fila ler balde exige <slug> e <chave> do item",
+            cura=(
+                f"Falta a chave do item em fila ler balde {args.slug} <chave>. "
+                f"Para listar os itens abertos deste balde, use fila listar balde {args.slug}."
+            ),
+            proximo=f"fila listar balde {args.slug}",
+        )
 
     schema = _buscar_schema_balde(args.slug, onde)
     dest = resolver_destino(schema, onde=onde)
@@ -1162,30 +1251,36 @@ def _balde_enviar(argv: list[str]) -> int:
 
     quem, correlacao, superficie = _resolver_autoria_sessao(args, onde)
     texto = (args.texto or args.texto_pos or "").strip()
-    if not texto:
-        raise _ErroBalde(
-            saida=2,
-            codigo="argumento-ausente",
-            onde=onde,
-            recebido="(texto ausente)",
-            regra="fila enviar balde exige texto descrevendo o fato admitido",
-            cura="Informe --texto \"<descrição>\" ou o texto posicional após <slug>.",
-            proximo=f"{onde} --help",
-        )
-    medido_em = _validar_data_medido(args.medido_em, onde)
+    medido_bruto = (args.medido_em or "").strip()
     onde_fato = (args.onde_fato or "").strip()
     esperado = (args.esperado or "").strip()
-    if not onde_fato or not esperado:
-        faltam = [c for c, v in (("--onde", onde_fato), ("--esperado", esperado)) if not v]
+    faltantes = [
+        opt
+        for opt, val in (
+            ("--texto", texto),
+            ("--medido-em", medido_bruto),
+            ("--onde", onde_fato),
+            ("--esperado", esperado),
+        )
+        if not val
+    ]
+    if faltantes:
+        lista_falt = ", ".join(faltantes)
         raise _ErroBalde(
             saida=2,
             codigo="argumento-ausente",
             onde=onde,
-            recebido=", ".join(faltam),
-            regra=f"fila enviar balde exige {', '.join(faltam)}",
-            cura=f"Informe {' e '.join(faltam)} na chamada.",
+            recebido=f"{args.slug} (faltam: {lista_falt})",
+            regra=f"fila enviar balde exige {lista_falt}",
+            cura=(
+                f"Faltam opções obrigatórias em fila enviar balde {args.slug}: {lista_falt}. "
+                f"Forma mínima: fila enviar balde {args.slug} \"<texto>\" "
+                "--medido-em AAAA-MM-DD --onde \"<evidência>\" --esperado \"<esperado>\" "
+                "(campos próprios do balde entram em --dado chave=valor)."
+            ),
             proximo=f"{onde} --help",
         )
+    medido_em = _validar_data_medido(medido_bruto, onde)
 
     schema = _buscar_schema_balde(args.slug, onde)
     dest = resolver_destino(schema, onde=onde)

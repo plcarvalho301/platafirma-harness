@@ -21,6 +21,7 @@ from ajuda.servir import DetalheRecusaUso, recusar_flag, recusar_uso
 from cliente_io.recusa import Recusa, escrever_lista
 
 CLASSES_LOUSA = ("lousa",)
+CLASSES_CAIXA = frozenset({"caixa", "cartas"})
 FORMAS_CLASSE_BALDE = frozenset({"listar", "trocar"})
 FORMAS_RETIRADAS_LOUSA = frozenset({"criar", "apagar", "ver", "item", "corpo", "fez"})
 
@@ -115,6 +116,22 @@ def executar_forma_lousa(forma: str, argv: list[str]) -> int:
     classe = argv[0]
     if classe in CLASSES_LOUSA and forma in _EQUIVALENTE_EXPEDIENTE:
         return _recusar_lousa_retirada(forma, argv, com_classe_lousa=True)
+    if forma == "listar" and classe in CLASSES_CAIXA:
+        return recusar_uso(
+            "fila",
+            "listar",
+            DetalheRecusaUso(
+                codigo="forma-invalida",
+                onde="fila listar",
+                recebido=classe,
+                regra="fila listar lista apenas baldes declarados",
+                cura=(
+                    "A caixa de cartas não se lista com fila listar (que lista apenas baldes). "
+                    "Para ler cartas não tratadas, use fila ler --penduradas (ou fila ler para apenas as novas)."
+                ),
+                proximo="fila ler --penduradas",
+            ),
+        )
     if classe.startswith("-"):
         return recusar_flag("fila", forma, classe)
     return _recusar_classe_balde(forma, "classe-invalida", classe)
