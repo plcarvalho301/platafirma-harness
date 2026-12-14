@@ -129,6 +129,7 @@ operacoes:
     recusas:
       - forma-invalida
       - campo-fora-do-schema
+      - conflito-de-estado
       - destino-fora-do-perimetro
       - acesso-negado
   - nome: trocar
@@ -137,7 +138,7 @@ operacoes:
     resumo: Grava evento pontual de remediação em item de balde.
     forma:
       - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--json]"
-    exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
+    exemplo: "fila trocar balde debito-tecnico 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
     obrigacao:
       manda:
         - nome: alvo
@@ -167,7 +168,7 @@ operacoes:
     forma:
       - "fila tratar <msgid>..."
       - "fila tratar balde <slug> <chave> --como resolvida|englobada|cancelada --ancora <texto> [--json]"
-    exemplo: "fila tratar balde dt 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
+    exemplo: "fila tratar balde debito-tecnico 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
     obrigacao:
       manda:
         - nome: alvo
@@ -231,7 +232,8 @@ codigos:
     classe_saida: engano
     saida: 1
     atos:
+      - enviar
       - tratar
-    diagnostico: "O item do balde já foi encerrado e não aceita nova baixa."
-    cura: "Leia o item para conferir o desfecho existente."
+    diagnostico: "A operação conflitou com o estado vigente do item ou do balde (item já encerrado, chave já existente ou balde aposentado)."
+    cura: "Leia o item ou liste os baldes para conferir o estado vigente antes de repetir."
     proximo: "fila ler balde"

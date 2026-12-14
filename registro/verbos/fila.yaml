@@ -60,7 +60,7 @@ operacoes:
             resumo: inclui o histórico completo de eventos do item
           - flag: "--json"
             resumo: emite o item e o histórico em JSON
-        exemplo: "fila ler balde dt 2026.0001.dt --historico"
+        exemplo: "fila ler balde debito-tecnico 2026.0001.dt --historico"
     exemplo: "fila ler --penduradas"
 
   - nome: listar
@@ -103,7 +103,7 @@ operacoes:
           - flag: "--onde <texto>"
             resumo: evidência atualizada de onde o fato foi medido
           - flag: "--dado <chave=valor>"
-            resumo: campo opcional do schema atualizado na remediação (repetível)
+            resumo: campo opcional do schema atualizado na remediação (repetível; em lista_texto substitui a lista integral)
           - flag: "--etiqueta <chave>"
             resumo: etiqueta de ficha associada ao evento (repetível)
           - flag: "--apoio <chave>"
@@ -112,8 +112,8 @@ operacoes:
             resumo: causa informada para a remediação
           - flag: "--json"
             resumo: emite chave, evento_id e resultado em JSON
-        exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
-    exemplo: "fila trocar balde dt 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
+        exemplo: "fila trocar balde debito-tecnico 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
+    exemplo: "fila trocar balde debito-tecnico 2026.0001.dt --medido-em 2026-12-10 --onde \"bin/fila:42\""
 
   - nome: tratar
     ato_catalogo: escrever
@@ -154,7 +154,7 @@ operacoes:
             resumo: causa informada para o encerramento
           - flag: "--json"
             resumo: emite desfecho, âncora e evento_id em JSON
-        exemplo: "fila tratar balde dt 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
+        exemplo: "fila tratar balde debito-tecnico 2026.0001.dt --como resolvida --ancora \"commit:abc123\""
     exemplo: "fila tratar 20261128T120000-produto"
 
   - nome: enviar
@@ -207,9 +207,9 @@ operacoes:
           - flag: "--esperado <texto>"
             resumo: estado ou comportamento esperado
           - flag: "--chave <chave>"
-            resumo: chave explícita do item (padrão sequencial pelo schema)
+            resumo: chave explícita do item (padrão alocado atomicamente no servidor pelo schema)
           - flag: "--dado <chave=valor>"
-            resumo: campo obrigatório ou opcional do schema do balde (repetível)
+            resumo: campo obrigatório ou opcional do schema do balde (repetível; campos lista_texto aceitam um item por opção)
           - flag: "--etiqueta <chave>"
             resumo: etiqueta de ficha associada ao evento (repetível)
           - flag: "--apoio <chave>"
@@ -218,7 +218,7 @@ operacoes:
             resumo: causa informada para a admissão
           - flag: "--json"
             resumo: emite balde, chave, evento_id e resultado em JSON
-        exemplo: "fila enviar balde dt \"exemplo\" --medido-em 2026-12-10 --onde \"bin/fila:10\" --esperado \"corrigir\" --dado raio=bin/fila --dado stack=verbos"
+        exemplo: "fila enviar balde debito-tecnico \"exemplo\" --medido-em 2026-12-10 --onde \"bin/fila:10\" --esperado \"corrigir\" --dado raio=platafirma-harness@bin/fila --dado raio=platafirma-harness@bin/_fila/baldes.py --dado stack=verbos"
     exemplo: "fila enviar produto --tipo pedido --assunto \"revisar diff\" --corpo \"PR pronto\""
 
   - nome: tipos
@@ -407,10 +407,10 @@ codigos:
     proximo: "fila listar balde"
   - codigo: conflito-de-estado
     classe_saida: engano
-    atos: [tratar]
+    atos: [enviar, tratar]
     regra: "verbo:fila#o-que-trava"
-    diagnostico: "O item do balde já foi encerrado e não aceita nova baixa."
-    cura: "Leia o item para conferir o desfecho e a âncora já gravados."
+    diagnostico: "A operação conflitou com o estado vigente do item ou do balde (item já encerrado, chave já existente ou balde aposentado)."
+    cura: "Leia o item ou liste os baldes para conferir o estado vigente antes de repetir."
     proximo: "fila ler balde"
   - codigo: evento-divergente
     classe_saida: engano

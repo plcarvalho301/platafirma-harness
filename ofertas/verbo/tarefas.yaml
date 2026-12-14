@@ -38,9 +38,6 @@ atos_catalogo:
       - inventario
       - aceite
       - abrange
-      - dt
-      - achado
-      - desvio
     exemplo: "tarefas mover 4879 em-execucao"
   - ato: apagar
     formas:
@@ -757,97 +754,6 @@ operacoes:
       - sujeito-ausente
       - rastreador-indisponivel
 
-  - nome: dt
-    ato_catalogo: escrever
-    modo: "leitura|escrita"
-    resumo: Administra linhas transitórias do balde de débito técnico até a migração ao verbo fila.
-    forma:
-      - "tarefas dt <listar|ler|admitir|matar|restack|vencidos|indicadores|raio> [<args>...]"
-    exemplo: "tarefas dt listar"
-    obrigacao:
-      manda:
-        - nome: subato
-          tipo: string
-          significado: Operação sobre o balde de débito técnico.
-          pode_faltar: false
-      credencial: Sessão ativa (sujeito e cadeira nas escritas).
-      antes: []
-    contrapartida:
-      volta:
-        - nome: resultado
-          tipo: object
-          significado: Linhas, detalhes ou indicadores do balde de débito técnico.
-          pode_faltar: false
-      muda: Sem efeito em leituras; admite, encerra ou ajusta linhas do balde.
-      repeticao: repete-com-a-mesma-chave
-    recusas:
-      - argumento-invalido
-      - balde-ja-saiu
-      - despacho-sem-elegiveis
-      - motivo-ausente
-      - eventos-indisponivel
-      - rastreador-indisponivel
-
-  - nome: achado
-    ato_catalogo: escrever
-    modo: "leitura|escrita"
-    resumo: Administra linhas transitórias do balde de achados de segurança até a migração ao verbo fila.
-    forma:
-      - "tarefas achado <listar|ler|abrir|admitir|encerrar> [<args>...]"
-    exemplo: "tarefas achado listar"
-    obrigacao:
-      manda:
-        - nome: subato
-          tipo: string
-          significado: Operação sobre o balde de achados.
-          pode_faltar: false
-      credencial: Sessão ativa (sujeito e cadeira nas escritas).
-      antes: []
-    contrapartida:
-      volta:
-        - nome: resultado
-          tipo: object
-          significado: Linhas ou detalhes do balde de achados.
-          pode_faltar: false
-      muda: Sem efeito em leituras; admite ou encerra achados no balde.
-      repeticao: repete-com-a-mesma-chave
-    recusas:
-      - argumento-invalido
-      - balde-ja-saiu
-      - motivo-ausente
-      - eventos-indisponivel
-      - rastreador-indisponivel
-
-  - nome: desvio
-    ato_catalogo: escrever
-    modo: "leitura|escrita"
-    resumo: Administra linhas transitórias do balde de desvios de operação até a migração ao verbo fila.
-    forma:
-      - "tarefas desvio <listar|ler|abrir|admitir|encerrar> [<args>...]"
-    exemplo: "tarefas desvio listar"
-    obrigacao:
-      manda:
-        - nome: subato
-          tipo: string
-          significado: Operação sobre o balde de desvios.
-          pode_faltar: false
-      credencial: Sessão ativa (sujeito e cadeira nas escritas).
-      antes: []
-    contrapartida:
-      volta:
-        - nome: resultado
-          tipo: object
-          significado: Linhas ou detalhes do balde de desvios.
-          pode_faltar: false
-      muda: Sem efeito em leituras; admite ou encerra desvios no balde.
-      repeticao: repete-com-a-mesma-chave
-    recusas:
-      - argumento-invalido
-      - balde-ja-saiu
-      - motivo-ausente
-      - eventos-indisponivel
-      - rastreador-indisponivel
-
   - nome: estados
     ato_catalogo: ler
     modo: leitura
@@ -1245,7 +1151,7 @@ codigos:
   - codigo: motivo-ausente
     classe_saida: erro
     saida: 2
-    atos: [mover, fechar, assinar, dt, achado, desvio, insumo]
+    atos: [mover, fechar, assinar, insumo]
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A operação {ato} exige --motivo preenchido."
     cura: "Informe o motivo exigido em --motivo e reenvie."
@@ -1302,9 +1208,9 @@ codigos:
     classe_saida: erro
     saida: 2
     regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O ato {ato} foi retirado do modelo de tarefas."
-    cura: "Use o recorte por eixo em tarefas listar."
-    proximo: "tarefas listar --help"
+    diagnostico: "O ato {ato} foi retirado do verbo tarefas."
+    cura: "Use o ato equivalente em fila para baldes (dt, achado, desvio) ou o recorte por eixo em tarefas listar."
+    proximo: "fila listar balde"
   - codigo: rastreador-indisponivel
     classe_saida: quebra
     saida: 3
@@ -1449,22 +1355,6 @@ codigos:
     diagnostico: "A versão informada está defasada em relação ao texto gravado."
     cura: "Releia o card ou insumo para obter a versão atual."
     proximo: "tarefas ler {card}"
-  - codigo: balde-ja-saiu
-    classe_saida: engano
-    saida: 1
-    atos: [dt, achado, desvio]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A linha do balde já foi encerrada em paralelo."
-    cura: "Leia a linha para conferir a saída vigente e siga com as abertas."
-    proximo: "tarefas dt listar"
-  - codigo: despacho-sem-elegiveis
-    classe_saida: erro
-    saida: 2
-    atos: [dt, achado, desvio]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Nenhuma linha informada no despacho está aberta."
-    cura: "Informe referências de linhas abertas do balde."
-    proximo: "tarefas dt listar"
   - codigo: corpo-grande
     classe_saida: erro
     saida: 2
@@ -1531,8 +1421,8 @@ codigos:
     saida: 2
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A referência informada pertence ao balde de entrega pequena e não é um card do funil."
-    cura: "Use o ato de balde correspondente em tarefas dt/achado/desvio ou fila."
-    proximo: "tarefas dt listar"
+    cura: "Use fila ler balde ou fila listar balde para operar entregas pequenas no balde."
+    proximo: "fila listar balde"
   - codigo: dependencia-sem-resposta
     classe_saida: quebra
     saida: 3
