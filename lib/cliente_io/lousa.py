@@ -6,9 +6,8 @@ Unifica leitura e escrita do estado da sessão e da lousa (regras 4596.r41, 4596
   - `chapeu`  (`sessao:{<sessao_id>}:chapeu`, STRING JSON, EX 48 h): cópia do chapéu vestido para a busca;
   - `estado`  (`sessao:{<sessao_id>}:estado`, HASH, EX 48 h): foco, pilha de processos (teto 3), leituras,
     alças, cursores e contadores em tokens;
-  - `trabalho` (`lousa:trabalho:{<cadeira>}`, HASH sem EXPIRE): itens contínuos com versão otimista,
-    afirmações por substituição (`atualiza`, `corrige`, `retrata`) e limpeza semanal de quinta para sexta
-    para itens sem card ativo.
+  - `trabalho` (`lousa:trabalho:{<cadeira>}`, HASH sem EXPIRE): itens contínuos com versão otimista
+    guardando apenas ponteiros e notas do dono, com limpeza semanal de quinta para sexta para itens sem card ativo.
 
 Nenhuma chave de sessão nasce sob o prefixo `lousa:`.
 """
@@ -40,7 +39,6 @@ if str(_LIB) not in sys.path:
 from tokenizador import MedicaoTokens, medir_tokens
 
 if __package__:
-    from .escritor_borda import gerar_uuidv7
     from .sessao_valkey import (
         chave_chapeu_sessao,
         chave_estado_sessao,
@@ -53,7 +51,6 @@ if __package__:
         chave_sessao as chave_sessao_legada,
     )
 else:
-    from cliente_io.escritor_borda import gerar_uuidv7
     from cliente_io.sessao_valkey import (
         chave_chapeu_sessao,
         chave_estado_sessao,
@@ -71,20 +68,9 @@ PRAZO_S = PRAZO_SESSAO_S
 PRAZO_ITEM_LOUSA_S = PRAZO_SESSAO_S
 ENTIDADES = ("postura", "cenario")
 _ENTIDADES_LEGADAS_LIMPEZA = ("postura", "ritual", "cenario")
-SITUACOES_TRABALHO = frozenset({"em_curso", "guardado"})
-TIPOS_AFIRMACAO = frozenset({"afirmacao", "negativa", "decisao"})
-RELACOES_REVISAO = frozenset({"atualiza", "corrige", "retrata"})
 TETO_CORPO_TOKENS = 1_500
-TETO_SANGRIA_TOKENS = 600
 TETO_CORPO_CHARS = 6_000  # constante legada de compatibilidade
 TETO_PILHA_PROCESSOS = 3
-CAMPOS_MINIMOS_SANGRIA = (
-    "foco",
-    "decisoes_firmadas",
-    "caminhos_descartados",
-    "ponteiros_ativos",
-    "proxima_jogada",
-)
 _ESTAGIOS_ORCAMENTO_VALIDOS = frozenset({"normal", "aviso", "catraca"})
 TETO_RASCUNHO_BYTES = 256 * 1024
 LIMITE_PEDIDOS_RASCUNHO = 20
@@ -121,7 +107,6 @@ _CAMPOS_SESSAO_ACEITOS = frozenset(
         "afirmacoes",
     }
 )
-_OPCOES_AFIRMACAO_ACEITAS = frozenset({"independente", "versao_esperada"})
 _OPCOES_RASCUNHO_ACEITAS = frozenset({"autor_cadeira", "autor_sessao", "versao", "pedido"})
 
 _RE_NOME_RASCUNHO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
@@ -206,48 +191,12 @@ _TIPO_ESPERADO_POR_COMANDO: dict[str, str] = {
 }
 
 
-class OcasiaoAusente(ValueError):
-    """Tentativa de guardar trabalho na lousa sem ocasião de voltar."""
-
-
 class CorpoExcedido(ValueError):
     """Corpo do item excede o teto permitido em tokens na escrita."""
 
 
-class SangriaIncompleta(ValueError):
-    """Pacote de sangria de contexto sem um ou mais campos mínimos obrigatórios."""
-
-    def __init__(self, faltantes: Iterable[str]) -> None:
-        self.faltantes = tuple(str(f).strip() for f in faltantes if str(f).strip())
-        lista = ", ".join(self.faltantes)
-        super().__init__(f"sangria de contexto incompleta; campos faltantes: {lista}")
-
-
 class PilhaProcessosExcedida(ValueError):
     """Tentativa de empilhar mais processos do que o teto de 3 níveis na seção sessao."""
-
-
-class RevisaoInvalida(ValueError):
-    """Relação de revisão inválida, alvo inexistente ou tentativa de revisar retratação."""
-
-
-class SobreposicaoDeAfirmacao(ValueError):
-    """Nova afirmação sobre assunto já vigente sem relação explícita nem marcação independente."""
-
-    def __init__(
-        self,
-        assunto: str,
-        *,
-        vigente_id: str,
-        vigente: AfirmacaoDeTrabalho | None = None,
-    ) -> None:
-        self.assunto = assunto
-        self.vigente_id = vigente_id
-        self.vigente = vigente
-        super().__init__(
-            f"assunto {assunto!r} já possui afirmação vigente ({vigente_id}); "
-            "informe relação (atualiza, corrige ou retrata) apontando-a ou marque como independente"
-        )
 
 
 class CaminhoRecusado(ValueError):
@@ -543,11 +492,6 @@ def _extrair_opcoes_rascunho(meta: Mapping[str, Any]) -> tuple[str, str, str | N
     )
 
 
-def _extrair_opcoes_afirmacao(opcoes: Mapping[str, Any]) -> tuple[bool, int | str | None]:
-    _validar_chaves_opcoes(opcoes, _OPCOES_AFIRMACAO_ACEITAS, "registrar_afirmacao")
-    return bool(opcoes.get("independente", False)), opcoes.get("versao_esperada")
-
-
 @dataclass(frozen=True)
 class SecaoRoteiro:
     """Parte `roteiro` isolada por sessão (`sessao:{<sessao_id>}:roteiro`, EX 48 h)."""
@@ -785,162 +729,6 @@ class SecaoSessao:
             sinais=_tupla_textos(dado.get("sinais")),
             afirmacoes=tuple(dado["afirmacoes"]) if isinstance(dado.get("afirmacoes"), list) else (),
         )
-
-
-def _normalizar_assunto(assunto: str) -> str:
-    return _sem_acento(assunto).replace(" ", "-")
-
-
-@dataclass(frozen=True)
-class AfirmacaoDeTrabalho:
-    """Afirmação, negativa ou decisão em formato de micropublicação na seção `trabalho`."""
-
-    assunto: str
-    enunciado: str = ""
-    tipo: str = "afirmacao"
-    id: str = ""
-    quem: str = ""
-    ocorrido_em: str = ""
-    correlacao: str = ""
-    sobre: str = ""
-    apoio: tuple[str, ...] = ()
-    etiqueta: tuple[str, ...] = ()
-    responde_a: str | None = None
-    relacao: str | None = None
-    motivo: str | None = None
-
-    def __post_init__(self) -> None:
-        id_norm = (self.id or "").strip() or gerar_uuidv7()
-        assunto_norm = (self.assunto or "").strip()
-        tipo_norm = (self.tipo or "afirmacao").strip().lower()
-        enunciado_norm = (self.enunciado or "").strip()
-        relacao_norm = (self.relacao or "").strip().lower() or None
-        responde_norm = (self.responde_a or "").strip() or None
-        motivo_norm = (self.motivo or "").strip() or None
-
-        if tipo_norm not in TIPOS_AFIRMACAO:
-            raise ValueError(f"tipo de afirmação inválido: {tipo_norm!r}")
-        if relacao_norm is not None and relacao_norm not in RELACOES_REVISAO:
-            raise RevisaoInvalida(f"relação de revisão inválida: {relacao_norm!r}")
-        if relacao_norm is not None and not responde_norm:
-            raise RevisaoInvalida(f"relação {relacao_norm!r} exige responde_a")
-        if responde_norm is not None and relacao_norm is None:
-            raise RevisaoInvalida("responde_a exige relação (atualiza, corrige ou retrata)")
-        if relacao_norm != "retrata" and not enunciado_norm:
-            raise ValueError("enunciado da afirmação não pode ser vazio")
-
-        object.__setattr__(self, "id", id_norm)
-        object.__setattr__(self, "assunto", assunto_norm)
-        object.__setattr__(self, "tipo", tipo_norm)
-        object.__setattr__(self, "enunciado", enunciado_norm)
-        object.__setattr__(self, "quem", (self.quem or "").strip())
-        object.__setattr__(self, "ocorrido_em", (self.ocorrido_em or "").strip() or agora_iso())
-        object.__setattr__(self, "correlacao", (self.correlacao or "").strip())
-        object.__setattr__(self, "sobre", (self.sobre or "").strip())
-        object.__setattr__(self, "apoio", _tupla_textos(self.apoio))
-        object.__setattr__(self, "etiqueta", _tupla_textos(self.etiqueta))
-        object.__setattr__(self, "responde_a", responde_norm)
-        object.__setattr__(self, "relacao", relacao_norm)
-        object.__setattr__(self, "motivo", motivo_norm)
-
-    def como_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "assunto": self.assunto,
-            "tipo": self.tipo,
-            "enunciado": self.enunciado,
-            "quem": self.quem,
-            "ocorrido_em": self.ocorrido_em,
-            "correlacao": self.correlacao,
-            "sobre": self.sobre,
-            "apoio": list(self.apoio),
-            "etiqueta": list(self.etiqueta),
-            "responde_a": self.responde_a,
-            "relacao": self.relacao,
-            "motivo": self.motivo,
-        }
-
-    @classmethod
-    def de_dict(cls, dado: Mapping[str, Any]) -> AfirmacaoDeTrabalho:
-        return cls(
-            id=str(dado.get("id") or ""),
-            assunto=str(dado.get("assunto") or ""),
-            tipo=str(dado.get("tipo") or "afirmacao"),
-            enunciado=str(dado.get("enunciado") or ""),
-            quem=str(dado.get("quem") or ""),
-            ocorrido_em=str(dado.get("ocorrido_em") or ""),
-            correlacao=str(dado.get("correlacao") or ""),
-            sobre=str(dado.get("sobre") or ""),
-            apoio=_tupla_textos(dado.get("apoio")),
-            etiqueta=_tupla_textos(dado.get("etiqueta")),
-            responde_a=dado.get("responde_a"),
-            relacao=dado.get("relacao"),
-            motivo=dado.get("motivo"),
-        )
-
-
-def afirmacoes_vigentes(afirmacoes: Iterable[AfirmacaoDeTrabalho]) -> list[AfirmacaoDeTrabalho]:
-    """Projeta apenas as afirmações vigentes, excluindo superadas por revisão não retratada e retratações."""
-    lista = list(afirmacoes)
-    retratadas = {a.responde_a for a in lista if a.relacao == "retrata" and a.responde_a}
-    superadas = {
-        a.responde_a
-        for a in lista
-        if a.responde_a and a.relacao in RELACOES_REVISAO and a.id not in retratadas
-    }
-    return [a for a in lista if a.relacao != "retrata" and a.id not in superadas]
-
-
-def _resolver_revisao_afirmacao(atual: ItemDeTrabalho, bruto: dict[str, Any]) -> None:
-    responde_a = (str(bruto.get("responde_a") or "")).strip() or None
-    relacao = (str(bruto.get("relacao") or "")).strip().lower() or None
-    if relacao is not None and not responde_a:
-        raise RevisaoInvalida(f"relação {relacao!r} exige responde_a")
-    if responde_a is not None and relacao is None:
-        raise RevisaoInvalida("responde_a exige relação (atualiza, corrige ou retrata)")
-    if responde_a is None:
-        return
-    alvo = next((a for a in atual.afirmacoes if a.id == responde_a), None)
-    if alvo is None:
-        raise RevisaoInvalida(f"afirmação alvo {responde_a!r} não encontrada em {atual.chave}")
-    if alvo.relacao == "retrata":
-        raise RevisaoInvalida(f"retratação {alvo.id!r} não pode ser revista")
-    if not (str(bruto.get("assunto") or "")).strip():
-        bruto["assunto"] = alvo.assunto
-
-
-def _checar_sobreposicao_assunto(
-    atual: ItemDeTrabalho, afirmacao: AfirmacaoDeTrabalho, *, independente: bool
-) -> None:
-    if afirmacao.responde_a is not None or independente:
-        return
-    chave_assunto = _normalizar_assunto(afirmacao.assunto)
-    for vigente in afirmacoes_vigentes(atual.afirmacoes):
-        if _normalizar_assunto(vigente.assunto) == chave_assunto:
-            raise SobreposicaoDeAfirmacao(
-                afirmacao.assunto,
-                vigente_id=vigente.id,
-                vigente=vigente,
-            )
-
-
-def _preparar_afirmacao_para_registro(
-    atual: ItemDeTrabalho,
-    entrada: AfirmacaoDeTrabalho | Mapping[str, Any],
-    *,
-    independente: bool,
-) -> AfirmacaoDeTrabalho:
-    bruto = entrada.como_dict() if isinstance(entrada, AfirmacaoDeTrabalho) else dict(entrada)
-    _resolver_revisao_afirmacao(atual, bruto)
-    if not (str(bruto.get("sobre") or "")).strip():
-        bruto["sobre"] = atual.chave
-    if not (str(bruto.get("quem") or "")).strip():
-        bruto["quem"] = atual.cadeira
-    afirmacao = AfirmacaoDeTrabalho.de_dict(bruto)
-    if not afirmacao.assunto:
-        raise ValueError("assunto da afirmação não pode ser vazio")
-    _checar_sobreposicao_assunto(atual, afirmacao, independente=independente)
-    return afirmacao
 
 
 @dataclass(frozen=True)
@@ -1191,228 +979,44 @@ def agora_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-@dataclass(frozen=True)
-class Ocasiao:
-    card: str | None = None
-    pedido: str | None = None
-    chapeu: str | None = None
-    estado_card: str | None = None
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "card", normalizar_card(self.card))
-        object.__setattr__(self, "pedido", (self.pedido or "").strip() or None)
-        object.__setattr__(self, "chapeu", (self.chapeu or "").strip() or None)
-        object.__setattr__(self, "estado_card", (self.estado_card or "").strip() or None)
-
-    def vazia(self) -> bool:
-        return not (self.card or self.pedido or self.chapeu)
-
-    def como_dict(self) -> dict[str, str | None]:
-        return {
-            "card": self.card,
-            "pedido": self.pedido,
-            "chapeu": self.chapeu,
-            "estado_card": self.estado_card,
-        }
-
-    @classmethod
-    def de_dict(cls, dado: object) -> Ocasiao | None:
-        if not isinstance(dado, dict):
-            return None
-        oc = cls(
-            card=dado.get("card"),
-            pedido=dado.get("pedido"),
-            chapeu=dado.get("chapeu"),
-            estado_card=dado.get("estado_card"),
-        )
-        return None if oc.vazia() and oc.estado_card is None else oc
+def _tupla_textos_unicos(bruto: Any) -> tuple[str, ...]:
+    vistos: list[str] = []
+    for item in _tupla_textos(bruto):
+        if item not in vistos:
+            vistos.append(item)
+    return tuple(vistos)
 
 
-def _validar_campos_item(
-    chave_norm: str, cadeira_norm: str, situacao_norm: str, ocasiao: Ocasiao | None
-) -> None:
-    if not chave_norm:
-        raise ValueError("chave do trabalho não pode ser vazia")
-    if not cadeira_norm:
-        raise ValueError("cadeira do trabalho não pode ser vazia")
-    if situacao_norm not in SITUACOES_TRABALHO:
-        raise ValueError(f"situação inválida: {situacao_norm!r}")
-    if situacao_norm == "guardado" and (ocasiao is None or ocasiao.vazia()):
-        raise OcasiaoAusente("ocasião de voltar falta para guardar o trabalho")
-
-
-def _parsear_afirmacoes(bruto: Any) -> tuple[AfirmacaoDeTrabalho, ...]:
-    if not isinstance(bruto, Iterable) or isinstance(bruto, (str, bytes, Mapping)):
-        return ()
-    saida: list[AfirmacaoDeTrabalho] = []
-    for item in bruto:
-        if isinstance(item, AfirmacaoDeTrabalho):
-            saida.append(item)
-        elif isinstance(item, Mapping):
-            try:
-                saida.append(AfirmacaoDeTrabalho.de_dict(item))
-            except ValueError:
-                continue
-    return tuple(saida)
-
-
-@dataclass(frozen=True)
-class CaminhoDescartado:
-    """Caminho descartado durante a fita acompanhado do motivo."""
-
-    caminho: str
-    motivo: str
-
-    def __post_init__(self) -> None:
-        caminho_norm = (self.caminho or "").strip()
-        motivo_norm = (self.motivo or "").strip()
-        if not caminho_norm or not motivo_norm:
-            raise ValueError("caminho descartado exige 'caminho' e 'motivo' não vazios")
-        object.__setattr__(self, "caminho", caminho_norm)
-        object.__setattr__(self, "motivo", motivo_norm)
-
-    def como_dict(self) -> dict[str, str]:
-        return {"caminho": self.caminho, "motivo": self.motivo}
-
-
-def _parsear_caminhos_descartados(bruto: Any) -> tuple[tuple[CaminhoDescartado, ...], bool]:
-    if not isinstance(bruto, Iterable) or isinstance(bruto, (str, bytes, Mapping)):
-        return (), False
-    saida: list[CaminhoDescartado] = []
-    motivo_invalido = False
-    for entrada in bruto:
-        if isinstance(entrada, CaminhoDescartado):
-            saida.append(entrada)
-        elif isinstance(entrada, Mapping):
-            cam = str(entrada.get("caminho") or "").strip()
-            mot = str(entrada.get("motivo") or "").strip()
-            if cam and mot:
-                saida.append(CaminhoDescartado(caminho=cam, motivo=mot))
-            else:
-                motivo_invalido = True
-        else:
-            motivo_invalido = True
-    return tuple(saida), motivo_invalido
-
-
-@dataclass(frozen=True)
-class SangriaDeContexto:
-    """Pacote estruturado de sangria de contexto entre fitas (até 600 tokens em JSON)."""
-
-    foco: str
-    decisoes_firmadas: tuple[str, ...]
-    caminhos_descartados: tuple[CaminhoDescartado, ...]
-    ponteiros_ativos: tuple[str, ...]
-    proxima_jogada: str
-    sessao_id: str | None = None
-    gravada_em: str = ""
-
-    def __post_init__(self) -> None:
-        foco_norm = (self.foco or "").strip()
-        decisoes = _tupla_textos(self.decisoes_firmadas)
-        descartados, desc_invalido = _parsear_caminhos_descartados(self.caminhos_descartados)
-        ponteiros = _tupla_textos(self.ponteiros_ativos)
-        proxima_norm = (self.proxima_jogada or "").strip()
-        faltantes: list[str] = []
-        if not foco_norm:
-            faltantes.append("foco")
-        if not decisoes:
-            faltantes.append("decisoes_firmadas")
-        if desc_invalido:
-            faltantes.append("caminhos_descartados (motivo obrigatório)")
-        elif not descartados:
-            faltantes.append("caminhos_descartados")
-        if not ponteiros:
-            faltantes.append("ponteiros_ativos")
-        if not proxima_norm:
-            faltantes.append("proxima_jogada")
-        if faltantes:
-            raise SangriaIncompleta(faltantes)
-        sid_norm = (self.sessao_id or "").strip() or None if isinstance(self.sessao_id, str) else None
-        gravada = (self.gravada_em or "").strip() or agora_iso()
-        object.__setattr__(self, "foco", foco_norm)
-        object.__setattr__(self, "decisoes_firmadas", decisoes)
-        object.__setattr__(self, "caminhos_descartados", descartados)
-        object.__setattr__(self, "ponteiros_ativos", ponteiros)
-        object.__setattr__(self, "proxima_jogada", proxima_norm)
-        object.__setattr__(self, "sessao_id", sid_norm)
-        object.__setattr__(self, "gravada_em", gravada)
-
-    def como_dict(self) -> dict[str, Any]:
-        return {
-            "foco": self.foco,
-            "decisoes_firmadas": list(self.decisoes_firmadas),
-            "caminhos_descartados": [c.como_dict() for c in self.caminhos_descartados],
-            "ponteiros_ativos": list(self.ponteiros_ativos),
-            "proxima_jogada": self.proxima_jogada,
-            "sessao_id": self.sessao_id,
-            "gravada_em": self.gravada_em,
-        }
-
-    @classmethod
-    def de_dict(cls, dado: Mapping[str, Any]) -> SangriaDeContexto:
-        return cls(
-            foco=str(dado.get("foco") or ""),
-            decisoes_firmadas=_tupla_textos(dado.get("decisoes_firmadas")),
-            caminhos_descartados=dado.get("caminhos_descartados") or (),
-            ponteiros_ativos=_tupla_textos(dado.get("ponteiros_ativos")),
-            proxima_jogada=str(dado.get("proxima_jogada") or ""),
-            sessao_id=dado.get("sessao_id"),
-            gravada_em=str(dado.get("gravada_em") or ""),
-        )
-
-    @classmethod
-    def de_dict_tolerante(cls, dado: object) -> SangriaDeContexto | None:
-        if not isinstance(dado, Mapping):
-            return None
-        try:
-            return cls.de_dict(dado)
-        except ValueError:
-            return None
-
-
-def validar_teto_sangria(
-    sangria: SangriaDeContexto,
-    *,
-    teto_tokens: int = TETO_SANGRIA_TOKENS,
-) -> MedicaoTokens:
-    """Valida o pacote estruturado de sangria em JSON sob teto em tokens."""
-    serializada = json.dumps(sangria.como_dict(), ensure_ascii=False)
-    medicao = medir_tokens(serializada)
-    if medicao.tokens > teto_tokens:
-        raise CorpoExcedido(
-            f"sangria excede o teto ({medicao.tokens}/{teto_tokens} tokens): "
-            "enxugue os campos mantendo apenas o estado mínimo retomável"
-        )
-    return medicao
+def _ponteiros_de_dado_bruto(dado: Mapping[str, Any]) -> tuple[str, ...]:
+    """Lê ponteiros do item e funde ponteiros ativos de sangria antiga na leitura tolerante."""
+    brutos: list[str] = list(_tupla_textos(dado.get("ponteiros")))
+    sangria_bruta = dado.get("sangria")
+    if isinstance(sangria_bruta, Mapping):
+        brutos.extend(_tupla_textos(sangria_bruta.get("ponteiros_ativos")))
+    return _tupla_textos_unicos(brutos)
 
 
 @dataclass(frozen=True)
 class ItemDeTrabalho:
+    """Item da lousa da cadeira: guarda apenas ponteiros e notas do dono (shape:lousa)."""
+
     chave: str
     cadeira: str
-    situacao: str = "em_curso"
     card: str | None = None
     turno: str | None = None
-    estagio: str = ""
-    proxima_jogada: str = ""
+    ponteiros: tuple[str, ...] = ()
+    notas: tuple[str, ...] = ()
     corpo: str = ""
-    chapeu: str | None = None
-    ocasiao: Ocasiao | None = None
-    guardado_em: str | None = None
     atualizado_em: str | None = None
     versao: int = 1
-    criterio_fecho: str = ""
-    sinais_chao_movido: tuple[str, ...] = ()
-    ponteiros: tuple[str, ...] = ()
-    afirmacoes: tuple[AfirmacaoDeTrabalho, ...] = ()
-    sangria: SangriaDeContexto | None = None
 
     def __post_init__(self) -> None:
         chave_norm = (self.chave or "").strip()
         cadeira_norm = (self.cadeira or "").strip()
-        situacao_norm = (self.situacao or "em_curso").strip()
-        _validar_campos_item(chave_norm, cadeira_norm, situacao_norm, self.ocasiao)
+        if not chave_norm:
+            raise ValueError("chave do trabalho não pode ser vazia")
+        if not cadeira_norm:
+            raise ValueError("cadeira do trabalho não pode ser vazia")
 
         card_norm = normalizar_card(self.card) or (
             normalizar_card(chave_norm.split(":", 1)[1]) if chave_norm.startswith("card:") else None
@@ -1421,52 +1025,30 @@ class ItemDeTrabalho:
             chave_norm.split(":", 1)[1].strip() if chave_norm.startswith("turno:") else None
         ) or None
 
-        agora = agora_iso()
-        atualizado = (self.atualizado_em or "").strip() or agora
-        guardado = (self.guardado_em or "").strip() or (atualizado if situacao_norm == "guardado" else None)
+        atualizado = (self.atualizado_em or "").strip() or agora_iso()
         versao_norm = max(1, int(self.versao or 1))
 
         object.__setattr__(self, "chave", chave_norm)
         object.__setattr__(self, "cadeira", cadeira_norm)
-        object.__setattr__(self, "situacao", situacao_norm)
         object.__setattr__(self, "card", card_norm)
         object.__setattr__(self, "turno", turno_norm)
-        object.__setattr__(self, "estagio", (self.estagio or "").strip())
-        object.__setattr__(self, "proxima_jogada", (self.proxima_jogada or "").strip())
+        object.__setattr__(self, "ponteiros", _tupla_textos_unicos(self.ponteiros))
+        object.__setattr__(self, "notas", _tupla_textos(self.notas))
         object.__setattr__(self, "corpo", "" if self.corpo is None else str(self.corpo))
-        object.__setattr__(self, "chapeu", (self.chapeu or "").strip() or None)
-        object.__setattr__(self, "guardado_em", guardado)
         object.__setattr__(self, "atualizado_em", atualizado)
         object.__setattr__(self, "versao", versao_norm)
-        object.__setattr__(self, "criterio_fecho", (self.criterio_fecho or "").strip())
-        object.__setattr__(self, "sinais_chao_movido", _tupla_textos(self.sinais_chao_movido))
-        object.__setattr__(self, "ponteiros", _tupla_textos(self.ponteiros))
-        object.__setattr__(self, "afirmacoes", _parsear_afirmacoes(self.afirmacoes))
-        if isinstance(self.sangria, Mapping):
-            object.__setattr__(self, "sangria", SangriaDeContexto.de_dict(self.sangria))
-        elif not isinstance(self.sangria, SangriaDeContexto):
-            object.__setattr__(self, "sangria", None)
 
     def como_dict(self) -> dict[str, Any]:
         return {
             "chave": self.chave,
             "cadeira": self.cadeira,
-            "situacao": self.situacao,
             "card": self.card,
             "turno": self.turno,
-            "estagio": self.estagio,
-            "proxima_jogada": self.proxima_jogada,
+            "ponteiros": list(self.ponteiros),
+            "notas": list(self.notas),
             "corpo": self.corpo,
-            "chapeu": self.chapeu,
-            "ocasiao": self.ocasiao.como_dict() if self.ocasiao is not None else None,
-            "guardado_em": self.guardado_em,
             "atualizado_em": self.atualizado_em,
             "versao": self.versao,
-            "criterio_fecho": self.criterio_fecho,
-            "sinais_chao_movido": list(self.sinais_chao_movido),
-            "ponteiros": list(self.ponteiros),
-            "afirmacoes": [a.como_dict() for a in self.afirmacoes],
-            "sangria": self.sangria.como_dict() if self.sangria is not None else None,
         }
 
     @classmethod
@@ -1474,22 +1056,13 @@ class ItemDeTrabalho:
         return cls(
             chave=str(dado.get("chave") or ""),
             cadeira=str(dado.get("cadeira") or ""),
-            situacao=str(dado.get("situacao") or "em_curso"),
             card=dado.get("card"),
             turno=dado.get("turno"),
-            estagio=str(dado.get("estagio") or ""),
-            proxima_jogada=str(dado.get("proxima_jogada") or ""),
+            ponteiros=_ponteiros_de_dado_bruto(dado),
+            notas=_tupla_textos(dado.get("notas")),
             corpo=str(dado.get("corpo") or ""),
-            chapeu=dado.get("chapeu"),
-            ocasiao=Ocasiao.de_dict(dado.get("ocasiao")),
-            guardado_em=dado.get("guardado_em"),
-            atualizado_em=dado.get("atualizado_em"),
+            atualizado_em=dado.get("atualizado_em") or dado.get("guardado_em"),
             versao=int(dado.get("versao") or 1),
-            criterio_fecho=str(dado.get("criterio_fecho") or ""),
-            sinais_chao_movido=_tupla_textos(dado.get("sinais_chao_movido")),
-            ponteiros=_tupla_textos(dado.get("ponteiros")),
-            afirmacoes=_parsear_afirmacoes(dado.get("afirmacoes")),
-            sangria=SangriaDeContexto.de_dict_tolerante(dado.get("sangria")),
         )
 
 
@@ -1500,11 +1073,8 @@ def _aplicar_escrita_trabalho(
     *,
     versao_esperada: int | str | None,
 ) -> ItemDeTrabalho:
-    if item.situacao == "guardado" and (item.ocasiao is None or item.ocasiao.vazia()):
-        raise OcasiaoAusente("ocasião de voltar falta para guardar o trabalho")
-    validar_teto_corpo(item.corpo)
-    if item.sangria is not None:
-        validar_teto_sangria(item.sangria)
+    partes_texto = [p for p in (item.corpo, *item.notas, *item.ponteiros) if p]
+    validar_teto_corpo("\n".join(partes_texto))
     esperada = None if versao_esperada is None else str(versao_esperada).strip()
     if esperada:
         if atual is None:
@@ -1518,29 +1088,6 @@ def _aplicar_escrita_trabalho(
     dados["versao"] = nova_versao
     dados["atualizado_em"] = item.atualizado_em or agora_iso()
     return ItemDeTrabalho.de_dict(dados)
-
-
-def _aplicar_registro_afirmacao(
-    atual: ItemDeTrabalho | None,
-    cadeira: str,
-    chave_item: str,
-    entrada: AfirmacaoDeTrabalho | Mapping[str, Any],
-    opcoes: Mapping[str, Any],
-) -> tuple[ItemDeTrabalho, AfirmacaoDeTrabalho]:
-    if atual is None:
-        raise KeyError(chave_item)
-    independente, versao_esperada = _extrair_opcoes_afirmacao(opcoes)
-    esperada = None if versao_esperada is None else str(versao_esperada).strip()
-    if esperada and str(atual.versao) != esperada:
-        raise ConflitoDeVersao(
-            cadeira, chave_item, versao_atual=str(atual.versao), versao_informada=esperada
-        )
-    afirmacao = _preparar_afirmacao_para_registro(atual, entrada, independente=independente)
-    dados = atual.como_dict()
-    dados["afirmacoes"] = [a.como_dict() for a in (*atual.afirmacoes, afirmacao)]
-    dados["versao"] = atual.versao + 1
-    dados["atualizado_em"] = agora_iso()
-    return ItemDeTrabalho.de_dict(dados), afirmacao
 
 
 def _montar_abertura(
@@ -1771,13 +1318,6 @@ class LousaDeTrabalho(Protocol):
     def ler_trabalho(self, cadeira: str, chave_item: str) -> ItemDeTrabalho | None: ...
     def listar_trabalhos(self, cadeira: str, situacao: str | None = None) -> list[ItemDeTrabalho]: ...
     def apagar_trabalho(self, cadeira: str, chave_item: str) -> bool: ...
-    def registrar_afirmacao(
-        self,
-        cadeira: str,
-        chave_item: str,
-        afirmacao: AfirmacaoDeTrabalho | Mapping[str, Any],
-        **opcoes: Any,
-    ) -> tuple[ItemDeTrabalho, AfirmacaoDeTrabalho]: ...
 
 
 @runtime_checkable
@@ -1859,7 +1399,8 @@ def _ler_resp2(f: BinaryIO) -> Any:
     raise ValueError(f"resposta desconhecida: {linha[:20]!r}")
 
 
-def _parsear_itens_json(valores: Iterable[Any], situacao: str | None) -> list[ItemDeTrabalho]:
+def _parsear_itens_json(valores: Iterable[Any], situacao: str | None = None) -> list[ItemDeTrabalho]:
+    _ = situacao
     itens: list[ItemDeTrabalho] = []
     for valor in valores:
         dado = valor
@@ -1874,8 +1415,7 @@ def _parsear_itens_json(valores: Iterable[Any], situacao: str | None) -> list[It
             item = ItemDeTrabalho.de_dict(dado)
         except ValueError:
             continue
-        if situacao is None or item.situacao == situacao:
-            itens.append(item)
+        itens.append(item)
     return _ordenar_itens(itens)
 
 
@@ -2099,21 +1639,6 @@ class _OperacoesTrabalhoRascunho:
             return gravado, gravado
 
         return self._executar_transacao_trabalho(cadeira, item.chave, _passo)
-
-    def registrar_afirmacao(
-        self,
-        cadeira: str,
-        chave_item: str,
-        afirmacao: AfirmacaoDeTrabalho | Mapping[str, Any],
-        **opcoes: Any,
-    ) -> tuple[ItemDeTrabalho, AfirmacaoDeTrabalho]:
-        """Registra afirmação, revisão ou retratação sobre um item de trabalho."""
-
-        def _passo(atual: ItemDeTrabalho | None) -> tuple[tuple[ItemDeTrabalho, AfirmacaoDeTrabalho], ItemDeTrabalho]:
-            novo_item, nova_af = _aplicar_registro_afirmacao(atual, cadeira, chave_item, afirmacao, opcoes)
-            return (novo_item, nova_af), novo_item
-
-        return self._executar_transacao_trabalho(cadeira, chave_item, _passo)
 
     def ler_trabalho(self, cadeira: str, chave_item: str) -> ItemDeTrabalho | None:
         """Lê um item de trabalho pela chave no Valkey da cadeira."""
@@ -2714,23 +2239,6 @@ def _gravar_trabalho_no_estado(
     return gravado
 
 
-def _registrar_afirmacao_no_estado(
-    dado: dict[str, Any],
-    cadeira: str,
-    chave_item: str,
-    afirmacao: AfirmacaoDeTrabalho | Mapping[str, Any],
-    opcoes: Mapping[str, Any],
-) -> tuple[ItemDeTrabalho, AfirmacaoDeTrabalho]:
-    cad = cadeira.strip()
-    trabalhos = dado.setdefault("trabalhos", {})
-    por_cadeira = trabalhos.setdefault(cad, {})
-    atual_dict = por_cadeira.get(chave_item)
-    atual = ItemDeTrabalho.de_dict(atual_dict) if isinstance(atual_dict, Mapping) else None
-    novo_item, nova_af = _aplicar_registro_afirmacao(atual, cad, chave_item, afirmacao, opcoes)
-    por_cadeira[chave_item] = novo_item.como_dict()
-    return novo_item, nova_af
-
-
 def _gravar_rascunho_no_estado(
     dado: dict[str, Any],
     trabalho: str,
@@ -2901,17 +2409,6 @@ class _LousaSobreEstado:
         return self._alterar_estado(
             lambda d: _gravar_trabalho_no_estado(d, cadeira, item, versao_esperada=versao_esperada),
             criar_se_ausente=True,
-        )
-
-    def registrar_afirmacao(
-        self,
-        cadeira: str,
-        chave_item: str,
-        afirmacao: AfirmacaoDeTrabalho | Mapping[str, Any],
-        **opcoes: Any,
-    ) -> tuple[ItemDeTrabalho, AfirmacaoDeTrabalho]:
-        return self._alterar_estado(
-            lambda d: _registrar_afirmacao_no_estado(d, cadeira, chave_item, afirmacao, opcoes)
         )
 
     def ler_trabalho(self, cadeira: str, chave_item: str) -> ItemDeTrabalho | None:
@@ -3287,12 +2784,7 @@ def sanear_itens_da_lousa(
 ) -> tuple[list[ItemDeTrabalho], dict[str, object]]:
     """Saneia a seção trabalho: card sai só em estado terminal; item sem card sai só após o reset semanal."""
     itens = lousa.listar_trabalhos(cadeira, situacao=situacao)
-    cards_para_checar = [
-        c
-        for item in itens
-        for c in (item.card, item.ocasiao.card if item.ocasiao else None)
-        if c
-    ]
+    cards_para_checar = [item.card for item in itens if item.card]
     estados = _normalizar_transicoes(ler_estados_de_cards(cards_para_checar, avisos))
     agora = datetime.now(timezone.utc).timestamp() if agora_ts is None else agora_ts
 
@@ -3301,7 +2793,7 @@ def sanear_itens_da_lousa(
         if item.card:
             evictar = estado_eh_terminal(estados.get(item.card))
         else:
-            evictar = passou_reset_semanal(item.atualizado_em or item.guardado_em, agora=agora)
+            evictar = passou_reset_semanal(item.atualizado_em, agora=agora)
         if not evictar:
             vivos.append(item)
             continue
