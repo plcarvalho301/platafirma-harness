@@ -17,8 +17,8 @@ _LIB_DIR = str(_REPO_REAL / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
-from ajuda.servir import DetalheRecusaUso, recusar_flag, recusar_uso  # noqa: E402
-from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
+from ajuda.servir import DetalheRecusaUso, recusar_flag, recusar_uso
+from cliente_io.recusa import Recusa, escrever_lista
 
 CLASSES_LOUSA = ("lousa",)
 FORMAS_CLASSE_BALDE = frozenset({"listar", "trocar"})
