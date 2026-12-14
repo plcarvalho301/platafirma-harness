@@ -51,22 +51,15 @@ BASE = os.environ.get("TAREFAS_BASE", "http://127.0.0.1:8120/api")
 TIMEOUT_S = float(os.environ.get("PF_BOARD_TIMEOUT_S", "5"))
 UA = "platafirma-recuperador/1.0 (claudinho-IA)"
 
-# §5 — a projeção mínima. A chave pública sai sempre, pedida ou não: é ela que fecha a
-# chave `item:<chave>` do §4, porque o rastreador deixa de servir o identificador interno
-# (#4930).
-CAMPOS = ("chave", "titulo", "estado", "cadeira", "nivel", "pai")
+# §5 — a projeção mínima. `id` sai sempre, pedido ou não (#2299): sem ele a chave
+# `item:<id>` do §4 não fecha.
+CAMPOS = ("id", "titulo", "estado", "cadeira", "nivel", "pai")
 
 # Eixos que a API aceita como filtro de LINHA. Fora desta lista ela devolve 400 nomeando
 # o campo — o adaptador não adivinha, repassa o que é dela e recorta o resto aqui.
 EIXOS = ("cadeira", "estado", "nivel", "origem")
 
-# A chave pública (`2026.4930`, `2026.4930.t1`) ou o número do card, com ou sem `item:`/`#`.
-CHAVE_RE = re.compile(r"^(?:item:|#)?(\d{4}\.\d{1,7}(?:\.t\d+)?|\d{1,7})$")
-
-
-def _ref_do_item(linha: dict) -> str:
-    """A referência do card: a chave pública, ou o número enquanto o rastreador ainda o servir."""
-    return str(linha.get("chave") or linha["id"])
+CHAVE_RE = re.compile(r"^(?:item:|#)?(\d{1,7})$")
 
 
 class AdaptadorBoard(Adaptador):
@@ -137,10 +130,10 @@ class AdaptadorBoard(Adaptador):
 
     # ---- versão por item ----------------------------------------------------------
 
-    def _versao(self, item_ref: int | str, carimbo_global: str) -> Versao:
+    def _versao(self, item_id: int, carimbo_global: str) -> Versao:
         """`max(evento.id)` do item (§4). Sem linha no ledger, `0@<carimbo>` declarado."""
         try:
-            d = self._get(f"itens/{item_ref}/eventos")
+            d = self._get(f"itens/{item_id}/eventos")
         except FonteIndisponivel:
             return Versao(tipo=VersaoTipo.SEQ, valor=f"0@{carimbo_global}")
         ids = [e.get("id") for e in (d.get("eventos") or []) if isinstance(e.get("id"), int)]
@@ -157,7 +150,7 @@ class AdaptadorBoard(Adaptador):
 
         m = CHAVE_RE.match(alvo)
         if m:
-            return self._por_ref(m.group(1), carimbo_global)
+            return self._por_id(int(m.group(1)), carimbo_global)
 
         params = {"campos": ",".join(CAMPOS)}
         for eixo in EIXOS:
@@ -178,23 +171,24 @@ class AdaptadorBoard(Adaptador):
                 break
         return achados
 
-    def _por_ref(self, item_ref: str, carimbo_global: str) -> list[Item]:
+    def _por_id(self, item_id: int, carimbo_global: str) -> list[Item]:
         """Chave exata. Item inexistente é VAZIA, não falha — o §3 separa as duas."""
         try:
-            d = self._get(f"itens/{item_ref}")
+            d = self._get(f"itens/{item_id}")
         except FonteIndisponivel as e:
             if e.causa is Causa.SEM_ROTA:
                 return []
             raise
-        if not (d.get("chave") or d.get("id")):
+        if not d.get("id"):
             return []
         return [self._item(d, carimbo_global)]
 
     def _item(self, linha: dict, carimbo_global: str) -> Item:
-        item_ref = _ref_do_item(linha)
+        item_id = linha["id"]
+        item_ref = linha.get("chave") or item_id
         proc = Procedencia(
             fonte=Fonte.BOARD,
-            chave=f"item:{item_ref}",
+            chave=f"item:{item_id}",
             versao=self._versao(item_ref, carimbo_global),
         )
         return Item(procedencia=proc, ref=self._ref(linha))
@@ -207,7 +201,7 @@ class AdaptadorBoard(Adaptador):
         nivel = linha.get("nivel_nome") or (
             f"nivel {linha['nivel']}" if linha.get("nivel") is not None else None
         )
-        partes = [f"#{_ref_do_item(linha)}", str(linha.get("titulo") or "").strip()]
+        partes = [f"#{linha['id']}", str(linha.get("titulo") or "").strip()]
         cauda = [str(x) for x in (linha.get("estado"), linha.get("cadeira"), nivel) if x not in (None, "")]
         pai = linha.get("pai")
         if pai:
