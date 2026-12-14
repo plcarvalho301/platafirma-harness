@@ -133,6 +133,15 @@
             "array"
           ]
         },
+        "itens": {
+          "type": "string",
+          "enum": [
+            "string",
+            "boolean",
+            "integer",
+            "number"
+          ]
+        },
         "formato": {
           "type": "string",
           "minLength": 1
