@@ -236,6 +236,18 @@ def _eh_caminho_vedado_leitura(caminho: str | Path, raiz: Path | None = None) ->
     return vedado
 
 
+def _caminho_de_busca(caminho: str | None) -> str | None:
+    """Reduz a raiz da área de busca («.», «./» ou vazio) a busca sem caminho.
+
+    A raiz não é superfície vedada: cada arquivo listado segue filtrado um a um por
+    `_eh_caminho_vedado_leitura` antes do grep e na saída (incidente 5015).
+    """
+    if caminho is None:
+        return None
+    bruto = str(caminho).replace("\\", "/").strip()
+    return None if posixpath.normpath(bruto or ".") == "." else caminho
+
+
 def _sanitizar_url_webhook(url: str) -> str:
     """Remove userinfo e substitui query string da URL do webhook antes de filtrar ou emitir."""
     bruto = str(url or "")
@@ -1376,11 +1388,12 @@ class ServicoBancada:
 
     def procurar_repositorio(self, repositorio: str, opcoes: OpcoesBuscaTexto) -> ResultadoOperacao:
         """Procura ocorrências de texto em uma revisão do clone base de `repositorio:<repo>`."""
-        if opcoes.caminho:
-            self._validar_caminho_revisao(opcoes.caminho)
+        caminho = _caminho_de_busca(opcoes.caminho)
+        if caminho:
+            self._validar_caminho_revisao(caminho)
         base, rev_sha = self._resolver_revisao_clone(repositorio, opcoes.versao)
         alvo = _AlvoBuscaGit(raiz=base, ref=rev_sha, raiz_vedacao=None)
-        permitidos = self._listar_caminhos_busca(alvo, opcoes.caminho)
+        permitidos = self._listar_caminhos_busca(alvo, caminho)
         linhas = self._rodar_grep_lotes(alvo, permitidos, opcoes) if permitidos else []
         return self._montar_resultado_busca(repositorio, rev_sha, opcoes, linhas, f"em {rev_sha[:12]} ({repositorio})")
 
@@ -1395,16 +1408,17 @@ class ServicoBancada:
             return self.procurar_repositorio(repositorio, opcoes)
         wt = self.resolver_bancada(repositorio, card)
         sha, _, _, _ = self._info_bancada(wt)
-        if opcoes.caminho:
-            alvo_path = resolver_caminho_seguro(wt, opcoes.caminho)
-            if _eh_caminho_vedado_leitura(opcoes.caminho, wt) or _eh_caminho_vedado_leitura(alvo_path, wt):
+        caminho = _caminho_de_busca(opcoes.caminho)
+        if caminho:
+            alvo_path = resolver_caminho_seguro(wt, caminho)
+            if _eh_caminho_vedado_leitura(caminho, wt) or _eh_caminho_vedado_leitura(alvo_path, wt):
                 raise ErroDev(
                     4,
                     "acesso-negado",
-                    DetalheErro(onde="dev ler", recebido=opcoes.caminho, regra="Superfície vedada fora do leitor geral."),
+                    DetalheErro(onde="dev ler", recebido=caminho, regra="Superfície vedada fora do leitor geral."),
                 )
         alvo = _AlvoBuscaGit(raiz=wt, ref=None, raiz_vedacao=wt)
-        permitidos = self._listar_caminhos_busca(alvo, opcoes.caminho)
+        permitidos = self._listar_caminhos_busca(alvo, caminho)
         linhas = self._rodar_grep_lotes(alvo, permitidos, opcoes) if permitidos else []
         return self._montar_resultado_busca(repositorio, sha, opcoes, linhas, f"na bancada {repositorio}")
 
