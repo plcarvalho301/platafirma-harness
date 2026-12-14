@@ -245,7 +245,7 @@ def _aguardar_db_bancada(docker_bin: str, db_ctr: str, env_dk: Mapping[str, str]
         )
         if insp.returncode != 0 or insp.stdout.strip() != "true":
             logs = subprocess.run(
-                [docker_bin, "logs", "--tail", "80", db_ctr],
+                [docker_bin, "logs", "--tail", "120", db_ctr],
                 env=env_dk,
                 capture_output=True,
                 text=True,
@@ -254,7 +254,10 @@ def _aguardar_db_bancada(docker_bin: str, db_ctr: str, env_dk: Mapping[str, str]
                 timeout=_TIMEOUT_DOCKER_CMD_S,
                 check=False,
             )
-            return False, _resumir_saida(logs.stdout, logs.stderr) or "bancada-db parou durante initdb"
+            bruto = "\n".join(p.strip() for p in (logs.stdout, logs.stderr) if p and p.strip())
+            erros = [ln for ln in bruto.splitlines() if "ERROR:" in ln or "FATAL:" in ln or "bancada init:" in ln]
+            resumo = "\n".join(erros[-25:]) if erros else _resumir_saida(logs.stdout, logs.stderr)
+            return False, resumo or "bancada-db parou durante initdb"
         probe = subprocess.run(
             [
                 docker_bin,
@@ -514,6 +517,32 @@ def _imprimir_texto(relatorio: Mapping[str, Any]) -> None:
     print(f"resultado: {estado} ({relatorio['duracao_s']:.2f}s)")
 
 
+def _falhar(
+    *,
+    saida: int,
+    codigo: str,
+    onde: str,
+    recebido: str,
+    regra: str,
+    cura: str,
+) -> int:
+    return emitir_falha(
+        resolver_desfecho(
+            PedidoDesfecho(
+                codigo=codigo,
+                verbo="ops",
+                ato="ensaiar",
+                saida_antiga=saida,
+                onde=onde,
+                recebido=recebido,
+                regra_reserva=regra,
+                cura_reserva=cura,
+                proximo_reserva="ops ensaiar --help",
+            )
+        )
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _construir_parser()
     try:
@@ -522,43 +551,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(exc.code) if isinstance(exc.code, int) else 2
 
     if extras:
-        emitir_falha(
-            resolver_desfecho(
-                PedidoDesfecho(
-                    saida=2,
-                    escopo="comum",
-                    codigo="flag-desconhecida",
-                    verbo="ops",
-                    ato="ensaiar",
-                )
-            ),
+        return _falhar(
+            saida=2,
+            codigo="flag-desconhecida",
             onde="ops ensaiar instancia stack",
             recebido=extras[0],
             regra="opções aceitas: --bancada <card>, --so-puro, --modulo <nome>, --json",
             cura="remova a opção desconhecida e consulte ops ensaiar --help",
-            proximo="ops ensaiar --help",
         )
-        return 2
 
     stack = ns.stack.strip().removeprefix("stack:")
     if stack != "rastreador":
-        emitir_falha(
-            resolver_desfecho(
-                PedidoDesfecho(
-                    saida=2,
-                    escopo="comum",
-                    codigo="alvo-invalido",
-                    verbo="ops",
-                    ato="ensaiar",
-                )
-            ),
+        return _falhar(
+            saida=2,
+            codigo="alvo-invalido",
             onde="ops ensaiar instancia stack",
             recebido=f"stack:{stack}",
             regra="ensaio de provas por bancada descartável está implementado para stack:rastreador",
             cura="informe stack:rastreador (ex.: ops ensaiar instancia stack:rastreador --bancada <card>)",
-            proximo="ops ensaiar --help",
         )
-        return 2
 
     t0 = time.monotonic()
     try:
@@ -569,23 +580,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not ns.so_puro:
             integracao = _rodar_self_check_integracao(arvore, os.environ)
     except ErroEnsaioStack as exc:
-        emitir_falha(
-            resolver_desfecho(
-                PedidoDesfecho(
-                    saida=exc.saida,
-                    escopo="comum",
-                    codigo=exc.codigo,
-                    verbo="ops",
-                    ato="ensaiar",
-                )
-            ),
+        return _falhar(
+            saida=exc.saida,
+            codigo=exc.codigo,
             onde="ops ensaiar instancia stack:rastreador",
             recebido=exc.recebido,
             regra=exc.regra,
             cura=exc.cura,
-            proximo="ops ensaiar --help",
         )
-        return exc.saida
 
     ok_puros = all(r.ok for r in puros)
     ok_integ = True if integracao is None else integracao.ok
@@ -612,23 +614,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         falhos = [r.nome for r in puros if not r.ok]
         if integracao is not None and not integracao.ok:
             falhos.append(integracao.nome)
-        emitir_falha(
-            resolver_desfecho(
-                PedidoDesfecho(
-                    saida=1,
-                    escopo="comum",
-                    codigo="regra-violada",
-                    verbo="ops",
-                    ato="ensaiar",
-                )
-            ),
+        return _falhar(
+            saida=1,
+            codigo="regra-violada",
             onde="ops ensaiar instancia stack:rastreador",
             recebido=", ".join(falhos),
             regra="todas as provas puras e o self-check de integração do rastreador devem sair 0",
             cura="corrija as provas ou migrações que falharam e repita ops ensaiar instancia stack:rastreador",
-            proximo="ops ensaiar --help",
         )
-        return 1
     return 0
 
 
