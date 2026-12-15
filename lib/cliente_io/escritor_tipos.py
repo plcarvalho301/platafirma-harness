@@ -41,6 +41,7 @@ CODIGOS_POR_SAIDA: dict[int, frozenset[str]] = {
         {
             "classe-fora-do-verbo",
             "alvo-inexistente",
+            "conteudo-recusado",
         }
     ),
     2: frozenset(

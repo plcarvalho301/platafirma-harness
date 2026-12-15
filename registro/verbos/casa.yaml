@@ -75,7 +75,7 @@ operacoes:
         resumo: chave de idempotência da gravação
       - flag: "--json"
         resumo: devolve o recibo estruturado em JSON
-    exemplo: "casa gravar referencia:processo --versao <sha_git> --documento referencia --formato inteiro < processo.md"
+    exemplo: "casa gravar shape:processo --versao <sha_git> --documento referencia --formato inteiro < processo.md"
 
   - nome: retirar
     ato_catalogo: escrever
@@ -285,6 +285,13 @@ codigos:
     diagnostico: "A capacidade {capacidade} não existe no fichário."
     cura: "Use a chave humana capacidade:<slug> de uma capacidade gravada."
     proximo: "busca listar capacidade"
+  - codigo: conteudo-recusado
+    classe_saida: engano
+    atos: [criar, trocar, recompor, ensaiar, renomear, apagar, transitar, nomes, publicar]
+    regra: "servico:olaria:olaria#erros-de-ficha"
+    diagnostico: "A Olaria recusou o conteúdo YAML ou uma pré-condição da ficha."
+    cura: "Ajuste os campos ou ligações apontados na recusa da Olaria."
+    proximo: ""
   - codigo: uso-invalido
     classe_saida: erro
     regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"

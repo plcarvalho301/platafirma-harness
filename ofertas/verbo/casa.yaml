@@ -18,6 +18,7 @@ forma:
   - "casa trocar <classe> <chave> <versao_uuid7> <arquivo.yaml|->"
   - "casa gravar [<classe>] <chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch]"
   - "casa ensaiar [<criar|trocar|recompor>] [<classe> <chave> [<versao_uuid7>]] <arquivo.yaml|->"
+  - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--ficha <chave>] [--pedido <uuid7>] [--json]"
   - "casa verificar <alvo> [--regua <regua>]"
 exemplo: "casa ensaiar criar declaracao -"
 obrigacao:
@@ -160,7 +161,7 @@ operacoes:
     forma:
       - "casa gravar <classe> <chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
       - "casa gravar <classe>:<chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch] [--pedido <uuid7>] [--json]"
-    exemplo: "casa gravar referencia:processo --versao <sha_git> --documento referencia --formato inteiro"
+    exemplo: "casa gravar shape:processo --versao <sha_git> --documento referencia --formato inteiro"
     obrigacao:
       manda:
         - nome: chave
@@ -186,6 +187,44 @@ operacoes:
       - versao-invalida
       - versao-divergente
       - forma-invalida
+      - acesso-negado
+  - nome: publicar
+    ato_catalogo: escrever
+    modo: escrita
+    esquema_saida: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
+    resumo: Publica figura ou diagrama HTML na Casa e devolve o endereço permanente na Taipa.
+    forma:
+      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --id <id> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
+    exemplo: "casa publicar --tipo figura --titulo 'Fluxo da porta' < figura.html"
+    obrigacao:
+      manda:
+        - nome: tipo
+          tipo: string
+          significado: Tipo do desenho novo (figura datada ou diagrama vivo), obrigatório fora de retoque por --id.
+          pode_faltar: true
+        - nome: titulo
+          tipo: string
+          significado: Título curto afirmando o que o desenho mostra.
+          pode_faltar: false
+        - nome: html
+          tipo: string
+          significado: Documento HTML da figura ou diagrama enviado pela entrada padrão.
+          pode_faltar: false
+      credencial: "Concessão de escrita sobre figura ou diagrama."
+      antes:
+        - "Passar o HTML em casa verificar figura antes de publicar."
+    contrapartida:
+      volta:
+        - nome: chave
+          tipo: string
+          significado: Identificador desenho:<id> e endereço permanente na Taipa.
+          pode_faltar: false
+      muda: "Grava o desenho e o documento HTML no banco casa e publica na Taipa."
+      repeticao: repete-com-a-mesma-chave
+    recusas:
+      - forma-invalida
+      - conteudo-recusado
       - acesso-negado
 codigos:
   - codigo: versao-invalida
