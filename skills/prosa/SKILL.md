@@ -15,19 +15,18 @@ Ache o texto na tabela e rode `casa verificar prosa` passando todas as `--regua`
 
 | Texto | Antes de redigir | Comandos no servidor |
 |---|---|---|
-| Documento de classe da casa (instância, referência, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, gênero e caminho) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
+| Texto de instância (golden, referência de instância, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, `genero` e caminho; em insumo, da classe em `vira`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
+| Referência de classe (`referencias/classes/<classe>.md`) | `busca ler shape:<classe>` (`genero_referencia` e caminho) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
 | Verbete de conceito do tesauro | `busca ler referencia:conceito` (não leia `shape:conceito`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:verbete-conceito` |
 | Política interna ou ato normativo (portaria, resolução, IN, regimento, norma) | `busca ler shape:<classe>`, quando houver | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:redacao-normativa` (em política da casa, acrescente `--regua gabarito:prosa-diretriz`) |
 | Corpo de épico, feature, story ou item do inventário | modelo do card | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-proposta --regua gabarito:card` e `tarefas verificar card:<n>` |
-| Comentário no rastreador | — | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:card` |
+| Comentário no rastreador | — | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-micropublicacao --regua gabarito:card` |
 | Cadeira, persona, chapéu, postura, cenário, viés, alavanca, contramedida | `busca ler shape:<classe>` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:comportamento` |
 | Gatilho, descrição de tool ou skill, mensagem de erro, retorno de ato | no gatilho, `busca ler referencia:gatilho` | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-ambiente` |
 
 ### Gabaritos de gênero disponíveis
 
-Prefixe com `gabarito:` o slug do gênero em `<gabarito-do-genero>`: `prosa-artigo`, `prosa-comparacao`, `prosa-conciliacao`, `prosa-contrato`, `prosa-diretriz`, `prosa-especificacao`, `prosa-parecer`, `prosa-pitch`, `prosa-processo`, `prosa-proposta`, `prosa-relato`, `prosa-relint`, `prosa-revisao`, `prosa-runbook`, `prosa-travessia`, `prosa-verificacao` e `prosa-visao`. Para verbete, use `gabarito:verbete-conceito`; para disposição, use `gabarito:comportamento`.
-
-Quando a `shape` ainda apontar valor antigo no campo `genero`, traduza assim: `recorte`/`spec` → `prosa-especificacao`; `referencia-de-classe` → `prosa-diretriz`; `jornada` → `prosa-travessia`; `interface`/`integracao` → `prosa-contrato`; `trabalho` → `prosa-proposta`; `observacao` → `prosa-relato`; `estudo-comparado` → `prosa-comparacao`; `conciliacao-de-literaturas` → `prosa-conciliacao`; `analise-adversarial` → `prosa-revisao`; `artigo-academico` → `prosa-artigo`; `gatilho` em `gatilho`/`job` → `prosa-ambiente`, em `gabarito` → `prosa-verificacao`.
+Prefixe com `gabarito:` o slug em `<gabarito-do-genero>` (tirado de `genero` em texto de instância ou de `genero_referencia` em referência de classe): `prosa-artigo`, `prosa-comparacao`, `prosa-conciliacao`, `prosa-contrato`, `prosa-diretriz`, `prosa-especificacao`, `prosa-explicacao`, `prosa-micropublicacao`, `prosa-parecer`, `prosa-pitch`, `prosa-processo`, `prosa-proposta`, `prosa-relato`, `prosa-relint`, `prosa-revisao`, `prosa-runbook`, `prosa-travessia`, `prosa-verificacao` e `prosa-visao`. Para três gêneros o gabarito não segue o prefixo `prosa-`: `verbete` usa `gabarito:verbete-conceito`, `disposicao` usa `gabarito:comportamento` e `deixa` usa `gabarito:prosa-ambiente`.
 
 ### Como rodar o ciclo
 
