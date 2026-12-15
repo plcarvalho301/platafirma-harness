@@ -559,8 +559,9 @@ def conferir_estatica(
             )
         )
 
-    definidas = set(_RE_TOKEN_DEFINIDO.findall(fonte))
-    for var_nome in sorted(set(_RE_TOKEN_USADO.findall(fonte)) - definidas):
+    fonte_sem_com = _RE_COMENTARIO_CSS.sub("", fonte)
+    definidas = set(_RE_TOKEN_DEFINIDO.findall(fonte_sem_com))
+    for var_nome in sorted(set(_RE_TOKEN_USADO.findall(fonte_sem_com)) - definidas):
         out.append(_DefeitoVisual("erro", "token-ausente", var_nome, "token usado sem declaração em :root"))
 
     if "--platafirma-" not in fonte:
