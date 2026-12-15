@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from diagrama.molde import ErroMolde, eh_html_completo, montar_html_com_envelope
 from cliente_io.recusa import Recusa
 
 from ..emissao import resolver_versao_servico_real
@@ -896,7 +897,21 @@ def executar_visual(
             if itens:
                 raise ErroVerificacaoParcial(recusa, tuple(itens))
             raise recusa
-        fonte = _obter_html_alvo(alvo)
+        fonte_bruta = _obter_html_alvo(alvo)
+        if eh_html_completo(fonte_bruta):
+            fonte = fonte_bruta
+        else:
+            try:
+                fonte = montar_html_com_envelope(fonte_bruta)
+            except ErroMolde as exc:
+                raise Recusa(
+                    exc.codigo if exc.codigo in (2, 3, 5) else 3,
+                    "dependencia-sem-resposta",
+                    onde="envelope-diagrama",
+                    recebido=alvo.chave,
+                    regra=_REGRA_VISUAL,
+                    cura=str(exc),
+                ) from exc
         defeitos = conferir_estatica(fonte, tokens_canonicos=tokens_canonicos)
         try:
             defeitos_nav, fotos = _inspecionar_no_navegador(
