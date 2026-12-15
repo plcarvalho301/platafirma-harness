@@ -321,7 +321,7 @@ class _EstadoScannerLote:
 
     def processar_bloco(self, indent: int, chave: str, valor: str, *, eh_item: bool) -> None:
         if self.secao == "classe":
-            if chave == "slug" and valor:
+            if not eh_item and chave == "slug" and valor and self.primeiro is None:
                 self._registrar(("shape", f"shape:{valor}"))
             return
         if self.secao != "fichas" and self.secao not in _SECOES_CATALOGO:
@@ -331,6 +331,8 @@ class _EstadoScannerLote:
             self.item_indent = indent
             self.campo_indent = indent + _POS_DUPLA if chave else -1
         elif self.item_indent >= 0:
+            if eh_item:
+                return
             if self.campo_indent < 0 and indent > self.item_indent:
                 self.campo_indent = indent
             if indent != self.campo_indent:
