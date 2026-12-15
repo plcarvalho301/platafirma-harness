@@ -51,6 +51,7 @@ _FLAGS_REPASSADAS = frozenset(
         "--confirmar-lotes",
         "--aceitar-suite-indisponivel",
         "--reconstruir",
+        "--reversao",
         "--manter",
     }
 )
@@ -317,18 +318,34 @@ def parsear_e_validar_alvos(
         )
 
     alvos: list[AlvoPromocao] = []
-    familias_vistas: set[str] = set()
-    for tok in posicionais:
-        alvo = _resolver_token_alvo(tok, familias_validas=familias_validas, stacks_por_slug=stacks_map)
-        if alvo.familia in familias_vistas:
-            raise ErroValidacaoLote(
-                "familia-repetida",
-                f"família repetida no lote: {alvo.familia}",
-                recebido=alvo.familia,
-                cura=f"informe '{alvo.familia}' apenas uma vez no lote",
+    if (
+        len(posicionais) == 2
+        and "@" not in posicionais[0]
+        and not posicionais[0].startswith("release:")
+        and posicionais[0] in familias_validas
+        and parece_revisao_alvo_unico(posicionais[1], familias_validas=familias_validas)
+    ):
+        alvos.append(
+            AlvoPromocao(
+                entrada=f"{posicionais[0]} {posicionais[1]}",
+                familia=posicionais[0],
+                rev=posicionais[1],
+                stack_ref=posicionais[0],
             )
-        familias_vistas.add(alvo.familia)
-        alvos.append(alvo)
+        )
+    else:
+        familias_vistas: set[str] = set()
+        for tok in posicionais:
+            alvo = _resolver_token_alvo(tok, familias_validas=familias_validas, stacks_por_slug=stacks_map)
+            if alvo.familia in familias_vistas:
+                raise ErroValidacaoLote(
+                    "familia-repetida",
+                    f"família repetida no lote: {alvo.familia}",
+                    recebido=alvo.familia,
+                    cura=f"informe '{alvo.familia}' apenas uma vez no lote",
+                )
+            familias_vistas.add(alvo.familia)
+            alvos.append(alvo)
 
     return PlanoLote(
         alvos=tuple(alvos),

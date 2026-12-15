@@ -263,6 +263,8 @@ def construir_recusa_flag(
     flag_recebida: str,
     *,
     subcomando: str | None = None,
+    flags_validas_override: Sequence[str] | None = None,
+    escopo_override: str | None = None,
     arvore: Path | None = None,
 ) -> Recusa:
     """Constrói `Recusa` (saída 2) para opção desconhecida num ato ou subcomando válido."""
@@ -276,37 +278,46 @@ def construir_recusa_flag(
     sub_obj = ato_obj.subcomando_por_nome(sub_limpo) if sub_limpo else None
     if sub_obj is not None:
         alvo_flags = sub_obj.flags
-        escopo_nome = f"{verbo} {ato} {sub_obj.nome}"
+        escopo_ajuda = f"{verbo} {ato} {sub_obj.nome}"
+        escopo_nome = (escopo_override or "").strip() or escopo_ajuda
         regra_escopo = f"O subcomando `{escopo_nome}` só aceita as opções declaradas na sua sinopse."
     else:
         alvo_flags = ato_obj.flags
-        escopo_nome = f"{verbo} {ato}"
+        escopo_ajuda = f"{verbo} {ato}"
+        escopo_nome = (escopo_override or "").strip() or escopo_ajuda
         regra_escopo = f"O ato `{escopo_nome}` só aceita as opções declaradas na sua sinopse."
 
-    flags_validas: list[str] = []
-    for item in alvo_flags:
-        flags_validas.append(_nome_curto_flag(item.flag))
-        flags_validas.extend(item.aliases)
+    if flags_validas_override is not None:
+        flags_validas = [str(f).strip() for f in flags_validas_override if str(f).strip()]
+    else:
+        flags_validas = []
+        for item in alvo_flags:
+            flags_validas.append(_nome_curto_flag(item.flag))
+            flags_validas.extend(item.aliases)
 
     variantes_f = _mesclar_mapa_strings(
         ctx.catalogo_atos.get("variantes_flag_comuns"),
         ctx.verbo_dados.get("variantes_flag"),
     )
     flag_limpa = flag_recebida.split("=", 1)[0].strip()
-    sugerida = variantes_f.get(flag_limpa)
-    if sugerida and sugerida not in flags_validas:
-        sugerida = None
-    if not sugerida and flags_validas:
-        proximas = difflib.get_close_matches(flag_limpa, flags_validas, n=1, cutoff=0.6)
-        if proximas:
-            sugerida = proximas[0]
-
-    if sugerida and sugerida in flags_validas:
-        cura = f"Substitua '{flag_limpa}' por '{sugerida}' (opções de {escopo_nome}: {', '.join(flags_validas)})."
-    elif flags_validas:
-        cura = f"Use apenas opções aceitas por `{escopo_nome}`: {', '.join(flags_validas)}."
+    if flag_limpa in flags_validas:
+        cura = f"A opção '{flag_limpa}' não vale neste modo de `{escopo_nome}`."
     else:
-        cura = f"Remova '{flag_limpa}': `{escopo_nome}` não aceita essa opção."
+        sugerida = variantes_f.get(flag_limpa)
+        if sugerida and (sugerida == flag_limpa or sugerida not in flags_validas):
+            sugerida = None
+        if not sugerida and flags_validas:
+            candidatas = [f for f in flags_validas if f != flag_limpa]
+            proximas = difflib.get_close_matches(flag_limpa, candidatas, n=1, cutoff=0.6)
+            if proximas:
+                sugerida = proximas[0]
+
+        if sugerida and sugerida != flag_limpa and sugerida in flags_validas:
+            cura = f"Substitua '{flag_limpa}' por '{sugerida}' (opções de {escopo_nome}: {', '.join(flags_validas)})."
+        elif flags_validas:
+            cura = f"Use apenas opções aceitas por `{escopo_nome}`: {', '.join(flags_validas)}."
+        else:
+            cura = f"Remova '{flag_limpa}': `{escopo_nome}` não aceita essa opção."
 
     return Recusa(
         codigo="flag-desconhecida",
@@ -314,7 +325,7 @@ def construir_recusa_flag(
         recebido=flag_recebida,
         regra=regra_escopo,
         cura=cura,
-        proximo=f"{escopo_nome} --help",
+        proximo=f"{escopo_ajuda} --help",
         saida=SAIDA_USO,
     )
 
@@ -536,12 +547,22 @@ def recusar_flag(
     flag_recebida: str,
     *,
     subcomando: str | None = None,
+    flags_validas_override: Sequence[str] | None = None,
+    escopo_override: str | None = None,
     diagnostico: str = "",
     arvore: Path | None = None,
 ) -> int:
     """Emite recusa estruturada de saída 2 para opção desconhecida."""
     return _emitir_recusa(
-        construir_recusa_flag(verbo, ato, flag_recebida, subcomando=subcomando, arvore=arvore),
+        construir_recusa_flag(
+            verbo,
+            ato,
+            flag_recebida,
+            subcomando=subcomando,
+            flags_validas_override=flags_validas_override,
+            escopo_override=escopo_override,
+            arvore=arvore,
+        ),
         diagnostico,
     )
 

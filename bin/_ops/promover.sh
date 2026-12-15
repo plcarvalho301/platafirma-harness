@@ -124,30 +124,50 @@ _promover_eh_multi_alvo() {
   return 0
 }
 
+_promover_pede_json() {
+  [ "${PF_PROMOVER_LOTE_FILHO:-0}" != "1" ] || return 1
+  local arg tem_json=0
+  for arg in "$@"; do
+    case "$arg" in
+      --etapa|--etapa=*|--fase|--fase=*|--sem-expurgo|--sem-reiniciar-porta) return 1 ;;
+      --json) tem_json=1 ;;
+    esac
+  done
+  [ "$tem_json" -eq 1 ]
+}
+
+_promover_rodar_orquestrador_lote() {
+  local py pip_ativo=0
+  py="$(_ops_python)" || ops_recusar 3 \
+    "dependencia-sem-resposta" \
+    "ops promover" \
+    "python" \
+    "a promoção estruturada exige interpretador Python da release" \
+    "verifique o venv do harness ou PF_OPS_PYTHON" \
+    "ops promover --help"
+  _promover_pipeline_ativo "$@" && pip_ativo=1
+  PF_HARNESS_DIR="${PF_HARNESS_DIR:-$AQUI/..}" \
+  PF_RELEASE_RAIZ="$PROD_RAIZ" \
+  PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
+  PF_PROJECOES_DIR="$PROJECOES_DIR" \
+  PLATAFIRMA_FAMILIAS="$FAMILIAS" \
+  PF_PROMOVER_PIPELINE_ATIVO="$pip_ativo" \
+  PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" -m ops_promover_lote "$@"
+}
+
 ops_ato_promover() {
   ATO_ATUAL="promover"
   if _promover_eh_multi_alvo "$@"; then
-    local py pip_ativo=0
-    py="$(_ops_python)" || ops_recusar 3 \
-      "dependencia-sem-resposta" \
-      "ops promover" \
-      "python" \
-      "a promoção multi-alvo exige interpretador Python da release" \
-      "verifique o venv do harness ou PF_OPS_PYTHON" \
-      "ops promover --help"
-    _promover_pipeline_ativo "$@" && pip_ativo=1
-    PF_HARNESS_DIR="${PF_HARNESS_DIR:-$AQUI/..}" \
-    PF_RELEASE_RAIZ="$PROD_RAIZ" \
-    PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
-    PF_PROJECOES_DIR="$PROJECOES_DIR" \
-    PLATAFIRMA_FAMILIAS="$FAMILIAS" \
-    PF_PROMOVER_PIPELINE_ATIVO="$pip_ativo" \
-    PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
-      "$py" -m ops_promover_lote "$@"
+    _promover_rodar_orquestrador_lote "$@"
     return $?
   fi
   if _promover_pipeline_ativo "$@"; then
     _promover_despachar_pipeline "$@"
+    return $?
+  fi
+  if _promover_pede_json "$@"; then
+    _promover_rodar_orquestrador_lote "$@"
     return $?
   fi
   entrar_na_fila_de_promocao promover "$@"
