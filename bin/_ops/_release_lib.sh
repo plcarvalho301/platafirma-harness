@@ -1785,13 +1785,89 @@ publicar_pagina_erro_taipa() {  # $1=sha $2=ajudante_bin ; extrai página de err
   return 0
 }
 
+# Reconstrói e recria apenas eventos-api (sem tocar eventos-db) quando a promoção de
+# platafirma-core altera deploy/eventos/servico/ ou contratos embutidos na imagem (2026.2108.dt).
+reconstruir_eventos_api() {  # $1=sha $2=ajudante_bin [$3=atual]
+  local sha="$1" ajudante_bin="$2" ant="${3:-}"
+  local eventos_em_fora=0 s_fora
+  for s_fora in ${STACKS_FORA[@]+"${STACKS_FORA[@]}"}; do
+    if [ "$s_fora" = "eventos" ]; then
+      eventos_em_fora=1
+      break
+    fi
+  done
+  [ "$eventos_em_fora" -eq 1 ] || return 0
+
+  local esp; esp="$(espelho_de "platafirma-core")"
+  local -a caminhos=(
+    "deploy/eventos/servico/"
+    "deploy/eventos/docker-compose.yml"
+    "registros/esquemas/"
+    "registros/familias/"
+  )
+  local precisa=0 mudou=""
+  if [ "${PF_STACK_RECRIAR:-0}" = "1" ] || [ -z "$ant" ] || [ "$ant" = "$sha" ]; then
+    precisa=1
+  elif [ -d "$esp" ] && "$GIT" --git-dir="$esp" cat-file -e "$ant^{commit}" 2>/dev/null; then
+    mudou="$("$GIT" --git-dir="$esp" diff --name-only "$ant" "$sha" -- "${caminhos[@]}" 2>/dev/null || true)"
+    [ -z "$mudou" ] || precisa=1
+  else
+    precisa=1
+  fi
+  if [ "$precisa" -eq 0 ]; then
+    printf 'eventos:   deploy/eventos/servico/ inalterado de %s a %s — eventos-api mantido\n' "${ant:0:7}" "${sha:0:7}"
+    return 0
+  fi
+
+  local running_id="" rc_e=0 errf outf cmd_retomar trecho_err
+  local limite_s="${PF_TROCA_TEMPO_MAX_S:-}"
+  errf="$(mktemp)"; outf="$(mktemp)"
+  running_id="$("$ajudante_bin" compose eventos ps -q --status running eventos-api 2>/dev/null || true)"
+  if [ -n "$running_id" ]; then
+    printf 'eventos:   eventos/eventos-api → reconstruindo e recriando (%s)\n' "${sha:0:7}"
+    if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
+      timeout "$limite_s" "$ajudante_bin" compose eventos up -d --build --force-recreate --no-deps --wait eventos-api \
+        >"$outf" 2>"$errf" || rc_e=$?
+    else
+      "$ajudante_bin" compose eventos up -d --build --force-recreate --no-deps --wait eventos-api \
+        >"$outf" 2>"$errf" || rc_e=$?
+    fi
+    cmd_retomar="ops subir instancia stack:eventos -d --build --force-recreate --no-deps eventos-api"
+  else
+    printf 'eventos:   eventos/eventos-api parado → reconstruindo imagem sem iniciar (%s)\n' "${sha:0:7}"
+    if [[ "$limite_s" =~ ^[1-9][0-9]*$ ]] && command -v timeout >/dev/null 2>&1; then
+      timeout "$limite_s" "$ajudante_bin" compose eventos build eventos-api \
+        >"$outf" 2>"$errf" || rc_e=$?
+    else
+      "$ajudante_bin" compose eventos build eventos-api \
+        >"$outf" 2>"$errf" || rc_e=$?
+    fi
+    cmd_retomar="$ajudante_bin compose eventos build eventos-api"
+  fi
+  cat "$outf"
+  cat "$errf" >&2
+  if [ "$rc_e" -ne 0 ]; then
+    STACK_FALHOU="eventos/eventos-api"
+    if [ "$rc_e" -eq 124 ]; then
+      STACK_MOTIVO="tempo máximo (${limite_s}s) esgotado ao reconstruir eventos/eventos-api; retomar: ${cmd_retomar}"
+    else
+      trecho_err="$(tail -n 3 "$errf" 2>/dev/null || true)"
+      STACK_MOTIVO="${trecho_err:+${trecho_err}; }retomar: ${cmd_retomar}"
+    fi
+    rm -f "$errf" "$outf"
+    return 5
+  fi
+  rm -f "$errf" "$outf"
+  return 0
+}
+
 promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stack que recusou em STACK_FALHOU
   local sha="$1" repo_alvo="${2:-${repo:-}}" s idx=0
   STACK_FALHOU=""
   STACKS_RESTANTES=()
   STACKS_DE_PE=()
   local ajudante_bin; ajudante_bin="$(achar_deploy)"
-  if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ]; then
+  if [ "${#STACKS_PROMOVER[@]}" -eq 0 ] && [ "$repo_alvo" != "platafirma-ui" ] && [ "$repo_alvo" != "platafirma-core" ]; then
     return 0
   fi
   if [ -z "$ajudante_bin" ]; then
@@ -1830,6 +1906,9 @@ promover_stacks() {  # $1=sha ; usa STACKS_PROMOVER; devolve 0 ou o nome da stac
   if [ "$repo_alvo" = "platafirma-ui" ]; then
     publicar_pagina_erro_taipa "$sha" "$ajudante_bin" || return $?
     reconstruir_copias_taipa "$sha" "$ajudante_bin" || return $?
+  fi
+  if [ "$repo_alvo" = "platafirma-core" ]; then
+    reconstruir_eventos_api "$sha" "$ajudante_bin" "${3:-${atual:-}}" || return $?
   fi
   return 0
 }
