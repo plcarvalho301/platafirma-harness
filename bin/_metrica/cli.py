@@ -1622,6 +1622,7 @@ def main(argv):
     p.add_argument("--fonte", default="")
     p.add_argument("--por", default="")
     p.add_argument("--resumo", action="store_true")
+    p.add_argument("--json", dest="como_json", action="store_true")
     p.add_argument("--latencia", action="store_true")
     p.add_argument("--bytes", action="store_true")
     p.add_argument("--origem", default="")
@@ -1632,8 +1633,30 @@ def main(argv):
     if _sobra:
         extra = _sobra[0]
         if extra.startswith("-"):
-            return recusar_flag(VERBO_AJUDA, ATO_AJUDA, extra)
+            flags_recorte = sorted(
+                {
+                    opt
+                    for acao in p._actions
+                    for opt in acao.option_strings
+                    if opt.startswith("--") and opt not in ("--help", "--ajuda")
+                }
+            )
+            return recusar_flag(
+                VERBO_AJUDA,
+                ATO_AJUDA,
+                extra,
+                subcomando="telemetria",
+                flags_validas_override=flags_recorte,
+                escopo_override=f"{VERBO_AJUDA} {ATO_AJUDA} telemetria {ato}",
+            )
         return erro_gracioso(f"{VERBO} {ato}: argumento extra '{extra}'", ["ops ler --help"], 2, ato=ato)
+    if args.como_json and (args.resumo or args.csv):
+        return erro_gracioso(
+            f"{VERBO} {ato}: --json não combina com --resumo ou --csv",
+            [f"use apenas --json (ou nenhum deles, que já sai em JSON) em {VERBO} {ato}"],
+            2,
+            ato=ato,
+        )
 
     # Data LOCAL, e nao UTC: o nome do arquivo do dia e escrito pelo lib/oplog com a data
     # local do host (`oplog.emitir`, `caminho_do_dia`).

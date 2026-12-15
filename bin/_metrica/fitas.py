@@ -79,6 +79,7 @@ def main(ato, argv):
     p.add_argument("--ate")
     p.add_argument("--cadeira")
     p.add_argument("--sessao")
+    p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     try:
         inicio, fim = date.fromisoformat(a.desde or a.dia), date.fromisoformat(a.ate or a.dia)

@@ -59,6 +59,40 @@ operacoes:
       - telemetria
       - fichario
       - execucao
+    subcomandos_detalhe:
+      - nome: telemetria
+        resumo: lê logs publicados, cache, medição de host ou recortes da telemetria da porta
+        uso:
+          - "ops ler telemetria <alvo|cache|hardware|gpu|limites|rede|ram|vram|cpu> [--linhas <n>] [--json]"
+          - "ops ler telemetria <eventos|dia|tateio|verbos|casos|comportamento|turnos|abertura|tokens|fitas|documentos|investigar> [<dia>] [--desde <d>] [--ate <d>] [--resumo|--csv|--json]"
+        flags:
+          - flag: "--linhas <faixa>"
+            resumo: fatia linhas de log
+          - flag: "--desde <data>"
+            resumo: início da janela (AAAA-MM-DD)
+          - flag: "--ate <data>"
+            resumo: fim da janela (AAAA-MM-DD)
+          - flag: "--resumo"
+            resumo: resumo textual do recorte
+          - flag: "--csv"
+            resumo: saída CSV do recorte
+          - flag: "--cadeira <slug>"
+            resumo: filtra por cadeira
+          - flag: "--fonte <particao|bruto>"
+            resumo: fonte da telemetria
+          - flag: "--por <chaves>"
+            resumo: agrupa por dimensões
+          - flag: "--latencia"
+            resumo: latência por verbo
+          - flag: "--bytes"
+            resumo: bytes por verbo
+          - flag: "--origem <nome>"
+            resumo: filtra --bytes por origem
+          - flag: "--incidente <id>"
+            resumo: incidente aberto em investigar
+          - flag: "--json"
+            resumo: saída em JSON
+        exemplo: "ops ler telemetria tateio 2026-12-11 --json"
     exemplo: "ops ler telemetria verbos --resumo"
 
   - nome: listar
@@ -132,8 +166,8 @@ operacoes:
     escrita: true
     resumo: promove uma ou mais revisões da main ao ar (PF_PROMOCAO_PARALELO=2 em lote)
     uso:
-      - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
-      - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
+      - "ops promover arvore-da-release release:<stack>:<sha> [--etapa montar|trocar] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
+      - "ops promover <familia> [<sha>] [--etapa montar|trocar] [--manter] [--reconstruir] [--reversao] [--aceitar-suite-indisponivel] [--confirmar-lotes] [--json]"
       - "ops promover <alvo1> <alvo2> [...] [--json] [--manter] [--reconstruir] [--aceitar-suite-indisponivel] [--confirmar-lotes]"
     flags:
       - flag: "--etapa <montar|trocar>"
@@ -673,3 +707,10 @@ codigos:
     diagnostico: "A delegação {delegacao} não existe na projeção compilada."
     cura: "Liste as delegações compiladas e informe um slug existente."
     proximo: "ops listar fichario delegacao"
+  - codigo: regra-violada
+    classe_saida: engano
+    atos: [ensaiar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "Uma verificação de {alvo} encerrou fora da condição esperada."
+    cura: "Ajuste o código ou a migração apontados na saída e repita o comando."
+    proximo: "ops ensaiar --help"
