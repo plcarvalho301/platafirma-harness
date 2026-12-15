@@ -31,6 +31,7 @@ _ATOS_ESCRITOR = frozenset(
         "transitar",
         "nomes",
         "gerar",
+        "publicar",
     }
 )
 _ATOS_SEM_ENTRADA = frozenset({"retirar", "renomear", "apagar", "transitar", "gerar"})
@@ -563,6 +564,8 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
         return _preparar_argv_gravar(resto), _ler_stdin_limitado_bruto(forcar=False)
     if ato == "nomes":
         return _preparar_entrada_nomes(resto)
+    if ato == "publicar":
+        return ["publicar", *resto], _ler_stdin_limitado_bruto(forcar=False)
     pos, flags, caminho_yaml = _separar_flags_e_pos(resto, capturar_yaml=True)
     if caminho_yaml is not None and caminho_yaml != "-":
         stdin_bytes = _ler_arquivo_limitado(caminho_yaml)
@@ -580,6 +583,12 @@ def _preparar_entrada_escritor(ato: str, resto: list[str]) -> tuple[list[str], b
 
 def _texto_resultado(res: ResultadoEscrita) -> str:
     """Primeira linha do resultado e, na morada git que mudou, o caminho até a main."""
+    if res.forma == "publicar" and isinstance(res.detalhe, dict) and res.detalhe.get("url"):
+        det = res.detalhe
+        return (
+            f"{det['url']}\n"
+            f"id: {det.get('id', '')} · versão: {det.get('versao', 1)} · tipo: {det.get('tipo', 'figura')}\n"
+        )
     linha = res.primeira_linha() + "\n"
     publicar = (
         res.morada == "git"

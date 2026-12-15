@@ -196,6 +196,38 @@ operacoes:
         resumo: devolve o resultado da geração em JSON
     exemplo: "casa gerar"
 
+  - nome: publicar
+    ato_catalogo: escrever
+    escrita: true
+    resumo: publica figura ou diagrama na Casa e devolve o endereço permanente na Taipa
+    uso:
+      - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--ficha <chave>] [--data <AAAA-MM-DD>] [--autoria <texto>] [--versao-gramatica <v>] [--pedido <uuid7>] [--json]"
+      - "casa publicar --id <id> --titulo <texto> [--pergunta <texto>] [--frase-leitura <texto>] [--data <AAAA-MM-DD>] [--pedido <uuid7>] [--json]"
+    flags:
+      - flag: "--tipo <figura|diagrama>"
+        resumo: tipo do desenho novo (figura datada ou diagrama vivo)
+      - flag: "--titulo <texto>"
+        resumo: título curto afirmando o que o desenho mostra
+      - flag: "--pergunta <texto>"
+        resumo: pergunta que o desenho responde
+      - flag: "--frase-leitura <texto>"
+        resumo: frase de leitura com o juízo do desenho
+      - flag: "--ficha <chave>"
+        resumo: chave opcional da ficha vinculada em casa.ficha
+      - flag: "--id <id>"
+        resumo: identificador de desenho existente para gravar nova versão de retoque
+      - flag: "--data <AAAA-MM-DD>"
+        resumo: data do desenho no formato ISO AAAA-MM-DD
+      - flag: "--autoria <texto>"
+        resumo: autoria registrada na versão (padrão sujeito autenticado)
+      - flag: "--versao-gramatica <v>"
+        resumo: versão da gramática do design system (padrão v1)
+      - flag: "--pedido <uuid7>"
+        resumo: chave de idempotência da gravação
+      - flag: "--json"
+        resumo: devolve o recibo estruturado em JSON
+    exemplo: "casa publicar --tipo figura --titulo 'Fluxo da porta' < figura.html"
+
   - nome: verificar
     ato_catalogo: verificar
     escrita: false
@@ -223,7 +255,7 @@ variantes_flag:
 codigos:
   - codigo: ja-gravada
     classe_saida: fez
-    atos: [criar, trocar, recompor, renomear, apagar, nomes]
+    atos: [criar, trocar, recompor, renomear, apagar, nomes, publicar]
     regra: "servico:olaria:olaria#a-fornada"
     diagnostico: "A fornada {pedido} já havia sido aplicada com o mesmo conteúdo."
     cura: "Aproveite o recibo já gravado da fornada."

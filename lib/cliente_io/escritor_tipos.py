@@ -25,6 +25,7 @@ FORMAS_ESCRITA = frozenset(
         "transitar",
         "nomes",
         "gerar",
+        "publicar",
     }
 )
 FORMAS_ENSAIAR = frozenset({"criar", "trocar", "recompor"})

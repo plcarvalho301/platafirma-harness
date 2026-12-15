@@ -3,8 +3,8 @@
 # capacidade: ontologia
 # dono: conhecimento
 # classe: B
-# use para: repassar ao escritor único criar, trocar, ensaiar, gravar, retirar, recompor, renomear, apagar, transitar, nomes e gerar; encaminhar verificar ao verificador comum
-# atos: criar (escrita, casa), trocar (escrita, casa), gravar (escrita, casa), retirar (escrita, casa), recompor (escrita, casa), ensaiar (leitura, casa), renomear (escrita, casa), transitar (escrita, casa), apagar (escrita, casa), nomes (escrita, casa), gerar (leitura, casa), verificar (leitura, casa)
+# use para: repassar ao escritor único criar, trocar, ensaiar, gravar, retirar, recompor, renomear, apagar, transitar, nomes, gerar e publicar; encaminhar verificar ao verificador comum
+# atos: criar (escrita, casa), trocar (escrita, casa), gravar (escrita, casa), retirar (escrita, casa), recompor (escrita, casa), ensaiar (leitura, casa), renomear (escrita, casa), transitar (escrita, casa), apagar (escrita, casa), nomes (escrita, casa), gerar (leitura, casa), publicar (escrita, figura), verificar (leitura, casa)
 # forma: texto
 # escreve: nada; repassa argumentos, entrada padrão e contexto da sessão ao escritor único sem validar, normalizar nem reescrever
 # consome: escritor único (soquete AF_UNIX)
