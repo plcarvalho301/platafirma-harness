@@ -1,40 +1,14 @@
-nome: seg
+verbo: seg
 versao: "1.0.0"
+resumo: Interface de linha de comando para operar perímetro de segurança, segredos, concessões, isolação, varreduras e verificação de controles.
 atendente: servico:harness:seguranca
 capacidades:
   - capacidade:controles
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/seg.yaml
-resumo: Interface de linha de comando para operar perímetro de segurança, segredos, concessões, isolação, varreduras e verificação de controles.
-forma:
-  - "seg <ato> [<args>] [--json]"
-exemplo: "seg verificar perimetro --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato de verificação, concessão, segredo, isolação ou varredura de segurança.
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão na capacidade de controles de segurança."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em ler, listar, decidir e verificar; altera concessões, segredos ou desligamento nos atos de escrita."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - forma-invalida
-  - acesso-negado
-  - dependencia-indisponivel
-atos:
-  - apagar
-  - escrever
-  - ler
-  - verificar
+exemplos:
+  - "seg verificar perimetro --json"
 operacoes:
   - nome: verificar
     ato_catalogo: verificar
@@ -67,5 +41,6 @@ codigos:
     classe_saida: bloqueio
     saida: 4
     dispara: parada:negacao-expressa
+    regra: "verbo:seg"
     diagnostico: "A política de acesso negou a ação de segurança à conta chamadora."
     cura: "A concessão exigida não pertence à conta atual; devolva a decisão ao dono."

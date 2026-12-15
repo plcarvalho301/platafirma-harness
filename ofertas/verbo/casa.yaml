@@ -1,5 +1,6 @@
-nome: casa
+verbo: casa
 versao: "1.0.0"
+resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
 atendente: olaria:olaria
 capacidades:
   - capacidade:arquitetura
@@ -9,53 +10,11 @@ capacidades:
   - capacidade:processos
   - capacidade:tesauros
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/casa.yaml
 esquema_saida_padrao: platafirma-harness@registro/esquemas/retorno-escrever.schema.json
-resumo: Interface de linha de comando para criar, ensaiar, alterar, recompor, transitar, apagar e verificar classes, fichas e documentos da casa na Olaria.
-forma:
-  - "casa criar <classe> <arquivo.yaml|->"
-  - "casa trocar <classe> <chave> <versao_uuid7> <arquivo.yaml|->"
-  - "casa gravar [<classe>] <chave> [<sha_git>|--versao <sha_git>] [--documento golden|referencia|html] [--formato inteiro|trecho|patch]"
-  - "casa ensaiar [<criar|trocar|recompor>] [<classe> <chave> [<versao_uuid7>]] <arquivo.yaml|->"
-  - "casa publicar --tipo <figura|diagrama> --titulo <texto> [--ficha <chave>] [--pedido <uuid7>] [--json]"
-  - "casa verificar <alvo> [--regua <regua>]"
-exemplo: "casa ensaiar criar declaracao -"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato de escrita, ensaio, transição, remoção ou verificação na Olaria.
-      pode_faltar: false
-    - nome: entrada_yaml
-      tipo: string
-      significado: Envelope YAML pela entrada padrão ou arquivo, nos atos de mutação.
-      pode_faltar: true
-  credencial: "Sessão ativa com concessão sobre a capacidade dona da classe alvo."
-  antes:
-    - "Ler a versão atual da ficha antes de chamar trocar."
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-    - nome: versao
-      tipo: string
-      formato: uuid7
-      significado: Identificador da fornada gravada pela Olaria.
-      pode_faltar: true
-  muda: "Sem efeito em ensaiar e verificar; grava nova fornada na Olaria e publica artefatos nos atos de escrita e apagamento."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - versao-divergente
-  - forma-invalida
-  - ficha-abaixo-do-minimo
-  - acesso-negado
-atos:
-  - apagar
-  - escrever
-  - verificar
+exemplos:
+  - "casa ensaiar criar declaracao -"
 operacoes:
   - nome: ensaiar
     ato_catalogo: verificar
@@ -230,15 +189,18 @@ codigos:
   - codigo: versao-invalida
     classe_saida: erro
     saida: 2
+    regra: "verbo:casa"
     diagnostico: "A versão enviada não tem o formato esperado (UUIDv7 em ficha; hash git em documento)."
     cura: "Use o UUIDv7 de ficha em casa trocar/ensaiar e o hash git da primeira linha de busca ler em casa gravar."
   - codigo: ficha-abaixo-do-minimo
     classe_saida: erro
     saida: 2
+    regra: "verbo:casa"
     diagnostico: "A alteração deixa uma ficha abaixo da cardinalidade mínima declarada na shape."
     cura: "Mantenha o mínimo exigido ou ajuste a restrição da classe antes."
   - codigo: versao-divergente
     classe_saida: erro
     saida: 2
+    regra: "verbo:casa"
     diagnostico: "A versão enviada diverge da versão gravada na Olaria."
     cura: "Releia a ficha com busca ler para obter a versão atual."

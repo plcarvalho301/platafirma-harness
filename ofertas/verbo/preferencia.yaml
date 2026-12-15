@@ -1,39 +1,14 @@
-nome: preferencia
+verbo: preferencia
 versao: "1.0.0"
+resumo: Interface de linha de comando para ler e gravar preferências de exibição e canal do usuário.
 atendente: servico:harness:canal
 capacidades:
   - capacidade:canais
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/preferencia.yaml
-resumo: Interface de linha de comando para ler e gravar preferências de exibição e canal do usuário.
-forma:
-  - "preferencia ler [<chave>] [--json]"
-  - "preferencia escrever <chave> <valor> [--json]"
-exemplo: "preferencia ler --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato de leitura ou gravação de preferência.
-      pode_faltar: false
-  credencial: "Sessão ativa do sujeito dono da preferência."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em ler; persiste o valor da preferência do sujeito em escrever."
-  repeticao: repete-sem-efeito-novo
-recusas:
-  - forma-invalida
-  - chave-inexistente
-  - acesso-negado
-atos:
-  - escrever
-  - ler
+exemplos:
+  - "preferencia ler --json"
 operacoes:
   - nome: ler
     ato_catalogo: ler
@@ -93,6 +68,7 @@ codigos:
   - codigo: chave-inexistente
     classe_saida: engano
     saida: 1
+    regra: "verbo:preferencia"
     diagnostico: "A chave de preferência informada não existe."
     cura: "Liste as preferências com preferencia ler."
     proximo: "preferencia ler --json"

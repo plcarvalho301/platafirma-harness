@@ -1,58 +1,16 @@
-nome: busca
+verbo: busca
 versao: "1.0.0"
+resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
 atendente: servico:harness:busca
 capacidades:
   - capacidade:busca
   - capacidade:tesauros
 forma_de_entrega: servico-na-porta
+criticidade: C
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/busca.yaml
 esquema_saida_padrao: platafirma-harness@lib/busca/retorno.schema.json
-resumo: Interface de linha de comando que concentra toda leitura da casa (fichário, catálogo, referências e cards abertos) e da biblioteca.
-forma:
-  - "busca buscar biblioteca --necessidade \"<frase>\" [--k <n>] [--json]"
-  - "busca consultar (<termo> | --classe <classe> [<filtros>]) [--json]"
-  - "busca listar <classe> [<filtros>] [--json]"
-  - "busca ler <chave> [--linhas <faixa>] [--json]"
-  - "busca ler-analise <chave> [--json]"
-exemplo: "busca ler verbo:busca --linhas 1-40"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato de leitura escolhido conforme o que quem chama já sabe.
-      valores:
-        - buscar
-        - consultar
-        - listar
-        - ler
-        - ler-analise
-        - pesquisar
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão (ler, <classe>) ou (ler, busca)."
-  antes:
-    - "Usar chave lógica em busca ler, nunca caminho solto de arquivo."
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-    - nome: digest
-      tipo: string
-      significado: Selo SHA-256 do universo de busca da consulta.
-      pode_faltar: true
-  muda: "nada"
-  repeticao: so-le
-recusas:
-  - termo-nao-casou
-  - caminho-solto-recusado
-  - card-terminal
-  - classe-desconhecida
-  - digest-ilegivel
-  - dependencia-indisponivel
-atos:
-  - ler
+exemplos:
+  - "busca ler verbo:busca --linhas 1-40"
 operacoes:
   - nome: buscar
     ato_catalogo: ler
@@ -173,6 +131,7 @@ codigos:
     saida: 0
     atos:
       - consultar
+    regra: "verbo:busca"
     diagnostico: "O termo não casou com nenhuma ficha do cadastro."
     cura: "Consulte os candidatos próximos ou procure nas referências da casa ou na biblioteca."
   - codigo: caminho-solto-recusado
@@ -180,6 +139,7 @@ codigos:
     saida: 2
     atos:
       - ler
+    regra: "verbo:busca"
     diagnostico: "Caminho solto de arquivo não é aceito em busca ler."
     cura: "Use a chave lógica do objeto em vez do caminho de arquivo."
     proximo: "busca ler --help"
@@ -188,11 +148,13 @@ codigos:
     saida: 2
     atos:
       - ler
+    regra: "verbo:busca"
     diagnostico: "O card está em estado terminal e fica fora da leitura comum."
     cura: "Leia o histórico do card pelo ato analítico busca ler-analise."
   - codigo: digest-ilegivel
     classe_saida: indeterminavel
     saida: 5
+    regra: "verbo:busca"
     diagnostico: "O digest do universo de busca está ausente ou ilegível."
     cura: "Repita a leitura após conferir a publicação do universo de busca."
     proximo: "ops verificar instancia stack:busca --regua declarado"

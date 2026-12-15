@@ -1,53 +1,16 @@
-nome: acervo
+verbo: acervo
 versao: "1.0.0"
+resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
 atendente: rag:rag-extractor-pg
 capacidades:
   - capacidade:acervo
   - capacidade:dados
   - capacidade:distribuicoes
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/acervo.yaml
-resumo: Interface de linha de comando do acervo (obras, impressões, conceitos do tesauro, bancos e análises).
-forma:
-  - "acervo <ato> [<substrato>] [<args>] [--json]"
-exemplo: "acervo listar banco --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato ou operação própria declarada para o acervo.
-      pode_faltar: false
-    - nome: argumentos
-      tipo: array
-      significado: Alvo e opções declaradas para o ato escolhido.
-      pode_faltar: true
-  credencial: "Sessão ativa da cadeira com concessão para (ato, classe) sobre o substrato alvo."
-  antes:
-    - "Usar apenas atos e flags declarados na oferta."
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-    - nome: resultado
-      tipo: object
-      significado: Saída textual ou JSON da leitura, consulta ou operação executada no acervo.
-      pode_faltar: false
-  muda: "Sem efeito em leitura e consulta; altera biblioteca, tesauro ou artefato analítico nos atos de escrita e apagamento."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - ato-desconhecido
-  - forma-invalida
-  - chave-inexistente
-  - acesso-negado
-atos:
-  - apagar
-  - despachar
-  - escrever
-  - ler
-  - verificar
+exemplos:
+  - "acervo listar banco --json"
 operacoes:
   - nome: ler
     ato_catalogo: ler
@@ -170,18 +133,21 @@ codigos:
   - codigo: sql-invalido
     classe_saida: engano
     saida: 1
+    regra: "verbo:acervo"
     diagnostico: "A consulta SQL falhou no banco consultado por tabela, coluna ou expressão inválida."
     cura: "Confira o esquema do banco antes de repetir a consulta."
     proximo: "acervo ler banco <banco>"
   - codigo: ato-desconhecido
     classe_saida: erro
     saida: 2
+    regra: "verbo:acervo"
     diagnostico: "O ato informado não está declarado em acervo."
     cura: "Use um ato listado em acervo --help."
     proximo: "acervo --help"
   - codigo: chave-inexistente
     classe_saida: engano
     saida: 1
+    regra: "verbo:acervo"
     diagnostico: "O objeto pedido não existe no acervo."
     cura: "Consulte os identificadores existentes antes de repetir."
     proximo: "acervo listar --help"

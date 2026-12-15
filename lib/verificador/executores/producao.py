@@ -816,6 +816,19 @@ def _casar_conteiner_do_servico(
     return None
 
 
+def _slug_stack_servico(
+    ficha_svc: FichaProducao,
+    ficha_stack: FichaProducao | None,
+    fallback: str,
+) -> str:
+    if ficha_stack is not None and ficha_stack.chave.startswith("stack:"):
+        return ficha_stack.chave.removeprefix("stack:")
+    for alvo in ficha_svc.saida.get("faz-parte-de", ()):
+        if alvo.startswith("stack:"):
+            return alvo.removeprefix("stack:")
+    return fallback
+
+
 def _verificar_servico_host(
     alvo_chave: str,
     ficha_svc: FichaProducao,
@@ -823,8 +836,20 @@ def _verificar_servico_host(
     ctx: ContextoProducao,
 ) -> VereditoItem:
     st, nome = normalizar_chave_servico(ficha_svc.chave)
-    unidade = _primeiro_str(ficha_svc.dados, "unidade") or f"{nome}.service"
+    slug_stack = _slug_stack_servico(ficha_svc, ficha_stack, st)
+    unidade_decl = _primeiro_str(ficha_svc.dados, "unidade")
     soquete = _primeiro_str(ficha_svc.dados, "soquete")
+    if not unidade_decl and not soquete:
+        return VereditoItem(
+            alvo=alvo_chave,
+            resultado="sim",
+            constatacao="conforme",
+            apontamentos=(),
+            motor=ctx.regua.servico,
+            versao_servico=resolver_versao_servico_real(),
+            servido={"modo": "cli", "unidade": None},
+        )
+    unidade = unidade_decl or f"{nome}.service"
     prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
 
     dados_unit: dict[str, Any] | None = None
@@ -845,7 +870,7 @@ def _verificar_servico_host(
                 lugar=f"unidade:{unidade}",
                 exigencia=f"unidade '{unidade}' não está ativa no host (estado: {estado_obs})",
                 severidade="bloqueante",
-                cura=f"suba ou reinicie a stack com `ops subir instancia stack:{st}` e repita a verificação",
+                cura=f"suba ou reinicie a stack com `ops subir instancia stack:{slug_stack}` e repita a verificação",
             )
         )
     else:

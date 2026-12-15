@@ -1,45 +1,14 @@
-nome: dev
+verbo: dev
 versao: "1.0.0"
+resumo: Interface de linha de comando para operar bancadas de código, leitura, edição, commit, sincronização, base, mesclagem e saneamento até a borda do forge.
 atendente: servico:harness:dev
 capacidades:
   - capacidade:dev
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/dev.yaml
-resumo: Interface de linha de comando para operar bancadas de código, leitura, edição, commit, sincronização, base, mesclagem e saneamento até a borda do forge.
-forma:
-  - "dev <ato> bancada <repositorio> [<item>] [<args>] [--json]"
-exemplo: "dev estado bancada platafirma-harness turno:20261209-esquema-verbo-e-ofertas"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato sobre bancada, repositório ou revisão.
-      pode_faltar: false
-    - nome: repositorio
-      tipo: string
-      significado: Slug do repositório da casa.
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão na capacidade dev."
-  antes:
-    - "Abrir a bancada do card ou turno antes de gravar ou commitar."
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em ler, listar, estado, diff e historico; altera worktree, commits ou ramos no forge nos atos de escrita."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - main-andou
-  - forma-invalida
-  - bancada-inexistente
-  - acesso-negado
-atos:
-  - apagar
-  - escrever
-  - ler
+exemplos:
+  - "dev estado bancada platafirma-harness turno:20261209-esquema-verbo-e-ofertas"
 operacoes:
   - nome: abrir
     ato_catalogo: escrever
@@ -128,10 +97,12 @@ codigos:
     atos:
       - base
       - mesclar
+    regra: "verbo:dev"
     diagnostico: "A ponta da main no forge avançou desde a sincronização."
     cura: "Sincronize a bancada novamente sobre a main atual."
   - codigo: bancada-inexistente
     classe_saida: engano
     saida: 1
+    regra: "verbo:dev"
     diagnostico: "Não há bancada aberta para o repositório e item informados."
     cura: "Abra a bancada com dev abrir bancada antes de repetir."

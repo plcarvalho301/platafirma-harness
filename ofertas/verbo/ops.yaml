@@ -1,44 +1,14 @@
-nome: ops
+verbo: ops
 versao: "1.0.0"
+resumo: Interface de linha de comando para operar releases, esteira, stacks, agendamentos, delegações, telemetria e verificação do servido contra o declarado.
 atendente: servico:harness:ops
 capacidades:
   - capacidade:operacao
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/ops.yaml
-resumo: Interface de linha de comando para operar releases, esteira, stacks, agendamentos, delegações, telemetria e verificação do servido contra o declarado.
-forma:
-  - "ops <ato> <substrato> [<args>] [--json]"
-exemplo: "ops verificar instancia stack:taipa --regua declarado"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato operacional sobre release, stack, pipeline, delegação ou telemetria.
-      pode_faltar: false
-    - nome: substrato
-      tipo: string
-      significado: Substrato alvo (arvore-da-release, instancia, pipeline, delegacao, telemetria).
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão na capacidade de operação."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em ler, listar e verificar; promove releases, opera stacks ou despacha pipelines nos atos de escrita e despacho."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - arquivo-inexistente
-  - forma-invalida
-  - acesso-negado
-atos:
-  - despachar
-  - escrever
-  - ler
-  - verificar
+exemplos:
+  - "ops verificar instancia stack:taipa --regua declarado"
 operacoes:
   - nome: despachar
     ato_catalogo: despachar
@@ -99,6 +69,7 @@ codigos:
     saida: 1
     atos:
       - ler
+    regra: "verbo:ops"
     diagnostico: "O arquivo informado não existe na árvore da release servida."
     cura: "Liste os arquivos disponíveis na árvore da release."
     proximo: "ops listar arvore-da-release --help"

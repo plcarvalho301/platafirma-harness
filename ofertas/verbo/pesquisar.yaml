@@ -1,43 +1,18 @@
-nome: pesquisar
+verbo: pesquisar
 versao: "1.0.0"
+resumo: Interface de linha de comando especialista para pesquisa controlada na web aberta com procedência e isolamento na conta pf-coleta.
 atendente: servico:coleta:pesquisa
 capacidades:
   - capacidade:busca
 forma_de_entrega: servico-na-porta
+criticidade: C
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/pesquisar.yaml
-resumo: Interface de linha de comando especialista para pesquisa controlada na web aberta com procedência e isolamento na conta pf-coleta.
-forma:
-  - "pesquisar <ato> [<args>] [--json]"
-exemplo: "pesquisar buscar \"RFC 9457\" --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato de busca, coleta de página, resolução de identificador ou conferência externa.
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão para pesquisa externa (fora de lotes e dutos)."
-  antes:
-    - "Não incluir o verbo pesquisar em lotes ou dutos."
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Grava artefatos coletados com procedência no trabalho isolado de coleta."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - ato-reservado-ao-dono
-  - dependencia-indisponivel
-  - forma-invalida
-atos:
-  - escrever
-  - ler
+exemplos:
+  - "pesquisar buscar \"RFC 9457\" --json"
 operacoes:
   - nome: buscar
     ato_catalogo: ler
-    modo: leitura
+    modo: "leitura|escrita"
     resumo: Executa busca na web aberta via serviço isolado de pesquisa com procedência.
     forma:
       - "pesquisar buscar \"<consulta>\" [--trabalho <slug>] [--json]"
@@ -65,5 +40,6 @@ codigos:
   - codigo: ato-reservado-ao-dono
     classe_saida: erro
     saida: 2
+    regra: "verbo:pesquisar"
     diagnostico: "O subato puxar-lote é exclusivo do dono no terminal via pf osint."
     cura: "Posicione o lote assinado na saída com pesquisar publicar-lote."

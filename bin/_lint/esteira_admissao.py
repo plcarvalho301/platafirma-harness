@@ -24,6 +24,7 @@ from .esteira import (
     PredicadoEsteira,
     RetornoPredicado,
 )
+from .esteira_ofertas import oferta_fora_do_esquema
 from .testes import ler_linha, listas_de_portao
 
 _PASTAS_FORA = frozenset(
@@ -553,4 +554,5 @@ PREDICADOS_ADMISSAO: dict[str, PredicadoEsteira] = {
     "TESTE_VINCULO_INVALIDO": teste_vinculo_invalido,
     "FICHA_SEM_ARQUIVO_COLETADO": ficha_sem_arquivo_coletado,
     "TESTE_SILENCIADO_CALADO": teste_silenciado_calado,
+    "OFERTA_FORA_DO_ESQUEMA": oferta_fora_do_esquema,
 }

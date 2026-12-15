@@ -1,54 +1,14 @@
-nome: expediente
+verbo: expediente
 versao: "1.1.0"
+resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar).
 atendente: servico:harness:comportamento
 capacidades:
   - capacidade:comportamento
 forma_de_entrega: servico-na-porta
+criticidade: A
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/expediente.yaml
-resumo: Interface de linha de comando que conduz o ciclo da sessão da cadeira (abrir, ler e descansar) e opera a lousa (ler, anotar e riscar).
-forma:
-  - "expediente abrir --cadeira <slug> [--chapeu <slug>] --pergunta \"<texto>\""
-  - "expediente ler --sessao-id <uuid> [<chave>]"
-  - "expediente ler lousa --cadeira <slug> [--json]"
-  - "expediente anotar <chave> [--ponteiro <p>] [--nota <t>] --sessao-id <uuid>"
-  - "expediente riscar <chave> --sessao-id <uuid>"
-  - "expediente descansar --sessao-id <uuid>"
-exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato do ciclo da sessão (abrir, chegar, ler ou descansar) ou de escrita na lousa (anotar ou riscar).
-      valores:
-        - abrir
-        - chegar
-        - ler
-        - anotar
-        - riscar
-        - descansar
-      pode_faltar: false
-  credencial: "Credencial do sujeito autenticado na borda da porta."
-  antes: []
-contrapartida:
-  volta:
-    - nome: sessao_id
-      tipo: string
-      formato: uuid
-      significado: Identificador da sessão da cadeira acompanhado do roteiro e da pauta.
-      pode_faltar: false
-  muda: "Abre ou encerra a sessão de trabalho da cadeira no registro de sessões; anotar e riscar gravam ou removem item na lousa; ler não altera estado."
-  repeticao: repete-sem-efeito-novo
-recusas:
-  - sessao-ja-aberta
-  - sem-sessao
-  - cadeira-desconhecida
-  - cadeira-ausente
-  - item-inexistente
-  - campo-proibido-na-lousa
-atos:
-  - escrever
-  - apagar
+exemplos:
+  - "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
 operacoes:
   - nome: abrir
     ato_catalogo: escrever
@@ -224,12 +184,14 @@ codigos:
     saida: 2
     atos:
       - abrir
+    regra: "verbo:expediente"
     diagnostico: "A sessão já está ativa; reabertura bloqueada."
     cura: "Use expediente ler para remontar o contexto da sessão ativa."
     proximo: "expediente ler --help"
   - codigo: sem-sessao
     classe_saida: erro
     saida: 2
+    regra: "verbo:expediente"
     diagnostico: "Sessão ausente ou expirada."
     cura: "Abra uma sessão nova com expediente abrir."
     proximo: "expediente abrir --help"
@@ -240,6 +202,7 @@ codigos:
       - ler
       - anotar
       - riscar
+    regra: "verbo:expediente"
     diagnostico: "O item pedido não está na lousa da cadeira."
     cura: "Confira a chave na pauta de expediente ler antes de repetir."
     proximo: "expediente ler"
@@ -248,6 +211,7 @@ codigos:
     saida: 2
     atos:
       - ler
+    regra: "verbo:expediente"
     diagnostico: "A leitura da lousa não recebeu --cadeira nem sessão aberta."
     cura: "Informe --cadeira <slug> ou abra uma sessão com expediente abrir."
     proximo: "expediente ler --help"
@@ -256,6 +220,7 @@ codigos:
     saida: 2
     atos:
       - anotar
+    regra: "verbo:expediente"
     diagnostico: "A chamada combina opções incompatíveis de edição do corpo (como --corpo e --substituir)."
     cura: "Use apenas uma forma de edição do corpo por chamada."
     proximo: "expediente anotar --help"
@@ -264,6 +229,7 @@ codigos:
     saida: 2
     atos:
       - anotar
+    regra: "verbo:expediente"
     diagnostico: "A lousa guarda apenas ponteiros e notas do dono; estado, critério de fecho, próxima jogada, ocasião, afirmação e sangria não entram nela."
     cura: "O estado do trabalho é do card no rastreador e a próxima jogada é da persona. Grave na lousa apenas ponteiros (--ponteiro) e notas do dono (--nota ou --corpo)."
     proximo: "expediente anotar --help"

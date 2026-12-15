@@ -1,40 +1,14 @@
-nome: motor
+verbo: motor
 versao: "1.0.0"
+resumo: Interface de linha de comando para operar instâncias, gerações, índices vetoriais e medições de qualidade do motor de busca.
 atendente: servico:harness:motor
 capacidades:
   - capacidade:motores
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/motor.yaml
-resumo: Interface de linha de comando para operar instâncias, gerações, índices vetoriais e medições de qualidade do motor de busca.
-forma:
-  - "motor listar [--json]"
-  - "motor <inst> buscar <particao> --necessidade \"<frase>\" [--k <n>] [--json]"
-exemplo: "motor listar --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato sobre instância, geração, índice ou bateria do motor.
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão na capacidade de motores."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em listar e buscar; altera gerações ou índices nos atos de escrita e verificação."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - forma-invalida
-  - dependencia-indisponivel
-  - acesso-negado
-atos:
-  - escrever
-  - ler
-  - verificar
+exemplos:
+  - "motor listar --json"
 operacoes:
   - nome: listar
     ato_catalogo: ler
@@ -88,6 +62,7 @@ codigos:
     classe_saida: quebra
     saida: 3
     dispara: parada:dependencia-externa
+    regra: "verbo:motor"
     diagnostico: "O serviço do motor de busca não respondeu."
     cura: "Confira a saúde da stack busca antes de repetir."
     proximo: "ops verificar instancia stack:busca --regua declarado"

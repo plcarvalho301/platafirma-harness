@@ -1,49 +1,14 @@
-nome: fila
+verbo: fila
 versao: "1.0.0"
+resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar baldes declarados e gravar eventos de mensagem.
 atendente: servico:harness:dados
 capacidades:
   - capacidade:mensageria
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/fila.yaml
-resumo: Interface de linha de comando para ler e enviar cartas entre cadeiras, operar baldes declarados e gravar eventos de mensagem.
-forma:
-  - "fila status [<persona>] [--todas] [--json]"
-  - "fila ler [<persona>] [--penduradas | --tudo | --enviadas] [--json]"
-  - "fila listar [balde|baldes] [<slug>] [--situacao abertas|saidas|todas] [--json]"
-  - "fila enviar <destinatario> --tipo <tipo> --assunto \"<texto>\" [--corpo \"<texto>\"|--stdin]"
-  - "fila enviar balde <slug> <texto> --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--dado <k=v>]..."
-  - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]..."
-  - "fila tratar <msgid> | fila tratar balde <slug> <chave> --como <desfecho> --ancora <texto>"
-exemplo: "fila ler engenharia --penduradas"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato sobre caixa de cartas, balde declarado ou evento de mensagem.
-      pode_faltar: false
-  credencial: "Sessão ativa da cadeira com concessão na capacidade de mensageria."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em status e listar; envia cartas, marca tratamento ou grava eventos em baldes declarados nos atos de escrita."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - forma-invalida
-  - ato-retirado
-  - classe-invalida
-  - campo-fora-do-schema
-  - destino-fora-do-perimetro
-  - conflito-de-estado
-  - acesso-negado
-atos:
-  - despachar
-  - escrever
-  - ler
+exemplos:
+  - "fila ler engenharia --penduradas"
 operacoes:
   - nome: listar
     ato_catalogo: ler
@@ -66,8 +31,8 @@ operacoes:
           tipo: array
           significado: Baldes declarados ou itens do balde.
           pode_faltar: false
-      muda: "Sem efeito de escrita."
-      repeticao: repete-sem-efeito-novo
+      muda: "nada"
+      repeticao: so-le
     recusas:
       - forma-invalida
       - ato-retirado
@@ -76,7 +41,7 @@ operacoes:
       - acesso-negado
   - nome: ler
     ato_catalogo: ler
-    modo: leitura
+    modo: "leitura|escrita"
     resumo: Lê cartas da caixa ou item de balde declarado.
     forma:
       - "fila ler [<persona>] [--penduradas] [--json]"
@@ -194,6 +159,7 @@ codigos:
   - codigo: ato-retirado
     classe_saida: erro
     saida: 2
+    regra: "verbo:fila"
     diagnostico: "A operação de lousa saiu do verbo fila."
     cura: "Use expediente ler, expediente anotar ou expediente riscar para operar a mesa de trabalho."
     proximo: ""
@@ -203,6 +169,7 @@ codigos:
     atos:
       - listar
       - trocar
+    regra: "verbo:fila"
     diagnostico: "A classe passada não é servida por fila."
     cura: "Use balde como classe alvo."
     proximo: "fila listar --help"
@@ -213,6 +180,7 @@ codigos:
       - enviar
       - trocar
       - tratar
+    regra: "verbo:fila"
     diagnostico: "Um campo ou valor informado diverge do schema do balde."
     cura: "Corrija ou remova o campo divergente conforme o schema do balde."
     proximo: "fila listar balde"
@@ -225,6 +193,7 @@ codigos:
       - enviar
       - trocar
       - tratar
+    regra: "verbo:fila"
     diagnostico: "O destino declarado no balde está fora do perímetro interno fichado."
     cura: "Aponte o balde para substrato interno fichado operado pelo serviço declarado."
     proximo: "fila listar balde"
@@ -234,6 +203,7 @@ codigos:
     atos:
       - enviar
       - tratar
+    regra: "verbo:fila"
     diagnostico: "A operação conflitou com o estado vigente do item ou do balde (item já encerrado, chave já existente ou balde aposentado)."
     cura: "Leia o item ou liste os baldes para conferir o estado vigente antes de repetir."
     proximo: "fila ler balde"

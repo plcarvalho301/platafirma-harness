@@ -1,40 +1,14 @@
-nome: sessao
+verbo: sessao
 versao: "1.0.0"
+resumo: Interface de linha de comando para cunhar, consultar, listar, encerrar e limpar sessões de trabalho.
 atendente: servico:harness:seguranca
 capacidades:
   - capacidade:acesso
 forma_de_entrega: servico-na-porta
+criticidade: A
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/sessao.yaml
-resumo: Interface de linha de comando para cunhar, consultar, listar, encerrar e limpar sessões de trabalho.
-forma:
-  - "sessao abrir <cadeira> [--json]"
-  - "sessao ver <sessao_id> [--json]"
-  - "sessao listar [--json]"
-exemplo: "sessao listar --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato sobre o ciclo de vida de sessões.
-      pode_faltar: false
-  credencial: "Credencial com concessão sobre sessao."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em ver e listar; cunha, encerra ou limpa registros de sessão nos atos de escrita."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - forma-invalida
-  - chave-inexistente
-  - acesso-negado
-atos:
-  - escrever
-  - ler
+exemplos:
+  - "sessao listar --json"
 operacoes:
   - nome: abrir
     ato_catalogo: escrever
@@ -93,6 +67,7 @@ codigos:
   - codigo: chave-inexistente
     classe_saida: engano
     saida: 1
+    regra: "verbo:sessao"
     diagnostico: "O UUID de sessão informado não existe."
     cura: "Liste as sessões ativas com sessao listar."
     proximo: "sessao listar --json"

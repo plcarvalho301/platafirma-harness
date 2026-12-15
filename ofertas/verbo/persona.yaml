@@ -1,38 +1,14 @@
-nome: persona
+verbo: persona
 versao: "1.0.0"
+resumo: Interface de linha de comando para consultar e compor persona, chapéu, postura e roteiro de uma cadeira.
 atendente: servico:harness:comportamento
 capacidades:
   - capacidade:comportamento
 forma_de_entrega: servico-na-porta
+criticidade: C
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/persona.yaml
-resumo: Interface de linha de comando para consultar e compor persona, chapéu, postura e roteiro de uma cadeira.
-forma:
-  - "persona <ato> [<args>] [--json]"
-exemplo: "persona ler engenharia --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato de leitura ou ajuste de persona e postura.
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão na capacidade de comportamento."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em leitura; atualiza composição ou postura nos atos de escrita."
-  repeticao: repete-sem-efeito-novo
-recusas:
-  - chave-inexistente
-  - forma-invalida
-  - acesso-negado
-atos:
-  - escrever
-  - ler
+exemplos:
+  - "persona ler engenharia --json"
 operacoes:
   - nome: ler
     ato_catalogo: ler
@@ -63,6 +39,7 @@ codigos:
   - codigo: chave-inexistente
     classe_saida: engano
     saida: 1
+    regra: "verbo:persona"
     diagnostico: "A cadeira ou chapéu informado não existe."
     cura: "Consulte as cadeiras e chapéus gravados no fichário."
     proximo: "busca listar cadeira"

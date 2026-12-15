@@ -1,39 +1,14 @@
-nome: canal
+verbo: canal
 versao: "1.0.0"
+resumo: Interface de linha de comando para operar atos declarados nas telas servidas pelo servidor de canais.
 atendente: servico:harness:canal
 capacidades:
   - capacidade:canais
 forma_de_entrega: servico-na-porta
+criticidade: B
 leitura_do_que_entra: recusa-o-desconhecido
-registro_atendente: platafirma-harness@registro/verbos/canal.yaml
-resumo: Interface de linha de comando para operar atos declarados nas telas servidas pelo servidor de canais.
-forma:
-  - "canal <ato> [<args>] [--json]"
-exemplo: "canal listar --json"
-obrigacao:
-  manda:
-    - nome: ato
-      tipo: string
-      significado: Ato declarado na tela servida do canal.
-      pode_faltar: false
-  credencial: "Sessão ativa com concessão na capacidade de canais."
-  antes: []
-contrapartida:
-  volta:
-    - nome: desfecho
-      tipo: object
-      significado: Envelope fechado com saída 0..5, classe de saída, escopo, código, dispara e fatos.
-      pode_faltar: false
-  muda: "Sem efeito em leitura; executa o ato declarado da tela em despacho e escrita."
-  repeticao: repete-com-a-mesma-chave
-recusas:
-  - ato-nao-declarado
-  - vista-desconhecida
-  - acesso-negado
-atos:
-  - despachar
-  - escrever
-  - ler
+exemplos:
+  - "canal listar --json"
 operacoes:
   - nome: despachar
     ato_catalogo: despachar
@@ -71,12 +46,14 @@ codigos:
   - codigo: vista-desconhecida
     classe_saida: engano
     saida: 1
+    regra: "verbo:canal"
     diagnostico: "A tela solicitada não possui atos declarados em vistas-canal.json."
     cura: "Liste as fichas da classe tela e confira o slug."
     proximo: "busca listar tela"
   - codigo: ato-nao-declarado
     classe_saida: erro
     saida: 2
+    regra: "verbo:canal"
     diagnostico: "O ato não está declarado na ficha da tela."
     cura: "Confira os atos declarados na ficha de tela antes de chamar."
     proximo: "busca listar tela"
