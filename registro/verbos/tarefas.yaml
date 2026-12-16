@@ -359,7 +359,7 @@ operacoes:
       - flag: "--englobado-em <id>"
         resumo: card que absorveu este item (exigido para englobada)
       - flag: "--cascata"
-        resumo: "sem efeito: ao entrar em estado terminal, a API cancela as filhas abertas sem pedir confirmação"
+        resumo: "confirma o fechamento que apaga os comentários do card e das filhas abertas que fecham junto; as filhas vão a cancelada sem confirmação"
       - flag: "--encadear"
         resumo: passa por cada estado do meio até o destino, um por transição, tudo ou nada
     exemplo: "tarefas mover 4485.t7 em-execucao"
