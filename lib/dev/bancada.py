@@ -1824,14 +1824,11 @@ class ServicoBancada:
     def _marcar_conflito_resolvido_se_em_rebase(
         self, wt: Path, caminho: str, *, removido: bool = False
     ) -> None:
-        """Durante rebase, marca no índice o caminho UU resolvido via dev gravar/retirar (DT #1570)."""
+        """Durante rebase, marca no índice qualquer caminho resolvido ou reeditado via dev gravar/retirar (DT #1570, 2026.2129.dt)."""
         if not self._em_rebase(wt):
             return
-        unmerged = self._git_cmd(wt, ["ls-files", "-u", "--", caminho]).stdout.strip()
-        if not unmerged:
-            return
         if removido:
-            self._git_cmd(wt, ["rm", "-f", "--", caminho])
+            self._git_cmd(wt, ["rm", "-f", "--ignore-unmatch", "--", caminho])
         else:
             self._git_cmd(wt, ["add", "--", caminho])
 
