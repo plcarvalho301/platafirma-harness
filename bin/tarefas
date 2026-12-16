@@ -1772,9 +1772,46 @@ ler() {
       | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
     return 0
   fi
+  local decisoes_json='[]'
+  if printf '%s' "$j" | jq -e '(.decisoes | type) == "array"' >/dev/null 2>&1; then
+    decisoes_json=$(printf '%s' "$j" | jq -c '.decisoes')
+  else
+    local id_dec resp_dec parsed_dec
+    id_dec=$(printf '%s' "$j" | jq -r '.chave // .id // empty')
+    [ -n "$id_dec" ] || id_dec="$id"
+    resp_dec=$(busca GET "/itens/$id_dec/decisoes" 2>/dev/null || true)
+    if [ -n "$resp_dec" ]; then
+      parsed_dec=$(printf '%s' "$resp_dec" | jq -c 'if (.decisoes | type) == "array" then .decisoes else [] end' 2>/dev/null || true)
+      [ -n "$parsed_dec" ] && decisoes_json="$parsed_dec"
+    fi
+  fi
   {
     [ -n "$troca_linha" ] && printf '%s\n' "$troca_linha"
-    printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
+    printf '%s' "$j" | jq -r --argjson term "$term" --argjson decisoes "$decisoes_json" "$JQ_ROT"'
+      def _trim: tostring | sub("^[[:space:]]+"; "") | sub("[[:space:]]+$"; "");
+      def _fmt_sec($rot; $txt):
+        if $txt == "" then "\($rot):"
+        elif ($txt | contains("\n")) then "\($rot):\n\($txt)"
+        else "\($rot): \($txt)"
+        end;
+      def _fmt_dec($dv):
+        ["Decisões do dono:"]
+        + [$dv[] | "  - #\(.id) (\(.data // "—") · sessão \(.sessao // "—")) \(.texto)"
+                   + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)
+                   + (if .corrige_decisao_id != null then " · corrige #\(.corrige_decisao_id)" else "" end)
+                   + (if .formaliza_decisao_id != null then " · formaliza #\(.formaliza_decisao_id)" else "" end)]
+        | join("\n");
+      def _fmt_signoff:
+        if ((.sign_offs // []) | length) > 0 then
+          (["sign-off:"]
+           + [.sign_offs[] | select(.decisao == null) | "  PENDENTE  \(.aprovador)"]
+           + [.sign_offs[] | select(.decisao != null)
+              | "  \(.decisao | ascii_upcase)  \(.aprovador)"
+                + (if .texto then " — \(.texto)" else "" end)])
+          | join("\n")
+        else null end;
+      ([($decisoes // [])[] | select(if .vigente != null then .vigente else ((.corrigida_por // []) | length == 0) end)]) as $dv
+      | (
       "# \(.titulo)",
       "\(rot) · \(if .classe == "incidente" then "incidente" else (.nivel_nome // "—") end) · "
       + (if .estado_derivado != null
@@ -1798,24 +1835,30 @@ ler() {
       + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
          then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)),
       "",
-      ([(.decisoes // [])[] | select(if .vigente != null then .vigente else ((.corrigida_por // []) | length == 0) end)] as $dv
-       | if ($dv | length) > 0 then
-           (["Decisões do dono:"]
-            + [$dv[] | "  - #\(.id) (\(.data // "—") · sessão \(.sessao // "—")) \(.texto)"
-                       + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)]
-            + [""])
-           | join("\n")
-         else empty end),
-      (if ((.sign_offs // []) | length) > 0 then
-         (["sign-off:"]
-          + [.sign_offs[] | select(.decisao == null) | "  PENDENTE  \(.aprovador)"]
-          + [.sign_offs[] | select(.decisao != null)
-             | "  \(.decisao | ascii_upcase)  \(.aprovador)"
-               + (if .texto then " — \(.texto)" else "" end)]
-          + [""])
-         | join("\n")
-       else empty end),
-      (.descricao // "")' | para_texto
+      (if .regime_corpo == "secoes" then
+         ([(.secoes // [])[] | select(.chave == "pedido")][0] // null) as $ped
+         | (if $ped != null then (($ped.texto // "") | _trim) else "" end) as $ped_txt
+         | ((if $ped != null then (($ped.rotulo // "Pedido") | _trim) else "Pedido" end) | if . == "" then "Pedido" else . end) as $ped_rot
+         | (if $ped_txt == "" then "Pedido: (não registrado)" else _fmt_sec($ped_rot; $ped_txt) end) as $bloco_ped
+         | (if ($dv | length) > 0 then _fmt_dec($dv) else "Decisões do dono: nenhuma" end) as $bloco_dec
+         | _fmt_signoff as $bloco_so
+         | ([(.secoes // [])[]
+             | select(.chave != "pedido")
+             | ((.rotulo // .chave // "") | _trim) as $r
+             | ((.texto // "") | _trim) as $t
+             | select($r != "")
+             | _fmt_sec($r; $t)]
+            | join("\n\n")) as $bloco_fluxo
+         | ([$bloco_ped, $bloco_dec, $bloco_so, (if $bloco_fluxo != "" then $bloco_fluxo else null end)]
+            | map(select(. != null and . != ""))
+            | join("\n\n"))
+       else
+         ([ (if ($dv | length) > 0 then _fmt_dec($dv) else null end),
+            _fmt_signoff,
+            (if (.descricao // "") != "" then .descricao else null end) ]
+          | map(select(. != null and . != ""))
+          | join("\n\n"))
+       end))' | para_texto
     # Story #4317 (feature 4314): a feature mostra a linha das contagens do inventário, sem os
     # itens, e a story mostra as regras que cumpre, inteiras, e os produtos documentais que muda.
     _inventario_na_leitura "$j"
