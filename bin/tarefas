@@ -2027,19 +2027,27 @@ assinar() {
 
 # Carrega a projeção normalizada de fluxos ({fluxos_padrao_por_nivel, fluxos: {id: def}}) via
 # GET /fluxos na API do rastreador, com reserva na cópia publicada rastreador.json (current e anterior).
+# Quando o 3º argumento (saida_arq) é informado, grava o JSON normalizado direto nesse arquivo.
 _carregar_projecao_fluxos_json() {
-  local onde="${1:-tarefas}" recebido="${2:-fluxos}"
+  local onde="${1:-tarefas}" recebido="${2:-fluxos}" saida_arq="${3:-}"
   local py; py="$(_pf_ajuda_python)" || {
     local msg_py="projeção de fluxos indisponível: interpretador Python do harness ausente"
     printf '%s\n' "$msg_py" >&2
     _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$recebido" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
     return 3
   }
-  local api_json=""
-  api_json=$(_exec_curl_cru GET "$(_apipath /fluxos)" 0 2>/dev/null) || api_json=""
-  local out err_arq err_txt rc=0
+  local api_arq err_arq out_arq tmp_out=0 err_txt rc=0
+  api_arq=$(mktemp)
   err_arq=$(mktemp)
-  out=$(PF_FLUXOS_API_JSON="$api_json" "$py" - 2>"$err_arq" <<'PY'
+  if [ -n "$saida_arq" ]; then
+    out_arq="$saida_arq"
+  else
+    out_arq=$(mktemp)
+    tmp_out=1
+  fi
+  # Evita PF_FLUXOS_API_JSON no ambiente (limite MAX_ARG_STRLEN de 128 KB no Linux).
+  _exec_curl_cru GET "$(_apipath /fluxos)" 0 >"$api_arq" 2>/dev/null || : >"$api_arq"
+  PF_FLUXOS_API_ARQ="$api_arq" "$py" - >"$out_arq" 2>"$err_arq" <<'PY' || rc=$?
 import json, os, sys
 from pathlib import Path
 
@@ -2075,7 +2083,15 @@ def normalizar(dados):
         "revisao": dados.get("revisao") or (dados.get("procedencia") or {}).get("revisao"),
     }
 
-api_raw = os.environ.get("PF_FLUXOS_API_JSON") or ""
+api_arq = (os.environ.get("PF_FLUXOS_API_ARQ") or "").strip()
+api_raw = ""
+if api_arq:
+    try:
+        api_raw = Path(api_arq).read_text(encoding="utf-8")
+    except Exception:
+        api_raw = ""
+if not api_raw.strip():
+    api_raw = os.environ.get("PF_FLUXOS_API_JSON") or ""
 if api_raw.strip():
     try:
         norm = normalizar(json.loads(api_raw))
@@ -2114,16 +2130,19 @@ for cand in candidatos:
 sys.stderr.write("API /fluxos e projeção rastreador.json indisponíveis (" + "; ".join(erros) + ")\n")
 sys.exit(3)
 PY
-  ) || rc=$?
   err_txt=$(cat "$err_arq" 2>/dev/null || true)
-  rm -f "$err_arq"
-  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+  rm -f "$api_arq" "$err_arq"
+  if [ "$rc" -ne 0 ] || [ ! -s "$out_arq" ]; then
+    [ "$tmp_out" -eq 1 ] && rm -f "$out_arq"
     local msg_f="não foi possível ler a definição de fluxos${err_txt:+: $(printf '%s' "$err_txt" | head -n 1)}"
     printf '%s\n' "$msg_f" >&2
     _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$recebido" "verbo:tarefas#o-que-trava" "$msg_f" "ops listar instancia" '{}' "parada:dependencia-externa"
     return 3
   fi
-  printf '%s' "$out"
+  if [ "$tmp_out" -eq 1 ]; then
+    cat "$out_arq"
+    rm -f "$out_arq"
+  fi
 }
 
 criar() {
