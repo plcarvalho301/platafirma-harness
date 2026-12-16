@@ -1,0 +1,100 @@
+# Fluxo sintético de exemplo fora da produção (story #5071).
+# Serve para provar publicação e volta à configuração anterior sem subir versão de programa.
+identificador: exemplo
+nome: Fluxo de exemplo
+versao: "1.0.0"
+descricao: Fluxo sintético de três estágios que a casa não usa em produção, para demonstrar publicação e reversão por configuração.
+nivel: story
+raia: construir-entrega
+estagio_inicial: aberto
+
+estagios:
+  - id: aberto
+    nome: Aberto
+    ordem: 10
+    fase: funil
+    natureza: fila
+    classe: planejado
+    papel_coluna: pedido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: em-analise
+    nome: Em análise
+    ordem: 20
+    fase: delivery
+    natureza: ativo
+    classe: planejado
+    papel_coluna: executando
+    espera_dono: true
+    predicado_espera_dono: sempre
+    saidas_dono:
+      - rotulo: Concluir exemplo
+        destino: concluido
+        tipo: aceita
+        exige_motivo: false
+      - rotulo: Devolver para revisão
+        destino: aberto
+        tipo: manda-refazer
+        exige_motivo: true
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: concluido
+    nome: Concluído
+    ordem: 30
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+
+passagens:
+  - de: aberto
+    para: em-analise
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos:
+            - titulo
+  - de: em-analise
+    para: concluido
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+  - de: em-analise
+    para: aberto
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+
+secoes:
+  - chave: pedido
+    rotulo: Pedido
+    ordem: 1
+    forma: prosa
+    quem_escreve: dono
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [aberto]
+    grupo: mandato
+    vale_como_ordem: gravacao
+  - chave: conferencia
+    rotulo: Conferência
+    ordem: 2
+    forma: lista
+    quem_escreve: executora
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [concluido]
+    grupo: trabalho-do-executor
+    vale_como_ordem: nunca
+
+ligacoes_obrigatorias:
+  - ligacao: toca
+    destinos: [capacidade]
+  - ligacao: esta-com
+    destinos: [cadeira]
