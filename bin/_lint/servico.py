@@ -185,6 +185,9 @@ class AlvoLint:
     sha_anterior: str = ""
     fluxo: str = ""
     fluxo_versao: str = ""
+    intento: str = ""
+    densidade: str = ""
+    lingua: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,6 +457,15 @@ def _adaptar_prosa(
     reguas_prosa = sum(1 for r in ctx_rodada.resolvidas if r.classe == "prosa")
     bruto_restante = max(0.0, ctx_rodada.fim - time.monotonic() - _MARGEM_PRAZO_PROSA_S)
     prazo_leitura = bruto_restante / reguas_prosa if reguas_prosa > 1 else bruto_restante
+    registro = {
+        k: v
+        for k, v in (
+            ("intento", alvo.intento),
+            ("densidade", alvo.densidade),
+            ("lingua", alvo.lingua),
+        )
+        if v
+    } or None
     apontamentos, _chave, rev, nao_julgados = verificar_prosa_regua(
         raiz,
         alvo.caminho,
@@ -462,6 +474,7 @@ def _adaptar_prosa(
         nome_alvo=alvo.caminho or alvo.chave,
         chave_regua=regua.slug,
         prazo_s=prazo_leitura,
+        registro=registro,
     )
     rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1
     return _ResultadoDetector(

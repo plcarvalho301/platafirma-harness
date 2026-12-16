@@ -11,12 +11,12 @@ O texto da casa, o ato normativo e o verbete de conceito existem para quem chega
 
 ## Roteador de réguas
 
-Ache o texto na tabela e rode `casa verificar prosa` passando todas as `--regua` do mesmo texto na mesma chamada com o rascunho na entrada padrão (ou troque `prosa` pela `<chave>` no documento já fichado). Quando o pedido mudar o registro padrão («faz enxuta», «escreve para leigo»), acrescente `--regua gabarito:prosa-registro` na mesma chamada.
+Ache o texto na tabela e rode `casa verificar prosa` passando todas as `--regua` do mesmo texto na mesma chamada com o rascunho na entrada padrão (ou troque `prosa` pela `<chave>` no documento já fichado). A conferência de registro (`gabarito:prosa-registro`) entra automaticamente no pacote padrão de toda verificação de prosa, exceto quando o pedido solicita apenas a deixa de ambiente (`gabarito:prosa-ambiente`). O verificador resolve a densidade pela precedência pedido (`--densidade`) > densidade declarada na classe (ficha alvo ou `--classe <slug>`) > densidade padrão do gênero > padrão da casa (corrente e língua praticante). Quando o pedido mudar qualquer alavanca do registro («faz enxuta», «escreve para leigo»), passe `--densidade`, `--intento` ou `--lingua` na mesma chamada; em rascunho tipado, informe `--classe <slug>`.
 
 | Texto | Antes de redigir | Comandos no servidor |
 |---|---|---|
-| Texto de instância (golden, referência de instância, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, `genero` e caminho; em insumo, da classe em `vira`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
-| Referência de classe (`referencias/classes/<classe>.md`) | `busca ler shape:<classe>` (`genero_referencia` e caminho) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
+| Texto de instância (golden, referência de instância, rascunho) ou insumo de card | `busca ler shape:<classe>` (seções, `genero`, `densidade` e caminho; em insumo, da classe em `vira`) | `casa verificar prosa --classe <classe> --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
+| Referência de classe (`referencias/classes/<classe>.md`) | `busca ler shape:<classe>` (`genero_referencia`, `densidade` e caminho) | `casa verificar prosa --classe <classe> --regua gabarito:marcas-pt-br --regua <gabarito-do-genero>` |
 | Verbete de conceito do tesauro | `busca ler referencia:conceito` (não leia `shape:conceito`) | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:verbete-conceito` |
 | Política interna ou ato normativo (portaria, resolução, IN, regimento, norma) | `busca ler shape:<classe>`, quando houver | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:redacao-normativa` (em política da casa, acrescente `--regua gabarito:prosa-diretriz`) |
 | Corpo de épico, feature, story ou item do inventário | modelo do card | `casa verificar prosa --regua gabarito:marcas-pt-br --regua gabarito:prosa-proposta --regua gabarito:card` e `tarefas verificar card:<n>` |
@@ -31,7 +31,7 @@ Prefixe com `gabarito:` o slug em `<gabarito-do-genero>` (tirado de `genero` em 
 ### Como rodar o ciclo
 
 1. Redija o texto seguindo as seções da classe (ou da referência de conceito) e a linha geral abaixo. Se a `shape` declara seções, siga a ordem dela: mínimo 1 entra sempre, mínimo 0 só se muda o que o leitor faz e escrita `derivado` não se escreve à mão.
-2. Envie o rascunho ao servidor pelos comandos da tabela, passando todas as `--regua` daquele texto numa única chamada de `casa verificar prosa`.
+2. Envie o rascunho ao servidor pelos comandos da tabela, passando todas as `--regua` daquele texto numa única chamada de `casa verificar prosa` (a régua de registro roda automaticamente sob a precedência pedido, classe e gênero; acrescente `--densidade`, `--intento` ou `--lingua` apenas quando o pedido trocar o registro).
 3. Reescreva apenas os pontos devolvidos nos apontamentos, seguindo a cura de cada um, e re-rode até estabilizar.
 4. Se o servidor recusar com régua inexistente, corrija o slug da régua — nunca abra arquivo local de régua no lugar.
 5. Se o juiz local do servidor responder indisponível, aplique os apontamentos determinísticos e anote o que ficou sem juízo, sem dar o texto por conforme em silêncio.

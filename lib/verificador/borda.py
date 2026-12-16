@@ -26,7 +26,10 @@ from .tipos import (
     CLASSES_PRODUCAO_COLECAO_OPS,
     CLASSES_PRODUCAO_COLECAO_SEG,
     CLASSES_PRODUCAO_HOST,
+    DENSIDADES_PROSA,
     FORMAS_VERIFICACAO,
+    INTENTOS_PROSA,
+    LINGUAS_PROSA,
     PRAZO_PADRAO_S,
     REGUA_DECLARADO,
     SUBSTRATOS_COPIA_VALIDOS,
@@ -65,6 +68,10 @@ class _EstadoFlags:
     orcamento_guarda_ms: int | None = None
     com_avisos: bool = False
     com_gabarito_movel: bool = False
+    classe_prosa: str | None = None
+    densidade: str | None = None
+    intento: str | None = None
+    lingua: str | None = None
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -326,6 +333,43 @@ def _normalizar_orcamento_ms(token: str, *, verbo: str) -> int:
     return int(limpo)
 
 
+def _normalizar_classe_prosa(token: str, *, verbo: str) -> str:
+    limpo = token.strip()
+    if not limpo or not _RE_CLASSE.fullmatch(limpo):
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="flag --classe",
+            recebido=sanitizar_recebido(token),
+            regra=_REGRA_BORDA,
+            cura="informe um slug de classe válido em minúsculas, sem acento e com hífen após --classe (ex.: --classe capacidade)",
+            proximo=f"{verbo} verificar prosa --classe capacidade",
+        )
+    return limpo
+
+
+def _normalizar_alavanca_registro(
+    token: str,
+    *,
+    flag: str,
+    permitidos: frozenset[str],
+    verbo: str,
+) -> str:
+    limpo = token.strip()
+    if limpo not in permitidos:
+        valores = ", ".join(sorted(permitidos))
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde=f"flag {flag}",
+            recebido=sanitizar_recebido(token),
+            regra=_REGRA_BORDA,
+            cura=f"valor inválido para {flag}; valores aceitos: {valores}",
+            proximo=f"{verbo} verificar prosa {flag} {sorted(permitidos)[0]}",
+        )
+    return limpo
+
+
 def _extrair_valor_flag(verbo: str, nome: str, arg: str, proximo: str | None) -> tuple[str, bool]:
     if arg == nome:
         if not proximo or proximo.startswith("-"):
@@ -351,6 +395,33 @@ def _extrair_valor_flag(verbo: str, nome: str, arg: str, proximo: str | None) ->
             proximo=f"{verbo} verificar <alvo> --regua gabarito:<slug>",
         )
     return valor, False
+
+
+def _consumir_flag_prosa(
+    verbo: str,
+    arg: str,
+    proximo: str | None,
+    estado: _EstadoFlags,
+) -> bool | None:
+    if arg == "--classe" or arg.startswith("--classe="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--classe", arg, proximo)
+        estado.classe_prosa = _normalizar_classe_prosa(valor, verbo=verbo)
+        return consumiu
+    opcoes_registro = (
+        ("--densidade", "densidade", DENSIDADES_PROSA),
+        ("--intento", "intento", INTENTOS_PROSA),
+        ("--lingua", "lingua", LINGUAS_PROSA),
+    )
+    for nome_flag, attr, permitidos in opcoes_registro:
+        if arg == nome_flag or arg.startswith(f"{nome_flag}="):
+            valor, consumiu = _extrair_valor_flag(verbo, nome_flag, arg, proximo)
+            setattr(
+                estado,
+                attr,
+                _normalizar_alavanca_registro(valor, flag=nome_flag, permitidos=permitidos, verbo=verbo),
+            )
+            return consumiu
+    return None
 
 
 def _consumir_flag(
@@ -389,6 +460,9 @@ def _consumir_flag(
         valor, consumiu = _extrair_valor_flag(verbo, "--servido", arg, proximo)
         estado.servido = _normalizar_servido(valor, verbo=verbo)
         return consumiu
+    prosa_res = _consumir_flag_prosa(verbo, arg, proximo, estado)
+    if prosa_res is not None:
+        return prosa_res
     raise Recusa(
         2,
         "flag-invalida",
@@ -397,7 +471,8 @@ def _consumir_flag(
         regra=_REGRA_BORDA,
         cura=(
             "flags aceitas em verificar: --regua <chave>, --orcamento-ms <n>, --card <n>, "
-            "--sha-main <sha>, --servido <blob>, --avisos, --gabarito-movel e --json"
+            "--sha-main <sha>, --servido <blob>, --classe <slug>, --densidade <slug>, "
+            "--intento <slug>, --lingua <slug>, --avisos, --gabarito-movel e --json"
         ),
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
@@ -575,5 +650,9 @@ def converter_chamada(
         alvo=alvos[0],
         conteudo_ensaio=conteudo_ensaio,
         orcamento_guarda_ms=estado.orcamento_guarda_ms,
+        classe_prosa=estado.classe_prosa,
+        densidade=estado.densidade,
+        intento=estado.intento,
+        lingua=estado.lingua,
         contexto=contexto,
     )

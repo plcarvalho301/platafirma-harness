@@ -35,6 +35,8 @@ from .tipos import (
     REGUA_DECLARADO,
     REGUA_MARCAS_PT_BR,
     REGUA_PDP,
+    REGUA_PROSA_AMBIENTE,
+    REGUA_PROSA_REGISTRO,
     REGUA_SESSAO_ORFA,
     REGUAS_PADRAO_ACERVO,
     REGUAS_PADRAO_SEG,
@@ -46,6 +48,7 @@ from .tipos import (
     SERVICO_OPS,
     SERVICO_SEG,
     SERVICO_VISUAL,
+    SLUGS_GABARITO_PROSA_NOMINAIS,
     SLUGS_LINT_DETECTORES_EXTRA,
     AlvoVerificado,
     JulgadorProtocol,
@@ -159,6 +162,9 @@ _FALLBACK_OFFLINE_CASA: dict[str, ReguaFicha] = {
     REGUA_MARCAS_PT_BR: _ficha_offline(
         REGUA_MARCAS_PT_BR, trata_de=(), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
     ),
+    REGUA_PROSA_REGISTRO: _ficha_offline(
+        REGUA_PROSA_REGISTRO, trata_de=(), contra_o_que="construcao", apoia_se_em=SERVICO_LINT
+    ),
     REGUA_CONFERIR_DIAGRAMAS: _ficha_offline(
         REGUA_CONFERIR_DIAGRAMAS,
         trata_de=("shape:figura", "shape:diagrama", "shape:tela"),
@@ -208,7 +214,7 @@ def reguas_tem_fallback_acervo_construcao(chaves: Sequence[str], classe_alvo: st
 
 def reguas_tem_fallback_prosa(chaves: Sequence[str]) -> bool:
     """Informa se a verificação de prosa possui fallback offline quando `casa-db` está fora."""
-    return (not chaves) or all(c == REGUA_MARCAS_PT_BR for c in chaves)
+    return (not chaves) or all(c in (REGUA_MARCAS_PT_BR, REGUA_PROSA_REGISTRO) for c in chaves)
 
 
 class _FicharioConstrucaoOffline:
@@ -232,6 +238,31 @@ class _FicharioConstrucaoOffline:
     def linhagem_compativel(self, classe_alvo: str, sobre: Sequence[str]) -> bool:
         alvo = classe_alvo.removeprefix("shape:").strip()
         return any(s.removeprefix("shape:").strip() == alvo for s in sobre)
+
+
+def eh_chave_regua_prosa(chave: str) -> bool:
+    """Reconhece chaves de gabarito de prosa pelo slug canônico."""
+    if not chave.startswith("gabarito:"):
+        return False
+    slug = chave.removeprefix("gabarito:").strip()
+    return slug in SLUGS_GABARITO_PROSA_NOMINAIS or slug.startswith("prosa-")
+
+
+def _eh_somente_deixa_de_ambiente(chaves: Sequence[str], pedido: PedidoVerificacao) -> bool:
+    if pedido.densidade or pedido.intento or pedido.lingua:
+        return False
+    conjunto = set(chaves)
+    return REGUA_PROSA_AMBIENTE in conjunto and conjunto <= {REGUA_MARCAS_PT_BR, REGUA_PROSA_AMBIENTE}
+
+
+def _expandir_regua_prosa_registro(chaves: list[str], pedido: PedidoVerificacao) -> list[str]:
+    if pedido.verbo != "casa" or not chaves or REGUA_PROSA_REGISTRO in chaves:
+        return chaves
+    if not any(eh_chave_regua_prosa(c) for c in chaves):
+        return chaves
+    if _eh_somente_deixa_de_ambiente(chaves, pedido):
+        return chaves
+    return [*chaves, REGUA_PROSA_REGISTRO]
 
 
 def _eh_regua_prosa_casa(regua: ReguaFicha) -> bool:
@@ -322,17 +353,22 @@ def _resolver_chaves_regua(
     classes_alvos: Sequence[str] = (),
 ) -> list[str]:
     if pedido.reguas:
-        return list(pedido.reguas)
+        return _expandir_regua_prosa_registro(list(pedido.reguas), pedido)
     if pedido.quesito:
-        return [pedido.quesito]
+        return _expandir_regua_prosa_registro([pedido.quesito], pedido)
+    if pedido.verbo == "casa" and (
+        classe_alvo == CLASSE_PROSA_INLINE
+        or pedido.densidade
+        or pedido.intento
+        or pedido.lingua
+    ):
+        return [REGUA_MARCAS_PT_BR, REGUA_PROSA_REGISTRO]
     classes_consulta = tuple(dict.fromkeys(classes_alvos)) if classes_alvos else (classe_alvo,)
     padroes = _coletar_reguas_padrao(classes_consulta, fichario)
     if padroes:
-        return padroes
+        return _expandir_regua_prosa_registro(padroes, pedido)
     if eh_seg_prod and classe_alvo in REGUAS_PADRAO_SEG:
         return [REGUAS_PADRAO_SEG[classe_alvo]]
-    if pedido.verbo == "casa" and classe_alvo == CLASSE_PROSA_INLINE:
-        return [REGUA_MARCAS_PT_BR]
     if pedido.verbo == "casa" and pedido.alvo == CHAVE_FIGURA_INLINE:
         return [REGUA_CONFERIR_DIAGRAMAS]
     if pedido.verbo == "acervo" and classe_alvo in REGUAS_PADRAO_ACERVO:

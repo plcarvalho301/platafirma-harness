@@ -48,7 +48,11 @@ from .tipos import (
     CLASSE_FIGURA_INLINE,
     CLASSE_PROSA_INLINE,
     CLASSES_VISUAL,
+    DENSIDADE_PADRAO_CASA,
+    LINGUA_PADRAO_CASA,
     REGUA_CONFERIR_DIAGRAMAS,
+    REGUA_PROSA_REGISTRO,
+    SLUGS_GABARITO_PROSA_NOMINAIS,
     AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
@@ -84,6 +88,48 @@ WITH RECURSIVE anc(uuid, slug, mae, prof) AS (
 )
 SELECT slug FROM anc ORDER BY prof ASC
 """
+REGISTRO_PADRAO_GENERO: Mapping[str, tuple[str, str, str]] = {
+    "verbete": ("entender", "desenvolvida", "especialista"),
+    "travessia": ("entender", "corrente", "praticante"),
+    "especificacao": ("conferir", "desenvolvida", "especialista"),
+    "contrato": ("conferir", "corrente", "especialista"),
+    "visao": ("entender", "desenvolvida", "especialista"),
+    "proposta": ("escolher", "corrente", "praticante"),
+    "pitch": ("escolher", "corrente", "leigo"),
+    "diretriz": ("conferir", "corrente", "praticante"),
+    "verificacao": ("fazer", "enxuta", "especialista"),
+    "processo": ("fazer", "enxuta", "praticante"),
+    "runbook": ("fazer", "corrente", "leigo"),
+    "disposicao": ("entender", "enxuta", "praticante"),
+    "relato": ("entender", "desenvolvida", "praticante"),
+    "parecer": ("entender", "desenvolvida", "especialista"),
+    "comparacao": ("escolher", "desenvolvida", "praticante"),
+    "conciliacao": ("entender", "desenvolvida", "especialista"),
+    "revisao": ("entender", "desenvolvida", "especialista"),
+    "relint": ("entender", "corrente", "praticante"),
+    "artigo": ("entender", "exaustiva", "especialista"),
+    "explicacao": ("entender", "corrente", "praticante"),
+    "deixa": ("fazer", "enxuta", "praticante"),
+    "micropublicacao": ("entender", "enxuta", "praticante"),
+}
+
+GABARITO_PARA_GENERO: Mapping[str, str] = {
+    "gabarito:verbete-conceito": "verbete",
+    "gabarito:comportamento": "disposicao",
+    "gabarito:prosa-ambiente": "deixa",
+    **{
+        f"gabarito:prosa-{slug}": slug
+        for slug in REGISTRO_PADRAO_GENERO
+        if slug not in {"verbete", "disposicao", "deixa"}
+    },
+}
+
+_SQL_COLUNAS_PROSA_SHAPE = (
+    "SELECT column_name FROM information_schema.columns "
+    "WHERE table_schema = 'casa' AND table_name = 'shape' "
+    "AND column_name IN ('genero', 'genero_referencia', 'densidade')"
+)
+
 _ESTADOS_TERMINAIS_CARD = frozenset(
     {
         "entregue",
@@ -217,6 +263,8 @@ class FicharioBanco:
         self._retrato = retrato
         self._cache_ficha: dict[str, dict[str, Any] | None] = {}
         self._cache_linhagem: dict[str, tuple[str, ...]] = {}
+        self._cache_prosa_shape: dict[str, tuple[str | None, str | None, str | None]] = {}
+        self._colunas_prosa_shape: frozenset[str] | None = None
 
     def _ler_completa(self, chave: str) -> dict[str, Any] | None:
         if chave in self._cache_ficha:
@@ -380,6 +428,39 @@ class FicharioBanco:
             caminho=documento,
             texto=texto,
         )
+
+    def ler_prosa_shape(self, classe: str) -> tuple[str | None, str | None, str | None]:
+        """Lê `(genero, genero_referencia, densidade)` da shape sem falhar se a coluna ainda não existe."""
+        slug = _normalizar_nome_classe(classe)
+        if not slug:
+            return None, None, None
+        if slug in self._cache_prosa_shape:
+            return self._cache_prosa_shape[slug]
+        try:
+            if self._colunas_prosa_shape is None:
+                cols = self._retrato.consultar(_SQL_COLUNAS_PROSA_SHAPE)
+                self._colunas_prosa_shape = frozenset(
+                    str(r.get("column_name") or "").strip() for r in cols if r.get("column_name")
+                )
+            presentes = [c for c in ("genero", "genero_referencia", "densidade") if c in self._colunas_prosa_shape]
+            if not presentes:
+                self._cache_prosa_shape[slug] = (None, None, None)
+                return None, None, None
+            sql_sel = f"SELECT {', '.join(presentes)} FROM casa.shape WHERE slug = $1 LIMIT 1"
+            linhas = self._retrato.consultar(sql_sel, slug)
+        except Recusa:
+            return None, None, None
+        if not linhas:
+            self._cache_prosa_shape[slug] = (None, None, None)
+            return None, None, None
+        linha = linhas[0]
+        res = (
+            str(linha.get("genero")).strip() if linha.get("genero") else None,
+            str(linha.get("genero_referencia")).strip() if linha.get("genero_referencia") else None,
+            str(linha.get("densidade")).strip() if linha.get("densidade") else None,
+        )
+        self._cache_prosa_shape[slug] = res
+        return res
 
     def linhagem_compativel(self, classe_alvo: str, sobre: Sequence[str]) -> bool:
         linhagem = set(self._linhagem(classe_alvo))
@@ -1199,23 +1280,101 @@ def _resolver_html_chave_visual(
     )
 
 
-def carregar_alvos(
+def _eh_chamada_prosa(pedido: PedidoVerificacao, reguas_chaves: Sequence[str]) -> bool:
+    if pedido.densidade or pedido.intento or pedido.lingua or pedido.classe_prosa:
+        return True
+    todas = (*pedido.reguas, *reguas_chaves)
+    for ch in todas:
+        if not ch.startswith("gabarito:"):
+            continue
+        slug = ch.removeprefix("gabarito:").strip()
+        if slug in SLUGS_GABARITO_PROSA_NOMINAIS or slug.startswith("prosa-"):
+            return True
+    return False
+
+
+def _enriquecer_alvo_prosa(
+    alvo: AlvoVerificado,
+    pedido: PedidoVerificacao,
+    fichario: LeitorFichario,
+    reguas_chaves: Sequence[str],
+) -> AlvoVerificado:
+    chaves_consulta = tuple(dict.fromkeys((*pedido.reguas, *reguas_chaves)))
+    genero_da_regua = next(
+        (GABARITO_PARA_GENERO[c] for c in chaves_consulta if c in GABARITO_PARA_GENERO),
+        None,
+    )
+    eh_ref_classe = False
+    if pedido.classe_prosa:
+        classe_shape: str | None = pedido.classe_prosa
+    elif alvo.classe == "shape":
+        classe_shape = alvo.slug
+        eh_ref_classe = True
+    elif alvo.classe != CLASSE_PROSA_INLINE:
+        classe_shape = alvo.classe
+        eh_ref_classe = bool(alvo.caminho and alvo.caminho.startswith("referencias/classes/"))
+    else:
+        classe_shape = None
+
+    genero_shape: str | None = None
+    genero_ref_shape: str | None = None
+    densidade_shape: str | None = None
+    leitor_shape = getattr(fichario, "ler_prosa_shape", None)
+    if classe_shape and callable(leitor_shape):
+        genero_shape, genero_ref_shape, densidade_shape = leitor_shape(classe_shape)
+
+    genero_efetivo = genero_da_regua or (
+        (genero_ref_shape or genero_shape) if eh_ref_classe else genero_shape
+    )
+    intento_gen, densidade_gen, lingua_gen = REGISTRO_PADRAO_GENERO.get(
+        genero_efetivo or "", (None, None, None)
+    )
+    densidade_efetiva = (
+        pedido.densidade or densidade_shape or densidade_gen or DENSIDADE_PADRAO_CASA
+    )
+    intento_efetivo = pedido.intento or intento_gen or ""
+    lingua_efetiva = pedido.lingua or lingua_gen or LINGUA_PADRAO_CASA
+    return AlvoVerificado(
+        chave=alvo.chave,
+        classe=alvo.classe,
+        slug=alvo.slug,
+        versao=alvo.versao,
+        raiz=alvo.raiz,
+        caminho=alvo.caminho,
+        texto=alvo.texto,
+        familia=alvo.familia,
+        card=alvo.card,
+        sha=alvo.sha,
+        sha_main=alvo.sha_main,
+        sha_anterior=alvo.sha_anterior,
+        fluxo=alvo.fluxo,
+        fluxo_versao=alvo.fluxo_versao,
+        intento=intento_efetivo,
+        densidade=densidade_efetiva,
+        lingua=lingua_efetiva,
+    )
+
+
+def carregar_alvos(  # noqa: PLR0913 -- argumentos opcionais preservam compatibilidade
     pedido: PedidoVerificacao,
     classe_alvo: str,
     fichario: LeitorFichario,
     *,
     leitor_arvore: Callable[[str, str | None], AlvoVerificado | None] | None = None,
     rastreador: Any | None = None,
+    reguas_chaves: Sequence[str] = (),
 ) -> tuple[AlvoVerificado, ...]:
     """Carrega todos os alvos da chamada sob o mesmo fichário/retrato e prazo monotônico."""
     deadline = time.monotonic() + max(0.5, float(pedido.prazo_s))
     alvos: list[AlvoVerificado] = []
     revisao = pedido.sha or pedido.revisao
     substrato_arvore = f"revisao:{revisao}" if revisao else pedido.substrato
+    eh_prosa = _eh_chamada_prosa(pedido, reguas_chaves)
     for chave in pedido.alvos:
         restante_ms = _prazo_restante_ms(deadline, onde="coleta", recebido=chave)
         if classe_alvo == CLASSE_PROSA_INLINE:
-            alvos.append(_carregar_alvo_prosa_inline(chave, pedido.conteudo_ensaio))
+            alvo_inline = _carregar_alvo_prosa_inline(chave, pedido.conteudo_ensaio)
+            alvos.append(_enriquecer_alvo_prosa(alvo_inline, pedido, fichario, reguas_chaves))
             continue
         if chave == CHAVE_FIGURA_INLINE:
             alvos.append(_carregar_alvo_figura_inline(chave, pedido.conteudo_ensaio))
@@ -1255,5 +1414,7 @@ def carregar_alvos(
             alvo = _enriquecer_alvo_repositorio(alvo, pedido)
         elif classe_alvo == "release":
             alvo = _enriquecer_alvo_release(alvo, pedido)
+        elif eh_prosa or REGUA_PROSA_REGISTRO in reguas_chaves:
+            alvo = _enriquecer_alvo_prosa(alvo, pedido, fichario, reguas_chaves)
         alvos.append(alvo)
     return tuple(alvos)

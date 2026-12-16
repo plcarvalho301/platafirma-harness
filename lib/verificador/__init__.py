@@ -537,12 +537,14 @@ def _despachar_reguas_em_laco(
     return tuple(vereditos)
 
 
-def _colher_alvos_construcao(
+def _colher_alvos_construcao(  # noqa: PLR0913 -- parâmetros de coleta de construção
     pedido: PedidoVerificacao,
     classe_alvo: str,
     fichario: LeitorFichario | None,
     amb: AmbienteVerificacao,
     pilha: ExitStack,
+    *,
+    reguas_chaves: Sequence[str] = (),
 ) -> tuple[AlvoVerificado, ...]:
     if fichario is None:
         raise Recusa(
@@ -564,6 +566,7 @@ def _colher_alvos_construcao(
         fichario,
         leitor_arvore=leitor_arvore,
         rastreador=amb.rastreador,
+        reguas_chaves=reguas_chaves,
     )
 
 
@@ -637,8 +640,38 @@ def verificar_pedido(
                 ambiente=amb,
             )
 
-        alvos = _colher_alvos_construcao(pedido, classe_alvo, fichario, amb, pilha)
+        alvos = _colher_alvos_construcao(
+            pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=regua_casada.chaves
+        )
         return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
+
+
+def _despachar_regua_unica(  # noqa: PLR0913 -- preserva fluxo de régua única sem duplicação
+    pedido: PedidoVerificacao,
+    classe_alvo: str,
+    unica: ReguaCasada,
+    fichario: LeitorFichario | None,
+    retrato_aberto: Retrato | None,
+    erro_banco: Recusa | None,
+    amb: AmbienteVerificacao,
+    pilha: ExitStack,
+    todas_chaves: Sequence[str],
+) -> VereditoEmitido:
+    if unica.contra_o_que == "producao":
+        if unica.servico == SERVICO_ACERVO:
+            return _executar_producao_acervo(pedido, classe_alvo, unica, amb)
+        return executar_producao(
+            pedido,
+            classe_alvo,
+            unica,
+            retrato=retrato_aberto,
+            erro_banco=erro_banco,
+            ambiente=amb,
+        )
+    alvos = _colher_alvos_construcao(
+        pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
+    )
+    return _despachar_construcao(pedido, classe_alvo, unica, alvos, amb)
 
 
 def verificar_pedido_reguas(
@@ -659,8 +692,6 @@ def verificar_pedido_reguas(
             ),
             proximo=f"{pedido.verbo} verificar {pedido.alvos[0]} --regua {pedido.reguas[0]}",
         )
-    if len(pedido.reguas) <= 1:
-        return (verificar_pedido(pedido, ambiente),)
     amb = _ambiente_padrao() if ambiente is None else ambiente
     vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
     classe_alvo = conferir_portoes(pedido, vista)
@@ -674,6 +705,10 @@ def verificar_pedido_reguas(
             reguas_casadas = casar_reguas(
                 pedido, classe_alvo, fichario, classes_alvos=classes_concretas
             )
+            if len(reguas_casadas) == 1:
+                return (
+                    _despachar_construcao(pedido, classe_alvo, reguas_casadas[0], alvos, amb),
+                )
             _conferir_reguas_antes_de_colher(reguas_casadas, amb)
             return _despachar_reguas_em_laco(
                 pedido,
@@ -686,6 +721,22 @@ def verificar_pedido_reguas(
         reguas_casadas, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar_reguas(
             pedido, classe_alvo, amb, pilha
         )
+        todas_chaves = tuple(ch for rc in reguas_casadas for ch in rc.chaves)
+        if len(reguas_casadas) == 1:
+            return (
+                _despachar_regua_unica(
+                    pedido,
+                    classe_alvo,
+                    reguas_casadas[0],
+                    fichario,
+                    retrato_aberto,
+                    erro_banco,
+                    amb,
+                    pilha,
+                    todas_chaves,
+                ),
+            )
+
         _conferir_reguas_antes_de_colher(reguas_casadas, amb)
         if reguas_casadas[0].contra_o_que == "producao":
             return _despachar_reguas_em_laco(
@@ -707,7 +758,9 @@ def verificar_pedido_reguas(
                 deadline=deadline,
             )
 
-        alvos = _colher_alvos_construcao(pedido, classe_alvo, fichario, amb, pilha)
+        alvos = _colher_alvos_construcao(
+            pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
+        )
         return _despachar_reguas_em_laco(
             pedido,
             reguas_casadas,
@@ -725,15 +778,13 @@ def _rodar_fluxo(
 ) -> tuple[list[VereditoEmitido], bool]:
     pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s)
     como_json_ref[0] = pedido.como_json
-    if len(pedido.reguas) > 1:
+    if len(pedido.reguas) > 1 or len(pedido.alvos) <= 1:
         return list(verificar_pedido_reguas(pedido, amb)), pedido.como_json
-    if len(pedido.alvos) <= 1:
-        return [verificar_pedido(pedido, amb)], pedido.como_json
     # Laço de múltiplos alvos na camada comum do verbo: um veredito singular por alvo, sem junção.
     vereditos: list[VereditoEmitido] = []
     for alvo_unico in pedido.alvos:
         sub_pedido = replace(pedido, alvos=(alvo_unico,), alvo=alvo_unico)
-        vereditos.append(verificar_pedido(sub_pedido, amb))
+        vereditos.extend(verificar_pedido_reguas(sub_pedido, amb))
     return vereditos, pedido.como_json
 
 

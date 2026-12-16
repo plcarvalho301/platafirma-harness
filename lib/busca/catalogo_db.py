@@ -544,6 +544,7 @@ COLUNAS_SHAPE: dict[str, ColunaFixa] = {
         ColunaFixa("relacao_com_mae", "shape", "dicionario", dicionario_slug="tipo-de-relacao"),
         ColunaFixa("genero", "shape", "dicionario", dicionario_slug="genero-de-prosa"),
         ColunaFixa("genero_referencia", "shape", "dicionario", dicionario_slug="genero-de-prosa"),
+        ColunaFixa("densidade", "shape", "dicionario", dicionario_slug="densidade-do-texto"),
     )
 }
 

@@ -30,12 +30,28 @@ REGUA_ANTIPADROES_ACERVO = "gabarito:antipadroes-do-acervo"
 REGUA_ACERVO = "gabarito:acervo"
 REGUA_COPIA = "gabarito:copia"
 REGUA_MARCAS_PT_BR = "gabarito:marcas-pt-br"
+REGUA_PROSA_REGISTRO = "gabarito:prosa-registro"
+REGUA_PROSA_AMBIENTE = "gabarito:prosa-ambiente"
 REGUA_CONFERIR_DIAGRAMAS = "gabarito:conferir-diagramas"
 CLASSE_PROSA_INLINE = "prosa"
 CHAVE_PROSA_INLINE = "prosa:inline"
 CLASSE_FIGURA_INLINE = "figura"
 CHAVE_FIGURA_INLINE = "figura:inline"
 CLASSES_VISUAL = frozenset({"figura", "diagrama", "tela"})
+INTENTOS_PROSA = frozenset({"entender", "conferir", "fazer", "escolher"})
+DENSIDADES_PROSA = frozenset({"enxuta", "corrente", "desenvolvida", "exaustiva"})
+LINGUAS_PROSA = frozenset({"leigo", "praticante", "especialista", "maquina"})
+DENSIDADE_PADRAO_CASA = "corrente"
+LINGUA_PADRAO_CASA = "praticante"
+SLUGS_GABARITO_PROSA_NOMINAIS = frozenset(
+    {
+        "marcas-pt-br",
+        "comportamento",
+        "verbete-conceito",
+        "redacao-normativa",
+        "card",
+    }
+)
 
 FormaQuesito = Literal["gabarito", "teste", "bateria", "regra-direta"]
 PlanoVerificacao = Literal["construcao", "producao", "externo"]
@@ -195,6 +211,10 @@ class PedidoVerificacao:
     alvo: str = ""
     conteudo_ensaio: bytes | None = None
     orcamento_guarda_ms: int | None = None
+    classe_prosa: str | None = None
+    densidade: str | None = None
+    intento: str | None = None
+    lingua: str | None = None
     contexto: ContextoVerificacao | None = None
 
     def __post_init__(self) -> None:
@@ -283,6 +303,9 @@ class AlvoVerificado:
     sha_anterior: str = ""
     fluxo: str = ""
     fluxo_versao: str = ""
+    intento: str = ""
+    densidade: str = ""
+    lingua: str = ""
 
 
 @dataclass(frozen=True, slots=True)

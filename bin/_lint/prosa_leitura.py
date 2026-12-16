@@ -31,7 +31,28 @@ from urllib.parse import urlsplit
 
 from .resultado import Apontamento
 
-_VERSAO_CACHE = 2
+_VERSAO_CACHE = 3
+_CRITERIO_INTENTO: Mapping[str, str] = {
+    "entender": "RG2",
+    "conferir": "RG3",
+    "fazer": "RG4",
+    "escolher": "RG5",
+}
+_CRITERIO_DENSIDADE: Mapping[str, str] = {
+    "enxuta": "RG6",
+    "corrente": "RG7",
+    "desenvolvida": "RG8",
+    "exaustiva": "RG9",
+}
+_CRITERIO_LINGUA: Mapping[str, str] = {
+    "leigo": "RG10",
+    "praticante": "RG11",
+    "especialista": "RG12",
+    "maquina": "RG13",
+}
+_CODIGOS_REGISTRO_FILTRAVEIS: frozenset[str] = frozenset(
+    {*_CRITERIO_INTENTO.values(), *_CRITERIO_DENSIDADE.values(), *_CRITERIO_LINGUA.values()}
+)
 _TETO_SAIDA = 1024
 _JANELA = 16384
 _MARGEM_RESERVA_CTX = 512
@@ -233,8 +254,62 @@ def _formatar_item(item: ItemLeituraProsa) -> str:
     return f"- {item.id}: {item.criterio}"
 
 
-def _montar_prompt(itens: Sequence[ItemLeituraProsa], contrapontos: str, texto: str) -> str:
+def _normalizar_registro(registro: Mapping[str, str] | None) -> dict[str, str]:
+    if not isinstance(registro, Mapping):
+        return {}
+    return {
+        chave: str(registro.get(chave) or "").strip().lower()
+        for chave in ("intento", "densidade", "lingua")
+        if str(registro.get(chave) or "").strip()
+    }
+
+
+def _formatar_registro(registro: Mapping[str, str]) -> str:
+    if not registro:
+        return ""
+    linhas = [
+        f"- {chave}: {registro[chave]}"
+        for chave in ("intento", "densidade", "lingua")
+        if registro.get(chave)
+    ]
+    return "\n".join(linhas)
+
+
+def _filtrar_itens_registro(
+    itens: Sequence[ItemLeituraProsa],
+    lista: Mapping[str, Any] | None,
+    registro: Mapping[str, str],
+) -> list[ItemLeituraProsa]:
+    if not registro:
+        return list(itens)
+    slug = str(lista.get("id") or "").strip().removeprefix("gabarito:") if isinstance(lista, Mapping) else ""
+    tem_rg_registro = any(it.id in _CODIGOS_REGISTRO_FILTRAVEIS for it in itens)
+    if slug != "prosa-registro" and not tem_rg_registro:
+        return list(itens)
+    ativos: set[str] = {"RG1"}
+    if registro.get("intento") in _CRITERIO_INTENTO:
+        ativos.add(_CRITERIO_INTENTO[registro["intento"]])
+    if registro.get("densidade") in _CRITERIO_DENSIDADE:
+        ativos.add(_CRITERIO_DENSIDADE[registro["densidade"]])
+    if registro.get("lingua") in _CRITERIO_LINGUA:
+        ativos.add(_CRITERIO_LINGUA[registro["lingua"]])
+    return [
+        it
+        for it in itens
+        if it.id not in _CODIGOS_REGISTRO_FILTRAVEIS or it.id in ativos
+    ]
+
+
+def _montar_prompt(
+    itens: Sequence[ItemLeituraProsa],
+    contrapontos: str,
+    texto: str,
+    *,
+    bloco_registro: str = "",
+) -> str:
     partes = ["<criterios>", *(_formatar_item(it) for it in itens), "</criterios>"]
+    if bloco_registro:
+        partes.extend(["", "<registro>", bloco_registro, "</registro>"])
     if contrapontos:
         partes.extend(["", "<contrapontos>", contrapontos, "</contrapontos>"])
     partes.extend(["", "<texto>", texto, "</texto>"])
@@ -303,13 +378,17 @@ def _excede_janela_tokens(
     lote: Sequence[ItemLeituraProsa],
     contrapontos: str,
     texto_fatia: str,
+    *,
+    bloco_registro: str = "",
 ) -> bool:
     try:
         import tokenizador
     except ImportError:
         return False
     med_sys = tokenizador.medir_tokens(_SISTEMA_PROSA)
-    med_usr = tokenizador.medir_tokens(_montar_prompt(lote, contrapontos, texto_fatia))
+    med_usr = tokenizador.medir_tokens(
+        _montar_prompt(lote, contrapontos, texto_fatia, bloco_registro=bloco_registro)
+    )
     if getattr(med_sys, "origem", None) != "tokenizador_local" or getattr(med_usr, "origem", None) != "tokenizador_local":
         return False
     total_entrada = int(med_sys.tokens) + int(med_usr.tokens)
@@ -320,12 +399,16 @@ def _ajustar_fatias_a_janela(
     lote: Sequence[ItemLeituraProsa],
     contrapontos: str,
     fatias: Sequence[_FatiaTexto],
+    *,
+    bloco_registro: str = "",
 ) -> list[_FatiaTexto]:
     saida: list[_FatiaTexto] = []
     pendentes = list(fatias)
     while pendentes:
         fatia = pendentes.pop(0)
-        if len(fatia.texto) > _MIN_CHARS_FATIA_DIVISIVEL and _excede_janela_tokens(lote, contrapontos, fatia.texto):
+        if len(fatia.texto) > _MIN_CHARS_FATIA_DIVISIVEL and _excede_janela_tokens(
+            lote, contrapontos, fatia.texto, bloco_registro=bloco_registro
+        ):
             sub = _fatiar_texto(fatia.texto, max(_MIN_CHARS_FATIA_DIVISIVEL, len(fatia.texto) // 2))
             if len(sub) > 1:
                 rebased = [
@@ -342,11 +425,13 @@ def _montar_plano_chamadas(
     itens: Sequence[ItemLeituraProsa],
     contrapontos: str,
     texto: str,
+    *,
+    bloco_registro: str = "",
 ) -> list[tuple[list[ItemLeituraProsa], _FatiaTexto]]:
     """Particiona critérios e texto respeitando `_TETO_CHARS_LOTE` e `num_ctx` sem multiplicar texto longo."""
     if not itens:
         return []
-    overhead = len(_SISTEMA_PROSA) + len(contrapontos) + 256
+    overhead = len(_SISTEMA_PROSA) + len(contrapontos) + len(bloco_registro) + 256
     custo_todos = sum(len(_formatar_item(it)) + 1 for it in itens)
     if _TETO_CHARS_LOTE - overhead - custo_todos >= _MIN_CHARS_TEXTO_FATIA:
         lotes = [list(itens)]
@@ -358,18 +443,22 @@ def _montar_plano_chamadas(
     for lote in lotes:
         custo_lote = sum(len(_formatar_item(it)) + 1 for it in lote)
         teto_texto = max(_MIN_CHARS_FATIA_DIVISIVEL, _TETO_CHARS_LOTE - overhead - custo_lote)
-        fatias = _ajustar_fatias_a_janela(lote, contrapontos, _fatiar_texto(texto, teto_texto))
+        fatias = _ajustar_fatias_a_janela(
+            lote, contrapontos, _fatiar_texto(texto, teto_texto), bloco_registro=bloco_registro
+        )
         for fatia in fatias:
             plano.append((lote, fatia))
     return plano
 
 
-def _chave_cache(
+def _chave_cache(  # noqa: PLR0913 -- chave determinística do lote e do registro efetivo
     modelo: str,
     rev: int,
     itens: Sequence[ItemLeituraProsa],
     contrapontos: str,
     texto: str,
+    *,
+    bloco_registro: str = "",
 ) -> str:
     payload = [
         _VERSAO_CACHE,
@@ -377,6 +466,7 @@ def _chave_cache(
         rev,
         _SISTEMA_PROSA,
         [[it.id, it.criterio, it.foco] for it in itens],
+        bloco_registro,
         contrapontos,
         texto,
     ]
@@ -590,11 +680,12 @@ def _aviso_indisponivel(arquivo: str, motivo: str, total: int) -> Apontamento:
     )
 
 
-def _julgar_lote(
+def _julgar_lote(  # noqa: PLR0913 -- executa lote com cache isolado por registro
     lote: Sequence[ItemLeituraProsa],
     contrapontos: str,
     texto: str,
     *,
+    bloco_registro: str = "",
     chave: str,
     timeout_s: float,
     executar: Callable[[str, float], list[dict[str, str]]],
@@ -604,18 +695,21 @@ def _julgar_lote(
         em_cache = _ler_cache(chave)
         if em_cache is not None:
             return em_cache
-    violacoes = executar(_montar_prompt(lote, contrapontos, texto), timeout_s)
+    violacoes = executar(
+        _montar_prompt(lote, contrapontos, texto, bloco_registro=bloco_registro), timeout_s
+    )
     if usar_cache:
         _gravar_cache(chave, violacoes)
     return violacoes
 
 
-def julgar_leitura_prosa(
+def julgar_leitura_prosa(  # noqa: PLR0913 -- argumentos opcionais preservam contrato
     texto: str,
     lista: Mapping[str, Any] | None,
     *,
     arquivo: str = "stdin",
     prazo_s: float | None = None,
+    registro: Mapping[str, str] | None = None,
     chamador: Callable[[str, float], list[dict[str, str]]] | None = None,
 ) -> tuple[list[Apontamento], tuple[str, ...]]:
     """Julga todos os itens de leitura de `lista` contra `texto` no servidor.
@@ -624,14 +718,16 @@ def julgar_leitura_prosa(
     local, nunca aprova em silêncio: emite aviso `leitura-indisponivel` e devolve todos os
     códigos sem juízo em `nao_julgados`.
     """
-    itens = extrair_itens_leitura(lista)
+    reg_norm = _normalizar_registro(registro)
+    itens = _filtrar_itens_registro(extrair_itens_leitura(lista), lista, reg_norm)
     if not itens:
         return [], ()
 
+    bloco_registro = _formatar_registro(reg_norm)
     contrapontos = extrair_contrapontos(lista)
     rev = int(lista.get("rev") or 1) if isinstance(lista, Mapping) else 1
     modelo = _modelo()
-    plano = _montar_plano_chamadas(itens, contrapontos, texto)
+    plano = _montar_plano_chamadas(itens, contrapontos, texto, bloco_registro=bloco_registro)
     teto_chamada = _prazo_chamada_teto()
     prazo_total = teto_chamada * len(plano) if prazo_s is None else max(0.0, float(prazo_s))
     fim = time.monotonic() + prazo_total
@@ -644,7 +740,9 @@ def julgar_leitura_prosa(
     motivo_falha = ""
 
     for idx_passo, (lote, fatia) in enumerate(plano):
-        chave = _chave_cache(modelo, rev, lote, contrapontos, fatia.texto)
+        chave = _chave_cache(
+            modelo, rev, lote, contrapontos, fatia.texto, bloco_registro=bloco_registro
+        )
         restante = fim - time.monotonic()
         if restante < _PRAZO_MINIMO_S and not (usar_cache and _ler_cache(chave) is not None):
             motivo_falha = motivo_falha or "prazo esgotado antes de consultar o juiz local"
@@ -656,6 +754,7 @@ def julgar_leitura_prosa(
                 lote,
                 contrapontos,
                 fatia.texto,
+                bloco_registro=bloco_registro,
                 chave=chave,
                 timeout_s=min(teto_chamada, max(_PRAZO_MINIMO_S, restante)),
                 executar=executar,

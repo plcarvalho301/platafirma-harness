@@ -508,12 +508,16 @@ def _julgar_conteudo_prosa(
     plano: _PlanoProsa,
     *,
     prazo_s: float | None,
+    registro: Mapping[str, str] | None = None,
 ) -> tuple[list[Apontamento], tuple[str, ...]]:
     apontamentos = _detectores_mecanicos_prosa(plano.slug, conteudo, arquivo)
     if plano.regua is None:
         nao_julgados = CRITERIOS_SUBJETIVOS_PROSA if plano.slug == CHAVE_LISTA else ()
         return apontamentos, nao_julgados
-    aps_leitura, nao_julgados = plano.fn_leitura(conteudo, plano.regua, arquivo=arquivo, prazo_s=prazo_s)
+    kwargs_leitura: dict[str, Any] = {"arquivo": arquivo, "prazo_s": prazo_s}
+    if registro:
+        kwargs_leitura["registro"] = registro
+    aps_leitura, nao_julgados = plano.fn_leitura(conteudo, plano.regua, **kwargs_leitura)
     apontamentos.extend(aps_leitura)
     garantidos = [
         Apontamento(a.arquivo, a.linha, a.o_que_fere, a.cura, severidade="aviso", id=a.id)
@@ -533,6 +537,7 @@ def verificar_prosa_regua(  # noqa: PLR0913 -- argumentos opcionais preservam co
     nome_alvo: str | None = None,
     chave_regua: str | None = None,
     prazo_s: float | None = None,
+    registro: Mapping[str, str] | None = None,
     julgar_leitura: Callable[..., tuple[list[Apontamento], tuple[str, ...]]] | None = None,
 ) -> tuple[list[Apontamento], str, int, tuple[str, ...]]:
     """Executa detectores objetivos e leitura server-side de qualquer gabarito de prosa."""
@@ -546,7 +551,9 @@ def verificar_prosa_regua(  # noqa: PLR0913 -- argumentos opcionais preservam co
         fn_leitura=julgar_leitura if julgar_leitura is not None else julgar_leitura_prosa,
     )
     if texto is not None:
-        aps, nao_julgados = _julgar_conteudo_prosa(texto, nome_alvo or alvo or "stdin", plano, prazo_s=prazo_s)
+        aps, nao_julgados = _julgar_conteudo_prosa(
+            texto, nome_alvo or alvo or "stdin", plano, prazo_s=prazo_s, registro=registro
+        )
         return aps, slug, rev, nao_julgados
     raiz_path = Path(raiz)
     if alvo:
@@ -555,7 +562,9 @@ def verificar_prosa_regua(  # noqa: PLR0913 -- argumentos opcionais preservam co
         except OSError:
             conteudo = None
         if conteudo is not None:
-            aps, nao_julgados = _julgar_conteudo_prosa(conteudo, nome_alvo or alvo, plano, prazo_s=prazo_s)
+            aps, nao_julgados = _julgar_conteudo_prosa(
+                conteudo, nome_alvo or alvo, plano, prazo_s=prazo_s, registro=registro
+            )
             return aps, slug, rev, nao_julgados
     fim = time.monotonic() + prazo_s if prazo_s is not None else None
     apontamentos: list[Apontamento] = []
@@ -566,7 +575,7 @@ def verificar_prosa_regua(  # noqa: PLR0913 -- argumentos opcionais preservam co
         except OSError:
             continue
         restante = max(0.0, fim - time.monotonic()) if fim is not None else None
-        aps, njs = _julgar_conteudo_prosa(conteudo, rel, plano, prazo_s=restante)
+        aps, njs = _julgar_conteudo_prosa(conteudo, rel, plano, prazo_s=restante, registro=registro)
         apontamentos.extend(aps)
         for nj in njs:
             if nj not in nao_julgados_acum:
