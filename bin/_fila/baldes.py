@@ -604,7 +604,7 @@ def _erro_http_para_balde(
                 regra = "2026.4975.r6 · chave já existente no balde não aceita nova admissão"
                 prox = f"fila ler balde {alvo}"
             else:
-                regra = "2026.4898.r4 · item já encerrado não aceita nova baixa"
+                regra = "eventos-api · item inexistente no balde não tem o que encerrar"
                 prox = f"fila ler balde {alvo}"
             return _ErroBalde(
                 saida=1,
@@ -1484,11 +1484,17 @@ def _balde_tratar(argv: list[str]) -> int:
     dest = resolver_destino(schema, onde=onde)
     token = resolver_token_escrita(dest, onde=onde)
     item_chave = args.chave.strip()
+    # #5069: item já encerrado (inclusive despachado) aceita nova saída; `de` declara o estado vigente.
+    ch_q = urllib.parse.quote(item_chave, safe="")
+    vigente = _requisicao_json(
+        "GET", f"{dest.endereco_http}{dest.rota_leitura}/{ch_q}", onde=onde, alvo=f"{args.slug} {item_chave}"
+    )
+    de_estado = (vigente.get("estado") if isinstance(vigente, Mapping) else None) or "aberta"
     payload = {
         "ato": "encerrar",
         "balde": schema["balde"],
         "chave": item_chave,
-        "de": "aberta",
+        "de": de_estado,
         "para": como,
         "ancora": ancora,
     }
