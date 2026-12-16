@@ -283,12 +283,35 @@ def _resolver_fluxo(
     fluxo_id = (fluxo or "").strip().lower()
     if not fluxo_id:
         fluxo_id = _fluxo_do_cabecalho(conteudo)
+    nivel_norm = _normalizar_nivel_consulta(nivel)
     if not fluxo_id:
-        nivel_norm = _normalizar_nivel_consulta(nivel)
+        if nivel_norm == "task":
+            return "", {}
         padroes = proj.get("fluxos_padrao_por_nivel") or {}
         fluxo_id = str(padroes.get(nivel_norm) or "").strip().lower()
-        if not fluxo_id and nivel_norm in ("pequena-entrega", "incidente", "task"):
-            fluxo_id = str(padroes.get("story") or "").strip().lower()
+        if not fluxo_id and nivel_norm == "pequena-entrega":
+            for fid in sorted(fluxos):
+                cand = fluxos[fid]
+                if isinstance(cand, dict) and "despachar_balde_pequena_entrega" in (cand.get("ganchos") or ()):
+                    fluxo_id = fid
+                    break
+        elif not fluxo_id and nivel_norm == "ideia":
+            for fid in sorted(fluxos):
+                cand = fluxos[fid]
+                if isinstance(cand, dict) and cand.get("nivel") == "ideia":
+                    fluxo_id = fid
+                    break
+            if not fluxo_id:
+                return "", {}
+        elif not fluxo_id and nivel_norm == "incidente":
+            for fid in sorted(fluxos):
+                cand = fluxos[fid]
+                if isinstance(cand, dict) and any(
+                    isinstance(e, dict) and e.get("classe") == "incidente"
+                    for e in (cand.get("estagios") or ())
+                ):
+                    fluxo_id = fid
+                    break
     fdoc = fluxos.get(fluxo_id) if fluxo_id else None
     if not isinstance(fdoc, dict):
         raise ValueError(
