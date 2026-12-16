@@ -112,7 +112,8 @@ def _validar_arquivo_oferta(
             )
         ]
     try:
-        doc = yaml.safe_load((raiz / rel).read_text(encoding="utf-8"))
+        texto_oferta = (raiz / rel).read_text(encoding="utf-8")
+        doc = yaml.safe_load(texto_oferta)
     except (OSError, yaml.YAMLError) as exc:
         return [
             AchadoEsteira(
@@ -141,6 +142,17 @@ def _validar_arquivo_oferta(
                 rel,
                 1,
                 f"oferta fora de {tipo}.schema.json ({caminho}): {err.message}",
+                na_catraca=na_catraca,
+            )
+        )
+    from .cadeira_acesso import verificar_texto as verificar_cadeira_acesso
+
+    for apt in verificar_cadeira_acesso(texto_oferta, rel):
+        achados.append(
+            AchadoEsteira(
+                rel,
+                apt.linha,
+                apt.o_que_fere,
                 na_catraca=na_catraca,
             )
         )

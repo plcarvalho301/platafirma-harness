@@ -142,6 +142,13 @@ def main() -> int:
     for apt in bloqueantes_caminho_vedado_no_stage(raiz):
         bloqueantes.append(("arvore", apt))
 
+    # 9. cadeira-acesso (staged): impede declarar cadeira, PF_CADEIRA ou x-pf-cadeira como
+    # identidade autenticada, trava de leitura ou perfil de acesso na malha de dados (#5028).
+    from _lint.cadeira_acesso import bloqueantes_no_stage as cadeira_acesso_bloqueantes_no_stage
+    achados_cadeira, _ = cadeira_acesso_bloqueantes_no_stage(raiz)
+    for apt in achados_cadeira:
+        bloqueantes.append(("cadeira-acesso", apt))
+
     if bloqueantes:
         print("pre-commit: commit bloqueado por violacao de regra bloqueante:\n", file=sys.stderr)
         for modulo, apt in bloqueantes:

@@ -885,6 +885,18 @@ def linhas_shell(ctx: Contexto, item: dict) -> Iterator[Achado]:
             yield Achado(ctx.rel(p), 1, f"{n} linhas, piso {piso}")
 
 
+def cadeira_como_acesso(ctx: Contexto, item: dict) -> Iterator[Achado]:
+    """Impede declarar cadeira, PF_CADEIRA ou x-pf-cadeira como acesso na malha de dados (#5028)."""
+    from .cadeira_acesso import verificar_linha
+
+    for p in (*ctx.py, *ctx.sh):
+        rel = ctx.rel(p)
+        for num, linha in enumerate(ctx.texto(p).splitlines(), 1):
+            motivo = verificar_linha(linha, rel)
+            if motivo is not None:
+                yield Achado(rel, num, motivo)
+
+
 # ------------------------------------------------------------------ registro
 
 # nome na lista -> (funcao, candidata). Candidata: forma suspeita, a leitura confirma.
@@ -910,6 +922,7 @@ PREDICADOS: dict[str, tuple[Callable[[Contexto, dict], Iterator[Achado]], bool]]
     "EVAL_SHELL": (eval_shell, False),
     "BASH_SET_E": (bash_set_e, False),
     "LINHAS_SHELL": (linhas_shell, False),
+    "CADEIRA_COMO_ACESSO": (cadeira_como_acesso, False),
 }
 
 # predicados que leem o repositorio inteiro, nao so o escopo

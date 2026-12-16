@@ -72,4 +72,8 @@ def verificar_fossil(
     from .casa_por_caminho import varrer
     apontamentos.extend(varrer(raiz, alvo))
 
+    # Cadeira como identidade autenticada ou perfil de acesso na malha de dados (#5028).
+    from .cadeira_acesso import varrer as varrer_cadeira_acesso
+    apontamentos.extend(varrer_cadeira_acesso(raiz, alvo, severidade="aviso"))
+
     return apontamentos
