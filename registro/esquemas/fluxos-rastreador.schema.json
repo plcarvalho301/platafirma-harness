@@ -1,0 +1,592 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/fluxos-rastreador.schema.json",
+  "title": "Fluxo de card do rastreador",
+  "description": "Esquema JSON Draft 2020-12 estrito para arquivos YAML em registro/fluxos/ compilados em projecoes/current/rastreador.json (regras 2026.4857.r1 e 2026.4857.r2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "identificador",
+    "nome",
+    "versao",
+    "nivel",
+    "raia",
+    "estagio_inicial",
+    "estagios",
+    "passagens"
+  ],
+  "properties": {
+    "identificador": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "nome": {
+      "type": "string",
+      "minLength": 1
+    },
+    "versao": {
+      "type": "string",
+      "minLength": 1
+    },
+    "descricao": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nivel": {
+      "type": "string",
+      "enum": [
+        "ideia",
+        "epico",
+        "feature",
+        "story"
+      ]
+    },
+    "niveis_suportados": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/nivel_estendido"
+      }
+    },
+    "raia": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "estagio_inicial": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "estagios_iniciais_extras": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      }
+    },
+    "estagios": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "$ref": "#/$defs/estagio"
+      }
+    },
+    "passagens": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/passagem"
+      }
+    },
+    "secoes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/secao"
+      }
+    },
+    "ligacoes_obrigatorias": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ligacao_obrigatoria"
+      }
+    },
+    "ganchos": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/gancho"
+      }
+    },
+    "regras_legado": {
+      "$ref": "#/$defs/regras_legado"
+    }
+  },
+  "$defs": {
+    "nivel_estendido": {
+      "type": "string",
+      "enum": [
+        "ideia",
+        "epico",
+        "feature",
+        "story",
+        "task",
+        "pequena-entrega"
+      ]
+    },
+    "papel_coluna": {
+      "type": "string",
+      "enum": [
+        "pedido",
+        "prometido",
+        "executando",
+        "apresentado",
+        "fora_do_quadro",
+        "manter_coluna_anterior"
+      ]
+    },
+    "predicado": {
+      "type": "string",
+      "enum": [
+        "secoes_obrigatorias_do_estagio",
+        "plano_de_story_completo",
+        "tem_comentario_tipo",
+        "inventario_fechado",
+        "inventario_entregavel",
+        "sem_filhas_abertas",
+        "sem_comentarios_abertos",
+        "sem_insumos_em_escrita",
+        "exige_decisao_vinculada",
+        "pai_em_estado_minimo",
+        "exige_motivo",
+        "sign_offs_respondidos",
+        "campos_preenchidos",
+        "aceite_verificado",
+        "tem_filhas_ou_documentos"
+      ]
+    },
+    "gancho": {
+      "type": "string",
+      "enum": [
+        "despachar_balde_pequena_entrega",
+        "retratar_balde_pequena_entrega",
+        "fechar_incidente_dora",
+        "parar_filhas_em_andamento",
+        "retomar_filhas_paradas",
+        "encerrar_filhas_em_cascata"
+      ]
+    },
+    "saida_dono": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rotulo",
+        "destino"
+      ],
+      "properties": {
+        "rotulo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destino": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "aceita",
+            "descarta",
+            "manda-refazer"
+          ]
+        },
+        "exige_motivo": {
+          "type": "boolean"
+        }
+      }
+    },
+    "motivo_fixo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "nome"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "estagio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "nome",
+        "papel_coluna"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ordem": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fase": {
+          "type": "string",
+          "enum": [
+            "funil",
+            "delivery",
+            "incidente",
+            "terminal"
+          ]
+        },
+        "natureza": {
+          "type": "string",
+          "enum": [
+            "fila",
+            "ativo",
+            "terminal"
+          ]
+        },
+        "classe": {
+          "type": "string",
+          "enum": [
+            "planejado",
+            "incidente"
+          ]
+        },
+        "papel_coluna": {
+          "$ref": "#/$defs/papel_coluna"
+        },
+        "espera_dono": {
+          "enum": [
+            true,
+            false,
+            "condicional"
+          ]
+        },
+        "predicado_espera_dono": {
+          "type": "string",
+          "enum": [
+            "sempre",
+            "nunca",
+            "sem_pendencia_de_cadeira_ou_pergunta_ao_dono"
+          ]
+        },
+        "saidas_dono": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/saida_dono"
+          }
+        },
+        "fecha_comentarios": {
+          "type": "boolean"
+        },
+        "derivado_de_filhas": {
+          "type": "boolean"
+        },
+        "final": {
+          "type": "boolean"
+        },
+        "retirado": {
+          "type": "boolean"
+        },
+        "oculto": {
+          "type": "boolean"
+        },
+        "nivel_restrito": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 5
+        },
+        "motivos_fixos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/motivo_fixo"
+          }
+        }
+      }
+    },
+    "condicao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "predicado"
+      ],
+      "properties": {
+        "predicado": {
+          "$ref": "#/$defs/predicado"
+        },
+        "parametros": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "dispensavel_por_irrestrito": {
+          "type": "boolean"
+        }
+      }
+    },
+    "passagem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "de",
+        "para"
+      ],
+      "properties": {
+        "de": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "para": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "condicoes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/condicao"
+          }
+        },
+        "ganchos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gancho"
+          }
+        },
+        "niveis": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nivel_estendido"
+          }
+        },
+        "dispensavel_por_irrestrito": {
+          "type": "boolean"
+        }
+      }
+    },
+    "secao": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chave",
+        "ordem",
+        "forma",
+        "quem_escreve",
+        "obrigatoriedade"
+      ],
+      "properties": {
+        "chave": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "rotulo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ordem": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "forma": {
+          "type": "string",
+          "enum": [
+            "prosa",
+            "lista",
+            "lista-numerada",
+            "tabela",
+            "pares",
+            "mista"
+          ]
+        },
+        "quem_escreve": {
+          "type": "string",
+          "enum": [
+            "dono",
+            "cadeira-dona",
+            "executora",
+            "sistema"
+          ]
+        },
+        "obrigatoriedade": {
+          "type": "string",
+          "enum": [
+            "obrigatoria",
+            "opcional",
+            "condicional"
+          ]
+        },
+        "obrigatoria_em": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "niveis": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nivel_estendido"
+          }
+        },
+        "grupo": {
+          "type": "string",
+          "enum": [
+            "mandato",
+            "contrato",
+            "trabalho-do-executor",
+            "fluxo",
+            "incidente",
+            "pos-morte"
+          ]
+        },
+        "vale_como_ordem": {
+          "type": "string",
+          "enum": [
+            "gravacao",
+            "aposta",
+            "homologacao",
+            "aceite-frente",
+            "aposta-pai",
+            "registro-negocio",
+            "nunca"
+          ]
+        },
+        "colunas": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "chaves": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "campos_item": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "ligacao_obrigatoria": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ligacao"
+      ],
+      "properties": {
+        "ligacao": {
+          "type": "string",
+          "enum": [
+            "esta-com",
+            "faz-parte-de",
+            "trata-de",
+            "abrange",
+            "cumpre",
+            "toca"
+          ]
+        },
+        "obrigatoria_em": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "niveis": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nivel_estendido"
+          }
+        },
+        "destinos": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "condicao": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "nivel_legado": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "codigo",
+        "slug",
+        "nome",
+        "admite_entrada",
+        "executavel"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "slug": {
+          "$ref": "#/$defs/nivel_estendido"
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "admite_entrada": {
+          "type": "boolean"
+        },
+        "executavel": {
+          "type": "boolean"
+        }
+      }
+    },
+    "regras_legado": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "estado_da_validacao": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "motivo_pai_encerrado": {
+          "type": "string",
+          "minLength": 1
+        },
+        "motivo_pai_despriorizado": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exigem_motivo": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "origens_da_parada": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "saidas_da_parada": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "niveis": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nivel_legado"
+          }
+        }
+      }
+    }
+  }
+}

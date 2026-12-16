@@ -1,0 +1,1080 @@
+# Fluxo legado do rastreador — espelho fiel dos níveis, estados, motivos e travas
+# servidos hoje em platafirma-rastreador (sql/002_registro.sql, tabela estado/motivo,
+# api/maquina.py, api/molde.py e api/compromisso.py).
+# Mantido intacto até os fluxos da casa entrarem na entrega seguinte (#5076).
+identificador: legado
+nome: Fluxo legado do rastreador
+versao: "1.0.0"
+descricao: Reproduz os níveis, estados, passagens, motivos fixos e bloqueios servidos hoje no rastreador para continuidade dos cards abertos.
+nivel: story
+niveis_suportados:
+  - epico
+  - feature
+  - story
+  - task
+  - ideia
+  - pequena-entrega
+raia: legado
+estagio_inicial: captada
+estagios_iniciais_extras:
+  - priorizada
+  - detectado
+
+regras_legado:
+  estado_da_validacao: priorizada
+  motivo_pai_encerrado: pai saiu sem entrega
+  motivo_pai_despriorizado: pai-despriorizado
+  exigem_motivo:
+    - descartada
+  origens_da_parada:
+    - priorizada
+    - em-refinamento-tecnico
+    - em-execucao
+  saidas_da_parada:
+    - priorizada
+    - descartada
+    - cancelada
+  niveis:
+    - codigo: 0
+      slug: epico
+      nome: épico
+      admite_entrada: false
+      executavel: false
+    - codigo: 1
+      slug: feature
+      nome: feature
+      admite_entrada: true
+      executavel: false
+    - codigo: 2
+      slug: story
+      nome: story
+      admite_entrada: true
+      executavel: true
+    - codigo: 3
+      slug: task
+      nome: task
+      admite_entrada: false
+      executavel: true
+    - codigo: 4
+      slug: ideia
+      nome: ideia
+      admite_entrada: false
+      executavel: false
+    - codigo: 5
+      slug: pequena-entrega
+      nome: pequena-entrega
+      admite_entrada: true
+      executavel: true
+
+estagios:
+  - id: captada
+    nome: Captada
+    ordem: 10
+    fase: funil
+    natureza: fila
+    classe: planejado
+    papel_coluna: pedido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: em-lapidacao
+    nome: Em lapidação
+    ordem: 20
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: pedido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: em-parecer
+    nome: Em parecer
+    ordem: 30
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: pedido
+    espera_dono: condicional
+    predicado_espera_dono: sem_pendencia_de_cadeira_ou_pergunta_ao_dono
+    saidas_dono:
+      - rotulo: Apostar e priorizar
+        destino: priorizada
+        tipo: aceita
+        exige_motivo: false
+      - rotulo: Devolver para lapidação
+        destino: em-lapidacao
+        tipo: manda-refazer
+        exige_motivo: true
+      - rotulo: Descartar
+        destino: descartada
+        tipo: descarta
+        exige_motivo: true
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: em-desenho
+    nome: Em desenho
+    ordem: 35
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: executando
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: priorizada
+    nome: Priorizada
+    ordem: 40
+    fase: funil
+    natureza: fila
+    classe: planejado
+    papel_coluna: prometido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: true
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: em-refinamento-tecnico
+    nome: Em refinamento técnico
+    ordem: 50
+    fase: delivery
+    natureza: ativo
+    classe: planejado
+    papel_coluna: executando
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: despriorizada
+    nome: Despriorizada
+    ordem: 55
+    fase: funil
+    natureza: fila
+    classe: planejado
+    papel_coluna: pedido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: 2
+    motivos_fixos:
+      - codigo: espera-decisao-externa
+        nome: Espera decisão de fora da casa
+      - codigo: espera-dependencia
+        nome: Espera dependência
+      - codigo: incidente
+        nome: Incidente passou na frente
+      - codigo: outra-aposta
+        nome: Outra aposta passou na frente
+      - codigo: pai-despriorizado
+        nome: O pai saiu da aposta
+      - codigo: sem-tokens
+        nome: Sem tokens
+  - id: refinada
+    nome: Refinada
+    ordem: 60
+    fase: delivery
+    natureza: fila
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: true
+    oculto: false
+    nivel_restrito: null
+  - id: em-execucao
+    nome: Em execução
+    ordem: 70
+    fase: delivery
+    natureza: ativo
+    classe: planejado
+    papel_coluna: executando
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: true
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: em-homologacao
+    nome: Em homologação
+    ordem: 80
+    fase: delivery
+    natureza: ativo
+    classe: planejado
+    papel_coluna: apresentado
+    espera_dono: true
+    predicado_espera_dono: sempre
+    saidas_dono:
+      - rotulo: Aceitar e entregar
+        destino: entregue
+        tipo: aceita
+        exige_motivo: false
+      - rotulo: Devolver para execução
+        destino: em-execucao
+        tipo: manda-refazer
+        exige_motivo: true
+      - rotulo: Cancelar
+        destino: cancelada
+        tipo: descarta
+        exige_motivo: false
+    fecha_comentarios: false
+    derivado_de_filhas: true
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: entregue
+    nome: Entregue
+    ordem: 90
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: recusada
+    nome: Recusada
+    ordem: 100
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    retirado: true
+    oculto: false
+    nivel_restrito: null
+  - id: cancelada
+    nome: Cancelada
+    ordem: 110
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: englobada
+    nome: Englobada
+    ordem: 120
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: encerrada
+    nome: Encerrada
+    ordem: 130
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    retirado: true
+    oculto: false
+    nivel_restrito: null
+  - id: descartada
+    nome: Descartada
+    ordem: 140
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    retirado: false
+    oculto: true
+    nivel_restrito: null
+  - id: detectado
+    nome: Detectado
+    ordem: 210
+    fase: incidente
+    natureza: ativo
+    classe: incidente
+    papel_coluna: prometido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: em-mitigacao
+    nome: Em mitigação
+    ordem: 220
+    fase: incidente
+    natureza: ativo
+    classe: incidente
+    papel_coluna: executando
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: mitigado
+    nome: Mitigado
+    ordem: 230
+    fase: incidente
+    natureza: fila
+    classe: incidente
+    papel_coluna: apresentado
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+  - id: resolvido
+    nome: Resolvido
+    ordem: 240
+    fase: terminal
+    natureza: terminal
+    classe: incidente
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    retirado: false
+    oculto: false
+    nivel_restrito: null
+
+passagens:
+  # Funil (épico e feature)
+  - de: captada
+    para: em-lapidacao
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: captura
+  - de: captada
+    para: em-desenho
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: captura
+  - de: captada
+    para: em-parecer
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: forma
+  - de: captada
+    para: priorizada
+    niveis: [feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: forma
+      - predicado: inventario_fechado
+        parametros:
+          exige_peca: true
+          exige_doc: false
+      - predicado: inventario_entregavel
+        parametros:
+          valida_olaria: true
+    ganchos:
+      - retomar_filhas_paradas
+  - de: em-lapidacao
+    para: captada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-lapidacao
+    para: em-parecer
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: forma
+  - de: em-lapidacao
+    para: em-desenho
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: captura
+  - de: em-lapidacao
+    para: priorizada
+    niveis: [feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: forma
+      - predicado: inventario_fechado
+        parametros:
+          exige_peca: true
+          exige_doc: false
+      - predicado: inventario_entregavel
+        parametros:
+          valida_olaria: true
+    ganchos:
+      - retomar_filhas_paradas
+  - de: em-desenho
+    para: em-lapidacao
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-desenho
+    para: em-parecer
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: forma
+  - de: em-desenho
+    para: priorizada
+    niveis: [feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: forma
+      - predicado: inventario_fechado
+        parametros:
+          exige_peca: true
+          exige_doc: false
+      - predicado: inventario_entregavel
+        parametros:
+          valida_olaria: true
+    ganchos:
+      - retomar_filhas_paradas
+  - de: em-parecer
+    para: em-lapidacao
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-parecer
+    para: em-desenho
+    niveis: [epico, feature]
+  - de: em-parecer
+    para: priorizada
+    niveis: [feature]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: forma
+      - predicado: sign_offs_respondidos
+        parametros:
+          exige_aprovacao: false
+      - predicado: inventario_fechado
+        parametros:
+          exige_peca: true
+          exige_doc: false
+      - predicado: inventario_entregavel
+        parametros:
+          valida_olaria: true
+    ganchos:
+      - retomar_filhas_paradas
+  - de: priorizada
+    para: em-lapidacao
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: priorizada
+    para: em-parecer
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+
+  # Delivery (story, task, pequena-entrega)
+  - de: priorizada
+    para: em-refinamento-tecnico
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
+      - predicado: secoes_obrigatorias_do_estagio
+        parametros:
+          momento: captura
+  - de: priorizada
+    para: em-execucao
+    niveis: [story, task, pequena-entrega]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
+      - predicado: plano_de_story_completo
+        parametros:
+          so_codigo: true
+  - de: priorizada
+    para: despriorizada
+    niveis: [story]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          lista_fechada: true
+        dispensavel_por_irrestrito: false
+  - de: em-refinamento-tecnico
+    para: priorizada
+    niveis: [story, task]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-refinamento-tecnico
+    para: em-execucao
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
+      - predicado: plano_de_story_completo
+        parametros:
+          so_codigo: true
+      - predicado: sem_insumos_em_escrita
+        parametros:
+          permitir_em_task: true
+  - de: em-refinamento-tecnico
+    para: despriorizada
+    niveis: [story]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          lista_fechada: true
+        dispensavel_por_irrestrito: false
+  - de: refinada
+    para: em-execucao
+    niveis: [story, task]
+  - de: em-execucao
+    para: priorizada
+    niveis: [story, task, pequena-entrega]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-execucao
+    para: em-refinamento-tecnico
+    niveis: [story, task]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-execucao
+    para: despriorizada
+    niveis: [story]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          lista_fechada: true
+        dispensavel_por_irrestrito: false
+  - de: em-execucao
+    para: em-homologacao
+    niveis: [story, task]
+    condicoes:
+      - predicado: sem_insumos_em_escrita
+        parametros:
+          permitir_em_task: true
+  - de: em-execucao
+    para: entregue
+    niveis: [story, task, pequena-entrega]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+      - predicado: sem_insumos_em_escrita
+        parametros:
+          permitir_em_task: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-homologacao
+    para: em-execucao
+    niveis: [story, task]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-homologacao
+    para: em-refinamento-tecnico
+    niveis: [story, task]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-homologacao
+    para: entregue
+    niveis: [epico, feature, story, task]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+    ganchos:
+      - encerrar_filhas_em_cascata
+
+  # Saídas da parada (despriorizada)
+  - de: despriorizada
+    para: priorizada
+    niveis: [story]
+  - de: despriorizada
+    para: cancelada
+    niveis: [story]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: despriorizada
+    para: descartada
+    niveis: [story]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+
+  # Fechamentos comuns de planejado (ideia sai só de captada para englobada/descartada)
+  - de: captada
+    para: englobada
+    niveis: [ideia, epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: captada
+    para: descartada
+    niveis: [ideia, epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: captada
+    para: cancelada
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-lapidacao
+    para: cancelada
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-lapidacao
+    para: englobada
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-lapidacao
+    para: descartada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-parecer
+    para: cancelada
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-parecer
+    para: englobada
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-parecer
+    para: descartada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-desenho
+    para: cancelada
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-desenho
+    para: englobada
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-desenho
+    para: descartada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: priorizada
+    para: cancelada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: priorizada
+    para: englobada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: priorizada
+    para: descartada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: priorizada
+    para: entregue
+    niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-refinamento-tecnico
+    para: cancelada
+    niveis: [story, task]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-refinamento-tecnico
+    para: englobada
+    niveis: [story, task]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-refinamento-tecnico
+    para: descartada
+    niveis: [story, task]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-execucao
+    para: cancelada
+    niveis: [story, task, pequena-entrega]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-execucao
+    para: englobada
+    niveis: [story, task, pequena-entrega]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-execucao
+    para: descartada
+    niveis: [story, task, pequena-entrega]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-homologacao
+    para: cancelada
+    niveis: [epico, feature, story, task]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-homologacao
+    para: englobada
+    niveis: [epico, feature, story, task]
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-homologacao
+    para: descartada
+    niveis: [epico, feature, story, task]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+
+  # Cadeia obrigatória do incidente (não se encurta)
+  - de: detectado
+    para: em-mitigacao
+  - de: em-mitigacao
+    para: mitigado
+  - de: mitigado
+    para: resolvido
+    ganchos:
+      - fechar_incidente_dora
+
+secoes:
+  - chave: negocio
+    rotulo: Negócio
+    ordem: 1
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: referencial
+    rotulo: Referencial
+    ordem: 2
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: raio-de-ataque
+    rotulo: Raio de ataque
+    ordem: 3
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: comportamento-esperado
+    rotulo: Comportamento esperado
+    ordem: 4
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: travas
+    rotulo: Travas
+    ordem: 5
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: ambiente
+    rotulo: Ambiente
+    ordem: 6
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: entrega
+    rotulo: Entrega
+    ordem: 7
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: aceite
+    rotulo: Aceite
+    ordem: 8
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
+    niveis: [story]
+    grupo: contrato
+    vale_como_ordem: aposta-pai
+  - chave: plano
+    rotulo: Plano
+    ordem: 9
+    forma: mista
+    quem_escreve: executora
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-execucao]
+    niveis: [story]
+    grupo: trabalho-do-executor
+    vale_como_ordem: nunca
+  - chave: problema
+    rotulo: Problema
+    ordem: 1
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [feature]
+    grupo: fluxo
+    vale_como_ordem: aposta
+  - chave: serve-a
+    rotulo: Serve a
+    ordem: 2
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [feature]
+    grupo: fluxo
+    vale_como_ordem: aposta
+  - chave: solucao
+    rotulo: Solução
+    ordem: 3
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-parecer]
+    niveis: [feature]
+    grupo: fluxo
+    vale_como_ordem: aposta
+  - chave: uso
+    rotulo: Uso
+    ordem: 4
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    niveis: [feature]
+    grupo: fluxo
+    vale_como_ordem: aposta
+  - chave: fora
+    rotulo: Fora
+    ordem: 5
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [feature]
+    grupo: fluxo
+    vale_como_ordem: aposta
+  - chave: sai-quando
+    rotulo: Sai quando
+    ordem: 6
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [feature]
+    grupo: fluxo
+    vale_como_ordem: aposta
+  - chave: apetite
+    rotulo: Apetite
+    ordem: 7
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
+    niveis: [feature]
+    grupo: fluxo
+    vale_como_ordem: aposta
+  - chave: diagnostico
+    rotulo: Diagnóstico
+    ordem: 1
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [epico]
+    grupo: fluxo
+    vale_como_ordem: aceite-frente
+  - chave: rumo
+    rotulo: Rumo
+    ordem: 2
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [epico]
+    grupo: fluxo
+    vale_como_ordem: aceite-frente
+  - chave: principios
+    rotulo: Princípios
+    ordem: 3
+    forma: lista-numerada
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [epico]
+    grupo: fluxo
+    vale_como_ordem: aceite-frente
+  - chave: estado-futuro
+    rotulo: Estado futuro
+    ordem: 4
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-lapidacao]
+    niveis: [epico]
+    grupo: fluxo
+    vale_como_ordem: aceite-frente
+
+ligacoes_obrigatorias:
+  - ligacao: toca
+    destinos: [capacidade]
+  - ligacao: esta-com
+    niveis: [epico, feature, story, pequena-entrega]
+    destinos: [cadeira]
+
+ganchos:
+  - despachar_balde_pequena_entrega
+  - retratar_balde_pequena_entrega
+  - fechar_incidente_dora
+  - parar_filhas_em_andamento
+  - retomar_filhas_paradas
+  - encerrar_filhas_em_cascata
