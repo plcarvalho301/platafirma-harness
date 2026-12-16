@@ -702,6 +702,7 @@ codigos:
     proximo: "ops despachar pipeline copiar-lousas --param conferir=true"
   - codigo: projecao-invalida
     classe_saida: bloqueio
+    dispara: null
     atos: [despachar]
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A compilação ou reversão da projeção falhou mantendo a cópia ativa intacta: {detalhe}"

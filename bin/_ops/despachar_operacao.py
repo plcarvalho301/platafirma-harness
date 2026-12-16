@@ -412,6 +412,9 @@ def _resolver_bancada_harness(chave: str) -> tuple[Path | None, int | None]:
         if cadeira.startswith(prefixo):
             cadeira = cadeira[len(prefixo) :]
     base_wt = raiz_b / "wt" / "platafirma-harness"
+    direto = base_wt / limpa
+    if (direto / ".git").exists():
+        return direto, None
     if cadeira:
         cand = base_wt / cadeira / limpa
         if (cand / ".git").exists():
@@ -645,7 +648,9 @@ def _executar_projecoes(slug: str, params: dict[str, Any], *, como_json: bool) -
             )
         )
     if proc.returncode != 0:
-        detalhe = (proc.stderr or proc.stdout).strip()
+        bruto = (proc.stderr or proc.stdout).strip()
+        linhas_proj = [ln.strip() for ln in bruto.splitlines() if ln.strip().startswith("projecoes:")]
+        detalhe = "\n".join(linhas_proj) if linhas_proj else bruto
         return _traduzir_erro_projecoes(slug, proc.returncode, detalhe)
     if proc.stderr:
         sys.stderr.write(proc.stderr)
