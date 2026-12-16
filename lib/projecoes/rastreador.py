@@ -444,16 +444,10 @@ def compilar_rastreador(
     """Valida todos os fluxos em `registro/fluxos/*.yaml` e monta o corpo de `rastreador.json`."""
     fluxos = _compilar_fluxos(arvore_harness)
     classes_olaria, moldes_shapes = _extrair_classes_e_moldes(fichas_shape)
-    padrao = "legado" if "legado" in fluxos else next(iter(fluxos))
     return {
         "predicados_fechados": sorted(PREDICADOS_FECHADOS),
         "ganchos_fechados": sorted(GANCHOS_FECHADOS),
-        "fluxos_padrao_por_nivel": {
-            "ideia": padrao,
-            "epico": padrao,
-            "feature": padrao,
-            "story": padrao,
-        },
+        "fluxos_padrao_por_nivel": {},
         "fluxos": fluxos,
         "classes_olaria": classes_olaria,
         "moldes_shapes": moldes_shapes,

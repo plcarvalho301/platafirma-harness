@@ -847,7 +847,7 @@ operacoes:
             resumo: justificativa da troca de fluxo
           - flag: "--json"
             resumo: emite a resposta da API em JSON
-        exemplo: "tarefas fluxo trocar 5100 legado --motivo \"card segue fluxo legado\""
+        exemplo: "tarefas fluxo trocar 5100 especificar-entregas --motivo \"card segue fluxo da casa\""
     flags:
       - flag: "--nivel <nivel>"
         resumo: filtra fluxos compatíveis com o nível informado (em listar)

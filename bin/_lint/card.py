@@ -289,8 +289,6 @@ def _resolver_fluxo(
         fluxo_id = str(padroes.get(nivel_norm) or "").strip().lower()
         if not fluxo_id and nivel_norm in ("pequena-entrega", "incidente", "task"):
             fluxo_id = str(padroes.get("story") or "").strip().lower()
-        if not fluxo_id and "legado" in fluxos:
-            fluxo_id = "legado"
     fdoc = fluxos.get(fluxo_id) if fluxo_id else None
     if not isinstance(fdoc, dict):
         raise ValueError(

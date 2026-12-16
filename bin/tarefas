@@ -1297,7 +1297,7 @@ listar() { # listar [filtros] [--fluxo <slug>] [--paradas] [--ultimos <n>] [--js
         ;;
       --fluxo)
         if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-          local msg_fl="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          local msg_fl="--fluxo exige o slug de um fluxo (ex.: construir-entrega ou especificar-entregas)"
           printf '%s\n' "$msg_fl" >&2
           _emitir_erro 2 "argumento-invalido" "tarefas listar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
           exit 2
@@ -1375,7 +1375,7 @@ listar_tudo() { # listar_tudo [filtros] [--fluxo <slug>] [--json] [--ultimos <n>
         ;;
       --fluxo)
         if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-          local msg_fl="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          local msg_fl="--fluxo exige o slug de um fluxo (ex.: construir-entrega ou especificar-entregas)"
           printf '%s\n' "$msg_fl" >&2
           _emitir_erro 2 "argumento-invalido" "tarefas listar-tudo" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
           exit 2
@@ -2223,7 +2223,7 @@ criar() {
         shift 2 ;;
       --fluxo)
         if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-          local msg_fl="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          local msg_fl="--fluxo exige o slug de um fluxo (ex.: construir-entrega ou especificar-entregas)"
           printf '%s\n' "$msg_fl" >&2
           _emitir_erro 2 "argumento-invalido" "tarefas criar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
           return 2
@@ -2300,7 +2300,46 @@ criar() {
     _confere_missao "$missao" "$nivel_slug"
   fi
   local secoes_final_json="$secoes_cli_json" tem_secoes="$tem_secoes_cli"
-  local desc_para_ra="$desc" fluxo_estagio_inicial="" fluxo_eh_legado=0
+  local desc_para_ra="$desc" fluxo_estagio_inicial=""
+  local exige_fluxo_cli=0
+  if [ "$classe" = "incidente" ] || [ "$n" = 0 ] || [ "$n" = 1 ] || [ "$n" = 2 ]; then
+    exige_fluxo_cli=1
+  elif [ "$n" = 4 ] && [ -n "$estado_opt" ] && [ "$estado_opt" != "captada" ]; then
+    exige_fluxo_cli=1
+  fi
+  if [ -z "$fluxo_opt" ] && [ "$exige_fluxo_cli" -eq 1 ]; then
+    local proj_arq_ob; proj_arq_ob=$(mktemp)
+    _carregar_projecao_fluxos_json "tarefas criar" "$nivel_slug" "$proj_arq_ob" || { local rc_po=$?; rm -f "$proj_arq_ob"; return "$rc_po"; }
+    local py_ob; py_ob="$(_pf_ajuda_python)"
+    local info_ob
+    info_ob=$(PF_PROJ_ARQ="$proj_arq_ob" PF_CLASSE="$classe" PF_NIVEL_SLUG="$nivel_slug" "$py_ob" - <<'PY'
+import json, os
+with open(os.environ["PF_PROJ_ARQ"], encoding="utf-8") as _f:
+    proj = json.load(_f)
+fluxos = proj.get("fluxos") or {}
+classe = os.environ["PF_CLASSE"].strip().lower()
+nivel = os.environ["PF_NIVEL_SLUG"].strip().lower()
+def aceita(fdoc):
+    if classe == "incidente":
+        return any(isinstance(e, dict) and e.get("classe") == "incidente" for e in (fdoc.get("estagios") or []))
+    sup = set(fdoc.get("niveis_suportados") or [])
+    nb = fdoc.get("nivel")
+    if isinstance(nb, str) and nb:
+        sup.add(nb)
+    return nivel in sup
+validos = sorted(k for k, v in fluxos.items() if isinstance(v, dict) and aceita(v))
+lista = ", ".join(validos) if validos else "(nenhum)"
+print(json.dumps({"erro": f"informe --fluxo <slug> para abrir card de {nivel} (fluxos válidos para {nivel}: {lista})", "validos": validos}, ensure_ascii=False))
+PY
+    )
+    rm -f "$proj_arq_ob"
+    local msg_ob fatos_ob
+    msg_ob=$(printf '%s' "$info_ob" | jq -r '.erro')
+    fatos_ob=$(printf '%s' "$info_ob" | jq -c --arg n "$nivel_slug" '{nivel: $n, fluxos_validos: (.validos // [])}')
+    printf '%s\n' "$msg_ob" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas criar" "--fluxo" "verbo:tarefas#o-que-trava" "$msg_ob" "tarefas fluxo listar --nivel $nivel_slug" "$fatos_ob"
+    return 2
+  fi
   if [ -n "$fluxo_opt" ]; then
     if [ "$n" = 3 ]; then
       local msg_tf="task não tem fluxo próprio"
@@ -2406,7 +2445,6 @@ if combinadas and not desc.strip():
 print(json.dumps({
     "ok": True,
     "estagio_inicial": str(fdoc.get("estagio_inicial") or ""),
-    "eh_legado": bool(fid == "legado" or fdoc.get("regras_legado")),
     "secoes": combinadas,
     "desc_ra": desc_ra,
 }, ensure_ascii=False))
@@ -2423,7 +2461,6 @@ PY
       return 2
     fi
     fluxo_estagio_inicial=$(printf '%s' "$analise_f" | jq -r '.estagio_inicial // empty')
-    [ "$(printf '%s' "$analise_f" | jq -r '.eh_legado')" = "true" ] && fluxo_eh_legado=1
     local sec_calc; sec_calc=$(printf '%s' "$analise_f" | jq -c '.secoes // {}')
     if [ "$(printf '%s' "$sec_calc" | jq 'length')" -gt 0 ]; then
       secoes_final_json="$sec_calc"
@@ -2449,7 +2486,7 @@ PY
     est_default="priorizada"
   fi
   local est=""
-  if [ -n "$fluxo_opt" ] && [ "$fluxo_eh_legado" -eq 0 ] && [ -z "$estado_opt" ] && [ -z "${PF_ESTADO_INICIAL:-}" ]; then
+  if [ -n "$fluxo_opt" ] && [ -z "$estado_opt" ] && [ -z "${PF_ESTADO_INICIAL:-}" ]; then
     est="${fluxo_estagio_inicial:-$est_default}"
   else
     est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
@@ -4194,7 +4231,7 @@ modelo() {
     case "$1" in
       --fluxo)
         if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-          local msg_mf="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          local msg_mf="--fluxo exige o slug de um fluxo (ex.: construir-entrega ou especificar-entregas)"
           printf '%s\n' "$msg_mf" >&2
           _emitir_erro 2 "argumento-invalido" "tarefas modelo" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_mf" "tarefas fluxo listar"
           return 2
@@ -4361,7 +4398,6 @@ import json, os, sys
 with open(os.environ["PF_PROJ_ARQ"], encoding="utf-8") as _f:
     proj = json.load(_f)
 fluxos = proj.get("fluxos") or {}
-padroes = proj.get("fluxos_padrao_por_nivel") or {}
 fid = os.environ.get("PF_FLUXO_PED", "").strip().lower()
 nivel = os.environ.get("PF_NIVEL_SLUG", "").strip().lower()
 
@@ -4376,12 +4412,12 @@ def aceita_nivel(fdoc, niv):
         sup.add(nb)
     return niv in sup
 
-if not fid:
-    fid = str(padroes.get(nivel) or "").strip().lower()
-    if not fid and "legado" in fluxos:
-        fid = "legado"
-
 validos = sorted(k for k, v in fluxos.items() if isinstance(v, dict) and aceita_nivel(v, nivel))
+if not fid:
+    lista = ", ".join(validos) if validos else ", ".join(sorted(fluxos))
+    alvo = f" para {nivel}" if nivel else ""
+    print(json.dumps({"ok": False, "erro": f"informe --fluxo <slug> para consultar o molde{alvo} (fluxos válidos{alvo}: {lista})", "validos": validos}, ensure_ascii=False))
+    sys.exit(0)
 fdoc = fluxos.get(fid)
 if not isinstance(fdoc, dict):
     lista = ", ".join(validos) if validos else ", ".join(sorted(fluxos))
