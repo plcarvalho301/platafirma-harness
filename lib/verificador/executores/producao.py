@@ -1442,6 +1442,118 @@ def _verificar_rotas_rastreador(ctx: ContextoProducao) -> tuple[list[VereditoIte
     return itens, houve_nao_olhado
 
 
+def _avaliar_projecao_rastreador(
+    info: Mapping[str, Any],
+    motor: str,
+) -> tuple[VereditoItem, bool]:
+    alvo_chave = "servico:rastreador:projecao"
+    serv = dict(info)
+    aponts_disco: list[Apontamento] = []
+    if not info.get("rastreador_integro"):
+        aponts_disco.append(
+            Apontamento(
+                item="PR3",
+                alvo=alvo_chave,
+                lugar=str(info.get("caminho_rastreador") or "projecoes/current/rastreador.json"),
+                exigencia=str(info.get("erro_rastreador") or "rastreador.json ausente ou inválido em disco"),
+                severidade="bloqueante",
+                cura="rode `ops despachar pipeline compilar-projecoes` para recompilar a cópia publicada",
+            )
+        )
+    if not info.get("mapa_integro"):
+        aponts_disco.append(
+            Apontamento(
+                item="PR3",
+                alvo=alvo_chave,
+                lugar=str(info.get("caminho_mapa") or "projecoes/current/mapa-capacidades.json"),
+                exigencia=str(info.get("erro_mapa") or "mapa-capacidades.json ausente ou inválido em disco"),
+                severidade="bloqueante",
+                cura="rode `ops despachar pipeline compilar-projecoes` para recompilar a cópia publicada",
+            )
+        )
+    if aponts_disco:
+        return (
+            VereditoItem(
+                alvo=alvo_chave,
+                resultado="nao",
+                constatacao="divergente",
+                apontamentos=tuple(aponts_disco),
+                motor=motor,
+                versao_servico=resolver_versao_servico_real(),
+                servido=serv,
+            ),
+            False,
+        )
+    if not info.get("disponivel"):
+        err = str(info.get("erro") or "/health inalcançável")
+        ap = ("PR0", "/health", f"rota '/health' do rastreador inalcançável: {err}", "verifique rastreador-api e repita")
+        return item_veredito(alvo_chave, "nao-sei", motor, apontamento=ap, servido=serv), True
+    if info.get("status") != _HTTP_OK_SONDA or not info.get("json_valido"):
+        detalhe = str(info.get("erro") or f"HTTP {info.get('status')}")
+        ap = ("PR1", "/health", f"rota '/health' do rastreador inválida: {detalhe}", "inspecione rastreador-api")
+        return item_veredito(alvo_chave, "nao", motor, apontamento=ap, servido=serv), False
+    digest_disco = str(info.get("digest_disco") or "").strip()
+    digest_servido = str(info.get("digest_servido") or "").strip() or None
+    if digest_servido is None:
+        aviso = Apontamento(
+            item="PR5",
+            alvo=alvo_chave,
+            lugar="/health",
+            exigencia=(
+                "rota '/health' do rastreador ainda não expõe projecao_digest "
+                "(entrega seguinte #5072 ainda não subiu); integridade em disco conferida"
+            ),
+            severidade="aviso",
+            cura="promover a entrega #5072 para o rastreador expor projecao_digest em /health",
+        )
+        return (
+            VereditoItem(
+                alvo=alvo_chave,
+                resultado="sim",
+                constatacao="conforme",
+                apontamentos=(aviso,),
+                motor=motor,
+                versao_servico=resolver_versao_servico_real(),
+                servido=serv,
+            ),
+            False,
+        )
+    if digest_servido != digest_disco:
+        ap_div = Apontamento(
+            item="PR3",
+            alvo=alvo_chave,
+            lugar="/health",
+            exigencia=(
+                f"projeção carregada pelo rastreador ({digest_servido[:12]}) diverge "
+                f"da cópia publicada em disco ({digest_disco[:12]})"
+            ),
+            severidade="bloqueante",
+            cura="recarregue o rastreador ou confira a montagem de /app/projecoes e repita",
+        )
+        return (
+            VereditoItem(
+                alvo=alvo_chave,
+                resultado="nao",
+                constatacao="divergente",
+                apontamentos=(ap_div,),
+                motor=motor,
+                versao_servico=resolver_versao_servico_real(),
+                servido=serv,
+            ),
+            False,
+        )
+    return item_veredito(alvo_chave, "sim", motor, servido=serv), False
+
+
+def _verificar_projecao_rastreador(ctx: ContextoProducao) -> tuple[VereditoItem, bool]:
+    prazo_ms = int(max(500.0, (ctx.limite_mono - time.monotonic()) * 1000.0))
+    if hasattr(ctx.adaptador, "sondar_projecao_rastreador"):
+        info = ctx.adaptador.sondar_projecao_rastreador(prazo_ms=prazo_ms)
+    else:
+        info = SondasHost().sondar_projecao_rastreador(prazo_ms=prazo_ms)
+    return _avaliar_projecao_rastreador(info, ctx.regua.servico)
+
+
 def _verificar_extras_stack(
     slug_stack: str,
     prontos: Sequence[VereditoItem],
@@ -1469,14 +1581,16 @@ def _verificar_extras_stack(
         return itens_le
     if slug_stack == "rastreador":
         itens_r, no_r = _verificar_rotas_rastreador(ctx)
-        if no_r:
+        item_proj, no_proj = _verificar_projecao_rastreador(ctx)
+        itens_rast = [*itens_r, item_proj]
+        if no_r or no_proj:
             raise parcial_nao_olhado(
                 "rastreador",
                 f"stack:{slug_stack}",
-                "uma ou mais rotas críticas do rastreador não puderam ser sondadas",
-                [*prontos, *itens_r],
+                "uma ou mais rotas ou a projeção do rastreador não puderam ser sondadas",
+                [*prontos, *itens_rast],
             )
-        return itens_r
+        return itens_rast
     return []
 
 

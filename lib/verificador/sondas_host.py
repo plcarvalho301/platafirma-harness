@@ -39,6 +39,7 @@ _BYTES_CABECALHO_QUADRO = 4
 _MIN_COLUNAS_LIST_UNITS = 4
 _MIN_PARTES_SERVICO = 2
 _TAM_MAX_QUADRO_SAUDE = 512 * 1024
+_VERSAO_FORMATO_PROJECAO = 1
 
 _DAEMONS_SOQUETE_PADRAO: Mapping[str, str] = {
     "leitor.service": "/run/platafirma/leitor/leitor.sock",
@@ -745,6 +746,125 @@ class SondasHost:
         restante_s = max(0.5, prazo_ms / 1000.0)
         timeout_rota = min(5.0, max(0.5, restante_s / max(1, len(alvos))))
         return [self._sondar_uma_rota_rastreador(base, rota, timeout_rota) for rota in alvos]
+
+    @staticmethod
+    def _erro_estrutura_projecao(
+        dados: Any,
+        caminho: Path,
+        chaves_obrigatorias: Sequence[str],
+    ) -> tuple[str, str]:
+        if not isinstance(dados, dict):
+            return "", f"raiz inválida em {caminho}"
+        proc = dados.get("procedencia")
+        versao = dados.get("versao_formato")
+        if versao is None and isinstance(proc, Mapping):
+            versao = proc.get("versao_formato")
+        if isinstance(versao, bool) or versao != _VERSAO_FORMATO_PROJECAO:
+            return "", f"versao_formato inválida ({versao!r}) em {caminho}"
+        declarado = str(proc.get("digest") or "").strip() if isinstance(proc, Mapping) else ""
+        if not declarado:
+            return "", f"procedencia.digest ausente em {caminho}"
+        faltando = [ch for ch in chaves_obrigatorias if ch not in dados]
+        if faltando:
+            return declarado, f"campos obrigatórios ausentes em {caminho}: {', '.join(faltando)}"
+        return declarado, ""
+
+    @classmethod
+    def _validar_projecao_disco(
+        cls,
+        caminho: Path,
+        *,
+        chaves_obrigatorias: Sequence[str],
+    ) -> tuple[bool, str, str]:
+        if not caminho.is_file():
+            return False, "", f"arquivo ausente em {caminho}"
+        try:
+            dados = json.loads(caminho.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return False, "", f"JSON ilegível em {caminho}: {exc}"
+        declarado, erro_est = cls._erro_estrutura_projecao(dados, caminho, chaves_obrigatorias)
+        if erro_est:
+            return False, declarado, erro_est
+        conteudo = {k: v for k, v in dados.items() if k not in ("versao_formato", "procedencia")}
+        serializado = json.dumps(conteudo, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        calculado = hashlib.sha256(serializado.encode("utf-8")).hexdigest()
+        if calculado != declarado:
+            return (
+                False,
+                declarado,
+                f"digest divergente em {caminho} (declarado {declarado[:12]}, calculado {calculado[:12]})",
+            )
+        return True, declarado, ""
+
+    @staticmethod
+    def _sondar_health_projecao(base: str, timeout_s: float) -> dict[str, Any]:
+        url = f"{base}/health"
+        res: dict[str, Any] = {
+            "url": url,
+            "disponivel": False,
+            "status": None,
+            "json_valido": False,
+            "digest_servido": None,
+            "erro": "",
+        }
+        if urlparse(url).scheme not in {"http", "https"}:
+            return {**res, "erro": f"esquema inválido em {url}"}
+        req = Request(
+            url,
+            headers={"Accept": "application/json", "x-auth-request-preferred-username": "ti"},
+            method="GET",
+        )
+        try:
+            with urlopen(req, timeout=timeout_s) as resp:  # noqa: S310 -- loopback local validado
+                status = int(resp.status)
+                corpo = resp.read().decode("utf-8", "replace")
+        except HTTPError as exc:
+            return {**res, "disponivel": True, "status": int(exc.code), "erro": f"HTTP {exc.code}"}
+        except (URLError, TimeoutError, OSError) as exc:
+            return {**res, "erro": str(exc)}
+        try:
+            dados = json.loads(corpo) if corpo.strip() else {}
+        except ValueError as exc:
+            return {**res, "disponivel": True, "status": status, "erro": f"JSON inválido: {exc}"}
+        digest_bruto = dados.get("projecao_digest") if isinstance(dados, Mapping) else None
+        digest_servido = str(digest_bruto).strip() if isinstance(digest_bruto, str) and digest_bruto.strip() else None
+        return {
+            **res,
+            "disponivel": True,
+            "status": status,
+            "json_valido": True,
+            "digest_servido": digest_servido,
+        }
+
+    def sondar_projecao_rastreador(self, *, prazo_ms: int = 5000) -> dict[str, Any]:
+        """Confere rastreador.json e mapa-capacidades.json em disco e consulta /health do rastreador."""
+        override = (self._env.get("PF_PROJECOES_DIR") or "").strip()
+        proj_dir = Path(override) if override else (self._release_raiz / "projecoes")
+        cur_dir = proj_dir / "current"
+        arq_rast = cur_dir / "rastreador.json"
+        arq_mapa = cur_dir / "mapa-capacidades.json"
+        rast_ok, digest_disco, erro_rast = self._validar_projecao_disco(
+            arq_rast,
+            chaves_obrigatorias=("fluxos", "predicados_fechados"),
+        )
+        mapa_ok, digest_mapa, erro_mapa = self._validar_projecao_disco(
+            arq_mapa,
+            chaves_obrigatorias=("capacidades", "caminhos", "matriz", "notas_transversais"),
+        )
+        base = self._base_rastreador(self._env)
+        timeout_s = min(5.0, max(0.5, prazo_ms / 1000.0))
+        saude = self._sondar_health_projecao(base, timeout_s)
+        return {
+            **saude,
+            "caminho_rastreador": str(arq_rast),
+            "caminho_mapa": str(arq_mapa),
+            "rastreador_integro": rast_ok,
+            "erro_rastreador": erro_rast,
+            "mapa_integro": mapa_ok,
+            "erro_mapa": erro_mapa,
+            "digest_disco": digest_disco,
+            "digest_mapa_disco": digest_mapa,
+        }
 
     def listar_units_usuario(self, prazo_ms: int) -> list[dict[str, Any]]:
         """Lista units de serviço do systemd de usuário em modo somente-leitura."""
