@@ -1,0 +1,316 @@
+# Fluxo de valor desenhar solução (fluxo-de-valor:desenhar-solucao), story #5076.
+# Reusa os estágios do rastreador com o nome e a coluna da ficha:
+# em-lapidacao = rascunhada, em-parecer = circulada, em-desenho = desenhando, em-homologacao = formalizada.
+# Nenhum estágio sai das filhas: o card anda sozinho até a decisão do dono (regra 2026.4857.r5).
+identificador: desenhar-solucao
+nome: Desenhar solução
+versao: "1.0.0"
+descricao: O problema que pede desenho antes de virar funcionalidade ganha as definições e as referências que dizem como a casa o resolve, e chega à decisão do dono sem story nem peça.
+nivel: feature
+raia: desenhar-solucao
+estagio_inicial: em-lapidacao
+
+estagios:
+  - id: em-lapidacao
+    nome: Rascunhada
+    ordem: 20
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: pedido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: em-parecer
+    nome: Circulada
+    ordem: 30
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: prometido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: em-desenho
+    nome: Desenhando
+    ordem: 35
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: executando
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: em-homologacao
+    nome: Formalizada
+    ordem: 80
+    fase: delivery
+    natureza: ativo
+    classe: planejado
+    papel_coluna: apresentado
+    espera_dono: true
+    predicado_espera_dono: sempre
+    saidas_dono:
+      - rotulo: Aceitar a solução
+        destino: entregue
+        tipo: aceita
+        exige_motivo: false
+      - rotulo: Mandar refazer
+        destino: em-desenho
+        tipo: manda-refazer
+        exige_motivo: true
+      - rotulo: Cancelar
+        destino: cancelada
+        tipo: descarta
+        exige_motivo: true
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: entregue
+    nome: Entregue
+    ordem: 90
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+  - id: cancelada
+    nome: Cancelada
+    ordem: 110
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+  - id: englobada
+    nome: Englobada
+    ordem: 120
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+  - id: descartada
+    nome: Descartada
+    ordem: 140
+    fase: terminal
+    natureza: terminal
+    classe: planejado
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+    oculto: true
+
+passagens:
+  - de: em-lapidacao
+    para: em-parecer
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+  - de: em-parecer
+    para: em-desenho
+    condicoes:
+      - predicado: sem_comentarios_abertos
+        parametros:
+          tipos: [pergunta, buraco, requisito]
+      - predicado: secoes_obrigatorias_do_estagio
+  - de: em-desenho
+    para: em-homologacao
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: tem_filhas_ou_documentos
+        parametros:
+          minimo: 1
+  - de: em-homologacao
+    para: entregue
+  - de: em-homologacao
+    para: em-desenho
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-parecer
+    para: em-lapidacao
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-desenho
+    para: em-parecer
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: em-lapidacao
+    para: descartada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-parecer
+    para: descartada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-desenho
+    para: descartada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-homologacao
+    para: descartada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-lapidacao
+    para: cancelada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-parecer
+    para: cancelada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-desenho
+    para: cancelada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-homologacao
+    para: cancelada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-lapidacao
+    para: englobada
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-parecer
+    para: englobada
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
+    ganchos:
+      - encerrar_filhas_em_cascata
+
+secoes:
+  - chave: problema
+    rotulo: Problema
+    ordem: 1
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-parecer, em-desenho, em-homologacao]
+    grupo: fluxo
+    vale_como_ordem: homologacao
+  - chave: resultado-esperado
+    rotulo: Resultado esperado
+    ordem: 2
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-desenho, em-homologacao]
+    grupo: fluxo
+    vale_como_ordem: homologacao
+  - chave: alternativas-e-compromissos
+    rotulo: Alternativas e compromissos
+    ordem: 3
+    forma: tabela
+    colunas: [Alternativa, Ganha, Cede, Desfecho]
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-desenho, em-homologacao]
+    grupo: fluxo
+    vale_como_ordem: homologacao
+  - chave: limite-de-porte
+    rotulo: Limite de porte
+    ordem: 4
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: fluxo
+    vale_como_ordem: homologacao
+  - chave: uso
+    rotulo: Uso
+    ordem: 5
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: fluxo
+    vale_como_ordem: homologacao
+  - chave: desenho-escolhido
+    rotulo: Desenho escolhido
+    ordem: 6
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-homologacao]
+    grupo: fluxo
+    vale_como_ordem: homologacao
+  - chave: fora
+    rotulo: Fora
+    ordem: 7
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-desenho, em-homologacao]
+    grupo: fluxo
+    vale_como_ordem: homologacao
+  - chave: sai-quando
+    rotulo: Sai quando
+    ordem: 8
+    forma: lista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-homologacao]
+    grupo: fluxo
+    vale_como_ordem: homologacao
+
+ligacoes_obrigatorias:
+  - ligacao: toca
+    destinos: [capacidade]
+  - ligacao: esta-com
+    destinos: [cadeira]
+
+ganchos:
+  - encerrar_filhas_em_cascata

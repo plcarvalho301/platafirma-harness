@@ -1,0 +1,82 @@
+# Fluxo de valor restabelecer produção (fluxo-de-valor:restabelecer-producao), story #5076.
+# Alertado mora fora do card: o incidente nasce já identificado.
+# Reusa os estágios do incidente com o nome e a coluna da ficha:
+# detectado = identificado, em-mitigacao = mitigando, mitigado = resolvido (pós-morte), resolvido = fora do fluxo.
+# As seções próprias do incidente e o tipo dele chegam no #5068.
+identificador: restabelecer-producao
+nome: Restabelecer produção
+versao: "1.0.0"
+descricao: Quem usa um serviço que deixou de cumprir o pacto volta a ter a produção no ar, e a casa sai do caso com ao menos uma ação que evita a repetição.
+nivel: story
+raia: restabelecer-producao
+estagio_inicial: detectado
+
+estagios:
+  - id: detectado
+    nome: Identificado
+    ordem: 210
+    fase: incidente
+    natureza: ativo
+    classe: incidente
+    papel_coluna: prometido
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: em-mitigacao
+    nome: Mitigando
+    ordem: 220
+    fase: incidente
+    natureza: ativo
+    classe: incidente
+    papel_coluna: executando
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: mitigado
+    nome: Resolvido
+    ordem: 230
+    fase: incidente
+    natureza: fila
+    classe: incidente
+    papel_coluna: apresentado
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: resolvido
+    nome: Encerrado
+    ordem: 240
+    fase: terminal
+    natureza: terminal
+    classe: incidente
+    papel_coluna: fora_do_quadro
+    espera_dono: false
+    predicado_espera_dono: nunca
+    fecha_comentarios: true
+    derivado_de_filhas: false
+    final: true
+
+passagens:
+  - de: detectado
+    para: em-mitigacao
+  - de: em-mitigacao
+    para: mitigado
+  - de: mitigado
+    para: resolvido
+    ganchos:
+      - fechar_incidente_dora
+
+ligacoes_obrigatorias:
+  - ligacao: toca
+    destinos: [capacidade]
+  - ligacao: esta-com
+    destinos: [cadeira]
+  - ligacao: trata-de
+
+ganchos:
+  - fechar_incidente_dora
