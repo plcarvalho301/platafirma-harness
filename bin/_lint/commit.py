@@ -52,7 +52,7 @@ def pergunta_ao_rastreador(base: str, mensagem: str, timeout: float = TIMEOUT_RA
     """Manda a mensagem e devolve (veredito, erro). Um dos dois e None, nunca os dois."""
     corpo = json.dumps({"mensagem": mensagem}).encode("utf-8")
     req = urllib.request.Request(
-        f"{base}/commits/conferir", data=corpo, method="POST",
+        f"{base}/revisoes/conferir", data=corpo, method="POST",
         headers={"content-type": "application/json"},
     )
     try:

@@ -308,7 +308,7 @@ def _buscar_item_portao(
     ref: str,
 ) -> Mapping[str, Any] | None:
     st_ref, resolved = _http_get_json(
-        f"{base}/itens/chave/{urllib.parse.quote(ref, safe='')}",
+        f"{base}/chaves/{urllib.parse.quote(ref, safe='')}",
         headers,
         prazo=PRAZO_PORTAO_HTTP_S,
     )
@@ -1245,7 +1245,7 @@ def _ler_card_terminal(ped: PedidoAnalitico, env: Mapping[str, str], saida: Text
     ref = ped.alvo.identificador
 
     resolved = _obter_json_rastreador(
-        f"{base}/itens/chave/{urllib.parse.quote(ref, safe='')}",
+        f"{base}/chaves/{urllib.parse.quote(ref, safe='')}",
         headers,
         ped.alvo.chave,
         etapa="resolver referência do card",

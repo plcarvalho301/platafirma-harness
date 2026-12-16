@@ -7,7 +7,7 @@ operacoes:
     escrita: false
     resumo: lista cards abertos no funil com filtros por cadeira, estado ou nível
     uso:
-      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--fluxo <slug>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--quadro discovery|delivery] [--campos <lista>] [--ultimos <n>] [--json]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: filtra cards pela cadeira responsável
@@ -15,6 +15,8 @@ operacoes:
         resumo: filtra cards pelo estado do fluxo
       - flag: "--nivel <nivel>"
         resumo: "filtra por nível: epico, feature, story, task, ideia ou pequena-entrega"
+      - flag: "--fluxo <slug>"
+        resumo: filtra cards pelo fluxo de valor em que correm
       - flag: "--originacao <tipo>"
         resumo: "filtra por originação: negocio, tecnico ou incidente"
       - flag: "--executor <slug>"
@@ -40,7 +42,7 @@ operacoes:
     escrita: false
     resumo: lista todos os cards abertos do funil, incluindo paradas em despriorizada
     uso:
-      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
+      - "tarefas listar-tudo [--cadeira <c>] [--estado <e>] [--nivel <n>] [--fluxo <slug>] [--originacao <o>] [--executor <c>] [--capacidade <slug>]... [--pai <id>] [--paradas] [--campos <lista>] [--ultimos <n>] [--json]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: filtra por cadeira
@@ -48,6 +50,8 @@ operacoes:
         resumo: filtra por estado
       - flag: "--nivel <nivel>"
         resumo: "filtra por nível: epico, feature, story, task, ideia ou pequena-entrega"
+      - flag: "--fluxo <slug>"
+        resumo: filtra cards pelo fluxo de valor
       - flag: "--originacao <tipo>"
         resumo: "filtra por originação: negocio, tecnico ou incidente"
       - flag: "--executor <slug>"
@@ -98,14 +102,18 @@ operacoes:
     escrita: true
     resumo: cria um novo card no funil com título posicional, nível e campos opcionais
     uso:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
     flags:
       - flag: "--desc <txt>"
         resumo: corpo do card em texto
       - flag: "--desc-stdin"
         resumo: lê o corpo do card de stdin
+      - flag: "--secao <chave>=<txt>"
+        resumo: grava seção inicial pelo identificador dela no fluxo (repetível)
       - flag: "--nivel <nivel>"
         resumo: "nível do card: épico, feature, story, task, ideia ou pequena-entrega (default: story)"
+      - flag: "--fluxo <slug>"
+        resumo: fluxo de valor em que o card nasce (omitido usa o fluxo padrão do nível)
       - flag: "--cadeira <slug>"
         resumo: cadeira dona do card
       - flag: "--pai <id>"
@@ -133,8 +141,10 @@ operacoes:
     escrita: true
     resumo: altera campos, título ou corpo de um card existente
     uso:
-      - "tarefas editar <id> [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
+      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
+      - flag: "--secao <chave>"
+        resumo: grava ou edita apenas uma seção do card sem alterar as demais
       - flag: "--titulo <txt>"
         resumo: novo título do card
       - flag: "--desc <txt>"
@@ -174,12 +184,16 @@ operacoes:
   - nome: modelo
     ato_catalogo: ler
     escrita: false
-    resumo: mostra o molde de campos para criação de card ou comentário tipado
+    resumo: mostra as seções declaradas pelo fluxo de um nível de card ou o molde de comentário tipado
     uso:
-      - "tarefas modelo <épico|feature|story|task>"
+      - "tarefas modelo <épico|feature|story|task> [--fluxo <slug>]"
+      - "tarefas modelo --fluxo <slug>"
       - "tarefas modelo story [refinada|derivada]"
       - "tarefas modelo comentario [<pergunta|buraco|requisito|decisão>]"
-    exemplo: "tarefas modelo story"
+    flags:
+      - flag: "--fluxo <slug>"
+        resumo: fluxo de valor cujas seções o molde exibe
+    exemplo: "tarefas modelo story --fluxo exemplo"
 
   - nome: comentar
     ato_catalogo: escrever
@@ -732,6 +746,116 @@ operacoes:
       - flag: "--json"
         resumo: emite a lista em JSON
     exemplo: "tarefas espera-dono"
+
+  - nome: decisao
+    ato_catalogo: escrever
+    escrita: true
+    resumo: registra e lista decisões imutáveis do dono no card
+    uso:
+      - "tarefas decisao registrar <id> (--texto <txt>|--texto-stdin) [--alternativa <txt>] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]"
+      - "tarefas decisao listar <id> [--json]"
+    subcomandos:
+      - registrar
+      - listar
+    subcomandos_detalhe:
+      - nome: registrar
+        resumo: registra nova decisão do dono (apenas acréscimo; correção cria novo registro apontando o anterior)
+        uso:
+          - "tarefas decisao registrar <id> (--texto <txt>|--texto-stdin) [--alternativa <txt>] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]"
+        flags:
+          - flag: "--texto <txt>"
+            resumo: enunciado da decisão tomada pelo dono
+          - flag: "--texto-stdin"
+            resumo: lê o enunciado da decisão da entrada padrão
+          - flag: "--alternativa <txt>"
+            resumo: alternativa descartada pelo dono
+          - flag: "--data <AAAA-MM-DD>"
+            resumo: data da decisão no formato AAAA-MM-DD
+          - flag: "--sessao <id>"
+            resumo: identificador da sessão (omitido usa a sessão ativa)
+          - flag: "--corrige <did>"
+            resumo: identificador da decisão anterior que esta corrige
+          - flag: "--formaliza <did>"
+            resumo: identificador da decisão anterior que esta formaliza
+          - flag: "--json"
+            resumo: emite o registro criado em JSON
+        exemplo: "tarefas decisao registrar 5073 --texto \"Seguir com corte simples\" --alternativa \"Abrir segunda story\""
+      - nome: listar
+        resumo: lista todas as decisões do dono no card, vigentes e corrigidas
+        uso:
+          - "tarefas decisao listar <id> [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite o histórico de decisões em JSON
+        exemplo: "tarefas decisao listar 5073"
+    flags:
+      - flag: "--texto <txt>"
+        resumo: enunciado da decisão tomada pelo dono
+      - flag: "--texto-stdin"
+        resumo: lê o enunciado da decisão da entrada padrão
+      - flag: "--alternativa <txt>"
+        resumo: alternativa descartada pelo dono
+      - flag: "--data <AAAA-MM-DD>"
+        resumo: data da decisão no formato AAAA-MM-DD
+      - flag: "--sessao <id>"
+        resumo: identificador da sessão
+      - flag: "--corrige <did>"
+        resumo: identificador da decisão anterior corrigida
+      - flag: "--formaliza <did>"
+        resumo: identificador da decisão anterior formalizada
+      - flag: "--json"
+        resumo: emite a resposta em JSON
+    exemplo: "tarefas decisao listar 5073"
+
+  - nome: fluxo
+    ato_catalogo: escrever
+    escrita: true
+    resumo: consulta fluxos declarados e troca o fluxo de um card no pedido
+    uso:
+      - "tarefas fluxo listar [--nivel <n>] [--json]"
+      - "tarefas fluxo ler <slug> [--json]"
+      - "tarefas fluxo trocar <id> <fluxo> [--motivo <txt>] [--json]"
+    subcomandos:
+      - listar
+      - ler
+      - trocar
+    subcomandos_detalhe:
+      - nome: listar
+        resumo: lista os fluxos declarados na projeção publicada
+        uso:
+          - "tarefas fluxo listar [--nivel <n>] [--json]"
+        flags:
+          - flag: "--nivel <nivel>"
+            resumo: filtra fluxos compatíveis com o nível informado
+          - flag: "--json"
+            resumo: emite a lista em JSON
+        exemplo: "tarefas fluxo listar --nivel story"
+      - nome: ler
+        resumo: exibe estágios e seções de um fluxo declarado
+        uso:
+          - "tarefas fluxo ler <slug> [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite a definição do fluxo em JSON
+        exemplo: "tarefas fluxo ler exemplo"
+      - nome: trocar
+        resumo: troca o fluxo de um card ainda no pedido, preservando seções incompatíveis como insumo
+        uso:
+          - "tarefas fluxo trocar <id> <fluxo> [--motivo <txt>] [--json]"
+        flags:
+          - flag: "--motivo <txt>"
+            resumo: justificativa da troca de fluxo
+          - flag: "--json"
+            resumo: emite a resposta da API em JSON
+        exemplo: "tarefas fluxo trocar 5100 legado --motivo \"card segue fluxo legado\""
+    flags:
+      - flag: "--nivel <nivel>"
+        resumo: filtra fluxos compatíveis com o nível informado (em listar)
+      - flag: "--motivo <txt>"
+        resumo: justificativa da troca de fluxo (em trocar)
+      - flag: "--json"
+        resumo: emite a resposta em JSON
+    exemplo: "tarefas fluxo listar"
 
   - nome: verificar
     ato_catalogo: verificar

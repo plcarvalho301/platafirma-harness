@@ -2634,7 +2634,7 @@ print(json.dumps({
   fi
   while [ "$tent" -le "$tentativas" ]; do
     rc_dep=0
-    "$tarefas_bin" api-corpo POST /deploys <<<"$payload" >/dev/null 2>"$err_dep" || rc_dep=$?
+    "$tarefas_bin" api-corpo POST /implantacoes <<<"$payload" >/dev/null 2>"$err_dep" || rc_dep=$?
     [ "$rc_dep" -eq 0 ] && break
     if [ "$tent" -lt "$tentativas" ]; then
       sleep "$atraso"
