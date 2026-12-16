@@ -241,8 +241,8 @@ uso:
                                           a cadeia inteira numa chamada só
   tarefas fechar <id> [--como <estado>] [--cascata]
                                           fecha; default: entregue. Filha aberta na
-                                          subárvore? a recusa NOMEIA quem seria encerrado
-                                          junto, e `--cascata` confirma. Para mover, `mover`.
+                                          subárvore vai a cancelada sem confirmação;
+                                          `--cascata` não muda nada. Para mover, `mover`.
   tarefas apagar <id> [--cascata]        APAGA o item. Fora do miolo do fluxo (funil e
                                          terminal); `--cascata` leva a subárvore e
                                          os itens englobados por ele junto.
