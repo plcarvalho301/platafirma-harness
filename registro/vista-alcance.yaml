@@ -138,17 +138,9 @@ casa:
     - conceito
     inteligencia:
     - fenomeno
-    dados:
-    - benchmark
-    - curador
-    - custodiante
-    - levantamento
-    - medicao
-    - parecer
-    - proprietario
+    substratos:
+    - esquema
     - repositorio
-    - resenha
-    - responsavel-pelo-metodo
     - substrato
     distribuicoes:
     - distribuicao
