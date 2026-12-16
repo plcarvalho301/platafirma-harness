@@ -2382,18 +2382,16 @@ PY
   elif [ "$n" = 2 ] || [ "$n" = 3 ] || [ "$n" = 5 ]; then
     est_default="priorizada"
   fi
-  local omitir_estado=0 est="" est_ra=""
+  local est=""
   if [ -n "$fluxo_opt" ] && [ "$fluxo_eh_legado" -eq 0 ] && [ -z "$estado_opt" ] && [ -z "${PF_ESTADO_INICIAL:-}" ]; then
-    omitir_estado=1
-    est_ra="${fluxo_estagio_inicial:-$est_default}"
+    est="${fluxo_estagio_inicial:-$est_default}"
   else
     est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
-    est_ra="$est"
   fi
-  if [ "$classe" = "planejado" ] && [ "$est_ra" != "captada" ]; then
+  if [ "$classe" = "planejado" ] && [ "$est" != "captada" ]; then
     local caps_csv=""
     [ "$tem_capacidades" -eq 1 ] && caps_csv=$(printf '%s' "$capacidades_json" | jq -r 'join(", ")')
-    _regra_antes_criar "$titulo" "$nivel_slug" "$est_ra" "$cadeira" "$originacao" "$executor" "$pai" "$desc_para_ra" "$caps_csv" "$fluxo_opt" || return $?
+    _regra_antes_criar "$titulo" "$nivel_slug" "$est" "$cadeira" "$originacao" "$executor" "$pai" "$desc_para_ra" "$caps_csv" "$fluxo_opt" || return $?
   fi
   local html="" tem_d=0
   if [ "$tem_secoes" -eq 0 ] && [ -n "$desc" ]; then
@@ -2402,12 +2400,11 @@ PY
   fi
   local resp_criar chave_criada
   resp_criar=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson n "$n" --arg c "$cadeira" \
-        --arg p "$pai" --arg cl "$classe" --arg e "$est" --argjson om_e "$omitir_estado" \
+        --arg p "$pai" --arg cl "$classe" --arg e "$est" \
         --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --arg r "$registro" --arg m "$missao" --arg fl "$fluxo_opt" \
         --argjson caps "$capacidades_json" --argjson tem_caps "$tem_capacidades" \
         --argjson secs "$secoes_final_json" --argjson tem_secs "$tem_secoes" \
-     '{titulo:$t, classe:$cl}
-      + (if $om_e == 1 then {} else {estado:$e} end)
+     '{titulo:$t, classe:$cl, estado:$e}
       + (if $cl == "incidente" then {} else {nivel:$n} end)
       + (if $fl == "" then {} else {fluxo:$fl} end)
       + (if $tem_secs == 1 then {secoes:$secs} elif $tem_d == 1 then {descricao:$d} else {} end)
