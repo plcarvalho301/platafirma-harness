@@ -84,16 +84,6 @@ WITH RECURSIVE anc(uuid, slug, mae, prof) AS (
 )
 SELECT slug FROM anc ORDER BY prof ASC
 """
-_SQL_CLASSES_DE_CARD = """
-SELECT s.slug, g.endereco
-  FROM casa.shape s
-  JOIN casa.shape mae ON mae.uuid = s.mae
-  JOIN casa.golden g ON g.ficha = s.uuid
- WHERE mae.slug = 'card'
-   AND g.tipo = 'plataforma'
- ORDER BY s.slug
-"""
-_RE_NIVEL_GOLDEN = re.compile(r"\b(?:nivel|classe)\s*=\s*([^\s,)]+)", re.IGNORECASE)
 _ESTADOS_TERMINAIS_CARD = frozenset(
     {
         "entregue",
@@ -106,18 +96,12 @@ _ESTADOS_TERMINAIS_CARD = frozenset(
         "descartada",
     }
 )
-_MAPA_NIVEL_INT = {0: "epico", 1: "feature", 2: "story", 3: "task", 4: "ideia"}
 
 
 def _sem_acento(texto: str) -> str:
     return "".join(
         ch for ch in unicodedata.normalize("NFD", texto) if unicodedata.category(ch) != "Mn"
     )
-
-
-def _normalizar_nivel_card(texto: str) -> str:
-    norm = _sem_acento((texto or "").strip().lower())
-    return "epico" if norm == "epic" else norm
 
 
 def traduzir_recusa_retrato(exc: Recusa) -> Recusa:
@@ -233,7 +217,6 @@ class FicharioBanco:
         self._retrato = retrato
         self._cache_ficha: dict[str, dict[str, Any] | None] = {}
         self._cache_linhagem: dict[str, tuple[str, ...]] = {}
-        self._cache_niveis_card: dict[str, tuple[str, ...]] | None = None
 
     def _ler_completa(self, chave: str) -> dict[str, Any] | None:
         if chave in self._cache_ficha:
@@ -359,22 +342,9 @@ class FicharioBanco:
         return tuple(sorted(encontradas))
 
     def classes_do_nivel_card(self, nivel: str) -> tuple[str, ...]:
-        if self._cache_niveis_card is None:
-            try:
-                linhas = self._retrato.consultar(_SQL_CLASSES_DE_CARD)
-            except Recusa as exc:
-                raise traduzir_recusa_retrato(exc) from exc
-            mapa: dict[str, list[str]] = {}
-            for row in linhas:
-                slug = str(row.get("slug") or "").strip()
-                end = str(row.get("endereco") or "")
-                m = _RE_NIVEL_GOLDEN.search(end)
-                if slug and m:
-                    niv = _normalizar_nivel_card(m.group(1))
-                    if niv:
-                        mapa.setdefault(niv, []).append(slug)
-            self._cache_niveis_card = {k: tuple(v) for k, v in mapa.items()}
-        return self._cache_niveis_card.get(_normalizar_nivel_card(nivel), ())
+        """Stub compatível sem consulta às oito subclasses de card (regra 2026.4857.r10)."""
+        _ = nivel
+        return ()
 
     def ler_alvo(self, chave: str) -> AlvoVerificado | None:
         dados = self._ler_completa(chave)
@@ -1004,20 +974,6 @@ def _item_card_terminal(item: Mapping[str, Any]) -> bool:
     return False
 
 
-def _nivel_do_item_card(item: Mapping[str, Any]) -> str:
-    if _normalizar_nivel_card(str(item.get("classe") or "")) == "incidente":
-        return "incidente"
-    nivel_nome = _normalizar_nivel_card(str(item.get("nivel_nome") or ""))
-    if nivel_nome:
-        return nivel_nome
-    bruto = item.get("nivel")
-    if isinstance(bruto, str):
-        return _normalizar_nivel_card(bruto)
-    if isinstance(bruto, int):
-        return _MAPA_NIVEL_INT.get(bruto, "")
-    return ""
-
-
 def _ler_item_rastreador(
     chave: str,
     num: str,
@@ -1065,7 +1021,8 @@ def carregar_alvo_card(
     fichario: LeitorFichario | None = None,
     prazo_s: float = 30.0,
 ) -> AlvoVerificado:
-    """Lê `card:<n>` pela API do rastreador e devolve o alvo com o tipo concreto do nível."""
+    """Lê `card:<n>` pela API do rastreador e devolve o alvo com classe `card` e fluxo."""
+    _ = fichario
     num = chave.split(":", 1)[1].lstrip("#") if ":" in chave else chave.lstrip("#")
     item = _ler_item_rastreador(chave, num, rastreador=rastreador, prazo_s=prazo_s)
     if item.get("_inexistente"):
@@ -1080,18 +1037,16 @@ def carregar_alvo_card(
             cura=f"o card #{num} já está encerrado no rastreador; o histórico dele se lê pela busca",
             proximo=f"busca ler-analise card:{num}",
         )
-    nivel = _nivel_do_item_card(item)
-    classe_concreta = "card"
-    if nivel and fichario is not None:
-        classes = fichario.classes_do_nivel_card(nivel)
-        if classes:
-            classe_concreta = classes[0]
+    fluxo = str(item.get("fluxo") or "").strip()
+    fluxo_versao = str(item.get("fluxo_versao") or "").strip()
     return AlvoVerificado(
         chave=f"card:{num}",
-        classe=classe_concreta,
+        classe="card",
         slug=num,
         versao="vigente",
         card=num,
+        fluxo=fluxo,
+        fluxo_versao=fluxo_versao,
     )
 
 

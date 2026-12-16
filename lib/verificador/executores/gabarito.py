@@ -141,6 +141,8 @@ def executar_gabarito(
                 sha=sha_a,
                 sha_main=a.sha_main,
                 sha_anterior=a.sha_anterior,
+                fluxo=a.fluxo,
+                fluxo_versao=a.fluxo_versao,
             )
         )
 

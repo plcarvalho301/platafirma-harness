@@ -281,6 +281,8 @@ class AlvoVerificado:
     sha: str = ""
     sha_main: str = ""
     sha_anterior: str = ""
+    fluxo: str = ""
+    fluxo_versao: str = ""
 
 
 @dataclass(frozen=True, slots=True)

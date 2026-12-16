@@ -183,6 +183,8 @@ class AlvoLint:
     sha: str = ""
     sha_main: str = ""
     sha_anterior: str = ""
+    fluxo: str = ""
+    fluxo_versao: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,6 +491,7 @@ def _adaptar_card(
             alvo=nome_alvo,
             texto=texto,
             raiz=raiz,
+            fluxo=alvo.fluxo or None,
             lista=regua.lista,
         )
     else:
@@ -496,6 +499,7 @@ def _adaptar_card(
             alvo=nome_alvo,
             texto=texto,
             raiz=raiz,
+            fluxo=alvo.fluxo or None,
             lista=regua.lista,
             fecha_existe=None,
         )
@@ -691,7 +695,7 @@ class _LeitorRastreadorReal:
         if chave_cache in self._cache:
             return self._cache[chave_cache]
         ref_enc = urllib.parse.quote(num, safe="")
-        resolvido = self._get_json(f"/itens/chave/{ref_enc}")
+        resolvido = self._get_json(f"/chaves/{ref_enc}")
         if resolvido is None and num.isdigit():
             dados_item = self._get_json(f"/itens/{num}")
             dados: Mapping[str, Any] = dados_item if dados_item is not None else {"_inexistente": True}

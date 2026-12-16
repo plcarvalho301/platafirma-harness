@@ -15,12 +15,13 @@ ficou sem medir), nunca em silencio.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .resultado import Apontamento
@@ -50,18 +51,9 @@ _FC_PADRAO: dict[str, tuple[str, str]] = {
     "FC10": ("bloqueante", "Informe ao menos uma capacidade válida do catálogo oficial"),
 }
 
-# As classes de cada nível e as seções obrigatórias de cada classe moram vivas na Olaria:
-# as classes filhas de `card` declaram o nível no endereço golden (`rastreador.item`), e as
-# restrições de tipo `secao` (rótulo e mínimo) moram na própria shape. Sem lista fixa aqui.
-_SQL_CLASSES_DE_CARD = """
-SELECT s.slug, g.endereco
-  FROM casa.shape s
-  JOIN casa.shape mae ON mae.uuid = s.mae
-  JOIN casa.golden g ON g.ficha = s.uuid
- WHERE mae.slug = 'card'
-   AND g.tipo = 'plataforma'
- ORDER BY s.slug
-"""
+# As seções obrigatórias de cada card moram na projeção compilada `rastreador.json`
+# (PF_PROJECOES_DIR ou /opt/platafirma/projecoes/current/rastreador.json, com reserva em
+# anterior/rastreador.json), sem consultar as oito subclasses na Olaria (regra 2026.4857.r10).
 _SQL_FICHAS_DE_CLASSES = """
 SELECT DISTINCT regexp_replace(f.chave_humana, '^[^:]*:', '') AS slug
   FROM casa.ficha f
@@ -125,10 +117,8 @@ SELECT 1
    )
  LIMIT 1
 """
-_RE_NIVEL_GOLDEN = re.compile(r"\b(?:nivel|classe)\s*=\s*([^\s,)]+)", re.IGNORECASE)
-# Na feature, a API do rastreador só exige a Solução depois de captada (regra de transição do
-# funil, não da classe): em captada, a seção fica fora do obrigatório.
-PROPRIEDADES_SO_DEPOIS_DE_CAPTADA = frozenset({"solucao"})
+_PROJECAO_DIR_PADRAO = Path("/opt/platafirma/projecoes")
+_RE_FLUXO_CABECALHO = re.compile(r"^\s*fluxo\s*:\s*([a-z0-9][a-z0-9-]*)", re.IGNORECASE)
 ROTULOS_INVENTARIO = ("Peças", "Regras", "Produtos documentais")
 ESTADOS_SO_APOSTA = {"captada"}
 TIMEOUT_BUSCA = 30
@@ -197,8 +187,7 @@ def _busca_bin() -> str:
     return str(local) if local.exists() else "busca"
 
 
-_SECOES_CACHE: dict[str, list[tuple[str, str, int]]] = {}
-_CLASSES_NIVEL_CACHE: dict[str, tuple[str, ...]] | None = None
+_PROJECAO_CACHE: tuple[tuple[str, int, int], dict] | None = None
 _RESTRICAO_TOCA_CACHE: tuple[int, tuple[str, ...]] | None = None
 _VOCABULARIO_CAPACIDADES_CACHE: dict[tuple[str, ...], frozenset[str]] = {}
 
@@ -218,30 +207,126 @@ def _normalizar_nivel_consulta(nivel: str) -> str:
     return "epico" if norm == "epic" else norm
 
 
-def classes_do_nivel(nivel: str) -> tuple[str, ...]:
-    """Classes filhas de `card` cujo endereço golden declara o nível pedido, lidas vivas na Olaria."""
-    global _CLASSES_NIVEL_CACHE  # noqa: PLW0603
-    if _CLASSES_NIVEL_CACHE is None:
+def _caminhos_projecao_rastreador() -> list[Path]:
+    override = (os.environ.get("PF_RASTREADOR_PROJECAO") or "").strip()
+    if override:
+        alvo = Path(override)
+        candidatos = [alvo]
+        if alvo.parent.name == "current":
+            candidatos.append(alvo.parent.parent / "anterior" / alvo.name)
+        return candidatos
+    base_env = (os.environ.get("PF_PROJECOES_DIR") or "").strip()
+    base = Path(base_env) if base_env else _PROJECAO_DIR_PADRAO
+    return [base / "current" / "rastreador.json", base / "anterior" / "rastreador.json"]
+
+
+def _ler_projecao_rastreador() -> dict:
+    """Lê a cópia publicada `rastreador.json` em `current/` com reserva em `anterior/`."""
+    global _PROJECAO_CACHE  # noqa: PLW0603
+    erros: list[str] = []
+    for caminho in _caminhos_projecao_rastreador():
         try:
-            Retrato, _ = _importar_catalogo_casa()
-            with Retrato(prazo=float(TIMEOUT_BUSCA)) as retrato:
-                linhas = retrato.consultar(_SQL_CLASSES_DE_CARD)
-        except Exception as e:  # noqa: BLE001
-            raise ValueError(
-                RC_INDETERMINAVEL,
-                f"classes de card ilegíveis na Olaria ({type(e).__name__})",
-            ) from None
-        mapa: dict[str, list[str]] = {}
-        for row in linhas:
-            slug = str(row.get("slug") or "").strip()
-            end = str(row.get("endereco") or "")
-            m = _RE_NIVEL_GOLDEN.search(end)
-            if slug and m:
-                niv = _normalizar_nivel_consulta(m.group(1))
-                if niv:
-                    mapa.setdefault(niv, []).append(slug)
-        _CLASSES_NIVEL_CACHE = {k: tuple(v) for k, v in mapa.items()}
-    return _CLASSES_NIVEL_CACHE.get(_normalizar_nivel_consulta(nivel), ())
+            real = caminho.resolve(strict=True)
+            st = real.stat()
+        except OSError as exc:
+            erros.append(f"{caminho}: {type(exc).__name__}")
+            continue
+        chave_cache = (str(real), st.st_mtime_ns, st.st_size)
+        if _PROJECAO_CACHE is not None and _PROJECAO_CACHE[0] == chave_cache:
+            return _PROJECAO_CACHE[1]
+        try:
+            dados = json.loads(real.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            erros.append(f"{caminho}: {type(exc).__name__}")
+            continue
+        if isinstance(dados, dict) and isinstance(dados.get("fluxos"), dict) and dados["fluxos"]:
+            _PROJECAO_CACHE = (chave_cache, dados)
+            return dados
+        erros.append(f"{caminho}: estrutura sem fluxos")
+    detalhe = "; ".join(erros) if erros else "nenhum caminho configurado"
+    raise ValueError(
+        RC_INDETERMINAVEL,
+        f"cópia publicada rastreador.json ausente ou ilegível em current e anterior ({detalhe})",
+    )
+
+
+def _fluxo_do_cabecalho(conteudo: str | None) -> str:
+    """Extrai `fluxo: <slug>` do cabeçalho do card (antes da primeira linha em branco)."""
+    if not conteudo:
+        return ""
+    viu_texto = False
+    for ln in conteudo.splitlines():
+        if not ln.strip():
+            if viu_texto:
+                break
+            continue
+        viu_texto = True
+        m = _RE_FLUXO_CABECALHO.match(ln)
+        if m:
+            return m.group(1).strip().lower()
+        if "·" in ln:
+            for seg in ln.split("·"):
+                ms = _RE_FLUXO_CABECALHO.match(seg)
+                if ms:
+                    return ms.group(1).strip().lower()
+    return ""
+
+
+def _resolver_fluxo(
+    proj: dict,
+    nivel: str,
+    fluxo: str | None = None,
+    conteudo: str | None = None,
+) -> tuple[str, dict]:
+    """Resolve o identificador e a definição do fluxo na projeção, recusando fluxo desconhecido."""
+    fluxos = proj.get("fluxos") or {}
+    fluxo_id = (fluxo or "").strip().lower()
+    if not fluxo_id:
+        fluxo_id = _fluxo_do_cabecalho(conteudo)
+    if not fluxo_id:
+        nivel_norm = _normalizar_nivel_consulta(nivel)
+        padroes = proj.get("fluxos_padrao_por_nivel") or {}
+        fluxo_id = str(padroes.get(nivel_norm) or "").strip().lower()
+        if not fluxo_id and nivel_norm in ("pequena-entrega", "incidente", "task"):
+            fluxo_id = str(padroes.get("story") or "").strip().lower()
+        if not fluxo_id and "legado" in fluxos:
+            fluxo_id = "legado"
+    fdoc = fluxos.get(fluxo_id) if fluxo_id else None
+    if not isinstance(fdoc, dict):
+        raise ValueError(
+            RC_INDETERMINAVEL,
+            f"fluxo desconhecido na cópia publicada rastreador.json: '{fluxo_id}'",
+        )
+    return fluxo_id, fdoc
+
+
+def _secoes_do_fluxo(fluxo_def: dict, nivel: str) -> list[dict]:
+    """Seções declaradas no fluxo aplicáveis ao nível, na ordem definida."""
+    nivel_norm = _normalizar_nivel_consulta(nivel)
+    saida: list[dict] = []
+    for sec in fluxo_def.get("secoes") or ():
+        if not isinstance(sec, dict):
+            continue
+        niveis_s = sec.get("niveis")
+        if niveis_s:
+            niveis_norm = {_normalizar_nivel_consulta(str(n)) for n in niveis_s if str(n).strip()}
+            if nivel_norm not in niveis_norm:
+                continue
+        saida.append(sec)
+    saida.sort(key=lambda item: (int(item.get("ordem") or 0), str(item.get("chave") or "")))
+    return saida
+
+
+def _rotulos_do_fluxo(nivel: str, fluxo: str | None = None, conteudo: str | None = None) -> list[str]:
+    """Rótulos declarados no fluxo para reconhecer seções sem depender da lista fixa."""
+    proj = _ler_projecao_rastreador()
+    _, fluxo_def = _resolver_fluxo(proj, nivel, fluxo=fluxo, conteudo=conteudo)
+    vistos: list[str] = []
+    for sec in _secoes_do_fluxo(fluxo_def, nivel):
+        rotulo = str(sec.get("rotulo") or sec.get("chave") or "").strip()
+        if rotulo and rotulo not in vistos:
+            vistos.append(rotulo)
+    return vistos
 
 
 def _ler_classe_shape(classe: str) -> dict:
@@ -275,22 +360,6 @@ def _ler_classe_shape(classe: str) -> dict:
         if isinstance(cls, dict) and cls.get("slug") == classe:
             return cls
     raise ValueError(RC_INDETERMINAVEL, f"shape:{classe} ausente na resposta da Olaria")
-
-
-def secoes_da_classe(classe: str) -> list[tuple[str, str, int]]:
-    """(propriedade, rótulo, mínimo) de cada restrição `secao` da classe, lida viva na Olaria
-    pelo leitor único (`busca ler shape:<classe>`). Leitura que falha levanta ValueError(5)."""
-    if classe in _SECOES_CACHE:
-        return _SECOES_CACHE[classe]
-    cls = _ler_classe_shape(classe)
-    secoes: list[tuple[str, str, int]] = []
-    for r in cls.get("restricoes") or []:
-        if isinstance(r, dict) and r.get("tipo_de_valor") == "secao":
-            rotulo = str(r.get("rotulo") or r.get("propriedade") or "").strip()
-            if rotulo:
-                secoes.append((str(r.get("propriedade") or ""), rotulo, int(r.get("minimo") or 0)))
-    _SECOES_CACHE[classe] = secoes
-    return secoes
 
 
 def _restricao_toca_card() -> tuple[int, tuple[str, ...]]:
@@ -367,24 +436,30 @@ def _vocabulario_capacidades(destinos: tuple[str, ...] = ("capacidade",)) -> fro
     return resultado
 
 
-def obrigatorias_do_nivel(nivel: str, estado: str) -> list[str]:
-    """Rótulos das seções obrigatórias do nível no estado, pelas classes vivas do nível.
-    Quando o nível casa com duas ou mais classes (ex.: feature com solução e funcionalidade),
-    cobra apenas as seções obrigatórias comuns a todas elas."""
-    classes = classes_do_nivel(nivel)
-    if not classes:
-        return []
-    so_aposta = _norm_estado(estado) in ESTADOS_SO_APOSTA
-    listas = [
-        [
-            rotulo
-            for prop, rotulo, minimo in secoes_da_classe(cls)
-            if minimo >= 1 and not (so_aposta and prop in PROPRIEDADES_SO_DEPOIS_DE_CAPTADA)
-        ]
-        for cls in classes
-    ]
-    comuns = set(listas[0]).intersection(*listas[1:]) if len(listas) > 1 else set(listas[0])
-    return [rotulo for rotulo in listas[0] if rotulo in comuns]
+def obrigatorias_do_nivel(
+    nivel: str,
+    estado: str,
+    *,
+    fluxo: str | None = None,
+    conteudo: str | None = None,
+) -> list[str]:
+    """Rótulos das seções obrigatórias do par `(fluxo, nivel, estado)` na projeção `rastreador.json`."""
+    proj = _ler_projecao_rastreador()
+    _, fluxo_def = _resolver_fluxo(proj, nivel, fluxo=fluxo, conteudo=conteudo)
+    estagio_norm = _norm_estado(estado) or _norm_estado(str(fluxo_def.get("estagio_inicial") or ""))
+    obrigatorios: list[str] = []
+    for sec in _secoes_do_fluxo(fluxo_def, nivel):
+        if str(sec.get("obrigatoriedade") or "").strip().lower() != "obrigatoria":
+            continue
+        obrig_em = sec.get("obrigatoria_em")
+        if obrig_em is not None:
+            estagios_obrig = {_norm_estado(str(e)) for e in obrig_em if str(e).strip()}
+            if not estagio_norm or estagio_norm not in estagios_obrig:
+                continue
+        rotulo = str(sec.get("rotulo") or sec.get("chave") or "").strip()
+        if rotulo and rotulo not in obrigatorios:
+            obrigatorios.append(rotulo)
+    return obrigatorios
 
 RE_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 RE_ITEM_NUMERADO = re.compile(r"^\s*\d+\.\s+")
@@ -509,24 +584,38 @@ class Secao:
         return [(n, t) for n, t in self.linhas if t.strip()]
 
 
-def _rotulo_da_linha(linha: str) -> tuple[str, str] | None:
-    for rotulo, rx in _RES_ROTULO.items():
+def _rotulo_da_linha(
+    linha: str,
+    mapa: dict[str, re.Pattern] | None = None,
+) -> tuple[str, str] | None:
+    tabela = mapa if mapa is not None else _RES_ROTULO
+    for rotulo, rx in tabela.items():
         m = rx.match(linha)
         if m:
             return rotulo, m.group(1)
     return None
 
 
-def secoes_do_corpo(texto: str) -> dict[str, Secao]:
+def secoes_do_corpo(
+    texto: str,
+    rotulos_extra: Sequence[str] | None = None,
+) -> dict[str, Secao]:
     """Rotulo -> Secao. A secao vai da linha do rotulo ate o proximo rotulo, ou ate a lista
-    de filhas que `tarefas ler` poe no fim."""
+    de filhas que `tarefas ler` poe no fim. Reconhece também rótulos extras declarados pelo fluxo."""
+    mapa = _RES_ROTULO
+    if rotulos_extra:
+        mapa = dict(_RES_ROTULO)
+        for r in rotulos_extra:
+            limpo = str(r or "").strip()
+            if limpo and limpo not in mapa:
+                mapa[limpo] = _re_rotulo(limpo)
     secoes: dict[str, Secao] = {}
     atual: Secao | None = None
     for n, linha in enumerate(texto.splitlines(), 1):
         if linha.startswith(("filhas (", "filhas:")):
             atual = None
             continue
-        achou = _rotulo_da_linha(linha)
+        achou = _rotulo_da_linha(linha, mapa)
         if achou:
             rotulo, resto = achou
             atual = Secao(rotulo, n)
@@ -597,11 +686,16 @@ def ler_comentarios(texto: str) -> list[Comentario]:
 
 class Contexto:
     def __init__(self, alvo: str, texto: str, comentarios: list[Comentario], estado: str,
-                 *, fecha_existe: bool):
+                 *, fecha_existe: bool, fluxo: str | None = None):
         self.alvo = alvo
         self.texto = texto
         self.nivel = detectar_nivel(texto)
-        self.secoes = secoes_do_corpo(texto)
+        self.fluxo = fluxo
+        try:
+            rotulos_fluxo = _rotulos_do_fluxo(self.nivel, fluxo=fluxo, conteudo=texto)
+        except ValueError:
+            rotulos_fluxo = []
+        self.secoes = secoes_do_corpo(texto, rotulos_extra=rotulos_fluxo)
         self.comentarios = comentarios
         self.estado = _norm_estado(estado)
         self.fecha_existe = fecha_existe
@@ -632,7 +726,12 @@ def _itens(secao: Secao | None) -> list[tuple[int, str]]:
 # --- T · two-pager ---------------------------------------------------------
 
 def _t1(ctx: Contexto) -> list[Achado]:
-    exigidos = obrigatorias_do_nivel("feature" if ctx.nivel == "feature" else "epico", ctx.estado)
+    exigidos = obrigatorias_do_nivel(
+        "feature" if ctx.nivel == "feature" else "epico",
+        ctx.estado,
+        fluxo=ctx.fluxo,
+        conteudo=ctx.texto,
+    )
     achados = [(ctx.alvo, 1, f"rótulo «{r}:» ausente") for r in exigidos if r not in ctx.secoes]
     achados += [(ctx.alvo, ctx.secoes[r].linha, f"rótulo de fontes «{r}:» no corpo")
                 for r in ROTULOS_DE_FONTE if r in ctx.secoes]
@@ -1115,10 +1214,11 @@ def _conferir_tasks_no_lugar_da_lista(nome_alvo: str, conteudo: str, estado: str
 
 
 def conferir_discovery(nome_alvo: str, conteudo: str, comentarios: list[Comentario], lista: dict,
-                       estado: str = "", *, fecha_existe: bool = False) -> tuple[list[Apontamento], list[str]]:
+                       estado: str = "", *, fecha_existe: bool = False,
+                       fluxo: str | None = None) -> tuple[list[Apontamento], list[str]]:
     """Roda os detectores literais da lista sobre o two-pager e os comentarios.
     Devolve (apontamentos, avisos); avisos e o que a lista pede e o lint nao mede."""
-    ctx = Contexto(nome_alvo, conteudo, comentarios, estado, fecha_existe=fecha_existe)
+    ctx = Contexto(nome_alvo, conteudo, comentarios, estado, fecha_existe=fecha_existe, fluxo=fluxo)
     apontamentos: list[Apontamento] = []
     avisos: list[str] = []
     for item in lista.get("itens", []):
@@ -1177,11 +1277,12 @@ def _linha_rotulo(linhas: list[str], rotulo: str) -> int | None:
 
 def _fc1_secoes(
     nome_alvo: str, conteudo: str, nivel: str, estado: str, itens_por_id: dict[str, dict],
+    *, fluxo: str | None = None,
 ) -> list[Apontamento]:
-    if nivel in ("ideia", "incidente", "pequena-entrega"):
-        return []
     sev, cura = _meta_fc(itens_por_id, "FC1")
-    obrigatorios = obrigatorias_do_nivel(_sem_acento(nivel), estado)
+    obrigatorios = obrigatorias_do_nivel(
+        _sem_acento(nivel), estado, fluxo=fluxo, conteudo=conteudo,
+    )
     linhas = conteudo.splitlines()
     apontamentos: list[Apontamento] = []
     for rotulo in obrigatorios:
@@ -1544,6 +1645,7 @@ def verificar_forma_de_card(
     *,
     comentarios: str | None = None,
     lista: dict | None = None,
+    fluxo: str | None = None,
 ) -> tuple[list[Apontamento], str, int | None, list[str]]:
     """Aplica os itens FC1–FC3 e FC8–FC10 do gabarito `forma-de-card` sobre o card (sem comentários, #5046)."""
     _ = comentarios
@@ -1570,7 +1672,7 @@ def verificar_forma_de_card(
     nivel = detectar_nivel(conteudo)
     estado = ler_cabecalho(conteudo).get("estado", "")
     apontamentos: list[Apontamento] = []
-    apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado, itens_por_id)
+    apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado, itens_por_id, fluxo=fluxo)
     apontamentos += _fc2_metadados(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc8_fc9_inventario(nome_alvo, nivel, estado, itens_por_id)
@@ -1586,6 +1688,7 @@ def verificar_card_regua(
     comentarios: str | None = None,
     lista: dict | None = None,
     fecha_existe: bool | None = None,
+    fluxo: str | None = None,
 ) -> tuple[list[Apontamento], str, int | None, list[str]]:
     """(apontamentos, chave da regua, rev, avisos).
 
@@ -1594,7 +1697,7 @@ def verificar_card_regua(
     ValueError(rc, msg), com rc 5 (indeterminavel), como as outras classes."""
     if lista is not None and lista.get("id") == CHAVE_FORMA_DE_CARD:
         return verificar_forma_de_card(
-            alvo=alvo, texto=texto, raiz=raiz, comentarios=comentarios, lista=lista,
+            alvo=alvo, texto=texto, raiz=raiz, comentarios=comentarios, lista=lista, fluxo=fluxo,
         )
 
     alvo = alvo or "-"
@@ -1626,7 +1729,9 @@ def verificar_card_regua(
         fecha_existe = fecha_no_ar()
     estado = ler_cabecalho(conteudo).get("estado", "")
     apontamentos, avisos = conferir_discovery(
-        nome_alvo, conteudo, ler_comentarios(comentarios or ""), lista, estado, fecha_existe=fecha_existe)
+        nome_alvo, conteudo, ler_comentarios(comentarios or ""), lista, estado,
+        fecha_existe=fecha_existe, fluxo=fluxo,
+    )
     if nivel == "feature":
         titulo += _conferir_regras(nome_alvo, conteudo)
     return titulo + apontamentos, CHAVE_DISCOVERY, lista.get("rev"), avisos
@@ -1636,6 +1741,8 @@ def verificar_card(
     alvo: str = "-",
     texto: str | None = None,
     raiz: Path | str | None = None,
+    *,
+    fluxo: str | None = None,
 ) -> list[Apontamento]:
     """Compatibilidade: so os apontamentos de verificar_card_regua."""
-    return verificar_card_regua(alvo=alvo, texto=texto, raiz=raiz)[0]
+    return verificar_card_regua(alvo=alvo, texto=texto, raiz=raiz, fluxo=fluxo)[0]
