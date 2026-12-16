@@ -420,22 +420,23 @@ operacoes:
   - nome: insumo
     ato_catalogo: escrever
     modo: "leitura|escrita"
-    resumo: Administra rascunhos de insumo de um card (criar, editar, listar, ler, integrar, descartar e apagar).
+    resumo: Administra rascunhos de insumo de um card e lista rascunhos abertos por alvo (criar, editar, listar, ler, integrar, descartar e apagar).
     forma:
       - "tarefas insumo <chave> [--estado em-escrita|integrado|descartado] [--json]"
-      - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
-      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--task <chave>|--sem-task]"
-      - "tarefas insumo listar <chave> [--estado em-escrita|integrado|descartado] [--json]"
+      - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
+      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--task <chave>|--sem-task]"
+      - "tarefas insumo listar <chave> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
+      - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo ler <chave> <iid> [--json]"
       - "tarefas insumo integrar <chave> <iid> --em \"<destino>\" [--task <chave>]"
       - "tarefas insumo descartar <chave> <iid> --motivo \"<txt>\""
       - "tarefas insumo apagar <chave> <iid>"
-    exemplo: "tarefas insumo listar 4867"
+    exemplo: "tarefas insumo listar --abertos"
     obrigacao:
       manda:
         - nome: subato
           tipo: string
-          significado: Operação sobre insumo do card.
+          significado: Operação sobre insumo do card ou listagem global de rascunhos abertos.
           valores:
             - criar
             - editar
@@ -447,15 +448,15 @@ operacoes:
           pode_faltar: false
         - nome: chave
           tipo: string
-          significado: Chave pública do card dono do insumo.
-          pode_faltar: false
+          significado: Chave pública do card dono do insumo (omitida em listar global com --abertos ou --alvo).
+          pode_faltar: true
       credencial: Sessão ativa (concessão de leitura em listar/ler; sujeito e cadeira em x-pf-cadeira nas escritas).
       antes: []
     contrapartida:
       volta:
         - nome: insumo
           tipo: object
-          significado: Metadados, versão e corpo do insumo ou lista de insumos do card.
+          significado: Metadados, alvo, versão e corpo do insumo, lista de insumos do card ou lista global de rascunhos abertos com alvo, card e cadeira.
           pode_faltar: false
       muda: Sem efeito em listar e ler; cria, edita, integra, descarta ou apaga insumo do card.
       repeticao: repete-com-a-mesma-chave

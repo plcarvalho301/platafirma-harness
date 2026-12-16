@@ -234,10 +234,11 @@ operacoes:
 
   - nome: insumo
     ato_catalogo: escrever
-    escrita: true
-    resumo: administra rascunhos de insumo ligados a um card (criar, editar, listar, ler, integrar, descartar, apagar)
+    modo: "leitura|escrita"
+    resumo: administra rascunhos de insumo ligados a um card e lista rascunhos abertos por alvo (criar, editar, listar, ler, integrar, descartar, apagar)
     uso:
       - "tarefas insumo <card> [--estado em-escrita|integrado|descartado] [--json]"
+      - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo <criar|editar|listar|ler|integrar|descartar|apagar> <card> [<iid>] [opções]"
     subcomandos:
       - criar
@@ -251,42 +252,55 @@ operacoes:
       - nome: criar
         resumo: cria rascunho de insumo no card (estado em-escrita); sem --desc, lê o corpo de stdin
         uso:
-          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
+          - "tarefas insumo criar <card> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--desc \"<txt>\"|--desc-stdin] [--task <id>]"
         flags:
           - flag: "--vira <classe>"
             resumo: classe de documento que este insumo gera (obrigatório)
           - flag: "--titulo <txt>"
             resumo: título do insumo (obrigatório)
+          - flag: "--alvo <chave>"
+            resumo: ficha ou classe que o rascunho muda (<classe>:<slug>, uma só por insumo)
           - flag: "--desc <txt>"
             resumo: corpo do insumo em texto
           - flag: "--desc-stdin"
             resumo: lê o corpo do insumo da entrada padrão
           - flag: "--task <id>"
             resumo: vincula o insumo a uma task aberta da story
-        exemplo: "tarefas insumo criar 4485 --vira parecer --titulo \"Análise\" --desc-stdin"
+        exemplo: "tarefas insumo criar 4485 --vira referencia --titulo \"Mudança\" --alvo cadeira:design --desc-stdin"
       - nome: editar
         resumo: edita insumo em-escrita e grava nova versão no histórico
         uso:
-          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
+          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--task <id>|--sem-task]"
         flags:
           - flag: "--vira <classe>"
             resumo: altera a classe de documento alvo
           - flag: "--titulo <txt>"
             resumo: altera o título do insumo
+          - flag: "--alvo <chave>"
+            resumo: define ou troca a ficha ou classe alvo (<classe>:<slug>)
+          - flag: "--sem-alvo"
+            resumo: remove o alvo gravado no insumo
           - flag: "--desc <txt>"
             resumo: substitui o corpo do insumo
           - flag: "--desc-stdin"
             resumo: lê o novo corpo da entrada padrão
+          - flag: "--versao <n>"
+            resumo: versão lida para controle de edição de corpo e título
           - flag: "--task <id>"
             resumo: vincula a uma task da story
           - flag: "--sem-task"
             resumo: remove o vínculo com task
-        exemplo: "tarefas insumo editar 4485 12 --titulo \"Novo título\""
+        exemplo: "tarefas insumo editar 4485 12 --alvo cadeira:design"
       - nome: listar
-        resumo: lista os insumos anexados a um card
+        resumo: lista os insumos anexados a um card ou todos os rascunhos abertos com alvo
         uso:
           - "tarefas insumo listar <card> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
+          - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
         flags:
+          - flag: "--abertos"
+            resumo: lista rascunhos com alvo em cards abertos (sem número de card)
+          - flag: "--alvo <chave>"
+            resumo: filtra rascunhos abertos pela ficha ou classe alvo (<classe>:<slug>)
           - flag: "--estado <estado>"
             resumo: "filtra por estado: em-escrita, integrado ou descartado"
           - flag: "--pagina <n>"
@@ -297,7 +311,7 @@ operacoes:
             resumo: devolve todos os insumos sem paginação
           - flag: "--json"
             resumo: emite a resposta em JSON
-        exemplo: "tarefas insumo listar 3650"
+        exemplo: "tarefas insumo listar --abertos --alvo cadeira:design"
       - nome: ler
         resumo: lê o corpo e o histórico de edições de um insumo
         uso:

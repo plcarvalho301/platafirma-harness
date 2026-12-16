@@ -2864,13 +2864,15 @@ _insumo_uso() {
   [ "$codigo" = 0 ] && fd=1
   cat >&$fd <<'FIM'
 uso:
-  tarefas insumo criar <card> --vira <shape> --titulo "<t>" [--desc "<txt>"|--desc-stdin] [--task <id>]
+  tarefas insumo criar <card> --vira <shape> --titulo "<t>" [--alvo <chave>] [--desc "<txt>"|--desc-stdin] [--task <id>]
                                           cria rascunho de insumo no card (estado em-escrita);
                                           sem --desc, lê o corpo de stdin
-  tarefas insumo editar <card> <iid> [--vira <shape>] [--titulo "<t>"] [--desc "<txt>"|--desc-stdin] [--versao <n>] [--task <id>|--sem-task]
+  tarefas insumo editar <card> <iid> [--vira <shape>] [--titulo "<t>"] [--alvo <chave>|--sem-alvo] [--desc "<txt>"|--desc-stdin] [--versao <n>] [--task <id>|--sem-task]
                                           edita o insumo em-escrita e grava nova versão no histórico
-  tarefas insumo listar <card> [--estado em-escrita|integrado|descartado] [--json]
+  tarefas insumo listar <card> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]
                                           lista os insumos do card
+  tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]
+                                          lista rascunhos com alvo em cards abertos (todos ou de uma ficha)
   tarefas insumo ler <card> <iid> [--json]
                                           lê o insumo e o histórico de edições
   tarefas insumo integrar <card> <iid> --em "<destino>" [--task <id>]
@@ -2883,15 +2885,92 @@ FIM
   exit "$codigo"
 }
 
+_insumo_validar_alvo() {
+  local valor="$1" onde="$2" proximo="$3" limpo
+  limpo="${valor#"${valor%%[![:space:]]*}"}"
+  limpo="${limpo%"${limpo##*[![:space:]]}"}"
+  if [ -z "$limpo" ]; then
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-invalido" \
+      --onde "$onde" \
+      --recebido "${valor:-(vazio)}" \
+      --regra "alvo deve ter a forma <classe>:<slug>" \
+      --cura "Informe uma chave canônica única em --alvo (ex.: cadeira:design ou shape:insumo)." \
+      --proximo "$proximo"
+  fi
+  if [[ "$limpo" == *,* ]] || [[ "$limpo" == *\;* ]] || [[ "$limpo" =~ [[:space:]] ]]; then
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-invalido" \
+      --onde "$onde" \
+      --recebido "$valor" \
+      --regra "um insumo muda uma única ficha ou classe" \
+      --cura "Escreva um insumo para cada ficha ou classe, informando um único --alvo por insumo." \
+      --proximo "$proximo"
+  fi
+  if ! [[ "$limpo" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*:[a-z0-9][a-z0-9._/-]*(:[a-z0-9][a-z0-9._/-]*)*$ ]]; then
+    ajuda_recusar_uso tarefas insumo \
+      --codigo "argumento-invalido" \
+      --onde "$onde" \
+      --recebido "$valor" \
+      --regra "alvo deve ter a forma <classe>:<slug>" \
+      --cura "Informe uma chave canônica válida no formato <classe>:<slug> (ex.: cadeira:design ou shape:insumo)." \
+      --proximo "$proximo"
+  fi
+  printf '%s' "$limpo"
+}
+
+_insumo_conferir_alvo_fichario() {
+  local chave="$1" busca_bin j
+  _INSUMO_ALVO_FUTURA=false
+  _INSUMO_ALVO_AVISO=""
+  busca_bin="${PF_BUSCA_BIN:-$(dirname "$(readlink -f "$0")")/busca}"
+  if j=$("$busca_bin" consultar "$chave" --json 2>/dev/null) \
+     && printf '%s' "$j" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    if printf '%s' "$j" | jq -e '.ficha != null' >/dev/null 2>&1; then
+      _INSUMO_ALVO_FUTURA=false
+    elif printf '%s' "$j" | jq -e '.ficha == null and (.desfecho == "termo-nao-casou" or (.desfecho | type == "object" and .codigo == "termo-nao-casou"))' >/dev/null 2>&1; then
+      _INSUMO_ALVO_FUTURA=true
+    else
+      _INSUMO_ALVO_AVISO="aviso: não foi possível conferir no fichário da casa se a ficha ${chave} já existe; alvo gravado sem marca de ficha a nascer."
+    fi
+  else
+    _INSUMO_ALVO_AVISO="aviso: não foi possível consultar o fichário da casa para conferir se a ficha ${chave} já existe; alvo gravado sem marca de ficha a nascer."
+  fi
+}
+
+_insumo_precisa_aviso_sem_alvo() {
+  local v="${1:-}"
+  v="${v,,}"
+  [ "$v" != "parecer" ] && [ "$v" != "levantamento" ]
+}
+
+_insumo_imprimir_aviso_sem_alvo() {
+  local vira="${1:-}"
+  printf 'aviso: insumo gravado sem alvo (--alvo); rascunhos com vira=%s que mudam ficha ou classe devem informar --alvo <classe>:<slug>\n' "$vira"
+}
+
 insumo_criar() {
   local card="${1:-}"; shift || true
   [ -n "$card" ] || _insumo_uso 2
   card=$(so_id "$card") || return $?
-  local vira="" titulo="" desc="" desc_stdin=false task_id=""
+  local vira="" titulo="" desc="" desc_stdin=false task_id="" alvo="" tem_alvo=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --vira) [ $# -ge 2 ] || { echo "erro: --vira exige a classe de documento" >&2; exit 2; }; vira="$2"; shift 2 ;;
       --titulo) [ $# -ge 2 ] || { echo "erro: --titulo exige texto" >&2; exit 2; }; titulo="$2"; shift 2 ;;
+      --alvo)
+        [ $# -ge 2 ] || { echo "erro: --alvo exige a chave da ficha ou classe (<classe>:<slug>)" >&2; exit 2; }
+        if [ "$tem_alvo" = "true" ]; then
+          ajuda_recusar_uso tarefas insumo \
+            --codigo "argumento-invalido" \
+            --onde "tarefas insumo criar" \
+            --recebido "--alvo $alvo --alvo $2" \
+            --regra "um insumo muda uma única ficha ou classe" \
+            --cura "Escreva um insumo para cada ficha ou classe, informando um único --alvo por insumo." \
+            --proximo "tarefas insumo criar --help"
+        fi
+        alvo=$(_insumo_validar_alvo "$2" "tarefas insumo criar" "tarefas insumo criar --help") || return $?
+        tem_alvo=true; shift 2 ;;
       --desc) [ $# -ge 2 ] || { echo "erro: --desc exige texto" >&2; exit 2; }; desc="$2"; shift 2 ;;
       --desc-stdin) desc_stdin=true; shift ;;
       --task) [ $# -ge 2 ] || { echo "erro: --task exige id da task" >&2; exit 2; }; task_id=$(so_id "$2") || return $?; shift 2 ;;
@@ -2912,12 +2991,28 @@ insumo_criar() {
       --cura 'Informe --vira <classe>, --titulo "<t>" e corpo (--desc ou --desc-stdin) em tarefas insumo criar.' \
       --proximo "tarefas insumo criar --help"
   }
+  _INSUMO_ALVO_FUTURA=false
+  _INSUMO_ALVO_AVISO=""
+  if [ "$tem_alvo" = "true" ]; then
+    _insumo_conferir_alvo_fichario "$alvo"
+  fi
   local payload body
   payload=$(jq -n --arg v "$vira" --arg t "$titulo" --arg c "$desc" --arg tid "$task_id" \
-    '{vira: $v, titulo: $t, corpo: $c} + (if $tid != "" then {integrado_task_id: $tid} else {} end)')
+    --argjson ta "$tem_alvo" --arg alvo "$alvo" --argjson fut "$_INSUMO_ALVO_FUTURA" \
+    '{vira: $v, titulo: $t, corpo: $c}
+     + (if $tid != "" then {integrado_task_id: $tid} else {} end)
+     + (if $ta then {trata_de: $alvo, trata_de_futura: $fut} else {} end)')
   body=$(printf '%s' "$payload" | envia POST "/itens/$card/insumos") || return $?
   printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-    '"insumo #\(.id) criado no item \($it) (vira: \(.vira), estado: \(.estado))"'
+    '"insumo #\(.id) criado no item \($it) (vira: \(.vira), estado: \(.estado)"
+     + (if (.trata_de // "") != "" then ", alvo: \(.trata_de)\(if .trata_de_futura then " [ficha a nascer]" else "" end)" else "" end)
+     + ")"'
+  if [ -n "$_INSUMO_ALVO_AVISO" ]; then
+    printf '%s\n' "$_INSUMO_ALVO_AVISO"
+  fi
+  if [ "$tem_alvo" = "false" ] && _insumo_precisa_aviso_sem_alvo "$vira"; then
+    _insumo_imprimir_aviso_sem_alvo "$vira"
+  fi
   _registrar_escopo_sessao "$card"
 }
 
@@ -2929,10 +3024,44 @@ insumo_editar() {
   shift 2
   local vira="" tem_vira=false titulo="" tem_titulo=false desc="" tem_desc=false desc_stdin=false
   local task_id="" tem_task=false sem_task=false versao=""
+  local alvo="" tem_alvo=false sem_alvo=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --vira) [ $# -ge 2 ] || { echo "erro: --vira exige valor" >&2; exit 2; }; vira="$2"; tem_vira=true; shift 2 ;;
       --titulo) [ $# -ge 2 ] || { echo "erro: --titulo exige texto" >&2; exit 2; }; titulo="$2"; tem_titulo=true; shift 2 ;;
+      --alvo)
+        [ $# -ge 2 ] || { echo "erro: --alvo exige a chave da ficha ou classe (<classe>:<slug>)" >&2; exit 2; }
+        if [ "$sem_alvo" = "true" ]; then
+          ajuda_recusar_uso tarefas insumo \
+            --codigo "argumento-invalido" \
+            --onde "tarefas insumo editar" \
+            --recebido "--sem-alvo --alvo $2" \
+            --regra "--alvo e --sem-alvo são mutuamente exclusivos" \
+            --cura "Informe apenas --alvo <classe>:<slug> para gravar o alvo ou --sem-alvo para limpá-lo." \
+            --proximo "tarefas insumo editar --help"
+        fi
+        if [ "$tem_alvo" = "true" ]; then
+          ajuda_recusar_uso tarefas insumo \
+            --codigo "argumento-invalido" \
+            --onde "tarefas insumo editar" \
+            --recebido "--alvo $alvo --alvo $2" \
+            --regra "um insumo muda uma única ficha ou classe" \
+            --cura "Escreva um insumo para cada ficha ou classe, informando um único --alvo por insumo." \
+            --proximo "tarefas insumo editar --help"
+        fi
+        alvo=$(_insumo_validar_alvo "$2" "tarefas insumo editar" "tarefas insumo editar --help") || return $?
+        tem_alvo=true; shift 2 ;;
+      --sem-alvo)
+        if [ "$tem_alvo" = "true" ] && [ "$sem_alvo" = "false" ]; then
+          ajuda_recusar_uso tarefas insumo \
+            --codigo "argumento-invalido" \
+            --onde "tarefas insumo editar" \
+            --recebido "--alvo $alvo --sem-alvo" \
+            --regra "--alvo e --sem-alvo são mutuamente exclusivos" \
+            --cura "Informe apenas --alvo <classe>:<slug> para gravar o alvo ou --sem-alvo para limpá-lo." \
+            --proximo "tarefas insumo editar --help"
+        fi
+        tem_alvo=true; sem_alvo=true; alvo=""; shift ;;
       --desc) [ $# -ge 2 ] || { echo "erro: --desc exige texto" >&2; exit 2; }; desc="$2"; tem_desc=true; shift 2 ;;
       --desc-stdin) desc_stdin=true; tem_desc=true; shift ;;
       --versao)
@@ -2949,14 +3078,19 @@ insumo_editar() {
   if [ "$desc_stdin" = "true" ]; then
     desc="$(cat)"
   fi
-  if [ "$tem_vira" = "false" ] && [ "$tem_titulo" = "false" ] && [ "$tem_desc" = "false" ] && [ "$tem_task" = "false" ]; then
+  if [ "$tem_vira" = "false" ] && [ "$tem_titulo" = "false" ] && [ "$tem_desc" = "false" ] && [ "$tem_task" = "false" ] && [ "$tem_alvo" = "false" ]; then
     ajuda_recusar_uso tarefas insumo \
       --codigo "argumento-ausente" \
       --onde "tarefas insumo editar" \
       --recebido "$card $iid" \
       --regra "tarefas insumo editar exige ao menos um campo a alterar" \
-      --cura "Informe ao menos um campo em tarefas insumo editar: --vira, --titulo, --desc/--desc-stdin ou --task/--sem-task." \
+      --cura "Informe ao menos um campo em tarefas insumo editar: --vira, --titulo, --alvo/--sem-alvo, --desc/--desc-stdin ou --task/--sem-task." \
       --proximo "tarefas insumo editar --help"
+  fi
+  _INSUMO_ALVO_FUTURA=false
+  _INSUMO_ALVO_AVISO=""
+  if [ "$tem_alvo" = "true" ] && [ "$sem_alvo" = "false" ]; then
+    _insumo_conferir_alvo_fichario "$alvo"
   fi
   local payload body
   payload=$(jq -n \
@@ -2965,27 +3099,76 @@ insumo_editar() {
     --argjson td "$tem_desc" --arg c "$desc" \
     --arg vs "$versao" \
     --argjson tk "$tem_task" --argjson st "$sem_task" --arg tid "$task_id" \
+    --argjson ta "$tem_alvo" --argjson sa "$sem_alvo" --arg alvo "$alvo" --argjson fut "$_INSUMO_ALVO_FUTURA" \
     '{}
      + (if $tv then {vira: $v} else {} end)
      + (if $tt then {titulo: $t} else {} end)
      + (if $td then {corpo: $c} else {} end)
      + (if $vs != "" then {versao: ($vs|tonumber)} else {} end)
-     + (if $tk then {integrado_task_id: (if $st then null else $tid end)} else {} end)')
+     + (if $tk then {integrado_task_id: (if $st then null else $tid end)} else {} end)
+     + (if $ta then (if $sa then {trata_de: null, trata_de_futura: false} else {trata_de: $alvo, trata_de_futura: $fut} end) else {} end)')
   body=$(printf '%s' "$payload" | envia PATCH "/itens/$card/insumos/$iid") || return $?
   printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$card" n)" \
-    '"insumo #\(.id) do item \($it) editado"'
+    '"insumo #\(.id) do item \($it) editado"
+     + (if (.trata_de // "") != "" then " (alvo: \(.trata_de)\(if .trata_de_futura then " [ficha a nascer]" else "" end))" else "" end)'
   _imprimir_aviso_versao "$body" insumo
+  if [ -n "$_INSUMO_ALVO_AVISO" ]; then
+    printf '%s\n' "$_INSUMO_ALVO_AVISO"
+  fi
+  local vira_final alvo_final
+  vira_final=$(printf '%s' "$body" | jq -r '.vira // ""')
+  alvo_final=$(printf '%s' "$body" | jq -r '.trata_de // ""')
+  if [ -z "$alvo_final" ] && _insumo_precisa_aviso_sem_alvo "$vira_final"; then
+    _insumo_imprimir_aviso_sem_alvo "$vira_final"
+  fi
   _registrar_escopo_sessao "$card"
 }
 
 insumo_listar() {
-  local card="${1:-}"; shift || true
-  [ -n "$card" ] || _insumo_uso 2
-  card=$(so_id "$card") || return $?
-  local estado="" como_json=false pagina=1 por_pagina=10 inteiro=false
+  local card="" modo_global=false
+  if [ $# -eq 0 ] || [[ "${1:-}" == -* ]]; then
+    modo_global=true
+  else
+    card="$1"; shift
+    card=$(so_id "$card") || return $?
+  fi
+  local estado="" abertos=false alvo="" tem_alvo=false como_json=false pagina=1 por_pagina=10 inteiro=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --estado) [ $# -ge 2 ] || { echo "erro: --estado exige em-escrita, integrado ou descartado" >&2; exit 2; }; estado="$2"; shift 2 ;;
+      --abertos)
+        if [ "$modo_global" = "false" ]; then
+          ajuda_recusar_uso tarefas insumo \
+            --codigo "argumento-invalido" \
+            --onde "tarefas insumo listar" \
+            --recebido "$card --abertos" \
+            --regra "--abertos lista rascunhos em cards abertos sem número de card" \
+            --cura "Remova o número do card para listar rascunhos abertos: tarefas insumo listar --abertos [--alvo <chave>]." \
+            --proximo "tarefas insumo listar --help"
+        fi
+        abertos=true; shift ;;
+      --alvo)
+        [ $# -ge 2 ] || { echo "erro: --alvo exige a chave da ficha ou classe (<classe>:<slug>)" >&2; exit 2; }
+        if [ "$modo_global" = "false" ]; then
+          ajuda_recusar_uso tarefas insumo \
+            --codigo "argumento-invalido" \
+            --onde "tarefas insumo listar" \
+            --recebido "$card --alvo $2" \
+            --regra "--alvo filtra rascunhos na listagem global sem número de card" \
+            --cura "Remova o número do card para filtrar por alvo: tarefas insumo listar --alvo $2." \
+            --proximo "tarefas insumo listar --help"
+        fi
+        if [ "$tem_alvo" = "true" ]; then
+          ajuda_recusar_uso tarefas insumo \
+            --codigo "argumento-invalido" \
+            --onde "tarefas insumo listar" \
+            --recebido "--alvo $alvo --alvo $2" \
+            --regra "informe um único --alvo por consulta" \
+            --cura "Informe um único --alvo <classe>:<slug> em tarefas insumo listar." \
+            --proximo "tarefas insumo listar --help"
+        fi
+        alvo=$(_insumo_validar_alvo "$2" "tarefas insumo listar" "tarefas insumo listar --help") || return $?
+        tem_alvo=true; shift 2 ;;
       --pagina|--por-pagina)
         [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "erro: tarefas insumo listar: $1 pede um inteiro positivo" >&2; exit 2; }
         if [ "$1" = "--pagina" ]; then pagina=$2; else por_pagina=$2; fi
@@ -2997,6 +3180,44 @@ insumo_listar() {
       *) ajuda_recusar_uso tarefas insumo --onde "tarefas insumo listar" --recebido "$1" --proximo "tarefas insumo listar --help" ;;
     esac
   done
+  if [ "$modo_global" = "true" ]; then
+    local qs="abertos=1"
+    [ -n "$estado" ] && qs="${qs}&estado=$(printf '%s' "$estado" | jq -sRr @uri)"
+    [ "$tem_alvo" = "true" ] && qs="${qs}&trata_de=$(printf '%s' "$alvo" | jq -sRr @uri)"
+    local resp; resp=$(busca GET "/insumos?${qs}") || return $?
+    if [ "$como_json" = "true" ]; then
+      printf '%s\n' "$resp"
+      return 0
+    fi
+    local prox_flags=""
+    [ "$abertos" = "true" ] && prox_flags="${prox_flags} --abertos"
+    [ "$tem_alvo" = "true" ] && prox_flags="${prox_flags} --alvo ${alvo}"
+    [ -n "$estado" ] && prox_flags="${prox_flags} --estado ${estado}"
+    printf '%s' "$resp" | jq -r \
+      --argjson paginar "$( [ "$inteiro" = "true" ] && echo false || echo true )" \
+      --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" --arg pflags "$prox_flags" '
+      (.insumos | length) as $tot
+      | if $tot == 0 then "(sem insumos abertos)"
+        else
+          (if $paginar then (($pagina - 1) * $por_pagina) else 0 end) as $ini
+          | (if $paginar then ($ini + $por_pagina) else $tot end) as $fim_raw
+          | (if $fim_raw > $tot then $tot else $fim_raw end) as $fim
+          | (if $paginar then (($tot + $por_pagina - 1) / $por_pagina | floor) else 1 end) as $tot_pags
+          | (.insumos[$ini:$fim]) as $fatia
+          | if ($fatia | length) == 0 then
+              "(página \($pagina) fora do intervalo; total de \($tot) insumo(s) em \($tot_pags) página(s))"
+            else
+              (if $paginar and $tot_pags > 1 then ["página \($pagina) de \($tot_pags) (insumos \($ini + 1)-\($fim) de \($tot))"] else [] end)
+              + [
+                  $fatia[]
+                  | "#\(.id) · \(.item_chave // "#\(.item)") · \(.cadeira // "sem-cadeira") · alvo:\(.trata_de)\(if .trata_de_futura then " [ficha a nascer]" else "" end) · vira:\(.vira) · \(.titulo)"
+                ]
+              + (if $paginar and $pagina < $tot_pags then ["próxima: tarefas insumo listar\($pflags) --pagina \($pagina + 1)\(if $por_pagina != 10 then " --por-pagina \($por_pagina)" else "" end)"] else [] end)
+              | join("\n")
+            end
+        end'
+    return 0
+  fi
   if [ "$_SO_FUNIL" = 1 ]; then busca GET "/itens/$card" >/dev/null || return $?; fi
   local qs=""
   [ -n "$estado" ] && qs="?estado=$(printf '%s' "$estado" | jq -sRr @uri)"
@@ -3033,7 +3254,9 @@ insumo_listar() {
             (if $paginar and $tot_pags > 1 then ["página \($pagina) de \($tot_pags) (insumos \($ini + 1)-\($fim) de \($tot))"] else [] end)
             + [
                 $fatia[]
-                | "#\(.id) · \(.estado) · vira:\(.vira) · \(.titulo)"
+                | "#\(.id) · \(.estado) · vira:\(.vira)"
+                  + (if (.trata_de // "") != "" then " · alvo:\(.trata_de)\(if .trata_de_futura then " [ficha a nascer]" else "" end)" else "" end)
+                  + " · \(.titulo)"
                   + (if .integrado_em then " → \(.integrado_em)" else "" end)
                   + (if .integrado_task_id then " (task \(task_rot))" else "" end)
                   + (if .motivo_descarte then " (descartado: \(.motivo_descarte))" else "" end)
@@ -3096,6 +3319,7 @@ insumo_ler() {
     "# Insumo #\(.id) · \(.titulo)",
     "estado: \(.estado) · vira: \(.vira) · autor: \(.autor // "anônimo")"
       + (if .versao != null then " · versão: \(.versao)" else "" end),
+    (if (.trata_de // "") != "" then "alvo: \(.trata_de)\(if .trata_de_futura then " (ficha a nascer)" else "" end)" else empty end),
     (if .integrado_em then "integrado em: \(.integrado_em)" else empty end),
     (if .integrado_task_id then "task: \(task_rot)" else empty end),
     (if .motivo_descarte then "motivo do descarte: \(.motivo_descarte)" else empty end),
