@@ -755,7 +755,7 @@ def _subarvores_de_venvs(raiz: Path) -> list[tuple[Path, Path | None]] | None:
 
 def _subarvores_de_teste(raiz: Path) -> list[tuple[Path, Path | None]]:
     """Subárvores de teste de `registro/venvs.json` ou, na ausência dele, dos `VERDES` da árvore."""
-    from .testes import listas_de_portao
+    from .lista_portao import listas_de_portao
 
     subarvores = _subarvores_de_venvs(raiz)
     if subarvores is None:
@@ -788,8 +788,8 @@ def _analisar_linha_fora(
 
 
 def _ler_verdes_e_fora(base: Path, verdes: Path, ctx: Contexto) -> tuple[set[Path], list[Achado]]:
-    """Lê listados (via `bin/_lint/testes.py`) e linhas `# fora:` de um arquivo `VERDES`."""
-    from .testes import ler_linha
+    """Lê listados (via `bin/_lint/lista_portao.py`) e linhas `# fora:` de um arquivo `VERDES`."""
+    from .lista_portao import ler_linha
 
     cobertos: set[Path] = set()
     erros: list[Achado] = []

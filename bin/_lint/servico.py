@@ -71,6 +71,8 @@ from .esteira_cobertura import PREDICADOS_COBERTURA
 from .esteira_release import PREDICADOS_RELEASE
 from .fossil import verificar_fossil
 from .lista import ErroLeituraLista, resolver_lista
+from .lista_portao import CHAVE_LISTA as _CHAVE_LISTA_TESTES
+from .lista_portao import verificar_testes
 from .organizacao import CHAVE_LISTA as _CHAVE_LISTA_ORG
 from .organizacao import verificar_organizacao
 from .prosa import ESPECIES_REGUA as _ESPECIES_PROSA
@@ -78,8 +80,6 @@ from .prosa import verificar_prosa_regua
 from .repo import verificar_repo
 from .resultado import Apontamento
 from .superficie import verificar_superficie
-from .testes import CHAVE_LISTA as _CHAVE_LISTA_TESTES
-from .testes import verificar_testes
 from .vocabulario import verificar_vocabulario
 
 SERVICO_CHAVE = "servico:harness:lint"

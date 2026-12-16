@@ -25,7 +25,7 @@ from .esteira import (
     RetornoPredicado,
 )
 from .esteira_ofertas import oferta_fora_do_esquema
-from .testes import ler_linha, listas_de_portao
+from .lista_portao import ler_linha, listas_de_portao
 
 _PASTAS_FORA = frozenset(
     {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "build", "dist"}
