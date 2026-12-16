@@ -9,6 +9,7 @@ descricao: O problema que pede desenho antes de virar funcionalidade ganha as de
 nivel: feature
 raia: entregar-valor
 raia_nome: Entregar valor
+selo: Desenho
 estagio_inicial: em-lapidacao
 
 estagios:

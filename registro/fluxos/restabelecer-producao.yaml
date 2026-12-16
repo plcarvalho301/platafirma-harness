@@ -11,6 +11,7 @@ nivel: story
 raia: entregar-valor
 raia_nome: Entregar valor
 a_frente_na_raia: true
+selo: Incidente
 estagio_inicial: detectado
 
 estagios:

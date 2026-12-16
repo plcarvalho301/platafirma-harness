@@ -58,6 +58,45 @@
       "minLength": 1,
       "description": "Nome da raia no quadro; os fluxos que dividem a raia escrevem o mesmo nome, e na divergência vale o primeiro em ordem de identificador."
     },
+    "raia_posicao": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Posição da raia no quadro, da menor para a maior; declara-se uma vez por raia, e na divergência vale o primeiro fluxo em ordem de identificador."
+    },
+    "raia_nomes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pedido",
+        "prometido",
+        "executando",
+        "apresentado"
+      ],
+      "properties": {
+        "pedido": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prometido": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executando": {
+          "type": "string",
+          "minLength": 1
+        },
+        "apresentado": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Nome do estágio da raia em cada coluna, mostrado quando nenhum fluxo está filtrado; declara-se uma vez por raia, e na divergência vale o primeiro fluxo em ordem de identificador."
+    },
+    "selo": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Texto do selo do cartão no quadro, que diz em que ciclo o card corre; sem ele, o cartão mostra o nome do nível."
+    },
     "a_frente_na_raia": {
       "type": "boolean",
       "description": "Os cards do fluxo aparecem à frente dos outros fluxos em cada coluna da raia."

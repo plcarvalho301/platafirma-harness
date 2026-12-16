@@ -12,6 +12,7 @@ niveis_suportados:
   - pequena-entrega
 raia: construir-entrega
 raia_nome: Construir entrega
+selo: Pequena
 estagio_inicial: priorizada
 
 estagios:

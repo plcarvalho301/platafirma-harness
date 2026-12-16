@@ -8,6 +8,13 @@ descricao: O problema perverso ganha uma frente, o épico com diagnóstico, rumo
 nivel: epico
 raia: entregar-valor
 raia_nome: Entregar valor
+raia_posicao: 10
+raia_nomes:
+  pedido: Proposto
+  prometido: Lapidado
+  executando: Capturando
+  apresentado: Em homologação
+selo: Épico
 estagio_inicial: em-lapidacao
 
 estagios:

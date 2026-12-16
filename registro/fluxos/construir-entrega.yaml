@@ -9,6 +9,13 @@ descricao: Cada story chega ao ar feita e provada, levada do começo ao fim por 
 nivel: story
 raia: construir-entrega
 raia_nome: Construir entrega
+raia_posicao: 20
+raia_nomes:
+  pedido: Priorizada
+  prometido: Refinada
+  executando: Executando
+  apresentado: Apresentada
+selo: Story
 estagio_inicial: priorizada
 
 estagios:

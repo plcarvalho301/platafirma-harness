@@ -9,6 +9,7 @@ descricao: A funcionalidade ganha o que a execução precisa para começar sem v
 nivel: feature
 raia: entregar-valor
 raia_nome: Entregar valor
+selo: Especificação
 estagio_inicial: em-lapidacao
 
 estagios:
