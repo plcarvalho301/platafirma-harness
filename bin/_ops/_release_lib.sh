@@ -4139,13 +4139,32 @@ compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
     printf 'release: recusa: compilação de projeções falhou na rev %s (exit %s) — current intacto\n' "${sha:0:7}" "$rc_pr" >&2
     return "$rc_pr"
   fi
-  local info compilada digest herdada
+  local info compilada herdada fluxos_alterados digest aviso
   info="$("$py" -c '
 import json, sys
 d = json.loads(sys.stdin.read())
-print("1" if d.get("compilada") else "0", "1" if d.get("herdada") else "0", d.get("digest") or "")
+print(
+    "1" if d.get("compilada") else "0",
+    "1" if d.get("herdada") else "0",
+    "1" if d.get("fluxos_alterados") else "0",
+    d.get("digest") or "",
+)
+print((d.get("aviso") or "").replace("\n", " ").strip())
 ' <<<"$saida" 2>/dev/null || true)"
-  read -r compilada herdada digest <<<"$info"
+  {
+    read -r compilada herdada fluxos_alterados digest
+    IFS= read -r aviso
+  } <<<"$info"
+  if [ "$herdada" = "1" ]; then
+    if [ -z "$aviso" ]; then
+      if [ "$fluxos_alterados" = "1" ]; then
+        aviso="aviso: catálogo fora do ar; cópia anterior mantida — o fluxo novo não entrou"
+      else
+        aviso="aviso: catálogo fora do ar; cópia anterior mantida"
+      fi
+    fi
+    printf 'projecoes: %s\n' "$aviso" >&2
+  fi
   if [ "$compilada" = "1" ] && [ -n "$digest" ] && [ "$modo_ensaio" -eq 0 ]; then
     PROJECAO_PENDENTE_DIGEST="$digest"
     PROJECAO_PENDENTE_ARVORE="$arvore_harness"

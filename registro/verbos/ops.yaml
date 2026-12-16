@@ -145,7 +145,7 @@ operacoes:
   - nome: despachar
     ato_catalogo: despachar
     escrita: true
-    resumo: despacha delegação compilada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, peças) ou automação
+    resumo: despacha delegação compilada, pipeline compilado, pipeline operacional (backup, restaurar-backup, copiar-lousas, dependencias-coleta, compilar-projecoes, reverter-projecoes, peças) ou automação
     uso:
       - "ops despachar delegacao <slug> [--param <chave>=<valor>...] [--pedido <id>] [--json]"
       - "ops despachar [pipeline] <slug> [--param <chave>=<valor>...] [--fan-out <n>] [--pedido <id>] [--json]"
@@ -700,6 +700,13 @@ codigos:
     diagnostico: "A cópia das lousas parou por divergência na chave {chave}."
     cura: "Inspecione a chave divergente nos dois armazéns antes de repetir a cópia."
     proximo: "ops despachar pipeline copiar-lousas --param conferir=true"
+  - codigo: projecao-invalida
+    classe_saida: bloqueio
+    atos: [despachar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A compilação ou reversão da projeção falhou mantendo a cópia ativa intacta: {detalhe}"
+    cura: "Ajuste o arquivo de fluxo ou verifique a existência de projeção anterior antes de repetir o despacho."
+    proximo: "ops despachar pipeline compilar-projecoes --param ensaio=true"
   - codigo: delegacao-inexistente
     classe_saida: engano
     atos: [ler]

@@ -5,12 +5,17 @@ canônica `ops despachar pipeline <slug> [--param chave=valor ...] [--json] [-- 
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import shlex
 import subprocess
 import sys
+import time
+from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +24,7 @@ _RAIZ_REPO = _BIN_DIR.parent
 if str(_RAIZ_REPO / "lib") not in sys.path:
     sys.path.insert(0, str(_RAIZ_REPO / "lib"))
 
+import raizes
 from _ops.copiar_lousas import executar as _executar_copia_lousas
 from cliente_io.recusa import Recusa, escrever_lista
 from dependencias_gabarito import executar_coleta_cli as _executar_dependencias_coleta
@@ -26,8 +32,18 @@ from dependencias_gabarito import executar_coleta_cli as _executar_dependencias_
 SLUGS_BACKUP = frozenset({"backup", "restaurar-backup"})
 SLUGS_LOUSA = frozenset({"copiar-lousas"})
 SLUGS_DEPENDENCIAS = frozenset({"dependencias-coleta"})
+SLUGS_PROJECOES = frozenset({"compilar-projecoes", "reverter-projecoes"})
 SLUGS_PECA = frozenset({"diagrama", "despejo-caderno", "carga-baldes-legados", "posto-gerador"})
-SLUGS_OPERACIONAIS = SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_DEPENDENCIAS | SLUGS_PECA
+SLUGS_OPERACIONAIS = (
+    SLUGS_BACKUP | SLUGS_LOUSA | SLUGS_DEPENDENCIAS | SLUGS_PROJECOES | SLUGS_PECA
+)
+_PARAMS_COMPILAR_PROJECOES = frozenset({"forcar", "ensaio", "bancada", "arvore", "raiz", "revisao"})
+_PARAMS_REVERTER_PROJECOES = frozenset({"raiz"})
+_ESPERA_TRAVA_PADRAO_S = 900
+_PASSO_TRAVA_S = 0.2
+_TIMEOUT_GIT_S = 5
+_SAIDA_DEPENDENCIA = 3
+_SAIDA_VERSAO = 5
 _VERDADEIROS = frozenset({"true", "1", "sim", "yes"})
 _FALSOS = frozenset({"false", "0", "nao", "não", "no", ""})
 _TIMEOUT_EXEC_S = 660
@@ -339,6 +355,305 @@ def _executar_peca(slug: str, params: dict[str, Any], extra_pos: list[str]) -> i
     return _rodar_subprocesso(cmd)
 
 
+@contextlib.contextmanager
+def _trava_troca_projecoes(slug: str) -> Iterator[None]:
+    """Serializa ativação e reversão de projeções na mesma trava `.troca.lock` da promoção."""
+    pontos = raizes.instancia() / "var" / "release"
+    pontos.mkdir(parents=True, exist_ok=True)
+    lock_arq = pontos / ".troca.lock"
+    dono_arq = pontos / ".troca.dono"
+    espera_s = max(1, int(os.environ.get("PF_TROCA_ESPERA") or _ESPERA_TRAVA_PADRAO_S))
+    limite = time.monotonic() + espera_s
+    with lock_arq.open("a+", encoding="utf-8") as fh:
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= limite:
+                    dono = (
+                        dono_arq.read_text(encoding="utf-8").strip()
+                        if dono_arq.is_file()
+                        else "dono desconhecido"
+                    )
+                    raise TimeoutError(
+                        f"troca no host em andamento há mais de {espera_s}s ({dono})"
+                    ) from exc
+                time.sleep(_PASSO_TRAVA_S)
+        try:
+            cadeira = os.environ.get("PF_CADEIRA") or "?"
+            agora = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            dono_arq.write_text(
+                f"projecoes {slug} · pid {os.getpid()} · cadeira {cadeira} · desde {agora}\n",
+                encoding="utf-8",
+            )
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _resolver_bancada_harness(chave: str) -> tuple[Path | None, int | None]:
+    try:
+        raiz_b = raizes.bancada()
+    except (raizes.BancadaNaoDeclarada, raizes.BancadaProibida) as exc:
+        return None, _recusar(
+            _ErroLocal(
+                3,
+                "dependencia-sem-resposta",
+                "ops despachar pipeline compilar-projecoes",
+                chave,
+                "bancada declarada é obrigatória ao usar --param bancada=<card>",
+                str(exc),
+            )
+        )
+    limpa = chave.removeprefix("platafirma-harness@").strip()
+    cadeira = os.environ.get("PF_CADEIRA", "").strip()
+    for prefixo in ("claudinho-", "claudinha-"):
+        if cadeira.startswith(prefixo):
+            cadeira = cadeira[len(prefixo) :]
+    base_wt = raiz_b / "wt" / "platafirma-harness"
+    if cadeira:
+        cand = base_wt / cadeira / limpa
+        if (cand / ".git").exists():
+            return cand, None
+    achadas = (
+        sorted(p for p in base_wt.glob(f"*/{limpa}") if (p / ".git").exists())
+        if base_wt.is_dir()
+        else []
+    )
+    if len(achadas) == 1:
+        return achadas[0], None
+    return None, _recusar(
+        _ErroLocal(
+            2,
+            "parametro-invalido",
+            "ops despachar pipeline compilar-projecoes",
+            f"bancada={chave}",
+            "--param bancada exige uma bancada aberta de platafirma-harness",
+            f"nenhuma bancada única encontrada para '{limpa}' em {base_wt}",
+            "dev estado bancada platafirma-harness",
+        )
+    )
+
+
+def _resolver_revisao_arvore(arvore: Path, informada: str) -> str:
+    if informada:
+        return informada
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(arvore), "rev-parse", "--short=12", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_TIMEOUT_GIT_S,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "local"
+
+
+def _resolver_arvore_projecoes(params: dict[str, Any]) -> tuple[Path | None, int | None]:
+    arvore_param = str(params.get("arvore") or "").strip()
+    bancada_param = str(params.get("bancada") or "").strip()
+    if arvore_param and bancada_param:
+        return None, _recusar(
+            _ErroLocal(
+                2,
+                "parametro-invalido",
+                "ops despachar pipeline compilar-projecoes",
+                "arvore, bancada",
+                "--param arvore e --param bancada não podem ser combinados",
+                "informe apenas um deles ou omita ambos para usar a release atual",
+            )
+        )
+    if arvore_param:
+        arvore = Path(arvore_param)
+        if not arvore.is_dir():
+            return None, _recusar(
+                _ErroLocal(
+                    2,
+                    "parametro-invalido",
+                    "ops despachar pipeline compilar-projecoes",
+                    f"arvore={arvore_param}",
+                    "--param arvore deve apontar um diretório existente do harness",
+                    f"diretório inexistente: {arvore_param}",
+                )
+            )
+        return arvore, None
+    if bancada_param:
+        return _resolver_bancada_harness(bancada_param)
+    return _RAIZ_REPO, None
+
+
+def _montar_cmd_compilar_projecoes(
+    params: dict[str, Any],
+    *,
+    como_json: bool,
+) -> tuple[list[str] | None, Path | None, bool, int | None]:
+    desconhecidos = sorted(set(params) - _PARAMS_COMPILAR_PROJECOES)
+    if desconhecidos:
+        return None, None, False, _recusar(
+            _ErroLocal(
+                2,
+                "parametro-invalido",
+                "ops despachar pipeline compilar-projecoes",
+                ", ".join(desconhecidos),
+                f"parâmetro(s) não aceito(s) em compilar-projecoes: {', '.join(desconhecidos)}",
+                f"use apenas: {', '.join(sorted(_PARAMS_COMPILAR_PROJECOES))}",
+            )
+        )
+    forcar, err_f = _interpretar_booleano(params.get("forcar", False), "forcar")
+    if err_f is not None:
+        return None, None, False, err_f
+    ensaio, err_e = _interpretar_booleano(params.get("ensaio", False), "ensaio")
+    if err_e is not None:
+        return None, None, False, err_e
+    arvore, err_arv = _resolver_arvore_projecoes(params)
+    if err_arv is not None or arvore is None:
+        return None, None, False, err_arv
+    revisao = _resolver_revisao_arvore(arvore, str(params.get("revisao") or "").strip())
+    cmd = [
+        sys.executable,
+        "-m",
+        "projecoes.compilador",
+        "compilar",
+        "--arvore",
+        str(arvore),
+        "--revisao",
+        revisao,
+    ]
+    raiz_param = str(params.get("raiz") or "").strip()
+    if raiz_param:
+        cmd.extend(["--raiz", raiz_param])
+    if ensaio:
+        cmd.append("--ensaio")
+    else:
+        cmd.append("--ativar")
+    if forcar:
+        cmd.append("--forcar")
+    if como_json:
+        cmd.append("--json")
+    return cmd, arvore, ensaio, None
+
+
+def _traduzir_erro_projecoes(slug: str, rc: int, detalhe: str) -> int:
+    msg = detalhe or f"projecoes.compilador saiu com código {rc}"
+    if rc == _SAIDA_DEPENDENCIA:
+        return _recusar(
+            _ErroLocal(
+                _SAIDA_DEPENDENCIA,
+                "dependencia-sem-resposta",
+                f"ops despachar pipeline {slug}",
+                msg,
+                "leitor único ou banco indisponível sem projeção ativa para herdar",
+                msg,
+                "ops verificar instancia stack:leitor-escritor",
+            )
+        )
+    if rc == _SAIDA_VERSAO:
+        return _recusar(
+            _ErroLocal(
+                5,
+                "guarda-contrato-desconhecido",
+                f"ops despachar pipeline {slug}",
+                msg,
+                "versão de formato de projeção desconhecida",
+                msg,
+                "ops despachar --help",
+            )
+        )
+    return _recusar(
+        _ErroLocal(
+            4,
+            "projecao-invalida",
+            f"ops despachar pipeline {slug}",
+            msg,
+            "compilação ou reversão de projeção recusada mantendo a cópia ativa intacta",
+            msg,
+            "ops despachar pipeline compilar-projecoes --param ensaio=true",
+        )
+    )
+
+
+def _executar_projecoes(slug: str, params: dict[str, Any], *, como_json: bool) -> int:
+    if slug == "compilar-projecoes":
+        cmd, arvore, ensaio, err = _montar_cmd_compilar_projecoes(params, como_json=como_json)
+        if err is not None or cmd is None or arvore is None:
+            return err or 2
+        precisa_trava = not ensaio
+    else:
+        desconhecidos = sorted(set(params) - _PARAMS_REVERTER_PROJECOES)
+        if desconhecidos:
+            return _recusar(
+                _ErroLocal(
+                    2,
+                    "parametro-invalido",
+                    "ops despachar pipeline reverter-projecoes",
+                    ", ".join(desconhecidos),
+                    f"parâmetro(s) não aceito(s) em reverter-projecoes: {', '.join(desconhecidos)}",
+                    "omita parâmetros ou passe apenas --param raiz=<diretorio>",
+                )
+            )
+        arvore = _RAIZ_REPO
+        cmd = [sys.executable, "-m", "projecoes.compilador", "reverter"]
+        raiz_param = str(params.get("raiz") or "").strip()
+        if raiz_param:
+            cmd.extend(["--raiz", raiz_param])
+        if como_json:
+            cmd.append("--json")
+        precisa_trava = True
+
+    env = dict(os.environ)
+    caminhos_py = [str(arvore / "lib"), str(_RAIZ_REPO / "lib")]
+    if env.get("PYTHONPATH"):
+        caminhos_py.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(caminhos_py)
+
+    ctx_trava = _trava_troca_projecoes(slug) if precisa_trava else contextlib.nullcontext()
+    try:
+        with ctx_trava:
+            proc = subprocess.run(
+                cmd,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_TIMEOUT_EXEC_S,
+            )
+    except TimeoutError as exc:
+        return _recusar(
+            _ErroLocal(
+                3,
+                "dependencia-sem-resposta",
+                f"ops despachar pipeline {slug}",
+                ".troca.lock",
+                "trava de troca de produção ocupada acima do prazo",
+                str(exc),
+            )
+        )
+    except subprocess.TimeoutExpired:
+        return _recusar(
+            _ErroLocal(
+                5,
+                "tempo-esgotado",
+                f"ops despachar pipeline {slug}",
+                "projecoes.compilador",
+                f"execução local passou do teto de {_TIMEOUT_EXEC_S}s",
+                "verifique o estado da instância e tente de novo",
+            )
+        )
+    if proc.returncode != 0:
+        detalhe = (proc.stderr or proc.stdout).strip()
+        return _traduzir_erro_projecoes(slug, proc.returncode, detalhe)
+    if proc.stderr:
+        sys.stderr.write(proc.stderr)
+    if proc.stdout:
+        sys.stdout.write(proc.stdout)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Ponto de entrada de `python3 -m _ops.despachar_operacao <slug> [args...]`."""
     tokens = list(sys.argv[1:] if argv is None else argv)
@@ -382,6 +697,10 @@ def main(argv: list[str] | None = None) -> int:
         if extra_pos:
             return _recusar_extra_pos(slug, extra_pos[0], "passe parâmetros opcionais com --param chave=valor")
         return _executar_dependencias_coleta(params, como_json=como_json)
+    if slug in SLUGS_PROJECOES:
+        if extra_pos:
+            return _recusar_extra_pos(slug, extra_pos[0], "passe parâmetros com --param chave=valor")
+        return _executar_projecoes(slug, params, como_json=como_json)
     return _executar_peca(slug, params, extra_pos)
 
 
