@@ -71,6 +71,8 @@ _CLASSES_COMPOSTAS = (
     "motor",
     "modelo",
     "instrucao",
+    "fluxo-de-valor",
+    "ciclo",
 )
 _CODIGOS_INDISPONIVEL = frozenset(
     {
@@ -114,6 +116,7 @@ class ResultadoCompilacao:
     ativada: bool = False
     aviso: str = ""
     projecoes: tuple[str, ...] = ()
+    fluxos_alterados: bool = False
 
 
 def raiz_projecoes(
@@ -947,11 +950,17 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         "registro/esquemas/pipeline.schema.json",
         "registro/esquemas/atendente.schema.json",
         "registro/esquemas/verbo.schema.json",
+        "registro/esquemas/fluxos-rastreador.schema.json",
     ):
         arq = arvore_harness / rel
         if arq.is_file():
             candidatos.append(arq)
-    for sub in ("registro/verbos", "registro/pipelines/fontes", "registro/delegacoes/fontes"):
+    for sub in (
+        "registro/verbos",
+        "registro/pipelines/fontes",
+        "registro/delegacoes/fontes",
+        "registro/fluxos",
+    ):
         pasta = arvore_harness / sub
         if pasta.is_dir():
             candidatos.extend(sorted(pasta.glob("*.yaml")))
@@ -959,6 +968,29 @@ def _digest_fontes_harness(arvore_harness: Path | None) -> str:
         pasta = arvore_harness / pkg
         if pasta.is_dir():
             candidatos.extend(sorted(p for p in pasta.rglob("*.py") if "__pycache__" not in p.parts))
+    for arq in candidatos:
+        rel_str = arq.relative_to(arvore_harness).as_posix()
+        h.update(rel_str.encode("utf-8"))
+        h.update(b"\0")
+        h.update(arq.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _digest_fluxos_rastreador(arvore_harness: Path | None) -> str:
+    """Digest determinístico do esquema e dos arquivos YAML de fluxos do rastreador."""
+    if arvore_harness is None or not arvore_harness.is_dir():
+        return ""
+    candidatos: list[Path] = []
+    esquema = arvore_harness / "registro" / "esquemas" / "fluxos-rastreador.schema.json"
+    if esquema.is_file():
+        candidatos.append(esquema)
+    pasta_fluxos = arvore_harness / "registro" / "fluxos"
+    if pasta_fluxos.is_dir():
+        candidatos.extend(sorted(pasta_fluxos.glob("*.yaml")))
+    if not candidatos:
+        return ""
+    h = hashlib.sha256()
     for arq in candidatos:
         rel_str = arq.relative_to(arvore_harness).as_posix()
         h.update(rel_str.encode("utf-8"))
@@ -1213,6 +1245,7 @@ def _compilar_artefatos_compostos(
     extras.update(_compilar_desfechos_composto(ctx, por_classe))
     extras.update(_compilar_porta_composto(ctx, por_classe))
     extras.update(_compilar_vistas_canal_composto(ctx, por_classe))
+    extras.update(_compilar_rastreador_composto(ctx, por_classe))
     return extras
 
 
@@ -1420,6 +1453,72 @@ def _compilar_vistas_canal_composto(
     }
 
 
+def _compilar_rastreador_composto(
+    ctx: _ContextoCompostos,
+    por_classe: Mapping[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    esquema_fluxos = ctx.arvore_harness / "registro" / "esquemas" / "fluxos-rastreador.schema.json"
+    pasta_fluxos = ctx.arvore_harness / "registro" / "fluxos"
+    if not (esquema_fluxos.is_file() or pasta_fluxos.is_dir()):
+        return {}
+    from .rastreador import (
+        ErroCompilacaoRastreador,
+        compilar_mapa_capacidades,
+        compilar_rastreador,
+    )
+
+    try:
+        conteudo_rast = compilar_rastreador(ctx.arvore_harness, por_classe.get("shape", ()))
+        conteudo_mapa, extra_proc_mapa = compilar_mapa_capacidades(
+            por_classe.get("capacidade", ()),
+            por_classe.get("fluxo-de-valor", ()),
+            por_classe.get("ciclo", ()),
+            fornada=ctx.fornada,
+            compilado_em=ctx.compilado_em,
+        )
+    except ErroCompilacaoRastreador as exc:
+        raise ErroCompilacaoProjecao(str(exc)) from exc
+
+    fichas_rast = ["classe:shape", "configuracao:fluxos-do-rastreador"]
+    proc_rast = _construir_procedencia(
+        fichas=fichas_rast,
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo_rast,
+    )
+    _gravar_json_canonico(
+        ctx.estagio / "rastreador.json",
+        {"versao_formato": VERSAO_FORMATO, "procedencia": proc_rast, **conteudo_rast},
+    )
+
+    fichas_mapa = ["classe:capacidade", "classe:fluxo-de-valor", "classe:ciclo"]
+    proc_mapa = _construir_procedencia(
+        fichas=fichas_mapa,
+        fornada=ctx.fornada,
+        revisao=ctx.revisao,
+        compilado_em=ctx.compilado_em,
+        conteudo=conteudo_mapa,
+    )
+    proc_mapa.update(extra_proc_mapa)
+    _gravar_json_canonico(
+        ctx.estagio / "mapa-capacidades.json",
+        {"versao_formato": VERSAO_FORMATO, "procedencia": proc_mapa, **conteudo_mapa},
+    )
+    return {
+        "rastreador": {
+            "arquivo": "rastreador.json",
+            "ficha": fichas_rast,
+            "digest": proc_rast["digest"],
+        },
+        "mapa_capacidades": {
+            "arquivo": "mapa-capacidades.json",
+            "ficha": fichas_mapa,
+            "digest": proc_mapa["digest"],
+        },
+    }
+
+
 def _validar_artefatos_do_manifesto(alvo_dir: Path, manifesto: Mapping[str, Any]) -> None:
     projecoes = manifesto.get("projecoes")
     if not isinstance(projecoes, Mapping):
@@ -1484,7 +1583,12 @@ def reverter_projecao(
     return alvo_cur, alvo_ant
 
 
-def _herdar_current_ou_falhar(base: Path, exc_leitor: Exception) -> ResultadoCompilacao:
+def _herdar_current_ou_falhar(
+    base: Path,
+    exc_leitor: Exception,
+    *,
+    digest_fluxos_atual: str = "",
+) -> ResultadoCompilacao:
     try:
         manifesto = ler_manifesto(base)
     except ErroProjecao:
@@ -1493,10 +1597,14 @@ def _herdar_current_ou_falhar(base: Path, exc_leitor: Exception) -> ResultadoCom
         ) from exc_leitor
     fornada = str(manifesto.get("fornada") or "desconhecida")
     compilado_em = str(manifesto.get("compilado_em") or "desconhecida")
+    digest_fluxos_ativo = str(manifesto.get("digest_fluxos_rastreador") or "")
+    fluxos_alterados = bool(digest_fluxos_atual and digest_fluxos_atual != digest_fluxos_ativo)
     aviso = (
         f"aviso: leitor/banco indisponível ({exc_leitor}); "
         f"herdando projeção current (fornada={fornada}, compilado_em={compilado_em})"
     )
+    if fluxos_alterados:
+        aviso += " — o fluxo novo não entrou porque há alteração em registro/fluxos sem acesso ao catálogo"
     return ResultadoCompilacao(
         fornada=fornada,
         digest=str(manifesto.get("digest") or ""),
@@ -1509,6 +1617,7 @@ def _herdar_current_ou_falhar(base: Path, exc_leitor: Exception) -> ResultadoCom
         ativada=False,
         aviso=aviso,
         projecoes=tuple(sorted((manifesto.get("projecoes") or {}).keys())),
+        fluxos_alterados=fluxos_alterados,
     )
 
 
@@ -1575,6 +1684,7 @@ class _PedidoEstagio:
     ctx_compostos: _ContextoCompostos | None
     por_classe: Mapping[str, list[dict[str, Any]]]
     digest_fontes: str
+    digest_fluxos_rastreador: str = ""
     ensaio: bool = False
 
 
@@ -1623,6 +1733,7 @@ def _materializar_estagio(ped: _PedidoEstagio) -> str:
             "ficha": sorted({f for meta in ped.indice_projecoes.values() for f in meta["ficha"]}),
             "fornada": fornada,
             "digest_fontes_harness": ped.digest_fontes,
+            "digest_fluxos_rastreador": ped.digest_fluxos_rastreador,
             "revisao": revisao,
             "digest": digest_global,
             "compilado_em": ts,
@@ -1702,13 +1813,14 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
     ts = compilado_em or _agora_utc()
     arvore_path = Path(arvore_harness) if arvore_harness is not None else None
     digest_fontes = _digest_fontes_harness(arvore_path) if incluir_compostos else ""
+    digest_fluxos = _digest_fluxos_rastreador(arvore_path) if incluir_compostos else ""
     classes = (*_CLASSES_BASE, *_CLASSES_COMPOSTAS) if incluir_compostos else _CLASSES_BASE
 
     try:
         cliente = leitor if leitor is not None else _abrir_cliente_leitor()
         fornada, por_classe = _coletar_classes_pelo_leitor(cliente, classes)
     except ErroLeitorIndisponivel as exc:
-        return _herdar_current_ou_falhar(base, exc)
+        return _herdar_current_ou_falhar(base, exc, digest_fluxos_atual=digest_fluxos)
 
     pacotes_json = _montar_pacotes_json(por_classe, fornada=fornada, revisao=revisao, ts=ts)
     indice_projecoes: dict[str, dict[str, Any]] = {
@@ -1744,6 +1856,7 @@ def compilar_projecoes(  # noqa: PLR0913 -- pontos de injeção explícitos para
             ctx_compostos=ctx_compostos,
             por_classe=por_classe,
             digest_fontes=digest_fontes,
+            digest_fluxos_rastreador=digest_fluxos,
             ensaio=ensaio,
         )
     )
@@ -1799,6 +1912,7 @@ def _cmd_compilar(ns: argparse.Namespace) -> int:
                     "herdada": res.herdada,
                     "ativada": res.ativada,
                     "aviso": res.aviso,
+                    "fluxos_alterados": res.fluxos_alterados,
                     "projecoes": list(res.projecoes),
                 },
                 ensure_ascii=False,
@@ -1833,7 +1947,21 @@ def _cmd_reverter(ns: argparse.Namespace) -> int:
     except ErroProjecao as exc:
         sys.stderr.write(f"projecoes: {exc}\n")
         return SAIDA_COMPILACAO
-    sys.stdout.write(f"projecoes: revertido {antes[:12] if antes else '(nenhum)'} → {depois[:12]}\n")
+    if getattr(ns, "json", False):
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "antes": antes,
+                    "depois": depois,
+                    "digest": depois,
+                    "revertida": True,
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+    else:
+        sys.stdout.write(f"projecoes: revertido {antes[:12] if antes else '(nenhum)'} → {depois[:12]}\n")
     return SAIDA_OK
 
 
@@ -1871,6 +1999,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_rev = sub.add_parser("reverter")
     p_rev.add_argument("--raiz", default=None)
+    p_rev.add_argument("--json", action="store_true")
 
     p_ler = sub.add_parser("ler")
     p_ler.add_argument("nome")
