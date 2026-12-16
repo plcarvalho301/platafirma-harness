@@ -10,7 +10,8 @@ descricao: Quem usa a casa recebe em produção o conserto pequeno sinalizado no
 nivel: story
 niveis_suportados:
   - pequena-entrega
-raia: pagar-pequena-entrega
+raia: construir-entrega
+raia_nome: Construir entrega
 estagio_inicial: priorizada
 
 estagios:

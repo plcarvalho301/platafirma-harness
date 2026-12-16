@@ -50,7 +50,17 @@
     },
     "raia": {
       "type": "string",
-      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "Código da raia do quadro em que o fluxo corre; `backlog` deixa o fluxo fora das raias (regra 2026.4857.r9)."
+    },
+    "raia_nome": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Nome da raia no quadro; os fluxos que dividem a raia escrevem o mesmo nome, e na divergência vale o primeiro em ordem de identificador."
+    },
+    "a_frente_na_raia": {
+      "type": "boolean",
+      "description": "Os cards do fluxo aparecem à frente dos outros fluxos em cada coluna da raia."
     },
     "estagio_inicial": {
       "type": "string",

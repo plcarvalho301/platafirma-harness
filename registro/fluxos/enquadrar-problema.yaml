@@ -6,7 +6,7 @@ nome: Enquadrar problema
 versao: "1.0.0"
 descricao: A ideia sem forma nem dona vira enquadramento, com o tipo do problema decidido e o pedido do nível certo, ou sai por descarte antes de virar compromisso.
 nivel: ideia
-raia: enquadrar-problema
+raia: backlog
 estagio_inicial: captada
 
 estagios:

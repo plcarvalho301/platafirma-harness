@@ -8,6 +8,7 @@ versao: "1.0.0"
 descricao: Cada story chega ao ar feita e provada, levada do começo ao fim por uma executora só, e volta à funcionalidade de que nasceu.
 nivel: story
 raia: construir-entrega
+raia_nome: Construir entrega
 estagio_inicial: priorizada
 
 estagios:

@@ -6,7 +6,8 @@ nome: Criar frente
 versao: "1.0.0"
 descricao: O problema perverso ganha uma frente, o épico com diagnóstico, rumo, princípios, estado futuro e fora escritos, que orienta as soluções e as funcionalidades que nascem dele.
 nivel: epico
-raia: criar-frente
+raia: entregar-valor
+raia_nome: Entregar valor
 estagio_inicial: em-lapidacao
 
 estagios:

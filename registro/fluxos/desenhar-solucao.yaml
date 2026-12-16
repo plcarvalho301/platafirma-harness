@@ -7,7 +7,8 @@ nome: Desenhar solução
 versao: "1.0.0"
 descricao: O problema que pede desenho antes de virar funcionalidade ganha as definições e as referências que dizem como a casa o resolve, e chega à decisão do dono sem story nem peça.
 nivel: feature
-raia: desenhar-solucao
+raia: entregar-valor
+raia_nome: Entregar valor
 estagio_inicial: em-lapidacao
 
 estagios:

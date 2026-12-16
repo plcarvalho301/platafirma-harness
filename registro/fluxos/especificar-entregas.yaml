@@ -7,7 +7,8 @@ nome: Especificar entregas
 versao: "1.0.0"
 descricao: A funcionalidade ganha o que a execução precisa para começar sem voltar ao dono, com o problema desmontado, a forma da solução, os pareceres integrados, a aposta do dono e cada regra com a story que a cumpre.
 nivel: feature
-raia: especificar-entregas
+raia: entregar-valor
+raia_nome: Entregar valor
 estagio_inicial: em-lapidacao
 
 estagios:

@@ -8,7 +8,9 @@ nome: Restabelecer produção
 versao: "1.0.0"
 descricao: Quem usa um serviço que deixou de cumprir o pacto volta a ter a produção no ar, e a casa sai do caso com ao menos uma ação que evita a repetição.
 nivel: story
-raia: restabelecer-producao
+raia: entregar-valor
+raia_nome: Entregar valor
+a_frente_na_raia: true
 estagio_inicial: detectado
 
 estagios:
