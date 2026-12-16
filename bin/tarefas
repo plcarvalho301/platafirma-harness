@@ -2265,13 +2265,15 @@ criar() {
       _emitir_erro 2 "argumento-invalido" "tarefas criar" "$fluxo_opt" "verbo:tarefas#o-que-trava" "$msg_tf" "tarefas criar --help"
       return 2
     fi
-    local proj_f; proj_f=$(_carregar_projecao_fluxos_json "tarefas criar" "$fluxo_opt") || return $?
+    local proj_arq_f; proj_arq_f=$(mktemp)
+    _carregar_projecao_fluxos_json "tarefas criar" "$fluxo_opt" "$proj_arq_f" || { local rc_pf=$?; rm -f "$proj_arq_f"; return "$rc_pf"; }
     local py_f; py_f="$(_pf_ajuda_python)"
-    local analise_f
-    analise_f=$(PF_PROJ_JSON="$proj_f" PF_FLUXO_PED="$fluxo_opt" PF_CLASSE="$classe" PF_NIVEL_SLUG="$nivel_slug" PF_DESC="$desc" PF_SECOES_CLI="$secoes_cli_json" "$py_f" - <<'PY'
+    local analise_f rc_af=0
+    analise_f=$(PF_PROJ_ARQ="$proj_arq_f" PF_FLUXO_PED="$fluxo_opt" PF_CLASSE="$classe" PF_NIVEL_SLUG="$nivel_slug" PF_DESC="$desc" PF_SECOES_CLI="$secoes_cli_json" "$py_f" - <<'PY'
 import json, os, re, sys
 
-proj = json.loads(os.environ["PF_PROJ_JSON"])
+with open(os.environ["PF_PROJ_ARQ"], encoding="utf-8") as _f:
+    proj = json.load(_f)
 fluxos = proj.get("fluxos") or {}
 fid = os.environ["PF_FLUXO_PED"].strip().lower()
 classe = os.environ["PF_CLASSE"].strip().lower()
@@ -2366,7 +2368,9 @@ print(json.dumps({
     "desc_ra": desc_ra,
 }, ensure_ascii=False))
 PY
-    )
+    ) || rc_af=$?
+    rm -f "$proj_arq_f"
+    [ "$rc_af" -eq 0 ] || return "$rc_af"
     if [ "$(printf '%s' "$analise_f" | jq -r '.ok')" != "true" ]; then
       local msg_flx fatos_flx
       msg_flx=$(printf '%s' "$analise_f" | jq -r '.erro')
@@ -4304,13 +4308,15 @@ sys.stdout.write(t)
     return 0
   fi
   # Molde por fluxo: lê GET /fluxos (com reserva em rastreador.json), sem consultar as oito subclasses.
-  local proj_m; proj_m=$(_carregar_projecao_fluxos_json "tarefas modelo" "${fluxo_opt:-$nivel_fluxo}") || return $?
+  local proj_arq_m; proj_arq_m=$(mktemp)
+  _carregar_projecao_fluxos_json "tarefas modelo" "${fluxo_opt:-$nivel_fluxo}" "$proj_arq_m" || { local rc_pm=$?; rm -f "$proj_arq_m"; return "$rc_pm"; }
   local py_m; py_m="$(_pf_ajuda_python)"
-  local res_m
-  res_m=$(PF_PROJ_JSON="$proj_m" PF_FLUXO_PED="$fluxo_opt" PF_NIVEL_SLUG="$nivel_fluxo" "$py_m" - <<'PY'
+  local res_m rc_rm=0
+  res_m=$(PF_PROJ_ARQ="$proj_arq_m" PF_FLUXO_PED="$fluxo_opt" PF_NIVEL_SLUG="$nivel_fluxo" "$py_m" - <<'PY'
 import json, os, sys
 
-proj = json.loads(os.environ["PF_PROJ_JSON"])
+with open(os.environ["PF_PROJ_ARQ"], encoding="utf-8") as _f:
+    proj = json.load(_f)
 fluxos = proj.get("fluxos") or {}
 padroes = proj.get("fluxos_padrao_por_nivel") or {}
 fid = os.environ.get("PF_FLUXO_PED", "").strip().lower()
@@ -4383,7 +4389,9 @@ if nivel_eff == "feature":
 
 print(json.dumps({"ok": True, "texto": "\n".join(linhas) + ("\n" if linhas else ""), "aviso": aviso}, ensure_ascii=False))
 PY
-  )
+  ) || rc_rm=$?
+  rm -f "$proj_arq_m"
+  [ "$rc_rm" -eq 0 ] || return "$rc_rm"
   if [ "$(printf '%s' "$res_m" | jq -r '.ok')" != "true" ]; then
     local msg_m fatos_m
     msg_m=$(printf '%s' "$res_m" | jq -r '.erro')
@@ -5731,12 +5739,15 @@ fluxo_listar() {
         return 2 ;;
     esac
   done
-  local proj; proj=$(_carregar_projecao_fluxos_json "tarefas fluxo listar" "${nivel:-fluxos}") || return $?
+  local proj_arq; proj_arq=$(mktemp)
+  _carregar_projecao_fluxos_json "tarefas fluxo listar" "${nivel:-fluxos}" "$proj_arq" || { local rc_pl=$?; rm -f "$proj_arq"; return "$rc_pl"; }
   local py; py="$(_pf_ajuda_python)"
-  PF_PROJ_JSON="$proj" PF_NIVEL="$nivel" PF_JSON="$como_json" "$py" - <<'PY'
+  local rc_fl=0
+  PF_PROJ_ARQ="$proj_arq" PF_NIVEL="$nivel" PF_JSON="$como_json" "$py" - <<'PY' || rc_fl=$?
 import json, os
 
-proj = json.loads(os.environ["PF_PROJ_JSON"])
+with open(os.environ["PF_PROJ_ARQ"], encoding="utf-8") as _f:
+    proj = json.load(_f)
 fluxos = proj.get("fluxos") or {}
 nivel = os.environ.get("PF_NIVEL", "").strip().lower()
 como_json = os.environ.get("PF_JSON") == "1"
@@ -5769,6 +5780,8 @@ else:
         ini = f.get("estagio_inicial") or "—"
         print(f"{fid}\tv{ver}\t{nome}\t[{', '.join(nvs)}]\tinicial: {ini}")
 PY
+  rm -f "$proj_arq"
+  return "$rc_fl"
 }
 
 fluxo_ler() {
@@ -5794,13 +5807,15 @@ fluxo_ler() {
     _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o identificador do fluxo em tarefas fluxo ler <slug>." "tarefas fluxo listar"
     return 2
   fi
-  local proj; proj=$(_carregar_projecao_fluxos_json "tarefas fluxo ler" "$slug") || return $?
+  local proj_arq; proj_arq=$(mktemp)
+  _carregar_projecao_fluxos_json "tarefas fluxo ler" "$slug" "$proj_arq" || { local rc_pr=$?; rm -f "$proj_arq"; return "$rc_pr"; }
   local py; py="$(_pf_ajuda_python)"
   local out rc=0
-  out=$(PF_PROJ_JSON="$proj" PF_SLUG="$slug" PF_JSON="$como_json" "$py" - <<'PY'
+  out=$(PF_PROJ_ARQ="$proj_arq" PF_SLUG="$slug" PF_JSON="$como_json" "$py" - <<'PY'
 import json, os, sys
 
-proj = json.loads(os.environ["PF_PROJ_JSON"])
+with open(os.environ["PF_PROJ_ARQ"], encoding="utf-8") as _f:
+    proj = json.load(_f)
 fluxos = proj.get("fluxos") or {}
 slug = os.environ["PF_SLUG"].strip().lower()
 como_json = os.environ.get("PF_JSON") == "1"
@@ -5836,6 +5851,7 @@ for s in secoes:
     print(f"  {s.get('chave')}\t{s.get('rotulo') or s.get('chave')}\t({s.get('forma') or 'prosa'} · {ob}{nv_s})")
 PY
   ) || rc=$?
+  rm -f "$proj_arq"
   if [ "$rc" -eq 2 ]; then
     local msg_e fatos_e
     msg_e=$(printf '%s' "$out" | jq -r '.erro')
@@ -5844,6 +5860,7 @@ PY
     _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "$slug" "verbo:tarefas#o-que-trava" "$msg_e" "tarefas fluxo listar" "$fatos_e"
     return 2
   fi
+  [ "$rc" -eq 0 ] || return "$rc"
   printf '%s\n' "$out"
 }
 
