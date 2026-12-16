@@ -592,6 +592,10 @@ def _texto_resultado(res: ResultadoEscrita) -> str:
             f"id: {det.get('id', '')} · versão: {det.get('versao', 1)} · tipo: {det.get('tipo', 'figura')}\n"
         )
     linha = res.primeira_linha() + "\n"
+    # Os avisos da Olaria (como o que um trocar sem _remendo apaga da ficha) logo abaixo da primeira linha,
+    # no formato `aviso:` dos outros verbos (2026.0039.iface).
+    avisos = res.detalhe.get("avisos") if isinstance(res.detalhe, dict) else None
+    linha += "".join(f"aviso: {a}\n" for a in avisos or ())
     publicar = (
         res.morada == "git"
         and res.alterou
