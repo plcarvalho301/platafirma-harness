@@ -1,0 +1,19 @@
+identificador: fluxo-invalido-teste
+nome: Fluxo com condição inválida
+versao: "1.0.0"
+nivel: story
+raia: construir-entrega
+estagio_inicial: inicio
+estagios:
+  - id: inicio
+    nome: Início
+    papel_coluna: pedido
+  - id: fim
+    nome: Fim
+    papel_coluna: fora_do_quadro
+    final: true
+passagens:
+  - de: inicio
+    para: fim
+    condicoes:
+      - predicado: condicao_fora_da_lista
