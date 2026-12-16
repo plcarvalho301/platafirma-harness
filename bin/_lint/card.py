@@ -432,7 +432,9 @@ def _visivel(s: str) -> str:
 
 # ------------------------------------------------------------------ cabecalho e nivel
 
-RE_CABECALHO = re.compile(r"^#?(\d+|(?:pe|dt|ac|dv)-\d+|\d{4}\.\d+\.[a-z-]+)\s+·\s+(\S+)\s+·\s+([^\[·]+)")
+RE_CABECALHO = re.compile(
+    r"^#?(\d+(?:\.t\d+)?|t\d+|(?:pe|dt|ac|dv)-\d+|\d{4}\.\d+\.[a-z-]+)\s+·\s+(\S+)\s+·\s+([^\[·]+)"
+)
 
 
 def ler_cabecalho(texto: str) -> dict[str, str]:
@@ -460,7 +462,10 @@ def detectar_nivel(texto: str) -> str:
     nivel = _nivel_canonico(cab["nivel"]) if cab else None
     if nivel:
         return nivel
-    for linha in texto.splitlines()[:5]:
+    primeiras = texto.splitlines()[:5]
+    ordenadas = [ln for ln in primeiras if not ln.lstrip().startswith("# ")]
+    ordenadas.extend(ln for ln in primeiras if ln.lstrip().startswith("# "))
+    for linha in ordenadas:
         low = _sem_acento(linha.lower())
         if "pequena-entrega" in low:
             return "pequena-entrega"
@@ -1135,7 +1140,7 @@ def conferir_discovery(nome_alvo: str, conteudo: str, comentarios: list[Comentar
 def _carregar(alvo: str, raiz: Path | str | None) -> tuple[str, str] | Apontamento:
     """(conteudo, nome do alvo) de arquivo, stdin ou numero de card; Apontamento se o arquivo
     nao se le."""
-    numero = re.fullmatch(r"#?(\d+)", alvo.strip())
+    numero = re.fullmatch(r"#?(\d+(?:\.t\d+)?)", alvo.strip())
     if numero:
         return _tarefas("ler", numero.group(1)), f"#{numero.group(1)}"
     if alvo == "-":
