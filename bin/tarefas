@@ -3,7 +3,7 @@
 # capacidade: tarefas
 # dono: gestao-estrategica
 # use para: SEMPRE que o assunto for card, épico, feature, story ou incidente; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
-# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, compromisso, pedir, converter, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono (leitura, trabalho)
+# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, compromisso, pedir, converter, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono, decisao, fluxo (leitura, trabalho)
 #
 # Texto do controle. Todo ato cai na face Entrega.
 # Rótulo: verbo no infinitivo e objeto sem artigo, um verbo por tipo de ato (Listar uma coleção,
@@ -38,6 +38,8 @@
 # rotulo: aceite=Conferir aceite de card
 # rotulo: abrange=Declarar abrangência da story
 # rotulo: espera-dono=Listar espera do dono
+# rotulo: decisao=Registrar decisão do dono
+# rotulo: fluxo=Consultar ou trocar fluxo de card
 # volta: listar=sim — só lê
 # volta: listar-tudo=sim — só lê
 # volta: ler=sim — só lê
@@ -65,6 +67,8 @@
 # volta: aceite=nao
 # volta: abrange=sim — tarefas abrange <story> --retirar <componente>
 # volta: espera-dono=sim — só lê
+# volta: decisao=nao
+# volta: fluxo=nao
 # Backend: `platafirma-rastreador` (API própria).
 #
 # Loopback, e não a rota pública: `tarefas.platafirma.org` serve a superfície HUMANA
@@ -116,7 +120,7 @@ uso() {
   [ "$codigo" = 0 ] && fd=1
   cat >&$fd <<'FIM'
 uso:
-  tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--originacao <o>] [--executor <c>]
+  tarefas listar [--cadeira <c>] [--estado <e>] [--nivel <n>] [--fluxo <slug>] [--originacao <o>] [--executor <c>]
                 [--capacidade <c>]... [--paradas] [--json] [--campos id,pai,estado,nivel]
                                           itens abertos (fase != terminal), na ordem do posto;
                                           as paradas (despriorizada) ficam de fora salvo --paradas
@@ -141,8 +145,8 @@ uso:
                                           story, as tasks dela, todas, com o estado de cada uma);
                                           com --cabecalho, devolve só o cabeçalho; fatiamento
                                           por linhas/bytes via cliente_io.fatiar (inteiro por padrão)
-  tarefas criar "<título>" [--desc "<txt>"|--desc-stdin]
-                [--nivel épico|feature|story|task|ideia] [--cadeira <c>] [--pai <id>] [--incidente]
+  tarefas criar "<título>" [--desc "<txt>"|--desc-stdin] [--secao <chave>=<txt>]...
+                [--nivel épico|feature|story|task|ideia] [--fluxo <slug>] [--cadeira <c>] [--pai <id>] [--incidente]
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
                 [--complexidade simples|medio|complexo]
                 [--capacidade <c>]...
@@ -171,7 +175,7 @@ uso:
                                           no destino).
                                           Nascer fora de `captada`, ou sair dela, exige o
                                           corpo no padrão do nível
-  tarefas editar <id> [--titulo "<t>"] [--desc "<txt>"|--desc-stdin] [--versao <n>]
+  tarefas editar <id> [--titulo "<t>"] [--secao <chave>] [--desc "<txt>"|--desc-stdin] [--versao <n>]
                 [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia]
                 [--originacao negocio|tecnico|incidente] [--executor <c>]
                 [--complexidade simples|medio|complexo]
@@ -189,9 +193,8 @@ uso:
                                           simples é <br>. Trecho que cruza rótulo em negrito ou link não
                                           casa (a API recusa e diz quantas vezes ele ocorreu): `--bruto`
                                           manda `--antes` e `--depois` como estão, em HTML
-  tarefas modelo <épico|feature|story|task>
-                                          esqueleto do corpo, com os rótulos que a API exige;
-                                          épico e feature saem no two-pager
+  tarefas modelo <épico|feature|story|task> [--fluxo <slug>] | --fluxo <slug>
+                                          esqueleto do corpo com as seções declaradas no fluxo
   tarefas modelo story derivada           a story que sai da formalização: aponta R<n>, D<n> ou Peça
   tarefas modelo comentario <tipo>        o comentário tipado: pergunta, buraco,
                                           requisito ou decisão
@@ -286,6 +289,8 @@ uso:
                                           pronto para a aposta e pai em homologação; à parte,
                                           o que está com as cadeiras — abertos por card, com a
                                           marca de órfão (R30)
+  tarefas decisao <registrar|listar>      registra ou lista decisões imutáveis do dono no card
+  tarefas fluxo <listar|ler|trocar>       lista fluxos declarados, lê um fluxo ou troca o fluxo do card
 
 NÃO HÁ PROJETO neste modelo; o recorte é por eixo
 (cadeira, estado, nível). Chamada antiga com projeto no lugar do primeiro argumento
@@ -548,8 +553,8 @@ _parse_capacidade_arg() { # _parse_capacidade_arg <onde> <proximo> <argc_rest> <
   printf '%s' "$slug"
 }
 
-_regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cadeira> <originacao> <executor> <pai> <desc> [capacidades_csv]
-  local titulo="$1" nivel_nome="$2" estado="$3" cadeira="$4" originacao="$5" executor="$6" pai="$7" desc="$8" caps_csv="${9:-}"
+_regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cadeira> <originacao> <executor> <pai> <desc> [capacidades_csv] [fluxo]
+  local titulo="$1" nivel_nome="$2" estado="$3" cadeira="$4" originacao="$5" executor="$6" pai="$7" desc="$8" caps_csv="${9:-}" fluxo_ra="${10:-}"
   _eh_sessao_irrestrita && return 0
   [ "$estado" != "captada" ] || return 0
   local orig_eff="$originacao" exec_eff="$executor"
@@ -558,13 +563,16 @@ _regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cade
   fi
   [ -n "$orig_eff" ] || orig_eff="negocio"
   [ -n "$exec_eff" ] || exec_eff="$cadeira"
-  local cab="#0 · ${nivel_nome} · ${estado} · cadeira: ${cadeira:-—} · originação: ${orig_eff}"
+  local cab="#0 · ${nivel_nome} · ${estado}"
+  [ -n "$fluxo_ra" ] && cab="${cab} · fluxo: ${fluxo_ra}"
+  cab="${cab} · cadeira: ${cadeira:-—} · originação: ${orig_eff}"
   [ -n "$exec_eff" ] && cab="${cab} · executor: ${exec_eff}"
   local linha_caps=""
   [ -n "$caps_csv" ] && linha_caps=$'\n'"  capacidades: ${caps_csv}"
   local rascunho
   rascunho=$(printf '# %s\n%s%s\n\n%s\n' "$titulo" "$cab" "$linha_caps" "$desc")
-  _validar_texto_forma_card "rascunho:${nivel_nome}" "tarefas criar" "tarefas modelo ${nivel_nome}" "$rascunho"
+  local prox_modelo="tarefas modelo ${nivel_nome}${fluxo_ra:+ --fluxo ${fluxo_ra}}"
+  _validar_texto_forma_card "rascunho:${nivel_nome}" "tarefas criar" "$prox_modelo" "$rascunho"
 }
 
 _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4=curl_err) e emite diagnóstico + JSON estruturado
@@ -600,7 +608,8 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
           "detail", "destinos", "frase_destinos", "caminho", "motivos", "validos",
           "faltam", "decisao", "abertos", "vivos_story", "insumos_story", "exige",
           "apagado", "fecho_atual", "aceitos", "linha", "recusados",
-          "versao_atual", "versao_recebida", "comentario_id", "insumo_id", "estado"
+          "versao_atual", "versao_recebida", "comentario_id", "insumo_id", "estado",
+          "fluxo", "fluxos_validos", "secao", "decisao_id", "corrige_decisao_id"
         ] as $ks | . as $c | reduce $ks[] as $k ({}; if ($c[$k] != null) then . + {($k): $c[$k]} else . end))' 2>/dev/null || printf '{}')
   fi
   if [ -z "$erro" ] && [ -n "$(printf '%s' "$corpo" | tr -d '[:space:]')" ]; then
@@ -688,6 +697,8 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
         *"insumo não é tipo de comentário"*|*"/insumos"*)
           cod_verbo="tipo-comentario-invalido"
           proximo='tarefas insumo criar <card> --vira <classe> --titulo "<título>" --desc-stdin' ;;
+        *"fluxo desconhecido"*|*"não aceita card"*|*"não existe na projeção"*)
+          proximo="tarefas fluxo listar" ;;
       esac ;;
     409)
       case "$api_cod" in
@@ -703,6 +714,7 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
         insumo-estado-invalido)  saida=2; cod_verbo="insumo-estado-invalido"; proximo="tarefas insumo --help" ;;
         versao-desatualizada)    saida=2; cod_verbo="versao-desatualizada"; proximo="tarefas ler --help" ;;
         despacho-sem-elegiveis)  saida=2; cod_verbo="despacho-sem-elegiveis"; proximo="tarefas dt listar" ;;
+        decisao-imutavel)        saida=2; cod_verbo="decisao-imutavel"; proximo="tarefas decisao --help" ;;
         *)                       saida=2; cod_verbo="${api_cod:-vinculo-invalido}"; proximo="tarefas $ato_atual --help" ;;
       esac ;;
     405)
@@ -729,6 +741,7 @@ _exec_curl_cru() { # _exec_curl_cru MÉTODO /caminho [corpo_em_stdin=0|1]  — s
   local -a args=(-sS --fail-with-body -w $'\n%{http_code}' -X "$metodo" "$BASE$caminho")
   [ -n "$AUTOR_HDR" ] && args+=(-H "x-auth-request-preferred-username: $AUTOR_HDR")
   [ -n "$CADEIRA_HDR" ] && args+=(-H "x-pf-cadeira: $CADEIRA_HDR")
+  [ -n "${PF_SESSAO:-}" ] && args+=(-H "x-pf-sessao: $PF_SESSAO")
   if [ "$com_corpo" -eq 1 ]; then
     args+=(-H 'Content-Type: application/json' -d @-)
   fi
@@ -952,17 +965,17 @@ _exec_curl() { # _exec_curl MÉTODO /caminho [corpo_em_stdin=0|1]
 # dentro de aspas simples do shell (\x22 e \x27; a crase, \x60, tambem termina o endereco, e
 # o sublinhado e o asterisco finais saem do link, como a pontuacao).
 # a conversão mora exclusivamente em `api/logica.py:para_html` (platafirma-rastreador),
-# exposta por `POST /para-html`. O verbo não mantém cópia local do algoritmo.
+# exposta por `POST /textos/renderizar`. O verbo não mantém cópia local do algoritmo.
 para_html() {
   local texto resp html rc=0
   texto=$(cat)
-  resp=$(printf '%s' "$texto" | jq -Rs '{texto: .}' | envia POST /para-html) || rc=$?
+  resp=$(printf '%s' "$texto" | jq -Rs '{texto: .}' | envia POST /textos/renderizar) || rc=$?
   if [ "$rc" -ne 0 ]; then
     return "$rc"
   fi
   html=$(printf '%s' "$resp" | jq -r '.html // empty' 2>/dev/null)
   if [ -z "$html" ] && [ -n "$(printf '%s' "$texto" | tr -d '[:space:]')" ]; then
-    echo "resposta invalida de POST /para-html no rastreador" >&2
+    echo "resposta invalida de POST /textos/renderizar no rastreador" >&2
     return 1
   fi
   printf '%s\n' "$html"
@@ -1102,6 +1115,9 @@ monta_query() { # monta_query "$@" -> ecoa a query string
         local p_id; p_id=$(so_id "${2:?--pai pede o id do pai}") || return $?
         q="$q&pai=$p_id"; shift 2 ;;
       --paradas) shift ;;
+      --fluxo)
+        [ $# -ge 2 ] && [ -n "$2" ] || { echo "--fluxo pede o slug do fluxo" >&2; exit 2; }
+        shift 2 ;;
       --nivel)
         local n
         case "${2:-}" in
@@ -1263,9 +1279,9 @@ _projetar_campos() {
     | .itens |= map(. as $i | reduce $ks[] as $k ({}; .[$k] = $i[$k]))'
 }
 
-listar() { # listar [filtros] [--paradas] [--ultimos <n>] [--json] [--quadro discovery|delivery]   — só os abertos
+listar() { # listar [filtros] [--fluxo <slug>] [--paradas] [--ultimos <n>] [--json] [--quadro discovery|delivery]   — só os abertos
   _tem_flag --quadro "$@" && { listar_quadro "$@"; return; }
-  local ultimos=""
+  local ultimos="" filtro_fluxo=""
   local args=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1277,6 +1293,16 @@ listar() { # listar [filtros] [--paradas] [--ultimos <n>] [--json] [--quadro dis
           exit 2
         fi
         ultimos="$2"
+        shift 2
+        ;;
+      --fluxo)
+        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          local msg_fl="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          printf '%s\n' "$msg_fl" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas listar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
+          exit 2
+        fi
+        filtro_fluxo="$2"
         shift 2
         ;;
       *)
@@ -1295,7 +1321,7 @@ listar() { # listar [filtros] [--paradas] [--ultimos <n>] [--json] [--quadro dis
   _tem_flag --paradas "${args[@]}" && ocultar=false
   case "&$q&" in *"&estado=despriorizada&"*) ocultar=false ;; esac
   local corpo; corpo=$(busca GET "/itens${q:+?$q}") || return $?
-  corpo=$(printf '%s' "$corpo" | jq --argjson ocultar "$ocultar" '
+  corpo=$(printf '%s' "$corpo" | jq --argjson ocultar "$ocultar" --arg fl "$filtro_fluxo" '
     ([.estados[]? | select(.fase == "terminal" or .natureza == "terminal") | .estado]
      + ["entregue", "recusada", "cancelada", "englobada", "encerrada", "resolvido"]
      | unique) as $term
@@ -1312,6 +1338,7 @@ listar() { # listar [filtros] [--paradas] [--ultimos <n>] [--json] [--quadro dis
               end
             )
           | select(($ocultar | not) or ($it.estado != "despriorizada"))
+          | select($fl == "" or (($it.fluxo // "") == $fl))
         ],
         estados,
         total
@@ -1331,8 +1358,8 @@ listar() { # listar [filtros] [--paradas] [--ultimos <n>] [--json] [--quadro dis
   fi
 }
 
-listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
-  local ultimos=""
+listar_tudo() { # listar_tudo [filtros] [--fluxo <slug>] [--json] [--ultimos <n>]
+  local ultimos="" filtro_fluxo=""
   local args=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1346,6 +1373,16 @@ listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
         ultimos="$2"
         shift 2
         ;;
+      --fluxo)
+        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          local msg_fl="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          printf '%s\n' "$msg_fl" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas listar-tudo" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
+          exit 2
+        fi
+        filtro_fluxo="$2"
+        shift 2
+        ;;
       *)
         args+=("$1")
         shift
@@ -1356,6 +1393,11 @@ listar_tudo() { # listar_tudo [filtros] [--json] [--ultimos <n>]
   [ -n "$ultimos" ] && q_args+=(--ultimos "$ultimos")
   local q; q=$(monta_query "${q_args[@]}") || return $?
   local corpo; corpo=$(busca GET "/itens${q:+?$q}") || return $?
+  if [ -n "$filtro_fluxo" ]; then
+    corpo=$(printf '%s' "$corpo" | jq --arg fl "$filtro_fluxo" '
+      .itens |= [.[] | select((.fluxo // "") == $fl)]
+      | .total = (.itens | length)')
+  fi
   if [ -n "$ultimos" ]; then
     corpo=$(printf '%s' "$corpo" | jq --argjson n "$ultimos" '
       .itens |= (sort_by(.ultimo_movimento // .criado_em // "") | reverse | .[0:$n])
@@ -1405,7 +1447,7 @@ _estados_terminais() {
 #
 # A TASK TEM CHAVE POR STORY: `<story>.t<n>`, como `4216.t1`. O rastreador guarda o
 # id dela numa sequência própria, que nenhuma superfície mostra; aqui a chave que a pessoa
-# digita vira o id que as rotas endereçam, por `GET /itens/chave/<chave>`. Chave que não existe
+# digita vira o id que as rotas endereçam, por `GET /chaves/<chave>`. Chave que não existe
 # sai como a recusa do rastreador (404), e não como id inventado.
 # aceita `<story>-t<n>` além de `<story>.t<n>`, e resolve `t<n>` (o id curto que `criar`
 # e `sub` devolvem) pelo `--pai`/última story operada na sessão ou pelas tasks abertas em `/itens`.
@@ -1447,7 +1489,7 @@ _resolver_ref() {
       local arq_p; arq_p=$(_arq_pai_sessao)
       [ -f "$arq_p" ] && p_ctx=$(cat "$arq_p" 2>/dev/null || true)
       if [[ "$p_ctx" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        if r=$(_exec_curl GET "$(_apipath "/itens/chave/$(_url_enc "${p_ctx}.t${tn}")")" 0 2>/dev/null); then
+        if r=$(_exec_curl GET "$(_apipath "/chaves/$(_url_enc "${p_ctx}.t${tn}")")" 0 2>/dev/null); then
           id_res=$(printf '%s' "$r" | jq -r '.chave // empty' 2>/dev/null || true)
           if [ -n "$id_res" ]; then
             printf '%s' "$r"
@@ -1478,7 +1520,7 @@ _resolver_ref() {
   if [[ "$a" =~ ^(([0-9]{4}|[0-9]{2})\.)?([0-9]+)\.t[0-9]+$ ]]; then
     _lembra_pai "${BASH_REMATCH[1]}${BASH_REMATCH[3]}"
   fi
-  busca GET "/itens/chave/$(_url_enc "$a")"
+  busca GET "/chaves/$(_url_enc "$a")"
 }
 
 so_id() {
@@ -1710,6 +1752,7 @@ ler() {
          then "\(.estado_derivado) [derivado; cru: \(.estado_nome) (\(.estado_fase))]"
          else "\(.estado_nome) (\(.estado_fase))"
          end)
+      + (if (.fluxo // "") != "" then " · fluxo: \(.fluxo)" else "" end)
       + " · cadeira: \(.cadeira // "—")"
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
@@ -1738,6 +1781,7 @@ ler() {
          then "\(.estado_derivado) [derivado; cru: \(.estado_nome) (\(.estado_fase))]"
          else "\(.estado_nome) (\(.estado_fase))"
          end)
+      + (if (.fluxo // "") != "" then " · fluxo: \(.fluxo)" else "" end)
       + " · cadeira: \(.cadeira // "—")"
       + (if .tipo_demanda then " · originação: \(.tipo_demanda)" else "" end)
       + (if .executor then " · executor: \(.executor)" else "" end)
@@ -1754,6 +1798,14 @@ ler() {
       + (([(.bloqueado_por // [])[] | select(.estado as $e | ($term | index([$e])) == null)] | if length > 0
          then "\n  travada por: " + ([.[] | "\(rot) (\(.estado))"] | join(", ")) else "" end)),
       "",
+      ([(.decisoes // [])[] | select(if .vigente != null then .vigente else ((.corrigida_por // []) | length == 0) end)] as $dv
+       | if ($dv | length) > 0 then
+           (["Decisões do dono:"]
+            + [$dv[] | "  - #\(.id) (\(.data // "—") · sessão \(.sessao // "—")) \(.texto)"
+                       + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)]
+            + [""])
+           | join("\n")
+         else empty end),
       (if ((.sign_offs // []) | length) > 0 then
          (["sign-off:"]
           + [.sign_offs[] | select(.decisao == null) | "  PENDENTE  \(.aprovador)"]
@@ -1905,7 +1957,7 @@ assinar_listar() { # assinar listar <id> [--json]
   fi
   local id resp
   id=$(so_id "$ref") || return $?
-  resp=$(busca GET "/itens/$id/sign-offs") || return $?
+  resp=$(busca GET "/itens/$id/assinaturas") || return $?
   _registrar_escopo_sessao "$id"
   if [ "$como_json" -eq 1 ]; then
     printf '%s\n' "$resp"
@@ -1966,11 +2018,112 @@ assinar() {
      '{aprovador:$a}
       + (if $d == "" then {} else {decisao:$d} end)
       + (if $t == "" then {} else {texto:$t} end)' \
-    | envia POST "/itens/$id/sign-offs") || return $?
+    | envia POST "/itens/$id/assinaturas") || return $?
   printf '%s' "$resp" \
     | jq -r --arg it "$(rotulo_de "$id")" '"sign-off de \(.aprovador) em \($it): \(.decisao // "PENDENTE")"
              + (if .texto then " — \(.texto)" else "" end)'
   _registrar_escopo_sessao "$id"
+}
+
+# Carrega a projeção normalizada de fluxos ({fluxos_padrao_por_nivel, fluxos: {id: def}}) via
+# GET /fluxos na API do rastreador, com reserva na cópia publicada rastreador.json (current e anterior).
+_carregar_projecao_fluxos_json() {
+  local onde="${1:-tarefas}" recebido="${2:-fluxos}"
+  local py; py="$(_pf_ajuda_python)" || {
+    local msg_py="projeção de fluxos indisponível: interpretador Python do harness ausente"
+    printf '%s\n' "$msg_py" >&2
+    _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$recebido" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
+    return 3
+  }
+  local api_json=""
+  api_json=$(_exec_curl_cru GET "$(_apipath /fluxos)" 0 2>/dev/null) || api_json=""
+  local out err_arq err_txt rc=0
+  err_arq=$(mktemp)
+  out=$(PF_FLUXOS_API_JSON="$api_json" "$py" - 2>"$err_arq" <<'PY'
+import json, os, sys
+from pathlib import Path
+
+def normalizar(dados):
+    if not isinstance(dados, dict):
+        return None
+    padroes = dados.get("fluxos_padrao_por_nivel")
+    if not isinstance(padroes, dict):
+        padroes = {}
+    brutos = dados.get("fluxos")
+    mapa = {}
+    if isinstance(brutos, dict):
+        for fid, fdoc in brutos.items():
+            if isinstance(fdoc, dict):
+                item = dict(fdoc)
+                item.setdefault("identificador", fid)
+                mapa[str(fid)] = item
+    elif isinstance(brutos, list):
+        for fdoc in brutos:
+            if isinstance(fdoc, dict) and fdoc.get("identificador"):
+                mapa[str(fdoc["identificador"])] = dict(fdoc)
+    elif isinstance(dados.get("itens"), list):
+        for fdoc in dados["itens"]:
+            if isinstance(fdoc, dict) and fdoc.get("identificador"):
+                mapa[str(fdoc["identificador"])] = dict(fdoc)
+    if not mapa:
+        return None
+    return {
+        "fluxos_padrao_por_nivel": padroes,
+        "fluxos": mapa,
+        "projecao_digest": dados.get("projecao_digest") or (dados.get("procedencia") or {}).get("digest"),
+        "fornada": dados.get("fornada") or (dados.get("procedencia") or {}).get("fornada"),
+        "revisao": dados.get("revisao") or (dados.get("procedencia") or {}).get("revisao"),
+    }
+
+api_raw = os.environ.get("PF_FLUXOS_API_JSON") or ""
+if api_raw.strip():
+    try:
+        norm = normalizar(json.loads(api_raw))
+        if norm:
+            norm["origem"] = "api"
+            print(json.dumps(norm, ensure_ascii=False))
+            sys.exit(0)
+    except Exception:
+        pass
+
+candidatos = []
+override = (os.environ.get("PF_RASTREADOR_PROJECAO") or "").strip()
+if override:
+    alvo = Path(override)
+    candidatos.append(alvo)
+    if alvo.parent.name == "current":
+        candidatos.append(alvo.parent.parent / "anterior" / alvo.name)
+else:
+    base = Path((os.environ.get("PF_PROJECOES_DIR") or "").strip() or "/opt/platafirma/projecoes")
+    candidatos.append(base / "current" / "rastreador.json")
+    candidatos.append(base / "anterior" / "rastreador.json")
+
+erros = []
+for cand in candidatos:
+    try:
+        dados = json.loads(cand.read_text(encoding="utf-8"))
+        norm = normalizar(dados)
+        if norm:
+            norm["origem"] = str(cand)
+            print(json.dumps(norm, ensure_ascii=False))
+            sys.exit(0)
+        erros.append(f"{cand}: sem fluxos")
+    except Exception as exc:
+        erros.append(f"{cand}: {type(exc).__name__}")
+
+sys.stderr.write("API /fluxos e projeção rastreador.json indisponíveis (" + "; ".join(erros) + ")\n")
+sys.exit(3)
+PY
+  ) || rc=$?
+  err_txt=$(cat "$err_arq" 2>/dev/null || true)
+  rm -f "$err_arq"
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+    local msg_f="não foi possível ler a definição de fluxos${err_txt:+: $(printf '%s' "$err_txt" | head -n 1)}"
+    printf '%s\n' "$msg_f" >&2
+    _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$recebido" "verbo:tarefas#o-que-trava" "$msg_f" "ops listar instancia" '{}' "parada:dependencia-externa"
+    return 3
+  fi
+  printf '%s' "$out"
 }
 
 criar() {
@@ -1981,12 +2134,39 @@ criar() {
   # a task é o passo da story e só nasce com `--nivel task --pai <story>`; débito técnico
   # é `tarefas dt admitir`, que não passa por aqui.
   local desc="" nivel="story" cadeira="" tem_cadeira=0 pai="" classe="planejado"
-  local originacao="" executor="" complexidade="" registro="" estado_opt="" missao=""
+  local originacao="" executor="" complexidade="" registro="" estado_opt="" missao="" fluxo_opt=""
   local capacidades_json='[]' tem_capacidades=0
+  local secoes_cli_json='{}' tem_secoes_cli=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --desc)         desc="$2"; shift 2 ;;
       --desc-stdin)   desc="$(cat)"; shift ;;
+      --secao)
+        if [ $# -lt 2 ] || [[ "$2" != *=* ]]; then
+          local msg_sc="--secao exige o formato <chave>=<texto> (ex.: --secao pedido=\"Texto do pedido\")"
+          printf '%s\n' "$msg_sc" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas criar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_sc" "tarefas criar --help"
+          return 2
+        fi
+        local sec_ch="${2%%=*}" sec_val="${2#*=}"
+        sec_ch=$(printf '%s' "$sec_ch" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        if ! [[ "$sec_ch" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          local msg_sk="chave de seção inválida em --secao: '$sec_ch' (use slug em minúsculas sem acento, separado por hífen)"
+          printf '%s\n' "$msg_sk" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas criar" "$sec_ch" "verbo:tarefas#o-que-trava" "$msg_sk" "tarefas criar --help"
+          return 2
+        fi
+        secoes_cli_json=$(printf '%s' "$secoes_cli_json" | jq -c --arg k "$sec_ch" --arg v "$sec_val" '. + {($k): $v}')
+        tem_secoes_cli=1
+        shift 2 ;;
+      --fluxo)
+        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          local msg_fl="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          printf '%s\n' "$msg_fl" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas criar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
+          return 2
+        fi
+        fluxo_opt="$2"; shift 2 ;;
       --nivel)        nivel="$2"; shift 2 ;;
       --cadeira)      cadeira="$2"; tem_cadeira=1; shift 2 ;;
       # Originação e executor: sem eles a API herda — a originação do pai, ou
@@ -2051,11 +2231,141 @@ criar() {
     fi
     [ -n "$cadeira" ] || cadeira="$CADEIRA_HDR"
   fi
+  local nivel_slug="story"
+  case "$n" in 0) nivel_slug=epico ;; 1) nivel_slug=feature ;; 2) nivel_slug=story ;; 3) nivel_slug=task ;; 4) nivel_slug=ideia ;; 5) nivel_slug=pequena-entrega ;; esac
+  [ "$classe" = "incidente" ] && nivel_slug=incidente
   if [ -n "$missao" ]; then
-    local nivel_m
-    case "$n" in 0) nivel_m=epico ;; 1) nivel_m=feature ;; 2) nivel_m=story ;; 3) nivel_m=task ;; 5) nivel_m=pequena-entrega ;; *) nivel_m=ideia ;; esac
-    [ "$classe" = "incidente" ] && nivel_m=incidente
-    _confere_missao "$missao" "$nivel_m"
+    _confere_missao "$missao" "$nivel_slug"
+  fi
+  local secoes_final_json="$secoes_cli_json" tem_secoes="$tem_secoes_cli"
+  local desc_para_ra="$desc" fluxo_estagio_inicial="" fluxo_eh_legado=0
+  if [ -n "$fluxo_opt" ]; then
+    if [ "$n" = 3 ]; then
+      local msg_tf="task não tem fluxo próprio"
+      printf '%s\n' "$msg_tf" >&2
+      _emitir_erro 2 "argumento-invalido" "tarefas criar" "$fluxo_opt" "verbo:tarefas#o-que-trava" "$msg_tf" "tarefas criar --help"
+      return 2
+    fi
+    local proj_f; proj_f=$(_carregar_projecao_fluxos_json "tarefas criar" "$fluxo_opt") || return $?
+    local py_f; py_f="$(_pf_ajuda_python)"
+    local analise_f
+    analise_f=$(PF_PROJ_JSON="$proj_f" PF_FLUXO_PED="$fluxo_opt" PF_CLASSE="$classe" PF_NIVEL_SLUG="$nivel_slug" PF_DESC="$desc" PF_SECOES_CLI="$secoes_cli_json" "$py_f" - <<'PY'
+import json, os, re, sys
+
+proj = json.loads(os.environ["PF_PROJ_JSON"])
+fluxos = proj.get("fluxos") or {}
+fid = os.environ["PF_FLUXO_PED"].strip().lower()
+classe = os.environ["PF_CLASSE"].strip().lower()
+nivel = os.environ["PF_NIVEL_SLUG"].strip().lower()
+desc = os.environ.get("PF_DESC") or ""
+secoes_cli = json.loads(os.environ.get("PF_SECOES_CLI") or "{}")
+
+def aceita_nivel(fdoc):
+    if classe == "incidente":
+        return any(isinstance(e, dict) and e.get("classe") == "incidente" for e in (fdoc.get("estagios") or []))
+    suportados = set(fdoc.get("niveis_suportados") or [])
+    nb = fdoc.get("nivel")
+    if isinstance(nb, str) and nb:
+        suportados.add(nb)
+    return nivel in suportados
+
+validos = sorted(k for k, v in fluxos.items() if isinstance(v, dict) and aceita_nivel(v))
+fdoc = fluxos.get(fid)
+if not isinstance(fdoc, dict):
+    lista = ", ".join(validos) if validos else ", ".join(sorted(fluxos))
+    print(json.dumps({"ok": False, "erro": f"fluxo desconhecido: '{fid}' (fluxos válidos para {nivel}: {lista})", "validos": validos}, ensure_ascii=False))
+    sys.exit(0)
+if not aceita_nivel(fdoc):
+    lista = ", ".join(validos) if validos else "(nenhum)"
+    print(json.dumps({"ok": False, "erro": f"fluxo '{fid}' não aceita card de {nivel} (fluxos válidos para {nivel}: {lista})", "validos": validos}, ensure_ascii=False))
+    sys.exit(0)
+
+secoes_def = []
+for s in (fdoc.get("secoes") or []):
+    if not isinstance(s, dict):
+        continue
+    nvs = s.get("niveis")
+    if nvs and nivel not in nvs:
+        continue
+    secoes_def.append(s)
+secoes_def.sort(key=lambda x: (int(x.get("ordem") or 0), str(x.get("chave") or "")))
+
+rotulo_para_chave = {}
+chave_para_rotulo = {}
+for s in secoes_def:
+    ch = str(s.get("chave") or "").strip().lower()
+    rot = str(s.get("rotulo") or ch).strip()
+    if ch:
+        chave_para_rotulo[ch] = rot
+        rotulo_para_chave[rot.lower()] = (ch, rot)
+if "pedido" not in chave_para_rotulo:
+    chave_para_rotulo["pedido"] = "Pedido"
+    rotulo_para_chave["pedido"] = ("pedido", "Pedido")
+
+secoes_parsed = {}
+if desc.strip():
+    rx_lista = [
+        (ch, rot, re.compile(rf"^\s*(?:\*\*)?{re.escape(rot)}(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$", re.IGNORECASE))
+        for _k, (ch, rot) in rotulo_para_chave.items()
+    ]
+    atual_ch = None
+    buf = {}
+    for ln in desc.splitlines():
+        casou = None
+        for ch, rot, rx in rx_lista:
+            m = rx.match(ln)
+            if m:
+                casou = (ch, m.group(1))
+                break
+        if casou is not None:
+            atual_ch, resto = casou
+            buf.setdefault(atual_ch, [])
+            if resto.strip():
+                buf[atual_ch].append(resto)
+        elif atual_ch is not None:
+            buf[atual_ch].append(ln)
+    for ch, lns in buf.items():
+        secoes_parsed[ch] = "\n".join(lns).strip()
+
+combinadas = dict(secoes_parsed)
+for ch, val in secoes_cli.items():
+    combinadas[ch] = val
+
+desc_ra = desc
+if combinadas and not desc.strip():
+    partes = []
+    for ch, val in combinadas.items():
+        rot = chave_para_rotulo.get(ch, ch.capitalize())
+        partes.append(f"{rot}: {val}" if "\n" not in val else f"{rot}:\n{val}")
+    desc_ra = "\n\n".join(partes)
+
+print(json.dumps({
+    "ok": True,
+    "estagio_inicial": str(fdoc.get("estagio_inicial") or ""),
+    "eh_legado": bool(fid == "legado" or fdoc.get("regras_legado")),
+    "secoes": combinadas,
+    "desc_ra": desc_ra,
+}, ensure_ascii=False))
+PY
+    )
+    if [ "$(printf '%s' "$analise_f" | jq -r '.ok')" != "true" ]; then
+      local msg_flx fatos_flx
+      msg_flx=$(printf '%s' "$analise_f" | jq -r '.erro')
+      fatos_flx=$(printf '%s' "$analise_f" | jq -c --arg f "$fluxo_opt" --arg n "$nivel_slug" '{fluxo: $f, nivel: $n, fluxos_validos: (.validos // [])}')
+      printf '%s\n' "$msg_flx" >&2
+      _emitir_erro 2 "argumento-invalido" "tarefas criar" "$fluxo_opt" "verbo:tarefas#o-que-trava" "$msg_flx" "tarefas fluxo listar --nivel $nivel_slug" "$fatos_flx"
+      return 2
+    fi
+    fluxo_estagio_inicial=$(printf '%s' "$analise_f" | jq -r '.estagio_inicial // empty')
+    [ "$(printf '%s' "$analise_f" | jq -r '.eh_legado')" = "true" ] && fluxo_eh_legado=1
+    local sec_calc; sec_calc=$(printf '%s' "$analise_f" | jq -c '.secoes // {}')
+    if [ "$(printf '%s' "$sec_calc" | jq 'length')" -gt 0 ]; then
+      secoes_final_json="$sec_calc"
+      tem_secoes=1
+    fi
+    desc_para_ra=$(printf '%s' "$analise_f" | jq -r '.desc_ra // ""')
+  elif [ "$tem_secoes_cli" -eq 1 ] && [ -z "$desc_para_ra" ]; then
+    desc_para_ra=$(printf '%s' "$secoes_cli_json" | jq -r 'to_entries | map("\(.key): \(.value)") | join("\n\n")')
   fi
   if [ "$classe" = "planejado" ] && { [ "$n" = 2 ] || [ "$n" = 3 ]; }; then
     case "$estado_opt" in
@@ -2072,26 +2382,35 @@ criar() {
   elif [ "$n" = 2 ] || [ "$n" = 3 ] || [ "$n" = 5 ]; then
     est_default="priorizada"
   fi
-  local est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
-  if [ "$classe" = "planejado" ] && [ "$est" != "captada" ]; then
-    local nivel_nome_ra="story"
-    case "$n" in 0) nivel_nome_ra=epico ;; 1) nivel_nome_ra=feature ;; 2) nivel_nome_ra=story ;; 3) nivel_nome_ra=task ;; 4) nivel_nome_ra=ideia ;; 5) nivel_nome_ra=pequena-entrega ;; esac
+  local omitir_estado=0 est="" est_ra=""
+  if [ -n "$fluxo_opt" ] && [ "$fluxo_eh_legado" -eq 0 ] && [ -z "$estado_opt" ] && [ -z "${PF_ESTADO_INICIAL:-}" ]; then
+    omitir_estado=1
+    est_ra="${fluxo_estagio_inicial:-$est_default}"
+  else
+    est="${estado_opt:-${PF_ESTADO_INICIAL:-$est_default}}"
+    est_ra="$est"
+  fi
+  if [ "$classe" = "planejado" ] && [ "$est_ra" != "captada" ]; then
     local caps_csv=""
     [ "$tem_capacidades" -eq 1 ] && caps_csv=$(printf '%s' "$capacidades_json" | jq -r 'join(", ")')
-    _regra_antes_criar "$titulo" "$nivel_nome_ra" "$est" "$cadeira" "$originacao" "$executor" "$pai" "$desc" "$caps_csv" || return $?
+    _regra_antes_criar "$titulo" "$nivel_slug" "$est_ra" "$cadeira" "$originacao" "$executor" "$pai" "$desc_para_ra" "$caps_csv" "$fluxo_opt" || return $?
   fi
-  local html=""
-  [ -n "$desc" ] && html="$(printf '%s' "$desc" | para_html)"
-  local tem_d=0
-  [ -n "$html" ] && tem_d=1
+  local html="" tem_d=0
+  if [ "$tem_secoes" -eq 0 ] && [ -n "$desc" ]; then
+    html="$(printf '%s' "$desc" | para_html)"
+    [ -n "$html" ] && tem_d=1
+  fi
   local resp_criar chave_criada
   resp_criar=$(jq -n --arg t "$titulo" --arg d "$html" --argjson tem_d "$tem_d" --argjson n "$n" --arg c "$cadeira" \
-        --arg p "$pai" --arg cl "$classe" --arg e "$est" \
-        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --arg r "$registro" --arg m "$missao" \
+        --arg p "$pai" --arg cl "$classe" --arg e "$est" --argjson om_e "$omitir_estado" \
+        --arg o "$originacao" --arg x "$executor" --arg cx "$complexidade" --arg r "$registro" --arg m "$missao" --arg fl "$fluxo_opt" \
         --argjson caps "$capacidades_json" --argjson tem_caps "$tem_capacidades" \
-     '{titulo:$t, classe:$cl, estado:$e}
+        --argjson secs "$secoes_final_json" --argjson tem_secs "$tem_secoes" \
+     '{titulo:$t, classe:$cl}
+      + (if $om_e == 1 then {} else {estado:$e} end)
       + (if $cl == "incidente" then {} else {nivel:$n} end)
-      + (if $tem_d == 1 then {descricao:$d} else {} end)
+      + (if $fl == "" then {} else {fluxo:$fl} end)
+      + (if $tem_secs == 1 then {secoes:$secs} elif $tem_d == 1 then {descricao:$d} else {} end)
       + (if $c == "" then {} else {cadeira:$c} end)
       + (if $p == "" then {} else {pai:$p} end)
       + (if $o == "" then {} else {tipo_demanda:$o} end)
@@ -2101,7 +2420,7 @@ criar() {
       + (if $tem_caps == 1 then {capacidades:$caps} else {} end)
       + (if $r == "" then {} else {registro:$r} end)' \
     | envia POST /itens) || return $?
-  printf '%s' "$resp_criar" | jq -r "$JQ_ROT"'"item \(rotn) criado: \(.titulo)"'
+  printf '%s' "$resp_criar" | jq -r "$JQ_ROT"'"item \(rotn) criado: \(.titulo)" + (if (.fluxo // "") != "" then " · fluxo " + .fluxo else "" end)'
   chave_criada=$(printf '%s' "$resp_criar" | jq -r '.chave // empty' 2>/dev/null || true)
   [ -n "$chave_criada" ] && _registrar_escopo_sessao "$chave_criada"
   return 0
@@ -2167,12 +2486,22 @@ _confere_missao() {
 }
 
 editar() {
-  local alvo="${1:?uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>]}"; shift
+  local alvo="${1:?uso: tarefas editar <id> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>]}"; shift
   local titulo="" desc="" tem_desc="" versao="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" complexidade="" pai_ed="" missao="" tem_missao=0
+  local secao_chave="" tem_secao=0
   local capacidades_json='[]' tem_capacidades=0
   local trecho=0 antes="" tem_antes=0 depois="" tem_depois=0 bruto=0
   while [ $# -gt 0 ]; do
     case "$1" in
+      --secao)
+        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]]; then
+          local msg_sc="--secao exige a chave da seção (slug sem acento, separado por hífen)"
+          printf '%s\n' "$msg_sc" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas editar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_sc" "tarefas editar --help"
+          return 2
+        fi
+        secao_chave=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+        tem_secao=1; shift 2 ;;
       --titulo)       titulo="${2:?--titulo pede texto}"; shift 2 ;;
       # Originação, executor e complexidade. A API confere originação e complexidade contra
       # o registro (422) e não tem lista para o executor: este verbo não repete nenhuma delas.
@@ -2224,10 +2553,61 @@ editar() {
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
+  if [ "$tem_secao" -eq 1 ]; then
+    if [ -n "$titulo" ] || [ "$tem_cadeira" -eq 1 ] || [ -n "$nivel" ] || [ -n "$originacao" ] \
+       || [ -n "$executor" ] || [ -n "$complexidade" ] || [ "$tem_missao" -eq 1 ] || [ "$tem_capacidades" -eq 1 ]; then
+      local msg_comb="--secao não combina com opções de metadado do card (--titulo, --cadeira, --nivel, --originacao, --executor, --complexidade, --capacidade ou --missao)"
+      printf '%s\n' "$msg_comb" >&2
+      _emitir_erro 2 "combinacao-invalida" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_comb" "tarefas editar --help"
+      return 2
+    fi
+    if [ "$trecho" -eq 0 ] && [ $((tem_antes + tem_depois + bruto)) -gt 0 ]; then
+      local msg_tr="--antes, --depois e --bruto só valem com --trecho"
+      printf '%s\n' "$msg_tr" >&2
+      _emitir_erro 2 "combinacao-invalida" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_tr" "tarefas editar --help"
+      return 2
+    fi
+    if [ "$trecho" -eq 1 ] && [ -n "$tem_desc" ]; then
+      local msg_td="--secao com --trecho não combina com --desc nem --desc-stdin"
+      printf '%s\n' "$msg_td" >&2
+      _emitir_erro 2 "combinacao-invalida" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_td" "tarefas editar --help"
+      return 2
+    fi
+    if [ "$trecho" -eq 1 ] && { [ "$tem_antes" -eq 0 ] || [ "$tem_depois" -eq 0 ] || [ -z "$antes" ]; }; then
+      local msg_ta="--trecho exige --antes \"<txt>\" (não vazio) e --depois \"<txt>\""
+      printf '%s\n' "$msg_ta" >&2
+      _emitir_erro 2 "argumento-invalido" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_ta" "tarefas editar --help"
+      return 2
+    fi
+    if [ "$trecho" -eq 0 ] && [ -z "$tem_desc" ]; then
+      local msg_sd="--secao exige --desc \"<txt>\", --desc-stdin ou --trecho --antes \"<t>\" --depois \"<t>\""
+      printf '%s\n' "$msg_sd" >&2
+      _emitir_erro 2 "argumento-invalido" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_sd" "tarefas editar --help"
+      return 2
+    fi
+    local id_s; id_s=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || return $?
+    local corpo_sec resp_sec sec_enc
+    sec_enc=$(_url_enc "$secao_chave")
+    if [ "$trecho" -eq 1 ]; then
+      corpo_sec=$(jq -n --arg a "$antes" --arg d "$depois" --arg v "$versao" \
+        '{trecho: {antes: $a, depois: $d}} + (if $v == "" then {} else {versao: ($v|tonumber)} end)')
+      resp_sec=$(printf '%s' "$corpo_sec" | envia PATCH "/itens/$id_s/secoes/$sec_enc") || return $?
+    else
+      corpo_sec=$(jq -n --arg t "$desc" --arg v "$versao" \
+        '{texto: $t} + (if $v == "" then {} else {versao: ($v|tonumber)} end)')
+      resp_sec=$(printf '%s' "$corpo_sec" | envia PUT "/itens/$id_s/secoes/$sec_enc") || return $?
+    fi
+    printf '%s' "$resp_sec" | jq -r --arg it "$(rotulo_de "$id_s")" '
+      "seção \(.chave) (\(.rotulo // .chave)) de \($it) gravada (v\(.versao // 1))"
+      + (if .alterada == false then " · sem alteração" else "" end)'
+    _imprimir_aviso_versao "$resp_sec" insumo
+    _registrar_escopo_sessao "$id_s"
+    return 0
+  fi
   local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || return $?
   if [ -z "$titulo" ] && [ -z "$tem_desc" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] \
      && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ] && [ "$tem_missao" -eq 0 ] && [ "$tem_capacidades" -eq 0 ]; then
-    echo "uso: tarefas editar <id> [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <c>]... — nada a editar" >&2
+    echo "uso: tarefas editar <id> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <c>]... — nada a editar" >&2
     exit 2
   fi
   # Card #4110. As recusas de forma saem aqui, sem chamar a API; a contagem do `antes` no corpo
@@ -3746,27 +4126,68 @@ fechar() {
 # que vem dela: o esqueleto em stdout (é o que se copia para o corpo) e o aviso em stderr.
 # Nenhuma cópia do molde mora aqui.
 modelo() {
-  local variante=""
-  case "${1:-}" in
-    épico|epico) variante=epico ;;
-    feature)     variante=feature ;;
-    task)        variante=task ;;
+  local fluxo_opt="" a1="" a2=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --fluxo)
+        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          local msg_mf="--fluxo exige o slug de um fluxo (ex.: exemplo ou legado)"
+          printf '%s\n' "$msg_mf" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas modelo" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_mf" "tarefas fluxo listar"
+          return 2
+        fi
+        fluxo_opt="$2"; shift 2 ;;
+      -*)
+        ajuda_recusar_flag tarefas modelo "$1" ;;
+      *)
+        if [ -z "$a1" ]; then
+          a1="$1"
+        elif [ -z "$a2" ]; then
+          a2="$1"
+        else
+          ajuda_recusar_uso tarefas modelo --recebido "$1"
+        fi
+        shift ;;
+    esac
+  done
+  local variante="" nivel_fluxo=""
+  case "$a1" in
+    '')
+      if [ -z "$fluxo_opt" ]; then
+        ajuda_recusar_uso tarefas modelo \
+          --codigo "tipo-modelo-invalido" \
+          --onde "tarefas modelo" \
+          --recebido "(ausente)" \
+          --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task, comentario ou --fluxo <slug>)" \
+          --cura "Informe um molde válido: épico, feature, story, task, comentario <tipo> ou --fluxo <slug>" \
+          --proximo "tarefas modelo --help"
+      fi ;;
+    épico|epico) nivel_fluxo=epico ;;
+    feature)     nivel_fluxo=feature ;;
+    task)
+      if [ -n "$fluxo_opt" ]; then
+        local msg_tf="task não tem fluxo próprio"
+        printf '%s\n' "$msg_tf" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas modelo" "$fluxo_opt" "verbo:tarefas#o-que-trava" "$msg_tf" "tarefas modelo task"
+        return 2
+      fi
+      variante=task ;;
     story)
-      case "${2:-}" in
-        '')                                    variante=story ;;
+      case "$a2" in
+        '')                                    nivel_fluxo=story ;;
         refinada|em-refinamento-tecnico|plano) variante=story-refinada ;;
         derivada)                              variante=story-derivada ;;
         *)
           ajuda_recusar_uso tarefas modelo \
             --codigo "modelo-invalido" \
             --onde "tarefas modelo story" \
-            --recebido "${2:-(ausente)}" \
+            --recebido "${a2:-(ausente)}" \
             --regra "verbo:tarefas §modelo (variantes válidas de story: refinada, derivada)" \
-            --cura "Use tarefas modelo story, tarefas modelo story refinada ou tarefas modelo story derivada" \
+            --cura "Use tarefas modelo story [--fluxo <slug>], tarefas modelo story refinada ou tarefas modelo story derivada" \
             --proximo "tarefas modelo --help" ;;
       esac ;;
     comentario|comentário)
-      case "${2:-}" in
+      case "$a2" in
         '')
           cat <<'FIM'
 Tipos de comentário aceitos (o tipo entra como prefixo na primeira linha do texto):
@@ -3776,7 +4197,7 @@ Tipos de comentário aceitos (o tipo entra como prefixo na primeira linha do tex
   decisão    — decisão tomada com justificativa (tarefas modelo comentario decisão)
 FIM
           return 0 ;;
-        pergunta|buraco|requisito) variante="comentario-$2" ;;
+        pergunta|buraco|requisito) variante="comentario-$a2" ;;
         decisão|decisao)           variante=comentario-decisao ;;
         insumo)
           ajuda_recusar_uso tarefas modelo \
@@ -3790,32 +4211,40 @@ FIM
           ajuda_recusar_uso tarefas modelo \
             --codigo "tipo-modelo-invalido" \
             --onde "tarefas modelo comentario" \
-            --recebido "${2:-(ausente)}" \
+            --recebido "${a2:-(ausente)}" \
             --regra "verbo:tarefas §modelo (tipos de comentário aceitos: pergunta, buraco, requisito, decisão)" \
             --cura "Informe um tipo de comentário válido: pergunta, buraco, requisito ou decisão" \
             --proximo "tarefas modelo --help" ;;
       esac ;;
     ideia)
-      ajuda_recusar_uso tarefas modelo \
-        --codigo "tipo-modelo-invalido" \
-        --onde "tarefas modelo" \
-        --recebido "ideia" \
-        --regra "verbo:tarefas §modelo (ideia dispensa molde de seções obrigatórias)" \
-        --cura 'O nível ideia dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --nivel ideia --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
-        --proximo "tarefas criar --help" ;;
+      if [ -n "$fluxo_opt" ]; then
+        nivel_fluxo=ideia
+      else
+        ajuda_recusar_uso tarefas modelo \
+          --codigo "tipo-modelo-invalido" \
+          --onde "tarefas modelo" \
+          --recebido "ideia" \
+          --regra "verbo:tarefas §modelo (ideia dispensa molde de seções obrigatórias)" \
+          --cura 'O nível ideia dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --nivel ideia --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
+          --proximo "tarefas criar --help"
+      fi ;;
     incidente)
-      ajuda_recusar_uso tarefas modelo \
-        --codigo "tipo-modelo-invalido" \
-        --onde "tarefas modelo" \
-        --recebido "incidente" \
-        --regra "verbo:tarefas §modelo (incidente dispensa molde de seções obrigatórias)" \
-        --cura 'O nível incidente dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --incidente --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
-        --proximo "tarefas criar --help" ;;
+      if [ -n "$fluxo_opt" ]; then
+        nivel_fluxo=incidente
+      else
+        ajuda_recusar_uso tarefas modelo \
+          --codigo "tipo-modelo-invalido" \
+          --onde "tarefas modelo" \
+          --recebido "incidente" \
+          --regra "verbo:tarefas §modelo (incidente dispensa molde de seções obrigatórias)" \
+          --cura 'O nível incidente dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --incidente --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
+          --proximo "tarefas criar --help"
+      fi ;;
     pequena-entrega|pequena_entrega|pe)
       ajuda_recusar_uso tarefas modelo \
         --codigo "tipo-modelo-invalido" \
         --onde "tarefas modelo" \
-        --recebido "${1:-}" \
+        --recebido "$a1" \
         --regra "verbo:tarefas §modelo (pequena-entrega nasce pelo despacho de lote de baldes)" \
         --cura 'O nível pequena-entrega dispensa molde e nasce pelo despacho de lote de baldes, não por tarefas criar. Moldes disponíveis: épico, feature, story, task e comentario.' \
         --proximo "fila listar balde" ;;
@@ -3831,97 +4260,18 @@ FIM
       ajuda_recusar_uso tarefas modelo \
         --codigo "tipo-modelo-invalido" \
         --onde "tarefas modelo" \
-        --recebido "${1:-(ausente)}" \
-        --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task, comentario)" \
-        --cura "Informe um molde válido: épico, feature, story, task ou comentario <tipo>" \
+        --recebido "$a1" \
+        --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task, comentario ou --fluxo <slug>)" \
+        --cura "Informe um molde válido: épico, feature, story, task, comentario <tipo> ou --fluxo <slug>" \
         --proximo "tarefas modelo --help" ;;
   esac
-  if [ "$variante" = "feature" ]; then
-    local busca_bin py shape_j err_arq shape_err shape_rc=0
-    busca_bin="${PF_BUSCA_BIN:-$(dirname "$(readlink -f "$0")")/busca}"
-    py="$(_pf_ajuda_python)" || {
-      local msg_py="molde vivo indisponível: interpretador Python do harness ausente"
-      printf '%s\n' "$msg_py" >&2
-      _emitir_erro 3 "dependencia-sem-resposta" "tarefas modelo feature" "shape:card-de-funcionalidade" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
-      return 3
-    }
-    err_arq=$(mktemp)
-    shape_j=$("$busca_bin" ler shape:card-de-funcionalidade --json 2>"$err_arq") || shape_rc=$?
-    shape_err=$(cat "$err_arq" 2>/dev/null || true)
-    rm -f "$err_arq"
-    if [ "$shape_rc" -ne 0 ] || [ -z "$shape_j" ]; then
-      local msg_sh="não foi possível ler shape:card-de-funcionalidade pelo leitor único (busca saiu $shape_rc)${shape_err:+: $(printf '%s' "$shape_err" | head -n 1)}"
-      printf '%s\n' "$msg_sh" >&2
-      _emitir_erro 3 "dependencia-sem-resposta" "tarefas modelo feature" "shape:card-de-funcionalidade" "verbo:tarefas#o-que-trava" "$msg_sh" "ops listar instancia" '{}' "parada:dependencia-externa"
-      return 3
-    fi
-    if ! PF_SHAPE_JSON="$shape_j" "$py" - <<'PY'
-import json, os, sys, yaml
-
-try:
-    resp = json.loads(os.environ["PF_SHAPE_JSON"])
-    conteudo = resp.get("conteudo") or ""
-    versao = resp.get("versao") or "vigente"
-    doc = yaml.safe_load(conteudo) or {}
-except Exception as exc:
-    sys.stderr.write(f"shape:card-de-funcionalidade ilegível: {exc}\n")
-    sys.exit(3)
-
-classe = next(
-    (c for c in (doc.get("classes") or []) if isinstance(c, dict) and c.get("slug") == "card-de-funcionalidade"),
-    None,
-)
-if not classe:
-    sys.stderr.write("classe card-de-funcionalidade ausente em shape:card-de-funcionalidade\n")
-    sys.exit(3)
-
-ordem_canonica = ["problema", "serve-a", "solucao", "uso", "fora", "sai-quando", "apetite"]
-secoes = [
-    r for r in (classe.get("restricoes") or [])
-    if isinstance(r, dict) and r.get("tipo_de_valor") == "secao"
-]
-if not secoes:
-    sys.stderr.write("nenhuma seção declarada em shape:card-de-funcionalidade\n")
-    sys.exit(3)
-
-por_prop = {str(r.get("propriedade") or ""): r for r in secoes}
-ordenadas = []
-vistas = set()
-for prop in ordem_canonica:
-    if prop in por_prop:
-        ordenadas.append(por_prop[prop])
-        vistas.add(prop)
-for r in secoes:
-    prop = str(r.get("propriedade") or "")
-    if prop not in vistas:
-        ordenadas.append(r)
-        vistas.add(prop)
-
-for r in ordenadas:
-    rotulo = str(r.get("rotulo") or r.get("propriedade") or "").strip()
-    regua = " ".join(str(r.get("regua") or "").split())
-    opcional = int(r.get("minimo") or 0) == 0
-    prefixo = "(opcional) " if opcional else ""
-    print(f"{rotulo}: {prefixo}{regua}")
-
-sys.stderr.write(
-    f"molde vivo lido de shape:card-de-funcionalidade (versão {versao}) via busca. "
-    "Peças, regras de negócio e produtos documentais não vão no corpo: vão ao inventário, por `tarefas inventario`.\n"
-)
-PY
-    then
-      local msg_parse="shape:card-de-funcionalidade devolvida pela Olaria está ilegível"
-      _emitir_erro 3 "dependencia-sem-resposta" "tarefas modelo feature" "shape:card-de-funcionalidade" "verbo:tarefas#o-que-trava" "$msg_parse" "ops listar instancia" '{}' "parada:dependencia-externa"
-      return 3
-    fi
-    return 0
-  fi
-  local j; j=$(busca GET "/modelo/$variante") || return $?
-  if [ "$variante" = "story-refinada" ]; then
-    # DTs 404 e 592: se o molde servido trouxer tabela de Unidades desalinhada (ex.: `escreve` sem
-    # coluna `arquivos` ou `escreve <repo@caminho>` dentro da célula de caminhos), normaliza para
-    # que `modelo story refinada` e o gate de `mover em-execucao` falem a mesma coluna `arquivos`.
-    MODELO_JSON="$j" python3 -c '
+  if [ -n "$variante" ]; then
+    local j; j=$(busca GET "/modelo/$variante") || return $?
+    if [ "$variante" = "story-refinada" ]; then
+      # DTs 404 e 592: se o molde servido trouxer tabela de Unidades desalinhada (ex.: `escreve` sem
+      # coluna `arquivos` ou `escreve <repo@caminho>` dentro da célula de caminhos), normaliza para
+      # que `modelo story refinada` e o gate de `mover em-execucao` falem a mesma coluna `arquivos`.
+      MODELO_JSON="$j" python3 -c '
 import json, os, re, sys
 j = json.loads(os.environ["MODELO_JSON"])
 t = j.get("texto") or ""
@@ -3930,11 +4280,105 @@ if "Unidades" in t:
     t = re.sub(r"\|\s*escreve\s*:\s*(<[^|>]+>)", r"| \1", t, flags=re.I)
 sys.stdout.write(t)
 '
-  else
-    printf '%s' "$j" | jq -j '.texto'
+    else
+      printf '%s' "$j" | jq -j '.texto'
+    fi
+    local aviso; aviso=$(printf '%s' "$j" | jq -r '.aviso // empty')
+    [ -n "$aviso" ] && printf '%s\n' "$aviso" >&2
+    return 0
   fi
-  local aviso; aviso=$(printf '%s' "$j" | jq -r '.aviso // empty')
-  [ -n "$aviso" ] && printf '%s\n' "$aviso" >&2
+  # Molde por fluxo: lê GET /fluxos (com reserva em rastreador.json), sem consultar as oito subclasses.
+  local proj_m; proj_m=$(_carregar_projecao_fluxos_json "tarefas modelo" "${fluxo_opt:-$nivel_fluxo}") || return $?
+  local py_m; py_m="$(_pf_ajuda_python)"
+  local res_m
+  res_m=$(PF_PROJ_JSON="$proj_m" PF_FLUXO_PED="$fluxo_opt" PF_NIVEL_SLUG="$nivel_fluxo" "$py_m" - <<'PY'
+import json, os, sys
+
+proj = json.loads(os.environ["PF_PROJ_JSON"])
+fluxos = proj.get("fluxos") or {}
+padroes = proj.get("fluxos_padrao_por_nivel") or {}
+fid = os.environ.get("PF_FLUXO_PED", "").strip().lower()
+nivel = os.environ.get("PF_NIVEL_SLUG", "").strip().lower()
+
+def aceita_nivel(fdoc, niv):
+    if not niv:
+        return True
+    if niv == "incidente":
+        return any(isinstance(e, dict) and e.get("classe") == "incidente" for e in (fdoc.get("estagios") or []))
+    sup = set(fdoc.get("niveis_suportados") or [])
+    nb = fdoc.get("nivel")
+    if isinstance(nb, str) and nb:
+        sup.add(nb)
+    return niv in sup
+
+if not fid:
+    fid = str(padroes.get(nivel) or "").strip().lower()
+    if not fid and "legado" in fluxos:
+        fid = "legado"
+
+validos = sorted(k for k, v in fluxos.items() if isinstance(v, dict) and aceita_nivel(v, nivel))
+fdoc = fluxos.get(fid)
+if not isinstance(fdoc, dict):
+    lista = ", ".join(validos) if validos else ", ".join(sorted(fluxos))
+    alvo = f" para {nivel}" if nivel else ""
+    print(json.dumps({"ok": False, "erro": f"fluxo desconhecido: '{fid}' (fluxos válidos{alvo}: {lista})", "validos": validos}, ensure_ascii=False))
+    sys.exit(0)
+
+if nivel and not aceita_nivel(fdoc, nivel):
+    lista = ", ".join(validos) if validos else "(nenhum)"
+    print(json.dumps({"ok": False, "erro": f"fluxo '{fid}' não aceita card de {nivel} (fluxos válidos para {nivel}: {lista})", "validos": validos}, ensure_ascii=False))
+    sys.exit(0)
+
+nivel_eff = nivel or str(fdoc.get("nivel") or "").strip().lower()
+secoes = []
+for s in (fdoc.get("secoes") or []):
+    if not isinstance(s, dict):
+        continue
+    nvs = s.get("niveis")
+    if nvs and nivel_eff and nivel_eff not in nvs:
+        continue
+    secoes.append(s)
+secoes.sort(key=lambda x: (int(x.get("ordem") or 0), str(x.get("chave") or "")))
+
+linhas = []
+for s in secoes:
+    rot = str(s.get("rotulo") or s.get("chave") or "").strip()
+    forma = str(s.get("forma") or "prosa").strip()
+    obrig = str(s.get("obrigatoriedade") or "opcional").strip()
+    em = s.get("obrigatoria_em") or []
+    quem = str(s.get("quem_escreve") or "").strip()
+    if obrig == "obrigatoria":
+        regra = f"obrigatória em {', '.join(str(e) for e in em)}" if em else "obrigatória"
+    else:
+        regra = "opcional"
+    det = f"{forma} · {regra}" + (f" · quem escreve: {quem}" if quem else "")
+    linhas.append(f"{rot}: ({det})")
+
+versao = str(fdoc.get("versao") or "vigente")
+est_ini = str(fdoc.get("estagio_inicial") or "")
+aviso = f"molde do fluxo {fid} (versão {versao}"
+if nivel_eff:
+    aviso += f", nível {nivel_eff}"
+if est_ini:
+    aviso += f", estágio inicial {est_ini}"
+aviso += ")."
+if nivel_eff == "feature":
+    aviso += " Peças, regras de negócio e produtos documentais não vão no corpo: vão ao inventário, por `tarefas inventario`."
+
+print(json.dumps({"ok": True, "texto": "\n".join(linhas) + ("\n" if linhas else ""), "aviso": aviso}, ensure_ascii=False))
+PY
+  )
+  if [ "$(printf '%s' "$res_m" | jq -r '.ok')" != "true" ]; then
+    local msg_m fatos_m
+    msg_m=$(printf '%s' "$res_m" | jq -r '.erro')
+    fatos_m=$(printf '%s' "$res_m" | jq -c --arg f "$fluxo_opt" --arg n "$nivel_fluxo" '{fluxo: $f, nivel: $n, fluxos_validos: (.validos // [])}')
+    printf '%s\n' "$msg_m" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas modelo" "${fluxo_opt:-$nivel_fluxo}" "verbo:tarefas#o-que-trava" "$msg_m" "tarefas fluxo listar${nivel_fluxo:+ --nivel $nivel_fluxo}" "$fatos_m"
+    return 2
+  fi
+  printf '%s' "$res_m" | jq -j '.texto'
+  local aviso_m; aviso_m=$(printf '%s' "$res_m" | jq -r '.aviso // empty')
+  [ -n "$aviso_m" ] && printf '%s\n' "$aviso_m" >&2
   return 0
 }
 
@@ -5097,6 +5541,357 @@ _parece_ref_card() {
   return 1
 }
 
+# --- decisões do dono (2026.4857.r6) e fluxos (2026.4857.p13) ---------------------
+
+decisao_listar() {
+  local ref="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      -*)
+        ajuda_recusar_flag tarefas decisao "$1" ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        else
+          local msg_dl="tarefas decisao listar: argumento desconhecido: $1"
+          printf '%s\n' "$msg_dl" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas decisao listar" "$1" "verbo:tarefas#o-que-trava" "$msg_dl" "tarefas decisao --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$ref" ]; then
+    printf 'uso: tarefas decisao listar <id> [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao listar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do card em tarefas decisao listar <id>." "tarefas decisao --help"
+    return 2
+  fi
+  local id resp
+  id=$(so_id "$ref") || return $?
+  resp=$(busca GET "/itens/$id/decisoes") || return $?
+  _registrar_escopo_sessao "$id"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" "$JQ_ROT"'
+    (rotk(.chave) // $it) as $alvo
+    | if ((.decisoes // []) | length) == 0 then
+        "(sem decisões do dono em \($alvo))"
+      else
+        "Decisões do dono em \($alvo) (\(.total // (.decisoes | length))):",
+        (.decisoes[]
+         | (if (.vigente == false or ((.corrigida_por // []) | length) > 0)
+            then "[corrigida por " + ([(.corrigida_por // [])[] | "#\(.)"] | join(", ")) + "]"
+            else "[vigente]" end) as $est
+         | "  #\(.id) \($est) (\(.data // "—") · sessão \(.sessao // "—")) \(.texto)"
+           + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)
+           + (if .corrige_decisao_id != null then " · corrige #\(.corrige_decisao_id)" else "" end)
+           + (if .formaliza_decisao_id != null then " · formaliza #\(.formaliza_decisao_id)" else "" end))
+      end'
+}
+
+decisao_registrar() {
+  local ref="" texto="" tem_texto=0 alternativa="" data_d="" sessao_d="" corrige="" formaliza="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --texto)
+        [ $# -ge 2 ] || { printf 'tarefas decisao registrar: --texto exige valor\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--texto" "verbo:tarefas#o-que-trava" "Informe o texto da decisão em --texto." "tarefas decisao --help"; return 2; }
+        texto="$2"; tem_texto=1; shift 2 ;;
+      --texto-stdin)
+        texto="$(cat)"; tem_texto=1; shift ;;
+      --alternativa)
+        [ $# -ge 2 ] || { printf 'tarefas decisao registrar: --alternativa exige texto\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--alternativa" "verbo:tarefas#o-que-trava" "Informe a alternativa descartada em --alternativa." "tarefas decisao --help"; return 2; }
+        alternativa="$2"; shift 2 ;;
+      --data)
+        [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { printf 'tarefas decisao registrar: --data exige AAAA-MM-DD\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "${2:-}" "verbo:tarefas#o-que-trava" "Informe a data no formato AAAA-MM-DD em --data." "tarefas decisao --help"; return 2; }
+        data_d="$2"; shift 2 ;;
+      --sessao)
+        [ $# -ge 2 ] && [ -n "$2" ] || { printf 'tarefas decisao registrar: --sessao exige identificador\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--sessao" "verbo:tarefas#o-que-trava" "Informe o identificador da sessão em --sessao." "tarefas decisao --help"; return 2; }
+        sessao_d="$2"; shift 2 ;;
+      --corrige)
+        [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || { printf 'tarefas decisao registrar: --corrige exige id numérico da decisão\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "${2:-}" "verbo:tarefas#o-que-trava" "Informe o id numérico da decisão corrigida em --corrige." "tarefas decisao --help"; return 2; }
+        corrige="$2"; shift 2 ;;
+      --formaliza)
+        [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || { printf 'tarefas decisao registrar: --formaliza exige id numérico da decisão\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "${2:-}" "verbo:tarefas#o-que-trava" "Informe o id numérico da decisão formalizada em --formaliza." "tarefas decisao --help"; return 2; }
+        formaliza="$2"; shift 2 ;;
+      --json) como_json=1; shift ;;
+      -*)
+        ajuda_recusar_flag tarefas decisao "$1" ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        else
+          local msg_dr="tarefas decisao registrar: argumento desconhecido: $1"
+          printf '%s\n' "$msg_dr" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "$1" "verbo:tarefas#o-que-trava" "$msg_dr" "tarefas decisao --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$ref" ]; then
+    printf 'uso: tarefas decisao registrar <id> (--texto "<txt>"|--texto-stdin) [--alternativa "<txt>"] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do card e o texto da decisão." "tarefas decisao --help"
+    return 2
+  fi
+  if [ "$tem_texto" -eq 0 ] || [ -z "$(printf '%s' "$texto" | tr -d '[:space:]')" ]; then
+    local msg_dt="informe o texto da decisão com --texto \"<txt>\" ou --texto-stdin"
+    printf '%s\n' "$msg_dt" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--texto" "verbo:tarefas#o-que-trava" "$msg_dt" "tarefas decisao --help"
+    return 2
+  fi
+  if [ -n "$corrige" ] && [ -n "$formaliza" ]; then
+    local msg_cf="informe --corrige ou --formaliza, não ambos"
+    printf '%s\n' "$msg_cf" >&2
+    _emitir_erro 2 "combinacao-invalida" "tarefas decisao registrar" "--corrige/--formaliza" "verbo:tarefas#o-que-trava" "$msg_cf" "tarefas decisao --help"
+    return 2
+  fi
+  local id; id=$(so_id "$ref") || return $?
+  local corpo resp
+  corpo=$(jq -n --arg t "$texto" --arg a "$alternativa" --arg d "$data_d" --arg s "$sessao_d" --arg c "$corrige" --arg f "$formaliza" \
+    '{texto: $t}
+     + (if $a == "" then {} else {alternativa_descartada: $a} end)
+     + (if $d == "" then {} else {data: $d} end)
+     + (if $s == "" then {} else {sessao: $s} end)
+     + (if $c == "" then {} else {corrige_decisao_id: ($c|tonumber)} end)
+     + (if $f == "" then {} else {formaliza_decisao_id: ($f|tonumber)} end)')
+  resp=$(printf '%s' "$corpo" | envia POST "/itens/$id/decisoes") || return $?
+  _registrar_escopo_sessao "$id"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" '
+    "decisão #\(.id) registrada em \($it) (\(.data // "—") · sessão \(.sessao // "—")) — \(.texto)"
+    + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)'
+}
+
+decisao() {
+  local sub="${1:-}"
+  case "$sub" in
+    -h|--help|--ajuda) ajuda_atender_se_pedida tarefas decisao --help ;;
+    "")                ajuda_recusar_uso tarefas decisao --recebido "(ausente)" ;;
+  esac
+  if _parece_ref_card "$sub"; then
+    decisao_listar "$@"
+    return $?
+  fi
+  shift
+  case "$sub" in
+    listar)    decisao_listar "$@" ;;
+    registrar) decisao_registrar "$@" ;;
+    -*)        ajuda_recusar_flag tarefas decisao "$sub" ;;
+    *)         ajuda_recusar_uso tarefas decisao --recebido "$sub" ;;
+  esac
+}
+
+fluxo_listar() {
+  local nivel="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --nivel)
+        [ $# -ge 2 ] && [ -n "$2" ] || { printf 'tarefas fluxo listar: --nivel exige valor\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas fluxo listar" "--nivel" "verbo:tarefas#o-que-trava" "Informe o nível em --nivel." "tarefas fluxo --help"; return 2; }
+        case "$2" in
+          épico|epico|0)     nivel=epico ;;
+          feature|1)         nivel=feature ;;
+          story|2)           nivel=story ;;
+          ideia|4)           nivel=ideia ;;
+          pequena-entrega|5) nivel=pequena-entrega ;;
+          incidente)         nivel=incidente ;;
+          *)
+            local msg_fn="nível desconhecido: $2 (épico, feature, story, ideia, pequena-entrega, incidente)"
+            printf '%s\n' "$msg_fn" >&2
+            _emitir_erro 2 "argumento-invalido" "tarefas fluxo listar" "$2" "verbo:tarefas#o-que-trava" "$msg_fn" "tarefas fluxo --help"
+            return 2 ;;
+        esac
+        shift 2 ;;
+      --json) como_json=1; shift ;;
+      -*)
+        ajuda_recusar_flag tarefas fluxo "$1" ;;
+      *)
+        local msg_fa="tarefas fluxo listar: argumento desconhecido: $1"
+        printf '%s\n' "$msg_fa" >&2
+        _emitir_erro 2 "argumento-invalido" "tarefas fluxo listar" "$1" "verbo:tarefas#o-que-trava" "$msg_fa" "tarefas fluxo --help"
+        return 2 ;;
+    esac
+  done
+  local proj; proj=$(_carregar_projecao_fluxos_json "tarefas fluxo listar" "${nivel:-fluxos}") || return $?
+  local py; py="$(_pf_ajuda_python)"
+  PF_PROJ_JSON="$proj" PF_NIVEL="$nivel" PF_JSON="$como_json" "$py" - <<'PY'
+import json, os
+
+proj = json.loads(os.environ["PF_PROJ_JSON"])
+fluxos = proj.get("fluxos") or {}
+nivel = os.environ.get("PF_NIVEL", "").strip().lower()
+como_json = os.environ.get("PF_JSON") == "1"
+
+def aceita(fdoc):
+    if not nivel:
+        return True
+    if nivel == "incidente":
+        return any(isinstance(e, dict) and e.get("classe") == "incidente" for e in (fdoc.get("estagios") or []))
+    sup = set(fdoc.get("niveis_suportados") or [])
+    if fdoc.get("nivel"):
+        sup.add(fdoc["nivel"])
+    return nivel in sup
+
+itens = [fdoc for _k, fdoc in sorted(fluxos.items()) if isinstance(fdoc, dict) and aceita(fdoc)]
+if como_json:
+    print(json.dumps({
+        "fluxos_padrao_por_nivel": proj.get("fluxos_padrao_por_nivel") or {},
+        "fluxos": itens,
+        "total": len(itens),
+    }, ensure_ascii=False))
+else:
+    for f in itens:
+        fid = f.get("identificador") or ""
+        nome = f.get("nome") or fid
+        ver = f.get("versao") or "—"
+        nvs = list(f.get("niveis_suportados") or [])
+        if f.get("nivel") and f["nivel"] not in nvs:
+            nvs.insert(0, f["nivel"])
+        ini = f.get("estagio_inicial") or "—"
+        print(f"{fid}\tv{ver}\t{nome}\t[{', '.join(nvs)}]\tinicial: {ini}")
+PY
+}
+
+fluxo_ler() {
+  local slug="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      -*)
+        ajuda_recusar_flag tarefas fluxo "$1" ;;
+      *)
+        if [ -z "$slug" ]; then
+          slug="$1"; shift
+        else
+          local msg_fl="tarefas fluxo ler: argumento desconhecido: $1"
+          printf '%s\n' "$msg_fl" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "$1" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$slug" ]; then
+    printf 'uso: tarefas fluxo ler <slug> [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o identificador do fluxo em tarefas fluxo ler <slug>." "tarefas fluxo listar"
+    return 2
+  fi
+  local proj; proj=$(_carregar_projecao_fluxos_json "tarefas fluxo ler" "$slug") || return $?
+  local py; py="$(_pf_ajuda_python)"
+  local out rc=0
+  out=$(PF_PROJ_JSON="$proj" PF_SLUG="$slug" PF_JSON="$como_json" "$py" - <<'PY'
+import json, os, sys
+
+proj = json.loads(os.environ["PF_PROJ_JSON"])
+fluxos = proj.get("fluxos") or {}
+slug = os.environ["PF_SLUG"].strip().lower()
+como_json = os.environ.get("PF_JSON") == "1"
+fdoc = fluxos.get(slug)
+if not isinstance(fdoc, dict):
+    disponiveis = sorted(fluxos)
+    print(json.dumps({"ok": False, "erro": f"fluxo desconhecido: '{slug}' (disponíveis: {', '.join(disponiveis)})", "validos": disponiveis}, ensure_ascii=False))
+    sys.exit(2)
+
+if como_json:
+    print(json.dumps(fdoc, ensure_ascii=False))
+    sys.exit(0)
+
+nvs = list(fdoc.get("niveis_suportados") or [])
+if fdoc.get("nivel") and fdoc["nivel"] not in nvs:
+    nvs.insert(0, fdoc["nivel"])
+print(f"# {fdoc.get('nome') or slug}")
+print(f"{slug} · v{fdoc.get('versao') or '—'} · níveis: {', '.join(nvs) or '—'} · estágio inicial: {fdoc.get('estagio_inicial') or '—'}")
+if fdoc.get("descricao"):
+    print(fdoc["descricao"])
+print("\nestágios:")
+for e in (fdoc.get("estagios") or []):
+    if isinstance(e, dict):
+        print(f"  {e.get('id')}\t{e.get('nome') or e.get('id')}\t({e.get('fase') or '—'})")
+print("\nseções:")
+secoes = sorted((fdoc.get("secoes") or []), key=lambda x: (int(x.get("ordem") or 0), str(x.get("chave") or "")))
+for s in secoes:
+    if not isinstance(s, dict):
+        continue
+    em = s.get("obrigatoria_em") or []
+    ob = "obrigatória" + (f" em {', '.join(str(x) for x in em)}" if em else "") if s.get("obrigatoriedade") == "obrigatoria" else "opcional"
+    nv_s = f" · níveis: {', '.join(s['niveis'])}" if s.get("niveis") else ""
+    print(f"  {s.get('chave')}\t{s.get('rotulo') or s.get('chave')}\t({s.get('forma') or 'prosa'} · {ob}{nv_s})")
+PY
+  ) || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    local msg_e fatos_e
+    msg_e=$(printf '%s' "$out" | jq -r '.erro')
+    fatos_e=$(printf '%s' "$out" | jq -c --arg f "$slug" '{fluxo: $f, fluxos_validos: (.validos // [])}')
+    printf '%s\n' "$msg_e" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "$slug" "verbo:tarefas#o-que-trava" "$msg_e" "tarefas fluxo listar" "$fatos_e"
+    return 2
+  fi
+  printf '%s\n' "$out"
+}
+
+fluxo_trocar() {
+  local ref="" destino="" motivo="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --motivo)
+        [ $# -ge 2 ] || { printf 'tarefas fluxo trocar: --motivo exige texto\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas fluxo trocar" "--motivo" "verbo:tarefas#o-que-trava" "Informe o motivo em --motivo." "tarefas fluxo --help"; return 2; }
+        motivo="$2"; shift 2 ;;
+      --json) como_json=1; shift ;;
+      -*)
+        ajuda_recusar_flag tarefas fluxo "$1" ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        elif [ -z "$destino" ]; then
+          destino="$1"; shift
+        else
+          local msg_ft="tarefas fluxo trocar: argumento desconhecido: $1"
+          printf '%s\n' "$msg_ft" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas fluxo trocar" "$1" "verbo:tarefas#o-que-trava" "$msg_ft" "tarefas fluxo --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$ref" ] || [ -z "$destino" ]; then
+    printf 'uso: tarefas fluxo trocar <id> <fluxo> [--motivo "<txt>"] [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas fluxo trocar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o card e o fluxo de destino em tarefas fluxo trocar <id> <fluxo>." "tarefas fluxo listar"
+    return 2
+  fi
+  local id; id=$(so_id "$ref") || return $?
+  local corpo resp
+  corpo=$(jq -n --arg f "$destino" --arg m "$motivo" \
+    '{fluxo: $f} + (if $m == "" then {} else {motivo: $m} end)')
+  resp=$(printf '%s' "$corpo" | envia POST "/itens/$id/trocar-fluxo") || return $?
+  _registrar_escopo_sessao "$id"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" "$JQ_ROT"'
+    "fluxo de \(rotk(.chave) // $it) trocado para \(.fluxo // "?") · estado \(.estado_nome // .estado)"
+    + (if ((.troca_de_fluxo.insumos_criados // []) | length) > 0
+       then " · insumos criados: " + ((.troca_de_fluxo.insumos_criados | length) | tostring)
+       else "" end)'
+}
+
+fluxo() {
+  local sub="${1:-}"
+  case "$sub" in
+    -h|--help|--ajuda) ajuda_atender_se_pedida tarefas fluxo --help ;;
+    "")                ajuda_recusar_uso tarefas fluxo --recebido "(ausente)" ;;
+  esac
+  shift
+  case "$sub" in
+    listar) fluxo_listar "$@" ;;
+    ler)    fluxo_ler "$@" ;;
+    trocar) fluxo_trocar "$@" ;;
+    -*)     ajuda_recusar_flag tarefas fluxo "$sub" ;;
+    *)      ajuda_recusar_uso tarefas fluxo --recebido "$sub" ;;
+  esac
+}
+
 # Portão do funil: ligado em todo ato que só lê card. `sub` liga
 # só quando lista as filhas (um argumento); `abrange`, quando não há argumentos de escrita;
 # `api` e `api-corpo`, só em GET.
@@ -5116,6 +5911,15 @@ case "$cmd" in
     case "${1:-}" in
       ler) _SO_FUNIL=1 ;;
       *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
+    esac ;;
+  decisao)
+    case "${1:-}" in
+      listar) _SO_FUNIL=1 ;;
+      *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
+    esac ;;
+  fluxo)
+    case "${1:-}" in
+      listar|ler) _SO_FUNIL=1 ;;
     esac ;;
   assinar) case "${1:-}" in listar) _SO_FUNIL=1 ;; esac ;;
   abrange)
@@ -5161,7 +5965,9 @@ case "$cmd" in
   aceite)      aceite "$@" ;;
   abrange)     abrange "$@" ;;
   espera-dono) espera_dono "$@" ;;
-  modelo)      modelo "${1:-}" "${2:-}" ;;
+  decisao)     decisao "$@" ;;
+  fluxo)       fluxo "$@" ;;
+  modelo)      modelo "$@" ;;
   estados)     estados "$@" ;;
   dt|achado|desvio) _recusar_balde_retirado "$cmd" "$@" ;;
   projetos)    echo "não há projeto neste modelo: o recorte é por eixo (cadeira, estado, nível)." >&2; exit 2 ;;
