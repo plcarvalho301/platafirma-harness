@@ -641,8 +641,11 @@ def _t1(ctx: Contexto) -> list[Achado]:
             (ctx.alvo, ctx.secoes[r].linha, f"rótulo «{r}:» no corpo (vai ao inventário por `tarefas inventario`)")
             for r in ROTULOS_INVENTARIO if r in ctx.secoes
         ]
-        if ctx.estado not in ESTADOS_SO_APOSTA and ctx.inventario is not None and ctx.inventario[0] == 0:
-            achados.append((ctx.alvo, 1, "inventário sem peças (cadastre por `tarefas inventario criar`)"))
+        if ctx.estado not in ESTADOS_SO_APOSTA and ctx.inventario is not None:
+            pecas, _, documentos = ctx.inventario
+            if pecas == 0 and documentos == 0:
+                achados.append((ctx.alvo, 1, "inventário sem peça nem produto documental "
+                                             "(cadastre por `tarefas inventario criar`)"))
     return achados
 
 
@@ -1377,8 +1380,8 @@ def _fc8_fc9_inventario(
         achados.append(Apontamento(nome_alvo, 1, f"FC9 inventario nao entregavel: {item} {motivo}",
                                    cura9, severidade=sev9, id="FC9"))
 
-    if not pecas:
-        fc8("o inventario", "peca nenhuma")
+    if not pecas and not docs:
+        fc8("o inventario esta vazio,", "peca nem produto documental")
     numeros_pecas = {str(p.get("numero")) for p in pecas}
     for p in pecas:
         ref = str(p.get("chave") or f"p{p.get('numero')}")
