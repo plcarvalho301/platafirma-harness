@@ -99,7 +99,7 @@ operacoes:
       - balde
     subcomandos_detalhe:
       - nome: balde
-        resumo: grava evento pontual de remediação de item de balde sem sobrescrever o histórico
+        resumo: grava evento pontual de remediação de item de balde sem sobrescrever o histórico (proibido mencionar testes)
         uso:
           - "fila trocar balde <slug> <chave> --medido-em <AAAA-MM-DD> --onde <texto> [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:
@@ -201,7 +201,7 @@ operacoes:
       - balde
     subcomandos_detalhe:
       - nome: balde
-        resumo: admite item novo em balde declarado com autoria autenticada pela sessão
+        resumo: admite item novo em balde declarado com autoria autenticada pela sessão (proibido mencionar testes)
         uso:
           - "fila enviar balde <slug> [<texto>] [--texto <texto>] --medido-em <AAAA-MM-DD> --onde <texto> --esperado <texto> [--chave <chave>] [--dado <k=v>]... [--etiqueta <chave>]... [--apoio <chave>]... [--causa <uuid>] [--json]"
         flags:
@@ -483,3 +483,10 @@ codigos:
     diagnostico: "A conta atual não pode ler ou confirmar a caixa de {caixa}."
     cura: "Cada cadeira opera apenas a própria caixa; devolva ao dono se precisar de acesso."
     proximo: ""
+  - codigo: teste-proibido-no-balde
+    classe_saida: bloqueio
+    atos: [enviar, trocar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "A operação em balde mencionou a possibilidade de testes, o que é proibido por ordem do dono."
+    cura: "Remova qualquer menção a teste, suíte ou arquivo de teste; nenhum balde admite ou remede item sobre testes."
+    proximo: "fila listar balde"

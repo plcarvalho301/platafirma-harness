@@ -29,6 +29,7 @@ if _LIB_DIR not in sys.path:
 
 import fichas_operacionais as fo  # noqa: E402
 from ajuda.servir import construir_recusa_flag  # noqa: E402
+from balde_guarda import CURA_PROIBICAO_TESTE_BALDE, detectar_mencao_teste_valor  # noqa: E402
 from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
 
 EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
@@ -634,6 +635,16 @@ def _erro_http_para_balde(
             cura=msg,
             proximo=f"{onde} --help",
         )
+    if exc.code == 403 and tipo == "TesteProibidoNoBalde":
+        return _ErroBalde(
+            saida=4,
+            codigo="teste-proibido-no-balde",
+            onde=onde,
+            recebido=alvo,
+            regra=f"eventos-api · {tipo}",
+            cura=msg,
+            proximo="fila listar balde",
+        )
     if exc.code in (401, 403):
         return _ErroBalde(
             saida=4,
@@ -653,6 +664,21 @@ def _erro_http_para_balde(
         cura=msg,
         proximo="ops listar instancia",
     )
+
+
+def _exigir_campos_balde_sem_teste(slug: str, campos: Mapping[str, Any], *, onde: str) -> None:
+    achado = detectar_mencao_teste_valor(campos, "")
+    if achado is not None:
+        campo, termo = achado
+        raise _ErroBalde(
+            saida=4,
+            codigo="teste-proibido-no-balde",
+            onde=onde,
+            recebido=f"{slug} ({campo}: {termo})",
+            regra="ordem-do-dono · coleta de débito sobre testes proibida",
+            cura=f"{CURA_PROIBICAO_TESTE_BALDE} (campo {campo}, trecho {termo!r}).",
+            proximo="fila listar balde",
+        )
 
 
 def _requisicao_json(
@@ -1300,11 +1326,24 @@ def _balde_enviar(argv: list[str]) -> int:
         )
     medido_em = _validar_data_medido(medido_bruto, onde)
     causa_uuid = _validar_causa_uuid(args.causa, onde)
+    slug_valido = _validar_slug(args.slug, onde)
+    dados_brutos = _parsear_pares_dado(list(args.dados or []), onde)
+    _exigir_campos_balde_sem_teste(
+        slug_valido,
+        {
+            "texto": texto,
+            "onde": onde_fato,
+            "esperado": esperado,
+            "dados": dados_brutos,
+            "etiquetas": list(args.etiquetas or []),
+            "apoios": list(args.apoios or []),
+        },
+        onde=onde,
+    )
 
-    schema = _buscar_schema_balde(args.slug, onde)
+    schema = _buscar_schema_balde(slug_valido, onde)
     dest = resolver_destino(schema, onde=onde)
     token = resolver_token_escrita(dest, onde=onde)
-    dados_brutos = _parsear_pares_dado(list(args.dados or []), onde)
     dados_validos = _validar_dados_contra_schema(dados_brutos, schema, parcial=False, onde=onde)
 
     item_chave = (args.chave or "").strip() or _gerar_chave_item(schema, dest, token=token, onde=onde)
@@ -1375,13 +1414,23 @@ def _balde_trocar(argv: list[str]) -> int:
             cura="Informe --onde \"<evidência atualizada>\" na remediação.",
             proximo=f"{onde} --help",
         )
+    slug_valido = _validar_slug(args.slug, onde)
+    dados_brutos = _parsear_pares_dado(list(args.dados or []), onde)
+    _exigir_campos_balde_sem_teste(
+        slug_valido,
+        {
+            "onde": onde_fato,
+            "dados": dados_brutos,
+            "etiquetas": list(args.etiquetas or []),
+            "apoios": list(args.apoios or []),
+        },
+        onde=onde,
+    )
 
-    schema = _buscar_schema_balde(args.slug, onde)
+    schema = _buscar_schema_balde(slug_valido, onde)
     dest = resolver_destino(schema, onde=onde)
     token = resolver_token_escrita(dest, onde=onde)
-    dados_patch = _validar_dados_contra_schema(
-        _parsear_pares_dado(list(args.dados or []), onde), schema, parcial=True, onde=onde
-    )
+    dados_patch = _validar_dados_contra_schema(dados_brutos, schema, parcial=True, onde=onde)
     item_chave = args.chave.strip()
     payload = {
         "ato": "remedir",

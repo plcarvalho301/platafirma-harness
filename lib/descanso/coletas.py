@@ -57,6 +57,7 @@ TIPO_DA_COLETA = "afirmacao"
 APOIO_MAX = 20
 TIMEOUT_FILA_S = 15.0
 EXIT_RECUSADA = 2
+EXIT_BLOQUEADA = 4
 FALHA_MOTIVO_MAX = 240
 JANELA_DIAS_PASSADO = 2
 JANELA_DIAS_FUTURO = 1
@@ -265,8 +266,8 @@ def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) ->
     """Encadeia `fila enviar balde <slug>` com PF_CADEIRA e PF_SESSAO injetados.
 
     Respeita o prazo limite de 15 s (ou `ctx["timeout_fila"]`), devolve `True` na
-    saída 0, levanta `Recusada` na saída 2 (schema ou forma) e `SemDestino` nas demais
-    saídas não zero, em timeout ou em erro ao invocar `bin/fila`.
+    saída 0, levanta `Recusada` nas saídas 2 (schema ou forma) e 4 (bloqueio) e
+    `SemDestino` nas demais saídas não zero, em timeout ou em erro ao invocar `bin/fila`.
     """
     enviador = ctx.get("enviador_balde")
     if enviador is not None:
@@ -277,7 +278,7 @@ def enviar_balde_via_fila(obs: ObservacaoBaldeDeclarado, ctx: dict[str, Any]) ->
         binario=fila_bin,
         descricao=f"fila enviar balde {obs.slug}",
         timeout=float(ctx.get("timeout_fila", TIMEOUT_FILA_S)),
-        codigos_recusa=frozenset({EXIT_RECUSADA}),
+        codigos_recusa=frozenset({EXIT_RECUSADA, EXIT_BLOQUEADA}),
     )
     return _executar_despacho(cmd, ctx, alvo)
 

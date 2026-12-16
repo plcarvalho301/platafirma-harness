@@ -97,6 +97,7 @@ operacoes:
       - conflito-de-estado
       - destino-fora-do-perimetro
       - acesso-negado
+      - teste-proibido-no-balde
   - nome: trocar
     ato_catalogo: escrever
     modo: escrita
@@ -126,6 +127,7 @@ operacoes:
       - campo-fora-do-schema
       - destino-fora-do-perimetro
       - acesso-negado
+      - teste-proibido-no-balde
   - nome: tratar
     ato_catalogo: escrever
     modo: escrita
@@ -207,3 +209,13 @@ codigos:
     diagnostico: "A operação conflitou com o estado vigente do item ou do balde (item já encerrado, chave já existente ou balde aposentado)."
     cura: "Leia o item ou liste os baldes para conferir o estado vigente antes de repetir."
     proximo: "fila ler balde"
+  - codigo: teste-proibido-no-balde
+    classe_saida: bloqueio
+    saida: 4
+    atos:
+      - enviar
+      - trocar
+    regra: "verbo:fila"
+    diagnostico: "A operação em balde mencionou a possibilidade de testes, o que é proibido por ordem do dono."
+    cura: "Remova qualquer menção a teste, suíte ou arquivo de teste; nenhum balde admite ou remede item sobre testes."
+    proximo: "fila listar balde"

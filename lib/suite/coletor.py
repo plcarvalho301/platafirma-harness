@@ -400,47 +400,9 @@ class ClienteBalde:
         return _parse_itens_balde_json(proc.stdout or "")
 
     def admitir(self, texto: str, **campos: Any) -> LinhaBalde | None:
-        medido_em = str(campos.get("medido_em") or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
-        onde = str(campos.get("onde") or campos.get("evidencia") or "esteira rodar")
-        raios = _normalizar_raios_admissao(campos)
-        esperado = str(campos.get("esperado") or "caso passa na esteira")
-        stack = str(campos.get("stack") or "harness")
-        cmd = [
-            self.fila_bin,
-            "enviar",
-            "balde",
-            BALDE_DEBITO_TECNICO,
-            f"--texto={texto}",
-            f"--medido-em={medido_em}",
-            f"--onde={onde}",
-            f"--esperado={esperado}",
-            *(f"--dado=raio={item}" for item in raios),
-            f"--dado=stack={stack}",
-            "--json",
-        ]
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_s,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if proc.returncode != 0:
-            return None
-        try:
-            dado = json.loads(proc.stdout or "")
-        except ValueError:
-            return None
-        if not isinstance(dado, dict):
-            return None
-        chave = str(dado.get("chave") or "").strip()
-        if not chave:
-            return None
-        num = _sequencial_da_chave(chave)
-        return LinhaBalde(numero=num, idade_dias=0, stack=stack, texto=texto, chave=chave)
+        """Recusa a admissão: ordem do dono proíbe coletar em baldes qualquer débito sobre testes."""
+        del texto, campos
+        return None
 
 
 def resolver_balde(balde: Any = None) -> Any:
@@ -459,33 +421,12 @@ def colocar_em_quarentena(
     falhou: bool,
     **opcoes: Any,
 ) -> LinhaBalde:
-    """Coloca um caso em quarentena se, e só se, foi medido passando e falhando na mesma árvore."""
-    if not (passou and falhou):
-        raise ValueError(
-            f"quarentena recusada para '{id_caso}': caso sem medida de erraticidade "
-            "(precisa passar e falhar sobre a mesma árvore)"
-        )
-    cliente = resolver_balde(opcoes.get("balde"))
-    abertas = cliente.listar_abertas()
-    existente = buscar_quarentena_aberta(id_caso, abertas)
-    if existente is not None and existente.idade_dias <= PRAZO_QUARENTENA_DIAS:
-        return existente
-    repositorio = str(opcoes.get("repositorio") or "platafirma-casa")
-    stack = str(opcoes.get("stack") or "harness")
-    hoje = str(opcoes.get("data_medida") or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
-    texto = texto_debito_quarentena(id_caso)
-    arq_rel = id_caso.split("::", 1)[0]
-    admitida = cliente.admitir(
-        texto,
-        medido_em=hoje,
-        evidencia=f"esteira rodar {repositorio} (medida de erraticidade na mesma árvore)",
-        raio=f"{repositorio}@{arq_rel}",
-        esperado=f"caso {id_caso} passa de forma determinística na esteira",
-        stack=stack,
+    """Bloqueado por ordem do dono: é proibido coletar em baldes qualquer item sobre testes."""
+    del passou, falhou, opcoes
+    raise PermissionError(
+        f"quarentena recusada para '{id_caso}': é proibido abrir em qualquer balde "
+        "débito que mencione a possibilidade de testes"
     )
-    if admitida is None:
-        return LinhaBalde(numero=0, idade_dias=0, stack=stack, texto=texto)
-    return admitida
 
 
 def pasta_vereditos_padrao() -> Path:
@@ -695,26 +636,9 @@ def _admitir_debitos_pendentes(
     arvore_mudanca: str,
     data_medida: str,
 ) -> list[str]:
-    debitos_abertos: list[str] = []
-    agregados = _agregar_debitos_da_rodada(
-        acum.debitos_pendentes,
-        acum.abertas,
-        repositorio=repositorio,
-    )
-    for texto, arquivo_rel, esperado, stack in agregados[:MAX_DEBITOS_POR_RODADA]:
-        raio = f"{repositorio}@{arquivo_rel}" if arquivo_rel else repositorio
-        nova = cliente_balde.admitir(
-            texto,
-            medido_em=data_medida,
-            evidencia=f"esteira rodar {repositorio} (arvore {arvore_mudanca[:12]})",
-            raio=raio,
-            esperado=esperado,
-            stack=stack or "harness",
-        )
-        if nova is not None:
-            acum.abertas.append(nova)
-            debitos_abertos.append(texto)
-    return debitos_abertos
+    """Não admite débitos da suíte: ordem do dono proíbe coletar em baldes qualquer item sobre testes."""
+    del cliente_balde, acum, repositorio, arvore_mudanca, data_medida
+    return []
 
 
 def julgar_e_gravar(**parametros: Any) -> VereditoRodada:

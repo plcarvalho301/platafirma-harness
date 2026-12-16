@@ -42,6 +42,8 @@ _LIB = Path(__file__).resolve().parents[1]
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+from balde_guarda import detectar_mencao_teste_texto, detectar_mencao_teste_valor  # noqa: E402
+
 DESTINO = "banco de eventos, esfera de negócio, família mensagem"
 NAMESPACE_NEGOCIO = uuid.UUID("18e2a69a-4215-516c-8ee6-18dd0f185f62")
 EVENTOS_API_PADRAO = "http://127.0.0.1:8111"
@@ -652,6 +654,26 @@ def _normalizar_balde_declarado(dado: Mapping[str, Any], slug: str) -> Observaca
     onde = _campo_texto(dado, "onde", "evidencia", nome="onde")
     esperado = _campo_texto(dado, "esperado", nome="esperado")
     dados = _extrair_dados_balde(dado, slug)
+    etiquetas = _campo_lista_texto(dado, "etiquetas", "etiqueta", nome="etiquetas")
+    apoios = _campo_lista_texto(dado, "apoios", "apoio", nome="apoios")
+
+    achado_teste = detectar_mencao_teste_valor(
+        {
+            "texto": texto,
+            "onde": onde,
+            "esperado": esperado,
+            "dados": dados,
+            "etiquetas": etiquetas,
+            "apoios": apoios,
+        },
+        "",
+    )
+    if achado_teste is not None:
+        campo, termo = achado_teste
+        raise Recusada(
+            f"coleta em balde '{slug}' proibida: menciona a possibilidade de testes "
+            f"(campo {campo}, trecho {termo!r})"
+        )
 
     faltam = [
         nome
@@ -675,8 +697,8 @@ def _normalizar_balde_declarado(dado: Mapping[str, Any], slug: str) -> Observaca
         esperado=esperado,
         dados=dados,
         chave=_campo_texto(dado, "chave", nome="chave"),
-        etiquetas=_campo_lista_texto(dado, "etiquetas", "etiqueta", nome="etiquetas"),
-        apoios=_campo_lista_texto(dado, "apoios", "apoio", nome="apoios"),
+        etiquetas=etiquetas,
+        apoios=apoios,
         causa=_campo_texto(dado, "causa", nome="causa"),
     )
 
@@ -688,15 +710,21 @@ def normalizar_observacao_balde(
 
     Devolve `None` quando o registro não traz `classe_afetada` (ou `classe-afetada`)
     mapeada na tabela de triagem, deixando a observação seguir no fluxo comum de
-    mensagens. Levanta `Recusada` quando falta campo obrigatório, o tipo diverge,
-    `medido_em` não é data `AAAA-MM-DD` real, o raio diverge de `<repo>@<caminho>` ou
-    `stack` não cumpre o padrão do contrato do balde.
+    mensagens. Levanta `Recusada` quando menciona a possibilidade de testes, falta campo
+    obrigatório, o tipo diverge, `medido_em` não é data `AAAA-MM-DD` real, o raio diverge
+    de `<repo>@<caminho>` ou `stack` não cumpre o padrão do contrato do balde.
     """
     if not isinstance(dado, Mapping):
         return None
     classe_bruta = dado.get("classe_afetada")
     if classe_bruta is None or (isinstance(classe_bruta, str) and not classe_bruta.strip()):
         classe_bruta = dado.get("classe-afetada")
+    if isinstance(classe_bruta, str):
+        termo_classe = detectar_mencao_teste_texto(classe_bruta)
+        if termo_classe is not None:
+            raise Recusada(
+                f"coleta em balde proibida: classe_afetada menciona testes (trecho {termo_classe!r})"
+            )
     destino = classificar_classe_afetada(classe_bruta)
     if destino is None:
         return None
