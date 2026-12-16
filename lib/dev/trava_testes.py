@@ -56,10 +56,15 @@ _NOMES_PORTAO = frozenset({
     "pytest.ini",
     ".pytest.ini",
     "tox.ini",
+})
+_NOMES_TESTE_GENERICOS = frozenset({
     "tests.py",
     "test.py",
     "testes.py",
 })
+_PREFIXOS_PRODUCAO_ISENTOS = (
+    ("bin", "_lint"),
+)
 _PREFIXOS_CONFIG_TESTE = ("jest.config.", "vitest.config.", "playwright.config.")
 _PREFIXOS_TESTE = ("test_", "tests_", "prova_", "spec_")
 _SUFIXOS_TESTE = (
@@ -112,6 +117,12 @@ def eh_caminho_de_teste(caminho: str) -> bool:
         return True
     if nome in _NOMES_PORTAO:
         return True
+    if nome in _NOMES_TESTE_GENERICOS:
+        eh_prod_isento = any(
+            tuple(partes[: len(pref)]) == pref for pref in _PREFIXOS_PRODUCAO_ISENTOS
+        )
+        if not eh_prod_isento:
+            return True
     if any(nome.startswith(pref) for pref in _PREFIXOS_CONFIG_TESTE):
         return True
     if any(nome.startswith(pref) for pref in _PREFIXOS_TESTE):
