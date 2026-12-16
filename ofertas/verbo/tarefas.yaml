@@ -1155,7 +1155,7 @@ operacoes:
           significado: Decisão registrada ou lista completa de decisões do card.
           pode_faltar: false
       muda: Sem efeito em listar; acrescenta decisão imutável em item_decisao.
-      repeticao: nao-repetivel
+      repeticao: repete-com-a-mesma-chave
     recusas:
       - card-inexistente
       - card-terminal
