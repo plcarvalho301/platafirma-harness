@@ -4,8 +4,8 @@
 # Mantido intacto até os fluxos da casa entrarem na entrega seguinte (#5076).
 identificador: legado
 nome: Fluxo legado do rastreador
-versao: "1.0.0"
-descricao: Reproduz os níveis, estados, passagens, motivos fixos e bloqueios servidos hoje no rastreador para continuidade dos cards abertos.
+versao: "1.1.0"
+descricao: Reproduz estado a estado os níveis, passagens, motivos fixos e bloqueios servidos hoje no rastreador para continuidade dos cards abertos.
 nivel: story
 niveis_suportados:
   - epico
@@ -408,42 +408,46 @@ estagios:
     nivel_restrito: null
 
 passagens:
-  # Funil (épico e feature)
+  # Funil (épico e feature: trânsito livre antes de priorizada quando sem filha em entrega;
+  # com filha em entrega exige motivo e põe filhas em andamento na parada)
   - de: captada
     para: em-lapidacao
     niveis: [epico, feature]
     condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: exige_motivo
         parametros:
-          momento: captura
-  - de: captada
-    para: em-desenho
-    niveis: [epico, feature]
-    condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
-        parametros:
-          momento: captura
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
   - de: captada
     para: em-parecer
     niveis: [epico, feature]
     condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: exige_motivo
         parametros:
-          momento: forma
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: captada
+    para: em-desenho
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
   - de: captada
     para: priorizada
-    niveis: [feature]
+    niveis: [epico, feature]
     condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: campos_preenchidos
         parametros:
-          momento: forma
-      - predicado: inventario_fechado
-        parametros:
-          exige_peca: true
-          exige_doc: false
-      - predicado: inventario_entregavel
-        parametros:
-          valida_olaria: true
+          campos: [pai_de_story]
+        dispensavel_por_irrestrito: false
     ganchos:
       - retomar_filhas_paradas
   - de: em-lapidacao
@@ -451,6 +455,8 @@ passagens:
     niveis: [epico, feature]
     condicoes:
       - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
         dispensavel_por_irrestrito: true
     ganchos:
       - parar_filhas_em_andamento
@@ -458,96 +464,129 @@ passagens:
     para: em-parecer
     niveis: [epico, feature]
     condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: exige_motivo
         parametros:
-          momento: forma
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
   - de: em-lapidacao
     para: em-desenho
     niveis: [epico, feature]
     condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: exige_motivo
         parametros:
-          momento: captura
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
   - de: em-lapidacao
     para: priorizada
-    niveis: [feature]
+    niveis: [epico, feature]
     condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: campos_preenchidos
         parametros:
-          momento: forma
-      - predicado: inventario_fechado
-        parametros:
-          exige_peca: true
-          exige_doc: false
-      - predicado: inventario_entregavel
-        parametros:
-          valida_olaria: true
+          campos: [pai_de_story]
+        dispensavel_por_irrestrito: false
     ganchos:
       - retomar_filhas_paradas
-  - de: em-desenho
-    para: em-lapidacao
+  - de: em-parecer
+    para: captada
     niveis: [epico, feature]
     condicoes:
       - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
         dispensavel_por_irrestrito: true
-  - de: em-desenho
-    para: em-parecer
-    niveis: [epico, feature]
-    condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
-        parametros:
-          momento: forma
-  - de: em-desenho
-    para: priorizada
-    niveis: [feature]
-    condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
-        parametros:
-          momento: forma
-      - predicado: inventario_fechado
-        parametros:
-          exige_peca: true
-          exige_doc: false
-      - predicado: inventario_entregavel
-        parametros:
-          valida_olaria: true
     ganchos:
-      - retomar_filhas_paradas
+      - parar_filhas_em_andamento
   - de: em-parecer
     para: em-lapidacao
     niveis: [epico, feature]
     condicoes:
       - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
         dispensavel_por_irrestrito: true
     ganchos:
       - parar_filhas_em_andamento
   - de: em-parecer
     para: em-desenho
     niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
   - de: em-parecer
     para: priorizada
-    niveis: [feature]
+    niveis: [epico, feature]
     condicoes:
-      - predicado: secoes_obrigatorias_do_estagio
+      - predicado: campos_preenchidos
         parametros:
-          momento: forma
-      - predicado: sign_offs_respondidos
-        parametros:
-          exige_aprovacao: false
-      - predicado: inventario_fechado
-        parametros:
-          exige_peca: true
-          exige_doc: false
-      - predicado: inventario_entregavel
-        parametros:
-          valida_olaria: true
+          campos: [pai_de_story]
+        dispensavel_por_irrestrito: false
     ganchos:
       - retomar_filhas_paradas
+  - de: em-desenho
+    para: captada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-desenho
+    para: em-lapidacao
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-desenho
+    para: em-parecer
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-desenho
+    para: priorizada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [pai_de_story]
+        dispensavel_por_irrestrito: false
+    ganchos:
+      - retomar_filhas_paradas
+  - de: priorizada
+    para: captada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
   - de: priorizada
     para: em-lapidacao
     niveis: [epico, feature]
     condicoes:
       - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
         dispensavel_por_irrestrito: true
     ganchos:
       - parar_filhas_em_andamento
@@ -556,11 +595,90 @@ passagens:
     niveis: [epico, feature]
     condicoes:
       - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: priorizada
+    para: em-desenho
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-homologacao
+    para: captada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-homologacao
+    para: em-lapidacao
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-homologacao
+    para: em-parecer
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-homologacao
+    para: em-desenho
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
         dispensavel_por_irrestrito: true
     ganchos:
       - parar_filhas_em_andamento
 
-  # Delivery (story, task, pequena-entrega)
+  # Delivery (story, task, pequena-entrega; inclui saída de stories antigas em captada e refinada)
+  - de: captada
+    para: priorizada
+    niveis: [story, task]
+  - de: captada
+    para: em-refinamento-tecnico
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
+  - de: captada
+    para: em-execucao
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
+  - de: captada
+    para: em-homologacao
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
   - de: priorizada
     para: em-refinamento-tecnico
     niveis: [story, task]
@@ -569,9 +687,6 @@ passagens:
         parametros:
           estado: priorizada
           exige_formalizada: false
-      - predicado: secoes_obrigatorias_do_estagio
-        parametros:
-          momento: captura
   - de: priorizada
     para: em-execucao
     niveis: [story, task, pequena-entrega]
@@ -580,9 +695,14 @@ passagens:
         parametros:
           estado: priorizada
           exige_formalizada: false
-      - predicado: plano_de_story_completo
+  - de: priorizada
+    para: em-homologacao
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
         parametros:
-          so_codigo: true
+          estado: priorizada
+          exige_formalizada: false
   - de: priorizada
     para: despriorizada
     niveis: [story]
@@ -597,6 +717,8 @@ passagens:
     condicoes:
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-refinamento-tecnico
     para: em-execucao
     niveis: [story, task]
@@ -605,12 +727,17 @@ passagens:
         parametros:
           estado: priorizada
           exige_formalizada: false
-      - predicado: plano_de_story_completo
-        parametros:
-          so_codigo: true
       - predicado: sem_insumos_em_escrita
         parametros:
           permitir_em_task: true
+  - de: em-refinamento-tecnico
+    para: em-homologacao
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
   - de: em-refinamento-tecnico
     para: despriorizada
     niveis: [story]
@@ -620,18 +747,55 @@ passagens:
           lista_fechada: true
         dispensavel_por_irrestrito: false
   - de: refinada
+    para: priorizada
+    niveis: [story, task]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: refinada
+    para: em-refinamento-tecnico
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+  - de: refinada
     para: em-execucao
     niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
+  - de: refinada
+    para: em-homologacao
+    niveis: [story, task]
+    condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
   - de: em-execucao
     para: priorizada
     niveis: [story, task, pequena-entrega]
     condicoes:
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-execucao
     para: em-refinamento-tecnico
     niveis: [story, task]
     condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
   - de: em-execucao
@@ -646,42 +810,41 @@ passagens:
     para: em-homologacao
     niveis: [story, task]
     condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
       - predicado: sem_insumos_em_escrita
         parametros:
-          permitir_em_task: true
-  - de: em-execucao
-    para: entregue
-    niveis: [story, task, pequena-entrega]
-    condicoes:
-      - predicado: sem_filhas_abertas
-        parametros:
-          nivel: task
-      - predicado: sem_insumos_em_escrita
-        parametros:
-          permitir_em_task: true
-    ganchos:
-      - encerrar_filhas_em_cascata
+          permitir_em_task: false
   - de: em-homologacao
-    para: em-execucao
+    para: priorizada
     niveis: [story, task]
     condicoes:
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-homologacao
     para: em-refinamento-tecnico
     niveis: [story, task]
     condicoes:
+      - predicado: pai_em_estado_minimo
+        parametros:
+          estado: priorizada
+          exige_formalizada: false
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
   - de: em-homologacao
-    para: entregue
-    niveis: [epico, feature, story, task]
+    para: em-execucao
+    niveis: [story, task]
     condicoes:
-      - predicado: sem_filhas_abertas
+      - predicado: pai_em_estado_minimo
         parametros:
-          nivel: task
-    ganchos:
-      - encerrar_filhas_em_cascata
+          estado: priorizada
+          exige_formalizada: false
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
 
   # Saídas da parada (despriorizada)
   - de: despriorizada
@@ -701,22 +864,42 @@ passagens:
     ganchos:
       - encerrar_filhas_em_cascata
 
-  # Fechamentos comuns de planejado (ideia sai só de captada para englobada/descartada)
+  # Fechamentos (terminais) para todos os estágios não terminais de planejado
+  - de: captada
+    para: entregue
+    niveis: [epico, feature, story, task]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: captada
+    para: cancelada
+    niveis: [epico, feature, story, task]
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: captada
     para: englobada
-    niveis: [ideia, epico, feature]
+    niveis: [ideia, epico, feature, story, task]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
   - de: captada
     para: descartada
-    niveis: [ideia, epico, feature]
+    niveis: [ideia, epico, feature, story, task]
     condicoes:
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
-  - de: captada
-    para: cancelada
+
+  - de: em-lapidacao
+    para: entregue
     niveis: [epico, feature]
     ganchos:
       - encerrar_filhas_em_cascata
@@ -728,6 +911,11 @@ passagens:
   - de: em-lapidacao
     para: englobada
     niveis: [epico, feature]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-lapidacao
@@ -738,6 +926,12 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
+
+  - de: em-parecer
+    para: entregue
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-parecer
     para: cancelada
     niveis: [epico, feature]
@@ -746,6 +940,11 @@ passagens:
   - de: em-parecer
     para: englobada
     niveis: [epico, feature]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-parecer
@@ -756,6 +955,12 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
+
+  - de: em-desenho
+    para: entregue
+    niveis: [epico, feature]
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-desenho
     para: cancelada
     niveis: [epico, feature]
@@ -764,6 +969,11 @@ passagens:
   - de: em-desenho
     para: englobada
     niveis: [epico, feature]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-desenho
@@ -774,27 +984,44 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
-  - de: priorizada
-    para: cancelada
-    niveis: [epico, feature, story, task, pequena-entrega]
-    ganchos:
-      - encerrar_filhas_em_cascata
-  - de: priorizada
-    para: englobada
-    niveis: [epico, feature, story, task, pequena-entrega]
-    ganchos:
-      - encerrar_filhas_em_cascata
-  - de: priorizada
-    para: descartada
-    niveis: [epico, feature, story, task, pequena-entrega]
-    condicoes:
-      - predicado: exige_motivo
-        dispensavel_por_irrestrito: true
-    ganchos:
-      - encerrar_filhas_em_cascata
+
   - de: priorizada
     para: entregue
     niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: priorizada
+    para: cancelada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    ganchos:
+      - encerrar_filhas_em_cascata
+      - retratar_balde_pequena_entrega
+  - de: priorizada
+    para: englobada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: priorizada
+    para: descartada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+
+  - de: em-refinamento-tecnico
+    para: entregue
+    niveis: [story, task]
     condicoes:
       - predicado: sem_filhas_abertas
         parametros:
@@ -809,6 +1036,11 @@ passagens:
   - de: em-refinamento-tecnico
     para: englobada
     niveis: [story, task]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-refinamento-tecnico
@@ -819,24 +1051,126 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
-  - de: em-execucao
+
+  - de: refinada
+    para: entregue
+    niveis: [story, task]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: refinada
     para: cancelada
-    niveis: [story, task, pequena-entrega]
+    niveis: [story, task]
     ganchos:
       - encerrar_filhas_em_cascata
-  - de: em-execucao
+  - de: refinada
     para: englobada
-    niveis: [story, task, pequena-entrega]
+    niveis: [story, task]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
-  - de: em-execucao
+  - de: refinada
     para: descartada
-    niveis: [story, task, pequena-entrega]
+    niveis: [story, task]
     condicoes:
       - predicado: exige_motivo
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
+
+  - de: em-execucao
+    para: entregue
+    niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+      - predicado: sem_insumos_em_escrita
+        parametros:
+          permitir_em_task: false
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-execucao
+    para: cancelada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    ganchos:
+      - encerrar_filhas_em_cascata
+      - retratar_balde_pequena_entrega
+  - de: em-execucao
+    para: englobada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-execucao
+    para: descartada
+    niveis: [epico, feature, story, task, pequena-entrega]
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: em-execucao
+    para: captada
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-execucao
+    para: em-lapidacao
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-execucao
+    para: em-parecer
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+  - de: em-execucao
+    para: em-desenho
+    niveis: [epico, feature]
+    condicoes:
+      - predicado: exige_motivo
+        parametros:
+          so_quando_em_entrega: true
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - parar_filhas_em_andamento
+
+  - de: em-homologacao
+    para: entregue
+    niveis: [epico, feature, story, task]
+    condicoes:
+      - predicado: sem_filhas_abertas
+        parametros:
+          nivel: task
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-homologacao
     para: cancelada
     niveis: [epico, feature, story, task]
@@ -845,6 +1179,11 @@ passagens:
   - de: em-homologacao
     para: englobada
     niveis: [epico, feature, story, task]
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-homologacao
