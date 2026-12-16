@@ -1,9 +1,12 @@
 # Fluxo de valor criar frente (fluxo-de-valor:criar-frente), story #5076.
 # Reusa os estágios do rastreador com o nome e a coluna da ficha:
 # em-lapidacao = rascunhada, em-parecer = circulada, em-desenho = direcionando, em-homologacao = formalizada.
+# O aceite da frente leva de em-homologacao a formalizada (#5122) e faz o papel da aposta: antes dele o épico não
+# passa de Prometido na raia, e depois dele fica em Executando até o resultado das features. A passagem de
+# em-homologacao a entregue fecha os cards abertos na versão 1.0.0, que não tem o estágio formalizada.
 identificador: criar-frente
 nome: Criar frente
-versao: "1.0.0"
+versao: "1.1.0"
 descricao: O problema perverso ganha uma frente, o épico com diagnóstico, rumo, princípios, estado futuro e fora escritos, que orienta as soluções e as funcionalidades que nascem dele.
 nivel: epico
 raia: entregar-valor
@@ -49,8 +52,36 @@ estagios:
     natureza: ativo
     classe: planejado
     papel_coluna: executando
+    papel_coluna_raia: prometido
     espera_dono: false
     predicado_espera_dono: nunca
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
+  - id: formalizada
+    nome: Formalizada
+    ordem: 45
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: apresentado
+    papel_coluna_raia: executando
+    conclui_fluxo: true
+    espera_dono: false
+    predicado_espera_dono: nunca
+    saidas_dono:
+      - rotulo: Aceitar o resultado
+        destino: entregue
+        tipo: aceita
+        exige_motivo: false
+      - rotulo: Mandar refazer
+        destino: em-desenho
+        tipo: manda-refazer
+        exige_motivo: true
+      - rotulo: Cancelar
+        destino: cancelada
+        tipo: descarta
+        exige_motivo: true
     fecha_comentarios: false
     derivado_de_filhas: false
     final: false
@@ -61,11 +92,12 @@ estagios:
     natureza: ativo
     classe: planejado
     papel_coluna: apresentado
+    papel_coluna_raia: prometido
     espera_dono: true
     predicado_espera_dono: sempre
     saidas_dono:
       - rotulo: Aceitar a frente
-        destino: entregue
+        destino: formalizada
         tipo: aceita
         exige_motivo: false
       - rotulo: Mandar refazer
@@ -146,7 +178,16 @@ passagens:
     condicoes:
       - predicado: secoes_obrigatorias_do_estagio
   - de: em-homologacao
+    para: formalizada
+  - de: em-homologacao
     para: entregue
+  - de: formalizada
+    para: entregue
+  - de: formalizada
+    para: em-desenho
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
   - de: em-homologacao
     para: em-desenho
     condicoes:
@@ -190,6 +231,13 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
+  - de: formalizada
+    para: descartada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-lapidacao
     para: cancelada
     condicoes:
@@ -218,6 +266,13 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
+  - de: formalizada
+    para: cancelada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-lapidacao
     para: englobada
     condicoes:
@@ -228,6 +283,15 @@ passagens:
     ganchos:
       - encerrar_filhas_em_cascata
   - de: em-parecer
+    para: englobada
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: formalizada
     para: englobada
     condicoes:
       - predicado: campos_preenchidos

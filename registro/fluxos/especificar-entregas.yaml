@@ -1,10 +1,13 @@
 # Fluxo de valor especificar entregas (fluxo-de-valor:especificar-entregas), story #5076.
 # Reusa os estágios do rastreador com o nome e a coluna da ficha:
 # em-lapidacao = rascunhada, em-parecer = circulada, priorizada = especificando, em-homologacao = formalizada.
+# O aceite do dono leva de em-homologacao a formalizada (#5122): o trabalho próprio da funcionalidade acabou, e ela
+# segue na coluna Executando da raia até o resultado das stories. A passagem de em-homologacao a entregue fecha os
+# cards abertos na versão 1.0.0, que não tem o estágio formalizada.
 # A aposta do dono é a passagem de circulada a especificando, e o Apetite só se exige nela (decisão 8880 do #4857).
 identificador: especificar-entregas
 nome: Especificar entregas
-versao: "1.0.0"
+versao: "1.1.0"
 descricao: A funcionalidade ganha o que a execução precisa para começar sem voltar ao dono, com o problema desmontado, a forma da solução, os pareceres integrados, a aposta do dono e cada regra com a story que a cumpre.
 nivel: feature
 raia: entregar-valor
@@ -62,6 +65,33 @@ estagios:
     fecha_comentarios: false
     derivado_de_filhas: false
     final: false
+  - id: formalizada
+    nome: Formalizada
+    ordem: 45
+    fase: funil
+    natureza: ativo
+    classe: planejado
+    papel_coluna: apresentado
+    papel_coluna_raia: executando
+    conclui_fluxo: true
+    espera_dono: false
+    predicado_espera_dono: nunca
+    saidas_dono:
+      - rotulo: Aceitar a funcionalidade
+        destino: entregue
+        tipo: aceita
+        exige_motivo: false
+      - rotulo: Mandar refazer
+        destino: priorizada
+        tipo: manda-refazer
+        exige_motivo: true
+      - rotulo: Cancelar
+        destino: cancelada
+        tipo: descarta
+        exige_motivo: true
+    fecha_comentarios: false
+    derivado_de_filhas: false
+    final: false
   - id: em-homologacao
     nome: Formalizada
     ordem: 80
@@ -69,11 +99,12 @@ estagios:
     natureza: ativo
     classe: planejado
     papel_coluna: apresentado
+    papel_coluna_raia: executando
     espera_dono: true
     predicado_espera_dono: sempre
     saidas_dono:
-      - rotulo: Aceitar a funcionalidade
-        destino: entregue
+      - rotulo: Aceitar a formalização
+        destino: formalizada
         tipo: aceita
         exige_motivo: false
       - rotulo: Mandar refazer
@@ -160,7 +191,16 @@ passagens:
         parametros:
           minimo: 1
   - de: em-homologacao
+    para: formalizada
+  - de: em-homologacao
     para: entregue
+  - de: formalizada
+    para: entregue
+  - de: formalizada
+    para: priorizada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
   - de: em-homologacao
     para: priorizada
     condicoes:
@@ -206,6 +246,13 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
+  - de: formalizada
+    para: descartada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-lapidacao
     para: cancelada
     condicoes:
@@ -234,6 +281,13 @@ passagens:
         dispensavel_por_irrestrito: true
     ganchos:
       - encerrar_filhas_em_cascata
+  - de: formalizada
+    para: cancelada
+    condicoes:
+      - predicado: exige_motivo
+        dispensavel_por_irrestrito: true
+    ganchos:
+      - encerrar_filhas_em_cascata
   - de: em-lapidacao
     para: englobada
     condicoes:
@@ -253,6 +307,15 @@ passagens:
     ganchos:
       - encerrar_filhas_em_cascata
   - de: priorizada
+    para: englobada
+    condicoes:
+      - predicado: campos_preenchidos
+        parametros:
+          campos: [englobado_em]
+        dispensavel_por_irrestrito: false
+    ganchos:
+      - encerrar_filhas_em_cascata
+  - de: formalizada
     para: englobada
     condicoes:
       - predicado: campos_preenchidos

@@ -294,6 +294,20 @@
         "papel_coluna": {
           "$ref": "#/$defs/papel_coluna"
         },
+        "papel_coluna_raia": {
+          "type": "string",
+          "enum": [
+            "pedido",
+            "prometido",
+            "executando",
+            "apresentado"
+          ],
+          "description": "Coluna do estágio na raia, quando nenhum fluxo está filtrado; declara-se só onde ela difere de `papel_coluna` (regra 2026.4857.r9)."
+        },
+        "conclui_fluxo": {
+          "type": "boolean",
+          "description": "O trabalho próprio do card acabou neste estágio, e daqui em diante só as filhas correm."
+        },
         "espera_dono": {
           "enum": [
             true,
