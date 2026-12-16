@@ -46,7 +46,7 @@ operacoes:
   - nome: trocar
     ato_catalogo: escrever
     escrita: true
-    resumo: substitui ficha existente conferindo a versão UUIDv7 obtida via busca ler
+    resumo: "substitui ficha existente conferindo a versão UUIDv7 obtida via busca ler; com `_remendo: true` no item, altera só os campos enviados, e sem ele o recibo avisa o que a ficha perde"
     uso:
       - "casa trocar <classe> <chave> <versao_uuid7> [<arquivo.yaml|->] [--pedido <uuid7>] [--json]"
       - "casa trocar <arquivo.yaml|-> [--pedido <uuid7>] [--json]"

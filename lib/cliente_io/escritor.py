@@ -609,6 +609,10 @@ def executar_cli(
         out.write(json.dumps(res.como_dict(), ensure_ascii=False) + "\n")
     else:
         out.write(res.primeira_linha() + "\n")
+        # Os avisos da Olaria (como o que um trocar sem _remendo apaga da ficha) vão logo abaixo da
+        # primeira linha, no formato `aviso:` dos outros verbos (2026.0039.iface).
+        for aviso in (res.detalhe or {}).get("avisos") or ():
+            out.write(f"aviso: {aviso}\n")
     out.flush()
     return 0
 
