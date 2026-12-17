@@ -1478,6 +1478,7 @@ def _inventario_da_feature(numero: str) -> dict[str, list[dict]]:
 
 def _fc8_fc9_inventario(
     nome_alvo: str, nivel: str, estado: str, itens_por_id: dict[str, dict],
+    *, fluxo: str | None = None, conteudo: str | None = None,
 ) -> list[Apontamento]:
     """FC8: inventário fechado na saída da lapidação. FC9: inventário entregável contra as
     classes vivas da Olaria; o produto documental de ato `sai` dispensa a existência do `sobre`,
@@ -1492,6 +1493,9 @@ def _fc8_fc9_inventario(
         sev9 = "aviso"
     inv = _inventario_da_feature(numero)
     pecas, regras, docs = inv.get("pecas", []), inv.get("regras", []), inv.get("documentos", [])
+    fluxo_ef = (fluxo or "").strip().lower() or _fluxo_do_cabecalho(conteudo)
+    if est in ("em homologacao", "formalizada") and fluxo_ef in ("", "especificar-entregas") and not pecas and not regras and not docs:
+        return []
     achados: list[Apontamento] = []
 
     def fc8(item: str, falta: str) -> None:
@@ -1696,7 +1700,9 @@ def verificar_forma_de_card(
     apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado, itens_por_id, fluxo=fluxo)
     apontamentos += _fc2_metadados(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
-    apontamentos += _fc8_fc9_inventario(nome_alvo, nivel, estado, itens_por_id)
+    apontamentos += _fc8_fc9_inventario(
+        nome_alvo, nivel, estado, itens_por_id, fluxo=fluxo, conteudo=conteudo,
+    )
     apontamentos += _fc10_capacidades(nome_alvo, conteudo, nivel, itens_por_id)
     return apontamentos, CHAVE_FORMA_DE_CARD, (lista.get("rev") or 1), []
 

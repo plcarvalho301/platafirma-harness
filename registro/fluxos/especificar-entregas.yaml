@@ -7,7 +7,7 @@
 # A aposta do dono é a passagem de circulada a especificando, e o Apetite só se exige nela (decisão 8880 do #4857).
 identificador: especificar-entregas
 nome: Especificar entregas
-versao: "1.1.0"
+versao: "1.2.0"
 descricao: A funcionalidade ganha o que a execução precisa para começar sem voltar ao dono, com o problema desmontado, a forma da solução, os pareceres integrados, a aposta do dono e cada regra com a story que a cumpre.
 nivel: feature
 raia: entregar-valor
@@ -176,6 +176,12 @@ passagens:
       - predicado: inventario_fechado
         parametros:
           exige_peca: false
+  - de: em-lapidacao
+    para: em-homologacao
+    condicoes:
+      - predicado: exige_decisao_vinculada
+        parametros:
+          apontada: true
   - de: em-parecer
     para: priorizada
     condicoes:
@@ -332,7 +338,7 @@ secoes:
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-parecer, priorizada, em-homologacao]
+    obrigatoria_em: [em-parecer, priorizada]
     grupo: fluxo
     vale_como_ordem: aposta
   - chave: resultado-esperado
@@ -341,7 +347,7 @@ secoes:
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada, em-homologacao]
+    obrigatoria_em: [priorizada]
     grupo: fluxo
     vale_como_ordem: aposta
   - chave: solucao
@@ -350,7 +356,7 @@ secoes:
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-parecer, priorizada, em-homologacao]
+    obrigatoria_em: [em-parecer, priorizada]
     grupo: fluxo
     vale_como_ordem: aposta
   - chave: uso
@@ -367,7 +373,7 @@ secoes:
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada, em-homologacao]
+    obrigatoria_em: [priorizada]
     grupo: fluxo
     vale_como_ordem: aposta
   - chave: sai-quando
@@ -376,7 +382,7 @@ secoes:
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada, em-homologacao]
+    obrigatoria_em: [priorizada]
     grupo: fluxo
     vale_como_ordem: aposta
   - chave: apetite

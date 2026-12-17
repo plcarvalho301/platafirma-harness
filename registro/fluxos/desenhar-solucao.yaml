@@ -4,9 +4,13 @@
 # Nenhum estágio sai das filhas: o card anda sozinho até a decisão do dono (regra 2026.4857.r5).
 identificador: desenhar-solucao
 nome: Desenhar solução
-versao: "1.0.0"
+versao: "1.1.0"
 descricao: O problema que pede desenho antes de virar funcionalidade ganha as definições e as referências que dizem como a casa o resolve, e chega à decisão do dono sem story nem peça.
 nivel: feature
+niveis_suportados:
+  - epico
+  - feature
+  - story
 raia: entregar-valor
 raia_nome: Entregar valor
 selo: Desenho
@@ -138,11 +142,17 @@ passagens:
       - predicado: secoes_obrigatorias_do_estagio
   - de: em-desenho
     para: em-homologacao
+    niveis: [feature]
     condicoes:
       - predicado: secoes_obrigatorias_do_estagio
       - predicado: tem_filhas_ou_documentos
         parametros:
           minimo: 1
+  - de: em-desenho
+    para: em-homologacao
+    niveis: [epico, story]
+    condicoes:
+      - predicado: secoes_obrigatorias_do_estagio
   - de: em-homologacao
     para: entregue
   - de: em-homologacao
