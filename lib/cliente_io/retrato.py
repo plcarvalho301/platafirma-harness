@@ -30,6 +30,13 @@ BANCO = "casa"
 PRAZO_CHAMADA = 5.0
 FOLGA_LEITURA = 1.0
 _TIMEOUT_FECHO_S = 0.5
+_MAX_TENTATIVAS_ABERTURA = 2
+_ESPERA_REPETICAO_S = 0.15
+_MARGEM_REPETICAO_S = 0.05
+_SAIDA_DEPENDENCIA = 3
+_CODIGOS_ABERTURA_TRANSITORIOS = frozenset(
+    {"banco-indisponivel", "conexoes-esgotadas", "morada-sem-resposta"}
+)
 SQL = Path(__file__).resolve().parents[1] / "busca" / "sql"
 _REGRA = "verbo:busca §A conexão e o retrato"
 
@@ -197,13 +204,12 @@ class Retrato:
         self._inicio = 0.0
         self._sock: socket.socket | None = None
 
-    def __enter__(self) -> Self:
-        self._inicio = time.monotonic()
-        ctx = self._contexto or extrair_contexto(os.environ, verbo="busca")
-        prazo_ms = max(50, int(max(self._prazo, 0.05) * 1000))
+    def _abrir_uma_vez(self, ctx: ContextoChamada, prazo_s: float) -> socket.socket:
+        prazo_efetivo = max(0.05, prazo_s)
+        prazo_ms = max(50, int(prazo_efetivo * 1000))
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            sock.settimeout(max(0.05, self._prazo + FOLGA_LEITURA))
+            sock.settimeout(max(0.05, prazo_efetivo + FOLGA_LEITURA))
             sock.connect(str(self._socket_path))
             enviar_quadro_json(
                 sock,
@@ -211,7 +217,7 @@ class Retrato:
                     "versao": VERSAO_PROTOCOLO,
                     "forma": "retrato",
                     "operacao": "abrir",
-                    "prazo_s": self._prazo,
+                    "prazo_s": prazo_efetivo,
                     "contexto": _contexto_para_dict(ctx, prazo_ms),
                 },
             )
@@ -234,8 +240,30 @@ class Retrato:
         if not resp.get("ok"):
             sock.close()
             raise _recusa_de_resposta(resp, self._socket_path)
-        self._sock = sock
-        return self
+        return sock
+
+    def __enter__(self) -> Self:
+        self._inicio = time.monotonic()
+        ctx = self._contexto or extrair_contexto(os.environ, verbo="busca")
+        deadline = self._inicio + max(0.05, self._prazo)
+        for tentativa in range(_MAX_TENTATIVAS_ABERTURA):
+            restante = max(0.05, deadline - time.monotonic())
+            try:
+                self._sock = self._abrir_uma_vez(ctx, restante)
+                return self
+            except Recusa as exc:
+                pode_repetir = (
+                    tentativa + 1 < _MAX_TENTATIVAS_ABERTURA
+                    and exc.saida == _SAIDA_DEPENDENCIA
+                    and exc.codigo in _CODIGOS_ABERTURA_TRANSITORIOS
+                )
+                restante_pos = deadline - time.monotonic()
+                if not pode_repetir or restante_pos <= _MARGEM_REPETICAO_S:
+                    raise
+                espera = min(_ESPERA_REPETICAO_S, restante_pos - _MARGEM_REPETICAO_S)
+                if espera > 0:
+                    time.sleep(espera)
+        raise RuntimeError("falha inesperada ao abrir retrato")
 
     def __exit__(self, *_exc: object) -> None:
         sock, self._sock = self._sock, None

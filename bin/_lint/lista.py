@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Collection, Mapping
 from datetime import date
 from pathlib import Path
@@ -53,6 +54,12 @@ _RE_DATA_ISO = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 _RE_ESCOPO = re.compile(r"^\s*-\s*\*\*Escopo:\*\*\s*(.+)$", re.IGNORECASE)
 _RE_MARCA = re.compile(r"^\s*-\s*\*\*Marca\s+no\s+veredito[^:]*:\*\*\s*(.+)$", re.IGNORECASE)
 _EXIT_FIXTURE_INDISPONIVEL = frozenset({3, 5})
+_MAX_TENTATIVAS_RETRATO = 3
+_ESPERAS_RETRATO_S = (0.15, 0.35)
+_SAIDA_DEPENDENCIA = 3
+_CODIGOS_RETRATO_TRANSITORIOS = frozenset(
+    {"banco-indisponivel", "conexoes-esgotadas", "morada-sem-resposta"}
+)
 
 
 class ListaNaoEncontrada(Exception):
@@ -259,47 +266,75 @@ def _ler_corpo_ficha_casa(retrato: Any, f: Any, ficha: Mapping[str, Any]) -> str
     return ""
 
 
+def _eh_falha_transitoria_retrato(exc: Exception) -> bool:
+    if isinstance(exc, OSError):
+        return True
+    return (
+        getattr(exc, "saida", None) == _SAIDA_DEPENDENCIA
+        and getattr(exc, "codigo", "") in _CODIGOS_RETRATO_TRANSITORIOS
+    )
+
+
+def _ler_lista_no_retrato(
+    retrato: Any,
+    chave: str,
+    especies: tuple[str, ...],
+    ficha_da_chave: Any,
+    sql_ficha_inteira: str,
+) -> Optional[Dict[str, Any]]:
+    for especie in especies:
+        chave_ficha = chave if ":" in chave else f"{especie}:{chave}"
+        f = ficha_da_chave(retrato, chave_ficha)
+        if f is None:
+            continue
+        linhas = retrato.consultar(sql_ficha_inteira, f.uuid)
+        if not linhas or not isinstance(linhas[0].get("ficha"), Mapping):
+            raise ErroLeituraLista(f"ficha '{chave_ficha}' ilegível no fichário")
+        ficha = linhas[0]["ficha"]
+        dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
+        estado = str(dados.get("estado") or ficha.get("estado") or "").strip().lower()
+        if estado == "retirada":
+            continue
+        corpo = str(
+            dados.get("corpo")
+            or dados.get("conteudo")
+            or dados.get("texto")
+            or ficha.get("corpo")
+            or ""
+        )
+        if not corpo.strip():
+            corpo = _ler_corpo_ficha_casa(retrato, f, ficha)
+        if not corpo.strip():
+            raise ErroLeituraLista(f"ficha '{chave_ficha}' sem corpo legível no fichário")
+        lista = parse_lista(corpo)
+        if "retirada" in lista["situacao"].split(" — ")[0]:
+            continue
+        lista["id"] = chave
+        lista["rev"] = _extrair_versao_ficha(ficha, lista)
+        return lista
+    return None
+
+
 def _resolver_via_retrato(chave: str, especies: tuple[str, ...]) -> Optional[Dict[str, Any]]:
     from busca.catalogo_db import SQL_FICHA_INTEIRA, ficha_da_chave
     from cliente_io.recusa import Recusa
     from cliente_io.retrato import Retrato
 
-    try:
-        with Retrato() as retrato:
-            for especie in especies:
-                chave_ficha = chave if ":" in chave else f"{especie}:{chave}"
-                f = ficha_da_chave(retrato, chave_ficha)
-                if f is None:
-                    continue
-                linhas = retrato.consultar(SQL_FICHA_INTEIRA, f.uuid)
-                if not linhas or not isinstance(linhas[0].get("ficha"), Mapping):
-                    raise ErroLeituraLista(f"ficha '{chave_ficha}' ilegível no fichário")
-                ficha = linhas[0]["ficha"]
-                dados = ficha.get("dados") if isinstance(ficha.get("dados"), Mapping) else {}
-                estado = str(dados.get("estado") or ficha.get("estado") or "").strip().lower()
-                if estado == "retirada":
-                    continue
-                corpo = str(
-                    dados.get("corpo")
-                    or dados.get("conteudo")
-                    or dados.get("texto")
-                    or ficha.get("corpo")
-                    or ""
+    for tentativa in range(_MAX_TENTATIVAS_RETRATO):
+        try:
+            with Retrato() as retrato:
+                return _ler_lista_no_retrato(
+                    retrato, chave, especies, ficha_da_chave, SQL_FICHA_INTEIRA
                 )
-                if not corpo.strip():
-                    corpo = _ler_corpo_ficha_casa(retrato, f, ficha)
-                if not corpo.strip():
-                    raise ErroLeituraLista(f"ficha '{chave_ficha}' sem corpo legível no fichário")
-                lista = parse_lista(corpo)
-                if "retirada" in lista["situacao"].split(" — ")[0]:
-                    continue
-                lista["id"] = chave
-                lista["rev"] = _extrair_versao_ficha(ficha, lista)
-                return lista
-    except ErroLeituraLista:
-        raise
-    except (Recusa, OSError) as exc:
-        raise ErroLeituraLista(f"transporte do fichário indisponível ao ler '{chave}': {exc}") from exc
+        except ErroLeituraLista:
+            raise
+        except (Recusa, OSError) as exc:
+            if tentativa + 1 < _MAX_TENTATIVAS_RETRATO and _eh_falha_transitoria_retrato(exc):
+                time.sleep(_ESPERAS_RETRATO_S[min(tentativa, len(_ESPERAS_RETRATO_S) - 1)])
+                continue
+            raise ErroLeituraLista(
+                f"transporte do fichário indisponível ao ler '{chave}': {exc}"
+            ) from exc
     return None
 
 
