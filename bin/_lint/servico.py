@@ -494,9 +494,11 @@ def _adaptar_card(
         texto = (raiz / alvo.caminho).read_text(encoding="utf-8", errors="replace")
     nome_alvo = alvo.caminho or alvo.chave
     if texto is None and not alvo.caminho and alvo.chave.startswith("card:"):
-        num = alvo.chave.split(":", 1)[1].lstrip("#").strip()
-        if num.isdigit():
-            nome_alvo = f"#{num}"
+        ref = alvo.chave.split(":", 1)[1].lstrip("#").strip()
+        if ref.isdigit():
+            nome_alvo = f"#{ref}"
+        elif ref:
+            nome_alvo = ref
     if regua.slug == _CHAVE_FORMA_DE_CARD:
         apontamentos, _chave, rev, _avisos = verificar_forma_de_card(
             alvo=nome_alvo,

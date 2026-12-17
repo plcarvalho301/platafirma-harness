@@ -1261,12 +1261,21 @@ def conferir_discovery(nome_alvo: str, conteudo: str, comentarios: list[Comentar
     return apontamentos, avisos
 
 
+_RE_CARREGAR_NUM = re.compile(r"^(?:card:)?#?(\d+(?:\.t\d+)?)$", re.IGNORECASE)
+_RE_CARREGAR_PE = re.compile(r"^(?:card:)?(pe-\d+|\d{4}\.\d+\.pe)$", re.IGNORECASE)
+
+
 def _carregar(alvo: str, raiz: Path | str | None) -> tuple[str, str] | Apontamento:
-    """(conteudo, nome do alvo) de arquivo, stdin ou numero de card; Apontamento se o arquivo
+    """(conteudo, nome do alvo) de arquivo, stdin ou chave de card; Apontamento se o arquivo
     nao se le."""
-    numero = re.fullmatch(r"#?(\d+(?:\.t\d+)?)", alvo.strip())
+    limpo = alvo.strip()
+    numero = _RE_CARREGAR_NUM.fullmatch(limpo)
     if numero:
         return _tarefas("ler", numero.group(1)), f"#{numero.group(1)}"
+    pe = _RE_CARREGAR_PE.fullmatch(limpo)
+    if pe:
+        chave_pe = pe.group(1).lower()
+        return _tarefas("ler", chave_pe), chave_pe
     if alvo == "-":
         return sys.stdin.read(), "-"
     caminho = Path(alvo)
@@ -1565,7 +1574,7 @@ _RE_LINHA_CAPACIDADES = re.compile(r"^\s*capacidades\s*:\s*(.*)$", re.IGNORECASE
 _RE_ALVO_CARD_NUM = re.compile(r"^(?:card:)?#?(\d+)$", re.IGNORECASE)
 _RE_ALVO_CARD_PUB = re.compile(r"^(?:card:)?(\d{4})\.(\d+)(?:\.t(\d+))?$", re.IGNORECASE)
 _RE_ALVO_TASK = re.compile(r"^(?:card:)?(?:(\d+)\.)?t(\d+)$", re.IGNORECASE)
-_RE_ALVO_PE = re.compile(r"^(?:card:)?(?:pe|dt)-(\d+)$", re.IGNORECASE)
+_RE_ALVO_PE = re.compile(r"^(?:card:)?(?:(?:pe|dt)-(\d+)|\d{4}\.(\d+)\.pe)$", re.IGNORECASE)
 
 
 def _capacidades_do_cabecalho(conteudo: str) -> list[str]:
@@ -1615,7 +1624,7 @@ def _eh_card_persistido(nome_alvo: str, conteudo: str) -> bool:
         return int(m.group(2)) > 0 and (m.group(1) is None or int(m.group(1)) > 0)
     m = _RE_ALVO_PE.match(alvo)
     if m:
-        return int(m.group(1)) > 0
+        return int(m.group(1) or m.group(2)) > 0
     cab = ler_cabecalho(conteudo)
     num = cab.get("numero", "")
     return num.isdigit() and int(num) > 0
@@ -1750,8 +1759,11 @@ def verificar_card_regua(
         lista = resolver_lista(CHAVE_DISCOVERY)
         if not lista:
             raise ValueError(RC_INDETERMINAVEL, f"lista de verificacao '{CHAVE_DISCOVERY}' nao servida pelo acervo")
-    if comentarios is None and texto is None and nome_alvo.startswith("#"):
-        comentarios = _carregar_comentarios_card(nome_alvo[1:])
+    if comentarios is None and texto is None:
+        if nome_alvo.startswith("#"):
+            comentarios = _carregar_comentarios_card(nome_alvo[1:])
+        elif _RE_CARREGAR_PE.fullmatch(nome_alvo):
+            comentarios = _carregar_comentarios_card(nome_alvo)
     if fecha_existe is None:
         fecha_existe = fecha_no_ar()
     estado = ler_cabecalho(conteudo).get("estado", "")

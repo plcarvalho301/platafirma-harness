@@ -45,6 +45,7 @@ _RE_DRIVE_WIN = re.compile(r"^[A-Za-z]:[\\/]")
 _RE_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _RE_CARD = re.compile(r"^#?[sfeSFE]?\d+$")
 _RE_CARD_NUM = re.compile(r"^#?\d+$")
+_RE_CARD_PE = re.compile(r"^(?:pe-\d+|\d{4}\.\d+\.pe)$", re.IGNORECASE)
 _RE_CARD_DT = re.compile(
     r"^[dD][tT]-(?:\d{2}\.)?\d+(?:-(?:\d{2}\.)?\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$"
 )
@@ -83,16 +84,25 @@ def _eh_caminho_solto(token: str) -> bool:
     )
 
 
+def _normalizar_slug_card_alvo(cand: str) -> str | None:
+    limpo = cand.strip()
+    if _RE_CARD_NUM.fullmatch(limpo):
+        return limpo.lstrip("#")
+    if _RE_CARD_PE.fullmatch(limpo):
+        return limpo.lower()
+    return None
+
+
 def _normalizar_alvo_card(limpo: str, token: str) -> str:
-    slug = limpo.split(":", 1)[1].lstrip("#")
-    if not slug.isdigit():
+    slug = _normalizar_slug_card_alvo(limpo.split(":", 1)[1])
+    if slug is None:
         raise Recusa(
             2,
             "chave-invalida",
             onde="alvo",
             recebido=sanitizar_recebido(token),
             regra=_REGRA_BORDA,
-            cura="informe um número de card válido em card:<n> (ex.: tarefas verificar card:4748)",
+            cura="informe uma chave de card válida em card:<n> ou card:pe-<n> (ex.: tarefas verificar card:4748)",
             proximo="tarefas verificar card <n>",
         )
     return f"card:{slug}"
@@ -133,20 +143,22 @@ def _normalizar_posicionais_especiais(verbo: str, posicionais: list[str]) -> lis
     par = 2
     if verbo == "tarefas":
         if len(posicionais) == par and posicionais[0].strip() == "card":
-            cand = posicionais[1].strip()
-            if _RE_CARD_NUM.fullmatch(cand):
-                return [f"card:{cand.lstrip('#')}"]
+            slug = _normalizar_slug_card_alvo(posicionais[1])
+            if slug is not None:
+                return [f"card:{slug}"]
             raise Recusa(
                 2,
                 "chave-invalida",
                 onde="alvo",
                 recebido=sanitizar_recebido(posicionais[1]),
                 regra=_REGRA_BORDA,
-                cura="informe um número de card válido após 'card' (ex.: tarefas verificar card 4748)",
+                cura="informe um número ou chave de pequena entrega válida após 'card' (ex.: tarefas verificar card 4748 ou card pe-2142)",
                 proximo="tarefas verificar card <n>",
             )
-        if len(posicionais) == 1 and _RE_CARD_NUM.fullmatch(posicionais[0].strip()):
-            return [f"card:{posicionais[0].strip().lstrip('#')}"]
+        if len(posicionais) == 1:
+            slug = _normalizar_slug_card_alvo(posicionais[0])
+            if slug is not None:
+                return [f"card:{slug}"]
     if verbo == "acervo" and len(posicionais) == par and posicionais[0].strip() == "copia":
         sub = posicionais[1].strip()
         if sub in SUBSTRATOS_COPIA_VALIDOS:
