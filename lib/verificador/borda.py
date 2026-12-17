@@ -49,7 +49,7 @@ _RE_CARD_DT = re.compile(
     r"^[dD][tT]-(?:\d{2}\.)?\d+(?:-(?:\d{2}\.)?\d+)*(?:-[a-zA-Z0-9][a-zA-Z0-9-]*)?$"
 )
 _RE_CARD_DT_CANONICA = re.compile(
-    r"^(?:\d{2}|\d{4})\.\d+\.(?:dt|achado|desvio)$",
+    r"^(?:\d{2}|\d{4})\.\d+\.[a-z][a-z0-9-]*$",
     re.IGNORECASE,
 )
 _RE_ITEM_LOUSA = re.compile(r"^[A-Za-z][A-Za-z0-9._:-]{2,127}$")
@@ -281,7 +281,7 @@ def _normalizar_card(token: str, *, verbo: str) -> str:
         regra=_REGRA_BORDA,
         cura=(
             "informe após --card a chave do item de trabalho: o número do card (ex.: 4507), "
-            "a chave de entrega pequena (ex.: dt-1654, 2026.1751.dt, 2026.1751.achado) "
+            "a chave de entrega pequena (ex.: dt-1654, 2026.1751.dt, 2026.0050.iface) "
             "ou a chave do item da lousa (ex.: turno:o20261209T015719-cf98db)"
         ),
         proximo=f"{verbo} verificar repositorio:<repo> <sha> --card 4507 --regua gabarito:admissao",
