@@ -454,9 +454,7 @@ def _adaptar_prosa(
             "alvo-inexistente",
             f"alvo '{alvo.chave}' não trouxe texto nem documento servido para verificação de prosa",
         )
-    reguas_prosa = sum(1 for r in ctx_rodada.resolvidas if r.classe == "prosa")
     bruto_restante = max(0.0, ctx_rodada.fim - time.monotonic() - _MARGEM_PRAZO_PROSA_S)
-    prazo_leitura = bruto_restante / reguas_prosa if reguas_prosa > 1 else bruto_restante
     registro = {
         k: v
         for k, v in (
@@ -473,7 +471,7 @@ def _adaptar_prosa(
         lista=regua.lista,
         nome_alvo=alvo.caminho or alvo.chave,
         chave_regua=regua.slug,
-        prazo_s=prazo_leitura,
+        prazo_s=bruto_restante,
         registro=registro,
     )
     rev_final = (regua.lista.get("rev") if regua.lista else None) or rev or 1

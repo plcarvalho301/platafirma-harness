@@ -1,7 +1,8 @@
-"""prosa — detectores mecânicos e julgamento server-side de leitura para gabaritos de prosa.
+"""prosa — detectores mecânicos e coleta de critérios de leitura para gabaritos de prosa.
 
-Aplica detectores objetivos de `gabarito:marcas-pt-br` e `gabarito:verbete-conceito`, e aciona
-`prosa_leitura` para julgar no servidor todos os itens de leitura de qualquer gabarito de prosa.
+Aplica detectores objetivos de `gabarito:marcas-pt-br` e `gabarito:verbete-conceito` e devolve
+os itens de leitura da régua em `nao_julgados` sem acionar modelo local por padrão.
+Aceita avaliador de leitura explícito via parâmetro `julgar_leitura` para chamadas internas.
 Emite apenas apontamentos em severidade `aviso` (nunca bloqueante).
 """
 from __future__ import annotations
@@ -15,7 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from .lista import resolver_lista
-from .prosa_leitura import julgar_leitura_prosa
+from .prosa_leitura import (
+    _filtrar_itens_registro,
+    _normalizar_registro,
+    extrair_itens_leitura,
+)
 from .resultado import Apontamento
 
 CHAVE_LISTA = "marcas-pt-br"
@@ -491,7 +496,7 @@ def julgar_texto_verbete(texto: str, arquivo: str = "stdin") -> list[Apontamento
 class _PlanoProsa:
     slug: str
     regua: Mapping[str, Any] | None
-    fn_leitura: Callable[..., tuple[list[Apontamento], tuple[str, ...]]]
+    fn_leitura: Callable[..., tuple[list[Apontamento], tuple[str, ...]]] | None
 
 
 def _detectores_mecanicos_prosa(slug: str, conteudo: str, arquivo: str) -> list[Apontamento]:
@@ -500,6 +505,19 @@ def _detectores_mecanicos_prosa(slug: str, conteudo: str, arquivo: str) -> list[
     if slug == CHAVE_VERBETE_CONCEITO:
         return julgar_texto_verbete(conteudo, arquivo=arquivo)
     return []
+
+
+def _itens_leitura_nao_julgados(
+    regua: Mapping[str, Any],
+    registro: Mapping[str, str] | None,
+) -> tuple[str, ...]:
+    reg_norm = _normalizar_registro(registro)
+    itens = _filtrar_itens_registro(extrair_itens_leitura(regua), regua, reg_norm)
+    saida: list[str] = []
+    for item in itens:
+        if item.id not in saida:
+            saida.append(item.id)
+    return tuple(saida)
 
 
 def _julgar_conteudo_prosa(
@@ -513,12 +531,14 @@ def _julgar_conteudo_prosa(
     apontamentos = _detectores_mecanicos_prosa(plano.slug, conteudo, arquivo)
     if plano.regua is None:
         nao_julgados = CRITERIOS_SUBJETIVOS_PROSA if plano.slug == CHAVE_LISTA else ()
-        return apontamentos, nao_julgados
-    kwargs_leitura: dict[str, Any] = {"arquivo": arquivo, "prazo_s": prazo_s}
-    if registro:
-        kwargs_leitura["registro"] = registro
-    aps_leitura, nao_julgados = plano.fn_leitura(conteudo, plano.regua, **kwargs_leitura)
-    apontamentos.extend(aps_leitura)
+    elif plano.fn_leitura is None:
+        nao_julgados = _itens_leitura_nao_julgados(plano.regua, registro)
+    else:
+        kwargs_leitura: dict[str, Any] = {"arquivo": arquivo, "prazo_s": prazo_s}
+        if registro:
+            kwargs_leitura["registro"] = registro
+        aps_leitura, nao_julgados = plano.fn_leitura(conteudo, plano.regua, **kwargs_leitura)
+        apontamentos.extend(aps_leitura)
     garantidos = [
         Apontamento(a.arquivo, a.linha, a.o_que_fere, a.cura, severidade="aviso", id=a.id)
         if a.severidade != "aviso"
@@ -540,7 +560,7 @@ def verificar_prosa_regua(  # noqa: PLR0913 -- argumentos opcionais preservam co
     registro: Mapping[str, str] | None = None,
     julgar_leitura: Callable[..., tuple[list[Apontamento], tuple[str, ...]]] | None = None,
 ) -> tuple[list[Apontamento], str, int, tuple[str, ...]]:
-    """Executa detectores objetivos e leitura server-side de qualquer gabarito de prosa."""
+    """Executa detectores objetivos e lista critérios de leitura de qualquer gabarito de prosa."""
     bruta = (chave_regua or (str(lista.get("id") or "") if isinstance(lista, Mapping) else "") or CHAVE_LISTA).strip()
     slug = bruta.removeprefix("gabarito:").strip() or CHAVE_LISTA
     regua = lista if lista is not None else resolver_lista(slug, especies=ESPECIES_REGUA)
@@ -548,7 +568,7 @@ def verificar_prosa_regua(  # noqa: PLR0913 -- argumentos opcionais preservam co
     plano = _PlanoProsa(
         slug=slug,
         regua=regua,
-        fn_leitura=julgar_leitura if julgar_leitura is not None else julgar_leitura_prosa,
+        fn_leitura=julgar_leitura,
     )
     if texto is not None:
         aps, nao_julgados = _julgar_conteudo_prosa(
