@@ -109,11 +109,11 @@ operacoes:
       - flag: "--desc-stdin"
         resumo: lê o corpo do card de stdin
       - flag: "--secao <chave>=<txt>"
-        resumo: grava seção inicial pelo identificador dela no fluxo (repetível)
+        resumo: seção inicial pelo slug no fluxo (repetível)
       - flag: "--nivel <nivel>"
-        resumo: "nível do card: épico, feature, story, task, ideia ou pequena-entrega (default: story)"
+        resumo: "épico, feature, story, task, ideia ou pequena-entrega (padrão: story)"
       - flag: "--fluxo <slug>"
-        resumo: "fluxo de valor em que o card nasce (obrigatório em épico, feature, story e incidente; task e ideia em captada não o levam)"
+        resumo: "obrigatório em épico, feature, story e incidente; task e ideia em captada não levam"
       - flag: "--cadeira <slug>"
         resumo: cadeira dona do card
       - flag: "--pai <id>"
@@ -121,21 +121,21 @@ operacoes:
       - flag: "--incidente"
         resumo: cria o card na classe incidente (nasce em detectado)
       - flag: "--originacao <tipo>"
-        resumo: "originação do card: negocio, tecnico ou incidente"
+        resumo: "negocio, tecnico ou incidente"
       - flag: "--executor <slug>"
         resumo: cadeira executora do card
       - flag: "--complexidade <nivel>"
-        resumo: "complexidade do card: simples, medio ou complexo"
+        resumo: "simples, medio ou complexo"
       - flag: "--capacidade <slug>"
-        resumo: "capacidade de negócio tocada pelo card (obrigatório fora de task; repetível; aceita slug ou capacidade:<slug>)"
+        resumo: "capacidade tocada (obrigatória fora de task; repetível; slug ou capacidade:<slug>)"
       - flag: "--missao <chave>"
-        resumo: "missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
+        resumo: "missão (missao:<slug>), conferida no fichário contra o nível"
       - flag: "--produto <slug>"
-        resumo: "produto a que a ideia pertence (só para ideias; aceita slug ou produto:<slug>)"
+        resumo: "produto da ideia (slug ou produto:<slug>)"
       - flag: "--estado <estado>"
-        resumo: estado inicial do card (sobrescreve default do nível)
+        resumo: estado inicial (sobrescreve o padrão)
       - flag: "--registro <porquê>"
-        resumo: registro de negócio gravado na criação (obrigatório em story sem pai)
+        resumo: registro de negócio (obrigatório em story sem pai)
     exemplo: "tarefas criar \"Revisar ajuda\" --nivel story --fluxo construir-entrega --capacidade tarefas --registro \"alinhar ajuda ao parser\""
 
   - nome: editar
@@ -146,7 +146,7 @@ operacoes:
       - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
       - flag: "--secao <chave>"
-        resumo: grava ou edita apenas uma seção do card sem alterar as demais
+        resumo: edita só uma seção sem alterar as demais
       - flag: "--titulo <txt>"
         resumo: novo título do card
       - flag: "--desc <txt>"
@@ -158,33 +158,33 @@ operacoes:
       - flag: "--sem-cadeira"
         resumo: remove a cadeira dona do card
       - flag: "--nivel <nivel>"
-        resumo: "nível do card: épico, feature, story, task, ideia ou pequena-entrega"
+        resumo: "épico, feature, story, task, ideia ou pequena-entrega"
       - flag: "--originacao <tipo>"
-        resumo: "originação do card: negocio, tecnico ou incidente"
+        resumo: "negocio, tecnico ou incidente"
       - flag: "--executor <slug>"
         resumo: cadeira executora do card
       - flag: "--complexidade <nivel>"
-        resumo: "complexidade do card: simples, medio ou complexo"
+        resumo: "simples, medio ou complexo"
       - flag: "--capacidade <slug>"
-        resumo: "substitui as capacidades de negócio tocadas pelo card (repetível; aceita slug ou capacidade:<slug>)"
+        resumo: "substitui capacidades (repetível; slug ou capacidade:<slug>)"
       - flag: "--missao <chave>"
-        resumo: "grava ou troca a missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
+        resumo: "grava ou troca missão (missao:<slug>), conferida contra o nível"
       - flag: "--sem-missao"
         resumo: apaga a missão do card
       - flag: "--produto <slug>"
-        resumo: "grava ou troca o produto da ideia (aceita slug ou produto:<slug>)"
+        resumo: "grava ou troca produto da ideia (slug ou produto:<slug>)"
       - flag: "--sem-produto"
         resumo: apaga o produto da ideia
       - flag: "--pai <id>"
         resumo: informa a story pai para resolver task curta (t<n>)
       - flag: "--trecho"
-        resumo: substitui apenas um trecho do corpo (exige --antes e --depois)
+        resumo: troca um trecho do corpo (exige --antes e --depois)
       - flag: "--antes <txt>"
         resumo: trecho atual a substituir (com --trecho)
       - flag: "--depois <txt>"
         resumo: novo texto para o trecho; vazio apaga (com --trecho)
       - flag: "--bruto"
-        resumo: envia --antes e --depois em HTML bruto sem conversão (com --trecho)
+        resumo: envia --antes e --depois em HTML bruto (com --trecho)
     exemplo: "tarefas editar 4485 --titulo \"Novo título\""
 
   - nome: modelo
