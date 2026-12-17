@@ -575,9 +575,10 @@ def _abrir_e_colher_card(
     classe_alvo: str,
     amb: AmbienteVerificacao,
     pilha: ExitStack,
+    pilha_retrato: ExitStack | None = None,
 ) -> tuple[LeitorFichario, tuple[AlvoVerificado, ...], tuple[str, ...]]:
     fichario, _retrato_aberto, _erro_banco, _, _ = _abrir_fichario(
-        pedido, classe_alvo, amb, pilha
+        pedido, classe_alvo, amb, pilha if pilha_retrato is None else pilha_retrato
     )
     if fichario is None:
         raise Recusa(
@@ -617,32 +618,35 @@ def verificar_pedido(
 
     with ExitStack() as pilha:
         if classe_alvo == "card":
-            fichario, alvos, classes_concretas = _abrir_e_colher_card(
-                pedido, classe_alvo, amb, pilha
-            )
-            regua_casada = casar_regua(
-                pedido, classe_alvo, fichario, classes_alvos=classes_concretas
-            )
+            with ExitStack() as pilha_retrato:
+                fichario, alvos, classes_concretas = _abrir_e_colher_card(
+                    pedido, classe_alvo, amb, pilha, pilha_retrato
+                )
+                regua_casada = casar_regua(
+                    pedido, classe_alvo, fichario, classes_alvos=classes_concretas
+                )
             return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
 
-        regua_casada, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar(
-            pedido, classe_alvo, amb, pilha
-        )
-        if regua_casada.contra_o_que == "producao":
-            if regua_casada.servico == SERVICO_ACERVO:
-                return _executar_producao_acervo(pedido, classe_alvo, regua_casada, amb)
-            return executar_producao(
-                pedido,
-                classe_alvo,
-                regua_casada,
-                retrato=retrato_aberto,
-                erro_banco=erro_banco,
-                ambiente=amb,
+        with ExitStack() as pilha_retrato:
+            regua_casada, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar(
+                pedido, classe_alvo, amb, pilha_retrato
             )
+            if regua_casada.contra_o_que == "producao":
+                if regua_casada.servico == SERVICO_ACERVO:
+                    pilha_retrato.close()
+                    return _executar_producao_acervo(pedido, classe_alvo, regua_casada, amb)
+                return executar_producao(
+                    pedido,
+                    classe_alvo,
+                    regua_casada,
+                    retrato=retrato_aberto,
+                    erro_banco=erro_banco,
+                    ambiente=amb,
+                )
 
-        alvos = _colher_alvos_construcao(
-            pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=regua_casada.chaves
-        )
+            alvos = _colher_alvos_construcao(
+                pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=regua_casada.chaves
+            )
         return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
 
 
@@ -656,9 +660,12 @@ def _despachar_regua_unica(  # noqa: PLR0913 -- preserva fluxo de régua única 
     amb: AmbienteVerificacao,
     pilha: ExitStack,
     todas_chaves: Sequence[str],
+    pilha_retrato: ExitStack | None = None,
 ) -> VereditoEmitido:
     if unica.contra_o_que == "producao":
         if unica.servico == SERVICO_ACERVO:
+            if pilha_retrato is not None:
+                pilha_retrato.close()
             return _executar_producao_acervo(pedido, classe_alvo, unica, amb)
         return executar_producao(
             pedido,
@@ -671,6 +678,8 @@ def _despachar_regua_unica(  # noqa: PLR0913 -- preserva fluxo de régua única 
     alvos = _colher_alvos_construcao(
         pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
     )
+    if pilha_retrato is not None:
+        pilha_retrato.close()
     return _despachar_construcao(pedido, classe_alvo, unica, alvos, amb)
 
 
@@ -699,12 +708,13 @@ def verificar_pedido_reguas(
 
     with ExitStack() as pilha:
         if classe_alvo == "card":
-            fichario, alvos, classes_concretas = _abrir_e_colher_card(
-                pedido, classe_alvo, amb, pilha
-            )
-            reguas_casadas = casar_reguas(
-                pedido, classe_alvo, fichario, classes_alvos=classes_concretas
-            )
+            with ExitStack() as pilha_retrato:
+                fichario, alvos, classes_concretas = _abrir_e_colher_card(
+                    pedido, classe_alvo, amb, pilha, pilha_retrato
+                )
+                reguas_casadas = casar_reguas(
+                    pedido, classe_alvo, fichario, classes_alvos=classes_concretas
+                )
             if len(reguas_casadas) == 1:
                 return (
                     _despachar_construcao(pedido, classe_alvo, reguas_casadas[0], alvos, amb),
@@ -718,49 +728,51 @@ def verificar_pedido_reguas(
                 deadline=deadline,
             )
 
-        reguas_casadas, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar_reguas(
-            pedido, classe_alvo, amb, pilha
-        )
-        todas_chaves = tuple(ch for rc in reguas_casadas for ch in rc.chaves)
-        if len(reguas_casadas) == 1:
-            return (
-                _despachar_regua_unica(
-                    pedido,
-                    classe_alvo,
-                    reguas_casadas[0],
-                    fichario,
-                    retrato_aberto,
-                    erro_banco,
-                    amb,
-                    pilha,
-                    todas_chaves,
-                ),
+        with ExitStack() as pilha_retrato:
+            reguas_casadas, fichario, retrato_aberto, erro_banco = _abrir_fichario_e_casar_reguas(
+                pedido, classe_alvo, amb, pilha_retrato
             )
-
-        _conferir_reguas_antes_de_colher(reguas_casadas, amb)
-        if reguas_casadas[0].contra_o_que == "producao":
-            return _despachar_reguas_em_laco(
-                pedido,
-                reguas_casadas,
-                lambda sp, rc, sa: (
-                    _executar_producao_acervo(sp, classe_alvo, rc, sa)
-                    if rc.servico == SERVICO_ACERVO
-                    else executar_producao(
-                        sp,
+            todas_chaves = tuple(ch for rc in reguas_casadas for ch in rc.chaves)
+            if len(reguas_casadas) == 1:
+                return (
+                    _despachar_regua_unica(
+                        pedido,
                         classe_alvo,
-                        rc,
-                        retrato=retrato_aberto,
-                        erro_banco=erro_banco,
-                        ambiente=sa,
-                    )
-                ),
-                amb=amb,
-                deadline=deadline,
-            )
+                        reguas_casadas[0],
+                        fichario,
+                        retrato_aberto,
+                        erro_banco,
+                        amb,
+                        pilha,
+                        todas_chaves,
+                        pilha_retrato,
+                    ),
+                )
 
-        alvos = _colher_alvos_construcao(
-            pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
-        )
+            _conferir_reguas_antes_de_colher(reguas_casadas, amb)
+            if reguas_casadas[0].contra_o_que == "producao":
+                return _despachar_reguas_em_laco(
+                    pedido,
+                    reguas_casadas,
+                    lambda sp, rc, sa: (
+                        _executar_producao_acervo(sp, classe_alvo, rc, sa)
+                        if rc.servico == SERVICO_ACERVO
+                        else executar_producao(
+                            sp,
+                            classe_alvo,
+                            rc,
+                            retrato=retrato_aberto,
+                            erro_banco=erro_banco,
+                            ambiente=sa,
+                        )
+                    ),
+                    amb=amb,
+                    deadline=deadline,
+                )
+
+            alvos = _colher_alvos_construcao(
+                pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
+            )
         return _despachar_reguas_em_laco(
             pedido,
             reguas_casadas,
