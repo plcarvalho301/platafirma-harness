@@ -4106,6 +4106,22 @@ mover() {
              + ": \(.titulo)"
              + (if ((.propagacao.movidas // []) | length) > 0
                 then "\n  filhas movidas junto: " + ((mapa_chaves + $m) as $mm | [.propagacao.movidas[] | rotx($mm)] | join(", "))
+                else "" end)
+             + (if ((.avanco_das_tasks.criadas // []) | length) > 0
+                then "\n  tasks criadas pelas fitas: " + ([.avanco_das_tasks.criadas[] | "\(rot) (\(.titulo))"] | join(", "))
+                else "" end)
+             + (if .avanco_das_tasks.nao_criadas != null
+                then "\n  tasks das fitas não criadas"
+                   + (if ((.avanco_das_tasks.nao_criadas.titulos // []) | length) > 0
+                      then " (" + ((.avanco_das_tasks.nao_criadas.titulos) | join(", ")) + ")"
+                      else "" end)
+                   + ": " + (.avanco_das_tasks.nao_criadas.porque // "motivo não informado")
+                else "" end)
+             + (if .avanco_das_tasks.iniciada != null
+                then "\n  task iniciada: " + (.avanco_das_tasks.iniciada | "\(rot) (\(.titulo))")
+                else "" end)
+             + (if .avanco_das_tasks.parada != null
+                then "\n  task parada: " + (.avanco_das_tasks.parada | "\(rot) (\(.titulo)): \(.porque // "motivo não informado")")
                 else "" end)'
   # Se o item estiver travado por bloqueador aberto e entrou em em-execucao:
   if [ "$destino" = "em-execucao" ]; then
