@@ -3083,7 +3083,9 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     exit 0
   fi
 
-  if [ -z "${PROJECAO_PENDENTE_DIGEST:-}" ]; then
+  local arvore_esperada=""
+  arvore_esperada="$(_arvore_harness_para_projecoes "$repo" "$sha" 2>/dev/null || true)"
+  if [ -z "${PROJECAO_PENDENTE_DIGEST:-}" ] || { [ -n "$arvore_esperada" ] && [ "${PROJECAO_PENDENTE_ARVORE:-}" != "$arvore_esperada" ]; }; then
     compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
   fi
   ativar_projecao_release || { rc=$?; exit "$rc"; }
@@ -4112,6 +4114,23 @@ _python_compilador_projecoes() {
   printf 'python3\n'
 }
 
+_arvore_harness_para_projecoes() {  # $1=repo $2=sha
+  local repo="${1:-}" sha="${2:-}"
+  if [ "$repo" = "$FAMILIA_BIN" ] && [ -n "$sha" ] && [ -d "$PROD_RAIZ/$repo/$sha/lib/projecoes" ]; then
+    printf '%s\n' "$PROD_RAIZ/$repo/$sha"
+    return 0
+  fi
+  if [ -d "$PROD_RAIZ/$FAMILIA_BIN/current/lib/projecoes" ]; then
+    (cd "$PROD_RAIZ/$FAMILIA_BIN/current" && pwd -P)
+    return 0
+  fi
+  if [ -d "$AQUI/../lib/projecoes" ]; then
+    (cd "$AQUI/.." && pwd -P)
+    return 0
+  fi
+  return 1
+}
+
 compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   local repo="$1" sha="$2" modo_ensaio="${3:-0}"
   PROJECAO_PENDENTE_DIGEST=""
@@ -4124,13 +4143,7 @@ compilar_projecoes_release() {  # $1=repo $2=sha $3=ensaio(0|1)
   fi
   local py arvore_harness
   py="$(_python_compilador_projecoes)"
-  if [ "$repo" = "$FAMILIA_BIN" ] && [ -d "$PROD_RAIZ/$repo/$sha/lib/projecoes" ]; then
-    arvore_harness="$PROD_RAIZ/$repo/$sha"
-  elif [ -d "$AQUI/../lib/projecoes" ]; then
-    arvore_harness="$(cd "$AQUI/.." && pwd)"
-  else
-    return 0
-  fi
+  arvore_harness="$(_arvore_harness_para_projecoes "$repo" "$sha")" || return 0
   local args=(compilar --raiz "$PROJECOES_DIR" --arvore "$arvore_harness" --revisao "$sha" --json)
   [ "$modo_ensaio" -eq 0 ] || args+=(--ensaio)
   local saida rc_pr=0
@@ -4176,7 +4189,8 @@ ativar_projecao_release() {
   [ -n "${PROJECAO_PENDENTE_DIGEST:-}" ] || return 0
   local py arvore_harness
   py="$(_python_compilador_projecoes)"
-  arvore_harness="${PROJECAO_PENDENTE_ARVORE:-$(cd "$AQUI/.." && pwd)}"
+  arvore_harness="${PROJECAO_PENDENTE_ARVORE:-$(_arvore_harness_para_projecoes "" "" || true)}"
+  [ -n "$arvore_harness" ] || arvore_harness="$(cd "$AQUI/.." && pwd -P)"
   PYTHONPATH="$arvore_harness/lib${PYTHONPATH:+:$PYTHONPATH}" \
     "$py" -m projecoes.compilador ativar "$PROJECAO_PENDENTE_DIGEST" --raiz "$PROJECOES_DIR" || return $?
   PROJECAO_PENDENTE_DIGEST=""
