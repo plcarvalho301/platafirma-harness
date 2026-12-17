@@ -234,7 +234,7 @@ operacoes:
         se_nao_mandar: Assume story.
       - opcao: "--fluxo <slug>"
         resumo: Fluxo de valor em que o card nasce.
-        se_nao_mandar: Aplica o fluxo padrão declarado para o nível.
+        se_nao_mandar: Épico, feature, story e incidente exigem --fluxo (recusa sem ele); task e ideia em captada não o levam.
       - opcao: "--secao <chave>=<txt>"
         resumo: Grava seção inicial pelo identificador declarado no fluxo (repetível).
       - opcao: "--capacidade <slug>"
@@ -246,7 +246,7 @@ operacoes:
         resumo: Cria o item na classe incidente em estado detectado.
       - opcao: "--registro <porquê>"
         resumo: Grava registro de negócio obrigatório para story sem pai.
-    exemplo: "tarefas criar \"Ajustar borda\" --nivel story --capacidade tarefas --registro \"padronizar recusas\""
+    exemplo: "tarefas criar \"Ajustar borda\" --nivel story --fluxo construir-entrega --capacidade tarefas --registro \"padronizar recusas\""
     obrigacao:
       manda:
         - nome: titulo
@@ -343,7 +343,7 @@ operacoes:
     opcoes:
       - opcao: "--fluxo <slug>"
         resumo: Seleciona o fluxo de valor cujas seções o molde exibe.
-        se_nao_mandar: Usa o fluxo padrão declarado para o nível.
+        se_nao_mandar: Épico, feature, story e incidente exigem --fluxo; task não o leva e ideia em captada dispensa molde.
     exemplo: "tarefas modelo story --fluxo exemplo"
     obrigacao:
       manda:

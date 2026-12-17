@@ -173,6 +173,8 @@ uso:
                                           Story sem pai exige --registro, gravado como
                                           registro de negócio na mesma transação (R16,
                                           no destino).
+                                          `--fluxo <slug>` é obrigatório em épico, feature, story e
+                                          incidente; task e ideia em captada não o levam.
                                           Nascer fora de `captada`, ou sair dela, exige o
                                           corpo no padrão do nível
   tarefas editar <id> [--titulo "<t>"] [--secao <chave>] [--desc "<txt>"|--desc-stdin] [--versao <n>]
@@ -195,6 +197,8 @@ uso:
                                           manda `--antes` e `--depois` como estão, em HTML
   tarefas modelo <épico|feature|story|task> [--fluxo <slug>] | --fluxo <slug>
                                           esqueleto do corpo com as seções declaradas no fluxo
+                                          (`--fluxo` obrigatório em épico, feature, story e incidente;
+                                          task e ideia em captada não o levam)
   tarefas modelo story derivada           a story que sai da formalização: aponta R<n>, D<n> ou Peça
   tarefas modelo comentario <tipo>        o comentário tipado: pergunta, buraco,
                                           requisito ou decisão

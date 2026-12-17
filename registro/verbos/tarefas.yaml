@@ -113,7 +113,7 @@ operacoes:
       - flag: "--nivel <nivel>"
         resumo: "nível do card: épico, feature, story, task, ideia ou pequena-entrega (default: story)"
       - flag: "--fluxo <slug>"
-        resumo: fluxo de valor em que o card nasce (omitido usa o fluxo padrão do nível)
+        resumo: "fluxo de valor em que o card nasce (obrigatório em épico, feature, story e incidente; task e ideia em captada não o levam)"
       - flag: "--cadeira <slug>"
         resumo: cadeira dona do card
       - flag: "--pai <id>"
@@ -134,7 +134,7 @@ operacoes:
         resumo: estado inicial do card (sobrescreve default do nível)
       - flag: "--registro <porquê>"
         resumo: registro de negócio gravado na criação (obrigatório em story sem pai)
-    exemplo: "tarefas criar \"Revisar ajuda\" --nivel story --capacidade tarefas --registro \"alinhar ajuda ao parser\""
+    exemplo: "tarefas criar \"Revisar ajuda\" --nivel story --fluxo construir-entrega --capacidade tarefas --registro \"alinhar ajuda ao parser\""
 
   - nome: editar
     ato_catalogo: escrever
@@ -192,7 +192,7 @@ operacoes:
       - "tarefas modelo comentario [<pergunta|buraco|requisito|decisão>]"
     flags:
       - flag: "--fluxo <slug>"
-        resumo: fluxo de valor cujas seções o molde exibe
+        resumo: "fluxo de valor cujas seções o molde exibe (obrigatório em épico, feature, story e incidente; task e ideia em captada não o levam)"
     exemplo: "tarefas modelo story --fluxo exemplo"
 
   - nome: comentar
