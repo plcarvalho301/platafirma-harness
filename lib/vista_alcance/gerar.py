@@ -9,10 +9,10 @@ Regras de derivação:
 1. Classes reservadas a outros verbos cuja morada não é `git` (hoje `tarefas` no rastreador
    e `seg`, que grava a ficha de segredo no banco da Olaria) e `segredo` nunca entram no
    alcance de escrita de `casa`; o valor do segredo mora no cofre, fora do escritor.
-2. Cada capacidade já declarada em `casa.capacidades` recebe as classes da Olaria ligadas
-   a ela.
-3. Toda outra classe da Olaria que seja instanciável (`instanciavel != false`), não seja
-   calculada de eventos (`calculada_de_eventos != true`) e não esteja reservada em
+2. `casa.capacidades` nasce diretamente das capacidades vivas declaradas pelas shapes não
+   reservadas na Olaria, sem acoplamento a lista fixa na base `registro/vista-alcance.yaml`.
+3. Toda classe da Olaria sem capacidade que seja instanciável (`instanciavel != false`),
+   não seja calculada de eventos (`calculada_de_eventos != true`) e não esteja reservada em
    `outros_verbos` entra em `casa.classes_legadas_escrita`, eliminando bloqueios classe a
    classe enquanto a capacidade dona não liga seu próprio escritor.
 4. A seção `permitido` sai das fichas de `verbo` e de `substrato` (incidente #4557): cada
@@ -27,7 +27,7 @@ Códigos de saída:
 - 0: vista compilada e gravada (ou validada em `--ensaio`)
 - 2: erro de argumentos de linha de comando
 - 3: Olaria indisponível, segredo ausente ou resposta sem catálogo
-- 4: `registro/vista-alcance.yaml` base inválido ou capacidade declarada sem classes
+- 4: `registro/vista-alcance.yaml` base inválido ou catálogo sem capacidades vivas
 """
 from __future__ import annotations
 
@@ -275,7 +275,7 @@ def _classes_reservadas(outros_verbos: Mapping[str, Any]) -> frozenset[str]:
 
 def _validar_base_vista(
     base: Mapping[str, Any],
-) -> tuple[int, Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]]:
+) -> tuple[int, Mapping[str, Any], Mapping[str, Any]]:
     versao = base.get("versao")
     if isinstance(versao, bool) or not isinstance(versao, int) or versao <= 0:
         raise ErroCompilacaoVista(f"versao inválida na base: {versao!r}")
@@ -283,18 +283,14 @@ def _validar_base_vista(
     outros_base = base.get("outros_verbos")
     if not isinstance(casa_base, Mapping) or not isinstance(outros_base, Mapping):
         raise ErroCompilacaoVista("base de vista-alcance deve declarar as seções `casa` e `outros_verbos`")
-    caps_base = casa_base.get("capacidades")
-    if not isinstance(caps_base, Mapping) or not caps_base:
-        raise ErroCompilacaoVista("base de vista-alcance deve declarar `casa.capacidades` não vazio")
-    return versao, casa_base, caps_base, outros_base
+    return versao, casa_base, outros_base
 
 
 def _classificar_shapes(
     shapes: Sequence[Mapping[str, Any]],
-    caps_declaradas: Sequence[str],
     reservadas: frozenset[str],
 ) -> tuple[dict[str, list[str]], list[str]]:
-    por_capacidade: dict[str, set[str]] = {cap: set() for cap in caps_declaradas}
+    por_capacidade: dict[str, set[str]] = {}
     elegiveis_legadas: set[str] = set()
 
     for shape in shapes:
@@ -302,19 +298,20 @@ def _classificar_shapes(
         if not slug or slug in reservadas:
             continue
         cap = str(shape.get("capacidade") or "").strip().removeprefix("capacidade:").strip()
-        if cap in por_capacidade:
-            por_capacidade[cap].add(slug)
+        if cap:
+            por_capacidade.setdefault(cap, set()).add(slug)
         elif shape.get("instanciavel") is not False and shape.get("calculada_de_eventos") is not True:
             elegiveis_legadas.add(slug)
 
+    if not por_capacidade:
+        raise ErroCompilacaoVista(
+            "catálogo de shapes da Olaria não declarou nenhuma capacidade viva para `casa.capacidades`"
+        )
+
     capacidades_out: dict[str, list[str]] = {}
     em_capacidades: set[str] = set()
-    for cap in caps_declaradas:
+    for cap in sorted(por_capacidade):
         itens = sorted(por_capacidade[cap])
-        if not itens:
-            raise ErroCompilacaoVista(
-                f"capacidade declarada `casa.capacidades.{cap}` ficou sem nenhuma classe na Olaria"
-            )
         capacidades_out[cap] = itens
         em_capacidades.update(itens)
 
@@ -510,10 +507,9 @@ def derivar_vista_alcance(
     permitido: DadosPermitido | None = None,
 ) -> dict[str, Any]:
     """Deriva o documento completo de `vista-alcance.yaml` preservando contratos estáticos."""
-    versao, casa_base, caps_base, outros_base = _validar_base_vista(base)
+    versao, casa_base, outros_base = _validar_base_vista(base)
     reservadas = _classes_reservadas(outros_base)
-    caps_nomes = [str(c) for c in caps_base]
-    capacidades_out, legadas_out = _classificar_shapes(catalogo.shapes, caps_nomes, reservadas)
+    capacidades_out, legadas_out = _classificar_shapes(catalogo.shapes, reservadas)
     documentos_out = derivar_moldes_documento(catalogo.shapes, reservadas)
     moradas_out = derivar_moradas_casa(casa_base, catalogo.shapes, reservadas)
 
