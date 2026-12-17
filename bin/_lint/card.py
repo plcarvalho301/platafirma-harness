@@ -1680,6 +1680,7 @@ def verificar_forma_de_card(
     comentarios: str | None = None,
     lista: dict | None = None,
     fluxo: str | None = None,
+    estado_destino: str | None = None,
 ) -> tuple[list[Apontamento], str, int | None, list[str]]:
     """Aplica os itens FC1–FC3 e FC8–FC10 do gabarito `forma-de-card` sobre o card (sem comentários, #5046)."""
     _ = comentarios
@@ -1705,12 +1706,17 @@ def verificar_forma_de_card(
     }
     nivel = detectar_nivel(conteudo)
     estado = ler_cabecalho(conteudo).get("estado", "")
+    estado_inv = (
+        estado_destino.strip()
+        if isinstance(estado_destino, str) and estado_destino.strip()
+        else (os.environ.get("PF_LINT_ESTADO_DESTINO") or "").strip() or estado
+    )
     apontamentos: list[Apontamento] = []
     apontamentos += _fc1_secoes(nome_alvo, conteudo, nivel, estado, itens_por_id, fluxo=fluxo)
     apontamentos += _fc2_metadados(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc3_inventario(nome_alvo, conteudo, nivel, itens_por_id)
     apontamentos += _fc8_fc9_inventario(
-        nome_alvo, nivel, estado, itens_por_id, fluxo=fluxo, conteudo=conteudo,
+        nome_alvo, nivel, estado_inv, itens_por_id, fluxo=fluxo, conteudo=conteudo,
     )
     apontamentos += _fc10_capacidades(nome_alvo, conteudo, nivel, itens_por_id)
     return apontamentos, CHAVE_FORMA_DE_CARD, (lista.get("rev") or 1), []

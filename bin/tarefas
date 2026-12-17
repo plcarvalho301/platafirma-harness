@@ -482,6 +482,7 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
     cd "$aqui/.."
     PF_HARNESS_DIR="${PF_HARNESS_DIR:-$aqui/..}" \
     PF_LINT_TAREFAS="${PF_LINT_TAREFAS:-$aqui/tarefas}" \
+    PF_LINT_ESTADO_DESTINO="$destino" \
     PYTHONPATH="$aqui/../lib:$aqui${PYTHONPATH:+:$PYTHONPATH}" \
       "$py" -m verificador tarefas verificar "card:${ref_cmd}" --regua gabarito:forma-de-card --json 2>"$err_arq"
   ) || ver_rc=$?
