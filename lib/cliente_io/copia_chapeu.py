@@ -31,6 +31,8 @@ from .nomes_casa import (
 
 _PRAZO_LEITOR_MS = 3_000
 _PRAZO_TESAURO_TOTAL_S = 5.0
+_LIMITE_DETALHE_ERRO = 160
+_CAMPOS_MENSAGEM_ERRO = ("diagnostico", "cura", "mensagem", "motivo", "erro", "regra", "detalhe")
 _RE_SECAO_H2 = re.compile(r"^##\s+(.+?)\s*$")
 
 
@@ -120,6 +122,50 @@ def _ler_recorte_chapeu(slug: str, casa_raiz: Path | None) -> tuple[str, ...]:
     return _extrair_recorte_dominio(texto)
 
 
+def _primeiro_texto_campos(obj: Mapping[str, Any]) -> str:
+    for campo in _CAMPOS_MENSAGEM_ERRO:
+        val = obj.get(campo)
+        if isinstance(val, str) and val.strip():
+            return _primeira_linha(val)
+    return ""
+
+
+def _resumir_objeto_erro_json(dado: Mapping[str, Any]) -> str | None:
+    alvo: Mapping[str, Any] = dado
+    erros = dado.get("erros")
+    if isinstance(erros, list):
+        primeiro = next((item for item in erros if isinstance(item, Mapping)), None)
+        if primeiro is not None:
+            alvo = primeiro
+    elif isinstance(dado.get("erro"), Mapping):
+        alvo = dado["erro"]
+    elif isinstance(dado.get("recusa"), Mapping):
+        alvo = dado["recusa"]
+
+    codigo = str(alvo.get("codigo") or dado.get("codigo") or "").strip()
+    mensagem = _primeiro_texto_campos(alvo) or (_primeiro_texto_campos(dado) if alvo is not dado else "")
+    if codigo and mensagem:
+        return mensagem if mensagem.startswith(codigo) else f"{codigo}: {mensagem}"
+    return codigo or mensagem or None
+
+
+def _extrair_detalhe_erro_acervo(stderr: str, stdout: str, returncode: int) -> str:
+    for bruto in (stderr, stdout):
+        texto = (bruto or "").strip()
+        if not texto:
+            continue
+        if texto.startswith("{"):
+            try:
+                dado = json.loads(texto)
+            except ValueError:
+                return re.sub(r"\s+", " ", texto)[:_LIMITE_DETALHE_ERRO]
+            if isinstance(dado, Mapping):
+                resumo = _resumir_objeto_erro_json(dado)
+                return resumo or re.sub(r"\s+", " ", json.dumps(dado, ensure_ascii=False))[:_LIMITE_DETALHE_ERRO]
+        return _primeira_linha(texto)
+    return f"exit {returncode}"
+
+
 def _consultar_rotulo_conceito(
     ident: str,
     *,
@@ -144,7 +190,7 @@ def _consultar_rotulo_conceito(
         return None, _primeira_linha(str(exc))
 
     if proc.returncode != 0:
-        detalhe = _primeira_linha(proc.stderr or proc.stdout or f"exit {proc.returncode}")
+        detalhe = _extrair_detalhe_erro_acervo(proc.stderr, proc.stdout, proc.returncode)
         return None, f"conceito '{ident}' indisponível no tesauro: {detalhe}"
     try:
         dado = json.loads(proc.stdout)
