@@ -188,8 +188,10 @@ def _mesclar_mapa_strings(comuns: Any, proprias: Any) -> dict[str, str]:
     return mapa
 
 
-def _sugerir_ato(recebido: str, ctx: _ContextoVerbo) -> tuple[str, bool]:
+def _sugerir_ato(recebido: str | None, ctx: _ContextoVerbo) -> tuple[str, bool]:
     """Devolve `(ato_sugerido, veio_de_variante)` pertencente ao verbo, ou `("", False)` sem sugestão."""
+    if not isinstance(recebido, str) or not recebido.strip():
+        return "", False
     nomes_atos = [a.nome for a in ctx.espec.atos]
     variantes = _mesclar_mapa_strings(
         ctx.catalogo_atos.get("variantes_comuns"),
@@ -206,29 +208,30 @@ def _sugerir_ato(recebido: str, ctx: _ContextoVerbo) -> tuple[str, bool]:
 
 def construir_recusa_ato(
     verbo: str,
-    recebido: str,
+    recebido: str | None,
     *,
     arvore: Path | None = None,
 ) -> Recusa:
     """Constrói `Recusa` (saída 2) para ato inexistente ou variante falada em escrita."""
     ctx = _carregar_contexto(verbo, arvore)
     nomes_atos = [a.nome for a in ctx.espec.atos]
-    sugerido, eh_variante = _sugerir_ato(recebido, ctx)
+    recebido_limpo = recebido if isinstance(recebido, str) else ""
+    sugerido, eh_variante = _sugerir_ato(recebido_limpo, ctx)
     ato_obj = ctx.espec.ato_por_nome(sugerido) if sugerido else None
 
     if eh_variante and ato_obj is not None and ato_obj.escrita:
         return Recusa(
             codigo="variante-em-escrita",
             onde=f"{verbo} <ato>",
-            recebido=recebido,
+            recebido=recebido_limpo,
             regra="Em ato de escrita o verbo exige o nome canônico e não traduz variante falada.",
-            cura=f"Substitua '{recebido}' pelo ato canônico '{sugerido}'.",
+            cura=f"Substitua '{recebido_limpo}' pelo ato canônico '{sugerido}'.",
             proximo=f"{verbo} {sugerido} --help",
             saida=SAIDA_USO,
         )
 
     lista_atos = ", ".join(nomes_atos)
-    if not (recebido or "").strip():
+    if not recebido_limpo.strip():
         return Recusa(
             codigo="ato-desconhecido",
             onde=f"{verbo} <ato>",
@@ -244,7 +247,7 @@ def construir_recusa_ato(
     return Recusa(
         codigo="ato-desconhecido",
         onde=f"{verbo} <ato>",
-        recebido=recebido,
+        recebido=recebido_limpo,
         regra=f"O primeiro argumento posicional precisa ser um ato declarado por {verbo}.",
         cura=f"Escolha um ato válido de {verbo}{detalhe_sugestao}: {lista_atos}.",
         proximo=proximo,
@@ -257,9 +260,29 @@ def _nome_curto_flag(decl_flag: str) -> str:
     return token.split("=", 1)[0] if "=" in token else token
 
 
+def _recusa_flag_sem_ato(
+    ctx: _ContextoVerbo,
+    verbo: str,
+    flag_recebida: str,
+    escopo_override: str | None,
+) -> Recusa:
+    escopo_nome = (escopo_override or "").strip() or verbo
+    flag_limpa = flag_recebida.split("=", 1)[0].strip()
+    lista_atos = ", ".join(a.nome for a in ctx.espec.atos)
+    return Recusa(
+        codigo="flag-desconhecida",
+        onde=escopo_nome,
+        recebido=flag_recebida,
+        regra=f"O verbo `{escopo_nome}` espera um ato antes das opções e não aceita `{flag_limpa}` fora de um ato.",
+        cura=f"Informe um ato válido de {escopo_nome} antes das opções ({lista_atos}).",
+        proximo=f"{verbo} --help",
+        saida=SAIDA_USO,
+    )
+
+
 def construir_recusa_flag(
     verbo: str,
-    ato: str,
+    ato: str | None,
     flag_recebida: str,
     *,
     subcomando: str | None = None,
@@ -269,9 +292,12 @@ def construir_recusa_flag(
 ) -> Recusa:
     """Constrói `Recusa` (saída 2) para opção desconhecida num ato ou subcomando válido."""
     ctx = _carregar_contexto(verbo, arvore)
-    ato_obj = ctx.espec.ato_por_nome(ato)
+    ato_limpo = ato.strip() if isinstance(ato, str) else ""
+    if not ato_limpo:
+        return _recusa_flag_sem_ato(ctx, verbo, flag_recebida, escopo_override)
+    ato_obj = ctx.espec.ato_por_nome(ato_limpo)
     if ato_obj is None:
-        return construir_recusa_ato(verbo, ato, arvore=ctx.raiz)
+        return construir_recusa_ato(verbo, ato_limpo, arvore=ctx.raiz)
     ato = ato_obj.nome
 
     sub_limpo = (subcomando or "").strip()
@@ -536,14 +562,14 @@ def atender_ajuda_se_pedida(verbo: str, argv: Sequence[str], *, arvore: Path | N
     return emitir_resposta(resp)
 
 
-def recusar_ato(verbo: str, recebido: str, *, diagnostico: str = "", arvore: Path | None = None) -> int:
+def recusar_ato(verbo: str, recebido: str | None, *, diagnostico: str = "", arvore: Path | None = None) -> int:
     """Emite recusa estruturada de saída 2 para ato desconhecido ou variante em escrita."""
     return _emitir_recusa(construir_recusa_ato(verbo, recebido, arvore=arvore), diagnostico)
 
 
 def recusar_flag(
     verbo: str,
-    ato: str,
+    ato: str | None,
     flag_recebida: str,
     *,
     subcomando: str | None = None,
