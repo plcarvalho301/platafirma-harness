@@ -170,8 +170,8 @@ def _recusar_ausente_lousa(onde: str, chave: str, cadeira: str) -> int:
             onde=onde,
             recebido=chave,
             regra=f"O item de trabalho pedido não está na lousa da cadeira '{cadeira}'.",
-            cura=f"Item {chave} não encontrado na lousa de {cadeira}; confira a chave na pauta de `expediente ler`.",
-            proximo="expediente ler",
+            cura=f"Item {chave} não encontrado na lousa de {cadeira}; confira a chave com `expediente ler lousa`.",
+            proximo="expediente ler lousa",
         )
     )
 
@@ -617,8 +617,8 @@ def _recusa_so_em_item_existente(chave_alvo: str, o_que: str) -> _DadosRecusa:
         onde="expediente anotar",
         recebido=chave_alvo,
         regra=f"{o_que} só vale em item que já está na lousa da cadeira da sessão.",
-        cura=f"O item {chave_alvo} ainda não está na lousa; anote-o primeiro com ponteiro ou nota e repita.",
-        proximo="expediente ler",
+        cura=f"O item {chave_alvo} ainda não está na lousa; confira com `expediente ler lousa` ou anote-o primeiro com ponteiro ou nota.",
+        proximo="expediente ler lousa",
     )
 
 

@@ -251,8 +251,8 @@ codigos:
     atos: [ler, anotar, riscar]
     regra: "referencia:lousa"
     diagnostico: "O item pedido não está na lousa da cadeira."
-    cura: "Confira a chave na pauta de `expediente ler`; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
-    proximo: "expediente ler"
+    cura: "Confira a chave com `expediente ler lousa`; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
+    proximo: "expediente ler lousa"
   - codigo: cadeira-ausente
     classe_saida: erro
     atos: [ler]

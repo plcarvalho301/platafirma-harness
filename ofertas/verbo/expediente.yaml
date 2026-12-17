@@ -204,8 +204,8 @@ codigos:
       - riscar
     regra: "verbo:expediente"
     diagnostico: "O item pedido não está na lousa da cadeira."
-    cura: "Confira a chave na pauta de expediente ler antes de repetir."
-    proximo: "expediente ler"
+    cura: "Confira a chave em expediente ler lousa antes de repetir."
+    proximo: "expediente ler lousa"
   - codigo: cadeira-ausente
     classe_saida: erro
     saida: 2
