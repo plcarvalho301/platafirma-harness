@@ -35,7 +35,6 @@ from .tipos import (
     REGUA_DECLARADO,
     REGUA_MARCAS_PT_BR,
     REGUA_PDP,
-    REGUA_PROSA_AMBIENTE,
     REGUA_PROSA_REGISTRO,
     REGUA_SESSAO_ORFA,
     REGUAS_PADRAO_ACERVO,
@@ -248,21 +247,9 @@ def eh_chave_regua_prosa(chave: str) -> bool:
     return slug in SLUGS_GABARITO_PROSA_NOMINAIS or slug.startswith("prosa-")
 
 
-def _eh_somente_deixa_de_ambiente(chaves: Sequence[str], pedido: PedidoVerificacao) -> bool:
-    if pedido.densidade or pedido.intento or pedido.lingua:
-        return False
-    conjunto = set(chaves)
-    return REGUA_PROSA_AMBIENTE in conjunto and conjunto <= {REGUA_MARCAS_PT_BR, REGUA_PROSA_AMBIENTE}
-
-
 def _expandir_regua_prosa_registro(chaves: list[str], pedido: PedidoVerificacao) -> list[str]:
-    if pedido.verbo != "casa" or not chaves or REGUA_PROSA_REGISTRO in chaves:
-        return chaves
-    if not any(eh_chave_regua_prosa(c) for c in chaves):
-        return chaves
-    if _eh_somente_deixa_de_ambiente(chaves, pedido):
-        return chaves
-    return [*chaves, REGUA_PROSA_REGISTRO]
+    del pedido
+    return chaves
 
 
 def _eh_regua_prosa_casa(regua: ReguaFicha) -> bool:
@@ -362,7 +349,7 @@ def _resolver_chaves_regua(
         or pedido.intento
         or pedido.lingua
     ):
-        return [REGUA_MARCAS_PT_BR, REGUA_PROSA_REGISTRO]
+        return [REGUA_MARCAS_PT_BR]
     classes_consulta = tuple(dict.fromkeys(classes_alvos)) if classes_alvos else (classe_alvo,)
     padroes = _coletar_reguas_padrao(classes_consulta, fichario)
     if padroes:
