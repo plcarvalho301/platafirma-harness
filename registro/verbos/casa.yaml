@@ -238,7 +238,7 @@ operacoes:
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     flags:
       - flag: "--regua <gabarito>"
-        resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br + gabarito:prosa-registro para prosa ou gabarito:conferir-diagramas para conferência visual; gabarito:prosa-registro entra automaticamente em toda conferência de prosa, exceto quando o pedido pede apenas gabarito:prosa-ambiente)
+        resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br para prosa ou gabarito:conferir-diagramas para conferência visual; prosa roda somente detectores mecânicos sem juiz local e gabarito:prosa-registro entra apenas quando informada explicitamente)
       - flag: "--classe <slug>"
         resumo: classe da casa usada para herdar densidade e gênero padrão em rascunho de prosa
       - flag: "--densidade <slug>"

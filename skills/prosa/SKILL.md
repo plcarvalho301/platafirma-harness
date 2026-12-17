@@ -7,11 +7,11 @@ description: Use SEMPRE ANTES de gravar, commitar, minutar, revisar ou enviar te
 
 Escrever o texto pelo gênero dele e conferi-lo no servidor pelo ato `verificar` antes de gravar.
 
-O texto da casa, o ato normativo e o verbete de conceito existem para quem chega depois entender ou fazer o que descrevem sem falar com quem os escreveu. Todas as réguas de prosa moram como fichas `gabarito` na casa e rodam no servidor: o servidor aplica detectores objetivos e julga os itens de leitura, devolvendo apenas os apontamentos violados com a cura em aviso. Ficam fora da prosa: resposta de chat, nota sem destino, dado, código e frontmatter.
+O texto da casa, o ato normativo e o verbete de conceito existem para quem chega depois entender ou fazer o que descrevem sem falar com quem os escreveu. Todas as réguas de prosa moram como fichas `gabarito` na casa e rodam no servidor: o servidor aplica apenas os detectores mecânicos objetivos (marcas de máquina e verbete de conceito), sem juiz local por modelo, devolvendo os apontamentos violados com a cura em aviso e listando os critérios de leitura em `nao-julgados` para conferência na redação. Ficam fora da prosa: resposta de chat, nota sem destino, dado, código e frontmatter.
 
 ## Roteador de réguas
 
-Ache o texto na tabela e rode `casa verificar prosa` passando todas as `--regua` do mesmo texto na mesma chamada com o rascunho na entrada padrão (ou troque `prosa` pela `<chave>` no documento já fichado). A conferência de registro (`gabarito:prosa-registro`) entra automaticamente no pacote padrão de toda verificação de prosa, exceto quando o pedido solicita apenas a deixa de ambiente (`gabarito:prosa-ambiente`). O verificador resolve a densidade pela precedência pedido (`--densidade`) > densidade declarada na classe (ficha alvo ou `--classe <slug>`) > densidade padrão do gênero > padrão da casa (corrente e língua praticante). Quando o pedido mudar qualquer alavanca do registro («faz enxuta», «escreve para leigo»), passe `--densidade`, `--intento` ou `--lingua` na mesma chamada; em rascunho tipado, informe `--classe <slug>`.
+Ache o texto na tabela e rode `casa verificar prosa` passando todas as `--regua` do mesmo texto na mesma chamada com o rascunho na entrada padrão (ou troque `prosa` pela `<chave>` no documento já fichado). Sem `--regua`, o servidor aplica apenas `gabarito:marcas-pt-br`; a conferência de registro (`gabarito:prosa-registro`) não entra automaticamente e só roda quando pedida diretamente em `--regua`. As opções `--classe`, `--densidade`, `--intento` e `--lingua` seguem aceitas sem acionar modelo local e, quando `gabarito:prosa-registro` é pedida, filtram os critérios de registro listados em `nao-julgados` segundo a precedência pedido (`--densidade`) > densidade declarada na classe (ficha alvo ou `--classe <slug>`) > densidade padrão do gênero > padrão da casa (corrente e língua praticante).
 
 | Texto | Antes de redigir | Comandos no servidor |
 |---|---|---|
@@ -37,11 +37,10 @@ Prefixe com `gabarito:` o slug em `<gabarito-do-genero>` (tirado de `genero` em 
 ### Como rodar o ciclo
 
 1. Redija o texto seguindo as seções da classe (ou da referência de conceito) e a linha geral abaixo. Se a `shape` declara seções, siga a ordem dela: mínimo 1 entra sempre, mínimo 0 só se muda o que o leitor faz e escrita `derivado` não se escreve à mão.
-2. Envie o rascunho ao servidor pelos comandos da tabela, passando todas as `--regua` daquele texto numa única chamada de `casa verificar prosa` (a régua de registro roda automaticamente sob a precedência pedido, classe e gênero; acrescente `--densidade`, `--intento` ou `--lingua` apenas quando o pedido trocar o registro).
-3. Reescreva apenas os pontos devolvidos nos apontamentos, seguindo a cura de cada um, e re-rode até estabilizar.
+2. Envie o rascunho ao servidor pelos comandos da tabela, passando todas as `--regua` daquele texto numa única chamada de `casa verificar prosa`. O servidor executa apenas os detectores mecânicos aplicáveis (marcas de máquina e verbete de conceito), sem juiz local por modelo nem injeção automática de `gabarito:prosa-registro`.
+3. Reescreva os pontos devolvidos nos apontamentos mecânicos, seguindo a cura de cada um, revise na redação os critérios de leitura listados em `nao-julgados` e re-rode até estabilizar.
 4. Se o servidor recusar com régua inexistente, corrija o slug da régua — nunca abra arquivo local de régua no lugar.
-5. Se o juiz local do servidor responder indisponível, aplique os apontamentos determinísticos e anote o que ficou sem juízo, sem dar o texto por conforme em silêncio.
-6. Grave pelo verbo dono do texto, no caminho declarado pela `shape` ou no banco do tesauro.
+5. Grave pelo verbo dono do texto, no caminho declarado pela `shape` ou no banco do tesauro.
 
 ## Linha geral
 
