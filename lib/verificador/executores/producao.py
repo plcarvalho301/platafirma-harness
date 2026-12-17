@@ -84,8 +84,17 @@ _ENV_GATE_CHAVES = frozenset(
     {"OAUTH2_PROXY_EMAIL_DOMAINS", "OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE"}
 )
 
+_ESTADO_SERVICO_DECLARADO = "declarado"
+
 _SQL_LISTAR_CLASSE = """
-SELECT f.uuid::text AS uuid, f.chave_humana AS chave
+SELECT f.uuid::text AS uuid,
+       f.chave_humana AS chave,
+       (SELECT e.payload->>'para'
+          FROM casa.ficha_evento e
+         WHERE e.payload->>'uso' = 'transitar'
+           AND e.payload->>'ficha' = f.uuid::text
+         ORDER BY e.ocorrido_em DESC, e.uuid DESC
+         LIMIT 1) AS estado
   FROM casa.ficha f
   JOIN casa.shape c ON c.uuid = f.classe
  WHERE c.slug = $1
@@ -102,6 +111,7 @@ class FichaProducao:
     dados: Mapping[str, Any]
     saida: Mapping[str, tuple[str, ...]]
     chegada: Mapping[str, tuple[str, ...]]
+    estado: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +211,9 @@ def _ler_servido_json(
     return dados if isinstance(dados, dict) else {}
 
 
-def _converter_ficha_crua(chave: str, classe: str, bruto: Mapping[str, Any]) -> FichaProducao:
+def _converter_ficha_crua(
+    chave: str, classe: str, bruto: Mapping[str, Any], *, estado: str = ""
+) -> FichaProducao:
     dados_brutos = bruto.get("dados") or bruto.get("campos") or {}
     dados = dict(dados_brutos) if isinstance(dados_brutos, Mapping) else {}
     ligs = bruto.get("ligacoes") if isinstance(bruto.get("ligacoes"), Mapping) else {}
@@ -209,13 +221,22 @@ def _converter_ficha_crua(chave: str, classe: str, bruto: Mapping[str, Any]) -> 
     cheg_raw = ligs.get("chegada") if isinstance(ligs.get("chegada"), Mapping) else {}
     saida = {str(k): _lista_str(v) for k, v in saida_raw.items()}
     chegada = {str(k): _lista_str(v) for k, v in cheg_raw.items()}
+    estado_norm = (
+        estado or str(bruto.get("estado") or "").strip() or _primeiro_str(dados, "estado")
+    ).strip()
     return FichaProducao(
         chave=str(bruto.get("chave") or chave),
         classe=str(bruto.get("classe") or classe),
         dados=dados,
         saida=saida,
         chegada=chegada,
+        estado=estado_norm,
     )
+
+
+def _servico_declarado(ficha_svc: FichaProducao) -> bool:
+    estado = (ficha_svc.estado or _primeiro_str(ficha_svc.dados, "estado")).strip().lower()
+    return estado == _ESTADO_SERVICO_DECLARADO
 
 
 def _carregar_classe_retrato(retrato: Any, classe: str) -> dict[str, FichaProducao]:
@@ -227,6 +248,7 @@ def _carregar_classe_retrato(retrato: Any, classe: str) -> dict[str, FichaProduc
     for linha in linhas:
         uuid_f = str(linha.get("uuid") or "")
         chave = str(linha.get("chave") or "")
+        estado_f = str(linha.get("estado") or "").strip()
         if not uuid_f or not chave:
             continue
         try:
@@ -234,7 +256,7 @@ def _carregar_classe_retrato(retrato: Any, classe: str) -> dict[str, FichaProduc
         except Recusa as exc:
             raise traduzir_recusa_retrato(exc) from exc
         if det and isinstance(det[0].get("ficha"), Mapping):
-            out[chave] = _converter_ficha_crua(chave, classe, det[0]["ficha"])
+            out[chave] = _converter_ficha_crua(chave, classe, det[0]["ficha"], estado=estado_f)
     return out
 
 
@@ -978,7 +1000,19 @@ def _verificar_servico_conteiner(
     st, nome = normalizar_chave_servico(ficha_svc.chave)
     f_stack = ficha_stack if ficha_stack is not None else ctx.fichas_stack.get(f"stack:{st}")
     sob_demanda = _stack_sob_demanda(st, f_stack, ctx)
+    declarado = _servico_declarado(ficha_svc)
     if conteiner is None:
+        if declarado:
+            return item_veredito(
+                alvo_chave,
+                "sim",
+                ctx.regua.servico,
+                servido={
+                    "servico": nome,
+                    "ativo": False,
+                    "estado_ficha": _ESTADO_SERVICO_DECLARADO,
+                },
+            )
         if sob_demanda:
             return item_veredito(
                 alvo_chave,
@@ -1001,6 +1035,13 @@ def _verificar_servico_conteiner(
 
     apontamentos: list[Apontamento] = []
     c_nome = str(conteiner.get("nome") or nome)
+    if declarado and not conteiner.get("ativo") and conteiner.get("saude") != "unhealthy":
+        return item_veredito(
+            alvo_chave,
+            "sim",
+            ctx.regua.servico,
+            servido={**dict(conteiner), "estado_ficha": _ESTADO_SERVICO_DECLARADO},
+        )
     if sob_demanda and not conteiner.get("ativo") and conteiner.get("saude") != "unhealthy":
         return item_veredito(
             alvo_chave,
@@ -1269,6 +1310,27 @@ def _verificar_servico_ficha(  # noqa: PLR0913 -- fronteira interna de verificaÃ
     digests_release: Sequence[str],
     ctx: ContextoProducao,
 ) -> tuple[VereditoItem, str | None]:
+    if _servico_declarado(ficha_svc):
+        _, nome = normalizar_chave_servico(ficha_svc.chave)
+        cont_decl = _casar_conteiner_do_servico(ficha_svc, conteineres_stack)
+        if cont_decl is not None:
+            item = _verificar_servico_conteiner(
+                alvo_chave, ficha_svc, cont_decl, digests_release, ctx, ficha_stack=ficha_stack
+            )
+            return item, str(cont_decl.get("nome") or "")
+        return (
+            item_veredito(
+                alvo_chave,
+                "sim",
+                ctx.regua.servico,
+                servido={
+                    "servico": nome,
+                    "ativo": False,
+                    "estado_ficha": _ESTADO_SERVICO_DECLARADO,
+                },
+            ),
+            None,
+        )
     if _servico_em_conta_coleta(ficha_svc):
         return _verificar_servico_coleta(alvo_chave, ficha_svc, ctx), None
     forma_stack = _primeiro_str(ficha_stack.dados, "forma") if ficha_stack else ""
