@@ -102,7 +102,7 @@ operacoes:
     escrita: true
     resumo: cria um novo card no funil com título posicional, nível e campos opcionais
     uso:
-      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--estado <estado>] [--registro \"<porquê>\"]"
+      - "tarefas criar \"<título>\" [--desc \"<txt>\"|--desc-stdin] [--secao <chave>=<txt>]... [--nivel épico|feature|story|task|ideia|pequena-entrega] [--fluxo <slug>] [--cadeira <c>] [--pai <id>] [--incidente] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>] [--produto <slug>] [--estado <estado>] [--registro \"<porquê>\"]"
     flags:
       - flag: "--desc <txt>"
         resumo: corpo do card em texto
@@ -130,6 +130,8 @@ operacoes:
         resumo: "capacidade de negócio tocada pelo card (obrigatório fora de task; repetível; aceita slug ou capacidade:<slug>)"
       - flag: "--missao <chave>"
         resumo: "missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
+      - flag: "--produto <slug>"
+        resumo: "produto a que a ideia pertence (só para ideias; aceita slug ou produto:<slug>)"
       - flag: "--estado <estado>"
         resumo: estado inicial do card (sobrescreve default do nível)
       - flag: "--registro <porquê>"
@@ -141,7 +143,7 @@ operacoes:
     escrita: true
     resumo: altera campos, título ou corpo de um card existente
     uso:
-      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
+      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
       - flag: "--secao <chave>"
         resumo: grava ou edita apenas uma seção do card sem alterar as demais
@@ -169,6 +171,10 @@ operacoes:
         resumo: "grava ou troca a missão que conduz o card (missao:<slug>); o verbo confere no fichário que ela conduz o nível do card"
       - flag: "--sem-missao"
         resumo: apaga a missão do card
+      - flag: "--produto <slug>"
+        resumo: "grava ou troca o produto da ideia (aceita slug ou produto:<slug>)"
+      - flag: "--sem-produto"
+        resumo: apaga o produto da ideia
       - flag: "--pai <id>"
         resumo: informa a story pai para resolver task curta (t<n>)
       - flag: "--trecho"
@@ -446,10 +452,12 @@ operacoes:
     escrita: true
     resumo: transforma ideia aberta em épico, feature ou story transferindo insumos
     uso:
-      - "tarefas pedir <ideia> --nivel <epico|feature|story> [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo \"<txt>\"] [--originacao <o>] [--registro \"<txt>\"] [--json]"
+      - "tarefas pedir <ideia> --nivel <epico|feature|story> [--fluxo <slug>] [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo \"<txt>\"] [--originacao <o>] [--registro \"<txt>\"] [--json]"
     flags:
       - flag: "--nivel <nivel>"
         resumo: "nível destino do card: epico, feature ou story (obrigatório)"
+      - flag: "--fluxo <slug>"
+        resumo: "fluxo de valor em que o novo card nasce (obrigatório em épico, feature e story)"
       - flag: "--cadeira <slug>"
         resumo: cadeira dona do novo card
       - flag: "--executor <slug>"
