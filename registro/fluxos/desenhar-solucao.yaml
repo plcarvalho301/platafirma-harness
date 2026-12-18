@@ -4,7 +4,7 @@
 # Nenhum estágio sai das filhas: o card anda sozinho até a decisão do dono (regra 2026.4857.r5).
 identificador: desenhar-solucao
 nome: Desenhar solução
-versao: "1.2.0"
+versao: "1.3.0"
 descricao: O problema que pede desenho antes de virar funcionalidade ganha as definições e as referências que dizem como a casa o resolve, e chega à decisão do dono sem story nem peça.
 nivel: feature
 niveis_suportados:
@@ -258,40 +258,32 @@ secoes:
   - chave: resultado-esperado
     rotulo: Resultado esperado
     ordem: 2
-    forma: prosa
+    forma: mista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-desenho, em-homologacao]
     grupo: entrada
     vale_como_ordem: homologacao
-  - chave: uso
-    rotulo: Uso
+  - chave: premissas
+    rotulo: Premissas
     ordem: 3
-    forma: lista
-    quem_escreve: cadeira-dona
-    obrigatoriedade: opcional
-    grupo: entrada
-    vale_como_ordem: homologacao
-  - chave: limite-de-porte
-    rotulo: Limite de porte
-    ordem: 4
-    forma: prosa
-    quem_escreve: cadeira-dona
-    obrigatoriedade: opcional
-    grupo: entrada
-    vale_como_ordem: homologacao
-  - chave: fora
-    rotulo: Fora
-    ordem: 5
-    forma: lista
+    forma: mista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-desenho, em-homologacao]
     grupo: entrada
     vale_como_ordem: homologacao
-  - chave: alternativas-e-compromissos
-    rotulo: Alternativas e compromissos
-    ordem: 6
+  - chave: diagnostico
+    rotulo: Diagnóstico
+    ordem: 4
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: homologacao
+  - chave: propostas
+    rotulo: Propostas
+    ordem: 5
     forma: tabela
     colunas: [Alternativa, Ganha, Cede, Desfecho]
     quem_escreve: cadeira-dona
@@ -299,8 +291,16 @@ secoes:
     obrigatoria_em: [em-desenho, em-homologacao]
     grupo: miolo
     vale_como_ordem: homologacao
-  - chave: desenho-escolhido
-    rotulo: Desenho escolhido
+  - chave: riscos
+    rotulo: Riscos
+    ordem: 6
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: homologacao
+  - chave: compromissos
+    rotulo: Compromissos
     ordem: 7
     forma: prosa
     quem_escreve: cadeira-dona
@@ -308,8 +308,8 @@ secoes:
     obrigatoria_em: [em-homologacao]
     grupo: saida
     vale_como_ordem: homologacao
-  - chave: sai-quando
-    rotulo: Sai quando
+  - chave: avaliacao
+    rotulo: Avaliação
     ordem: 8
     forma: lista
     quem_escreve: cadeira-dona

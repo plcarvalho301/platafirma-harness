@@ -3,7 +3,7 @@
 # captada = reconhecido, em-lapidacao = mapeado, em-desenho = investigando, em-parecer = formulado.
 identificador: enquadrar-problema
 nome: Enquadrar problema
-versao: "1.1.0"
+versao: "1.2.0"
 descricao: A ideia sem forma nem dona vira enquadramento, com o tipo do problema decidido e o pedido do nível certo, ou sai por descarte antes de virar compromisso.
 nivel: ideia
 raia: backlog
@@ -140,14 +140,70 @@ passagens:
         dispensavel_por_irrestrito: true
 
 secoes:
-  - chave: enquadramento
-    rotulo: Enquadramento
+  - chave: problema
+    rotulo: Problema
     ordem: 1
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: entrada
+    vale_como_ordem: homologacao
+  - chave: resultado-esperado
+    rotulo: Resultado esperado
+    ordem: 2
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: entrada
+    vale_como_ordem: homologacao
+  - chave: premissas
+    rotulo: Premissas
+    ordem: 3
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: entrada
+    vale_como_ordem: homologacao
+  - chave: diagnostico
+    rotulo: Diagnóstico
+    ordem: 4
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: homologacao
+  - chave: propostas
+    rotulo: Propostas
+    ordem: 5
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: homologacao
+  - chave: riscos
+    rotulo: Riscos
+    ordem: 6
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: homologacao
+  - chave: compromissos
+    rotulo: Compromissos
+    ordem: 7
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer]
-    grupo: entrada
+    grupo: saida
+    vale_como_ordem: homologacao
+  - chave: avaliacao
+    rotulo: Avaliação
+    ordem: 8
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: saida
     vale_como_ordem: homologacao
 
 ligacoes_obrigatorias:

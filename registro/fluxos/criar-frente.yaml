@@ -6,7 +6,7 @@
 # em-homologacao a entregue fecha os cards abertos na versão 1.0.0, que não tem o estágio formalizada.
 identificador: criar-frente
 nome: Criar frente
-versao: "1.2.0"
+versao: "1.3.0"
 descricao: O problema perverso ganha uma frente, o épico com diagnóstico, rumo, princípios, estado futuro e fora escritos, que orienta as soluções e as funcionalidades que nascem dele.
 nivel: epico
 raia: entregar-valor
@@ -302,18 +302,26 @@ passagens:
       - encerrar_filhas_em_cascata
 
 secoes:
-  - chave: estado-futuro
-    rotulo: Estado futuro
+  - chave: problema
+    rotulo: Problema
     ordem: 1
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: entrada
+    vale_como_ordem: aceite-frente
+  - chave: resultado-esperado
+    rotulo: Resultado esperado
+    ordem: 2
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-homologacao]
     grupo: entrada
     vale_como_ordem: aceite-frente
-  - chave: fora
-    rotulo: Fora
-    ordem: 2
+  - chave: premissas
+    rotulo: Premissas
+    ordem: 3
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
@@ -322,29 +330,44 @@ secoes:
     vale_como_ordem: aceite-frente
   - chave: diagnostico
     rotulo: Diagnóstico
-    ordem: 3
+    ordem: 4
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer, em-desenho, em-homologacao]
     grupo: miolo
     vale_como_ordem: aceite-frente
-  - chave: rumo
-    rotulo: Rumo
-    ordem: 4
-    forma: prosa
+  - chave: propostas
+    rotulo: Propostas
+    ordem: 5
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: aceite-frente
+  - chave: riscos
+    rotulo: Riscos
+    ordem: 6
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: aceite-frente
+  - chave: compromissos
+    rotulo: Compromissos
+    ordem: 7
+    forma: mista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-desenho, em-homologacao]
     grupo: saida
     vale_como_ordem: aceite-frente
-  - chave: principios
-    rotulo: Princípios
-    ordem: 5
-    forma: lista-numerada
+  - chave: avaliacao
+    rotulo: Avaliação
+    ordem: 8
+    forma: mista
     quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-homologacao]
+    obrigatoriedade: opcional
     grupo: saida
     vale_como_ordem: aceite-frente
 

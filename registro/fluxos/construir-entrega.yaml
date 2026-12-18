@@ -4,7 +4,7 @@
 # em-homologacao = apresentada; despriorizada é a parada com motivo da lista fechada.
 identificador: construir-entrega
 nome: Construir entrega
-versao: "1.1.0"
+versao: "1.2.0"
 descricao: Cada story chega ao ar feita e provada, levada do começo ao fim por uma executora só, e volta à funcionalidade de que nasceu.
 nivel: story
 raia: construir-entrega
@@ -353,8 +353,8 @@ passagens:
       - encerrar_filhas_em_cascata
 
 secoes:
-  - chave: negocio
-    rotulo: Negócio
+  - chave: problema
+    rotulo: Problema
     ordem: 1
     forma: prosa
     quem_escreve: cadeira-dona
@@ -362,8 +362,8 @@ secoes:
     obrigatoria_em: [priorizada]
     grupo: entrada
     vale_como_ordem: aposta-pai
-  - chave: comportamento-esperado
-    rotulo: Comportamento esperado
+  - chave: resultado-esperado
+    rotulo: Resultado esperado
     ordem: 2
     forma: lista
     quem_escreve: cadeira-dona
@@ -371,61 +371,26 @@ secoes:
     obrigatoria_em: [priorizada]
     grupo: entrada
     vale_como_ordem: aposta-pai
-  - chave: raio-de-ataque
-    rotulo: Raio de ataque
-    ordem: 3
-    forma: lista
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada]
-    grupo: entrada
-    vale_como_ordem: aposta-pai
-  - chave: travas
-    rotulo: Travas
-    ordem: 4
-    forma: lista
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada]
-    grupo: entrada
-    vale_como_ordem: aposta-pai
-  - chave: ambiente
-    rotulo: Ambiente
-    ordem: 5
-    forma: pares
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada]
-    grupo: entrada
-    vale_como_ordem: aposta-pai
-  - chave: entrega
-    rotulo: Entrega
-    ordem: 6
-    forma: pares
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada]
-    grupo: entrada
-    vale_como_ordem: aposta-pai
   - chave: premissas
     rotulo: Premissas
-    ordem: 7
-    forma: lista
-    quem_escreve: executora
-    obrigatoriedade: opcional
+    ordem: 3
+    forma: mista
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
     grupo: entrada
-    vale_como_ordem: nunca
-  - chave: referencial
-    rotulo: Referencial
-    ordem: 8
+    vale_como_ordem: aposta-pai
+  - chave: diagnostico
+    rotulo: Diagnóstico
+    ordem: 4
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: miolo
     vale_como_ordem: aposta-pai
-  - chave: regras-novas
-    rotulo: Regras novas
-    ordem: 9
+  - chave: propostas
+    rotulo: Propostas
+    ordem: 5
     forma: lista
     quem_escreve: executora
     obrigatoriedade: opcional
@@ -433,32 +398,24 @@ secoes:
     vale_como_ordem: nunca
   - chave: riscos
     rotulo: Riscos
-    ordem: 10
+    ordem: 6
     forma: lista
     quem_escreve: executora
     obrigatoriedade: opcional
     grupo: miolo
     vale_como_ordem: nunca
-  - chave: regras
-    rotulo: Regras
-    ordem: 11
-    forma: lista
-    quem_escreve: cadeira-dona
-    obrigatoriedade: condicional
-    grupo: saida
-    vale_como_ordem: registro-negocio
-  - chave: plano
-    rotulo: Plano
-    ordem: 12
+  - chave: compromissos
+    rotulo: Compromissos
+    ordem: 7
     forma: mista
     quem_escreve: executora
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-execucao]
     grupo: saida
     vale_como_ordem: nunca
-  - chave: aceite
-    rotulo: Aceite
-    ordem: 13
+  - chave: avaliacao
+    rotulo: Avaliação
+    ordem: 8
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria

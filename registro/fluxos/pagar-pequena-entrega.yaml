@@ -5,7 +5,7 @@
 # o da entrega pequena dedicada: card plano, sem pai nem filha.
 identificador: pagar-pequena-entrega
 nome: Pagar pequena entrega
-versao: "1.1.0"
+versao: "1.2.0"
 descricao: Quem usa a casa recebe em produção o conserto pequeno sinalizado no caminho, junto com outros do mesmo lote, sem homologação.
 nivel: story
 niveis_suportados:
@@ -139,18 +139,66 @@ passagens:
         dispensavel_por_irrestrito: false
 
 secoes:
-  - chave: itens-do-lote
-    rotulo: Itens do lote
+  - chave: problema
+    rotulo: Problema
     ordem: 1
+    forma: mista
+    quem_escreve: executora
+    obrigatoriedade: opcional
+    grupo: entrada
+    vale_como_ordem: nunca
+  - chave: resultado-esperado
+    rotulo: Resultado esperado
+    ordem: 2
+    forma: mista
+    quem_escreve: executora
+    obrigatoriedade: opcional
+    grupo: entrada
+    vale_como_ordem: nunca
+  - chave: premissas
+    rotulo: Premissas
+    ordem: 3
+    forma: mista
+    quem_escreve: executora
+    obrigatoriedade: opcional
+    grupo: entrada
+    vale_como_ordem: nunca
+  - chave: diagnostico
+    rotulo: Diagnóstico
+    ordem: 4
+    forma: mista
+    quem_escreve: executora
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: nunca
+  - chave: propostas
+    rotulo: Propostas
+    ordem: 5
+    forma: mista
+    quem_escreve: executora
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: nunca
+  - chave: riscos
+    rotulo: Riscos
+    ordem: 6
+    forma: mista
+    quem_escreve: executora
+    obrigatoriedade: opcional
+    grupo: miolo
+    vale_como_ordem: nunca
+  - chave: compromissos
+    rotulo: Compromissos
+    ordem: 7
     forma: tabela
     quem_escreve: sistema
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-execucao]
     grupo: saida
     vale_como_ordem: nunca
-  - chave: conferencia
-    rotulo: Conferência
-    ordem: 2
+  - chave: avaliacao
+    rotulo: Avaliação
+    ordem: 8
     forma: lista
     quem_escreve: executora
     obrigatoriedade: obrigatoria
