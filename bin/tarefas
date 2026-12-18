@@ -1841,12 +1841,20 @@ ler() {
          | (if $ped_txt == "" then "Pedido: (não registrado)" else _fmt_sec($ped_rot; $ped_txt) end) as $bloco_ped
          | (if ($dv | length) > 0 then _fmt_dec($dv) else "Decisões do dono: nenhuma" end) as $bloco_dec
          | _fmt_signoff as $bloco_so
-         | ([(.secoes // [])[]
+         | (reduce ([(.secoes // [])[]
              | select(.chave != "pedido")
              | ((.rotulo // .chave // "") | _trim) as $r
              | ((.texto // "") | _trim) as $t
              | select($r != "")
-             | _fmt_sec($r; $t)]
+             | {g: (.grupo // ""), txt: _fmt_sec($r; $t)}])[] as $s
+            ({ultimo: "", out: []};
+             ({entrada: "## Entrada", miolo: "## Miolo", saida: "## Saída"}[$s.g] // "") as $cab
+             | if $cab != "" and $s.g != .ultimo then
+                 {ultimo: $s.g, out: (.out + [$cab, $s.txt])}
+               else
+                 {ultimo: (if $cab != "" then $s.g else .ultimo end), out: (.out + [$s.txt])}
+               end)
+            | .out
             | join("\n\n")) as $bloco_fluxo
          | ([$bloco_ped, $bloco_dec, $bloco_so, (if $bloco_fluxo != "" then $bloco_fluxo else null end)]
             | map(select(. != null and . != ""))
@@ -2187,6 +2195,11 @@ PY
   fi
 }
 
+# Descarta cabeçalhos de grupo (## Entrada, ## Miolo, ## Saída) quando o corpo lido volta ao card.
+_limpar_cabecalhos_grupo() {
+  awk '{ s = $0; gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); if (s != "## Entrada" && s != "## Miolo" && s != "## Saída") print }'
+}
+
 criar() {
   descarta_projeto "${1:-}" && shift
   local titulo="${1:?uso: tarefas criar \"<título>\" [opções]}"; shift || true
@@ -2263,6 +2276,9 @@ criar() {
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
+  if [ -n "$desc" ]; then
+    desc=$(printf '%s\n' "$desc" | _limpar_cabecalhos_grupo)
+  fi
   # A API quer o nível como INTEIRO — a camada é ordem, e é ela que a restrição de pai
   # compara. O nome é o que a pessoa escreve; a tradução é aqui, num lugar só.
   local n
@@ -2645,6 +2661,9 @@ editar() {
       *) echo "opção desconhecida: $1" >&2; exit 2 ;;
     esac
   done
+  if [ -n "$tem_desc" ]; then
+    desc=$(printf '%s\n' "$desc" | _limpar_cabecalhos_grupo)
+  fi
   if [ "$tem_secao" -eq 1 ]; then
     if [ -n "$titulo" ] || [ "$tem_cadeira" -eq 1 ] || [ -n "$nivel" ] || [ -n "$originacao" ] \
        || [ -n "$executor" ] || [ -n "$complexidade" ] || [ "$tem_missao" -eq 1 ] || [ "$tem_capacidades" -eq 1 ] || [ "$tem_produto" -eq 1 ]; then
@@ -4308,8 +4327,17 @@ for s in (fdoc.get("secoes") or []):
     secoes.append(s)
 secoes.sort(key=lambda x: (int(x.get("ordem") or 0), str(x.get("chave") or "")))
 
+CAB_GRUPO = {"entrada": "## Entrada", "miolo": "## Miolo", "saida": "## Saída"}
 linhas = []
+ultimo_grupo = None
 for s in secoes:
+    g = str(s.get("grupo") or "").strip().lower()
+    cab = CAB_GRUPO.get(g)
+    if cab and g != ultimo_grupo:
+        if linhas:
+            linhas.append("")
+        linhas.append(cab)
+        ultimo_grupo = g
     rot = str(s.get("rotulo") or s.get("chave") or "").strip()
     forma = str(s.get("forma") or "prosa").strip()
     obrig = str(s.get("obrigatoriedade") or "opcional").strip()

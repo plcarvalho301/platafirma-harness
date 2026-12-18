@@ -7,7 +7,7 @@
 # A aposta do dono é a passagem de circulada a especificando, e o Apetite só se exige nela (decisão 8880 do #4857).
 identificador: especificar-entregas
 nome: Especificar entregas
-versao: "1.2.0"
+versao: "1.3.0"
 descricao: A funcionalidade ganha o que a execução precisa para começar sem voltar ao dono, com o problema desmontado, a forma da solução, os pareceres integrados, a aposta do dono e cada regra com a story que a cumpre.
 nivel: feature
 raia: entregar-valor
@@ -339,7 +339,7 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer, priorizada]
-    grupo: fluxo
+    grupo: entrada
     vale_como_ordem: aposta
   - chave: resultado-esperado
     rotulo: Resultado esperado
@@ -348,24 +348,24 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [priorizada]
-    grupo: fluxo
-    vale_como_ordem: aposta
-  - chave: solucao
-    rotulo: Solução
-    ordem: 3
-    forma: prosa
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-parecer, priorizada]
-    grupo: fluxo
+    grupo: entrada
     vale_como_ordem: aposta
   - chave: uso
     rotulo: Uso
-    ordem: 4
+    ordem: 3
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
-    grupo: fluxo
+    grupo: entrada
+    vale_como_ordem: aposta
+  - chave: apetite
+    rotulo: Apetite
+    ordem: 4
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [priorizada]
+    grupo: entrada
     vale_como_ordem: aposta
   - chave: fora
     rotulo: Fora
@@ -374,25 +374,25 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [priorizada]
-    grupo: fluxo
+    grupo: entrada
+    vale_como_ordem: aposta
+  - chave: solucao
+    rotulo: Solução
+    ordem: 6
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-parecer, priorizada]
+    grupo: miolo
     vale_como_ordem: aposta
   - chave: sai-quando
     rotulo: Sai quando
-    ordem: 6
+    ordem: 7
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [priorizada]
-    grupo: fluxo
-    vale_como_ordem: aposta
-  - chave: apetite
-    rotulo: Apetite
-    ordem: 7
-    forma: prosa
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [priorizada]
-    grupo: fluxo
+    grupo: saida
     vale_como_ordem: aposta
 
 ligacoes_obrigatorias:

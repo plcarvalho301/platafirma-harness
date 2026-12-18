@@ -3,7 +3,7 @@
 # captada = reconhecido, em-lapidacao = mapeado, em-desenho = investigando, em-parecer = formulado.
 identificador: enquadrar-problema
 nome: Enquadrar problema
-versao: "1.0.0"
+versao: "1.1.0"
 descricao: A ideia sem forma nem dona vira enquadramento, com o tipo do problema decidido e o pedido do nível certo, ou sai por descarte antes de virar compromisso.
 nivel: ideia
 raia: backlog
@@ -147,7 +147,7 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer]
-    grupo: fluxo
+    grupo: entrada
     vale_como_ordem: homologacao
 
 ligacoes_obrigatorias:

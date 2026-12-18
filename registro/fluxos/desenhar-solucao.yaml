@@ -4,7 +4,7 @@
 # Nenhum estágio sai das filhas: o card anda sozinho até a decisão do dono (regra 2026.4857.r5).
 identificador: desenhar-solucao
 nome: Desenhar solução
-versao: "1.1.0"
+versao: "1.2.0"
 descricao: O problema que pede desenho antes de virar funcionalidade ganha as definições e as referências que dizem como a casa o resolve, e chega à decisão do dono sem story nem peça.
 nivel: feature
 niveis_suportados:
@@ -253,7 +253,7 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer, em-desenho, em-homologacao]
-    grupo: fluxo
+    grupo: entrada
     vale_como_ordem: homologacao
   - chave: resultado-esperado
     rotulo: Resultado esperado
@@ -262,17 +262,15 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-desenho, em-homologacao]
-    grupo: fluxo
+    grupo: entrada
     vale_como_ordem: homologacao
-  - chave: alternativas-e-compromissos
-    rotulo: Alternativas e compromissos
+  - chave: uso
+    rotulo: Uso
     ordem: 3
-    forma: tabela
-    colunas: [Alternativa, Ganha, Cede, Desfecho]
+    forma: lista
     quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-desenho, em-homologacao]
-    grupo: fluxo
+    obrigatoriedade: opcional
+    grupo: entrada
     vale_como_ordem: homologacao
   - chave: limite-de-porte
     rotulo: Limite de porte
@@ -280,33 +278,35 @@ secoes:
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
-    grupo: fluxo
-    vale_como_ordem: homologacao
-  - chave: uso
-    rotulo: Uso
-    ordem: 5
-    forma: lista
-    quem_escreve: cadeira-dona
-    obrigatoriedade: opcional
-    grupo: fluxo
-    vale_como_ordem: homologacao
-  - chave: desenho-escolhido
-    rotulo: Desenho escolhido
-    ordem: 6
-    forma: prosa
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-homologacao]
-    grupo: fluxo
+    grupo: entrada
     vale_como_ordem: homologacao
   - chave: fora
     rotulo: Fora
-    ordem: 7
+    ordem: 5
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-desenho, em-homologacao]
-    grupo: fluxo
+    grupo: entrada
+    vale_como_ordem: homologacao
+  - chave: alternativas-e-compromissos
+    rotulo: Alternativas e compromissos
+    ordem: 6
+    forma: tabela
+    colunas: [Alternativa, Ganha, Cede, Desfecho]
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-desenho, em-homologacao]
+    grupo: miolo
+    vale_como_ordem: homologacao
+  - chave: desenho-escolhido
+    rotulo: Desenho escolhido
+    ordem: 7
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-homologacao]
+    grupo: saida
     vale_como_ordem: homologacao
   - chave: sai-quando
     rotulo: Sai quando
@@ -315,7 +315,7 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-homologacao]
-    grupo: fluxo
+    grupo: saida
     vale_como_ordem: homologacao
 
 ligacoes_obrigatorias:

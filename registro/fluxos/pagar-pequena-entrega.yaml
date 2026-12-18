@@ -5,7 +5,7 @@
 # o da entrega pequena dedicada: card plano, sem pai nem filha.
 identificador: pagar-pequena-entrega
 nome: Pagar pequena entrega
-versao: "1.0.0"
+versao: "1.1.0"
 descricao: Quem usa a casa recebe em produção o conserto pequeno sinalizado no caminho, junto com outros do mesmo lote, sem homologação.
 nivel: story
 niveis_suportados:
@@ -146,7 +146,7 @@ secoes:
     quem_escreve: sistema
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-execucao]
-    grupo: fluxo
+    grupo: saida
     vale_como_ordem: nunca
   - chave: conferencia
     rotulo: Conferência
@@ -155,7 +155,7 @@ secoes:
     quem_escreve: executora
     obrigatoriedade: obrigatoria
     obrigatoria_em: [entregue]
-    grupo: trabalho-do-executor
+    grupo: saida
     vale_como_ordem: nunca
 
 ligacoes_obrigatorias:

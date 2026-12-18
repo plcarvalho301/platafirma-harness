@@ -486,6 +486,9 @@
           "type": "string",
           "enum": [
             "mandato",
+            "entrada",
+            "miolo",
+            "saida",
             "contrato",
             "trabalho-do-executor",
             "fluxo",

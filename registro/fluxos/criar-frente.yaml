@@ -6,7 +6,7 @@
 # em-homologacao a entregue fecha os cards abertos na versão 1.0.0, que não tem o estágio formalizada.
 identificador: criar-frente
 nome: Criar frente
-versao: "1.1.0"
+versao: "1.2.0"
 descricao: O problema perverso ganha uma frente, o épico com diagnóstico, rumo, princípios, estado futuro e fora escritos, que orienta as soluções e as funcionalidades que nascem dele.
 nivel: epico
 raia: entregar-valor
@@ -302,50 +302,50 @@ passagens:
       - encerrar_filhas_em_cascata
 
 secoes:
-  - chave: diagnostico
-    rotulo: Diagnóstico
+  - chave: estado-futuro
+    rotulo: Estado futuro
     ordem: 1
     forma: prosa
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-parecer, em-desenho, em-homologacao]
-    grupo: fluxo
-    vale_como_ordem: aceite-frente
-  - chave: rumo
-    rotulo: Rumo
-    ordem: 2
-    forma: prosa
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-desenho, em-homologacao]
-    grupo: fluxo
-    vale_como_ordem: aceite-frente
-  - chave: principios
-    rotulo: Princípios
-    ordem: 3
-    forma: lista-numerada
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
     obrigatoria_em: [em-homologacao]
-    grupo: fluxo
-    vale_como_ordem: aceite-frente
-  - chave: estado-futuro
-    rotulo: Estado futuro
-    ordem: 4
-    forma: prosa
-    quem_escreve: cadeira-dona
-    obrigatoriedade: obrigatoria
-    obrigatoria_em: [em-homologacao]
-    grupo: fluxo
+    grupo: entrada
     vale_como_ordem: aceite-frente
   - chave: fora
     rotulo: Fora
-    ordem: 5
+    ordem: 2
     forma: lista
     quem_escreve: cadeira-dona
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-homologacao]
-    grupo: fluxo
+    grupo: entrada
+    vale_como_ordem: aceite-frente
+  - chave: diagnostico
+    rotulo: Diagnóstico
+    ordem: 3
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-parecer, em-desenho, em-homologacao]
+    grupo: miolo
+    vale_como_ordem: aceite-frente
+  - chave: rumo
+    rotulo: Rumo
+    ordem: 4
+    forma: prosa
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-desenho, em-homologacao]
+    grupo: saida
+    vale_como_ordem: aceite-frente
+  - chave: principios
+    rotulo: Princípios
+    ordem: 5
+    forma: lista-numerada
+    quem_escreve: cadeira-dona
+    obrigatoriedade: obrigatoria
+    obrigatoria_em: [em-homologacao]
+    grupo: saida
     vale_como_ordem: aceite-frente
 
 ligacoes_obrigatorias:
