@@ -33,7 +33,9 @@ def _le_fontes_do_acervo() -> list[FonteInfo] | None:
     """
     token = os.environ.get("RAG_API_TOKEN", "")
     try:
-        from lib import motor_enderecos          # dentro do try: registro fora do ar também cai no seed
+        from lib import acervo_token, motor_enderecos  # dentro do try: registro fora do ar também cai no seed
+        if not token:
+            token = acervo_token.ler_token_acervo()
         base = (os.environ.get("RAG_API_URL") or motor_enderecos.api_acervo()).rstrip("/")
         req = urllib.request.Request(
             f"{base}/acervo/fontes",

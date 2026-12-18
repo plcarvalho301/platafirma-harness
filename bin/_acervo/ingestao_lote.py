@@ -1297,7 +1297,7 @@ def _cmd_lote_incorporar(argv: list[str]) -> int:
     payload = {
         "autor": _resolver_autor(args.autor),
         "ate": "catalogar",
-        "ocr": False,
+        "ocr": True,
         "semantico": False,
         "colecao": colecao,
         "itens": itens,
@@ -1488,12 +1488,13 @@ def _cmd_lote_catalogar_maquina(argv: list[str]) -> int:
     if args is None:
         return 2
     if not lote_id:
-        saida_vazia = {"lote_id": "", "catalogadas": [], "lacunas_catalogacao": [], "obras_sem_especie": []}
+        saida_vazia = {"lote_id": "", "job_id": None, "catalogadas": [], "lacunas_catalogacao": [], "obras_sem_especie": []}
         print(json.dumps(saida_vazia, ensure_ascii=False) if args.como_json else "catalogar-maquina: lote vazio")
         return 0
     dados = _post_acao_lote(lote_id, "catalogar-maquina", {}, onde=onde, proximo=proximo)
     saida = {
         "lote_id": dados.get("lote_id") or lote_id,
+        "job_id": dados.get("job_id"),
         "catalogadas": dados.get("catalogadas") or [],
         "lacunas_catalogacao": dados.get("lacunas_catalogacao") or [],
         "obras_sem_especie": dados.get("obras_sem_especie") or [],
@@ -1501,7 +1502,8 @@ def _cmd_lote_catalogar_maquina(argv: list[str]) -> int:
     if args.como_json:
         print(json.dumps(saida, ensure_ascii=False))
     else:
-        print(f"catalogar-maquina concluído: lote={saida['lote_id']} · lacunas={len(saida['lacunas_catalogacao'])} · sem_especie={len(saida['obras_sem_especie'])}")
+        suf_job = f" · job={saida['job_id']}" if saida.get("job_id") else ""
+        print(f"catalogar-maquina concluído: lote={saida['lote_id']}{suf_job} · lacunas={len(saida['lacunas_catalogacao'])} · sem_especie={len(saida['obras_sem_especie'])}")
     return 0
 
 

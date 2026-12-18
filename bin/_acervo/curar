@@ -54,7 +54,7 @@ def classificar_pelo_job(argv):
             bruto = sys.stdin.read()
             if not bruto.strip():
                 morre("acervo catalogar --job --resposta: a resposta vem em JSON pelo stdin "
-                      "(lista de {obra_id, conceitos, especie, nenhum_cobre, indicacao, justificativa})", 2)
+                      "(lista de {obra_id, versao_ficha, especie, dominio, titulo, resumo})", 2)
             try:
                 corpo = json.loads(bruto)
             except ValueError as e:
@@ -201,10 +201,10 @@ def main(argv):
               "     acervo curar biblioteca --reextrair <id,id...|@arquivo> --bancada <pasta> "
               "[--metodo <slug>] [--refazer]   (converte em pasta de saida; nao escreve "
               "no acervo; depois: acervo listar biblioteca bancada <pasta>)\n"
-              "     acervo catalogar biblioteca obra --job <id> [--parte <n>]   o pedido de classificacao das obras do job, "
+              "     acervo catalogar biblioteca obra --job <id> [--parte <n>]   o pedido de catalogacao das obras do job, "
               "para a sessao (cabecalho fixo na parte 1; ate 45 KB por parte)\n"
-              "     acervo catalogar biblioteca obra --job <id> --resposta   a resposta da sessao em JSON no stdin; o "
-              "servidor valida contra a lista fechada e o teto de 5 conceitos\n"
+              "     acervo catalogar biblioteca obra --job <id> --resposta   a resposta da sessao em JSON no stdin "
+              "(especie, dominio, titulo, resumo e campos exigidos pela especie)\n"
               "     acervo curar conceitos --indicacoes <lote|todas> [--termos a,b] [--apply]   junta as indicacoes e cria "
               "cada conceito uma vez (plano sem --apply; cria com --apply)\n"
               "     cartilha das familias e garantias: acervo relacionar biblioteca conceito --ajuda\n"

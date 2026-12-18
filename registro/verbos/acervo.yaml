@@ -239,15 +239,36 @@ operacoes:
   - nome: catalogar
     ato_catalogo: escrever
     escrita: true
-    resumo: classifica obras de um job por domínio, frente e conceitos
+    resumo: preenche metadados bibliográficos, domínio e espécie documental de obras ou conclui catalogação de job
     uso:
+      - "acervo catalogar biblioteca obra <obra> [--titulo <t>] [--resumo <t>] [--dominio <slug>] [--subdominio <slug>] [--especie <slug>] [--subtipo <slug>] [--emitido-por <lista>] [--publicacao <t>] [--id-canonico <id>] [--apply]"
       - "acervo catalogar biblioteca obra --job <id> [--parte <n> | --resposta]"
       - "acervo catalogar lote <lote_id> [--maquina] [--json]"
     flags:
       - flag: "--job <id>"
         resumo: identificador do job de catalogação
+      - flag: "--parte <n>"
+        resumo: página do pedido de catalogação do job
       - flag: "--resposta"
-        resumo: envia a resposta da classificação
+        resumo: envia respostas de catalogação do job em JSON pelo stdin
+      - flag: "--titulo <texto>"
+        resumo: define o título da obra
+      - flag: "--resumo <texto>"
+        resumo: define o resumo da obra
+      - flag: "--dominio <slug>"
+        resumo: define o domínio do catálogo da obra
+      - flag: "--subdominio <slug>"
+        resumo: define o subdomínio da obra
+      - flag: "--especie <slug>"
+        resumo: define a espécie documental da obra
+      - flag: "--emitido-por <lista>"
+        resumo: define autores ou órgão emissor separados por ponto e vírgula
+      - flag: "--publicacao <texto>"
+        resumo: define veículo e data de publicação da obra
+      - flag: "--id-canonico <id>"
+        resumo: define identificador canônico (DOI, ISBN ou arXiv)
+      - flag: "--apply"
+        resumo: grava a alteração na obra (sem ela mostra o plano)
     exemplo: "acervo catalogar biblioteca obra --job <id>"
 
   - nome: definir

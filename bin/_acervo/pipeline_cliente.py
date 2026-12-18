@@ -128,24 +128,47 @@ ESTADOS_REGULARES = {"pendente", "executando", "em_andamento", "concluido"}
 # Campos que documentam sucesso no job existente. Campo novo continua visível até ser julgado.
 CAMPOS_REGULARES = {
     "triagem": set(),
-    "espelhar": {"metodo", "trechos", "servivel", "ja_selada", "julgamento", "impressao_id"},
-    "catalogacao": {"ja_tinha", "preenchidos", "sem_espelho", "registro"},
+    "espelhar": {
+        "metodo", "trechos", "servivel", "ja_selada", "julgamento", "impressao_id",
+        "titulo", "obra_id", "ja_existia", "espelho_digest", "espelho_sha256",
+        "diagnostico_seccionamento",
+    },
+    "catalogacao": {
+        "ja_tinha", "preenchidos", "sem_espelho", "registro", "excecoes",
+        "pedido_classificacao", "catalogacao_sessao",
+    },
     "duplicata": {"pares", "sem_espelho", "duplicata_provavel"},
     "classificar": {"especie", "conceitos", "nenhum_cobre", "versao_ficha"},
     "indexar": {"indexada", "lote_motor", "gate_aprovado"},
-    "promocao": {"promovida", "motivo"},
+    "promocao": {"promovida", "motivo", "sem_motor", "impressao_id"},
 }
+
+_MOTIVO_INDEXAR_FORA_INGESTAO = "fora de pipeline:ingestao (2026.4864.r1)"
 
 def eh_excecao(etapa: dict) -> bool:
     """Só omite o detalhe conhecido de andamento regular; desvio e campo novo aparecem."""
+    d = etapa.get("detalhe") or {}
+    if (
+        etapa.get("etapa") == "indexar"
+        and etapa.get("estado") == "cancelado"
+        and not etapa.get("erro")
+        and isinstance(d, dict)
+        and d.get("motivo") == _MOTIVO_INDEXAR_FORA_INGESTAO
+    ):
+        return False
     if etapa.get("estado") not in ESTADOS_REGULARES or etapa.get("erro"):
         return True
-    d = etapa.get("detalhe") or {}
     if not isinstance(d, dict) or set(d) - CAMPOS_REGULARES.get(etapa.get("etapa"), set()):
         return True
-    for campo in ("sem_espelho", "duplicata_provavel", "nenhum_cobre", "pares", "motivo", "registro"):
+    for campo in ("sem_espelho", "duplicata_provavel", "nenhum_cobre", "pares", "motivo", "excecoes"):
         if d.get(campo):
             return True
+    reg = d.get("registro")
+    if isinstance(reg, dict):
+        if reg.get("estado") == "indisponivel":
+            return True
+    elif reg:
+        return True
     for campo in ("servivel", "indexada", "gate_aprovado", "promovida"):
         if campo in d and d[campo] is not True:
             return True
@@ -203,9 +226,9 @@ def resumo_do_job(job: dict, parte: int = 1) -> str:
     sem_promocao = sum(e["etapa"] == "promocao" and (e.get("detalhe") or {}).get("promovida") is False for e in etapas)
     if sem_promocao:
         linhas.append(f"promocao: {sem_promocao} obra(s) ainda sem promocao")
-    esperando = sum(e["etapa"] == "classificar" and e["estado"] == "pausado" for e in etapas)
+    esperando = sum(e["etapa"] in ("catalogacao", "classificar") and e["estado"] == "pausado" for e in etapas)
     if esperando:
-        linhas.append(f"{esperando} obra(s) esperam a classificação da sessão: acervo catalogar biblioteca obra --job {job['id']}")
+        linhas.append(f"{esperando} obra(s) esperam a catalogação da sessão: acervo catalogar biblioteca obra --job {job['id']}")
     if job.get("erro"):
         linhas.append(f"erro: {job['erro']}")
     linhas.append(f"excecoes: {pagina['total']} · parte {parte}/{pagina['partes']}")
