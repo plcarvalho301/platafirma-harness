@@ -59,6 +59,8 @@ def classificar_pelo_job(argv):
                 corpo = json.loads(bruto)
             except ValueError as e:
                 morre(f"acervo catalogar --job --resposta: o stdin não é JSON ({e})", 2)
+            if isinstance(corpo, list):
+                corpo = {"respostas": corpo}
             resultado = pc.enviar_respostas(job_id, corpo)
             print(json.dumps(resultado, ensure_ascii=False))
             recusadas = resultado.get("recusadas") or []
