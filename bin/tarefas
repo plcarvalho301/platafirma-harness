@@ -2637,7 +2637,8 @@ editar() {
         produto="$2"; tem_produto=1; shift 2 ;;
       --sem-produto)  produto=""; tem_produto=1; shift ;;
       --pai)          pai_ed=$(so_id "${2:?--pai pede o id da story}"); _lembra_pai "$pai_ed"; shift 2 ;;
-      --desc)       desc="${2:?--desc pede texto}"; tem_desc=1; shift 2 ;;
+      --desc)       [ $# -ge 2 ] || { echo "--desc pede texto" >&2; exit 2; }
+                    desc="$2"; tem_desc=1; shift 2 ;;
       --desc-stdin) desc="$(cat)"; tem_desc=1; shift ;;
       --versao)
         [ $# -ge 2 ] || { echo "erro: --versao pede um inteiro positivo" >&2; exit 2; }
