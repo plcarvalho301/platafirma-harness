@@ -143,7 +143,7 @@ operacoes:
     escrita: true
     resumo: altera campos, título ou corpo de um card existente
     uso:
-      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
+      - "tarefas editar <id> [--secao <chave>] [--titulo <txt>] [--desc <txt>|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <id>] [--trecho --antes <txt> --depois <txt> [--bruto]]"
     flags:
       - flag: "--secao <chave>"
         resumo: edita só uma seção sem alterar as demais
@@ -288,9 +288,9 @@ operacoes:
             resumo: vincula o insumo a uma task aberta da story
         exemplo: "tarefas insumo criar 4485 --vira referencia --titulo \"Mudança\" --alvo cadeira:design --desc-stdin"
       - nome: editar
-        resumo: edita insumo em-escrita e grava nova versão no histórico
+        resumo: edita insumo em-escrita
         uso:
-          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--task <id>|--sem-task]"
+          - "tarefas insumo editar <card> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--task <id>|--sem-task]"
         flags:
           - flag: "--vira <classe>"
             resumo: altera a classe de documento alvo
@@ -304,8 +304,6 @@ operacoes:
             resumo: substitui o corpo do insumo
           - flag: "--desc-stdin"
             resumo: lê o novo corpo da entrada padrão
-          - flag: "--versao <n>"
-            resumo: versão lida para controle de edição de corpo e título
           - flag: "--task <id>"
             resumo: vincula a uma task da story
           - flag: "--sem-task"
@@ -1117,13 +1115,6 @@ codigos:
     diagnostico: "Card entregue não recebe novos comentários nem insumos."
     cura: "Abra um novo card referenciando o card entregue quando houver trabalho novo."
     proximo: "tarefas listar"
-  - codigo: versao-desatualizada
-    classe_saida: erro
-    atos: [editar, insumo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A versão informada está defasada em relação ao texto gravado."
-    cura: "Releia o card ou insumo para obter a versão atual."
-    proximo: "tarefas ler {card}"
   - codigo: corpo-grande
     classe_saida: erro
     regra: "verbo:tarefas#o-que-trava"

@@ -288,14 +288,12 @@ operacoes:
     modo: escrita
     resumo: Altera metadados, título ou corpo de um card existente sem alterar seu estado.
     forma:
-      - "tarefas editar <chave> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <chave>] [--trecho --antes \"<txt>\" --depois \"<txt>\" [--bruto]]"
+      - "tarefas editar <chave> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <slug>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] [--pai <chave>] [--trecho --antes \"<txt>\" --depois \"<txt>\" [--bruto]]"
     opcoes:
       - opcao: "--secao <chave>"
         resumo: Grava ou edita apenas a seção informada sem alterar as demais (PUT/PATCH /itens/{ref}/secoes/{chave}).
       - opcao: "--trecho"
         resumo: Substitui ocorrência única de --antes por --depois usando descricao_trecho na API.
-      - opcao: "--versao <n>"
-        resumo: Declara a versão lida do corpo para controle otimista.
       - opcao: "--nivel <nivel>"
         resumo: Altera o nível (épico, feature, story, task, ideia ou pequena-entrega).
       - opcao: "--capacidade <slug>"
@@ -331,7 +329,6 @@ operacoes:
       - card-apagado
       - argumento-invalido
       - trecho-invalido
-      - versao-desatualizada
       - valor-fora-do-registro
       - sujeito-ausente
       - catalogo-indisponivel
@@ -449,7 +446,7 @@ operacoes:
     forma:
       - "tarefas insumo <chave> [--estado em-escrita|integrado|descartado] [--json]"
       - "tarefas insumo criar <chave> --vira <classe> --titulo \"<t>\" [--alvo <chave>] [--desc \"<txt>\"|--desc-stdin] [--task <chave>]"
-      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--versao <n>] [--task <chave>|--sem-task]"
+      - "tarefas insumo editar <chave> <iid> [--vira <classe>] [--titulo \"<t>\"] [--alvo <chave>|--sem-alvo] [--desc \"<txt>\"|--desc-stdin] [--task <chave>|--sem-task]"
       - "tarefas insumo listar <chave> [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo listar [--abertos] [--alvo <chave>] [--estado em-escrita|integrado|descartado] [--pagina <n>] [--por-pagina <k>] [--inteiro] [--json]"
       - "tarefas insumo ler <chave> <iid> [--json]"
@@ -481,7 +478,7 @@ operacoes:
       volta:
         - nome: insumo
           tipo: object
-          significado: Metadados, alvo, versão e corpo do insumo, lista de insumos do card ou lista global de rascunhos abertos com alvo, card e cadeira.
+          significado: Metadados, alvo e corpo do insumo, lista de insumos do card ou lista global de rascunhos abertos com alvo, card e cadeira.
           pode_faltar: false
       muda: Sem efeito em listar e ler; cria, edita, integra, descarta ou apaga insumo do card.
       repeticao: repete-com-a-mesma-chave
@@ -492,7 +489,6 @@ operacoes:
       - insumo-inexistente
       - insumo-estado-invalido
       - argumento-invalido
-      - versao-desatualizada
       - motivo-ausente
       - sujeito-ausente
       - rastreador-indisponivel
@@ -1487,14 +1483,6 @@ codigos:
     diagnostico: "Card entregue não recebe novos comentários nem insumos."
     cura: "Abra um novo card referenciando o card entregue quando houver trabalho novo."
     proximo: "tarefas listar"
-  - codigo: versao-desatualizada
-    classe_saida: erro
-    saida: 2
-    atos: [editar, insumo]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A versão informada está defasada em relação ao texto gravado."
-    cura: "Releia o card ou insumo para obter a versão atual."
-    proximo: "tarefas ler {card}"
   - codigo: corpo-grande
     classe_saida: erro
     saida: 2
