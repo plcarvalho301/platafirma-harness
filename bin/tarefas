@@ -38,7 +38,7 @@
 # rotulo: aceite=Conferir aceite de card
 # rotulo: abrange=Declarar abrangência da story
 # rotulo: espera-dono=Listar espera do dono
-# rotulo: decisao=Registrar decisão do dono
+# rotulo: decisao=Administrar decisões do dono
 # rotulo: fluxo=Consultar ou trocar fluxo de card
 # volta: listar=sim — só lê
 # volta: listar-tudo=sim — só lê
@@ -290,7 +290,7 @@ uso:
                                           pronto para a aposta e pai em homologação; à parte,
                                           o que está com as cadeiras — abertos por card, com a
                                           marca de órfão (R30)
-  tarefas decisao <registrar|listar>      registra ou lista decisões imutáveis do dono no card
+  tarefas decisao <registrar|listar|editar|apagar>  registra, lista, edita ou apaga decisões do dono no card
   tarefas fluxo <listar|ler|trocar>       lista fluxos declarados, lê um fluxo ou troca o fluxo do card
 
 NÃO HÁ PROJETO neste modelo; o recorte é por eixo
@@ -715,7 +715,6 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
         comentario-em-uso)       saida=2; cod_verbo="comentario-em-uso"; proximo="tarefas comentar --help" ;;
         insumo-estado-invalido)  saida=2; cod_verbo="insumo-estado-invalido"; proximo="tarefas insumo --help" ;;
         despacho-sem-elegiveis)  saida=2; cod_verbo="despacho-sem-elegiveis"; proximo="tarefas dt listar" ;;
-        decisao-imutavel)        saida=2; cod_verbo="decisao-imutavel"; proximo="tarefas decisao --help" ;;
         *)                       saida=2; cod_verbo="${api_cod:-vinculo-invalido}"; proximo="tarefas $ato_atual --help" ;;
       esac ;;
     405)
@@ -5674,6 +5673,104 @@ decisao_registrar() {
     + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)'
 }
 
+decisao_editar() {
+  local ref="" did="" texto="" tem_texto=0 como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --texto)
+        [ $# -ge 2 ] || { printf 'tarefas decisao editar: --texto exige valor\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "--texto" "verbo:tarefas#o-que-trava" "Informe o texto da decisão em --texto." "tarefas decisao --help"; return 2; }
+        texto="$2"; tem_texto=1; shift 2 ;;
+      --texto-stdin)
+        texto="$(cat)"; tem_texto=1; shift ;;
+      --json) como_json=1; shift ;;
+      -*)
+        ajuda_recusar_flag tarefas decisao "$1" ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        elif [ -z "$did" ]; then
+          did="$1"; shift
+        else
+          local msg_de="tarefas decisao editar: argumento desconhecido: $1"
+          printf '%s\n' "$msg_de" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "$1" "verbo:tarefas#o-que-trava" "$msg_de" "tarefas decisao --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$ref" ] || [ -z "$did" ]; then
+    printf 'uso: tarefas decisao editar <id> <did> (--texto "<txt>"|--texto-stdin) [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o card e o identificador da decisão em tarefas decisao editar <id> <did>." "tarefas decisao --help"
+    return 2
+  fi
+  if [[ ! "$did" =~ ^[1-9][0-9]*$ ]]; then
+    local msg_did="tarefas decisao editar: identificador da decisão deve ser numérico: $did"
+    printf '%s\n' "$msg_did" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "$did" "verbo:tarefas#o-que-trava" "$msg_did" "tarefas decisao --help"
+    return 2
+  fi
+  if [ "$tem_texto" -eq 0 ] || [ -z "$(printf '%s' "$texto" | tr -d '[:space:]')" ]; then
+    local msg_dt="informe o texto novo da decisão com --texto \"<txt>\" ou --texto-stdin"
+    printf '%s\n' "$msg_dt" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "--texto" "verbo:tarefas#o-que-trava" "$msg_dt" "tarefas decisao --help"
+    return 2
+  fi
+  local id; id=$(so_id "$ref") || return $?
+  local corpo resp
+  corpo=$(jq -n --arg t "$texto" '{texto: $t}')
+  resp=$(printf '%s' "$corpo" | envia PATCH "/itens/$id/decisoes/$did") || return $?
+  _registrar_escopo_sessao "$id"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" '
+    "decisão #\(.id) editada em \($it) (\(.data // "—") · sessão \(.sessao // "—")) — \(.texto)"'
+}
+
+decisao_apagar() {
+  local ref="" did="" como_json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) como_json=1; shift ;;
+      -*)
+        ajuda_recusar_flag tarefas decisao "$1" ;;
+      *)
+        if [ -z "$ref" ]; then
+          ref="$1"; shift
+        elif [ -z "$did" ]; then
+          did="$1"; shift
+        else
+          local msg_da="tarefas decisao apagar: argumento desconhecido: $1"
+          printf '%s\n' "$msg_da" >&2
+          _emitir_erro 2 "argumento-invalido" "tarefas decisao apagar" "$1" "verbo:tarefas#o-que-trava" "$msg_da" "tarefas decisao --help"
+          return 2
+        fi ;;
+    esac
+  done
+  if [ -z "$ref" ] || [ -z "$did" ]; then
+    printf 'uso: tarefas decisao apagar <id> <did> [--json]\n' >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao apagar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o card e o identificador da decisão em tarefas decisao apagar <id> <did>." "tarefas decisao --help"
+    return 2
+  fi
+  if [[ ! "$did" =~ ^[1-9][0-9]*$ ]]; then
+    local msg_did="tarefas decisao apagar: identificador da decisão deve ser numérico: $did"
+    printf '%s\n' "$msg_did" >&2
+    _emitir_erro 2 "argumento-invalido" "tarefas decisao apagar" "$did" "verbo:tarefas#o-que-trava" "$msg_did" "tarefas decisao --help"
+    return 2
+  fi
+  local id; id=$(so_id "$ref") || return $?
+  local resp
+  resp=$(busca DELETE "/itens/$id/decisoes/$did") || return $?
+  _registrar_escopo_sessao "$id"
+  if [ "$como_json" -eq 1 ]; then
+    printf '%s\n' "$resp"
+    return 0
+  fi
+  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" '
+    "decisão #\(.id // .apagado) (nº \(.numero // "?")) apagada de \($it)"'
+}
+
 decisao() {
   local sub="${1:-}"
   case "$sub" in
@@ -5688,6 +5785,8 @@ decisao() {
   case "$sub" in
     listar)    decisao_listar "$@" ;;
     registrar) decisao_registrar "$@" ;;
+    editar)    decisao_editar "$@" ;;
+    apagar)    decisao_apagar "$@" ;;
     -*)        ajuda_recusar_flag tarefas decisao "$sub" ;;
     *)         ajuda_recusar_uso tarefas decisao --recebido "$sub" ;;
   esac

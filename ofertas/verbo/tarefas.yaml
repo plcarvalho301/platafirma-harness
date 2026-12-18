@@ -1119,10 +1119,12 @@ operacoes:
   - nome: decisao
     ato_catalogo: escrever
     modo: "leitura|escrita"
-    resumo: Registra decisões imutáveis do dono no card e lista o histórico de decisões vigentes e corrigidas.
+    resumo: Registra, lista, edita e apaga decisões do dono no card.
     forma:
       - "tarefas decisao registrar <chave> (--texto \"<txt>\"|--texto-stdin) [--alternativa \"<txt>\"] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]"
       - "tarefas decisao listar <chave> [--json]"
+      - "tarefas decisao editar <chave> <did> (--texto \"<txt>\"|--texto-stdin) [--json]"
+      - "tarefas decisao apagar <chave> <did> [--json]"
     opcoes:
       - opcao: "--texto <txt>"
         resumo: Enunciado da decisão tomada pelo dono.
@@ -1149,23 +1151,24 @@ operacoes:
           valores:
             - registrar
             - listar
+            - editar
+            - apagar
           pode_faltar: false
-      credencial: Sessão ativa (listar sob portão do funil; registrar com sujeito, cadeira e sessão).
+      credencial: Sessão ativa (listar sob portão do funil; registrar, editar e apagar com sujeito e cadeira).
       antes: []
     contrapartida:
       volta:
         - nome: decisoes
           tipo: object
-          significado: Decisão registrada ou lista completa de decisões do card.
+          significado: Decisão registrada, editada, apagada ou lista completa de decisões do card.
           pode_faltar: false
-      muda: Sem efeito em listar; acrescenta decisão imutável em item_decisao.
+      muda: Sem efeito em listar; acrescenta, edita ou apaga decisão em item_decisao.
       repeticao: repete-com-a-mesma-chave
     recusas:
       - card-inexistente
       - card-terminal
       - argumento-invalido
       - combinacao-invalida
-      - decisao-imutavel
       - sujeito-ausente
       - rastreador-indisponivel
 
@@ -1215,14 +1218,6 @@ operacoes:
       - rastreador-indisponivel
 
 codigos:
-  - codigo: decisao-imutavel
-    classe_saida: erro
-    saida: 2
-    atos: [decisao]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Decisão gravada do dono não se altera nem se apaga."
-    cura: "Registre nova decisão apontando a anterior com --corrige <did>."
-    proximo: "tarefas decisao --help"
   - codigo: card-inexistente
     classe_saida: engano
     saida: 1

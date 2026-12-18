@@ -756,16 +756,20 @@ operacoes:
   - nome: decisao
     ato_catalogo: escrever
     escrita: true
-    resumo: registra e lista decisões imutáveis do dono no card
+    resumo: registra, lista, edita e apaga decisões do dono no card
     uso:
       - "tarefas decisao registrar <id> (--texto <txt>|--texto-stdin) [--alternativa <txt>] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]"
       - "tarefas decisao listar <id> [--json]"
+      - "tarefas decisao editar <id> <did> (--texto <txt>|--texto-stdin) [--json]"
+      - "tarefas decisao apagar <id> <did> [--json]"
     subcomandos:
       - registrar
       - listar
+      - editar
+      - apagar
     subcomandos_detalhe:
       - nome: registrar
-        resumo: registra nova decisão do dono (apenas acréscimo; correção cria novo registro apontando o anterior)
+        resumo: registra nova decisão do dono no card
         uso:
           - "tarefas decisao registrar <id> (--texto <txt>|--texto-stdin) [--alternativa <txt>] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]"
         flags:
@@ -794,6 +798,26 @@ operacoes:
           - flag: "--json"
             resumo: emite o histórico de decisões em JSON
         exemplo: "tarefas decisao listar 5073"
+      - nome: editar
+        resumo: edita o texto de uma decisão do dono no lugar
+        uso:
+          - "tarefas decisao editar <id> <did> (--texto <txt>|--texto-stdin) [--json]"
+        flags:
+          - flag: "--texto <txt>"
+            resumo: novo texto da decisão
+          - flag: "--texto-stdin"
+            resumo: lê o novo texto da entrada padrão
+          - flag: "--json"
+            resumo: emite a decisão atualizada em JSON
+        exemplo: "tarefas decisao editar 5073 12 --texto \"Seguir com corte simples\""
+      - nome: apagar
+        resumo: apaga uma decisão do dono e as versões que ela corrigiu
+        uso:
+          - "tarefas decisao apagar <id> <did> [--json]"
+        flags:
+          - flag: "--json"
+            resumo: emite o resultado do apagamento em JSON
+        exemplo: "tarefas decisao apagar 5073 12"
     flags:
       - flag: "--texto <txt>"
         resumo: enunciado da decisão tomada pelo dono
