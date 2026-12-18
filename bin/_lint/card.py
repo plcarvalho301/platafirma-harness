@@ -584,7 +584,14 @@ def detectar_nivel(texto: str) -> str:
 
 def _re_rotulo(rotulo: str) -> re.Pattern:
     r = re.escape(rotulo)
-    return re.compile(rf"^\s*(?:\*\*)?{r}(?:\*\*)?\s*:(?:\*\*)?\s?(.*)$")
+    return re.compile(
+        rf"^\s*(?:"
+        rf"(?:\*\*)?{r}(?:\*\*)?\s*:(?:\*\*)?\s?(.*)"
+        rf"|#{{1,6}}\s+(?:\*\*)?{r}(?:\*\*)?\s*:?\s*$"
+        rf"|<[Hh][1-6](?:\s[^>]*)?>\s*(?:\*\*)?{r}(?:\*\*)?\s*:?\s*</[Hh][1-6]>\s*$"
+        rf"|(?:\*\*)?{r}(?:\*\*)?\s*$"
+        rf")"
+    )
 
 
 _RES_ROTULO = {r: _re_rotulo(r) for r in ROTULOS_TWO_PAGER}
@@ -613,7 +620,7 @@ def _rotulo_da_linha(
     for rotulo, rx in tabela.items():
         m = rx.match(linha)
         if m:
-            return rotulo, m.group(1)
+            return rotulo, m.group(1) or ""
     return None
 
 

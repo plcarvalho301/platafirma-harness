@@ -252,6 +252,8 @@ def _montar_contexto_sessao(  # noqa: PLR0913 — núcleo único compartilhado p
     modo_leitura: bool = False,
     roteiro_salvo: Mapping[str, Any] | None = None,
     estado_sessao: Mapping[str, Any] | None = None,
+    sessao_id: str | None = None,
+    inteiro: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """Núcleo único de montagem de roteiro e pauta compartilhado por `abrir` e `ler`."""
     avisos: list[str] = []
@@ -266,14 +268,31 @@ def _montar_contexto_sessao(  # noqa: PLR0913 — núcleo único compartilhado p
             estado_sessao=estado_sessao,
         )
         conteudo_salvo = str(roteiro_salvo.get("conteudo") or "")
+        rev_atual = int(roteiro_salvo.get("revisao") or 1)
+        sha_salvo = _sha_curto(conteudo_salvo) if conteudo_salvo else None
+        cursores = (
+            estado_sessao.get("cursores")
+            if isinstance(estado_sessao, Mapping)
+            and isinstance(estado_sessao.get("cursores"), Mapping)
+            else {}
+        )
+        rev_cur = cursores.get("revisao_roteiro_entregue")
+        rev_entregue = int(rev_cur) if isinstance(rev_cur, int) and not isinstance(rev_cur, bool) else 1
+        mudou = rev_atual > rev_entregue
         roteiro_out: dict[str, Any] = {
             "cadeira": cadeira,
             "chapeu": chapeu,
-            "revisao": int(roteiro_salvo.get("revisao") or 1),
-            "sha": _sha_curto(conteudo_salvo) if conteudo_salvo else None,
-            "conteudo": conteudo_salvo,
+            "revisao": rev_atual,
+            "sha": sha_salvo,
             "atualizado_em": str(roteiro_salvo.get("atualizado_em") or ""),
+            "estado": "atualizado" if mudou else "inalterado",
         }
+        if sessao_id:
+            roteiro_out["ponteiro"] = (
+                f"sessao:{sessao_id}:roteiro@r{rev_atual}" + (f":{sha_salvo}" if sha_salvo else "")
+            )
+        if inteiro or mudou:
+            roteiro_out["conteudo"] = conteudo_salvo
         return roteiro_out, pauta, avisos
 
     entrada_porta: dict[str, object] = {"cadeira": cadeira, "pergunta": pergunta}
@@ -543,7 +562,7 @@ def ato_abrir(
     return _emitir_saida(payload, linhas, como_json=como_json)
 
 
-def ato_ler(*, sessao_arg: str | None, como_json: bool) -> int:
+def ato_ler(*, sessao_arg: str | None, como_json: bool, inteiro: bool = False) -> int:
     """Lê e remonta roteiro e pauta de uma sessão já aberta sem alterar a lousa."""
     sessao_id = _sessao_do_pedido(sessao_arg)
     if not sessao_id:
@@ -566,6 +585,8 @@ def ato_ler(*, sessao_arg: str | None, como_json: bool) -> int:
         modo_leitura=True,
         roteiro_salvo=reg.get("roteiro"),
         estado_sessao=reg.get("sessao"),
+        sessao_id=sessao_id,
+        inteiro=inteiro,
     )
     payload: dict[str, Any] = {
         "sessao_id": sessao_id,
@@ -577,8 +598,11 @@ def ato_ler(*, sessao_arg: str | None, como_json: bool) -> int:
         "roteiro": roteiro,
         "pauta": pauta,
     }
+    ponteiro_rot = roteiro.get("ponteiro") or f"r{revisao}"
+    estado_rot = roteiro.get("estado") or "inalterado"
     linhas = [
         f"sessao_id: {sessao_id} · cadeira: {cadeira} · chapeu: {chapeu or 'nenhum'} · revisao: {revisao}",
+        f"roteiro: {ponteiro_rot} ({estado_rot})",
         f"pauta: {pauta.get('conteudo', '')}",
     ]
     return _emitir_saida(payload, linhas, como_json=como_json)
@@ -838,6 +862,7 @@ def _montar_parser(ato: str) -> _ParserExpediente:
         p.add_argument("--card", default=None)
         p.add_argument("--turno", default=None)
         p.add_argument("--chave", default=None)
+        p.add_argument("--inteiro", action="store_true")
     return p
 
 
@@ -891,7 +916,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return ato_ler_lousa(sessao_arg=ns.sessao_id, ns=ns)
         if any((ns.alvo, ns.item_alvo, ns.card, ns.turno, ns.chave)):
             return ato_ler_item(sessao_arg=ns.sessao_id, ns=ns)
-        return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json))
+        return ato_ler(sessao_arg=ns.sessao_id, como_json=bool(ns.json), inteiro=bool(ns.inteiro))
     return ato_descansar(
         sessao_arg=ns.sessao_id,
         como_json=bool(ns.json),

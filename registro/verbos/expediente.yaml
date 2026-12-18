@@ -120,7 +120,7 @@ operacoes:
       - lousa
     resumo: lê e remonta roteiro e pauta de uma sessão aberta sem alterar a lousa; com `lousa` ou `--cadeira`, lê a lousa (ou um item dela) de qualquer cadeira sem exigir sessão aberta
     uso:
-      - "expediente ler [--sessao-id <uuid>] [--json]"
+      - "expediente ler [--sessao-id <uuid>] [--inteiro] [--json]"
       - "expediente ler lousa --cadeira <slug> [--json]"
       - "expediente ler <chave> [--cadeira <slug>] [--sessao-id <uuid>] [--json]"
       - "expediente ler (--card <n>|--turno <id>|--chave <k>) [--sessao-id <uuid>] [--json]"
@@ -135,6 +135,8 @@ operacoes:
         resumo: abre o item pela chave literal
       - flag: "--sessao-id <uuid>"
         resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
+      - flag: "--inteiro"
+        resumo: inclui o texto integral do roteiro mesmo quando a revisão não mudou
       - flag: "--json"
         resumo: emite roteiro e pauta, ou o item, estruturados em JSON
     exemplo: "expediente ler card:5024 --sessao-id <uuid> --json"
