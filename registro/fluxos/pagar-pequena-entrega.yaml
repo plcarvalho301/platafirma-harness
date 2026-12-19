@@ -146,7 +146,6 @@ secoes:
     quem_escreve: executora
     obrigatoriedade: opcional
     grupo: entrada
-    vale_como_ordem: nunca
   - chave: resultado-esperado
     rotulo: Resultado esperado
     ordem: 2
@@ -154,7 +153,6 @@ secoes:
     quem_escreve: executora
     obrigatoriedade: opcional
     grupo: entrada
-    vale_como_ordem: nunca
   - chave: premissas
     rotulo: Premissas
     ordem: 3
@@ -162,7 +160,6 @@ secoes:
     quem_escreve: executora
     obrigatoriedade: opcional
     grupo: entrada
-    vale_como_ordem: nunca
   - chave: diagnostico
     rotulo: Diagnóstico
     ordem: 4
@@ -170,7 +167,6 @@ secoes:
     quem_escreve: executora
     obrigatoriedade: opcional
     grupo: miolo
-    vale_como_ordem: nunca
   - chave: propostas
     rotulo: Propostas
     ordem: 5
@@ -178,7 +174,6 @@ secoes:
     quem_escreve: executora
     obrigatoriedade: opcional
     grupo: miolo
-    vale_como_ordem: nunca
   - chave: riscos
     rotulo: Riscos
     ordem: 6
@@ -186,7 +181,6 @@ secoes:
     quem_escreve: executora
     obrigatoriedade: opcional
     grupo: miolo
-    vale_como_ordem: nunca
   - chave: compromissos
     rotulo: Compromissos
     ordem: 7
@@ -195,7 +189,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-execucao]
     grupo: saida
-    vale_como_ordem: nunca
   - chave: avaliacao
     rotulo: Avaliação
     ordem: 8
@@ -204,7 +197,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [entregue]
     grupo: saida
-    vale_como_ordem: nunca
 
 ligacoes_obrigatorias:
   - ligacao: toca

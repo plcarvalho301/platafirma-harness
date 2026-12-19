@@ -309,7 +309,6 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: entrada
-    vale_como_ordem: aceite-frente
   - chave: resultado-esperado
     rotulo: Resultado esperado
     ordem: 2
@@ -318,7 +317,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-homologacao]
     grupo: entrada
-    vale_como_ordem: aceite-frente
   - chave: premissas
     rotulo: Premissas
     ordem: 3
@@ -327,7 +325,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-homologacao]
     grupo: entrada
-    vale_como_ordem: aceite-frente
   - chave: diagnostico
     rotulo: Diagnóstico
     ordem: 4
@@ -336,7 +333,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer, em-desenho, em-homologacao]
     grupo: miolo
-    vale_como_ordem: aceite-frente
   - chave: propostas
     rotulo: Propostas
     ordem: 5
@@ -344,7 +340,6 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: miolo
-    vale_como_ordem: aceite-frente
   - chave: riscos
     rotulo: Riscos
     ordem: 6
@@ -352,7 +347,6 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: miolo
-    vale_como_ordem: aceite-frente
   - chave: compromissos
     rotulo: Compromissos
     ordem: 7
@@ -361,7 +355,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-desenho, em-homologacao]
     grupo: saida
-    vale_como_ordem: aceite-frente
   - chave: avaliacao
     rotulo: Avaliação
     ordem: 8
@@ -369,7 +362,6 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: saida
-    vale_como_ordem: aceite-frente
 
 ligacoes_obrigatorias:
   - ligacao: toca

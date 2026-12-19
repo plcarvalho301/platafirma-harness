@@ -496,18 +496,6 @@
             "pos-morte"
           ]
         },
-        "vale_como_ordem": {
-          "type": "string",
-          "enum": [
-            "gravacao",
-            "aposta",
-            "homologacao",
-            "aceite-frente",
-            "aposta-pai",
-            "registro-negocio",
-            "nunca"
-          ]
-        },
         "colunas": {
           "type": "array",
           "items": {

@@ -340,7 +340,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer, priorizada]
     grupo: entrada
-    vale_como_ordem: aposta
   - chave: resultado-esperado
     rotulo: Resultado esperado
     ordem: 2
@@ -349,7 +348,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [priorizada]
     grupo: entrada
-    vale_como_ordem: aposta
   - chave: premissas
     rotulo: Premissas
     ordem: 3
@@ -358,7 +356,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [priorizada]
     grupo: entrada
-    vale_como_ordem: aposta
   - chave: diagnostico
     rotulo: Diagnóstico
     ordem: 4
@@ -366,7 +363,6 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: miolo
-    vale_como_ordem: aposta
   - chave: propostas
     rotulo: Propostas
     ordem: 5
@@ -375,7 +371,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [em-parecer, priorizada]
     grupo: miolo
-    vale_como_ordem: aposta
   - chave: riscos
     rotulo: Riscos
     ordem: 6
@@ -383,7 +378,6 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: miolo
-    vale_como_ordem: aposta
   - chave: compromissos
     rotulo: Compromissos
     ordem: 7
@@ -391,7 +385,6 @@ secoes:
     quem_escreve: cadeira-dona
     obrigatoriedade: opcional
     grupo: saida
-    vale_como_ordem: aposta
   - chave: avaliacao
     rotulo: Avaliação
     ordem: 8
@@ -400,7 +393,6 @@ secoes:
     obrigatoriedade: obrigatoria
     obrigatoria_em: [priorizada]
     grupo: saida
-    vale_como_ordem: aposta
 
 ligacoes_obrigatorias:
   - ligacao: toca
