@@ -2,8 +2,8 @@
 # tarefas — conduz o card, da demanda captada à entrega
 # capacidade: tarefas
 # dono: gestao-estrategica
-# use para: SEMPRE que o assunto for card, épico, feature, story ou incidente; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card», sign-off; e sempre que o pacto quebrar ou uma execução cair
-# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, assinar, compromisso, pedir, converter, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono, decisao, fluxo (leitura, trabalho)
+# use para: SEMPRE que o assunto for card, épico, feature, story ou incidente; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card»; e sempre que o pacto quebrar ou uma execução cair
+# atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, compromisso, pedir, converter, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono, fluxo (leitura, trabalho)
 #
 # Texto do controle. Todo ato cai na face Entrega.
 # Rótulo: verbo no infinitivo e objeto sem artigo, um verbo por tipo de ato (Listar uma coleção,
@@ -24,7 +24,6 @@
 # rotulo: mover=Mover card
 # rotulo: fechar=Fechar card
 # rotulo: apagar=Apagar card
-# rotulo: assinar=Assinar card
 # rotulo: compromisso=Ler quadro de compromisso
 # rotulo: pedir=Pedir ideia como card
 # rotulo: converter=Converter incidente em story
@@ -38,7 +37,6 @@
 # rotulo: aceite=Conferir aceite de card
 # rotulo: abrange=Declarar abrangência da story
 # rotulo: espera-dono=Listar espera do dono
-# rotulo: decisao=Administrar decisões do dono
 # rotulo: fluxo=Consultar ou trocar fluxo de card
 # volta: listar=sim — só lê
 # volta: listar-tudo=sim — só lê
@@ -53,7 +51,6 @@
 # volta: mover=sim — tarefas mover ao estado de antes, onde o fluxo deixa (a recusa diz para onde se pode ir)
 # volta: fechar=nao
 # volta: apagar=nao
-# volta: assinar=nao
 # volta: compromisso=sim — só lê
 # volta: pedir=nao
 # volta: converter=nao
@@ -67,7 +64,6 @@
 # volta: aceite=nao
 # volta: abrange=sim — tarefas abrange <story> --retirar <componente>
 # volta: espera-dono=sim — só lê
-# volta: decisao=nao
 # volta: fluxo=nao
 # Backend: `platafirma-rastreador` (API própria).
 #
@@ -200,25 +196,18 @@ uso:
                                           (`--fluxo` obrigatório em épico, feature, story e incidente;
                                           task e ideia em captada não o levam)
   tarefas modelo story derivada           a story que sai da formalização: aponta R<n>, D<n> ou Peça
-  tarefas modelo comentario <tipo>        o comentário tipado: pergunta, buraco,
-                                          requisito ou decisão
   tarefas modelo story refinada           o Plano: segunda camada da story, escrita pela
                                           cadeira dona em em-refinamento-tecnico, depois de
                                           ler o código; a executora, quando é outra, revisa
                                           antes de começar (classe story)
-  tarefas comentar <id> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]...
-                        [--etiqueta <t>]... [--cita <txt>] [--responde-a <n>]
-                        [--revisa <n> --relacao corrige|retrata] ["<txt>"]
+  tarefas comentar <id> [--stdin] ["<txt>"]
                                           cria comentário no card (sem texto, lê stdin)
-  tarefas comentar <id> --fecha <n> "<resultado> — <destino>"
-                                          fecha o comentário n gravando nova mensagem ligada a ele
-                                          sem alterar o texto original
   tarefas comentar <id> --edita <n> ["<txt>"]
                                           troca o corpo do comentário n (lê stdin se sem texto,
                                           converte em HTML como na criação)
   tarefas comentar <id> --apaga <n>       apaga sumariamente o comentário n do card em chamada
                                           única, sem trava
-  tarefas comentarios <id> [--tipo <t>|--todos-tipos] [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>]
+  tarefas comentarios <id> [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>]
                            [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro]
                                           lista os comentários vigentes do item, em ordem;
                                           --historico inclui mensagens corrigidas e retratadas.
@@ -236,9 +225,6 @@ uso:
                                           se PODE ir a partir do estado atual. Item com
                                           pai devolve junto o derivado do pai e as irmãs
                                           abertas — é a âncora do PARCIAL.
-  tarefas mover <pai> priorizada --decisao <n>
-                                          a aposta: <n> é o comentário de decisão do PRÓPRIO
-                                          pai; sem ele a API recusa dizendo como informar (R36)
   tarefas mover <id> <estado> --encadear
                                           passa por cada estado do meio até o destino, um
                                           por transição e tudo ou nada; no incidente, anda
@@ -250,9 +236,6 @@ uso:
   tarefas apagar <id> [--cascata]        APAGA o item. Fora do miolo do fluxo (funil e
                                          terminal); `--cascata` leva a subárvore e
                                          os itens englobados por ele junto.
-  tarefas assinar <id> --aprovador <c> [--decisao aprovado|recusado] [--motivo "<txt>"]
-  tarefas assinar listar <id> [--json]    sign-off. Sem --decisao, inscreve o aprovador
-                                          como PENDENTE (`recusado` exige --motivo); `listar` lê os sign-offs
   tarefas compromisso [--json]            configuração do quadro de compromisso e resumo do balde aberto
   tarefas pedir <ideia> --nivel <epico|feature|story> [--fluxo <slug>] [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo "<txt>"] [--originacao <o>] [--registro "<txt>"] [--json]
                                           pede uma ideia aberta no nível escolhido transferindo insumos
@@ -278,7 +261,7 @@ uso:
                                           balde de débito técnico: dado do rastreador, uma linha
                                           por débito (rito §4); `dt` sem sub lista os atos
   tarefas estados [--json]                os estados do registro, com fase
-  tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar>
+  tarefas inventario <ler|criar|editar|cortar|ligar|desligar>
                                           o inventário da feature (peças, regras de negócio e produtos
                                           documentais), dado do rastreador. A chave é
                                           <feature>.<p|r|d><n>, como 4314.r3, e o número e o evento de
@@ -290,7 +273,6 @@ uso:
                                           pronto para a aposta e pai em homologação; à parte,
                                           o que está com as cadeiras — abertos por card, com a
                                           marca de órfão (R30)
-  tarefas decisao <registrar|listar|editar|apagar>  registra, lista, edita ou apaga decisões do dono no card
   tarefas fluxo <listar|ler|trocar>       lista fluxos declarados, lê um fluxo ou troca o fluxo do card
 
 NÃO HÁ PROJETO neste modelo; o recorte é por eixo
@@ -579,7 +561,7 @@ _regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cade
 
 _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4=curl_err) e emite diagnóstico + JSON estruturado
   local corpo="${1:-}" http_code="${2:-}" rota="${3:-}" curl_err="${4:-}"
-  local api_cod="" erro="" frase="" exige="" caminho="" motivos="" aceitos="" fecho_atual="" fatos_json='{}'
+  local api_cod="" erro="" frase="" exige="" caminho="" motivos="" aceitos="" fatos_json='{}'
   if [ -n "$corpo" ] && printf '%s' "$corpo" | jq -e 'type == "object"' >/dev/null 2>&1; then
     api_cod=$(printf '%s' "$corpo" | jq -r '
       if (.codigo // "") != "" then .codigo
@@ -603,15 +585,14 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
       end) | join(" → ")' 2>/dev/null || true)
     motivos=$(printf '%s' "$corpo" | jq -r '(.motivos // [])[] | "  \(.codigo)\t\(.nome)"' 2>/dev/null || true)
     aceitos=$(printf '%s' "$corpo" | jq -r '(.aceitos // [])[] | "  aceito: \(.codigo) (\(.nome))"' 2>/dev/null || true)
-    fecho_atual=$(printf '%s' "$corpo" | jq -r 'if .fecho_atual then "  já fechado: \(.fecho_atual.resultado) — \(.fecho_atual.destino) (\(.fecho_atual.por // "—"), \(.fecho_atual.em))" else empty end' 2>/dev/null || true)
     fatos_json=$(printf '%s' "$corpo" | jq -c '
       (if (.fatos | type) == "object" then .fatos else {} end)
       + ([
           "detail", "destinos", "frase_destinos", "caminho", "motivos", "validos",
-          "faltam", "decisao", "abertos", "vivos_story", "insumos_story", "exige",
-          "apagado", "fecho_atual", "aceitos", "linha", "recusados",
+          "faltam", "abertos", "vivos_story", "insumos_story", "exige",
+          "apagado", "aceitos", "linha", "recusados",
           "comentario_id", "insumo_id", "estado",
-          "fluxo", "fluxos_validos", "secao", "decisao_id", "corrige_decisao_id"
+          "fluxo", "fluxos_validos", "secao"
         ] as $ks | . as $c | reduce $ks[] as $k ({}; if ($c[$k] != null) then . + {($k): $c[$k]} else . end))' 2>/dev/null || printf '{}')
   fi
   if [ -z "$erro" ] && [ -n "$(printf '%s' "$corpo" | tr -d '[:space:]')" ]; then
@@ -621,12 +602,6 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
   erro="${erro//\`?cascata=1\`/\`--cascata\`}"
   if [ "$exige" = "registro-de-negocio" ]; then
     erro="$erro · tarefas criar \"<título>\" --registro \"<porquê>\" (com --estado priorizada exige corpo no padrão; item existente: tarefas comentar <id> \"registro de negócio: <porquê>\" e repita o ato)"
-  fi
-  if [ "$exige" = "decisao" ] || printf '%s' "$erro" | grep -qiE 'informe decis[aã]o'; then
-    case "$erro" in
-      *"--decisao"*) ;;
-      *) erro="$erro · tarefas mover <id> priorizada --decisao <n>" ;;
-    esac
   fi
   [ -n "$caminho" ] && erro="$erro · caminho: $caminho"
   if [ -z "$erro" ]; then
@@ -641,7 +616,6 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
   printf '%s\n' "$erro" >&2
   [ -n "$motivos" ] && printf 'motivos (um destes códigos em --motivo):\n%s\n' "$motivos" >&2
   [ -n "$aceitos" ] && printf '%s\n' "$aceitos" >&2
-  [ -n "$fecho_atual" ] && printf '%s\n' "$fecho_atual" >&2
   local saida=1 cod_verbo="" disp_ov="" proximo="" ato_atual="${cmd:-ler}"
   case "$http_code" in
     ''|000)
@@ -674,45 +648,34 @@ _recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4
     400|422)
       saida=2
       case "$api_cod" in
-        argumento-invalido|transicao-recusada|valor-fora-do-registro|tipo-comentario-invalido|veredito-invalido|estagio-proibido|trecho-invalido|cascata-exigida|motivo-ausente|pai-ausente|registro-ausente|combinacao-invalida|item-inventario-nao-validavel|tipo-modelo-invalido)
+        argumento-invalido|transicao-recusada|valor-fora-do-registro|veredito-invalido|estagio-proibido|trecho-invalido|cascata-exigida|motivo-ausente|pai-ausente|registro-ausente|combinacao-invalida|tipo-modelo-invalido)
           cod_verbo="$api_cod" ;;
         *) cod_verbo="argumento-invalido" ;;
       esac
       case "$cod_verbo" in
-        transicao-recusada)
-          if [ "$exige" = "decisao" ]; then
-            proximo="tarefas mover <id> priorizada --decisao <n>"
-          else
-            proximo="tarefas estados"
-          fi ;;
-        tipo-comentario-invalido) proximo="tarefas comentar --help" ;;
-        veredito-invalido)        proximo="tarefas aceite --help" ;;
+        transicao-recusada) proximo="tarefas estados" ;;
+        veredito-invalido)  proximo="tarefas aceite --help" ;;
         valor-fora-do-registro)
           if printf '%s' "$erro" | grep -qiE 'capacidad'; then
             proximo="busca listar capacidade"
           else
             proximo="tarefas estados"
           fi ;;
-        *)                        proximo="tarefas $ato_atual --help" ;;
+        *)                  proximo="tarefas $ato_atual --help" ;;
       esac
       case "$erro" in
-        *"insumo não é tipo de comentário"*|*"/insumos"*)
-          cod_verbo="tipo-comentario-invalido"
-          proximo='tarefas insumo criar <card> --vira <classe> --titulo "<título>" --desc-stdin' ;;
         *"fluxo desconhecido"*|*"não aceita card"*|*"não existe na projeção"*)
           proximo="tarefas fluxo listar" ;;
       esac ;;
     409)
       case "$api_cod" in
         sem-rodada-aberta)       saida=1; cod_verbo="sem-rodada-aberta"; proximo="tarefas aceite --help" ;;
-        comentario-fechado)      saida=1; cod_verbo="comentario-fechado"; proximo="tarefas comentarios --help" ;;
         card-entregue)           saida=1; cod_verbo="card-entregue"; proximo="tarefas listar" ;;
         conflito-de-ideia)       saida=1; cod_verbo="conflito-de-ideia"; proximo="tarefas listar" ;;
         balde-ja-saiu)           saida=1; cod_verbo="balde-ja-saiu"; proximo="tarefas dt listar" ;;
         posto-em-disputa)        saida=2; cod_verbo="posto-em-disputa"; proximo="tarefas $ato_atual --help" ;;
         ciclo-de-bloqueio)       saida=2; cod_verbo="ciclo-de-bloqueio"; proximo="tarefas bloquear --help" ;;
         vinculo-invalido)        saida=2; cod_verbo="vinculo-invalido"; proximo="tarefas $ato_atual --help" ;;
-        comentario-em-uso)       saida=2; cod_verbo="comentario-em-uso"; proximo="tarefas comentar --help" ;;
         insumo-estado-invalido)  saida=2; cod_verbo="insumo-estado-invalido"; proximo="tarefas insumo --help" ;;
         despacho-sem-elegiveis)  saida=2; cod_verbo="despacho-sem-elegiveis"; proximo="tarefas dt listar" ;;
         *)                       saida=2; cod_verbo="${api_cod:-vinculo-invalido}"; proximo="tarefas $ato_atual --help" ;;
@@ -857,7 +820,6 @@ def recontar($t):
      then .do_dono.total = (
        [
          (.do_dono.perguntas // [])[],
-         (.do_dono.regras_pendentes // [])[],
          (.do_dono.prontos_para_aposta // [])[],
          (.do_dono.em_homologacao // [])[]
        ]
@@ -1670,12 +1632,6 @@ mapa_de() { # mapa_de <id>
   printf '%s' "$m"
 }
 
-# CARD #347: a leitura mostra quem falta assinar, e SEM chamada extra — o detalhe do item
-# já devolve `sign_offs` desde o #466. Enquanto não estava aqui, a informação existia na API
-# e não existia para quem lê pelo terminal, que é a superfície que a cadeira tem.
-#
-# PENDENTE PRIMEIRO, e a ordem é o ponto: é ele que segura o item em `Em parecer`, e é a
-# única linha sobre a qual alguém pode agir agora. Respondido é registro; pendente é dívida.
 ler() {
   local ref_bruta="" id="" so_cabecalho=0 direto=0 todas_filhas=0 como_json=0
   local -a leitura_args=()
@@ -1771,46 +1727,16 @@ ler() {
       | PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --stdin --rotulo "tarefas ler" "${leitura_args[@]}"
     return 0
   fi
-  local decisoes_json='[]'
-  if printf '%s' "$j" | jq -e '(.decisoes | type) == "array"' >/dev/null 2>&1; then
-    decisoes_json=$(printf '%s' "$j" | jq -c '.decisoes')
-  else
-    local id_dec resp_dec parsed_dec
-    id_dec=$(printf '%s' "$j" | jq -r '.chave // .id // empty')
-    [ -n "$id_dec" ] || id_dec="$id"
-    resp_dec=$(busca GET "/itens/$id_dec/decisoes" 2>/dev/null || true)
-    if [ -n "$resp_dec" ]; then
-      parsed_dec=$(printf '%s' "$resp_dec" | jq -c 'if (.decisoes | type) == "array" then .decisoes else [] end' 2>/dev/null || true)
-      [ -n "$parsed_dec" ] && decisoes_json="$parsed_dec"
-    fi
-  fi
   {
     [ -n "$troca_linha" ] && printf '%s\n' "$troca_linha"
-    printf '%s' "$j" | jq -r --argjson term "$term" --argjson decisoes "$decisoes_json" "$JQ_ROT"'
+    printf '%s' "$j" | jq -r --argjson term "$term" "$JQ_ROT"'
       def _trim: tostring | sub("^[[:space:]]+"; "") | sub("[[:space:]]+$"; "");
       def _fmt_sec($rot; $txt):
         if $txt == "" then "\($rot):"
         elif ($txt | contains("\n")) then "\($rot):\n\($txt)"
         else "\($rot): \($txt)"
         end;
-      def _fmt_dec($dv):
-        ["Decisões do dono:"]
-        + [$dv[] | "  - #\(.id) (\(.data // "—") · sessão \(.sessao // "—")) \(.texto)"
-                   + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)
-                   + (if .corrige_decisao_id != null then " · corrige #\(.corrige_decisao_id)" else "" end)
-                   + (if .formaliza_decisao_id != null then " · formaliza #\(.formaliza_decisao_id)" else "" end)]
-        | join("\n");
-      def _fmt_signoff:
-        if ((.sign_offs // []) | length) > 0 then
-          (["sign-off:"]
-           + [.sign_offs[] | select(.decisao == null) | "  PENDENTE  \(.aprovador)"]
-           + [.sign_offs[] | select(.decisao != null)
-              | "  \(.decisao | ascii_upcase)  \(.aprovador)"
-                + (if .texto then " — \(.texto)" else "" end)])
-          | join("\n")
-        else null end;
-      ([($decisoes // [])[] | select(if .vigente != null then .vigente else ((.corrigida_por // []) | length == 0) end)]) as $dv
-      | (
+      (
       "# \(.titulo)",
       "\(rot) · \(if .classe == "incidente" then "incidente" else (.nivel_nome // "—") end) · "
       + (if .estado_derivado != null
@@ -1838,8 +1764,6 @@ ler() {
          | (if $ped != null then (($ped.texto // "") | _trim) else "" end) as $ped_txt
          | ((if $ped != null then (($ped.rotulo // "Pedido") | _trim) else "Pedido" end) | if . == "" then "Pedido" else . end) as $ped_rot
          | (if $ped_txt == "" then "Pedido: (não registrado)" else _fmt_sec($ped_rot; $ped_txt) end) as $bloco_ped
-         | (if ($dv | length) > 0 then _fmt_dec($dv) else "Decisões do dono: nenhuma" end) as $bloco_dec
-         | _fmt_signoff as $bloco_so
          | (reduce ([(.secoes // [])[]
              | select(.chave != "pedido")
              | ((.rotulo // .chave // "") | _trim) as $r
@@ -1855,15 +1779,11 @@ ler() {
                end)
             | .out
             | join("\n\n")) as $bloco_fluxo
-         | ([$bloco_ped, $bloco_dec, $bloco_so, (if $bloco_fluxo != "" then $bloco_fluxo else null end)]
+         | ([$bloco_ped, (if $bloco_fluxo != "" then $bloco_fluxo else null end)]
             | map(select(. != null and . != ""))
             | join("\n\n"))
        else
-         ([ (if ($dv | length) > 0 then _fmt_dec($dv) else null end),
-            _fmt_signoff,
-            (if (.descricao // "") != "" then .descricao else null end) ]
-          | map(select(. != null and . != ""))
-          | join("\n\n"))
+         (if (.descricao // "") != "" then .descricao else "" end)
        end))' | para_texto
     # Story #4317 (feature 4314): a feature mostra a linha das contagens do inventário, sem os
     # itens, e a story mostra as regras que cumpre, inteiras, e os produtos documentais que muda.
@@ -1961,117 +1881,6 @@ pai_e_irmas() { # pai_e_irmas <id-do-pai>
   else
     printf '  nenhuma filha aberta no pai — conferência da gestão estratégica ou da cadeira dona, depois o dono dá entregue\n'
   fi
-}
-
-# SIGN-OFF PELO VERBO. A rota precisava de verbo dedicado para registrar
-# assinatura formal de emenda de
-# modelo, e assinar dependia de alguém lembrar de montar o JSON na mão. Regra que depende de
-# lembrança é regra morta — é o mesmo defeito que o dono apontou no #348 sobre `tarefas
-# mover`.
-#
-# PENDENTE É O CASO COMUM, e por isso `--decisao` é opcional: quem escreve o card INSCREVE
-# os aprovadores antes de qualquer um deles responder ("o item permanece enquanto houver
-# aprovador pendente", F9 §4.3). Verbo que exigisse decisão só saberia registrar o fim, e o
-# começo — que é o que trava o item — continuaria no JSON na mão.
-#
-# `--motivo` E NÃO `--texto`, e a divergência do nome de campo da API é deliberada: `motivo`
-# é a palavra que `mover`, `fechar` e `apagar` já usam neste verbo para "por que você fez
-# isso". Duas palavras para a mesma coisa em quatro subcomandos vizinhos é o tipo de atrito
-# que se paga em toda chamada.
-assinar_listar() { # assinar listar <id> [--json]
-  local ref="" como_json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) como_json=1; shift ;;
-      -*)
-        local msg_al="tarefas assinar listar: opção desconhecida: $1 (uso: tarefas assinar listar <id> [--json])"
-        printf '%s\n' "$msg_al" >&2
-        _emitir_erro 2 "argumento-invalido" "tarefas assinar listar" "$1" "verbo:tarefas#o-que-trava" "$msg_al" "tarefas assinar --help"
-        return 2 ;;
-      *)
-        if [ -z "$ref" ]; then
-          ref="$1"; shift
-        else
-          local msg_ale="tarefas assinar listar: argumento extra inesperado: $1"
-          printf '%s\n' "$msg_ale" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas assinar listar" "$1" "verbo:tarefas#o-que-trava" "$msg_ale" "tarefas assinar --help"
-          return 2
-        fi ;;
-    esac
-  done
-  if [ -z "$ref" ]; then
-    printf 'uso: tarefas assinar listar <id> [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas assinar listar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do card em tarefas assinar listar <id>." "tarefas assinar --help"
-    return 2
-  fi
-  local id resp
-  id=$(so_id "$ref") || return $?
-  resp=$(busca GET "/itens/$id/assinaturas") || return $?
-  _registrar_escopo_sessao "$id"
-  if [ "$como_json" -eq 1 ]; then
-    printf '%s\n' "$resp"
-    return 0
-  fi
-  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" "$JQ_ROT"'
-    (rotk(.chave) // $it) as $alvo
-    | if ((.sign_offs // []) | length) == 0 then
-        "(sem sign-offs em \($alvo))"
-      else
-        "sign-offs de \($alvo) (\(.pendentes // 0) pendente(s)):",
-        (.sign_offs[] | select(.decisao == null) | "  PENDENTE\t\(.aprovador)"),
-        (.sign_offs[] | select(.decisao != null)
-         | "  \(.decisao | ascii_upcase)\t\(.aprovador)"
-           + (if .texto then " — \(.texto)" else "" end))
-      end'
-}
-
-assinar() {
-  if [ "${1:-}" = "listar" ]; then
-    shift
-    assinar_listar "$@"
-    return $?
-  fi
-  if [ $# -eq 0 ]; then
-    printf 'uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo "<txt>"] | tarefas assinar listar <id> [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas assinar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o card e --aprovador <cadeira>, ou tarefas assinar listar <id>." "tarefas assinar --help"
-    return 2
-  fi
-  local ref="$1"; shift
-  case "$ref" in
-    -*)
-      printf 'tarefas assinar: esperado <id> ou listar, recebido %s\n' "$ref" >&2
-      _emitir_erro 2 "argumento-invalido" "tarefas assinar" "$ref" "verbo:tarefas#o-que-trava" "Informe o card antes das opções ou use tarefas assinar listar <id>." "tarefas assinar --help"
-      return 2 ;;
-  esac
-  local aprovador="" decisao="" motivo=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --aprovador) [ $# -ge 2 ] && [ -n "$2" ] || { printf 'tarefas assinar: --aprovador exige cadeira\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas assinar" "--aprovador" "verbo:tarefas#o-que-trava" "Informe a cadeira aprovadora em --aprovador." "tarefas assinar --help"; return 2; }; aprovador="$2"; shift 2 ;;
-      --decisao)   [ $# -ge 2 ] && [ -n "$2" ] || { printf 'tarefas assinar: --decisao exige aprovado ou recusado\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas assinar" "--decisao" "verbo:tarefas#o-que-trava" "Informe aprovado ou recusado em --decisao." "tarefas assinar --help"; return 2; }; decisao="$2"; shift 2 ;;
-      --motivo|--texto) [ $# -ge 2 ] || { printf 'tarefas assinar: %s exige texto\n' "$1" >&2; _emitir_erro 2 "argumento-invalido" "tarefas assinar" "$1" "verbo:tarefas#o-que-trava" "Informe o texto do motivo." "tarefas assinar --help"; return 2; }; motivo="$2"; shift 2 ;;
-      *)
-        local msg_as="tarefas assinar: opção desconhecida: $1"
-        printf '%s\n' "$msg_as" >&2
-        _emitir_erro 2 "argumento-invalido" "tarefas assinar" "$1" "verbo:tarefas#o-que-trava" "$msg_as" "tarefas assinar --help"
-        return 2 ;;
-    esac
-  done
-  if [ -z "$aprovador" ]; then
-    printf 'uso: tarefas assinar <id> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo "<txt>"]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas assinar" "--aprovador" "verbo:tarefas#o-que-trava" "Informe --aprovador <cadeira> ao registrar sign-off." "tarefas assinar --help"
-    return 2
-  fi
-  local id; id=$(so_id "$ref") || return $?
-  local resp
-  resp=$(jq -n --arg a "$aprovador" --arg d "$decisao" --arg t "$motivo" \
-     '{aprovador:$a}
-      + (if $d == "" then {} else {decisao:$d} end)
-      + (if $t == "" then {} else {texto:$t} end)' \
-    | envia POST "/itens/$id/assinaturas") || return $?
-  printf '%s' "$resp" \
-    | jq -r --arg it "$(rotulo_de "$id")" '"sign-off de \(.aprovador) em \($it): \(.decisao // "PENDENTE")"
-             + (if .texto then " — \(.texto)" else "" end)'
-  _registrar_escopo_sessao "$id"
 }
 
 # Carrega a projeção normalizada de fluxos ({fluxos_padrao_por_nivel, fluxos: {id: def}}) via
@@ -2823,10 +2632,6 @@ comentar() {
   id=$(so_id "$id") || return $?
   local ref_id; ref_id=$(_ref_comando "$id")
   shift
-  if [ "${1:-}" = "--fecha" ]; then
-    fechar_comentario "$id" "${2:-}" "${3:-}" "${4:-}"
-    return
-  fi
   if [ "${1:-}" = "--edita" ]; then
     editar_comentario "$id" "${2:-}" "${3:-}"
     return
@@ -2845,49 +2650,11 @@ comentar() {
     apagar_comentario "$id" "$1"
     return
   fi
-  local ato="" alvo="" cita="" responde_a="" revisa="" relacao="" txt="" leu_txt=false
-  local dest='[]' apoio='[]' etiq='[]'
+  local txt="" leu_txt=false
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ato)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--ato" --cura "Informe o valor de --ato em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        ato="$2"; shift 2 ;;
-      --destinatario)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--destinatario" --cura "Informe a cadeira após --destinatario em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        dest=$(jq -c --arg v "$2" '. + [$v]' <<<"$dest"); shift 2 ;;
-      --alvo)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--alvo" --cura "Informe o valor de --alvo em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        alvo="$2"; shift 2 ;;
-      --apoio)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--apoio" --cura "Informe a referência após --apoio em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        apoio=$(jq -c --arg v "$2" '. + [$v]' <<<"$apoio"); shift 2 ;;
-      --etiqueta)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--etiqueta" --cura "Informe a chave de ficha após --etiqueta em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        etiq=$(jq -c --arg v "$2" '. + [$v]' <<<"$etiq"); shift 2 ;;
-      --cita)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--cita" --cura "Informe o trecho citado após --cita em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        cita="$2"; shift 2 ;;
-      --responde-a)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--responde-a" --cura "Informe o número do comentário após --responde-a em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        responde_a=$(_so_num "$2") || exit 2; shift 2 ;;
-      --revisa)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--revisa" --cura "Informe o número do comentário após --revisa em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        revisa=$(_so_num "$2") || exit 2; shift 2 ;;
-      --relacao)
-        [ $# -ge 2 ] && [ -n "$2" ] || ajuda_recusar_uso tarefas comentar --codigo "argumento-ausente" --onde "tarefas comentar" --recebido "--relacao" --cura "Informe corrige ou retrata após --relacao em tarefas comentar ${ref_id}." --proximo "tarefas comentar --help"
-        relacao="$2"; shift 2 ;;
       --stdin)
         shift ;;
-      --tipo|--texto|--tipo=*|--texto=*)
-        local _flag_bad="${1%%=*}" _prox_bad="tarefas comentar --help"
-        [ "$_flag_bad" = "--tipo" ] && _prox_bad="tarefas modelo comentario"
-        ajuda_recusar_uso tarefas comentar \
-          --codigo "flag-desconhecida" \
-          --onde "tarefas comentar" \
-          --recebido "$_flag_bad" \
-          --regra "tarefas comentar não aceita $_flag_bad; o tipo vai como prefixo na primeira linha e o corpo vai posicional ou em stdin" \
-          --cura "tarefas comentar não aceita ${_flag_bad}: o tipo entra como prefixo na primeira linha («pergunta: ...», «buraco: ...», «requisito: ...», «decisão: ...») e o corpo vai como argumento ou com --stdin. Exemplo: tarefas comentar ${ref_id} \"pergunta: ...\"." \
-          --proximo "$_prox_bad" ;;
       --)
         shift
         if [ $# -gt 0 ]; then txt="$1"; leu_txt=true; shift; fi
@@ -2919,42 +2686,14 @@ comentar() {
       --proximo "tarefas comentar --help"
   fi
   local html; html=$(printf '%s' "$txt" | para_html)
-  local corpo saida status body
-  corpo=$(printf '%s' "$html" | jq -Rs \
-    --arg ato "$ato" \
-    --argjson dest "$dest" \
-    --arg alvo "$alvo" \
-    --argjson apoio "$apoio" \
-    --argjson etiq "$etiq" \
-    --arg cita "$cita" \
-    --arg resp "$responde_a" \
-    --arg rev "$revisa" \
-    --arg rel "$relacao" \
-    '{corpo: .}
-     + (if $ato != "" then {ato: $ato} else {} end)
-     + (if ($dest | length) > 0 then {destinatario: $dest} else {} end)
-     + (if $alvo != "" then {alvo: $alvo} else {} end)
-     + (if ($apoio | length) > 0 then {apoio: $apoio} else {} end)
-     + (if ($etiq | length) > 0 then {etiqueta: $etiq} else {} end)
-     + (if $cita != "" then {cita: $cita} else {} end)
-     + (if $resp != "" then {responde_a: ($resp | tonumber)} else {} end)
-     + (if $rev != "" then {revisa: ($rev | tonumber)} else {} end)
-     + (if $rel != "" then {relacao: $rel} else {} end)')
+  local corpo body
+  corpo=$(printf '%s' "$html" | jq -Rs '{corpo: .}')
   body=$(printf '%s' "$corpo" | envia POST "/itens/$id/comentarios") || return $?
   printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" '"comentário #\(.id) criado no item \($it)"'
   _registrar_escopo_sessao "$id"
 }
 
-# O FECHO VAI DIRETO À ROTA PRÓPRIA:
-# `POST /itens/{id}/comentarios/{cid}/fecho` grava resultado, destino, quem e quando com
-# `SELECT … FOR UPDATE`. Até a #3597, este verbo lia a primeira linha do comentário e
-# conferia o vocabulário à mão; a regra mora na API desde a F3 (R5 a R7), e o verbo passa a
-# só partir o argumento em resultado/destino e traduzir o status HTTP: 400 (sem tipo, ou
-# resultado fora do vocabulário) e 403 (quem fecha não pode) saem 4; 409 (já fechado) e 404
-# (não existe) saem 1, porque não há nada a repetir.
 # troca o corpo de um comentário existente via `PATCH /itens/{id}/comentarios/{cid}`.
-# A API guarda o corpo anterior no ledger e recusa
-# com 400 se a edição trocar o tipo gravado ou alterar a linha de fecho.
 editar_comentario() {
   local id="$1" cid="${2:-}" txt="${3:-}" ref_id
   ref_id=$(_ref_comando "$id")
@@ -2995,75 +2734,12 @@ editar_comentario() {
   _registrar_escopo_sessao "$id"
 }
 
-fechar_comentario() {
-  local id="$1" cid="${2:-}" txt="${3:-}" extra="${4:-}" ref_id
-  ref_id=$(_ref_comando "$id")
-  case "$cid" in
-    ''|*[!0-9#]*)
-      ajuda_recusar_uso tarefas comentar \
-        --codigo "argumento-invalido" \
-        --onde "tarefas comentar --fecha" \
-        --recebido "${cid:-(ausente)}" \
-        --regra "tarefas comentar --fecha exige o número do comentário" \
-        --cura "Use tarefas comentar ${ref_id} --fecha <n> \"<resultado> — <destino>\"." \
-        --proximo "tarefas comentar --help" ;;
-  esac
-  cid=$(_so_num "$cid")
-  if [ "$txt" = "--stdin" ]; then
-    txt="$extra"
-  elif [[ "$txt" == -* ]]; then
-    ajuda_recusar_flag tarefas comentar "$txt"
-  fi
-  if [ -z "$txt" ] && [ ! -t 0 ]; then
-    txt="$(cat)"
-  fi
-  txt="$(printf '%s' "$txt" | sed -e 's/^[[:space:]]*[Ff]echo[[:space:]]*:[[:space:]]*//' \
-                             -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-  local sep=""
-  case "$txt" in
-    *" — "*)  sep=" — " ;;
-    *" -- "*) sep=" -- " ;;
-    *" - "*)  sep=" - " ;;
-  esac
-  if [ -z "$sep" ]; then
-    ajuda_recusar_uso tarefas comentar \
-      --codigo "forma-invalida" \
-      --onde "tarefas comentar --fecha" \
-      --recebido "${txt:-(ausente)}" \
-      --regra "tarefas comentar --fecha exige separar resultado e destino" \
-      --cura "Falta separar resultado e destino no fecho (use « — », « -- » ou « - » entre eles, no argumento entre aspas ou com --stdin). Exemplo: tarefas comentar ${ref_id} --fecha ${cid} \"<resultado> — <destino>\"." \
-      --proximo "tarefas comentar --help"
-  fi
-  local resultado destino
-  resultado="$(printf '%s' "${txt%%"$sep"*}" | sed -e 's/[[:space:]]*$//')"
-  destino="$(printf '%s' "${txt#*"$sep"}" | sed -e 's/^[[:space:]]*//')"
-  if [ -z "$resultado" ] || [ -z "$destino" ]; then
-    ajuda_recusar_uso tarefas comentar \
-      --codigo "forma-invalida" \
-      --onde "tarefas comentar --fecha" \
-      --recebido "$txt" \
-      --regra "tarefas comentar --fecha exige resultado e destino preenchidos" \
-      --cura "Falta separar resultado e destino no fecho (use « — », « -- » ou « - » entre eles, no argumento entre aspas ou com --stdin). Exemplo: tarefas comentar ${ref_id} --fecha ${cid} \"<resultado> — <destino>\"." \
-      --proximo "tarefas comentar --help"
-  fi
-  local corpo body
-  corpo=$(jq -n --arg r "$resultado" --arg d "$destino" '{resultado:$r, destino:$d}')
-  body=$(printf '%s' "$corpo" | envia POST "/itens/$id/comentarios/$cid/fecho") || return $?
-  printf '%s' "$body" | jq -r --arg it "$(rotulo_de "$id" n)" --arg cid "$cid" --arg res "$resultado" --arg dest "$destino" '
-    if .fecho_resultado != null then
-      "comentário #\($cid) do item \($it) fechado\(if (.id | tostring) != $cid then " (#\(.id))" else "" end) — fecho: \(.fecho_resultado) — \(.fecho_destino)"
-    else
-      "comentário #\($cid) do item \($it) fechado por conferência (#\(.id)) — \($res) — \($dest)"
-    end'
-  _registrar_escopo_sessao "$id"
-}
-
 # Sem opção, lista tudo no formato padrão (o lint de card lê esta saída); aceita filtros semânticos
 # (--indice, --busca, --arvore, --id, --desde, --ultimos) e fatiamento por linhas/bytes via cliente_io.fatiar.
 comentarios() {
-  local uso='uso: tarefas comentarios <id> [--tipo <t>|--todos-tipos] [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
+  local uso='uso: tarefas comentarios <id> [--pagina <p>] [--por-pagina <k>] [--historico] [--indice] [--busca <termo>] [--arvore] [--id <n>]... [--desde <n>] [--ultimos <k>] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]'
   local id='' ids='[]' desde=0 ultimos=0 indice=false arvore=false historico=false busca_termo='' como_json=false
-  local tipo_filtro='' todos_tipos=false pagina=1 por_pagina=10 pagina_explicita=false inteiro_pedido=false
+  local pagina=1 por_pagina=10 pagina_explicita=false inteiro_pedido=false
   local -a leitura_args=()
   local lib_harness
   lib_harness="$(dirname "$(readlink -f "$0")")/../lib"
@@ -3073,11 +2749,7 @@ comentarios() {
       --historico) historico=true; shift ;;
       --indice) indice=true; shift ;;
       --arvore) arvore=true; shift ;;
-      --todos-tipos) todos_tipos=true; shift ;;
       --json) como_json=true; shift ;;
-      --tipo)
-        [ -n "${2:-}" ] || { echo "tarefas comentarios: --tipo pede um tipo" >&2; echo "$uso" >&2; exit 2; }
-        tipo_filtro="$2"; shift 2 ;;
       --busca)
         [ -n "${2:-}" ] || { echo "tarefas comentarios: --busca pede um termo" >&2; echo "$uso" >&2; exit 2; }
         busca_termo="$2"; shift 2 ;;
@@ -3126,20 +2798,12 @@ comentarios() {
       paginar=false
     fi
   fi
-  local jq_filtro_tipo='
-    if $tipo != "" then
-      map(select(((.tipo // "") | ascii_downcase) == ($tipo | ascii_downcase)))
-    elif $todos_tipos or (($ids | length) > 0) or ($busca != "") then
-      .
-    else
-      map(select(((.tipo // "") | ascii_downcase) != "insumo"))
-    end'
   local saida
   if [ "$arvore" = "true" ] || [ -n "$busca_termo" ]; then
     local -a fila=("$id")
     local -A visitado=()
     visitado["$id"]=1
-    local idx=0 acumulado='[]' total_insumos_omitidos=0
+    local idx=0 acumulado='[]'
     while [ "$idx" -lt "${#fila[@]}" ]; do
       local cid="${fila[$idx]}"
       idx=$((idx + 1))
@@ -3161,20 +2825,15 @@ comentarios() {
       fi
       local com_j
       com_j=$(busca GET "/itens/$cid/comentarios${qs}") || return $?
-      local ins_n
-      ins_n=$(printf '%s' "$com_j" | jq '[.comentarios[] | select(((.tipo // "") | ascii_downcase) == "insumo")] | length')
-      total_insumos_omitidos=$((total_insumos_omitidos + ins_n))
       local sel_card
       sel_card=$(printf '%s' "$com_j" | jq -c \
         --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
-        --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" --arg busca "$busca_termo" \
-        --arg card "$card_rot" "
+        --arg card "$card_rot" '
         .comentarios
-        | ($jq_filtro_tipo)
-        | (if (\$ids | length) > 0 then map(select(.id as \$i | any(\$ids[]; . == \$i))) else . end)
-        | map(select(.id >= \$desde))
-        | (if \$ultimos > 0 then .[-\$ultimos:] else . end)
-        | map(. + {_card: \$card})")
+        | (if ($ids | length) > 0 then map(select(.id as $i | any($ids[]; . == $i))) else . end)
+        | map(select(.id >= $desde))
+        | (if $ultimos > 0 then .[-$ultimos:] else . end)
+        | map(. + {_card: $card})')
       acumulado=$(jq -c -s '.[0] + .[1]' <(printf '%s' "$acumulado") <(printf '%s' "$sel_card"))
     done
     if [ "$como_json" = "true" ]; then
@@ -3221,17 +2880,14 @@ else:
         txt = html.unescape(re.sub(r"<[^>]*>", " ", raw))
         prev = " ".join(txt.split())[:100]
         autor = c.get("autor") or "anônimo"
-        tipo_v = c.get("tipo")
-        tipo = f" · {tipo_v}" if tipo_v else ""
         cid = c["id"]
         carimbo = c.get("carimbo", "")
-        print(f"{card} · #{cid}{tipo} · {autor} · {carimbo} · {len(raw)} car. · {prev}")
+        print(f"{card} · #{cid} · {autor} · {carimbo} · {len(raw)} car. · {prev}")
 ')
     else
       saida=$(printf '%s' "$acumulado" | jq -r \
         --argjson paginar "$paginar" --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" \
-        --arg id "$ref_cmd" --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" \
-        --argjson ins_n "$total_insumos_omitidos" '
+        --arg id "$ref_cmd" '
         . as $sel
         | ($sel | length) as $tot
         | if $tot == 0 then "(sem comentários)"
@@ -3245,9 +2901,8 @@ else:
                 "(página \($pagina) fora do intervalo; total de \($tot) comentário(s) em \($tot_pags) página(s))"
               else
                 (if $paginar then ["página \($pagina) de \($tot_pags) (comentários \($ini + 1)-\($fim) de \($tot))", ""] else [] end)
-                + [$fatia[] | "--- \(._card) · #\(.id)\(if .tipo then " · \(.tipo)" else "" end) · \(.autor // "anônimo") · \(.carimbo) ---\n\(.corpo)\(if .fecho_resultado != null then "\nfecho: " + (.fecho_resultado | tostring) + (if .fecho_destino then " — " + (.fecho_destino | tostring) else "" end) else "" end)\n"]
-                + (if $paginar and $pagina < $tot_pags then ["próxima: tarefas comentarios \($id) --arvore --pagina \($pagina + 1)\(if $por_pagina != 10 then " --por-pagina \($por_pagina)" else "" end)\(if $tipo != "" then " --tipo \($tipo)" else "" end)"] else [] end)
-                + (if ($tipo == "") and ($todos_tipos | not) and ($ins_n > 0) then ["insumos omitidos: \($ins_n) (leia separado com `tarefas insumo listar \($id)` ou `tarefas comentarios \($id) --arvore --tipo insumo`)"] else [] end)
+                + [$fatia[] | "--- \(._card) · #\(.id) · \(.autor // "anônimo") · \(.carimbo) ---\n\(.corpo)\n"]
+                + (if $paginar and $pagina < $tot_pags then ["próxima: tarefas comentarios \($id) --arvore --pagina \($pagina + 1)\(if $por_pagina != 10 then " --por-pagina \($por_pagina)" else "" end)"] else [] end)
                 | join("\n")
               end
           end' | para_texto)
@@ -3258,36 +2913,32 @@ else:
     if [ "$como_json" = "true" ]; then
       printf '%s' "$com_j" | jq \
         --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
-        --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" --arg busca "$busca_termo" \
         --argjson paginar "$paginar" --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" \
-        --arg id "$id" "
-        .comentarios as \$todos
-        | (\$todos
-           | ($jq_filtro_tipo)
-           | (if (\$ids | length) > 0 then map(select(.id as \$i | any(\$ids[]; . == \$i))) else . end)
-           | map(select(.id >= \$desde))
-           | (if \$ultimos > 0 then .[-\$ultimos:] else . end)) as \$sel
-        | (\$sel | length) as \$tot
-        | (if \$paginar then ((\$pagina - 1) * \$por_pagina) else 0 end) as \$ini
-        | (if \$paginar then (\$ini + \$por_pagina) else \$tot end) as \$fim_raw
-        | (if \$fim_raw > \$tot then \$tot else \$fim_raw end) as \$fim
-        | {item: (\$id | tonumber? // \$id), total: \$tot, comentarios: \$sel[\$ini:\$fim]}"
+        --arg id "$id" '
+        .comentarios as $todos
+        | ($todos
+           | (if ($ids | length) > 0 then map(select(.id as $i | any($ids[]; . == $i))) else . end)
+           | map(select(.id >= $desde))
+           | (if $ultimos > 0 then .[-$ultimos:] else . end)) as $sel
+        | ($sel | length) as $tot
+        | (if $paginar then (($pagina - 1) * $por_pagina) else 0 end) as $ini
+        | (if $paginar then ($ini + $por_pagina) else $tot end) as $fim_raw
+        | (if $fim_raw > $tot then $tot else $fim_raw end) as $fim
+        | {item: ($id | tonumber? // $id), total: $tot, comentarios: $sel[$ini:$fim]}'
       return 0
     elif [ "$indice" = "true" ]; then
       saida=$(printf '%s' "$com_j" | jq -c \
-        --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
-        --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" --arg busca "$busca_termo" "
-        .comentarios as \$todos
-        | (\$todos
-           | ($jq_filtro_tipo)
-           | (if (\$ids | length) > 0 then map(select(.id as \$i | any(\$ids[]; . == \$i))) else . end)
-           | map(select(.id >= \$desde))
-           | (if \$ultimos > 0 then .[-\$ultimos:] else . end)) as \$sel
-        | if (\$todos | length) == 0 then {vazio: \"(sem comentários)\"}
-          elif (\$sel | length) == 0 then
-            {vazio: \"(nenhum comentário na seleção; o item tem \(\$todos | length), de #\(\$todos[0].id) a #\(\$todos[-1].id))\"}
-          else {itens: \$sel}
-          end" | python3 -c '
+        --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" '
+        .comentarios as $todos
+        | ($todos
+           | (if ($ids | length) > 0 then map(select(.id as $i | any($ids[]; . == $i))) else . end)
+           | map(select(.id >= $desde))
+           | (if $ultimos > 0 then .[-$ultimos:] else . end)) as $sel
+        | if ($todos | length) == 0 then {vazio: "(sem comentários)"}
+          elif ($sel | length) == 0 then
+            {vazio: "(nenhum comentário na seleção; o item tem \($todos | length), de #\($todos[0].id) a #\($todos[-1].id))"}
+          else {itens: $sel}
+          end' | python3 -c '
 import html, json, re, sys
 d = json.load(sys.stdin)
 if "vazio" in d:
@@ -3298,49 +2949,39 @@ else:
         txt = html.unescape(re.sub(r"<[^>]*>", " ", raw))
         prev = " ".join(txt.split())[:100]
         autor = c.get("autor") or "anônimo"
-        tipo_v = c.get("tipo")
-        tipo = f" · {tipo_v}" if tipo_v else ""
         cid = c["id"]
         carimbo = c.get("carimbo", "")
-        print(f"#{cid}{tipo} · {autor} · {carimbo} · {len(raw)} car. · {prev}")
+        print(f"#{cid} · {autor} · {carimbo} · {len(raw)} car. · {prev}")
 ')
     else
       saida=$(printf '%s' "$com_j" | jq -r \
         --argjson ids "$ids" --argjson desde "$desde" --argjson ultimos "$ultimos" \
-        --arg tipo "$tipo_filtro" --argjson todos_tipos "$todos_tipos" --arg busca "$busca_termo" \
         --argjson paginar "$paginar" --argjson pagina "$pagina" --argjson por_pagina "$por_pagina" \
-        --arg id "$ref_cmd" "
-        .comentarios as \$todos
-        | ([\$todos[] | select(((.tipo // \"\") | ascii_downcase) == \"insumo\")] | length) as \$ins_n
-        | (\$todos
-           | ($jq_filtro_tipo)
-           | (if (\$ids | length) > 0 then map(select(.id as \$i | any(\$ids[]; . == \$i))) else . end)
-           | map(select(.id >= \$desde))
-           | (if \$ultimos > 0 then .[-\$ultimos:] else . end)) as \$sel
-        | (\$sel | length) as \$tot
-        | if (\$todos | length) == 0 then \"(sem comentários)\"
-          elif \$tot == 0 then
-            if (\$tipo == \"\") and (\$todos_tipos | not) and (\$ins_n > 0) then
-              \"(sem comentários; há \(\$ins_n) insumo(s) — leia com \`tarefas insumo listar \(\$id)\` ou \`tarefas comentarios \(\$id) --tipo insumo\`)\"
-            else
-              \"(nenhum comentário na seleção; o item tem \(\$todos | length), de #\(\$todos[0].id) a #\(\$todos[-1].id))\"
-            end
+        --arg id "$ref_cmd" '
+        .comentarios as $todos
+        | ($todos
+           | (if ($ids | length) > 0 then map(select(.id as $i | any($ids[]; . == $i))) else . end)
+           | map(select(.id >= $desde))
+           | (if $ultimos > 0 then .[-$ultimos:] else . end)) as $sel
+        | ($sel | length) as $tot
+        | if ($todos | length) == 0 then "(sem comentários)"
+          elif $tot == 0 then
+            "(nenhum comentário na seleção; o item tem \($todos | length), de #\($todos[0].id) a #\($todos[-1].id))"
           else
-            (if \$paginar then ((\$pagina - 1) * \$por_pagina) else 0 end) as \$ini
-            | (if \$paginar then (\$ini + \$por_pagina) else \$tot end) as \$fim_raw
-            | (if \$fim_raw > \$tot then \$tot else \$fim_raw end) as \$fim
-            | (if \$paginar then ((\$tot + \$por_pagina - 1) / \$por_pagina | floor) else 1 end) as \$tot_pags
-            | (\$sel[\$ini:\$fim]) as \$fatia
-            | if (\$fatia | length) == 0 then
-                \"(página \(\$pagina) fora do intervalo; total de \(\$tot) comentário(s) em \(\$tot_pags) página(s))\"
+            (if $paginar then (($pagina - 1) * $por_pagina) else 0 end) as $ini
+            | (if $paginar then ($ini + $por_pagina) else $tot end) as $fim_raw
+            | (if $fim_raw > $tot then $tot else $fim_raw end) as $fim
+            | (if $paginar then (($tot + $por_pagina - 1) / $por_pagina | floor) else 1 end) as $tot_pags
+            | ($sel[$ini:$fim]) as $fatia
+            | if ($fatia | length) == 0 then
+                "(página \($pagina) fora do intervalo; total de \($tot) comentário(s) em \($tot_pags) página(s))"
               else
-                (if \$paginar then [\"página \(\$pagina) de \(\$tot_pags) (comentários \(\$ini + 1)-\(\$fim) de \(\$tot))\", \"\"] else [] end)
-                + [\$fatia[] | \"--- #\\(.id)\\(if .tipo then \" · \\(.tipo)\" else \"\" end) · \\(.autor // \"anônimo\") · \\(.carimbo) ---\\n\\(.corpo)\\(if .fecho_resultado != null then \"\\nfecho: \" + (.fecho_resultado | tostring) + (if .fecho_destino then \" — \" + (.fecho_destino | tostring) else \"\" end) else \"\" end)\\n\"]
-                + (if \$paginar and \$pagina < \$tot_pags then [\"próxima: tarefas comentarios \(\$id) --pagina \(\$pagina + 1)\\(if \$por_pagina != 10 then \" --por-pagina \(\$por_pagina)\" else \"\" end)\\(if \$tipo != \"\" then \" --tipo \(\$tipo)\" else \"\" end)\"] else [] end)
-                + (if (\$tipo == \"\") and (\$todos_tipos | not) and (\$ins_n > 0) then [\"insumos omitidos: \(\$ins_n) (leia separado com \`tarefas insumo listar \(\$id)\` ou \`tarefas comentarios \(\$id) --tipo insumo\`)\"] else [] end)
-                | join(\"\\n\")
+                (if $paginar then ["página \($pagina) de \($tot_pags) (comentários \($ini + 1)-\($fim) de \($tot))", ""] else [] end)
+                + [$fatia[] | "--- #\(.id) · \(.autor // "anônimo") · \(.carimbo) ---\n\(.corpo)\n"]
+                + (if $paginar and $pagina < $tot_pags then ["próxima: tarefas comentarios \($id) --pagina \($pagina + 1)\(if $por_pagina != 10 then " --por-pagina \($por_pagina)" else "" end)"] else [] end)
+                | join("\n")
               end
-          end" | para_texto)
+          end' | para_texto)
     fi
   fi
   printf '%s\n' "$saida" \
@@ -3915,16 +3556,11 @@ insumo() {
 mover() {
   local id; id=$(so_id "${1:?uso: tarefas mover <id> <estado> [--motivo \"...\"]}")
   local destino="${2:?uso: tarefas mover <id> <estado> [--motivo \"...\"]}"; shift 2
-  local motivo="" elo="" decisao="" q=""
+  local motivo="" elo="" q=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --motivo)       motivo="${2:?--motivo pede texto}"; shift 2 ;;
       --englobado-em) elo=$(so_id "${2:?--englobado-em pede o id que absorveu}"); shift 2 ;;
-      # A APOSTA: <n> é o id do comentário de decisão do
-      # PRÓPRIO pai. O verbo só leva o número — quem confere que é decisão do próprio pai, é
-      # do tipo certo e sustenta a aposta é a máquina; sem ele a recusa
-      # diz como informar.
-      --decisao)      decisao="${2:?--decisao pede o número do comentário de decisão}"; shift 2 ;;
       # CONFIRMAÇÃO DA CASCATA. O verbo não decide NADA aqui:
       # ele só carrega a declaração até a API, que é quem sabe se há filha aberta e quem
       # NOMEIA quais são na recusa. Repetir a regra do lado do CLI daria duas verdades, e a
@@ -3962,11 +3598,10 @@ mover() {
       fi
     fi
   fi
-  local resp; resp=$(jq -n --arg e "$destino" --arg m "$motivo" --arg g "$elo" --arg d "$decisao" \
+  local resp; resp=$(jq -n --arg e "$destino" --arg m "$motivo" --arg g "$elo" \
      '{estado:$e}
       + (if $m == "" then {} else {motivo:$m} end)
-      + (if $g == "" then {} else {englobado_em:$g} end)
-      + (if $d == "" then {} else {decisao:($d|tonumber)} end)' \
+      + (if $g == "" then {} else {englobado_em:$g} end)' \
     | envia PATCH "/itens/$id$q") || return $?
   # #4250: a filha movida junto é task quando o item é story, e a API a devolve só com o id; o
   # mapa vem do detalhe do item, lido só quando houve filha movida.
@@ -4143,8 +3778,8 @@ modelo() {
           --codigo "tipo-modelo-invalido" \
           --onde "tarefas modelo" \
           --recebido "(ausente)" \
-          --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task, comentario ou --fluxo <slug>)" \
-          --cura "Informe um molde válido: épico, feature, story, task, comentario <tipo> ou --fluxo <slug>" \
+          --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task ou --fluxo <slug>)" \
+          --cura "Informe um molde válido: épico, feature, story, task ou --fluxo <slug>" \
           --proximo "tarefas modelo --help"
       fi ;;
     épico|epico) nivel_fluxo=epico ;;
@@ -4171,36 +3806,6 @@ modelo() {
             --cura "Use tarefas modelo story [--fluxo <slug>], tarefas modelo story refinada ou tarefas modelo story derivada" \
             --proximo "tarefas modelo --help" ;;
       esac ;;
-    comentario|comentário)
-      case "$a2" in
-        '')
-          cat <<'FIM'
-Tipos de comentário aceitos (o tipo entra como prefixo na primeira linha do texto):
-  pergunta   — dúvida aberta que pede resposta (tarefas modelo comentario pergunta)
-  buraco     — lacuna identificada na especificação ou entrega (tarefas modelo comentario buraco)
-  requisito  — requisito novo ou ajustado durante o trabalho (tarefas modelo comentario requisito)
-  decisão    — decisão tomada com justificativa (tarefas modelo comentario decisão)
-FIM
-          return 0 ;;
-        pergunta|buraco|requisito) variante="comentario-$a2" ;;
-        decisão|decisao)           variante=comentario-decisao ;;
-        insumo)
-          ajuda_recusar_uso tarefas modelo \
-            --codigo "tipo-modelo-invalido" \
-            --onde "tarefas modelo comentario" \
-            --recebido "insumo" \
-            --regra "verbo:tarefas §modelo (insumo não é tipo de comentário; tipos aceitos: pergunta, buraco, requisito, decisão)" \
-            --cura "Crie o insumo como rascunho de documento com tarefas insumo criar" \
-            --proximo 'tarefas insumo criar <card> --vira <classe> --titulo "<título>" --desc-stdin' ;;
-        *)
-          ajuda_recusar_uso tarefas modelo \
-            --codigo "tipo-modelo-invalido" \
-            --onde "tarefas modelo comentario" \
-            --recebido "${a2:-(ausente)}" \
-            --regra "verbo:tarefas §modelo (tipos de comentário aceitos: pergunta, buraco, requisito, decisão)" \
-            --cura "Informe um tipo de comentário válido: pergunta, buraco, requisito ou decisão" \
-            --proximo "tarefas modelo --help" ;;
-      esac ;;
     ideia)
       if [ -n "$fluxo_opt" ]; then
         nivel_fluxo=ideia
@@ -4210,7 +3815,7 @@ FIM
           --onde "tarefas modelo" \
           --recebido "ideia" \
           --regra "verbo:tarefas §modelo (ideia dispensa molde de seções obrigatórias)" \
-          --cura 'O nível ideia dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --nivel ideia --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
+          --cura 'O nível ideia dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --nivel ideia --capacidade <slug>. Moldes disponíveis: épico, feature, story e task.' \
           --proximo "tarefas criar --help"
       fi ;;
     incidente)
@@ -4222,7 +3827,7 @@ FIM
           --onde "tarefas modelo" \
           --recebido "incidente" \
           --regra "verbo:tarefas §modelo (incidente dispensa molde de seções obrigatórias)" \
-          --cura 'O nível incidente dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --incidente --capacidade <slug>. Moldes disponíveis: épico, feature, story, task e comentario.' \
+          --cura 'O nível incidente dispensa molde de seções obrigatórias: crie direto com tarefas criar "<título>" --incidente --capacidade <slug>. Moldes disponíveis: épico, feature, story e task.' \
           --proximo "tarefas criar --help"
       fi ;;
     pequena-entrega|pequena_entrega|pe)
@@ -4231,14 +3836,14 @@ FIM
         --onde "tarefas modelo" \
         --recebido "$a1" \
         --regra "verbo:tarefas §modelo (pequena-entrega nasce pelo despacho de lote de baldes)" \
-        --cura 'O nível pequena-entrega dispensa molde e nasce pelo despacho de lote de baldes, não por tarefas criar. Moldes disponíveis: épico, feature, story, task e comentario.' \
+        --cura 'O nível pequena-entrega dispensa molde e nasce pelo despacho de lote de baldes, não por tarefas criar. Moldes disponíveis: épico, feature, story e task.' \
         --proximo "fila listar balde" ;;
     insumo)
       ajuda_recusar_uso tarefas modelo \
         --codigo "tipo-modelo-invalido" \
         --onde "tarefas modelo" \
         --recebido "insumo" \
-        --regra "verbo:tarefas §modelo (insumo não é molde de card nem tipo de comentário)" \
+        --regra "verbo:tarefas §modelo (insumo não é molde de card)" \
         --cura "Crie o insumo como rascunho de documento com tarefas insumo criar" \
         --proximo 'tarefas insumo criar <card> --vira <classe> --titulo "<título>" --desc-stdin' ;;
     *)
@@ -4246,8 +3851,8 @@ FIM
         --codigo "tipo-modelo-invalido" \
         --onde "tarefas modelo" \
         --recebido "$a1" \
-        --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task, comentario ou --fluxo <slug>)" \
-        --cura "Informe um molde válido: épico, feature, story, task, comentario <tipo> ou --fluxo <slug>" \
+        --regra "verbo:tarefas §modelo (moldes aceitos: épico, feature, story, task ou --fluxo <slug>)" \
+        --cura "Informe um molde válido: épico, feature, story, task ou --fluxo <slug>" \
         --proximo "tarefas modelo --help" ;;
   esac
   if [ -n "$variante" ]; then
@@ -4780,9 +4385,6 @@ espera_dono() {
   printf '%s' "$j" | jq -r "$JQ_ROT"'
     "do dono (\(.do_dono.total)):",
     (if .do_dono.total == 0 then "  nada" else empty end),
-    (.do_dono.regras_pendentes // [] | .[] |
-      "  regra pendente · \(rot) [\(.cadeira // "—")] \(.titulo)",
-      (.regras[] | "    - \(.)")),
     (.do_dono.perguntas[] | "  pergunta #\(.id) · \(if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end) elif (.chave // "") != "" then (rotk(.chave) // .chave) else "#?" end) \(.titulo) [\(.cadeira // "—")] — \(.primeira_linha)"),
     (.do_dono.prontos_para_aposta[] | "  pronto para a aposta · \(rot) [\(.cadeira // "—")] \(.titulo)"),
     (.do_dono.em_homologacao[] | "  em homologação · \(rot) [\(.cadeira // "—")] \(.titulo)"),
@@ -4807,10 +4409,8 @@ def casos: (.casos // [])[] | "    caso: \(.)";
 def mecanismo: if .mecanismo then "    mecanismo: \(.mecanismo)" else empty end;
 def regra:
   "  \(.chave) · "
-  + (if .cortada then "cortada"
-     elif .validada then "validada (\(.validada_por), \((.validada_em // "")[0:10]))"
-     else "não validada" end)
-  + " · " + (if .peca_numero != null then "rege p\(.peca_numero)" else "feature inteira" end)
+  + (if .peca_numero != null then "rege p\(.peca_numero)" else "feature inteira" end)
+  + (if .cortada then " · cortada" else "" end)
   + " · \(.frase)",
   porque, casos, mecanismo;
 def peca:
@@ -4944,25 +4544,7 @@ inv_editar() {
   _inv_chave "$1"; shift
   local corpo resp; corpo=$(_inv_campos editar "$@") || exit $?
   resp=$(printf '%s' "$corpo" | envia PATCH "/itens/$INV_FEATURE/inventario/$INV_LISTA/$INV_N") || return $?
-  printf '%s' "$resp" | jq -r '"\(.chave) editado" + (if .validada == false then " · não validada" else "" end)'
-  _registrar_escopo_sessao "$INV_FEATURE"
-}
-
-inv_validar() {
-  [ $# -ge 1 ] || ajuda_recusar_uso tarefas inventario --onde "tarefas inventario validar" --recebido "$*" --proximo "tarefas inventario validar --help"
-  _inv_chave "$1"; shift
-  [ "$INV_LETRA" = r ] || ajuda_recusar_uso tarefas inventario --codigo "item-inventario-nao-validavel" --onde "tarefas inventario validar" --recebido "${INV_FEATURE}.${INV_LETRA}${INV_N}" --cura "Chame validar apenas sobre chaves de regra (<feature>.r<n>)." --proximo "tarefas inventario validar --help"
-  local frase="" corpo='{}' resp
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --frase) frase="${2:?--frase pede a frase que o dono leu}"; shift 2 ;;
-      -*)      ajuda_recusar_flag tarefas "inventario validar" "$1" ;;
-      *)       ajuda_recusar_uso tarefas inventario --onde "tarefas inventario validar" --recebido "$1" --proximo "tarefas inventario validar --help" ;;
-    esac
-  done
-  [ -z "$frase" ] || corpo=$(jq -cn --arg f "$frase" '{frase: $f}')
-  resp=$(printf '%s' "$corpo" | envia POST "/itens/$INV_FEATURE/inventario/regras/$INV_N/validar") || return $?
-  printf '%s' "$resp" | jq -r '"\(.chave) validada por \(.validada_por) em \(.validada_em)"'
+  printf '%s' "$resp" | jq -r '"\(.chave) editado"'
   _registrar_escopo_sessao "$INV_FEATURE"
 }
 
@@ -5013,7 +4595,6 @@ inventario() {
     ler)      inv_ler "$@" ;;
     criar)    inv_criar "$@" ;;
     editar)   inv_editar "$@" ;;
-    validar)  inv_validar "$@" ;;
     cortar)   inv_cortar "$@" ;;
     ligar)    inv_ligar "$@" ;;
     desligar) inv_desligar "$@" ;;
@@ -5548,249 +5129,7 @@ _parece_ref_card() {
   return 1
 }
 
-# --- decisões do dono (2026.4857.r6) e fluxos (2026.4857.p13) ---------------------
-
-decisao_listar() {
-  local ref="" como_json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) como_json=1; shift ;;
-      -*)
-        ajuda_recusar_flag tarefas decisao "$1" ;;
-      *)
-        if [ -z "$ref" ]; then
-          ref="$1"; shift
-        else
-          local msg_dl="tarefas decisao listar: argumento desconhecido: $1"
-          printf '%s\n' "$msg_dl" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas decisao listar" "$1" "verbo:tarefas#o-que-trava" "$msg_dl" "tarefas decisao --help"
-          return 2
-        fi ;;
-    esac
-  done
-  if [ -z "$ref" ]; then
-    printf 'uso: tarefas decisao listar <id> [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao listar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do card em tarefas decisao listar <id>." "tarefas decisao --help"
-    return 2
-  fi
-  local id resp
-  id=$(so_id "$ref") || return $?
-  resp=$(busca GET "/itens/$id/decisoes") || return $?
-  _registrar_escopo_sessao "$id"
-  if [ "$como_json" -eq 1 ]; then
-    printf '%s\n' "$resp"
-    return 0
-  fi
-  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" "$JQ_ROT"'
-    (rotk(.chave) // $it) as $alvo
-    | if ((.decisoes // []) | length) == 0 then
-        "(sem decisões do dono em \($alvo))"
-      else
-        "Decisões do dono em \($alvo) (\(.total // (.decisoes | length))):",
-        (.decisoes[]
-         | (if (.vigente == false or ((.corrigida_por // []) | length) > 0)
-            then "[corrigida por " + ([(.corrigida_por // [])[] | "#\(.)"] | join(", ")) + "]"
-            else "[vigente]" end) as $est
-         | "  #\(.id) \($est) (\(.data // "—") · sessão \(.sessao // "—")) \(.texto)"
-           + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)
-           + (if .corrige_decisao_id != null then " · corrige #\(.corrige_decisao_id)" else "" end)
-           + (if .formaliza_decisao_id != null then " · formaliza #\(.formaliza_decisao_id)" else "" end))
-      end'
-}
-
-decisao_registrar() {
-  local ref="" texto="" tem_texto=0 alternativa="" data_d="" sessao_d="" corrige="" formaliza="" como_json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --texto)
-        [ $# -ge 2 ] || { printf 'tarefas decisao registrar: --texto exige valor\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--texto" "verbo:tarefas#o-que-trava" "Informe o texto da decisão em --texto." "tarefas decisao --help"; return 2; }
-        texto="$2"; tem_texto=1; shift 2 ;;
-      --texto-stdin)
-        texto="$(cat)"; tem_texto=1; shift ;;
-      --alternativa)
-        [ $# -ge 2 ] || { printf 'tarefas decisao registrar: --alternativa exige texto\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--alternativa" "verbo:tarefas#o-que-trava" "Informe a alternativa descartada em --alternativa." "tarefas decisao --help"; return 2; }
-        alternativa="$2"; shift 2 ;;
-      --data)
-        [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { printf 'tarefas decisao registrar: --data exige AAAA-MM-DD\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "${2:-}" "verbo:tarefas#o-que-trava" "Informe a data no formato AAAA-MM-DD em --data." "tarefas decisao --help"; return 2; }
-        data_d="$2"; shift 2 ;;
-      --sessao)
-        [ $# -ge 2 ] && [ -n "$2" ] || { printf 'tarefas decisao registrar: --sessao exige identificador\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--sessao" "verbo:tarefas#o-que-trava" "Informe o identificador da sessão em --sessao." "tarefas decisao --help"; return 2; }
-        sessao_d="$2"; shift 2 ;;
-      --corrige)
-        [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || { printf 'tarefas decisao registrar: --corrige exige id numérico da decisão\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "${2:-}" "verbo:tarefas#o-que-trava" "Informe o id numérico da decisão corrigida em --corrige." "tarefas decisao --help"; return 2; }
-        corrige="$2"; shift 2 ;;
-      --formaliza)
-        [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || { printf 'tarefas decisao registrar: --formaliza exige id numérico da decisão\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "${2:-}" "verbo:tarefas#o-que-trava" "Informe o id numérico da decisão formalizada em --formaliza." "tarefas decisao --help"; return 2; }
-        formaliza="$2"; shift 2 ;;
-      --json) como_json=1; shift ;;
-      -*)
-        ajuda_recusar_flag tarefas decisao "$1" ;;
-      *)
-        if [ -z "$ref" ]; then
-          ref="$1"; shift
-        else
-          local msg_dr="tarefas decisao registrar: argumento desconhecido: $1"
-          printf '%s\n' "$msg_dr" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "$1" "verbo:tarefas#o-que-trava" "$msg_dr" "tarefas decisao --help"
-          return 2
-        fi ;;
-    esac
-  done
-  if [ -z "$ref" ]; then
-    printf 'uso: tarefas decisao registrar <id> (--texto "<txt>"|--texto-stdin) [--alternativa "<txt>"] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do card e o texto da decisão." "tarefas decisao --help"
-    return 2
-  fi
-  if [ "$tem_texto" -eq 0 ] || [ -z "$(printf '%s' "$texto" | tr -d '[:space:]')" ]; then
-    local msg_dt="informe o texto da decisão com --texto \"<txt>\" ou --texto-stdin"
-    printf '%s\n' "$msg_dt" >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao registrar" "--texto" "verbo:tarefas#o-que-trava" "$msg_dt" "tarefas decisao --help"
-    return 2
-  fi
-  if [ -n "$corrige" ] && [ -n "$formaliza" ]; then
-    local msg_cf="informe --corrige ou --formaliza, não ambos"
-    printf '%s\n' "$msg_cf" >&2
-    _emitir_erro 2 "combinacao-invalida" "tarefas decisao registrar" "--corrige/--formaliza" "verbo:tarefas#o-que-trava" "$msg_cf" "tarefas decisao --help"
-    return 2
-  fi
-  local id; id=$(so_id "$ref") || return $?
-  local corpo resp
-  corpo=$(jq -n --arg t "$texto" --arg a "$alternativa" --arg d "$data_d" --arg s "$sessao_d" --arg c "$corrige" --arg f "$formaliza" \
-    '{texto: $t}
-     + (if $a == "" then {} else {alternativa_descartada: $a} end)
-     + (if $d == "" then {} else {data: $d} end)
-     + (if $s == "" then {} else {sessao: $s} end)
-     + (if $c == "" then {} else {corrige_decisao_id: ($c|tonumber)} end)
-     + (if $f == "" then {} else {formaliza_decisao_id: ($f|tonumber)} end)')
-  resp=$(printf '%s' "$corpo" | envia POST "/itens/$id/decisoes") || return $?
-  _registrar_escopo_sessao "$id"
-  if [ "$como_json" -eq 1 ]; then
-    printf '%s\n' "$resp"
-    return 0
-  fi
-  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" '
-    "decisão #\(.id) registrada em \($it) (\(.data // "—") · sessão \(.sessao // "—")) — \(.texto)"
-    + (if (.alternativa_descartada // "") != "" then " · descartada: \(.alternativa_descartada)" else "" end)'
-}
-
-decisao_editar() {
-  local ref="" did="" texto="" tem_texto=0 como_json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --texto)
-        [ $# -ge 2 ] || { printf 'tarefas decisao editar: --texto exige valor\n' >&2; _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "--texto" "verbo:tarefas#o-que-trava" "Informe o texto da decisão em --texto." "tarefas decisao --help"; return 2; }
-        texto="$2"; tem_texto=1; shift 2 ;;
-      --texto-stdin)
-        texto="$(cat)"; tem_texto=1; shift ;;
-      --json) como_json=1; shift ;;
-      -*)
-        ajuda_recusar_flag tarefas decisao "$1" ;;
-      *)
-        if [ -z "$ref" ]; then
-          ref="$1"; shift
-        elif [ -z "$did" ]; then
-          did="$1"; shift
-        else
-          local msg_de="tarefas decisao editar: argumento desconhecido: $1"
-          printf '%s\n' "$msg_de" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "$1" "verbo:tarefas#o-que-trava" "$msg_de" "tarefas decisao --help"
-          return 2
-        fi ;;
-    esac
-  done
-  if [ -z "$ref" ] || [ -z "$did" ]; then
-    printf 'uso: tarefas decisao editar <id> <did> (--texto "<txt>"|--texto-stdin) [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o card e o identificador da decisão em tarefas decisao editar <id> <did>." "tarefas decisao --help"
-    return 2
-  fi
-  if [[ ! "$did" =~ ^[1-9][0-9]*$ ]]; then
-    local msg_did="tarefas decisao editar: identificador da decisão deve ser numérico: $did"
-    printf '%s\n' "$msg_did" >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "$did" "verbo:tarefas#o-que-trava" "$msg_did" "tarefas decisao --help"
-    return 2
-  fi
-  if [ "$tem_texto" -eq 0 ] || [ -z "$(printf '%s' "$texto" | tr -d '[:space:]')" ]; then
-    local msg_dt="informe o texto novo da decisão com --texto \"<txt>\" ou --texto-stdin"
-    printf '%s\n' "$msg_dt" >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao editar" "--texto" "verbo:tarefas#o-que-trava" "$msg_dt" "tarefas decisao --help"
-    return 2
-  fi
-  local id; id=$(so_id "$ref") || return $?
-  local corpo resp
-  corpo=$(jq -n --arg t "$texto" '{texto: $t}')
-  resp=$(printf '%s' "$corpo" | envia PATCH "/itens/$id/decisoes/$did") || return $?
-  _registrar_escopo_sessao "$id"
-  if [ "$como_json" -eq 1 ]; then
-    printf '%s\n' "$resp"
-    return 0
-  fi
-  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" '
-    "decisão #\(.id) editada em \($it) (\(.data // "—") · sessão \(.sessao // "—")) — \(.texto)"'
-}
-
-decisao_apagar() {
-  local ref="" did="" como_json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) como_json=1; shift ;;
-      -*)
-        ajuda_recusar_flag tarefas decisao "$1" ;;
-      *)
-        if [ -z "$ref" ]; then
-          ref="$1"; shift
-        elif [ -z "$did" ]; then
-          did="$1"; shift
-        else
-          local msg_da="tarefas decisao apagar: argumento desconhecido: $1"
-          printf '%s\n' "$msg_da" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas decisao apagar" "$1" "verbo:tarefas#o-que-trava" "$msg_da" "tarefas decisao --help"
-          return 2
-        fi ;;
-    esac
-  done
-  if [ -z "$ref" ] || [ -z "$did" ]; then
-    printf 'uso: tarefas decisao apagar <id> <did> [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao apagar" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o card e o identificador da decisão em tarefas decisao apagar <id> <did>." "tarefas decisao --help"
-    return 2
-  fi
-  if [[ ! "$did" =~ ^[1-9][0-9]*$ ]]; then
-    local msg_did="tarefas decisao apagar: identificador da decisão deve ser numérico: $did"
-    printf '%s\n' "$msg_did" >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas decisao apagar" "$did" "verbo:tarefas#o-que-trava" "$msg_did" "tarefas decisao --help"
-    return 2
-  fi
-  local id; id=$(so_id "$ref") || return $?
-  local resp
-  resp=$(busca DELETE "/itens/$id/decisoes/$did") || return $?
-  _registrar_escopo_sessao "$id"
-  if [ "$como_json" -eq 1 ]; then
-    printf '%s\n' "$resp"
-    return 0
-  fi
-  printf '%s' "$resp" | jq -r --arg it "$(rotulo_de "$id")" '
-    "decisão #\(.id // .apagado) (nº \(.numero // "?")) apagada de \($it)"'
-}
-
-decisao() {
-  local sub="${1:-}"
-  case "$sub" in
-    -h|--help|--ajuda) ajuda_atender_se_pedida tarefas decisao --help ;;
-    "")                ajuda_recusar_uso tarefas decisao --recebido "(ausente)" ;;
-  esac
-  if _parece_ref_card "$sub"; then
-    decisao_listar "$@"
-    return $?
-  fi
-  shift
-  case "$sub" in
-    listar)    decisao_listar "$@" ;;
-    registrar) decisao_registrar "$@" ;;
-    editar)    decisao_editar "$@" ;;
-    apagar)    decisao_apagar "$@" ;;
-    -*)        ajuda_recusar_flag tarefas decisao "$sub" ;;
-    *)         ajuda_recusar_uso tarefas decisao --recebido "$sub" ;;
-  esac
-}
+# --- fluxos (2026.4857.p13) -----------------------------------------------
 
 fluxo_listar() {
   local nivel="" como_json=0
@@ -6028,16 +5367,10 @@ case "$cmd" in
       ler) _SO_FUNIL=1 ;;
       *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
     esac ;;
-  decisao)
-    case "${1:-}" in
-      listar) _SO_FUNIL=1 ;;
-      *) _parece_ref_card "${1:-}" && _SO_FUNIL=1 ;;
-    esac ;;
   fluxo)
     case "${1:-}" in
       listar|ler) _SO_FUNIL=1 ;;
     esac ;;
-  assinar) case "${1:-}" in listar) _SO_FUNIL=1 ;; esac ;;
   abrange)
     _ab_pos=0; _ab_esc=0
     for _ab_a in "$@"; do
@@ -6068,7 +5401,6 @@ case "$cmd" in
   fechar)      fechar "${1:?uso: tarefas fechar <id>}" "${@:2}" ;;
   apagar)      apagar "${1:?uso: tarefas apagar <id> [--cascata]}" "${@:2}" ;;
   apagar-comentario) apagar_comentario "${1:?uso: tarefas apagar-comentario <id> <cid>}" "${2:?cid}" ;;
-  assinar)     assinar "$@" ;;
   compromisso) compromisso "$@" ;;
   pedir)       pedir "$@" ;;
   converter)   converter "$@" ;;
@@ -6081,7 +5413,6 @@ case "$cmd" in
   aceite)      aceite "$@" ;;
   abrange)     abrange "$@" ;;
   espera-dono) espera_dono "$@" ;;
-  decisao)     decisao "$@" ;;
   fluxo)       fluxo "$@" ;;
   modelo)      modelo "$@" ;;
   estados)     estados "$@" ;;

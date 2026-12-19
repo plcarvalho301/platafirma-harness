@@ -28,7 +28,6 @@ atos_catalogo:
       - insumo
       - mover
       - fechar
-      - assinar
       - pedir
       - converter
       - sub
@@ -38,7 +37,6 @@ atos_catalogo:
       - inventario
       - aceite
       - abrange
-      - decisao
       - fluxo
     exemplo: "tarefas mover 4879 em-execucao"
   - ato: apagar
@@ -337,12 +335,11 @@ operacoes:
   - nome: modelo
     ato_catalogo: ler
     modo: leitura
-    resumo: Exibe as seções declaradas no fluxo de um nível de card (via GET /fluxos ou projeção publicada) ou o molde de comentário tipado.
+    resumo: Exibe as seções declaradas no fluxo de um nível de card (via GET /fluxos ou projeção publicada).
     forma:
       - "tarefas modelo <épico|feature|story|task> [--fluxo <slug>]"
       - "tarefas modelo --fluxo <slug>"
       - "tarefas modelo story [refinada|derivada]"
-      - "tarefas modelo comentario [<pergunta|buraco|requisito|decisão>]"
     opcoes:
       - opcao: "--fluxo <slug>"
         resumo: Seleciona o fluxo de valor cujas seções o molde exibe.
@@ -372,13 +369,12 @@ operacoes:
   - nome: comentar
     ato_catalogo: escrever
     modo: escrita
-    resumo: Registra, edita, fecha ou apaga sumariamente comentário no card em chamada única.
+    resumo: Registra, edita ou apaga sumariamente comentário de texto simples no card em chamada única.
     forma:
-      - "tarefas comentar <chave> [--ato <ato>] [--destinatario <c>]... [--alvo <txt>] [--apoio <ref>]... [--etiqueta <chave>]... [--cita <txt>] [--responde-a <n>] [--revisa <n> --relacao corrige|retrata] [--stdin] [\"<texto>\"]"
-      - "tarefas comentar <chave> --fecha <n> [--stdin] [\"<resultado> — <destino>\"]"
+      - "tarefas comentar <chave> [--stdin] [\"<texto>\"]"
       - "tarefas comentar <chave> --edita <n> [\"<texto>\"]"
       - "tarefas comentar <chave> --apaga <n>"
-    exemplo: "tarefas comentar 4879 \"parecer: fita 2 conferida\""
+    exemplo: "tarefas comentar 4879 \"fita 2 conferida\""
     obrigacao:
       manda:
         - nome: chave
@@ -393,15 +389,12 @@ operacoes:
           tipo: object
           significado: Identificador e estado do comentário gravado ou alterado.
           pode_faltar: false
-      muda: Cria, edita, fecha ou apaga comentário vinculado ao card.
+      muda: Cria, edita ou apaga comentário vinculado ao card.
       repeticao: repete-com-a-mesma-chave
     recusas:
       - card-inexistente
       - card-entregue
       - argumento-invalido
-      - tipo-comentario-invalido
-      - comentario-fechado
-      - comentario-em-uso
       - sujeito-ausente
       - rastreador-indisponivel
 
@@ -498,12 +491,10 @@ operacoes:
     modo: escrita
     resumo: Transita card ou task para estado destino válido executando a regra de antes no verificador único em sessão normal.
     forma:
-      - "tarefas mover <chave> <estado> [--motivo <txt>] [--decisao <n>] [--englobado-em <chave>] [--cascata] [--encadear]"
+      - "tarefas mover <chave> <estado> [--motivo <txt>] [--englobado-em <chave>] [--cascata] [--encadear]"
     opcoes:
       - opcao: "--motivo <txt>"
         resumo: Código ou justificativa exigida pela transição.
-      - opcao: "--decisao <n>"
-        resumo: Número do comentário de decisão do pai exigido na aposta.
       - opcao: "--englobado-em <chave>"
         resumo: Chave pública do card que absorve o item ao mover para englobada.
       - opcao: "--cascata"
@@ -609,48 +600,6 @@ operacoes:
       - card-apagado
       - cascata-exigida
       - vinculo-invalido
-      - sujeito-ausente
-      - rastreador-indisponivel
-
-  - nome: assinar
-    ato_catalogo: escrever
-    modo: "leitura|escrita"
-    resumo: Registra sign-off (pendente, aprovado ou recusado) de uma cadeira ou lista sign-offs do card.
-    forma:
-      - "tarefas assinar <chave> --aprovador <cadeira> [--decisao aprovado|recusado] [--motivo \"<txt>\"]"
-      - "tarefas assinar listar <chave> [--json]"
-    opcoes:
-      - opcao: "--aprovador <cadeira>"
-        resumo: Cadeira aprovadora validada contra o catálogo da casa.
-      - opcao: "--decisao <val>"
-        resumo: Decisão do sign-off (aprovado ou recusado); ausente inscreve como pendente.
-      - opcao: "--motivo <txt>"
-        resumo: Justificativa obrigatória quando a decisão for recusado.
-      - opcao: "--json"
-        resumo: Emite a lista de sign-offs em JSON (com o subato listar).
-    exemplo: "tarefas assinar listar 4879"
-    obrigacao:
-      manda:
-        - nome: chave
-          tipo: string
-          significado: Chave pública do card alvo.
-          pode_faltar: false
-      credencial: Sessão ativa (leitura em assinar listar; sujeito e cadeira em x-pf-cadeira ao gravar sign-off).
-      antes: []
-    contrapartida:
-      volta:
-        - nome: sign_offs
-          tipo: array
-          significado: Sign-off gravado ou lista de sign-offs pendentes e decididos do card.
-          pode_faltar: false
-      muda: Sem efeito em assinar listar; grava ou atualiza sign-off do aprovador no card.
-      repeticao: repete-sem-efeito-novo
-    recusas:
-      - card-inexistente
-      - card-terminal
-      - argumento-invalido
-      - valor-fora-do-registro
-      - motivo-ausente
       - sujeito-ausente
       - rastreador-indisponivel
 
@@ -976,7 +925,7 @@ operacoes:
     resumo: Lê e administra peças, regras de negócio e produtos documentais no inventário de uma feature.
     forma:
       - "tarefas inventario <chave> [--lista peca|regra|documento] [--cortados]"
-      - "tarefas inventario <ler|criar|editar|validar|cortar|ligar|desligar> [<args>...]"
+      - "tarefas inventario <ler|criar|editar|cortar|ligar|desligar> [<args>...]"
     exemplo: "tarefas inventario ler 4867"
     obrigacao:
       manda:
@@ -987,7 +936,6 @@ operacoes:
             - ler
             - criar
             - editar
-            - validar
             - cortar
             - ligar
             - desligar
@@ -1000,13 +948,12 @@ operacoes:
           tipo: object
           significado: Itens do inventário da feature ou item criado/atualizado.
           pode_faltar: false
-      muda: Sem efeito em ler; cria, edita, valida, corta ou vincula item do inventário.
+      muda: Sem efeito em ler; cria, edita, corta ou vincula item do inventário.
       repeticao: repete-com-a-mesma-chave
     recusas:
       - card-inexistente
       - card-terminal
       - argumento-invalido
-      - item-inventario-nao-validavel
       - sujeito-ausente
       - rastreador-indisponivel
 
@@ -1104,7 +1051,7 @@ operacoes:
       volta:
         - nome: do_dono
           tipo: object
-          significado: Total deduplicado por chave pública e as quatro listas de pendências do dono.
+          significado: Total deduplicado por chave pública e as listas de pendências do dono.
           pode_faltar: false
         - nome: com_cadeiras
           tipo: object
@@ -1114,62 +1061,6 @@ operacoes:
       repeticao: so-le
     recusas:
       - argumento-invalido
-      - rastreador-indisponivel
-
-  - nome: decisao
-    ato_catalogo: escrever
-    modo: "leitura|escrita"
-    resumo: Registra, lista, edita e apaga decisões do dono no card.
-    forma:
-      - "tarefas decisao registrar <chave> (--texto \"<txt>\"|--texto-stdin) [--alternativa \"<txt>\"] [--data AAAA-MM-DD] [--sessao <id>] [--corrige <did>|--formaliza <did>] [--json]"
-      - "tarefas decisao listar <chave> [--json]"
-      - "tarefas decisao editar <chave> <did> (--texto \"<txt>\"|--texto-stdin) [--json]"
-      - "tarefas decisao apagar <chave> <did> [--json]"
-    opcoes:
-      - opcao: "--texto <txt>"
-        resumo: Enunciado da decisão tomada pelo dono.
-      - opcao: "--texto-stdin"
-        resumo: Lê o enunciado da decisão da entrada padrão.
-      - opcao: "--alternativa <txt>"
-        resumo: Alternativa descartada pelo dono.
-      - opcao: "--data <AAAA-MM-DD>"
-        resumo: Data da decisão no formato AAAA-MM-DD.
-      - opcao: "--sessao <id>"
-        resumo: Identificador da sessão (omitido usa x-pf-sessao da sessão ativa).
-      - opcao: "--corrige <did>"
-        resumo: Identificador da decisão anterior que esta corrige.
-      - opcao: "--formaliza <did>"
-        resumo: Identificador da decisão anterior que esta formaliza.
-      - opcao: "--json"
-        resumo: Emite a resposta estruturada em JSON.
-    exemplo: "tarefas decisao registrar 5073 --texto \"Seguir com corte simples\" --alternativa \"Abrir segunda story\""
-    obrigacao:
-      manda:
-        - nome: subato
-          tipo: string
-          significado: Operação sobre decisões do dono no card.
-          valores:
-            - registrar
-            - listar
-            - editar
-            - apagar
-          pode_faltar: false
-      credencial: Sessão ativa (listar sob portão do funil; registrar, editar e apagar com sujeito e cadeira).
-      antes: []
-    contrapartida:
-      volta:
-        - nome: decisoes
-          tipo: object
-          significado: Decisão registrada, editada, apagada ou lista completa de decisões do card.
-          pode_faltar: false
-      muda: Sem efeito em listar; acrescenta, edita ou apaga decisão em item_decisao.
-      repeticao: repete-com-a-mesma-chave
-    recusas:
-      - card-inexistente
-      - card-terminal
-      - argumento-invalido
-      - combinacao-invalida
-      - sujeito-ausente
       - rastreador-indisponivel
 
   - nome: fluxo
@@ -1282,7 +1173,7 @@ codigos:
   - codigo: motivo-ausente
     classe_saida: erro
     saida: 2
-    atos: [mover, fechar, assinar, insumo]
+    atos: [mover, fechar, insumo]
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A operação {ato} exige --motivo preenchido."
     cura: "Informe o motivo exigido em --motivo e reenvie."
@@ -1311,14 +1202,6 @@ codigos:
     diagnostico: "A transição para {estado} não é permitida a partir do estado atual do card {card}."
     cura: "Escolha um dos estados de destino permitidos devolvidos no diagnóstico."
     proximo: "tarefas estados"
-  - codigo: item-inventario-nao-validavel
-    classe_saida: erro
-    saida: 2
-    atos: [inventario]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O item {chave} não é regra de negócio e não aceita validar."
-    cura: "Chame validar apenas sobre chaves de regra (<feature>.r<n>)."
-    proximo: "tarefas inventario --help"
   - codigo: veredito-invalido
     classe_saida: erro
     saida: 2
@@ -1332,8 +1215,8 @@ codigos:
     saida: 2
     atos: [modelo]
     regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O molde ou tipo de comentário informado não é aceito em tarefas modelo."
-    cura: "Informe um molde válido: épico, feature, story, task ou comentario <tipo>."
+    diagnostico: "O molde informado não é aceito em tarefas modelo."
+    cura: "Informe um molde válido: épico, feature, story ou task."
     proximo: ""
   - codigo: ato-retirado
     classe_saida: erro
@@ -1380,14 +1263,6 @@ codigos:
     diagnostico: "A máquina de estados ou um invariante recusou a transição pedida."
     cura: "Escolha um dos destinos permitidos ou informe o campo exigido na recusa."
     proximo: "tarefas estados"
-  - codigo: tipo-comentario-invalido
-    classe_saida: erro
-    saida: 2
-    atos: [comentar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O tipo ou o resultado do comentário está fora do vocabulário do rastreador."
-    cura: "Use um dos tipos ou resultados aceitos listados no diagnóstico."
-    proximo: "tarefas comentar --help"
   - codigo: valor-fora-do-registro
     classe_saida: erro
     saida: 2
@@ -1446,22 +1321,6 @@ codigos:
     diagnostico: "Não há rodada de aceite aberta para gravar o veredito."
     cura: "Leia o aceite do card para conferir o estado da rodada."
     proximo: "tarefas aceite ler {card}"
-  - codigo: comentario-fechado
-    classe_saida: engano
-    saida: 1
-    atos: [comentar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "O comentário já possui fecho registrado."
-    cura: "Abra um novo comentário se houver complemento necessário."
-    proximo: "tarefas comentarios {card}"
-  - codigo: comentario-em-uso
-    classe_saida: erro
-    saida: 2
-    atos: [comentar]
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "Comentário aberto ou referenciado não pode ser apagado."
-    cura: "Feche o comentário como retirado antes de solicitar remoção."
-    proximo: "tarefas comentar --help"
   - codigo: insumo-estado-invalido
     classe_saida: erro
     saida: 2
