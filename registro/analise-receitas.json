@@ -93,5 +93,15 @@
     "tipo": "analise",
     "repositorio": "platafirma-conhecimento",
     "caminho": "analise/vista-da-busca"
+  },
+  "recusas-de-verbo": {
+    "tipo": "preparacao",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/recusas-de-verbo"
+  },
+  "vista-das-recusas": {
+    "tipo": "analise",
+    "repositorio": "platafirma-conhecimento",
+    "caminho": "analise/vista-das-recusas"
   }
 }
