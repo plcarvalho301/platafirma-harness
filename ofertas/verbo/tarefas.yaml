@@ -654,7 +654,7 @@ operacoes:
         resumo: Registro de negócio quando o destino for story sem pai.
       - opcao: "--json"
         resumo: Emite a resposta completa da API em JSON.
-    exemplo: "tarefas pedir 4901 --nivel feature --cadeira gestao-estrategica"
+    exemplo: "tarefas pedir 4901 --nivel feature --cadeira gestao-operacional"
     obrigacao:
       manda:
         - nome: ideia

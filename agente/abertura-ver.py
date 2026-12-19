@@ -175,11 +175,11 @@ SIMULADA = {
 }
 
 CATALOGO = {  # peça -> (dono, volatilidade, ref, leitor)
-    "persona": ("gestao-estrategica", "estavel", "persona ler {cad}", peca_persona),
-    "chapeu": ("gestao-estrategica", "estavel", "persona ler {cad} --chapeu {ch}", peca_chapeu),
-    "conduta": ("gestao-estrategica", "estavel", "persona conduta", peca_conduta),
-    "alias-cadeiras": ("gestao-estrategica", "morna", "persona foto", peca_alias),
-    "mesa": ("gestao-estrategica", "volatil", "mesa ver{flag_mesa}", None),
+    "persona": ("gestao-operacional", "estavel", "persona ler {cad}", peca_persona),
+    "chapeu": ("gestao-operacional", "estavel", "persona ler {cad} --chapeu {ch}", peca_chapeu),
+    "conduta": ("gestao-operacional", "estavel", "persona conduta", peca_conduta),
+    "alias-cadeiras": ("gestao-operacional", "morna", "persona foto", peca_alias),
+    "mesa": ("gestao-operacional", "volatil", "mesa ver{flag_mesa}", None),
 }
 
 

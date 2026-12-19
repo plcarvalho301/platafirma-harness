@@ -80,7 +80,7 @@ def _constroi_fontes(caminho: Path | str | None = None, texto: str | None = None
             FonteInfo("board", "trabalho", "ti", "HTTP", "exata", "", "", 0),
             FonteInfo("fila", "mensagem", "ti", "stream", "exata", "", "", 0),
             FonteInfo("mesa", "memoria", "ia", "postgres", "exata", "", "", 0),
-            FonteInfo("registro", "decisao", "gestao-estrategica", "git", "exata", "", "", 0),
+            FonteInfo("registro", "decisao", "gestao-operacional", "git", "exata", "", "", 0),
             FonteInfo("wiki", "conhecimento", "dados", "HTTP", "exata", "", "", 0),
             # busca é do motor (ia), leitura do conhecimento (dados): papéis na 079
             FonteInfo("acervo", "conhecimento", "dados", "HTTP", "semantica",

@@ -42,7 +42,7 @@ fi
 
 out="$(ops ler telemetria comportamento --desde "$desde" --ate "$ontem" --resumo)" || exit 1
 # Fora da porta nao ha sessao: a cadeira remetente vai em --eu (resolve_eu, bin/_fila).
-printf '%s\n' "$out" | fila enviar ia --eu gestao-estrategica --de gestao-estrategica --tipo handoff \
+printf '%s\n' "$out" | fila enviar ia --eu gestao-operacional --de gestao-operacional --tipo handoff \
   --assunto "Coleta de comportamento das cadeiras (#3090)" --ref "#3090" || exit 1
 
 mkdir -p "$ESTADO_DIR"

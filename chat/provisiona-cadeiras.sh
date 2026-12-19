@@ -56,7 +56,7 @@ RECEPCAO="${PF_RECEPCAO:-chat-recepcao}"
 AVATARES="${PF_AVATARES:-$AQUI/avatares}"
 DOMINIO="${PF_DOMINIO:-chat.platafirma.org}"
 # O alias sai do org canonico e nao se fixa aqui: quem ocupa a cadeira e com que nome e
-# decisao de gestao-estrategica, versionada na casa. Codigo com
+# decisao de gestao-operacional, versionada na casa. Codigo com
 # a tabela dentro seria uma segunda fonte da verdade envelhecendo em silencio. Lido da
 # arquitetura servida pela release, nunca de repo irmao na bancada.
 ORG="${PF_ORG:-$PLATAFIRMA_RELEASE/arquitetura/docs/org-template-canonico.md}"

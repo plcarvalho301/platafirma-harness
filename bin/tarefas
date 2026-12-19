@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tarefas — conduz o card, da demanda captada à entrega
 # capacidade: tarefas
-# dono: gestao-estrategica
+# dono: gestao-operacional
 # use para: SEMPRE que o assunto for card, épico, feature, story ou incidente; captar demanda, «cria um card»; lapidar, dar parecer, apostar, formalizar, priorizar, pôr em execução, concluir, validar e entregar card, «move para refinamento», «comenta no card»; declarar, mitigar e fechar incidente; «o que está comigo?», «lê o card», «os comentários do card»; e sempre que o pacto quebrar ou uma execução cair
 # atos: listar, listar-tudo, ler, verificar, criar, editar, modelo, comentar, comentarios, insumo, mover, fechar, apagar, compromisso, pedir, converter, estados, sub, ordenar, bloquear, desbloquear, carteira, inventario, aceite, abrange, espera-dono, fluxo (leitura, trabalho)
 #
@@ -1879,7 +1879,7 @@ pai_e_irmas() { # pai_e_irmas <id-do-pai>
   if [ -n "$abertas" ]; then
     printf '  abertas no pai (entrega de negócio NÃO fechou):\n%s\n' "$abertas"
   else
-    printf '  nenhuma filha aberta no pai — conferência da gestão estratégica ou da cadeira dona, depois o dono dá entregue\n'
+    printf '  nenhuma filha aberta no pai — conferência da gestão operacional ou da cadeira dona, depois o dono dá entregue\n'
   fi
 }
 
@@ -3660,7 +3660,7 @@ mover() {
   local pai; pai=$(printf '%s' "$resp" | jq -r '.pai_chave // (.ancestrais[-1]?.chave) // empty')
   [ -n "$pai" ] && pai_e_irmas "$pai"
   # AVISO À DONA: fechou a última filha e o pai parou em
-  # `em-homologacao` — a conferência da feature/épico é da gestão estratégica ou da cadeira
+  # `em-homologacao` — a conferência da feature/épico é da gestão operacional ou da cadeira
   # dona dele, e depois do dono. Quem executou a story nem sempre é a dona; sem o aviso, o dono pedia à mão.
   if [ -n "$pai" ] && [ "$(printf '%s' "$resp" | jq -r '.estado_natureza // ""')" = "terminal" ] \
      && [ "$ja_era_terminal" -eq 0 ] && [ "$pai_ja_em_homologacao" -eq 0 ]; then
@@ -3683,11 +3683,11 @@ avisa_dona() {
   local nivel titulo; nivel=$(printf '%s' "$j" | jq -r '.nivel_nome'); titulo=$(printf '%s' "$j" | jq -r '.titulo')
   # #4250: a filha que fecha a story é task, e a carta a nomeia como `t<n>`, nunca pelo id.
   local nome_filha; nome_filha=$(rotulo_de "$filha")
-  # QUEM CONFERE (dono, 27/09/2026): a conferência do pai com o dono é da gestão
-  # estratégica, gestora do portfólio; a cadeira dona do card também pode, e nenhuma outra.
+  # QUEM CONFERE (dono, 27/09/2026; cadeira renomeada no #5182): a conferência do pai com o
+  # dono é da gestão operacional, dona do fluxo; a cadeira dona do card também pode, e nenhuma outra.
   # O aviso vai às duas; quem chamou o `mover` lê a linha aqui mesmo, sem carta.
-  local destinos="gestao-estrategica"
-  [ -n "$dona" ] && [ "$dona" != "gestao-estrategica" ] && destinos="$destinos $dona"
+  local destinos="gestao-operacional"
+  [ -n "$dona" ] && [ "$dona" != "gestao-operacional" ] && destinos="$destinos $dona"
   local fila_bin="${PF_FILA_BIN:-$(dirname "$(readlink -f "$0")")/fila}"
   local d out
   local rot_pai; rot_pai=$(_ref_comando "$pai")
@@ -3700,7 +3700,7 @@ avisa_dona() {
       printf '  aviso de conferência (%s) NÃO enviado: verbo fila ausente em %s\n' "$d" "$fila_bin"
       continue
     fi
-    if out=$(printf 'A última filha aberta de #%s (%s: %s) fechou com %s. %s está em em-homologacao e espera a conferência (gestão estratégica, ou a cadeira dona do card): rode o `Sai quando:` (feature) ou confira o `Estado futuro:` (épico), leia com `tarefas aceite ler #%s` e grave o veredito de cada linha com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, comente o retorno no card e leve a linha ENTREGA: ao dono. Se faltar coisa, abra a story que falta — o pai volta a em-execucao sozinho.\n' \
+    if out=$(printf 'A última filha aberta de #%s (%s: %s) fechou com %s. %s está em em-homologacao e espera a conferência (gestão operacional, ou a cadeira dona do card): rode o `Sai quando:` (feature) ou confira o `Estado futuro:` (épico), leia com `tarefas aceite ler #%s` e grave o veredito de cada linha com `tarefas aceite gravar #%s <linha> <sim|nao|inconclusivo>`, comente o retorno no card e leve a linha ENTREGA: ao dono. Se faltar coisa, abra a story que falta — o pai volta a em-execucao sozinho.\n' \
           "$pai" "$nivel" "$titulo" "$nome_filha" "$([ "$nivel" = feature ] && echo "A feature" || echo "O $nivel")" "$pai" "$pai" \
         | "$fila_bin" enviar "$d" --tipo pedido --assunto "#$pai em homologação: conferência antes do dono" --ref "#$pai" 2>&1); then
       printf '  aviso de conferência enviado: %s (%s)\n' "$d" "$(printf '%s' "$out" | head -1)"

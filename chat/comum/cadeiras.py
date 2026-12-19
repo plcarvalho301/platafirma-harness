@@ -1,13 +1,13 @@
 """Cadeira: a unica traducao entre o slug do org, o sufixo do harness e o MXID.
 
-Fonte viva unica: a arvore `abertura/<cadeira>/` da MORADA PUBLICADA
-($PF_ABERTURA_DIR/current/abertura — estado vivo).
+Fonte viva unica: os arquivos `instancias/persona/<slug>.md` da casa nova
+(PF_CASA_RAIZ ou PLATAFIRMA_RELEASE/casa — ver _raiz_personas e _slugs_da_arvore).
 Nunca o working tree do clone: runtime nao le git. O slug e o nome do diretorio, MINUSCULO PURO, sem prefixo
 sem prefixo de cadeira e sem alias. Cadeira nova entra sozinha, criando
 o diretorio `abertura/<slug>/persona.md`; este arquivo nao se edita.
 
-  slug do org / sufixo   ti, ia, gestao-estrategica   (== nome do diretorio em abertura/)
-  localpart Matrix       _pf_ti, _pf_gestao-estrategica   (minusculo, exigencia do Synapse)
+  slug do org / sufixo   ti, ia, gestao-operacional   (== nome do arquivo em instancias/persona/)
+  localpart Matrix       _pf_ti, _pf_gestao-operacional   (minusculo, exigencia do Synapse)
 
 O ledger de vinculo (`registro/eventos-org.jsonl`) e
 HISTORICO append-only, para consulta — NENHUM codigo vivo o le para resolver
@@ -264,7 +264,7 @@ def localpart_da_cadeira(nome: str, prefixo: str = PREFIXO_BOT) -> str | None:
     """Qualquer forma da cadeira -> o localpart do Matrix. None se nao existe.
 
       "ti"                  -> "_pf_ti"
-      "gestao-estrategica"  -> "_pf_gestao-estrategica"
+      "gestao-operacional"  -> "_pf_gestao-operacional"
 
     Minusculo porque o Synapse recusa localpart com maiuscula. Como o slug ja e
     minusculo puro, o localpart e o slug prefixado — sem dobra de caixa a fazer.

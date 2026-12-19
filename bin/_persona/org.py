@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # _persona-org.py — ledger append-only dos atos de organização (interno de `persona`).
 # capacidade: organizacao
-# dono: gestao-estrategica
+# dono: gestao-operacional
 # Vocabulário emprestado do mdm-rh (dom_tipo_evento): a cadeira é o vínculo,
 # a gerência é a função. FOTO se reconstrói por replay; o ledger nunca se edita.
 import json, os, pathlib, sys, datetime as dt

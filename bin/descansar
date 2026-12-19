@@ -1,7 +1,7 @@
 #!/opt/platafirma/current/venv/harness/bin/python
 # descansar — encerra a sessão numa chamada e coleta os sinais da fita fora do turno
 # capacidade: memoria
-# dono: gestao-estrategica
+# dono: gestao-operacional
 # estado: encerrado
 # classe: B
 # forma: linha (encerrar)

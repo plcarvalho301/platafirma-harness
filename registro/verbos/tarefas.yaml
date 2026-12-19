@@ -416,7 +416,7 @@ operacoes:
         resumo: registro de negócio para story sem pai
       - flag: "--json"
         resumo: emite a resposta em JSON
-    exemplo: "tarefas pedir 4901 --nivel feature --cadeira gestao-estrategica"
+    exemplo: "tarefas pedir 4901 --nivel feature --cadeira gestao-operacional"
 
   - nome: converter
     ato_catalogo: escrever
