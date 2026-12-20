@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -35,9 +36,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
-
-import httpx
-import yaml
 
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
@@ -431,9 +429,11 @@ def _carregar_modulo_servidor_telas(dir_servidor: Path) -> Any:
     if spec is None or spec.loader is None:
         raise _recusa_servidor(str(arq_app), "não foi possível preparar carga de app.py")
     modulo = importlib.util.module_from_spec(spec)
+    sys.modules[nome_mod] = modulo
     try:
         spec.loader.exec_module(modulo)
     except Exception as exc:  # noqa: BLE001 -- falha de import/carga vira coleta saída 3
+        sys.modules.pop(nome_mod, None)
         raise _recusa_servidor(
             str(arq_app),
             f"falha ao carregar servidor-das-telas/app.py: {type(exc).__name__}: {exc}",
@@ -873,6 +873,8 @@ def resolver_caminho_openapi_rastreador(
 
 def carregar_contrato_rastreador(caminho: Path) -> ContratoRastreadorAPI:
     """Carrega e valida operações `GET` e rotas de mutação de `ofertas/api/rastreador.yaml`."""
+    import yaml
+
     try:
         doc = yaml.safe_load(caminho.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
@@ -1118,6 +1120,8 @@ def _descobrir_ref_rastreador_vivo(
     subvista: str,
     deadline: float,
 ) -> str:
+    import httpx
+
     restante = deadline - time.monotonic()
     if restante <= 0.5:
         return _REF_EPICO_CONTRATUAL if subvista == "hierarquia" else _REF_CARD_CONTRATUAL
@@ -1201,6 +1205,8 @@ def abrir_servidor_rastreador(
         "subvista": subvistas[0],
         "url_base": "",
     }
+    import httpx
+
     lock_estado = threading.Lock()
     cliente_http = httpx.Client(follow_redirects=False)
 

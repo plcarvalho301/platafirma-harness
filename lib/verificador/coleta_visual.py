@@ -26,6 +26,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
@@ -333,9 +334,11 @@ def _validar_carga_servidor_telas(
     if spec is None or spec.loader is None:
         raise _recusa_coleta(str(arq_app), "não foi possível preparar a carga de servidor-das-telas/app.py")
     modulo = importlib.util.module_from_spec(spec)
+    sys.modules[nome_mod] = modulo
     try:
         spec.loader.exec_module(modulo)
     except Exception as exc:  # noqa: BLE001 -- falha de import/carga do app vira coleta na saída 3
+        sys.modules.pop(nome_mod, None)
         raise _recusa_coleta(
             str(arq_app),
             f"falha ao carregar servidor-das-telas/app.py: {type(exc).__name__}: {exc}",

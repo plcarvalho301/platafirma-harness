@@ -23,8 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import anyio
-
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
@@ -798,6 +796,8 @@ class ClienteVistasLeitura:
             return st, resp
 
         if estado == "cheio":
+            import anyio
+
             return await anyio.to_thread.run_sync(
                 self._executar_verbo_real,
                 vista,
