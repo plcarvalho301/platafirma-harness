@@ -443,10 +443,12 @@ class PacoteVisualColhido:
     dir_tela: Path | None = None
     dir_servidor_telas: Path | None = None
     dir_exemplo: Path | None = None
+    arq_hub_html: Path | None = None
     exemplos_html: Mapping[str, Path] = field(default_factory=dict)
     digests: Mapping[str, str] = field(default_factory=dict)
     origem: str = ""
     card: str = ""
+    sujeito: str = ""
     raiz_bancada: Path | None = None
     sondas_estado_cheio: Mapping[str, Any] = field(default_factory=dict)
 
@@ -467,6 +469,8 @@ class PacoteVisualColhido:
             "card": self.card or None,
             "digests": dict(self.digests),
             "cabecalhos_conf": str(self.cabecalhos_conf) if self.cabecalhos_conf else None,
+            "arq_hub_html": str(self.arq_hub_html) if self.arq_hub_html else None,
+            "sujeito": self.sujeito or None,
             "exemplos": sorted(self.exemplos_html.keys()),
             "sondas_estado_cheio": dict(self.sondas_estado_cheio),
         }

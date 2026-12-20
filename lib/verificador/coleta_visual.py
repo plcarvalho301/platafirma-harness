@@ -491,6 +491,7 @@ def _colher_producao(
     release_raiz: Path,
     env: Mapping[str, str],
     deadline: float,
+    sujeito: str = "",
 ) -> PacoteVisualColhido:
     tmp_dir = Path(pilha.enter_context(tempfile.TemporaryDirectory(prefix="pf-visual-prod-")))
     conteineres = sondas.listar_conteineres(_prazo_restante_ms(deadline, alvo.chave))
@@ -531,6 +532,7 @@ def _colher_producao(
             exemplos_html=exemplos_html,
             digests=digests,
             origem="conteiner:taipa+release:platafirma-ui",
+            sujeito=sujeito,
             sondas_estado_cheio=sondas_cheio,
         )
 
@@ -551,6 +553,15 @@ def _colher_producao(
             _prazo_restante_ms(deadline, "taipa-servidor-das-telas:/app"),
         )
         estado_app = _validar_carga_servidor_telas(dir_srv, alvo_chave=alvo.chave, env=env)
+        arq_hub: Path | None = None
+        if alvo.chave == "tela:hub":
+            cand_hub = release_raiz / "platafirma-ui" / "current" / "registro" / "telas" / "hub.html"
+            if not cand_hub.is_file():
+                raise _recusa_coleta(
+                    str(cand_hub),
+                    f"documento de contrato de tela:hub ausente em {cand_hub}",
+                )
+            arq_hub = cand_hub
         sondas_cheio = {**sondas_cheio, "servidor_das_telas": estado_app}
         return PacoteVisualColhido(
             plano="producao",
@@ -559,8 +570,10 @@ def _colher_producao(
             dir_taipa=dir_taipa,
             cabecalhos_conf=arq_cab,
             dir_servidor_telas=dir_srv,
+            arq_hub_html=arq_hub,
             digests=digests,
             origem="conteiner:taipa-servidor-das-telas",
+            sujeito=sujeito,
             sondas_estado_cheio=sondas_cheio,
         )
 
@@ -594,6 +607,7 @@ def _colher_producao(
             dir_tela=dir_tela,
             digests=digests,
             origem="conteiner:rastreador-tela",
+            sujeito=sujeito,
             sondas_estado_cheio=sondas_cheio,
         )
 
@@ -626,6 +640,7 @@ def _colher_producao(
         dir_tela=dir_site,
         digests=digests,
         origem="conteiner:casa-site-site-casa",
+        sujeito=sujeito,
         sondas_estado_cheio=sondas_cheio,
     )
 
@@ -649,6 +664,7 @@ def _colher_bancada_casa(
     sondas: SondasHost,
     pilha: ExitStack,
     deadline: float,
+    sujeito: str = "",
 ) -> PacoteVisualColhido:
     wt_casa = bancada_base / "wt" / "platafirma-conhecimento" / card
     if not wt_casa.is_dir():
@@ -688,6 +704,7 @@ def _colher_bancada_casa(
         digests=digests,
         origem=f"bancada:platafirma-conhecimento/{card}",
         card=card,
+        sujeito=sujeito,
         raiz_bancada=wt_casa,
         sondas_estado_cheio={"modo": "estatico"},
     )
@@ -703,6 +720,7 @@ def _colher_bancada(
     bancada_raiz: Path | None,
     env: Mapping[str, str],
     deadline: float,
+    sujeito: str = "",
 ) -> PacoteVisualColhido:
     card = (pedido.card or alvo.card or "").strip()
     if not card:
@@ -723,6 +741,7 @@ def _colher_bancada(
             sondas=sondas,
             pilha=pilha,
             deadline=deadline,
+            sujeito=sujeito,
         )
 
     wt_ui = bancada_base / "wt" / "platafirma-ui" / card
@@ -772,6 +791,7 @@ def _colher_bancada(
             exemplos_html=exemplos_html,
             origem=f"bancada:platafirma-ui/{card}",
             card=card,
+            sujeito=sujeito,
             raiz_bancada=wt_ui,
             sondas_estado_cheio=sondas_cheio,
         )
@@ -780,6 +800,16 @@ def _colher_bancada(
         dir_srv = wt_ui / "taipa" / "servidor-das-telas"
         estado_app = _validar_carga_servidor_telas(dir_srv, alvo_chave=alvo.chave, env=env)
         arqs_hash.append(dir_srv / "app.py")
+        arq_hub: Path | None = None
+        if alvo.chave == "tela:hub":
+            cand_hub = wt_ui / "registro" / "telas" / "hub.html"
+            if not cand_hub.is_file():
+                raise _recusa_coleta(
+                    str(cand_hub),
+                    f"documento de contrato de tela:hub ausente na bancada em {cand_hub}",
+                )
+            arq_hub = cand_hub
+            arqs_hash.append(arq_hub)
         sondas_cheio = {**sondas_cheio, "servidor_das_telas": estado_app}
         return PacoteVisualColhido(
             plano="construcao",
@@ -788,8 +818,10 @@ def _colher_bancada(
             dir_taipa=dir_taipa,
             cabecalhos_conf=arq_cab,
             dir_servidor_telas=dir_srv,
+            arq_hub_html=arq_hub,
             origem=f"bancada:platafirma-ui/{card}",
             card=card,
+            sujeito=sujeito,
             raiz_bancada=wt_ui,
             sondas_estado_cheio=sondas_cheio,
         )
@@ -810,6 +842,7 @@ def _colher_bancada(
         dir_tela=dir_tela,
         origem=f"bancada:platafirma-ui/{card}",
         card=card,
+        sujeito=sujeito,
         raiz_bancada=wt_ui,
         sondas_estado_cheio=sondas_cheio,
     )
@@ -839,7 +872,7 @@ def colher_pacote_visual(
             codigo="alvo-fora-do-recorte",
         )
     amb_env = os.environ if env is None else env
-    exigir_sujeito_visual(amb_env, recebido=alvo.chave)
+    sujeito = exigir_sujeito_visual(amb_env, recebido=alvo.chave)
     rel_raiz = _resolver_release_raiz(release_raiz, amb_env)
     sondas_ef = (
         sondas
@@ -861,6 +894,7 @@ def colher_pacote_visual(
             release_raiz=rel_raiz,
             env=amb_env,
             deadline=deadline,
+            sujeito=sujeito,
         )
     return _colher_bancada(
         pedido,
@@ -871,4 +905,5 @@ def colher_pacote_visual(
         bancada_raiz=bancada_raiz,
         env=amb_env,
         deadline=deadline,
+        sujeito=sujeito,
     )
