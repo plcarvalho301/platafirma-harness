@@ -43,13 +43,18 @@ operacoes:
     resumo: Confere instância, release ou repositório contra régua ou gabarito declarado.
     forma:
       - "ops verificar instancia <chave> --regua <regua> [--json]"
+      - "ops verificar tela:<slug> --regua <regua> [--card <id>] --recorte <chave=valor>... [--json]"
     exemplo: "ops verificar instancia stack:taipa --regua declarado"
     obrigacao:
       manda:
         - nome: chave
           tipo: string
-          significado: Chave da instância, stack ou repositório verificado.
+          significado: Chave da instância, stack, repositório ou tela verificada.
           pode_faltar: false
+        - nome: recorte
+          tipo: string
+          significado: Recorte visual repetível --recorte chave=valor (largura, tema, estado, exemplo, subvista).
+          pode_faltar: true
       credencial: "Concessão de verificação em ops."
       antes: []
     contrapartida:
@@ -63,6 +68,8 @@ operacoes:
     recusas:
       - forma-invalida
       - acesso-negado
+      - chave-invalida
+      - flag-invalida
 codigos:
   - codigo: arquivo-inexistente
     classe_saida: engano
@@ -73,3 +80,21 @@ codigos:
     diagnostico: "O arquivo informado não existe na árvore da release servida."
     cura: "Liste os arquivos disponíveis na árvore da release."
     proximo: "ops listar arvore-da-release --help"
+  - codigo: chave-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - verificar
+    regra: "verbo:ops"
+    diagnostico: "A chave informada em verificar não segue a gramática canônica."
+    cura: "Informe uma chave canônica <classe>:<slug> e --card <chave>, nunca caminho de arquivo."
+    proximo: "ops verificar --help"
+  - codigo: flag-invalida
+    classe_saida: erro
+    saida: 2
+    atos:
+      - verificar
+    regra: "verbo:ops"
+    diagnostico: "Opção desconhecida ou recorte visual inválido em verificar."
+    cura: "Confira as opções e o recorte obrigatório em ops verificar --help."
+    proximo: "ops verificar --help"

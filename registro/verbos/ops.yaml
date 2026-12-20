@@ -124,12 +124,15 @@ operacoes:
       - "ops verificar instancia <servico|stack|release|verbo|skill|jobs|unit|procedencia|ferramental|dependencias|front>[:<slug>] [--regua gabarito:declarado] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
       - "ops verificar repositorio:<repositorio> [<sha>] --regua <chave> [--regua <chave>...] [--card <id>] [--sha-main <sha>] [--json]"
       - "ops verificar [instancia] <agenda|units|ambiente|ingress|automacao> [--json]"
+      - "ops verificar tela:<slug> --regua gabarito:conferir-telas-<bancada|producao> [--card <id>] --recorte <chave=valor>... [--json]"
       - "ops verificar [<substrato>] <alvo> [--regua <chave>...] [--card <id>] [--sha-main <sha>] [--servido <blob>] [--avisos] [--gabarito-movel] [--json]"
     flags:
       - flag: "--regua <chave>"
         resumo: chave da régua de verificação (gabarito:<slug>, teste:<slug> ou suite:<sincronizacao|subida|regressivo>)
       - flag: "--card <id>"
         resumo: número ou chave do card avaliado nas guardas de admissão e esteira
+      - flag: "--recorte <chave=valor>"
+        resumo: recorte visual de tela (largura, tema, estado, exemplo, subvista; máx. 8)
       - flag: "--sha-main <sha>"
         resumo: revisão de referência da main para recorte do diff na verificação de repositório
       - flag: "--servido <blob>"
@@ -491,6 +494,20 @@ codigos:
     regra: "ato:verificar#contra-que-regua-e-como-ocorre-o-casamento"
     diagnostico: "A régua {regua} é incompatível com o alvo ou serviço da verificação."
     cura: "Informe uma régua explícita compatível com a classe do alvo."
+    proximo: "ops verificar --help"
+  - codigo: chave-invalida
+    classe_saida: erro
+    atos: [verificar]
+    regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
+    diagnostico: "A chave informada em verificar não segue a gramática canônica <classe>:<slug>."
+    cura: "Informe uma chave canônica <classe>:<slug> e --card <chave>, nunca caminho de arquivo."
+    proximo: "ops verificar --help"
+  - codigo: flag-invalida
+    classe_saida: erro
+    atos: [verificar]
+    regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
+    diagnostico: "Opção desconhecida ou recorte visual inválido em verificar."
+    cura: "Confira as opções aceitas e o recorte visual obrigatório em ops verificar --help."
     proximo: "ops verificar --help"
   - codigo: sem-motor-deterministico
     classe_saida: erro

@@ -379,6 +379,7 @@ verificar:
     - ferramental
     - dependencias
     - front
+    - tela
   seg:
     aceita: true
     alcanca:
