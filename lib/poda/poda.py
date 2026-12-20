@@ -367,6 +367,9 @@ class LedgerSessao:
         if escrita:
             # Escrita nunca deduplica (incidente #3503)
             return {"modo": "inteiro", "ledger": "escrita", "texto": texto}
+        if not texto:
+            # Saída vazia não tem o que repetir: o aviso de igualdade seria o único texto.
+            return {"modo": "inteiro", "ledger": "novo", "texto": texto}
         with self._trava_exclusiva():
             self._dados = self._carregar()
             entradas: dict[str, Any] = self._dados.setdefault("entradas", {})
