@@ -205,8 +205,8 @@ operacoes:
         resumo: Identificador de idempotência do pedido de laudo com --laudo; repetir devolve a mesma chave sem abrir outro laudo.
         se_nao_mandar: Abre um novo laudo a cada chamada com --laudo.
       - opcao: "--verboso"
-        resumo: Lista um a um os avisos de ligação opcional ausente em ficha (9.11) na conferência da ontologia e no laudo.
-        se_nao_mandar: Oculta esses avisos e mostra uma linha com quantos foram ocultados e em quantas fichas, sem contar essas fichas como limpas.
+        resumo: Lista um a um os avisos 9.11 de ligação opcional ausente em ficha.
+        se_nao_mandar: Resume esses avisos numa linha com quantos e em quantas fichas, sem contá-las como limpas.
       - opcao: "--regua <gabarito>"
         resumo: Informa a régua explícita para a conferência padrão (não se combina com --laudo).
       - opcao: "--json"

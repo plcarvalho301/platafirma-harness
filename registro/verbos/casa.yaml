@@ -245,7 +245,7 @@ operacoes:
       - flag: "--pedido <id>"
         resumo: chave de idempotência para --laudo (repetição devolve a mesma chave)
       - flag: "--verboso"
-        resumo: lista os avisos de ligação opcional ausente em ficha (9.11), que o modo padrão oculta numa linha de resumo sem contar as fichas como limpas
+        resumo: lista os avisos 9.11 de ligação opcional ausente, que o padrão resume numa linha
       - flag: "--regua <gabarito>"
         resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br para prosa ou gabarito:conferir-diagramas; prosa roda só detectores mecânicos e gabarito:prosa-registro entra só quando pedida)
       - flag: "--classe <slug>"
