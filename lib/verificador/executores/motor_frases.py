@@ -23,6 +23,7 @@ from ..tipos import AmbienteVerificacao, PedidoVerificacao
 
 URL_PADRAO = "http://127.0.0.1:8104"
 TETO_MOTOR_S = 45.0
+_FOLGA_PORTA_S = 4.0
 _REGRA_LAUDO = "verbo:casa#o-que-trava"
 _TAM_PAR_RESPOSTA = 2
 _HTTP_OK = 200
@@ -60,7 +61,7 @@ class TransporteMotorFrases:
         pedido: str | None = None,
     ) -> tuple[int, dict[str, Any]]:
         """Envia `POST /laudo` sem chave de serviço da Olaria e devolve `(status, corpo)`."""
-        prazo_pedido = max(_MIN_PRAZO_S, min(float(prazo_s), TETO_MOTOR_S))
+        prazo_pedido = max(_MIN_PRAZO_S, min(float(prazo_s), TETO_MOTOR_S - _FOLGA_PORTA_S))
         corpo_req: dict[str, Any] = {"alvos": list(alvos), "prazo_s": prazo_pedido}
         if pedido:
             corpo_req["pedido"] = pedido
