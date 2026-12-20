@@ -20,7 +20,11 @@ from typing import Any
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
-from ..agregador import TETO_SAIDA_BYTES
+from ..agregador import (
+    TETO_SAIDA_BYTES,
+    eh_aviso_ligacao_opcional_ausente,
+    linha_resumo_ligacao_opcional,
+)
 from ..tipos import AmbienteVerificacao, PedidoVerificacao
 
 URL_PADRAO = "http://127.0.0.1:8104"
@@ -272,15 +276,6 @@ def _bytes_utf8(texto: str) -> int:
     return len(texto.encode("utf-8"))
 
 
-def _recortar_utf8(texto: str, limite: int) -> str:
-    if limite <= 0:
-        return ""
-    bruto = texto.encode("utf-8")
-    if len(bruto) <= limite:
-        return texto
-    return bruto[:limite].decode("utf-8", errors="ignore")
-
-
 def _lista_str(valor: object) -> list[str]:
     if not isinstance(valor, list):
         return []
@@ -398,7 +393,7 @@ def _formatar_pontos_em_aberto(laudo: Mapping[str, Any]) -> list[str]:
     return linhas
 
 
-def _formatar_defeitos_forma(forma_map: Mapping[str, Any]) -> list[str]:
+def _formatar_defeitos_forma(forma_map: Mapping[str, Any], *, verboso: bool = False) -> list[str]:
     erros = forma_map.get("erros") if isinstance(forma_map.get("erros"), list) else []
     avisos = forma_map.get("avisos") if isinstance(forma_map.get("avisos"), list) else []
     linhas = [f"Defeito de forma ({len(erros)} erro(s), {len(avisos)} aviso(s)):"]
@@ -420,11 +415,17 @@ def _formatar_defeitos_forma(forma_map: Mapping[str, Any]) -> list[str]:
             linhas.append(f"    - [erro] {cod} · {peca} ({onde}): {det}{suf_cura}")
 
     linhas.append(f"  Avisos ({len(avisos)}):")
+    ocultos = 0
+    fichas_ocultas: set[str] = set()
     if not avisos:
         linhas.append("    (nenhum)")
     else:
         for item in avisos:
             if not isinstance(item, Mapping):
+                continue
+            if not verboso and eh_aviso_ligacao_opcional_ausente(str(item.get("codigo") or "")):
+                ocultos += 1
+                fichas_ocultas.add(str(item.get("peca") or item.get("onde") or ""))
                 continue
             quesito = str(item.get("quesito") or "").strip()
             cod = str(item.get("codigo") or "aviso")
@@ -437,6 +438,8 @@ def _formatar_defeitos_forma(forma_map: Mapping[str, Any]) -> list[str]:
             det = f"{regra} (recebido: {rec})" if rec and regra else (regra or rec)
             suf_cura = f" — cura: {cura}" if cura else ""
             linhas.append(f"    - [aviso] {etq} · {peca} ({onde}): {det}{suf_cura}")
+    if ocultos:
+        linhas.append(f"    {linha_resumo_ligacao_opcional(ocultos, len(fichas_ocultas))}")
     return linhas
 
 
@@ -473,51 +476,30 @@ def _formatar_passou_limpo(limpo_map: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def _aplicar_teto_texto(cabecalho: Sequence[str], corpo: Sequence[str], teto_bytes: int) -> str:
-    completo = "\n".join([*cabecalho, *corpo])
-    bytes_orig = _bytes_utf8(completo)
-    if bytes_orig <= teto_bytes:
-        return completo
-    rodape_max = (
-        f"[corte no teto: {bytes_orig} bytes no total; "
-        f"teto {teto_bytes} bytes; {len(corpo)} linhas omitidas]"
-    )
-    prefixo = list(cabecalho)
-    usado = _bytes_utf8("\n".join(prefixo)) if prefixo else 0
-    reserva = _bytes_utf8(rodape_max) + (1 if prefixo else 0)
-    mantidas: list[str] = []
-    for linha in corpo:
-        custo = _bytes_utf8(linha) + (1 if (prefixo or mantidas) else 0)
-        if usado + custo + reserva > teto_bytes:
-            break
-        mantidas.append(linha)
-        usado += custo
-    omitidas = len(corpo) - len(mantidas)
-    rodape = (
-        f"[corte no teto: {bytes_orig} bytes no total; "
-        f"teto {teto_bytes} bytes; {omitidas} linhas omitidas]"
-    )
-    saida = "\n".join([*prefixo, *mantidas, rodape])
-    return _recortar_utf8(saida, teto_bytes) if _bytes_utf8(saida) > teto_bytes else saida
-
-
 def formatar_laudo_texto(
     laudo: Mapping[str, Any],
     *,
-    teto_bytes: int | None = TETO_SAIDA_BYTES - 1,
+    verboso: bool = False,
 ) -> str:
-    """Formata o laudo do motor de frases em texto legível para conversa."""
+    """Formata o laudo inteiro em texto legível; o corte em páginas fica com a porta.
+
+    No modo padrão, os avisos de ligação opcional ausente (9.11) saem numa linha de resumo;
+    com `verboso`, saem um a um. O laudo gravado no banco não muda em nenhum dos dois modos.
+    """
     estado = str(laudo.get("estado") or "").strip()
     alvos = ", ".join(_lista_str(laudo.get("alvos"))) or "-"
     if estado == "em-andamento":
         andamento = str(laudo.get("andamento") or "em-andamento").strip()
         chave = str(laudo.get("chave") or "").strip()
         comando = str(laudo.get("comando_leitura") or (f"busca ler {chave}" if chave else "")).strip()
-        linhas_em = [
-            f"laudo: em-andamento ({andamento}) · recorte: {alvos}",
-            f"chave: {chave}",
-            f"ler: {comando}",
-        ]
+        rotulo = (
+            f"laudo: concluído · recorte: {alvos}"
+            if andamento == "concluido"
+            else f"laudo: em-andamento ({andamento}) · recorte: {alvos}"
+        )
+        linhas_em = [rotulo, f"chave: {chave}", f"ler: {comando}"]
+        if andamento == "concluido":
+            linhas_em.append("nota: o laudo terminou e passou do tamanho de uma resposta; leia-o pela chave")
         if laudo.get("pedido"):
             linhas_em.append(f"pedido: {laudo['pedido']}")
         if laudo.get("repetido"):
@@ -548,16 +530,14 @@ def formatar_laudo_texto(
         *_formatar_bloco_juiz(laudo),
         *_formatar_bloco_raciocinador(laudo),
         *_formatar_pontos_em_aberto(laudo),
-        *_formatar_defeitos_forma(forma_map),
+        *_formatar_defeitos_forma(forma_map, verboso=verboso),
         *_formatar_grupo_simples("Sentido suspeito", grupos_map.get("sentido_suspeito")),
         *_formatar_grupo_simples("Declaração divergente", grupos_map.get("declaracao_divergente")),
         *_formatar_grupo_simples("Dúvida do juiz", grupos_map.get("duvida_do_juiz")),
         *_formatar_grupo_simples("Candidatos", grupos_map.get("candidatos")),
         *_formatar_passou_limpo(limpo_map),
     ]
-    if teto_bytes is None:
-        return "\n".join([*cabecalho, *corpo])
-    return _aplicar_teto_texto(cabecalho, corpo, teto_bytes)
+    return "\n".join([*cabecalho, *corpo])
 
 
 def formatar_laudo_json(

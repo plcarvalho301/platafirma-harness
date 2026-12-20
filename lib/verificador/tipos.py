@@ -357,6 +357,7 @@ class PedidoVerificacao:
     com_laudo: bool = False
     com_juiz: bool = False
     pedido_laudo: str | None = None
+    com_verboso: bool = False
     quesito: str | None = None
     alvo: str = ""
     conteudo_ensaio: bytes | None = None

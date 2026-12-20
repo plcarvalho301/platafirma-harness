@@ -90,6 +90,7 @@ class _EstadoFlags:
     com_laudo: bool = False
     com_juiz: bool = False
     pedido_laudo: str | None = None
+    com_verboso: bool = False
     classe_prosa: str | None = None
     densidade: str | None = None
     intento: str | None = None
@@ -494,6 +495,9 @@ def _consumir_flag(
     if arg == "--juiz":
         estado.com_juiz = True
         return False
+    if arg == "--verboso":
+        estado.com_verboso = True
+        return False
     if arg == "--pedido" or arg.startswith("--pedido="):
         valor, consumiu = _extrair_valor_flag(verbo, "--pedido", arg, proximo)
         limpo = valor.strip()
@@ -546,7 +550,7 @@ def _consumir_flag(
             "flags aceitas em verificar: --regua <chave>, --orcamento-ms <n>, --card <n>, "
             "--sha-main <sha>, --servido <blob>, --recorte <chave=valor>, --classe <slug>, "
             "--densidade <slug>, --intento <slug>, --lingua <slug>, --avisos, "
-            "--gabarito-movel, --laudo, --juiz, --pedido <id> e --json"
+            "--gabarito-movel, --laudo, --juiz, --pedido <id>, --verboso e --json"
         ),
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
@@ -875,7 +879,7 @@ def _validar_e_normalizar_laudo(
             onde="flag --laudo",
             recebido="--laudo",
             regra=_REGRA_BORDA,
-            cura="--laudo aceita apenas --juiz, --pedido e --json além dos alvos do recorte da ontologia",
+            cura="--laudo aceita apenas --juiz, --pedido, --verboso e --json além dos alvos do recorte da ontologia",
             proximo="casa verificar capacidade:ontologia --laudo",
         )
     _recusar_caminhos_soltos(posicionais, verbo_limpo)
@@ -981,6 +985,7 @@ def converter_chamada(
             com_laudo=True,
             com_juiz=estado.com_juiz,
             pedido_laudo=estado.pedido_laudo,
+            com_verboso=estado.com_verboso,
             alvo=alvos_laudo[0],
             orcamento_guarda_ms=estado.orcamento_guarda_ms,
             contexto=contexto,
@@ -1105,6 +1110,7 @@ def converter_chamada(
         servido=estado.servido,
         com_avisos=estado.com_avisos,
         com_gabarito_movel=estado.com_gabarito_movel,
+        com_verboso=estado.com_verboso,
         quesito=reguas_unicas[0] if len(reguas_unicas) == 1 else None,
         alvo=alvos[0],
         conteudo_ensaio=conteudo_ensaio,

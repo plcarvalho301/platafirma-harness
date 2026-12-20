@@ -75,6 +75,7 @@ operacoes:
     resumo: Abre ficha, shape, referência, documento ou card aberto pela chave lógica.
     forma:
       - "busca ler <chave> [--linhas <faixa>] [--termo <txt>] [--inteiro] [--json]"
+      - "busca ler laudo:ontologia:<uuid> [--linhas <faixa>] [--verboso] [--json]"
       - "busca ler shape:<classe> --fichas"
     exemplo: "busca ler shape:verbo"
     obrigacao:

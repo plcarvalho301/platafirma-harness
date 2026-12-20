@@ -63,7 +63,7 @@ operacoes:
     resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), desenho publicado (desenho:<id>), laudo da ontologia (laudo:ontologia:<uuid>), obra ou documento pela chave lógica
     uso:
       - "busca ler <chave> [--linhas <a-b>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
-      - "busca ler laudo:ontologia:<uuid> [--linhas <a-b>] [--json]"
+      - "busca ler laudo:ontologia:<uuid> [--linhas <a-b>] [--verboso] [--json]"
       - "busca ler shape:<classe> --fichas [--json]"
     flags:
       - flag: "--linhas <a-b>"
@@ -88,6 +88,8 @@ operacoes:
         resumo: lê o objeto inteiro até o teto do leitor
       - flag: "--com-decisoes-ancestrais"
         resumo: inclui decisões herdadas na leitura de ficha
+      - flag: "--verboso"
+        resumo: no laudo gravado da ontologia, lista os avisos de ligação opcional ausente em ficha (9.11) que o modo padrão oculta; outra chave recusa
       - flag: "--fichas"
         resumo: em shape:<classe>, lê o conjunto inteiro das fichas da classe no YAML que casa recompor aceita
       - flag: "--json"

@@ -956,7 +956,7 @@ def _executar_laudo(
     return (
         formatar_laudo_json(laudo, teto_bytes=teto_linha)
         if pedido.como_json
-        else formatar_laudo_texto(laudo, teto_bytes=teto_linha)
+        else formatar_laudo_texto(laudo, verboso=pedido.com_verboso)
     )
 
 
@@ -1206,11 +1206,13 @@ def executar(
     err = sys.stderr if stderr is None else stderr
     amb = _ambiente_padrao() if ambiente is None else ambiente
     como_json_ref = [False]
+    verboso_ref = [False]
     teto_linha = TETO_SAIDA_BYTES - 1
 
     try:
         pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s, env=env)
         como_json_ref[0] = pedido.como_json
+        verboso_ref[0] = pedido.com_verboso
         if pedido.com_laudo:
             saida_laudo = _executar_laudo(pedido, amb, env=env, teto_linha=teto_linha)
             out.write(saida_laudo + "\n")
@@ -1223,13 +1225,17 @@ def executar(
                 (
                     formatar_json(veredito, teto_bytes=teto_linha)
                     if como_json_ref[0]
-                    else formatar_texto(veredito, teto_bytes=teto_linha)
+                    else formatar_texto(veredito, verboso=verboso_ref[0])
                 )
                 + "\n"
             )
         if falha.parciais:
-            parciais_fmt = formatar_parciais_json if como_json_ref[0] else formatar_parciais_texto
-            out.write(parciais_fmt(falha.parciais, teto_bytes=teto_linha) + "\n")
+            parciais_txt = (
+                formatar_parciais_json(falha.parciais, teto_bytes=teto_linha)
+                if como_json_ref[0]
+                else formatar_parciais_texto(falha.parciais, verboso=verboso_ref[0])
+            )
+            out.write(parciais_txt + "\n")
         out.flush()
         return _escrever_recusa_regua(falha, err)
     except ErroVerificacaoParcial as parcial:
@@ -1237,7 +1243,7 @@ def executar(
             parcial_txt = (
                 formatar_parciais_json(parcial.itens, teto_bytes=teto_linha)
                 if como_json_ref[0]
-                else formatar_parciais_texto(parcial.itens, teto_bytes=teto_linha)
+                else formatar_parciais_texto(parcial.itens, verboso=verboso_ref[0])
             )
             out.write(parcial_txt + "\n")
             out.flush()
@@ -1259,7 +1265,7 @@ def executar(
         saida_texto = (
             formatar_json(veredito, teto_bytes=teto_linha)
             if como_json
-            else formatar_texto(veredito, teto_bytes=teto_linha)
+            else formatar_texto(veredito, verboso=verboso_ref[0])
         )
         out.write(saida_texto + "\n")
     out.flush()

@@ -2,7 +2,9 @@
 
 Elimina o fallback `"desenvolvimento"` e o separador divergente `host:stack`, delegando
 a validação da revisão real do serviço e a publicação degradável na fila a `emissao.py`.
-Mantém o teto de 64 KB (`TETO_SAIDA_BYTES`) para texto e JSON.
+Mantém o teto de 64 KB (`TETO_SAIDA_BYTES`) só no JSON de uma linha; o texto sai inteiro e a
+paginação única da porta o corta em páginas (card #5224). No modo padrão, o texto oculta os
+avisos de ligação opcional ausente (9.11) numa linha de resumo; `--verboso` os lista.
 """
 from __future__ import annotations
 
@@ -36,6 +38,35 @@ _SEPARADOR_JSON_BYTES = 2
 _TETO_CAMPO_APONTAMENTO = 2048
 _TETO_CHAVE_RESUMIDA = 512
 _DIVISOR_ORCAMENTO_ITENS = 3
+CODIGO_LIGACAO_OPCIONAL_AUSENTE = "ficha-sem-ligacao-declarada"
+_MARCA_LIGACOES = "/ligacoes/"
+
+
+def eh_aviso_ligacao_opcional_ausente(codigo: str, severidade: str = "aviso") -> bool:
+    """Diz se o apontamento é o aviso 9.11 de ligação de mínimo zero ausente em ficha.
+
+    Pelo gabarito da ontologia, o 9.11 só avisa a ligação acima do mínimo; a que fica abaixo
+    do mínimo é barrada no 9.7. Aceita o código puro ou prefixado pelo quesito («9.11 …»).
+    """
+    if severidade != "aviso":
+        return False
+    partes = codigo.strip().split()
+    return bool(partes) and partes[-1] == CODIGO_LIGACAO_OPCIONAL_AUSENTE
+
+
+def ficha_do_lugar(lugar: str, padrao: str = "") -> str:
+    """Ficha dona do aviso a partir do lugar `<ficha>/ligacoes/<tipo>` que o motor devolve."""
+    ficha, achou, _ = lugar.partition(_MARCA_LIGACOES)
+    return ficha if achou and ficha else (padrao or lugar)
+
+
+def linha_resumo_ligacao_opcional(avisos: int, fichas: int) -> str:
+    """Linha que conta os avisos 9.11 ocultados no modo padrão, sem promover as fichas a limpas."""
+    return (
+        f"avisos de ligação opcional ausente ocultados: {avisos} em {fichas} ficha(s) "
+        f"(9.11 {CODIGO_LIGACAO_OPCIONAL_AUSENTE}; as fichas continuam com aviso; "
+        "use --verboso para listá-los)"
+    )
 
 
 def _bytes_utf8(texto: str) -> int:
@@ -188,51 +219,27 @@ def _formatar_json_no_teto(
     return saida
 
 
-def _cortar_linhas_texto(
-    cabecalho: Sequence[str],
-    corpo: Sequence[str],
-    bytes_originais: int,
-    teto_bytes: int,
-) -> str:
-    rodape_max = (
-        f"[corte no teto: {bytes_originais} bytes no total; "
-        f"teto {teto_bytes} bytes; {len(corpo)} linhas omitidas]"
-    )
-    prefixo = list(cabecalho)
-    usado = _bytes_utf8("\n".join(prefixo)) if prefixo else 0
-    reserva_rodape = _bytes_utf8(rodape_max) + (1 if prefixo else 0)
-    mantidas: list[str] = []
-    for linha in corpo:
-        custo = _bytes_utf8(linha) + (1 if (prefixo or mantidas) else 0)
-        if usado + custo + reserva_rodape > teto_bytes:
-            break
-        mantidas.append(linha)
-        usado += custo
-    omitidas = len(corpo) - len(mantidas)
-    rodape = (
-        f"[corte no teto: {bytes_originais} bytes no total; "
-        f"teto {teto_bytes} bytes; {omitidas} linhas omitidas]"
-    )
-    saida = "\n".join([*prefixo, *mantidas, rodape])
-    if _bytes_utf8(saida) > teto_bytes:
-        return _recortar_utf8(saida, teto_bytes)
-    return saida
-
-
 def _linhas_itens_texto(
     itens: Sequence[VereditoItem],
     *,
-    priorizar_bloqueantes: bool = False,
+    verboso: bool = True,
 ) -> list[str]:
+    """Linhas de cada item; fora do modo detalhado, troca os avisos 9.11 por uma linha de resumo."""
     linhas: list[str] = []
+    ocultos = 0
+    fichas_ocultas: set[str] = set()
     for item in itens:
         linhas.append(f"  - {item.alvo}: {item.resultado} ({item.constatacao})")
-        aps = _ordenar_apontamentos(item.apontamentos) if priorizar_bloqueantes else item.apontamentos
-        for ap in aps:
-            linha_ap = f"      [{ap.severidade}] {ap.item} ({ap.lugar}): {ap.exigencia} — cura: {ap.cura}"
-            if priorizar_bloqueantes:
-                linha_ap = _recortar_utf8(linha_ap, _TETO_CAMPO_APONTAMENTO)
-            linhas.append(linha_ap)
+        for ap in item.apontamentos:
+            if not verboso and eh_aviso_ligacao_opcional_ausente(ap.item, ap.severidade):
+                ocultos += 1
+                fichas_ocultas.add(ficha_do_lugar(ap.lugar, ap.alvo))
+                continue
+            linhas.append(
+                f"      [{ap.severidade}] {ap.item} ({ap.lugar}): {ap.exigencia} — cura: {ap.cura}"
+            )
+    if ocultos:
+        linhas.append(f"  {linha_resumo_ligacao_opcional(ocultos, len(fichas_ocultas))}")
     return linhas
 
 
@@ -412,9 +419,9 @@ def _formatar_nao_julgados_texto(nao_julgados: Sequence[str | NaoJulgado]) -> st
 def formatar_texto(
     veredito: VereditoEmitido,
     *,
-    teto_bytes: int = TETO_SAIDA_BYTES,
+    verboso: bool = False,
 ) -> str:
-    """Renderiza o `VereditoEmitido` em texto legível para o terminal até `teto_bytes`."""
+    """Renderiza o `VereditoEmitido` em texto inteiro; a paginação fica com a porta."""
     quesito_txt = (
         ", ".join(veredito.quesito)
         if isinstance(veredito.quesito, tuple)
@@ -427,17 +434,10 @@ def formatar_texto(
     ]
     if not veredito.evento_publicado and veredito.motivo_nao_publicacao:
         cabecalho.append(f"evento-nao-publicado: {veredito.motivo_nao_publicacao}")
-    corpo = _linhas_itens_texto(veredito.itens)
+    corpo = _linhas_itens_texto(veredito.itens, verboso=verboso)
     if veredito.nao_julgados:
         corpo.append(f"nao-julgados: {_formatar_nao_julgados_texto(veredito.nao_julgados)}")
-    bruto = "\n".join([*cabecalho, *corpo])
-    bytes_originais = _bytes_utf8(bruto)
-    if teto_bytes <= 0 or bytes_originais <= teto_bytes:
-        return bruto
-    corpo_prio = _linhas_itens_texto(veredito.itens, priorizar_bloqueantes=True)
-    if veredito.nao_julgados:
-        corpo_prio.append(f"nao-julgados: {_formatar_nao_julgados_texto(veredito.nao_julgados)}")
-    return _cortar_linhas_texto(cabecalho, corpo_prio, bytes_originais, teto_bytes)
+    return "\n".join([*cabecalho, *corpo])
 
 
 def formatar_parciais_json(
@@ -476,13 +476,7 @@ def formatar_parciais_json(
 def formatar_parciais_texto(
     itens: Sequence[VereditoItem],
     *,
-    teto_bytes: int = TETO_SAIDA_BYTES,
+    verboso: bool = False,
 ) -> str:
-    """Renderiza apenas os vereditos individuais já olhados na saída 5 até `teto_bytes`."""
-    linhas = _linhas_itens_texto(itens)
-    bruto = "\n".join(linhas)
-    bytes_originais = _bytes_utf8(bruto)
-    if teto_bytes <= 0 or bytes_originais <= teto_bytes:
-        return bruto
-    corpo_prio = _linhas_itens_texto(itens, priorizar_bloqueantes=True)
-    return _cortar_linhas_texto([], corpo_prio, bytes_originais, teto_bytes)
+    """Renderiza inteiros os vereditos individuais já olhados na saída 5; a porta pagina."""
+    return "\n".join(_linhas_itens_texto(itens, verboso=verboso))

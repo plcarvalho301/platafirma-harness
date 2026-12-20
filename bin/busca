@@ -920,6 +920,7 @@ def _renderizar_resultado_leitor_ler(
     saida: TextIO,
     erro: TextIO,
     seletor_laudo: Any = None,
+    verboso: bool = False,
 ) -> int:
     chave_lote = _chave_lote_ler(resp)
     exit_code = int(resp.get("exit_code", 0))
@@ -940,7 +941,7 @@ def _renderizar_resultado_leitor_ler(
                 continue
             corpo = _item_lote_ok(it)
             if corpo is not None:
-                _renderizar_item_ler_texto(corpo, saida, seletor_laudo=seletor_laudo)
+                _renderizar_item_ler_texto(corpo, saida, seletor_laudo=seletor_laudo, verboso=verboso)
             elif isinstance(it.get("recusa"), Mapping):
                 _escrever_recusa_json(it["recusa"], erro)
         saida.flush()
@@ -951,7 +952,7 @@ def _renderizar_resultado_leitor_ler(
         saida.write(json.dumps(dict(res), ensure_ascii=False) + "\n")
         saida.flush()
         return exit_code
-    _renderizar_item_ler_texto(res, saida, seletor_laudo=seletor_laudo)
+    _renderizar_item_ler_texto(res, saida, seletor_laudo=seletor_laudo, verboso=verboso)
     saida.flush()
     return exit_code
 
@@ -968,7 +969,7 @@ def _eh_laudo_ontologia(chave: str) -> bool:
     return chave.strip().startswith("laudo:ontologia:")
 
 
-def _formatar_laudo_ontologia_texto(dados: Mapping[str, Any]) -> tuple[str, str]:
+def _formatar_laudo_ontologia_texto(dados: Mapping[str, Any], *, verboso: bool = False) -> tuple[str, str]:
     chave = str(dados.get("chave") or "").strip()
     estado_raw = str(dados.get("estado") or "").strip()
     estado_txt = _ESTADOS_LAUDO_LEGIVEIS.get(estado_raw, estado_raw or "-")
@@ -997,7 +998,7 @@ def _formatar_laudo_ontologia_texto(dados: Mapping[str, Any]) -> tuple[str, str]
         laudo_map = dict(resultado)
         if versao and not laudo_map.get("versao_catalogo"):
             laudo_map["versao_catalogo"] = versao
-        return cab, formatar_laudo_texto(laudo_map, teto_bytes=None)
+        return cab, formatar_laudo_texto(laudo_map, verboso=verboso)
     return cab, json.dumps(dict(dados), ensure_ascii=False, indent=2)
 
 
@@ -1044,6 +1045,7 @@ def _renderizar_item_ler_texto(
     saida: TextIO,
     *,
     seletor_laudo: Any = None,
+    verboso: bool = False,
 ) -> None:
     chave_res = str(res.get("chave") or "")
     conteudo_bruto = str(res.get("conteudo") or "")
@@ -1053,7 +1055,7 @@ def _renderizar_item_ler_texto(
         except ValueError:
             dados_laudo = None
         if isinstance(dados_laudo, Mapping):
-            cab_base, corpo_fmt = _formatar_laudo_ontologia_texto(dados_laudo)
+            cab_base, corpo_fmt = _formatar_laudo_ontologia_texto(dados_laudo, verboso=verboso)
             cab_final, trecho, proximo = _fatiar_texto_laudo(chave_res, cab_base, corpo_fmt, seletor_laudo)
             saida.write(cab_final + "\n")
             if trecho:
@@ -1269,6 +1271,7 @@ def _executar_via_leitor_ou_local(
             saida=saida,
             erro=erro,
             seletor_laudo=pedido.seletor if eh_laudo_ont else None,
+            verboso=bool(getattr(pedido, "verboso", False)) and eh_laudo_ont,
         )
         return 2 if bloqueados and rc_ler == 0 else rc_ler
     return _renderizar_resultado_leitor_listar(resp, como_json=pedido.como_json, saida=saida, erro=erro)

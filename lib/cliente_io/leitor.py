@@ -130,6 +130,7 @@ class PedidoLer:
     seletor: SeletorParte = field(default_factory=SeletorParte)
     como_json: bool = False
     avisos_borda: tuple[str, ...] = ()
+    verboso: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -837,6 +838,7 @@ class _EstadoLer:
     termo: str | None = None
     com_decisoes_ancestrais: bool = False
     como_json: bool = False
+    verboso: bool = False
     avisos: list[str] = field(default_factory=list)
     erros: list[Recusa] = field(default_factory=list)
 
@@ -854,7 +856,9 @@ _FLAGS_VALOR_LER = frozenset(
         "--termo",
     }
 )
-_FLAGS_BOOL_LER = frozenset({"--inteiro", "--com-decisoes-ancestrais", "--fichas", "--json"})
+_FLAGS_BOOL_LER = frozenset(
+    {"--inteiro", "--com-decisoes-ancestrais", "--fichas", "--json", "--verboso"}
+)
 
 
 def _aplicar_flag_ler(est: _EstadoLer, flag: str, valor: str | None) -> None:
@@ -881,6 +885,10 @@ def _aplicar_flag_ler(est: _EstadoLer, flag: str, valor: str | None) -> None:
         return
     if flag == "--json":
         est.como_json = True
+        return
+    if flag == "--verboso":
+        # Vale só na leitura do laudo gravado da ontologia; _parsear_ler recusa outra chave.
+        est.verboso = True
         return
     if valor is None:
         est.erros.append(_recusa_flag_invalida(flag, "", f"{flag} exige um valor"))
@@ -1040,6 +1048,14 @@ def _parsear_ler(argv: Sequence[str], *, verbo: str) -> PedidoLer:
 
     _validar_combinacoes_ler(est)
     classe, chaves, membro = _extrair_chaves_ler(est, verbo=verbo)
+    if est.verboso and chaves and not all(c.strip().startswith("laudo:ontologia:") for c in chaves):
+        est.erros.append(
+            _recusa_combinacao(
+                "--verboso",
+                " ".join(chaves),
+                "--verboso vale só na leitura do laudo gravado da ontologia (laudo:ontologia:<uuid>)",
+            )
+        )
     if est.erros:
         raise ErroBorda(est.erros)
 
@@ -1067,6 +1083,7 @@ def _parsear_ler(argv: Sequence[str], *, verbo: str) -> PedidoLer:
         seletor=seletor,
         como_json=est.como_json,
         avisos_borda=tuple(est.avisos),
+        verboso=est.verboso,
     )
 
 
