@@ -60,6 +60,8 @@ ESCALA_MESA = 2
 ESCALA_CELULAR = 3
 _MIN_PRAZO_S = 1.0
 _MIN_TIMEOUT_MS = 100
+_TETO_ESPERA_LEITURAS_S = 8.0
+_QUIETUDE_LEITURAS_S = 0.25
 
 _TIPOS_CONTEUDO: dict[str, str] = {
     ".html": "text/html; charset=utf-8",
@@ -135,7 +137,7 @@ async (params) => {
   const precisaInduzir = (
     regioes.length > 0
     && !temVisivelNoEstado(estado)
-    && (estado === 'carregando' || estado === 'velho' || (alvo === 'tela:hub' && estado === 'erro'))
+    && (estado === 'carregando' || estado === 'velho' || estado === 'vazio' || (alvo === 'tela:hub' && estado === 'erro'))
   );
   if (precisaInduzir) {
     let alvos = regioes.filter((reg) => {
@@ -148,14 +150,16 @@ async (params) => {
       ));
       if (comFilhos.length) alvos = comFilhos;
     }
-    if (!alvos.length) alvos = regioes;
+    if (!alvos.length && estado !== 'vazio') alvos = regioes;
     for (const reg of alvos) {
       if (estado === 'velho' && !(reg.getAttribute('hora') || '').trim()) {
         reg.setAttribute('hora', horaPadrao || '11:45');
       }
       reg.setAttribute('estado', estado);
     }
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (alvos.length) {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
   }
 
   return regioes.map((reg) => {
@@ -182,7 +186,7 @@ async (params) => {
 
 _JS_AGUARDAR_ESTABILIDADE = """
 async (params) => {
-  const { tema, exemplo } = params;
+  const { tema, exemplo, estado } = params;
   const aplicar = () => {
     const raiz = document.documentElement;
     if (!raiz) return;
@@ -192,9 +196,28 @@ async (params) => {
   aplicar();
   const casca = document.querySelector('pf-casca');
   if (casca) {
+    const prazoCasca = new Promise((res) => setTimeout(() => res(false), 3000));
+    await Promise.race([customElements.whenDefined('pf-casca').then(() => true), prazoCasca]);
     const inicio = performance.now();
     while (casca.hasAttribute('data-tema-pendente') && performance.now() - inicio < 2000) {
       await new Promise((r) => setTimeout(r, 40));
+    }
+    if (!casca.hasAttribute('sem-api')) {
+      const inicioEspera = performance.now();
+      while (performance.now() - inicioEspera < 2000) {
+        const btnEspera = casca.querySelector('.pf-casca-espera');
+        if (!btnEspera || btnEspera.dataset?.estado !== 'carregando') break;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+  }
+  if (estado && estado !== 'carregando') {
+    const inicioReg = performance.now();
+    while (performance.now() - inicioReg < 3000) {
+      const emCarga = Array.from(document.querySelectorAll('pf-regiao'))
+        .some((r) => (r.dataset?.estado || r.getAttribute('estado') || '') === 'carregando');
+      if (!emCarga) break;
+      await new Promise((r) => setTimeout(r, 50));
     }
   }
   const ehPf = typeof exemplo === 'string' && exemplo.startsWith('pf-');
@@ -1350,6 +1373,33 @@ class _ContextoExecucaoTelas:
     limite_mono: float
 
 
+def _aguardar_leituras_iniciais(
+    pag: Any,
+    *,
+    req_em_voo: set[Any],
+    ultima_atividade: list[float],
+    limite_mono: float,
+) -> None:
+    """Aguarda com teto curto a conclusão das leituras iniciais após `load`.
+
+    Acompanha o evento `response` (que fecha na entrega dos cabeçalhos, mesmo quando a tela
+    não drena o corpo de respostas 503) em vez de `networkidle`, evitando retenção prolongada.
+    """
+    agora = time.monotonic()
+    restante_rodada = limite_mono - agora - _MIN_PRAZO_S
+    if restante_rodada <= 0.0:
+        return
+    teto = agora + min(_TETO_ESPERA_LEITURAS_S, restante_rodada)
+    while True:
+        agora = time.monotonic()
+        if not req_em_voo and (agora - ultima_atividade[0]) >= _QUIETUDE_LEITURAS_S:
+            return
+        if agora >= teto:
+            return
+        passo_ms = max(25, min(60, int((teto - agora) * 1000)))
+        pag.wait_for_timeout(passo_ms)
+
+
 def _avaliar_combinacao_tela(
     nav: Any,
     origem: OrigemServida,
@@ -1374,6 +1424,8 @@ def _avaliar_combinacao_tela(
     apontamentos: list[Apontamento] = []
     recursos_200: list[str] = []
     chamadas_bloqueadas: list[dict[str, str]] = []
+    req_em_voo: set[Any] = set()
+    ultima_atividade = [time.monotonic()]
     violacoes_antes = len(origem.trilha.violacoes_bloqueantes()) if origem.trilha is not None else 0
 
     contexto = nav.new_context(
@@ -1383,6 +1435,12 @@ def _avaliar_combinacao_tela(
     )
     try:
         contexto.add_init_script(f"({_JS_APLICAR_TEMA_INIT})({json.dumps(comb.tema)});")
+
+        def _ao_iniciar_req(req: Any) -> None:
+            url = str(req.url or "")
+            if url == origem.url_base or url.startswith(f"{origem.url_base}/"):
+                req_em_voo.add(req)
+                ultima_atividade[0] = time.monotonic()
 
         def _filtrar_origem(rota: Any) -> None:
             url = str(rota.request.url or "")
@@ -1403,6 +1461,8 @@ def _avaliar_combinacao_tela(
             rota.continue_()
 
         def _tratar_resposta(resp: Any) -> None:
+            req_em_voo.discard(resp.request)
+            ultima_atividade[0] = time.monotonic()
             caminho_resp = urlsplit(resp.url).path
             if 200 <= resp.status < 400:
                 recursos_200.append(caminho_resp)
@@ -1429,8 +1489,22 @@ def _avaliar_combinacao_tela(
                 _apontamento_criterio(prefixo, 1, comb.alvo, tag, f"erro de console: {texto_msg}")
             )
 
+        def _tratar_falha_req(req: Any) -> None:
+            req_em_voo.discard(req)
+            ultima_atividade[0] = time.monotonic()
+            url = str(req.url or "")
+            if url.startswith(f"{origem.url_base}/") and not any(
+                cb["url"] == url for cb in chamadas_bloqueadas
+            ):
+                apontamentos.append(
+                    _apontamento_criterio(
+                        prefixo, 1, comb.alvo, tag, f"falha de recurso em {urlsplit(url).path}"
+                    )
+                )
+
         contexto.route("**/*", _filtrar_origem)
         pag = contexto.new_page()
+        pag.on("request", _ao_iniciar_req)
         pag.on("response", _tratar_resposta)
         pag.on("console", _tratar_console)
         pag.on(
@@ -1439,29 +1513,23 @@ def _avaliar_combinacao_tela(
                 _apontamento_criterio(prefixo, 1, comb.alvo, tag, f"exceção de página: {exc}")
             ),
         )
-        pag.on(
-            "requestfailed",
-            lambda req: apontamentos.append(
-                _apontamento_criterio(
-                    prefixo,
-                    1,
-                    comb.alvo,
-                    tag,
-                    f"falha de recurso em {urlsplit(req.url).path}",
-                )
-            )
-            if str(req.url or "").startswith(f"{origem.url_base}/")
-            and not any(cb["url"] == str(req.url or "") for cb in chamadas_bloqueadas)
-            else None,
-        )
+        pag.on("requestfailed", _tratar_falha_req)
 
         url_alvo = f"{origem.url_base}{rota_efetiva}"
-        pag.goto(url_alvo, wait_until="networkidle", timeout=_restante_ms(ctx.limite_mono, comb.alvo))
+        pag.goto(url_alvo, wait_until="load", timeout=_restante_ms(ctx.limite_mono, comb.alvo))
+        if origem.trilha is not None:
+            origem.trilha.verificar_erro_fatal()
+        _aguardar_leituras_iniciais(
+            pag,
+            req_em_voo=req_em_voo,
+            ultima_atividade=ultima_atividade,
+            limite_mono=ctx.limite_mono,
+        )
         if origem.trilha is not None:
             origem.trilha.verificar_erro_fatal()
         info = pag.evaluate(
             _JS_AGUARDAR_ESTABILIDADE,
-            {"tema": comb.tema, "exemplo": comb.exemplo or ""},
+            {"tema": comb.tema, "exemplo": comb.exemplo or "", "estado": comb.estado},
         )
         estados_regioes = pag.evaluate(
             _JS_PREPARAR_ESTADO,

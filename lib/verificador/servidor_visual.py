@@ -736,6 +736,7 @@ def abrir_servidor_das_telas(
         lifespan="on",
         log_level="critical",
         access_log=False,
+        timeout_keep_alive=1,
     )
     servidor = uvicorn.Server(config)
     servidor.install_signal_handlers = lambda: None  # type: ignore[method-assign]
@@ -1208,7 +1209,35 @@ def abrir_servidor_rastreador(
     import httpx
 
     lock_estado = threading.Lock()
-    cliente_http = httpx.Client(follow_redirects=False)
+    lock_clientes = threading.Lock()
+    clientes_http: list[httpx.Client] = []
+    cliente_local = threading.local()
+
+    def _obter_cliente_http() -> httpx.Client:
+        cli = getattr(cliente_local, "cliente", None)
+        if cli is None or cli.is_closed:
+            cli = httpx.Client(
+                follow_redirects=False,
+                limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+            )
+            cliente_local.cliente = cli
+            with lock_clientes:
+                clientes_http.append(cli)
+        return cli
+
+    def _fechar_clientes_http() -> None:
+        with lock_clientes:
+            abertos = list(clientes_http)
+            clientes_http.clear()
+        for cli in abertos:
+            try:
+                cli.close()
+            except OSError:
+                pass
+
+    class _ServidorRastreadorHTTP(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
 
     def _ler_estado() -> tuple[str, str, str, str]:
         with lock_estado:
@@ -1389,13 +1418,16 @@ def abrir_servidor_rastreador(
 
             url_destino = f"{base_rastreador}{caminho}" + (f"?{query}" if query else "")
             try:
-                resp = cliente_http.get(
+                resp = _obter_cliente_http().get(
                     url_destino,
                     headers={
                         "x-auth-request-preferred-username": sujeito,
                         "Accept": "application/json",
                     },
-                    timeout=min(15.0, max(0.5, restante)),
+                    timeout=httpx.Timeout(
+                        min(12.0, max(0.5, restante)),
+                        connect=min(4.0, max(0.5, restante)),
+                    ),
                 )
             except httpx.TimeoutException:
                 rec = _recusa_servidor(
@@ -1494,9 +1526,9 @@ def abrir_servidor_rastreador(
             self._servir(enviar_corpo=False)
 
     try:
-        servidor = ThreadingHTTPServer(("127.0.0.1", 0), _HandlerRastreador)
+        servidor = _ServidorRastreadorHTTP(("127.0.0.1", 0), _HandlerRastreador)
     except OSError as exc:
-        cliente_http.close()
+        _fechar_clientes_http()
         raise _recusa_servidor(
             "tela:rastreador",
             f"falha ao iniciar servidor efêmero do rastreador em 127.0.0.1: {exc}",
@@ -1563,4 +1595,4 @@ def abrir_servidor_rastreador(
         servidor.shutdown()
         servidor.server_close()
         thread.join(timeout=3.0)
-        cliente_http.close()
+        _fechar_clientes_http()
