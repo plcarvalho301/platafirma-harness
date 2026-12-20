@@ -428,6 +428,28 @@ def escada_isinstance(ctx: Contexto, item: dict) -> Iterator[Achado]:
                 yield Achado(rel, n.lineno, f"escada de {mais[0][1]} isinstance sobre {mais[0][0]}")
 
 
+# Palavras que cabem em qualquer codigo e nao dizem a coisa: a lista da regra 2 de nome na
+# referencia de componente.
+_NOMES_VAGOS = frozenset({
+    "runtime", "core", "utils", "util", "helpers", "helper", "comum", "base", "manager", "misc", "lib",
+})
+
+
+def _nome_vago(nome_dado: str) -> bool:
+    return nome_dado.strip("_").lower() in _NOMES_VAGOS
+
+
+def nome_vago(ctx: Contexto, item: dict) -> Iterator[Achado]:
+    """Arquivo, classe ou funcao cujo nome inteiro e palavra da lista vaga."""
+    for p in (*ctx.py, *ctx.sh):
+        if _nome_vago(p.stem):
+            yield Achado(ctx.rel(p), 1, f"arquivo {p.name} com nome vago")
+    for rel, _, arvore in ctx.arvores(ctx.py):
+        for n in passeio(arvore):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and _nome_vago(n.name):
+                yield Achado(rel, n.lineno, f"{n.name} com nome vago")
+
+
 # ------------------------------------------------------------------ Linux
 
 
@@ -911,6 +933,7 @@ PREDICADOS: dict[str, tuple[Callable[[Contexto, dict], Iterator[Achado]], bool]]
     "AMBIENTE_NA_IMPORTACAO": (ambiente_na_importacao, False),
     "TRAVA_COM_IO": (trava_com_io, True),
     "ESCADA_ISINSTANCE": (escada_isinstance, False),
+    "NOME_VAGO": (nome_vago, False),
     "CONFERE_E_USA": (confere_e_usa, True),
     "UNIT_SEGUNDO_PLANO": (unit_segundo_plano, False),
     "IMPORT_CICLICO": (import_ciclico, False),
