@@ -2,7 +2,8 @@
 
 Pasta de `venvs/` que declara o ambiente Python `harness` da release: as bibliotecas que os verbos em
 Python e as units do harness importam (banco de sessão, cache, tokenizador, política de acesso,
-pesquisa). Não tem código; consumidores e porquê de cada pacote no `pyproject.toml`.
+pesquisa e renderização visual local das telas com `starlette`, `jinja2` e `uvicorn`). Não tem código;
+consumidores e porquê de cada pacote no `pyproject.toml`.
 
 ## Como sobe
 
@@ -29,7 +30,7 @@ ambiente servido some na próxima.
 Sem suíte. Confere-se que o ambiente servido importa o que declara:
 
 ```
-/opt/platafirma/current/venv/harness/bin/python -c "import psycopg, redis, tokenizers, yaml, httpx, crawl4ai"
+/opt/platafirma/current/venv/harness/bin/python -c "import psycopg, redis, tokenizers, yaml, httpx, crawl4ai, starlette, jinja2, uvicorn"
 ```
 
 Passou quando sai com exit 0, sem saída. Depois, um verbo que depende dele de ponta a ponta:

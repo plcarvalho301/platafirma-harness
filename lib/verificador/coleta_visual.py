@@ -62,6 +62,31 @@ _EXTENSOES_AUXILIARES_EXEMPLO = frozenset({".html", ".css", ".js", ".mjs", ".svg
 _ARQUIVOS_TAIPA_RESERVADOS = frozenset({"pf-ui.css", "pf-ui.js", "versao.txt"})
 _CANDIDATOS_BUNDLE_RASTREADOR = ("dist-tela", "app/rastreador/dist", "dist/rastreador")
 _CANDIDATOS_SITE_CASA = ("casa-site/site", "site", "dist-site", "dist")
+_REGRA_SUJEITO_VISUAL = "politica:0004 · 2026.5180.r3"
+
+
+def exigir_sujeito_visual(
+    env: Mapping[str, str] | None = None,
+    *,
+    recebido: str = "",
+) -> str:
+    """Exige sujeito humano autenticado em `PF_SUJEITO` ou `PLATAFIRMA_SUJEITO` (saída 4)."""
+    fonte = os.environ if env is None else env
+    for var in ("PF_SUJEITO", "PLATAFIRMA_SUJEITO"):
+        val = (fonte.get(var) or "").strip()
+        if val and val.lower() != "anonimo":
+            return val
+    raise Recusa(
+        saida=4,
+        codigo="acesso-negado",
+        onde="sujeito",
+        recebido=sanitizar_recebido(recebido),
+        regra=_REGRA_SUJEITO_VISUAL,
+        cura=(
+            "conferência visual de telas exige sujeito humano autenticado em PF_SUJEITO "
+            "(ou PLATAFIRMA_SUJEITO); nunca aceita valor vazio, anonimo, PF_CADEIRA ou USER"
+        ),
+    )
 
 
 def _recusa_coleta(
@@ -814,6 +839,7 @@ def colher_pacote_visual(
             codigo="alvo-fora-do-recorte",
         )
     amb_env = os.environ if env is None else env
+    exigir_sujeito_visual(amb_env, recebido=alvo.chave)
     rel_raiz = _resolver_release_raiz(release_raiz, amb_env)
     sondas_ef = (
         sondas

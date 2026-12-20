@@ -10,12 +10,16 @@
 #   redis       sessao, mesa, descansar, monta-sessao (recuperacao/cache.py), _fila/streams.py
 #   tokenizers  monta-sessao, expediente, recuperacao/catalogo.py e gerador.py
 #   pyyaml      monta-sessao -> recuperacao/pep.py -> politica-acesso/pdp.py
-#   httpx       pesquisar (pesquisa/historico.py, resolvedores.py, searxng.py)
+#   httpx       pesquisar (pesquisa/historico.py, resolvedores.py, searxng.py),
+#               verificador (servidor das telas e proxy GET local do rastreador)
 #   crawl4ai    pesquisar (pesquisa/atos.py, extrator.py); ja embute playwright, bs4 e lxml
 #               (apos promocao com playwright novo, `lib/venv.sh` garante o Chromium ou roda-se
 #               `/opt/platafirma/current/venv/harness/bin/crawl4ai-setup`)
 #   pymupdf     pesquisar (leitura de PDF)
 #   jsonschema  lib/projecoes/delegacoes.py (validacao JSON Schema 2020-12) e lib/suite/contrato.py
+#   starlette   lib/verificador/servidor_visual.py e coleta_visual.py (carga de servidor-das-telas/app.py em loopback)
+#   jinja2      lib/verificador/servidor_visual.py (templates do servidor das telas em loopback)
+#   uvicorn     lib/verificador/servidor_visual.py (servidor ASGI efemero em 127.0.0.1)
 # controle/harness_controle/agregador.py (harness-agregador.service) nao importa terceiro.
 # Lock novo = hash novo = venv novo na proxima promocao; nunca se instala a mao no venv.
 [project]
@@ -32,6 +36,9 @@ dependencies = [
     "crawl4ai>=0.9",
     "pymupdf==1.28.2",
     "jsonschema>=4.23",
+    "starlette>=0.40",
+    "jinja2>=3.1",
+    "uvicorn>=0.30",
 ]
 
 [dependency-groups]
