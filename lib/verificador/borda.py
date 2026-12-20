@@ -27,14 +27,28 @@ from .tipos import (
     CLASSES_PRODUCAO_COLECAO_SEG,
     CLASSES_PRODUCAO_HOST,
     DENSIDADES_PROSA,
+    DIMENSOES_RECORTE_VISUAL,
+    ESTADOS_VISUAIS_TELA,
     FORMAS_VERIFICACAO,
     INTENTOS_PROSA,
+    LARGURAS_VISUAIS_TELA,
     LINGUAS_PROSA,
     PRAZO_PADRAO_S,
+    REGUA_CONFERIR_TELAS_BANCADA,
+    REGUA_CONFERIR_TELAS_PRODUCAO,
     REGUA_DECLARADO,
+    REGUAS_VISUAL_TELAS,
+    SUBVISTAS_POR_TELA,
+    SUBVISTAS_RASTREADOR,
     SUBSTRATOS_COPIA_VALIDOS,
+    TELAS_COM_EXEMPLO,
+    TELAS_SUBVISTA_OBRIGATORIA,
+    TEMAS_VISUAIS_TELA,
+    TETO_COMBINACOES_RECORTE_VISUAL,
     ContextoVerificacao,
     PedidoVerificacao,
+    RecorteVisual,
+    exemplo_visual_valido,
 )
 
 _REGRA_BORDA = "ato:verificar §Qual é a forma e a regra de unidade da chamada?"
@@ -54,6 +68,7 @@ _RE_CARD_DT_CANONICA = re.compile(
     re.IGNORECASE,
 )
 _RE_ITEM_LOUSA = re.compile(r"^[A-Za-z][A-Za-z0-9._:-]{2,127}$")
+_RE_TELA_CANONICA = re.compile(r"^tela:[a-z0-9][a-z0-9-]*$")
 _SUBSTRATOS_CONHECIDOS = frozenset(
     {"instancia", "arvore-da-release", "fichario", "bancada", "balde", "banco", "indice"}
 )
@@ -73,6 +88,7 @@ class _EstadoFlags:
     densidade: str | None = None
     intento: str | None = None
     lingua: str | None = None
+    recortes: list[str] = field(default_factory=list)
 
 
 def _eh_caminho_solto(token: str) -> bool:
@@ -81,6 +97,7 @@ def _eh_caminho_solto(token: str) -> bool:
         or token in (".", "..")
         or bool(_RE_DRIVE_WIN.match(token))
         or "\\" in token
+        or ("/" in token and ":" not in token)
     )
 
 
@@ -277,6 +294,19 @@ def _normalizar_regua(token: str, *, verbo: str) -> str:
 
 def _normalizar_card(token: str, *, verbo: str) -> str:
     limpo = token.strip()
+    if limpo and (_eh_caminho_solto(limpo) or "/" in limpo or ".." in limpo):
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="flag --card",
+            recebido=sanitizar_recebido(token),
+            regra=_REGRA_BORDA,
+            cura=(
+                "informe a chave do card após --card (ex.: --card 5199), "
+                "nunca caminho de sistema de arquivos"
+            ),
+            proximo=f"{verbo} verificar tela:lousa --card 5199 --regua gabarito:conferir-telas-bancada --recorte largura=1440 --recorte tema=escuro --recorte estado=cheio",
+        )
     if limpo and _RE_CARD.fullmatch(limpo):
         return limpo.lstrip("#")
     if limpo and (_RE_CARD_DT.fullmatch(limpo) or _RE_CARD_DT_CANONICA.fullmatch(limpo)):
@@ -472,6 +502,10 @@ def _consumir_flag(
         valor, consumiu = _extrair_valor_flag(verbo, "--servido", arg, proximo)
         estado.servido = _normalizar_servido(valor, verbo=verbo)
         return consumiu
+    if arg == "--recorte" or arg.startswith("--recorte="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--recorte", arg, proximo)
+        estado.recortes.append(valor)
+        return consumiu
     prosa_res = _consumir_flag_prosa(verbo, arg, proximo, estado)
     if prosa_res is not None:
         return prosa_res
@@ -483,12 +517,200 @@ def _consumir_flag(
         regra=_REGRA_BORDA,
         cura=(
             "flags aceitas em verificar: --regua <chave>, --orcamento-ms <n>, --card <n>, "
-            "--sha-main <sha>, --servido <blob>, --classe <slug>, --densidade <slug>, "
-            "--intento <slug>, --lingua <slug>, --avisos, --gabarito-movel e --json"
+            "--sha-main <sha>, --servido <blob>, --recorte <chave=valor>, --classe <slug>, "
+            "--densidade <slug>, --intento <slug>, --lingua <slug>, --avisos, "
+            "--gabarito-movel e --json"
         ),
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
         ),
+    )
+
+
+_PROXIMO_VISUAL_TELA = (
+    "ops verificar tela:lousa --card <n> --regua gabarito:conferir-telas-bancada "
+    "--recorte largura=1440 --recorte tema=escuro --recorte estado=cheio"
+)
+
+
+def _recusa_recorte(recebido: str, cura: str, proximo: str = _PROXIMO_VISUAL_TELA) -> Recusa:
+    return Recusa(
+        2,
+        "flag-invalida",
+        onde="flag --recorte",
+        recebido=sanitizar_recebido(recebido),
+        regra=_REGRA_BORDA,
+        cura=cura,
+        proximo=proximo,
+    )
+
+
+def _acumular_par_recorte(
+    bruto: str,
+    larguras: list[int],
+    temas: list[str],
+    estados: list[str],
+    exemplos: list[str],
+    subvistas: list[str],
+) -> None:
+    if "=" not in bruto:
+        raise _recusa_recorte(
+            bruto, "informe cada filtro no formato --recorte chave=valor (ex.: --recorte largura=1440)"
+        )
+    chave_raw, valor_raw = bruto.split("=", 1)
+    chave = chave_raw.strip().lower()
+    valor = valor_raw.strip().lower()
+    if not chave or not valor or chave not in DIMENSOES_RECORTE_VISUAL:
+        raise _recusa_recorte(
+            bruto, "dimensão inválida em --recorte; use largura, tema, estado, exemplo ou subvista"
+        )
+    if chave == "largura":
+        if not valor.isdigit() or int(valor) not in LARGURAS_VISUAIS_TELA:
+            raise _recusa_recorte(bruto, "largura inválida em --recorte; valores aceitos: 1440, 390")
+        larguras.append(int(valor))
+    elif chave == "tema":
+        if valor not in TEMAS_VISUAIS_TELA:
+            raise _recusa_recorte(bruto, "tema inválido em --recorte; valores aceitos: claro, escuro")
+        temas.append(valor)
+    elif chave == "estado":
+        if valor not in ESTADOS_VISUAIS_TELA:
+            raise _recusa_recorte(
+                bruto, "estado inválido em --recorte; valores aceitos: cheio, vazio, carregando, erro, velho"
+            )
+        estados.append(valor)
+    elif chave == "exemplo":
+        if not exemplo_visual_valido(valor):
+            raise _recusa_recorte(bruto, "exemplo inválido em --recorte; use pf-<peca>, layout ou index")
+        exemplos.append(valor)
+    else:
+        subvistas.append(valor)
+
+
+def _validar_alvos_e_filtros_tela(
+    alvos: Sequence[str],
+    exemplos: Sequence[str],
+    subvistas: Sequence[str],
+) -> None:
+    if exemplos and any(alvo not in TELAS_COM_EXEMPLO for alvo in alvos):
+        raise _recusa_recorte(
+            ",".join(exemplos),
+            "--recorte exemplo=... vale apenas para o alvo tela:hub (páginas pf-*, layout e index)",
+        )
+    for alvo in alvos:
+        permitidas = SUBVISTAS_POR_TELA.get(alvo)
+        if alvo in TELAS_SUBVISTA_OBRIGATORIA:
+            lista = ", ".join(SUBVISTAS_RASTREADOR)
+            if not subvistas:
+                raise _recusa_recorte(
+                    alvo,
+                    f"{alvo} exige --recorte subvista=<valor>; sub-vistas disponíveis: {lista}",
+                    f"ops verificar {alvo} --card <n> --regua gabarito:conferir-telas-bancada --recorte largura=1440 --recorte tema=escuro --recorte estado=cheio --recorte subvista=quadros",
+                )
+            for sv in subvistas:
+                if sv not in SUBVISTAS_RASTREADOR:
+                    raise _recusa_recorte(sv, f"sub-vista inválida para {alvo}; escolha entre: {lista}")
+        elif permitidas is not None:
+            lista = ", ".join(permitidas)
+            for sv in subvistas:
+                if sv not in permitidas:
+                    raise _recusa_recorte(sv, f"sub-vista inválida para {alvo}; escolha entre: {lista}")
+        elif subvistas:
+            raise _recusa_recorte(
+                ",".join(subvistas),
+                f"{alvo} não admite --recorte subvista=... (sub-vistas valem apenas em tela:rastreador e tela:fichario)",
+            )
+
+
+def _validar_contexto_visual_telas(
+    verbo_limpo: str,
+    substrato: str | None,
+    alvos: Sequence[str],
+    reguas_unicas: Sequence[str],
+    estado: _EstadoFlags,
+) -> None:
+    if any(r not in REGUAS_VISUAL_TELAS for r in reguas_unicas):
+        raise Recusa(
+            2, "regua-incompativel", onde="--regua", recebido=sanitizar_recebido(", ".join(reguas_unicas)),
+            regra=_REGRA_BORDA, cura="não combine gabarito visual de telas com outra régua na mesma chamada", proximo=_PROXIMO_VISUAL_TELA,
+        )
+    if verbo_limpo != "ops":
+        raise Recusa(
+            2, "regua-incompativel", onde="verbo", recebido=sanitizar_recebido(verbo_limpo),
+            regra=_REGRA_BORDA, cura="gabaritos visuais de telas rodam exclusivamente pelo verbo ops", proximo=_PROXIMO_VISUAL_TELA,
+        )
+    for alvo in alvos:
+        if not _RE_TELA_CANONICA.fullmatch(alvo):
+            raise Recusa(
+                2, "chave-invalida", onde="alvo", recebido=sanitizar_recebido(alvo),
+                regra=_REGRA_BORDA, cura="a conferência visual de telas exige alvo canônico tela:<slug> (ex.: tela:lousa), nunca caminho solto ou outra classe", proximo=_PROXIMO_VISUAL_TELA,
+            )
+    eh_bancada = REGUA_CONFERIR_TELAS_BANCADA in reguas_unicas
+    eh_producao = REGUA_CONFERIR_TELAS_PRODUCAO in reguas_unicas
+    if eh_bancada and substrato not in (None, "bancada"):
+        raise Recusa(
+            2, "chave-invalida", onde="substrato", recebido=sanitizar_recebido(substrato or ""),
+            regra=_REGRA_BORDA, cura="informe alvo tela:<slug> com --card <chave> em gabarito:conferir-telas-bancada", proximo=_PROXIMO_VISUAL_TELA,
+        )
+    if eh_producao and substrato not in (None, "instancia"):
+        raise Recusa(
+            2, "chave-invalida", onde="substrato", recebido=sanitizar_recebido(substrato or ""),
+            regra=_REGRA_BORDA, cura="informe alvo tela:<slug> em gabarito:conferir-telas-producao", proximo=_PROXIMO_VISUAL_TELA,
+        )
+    if eh_bancada and not estado.card:
+        raise Recusa(
+            2, "flag-invalida", onde="flag --card", recebido="",
+            regra=_REGRA_BORDA, cura="gabarito:conferir-telas-bancada exige --card <chave> com alvo tela:<slug> para endereçar a bancada", proximo=_PROXIMO_VISUAL_TELA,
+        )
+    if eh_producao and estado.card:
+        raise Recusa(
+            2, "flag-invalida", onde="flag --card", recebido=sanitizar_recebido(estado.card),
+            regra=_REGRA_BORDA, cura="gabarito:conferir-telas-producao confere a revisão publicada e não aceita --card", proximo=_PROXIMO_VISUAL_TELA,
+        )
+
+
+def _resolver_recorte_visual(
+    verbo_limpo: str,
+    substrato: str | None,
+    alvos: Sequence[str],
+    reguas_unicas: Sequence[str],
+    estado: _EstadoFlags,
+) -> RecorteVisual | None:
+    tem_visual_telas = any(r in REGUAS_VISUAL_TELAS for r in reguas_unicas)
+    if estado.recortes and not tem_visual_telas:
+        raise _recusa_recorte(
+            estado.recortes[0],
+            "--recorte é aceito apenas nos gabaritos visuais de telas (gabarito:conferir-telas-bancada e gabarito:conferir-telas-producao)",
+        )
+    if not tem_visual_telas:
+        return None
+    _validar_contexto_visual_telas(verbo_limpo, substrato, alvos, reguas_unicas, estado)
+    larguras: list[int] = []
+    temas: list[str] = []
+    estados: list[str] = []
+    exemplos: list[str] = []
+    subvistas: list[str] = []
+    for bruto in estado.recortes:
+        _acumular_par_recorte(bruto, larguras, temas, estados, exemplos, subvistas)
+    larg_t = tuple(dict.fromkeys(larguras))
+    tema_t = tuple(dict.fromkeys(temas))
+    est_t = tuple(dict.fromkeys(estados))
+    ex_t = tuple(dict.fromkeys(exemplos))
+    sub_t = tuple(dict.fromkeys(subvistas))
+    faltantes = [n for n, v in (("largura", larg_t), ("tema", tema_t), ("estado", est_t)) if not v]
+    if faltantes:
+        raise _recusa_recorte(
+            ",".join(estado.recortes),
+            f"recorte visual obrigatório incompleto; faltam: {', '.join(faltantes)} (use --recorte largura=<1440|390> --recorte tema=<claro|escuro> --recorte estado=<cheio|vazio|carregando|erro|velho>)",
+        )
+    _validar_alvos_e_filtros_tela(alvos, ex_t, sub_t)
+    total = len(alvos) * len(larg_t) * len(tema_t) * len(est_t) * max(1, len(ex_t)) * max(1, len(sub_t))
+    if total > TETO_COMBINACOES_RECORTE_VISUAL:
+        raise _recusa_recorte(
+            f"{total} combinacoes",
+            f"o recorte pedido gera {total} combinações, acima do teto de {TETO_COMBINACOES_RECORTE_VISUAL} combinações por chamada; reduza o recorte",
+        )
+    return RecorteVisual(
+        larguras=larg_t, temas=tema_t, estados=est_t, exemplos=ex_t, subvistas=sub_t, combinacoes=total
     )
 
 
@@ -637,6 +859,9 @@ def converter_chamada(
             proximo=f"{verbo_limpo} verificar {alvos[0]}",
         )
 
+    recorte = _resolver_recorte_visual(
+        verbo_limpo, substrato, alvos, reguas_unicas, estado
+    )
     contexto = _montar_contexto(
         verbo_limpo,
         prazo_s=prazo_s,
@@ -666,5 +891,6 @@ def converter_chamada(
         densidade=estado.densidade,
         intento=estado.intento,
         lingua=estado.lingua,
+        recorte=recorte,
         contexto=contexto,
     )

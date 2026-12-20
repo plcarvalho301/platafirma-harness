@@ -52,6 +52,7 @@ from .tipos import (
     LINGUA_PADRAO_CASA,
     REGUA_CONFERIR_DIAGRAMAS,
     REGUA_PROSA_REGISTRO,
+    REGUAS_VISUAL_TELAS,
     SLUGS_GABARITO_PROSA_NOMINAIS,
     AlvoColhido,
     AlvoVerificado,
@@ -1355,6 +1356,32 @@ def _enriquecer_alvo_prosa(
     )
 
 
+def _enriquecer_alvo_tela(
+    alvo: AlvoVerificado,
+    pedido: PedidoVerificacao,
+) -> AlvoVerificado:
+    return AlvoVerificado(
+        chave=alvo.chave,
+        classe=alvo.classe,
+        slug=alvo.slug,
+        versao=alvo.versao,
+        raiz=alvo.raiz,
+        caminho=alvo.caminho,
+        texto=alvo.texto,
+        familia=alvo.familia,
+        card=alvo.card or pedido.card or "",
+        sha=alvo.sha,
+        sha_main=alvo.sha_main,
+        sha_anterior=alvo.sha_anterior,
+        fluxo=alvo.fluxo,
+        fluxo_versao=alvo.fluxo_versao,
+        intento=alvo.intento,
+        densidade=alvo.densidade,
+        lingua=alvo.lingua,
+        recorte=pedido.recorte or alvo.recorte,
+    )
+
+
 def carregar_alvos(  # noqa: PLR0913 -- argumentos opcionais preservam compatibilidade
     pedido: PedidoVerificacao,
     classe_alvo: str,
@@ -1414,6 +1441,11 @@ def carregar_alvos(  # noqa: PLR0913 -- argumentos opcionais preservam compatibi
             alvo = _enriquecer_alvo_repositorio(alvo, pedido)
         elif classe_alvo == "release":
             alvo = _enriquecer_alvo_release(alvo, pedido)
+        elif classe_alvo == "tela" and (
+            any(r in REGUAS_VISUAL_TELAS for r in (*pedido.reguas, *reguas_chaves))
+            or pedido.recorte is not None
+        ):
+            alvo = _enriquecer_alvo_tela(alvo, pedido)
         elif eh_prosa or REGUA_PROSA_REGISTRO in reguas_chaves:
             alvo = _enriquecer_alvo_prosa(alvo, pedido, fichario, reguas_chaves)
         alvos.append(alvo)

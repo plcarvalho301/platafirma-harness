@@ -635,6 +635,12 @@ def verificar_pedido(
                 if regua_casada.servico == SERVICO_ACERVO:
                     pilha_retrato.close()
                     return _executar_producao_acervo(pedido, classe_alvo, regua_casada, amb)
+                if regua_casada.servico == SERVICO_VISUAL:
+                    alvos = _colher_alvos_construcao(
+                        pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=regua_casada.chaves
+                    )
+                    pilha_retrato.close()
+                    return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
                 return executar_producao(
                     pedido,
                     classe_alvo,
@@ -667,6 +673,13 @@ def _despachar_regua_unica(  # noqa: PLR0913 -- preserva fluxo de régua única 
             if pilha_retrato is not None:
                 pilha_retrato.close()
             return _executar_producao_acervo(pedido, classe_alvo, unica, amb)
+        if unica.servico == SERVICO_VISUAL:
+            alvos = _colher_alvos_construcao(
+                pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
+            )
+            if pilha_retrato is not None:
+                pilha_retrato.close()
+            return _despachar_construcao(pedido, classe_alvo, unica, alvos, amb)
         return executar_producao(
             pedido,
             classe_alvo,

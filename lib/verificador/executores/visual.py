@@ -21,6 +21,8 @@ from cliente_io.recusa import Recusa
 
 from ..emissao import resolver_versao_servico_real
 from ..tipos import (
+    REGUA_CONFERIR_TELAS_BANCADA,
+    REGUAS_VISUAL_TELAS,
     AlvoColhido,
     AlvoVerificado,
     AmbienteVerificacao,
@@ -867,12 +869,66 @@ def _normalizar_apontamentos(
     return tuple(saida)
 
 
+def executar_visual_telas(
+    regua_casada: ReguaCasada,
+    alvos: Sequence[AlvoVerificado],
+    ambiente: AmbienteVerificacao,
+) -> tuple[VereditoItem, ...]:
+    """Ponto de entrada dos gabaritos visuais de telas sem abrir navegador (card #5199).
+
+    Devolve veredito inconclusivo (`nao-sei`) por abstenção explícita nos itens bloqueantes
+    (`VB1`..`VB5` ou `VP1`..`VP5`) e item de leitura (`VB6` ou `VP6`) em `nao_julgados` até
+    a coleta de pacotes e o servidor local entrarem nas stories #5200, #5201 e #5202.
+    """
+    del ambiente
+    quesito_str = ", ".join(regua_casada.chaves)
+    motor = regua_casada.servico or _SERVICO_VISUAL_PADRAO
+    versao_regua = regua_casada.reguas[0].versao if regua_casada.reguas else "1"
+    versao_serv = resolver_versao_servico_real()
+    prefixo = "VB" if REGUA_CONFERIR_TELAS_BANCADA in regua_casada.chaves else "VP"
+    bloqueantes = tuple(f"{prefixo}{i}" for i in range(1, 6))
+    leitura = f"{prefixo}6"
+    nao_julgados = (*bloqueantes, leitura)
+    itens: list[VereditoItem] = []
+    for alvo in alvos:
+        recorte_txt = alvo.recorte.assinatura() if alvo.recorte is not None else "sem-recorte"
+        itens.append(
+            VereditoItem(
+                alvo=alvo.chave,
+                resultado="nao-sei",
+                constatacao="inconclusivo",
+                apontamentos=(),
+                modo="enquadrou",
+                quesito=quesito_str,
+                motor=motor,
+                versao_servico=versao_serv,
+                versao_regua=versao_regua,
+                nao_julgados=nao_julgados,
+                contexto=(
+                    f"recorte aceito ({recorte_txt}); coleta e renderização em navegador "
+                    "pendentes das stories #5200, #5201 e #5202"
+                ),
+                metodo="deterministico",
+                servido={
+                    "recorte": alvo.recorte.como_dict() if alvo.recorte is not None else None,
+                    "card": alvo.card or None,
+                    "abstencoes_bloqueantes": list(bloqueantes),
+                    "leitura_pendente": [leitura],
+                    "navegador_aberto": False,
+                },
+            )
+        )
+    return tuple(itens)
+
+
 def executar_visual(
     regua_casada: ReguaCasada,
     alvos: Sequence[AlvoVerificado],
     ambiente: AmbienteVerificacao,
 ) -> tuple[VereditoItem, ...]:
     """Avalia figuras e diagramas HTML contra `gabarito:conferir-diagramas` em navegador sem tela."""
+    if any(ch in REGUAS_VISUAL_TELAS for ch in regua_casada.chaves):
+        return executar_visual_telas(regua_casada, alvos, ambiente)
     tokens_path = achar_tokens_css()
     tokens_canonicos, semaforo = carregar_tokens_canonicos(tokens_path)
     nao_julgados = () if tokens_canonicos is not None else ("tokens-canonicos",)

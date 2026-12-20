@@ -1,6 +1,7 @@
 """tipos — estruturas imutáveis de fronteira e protocolos do componente verificador (card #4941)."""
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -33,6 +34,27 @@ REGUA_MARCAS_PT_BR = "gabarito:marcas-pt-br"
 REGUA_PROSA_REGISTRO = "gabarito:prosa-registro"
 REGUA_PROSA_AMBIENTE = "gabarito:prosa-ambiente"
 REGUA_CONFERIR_DIAGRAMAS = "gabarito:conferir-diagramas"
+REGUA_CONFERIR_TELAS_BANCADA = "gabarito:conferir-telas-bancada"
+REGUA_CONFERIR_TELAS_PRODUCAO = "gabarito:conferir-telas-producao"
+REGUAS_VISUAL_TELAS = frozenset(
+    {REGUA_CONFERIR_TELAS_BANCADA, REGUA_CONFERIR_TELAS_PRODUCAO}
+)
+LARGURAS_VISUAIS_TELA = frozenset({1440, 390})
+TEMAS_VISUAIS_TELA = frozenset({"claro", "escuro"})
+ESTADOS_VISUAIS_TELA = frozenset({"cheio", "vazio", "carregando", "erro", "velho"})
+DIMENSOES_RECORTE_VISUAL = frozenset({"largura", "tema", "estado", "exemplo", "subvista"})
+TETO_COMBINACOES_RECORTE_VISUAL = 8
+SUBVISTAS_RASTREADOR = ("quadros", "card", "balde", "capacidades", "hierarquia")
+SUBVISTAS_FICHARIO = ("catalogo", "fichario")
+SUBVISTAS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "tela:rastreador": SUBVISTAS_RASTREADOR,
+        "tela:fichario": SUBVISTAS_FICHARIO,
+    }
+)
+TELAS_SUBVISTA_OBRIGATORIA = frozenset({"tela:rastreador"})
+TELAS_COM_EXEMPLO = frozenset({"tela:hub"})
+EXEMPLOS_FIXOS_HUB = frozenset({"layout", "index"})
 CLASSE_PROSA_INLINE = "prosa"
 CHAVE_PROSA_INLINE = "prosa:inline"
 CLASSE_FIGURA_INLINE = "figura"
@@ -172,6 +194,88 @@ SLUGS_LINT_DETECTORES_EXTRA = frozenset(
 )
 
 
+_RE_EXEMPLO_PF = re.compile(r"^pf-[a-z0-9][a-z0-9-]*$")
+_TODAS_SUBVISTAS_TELA = frozenset(SUBVISTAS_RASTREADOR) | frozenset(SUBVISTAS_FICHARIO)
+
+
+def exemplo_visual_valido(valor: str) -> bool:
+    """Informa se `valor` pertence ao vocabulário fechado de exemplos em `tela:hub`."""
+    return valor in EXEMPLOS_FIXOS_HUB or bool(_RE_EXEMPLO_PF.fullmatch(valor))
+
+
+@dataclass(frozen=True, slots=True)
+class RecorteVisual:
+    """Recorte explícito e imutável dos gabaritos visuais de telas (card #5199)."""
+
+    larguras: tuple[int, ...]
+    temas: tuple[str, ...]
+    estados: tuple[str, ...]
+    exemplos: tuple[str, ...] = ()
+    subvistas: tuple[str, ...] = ()
+    combinacoes: int = 0
+
+    def __post_init__(self) -> None:
+        if not self.larguras:
+            raise ValueError("RecorteVisual.larguras não pode ser vazio")
+        if not self.temas:
+            raise ValueError("RecorteVisual.temas não pode ser vazio")
+        if not self.estados:
+            raise ValueError("RecorteVisual.estados não pode ser vazio")
+        for largura in self.larguras:
+            if largura not in LARGURAS_VISUAIS_TELA:
+                raise ValueError(f"RecorteVisual.largura inválida: {largura!r}")
+        for tema in self.temas:
+            if tema not in TEMAS_VISUAIS_TELA:
+                raise ValueError(f"RecorteVisual.tema inválido: {tema!r}")
+        for estado in self.estados:
+            if estado not in ESTADOS_VISUAIS_TELA:
+                raise ValueError(f"RecorteVisual.estado inválido: {estado!r}")
+        for exemplo in self.exemplos:
+            if not exemplo_visual_valido(exemplo):
+                raise ValueError(f"RecorteVisual.exemplo inválido: {exemplo!r}")
+        for subvista in self.subvistas:
+            if subvista not in _TODAS_SUBVISTAS_TELA:
+                raise ValueError(f"RecorteVisual.subvista inválida: {subvista!r}")
+        calculado = self.contar_combinacoes(1)
+        if self.combinacoes <= 0:
+            object.__setattr__(self, "combinacoes", calculado)
+        elif self.combinacoes < calculado:
+            raise ValueError(
+                "RecorteVisual.combinacoes não pode ser menor que o produto do recorte"
+            )
+
+    def contar_combinacoes(self, qtd_alvos: int = 1) -> int:
+        alvos = max(1, int(qtd_alvos))
+        fator_ex = max(1, len(self.exemplos))
+        fator_sub = max(1, len(self.subvistas))
+        return alvos * len(self.larguras) * len(self.temas) * len(self.estados) * fator_ex * fator_sub
+
+    def assinatura(self) -> str:
+        partes = [
+            "largura=" + ",".join(str(x) for x in self.larguras),
+            "tema=" + ",".join(self.temas),
+            "estado=" + ",".join(self.estados),
+        ]
+        if self.exemplos:
+            partes.append("exemplo=" + ",".join(self.exemplos))
+        if self.subvistas:
+            partes.append("subvista=" + ",".join(self.subvistas))
+        return ";".join(partes)
+
+    def como_dict(self) -> dict[str, Any]:
+        dados: dict[str, Any] = {
+            "larguras": list(self.larguras),
+            "temas": list(self.temas),
+            "estados": list(self.estados),
+            "combinacoes": self.combinacoes,
+        }
+        if self.exemplos:
+            dados["exemplos"] = list(self.exemplos)
+        if self.subvistas:
+            dados["subvistas"] = list(self.subvistas)
+        return dados
+
+
 @dataclass(frozen=True, slots=True)
 class ContextoVerificacao:
     """Contexto imutável da chamada no processo do verificador (sem estado externo)."""
@@ -215,6 +319,7 @@ class PedidoVerificacao:
     densidade: str | None = None
     intento: str | None = None
     lingua: str | None = None
+    recorte: RecorteVisual | None = None
     contexto: ContextoVerificacao | None = None
 
     def __post_init__(self) -> None:
@@ -306,6 +411,7 @@ class AlvoVerificado:
     intento: str = ""
     densidade: str = ""
     lingua: str = ""
+    recorte: RecorteVisual | None = None
 
 
 @dataclass(frozen=True, slots=True)
