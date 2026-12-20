@@ -43,11 +43,13 @@ from .tipos import (
     SUBSTRATOS_COPIA_VALIDOS,
     TELAS_COM_EXEMPLO,
     TELAS_SUBVISTA_OBRIGATORIA,
+    TELAS_VISUAIS_COBERTAS,
     TEMAS_VISUAIS_TELA,
     TETO_COMBINACOES_RECORTE_VISUAL,
     ContextoVerificacao,
     PedidoVerificacao,
     RecorteVisual,
+    estados_aplicaveis_tela,
     exemplo_visual_valido,
 )
 
@@ -586,11 +588,76 @@ def _acumular_par_recorte(
         subvistas.append(valor)
 
 
+def _validar_alvo_coberto(alvos: Sequence[str]) -> None:
+    cobertas = ", ".join(sorted(TELAS_VISUAIS_COBERTAS))
+    for alvo in alvos:
+        if alvo not in TELAS_VISUAIS_COBERTAS:
+            raise Recusa(
+                2,
+                "alvo-fora-do-recorte",
+                onde="alvo",
+                recebido=sanitizar_recebido(alvo),
+                regra=_REGRA_BORDA,
+                cura=(
+                    f"alvo '{alvo}' fora do recorte visual coberto; telas habilitadas: {cobertas} "
+                    "(e páginas de exemplo sob tela:hub: pf-*, layout, index)"
+                ),
+                proximo=_PROXIMO_VISUAL_TELA,
+            )
+
+
+def _validar_estados_aplicaveis(
+    alvos: Sequence[str],
+    exemplos: Sequence[str],
+    estados: Sequence[str],
+) -> None:
+    if not estados:
+        return
+    for alvo in alvos:
+        if alvo == "tela:hub" and exemplos:
+            for ex in exemplos:
+                habilitados = estados_aplicaveis_tela(alvo, (ex,))
+                lista = ", ".join(habilitados)
+                for est in estados:
+                    if est not in habilitados:
+                        raise Recusa(
+                            2,
+                            "estado-nao-aplicavel",
+                            onde="flag --recorte",
+                            recebido=sanitizar_recebido(f"{alvo}/{ex}:{est}"),
+                            regra=_REGRA_BORDA,
+                            cura=(
+                                f"estado '{est}' não se aplica ao exemplo '{ex}' em {alvo}; "
+                                f"estados habilitados: {lista}"
+                            ),
+                            proximo=_PROXIMO_VISUAL_TELA,
+                        )
+        else:
+            habilitados = estados_aplicaveis_tela(alvo)
+            lista = ", ".join(habilitados)
+            for est in estados:
+                if est not in habilitados:
+                    raise Recusa(
+                        2,
+                        "estado-nao-aplicavel",
+                        onde="flag --recorte",
+                        recebido=sanitizar_recebido(f"{alvo}:{est}"),
+                        regra=_REGRA_BORDA,
+                        cura=(
+                            f"estado '{est}' não se aplica a {alvo}; "
+                            f"estados habilitados: {lista}"
+                        ),
+                        proximo=_PROXIMO_VISUAL_TELA,
+                    )
+
+
 def _validar_alvos_e_filtros_tela(
     alvos: Sequence[str],
     exemplos: Sequence[str],
     subvistas: Sequence[str],
+    estados: Sequence[str] = (),
 ) -> None:
+    _validar_alvo_coberto(alvos)
     if exemplos and any(alvo not in TELAS_COM_EXEMPLO for alvo in alvos):
         raise _recusa_recorte(
             ",".join(exemplos),
@@ -619,6 +686,7 @@ def _validar_alvos_e_filtros_tela(
                 ",".join(subvistas),
                 f"{alvo} não admite --recorte subvista=... (sub-vistas valem apenas em tela:rastreador e tela:fichario)",
             )
+    _validar_estados_aplicaveis(alvos, exemplos, estados)
 
 
 def _validar_contexto_visual_telas(
@@ -644,6 +712,7 @@ def _validar_contexto_visual_telas(
                 2, "chave-invalida", onde="alvo", recebido=sanitizar_recebido(alvo),
                 regra=_REGRA_BORDA, cura="a conferência visual de telas exige alvo canônico tela:<slug> (ex.: tela:lousa), nunca caminho solto ou outra classe", proximo=_PROXIMO_VISUAL_TELA,
             )
+    _validar_alvo_coberto(alvos)
     eh_bancada = REGUA_CONFERIR_TELAS_BANCADA in reguas_unicas
     eh_producao = REGUA_CONFERIR_TELAS_PRODUCAO in reguas_unicas
     if eh_bancada and substrato not in (None, "bancada"):
@@ -702,7 +771,7 @@ def _resolver_recorte_visual(
             ",".join(estado.recortes),
             f"recorte visual obrigatório incompleto; faltam: {', '.join(faltantes)} (use --recorte largura=<1440|390> --recorte tema=<claro|escuro> --recorte estado=<cheio|vazio|carregando|erro|velho>)",
         )
-    _validar_alvos_e_filtros_tela(alvos, ex_t, sub_t)
+    _validar_alvos_e_filtros_tela(alvos, ex_t, sub_t, est_t)
     total = len(alvos) * len(larg_t) * len(tema_t) * len(est_t) * max(1, len(ex_t)) * max(1, len(sub_t))
     if total > TETO_COMBINACOES_RECORTE_VISUAL:
         raise _recusa_recorte(

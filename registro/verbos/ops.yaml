@@ -509,6 +509,20 @@ codigos:
     diagnostico: "Opção desconhecida ou recorte visual inválido em verificar."
     cura: "Confira as opções aceitas e o recorte visual obrigatório em ops verificar --help."
     proximo: "ops verificar --help"
+  - codigo: alvo-fora-do-recorte
+    classe_saida: erro
+    atos: [verificar]
+    regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
+    diagnostico: "O alvo {alvo} está fora do recorte visual coberto."
+    cura: "Informe uma das telas habilitadas (tela:hub, tela:lousa, tela:fichario, tela:figuras, tela:rastreador ou tela:casa) ou exemplos sob tela:hub."
+    proximo: "ops verificar --help"
+  - codigo: estado-nao-aplicavel
+    classe_saida: erro
+    atos: [verificar]
+    regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
+    diagnostico: "O estado {estado} não se aplica à tela ou ao exemplo pedido."
+    cura: "Informe um dos estados habilitados para a tela ou exemplo no recorte."
+    proximo: "ops verificar --help"
   - codigo: sem-motor-deterministico
     classe_saida: erro
     atos: [verificar]
@@ -639,6 +653,14 @@ codigos:
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A guarda {guarda} devolveu retorno --json em versão desconhecida."
     cura: "Alinhe a versão do serviço da guarda ao contrato esperado."
+    proximo: "ops verificar --help"
+  - codigo: ocupado
+    classe_saida: indeterminavel
+    dispara: null
+    atos: [verificar]
+    regra: "interface-de-verbo:ops#codigos-de-saida"
+    diagnostico: "A vaga única de navegador do julgador visual segue ocupada após dez segundos de espera."
+    cura: "Aguarde a conferência visual em andamento encerrar e repita o mesmo pedido."
     proximo: "ops verificar --help"
   - codigo: troca-parcial
     classe_saida: indeterminavel

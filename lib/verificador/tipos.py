@@ -65,6 +65,22 @@ TELAS_VISUAIS_COBERTAS = frozenset(
         "tela:casa",
     }
 )
+ORDEM_ESTADOS_VISUAIS_TELA = ("cheio", "vazio", "carregando", "erro", "velho")
+ESTADOS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "tela:hub": ("cheio", "erro"),
+        "tela:lousa": ORDEM_ESTADOS_VISUAIS_TELA,
+        "tela:fichario": ORDEM_ESTADOS_VISUAIS_TELA,
+        "tela:figuras": ("cheio", "carregando", "erro", "velho"),
+        "tela:rastreador": ORDEM_ESTADOS_VISUAIS_TELA,
+        "tela:casa": ("cheio",),
+    }
+)
+ESTADOS_POR_EXEMPLO_HUB: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "pf-regiao": ORDEM_ESTADOS_VISUAIS_TELA,
+    }
+)
 CLASSE_PROSA_INLINE = "prosa"
 CHAVE_PROSA_INLINE = "prosa:inline"
 CLASSE_FIGURA_INLINE = "figura"
@@ -211,6 +227,21 @@ _TODAS_SUBVISTAS_TELA = frozenset(SUBVISTAS_RASTREADOR) | frozenset(SUBVISTAS_FI
 def exemplo_visual_valido(valor: str) -> bool:
     """Informa se `valor` pertence ao vocabulário fechado de exemplos em `tela:hub`."""
     return valor in EXEMPLOS_FIXOS_HUB or bool(_RE_EXEMPLO_PF.fullmatch(valor))
+
+
+def estados_aplicaveis_tela(alvo: str, exemplos: Sequence[str] = ()) -> tuple[str, ...]:
+    """Devolve a tupla ordenada de estados habilitados para `alvo` e `exemplos`."""
+    if alvo not in TELAS_VISUAIS_COBERTAS:
+        return ()
+    if alvo == "tela:hub" and exemplos:
+        comuns: set[str] | None = None
+        for ex in exemplos:
+            permitidos = set(ESTADOS_POR_EXEMPLO_HUB.get(ex, ("cheio",)))
+            comuns = permitidos if comuns is None else (comuns & permitidos)
+        if not comuns:
+            return ()
+        return tuple(e for e in ORDEM_ESTADOS_VISUAIS_TELA if e in comuns)
+    return ESTADOS_POR_TELA.get(alvo, ())
 
 
 @dataclass(frozen=True, slots=True)
