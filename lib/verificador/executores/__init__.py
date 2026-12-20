@@ -24,6 +24,13 @@ def traduzir_apontamentos(itens: Iterable[Any]) -> tuple[Apontamento, ...]:
 
 from .bateria import JulgadorBateria  # noqa: E402
 from .gabarito import JulgadorGabarito, executar_gabarito  # noqa: E402
+from .motor_frases import (  # noqa: E402
+    MotorFrasesSemResposta,
+    TransporteMotorFrases,
+    executar_laudo_motor_frases,
+    formatar_laudo_json,
+    formatar_laudo_texto,
+)
 from .ontologia import JulgadorOntologia, executar_ontologia  # noqa: E402
 from .producao import JulgadorProducao, executar_producao  # noqa: E402
 from .producao_acervo import JulgadorProducaoAcervo, executar_producao_acervo  # noqa: E402
@@ -50,7 +57,10 @@ __all__ = [
     "JulgadorProducaoSeguranca",
     "JulgadorTeste",
     "JulgadorVisual",
+    "MotorFrasesSemResposta",
+    "TransporteMotorFrases",
     "executar_gabarito",
+    "executar_laudo_motor_frases",
     "executar_ontologia",
     "executar_producao",
     "executar_producao_acervo",
@@ -60,5 +70,7 @@ __all__ = [
     "executar_verificacao_host",
     "executar_verificacao_seguranca",
     "executar_visual",
+    "formatar_laudo_json",
+    "formatar_laudo_texto",
     "traduzir_apontamentos",
 ]

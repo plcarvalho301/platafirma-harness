@@ -15,6 +15,8 @@ PRAZO_PADRAO_MS = 60_000
 PRAZO_PADRAO_TESTE_S = 300.0
 SERVICO_LINT = "servico:harness:lint"
 SERVICO_OLARIA = "olaria:olaria"
+SERVICO_MOTOR_FRASES = "servico:olaria:motor-frases"
+ALVO_CATALOGO = "catalogo"
 CHAVE_GABARITO_ONTOLOGIA = "gabarito:framework-da-ontologia"
 SERVICO_EXECUTOR_TESTES = "servico:harness:executor-de-testes"
 SERVICO_OPS = "servico:harness:ops"
@@ -352,6 +354,7 @@ class PedidoVerificacao:
     servido: str | None = None
     com_avisos: bool = False
     com_gabarito_movel: bool = False
+    com_laudo: bool = False
     quesito: str | None = None
     alvo: str = ""
     conteudo_ensaio: bytes | None = None
@@ -839,6 +842,7 @@ class AmbienteVerificacao:
     fichario: LeitorFichario | None = None
     executor_lint: Callable[..., Any] | None = None
     executor_olaria: Callable[..., Any] | None = None
+    executor_motor_frases: Callable[..., Any] | None = None
     executor_isolado: Callable[[Path, list[str]], Mapping[str, Any]] | None = None
     delegador_suite: DelegadorSuite | None = None
     leitor_arvore: Callable[[str, str | None], AlvoVerificado | None] | None = None

@@ -15,7 +15,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -64,11 +64,14 @@ from .emissao import (
 )
 from .executores import (
     executar_gabarito,
+    executar_laudo_motor_frases,
     executar_ontologia,
     executar_producao,
     executar_promocao_suite,
     executar_suite_repositorio,
     executar_teste,
+    formatar_laudo_json,
+    formatar_laudo_texto,
 )
 from .portoes import carregar_vista_verificar, conferir_portoes
 from .tipos import (
@@ -904,14 +907,10 @@ def verificar_pedido_reguas(
         )
 
 
-def _rodar_fluxo(
-    verbo: str,
-    argv: Sequence[str],
+def _rodar_pedido(
+    pedido: PedidoVerificacao,
     amb: AmbienteVerificacao,
-    como_json_ref: list[bool],
 ) -> tuple[list[VereditoEmitido], bool]:
-    pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s)
-    como_json_ref[0] = pedido.como_json
     if len(pedido.reguas) > 1 or len(pedido.alvos) <= 1:
         return list(verificar_pedido_reguas(pedido, amb)), pedido.como_json
     # Laço de múltiplos alvos na camada comum do verbo: um veredito singular por alvo, sem junção.
@@ -920,6 +919,45 @@ def _rodar_fluxo(
         sub_pedido = replace(pedido, alvos=(alvo_unico,), alvo=alvo_unico)
         vereditos.extend(verificar_pedido_reguas(sub_pedido, amb))
     return vereditos, pedido.como_json
+
+
+def _rodar_fluxo(
+    verbo: str,
+    argv: Sequence[str],
+    amb: AmbienteVerificacao,
+    como_json_ref: list[bool],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> tuple[list[VereditoEmitido], bool]:
+    pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s, env=env)
+    como_json_ref[0] = pedido.como_json
+    return _rodar_pedido(pedido, amb)
+
+
+def _executar_laudo(
+    pedido: PedidoVerificacao,
+    amb: AmbienteVerificacao,
+    *,
+    env: Mapping[str, str] | None,
+    teto_linha: int,
+) -> str:
+    vista = amb.vista if amb.vista is not None else carregar_vista_verificar(amb.caminho_vista)
+    if pedido.verbo not in vista.verbos_aceitam:
+        raise Recusa(
+            2,
+            "ato-nao-aceito",
+            onde="verbo",
+            recebido=sanitizar_recebido(pedido.verbo),
+            regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
+            cura=f"o verbo '{pedido.verbo}' não declara ligação aceita para ato:verificar",
+            proximo="casa verificar capacidade:ontologia --laudo",
+        )
+    laudo = executar_laudo_motor_frases(pedido, amb, env=env)
+    return (
+        formatar_laudo_json(laudo, teto_bytes=teto_linha)
+        if pedido.como_json
+        else formatar_laudo_texto(laudo, teto_bytes=teto_linha)
+    )
 
 
 _TEMPS_ARVORE: list[Path] = []
@@ -1161,6 +1199,7 @@ def executar(
     ambiente: AmbienteVerificacao | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> int:
     """Executa `<verbo> verificar <argv…>` e devolve o código de saída (0 a 5)."""
     out = sys.stdout if stdout is None else stdout
@@ -1170,7 +1209,14 @@ def executar(
     teto_linha = TETO_SAIDA_BYTES - 1
 
     try:
-        vereditos, como_json = _rodar_fluxo(verbo, argv, amb, como_json_ref)
+        pedido = converter_chamada(verbo, argv, prazo_s=amb.prazo_s, env=env)
+        como_json_ref[0] = pedido.como_json
+        if pedido.com_laudo:
+            saida_laudo = _executar_laudo(pedido, amb, env=env, teto_linha=teto_linha)
+            out.write(saida_laudo + "\n")
+            out.flush()
+            return 0
+        vereditos, como_json = _rodar_pedido(pedido, amb)
     except _FalhaEmRegua as falha:
         for veredito in falha.vereditos:
             out.write(

@@ -662,7 +662,7 @@ def _despachar_escritor(ato: str, resto: list[str], env: dict[str, str]) -> Said
     return Saida(0, _texto_resultado(res), "")
 
 
-def _verificar_casa(resto: list[str]) -> Saida:
+def _verificar_casa(resto: list[str], env: dict[str, str] | None = None) -> Saida:
     """Encaminha `casa verificar …` à camada comum em `lib/verificador`."""
     import io
 
@@ -671,7 +671,7 @@ def _verificar_casa(resto: list[str]) -> Saida:
 
     out = io.StringIO()
     err = io.StringIO()
-    rc = executar_verificador("casa", resto, stdout=out, stderr=err)
+    rc = executar_verificador("casa", resto, stdout=out, stderr=err, env=env)
     return Saida(rc, out.getvalue(), err.getvalue())
 
 
@@ -683,7 +683,7 @@ def executar(argv: list[str], env: dict[str, str] | None = None, *, prog: str | 
         return _despachar_ajuda(argv)
     ato, resto = argv[0], list(argv[1:])
     if ato == "verificar":
-        return _verificar_casa(resto)
+        return _verificar_casa(resto, env_map)
     if ato in _ATOS_ESCRITOR:
         return _despachar_escritor(ato, resto, env_map)
     return _recusar_ato_desconhecido(ato)

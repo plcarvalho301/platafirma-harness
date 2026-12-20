@@ -18,6 +18,7 @@ from cliente_io.recusa import Recusa
 
 from .contexto import sessao_atual, sujeito_atual
 from .tipos import (
+    ALVO_CATALOGO,
     CHAVE_FIGURA_INLINE,
     CHAVE_PROSA_INLINE,
     CLASSE_FIGURA_INLINE,
@@ -86,6 +87,7 @@ class _EstadoFlags:
     orcamento_guarda_ms: int | None = None
     com_avisos: bool = False
     com_gabarito_movel: bool = False
+    com_laudo: bool = False
     classe_prosa: str | None = None
     densidade: str | None = None
     intento: str | None = None
@@ -484,6 +486,9 @@ def _consumir_flag(
     if arg == "--gabarito-movel":
         estado.com_gabarito_movel = True
         return False
+    if arg == "--laudo":
+        estado.com_laudo = True
+        return False
     if arg == "--regua" or arg.startswith("--regua="):
         valor, consumiu = _extrair_valor_flag(verbo, "--regua", arg, proximo)
         estado.reguas.append(_normalizar_regua(valor, verbo=verbo))
@@ -521,7 +526,7 @@ def _consumir_flag(
             "flags aceitas em verificar: --regua <chave>, --orcamento-ms <n>, --card <n>, "
             "--sha-main <sha>, --servido <blob>, --recorte <chave=valor>, --classe <slug>, "
             "--densidade <slug>, --intento <slug>, --lingua <slug>, --avisos, "
-            "--gabarito-movel e --json"
+            "--gabarito-movel, --laudo e --json"
         ),
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
@@ -805,6 +810,89 @@ def _montar_contexto(
     )
 
 
+def _validar_e_normalizar_laudo(
+    verbo_limpo: str,
+    posicionais: list[str],
+    estado: _EstadoFlags,
+) -> tuple[str, ...]:
+    if verbo_limpo != "casa":
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="flag --laudo",
+            recebido="--laudo",
+            regra=_REGRA_BORDA,
+            cura="--laudo é aceito apenas em casa verificar",
+            proximo="casa verificar capacidade:ontologia --laudo",
+        )
+    if estado.reguas:
+        raise Recusa(
+            2,
+            "regua-incompativel",
+            onde="--regua",
+            recebido=sanitizar_recebido(", ".join(estado.reguas)),
+            regra=_REGRA_BORDA,
+            cura="--laudo aciona o motor de frases com sequência própria de julgamentos e não aceita --regua",
+            proximo="casa verificar capacidade:ontologia --laudo",
+        )
+    if any(
+        (
+            estado.card,
+            estado.sha_main,
+            estado.servido,
+            estado.com_avisos,
+            estado.com_gabarito_movel,
+            estado.classe_prosa,
+            estado.densidade,
+            estado.intento,
+            estado.lingua,
+            estado.recortes,
+        )
+    ):
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="flag --laudo",
+            recebido="--laudo",
+            regra=_REGRA_BORDA,
+            cura="--laudo aceita apenas --json além dos alvos do recorte da ontologia",
+            proximo="casa verificar capacidade:ontologia --laudo",
+        )
+    _recusar_caminhos_soltos(posicionais, verbo_limpo)
+    alvos_norm: list[str] = []
+    for tok in posicionais:
+        limpo = tok.strip()
+        if limpo in ("-", CLASSE_PROSA_INLINE, CHAVE_PROSA_INLINE, CLASSE_FIGURA_INLINE, CHAVE_FIGURA_INLINE):
+            raise Recusa(
+                2,
+                "chave-invalida",
+                onde="alvo",
+                recebido=sanitizar_recebido(tok),
+                regra=_REGRA_BORDA,
+                cura=(
+                    "--laudo confere recortes da ontologia (capacidade:<slug>, shape:<classe>, "
+                    "tipo-de-ligacao:<slug> ou catalogo), nunca prosa ou figura"
+                ),
+                proximo="casa verificar capacidade:ontologia --laudo",
+            )
+        if limpo == ALVO_CATALOGO:
+            alvos_norm.append(ALVO_CATALOGO)
+        else:
+            alvos_norm.append(_normalizar_chave(tok, onde="alvo", verbo=verbo_limpo))
+    alvos = tuple(dict.fromkeys(alvos_norm))
+    if len(alvos) > 1 and ALVO_CATALOGO in alvos:
+        raise Recusa(
+            2,
+            "chave-invalida",
+            onde="alvo",
+            recebido=sanitizar_recebido(", ".join(alvos)),
+            regra=_REGRA_BORDA,
+            cura="o alvo 'catalogo' já abrange o catálogo inteiro e não pode ser combinado com outros alvos",
+            proximo="casa verificar catalogo --laudo",
+        )
+    return alvos
+
+
 def converter_chamada(
     verbo: str,
     argv: Sequence[str],
@@ -852,6 +940,28 @@ def converter_chamada(
             regra=_REGRA_BORDA,
             cura="informe ao menos um alvo (<classe>:<slug>), classe de produção ou substrato",
             proximo=f"{verbo_limpo} verificar <classe>:<slug> [--regua <chave>]",
+        )
+
+    if estado.com_laudo:
+        alvos_laudo = _validar_e_normalizar_laudo(verbo_limpo, posicionais, estado)
+        contexto = _montar_contexto(
+            verbo_limpo,
+            prazo_s=prazo_s,
+            env=env,
+            pedido_id=pedido_id,
+            sujeito_jwt=sujeito_jwt,
+        )
+        return PedidoVerificacao(
+            verbo=verbo_limpo,
+            substrato=None,
+            alvos=alvos_laudo,
+            reguas=(),
+            como_json=estado.como_json,
+            prazo_s=prazo_s,
+            com_laudo=True,
+            alvo=alvos_laudo[0],
+            orcamento_guarda_ms=estado.orcamento_guarda_ms,
+            contexto=contexto,
         )
 
     substrato: str | None = None

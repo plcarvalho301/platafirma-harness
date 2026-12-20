@@ -185,6 +185,46 @@ operacoes:
       - forma-invalida
       - conteudo-recusado
       - acesso-negado
+  - nome: verificar
+    ato_catalogo: verificar
+    modo: leitura
+    resumo: Confere a conformidade das fichas, do catálogo, da prosa e da figura e, com --laudo, pede o laudo do motor de frases.
+    forma:
+      - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--json]"
+      - "casa verificar <capacidade:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--json]"
+      - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
+      - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
+    opcoes:
+      - opcao: "--laudo"
+        resumo: Pede o laudo do recorte ou de catalogo ao motor de frases da ontologia.
+        se_nao_mandar: Executa a conferência padrão do verificador contra o gabarito da ontologia.
+      - opcao: "--regua <gabarito>"
+        resumo: Informa a régua explícita para a conferência padrão (não se combina com --laudo).
+      - opcao: "--json"
+        resumo: Devolve o veredito ou o laudo em JSON.
+    exemplo: "casa verificar capacidade:ontologia --laudo"
+    obrigacao:
+      manda:
+        - nome: alvo
+          tipo: string
+          significado: Chave da classe, capacidade, estrato, tipo de ligação, ficha ou catalogo (com --laudo).
+          pode_faltar: false
+      credencial: "Concessão de verificação no verbo casa."
+      antes: []
+    contrapartida:
+      volta:
+        - nome: resultado
+          tipo: string
+          significado: Veredito da conferência ou laudo do motor de frases com as duas listas, o veredito do raciocinador e os seis grupos.
+          pode_faltar: false
+      muda: "nada"
+      repeticao: so-le
+    recusas:
+      - chave-invalida
+      - flag-invalida
+      - alvo-inexistente
+      - raciocinador-fora
+      - dependencia-sem-resposta
 codigos:
   - codigo: versao-invalida
     classe_saida: erro
@@ -204,3 +244,21 @@ codigos:
     regra: "verbo:casa"
     diagnostico: "A versão enviada diverge da versão gravada na Olaria."
     cura: "Releia a ficha com busca ler para obter a versão atual."
+  - codigo: raciocinador-fora
+    classe_saida: quebra
+    saida: 3
+    atos:
+      - verificar
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O raciocinador não rodou durante o pedido de laudo."
+    cura: "Confira a saúde da stack olaria e a disponibilidade do raciocinador antes de repetir o pedido."
+    proximo: "ops ler instancia stack:olaria"
+  - codigo: dependencia-sem-resposta
+    classe_saida: quebra
+    saida: 3
+    atos:
+      - verificar
+    regra: "verbo:casa#o-que-trava"
+    diagnostico: "O motor de frases ou a Olaria não respondeu durante a verificação."
+    cura: "Confira a saúde da stack olaria antes de repetir o pedido."
+    proximo: "ops ler instancia stack:olaria"
