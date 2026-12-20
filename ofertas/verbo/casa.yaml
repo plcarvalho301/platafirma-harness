@@ -196,10 +196,10 @@ operacoes:
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     opcoes:
       - opcao: "--laudo"
-        resumo: Pede o laudo do recorte ou de catalogo ao motor de frases (por padrão roda só a máquina e lista os quesitos de sentido em aberto para julgamento à mão).
+        resumo: Pede o laudo do recorte ou de catalogo ao motor de frases (só máquina por padrão, com pontos em aberto para julgar à mão).
         se_nao_mandar: Executa a conferência padrão do verificador contra o gabarito da ontologia.
       - opcao: "--juiz"
-        resumo: Aciona opcionalmente o juiz por modelo junto com --laudo (nunca é obrigatório nem padrão).
+        resumo: Aciona o juiz por modelo junto com --laudo (opcional, nunca obrigatório).
         se_nao_mandar: Roda apenas a parte da máquina (forma e raciocinador) e traz os quesitos do juiz como pontos em aberto no laudo.
       - opcao: "--pedido <id>"
         resumo: Identificador de idempotência do pedido de laudo com --laudo; repetir devolve a mesma chave sem abrir outro laudo.

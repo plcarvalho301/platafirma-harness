@@ -239,13 +239,13 @@ operacoes:
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     flags:
       - flag: "--laudo"
-        resumo: pede o laudo do motor de frases para uma capacidade, lista de classes, lista de tipos de ligação ou catalogo (por padrão roda só a máquina e lista os pontos em aberto para julgamento à mão)
+        resumo: laudo do motor de frases para capacidade, classes, tipos de ligação ou catalogo (só máquina por padrão, com pontos em aberto)
       - flag: "--juiz"
-        resumo: aciona opcionalmente o juiz por modelo junto com --laudo; sem --juiz, o juiz não roda e seus quesitos saem como pontos em aberto
+        resumo: aciona o juiz por modelo com --laudo (opcional, nunca obrigatório)
       - flag: "--pedido <id>"
-        resumo: identificador opcional de idempotência para --laudo; repetir o pedido devolve a mesma chave sem abrir outro laudo
+        resumo: chave de idempotência para --laudo (repetição devolve a mesma chave)
       - flag: "--regua <gabarito>"
-        resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br para prosa ou gabarito:conferir-diagramas para conferência visual; prosa roda somente detectores mecânicos sem juiz local e gabarito:prosa-registro entra apenas quando informada explicitamente)
+        resumo: régua explícita (padrão gabarito:framework-da-ontologia, gabarito:marcas-pt-br para prosa ou gabarito:conferir-diagramas; prosa roda só detectores mecânicos e gabarito:prosa-registro entra só quando pedida)
       - flag: "--classe <slug>"
         resumo: classe da casa usada para herdar densidade e gênero padrão em rascunho de prosa
       - flag: "--densidade <slug>"
