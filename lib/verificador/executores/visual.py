@@ -41,6 +41,7 @@ from ..tipos import (
     ResultadoJulgamento,
     VereditoItem,
 )
+from .visual_suporte import trava_vaga_visual
 
 _REGRA_VISUAL = "ato:verificar §Contra que régua e como ocorre o casamento?"
 _SERVICO_VISUAL_PADRAO = "servico:harness:visual"
@@ -804,15 +805,26 @@ def _inspecionar_no_navegador(
         html_uri = arq_html.as_uri()
         nav: Any = None
         try:
-            with sync_playwright() as pw:
-                nav = pw.chromium.launch(
-                    executable_path=str(chromium),
-                    timeout=_restante_ms(ctx.limite_mono, opcoes.alvo_chave),
-                )
-                for spec in pares:
-                    achados_par, foto_par = _avaliar_par_viewport(nav, html_uri, spec, ctx)
-                    defeitos.extend(achados_par)
-                    fotos.append(foto_par)
+            with trava_vaga_visual(
+                opcoes.alvo_chave,
+                prazo_restante_s=max(0.0, ctx.limite_mono - time.monotonic()),
+            ):
+                try:
+                    with sync_playwright() as pw:
+                        nav = pw.chromium.launch(
+                            executable_path=str(chromium),
+                            timeout=_restante_ms(ctx.limite_mono, opcoes.alvo_chave),
+                        )
+                        for spec in pares:
+                            achados_par, foto_par = _avaliar_par_viewport(nav, html_uri, spec, ctx)
+                            defeitos.extend(achados_par)
+                            fotos.append(foto_par)
+                finally:
+                    if nav is not None:
+                        try:
+                            nav.close()
+                        except (PlaywrightError, OSError):
+                            pass
         except Recusa:
             raise
         except PlaywrightTimeoutError as exc:
@@ -833,12 +845,6 @@ def _inspecionar_no_navegador(
                 regra=_REGRA_VISUAL,
                 cura=f"falha ao executar a conferência visual no Chromium: {exc}",
             ) from exc
-        finally:
-            if nav is not None:
-                try:
-                    nav.close()
-                except (PlaywrightError, OSError):
-                    pass
 
     return defeitos, fotos
 
