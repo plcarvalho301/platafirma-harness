@@ -35,7 +35,6 @@ REVISAO_RE = re.compile(r'\\?"(?:revisao_roteiro|revisao)\\?"\s*:\s*(\d+)')
 TETO_CARACTERES_HOOK_CODE = 10_000
 TETO_TOKENS_HOOK_CODE = 2_125  # int((10_000 / 4.0) * 0.85)
 JANELA_DEDUP_S = 30
-TETO_TURNO_TEXTO = 16_000
 PRAZO_CABECALHO_S = 0.5
 PRAZO_LOUSA_S = 0.5
 PRAZO_REMONTAGEM_S = 3.0
@@ -230,29 +229,9 @@ def grava(sid_code: str, valor: str, sufixo: str = "sid") -> None:
         print(f"[porta-sessao] grava falhou: {e!r}", file=sys.stderr)
 
 
-def apaga(sid_code: str, sufixo: str) -> None:
-    try:
-        arquivo(sid_code, sufixo).unlink()
-    except OSError as erro:
-        _registrar_falha_aberta(f"apaga {sufixo}", erro)
-
-
 def proximo_turno(sid_code: str) -> str:
     m = re.fullmatch(r"T(\d+)", le(sid_code, "turno") or "")
     return f"T{int(m.group(1)) + 1}" if m else "T0"
-
-
-def com_turno(sid_code: str, ti: Mapping[str, Any]) -> dict[str, Any]:
-    turno = le(sid_code, "turno")
-    if not turno or ti.get("turno"):
-        return dict(ti)
-    novo = dict(ti, turno=turno)
-    if le(sid_code, "pendente"):
-        texto = le(sid_code, "texto")
-        if texto:
-            novo["turno_texto"] = texto[:TETO_TURNO_TEXTO]
-        apaga(sid_code, "pendente")
-    return novo
 
 
 def _da_casa_nova(*partes: str) -> str | None:
@@ -436,14 +415,33 @@ def _ler_uso_do_transcript(caminho: str | None) -> Mapping[str, Any] | int | Non
     return None
 
 
+def _resposta_com_erro(resp: Any) -> bool:
+    """Reconhece a saída de erro no retorno curto da porta (`resultado`) e no anterior (`exit_code`).
+
+    Forma que não conhece não conta como erro, para não acusar chamada que deu certo.
+    """
+    if isinstance(resp, str) and resp.lstrip().startswith("{"):
+        try:
+            resp = json.loads(resp)
+        except ValueError:
+            return False
+    if isinstance(resp, list):
+        blocos = [b.get("text") for b in resp if isinstance(b, Mapping)]
+        return any(_resposta_com_erro(t) for t in blocos if isinstance(t, str))
+    if not isinstance(resp, Mapping):
+        return False
+    m = re.match(r"([0-5])-", str(resp.get("resultado") or ""))
+    if m:
+        return m.group(1) != "0"
+    ec = resp.get("exit_code")
+    return isinstance(ec, int) and ec != 0
+
+
 def _detectar_erro_tool(ev: Mapping[str, Any]) -> bool:
     if ev.get("is_error") or ev.get("error"):
         return True
     resp = ev.get("tool_response") or ev.get("toolResponse")
-    if isinstance(resp, Mapping):
-        ec = resp.get("exit_code")
-        return isinstance(ec, int) and ec != 0
-    return False
+    return _resposta_com_erro(resp)
 
 
 def _atualizar_contadores_sessao(chave: str, ev: Mapping[str, Any]) -> None:
@@ -656,8 +654,6 @@ def _tratar_user_prompt(sid_code: str, agente: Any, ev: Mapping[str, Any]) -> No
         return
     turno = proximo_turno(sid_code)
     grava(sid_code, turno, "turno")
-    grava(sid_code, prompt, "texto")
-    grava(sid_code, "1", "pendente")
     delta = pedir_delta_cabecalho(sid_code, turno)
     if delta:
         print(
@@ -704,8 +700,6 @@ def _tratar_pre_tool(chave: str, sid_code: str, agente: Any, tool: str, ev: Mapp
         sid = (le(chave) if agente else None) or le(sid_code)
         if sid:
             novo["sessao_id"] = sid
-    if not agente:
-        novo = com_turno(sid_code, novo)
     if novo == ti:
         return
     out: dict[str, Any] = {"hookEventName": "PreToolUse", "updatedInput": novo}
