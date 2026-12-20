@@ -443,6 +443,86 @@ def _carregar_modulo_servidor_telas(dir_servidor: Path) -> Any:
     return modulo
 
 
+_RE_CAMINHO_FIGURA = re.compile(
+    r"/figuras/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+    re.IGNORECASE,
+)
+
+
+def _extrair_uuids_caminho(valor: Any) -> list[str]:
+    itens: list[str] = []
+    if isinstance(valor, str):
+        itens.append(valor)
+    elif isinstance(valor, Sequence) and not isinstance(valor, (bytes, bytearray)):
+        for elem in valor:
+            if isinstance(elem, str):
+                itens.append(elem)
+    encontrados: list[str] = []
+    for texto in itens:
+        for match in _RE_CAMINHO_FIGURA.finditer(texto):
+            uid = match.group(1)
+            if uid not in encontrados:
+                encontrados.append(uid)
+    return encontrados
+
+
+def _executar_busca_json(
+    binario: Path,
+    args: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    deadline: float,
+) -> dict[str, Any] | None:
+    restante = deadline - time.monotonic()
+    if restante <= 0.5:
+        return None
+    try:
+        proc = subprocess.run(
+            [str(binario), *args],
+            capture_output=True,
+            text=True,
+            timeout=min(4.0, restante),
+            env=dict(env),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        dados = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return dados if isinstance(dados, dict) else None
+
+
+def _confirmar_desenho_vivo(
+    binario: Path,
+    uuid_cand: str,
+    *,
+    env: Mapping[str, str],
+    deadline: float,
+) -> bool:
+    dados = _executar_busca_json(
+        binario,
+        ("ler", f"desenho:{uuid_cand}", "--json"),
+        env=env,
+        deadline=deadline,
+    )
+    if dados is None:
+        return False
+    conteudo = dados.get("conteudo")
+    if isinstance(conteudo, Mapping):
+        return bool(conteudo.get("id") or conteudo.get("conteudo"))
+    if isinstance(conteudo, str) and conteudo.strip():
+        try:
+            desenho = json.loads(conteudo)
+        except ValueError:
+            return False
+        return isinstance(desenho, Mapping) and bool(desenho.get("id") or desenho.get("conteudo"))
+    return False
+
+
 def _descobrir_uuid_desenho_vivo(
     *,
     release_raiz: Path,
@@ -459,25 +539,44 @@ def _descobrir_uuid_desenho_vivo(
     amb = dict(env)
     amb["PF_SUJEITO"] = sujeito
     amb["PLATAFIRMA_SUJEITO"] = sujeito
-    try:
-        proc = subprocess.run(
-            [str(binario), "listar", "desenho"],
-            capture_output=True,
-            text=True,
-            timeout=min(5.0, restante),
+    testados: set[str] = set()
+    for classe in ("diagrama", "figura"):
+        if deadline - time.monotonic() <= 0.5:
+            break
+        consulta = _executar_busca_json(
+            binario,
+            ("consultar", "--classe", classe, "--json"),
             env=amb,
-            check=False,
+            deadline=deadline,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    m = re.search(
-        r"desenho:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
-        proc.stdout or "",
-        re.IGNORECASE,
-    )
-    return m.group(1) if m else None
+        fichas = consulta.get("fichas") if isinstance(consulta, Mapping) else None
+        if not isinstance(fichas, list):
+            continue
+        for item in fichas:
+            if not isinstance(item, Mapping):
+                continue
+            candidatos = _extrair_uuids_caminho(item.get("caminho"))
+            if not candidatos:
+                chave = str(item.get("chave") or "").strip()
+                if not chave:
+                    continue
+                detalhe = _executar_busca_json(
+                    binario,
+                    ("consultar", chave, "--json"),
+                    env=amb,
+                    deadline=deadline,
+                )
+                ficha_obj = detalhe.get("ficha") if isinstance(detalhe, Mapping) else None
+                dados_ficha = ficha_obj.get("dados") if isinstance(ficha_obj, Mapping) else None
+                if isinstance(dados_ficha, Mapping):
+                    candidatos = _extrair_uuids_caminho(dados_ficha.get("caminho"))
+            for uid in candidatos:
+                if uid in testados:
+                    continue
+                testados.add(uid)
+                if _confirmar_desenho_vivo(binario, uid, env=amb, deadline=deadline):
+                    return uid
+    return None
 
 
 class _BordaLocalASGI:
@@ -784,12 +883,35 @@ def abrir_servidor_das_telas(
                         sujeito=sujeito,
                         deadline=deadline,
                     )
-                if uuid_figura_vivo["valor"]:
-                    return f"/figuras/{uuid_figura_vivo['valor']}"
+                if not uuid_figura_vivo["valor"]:
+                    raise _recusa_servidor(
+                        "tela:figuras",
+                        (
+                            "nenhum desenho publicado acessível via 'busca' nas fichas de "
+                            "diagrama ou figura para abrir tela:figuras no estado cheio"
+                        ),
+                    )
+                return f"/figuras/{uuid_figura_vivo['valor']}"
             return f"/figuras/{UUID_FIGURA_CONTRATUAL}"
         return "/"
 
     try:
+        if alvo_chave == "tela:figuras" and "cheio" in recorte.estados:
+            uuid_figura_vivo["buscado"] = True
+            uuid_figura_vivo["valor"] = _descobrir_uuid_desenho_vivo(
+                release_raiz=rel_raiz,
+                env=amb_env,
+                sujeito=sujeito,
+                deadline=deadline,
+            )
+            if not uuid_figura_vivo["valor"]:
+                raise _recusa_servidor(
+                    "tela:figuras",
+                    (
+                        "nenhum desenho publicado acessível via 'busca' nas fichas de "
+                        "diagrama ou figura para abrir tela:figuras no estado cheio"
+                    ),
+                )
         yield ServidorLocalAtivo(
             url_base=url_base,
             cabecalhos_aplicados=tuple(nome for nome, _ in cabecalhos),

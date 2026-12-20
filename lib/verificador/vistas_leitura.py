@@ -472,16 +472,25 @@ def _envelope_raro_figuras(
     if estado == "erro":
         return _envelope_erro_servico("serviço de figuras indisponível (envelope contratual de erro)")
     if verbo == "busca" and ato == "ler":
+        desenho = {
+            "id": UUID_FIGURA_CONTRATUAL,
+            "tipo": "diagrama",
+            "versao": 1,
+            "data_desenho": "2026-12-20",
+            "titulo": "Renderização local somente leitura",
+            "pergunta": "Como o julgador visual isola as telas em loopback?",
+            "frase_leitura": "O navegador acessa apenas 127.0.0.1 sob contratos de leitura.",
+            "ficha": "componente:verificador",
+            "conteudo": _html_figura_contratual(),
+        }
         return _envelope_ok(
             {
-                "id": UUID_FIGURA_CONTRATUAL,
-                "titulo": "Renderização local somente leitura",
-                "pergunta": "Como o julgador visual isola as telas em loopback?",
-                "frase_leitura": "O navegador acessa apenas 127.0.0.1 sob contratos de leitura.",
-                "ficha": "componente:verificador",
-                "estado": "vigente",
-                "atualizado_em": f"2026-12-20T{HORA_CONTRATUAL_VELHO}:00-03:00",
-                "conteudo": _html_figura_contratual(),
+                "chave": f"desenho:{UUID_FIGURA_CONTRATUAL}",
+                "chave_canonica": f"desenho:{UUID_FIGURA_CONTRATUAL}",
+                "classe": "desenho",
+                "morada": "banco",
+                "versao": "1",
+                "conteudo": json.dumps(desenho, ensure_ascii=False),
             }
         )
     return _envelope_erro_servico(f"ato '{verbo} {ato}' sem envelope contratual na vista figuras")
