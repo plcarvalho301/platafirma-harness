@@ -17,7 +17,7 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TextIO
 
@@ -45,6 +45,7 @@ from .casamento import (
     reguas_tem_fallback_acervo_construcao,
     reguas_tem_fallback_construcao,
     reguas_tem_fallback_prosa,
+    registro_julgadores_de,
     resolver_quesito,
 )
 from .conteudos import (
@@ -84,6 +85,8 @@ from .tipos import (
     REGUA_DECLARADO,
     SERVICO_ACERVO,
     SERVICO_OLARIA,
+    SERVICO_OPS,
+    SERVICO_SEG,
     SERVICO_VISUAL,
     VERSAO_CONTRATO,
     AlvoColhido,
@@ -330,6 +333,30 @@ def _executar_visual(
     return executar_visual(regua_casada, alvos, amb)
 
 
+class _JulgadorVisualLazy:
+    """Adaptador `JulgadorProtocol` preguiçoso para `servico:harness:visual` (sem importar Playwright no arranque)."""
+
+    def __init__(self, ambiente: AmbienteVerificacao | None = None) -> None:
+        self._ambiente = ambiente
+
+    def com_ambiente(self, ambiente: AmbienteVerificacao) -> _JulgadorVisualLazy:
+        return _JulgadorVisualLazy(ambiente)
+
+    def julgar(self, quesito: QuesitoResolvido, alvo: AlvoColhido) -> ResultadoJulgamento:
+        try:
+            from .executores.visual import JulgadorVisual
+        except ImportError as exc:
+            raise Recusa(
+                3,
+                "dependencia-sem-resposta",
+                onde="executor",
+                recebido=quesito.chave,
+                regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
+                cura="executor visual indisponível",
+            ) from exc
+        return JulgadorVisual(self._ambiente or AmbienteVerificacao()).julgar(quesito, alvo)
+
+
 def _tentar_julgador_declarativo(
     pedido: PedidoVerificacao,
     regua_casada: ReguaCasada,
@@ -340,14 +367,20 @@ def _tentar_julgador_declarativo(
     if not amb.julgadores or len(regua_casada.reguas) != 1 or len(alvos) != 1:
         return None
     servico = regua_casada.servico
-    julgador = amb.julgadores.get(servico)
+    julgador = registro_julgadores_de(amb.julgadores).obter(servico)
     if julgador is None:
         return None
+    if hasattr(julgador, "com_ambiente"):
+        julgador = julgador.com_ambiente(amb)
     quesito = regua_casada.reguas[0].como_quesito_resolvido()
     if quesito.apoia_se_em is None:
         quesito = replace(quesito, apoia_se_em=servico)
     alvo_v = alvos[0]
-    retrato = alvo_v.sha or alvo_v.versao or "vigente"
+    retrato = (
+        alvo_v.pacote_visual.retrato_com_recorte(alvo_v.recorte)
+        if alvo_v.pacote_visual is not None
+        else (alvo_v.sha or alvo_v.versao or "vigente")
+    )
     alvo_colhido = AlvoColhido(
         chave_canonica=alvo_v.chave,
         classe=alvo_v.classe,
@@ -476,9 +509,11 @@ def _conferir_reguas_antes_de_colher(
 ) -> None:
     """Antes de colher o alvo, toda régua casada tem julgador registrado e a versão real do julgador resolve."""
     for rc in reguas_casadas:
-        if rc.contra_o_que == "producao" or rc.forma in _FORMAS_COM_JULGADOR:
-            continue
-        if amb.julgadores and rc.servico in amb.julgadores:
+        registro = registro_julgadores_de(amb.julgadores)
+        if rc.contra_o_que == "producao":
+            if rc.servico in registro or rc.servico in _REGISTRO_DESPACHANTES_PRODUCAO:
+                continue
+        elif rc.forma in _FORMAS_COM_JULGADOR or rc.servico in registro:
             continue
         raise Recusa(
             3,
@@ -567,6 +602,8 @@ def _colher_alvos_construcao(  # noqa: PLR0913 -- parâmetros de coleta de const
         leitor_arvore=leitor_arvore,
         rastreador=amb.rastreador,
         reguas_chaves=reguas_chaves,
+        pilha=pilha,
+        sondas_host=amb.sondas_host,
     )
 
 
@@ -592,6 +629,84 @@ def _abrir_e_colher_card(
     alvos = _colher_alvos_construcao(pedido, classe_alvo, fichario, amb, pilha)
     classes_concretas = tuple(dict.fromkeys(a.classe for a in alvos))
     return fichario, alvos, classes_concretas
+
+
+@dataclass(frozen=True, slots=True)
+class _ContextoDespachoProducao:
+    pedido: PedidoVerificacao
+    classe_alvo: str
+    regua_casada: ReguaCasada
+    fichario: LeitorFichario | None
+    retrato_aberto: Retrato | None
+    erro_banco: Recusa | None
+    amb: AmbienteVerificacao
+    pilha: ExitStack
+    todas_chaves: Sequence[str]
+    pilha_retrato: ExitStack | None = None
+
+
+def _despachar_producao_visual(ctx: _ContextoDespachoProducao) -> VereditoEmitido:
+    alvos = _colher_alvos_construcao(
+        ctx.pedido, ctx.classe_alvo, ctx.fichario, ctx.amb, ctx.pilha, reguas_chaves=ctx.todas_chaves
+    )
+    if ctx.pilha_retrato is not None:
+        ctx.pilha_retrato.close()
+    return _despachar_construcao(ctx.pedido, ctx.classe_alvo, ctx.regua_casada, alvos, ctx.amb)
+
+
+def _despachar_producao_acervo(ctx: _ContextoDespachoProducao) -> VereditoEmitido:
+    if ctx.pilha_retrato is not None:
+        ctx.pilha_retrato.close()
+    return _executar_producao_acervo(ctx.pedido, ctx.classe_alvo, ctx.regua_casada, ctx.amb)
+
+
+def _despachar_producao_host(ctx: _ContextoDespachoProducao) -> VereditoEmitido:
+    return executar_producao(
+        ctx.pedido,
+        ctx.classe_alvo,
+        ctx.regua_casada,
+        retrato=ctx.retrato_aberto,
+        erro_banco=ctx.erro_banco,
+        ambiente=ctx.amb,
+    )
+
+
+_REGISTRO_DESPACHANTES_PRODUCAO: dict[str, Callable[[_ContextoDespachoProducao], VereditoEmitido]] = {
+    SERVICO_VISUAL: _despachar_producao_visual,
+    SERVICO_ACERVO: _despachar_producao_acervo,
+    SERVICO_OPS: _despachar_producao_host,
+    SERVICO_SEG: _despachar_producao_host,
+}
+
+
+def _despachar_producao(ctx: _ContextoDespachoProducao) -> VereditoEmitido:
+    """Despacha o plano de produção pelo registro declarativo guiado por `apoia-se-em`."""
+    servico = ctx.regua_casada.servico
+    if servico == SERVICO_VISUAL:
+        return _despachar_producao_visual(ctx)
+    registro = registro_julgadores_de(ctx.amb.julgadores)
+    if servico in registro and len(ctx.regua_casada.reguas) == 1 and len(ctx.pedido.alvos) == 1:
+        chave_alvo = ctx.pedido.alvos[0]
+        alvo_prod = AlvoVerificado(
+            chave=chave_alvo,
+            classe=ctx.classe_alvo,
+            slug=chave_alvo.split(":", 1)[-1],
+            versao="producao",
+        )
+        emitido = _tentar_julgador_declarativo(ctx.pedido, ctx.regua_casada, (alvo_prod,), ctx.amb)
+        if emitido is not None:
+            return emitido
+    despachante = _REGISTRO_DESPACHANTES_PRODUCAO.get(servico)
+    if despachante is not None:
+        return despachante(ctx)
+    raise Recusa(
+        3,
+        "dependencia-sem-resposta",
+        onde="executor",
+        recebido=sanitizar_recebido(servico or ctx.regua_casada.chaves[0]),
+        regra="ato:verificar §Como o pedido atravessa os sete passos e como o estado vive?",
+        cura=f"serviço de produção '{servico or '(vazio)'}' não possui julgador registrado em apoia-se-em",
+    )
 
 
 def verificar_pedido(
@@ -632,22 +747,19 @@ def verificar_pedido(
                 pedido, classe_alvo, amb, pilha_retrato
             )
             if regua_casada.contra_o_que == "producao":
-                if regua_casada.servico == SERVICO_ACERVO:
-                    pilha_retrato.close()
-                    return _executar_producao_acervo(pedido, classe_alvo, regua_casada, amb)
-                if regua_casada.servico == SERVICO_VISUAL:
-                    alvos = _colher_alvos_construcao(
-                        pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=regua_casada.chaves
+                return _despachar_producao(
+                    _ContextoDespachoProducao(
+                        pedido=pedido,
+                        classe_alvo=classe_alvo,
+                        regua_casada=regua_casada,
+                        fichario=fichario,
+                        retrato_aberto=retrato_aberto,
+                        erro_banco=erro_banco,
+                        amb=amb,
+                        pilha=pilha,
+                        todas_chaves=regua_casada.chaves,
+                        pilha_retrato=pilha_retrato,
                     )
-                    pilha_retrato.close()
-                    return _despachar_construcao(pedido, classe_alvo, regua_casada, alvos, amb)
-                return executar_producao(
-                    pedido,
-                    classe_alvo,
-                    regua_casada,
-                    retrato=retrato_aberto,
-                    erro_banco=erro_banco,
-                    ambiente=amb,
                 )
 
             alvos = _colher_alvos_construcao(
@@ -669,24 +781,19 @@ def _despachar_regua_unica(  # noqa: PLR0913 -- preserva fluxo de régua única 
     pilha_retrato: ExitStack | None = None,
 ) -> VereditoEmitido:
     if unica.contra_o_que == "producao":
-        if unica.servico == SERVICO_ACERVO:
-            if pilha_retrato is not None:
-                pilha_retrato.close()
-            return _executar_producao_acervo(pedido, classe_alvo, unica, amb)
-        if unica.servico == SERVICO_VISUAL:
-            alvos = _colher_alvos_construcao(
-                pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
+        return _despachar_producao(
+            _ContextoDespachoProducao(
+                pedido=pedido,
+                classe_alvo=classe_alvo,
+                regua_casada=unica,
+                fichario=fichario,
+                retrato_aberto=retrato_aberto,
+                erro_banco=erro_banco,
+                amb=amb,
+                pilha=pilha,
+                todas_chaves=todas_chaves,
+                pilha_retrato=pilha_retrato,
             )
-            if pilha_retrato is not None:
-                pilha_retrato.close()
-            return _despachar_construcao(pedido, classe_alvo, unica, alvos, amb)
-        return executar_producao(
-            pedido,
-            classe_alvo,
-            unica,
-            retrato=retrato_aberto,
-            erro_banco=erro_banco,
-            ambiente=amb,
         )
     alvos = _colher_alvos_construcao(
         pedido, classe_alvo, fichario, amb, pilha, reguas_chaves=todas_chaves
@@ -767,16 +874,18 @@ def verificar_pedido_reguas(
                 return _despachar_reguas_em_laco(
                     pedido,
                     reguas_casadas,
-                    lambda sp, rc, sa: (
-                        _executar_producao_acervo(sp, classe_alvo, rc, sa)
-                        if rc.servico == SERVICO_ACERVO
-                        else executar_producao(
-                            sp,
-                            classe_alvo,
-                            rc,
-                            retrato=retrato_aberto,
+                    lambda sp, rc, sa: _despachar_producao(
+                        _ContextoDespachoProducao(
+                            pedido=sp,
+                            classe_alvo=classe_alvo,
+                            regua_casada=rc,
+                            fichario=fichario,
+                            retrato_aberto=retrato_aberto,
                             erro_banco=erro_banco,
-                            ambiente=sa,
+                            amb=sa,
+                            pilha=pilha,
+                            todas_chaves=rc.chaves,
+                            pilha_retrato=None,
                         )
                     ),
                     amb=amb,
@@ -1041,6 +1150,7 @@ def _ambiente_padrao() -> AmbienteVerificacao:
     return AmbienteVerificacao(
         delegador_suite=DelegadorSuiteDespacho(),
         leitor_arvore=_leitor_arvore_padrao,
+        julgadores=RegistroJulgadores({SERVICO_VISUAL: _JulgadorVisualLazy()}),
     )
 
 

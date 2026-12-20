@@ -8,7 +8,7 @@ emergência quando `casa-db` está fora do ar durante a migração expandir-e-co
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 
 from cliente_io.leitor import sanitizar_recebido
@@ -79,7 +79,7 @@ SERVICOS_JULGADORES_CONHECIDOS = frozenset(
 )
 
 
-class RegistroJulgadores:
+class RegistroJulgadores(Mapping[str, JulgadorProtocol]):
     """Registro declarativo que liga a chave `apoia-se-em` da ficha ao serviço julgador."""
 
     def __init__(self, iniciais: Mapping[str, JulgadorProtocol] | None = None) -> None:
@@ -98,6 +98,42 @@ class RegistroJulgadores:
 
     def servicos(self) -> tuple[str, ...]:
         return tuple(sorted(self._por_servico))
+
+    def exigir(self, servico: str | None, *, recebido: str) -> JulgadorProtocol:
+        julgador = self.obter(servico)
+        if julgador is None:
+            raise Recusa(
+                3,
+                "dependencia-sem-resposta",
+                onde="executor",
+                recebido=sanitizar_recebido(recebido),
+                regra=_REGRA_CASAMENTO,
+                cura=f"serviço '{servico or '(vazio)'}' não possui julgador registrado em apoia-se-em",
+            )
+        return julgador
+
+    def __getitem__(self, servico: str) -> JulgadorProtocol:
+        return self._por_servico[servico.strip()]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._por_servico)
+
+    def __len__(self) -> int:
+        return len(self._por_servico)
+
+    def __contains__(self, servico: object) -> bool:
+        if not isinstance(servico, str):
+            return False
+        return servico.strip() in self._por_servico
+
+
+def registro_julgadores_de(
+    julgadores: Mapping[str, JulgadorProtocol] | RegistroJulgadores | None,
+) -> RegistroJulgadores:
+    """Normaliza um mapa ou registro de julgadores em `RegistroJulgadores`."""
+    if isinstance(julgadores, RegistroJulgadores):
+        return julgadores
+    return RegistroJulgadores(julgadores)
 
 
 def _ficha_offline(
