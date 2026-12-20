@@ -1,4 +1,4 @@
-"""Poda e derrame de retornos no harness.
+"""Poda de retornos no harness: lava ruído e tira repetição, sem cortar por tamanho.
 
 Executável por processo via `python -m poda` a partir de `lib`,
 sem importação pelo processo da porta no core.
@@ -6,10 +6,8 @@ sem importação pelo processo da porta no core.
 from __future__ import annotations
 
 from .poda import (
-    CAP_PADRAO,
     LedgerSessao,
     atos_que_escrevem,
-    corta,
     derrama,
     eh_cosmetica,
     eh_escrita,
@@ -23,10 +21,8 @@ from .poda import (
 )
 
 __all__ = [
-    "CAP_PADRAO",
     "LedgerSessao",
     "atos_que_escrevem",
-    "corta",
     "derrama",
     "eh_cosmetica",
     "eh_escrita",

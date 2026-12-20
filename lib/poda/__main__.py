@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from .poda import CAP_PADRAO, podar_envelope
+from .poda import podar_envelope
 
 
 def main() -> int:
@@ -21,6 +21,7 @@ def main() -> int:
         sys.stderr.write("poda: campo 'envelope' obrigatorio\n")
         return 2
 
+    # A porta no ar ainda envia `cap`; o campo chega e não tem efeito, porque o corte é dela.
     res = podar_envelope(
         envelope,
         verbo=str(req.get("verbo") or ""),
@@ -30,7 +31,6 @@ def main() -> int:
         alca=str(req.get("alca") or ""),
         derrame_dir=Path(req.get("derrame_dir") or "/tmp/porta-poda-derrames"),
         ledger_dir=Path(req["ledger_dir"]) if req.get("ledger_dir") else None,
-        cap=int(req.get("cap") or CAP_PADRAO),
         inteiro=bool(req.get("inteiro", False)),
         faces=req.get("faces"),
     )
