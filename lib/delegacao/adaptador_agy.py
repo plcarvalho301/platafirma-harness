@@ -66,6 +66,8 @@ MODO_SCRIPT_GANCHO = stat.S_IRWXU
 CHAVE_GANCHO_DELEGACAO = "delegacao"
 MARCA_CORTE_PRE_INVOCATION = "delegacao: teto de turnos atingido"
 CODIGO_TETO_ATINGIDO = "teto-atingido"
+# Como a porta diz `fez` no retorno curto (padrao-de-interface:recepcao 2.0.0).
+RESULTADO_FEZ = "0-fez"
 
 REGRAS_DENY_AGY: tuple[str, ...] = (
     "command(*)",
@@ -501,6 +503,9 @@ def _encerrar_grupo_processo(
 def _eh_envelope_teto_porta(obj: Mapping[str, Any]) -> bool:
     if obj.get("teto_atingido") is True and str(obj.get("codigo") or "") == CODIGO_TETO_ATINGIDO:
         return True
+    resultado = obj.get("resultado")
+    if isinstance(resultado, str) and str(obj.get("codigo") or "") == CODIGO_TETO_ATINGIDO:
+        return resultado != RESULTADO_FEZ
     desf = obj.get("desfecho")
     return (
         obj.get("recusado") is True
@@ -530,6 +535,8 @@ def _contem_teto_atingido(obj: Any) -> bool:
             return True
         desf = obj.get("desfecho")
         if isinstance(desf, Mapping) and desf.get("saida") == 0:
+            return False
+        if obj.get("resultado") == RESULTADO_FEZ:
             return False
         return any(_contem_teto_atingido(v) for v in obj.values())
     if isinstance(obj, list):
