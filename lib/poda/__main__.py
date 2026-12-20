@@ -21,7 +21,6 @@ def main() -> int:
         sys.stderr.write("poda: campo 'envelope' obrigatorio\n")
         return 2
 
-    # A porta no ar ainda envia `cap`; o campo chega e não tem efeito, porque o corte é dela.
     res = podar_envelope(
         envelope,
         verbo=str(req.get("verbo") or ""),

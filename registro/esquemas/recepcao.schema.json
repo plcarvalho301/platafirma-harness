@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://platafirma.interno/esquemas/recepcao/v1.schema.json",
+  "$id": "https://platafirma.interno/esquemas/recepcao/v2.schema.json",
   "title": "Oferta de recepção da porta",
   "description": "Esquema da classe recepção (tool MCP servida pela porta): estende o molde da operação, formaliza a ponte recepção-gatilho sem cópia manual de texto nem de atos, trava a borda MCP 2026-07-28 em Streamable HTTP (com modo dual-era explícito), o estado por alça opaca, os esquemas plano e aberto, as anotações, as três camadas de erro, os consumidores e as depreciações, fechando o objeto com unevaluatedProperties: false.",
   "allOf": [
@@ -992,7 +992,7 @@
       "required": [
         "id_canonico",
         "aberto",
-        "exige_desfecho",
+        "exige_resultado",
         "result_type",
         "espelha_em_content",
         "poda",
@@ -1008,8 +1008,8 @@
           "description": "outputSchema aberto (additionalProperties: true) para leitor tolerante cobrindo sucesso e recusa.",
           "const": true
         },
-        "exige_desfecho": {
-          "description": "Todo structuredContent traz o bloco desfecho nos seis campos canônicos, inclusive quando isError é verdadeiro.",
+        "exige_resultado": {
+          "description": "Todo structuredContent entregue à cadeira traz resultado na chamada única ou lote na chamada em lote, inclusive quando isError é verdadeiro.",
           "const": true
         },
         "result_type": {
