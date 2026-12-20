@@ -31,6 +31,11 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 CADEIRA = re.compile(r'\\?"cadeira\\?"\s*:\s*\\?"([a-z0-9][a-z0-9-]{0,40})\\?"')
 REVISAO_RE = re.compile(r'\\?"(?:revisao_roteiro|revisao)\\?"\s*:\s*(\d+)')
+RE_TUPLA_INICIO = re.compile(r"^\s*\(([^()]+)\)")
+RE_CARD_FALA = re.compile(
+    r"(?:\b(?:card|story|feature|epico|épico|incidente|debito|débito|dt)\s+#?|(?<![\w/])#)(\d+)\b",
+    re.IGNORECASE,
+)
 
 TETO_CARACTERES_HOOK_CODE = 10_000
 TETO_TOKENS_HOOK_CODE = 2_125  # int((10_000 / 4.0) * 0.85)
@@ -38,6 +43,8 @@ JANELA_DEDUP_S = 30
 PRAZO_CABECALHO_S = 0.5
 PRAZO_LOUSA_S = 0.5
 PRAZO_REMONTAGEM_S = 3.0
+PRAZO_ENGATE_S = 3.0
+PRAZO_ABERTURA_S = 5.0
 _PREFIXOS_MALOTE = ("malote ", "run_command ")
 _TAIL_TRANSCRIPT_BYTES = 65_536
 _CHAVES_USO_DIRETAS = ("total_tokens", "context_tokens")
@@ -308,11 +315,9 @@ def _formatar_delta_roteiro(rot: Any) -> str | None:
             return str(texto_direto).strip() or None
     partes: list[str] = [f"[delta roteiro rev {rot.revisao}]"]
     if isinstance(delta, Mapping):
-        for campo in ("chapeu", "postura_suspensa_por", "ordem_ativa", "postura", "cenario"):
+        for campo in ("postura_suspensa_por", "postura", "cenario"):
             if campo in delta:
                 partes.append(f"{campo}: {delta[campo]}")
-    elif getattr(rot, "chapeu", None):
-        partes.append(f"chapeu: {rot.chapeu}")
     return " · ".join(partes) if len(partes) > 1 else None
 
 
@@ -340,7 +345,7 @@ def _extrair_delta_resposta_porta(
     mudou = bool(resp.get("mudou")) or (rev_resp > revisao_entregue)
     if not mudou:
         return None, revisao_entregue
-    texto = resp.get("delta") or resp.get("cabecalho")
+    texto = resp.get("delta")
     if isinstance(texto, str) and texto.strip():
         return texto.strip(), max(rev_resp, revisao_entregue + 1)
     return None, revisao_entregue
@@ -648,20 +653,117 @@ def _tratar_session_start(sid_code: str, ev: Mapping[str, Any]) -> None:
         )
 
 
+def _extrair_tupla_turno(prompt: str) -> tuple[str | None, str | None]:
+    primeira = prompt.splitlines()[0].strip() if prompt else ""
+    m = RE_TUPLA_INICIO.match(primeira)
+    if not m:
+        return None, None
+    itens = [parte.strip() for parte in m.group(1).split(",") if parte.strip()]
+    if not itens:
+        return None, None
+    cadeira = itens[0]
+    chapeu: str | None = None
+    for item in itens[1:]:
+        if ":" in item:
+            cls, val = item.split(":", 1)
+            if cls.strip().lower() == "chapeu" and val.strip() and chapeu is None:
+                chapeu = val.strip()
+        elif chapeu is None:
+            chapeu = item
+    return cadeira, chapeu
+
+
+def _detectar_card_fala(prompt: str) -> str | None:
+    m = RE_CARD_FALA.search(prompt or "")
+    return m.group(1) if m else None
+
+
+def _extrair_texto_abertura(resp: Mapping[str, Any]) -> str | None:
+    sid = str(resp.get("sessao_id") or "").strip()
+    cadeira = str(resp.get("cadeira") or "").strip()
+    roteiro_raw = resp.get("roteiro")
+    roteiro_txt = (
+        str(roteiro_raw.get("conteudo") or "").strip()
+        if isinstance(roteiro_raw, Mapping)
+        else str(roteiro_raw or "").strip()
+    )
+    pauta_raw = resp.get("pauta")
+    pauta_txt = (
+        str(pauta_raw.get("conteudo") or "").strip()
+        if isinstance(pauta_raw, Mapping)
+        else str(pauta_raw or "").strip()
+    )
+    partes: list[str] = []
+    if sid or cadeira:
+        itens_cab = [p for p in (f"sessao_id: {sid}" if sid else "", f"cadeira: {cadeira}" if cadeira else "") if p]
+        partes.append(" · ".join(itens_cab))
+    if roteiro_txt:
+        partes.append(roteiro_txt)
+    if pauta_txt:
+        partes.append(pauta_txt)
+    return "\n\n".join(partes) if partes else None
+
+
+def _abrir_primeiro_turno(sid_code: str, prompt: str, ev: Mapping[str, Any]) -> str | None:
+    cadeira, chapeu = _extrair_tupla_turno(prompt)
+    if not cadeira:
+        cadeira = str(ev.get("cadeira") or os.environ.get("PF_CADEIRA") or "").strip() or None
+    if not cadeira:
+        return None
+    card = _detectar_card_fala(prompt)
+    sid_engate: str | None = None
+    if card:
+        resp_eng = _post_porta(
+            "/engate",
+            {"cadeira": cadeira, "card": card, "pergunta": prompt},
+            timeout_s=PRAZO_ENGATE_S,
+        )
+        if resp_eng and resp_eng.get("ok") and resp_eng.get("sessao_id"):
+            sid_engate = str(resp_eng["sessao_id"]).strip() or None
+    corpo_ab: dict[str, Any] = {
+        "cadeira": cadeira,
+        "pergunta": prompt,
+        "superficie": "claude-code",
+    }
+    if chapeu:
+        corpo_ab["chapeu"] = chapeu
+    if sid_engate:
+        corpo_ab["sessao_id"] = sid_engate
+    carimbo = (os.environ.get("PF_CARIMBO") or "").strip()
+    if carimbo:
+        corpo_ab["carimbo"] = carimbo
+    resp_ab = _post_porta("/abertura", corpo_ab, timeout_s=PRAZO_ABERTURA_S)
+    if not resp_ab or not resp_ab.get("ok"):
+        return None
+    sid = str(resp_ab.get("sessao_id") or sid_engate or "").strip()
+    cadeira_ef = str(resp_ab.get("cadeira") or cadeira).strip()
+    rev = _int_nao_negativo(resp_ab.get("revisao_roteiro") or resp_ab.get("revisao")) or 1
+    if sid:
+        grava(sid_code, sid)
+    if cadeira_ef:
+        grava(sid_code, cadeira_ef, "cadeira")
+    grava(sid_code, str(rev), "rev")
+    return _extrair_texto_abertura(resp_ab)
+
+
 def _tratar_user_prompt(sid_code: str, agente: Any, ev: Mapping[str, Any]) -> None:
     prompt = ev.get("prompt")
     if agente or not isinstance(prompt, str) or not prompt.strip():
         return
     turno = proximo_turno(sid_code)
     grava(sid_code, turno, "turno")
-    delta = pedir_delta_cabecalho(sid_code, turno)
-    if delta:
+    contexto = (
+        _abrir_primeiro_turno(sid_code, prompt, ev)
+        if not le(sid_code)
+        else pedir_delta_cabecalho(sid_code, turno)
+    )
+    if contexto:
         print(
             json.dumps(
                 {
                     "hookSpecificOutput": {
                         "hookEventName": "UserPromptSubmit",
-                        "additionalContext": delta,
+                        "additionalContext": contexto,
                     }
                 },
                 ensure_ascii=False,
