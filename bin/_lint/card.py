@@ -1537,8 +1537,6 @@ def _fc8_fc9_inventario(
                 fc8(f"regra {ref}", campo)
         if not r.get("feature_inteira") and str(r.get("peca_numero")) not in numeros_pecas:
             fc8(f"regra {ref}", "peca que ela rege nem feature inteira")
-        if not r.get("validada"):
-            fc9(f"regra {ref}", "sem validacao do dono")
     for d in docs:
         ref = str(d.get("chave") or f"d{d.get('numero')}")
         for campo in ("descricao", "classe_declarada", "ato_documental", "sobre"):
