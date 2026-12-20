@@ -185,7 +185,11 @@ def _avaliar_resposta_olaria(
     lista_erros = list(erros_brutos) if isinstance(erros_brutos, list) else []
     cod_ausente = _codigo_alvo_inexistente(lista_erros) if status == _HTTP_UNPROCESSABLE else None
     if cod_ausente is not None:
-        proximo = _PROXIMO_POR_CODIGO.get(cod_ausente, f"busca consultar {alvo.slug}")
+        prox_err = next(
+            (str(e.get("proximo") or "").strip() for e in lista_erros if isinstance(e, Mapping) and e.get("proximo")),
+            "",
+        )
+        proximo = prox_err or _PROXIMO_POR_CODIGO.get(cod_ausente, f"busca consultar {alvo.slug}")
         raise Recusa(
             1,
             "alvo-inexistente",
@@ -198,20 +202,44 @@ def _avaliar_resposta_olaria(
 
     versao_servico = resolver_versao_servico_real(str(corpo.get("versao") or ""))
     meta = (quesito_str, versao_servico, versao_regua)
+    avisos_brutos = corpo.get("avisos")
+    lista_avisos = list(avisos_brutos) if isinstance(avisos_brutos, list) else []
+    avisos_ap = tuple(
+        Apontamento(
+            item=(
+                f"{str(av.get('quesito') or '').strip()} {str(av.get('codigo') or 'aviso').strip()}".strip()
+            ),
+            alvo=alvo.chave,
+            lugar=str(av.get("onde") or alvo.chave),
+            exigencia=(
+                f"{str(av.get('regra') or _extrair_ancora(av)).strip()} "
+                f"(recebido: {str(av.get('recebido') or '').strip()})"
+                if str(av.get("recebido") or "").strip()
+                else str(av.get("regra") or _extrair_ancora(av)).strip()
+            ),
+            severidade="aviso",
+            cura=str(av.get("cura") or ""),
+        )
+        for av in lista_avisos
+        if isinstance(av, Mapping)
+    )
 
     if status == _HTTP_OK and estado == "conforme" and not lista_erros:
-        classes_raw = corpo.get("classes")
-        if isinstance(classes_raw, list) and not classes_raw:
-            ap_vazio = Apontamento(
-                item="ONT0",
-                alvo=alvo.chave,
-                lugar=alvo.chave,
-                exigencia="nenhuma classe no alvo devolvida pela Olaria",
-                severidade="aviso",
-                cura="confira se a capacidade ou estrato possui classes gravadas na Olaria",
-            )
-            return _item_ontologia(alvo.chave, ("nao-sei", "inconclusivo"), (ap_vazio,), meta)
-        return _item_ontologia(alvo.chave, ("sim", "conforme"), (), meta)
+        if alvo.classe in ("capacidade", "estrato"):
+            listas = [corpo.get(k) for k in ("classes", "dicionarios", "tipos_de_ligacao", "fichas")]
+            alguma_lista = any(isinstance(x, list) for x in listas)
+            tem_item = any(isinstance(x, list) and len(x) > 0 for x in listas)
+            if alguma_lista and not tem_item:
+                ap_vazio = Apontamento(
+                    item="ONT0",
+                    alvo=alvo.chave,
+                    lugar=alvo.chave,
+                    exigencia="nenhuma classe, dicionário, tipo de ligação ou ficha devolvida pela Olaria",
+                    severidade="aviso",
+                    cura="confira se a capacidade ou estrato possui peças gravadas na Olaria",
+                )
+                return _item_ontologia(alvo.chave, ("nao-sei", "inconclusivo"), (ap_vazio,), meta)
+        return _item_ontologia(alvo.chave, ("sim", "conforme"), avisos_ap, meta)
 
     apontamentos = tuple(
         Apontamento(
@@ -236,7 +264,7 @@ def _avaliar_resposta_olaria(
                 cura="inspecione o retorno de POST /raciocinar na Olaria para este alvo",
             ),
         )
-    return _item_ontologia(alvo.chave, ("nao", "divergente"), apontamentos, meta)
+    return _item_ontologia(alvo.chave, ("nao", "divergente"), (*apontamentos, *avisos_ap), meta)
 
 
 def executar_ontologia(

@@ -396,7 +396,7 @@ def _resolver_chaves_regua(
         return [REGUA_CONFERIR_DIAGRAMAS]
     if pedido.verbo == "acervo" and classe_alvo in REGUAS_PADRAO_ACERVO:
         return [REGUAS_PADRAO_ACERVO[classe_alvo]]
-    if pedido.verbo == "casa" and classe_alvo in CLASSES_ONTOLOGIA_CASA:
+    if pedido.verbo == "casa" and classe_alvo != CLASSE_PROSA_INLINE:
         return [CHAVE_GABARITO_ONTOLOGIA]
     if classe_alvo in CLASSES_PRODUCAO_HOST or (
         pedido.verbo == "ops" and classe_alvo in _CLASSES_PRODUCAO
@@ -509,6 +509,10 @@ def _regua_compativel_com_alvo(
 ) -> bool:
     if classe_alvo == CLASSE_PROSA_INLINE:
         return _prosa_inline_compativel(regua, fichario)
+    if regua.chave == CHAVE_GABARITO_ONTOLOGIA and (
+        verbo == "casa" or regua.apoia_se_em == SERVICO_OLARIA
+    ):
+        return True
     if not regua.trata_de:
         if _eh_regua_prosa_casa(regua) and (classe_alvo in CLASSES_PROSA_ALVO or verbo == "casa"):
             return True

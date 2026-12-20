@@ -1420,7 +1420,7 @@ def carregar_alvos(  # noqa: PLR0913 -- argumentos opcionais preservam compatibi
         if REGUA_CONFERIR_DIAGRAMAS in pedido.reguas and classe_alvo in CLASSES_VISUAL:
             alvos.append(_resolver_html_chave_visual(chave, classe_alvo, fichario))
             continue
-        if classe_alvo in ("estrato", "acervo", "copia"):
+        if classe_alvo in ("estrato", "tipo-de-ligacao", "acervo", "copia"):
             alvos.append(_alvo_simbolico(chave, classe_alvo))
             continue
         if classe_alvo == "card":
