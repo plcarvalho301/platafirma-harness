@@ -88,6 +88,7 @@ class _EstadoFlags:
     com_avisos: bool = False
     com_gabarito_movel: bool = False
     com_laudo: bool = False
+    com_juiz: bool = False
     pedido_laudo: str | None = None
     classe_prosa: str | None = None
     densidade: str | None = None
@@ -490,6 +491,9 @@ def _consumir_flag(
     if arg == "--laudo":
         estado.com_laudo = True
         return False
+    if arg == "--juiz":
+        estado.com_juiz = True
+        return False
     if arg == "--pedido" or arg.startswith("--pedido="):
         valor, consumiu = _extrair_valor_flag(verbo, "--pedido", arg, proximo)
         limpo = valor.strip()
@@ -542,7 +546,7 @@ def _consumir_flag(
             "flags aceitas em verificar: --regua <chave>, --orcamento-ms <n>, --card <n>, "
             "--sha-main <sha>, --servido <blob>, --recorte <chave=valor>, --classe <slug>, "
             "--densidade <slug>, --intento <slug>, --lingua <slug>, --avisos, "
-            "--gabarito-movel, --laudo, --pedido <id> e --json"
+            "--gabarito-movel, --laudo, --juiz, --pedido <id> e --json"
         ),
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
@@ -871,7 +875,7 @@ def _validar_e_normalizar_laudo(
             onde="flag --laudo",
             recebido="--laudo",
             regra=_REGRA_BORDA,
-            cura="--laudo aceita apenas --pedido e --json além dos alvos do recorte da ontologia",
+            cura="--laudo aceita apenas --juiz, --pedido e --json além dos alvos do recorte da ontologia",
             proximo="casa verificar capacidade:ontologia --laudo",
         )
     _recusar_caminhos_soltos(posicionais, verbo_limpo)
@@ -975,12 +979,23 @@ def converter_chamada(
             como_json=estado.como_json,
             prazo_s=prazo_s,
             com_laudo=True,
+            com_juiz=estado.com_juiz,
             pedido_laudo=estado.pedido_laudo,
             alvo=alvos_laudo[0],
             orcamento_guarda_ms=estado.orcamento_guarda_ms,
             contexto=contexto,
         )
 
+    if estado.com_juiz:
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="--juiz",
+            recebido="--juiz",
+            regra=_REGRA_BORDA,
+            cura="--juiz em verificar vale apenas junto com --laudo",
+            proximo="casa verificar capacidade:ontologia --laudo --juiz",
+        )
     if estado.pedido_laudo is not None:
         raise Recusa(
             2,

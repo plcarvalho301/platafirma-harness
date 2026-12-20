@@ -355,6 +355,7 @@ class PedidoVerificacao:
     com_avisos: bool = False
     com_gabarito_movel: bool = False
     com_laudo: bool = False
+    com_juiz: bool = False
     pedido_laudo: str | None = None
     quesito: str | None = None
     alvo: str = ""

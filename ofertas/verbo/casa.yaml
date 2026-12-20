@@ -191,13 +191,16 @@ operacoes:
     resumo: Confere a conformidade das fichas, do catálogo, da prosa e da figura e, com --laudo, pede o laudo do motor de frases.
     forma:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--json]"
-      - "casa verificar <capacidade:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--pedido <id>] [--json]"
+      - "casa verificar <capacidade:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--juiz] [--pedido <id>] [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     opcoes:
       - opcao: "--laudo"
-        resumo: Pede o laudo do recorte ou de catalogo ao motor de frases da ontologia.
+        resumo: Pede o laudo do recorte ou de catalogo ao motor de frases (por padrão roda só a máquina e lista os quesitos de sentido em aberto para julgamento à mão).
         se_nao_mandar: Executa a conferência padrão do verificador contra o gabarito da ontologia.
+      - opcao: "--juiz"
+        resumo: Aciona opcionalmente o juiz por modelo junto com --laudo (nunca é obrigatório nem padrão).
+        se_nao_mandar: Roda apenas a parte da máquina (forma e raciocinador) e traz os quesitos do juiz como pontos em aberto no laudo.
       - opcao: "--pedido <id>"
         resumo: Identificador de idempotência do pedido de laudo com --laudo; repetir devolve a mesma chave sem abrir outro laudo.
         se_nao_mandar: Abre um novo laudo a cada chamada com --laudo.
@@ -218,7 +221,7 @@ operacoes:
       volta:
         - nome: resultado
           tipo: string
-          significado: Veredito da conferência ou laudo do motor de frases com as duas listas, o veredito do raciocinador e os seis grupos.
+          significado: Veredito da conferência ou laudo do motor de frases com as duas listas, o veredito do raciocinador, os pontos em aberto para julgamento à mão e os seis grupos.
           pode_faltar: false
       muda: "nada"
       repeticao: so-le

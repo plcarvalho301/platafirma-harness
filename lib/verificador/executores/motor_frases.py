@@ -3,6 +3,8 @@
 O cliente chama `POST /laudo` no loopback do serviço `servico:olaria:motor-frases`
 (`http://127.0.0.1:8104` por padrão, sobrescritível por `MOTOR_FRASES_URL`), sem enviar
 `OLARIA_CHAVE` nem credenciais de banco (trava de isolamento da story #5208).
+O juiz por modelo fica desligado por padrão (`com_juiz=False`) e só é acionado quando
+pedido explicitamente (`--juiz`).
 """
 from __future__ import annotations
 
@@ -59,10 +61,15 @@ class TransporteMotorFrases:
         *,
         prazo_s: float,
         pedido: str | None = None,
+        com_juiz: bool = False,
     ) -> tuple[int, dict[str, Any]]:
         """Envia `POST /laudo` sem chave de serviço da Olaria e devolve `(status, corpo)`."""
         prazo_pedido = max(_MIN_PRAZO_S, min(float(prazo_s), TETO_MOTOR_S - _FOLGA_PORTA_S))
-        corpo_req: dict[str, Any] = {"alvos": list(alvos), "prazo_s": prazo_pedido}
+        corpo_req: dict[str, Any] = {
+            "alvos": list(alvos),
+            "prazo_s": prazo_pedido,
+            "com_juiz": bool(com_juiz),
+        }
         if pedido:
             corpo_req["pedido"] = pedido
         dados = json.dumps(corpo_req, ensure_ascii=False).encode("utf-8")
@@ -93,12 +100,41 @@ def _decodificar_corpo(bruto: bytes) -> dict[str, Any]:
     return corpo if isinstance(corpo, dict) else {"erro": str(corpo)[:_TETO_ERRO_BRUTO]}
 
 
+def _invocar_executor_injetado(
+    executor: Any,
+    alvos: tuple[str, ...],
+    *,
+    prazo_s: float,
+    pedido: str | None,
+    com_juiz: bool,
+) -> Any:
+    kwargs: dict[str, Any] = {"prazo_s": prazo_s}
+    if pedido is not None:
+        kwargs["pedido"] = pedido
+    if com_juiz:
+        kwargs["com_juiz"] = True
+    try:
+        return executor(alvos, **kwargs)
+    except TypeError:
+        if "com_juiz" in kwargs:
+            kwargs.pop("com_juiz")
+            try:
+                return executor(alvos, **kwargs)
+            except TypeError:
+                pass
+        if "pedido" in kwargs:
+            kwargs.pop("pedido")
+            return executor(alvos, **kwargs)
+        raise
+
+
 def _consultar_motor(
     alvos: Sequence[str],
     ambiente: AmbienteVerificacao,
     *,
     prazo_s: float,
     pedido: str | None = None,
+    com_juiz: bool = False,
     env: Mapping[str, str] | None = None,
 ) -> tuple[int, Mapping[str, Any]]:
     if prazo_s <= 0:
@@ -113,13 +149,13 @@ def _consultar_motor(
         )
     if ambiente.executor_motor_frases is not None:
         try:
-            if pedido is not None:
-                try:
-                    bruto = ambiente.executor_motor_frases(tuple(alvos), prazo_s=prazo_s, pedido=pedido)
-                except TypeError:
-                    bruto = ambiente.executor_motor_frases(tuple(alvos), prazo_s=prazo_s)
-            else:
-                bruto = ambiente.executor_motor_frases(tuple(alvos), prazo_s=prazo_s)
+            bruto = _invocar_executor_injetado(
+                ambiente.executor_motor_frases,
+                tuple(alvos),
+                prazo_s=prazo_s,
+                pedido=pedido,
+                com_juiz=com_juiz,
+            )
         except Recusa:
             raise
         except MotorFrasesSemResposta as exc:
@@ -135,7 +171,7 @@ def _consultar_motor(
 
     transporte = TransporteMotorFrases.do_ambiente(env)
     try:
-        status, corpo = transporte.pedir_laudo(alvos, prazo_s=prazo_s, pedido=pedido)
+        status, corpo = transporte.pedir_laudo(alvos, prazo_s=prazo_s, pedido=pedido, com_juiz=com_juiz)
     except MotorFrasesSemResposta as exc:
         raise _recusa_motor_indisponivel(alvos, str(exc)) from exc
     return int(status), corpo
@@ -172,6 +208,7 @@ def executar_laudo_motor_frases(
         ambiente,
         prazo_s=pedido.prazo_s,
         pedido=pedido.pedido_laudo,
+        com_juiz=pedido.com_juiz,
         env=env,
     )
     estado = str(corpo.get("estado") or "").strip()
@@ -294,6 +331,9 @@ def _formatar_bloco_juiz(laudo: Mapping[str, Any]) -> list[str]:
     juiz_map = juiz if isinstance(juiz, Mapping) else {}
     pecas = _lista_str(juiz_map.get("pecas"))
     causa = str(juiz_map.get("causa") or "").strip()
+    if juiz_map.get("acionado") is False:
+        detalhe = causa or "juiz não acionado (padrão; use --juiz para acionar)"
+        return ["Julgado pelo juiz (não acionado):", f"  {detalhe}"]
     julgamentos = juiz_map.get("julgamentos")
     linhas = [f"Julgado pelo juiz ({len(pecas)} peças):"]
     if not pecas:
@@ -326,6 +366,35 @@ def _formatar_bloco_raciocinador(laudo: Mapping[str, Any]) -> list[str]:
     motivo = str(rac_map.get("motivo") or "").strip()
     if motivo and veredito != "sim":
         linhas.append(f"  motivo: {motivo}")
+    return linhas
+
+
+def _formatar_pontos_em_aberto(laudo: Mapping[str, Any]) -> list[str]:
+    brutos = laudo.get("pontos_em_aberto")
+    if not isinstance(brutos, list):
+        return []
+    if not brutos:
+        return ["Pontos em aberto para julgamento à mão (0): (nenhum)"]
+    linhas = [f"Pontos em aberto para julgamento à mão ({len(brutos)} bloco(s)):"]
+    for bloco in brutos:
+        if not isinstance(bloco, Mapping):
+            continue
+        nome = str(bloco.get("julgamento") or "quesitos em aberto").strip()
+        motivo = str(bloco.get("motivo") or "").strip()
+        pecas = _lista_str(bloco.get("pecas"))
+        total_pecas = int(bloco.get("total_pecas", len(pecas)))
+        mot_txt = f" — {motivo}" if motivo else ""
+        linhas.append(f"  - {nome} ({total_pecas} peça(s)){mot_txt}: {_formatar_chaves_inline(pecas)}")
+        quesitos = bloco.get("quesitos")
+        if isinstance(quesitos, list):
+            for q in quesitos:
+                if isinstance(q, Mapping):
+                    cod = str(q.get("codigo") or "").strip()
+                    perg = str(q.get("pergunta") or "").strip()
+                    if cod and perg:
+                        linhas.append(f"      * {cod}: {perg}")
+                    elif perg or cod:
+                        linhas.append(f"      * {perg or cod}")
     return linhas
 
 
@@ -478,6 +547,7 @@ def formatar_laudo_texto(
         *_formatar_bloco_maquina(laudo),
         *_formatar_bloco_juiz(laudo),
         *_formatar_bloco_raciocinador(laudo),
+        *_formatar_pontos_em_aberto(laudo),
         *_formatar_defeitos_forma(forma_map),
         *_formatar_grupo_simples("Sentido suspeito", grupos_map.get("sentido_suspeito")),
         *_formatar_grupo_simples("Declaração divergente", grupos_map.get("declaracao_divergente")),
