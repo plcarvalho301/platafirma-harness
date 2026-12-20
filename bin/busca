@@ -1214,7 +1214,7 @@ def _executar_via_leitor_ou_local(
             linhas=None,
             cauda_linhas=None,
             offset=None,
-            max_bytes=max(pedido.seletor.max_bytes, 1_048_576),
+            max_bytes=max(pedido.seletor.max_bytes, 16 * 1024 * 1024),
             inteiro=True,
         )
         if eh_laudo_ont
