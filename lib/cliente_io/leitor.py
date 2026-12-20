@@ -18,6 +18,7 @@ import threading
 import time
 from typing import Any, Literal, Protocol, runtime_checkable
 
+from .fatiar import teto_pagina_leitura
 from .quadro import MAX_QUADRO_RESPOSTA, VERSAO_PROTOCOLO, enviar_quadro_json, receber_quadro_json
 from .recusa import CAMPOS, Recusa, cortar_recebido
 
@@ -27,7 +28,6 @@ TipoFiltro = Literal[
 ]
 
 SOCKET_LEITOR_PADRAO = Path("/run/platafirma/leitor/leitor.sock")
-ORCAMENTO_PADRAO = 40_000
 ORCAMENTO_MAX = 200_000
 INTEIRO_MAX = 16 * 1024 * 1024
 DPI_MIN = 36
@@ -87,7 +87,7 @@ class SeletorParte:
     paginas: tuple[int, int | None] | None = None
     cauda_paginas: int | None = None
     offset: int | None = None
-    max_bytes: int = ORCAMENTO_PADRAO
+    max_bytes: int = field(default_factory=teto_pagina_leitura)
     inteiro: bool = False
     dpi: int = DPI_PADRAO
     encoding: str | None = None
@@ -827,7 +827,7 @@ class _EstadoLer:
     paginas: tuple[int, int | None] | None = None
     cauda_paginas: int | None = None
     offset: int | None = None
-    max_bytes: int = ORCAMENTO_PADRAO
+    max_bytes: int = field(default_factory=teto_pagina_leitura)
     max_bytes_explicito: bool = False
     inteiro: bool = False
     dpi: int = DPI_PADRAO

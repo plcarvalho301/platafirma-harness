@@ -15,7 +15,8 @@ from typing import Any
 from .recusa import Recusa
 from .vedacao import bancada, eh_segredo, instancia_raiz, release_raiz
 
-ORCAMENTO_PADRAO = 40_000
+TETO_PAGINA_PADRAO = 32_768
+MARGEM_PAGINA = 1_024  # cabeçalho e rodapé que o próprio ato escreve em volta da página
 ORCAMENTO_MAX = 200_000
 INTEIRO_MAX = 16 * 1024 * 1024
 DPI_PADRAO = 150
@@ -57,6 +58,20 @@ _CLASSE_EXIT = {
     "binario": 1,
     "recusado": 4,
 }
+
+
+def teto_pagina_leitura() -> int:
+    """Bytes de conteúdo por página: o teto da porta (`PF_TETO_PAGINA_BYTES`) menos a margem."""
+    teto = TETO_PAGINA_PADRAO
+    bruto = (os.environ.get("PF_TETO_PAGINA_BYTES") or "").strip()
+    if bruto:
+        if bruto.isascii() and bruto.isdigit() and int(bruto) > 0:
+            teto = int(bruto)
+        else:
+            sys.stderr.write(
+                f"PF_TETO_PAGINA_BYTES={bruto!r} não é inteiro positivo; uso {TETO_PAGINA_PADRAO}\n"
+            )
+    return max(1, teto - MARGEM_PAGINA)
 
 
 def _erro(msg: str, classe: str, **extra: Any) -> dict[str, Any]:
@@ -298,7 +313,7 @@ def _processar_bytes(dados_brutos: bytes, p: Path, opcoes: dict[str, Any]) -> di
     if inteiro and max_bytes_raw is None:
         orcamento = INTEIRO_MAX
     else:
-        orcamento = max(1, min(int(max_bytes_raw or ORCAMENTO_PADRAO), ORCAMENTO_MAX))
+        orcamento = max(1, min(int(max_bytes_raw or teto_pagina_leitura()), ORCAMENTO_MAX))
 
     dados_utf8, _enc = _decodificar_bytes_para_utf8(dados_brutos, opcoes.get("encoding"))
     total_bytes = len(dados_utf8)

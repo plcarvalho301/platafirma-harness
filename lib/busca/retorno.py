@@ -17,7 +17,6 @@ from .pedido import Pedido, codificar_cursor
 
 VERSAO_RETORNO = 1
 TAMANHO_PAGINA_PADRAO = 50
-TETO_PAGINA_BYTES = 51200  # 50 KiB: teto de saída da porta
 
 
 @dataclass(frozen=True)
@@ -200,7 +199,7 @@ def _cabe_no_teto(reg: Mapping[str, Any], *, como_json: bool, teto_bytes: int) -
     return True
 
 
-def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes: int = TETO_PAGINA_BYTES) -> dict[str, Any]:
+def montar_retorno_nome(ped: Pedido, res_nome: Mapping[str, Any], *, teto_bytes: int) -> dict[str, Any]:
     """Monta o registro único v1 para a consulta por nome (casada, condição ou `termo-nao-casou`)."""
     tipo = res_nome["tipo_resultado"]
     termo = str(res_nome["termo"])
@@ -370,7 +369,7 @@ def montar_retorno_condicao(
     resultado_db: Mapping[str, Any],
     valores_existentes: list[dict[str, Any]] | None = None,
     *,
-    teto_bytes: int = TETO_PAGINA_BYTES,
+    teto_bytes: int,
     ligacoes_opostas: list[dict[str, Any]] | None = None,
     universo: dict[str, Any] | None = None,
     certeza: dict[str, Any] | None = None,

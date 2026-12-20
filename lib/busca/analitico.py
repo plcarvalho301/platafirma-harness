@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from ajuda.servir import construir_recusa_flag
-from cliente_io.fatiar import ORCAMENTO_MAX, ORCAMENTO_PADRAO, le_memoria
+from cliente_io.fatiar import ORCAMENTO_MAX, le_memoria, teto_pagina_leitura
 from cliente_io.recusa import CAMPOS, Recusa, escrever_lista
 
 REGRA_ANALITICO = "interface-de-verbo:busca §Leitura analítica"
@@ -1109,7 +1109,7 @@ def _emitir_texto_fatiado(
     saida: TextIO,
     extra_json: Mapping[str, Any] | None = None,
 ) -> int:
-    max_b = ped.max_bytes if ped.max_bytes is not None else (None if ped.inteiro else ORCAMENTO_PADRAO)
+    max_b = ped.max_bytes if ped.max_bytes is not None else (None if ped.inteiro else teto_pagina_leitura())
     res = le_memoria(
         texto.encode("utf-8"),
         nome=ped.alvo.chave,

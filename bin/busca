@@ -72,7 +72,6 @@ from busca.pedido import ler_contexto, receber_pedido
 from busca.plano import montar_plano
 from busca.retorno import (
     TAMANHO_PAGINA_PADRAO,
-    TETO_PAGINA_BYTES,
     montar_retorno_condicao,
     montar_retorno_nome,
     renderizar,
@@ -83,7 +82,7 @@ from busca.universo import (
     montar_certeza,
     validar_digest_legivel,
 )
-from cliente_io.fatiar import ORCAMENTO_MAX, ORCAMENTO_PADRAO
+from cliente_io.fatiar import ORCAMENTO_MAX, teto_pagina_leitura
 from cliente_io.fatiar import ler as ler_arquivo
 from cliente_io.leitor import ler_config_leitura
 from cliente_io.recusa import Recusa, Recusas, escrever, escrever_lista
@@ -432,7 +431,7 @@ def _ler_documento(alvo: resolvedor.Alvo, ped: dict, release: Path) -> dict:
                      cura="o alvo sem arquivo chegou à leitura do arquivo; abra incidente")
     chave = alvo.ficha.chave_lida
     versao = blob_sha(alvo.caminho.read_bytes())
-    orcamento = ped["max_bytes"] or ORCAMENTO_PADRAO
+    orcamento = ped["max_bytes"] or teto_pagina_leitura()
     r = ler_arquivo(str(alvo.caminho), offset=ped["offset"], max_bytes=orcamento, release=release)
     if "conteudo" not in r or "bytes" not in r:
         saida = int(r.get("exit_code") or 5)
@@ -447,7 +446,7 @@ def _ler_documento(alvo: resolvedor.Alvo, ped: dict, release: Path) -> dict:
 def _ler_ficha(alvo: resolvedor.Alvo, ficha: dict, ped: dict) -> dict:
     dados = (json.dumps(ficha, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     versao = hashlib.sha256(json.dumps(ficha, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
-    pedaco, ini, fim = _fatia_texto(dados, ped["offset"], ped["max_bytes"] or ORCAMENTO_PADRAO)
+    pedaco, ini, fim = _fatia_texto(dados, ped["offset"], ped["max_bytes"] or teto_pagina_leitura())
     lido = {"versao": versao, "conteudo": pedaco.decode("utf-8", "replace"), "bytes": [ini, fim],
             "total": len(dados), "objeto": "ficha"}
     return _pagina(alvo, ped, lido)
@@ -481,7 +480,7 @@ def _proximo_de_retorno_nome(alvo: str, retorno_nome: Mapping[str, Any]) -> str:
 def _ler_conceito(conceito: ConceitoDeclarado, ficha_casa: Mapping[str, Any] | None, ped: dict) -> dict:
     corpo = montar_ficha_conceito(conceito, ficha_casa=ficha_casa, com_ligacoes=True)
     dados = (json.dumps(corpo, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    pedaco, ini, fim = _fatia_texto(dados, ped["offset"], ped["max_bytes"] or ORCAMENTO_PADRAO)
+    pedaco, ini, fim = _fatia_texto(dados, ped["offset"], ped["max_bytes"] or teto_pagina_leitura())
     chave = conceito.chave
     parcial = fim < len(dados)
     parte = _parte(ini, fim, len(dados))
@@ -576,7 +575,7 @@ def _por_nome(
             diretorio_log=diretorio_log,
             env=env,
         )
-        ret = montar_retorno_nome(ped_nome, res_bruto)
+        ret = montar_retorno_nome(ped_nome, res_bruto, teto_bytes=teto_pagina_leitura())
     except Recusas as exc:
         prim = exc.primeiro
         prox = "busca ler capacidade:busca" if prim.codigo == "termo-sem-letra" else prim.proximo
@@ -759,7 +758,7 @@ def ato_consultar(
 ) -> int:
     """Executa a consulta por nome ou por condição num retrato único e escreve o retorno v1."""
     env = opcoes.get("env")
-    teto_bytes = int(opcoes.get("teto_bytes") or TETO_PAGINA_BYTES)
+    teto_bytes = int(opcoes.get("teto_bytes") or teto_pagina_leitura())
     tamanho_pagina = int(opcoes.get("tamanho_pagina") or TAMANHO_PAGINA_PADRAO)
     prazo = float(opcoes.get("prazo") or PRAZO_CHAMADA)
 
