@@ -2,7 +2,8 @@
 
 Monta `CopiaDoChapeu` a partir da ficha única `chapeu:<slug>` no leitor único
 (`versao_ficha` e ligações `trata-de`), da seção `Recorte de domínio` do texto do chapéu
-e dos rótulos dos conceitos no tesauro via verbo `acervo`.
+e dos rótulos dos conceitos no tesauro via verbo `acervo` (códigos `cNNNNN` no tesauro
+novo e UUIDs/slugs no tesauro legado em transição).
 
 Garantia tudo-ou-nada: sem leitor único, sem ficha do chapéu ou sem rótulo de algum
 conceito no tesauro, devolve `(None, [aviso])` para não gravar cópia incompleta em
@@ -34,12 +35,27 @@ _PRAZO_TESAURO_TOTAL_S = 5.0
 _LIMITE_DETALHE_ERRO = 160
 _CAMPOS_MENSAGEM_ERRO = ("diagnostico", "cura", "mensagem", "motivo", "erro", "regra", "detalhe")
 _RE_SECAO_H2 = re.compile(r"^##\s+(.+?)\s*$")
+_RE_CODIGO_TESAURO = re.compile(r"^c\d+$")
 
 
 def _sem_acento_espaco(texto: str) -> str:
     nfd = unicodedata.normalize("NFD", texto or "")
     limpo = "".join(c for c in nfd if unicodedata.category(c) != "Mn").casefold().strip()
     return re.sub(r"\s+", " ", limpo)
+
+
+def _eh_codigo_tesauro(ident: str) -> bool:
+    return bool(_RE_CODIGO_TESAURO.match((ident or "").strip()))
+
+
+def _extrair_rotulo_conceito(dado: Mapping[str, Any]) -> str:
+    rotulo = str(dado.get("rotulo") or "").strip()
+    if rotulo:
+        return rotulo
+    ficha = dado.get("ficha")
+    if isinstance(ficha, Mapping):
+        return str(ficha.get("nome_preferido") or "").strip()
+    return ""
 
 
 def _caminho_acervo(bin_acervo: Path | None = None) -> Path:
@@ -176,9 +192,10 @@ def _consultar_rotulo_conceito(
         return None, "prazo esgotado ao consultar tesauro"
     if not exe_acervo.is_file():
         return None, "verbo acervo ausente"
+    escopo = "tesauro" if _eh_codigo_tesauro(ident) else "biblioteca"
     try:
         proc = subprocess.run(
-            [str(exe_acervo), "ler", "biblioteca", "conceito", ident, "--json"],
+            [str(exe_acervo), "ler", escopo, "conceito", ident, "--json"],
             capture_output=True,
             text=True,
             timeout=restante_s,
@@ -198,7 +215,7 @@ def _consultar_rotulo_conceito(
         return None, f"retorno inválido do tesauro para conceito '{ident}'"
     if not isinstance(dado, Mapping):
         return None, f"retorno inválido do tesauro para conceito '{ident}'"
-    rotulo = str(dado.get("rotulo") or "").strip()
+    rotulo = _extrair_rotulo_conceito(dado)
     if not rotulo:
         return None, f"conceito '{ident}' sem rótulo no tesauro"
     return rotulo, None
@@ -233,13 +250,50 @@ def _consultar_mapa_conceitos(
     for item in itens:
         if not isinstance(item, Mapping):
             continue
-        rotulo = str(item.get("rotulo") or "").strip()
+        rotulo = _extrair_rotulo_conceito(item)
         if not rotulo:
             continue
         for chave_id in ("id", "slug"):
             ident = str(item.get(chave_id) or "").strip()
             if ident:
                 mapa[ident] = rotulo
+    return mapa or None
+
+
+def _consultar_mapa_conceitos_tesauro(
+    *,
+    exe_acervo: Path,
+    restante_s: float,
+) -> dict[str, str] | None:
+    if restante_s <= 0 or not exe_acervo.is_file():
+        return None
+    try:
+        proc = subprocess.run(
+            [str(exe_acervo), "listar", "tesauro", "conceito", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=restante_s,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        bruto = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    itens = bruto.get("itens") if isinstance(bruto, Mapping) else bruto
+    if not isinstance(itens, list):
+        return None
+    mapa: dict[str, str] = {}
+    for item in itens:
+        if not isinstance(item, Mapping):
+            continue
+        codigo = str(item.get("codigo") or "").strip()
+        rotulo = _extrair_rotulo_conceito(item)
+        if codigo and rotulo:
+            mapa[codigo] = rotulo
     return mapa or None
 
 
@@ -250,24 +304,33 @@ def _resolver_rotulos_conceitos(
         return (), None
     exe = _caminho_acervo(bin_acervo)
     deadline = time.monotonic() + _PRAZO_TESAURO_TOTAL_S
-    if len(conceitos_chaves) > 1:
-        mapa = _consultar_mapa_conceitos(exe_acervo=exe, restante_s=deadline - time.monotonic())
-        if mapa and all(ident in mapa for ident in conceitos_chaves):
-            rotulos_lote: list[str] = []
-            for ident in conceitos_chaves:
-                rot = mapa[ident]
-                if rot not in rotulos_lote:
-                    rotulos_lote.append(rot)
-            return tuple(rotulos_lote), None
+    mapa: dict[str, str] = {}
+    novos = [ident for ident in conceitos_chaves if _eh_codigo_tesauro(ident)]
+    antigos = [ident for ident in conceitos_chaves if not _eh_codigo_tesauro(ident)]
+    if len(antigos) > 1:
+        lote_antigo = _consultar_mapa_conceitos(
+            exe_acervo=exe, restante_s=deadline - time.monotonic()
+        )
+        if lote_antigo:
+            mapa.update(lote_antigo)
+    if len(novos) > 1:
+        lote_novo = _consultar_mapa_conceitos_tesauro(
+            exe_acervo=exe, restante_s=deadline - time.monotonic()
+        )
+        if lote_novo:
+            mapa.update(lote_novo)
+
     rotulos: list[str] = []
     for ident in conceitos_chaves:
-        rotulo, erro = _consultar_rotulo_conceito(
-            ident,
-            exe_acervo=exe,
-            restante_s=deadline - time.monotonic(),
-        )
-        if erro is not None or rotulo is None:
-            return None, erro or f"conceito '{ident}' sem rótulo no tesauro"
+        rotulo: str | None = mapa.get(ident)
+        if rotulo is None:
+            rotulo, erro = _consultar_rotulo_conceito(
+                ident,
+                exe_acervo=exe,
+                restante_s=deadline - time.monotonic(),
+            )
+            if erro is not None or rotulo is None:
+                return None, erro or f"conceito '{ident}' sem rótulo no tesauro"
         if rotulo not in rotulos:
             rotulos.append(rotulo)
     return tuple(rotulos), None
