@@ -225,10 +225,22 @@ def _lista_str(valor: object) -> list[str]:
     return [str(x) for x in valor if str(x)]
 
 
+_LIMITE_CHAVES_INLINE = 40
+
+
+def _formatar_chaves_inline(itens: Sequence[str], *, limite: int = _LIMITE_CHAVES_INLINE) -> str:
+    if not itens:
+        return "(nenhuma)"
+    if len(itens) <= limite:
+        return ", ".join(itens)
+    faltam = len(itens) - limite
+    return f"{', '.join(itens[:limite])}, ... (+{faltam} chave(s))"
+
+
 def _formatar_lista_chaves(rotulo: str, itens: Sequence[str], *, indent: str = "  ") -> list[str]:
     if not itens:
         return []
-    return [f"{indent}{rotulo} ({len(itens)}): {', '.join(itens)}"]
+    return [f"{indent}{rotulo} ({len(itens)}): {_formatar_chaves_inline(itens)}"]
 
 
 def _formatar_bloco_maquina(laudo: Mapping[str, Any]) -> list[str]:
@@ -358,8 +370,8 @@ def _formatar_passou_limpo(limpo_map: Mapping[str, Any]) -> list[str]:
     chaves_ambos = _lista_str(ambos_map.get("chaves"))
     total_ambos = int(ambos_map.get("total", len(chaves_ambos)))
 
-    txt_maq = ", ".join(chaves_maq) if chaves_maq else "(nenhuma)"
-    txt_ambos = ", ".join(chaves_ambos) if chaves_ambos else "(nenhuma)"
+    txt_maq = _formatar_chaves_inline(chaves_maq)
+    txt_ambos = _formatar_chaves_inline(chaves_ambos)
     return [
         "Passou limpo:",
         f"  Só na máquina ({total_maq}): {txt_maq}",
