@@ -536,12 +536,18 @@ _JS_MEDIR_TELA = r"""
     if (blocosTexto.length >= 200) break;
     if (!temTextoProprio(el) || !ehVisivel(el)) continue;
     if (temAncestral(el, (c) => c.getAttribute('aria-hidden') === 'true')) continue;
+    const csEl = getComputedStyle(el);
+    if ((csEl.overflow === 'hidden' || csEl.overflowX === 'hidden') && parseFloat(csEl.textIndent || '0') < -50) continue;
+    const rEl = el.getBoundingClientRect();
     for (const no of el.childNodes) {
       if (no.nodeType !== 3 || !(no.textContent || '').trim()) continue;
       try {
         const range = document.createRange();
         range.selectNodeContents(no);
-        const rects = Array.from(range.getClientRects()).filter((r) => r.width >= 4 && r.height >= 4);
+        const rects = Array.from(range.getClientRects()).filter((r) => (
+          r.width >= 4 && r.height >= 4 && r.right > 0 && r.left >= -2 &&
+          !(csEl.overflow === 'hidden' && (r.right <= rEl.left || r.left >= rEl.right || r.bottom <= rEl.top || r.top >= rEl.bottom))
+        ));
         if (rects.length) {
           blocosTexto.push({ el, rects, texto: (no.textContent || '').trim().slice(0, 30) });
         }
