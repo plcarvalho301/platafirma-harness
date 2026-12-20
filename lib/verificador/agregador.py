@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .emissao import (
+    compor_retrato_colhido,
     exigir_versao_servico,
     montar_chave_canonica,
     publicar_evento_veredito,
@@ -273,10 +274,22 @@ def agregar_vereditos(
     )
     versao_regua = "+".join(f"{r.chave}@{r.versao}" for r in regua_casada.reguas)
     versao_quesito = regua_casada.reguas[0].versao if regua_casada.reguas else "1"
-    retrato_colhido = (
+    def _retrato_do_alvo(alvo: AlvoVerificado) -> str:
+        if alvo.pacote_visual is not None:
+            return alvo.pacote_visual.retrato_com_recorte(alvo.recorte)
+        base_a = alvo.sha or alvo.versao or "vigente"
+        return compor_retrato_colhido(base_a, alvo.recorte) if alvo.recorte is not None else base_a
+
+    recorte_unico = alvos[0].recorte if len(alvos) == 1 else None
+    retrato_bruto = (
         itens[0].retrato_colhido
         if itens and itens[0].retrato_colhido
-        else (",".join(a.versao for a in alvos if a.versao) or "vigente")
+        else (",".join(_retrato_do_alvo(a) for a in alvos if a.versao or a.pacote_visual is not None) or "vigente")
+    )
+    retrato_colhido = (
+        compor_retrato_colhido(retrato_bruto, recorte_unico)
+        if recorte_unico is not None
+        else retrato_bruto
     )
     alvo_chave = alvos[0].chave if len(alvos) == 1 else ",".join(a.chave for a in alvos)
     quesito_chave = (
@@ -294,7 +307,7 @@ def agregar_vereditos(
             ambiente=ambiente.ambiente_chave,
         )
     else:
-        alvo_ref = ",".join(f"{a.chave}@{a.versao}" for a in alvos)
+        alvo_ref = ",".join(f"{a.chave}@{_retrato_do_alvo(a)}" for a in alvos)
         chave_agregada = montar_chave_veredito(
             alvo_ref,
             f"{motor}@{versao_serv}",

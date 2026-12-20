@@ -19,9 +19,11 @@ from cliente_io.recusa import Recusa
 from .tipos import (
     VERSAO_CONTRATO,
     AlvoColhido,
+    AlvoVerificado,
     AmbienteVerificacao,
     ContextoVerificacao,
     QuesitoResolvido,
+    RecorteVisual,
     ResultadoJulgamento,
     VereditoEmitido,
     VereditoItem,
@@ -97,6 +99,18 @@ def exigir_versao_servico(versao_servico: str, *, servico: str) -> str:
     return limpa
 
 
+def compor_retrato_colhido(
+    retrato_base: str,
+    recorte: RecorteVisual | None = None,
+) -> str:
+    """Compõe `retrato_colhido` com a assinatura normalizada do recorte visual."""
+    base = (retrato_base or "").strip() or "vigente"
+    if recorte is None:
+        return base
+    assinatura = recorte.assinatura()
+    return base if assinatura in base else f"{base};{assinatura}"
+
+
 def montar_chave_canonica(
     *,
     alvo: str,
@@ -106,10 +120,12 @@ def montar_chave_canonica(
     quesito: str,
     versao_quesito: str,
     ambiente: str,
+    recorte: RecorteVisual | None = None,
 ) -> str:
     """Monta a chave canônica única do veredito com linhagem do retrato colhido."""
     versao_ok = exigir_versao_servico(versao_servico, servico=servico)
-    alvo_ref = f"{alvo}@{retrato_colhido}" if retrato_colhido else alvo
+    retrato_ef = compor_retrato_colhido(retrato_colhido, recorte) if recorte is not None else retrato_colhido
+    alvo_ref = f"{alvo}@{retrato_ef}" if retrato_ef else alvo
     serv_ref = f"{servico}@{versao_ok}"
     quesito_ref = f"{quesito}@{versao_quesito}" if versao_quesito else quesito
     return f"{alvo_ref}|{serv_ref}|{quesito_ref}|{ambiente}"
@@ -405,9 +421,15 @@ def emitir_veredito(
     )
     servico = resultado_julg.servico or quesito.apoia_se_em or ""
     versao_servico = exigir_versao_servico(resultado_julg.versao_servico, servico=servico)
+    recorte = alvo.dados.recorte if isinstance(alvo.dados, AlvoVerificado) else None
+    retrato_ef = (
+        compor_retrato_colhido(alvo.retrato_colhido, recorte)
+        if recorte is not None
+        else alvo.retrato_colhido
+    )
     chave = montar_chave_canonica(
         alvo=alvo.chave_canonica,
-        retrato_colhido=alvo.retrato_colhido,
+        retrato_colhido=retrato_ef,
         servico=servico,
         versao_servico=versao_servico,
         quesito=quesito.chave,
@@ -424,7 +446,7 @@ def emitir_veredito(
         "verbo": contexto.verbo,
         "sujeito": contexto.sujeito,
         "alvo": alvo.chave_canonica,
-        "retrato_colhido": alvo.retrato_colhido,
+        "retrato_colhido": retrato_ef,
         "quesito": quesito.chave,
         "versao_quesito": quesito.versao,
         "servico": servico,
@@ -436,6 +458,8 @@ def emitir_veredito(
         "hora": hora,
         "causa": causa,
     }
+    if recorte is not None:
+        evento_payload["recorte"] = recorte.assinatura()
     pub_fn = publicador_fila if publicador_fila is not None else amb.publicador_fila
     evento_publicado, motivo_nao_pub = publicar_evento_veredito(
         evento_payload,
@@ -455,8 +479,10 @@ def emitir_veredito(
         versao_regua=quesito.versao,
         nao_julgados=tuple(nj.item for nj in resultado_julg.nao_julgados),
         marca_catraca=resultado_julg.marca_catraca,
+        contexto=resultado_julg.contexto,
         metodo=resultado_julg.metodo,
-        retrato_colhido=alvo.retrato_colhido,
+        servido=resultado_julg.servido,
+        retrato_colhido=retrato_ef,
     )
     return VereditoEmitido(
         versao_contrato=VERSAO_CONTRATO,
@@ -475,7 +501,7 @@ def emitir_veredito(
         servico=servico,
         versao_servico=versao_servico,
         alvo=alvo.chave_canonica,
-        retrato_colhido=alvo.retrato_colhido,
+        retrato_colhido=retrato_ef,
         hora=hora,
         causa=causa,
         medida=resultado_julg.medida,
