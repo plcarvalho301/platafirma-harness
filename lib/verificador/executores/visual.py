@@ -10,22 +10,17 @@ import os
 import re
 import shutil
 import tempfile
-import threading
 import time
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 from diagrama.molde import ErroMolde, eh_html_completo, montar_html_com_envelope
 from cliente_io.recusa import Recusa
 
-from ..emissao import compor_retrato_colhido, resolver_versao_servico_real
+from ..emissao import resolver_versao_servico_real
 from ..tipos import (
-    REGUA_CONFERIR_TELAS_BANCADA,
     REGUAS_VISUAL_TELAS,
     AlvoColhido,
     AlvoVerificado,
@@ -33,15 +28,14 @@ from ..tipos import (
     Apontamento,
     ErroVerificacaoParcial,
     NaoJulgado,
-    PacoteVisualColhido,
     QuesitoResolvido,
-    RecorteVisual,
     ReguaCasada,
     ReguaFicha,
     ResultadoJulgamento,
     VereditoItem,
 )
-from .visual_suporte import trava_vaga_visual
+from .visual_suporte import preparar_pasta_capturas, trava_vaga_visual
+from .visual_telas import executar_visual_telas as _executar_visual_telas_mod
 
 _REGRA_VISUAL = "ato:verificar §Contra que régua e como ocorre o casamento?"
 _SERVICO_VISUAL_PADRAO = "servico:harness:visual"
@@ -614,20 +608,7 @@ def _obter_html_alvo(alvo: AlvoVerificado) -> str:
 
 
 def _preparar_pasta_capturas() -> Path:
-    override = (os.environ.get("PF_SAIDA_CAPTURAS") or "").strip()
-    if override:
-        pasta = Path(override)
-        pasta.mkdir(parents=True, exist_ok=True)
-        return pasta
-    instancia = (os.environ.get("PLATAFIRMA_INSTANCIA") or "").strip()
-    if instancia:
-        base_inst = Path(instancia) / "var" / "capturas-visuais"
-        try:
-            base_inst.mkdir(parents=True, exist_ok=True)
-            return Path(tempfile.mkdtemp(prefix="visual-", dir=str(base_inst)))
-        except OSError:
-            pass
-    return Path(tempfile.mkdtemp(prefix="pf-visual-"))
+    return preparar_pasta_capturas()
 
 
 def _prefixo_captura(alvo: AlvoVerificado) -> str:
@@ -881,347 +862,18 @@ def _normalizar_apontamentos(
     return tuple(saida)
 
 
-_TIPOS_CONTEUDO_EXEMPLO: dict[str, str] = {
-    ".html": "text/html; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".mjs": "text/javascript; charset=utf-8",
-    ".json": "application/json; charset=utf-8",
-    ".svg": "image/svg+xml",
-    ".woff2": "font/woff2",
-    ".woff": "font/woff",
-    ".png": "image/png",
-    ".txt": "text/plain; charset=utf-8",
-}
-_RE_ADD_HEADER = re.compile(r'^\s*add_header\s+([A-Za-z0-9-]+)\s+"([^"]*)"\s*(?:always)?\s*;')
-_JS_CONFERIR_EXEMPLO = """
-async (exemplo) => {
-  const ehPf = typeof exemplo === 'string' && exemplo.startsWith('pf-');
-  if (ehPf) {
-    const prazo = new Promise((res) => setTimeout(() => res(false), 3000));
-    const definido = await Promise.race([customElements.whenDefined(exemplo).then(() => true), prazo]);
-    const els = Array.from(document.querySelectorAll(exemplo));
-    const montados = els.filter((el) => el.shadowRoot !== null || el.childNodes.length > 0).length;
-    return { definido, total: els.length, montados, texto: (document.body?.innerText || '').trim().length };
-  }
-  const tags = Array.from(document.querySelectorAll('*')).map((el) => el.tagName.toLowerCase()).filter((t) => t.startsWith('pf-'));
-  const unicos = Array.from(new Set(tags));
-  return { definido: unicos.length > 0, total: tags.length, montados: tags.length, tags: unicos, texto: (document.body?.innerText || '').trim().length };
-}
-"""
-
-
-def _parsear_cabecalhos_conf(caminho: Path | None) -> tuple[tuple[str, str], ...]:
-    if caminho is None or not caminho.is_file():
-        return ()
-    pares: list[tuple[str, str]] = []
-    try:
-        linhas = caminho.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return ()
-    for linha in linhas:
-        m = _RE_ADD_HEADER.match(linha)
-        if m:
-            pares.append((m.group(1), m.group(2)))
-    return tuple(pares)
-
-
-def _criar_handler_somente_leitura(
-    raiz_real: Path,
-    cabecalhos: Sequence[tuple[str, str]],
-) -> type[BaseHTTPRequestHandler]:
-    class _HandlerSomenteLeitura(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            del format, args
-
-        def _recusar_escrita(self) -> None:
-            self.send_response(405)
-            self.send_header("Allow", "GET, HEAD")
-            self.end_headers()
-
-        do_POST = _recusar_escrita
-        do_PUT = _recusar_escrita
-        do_PATCH = _recusar_escrita
-        do_DELETE = _recusar_escrita
-
-        def _servir(self, *, enviar_corpo: bool) -> None:
-            rel = unquote(urlsplit(self.path).path).lstrip("/") or "index.html"
-            alvo = (raiz_real / rel).resolve(strict=False)
-            try:
-                alvo.relative_to(raiz_real)
-            except ValueError:
-                self.send_response(403)
-                self.end_headers()
-                return
-            if not alvo.is_file():
-                self.send_response(404)
-                self.end_headers()
-                return
-            corpo = alvo.read_bytes()
-            tipo = _TIPOS_CONTEUDO_EXEMPLO.get(alvo.suffix.lower(), "application/octet-stream")
-            self.send_response(200)
-            self.send_header("Content-Type", tipo)
-            self.send_header("Content-Length", str(len(corpo)))
-            self.send_header("Cache-Control", "no-store")
-            for nome, valor in cabecalhos:
-                self.send_header(nome, valor)
-            self.end_headers()
-            if enviar_corpo:
-                self.wfile.write(corpo)
-
-        def do_GET(self) -> None:
-            self._servir(enviar_corpo=True)
-
-        def do_HEAD(self) -> None:
-            self._servir(enviar_corpo=False)
-
-    return _HandlerSomenteLeitura
-
-
-@contextmanager
-def _servidor_exemplo_local(
-    raiz: Path,
-    cabecalhos: Sequence[tuple[str, str]],
-    alvo_chave: str,
-) -> Iterator[str]:
-    raiz_real = raiz.resolve()
-    handler_cls = _criar_handler_somente_leitura(raiz_real, cabecalhos)
-    try:
-        servidor = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
-    except OSError as exc:
-        raise Recusa(
-            3,
-            "dependencia-sem-resposta",
-            onde="servidor-visual",
-            recebido=alvo_chave,
-            regra=_REGRA_VISUAL,
-            cura=f"falha ao iniciar servidor local efêmero em 127.0.0.1: {exc}",
-        ) from exc
-    porta = int(servidor.server_address[1])
-    thread = threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{porta}"
-    finally:
-        servidor.shutdown()
-        servidor.server_close()
-        thread.join(timeout=2.0)
-
-
-def _apontamento_vp1(prefixo: str, alvo_chave: str, lugar: str, exigencia: str) -> Apontamento:
-    return Apontamento(
-        item=f"{prefixo}1",
-        alvo=alvo_chave,
-        lugar=lugar,
-        exigencia=exigencia,
-        severidade="bloqueante",
-        cura="corrija o recurso ou erro de execução no pacote da Taipa e reconfira",
-    )
-
-
-def _avaliar_combinacao_exemplo(  # noqa: PLR0913 -- agrupa parâmetros da combinação de viewport
-    nav: Any,
-    origem: str,
-    exemplo: str,
-    largura: int,
-    tema: str,
-    *,
-    prefixo: str,
-    alvo_chave: str,
-    limite_mono: float,
-) -> tuple[list[Apontamento], dict[str, Any]]:
-    tag = f"{exemplo} [{largura}px/{tema}]"
-    apontamentos: list[Apontamento] = []
-    recursos_200: list[str] = []
-    contexto = nav.new_context(
-        viewport={"width": largura, "height": ALTURA_VIEWPORT},
-        color_scheme="dark" if tema == "escuro" else "light",
-        device_scale_factor=ESCALA_CELULAR if largura <= LARGURA_CELULAR else ESCALA_MESA,
-    )
-    try:
-        def _filtrar_origem(rota: Any) -> None:
-            url = str(rota.request.url or "")
-            if url.startswith((f"{origem}/", "data:")):
-                rota.continue_()
-            else:
-                apontamentos.append(_apontamento_vp1(prefixo, alvo_chave, tag, f"requisição bloqueada fora da origem local: {url}"))
-                rota.abort("blockedbyclient")
-
-        contexto.route("**/*", _filtrar_origem)
-        pag = contexto.new_page()
-        pag.on(
-            "response",
-            lambda resp: (
-                recursos_200.append(urlsplit(resp.url).path)
-                if resp.status == 200
-                else apontamentos.append(_apontamento_vp1(prefixo, alvo_chave, tag, f"HTTP {resp.status} em {urlsplit(resp.url).path}"))
-            ),
-        )
-        pag.on(
-            "console",
-            lambda msg: apontamentos.append(_apontamento_vp1(prefixo, alvo_chave, tag, f"erro de console: {msg.text}"))
-            if msg.type == "error"
-            else None,
-        )
-        pag.on("pageerror", lambda exc: apontamentos.append(_apontamento_vp1(prefixo, alvo_chave, tag, f"exceção de página: {exc}")))
-        pag.on(
-            "requestfailed",
-            lambda req: apontamentos.append(_apontamento_vp1(prefixo, alvo_chave, tag, f"falha de recurso em {urlsplit(req.url).path}"))
-            if str(req.url or "").startswith(f"{origem}/")
-            else None,
-        )
-        pag.goto(f"{origem}/{exemplo}.html", wait_until="networkidle", timeout=_restante_ms(limite_mono, alvo_chave))
-        info = pag.evaluate(_JS_CONFERIR_EXEMPLO, exemplo)
-    finally:
-        contexto.close()
-    obrigatorios = (f"/{exemplo}.html", "/pf-ui.css", "/pf-ui.js")
-    for req_path in obrigatorios:
-        if req_path not in recursos_200 and f"/taipa{req_path}" not in recursos_200:
-            apontamentos.append(_apontamento_vp1(prefixo, alvo_chave, tag, f"ativo obrigatório não carregou com HTTP 200: {req_path}"))
-    if not info.get("definido") or int(info.get("montados") or 0) <= 0:
-        apontamentos.append(_apontamento_vp1(prefixo, alvo_chave, tag, f"elemento '{exemplo}' não montou no DOM"))
-    return apontamentos, {"combinacao": tag, "recursos_200": sorted(set(recursos_200)), "montagem": info}
-
-
-def _renderizar_exemplos_no_chromium(
-    alvo: AlvoVerificado,
-    pacote: PacoteVisualColhido,
-    recorte: RecorteVisual,
-    *,
-    prefixo: str,
-    limite_mono: float,
-) -> tuple[tuple[Apontamento, ...], dict[str, Any]]:
-    if pacote.dir_exemplo is None or not pacote.dir_exemplo.is_dir():
-        raise Recusa(3, "dependencia-sem-resposta", onde="coleta-visual", recebido=alvo.chave, regra=_REGRA_VISUAL, cura="pacote visual sem diretório de exemplo montado")
-    chromium = resolver_chromium()
-    try:
-        from playwright.sync_api import (
-            Error as PlaywrightError,
-            TimeoutError as PlaywrightTimeoutError,
-            sync_playwright,
-        )
-    except ImportError as exc:
-        raise Recusa(3, "dependencia-sem-resposta", onde="navegador", recebido="playwright", regra=_REGRA_VISUAL, cura=f"playwright indisponível: {exc}") from exc
-    cabecalhos = _parsear_cabecalhos_conf(pacote.cabecalhos_conf)
-    apontamentos: list[Apontamento] = []
-    combinacoes: list[dict[str, Any]] = []
-    with _servidor_exemplo_local(pacote.dir_exemplo, cabecalhos, alvo.chave) as origem:
-        nav: Any = None
-        try:
-            with sync_playwright() as pw:
-                nav = pw.chromium.launch(executable_path=str(chromium), timeout=_restante_ms(limite_mono, alvo.chave))
-                for exemplo in recorte.exemplos:
-                    for largura in recorte.larguras:
-                        for tema in recorte.temas:
-                            aps, resumo = _avaliar_combinacao_exemplo(
-                                nav, origem, exemplo, largura, tema,
-                                prefixo=prefixo, alvo_chave=alvo.chave, limite_mono=limite_mono,
-                            )
-                            apontamentos.extend(aps)
-                            combinacoes.append(resumo)
-        except Recusa:
-            raise
-        except PlaywrightTimeoutError as exc:
-            raise Recusa(5, "tempo-esgotado", onde="navegador", recebido=alvo.chave, regra=_REGRA_VISUAL, cura=f"prazo excedido ao renderizar exemplo no Chromium: {exc}") from exc
-        except (PlaywrightError, OSError, RuntimeError) as exc:
-            raise Recusa(3, "dependencia-sem-resposta", onde="navegador", recebido=str(chromium), regra=_REGRA_VISUAL, cura=f"falha ao renderizar exemplo no Chromium: {exc}") from exc
-        finally:
-            if nav is not None:
-                try:
-                    nav.close()
-                except (PlaywrightError, OSError):
-                    pass
-    return tuple(apontamentos), {
-        "navegador_aberto": True,
-        "cabecalhos_aplicados": [nome for nome, _ in cabecalhos],
-        "combinacoes": combinacoes,
-    }
-
-
 def executar_visual_telas(
     regua_casada: ReguaCasada,
     alvos: Sequence[AlvoVerificado],
     ambiente: AmbienteVerificacao,
 ) -> tuple[VereditoItem, ...]:
-    """Consome `PacoteVisualColhido` nos dois planos e renderiza exemplos `pf-*` no Chromium."""
-    quesito_str = ", ".join(regua_casada.chaves)
-    motor = regua_casada.servico or _SERVICO_VISUAL_PADRAO
-    versao_regua = regua_casada.reguas[0].versao if regua_casada.reguas else "1"
-    versao_serv = resolver_versao_servico_real()
-    prefixo = "VB" if REGUA_CONFERIR_TELAS_BANCADA in regua_casada.chaves else "VP"
-    bloqueantes = tuple(f"{prefixo}{i}" for i in range(1, 6))
-    pendentes_pos_vp1 = tuple(f"{prefixo}{i}" for i in range(2, 6))
-    leitura = f"{prefixo}6"
-    limite_mono = time.monotonic() + max(_MIN_PRAZO_S, float(ambiente.prazo_s))
-    itens: list[VereditoItem] = []
-    for alvo in alvos:
-        pacote = alvo.pacote_visual
-        retrato_colhido = (
-            pacote.retrato_com_recorte(alvo.recorte)
-            if pacote is not None
-            else compor_retrato_colhido(alvo.sha or alvo.versao or "vigente", alvo.recorte)
-        )
-        recorte_txt = alvo.recorte.assinatura() if alvo.recorte is not None else "sem-recorte"
-        if alvo.chave == "tela:hub" and alvo.recorte is not None and alvo.recorte.exemplos:
-            if pacote is None:
-                raise Recusa(3, "dependencia-sem-resposta", onde="coleta-visual", recebido=alvo.chave, regra=_REGRA_VISUAL, cura="pacote visual não foi colhido antes do julgamento")
-            apontamentos, resumo_render = _renderizar_exemplos_no_chromium(alvo, pacote, alvo.recorte, prefixo=prefixo, limite_mono=limite_mono)
-            tem_bloq = any(ap.severidade == "bloqueante" for ap in apontamentos)
-            itens.append(
-                VereditoItem(
-                    alvo=alvo.chave,
-                    resultado="nao" if tem_bloq else "nao-sei",
-                    constatacao="divergente" if tem_bloq else "inconclusivo",
-                    apontamentos=apontamentos,
-                    modo="enquadrou",
-                    quesito=quesito_str,
-                    motor=motor,
-                    versao_servico=versao_serv,
-                    versao_regua=versao_regua,
-                    nao_julgados=(*pendentes_pos_vp1, leitura),
-                    contexto=f"exemplo renderizado no Chromium ({recorte_txt}); {prefixo}1 julgado, {prefixo}2..{prefixo}5 pendentes de #5202",
-                    metodo="deterministico",
-                    retrato_colhido=retrato_colhido,
-                    servido={
-                        "recorte": alvo.recorte.como_dict(),
-                        "card": alvo.card or None,
-                        "pacote": pacote.como_dict(),
-                        "digests": dict(pacote.digests),
-                        "criterios_julgados": [f"{prefixo}1"],
-                        "abstencoes_bloqueantes": list(pendentes_pos_vp1),
-                        "leitura_pendente": [leitura],
-                        **resumo_render,
-                    },
-                )
-            )
-            continue
-        itens.append(
-            VereditoItem(
-                alvo=alvo.chave,
-                resultado="nao-sei",
-                constatacao="inconclusivo",
-                apontamentos=(),
-                modo="enquadrou",
-                quesito=quesito_str,
-                motor=motor,
-                versao_servico=versao_serv,
-                versao_regua=versao_regua,
-                nao_julgados=(*bloqueantes, leitura),
-                contexto=f"pacote colhido ({recorte_txt}); renderização de tela composta e medições pendentes de #5201 e #5202",
-                metodo="deterministico",
-                retrato_colhido=retrato_colhido,
-                servido={
-                    "recorte": alvo.recorte.como_dict() if alvo.recorte is not None else None,
-                    "card": alvo.card or None,
-                    "pacote": pacote.como_dict() if pacote is not None else None,
-                    "digests": dict(pacote.digests) if pacote is not None else {},
-                    "abstencoes_bloqueantes": list(bloqueantes),
-                    "leitura_pendente": [leitura],
-                    "navegador_aberto": False,
-                },
-            )
-        )
-    return tuple(itens)
+    """Encaminha a conferência visual de telas e exemplos para `visual_telas.py`."""
+    return _executar_visual_telas_mod(
+        regua_casada,
+        alvos,
+        ambiente,
+        resolver_chromium_fn=resolver_chromium,
+    )
 
 
 def executar_visual(
