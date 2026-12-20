@@ -41,6 +41,7 @@ from cliente_io.leitor import (
 from cliente_io.recusa import Recusa
 from cliente_io.retrato import Retrato
 
+from .coleta_visual import colher_pacote_visual
 from .sondas_host import AlvoSonda, SeletorSonda, SondasHost
 from .tipos import (
     CHAVE_FIGURA_INLINE,
@@ -51,6 +52,7 @@ from .tipos import (
     DENSIDADE_PADRAO_CASA,
     LINGUA_PADRAO_CASA,
     REGUA_CONFERIR_DIAGRAMAS,
+    REGUA_CONFERIR_TELAS_PRODUCAO,
     REGUA_PROSA_REGISTRO,
     REGUAS_VISUAL_TELAS,
     SLUGS_GABARITO_PROSA_NOMINAIS,
@@ -59,7 +61,9 @@ from .tipos import (
     AmbienteVerificacao,
     ErroVerificacaoParcial,
     LeitorFichario,
+    PacoteVisualColhido,
     PedidoVerificacao,
+    PlanoVerificacao,
     QuesitoResolvido,
     ReguaFicha,
     VereditoItem,
@@ -1359,18 +1363,22 @@ def _enriquecer_alvo_prosa(
 def _enriquecer_alvo_tela(
     alvo: AlvoVerificado,
     pedido: PedidoVerificacao,
+    *,
+    pacote_visual: PacoteVisualColhido | None = None,
 ) -> AlvoVerificado:
+    versao_ef = pacote_visual.retrato_base if pacote_visual is not None else alvo.versao
+    sha_ef = pacote_visual.retrato_base if pacote_visual is not None else alvo.sha
     return AlvoVerificado(
         chave=alvo.chave,
         classe=alvo.classe,
         slug=alvo.slug,
-        versao=alvo.versao,
+        versao=versao_ef,
         raiz=alvo.raiz,
         caminho=alvo.caminho,
         texto=alvo.texto,
         familia=alvo.familia,
         card=alvo.card or pedido.card or "",
-        sha=alvo.sha,
+        sha=sha_ef,
         sha_main=alvo.sha_main,
         sha_anterior=alvo.sha_anterior,
         fluxo=alvo.fluxo,
@@ -1379,6 +1387,7 @@ def _enriquecer_alvo_tela(
         densidade=alvo.densidade,
         lingua=alvo.lingua,
         recorte=pedido.recorte or alvo.recorte,
+        pacote_visual=pacote_visual or alvo.pacote_visual,
     )
 
 
@@ -1390,6 +1399,8 @@ def carregar_alvos(  # noqa: PLR0913 -- argumentos opcionais preservam compatibi
     leitor_arvore: Callable[[str, str | None], AlvoVerificado | None] | None = None,
     rastreador: Any | None = None,
     reguas_chaves: Sequence[str] = (),
+    pilha: ExitStack | None = None,
+    sondas_host: SondasHost | None = None,
 ) -> tuple[AlvoVerificado, ...]:
     """Carrega todos os alvos da chamada sob o mesmo fichário/retrato e prazo monotônico."""
     deadline = time.monotonic() + max(0.5, float(pedido.prazo_s))
@@ -1446,6 +1457,20 @@ def carregar_alvos(  # noqa: PLR0913 -- argumentos opcionais preservam compatibi
             or pedido.recorte is not None
         ):
             alvo = _enriquecer_alvo_tela(alvo, pedido)
+            todas_reguas = (*pedido.reguas, *reguas_chaves)
+            if pilha is not None and any(r in REGUAS_VISUAL_TELAS for r in todas_reguas):
+                plano_visual: PlanoVerificacao = (
+                    "producao" if REGUA_CONFERIR_TELAS_PRODUCAO in todas_reguas else "construcao"
+                )
+                pacote = colher_pacote_visual(
+                    pedido,
+                    alvo,
+                    sondas=sondas_host,
+                    pilha=pilha,
+                    prazo_s=max(1.0, restante_ms / 1000.0),
+                    plano=plano_visual,
+                )
+                alvo = _enriquecer_alvo_tela(alvo, pedido, pacote_visual=pacote)
         elif eh_prosa or REGUA_PROSA_REGISTRO in reguas_chaves:
             alvo = _enriquecer_alvo_prosa(alvo, pedido, fichario, reguas_chaves)
         alvos.append(alvo)

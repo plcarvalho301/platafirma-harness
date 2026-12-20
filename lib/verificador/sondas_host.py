@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
 import socket
 import struct
 import subprocess
+import tarfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,6 +41,8 @@ _BYTES_CABECALHO_QUADRO = 4
 _MIN_COLUNAS_LIST_UNITS = 4
 _MIN_PARTES_SERVICO = 2
 _TAM_MAX_QUADRO_SAUDE = 512 * 1024
+_LIMITE_BYTES_ARQUIVO_DOCKER = 64 * 1024 * 1024
+_BLOCO_LEITURA_DOCKER = 64 * 1024
 _VERSAO_FORMATO_PROJECAO = 1
 
 _DAEMONS_SOQUETE_PADRAO: Mapping[str, str] = {
@@ -71,6 +75,7 @@ _PROPS_SYSTEMD = (
 
 ExecutorCmd = Callable[[Sequence[str], Mapping[str, str], float], tuple[int, str, str]]
 SondaDocker = Callable[[str, float], Any]
+SondaDockerArquivo = Callable[[str, float], bytes | None]
 SondaDaemon = Callable[[str, float], Mapping[str, Any] | None]
 
 
@@ -113,6 +118,7 @@ class ConfigSondasHost:
     release_raiz: Path | str | None = None
     executor_cmd: ExecutorCmd | None = None
     sonda_docker: SondaDocker | None = None
+    sonda_docker_arquivo: SondaDockerArquivo | None = None
     sonda_daemon: SondaDaemon | None = None
     daemons_soquete: Mapping[str, str] | None = None
     env: Mapping[str, str] | None = None
@@ -278,6 +284,226 @@ def http_get_docker_unix(socket_path: Path, caminho: str, timeout_s: float) -> A
             caminho,
             f"resposta JSON inválida do soquete Docker: {exc}",
         ) from exc
+
+
+def _validar_caminho_conteiner(caminho: str) -> str:
+    limpo = caminho.strip()
+    if (
+        not limpo
+        or not limpo.startswith("/")
+        or "\x00" in limpo
+        or "\n" in limpo
+        or "\r" in limpo
+        or "\\" in limpo
+        or ".." in Path(limpo).parts
+    ):
+        raise _recusa_sonda(2, "chave-invalida", caminho, "caminho de arquivo em contêiner inválido")
+    return limpo
+
+
+def _ler_corpo_tar_limitado(
+    resp: http.client.HTTPResponse,
+    *,
+    caminho: str,
+    teto: int,
+    limite_mono: float,
+) -> bytes:
+    buf = bytearray()
+    while True:
+        if time.monotonic() > limite_mono:
+            raise TimeoutError("prazo excedido durante leitura do fluxo TAR")
+        bloco = resp.read(_BLOCO_LEITURA_DOCKER)
+        if not bloco:
+            return bytes(buf)
+        if len(buf) + len(bloco) > teto:
+            raise _recusa_sonda(
+                3,
+                "dependencia-sem-resposta",
+                caminho,
+                f"arquivo extraído do contêiner excedeu o teto de {teto} bytes",
+            )
+        buf.extend(bloco)
+
+
+def http_get_docker_unix_bytes(
+    socket_path: Path,
+    caminho: str,
+    timeout_s: float,
+    *,
+    limite_bytes: int = _LIMITE_BYTES_ARQUIVO_DOCKER,
+) -> bytes:
+    """Executa HTTP GET somente-leitura para fluxo binário (TAR) no soquete UNIX do Docker."""
+    if not caminho.startswith("/"):
+        raise _recusa_sonda(2, "chave-invalida", caminho, "caminho de consulta Docker inválido")
+    teto = max(1, int(limite_bytes))
+    prazo = max(0.1, float(timeout_s))
+    limite_mono = time.monotonic() + prazo
+    conn = _ConexaoHTTPUnix(socket_path, timeout=prazo)
+    try:
+        conn.request("GET", caminho, headers={"Host": "localhost", "Accept": "application/x-tar"})
+        resp = conn.getresponse()
+        if resp.status == _HTTP_NOT_FOUND:
+            raise _recusa_sonda(
+                3,
+                "dependencia-sem-resposta",
+                caminho,
+                f"caminho inexistente no contêiner ({caminho} -> HTTP 404)",
+            )
+        if resp.status != _HTTP_OK:
+            raise _recusa_sonda(
+                3,
+                "morada-sem-resposta",
+                f"{caminho} -> HTTP {resp.status}",
+                f"soquete Docker respondeu HTTP {resp.status} em {caminho}",
+            )
+        return _ler_corpo_tar_limitado(resp, caminho=caminho, teto=teto, limite_mono=limite_mono)
+    except Recusa:
+        raise
+    except TimeoutError as exc:
+        raise _recusa_sonda(
+            5,
+            "tempo-esgotado",
+            str(socket_path),
+            f"tempo esgotado ao ler arquivo do contêiner no soquete Docker ({exc})",
+        ) from exc
+    except OSError as exc:
+        raise _recusa_sonda(
+            3,
+            "morada-sem-resposta",
+            str(socket_path),
+            f"soquete Docker indisponível em {socket_path}: {exc}",
+        ) from exc
+    finally:
+        conn.close()
+
+
+def _caminho_dentro_de(alvo: Path, raiz: Path) -> bool:
+    try:
+        alvo.relative_to(raiz)
+        return True
+    except ValueError:
+        return False
+
+
+def _validar_membro_tar(membro: tarfile.TarInfo, destino_real: Path, recebido: str) -> Path:
+    nome = membro.name
+    if not nome or "\x00" in nome or nome.startswith("/") or "\\" in nome:
+        raise _recusa_sonda(3, "dependencia-sem-resposta", recebido, f"entrada TAR insegura: {nome!r}")
+    if ".." in Path(nome).parts:
+        raise _recusa_sonda(3, "dependencia-sem-resposta", recebido, f"travessia de diretório no TAR: {nome!r}")
+    alvo = (destino_real / nome).resolve(strict=False)
+    if not _caminho_dentro_de(alvo, destino_real):
+        raise _recusa_sonda(3, "dependencia-sem-resposta", recebido, f"entrada TAR fora do destino: {nome!r}")
+    if not (membro.isfile() or membro.isdir() or membro.issym() or membro.islnk()):
+        raise _recusa_sonda(3, "dependencia-sem-resposta", recebido, f"arquivo especial recusado no TAR: {nome!r}")
+    if membro.size < 0:
+        raise _recusa_sonda(3, "dependencia-sem-resposta", recebido, f"tamanho inválido no TAR: {nome!r}")
+    if membro.issym() or membro.islnk():
+        link = membro.linkname or ""
+        if not link or "\x00" in link or link.startswith("/") or "\\" in link:
+            raise _recusa_sonda(3, "dependencia-sem-resposta", recebido, f"enlace inseguro no TAR: {nome!r}")
+        base_link = alvo.parent if membro.issym() else destino_real
+        alvo_link = (base_link / link).resolve(strict=False)
+        if not _caminho_dentro_de(alvo_link, destino_real):
+            raise _recusa_sonda(3, "dependencia-sem-resposta", recebido, f"enlace fora do destino no TAR: {nome!r}")
+    return alvo
+
+
+def _gravar_membro_tar(
+    tf: tarfile.TarFile,
+    membro: tarfile.TarInfo,
+    alvo: Path,
+    *,
+    destino_real: Path,
+    teto: int,
+    lidos_ate_agora: int,
+    rotulo: str,
+) -> int:
+    if membro.isdir():
+        alvo.mkdir(parents=True, exist_ok=True)
+        return lidos_ate_agora
+    if membro.isfile():
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        origem = tf.extractfile(membro)
+        if origem is None:
+            return lidos_ate_agora
+        total = lidos_ate_agora
+        with origem, alvo.open("wb") as saida:
+            while True:
+                bloco = origem.read(_BLOCO_LEITURA_DOCKER)
+                if not bloco:
+                    return total
+                total += len(bloco)
+                if total > teto:
+                    raise _recusa_sonda(
+                        3,
+                        "dependencia-sem-resposta",
+                        rotulo,
+                        f"extração TAR excedeu o teto real de {teto} bytes",
+                    )
+                saida.write(bloco)
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    if alvo.exists() or alvo.is_symlink():
+        alvo.unlink()
+    if membro.issym():
+        os.symlink(membro.linkname, alvo)
+        return lidos_ate_agora
+    origem_link = (destino_real / membro.linkname).resolve(strict=False)
+    if not origem_link.exists() or not _caminho_dentro_de(origem_link, destino_real):
+        raise _recusa_sonda(3, "dependencia-sem-resposta", rotulo, f"enlace físico inválido no TAR: {membro.name!r}")
+    os.link(origem_link, alvo)
+    return lidos_ate_agora
+
+
+def extrair_tar_seguro(
+    dados_tar: bytes,
+    destino: Path,
+    *,
+    limite_bytes: int = _LIMITE_BYTES_ARQUIVO_DOCKER,
+    recebido: str = "",
+) -> Path:
+    """Valida todos os membros de um TAR em memória e extrai com segurança em `destino`."""
+    teto = max(1, int(limite_bytes))
+    destino_real = Path(destino).resolve(strict=False)
+    destino_real.mkdir(parents=True, exist_ok=True)
+    rotulo = recebido or str(destino_real)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(dados_tar), mode="r:*") as tf:
+            total_declarado = 0
+            alvos: list[tuple[tarfile.TarInfo, Path]] = []
+            for membro in tf.getmembers():
+                alvo = _validar_membro_tar(membro, destino_real, rotulo)
+                if membro.isfile():
+                    total_declarado += membro.size
+                    if total_declarado > teto:
+                        raise _recusa_sonda(
+                            3,
+                            "dependencia-sem-resposta",
+                            rotulo,
+                            f"conteúdo TAR excedeu o teto de {teto} bytes",
+                        )
+                alvos.append((membro, alvo))
+            lidos = 0
+            for membro, alvo in alvos:
+                lidos = _gravar_membro_tar(
+                    tf,
+                    membro,
+                    alvo,
+                    destino_real=destino_real,
+                    teto=teto,
+                    lidos_ate_agora=lidos,
+                    rotulo=rotulo,
+                )
+    except Recusa:
+        raise
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise _recusa_sonda(
+            3,
+            "dependencia-sem-resposta",
+            rotulo,
+            f"falha ao validar ou extrair fluxo TAR do contêiner: {exc}",
+        ) from exc
+    return destino_real
 
 
 def _executar_cmd_padrao(
@@ -463,6 +689,7 @@ class SondasHost:
             self._release_raiz = Path(raiz_env)
         self._executor_cmd = cfg.executor_cmd or _executar_cmd_padrao
         self._sonda_docker = cfg.sonda_docker
+        self._sonda_docker_arquivo = cfg.sonda_docker_arquivo
         self._sonda_daemon = cfg.sonda_daemon or sondar_daemon_unix
         self._daemons_soquete = dict(_DAEMONS_SOQUETE_PADRAO)
         if cfg.daemons_soquete:
@@ -587,6 +814,49 @@ class SondasHost:
         except Recusa:
             imagens_por_id = {}
         return self._normalizar_conteiner(bruto, imagens_por_id)
+
+    def extrair_arquivo_conteiner(
+        self,
+        id_ou_nome: str,
+        caminho_conteiner: str,
+        destino: Path,
+        prazo_ms: int,
+        *,
+        limite_bytes: int = _LIMITE_BYTES_ARQUIVO_DOCKER,
+    ) -> Path:
+        """Extrai arquivo ou diretório de um contêiner via GET /containers/<id>/archive."""
+        alvo = _validar_segmento_seguro(id_ou_nome, id_ou_nome)
+        caminho_ok = _validar_caminho_conteiner(caminho_conteiner)
+        rota = f"/containers/{quote(alvo, safe='')}/archive?path={quote(caminho_ok, safe='/')}"
+        timeout_s = max(0.5, prazo_ms / 1000.0)
+        if self._sonda_docker_arquivo is not None:
+            dados_tar = self._sonda_docker_arquivo(rota, timeout_s)
+            if dados_tar is None:
+                raise _recusa_sonda(
+                    3,
+                    "dependencia-sem-resposta",
+                    f"{alvo}:{caminho_ok}",
+                    f"caminho inexistente no contêiner ({alvo}:{caminho_ok})",
+                )
+        else:
+            dados_tar = http_get_docker_unix_bytes(
+                self._docker_socket,
+                rota,
+                timeout_s,
+                limite_bytes=limite_bytes,
+            )
+        destino_real = extrair_tar_seguro(
+            dados_tar,
+            Path(destino),
+            limite_bytes=limite_bytes,
+            recebido=f"{alvo}:{caminho_ok}",
+        )
+        nome_base = Path(caminho_ok.rstrip("/")).name
+        if nome_base:
+            candidato = destino_real / nome_base
+            if candidato.exists():
+                return candidato
+        return destino_real
 
     def inspecionar_gate_oauth2(self, id_ou_nome: str, prazo_ms: int) -> dict[str, Any] | None:
         """Retorna Cmd e variáveis sanitizadas de filtro de e-mail de um contêiner gate."""

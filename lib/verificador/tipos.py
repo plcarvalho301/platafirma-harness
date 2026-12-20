@@ -55,6 +55,16 @@ SUBVISTAS_POR_TELA: Mapping[str, tuple[str, ...]] = MappingProxyType(
 TELAS_SUBVISTA_OBRIGATORIA = frozenset({"tela:rastreador"})
 TELAS_COM_EXEMPLO = frozenset({"tela:hub"})
 EXEMPLOS_FIXOS_HUB = frozenset({"layout", "index"})
+TELAS_VISUAIS_COBERTAS = frozenset(
+    {
+        "tela:hub",
+        "tela:lousa",
+        "tela:fichario",
+        "tela:figuras",
+        "tela:rastreador",
+        "tela:casa",
+    }
+)
 CLASSE_PROSA_INLINE = "prosa"
 CHAVE_PROSA_INLINE = "prosa:inline"
 CLASSE_FIGURA_INLINE = "figura"
@@ -391,6 +401,47 @@ class AlvoColhido:
 
 
 @dataclass(frozen=True, slots=True)
+class PacoteVisualColhido:
+    """Pacote imutável colhido no passo 4 para conferência visual nos dois planos (card #5200)."""
+
+    plano: PlanoVerificacao
+    alvo: str
+    retrato_base: str
+    dir_taipa: Path
+    cabecalhos_conf: Path | None = None
+    dir_tela: Path | None = None
+    dir_servidor_telas: Path | None = None
+    dir_exemplo: Path | None = None
+    exemplos_html: Mapping[str, Path] = field(default_factory=dict)
+    digests: Mapping[str, str] = field(default_factory=dict)
+    origem: str = ""
+    card: str = ""
+    raiz_bancada: Path | None = None
+    sondas_estado_cheio: Mapping[str, Any] = field(default_factory=dict)
+
+    def retrato_com_recorte(self, recorte: RecorteVisual | None) -> str:
+        """Combina `retrato_base` com a assinatura do recorte visual para chave canônica."""
+        base = self.retrato_base.strip() or "vigente"
+        if recorte is None:
+            return base
+        assinatura = recorte.assinatura()
+        return base if assinatura in base else f"{base};{assinatura}"
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "plano": self.plano,
+            "alvo": self.alvo,
+            "retrato_base": self.retrato_base,
+            "origem": self.origem,
+            "card": self.card or None,
+            "digests": dict(self.digests),
+            "cabecalhos_conf": str(self.cabecalhos_conf) if self.cabecalhos_conf else None,
+            "exemplos": sorted(self.exemplos_html.keys()),
+            "sondas_estado_cheio": dict(self.sondas_estado_cheio),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class AlvoVerificado:
     """Alvo resolvido no plano `construcao` pronto para o serviço que julga (legado em transição)."""
 
@@ -412,6 +463,7 @@ class AlvoVerificado:
     densidade: str = ""
     lingua: str = ""
     recorte: RecorteVisual | None = None
+    pacote_visual: PacoteVisualColhido | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,6 +597,8 @@ class ResultadoJulgamento:
     marca_catraca: MarcaCatraca | None = None
     modo: ModoVeredito = "enquadrou"
     metodo: MetodoVeredito = "deterministico"
+    contexto: str = ""
+    servido: Mapping[str, Any] | None = None
 
 
 @runtime_checkable
