@@ -7,7 +7,7 @@
 # use para: abrir sessão nova (abrir ou chegar), ler contexto da sessão aberta ou um item da lousa (ler), anotar ponteiros e notas do dono na lousa (anotar), encerrar item da lousa (riscar) e encerrar o expediente na despedida do dono (descansar)
 # atos: abrir (escrita, sessao), ler (leitura, sessao), anotar (escrita, lousa), riscar (escrita, lousa), descansar (escrita, sessao)
 # folhas: abrir -> expediente/sessao · ler -> expediente/sessao · anotar -> expediente/lousa · riscar -> expediente/lousa · descansar -> expediente/encerramento
-# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga apenas essas chaves e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso; em anotar e riscar grava ou apaga só lousa:trabalho:* da cadeira da sessão, sem tocar o estado da sessão
+# escreve: sessao:{<id>}:vinculo, sessao:{<id>}:roteiro, sessao:{<id>}:chapeu e sessao:{<id>}:estado (prazo 48 h); em descansar apaga essas chaves, o registro de chamadas sessao:{<id>}:giros e rascunhos da fita preservando lousa:trabalho:* e dispara coleta assíncrona via lib/descanso; em anotar e riscar grava ou apaga só lousa:trabalho:* da cadeira da sessão, sem tocar o estado da sessão
 # consome: lousa, copia_chapeu, nomes_casa, porta_cli (abertura), descanso, bin/_expediente/lousa.py (anotar, riscar e ler item)
 # ambiente: PF_SESSAO, PF_ORDEM_ID, PF_CADEIRA, PF_SUPERFICIE[=cli], PF_CASA_DIR, PF_CASA_RAIZ, PF_NOMES_FIXTURE, PF_ABERTURA_DIR, PF_VALKEY_FIXTURE, PF_DESCANSO_PIDFILE, PF_BIN, PF_PORTA_DIR
 # depende: lib/ajuda, lib/cliente_io, lib/descanso, lib/tokenizador
@@ -15,7 +15,7 @@
 
 Expõe cinco atos na borda de linha de comando:
   - abrir (alias chegar): abre sessão nova sem exigir sessao_id prévio, grava roteiro, sessao e sessao:{<id>}:chapeu (48 h)
-  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa; com a chave de um item, devolve o item com ponteiros e notas
+  - ler: remonta roteiro e pauta de sessão já aberta sem alterar a lousa; com a chave de um item, devolve o item com ponteiros e notas; com --giro, devolve em JSON o registro de controle daquela chamada
   - anotar: grava ponteiros e notas do dono na lousa da cadeira da sessão, sem tocar o ciclo da sessão
   - riscar: encerra um item da lousa da cadeira da sessão, preservando os demais itens e a sessão
   - descansar: valida observacoes JSON em stdin, apaga estado da sessão (inclusive sessao:{<id>}:chapeu) e rascunhos da fita preservando trabalho
@@ -60,6 +60,7 @@ from cliente_io.nomes_casa import (  # noqa: E402
 from cliente_io.pauta import projetar_pauta_sessao  # noqa: E402
 from cliente_io.porta_cli import chamar_abertura_json  # noqa: E402
 from cliente_io.recusa import Recusa, escrever_lista  # noqa: E402
+from cliente_io.sessao_valkey import chave_giros_sessao  # noqa: E402
 from descanso import coletas  # noqa: E402
 from descanso.memoria import Fora as MemoriaFora
 from descanso.memoria import TipoIncompativel, memoria_do_ambiente
@@ -608,6 +609,31 @@ def ato_ler(*, sessao_arg: str | None, como_json: bool, inteiro: bool = False) -
     return _emitir_saida(payload, linhas, como_json=como_json)
 
 
+def ato_ler_giro(*, sessao_arg: str | None, giro: int) -> int:
+    """Devolve em JSON o registro de controle de uma chamada, sem remontar roteiro nem pauta."""
+    sessao_id = _sessao_do_pedido(sessao_arg)
+    if not sessao_id:
+        return _recusar_sem_sessao("ler", sessao_arg or "")
+    ler_campo = getattr(lousa_do_ambiente(), "_ler_campo_em_chave", None)
+    try:
+        # A fixtura local não guarda registro de chamada.
+        bruto = ler_campo(chave_giros_sessao(sessao_id), str(giro)) if ler_campo else None
+    except (TipoIncompativel, LousaFora) as exc:
+        return _recusar_erro_memoria("ler", exc)
+    if not bruto:
+        return _emitir_recusa_saida(
+            saida=_SAIDA_CHAVE_INEXISTENTE,
+            codigo="giro-sem-registro",
+            onde="expediente ler --giro",
+            recebido=str(giro),
+            regra="O registro de uma chamada dura até 48 horas e acaba no descanso da sessão.",
+            cura="Confira o número do giro e se a sessão ainda está aberta.",
+            proximo="expediente ler --help",
+        )
+    print(bruto)
+    return 0
+
+
 def _despachar_coleta_assincrona(
     *,
     sessao_id: str,
@@ -863,6 +889,7 @@ def _montar_parser(ato: str) -> _ParserExpediente:
         p.add_argument("--turno", default=None)
         p.add_argument("--chave", default=None)
         p.add_argument("--inteiro", action="store_true")
+        p.add_argument("--giro", type=int, default=None)
     return p
 
 
@@ -912,6 +939,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             como_json=bool(ns.json),
         )
     if primeiro == "ler":
+        if ns.giro is not None:
+            return ato_ler_giro(sessao_arg=ns.sessao_id, giro=ns.giro)
         if ns.alvo == "lousa" or ns.cadeira:
             return ato_ler_lousa(sessao_arg=ns.sessao_id, ns=ns)
         if any((ns.alvo, ns.item_alvo, ns.card, ns.turno, ns.chave)):

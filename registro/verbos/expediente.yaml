@@ -124,6 +124,7 @@ operacoes:
       - "expediente ler lousa --cadeira <slug> [--json]"
       - "expediente ler <chave> [--cadeira <slug>] [--sessao-id <uuid>] [--json]"
       - "expediente ler (--card <n>|--turno <id>|--chave <k>) [--sessao-id <uuid>] [--json]"
+      - "expediente ler --giro <n> [--sessao-id <uuid>]"
     flags:
       - flag: "--cadeira <slug>"
         resumo: cadeira dona da lousa a ler sem exigir sessão aberta (usado por telas e consultas diretas)
@@ -137,6 +138,8 @@ operacoes:
         resumo: identificador UUID da sessão ativa (ou herdado de PF_SESSAO)
       - flag: "--inteiro"
         resumo: inclui o texto integral do roteiro mesmo quando a revisão não mudou
+      - flag: "--giro <n>"
+        resumo: devolve em JSON o registro de controle da chamada de número n (tempo, tamanhos, poda e paginação), para programa
       - flag: "--json"
         resumo: emite roteiro e pauta, ou o item, estruturados em JSON
     exemplo: "expediente ler card:5024 --sessao-id <uuid> --json"
@@ -255,6 +258,13 @@ codigos:
     diagnostico: "O item pedido não está na lousa da cadeira."
     cura: "Confira a chave com `expediente ler lousa`; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
     proximo: "expediente ler lousa"
+  - codigo: giro-sem-registro
+    classe_saida: engano
+    atos: [ler]
+    regra: "padrao-de-interface:recepcao"
+    diagnostico: "A sessão não guarda registro da chamada pedida."
+    cura: "Confira o número do giro e se a sessão ainda está aberta; o registro dura até 48 horas e acaba no descanso."
+    proximo: "expediente ler --help"
   - codigo: cadeira-ausente
     classe_saida: erro
     atos: [ler]

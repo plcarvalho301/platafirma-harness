@@ -5,7 +5,8 @@ sobre o estado da sessão viva (regras 4596.r41 e 4596.r45):
   - `sessao:{<id>}:vinculo` (HASH, EX 48 h): cadeira, superfície, ordem e metadados de vínculo;
   - `sessao:{<id>}:roteiro` (HASH, EX 48 h): peças, chapéu, revisão monotônica, deltas, postura e cenário;
   - `sessao:{<id>}:chapeu`  (STRING JSON, EX 48 h): cópia do chapéu vestido para a busca;
-  - `sessao:{<id>}:estado`  (HASH, EX 48 h): foco, pilha de processos, empate, sinais, cursores e contadores.
+  - `sessao:{<id>}:estado`  (HASH, EX 48 h): foco, pilha de processos, empate, sinais, cursores e contadores;
+  - `sessao:{<id>}:giros`   (HASH, EX 48 h): registro de controle de cada chamada servida, um campo por giro.
 
 Nenhuma chave de sessão nasce sob `lousa:`. Leituras preservam queda aditiva para `sessao:<id>`
 enquanto sessões anteriores à virada expiram naturalmente em 48 horas.
@@ -67,6 +68,16 @@ _LUA_MARCAR_SANGRIA = (
     "if ttl and ttl > 0 then\n"
     "  redis.call('EXPIRE', KEYS[1], ttl)\n"
     "end\n"
+    "return 1\n"
+)
+
+# KEYS[1] é o vínculo: sem ele a sessão acabou, e o registro não a recria.
+_LUA_GRAVAR_GIRO = (
+    "if redis.call('EXISTS', KEYS[1]) == 0 then\n"
+    "  return 0\n"
+    "end\n"
+    "redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])\n"
+    "redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3]))\n"
     "return 1\n"
 )
 
@@ -161,18 +172,24 @@ def chave_roteiro_sessao(sessao_id: str) -> str:
     return f"sessao:{{{sessao_id}}}:roteiro"
 
 
+def chave_giros_sessao(sessao_id: str) -> str:
+    """Chave canônica da parte `giros` (`sessao:{<id>}:giros`)."""
+    return f"sessao:{{{sessao_id}}}:giros"
+
+
 def chave_lousa(sessao_id: str, entidade: str) -> str:
     """Chave legada sob `lousa:{<id>}:*`, usada apenas para limpeza e leitura de transição."""
     return f"lousa:{{{sessao_id}}}:{entidade}"
 
 
 def chaves_sessao_canonicas(sessao_id: str) -> tuple[str, ...]:
-    """As quatro chaves canônicas da sessão viva sob o prazo único de 48 horas."""
+    """As cinco chaves canônicas da sessão viva sob o prazo único de 48 horas."""
     return (
         chave_vinculo_sessao(sessao_id),
         chave_roteiro_sessao(sessao_id),
         chave_chapeu_sessao(sessao_id),
         chave_estado_sessao(sessao_id),
+        chave_giros_sessao(sessao_id),
     )
 
 
@@ -236,6 +253,26 @@ def _calcular_estagio_orcamento(total: int, limiar_aviso: int, limiar_catraca: i
     if total >= limiar_aviso:
         return "aviso"
     return "normal"
+
+
+def _preparar_registro_giro(
+    sessao_id: str, giro: int, registro: Mapping[str, Any]
+) -> tuple[str, str, str]:
+    sid = str(sessao_id or "").strip()
+    if not sid:
+        raise ValueError("sessao_id não pode ser vazio")
+    if isinstance(giro, bool) or not isinstance(giro, int) or giro <= 0:
+        raise ValueError(f"giro deve ser inteiro positivo, recebido {giro!r}")
+    return sid, str(giro), json.dumps(dict(registro), ensure_ascii=False)
+
+
+def _ordenar_giros(bruto: Mapping[str, str]) -> dict[int, dict[str, Any]]:
+    saida: dict[int, dict[str, Any]] = {}
+    for campo in sorted((c for c in bruto if c.isdigit()), key=int):
+        registro = _carregar_json_dict(bruto[campo])
+        if registro is not None:
+            saida[int(campo)] = registro
+    return saida
 
 
 def _normalizar_copia_chapeu(copia: Mapping[str, Any]) -> dict[str, Any]:
@@ -626,6 +663,16 @@ class RepositorioSessao(Protocol):
     ) -> None: ...
     def retirar_postura_suspensa(self, sessao_id: str) -> None: ...
     def ler_postura_suspensa(self, sessao_id: str) -> dict[str, Any] | None: ...
+    def gravar_giro(
+        self,
+        sessao_id: str,
+        giro: int,
+        registro: Mapping[str, Any],
+        *,
+        ttl_s: int | None = None,
+    ) -> bool: ...
+    def ler_giro(self, sessao_id: str, giro: int) -> dict[str, Any] | None: ...
+    def ler_giros(self, sessao_id: str) -> dict[int, dict[str, Any]]: ...
     def limpar_sessao(self, sessao_id: str) -> bool: ...
     def ttl_sessao(self, sessao_id: str) -> int: ...
     def renovar_lousa(self, sessao_id: str) -> int: ...
@@ -716,7 +763,7 @@ def _pares_hash(mapa: Mapping[str, str]) -> list[str]:
 
 
 class RepositorioSessaoValkey(_OperacoesComunsSessao):
-    """Armazena as quatro partes `sessao:{<id>}:<parte>` no Valkey com prazo único de 48h."""
+    """Armazena as cinco partes `sessao:{<id>}:<parte>` no Valkey com prazo único de 48h."""
 
     def __init__(  # noqa: PLR0913 — opções de conexão ou pool injetado
         self,
@@ -941,8 +988,47 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         dec = _carregar_json_dict(bruto)
         return dec if dec and dec.get("processo") else None
 
+    def gravar_giro(
+        self,
+        sessao_id: str,
+        giro: int,
+        registro: Mapping[str, Any],
+        *,
+        ttl_s: int | None = None,
+    ) -> bool:
+        """Grava o registro de uma chamada sob o número do giro, sem recriar sessão encerrada."""
+        sid, campo, carga = _preparar_registro_giro(sessao_id, giro, registro)
+        prazo = _prazo_efetivo(ttl_s)
+        resp = self._pool.executar(
+            [
+                (
+                    "EVAL",
+                    _LUA_GRAVAR_GIRO,
+                    "2",
+                    chave_vinculo_sessao(sid),
+                    chave_giros_sessao(sid),
+                    campo,
+                    carga,
+                    str(prazo),
+                )
+            ]
+        )[0]
+        if not (isinstance(resp, int) and resp > 0):
+            return False
+        self._pool.executar(self._comandos_renovar_partes(sid, prazo))
+        return True
+
+    def ler_giro(self, sessao_id: str, giro: int) -> dict[str, Any] | None:
+        bruto = self._pool.executar([("HGET", chave_giros_sessao(sessao_id), str(int(giro)))])[0]
+        return _carregar_json_dict(bruto)
+
+    def ler_giros(self, sessao_id: str) -> dict[int, dict[str, Any]]:
+        """Lê todos os registros da sessão em ordem de giro."""
+        plano = self._pool.executar([("HGETALL", chave_giros_sessao(sessao_id))])[0] or []
+        return _ordenar_giros(dict(zip(plano[0::2], plano[1::2], strict=False)))
+
     def limpar_sessao(self, sessao_id: str) -> bool:
-        """Remove as quatro partes e chaves legadas, preservando `lousa:trabalho:*`."""
+        """Remove as cinco partes e chaves legadas, preservando `lousa:trabalho:*`."""
         removidas = self._pool.executar([("DEL", *chaves_sessao_limpeza(sessao_id))])[0]
         return bool(isinstance(removidas, int) and removidas > 0)
 
@@ -954,7 +1040,7 @@ class RepositorioSessaoValkey(_OperacoesComunsSessao):
         return int(ttl_leg) if isinstance(ttl_leg, int) else -2
 
     def renovar_lousa(self, sessao_id: str) -> int:
-        """Renova as quatro partes da sessão a 48 horas fixas."""
+        """Renova as cinco partes da sessão a 48 horas fixas."""
         prazo = TTL_SESSAO_S
         self._pool.executar(self._comandos_renovar_partes(sessao_id, prazo))
         return prazo
@@ -980,6 +1066,8 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
         self._estados_ttls: dict[str, int] = {}
         self._roteiros: dict[str, dict[str, str]] = {}
         self._roteiros_ttls: dict[str, int] = {}
+        self._giros: dict[str, dict[str, str]] = {}
+        self._giros_ttls: dict[str, int] = {}
         self.renovacoes_lousa: list[tuple[str, int]] = []
 
     def _renovar_partes_unlocked(self, sessao_id: str, prazo: int) -> None:
@@ -995,6 +1083,9 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
             self._copias_chapeu_ttls[ch_c] = prazo
         if ch_e in self._estados:
             self._estados_ttls[ch_e] = prazo
+        ch_g = chave_giros_sessao(sessao_id)
+        if ch_g in self._giros:
+            self._giros_ttls[ch_g] = prazo
 
     def _bruto_vinculo_unlocked(self, sessao_id: str) -> dict[str, str] | None:
         ch_v = chave_vinculo_sessao(sessao_id)
@@ -1190,6 +1281,33 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
         dec = _carregar_json_dict(bruto)
         return dec if dec and dec.get("processo") else None
 
+    def gravar_giro(
+        self,
+        sessao_id: str,
+        giro: int,
+        registro: Mapping[str, Any],
+        *,
+        ttl_s: int | None = None,
+    ) -> bool:
+        sid, campo, carga = _preparar_registro_giro(sessao_id, giro, registro)
+        prazo = _prazo_efetivo(ttl_s)
+        with self._lock:
+            if chave_vinculo_sessao(sid) not in self._vinculos:
+                return False
+            self._giros.setdefault(chave_giros_sessao(sid), {})[campo] = carga
+            self._renovar_partes_unlocked(sid, prazo)
+        return True
+
+    def ler_giro(self, sessao_id: str, giro: int) -> dict[str, Any] | None:
+        with self._lock:
+            bruto = self._giros.get(chave_giros_sessao(sessao_id), {}).get(str(int(giro)))
+        return _carregar_json_dict(bruto)
+
+    def ler_giros(self, sessao_id: str) -> dict[int, dict[str, Any]]:
+        with self._lock:
+            copia = dict(self._giros.get(chave_giros_sessao(sessao_id), {}))
+        return _ordenar_giros(copia)
+
     def ler_lousa(self, sessao_id: str, entidade: str) -> dict[str, Any] | None:
         chave = chave_lousa(sessao_id, entidade)
         with self._lock:
@@ -1216,6 +1334,7 @@ class RepositorioSessaoEmMemoria(_OperacoesComunsSessao):
                 (self._copias_chapeu, self._copias_chapeu_ttls, ch_ch),
                 (self._estados, self._estados_ttls, ch_est),
                 (self._roteiros, self._roteiros_ttls, ch_r),
+                (self._giros, self._giros_ttls, chave_giros_sessao(sessao_id)),
             ):
                 if mapa.pop(k, None) is not None:
                     removeu = True

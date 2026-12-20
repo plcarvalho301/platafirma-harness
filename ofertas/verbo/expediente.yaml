@@ -52,6 +52,7 @@ operacoes:
       - "expediente ler --sessao-id <uuid>"
       - "expediente ler lousa --cadeira <slug> [--json]"
       - "expediente ler <chave> --sessao-id <uuid>"
+      - "expediente ler --giro <n> --sessao-id <uuid>"
     exemplo: "expediente ler --sessao-id a13fe671-4d92-498c-85fd-e06a47658a56"
     obrigacao:
       manda:
@@ -78,6 +79,7 @@ operacoes:
       - sem-sessao
       - cadeira-ausente
       - item-inexistente
+      - giro-sem-registro
   - nome: anotar
     ato_catalogo: escrever
     modo: escrita
@@ -206,6 +208,15 @@ codigos:
     diagnostico: "O item pedido não está na lousa da cadeira."
     cura: "Confira a chave em expediente ler lousa antes de repetir."
     proximo: "expediente ler lousa"
+  - codigo: giro-sem-registro
+    classe_saida: engano
+    saida: 1
+    atos:
+      - ler
+    regra: "padrao-de-interface:recepcao"
+    diagnostico: "A sessão não guarda registro da chamada pedida."
+    cura: "Confira o número do giro e se a sessão ainda está aberta; o registro dura até 48 horas e acaba no descanso."
+    proximo: "expediente ler --help"
   - codigo: cadeira-ausente
     classe_saida: erro
     saida: 2
