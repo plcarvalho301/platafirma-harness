@@ -8,7 +8,6 @@ O card tem dois leitores. O dono lê o corpo, aposta e valida as regras, e larga
 
 Abra o guia do fluxo antes de redigir o primeiro rascunho:
 
-- `card/enquadrar-problema.md` — ideia em enquadrar problema.
 - `card/criar-frente.md` — épico em criar frente.
 - `card/desenhar-solucao.md` — feature em desenhar solução.
 - `card/especificar-entregas.md` — feature em especificar entregas (junto com `generos/proposta.md`).

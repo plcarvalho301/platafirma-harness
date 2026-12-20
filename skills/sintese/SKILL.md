@@ -1,6 +1,6 @@
 ---
 name: sintese
-description: "Use ANTES de ler o material, quando o dono pedir síntese de várias peças ou texto longo («sintetiza esses pareceres», «junta tudo isso», «compara essas propostas», «modo síntese»). NÃO dispare sem pedido explícito, para resumir ou fichar uma peça só nem para pergunta pontual (responda direto), para procurar ou coletar fonte nova (use busca ou pesquisa), nem para redigir documento da casa (use prosa)."
+description: "Use ANTES de ler o material, quando o dono pedir síntese de várias peças ou texto longo («sintetiza esses pareceres», «junta tudo isso», «compara essas propostas», «modo síntese») ou quando o procedimento integrar os pareceres (procedimento:integrar-os-pareceres) chamar a síntese para dois ou mais pareceres. NÃO dispare fora desses casos, para resumir ou fichar uma peça só nem para pergunta pontual (responda direto), para procurar ou coletar fonte nova (use busca ou pesquisa), nem para redigir documento da casa (use prosa)."
 ---
 
 # Síntese
@@ -9,7 +9,7 @@ Levar várias peças ou um texto que não cabe numa leitura só até um quadro c
 
 ## Quando usar
 
-A síntese entra só por pedido explícito do dono («sintetiza esses pareceres», «junta tudo isso», «compara essas propostas», «modo síntese»).
+A síntese entra por pedido explícito do dono («sintetiza esses pareceres», «junta tudo isso», «compara essas propostas», «modo síntese») ou por chamada do procedimento integrar os pareceres (`procedimento:integrar-os-pareceres`) quando há dois ou mais pareceres em escrita.
 
 Resumo de uma peça só, fichamento único e pergunta pontual se respondem direto. Procura ou coleta de fonte nova vai por busca ou pela skill `pesquisa`; texto que vai virar documento da casa vai pela skill `prosa`.
 
