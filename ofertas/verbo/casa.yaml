@@ -191,13 +191,16 @@ operacoes:
     resumo: Confere a conformidade das fichas, do catálogo, da prosa e da figura e, com --laudo, pede o laudo do motor de frases.
     forma:
       - "casa verificar <shape:<classe>|capacidade:<slug>|estrato:<slug>|<alvo>> [--regua <gabarito>] [--json]"
-      - "casa verificar <capacidade:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--json]"
+      - "casa verificar <capacidade:<slug>|shape:<classe>...|tipo-de-ligacao:<slug>...|catalogo> --laudo [--pedido <id>] [--json]"
       - "casa verificar <prosa|-> [--regua <gabarito>]... [--classe <slug>] [--densidade <slug>] [--intento <slug>] [--lingua <slug>] [--json]"
       - "casa verificar figura [--regua gabarito:conferir-diagramas] [--json]"
     opcoes:
       - opcao: "--laudo"
         resumo: Pede o laudo do recorte ou de catalogo ao motor de frases da ontologia.
         se_nao_mandar: Executa a conferência padrão do verificador contra o gabarito da ontologia.
+      - opcao: "--pedido <id>"
+        resumo: Identificador de idempotência do pedido de laudo com --laudo; repetir devolve a mesma chave sem abrir outro laudo.
+        se_nao_mandar: Abre um novo laudo a cada chamada com --laudo.
       - opcao: "--regua <gabarito>"
         resumo: Informa a régua explícita para a conferência padrão (não se combina com --laudo).
       - opcao: "--json"

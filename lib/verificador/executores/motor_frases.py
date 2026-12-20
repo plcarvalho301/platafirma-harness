@@ -57,13 +57,14 @@ class TransporteMotorFrases:
         alvos: Sequence[str],
         *,
         prazo_s: float,
+        pedido: str | None = None,
     ) -> tuple[int, dict[str, Any]]:
         """Envia `POST /laudo` sem chave de serviço da Olaria e devolve `(status, corpo)`."""
         prazo_pedido = max(_MIN_PRAZO_S, min(float(prazo_s), TETO_MOTOR_S))
-        dados = json.dumps(
-            {"alvos": list(alvos), "prazo_s": prazo_pedido},
-            ensure_ascii=False,
-        ).encode("utf-8")
+        corpo_req: dict[str, Any] = {"alvos": list(alvos), "prazo_s": prazo_pedido}
+        if pedido:
+            corpo_req["pedido"] = pedido
+        dados = json.dumps(corpo_req, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(self.url + "/laudo", data=dados, method="POST")
         req.add_header("Content-Type", "application/json; charset=utf-8")
         req.add_header("User-Agent", "casa-verificar")
@@ -96,6 +97,7 @@ def _consultar_motor(
     ambiente: AmbienteVerificacao,
     *,
     prazo_s: float,
+    pedido: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[int, Mapping[str, Any]]:
     if prazo_s <= 0:
@@ -110,7 +112,13 @@ def _consultar_motor(
         )
     if ambiente.executor_motor_frases is not None:
         try:
-            bruto = ambiente.executor_motor_frases(tuple(alvos), prazo_s=prazo_s)
+            if pedido is not None:
+                try:
+                    bruto = ambiente.executor_motor_frases(tuple(alvos), prazo_s=prazo_s, pedido=pedido)
+                except TypeError:
+                    bruto = ambiente.executor_motor_frases(tuple(alvos), prazo_s=prazo_s)
+            else:
+                bruto = ambiente.executor_motor_frases(tuple(alvos), prazo_s=prazo_s)
         except Recusa:
             raise
         except MotorFrasesSemResposta as exc:
@@ -126,7 +134,7 @@ def _consultar_motor(
 
     transporte = TransporteMotorFrases.do_ambiente(env)
     try:
-        status, corpo = transporte.pedir_laudo(alvos, prazo_s=prazo_s)
+        status, corpo = transporte.pedir_laudo(alvos, prazo_s=prazo_s, pedido=pedido)
     except MotorFrasesSemResposta as exc:
         raise _recusa_motor_indisponivel(alvos, str(exc)) from exc
     return int(status), corpo
@@ -158,7 +166,13 @@ def executar_laudo_motor_frases(
 ) -> dict[str, Any]:
     """Solicita o laudo ao motor de frases e traduz recusas para o contrato de saídas do verbo."""
     alvos = pedido.alvos or ((pedido.alvo,) if pedido.alvo else ())
-    status, corpo = _consultar_motor(alvos, ambiente, prazo_s=pedido.prazo_s, env=env)
+    status, corpo = _consultar_motor(
+        alvos,
+        ambiente,
+        prazo_s=pedido.prazo_s,
+        pedido=pedido.pedido_laudo,
+        env=env,
+    )
     estado = str(corpo.get("estado") or "").strip()
 
     if status == _HTTP_BAD_REQUEST:
@@ -174,6 +188,16 @@ def executar_laudo_motor_frases(
         )
 
     if status == _HTTP_UNPROCESSABLE or estado == "alvo-invalido":
+        if str(corpo.get("codigo") or "").strip() == "pedido-com-conteudo-diferente":
+            raise Recusa(
+                2,
+                "forma-invalida",
+                onde="pedido",
+                recebido=sanitizar_recebido(pedido.pedido_laudo or ""),
+                regra=_REGRA_LAUDO,
+                cura=str(corpo.get("erro") or "o identificador de --pedido já foi usado com outros alvos").strip(),
+                proximo="casa verificar capacidade:ontologia --laudo",
+            )
         erros = corpo.get("erros")
         err0 = erros[0] if isinstance(erros, list) and erros and isinstance(erros[0], Mapping) else {}
         cod = str(err0.get("codigo") or "alvo-inexistente").strip()
@@ -410,12 +434,28 @@ def _aplicar_teto_texto(cabecalho: Sequence[str], corpo: Sequence[str], teto_byt
 def formatar_laudo_texto(
     laudo: Mapping[str, Any],
     *,
-    teto_bytes: int = TETO_SAIDA_BYTES - 1,
+    teto_bytes: int | None = TETO_SAIDA_BYTES - 1,
 ) -> str:
     """Formata o laudo do motor de frases em texto legível para conversa."""
-    veredito = str(laudo.get("veredito") or "nao-sei")
+    estado = str(laudo.get("estado") or "").strip()
     alvos = ", ".join(_lista_str(laudo.get("alvos"))) or "-"
-    versao = str(laudo.get("versao") or "-")
+    if estado == "em-andamento":
+        andamento = str(laudo.get("andamento") or "em-andamento").strip()
+        chave = str(laudo.get("chave") or "").strip()
+        comando = str(laudo.get("comando_leitura") or (f"busca ler {chave}" if chave else "")).strip()
+        linhas_em = [
+            f"laudo: em-andamento ({andamento}) · recorte: {alvos}",
+            f"chave: {chave}",
+            f"ler: {comando}",
+        ]
+        if laudo.get("pedido"):
+            linhas_em.append(f"pedido: {laudo['pedido']}")
+        if laudo.get("repetido"):
+            linhas_em.append("nota: pedido repetido — mesma chave mantida sem abrir outro laudo")
+        return "\n".join(linhas_em)
+
+    veredito = str(laudo.get("veredito") or "nao-sei")
+    versao = str(laudo.get("versao_catalogo") or laudo.get("versao") or "-")
     fechamento = str(laudo.get("motivo_fechamento") or "-")
     duracao = laudo.get("duracao_s")
     dur_txt = f" · duração: {duracao}s" if duracao is not None else ""
@@ -423,6 +463,8 @@ def formatar_laudo_texto(
     cabecalho = [
         f"laudo: {veredito} · recorte: {alvos} · versão: {versao} · fechamento: {fechamento}{dur_txt}",
     ]
+    if laudo.get("chave"):
+        cabecalho.append(f"chave: {laudo['chave']}")
 
     grupos = laudo.get("grupos")
     grupos_map = grupos if isinstance(grupos, Mapping) else {}
@@ -442,6 +484,8 @@ def formatar_laudo_texto(
         *_formatar_grupo_simples("Candidatos", grupos_map.get("candidatos")),
         *_formatar_passou_limpo(limpo_map),
     ]
+    if teto_bytes is None:
+        return "\n".join([*cabecalho, *corpo])
     return _aplicar_teto_texto(cabecalho, corpo, teto_bytes)
 
 

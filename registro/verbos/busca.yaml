@@ -60,9 +60,10 @@ operacoes:
   - nome: ler
     ato_catalogo: ler
     escrita: false
-    resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), desenho publicado (desenho:<id>), obra ou documento pela chave lógica
+    resumo: lê ficha, item do catálogo (shape, dicionario, tipo-de-ligacao, axioma, tipo-de-evento), referência (referencia:<classe>), desenho publicado (desenho:<id>), laudo da ontologia (laudo:ontologia:<uuid>), obra ou documento pela chave lógica
     uso:
       - "busca ler <chave> [--linhas <a-b>] [--paginas <a-b>] [--offset <bytes>] [--max-bytes <n>] [--modo texto|pagina|sumario|visivel] [--termo <txt>] [--versao <v>] [--inteiro] [--com-decisoes-ancestrais] [--json]"
+      - "busca ler laudo:ontologia:<uuid> [--linhas <a-b>] [--json]"
       - "busca ler shape:<classe> --fichas [--json]"
     flags:
       - flag: "--linhas <a-b>"

@@ -88,6 +88,7 @@ class _EstadoFlags:
     com_avisos: bool = False
     com_gabarito_movel: bool = False
     com_laudo: bool = False
+    pedido_laudo: str | None = None
     classe_prosa: str | None = None
     densidade: str | None = None
     intento: str | None = None
@@ -489,6 +490,21 @@ def _consumir_flag(
     if arg == "--laudo":
         estado.com_laudo = True
         return False
+    if arg == "--pedido" or arg.startswith("--pedido="):
+        valor, consumiu = _extrair_valor_flag(verbo, "--pedido", arg, proximo)
+        limpo = valor.strip()
+        if not limpo or len(limpo) > 128 or any(ord(c) < 32 or ord(c) == 127 for c in limpo):
+            raise Recusa(
+                2,
+                "flag-invalida",
+                onde="--pedido",
+                recebido=sanitizar_recebido(valor),
+                regra=_REGRA_BORDA,
+                cura="--pedido deve ser texto não vazio de até 128 caracteres imprimíveis",
+                proximo="casa verificar capacidade:ontologia --laudo --pedido <id>",
+            )
+        estado.pedido_laudo = limpo
+        return consumiu
     if arg == "--regua" or arg.startswith("--regua="):
         valor, consumiu = _extrair_valor_flag(verbo, "--regua", arg, proximo)
         estado.reguas.append(_normalizar_regua(valor, verbo=verbo))
@@ -526,7 +542,7 @@ def _consumir_flag(
             "flags aceitas em verificar: --regua <chave>, --orcamento-ms <n>, --card <n>, "
             "--sha-main <sha>, --servido <blob>, --recorte <chave=valor>, --classe <slug>, "
             "--densidade <slug>, --intento <slug>, --lingua <slug>, --avisos, "
-            "--gabarito-movel, --laudo e --json"
+            "--gabarito-movel, --laudo, --pedido <id> e --json"
         ),
         proximo=(
             f"{verbo} verificar <alvo> [--regua <chave>] [--orcamento-ms <n>] [--json]"
@@ -855,7 +871,7 @@ def _validar_e_normalizar_laudo(
             onde="flag --laudo",
             recebido="--laudo",
             regra=_REGRA_BORDA,
-            cura="--laudo aceita apenas --json além dos alvos do recorte da ontologia",
+            cura="--laudo aceita apenas --pedido e --json além dos alvos do recorte da ontologia",
             proximo="casa verificar capacidade:ontologia --laudo",
         )
     _recusar_caminhos_soltos(posicionais, verbo_limpo)
@@ -959,9 +975,21 @@ def converter_chamada(
             como_json=estado.como_json,
             prazo_s=prazo_s,
             com_laudo=True,
+            pedido_laudo=estado.pedido_laudo,
             alvo=alvos_laudo[0],
             orcamento_guarda_ms=estado.orcamento_guarda_ms,
             contexto=contexto,
+        )
+
+    if estado.pedido_laudo is not None:
+        raise Recusa(
+            2,
+            "flag-invalida",
+            onde="--pedido",
+            recebido=sanitizar_recebido(estado.pedido_laudo),
+            regra=_REGRA_BORDA,
+            cura="--pedido em verificar vale apenas junto com --laudo",
+            proximo="casa verificar capacidade:ontologia --laudo --pedido <id>",
         )
 
     substrato: str | None = None

@@ -919,6 +919,7 @@ def _renderizar_resultado_leitor_ler(
     como_json: bool,
     saida: TextIO,
     erro: TextIO,
+    seletor_laudo: Any = None,
 ) -> int:
     chave_lote = _chave_lote_ler(resp)
     exit_code = int(resp.get("exit_code", 0))
@@ -939,7 +940,7 @@ def _renderizar_resultado_leitor_ler(
                 continue
             corpo = _item_lote_ok(it)
             if corpo is not None:
-                _renderizar_item_ler_texto(corpo, saida)
+                _renderizar_item_ler_texto(corpo, saida, seletor_laudo=seletor_laudo)
             elif isinstance(it.get("recusa"), Mapping):
                 _escrever_recusa_json(it["recusa"], erro)
         saida.flush()
@@ -950,12 +951,116 @@ def _renderizar_resultado_leitor_ler(
         saida.write(json.dumps(dict(res), ensure_ascii=False) + "\n")
         saida.flush()
         return exit_code
-    _renderizar_item_ler_texto(res, saida)
+    _renderizar_item_ler_texto(res, saida, seletor_laudo=seletor_laudo)
     saida.flush()
     return exit_code
 
 
-def _renderizar_item_ler_texto(res: Mapping[str, Any], saida: TextIO) -> None:
+_ESTADOS_LAUDO_LEGIVEIS: dict[str, str] = {
+    "na-fila": "na fila",
+    "em-andamento": "em andamento",
+    "concluido": "concluído",
+    "falhou": "falhou",
+}
+
+
+def _eh_laudo_ontologia(chave: str) -> bool:
+    return chave.strip().startswith("laudo:ontologia:")
+
+
+def _formatar_laudo_ontologia_texto(dados: Mapping[str, Any]) -> tuple[str, str]:
+    chave = str(dados.get("chave") or "").strip()
+    estado_raw = str(dados.get("estado") or "").strip()
+    estado_txt = _ESTADOS_LAUDO_LEGIVEIS.get(estado_raw, estado_raw or "-")
+    versao = str(dados.get("versao_catalogo") or "").strip()
+    alvos_raw = dados.get("alvos")
+    alvos = ", ".join(str(a) for a in alvos_raw) if isinstance(alvos_raw, list) and alvos_raw else "-"
+    cab = f"{chave} · estado: {estado_txt} · versão do catálogo: {versao or 'pendente'}"
+    if estado_raw in ("na-fila", "em-andamento"):
+        linhas = [f"recorte: {alvos}"]
+        if dados.get("criado_em"):
+            linhas.append(f"criado em: {dados['criado_em']}")
+        if dados.get("iniciado_em"):
+            linhas.append(f"iniciado em: {dados['iniciado_em']}")
+        linhas.append(f"o laudo ainda não terminou; repita `busca ler {chave}` depois.")
+        return cab, "\n".join(linhas)
+    if estado_raw == "falhou":
+        causa = str(dados.get("causa") or "causa não informada").strip()
+        linhas = [f"recorte: {alvos}", f"causa: {causa}"]
+        if dados.get("concluido_em"):
+            linhas.append(f"falhou em: {dados['concluido_em']}")
+        return cab, "\n".join(linhas)
+    resultado = dados.get("resultado")
+    if estado_raw == "concluido" and isinstance(resultado, Mapping):
+        from verificador.executores.motor_frases import formatar_laudo_texto
+
+        laudo_map = dict(resultado)
+        if versao and not laudo_map.get("versao_catalogo"):
+            laudo_map["versao_catalogo"] = versao
+        return cab, formatar_laudo_texto(laudo_map, teto_bytes=None)
+    return cab, json.dumps(dict(dados), ensure_ascii=False, indent=2)
+
+
+def _fatiar_texto_laudo(
+    chave: str,
+    cab: str,
+    texto: str,
+    seletor: Any,
+) -> tuple[str, str, str | None]:
+    linhas = texto.splitlines()
+    total = len(linhas)
+    if total == 0:
+        return f"{cab} · 0 linhas", "", None
+    ini, fim = 1, total
+    if seletor is not None and getattr(seletor, "cauda_linhas", None):
+        n = int(seletor.cauda_linhas)
+        ini = max(1, total - n + 1)
+    elif seletor is not None and getattr(seletor, "linhas", None):
+        l_ini, l_fim = seletor.linhas
+        ini = max(1, int(l_ini))
+        fim = total if l_fim is None else min(total, int(l_fim))
+    teto = int(getattr(seletor, "max_bytes", 0) or 0) if seletor is not None else 0
+    inteiro = bool(getattr(seletor, "inteiro", False)) if seletor is not None else False
+    limite_bytes = 0 if inteiro else (teto if teto > 0 else 45_000)
+    selecionadas: list[str] = []
+    usado = 0
+    ultimo = ini - 1
+    for idx in range(ini, fim + 1):
+        linha = linhas[idx - 1]
+        custo = len(linha.encode("utf-8")) + 1
+        if limite_bytes and selecionadas and usado + custo > limite_bytes:
+            break
+        selecionadas.append(linha)
+        usado += custo
+        ultimo = idx
+    parcial = ultimo < total
+    parte = f"linhas {ini}-{ultimo} de {total}" + (" (parcial)" if parcial else "")
+    proximo = f"busca ler {chave} --linhas {ultimo + 1}-" if parcial else None
+    return f"{cab} · {parte}", "\n".join(selecionadas), proximo
+
+
+def _renderizar_item_ler_texto(
+    res: Mapping[str, Any],
+    saida: TextIO,
+    *,
+    seletor_laudo: Any = None,
+) -> None:
+    chave_res = str(res.get("chave") or "")
+    conteudo_bruto = str(res.get("conteudo") or "")
+    if _eh_laudo_ontologia(chave_res) and conteudo_bruto.strip().startswith("{"):
+        try:
+            dados_laudo = json.loads(conteudo_bruto)
+        except ValueError:
+            dados_laudo = None
+        if isinstance(dados_laudo, Mapping):
+            cab_base, corpo_fmt = _formatar_laudo_ontologia_texto(dados_laudo)
+            cab_final, trecho, proximo = _fatiar_texto_laudo(chave_res, cab_base, corpo_fmt, seletor_laudo)
+            saida.write(cab_final + "\n")
+            if trecho:
+                saida.write(trecho if trecho.endswith("\n") else trecho + "\n")
+            if proximo:
+                saida.write(f"--\nproximo: {proximo}\n")
+            return
     cab = str(res.get("cabecalho") or "")
     if not cab:
         chave = str(res.get("chave") or "")
@@ -1098,10 +1203,28 @@ def _executar_via_leitor_ou_local(
     if cliente is None and leitor_local is None and cfg["leitor_unico"]:
         cliente = ClienteLeitor(socket_path=cfg["socket"])
 
+    eh_laudo_ont = (
+        forma == "ler"
+        and not pedido.como_json
+        and any(_eh_laudo_ontologia(c) for c in pedido.chaves)
+    )
+    seletor_envio = (
+        dataclasses.replace(
+            pedido.seletor,
+            linhas=None,
+            cauda_linhas=None,
+            offset=None,
+            max_bytes=max(pedido.seletor.max_bytes, 1_048_576),
+            inteiro=True,
+        )
+        if eh_laudo_ont
+        else pedido.seletor
+    )
+    pedido_envio = dataclasses.replace(pedido, seletor=seletor_envio) if eh_laudo_ont else pedido
     if cliente is not None:
         try:
             if forma == "ler":
-                resp = cliente.ler(ctx, pedido.chaves, classe=pedido.classe, seletor=pedido.seletor)
+                resp = cliente.ler(ctx, pedido.chaves, classe=pedido.classe, seletor=seletor_envio)
             else:
                 resp = cliente.listar(
                     ctx,
@@ -1115,7 +1238,7 @@ def _executar_via_leitor_ou_local(
             return _escrever_recusa_json(exc.recusa.campos(), erro, saida=exc.recusa.saida)
     elif leitor_local is not None:
         cred = CredencialChamador(pid=os.getpid(), uid=os.getuid(), gid=os.getgid(), conta=ctx.sujeito or "local")
-        resp = leitor_local.processar_pedido(_montar_payload_local(forma, ctx, pedido, cursor_bruto), cred)
+        resp = leitor_local.processar_pedido(_montar_payload_local(forma, ctx, pedido_envio, cursor_bruto), cred)
     else:
         rec = Recusa(
             3,
@@ -1140,7 +1263,13 @@ def _executar_via_leitor_ou_local(
             for rec_b in bloqueados:
                 _escrever_recusa_json(rec_b, erro)
             return 2
-        rc_ler = _renderizar_resultado_leitor_ler(resp_f, como_json=pedido.como_json, saida=saida, erro=erro)
+        rc_ler = _renderizar_resultado_leitor_ler(
+            resp_f,
+            como_json=pedido.como_json,
+            saida=saida,
+            erro=erro,
+            seletor_laudo=pedido.seletor if eh_laudo_ont else None,
+        )
         return 2 if bloqueados and rc_ler == 0 else rc_ler
     return _renderizar_resultado_leitor_listar(resp, como_json=pedido.como_json, saida=saida, erro=erro)
 
