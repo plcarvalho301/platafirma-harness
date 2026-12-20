@@ -294,22 +294,32 @@ def _html_figura_contratual() -> str:
 
 def _catalogo_yaml_contratual(*, vazio: bool) -> dict[str, str]:
     if vazio:
-        return {"yaml": "classe: shape\nfichas: []\n"}
+        return {"classe": "shape", "yaml": "classes: []\n"}
     return {
+        "classe": "shape",
         "yaml": (
-            "classe: shape\n"
-            "fichas:\n"
-            "- chave: shape:componente\n"
+            "classes:\n"
+            "- slug: componente\n"
             "  rotulo: Componente\n"
+            "  definicao: Peça de software declarada no catálogo da casa.\n"
+            "  categoria: coisa\n"
             "  estrato: tecnico\n"
-            "  capacidade: arquitetura\n"
-            "  contagem: 2\n"
-            "- chave: shape:tela\n"
+            "  capacidade: capacidade:arquitetura\n"
+            "  instanciavel: true\n"
+            "  fechada: true\n"
+            "  versao: 01900000-0000-7000-8000-000000000010\n"
+            "  fichas: 2\n"
+            "- slug: tela\n"
             "  rotulo: Tela\n"
+            "  definicao: Superfície de navegador que expõe uma parte da casa.\n"
+            "  categoria: coisa\n"
             "  estrato: negocio\n"
-            "  capacidade: canais\n"
-            "  contagem: 6\n"
-        )
+            "  capacidade: capacidade:canais\n"
+            "  instanciavel: true\n"
+            "  fechada: true\n"
+            "  versao: 01900000-0000-7000-8000-000000000011\n"
+            "  fichas: 6\n"
+        ),
     }
 
 

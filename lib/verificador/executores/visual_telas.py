@@ -309,17 +309,25 @@ _JS_MEDIR_TELA = r"""
   const ehVisivel = (el) => {
     if (!el || el.nodeType !== 1) return false;
     let cur = el;
+    let anterior = null;
     while (cur && cur.nodeType === 1) {
       if (cur.hidden) return false;
       const tag = cur.tagName.toLowerCase();
       if (tag === 'dialog' && !cur.open) return false;
       if (tag === 'pf-dialogo' && !cur.hasAttribute('open') && !cur.open) return false;
+      if (tag === 'details' && !cur.open && !cur.hasAttribute('open')) {
+        if (anterior !== null) {
+          const ehSummaryDireto = anterior.tagName && anterior.tagName.toLowerCase() === 'summary' && anterior.parentElement === cur;
+          if (!ehSummaryDireto) return false;
+        }
+      }
       if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return false;
       const cs = getComputedStyle(cur);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.contentVisibility === 'hidden') return false;
       if (parseFloat(cs.opacity || '1') <= 0.01) return false;
       const rc = cur.getBoundingClientRect();
       if (ehOcultoSrOnly(cs, rc)) return false;
+      anterior = cur;
       cur = paiAtravessandoShadow(cur);
     }
     const r = el.getBoundingClientRect();
