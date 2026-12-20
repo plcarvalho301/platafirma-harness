@@ -15,7 +15,6 @@ do servidor das telas (`tela:hub`, `tela:lousa`, `tela:fichario` e `tela:figuras
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import threading
 import time
@@ -38,8 +37,6 @@ SUBCOMANDOS_LEITURA_DUAL = frozenset({"listar", "ler"})
 ATOS_PROIBIDOS_CANAL = frozenset({("motor", "trocar")})
 UUID_FIGURA_CONTRATUAL = "01900000-0000-7000-8000-000000000001"
 HORA_CONTRATUAL_VELHO = "11:45"
-
-_VISTAS_CONHECIDAS = frozenset({"hub", "lousa", "fichario", "figuras"})
 
 _ENV_CLAVE_REMOVIDAS = (
     "PF_TURNO_TEXTO",

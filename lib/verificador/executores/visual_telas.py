@@ -23,7 +23,16 @@ from urllib.parse import unquote, urlsplit
 from cliente_io.leitor import sanitizar_recebido
 from cliente_io.recusa import Recusa
 
+from ..coleta_visual import exigir_sujeito_visual
 from ..emissao import compor_retrato_colhido, resolver_versao_servico_real
+from ..servidor_visual import (
+    TELAS_SERVIDOR_ASGI,
+    ColetorTrilhaServidor,
+    abrir_servidor_das_telas,
+    abrir_servidor_rastreador,
+    cabecalhos_para_caminho,
+    validar_estado_aplicavel,
+)
 from ..tipos import (
     REGUA_CONFERIR_TELAS_BANCADA,
     AlvoVerificado,
@@ -35,6 +44,7 @@ from ..tipos import (
     ReguaCasada,
     VereditoItem,
 )
+from ..vistas_leitura import HORA_CONTRATUAL_VELHO
 from .visual_suporte import (
     GravadorManifestoCapturas,
     preparar_pasta_capturas,
@@ -73,6 +83,14 @@ _RE_ADD_HEADER = re.compile(r'^\s*add_header\s+([A-Za-z0-9-]+)\s+"([^"]*)"\s*(?:
 
 _JS_APLICAR_TEMA_INIT = """
 (tema) => {
+  const intervalos = [];
+  const setIntervalOrig = window.setInterval.bind(window);
+  window.__pfVisualIntervals = intervalos;
+  window.setInterval = (...args) => {
+    const id = setIntervalOrig(...args);
+    intervalos.push(id);
+    return id;
+  };
   const aplicar = () => {
     const raiz = document.documentElement;
     if (!raiz) return;
@@ -83,6 +101,82 @@ _JS_APLICAR_TEMA_INIT = """
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', aplicar, { once: true });
   }
+}
+"""
+
+_JS_PREPARAR_ESTADO = """
+async (params) => {
+  const { alvo, estado, horaPadrao } = params;
+  // Neutraliza sondas periódicas (timers setInterval e hx-trigger every) após carga inicial.
+  const ids = Array.isArray(window.__pfVisualIntervals) ? window.__pfVisualIntervals : [];
+  for (const id of ids) {
+    try { window.clearInterval(id); } catch {}
+  }
+  for (const el of Array.from(document.querySelectorAll('[hx-trigger]'))) {
+    const trig = el.getAttribute('hx-trigger') || '';
+    if (/\bevery\b/i.test(trig)) {
+      el.removeAttribute('hx-trigger');
+    }
+  }
+
+  const regioes = Array.from(document.querySelectorAll('pf-regiao'));
+  if (regioes.length) {
+    const prazo = new Promise((res) => setTimeout(() => res(false), 2000));
+    await Promise.race([customElements.whenDefined('pf-regiao').then(() => true), prazo]);
+  }
+
+  const temVisivelNoEstado = (est) => regioes.some((reg) => {
+    const atual = reg.dataset?.estado || reg.getAttribute('estado') || '';
+    if (atual !== est) return false;
+    const bloco = reg.querySelector(`.pf-regiao-estado[data-tipo="${est}"]`);
+    return bloco ? !bloco.hidden : !reg.hidden;
+  });
+
+  const precisaInduzir = (
+    regioes.length > 0
+    && !temVisivelNoEstado(estado)
+    && (estado === 'carregando' || estado === 'velho' || (alvo === 'tela:hub' && estado === 'erro'))
+  );
+  if (precisaInduzir) {
+    let alvos = regioes.filter((reg) => {
+      const est = reg.dataset?.estado || reg.getAttribute('estado') || '';
+      return est !== 'erro';
+    });
+    if (estado === 'velho') {
+      const comFilhos = alvos.filter((reg) => Array.from(reg.children).some(
+        (f) => f instanceof HTMLElement && !f.classList.contains('pf-regiao-estado') && !f.hidden
+      ));
+      if (comFilhos.length) alvos = comFilhos;
+    }
+    if (!alvos.length) alvos = regioes;
+    for (const reg of alvos) {
+      if (estado === 'velho' && !(reg.getAttribute('hora') || '').trim()) {
+        reg.setAttribute('hora', horaPadrao || '11:45');
+      }
+      reg.setAttribute('estado', estado);
+    }
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }
+
+  return regioes.map((reg) => {
+    const est = reg.dataset?.estado || reg.getAttribute('estado') || '';
+    const bloco = est && est !== 'cheio'
+      ? reg.querySelector(`.pf-regiao-estado[data-tipo="${est}"]`)
+      : null;
+    const filhosVisiveis = Array.from(reg.children).filter((f) => (
+      f instanceof HTMLElement
+      && !f.classList.contains('pf-regiao-estado')
+      && !f.hidden
+      && getComputedStyle(f).display !== 'none'
+    )).length;
+    return {
+      id: reg.id || '',
+      chave: reg.getAttribute('chave') || '',
+      estado: est,
+      tem_bloco_estado: Boolean(bloco && !bloco.hidden),
+      filhos_visiveis: filhosVisiveis,
+    };
+  });
 }
 """
 
@@ -500,12 +594,20 @@ _JS_MEDIR_TELA = r"""
       if (est !== estado) return false;
       const bloco = reg.querySelector(`.pf-regiao-estado[data-tipo="${estado}"]`) ||
         (reg.shadowRoot && reg.shadowRoot.querySelector(`.pf-regiao-estado[data-tipo="${estado}"]`));
-      return bloco ? ehVisivel(bloco) : ehVisivel(reg);
+      const blocoOk = bloco ? ehVisivel(bloco) : ehVisivel(reg);
+      if (!blocoOk) return false;
+      if (estado === 'velho') {
+        const temConteudo = Array.from(reg.children).some(
+          (f) => f instanceof HTMLElement && !f.classList.contains('pf-regiao-estado') && ehVisivel(f)
+        );
+        return temConteudo;
+      }
+      return true;
     });
     if (!achou) {
       vb5.push({
         elemento: 'pf-regiao',
-        medida: `estado '${estado}' ausente ou oculto na renderização (${regioes.length} pf-regiao encontrada(s))`,
+        medida: `estado '${estado}' ausente, oculto ou sem conteúdo anterior preservado na renderização (${regioes.length} pf-regiao encontrada(s))`,
         detalhe: exemplo || 'tela',
       });
     }
@@ -650,6 +752,9 @@ class OrigemServida:
     cabecalhos_aplicados: tuple[str, ...] = ()
     atualizar_tema: Callable[[str], None] | None = None
     atualizar_estado: Callable[[str], None] | None = None
+    atualizar_subvista: Callable[[str], None] | None = None
+    trilha: ColetorTrilhaServidor | None = None
+    rota_inicial: Callable[[str, str | None], str] | None = None
 
 
 @runtime_checkable
@@ -785,7 +890,8 @@ class ProvedorExemplosTaipa:
         pacote: PacoteVisualColhido,
         recorte: RecorteVisual,
     ) -> Iterator[OrigemServida]:
-        del recorte
+        for estado in recorte.estados:
+            validar_estado_aplicavel(alvo.chave, estado, recorte.exemplos)
         if pacote.dir_exemplo is None or not pacote.dir_exemplo.is_dir():
             raise Recusa(
                 3,
@@ -797,12 +903,18 @@ class ProvedorExemplosTaipa:
             )
         raiz_real = pacote.dir_exemplo.resolve()
         cabecalhos = parsear_cabecalhos_conf(pacote.cabecalhos_conf)
+        trilha = ColetorTrilhaServidor()
 
         class _HandlerExemplos(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 del format, args
 
             def _recusar_escrita(self) -> None:
+                caminho = unquote(urlsplit(self.path).path)
+                metodo = str(self.command or "POST").upper()
+                trilha.registrar_escrita_bloqueada(
+                    metodo, caminho, 405, f"método {metodo} recusado no servidor de exemplos"
+                )
                 self.send_response(405)
                 self.send_header("Allow", "GET, HEAD")
                 self.end_headers()
@@ -815,13 +927,15 @@ class ProvedorExemplosTaipa:
             def _servir(self, *, enviar_corpo: bool) -> None:
                 caminho = unquote(urlsplit(self.path).path)
                 status, arq = _resolver_arquivo_estatico(raiz_real, caminho, tentar_index=False)
+                trilha.registrar_requisicao("GET" if enviar_corpo else "HEAD", caminho, status, "estatico")
                 if status != 200 or arq is None:
                     self.send_response(status)
                     self.end_headers()
                     return
                 corpo = arq.read_bytes()
                 tipo = _TIPOS_CONTEUDO.get(arq.suffix.lower(), "application/octet-stream")
-                _enviar_bytes_http(self, corpo, tipo, cabecalhos, enviar_corpo=enviar_corpo)
+                cabs_ef = cabecalhos_para_caminho(caminho, cabecalhos)
+                _enviar_bytes_http(self, corpo, tipo, cabs_ef, enviar_corpo=enviar_corpo)
 
             def do_GET(self) -> None:
                 self._servir(enviar_corpo=True)
@@ -834,6 +948,7 @@ class ProvedorExemplosTaipa:
             yield OrigemServida(
                 url_base=url_base,
                 cabecalhos_aplicados=tuple(nome for nome, _ in cabecalhos),
+                trilha=trilha,
             )
         finally:
             _encerrar_servidor_http(servidor, thread)
@@ -887,9 +1002,12 @@ class ProvedorSiteCasa:
                 regra=_REGRA_VISUAL_TELAS,
                 cura="pacote visual de tela:casa sem diretório da Taipa",
             )
+        for estado in recorte.estados:
+            validar_estado_aplicavel(alvo.chave, estado, recorte.exemplos)
         raiz_site = pacote.dir_tela.resolve()
         raiz_taipa = pacote.dir_taipa.resolve()
         cabecalhos = parsear_cabecalhos_conf(pacote.cabecalhos_conf)
+        trilha = ColetorTrilhaServidor()
         estado_tema = {"valor": recorte.temas[0] if recorte.temas else "claro"}
         url_ref = {"base": ""}
 
@@ -930,6 +1048,11 @@ class ProvedorSiteCasa:
                 del format, args
 
             def _recusar_escrita(self) -> None:
+                caminho = unquote(urlsplit(self.path).path)
+                metodo = str(self.command or "POST").upper()
+                trilha.registrar_escrita_bloqueada(
+                    metodo, caminho, 405, f"método {metodo} recusado no servidor de tela:casa"
+                )
                 self.send_response(405)
                 self.send_header("Allow", "GET, HEAD")
                 self.end_headers()
@@ -943,6 +1066,7 @@ class ProvedorSiteCasa:
                 caminho = unquote(urlsplit(self.path).path)
                 api_bytes = _payload_api(caminho)
                 if api_bytes is not None:
+                    trilha.registrar_requisicao("GET" if enviar_corpo else "HEAD", caminho, 200, "estatico")
                     _enviar_bytes_http(
                         self,
                         api_bytes,
@@ -956,13 +1080,15 @@ class ProvedorSiteCasa:
                     status, arq = _resolver_arquivo_estatico(raiz_taipa, rel_taipa, tentar_index=False)
                 else:
                     status, arq = _resolver_arquivo_estatico(raiz_site, caminho, tentar_index=True)
+                trilha.registrar_requisicao("GET" if enviar_corpo else "HEAD", caminho, status, "estatico")
                 if status != 200 or arq is None:
                     self.send_response(status)
                     self.end_headers()
                     return
                 corpo = arq.read_bytes()
                 tipo = _TIPOS_CONTEUDO.get(arq.suffix.lower(), "application/octet-stream")
-                _enviar_bytes_http(self, corpo, tipo, cabecalhos, enviar_corpo=enviar_corpo)
+                cabs_ef = cabecalhos_para_caminho(caminho, cabecalhos)
+                _enviar_bytes_http(self, corpo, tipo, cabs_ef, enviar_corpo=enviar_corpo)
 
             def do_GET(self) -> None:
                 self._servir(enviar_corpo=True)
@@ -981,14 +1107,125 @@ class ProvedorSiteCasa:
                 url_base=url_base,
                 cabecalhos_aplicados=tuple(nome for nome, _ in cabecalhos),
                 atualizar_tema=_atualizar_tema,
+                trilha=trilha,
             )
         finally:
             _encerrar_servidor_http(servidor, thread)
 
 
+class ProvedorServidorDasTelas:
+    """Serve as quatro telas do servidor das telas (`hub`, `lousa`, `fichario`, `figuras`) em 127.0.0.1."""
+
+    def suporta(self, alvo_chave: str, recorte: RecorteVisual) -> bool:
+        if alvo_chave not in TELAS_SERVIDOR_ASGI:
+            return False
+        return not (alvo_chave == "tela:hub" and recorte.exemplos)
+
+    def combinacoes(self, alvo_chave: str, recorte: RecorteVisual) -> tuple[CombinacaoVisual, ...]:
+        subvistas: tuple[str | None, ...] = (
+            tuple(recorte.subvistas)
+            if alvo_chave == "tela:fichario" and recorte.subvistas
+            else (None,)
+        )
+        itens: list[CombinacaoVisual] = []
+        for subvista in subvistas:
+            rota_base = {
+                "tela:hub": "/",
+                "tela:lousa": "/lousa/",
+                "tela:fichario": "/fichario/fichas" if subvista == "fichario" else "/fichario/",
+                "tela:figuras": "/figuras/",
+            }.get(alvo_chave, "/")
+            for largura in recorte.larguras:
+                for tema in recorte.temas:
+                    for estado in recorte.estados:
+                        itens.append(
+                            CombinacaoVisual(
+                                alvo=alvo_chave,
+                                largura=largura,
+                                tema=tema,
+                                estado=estado,
+                                rota=rota_base,
+                                subvista=subvista,
+                            )
+                        )
+        return tuple(itens)
+
+    @contextmanager
+    def abrir(
+        self,
+        alvo: AlvoVerificado,
+        pacote: PacoteVisualColhido,
+        recorte: RecorteVisual,
+    ) -> Iterator[OrigemServida]:
+        with abrir_servidor_das_telas(
+            alvo_chave=alvo.chave,
+            pacote=pacote,
+            recorte=recorte,
+        ) as srv:
+            yield OrigemServida(
+                url_base=srv.url_base,
+                cabecalhos_aplicados=srv.cabecalhos_aplicados,
+                atualizar_tema=srv.atualizar_tema,
+                atualizar_estado=srv.atualizar_estado,
+                trilha=srv.trilha,
+                rota_inicial=srv.rota_inicial_sugerida,
+            )
+
+
+class ProvedorRastreador:
+    """Serve `tela:rastreador` por sub-vista com proxy somente GET sobre `ofertas/api/rastreador.yaml`."""
+
+    def suporta(self, alvo_chave: str, recorte: RecorteVisual) -> bool:
+        del recorte
+        return alvo_chave == "tela:rastreador"
+
+    def combinacoes(self, alvo_chave: str, recorte: RecorteVisual) -> tuple[CombinacaoVisual, ...]:
+        subvistas = recorte.subvistas or ("quadros",)
+        itens: list[CombinacaoVisual] = []
+        for subvista in subvistas:
+            for largura in recorte.larguras:
+                for tema in recorte.temas:
+                    for estado in recorte.estados:
+                        itens.append(
+                            CombinacaoVisual(
+                                alvo=alvo_chave,
+                                largura=largura,
+                                tema=tema,
+                                estado=estado,
+                                rota=f"/{subvista}",
+                                subvista=subvista,
+                            )
+                        )
+        return tuple(itens)
+
+    @contextmanager
+    def abrir(
+        self,
+        alvo: AlvoVerificado,
+        pacote: PacoteVisualColhido,
+        recorte: RecorteVisual,
+    ) -> Iterator[OrigemServida]:
+        del alvo
+        with abrir_servidor_rastreador(
+            pacote=pacote,
+            recorte=recorte,
+        ) as srv:
+            yield OrigemServida(
+                url_base=srv.url_base,
+                cabecalhos_aplicados=srv.cabecalhos_aplicados,
+                atualizar_tema=srv.atualizar_tema,
+                atualizar_estado=srv.atualizar_estado,
+                atualizar_subvista=srv.atualizar_subvista,
+                trilha=srv.trilha,
+                rota_inicial=srv.rota_inicial_sugerida,
+            )
+
+
 PROVEDORES_ORIGEM_TELA: tuple[ProvedorOrigemTela, ...] = (
     ProvedorExemplosTaipa(),
     ProvedorSiteCasa(),
+    ProvedorServidorDasTelas(),
+    ProvedorRastreador(),
 )
 
 
@@ -1124,11 +1361,21 @@ def _avaliar_combinacao_tela(
         origem.atualizar_tema(comb.tema)
     if origem.atualizar_estado is not None:
         origem.atualizar_estado(comb.estado)
+    if origem.atualizar_subvista is not None and comb.subvista:
+        origem.atualizar_subvista(comb.subvista)
 
+    rota_efetiva = (
+        origem.rota_inicial(comb.estado, comb.subvista)
+        if origem.rota_inicial is not None
+        else comb.rota
+    )
     tag = comb.rotulo
     prefixo = ctx.prefixo
     apontamentos: list[Apontamento] = []
     recursos_200: list[str] = []
+    chamadas_bloqueadas: list[dict[str, str]] = []
+    violacoes_antes = len(origem.trilha.violacoes_bloqueantes()) if origem.trilha is not None else 0
+
     contexto = nav.new_context(
         viewport={"width": comb.largura, "height": ALTURA_VIEWPORT},
         color_scheme="dark" if comb.tema == "escuro" else "light",
@@ -1139,46 +1386,53 @@ def _avaliar_combinacao_tela(
 
         def _filtrar_origem(rota: Any) -> None:
             url = str(rota.request.url or "")
-            if url == origem.url_base or url.startswith((f"{origem.url_base}/", "data:")):
-                rota.continue_()
-            else:
-                apontamentos.append(
-                    _apontamento_criterio(
-                        prefixo,
-                        1,
-                        comb.alvo,
-                        tag,
-                        f"requisição bloqueada fora da origem local: {url}",
-                    )
-                )
+            metodo = str(rota.request.method or "GET").upper()
+            na_origem = url == origem.url_base or url.startswith((f"{origem.url_base}/", "data:"))
+            if not na_origem:
+                motivo = f"requisição bloqueada fora da origem local: {url}"
+                chamadas_bloqueadas.append({"metodo": metodo, "url": url, "motivo": motivo})
+                apontamentos.append(_apontamento_criterio(prefixo, 1, comb.alvo, tag, motivo))
                 rota.abort("blockedbyclient")
+                return
+            if metodo not in ("GET", "HEAD"):
+                motivo = f"método de escrita bloqueado no navegador: {metodo} {urlsplit(url).path}"
+                chamadas_bloqueadas.append({"metodo": metodo, "url": url, "motivo": motivo})
+                apontamentos.append(_apontamento_criterio(prefixo, 1, comb.alvo, tag, motivo))
+                rota.abort("blockedbyclient")
+                return
+            rota.continue_()
+
+        def _tratar_resposta(resp: Any) -> None:
+            caminho_resp = urlsplit(resp.url).path
+            if 200 <= resp.status < 400:
+                recursos_200.append(caminho_resp)
+                return
+            if comb.estado == "erro" and resp.status == 503 and not caminho_resp.startswith("/taipa/"):
+                return
+            apontamentos.append(
+                _apontamento_criterio(
+                    prefixo,
+                    1,
+                    comb.alvo,
+                    tag,
+                    f"HTTP {resp.status} em {caminho_resp}",
+                )
+            )
+
+        def _tratar_console(msg: Any) -> None:
+            if msg.type != "error":
+                return
+            texto_msg = str(msg.text or "")
+            if comb.estado == "erro" and "status of 503" in texto_msg:
+                return
+            apontamentos.append(
+                _apontamento_criterio(prefixo, 1, comb.alvo, tag, f"erro de console: {texto_msg}")
+            )
 
         contexto.route("**/*", _filtrar_origem)
         pag = contexto.new_page()
-        pag.on(
-            "response",
-            lambda resp: (
-                recursos_200.append(urlsplit(resp.url).path)
-                if 200 <= resp.status < 400
-                else apontamentos.append(
-                    _apontamento_criterio(
-                        prefixo,
-                        1,
-                        comb.alvo,
-                        tag,
-                        f"HTTP {resp.status} em {urlsplit(resp.url).path}",
-                    )
-                )
-            ),
-        )
-        pag.on(
-            "console",
-            lambda msg: apontamentos.append(
-                _apontamento_criterio(prefixo, 1, comb.alvo, tag, f"erro de console: {msg.text}")
-            )
-            if msg.type == "error"
-            else None,
-        )
+        pag.on("response", _tratar_resposta)
+        pag.on("console", _tratar_console)
         pag.on(
             "pageerror",
             lambda exc: apontamentos.append(
@@ -1197,14 +1451,25 @@ def _avaliar_combinacao_tela(
                 )
             )
             if str(req.url or "").startswith(f"{origem.url_base}/")
+            and not any(cb["url"] == str(req.url or "") for cb in chamadas_bloqueadas)
             else None,
         )
 
-        url_alvo = f"{origem.url_base}{comb.rota}"
+        url_alvo = f"{origem.url_base}{rota_efetiva}"
         pag.goto(url_alvo, wait_until="networkidle", timeout=_restante_ms(ctx.limite_mono, comb.alvo))
+        if origem.trilha is not None:
+            origem.trilha.verificar_erro_fatal()
         info = pag.evaluate(
             _JS_AGUARDAR_ESTABILIDADE,
             {"tema": comb.tema, "exemplo": comb.exemplo or ""},
+        )
+        estados_regioes = pag.evaluate(
+            _JS_PREPARAR_ESTADO,
+            {
+                "alvo": comb.alvo,
+                "estado": comb.estado,
+                "horaPadrao": HORA_CONTRATUAL_VELHO,
+            },
         )
         medicoes = pag.evaluate(
             _JS_MEDIR_TELA,
@@ -1237,6 +1502,12 @@ def _avaliar_combinacao_tela(
     finally:
         contexto.close()
 
+    if origem.trilha is not None:
+        origem.trilha.verificar_erro_fatal()
+        violacoes_atuais = origem.trilha.violacoes_bloqueantes()
+        for viol_msg in violacoes_atuais[violacoes_antes:]:
+            apontamentos.append(_apontamento_criterio(prefixo, 1, comb.alvo, tag, viol_msg))
+
     for req_path in ("/pf-ui.css", "/pf-ui.js"):
         if req_path not in recursos_200 and f"/taipa{req_path}" not in recursos_200:
             apontamentos.append(
@@ -1262,9 +1533,11 @@ def _avaliar_combinacao_tela(
 
     return apontamentos, {
         "combinacao": tag,
-        "rota": comb.rota,
+        "rota": rota_efetiva,
         "recursos_200": sorted(set(recursos_200)),
         "montagem": info,
+        "estados_regioes": estados_regioes,
+        "chamadas_bloqueadas": chamadas_bloqueadas,
         "captura": captura.arquivo if captura is not None else None,
     }
 
@@ -1331,12 +1604,21 @@ def _julgar_alvo_no_navegador(
     recorte_txt = recorte.assinatura()
     apontamentos: list[Apontamento] = []
     combinacoes_resumo: list[dict[str, Any]] = []
+    trilha_resumo: dict[str, Any] = {}
     with provedor.abrir(alvo, pacote, recorte) as origem:
         for comb in provedor.combinacoes(alvo.chave, recorte):
             aps, resumo_comb = _avaliar_combinacao_tela(nav, origem, comb, gravador, ctx)
             apontamentos.extend(aps)
             combinacoes_resumo.append(resumo_comb)
         cabecalhos_aplicados = list(origem.cabecalhos_aplicados)
+        if origem.trilha is not None:
+            origem.trilha.verificar_erro_fatal()
+            trilha_resumo = origem.trilha.resumo()
+    chamadas_bloqueadas_total = [
+        cb
+        for item in combinacoes_resumo
+        for cb in (item.get("chamadas_bloqueadas") or ())
+    ]
     apontamentos.append(
         _apontamento_criterio(
             ctx.prefixo,
@@ -1369,6 +1651,7 @@ def _julgar_alvo_no_navegador(
         servido={
             "recorte": recorte.como_dict(),
             "card": alvo.card or None,
+            "sujeito": pacote.sujeito or None,
             "pacote": pacote.como_dict(),
             "digests": dict(pacote.digests),
             "criterios_julgados": list(bloqueantes),
@@ -1376,6 +1659,8 @@ def _julgar_alvo_no_navegador(
             "leitura_pendente": [leitura],
             "navegador_aberto": True,
             "cabecalhos_aplicados": cabecalhos_aplicados,
+            "trilha": trilha_resumo,
+            "chamadas_bloqueadas": chamadas_bloqueadas_total,
             "combinacoes": combinacoes_resumo,
             **gravador.como_resumo(),
         },
@@ -1466,6 +1751,16 @@ def executar_visual_telas(
     provedores: Sequence[ProvedorOrigemTela] = PROVEDORES_ORIGEM_TELA,
 ) -> tuple[VereditoItem, ...]:
     """Julga telas e exemplos da Taipa em instância única de Chromium sob trava por host."""
+    alvo_ref = alvos[0].chave if alvos else "tela"
+    sujeitos_pacote = [
+        a.pacote_visual.sujeito
+        for a in alvos
+        if a.pacote_visual is not None and a.pacote_visual.sujeito
+    ]
+    if sujeitos_pacote:
+        exigir_sujeito_visual({"PF_SUJEITO": sujeitos_pacote[0]}, recebido=alvo_ref)
+    else:
+        exigir_sujeito_visual(None, recebido=alvo_ref)
     ctx = _ContextoExecucaoTelas(
         prefixo="VB" if REGUA_CONFERIR_TELAS_BANCADA in regua_casada.chaves else "VP",
         quesito_str=", ".join(regua_casada.chaves),
