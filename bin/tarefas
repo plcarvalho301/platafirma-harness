@@ -610,8 +610,8 @@ _recusa() { # _recusa <corpo> [http_code] [rota] [curl_err] [metodo] [curl_rc]
       fatos_json=$(printf '%s' "$corpo" | jq -c --arg det "$api_detalhe" --arg card "$card_rota" '
         (if (.fatos | type) == "object" then .fatos else {} end) as $base
         | ($base
-           + (if $card != "" and (($base.card // "") == "") then {card: $card} else {} end)
-           + (if $det != "" and (($base.detalhe // "") == "") then {detalhe: $det} else {} end)
+           + (if $card != "" and (($base["card"] // "") == "") then {card: $card} else {} end)
+           + (if $det != "" and (($base["detalhe"] // "") == "") then {detalhe: $det} else {} end)
            + (if (.comentarios | type) == "number" then {comentarios: .comentarios} else {} end)
            + (if (.validos | type) == "array" then {validos: .validos} else {} end)
            + (if (.destinos | type) == "array" then {destinos: .destinos} else {} end))
