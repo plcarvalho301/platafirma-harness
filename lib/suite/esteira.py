@@ -26,9 +26,11 @@ from analise.unidade import executar as executar_unidade_isolada
 from suite import consulta as _consulta
 from suite.admissao import DubleOlaria, OlariaIndisponivelErro, admitir
 from suite.alcance import (
-    ARQUIVOS_RAIO_TOTAL,
-    arquivo_sob_prefixo as _arquivo_sob_prefixo,
+    ARQUIVOS_RAIO_TOTAL as ARQUIVOS_RAIO_TOTAL,
     calcular_alcance_mapa,
+)
+from suite.alcance import (
+    arquivo_sob_prefixo as _arquivo_sob_prefixo,
     extrair_caminhos_ficha as _caminhos_de_ficha_componente,
     extrair_ligacoes_saida as _extrair_ligacoes_saida,
 )

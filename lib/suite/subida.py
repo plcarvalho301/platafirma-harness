@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ast
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -16,9 +16,11 @@ from typing import Any, Protocol
 from suite.admissao import OlariaIndisponivelErro
 from suite.alcance import (
     ARQUIVOS_RAIO_TOTAL,
-    arquivo_sob_prefixo as _arquivo_sob_prefixo,
     calcular_alcance_mapa,
     casar_prefixo_mais_interno,
+)
+from suite.alcance import (
+    arquivo_sob_prefixo as _arquivo_sob_prefixo,
     extrair_caminhos_ficha as _extrair_caminhos_ficha,
     extrair_ligacoes_saida as _extrair_ligacoes_saida,
 )
@@ -521,14 +523,11 @@ def calcular_raio_subida(
     leitor_efetivo: LeitorRaioSubida = _resolver_leitor(raiz, leitor)
     arquivos_norm = sorted({str(p).strip().lstrip("./") for p in arquivos_mudados if str(p).strip()})
 
-    try:
-        fichas_comp = leitor_efetivo.ler_fichas("componente")
-        fichas_iface = _ler_fichas_se_existir(leitor_efetivo, "interface")
-        fichas_srv = _ler_fichas_se_existir(leitor_efetivo, "servico")
-        fichas_stack = _ler_fichas_se_existir(leitor_efetivo, "stack")
-        fichas_bib = _ler_fichas_se_existir(leitor_efetivo, "biblioteca")
-    except OlariaIndisponivelErro:
-        raise
+    fichas_comp = leitor_efetivo.ler_fichas("componente")
+    fichas_iface = _ler_fichas_se_existir(leitor_efetivo, "interface")
+    fichas_srv = _ler_fichas_se_existir(leitor_efetivo, "servico")
+    fichas_stack = _ler_fichas_se_existir(leitor_efetivo, "stack")
+    fichas_bib = _ler_fichas_se_existir(leitor_efetivo, "biblioteca")
 
     prefixos_por_comp, interfaces_por_comp, consumos_por_comp = _indexar_fichas_componentes(
         fichas_comp,

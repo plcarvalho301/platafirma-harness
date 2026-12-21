@@ -148,9 +148,7 @@ def casar_prefixo_mais_interno(
         tam_chave = -1
         for pref in prefs:
             if arquivo_sob_prefixo(arquivo, pref):
-                tam = len(pref.strip("/"))
-                if tam > tam_chave:
-                    tam_chave = tam
+                tam_chave = max(tam_chave, len(pref.strip("/")))
         if tam_chave < 0:
             continue
         if tam_chave > melhor_tam:
@@ -174,9 +172,7 @@ def cadeia_componentes_pai(comp: str, pais_por_comp: Mapping[str, Iterable[str]]
         if atual in visitados:
             continue
         visitados.add(atual)
-        for pai in pais_por_comp.get(atual, ()):
-            if pai not in visitados:
-                fila.append(pai)
+        fila.extend(pai for pai in pais_por_comp.get(atual, ()) if pai not in visitados)
     return visitados
 
 
@@ -199,19 +195,14 @@ def _componente_no_repositorio(
     return f"repositorio:{repositorio}" in repos or repositorio in repos
 
 
-def _indexar_mapa_alcance(
+def _indexar_componentes_mapa(
     fichas_comp: Sequence[Mapping[str, Any]],
-    fichas_srv: Sequence[Mapping[str, Any]],
-    fichas_stack: Sequence[Mapping[str, Any]],
-    fichas_bib: Sequence[Mapping[str, Any]],
-    *,
-    repositorio: str = "",
-) -> _IndiceMapa:
+    repositorio: str,
+) -> tuple[dict[str, list[str]], dict[str, set[str]], dict[str, set[str]]]:
     filtrar_repo = _algum_componente_tem_repo(fichas_comp)
-    prefixos_por_comp: dict[str, list[str]] = {}
-    compoe_por_comp: dict[str, set[str]] = {}
-    pais_por_comp: dict[str, set[str]] = {}
-
+    prefixos: dict[str, list[str]] = {}
+    compoe: dict[str, set[str]] = {}
+    pais: dict[str, set[str]] = {}
     for ficha in fichas_comp:
         if not isinstance(ficha, Mapping):
             continue
@@ -219,27 +210,33 @@ def _indexar_mapa_alcance(
         if not chave_raw:
             continue
         comp = _norm_comp(chave_raw)
-        compoe_por_comp.setdefault(comp, set()).update(extrair_ligacoes_saida(ficha, ("compoe",)))
-        pais_por_comp.setdefault(comp, set()).update(
+        compoe.setdefault(comp, set()).update(extrair_ligacoes_saida(ficha, ("compoe",)))
+        pais.setdefault(comp, set()).update(
             _norm_comp(a)
             for a in extrair_ligacoes_saida(ficha, ("faz-parte-de",))
             if a.startswith("componente:")
         )
         if _componente_no_repositorio(ficha, repositorio, filtrar_por_repo=filtrar_repo):
-            prefixos_por_comp[comp] = extrair_caminhos_ficha(ficha, repositorio=repositorio)
+            prefixos[comp] = extrair_caminhos_ficha(ficha, repositorio=repositorio)
+    return prefixos, compoe, pais
 
-    stacks_por_servico: dict[str, set[str]] = {}
-    servicos_conhecidos: set[str] = set()
+
+def _indexar_servicos_e_stacks(
+    fichas_srv: Sequence[Mapping[str, Any]],
+    fichas_stack: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    stacks_por_srv: dict[str, set[str]] = {}
+    conhecidos: set[str] = set()
     for ficha_srv in fichas_srv:
         if not isinstance(ficha_srv, Mapping):
             continue
         chave_srv = str(ficha_srv.get("chave") or "").strip()
         if not chave_srv:
             continue
-        servicos_conhecidos.add(chave_srv)
+        conhecidos.add(chave_srv)
         stacks = [a for a in extrair_ligacoes_saida(ficha_srv, ("faz-parte-de",)) if a.startswith("stack:")]
         if stacks:
-            stacks_por_servico.setdefault(chave_srv, set()).update(stacks)
+            stacks_por_srv.setdefault(chave_srv, set()).update(stacks)
 
     stacks_por_bib: dict[str, set[str]] = {}
     for ficha_st in fichas_stack:
@@ -252,12 +249,19 @@ def _indexar_mapa_alcance(
             if bib.startswith("biblioteca:"):
                 stacks_por_bib.setdefault(bib, set()).add(chave_st)
         for origem in extrair_ligacoes_chegada(ficha_st, ("faz-parte-de",)):
-            if origem in servicos_conhecidos or origem.startswith("servico:"):
-                stacks_por_servico.setdefault(origem, set()).add(chave_st)
+            if origem in conhecidos or origem.startswith("servico:"):
+                stacks_por_srv.setdefault(origem, set()).add(chave_st)
+    return stacks_por_srv, stacks_por_bib
 
-    bibs_por_comp: dict[str, set[str]] = {}
-    bibs_por_srv: dict[str, set[str]] = {}
-    prefixos_por_bib: dict[str, list[str]] = {}
+
+def _indexar_bibliotecas(
+    fichas_bib: Sequence[Mapping[str, Any]],
+    repositorio: str,
+    stacks_por_bib: dict[str, set[str]],
+) -> tuple[dict[str, set[str]], dict[str, set[str]], dict[str, list[str]]]:
+    bibs_comp: dict[str, set[str]] = {}
+    bibs_srv: dict[str, set[str]] = {}
+    prefixos_bib: dict[str, list[str]] = {}
     for ficha_bib in fichas_bib:
         if not isinstance(ficha_bib, Mapping):
             continue
@@ -266,25 +270,38 @@ def _indexar_mapa_alcance(
             continue
         caminhos_bib = extrair_caminhos_ficha(ficha_bib, repositorio=repositorio)
         if caminhos_bib:
-            prefixos_por_bib[chave_bib] = caminhos_bib
+            prefixos_bib[chave_bib] = caminhos_bib
         for impl in extrair_ligacoes_saida(ficha_bib, ("implementado-por", "apoia-se-em")):
             if impl.startswith("componente:"):
-                bibs_por_comp.setdefault(_norm_comp(impl), set()).add(chave_bib)
+                bibs_comp.setdefault(_norm_comp(impl), set()).add(chave_bib)
             elif impl:
-                bibs_por_srv.setdefault(impl, set()).add(chave_bib)
+                bibs_srv.setdefault(impl, set()).add(chave_bib)
         for st in extrair_ligacoes_chegada(ficha_bib, ("importa",)):
             if st.startswith("stack:"):
                 stacks_por_bib.setdefault(chave_bib, set()).add(st)
+    return bibs_comp, bibs_srv, prefixos_bib
 
+
+def _indexar_mapa_alcance(
+    fichas_comp: Sequence[Mapping[str, Any]],
+    fichas_srv: Sequence[Mapping[str, Any]],
+    fichas_stack: Sequence[Mapping[str, Any]],
+    fichas_bib: Sequence[Mapping[str, Any]],
+    *,
+    repositorio: str = "",
+) -> _IndiceMapa:
+    prefixos_comp, compoe_comp, pais_comp = _indexar_componentes_mapa(fichas_comp, repositorio)
+    stacks_srv, stacks_bib = _indexar_servicos_e_stacks(fichas_srv, fichas_stack)
+    bibs_comp, bibs_srv, prefixos_bib = _indexar_bibliotecas(fichas_bib, repositorio, stacks_bib)
     return _IndiceMapa(
-        prefixos_por_comp=prefixos_por_comp,
-        compoe_por_comp=compoe_por_comp,
-        pais_por_comp=pais_por_comp,
-        stacks_por_servico=stacks_por_servico,
-        bibs_por_comp=bibs_por_comp,
-        bibs_por_srv=bibs_por_srv,
-        prefixos_por_bib=prefixos_por_bib,
-        stacks_por_bib=stacks_por_bib,
+        prefixos_por_comp=prefixos_comp,
+        compoe_por_comp=compoe_comp,
+        pais_por_comp=pais_comp,
+        stacks_por_servico=stacks_srv,
+        bibs_por_comp=bibs_comp,
+        bibs_por_srv=bibs_srv,
+        prefixos_por_bib=prefixos_bib,
+        stacks_por_bib=stacks_bib,
     )
 
 
@@ -383,7 +400,7 @@ def calcular_alcance_mapa(
     for comp in indice.compoe_por_comp:
         _, _, sts = _expandir_componente(comp, indice)
         if sts:
-            stack_por_comp[comp] = sorted(sts)[0].removeprefix("stack:")
+            stack_por_comp[comp] = min(sts).removeprefix("stack:")
         else:
             stack_por_comp[comp] = "harness"
 
