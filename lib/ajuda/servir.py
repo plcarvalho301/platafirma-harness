@@ -7,11 +7,11 @@ e `registro/atos.yaml` sem tocar rede nem banco, com aviso de uma linha em `stde
 from __future__ import annotations
 
 import difflib
+import json
 import os
-import re
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +39,6 @@ MARCAS_AJUDA_FLAG = frozenset({"--help", "--ajuda", "-h"})
 MARCAS_AJUDA_PALAVRA = frozenset({"ajuda", "help"})
 SAIDA_USO = 2
 MIN_ARGS_CLI = 2
-MAX_FORMAS_CURA = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +52,8 @@ class DetalheRecusaUso:
     cura: str = ""
     proximo: str = ""
     diagnostico: str = ""
+    fatos: Mapping[str, Any] = field(default_factory=dict)
+    args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,8 @@ class RespostaDespacho:
     stdout: str = ""
     stderr: str = ""
     recusa: Recusa | None = None
+    verbo: str = ""
+    ato: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,33 +227,28 @@ def construir_recusa_ato(
             codigo="variante-em-escrita",
             onde=f"{verbo} <ato>",
             recebido=recebido_limpo,
-            regra="Em ato de escrita o verbo exige o nome canônico e não traduz variante falada.",
-            cura=f"Substitua '{recebido_limpo}' pelo ato canônico '{sugerido}'.",
-            proximo=f"{verbo} {sugerido} --help",
+            fatos={"variante": recebido_limpo, "ato_canonico": sugerido},
             saida=SAIDA_USO,
         )
 
     lista_atos = ", ".join(nomes_atos)
     if not recebido_limpo.strip():
         return Recusa(
-            codigo="ato-desconhecido",
+            codigo="argumento-ausente",
             onde=f"{verbo} <ato>",
-            recebido="(ausente)",
-            regra=f"O primeiro argumento posicional precisa ser um ato declarado por {verbo}.",
-            cura=f"Falta o ato após {verbo}. Atos válidos: {lista_atos}.",
-            proximo=f"{verbo} --help",
+            recebido="",
+            fatos={"argumento": "<ato>", "formato": f"um de: {lista_atos}"},
             saida=SAIDA_USO,
         )
 
-    detalhe_sugestao = f" (você quis dizer '{sugerido}'?)" if sugerido else ""
-    proximo = f"{verbo} {sugerido} --help" if sugerido else ""
+    fatos_ato: dict[str, Any] = {"ato": recebido_limpo}
+    if sugerido:
+        fatos_ato["ato_sugerido"] = sugerido
     return Recusa(
         codigo="ato-desconhecido",
         onde=f"{verbo} <ato>",
         recebido=recebido_limpo,
-        regra=f"O primeiro argumento posicional precisa ser um ato declarado por {verbo}.",
-        cura=f"Escolha um ato válido de {verbo}{detalhe_sugestao}: {lista_atos}.",
-        proximo=proximo,
+        fatos=fatos_ato,
         saida=SAIDA_USO,
     )
 
@@ -266,16 +264,14 @@ def _recusa_flag_sem_ato(
     flag_recebida: str,
     escopo_override: str | None,
 ) -> Recusa:
+    _ = ctx
     escopo_nome = (escopo_override or "").strip() or verbo
     flag_limpa = flag_recebida.split("=", 1)[0].strip()
-    lista_atos = ", ".join(a.nome for a in ctx.espec.atos)
     return Recusa(
         codigo="flag-desconhecida",
         onde=escopo_nome,
         recebido=flag_recebida,
-        regra=f"O verbo `{escopo_nome}` espera um ato antes das opções e não aceita `{flag_limpa}` fora de um ato.",
-        cura=f"Informe um ato válido de {escopo_nome} antes das opções ({lista_atos}).",
-        proximo=f"{verbo} --help",
+        fatos={"flag": flag_limpa},
         saida=SAIDA_USO,
     )
 
@@ -325,46 +321,42 @@ def construir_recusa_flag(
         ctx.catalogo_atos.get("variantes_flag_comuns"),
         ctx.verbo_dados.get("variantes_flag"),
     )
+    _ = (escopo_ajuda, regra_escopo)
     flag_limpa = flag_recebida.split("=", 1)[0].strip()
     if flag_limpa in flags_validas:
-        cura = f"A opção '{flag_limpa}' não vale neste modo de `{escopo_nome}`."
-    else:
-        sugerida = variantes_f.get(flag_limpa)
-        if sugerida and (sugerida == flag_limpa or sugerida not in flags_validas):
-            sugerida = None
-        if not sugerida and flags_validas:
-            candidatas = [f for f in flags_validas if f != flag_limpa]
-            proximas = difflib.get_close_matches(flag_limpa, candidatas, n=1, cutoff=0.6)
-            if proximas:
-                sugerida = proximas[0]
+        return Recusa(
+            codigo="combinacao-invalida",
+            onde=escopo_nome,
+            recebido=flag_recebida,
+            fatos={
+                "opcoes": [flag_limpa],
+                "motivo_conflito": f"a opção não vale neste modo de {escopo_nome}",
+            },
+            saida=SAIDA_USO,
+        )
 
-        if sugerida and sugerida != flag_limpa and sugerida in flags_validas:
-            cura = f"Substitua '{flag_limpa}' por '{sugerida}' (opções de {escopo_nome}: {', '.join(flags_validas)})."
-        elif flags_validas:
-            cura = f"Use apenas opções aceitas por `{escopo_nome}`: {', '.join(flags_validas)}."
-        else:
-            cura = f"Remova '{flag_limpa}': `{escopo_nome}` não aceita essa opção."
+    sugerida = variantes_f.get(flag_limpa)
+    if sugerida and (sugerida == flag_limpa or sugerida not in flags_validas):
+        sugerida = None
+    if not sugerida and flags_validas:
+        candidatas = [f for f in flags_validas if f != flag_limpa]
+        proximas = difflib.get_close_matches(flag_limpa, candidatas, n=1, cutoff=0.6)
+        if proximas:
+            sugerida = proximas[0]
+
+    fatos_flag: dict[str, Any] = {"flag": flag_limpa}
+    if sugerida and sugerida != flag_limpa and sugerida in flags_validas:
+        fatos_flag["equivalente"] = sugerida
+    if flags_validas:
+        fatos_flag["aceitas"] = list(dict.fromkeys(flags_validas))
 
     return Recusa(
         codigo="flag-desconhecida",
         onde=escopo_nome,
         recebido=flag_recebida,
-        regra=regra_escopo,
-        cura=cura,
-        proximo=f"{escopo_ajuda} --help",
+        fatos=fatos_flag,
         saida=SAIDA_USO,
     )
-
-
-def _buscar_codigo_declarado(verbo_dados: Mapping[str, Any], codigo: str) -> tuple[str, str, str]:
-    for item_cod in verbo_dados.get("codigos") or ():
-        if isinstance(item_cod, Mapping) and str(item_cod.get("codigo") or "") == codigo:
-            return (
-                str(item_cod.get("regra") or ""),
-                str(item_cod.get("cura") or ""),
-                str(item_cod.get("proximo") or ""),
-            )
-    return "", "", ""
 
 
 def construir_recusa_uso(
@@ -374,72 +366,135 @@ def construir_recusa_uso(
     *,
     arvore: Path | None = None,
 ) -> Recusa:
-    """Constrói `Recusa` (saída 2) para argumento faltante, combinação proibida ou forma inválida."""
+    """Constrói `Recusa` (saída 2) com código comum de sintaxe e fatos estruturados."""
     det = detalhe or DetalheRecusaUso()
     ctx = _carregar_contexto(verbo, arvore)
     ato_obj = ctx.espec.ato_por_nome(ato)
-    regra_cfg, cura_cfg, proximo_cfg = _buscar_codigo_declarado(ctx.verbo_dados, det.codigo)
-
     ato_ref = ato_obj.nome if ato_obj is not None else (ctx.espec.atos[0].nome if ctx.espec.atos else "ler")
-    proximo_final = det.proximo or proximo_cfg or f"{verbo} {ato_ref} --help"
-    proibidos = (f"{verbo} --help", f"{verbo} --ajuda", f"{verbo} -h", f"{verbo} ajuda")
-    if proximo_final.strip() in proibidos:
-        proximo_final = f"{verbo} {ato_ref} --help"
-
-    cura_padrao = f"Use a forma `{verbo} {ato_ref}`."
-    if ato_obj and ato_obj.uso:
-        if len(ato_obj.uso) == 1:
-            cura_padrao = f"Use a forma `{ato_obj.uso[0]}`."
-        else:
-            rec_tok = (det.recebido or "").strip().split()
-            sub_rec = rec_tok[0] if rec_tok else ""
-            casadas = [
-                u for u in ato_obj.uso
-                if sub_rec and u.startswith(f"{verbo} {ato_ref} {sub_rec}")
-            ]
-            if casadas:
-                cura_padrao = f"Use a forma `{casadas[0]}`."
-            else:
-                subs_lista: list[str] = []
-                for op in ctx.verbo_dados.get("operacoes") or ():
-                    if isinstance(op, Mapping) and str(op.get("nome") or "") == ato_ref:
-                        subs_lista = [str(s) for s in (op.get("subcomandos") or ()) if str(s).strip()]
-                        break
-                if subs_lista:
-                    subs = ", ".join(subs_lista)
-                    cura_padrao = f"Use um subcomando válido de `{verbo} {ato_ref}`: {subs} (veja `{verbo} {ato_ref} --help`)."
-                else:
-                    flags_rec = [
-                        tok.split("=", 1)[0]
-                        for tok in rec_tok
-                        if tok.startswith("-") and tok != "-"
-                    ]
-                    casadas_flag = [
-                        u
-                        for u in ato_obj.uso
-                        if any(
-                            re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", u)
-                            for f in flags_rec
-                        )
-                    ]
-                    if casadas_flag:
-                        cura_padrao = f"Use a forma `{casadas_flag[0]}`."
-                    elif len(ato_obj.uso) <= MAX_FORMAS_CURA:
-                        formas = " ou ".join(f"`{u}`" for u in ato_obj.uso)
-                        cura_padrao = f"Use {formas}."
-                    else:
-                        cura_padrao = (
-                            f"Forma principal: `{ato_obj.uso[0]}` "
-                            f"(outras formas em `{verbo} {ato_ref} --help`)."
-                        )
-
+    codigo_final, fatos_uso = _normalizar_sintaxe_uso(det, verbo, ato_ref)
     return Recusa(
-        codigo=det.codigo,
+        codigo=codigo_final,
         onde=det.onde or f"{verbo} {ato}".strip(),
-        recebido=det.recebido or "(ausente)",
-        regra=det.regra or regra_cfg or f"A chamada precisa seguir a sinopse de `{verbo} {ato_ref}`.",
-        cura=det.cura or cura_cfg or cura_padrao,
-        proximo=proximo_final,
+        recebido=det.recebido,
+        fatos=fatos_uso,
+        args=det.args,
+        saida=SAIDA_USO,
+    )
+
+
+def _normalizar_sintaxe_uso(det: DetalheRecusaUso, verbo: str, ato_ref: str) -> tuple[str, dict[str, Any]]:
+    fatos = dict(det.fatos)
+    codigo = det.codigo.strip() or "forma-invalida"
+    if codigo == "argumento-invalido":
+        if fatos.get("validos"):
+            codigo = "valor-fora-da-lista"
+        elif fatos.get("excedente"):
+            codigo = "argumento-excedente"
+        elif fatos.get("opcoes"):
+            codigo = "combinacao-invalida"
+        elif fatos.get("argumento") or not det.recebido or det.recebido == "(ausente)":
+            codigo = "argumento-ausente"
+        else:
+            codigo = "forma-invalida"
+    if codigo == "argumento-ausente" and "argumento" not in fatos:
+        fatos["argumento"] = det.onde.removeprefix(f"{verbo} {ato_ref}").strip() or "<argumento>"
+    elif codigo == "argumento-excedente" and "excedente" not in fatos and det.recebido:
+        fatos["excedente"] = det.recebido
+    elif codigo == "flag-desconhecida" and "flag" not in fatos and det.recebido:
+        fatos["flag"] = det.recebido.split("=", 1)[0].strip()
+    return codigo, fatos
+
+
+def construir_recusa_argumento_ausente(
+    verbo: str,
+    ato: str,
+    argumento: str,
+    *,
+    formato: str = "",
+    onde: str = "",
+    args: Sequence[str] = (),
+) -> Recusa:
+    """Constrói `Recusa` (saída 2) com o código comum `argumento-ausente`."""
+    fatos: dict[str, Any] = {"argumento": argumento}
+    if formato:
+        fatos["formato"] = formato
+    return Recusa(
+        codigo="argumento-ausente",
+        onde=onde or f"{verbo} {ato}".strip(),
+        recebido="",
+        fatos=fatos,
+        args=tuple(args),
+        saida=SAIDA_USO,
+    )
+
+
+def construir_recusa_valor_fora_da_lista(
+    verbo: str,
+    ato: str,
+    campo: str,
+    valor: str,
+    validos: Sequence[str],
+    *,
+    equivalente: str = "",
+    onde: str = "",
+    args: Sequence[str] = (),
+) -> Recusa:
+    """Constrói `Recusa` (saída 2) com o código comum `valor-fora-da-lista`."""
+    fatos: dict[str, Any] = {"campo": campo, "valor": valor, "validos": list(validos)}
+    if equivalente:
+        fatos["equivalente"] = equivalente
+    return Recusa(
+        codigo="valor-fora-da-lista",
+        onde=onde or f"{verbo} {ato}".strip(),
+        recebido=valor,
+        fatos=fatos,
+        args=tuple(args),
+        saida=SAIDA_USO,
+    )
+
+
+def construir_recusa_argumento_excedente(
+    verbo: str,
+    ato: str,
+    excedente: str,
+    *,
+    aceitos: str = "",
+    onde: str = "",
+    args: Sequence[str] = (),
+) -> Recusa:
+    """Constrói `Recusa` (saída 2) com o código comum `argumento-excedente`."""
+    fatos: dict[str, Any] = {"excedente": excedente}
+    if aceitos:
+        fatos["aceitos"] = aceitos
+    return Recusa(
+        codigo="argumento-excedente",
+        onde=onde or f"{verbo} {ato}".strip(),
+        recebido=excedente,
+        fatos=fatos,
+        args=tuple(args),
+        saida=SAIDA_USO,
+    )
+
+
+def construir_recusa_combinacao_invalida(
+    verbo: str,
+    ato: str,
+    opcoes: Sequence[str],
+    *,
+    motivo_conflito: str = "",
+    onde: str = "",
+    args: Sequence[str] = (),
+) -> Recusa:
+    """Constrói `Recusa` (saída 2) com o código comum `combinacao-invalida`."""
+    fatos: dict[str, Any] = {"opcoes": list(opcoes)}
+    if motivo_conflito:
+        fatos["motivo_conflito"] = motivo_conflito
+    return Recusa(
+        codigo="combinacao-invalida",
+        onde=onde or f"{verbo} {ato}".strip(),
+        recebido=" ".join(opcoes),
+        fatos=fatos,
+        args=tuple(args),
         saida=SAIDA_USO,
     )
 
@@ -475,12 +530,14 @@ def _atender_ajuda_direta(ctx: _ContextoVerbo, resto: Sequence[str]) -> Resposta
             ),
             arvore=ctx.raiz,
         )
-        return RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec)
+        return RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec, verbo=verbo, ato=ato_base)
 
     return RespostaDespacho(
         atendido=True,
         saida=SAIDA_USO,
         recusa=construir_recusa_ato(verbo, alvo, arvore=ctx.raiz),
+        verbo=verbo,
+        ato="",
     )
 
 
@@ -491,6 +548,8 @@ def _atender_ajuda_pos_ato(ctx: _ContextoVerbo, ato_pedido: str, resto: Sequence
             atendido=True,
             saida=SAIDA_USO,
             recusa=construir_recusa_ato(verbo, ato_pedido, arvore=ctx.raiz),
+            verbo=verbo,
+            ato="",
         )
 
     posicionais_ato = [tok for tok in resto if tok not in MARCAS_AJUDA_FLAG and not tok.startswith("-")]
@@ -537,21 +596,24 @@ def avaliar_pedido_ajuda(
 
 
 def emitir_resposta(resp: RespostaDespacho, *, diagnostico_stderr: str = "") -> int:
-    """Escreve `stdout`/`stderr` e a `Recusa` final em JSON de 1 linha, devolvendo o código de saída."""
+    """Escreve `stdout`/`stderr` e delega a `Recusa` ao desfechante, devolvendo o código de saída."""
     if resp.stderr:
         sys.stderr.write(resp.stderr)
-    if diagnostico_stderr:
+    if diagnostico_stderr and resp.recusa is None:
         texto_diag = diagnostico_stderr if diagnostico_stderr.endswith("\n") else diagnostico_stderr + "\n"
         sys.stderr.write(texto_diag)
     if resp.stdout:
         sys.stdout.write(resp.stdout)
     if resp.recusa is not None:
-        escrever_lista([resp.recusa])
+        return escrever_lista([resp.recusa], verbo=resp.verbo, ato=resp.ato)
     return resp.saida
 
 
-def _emitir_recusa(rec: Recusa, diagnostico: str = "") -> int:
-    return emitir_resposta(RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec), diagnostico_stderr=diagnostico)
+def _emitir_recusa(rec: Recusa, diagnostico: str = "", *, verbo: str = "", ato: str = "") -> int:
+    return emitir_resposta(
+        RespostaDespacho(atendido=True, saida=SAIDA_USO, recusa=rec, verbo=verbo, ato=ato),
+        diagnostico_stderr=diagnostico,
+    )
 
 
 def atender_ajuda_se_pedida(verbo: str, argv: Sequence[str], *, arvore: Path | None = None) -> int | None:
@@ -564,7 +626,7 @@ def atender_ajuda_se_pedida(verbo: str, argv: Sequence[str], *, arvore: Path | N
 
 def recusar_ato(verbo: str, recebido: str | None, *, diagnostico: str = "", arvore: Path | None = None) -> int:
     """Emite recusa estruturada de saída 2 para ato desconhecido ou variante em escrita."""
-    return _emitir_recusa(construir_recusa_ato(verbo, recebido, arvore=arvore), diagnostico)
+    return _emitir_recusa(construir_recusa_ato(verbo, recebido, arvore=arvore), diagnostico, verbo=verbo, ato="")
 
 
 def recusar_flag(
@@ -579,6 +641,7 @@ def recusar_flag(
     arvore: Path | None = None,
 ) -> int:
     """Emite recusa estruturada de saída 2 para opção desconhecida."""
+    ato_limpo = ato.strip() if isinstance(ato, str) else ""
     return _emitir_recusa(
         construir_recusa_flag(
             verbo,
@@ -590,6 +653,8 @@ def recusar_flag(
             arvore=arvore,
         ),
         diagnostico,
+        verbo=verbo,
+        ato=ato_limpo,
     )
 
 
@@ -602,7 +667,12 @@ def recusar_uso(
 ) -> int:
     """Emite recusa estruturada de saída 2 para erro de forma/argumento."""
     det = detalhe or DetalheRecusaUso()
-    return _emitir_recusa(construir_recusa_uso(verbo, ato, det, arvore=arvore), det.diagnostico)
+    return _emitir_recusa(
+        construir_recusa_uso(verbo, ato, det, arvore=arvore),
+        det.diagnostico,
+        verbo=verbo,
+        ato=ato.strip(),
+    )
 
 
 def _separar_traco(argv: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -611,6 +681,30 @@ def _separar_traco(argv: Sequence[str]) -> tuple[list[str], list[str]]:
         idx = itens.index("--")
         return itens[:idx], itens[idx + 1 :]
     return itens, []
+
+
+_OPCOES_FATOS_ESCALARES = frozenset(
+    {"argumento", "formato", "campo", "valor", "equivalente", "excedente", "aceitos", "motivo-conflito", "flag"}
+)
+_OPCOES_FATOS_LISTA = frozenset({"validos", "opcoes", "aceitas"})
+
+
+def _registrar_opcao_recusa(chave: str, val: str, valores: dict[str, str], fatos: dict[str, Any]) -> None:
+    if chave in valores:
+        valores[chave] = val
+    elif chave == "fatos-json":
+        try:
+            lido = json.loads(val)
+        except ValueError:
+            return
+        if isinstance(lido, Mapping):
+            fatos.update(lido)
+    elif chave in _OPCOES_FATOS_ESCALARES:
+        fatos[chave.replace("-", "_")] = val
+    elif chave in _OPCOES_FATOS_LISTA:
+        itens = [item.strip() for item in val.split(",") if item.strip()]
+        if itens:
+            fatos[chave] = itens
 
 
 def _parse_opcoes_recusa_uso(opcoes: Sequence[str]) -> DetalheRecusaUso:
@@ -623,6 +717,8 @@ def _parse_opcoes_recusa_uso(opcoes: Sequence[str]) -> DetalheRecusaUso:
         "proximo": "",
         "diagnostico": "",
     }
+    fatos: dict[str, Any] = {}
+    conhecidas = set(valores) | _OPCOES_FATOS_ESCALARES | _OPCOES_FATOS_LISTA | {"fatos-json"}
     i = 0
     total = len(opcoes)
     while i < total:
@@ -631,12 +727,11 @@ def _parse_opcoes_recusa_uso(opcoes: Sequence[str]) -> DetalheRecusaUso:
             corpo = tok[2:]
             if "=" in corpo:
                 chave, val = corpo.split("=", 1)
-                if chave in valores:
-                    valores[chave] = val
+                _registrar_opcao_recusa(chave, val, valores, fatos)
                 i += 1
                 continue
-            if corpo in valores and i + 1 < total:
-                valores[corpo] = opcoes[i + 1]
+            if corpo in conhecidas and i + 1 < total:
+                _registrar_opcao_recusa(corpo, opcoes[i + 1], valores, fatos)
                 i += 2
                 continue
         i += 1
@@ -648,6 +743,7 @@ def _parse_opcoes_recusa_uso(opcoes: Sequence[str]) -> DetalheRecusaUso:
         cura=valores["cura"],
         proximo=valores["proximo"],
         diagnostico=valores["diagnostico"],
+        fatos=fatos,
     )
 
 

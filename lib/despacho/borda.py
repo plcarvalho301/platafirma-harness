@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import yaml
-from cliente_io.recusa import Recusa, formato_lista
+from cliente_io.recusa import Recusa, escrever
 
 from .cliente import (
     PRAZO_ESPERA_PADRAO_S,
@@ -254,23 +254,19 @@ def _converter_fan_out(verbo: str, valor: str) -> int:
     if not limpo or not limpo.lstrip("+-").isdigit():
         raise Recusa(
             SAIDA_USO,
-            "flag-invalida",
+            "valor-fora-da-lista",
             onde=f"{verbo} despachar/--fan-out",
             recebido=valor,
-            regra=REGRA_FORMA_DESPACHAR,
-            cura="informe inteiro maior ou igual a 1 em --fan-out <n>",
-            proximo=f"{verbo} despachar pipeline <chave> --fan-out 1",
+            fatos={"campo": "--fan-out", "valor": valor, "validos": ["inteiro >= 1"]},
         )
     numero = int(limpo)
     if numero < 1:
         raise Recusa(
             SAIDA_USO,
-            "parametro-invalido",
+            "valor-fora-da-lista",
             onde=f"{verbo} despachar/--fan-out",
             recebido=valor,
-            regra=REGRA_FORMA_DESPACHAR,
-            cura="informe inteiro maior ou igual a 1 em --fan-out <n>",
-            proximo=f"{verbo} despachar pipeline <chave> --fan-out 1",
+            fatos={"campo": "--fan-out", "valor": valor, "validos": ["inteiro >= 1"]},
         )
     return numero
 
@@ -280,12 +276,10 @@ def _converter_pedido_id(verbo: str, valor: str) -> str:
     if not limpo or ".." in limpo or "/" in limpo or "\\" in limpo or not _RE_PEDIDO.fullmatch(limpo):
         raise Recusa(
             SAIDA_USO,
-            "flag-invalida",
+            "valor-fora-da-lista",
             onde=f"{verbo} despachar/--pedido",
             recebido=valor,
-            regra=REGRA_FORMA_DESPACHAR,
-            cura="informe identificador seguro em --pedido <id> (sem barras nem '..')",
-            proximo=f"{verbo} despachar pipeline <chave> --pedido <id>",
+            fatos={"campo": "--pedido", "valor": valor, "validos": ["identificador seguro sem '/' nem '..'"]},
         )
     return limpo
 
@@ -331,22 +325,20 @@ def _converter_par_param(verbo: str, bruto: str) -> tuple[str, Any]:
     if "=" not in bruto:
         raise Recusa(
             SAIDA_USO,
-            "flag-invalida",
+            "valor-fora-da-lista",
             onde=f"{verbo} despachar/--param",
             recebido=bruto,
-            regra=REGRA_FORMA_DESPACHAR,
-            cura="use --param chave=valor",
+            fatos={"campo": "--param", "valor": bruto, "validos": ["chave=valor"]},
         )
     chave, valor = bruto.split("=", 1)
     chave_limpa = chave.strip()
     if not chave_limpa:
         raise Recusa(
             SAIDA_USO,
-            "flag-invalida",
+            "valor-fora-da-lista",
             onde=f"{verbo} despachar/--param",
             recebido=bruto,
-            regra=REGRA_FORMA_DESPACHAR,
-            cura="informe chave não vazia em --param chave=valor",
+            fatos={"campo": "--param", "valor": bruto, "validos": ["chave=valor"]},
         )
     return chave_limpa, _coercao_valor_param(valor)
 
@@ -361,11 +353,10 @@ def _consumir_flag_param(
         if prox is None:
             raise Recusa(
                 SAIDA_USO,
-                "flag-invalida",
+                "argumento-ausente",
                 onde=f"{verbo} despachar/--param",
                 recebido=arg,
-                regra=REGRA_FORMA_DESPACHAR,
-                cura="use --param chave=valor",
+                fatos={"argumento": "--param <chave=valor>", "formato": "chave=valor"},
             )
         ch_p, val_p = _converter_par_param(verbo, prox)
         estado_flags["params_cli"][ch_p] = val_p
@@ -393,11 +384,10 @@ def _consumir_flag_despachar(
         if prox is None or prox.startswith("--"):
             raise Recusa(
                 SAIDA_USO,
-                "flag-invalida",
+                "argumento-ausente",
                 onde=f"{verbo} despachar/--fan-out",
                 recebido=arg,
-                regra=REGRA_FORMA_DESPACHAR,
-                cura="informe o número de execuções após --fan-out",
+                fatos={"argumento": "--fan-out <n>", "formato": "inteiro >= 1"},
             )
         estado_flags["fan_out"] = _converter_fan_out(verbo, prox)
         return True
@@ -408,11 +398,10 @@ def _consumir_flag_despachar(
         if prox is None or prox.startswith("-"):
             raise Recusa(
                 SAIDA_USO,
-                "flag-invalida",
+                "argumento-ausente",
                 onde=f"{verbo} despachar/--pedido",
                 recebido=arg,
-                regra=REGRA_FORMA_DESPACHAR,
-                cura="informe o identificador do pedido após --pedido",
+                fatos={"argumento": "--pedido <id>", "formato": "identificador seguro"},
             )
         estado_flags["pedido_id"] = _converter_pedido_id(verbo, prox)
         return True
@@ -421,12 +410,10 @@ def _consumir_flag_despachar(
         return False
     raise Recusa(
         SAIDA_USO,
-        "flag-invalida",
+        "flag-desconhecida",
         onde=f"{verbo} despachar",
         recebido=arg,
-        regra=REGRA_FORMA_DESPACHAR,
-        cura="flags aceitas em despachar: --fan-out <n>, --pedido <id>, --param <k=v> e --json",
-        proximo=f"{verbo} despachar [<classe>] <chave> [--fan-out <n>] [--pedido <id>] [--json]",
+        fatos={"flag": arg.split("=", 1)[0], "aceitas": ["--fan-out", "--pedido", "--param", "--json"]},
     )
 
 
@@ -464,15 +451,26 @@ def converter_chamada_despachar(
         posicionais.append(tok)
         idx += 1
 
-    if not posicionais or len(posicionais) > _MAX_POSICIONAIS_DESPACHAR:
+    if not posicionais:
         raise Recusa(
             SAIDA_USO,
-            "argumento-invalido",
+            "argumento-ausente",
             onde=f"{verbo_limpo} despachar",
-            recebido=" ".join(posicionais) if posicionais else "<vazio>",
-            regra=REGRA_FORMA_DESPACHAR,
-            cura="informe [<classe>] <chave> (ex.: 'pipeline <slug>' ou '<slug>')",
-            proximo=f"{verbo_limpo} despachar pipeline <chave>",
+            recebido="",
+            fatos={"argumento": "<chave>", "formato": "[<classe>] <chave>"},
+            args=tuple(args),
+        )
+    if len(posicionais) > _MAX_POSICIONAIS_DESPACHAR:
+        raise Recusa(
+            SAIDA_USO,
+            "argumento-excedente",
+            onde=f"{verbo_limpo} despachar",
+            recebido=" ".join(posicionais),
+            fatos={
+                "excedente": " ".join(posicionais[_MAX_POSICIONAIS_DESPACHAR:]),
+                "aceitos": "[<classe>] <chave>",
+            },
+            args=tuple(args),
         )
 
     if len(posicionais) == 1:
@@ -533,28 +531,35 @@ def _converter_chamada_ler_execucao(verbo: str, argv: Sequence[str]) -> PedidoBo
         if not somente_pos and tok.startswith("-"):
             raise Recusa(
                 SAIDA_USO,
-                "flag-invalida",
+                "flag-desconhecida",
                 onde=f"{verbo} ler execucao",
                 recebido=tok,
-                regra=REGRA_LEITURA_EXECUCAO,
-                cura="a única flag aceita em ler execucao é --json",
-                proximo=f"{verbo} ler execucao <chave> [--json]",
+                fatos={"flag": tok.split("=", 1)[0], "aceitas": ["--json"]},
+                args=tuple(argv),
             )
         posicionais.append(tok)
 
     if len(posicionais) == _POSICIONAIS_LER_COM_SUBATO and posicionais[0] == "execucao":
         chave = posicionais[1].strip()
-    elif len(posicionais) == 1:
+    elif len(posicionais) == 1 and posicionais[0] != "execucao":
         chave = posicionais[0].strip()
+    elif not posicionais or (len(posicionais) == 1 and posicionais[0] == "execucao"):
+        raise Recusa(
+            SAIDA_USO,
+            "argumento-ausente",
+            onde=f"{verbo} ler execucao",
+            recebido="",
+            fatos={"argumento": "<chave>", "formato": "execucao <chave>"},
+            args=tuple(argv),
+        )
     else:
         raise Recusa(
             SAIDA_USO,
-            "argumento-invalido",
+            "argumento-excedente",
             onde=f"{verbo} ler execucao",
-            recebido=" ".join(posicionais) if posicionais else "<vazio>",
-            regra=REGRA_LEITURA_EXECUCAO,
-            cura="informe exatamente a chave da execução devolvida pelo despachar",
-            proximo=f"{verbo} ler execucao <chave>",
+            recebido=" ".join(posicionais),
+            fatos={"excedente": " ".join(posicionais), "aceitos": "execucao <chave>"},
+            args=tuple(argv),
         )
 
     if not chave:
@@ -617,14 +622,11 @@ def _escrever_recusa_borda(
     como_json: bool,
     out: TextIO,
     err: TextIO,
+    verbo: str = "",
+    ato: str = "",
 ) -> int:
-    linha = json.dumps(formato_lista([recusa]), ensure_ascii=False) + "\n"
-    err.write(linha)
-    err.flush()
-    if como_json:
-        out.write(linha)
-        out.flush()
-    return recusa.saida
+    _ = (como_json, out)
+    return escrever(recusa, fluxo=err, verbo=verbo, ato=ato)
 
 
 def executar_despachar(
@@ -666,7 +668,14 @@ def executar_despachar(
             config=amb.config_cliente,
         )
     except Recusa as recusa:
-        return _escrever_recusa_borda(recusa, como_json=pediu_json_bruto, out=out, err=err)
+        return _escrever_recusa_borda(
+            recusa,
+            como_json=pediu_json_bruto,
+            out=out,
+            err=err,
+            verbo=verbo.strip().lower(),
+            ato="despachar",
+        )
 
     if pedido.como_json:
         texto_json = resp.stdout if resp.stdout.strip() else (json.dumps(resp.dados, ensure_ascii=False) + "\n")
@@ -773,7 +782,14 @@ def executar_ler_execucao(
             diretorio_oplog=dir_oplog,
         )
     except Recusa as recusa:
-        return _escrever_recusa_borda(recusa, como_json=pediu_json_bruto, out=out, err=err)
+        return _escrever_recusa_borda(
+            recusa,
+            como_json=pediu_json_bruto,
+            out=out,
+            err=err,
+            verbo=verbo.strip().lower(),
+            ato="ler",
+        )
 
     if pedido.como_json:
         out.write(json.dumps(dados, ensure_ascii=False) + "\n")
@@ -867,7 +883,14 @@ def executar_ato(
         regra=REGRA_DECLARACAO_ATO,
         cura="encaminhe à borda de despacho apenas 'despachar' ou 'ler execucao'",
     )
-    return _escrever_recusa_borda(recusa, como_json=("--json" in argv), out=out, err=err)
+    return _escrever_recusa_borda(
+        recusa,
+        como_json=("--json" in argv),
+        out=out,
+        err=err,
+        verbo=verbo.strip().lower(),
+        ato=ato_limpo,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -877,11 +900,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if len(args) < min_tokens:
         recusa = Recusa(
             SAIDA_USO,
-            "argumento-invalido",
+            "argumento-ausente",
             onde="despacho.borda",
-            recebido=" ".join(args) or "<vazio>",
-            regra=REGRA_FORMA_DESPACHAR,
-            cura="uso: python -m despacho.borda <verbo> <despachar|ler> ...",
+            recebido=" ".join(args),
+            fatos={"argumento": "<verbo> <ato>", "formato": "<verbo> <despachar|ler> ..."},
+            args=tuple(args),
         )
         return _escrever_recusa_borda(recusa, como_json=False, out=sys.stdout, err=sys.stderr)
     return executar_ato(args[0], args[1], args[2:])
