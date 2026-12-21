@@ -289,52 +289,99 @@ _hdr_sujeito() { [ -n "$AUTOR_HDR" ] && printf '%s' "x-auth-request-preferred-us
 # recusa de regra chegava à cadeira como `curl: (22) ... error: 400`, sem uma palavra sobre
 # o que a máquina disse. Com `--fail-with-body` (curl 8.5 no host) o corpo vem, e é ele que
 # carrega o texto da máquina — inclusive a lista de destinos que este card mandou escrever.
+_tarefas_recusar() { # _tarefas_recusar <saida> <codigo> <onde> <recebido> [fatos_json] [efeito] [falha_crua_json]
+  local saida="${1:-3}" codigo="${2:-}" onde="${3:-tarefas}" recebido="${4:-}"
+  local fatos_json="${5:-{}}" efeito="${6:-nenhum}" falha_crua_json="${7:-}"
+  local aqui py rc
+  aqui="$(dirname "$(readlink -f "$0")")"
+  py="$(_pf_ajuda_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  if [ -n "$py" ] && [ -d "$aqui/../lib/desfechante" ]; then
+    rc=0
+    PYTHONPATH="$aqui/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+      "$py" - "${cmd:-}" "$saida" "$codigo" "$onde" "$recebido" "$fatos_json" "$efeito" "$falha_crua_json" <<'PY' || rc=$?
+import json
+import sys
+from cliente_io.recusa import Recusa, escrever
+
+def _sanear_fatos(bruto):
+    if not isinstance(bruto, dict):
+        return {}
+    out = {}
+    for k, v in bruto.items():
+        if not isinstance(k, str) or not k:
+            continue
+        if v is None or isinstance(v, (str, bool, int, float)):
+            out[k] = v
+        elif isinstance(v, (list, tuple)):
+            lista = [x for x in v if x is None or isinstance(x, (str, bool, int, float))]
+            if lista:
+                out[k] = lista
+    return out
+
+def _sanear_falha(bruto):
+    if not isinstance(bruto, dict) or not bruto.get("origem"):
+        return None
+    out = {}
+    for campo in ("origem", "sinal", "parte", "detalhe"):
+        val = bruto.get(campo)
+        if val is not None and str(val):
+            out[campo] = str(val)
+    return out if out.get("origem") else None
+
+ato = sys.argv[1]
+saida = int(sys.argv[2]) if sys.argv[2].isdigit() else 3
+codigo = sys.argv[3]
+onde = sys.argv[4]
+recebido = sys.argv[5]
+try:
+    fatos_raw = json.loads(sys.argv[6]) if sys.argv[6] else {}
+except ValueError:
+    fatos_raw = {}
+efeito = sys.argv[7] if sys.argv[7] in ("nenhum", "parcial", "completo", "desconhecido") else "nenhum"
+falha_raw = None
+if sys.argv[8]:
+    try:
+        falha_raw = json.loads(sys.argv[8])
+    except ValueError:
+        falha_raw = None
+
+fatos = _sanear_fatos(fatos_raw)
+if codigo == "argumento-invalido":
+    if fatos.get("validos"):
+        codigo = "valor-fora-da-lista"
+    elif fatos.get("excedente"):
+        codigo = "argumento-excedente"
+    elif fatos.get("opcoes"):
+        codigo = "combinacao-invalida"
+    elif fatos.get("flag"):
+        codigo = "flag-desconhecida"
+    elif fatos.get("argumento") or not recebido or recebido == "(ausente)":
+        codigo = "argumento-ausente"
+        fatos.setdefault("argumento", recebido or "<argumento>")
+    else:
+        codigo = "forma-invalida"
+
+rec = Recusa(
+    saida=saida,
+    codigo=codigo,
+    onde=onde,
+    recebido=recebido,
+    fatos=fatos,
+    efeito=efeito,
+    falha_crua=_sanear_falha(falha_raw),
+)
+sys.exit(escrever(rec, verbo="tarefas", ato=ato))
+PY
+    return "$rc"
+  fi
+  printf 'tarefas (%s): falha ao acionar o desfechante\n' "${codigo:-indeterminavel}" >&2
+  return "${saida:-3}"
+}
+
 _emitir_erro() { # _emitir_erro <saida> <codigo> <onde> <recebido> <regra> <cura> <proximo> [fatos_json] [dispara_override]
-  local saida="$1" codigo="$2" onde="$3" recebido="$4" regra="$5" cura="$6" proximo="$7"
-  local fatos="${8:-{}}" disp_ov="${9:-}"
-  local classe="erro" dispara="null"
-  case "$saida" in
-    1) classe="engano"; dispara="null" ;;
-    2) classe="erro"; dispara="null" ;;
-    3) classe="quebra"; dispara='"parada:anomalia"' ;;
-    4) classe="bloqueio"; dispara='"parada:negacao-expressa"' ;;
-    5) classe="indeterminavel"; dispara="null" ;;
-    *) saida=5; classe="indeterminavel"; dispara="null" ;;
-  esac
-  if [ -n "$disp_ov" ]; then
-    dispara=$(jq -Rn --arg d "$disp_ov" '$d')
-  fi
-  if ! printf '%s' "$fatos" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    fatos='{}'
-  fi
-  if [ "${#recebido}" -gt 200 ]; then
-    recebido="${recebido:0:199}…"
-  fi
-  jq -cn \
-    --argjson saida "$saida" \
-    --arg classe "$classe" \
-    --arg codigo "$codigo" \
-    --argjson dispara "$dispara" \
-    --argjson fatos "$fatos" \
-    --arg onde "$onde" \
-    --arg recebido "$recebido" \
-    --arg regra "$regra" \
-    --arg cura "$cura" \
-    --arg proximo "$proximo" \
-    '({codigo: $codigo, onde: $onde, recebido: $recebido, regra: $regra, cura: $cura, proximo: $proximo}) as $e
-     | {
-         desfecho: {
-           saida: $saida,
-           classe_saida: $classe,
-           escopo: "tarefas",
-           codigo: $codigo,
-           dispara: $dispara,
-           fatos: $fatos
-         },
-         erro: $e,
-         erros: [$e]
-       }' >&2
-  return "$saida"
+  local saida="$1" codigo="$2" onde="$3" recebido="$4"
+  local fatos="${8:-{}}"
+  _tarefas_recusar "$saida" "$codigo" "$onde" "$recebido" "$fatos" "nenhum" ""
 }
 
 _registrar_escopo_sessao() { # _registrar_escopo_sessao <chave_ou_ref>
@@ -373,9 +420,7 @@ _validar_texto_forma_card() { # _validar_texto_forma_card <rotulo_alvo> <onde> <
   local aqui py out rc=0 err_arq err_txt
   aqui="$(dirname "$(readlink -f "$0")")"
   py="$(_pf_ajuda_python)" || {
-    local msg_py="verificador indisponível: interpretador Python do harness ausente"
-    printf '%s\n' "$msg_py" >&2
-    _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
+    _tarefas_recusar 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" '{}' "nenhum" '{"origem":"dependencia","parte":"verificador"}'
     return 3
   }
   err_arq=$(mktemp)
@@ -422,17 +467,12 @@ PY
     return 0
   fi
   if [ "$rc" -eq 2 ]; then
-    local linhas_ap resumo fatos
-    linhas_ap=$(printf '%s' "$out" | jq -r '.bloqueantes[] | "  - [\(.id)] \(.mensagem) (\(.cura))"' 2>/dev/null || true)
-    resumo=$(printf '%s' "$out" | jq -r '[.bloqueantes[] | "\(.id): \(.mensagem)"] | join("; ")' 2>/dev/null || printf 'forma do card fora do padrão')
-    fatos=$(printf '%s' "$out" | jq -c --arg alvo "$rotulo_alvo" '{card: $alvo, apontamentos: (.bloqueantes // [])}' 2>/dev/null || printf '{}')
-    printf 'regra de antes barrou %s (gabarito:forma-de-card):\n%s\n' "$onde" "${linhas_ap:-  - $resumo}" >&2
-    _emitir_erro 2 "forma-de-card-invalida" "$onde" "$rotulo_alvo" "verbo:tarefas#o-que-trava" "$resumo" "$proximo" "$fatos"
+    local fatos
+    fatos=$(printf '%s' "$out" | jq -c --arg alvo "$rotulo_alvo" '{card: $alvo, apontamentos: [(.bloqueantes // [])[] | "[\(.id)] \(.mensagem)"]}' 2>/dev/null || printf '{}')
+    _tarefas_recusar 2 "forma-de-card-invalida" "$onde" "$rotulo_alvo" "$fatos" "nenhum" ""
     return 2
   fi
-  local msg_dep="verificador único indisponível ao conferir $rotulo_alvo${err_txt:+: $err_txt}"
-  printf '%s\n' "$msg_dep" >&2
-  _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" "verbo:tarefas#o-que-trava" "$msg_dep" "ops listar instancia" '{}' "parada:dependencia-externa"
+  _tarefas_recusar 3 "dependencia-sem-resposta" "$onde" "$rotulo_alvo" '{}' "nenhum" '{"origem":"dependencia","parte":"verificador"}'
   return 3
 }
 
@@ -446,21 +486,20 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
   ref_cmd=$(_ref_comando "$id")
   if ! [[ "$ref_cmd" =~ ^[0-9]+$ ]]; then
     local txt_card
-    txt_card=$(_SO_FUNIL=0 ler "$id" 2>/dev/null) || return 0
+    txt_card=$(PF_DESFECHO_ARQUIVO="" _SO_FUNIL=0 ler "$id" 2>/dev/null) || return 0
     _validar_texto_forma_card "$ref_cmd" "tarefas mover $ref_cmd $destino" "tarefas ler $ref_cmd" "$txt_card"
     return $?
   fi
   aqui="$(dirname "$(readlink -f "$0")")"
   py="$(_pf_ajuda_python)" || {
-    local msg_py="verificador indisponível: interpretador Python do harness ausente"
-    printf '%s\n' "$msg_py" >&2
-    _emitir_erro 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "$msg_py" "ops listar instancia" '{}' "parada:dependencia-externa"
+    _tarefas_recusar 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" '{}' "nenhum" '{"origem":"dependencia","parte":"verificador"}'
     return 3
   }
   local err_arq ver_out ver_err ver_rc=0
   err_arq=$(mktemp)
   ver_out=$(
     cd "$aqui/.."
+    PF_DESFECHO_ARQUIVO="" \
     PF_HARNESS_DIR="${PF_HARNESS_DIR:-$aqui/..}" \
     PF_LINT_TAREFAS="${PF_LINT_TAREFAS:-$aqui/tarefas}" \
     PF_LINT_ESTADO_DESTINO="$destino" \
@@ -476,12 +515,10 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
       return 0
     fi
     if [ "$ver_rc" -eq 1 ] || [ "$ver_rc" -eq 2 ]; then
-      printf '%s\n' "$ver_err" >&2
+      _tarefas_recusar "$ver_rc" "${cod_v:-forma-de-card-invalida}" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "$(jq -cn --arg card "$ref_cmd" '{card: $card}')" "nenhum" ""
       return "$ver_rc"
     fi
-    local msg_dep="verificador único falhou ao conferir card:$ref_cmd (saída $ver_rc)${ver_err:+: $(printf '%s' "$ver_err" | head -n 1)}"
-    printf '%s\n' "$msg_dep" >&2
-    _emitir_erro 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "$msg_dep" "ops listar instancia" '{}' "parada:dependencia-externa"
+    _tarefas_recusar 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" '{}' "nenhum" "$(jq -cn --arg s "exit-$ver_rc" '{origem: "dependencia", sinal: $s, parte: "verificador"}')"
     return 3
   fi
   local resultado
@@ -490,47 +527,31 @@ _regra_antes_mover() { # _regra_antes_mover <chave> <destino>
     return 0
   fi
   if [ "$resultado" = "nao" ]; then
-    local linhas_ap resumo fatos
-    linhas_ap=$(printf '%s' "$ver_out" | jq -r '
-      [(.apontamentos // .itens[0].apontamentos // [])[] | select((.severidade // "bloqueante") == "bloqueante")] as $b
-      | (if ($b | length) > 0 then $b else (.apontamentos // .itens[0].apontamentos // []) end)[]
-      | "  - [\(.item // .id // "forma")] \(.exigencia // .o_que_fere // .mensagem // .detalhe // "fora do padrão")\(if (.cura // "") != "" then " (" + .cura + ")" else "" end)"' 2>/dev/null || true)
-    resumo=$(printf '%s' "$ver_out" | jq -r '
+    local fatos
+    fatos=$(printf '%s' "$ver_out" | jq -c --arg card "$ref_cmd" --arg dest "$destino" '
       [(.apontamentos // .itens[0].apontamentos // [])[] | select((.severidade // "bloqueante") == "bloqueante")] as $b
       | (if ($b | length) > 0 then $b else (.apontamentos // .itens[0].apontamentos // []) end)
-      | map("\(.item // .id // "forma"): \(.exigencia // .o_que_fere // .mensagem // .detalhe // "fora do padrão")") | join("; ")' 2>/dev/null || printf 'veredito nao em gabarito:forma-de-card')
-    fatos=$(printf '%s' "$ver_out" | jq -c --arg card "$ref_cmd" --arg dest "$destino" '
-      {card: $card, destino: $dest, apontamentos: (.apontamentos // .itens[0].apontamentos // [])}' 2>/dev/null || printf '{}')
-    printf 'regra de antes barrou mover card:%s para %s (gabarito:forma-de-card):\n%s\n' "$ref_cmd" "$destino" "${linhas_ap:-  - $resumo}" >&2
-    _emitir_erro 2 "forma-de-card-invalida" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "${resumo:-veredito nao em gabarito:forma-de-card}" "tarefas verificar card:$ref_cmd" "$fatos"
+      | {card: $card, destino: $dest, apontamentos: map("\(.item // .id // "forma"): \(.exigencia // .o_que_fere // .mensagem // .detalhe // "fora do padrão")")}' 2>/dev/null || printf '{}')
+    _tarefas_recusar 2 "forma-de-card-invalida" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "$fatos" "nenhum" ""
     return 2
   fi
-  local causa_inc
-  causa_inc=$(printf '%s' "$ver_out" | jq -r '.veredito.causa // "veredito inconclusivo ou resposta ilegível do verificador"' 2>/dev/null || printf 'resposta ilegível do verificador')
-  printf 'verificador único inconclusivo ao conferir card:%s: %s\n' "$ref_cmd" "$causa_inc" >&2
-  _emitir_erro 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" "verbo:tarefas#o-que-trava" "$causa_inc" "ops listar instancia" '{}' "parada:dependencia-externa"
+  _tarefas_recusar 3 "dependencia-sem-resposta" "tarefas mover $ref_cmd $destino" "card:$ref_cmd" '{}' "nenhum" '{"origem":"dependencia","parte":"verificador"}'
   return 3
 }
 
 _parse_capacidade_arg() { # _parse_capacidade_arg <onde> <proximo> <argc_rest> <valor> [checar_forma=0|1]
   local onde="$1" proximo="$2" argc_rest="$3" valor="$4" checar_forma="${5:-0}"
   if [ "$argc_rest" -lt 2 ] || [ -z "$valor" ] || [[ "$valor" == --* ]]; then
-    local msg_cap="A opção --capacidade exige o slug de uma capacidade do catálogo oficial (ex.: --capacidade tarefas)."
-    printf '%s\n' "$msg_cap" >&2
-    _emitir_erro 2 "argumento-invalido" "$onde" "--capacidade" "verbo:tarefas#o-que-trava" "$msg_cap" "$proximo"
+    _tarefas_recusar 2 "argumento-ausente" "$onde" "--capacidade" '{"argumento":"--capacidade","formato":"slug de capacidade do catálogo oficial (ex.: tarefas)"}' "nenhum" ""
     return 2
   fi
   local slug="${valor#capacidade:}"
   if [ -z "$slug" ]; then
-    local msg_cap="A opção --capacidade exige o slug de uma capacidade do catálogo oficial (ex.: --capacidade tarefas)."
-    printf '%s\n' "$msg_cap" >&2
-    _emitir_erro 2 "argumento-invalido" "$onde" "$valor" "verbo:tarefas#o-que-trava" "$msg_cap" "$proximo"
+    _tarefas_recusar 2 "argumento-ausente" "$onde" "$valor" '{"argumento":"--capacidade","formato":"slug de capacidade do catálogo oficial (ex.: tarefas)"}' "nenhum" ""
     return 2
   fi
   if [ "$checar_forma" -eq 1 ] && ! [[ "$slug" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-    local msg_cf="Forma inválida de capacidade: '$valor'; use o slug canônico da capacidade no catálogo oficial (ex.: tarefas)."
-    printf '%s\n' "$msg_cf" >&2
-    _emitir_erro 2 "argumento-invalido" "$onde" "$valor" "verbo:tarefas#o-que-trava" "$msg_cf" "busca listar capacidade"
+    _tarefas_recusar 2 "valor-fora-da-lista" "$onde" "$valor" "$(jq -cn --arg v "$valor" '{campo: "--capacidade", valor: $v, validos: ["slug canônico de capacidade (consulte busca listar capacidade)"]}')" "nenhum" ""
     return 2
   fi
   printf '%s' "$slug"
@@ -542,7 +563,7 @@ _regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cade
   [ "$estado" != "captada" ] || return 0
   local orig_eff="$originacao" exec_eff="$executor"
   if [ -z "$orig_eff" ] && [ -n "$pai" ]; then
-    orig_eff=$(busca GET "/itens/$pai" 2>/dev/null | jq -r '.tipo_demanda // empty' 2>/dev/null || true)
+    orig_eff=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 busca GET "/itens/$pai" 2>/dev/null | jq -r '.tipo_demanda // empty' 2>/dev/null || true)
   fi
   [ -n "$orig_eff" ] || orig_eff="negocio"
   [ -n "$exec_eff" ] || exec_eff="$cadeira"
@@ -558,140 +579,80 @@ _regra_antes_criar() { # _regra_antes_criar <titulo> <nivel_nome> <estado> <cade
   _validar_texto_forma_card "rascunho:${nivel_nome}" "tarefas criar" "$prox_modelo" "$rascunho"
 }
 
-_recusa() { # lê o corpo do erro em $1 (e opcionalmente $2=http_code $3=rota $4=curl_err) e emite diagnóstico + JSON estruturado
-  local corpo="${1:-}" http_code="${2:-}" rota="${3:-}" curl_err="${4:-}"
-  local api_cod="" erro="" frase="" exige="" caminho="" motivos="" aceitos="" fatos_json='{}'
+_recusa() { # _recusa <corpo> [http_code] [rota] [curl_err] [metodo] [curl_rc]
+  local corpo="${1:-}" http_code="${2:-}" rota="${3:-}" curl_err="${4:-}" metodo="${5:-GET}" curl_rc="${6:-0}"
+  local api_type="" api_cod="" eh_migrada=0 fatos_json='{}'
   if [ -n "$corpo" ] && printf '%s' "$corpo" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    api_cod=$(printf '%s' "$corpo" | jq -r '
-      if (.codigo // "") != "" then .codigo
-      elif ((.type // "") | startswith("urn:platafirma:rastreador:problema:")) then (.type | split(":") | last)
-      else empty end' 2>/dev/null || true)
-    erro=$(printf '%s' "$corpo" | jq -r '.detail // .erro // empty' 2>/dev/null || true)
-    frase=$(printf '%s' "$corpo" | jq -r '.frase_destinos // empty' 2>/dev/null || true)
-    exige=$(printf '%s' "$corpo" | jq -r '.exige // empty' 2>/dev/null || true)
-    caminho=$(printf '%s' "$corpo" | jq -r '(.caminho // []) | map(
-      if type == "object" then
-        if (.rotulo // "") != "" then (if (.rotulo | test("^(t[0-9]+|dt-|pe-)")) then .rotulo else "#\(.rotulo)" end)
-        elif ((.chave // "") | tostring | test("\\.t[0-9]+$")) then (.chave | tostring | sub("^.*\\."; ""))
-        elif ((.chave // "") | tostring | test("^[0-9]{4}\\.[0-9]+$")) then "#" + (.chave | tostring | sub("^[0-9]{4}\\."; ""))
-        elif (.chave // "") != "" then (.chave | tostring)
-        else "#\(.id // "?")" end
-      else
-        if (tostring | test("^(t[0-9]+|dt-|pe-|#)")) then tostring
-        elif (tostring | test("\\.t[0-9]+$")) then (tostring | sub("^.*\\."; ""))
-        elif (tostring | test("^[0-9]{4}\\.[0-9]+$")) then "#" + (tostring | sub("^[0-9]{4}\\."; ""))
-        else "#\(.)" end
-      end) | join(" → ")' 2>/dev/null || true)
-    motivos=$(printf '%s' "$corpo" | jq -r '(.motivos // [])[] | "  \(.codigo)\t\(.nome)"' 2>/dev/null || true)
-    aceitos=$(printf '%s' "$corpo" | jq -r '(.aceitos // [])[] | "  aceito: \(.codigo) (\(.nome))"' 2>/dev/null || true)
-    fatos_json=$(printf '%s' "$corpo" | jq -c '
-      (if (.fatos | type) == "object" then .fatos else {} end)
-      + ([
-          "detail", "destinos", "frase_destinos", "caminho", "motivos", "validos",
-          "faltam", "abertos", "vivos_story", "insumos_story", "exige",
-          "apagado", "aceitos", "linha", "recusados",
-          "comentario_id", "insumo_id", "estado",
-          "fluxo", "fluxos_validos", "secao"
-        ] as $ks | . as $c | reduce $ks[] as $k ({}; if ($c[$k] != null) then . + {($k): $c[$k]} else . end))' 2>/dev/null || printf '{}')
-  fi
-  if [ -z "$erro" ] && [ -n "$(printf '%s' "$corpo" | tr -d '[:space:]')" ]; then
-    erro=$(printf '%s' "$corpo" | tr '\r\n' ' ' | cut -c1-300)
-  fi
-  [ -n "$frase" ] && erro="$erro · $frase"
-  erro="${erro//\`?cascata=1\`/\`--cascata\`}"
-  if [ "$exige" = "registro-de-negocio" ]; then
-    erro="$erro · tarefas criar \"<título>\" --registro \"<porquê>\" (com --estado priorizada exige corpo no padrão; item existente: tarefas comentar <id> \"registro de negócio: <porquê>\" e repita o ato)"
-  fi
-  [ -n "$caminho" ] && erro="$erro · caminho: $caminho"
-  if [ -z "$erro" ]; then
-    local onde_r="${rota:+ ($rota)}" detalhe="sem corpo de erro"
-    if [ -n "$http_code" ] && [ "$http_code" != "000" ]; then
-      detalhe="HTTP $http_code, sem corpo de erro"
-    elif [ -n "$curl_err" ]; then
-      detalhe="$curl_err"
+    api_type=$(printf '%s' "$corpo" | jq -r 'if (.type | type) == "string" then .type else empty end' 2>/dev/null || true)
+    api_cod=$(printf '%s' "$corpo" | jq -r 'if (.codigo | type) == "string" then .codigo else empty end' 2>/dev/null || true)
+    if [[ "$api_type" == https://platafirma.interno/problemas/rastreador/* ]]; then
+      eh_migrada=1
+      [ -n "$api_cod" ] || api_cod="${api_type#https://platafirma.interno/problemas/rastreador/}"
+      fatos_json=$(printf '%s' "$corpo" | jq -c 'if (.fatos | type) == "object" then .fatos else {} end' 2>/dev/null || printf '{}')
     fi
-    erro="falha ao falar com o rastreador em $BASE${onde_r} ($detalhe)"
   fi
-  printf '%s\n' "$erro" >&2
-  [ -n "$motivos" ] && printf 'motivos (um destes códigos em --motivo):\n%s\n' "$motivos" >&2
-  [ -n "$aceitos" ] && printf '%s\n' "$aceitos" >&2
-  local saida=1 cod_verbo="" disp_ov="" proximo="" ato_atual="${cmd:-ler}"
+  local ato_atual="${cmd:-ler}" onde_ref="tarefas ${cmd:-ler}" efeito_base="desconhecido"
+  if [ "${metodo^^}" = "GET" ]; then
+    efeito_base="nenhum"
+  fi
+  local rota_fatos; rota_fatos=$(jq -cn --arg r "${rota:-$BASE}" '{rota: $r}')
   case "$http_code" in
     ''|000)
-      saida=3; cod_verbo="rastreador-indisponivel"; disp_ov="parada:dependencia-externa"; proximo="ops listar instancia" ;;
+      local origem="http" sinal="curl-${curl_rc:-0}" ef_ind="$efeito_base"
+      if [ "$curl_rc" = "28" ]; then
+        origem="prazo"; sinal="timeout"
+      elif [ "$curl_rc" = "7" ]; then
+        ef_ind="nenhum"
+      fi
+      _tarefas_recusar 3 "rastreador-indisponivel" "$onde_ref" "${rota:-$BASE}" "$rota_fatos" "$ef_ind" \
+        "$(jq -cn --arg o "$origem" --arg s "$sinal" '{origem: $o, sinal: $s, parte: "rastreador"}')"
+      return $?
+      ;;
     503)
-      saida=3; disp_ov="parada:dependencia-externa"; proximo="ops listar instancia"
+      local cod_503="rastreador-indisponivel"
       case "$api_cod" in
-        banco-indisponivel|eventos-indisponivel|catalogo-indisponivel) cod_verbo="$api_cod" ;;
-        *) cod_verbo="rastreador-indisponivel" ;;
-      esac ;;
-    500|502|504)
-      saida=5; cod_verbo="${api_cod:-falha-interna}"; proximo="ops listar instancia" ;;
+        banco-indisponivel|eventos-indisponivel|catalogo-indisponivel) cod_503="$api_cod" ;;
+      esac
+      _tarefas_recusar 3 "$cod_503" "$onde_ref" "${rota:-$BASE}" "$rota_fatos" "nenhum" \
+        '{"origem":"http","sinal":"http-503","parte":"rastreador"}'
+      return $?
+      ;;
     401)
-      saida=4; cod_verbo="sujeito-ausente"; proximo="" ;;
+      _tarefas_recusar 4 "sujeito-ausente" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "nenhum" \
+        '{"origem":"http","sinal":"http-401","parte":"rastreador"}'
+      return $?
+      ;;
     403)
-      saida=4; proximo=""
+      local cod_403="recusa-de-papel"
       case "$api_cod" in
-        origem-estranha|recusa-de-papel) cod_verbo="$api_cod" ;;
-        sem-sujeito) cod_verbo="sujeito-ausente" ;;
-        *) cod_verbo="recusa-de-papel" ;;
-      esac ;;
-    404)
-      saida=1
-      case "$rota" in
-        *"/insumos/"*) cod_verbo="insumo-inexistente"; proximo="tarefas insumo --help" ;;
-        *) cod_verbo="card-inexistente"; proximo="tarefas listar" ;;
-      esac ;;
-    410)
-      saida=1; cod_verbo="card-apagado"; proximo="tarefas listar" ;;
-    400|422)
-      saida=2
-      case "$api_cod" in
-        argumento-invalido|transicao-recusada|valor-fora-do-registro|veredito-invalido|estagio-proibido|trecho-invalido|cascata-exigida|motivo-ausente|pai-ausente|registro-ausente|combinacao-invalida|tipo-modelo-invalido)
-          cod_verbo="$api_cod" ;;
-        *) cod_verbo="argumento-invalido" ;;
+        origem-estranha|recusa-de-papel) cod_403="$api_cod" ;;
+        sem-sujeito|sujeito-ausente)     cod_403="sujeito-ausente" ;;
       esac
-      case "$cod_verbo" in
-        transicao-recusada) proximo="tarefas estados" ;;
-        veredito-invalido)  proximo="tarefas aceite --help" ;;
-        valor-fora-do-registro)
-          if printf '%s' "$erro" | grep -qiE 'capacidad'; then
-            proximo="busca listar capacidade"
-          else
-            proximo="tarefas estados"
-          fi ;;
-        *)                  proximo="tarefas $ato_atual --help" ;;
-      esac
-      case "$erro" in
-        *"fluxo desconhecido"*|*"não aceita card"*|*"não existe na projeção"*)
-          proximo="tarefas fluxo listar" ;;
-      esac ;;
-    409)
-      case "$api_cod" in
-        sem-rodada-aberta)       saida=1; cod_verbo="sem-rodada-aberta"; proximo="tarefas aceite --help" ;;
-        card-entregue)           saida=1; cod_verbo="card-entregue"; proximo="tarefas listar" ;;
-        conflito-de-ideia)       saida=1; cod_verbo="conflito-de-ideia"; proximo="tarefas listar" ;;
-        balde-ja-saiu)           saida=1; cod_verbo="balde-ja-saiu"; proximo="tarefas dt listar" ;;
-        posto-em-disputa)        saida=2; cod_verbo="posto-em-disputa"; proximo="tarefas $ato_atual --help" ;;
-        ciclo-de-bloqueio)       saida=2; cod_verbo="ciclo-de-bloqueio"; proximo="tarefas bloquear --help" ;;
-        vinculo-invalido)        saida=2; cod_verbo="vinculo-invalido"; proximo="tarefas $ato_atual --help" ;;
-        insumo-estado-invalido)  saida=2; cod_verbo="insumo-estado-invalido"; proximo="tarefas insumo --help" ;;
-        despacho-sem-elegiveis)  saida=2; cod_verbo="despacho-sem-elegiveis"; proximo="tarefas dt listar" ;;
-        *)                       saida=2; cod_verbo="${api_cod:-vinculo-invalido}"; proximo="tarefas $ato_atual --help" ;;
-      esac ;;
-    405)
-      saida=2; cod_verbo="metodo-nao-permitido"; proximo="tarefas --help" ;;
-    413)
-      saida=2; cod_verbo="corpo-grande"; proximo="tarefas $ato_atual --help" ;;
+      _tarefas_recusar 4 "$cod_403" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "nenhum" \
+        '{"origem":"http","sinal":"http-403","parte":"rastreador"}'
+      return $?
+      ;;
     429)
-      saida=2; cod_verbo="limite-de-erros"; proximo="" ;;
-    5*)
-      saida=5; cod_verbo="${api_cod:-falha-interna}"; proximo="ops listar instancia" ;;
-    *)
-      saida=1; cod_verbo="${api_cod:-card-inexistente}"; proximo="tarefas listar" ;;
+      _tarefas_recusar 5 "limite-de-erros" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "nenhum" \
+        '{"origem":"http","sinal":"http-429","parte":"rastreador"}'
+      return $?
+      ;;
   esac
-  _emitir_erro "$saida" "$cod_verbo" "tarefas ${ato_atual}${rota:+ ($rota)}" "${rota:-$BASE}" "verbo:tarefas#o-que-trava" "$erro" "$proximo" "$fatos_json" "$disp_ov"
-  return "$saida"
+  if [ "$eh_migrada" -eq 1 ] && [ -n "$api_cod" ]; then
+    local ef_mig="nenhum"
+    case "$http_code" in 5*) ef_mig="$efeito_base" ;; esac
+    _tarefas_recusar 2 "$api_cod" "$onde_ref" "${rota:-$BASE}" "$fatos_json" "$ef_mig" \
+      "$(jq -cn --arg s "http-${http_code}" '{origem: "http", sinal: $s, parte: "rastreador"}')"
+    return $?
+  fi
+  # Recusa não migrada da API atual do rastreador: saída 5 (resultado-incerto) sem ler texto livre (2026.5192.r7).
+  local cod_unmig="indeterminavel"
+  case "$http_code" in 500|502|504|5*) cod_unmig="falha-interna" ;; esac
+  local fatos_unmig
+  fatos_unmig=$(jq -cn --arg r "${rota:-$BASE}" --arg st "${http_code:-0}" '{rota: $r, http_status: ($st | tonumber? // 0)}')
+  _tarefas_recusar 5 "$cod_unmig" "$onde_ref" "${rota:-$BASE}" "$fatos_unmig" "$efeito_base" \
+    "$(jq -cn --arg s "http-${http_code:-0}" '{origem: "http", sinal: $s, parte: "rastreador"}')"
+  return $?
 }
 
 # RECUSA E' FALHA (medido 12/09/2026): `|| _recusa` imprimia a causa e a funcao seguia
@@ -701,6 +662,7 @@ _exec_curl_cru() { # _exec_curl_cru MÉTODO /caminho [corpo_em_stdin=0|1]  — s
   local metodo="$1" caminho="$2" com_corpo="${3:-0}"
   local err_arq rc=0 bruto="" http_code="" saida="" curl_err=""
   local -a args=(-sS --fail-with-body -w $'\n%{http_code}' -X "$metodo" "$BASE$caminho")
+  [ -n "${_TAREFAS_CURL_MAX_TIME:-}" ] && args+=(--max-time "$_TAREFAS_CURL_MAX_TIME")
   [ -n "$AUTOR_HDR" ] && args+=(-H "x-auth-request-preferred-username: $AUTOR_HDR")
   [ -n "$CADEIRA_HDR" ] && args+=(-H "x-pf-cadeira: $CADEIRA_HDR")
   [ -n "${PF_SESSAO:-}" ] && args+=(-H "x-pf-sessao: $PF_SESSAO")
@@ -727,8 +689,8 @@ _exec_curl_cru() { # _exec_curl_cru MÉTODO /caminho [corpo_em_stdin=0|1]  — s
         ;;
       *) http_code=""; saida="$bruto" ;;
     esac
-    local rc_rec=1
-    _recusa "$saida" "$http_code" "$metodo $caminho" "$curl_err" || rc_rec=$?
+    local rc_rec=5
+    _recusa "$saida" "$http_code" "$metodo $caminho" "$curl_err" "$metodo" "$rc" || rc_rec=$?
     return "$rc_rec"
   fi
   local ultima="${bruto##*$'\n'}"
@@ -854,8 +816,7 @@ _funil_recusa() { # _funil_recusa <json do card>
     msg="card $r é terminal ($estado); leia por $prox"
     fatos=$(jq -cn --arg card "$r" --arg estado "$estado" '{card: $card, estado: $estado}')
   fi
-  printf '%s\n' "$msg" >&2
-  _emitir_erro 1 "card-terminal" "tarefas ${cmd:-ler}" "$r" "verbo:tarefas#o-que-trava" "$msg" "$prox" "$fatos"
+  _tarefas_recusar 1 "card-terminal" "tarefas ${cmd:-ler}" "$r" "$fatos" "nenhum" ""
   return 1
 }
 
@@ -1035,38 +996,31 @@ monta_query() { # monta_query "$@" -> ecoa a query string
   while [ $# -gt 0 ]; do
     case "$1" in
       --cadeira)
-        # A LISTA DE CADEIRAS NÃO MORA AQUI (#2856 linha 125): a API a conhece e recusa o nome
-        # desconhecido com a própria mensagem. Uma cópia no verbo ficava para trás a cada
-        # cadeira nova (engenharia, direito e inteligência foram recusadas por isso).
-        local cad="${2:?--cadeira pede o nome da cadeira}"
-        q="$q&cadeira=$cad"; shift 2 ;;
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--cadeira" '{"argumento":"--cadeira","formato":"slug da cadeira"}'; exit 2; }
+        q="$q&cadeira=$2"; shift 2 ;;
       --estado)
-        # A LISTA DE ESTADOS NÃO MORA AQUI: estado novo entra no
-        # registro por INSERT (`despriorizada` entrou pela 016), e uma cópia no verbo recusaria o
-        # estado que a API já serve. A API recusa o desconhecido com a própria mensagem, que
-        # traz a lista dos válidos.
-        local est="${2:?--estado pede o nome do estado}"
-        q="$q&estado=$est"; shift 2 ;;
-      # ORIGINAÇÃO É O `tipo_demanda` DO ITEM: o verbo usa o vocabulário do rastreador e a API,
-      # a coluna. O valor fora do registro sai 422 por lá, com os válidos; a lista não está aqui.
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--estado" '{"argumento":"--estado","formato":"slug do estado"}'; exit 2; }
+        q="$q&estado=$2"; shift 2 ;;
       --originacao)
-        local orig="${2:?--originacao pede negocio, tecnico ou incidente}"
-        q="$q&tipo_demanda=$orig"; shift 2 ;;
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--originacao" '{"argumento":"--originacao","formato":"negocio, tecnico ou incidente"}'; exit 2; }
+        q="$q&tipo_demanda=$2"; shift 2 ;;
       --executor)
-        local exe="${2:?--executor pede o nome da cadeira}"
-        q="$q&executor=$exe"; shift 2 ;;
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--executor" '{"argumento":"--executor","formato":"slug da cadeira"}'; exit 2; }
+        q="$q&executor=$2"; shift 2 ;;
       --capacidade)
         local cap_s
         cap_s=$(_parse_capacidade_arg "tarefas ${cmd:-listar}" "tarefas ${cmd:-listar} --help" "$#" "${2:-}" 1) || return $?
         q="$q&capacidade=$(_url_enc "$cap_s")"; shift 2 ;;
       --pai)
-        local p_id; p_id=$(so_id "${2:?--pai pede o id do pai}") || return $?
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--pai" '{"argumento":"--pai","formato":"chave do card pai"}'; exit 2; }
+        local p_id; p_id=$(so_id "$2") || return $?
         q="$q&pai=$p_id"; shift 2 ;;
       --paradas) shift ;;
       --fluxo)
-        [ $# -ge 2 ] && [ -n "$2" ] || { echo "--fluxo pede o slug do fluxo" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--fluxo" '{"argumento":"--fluxo","formato":"slug do fluxo"}'; exit 2; }
         shift 2 ;;
       --nivel)
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--nivel" '{"argumento":"--nivel","formato":"epico, feature, story, task, ideia ou pequena-entrega"}'; exit 2; }
         local n
         case "${2:-}" in
           épico|epico|0)     n=0 ;;
@@ -1076,25 +1030,27 @@ monta_query() { # monta_query "$@" -> ecoa a query string
           ideia|4)           n=4 ;;
           pequena-entrega|5) n=5 ;;
           *)
-            local msg_nv="nível desconhecido: ${2:-} (épico, feature, story, task, ideia, pequena-entrega)"
-            printf '%s\n' "$msg_nv" >&2
-            _emitir_erro 2 "argumento-invalido" "tarefas ${cmd:-listar}" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_nv" "tarefas ${cmd:-listar} --help"
+            _tarefas_recusar 2 "valor-fora-da-lista" "tarefas ${cmd:-listar}" "${2:-}" "$(jq -cn --arg v "${2:-}" '{campo: "--nivel", valor: $v, validos: ["epico","feature","story","task","ideia","pequena-entrega"]}')"
             exit 2 ;;
         esac
         q="$q&nivel=$n"; shift 2 ;;
       --campos)
-        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z_]+(,[a-z_]+)*$ ]]; then
-          local msg_cp="--campos exige lista de campos separados por vírgula (ex.: id,titulo,estado)"
-          printf '%s\n' "$msg_cp" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas ${cmd:-listar}" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_cp" "tarefas ${cmd:-listar} --help"
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--campos" '{"argumento":"--campos","formato":"lista de campos separados por vírgula"}'
+          exit 2
+        fi
+        if ! [[ "$2" =~ ^[a-z_]+(,[a-z_]+)*$ ]]; then
+          _tarefas_recusar 2 "valor-fora-da-lista" "tarefas ${cmd:-listar}" "$2" "$(jq -cn --arg v "$2" '{campo: "--campos", valor: $v, validos: ["campos em minúsculas separados por vírgula (ex.: id,titulo,estado)"]}')"
           exit 2
         fi
         campos_req="$2"; shift 2 ;;
       --ultimos)
-        if [ $# -lt 2 ] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
-          local msg_ul="--ultimos exige inteiro positivo"
-          printf '%s\n' "$msg_ul" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas ${cmd:-listar}" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_ul" "tarefas ${cmd:-listar} --help"
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          _tarefas_recusar 2 "argumento-ausente" "tarefas ${cmd:-listar}" "--ultimos" '{"argumento":"--ultimos","formato":"inteiro positivo"}'
+          exit 2
+        fi
+        if ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+          _tarefas_recusar 2 "valor-fora-da-lista" "tarefas ${cmd:-listar}" "$2" "$(jq -cn --arg v "$2" '{campo: "--ultimos", valor: $v, validos: ["inteiro positivo"]}')"
           exit 2
         fi
         tem_ultimos=1; shift 2 ;;
@@ -1102,7 +1058,8 @@ monta_query() { # monta_query "$@" -> ecoa a query string
       -*)
         ajuda_recusar_flag tarefas "${cmd:-listar}" "$1" ;;
       *)
-        ajuda_recusar_uso tarefas "${cmd:-listar}" --recebido "$1" --proximo "tarefas ${cmd:-listar} --help" ;;
+        _tarefas_recusar 2 "argumento-excedente" "tarefas ${cmd:-listar}" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas opções de filtro"}')"
+        exit 2 ;;
     esac
   done
   # Envia campos= na query HTTP quando todos os campos pertencem às colunas aceitas pela API
@@ -1158,10 +1115,13 @@ listar_quadro() {
   local tipo="" paradas=0 json=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --quadro)  tipo="${2:?--quadro pede discovery ou delivery}"; shift 2 ;;
+      --quadro)
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas listar" "--quadro" '{"argumento":"--quadro","formato":"discovery ou delivery"}'; exit 2; }
+        tipo="$2"; shift 2 ;;
       --paradas) paradas=1; shift ;;
       --json)    json=1; shift ;;
-      *) echo "tarefas listar --quadro: opção desconhecida: $1 (só --paradas e --json)" >&2; exit 2 ;;
+      -*) ajuda_recusar_flag tarefas listar "$1" ;;
+      *)  _tarefas_recusar 2 "argumento-excedente" "tarefas listar" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "--quadro, --paradas e --json"}')"; exit 2 ;;
     esac
   done
   local q=""
@@ -1234,20 +1194,24 @@ listar() { # listar [filtros] [--fluxo <slug>] [--paradas] [--ultimos <n>] [--js
   while [ $# -gt 0 ]; do
     case "$1" in
       --ultimos)
-        if [ $# -lt 2 ] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
-          local msg_ul="--ultimos exige inteiro positivo"
-          printf '%s\n' "$msg_ul" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas listar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_ul" "tarefas listar --help"
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          _tarefas_recusar 2 "argumento-ausente" "tarefas listar" "--ultimos" '{"argumento":"--ultimos","formato":"inteiro positivo"}'
+          exit 2
+        fi
+        if ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+          _tarefas_recusar 2 "valor-fora-da-lista" "tarefas listar" "$2" "$(jq -cn --arg v "$2" '{campo: "--ultimos", valor: $v, validos: ["inteiro positivo"]}')"
           exit 2
         fi
         ultimos="$2"
         shift 2
         ;;
       --fluxo)
-        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-          local msg_fl="--fluxo exige o slug de um fluxo (ex.: construir-entrega ou especificar-entregas)"
-          printf '%s\n' "$msg_fl" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas listar" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          _tarefas_recusar 2 "argumento-ausente" "tarefas listar" "--fluxo" '{"argumento":"--fluxo","formato":"slug de fluxo"}'
+          exit 2
+        fi
+        if ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          _tarefas_recusar 2 "valor-fora-da-lista" "tarefas listar" "$2" "$(jq -cn --arg v "$2" '{campo: "--fluxo", valor: $v, validos: ["slug de fluxo (consulte tarefas fluxo listar)"]}')"
           exit 2
         fi
         filtro_fluxo="$2"
@@ -1312,20 +1276,24 @@ listar_tudo() { # listar_tudo [filtros] [--fluxo <slug>] [--json] [--ultimos <n>
   while [ $# -gt 0 ]; do
     case "$1" in
       --ultimos)
-        if [ $# -lt 2 ] || ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
-          local msg_ul="--ultimos exige inteiro positivo"
-          printf '%s\n' "$msg_ul" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas listar-tudo" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_ul" "tarefas listar-tudo --help"
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          _tarefas_recusar 2 "argumento-ausente" "tarefas listar-tudo" "--ultimos" '{"argumento":"--ultimos","formato":"inteiro positivo"}'
+          exit 2
+        fi
+        if ! [[ "$2" =~ ^[1-9][0-9]*$ ]]; then
+          _tarefas_recusar 2 "valor-fora-da-lista" "tarefas listar-tudo" "$2" "$(jq -cn --arg v "$2" '{campo: "--ultimos", valor: $v, validos: ["inteiro positivo"]}')"
           exit 2
         fi
         ultimos="$2"
         shift 2
         ;;
       --fluxo)
-        if [ $# -lt 2 ] || [ -z "$2" ] || ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-          local msg_fl="--fluxo exige o slug de um fluxo (ex.: construir-entrega ou especificar-entregas)"
-          printf '%s\n' "$msg_fl" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas listar-tudo" "${2:-}" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo listar"
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+          _tarefas_recusar 2 "argumento-ausente" "tarefas listar-tudo" "--fluxo" '{"argumento":"--fluxo","formato":"slug de fluxo"}'
+          exit 2
+        fi
+        if ! [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          _tarefas_recusar 2 "valor-fora-da-lista" "tarefas listar-tudo" "$2" "$(jq -cn --arg v "$2" '{campo: "--fluxo", valor: $v, validos: ["slug de fluxo (consulte tarefas fluxo listar)"]}')"
           exit 2
         fi
         filtro_fluxo="$2"
@@ -1367,10 +1335,9 @@ estados() { # estados [--json]
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) como_json=1; shift ;;
+      -*)     ajuda_recusar_flag tarefas estados "$1" ;;
       *)
-        local msg_e="tarefas estados: opção desconhecida: $1 (uso: tarefas estados [--json])"
-        printf '%s\n' "$msg_e" >&2
-        _emitir_erro 2 "argumento-invalido" "tarefas estados" "$1" "verbo:tarefas#o-que-trava" "$msg_e" "tarefas estados --help"
+        _tarefas_recusar 2 "argumento-excedente" "tarefas estados" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas --json"}')"
         return 2 ;;
     esac
   done
@@ -1437,7 +1404,7 @@ _resolver_ref() {
       local arq_p; arq_p=$(_arq_pai_sessao)
       [ -f "$arq_p" ] && p_ctx=$(cat "$arq_p" 2>/dev/null || true)
       if [[ "$p_ctx" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        if r=$(_exec_curl GET "$(_apipath "/chaves/$(_url_enc "${p_ctx}.t${tn}")")" 0 2>/dev/null); then
+        if r=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 _exec_curl GET "$(_apipath "/chaves/$(_url_enc "${p_ctx}.t${tn}")")" 0 2>/dev/null); then
           id_res=$(printf '%s' "$r" | jq -r '.chave // empty' 2>/dev/null || true)
           if [ -n "$id_res" ]; then
             printf '%s' "$r"
@@ -1445,7 +1412,7 @@ _resolver_ref() {
           fi
         fi
       fi
-      local lj; lj=$(_exec_curl GET "$(_apipath "/itens?nivel=3")" 0 2>/dev/null || true)
+      local lj; lj=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 _exec_curl GET "$(_apipath "/itens?nivel=3")" 0 2>/dev/null || true)
       if [ -n "$lj" ]; then
         local obj_res
         obj_res=$(printf '%s' "$lj" | jq -c --arg tn "$tn" --arg q "$QUEM" '
@@ -1600,7 +1567,7 @@ def mapa_chaves:
 # devolve o que recebeu, como foi digitado.
 rotulo_de() { # rotulo_de <id> [n]
   local j
-  if j=$(busca GET "/itens/$1" 2>/dev/null) && [ -n "$j" ]; then
+  if j=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 busca GET "/itens/$1" 2>/dev/null) && [ -n "$j" ]; then
     if [ -n "${2:-}" ]; then printf '%s' "$j" | jq -r "$JQ_ROT"'rotn'
     else printf '%s' "$j" | jq -r "$JQ_ROT"'rot'; fi
   else
@@ -1612,7 +1579,7 @@ rotulo_de() { # rotulo_de <id> [n]
 # o item sem chave. Falha vira mapa vazio: o pior caso é o sustenido do card, nunca uma recusa.
 mapa_de() { # mapa_de <id>
   local j m
-  j=$(busca GET "/itens/$1" 2>/dev/null) || { printf '{}'; return 0; }
+  j=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 busca GET "/itens/$1" 2>/dev/null) || { printf '{}'; return 0; }
   m=$(printf '%s' "$j" | jq -c "$JQ_ROT"'mapa_chaves' 2>/dev/null) || m='{}'
   [ -n "$m" ] || m='{}'
   printf '%s' "$m"
@@ -1629,22 +1596,24 @@ ler() {
       --todas-filhas) todas_filhas=1; shift ;;
       --json) como_json=1; shift ;;
       --linhas|--offset|--max-bytes)
-        [ $# -ge 2 ] || { echo "tarefas ler: $1 pede valor" >&2; exit 2; }
+        [ $# -ge 2 ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ler" "$1" "$(jq -cn --arg a "$1" '{argumento: $a}')"; exit 2; }
         leitura_args+=("$1" "$2"); shift 2 ;;
       --inteiro|--numerar|-n)
         leitura_args+=("$1"); shift ;;
+      -*)
+        ajuda_recusar_flag tarefas ler "$1" ;;
       *)
         if [ -z "$ref_bruta" ]; then
           ref_bruta="$1"
           shift
         else
-          echo "tarefas ler: argumento desconhecido: $1" >&2
+          _tarefas_recusar 2 "argumento-excedente" "tarefas ler" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas <id> e opções de leitura"}')"
           exit 2
         fi
         ;;
     esac
   done
-  [ -n "$ref_bruta" ] || { echo "uso: tarefas ler <id> [--cabecalho] [--todas-filhas] [--linhas <faixa>] [--offset <bytes>] [--max-bytes <n>] [--inteiro] [--json]" >&2; exit 2; }
+  [ -n "$ref_bruta" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ler" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'; exit 2; }
   if [ "${#leitura_args[@]}" -gt 0 ]; then
     PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas ler" "${leitura_args[@]}" || exit $?
   fi
@@ -1974,9 +1943,7 @@ PY
   rm -f "$api_arq" "$err_arq"
   if [ "$rc" -ne 0 ] || [ ! -s "$out_arq" ]; then
     [ "$tmp_out" -eq 1 ] && rm -f "$out_arq"
-    local msg_f="não foi possível ler a definição de fluxos${err_txt:+: $(printf '%s' "$err_txt" | head -n 1)}"
-    printf '%s\n' "$msg_f" >&2
-    _emitir_erro 3 "dependencia-sem-resposta" "$onde" "$recebido" "verbo:tarefas#o-que-trava" "$msg_f" "ops listar instancia" '{}' "parada:dependencia-externa"
+    _tarefas_recusar 3 "dependencia-sem-resposta" "$onde" "$recebido" '{}' "nenhum" '{"origem":"dependencia","parte":"projecoes"}'
     return 3
   fi
   if [ "$tmp_out" -eq 1 ]; then
@@ -1992,7 +1959,11 @@ _limpar_cabecalhos_grupo() {
 
 criar() {
   descarta_projeto "${1:-}" && shift
-  local titulo="${1:?uso: tarefas criar \"<título>\" [opções]}"; shift || true
+  if [ $# -lt 1 ] || [ -z "$1" ]; then
+    _tarefas_recusar 2 "argumento-ausente" "tarefas criar" "(ausente)" '{"argumento":"<título>","formato":"título do card"}'
+    exit 2
+  fi
+  local titulo="$1"; shift || true
   # DEFAULT É STORY. Medido antes da virada: 390 tasks, 156 órfãs, 13
   # stories com filha task — o default `task` fazia da task uma "story sem nome". Desde o #4223
   # a task é o passo da story e só nasce com `--nivel task --pai <story>`; débito técnico
@@ -2063,7 +2034,8 @@ criar() {
       # com `--registro` não depende de variável de ambiente para isso.
       --estado)     estado_opt="$2"; shift 2 ;;
       --prio)       echo "aviso: --prio não existe neste modelo; ignorado." >&2; shift 2 ;;
-      *) echo "opção desconhecida: $1" >&2; exit 2 ;;
+      -*) ajuda_recusar_flag tarefas "${cmd:-criar}" "$1" ;;
+      *)  _tarefas_recusar 2 "argumento-excedente" "tarefas ${cmd:-criar}" "$1" "$(jq -cn --arg e "$1" '{excedente: $e}')"; exit 2 ;;
     esac
   done
   if [ -n "$desc" ]; then
@@ -2102,7 +2074,7 @@ criar() {
   fi
   if [ "$tem_cadeira" -eq 0 ]; then
     if [ "$n" = 3 ] && [ -n "$pai" ]; then
-      cadeira=$(busca GET "/itens/$pai" 2>/dev/null | jq -r '.cadeira // ""' 2>/dev/null || true)
+      cadeira=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 busca GET "/itens/$pai" 2>/dev/null | jq -r '.cadeira // ""' 2>/dev/null || true)
     fi
     [ -n "$cadeira" ] || cadeira="$CADEIRA_HDR"
   fi
@@ -2146,18 +2118,14 @@ print(json.dumps({"erro": f"informe --fluxo <slug> para abrir card de {nivel} (f
 PY
     )
     rm -f "$proj_arq_ob"
-    local msg_ob fatos_ob
-    msg_ob=$(printf '%s' "$info_ob" | jq -r '.erro')
-    fatos_ob=$(printf '%s' "$info_ob" | jq -c --arg n "$nivel_slug" '{nivel: $n, fluxos_validos: (.validos // [])}')
-    printf '%s\n' "$msg_ob" >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas criar" "--fluxo" "verbo:tarefas#o-que-trava" "$msg_ob" "tarefas fluxo listar --nivel $nivel_slug" "$fatos_ob"
+    local fatos_ob
+    fatos_ob=$(printf '%s' "$info_ob" | jq -c --arg n "$nivel_slug" '{argumento: "--fluxo", formato: ("um de: " + ((.validos // []) | join(", "))), nivel: $n, validos: (.validos // [])}')
+    _tarefas_recusar 2 "argumento-ausente" "tarefas criar" "--fluxo" "$fatos_ob"
     return 2
   fi
   if [ -n "$fluxo_opt" ]; then
     if [ "$n" = 3 ]; then
-      local msg_tf="task não tem fluxo próprio"
-      printf '%s\n' "$msg_tf" >&2
-      _emitir_erro 2 "argumento-invalido" "tarefas criar" "$fluxo_opt" "verbo:tarefas#o-que-trava" "$msg_tf" "tarefas criar --help"
+      _tarefas_recusar 2 "combinacao-invalida" "tarefas criar" "$fluxo_opt" '{"opcoes":["--nivel task","--fluxo"],"motivo_conflito":"task não tem fluxo próprio"}'
       return 2
     fi
     local proj_arq_f; proj_arq_f=$(mktemp)
@@ -2286,9 +2254,7 @@ PY
   if [ "$classe" = "planejado" ] && { [ "$n" = 2 ] || [ "$n" = 3 ]; }; then
     case "$estado_opt" in
       captada|em-lapidacao|em-parecer)
-        local msg_ep="recusado: story e task não têm '$estado_opt' (regra do dono, 20/10/2026): nascem em priorizada (story sem pai exige --registro \"<porquê>\"); para captar sem registro ou antes da aposta, use --nivel ideia ou --nivel feature"
-        printf '%s\n' "$msg_ep" >&2
-        _emitir_erro 2 "estagio-proibido" "tarefas criar" "$estado_opt" "verbo:tarefas#o-que-trava" "$msg_ep" "tarefas criar --help" "$(jq -cn --arg e "$estado_opt" --arg n "$nivel" '{estado: $e, nivel: $n}')"
+            _tarefas_recusar 2 "estagio-proibido" "tarefas criar" "$estado_opt" "$(jq -cn --arg e "$estado_opt" --arg n "$nivel" '{estado: $e, nivel: $n}')"
         return 2 ;;
     esac
   fi
@@ -2378,7 +2344,11 @@ _confere_missao() {
 }
 
 editar() {
-  local alvo="${1:?uso: tarefas editar <id> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin]}"; shift
+  if [ $# -lt 1 ] || [ -z "$1" ]; then
+    _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'
+    exit 2
+  fi
+  local alvo="$1"; shift
   local titulo="" desc="" tem_desc="" cadeira="" tem_cadeira=0 nivel="" originacao="" executor="" complexidade="" pai_ed="" missao="" tem_missao=0 produto="" tem_produto=0
   local secao_chave="" tem_secao=0
   local capacidades_json='[]' tem_capacidades=0
@@ -2448,7 +2418,8 @@ editar() {
             exit 2 ;;
         esac
         shift 2 ;;
-      *) echo "opção desconhecida: $1" >&2; exit 2 ;;
+      -*) ajuda_recusar_flag tarefas "${cmd:-criar}" "$1" ;;
+      *)  _tarefas_recusar 2 "argumento-excedente" "tarefas ${cmd:-criar}" "$1" "$(jq -cn --arg e "$1" '{excedente: $e}')"; exit 2 ;;
     esac
   done
   if [ -n "$tem_desc" ]; then
@@ -2475,15 +2446,11 @@ editar() {
       return 2
     fi
     if [ "$trecho" -eq 1 ] && { [ "$tem_antes" -eq 0 ] || [ "$tem_depois" -eq 0 ] || [ -z "$antes" ]; }; then
-      local msg_ta="--trecho exige --antes \"<txt>\" (não vazio) e --depois \"<txt>\""
-      printf '%s\n' "$msg_ta" >&2
-      _emitir_erro 2 "argumento-invalido" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_ta" "tarefas editar --help"
+      _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "--secao $secao_chave" '{"argumento":"--antes e --depois","formato":"--trecho --antes <txt> --depois <txt>"}'
       return 2
     fi
     if [ "$trecho" -eq 0 ] && [ -z "$tem_desc" ]; then
-      local msg_sd="--secao exige --desc \"<txt>\", --desc-stdin ou --trecho --antes \"<t>\" --depois \"<t>\""
-      printf '%s\n' "$msg_sd" >&2
-      _emitir_erro 2 "argumento-invalido" "tarefas editar" "--secao $secao_chave" "verbo:tarefas#o-que-trava" "$msg_sd" "tarefas editar --help"
+      _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "--secao $secao_chave" '{"argumento":"--desc|--desc-stdin|--trecho","formato":"texto da seção"}'
       return 2
     fi
     local id_s; id_s=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || return $?
@@ -2507,27 +2474,31 @@ editar() {
   local id; id=$(TAREFAS_PAI="${pai_ed:-${TAREFAS_PAI:-}}" so_id "$alvo") || return $?
   if [ -z "$titulo" ] && [ -z "$tem_desc" ] && [ "$tem_cadeira" -eq 0 ] && [ -z "$nivel" ] \
      && [ -z "$originacao" ] && [ -z "$executor" ] && [ -z "$complexidade" ] && [ "$trecho" -eq 0 ] && [ "$tem_missao" -eq 0 ] && [ "$tem_capacidades" -eq 0 ] && [ "$tem_produto" -eq 0 ]; then
-    echo "uso: tarefas editar <id> [--secao <chave>] [--titulo \"<t>\"] [--desc \"<txt>\"|--desc-stdin] [--cadeira <c>|--sem-cadeira] [--nivel épico|feature|story|task|ideia|pequena-entrega] [--originacao negocio|tecnico|incidente] [--executor <c>] [--complexidade simples|medio|complexo] [--capacidade <c>]... [--missao missao:<slug>|--sem-missao] [--produto <slug>|--sem-produto] — nada a editar" >&2
+    _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "$alvo" '{"argumento":"campo a alterar","formato":"--titulo, --desc, --desc-stdin, --secao, --trecho ou campo de metadado"}'
     exit 2
   fi
   # Card #4110. As recusas de forma saem aqui, sem chamar a API; a contagem do `antes` no corpo
   # gravado só a API sabe, e é ela quem recusa zero ou mais de uma ocorrência.
   if [ "$trecho" -eq 0 ] && [ $((tem_antes + tem_depois + bruto)) -gt 0 ]; then
-    echo "recusado: --antes, --depois e --bruto só valem com --trecho" >&2; exit 2
+    _tarefas_recusar 2 "combinacao-invalida" "tarefas editar" "--antes/--depois/--bruto" '{"opcoes":["--antes","--depois","--bruto"],"motivo_conflito":"essas opções só valem com --trecho"}'
+    exit 2
   fi
   if [ "$trecho" -eq 1 ]; then
     if [ -n "$tem_desc" ]; then
-      echo "recusado: --trecho não combina com --desc nem --desc-stdin: ou troca o corpo inteiro, ou um trecho" >&2; exit 2
+      _tarefas_recusar 2 "combinacao-invalida" "tarefas editar" "--trecho --desc" '{"opcoes":["--trecho","--desc"],"motivo_conflito":"escolha trocar o corpo inteiro ou um trecho"}'
+      exit 2
     fi
     if [ "$tem_antes" -eq 0 ] || [ "$tem_depois" -eq 0 ]; then
-      echo "recusado: --trecho pede --antes \"<txt>\" e --depois \"<txt>\" (depois vazio apaga o trecho)" >&2; exit 2
+      _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "--trecho" '{"argumento":"--antes e --depois","formato":"--trecho --antes <txt> --depois <txt>"}'
+      exit 2
     fi
     if [ -z "$antes" ]; then
-      echo "recusado: --antes vazio casaria em todo lugar" >&2; exit 2
+      _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "--antes" '{"argumento":"--antes","formato":"texto não vazio"}'
+      exit 2
     fi
   fi
   if [ -n "$tem_desc" ] && [ -z "$(printf '%s' "$desc" | tr -d '[:space:]')" ]; then
-    echo "recusado: corpo vazio apagaria a descrição do item. Para ver o esqueleto: tarefas modelo <nível>" >&2
+    _tarefas_recusar 2 "argumento-ausente" "tarefas editar" "--desc" '{"argumento":"--desc","formato":"corpo não vazio"}'
     exit 2
   fi
   # A missão se confere no fichário antes da API (#5006); --sem-missao apaga e não confere nada.
@@ -2733,15 +2704,17 @@ comentarios() {
       --arvore) arvore=true; shift ;;
       --json) como_json=true; shift ;;
       --busca)
-        [ -n "${2:-}" ] || { echo "tarefas comentarios: --busca pede um termo" >&2; echo "$uso" >&2; exit 2; }
+        [ -n "${2:-}" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas comentarios" "--busca" '{"argumento":"--busca","formato":"termo de busca"}'; exit 2; }
         busca_termo="$2"; shift 2 ;;
       --pagina|--por-pagina)
-        [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "tarefas comentarios: $1 pede um inteiro positivo" >&2; echo "$uso" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas comentarios" "$1" "$(jq -cn --arg a "$1" '{argumento: $a, formato: "inteiro positivo"}')"; exit 2; }
+        [[ "$2" =~ ^[1-9][0-9]*$ ]] || { _tarefas_recusar 2 "valor-fora-da-lista" "tarefas comentarios" "$2" "$(jq -cn --arg c "$1" --arg v "$2" '{campo: $c, valor: $v, validos: ["inteiro positivo"]}')"; exit 2; }
         if [ "$1" = "--pagina" ]; then pagina=$2; else por_pagina=$2; fi
         pagina_explicita=true
         shift 2 ;;
       --id|--desde|--ultimos)
-        [[ "${2:-}" =~ $numero ]] || { echo "tarefas comentarios: $1 pede um número" >&2; echo "$uso" >&2; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas comentarios" "$1" "$(jq -cn --arg a "$1" '{argumento: $a, formato: "inteiro"}')"; exit 2; }
+        [[ "$2" =~ $numero ]] || { _tarefas_recusar 2 "valor-fora-da-lista" "tarefas comentarios" "$2" "$(jq -cn --arg c "$1" --arg v "$2" '{campo: $c, valor: $v, validos: ["número inteiro"]}')"; exit 2; }
         case "$1" in
           --id) ids=$(jq -c --argjson n "$2" '. + [$n]' <<<"$ids") ;;
           --desde) desde=$2 ;;
@@ -2749,21 +2722,21 @@ comentarios() {
         esac
         shift 2 ;;
       --linhas|--offset|--max-bytes)
-        [ $# -ge 2 ] || { echo "tarefas comentarios: $1 pede valor" >&2; echo "$uso" >&2; exit 2; }
+        [ $# -ge 2 ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas comentarios" "$1" "$(jq -cn --arg a "$1" '{argumento: $a}')"; exit 2; }
         leitura_args+=("$1" "$2"); shift 2 ;;
       --inteiro)
         inteiro_pedido=true
         leitura_args+=("$1"); shift ;;
       --numerar|-n)
         leitura_args+=("$1"); shift ;;
-      --*) echo "tarefas comentarios: opção desconhecida: $1" >&2; echo "$uso" >&2; exit 2 ;;
+      -*) ajuda_recusar_flag tarefas comentarios "$1" ;;
       *)
-        [ -z "$id" ] || { echo "tarefas comentarios: argumento inesperado: $1" >&2; echo "$uso" >&2; exit 2; }
+        [ -z "$id" ] || { _tarefas_recusar 2 "argumento-excedente" "tarefas comentarios" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas <id> do card"}')"; exit 2; }
         id=$(so_id "$1") || return $?
         shift ;;
     esac
   done
-  [ -n "$id" ] || { echo "$uso" >&2; exit 2; }
+  [ -n "$id" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas comentarios" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'; exit 2; }
   local ref_cmd; ref_cmd=$(_ref_comando "$id")
   if [ "${#leitura_args[@]}" -gt 0 ]; then
     PYTHONPATH="$lib_harness${PYTHONPATH:+:$PYTHONPATH}" python3 -m cliente_io.fatiar --validar-opcoes --rotulo "tarefas comentarios" "${leitura_args[@]}" || exit $?
@@ -3380,18 +3353,16 @@ insumo_ler() {
       --codigo "argumento-ausente" \
       --onde "tarefas insumo ler" \
       --recebido "$card" \
-      --regra "tarefas insumo ler exige o número do card antes do número do insumo" \
-      --cura "Falta o número do card antes do insumo ${card}: use tarefas insumo ler <card> ${card}." \
-      --proximo "tarefas insumo ler --help"
+      --argumento "<card> <iid>" \
+      --formato "tarefas insumo ler <card> <iid>"
   fi
   if [ -z "$card" ]; then
     ajuda_recusar_uso tarefas insumo \
       --codigo "argumento-ausente" \
       --onde "tarefas insumo ler" \
       --recebido "(ausente)" \
-      --regra "tarefas insumo ler exige <card> e <iid>" \
-      --cura "Informe o número do card e do insumo: tarefas insumo ler <card> <iid>." \
-      --proximo "tarefas insumo ler --help"
+      --argumento "<card> <iid>" \
+      --formato "tarefas insumo ler <card> <iid>"
   fi
   card=$(so_id "$card") || return $?
   iid=$(_so_num "$iid") || exit 2
@@ -3536,8 +3507,12 @@ insumo() {
 # entra no registro por INSERT.
 
 mover() {
-  local id; id=$(so_id "${1:?uso: tarefas mover <id> <estado> [--motivo \"...\"]}")
-  local destino="${2:?uso: tarefas mover <id> <estado> [--motivo \"...\"]}"; shift 2
+  if [ $# -lt 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
+    _tarefas_recusar 2 "argumento-ausente" "tarefas mover" "${*:-'(ausente)'}" '{"argumento":"<id> <estado>","formato":"chave do card e estado de destino"}'
+    exit 2
+  fi
+  local id; id=$(so_id "$1") || return $?
+  local destino="$2"; shift 2
   local motivo="" q=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -3550,7 +3525,8 @@ mover() {
       # MOVER ENCADEADO: a API passa por cada estado do meio, um degrau por transição, e
       # recusa sem gravar se um degrau recusar. O verbo só carrega o pedido.
       --encadear)     q="${q}&encadear=1"; shift ;;
-      *) echo "opção desconhecida: $1" >&2; exit 2 ;;
+      -*) ajuda_recusar_flag tarefas "${cmd:-criar}" "$1" ;;
+      *)  _tarefas_recusar 2 "argumento-excedente" "tarefas ${cmd:-criar}" "$1" "$(jq -cn --arg e "$1" '{excedente: $e}')"; exit 2 ;;
     esac
   done
   [ -n "$q" ] && q="?${q#&}"
@@ -3563,7 +3539,7 @@ mover() {
   local ja_era_terminal=0 pai_ja_em_homologacao=0
   local term_dest; term_dest=$(_estados_terminais) || term_dest='[]'
   if printf '%s' "$term_dest" | jq -e --arg e "$destino" 'index($e) != null' >/dev/null 2>&1; then
-    local antes_item; antes_item=$(busca GET "/itens/$id" 2>/dev/null) || antes_item=""
+    local antes_item; antes_item=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 busca GET "/itens/$id" 2>/dev/null) || antes_item=""
     if [ -n "$antes_item" ]; then
       if [ "$(printf '%s' "$antes_item" | jq -r '.estado_natureza // ""' 2>/dev/null)" = "terminal" ] \
          || printf '%s' "$antes_item" | jq -e --argjson t "$term_dest" '(.estado // "") as $e | ($t | index($e)) != null' >/dev/null 2>&1; then
@@ -3571,7 +3547,7 @@ mover() {
       else
         local pai_antes; pai_antes=$(printf '%s' "$antes_item" | jq -r '.pai_chave // (.ancestrais[-1]?.chave) // empty' 2>/dev/null)
         if [ -n "$pai_antes" ]; then
-          local antes_pai; antes_pai=$(busca GET "/itens/$pai_antes" 2>/dev/null) || antes_pai=""
+          local antes_pai; antes_pai=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 busca GET "/itens/$pai_antes" 2>/dev/null) || antes_pai=""
           if [ "$(printf '%s' "$antes_pai" | jq -r '.estado_derivado // ""' 2>/dev/null)" = "em-homologacao" ]; then
             pai_ja_em_homologacao=1
           fi
@@ -3620,7 +3596,7 @@ mover() {
     bpor=$(printf '%s' "$resp" | jq -c '.bloqueado_por // empty' 2>/dev/null)
     if [ -z "$bpor" ]; then
       local ji
-      ji=$(busca GET "/itens/$id" 2>/dev/null) || ji=""
+      ji=$(PF_DESFECHO_ARQUIVO="" _TAREFAS_CURL_MAX_TIME=0.2 busca GET "/itens/$id" 2>/dev/null) || ji=""
       [ -n "$ji" ] && bpor=$(printf '%s' "$ji" | jq -c '.bloqueado_por // empty' 2>/dev/null)
     fi
     if [ -n "$bpor" ] && [ "$bpor" != "[]" ]; then
@@ -4093,19 +4069,21 @@ _dt_formatar_leitura() { # _dt_formatar_leitura <json_balde>
 # o SERVIDOR calcula o posto: um `posto` no corpo seria o cliente calculando. Um lado
 # só: com os dois o corpo não diria qual vale, e o verbo recusa antes de chamar.
 ordenar() {
-  local id; id=$(so_id "${1:?uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>}") || return $?; shift
+  local id; id=$(so_id "$1") || return $?; shift
   local lado="" ref=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --antes-de|--depois-de)
-        [ -z "$lado" ] || { echo "recusado: --antes-de e --depois-de juntos não dizem onde o card fica; escolha um" >&2; exit 2; }
+        [ -z "$lado" ] || { _tarefas_recusar 2 "combinacao-invalida" "tarefas ordenar" "$1" '{"opcoes":["--antes-de","--depois-de"],"motivo_conflito":"escolha apenas uma direção"}'; exit 2; }
+        [ $# -ge 2 ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ordenar" "$1" "$(jq -cn --arg a "$1" '{argumento: $a, formato: "chave do card vizinho"}')"; exit 2; }
         lado="${1#--}"; lado="${lado//-/_}"
-        ref=$(so_id "${2:?$1 pede o id do vizinho}") || return $?; shift 2 ;;
-      *) echo "opção desconhecida: $1" >&2; exit 2 ;;
+        ref=$(so_id "$2") || return $?; shift 2 ;;
+      -*) ajuda_recusar_flag tarefas ordenar "$1" ;;
+      *)  _tarefas_recusar 2 "argumento-excedente" "tarefas ordenar" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "--antes-de <id> ou --depois-de <id>"}')"; exit 2 ;;
     esac
   done
   [ -n "$id" ] && [ -n "$ref" ] || lado=""
-  [ -n "$lado" ] || { echo "uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>" >&2; exit 2; }
+  [ -n "$lado" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ordenar" "(ausente)" '{"argumento":"--antes-de|--depois-de","formato":"--antes-de <id> ou --depois-de <id>"}'; exit 2; }
   local rot_ref resp
   rot_ref=$(rotulo_de "$ref")
   resp=$(jq -n --arg l "$lado" --arg r "$ref" '{($l): $r}' | envia POST "/itens/$id/posto") || return $?
@@ -4174,8 +4152,7 @@ carteira() { # carteira [--desde AAAA-MM-DD] [--capacidade <slug>]... [--json]
     case "$1" in
       --desde)
         if [ $# -lt 2 ] || [ -z "$2" ]; then
-          printf 'tarefas carteira: --desde pede AAAA-MM-DD\n' >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas carteira" "--desde" "verbo:tarefas#o-que-trava" "Informe uma data válida no formato AAAA-MM-DD em --desde." "tarefas carteira --help"
+          _tarefas_recusar 2 "argumento-ausente" "tarefas carteira" "--desde" '{"argumento":"--desde","formato":"AAAA-MM-DD"}'
           return 2
         fi
         desde="$2"; shift 2 ;;
@@ -4187,18 +4164,16 @@ carteira() { # carteira [--desde AAAA-MM-DD] [--capacidade <slug>]... [--json]
         tem_filtro_cap=1
         shift 2 ;;
       --json) como_json=1; shift ;;
+      -*)     ajuda_recusar_flag tarefas carteira "$1" ;;
       *)
-        local msg_ct="tarefas carteira: opção desconhecida: $1 (uso: tarefas carteira [--desde AAAA-MM-DD] [--capacidade <slug>]... [--json])"
-        printf '%s\n' "$msg_ct" >&2
-        _emitir_erro 2 "argumento-invalido" "tarefas carteira" "$1" "verbo:tarefas#o-que-trava" "$msg_ct" "tarefas carteira --help"
+        _tarefas_recusar 2 "argumento-excedente" "tarefas carteira" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas --desde, --capacidade e --json"}')"
         return 2 ;;
     esac
   done
   # Sem --desde, a segunda-feira da semana de hoje.
   [ -n "$desde" ] || desde=$(date -d "$hoje -$(( $(date -d "$hoje" +%u) - 1 )) days" +%F)
   if ! printf '%s' "$desde" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || [ "$(date -d "$desde" +%F 2>/dev/null || true)" != "$desde" ]; then
-    printf 'tarefas carteira: --desde pede AAAA-MM-DD válido: %s\n' "$desde" >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas carteira" "$desde" "verbo:tarefas#o-que-trava" "Informe uma data real no formato AAAA-MM-DD em --desde." "tarefas carteira --help"
+    _tarefas_recusar 2 "valor-fora-da-lista" "tarefas carteira" "$desde" "$(jq -cn --arg v "$desde" '{campo: "--desde", valor: $v, validos: ["data real no formato AAAA-MM-DD"]}')"
     return 2
   fi
   local lista_stories lista_pe lista_inc registro balde_raw balde_ok=0 resumo_json
@@ -4444,7 +4419,7 @@ _inv_lista() { # o nome da lista, no singular ou no plural → o plural da API
     peca|pecas|peça|peças) printf 'pecas' ;;
     regra|regras) printf 'regras' ;;
     documento|documentos|produto-documental) printf 'documentos' ;;
-    *) echo "tarefas inventario: lista desconhecida: '${1:-}' (peca, regra ou documento)" >&2; exit 2 ;;
+    *) _tarefas_recusar 2 "valor-fora-da-lista" "tarefas inventario" "${1:-}" "$(jq -cn --arg v "${1:-}" '{campo: "lista", valor: $v, validos: ["peca","regra","documento"]}')"; exit 2 ;;
   esac
 }
 
@@ -4940,29 +4915,22 @@ pedir() { # pedir <ideia> --nivel <epico|feature|story> [--fluxo <slug>] [--cade
         registro="$2"; shift 2 ;;
       --json) como_json=1; shift ;;
       -*)
-        local msg_p="tarefas pedir: opção desconhecida: $1"
-        printf '%s\n' "$msg_p" >&2
-        _emitir_erro 2 "argumento-invalido" "tarefas pedir" "$1" "verbo:tarefas#o-que-trava" "Remova a opção inválida conforme a ajuda de tarefas pedir." "tarefas pedir --help"
-        return 2 ;;
+        ajuda_recusar_flag tarefas pedir "$1" ;;
       *)
         if [ -z "$ideia_arg" ]; then
           ideia_arg="$1"; shift
         else
-          local msg_pe="tarefas pedir: argumento extra inesperado: $1"
-          printf '%s\n' "$msg_pe" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas pedir" "$1" "verbo:tarefas#o-que-trava" "Informe apenas a chave da ideia e as opções de tarefas pedir." "tarefas pedir --help"
+          _tarefas_recusar 2 "argumento-excedente" "tarefas pedir" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas <ideia> e opções de tarefas pedir"}')"
           return 2
         fi ;;
     esac
   done
   if [ -z "$ideia_arg" ]; then
-    printf 'uso: tarefas pedir <ideia> --nivel <epico|feature|story> [--fluxo <slug>] [--cadeira <c>] [--executor <c>] [--pai <id>] [--titulo "<txt>"] [--originacao <o>] [--registro "<txt>"] [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas pedir" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave da ideia e --nivel epico|feature|story." "tarefas pedir --help"
+    _tarefas_recusar 2 "argumento-ausente" "tarefas pedir" "(ausente)" '{"argumento":"<ideia>","formato":"chave da ideia"}'
     return 2
   fi
   if [ -z "$nivel_arg" ]; then
-    printf 'tarefas pedir: --nivel é obrigatório (epico, feature ou story)\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas pedir" "--nivel" "verbo:tarefas#o-que-trava" "Informe --nivel epico, feature ou story." "tarefas pedir --help"
+    _tarefas_recusar 2 "argumento-ausente" "tarefas pedir" "--nivel" '{"argumento":"--nivel","formato":"epico, feature ou story"}'
     return 2
   fi
   local n
@@ -4971,8 +4939,7 @@ pedir() { # pedir <ideia> --nivel <epico|feature|story> [--fluxo <slug>] [--cade
     feature|1)     n=1 ;;
     story|2)       n=2 ;;
     *)
-      printf 'tarefas pedir: nível inválido para pedir ideia: %s (use epico, feature ou story)\n' "$nivel_arg" >&2
-      _emitir_erro 2 "argumento-invalido" "tarefas pedir" "$nivel_arg" "verbo:tarefas#o-que-trava" "Informe --nivel epico, feature ou story." "tarefas pedir --help"
+      _tarefas_recusar 2 "valor-fora-da-lista" "tarefas pedir" "$nivel_arg" "$(jq -cn --arg v "$nivel_arg" '{campo: "--nivel", valor: $v, validos: ["epico","feature","story"]}')"
       return 2 ;;
   esac
   local id pai=""
@@ -5010,45 +4977,36 @@ converter() { # converter <incidente> [--estado <e>] [--cadeira <c>] [--executor
     case "$1" in
       --estado)
         if [ $# -lt 2 ] || [ -z "$2" ]; then
-          printf 'tarefas converter: --estado exige valor\n' >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas converter" "--estado" "verbo:tarefas#o-que-trava" "Informe um estado válido de planejado em --estado." "tarefas converter --help"
+          _tarefas_recusar 2 "argumento-ausente" "tarefas converter" "--estado" '{"argumento":"--estado","formato":"slug de estado de planejado"}'
           return 2
         fi
         estado="$2"; shift 2 ;;
       --cadeira)
         if [ $# -lt 2 ] || [ -z "$2" ]; then
-          printf 'tarefas converter: --cadeira exige valor\n' >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas converter" "--cadeira" "verbo:tarefas#o-que-trava" "Informe o slug da cadeira em --cadeira." "tarefas converter --help"
+          _tarefas_recusar 2 "argumento-ausente" "tarefas converter" "--cadeira" '{"argumento":"--cadeira","formato":"slug da cadeira"}'
           return 2
         fi
         cadeira="$2"; shift 2 ;;
       --executor)
         if [ $# -lt 2 ] || [ -z "$2" ]; then
-          printf 'tarefas converter: --executor exige valor\n' >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas converter" "--executor" "verbo:tarefas#o-que-trava" "Informe o slug da cadeira em --executor." "tarefas converter --help"
+          _tarefas_recusar 2 "argumento-ausente" "tarefas converter" "--executor" '{"argumento":"--executor","formato":"slug da cadeira"}'
           return 2
         fi
         executor="$2"; shift 2 ;;
       --json) como_json=1; shift ;;
       -*)
-        local msg_cv="tarefas converter: opção desconhecida: $1"
-        printf '%s\n' "$msg_cv" >&2
-        _emitir_erro 2 "argumento-invalido" "tarefas converter" "$1" "verbo:tarefas#o-que-trava" "Remova a opção inválida conforme a ajuda de tarefas converter." "tarefas converter --help"
-        return 2 ;;
+        ajuda_recusar_flag tarefas converter "$1" ;;
       *)
         if [ -z "$inc_arg" ]; then
           inc_arg="$1"; shift
         else
-          local msg_cve="tarefas converter: argumento extra inesperado: $1"
-          printf '%s\n' "$msg_cve" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas converter" "$1" "verbo:tarefas#o-que-trava" "Informe apenas a chave do incidente e as opções de tarefas converter." "tarefas converter --help"
+          _tarefas_recusar 2 "argumento-excedente" "tarefas converter" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas <incidente> e opções de tarefas converter"}')"
           return 2
         fi ;;
     esac
   done
   if [ -z "$inc_arg" ]; then
-    printf 'uso: tarefas converter <incidente> [--estado <e>] [--cadeira <c>] [--executor <c>] [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas converter" "(ausente)" "verbo:tarefas#o-que-trava" "Informe a chave do incidente a converter." "tarefas converter --help"
+    _tarefas_recusar 2 "argumento-ausente" "tarefas converter" "(ausente)" '{"argumento":"<incidente>","formato":"chave do incidente"}'
     return 2
   fi
   local id resp
@@ -5197,16 +5155,13 @@ fluxo_ler() {
         if [ -z "$slug" ]; then
           slug="$1"; shift
         else
-          local msg_fl="tarefas fluxo ler: argumento desconhecido: $1"
-          printf '%s\n' "$msg_fl" >&2
-          _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "$1" "verbo:tarefas#o-que-trava" "$msg_fl" "tarefas fluxo --help"
+          _tarefas_recusar 2 "argumento-excedente" "tarefas fluxo ler" "$1" "$(jq -cn --arg e "$1" '{excedente: $e, aceitos: "apenas <slug> e --json"}')"
           return 2
         fi ;;
     esac
   done
   if [ -z "$slug" ]; then
-    printf 'uso: tarefas fluxo ler <slug> [--json]\n' >&2
-    _emitir_erro 2 "argumento-invalido" "tarefas fluxo ler" "(ausente)" "verbo:tarefas#o-que-trava" "Informe o identificador do fluxo em tarefas fluxo ler <slug>." "tarefas fluxo listar"
+    _tarefas_recusar 2 "argumento-ausente" "tarefas fluxo ler" "(ausente)" '{"argumento":"<slug>","formato":"slug do fluxo"}'
     return 2
   fi
   local proj_arq; proj_arq=$(mktemp)
@@ -5378,16 +5333,28 @@ case "$cmd" in
   comentarios) comentarios "$@" ;;
   insumo)      insumo "$@" ;;
   mover)       mover "$@" ;;
-  fechar)      fechar "${1:?uso: tarefas fechar <id>}" "${@:2}" ;;
-  apagar)      apagar "${1:?uso: tarefas apagar <id> [--cascata]}" "${@:2}" ;;
-  apagar-comentario) apagar_comentario "${1:?uso: tarefas apagar-comentario <id> <cid>}" "${2:?cid}" ;;
+  fechar)
+    [ $# -ge 1 ] && [ -n "$1" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas fechar" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'; exit 2; }
+    fechar "$1" "${@:2}" ;;
+  apagar)
+    [ $# -ge 1 ] && [ -n "$1" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas apagar" "(ausente)" '{"argumento":"<id>","formato":"chave do card"}'; exit 2; }
+    apagar "$1" "${@:2}" ;;
+  apagar-comentario)
+    [ $# -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas comentar" "(ausente)" '{"argumento":"<id> <cid>","formato":"chave do card e número do comentário"}'; exit 2; }
+    apagar_comentario "$1" "$2" ;;
   compromisso) compromisso "$@" ;;
   pedir)       pedir "$@" ;;
   converter)   converter "$@" ;;
   sub)         subtarefa "$@" ;;
-  ordenar)     ordenar "${1:?uso: tarefas ordenar <id> --antes-de <id> | --depois-de <id>}" "${@:2}" ;;
-  bloquear)    bloquear "${1:?uso: tarefas bloquear <a> <b>}" "${2:?uso: tarefas bloquear <a> <b>}" ;;
-  desbloquear) desbloquear "${1:?uso: tarefas desbloquear <a> <b>}" "${2:?uso: tarefas desbloquear <a> <b>}" ;;
+  ordenar)
+    [ $# -ge 1 ] && [ -n "$1" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas ordenar" "(ausente)" '{"argumento":"<id>","formato":"chave do card e --antes-de|--depois-de <vizinho>"}'; exit 2; }
+    ordenar "$1" "${@:2}" ;;
+  bloquear)
+    [ $# -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas bloquear" "(ausente)" '{"argumento":"<bloqueador> <bloqueado>","formato":"chaves de dois cards"}'; exit 2; }
+    bloquear "$1" "$2" ;;
+  desbloquear)
+    [ $# -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || { _tarefas_recusar 2 "argumento-ausente" "tarefas desbloquear" "(ausente)" '{"argumento":"<bloqueador> <bloqueado>","formato":"chaves de dois cards"}'; exit 2; }
+    desbloquear "$1" "$2" ;;
   carteira)    carteira "$@" ;;
   inventario)  inventario "$@" ;;
   aceite)      aceite "$@" ;;
@@ -5397,7 +5364,7 @@ case "$cmd" in
   modelo)      modelo "$@" ;;
   estados)     estados "$@" ;;
   dt|achado|desvio) _recusar_balde_retirado "$cmd" "$@" ;;
-  projetos)    echo "não há projeto neste modelo: o recorte é por eixo (cadeira, estado, nível)." >&2; exit 2 ;;
+  projetos)    _tarefas_recusar 2 "ato-retirado" "tarefas projetos" "projetos" '{"ato_retirado":"projetos"}'; exit 2 ;;
   # fora da porta e fora do contrato do verbo: mantido só para chamada interna em _release_lib.sh
   api)         busca "${1:?método}" "$(_apipath "${2:?caminho}")" ;;
   api-corpo)   envia "${1:?método}" "$(_apipath "${2:?caminho}")" ;;
