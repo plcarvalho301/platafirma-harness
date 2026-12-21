@@ -1224,7 +1224,7 @@ codigos:
   - codigo: rastreador-indisponivel
     classe_saida: quebra
     saida: 3
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A API do rastreador não respondeu na rota {rota}."
     cura: "Confira a saúde da stack do rastreador antes de repetir."
@@ -1288,8 +1288,8 @@ codigos:
     cura: "Siga pelo card sucessor indicado no tombo ou liste os cards abertos."
     proximo: "tarefas listar"
   - codigo: posto-em-disputa
-    classe_saida: erro
-    saida: 2
+    classe_saida: indeterminavel
+    saida: 5
     atos: [ordenar, criar, mover]
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "Outra escrita disputou a mesma posição de ordem no rastreador."
@@ -1348,8 +1348,8 @@ codigos:
     cura: "Confira o ato e os argumentos na ajuda do verbo."
     proximo: "tarefas --help"
   - codigo: limite-de-erros
-    classe_saida: erro
-    saida: 2
+    classe_saida: indeterminavel
+    saida: 5
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O sujeito atingiu o limite de requisições por minuto na borda."
     cura: "Aguarde a janela de um minuto antes de repetir a chamada."
@@ -1357,7 +1357,7 @@ codigos:
   - codigo: banco-indisponivel
     classe_saida: quebra
     saida: 3
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O banco do rastreador não respondeu no prazo."
     cura: "Confira a saúde da stack do rastreador."
@@ -1365,7 +1365,7 @@ codigos:
   - codigo: eventos-indisponivel
     classe_saida: quebra
     saida: 3
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O banco de eventos dos baldes não respondeu no prazo."
     cura: "Confira a saúde da stack de eventos."
@@ -1374,7 +1374,7 @@ codigos:
     classe_saida: quebra
     saida: 3
     atos: [criar, editar]
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A projeção compilada do catálogo oficial de capacidades está ausente ou ilegível no serviço de tarefas."
     cura: "Repita em seguida ou confira a saúde das projeções da release; leituras e transições sem alterar capacidades seguem operáveis."
@@ -1399,12 +1399,12 @@ codigos:
     saida: 2
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A referência informada pertence ao balde de entrega pequena e não é um card do funil."
-    cura: "Use fila ler balde ou fila listar balde para operar entregas pequenas no balde."
+    cura: "Opere entregas pequenas no verbo de fila, fora dos atos de card."
     proximo: "fila listar balde"
   - codigo: dependencia-sem-resposta
     classe_saida: quebra
     saida: 3
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "Dependência obrigatória do verbo (verificador único ou leitor único da Olaria) não respondeu."
     cura: "Confira a saúde da dependência antes de repetir a operação."

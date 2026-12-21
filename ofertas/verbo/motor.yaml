@@ -61,7 +61,7 @@ codigos:
   - codigo: dependencia-indisponivel
     classe_saida: quebra
     saida: 3
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:motor"
     diagnostico: "O serviço do motor de busca não respondeu."
     cura: "Confira a saúde da stack busca antes de repetir."

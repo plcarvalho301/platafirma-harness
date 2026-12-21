@@ -187,8 +187,9 @@ codigos:
     cura: "Corrija ou remova o campo divergente conforme o schema do balde."
     proximo: "fila listar balde"
   - codigo: destino-fora-do-perimetro
-    classe_saida: erro
-    saida: 2
+    classe_saida: quebra
+    saida: 3
+    dispara: parada:anomalia
     atos:
       - listar
       - ler

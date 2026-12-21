@@ -815,12 +815,6 @@ codigos:
     diagnostico: "O card {card} não tem rodada de aceite aberta ou a linha {linha} está fora do intervalo."
     cura: "Leia o aceite do card para conferir a rodada e os números de linha."
     proximo: "tarefas aceite ler {card}"
-  - codigo: combinacao-invalida
-    situacao: nao-cumpre-a-regra
-    regra: "verbo:tarefas#o-que-trava"
-    diagnostico: "A combinação de opções enviada não é permitida em tarefas {ato}."
-    cura: "Remova a opção conflitante conforme a ajuda do ato."
-    proximo: "tarefas {ato} --help"
   - codigo: trecho-invalido
     situacao: nao-cumpre-a-regra
     atos: [editar]
@@ -892,7 +886,7 @@ codigos:
     proximo: "fila listar balde"
   - codigo: rastreador-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A API do rastreador não respondeu na rota {rota}."
     cura: "Confira a saúde da stack do rastreador antes de repetir."
@@ -948,13 +942,29 @@ codigos:
     cura: "Siga pelo card sucessor indicado no tombo ou liste os cards abertos."
     proximo: "tarefas listar"
   - codigo: posto-em-disputa
-    situacao: nao-cumpre-a-regra
+    situacao: resultado-incerto
     frase: "Outra escrita ocupou a mesma posição; nada foi alterado."
     atos: [ordenar, criar, mover]
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "Outra escrita disputou a mesma posição de ordem no rastreador."
     cura: "Reenvie o ato após um breve intervalo para recalcular o posto."
     proximo: "tarefas {ato} --help"
+    fatos:
+      card:
+        obrigatorio: true
+        significado: "Chave do card cuja posição entrou em disputa."
+      apos_s:
+        obrigatorio: true
+        significado: "Intervalo em segundos indicado em Retry-After."
+    moldes:
+      - id: posto-em-disputa-repete
+        exige_fatos: [card, apos_s]
+        cura: "Aguarde {apos_s} segundo(s) e repita a chamada para recalcular o posto do card {card}."
+        proximo:
+          tipo: repete
+          vezes: 1
+          apos_s: 1
+          mesmo_pedido: true
   - codigo: vinculo-invalido
     situacao: nao-cumpre-a-regra
     regra: "verbo:tarefas#o-que-trava"
@@ -1001,29 +1011,42 @@ codigos:
     cura: "Confira o ato e os argumentos na ajuda do verbo."
     proximo: "tarefas --help"
   - codigo: limite-de-erros
-    situacao: nao-cumpre-a-regra
+    situacao: resultado-incerto
     frase: "O limite de chamadas por minuto foi atingido, e esta não rodou."
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O sujeito atingiu o limite de requisições por minuto na borda."
     cura: "Aguarde a janela de um minuto antes de repetir a chamada."
     proximo: ""
+    fatos:
+      apos_s:
+        obrigatorio: true
+        significado: "Intervalo em segundos até a janela de limite reabrir."
+    moldes:
+      - id: limite-de-erros-repete
+        exige_fatos: [apos_s]
+        cura: "Aguarde {apos_s} segundo(s) antes de repetir a chamada."
+        proximo:
+          tipo: repete
+          vezes: 1
+          apos_s: 60
+          mesmo_pedido: true
   - codigo: banco-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O banco do rastreador não respondeu no prazo."
     cura: "Confira a saúde da stack do rastreador."
     proximo: "ops listar instancia"
   - codigo: eventos-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "O banco de eventos dos baldes não respondeu no prazo."
     cura: "Confira a saúde da stack de eventos."
     proximo: "ops listar instancia"
   - codigo: catalogo-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A projeção compilada do catálogo oficial de capacidades está ausente ou ilegível no serviço de tarefas."
     cura: "Repita em seguida ou confira a saúde das projeções da release; leituras e transições sem alterar capacidades seguem operáveis."
@@ -1045,11 +1068,11 @@ codigos:
     situacao: lugar-errado
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "A referência informada pertence ao balde de entrega pequena e não é um card do funil."
-    cura: "Use fila ler balde ou fila listar balde para operar entregas pequenas no balde."
+    cura: "Opere entregas pequenas no verbo de fila, fora dos atos de card."
     proximo: "fila listar balde"
   - codigo: dependencia-sem-resposta
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:tarefas#o-que-trava"
     diagnostico: "Dependência obrigatória do verbo (verificador único ou leitor único da Olaria) não respondeu."
     cura: "Confira a saúde da dependência antes de repetir a operação."

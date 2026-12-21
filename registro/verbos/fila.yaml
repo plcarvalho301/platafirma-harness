@@ -296,7 +296,7 @@ codigos:
     atos: [enviar, tratar]
     regra: "verbo:fila#o-que-expoe"
     diagnostico: "O tipo de carta {tipo} não consta no vocabulário da malha."
-    cura: "Escolha um dos oito tipos válidos listados em fila tipos."
+    cura: "Escolha um dos oito tipos válidos de carta na malha."
     proximo: "fila tipos"
   - codigo: ref-ausente
     situacao: falta-algo
@@ -389,35 +389,40 @@ codigos:
     cura: "Confira os campos exigidos e reenvie o evento."
     proximo: "fila enviar balde --help"
   - codigo: destino-invalido
-    situacao: nao-cumpre-a-regra
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "O bloco destino do schema do balde traz rota ou endereço inválido."
     cura: "Declare rotas relativas iniciadas por / e endereco-http válido na ficha do serviço."
     proximo: "fila listar balde"
   - codigo: destino-fora-do-perimetro
-    situacao: nao-cumpre-a-regra
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "O destino do balde aponta para substrato sem ficha, fora do perímetro interno ou sem ligação opera."
     cura: "Aponte o balde para substrato interno fichado operado pelo serviço declarado."
     proximo: "fila listar balde"
   - codigo: redirecionamento-recusado
-    situacao: nao-cumpre-a-regra
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "O serviço de destino respondeu redirecionamento HTTP 3xx, bloqueado para proteger credenciais."
     cura: "Corrija o endereço ou a rota do destino para responder sem redirecionamento."
     proximo: "ops listar instancia"
   - codigo: credencial-nao-declarada
-    situacao: falta-algo
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "A ficha do serviço de destino não declara a credencial esperada em token-em."
     cura: "Atualize o campo token-em da ficha do serviço no fichário."
     proximo: "busca ler servico:eventos:eventos-api"
   - codigo: credencial-invalida
-    situacao: nao-cumpre-a-regra
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "Serviço terceiro declarou EVENTOS_NEGOCIO_TOKEN em token-em, o que é vedado."
@@ -439,7 +444,7 @@ codigos:
     proximo: "fila ler balde"
   - codigo: leitor-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#como-se-confere"
     diagnostico: "O leitor único de fichas não respondeu para validar o destino do balde."
@@ -447,7 +452,7 @@ codigos:
     proximo: "ops listar instancia"
   - codigo: credencial-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [enviar, trocar, tratar]
     regra: "verbo:fila#como-se-confere"
     diagnostico: "O arquivo de token declarado pelo serviço de destino não pôde ser lido."
@@ -455,22 +460,30 @@ codigos:
     proximo: "ops listar instancia"
   - codigo: servico-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#como-se-confere"
     diagnostico: "O serviço de eventos ou o destino do balde não respondeu."
     cura: "Confira a saúde do serviço de eventos antes de repetir."
     proximo: "ops listar instancia"
+  - codigo: credencial-recusada
+    situacao: parte-da-casa-falhou
+    dispara: parada:anomalia
+    atos: [listar, ler, enviar, trocar, tratar]
+    regra: "verbo:fila#o-que-trava"
+    diagnostico: "O serviço de destino recusou a credencial configurada para o balde."
+    cura: "Confira a montagem e a validade da credencial do serviço de destino."
+    proximo: "ops listar instancia"
   - codigo: nao-autorizado
     situacao: politica-negou
     atos: [listar, ler, enviar, trocar, tratar]
     regra: "verbo:fila#o-que-trava"
-    diagnostico: "O serviço de destino recusou a autenticação ou permissão da chamada."
-    cura: "Confira o token configurado para o serviço de destino."
-    proximo: "ops listar instancia"
+    diagnostico: "O serviço de destino negou permissão para esta conta na chamada."
+    cura: "A política negou esta ação para a conta atual; devolva ao dono."
+    proximo: ""
   - codigo: lista-personas-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [enviar, contestar]
     regra: "verbo:fila#o-que-trava"
     diagnostico: "A lista publicada de personas está ausente ou ilegível."
@@ -478,7 +491,7 @@ codigos:
     proximo: "ops listar arvore-da-release release"
   - codigo: malha-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [status, ler, tratar, enviar, contestar]
     regra: "verbo:fila#como-se-confere"
     diagnostico: "A malha de mensagens no Valkey ou o serviço de eventos não respondeu."
@@ -491,6 +504,17 @@ codigos:
     diagnostico: "A conta atual não pode ler ou confirmar a caixa de {caixa}."
     cura: "Cada cadeira opera apenas a própria caixa; devolva ao dono se precisar de acesso."
     proximo: ""
+    fatos:
+      caixa:
+        obrigatorio: false
+        significado: "Caixa de outra cadeira bloqueada pela política."
+    moldes:
+      - id: caixa-restrita-dono
+        exige_fatos: [caixa]
+        cura: "Cada cadeira opera apenas a própria caixa; relate a recusa ao dono."
+        proximo:
+          tipo: ao_dono
+          texto: "A política bloqueou o acesso à caixa de {caixa} para esta conta; autorize ou execute pela cadeira dona."
   - codigo: teste-proibido-no-balde
     situacao: politica-negou
     atos: [enviar, trocar]

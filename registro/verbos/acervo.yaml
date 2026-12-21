@@ -659,12 +659,6 @@ codigos:
     diagnostico: "A obra {obra} não declara procedência obrigatória."
     cura: "Preencha a procedência da obra antes de incorporar."
     proximo: "acervo ingerir --help"
-  - codigo: combinacao-invalida
-    situacao: nao-cumpre-a-regra
-    regra: "verbo:acervo#recusa-e-codigos-de-saida"
-    diagnostico: "A combinação de opções informada não é permitida em acervo {ato}."
-    cura: "Escolha apenas uma das opções mutuamente exclusivas."
-    proximo: "acervo pipeline --help"
   - codigo: referencia-ativa
     situacao: nao-cumpre-a-regra
     atos: [apagar]
@@ -682,7 +676,7 @@ codigos:
     proximo: "acervo ler banco {banco}"
   - codigo: dependencia-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:acervo#recusa-e-codigos-de-saida"
     diagnostico: "O serviço ou balde do acervo não respondeu."
     cura: "Confira a saúde da stack do acervo antes de repetir."
@@ -704,7 +698,7 @@ codigos:
     proximo: "acervo ingerir --help"
   - codigo: conversor-nao-saudavel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [despachar, pipeline]
     regra: "configuracao:ingestao"
     diagnostico: "A stack do conversor não ficou saudável dentro do prazo."
@@ -712,7 +706,7 @@ codigos:
     proximo: "ops listar instancia"
   - codigo: balde-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [ingerir, despachar, pipeline]
     regra: "configuracao:ingestao"
     diagnostico: "O balde do acervo não respondeu na checagem ou no envio de objetos."

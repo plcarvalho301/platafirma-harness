@@ -261,7 +261,7 @@ codigos:
     atos: [ler, anotar, riscar]
     regra: "referencia:lousa"
     diagnostico: "O item pedido não está na lousa da cadeira."
-    cura: "Confira a chave com `expediente ler lousa`; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
+    cura: "Confira a chave na lousa; em anotar, crie o item com ponteiro ou nota antes de editar trecho."
     proximo: "expediente ler lousa"
   - codigo: giro-sem-registro
     situacao: nao-existe
@@ -296,7 +296,7 @@ codigos:
     atos: [anotar]
     regra: "referencia:lousa"
     diagnostico: "A versão informada diverge da versão vigente na lousa."
-    cura: "Releia o item com `expediente ler <chave>` para obter a versão vigente."
+    cura: "Releia o item na lousa para obter a versão vigente antes de reenviar."
     proximo: "expediente ler"
   - codigo: corpo-excedido
     situacao: nao-cumpre-a-regra
@@ -307,7 +307,7 @@ codigos:
     proximo: "expediente ler"
   - codigo: memoria-fora
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [ler, anotar, riscar]
     regra: "interface-de-verbo:expediente#codigos-de-saida"
     diagnostico: "O Valkey da cadeira não respondeu à operação de lousa."
@@ -324,7 +324,7 @@ codigos:
     proximo: "expediente descansar --help"
   - codigo: dependencia-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [abrir, ler, anotar, riscar, descansar]
     regra: "interface-de-verbo:expediente#codigos-de-saida"
     diagnostico: "A dependência {dependencia} do expediente não respondeu."

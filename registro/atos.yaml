@@ -292,6 +292,163 @@ codigos_comuns:
     diagnostico: "A opção {flag} não está declarada em {verbo} {ato}."
     cura: "Remova ou substitua a opção conforme a ajuda do ato."
     proximo: "{verbo} {ato} --help"
+    fatos:
+      flag:
+        obrigatorio: true
+        significado: "Opção não reconhecida enviada na chamada."
+      equivalente:
+        obrigatorio: false
+        significado: "Opção canônica equivalente declarada em variantes_flag."
+      aceitas:
+        obrigatorio: false
+        significado: "Opções aceitas no ato chamado."
+    moldes:
+      - id: flag-com-equivalente
+        exige_fatos: [flag, equivalente]
+        cura: "Troque a opção {flag} por {equivalente} e repita a chamada."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+      - id: flag-com-aceitas
+        exige_fatos: [flag, aceitas]
+        cura: "Remova {flag} e use apenas opções aceitas neste ato: {aceitas}."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+      - id: flag-sem-variante
+        exige_fatos: [flag]
+        cura: "Remova a opção {flag}, que não é declarada neste ato."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+  - codigo: argumento-ausente
+    situacao: falta-algo
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "Falta um argumento obrigatório em {verbo} {ato}."
+    cura: "Repita informando o argumento obrigatório indicado na ajuda do ato."
+    proximo: "{verbo} {ato} --help"
+    fatos:
+      argumento:
+        obrigatorio: true
+        significado: "Nome do argumento posicional, opção ou entrada padrão que faltou."
+      formato:
+        obrigatorio: false
+        significado: "Formato esperado para o argumento ausente."
+    moldes:
+      - id: argumento-com-formato
+        exige_fatos: [argumento, formato]
+        cura: "Repita informando {argumento} ({formato})."
+        proximo:
+          tipo: refaz
+          preencher: ["argumento"]
+      - id: argumento-simples
+        exige_fatos: [argumento]
+        cura: "Repita informando o argumento obrigatório {argumento}."
+        proximo:
+          tipo: refaz
+          preencher: ["argumento"]
+  - codigo: valor-fora-da-lista
+    situacao: nome-errado
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "O valor informado está fora da lista aceita em {verbo} {ato}."
+    cura: "Escolha um dos valores aceitos na ajuda do ato."
+    proximo: "{verbo} {ato} --help"
+    fatos:
+      campo:
+        obrigatorio: true
+        significado: "Campo ou opção que recebeu o valor fora da lista."
+      valor:
+        obrigatorio: true
+        significado: "Valor recebido fora da lista fechada."
+      validos:
+        obrigatorio: true
+        significado: "Lista fechada de valores aceitos."
+      equivalente:
+        obrigatorio: false
+        significado: "Valor canônico equivalente quando existe sinônimo conhecido."
+    moldes:
+      - id: valor-com-equivalente
+        exige_fatos: [campo, valor, validos, equivalente]
+        cura: "Troque {valor} em {campo} por {equivalente} (valores aceitos: {validos})."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+      - id: valor-com-lista
+        exige_fatos: [campo, valor, validos]
+        cura: "O valor {valor} não vale para {campo}; escolha um de: {validos}."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+  - codigo: argumento-excedente
+    situacao: nao-cumpre-a-regra
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "A chamada trouxe argumento além do aceito por {verbo} {ato}."
+    cura: "Remova os argumentos excedentes conforme a sinopse do ato."
+    proximo: "{verbo} {ato} --help"
+    fatos:
+      excedente:
+        obrigatorio: true
+        significado: "Argumento ou quantidade excedente recebida."
+      aceitos:
+        obrigatorio: false
+        significado: "Sinopse ou limite de argumentos aceitos."
+    moldes:
+      - id: excedente-com-aceitos
+        exige_fatos: [excedente, aceitos]
+        cura: "Remova o argumento excedente {excedente}; este ato aceita apenas {aceitos}."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+      - id: excedente-simples
+        exige_fatos: [excedente]
+        cura: "Remova o argumento excedente {excedente} e repita a chamada."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+  - codigo: combinacao-invalida
+    situacao: nao-cumpre-a-regra
+    regra: "referencia:verbo#a-chamada"
+    diagnostico: "A combinação de opções enviada não é permitida em {verbo} {ato}."
+    cura: "Use apenas uma das opções incompatíveis por chamada."
+    proximo: "{verbo} {ato} --help"
+    fatos:
+      opcoes:
+        obrigatorio: true
+        significado: "Opções ou argumentos em conflito na chamada."
+      motivo_conflito:
+        obrigatorio: false
+        significado: "Razão objetiva da incompatibilidade."
+    moldes:
+      - id: combinacao-com-motivo
+        exige_fatos: [opcoes, motivo_conflito]
+        cura: "Retire uma das opções incompatíveis ({opcoes}): {motivo_conflito}."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
+      - id: combinacao-simples
+        exige_fatos: [opcoes]
+        cura: "Use apenas uma das opções incompatíveis por chamada: {opcoes}."
+        proximo:
+          tipo: chama
+          verbo: "{verbo}"
+          ato: "{ato}"
+          args: ["--help"]
   - codigo: forma-invalida
     situacao: nao-cumpre-a-regra
     regra: "referencia:verbo#a-chamada"
@@ -324,13 +481,13 @@ codigos_comuns:
     proximo: "{verbo} ler {chave}"
   - codigo: nao-declarado
     situacao: nao-cumpre-a-regra
-    regra: "configuracao:catalogo-de-atos#precedencia-fixa-e-normalizacao-de-borda"
+    regra: "declaracao:catalogo-de-atos#precedencia-fixa-e-normalizacao-de-borda"
     diagnostico: "O código {codigo_original} não está declarado na tabela de desfechos de {verbo}."
     cura: "Consulte o diagnóstico devolvido e declare o código no registro do verbo quando aplicável."
     proximo: ""
   - codigo: morada-sem-resposta
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "referencia:ato#morada-sem-resposta"
     diagnostico: "A morada {morada} não respondeu dentro do prazo da chamada."
     cura: "Confira a saúde da dependência antes de repetir a operação."
@@ -341,6 +498,13 @@ codigos_comuns:
     diagnostico: "A política de acesso negou {verbo} {ato} ao sujeito da chamada."
     cura: "A política negou esta ação para a conta atual; devolva a decisão ao dono."
     proximo: ""
+    moldes:
+      - id: acesso-negado-dono
+        exige_fatos: []
+        cura: "A política negou esta ação para a conta atual; relate a recusa ao dono."
+        proximo:
+          tipo: ao_dono
+          texto: "A política negou {operacao} para esta conta; autorize ou execute com a conta adequada."
   - codigo: tempo-esgotado
     situacao: resultado-incerto
     regra: "referencia:verbo#o-executor"

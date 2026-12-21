@@ -795,7 +795,7 @@ codigos:
     proximo: ""
   - codigo: olaria-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "verbo:casa#o-retorno-e-os-codigos-de-saida"
     diagnostico: "O serviço da Olaria ou o banco da casa não respondeu."
     cura: "Confira a saúde da Olaria antes de repetir."

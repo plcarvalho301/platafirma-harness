@@ -206,7 +206,7 @@ codigos:
       - riscar
     regra: "verbo:expediente"
     diagnostico: "O item pedido não está na lousa da cadeira."
-    cura: "Confira a chave em expediente ler lousa antes de repetir."
+    cura: "Confira a chave na lousa antes de repetir."
     proximo: "expediente ler lousa"
   - codigo: giro-sem-registro
     classe_saida: engano

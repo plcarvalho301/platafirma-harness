@@ -522,7 +522,7 @@ codigos:
     atos: [verificar]
     regra: "ato:verificar#qual-e-a-forma-e-a-regra-de-unidade-da-chamada"
     diagnostico: "Opção desconhecida ou recorte visual inválido em verificar."
-    cura: "Confira as opções aceitas e o recorte visual obrigatório em ops verificar --help."
+    cura: "Confira as opções aceitas e o recorte visual obrigatório na ajuda do ato."
     proximo: "ops verificar --help"
   - codigo: alvo-fora-do-recorte
     situacao: nao-cumpre-a-regra
@@ -611,14 +611,14 @@ codigos:
     proximo: "ops escapar {guarda} {repositorio} {sha} --motivo \"<motivo>\""
   - codigo: guarda-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "O serviço da guarda {guarda} não respondeu."
     cura: "Restabeleça o serviço da guarda e repita com o mesmo pedido."
     proximo: "ops listar instancia"
   - codigo: passo-dependencia-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     atos: [despachar, promover, subir]
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "Uma dependência exigida pelo passo {passo} está indisponível."
@@ -626,7 +626,7 @@ codigos:
     proximo: "ops listar instancia"
   - codigo: dependencia-sem-resposta
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "interface-de-verbo:ops#codigos-de-saida"
     diagnostico: "A dependência {dependencia} necessária para {ato} não respondeu."
     cura: "Confira a saúde dos serviços e dependências antes de repetir."

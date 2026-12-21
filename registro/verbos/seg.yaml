@@ -364,7 +364,7 @@ codigos:
     proximo: "seg --help"
   - codigo: dependencia-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "A dependência {dependencia} necessária para seg {ato} está indisponível."
     cura: "Confira a disponibilidade da dependência antes de repetir."
@@ -381,12 +381,12 @@ codigos:
     atos: [segredo]
     regra: "interface-de-verbo:seg#o-que-trava-o-contrato"
     diagnostico: "A leitura de segredo diretamente pela porta é proibida."
-    cura: "Credenciais não cruzam a borda da porta; use seg segredo listar ou resumo."
+    cura: "Credenciais não cruzam a borda da porta; consulte apenas a listagem ou o resumo."
     proximo: "seg segredo listar"
   - codigo: medicao-incompleta
     situacao: resultado-incerto
     atos: [isolacao]
     regra: "interface-de-verbo:seg#codigos-de-saida"
     diagnostico: "A medição de isolamento de contas não chegou ao fim."
-    cura: "Repita seg isolacao medir para concluir a evidência."
+    cura: "Repita a medição de isolamento para concluir a evidência."
     proximo: "seg isolacao medir"

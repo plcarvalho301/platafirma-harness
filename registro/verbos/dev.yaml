@@ -543,7 +543,7 @@ codigos:
     proximo: "ops verificar instancia stack:harness --regua declarado"
   - codigo: busca-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A busca não respondeu ao consultar os passes da esteira."
     cura: "Confira a saúde da stack busca antes de repetir."
@@ -558,7 +558,7 @@ codigos:
     proximo: "ops listar instancia"
   - codigo: dependencia-indisponivel
     situacao: parte-da-casa-falhou
-    dispara: parada:dependencia-externa
+    dispara: parada:anomalia
     regra: "interface-de-verbo:dev#codigos-de-saida"
     diagnostico: "A dependência {dependencia} não respondeu durante {ato}."
     cura: "Confira a saúde da dependência antes de repetir."

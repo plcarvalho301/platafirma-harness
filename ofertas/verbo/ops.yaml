@@ -96,5 +96,5 @@ codigos:
       - verificar
     regra: "verbo:ops"
     diagnostico: "Opção desconhecida ou recorte visual inválido em verificar."
-    cura: "Confira as opções e o recorte obrigatório em ops verificar --help."
+    cura: "Confira as opções e o recorte obrigatório na ajuda do ato."
     proximo: "ops verificar --help"
