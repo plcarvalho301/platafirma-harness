@@ -2731,10 +2731,10 @@ resumo_imprime() {
   PROMO_LOG="$log"
   [ -f "$PROMO_LOG" ] || { PROMO_LOG=""; return 0; }
   # grep sem casamento sai 1: com set -e/pipefail isso mataria o resumo e trocaria o exit
-  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: )' "$PROMO_LOG" \
+  { grep -E '^(== |de: |gate: |venv: |current: |no ar: |ambiente: |suite: |card: |deploy: |ensaio: |ensaio-dev: |já no ar: |espelho: |checkout: |stacks: |terceiro: |porta: |escritor: |leitor-escritor: |pesquisa: |expurgo: |projecoes: |vista-alcance: |pipelines: |ajuda: |posto: |release-ficha: |bibliotecas: )' "$PROMO_LOG" \
       | grep -v 'NAO MEDIDA' | grep -vE '^posto:[[:space:]]*ERRO'; } || true
   # "release: /opt/..." e o eco do ajudante da stack, nao recusa: fica no log
-  { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: )|NAO MEDIDA|PROMOCAO|RETOMAR|^posto:[[:space:]]*ERRO' "$PROMO_LOG" \
+  { grep -E '^(release: |ensaio-dev: |projecoes: |aviso: |vista-alcance: |pipelines: |ajuda: |varrido: |saida inteira: |caminho: |release-ficha:[[:space:]]*AVISO|bibliotecas:[[:space:]]*AVISO)|NAO MEDIDA|PROMOCAO|RETOMAR|^posto:[[:space:]]*ERRO' "$PROMO_LOG" \
       | grep -v '^release: /'; } >&2 || true
   printf 'log:       %s\n' "$PROMO_LOG"
   sha_final="$(grep -E '^[0-9a-f]{40}$' "$PROMO_LOG" | tail -n 1)" || sha_final=""
@@ -2904,15 +2904,86 @@ _promover_limpar_estado_montar() {  # $1=repo
   rm -f "$PONTOS/$1/projecao_pendente" "$PONTOS/$1/venvs_prontos"
 }
 
-# Emite o evento de fim da troca (`concluida` ou `troca-parcial`) no oplog como registro
-# `evento: execucao`, lido por `ops ler execucao <chave>` (contrato consumido pela story #4513).
-emitir_evento_fim_da_troca() {  # $1=repo $2=stack_ref $3=sha $4=desfecho [$5=stack_falhou]
-  local repo="$1" stack_ref="$2" sha="$3" desfecho="$4" stack_falhou="${5:-}" py exec_id=""
+# ---- ficha única release:casa (regra 5231.r3, story #5240) ----
+RELEASE_FICHA_DESFECHO=""
+RELEASE_FICHA_MOTIVO=""
+RELEASE_FICHA_STACKS_JSON="[]"
+
+gravar_release_unica() {  # $1=repo $2=sha
+  local repo="$1" sha="$2" py script out="" rc=0
+  RELEASE_FICHA_DESFECHO="concluida"
+  RELEASE_FICHA_MOTIVO=""
+  RELEASE_FICHA_STACKS_JSON="[]"
+  [ "${PF_RELEASE_GRAVAR_FICHA:-1}" != "0" ] || return 0
+  script="$AQUI/_release/gravar_release.py"
+  [ -f "$script" ] || return 0
+  py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
+  if [ -z "$py" ]; then
+    RELEASE_FICHA_DESFECHO="linha-pendente"
+    RELEASE_FICHA_MOTIVO="python3 indisponível para gravar release:casa"
+    printf 'release-ficha: AVISO — %s\n' "$RELEASE_FICHA_MOTIVO" >&2
+    return 0
+  fi
+  out="$(PF_RELEASE_RAIZ="$PROD_RAIZ" PLATAFIRMA_INSTANCIA="$PLATAFIRMA_INSTANCIA" \
+    PF_PROJECOES_DIR="$PROJECOES_DIR" PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" "$script" --repo "$repo" --sha "$sha" 2>/dev/null)" || rc=$?
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+    RELEASE_FICHA_DESFECHO="linha-pendente"
+    RELEASE_FICHA_MOTIVO="falha ao executar gravar_release.py (exit $rc)"
+    printf 'release-ficha: AVISO — %s; reconcilia na próxima promoção\n' "$RELEASE_FICHA_MOTIVO" >&2
+    return 0
+  fi
+  local resumo_linha="" estado_rf criada_rf stacks_csv reconc_csv stacks_js motivo_rf
+  resumo_linha="$("$py" - "$out" <<'PY' 2>/dev/null || true
+import json, sys
+d = json.loads(sys.argv[1])
+stacks = [str(s) for s in (d.get("stacks") or []) if str(s).strip()]
+reconc = [str(s) for s in (d.get("reconciliadas") or []) if str(s).strip()]
+mot = str(d.get("motivo") or "").replace("\t", " ").replace("\n", " ").strip()
+print(f"{d.get('estado') or 'linha-pendente'}\t{'1' if d.get('criada') else '0'}\t{','.join(stacks)}\t{','.join(reconc)}\t{json.dumps(stacks, ensure_ascii=False)}\t{mot}")
+PY
+)"
+  if [ -z "$resumo_linha" ]; then
+    RELEASE_FICHA_DESFECHO="linha-pendente"
+    RELEASE_FICHA_MOTIVO="saída ilegível de gravar_release.py"
+    printf 'release-ficha: AVISO — %s; reconcilia na próxima promoção\n' "$RELEASE_FICHA_MOTIVO" >&2
+    return 0
+  fi
+  IFS=$'\t' read -r estado_rf criada_rf stacks_csv reconc_csv stacks_js motivo_rf <<<"$resumo_linha"
+  RELEASE_FICHA_DESFECHO="${estado_rf:-linha-pendente}"
+  RELEASE_FICHA_MOTIVO="$motivo_rf"
+  RELEASE_FICHA_STACKS_JSON="${stacks_js:-[]}"
+  if [ "$RELEASE_FICHA_DESFECHO" = "concluida" ]; then
+    local acao_rf="atualizada" sufixo_rec=""
+    [ "$criada_rf" = "1" ] && acao_rf="criada"
+    [ -z "$reconc_csv" ] || sufixo_rec="; reconciliadas: $reconc_csv"
+    if [ -n "$stacks_csv" ]; then
+      printf 'release-ficha: release:casa %s (stacks: %s%s)\n' "$acao_rf" "$stacks_csv" "$sufixo_rec"
+    elif [ -n "$reconc_csv" ]; then
+      printf 'release-ficha: release:casa %s (reconciliadas: %s)\n' "$acao_rf" "$reconc_csv"
+    fi
+  else
+    printf 'release-ficha: AVISO — linha pendente em release:casa (%s); reconcilia na próxima promoção\n' "${RELEASE_FICHA_MOTIVO:-Olaria indisponível}" >&2
+  fi
+  return 0
+}
+
+# Emite o evento de implantação (`concluida`, `linha-pendente`, `falha-antes-da-troca` ou `troca-parcial`)
+# no oplog como registro `evento: execucao`, lido por `ops ler execucao <chave>` (stories #4513 e #5240).
+emitir_evento_fim_da_troca() {  # $1=repo $2=stack_ref $3=sha $4=desfecho [$5=stack_falhou] [$6=atual]
+  local repo="$1" stack_ref="$2" sha="$3" desfecho="$4" stack_falhou="${5:-}" atual_ev="${6:-}" py exec_id=""
   TROCA_EVENTO_EXECUCAO_ID=""
   py="$(_ops_python 2>/dev/null || command -v python3 2>/dev/null || true)"
   [ -n "$py" ] || return 0
+  local stacks_fallback="" _s_fb
+  for _s_fb in "${STACKS_PROMOVER[@]+"${STACKS_PROMOVER[@]}"}" "${STACKS_CATALOGO[@]+"${STACKS_CATALOGO[@]}"}" "${STACKS_FORA[@]+"${STACKS_FORA[@]}"}"; do
+    [ -n "$_s_fb" ] && stacks_fallback="${stacks_fallback:+${stacks_fallback},}${_s_fb}"
+  done
   exec_id="$(PYTHONPATH="$AQUI/../lib${PYTHONPATH:+:$PYTHONPATH}" "$py" - \
-    "$repo" "$stack_ref" "$sha" "$desfecho" "$stack_falhou" <<'PY' 2>/dev/null || true
+    "$repo" "$stack_ref" "$sha" "$desfecho" "$stack_falhou" "$atual_ev" \
+    "${RELEASE_FICHA_STACKS_JSON:-[]}" "$stacks_fallback" "${RELEASE_FICHA_MOTIVO:-}" <<'PY' 2>/dev/null || true
+from datetime import datetime, timezone
+import json
 import os
 import sys
 import time
@@ -2920,14 +2991,27 @@ import uuid
 
 import oplog
 
-repo, stack_ref, sha, desfecho, stack_falhou = sys.argv[1:6]
+repo, stack_ref, sha, desfecho, stack_falhou, atual_ev, stacks_js, stacks_fb, motivo_rf = sys.argv[1:10]
 release_chave = f"release:{stack_ref}:{sha}"
 exec_id = (os.environ.get("PF_TROCA_EXECUCAO_ID") or "").strip()
 if not exec_id:
     ms = int(time.time() * 1000)
     exec_id = f"fim-troca-{stack_ref}-{sha[:7]}-{ms:x}-{uuid.uuid4().hex[:6]}"
-exit_code = 0 if desfecho == "concluida" else 5
+if desfecho in ("concluida", "linha-pendente"):
+    exit_code = 0
+elif desfecho == "falha-antes-da-troca":
+    exit_code = 4
+else:
+    exit_code = 5
 sufixo = f" (stack={stack_falhou})" if stack_falhou else ""
+try:
+    stacks_lista = [str(s) for s in json.loads(stacks_js or "[]") if str(s).strip()]
+except Exception:
+    stacks_lista = []
+if not stacks_lista and stacks_fb:
+    stacks_lista = [s.strip() for s in stacks_fb.split(",") if s.strip()]
+if not stacks_lista and stack_ref:
+    stacks_lista = [stack_ref]
 reg = {
     "evento": "execucao",
     "execucao_id": exec_id,
@@ -2935,13 +3019,19 @@ reg = {
     "alvo_chave": release_chave,
     "verbo_entrada": "ops",
     "release": release_chave,
+    "implanta": "release:casa",
+    "release_ficha": "release:casa",
     "familia": repo,
     "stack": stack_ref,
+    "stacks_promovidas": [{"stack": s, "revisao": sha} for s in stacks_lista],
     "sha": sha,
+    "revisao_anterior": atual_ev or None,
     "desfecho": desfecho,
     "estado": desfecho,
     "exit_code": exit_code,
     "origem": "promover",
+    "data": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "quem": os.environ.get("PF_CADEIRA") or os.environ.get("PF_SUJEITO") or None,
     "cadeira": os.environ.get("PF_CADEIRA") or None,
     "sujeito": os.environ.get("PF_SUJEITO") or None,
     "sessao_id": os.environ.get("PF_SESSAO") or None,
@@ -2959,6 +3049,10 @@ reg = {
         }
     ],
 }
+if desfecho == "linha-pendente" and (motivo_rf or stack_falhou):
+    reg["linha_pendente_motivo"] = motivo_rf or stack_falhou
+elif stack_falhou and desfecho in ("falha-antes-da-troca", "troca-parcial"):
+    reg["causa"] = stack_falhou
 oplog.emitir(reg)
 print(exec_id)
 PY
@@ -2998,7 +3092,7 @@ _trocar_falha_parcial() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=motivo
   gravar_pontos "$repo" "$atual" "$sha"
   gravar_stacks_pendentes "$repo" "$sha"
   gravar_etapa_pendente "$repo" "$sha" "$atual" "stacks"
-  emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "troca-parcial" "${STACK_FALHOU:-$motivo}"
+  emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "troca-parcial" "${STACK_FALHOU:-$motivo}" "$atual"
   reiniciar_porta "$repo" "$sha" "$atual"
   local proximo_cmd="ops promover arvore-da-release release:${stack_ref}:${sha}"
   [ -z "$TROCA_EVENTO_EXECUCAO_ID" ] || proximo_cmd="ops ler execucao ${TROCA_EVENTO_EXECUCAO_ID}"
@@ -3030,8 +3124,9 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     ler_etapa_pendente "$repo" "$sha"
     if [ "${#STACKS_PENDENTES[@]}" -eq 0 ] && [ -z "$ETAPA_PENDENTE" ]; then
       sair_da_fila_de_troca
-      emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
-      _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
+      gravar_release_unica "$repo" "$sha"
+      emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "${RELEASE_FICHA_MOTIVO:-}" "$atual"
+      _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "$TROCA_EVENTO_EXECUCAO_ID"
       exit 0
     fi
     local atual_ret="${ETAPA_ATUAL:-$atual}"
@@ -3077,9 +3172,10 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
     fi
     limpar_etapa_pendente "$repo"
     _promover_limpar_estado_montar "$repo"
+    gravar_release_unica "$repo" "$sha"
     reiniciar_porta "$repo" "$sha" "$atual_ret"
-    emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
-    _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
+    emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "${RELEASE_FICHA_MOTIVO:-}" "$atual_ret"
+    _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "$TROCA_EVENTO_EXECUCAO_ID"
     exit 0
   fi
 
@@ -3125,9 +3221,10 @@ _cmd_promover_etapa_trocar() {  # $1=repo $2=stack_ref $3=sha $4=atual $5=tag
   fi
   limpar_etapa_pendente "$repo"
   _promover_limpar_estado_montar "$repo"
+  gravar_release_unica "$repo" "$sha"
   reiniciar_porta "$repo" "$sha" "$atual"
-  emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "concluida"
-  _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "concluida" "$TROCA_EVENTO_EXECUCAO_ID"
+  emitir_evento_fim_da_troca "$repo" "$stack_ref" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "${RELEASE_FICHA_MOTIVO:-}" "$atual"
+  _promover_imprimir_json_etapa "trocar" "$repo" "$stack_ref" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "$TROCA_EVENTO_EXECUCAO_ID"
   exit 0
 }
 
@@ -3319,13 +3416,16 @@ cmd_promover() {
         gravar_stacks_pendentes "$repo" "$sha"
         printf 'release: PROMOCAO PARCIAL — stack %s recusou; current fica em %s e nada foi expurgado; retomar: ops promover %s %s\n' \
           "$STACK_FALHOU" "${sha:0:7}" "$repo" "${sha:0:7}" >&2
+        emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "troca-parcial" "${STACK_FALHOU:-$STACK_MOTIVO}" "$atual"
         reiniciar_porta "$repo" "$sha" "$atual"
         exit "$rc_st_rec"
       fi
       limpar_stacks_pendentes "$repo"
       [ "$PROMOVER_SEM_EXPURGO" -eq 1 ] || expurgar_release "$repo"
       printf 'no ar:     %s %s (reconstruído)\n' "$repo" "${sha:0:7}"
+      gravar_release_unica "$repo" "$sha"
       reiniciar_porta "$repo" "$sha" "$atual"
+      emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "${RELEASE_FICHA_MOTIVO:-}" "$atual"
       fechar_reserva_promocao
       printf '%s\n' "$sha"
       exit 0
@@ -3382,6 +3482,7 @@ cmd_promover() {
           printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
           printf '=========================================================================\n'
         } >&2
+        emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "troca-parcial" "${STACK_FALHOU:-$STACK_MOTIVO}" "$atual_ret"
         reiniciar_porta "$repo" "$sha" "$atual_ret"
         exit "$rc_st_ret"
       fi
@@ -3406,7 +3507,9 @@ cmd_promover() {
       expurgar_fosseis 0 || printf 'expurgo:   AVISO — expurgo de fosseis terminou com erro; rode: ops limpar arvore-da-release\n' >&2
     fi
     limpar_etapa_pendente "$repo"
+    gravar_release_unica "$repo" "$sha"
     reiniciar_porta "$repo" "$sha" "$atual_ret"
+    emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "${RELEASE_FICHA_MOTIVO:-}" "$atual_ret"
     printf '%s\n' "$sha"
     exit 0
   fi
@@ -3437,12 +3540,12 @@ cmd_promover() {
     materializar_terceiros "$repo" "$sha" || { rc=$?; exit "$rc"; }
     GATE_SUITE_STATUS="n/a"
     GATE_SUITE_DETALHE=""
-    gate_conferir_verbo "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-    construir_venvs "$repo" "$sha" || { rc=$?; exit "$rc"; }
+    gate_conferir_verbo "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_conferir_verbo (exit $rc)" "$atual"; exit "$rc"; }
+    construir_venvs "$repo" "$sha" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "construir_venvs (exit $rc)" "$atual"; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
-    gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-    gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
-    gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; exit "$rc"; }
+    gate_conferir_configuracao_porta "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_conferir_configuracao_porta (exit $rc)" "$atual"; exit "$rc"; }
+    gate_conferir_eventos_porta "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_conferir_eventos_porta (exit $rc)" "$atual"; exit "$rc"; }
+    gate_biblioteca "$repo" "$sha" "$atual" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "gate_biblioteca (exit $rc)" "$atual"; exit "$rc"; }
     _registrar_artefatos_reserva "$repo" "$sha"
     if [ "$etapa" = "montar" ]; then
       _promover_salvar_estado_montar "$repo" "$sha"
@@ -3467,8 +3570,8 @@ cmd_promover() {
   fi
 
   entrar_na_fila_de_troca "$repo" "$sha"
-  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; exit "$rc"; }
-  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; exit "$rc"; }
+  ensaiar_implantacao_desenvolvimento "$repo" "$sha" "$atual" "$manter_dev" || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "ensaiar_implantacao_desenvolvimento (exit $rc)" "$atual"; exit "$rc"; }
+  compilar_projecoes_release "$repo" "$sha" 0 || { rc=$?; emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "falha-antes-da-troca" "compilar_projecoes_release (exit $rc)" "$atual"; exit "$rc"; }
   ativar_projecao_release || { rc=$?; exit "$rc"; }
   gravar_pontos "$repo" "$atual" "$sha"
   trocar_current "$repo" "$sha" "$atual"
@@ -3500,6 +3603,7 @@ cmd_promover() {
       printf '  RETOMAR         : conserte a causa acima e repita  ops promover %s %s  (ou ops subir instancia stack:%s -d --build --force-recreate)\n' "$repo" "${sha:0:7}" "$STACK_FALHOU"
       printf '=========================================================================\n'
     } >&2
+    emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "troca-parcial" "${STACK_FALHOU:-$STACK_MOTIVO}" "$atual"
     reiniciar_porta "$repo" "$sha" "$atual"
     exit "$rc_st"
   fi
@@ -3537,7 +3641,9 @@ cmd_promover() {
   fi
   limpar_etapa_pendente "$repo"
   _promover_limpar_estado_montar "$repo"
+  gravar_release_unica "$repo" "$sha"
   reiniciar_porta "$repo" "$sha" "$atual"
+  emitir_evento_fim_da_troca "$repo" "${stack_ref:-${repo#platafirma-}}" "$sha" "${RELEASE_FICHA_DESFECHO:-concluida}" "${RELEASE_FICHA_MOTIVO:-}" "$atual"
   fechar_reserva_promocao
   printf '%s\n' "$sha"
 }
