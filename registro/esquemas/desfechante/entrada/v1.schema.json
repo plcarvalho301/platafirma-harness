@@ -1,0 +1,75 @@
+{
+  "$schema": "https://platafirma.interno/esquemas/declaracao/v1.schema.json",
+  "$id": "https://platafirma.interno/esquemas/desfechante/entrada/v1.schema.json",
+  "title": "Entrada do desfechante",
+  "description": "Forma fechada de Fatos (biblioteca:desfechante): o que o chamador verificou do caso. Saída, regra, cura, frase e próximo passo não entram, porque quem os escreve é a tabela compilada.",
+  "type": "object",
+  "additionalProperties": false,
+  "unevaluatedProperties": false,
+  "required": ["verbo", "ato", "efeito"],
+  "dependentRequired": {"motivo_lote": ["lote_estado"]},
+  "properties": {
+    "verbo": {"description": "Slug do verbo, ou porta na recusa nascida na borda.", "type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
+    "ato": {"description": "Ato pedido; vazio na recusa anterior à escolha do ato.", "type": "string"},
+    "efeito": {"description": "O que a chamada já mudou no alvo. Leitura envia sempre nenhum.", "enum": ["nenhum", "parcial", "completo", "desconhecido"]},
+    "codigo": {"description": "Código de desfecho declarado; ausente quando só há falha crua ou lista de ocorrências.", "type": ["string", "null"]},
+    "onde": {"description": "Ponto da chamada em que falhou.", "type": "string"},
+    "recebido": {"description": "Valor que o chamador mandou; vai só à sessão, nunca à fita.", "type": "string"},
+    "fatos": {"$ref": "#/$defs/fatos"},
+    "falha_crua": {"anyOf": [{"$ref": "#/$defs/falha_crua"}, {"type": "null"}]},
+    "ocorrencias": {"description": "Falhas do mesmo caso, quando há mais de uma.", "type": "array", "items": {"$ref": "#/$defs/ocorrencia"}},
+    "args": {"description": "Argumentos da chamada depois do ato, para refazê-la.", "type": "array", "items": {"type": "string"}},
+    "tem_stdin": {"description": "A chamada trouxe conteúdo na entrada padrão.", "type": "boolean"},
+    "pedido": {"description": "Chave de idempotência da chamada.", "type": ["string", "null"]},
+    "lote_estado": {"description": "Item de lote que não rodou; só a porta envia.", "enum": ["nao_rodou", "omitido_por_teto", null]},
+    "motivo_lote": {"description": "Por que o item não rodou.", "enum": ["item-anterior-falhou", "teto-atingido", "janela-cheia", "teto-de-lote", null]}
+  },
+  "$defs": {
+    "escalar": {"type": ["string", "number", "boolean", "null"]},
+    "fatos": {"description": "Fatos do caso por nome, em escalares ou listas rasas.", "type": "object", "additionalProperties": {"anyOf": [{"$ref": "#/$defs/escalar"}, {"type": "array", "items": {"$ref": "#/$defs/escalar"}}]}},
+    "falha_crua": {
+      "description": "Falha sem código. A origem processo traz sinal exit-<n> ou sinal-<n>; prazo e arquivo dispensam o sinal.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origem"],
+      "properties": {
+        "origem": {"type": "string", "minLength": 1},
+        "sinal": {"type": "string"},
+        "parte": {"type": "string"},
+        "detalhe": {"type": "string"}
+      }
+    },
+    "ocorrencia": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [{"required": ["codigo"]}, {"required": ["falha_crua"]}],
+      "properties": {
+        "codigo": {"type": "string"},
+        "onde": {"type": "string"},
+        "recebido": {"type": "string"},
+        "fatos": {"$ref": "#/$defs/fatos"},
+        "falha_crua": {"$ref": "#/$defs/falha_crua"}
+      }
+    }
+  },
+  "examples": [
+    {"verbo": "tarefas", "ato": "mover", "efeito": "nenhum", "codigo": "card-inexistente", "onde": "tarefas mover <card>", "fatos": {"card": "5233"}},
+    {"verbo": "ops", "ato": "despachar", "efeito": "desconhecido", "falha_crua": {"origem": "processo", "sinal": "exit-3"}}
+  ],
+  "x-pf-declaracao": {
+    "versao": "1.0.0",
+    "sentido": "entrada",
+    "dono_da_forma": "quem-le",
+    "leitura_do_que_entra": "recusa-o-desconhecido",
+    "lugar": "platafirma-harness@lib/desfechante/__init__.py",
+    "formato": "json",
+    "credencial": "Processo de verbo da release do harness ou serviço da porta que carrega a biblioteca.",
+    "antes": ["Conferir o efeito da chamada sobre o alvo antes de declará-lo."],
+    "muda": "Nada: o desfechante devolve o desfecho em memória.",
+    "invariantes": ["Os campos e as listas fechadas são os de Fatos em lib/desfechante/__init__.py e mudam no mesmo commit.", "motivo_lote só vem com lote_estado."],
+    "codigos": [
+      {"codigo": "campo-desconhecido", "classe": "corrigir", "saida": 3, "diagnostico": "A entrada traz campo fora do esquema, como cura ou saída prontas.", "cura": "Envie só os campos deste esquema."},
+      {"codigo": "valor-fora-da-lista", "classe": "corrigir", "saida": 3, "diagnostico": "O efeito, o estado ou o motivo do lote não está na lista fechada.", "cura": "Use um dos valores declarados no campo."}
+    ]
+  }
+}

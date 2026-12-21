@@ -1,0 +1,107 @@
+# Contrato publicado de biblioteca:desfechante. Muda no mesmo commit que lib/desfechante.
+versao: 1.0.0
+nome: desfechante
+resumo: >-
+  Transforma código e fatos de uma chamada de verbo no desfecho repartido entre a fita da
+  cadeira e a seção da sessão, a partir do retrato compilado de desfechos.
+provedora:
+  stack: stack:verbos
+  componente: componente:desfechante
+ponto_de_entrada: platafirma-harness@lib/desfechante/__init__.py
+somente_biblioteca_padrao: true
+simbolos:
+  - nome: VERSAO_CONTRATO
+    tipo: constante
+    resumo: Versão semântica deste contrato.
+  - nome: Fatos
+    tipo: tipo
+    resumo: O que o chamador verificou do caso, com verbo, ato e efeito obrigatórios.
+    esquema: platafirma-harness@registro/esquemas/desfechante/entrada/v1.schema.json
+    imutavel: true
+  - nome: Desfecho
+    tipo: tipo
+    resumo: >-
+      Retorno pronto, com versao_formato, saida, resultado, codigo, situacao, dispara, fita e sessao.
+    esquema: platafirma-harness@registro/esquemas/desfechante/desfecho/v1.schema.json
+    imutavel: true
+    metodos:
+      - nome: como_dict
+        assinatura: "como_dict() -> dict[str, Any]"
+        resumo: Cópia serializável em JSON, com versao_formato, fita e sessao.
+      - nome: gravar
+        assinatura: "gravar(caminho: PathLike | str) -> None"
+        resumo: Grava o desfecho em JSON de forma atômica; na falha sai OSError, sem arquivo parcial.
+  - nome: resolver
+    tipo: funcao
+    resumo: Resolve os fatos do caso contra a tabela compilada.
+operacoes:
+  - nome: resolver
+    resumo: Resolve os fatos do caso em memória e devolve o desfecho.
+    forma:
+      - "resolver(fatos: Fatos, *, caminho_tabela: PathLike | str | None = None) -> Desfecho"
+    exemplo: >-
+      resolver(Fatos(verbo="tarefas", ato="mover", efeito="nenhum", codigo="card-inexistente"))
+    obrigacao:
+      manda:
+        - nome: fatos
+          tipo: object
+          significado: O que o chamador verificou do caso, sem saída, regra, cura nem próximo passo.
+          pode_faltar: false
+          esquema: platafirma-harness@registro/esquemas/desfechante/entrada/v1.schema.json
+        - nome: caminho_tabela
+          tipo: string
+          significado: Caminho do retrato compilado de desfechos.
+          pode_faltar: true
+          se_faltar: >-
+            Usa PF_PROJECOES_DIR ou a pasta projecoes da raiz da release, com /opt/platafirma por último.
+      credencial: Leitura do retrato compilado em projecoes/current/desfechos.json.
+      antes:
+        - O chamador conferiu o efeito da chamada sobre o alvo.
+    contrapartida:
+      volta:
+        - nome: desfecho
+          tipo: object
+          significado: O desfecho repartido entre o que vai à fita e o que fica na sessão.
+          pode_faltar: false
+          esquema: platafirma-harness@registro/esquemas/desfechante/desfecho/v1.schema.json
+      muda: nada
+      repeticao: so-le
+    recusas: []
+    pura: true
+esquemas:
+  entrada:
+    - platafirma-harness@registro/esquemas/desfechante/entrada/v1.schema.json
+  saida:
+    - platafirma-harness@registro/esquemas/desfechante/desfecho/v1.schema.json
+carga:
+  variaveis:
+    - PLATAFIRMA_RELEASE
+    - PF_HARNESS_DIR
+  caminho_padrao: /opt/platafirma/current/harness/lib/desfechante/__init__.py
+  limpa_modulos: true
+  recarga_de_codigo: so-no-arranque
+  servicos_a_reiniciar:
+    - porta.service
+    - porta-telas.service
+    - porta-delegacao.service
+concorrencia: >-
+  Pode ser chamada por vários fios ao mesmo tempo. A tabela troca por uma referência só, e a chamada
+  em curso termina com a tabela que pegou.
+falha:
+  recuo: >-
+    Código desconhecido, fato ausente, falha sem tradução e tabela inválida devolvem Desfecho com a
+    situação nomeada e o desvio na parte da sessão. A tabela recusada não tira a última válida do ar.
+  excecoes:
+    - TypeError ou ValueError na construção de Fatos com campo ausente, tipo errado ou valor fora da lista.
+    - OSError em Desfecho.gravar quando o disco ou a permissão falha.
+    - Falha de importação na carga quando o pacote não existe na release.
+invariantes_quebra:
+  - Remover ou renomear um dos quatro nomes de __all__ ou um atributo de Desfecho.
+  - Tornar obrigatório um campo opcional de Fatos ou aceitar opcional por posição.
+  - Levar à fita a próxima chamada estruturada, o valor recebido ou os fatos crus.
+  - Importar pacote de terceiro ou importar módulo interno dentro de função.
+teste_consumidor:
+  camadas: [1, 2, 3]
+  consumidores:
+    - stack:verbos
+    - stack:porta

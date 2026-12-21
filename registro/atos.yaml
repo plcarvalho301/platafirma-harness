@@ -361,3 +361,11 @@ codigos_comuns:
     diagnostico: "A delegação {delegacao} atingiu o teto de chamadas ({chamadas_usadas}/{teto_chamadas})."
     cura: "Encerre a execução sob parou-no-teto devolvendo o trabalho parcial sem novas chamadas."
     proximo: ""
+  - codigo: janela-cheia
+    situacao: limite-da-sessao
+    dispara: parada:janela-cheia
+    frase: "A janela da sessão encheu, e esta chamada não rodou."
+    regra: "parada:janela-cheia"
+    diagnostico: "A sessão chegou ao teto de tokens que a porta serve por janela."
+    cura: "Encerre o turno com o que está pronto e o que falta."
+    proximo: ""

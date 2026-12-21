@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platafirma.interno/esquemas/desfechante/desfecho/v1.schema.json",
+  "title": "Desfecho de verbo",
+  "description": "Forma aberta do arquivo que o verbo grava por Desfecho.gravar e a porta lê (declaracao:desfecho-de-verbo). Campo novo é aceito; só os nomes proibidos na fita se fecham.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["versao_formato", "fita", "sessao"],
+  "properties": {
+    "versao_formato": {"const": 1},
+    "fita": {"$ref": "#/$defs/fita"},
+    "sessao": {"$ref": "#/$defs/sessao"}
+  },
+  "oneOf": [{"$ref": "#/$defs/retorno_comum"}, {"$ref": "#/$defs/item_de_lote"}],
+  "$defs": {
+    "texto": {"type": "string", "minLength": 1},
+    "parada": {"type": "string", "pattern": "^parada:[a-z0-9]+(-[a-z0-9]+)*$"},
+    "fita": {
+      "description": "O que vai à janela da cadeira, uma vez só e sem eco da entrada.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "resultado": {"enum": ["0-fez", "1-engano", "2-erro", "3-quebra", "4-bloqueio", "5-indeterminavel"]},
+        "codigo": {"$ref": "#/$defs/texto"},
+        "aviso": {"$ref": "#/$defs/texto"},
+        "falha": {"$ref": "#/$defs/falha"},
+        "nao_rodou": {"const": true},
+        "omitido_por_teto": {"const": true},
+        "motivo": {"$ref": "#/$defs/texto"},
+        "proxima_chamada": false,
+        "recebido": false,
+        "fatos": false,
+        "stderr": false,
+        "exit_code": false
+      }
+    },
+    "falha": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["frase"],
+      "properties": {
+        "frase": {"$ref": "#/$defs/texto"},
+        "onde": {"$ref": "#/$defs/texto"},
+        "regra": {"$ref": "#/$defs/texto"},
+        "cura": {"$ref": "#/$defs/texto"},
+        "proximo": {"$ref": "#/$defs/texto"},
+        "dispara": {"$ref": "#/$defs/parada"},
+        "outras": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["codigo"],
+            "properties": {
+              "codigo": {"$ref": "#/$defs/texto"},
+              "onde": {"$ref": "#/$defs/texto"},
+              "cura": {"$ref": "#/$defs/texto"},
+              "proximo": {"$ref": "#/$defs/texto"},
+              "recebido": false
+            }
+          }
+        },
+        "proxima_chamada": false,
+        "recebido": false,
+        "fatos": false
+      }
+    },
+    "sessao": {
+      "description": "O que fica na seção da sessão, na trilha e nas telas.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["marca_erro", "desfechante"],
+      "properties": {
+        "desfecho": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["saida", "classe_saida", "escopo", "codigo", "dispara", "fatos"],
+          "properties": {
+            "saida": {"type": "integer", "minimum": 0, "maximum": 5},
+            "classe_saida": {"enum": ["fez", "engano", "erro", "quebra", "bloqueio", "indeterminavel"]},
+            "escopo": {"type": "string"},
+            "codigo": {"type": "string"},
+            "dispara": {"anyOf": [{"$ref": "#/$defs/parada"}, {"type": "null"}]},
+            "fatos": {"type": "object"}
+          }
+        },
+        "proxima_chamada": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["verbo", "ato", "args"],
+              "properties": {
+                "verbo": {"$ref": "#/$defs/texto"},
+                "ato": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "preencher": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/texto"}},
+                "apos_s": {"type": "integer", "minimum": 0},
+                "mesmo_pedido": {"type": "boolean"}
+              }
+            },
+            {"type": "object", "additionalProperties": true, "required": ["ao_dono"], "properties": {"ao_dono": {"$ref": "#/$defs/texto"}}}
+          ]
+        },
+        "marca_erro": {"type": "boolean"},
+        "desfechante": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["tabela_digest", "situacao", "desvio"],
+          "properties": {
+            "tabela_digest": {"type": ["string", "null"]},
+            "situacao": {"type": "string"},
+            "codigo_original": {"type": ["string", "null"]},
+            "molde": {"type": "string", "pattern": "^[a-z0-9]+([._-][a-z0-9]+)*$"},
+            "desvio": {"enum": ["promovido-por-efeito", "codigo-fora-da-tabela", "falha-sem-traducao", "saida-sem-desfecho", "arquivo-ilegivel", "processo-interrompido", "tabela-indisponivel", "fato-ausente", "falha-de-molde", null]},
+            "faltaram": {"type": "array", "items": {"type": "string"}},
+            "falha": {"type": ["object", "null"]},
+            "recebido": {"type": "string"},
+            "proximo_verbo": {"type": ["string", "null"]},
+            "proximo_ato": {"type": ["string", "null"]},
+            "ocorrencias": {"type": "array", "items": {"type": "object"}},
+            "recarga_recusada": {"$ref": "#/$defs/texto"}
+          }
+        }
+      }
+    },
+    "retorno_comum": {
+      "properties": {
+        "fita": {"required": ["resultado"], "properties": {"nao_rodou": false, "omitido_por_teto": false}},
+        "sessao": {"required": ["desfecho"]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"fita": {"properties": {"resultado": {"const": "0-fez"}}}}},
+          "then": {"properties": {"fita": {"properties": {"falha": false}}}},
+          "else": {"properties": {"fita": {"required": ["codigo", "falha"], "properties": {"aviso": false}}}}
+        },
+        {
+          "if": {"properties": {"fita": {"properties": {"resultado": {"const": "4-bloqueio"}}}}},
+          "then": {
+            "properties": {
+              "fita": {"properties": {"falha": {"required": ["dispara"]}}},
+              "sessao": {"properties": {"desfecho": {"properties": {"dispara": {"type": "string"}}}}}
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {"properties": {"fita": {"properties": {"resultado": {"enum": ["0-fez", "1-engano", "2-erro", "5-indeterminavel"]}}}}},
+              {
+                "properties": {
+                  "sessao": {"properties": {"desfechante": {"properties": {"desvio": {"enum": ["falha-sem-traducao", "saida-sem-desfecho", "arquivo-ilegivel", "processo-interrompido"]}}}}}
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "fita": {"properties": {"falha": {"properties": {"dispara": false}}}},
+              "sessao": {"properties": {"desfecho": {"properties": {"dispara": {"type": "null"}}}}}
+            }
+          }
+        }
+      ]
+    },
+    "item_de_lote": {
+      "properties": {
+        "fita": {
+          "oneOf": [{"required": ["nao_rodou"]}, {"required": ["omitido_por_teto"]}],
+          "properties": {"resultado": false, "codigo": false, "falha": false, "aviso": false}
+        },
+        "sessao": {"properties": {"desfecho": false, "proxima_chamada": false}}
+      }
+    }
+  }
+}
